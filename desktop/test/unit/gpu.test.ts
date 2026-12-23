@@ -117,7 +117,7 @@ test("a size that changes while Linux reads the last one is told again", () => {
 	assert.equal(events(), 1, "the modes are from the old EDID");
 	driver();
 	assert.equal(events(), 0);
-	assert.equal(irqs, 2);
+	assert.equal(irqs, 3, "the restore, the change, and once more after the driver had cleared the event");
 	size(1400);
 	driver(() => size(1500));
 	driver(() => size(1600));

@@ -15,7 +15,7 @@ import { Codec } from "./codec.ts";
 import type { FormatOptions, SegDisk } from "./disk.ts";
 import { BLOCK, CLUSTER, CLUSTER_BLOCKS, DATA, HEADER, LZ4, MAX_RECORD, RAW, popcount, putRecord } from "./format.ts";
 import { momentOf, type Moment, type Source } from "./moment.ts";
-import { END, ImageReader, PACK_SEED, packHead } from "./pack.ts";
+import { END, ImageReader, packHead, recordSeed } from "./pack.ts";
 import type { Point } from "./super.ts";
 
 /** Bytes in one piece of the output. */
@@ -103,6 +103,7 @@ async function* packParts(m: Moment, o: ExportOptions): AsyncGenerator<Uint8Arra
 	const codec = new Codec([CLUSTER, MAX_RECORD]), [inBuf, io] = codec.buffers as [number, number], all = m.blocks * BLOCK;
 	const first = packHead(codec, io, { point: m.point, size: m.size, identity: m.identity, blocks: m.blocks });
 	yield first;
+	const seed = recordSeed(first);
 	let piece = new Uint8Array(PIECE), n = 0, count = 0, done = 0, at = first.length;
 	const put = (size: number): Uint8Array<ArrayBuffer> | null => {
 		let full: Uint8Array<ArrayBuffer> | null = null;
@@ -124,14 +125,14 @@ async function* packParts(m: Moment, o: ExportOptions): AsyncGenerator<Uint8Arra
 			length = len;
 			kind = RAW;
 		}
-		const bytes = putRecord(codec, io, { type: DATA, codec: kind, epoch: 0, seq: count++, mask, length, where: c, arg: 0 }, PACK_SEED), full = put(bytes);
+		const bytes = putRecord(codec, io, { type: DATA, codec: kind, epoch: 0, seq: count++, mask, length, where: c, arg: 0 }, seed), full = put(bytes);
 		o.onRecord?.({ c, mask, at, bytes });
 		at += bytes;
 		if (full) yield full;
 		done += len;
 		o.onProgress?.(done, all);
 	}
-	const full = put(putRecord(codec, io, { type: END, codec: RAW, epoch: 0, seq: count, mask: 0, length: 0, where: 0, arg: count }, PACK_SEED));
+	const full = put(putRecord(codec, io, { type: END, codec: RAW, epoch: 0, seq: count, mask: 0, length: 0, where: 0, arg: count }, seed));
 	if (full) yield full;
 	yield piece.subarray(0, n);
 }

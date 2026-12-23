@@ -127,8 +127,9 @@ others. If a program finds a version, a feature in `refuse` or a correct
 record that it does not know, it reports `UnsupportedDiskError`. It reads
 all parts, also the complete log, before its first write. So it leaves no
 trace on such a disk. Each change of a slot file is durable in both slots
-before anything depends on it. A program that changes the format must do the
-same: first both slots, then the new content.
+before anything depends on it. A start that finds two different slots writes
+both again. A program that changes the format must do the same: first both
+slots, then the new content.
 
 **Identity.** Each disk has an id of its own, also a copy. `uid` is a
 different number: it is only the seed of the checksums. The write generation
@@ -183,7 +184,10 @@ also joins clusters whose data is in many small records.
    checksum of a checkpoint covers all of its parts.
 5. *A segment becomes empty only when nothing needs it.* Copies of the
    collector count only from the next checkpoint. The source is emptied when
-   neither of the two checkpoints refers to it.
+   neither of the two checkpoints refers to it, and only after the newer one
+   is durable. If a power cut took the newer one away, the checkpoint before
+   the older one would come back in its file, and that one can still refer to
+   the source.
 6. *Files keep their names.* Chromium writes the names of OPFS files to a
    database without a sync, so a power cut can remove a file whose data is
    durable. The disk makes its files in advance, in groups, and makes their
@@ -192,7 +196,9 @@ also joins clusters whose data is in many small records.
 7. *A disk is current only when it is complete.* A format and an import make
    all files, the content and the names durable. Then one write to `current`
    makes them the disk. The old directory goes only after the second slot is
-   durable.
+   durable. After an error between the two slots, both directories stay, and
+   the next start says which one is the disk. An import has a mark until a
+   switch takes it, and only an import with this mark can be dropped.
 8. *The directory keeps its owner.* Chromium also notes without a sync which
    directory belongs to a new origin. If a power cut loses this note, the next
    start of the browser deletes the directory with all of its files. The

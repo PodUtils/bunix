@@ -10,7 +10,7 @@ import { loadCkpt } from "./ckpt.ts";
 import type { Codec } from "./codec.ts";
 import { BLOCK, CKPT, CLUSTER, CLUSTER_BLOCKS, MAX_SEGMENT, RESERVE, SUPER, UNIT, segName } from "./format.ts";
 import { Job, letGo, readStep, writeStep } from "./io.ts";
-import { Keeper, type CkptState, type Files, type KeeperOptions, type Space } from "./keeper.ts";
+import { Keeper, type CkptState, type DiskInfo, type Files, type KeeperOptions, type Space } from "./keeper.ts";
 import { Store } from "./log.ts";
 import { newId } from "./machine.ts";
 import { findCkpts, goOn, replay, type Recovery } from "./recover.ts";
@@ -95,6 +95,7 @@ export class SegDisk {
 				const { machine } = found.slot;
 				if (o.machine && machine && machine !== o.machine) throw new WrongMachineError(`${name}: the disk belongs to the machine ${machine}`);
 				await d.#load(found.slot);
+				if (!found.both) d.store.writeSuper({});
 				return d;
 			}
 			if (found.state === "none") {
@@ -260,8 +261,15 @@ export class SegDisk {
 
 	// --- guest requests ------------------------------------------------------------
 
+	/** No start can read a log with a record behind the end of the disk. */
+	#inside(off: number, len: number): void {
+		if (!(Number.isSafeInteger(off) && Number.isSafeInteger(len) && off >= 0 && len >= 0 && off + len <= this.size)) throw new RangeError(`${this.name}: no bytes ${off} to ${off + len}`);
+	}
+
 	read(off: number, views: Uint8Array[]): MaybePromise<void> {
-		const { store, reader } = this.keeper, j = new Job(off, views), wait = readStep(store, reader, j);
+		const { store, reader } = this.keeper, j = new Job(off, views);
+		this.#inside(off, j.len);
+		const wait = readStep(store, reader, j);
 		if (wait) return this.#waitRead(j, wait);
 	}
 
@@ -284,6 +292,7 @@ export class SegDisk {
 	 * change of this block between these steps would be lost.
 	 */
 	#inOrder(off: number, len: number, change: () => MaybePromise<void>): MaybePromise<void> {
+		this.#inside(off, len);
 		const first = Math.floor(off / BLOCK), end = Math.ceil((off + len) / BLOCK);
 		let before: Promise<unknown>[] | null = null;
 		for (const b of this.#busy) if (b.first < end && first < b.end) (before ??= []).push(b.done);
@@ -487,15 +496,5 @@ export class SegDisk {
 		this.be.end?.();
 	}
 
-	/** Numbers for the page, the tests and the benchmarks. */
-	info(): DiskInfo {
-		const { store: s, reader, collector, ckpt } = this.keeper, { segs, map } = s, inUse = segs.state.subarray(0, segs.count).reduce((n, x) => n + x, 0);
-		return {
-			size: s.super.size, liveBytes: map.blocks * BLOCK, storedBytes: segs.bytes + ckpt.size, garbage: collector.garbage(),
-			segments: inUse, pool: segs.count, openFiles: segs.openCount, mapBytes: map.bytes, refs: map.refs, checkpoint: ckpt.id, ckptSize: ckpt.size,
-			...s.stats, reads: reader.reads, readBytes: reader.bytes, cacheHits: reader.hits,
-		};
-	}
+	info(): DiskInfo { return this.keeper.info(); }
 }
-
-export type DiskInfo = Record<string, number>;

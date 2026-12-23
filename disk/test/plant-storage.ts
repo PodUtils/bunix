@@ -29,7 +29,7 @@ const FAULTS: [string, string, string, string, string][] = [
 	["layer", "the data goes before the bits after a save", "layer.ts", "		// The bits first: without a bit, nobody looks at the data.\n		await this.flush();\n", "		this.#cut.dirty.clear();\n"],
 	["layer", "any file is accepted", "layer.ts", "if (base.id !== this.#head.base) throw", "if (false) throw"],
 	["layer", "an open accepts any file", "layer.ts", "if (base.id !== d.#head.base && base.id !== d.#head.next) throw", "if (false) throw"],
-	["layer", "a record is not checked", "pack-file.ts", "|| !checkRecord(k, p, r, PACK_SEED)) throw damaged(`the data", ") throw damaged(`the data"],
+	["layer", "a record is not checked", "pack-file.ts", "|| !checkRecord(k, p, r, this.#seed)) throw damaged(`the data", ") throw damaged(`the data"],
 	["layer", "a read that failed is kept", "pack-file.ts", "piece.data.catch(() => { this.#pieces = this.#pieces.filter((p) => p !== piece); });", "piece.data.catch(() => {});"],
 	["layer", "an old program opens the changes alone", "layer.ts", "segment: spec.segment, refuse: LAYER,", "segment: spec.segment,"],
 	["folder-copy", "an update does not make the checkpoint durable", "folder-copy.ts", "		d.keeper.secure();\n", ""],
@@ -45,7 +45,7 @@ const FAULTS: [string, string, string, string, string][] = [
 const { values: v, positionals } = parseArgs({ allowPositionals: true, options: { part: { type: "string", default: "1/1" } } });
 const root = join(import.meta.dirname, ".."), [part, parts] = v.part.split("/").map(Number) as [number, number];
 const run = (dir: string, test: string) => {
-	const r = spawnSync(process.execPath, ["--test", "--test-timeout=40000", join(dir, `test/${test}.test.ts`)], { encoding: "utf8" });
+	const r = spawnSync(process.execPath, ["--test", "--test-force-exit", "--test-timeout=40000", join(dir, `test/${test}.test.ts`)], { encoding: "utf8" });
 	const names = new Set([...r.stdout.matchAll(/^✖ (.*) \(/gm)].map((m) => m[1]!));
 	return r.status && !names.size ? ["the tests stopped with an error"] : [...names];
 };

@@ -44,6 +44,16 @@ const FAULTS: [string, string, string, string][] = [
 	["a write takes the space of the collector", "disk.ts", "			if (this.#keeper!.making) return this.#keeper!.makeSpace();\n", ""],
 	["a damaged segment stops the writes on a full host", "keeper.ts", "				if (errorName(e) === \"CorruptDiskError\") {\n					// The", "				if (false) {\n					// The"],
 	["an old disk stays because a worker ends now", "home.ts", "errorName(e) !== \"DiskInUseError\" || i === 40", "true"],
+	["an old state stays because the newest checkpoint is not durable", "keeper.ts", "		this.secure();\n		for (const i of dead)", "		for (const i of dead)"],
+	["a start does not repair the slots of the superblock", "disk.ts", "if (!found.both) ", "if (false) "],
+	["a start does not repair the slots of the reference", "home.ts", "			cur.secure();\n			if (disk.size", "			if (disk.size"],
+	["the new disk goes away after an error of the reference", "home.ts", "		this.#ref = { ...this.#ref, dir };\n		this.#ref = writeSlots(this.#c, this.#c.buffers[0]!, MAGIC, this.#file, this.#ref);", "		this.#ref = writeSlots(this.#c, this.#c.buffers[0]!, MAGIC, this.#file, { ...this.#ref, dir });"],
+	["a switch leaves the mark of an import", "home.ts", "				d.store.writeSuper({ staged: false });\n", ""],
+	["the lock ends before the removal", "home.ts", "if (this.#cleaning) this.#cleaning.finally(() => this.#file.close());\n		else this.#file.close();", "this.#file.close();"],
+	["a switch goes over a disk that it cannot read", "home.ts", "if (![\"CorruptDiskError\", \"NoDiskError\"].includes(errorName(e))) throw e;", "if (errorName(e) === \"UnsupportedDiskError\") throw e;"],
+	["a request behind the end of the disk", "disk.ts", "off + len <= this.size", "true"],
+	["records of all images have the same seed", "pack.ts", "new DataView(head.buffer, head.byteOffset).getUint32(8, true);", "head.length * 0;"],
+	["a full host copies before it empties", "keeper.ts", "!this.holds && this.collector.dead().length ? [] : this.collector.pick(ONE)", "this.collector.pick(ONE)"],
 	["a copy has the id of its parent", "disk.ts", "id: newId(), machine: f.machine", "id: f.parent?.id ?? newId(), machine: f.machine"],
 ];
 
@@ -51,7 +61,7 @@ const { values: v, positionals } = parseArgs({ allowPositionals: true, options: 
 const root = join(import.meta.dirname, "..");
 /** The names of the unit tests that fail. */
 function units(dir: string): string[] {
-	const r = spawnSync(process.execPath, ["--test", "--test-timeout=60000", ...["recovery", "space", "version", "copy", "disk", "home"].map((n) => join(dir, `test/${n}.test.ts`))], { encoding: "utf8" });
+	const r = spawnSync(process.execPath, ["--test", "--test-force-exit", "--test-timeout=60000", ...["recovery", "space", "version", "copy", "disk", "home"].map((n) => join(dir, `test/${n}.test.ts`))], { encoding: "utf8" });
 	const names = new Set([...r.stdout.matchAll(/^✖ (.*) \(/gm)].map((m) => m[1]!));
 	return r.status && !names.size ? ["the tests stopped with an error"] : [...names];
 }

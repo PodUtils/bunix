@@ -6,7 +6,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { SegDevice } from "../src/device.ts";
 import { SegDisk, type DiskOptions } from "../src/disk.ts";
+import { CLUSTER } from "../src/format.ts";
 import { exportDisk, importDisk } from "../src/image.ts";
+import { checkImage } from "../src/pack.ts";
 import type { Point } from "../src/super.ts";
 import { BLOCK, dataOf } from "./history.ts";
 import { ModelDir } from "./model.ts";
@@ -195,4 +197,19 @@ for (const [what, less] of [["one part", 0], ["both parts", SEGMENT + BLOCK]] as
 	const e = await SegDisk.open(dir.mount(), OPTS);
 	assert.deepEqual(new SegDevice(e).snapshotState(), state);
 	assert.ok(!Buffer.compare(await all(e), want));
+});
+
+test("a record of a different image, or of a later state, is damage", async () => {
+	const { d } = await make(), out: Uint8Array<ArrayBuffer>[] = [];
+	for (let op = 1; op <= 2; op++) {
+		for (let c = 0; c < 4; c++) await d.write(c * CLUSTER, [crypto.getRandomValues(new Uint8Array(BLOCK))]);
+		await d.flush();
+		out.push(await collect(exportDisk(d)));
+	}
+	const [a, b] = out as [Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>], first = 64 + new DataView(a.buffer).getUint32(24, true), len = 4160;
+	assert.equal(a.length, b.length);
+	assert.equal(a.length, first + 4 * len + 64);
+	for (const x of [a, b]) await checkImage(stream(x));
+	a.set(b.subarray(first + len, first + 2 * len), first + len);
+	await assert.rejects(checkImage(stream(a)), { name: "CorruptDiskError" });
 });

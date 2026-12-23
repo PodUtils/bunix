@@ -278,7 +278,7 @@ async function fill(be: Backend, r: DiskRef, dir: UserDir, x: CopyIndex, onProgr
 		await open(SUPER);
 		await be.syncNames();
 		writeSuper(c, c.buffers[1]!, files.get(SUPER)!, {
-			seq: 0, refuse: x.disk.refuse, ignore: 0, id: newId(), machine: r.machine, uid: x.disk.uid, size: x.disk.size, segment: x.disk.segment, complete: true,
+			seq: 0, refuse: x.disk.refuse, ignore: 0, id: newId(), machine: r.machine, staged: true, uid: x.disk.uid, size: x.disk.size, segment: x.disk.segment, complete: true,
 			gen: 0, parent: x.disk.point, identity: x.disk.identity, created: Date.now(),
 		});
 	} finally {

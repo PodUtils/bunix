@@ -32,6 +32,7 @@ const EN = {
 	moves: "Linux moves to this tab",
 	opens: "Linux opens from the file",
 	older: "Linux opens in the version of the page that made it",
+	olderBroken: "There is a Linux from an older version of this site in this browser, and its description cannot be read now. Nothing of it was changed. Load the page again. A new Linux does not touch it.",
 	erased: "Linux is erased",
 	cannotStart: "Linux cannot start here yet",
 	failed: "Linux could not start",

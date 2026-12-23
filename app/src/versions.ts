@@ -5,8 +5,8 @@
 // each image that no machine of its own form needs. So the two never share a
 // directory:
 //
-//   the first public versions (protocol 1)   machines/, c/, the cache "bunix-content"
-//   this one                                 machines-2/, images/, the cache "bunix-parts"
+//   the first public versions (protocol 1)   machines/, c/, the caches "bunix-content" and "bunix-page-..."
+//   this one                                 machines-2/, images/, the caches "bunix-parts" and "bunix-shell-..."
 //
 // A later page that changes the form of a record, or of what is beside it,
 // takes new names too.
@@ -17,6 +17,8 @@ import { isId, type MachineId } from "./machines.ts";
 import { isDigest, type Digest, type Release } from "./release.ts";
 
 const MACHINES = "machines", IMAGES = "c", CACHE = "bunix-content";
+/** The caches of the old pages themselves. Their service worker removes each other cache with this start. */
+const PAGES = "bunix-page-";
 
 type Dir = FileSystemDirectoryHandle;
 type Listed = Dir & { keys(): AsyncIterable<string> };
@@ -39,16 +41,12 @@ interface Version {
 
 const gone = (e: unknown) => (e as Error)?.name === "NotFoundError";
 
-async function read(dir: Dir, name: string): Promise<Record<string, unknown> | null> {
-	try {
-		return JSON.parse(await (await (await dir.getFileHandle(name)).getFile()).text()) as Record<string, unknown>;
-	} catch {
-		return null;
-	}
-}
-
-/** The machines of the first public versions, the last used one first. This only reads. */
-export async function oldMachines(root: Dir): Promise<OldMachine[]> {
+/**
+ * The machines of the first public versions, the last used one first. This
+ * only reads. `bad` gets the id of each machine whose record cannot be read:
+ * its disk can still be there.
+ */
+export async function oldMachines(root: Dir, bad: (id: MachineId) => void = () => {}): Promise<OldMachine[]> {
 	const out: OldMachine[] = [];
 	let top: Listed;
 	try {
@@ -59,22 +57,39 @@ export async function oldMachines(root: Dir): Promise<OldMachine[]> {
 	}
 	for await (const id of top.keys()) {
 		if (!isId(id)) continue;
-		const r = await read(await top.getDirectoryHandle(id), "machine.json");
+		let r: Record<string, unknown> | null = null;
+		try {
+			r = JSON.parse(await (await (await (await top.getDirectoryHandle(id)).getFileHandle("machine.json")).getFile()).text()) as Record<string, unknown> | null;
+		} catch (e) {
+			// Without a record it is work that was cut.
+			if (!gone(e)) bad(id);
+		}
 		if (r?.state === "ready") out.push({ id, used: Number(r.used) || 0, protocol: 1, release: isDigest(r.release) ? r.release : null });
 	}
 	return out.sort((a, b) => b.used - a.used);
 }
 
-/** Remove what the old versions kept for their machines, when none of these is left. */
-export async function dropOldContent(root: Dir, store: Pick<CacheStorage, "delete"> = caches): Promise<void> {
+/** For how long no old machine must be there before the content of the old versions goes (ms). */
+const EMPTY_MS = 30 * 86_400_000;
+
+/**
+ * Remove what the old versions kept for their machines, a month after the
+ * last of these. Not at once: an old page that is open can make a machine at
+ * any moment, and it knows no lock that would tell us. `since`: when a visit
+ * first saw no old machine, or null. The result is the new value of it.
+ */
+export async function dropOldContent(root: Dir, since: number | null, store: Pick<CacheStorage, "delete" | "keys"> = caches, now = Date.now()): Promise<number | null> {
 	try {
 		// A directory without a record can be a machine that the old page makes now.
-		for await (const _ of (await root.getDirectoryHandle(MACHINES) as Listed).keys()) return;
+		for await (const _ of (await root.getDirectoryHandle(MACHINES) as Listed).keys()) return null;
 	} catch (e) {
 		if (!gone(e)) throw e;
 	}
-	await store.delete(CACHE);
+	if (since === null || since > now) return now;
+	if (now - since < EMPTY_MS) return since;
+	for (const k of await store.keys()) if (k === CACHE || k.startsWith(PAGES)) await store.delete(k);
 	await root.removeEntry(IMAGES, { recursive: true }).catch((e) => { if (!gone(e)) throw e; });
+	return since;
 }
 
 /** Whether this page speaks to the runtime of the release. */

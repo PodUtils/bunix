@@ -4,6 +4,7 @@
 // a frame from the network. After a kill the next visit goes on from it.
 //
 //	IMAGE=(name of the image in $IMG) node test/park.ts [visits]
+//	JOBS=1: the image can name the jobs of the user, so the page asks it
 //
 // The proof that it is the same machine is a random value that only a shell
 // variable has: a new shell can read each file, but not this.
@@ -151,7 +152,7 @@ try {
 		if (how === "kill") b.kill("browser");
 		await b.close();
 		b = await Browser.launch(profile);
-		const t0 = performance.now(), rep = await open(b.ctx.pages()[0]!, "&plan=1");
+		const t0 = performance.now(), rep = await open(b.ctx.pages()[0]!, `&plan=1${process.env.JOBS ? "" : "&nojobs=1"}`);
 		assert.equal(rep.how, "resumed", `visit ${i} after a ${how}: ${JSON.stringify(rep)}`);
 		await typed(`echo m$X$N,\r`, `m${secret}${n},`);
 		times.push(performance.now() - t0);

@@ -15,8 +15,7 @@ import { sleep, type Tab } from "./site.ts";
 import { words } from "../src/words.ts";
 
 const ID = "cat /etc/hostname /etc/machine-id 2>/dev/null; true";
-/** This browser has no file picker, as Brave: the page then gives a download. */
-const NO_PICKER = "delete globalThis.showSaveFilePicker;";
+const NO_PICKER = "delete globalThis.showSaveFilePicker; delete globalThis.showOpenFilePicker;";
 /** A program that only the memory knows. */
 const COUNTER = "nohup sh -c 'i=0; while :; do i=$((i+1)); echo $i >/run/count; sleep 0.1; done' >/dev/null 2>&1 &";
 const counter = async (t: Tab) => Number(await t.must("cat /run/count 2>/dev/null || echo -1"));
@@ -43,8 +42,8 @@ async function open(t: Tab, file: string, yes = true): Promise<void> {
 	}
 	await (await pick).setFiles(file);
 	if (!yes) return;
-	await wait(() => t.p.evaluate("document.getElementById('d-ask').open"), "the question before a file is opened");
-	await t.p.click("#ask-yes");
+	await wait(() => t.p.evaluate("document.getElementById('d-open').open"), "the question before a file is opened");
+	await t.p.click("#open-ok");
 }
 
 async function save(x: Bench, t: Tab, kind: "whole" | "small"): Promise<string> {
@@ -84,13 +83,12 @@ async function elsewhere(x: Bench): Promise<Tab> {
 }
 
 const drop = (...files: string[]) => files.forEach((f) => rmSync(f, { force: true }));
-const BAD = /^This file is not a complete saved Linux/;
 
 await main({
 	/** Open a file in another browser, and beside a machine that runs. Erase is an act of its own, for one machine. */
 	open: { async run(x) {
 		const a = await saved(x);
-		let t = await elsewhere(x);
+		const t = await elsewhere(x);
 		await open(t, a.whole);
 		let r = await t.waitRunning();
 		x.eq(r.how, "booted", "the machine of the file");
@@ -101,13 +99,14 @@ await main({
 		await t.must(COUNTER);
 		const first = await t.p.evaluate("bunix.record.id") as string;
 		await open(t, a.small, false);
-		await wait(() => t.p.evaluate("document.getElementById('d-ask').open"), "the question");
-		x.match(await t.p.textContent("#d-ask"), /can't reach this PC or your other copies of Linux/);
-		await t.p.click("#d-ask button[value=close]");
+		await wait(() => t.p.evaluate("document.getElementById('d-open').open"), "the question");
+		x.ok((await t.p.textContent("#d-open"))?.includes(words.openWarning), "the warning before opening a copy");
+		await t.p.click("#d-open button[value=close]");
 		x.eq(await places(t), 1, "machines after a No");
 		await open(t, a.small);
 		await wait(async () => await t.p.evaluate("bunix.record.id") !== first, "the other machine");
 		r = await t.waitRunning();
+		const second = await t.p.evaluate("bunix.record.id") as string;
 		// PC is the place of the image for folders of the PC.
 		x.eq(await t.must("ls /home/user | grep -v '^PC$'"), "big", "the machine of the file");
 		x.eq(await count(t), 2, "machines");
@@ -124,10 +123,10 @@ await main({
 		x.match(await t.p.textContent("#d-ask"), /nobody can bring them back/);
 		await t.p.click("#ask-yes");
 		await wait(async () => await t.view() !== "machine", "the machine goes away");
-		x.ok((await t.waitRunning()).how !== "resumed", "a new machine after an erase");
-		x.ok(await t.must(ID) !== a.id, "it has a new identity");
-		x.eq(await count(t), 2, "one machine went, a new one came, and the other one stays");
-		x.ok(!(await t.p.evaluate("bunix.machines.list().then((l) => l.map((r) => r.id).join())") as string).includes(first), "the machine that the user erased");
+		await t.waitRunning();
+		x.eq(await t.p.evaluate("bunix.record.id"), second, "the surviving machine opens");
+		x.eq(await count(t), 1, "only the surviving machine remains");
+		x.eq(await t.must("sha256sum </home/user/big"), a.sum, "its file is still there");
 		drop(a.small, a.whole);
 	} },
 
@@ -145,18 +144,28 @@ await main({
 		const lie = (o: object, f: Partial<Forged> = {}) => Buffer.from(forge({ head: { about: { ...about, ...o }, sections: [{ kind: "disk", ...placesOf([pack])[0] }] }, body: [pack], ...f }));
 		const before = await places(t);
 		for (const [what, bytes, want, asks] of [
-			["half of the file", all.subarray(0, all.length >> 1), BAD], ["a changed byte in the head", flip(all, all.length - 100), BAD], ["a changed byte in the disk", flip(all, disk.at + (disk.bytes >> 1)), BAD, true],
-			["a changed byte in the image", flip(big, h.sections.image!.at + (h.sections.image!.bytes >> 1)), BAD, true], ["another file", Buffer.from("hello, this is a text"), BAD],
-			["a head of 4 GB", lie({}, { headBytes: 0xffffffff }), BAD], ["a script as the system", lie({ system: evil }), BAD], ["a path as the image", lie({ image: "../../../sw.js" }), BAD],
-			["a script as the time", lie({ saved: evil }), BAD], ["a path as the machine", lie({ machine: { ...about.machine, id: "../../machines" } }), BAD],
-			["an image that nobody has", lie({ image: other }), /version of the system that this site does not have/, true],
-			["a newer file", lie({}, { magic: "BUNIX-3\n" }), /newer version of this site/], ["a file that asks for a new feature", lie({}, { refuse: 4 }), /newer version of this site/],
-			["a file of an old test version", oldFile(evil), /old test version/],
-			["another disk than the head says", foreignDisk(about, pack), /not of this Linux|not a complete saved Linux/, true],
-		] as [string, Buffer, RegExp, boolean?][]) {
+			["half of the file", all.subarray(0, all.length >> 1), words.badFile],
+			["a changed byte in the head", flip(all, all.length - 100), words.badFile],
+			["a changed byte in the disk", flip(all, disk.at + (disk.bytes >> 1)), words.badFile, true],
+			["a changed byte in the image", flip(big, h.sections.image!.at + (h.sections.image!.bytes >> 1)), words.badFile, true],
+			["another file", Buffer.from("hello, this is a text"), words.badFile],
+			["a head of 4 GB", lie({}, { headBytes: 0xffffffff }), words.badFile],
+			["a script as the system", lie({ system: evil }), words.badFile],
+			["a path as the image", lie({ image: "../../../sw.js" }), words.badFile],
+			["a script as the time", lie({ saved: evil }), words.badFile],
+			["a path as the machine", lie({ machine: { ...about.machine, id: "../../machines" } }), words.badFile],
+			["an image that nobody has", lie({ image: other }), words.missingParts, true],
+			["a newer file", lie({}, { magic: "BUNIX-3\n" }), words.newerFile],
+			["a file that asks for a new feature", lie({}, { refuse: 4 }), words.newerFile],
+			["a file of an old test version", oldFile(evil), words.olderFile],
+			["another disk than the head says", foreignDisk(about, pack), [words.otherDisk, words.badFile], true],
+		] as [string, Buffer, string | string[], boolean?][]) {
 			writeFileSync(file, bytes);
 			await open(t, file, asks ?? false);
-			await wait(async () => want.test(await said(t)), `the notice for ${what}: ${await said(t)}`);
+			await wait(async () => {
+				const message = await said(t);
+				return [want].flat().some((s) => message.includes(s));
+			}, `the notice for ${what}`);
 			await t.p.click("#notice button");
 			x.eq([await count(t), await places(t)], [1, before], `machines after ${what}`);
 		}
@@ -185,7 +194,7 @@ await main({
 
 		// The site lists the old release now, as each publishing does.
 		const old = readSite(now), list = `${other}/releases.json`, was = JSON.parse(readFileSync(list, "utf8")) as Published;
-		writeFileSync(list, JSON.stringify({ ...was, releases: [...was.releases, old.site.release], images: { ...was.images, [old.system.image]: old.site.release } }));
+		writeFileSync(list, JSON.stringify({ ...was, releases: [...was.releases, old.site.release], images: { ...was.images, [old.system.image]: old.site.release } }), "utf8");
 		x.s.options.first = (_, res, path) => {
 			const f = /^\/(c\/[0-9a-f]{64}\/[^/]+)$/.exec(path)?.[1];
 			if (!f || show.has(f) || !path.includes(old.system.image) && !path.includes(old.site.release)) return false;
@@ -205,7 +214,7 @@ await main({
 	both: { async run(x) {
 		const a = await saved(x), t = await elsewhere(x);
 		await open(t, a.whole);
-		await wait(async () => /^Opening the file/.test(await said(t)), "the import");
+		await wait(async () => (await said(t)).startsWith(words.opening), "the import");
 		await t.p.evaluate("void bunix.first()");
 		await wait(async () => await count(t) === 2, "both machines", 120_000);
 		await t.waitRunning();
@@ -227,7 +236,7 @@ await main({
 		const a = await saved(x);
 		let { t } = a;
 		await open(t, a.whole);
-		await wait(async () => /^Opening the file/.test(await said(t)) && await places(t) === 2, "the import");
+		await wait(async () => (await said(t)).startsWith(words.opening) && await places(t) === 2, "the import");
 		x.b.kill("browser");
 		await x.b.gone();
 		await x.browser();

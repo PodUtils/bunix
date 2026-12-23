@@ -74,9 +74,9 @@ export interface VmHooks {
 	/** Open the writable disk. Default: the OpfsDisk of the SDK. The disk must obey GuardedDisk. */
 	openData?(cfg: VmConfig, log: (m: string) => void): Promise<HostDisk>;
 	/** More devices and other options of createKernel. They must be the same at each start, because a snapshot fits only the same devices. */
-	options?(cfg: VmConfig): Partial<CreateKernelOptions>;
+	options?(cfg: VmConfig, restored: boolean, saved?: unknown): Partial<CreateKernelOptions>;
 	/** The kernel runs: it was booted or restored. */
-	started?(vm: Vm): void;
+	started?(vm: Vm, restored: boolean): void;
 	/** Disks after the writable one. */
 	moreDisks?(cfg: VmConfig, log: (m: string) => void): Promise<HostDisk[]>;
 	/** Where the bytes of the image come from. Default: one file at VmConfig.image.url. */

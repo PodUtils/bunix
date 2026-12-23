@@ -18,6 +18,7 @@ import { newId, type DiskRef } from "../../disk/src/machine.ts";
 import { CodedError, type Code } from "../../mem/src/codes.ts";
 import type { Recipe } from "./setup/recipe.ts";
 import type { SetupRecord } from "./setup/state.ts";
+import type { StorageChoice } from "./storage.ts";
 import { digestOf, isDigest, parseRelease, type Digest, type Release } from "./release.ts";
 
 export type MachineId = string;
@@ -53,6 +54,8 @@ export interface MachineRecord {
 	recipe?: Recipe;
 	/** Where setup is. Not there: the machine is complete. */
 	setup?: SetupRecord | null;
+	/** Limits, the file that it runs from, its copy and its folders. */
+	storage?: StorageChoice;
 	/** How many visits went on from the saved memory, and how many started from the disk. */
 	visits: { resumed: number; started: number };
 	/** What really started, from the guest itself. */
@@ -299,6 +302,19 @@ export class Machines {
 	async goBack(r: MachineRecord, refused: Digest | null = r.release): Promise<MachineRecord | null> {
 		if (!r.previous || !(await this.release(r.id, "previous"))) return null;
 		return this.change(r, { release: r.previous, previous: null, refused });
+	}
+
+	async bytesOf(id: MachineId, dir: string): Promise<number> {
+		let n = 0;
+		try {
+			const folder = await (await this.#dir(id)).getDirectoryHandle(dir);
+			for await (const h of (folder as unknown as { values(): AsyncIterable<FileSystemHandle> }).values()) {
+				if (h.kind === "file") n += (await (h as FileSystemFileHandle).getFile()).size;
+			}
+		} catch (e) {
+			if (!missing(e)) throw e;
+		}
+		return n;
 	}
 
 	/**

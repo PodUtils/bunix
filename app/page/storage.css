@@ -1,0 +1,91 @@
+/* SPDX-License-Identifier: 0BSD */
+#d-storage input[type=number] {
+	box-sizing: border-box;
+	width: 6rem;
+	max-width: 100%;
+	padding: .35em .5em;
+	border: 1px solid;
+	border-radius: .35em;
+	font: inherit;
+	color: inherit;
+	background: inherit;
+}
+
+.bar {
+	display: flex;
+	height: .75rem;
+	overflow: hidden;
+	border: 1px solid;
+	border-radius: .375rem;
+}
+
+.bar span,
+.parts li::before {
+	background-color: currentColor;
+}
+
+[data-part=image]::before,
+.bar [data-part=image] {
+	opacity: .55;
+}
+
+[data-part=memory]::before,
+.bar [data-part=memory] {
+	opacity: .3;
+}
+
+.parts,
+.folders {
+	list-style: none;
+	padding: 0;
+	margin: .5rem 0;
+}
+
+.parts li {
+	display: grid;
+	grid-template-columns: 1rem minmax(0, 1fr) auto;
+	align-items: center;
+	gap: .5rem;
+	font-variant-numeric: tabular-nums;
+}
+
+.parts li::before {
+	content: "";
+	width: .7rem;
+	height: .7rem;
+	border-radius: .15rem;
+}
+
+.folders li {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	gap: 0 .75rem;
+	align-items: center;
+	padding: .4rem 0;
+	border-bottom: 1px solid;
+	overflow-wrap: anywhere;
+}
+
+.folders .quiet {
+	grid-row: 2;
+	font-size: .9em;
+}
+
+.folders button {
+	grid-row: 1 / 3;
+	grid-column: 2;
+}
+
+:is(#d-storage, #d-folders, #d-open, #d-copy) {
+	max-height: calc(100% - 2rem);
+	overflow: auto;
+}
+
+:is(#d-storage, #d-folders, #d-open, #d-copy) > .row:last-child {
+	position: sticky;
+	bottom: 0;
+	z-index: 1;
+	margin-bottom: 0;
+	padding-block: .75rem;
+	background-color: inherit;
+}

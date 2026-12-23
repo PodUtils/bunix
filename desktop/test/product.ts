@@ -142,10 +142,11 @@ try {
 		assert.equal((await user("systemctl --user is-active web-desktop.target graphical-session.target web-desktop-x web-desktop-wm web-desktop-agent")).trim(), "active\n".repeat(5).trim());
 	});
 	await check("environment", async () => {
-		// Programs of the desktop get the settings of the unit of X. Without the last one, letters overtake clicks.
+		// Programs of the desktop get the settings of the unit of X.
 		await d.sh(`${SCRIPT} run -- sh -c 'env >/tmp/env'`);
 		const env = await d.until("the environment", async () => { const e = await d.sh("cat /tmp/env"); return e.includes("DISPLAY=") ? e : ""; }, 10_000);
-		for (const v of ["DISPLAY=:0", "XDG_SESSION_TYPE=x11", "GDK_CORE_DEVICE_EVENTS=1"]) assert.ok(env.includes(`${v}\n`), `${v} is not in ${env}`);
+		assert.ok(!env.includes("GDK_CORE_DEVICE_EVENTS"), "GTK programs use XInput 2");
+		for (const v of ["DISPLAY=:0", "XDG_SESSION_TYPE=x11"]) assert.ok(env.includes(`${v}\n`), `${v} is not in ${env}`);
 	});
 	await check("menu", clickStart);
 	await check("menu-after-restart", async () => {
@@ -216,8 +217,8 @@ try {
 		await d.sh("pkill evshow");
 		return `${want.length} events and a delayed acknowledgement`;
 	});
-	await check("click-then-type", async () => {
-		// The speed of a fast person, while a program takes the CPU: each letter is where the click was.
+	// The speed of a fast person, and as fast as the browser can send it, while a program takes the CPU: each letter is where the click was.
+	for (const [name, wait, between] of [["click-then-type", 100, 60], ["click-then-type-fast", 0, 0]] as const) await check(name, async () => {
 		const lines = 14, want: string[] = Array(lines).fill("");
 		await freshEditor();
 		for (let i = 0; i < lines; i++) await d.page.keyboard.press("Enter");
@@ -226,10 +227,10 @@ try {
 		for (let i = 0; i < 30; i++) {
 			const at = (i * 5) % lines, c = "abcdefghij"[i % 10]!;
 			await d.page.mouse.click(400, 66 + at * 19);
-			await sleep(100);
+			await sleep(wait);
 			for (let n = 0; n < 2; n++) {
 				await d.page.keyboard.press(c);
-				await sleep(60);
+				await sleep(between);
 			}
 			want[at] += c + c;
 		}
@@ -237,6 +238,15 @@ try {
 		await d.eval("lab.calm(700, 0.3)");
 		const text = `${want.join("\n")}\n`, got = await copyAll((s) => s === text);
 		assert.equal(got.replaceAll("\n", "|"), text.replaceAll("\n", "|"));
+	});
+	// GTK takes a pointer with absolute places for a touch screen, if its name does not say what it is: then a click waits.
+	await check("pointer-is-a-mouse", async () => {
+		assert.match(await user("xinput list --name-only"), /^web pointer$/m);
+		assert.equal((await user(`python3 -c '
+import gi
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gdk
+print(*sorted({d.get_source().value_nick for d in Gdk.Display.get_default().get_default_seat().get_slaves(Gdk.SeatCapabilities.ALL_POINTING)}))'`)).trim(), "mouse");
 	});
 	await check("german-layout", async () => {
 		await freshEditor();

@@ -200,7 +200,7 @@ await main({
 		await saved(t, x);
 	} },
 	paste: { run: (x) => replaceDuringSave(x, "This paragraph arrived during a save.\nIt belongs in the editor exactly once.") },
-	pasteIncr: { run: (x) => replaceDuringSave(x, "Each row must arrive before the tail.\n".repeat(6600)) },
+	"paste-long": { run: (x) => replaceDuringSave(x, "Each row must arrive before the tail.\n".repeat(6600)) },
 	/** Each drop names the file Linux actually created. */
 	drop: { async run(x) {
 		const { t } = await begin(x);

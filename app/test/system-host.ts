@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: 0BSD
-// The third host of the system tests (web/test/system/run.mjs --host page):
+// The third host of the system tests (podos, web/test/system/run.mjs --host page):
 // each machine runs in the real page of the product, started as a user
 // starts it. The page has one machine for each origin, so each disk of a
 // test gets an origin of its own: http://NAME.localhost.

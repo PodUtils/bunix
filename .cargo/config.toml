@@ -1,0 +1,5 @@
+# `cargo todo check` reads the record in TODO/; `cargo todo set T-NNN
+# STATUS` moves a status and derives the counts; `cargo todo next` gives the
+# next free id (TODO/RULES.md).
+[alias]
+todo = "run -q --locked -p bunix-todo --"

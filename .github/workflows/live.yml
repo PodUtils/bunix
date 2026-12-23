@@ -1,0 +1,35 @@
+# The public site in the browsers that a user has: Chrome and Edge on Windows.
+# Each day, and by hand after a deployment (deploy/README.md).
+name: live
+
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: The address to test
+        type: string
+        default: https://bunix.ajam.dev/
+  schedule:
+    - cron: "49 4 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: A new user in Chrome and in Edge
+        shell: bash
+        env:
+          URL: ${{ inputs.url || 'https://bunix.ajam.dev/' }}
+        run: |
+          npm install --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.66.1
+          node scripts/live-test.mjs "$URL" chrome msedge

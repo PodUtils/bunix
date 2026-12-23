@@ -71,7 +71,7 @@ The Tailscale client of unkernel needs no part of this directory. It is a `tunne
 ## Tests
 
 ```sh
-npm ci --ignore-scripts
+npm ci --ignore-scripts                         # at the root of the repository
 npm run typecheck
 npm test                                        # in memory, and with real sockets
 UNKERNEL_DISTRO=/path/alpine.erofs npm test     # and with a real Linux guest
@@ -79,7 +79,7 @@ UNKERNEL_DISTRO=/path/alpine.erofs npm test     # and with a real Linux guest
 
 ## Bench
 
-`bench/run.ts CASE KIND` measures in headless Chromium, on Linux only (it reads `/proc`). It needs `node node_modules/esbuild/install.js` once, a Chromium of Playwright, and `DISTROS`, the directory of `alpine.erofs`.
+`bench/run.ts CASE KIND` measures in headless Chromium, on Linux only (it reads `/proc`). It needs `node ../node_modules/esbuild/install.js` once, a Chromium of Playwright, and `DISTROS`, the directory of `alpine.erofs`.
 
 * `CASE`: `memory`, `download`, `slow`, `raw`, `latency`, `many`, `stalled`, `edges`, `packages`, `cut`, `lost`, `compare`, `script`, `failover`. On a machine with other work, only `compare` can show a small difference: it changes the way or the MTU between the downloads of one guest.
 * `KIND`: `upstream` (the Wisp client of unkernel alone), `wisp` (the same client behind `wisp()`), `tailscale` (`TAILSCALE` has its settings in JSON), `forward` (the live relay of `RELAY` and the other hosts of `HOSTS`; it makes a token and prints none).

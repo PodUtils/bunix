@@ -1,0 +1,126 @@
+# bunix
+
+A real Linux in a browser tab: Debian 13 with systemd, its package manager
+and its services. A person opens a page and has it. Nothing is installed,
+and the state stays on the disk of that person.
+
+The kernel is Linux 7.3, compiled to wasm with a real memory management
+unit (from [unkernel](https://github.com/pithings/unkernel), built and
+patched by [podos](https://github.com/PodUtils/podos)). Only the programs of
+the guest are emulated.
+
+## Status
+
+**In work: there is no release.** All that is public now is for tests.
+Paths, names and formats change without a migration until the first beta
+([docs/before-beta.md](docs/before-beta.md)).
+[TODO/PROGRESS.md](TODO/PROGRESS.md) has the state and the order of the
+work.
+
+## What works now
+
+The numbers of this table come from Linux servers (Xeon with 8 shared
+processors, Chromium 161 without a window, 2026-12-23). They are single runs
+if a line does not say more.
+
+| Part | State |
+| --- | --- |
+| systemd | It boots with no failed unit. 13 groups of checks (sockets, timers, control groups, sandbox options, sessions, journal, containers, `apt`): 12 pass. `IOWeight=` does not work, because the kernel has no scheduler with weights. |
+| Start | A new user gets a started machine with a new identity: 2.4 to 3.2 s to the prompt, from a local server. The time of the download comes on top. A cold boot takes about 5 s (measured in Node). |
+| Disk | A compressed log in the storage of the browser. A simulator, kills of the browser and replayed power cuts test it. |
+| Memory | After a job of 300 MB in the guest, the tab goes from 661 MiB back to 103 MiB within 60 s, with a pause of 0.4 s. |
+| Snapshots | 270 random kills of the tab or the browser gave no damaged file system and no wrong state. |
+| Network | The guest has a network card, DNS and TCP. The way out goes through the public relay of `PodUtils`. It is in work (`T-011`). |
+| Desktop | A first version shows the screen of the guest. It is not joined with the page (`T-013`). |
+
+## How fast it is
+
+The kernel is fast. Programs that compute are slow, because they are
+emulated. Time against the same program native on the same PC (Windows
+Server 2022, Xeon 8559C with 2 processors, Edge 159 without a window, median
+of 7 runs, the kernel of upstream without our translator):
+
+| Task | Times slower than native |
+| --- | --- |
+| CoreMark | 8.6 |
+| SQLite (speedtest1) | 7.2 |
+| gzip | 8.7 |
+| sha256sum | 4.5 |
+
+* On the same PC, the first import of `json`, `ssl` and `asyncio` in Python
+  takes 2.2 s, and the tab needs 108 MiB more than an empty tab at the
+  prompt.
+* The start of a small program takes 0.7 to 1.0 ms for BusyBox (the same
+  Windows server, the kernel in Node), and about 3 ms for an empty program
+  in the page (the Linux server, 2 processors).
+* A translator that prepares the code of common programs makes CoreMark 2.1
+  times and a loop in `bash` 3 times faster. This was measured in Chromium
+  161 on the Linux server, in a test harness. It is not part of the product
+  (`T-012`). `docs/design.md` gives the upper limits.
+
+## Limits
+
+* The browser must have JSPI. Chrome and Edge 137 or later have it. Only
+  Chromium and Edge are tested. Brave, Firefox and Safari are not tested.
+* Edge with "enhanced security" blocks the kernel: in the strict mode on each
+  site, and in the balanced mode on a site that is new to the user. The page
+  explains how to make an exception for it.
+* No laptop with 4 GB is measured.
+* The browser can delete the data of a site when the disk of the PC is full
+  and the page has no permission to keep it. Save the machine to a file if
+  it matters.
+* No graphics acceleration is tested.
+
+## Try it
+
+The test site is <https://bunix.ajam.dev>. Do not keep anything in it that
+you need: an update can make a machine unusable. The first start gets about
+50 MB.
+
+A release will be an archive of static files with a small server script:
+unpack, run, open `http://localhost:8080/` (`T-005`).
+
+## Build it
+
+On Linux (x86-64) with git, Node 24 and `patch`:
+
+```sh
+sh scripts/setup.sh npm unkernel zig site chromium   # each input is pinned
+. ./scripts/cloud-env.sh
+sh app/build.sh all                                  # the site is in app/dist
+node app/serve.ts                                    # http://localhost:8080/
+sh scripts/test.sh all                               # tests that need no kernel
+node scripts/live-test.mjs http://localhost:8080/ "$CHROME"
+```
+
+`inputs.lock.json` names each input from outside: the source of the SDK, the
+kernel and the image of podos, and the compiler. Each part has a README:
+[app](app/README.md), [disk](disk/README.md), [mem](mem/README.md),
+[net](net/README.md), [bench](bench/README.md).
+
+## Report a fault
+
+Open an [issue](https://github.com/PodUtils/bunix/issues). Write the browser
+and its version, the system and its memory, what you did, and what you saw.
+Do not put passwords or a saved machine into an issue. For a security fault,
+read [SECURITY.md](SECURITY.md).
+
+## Documents
+
+* [AGENTS.md](AGENTS.md)
+* [docs/design.md](docs/design.md)
+* [docs/before-beta.md](docs/before-beta.md)
+* [docs/hosting.md](docs/hosting.md)
+* [docs/HANDOFF.md](docs/HANDOFF.md)
+* [docs/decisions.md](docs/decisions.md)
+* [docs/hosted-sessions.md](docs/hosted-sessions.md)
+* [docs/maintenance.md](docs/maintenance.md)
+* [TODO/PROGRESS.md](TODO/PROGRESS.md)
+* [TODO/ROADMAP.md](TODO/ROADMAP.md)
+* [THIRD_PARTY.md](THIRD_PARTY.md)
+* [SECURITY.md](SECURITY.md)
+
+## License
+
+0BSD ([LICENSE](LICENSE)). Parts of other projects keep their licences:
+[THIRD_PARTY.md](THIRD_PARTY.md).

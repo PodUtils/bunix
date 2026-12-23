@@ -2,15 +2,15 @@
 
 A person opens the page, clicks one button, and has a Debian system with
 systemd in the tab. This directory joins the parts: the memory (`mem/`),
-the disk (`disk/`), the network (`net/`), the kernel (`web/kernel`) and
-the image (`web/image`).
+the disk (`disk/`) and the network (`net/`) of this repository, and the kernel
+(web/kernel) and the image (web/image) of `PodUtils/podos`.
 
 ## Build and serve
 
 ```sh
 export UNKERNEL_SRC=...    # a git checkout of upstream unkernel at the pin
-export UNKERNEL_WASM=...   # unkernel.wasm of web/kernel/build.sh
-export IMAGE=...           # web-arm64.erofs of web/image/build.sh, with .cmdline and .id
+export UNKERNEL_WASM=...   # unkernel.wasm of podos, web/kernel/build.sh
+export IMAGE=...           # web-arm64.erofs of podos, web/image/build.sh, with .cmdline and .id
 export NODE_PATH_DIR=...   # node_modules with esbuild, @xterm/xterm, @xterm/addon-fit,
                            # @xterm/addon-serialize and playwright-core
 export CHROME=...          # a Chromium, for the golden machine
@@ -111,7 +111,7 @@ node app/test/e2e.ts [CASE...]            # first tabs job resume power broken f
 node app/test/limits.ts [CASE...]         # edge headers ranges full memory update
 node app/test/net.ts [CASE...]            # alone relay
 node app/test/sizes.ts [MBIT...]          # what a first visit downloads, and slow lines
-node web/test/system/run.mjs --host page ...  # the 13 system tests in the page
+node $PODOS/web/test/system/run.mjs --host page ...  # the 13 system tests of podos in the page
 ```
 
 `TEST_WORK` must not be a tmpfs. `PLANT=lie` makes `survive.ts` expect data

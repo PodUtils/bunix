@@ -4,6 +4,7 @@
 
 import { shellCache } from "./releases.ts";
 import { CodedError } from "../../mem/src/codes.ts";
+import type { Site } from "./site.ts";
 import type { Menu } from "./menu.ts";
 
 /** The bundled entry script lives in p/BUILD/. */
@@ -102,11 +103,11 @@ export function watchInstall(menu: Pick<Menu, "setInstall">, done: () => unknown
  * The page itself is in this browser, as its service worker keeps it (sw.ts,
  * NAME). A worker that is active proves nothing: its cache can be gone.
  */
-export async function shellKept(build: string, page: URL): Promise<boolean> {
+export async function shellKept({ build, shell }: Site, page: URL): Promise<boolean> {
 	const r = await navigator.serviceWorker?.getRegistration(), name = r && shellCache(r.scope) + build;
 	if (!r?.active || !name || !(await caches.has(name))) return false;
 	const c = await caches.open(name);
-	// The second one is written when the worker takes over, and it does that only with all files.
-	for (const f of ["./", "installed-at"]) if (!(await c.match(new URL(f, page).href))) return false;
-	return true;
+	// The last one is written when the worker takes over, with all files. But a single file can be gone later.
+	const has = await Promise.all([...shell, "installed-at"].map((f) => c.match(new URL(f, page).href)));
+	return has.every((h) => h);
 }

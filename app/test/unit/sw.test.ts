@@ -84,7 +84,7 @@ test("the settings of the owner of the site are the newest ones, and the kept on
 });
 
 test("the page is kept only when its files are in the cache of its service worker", async () => {
-	const w = await worker(), page = new URL(ORIGIN), kept = () => shellKept(BUILD, page);
+	const w = await worker(), page = new URL(ORIGIN), shell = (globalThis as unknown as { SHELL: string[] }).SHELL, kept = () => shellKept({ format: 1, build: BUILD, shell, release: "" }, page);
 	Object.assign(w.caches, { has: async (n: string) => (await w.caches.keys()).includes(n) });
 	let active: object | null = {};
 	Object.defineProperty(globalThis, "navigator", { configurable: true, value: { serviceWorker: { getRegistration: async () => ({ active, scope: page.href }) } } });
@@ -93,12 +93,18 @@ test("the page is kept only when its files are in the cache of its service worke
 	await w.life("install");
 	await w.life("activate");
 	assert.equal(await kept(), true);
-	assert.equal(await shellKept(OLD, page), false);
+	assert.equal(await shellKept({ format: 1, build: OLD, shell, release: "" }, page), false);
 	active = null;
 	assert.equal(await kept(), false);
 	active = {};
-	await (await w.caches.open(await w.current())).delete({ url: page.href } as Request);
-	assert.equal(await kept(), false, "the worker is active, but the page is gone");
+	const c = await w.caches.open(await w.current());
+	for (const f of [WORKER, "./"]) {
+		const url = new URL(f, page).href, r = (await c.match(url))!.clone();
+		await c.delete({ url } as Request);
+		assert.equal(await kept(), false, `the worker is active, but ${f} is gone`);
+		await c.put(url, r);
+		assert.equal(await kept(), true);
+	}
 });
 
 test("a healthy settings request needs no cache lookup", async (t) => {

@@ -129,7 +129,7 @@ export class Session extends EventTarget {
 	}
 	/** The user has work here that only the memory of the guest has. */
 	get unsaved(): boolean {
-		return this.typed && ["running", "saving"].includes(this.state) && this.system.abilities.includes("save") && (this.#saver.unsavedInput || this.machine?.state !== "parked");
+		return this.typed && !!this.machine && this.state !== "asleep" && this.system.abilities.includes("save") && (this.#saver.unsavedInput || this.machine.state !== "parked");
 	}
 
 	setRelay(relay: string[]): void {
@@ -416,7 +416,8 @@ export class Session extends EventTarget {
 	saveNow(ms: number): boolean {
 		// Its owner saves it, or it is not worth a save: nobody has to wait.
 		if (this.o.auto === false) return true;
-		return !!this.machine && ["running", "saving"].includes(this.state) && this.system.abilities.includes("save") && this.machine.saveNow(ms);
+		// Also while it opens or wakes, but the first start of a machine has nothing to save yet.
+		return !!this.machine && !(this.#fresh && this.state === "starting") && this.system.abilities.includes("save") && this.machine.saveNow(ms);
 	}
 
 	/** Write the machine to a file, while it runs. False: the guest could not write its newest changes to its disk first. A user whose drive has a fault still needs the file. */

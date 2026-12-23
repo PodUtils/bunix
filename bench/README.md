@@ -71,6 +71,19 @@ does not change Windows. A Linux host makes the files, and Windows gets a copy:
 Start a session from a shell that stays open. When the session of `ssh` ends,
 Windows cannot start new programs in it.
 
+## Before each publication: the scoreboard
+
+```sh
+node score.mjs --url URL                      # 3 rounds, 10 min; writes score.json
+node score.mjs add score.json --file SCORE.md  # one line for this version
+```
+
+It shows what a user gets: the first and the later visit, the memory at rest,
+the delay of a key, three small jobs, and if files were kept. The second command
+exits with 3 when a number is more than 10% worse than in the version before on
+the same system, when a file was lost, or when a unit failed. Then do not
+publish. It is a warning and not a verdict: 3 rounds cannot prove a small change.
+
 ## After each release: four commands
 
 ```sh

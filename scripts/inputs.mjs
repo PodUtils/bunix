@@ -52,9 +52,11 @@ const good = async (path, f) => existsSync(path) && statSync(path).size === f.si
 /** Fetch one file with its sum. A file that is there and correct stays. */
 async function fetchFile(url, path, f) {
 	if (await good(path, f)) return;
+	// Our own copy first, then the other place, in turns. A host that sends nothing must not hold up a build.
+	const from = [f.mirror, url].filter(Boolean);
 	for (let n = 1; ; n++) {
 		try {
-			const r = await fetch(url);
+			const r = await fetch(from[(n - 1) % from.length], { signal: AbortSignal.timeout(180_000) });
 			if (!r.ok) throw new Error(`HTTP ${r.status}`);
 			await pipeline(Readable.fromWeb(r.body), createWriteStream(`${path}.part`));
 			break;

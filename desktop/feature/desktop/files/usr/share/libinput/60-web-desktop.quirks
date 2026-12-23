@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: 0BSD
+# The mouse of the page has no worn-out button. Without this, libinput waits
+# for a second contact: a quick click comes up 25 ms late, behind a key that
+# the user pressed after it, and of two quick clicks one can be lost.
+[Pointer of the web page]
+MatchName=kwinput *
+ModelBouncingKeys=1

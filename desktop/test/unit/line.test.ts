@@ -160,3 +160,61 @@ test("when too much waits, nothing stays down in the guest, and the user hears i
 	assert.equal(lost, 1);
 	assert.equal(down.size, 0);
 });
+
+/** A line to an X server that says when it has taken something: give() lets it. */
+function slow() {
+	const got: string[] = [], signs: (() => void)[] = [];
+	const l = new InputLine((m) => got.push(m.t === "key" ? `${m.down ? "+" : "-"}${m.code}` : m.t === "button" ? `${m.down ? "down" : "up"}` : m.t), () => {}, () => new Promise<void>((r) => signs.push(r)));
+	const click = () => (l.send({ t: "button", code: 272, down: true }), l.send({ t: "button", code: 272, down: false }));
+	const give = async () => {
+		signs.splice(0).forEach((r) => r());
+		await wait(0);
+	};
+	return { got, l, signs, click, give, press: (c: number) => (l.send(key(c, true)), l.send(key(c, false))) };
+}
+
+test("a letter after a click waits until X has the click, and a click after a letter too", async () => {
+	const { got, press, click, give, signs } = slow();
+	click();
+	press(A);
+	click();
+	assert.deepEqual(got, ["down", "up"]);
+	await give();
+	assert.deepEqual(got, ["down", "up", "+30", "-30"]);
+	await give();
+	assert.deepEqual(got.slice(4), ["down", "up"]);
+	await give();
+	assert.equal(signs.length, 0);
+	press(A);
+	press(A);
+	assert.equal(got.length, 10, "typing alone does not wait");
+});
+
+test("a queue of the guest never gets more than it holds", async () => {
+	const { got, press, give } = slow();
+	for (let i = 0; i < 40; i++) press(A);
+	let last = 0;
+	while (got.length < 80) {
+		assert.ok(got.length > last && got.length - last <= 16, `${got.length - last} at once`);
+		last = got.length;
+		await give();
+	}
+	assert.equal(got.join(""), "+30-30".repeat(40));
+});
+
+test("the sign of an old connection does not count for the new one", async () => {
+	const { got, l, press, click, signs, give } = slow();
+	click();
+	press(A);
+	const old = signs.splice(0);
+	l.pause();
+	l.clear();
+	l.resume();
+	assert.deepEqual(got, ["down", "up", "+30", "-30"], "the new worker took all of the old one");
+	click();
+	old.forEach((r) => r());
+	await wait(0);
+	assert.equal(got.length, 4);
+	await give();
+	assert.equal(got.length, 6);
+});

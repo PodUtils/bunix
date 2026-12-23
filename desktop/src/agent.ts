@@ -25,6 +25,8 @@ export type Order =
 	| "K"
 	/** The name of a file that comes, then "D" frames (each answered with "a"), then "E". Answered with "p" PATH or "x" WHY. */
 	| "F" | "D" | "E"
+	/** Has X taken all input until now? Answered with "y". */
+	| "Y"
 	/** The answer to a file of the guest after its "e": taken, or not. "N" can come before the end too. */
 	| "T" | "N";
 
@@ -33,6 +35,8 @@ const text = new TextDecoder(), bytes = new TextEncoder();
 const WINDOW = 8;
 const PART = 64 * 1024;
 const CLIP_MS = 2000;
+/** An X server that takes no input for so long has another trouble than the order of the keys. */
+const SYNC_MS = 5000;
 /** A copy of the guest that comes this soon after the user copied or clicked is a copy of the user. A slow guest needs its time. */
 const COPY_MS = 3000;
 /** Bytes of one file of the guest, and of all that wait for the user together. */
@@ -99,6 +103,7 @@ export class Agent {
 	/** The guest speaks another version, or sent a frame that cannot be: read nothing more of this connection. */
 	#refused = false;
 	#uploads = new Map<number, Upload>();
+	#syncs = new Map<number, () => void>();
 	/** Text that a program copied without the user. */
 	#copy: string | null = null;
 	/** For each copy of the user: the time until which a copy of the guest is this one. */
@@ -144,6 +149,7 @@ export class Agent {
 		this.#copy = null;
 		this.#copies = [];
 		for (const done of [...this.#clips.values()]) done(false);
+		for (const go of [...this.#syncs.values()]) go();
 		for (const [id, u] of [...this.#uploads]) this.#fail(id, u, "the desktop ended");
 	}
 
@@ -198,6 +204,7 @@ export class Agent {
 		const u = this.#uploads.get(id), f = this.#file?.id === id ? this.#file : null;
 		switch (type) {
 			case "s": return this.#o.onSettings?.();
+			case "y": return this.#syncs.get(id)?.();
 			case "k":
 				this.holds = true;
 				return this.#clips.get(id)?.(true);
@@ -334,6 +341,21 @@ export class Agent {
 			const timer = setTimeout(() => done(false), this.#o.clipMs ?? CLIP_MS);
 			this.#clips.set(id, done);
 			this.#send("C", id, data);
+		});
+	}
+
+	/** Resolves when the X server has taken the input that was sent before this. null: this guest cannot say it. */
+	sync(): Promise<void> | null {
+		if (!this.can.has("sync")) return null;
+		const id = ++this.#id;
+		return new Promise((resolve) => {
+			const done = () => {
+				clearTimeout(timer);
+				this.#syncs.delete(id);
+				resolve();
+			}, timer = setTimeout(done, SYNC_MS);
+			this.#syncs.set(id, done);
+			this.#send("Y", id);
 		});
 	}
 

@@ -120,6 +120,13 @@ try {
 	console.log(`FAIL in round ${all.length + 1}:`, e);
 	await d.shot(`${process.env.WORK}/restore-fail.png`).catch(() => {});
 	console.log(JSON.stringify(await d.eval("[lab.log.slice(-8), lab.view.input, lab.view.agent.up]").catch(String)));
+	// Each link from the size of the window to the size of the screen.
+	const size = () => d.eval("JSON.stringify([innerWidth, innerHeight, lab.view.screen?.width, lab.view.screen?.height])").catch(String);
+	const look = () => d.sh("export DISPLAY=:0 XDG_RUNTIME_DIR=/run/user/1000; head -n 3 /sys/class/drm/card0-Virtual-1/modes; xrandr | head -n 5; ps axo pid,etimes,args | grep -E '[x]randr|[w]eb-desktop-set'; journalctl --user -b --no-pager -o short-monotonic -u web-desktop-agent | tail -n 5; tail -n 6 ~/.local/share/xorg/Xorg.0.log", "user").catch(String);
+	console.log(await size(), await look());
+	await d.sh("DISPLAY=:0 XDG_RUNTIME_DIR=/run/user/1000 /usr/lib/podos/web-desktop-set hotplug", "user").catch(String);
+	await sleep(2000);
+	console.log("after another xrandr:", await size(), await look());
 	process.exitCode = 1;
 } finally {
 	await d.close();

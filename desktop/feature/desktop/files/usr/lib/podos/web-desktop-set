@@ -6,6 +6,12 @@
 #   web-desktop-set hotplug                 the display has another best mode
 #   web-desktop-set layout LAYOUT [VARIANT] the keyboard of the user
 set -eu
+# Two calls at the same time (the page and the display ask) must not mix: the
+# one with the older list of modes would win.
+exec 9>"$XDG_RUNTIME_DIR/web-desktop.lock"
+flock 9
+# The mode can change again while xrandr reads the list.
+fit() { xrandr --output Virtual-1 --auto || { sleep 0.2; xrandr --output Virtual-1 --auto; }; }
 case "${1:-}" in
 size)
 	dpi=${4:-96}
@@ -13,9 +19,9 @@ size)
 		echo "$dpi" >"$XDG_RUNTIME_DIR/web-desktop.dpi"
 		printf 'Xft.dpi: %s\n' "$dpi" | xrdb -nocpp -merge
 	fi
-	xrandr --output Virtual-1 --auto
+	fit
 	;;
-hotplug) xrandr --output Virtual-1 --auto ;;
+hotplug) fit ;;
 layout) setxkbmap -layout "${2:-us}" -variant "${3:-}" ;;
 *) echo "usage: web-desktop-set size|hotplug|layout" >&2; exit 64 ;;
 esac

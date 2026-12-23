@@ -191,6 +191,13 @@ async function kill(x: Bench, cuts: typeof CUTS): Promise<void> {
 		await x.browser();
 		t = await open(x, "kill");
 		x.eq(await t.p.evaluate("bunix.record?.id"), id, `after the kill in ${state}: the same machine`);
+		// The last write can come before the browser is dead. Then the next visit opens the Linux that is ready.
+		if (state === "reopening" && await t.view() === "machine") {
+			await t.waitRunning();
+			x.eq(await t.p.evaluate("[bunix.record.state, bunix.record.setup ?? null]"), ["ready", null], "a finished Linux");
+			x.note("killed in reopening: it was ready already");
+			return;
+		}
 		x.eq(await page(t), "progress", `after the kill in ${state}: setup goes on by itself`);
 		x.note(`killed in ${state}: goes on at ${await step(t)}`);
 	}

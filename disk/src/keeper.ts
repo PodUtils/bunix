@@ -240,7 +240,8 @@ export class Keeper {
 			await this.#resize(0);
 			await this.#runUrgent(false);
 			try {
-				await this.#empty(this.collector.pick(ONE), undefined, false);
+				// Empty segments first: they need no copy, and a copy can take the space that is left.
+				await this.#empty(this.collector.dead().length ? [] : this.collector.pick(ONE), undefined, false);
 			} catch (e) {
 				if (this.closed) return;
 				if (errorName(e) === "CorruptDiskError") {
@@ -340,7 +341,7 @@ export class Keeper {
 			? { garbageBytes: seg, garbagePart: 0.1, segmentPart: 0.2, victims: 8, ...this.#o.idle }
 			: { garbageBytes: 16 * seg, garbagePart: 0.5, segmentPart: 0.5, victims: 4, ...this.#o.busy };
 		try {
-			const victims = this.collector.pick(limits);
+			const victims = full && dead ? [] : this.collector.pick(limits);
 			// Data in the files survives the end of the tab, data in the buffer does not.
 			if (idle) s.drain(s.log);
 			if (victims.length || dead > (idle || full ? 0 : 8)) await this.#empty(victims, pause, !full);

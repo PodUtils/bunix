@@ -45,13 +45,13 @@ const FAULTS: [string, string, string, string, string][] = [
 const { values: v, positionals } = parseArgs({ allowPositionals: true, options: { part: { type: "string", default: "1/1" } } });
 const root = join(import.meta.dirname, ".."), [part, parts] = v.part.split("/").map(Number) as [number, number];
 const run = (dir: string, test: string) => {
-	const r = spawnSync(process.execPath, ["--test", "--test-timeout=40000", join(dir, `test/${test}.test.ts`)], { encoding: "utf8" });
+	const r = spawnSync(process.execPath, ["--test", "--test-timeout=20000", join(dir, `test/${test}.test.ts`)], { encoding: "utf8", env: { ...process.env, SEEDS: "12" } });
 	const names = new Set([...r.stdout.matchAll(/^✖ (.*) \(/gm)].map((m) => m[1]!));
 	return r.status && !names.size ? ["the tests stopped with an error"] : [...names];
 };
 
 let missed = 0;
-for (const t of new Set(FAULTS.map(([t]) => t))) {
+for (const t of new Set(FAULTS.filter((f) => !positionals.length || positionals.some((p) => f[1].includes(p))).map(([t]) => t))) {
 	const failed = run(root, t);
 	if (failed.length) throw new Error(`the correct sources fail: ${failed.join("; ")}`);
 }

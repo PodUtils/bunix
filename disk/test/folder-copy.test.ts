@@ -209,6 +209,65 @@ test("a crash of the disk at any call between two updates, and damaged checkpoin
 	assert.ok(cuts > SEEDS && back > SEEDS, `${cuts} cuts, ${back} times back`);
 });
 
+test("a file of the newest state is lost before the next update: the update repairs it", async () => {
+	const { d } = await make(), user = new MemoryDir(), g = guest(random(12));
+	await g.work(d, 40);
+	await updateCopy(user, d, { about: 1 });
+	const before = new Set(user.files.keys());
+	await g.work(d, 60);
+	await updateCopy(user, d, { about: 2 });
+	for (const lost of [...user.files.keys()].filter((n) => n.startsWith("seg-") && !before.has(n))) {
+		user.files.delete(lost);
+		await updateCopy(user, d, { about: 3 });
+		const { d: e, index } = await restore(user);
+		assert.deepEqual([index.about, same(await all(e), g.flat)], [3, true], lost);
+	}
+});
+
+test("other files, another disk and another writer in the folder", async () => {
+	const { d } = await make(), { d: other } = await make(), user = new MemoryDir(), g = guest(random(13)), own = new Map([["seg-2024.bin", 1], ["ckpt-notes.bin", 2], ["photo.jpg", 3]].map(([n, x]) => [n as string, new Uint8Array(9).fill(x as number)]));
+	for (const [n, b] of own) user.files.set(n, b);
+	await g.work(d, 40);
+	for (let i = 0; i < 3; i++) await updateCopy(user, d, { about: i });
+	for (const [n, b] of own) assert.deepEqual(user.files.get(n), b, n);
+	await assert.rejects(updateCopy(user, other, { about: 0 }), { name: "OtherCopyError" });
+	assert.ok(same(await all((await restore(user)).d), g.flat));
+	// A second writer has written two states before the first one removes old files.
+	const list = user.list.bind(user);
+	let held: (() => void) | null = null;
+	user.list = async () => { user.list = list; await new Promise<void>((f) => { held = f; }); return list(); };
+	const slow = updateCopy(user, d, { about: "slow" });
+	while (!held) await new Promise((f) => setImmediate(f));
+	await g.work(d, 5);
+	await updateCopy(user, d, { about: "fast 1" });
+	await updateCopy(user, d, { about: "fast 2" });
+	(held as () => void)();
+	await slow;
+	assert.ok(same(await all((await restore(user)).d), g.flat), "after the late removal");
+	assert.equal((await copiesIn(user)).length, 2);
+	const old = new MemoryDir();
+	old.files = new Map([...user.files].filter(([n]) => n !== `index-${"ba"[(user.files.size, 0)]}.json`));
+	await restore(old);
+	await updateCopy(user, other, { about: 0, replace: true });
+	assert.equal((await copiesIn(user))[0]!.disk.id, other.super.id);
+});
+
+test("an I/O error during the step that fixes the state holds nothing", async () => {
+	const { d } = await make(), user = new MemoryDir(), g = guest(random(14));
+	await g.work(d, 20);
+	const f = d.keeper.files.ckpts, read = f.map((x) => x.read);
+	// The size is right in the list, but the file gives less.
+	const secure = d.keeper.secure.bind(d.keeper);
+	d.keeper.secure = () => { secure(); f.forEach((x) => { x.read = (b, o) => (o.at ? 0 : Math.min(b.length, 4096)); }); };
+	await assert.rejects(updateCopy(user, d, { about: 0 }), { name: "CorruptDiskError" });
+	d.keeper.secure = secure;
+	f.forEach((x, i) => { x.read = read[i]!; });
+	assert.equal(d.keeper.holds, 0);
+	assert.equal(user.files.size, 0);
+	await updateCopy(user, d, { about: 0 });
+	assert.ok(same(await all((await restore(user)).d), g.flat));
+});
+
 test("damage in the folder is found, and the older state is used if it is good", async () => {
 	const user = new MemoryDir(), g = guest(random(3)), { d } = await make(), r = random(4);
 	await g.work(d, 60);

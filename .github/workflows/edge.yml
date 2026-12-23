@@ -1,0 +1,142 @@
+# Tests in the real Edge on Windows, for a branch that is not in main yet: some
+# commands, or a list of steps on the page. tools/edge-run starts this, waits
+# for it and gets the result.
+name: edge
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: The branch or the commit under test
+        type: string
+        required: true
+      steps:
+        description: Commands for bash, one in each line, or a JSON list of steps (tools/edge-page.mjs)
+        type: string
+        required: true
+      repeats:
+        description: On how many machines, side by side (1 to 10)
+        type: string
+        default: "1"
+      site:
+        description: "build: make the site of the branch. none: no site. A number: the site of this run of site.yml"
+        type: string
+        default: build
+      mark:
+        description: A text for the title of the run, so that its caller finds it
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+  actions: read
+
+run-name: "edge: ${{ inputs.branch }} ${{ inputs.mark }}"
+
+jobs:
+  site:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      commit: ${{ steps.plan.outputs.commit }}
+      machines: ${{ steps.plan.outputs.machines }}
+    env:
+      WORK: ${{ github.workspace }}/app/.work
+      OUT: ${{ github.workspace }}/app/dist
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.branch }}
+          persist-credentials: false
+      - name: The commit and the machines
+        id: plan
+        env:
+          REPEATS: ${{ inputs.repeats }}
+          SITE: ${{ inputs.site }}
+        run: |
+          case "$REPEATS" in [1-9] | 10) ;; *) echo "repeats is a number from 1 to 10"; exit 64 ;; esac
+          case "$SITE" in build | none) ;; *[!0-9]* | "") echo "site is build, none, or the number of a run"; exit 64 ;; esac
+          echo "commit=$(git rev-parse HEAD)" >>"$GITHUB_OUTPUT"
+          echo "machines=[$(seq -s, "$REPEATS")]" >>"$GITHUB_OUTPUT"
+      - if: inputs.site == 'build'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - name: Build the site, its started machine and the tools of the tests
+        if: inputs.site == 'build'
+        run: |
+          sh scripts/setup.sh npm unkernel zig site chromium
+          . ./scripts/cloud-env.sh
+          sh app/build.sh all
+          sh app/build.sh tests
+          tar -cf "$RUNNER_TEMP/site.tar" -C app/dist .
+          mkdir -p app/.work/tools && tar -cf "$RUNNER_TEMP/tools.tar" -C app/.work tools
+      - if: inputs.site == 'build'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: site
+          path: |
+            ${{ runner.temp }}/site.tar
+            ${{ runner.temp }}/tools.tar
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 3
+
+  edge:
+    needs: site
+    runs-on: windows-2025
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: ${{ fromJSON(needs.site.outputs.machines) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.site.outputs.commit }}
+          persist-credentials: false
+      # The programs of this workflow, also for a branch that does not have them.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .work/edge-tools
+          sparse-checkout: tools
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - if: inputs.site != 'none'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: site
+          path: .work/dl
+          run-id: ${{ inputs.site == 'build' && github.run_id || inputs.site }}
+          github-token: ${{ github.token }}
+      - name: The packages and the site
+        run: |
+          sh scripts/setup.sh npm
+          mkdir -p app/dist app/.work .work/test .work/edge
+          [ ! -f .work/dl/site.tar ] || tar -xf .work/dl/site.tar -C app/dist
+          [ ! -f .work/dl/tools.tar ] || tar -xf .work/dl/tools.tar -C app/.work
+          rm -rf .work/dl
+      - name: The steps in Edge
+        env:
+          STEPS: ${{ inputs.steps }}
+          BRANCH: ${{ inputs.branch }}
+          MACHINE: ${{ matrix.machine }}
+          BENCH_MACHINE: GitHub windows-2025
+          CHROME: C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe
+        run: node .work/edge-tools/tools/edge-job.mjs
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: edge-${{ matrix.machine }}
+          path: .work/edge
+          if-no-files-found: warn
+          include-hidden-files: true
+          retention-days: 14

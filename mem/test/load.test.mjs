@@ -255,6 +255,28 @@ test("after close() nothing is read, also when a hash is on its way", async () =
 	}
 });
 
+test("an empty guest read inside a missing chunk needs no image bytes", async () => {
+	const s = site(""), im = await open(directory(), s);
+	try {
+		await im.read(1, [new Uint8Array(0)]);
+		await im.read(SIZE, []);
+		assert.deepEqual(s.asked, []);
+		assert.equal(im.ram.bytes, 0);
+		assert.equal(im.waiting, 0);
+	} finally { im.close(); }
+});
+
+test("a guest read with a non-integer offset leaves the output alone", async () => {
+	const s = site(""), im = await open(directory(), s), out = Uint8Array.of(91);
+	try {
+		for (const off of [NaN, 0.5]) {
+			await assert.rejects(async () => im.read(off, [out]), { code: "state" });
+			assert.equal(out[0], 91);
+		}
+		assert.deepEqual(s.asked, []);
+	} finally { im.close(); }
+});
+
 test("a read outside the image is refused at once", async () => {
 	const s = site(""), im = await open(directory(), s), out = new Uint8Array(2).fill(9);
 	for (const at of [SIZE - 1, N * CHUNK, -1]) await assert.rejects(im.read(at, [out]), { code: "state" }, `${at}`);

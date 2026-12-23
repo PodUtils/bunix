@@ -57,7 +57,7 @@ function codec(): Codec {
 	return { raw, hash, hashRaw: (length: number, seed: bigint) => hash(raw.subarray(0, length), seed) } as unknown as Codec;
 }
 
-const open = (d: MemoryDir) => ChunkStore.open(d as unknown as FileDir, codec(), { waitMs: 0 });
+const open = (d: MemoryDir, by = "") => ChunkStore.open(d as unknown as FileDir, codec(), { waitMs: 0, by });
 const original = [new Uint8Array(CHUNK).fill(31), Uint8Array.of(41, 42, 43)];
 const image = { sha256: sha(Buffer.concat(original)).toString("hex"), size: CHUNK + 3 };
 const named = { digest: image.sha256, bytes: image.size, chunks: Buffer.concat(original.map(b => sha(b).subarray(0, 16))).toString("base64") } as Named;
@@ -138,6 +138,33 @@ test("the offline availability decision agrees with reading the stored image", a
 		assert.equal(readable, false, "fixture must lose data");
 		assert.equal(available, readable, "a disk-only import relies on this answer when offline");
 	} finally { s.close(); }
+});
+
+for (const correct of [true, false]) test(`a whole-file import checks previously stored chunks when their bytes are ${correct ? "right" : "different"}`, async () => {
+	const dir = new MemoryDir(), first = await open(dir);
+	try {
+		await first.reset(image);
+		for (const [c, bytes] of original.entries()) {
+			first.codec.raw.set(bytes);
+			if (!correct) first.codec.raw[0]! ^= 1;
+			assert.equal(first.store(c), true);
+		}
+		assert.equal(first.complete, true);
+	} finally { first.close(); }
+
+	const store = await open(dir, "publisher");
+	try {
+		const file = new Blob(original);
+		assert.equal(await keepImage(file, named, store, true), true);
+	} finally { store.close(); }
+	const again = await open(dir, "publisher");
+	try {
+		assert.equal(holdsAll(again, named), true);
+		for (const [c, bytes] of original.entries()) {
+			assert.equal(again.load(c), true);
+			assert.deepEqual(again.codec.raw.subarray(0, bytes.length), bytes);
+		}
+	} finally { again.close(); }
 });
 
 test("a kept chunk whose data is lost gets the good bytes of the file", async () => {

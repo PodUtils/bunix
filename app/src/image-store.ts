@@ -30,7 +30,15 @@ export async function keepImage(from: Blob, p: Named, store: ChunkStore, only: b
 		// Not before the first good chunk: a wrong file changes nothing.
 		if (store.id?.sha256 !== p.digest) await store.reset({ sha256: p.digest, size: p.bytes });
 		// The good bytes are here now, so a kept chunk is read and not only looked up.
-		if (store.load(i)) continue;
+		if (store.load(i)) {
+			if (store.by && store.ready(i)) continue;
+			// The store has its own checksum. Compare with the file we just checked.
+			if (b.every((v, at) => v === store.codec.raw[at])) {
+				store.confirm(i);
+				continue;
+			}
+			store.forget(i);
+		}
 		// A machine that runs on the same image writes the store. The site can still have the chunk.
 		if (!store.writes && !only) continue;
 		store.codec.raw.set(b);

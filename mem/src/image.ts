@@ -204,7 +204,8 @@ export class CachedImage implements BlockBase {
 	read(off: number, views: Uint8Array[]): void | Promise<void> {
 		const len = views.reduce((n, v) => n + v.length, 0);
 		if (this.#closed) return Promise.reject(new CodedError("state", "the image is closed"));
-		if (off < 0 || off + len > this.size) return Promise.reject(new CodedError("state", `the image has no bytes ${off} to ${off + len}`));
+		if (!Number.isSafeInteger(off) || off < 0 || len > this.size - off) return Promise.reject(new CodedError("state", `the image has no bytes ${off} to ${off + len}`));
+		if (!len) return;
 		this.trace?.push([off, len]);
 		this.#used();
 		const missing: number[] = [];

@@ -14,7 +14,8 @@ import { CodedError, faultOf, type Fault } from "../../mem/src/codes.ts";
 import { opfsDir } from "../../mem/src/files.ts";
 import { listName } from "../../mem/src/image.ts";
 import { BUCKET, placeOf } from "./content.ts";
-import { readEnvelope, sectionOf, type Head } from "./envelope.ts";
+import { readSaved } from "./envelope-first.ts";
+import { sectionOf, type Head } from "./envelope.ts";
 import { describe, type Described } from "./image-hash.ts";
 import { holdsAll, keepImage } from "./image-store.ts";
 import { diskRef, imageOf, type MachineId } from "./machines.ts";
@@ -65,7 +66,7 @@ async function openStore(p: Named, codec: ArrayBuffer): Promise<ChunkStore> {
 }
 
 async function write(o: FilesOrder & { t: "write" }): Promise<{ complete: boolean }> {
-	const { file, to, image } = o, { about, sections } = await readEnvelope(file), say = progress(file.size), ref = diskRef(to);
+	const { file, to, image } = o, { about, sections } = await readSaved(file), say = progress(file.size), ref = diskRef(to);
 	if (about.image !== image.digest || o.only && !sections.image) throw new CodedError("disk-other", "the file has another image now");
 	let done = 0, complete = false;
 	if (sections.image) {
@@ -87,7 +88,7 @@ async function write(o: FilesOrder & { t: "write" }): Promise<{ complete: boolea
 }
 
 async function hash(file: Blob): Promise<Described> {
-	const { about, sections } = await readEnvelope(file);
+	const { about, sections } = await readSaved(file);
 	if (!sections.image) throw new CodedError("content-missing", "the file has no image");
 	const got = await describe(sectionOf(file, sections.image), progress(sections.image.bytes));
 	if (got.digest !== about.image) throw new CodedError("content-damaged", "the image in the file does not have its hash");
@@ -104,7 +105,7 @@ async function has(p: Named, codec: ArrayBuffer): Promise<boolean> {
 }
 
 const run = (o: FilesOrder): Promise<FilesAnswer[keyof FilesAnswer]> =>
-	o.t === "look" ? readEnvelope(o.file) : o.t === "hash" ? hash(o.file) : o.t === "has" ? has(o.image, o.codec) : write(o);
+	o.t === "look" ? readSaved(o.file) : o.t === "hash" ? hash(o.file) : o.t === "has" ? has(o.image, o.codec) : write(o);
 
 scope.onmessage = ({ data }) => {
 	run(data).then((answer) => scope.postMessage({ t: "done", answer }), (e) => scope.postMessage({ t: "error", error: faultOf(e) }));

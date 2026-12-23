@@ -40,3 +40,13 @@ export function forge(f: Forged): Uint8Array<ArrayBuffer> {
 	out.set(createHash("sha256").update(out.subarray(end + head.length, end + head.length + 32)).update(head).digest(), end + head.length + 32);
 	return out;
 }
+
+/** A file as the first public version of the page wrote it (envelope-first.ts). `code`: what it brings as the scripts of its release. `image`: the whole image. */
+export function forgeFirst(about: { saved: number; machine: object; system: string; image: string }, disk: Uint8Array, code: string, image?: Uint8Array, more: object = {}): Uint8Array<ArrayBuffer> {
+	const js = new TextEncoder().encode(code), d = createHash("sha256").update(js).digest("hex"), { saved, machine, system } = about;
+	const release = { format: 1, title: "x", system, systems: { [system]: { title: "x", kernel: d, runtime: d, image: about.image, golden: null, packs: [], protocol: 2, cmdline: "init=/bin/sh" } }, parts: { [d]: { role: "runtime", files: ["vm-worker.js"], bytes: js.length }, [about.image]: { role: "image" } } };
+	const head = new TextEncoder().encode(JSON.stringify({ format: 1, saved, machine, system, release, sections: [{ part: d, files: [["vm-worker.js", js.length]] }, ...(image ? [{ part: about.image, files: [["whole", image.length]] }] : []), { disk: "pack" }], needs: [], ...more }));
+	const out = new Uint8Array(Buffer.concat([new TextEncoder().encode("BUNIX-1\n"), new Uint8Array(4), head, js, ...(image ? [image] : []), disk]));
+	new DataView(out.buffer).setUint32(8, head.length, true);
+	return out;
+}

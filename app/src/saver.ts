@@ -4,7 +4,7 @@
 // that ends without a word comes back with its programs, because nothing has
 // written to the disk after the save. mem/src/plan.ts says when.
 
-import { CodedError, faultOf } from "../../mem/src/codes.ts";
+import { CodedError, faultOf, type Code } from "../../mem/src/codes.ts";
 import type { Machine, MachineStats } from "../../mem/src/machine.ts";
 import { SavePlan, type SaveTimes, type Step } from "../../mem/src/plan.ts";
 import type { GuestOps } from "./guest-ops.ts";
@@ -15,6 +15,8 @@ import type { SessionState } from "./session-options.ts";
 const CHECK_MS = 5 * 60_000;
 /** After this time a guest looks at its network again: the PC slept, or it is in another place. */
 const LONG_PARK = 5 * 60_000, SETTLE_MS = 3000;
+
+const NO_FAULT: Code[] = ["save-cancelled", "guest-works"];
 
 /** What it needs of the session. */
 export interface Saved {
@@ -92,8 +94,8 @@ export class Saver {
 				this.#s.log(`saved (${step}): ${(bytes / 1e6).toFixed(0)} MB in ${host.now() - t0} ms`);
 				return bytes;
 			} catch (e) {
-				// Something needed the guest during the save. That is no fault, and the next quiet moment is soon.
-				if (faultOf(e).code !== "save-cancelled") this.#plan.wrote(null);
+				// Something needed the guest during the save, or it has work that must go on. That is no fault, and the next quiet moment is soon.
+				if (!NO_FAULT.includes(faultOf(e).code)) this.#plan.wrote(null);
 				throw e;
 			}
 		});
@@ -117,7 +119,8 @@ export class Saver {
 	 */
 	async secure(calm = 1500, tries = 5): Promise<void> {
 		for (let i = 0; i < tries; i++) {
-			await this.keep().catch((e) => { if (faultOf(e).code !== "save-cancelled") throw e; });
+			// A guest with work of the user is saved too, but it goes on.
+			await this.keep().catch((e) => (faultOf(e).code === "guest-works" ? this.keep("keep") : Promise.reject(e))).catch((e) => { if (!NO_FAULT.includes(faultOf(e).code)) throw e; });
 			await new Promise((r) => setTimeout(r, calm));
 			const { machine: m, state } = this.#s;
 			if (!m) throw new CodedError("state", state);

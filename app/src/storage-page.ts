@@ -82,7 +82,8 @@ export class StoragePage extends EventTarget {
 		});
 		s.addEventListener("state", (e) => {
 			const file = this.#trial, state = (e as CustomEvent<string>).detail;
-			if (this.session !== s || !file || !["running", "failed", "gone"].includes(state)) return;
+			// Not "gone": the start with the new file ends the session before it.
+			if (this.session !== s || !file || !["running", "failed"].includes(state)) return;
 			this.#trial = null;
 			if (state === "running") void this.#accept(file).catch((x) => this.#log(`base: ${faultOf(x).detail}`));
 		});

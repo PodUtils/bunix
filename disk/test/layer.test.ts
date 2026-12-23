@@ -68,7 +68,7 @@ async function makeBase(r: () => number): Promise<{ file: MemoryFile; flat: Uint
 	return { file: new MemoryFile(await save(d)), flat };
 }
 
-const openLayer = async (dir: ModelDir, file: MemoryFile, o: { create?: boolean; size?: number; onLost?: () => void } = {}) =>
+const openLayer = async (dir: ModelDir, file: MemoryFile, o: { create?: boolean; size?: number; onLost?: (e: Error) => void } = {}) =>
 	(await LayerDisk.open(dir.home(), { ...REF, create: o.create ?? false, size: o.size ?? 0, segment: SEGMENT }, await file.open(), { ...OPTS, onLost: o.onLost })).disk;
 
 async function all(d: LayerDisk | SegDisk): Promise<Uint8Array> {
@@ -374,7 +374,11 @@ test("a damaged file is refused, or gives an error; it never gives wrong data", 
 		file.saved = { ...good, [hit]: k < 0.2 ? bytes.slice(0, Math.floor(r() * bytes.length)) : bytes };
 		if (k >= 0.2) file.saved[hit]![Math.floor(r() * bytes.length)]! ^= 1 << Math.floor(r() * 8);
 		try {
-			const d = await openLayer(new ModelDir(), file, { create: true });
+			// Linux waits, and the user goes on without the damaged part.
+			const d: LayerDisk = await openLayer(new ModelDir(), file, { create: true, onLost: (e) => {
+				assert.equal(e.name, "CorruptDiskError");
+				d.goOn();
+			} });
 			try {
 				same(await all(d), flat, `damage ${i}`);
 			} catch (e) {
@@ -387,6 +391,24 @@ test("a damaged file is refused, or gives an error; it never gives wrong data", 
 		}
 	}
 	assert.ok(refused > 100 && failed > 50, `${refused} refused, ${failed} failed`);
+});
+
+test("a damaged part: the reads wait, and go on when a good file is there", async () => {
+	const { file, flat } = await makeBase(random(18)), good = file.saved, bad = good.pack.slice();
+	bad.fill(0xff, bad.length >> 1, (bad.length >> 1) + 500);
+	file.saved = { ...good, pack: bad };
+	const lost: string[] = [], d = await openLayer(new ModelDir(), file, { create: true, onLost: (e) => { lost.push(e.name); } });
+	let done = false;
+	const read = all(d).then((x) => { done = true; return x; });
+	for (let i = 0; i < 300; i++) await new Promise((f) => setImmediate(f));
+	assert.deepEqual([done, d.lost, lost], [false, true, ["CorruptDiskError"]]);
+	// The same damaged file again changes nothing.
+	await d.attach(await file.open());
+	for (let i = 0; i < 300; i++) await new Promise((f) => setImmediate(f));
+	assert.deepEqual([done, lost.length], [false, 2]);
+	file.saved = good;
+	await d.attach(await file.open());
+	same(await read, flat, "with the good file");
 });
 
 test("a larger size for the guest, and the identity of a saved machine", async () => {

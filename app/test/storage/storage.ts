@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, statfsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Chrome, profile, PROMPT, sleep, Tab, TestSite } from "../site.ts";
 import { allow, drop } from "./user-dir.ts";
@@ -268,6 +268,56 @@ const FOLDER: Record<string, (c: Ctx) => Promise<void>> = {
 		assert.equal(await c.t.must("mount | grep -c PC/Work || true"), "0");
 		assert.ok(existsSync(join(c.pc, "f")));
 	},
+	/**
+	 * `mv` onto the PC, which cannot keep the file: mv must fail, and the
+	 * source stays. SMALL_DRIVE is a directory on a drive of some MB
+	 * (app/test/storage/small-drive.sh makes one).
+	 */
+	async "folder-mv"(c) {
+		const small = process.env.SMALL_DRIVE, w = "/home/user/PC", bad: string[] = [];
+		await add(c.t, c.b, c.pc);
+		if (small) await add(c.t, c.b, small);
+		const free = () => { const s = statfsSync(small!); return s.bavail * s.bsize; };
+		const mv = async (what: string, to: string, bytes: number, cmd: (src: string, dst: string) => string, before = async () => {}) => {
+			const src = "/home/user/thesis", name = `${what}-${bytes}`;
+			await c.t.must(`rm -f ${src}; head -c ${bytes} /dev/urandom > ${src} && sync`, "user");
+			const sum = await c.t.must(`sha256sum < ${src} | cut -c1-16`, "user");
+			await before();
+			const r = await c.t.sh(cmd(src, `${w}/${to}/${name}`), "user", 100_000), left = await c.t.must(`sha256sum < ${src} 2>/dev/null | cut -c1-16 || true`, "user").catch(() => "gone");
+			const ok = r.exitCode !== 0 && left === sum;
+			c.say(`${ok ? "right" : "WRONG"}: ${what}, ${bytes} bytes: exit ${r.exitCode}, source ${left === sum ? "is there" : "IS GONE"}; ${r.stderr.trim().split("\n").at(-1)?.slice(0, 150)}`);
+			if (!ok) bad.push(`${what} ${bytes}`);
+		};
+		const move = (s: string, d: string) => `mv ${s} ${d}`;
+		for (const bytes of [300_000, 30_000_000]) {
+			if (small) {
+				await mv("full", "small", bytes, move, async () => { if (free() > 200_000) writeFileSync(join(small, "fill"), Buffer.alloc(free() - 120_000, 1)); });
+				await mv("full-cp-rm", "small", bytes, (s, d) => `cp ${s} ${d} && rm ${s}`);
+			}
+			// The drive goes away while mv runs, and before it.
+			await mv("pulled", "Work", bytes, move, async () => { renameSync(c.pc, `${c.pc}-away`); });
+			renameSync(`${c.pc}-away`, c.pc);
+			await sleep(1200);
+			// While it runs: some ms after its start, another time for each size.
+			for (const ms of bytes > 1e6 ? [40, 150, 400] : [5, 15, 30]) {
+				await mv(`pulled after ${ms} ms`, "Work", bytes, (s, d) => move(s, d.replaceAll(" ", "-")), async () => { setTimeout(() => renameSync(c.pc, `${c.pc}-away`), ms); });
+				await sleep(ms);
+				renameSync(`${c.pc}-away`, c.pc);
+				await sleep(1200);
+			}
+			// The file can be made, but the folder takes no new content.
+			await mv("no permission", "Work", bytes, (s, d) => move(s, d.replace(" ", "-")), async () => { chmodSync(c.pc, 0o555); });
+			chmodSync(c.pc, 0o755);
+			writeFileSync(join(c.pc, `existing-${bytes}`), "the old content\n");
+			await sleep(1200);
+			await mv("no permission for a file that is there", "Work", bytes, (s) => `cp ${s} ${w}/Work/existing-${bytes} && rm ${s}`, async () => { chmodSync(c.pc, 0o555); });
+			chmodSync(c.pc, 0o755);
+			if (statSync(join(c.pc, `existing-${bytes}`)).size !== 16) bad.push(`the old file on the PC, ${bytes}`);
+		}
+		// And where the PC can keep it, mv works and the source is gone.
+		await c.t.must(`cd /home/user && head -c 3000000 /dev/urandom > good && cp good /tmp/good && mv good ${w}/Work/good && [ ! -e good ] && cmp /tmp/good ${w}/Work/good`, "user");
+		assert.deepEqual(bad, []);
+	},
 	/** The PC changes files that a saved Linux has open. Linux goes on later, and must not write into the new files. */
 	async "folder-changed"(c) {
 		await add(c.t, c.b, c.pc);
@@ -434,7 +484,7 @@ async function wait(c: Ctx, want: string, after: number): Promise<CopyNote> {
 async function add(t: Tab, b: Chrome, path: string): Promise<void> {
 	await drop(b, t.p, path);
 	await page(t, "bunix.storage.addFolder(dropped, false)");
-	for (const end = Date.now() + 30_000; Date.now() < end; await sleep(100)) if (await t.must("mount | grep -c PC/ || true") !== "0") return;
+	for (const end = Date.now() + 30_000; Date.now() < end; await sleep(100)) if (await t.must(`mount | grep -c 'PC/${path.split("/").at(-1)} ' || true`) !== "0") return;
 	throw new Error("the folder is not there");
 }
 Object.assign(CASES, FOLDER);
@@ -446,7 +496,7 @@ for (const [name, run] of Object.entries(CASES)) {
 	const s = await new TestSite().start(), dir = profile(`storage-${name}`), pc = join(dir, "../", `pc-${name}-${process.pid}`), disk = join(dir, "../", `disk-${name}-${process.pid}`), t0 = Date.now();
 	for (const d of [pc, disk]) mkdirSync(join(d, "Work"), { recursive: true });
 	mkdirSync(join(disk, "Second"));
-	allow(dir, s.url.replace(/\/$/, ""), [join(pc, "Work"), join(disk, "Work"), join(disk, "Second")].map((path) => ({ path, directory: true })));
+	allow(dir, s.url.replace(/\/$/, ""), [join(pc, "Work"), join(disk, "Work"), join(disk, "Second"), ...(process.env.SMALL_DRIVE ? [process.env.SMALL_DRIVE] : [])].map((path) => ({ path, directory: true })));
 	const c = { s, dir, pc: join(pc, "Work"), disk: join(disk, "Work"), say: (l: string) => console.log(`  ${name}, ${((Date.now() - t0) / 1000).toFixed(0)} s: ${l}`) } as Ctx;
 	const open = async (first: boolean) => {
 		c.b = await Chrome.launch(dir);

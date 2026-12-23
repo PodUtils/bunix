@@ -198,10 +198,12 @@ class Fn(Ints, Mem, Vec, Lift):
         f = self.f
         if len(f.entries) > 1:
             self.i("%en = and i32 %e, 65535")
-            rest = self.lab("ent")
+            rest = self.lab("rest")
             self.br(self.t("icmp eq i32 %en, 0"), "ent.0", rest, LIKELY)
             self.at(rest)
-            self.i("switch i32 %en, label %ent.0 [" +
+            # Without the asm, LLVM would put entry 0 back into the switch.
+            self.i('%en1 = call i32 asm "", "=r,0"(i32 %en)')
+            self.i("switch i32 %en1, label %ent.0 [" +
                    " ".join(f"i32 {n}, label %ent.{n}" for n in range(1, len(f.entries))) + "]")
         else:
             self.go("ent.0")

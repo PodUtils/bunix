@@ -11,8 +11,7 @@ const sizes = process.argv.slice(2).map(Number), s = await new TestSite().start(
 for (const mib of sizes.length ? sizes : [256, 512]) {
 	const dir = profile(`memory-${mib}`), b = await Chrome.launch(dir), t = await Tab.open(b, s);
 	try {
-		await t.waitView("front");
-		await t.p.click("#start");
+		await t.make();
 		await t.waitRunning();
 		await t.waitText(PROMPT);
 		const t0 = Date.now();

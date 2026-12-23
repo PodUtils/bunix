@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: 0BSD
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readConfig } from "../../src/site.ts";
+import { readConfig, shellFilesKept } from "../../src/site.ts";
 import { shellKept } from "../../src/update.ts";
 import { MemCaches } from "./fakes.ts";
 
@@ -20,10 +20,12 @@ test("offline readiness needs every shell response in the current build cache", 
 			await c.put(key, new Response(body));
 			await other.put(key, new Response(body));
 		}
+		assert.equal(await shellFilesKept(c, build, page), true);
 		assert.equal(await shellKept(build, page), true);
 		for (const f of [app, style, ...list.filter(f => f !== app && f !== style), "installed-at"]) {
 			const key = new URL(f, page).href, kept = await c.match(key);
 			await c.delete(new Request(key));
+			assert.equal(await shellFilesKept(c, build, page), false, `missing manifest entry ${f}`);
 			assert.equal(await shellKept(build, page), false, `missing ${f} in this build`);
 			await c.put(key, kept!);
 			assert.equal(await shellKept(build, page), true);

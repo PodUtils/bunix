@@ -215,7 +215,7 @@ export class Setup {
 			app.note(`setup: ready, ${runner.resumed ? "it went on from the saved memory" : "it started from its disk"}`);
 			page.ready(record.name ?? "", Object.keys(runner.record.done), runner.record.left, runner.record.failed ?? [], () => {
 				this.busy = false;
-				app.reveal();
+				void app.reveal();
 			});
 		} catch (e) {
 			await work.end();

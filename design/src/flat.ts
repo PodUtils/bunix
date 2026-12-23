@@ -23,7 +23,7 @@ const rgb = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16))
 
 /** The thread on top is round, and it goes down where it dives under the next one. */
 export function drawFlat(canvas: HTMLCanvasElement, cloth: Cloth, { cell = 4, dark = false, from = 0, picks = cloth.picks - from, firstEnd = 0, ends = cloth.ends - firstEnd, turn = false, relief = 1 }: Cut = {}): void {
-	const w = (turn ? picks : ends) * cell, hgt = (turn ? ends : picks) * cell, g = canvas.getContext("2d");
+	const w = (turn ? picks : ends) * cell, hgt = (turn ? ends : picks) * cell, g = canvas.getContext("2d", { willReadFrequently: true });
 	if (!g) return;
 	const im = new ImageData(w, hgt), dye = Object.fromEntries(Object.entries(DYES).map(([k, v]) => [k, rgb(v[dark ? 1 : 0])])) as Record<Dye, [number, number, number]>;
 	const top = (e: number, p: number) => { const q = Math.max(0, Math.min(cloth.picks - 1, p)); return over(cloth.rows[q]!.weave, Math.max(0, Math.min(cloth.ends - 1, e)), q); };

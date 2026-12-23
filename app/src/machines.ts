@@ -48,6 +48,8 @@ export interface MachineRecord {
 	/** What the machine is, for example bunix-debian-13.8-desktop, and a name of the user for it. */
 	name?: string;
 	title?: string;
+	/** The programs that setup put in, by their ids in the release. The look of the page uses them. */
+	features?: string[];
 	/** Where setup is. Not there: the machine is complete. */
 	setup?: SetupRecord | null;
 	/** How many visits went on from the saved memory, and how many started from the disk. */
@@ -84,6 +86,9 @@ export function imageOf(text: string): Digest | null {
 		return null;
 	}
 }
+
+/** The last change of a setup: the machine is ready, it keeps the names of its features, and the setup leaves the record. All at once. */
+export const setupEnd = (r: MachineRecord, now: number): Partial<MachineRecord> => ({ state: "ready", setup: undefined, used: now, features: r.setup ? Object.keys(r.setup.done) : r.features });
 
 /** The names of all parts of a release, and of the places of their chunks. */
 export const names = (r: Release | null): Digest[] => Object.entries(r?.parts ?? {}).flatMap(([d, p]) => (p.tree ? [d, p.tree] : [d]));
@@ -306,7 +311,7 @@ export class Machines {
 
 	/** Setup has ended, and the machine is there for the user. */
 	finished(r: MachineRecord): Promise<MachineRecord> {
-		return this.change(r, { state: "ready", setup: undefined, used: this.#now() });
+		return this.change(r, setupEnd(r, this.#now()));
 	}
 
 	/**

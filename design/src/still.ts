@@ -14,7 +14,7 @@ const smooth = (a: number, b: number, x: number) => { const t = Math.max(0, Math
 
 /** Draw `look` on a canvas that lies over `box`, so that the cloth is in `place`. Both are in CSS pixels. */
 export function drawStill(canvas: HTMLCanvasElement, { cloth, pose, part, at }: Look, box: Box, place: Box, dark: boolean): void {
-	const px = Math.min(2, devicePixelRatio || 1), g = canvas.getContext("2d");
+	const px = Math.min(2, devicePixelRatio || 1), g = canvas.getContext("2d", { willReadFrequently: true });
 	if (!g || !box.width || !box.height) return;
 	Object.assign(canvas, { width: Math.round(box.width * px), height: Math.round(box.height * px) });
 	const rows = camera(CAMERA), { scale, x: mx, y: my } = fit(frame(rows, REACH), place), see = (x: number, y: number, z: number): Point => {

@@ -10,8 +10,13 @@ export type View = "wait" | "setup" | "steps" | "problem" | "other" | "off" | "m
 
 export const el = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
 
+let watch: (v: View) => void = () => {};
+/** One listener for each change of the view. */
+export const onView = (f: (v: View) => void): void => { watch = f; };
+
 export function show(v: View): void {
 	document.body.dataset.view = v;
+	watch(v);
 	document.querySelector<HTMLElement>(`#${v} button.main`)?.focus({ preventScroll: true });
 }
 

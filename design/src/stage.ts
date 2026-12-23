@@ -17,7 +17,8 @@ const PARTS: Record<string, PartId> = { kernel: "kernel", runtime: "kernel", ima
 export function lookOf(s: SceneState, cloth: Cloth): Look {
 	const at = PARTS[Object.entries(s.parts).find(([, p]) => p < 1)?.[0] ?? ""] ?? "base", look = (pose: Look["pose"], part = 1): Look => ({ cloth, pose, part, at });
 	if (s.life === "failed" || s.life === "making" && s.trouble) return look("fault");
-	if (s.life === "making") return s.part >= 1 ? look("awake") : look("making", s.part);
+	// Only a whole row changes the picture.
+	if (s.life === "making") return s.part >= 1 ? look("awake") : look("making", Math.floor(s.part * cloth.picks) / cloth.picks);
 	return look(s.life === "none" ? "preview" : s.life === "asleep" || s.life === "saving" || s.life === "off" ? "asleep" : "awake");
 }
 
@@ -35,6 +36,8 @@ export class Stage {
 	#o: StageOptions;
 	/** Without WebGL: the still picture is drawn again when the window changes. */
 	#size: ResizeObserver | null = null;
+	/** What the still picture shows. */
+	#drawn = "";
 
 	constructor(facts: Scene, o: StageOptions = {}) {
 		this.facts = facts;
@@ -65,14 +68,16 @@ export class Stage {
 	#flat(): void {
 		// A canvas that had a WebGL context has no other one.
 		this.#fresh();
-		this.#size = new ResizeObserver(() => this.#still());
+		this.#size = new ResizeObserver(() => this.#still(true));
 		this.#size.observe(document.getElementById("sheet")!);
 		this.#size.observe(document.getElementById("place")!);
 		this.#facts();
 	}
-	#still(): void {
-		const canvas = document.getElementById("cloth") as HTMLCanvasElement;
-		drawStill(canvas, lookOf(this.facts.now, this.#cloth), canvas.getBoundingClientRect(), document.getElementById("place")!.getBoundingClientRect(), isDark());
+	#still(again = false): void {
+		const canvas = document.getElementById("cloth") as HTMLCanvasElement, look = lookOf(this.facts.now, this.#cloth), key = `${this.#key} ${look.pose} ${look.part} ${look.at}`;
+		if (key === this.#drawn && !again) return;
+		this.#drawn = key;
+		drawStill(canvas, look, canvas.getBoundingClientRect(), document.getElementById("place")!.getBoundingClientRect(), isDark());
 		canvas.dataset.drawn = "";
 	}
 
@@ -102,7 +107,7 @@ export class Stage {
 
 	theme(): void {
 		this.#scene?.change({ dark: isDark(), still: isStill() });
-		if (this.#size) this.#still();
+		if (this.#size) this.#still(true);
 	}
 
 	#drop(): void {

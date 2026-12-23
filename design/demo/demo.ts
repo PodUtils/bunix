@@ -9,6 +9,7 @@
 //   ?p=0.42             the installation stands still here; 1 is its end
 //   ?enter=0.6          this much of the way into Linux, as a still picture
 //   ?flat               as in a browser without WebGL
+//   ?software           the moving cloth also without a graphics card, for tests
 
 import type { Release } from "../../app/src/release.ts";
 import { scene, type Life } from "../../app/src/scene.ts";
@@ -86,7 +87,7 @@ function home(): void {
 		li.append(i, t, p, b);
 		return li;
 	}));
-	void pictures(rest.map((o): Look => ({ cloth: clothOf(o), pose: o.does === "Continue" ? "making" : "asleep", part: .61 })), 408, 220, { dark: isDark(), tight: true }).then((all) => [...el("home-list").querySelectorAll("img")].forEach((i, n) => { if (all[n]) i.src = URL.createObjectURL(all[n]); }));
+	void pictures(rest.map((o): Look => ({ cloth: clothOf(o), pose: o.does === "Continue" ? "making" : "asleep", part: .61 })), 408, 220, { dark: isDark(), tight: true, software: q.has("software") }).then((all) => [...el("home-list").querySelectorAll("img")].forEach((i, n) => { if (all[n]) i.src = URL.createObjectURL(all[n]); }));
 	document.title = "bunix";
 	show("home" as View);
 }
@@ -152,7 +153,7 @@ else if (view === "problem") {
 
 const begin = () => {
 	if (view === "machine") return;
-	stage = new Stage(scene, { ...(q.has("enter") ? { at: Number(q.get("enter")) } : {}), flat: q.has("flat") });
+	stage = new Stage(scene, { ...(q.has("enter") ? { at: Number(q.get("enter")) } : {}), flat: q.has("flat"), software: q.has("software") });
 	Object.assign(globalThis, { stage });
 };
 if (q.get("motion") === "0") begin();

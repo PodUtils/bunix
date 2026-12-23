@@ -6,7 +6,7 @@
 import { asError, CodedError, type Code, type Fault } from "../../../mem/src/codes.ts";
 import type { Machine } from "../../../mem/src/machine.ts";
 import type { Content } from "../content.ts";
-import type { MachineRecord, Machines } from "../machines.ts";
+import { setupEnd, type MachineRecord, type Machines } from "../machines.ts";
 import { part, type Release, type System } from "../release.ts";
 import type { Session, SessionOptions } from "../session.ts";
 import { partsFor } from "./catalog.ts";
@@ -62,11 +62,11 @@ export class SetupWork implements Work {
 
 	/** The last write makes the machine ready and takes the setup out of its record. A tab that has lost the machine writes nothing (machines.ts). */
 	async keep(setup: SetupRecord): Promise<void> {
-		const { machines } = this.o, s = this.session, last = { state: "ready", setup: undefined, used: Date.now() } as const;
+		const s = this.session, change = setup.state === "ready" ? setupEnd({ ...this.record, setup }, Date.now()) : { setup };
 		if (s) {
-			await s.set(setup.state === "ready" ? last : { setup });
+			await s.set(change);
 			this.record = s.record;
-		} else this.record = await (setup.state === "ready" ? machines.finished(this.record) : machines.change(this.record, { setup }));
+		} else this.record = await this.o.machines.change(this.record, change);
 	}
 
 	load(on: (done: number, all: number) => void, stop: AbortSignal): Promise<void> {

@@ -182,15 +182,19 @@ test("saving in a selected folder makes a fresh file beside an existing backup",
 	const old = to(() => {}), fresh = to(() => {});
 	await saveTo({ to: old, about, whole: false }, disk, null, () => {});
 	const before = Buffer.from(await (await old.getFile()).arrayBuffer());
-	const names = new Set<string>(), writes: FileSystemFileHandle[] = [];
+	const names = new Set<string>(), writes: FileSystemFileHandle[] = [], saved = new Map([["linux.bunix", old]]);
+	const damaged = to(async (bytes) => { bytes[(await look(bytes)).sections.image!.at + 4096]! ^= 1; });
 	const native = Object.getOwnPropertyDescriptor(globalThis, "showSaveFilePicker"), folders = Object.getOwnPropertyDescriptor(globalThis, "showDirectoryPicker");
 	Object.defineProperty(globalThis, "showSaveFilePicker", { configurable: true, value: async () => assert.fail("an overwrite dialog can commit before the page checks the file") });
 	Object.defineProperty(globalThis, "showDirectoryPicker", { configurable: true, value: async () => ({
 		async getFileHandle(name: string, o?: { create?: boolean }) {
 			names.add(name);
-			if (name === "linux.bunix") return old;
+			const existing = saved.get(name);
+			if (existing) return existing;
 			if (!o?.create) throw new DOMException("absent", "NotFoundError");
-			return fresh;
+			const file = name === "linux-2.bunix" ? fresh : damaged;
+			saved.set(name, file);
+			return file;
 		},
 	}) });
 	try {
@@ -201,7 +205,12 @@ test("saving in a selected folder makes a fresh file beside an existing backup",
 		assert.deepEqual(writes, [fresh]);
 		assert.deepEqual([...names], ["linux.bunix", "linux-2.bunix"]);
 		assert.equal((await readEnvelope(await fresh.getFile())).about.saved, 6);
+		const second = Buffer.from(await (await fresh.getFile()).arrayBuffer());
+		await assert.rejects(saveFile("linux.bunix", (file) => saveTo({ to: file, about: { ...about, saved: 7 }, whole: true }, disk, image(true), () => {}), picture.length), code("content-damaged"));
+		assert.ok((await damaged.getFile()).size > 0, "the injected byte changed after the new file was committed");
 		assert.ok(before.equals(Buffer.from(await (await old.getFile()).arrayBuffer())));
+		assert.ok(second.equals(Buffer.from(await (await fresh.getFile()).arrayBuffer())));
+		assert.equal((await readEnvelope(await old.getFile())).about.saved, 5);
 	} finally {
 		if (native) Object.defineProperty(globalThis, "showSaveFilePicker", native);
 		else Reflect.deleteProperty(globalThis, "showSaveFilePicker");

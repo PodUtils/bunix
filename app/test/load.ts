@@ -144,7 +144,7 @@ await main({
 		await t.p.click("text=Try again");
 		await t.must("true");
 		await wait(async () => await offline(t) === "ready", "all is here", 90_000);
-		x.ok(!(await t.p.locator("text=The site sends nothing now").count()), "the sentence goes");
+		x.eq(await t.p.evaluate("document.getElementById('notice').hidden"), true, "the sentence goes");
 	} },
 
 	/** The site takes the request and sends nothing: after 20 s there is a sentence with a button, and it goes when the bytes come. */

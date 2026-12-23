@@ -142,6 +142,14 @@ fi
 	await must(`${copy} get 'report [1].txt' 'local [1].txt'`);
 	await must(`${copy} put 'local [1].txt' 'returned [1].txt'`);
 	await must(`cmp '/home/user/report [1].txt' '/home/user/returned [1].txt'`);
+
+	// Both local inputs exist. Only the file reached through the link is the selected source.
+	await must(`cd ${root} && mkdir -p project data/build && ln -s ../data/build project/current &&
+		printf selected > data/input && printf decoy > project/input`);
+	await must(`${copy} put project/current/../input selected-from-pc`);
+	await must(`cmp ${root}/data/input /home/user/selected-from-pc`);
+	await must(`${copy} get selected-from-pc project/current/../received`);
+	await must(`cd ${root} && cmp data/input data/received && test ! -e project/received && test "$(cat project/input)" = decoy`);
 	assert.equal(caps, 0);
 	assert.ok(largestDownload >= 20971527 - partial && largestDownload < 20971527,
 		`the resumed SSH session sent ${largestDownload} bytes including framing`);

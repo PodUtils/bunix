@@ -94,7 +94,7 @@ function system(w: Wizard): View {
 function use(w: Wizard): View {
 	const t = text.use, p = w.system, gib = w.pc.memoryGiB, sizes = (d: boolean) => memory(w.recipe.settings.memoryMiB ?? memorySizes(p, d, gib).usual), desktop = p.features?.desktop;
 	const all: Card[] = [
-		{ id: "desktop", ...t.desktop, foot: t.more(size(addedBytes(w.release, w.recipe, "desktop")), sizes(true)), picture: desktopPicture(), recommended: !!desktop?.recommended },
+		{ id: "desktop", ...t.desktop, foot: t.more(size(addedBytes(w.release, w.recipe, "desktop", w.pc.here)), sizes(true)), picture: desktopPicture(), recommended: !!desktop?.recommended },
 		{ id: "terminal", ...t.terminal, foot: t.less(sizes(false)), picture: terminalPicture() },
 	];
 	return { title: t.title, lead: t.lead, body: [cards("use", t.title, all, w.desktop ? "desktop" : "terminal", (id) => w.feature("desktop", id === "desktop"))], main: next(w), side: back(w) };
@@ -146,7 +146,7 @@ export function featureList({ all, chosen, pick, bytes }: FeatureChoice, update:
 
 function features(w: Wizard): View {
 	const t = text.features, total = h("p", { className: "quiet" }), sum = (features: string[]) => { const c = w.cost({ system: w.recipe.system, features }); return c.parts + c.packages; };
-	const boxes = featureList({ all: w.system.features ?? {}, chosen: () => w.recipe.features, pick: (id, on) => w.feature(id, on), bytes: (id) => addedBytes(w.release, w.recipe, id) }, () => {
+	const boxes = featureList({ all: w.system.features ?? {}, chosen: () => w.recipe.features, pick: (id, on) => w.feature(id, on), bytes: (id) => addedBytes(w.release, w.recipe, id, w.pc.here) }, () => {
 		const { features: now } = w.recipe;
 		total.textContent = t.chosen(now.filter((id) => id !== "desktop").length, size(sum(now) - sum(now.includes("desktop") ? ["desktop"] : [])));
 	});

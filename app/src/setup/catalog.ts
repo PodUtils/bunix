@@ -81,9 +81,9 @@ export function costOf(r: Release, x: Chosen, here: Here = new Map()): Cost {
 }
 
 /** Bytes that the choice of one more feature adds. */
-export function addedBytes(r: Release, x: Pick<Recipe, "system" | "features">, id: string): number {
+export function addedBytes(r: Release, x: Pick<Recipe, "system" | "features">, id: string, here?: Here): number {
 	const all = r.systems[x.system]!.features ?? {}, base = x.features.filter((f) => f !== id), more = closure(all, [...base, id]);
-	const n = (features: string[]) => { const c = costOf(r, { system: x.system, features }); return c.parts + c.packages; };
+	const n = (features: string[]) => { const c = costOf(r, { system: x.system, features }, here); return c.parts + c.packages; };
 	return n(more) - n(without(all, base, id));
 }
 

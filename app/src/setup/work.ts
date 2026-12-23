@@ -30,6 +30,10 @@ export interface WorkOptions {
 	line: (s: string) => void;
 	/** How much of one part is here, 0 to 1, by its role. */
 	onPart?: (role: string, part: number, bytes: number) => void;
+	/** The record is on the drive. */
+	kept: (r: MachineRecord) => void;
+	/** The test of a feature has run and passed. */
+	tested: (id: string) => void;
 	/** For the tests: runs after each start. */
 	started?: (m: Machine) => Promise<void>;
 }
@@ -67,6 +71,7 @@ export class SetupWork implements Work {
 			await s.set(change);
 			this.record = s.record;
 		} else this.record = await this.o.machines.change(this.record, change);
+		this.o.kept(this.record);
 	}
 
 	load(on: (done: number, all: number) => void, stop: AbortSignal): Promise<void> {
@@ -150,6 +155,7 @@ export class SetupWork implements Work {
 		const { check } = this.system.features![id]!, ops = this.#ops();
 		if (!check?.length || !ops.can("try")) return this.o.line(`${id}: not tested, because ${check?.length ? "this system has no way to do it" : "it has no test"}.`);
 		await ops.run("try", check);
+		this.o.tested(id);
 	}
 
 	async save(): Promise<void> {

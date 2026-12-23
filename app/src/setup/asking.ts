@@ -4,7 +4,7 @@
 
 import type { Fault } from "../../../mem/src/codes.ts";
 import { h } from "./dom.ts";
-import type { Answer, Asks } from "./patient.ts";
+import { PASSES, type Answer, type Asks } from "./patient.ts";
 import { featureWords, text } from "./words.ts";
 
 /** Lines of Linux that the page keeps. */
@@ -67,7 +67,7 @@ export function asking(show: (x: Trouble | null) => void, line: (s: string) => v
 			stop.addEventListener("abort", () => reject(stop.reason as Error), { once: true });
 			line(`${f.code}: ${f.detail}`);
 			show({
-				code: f.code, text: full || !id ? say(f) : id === "settings" ? t.settings(f.steps ?? []) : (f.tested ? t.tested : t.feature)(featureWords(id).title),
+				code: f.code, text: PASSES.includes(f.code) ? t.gaveUp : full || !id ? say(f) : id === "settings" ? t.settings(f.steps ?? []) : (f.tested ? t.tested : t.feature)(featureWords(id).title),
 				buttons: [{ text: t.again, run: end("again") }, ...(id && !full ? [{ text: id === "settings" ? t.skipSettings : f.tested ? t.keep : t.skip(featureWords(id).title), run: end("skip") }] : [])],
 			});
 		}),

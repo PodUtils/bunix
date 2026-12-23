@@ -160,8 +160,11 @@ export class Runner {
 				await work.check();
 				for (const id of recipe.features) {
 					// One that does not work is a question about that one, and not the end of the setup. It stays installed.
-					if (this.record.left.includes(id) || await this.#patient(async () => (await work.try(id), true), id)) continue;
-					await this.#keep({ failed: [...this.record.failed ?? [], id] });
+					if (this.record.left.includes(id)) continue;
+					const good = await this.#patient(async () => (await work.try(id), true), id), failed = (this.record.failed ?? []).filter((x) => x !== id);
+					// The last test counts, also over one of an earlier visit.
+					if (!good) await this.#keep({ failed: [...failed, id] });
+					else if (failed.length !== (this.record.failed ?? []).length) await this.#keep({ failed });
 				}
 				return "saving";
 			case "saving":

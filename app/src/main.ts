@@ -423,10 +423,10 @@ export class App {
 	}
 
 	/** Delete a machine. A worker that just ended gives its files back some time later, and until then the browser does not delete them. */
-	async removeMachine(id: string, broken = false): Promise<void> {
+	async removeMachine(id: string, how: { broken?: boolean; setup?: boolean } = {}): Promise<void> {
 		for (let i = 0; ; i++) {
 			try {
-				return await this.machines.remove(id, { broken });
+				return await this.machines.remove(id, how);
 			} catch (e) {
 				if (i > 100 || faultOf(e).code === "state") throw e;
 				await new Promise((next) => setTimeout(next, 100));

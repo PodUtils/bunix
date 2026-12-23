@@ -293,3 +293,27 @@ test("a deletion of a setup that was cut goes on, and nobody can enter it", asyn
 	await m.sweep(free);
 	assert.equal(root.dirs.get("machines")!.dirs.size, 0);
 });
+
+test("a setup that ended first is not deleted, and a full drive does not stop a deletion", async () => {
+	const root = new MemDir(), m = new Machines(asRoot(root)), { release: r } = await release(), dirs = () => root.dirs.get("machines")!.dirs, make = () => m.create({ release: r, system: "test", setup: newSetup(recipe) });
+	const a = await make();
+	await m.finished(a);
+	await assert.rejects(m.remove(a.id, { setup: true }), { code: "state" });
+	assert.equal((await m.enter(a.id))?.state, "ready");
+	// The mark "gone" does not fit on the drive, and then the tab ends in the middle of the deletion.
+	const b = await make(), save = m.save;
+	m.save = async () => { throw Object.assign(new Error("full"), { name: "QuotaExceededError" }); };
+	m.onRemove = async () => { throw new Error("cut"); };
+	await assert.rejects(m.remove(b.id, { setup: true }), /cut/);
+	m.save = save;
+	m.onRemove = async () => {};
+	assert.deepEqual([await m.enter(b.id), (await m.unfinished()).length], [null, 0], "nobody goes on with half a machine");
+	await m.sweep(free);
+	assert.deepEqual([...dirs().keys()], [a.id]);
+	// Nobody can read the record now: nothing is deleted.
+	const c = await make(), get = m.get;
+	m.get = async () => { throw new Error("the drive does not answer"); };
+	await assert.rejects(m.remove(c.id, { setup: true }), /does not answer/);
+	m.get = get;
+	assert.equal((await m.enter(c.id))?.state, "making");
+});

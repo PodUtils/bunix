@@ -17,7 +17,7 @@
 // removed.
 
 import { newId, type DiskRef } from "../../disk/src/machine.ts";
-import { CodedError, type Code } from "../../mem/src/codes.ts";
+import { CodedError, faultOf, type Code } from "../../mem/src/codes.ts";
 import type { SetupRecord } from "./setup/state.ts";
 import { digestOf, isDigest, parseRelease, type Digest, type Release } from "./release.ts";
 
@@ -333,18 +333,21 @@ export class Machines {
 	 * Delete a machine. First its record says that it is gone, and it goes as
 	 * the last one: a cut between them leaves work for sweep(). The caller has
 	 * the lock of the machine. `broken`: the user knows that nobody can read the
-	 * record. Else such a machine stays.
+	 * record. Else such a machine stays. `setup`: only a machine that setup still
+	 * makes. If its last write came first, the machine is ready, and it stays.
 	 */
-	async remove(id: MachineId, { broken = false }: { broken?: boolean } = {}): Promise<void> {
+	async remove(id: MachineId, { broken = false, setup = false }: { broken?: boolean; setup?: boolean } = {}): Promise<void> {
 		const top = await (await this.#root()).getDirectoryHandle(TOP, { create: true });
 		try {
 			const dir = await top.getDirectoryHandle(id) as Listed;
 			await this.#locked(id, async () => {
 				const now = await this.get(id).catch((e) => { if (!broken) throw e; return null; });
 				// Only a machine that the user has, and a setup that could go on, need the mark. The others are cut work already, and a full drive takes no mark.
+				if (setup && now?.state === "ready") throw new CodedError("state", "setup has ended, and the machine is ready");
 				if (now?.state !== "ready" && !now?.setup) return;
 				await this.save({ ...now, state: "gone" }).catch(async (e) => {
-					if (now.setup) return;
+					// The drive is full. To take the record away needs no room, and an empty one says the same as "gone": sweep() goes on after a cut.
+					if (now.setup) return dir.removeEntry(SETUP).then(() => this.#write(id, SETUP, "")).catch((x) => { if (!missing(x) && faultOf(x).code !== "disk-full") throw e; });
 					// The saved memory makes the space: a machine can lose it and still start.
 					await dir.removeEntry("ram", { recursive: true }).catch(() => { throw e; });
 					await this.save({ ...now, state: "gone" });

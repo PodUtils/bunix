@@ -110,3 +110,32 @@ test("cancellation settles a small-part load while its body is stalled", async (
     await outcome;
   }
 });
+
+test("a passing replay clears the prior failure for that program", async () => {
+	const record = {
+		...newSetup({ format: 1, system: "debian", features: ["tools"], settings: {} }), state: "checking",
+		done: { tools: ["mc=1"] }, failed: ["tools"],
+	};
+	const nothing = async () => {};
+	let checks = 0;
+	const runner = new Runner({
+		record, stop: new AbortController().signal, pause: nothing,
+		work: {
+			load: nothing, start: nothing, settings: nothing,
+			install: async () => [], check: nothing,
+			try: async () => { checks++; }, save: nothing,
+			reopen: async () => true, keep: nothing,
+		},
+		view: {
+			state() {}, bytes() {}, feature() {}, total() {}, waits() {}, log() {},
+			ask: async () => { throw new Error("unexpected question"); },
+		},
+		estimate: {
+			part: () => 0, left: () => 0,
+		},
+	});
+	await runner.run();
+	assert.equal(checks, 1);
+	assert.equal(runner.record.state, "ready");
+	assert.deepEqual(runner.record.failed ?? [], []);
+});

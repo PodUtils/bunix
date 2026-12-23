@@ -5,7 +5,7 @@
 
 import { newId } from "../../../disk/src/machine.ts";
 import { persistDisks } from "../../../disk/src/place.ts";
-import { faultOf, type Fault } from "../../../mem/src/codes.ts";
+import { CodedError, faultOf } from "../../../mem/src/codes.ts";
 import { freeSpace, type Problem } from "../checks.ts";
 import { Claim } from "../claim.ts";
 import type { Content } from "../content.ts";
@@ -24,6 +24,7 @@ import { lineSpeed } from "./measure.ts";
 import { Progress } from "./progress.ts";
 import { memorySizes, parseRecipe, PLAIN, type Recipe, type Settings } from "./recipe.ts";
 import { asking, pause } from "./asking.ts";
+import { untilStop } from "./patient.ts";
 import { Runner, stopped, type View } from "./run.ts";
 import { newSetup } from "./state.ts";
 import { featureWords, text } from "./words.ts";
@@ -60,6 +61,8 @@ export class Setup {
 	onBytes: (done: number) => void = () => {};
 	/** Setup has the page and the machine: the page shows neither. */
 	busy = false;
+	/** The features whose test has run and passed in this visit. The build looks at it (make-features.ts). */
+	readonly tested = new Set<string>();
 	#stop: AbortController | null = null;
 	#work: SetupWork | null = null;
 	/** The end of the present run, also of one that was stopped. */
@@ -169,7 +172,7 @@ export class Setup {
 	/** The plan is the release that this setup began with. A power cut can take its file: then the site has it under its hash. */
 	#run(run: AbortController, record: MachineRecord): Promise<void> {
 		const { machines, content } = this.app;
-		return this.#ended = machines.startWith(record.id, (d) => content.release(d)).then((has) => {
+		return this.#ended = untilStop(run.signal, machines.startWith(record.id, (d) => content.release(d))).then((has) => {
 			run.signal.throwIfAborted();
 			return this.#go(run, has.record, has.release);
 		}).catch((e) => {
@@ -181,7 +184,7 @@ export class Setup {
 		const { app } = this, setup = record.setup!, { recipe } = setup;
 		app.record = record;
 		app.release = release;
-		const page = new Progress(el("setup"), release, setup, () => void this.#drop(stop, record.id));
+		const page = new Progress(el("setup"), release, setup, () => void this.#drop(stop, record.id).catch((e) => app.fail(faultOf(e))));
 		show("setup");
 		page.show(setup.loaded.done ? { done: setup.loaded.done, all: setup.loaded.all } : null);
 		scene.tell({ system: record.system, name: record.name ?? null, title: record.title ?? null, features: recipe.features, done: Object.keys(setup.done), life: "making" });
@@ -191,16 +194,15 @@ export class Setup {
 			machines: app.machines, content: app.content, release, record, started: app.hooks.started,
 			begin: (r, rel, fresh, o) => app.begin(r, rel, fresh, o),
 			makeLoader: this.#loader,
-			line: (l) => page.line(l), onPart: (role, p) => scene.tell({ parts: { ...scene.now.parts, [role]: Math.round(p * 100) / 100 } }),
+			line: (l) => page.line(l), kept: (now) => { if (this.#stop === stop) app.record = now; }, tested: (f) => void this.tested.add(f), onPart: (role, p) => scene.tell({ parts: { ...scene.now.parts, [role]: Math.round(p * 100) / 100 } }),
 		});
 		const runner = new Runner({ work, record: setup, stop: stop.signal, pause, estimate: new Estimate(release, recipe, this.#rate, 1), view: this.#view(page, stop.signal),
 			needs: (id) => release.systems[record.system]!.features?.[id]?.needs ?? [],
 		});
-		const awake = await nav.wakeLock?.request("screen").catch(() => null);
+		const awake = nav.wakeLock?.request("screen").catch(() => null);
 		try {
 			await runner.run();
 			stop.signal.throwIfAborted();
-			app.record = work.record;
 			app.note(`setup: ready, ${runner.resumed ? "it went on from the saved memory" : "it started from its disk"}`);
 			page.ready(record.name ?? "", Object.keys(runner.record.done), runner.record.left, runner.record.failed ?? [], () => {
 				this.busy = false;
@@ -211,7 +213,7 @@ export class Setup {
 			if (!stop.signal.aborted) throw e;
 		} finally {
 			this.#work = null;
-			void awake?.release().catch(() => {});
+			void awake?.then((x) => x?.release()).catch(() => {});
 		}
 	}
 
@@ -246,10 +248,20 @@ export class Setup {
 		if (!(await ask(t.stopTitle, t.stopText, t.stopYes, true))) return;
 		// While the question stood there, setup could end, or another tab could take the machine.
 		if (this.#stop !== run || run.signal.aborted || !claim?.held || app.claim !== claim || !this.#work) return;
-		const work = this.#work;
 		await this.leave();
 		// Another tab that asks for the machine now waits until its files are gone.
-		await (app.busy = claim.alone(() => app.removeMachine(id)));
+		const gone = () => (app.busy = claim.alone(() => app.removeMachine(id, { setup: true })).then((did) => void (did || Promise.reject(new CodedError("disk-in-use", "another tab has the files open")))));
+		for (;;) try {
+			await gone();
+			break;
+		} catch (e) {
+			const { code } = faultOf(e);
+			// Its last write was faster than the answer: the user has a finished Linux, and the next page opens it.
+			if (code === "state") await ask(t.lateTitle, t.lateText, t.lateYes);
+			else if (code !== "disk-in-use") throw e;
+			else if (await ask(t.heldTitle, t.heldText, text.trouble.again)) continue;
+			break;
+		}
 		claim.release();
 		app.claim = app.record = null;
 		location.reload();

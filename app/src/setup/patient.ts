@@ -30,7 +30,7 @@ export interface Patience {
 }
 
 /** Faults that pass without the user: the line, or a server. */
-const PASSES: Code[] = ["content-offline", "content-missing", "content-damaged"];
+export const PASSES: Code[] = ["content-offline", "content-missing", "content-damaged"];
 /** A server that answers, and says each time that it does not have the file or sends wrong bytes: after this many times the user must know. */
 const WAITS = 8;
 /** Times that a piece of work is tried before the user is asked. */
@@ -65,4 +65,14 @@ export async function patiently<T>({ view, stop, pause, what, tested }: Patience
 			waits = 0;
 		}
 	}
+}
+
+/** `work`, but a stop ends the wait for it. What it still does harms nobody. */
+export function untilStop<T>(stop: AbortSignal, work: Promise<T>): Promise<T> {
+	return new Promise((resolve, reject) => {
+		const no = () => reject(stop.reason as Error);
+		if (stop.aborted) no();
+		stop.addEventListener("abort", no, { once: true });
+		work.then(resolve, reject).finally(() => stop.removeEventListener("abort", no));
+	});
 }

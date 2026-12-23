@@ -136,7 +136,7 @@ export class Menu {
 			// The lock stays until the files are gone, also when another tab asks for it now.
 			await (app.busy = (async () => {
 				await last;
-				if (!await claim.alone(() => app.removeMachine(id, !app.record))) throw new CodedError("disk-in-use", "another tab has the files of the machine open");
+				if (!await claim.alone(() => app.removeMachine(id, { broken: !app.record }))) throw new CodedError("disk-in-use", "another tab has the files of the machine open");
 			})());
 		} catch (e) {
 			if (app.claim === claim) app.fail(faultOf(e), app.record ? null : id);

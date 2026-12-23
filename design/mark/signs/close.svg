@@ -1,0 +1,6 @@
+<!-- SPDX-License-Identifier: 0BSD -->
+<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20">
+  <title>Close</title>
+  <path d="m4.5 4.5 11 11 M15.5 4.5l-3.75 3.75 M8.25 11.75 4.5 15.5"
+        fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="square"/>
+</svg>

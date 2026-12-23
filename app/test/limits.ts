@@ -43,8 +43,8 @@ await main({
 		let t = await x.tab(EDGE + NO_JSPI);
 		await t.waitView("problem");
 		let text = await problem(t);
-		x.match(text, /^jspi: Edge has its enhanced security on for this site/);
-		x.match(text, /Click the lock at the left of the address/);
+		x.match(text, /^jspi: Edge is using enhanced security for this site/);
+		x.match(text, /Click the lock to the left of the address/);
 		x.match(text, /Turn off "Use enhanced security for this site"/);
 		x.match(text, /edge:\/\/settings\/privacy\/security/);
 		x.eq(await t.p.evaluate("bunix.session"), null, "no machine starts");
@@ -53,8 +53,8 @@ await main({
 
 		// The same page in a browser that is right has no problem: the check can fail and can pass.
 		t = await x.tab(EDGE);
-		await t.waitView("front");
-		await t.p.click("#start");
+		await t.waitView("setup");
+		await t.p.evaluate("void bunix.first()");
 		await t.waitRunning();
 		await t.must("echo mine >/home/user/m; sync");
 		await t.p.close();
@@ -71,7 +71,7 @@ await main({
 		t = await x.tab();
 		await t.waitView("problem");
 		text = await problem(t);
-		x.match(text, /^jspi: This browser has turned off a part of WebAssembly/);
+		x.match(text, /^jspi: This browser has turned off a feature that Linux needs/);
 	} },
 
 	/** A host that cannot send the two headers. */

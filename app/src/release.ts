@@ -16,6 +16,8 @@ export type Role =
 	| "kernel" | "image" | "golden"
 	/** Code of the image, translated ahead of time. Linux runs without it, only slower. */
 	| "pack"
+	/** The files of a feature: a read-only disk between the image and the changes. */
+	| "layer"
 	| "desktop";
 
 /** `prompt`: Linux does not start without it. `offline`: a later start without internet needs it. `demand`: only when it is used. */
@@ -68,9 +70,38 @@ export interface GuestAgent {
 	limits: Record<string, number>;
 }
 
+/** The headings of the list of features in setup. */
+export type FeatureGroup = "daily" | "code" | "server";
+
+/**
+ * Programs that a user can pick in setup. It is here only when the build has
+ * installed it, started it and checked it with this system. The page has the
+ * words for its id (setup/words.ts).
+ */
+export interface Feature {
+	group: FeatureGroup;
+	/** A part of the recommended setup. */
+	recommended?: boolean;
+	/** Ids of features that it needs. */
+	needs: string[];
+	/** Names for the package manager of the system. */
+	packages: string[];
+	/** The same packages as a layer: files that lie between the image and the changes. Null: the guest installs the packages. */
+	layer: Digest | null;
+	packs: Digest[];
+	/** A program with its arguments that ends with 0 when the feature works. Setup runs it as the user before it says "ready". */
+	check?: string[];
+	/** Bytes that the package manager gets, bytes on the drive after it, and seconds that it took on the PC of the build. */
+	bytes: number;
+	space: number;
+	seconds: number;
+}
+
 /** What to start: a kernel, a base image, and what belongs to them. The user picks one by its title. */
 export interface System {
 	title: string;
+	/** The version of the system, for the names of machines: 13.8. */
+	version?: string;
 	/** For a report, and for tools. The page decides nothing by it. */
 	family: string;
 	guest: { cpu: string; page: number };
@@ -91,6 +122,10 @@ export interface System {
 	desktop?: { part: Digest; module: string; memoryMiB: number } | null;
 	disks: DiskRole[];
 	abilities: Ability[];
+	/** The system has English only: its C library knows no other language. */
+	english?: boolean;
+	/** What setup offers with this system, by id. */
+	features?: Record<string, Feature>;
 	agent: GuestAgent;
 	cmdline: string;
 	cpus: number;
@@ -135,7 +170,7 @@ export function parseRelease(text: string): Release {
 	for (const [name, p] of Object.entries(r.systems)) {
 		if (!isSystemId(name)) throw bad(`the name ${name}`);
 		if (!p.agent?.path) throw bad(`${name} has no guest program`);
-		for (const d of [p.kernel, p.image, p.runtime, ...(p.golden ? [p.golden] : []), ...(p.desktop ? [p.desktop.part] : []), ...p.packs]) if (!r.parts[d]) throw bad(`${name} names ${d}, which is no part`);
+		for (const d of [p.kernel, p.image, p.runtime, ...(p.golden ? [p.golden] : []), ...(p.desktop ? [p.desktop.part] : []), ...p.packs, ...featureParts(p)]) if (!r.parts[d]) throw bad(`${name} names ${d}, which is no part`);
 	}
 	for (const { desktop: d } of Object.values(r.systems)) if (d && !r.parts[d.part]!.files.includes(d.module)) throw bad(`no module ${d.module}`);
 	if (!r.systems[r.system]) throw bad(`no system ${r.system}`);
@@ -143,7 +178,8 @@ export function parseRelease(text: string): Release {
 }
 
 /** All parts that a machine of this system uses. */
-export const partsOf = (p: System): Digest[] => [p.kernel, p.image, p.runtime, ...p.packs, ...(p.golden ? [p.golden] : []), ...(p.desktop ? [p.desktop.part] : [])];
+export const partsOf = (p: System): Digest[] => [p.kernel, p.image, p.runtime, ...p.packs, ...(p.golden ? [p.golden] : []), ...(p.desktop ? [p.desktop.part] : []), ...featureParts(p)];
+const featureParts = (p: System): Digest[] => Object.values(p.features ?? {}).flatMap((f) => [...(f.layer ? [f.layer] : []), ...f.packs]);
 
 /** The name of the place where the chunks of an image are kept. */
 export const treeOf = (chunks: string): Promise<Digest> => digestOf(base64Bytes(chunks));

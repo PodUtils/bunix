@@ -140,14 +140,25 @@ export async function type(p, command, answer) {
 }
 export const newProfile = () => mkdtempSync(join(tmpdir(), "compare-")), drop = (d) => rmSync(d, { recursive: true, force: true, maxRetries: 5 });
 
+/** The page for a new user: setup, or the one button of the sites before it. */
+export const FIRST = "['front', 'setup'].includes(document.body.dataset.view) && !!document.querySelector('#start, #setup button.main')";
+/** Get a first machine as a new user does: with the main button only. */
+export async function firstMachine(p) {
+	if (await p.evaluate("document.body.dataset.view") === "front") return p.click("#start");
+	await p.click("#setup button.main");
+	await p.waitForFunction("document.getElementById('setup').dataset.page === 'ready' || document.body.dataset.view === 'problem' || !!document.querySelector('.trouble:not([hidden]) button')", null, { timeout: 1_200_000 });
+	if (await p.evaluate("document.getElementById('setup').dataset.page") !== "ready") throw new Error(`setup did not reach its end: ${await p.evaluate("document.body.innerText.slice(0, 2000)")}`);
+	await p.click("#setup button.main");
+}
+
 /** A new user with a new profile: the click, the prompt, and what `then` does. */
 export async function user(site, then, profile = newProfile(), keep = false) {
 	try {
 		return await browser(site, profile, async (p) => {
-			await until(p, "document.body?.dataset.view === 'front'", 120_000);
+			await until(p, FIRST, 120_000);
 			await sleep(500);
 			const t0 = performance.now(), b0 = site.count.bytes;
-			await p.click("#start");
+			await firstMachine(p);
 			await prompt(p);
 			return await then(p, t0, b0);
 		});

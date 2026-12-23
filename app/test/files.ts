@@ -12,6 +12,7 @@ import { main, type Bench } from "./case.ts";
 import { forge, places as placesOf, type Forged } from "./forge.ts";
 import { otherImage, readSite, Switch } from "./builds.ts";
 import { sleep, type Tab } from "./site.ts";
+import { words } from "../src/words.ts";
 
 const ID = "cat /etc/hostname /etc/machine-id 2>/dev/null; true";
 /** This browser has no file picker, as Brave: the page then gives a download. */
@@ -35,7 +36,7 @@ async function wait(fn: () => Promise<unknown>, what: string, ms = 60_000): Prom
 /** Pick a file as a user does. `yes`: also answer the question. */
 async function open(t: Tab, file: string, yes = true): Promise<void> {
 	const pick = t.p.waitForEvent("filechooser", { timeout: 10_000 });
-	if (await t.view() === "front") await t.p.click("#open-saved");
+	if (await t.view() === "setup") await t.p.click("#setup-open");
 	else {
 		await t.p.click("#m-more");
 		await t.p.click("[data-do=open]");
@@ -78,7 +79,7 @@ async function elsewhere(x: Bench): Promise<Tab> {
 	rmSync(x.dir, { recursive: true, force: true });
 	await x.browser();
 	const t = await x.tab(NO_PICKER);
-	await t.waitView("front");
+	await t.waitView("setup");
 	return t;
 }
 
@@ -101,7 +102,7 @@ await main({
 		const first = await t.p.evaluate("bunix.record.id") as string;
 		await open(t, a.small, false);
 		await wait(() => t.p.evaluate("document.getElementById('d-ask').open"), "the question");
-		x.match(await t.p.textContent("#d-ask"), /cannot reach this PC or your other Linux machines/);
+		x.match(await t.p.textContent("#d-ask"), /can't reach this PC or your other copies of Linux/);
 		await t.p.click("#d-ask button[value=close]");
 		x.eq(await places(t), 1, "machines after a No");
 		await open(t, a.small);
@@ -120,7 +121,7 @@ await main({
 
 		await t.p.evaluate("void bunix.menu.do('erase')");
 		await t.p.waitForFunction("document.getElementById('d-ask').open", null, { timeout: 60_000 });
-		x.match(await t.p.textContent("#d-ask"), /Nobody can bring them back/);
+		x.match(await t.p.textContent("#d-ask"), /nobody can bring them back/);
 		await t.p.click("#ask-yes");
 		await wait(async () => await t.view() !== "machine", "the machine goes away");
 		x.ok((await t.waitRunning()).how !== "resumed", "a new machine after an erase");
@@ -205,12 +206,12 @@ await main({
 		const a = await saved(x), t = await elsewhere(x);
 		await open(t, a.whole);
 		await wait(async () => /^Opening the file/.test(await said(t)), "the import");
-		await t.p.click("#start");
+		await t.p.evaluate("void bunix.first()");
 		await wait(async () => await count(t) === 2, "both machines", 120_000);
 		await t.waitRunning();
 		const list = await t.p.evaluate("bunix.machines.list().then((l) => l.map((r) => [r.id, r.parent && 'machine' in r.parent]))") as [string, boolean][], first = list.find(([, file]) => !file)![0], now = await t.p.evaluate("bunix.record.id") as string;
 		x.note(`the tab shows the ${now === first ? "first machine" : "machine of the file"}: ${await said(t)}`);
-		if (now === first) await wait(async () => /The Linux from the file is in this browser now/.test(await said(t)), "where the other machine is");
+		if (now === first) await wait(async () => /Your saved copy is now in this browser/.test(await said(t)), "where the other machine is");
 		await t.p.goto(`${x.s.url}?m=${list.find(([, file]) => file)![0]}`);
 		await t.waitRunning();
 		x.eq(await t.must("sha256sum </home/user/big"), a.sum, "the machine of the file");

@@ -19,6 +19,7 @@ import { saveTo, type SaveOrder } from "./envelope.ts";
 import { diskRef, imageOf, imageText, lockName, type MachineId } from "./machines.ts";
 import { PartsFile } from "./parts.ts";
 import type { Named } from "./release.ts";
+import { runLines, type RunOrder } from "./run-lines.ts";
 import { formatFromTemplate } from "./template.ts";
 
 /** What the page gives its kernel worker beside the options of mem/ (VmConfig.extra). */
@@ -43,6 +44,8 @@ export type Note =
 	| { t: "saving"; done: number; all: number }
 	/** The disk is open. */
 	| { t: "disk"; golden: boolean }
+	/** A line that a program of the guest wrote, for the call "run" with this id. `fd`: 1 or 2. */
+	| { t: "line"; id: number; fd: 1 | 2; line: string }
 	/** The golden machine could not be used. */
 	| { t: "no-golden"; why: Fault };
 
@@ -141,6 +144,7 @@ export function machineHooks(onForce: () => void = () => {}): VmHooks & { call: 
 	return {
 		openData: async (cfg) => (data = await openData(cfg)), source,
 		async call(vm, op, arg) {
+			if (op === "run") return runLines(vm, arg as RunOrder, (id, fd, line) => tell({ t: "line", id, fd, line }));
 			if (op !== "save-to" || !data) throw new CodedError("protocol", `unknown call ${op}`);
 			await saveTo(arg as SaveOrder, data.disk, vm.image, (done, all) => tell({ t: "saving", done, all }));
 		},

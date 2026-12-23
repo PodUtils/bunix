@@ -27,6 +27,7 @@ import { fix, type Moment, type Source } from "./moment.ts";
 import type { Base } from "./pack-file.ts";
 import { LAYER } from "./slots.ts";
 import type { Point } from "./super.ts";
+import { copyIn, sizeOf } from "./views.ts";
 
 export interface LayerOptions extends OpenOptions {
 	/** The file of the base cannot be read now: requests wait. */
@@ -50,11 +51,15 @@ export class LayerDisk implements Source {
 	#all = false;
 	/** Changes that wait for something. */
 	#running = new Set<{ first: number; end: number }>();
+	/** Reads that are not complete. */
+	#reading = new Set<Promise<unknown>>();
 	/** Writes of bits that are not complete. */
 	#busy = new Set<Promise<unknown>>();
 	/** Reads of the base wait for this. */
 	#gate: { wait: Promise<void>; open: () => void } | null = null;
 	#closed = false;
+	/** The user goes on without the damaged parts of the file. */
+	#without = false;
 	/** From the start of a save to its end. */
 	#saving = false;
 	/** A save stopped while it put its file in place, so either of two files can be there. */
@@ -152,13 +157,19 @@ export class LayerDisk implements Source {
 			try {
 				return await base.load(c, (data) => use(data, mask));
 			} catch (e) {
-				if (errorName(e) === "CorruptDiskError") throw e;
+				if (errorName(e) === "CorruptDiskError" && this.#without) throw e;
 				// Another read found it first, or the file is already there again.
 				if (this.#closed || this.#gate || base !== this.#base) continue;
 				this.#shut();
 				this.#onLost(e as Error);
 			}
 		}
+	}
+
+	/** Parts of the file are damaged, and the user goes on without them: a read of them is an error from now on. */
+	goOn(): void {
+		this.#without = true;
+		this.#open();
 	}
 
 	/** The reads wait for the file. */
@@ -172,7 +183,7 @@ export class LayerDisk implements Source {
 		const { base: old, next } = this.#head;
 		if (base.id !== this.#base.id && !(this.#all && !this.#saving && (base.id === old || base.id === next))) throw new OtherBaseError(`${this.name}: the file is ${base.id}, not ${this.#base.id}`);
 		this.#base = base;
-		this.#unsure = false;
+		this.#unsure = this.#without = false;
 		this.#open();
 	}
 
@@ -195,8 +206,11 @@ export class LayerDisk implements Source {
 			const m = this.#old(c) & maskOf(c, first, last);
 			if (m) need.push([c, m]);
 		}
-		const top = this.top.read(off, views);
-		return need.length ? this.#over(off, end, views, need, top) : top;
+		const top = this.top.read(off, views), wait = need.length ? this.#over(off, end, views, need, top) : top;
+		if (!wait) return;
+		const on: Promise<unknown> = wait.catch(() => {}).finally(() => this.#reading.delete(on));
+		this.#reading.add(on);
+		return wait;
 	}
 
 	/** Put the blocks of the base over what the top gave. */
@@ -401,6 +415,8 @@ export class LayerDisk implements Source {
 		for (const c of [...this.#cut.clusters()]) this.#cut.keep(c, since.get(c));
 		// The bits first: without a bit, nobody looks at the data.
 		await this.flush();
+		// A read that began before the bits changed can still look for its data in the top.
+		await Promise.all(this.#reading);
 		for (let c = map.next(0); c >= 0 && c < far; c = map.next(c + 1)) {
 			// `since` has a write from its start, so this never meets one that is on its way.
 			for (let b = 0, gone = ~since.get(c) & 0xffff; b < CLUSTER_BLOCKS; b++) {
@@ -445,22 +461,5 @@ export class LayerDisk implements Source {
 	#end(): void {
 		this.#closed = true;
 		this.#open();
-	}
-}
-
-const sizeOf = (views: Uint8Array[]): number => views.reduce((n, v) => n + v.length, 0);
-
-/** Copy `data` to byte `at` of the views. */
-function copyIn(views: Uint8Array[], at: number, data: Uint8Array): void {
-	for (const v of views) {
-		if (!data.length) return;
-		if (at >= v.length) {
-			at -= v.length;
-			continue;
-		}
-		const n = Math.min(v.length - at, data.length);
-		v.set(data.subarray(0, n), at);
-		data = data.subarray(n);
-		at = 0;
 	}
 }

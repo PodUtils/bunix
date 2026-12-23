@@ -67,6 +67,6 @@ jobs:
       - name: The simulator of the disk, with a fixed seed
         if: ${{ !cancelled() }}
         run: sh scripts/test.sh sim
-      - name: The disk in Chromium
+      - name: The disk and the look in Chromium
         if: ${{ !cancelled() }}
         run: sh scripts/test.sh browser

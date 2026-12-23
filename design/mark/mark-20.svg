@@ -1,0 +1,10 @@
+<!-- SPDX-License-Identifier: 0BSD -->
+<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20">
+  <title>bunix</title>
+  <style>#dark:target ~ g { --warp: #9fc4bf; --weft: #d9b98a; }</style>
+  <view id="dark" viewBox="0 0 20 20"/>
+  <g>
+    <path fill="var(--warp, #1f4650)" d="M5 1h3v10H5z M5 16h3v3H5z M12 1h3v3h-3z M12 9h3v10h-3z"/>
+    <path fill="var(--weft, #8a4a55)" d="M1 5h3v3H1z M9 5h10v3H9z M1 12h10v3H1z M16 12h3v3h-3z"/>
+  </g>
+</svg>

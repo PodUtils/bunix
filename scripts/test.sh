@@ -9,7 +9,7 @@
 #   unit     the unit tests of each part, and the syntax of aot/
 #   sim      the simulator of the disk: SIM_CASES cases (default 300) from the
 #            fixed seed SIM_FIRST (default 1)
-#   browser  the disk in a real Chromium (CHROME)
+#   browser  the disk, and the limits of the look, in a real Chromium (CHROME)
 #
 # Exit codes: 0 all passed, 1 a test failed, 64 usage.
 set -u
@@ -51,6 +51,7 @@ run_sim() { node disk/test/sim.ts --cases "${SIM_CASES:-300}" --first "${SIM_FIR
 run_browser() {
 	[ -x "${CHROME:-}" ] || { bad "no Chromium: run scripts/setup.sh chromium, or set CHROME"; return; }
 	node disk/test/browser/checks.ts || bad "disk/test/browser/checks.ts"
+	node design/test/budget.ts || bad "design/test/budget.ts"
 }
 
 [ "$#" -gt 0 ] || set -- types unit sim

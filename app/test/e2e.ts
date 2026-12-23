@@ -4,6 +4,7 @@
 
 import { main, type Bench } from "./case.ts";
 import { PROMPT, sleep, type Tab } from "./site.ts";
+import { words } from "../src/words.ts";
 
 const RUNNING = "systemctl is-system-running --wait";
 const ID = "cat /etc/machine-id; cat /etc/hostname; cat /proc/sys/kernel/random/boot_id";
@@ -42,7 +43,7 @@ await main({
 		await t.waitText(/\nuser\n0\n/);
 		const [id, host] = (await t.must(ID)).split("\n");
 		x.match(id!, /^[0-9a-f]{32}$/);
-		x.match(host!, /^web-[0-9a-f]{6}$/);
+		x.match(host!, /^[a-z]+-[0-9a-f]{6}$/);
 		x.eq(await t.must("ls /var/log/journal"), id, "the journal has the identity of this machine");
 		await whole(x, t);
 		await x.b.close();
@@ -86,7 +87,7 @@ await main({
 		await a.waitText(/\nfirst tab\n/);
 		const c = await x.tab();
 		await c.waitView("other");
-		x.match(await c.p.textContent("#other"), /another tab/);
+		x.ok((await c.p.textContent("#other"))?.includes(words.elsewhere.title), "the words about the other tab");
 		x.eq(await state(a), "running", "the first tab goes on");
 		const n = await counter(a), t0 = Date.now();
 		await c.p.click("#take");
@@ -203,7 +204,7 @@ await main({
 		await sleep(3000);
 		x.eq(await state(t), "running", "a machine that works does not sleep");
 		await wait(async () => await state(t) === "asleep", "the machine sleeps", 90_000);
-		x.match(await t.p.textContent("#cover"), /uses no memory/);
+		x.eq(await t.p.textContent("#cover-text"), words.asleep, "the words over a Linux that is asleep");
 		x.match(await t.text(), /busy end/);
 		const pss = () => x.b.processes().reduce((n, p) => n + p.own, 0), asleep = pss();
 		await t.p.evaluate("setHidden(false)");
@@ -265,7 +266,7 @@ await main({
 		await t.p.click("#m-off");
 		await t.p.click("#ask-yes");
 		await t.waitView("off", 60_000);
-		x.match(await t.p.textContent("#off"), /Your files are on the disk/);
+		x.eq(await t.p.textContent("#off-text"), words.off, "the words after the end");
 		await t.p.click("#on");
 		await t.waitRunning();
 		x.eq(await t.must("cat /home/user/p; dmesg | grep -c 'recovery complete' || true"), "here\n0", "a clean disk after the power off");
@@ -313,14 +314,14 @@ await main({
 			await x.b.close();
 			await x.browser();
 			t = await x.tab();
-			await wait(async () => ["front", "machine", "problem"].includes(await t.view()), "the page after the cut", 90_000);
-			if (await t.view() === "front") await t.p.click("#start");
+			await wait(async () => ["setup", "machine", "problem"].includes(await t.view()), "the page after the cut", 90_000);
+			if (await t.view() === "setup") await t.p.evaluate("void bunix.first()");
 			r = await t.waitRunning();
 			await t.waitText(PROMPT);
 			x.eq(await t.must(RUNNING), "running", `systemd after a cut while ${what}`);
 			const [id, name] = (await t.must(ID)).split("\n");
 			x.match(id!, /^[0-9a-f]{32}$/, `a machine id after a cut while ${what}`);
-			x.match(name!, /^web-[0-9a-f]{6}$/, `a name of its own after a cut while ${what}: ${name}`);
+			x.match(name!, /^[a-z]+-[0-9a-f]{6}$/, `a name of its own after a cut while ${what}: ${name}`);
 			x.note(`a cut while ${what}: then ${r.how}`);
 			await x.b.close();
 		}

@@ -20,7 +20,7 @@ import { PROTOCOL } from "../mem/src/protocol.ts";
 import { contentPath, parseRelease, pieceName, type Digest, type Need, type Part, type Release, type Role, type System } from "./src/release.ts";
 import type { Published } from "./src/releases.ts";
 import type { Site } from "./src/site.ts";
-import { canBeGolden, packages } from "./systems.ts";
+import { canBeGolden, packages, sourceHash, type Package } from "./systems.ts";
 
 const env = (k: string) => process.env[k] ?? (() => { throw new Error(`set ${k}`); })();
 const here = import.meta.dirname, work = env("WORK"), out = env("OUT");
@@ -127,6 +127,22 @@ if (process.env.DESKTOP) {
 	desktop = { ...d, part: several("desktop", "demand", dir, readdirSync(dir).filter((f) => statSync(join(dir, f)).isFile()).sort()) };
 }
 
+/**
+ * What setup offers with a system: the features that the build has installed,
+ * started and checked with this very image (make-features.ts). FEATURES=all
+ * is for that build itself, which needs them before their numbers are there.
+ */
+function featuresOf(p: Package): System["features"] {
+	const { tried } = p, good = tried?.image === p.root.sha256 ? tried.features : {};
+	if (tried && tried.image !== p.root.sha256) console.log(`pack: the features of ${p.id} were tried with another image. They are left out: run make-features.ts.`);
+	const none = { bytes: 0, space: 0, seconds: 0 }, out: NonNullable<System["features"]> = {};
+	for (const [id, f] of Object.entries(p.features)) {
+		const has = good[id]?.of === sourceHash(f) ? good[id] : process.env.FEATURES === "all" ? none : null;
+		if (has && f.needs.every((n) => out[n])) out[id] = { ...f, layer: null, packs: [], bytes: has.bytes, space: has.space, seconds: has.seconds };
+	}
+	return out;
+}
+
 const systems: Release["systems"] = {}, all = packages();
 for (const p of all) {
 	const kernelBytes = readFileSync(p.kernel), kernel = one("kernel", "prompt", "unkernel.wasm", kernelBytes), about = kernelPackAbi(kernelBytes), packAbi = about ? packAbiId(about) : "none";
@@ -147,7 +163,7 @@ for (const p of all) {
 	}
 	const packs = about ? await packsOf(p.id, packAbi) : [];
 	systems[p.id] = {
-		...p.system, kernel, variant, image, golden, packs, runtime, protocol: PROTOCOL, restoreAbi, packAbi, desktop, memoryMiB, diskGiB,
+		...p.system, kernel, variant, image, golden, packs, runtime, protocol: PROTOCOL, restoreAbi, packAbi, desktop, memoryMiB, diskGiB, features: featuresOf(p),
 		firstBytes: scriptBytes + parts[kernel]!.bytes + parts[runtime]!.bytes + (golden ? parts[golden]!.bytes : 0) + needs,
 	};
 }
@@ -158,16 +174,16 @@ put(name, "release.json", Buffer.from(text));
 
 // --- the page ----------------------------------------------------------------------
 
-const statics = ["manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png"];
+const statics = ["manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png"], place = (f: string) => join(here, f.endsWith("t") ? "page" : "../design/mark", f);
 const page = readFileSync(join(here, "page/index.html"), "utf8");
 
-const build = sha256([...scripts.map((f) => `${f} ${sha256(readFileSync(join(work, "page", f)))}`), page, name, ...statics.map((f) => sha256(readFileSync(join(here, "page", f)))), readFileSync(join(here, "src/sw.ts"), "utf8")].join("\n")).slice(0, 12);
+const build = sha256([...scripts.map((f) => `${f} ${sha256(readFileSync(join(work, "page", f)))}`), page, name, ...statics.map((f) => sha256(readFileSync(place(f)))), readFileSync(join(here, "src/sw.ts"), "utf8")].join("\n")).slice(0, 12);
 const base = `p/${build}/`;
 rmSync(join(out, "p"), { recursive: true, force: true });
 mkdirSync(join(out, base), { recursive: true });
 for (const f of scripts) cpSync(join(work, "page", f), join(out, base, f));
 writeFileSync(join(out, "index.html"), page.replaceAll("%BASE%", base));
-for (const f of statics) copyFileSync(join(here, "page", f), join(out, f));
+for (const f of statics) copyFileSync(place(f), join(out, f));
 const shell = ["./", "site.json", "config.json", "releases.json", ...statics, ...scripts.map((f) => base + f), contentPath(name, "release.json")];
 const site: Site = { format: 1, build, shell, release: name };
 writeFileSync(join(out, "site.json"), `${JSON.stringify(site)}\n`);

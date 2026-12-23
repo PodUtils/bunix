@@ -21,9 +21,9 @@ async function visit(mbit: number, rtt: number): Promise<Visit> {
 	const s = await new TestSite({ brotli: true, rtt, ...(mbit ? { rate: mbit * 125_000 } : {}) }).start(), b = await Chrome.launch(profile("sizes"));
 	try {
 		const t = await Tab.open(b, s);
-		await t.waitView("front", 300_000);
+		await t.waitView("setup", 300_000);
 		const { parts } = s.release, t0 = Date.now();
-		await t.p.click("#start");
+		await t.p.evaluate("void bunix.first()");
 		const r = await t.waitRunning(600_000);
 		await t.waitText(PROMPT, 600_000);
 		const prompt = Date.now() - t0;

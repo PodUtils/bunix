@@ -20,8 +20,8 @@ await main({
 		const t = await x.first();
 		await t.waitRunning();
 		await t.waitText(PROMPT);
-		x.match(await t.p.evaluate("document.getElementById('first-net').textContent"), /apt, git and ssh, do not work until you set a relay/);
-		x.match((await t.report()).bar, /Internet: web names only/);
+		x.match(await t.p.evaluate("document.getElementById('setup-net').textContent"), /apt, Git and SSH use, need a relay/);
+		x.match((await t.report()).bar, /Internet: limited/);
 		const n0 = Date.now();
 		x.match(await t.must("for i in $(seq 100); do getent ahostsv4 deb.debian.org && break; sleep 0.1; done | head -1"), /^\d+\.\d+\.\d+\.\d+/, "a name");
 		x.note(`names work ${Date.now() - n0} ms after the prompt of a new machine`);
@@ -33,7 +33,7 @@ await main({
 		x.eq(c.exitCode, 7, "a raw connection fails");
 		x.ok(Date.now() - t0 < 3000, "and it fails at once");
 		await sleep(1200);
-		x.match(await notice(t), /tried to reach [\d.]+, port 443. This page has no relay/);
+		x.match(await notice(t), /tried to connect to [\d.]+ on port 443\. This page has no relay/);
 		x.note(`curl says: ${c.stderr.trim()}`);
 	} },
 
@@ -96,7 +96,7 @@ await main({
 		const t = await x.first();
 		await t.waitRunning();
 		await t.waitText(PROMPT);
-		x.eq(await t.p.evaluate("document.getElementById('first-net').textContent"), "", "nothing to say about the internet");
+		x.eq(await t.p.evaluate("document.getElementById('setup-net').textContent"), "", "nothing to say about the internet");
 		x.match((await t.report()).bar, /Internet: on/);
 		const time = async (what: string, script: string, re: RegExp, user = "user") => {
 			const t0 = Date.now(), out = await t.must(script, user, 300_000);
@@ -113,7 +113,7 @@ await main({
 		const c = await t.sh("curl -sS -m 30 https://example.com:81/");
 		x.ok(c.exitCode !== 0, "a closed port is an error");
 		await t.p.click("#s-net");
-		x.match(await t.p.textContent("#relay-none"), /The relays of this site: Works/);
+		x.match(await t.p.textContent("#relay-none"), /This site's relays: working/);
 	} },
 
 	/** The relay does not answer: the page says it one time, and Linux goes on. */
@@ -128,8 +128,8 @@ await main({
 		await t.type("echo typed");
 		x.ok((await t.sh("curl -sS -m 40 https://example.com/")).exitCode !== 0, "no connection");
 		await sleep(1200);
-		x.match(await notice(t), /The relay does not answer now/);
-		x.match((await t.report()).bar, /the relay does not answer/);
+		x.match(await notice(t), /The relay isn't responding/);
+		x.match((await t.report()).bar, /relay isn't responding/);
 		x.match(await t.must("curl -sS http://pypi.org/simple/six/ | head -c 2000"), /Links for six/, "the other way still works");
 	} },
 });

@@ -15,7 +15,6 @@ export const CACHE = "bunix-parts";
 /** An import holds it with others, and a clean-up alone: so nothing goes between the look for a part and its use. */
 const LOCK = "bunix-content";
 export const BUCKET = "web-disk";
-/** Not c/: that one belongs to the first public versions of the page, whose clean-up removes what it does not know (versions.ts). */
 const IMAGES = "images";
 /** The chunk stores of the images, in the bucket: under the hash of the list of the chunks (Part.tree). */
 export const imageDir = (tree: Digest): string => `${IMAGES}/${tree}`;

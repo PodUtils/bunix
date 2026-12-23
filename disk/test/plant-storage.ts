@@ -28,30 +28,38 @@ const FAULTS: [string, string, string, string, string][] = [
 	["layer", "the next file is not noted before it is in its place", "layer.ts", "			await this.#setHead({ base: this.#base.id, next: id });\n", ""],
 	["layer", "the data goes before the bits after a save", "layer.ts", "		// The bits first: without a bit, nobody looks at the data.\n		await this.flush();\n", "		this.#cut.dirty.clear();\n"],
 	["layer", "any file is accepted", "layer.ts", "if (base.id !== this.#base.id && !(", "if (false && !("],
+	["layer", "writes of the same block have no order", "layer.ts", "before.length ? Promise.all(before).then(run) : run()", "run()"],
+	["layer", "the space goes back while a read looks for it", "layer.ts", "		await Promise.all(this.#reading);\n", ""],
 	["layer", "an open accepts any file", "layer.ts", "if (base.id !== d.#head.base && base.id !== d.#head.next) throw", "if (false) throw"],
 	["layer", "a record is not checked", "pack-file.ts", "|| !checkRecord(k, p, r, this.#seed)) throw damaged(`the data", ") throw damaged(`the data"],
-	["layer", "a read that failed is kept", "pack-file.ts", "piece.data.catch(() => { this.#pieces = this.#pieces.filter((p) => p !== piece); });", "piece.data.catch(() => {});"],
 	["layer", "an old program opens the changes alone", "layer.ts", "segment: spec.segment, refuse: LAYER,", "segment: spec.segment,"],
 	["folder-copy", "an update does not make the checkpoint durable", "folder-copy.ts", "		d.keeper.secure();\n", ""],
+	["folder-copy", "the collector can empty segments during an update", "folder-copy.ts", "	const made: string[] = []", "	f.end();\n	const made: string[] = []"],
 	["folder-copy", "a step back of the disk is not seen", "disk.ts", "if (heads.length === 2 && !fallback && h.line) s.line = h.line;", "s.line = h.line;"],
 	["folder-copy", "a segment that was emptied is the same as before", "segments.ts", "			this.used[s] = this.total[s] = this.deadAt[s] = 0;\n			this.born[s] = this.nextCkpt;\n", "			this.used[s] = this.total[s] = this.deadAt[s] = 0;\n			this.born[s] = 1;\n"],
-	["folder-copy", "the collector can empty segments during an update", "folder-copy.ts", "	try {\n		const { super: sup, line } = d.store", "	f.end();\n	try {\n		const { super: sup, line } = d.store"],
-	["folder-copy", "files of the older state are removed", "folder-copy.ts", "...(old ? filesOf(old) : [])", ""],
-	["folder-copy", "the index is replaced first", "folder-copy.ts", "INDEX[seq % 2]!, one(index)", "INDEX[(seq + 1) % 2]!, one(index)"],
-	["folder-copy", "a file is not compared with its hash", "folder-copy.ts", "if (chain.hash !== hash) throw damaged(file);", ""],
+	["folder-copy", "files that are reused are not read", "folder-copy.ts", "if (again || time === null || known?.get(p.file) !== time || await dir.size(p.file) !== p.bytes) {", "if (await dir.size(p.file) !== p.bytes) {"],
+	["folder-copy", "the new files are not read back", "folder-copy.ts", "for (const p of partsOf(next)) if (!await isGood(p)) throw damaged(`${p.file} did not come to the drive`);", ""],
+	["folder-copy", "what was read stays known after an error", "folder-copy.ts", "		known?.clear();\n", ""],
+	["folder-copy", "the newest whole state is replaced", "folder-copy.ts", "const free = slots.filter((s) => s !== stays && s.name !== before?.at), at = free.find((s) => !s.index) ?? free[0];", "const free = slots, at = slots.find((s) => s === stays) ?? free[0];"],
+	["folder-copy", "a quick update replaces the state that the drive has", "folder-copy.ts", "if (stays && !await isNew(dir, stays)) break;", "if (stays) break;"],
+	["folder-copy", "the files of the older state are removed", "folder-copy.ts", "const names = new Set(slots.flatMap(", "const names = new Set(slots.filter((s) => s.index).sort((a, b) => b.index!.seq - a.index!.seq).slice(0, 1).flatMap("],
+	["folder-copy", "a late clean-up removes files of another writer", "folder-copy.ts", "=== mark && Number(m[3]) < seq && !names.has(file)", "=== mark && !names.has(file)"],
+	["folder-copy", "the copy of another disk is replaced without a question", "folder-copy.ts", "if (x.disk.id !== o.replace) throw", "if (false) throw"],
+	["folder-copy", "an index of somebody else is free space", "folder-copy.ts", "if (!text.startsWith(FIRST)) throw", "if (false) throw"],
+	["folder-copy", "a file is not compared with its hash", "folder-copy.ts", "if (await chain.end() !== hash) throw damaged(file);", ""],
 	["folder-copy", "a restore is not durable", "folder-copy.ts", "		await be.syncNames();\n", ""],
 ];
 
 const { values: v, positionals } = parseArgs({ allowPositionals: true, options: { part: { type: "string", default: "1/1" } } });
 const root = join(import.meta.dirname, ".."), [part, parts] = v.part.split("/").map(Number) as [number, number];
 const run = (dir: string, test: string) => {
-	const r = spawnSync(process.execPath, ["--test", "--test-force-exit", "--test-timeout=600000", join(dir, `test/${test}.test.ts`)], { encoding: "utf8" });
+	const r = spawnSync(process.execPath, ["--test", "--test-force-exit", "--test-timeout=600000", join(dir, `test/${test}.test.ts`)], { encoding: "utf8", env: { ...process.env, SEEDS: process.env.SEEDS ?? "12" } });
 	const names = new Set([...r.stdout.matchAll(/^✖ (.*) \(/gm)].map((m) => m[1]!));
 	return r.status && !names.size ? ["the tests stopped with an error"] : [...names];
 };
 
 let missed = 0;
-for (const t of new Set(FAULTS.map(([t]) => t))) {
+for (const t of new Set(FAULTS.filter((f) => !positionals.length || positionals.some((p) => f[1].includes(p))).map(([t]) => t))) {
 	const failed = run(root, t);
 	if (failed.length) throw new Error(`the correct sources fail: ${failed.join("; ")}`);
 }

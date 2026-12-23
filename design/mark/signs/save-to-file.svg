@@ -1,0 +1,6 @@
+<!-- SPDX-License-Identifier: 0BSD -->
+<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20">
+  <title>Save to file</title>
+  <path d="M10 2.5v9.75 M6 8.75l4 4 4-4 M3 13v4h14v-4"
+        fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="square"/>
+</svg>

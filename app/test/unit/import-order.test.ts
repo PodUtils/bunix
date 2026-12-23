@@ -126,6 +126,21 @@ for (const failure of ["last chunk", "index write", "disk import"]) {
 	});
 }
 
+test("a foreign import reports a full drive before copying the disk when the name sync fails", async () => {
+	let full = true;
+	const dir = new class extends MemoryDir {
+		async syncNames() {
+			if (full) throw new DOMException("full", "QuotaExceededError");
+		}
+	}();
+	const events: string[] = [], copy = () => importCopy(dir, original, async () => { events.push("disk"); }, () => { events.push("ready"); });
+	await assert.rejects(copy(), { code: "disk-full" });
+	assert.deepEqual(events, []);
+	full = false;
+	await copy();
+	assert.deepEqual(events, ["disk", "ready"]);
+});
+
 test("the offline availability decision agrees with reading the stored image", async () => {
 	const dir = new MemoryDir();
 	await importCopy(dir, original, async () => {}, () => {});

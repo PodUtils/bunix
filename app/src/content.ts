@@ -259,17 +259,19 @@ export class Content {
 				}
 			}
 		}
-		return this.#from(async (place, init) => this.#checked(p, await this.#get(place, p.digest, file, { mode: "cors", credentials: "omit", ...init })));
+		return this.#from(async (place, init) => this.#checked(p, await this.#get(place, p.digest, file, { mode: "cors", credentials: "omit", ...init }), undefined, r ? file : undefined));
 	}
 
-	async #checked(p: Named, { r, stop }: Answer, ms?: number): Promise<WebAssembly.Module> {
+	async #checked(p: Named, { r, stop }: Answer, ms?: number, replace?: string): Promise<WebAssembly.Module> {
 		// V8 keeps compiled code only for a stream of the network.
 		const typed = /^application\/wasm\b/.test(r.headers.get("content-type") ?? ""), copy = bodyOf({ r: typed ? r.clone() : r, stop }, p.bytes);
 		const module = typed ? WebAssembly.compileStreaming(r) : copy.then((b) => WebAssembly.compile(b));
 		module.catch(() => {});
 		const bytes = await (ms === undefined ? copy : inTime(copy, stop, ms));
 		if (await digestOf(bytes) !== p.digest) throw new CodedError("content-damaged", `${p.role} ${p.digest}`);
-		return module;
+		const compiled = await module;
+		if (replace) await this.#keep(p.digest, replace, bytes, "application/wasm").catch(() => {});
+		return compiled;
 	}
 
 	/** The bytes of one small file of a part whose hash is right. The part is kept, if there is space. */
@@ -289,6 +291,13 @@ export class Content {
 
 	/** Whether all files of a part (not the image) are kept. */
 	async has(p: Named): Promise<boolean> {
+		if (p.role === "kernel") {
+			// A usable HTTP cache entry can hide a damaged offline copy.
+			return this.#readPart(p, async (file) => {
+				const r = await this.kept(p.digest, file);
+				return r ? { r, stop: new AbortController() } : undefined;
+			}).then(() => true, () => false);
+		}
 		for (const f of p.files) if (!(await this.kept(p.digest, f))) return false;
 		return true;
 	}
@@ -300,17 +309,21 @@ export class Content {
 
 	/** All files of a part, from one place. */
 	#load(p: Named): Promise<[string, ArrayBuffer][]> {
-		return this.#from(async (place, init) => {
-			const files: [string, ArrayBuffer][] = [];
-			let left = p.bytes;
-			for (const f of p.files) {
-				const b = await bodyOf(await this.#get(place, p.digest, f, { cache: "force-cache", ...init }), left);
-				files.push([f, b]);
-				left -= b.byteLength;
-			}
-			if (left || await partDigest(files) !== p.digest) throw new CodedError("content-damaged", `${p.role} ${p.digest}`);
-			return files;
-		});
+		return this.#from((place, init) => this.#readPart(p, (f) => this.#get(place, p.digest, f, { cache: "force-cache", ...init })));
+	}
+
+	async #readPart(p: Named, get: (f: string) => Promise<Answer | undefined>): Promise<[string, ArrayBuffer][]> {
+		const files: [string, ArrayBuffer][] = [];
+		let left = p.bytes;
+		for (const f of p.files) {
+			const a = await get(f);
+			if (!a) throw new CodedError("content-missing", `${p.role} ${p.digest} has no ${f}`);
+			const b = await bodyOf(a, left);
+			files.push([f, b]);
+			left -= b.byteLength;
+		}
+		if (left || await partDigest(files) !== p.digest) throw new CodedError("content-damaged", `${p.role} ${p.digest}`);
+		return files;
 	}
 	/** The type comes from the name: a mirror can send the right bytes with a type that no browser runs. */
 	async #store(p: Named, files: [string, ArrayBuffer][]): Promise<void> {
@@ -355,7 +368,8 @@ export class Content {
  * A part with several different files has the hash of the list of their hashes.
  */
 export async function partDigest(files: [string, ArrayBuffer][]): Promise<Digest> {
-	if (files.length === 1 || isPiece(files[0]![0])) {
+	if (files.length === 1) return digestOf(files[0]![1]);
+	if (isPiece(files[0]![0])) {
 		const all = new Uint8Array(files.reduce((n, [, b]) => n + b.byteLength, 0));
 		let at = 0;
 		for (const [, b] of files) {

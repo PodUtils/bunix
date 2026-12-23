@@ -177,6 +177,21 @@ test("a whole save with damaged source bytes keeps the destination uncommitted",
 	assert.equal(closed, false);
 });
 
+test("a failed second save preserves every byte of the preceding backup", async () => {
+	let damage = false;
+	const destination = to(async (bytes) => {
+		if (damage) bytes[(await look(bytes)).sections.image!.at + 4096]! ^= 1;
+	});
+	const order = { to: destination, about, whole: true };
+	await saveTo(order, disk, image(true), () => {});
+	const before = Buffer.from(await (await destination.getFile()).arrayBuffer());
+	damage = true;
+	await assert.rejects(saveTo({ ...order, about: { ...about, saved: 6 } }, disk, image(true), () => {}));
+	const after = await destination.getFile();
+	assert.equal((await readEnvelope(after)).about.saved, 5, "the preceding recovery point still opens");
+	assert.ok(before.equals(Buffer.from(await after.arrayBuffer())), "all of its bytes survived");
+});
+
 test("a whole save rejects a different valid backup of the same length on readback", async () => {
 	const original = to(() => {});
 	await saveTo({ to: original, about, whole: true }, disk, image(true), () => {});

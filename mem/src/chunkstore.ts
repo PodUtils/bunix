@@ -14,7 +14,7 @@
 //   0 u32 slot + 1 (0: no chunk)   4 u32 length
 //   8 u64 XXH64 of the bytes      16 u64 check word
 
-import { CodedError } from "./codes.ts";
+import { CodedError, faultOf } from "./codes.ts";
 import type { Codec } from "./codec.ts";
 import { RAW_BYTES } from "./codec.ts";
 import { openWait, readFull, writeFull, type FileDir, type SyncFile } from "./files.ts";
@@ -408,19 +408,23 @@ export class ChunkStore {
 	}
 
 	/** Finish the offline copy. A data flush alone cannot keep a newly created file's name. */
-	async finish(): Promise<boolean> {
-		if (this.#closed) return false;
-		if (this.#owner && !this.#names && this.chunks && this.#sure === this.chunks) {
-			try {
+	async finish(required = false): Promise<boolean> {
+		try {
+			if (this.#closed) throw new CodedError("state", "the image is closed");
+			if (this.#owner && !this.#names && this.chunks && this.#sure === this.chunks) {
 				this.#sync ??= this.#dir.syncNames!().finally(() => { this.#sync = undefined; });
 				await this.#sync;
-				if (this.#closed) return false;
+				if (this.#closed) throw new CodedError("state", "the image is closed");
 				this.#names = true;
-			} catch {
-				return false;
 			}
+			this.#flush();
+			if (required && !this.complete) throw new CodedError(this.#owner ? "disk-failed" : "disk-in-use", "the image has no durable completion record");
+			return this.complete;
+		} catch (e) {
+			if (!required) return false;
+			const { code, detail } = faultOf(e);
+			throw new CodedError(code === "unknown" ? "disk-failed" : code, detail, { cause: e });
 		}
-		return this.flush() && this.complete;
 	}
 
 	#flush(): void {

@@ -44,5 +44,5 @@ export async function keepImage(from: Blob, p: Named, store: ChunkStore, only: b
 		store.codec.raw.set(b);
 		if (!store.store(i)) throw new CodedError(store.writes ? "disk-full" : "disk-in-use", "the image cannot be kept");
 	}
-	return store.finish();
+	return store.finish(only);
 }

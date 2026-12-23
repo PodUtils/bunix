@@ -2,7 +2,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { MachineStats } from "../../../mem/src/machine.ts";
-import { Content } from "../../src/content.ts";
+import { CACHE, Content } from "../../src/content.ts";
+import { part } from "../../src/release.ts";
 import { Offline } from "../../src/offline.ts";
 import { proofOf, REST, restOf } from "../../src/proof.ts";
 import type { Host } from "../../src/host.ts";
@@ -83,6 +84,64 @@ test("another machine in the tab begins anew, and an end stops the tries", async
 	o.end();
 	assert.equal(await second, false);
 	assert.equal(o.state.ready, false);
+});
+
+test("a kernel recovered online can start offline after the page reports ready", async () => {
+	const { release: r, files } = await release(), s = r.systems.test!, kernel = part(r, s.kernel);
+	const page = new URL("http://site/"), caches = new MemCaches(), good = site(files);
+	let connected = true;
+	const visit = () => new Content({ page, caches, pauses: [], fetch: async (u, i) => {
+		if (i?.cache === "only-if-cached") return new Response(null, { status: 504 });
+		if (!connected) throw new TypeError("disconnected");
+		return good(u, i);
+	} });
+	const online = visit();
+	await online.keep(kernel);
+	await online.keep(part(r, s.runtime));
+	const cache = await caches.open(CACHE);
+	await cache.put(new URL(`c/${s.kernel}/${kernel.files[0]}`, page).href, new Response(new Uint8Array(0), { headers: { "content-type": "application/wasm" } }));
+	assert.ok(await online.wasm(kernel) instanceof WebAssembly.Module);
+	const offline = new Offline({ shell: async () => true, log: () => {} });
+	try {
+		assert.equal(await offline.keep(online, r, s), true);
+		offline.stats(stats(true, 1, 1));
+		assert.equal(offline.state.ready, true);
+		connected = false;
+		assert.ok(await visit().wasm(kernel) instanceof WebAssembly.Module);
+	} finally { offline.end(); }
+});
+
+test("online startup survives a full cache but cannot certify its damaged kernel", async () => {
+	const { release: r, files } = await release(), s = r.systems.test!, kernel = part(r, s.kernel);
+	const page = new URL("http://site/"), storage = new MemCaches(), cache = await storage.open(CACHE), good = site(files);
+	let full = false;
+	const put = cache.put.bind(cache);
+	cache.put = async (key, response) => {
+		if (full) throw new DOMException("full", "QuotaExceededError");
+		await put(key, response);
+	};
+	const c = new Content({ page, pauses: [], caches: { open: async () => cache }, fetch: (u, i) => i?.cache === "only-if-cached" ? Promise.resolve(new Response(null, { status: 504 })) : good(u, i) });
+	await c.keep(kernel);
+	await c.keep(part(r, s.runtime));
+	await cache.put(new URL(`c/${s.kernel}/${kernel.files[0]}`, page).href, new Response(new Uint8Array(0)));
+	full = true;
+	assert.ok(await c.wasm(kernel) instanceof WebAssembly.Module);
+	let paused = false;
+	const o = new Offline({ shell: async () => true, log: () => {}, pause: async (_ms, signal) => {
+		paused = true;
+		await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+	} });
+	const keeping = o.keep(c, r, s);
+	try {
+		o.stats(stats(true, 1, 1));
+		await until(() => paused || o.state.ready);
+		assert.equal(o.state.ready, false);
+		assert.equal(o.state.waits, true);
+		full = false;
+		o.retry();
+		assert.equal(await keeping, true);
+		assert.equal(o.state.ready, true);
+	} finally { o.end(); }
 });
 
 test("what is known of one machine does not count for the next one", async () => {

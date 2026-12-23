@@ -173,6 +173,8 @@ export async function saveTo(o: SaveOrder, disk: SegDisk | Source, image: Cached
 	const written = new Sha256();
 	let last = 0;
 	try {
+		// Hold the exclusive writer while checking. Another save may just have filled this file.
+		if ((await o.to.getFile()).size) throw new CodedError("state", "choose an empty file for the new backup");
 		await writeEnvelope({ write: async (b) => {
 			written.update(b);
 			await out.write(b);

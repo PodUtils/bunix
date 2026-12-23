@@ -22,7 +22,8 @@ export interface GuestMem {
 	swapFree: number;
 }
 
-const SCRIPT = `while read c a; do
+/** For a Linux guest. Another system gives its own (VmConfig.agent), which answers the same lines. */
+export const LINUX_AGENT = `while read c a; do
 case $c in
 m) while read -r l; do echo "$l"; done </proc/meminfo; echo .;;
 d) echo 1 >/proc/sys/vm/drop_caches; echo .;;
@@ -43,8 +44,8 @@ export class GuestAgent {
 		this.#r = p.stdout.getReader();
 	}
 
-	static async start(spawn: (file: string, args: string[], opts: { pty: false; user: string }) => Promise<PipeProcess>): Promise<GuestAgent> {
-		return new GuestAgent(await spawn("/bin/sh", ["-c", SCRIPT], { pty: false, user: "root" }));
+	static async start(spawn: (file: string, args: string[], opts: { pty: false; user: string }) => Promise<PipeProcess>, script = LINUX_AGENT): Promise<GuestAgent> {
+		return new GuestAgent(await spawn("/bin/sh", ["-c", script], { pty: false, user: "root" }));
 	}
 
 	#ask(cmd: string): Promise<string> {

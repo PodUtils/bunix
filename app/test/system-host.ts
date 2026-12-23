@@ -79,7 +79,7 @@ export async function pageHost(cfg: Config) {
 			known.add(o.disk);
 			const own = golden.has(o.disk), p = await b.ctx.newPage(), t = new Tab(p, { url: at(o.disk) } as TestSite);
 			const boot = { memoryMiB: o.mem ?? cfg.mem, cpus: o.cpus ?? cfg.cpus, codeCacheMiB: 9, cmdline: [cfg.cmdline, o.append].filter(Boolean).join(" "), ...(o.usb ? { usb: true } : {}) };
-			const hooks = own ? {} : { session: { cold: true, sleepAfterMs: 1e12, keep: { visibleMs: 1e12, hiddenMs: 1e12 } }, machine: { boot, vmWorker: "system-worker.js", policy: false }, extra: o.packages ? { packages: `${at(o.disk)}packages.ext4` } : {} };
+			const hooks = own ? {} : { session: { cold: true, times: { sleepAfter: 1e12, quietHidden: 1e12, quietVisible: 1e12 } }, machine: { boot, vmWorker: "system-worker.js" }, extra: o.packages ? { packages: `${at(o.disk)}packages.ext4` } : {} };
 			await p.addInitScript(`globalThis.bunixTest = ${JSON.stringify(hooks)}`);
 			await p.goto(at(o.disk));
 			await p.waitForFunction("['front', 'steps', 'machine', 'problem'].includes(document.body.dataset.view)", null, { timeout: 60_000, polling: 20 });
@@ -87,7 +87,7 @@ export async function pageHost(cfg: Config) {
 			const r = await t.waitRunning(180_000);
 			if (o.restore && !own && r.how !== "resumed") {
 				await p.close();
-				throw new Error(`the snapshot was not used: ${r.why}`);
+				throw new Error(`the snapshot was not used: ${r.why?.code}: ${r.why?.detail}`);
 			}
 			if (own && r.how !== "source") throw new Error(`the golden machine was not used: ${JSON.stringify(r.log)}`);
 			let closed = false;

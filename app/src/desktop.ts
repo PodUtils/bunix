@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: 0BSD
 // The place for a desktop beside the terminal. The desktop is a part of its
-// own: a build that has it names its module in site.json, and only then the
+// own: a release that has it names its module, and only then the
 // page shows the button "Start desktop". The page loads the module at the
 // first click.
 
 import type { App } from "./main.ts";
+import { contentPath } from "./release.ts";
 import type { Session } from "./session.ts";
 import { ask, el, notice } from "./ui.ts";
+import { words } from "./words.ts";
 
 /** What the module exports as its default. */
 export interface DesktopPart {
@@ -35,7 +37,7 @@ export class DesktopSlot {
 		this.#app = app;
 		el("m-desktop").onclick = () => void this.toggle().catch((e: Error) => {
 			app.note(`desktop: ${e.message}`);
-			notice("desktop", "The desktop did not start. The terminal works as before.");
+			notice("desktop", words.desktopFailed);
 			this.#show(false);
 		});
 	}
@@ -45,7 +47,7 @@ export class DesktopSlot {
 		if (this.#running) this.#part?.stop();
 		this.#running = false;
 		this.#show(false);
-		el("m-desktop").hidden = !this.#app.site.desktop;
+		el("m-desktop").hidden = !this.#app.session?.system.desktop;
 	}
 
 	#show(v: boolean): void {
@@ -58,14 +60,14 @@ export class DesktopSlot {
 	}
 
 	async toggle(): Promise<void> {
-		const d = this.#app.site.desktop, session = this.#app.session;
+		const session = this.#app.session, d = session?.system.desktop;
 		if (!d || !session) return;
 		if (this.#visible || this.#running) return this.#show(!this.#visible);
 		if (session.memoryMiB < d.memoryMiB) {
 			if (await ask("The desktop needs more memory", `It needs ${d.memoryMiB} MB, and Linux has ${session.memoryMiB} MB. Linux must restart with more. Programs that run end. Your files stay.`, "Choose the memory")) await this.#app.menu.memory(d.memoryMiB);
 			return;
 		}
-		this.#part ??= (await import(new URL(d.module, this.#app.page).href) as { default: DesktopPart }).default;
+		this.#part ??= (await import(new URL(contentPath(d.part, d.module), this.#app.page).href) as { default: DesktopPart }).default;
 		this.#running = true;
 		this.#show(true);
 		try {

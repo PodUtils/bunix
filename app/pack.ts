@@ -1,58 +1,85 @@
 // SPDX-License-Identifier: 0BSD
-// Put the site together from the parts that build.sh made. Each large file
-// goes into a directory with a name from its content, so a host can let the
-// browsers keep it for ever, and an old version can stay next to a new one.
+// Put the site together from the parts that build.sh made.
 //
 //   index.html sw.js site.json config.json ...   ask the server each time
-//   p/BUILD/   the scripts of the page
-//   k/HASH/    the kernel
-//   i/HASH/    the image in parts, and image.json
-//   g/HASH/    the golden machine in parts
-//   d/HASH/    the desktop, if the build has it
-//   a/HASH/    translated code, if the build has it
+//   p/BUILD/              the page's own scripts
+//   c/HASH/               content: each part of a release under its SHA-256
+//   c/HASH/release.json   the release: what the parts are, and what they are for
+//
+// c/ only grows. A machine stays with the release that it was made with, so
+// the owner of a site keeps the old directories there. What a browser needs
+// for a machine is also in the browser and in a file that was saved with the
+// whole system.
 
 import { createHash } from "node:crypto";
-import { closeSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
-import { partName } from "./src/parts.ts";
-import type { Golden, Parts, Site } from "./src/site.ts";
+import { PROTOCOL } from "../mem/src/protocol.ts";
+import { contentPath, parseRelease, pieceName, type Digest, type Need, type Part, type Release, type Role, type System } from "./src/release.ts";
+import type { Site } from "./src/site.ts";
+import { packages } from "./systems.ts";
 
 const env = (k: string) => process.env[k] ?? (() => { throw new Error(`set ${k}`); })();
 const here = import.meta.dirname, work = env("WORK"), out = env("OUT");
 /** Free hosts take files of 25 MB (Cloudflare Pages) to 100 MB (GitHub Pages). */
-const PART = Number(process.env.PART_MIB ?? 16) * 1048576;
-const MEMORY = Number(process.env.MEMORY_MIB ?? 384), DISK_GIB = Number(process.env.DISK_GIB ?? 32);
+/** The page loads whole pieces (src/parts.ts). README.md has the numbers for other sizes. */
+const PIECE = Number(process.env.PIECE_KIB ?? 1024) * 1024;
+/** Chunks of the image cache (mem/, chunkstore.ts), and the bytes of each hash in the list (image.ts). */
+const CHUNK = 256 * 1024, CHUNK_HASH = 16;
 
-const sha256 = (b: Uint8Array | string) => createHash("sha256").update(b).digest("hex");
+const sha256 = (b: Uint8Array | string): Digest => createHash("sha256").update(b).digest("hex");
 
-function sha256File(path: string): string {
-	const h = createHash("sha256"), fd = openSync(path, "r"), b = Buffer.alloc(1 << 20);
-	for (let n; (n = readSync(fd, b, 0, b.length, null)) > 0;) h.update(b.subarray(0, n));
-	closeSync(fd);
-	return h.digest("hex");
-}
-
-/** Cut `path` into parts in out/KIND/HASH. */
-function cut(kind: string, path: string): Parts {
-	const hash = sha256File(path), dir = `${kind}/${hash.slice(0, 16)}`, size = statSync(path).size;
-	const parts: Parts = { dir, size, part: PART, sha256: hash };
-	if (existsSync(join(out, dir, "done"))) return parts;
-	rmSync(join(out, dir), { recursive: true, force: true });
-	mkdirSync(join(out, dir), { recursive: true });
-	const fd = openSync(path, "r"), b = Buffer.alloc(PART);
-	for (let i = 0, at = 0; at < size; i++) {
+/** Call `each` with each block of a file. */
+function blocks(path: string, size: number, each: (b: Buffer, i: number) => void): void {
+	const fd = openSync(path, "r"), b = Buffer.alloc(size);
+	for (let i = 0; ; i++) {
 		let n = 0;
-		while (n < PART && at < size) {
-			const k = readSync(fd, b, n, PART - n, at);
-			n += k;
-			at += k;
-		}
-		writeFileSync(join(out, dir, partName(i)), b.subarray(0, n));
+		for (let k; n < size && (k = readSync(fd, b, n, size - n, null)) > 0;) n += k;
+		if (n) each(b.subarray(0, n), i);
+		if (n < size) break;
 	}
 	closeSync(fd);
-	writeFileSync(join(out, dir, "done"), `${size} ${PART}\n`);
-	return parts;
+}
+
+const parts: Record<Digest, Part> = {};
+function put(d: Digest, name: string, bytes: Uint8Array): void {
+	mkdirSync(join(out, "c", d), { recursive: true });
+	const file = join(out, contentPath(d, name));
+	if (!existsSync(file) || statSync(file).size !== bytes.length) writeFileSync(file, bytes);
+}
+
+/** A part of one file. */
+function one(role: Role, need: Need, name: string, bytes: Uint8Array, more: Partial<Part> = {}): Digest {
+	const d = sha256(bytes);
+	put(d, name, bytes);
+	parts[d] = { role, need, bytes: bytes.length, files: [name], ...more };
+	return d;
+}
+
+/** A part of several files: its name is the hash of the list of their hashes (src/content.ts, partDigest). */
+function several(role: Role, need: Need, dir: string, names: string[], more: Partial<Part> = {}): Digest {
+	const files = names.map((n): [string, Buffer] => [n, readFileSync(join(dir, n))]), d = sha256(files.map(([n, b]) => `${sha256(b)}  ${n}\n`).sort().join(""));
+	for (const [n, b] of files) put(d, n, b);
+	parts[d] = { role, need, bytes: files.reduce((n, [, b]) => n + b.length, 0), files: names, ...more };
+	return d;
+}
+
+/** A large file, cut in pieces. */
+function large(role: Role, need: Need, path: string, more: Partial<Part>): Digest {
+	const h = createHash("sha256"), size = statSync(path).size, files: string[] = [], chunks: Buffer[] = [];
+	if (PIECE % CHUNK) throw new Error(`PIECE_KIB must be a multiple of ${CHUNK / 1024}`);
+	blocks(path, CHUNK, (b) => {
+		h.update(b);
+		chunks.push(createHash("sha256").update(b).digest().subarray(0, CHUNK_HASH));
+	});
+	const d = h.digest("hex");
+	blocks(path, PIECE, (b, i) => {
+		files.push(pieceName(i, PIECE));
+		put(d, pieceName(i, PIECE), b);
+	});
+	parts[d] = { role, need, bytes: size, files, piece: PIECE, chunks: Buffer.concat(chunks).toString("base64"), ...more };
+	return d;
 }
 
 /** The end of the part of the image that a boot reads, from the image's own header (web/image/build.sh). */
@@ -63,68 +90,70 @@ function bootBytes(path: string): number {
 	return b.toString("latin1", 0, 8) === "KWDISTRO" ? Number(b.readBigUInt64LE(24)) : 0;
 }
 
-// --- the large files -----------------------------------------------------------
+// --- the release -----------------------------------------------------------------
 
-const kernel = readFileSync(env("UNKERNEL_WASM")), kernelHash = sha256(kernel), sdkId = readFileSync(join(work, "sdk/id"), "utf8").trim();
-const kernelDir = `k/${kernelHash.slice(0, 16)}`;
-mkdirSync(join(out, kernelDir), { recursive: true });
-writeFileSync(join(out, kernelDir, "unkernel.wasm"), kernel);
+const RUNTIME = ["vm-worker.js", "cpu-worker.js", "codec.wasm"];
+const sdkId = readFileSync(join(work, "sdk/id"), "utf8").trim(), runtime = several("runtime", "prompt", join(work, "page"), RUNTIME);
+/** The kernel build says what a pack must fit (aot/). A kernel without packs says nothing, and then no pack fits. */
+const packAbi = process.env.PACK_ABI ?? "none";
+const scripts = readdirSync(join(work, "page")).filter((f) => !RUNTIME.includes(f)).sort(), scriptBytes = scripts.reduce((n, f) => n + statSync(join(work, "page", f)).size, 0);
 
-const imageFile = env("IMAGE"), side = (ext: string) => readFileSync(imageFile.replace(/\.erofs$/, ext), "utf8").trim();
-const image: Site["image"] = { ...cut("i", imageFile), id: side(".id"), boot: bootBytes(imageFile) };
-writeFileSync(join(out, image.dir, "image.json"), `${JSON.stringify(image)}\n`);
-
-const kernelId = `${kernelHash.slice(0, 16)}-${sdkId}`;
-/** Bytes of the image that a first start reads before the prompt. */
-let golden: Golden | null = null, needs = image.boot;
-const gfile = join(work, "golden/golden.bin");
-if (existsSync(gfile)) {
-	const g = JSON.parse(readFileSync(join(work, "golden/golden.json"), "utf8")) as { kernelId: string; image: string; memoryMiB: number; disk: number; needs?: number };
-	if (g.kernelId === kernelId && g.image === image.sha256 && g.memoryMiB === MEMORY) [golden, needs] = [{ ...cut("g", gfile), disk: g.disk }, g.needs ?? image.boot];
-	else console.log("pack: the golden machine is from another kernel, image or size of memory. It is left out.");
+/** Translated code: a directory of wasm files (aot/), with the ABI in abi.txt. */
+function packsOf(id: string): Digest[] {
+	const dir = process.env.PACKS && join(process.env.PACKS, id);
+	if (!dir || !existsSync(dir)) return [];
+	const abi = readFileSync(join(dir, "abi.txt"), "utf8").trim();
+	return readdirSync(dir).filter((f) => f.endsWith(".wasm")).sort().map((f) => one("pack", "offline", f, readFileSync(join(dir, f)), { abi }));
 }
 
-/** The desktop part: a directory with desktop.json ({ "module": "main.js", "memoryMiB": 1024 }) and its files. */
-let desktop: Site["desktop"] = null;
+/** The desktop: a directory with desktop.json ({ "module": "main.js", "memoryMiB": 1024 }) and its files. */
+let desktop: System["desktop"] = null;
 if (process.env.DESKTOP) {
-	const from = process.env.DESKTOP, d = JSON.parse(readFileSync(join(from, "desktop.json"), "utf8")) as { module: string; memoryMiB: number };
-	const hash = sha256((readdirSync(from, { recursive: true }) as string[]).sort().filter((f) => statSync(join(from, f)).isFile()).map((f) => f + sha256File(join(from, f))).join()).slice(0, 16);
-	rmSync(join(out, "d"), { recursive: true, force: true });
-	cpSync(from, join(out, `d/${hash}`), { recursive: true });
-	desktop = { module: `d/${hash}/${d.module}`, memoryMiB: d.memoryMiB };
+	const dir = process.env.DESKTOP, d = JSON.parse(readFileSync(join(dir, "desktop.json"), "utf8")) as { module: string; memoryMiB: number };
+	desktop = { ...d, part: several("desktop", "demand", dir, readdirSync(dir).filter((f) => statSync(join(dir, f)).isFile()).sort()) };
 }
 
-/** Translated code: a directory of wasm files (aot/). */
-const packs: NonNullable<Site["packs"]> = [];
-rmSync(join(out, "a"), { recursive: true, force: true });
-if (process.env.PACKS) for (const f of readdirSync(process.env.PACKS).filter((f) => f.endsWith(".wasm")).sort()) {
-	const b = readFileSync(join(process.env.PACKS, f)), dir = `a/${sha256(b).slice(0, 16)}`;
-	mkdirSync(join(out, dir), { recursive: true });
-	writeFileSync(join(out, dir, f), b);
-	packs.push({ url: `${dir}/${f}`, bytes: b.length });
+const systems: Release["systems"] = {}, all = packages();
+for (const p of all) {
+	const kernel = one("kernel", "prompt", "unkernel.wasm", readFileSync(p.kernel));
+	const image = large("image", "offline", p.image, { first: bootBytes(p.image), title: p.imageTitle });
+	const variant = { width: 32 as const, smp: false }, memoryMiB = Number(process.env.MEMORY_MIB ?? p.json.memoryMiB), diskGiB = Number(process.env.DISK_GIB ?? p.json.diskGiB);
+	// What a saved machine depends on beside its kernel: the SDK and its patches, the kernel variant, and the devices that src/session.ts gives it.
+	const restoreAbi = `r1-${sha256(JSON.stringify([sdkId, variant, ["net", "vsock", ...p.json.disks]])).slice(0, 16)}`;
+	let golden: Digest | null = null, needs = parts[image]!.first!;
+	const gfile = join(work, "golden", p.id, "golden.bin");
+	if (existsSync(gfile)) {
+		const g = JSON.parse(readFileSync(join(work, "golden", p.id, "golden.json"), "utf8")) as { kernel: Digest; abi: string; image: Digest; memoryMiB: number; disk: number; needs?: number };
+		if (g.kernel === kernel && g.abi === restoreAbi && g.image === image && g.memoryMiB === memoryMiB) {
+			golden = large("golden", "prompt", gfile, { first: g.disk });
+			needs = g.needs ?? needs;
+		} else console.log(`pack: the golden machine of ${p.id} is from another kernel, SDK, image or size of memory. It is left out.`);
+	}
+	const packs = packsOf(p.id);
+	systems[p.id] = {
+		...p.json, kernel, variant, image, golden, packs, runtime, protocol: PROTOCOL, restoreAbi, packAbi, desktop, contract: p.contract, cmdline: p.cmdline, memoryMiB, diskGiB,
+		firstBytes: scriptBytes + parts[kernel]!.bytes + parts[runtime]!.bytes + (golden ? parts[golden]!.bytes : 0) + needs,
+	};
 }
+const release: Release = { format: 1, title: all.map((p) => p.imageTitle).join(", "), system: all[0]!.id, systems, parts };
+const text = JSON.stringify(release), name = sha256(text);
+parseRelease(text);
+put(name, "release.json", Buffer.from(text));
 
-// --- the page --------------------------------------------------------------------
+// --- the page ----------------------------------------------------------------------
 
-const scripts = readdirSync(join(work, "page")).sort();
-const page = readFileSync(join(here, "page/index.html"), "utf8");
-const cmdline = side(".cmdline");
 const statics = ["manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png"];
-const build = sha256(scripts.map((f) => sha256(readFileSync(join(work, "page", f)))).join() + page + kernelId + image.sha256 + golden?.sha256 + desktop?.module + packs.map((p) => p.url).join() + cmdline
-	+ statics.map((f) => sha256(readFileSync(join(here, "page", f)))).join() + readFileSync(join(here, "src/sw.ts"), "utf8")).slice(0, 12);
+const page = readFileSync(join(here, "page/index.html"), "utf8");
+
+const build = sha256([...scripts.map((f) => sha256(readFileSync(join(work, "page", f)))), page, name, ...statics.map((f) => sha256(readFileSync(join(here, "page", f)))), readFileSync(join(here, "src/sw.ts"), "utf8")].join("\n")).slice(0, 12);
 const base = `p/${build}/`;
 rmSync(join(out, "p"), { recursive: true, force: true });
-cpSync(join(work, "page"), join(out, base), { recursive: true });
+mkdirSync(join(out, base), { recursive: true });
+for (const f of scripts) cpSync(join(work, "page", f), join(out, base, f));
 writeFileSync(join(out, "index.html"), page.replaceAll("%BASE%", base));
 for (const f of statics) copyFileSync(join(here, "page", f), join(out, f));
-
-const shell = ["./", "site.json", "config.json", ...statics, ...scripts.map((f) => base + f)];
-const scriptBytes = scripts.reduce((n, f) => n + statSync(join(work, "page", f)).size, 0);
-const site: Site = {
-	version: 1, build, shell, kernel: { url: `${kernelDir}/unkernel.wasm`, bytes: kernel.length, id: kernelId },
-	image, golden, desktop, packs, cmdline, memoryMiB: MEMORY, diskGiB: DISK_GIB,
-	firstBytes: scriptBytes + kernel.length + packs.reduce((n, p) => n + p.bytes, 0) + (golden ? golden.size : 0) + needs,
-};
+const shell = ["./", "site.json", "config.json", ...statics, ...scripts.map((f) => base + f), contentPath(name, "release.json")];
+const site: Site = { format: 1, build, shell, release: name };
 writeFileSync(join(out, "site.json"), `${JSON.stringify(site)}\n`);
 if (!existsSync(join(out, "config.json"))) writeFileSync(join(out, "config.json"), `${process.env.CONFIG ?? "{}"}\n`);
 execFileSync(join(env("NODE_PATH_DIR"), ".bin/esbuild"), [join(here, "src/sw.ts"), "--bundle", "--format=iife", "--minify", "--target=chrome137",
@@ -135,5 +164,5 @@ writeFileSync(join(out, "_headers"), `/*
   Cross-Origin-Opener-Policy: same-origin
   Cross-Origin-Embedder-Policy: require-corp
   Cross-Origin-Resource-Policy: same-origin
-${["p", "k", "i", "g", "d", "a"].map((d) => `/${d}/*\n  Cache-Control: public, max-age=31536000, immutable\n`).join("")}`);
-console.log(`pack: build ${build}, kernel ${kernelId}, image ${image.id}, golden ${golden ? `${(golden.size / 1e6).toFixed(1)} MB` : "none"}`);
+${["p", "c"].map((d) => `/${d}/*\n  Cache-Control: public, max-age=31536000, immutable\n`).join("")}`);
+console.log(`pack: build ${build}, release ${name.slice(0, 12)} (${release.title}), ${Object.entries(systems).map(([id, s]) => `${id}: golden ${s.golden ? `${(parts[s.golden]!.bytes / 1e6).toFixed(1)} MB` : "none"}, first start ${(s.firstBytes / 1e6).toFixed(1)} MB`).join("; ")}`);

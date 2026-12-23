@@ -1,0 +1,12 @@
+{
+	"format": 1,
+	"id": "debian",
+	"title": "Debian 13",
+	"family": "linux",
+	"guest": { "cpu": "aarch64", "page": 4096 },
+	"disks": ["base", "changes"],
+	"abilities": ["save", "save-stopped", "memory"],
+	"cpus": 1,
+	"memoryMiB": 384,
+	"diskGiB": 32
+}

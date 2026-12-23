@@ -11,18 +11,19 @@ import { opfsDir, openWait } from "../../mem/src/files.ts";
 import type { SnapMeta } from "../../mem/src/guard.ts";
 import { SnapFile } from "../../mem/src/snapfile.ts";
 import { PAGE, type GoldenHead } from "./golden.ts";
-import { DIR, DISK_PATH } from "./site.ts";
+import { BUCKET } from "./content.ts";
+import { diskPath as pathOf, ownerOf, ramPath, type MachineId } from "./machines.ts";
 
 const PIECE = 8 << 20;
-const scope = globalThis as unknown as { postMessage(m: unknown): void; onmessage: (e: MessageEvent<{ codec: ArrayBuffer; to: string }>) => void };
+const scope = globalThis as unknown as { postMessage(m: unknown): void; onmessage: (e: MessageEvent<{ codec: ArrayBuffer; to: string; machine: MachineId }>) => void };
 
 async function send(to: string, name: string, body: Uint8Array<ArrayBuffer>): Promise<void> {
 	const r = await fetch(`${to}/${name}`, { method: "POST", body });
 	if (!r.ok) throw new Error(`${name}: HTTP ${r.status}`);
 }
 
-async function run(codec: ArrayBuffer, to: string): Promise<void> {
-	const snap = new SnapFile(await openWait(await opfsDir(`${DIR}/machine`), "snapshot", 15000), new Codec(codec));
+async function run(codec: ArrayBuffer, to: string, machine: MachineId): Promise<void> {
+	const snap = new SnapFile(await openWait(await opfsDir(ramPath(machine), BUCKET), "snapshot", 15000), new Codec(codec));
 	const meta = snap.meta<SnapMeta>();
 	if (!meta) throw new Error("there is no saved machine");
 	const mem = new Uint8Array(meta.memoryBytes);
@@ -39,8 +40,8 @@ async function run(codec: ArrayBuffer, to: string): Promise<void> {
 		if (runs.length && runs.at(-2)! + runs.at(-1)! === p) runs[runs.length - 1]!++;
 		else runs.push(p, 1);
 	}
-	const disk = await SegDisk.open(opfsFiles((await diskPath(DISK_PATH)).dir), { waitMs: 15000 }), s = disk.super;
-	const head: GoldenHead = { meta, disk: { uid: s.uid, gen: s.gen, size: s.size, bytes: 0 }, memory: { runs: runs.length / 2, pages } };
+	const disk = await SegDisk.open(opfsFiles((await diskPath(pathOf(machine))).dir), { waitMs: 15000 }), s = disk.super;
+	const head: GoldenHead = { meta, image: ownerOf(s.identity)!.image, disk: { gen: s.gen, size: s.size, bytes: 0 }, memory: { runs: runs.length / 2, pages } };
 	const reader = exportDisk(disk, { format: "pack" }).getReader();
 	for (;;) {
 		const { value, done } = await reader.read();
@@ -63,5 +64,5 @@ async function run(codec: ArrayBuffer, to: string): Promise<void> {
 }
 
 scope.onmessage = ({ data }) => {
-	run(data.codec, data.to).then(() => scope.postMessage("ok"), (e) => scope.postMessage(String((e as Error)?.stack ?? e)));
+	run(data.codec, data.to, data.machine).then(() => scope.postMessage("ok"), (e) => scope.postMessage(String((e as Error)?.stack ?? e)));
 };

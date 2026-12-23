@@ -6,6 +6,7 @@
 import { readFileSync, rmSync } from "node:fs";
 import type { Server } from "node:http";
 import { join } from "node:path";
+import type { System, Release } from "../src/release.ts";
 import type { Site } from "../src/site.ts";
 import { listen, siteServer, type Options } from "../serve.ts";
 import { Chrome, need, sleep, workDir, type Page } from "./chrome.ts";
@@ -21,7 +22,7 @@ export interface Report {
 	view: string;
 	state: string | null;
 	how: string | null;
-	why: string | null;
+	why: { code: string; detail: string } | null;
 	readyMs: number;
 	bar: string;
 	log: string[];
@@ -45,6 +46,19 @@ export class TestSite {
 	constructor(o: Options = {}) {
 		this.options = o;
 		this.site = JSON.parse(readFileSync(join(this.dir, "site.json"), "utf8")) as Site;
+	}
+
+	/** The release of the site now. */
+	get release(): Release {
+		const { release } = JSON.parse(readFileSync(join(this.dir, "site.json"), "utf8")) as Site;
+		return JSON.parse(readFileSync(join(this.dir, `c/${release}/release.json`), "utf8")) as Release;
+	}
+	get main(): System {
+		return this.release.systems[this.release.system]!;
+	}
+	/** Bytes that the server sent of one part. */
+	sentOf(digest: string): number {
+		return [...this.sent].filter(([p]) => p.startsWith(`/c/${digest}/`)).reduce((n, [, b]) => n + b, 0);
 	}
 
 	async start(port = 0): Promise<this> {
@@ -167,7 +181,8 @@ export const PROMPT = /user@[\w-]+:~\$ ?$/;
 
 /** A new profile, or the one that a test left. */
 export function profile(name: string, fresh = true): string {
-	const dir = workDir(name);
+	// Two runs of one test must not share a profile.
+	const dir = workDir(`${name}-${process.pid}`);
 	if (fresh) rmSync(dir, { recursive: true, force: true });
 	return dir;
 }

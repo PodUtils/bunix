@@ -22,14 +22,12 @@ export const CHUNK = RAW_BYTES;
 const SLOT = 4096;
 const ENTRIES = 2 * SLOT;
 const ENTRY = 24;
-const MAGIC = "BXCHUNK1";
+const MAGIC = "BXCHUNK2";
 
 /** What the chunks belong to. Another identity empties the store. */
 export interface ImageId {
-	url: string;
+	sha256: string;
 	size: number;
-	/** ETag or Last-Modified, or "" if the server gives none. */
-	validator: string;
 }
 
 interface Head extends ImageId {
@@ -156,9 +154,9 @@ export class ChunkStore {
 	reset(id: ImageId): void {
 		const seq = (this.#head?.seq ?? 0) + 1;
 		const epoch = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
-		const head: Head = { url: id.url, size: id.size, validator: id.validator, seq, epoch };
+		const head: Head = { sha256: id.sha256, size: id.size, seq, epoch };
 		const json = enc.encode(JSON.stringify(head));
-		if (json.length > SLOT - 24) throw new Error("chunk store: the image's URL is too long");
+		if (json.length > SLOT - 24) throw new Error("chunk store: the name of the image is too long");
 		const buf = new Uint8Array(SLOT), dv = new DataView(buf.buffer);
 		buf.set(enc.encode(MAGIC));
 		dv.setUint32(8, json.length, true);

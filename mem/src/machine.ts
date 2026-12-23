@@ -18,6 +18,8 @@
 
 import { loadKernelModule } from "unkernel-sdk/core/load.ts";
 import { decide, DEFAULT_POLICY, type PolicyOptions } from "./policy.ts";
+import { asError, CodedError, type Fault } from "./codes.ts";
+import { PROTOCOL } from "./protocol.ts";
 import type { FromVm, Program, ToVm } from "./serve-vm.ts";
 import type { BootReport, FreezeReport, VmConfig, VmStats } from "./vm.ts";
 
@@ -42,10 +44,32 @@ export interface MachineOptions extends Omit<VmConfig, "module" | "codec"> {
 	vmWorker?: string;
 	/** Called with the machine before it starts, to listen to its first events. */
 	onCreate?: (m: Machine) => void;
+	/** Whether the user sees the machine. Default: the document, or always where there is none. */
+	view?: View;
+	/** Makes the workers. Default: new Worker(). */
+	makeWorker?: (url: URL, name: string) => Worker;
 	/** When to compact without being asked; false: never. */
 	policy?: Partial<PolicyOptions> | false;
 	/** How often stats() is refreshed and the policy runs. Default 2 s. */
 	everyMs?: number;
+}
+
+/** The eyes of the user on the machine. A page, a native window and a test each have their own. */
+export interface View {
+	readonly hidden: boolean;
+	/** Call `fn` after each change. The result ends that. */
+	onChange(fn: () => void): () => void;
+}
+
+export function documentView(): View {
+	if (typeof document === "undefined") return { hidden: false, onChange: () => () => {} };
+	return {
+		get hidden() { return document.visibilityState === "hidden"; },
+		onChange(fn) {
+			document.addEventListener("visibilitychange", fn);
+			return () => document.removeEventListener("visibilitychange", fn);
+		},
+	};
 }
 
 export interface Compaction {
@@ -93,8 +117,10 @@ export class Machine extends EventTarget {
 	#hiddenSince = Date.now();
 	/** The policy suspended the machine, so it wakes up when the page is visible again. */
 	#asleep = false;
+	readonly #view: View;
+	#unwatch: () => void;
 	#onVisibility = () => {
-		if (document.visibilityState === "hidden") this.#hiddenSince = Date.now();
+		if (this.#view.hidden) this.#hiddenSince = Date.now();
 		else if (this.#asleep) void this.resume().catch((e) => this.#emit("log", String(e)));
 		void this.#policyTick();
 	};
@@ -103,13 +129,14 @@ export class Machine extends EventTarget {
 		super();
 		this.#opts = opts;
 		this.#cfg = cfg;
+		this.#view = opts.view ?? documentView();
 		this.policy = opts.policy === false ? null : { ...DEFAULT_POLICY, ...opts.policy };
 		if (opts.wisp || opts.netWorker) {
-			this.#net = typeof opts.netWorker === "object" ? opts.netWorker : new Worker(this.#url(opts.netWorker ?? "net-worker.js"), { type: "module", name: "net" });
+			this.#net = typeof opts.netWorker === "object" ? opts.netWorker : this.#make(opts.netWorker ?? "net-worker.js", "net");
 			this.#net.postMessage({ t: "open", wisp: opts.wisp, mac: cfg.mac ?? "52:54:00:12:34:56" });
 		}
 		this.#timer = setInterval(() => void this.#policyTick(), opts.everyMs ?? 2000);
-		document.addEventListener("visibilitychange", this.#onVisibility);
+		this.#unwatch = this.#view.onChange(this.#onVisibility);
 	}
 
 	/** Load the kernel and start the machine: from its snapshot if that matches, else with a cold boot. */
@@ -120,18 +147,24 @@ export class Machine extends EventTarget {
 			opts.module ?? loadKernelModule(opts.kernelUrl ?? new URL("unkernel.wasm", base), { smp: (opts.boot.cpus ?? 1) > 1 }),
 			opts.codec ?? fetch(new URL("codec.wasm", base)).then((r) => r.arrayBuffer()),
 		]);
-		const { kernelId, dir, image, data, mac, boot, guestCacheMiB, fresh, extra, savesStopped, packs } = opts;
+		const { kernelId, abi, dir, bucket, image, data, mac, boot, guestCacheMiB, fresh, extra, savesStopped, packs, agent } = opts;
 		const m = new Machine(opts, {
-			module, codec, kernelId, dir, data, mac, boot, guestCacheMiB, fresh, extra, savesStopped, packs,
-			image: image && { ...image, url: new URL(image.url, location.href).href },
+			module, codec, kernelId, abi, dir, bucket, data, mac, boot, guestCacheMiB, fresh, extra, savesStopped, packs, agent,
+			image,
 		});
 		opts.onCreate?.(m);
 		await m.#serial(() => m.#start());
 		return m;
 	}
 
-	#url(name: string): URL {
-		return new URL(name, this.#opts.base ?? import.meta.url);
+	#make(file: string, name: string): Worker {
+		const url = new URL(file, this.#opts.base ?? import.meta.url);
+		return this.#opts.makeWorker?.(url, name) ?? new Worker(url, { type: "module", name });
+	}
+
+	/** Translated code that arrived. The next worker of this machine uses it. */
+	addPacks(packs: WebAssembly.Module[]): void {
+		this.#cfg.packs = [...(this.#cfg.packs ?? []), ...packs];
 	}
 
 	#set(s: State): void {
@@ -154,7 +187,7 @@ export class Machine extends EventTarget {
 		this.#asleep = false;
 		this.#set("starting");
 		for (;;) {
-			const w = new Worker(this.#url(this.#opts.vmWorker ?? "vm-worker.js"), { type: "module", name: "kernel" });
+			const w = this.#make(this.#opts.vmWorker ?? "vm-worker.js", "kernel");
 			this.#worker = w;
 			let port: MessagePort | null = null;
 			if (this.#net) {
@@ -171,11 +204,11 @@ export class Machine extends EventTarget {
 			};
 			w.onerror = (e) => {
 				e.preventDefault();
-				const why = e.message || "the kernel's worker failed";
-				booted.resolve({ t: "boot", ok: false, resume: false, error: why });
-				this.#ended(w, why);
+				const error: Fault = { code: "worker-failed", detail: e.message || "" };
+				booted.resolve({ t: "boot", ok: false, resume: false, error });
+				this.#ended(w, error);
 			};
-			w.postMessage({ t: "boot", cfg: this.#cfg, port } satisfies ToVm, port ? [port] : []);
+			w.postMessage({ t: "boot", protocol: PROTOCOL, cfg: this.#cfg, port } satisfies ToVm, port ? [port] : []);
 			const b = await booted.promise;
 			this.#cfg.fresh = false;
 			if (b.ok) {
@@ -188,14 +221,14 @@ export class Machine extends EventTarget {
 			}
 			w.terminate();
 			this.#worker = null;
-			this.#emit("log", b.error);
+			this.#emit("log", `${b.error.code}: ${b.error.detail}`);
 			// A damaged snapshot is gone now, so the next try is a cold boot.
 			if (b.resume) {
 				this.#cfg.noSource = true;
 				continue;
 			}
 			this.#set("off");
-			throw new Error(b.error);
+			throw asError(b.error);
 		}
 	}
 
@@ -208,20 +241,20 @@ export class Machine extends EventTarget {
 				const c = this.#calls.get(m.id);
 				this.#calls.delete(m.id);
 				if (m.error === undefined) c?.resolve(m.value as never);
-				else c?.reject(new Error(m.error));
+				else c?.reject(asError(m.error));
 				return;
 			}
 			case "exit":
-				if (m.reason === "stopped after a snapshot") return;
+				if (m.saved) return;
 				this.#emit("exit", m);
-				this.#ended(w, `the guest ended: ${m.reason}`);
+				this.#ended(w, { code: "guest-ended", detail: m.reason });
 		}
 	}
 
-	#ended(w: Worker, why: string): void {
+	#ended(w: Worker, why: Fault): void {
 		if (w !== this.#worker) return;
 		this.#drop();
-		for (const c of this.#calls.values()) c.reject(new Error(why));
+		for (const c of this.#calls.values()) c.reject(asError(why));
 		this.#calls.clear();
 		this.#set("off");
 	}
@@ -234,7 +267,7 @@ export class Machine extends EventTarget {
 
 	#call<T>(op: (ToVm & { t: "call" })["op"], arg?: unknown): Promise<T> {
 		const w = this.#worker;
-		if (!w) return Promise.reject(new Error(`the machine is ${this.state}`));
+		if (!w) return Promise.reject(new CodedError("state", this.state));
 		return new Promise<T>((resolve, reject) => {
 			const id = ++this.#id;
 			this.#calls.set(id, { resolve: resolve as (v: never) => void, reject });
@@ -279,7 +312,7 @@ export class Machine extends EventTarget {
 	}
 
 	async #freeze(o?: { keepCaches?: boolean }): Promise<FreezeReport> {
-		if (this.state !== "running") throw new Error(`the machine is ${this.state}`);
+		if (this.state !== "running") throw new CodedError("state", this.state);
 		this.#set("freezing");
 		try {
 			const r = await this.#call<FreezeReport>("freeze", o);
@@ -299,7 +332,7 @@ export class Machine extends EventTarget {
 	}
 
 	async #release(): Promise<void> {
-		if (this.state !== "frozen") throw new Error(`the machine is ${this.state}`);
+		if (this.state !== "frozen") throw new CodedError("state", this.state);
 		await this.#call("release");
 		this.#drop();
 		this.#set("suspended");
@@ -335,7 +368,7 @@ export class Machine extends EventTarget {
 			await this.#release();
 			const boot = await this.#start();
 			// The file was read back before the release, so this is a fault of the disk or of the kernel.
-			if (boot.how !== "resumed") throw new Error("the machine did not resume and was booted again");
+			if (boot.how !== "resumed") throw new CodedError("snapshot-damaged", "the machine did not resume and was booted again");
 			await this.#user;
 			const c: Compaction = { at: Date.now(), ms: performance.now() - t0, freeze, boot, before: s.peakUsed, after: freeze.pages * 4096 };
 			this.lastCompaction = c;
@@ -362,7 +395,7 @@ export class Machine extends EventTarget {
 		const s = await this.refresh().catch(() => null);
 		if (!s || !this.policy || this.state !== "running") return;
 		const action = decide({
-			now: Date.now(), hidden: document.visibilityState === "hidden", hiddenSince: this.#hiddenSince, quietSince: s.quietSince ?? Infinity,
+			now: Date.now(), hidden: this.#view.hidden, hiddenSince: this.#hiddenSince, quietSince: s.quietSince ?? Infinity,
 			lastAt: this.#lastAt, held: s.peakUsed, needed: s.needed, sessions: s.sessions,
 		}, this.policy);
 		if (action === "none") return;
@@ -371,7 +404,7 @@ export class Machine extends EventTarget {
 			this.#asleep = true;
 			await this.suspend();
 			// The page came back during the save.
-			if (document.visibilityState !== "hidden") await this.resume();
+			if (!this.#view.hidden) await this.resume();
 		} catch (e) {
 			this.#emit("log", `${action}: ${(e as Error).message}`);
 		}
@@ -380,7 +413,7 @@ export class Machine extends EventTarget {
 	/** End the machine without a word to the guest, as if its power went off. */
 	close(): void {
 		clearInterval(this.#timer);
-		document.removeEventListener("visibilitychange", this.#onVisibility);
+		this.#unwatch();
 		this.#drop();
 		if (typeof this.#opts.netWorker !== "object") this.#net?.terminate();
 		this.#set("off");

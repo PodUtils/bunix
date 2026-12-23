@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: 0BSD
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { test } from "node:test";
 import { ChunkStore, CHUNK } from "../src/chunkstore.ts";
 import { Codec } from "../src/codec.ts";
-import { CachedImage } from "../src/image.ts";
+import { codeOf } from "../src/codes.ts";
+import { CachedImage, CHUNK_HASH, httpSource, type ImageSource } from "../src/image.ts";
 import { fetchRest } from "../src/prefetch.ts";
 import { codecWasm, Crash, MemDir, rng } from "./util.ts";
 
@@ -23,7 +24,7 @@ class Net {
 	cut: () => number = () => Infinity;
 	fetch: typeof fetch = async (_u, init) => {
 		await new Promise((r) => setTimeout(r, 1));
-		if (this.down) throw new TypeError("no network");
+		if (this.down) throw new TypeError("Failed to fetch");
 		this.requests++;
 		const m = /bytes=(\d+)-(\d+)/.exec((init!.headers as Record<string, string>).range!)!;
 		const from = Number(m[1]), to = Math.min(Number(m[2]) + 1, this.data.length);
@@ -43,7 +44,14 @@ class Net {
 	};
 }
 
-const open = (d: MemDir, net: Net, o: object = {}) => CachedImage.open({ url: "http://x/i", dir: d, codec: new Codec(wasm), fetch: net.fetch, idleMs: 30, waitMs: 3000, ...o });
+const sha = (b: Uint8Array) => createHash("sha256").update(b).digest();
+/** What a publisher says about an image: its hash, its size, and a hash for each chunk. */
+function published(data: Uint8Array): { id: { sha256: string; size: number }; hashes: Uint8Array } {
+	const hashes = new Uint8Array(Math.ceil(data.length / CHUNK) * CHUNK_HASH);
+	for (let c = 0; c * CHUNK < data.length; c++) hashes.set(sha(data.subarray(c * CHUNK, (c + 1) * CHUNK)).subarray(0, CHUNK_HASH), c * CHUNK_HASH);
+	return { id: { sha256: sha(data).toString("hex"), size: data.length }, hashes };
+}
+const open = (d: MemDir, net: Net, o: object = {}) => CachedImage.open({ ...published(net.data), source: httpSource("http://x/i", net.fetch), dir: d, codec: new Codec(wasm), idleMs: 30, waitMs: 3000, ...o });
 
 /** Read at `off` in views of odd sizes and compare. */
 async function check(im: CachedImage, net: Net, off: number, len: number): Promise<void> {
@@ -94,7 +102,7 @@ test("an incomplete store works offline for what it has, and waits for the rest"
 	await later;
 	net.down = true;
 	const im2 = new Uint8Array(512);
-	await assert.rejects(async () => im.read(20 * CHUNK, [im2]), /no network/);
+	await assert.rejects(async () => im.read(20 * CHUNK, [im2]), (e: unknown) => codeOf(e) === "content-offline");
 	im.close();
 });
 
@@ -117,19 +125,65 @@ test("broken answers are repeated, and no wrong byte gets through", async () => 
 	im.close();
 });
 
-test("a new image on the server empties the store at the next open, and is refused in between", async () => {
+test("another address of the same image keeps the store", async () => {
 	const d = new MemDir(rng(8)), net = new Net();
-	let im = await open(d, net, { waitMs: 200 });
-	await check(im, net, 0, 4096);
+	let im = await open(d, net);
+	assert.equal(await fetchRest(im, () => true, new AbortController().signal, () => false), true);
 	const id = im.identity;
-	net.data = new Uint8Array(randomBytes(SIZE));
-	net.etag = '"2"';
-	await assert.rejects(async () => im.read(30 * CHUNK, [new Uint8Array(512)]), /changed/);
-	assert.equal(im.changed, true);
 	im.close();
+	const before = net.requests;
+	im = await open(d, net, { source: httpSource("https://mirror.example/other/place", net.fetch) });
+	assert.equal(im.identity, id);
+	for (let off = 0; off < SIZE; off += 512 * 1024) await check(im, net, off, Math.min(512 * 1024, SIZE - off));
+	assert.equal(net.requests, before);
+	im.close();
+	// Another image is another content: nothing of the old one is used.
+	net.data = new Uint8Array(randomBytes(SIZE));
 	im = await open(d, net);
 	assert.notEqual(im.identity, id);
+	assert.equal(im.store.count, 0);
 	await check(im, net, 0, 4096);
+	im.close();
+});
+
+test("a source of whole pieces is asked for each piece once, also when a part of it is here", async () => {
+	const d = new MemDir(rng(11)), net = new Net(), piece = 4 * CHUNK, asked: number[] = [];
+	const from = (n: Net): ImageSource => {
+		const s = httpSource("http://x/i", n.fetch);
+		return { piece, read: (a, b, o) => {
+			assert.ok(a % piece === 0 && b === Math.min(SIZE, a + piece), `bytes ${a} to ${b}`);
+			asked.push(a / piece);
+			return s.read(a, b, o);
+		} };
+	};
+	// The first chunks came from a source of ranges.
+	let im = await open(d, net);
+	await check(im, net, 5 * CHUNK, 4096);
+	im.close();
+	im = await open(d, net, { source: from(net) });
+	await Promise.all([check(im, net, 4 * CHUNK + 1, 1), check(im, net, 7 * CHUNK - 5, 10), check(im, net, SIZE - 1, 1)]);
+	const first = [...asked];
+	assert.deepEqual([...new Set(first)].sort(), [...first].sort(), "a piece was fetched two times");
+	for (let off = 0; off < SIZE; off += 512 * 1024) await check(im, net, off, Math.min(512 * 1024, SIZE - off));
+	assert.equal(new Set(asked).size, asked.length);
+	assert.equal(im.store.complete, true);
+	im.close();
+	await assert.rejects(open(d, net, { source: { piece: CHUNK + 1, read: from(net).read } }), { code: "content-damaged" });
+});
+
+test("wrong bytes of a server never reach the guest, and right ones do later", async () => {
+	const d = new MemDir(rng(8)), net = new Net(), im = await open(d, net, { waitMs: 8000 });
+	const good = net.data, at = 30 * CHUNK + 777;
+	net.data = good.slice();
+	net.data[at]! ^= 1;
+	const got = new Uint8Array(512);
+	setTimeout(() => (net.data = good), 700);
+	await im.read(Math.floor(at / 512) * 512, [got]);
+	assert.deepEqual(Buffer.from(got), Buffer.from(good.subarray(Math.floor(at / 512) * 512, Math.floor(at / 512) * 512 + 512)));
+	assert.ok(im.stats().refused > 0);
+	net.data = good.slice();
+	net.data[40 * CHUNK]! ^= 1;
+	await assert.rejects((await open(new MemDir(rng(9)), { ...net, fetch: net.fetch } as Net, { ...published(good), waitMs: 300 })).read(40 * CHUNK, [new Uint8Array(512)]) as Promise<void>, { code: "content-damaged" });
 	im.close();
 });
 
@@ -142,7 +196,7 @@ test("a crash at any point never gives a wrong chunk", async () => {
 	for (let round = 0; round < 300; round++) {
 		d.fuse = Infinity;
 		const s = await ChunkStore.open(d, codec);
-		if (s.id) version = Number(s.id.validator);
+		if (s.id) version = Number(s.id.sha256);
 		for (let c = 0; c < s.chunks; c++) {
 			if (!s.has(c) || !s.load(c)) continue;
 			assert.ok(codec.raw.subarray(0, s.length(c)).every((x) => x === byte(version, c)), `round ${round}, chunk ${c}`);
@@ -151,7 +205,7 @@ test("a crash at any point never gives a wrong chunk", async () => {
 		bad += s.bad;
 		d.fuse = Math.floor(r() * 50);
 		try {
-			if (!s.id || r() < 0.1) s.reset({ url: "u", size, validator: String(++version) });
+			if (!s.id || r() < 0.1) s.reset({ size, sha256: String(++version) });
 			for (;;) {
 				const c = Math.floor(r() * s.chunks);
 				if (s.has(c)) {

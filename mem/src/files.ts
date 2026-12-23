@@ -40,9 +40,17 @@ interface DirHandle {
 	keys(): AsyncIterable<string>;
 }
 
-/** The directory `path` (parts divided by "/") of the origin's file system; made if it is not there. */
-export async function opfsDir(path: string): Promise<FileDir> {
-	let h = await navigator.storage.getDirectory() as unknown as DirHandle;
+type Buckets = { storageBuckets?: { open(name: string): Promise<{ getDirectory(): Promise<unknown> }> } };
+
+/** The root of the origin's file system, or of a storage bucket of it. A browser without buckets has only the first. */
+export async function storageRoot(bucket?: string): Promise<DirHandle> {
+	const b = bucket && await (navigator as Buckets).storageBuckets?.open(bucket);
+	return await (b || navigator.storage).getDirectory() as DirHandle;
+}
+
+/** The directory `path` (parts divided by "/") under storageRoot(); made if it is not there. */
+export async function opfsDir(path: string, bucket?: string): Promise<FileDir> {
+	let h = await storageRoot(bucket);
 	for (const part of path.split("/")) h = await h.getDirectoryHandle(part, { create: true });
 	// The handles stay referenced: Chromium can lose a createSyncAccessHandle()
 	// call whose file handle was collected.

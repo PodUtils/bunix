@@ -4,7 +4,7 @@
 
 import type { Problem } from "./checks.ts";
 import type { Step } from "./session.ts";
-import { size, STEPS } from "./words.ts";
+import { size, words } from "./words.ts";
 
 export type View = "wait" | "front" | "steps" | "problem" | "other" | "off" | "machine";
 
@@ -81,7 +81,7 @@ export class Steps {
 			const li = make("li");
 			li.dataset.step = s;
 			li.dataset.s = i < at ? "done" : i === at ? "now" : "next";
-			li.append(make("span", STEPS[s]), make("span"));
+			li.append(make("span", words.steps[s]), make("span"));
 			return li;
 		}));
 	}

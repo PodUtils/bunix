@@ -26,7 +26,7 @@ const plant = process.env.PLANT ?? "", debs = need("DEBS"), names = JSON.parse(r
 const tools = new Tools(), dir = profile(`survive-${how}${plant}`), image = `${dir}.img`;
 const s: TestSite = await new TestSite({
 	first(req, res, path): boolean {
-		if (path === "/config.json") return !!res.writeHead(200, { "content-type": "application/json", "cross-origin-resource-policy": "same-origin" }).end(JSON.stringify({ mirrors: { "packages.test": `${s.url}debs` } }));
+		if (path === "/config.json") return !!res.writeHead(200, { "content-type": "application/json", "cross-origin-resource-policy": "same-origin" }).end(JSON.stringify({ hosts: { "packages.test": `${s.url}debs` } }));
 		if (path.startsWith("/debs/")) {
 			const f = join(debs, path.slice(6));
 			if (!existsSync(f) || path.includes("..")) return !!res.writeHead(404, { "cross-origin-resource-policy": "same-origin" }).end();
@@ -59,7 +59,7 @@ try {
 		const rep = await t.waitRunning();
 		tally(`${rep.how}`);
 		(ready[rep.how!] ??= []).push(Math.round(rep.readyMs));
-		if (slept) assert.equal(rep.how, "resumed", `round ${i}: a machine that slept starts again: ${rep.why}`);
+		if (slept) assert.equal(rep.how, "resumed", `round ${i}: a machine that slept starts again: ${rep.why?.code}`);
 		const c = await t.sh(CHECK);
 		assert.equal(c.exitCode, 0, `${c.stdout}\n${c.stderr}`);
 		const has = c.stdout.split("\n"), log = Number(/^log (\d+)$/m.exec(c.stdout)?.[1] ?? 0);

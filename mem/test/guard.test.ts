@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Codec, PAGE } from "../src/codec.ts";
 import { readFull, writeFull, type SyncFile } from "../src/files.ts";
-import { snapshotMatches, type DiskState, type GuardedDisk, type SnapMeta } from "../src/guard.ts";
+import { goodElsewhere, snapshotMatches, type DiskState, type GuardedDisk, type SnapMeta } from "../src/guard.ts";
 import { SnapFile } from "../src/snapfile.ts";
 import { codecWasm, Crash, MemDir, rng } from "./util.ts";
 
@@ -67,7 +67,7 @@ class ModelDisk implements GuardedDisk {
 	}
 }
 
-const now = (disk: GuardedDisk) => ({ kernelId: "k", cpus: 1, memoryBytes: 4 * PAGE, disks: [disk] });
+const now = (disk: GuardedDisk) => ({ kernelId: "k", abi: "a", cpus: 1, memoryBytes: 4 * PAGE, disks: [disk] });
 
 /** Runs machines with crashes. Returns how many resumes there were, and how many were wrong. */
 async function run(seed: number, rounds: number, lazy: boolean): Promise<{ resumed: number; cold: number; wrong: number }> {
@@ -99,7 +99,7 @@ async function run(seed: number, rounds: number, lazy: boolean): Promise<{ resum
 				} else if (what < 0.6) disk.flush();
 				else if (what < 0.85) {
 					const state = disk.seal();
-					const meta: SnapMeta = { version: 1, kernelId: "k", cpus: 1, memoryBytes: mem.length, savedAt: 0, disks: [state], host: {} };
+					const meta: SnapMeta = { version: 2, kernelId: "k", abi: "a", cpus: 1, memoryBytes: mem.length, savedAt: 0, disks: [state], host: {} };
 					await snap.save(mem, undefined, meta);
 					// Frozen: thrown away here, or it runs on.
 					if (r() < 0.6) throw new Crash("released");
@@ -136,17 +136,21 @@ test("each part of the machine's identity counts", async () => {
 	const d = new MemDir(rng(1)), codec = new Codec(wasm), snap = new SnapFile(await d.open("snap", true), codec);
 	const disk = (o: Partial<DiskState> = {}): GuardedDisk => ({ snapshotState: () => ({ name: "d", identity: "a", gen: 4, stamp: "s", ...o }) });
 	assert.equal(snapshotMatches(snap, now(disk())).ok, false);
-	const meta: SnapMeta = { version: 1, kernelId: "k", cpus: 1, memoryBytes: 4 * PAGE, savedAt: 0, disks: [disk().snapshotState!()], host: {} };
+	const meta: SnapMeta = { version: 2, kernelId: "k", abi: "a", cpus: 1, memoryBytes: 4 * PAGE, savedAt: 0, disks: [disk().snapshotState!()], host: {} };
 	await snap.save(new Uint8Array(4 * PAGE), undefined, meta);
 	const ok = now(disk());
 	assert.equal(snapshotMatches(snap, ok).ok, true);
-	for (const [o, why] of [
-		[{ kernelId: "k2" }, /kernel/], [{ cpus: 2 }, /CPU/], [{ memoryBytes: 8 * PAGE }, /memory/],
-		[{ disks: [] }, /disks/], [{ disks: [disk(), disk()] }, /disks/], [{ disks: [{}] }, /generation/],
-		[{ disks: [disk({ identity: "b" })] }, /another disk/], [{ disks: [disk({ gen: 5 })] }, /written after/],
-		[{ disks: [disk({ gen: 3 })] }, /written after/], [{ disks: [disk({ stamp: "t" })] }, /changed/],
+	for (const [o, code] of [
+		[{ kernelId: "k2" }, "snapshot-other-kernel"], [{ abi: "b" }, "snapshot-other-abi"], [{ cpus: 2 }, "snapshot-other-cpus"], [{ memoryBytes: 8 * PAGE }, "snapshot-other-memory"],
+		[{ disks: [] }, "snapshot-other-disk"], [{ disks: [disk(), disk()] }, "snapshot-other-disk"], [{ disks: [{}] }, "snapshot-other-disk"],
+		[{ disks: [disk({ identity: "b" })] }, "snapshot-other-disk"], [{ disks: [disk({ gen: 5 })] }, "snapshot-old"],
+		[{ disks: [disk({ gen: 3 })] }, "snapshot-old"], [{ disks: [disk({ stamp: "t" })] }, "snapshot-old"],
 	] as const) {
 		const m = snapshotMatches(snap, { ...ok, ...o });
-		assert.ok(!m.ok && why.test(m.why), JSON.stringify([o, m]));
+		assert.ok(!m.ok && m.code === code, JSON.stringify([o, m]));
+		// A release can come back to it only if no disk was written.
+		if (!m.ok) assert.equal(goodElsewhere(m.code), "kernelId" in o || "abi" in o || "cpus" in o || "memoryBytes" in o);
 	}
+	const both = snapshotMatches(snap, { ...ok, kernelId: "k2", disks: [disk({ gen: 5 })] });
+	assert.ok(!both.ok && both.code === "snapshot-old", "the disk decides before the kernel");
 });

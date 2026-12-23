@@ -13,7 +13,9 @@
 //    are durable. No write happens between seal() and the freeze's end.
 // 3. A resume needs, for each disk, the same identity and the same number. The
 //    root image is a disk too: its identity has its size and its validator.
-// The kernel build, the CPU count and the memory size must be the same also.
+// The kernel, the CPU count, the memory size and the ABI of a restore must be
+// the same also. The ABI is one name for all that the saved host state depends
+// on beside the kernel: the SDK that wrote it and the devices of the machine.
 //
 // It follows: a snapshot that matches is a snapshot with no write after it.
 // A crash before the snapshot's head is durable leaves no snapshot; a crash
@@ -22,6 +24,7 @@
 //
 // Swap on a disk is part of the machine's memory, and the same rule covers it.
 
+import type { Code } from "./codes.ts";
 import type { SnapFile } from "./snapfile.ts";
 
 /** What a snapshot records about one disk (the SDK's DiskSnapshotState without overlays). */
@@ -43,9 +46,11 @@ export interface GuardedDisk {
 
 /** The meta block of a snapshot file. */
 export interface SnapMeta {
-	version: 1;
+	version: 2;
 	/** Names the kernel build. Another build cannot read the memory. */
 	kernelId: string;
+	/** Names the form of `host` and the set of devices. */
+	abi: string;
 	/** The number of CPUs that the machine was asked to have. */
 	cpus: number;
 	memoryBytes: number;
@@ -58,6 +63,7 @@ export interface SnapMeta {
 /** The machine that wants to resume. */
 export interface MachineNow {
 	kernelId: string;
+	abi: string;
 	cpus: number;
 	memoryBytes: number;
 	disks: readonly GuardedDisk[];
@@ -70,23 +76,34 @@ export interface MachineSource {
 	load(dst: Uint8Array, usedEnd: number): Promise<{ pages: number; bytes: number; ms: number }>;
 }
 
-export type Match = { ok: true; meta: SnapMeta } | { ok: false; why: string };
+export type Match = { ok: true; meta: SnapMeta } | ({ ok: false } & Differs);
+export interface Differs {
+	code: Code;
+	detail: string;
+}
+
+/**
+ * The snapshot is of no use for this start, but it is a good one for the
+ * release that made it, as long as no disk is written. So it stays.
+ */
+export const goodElsewhere = (code: Code): boolean => /^snapshot-other-(kernel|abi|cpus|memory)$/.test(code);
 
 /** Why `disks` are not in the state of `saved`, or null if they are. */
-export function disksDiffer(saved: readonly DiskState[], disks: readonly GuardedDisk[]): string | null {
-	if (saved.length !== disks.length) return `the snapshot has ${saved.length} disks, the machine has ${disks.length}`;
+export function disksDiffer(saved: readonly DiskState[], disks: readonly GuardedDisk[]): Differs | null {
+	const other = (detail: string): Differs => ({ code: "snapshot-other-disk", detail });
+	if (saved.length !== disks.length) return other(`${saved.length} disks, the machine has ${disks.length}`);
 	for (const [i, s] of saved.entries()) {
 		let now: DiskState;
 		try {
 			const d = disks[i]!;
-			if (!d.snapshotState) return `disk ${i} has no generation number`;
+			if (!d.snapshotState) return other(`disk ${i} has no generation number`);
 			now = d.snapshotState();
 		} catch (e) {
-			return `disk ${i}: ${(e as Error).message}`;
+			return other(`disk ${i}: ${(e as Error).message}`);
 		}
-		if (now.identity !== s.identity) return `disk ${i} is another disk (${now.name}, not ${s.name})`;
-		if (now.gen !== s.gen) return `disk ${i} (${now.name}) was written after the snapshot (generation ${now.gen}, not ${s.gen})`;
-		if ((now.stamp ?? "") !== (s.stamp ?? "")) return `disk ${i} (${now.name}) was changed by another program`;
+		if (now.identity !== s.identity) return other(`disk ${i} is ${now.name}, not ${s.name}`);
+		if (now.gen !== s.gen) return { code: "snapshot-old", detail: `disk ${i} (${now.name}) has the generation ${now.gen}, not ${s.gen}` };
+		if ((now.stamp ?? "") !== (s.stamp ?? "")) return { code: "snapshot-old", detail: `disk ${i} (${now.name}) was changed by another program` };
 	}
 	return null;
 }
@@ -97,16 +114,21 @@ export function disksDiffer(saved: readonly DiskState[], disks: readonly Guarded
  * open and before anything writes to them.
  */
 export function snapshotMatches(file: SnapFile, now: MachineNow): Match {
-	if (!file.present) return { ok: false, why: "there is no snapshot" };
+	if (!file.present) return { ok: false, code: "snapshot-none", detail: "" };
 	return metaMatches(file.meta<SnapMeta>(), now);
 }
 
 /** The same rule for a meta block from any place. */
 export function metaMatches(meta: SnapMeta | null, now: MachineNow): Match {
-	if (!meta || meta.version !== 1) return { ok: false, why: "the snapshot's meta block is damaged" };
-	if (meta.kernelId !== now.kernelId) return { ok: false, why: "the snapshot is from another kernel build" };
-	if (meta.cpus !== now.cpus) return { ok: false, why: `the snapshot has ${meta.cpus} CPUs, the machine has ${now.cpus}` };
-	if (meta.memoryBytes !== now.memoryBytes) return { ok: false, why: `the snapshot has ${meta.memoryBytes / 1048576} MiB of memory, the machine has ${now.memoryBytes / 1048576}` };
-	const why = disksDiffer(meta.disks, now.disks);
-	return why ? { ok: false, why } : { ok: true, meta };
+	const no = (code: Code, detail: string): Match => ({ ok: false, code, detail });
+	if (!meta) return no("snapshot-damaged", "the meta block");
+	if (meta.version !== 2) return no("snapshot-other-abi", `version ${meta.version} of the meta block`);
+	// The disks first: if they moved on, no release can use the snapshot.
+	const disks = disksDiffer(meta.disks, now.disks);
+	if (disks) return { ok: false, ...disks };
+	if (meta.kernelId !== now.kernelId) return no("snapshot-other-kernel", `${meta.kernelId}, not ${now.kernelId}`);
+	if (meta.abi !== now.abi) return no("snapshot-other-abi", `${meta.abi}, not ${now.abi}`);
+	if (meta.cpus !== now.cpus) return no("snapshot-other-cpus", `${meta.cpus}, not ${now.cpus}`);
+	if (meta.memoryBytes !== now.memoryBytes) return no("snapshot-other-memory", `${meta.memoryBytes / 1048576} MiB, not ${now.memoryBytes / 1048576}`);
+	return { ok: true, meta };
 }

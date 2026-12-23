@@ -19,8 +19,10 @@ export const PAGE = 4096;
 
 export interface GoldenHead {
 	meta: SnapMeta;
+	/** The hash of the image that the machine lies on. */
+	image: string;
 	/** The superblock of the disk: a copy must have the same values. */
-	disk: { uid: string; gen: number; size: number; bytes: number };
+	disk: { gen: number; size: number; bytes: number };
 	memory: { runs: number; pages: number };
 }
 

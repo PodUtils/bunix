@@ -6,7 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <meta name="description" content="A complete Debian Linux that runs in this browser tab. No install, no account.">
-<title>Linux in this tab</title>
+<title>bunix: Linux in this tab</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="%BASE%app.css">
@@ -16,12 +16,14 @@
 <main>
 	<section id="front" class="card">
 		<h1>Linux in this tab</h1>
-		<p class="lead">A complete Debian system. It runs in the browser and changes nothing else on this PC.</p>
+		<p class="lead"><span id="title">Debian</span>, complete. It runs in the browser and changes nothing else on this PC.</p>
+		<p class="test">This is a test version of bunix. A later version may not open the Linux that you make here. Save to a file what you want to keep.</p>
 		<ul class="facts">
 			<li>The first start gets about <b id="need">40 MB</b>, and <b id="rest">200 MB</b> more while you work. When all of it is here, Linux also starts without internet.</li>
 			<li>Your files stay on this PC, in this browser. Close the tab at any time and come back later.</li>
 			<li id="first-net"></li>
 		</ul>
+		<p id="systems" hidden><label for="system">System</label> <select id="system"></select></p>
 		<p class="row"><button id="start" class="main">Start Linux</button> <button id="open-saved" class="plain">Open a saved Linux</button></p>
 		<ul id="warnings" class="warnings"></ul>
 	</section>
@@ -103,6 +105,15 @@
 	<select id="memory"></select>
 	<p class="quiet">Linux restarts now. Programs that run end. Your files stay.</p>
 	<p class="row"><button id="memory-ok" class="main">Restart Linux</button> <button value="close" class="plain">Cancel</button></p>
+</dialog>
+
+<dialog id="d-save">
+	<h2>Save Linux to a file</h2>
+	<ul class="choices">
+		<li><label><input type="radio" name="save" id="save-whole"> With the whole system, <span id="save-whole-size"></span></label><p class="quiet">The file opens on any site of this Linux, also in some years.</p><p class="quiet" id="save-wait">Not all of the system is in this browser yet. This choice comes when it is.</p></li>
+		<li><label><input type="radio" name="save" id="save-small"> Only my files and programs, <span id="save-small-size"></span></label><p class="quiet">The site that opens it must still have this version of the system.</p></li>
+	</ul>
+	<p class="row"><button id="save-ok" class="main">Save</button> <button value="close" class="plain">Cancel</button></p>
 </dialog>
 
 <dialog id="d-ask">

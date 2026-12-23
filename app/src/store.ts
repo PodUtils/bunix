@@ -1,29 +1,22 @@
 // SPDX-License-Identifier: 0BSD
-// The small notes of the page: the settings of the user, which image the
-// machine has, and the last screen. All can be lost without harm: the disk
-// itself says which image it needs.
+// The small notes of the page for all machines of this browser, and the work
+// with saved files. A lost note does no harm.
 //
 // The browser writes localStorage some seconds late, so a killed browser
-// loses the newest notes. The screen must be as new as the saved machine, so
-// it is a file.
+// loses the newest notes. What a machine needs is in its own files
+// (machines.ts), not here.
 
-import { DIR, DISK_PATH, type Site } from "./site.ts";
+import { asError, CodedError } from "../../mem/src/codes.ts";
 import type { FilesOrder, FilesReport } from "./files-worker.ts";
-import { DiskControl } from "../../disk/src/control.ts";
 
 export interface Notes {
 	/** Wisp servers that the user set; null: those of the site. */
 	relay: string[] | null;
-	/** The image of the machine on the disk. */
-	image: Site["image"] | null;
-	/** Memory of the machine in MiB; null: the size of the site. */
-	memory: number | null;
 	/** Questions that the user answered. */
 	asked: Record<string, true>;
 }
 
-const KEY = "bunix.";
-const DEFAULTS: Notes = { relay: null, image: null, memory: null, asked: {} };
+const KEY = "bunix.", DEFAULTS: Notes = { relay: null, asked: {} };
 
 export function getNote<K extends keyof Notes>(k: K): Notes[K] {
 	try {
@@ -43,78 +36,66 @@ export function setNote<K extends keyof Notes>(k: K, v: Notes[K]): void {
 	}
 }
 
-const screenFile = async (): Promise<FileSystemFileHandle> =>
-	(await (await navigator.storage.getDirectory()).getDirectoryHandle(DIR, { create: true })).getFileHandle("screen", { create: true });
-
-/** Store the text of the terminal, for a page that goes on with the saved machine. */
-export async function keepScreen(text: string): Promise<void> {
-	const w = await (await screenFile()).createWritable();
-	await w.write(text);
-	await w.close();
-}
-
-export async function keptScreen(): Promise<string> {
-	return screenFile().then(async (f) => (await f.getFile()).text()).catch(() => "");
-}
-
-type Order = { t: "look"; file: Blob } | { t: "import"; file: Blob } | { t: "erase" };
-
 /** Run one order of files-worker.ts. */
-export async function onFiles(base: string, o: Order, onProgress: (done: number, all: number) => void = () => {}): Promise<Extract<FilesReport, { t: "looked" | "done" }>> {
-	const codec = await (await fetch(new URL("codec.wasm", base))).arrayBuffer();
+export function onFiles(base: string, o: FilesOrder, onProgress: (done: number, all: number) => void = () => {}): Promise<Exclude<FilesReport, { t: "progress" | "error" }>> {
 	return new Promise((resolve, reject) => {
 		const w = new Worker(new URL("files-worker.js", base), { type: "module", name: "files" });
-		const end = () => w.terminate();
 		w.onerror = (e) => {
-			end();
-			reject(new Error(e.message || "the worker for files did not start"));
+			w.terminate();
+			reject(new CodedError("worker-failed", e.message || "files-worker"));
 		};
 		w.onmessage = ({ data: m }: MessageEvent<FilesReport>) => {
 			if (m.t === "progress") return onProgress(m.done, m.all);
-			end();
-			if (m.t === "error") reject(Object.assign(new Error(m.message), { name: m.name }));
+			w.terminate();
+			if (m.t === "error") reject(asError(m.error));
 			else resolve(m);
 		};
-		w.postMessage((o.t === "look" ? o : { ...o, codec }) satisfies FilesOrder);
+		w.postMessage(o);
 	});
 }
 
 type SavePicker = (o: object) => Promise<FileSystemFileHandle>;
+const STAGE = "save-";
 
 /**
- * Write the machine to a file of the user, while it runs. False: the user
- * stopped it. Browsers without a file picker (Brave) get a download, which
- * needs the space two times for a short while.
+ * Let `write` fill a file of the user. False: the user stopped it. Browsers
+ * without a file picker (Brave) get a download, which needs the space two
+ * times for a short while: `room` is asked first.
  */
-export async function saveMachine(name: string, onProgress: (done: number, all: number) => void): Promise<boolean> {
-	const picker = (globalThis as { showSaveFilePicker?: SavePicker }).showSaveFilePicker, disk = new DiskControl(DISK_PATH);
-	disk.onReport = (r) => { if (r.type === "export") onProgress(r.done, r.all); };
-	try {
-		if (picker) {
-			let file: FileSystemFileHandle;
-			try {
-				file = await picker({ suggestedName: name, types: [{ description: "Saved Linux", accept: { "application/octet-stream": [".bunix"] } }] });
-			} catch (e) {
-				if ((e as Error).name === "AbortError") return false;
-				throw e;
-			}
-			await disk.export(file);
-			return true;
+export async function saveFile(name: string, write: (to: FileSystemFileHandle) => Promise<void>, bytes: number): Promise<boolean> {
+	const picker = (globalThis as { showSaveFilePicker?: SavePicker }).showSaveFilePicker;
+	if (picker) {
+		let file: FileSystemFileHandle;
+		try {
+			file = await picker({ suggestedName: name, types: [{ description: "Saved Linux", accept: { "application/octet-stream": [".bunix"] } }] });
+		} catch (e) {
+			if ((e as Error).name === "AbortError") return false;
+			throw e;
 		}
-		const root = await navigator.storage.getDirectory(), file = await root.getFileHandle("export.bunix", { create: true });
-		await disk.export(file);
-		const url = URL.createObjectURL(await file.getFile()), a = document.createElement("a");
-		a.href = url;
-		a.download = name;
-		a.click();
-		// The download reads the file after this. The next start of the page removes it.
+		await write(file);
 		return true;
-	} finally {
-		disk.close();
 	}
+	const { quota = Infinity, usage = 0 } = await navigator.storage.estimate();
+	if (quota - usage < bytes * 1.1) throw new CodedError("disk-full", `a download needs ${bytes} bytes`);
+	// A name of its own: two tabs can save at the same time.
+	const root = await navigator.storage.getDirectory(), file = await root.getFileHandle(`${STAGE}${crypto.randomUUID()}`, { create: true });
+	try {
+		await write(file);
+	} catch (e) {
+		await root.removeEntry(file.name).catch(() => {});
+		throw e;
+	}
+	const a = document.createElement("a");
+	a.href = URL.createObjectURL(await file.getFile());
+	a.download = name;
+	a.click();
+	return true;
 }
 
-/** Remove the file that a download left. */
-export async function dropExport(): Promise<void> {
-	await (await navigator.storage.getDirectory()).removeEntry("export.bunix").catch(() => {});
+/** Remove the files that downloads of earlier visits left. */
+export async function dropStages(): Promise<void> {
+	const root = await navigator.storage.getDirectory(), old = Date.now() - 24 * 3600_000;
+	for await (const [n, f] of root as unknown as AsyncIterable<[string, FileSystemFileHandle]>) {
+		if (n.startsWith(STAGE) && (await f.getFile()).lastModified < old) await root.removeEntry(n).catch(() => {});
+	}
 }

@@ -14,8 +14,9 @@ const dec = new TextDecoder();
 
 const options = (): MachineOptions => ({
 	kernelId: q.get("kernel") ?? "test",
-	dir: "bunix",
-	image: { url: q.get("image") ?? "img/debian.erofs", ramMiB: num("ram", 16), background: q.has("background") },
+	abi: q.get("abi") ?? "test",
+	dir: "bunix/machine",
+	image: { url: image, sha256: image, size, dir: "bunix/image", ramMiB: num("ram", 16) },
 	data: { name: "bunix-data", sizeMiB: num("disk", 2048) },
 	boot: {
 		memoryMiB: num("mem", 512), cpus: num("cpus", 1), codeCacheMiB: num("code", 9),
@@ -49,5 +50,14 @@ el("in").addEventListener("keydown", (e) => {
 	w.machine?.write(`${i.value}\n`);
 	i.value = "";
 });
-w.start = async (o = {}) => (w.machine = await Machine.open({ ...options(), ...o }));
+/** This page has no list of releases: the address is the name of the image, and the server says its size. */
+const image = new URL(q.get("image") ?? "img/debian.erofs", location.href).href;
+let size = Number(localStorage.getItem(image));
+w.start = async (o = {}) => {
+	size ||= Number((await fetch(image, { method: "HEAD" })).headers.get("content-length"));
+	localStorage.setItem(image, String(size));
+	const m = w.machine = await Machine.open({ ...options(), ...o });
+	if (q.has("background")) void m.ready.then(() => m.ask("fetch-rest"));
+	return m;
+};
 if (!q.has("manual")) w.start().catch((e) => (w.failed = String(e)));

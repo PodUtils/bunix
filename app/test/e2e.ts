@@ -108,7 +108,7 @@ await main({
 		await sleep(300);
 		await a.p.click("#take");
 		const s = await a.waitRunning();
-		x.note(`from a tab that stands still: ${s.how} (${s.why})`);
+		x.note(`from a tab that stands still: ${s.how} (${s.why?.code})`);
 		x.eq(await a.must("cat /home/user/.bash_history >/dev/null 2>&1; systemctl is-system-running --wait"), "running", "systemd");
 		await cdp.send("Debugger.resume");
 		await c.waitView("other");
@@ -116,7 +116,7 @@ await main({
 
 	/** Compactions, saves and sleep while a job runs. */
 	job: { async run(x) {
-		const t = await x.first(`globalThis.bunixTest = { session: { sleepAfterMs: 2000, keep: { hiddenMs: 1000, hiddenEveryMs: 4000 } } }; ${HIDE}`);
+		const t = await x.first(`globalThis.bunixTest = { session: { times: { sleepAfter: 2000, quietHidden: 1000, everyHidden: 4000 } } }; ${HIDE}`);
 		await t.waitRunning();
 		await t.waitText(PROMPT);
 		await t.must(COUNTER);
@@ -174,7 +174,7 @@ await main({
 		const t0 = Date.now();
 		t = await x.tab();
 		let r = await t.waitRunning();
-		x.eq(r.how, "resumed", `after sleep and a killed browser (${r.why})`);
+		x.eq(r.how, "resumed", `after sleep and a killed browser (${r.why?.code})`);
 		x.note(`resumed: ${Math.round(r.readyMs)} ms to the machine, ${Date.now() - t0} ms from the address`);
 		await t.waitText(/ready/);
 		await t.type("echo $X $PWD");
@@ -222,7 +222,8 @@ await main({
 
 	/** The first visit is cut: during the download, during the first start, and in the change of the identity. */
 	broken: { async run(x) {
-		x.s.refuse = (path) => path.startsWith("/g/");
+		const golden = x.s.main.golden!;
+		x.s.refuse = (path) => path.startsWith(`/c/${golden}/`);
 		let t = await x.first();
 		let r = await t.waitRunning();
 		x.eq(r.how, "booted", "with no golden machine, a cold boot");

@@ -4,7 +4,7 @@
 //
 // * V8 keeps the compiled code of a wasm file only if the file comes from the
 //   network stack, not from a service worker.
-// * The kernel's worker keeps the image itself, with a hash for each part.
+// * The kernel's worker keeps the image itself, with a hash for each chunk.
 
 declare const SHELL: string[];
 declare const BUILD: string;
@@ -59,9 +59,17 @@ sw.addEventListener("activate", (e) => e.waitUntil((async () => {
 	await sw.clients.claim();
 })()));
 sw.addEventListener("message", (e) => { if (e.data === "take-over") void sw.skipWaiting(); });
+/** The scripts of the runtime of a release: the kept copy (content.ts), so that a machine starts without internet. */
+const RUNTIME = /\/c\/[0-9a-f]{64}\/[^/]+\.js$/;
+async function runtime(r: Request): Promise<Response> {
+	const hit = await (await caches.open("bunix-content")).match(r.url);
+	return hit ?? isolated(await fetch(r));
+}
+
 sw.addEventListener("fetch", (e) => {
 	const r = e.request, u = new URL(r.url);
 	if (r.method !== "GET" || !u.href.startsWith(sw.registration.scope)) return;
 	u.search = u.hash = "";
+	if (RUNTIME.test(u.pathname)) return e.respondWith(runtime(r));
 	if (r.mode === "navigate" ? u.href === url("./") || u.href === url("index.html") : files.has(u.href)) e.respondWith(answer(e));
 });

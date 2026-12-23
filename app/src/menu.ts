@@ -5,10 +5,15 @@
 import { DiskControl } from "../../disk/src/control.ts";
 import type { App } from "./main.ts";
 import type { Session } from "./session.ts";
-import { DISK_PATH, imageRecord } from "./site.ts";
-import { getNote, keepScreen, onFiles, saveMachine, setNote } from "./store.ts";
+import { codeOf, faultOf } from "../../mem/src/codes.ts";
+import { Claim } from "./claim.ts";
+import type { Head, SaveOrder } from "./envelope.ts";
+import type { Small } from "./files-worker.ts";
+import { diskPath, lockName, newId } from "./machines.ts";
+import { part, type Release } from "./release.ts";
+import { getNote, onFiles, saveFile, setNote } from "./store.ts";
 import { ask, dialog, dropNotice, el, notice, pickFile, show } from "./ui.ts";
-import { MSG, noRelayText, size } from "./words.ts";
+import { noRelayText, say, size, words } from "./words.ts";
 
 export type Do = "save" | "open" | "relay" | "memory" | "restart" | "install" | "erase" | "off";
 
@@ -46,6 +51,25 @@ export class Menu {
 		};
 	}
 
+	/** The system that the user picked for a new machine. Null: the usual one. */
+	system: string | null = null;
+
+	/** Show the systems of a release, and what a first start of the picked one gets. One system needs no list. */
+	systems(r: Release): void {
+		const pick = el<HTMLSelectElement>("system"), all = Object.entries(r.systems);
+		pick.replaceChildren(...all.map(([id, s]) => new Option(s.title, id, false, id === r.system)));
+		el("systems").hidden = all.length < 2;
+		const tell = () => {
+			const s = r.systems[pick.value]!;
+			this.system = pick.value;
+			el("title").textContent = s.title;
+			el("need").textContent = size(s.firstBytes);
+			el("rest").textContent = size(part(r, s.image).bytes);
+		};
+		pick.onchange = tell;
+		tell();
+	}
+
 	setInstall(e: InstallPrompt | null): void {
 		this.install = e;
 		const b = document.querySelector<HTMLElement>("[data-do=install]")!;
@@ -53,8 +77,13 @@ export class Menu {
 	}
 
 	#more(): void {
-		const s = this.app.session?.machine?.stats, i = getNote("image") ?? this.app.site.image;
-		el("more-about").textContent = `${i.id}, ${this.app.session?.memoryMiB ?? this.app.site.memoryMiB} MB of memory at most${s ? `, ${size(s.dataBytes)} of changes on the drive` : ""}.`;
+		const { session, newest, record } = this.app, s = session?.machine?.stats, r = session?.release ?? newest, p = session?.system ?? r?.systems[r.system];
+		if (!r || !p) return;
+		const title = part(r, p.image).title ?? "Debian";
+		el("more-about").textContent = [
+			`${title}, ${session?.memoryMiB ?? p.memoryMiB} MB of memory at most`, ...(s ? [`${size(s.dataBytes)} of changes on the drive`] : []),
+			...(record?.started ? [`Linux ${record.started.kernel}`] : []),
+		].join(", ") + (s?.offline ? ". It also starts without internet." : ".");
 		dialog("d-more").showModal();
 	}
 
@@ -62,8 +91,9 @@ export class Menu {
 		try {
 			await this[`_${what}`]();
 		} catch (e) {
-			this.app.note(`${what}: ${(e as Error).name}: ${(e as Error).message}`);
-			notice(what, `That did not work: ${(e as Error).message}.`);
+			const f = faultOf(e);
+			this.app.note(`${what}: ${f.code}: ${f.detail}`);
+			notice(what, `${words.didNotWork} ${f.code === "unknown" ? "" : say(f.code, navigator.onLine)}`);
 		}
 	}
 
@@ -87,52 +117,109 @@ export class Menu {
 	}
 
 	async _save(): Promise<void> {
-		await this.app.session?.machine?.sync().catch(() => {});
-		const bar = (done: number, all: number) => notice("save", `Saving Linux to a file: ${size(done)} of ${size(all)}.`, [], "");
-		const name = `linux-${new Date().toISOString().slice(0, 10)}.bunix`;
-		if (await saveMachine(name, bar)) notice("save", MSG.saved);
-		else dropNotice("save");
+		const { app } = this, s = app.session, stats = s?.machine?.stats;
+		if (!s || !stats) return;
+		const { release, system, record } = s, image = part(release, system.image), d = dialog("d-save"), whole = el<HTMLInputElement>("save-whole");
+		el("save-small-size").textContent = size(stats.dataBytes);
+		el("save-whole-size").textContent = size(stats.dataBytes + image.bytes);
+		whole.disabled = !stats.offline;
+		whole.checked = stats.offline;
+		el<HTMLInputElement>("save-small").checked = !stats.offline;
+		el("save-wait").hidden = stats.offline;
+		const yes = await new Promise<boolean>((r) => {
+			el("save-ok").onclick = () => d.close("yes");
+			d.onclose = () => r(d.returnValue === "yes");
+			d.returnValue = "";
+			d.showModal();
+		});
+		if (!yes) return;
+		const bar = (e: Event) => {
+			const { done, all } = (e as CustomEvent<{ done: number; all: number }>).detail;
+			notice("save", `${words.saving} ${size(done)} of ${size(all)}.`, [], "");
+		};
+		s.addEventListener("saving", bar);
+		try {
+			const parts: SaveOrder["parts"] = whole.checked ? await Promise.all([system.kernel, system.runtime].map(async (x) => ({
+				digest: x, files: await Promise.all(part(release, x).files.map(async (f): Promise<[string, ArrayBuffer]> => [f, await app.content.bytes(part(release, x), f)])),
+			}))) : null;
+			const now = Date.now(), head: SaveOrder["head"] = { saved: now, machine: { id: record.id, created: record.created, memoryMiB: record.memoryMiB }, system: record.system, release };
+			const done = await saveFile(`linux-${new Date(now).toISOString().slice(0, 10)}.bunix`, (to) => s.saveTo({ to, head, parts }), stats.dataBytes + (parts ? image.bytes : 0));
+			if (done) notice("save", words.saved);
+			else dropNotice("save");
+		} catch (e) {
+			dropNotice("save");
+			throw e;
+		} finally {
+			s.removeEventListener("saving", bar);
+		}
 	}
 
+	/** Open a saved Linux. It gets a place of its own, and the one that is here goes away only when the new one has started. */
 	async _open(): Promise<void> {
 		const { app } = this, file = await pickFile();
 		if (!file) return;
-		const say = (text: string) => (app.session ? notice("open", text, [], "") : el("warnings").replaceChildren(document.createTextNode(text)));
-		const end = (text: string) => (app.session ? notice("open", text) : say(text));
-		let sha256: string;
+		const { session: old, record: oldRecord, claim: oldClaim } = app;
+		const tell = (text: string, end = false) => (old ? notice("open", text, [], end ? undefined : "") : el("warnings").replaceChildren(document.createTextNode(text)));
+		let head: Head, small: Small;
 		try {
-			const r = await onFiles(app.base, { t: "look", file }, (done, all) => say(`Reading the file: ${size(done)} of ${size(all)}.`));
-			sha256 = r.t === "looked" ? r.sha256 : "";
+			const r = await onFiles(app.base, { t: "look", file }, (done, all) => tell(`Reading the file: ${size(done)} of ${size(all)}.`));
+			if (r.t !== "looked") return;
+			({ head, small } = r);
 		} catch (e) {
-			return end((e as Error).name === "OtherDisk" ? MSG.otherDisk : MSG.badFile);
+			const f = faultOf(e);
+			app.note(`open: ${f.code}: ${f.detail}`);
+			return tell(f.code === "disk-other" ? words.otherDisk : f.code === "protocol" ? words.newerFile : words.badFile, true);
 		}
-		const image = await imageRecord(app.site, app.page, sha256, getNote("image"));
-		if (!image) return end(MSG.otherVersion);
+		for (const d of head.needs) if (!(await app.content.reachable(part(head.release, d)))) return tell(words.missingParts, true);
 		dropNotice("open");
-		if (app.session && !(await ask("Replace this Linux?", "The Linux of this browser and all its files are deleted. The Linux from the file takes its place.", "Replace", true))) return;
-		await this.#replace(() => onFiles(app.base, { t: "import", file }, (done, all) => app.steps.progress(done, all)), "Linux opens from the file");
-		setNote("image", image);
-		await app.start();
+		if (old && !(await ask("Replace this Linux?", "The Linux from the file takes the place of the Linux in this browser. When it has started, the old one and all its files are deleted.", "Replace", true))) return;
+
+		const id = newId(), claim = await Claim.take(lockName(id), app.leave, app.lost);
+		try {
+			await app.machines.create({ id, release: head.release, system: head.system, memoryMiB: head.machine.memoryMiB, parent: { machine: head.machine.id, saved: head.saved } });
+			for (const s of small) await app.content.put(part(head.release, s.digest), s.files);
+			const codec = small.find((s) => s.digest === head.release.systems[head.system]!.runtime)?.files.find(([f]) => f === "codec.wasm")?.[1]
+				?? await app.content.bytes(part(head.release, head.release.systems[head.system]!.runtime), "codec.wasm");
+			await onFiles(app.base, { t: "write", file, to: id, codec }, (done, all) => tell(`Opening the file: ${size(done)} of ${size(all)}.`));
+		} catch (e) {
+			// The one that is here was not touched, and it still runs.
+			claim?.release();
+			await app.machines.remove(id).catch(() => {});
+			app.note(`open: ${faultOf(e).code}: ${faultOf(e).detail}`);
+			return tell(codeOf(e) === "disk-full" ? words.noRoomFile : words.badFile, true);
+		}
+		dropNotice("open");
+		await old?.leave();
+		await app.show({ id, claim, title: words.opens, then: async () => {
+			oldClaim?.release();
+			if (oldRecord) await this.#remove(oldRecord.id);
+		} });
 	}
 
 	async _erase(): Promise<void> {
-		const { app } = this;
-		if (!(await ask("Erase this Linux?", "All its files and programs are deleted from this browser. Nobody can bring them back. To keep a copy, save it to a file first.", "Erase", true))) return;
-		await this.#replace(() => onFiles(app.base, { t: "erase" }), "Linux is erased");
-		setNote("image", null);
+		const { app } = this, id = app.record?.id;
+		if (!id || !(await ask("Erase this Linux?", "All its files and programs are deleted from this browser. Nobody can bring them back. To keep a copy, save it to a file first.", "Erase", true))) return;
+		app.session?.end();
+		app.session = null;
+		app.screen?.clear();
 		dropNotice();
-		await app.start();
+		app.steps.begin(words.erased, "unknown");
+		await this.#remove(id);
+		app.claim?.release();
+		app.record = null;
+		await app.first();
 	}
 
-	/** End the machine and do something with its files. */
-	async #replace(run: () => Promise<unknown>, title: string): Promise<void> {
-		this.app.session?.end();
-		this.app.session = null;
-		this.app.screen?.clear();
-		await keepScreen("");
-		this.app.steps.begin(title, "unknown");
-		this.app.steps.at("disk");
-		await run();
+	/** A worker that just ended gives its files back some time later, and until then the browser does not delete them. */
+	async #remove(id: string): Promise<void> {
+		for (let i = 0; ; i++) {
+			try {
+				return await this.app.machines.remove(id);
+			} catch (e) {
+				if (i > 100) throw e;
+				await new Promise((r) => setTimeout(r, 100));
+			}
+		}
 	}
 
 	async _relay(): Promise<void> {
@@ -159,17 +246,17 @@ export class Menu {
 
 	/** How much memory the machine has from its next start on. `atLeast` is what a part of the page asks for. */
 	async memory(atLeast = 0): Promise<void> {
-		const d = dialog("d-memory"), pick = el<HTMLSelectElement>("memory"), now = this.app.session?.memoryMiB ?? getNote("memory") ?? this.app.site.memoryMiB;
-		const sizes = [...new Set([this.app.site.memoryMiB, 768, 1024, 1536, 2048, 3072])].sort((a, b) => a - b);
-		pick.replaceChildren(...sizes.map((n) => new Option(n === this.app.site.memoryMiB ? `${n} MB (normal)` : `${n} MB`, String(n), false, n === now)));
+		const { session } = this.app;
+		if (!session) return;
+		const d = dialog("d-memory"), pick = el<HTMLSelectElement>("memory"), now = session.memoryMiB, usual = session.system.memoryMiB;
+		const sizes = [...new Set([usual, now, 768, 1024, 1536, 2048, 3072])].sort((a, b) => a - b);
+		pick.replaceChildren(...sizes.map((n) => new Option(n === usual ? `${n} MB (normal)` : `${n} MB`, String(n), false, n === now)));
 		if (atLeast > now) pick.value = String(sizes.find((n) => n >= atLeast) ?? sizes.at(-1));
-		el("memory-text").textContent = MSG.memory;
+		el("memory-text").textContent = words.memory;
 		el("memory-ok").onclick = () => {
 			d.close();
 			const n = Number(pick.value);
-			if (n === now) return;
-			setNote("memory", n === this.app.site.memoryMiB ? null : n);
-			void this.app.session?.restart(n);
+			if (n !== now) void session.restart(n === usual ? null : n);
 		};
 		d.showModal();
 	}
@@ -177,12 +264,12 @@ export class Menu {
 	/** Listen to the disk of a machine, and to its work while the page is hidden. */
 	watch(s: Session): void {
 		this.#disk?.close();
-		const disk = this.#disk = new DiskControl(DISK_PATH);
+		const disk = this.#disk = new DiskControl(diskPath(s.record.id));
 		disk.onReport = (r) => {
-			if (r.type === "error") notice("disk", MSG.diskError, [{ text: "Save to a file", run: () => this.do("save") }]);
+			if (r.type === "error") notice("disk", words.diskError, [{ text: words.saveFile, run: () => this.do("save") }]);
 			else if (r.type === "space") {
 				if (r.state === "ok") dropNotice("space");
-				else notice("space", r.state === "low" ? MSG.low : MSG.stalled, r.state === "low" ? [] : [{ text: "Try again", run: () => disk.retry() }], r.state === "low" ? "Close" : "");
+				else notice("space", r.state === "low" ? words.low : words.stalled, r.state === "low" ? [] : [{ text: words.tryAgain, run: () => disk.retry() }], r.state === "low" ? "Close" : "");
 			}
 		};
 		let busySince = 0, wanted = false;
@@ -193,7 +280,7 @@ export class Menu {
 			if (hidden && long) wanted = true;
 			if (x.quietSince !== null) {
 				if (hidden && long && Notification.permission === "granted") {
-					const n = new Notification("Linux", { body: MSG.jobDone, icon: new URL("icon-192.png", this.app.page).href, tag: "job" });
+					const n = new Notification("Linux", { body: words.jobDone, icon: new URL("icon-192.png", this.app.page).href, tag: "job" });
 					n.onclick = () => { focus(); n.close(); };
 				}
 				busySince = 0;
@@ -209,7 +296,7 @@ export class Menu {
 	#askNotify(): void {
 		const asked = getNote("asked");
 		if (typeof Notification !== "function" || Notification.permission !== "default" || asked.notify) return;
-		notice("notify", MSG.notify, [{ text: "Allow", run: () => Notification.requestPermission() }], "Not now");
+		notice("notify", words.notify, [{ text: "Allow", run: () => Notification.requestPermission() }], "Not now");
 		setNote("asked", { ...asked, notify: true });
 	}
 }

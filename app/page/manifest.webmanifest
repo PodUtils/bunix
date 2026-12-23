@@ -1,7 +1,7 @@
 {
-	"name": "Linux in this tab",
-	"short_name": "Linux",
-	"description": "A complete Debian Linux that runs in the browser.",
+	"name": "bunix",
+	"short_name": "bunix",
+	"description": "A complete Linux that runs in the browser.",
 	"id": "./",
 	"start_url": "./",
 	"scope": "./",

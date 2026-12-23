@@ -1,155 +1,156 @@
 // SPDX-License-Identifier: 0BSD
-// Reads a file that the build cut in parts (site.ts, Parts). A static host
-// needs no Range support: when a host sends the whole part for a range, the
-// newest two parts stay in memory for some seconds, because the next read is
-// often in the same part.
+// Reads a large part of a release, which the build cut in pieces. Each
+// request is for one whole piece: many static hosts send the whole file when
+// a page asks for a range of it (Cloudflare Workers does), so ranges save
+// nothing there.
 
-import type { Parts } from "./site.ts";
+import { CHUNK } from "../../mem/src/chunkstore.ts";
+import { CodedError } from "../../mem/src/codes.ts";
+import { chunkIsRight } from "../../mem/src/image.ts";
+import { base64Bytes, contentPath, pieceName, type Digest } from "./release.ts";
 
 type Fetch = typeof fetch;
-export const partName = (i: number): string => String(i).padStart(4, "0");
+type Bytes = Uint8Array<ArrayBuffer>;
 
+export interface Pieces {
+	digest: Digest;
+	bytes: number;
+	piece?: number;
+	chunks?: string;
+}
+
+/** Pieces that all() asks for at the same time: the way to a server is long for some users. */
+const AHEAD = 4;
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 export class PartsFile {
-	readonly parts: Parts;
-	readonly base: string;
+	readonly file: Pieces;
+	readonly piece: number;
+	readonly count: number;
+	/** The places, the one that answered last first. */
+	#places: string[];
 	#fetch: Fetch;
-	/** The host sends whole parts: the newest ones. */
-	#whole: Map<number, Promise<Uint8Array<ArrayBuffer>>> | null = null;
-	#forget: ReturnType<typeof setTimeout> | undefined;
 	/** Called with the count of bytes that arrived. */
 	onBytes: (n: number) => void = () => {};
 
-	constructor(parts: Parts, base: string, doFetch: Fetch = (...a) => fetch(...a)) {
-		this.parts = parts;
-		this.base = base.replace(/\/*$/, "/");
+	/** `places`: addresses of directories with c/. */
+	constructor(file: Pieces, places: readonly string[], doFetch: Fetch = (...a) => fetch(...a)) {
+		this.file = file;
+		this.piece = file.piece ?? file.bytes;
+		this.count = Math.ceil(file.bytes / this.piece);
+		this.#places = [...places];
 		this.#fetch = doFetch;
 	}
 
-	get url(): string {
-		return new URL(`${this.parts.dir}/`, this.base).href;
-	}
-
-	/** The bytes [from, to) as a stream. An error of the network is an error of the stream. */
-	read(from: number, to: number, signal?: AbortSignal | null): ReadableStream<Uint8Array<ArrayBuffer>> {
-		let at = from, reader: ReadableStreamDefaultReader<Uint8Array<ArrayBuffer>> | null = null, left = 0;
-		return new ReadableStream({
-			pull: async (ctl) => {
-				for (;;) {
-					if (at >= to) return void ctl.close();
-					if (!reader) {
-						const i = Math.floor(at / this.parts.part), start = i * this.parts.part;
-						const end = Math.min(to, start + this.parts.part, this.parts.size);
-						reader = (await this.#body(i, at - start, end - start, signal)).getReader();
-						left = end - at;
-					}
-					const { value, done } = await reader.read();
-					if (done) throw new Error(`${this.parts.dir}: a part is shorter than ${this.parts.part} bytes`);
-					const bytes = value.subarray(0, left);
-					if (!bytes.length) continue;
-					at += bytes.length;
-					left -= bytes.length;
-					if (!left) {
-						void reader.cancel().catch(() => {});
-						reader = null;
-					}
-					this.onBytes(bytes.length);
-					return void ctl.enqueue(bytes);
+	/** The body of piece `i` as the network gives it. Nobody has checked its bytes. */
+	async get(i: number, init: RequestInit = {}): Promise<ReadableStream<Bytes>> {
+		const path = contentPath(this.file.digest, pieceName(i, this.piece));
+		let last: unknown = new CodedError("content-missing", path);
+		for (const place of [...this.#places]) {
+			try {
+				// No copy in the HTTP cache: what is of use later is in the store of the image.
+				const r = await this.#fetch(new URL(path, place).href, { cache: "no-store", ...init });
+				// Some hosts give a page of text for a file that is not there.
+				if (r.status === 200 && r.body && !/^text\/html/.test(r.headers.get("content-type") ?? "")) {
+					if (this.#places[0] !== place) this.#places = [place, ...this.#places.filter((p) => p !== place)];
+					return r.body;
 				}
-			},
-			cancel: () => void reader?.cancel().catch(() => {}),
-		});
+				void r.body?.cancel().catch(() => {});
+				last = new CodedError("content-missing", `${path}: HTTP ${r.status}`);
+			} catch (e) {
+				last = e;
+			}
+		}
+		throw last;
 	}
 
-	/** Keep whole part `i` for the next reads. */
-	#keep(i: number, get: () => Promise<Uint8Array<ArrayBuffer>>): Promise<Uint8Array<ArrayBuffer>> {
-		const kept = this.#whole ??= new Map();
-		let p = kept.get(i);
-		if (!p) {
-			p = get();
-			p.catch(() => kept.delete(i));
-		}
-		kept.delete(i);
-		kept.set(i, p);
-		while (kept.size > 2) kept.delete(kept.keys().next().value!);
-		clearTimeout(this.#forget);
-		this.#forget = setTimeout(() => kept.clear(), 5000);
-		return p;
+	/** Ask this place last from now on: it sent wrong bytes. */
+	#doubt(): void {
+		this.#places.push(this.#places.shift()!);
 	}
 
-	/** The bytes [from, to) of part `i`. */
-	async #body(i: number, from: number, to: number, signal?: AbortSignal | null): Promise<ReadableStream<Uint8Array<ArrayBuffer>>> {
-		const url = this.url + partName(i), size = Math.min(this.parts.part, this.parts.size - i * this.parts.part);
-		const all = from === 0 && to === size;
-		const cut = (b: Uint8Array<ArrayBuffer>): ReadableStream<Uint8Array<ArrayBuffer>> => {
-			if (b.length !== size) throw new Error(`${url}: the part has ${b.length} bytes, not ${size}: it is shorter or longer than the build says`);
-			return new Response(b.subarray(from, to)).body as ReadableStream<Uint8Array<ArrayBuffer>>;
-		};
-		if (this.#whole && !all) return cut(await this.#keep(i, async () => {
-			// The HTTP cache keeps a whole part, so that a later read of it needs no network.
-			const r = await this.#fetch(url, { cache: "force-cache" });
-			if (r.status !== 200) throw new Error(`${url}: HTTP ${r.status}`);
-			return new Uint8Array(await r.arrayBuffer());
-		}));
-		const init: RequestInit = { signal: signal ?? null, cache: "no-store" };
-		if (!all) init.headers = { range: `bytes=${from}-${to - 1}` };
-		const r = await this.#fetch(url, init);
-		// Some hosts give a page of text for a file that is not there.
-		const bad = !r.ok || !r.body || /^text\/html/.test(r.headers.get("content-type") ?? "");
-		if (bad) {
-			void r.body?.cancel().catch(() => {});
-			throw new Error(`${url}: HTTP ${r.status}`);
-		}
-		if (r.status === 206) {
-			const m = /^bytes (\d+)-(\d+)\//.exec(r.headers.get("content-range") ?? "");
-			if (m && (Number(m[1]) !== from || Number(m[2]) !== to - 1)) throw new Error(`${url}: another range than the one that was asked for`);
-			return r.body!;
-		}
-		if (!all) return cut(await this.#keep(i, async () => new Uint8Array(await r.arrayBuffer())));
-		return r.body!;
-	}
-
-	/** The whole file. A break of the connection is tried again at the byte where it stopped; a file that does not even start, once. */
-	all(tries = 5): ReadableStream<Uint8Array<ArrayBuffer>> {
-		let at = 0, inner = this.read(0, this.parts.size).getReader(), failed = 0;
-		return new ReadableStream({
-			pull: async (ctl) => {
-				for (;;) {
-					try {
-						const { value, done } = await inner.read();
-						if (done) return void ctl.close();
-						at += value.length;
-						failed = 0;
-						return void ctl.enqueue(value);
-					} catch (e) {
-						if (++failed > (at ? tries : 1)) throw e;
-						await wait(200 * 2 ** failed);
-						inner = this.read(at, this.parts.size).getReader();
-					}
-				}
-			},
-			cancel: () => void inner.cancel().catch(() => {}),
-		});
+	/** The bytes [from, to), which are whole pieces, for the image cache. */
+	async pieces(from: number, to: number, init: RequestInit = {}): Promise<ReadableStream<Bytes>> {
+		const i = from / this.piece;
+		if (!Number.isInteger(i) || to !== Math.min(from + this.piece, this.file.bytes)) throw new CodedError("state", `bytes ${from} to ${to} are not a piece`);
+		const body = await this.get(i, init);
+		this.onBytes(to - from);
+		return body;
 	}
 
 	/**
-	 * A fetch() for the CachedImage of mem/, which asks for ranges of one
-	 * address. The first byte is its question for the size; the build knows
-	 * the size, so that costs no request and works offline.
+	 * The whole file. Each chunk is compared with its hash before anybody gets
+	 * it. After a break of the connection, or wrong bytes, the piece is asked
+	 * for again; a file that does not even start, once.
 	 */
-	readonly fetch: Fetch = async (_input, init) => {
-		const m = /^bytes=(\d+)-(\d+)$/.exec(new Headers(init?.headers).get("range") ?? "");
-		if (!m) throw new TypeError("only ranges");
-		const from = Number(m[1]), to = Math.min(Number(m[2]) + 1, this.parts.size);
-		const headers = { "content-range": `bytes ${from}-${to - 1}/${this.parts.size}`, etag: `"${this.parts.sha256}"` };
-		const answer = (body: BodyInit) => new Response(body, { status: 206, headers });
-		if (to === from + 1) return answer(new Uint8Array(1));
-		const { part } = this.parts, i = Math.floor(from / part);
-		if (Math.floor((to - 1) / part) !== i) return answer(this.read(from, to, init?.signal));
-		// In one part: the body of the network as it is, which the caller can read without garbage.
-		const body = await this.#body(i, from - i * part, to - i * part, init?.signal);
-		this.onBytes(to - from);
-		return answer(body);
-	};
+	all(tries = 5): ReadableStream<Bytes> {
+		const stop = new AbortController(), chunks = this.#all(tries, stop.signal);
+		return new ReadableStream({
+			async pull(ctl) {
+				const { value, done } = await chunks.next();
+				if (done) ctl.close();
+				else ctl.enqueue(value);
+			},
+			cancel: () => stop.abort(),
+		});
+	}
+
+	async *#all(tries: number, signal: AbortSignal): AsyncGenerator<Bytes, void> {
+		const hashes = this.file.chunks ? base64Bytes(this.file.chunks) : null, asked = new Map<number, Promise<ReadableStream<Bytes>>>();
+		// `got`: chunks of piece i that the reader has.
+		for (let i = 0, got = 0, failed = 0; i < this.count;) {
+			for (let k = i; k < Math.min(this.count, i + AHEAD); k++) if (!asked.has(k)) {
+				const p = this.get(k, { signal });
+				p.catch(() => {});
+				asked.set(k, p);
+			}
+			try {
+				let n = 0;
+				for await (const b of cut(await asked.get(i)!, Math.min(this.piece, this.file.bytes - i * this.piece))) {
+					if (n++ < got) continue;
+					if (hashes && !(await chunkIsRight(hashes, i * this.piece / CHUNK + got, b))) {
+						this.#doubt();
+						throw new CodedError("content-damaged", `piece ${i} of ${this.file.digest}`);
+					}
+					got++;
+					failed = 0;
+					this.onBytes(b.length);
+					yield b;
+				}
+				asked.delete(i++);
+				got = 0;
+			} catch (e) {
+				if (signal.aborted || ++failed > (i || got ? tries : 1)) throw e;
+				asked.delete(i);
+				await wait(200 * 2 ** failed);
+			}
+		}
+	}
+}
+
+/** A stream of exactly `size` bytes, in chunks of CHUNK bytes (the last one can be shorter). */
+async function* cut(s: ReadableStream<Bytes>, size: number): AsyncGenerator<Bytes, void> {
+	const r = s.getReader();
+	let chunk = new Uint8Array(Math.min(CHUNK, size)), fill = 0, at = 0;
+	try {
+		for (;;) {
+			const { value, done } = await r.read();
+			if (done) break;
+			if (at + value.length > size) throw new CodedError("content-damaged", "a piece is longer than it must be");
+			at += value.length;
+			for (let o = 0; o < value.length;) {
+				const n = Math.min(chunk.length - fill, value.length - o);
+				chunk.set(value.subarray(o, o + n), fill);
+				o += n;
+				fill += n;
+				if (fill < chunk.length) continue;
+				yield chunk;
+				chunk = new Uint8Array(Math.min(CHUNK, size - at + value.length - o));
+				fill = 0;
+			}
+		}
+		if (at !== size) throw new CodedError("content-offline", "a piece is shorter than it must be");
+	} finally {
+		void r.cancel().catch(() => {});
+	}
 }

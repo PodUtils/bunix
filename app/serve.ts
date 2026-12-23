@@ -47,7 +47,7 @@ export function siteServer(root: string, o: Options = {}): Server {
 		if (!existsSync(file) || !statSync(file).isFile()) return void res.writeHead(404, head).end();
 		const st = statSync(file), etag = `"${st.size.toString(36)}-${Math.floor(st.mtimeMs).toString(36)}"`;
 		head["content-type"] = TYPES[extname(file)] ?? "application/octet-stream";
-		head["cache-control"] = /^\/[pkigda]\/[0-9a-f]+\//.test(path) ? "public, max-age=31536000, immutable" : "no-cache";
+		head["cache-control"] = /^\/[pc]\/[0-9a-f]+\//.test(path) ? "public, max-age=31536000, immutable" : "no-cache";
 		head.etag = etag;
 		if (req.headers["if-none-match"] === etag) return void res.writeHead(304, head).end();
 		let from = 0, to = st.size - 1, status = 200;

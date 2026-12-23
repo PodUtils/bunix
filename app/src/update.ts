@@ -3,6 +3,7 @@
 // opens without a network, and it can add the two headers for isolation
 // where the host cannot send them.
 
+import { LOCKS } from "./machines.ts";
 import type { Menu } from "./menu.ts";
 
 const KEY = "bunix.isolate";
@@ -35,7 +36,7 @@ export async function updatePage(build: string): Promise<boolean> {
 
 /** Let the waiting version take over, if no other tab has the machine. */
 async function change(w: ServiceWorker): Promise<boolean> {
-	const free = await navigator.locks.query().then((q) => !q.held?.some((l) => l.name === "bunix-machine"));
+	const free = await navigator.locks.query().then((q) => !q.held?.some((l) => l.name?.startsWith(LOCKS)));
 	if (!free) return false;
 	const changed = new Promise<boolean>((r) => {
 		navigator.serviceWorker.addEventListener("controllerchange", () => r(true), { once: true });

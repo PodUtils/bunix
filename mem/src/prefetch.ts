@@ -27,7 +27,7 @@ export async function fetchRest(im: CachedImage, quiet: () => boolean, signal: A
 		}
 		await im.fetchRange(c, Math.min(store.chunks, c + 8), "low");
 		if (store.has(c)) fails = 0;
-		else if (im.changed || ++fails > 20) return false;
+		else if (++fails > 20) return false;
 		else await sleep(Math.min(60_000, 1000 * 2 ** fails));
 	}
 	return store.complete;

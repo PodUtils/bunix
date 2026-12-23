@@ -83,9 +83,9 @@ await main({
 		await t.waitText(PROMPT);
 		x.eq(await t.must("cd /usr/lib/aarch64-linux-gnu; md5sum libc.so.6 >/dev/null; dpkg -V libc6 bash coreutils perl-base && echo same", "root", 240_000), "same", "files of the image");
 		await wait(() => t.p.evaluate("(({ chunks, total }) => chunks === total)(bunix.session.machine.stats?.image ?? { chunks: 0, total: 1 })"), "the whole image", 120_000);
-		const image = [...x.s.sent].filter(([p]) => p.startsWith("/i/")).reduce((n, [, b]) => n + b, 0);
-		x.note(`the image has ${(x.s.site.image.size / 1e6).toFixed(0)} MB, the host sent ${(image / 1e6).toFixed(0)} MB`);
-		x.ok(image < 2.2 * x.s.site.image.size, "parts are fetched again and again");
+		const digest = x.s.main.image, image = x.s.sentOf(digest), { bytes } = x.s.release.parts[digest]!;
+		x.note(`the image has ${(bytes / 1e6).toFixed(0)} MB, the host sent ${(image / 1e6).toFixed(0)} MB`);
+		x.ok(image < 2.2 * bytes, "parts are fetched again and again");
 	} },
 
 	/** The drive is full: writes wait and lose nothing. */
@@ -145,7 +145,7 @@ await main({
 		await t.p.close();
 		t = await x.tab();
 		const r = await t.waitRunning();
-		x.eq(r.how, "resumed", `the next visit (${r.why})`);
+		x.eq(r.how, "resumed", `the next visit (${r.why?.code})`);
 		x.ok(await mib(t) > 950, "the setting stays");
 		x.eq(await t.must("cat /home/user/m"), "mem", "the file");
 		x.note(`${small} MiB, then ${await mib(t)} MiB`);

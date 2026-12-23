@@ -122,6 +122,10 @@ fi
 	await must(`${copy} resume .bunix-copy-*`);
 	await must(`${copy} put download returned.bin`);
 	await must(`cmp /home/user/source.bin ${root}/download && cmp ${root}/download /home/user/returned.bin`);
+	await must(`printf literal > '/home/user/report [1].txt'; printf other > '/home/user/report 1.txt'`);
+	await must(`${copy} get 'report [1].txt' 'local [1].txt'`);
+	await must(`${copy} put 'local [1].txt' 'returned [1].txt'`);
+	await must(`cmp '/home/user/report [1].txt' '/home/user/returned [1].txt'`);
 	assert.equal(caps, 0);
 	assert.ok(largestDownload >= 20971527 - partial && largestDownload < 20971527,
 		`the resumed SSH session sent ${largestDownload} bytes including framing`);

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -58,15 +58,14 @@ test("a file cut inside an SFTP reply resumes from the bytes on disk", (t) => {
 	const trace = path.join(dir, "received");
 	// SFTP and the two files are real. The link cuts one reply, then counts bytes on retry.
 	const link = path.join(dir, "link");
-	writeFileSync(link, `#!/bin/sh
-if [ -n "$CUT" ]; then "$SERVER" | head -c "$CUT"; else "$SERVER" | tee "$TRACE"; fi
-`, { mode: 0o700 });
+	writeFileSync(link, '#!/bin/sh\nexec python3 "$BRIDGE"\n', { mode: 0o700 });
+	const bridge = path.join(import.meta.dirname, "sftp-link.py");
 	writeFileSync(path.join(dir, "sftp"), '#!/bin/sh\nexec /usr/bin/sftp -S "$LINK" "$@"\n', { mode: 0o700 });
 	const copy = (command: string, cut: string) => {
 		writeFileSync(batch, `${command} source copy.part\n`);
 		return spawnSync("sh", [client, "--sftp", batch], {
 			cwd: dir, encoding: "utf8", timeout: 10_000,
-			env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, BUNIX_CODE: shareCode(), BUNIX_STDIN: "1", SERVER: server, LINK: link, CUT: cut, TRACE: trace },
+			env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, BUNIX_CODE: shareCode(), BUNIX_STDIN: "1", SERVER: server, LINK: link, CUT: cut, TRACE: trace, BRIDGE: bridge },
 		});
 	};
 	const interrupted = copy("get", "1500123");
@@ -79,5 +78,6 @@ if [ -n "$CUT" ]; then "$SERVER" | head -c "$CUT"; else "$SERVER" | tee "$TRACE"
 	assert.equal(resumed.status, 0, resumed.stderr);
 	const digest = (b: Buffer) => createHash("sha256").update(b).digest("hex");
 	assert.equal(digest(readFileSync(part)), digest(data));
-	assert.ok(statSync(trace).size < data.length - prefix.length + 65536, "retry fetched the saved prefix again");
+	const wire = Number(readFileSync(trace, "ascii"));
+	assert.ok(wire >= data.length - prefix.length && wire < data.length - prefix.length + 65536, "retry fetched the saved prefix again");
 });

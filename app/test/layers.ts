@@ -10,6 +10,7 @@
 
 import { openAsBlob, rmSync, statSync } from "node:fs";
 import { readEnvelope } from "../src/envelope.ts";
+import { words } from "../src/words.ts";
 import { selectionFor, withSelection, type Release, type System } from "../src/release.ts";
 import { main, type Bench } from "./case.ts";
 import { sleep, type Tab } from "./site.ts";
@@ -89,7 +90,7 @@ await main({
 			await t.p.click(`#save-${kind}`);
 			const [d] = await Promise.all([t.p.waitForEvent("download", { timeout: 120_000 }), t.p.click("#save-ok")]), to = `${x.dir}-${kind}.bunix`;
 			await d.saveAs(to);
-			await until(async () => /^The browser saves the file now/.test(await t.p.textContent("#notice-text") ?? ""), "the notice after the save");
+			await until(async () => (await t.p.textContent("#notice-text")) === words.download, "the notice after the save");
 			const { about, sections } = await readEnvelope(await openAsBlob(to));
 			x.eq([about.layers, sections.layers?.length ?? 0], [p.layers, kind === "whole" ? p.layers!.length : 0], `the file ${kind}`);
 			x.note(`the file ${kind}: ${(statSync(to).size / 1e6).toFixed(1)} MB`);

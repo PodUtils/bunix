@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { SegDisk, type DiskOptions } from "../src/disk.ts";
-import { copiesIn, stageCopy, updateCopy, type CopyIndex, type UserDir } from "../src/folder-copy.ts";
+import { copiesIn, stageCopy, updateCopy, type CopyIndex, type Known, type UserDir } from "../src/folder-copy.ts";
 import { openDisk, switchDisk } from "../src/home.ts";
 import { BLOCK, changesIn, dataOf } from "./history.ts";
 import { ModelDir } from "./model.ts";
@@ -108,7 +108,7 @@ test("each update gives the content of its moment, and the older state is there 
 			await e.stop();
 			if (before) {
 				const old = new MemoryDir();
-				old.files = new Map([...user.files].filter(([n]) => n !== `index-${(index.seq % 2 ? "b" : "a")}.json`));
+				old.files = new Map([...user.files].filter(([n, b]) => !n.startsWith("index") || !new TextDecoder().decode(b).includes(`"seq":${index.seq},`)));
 				const x = await restore(old);
 				assert.ok(same(await all(x.d), before), `seed ${seed}, round ${i}: the state before`);
 			}
@@ -248,8 +248,13 @@ test("other files, another disk and another writer in the folder", async () => {
 	const old = new MemoryDir();
 	old.files = new Map([...user.files].filter(([n]) => n !== `index-${"ba"[(user.files.size, 0)]}.json`));
 	await restore(old);
-	await updateCopy(user, other, { about: 0, replace: true });
-	assert.equal((await copiesIn(user))[0]!.disk.id, other.super.id);
+	await assert.rejects(updateCopy(user, other, { about: 0, replace: "another one" }), { name: "OtherCopyError", disk: d.super.id });
+	await updateCopy(user, other, { about: 0, replace: d.super.id });
+	assert.deepEqual((await copiesIn(user)).map((x) => x.disk.id), [other.super.id], "nothing of the other disk is left");
+	await updateCopy(user, other, { about: 1 });
+	// The yes was for one disk and one time.
+	await assert.rejects(updateCopy(user, d, { about: 2, replace: "x" }), { name: "OtherCopyError" });
+	for (const [n, b] of own) assert.deepEqual(user.files.get(n), b, n);
 });
 
 test("an I/O error during the step that fixes the state holds nothing", async () => {
@@ -298,4 +303,77 @@ test("damage in the folder is found, and the older state is used if it is good",
 		}
 	}
 	assert.ok(older > 10 && none > 2, `${older} times the older state, ${none} times nothing`);
+});
+
+/** A folder that knows when its files changed, as the browser does. It counts the bytes that are read. */
+class TimedDir extends MemoryDir {
+	now = 1e12;
+	times = new Map<string, number>();
+	bytes = 0;
+	async time(name: string) { return this.files.has(name) ? this.times.get(name) ?? 0 : null; }
+	override async write(name: string, pieces: AsyncIterable<Uint8Array>) {
+		await super.write(name, pieces);
+		this.times.set(name, this.now);
+	}
+	override async read(name: string, at: number, n: number) {
+		const b = await super.read(name, at, n);
+		if (!name.startsWith("index")) this.bytes += b.length;
+		return b;
+	}
+}
+
+test("each file is compared once in a visit, and all of them again after an error", async (t) => {
+	const { d } = await make(), user = new TimedDir(), g = guest(random(15)), known: Known = new Map();
+	t.mock.method(Date, "now", () => user.now);
+	const step = async (work: number) => {
+		await g.work(d, work);
+		user.now += 100_000;
+		user.bytes = 0;
+		const r = await updateCopy(user, d, { about: 0, known });
+		return { ...r, read: user.bytes };
+	};
+	const first = await step(80), small = await step(1);
+	assert.ok(first.read >= first.all && small.read < first.read / 2, `${first.read} of ${first.all}, then ${small.read} of ${small.all}`);
+	// The same length and another time: it is read, and repaired.
+	const [x] = await copiesIn(user), name = x!.segments[0]!.pieces[0]!.file;
+	user.files.set(name, new Uint8Array(user.files.get(name)!.length));
+	user.times.set(name, ++user.now);
+	await step(1);
+	assert.ok(same(await all((await restore(user)).d), g.flat));
+	const list = user.list.bind(user), write = user.write.bind(user);
+	user.write = async () => { throw Object.assign(new Error("away"), { name: "NotFoundError" }); };
+	await g.work(d, 1);
+	await assert.rejects(updateCopy(user, d, { about: 0, known }), { name: "NotFoundError" });
+	Object.assign(user, { list, write });
+	assert.equal(known.size, 0);
+	const again = await step(0);
+	assert.ok(again.read >= again.all, "after an error all is read");
+});
+
+test("a drive that loses the newest files after some quick updates still has a whole state", async (t) => {
+	const { d } = await make(), user = new TimedDir(), g = guest(random(16));
+	t.mock.method(Date, "now", () => user.now);
+	await g.work(d, 60);
+	await updateCopy(user, d, { about: "settled" });
+	const durable = new Map(user.files), flat = g.flat.slice();
+	user.now += 100_000;
+	for (let i = 0; i < 4; i++) {
+		await g.work(d, 20);
+		user.now += 3000;
+		await updateCopy(user, d, { about: i });
+	}
+	assert.ok(same(await all((await restore(user)).d), g.flat));
+	// The stick is pulled out: no file of the last seconds came to it.
+	for (const n of [...user.files.keys()]) if (!durable.has(n)) user.files.set(n, new Uint8Array(user.files.get(n)!.length));
+	const back = await restore(user);
+	assert.deepEqual([back.index.about, same(await all(back.d), flat)], ["settled", true]);
+});
+
+test("a file with the name of an index that is not ours stops the copy, and nothing changes", async () => {
+	const { d } = await make(), user = new MemoryDir(), g = guest(random(17));
+	await g.work(d, 10);
+	user.files.set("index-b.json", new TextEncoder().encode("{\"my\": \"own\"}"));
+	const before = new Map(user.files);
+	await assert.rejects(updateCopy(user, d, { about: 0 }), { name: "ForeignFileError" });
+	assert.deepEqual(user.files, before);
 });

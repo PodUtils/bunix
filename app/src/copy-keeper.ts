@@ -28,7 +28,10 @@ export class CopyKeeper {
 	#dirtySince = 0;
 	#last = -Infinity;
 	#failed = -Infinity;
-	#busy: Promise<void> | null = null;
+	#busy = false;
+	#queue: Promise<void> = Promise.resolve();
+	/** Counts the updates that began. */
+	#runs = 0;
 
 	constructor(run: () => Promise<void>, writes: () => number, times: Partial<CopyTimes> = {}, now: () => number = () => performance.now()) {
 		this.#run = run;
@@ -53,24 +56,31 @@ export class CopyKeeper {
 		if (now - this.#quietSince >= t.quiet || now - this.#dirtySince >= t.most) void this.now().catch(() => {});
 	}
 
-	/** Bring it up to date now. An update that runs counts, if nothing was written since its start. */
-	async now(): Promise<void> {
-		if (this.#busy) {
-			await this.#busy.catch(() => {});
-			if (this.#copied === this.#writes()) return;
-		}
-		const n = this.#writes();
-		this.#busy = this.#run();
-		try {
-			await this.#busy;
-			this.#copied = n;
-			this.#dirtySince = 0;
-			this.#last = this.#now();
-		} catch (e) {
-			this.#failed = this.#now();
-			throw e;
-		} finally {
-			this.#busy = null;
-		}
+	/**
+	 * Bring it up to date now, one after the other. An update that began after
+	 * this call and has all that was written is enough. Without new writes it
+	 * still runs: the files in the folder are read and compared.
+	 */
+	now(): Promise<void> {
+		const before = this.#runs, p = this.#queue.then(async () => {
+			const n = this.#writes();
+			if (this.#runs > before && n === this.#copied) return;
+			this.#runs++;
+			this.#busy = true;
+			try {
+				await this.#run();
+				this.#copied = n;
+				this.#dirtySince = 0;
+				this.#last = this.#now();
+			} catch (e) {
+				this.#copied = -1;
+				this.#failed = this.#now();
+				throw e;
+			} finally {
+				this.#busy = false;
+			}
+		});
+		this.#queue = p.catch(() => {});
+		return p;
 	}
 }

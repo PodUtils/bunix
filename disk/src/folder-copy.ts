@@ -4,23 +4,29 @@
 // empties it. So an update writes the new parts of the segments and a
 // checkpoint, and nothing of the rest.
 //
-//   seg-N-BORN-FROM-SEQ-RANDOM.bin   bytes FROM and up of segment N
-//   ckpt-SEQ-RANDOM.bin              the checkpoint
-//   index-a.json, index-b.json
+//   seg-MARK-N-BORN-FROM-SEQ-RANDOM.bin   bytes FROM and up of segment N
+//   ckpt-MARK-SEQ-RANDOM.bin              the checkpoint
+//   index-a.json, index-b.json            two states
 //
-// No file changes after it is written, except the two index files, and these
-// are replaced in turn, as the last step of an update. An index names all
-// files of one state with their hashes. A file goes only when neither index
-// needs it. So at each moment the directory has a complete copy, also when
-// the drive is unplugged during an update, or a cloud service has not sent
-// all files yet: then the older index is the good one.
+// No file changes after it is written, except the two index files. An index
+// names all files of one state with their hashes, and it is the last file of
+// an update. The rules:
 //
-// The browser does not tell when a file is on the medium. A drive that is
-// pulled out can lose the files of the newest update, and not those of the
-// one before, if some time is between the two. The caller gives it this time.
+//   1. An update is done only when each file of the new state, also those
+//      that were there before, was read from the folder and has its hash.
+//   2. The newest state that is whole is not replaced: the new index takes
+//      the other place. So the folder has a whole state at each moment, also
+//      when the drive is unplugged during an update.
+//   3. The browser does not tell when a file is on the medium, and a drive
+//      that is pulled out can lose the newest files. So an update that comes
+//      soon after another one replaces that one, and not the older state.
+//   4. An index that this program did not write is an error, and only files
+//      with the mark of the disk in their names are deleted.
+//   5. One disk has the folder, and one writer at a time. Another disk is an
+//      error with its id, and a yes of the user is for this id only.
 //
-// One disk has the directory, and one writer at a time. Another disk or
-// another writer is an error, not a mix.
+// A cloud service that sends the files in another order can break rule 2 on
+// the other PC. This is for drives, not for such services.
 
 import { CorruptDiskError, errorName, readFully, writeFully, type Backend, type Home } from "./backend.ts";
 import { readCkptHead } from "./ckpt.ts";
@@ -42,7 +48,12 @@ export interface UserDir {
 	/** The file has the new content only when this resolves. Until then it is as it was, or it is not there. */
 	write(name: string, pieces: AsyncIterable<Uint8Array>): Promise<void>;
 	remove(name: string): Promise<void>;
+	/** When the file changed last (ms since the epoch). Without it, each file is read at each update. */
+	time?(name: string): Promise<number | null>;
 }
+
+/** Files that were read and compared in this visit, and their times then. Forget all of it after an error: the drive can have been away. */
+export type Known = Map<string, number>;
 
 interface Piece {
 	file: string;
@@ -51,6 +62,7 @@ interface Piece {
 	/** SHA-256 (Chain). */
 	hash: string;
 }
+type Part = Pick<Piece, "file" | "hash"> & { bytes: number };
 
 interface Segment {
 	n: number;
@@ -62,8 +74,10 @@ export interface CopyIndex {
 	seq: number;
 	version: number;
 	refuse: number;
-	/** ms since the epoch. */
+	/** The moment whose content this is, in ms since the epoch. */
 	saved: number;
+	/** The disk whose copy this one replaced, with a yes of the user. What is left of that copy can go. */
+	replaced?: string;
 	/** What the caller wants to know about the machine. */
 	about: unknown;
 	disk: { id: string; line: number; uid: string; size: number; segment: number; identity: string; refuse: number; point: Point };
@@ -79,12 +93,24 @@ export interface CopyReport {
 	saved: number;
 }
 
-/** The folder has the copy of another disk. It is replaced only if the user says so. */
+/** The folder has the copy of another disk. It is replaced only if the user says so, and `disk` says which one. */
 export class OtherCopyError extends Error {
 	override name = "OtherCopyError";
+	readonly disk: string;
+	constructor(message: string, disk: string) {
+		super(message);
+		this.disk = disk;
+	}
 }
 
-const INDEX = ["index-a.json", "index-b.json"] as const, OURS = /^(?:seg-\d+-\d+-\d+|ckpt)-(\d+)-[0-9a-f]{8}\.bin$/;
+/** The folder has a file with the name of an index that this program did not write. */
+export class ForeignFileError extends Error {
+	override name = "ForeignFileError";
+}
+
+const INDEX = ["index-a.json", "index-b.json"] as const, OURS = /^(?:seg-([0-9a-f]{16})-\d+-\d+-\d+|ckpt-([0-9a-f]{16}))-(\d+)-[0-9a-f]{8}\.bin$/, FIRST = "bunix copy ";
+/** A drive has the files of an update after this time (ms). */
+const SETTLED = 60_000;
 const STEP = 1048576;
 
 const enc = new TextEncoder(), dec = new TextDecoder();
@@ -111,14 +137,34 @@ async function hashOf(b: Uint8Array): Promise<string> {
 	return c.end();
 }
 
-async function readIndex(dir: UserDir, name: string): Promise<CopyIndex | null> {
-	const size = await dir.size(name);
-	if (!size) return null;
-	const text = dec.decode(await dir.read(name, 0, size)), cut = text.indexOf("\n"), json = text.slice(cut + 1);
-	if (text.slice(0, cut) !== `bunix copy ${await hashOf(enc.encode(json))}`) return null;
+/** One of the two index files. `index` null: there is none, or it was cut or lost its content. */
+interface Slot {
+	name: string;
+	raw: Uint8Array | null;
+	index: CopyIndex | null;
+}
+
+const count = (x: unknown): x is number => Number.isSafeInteger(x) && (x as number) >= 0;
+const isPart = (x: Part): boolean => typeof x?.file === "string" && OURS.test(x.file) && typeof x.hash === "string" && count(x.bytes);
+
+/** An index can come from anybody: only what has the right form is used. */
+function isIndex(x: CopyIndex): boolean {
+	const d = x?.disk;
+	return count(x?.seq) && count(x.saved) && typeof d === "object" && d !== null && [d.id, d.uid, d.identity, d.point?.id].every((t) => typeof t === "string") && [d.line, d.size, d.segment, d.refuse, d.point.gen].every(count)
+		&& isPart(x.ckpt) && Array.isArray(x.segments) && x.segments.every((s) => count(s?.n) && count(s.born) && Array.isArray(s.pieces) && s.pieces.length > 0
+			&& s.pieces.every((p, i) => count(p?.from) && count(p.to) && p.to > p.from && p.from === (s.pieces[i - 1]?.to ?? 0) && isPart(partOf(p))));
+}
+
+async function readSlot(dir: UserDir, name: string): Promise<Slot> {
+	const size = await dir.size(name), raw = size === null ? null : await dir.read(name, 0, size);
+	if (!raw?.some((b) => b)) return { name, raw, index: null };
+	const text = dec.decode(raw), cut = text.indexOf("\n"), json = text.slice(cut + 1);
+	if (!text.startsWith(FIRST)) throw new ForeignFileError(`${name} in the folder is not from this program`);
+	if (text.slice(0, cut) !== `${FIRST}${await hashOf(enc.encode(json))}`) return { name, raw, index: null };
 	const x = JSON.parse(json) as CopyIndex;
 	mustKnow("the copy in the folder", x.version, x.refuse);
-	return x;
+	if (!isIndex(x)) throw new ForeignFileError(`${name} in the folder has a form that this program does not know`);
+	return { name, raw, index: x };
 }
 
 /** The states that a folder has, the newest one first. */
@@ -127,8 +173,8 @@ export async function copiesIn(dir: UserDir): Promise<CopyIndex[]> {
 	let bad: unknown = null;
 	for (const n of INDEX) {
 		try {
-			const x = await readIndex(dir, n);
-			if (x) all.push(x);
+			const { index } = await readSlot(dir, n);
+			if (index) all.push(index);
 		} catch (e) {
 			// One index that cannot be read now does not hide the other one. A newer program is an error.
 			if (errorName(e) === "UnsupportedDiskError") throw e;
@@ -139,7 +185,8 @@ export async function copiesIn(dir: UserDir): Promise<CopyIndex[]> {
 	return all.sort((a, b) => b.seq - a.seq);
 }
 
-const filesOf = (x: CopyIndex): string[] => [x.ckpt.file, ...x.segments.flatMap((s) => s.pieces.map((p) => p.file))];
+const partOf = (p: Piece): Part => ({ file: p.file, hash: p.hash, bytes: p.to - p.from });
+const partsOf = (x: CopyIndex): Part[] => [x.ckpt, ...x.segments.flatMap((s) => s.pieces.map(partOf))];
 const bytesOf = (x: CopyIndex): number => x.ckpt.bytes + x.segments.reduce((n, s) => n + s.pieces.at(-1)!.to, 0);
 
 /** Bytes of a segment in steps. Between two of them the guest can work. */
@@ -174,49 +221,68 @@ async function* checked(dir: UserDir, file: string, bytes: number, hash: string)
 
 export interface UpdateOptions {
 	about: unknown;
-	/** Take the place of the copy of another disk. */
-	replace?: boolean;
+	/** Take the place of the copy of the disk with this id. */
+	replace?: string;
+	known?: Known;
 	pause?: () => Promise<void>;
 	signal?: AbortSignal;
 	onProgress?: (done: number, all: number) => void;
 }
 
-/** The segments of the state before whose files are all there. One file, another one each time, is read and compared. */
-async function goodSegments(dir: UserDir, old: CopyIndex): Promise<Map<string, Segment>> {
-	const good = new Map<string, Segment>(), all = old.segments.flatMap((s) => s.pieces), probe = all[old.seq % all.length];
-	for (const s of old.segments) {
-		try {
-			for (const p of s.pieces) {
-				if (p === probe) for await (const _ of checked(dir, p.file, p.to - p.from, p.hash));
-				else if (await dir.size(p.file) !== p.to - p.from) throw damaged(p.file);
-			}
-			good.set(`${s.n} ${s.born}`, s);
-		} catch (e) {
-			// Without this segment the state is no copy. It is written again.
-			if (errorName(e) !== "CorruptDiskError") throw e;
-		}
-	}
-	return good;
-}
-
-/** Bring the copy up to date. An error leaves the copy as it was. */
+/** Bring the copy up to date. An error leaves the newest whole state as it was. */
 export async function updateCopy(dir: UserDir, d: SegDisk, o: UpdateOptions): Promise<CopyReport> {
-	const { pause = async () => {}, signal, onProgress = () => {} } = o, { id } = d.super, old = (await copiesIn(dir))[0];
+	const { pause = async () => {}, signal, onProgress = () => {}, known } = o, { id } = d.super, mark = await markOf(id);
 	if (d.super.refuse) throw new Error(`${d.name}: a disk that needs another file cannot be copied without it`);
-	if (old && old.disk.id !== id && !o.replace) throw new OtherCopyError(`the folder has the copy of the disk ${old.disk.id}`);
+	const slots = await Promise.all(INDEX.map((n) => readSlot(dir, n))), states = slots.filter((s): s is Slot & { index: CopyIndex } => !!s.index).sort((a, b) => b.index.seq - a.index.seq);
+	const mine = states.find((s) => s.index.disk.id === id)?.index, others = states.map((s) => s.index).filter((x) => x.disk.id !== id);
+	for (const x of others) if (x.disk.id !== o.replace && x.disk.id !== mine?.replaced) throw new OtherCopyError(`the folder has the copy of the disk ${x.disk.id}`, x.disk.id);
+
 	const table: { n: number; born: number; used: number }[] = [];
-	let ckpt = new Uint8Array(0);
+	let ckpt = new Uint8Array(0), saved = 0;
 	const f = await fix(d, () => {
 		const { store: s, ckpt: k, files } = d.keeper;
 		// A crash must not go back behind this checkpoint, or a segment could get other bytes at a place that is in the copy.
 		d.keeper.secure();
+		saved = Date.now();
 		ckpt = new Uint8Array(k.size);
 		if (readFully(files.ckpts[k.slot]!, ckpt, 0) !== k.size) throw new CorruptDiskError(`${d.name}: the checkpoint is too short`);
 		for (let n = 0; n < s.segs.count; n++) if (s.segs.live[n] || n === s.log.seg || n === s.cold.seg) table.push({ n, born: s.segs.born[n]!, used: s.segs.used[n]! });
 	});
+	const made: string[] = [], good = new Set<string>();
+	let last = false;
+	/** Whether the folder has this file with the right content. */
+	const isGood = async (p: Part): Promise<boolean> => {
+		if (good.has(p.file)) return true;
+		const time = await dir.time?.(p.file) ?? null;
+		if (time === null || known?.get(p.file) !== time || await dir.size(p.file) !== p.bytes) {
+			try {
+				for await (const _ of checked(dir, p.file, p.bytes, p.hash)) {
+					signal?.throwIfAborted();
+					await pause();
+				}
+			} catch (e) {
+				if (errorName(e) !== "CorruptDiskError") throw e;
+				return false;
+			}
+			if (time !== null) known?.set(p.file, time);
+		}
+		good.add(p.file);
+		return true;
+	}, isWhole = async (x: CopyIndex): Promise<boolean> => {
+		let ok = true;
+		for (const p of partsOf(x)) ok = await isGood(p) && ok;
+		return ok;
+	};
 	try {
-		const { super: sup, line } = d.store, seq = (old?.seq ?? 0) + 1, mine = hex(crypto.getRandomValues(new Uint8Array(4)));
-		const have = old && old.disk.id === id && old.disk.line === line ? await goodSegments(dir, old) : new Map<string, Segment>(), segments: Segment[] = [], work: { s: Segment; from: number; to: number }[] = [];
+		const { super: sup, line } = d.store, seq = (states[0]?.index.seq ?? 0) + 1, tail = `${seq}-${hex(crypto.getRandomValues(new Uint8Array(4)))}.bin`;
+		// The state that stays until the new one is proven.
+		let stays: Slot | null = null;
+		for (const s of states) {
+			if (stays && !await isNew(dir, stays)) break;
+			if (await isWhole(s.index)) stays = s;
+		}
+		const have = new Map((mine?.disk.line === line ? mine.segments : []).filter((s) => s.pieces.every((p) => good.has(p.file))).map((s) => [`${s.n} ${s.born}`, s]));
+		const segments: Segment[] = [], work: { s: Segment; from: number; to: number }[] = [];
 		for (const { n, born, used } of table) {
 			const s: Segment = { n, born, pieces: [...have.get(`${n} ${born}`)?.pieces ?? []] };
 			if ((s.pieces.at(-1)?.to ?? 0) > used) throw new Error(`${d.name}: segment ${n} is shorter than its copy`);
@@ -230,6 +296,7 @@ export async function updateCopy(dir: UserDir, d: SegDisk, o: UpdateOptions): Pr
 		let done = 0, bytes = ckpt.length;
 		for (const w of work) bytes += w.to - w.from;
 		const all = bytes, put = async (name: string, pieces: AsyncIterable<Uint8Array>) => {
+			made.push(name);
 			await dir.write(name, (async function* () {
 				for await (const b of pieces) {
 					signal?.throwIfAborted();
@@ -239,32 +306,56 @@ export async function updateCopy(dir: UserDir, d: SegDisk, o: UpdateOptions): Pr
 			})());
 		};
 		for (const { s, from, to } of work) {
-			const file = `seg-${s.n}-${s.born}-${from}-${seq}-${mine}.bin`, chain = new Chain();
+			const file = `seg-${mark}-${s.n}-${s.born}-${from}-${tail}`, chain = new Chain();
 			await put(file, steps(d, s.n, from, to, chain, pause));
 			s.pieces.push({ file, from, to, hash: await chain.end() });
 		}
-		const file = `ckpt-${seq}-${mine}.bin`, one = async function* (b: Uint8Array) { yield b; };
+		const file = `ckpt-${mark}-${tail}`;
 		await put(file, one(ckpt));
 		const next: CopyIndex = {
-			seq, version: VERSION, refuse: 0, saved: Date.now(), about: o.about, ckpt: { file, bytes: ckpt.length, hash: await hashOf(ckpt) }, segments: segments.filter((s) => s.pieces.length),
-			disk: { id, line, uid: sup.uid, size: sup.size, segment: sup.segment, identity: sup.identity, refuse: sup.refuse, point: f.point },
+			seq, version: VERSION, refuse: 0, saved, about: o.about, ckpt: { file, bytes: ckpt.length, hash: await hashOf(ckpt) }, segments: segments.filter((s) => s.pieces.length),
+			disk: { id, line, uid: sup.uid, size: sup.size, segment: sup.segment, identity: sup.identity, refuse: sup.refuse, point: f.point }, ...(others[0] ? { replaced: others[0].disk.id } : {}),
 		};
-		const json = JSON.stringify(next), index = enc.encode(`bunix copy ${await hashOf(enc.encode(json))}\n${json}`);
-		if ((await copiesIn(dir)).some((x) => x.seq >= seq)) throw new Error("another program writes to the copy in the folder");
-		await dir.write(INDEX[seq % 2]!, one(index));
-		await clean(dir, seq).catch(() => {});
-		return { bytes: bytes + index.length, files: work.length + 2, all: bytesOf(next), saved: next.saved };
+		for (const p of partsOf(next)) if (!await isGood(p)) throw damaged(`${p.file} did not come to the drive`);
+		const json = JSON.stringify(next), index = enc.encode(`${FIRST}${await hashOf(enc.encode(json))}\n${json}`);
+		for (const s of slots) if (!same(s.raw, (await readSlot(dir, s.name)).raw)) throw new Error("another program writes to the copy in the folder");
+		const at = slots.find((s) => s !== stays && !s.index) ?? slots.find((s) => s !== stays)!;
+		last = true;
+		await dir.write(at.name, one(index));
+		if (!same(index, (await readSlot(dir, at.name)).raw)) throw damaged(`${at.name} did not come to the drive`);
+		// The new state is proven, and what is left of a disk that the user gave up can go.
+		if (stays?.index && stays.index.disk.id !== id) await dir.remove(stays.name).catch(() => {});
+		await clean(dir, mark, seq).catch(() => {});
+		for (const x of others) await clean(dir, await markOf(x.disk.id), Infinity).catch(() => {});
+		return { bytes: bytes + index.length, files: work.length + 2, all: bytesOf(next), saved };
+	} catch (e) {
+		known?.clear();
+		// Before the index, nobody can need the new files. A drive that is away keeps them, and the next update removes them.
+		if (!last) for (const n of made) await dir.remove(n).catch(() => {});
+		throw e;
 	} finally {
 		f.end();
 	}
 }
 
-/** Remove files of updates before this one that no index names. The next update does what is left. */
-async function clean(dir: UserDir, seq: number): Promise<void> {
-	const keep = new Set((await copiesIn(dir)).flatMap(filesOf));
-	for (const n of await dir.list()) {
-		const m = OURS.exec(n.replace(/(\.\d+)?\.crswap$/, ""));
-		if (m && Number(m[1]) < seq && !keep.has(n)) await dir.remove(n).catch(() => {});
+const one = async function* (b: Uint8Array) { yield b; };
+const same = (a: Uint8Array | null, b: Uint8Array | null): boolean => a === b || !!a && !!b && a.length === b.length && a.every((x, i) => x === b[i]);
+/** In the names of the files of a disk. */
+const markOf = async (id: string): Promise<string> => (await hashOf(enc.encode(id))).slice(0, 16);
+
+/** The drive can still lose this state if it is pulled out now. */
+async function isNew(dir: UserDir, s: Slot): Promise<boolean> {
+	const time = await dir.time?.(s.name) ?? null;
+	return time !== null && Math.abs(Date.now() - time) < SETTLED;
+}
+
+/** Remove the files with this mark, of updates before `seq`, that no state names. Later ones can be the work of another writer. */
+async function clean(dir: UserDir, mark: string, seq: number): Promise<void> {
+	// The states after the list: what a new one names is not in the list, or it is named.
+	const list = await dir.list(), names = new Set((await copiesIn(dir)).flatMap((x) => partsOf(x).map((p) => p.file)));
+	for (const n of list) {
+		const file = n.replace(/(\.\d+)?\.crswap$/, ""), m = OURS.exec(file);
+		if (m && (m[1] ?? m[2]) === mark && Number(m[3]) < seq && !names.has(file)) await dir.remove(n).catch(() => {});
 	}
 }
 
@@ -272,19 +363,19 @@ async function clean(dir: UserDir, seq: number): Promise<void> {
 async function readState(dir: UserDir, x: CopyIndex, use: (what: "ckpt" | number, at: number, b: Uint8Array) => Promise<void>, onProgress?: (done: number, all: number) => void): Promise<void> {
 	const all = bytesOf(x);
 	let done = 0;
-	const one = async (file: string, bytes: number, hash: string, what: "ckpt" | number, at: number) => {
-		for await (const b of checked(dir, file, bytes, hash)) {
+	const file = async (name: string, bytes: number, hash: string, what: "ckpt" | number, at: number) => {
+		for await (const b of checked(dir, name, bytes, hash)) {
 			await use(what, at, b);
 			at += b.length;
 			onProgress?.(done += b.length, all);
 		}
 	};
-	await one(x.ckpt.file, x.ckpt.bytes, x.ckpt.hash, "ckpt", 0);
+	await file(x.ckpt.file, x.ckpt.bytes, x.ckpt.hash, "ckpt", 0);
 	for (const s of x.segments) {
 		let end = 0;
 		for (const p of s.pieces) {
 			if (p.from !== end) throw damaged(`segment ${s.n} has a gap`);
-			await one(p.file, p.to - p.from, p.hash, s.n, p.from);
+			await file(p.file, p.to - p.from, p.hash, s.n, p.from);
 			end = p.to;
 		}
 	}

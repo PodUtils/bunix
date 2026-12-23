@@ -213,7 +213,9 @@ export class Setup {
 		show("setup");
 		page.show(setup.loaded.done ? { done: setup.loaded.done, all: setup.loaded.all } : null);
 		scene.tell({ system: record.system, name: record.name ?? null, title: record.title ?? null, features: recipe.features, done: Object.keys(setup.done), life: "making" });
-		const share = Object.fromEntries(partsFor(release.systems[record.system]!, recipe.features).map((d) => [part(release, d).role, part(release, d).bytes]));
+		// One role can have several parts, as the layers of a desktop.
+		const share: Record<string, number> = {};
+		for (const d of partsFor(release.systems[record.system]!, recipe.features)) share[part(release, d).role] = (share[part(release, d).role] ?? 0) + part(release, d).bytes;
 		scene.tell({ share, parts: {} });
 		const work = this.#work = new SetupWork({
 			machines: app.machines, content: app.content, release, record,

@@ -12,7 +12,8 @@ with its C source in this directory.
   of the power.
 * A full host never gives the guest an I/O error. The writes wait, and the
   page gets a report.
-* The memory for the map is about 128 KiB for each GiB of data.
+* The map needs 1.1 MiB of memory for each GiB of data (measured after a
+  package install; 128 KiB at best, 3.1 MiB at worst). All caches have a limit.
 
 ## Use
 
@@ -48,7 +49,7 @@ of the site when the host has little space.
 | `src/backend.ts` | the interface of a host: seven calls for a file, six for a directory |
 | `src/opfs.ts`, `src/node-files.ts` | the two hosts |
 | `src/place.ts` | where the disks are: a storage bucket, or the root of the origin |
-| `src/flush-worker.ts`, `src/flusher.ts` | a second thread that only flushes, so that the kernel does not wait for the medium |
+| `src/flush-worker.ts`, `src/flusher.ts` | a second thread that only flushes, for a slow medium |
 | `src/log.ts`, `src/map.ts`, `src/read.ts`, `src/io.ts` | the log, the map, the readers, the requests |
 | `src/ckpt.ts`, `src/recover.ts` | checkpoints and recovery |
 | `src/segments.ts`, `src/collect.ts`, `src/keeper.ts` | the files, the collector, the housekeeping |
@@ -76,7 +77,13 @@ segment of the log) and EPOCH (a new session).
 
 **The log.** All records of the guest go to one segment, the head, until it
 is full. Then a LINK record names the next one. A guest flush thus writes one
-file and flushes one file, whatever blocks the guest changed.
+file and flushes one file, whatever blocks the guest changed. The head has
+its full length from the start, and the empty end is cut off at a clean stop.
+
+**Flushes.** On a fast medium, the thread of the kernel flushes. When flushes
+take more than 2 ms, a worker with a second handle does it, and the guest
+continues. The worker has a handle only while the length of the file does not
+change: Chromium adds the growth of a file to the quota for each open handle.
 
 **The map** says where the newest data of each cluster is. It is in memory
 only: 8 bytes for each cluster, and 12 bytes for each record of a cluster

@@ -114,6 +114,7 @@ export class Keeper {
 		for (const i of this.collector.dead()) segs.deadAt[i] ||= id;
 		this.reader.forgetWindow();
 		ckpt.size = writeCkpt(s, files.ckpts[slot]!, id);
+		segs.nextCkpt = id + 1;
 		ckpt.id = id;
 		ckpt.slot = slot;
 		ckpt.safe = false;

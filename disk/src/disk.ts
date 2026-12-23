@@ -169,8 +169,9 @@ export class SegDisk {
 		let s: Store | null = null;
 		try {
 			for (const n of CKPT) ckpts.push(names.includes(n) ? await this.be.open(n, false) : null);
+			const heads = findCkpts(this.#newStore(sup), ckpts);
 			let fallback = false;
-			for (const h of findCkpts(this.#newStore(sup), ckpts)) {
+			for (const h of heads) {
 				mustKnow(`checkpoint ${h.id} of ${this.name}`, h.version, h.refuse);
 				s = this.#newStore(sup);
 				const { segs } = s;
@@ -183,6 +184,7 @@ export class SegDisk {
 				for (let i = count; i < h.slots; i++) missing.push(i);
 				const lost = missing.filter((i) => segs.state[i]);
 				if (lost.length) throw new CorruptDiskError(`${this.name}: segment files are missing: ${lost.join(", ")}`);
+				if (heads.length === 2 && !fallback && h.line) s.line = h.line;
 				const end = await replay(s, h);
 				await segs.create(missing);
 				await this.#openFiles(ckpts);
@@ -211,8 +213,7 @@ export class SegDisk {
 		await this.#keeper?.settle();
 		this.#keeper?.close();
 		this.#keeper = null;
-		this.failed = null;
-		this.recovery = null;
+		this.failed = this.recovery = null;
 		// Not complete: a cut from here on gives no disk, not a part of one.
 		const sup = writeSuper(this.codec, this.codec.buffers[2]!, this.#superFile, {
 			seq: 0, refuse: f.refuse ?? 0, ignore: 0, id: newId(), machine: f.machine ?? "", uid: newId(), size: f.size, segment, complete: false,
@@ -488,9 +489,7 @@ export class SegDisk {
 
 	/** Numbers for the page, the tests and the benchmarks. */
 	info(): DiskInfo {
-		const { store: s, reader, collector, ckpt } = this.keeper, { segs, map } = s;
-		let inUse = 0;
-		for (let i = 0; i < segs.count; i++) inUse += segs.state[i]!;
+		const { store: s, reader, collector, ckpt } = this.keeper, { segs, map } = s, inUse = segs.state.subarray(0, segs.count).reduce((n, x) => n + x, 0);
 		return {
 			size: s.super.size, liveBytes: map.blocks * BLOCK, storedBytes: segs.bytes + ckpt.size, garbage: collector.garbage(),
 			segments: inUse, pool: segs.count, openFiles: segs.openCount, mapBytes: map.bytes, refs: map.refs, checkpoint: ckpt.id, ckptSize: ckpt.size,

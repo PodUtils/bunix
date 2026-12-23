@@ -32,6 +32,14 @@ const FAULTS: [string, string, string, string, string][] = [
 	["layer", "a record is not checked", "pack-file.ts", "|| !checkRecord(k, p, r, PACK_SEED)) throw damaged(`the data", ") throw damaged(`the data"],
 	["layer", "a read that failed is kept", "pack-file.ts", "piece.data.catch(() => { this.#pieces = this.#pieces.filter((p) => p !== piece); });", "piece.data.catch(() => {});"],
 	["layer", "an old program opens the changes alone", "layer.ts", "segment: spec.segment, refuse: LAYER,", "segment: spec.segment,"],
+	["folder-copy", "an update does not make the checkpoint durable", "folder-copy.ts", "		d.keeper.secure();\n", ""],
+	["folder-copy", "a step back of the disk is not seen", "disk.ts", "if (heads.length === 2 && !fallback && h.line) s.line = h.line;", "s.line = h.line;"],
+	["folder-copy", "a segment that was emptied is the same as before", "segments.ts", "			this.used[s] = this.total[s] = this.deadAt[s] = 0;\n			this.born[s] = this.nextCkpt;\n", "			this.used[s] = this.total[s] = this.deadAt[s] = 0;\n			this.born[s] = 1;\n"],
+	["folder-copy", "the collector can empty segments during an update", "folder-copy.ts", "	try {\n		const { super: sup, line } = d.store", "	f.end();\n	try {\n		const { super: sup, line } = d.store"],
+	["folder-copy", "files of the older state are removed", "folder-copy.ts", "...(old ? filesOf(old) : [])", ""],
+	["folder-copy", "the index is replaced first", "folder-copy.ts", "INDEX[seq % 2]!, one(index)", "INDEX[(seq + 1) % 2]!, one(index)"],
+	["folder-copy", "a file is not compared with its hash", "folder-copy.ts", "if (chain.hash !== hash) throw damaged(file);", ""],
+	["folder-copy", "a restore is not durable", "folder-copy.ts", "		await be.syncNames();\n", ""],
 ];
 
 const { values: v, positionals } = parseArgs({ allowPositionals: true, options: { part: { type: "string", default: "1/1" } } });

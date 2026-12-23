@@ -334,7 +334,7 @@ export class Session extends EventTarget {
 			const next = onImage(newest, this.release, this.record.system), name = await digestOf(new TextEncoder().encode(JSON.stringify(next)));
 			// Refused: this machine did not start with it.
 			if (name === this.record.release || name === this.record.refused) return;
-			this.record = await machines.tryRelease(this.record, next);
+			this.record = await this.o.content.hold(() => machines.tryRelease(this.record, next));
 			this.release = next;
 		} catch (e) {
 			this.#emit("log", `the new release waits: ${faultOf(e).detail}`);

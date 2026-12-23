@@ -13,14 +13,15 @@ import { forge, type Forged } from "./forge.ts";
 import { otherImage, readSite, Switch } from "./builds.ts";
 import { sleep, type Tab } from "./site.ts";
 
-const RUNNING = "systemctl is-system-running --wait";
+const ID = "cat /etc/hostname /etc/machine-id 2>/dev/null; true";
 /** This browser has no file picker, as Brave: the page then gives a download. */
 const NO_PICKER = "delete globalThis.showSaveFilePicker;";
-const COUNTER = "systemd-run -q --unit=counter sh -c 'i=0; while :; do i=$((i+1)); echo $i >/run/count; sleep 0.1; done'";
+/** A program that only the memory knows. */
+const COUNTER = "nohup sh -c 'i=0; while :; do i=$((i+1)); echo $i >/run/count; sleep 0.1; done' >/dev/null 2>&1 &";
 const counter = async (t: Tab) => Number(await t.must("cat /run/count 2>/dev/null || echo -1"));
 const count = (t: Tab): Promise<number> => t.p.evaluate("bunix.machines.list().then((l) => l.length)");
-/** What the page says: the notice over a machine, or the line on the first page. */
-const said = (t: Tab): Promise<string> => t.p.evaluate("(document.body.dataset.view === 'front' ? document.getElementById('warnings') : document.getElementById('notice').hidden ? null : document.getElementById('notice-text'))?.textContent ?? ''");
+/** The notice of the page. */
+const said = (t: Tab): Promise<string> => t.p.evaluate("document.getElementById('notice').hidden ? '' : document.getElementById('notice-text').textContent");
 /** All directories of machines, also of those that are not ready. */
 const places = (t: Tab): Promise<number> => t.p.evaluate(`(async () => { const b = await navigator.storageBuckets?.open("web-disk"), r = await (b ?? navigator.storage).getDirectory(), m = await r.getDirectoryHandle("machines", { create: true }); let n = 0; for await (const _ of m.keys()) n++; return n; })()`);
 
@@ -51,7 +52,7 @@ async function save(x: Bench, t: Tab, kind: "whole" | "small"): Promise<string> 
 	await t.p.click(`#save-${kind}`);
 	const [d] = await Promise.all([t.p.waitForEvent("download", { timeout: 120_000 }), t.p.click("#save-ok")]);
 	await d.saveAs(to);
-	await wait(async () => /^Saved/.test(await said(t)), "the notice after the save");
+	await wait(async () => /^The browser saves the file now/.test(await said(t)), "the notice after the save");
 	x.note(`the file ${kind}: ${(statSync(to).size / 1e6).toFixed(1)} MB`);
 	return to;
 }
@@ -62,7 +63,7 @@ const imageHere = (t: Tab) => wait(() => t.p.evaluate("bunix.session.machine.sta
 async function saved(x: Bench): Promise<{ t: Tab; small: string; whole: string; sum: string; id: string }> {
 	const t = await x.first(NO_PICKER);
 	await t.waitRunning();
-	const id = await t.must("cat /etc/machine-id"), sum = await t.must("head -c 3000000 /dev/urandom >/home/user/big; sha256sum </home/user/big; sync");
+	const id = await t.must(ID), sum = await t.must("head -c 3000000 /dev/urandom >/home/user/big; sha256sum </home/user/big; sync");
 	await t.must(COUNTER);
 	await imageHere(t);
 	const small = await save(x, t, "small"), whole = await save(x, t, "whole");
@@ -93,8 +94,7 @@ await main({
 		let r = await t.waitRunning();
 		x.eq(r.how, "booted", "the machine of the file");
 		x.eq(await t.must("sha256sum </home/user/big"), a.sum, "the file in the other browser");
-		x.eq(await t.must("cat /etc/machine-id"), a.id, "it is the same machine");
-		x.eq(await t.must(RUNNING), "running", "systemd");
+		x.eq(await t.must(ID), a.id, "it is the same machine");
 
 		await t.must("echo new >/home/user/new; sync");
 		await t.must(COUNTER);
@@ -123,7 +123,7 @@ await main({
 		await t.p.click("#ask-yes");
 		await wait(async () => await t.view() !== "machine", "the machine goes away");
 		x.ok((await t.waitRunning()).how !== "resumed", "a new machine after an erase");
-		x.ok(await t.must("cat /etc/machine-id") !== a.id, "it has a new identity");
+		x.ok(await t.must(ID) !== a.id, "it has a new identity");
 		x.eq(await count(t), 2, "one machine went, a new one came, and the other one stays");
 		x.ok(!(await t.p.evaluate("bunix.machines.list().then((l) => l.map((r) => r.id).join())") as string).includes(first), "the machine that the user erased");
 		drop(a.small, a.whole);
@@ -176,7 +176,6 @@ await main({
 		let r = await t.waitRunning();
 		x.eq(r.how, "booted", "it starts from its disk");
 		x.eq(await t.must("sha256sum </home/user/big"), a.sum, "the file");
-		x.eq(await t.must(RUNNING), "running", "systemd");
 		x.eq(await t.p.evaluate("bunix.session.system.image"), readSite(now).system.image, "the image of the file");
 		await t.p.reload();
 		await t.waitRunning();

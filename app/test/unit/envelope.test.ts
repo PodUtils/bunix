@@ -97,9 +97,20 @@ test("a head that lies about its size, or about the sections, is refused before 
 	const s = disks[0]!;
 	for (const sections of [
 		[], {}, null, "disk", [null], [[]], [s, s], [{ ...s, at: 0 }], [{ ...s, at: 4097 }], [{ ...s, at: -4096 }], [{ ...s, at: 1e300 }], [{ ...s, at: "4096" }], [{ ...s, bytes: 0 }], [{ ...s, bytes: -1 }],
-		[{ ...s, bytes: 2 ** 53 }], [{ ...s, bytes: 6000 }], [{ ...s, at: 2 ** 40 }], [{ ...s, kind: "image" }], [{ ...s, kind: 7 }], [{ ...s, kind: "__proto__" }], [s, { ...s, kind: "image" }], Array(65).fill(s),
+		[{ ...s, bytes: 2 ** 53 }], [{ ...s, bytes: 6000 }], [{ ...s, at: 2 ** 40 }], [{ ...s, kind: "image" }], [{ ...s, kind: 7 }], [{ ...s, kind: "__proto__" }], [{ ...s, must: "false" }], [s, { ...s, kind: "image" }], Array(65).fill(s),
 	]) await assert.rejects(look(forge({ head: { about, sections }, body })), code("content-damaged"), JSON.stringify(sections)?.slice(0, 100));
-	for (const head of [null, [], 7, new TextEncoder().encode("{"), new TextEncoder().encode("[".repeat(500_000)), new Uint8Array(100)]) await assert.rejects(look(forge({ head, body })), code("content-damaged"));
+	for (const head of [null, [], 7, new TextEncoder().encode("{"), new Uint8Array([...new TextEncoder().encode(JSON.stringify(good).slice(0, -1)), 0x2c, 0x22, 0xff, 0x22, 0x3a, 0x31, 0x7d]), new TextEncoder().encode("[".repeat(500_000)), new Uint8Array(100)]) await assert.rejects(look(forge({ head, body })), code("content-damaged"));
+});
+
+test("a file larger than a whole number can say is refused before it is read", async () => {
+	const f = forge({ head: good, body }), blob = new Blob([f]);
+	const huge = { size: 2 ** 53, slice: (a: number, b: number) => { assert.equal(b, 8, "a read after the first bytes"); return blob.slice(a, b); } } as unknown as Blob;
+	await assert.rejects(readEnvelope(huge), code("content-damaged"));
+	// Places after 4 GB are places as others: the file is mostly a hole.
+	const at = 5 * 2 ** 30, head = forge({ head: { about, sections: [{ kind: "disk", at: 4096, bytes: 10 }, { kind: "image", at, bytes: 4096 }] }, body: [] }), size = at + 4096 + head.length - 4096;
+	const tail = forge({ head: { about, sections: [{ kind: "disk", at: 4096, bytes: 10 }, { kind: "image", at, bytes: 4096 }] }, body: [], fileBytes: BigInt(size) }), shift = size - tail.length;
+	const holes = { size, slice: (a: number, b: number) => (a < 8 ? new Blob([tail.slice(a, b)]) : new Blob([tail.slice(a - shift, b - shift)])) } as unknown as Blob;
+	assert.equal((await readEnvelope(holes)).sections.image!.at, at);
 });
 
 test("each field of the machine has its form, and nothing else comes out of the head", async () => {

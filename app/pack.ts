@@ -47,7 +47,7 @@ const parts: Record<Digest, Part> = {};
 function put(d: Digest, name: string, bytes: Uint8Array): void {
 	mkdirSync(join(out, "c", d), { recursive: true });
 	const file = join(out, contentPath(d, name));
-	if (!existsSync(file) || statSync(file).size !== bytes.length) writeFileSync(file, bytes);
+	if (!existsSync(file) || !readFileSync(file).equals(bytes)) writeFileSync(file, bytes);
 }
 
 /** A part of one file. */
@@ -154,7 +154,7 @@ put(name, "release.json", Buffer.from(text));
 const statics = ["manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png"];
 const page = readFileSync(join(here, "page/index.html"), "utf8");
 
-const build = sha256([...scripts.map((f) => sha256(readFileSync(join(work, "page", f)))), page, name, ...statics.map((f) => sha256(readFileSync(join(here, "page", f)))), readFileSync(join(here, "src/sw.ts"), "utf8")].join("\n")).slice(0, 12);
+const build = sha256([...scripts.map((f) => `${f} ${sha256(readFileSync(join(work, "page", f)))}`), page, name, ...statics.map((f) => sha256(readFileSync(join(here, "page", f)))), readFileSync(join(here, "src/sw.ts"), "utf8")].join("\n")).slice(0, 12);
 const base = `p/${build}/`;
 rmSync(join(out, "p"), { recursive: true, force: true });
 mkdirSync(join(out, base), { recursive: true });

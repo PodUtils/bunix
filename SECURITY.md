@@ -48,7 +48,8 @@ A file (`.bunix`, `app/src/envelope.ts`) can come from anybody.
   releases that the site publishes (`releases.json`), and never from a file.
   So a file cannot run a script with the rights of the page.
 * It becomes another machine. It cannot change or remove a machine that is
-  in the browser. The page reads all of it before it shows the machine.
+  in the browser. The page reads the disk and the image to their end, with
+  their hashes, before it shows the machine.
 * An image that the site does not know is used only when its bytes have the
   hash that the disk names. It is data for that one machine.
 * **What it can do:** its programs run in that Linux, as `root` too. They can

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Content, partDigest } from "../../src/content.ts";
 import { digestOf, part, pieceName } from "../../src/release.ts";
-import { asRoot, MemCaches, MemDir, release, site } from "./fakes.ts";
+import { asRoot, MemCaches, MemDir, release, settle, site } from "./fakes.ts";
 
 const PAGE = new URL("http://site/");
 function content(files: Map<string, Uint8Array<ArrayBuffer>>, o: { mirrors?: string[]; root?: MemDir; caches?: MemCaches; sent?: string[] } = {}) {
@@ -73,6 +73,10 @@ test("a part is used only with its hash, also a single file of it", async () => 
 	const r = await release(), p = part(r.release, r.release.systems.test!.runtime), sent: string[] = [], wrong = new Map([...r.files].map(([k, b]) => [k, new Uint8Array(b.length)]));
 	await assert.rejects(content(wrong, { sent }).bytes(p, "codec.wasm"), { code: "content-damaged" });
 	assert.equal(sent.length, 2, "asked again without the HTTP cache");
+	// A mirror with wrong bytes is passed over, and one with a wrong type does not decide the type.
+	const both = new Map([...r.files, ...[...wrong].map(([k, b]) => [`mirror/${k}`, b] as const)]), kept = new MemCaches();
+	assert.match(new TextDecoder().decode(await content(both, { mirrors: ["http://site/mirror/"], caches: kept }).bytes(p, "codec.wasm")), /runtime 1$/);
+	assert.equal((await (await kept.open("bunix-parts")).match(`http://site/c/${p.digest}/codec.wasm`))!.headers.get("content-type"), "application/wasm");
 	const caches = new MemCaches(), c = content(r.files, { caches });
 	assert.match(new TextDecoder().decode(await c.bytes(p, "codec.wasm")), /runtime 1$/);
 	assert.ok(await content(new Map(), { caches }).has(p), "it is kept");
@@ -87,4 +91,14 @@ test("a clean-up removes nothing while an import looks for its parts", async () 
 		assert.ok(await c.has(p));
 	});
 	assert.deepEqual(await c.collect(async () => new Set()), [p.digest]);
+});
+
+test("a mirror that never answers does not hold up a start", { timeout: 40_000 }, async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const r = await release(), good = site(r.files), c = new Content({ page: PAGE, mirrors: ["http://dead/"], caches: new MemCaches(), root: asRoot(new MemDir()), fetch: (u, o) => (String(u).startsWith("http://dead/")
+		? new Promise((_, no) => o!.signal!.addEventListener("abort", () => no(o!.signal!.reason))) : good(u, o)) });
+	const got = c.release(r.name);
+	await settle();
+	t.mock.timers.tick(20_000);
+	assert.equal((await got).title, "kernel 1");
 });

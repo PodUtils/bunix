@@ -86,7 +86,7 @@ async function writeImage(from: Blob, p: Named, only: boolean, codec: ArrayBuffe
 
 async function write(o: FilesOrder & { t: "write" }): Promise<{ complete: boolean }> {
 	const { file, to, image } = o, { about, sections } = await readEnvelope(file), say = progress(file.size), ref = diskRef(to);
-	if (about.image !== image.digest) throw new CodedError("disk-other", "the file has another image now");
+	if (about.image !== image.digest || o.only && !sections.image) throw new CodedError("disk-other", "the file has another image now");
 	let done = 0, complete = false;
 	if (sections.image) {
 		complete = await writeImage(sectionOf(file, sections.image), image, o.only, o.codec, say);

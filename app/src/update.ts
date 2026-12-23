@@ -12,13 +12,14 @@ const KEY = "bunix.isolate", OTHER = "bunix.build";
 const OWN = /\/p\/([0-9a-f]+)\//.exec(import.meta.url)?.[1];
 
 /** True: the installed worker can answer. False: a file of the site is missing, and it never will. */
-function installed(reg: ServiceWorkerRegistration, ms = 15_000): Promise<boolean> {
+async function installed(reg: ServiceWorkerRegistration, ms = 15_000): Promise<boolean> {
 	const w = reg.installing;
+	let late: ReturnType<typeof setTimeout>;
 	return Promise.race([
 		navigator.serviceWorker.ready.then(() => true),
 		new Promise<boolean>((r) => w?.addEventListener("statechange", () => { if (w.state === "redundant") r(false); })),
-		new Promise<boolean>((r) => setTimeout(r, ms, false)),
-	]);
+		new Promise<boolean>((r) => { late = setTimeout(r, ms, false); }),
+	]).finally(() => clearTimeout(late));
 }
 
 /** Install the service worker. True: the page loads again, so do nothing more. `build`: that of site.json. */

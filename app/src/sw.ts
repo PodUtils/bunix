@@ -40,7 +40,7 @@ function isolated(r: Response): Response {
 }
 
 /** What a file must be. Some hosts give a page of text for a file that is not there. */
-const KIND: [RegExp, RegExp][] = [[/\/$/, /html/], [/\.js$/, /javascript/], [/\.css$/, /css/], [/\.json$/, /json/], [/\.wasm$/, /wasm/]];
+const KIND: [RegExp, RegExp][] = [[/\/$/, /html/], [/\.\w+$/, /^(?!text\/html)/], [/\.js$/, /javascript/], [/\.css$/, /css/], [/\.json$/, /json/], [/\.wasm$/, /wasm/]];
 
 async function install(): Promise<void> {
 	const c = await caches.open(NAME);

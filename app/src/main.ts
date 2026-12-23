@@ -102,6 +102,8 @@ export class App {
 		if (wanted && !record) return this.fail({ code: "machine-gone", detail: `no machine ${wanted.slice(0, 40)}` });
 		if (record) return this.open(record);
 		const r = await release;
+		// A cut import can leave a large image that no machine has.
+		void this.clean().catch(() => {});
 		if (!r) return this.fail({ code: navigator.onLine ? "content-missing" : "content-offline", detail: "no release" });
 		this.menu.systems(r);
 		el("first-net").textContent = this.hasRelay ? "" : noRelayText(this.hasMirror);
@@ -171,7 +173,7 @@ export class App {
 		try {
 			const release = this.newest ??= await this.content.release(this.site.release), id = newId();
 			this.claim = await Claim.take(lockName(id), this.leave, this.lost);
-			this.record = await this.machines.create({ id, release, system: this.menu.system ?? release.system });
+			this.record = await this.content.hold(() => this.machines.create({ id, release, system: this.menu.system ?? release.system }));
 			await this.start(true);
 		} catch (e) {
 			this.fail(faultOf(e));
@@ -215,12 +217,16 @@ export class App {
 		try {
 			const kept = await Promise.allSettled([system.kernel, system.runtime, ...system.packs].map((d) => this.content.keep(part(release, d))));
 			for (const k of kept) if (k.status === "rejected") this.note(`a part is not kept: ${faultOf(k.reason).code}: ${faultOf(k.reason).detail}`);
-			// Without the release of the site nobody knows what the page still needs.
-			const gone = this.newest ? await this.content.collect(async () => new Set([...await this.machines.needs(), this.site.release, ...names(this.newest)])) : [];
+			const gone = await this.clean();
 			this.note(`the parts for a start without internet are kept${gone.length ? `; ${gone.length} old ones are gone` : ""}`);
 		} catch (e) {
 			this.note(`the parts are not kept: ${faultOf(e).code}: ${faultOf(e).detail}`);
 		}
+	}
+
+	/** Remove the content that no machine and no page needs. Without the release of the site nobody knows what that is. */
+	async clean(): Promise<string[]> {
+		return this.newest ? await this.content.collect(async () => new Set([...await this.machines.needs(), this.site.release, ...names(this.newest)])) : [];
 	}
 
 	#terminal(): Screen {

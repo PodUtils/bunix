@@ -80,6 +80,14 @@ sdk) step_sdk ;;
 page) step_page ;;
 golden) step_golden ;;
 tests) step_tests ;;
-all) step_sdk; rm -rf "$work/golden"; step_page; step_golden; step_page ;;
+all)
+	step_sdk
+	rm -rf "$work/golden"
+	step_page
+	step_golden
+	# The passes before the last one left content that is in no release.
+	rm -rf "$out/c"
+	step_page
+	;;
 *) sed -n '3,14s/^# \{0,1\}//p' "$0" >&2; exit 64 ;;
 esac

@@ -112,7 +112,7 @@ test("a body that stops in the middle goes on from its offset", async () => {
 					if (part.length) c.enqueue(new Uint8Array(part)); else c.close();
 				},
 			});
-			return new Response(body, { status: range ? 206 : 200, headers: { "content-length": String(all.length - from) } });
+			return new Response(body, { status: range ? 206 : 200, headers: { "content-length": String(all.length - from), etag: '"1"' } });
 		},
 	});
 	const [ip] = await net.lookup("pkg.example"), guest = new Guest();
@@ -150,4 +150,61 @@ test("the head of a request", () => {
 	const r = parseHead(enc.encode("GET http://a.example/x HTTP/1.1\r\nHost: A.example:80\r\nRange: bytes=5-\r\n\r\n"))!;
 	assert.deepEqual([r.path, r.host, r.range, r.simple, r.close], ["/x", "a.example", "bytes=5-", true, false]);
 	assert.equal(parseHead(enc.encode("GET /x HTTP/1.1\r\nRange: bytes=5-\r\nIf-Range: \"a\"\r\n\r\n"))!.range, null);
+});
+
+/** A source whose first answer stops after 30000 bytes; `now` changes the file in between. */
+async function stopped(first: Record<string, string>, now: Record<string, string>, path = "/big.deb") {
+	const { backend } = inner(), lines: string[] = [];
+	const net = directFetch(backend, sources, {
+		log: (l) => lines.push(l),
+		fetch: async (_url, init) => {
+			const range = new Headers(init!.headers).get("range"), from = range ? 30_000 : 0;
+			let n = 0;
+			const body = new ReadableStream({
+				pull(c) {
+					if (!range && n === 3) return c.error(new TypeError("network error"));
+					if (from + n * 10_000 >= 60_000) return c.close();
+					n++;
+					c.enqueue(new Uint8Array(10_000).fill(range ? 66 : 65));
+				},
+			});
+			return new Response(body, { status: range ? 206 : 200, headers: { "content-length": String(60_000 - from), ...(range ? now : first) } });
+		},
+	});
+	const [ip] = await net.lookup("pkg.example"), guest = new Guest();
+	net.connect({ host: ip!, port: 80 }, guest).write(get(path, "Connection: close\r\n"));
+	await guest.until(() => guest.log.includes("close") || guest.error !== null);
+	return { guest, lines };
+}
+
+test("a file that changed during a stop does not become a mix of two files", async () => {
+	const old = "Wed, 01 Jan 2025 00:00:00 GMT";
+	for (const [first, now] of [
+		[{ etag: '"1"' }, { etag: '"2"' }], [{ etag: 'W/"1"' }, { etag: 'W/"1"' }], [{}, {}],
+		[{ "last-modified": old }, { "last-modified": "Thu, 02 Jan 2025 00:00:00 GMT" }],
+	] as Record<string, string>[][]) {
+		const { guest } = await stopped(first!, now!);
+		assert.ok(guest.error, JSON.stringify([first, now]));
+		assert.ok(!guest.text.endsWith("0\r\n\r\n"));
+	}
+	for (const same of [{ etag: '"1"' }, { "last-modified": old }] as Record<string, string>[]) {
+		const { guest } = await stopped(same, same);
+		assert.deepEqual([guest.error, unchunk(guest.text.slice(guest.text.indexOf("\r\n\r\n") + 4)).length], [null, 60_000]);
+	}
+});
+
+test("no line of the log has the path of a request, which can hold a token", async () => {
+	const { lines } = await stopped({}, {}, "/t/SECRET/big.deb?sig=SECRET");
+	assert.ok(lines.length > 0);
+	assert.ok(!lines.join("\n").includes("SECRET"), lines.join("\n"));
+});
+
+test("requests that wait for their answer count as not sent", async () => {
+	const { backend } = inner();
+	const net = directFetch(backend, sources, { fetch: () => new Promise(() => {}) });
+	const [ip] = await net.lookup("pkg.example"), conn = net.connect({ host: ip!, port: 80 }, new Guest());
+	const one = get("/a.deb");
+	for (let i = 0; i < 100; i++) conn.write(one);
+	assert.ok(conn.buffered >= 90 * one.length, String(conn.buffered));
+	conn.destroy();
 });

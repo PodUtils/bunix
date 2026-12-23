@@ -1,0 +1,9 @@
+{
+	"name": "@bunix/deploy",
+	"private": true,
+	"license": "0BSD",
+	"type": "module",
+	"devDependencies": {
+		"wrangler": "4.177.0"
+	}
+}

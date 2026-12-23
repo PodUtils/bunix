@@ -5,13 +5,17 @@
 //
 //	IMAGE=(name of the image in $IMG) node test/park.ts [visits]
 //	HEAD=1: with a window
+//	COLD=(a command): run it before each visit, to empty the cache of the
+//	system. It gets the directories of the profile and of the browser.
 //	ASK_JOBS=1: the image can name the jobs of the user, so the page asks it
 //
 // The proof that it is the same machine is a random value that only a shell
 // variable has: a new shell can read each file, but not this.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { rmSync } from "node:fs";
+import { dirname } from "node:path";
 import { Browser, WORK, type Page } from "./browser.ts";
 import { serve } from "./serve.ts";
 
@@ -153,12 +157,21 @@ try {
 		const how = i % 3 ? "kill" : "close";
 		if (how === "kill") b.kill("browser");
 		await b.close();
+		if (process.env.COLD) {
+			const dirs = [`${WORK}/${profile}`, dirname(process.env.CHROME!)], ps = /\.ps1$/.test(process.env.COLD) ? ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"] : null;
+			execFileSync(ps ? "powershell" : process.env.COLD, ps ? [...ps, process.env.COLD] : dirs, { stdio: "inherit" });
+		}
+		const start = performance.now();
 		b = await launch();
+		// A browser that was killed can bring its old tab back, and that one has the machine then.
+		const old = b.ctx.pages().map((p) => p.url());
+		if (old.some((u) => u !== "about:blank")) console.log(`tabs that the browser brought back: ${old}`);
+		for (const p of b.ctx.pages().slice(1)) await p.close();
 		const t0 = performance.now(), rep = await open(b.ctx.pages()[0]!, `&plan=1${process.env.ASK_JOBS ? "" : "&nojobs=1"}`);
 		assert.equal(rep.how, "resumed", `visit ${i} after a ${how}: ${JSON.stringify(rep)}`);
 		await typed(`echo m$X$N,\r`, `m${secret}${n},`);
 		times.push(performance.now() - t0);
-		console.log(`visit ${i + 1} after a ${how}: ${times.at(-1)!.toFixed(0)} ms, ${JSON.stringify(await ev("(({ ms, openMs, load }) => ({ ms: Math.round(ms), openMs: Math.round(openMs), loadMs: Math.round(load.ms) }))(machine.report)"))}`);
+		console.log(`visit ${i + 1} after a ${how}: ${times.at(-1)!.toFixed(0)} ms (the browser before that ${(t0 - start).toFixed(0)} ms), ${JSON.stringify(await ev("(({ ms, openMs, load }) => ({ ms: Math.round(ms), openMs: Math.round(openMs), loadMs: Math.round(load.ms) }))(machine.report)"))}`);
 	}
 	const files = (await exec("tail -n1 /root/visits 2>/dev/null; dmesg | grep -e 'EXT4-fs error' -e 'BUG:' -e '[Cc]orrupt' -e 'did not park'")).trim();
 	assert.match(files, /^\d*$/);

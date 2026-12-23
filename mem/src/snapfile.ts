@@ -25,8 +25,10 @@
 // save before them must stay until they are safe:
 //   * a head that another worker wrote and did not flush. The file is flushed
 //     before anything goes over the other one.
-//   * the name of a new file. The first save waits until both names are safe
-//     (FileDir.syncNames), and its head says so.
+//   * the name of a new file. The first save counts at once, because it
+//     survives the end of the browser. When both names are safe
+//     (FileDir.syncNames), it gets a new head that says so. The memory of the
+//     guest does not go away before that.
 //
 // The head has the hash of all page hashes, made from the guest's memory at
 // the save. A load makes it again from the pages that it wrote. So a mix of
@@ -40,9 +42,12 @@ import type { Codec } from "./codec.ts";
 import { PAGE } from "./codec.ts";
 import { CodedError, codeOf } from "./codes.ts";
 import { openWait, readFull, writeFull, type FileDir, type SyncFile } from "./files.ts";
+import type { LoadStats, SaveOptions, SaveStats } from "./snaptypes.ts";
 import { FrameWriter, readFrames, type Run } from "./snapframes.ts";
 import { breathe } from "./breathe.ts";
 import { DATA, readSlot, wipeSlot, writeSlot, type Head, type Part } from "./snaphead.ts";
+
+export type * from "./snaptypes.ts";
 
 /** The names of the two files. */
 export const FILES = ["snapshot", "snapshot-2"] as const;
@@ -52,40 +57,6 @@ const MOST_PARTS = 24;
 const TURN = 8, LOOK = 256;
 
 const enc = new TextEncoder(), dec = new TextDecoder();
-
-export interface SaveStats {
-	/** Pages written, and pages left out because they are free, zero, or as in the save before. */
-	pages: number;
-	freePages: number;
-	zeroPages: number;
-	samePages: number;
-	/** Pages that a load of this save brings back. */
-	live: number;
-	/** Bytes written. */
-	bytes: number;
-	/** Bytes of the whole save. */
-	size: number;
-	ms: number;
-	flushMs: number;
-	/** The time to read the new part back and compare it. */
-	verifyMs: number;
-	/** The save survives a power cut. False: the names of new files are not safe yet. */
-	named: boolean;
-}
-
-export interface LoadStats {
-	/** Pages of the machine that are not zero. */
-	pages: number;
-	bytes: number;
-	ms: number;
-}
-
-export interface SaveOptions {
-	/** Stops the save. The one before it is as it was. */
-	signal?: AbortSignal;
-	/** There is little time: write only the changes if that is possible at all, do not read them back, and leave the cleaning for later. A load checks all of it. */
-	quick?: boolean;
-}
 
 const randomId = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
 
@@ -297,9 +268,6 @@ export class SnapFile {
 			await this.#check(f, part, now, signal);
 			if (this.#metaOf(f, head) === null) throw new Error("snapshot: the meta block is damaged");
 			st.verifyMs = performance.now() - t2;
-			// Only the first save of a machine waits here. If it does not work, the save still survives all but a power cut, and
-			// the next save tries again.
-			if (!this.#named) head.named = await this.#names || await (this.#names = this.#name());
 			signal?.throwIfAborted();
 		}
 		// From here on the new save can be the one that counts, also if this throws.
@@ -315,11 +283,28 @@ export class SnapFile {
 		this.#saves = [{ f, slot, head }, ...this.#saves.filter((s) => s.f !== f || base && s.slot !== slot)];
 		this.#known = now;
 		this.#proved = proved && !quick ? head : null;
+		if (!head.named) void this.#safeNames().then((ok) => (ok ? this.#serial(() => this.#sign()) : undefined)).catch(() => {});
 		st.named = head.named;
 		st.bytes = at + m.length - start;
 		st.size = at + m.length;
 		st.ms = performance.now() - t0;
 		return st;
+	}
+
+	/** Wait until the names are safe, with one more try. */
+	async #safeNames(): Promise<boolean> {
+		return await this.#names || await (this.#names = this.#name());
+	}
+
+	/** The names of the files are safe now: give the current save a head that says so. The old head stays good until this one is. */
+	#sign(): void {
+		const cur = this.#cur;
+		if (!cur || cur.head.named || !this.#named) return;
+		this.#settle();
+		const head: Head = { ...cur.head, seq: ++this.#seq, named: true }, slot = 1 - cur.slot;
+		writeSlot(cur.f, this.codec, slot, head);
+		this.#saves = [{ f: cur.f, slot, head }, ...this.#saves.filter((s) => s.f !== cur.f)];
+		if (this.#proved === cur.head) this.#proved = head;
 	}
 
 	#sum(known: BigUint64Array): string {
@@ -394,10 +379,12 @@ export class SnapFile {
 	}
 
 	/** The same for the save `which`, if it still counts, for a machine that will live only in this file. A save that is damaged is forgotten (reject). */
-	prove(which: object | undefined): Promise<void> {
+	prove(which: string | undefined): Promise<void> {
 		return this.#serial(async () => {
+			if (!this.#cur || this.current !== which) throw new Error("snapshot: the file has another save now");
+			// If that does not work, the save still survives all but a power cut.
+			if (!this.#cur.head.named && await this.#safeNames()) this.#sign();
 			const cur = this.#cur;
-			if (!cur || cur.head !== which) throw new Error("snapshot: the file has another save now");
 			await this.#replay(undefined, () => {}).catch((e) => {
 				// An error of the drive says nothing about the save.
 				if (codeOf(e) === "snapshot-damaged") this.#reject(cur);
@@ -407,19 +394,24 @@ export class SnapFile {
 	}
 
 	/** Names the save that counts now, for reject(). */
-	get current(): object | undefined {
-		return this.#cur?.head;
+	get current(): string | undefined {
+		return this.#cur?.head.parts.at(-1)!.id;
 	}
 
 	/** The save `which` is damaged: forget it, durably. The one before it counts now, if there is one. */
 	reject(which = this.current): Promise<void> {
-		return this.#serial(() => this.#reject(this.#saves.find((s) => s.head === which)));
+		return this.#serial(() => this.#reject(this.#saves.find((s) => s.head.parts.at(-1)!.id === which)));
 	}
 
 	#reject(bad: Save | undefined): void {
 		if (!bad) return;
+		const id = bad.head.parts.at(-1)!.id;
 		try {
-			wipeSlot(bad.f, bad.slot);
+			// A save can have two heads (#sign).
+			for (const slot of [0, 1]) {
+				const h = readSlot(bad.f, this.codec, slot);
+				if (slot === bad.slot || h && h !== "foreign" && h.parts.at(-1)!.id === id) wipeSlot(bad.f, slot);
+			}
 		} finally {
 			// What the files say now is what the next worker sees.
 			this.#scan();

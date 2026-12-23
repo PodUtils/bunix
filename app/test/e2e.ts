@@ -298,6 +298,19 @@ await main({
 		x.note(`the user stays: Linux answers after ${Date.now() - t0} ms`);
 		x.ok(Date.now() - t0 < 4000, "Linux goes on soon when the user stays");
 		x.b.stays = false;
+		// Between two workers the machine is saved already, and the next worker waits until the page goes on.
+		const between = await t.p.evaluate(`(async () => {
+			const m = bunix.session.machine, at = (s) => new Promise((go) => { const look = () => m.state === s && (m.removeEventListener("state", look), go()); m.addEventListener("state", look); look(); });
+			const renew = bunix.session.keep("renew");
+			await at("suspended");
+			const saved = m.saveNow(900);
+			await new Promise((go) => setTimeout(go, 1500));
+			const state = m.state;
+			m.goOn();
+			await renew;
+			return [saved, state, m.state];
+		})()`);
+		x.eq(between, [true, "suspended", "running"], "the end of the page between two workers");
 		// It writes to the disk all the time. So a guest that runs for a moment after the last save makes that save useless.
 		await t.type("(while :; do date >>~/beat; sync; done) & sleep 1; echo beats");
 		await t.waitText(/\nbeats\n/);

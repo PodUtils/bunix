@@ -3,6 +3,7 @@
 // program drives window.machine.
 
 import { Machine, type MachineOptions } from "./machine.ts";
+import { SavePlan } from "./plan.ts";
 
 const q = new URLSearchParams(location.search);
 const num = (k: string, d: number) => Number(q.get(k) ?? d);
@@ -54,6 +55,17 @@ el("in").addEventListener("keydown", (e) => {
 /** This page has no list of releases: the address is the name of the image, and the server says its size. */
 const image = new URL(q.get("image") ?? "img/debian.erofs", location.href).href;
 let size = Number(localStorage.getItem(image));
+/** Save the machine as a product does: the plan says when. */
+async function follow(m: Machine): Promise<void> {
+	const plan = new SavePlan();
+	for (; ; await new Promise((r) => setTimeout(r, 250))) {
+		if (m.state !== "running") continue;
+		const step = plan.next({ now: Date.now(), hiddenSince: 0, typedAt: 0, stats: await m.refresh() });
+		if (!step || m.state !== "running") continue;
+		await (step === "renew" ? m.compact().then((c) => c.freeze) : step === "sleep" ? m.suspend() : m.park())
+			.then((r) => plan.wrote(r?.bytes ?? 0), (e: Error) => (plan.wrote(null), w.events.push(["plan", Math.round(performance.now()), `${step}: ${e.message}`])));
+	}
+}
 w.start = async (o = {}) => {
 	size ||= Number((await fetch(image, { method: "HEAD" })).headers.get("content-length"));
 	localStorage.setItem(image, String(size));
@@ -61,4 +73,4 @@ w.start = async (o = {}) => {
 	if (q.has("background")) void m.ready.then(() => m.fetchRest());
 	return m;
 };
-if (!q.has("manual")) w.start().catch((e) => (w.failed = String(e)));
+if (!q.has("manual")) w.start().then((m) => { if (q.has("plan")) void follow(m); }).catch((e) => (w.failed = String(e)));

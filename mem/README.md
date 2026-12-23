@@ -9,7 +9,7 @@ unkernel SDK. One small patch of the SDK is in `../sdk/patches/`.
 | `src/image.ts`, `src/chunkstore.ts` | The root image from HTTP, kept on disk and not in RAM. |
 | `src/ramcache.ts` | A small RAM cache that shrinks to nothing when it is idle. |
 | `src/prefetch.ts` | Fetches the rest of the image in the background. |
-| `src/snapfile.ts`, `src/codec.zig` | The file of a stopped machine: LZ4 frames with checksums. |
+| `src/snapfile.ts`, `src/snaphead.ts`, `src/snapframes.ts`, `src/codec.zig` | The file of a stopped machine: two files, whole saves and saves of the changes, LZ4 frames with checksums, and a hash of all pages that is made from the memory of the guest. |
 | `src/guard.ts` | The rule that ties a snapshot to its disks. `snapshotMatches()` decides. |
 | `src/vm.ts`, `src/vm-worker.ts` | One kernel in one worker: start, freeze, thaw, release. |
 | `src/machine.ts` | The page's side: states, `compact()`, `suspend()`, `stats()`, events. |
@@ -31,6 +31,11 @@ m.addEventListener("stats", (e) => show(e.detail));
 `kernelId` must change with each build of the kernel.
 
 ## States
+
+`running` -> `park()` -> `parked`: the guest is saved and stands still in RAM
+until something needs it (input, an order of the page, a frame from the
+network). It is the usual state of a machine that nobody uses, and its save
+stays good for its disk. `src/plan.ts` says when to do this.
 
 `running` -> `freeze()` -> `frozen` -> `thaw` (by `resume()`) or `release()` ->
 `suspended` -> `resume()`. In `frozen` and `suspended` no guest code runs, so

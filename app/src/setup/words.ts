@@ -189,6 +189,8 @@ const EN = {
 		skip: (what: string) => `Continue without "${what}"`,
 		tested: (what: string) => `"${what}" is installed, but it didn't pass a quick test, so it might not work.`,
 		keep: "Keep it and continue",
+		notRemoved: (what: string) => `Linux couldn't remove "${what}". You can keep it and continue.`,
+		needed: (what: string, by: string[]) => `You installed ${list(by)} yourself, and ${by.length > 1 ? "they need" : "it needs"} "${what}". Nothing was removed. To remove "${what}" too, first remove ${list(by)} in Linux, then choose "Try again".`,
 		settings: (steps: string[]) => `Linux couldn't apply ${list([...new Set(steps.map((x) => SETTINGS[x] ?? SETTINGS.other!))])}. You can still use your Linux. You can change these settings later.`,
 		skipSettings: "Continue with current settings",
 		other: "Setup stopped. Choose \"Try again\" to pick up where you left off. If setup stops again, choose \"Show Linux messages\" below to see why.",

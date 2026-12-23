@@ -20,6 +20,8 @@ export interface SetupAnswer {
 	faults: { step: string; code: string; exit?: number }[];
 	/** install: NAME=VERSION of each package that was asked for. */
 	packages?: string[];
+	/** remove: programs that the user installed by hand and that need one of these. Then nothing was removed. */
+	needed?: string[];
 }
 
 /** What a fault of the guest is for the page: "network" passes by itself, "full" needs the user. Any other one is "guest-refused". */
@@ -28,9 +30,11 @@ const CODES: Record<string, Code> = { network: "content-offline", full: "disk-fu
 /** A refusal of the guest that names the steps which did not work. */
 export class Refusal extends CodedError {
 	readonly steps: string[];
+	readonly needed: string[];
 	constructor(a: SetupAnswer) {
 		super(CODES[a.faults[0]?.code ?? ""] ?? "guest-refused", `${a.op}: ${a.faults.map((x) => `${x.step} ${x.code} ${x.exit ?? ""}`.trim()).join(", ")}`);
 		this.steps = a.faults.map((f) => f.step);
+		this.needed = a.needed ?? [];
 	}
 }
 

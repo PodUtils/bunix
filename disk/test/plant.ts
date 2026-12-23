@@ -40,6 +40,10 @@ const FAULTS: [string, string, string, string][] = [
 	["an import is current before it is complete", "home.ts", "			await importDisk(d, stream, {", "			await Current.open(home, name, { waitMs: 0 }).then((c) => { c.set(dir); c.close(); }, () => {});\n			await importDisk(d, stream, {"],
 	["an import waits for space", "disk.ts", "if (isFull(e) && !this.#filling)", "if (isFull(e))"],
 	["an export on a full host gives up at once", "keeper.ts", "				if (isFull(e) && !last) return false;\n", ""],
+	["the collector joins clusters on a full host", "collect.ts", "if (join && n > 1", "if (n > 1"],
+	["a write takes the space of the collector", "disk.ts", "			if (this.#keeper!.making) return this.#keeper!.makeSpace();\n", ""],
+	["a damaged segment stops the writes on a full host", "keeper.ts", "				if (errorName(e) === \"CorruptDiskError\") {\n					// The", "				if (false) {\n					// The"],
+	["an old disk stays because a worker ends now", "home.ts", "errorName(e) !== \"DiskInUseError\" || i === 40", "true"],
 	["a copy has the id of its parent", "disk.ts", "id: newId(), machine: f.machine", "id: f.parent?.id ?? newId(), machine: f.machine"],
 ];
 

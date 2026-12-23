@@ -89,7 +89,19 @@ class Current {
 
 	/** Remove the directories that are not the disk: an old disk, or an import that nobody used. The error of each that stays goes to `failed`. */
 	async clean(failed: (e: unknown) => void = () => {}): Promise<void> {
-		for (const d of await this.#home.dirs()) if (ID.test(d) && d !== this.dir) await this.#home.removeDir(d).catch(failed);
+		for (const d of await this.#home.dirs()) if (ID.test(d) && d !== this.dir) await this.#remove(d).catch(failed);
+	}
+
+	/** The worker that flushed a disk ends some milliseconds after the disk is closed, and until then its files are in use. */
+	async #remove(dir: string): Promise<void> {
+		for (let i = 0; ; i++) {
+			try {
+				return await this.#home.removeDir(dir);
+			} catch (e) {
+				if (errorName(e) !== "DiskInUseError" || i === 40) throw e;
+				await new Promise((r) => setTimeout(r, 25));
+			}
+		}
 	}
 
 	close(): void {

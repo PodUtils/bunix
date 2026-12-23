@@ -59,23 +59,34 @@ function operations({ system, machine, view }: ChangeOptions): SetupOps {
 	return ops;
 }
 
-/** Whether this Linux can do it: an old one has no program for it. */
+/** Whether this Linux has the operations and programs for a change. */
 export const canChange = (p: System): boolean => ["install", "remove"].every((op) => op in p.agent.limits) && Object.keys(p.features ?? {}).length > 0;
 
 /** The result is the features that could not be added, and those that are in and failed their test. */
 export async function runChange(o: ChangeOptions, change: Change): Promise<{ left: string[]; failed: string[] }> {
-	const { system, view } = o, all = system.features ?? {}, left: string[] = [], failed: string[] = [], of = change.add.length + change.remove.length;
-	const ops = o.ops ?? operations(o);
-	const has = () => o.record().features ?? [], patient = <T>(what: string, fn: () => Promise<T>, id: string, tested = false) => patiently({ view, stop: o.stop, pause: o.pause, what, tested }, fn, id);
-	await o.set({ change });
+	const { system, view, stop, pause } = o, all = system.features ?? {}, left: string[] = [], failed: string[] = [], of = change.add.length + change.remove.length;
+	const ops = o.ops ?? operations(o), has = () => o.record().features ?? [];
+	const patient = <T>(what: string, fn: () => Promise<T>, id: string, tested = false) => patiently({ view, stop, pause, what, tested }, () => {
+		stop.throwIfAborted();
+		return fn();
+	}, id);
+	const keep = (x: Partial<MachineRecord>) => {
+		stop.throwIfAborted();
+		return o.set(x);
+	};
+	await keep({ change });
 	let n = 0;
 	const show = (id: string, what: "add" | "remove" | "test") => view.step(id, what, n, of), part = (p: number) => view.part((n - 1 + p) / of);
 	for (const id of change.remove) {
 		n++;
+		const installed = has();
+		if (!installed.includes(id)) continue;
+		// A program whose removal failed can still need this one.
+		if (installed.some((other) => other !== id && closure(all, [other]).includes(id))) continue;
 		show(id, "remove");
-		const packages = packagesOnlyOf(all, id, has());
+		const packages = packagesOnlyOf(all, id, installed);
 		if (packages.length && !(await patient("remove", async () => (await ops.run("remove", packages, part), true), id))) continue;
-		await o.set({ features: has().filter((x) => x !== id) });
+		await keep({ features: has().filter((x) => x !== id) });
 	}
 	for (const id of change.add) {
 		n++;
@@ -91,11 +102,11 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<{ lef
 			left.push(id);
 			continue;
 		}
-		await o.set({ features: [...has(), id] });
+		await keep({ features: [...has(), id] });
 		show(id, "test");
 		if (f.check?.length && ops.can("try") && !(await patient("try", () => ops.run("try", f.check!), id, true))) failed.push(id);
 	}
+	await keep({ change: undefined });
 	view.part(1);
-	await o.set({ change: undefined });
 	return { left, failed };
 }

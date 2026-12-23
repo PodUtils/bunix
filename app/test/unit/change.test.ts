@@ -18,7 +18,7 @@ test("a change removes first what needs another one, and adds what is needed fir
 
 /** A Linux that runs the operations, a drive with the record, and a user who answers "go on without". */
 function world(o: { change?: Change; has?: string[]; bad?: string } = {}) {
-	const did: string[] = [], stop = new AbortController();
+	const did: string[] = [], writes: Partial<MachineRecord>[] = [], stop = new AbortController();
 	let record = { features: o.has ?? [], ...(o.change ? { change: o.change } : {}) } as unknown as MachineRecord;
 	const system = { agent: { path: "/g", version: 2, limits: { install: 10, remove: 10, try: 10 } }, features: all } as unknown as System;
 	const run = (op: string, args: string[]) => {
@@ -26,10 +26,13 @@ function world(o: { change?: Change; has?: string[]; bad?: string } = {}) {
 		return o.bad && args.includes(o.bad) ? { ok: false } : { ok: true, packages: args };
 	};
 	const w = {
-		did, stop, get record() { return record; },
+		did, writes, stop, get record() { return record; },
 		go: (change: Change) => runChange({
 			system, record: () => record, machine: () => ({}) as Machine, stop: stop.signal, pause: async () => {},
-			set: async (x: Partial<MachineRecord>) => { record = JSON.parse(JSON.stringify({ ...record, ...x })) as MachineRecord; },
+			set: async (x: Partial<MachineRecord>) => {
+				writes.push(structuredClone(x));
+				record = JSON.parse(JSON.stringify({ ...record, ...x })) as MachineRecord;
+			},
 			view: { waits() {}, log() {}, step() {}, part() {}, line() {}, ask: async () => "skip" },
 			ops: { can: () => true, run: async (op: string, args: string[]) => { const a = run(op, args); if (!a.ok) throw Object.assign(new Error("no"), { code: "guest-refused" }); return a; } },
 		} as unknown as Parameters<typeof runChange>[0], change),
@@ -54,4 +57,29 @@ test("a cut change goes on with what is missing", async () => {
 	const change = { add: ["python", "code"], remove: [] }, w = world({ change, has: ["python"] });
 	await w.go(change);
 	assert.deepEqual(w.did, ["install gcc git", "try true"]);
+});
+
+test("a later visit skips a removal already recorded before the tab closed", async () => {
+	const change = { remove: ["web", "python"], add: [] };
+	const w = world({ has: ["python"], change });
+	await w.go(change);
+	assert.deepEqual(w.did, ["remove python3 git"]);
+	assert.deepEqual(w.record.features, []);
+	assert.equal(w.record.change, undefined);
+});
+
+test("keeping a program after a failed removal also keeps what it needs", async () => {
+	const w = world({ has: ["python", "web"], bad: "django" });
+	await w.go({ remove: ["web", "python"], add: [] });
+	assert.ok(w.did.includes("remove django"));
+	assert.ok(!w.did.includes("remove python3 git"));
+	assert.deepEqual(w.record.features, ["python", "web"]);
+});
+
+test("a tab that has lost the machine cannot begin a program change", async () => {
+	const w = world();
+	w.stop.abort(new Error("the machine moved"));
+	await assert.rejects(w.go({ add: ["code"], remove: [] }), /the machine moved/);
+	assert.deepEqual(w.writes, []);
+	assert.deepEqual(w.did, []);
 });

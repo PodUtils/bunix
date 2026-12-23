@@ -11,44 +11,75 @@ interface Connection {
 
 const saveData = () => !!(navigator as { connection?: Connection }).connection?.saveData;
 
+/** Chunks that one step asks for. A whole piece of the release has 4. */
+const STEP = 8;
+/** The first pause of a step that failed, and the longest one (ms). */
+const FIRST = 1000, LONGEST = 60_000;
+/** A guest that works without a pause still gets one step in this time (ms). */
+const SLOWEST = 10_000;
+
 /**
  * Resolves with true when the store is complete: all chunks are here, and
- * each one was compared with its hash. `quiet` says if the guest leaves room
- * for it now. Without a network it waits, and tries again each minute.
+ * each one was compared with its hash. A step that fails is put aside with a
+ * pause that grows, and the others go on: one bad part never stops the rest.
+ * It ends only when all is here, when the image closes, or when another
+ * machine writes this store. `quiet` says if the guest leaves room now.
  */
 export async function fetchRest(im: CachedImage, quiet: () => boolean, signal: AbortSignal, blocked: () => boolean = saveData): Promise<boolean> {
-	const sleep = (ms: number) => new Promise<void>((r) => {
-		const t = setTimeout(done, ms);
-		function done() {
-			clearTimeout(t);
-			signal.removeEventListener("abort", done);
-			r();
+	const { store } = im, steps = Math.ceil(store.chunks / STEP), now = () => performance.now();
+	/** Steps that failed: when to try again, and the pause before that. */
+	const aside = new Map<number, { at: number; wait: number }>();
+	const over = () => signal.aborted || im.closed, wake = () => im.retry();
+	/** All chunks of step `s` are here and right. */
+	const here = async (s: number) => {
+		for (let c = s * STEP; c < Math.min(store.chunks, (s + 1) * STEP); c++) if (!store.ready(c) && !(await im.recheck(c))) return false;
+		return true;
+	};
+	const done = new Uint8Array(steps);
+	let left = steps, last = now();
+	signal.addEventListener("abort", wake);
+	try {
+		for (let next = 0; left && !over();) {
+			if (!store.writes) return false;
+			// The reads of the guest go first, except when they wait for something that does not come.
+			const free = quiet() && now() - im.lastMiss >= 1000 && !(im.busy && im.stuckMs < 2000);
+			if (!free && now() - last < SLOWEST) {
+				await im.pause(250);
+				continue;
+			}
+			// The next step that nobody put aside, and after them the one whose pause is over.
+			while (next < steps && (done[next] || aside.has(next))) next++;
+			const due = [...aside].filter(([, x]) => x.at <= now()).map(([s]) => s), s = next < steps ? next : due[0];
+			if (s === undefined) {
+				// Early: the user does not want to wait (retry()).
+				if (await im.pause(Math.max(50, Math.min(...Array.from(aside.values(), (x) => x.at)) - now()))) for (const x of aside.values()) x.at = 0;
+				continue;
+			}
+			let ok = await here(s);
+			if (!ok && blocked()) {
+				await im.pause(5000);
+				continue;
+			}
+			if (!ok && !over()) {
+				await im.fetchRange(s * STEP, Math.min(store.chunks, (s + 1) * STEP), "low");
+				ok = await here(s);
+			}
+			if (over()) break;
+			last = now();
+			if (ok) {
+				done[s] = 1;
+				left--;
+				aside.delete(s);
+			} else {
+				const wait = Math.min(LONGEST, (aside.get(s)?.wait ?? FIRST / 2) * 2);
+				aside.set(s, { at: now() + wait, wait });
+			}
+			im.failed = aside.size * STEP;
+			await im.pause(0);
 		}
-		signal.addEventListener("abort", done);
-	});
-	const { store } = im;
-	let fails = 0;
-	for (let c = 0; c < store.chunks && !signal.aborted && !store.complete;) {
-		// Another machine writes this store, and this one only reads.
-		if (!store.writes) return false;
-		if (!quiet() || performance.now() - im.lastMiss < 1000 || im.busy) {
-			await sleep(250);
-			continue;
-		}
-		if (store.has(c)) {
-			// It is from an earlier visit. After a power cut its bytes can be missing.
-			if (store.ready(c)) c++;
-			else if (await im.recheck(c)) await sleep(0);
-			continue;
-		}
-		if (blocked()) {
-			await sleep(5000);
-			continue;
-		}
-		await im.fetchRange(c, Math.min(store.chunks, c + 8), "low");
-		if (store.has(c)) fails = 0;
-		else await sleep(Math.min(60_000, 1000 * 2 ** ++fails));
+	} finally {
+		signal.removeEventListener("abort", wake);
 	}
-	if (!signal.aborted) store.flush();
+	if (!over()) store.flush();
 	return store.complete;
 }

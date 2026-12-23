@@ -25,10 +25,14 @@
 # OUT gets NAME-HASH.wasm, packs.json (the facts and the check against the
 # kernel), abi.txt, SOURCES.tsv (package and version of each translated file),
 # check.json and check.txt (the boots with and without the pack), files.txt,
-# the profiles, SHA256SUMS. Exit codes: 0 all right, 1 a check failed, 64 usage.
+# the profiles, SHA256SUMS. OUT must be new. Publish only after exit code 0; a
+# run that failed leaves its files for a look. The default jobs need Debian:
+# give another image its own --jobs, with outputs that are always the same.
+# The check loads a --use pack at the start. BOOT_TIMEOUT=2h limits each part.
+# Exit codes: 0 all right, 1 a check failed, 124 no end in time, 64 usage.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-usage() { sed -n '3,30s/^# \{0,1\}//p' "$0" >&2; exit 64; }
+usage() { sed -n '3,36s/^# \{0,1\}//p' "$0" >&2; exit 64; }
 name='' image='' kernel='' words=50000 workload='' load='' root='' host=node min=0.002 boot=1 jobs=$here/test/jobs.tsv
 profiles=() with=()
 while [ $# -gt 1 ]; do
@@ -43,13 +47,15 @@ while [ $# -gt 1 ]; do
 done
 [ $# = 1 ] && [ -n "$name" ] && [ -s "$image" ] && [ -s "$kernel" ] && [ -d "${UNKERNEL:-}/js" ] || usage
 [[ $name =~ ^[a-z0-9][a-z0-9.-]*$ ]] || { echo "bad name: $name" >&2; exit 64; }
-out=$1 image=$(realpath "$image") kernel=$(realpath "$kernel") cpus=${CPUS:-2}
+[[ $1 != *,* ]] || { echo "no comma in the name of OUT, please" >&2; exit 64; }
+out=$1 image=$(realpath "$image") kernel=$(realpath "$kernel") cpus=${CPUS:-2} UNKERNEL=$(realpath "$UNKERNEL")
+export UNKERNEL
 # A directory of its own: nothing that is there before is changed or removed.
 mkdir -p "$(dirname "$out")"
 mkdir "$out" || { echo "$out exists: name a new directory" >&2; exit 64; }
 out=$(realpath "$out")
 say() { echo "make.sh: $*" >&2; }
-run() { node "$here/test/boot.mjs" --src "$UNKERNEL" --bundle "$kernel" --image "$image" "$@"; }
+run() { timeout -k 10s "${BOOT_TIMEOUT:-2h}" node "$here/test/boot.mjs" --src "$UNKERNEL" --bundle "$kernel" --image "$image" "$@"; }
 
 if [ ${#profiles[@]} = 0 ]; then
 	say "record a boot and the jobs"
@@ -66,30 +72,31 @@ say "the files that the profile needs"
 python3 "$here/covered.py" --min "$min" "$root" "${profiles[@]}" 2>"$out/covered.txt" >"$out/files.txt"
 cat "$out/covered.txt" >&2
 [ -s "$out/files.txt" ] || { echo "no file of the image is in the profiles" >&2; exit 1; }
-mapfile -t files < <(cut -f2 "$out/files.txt")
+mapfile -t files <"$out/files.txt"
+files=("${files[@]#*$'\t'}")
 args=()
 for p in "${profiles[@]}"; do args+=(--profile "$p"); done
 say "translate $words instructions of ${#files[@]} files"
-python3 "$here/aot.py" "${args[@]}" --words "$words" --workload "${workload:-$name}" -j "$cpus" -o "$out/build" "${files[@]}" | tee "$out/build.txt" | grep -v " functions$" >&2
+python3 "$here/aot.py" "${args[@]}" --words "$words" --workload "${workload:-$name}" -j "$cpus" -o "$out/build" "${files[@]}" | tee "$out/build.txt" | sed '/ functions$/d' >&2
 file=$name-$(sha256sum "$out/build/pack.wasm" | cut -c1-12).wasm
 mv "$out/build/pack.wasm" "$out/$file"
 rmdir "$out/build"
 say "the pack against the kernel"
 node "$here/about.mjs" --kernel "$kernel" ${load:+"$load"} "$out/$file" >"$out/packs.json"
 node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).kernelPackId + "\n")' "$out/packs.json" >"$out/abi.txt"
-python3 "$here/sources.py" "$root" "${files[@]}" >"$out/SOURCES.tsv" || say "a file has no package: see the ? in SOURCES.tsv"
 rc=0
+python3 "$here/sources.py" "$root" "${files[@]}" >"$out/SOURCES.tsv" || { rc=1; say "SOURCES.tsv is not complete: whose code is it?"; }
 if [ "$boot" = 1 ]; then
 	say "boot with and without it"
 	# A variant is named after the directory of its pack.
 	mkdir -p "$out/check/new"
 	ln -s "../../$file" "$out/check/new/pack.wasm"
-	packs=$out/check/new/pack.wasm variant=new n=0
+	packs=$out/check/new/pack.wasm variant=new n=0 alone=''
 	for p in "${with[@]}"; do
 		mkdir "$out/check/with$n" && ln -s "$p" "$out/check/with$n/pack.wasm"
-		packs=$packs,$out/check/with$n/pack.wasm variant="with$n&$variant" n=$((n + 1))
+		packs=$packs,$out/check/with$n/pack.wasm variant="with$n&$variant" n=$((n + 1)) alone=new,
 	done
-	run --host "$host" --packs "$packs" --variants "$variant,jit" --jobs "$jobs" --json "$out/check.json" >"$out/check.txt" || rc=1
+	run --host "$host" --packs "$packs" --variants "$variant,${alone}jit" --jobs "$jobs" --json "$out/check.json" >"$out/check.txt" || rc=$?
 	tail -25 "$out/check.txt" >&2
 fi
 (cd "$out" && sha256sum "$file" packs.json abi.txt SOURCES.tsv >SHA256SUMS)

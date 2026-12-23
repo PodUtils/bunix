@@ -12,7 +12,9 @@
 // after 300 ms, in Chromium when it is compiled).
 // --expect CODE: the kernel must leave each pack out for this reason.
 // --other FILE is another kernel for the variant "other" (Node, without packs).
-// --jobs is a file of lines `NAME<TAB>SHELL COMMAND`. --record writes the
+// --jobs is a file of lines `NAME<TAB>SHELL COMMAND`; each runs with
+// `set -eo pipefail` and must end with 0, so that two failures are not "equal".
+// Each machine gets a new copy of one disk. --record writes the
 // profile of the last machine. --show prints the outputs. --cpu adds the CPU time of all threads (Node). --first measures the first boot of a disk.
 import { createHash } from "node:crypto";
 import { mkdtempSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -34,6 +36,8 @@ const cfg = {
 };
 const host = await (await import(`./host/${opt.host}.mjs`))[`${opt.host}Host`](cfg);
 const jobs = read(opt.jobs).split("\n").filter(Boolean).map((l) => l.split("\t").map((x) => x.replaceAll("\\n", "\n")));
+if (!(Number(opt.runs) >= 1)) throw new Error("--runs: a number from 1 on");
+if (opt.jobs && (!jobs.length || jobs.some((j) => j.length !== 2 || !j.every(Boolean)) || new Set(jobs.map((j) => j[0])).size !== jobs.length)) throw new Error(`${opt.jobs}: lines NAME<TAB>COMMAND, each name once`);
 const variants = (opt.variants ?? ["jit", ...cfg.packs.map((f) => path.basename(path.dirname(f)))].join(",")).split(",");
 const setup = { jit: { packs: [] }, interp: { packs: [], jit: false } };
 if (opt.other) setup.other = { packs: [], bundle: path.resolve(opt.other) };
@@ -54,16 +58,17 @@ if (!opt.first) {
 	await m.powerOff();
 }
 for (let i = 0; i < Number(opt.runs); i++) for (const v of i % 2 ? [...variants].reverse() : variants) {
-	if (opt.first) await host.makeDisk("bench");
+	await host.makeDisk("trial", opt.first ? undefined : "bench");
 	const user = () => process.cpuUsage().user / 1000, u0 = user();
-	const m = await Machine.start(host, { disk: "bench", packages: Boolean(opt.packages), record: Boolean(opt.record), ...options(v) });
+	const m = await Machine.start(host, { disk: "trial", packages: Boolean(opt.packages), record: Boolean(opt.record), ...options(v) });
 	const row = { v, run: i, at: new Date().toISOString().slice(0, 19), load: loadavg()[0].toFixed(1), state: await m.booted(), running: m.ready_ms };
 	for (let k = 0; k < 100 && (await m.port.marks()).prompt === null; k++) await sleep(100);
 	Object.assign(row, await m.port.marks());
 	if (opt.cpu) row["cpu running"] = Math.round(user() - u0);
 	if (row.state !== "running") { bad++; console.log((await m.console()).slice(-2000)); }
 	for (const [name, cmd] of jobs) {
-		const u = user(), t = performance.now(), r = await m.sh(cmd, { timeout: 1800000 });
+		const u = user(), t = performance.now(), r = await m.sh(`set -eo pipefail\n${cmd}`, { timeout: 1800000 });
+		if (!r.ok) { bad++; console.log(`FAILED ${v} ${name}: exit ${r.code ?? r.signal}\n${r.err.slice(-600)}`); }
 		row[name] = Math.round(performance.now() - t);
 		if (opt.cpu) row[`cpu ${name}`] = Math.round(user() - u);
 		const got = JSON.stringify([r.code, r.out, r.err]);
@@ -82,6 +87,8 @@ for (let i = 0; i < Number(opt.runs); i++) for (const v of i % 2 ? [...variants]
 	const codes = [...new Set(s.packs.errors.map((e) => e.code))].join(), want = options(v).packs?.length ? opt.expect ?? "" : "";
 	if (codes !== want) { bad++; console.log(s.packs.errors); }
 	if (options(v).packs?.length && s.packs.active !== (want ? 0 : options(v).packs.length)) { bad++; console.log(`${s.packs.active} packs in use`); }
+	// A pack that is there but never ran proves nothing.
+	if (!want && options(v).packs?.length === 1 && !(s.packs.insns > 0)) { bad++; console.log(`${v}: the pack did not run`); }
 	if (opt.record) writeFileSync(opt.record, JSON.stringify(s.packs.profile));
 	rows.push(row);
 	console.log(JSON.stringify(row));

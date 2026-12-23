@@ -20,7 +20,7 @@ const env = (k: string) => process.env[k] ?? (() => { throw new Error(`set ${k}`
 const here = import.meta.dirname, work = env("WORK"), out = env("OUT");
 /** Free hosts take files of 25 MB (Cloudflare Pages) to 100 MB (GitHub Pages). */
 const PART = Number(process.env.PART_MIB ?? 16) * 1048576;
-const MEMORY = Number(process.env.MEMORY_MIB ?? 512), DISK_GIB = Number(process.env.DISK_GIB ?? 32);
+const MEMORY = Number(process.env.MEMORY_MIB ?? 384), DISK_GIB = Number(process.env.DISK_GIB ?? 32);
 
 const sha256 = (b: Uint8Array | string) => createHash("sha256").update(b).digest("hex");
 

@@ -28,9 +28,10 @@ export interface SessionOptions {
 	open: (o: MachineOptions) => Promise<Machine>;
 	/** Take these in place of the site's. For the tests. */
 	machine?: Partial<MachineOptions>;
+	extra?: object;
 	/** Ask the user for nothing and use no golden machine. */
 	cold?: boolean;
-	/** Hidden and quiet for this long: save the machine and give its memory back. Default 5 minutes. */
+	/** Hidden and quiet for this long: save the machine and give its memory back. Default 10 minutes. */
 	sleepAfterMs?: number;
 	/** Times for keep() (KEEP). */
 	keep?: Partial<typeof KEEP>;
@@ -54,7 +55,7 @@ const KEEP = {
 const FAULTS = 3;
 const SOON_MS = 60_000;
 
-/** Events: step (Step), progress ({done, all}), state (SessionState), output (Uint8Array), net (NetReport), log (string), off (why), fail (Error). */
+/** Events: step (Step), save (call its detail with the work to do before the save), progress ({done, all}), state (SessionState), output (Uint8Array), net (NetReport), log (string), off (why), fail (Error). */
 export class Session extends EventTarget {
 	readonly o: SessionOptions;
 	state: SessionState = "off";
@@ -70,6 +71,8 @@ export class Session extends EventTarget {
 	#faults: number[] = [];
 	#hiddenSince = document.visibilityState === "hidden" ? Date.now() : 0;
 	#sleepTry = 0;
+	/** The first worker of a start is on its way. A compaction also starts a worker, but the user does not wait for it. */
+	#opening = false;
 	#keptAt = 0;
 	#typedAt = 0;
 	#image: Site["image"];
@@ -117,6 +120,7 @@ export class Session extends EventTarget {
 		const extra: Extra = {
 			disk: { path: DISK_PATH, bytes: site.diskGiB * 2 ** 30 },
 			image: { ...image, base: page }, golden: golden && !this.o.cold ? { ...golden, base: page } : null,
+			...this.o.extra,
 		};
 		return {
 			module, kernelId: site.kernel.id, dir: DIR, base: this.o.base, netWorker: this.#net, extra,
@@ -160,8 +164,10 @@ export class Session extends EventTarget {
 
 	async #open(module: WebAssembly.Module): Promise<void> {
 		let mine: Machine | null = null;
+		this.#opening = true;
 		const m = await this.o.open({ ...this.#options(module), onCreate: (x) => this.#listen(mine = this.machine = x) });
 		if (mine !== this.machine) throw new Error("the machine was closed during its start");
+		this.#opening = false;
 		const { how, why } = m.report!;
 		this.how = how;
 		this.why = why ?? null;
@@ -174,7 +180,11 @@ export class Session extends EventTarget {
 		// Until the copy has its own identity, nobody uses it.
 		this.#emit("step", "name");
 		const r = await m.exec(`${SNAPSHOT} new`);
-		if (r.exitCode !== 0) this.#emit("log", `web-snapshot new: exit ${r.exitCode}: ${r.stderr}`);
+		if (r.exitCode === 0) return;
+		// The copy has no identity of its own. A cold boot from the same disk makes one.
+		this.#emit("log", `web-snapshot new: exit ${r.exitCode}: ${r.stderr}`);
+		this.#close();
+		return this.#open(module);
 	}
 
 	#listen(m: Machine): void {
@@ -191,7 +201,7 @@ export class Session extends EventTarget {
 
 	#note(n: Note): void {
 		if (n.t === "other-image") this.#other = n.sha256;
-		else if (n.t === "disk") this.#emit("step", n.golden ? "memory" : "boot");
+		else if (n.t === "disk" && this.#opening) this.#emit("step", n.golden ? "memory" : "boot");
 		else if (n.t === "golden") this.#emit("progress", { done: n.done, all: n.all });
 		else if (n.t === "no-golden") this.#emit("log", `the ready machine of the site is not used: ${n.why}`);
 		this.#emit("note", n);
@@ -235,7 +245,7 @@ export class Session extends EventTarget {
 
 	/** A quiet guest: put it to sleep if the page is hidden for long, or save it while it goes on. */
 	async #watch(): Promise<void> {
-		const m = this.machine, s = m?.stats, now = Date.now(), after = this.o.sleepAfterMs ?? 5 * 60_000, hidden = this.#hiddenSince;
+		const m = this.machine, s = m?.stats, now = Date.now(), after = this.o.sleepAfterMs ?? 10 * 60_000, hidden = this.#hiddenSince;
 		// A guest that works is not stopped.
 		if (!m || this.state !== "running" || m.state !== "running" || !s || s.sessions || s.quietSince === null) return;
 		const quiet = now - Math.max(s.quietSince, this.#typedAt);
@@ -251,11 +261,18 @@ export class Session extends EventTarget {
 		await this.keep().catch((e) => this.#emit("log", `keep: ${(e as Error).message}`));
 	}
 
+	/** The page stores the screen with the machine. */
+	async #beforeSave(): Promise<void> {
+		const work: Promise<unknown>[] = [];
+		this.#emit("save", (p: Promise<unknown>) => work.push(p));
+		await Promise.allSettled(work);
+	}
+
 	/** Save the machine and let it go on. */
 	async keep(): Promise<void> {
 		const m = this.machine;
 		if (!m || this.state !== "running") throw new Error(`the machine is ${this.state}`);
-		this.#emit("save");
+		await this.#beforeSave();
 		await m.freeze();
 		await m.resume();
 	}
@@ -267,7 +284,7 @@ export class Session extends EventTarget {
 		this.#set("saving");
 		try {
 			await m.exec(`${SNAPSHOT} pre`);
-			this.#emit("save");
+			await this.#beforeSave();
 			await m.suspend();
 			this.#set("asleep");
 		} catch (e) {

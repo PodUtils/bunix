@@ -2,8 +2,12 @@
 // The small notes of the page: the settings of the user, which image the
 // machine has, and the last screen. All can be lost without harm: the disk
 // itself says which image it needs.
+//
+// The browser writes localStorage some seconds late, so a killed browser
+// loses the newest notes. The screen must be as new as the saved machine, so
+// it is a file.
 
-import { DISK_PATH, type Site } from "./site.ts";
+import { DIR, DISK_PATH, type Site } from "./site.ts";
 import type { FilesOrder, FilesReport } from "./files-worker.ts";
 import { DiskControl } from "../../disk/src/control.ts";
 
@@ -12,16 +16,12 @@ export interface Notes {
 	relay: string[] | null;
 	/** The image of the machine on the disk. */
 	image: Site["image"] | null;
-	/** The screen of a machine that sleeps. */
-	screen: string | null;
 	/** Questions that the user answered. */
 	asked: Record<string, true>;
-	/** Bytes given back, for the status line of a machine that goes on in a new page. */
-	started: number | null;
 }
 
 const KEY = "bunix.";
-const DEFAULTS: Notes = { relay: null, image: null, screen: null, asked: {}, started: null };
+const DEFAULTS: Notes = { relay: null, image: null, asked: {} };
 
 export function getNote<K extends keyof Notes>(k: K): Notes[K] {
 	try {
@@ -39,6 +39,20 @@ export function setNote<K extends keyof Notes>(k: K, v: Notes[K]): void {
 	} catch {
 		// The storage is full or off.
 	}
+}
+
+const screenFile = async (): Promise<FileSystemFileHandle> =>
+	(await (await navigator.storage.getDirectory()).getDirectoryHandle(DIR, { create: true })).getFileHandle("screen", { create: true });
+
+/** Store the text of the terminal, for a page that goes on with the saved machine. */
+export async function keepScreen(text: string): Promise<void> {
+	const w = await (await screenFile()).createWritable();
+	await w.write(text);
+	await w.close();
+}
+
+export async function keptScreen(): Promise<string> {
+	return screenFile().then(async (f) => (await f.getFile()).text()).catch(() => "");
 }
 
 type Order = { t: "look"; file: Blob } | { t: "import"; file: Blob } | { t: "erase" };

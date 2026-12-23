@@ -4,13 +4,15 @@
 // the first one then saves it and lets go. A tab that does not answer (the
 // browser froze it) loses the lock.
 
-const LOCK = "bunix-machine", CHANNEL = "bunix-machine";
+const LOCK = "bunix-machine";
+export const CHANNEL = "bunix-machine";
 /** A tab that works answers at once. */
 const ANSWER_MS = 1500;
 /** Saving can take long on a slow disk. */
 const SAVE_MS = 90_000;
 
-type Word = { t: "ask" } | { t: "wait" };
+/** `force`: the lock is taken. The worker of the kernel hears it too, also when its page stands still (vm-worker.ts). */
+type Word = { t: "ask" } | { t: "wait" } | { t: "force" };
 
 export class Claim {
 	#free!: () => void;
@@ -74,7 +76,9 @@ export class Claim {
 		try {
 			return (await got)!;
 		} catch {
-			return (await Claim.#hold({ steal: true }, onAsk, onLost))!;
+			const claim = (await Claim.#hold({ steal: true }, onAsk, onLost))!;
+			c.postMessage({ t: "force" } satisfies Word);
+			return claim;
 		} finally {
 			clearTimeout(late);
 			c.close();

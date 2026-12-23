@@ -2,12 +2,13 @@
 # SPDX-License-Identifier: 0BSD
 # Build the site: a directory that any static host can serve.
 #
-#   app/build.sh [sdk|page|golden|all]   (default: all)
+#   app/build.sh [sdk|page|golden|tests|all]   (default: all)
 #
 #   sdk     the patched copy of the SDK's source, and codec.wasm
 #   page    the scripts and the page, then the site without a golden machine
 #           or with the one that is in $WORK/golden
 #   golden  start the machine once in a browser, and keep it as the golden one
+#   tests   the scripts that only the tests need
 #   all     sdk, page, golden, and page again with the golden machine
 #
 #   UNKERNEL_SRC   a git checkout of upstream unkernel at the pin (not changed)
@@ -59,6 +60,11 @@ step_page() {
 	node "$here/pack.ts"
 }
 
+# For the tests: the scripts that the site itself does not have.
+step_tests() {
+	bundle "$work/tools" "tools-worker=$here/test/tools-worker.ts" "system-worker=$here/test/system-worker.ts"
+}
+
 step_golden() {
 	: "${CHROME:?set CHROME}"
 	rm -rf "$work/golden"
@@ -70,6 +76,7 @@ case "${1:-all}" in
 sdk) step_sdk ;;
 page) step_page ;;
 golden) step_golden ;;
+tests) step_tests ;;
 all) step_sdk; rm -rf "$work/golden"; step_page; step_golden; step_page ;;
-*) sed -n '3,11s/^# \{0,1\}//p' "$0" >&2; exit 64 ;;
+*) sed -n '3,14s/^# \{0,1\}//p' "$0" >&2; exit 64 ;;
 esac

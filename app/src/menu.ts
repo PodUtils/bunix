@@ -6,7 +6,7 @@ import { DiskControl } from "../../disk/src/control.ts";
 import type { App } from "./main.ts";
 import type { Session } from "./session.ts";
 import { DISK_PATH, imageRecord } from "./site.ts";
-import { getNote, onFiles, saveMachine, setNote } from "./store.ts";
+import { getNote, keepScreen, onFiles, saveMachine, setNote } from "./store.ts";
 import { ask, dialog, dropNotice, el, notice, pickFile, show } from "./ui.ts";
 import { MSG, NO_RELAY, size } from "./words.ts";
 
@@ -129,7 +129,7 @@ export class Menu {
 		this.app.session?.end();
 		this.app.session = null;
 		this.app.screen?.clear();
-		setNote("screen", null);
+		await keepScreen("");
 		this.app.steps.begin(title, "unknown");
 		this.app.steps.at("disk");
 		await run();

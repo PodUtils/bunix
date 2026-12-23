@@ -13,7 +13,7 @@ import type { NetReport } from "./net-worker.ts";
 import { Session, type SessionOptions } from "./session.ts";
 import { DISK_PATH, loadSite, type Config, type Site } from "./site.ts";
 import { Status } from "./status.ts";
-import { dropExport, getNote, setNote } from "./store.ts";
+import { dropExport, getNote, keepScreen, keptScreen, setNote } from "./store.ts";
 import { Screen } from "./terminal.ts";
 import { cover, el, notice, dropNotice, show, showProblems, showWarnings, Steps } from "./ui.ts";
 import { updatePage, watchInstall } from "./update.ts";
@@ -23,6 +23,8 @@ import { MSG, NO_RELAY, refusedText, size, whyFailed } from "./words.ts";
 interface TestHooks {
 	machine?: Partial<MachineOptions>;
 	session?: Partial<SessionOptions>;
+	/** More plain data for the hooks of the kernel's worker. */
+	extra?: object;
 }
 
 export class App {
@@ -106,10 +108,10 @@ export class App {
 		this.session?.end();
 		const first = !(await findDisk(DISK_PATH).catch(() => null));
 		this.steps.begin(first ? "Linux starts for the first time" : "Linux starts", "unknown");
-		if (first) setNote("screen", null);
+		if (first) await keepScreen("");
 		const s = this.session = new Session({
 			site: this.site, config: this.config, page: this.page, base: this.base, relay: this.relay, open: (o) => Machine.open(o),
-			image: first ? null : getNote("image"), onImage: (i) => setNote("image", i), machine: this.hooks.machine, ...how, ...this.hooks.session,
+			image: first ? null : getNote("image"), onImage: (i) => setNote("image", i), machine: this.hooks.machine, extra: this.hooks.extra, ...how, ...this.hooks.session,
 		});
 		this.#listen(s);
 		await s.start();
@@ -135,7 +137,7 @@ export class App {
 			if (this.session === s) fn((e as CustomEvent<T>).detail);
 		});
 		on<Parameters<Steps["at"]>[0]>("step", (x) => {
-			if (x === "ready") return this.#ready(s);
+			if (x === "ready") return void this.#ready(s);
 			this.steps.at(x);
 			if (document.body.dataset.view !== "machine") return;
 			// A machine that starts again after a fault or a restart.
@@ -148,9 +150,9 @@ export class App {
 		on<MachineStats>("stats", (x) => this.status.machine(x));
 		on<NetReport>("net", (r) => this.#net(r));
 		on<string>("state", (x) => this.#state(s, x));
-		on<void>("save", () => setNote("screen", this.screen?.save() ?? null));
+		on<(p: Promise<unknown>) => void>("save", (add) => add(keepScreen(this.screen?.save() ?? "")));
 		on<string>("off", (why) => {
-			setNote("screen", null);
+			void keepScreen("");
 			this.screen?.clear();
 			if (why === "off") return this.menu.off(MSG.off);
 			notice("again", why === "restart" ? MSG.restart : MSG.fault);
@@ -158,12 +160,11 @@ export class App {
 		on<Error>("fail", (e) => this.fail(e));
 	}
 
-	#ready(s: Session): void {
-		const t = this.#terminal(), text = getNote("screen");
+	async #ready(s: Session): Promise<void> {
+		const t = this.#terminal();
 		show("machine");
 		t.fit();
-		if (s.how === "resumed" && text) t.write(text);
-		setNote("screen", null);
+		if (s.how === "resumed") t.write(await keptScreen());
 		s.machine?.resize(t.size.cols, t.size.rows);
 		t.focus();
 		this.status.start(s);
@@ -201,5 +202,9 @@ const app = new App();
 el("start").onclick = () => void app.start();
 el("on").onclick = () => void app.start();
 el("take").onclick = () => void app.takeOver();
+el("cover").onclick = () => {
+	void app.session?.wake();
+	app.screen?.focus();
+};
 el("again").onclick = () => (app.claim ? void app.start() : location.reload());
 app.load().catch((e: Error) => showProblems(MSG.failed, [{ id: "load", stops: true, text: whyFailed(e, navigator.onLine), steps: [] }], `${e.stack}\n${app.log.join("\n")}`));

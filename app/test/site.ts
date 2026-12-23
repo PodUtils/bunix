@@ -38,6 +38,8 @@ export class TestSite {
 	asked: string[] = [];
 	/** Refuse all requests: no network. */
 	down = false;
+	/** Answer 503 for these paths. */
+	refuse: (path: string) => boolean = () => false;
 	options: Options;
 
 	constructor(o: Options = {}) {
@@ -51,6 +53,7 @@ export class TestSite {
 			first: (req, res, path) => {
 				if (this.down) return !!req.socket.destroy();
 				this.asked.push(path);
+				if (this.refuse(path)) return !!res.writeHead(503).end();
 				return this.options.first?.(req, res, path) ?? false;
 			},
 			onSent: (path, n) => this.sent.set(path, (this.sent.get(path) ?? 0) + n),
@@ -141,7 +144,7 @@ export class Tab {
 		return this.p.evaluate(`(() => { const b = bunix.screen?.term.buffer.active; let t = ""; for (let i = 0; b && i < b.length; i++) t += (b.getLine(i)?.translateToString(true) ?? "") + "\\n"; return t.trimEnd(); })()`);
 	}
 
-	async waitText(re: RegExp, timeout = 30_000): Promise<string> {
+	async waitText(re: RegExp, timeout = 90_000): Promise<string> {
 		for (const end = Date.now() + timeout; ;) {
 			const t = await this.text();
 			if (re.test(t)) return t;

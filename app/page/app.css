@@ -70,3 +70,5 @@ dialog::backdrop { background: rgb(0 0 0 / 45%); }
 .bad { color: var(--bad); }
 @media (max-width: 34rem) { .menu li { grid-template-columns: 1fr; gap: 0; } }
 @media (prefers-reduced-motion: no-preference) { #step-list li[data-s=now]::before { animation: blink 1.2s steps(2, jump-none) infinite; } @keyframes blink { to { opacity: .2; } } }
+#term .xterm-viewport { background: transparent !important; }
+.xterm { --vscode-scrollbar-shadow: transparent; }

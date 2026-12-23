@@ -120,6 +120,14 @@ def table():
                 1 << 16 | ((32 << sf) - 1) << 10, bits((2, 24), 16))
     row("fp-format", 0x1ee24000, "dn", 1 << 15)
     row("fp-move", 0x9eae0000, "dn", 1 << 16)
+    # Integer SIMD immediates have a split 8-bit field and two vector widths.
+    for name, modes in (("vector-move-imm", (0, 2, 4, 6, 8, 10, 12, 13, 14)),
+                        ("vector-logic-imm", (1, 3, 5, 7, 9, 11))):
+        row(name, 0x0f000400, "d", 0x600703e0, bits(modes, 12))
+    row("nop", NOP)
+    # The twelve named barrier domains cover loads, stores and full barriers.
+    for opcode in (0xd503309f, 0xd50330bf):
+        row("barrier", opcode, options=bits((1, 2, 3, 5, 6, 7, 9, 10, 11, 13, 14, 15), 8))
     # Integer reductions accept 8B, 16B, 4H, 8H and 4S.
     for size, wide in ((0, 0), (0, 1), (1, 0), (1, 1), (2, 1)):
         base = 0x0e300800 | size << 22 | wide << 30
@@ -255,13 +263,10 @@ def guest(cases, control=False):
     a.w(0xd4000001)
     for load in (True, False):
         a.at("load" if load else "dump")
-        single = a.ldr if load else a.str
-        for j in range(3):
-            if load:
+        if load:
+            for j, reg in enumerate(SYS):
                 a.ldr(1, 0, NZ + 8 * j)
-                a.w(SYS[j] | 1)
-            else:
-                a.w((SYS[j] | 1 << 21) | 30 - 1) if False else None
+                a.w(reg | 1)
         if not load:
             a.str(1, 0, 8)
             a.w(0xd53bd041)
@@ -355,15 +360,16 @@ def batch(args, cases, directory):
             check(group[:mid])
             check(group[mid:])
             return
+        usable = {engine: valid(result) for engine, result in results.items()}
         if len(group) > 1:
             for engine, result in results.items():
-                if not valid(result):
+                if not usable[engine]:
                     raise RuntimeError(f"{engine} failed batch starting with {group[0]}: "
                                        f"status={result[0]} bytes={len(result[1])} {result[2]}")
         for i, (name, w, inputs) in enumerate(info):
             frames, errors = {}, []
             for engine, result in results.items():
-                if valid(result):
+                if usable[engine]:
                     s = result[1][2 * SIZE * i:2 * SIZE * (i + 1)]
                     frames[engine] = bytes((a - 65) * 16 + b - 65 for a, b in zip(s[::2], s[1::2]))
                 else:

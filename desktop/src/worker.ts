@@ -26,6 +26,8 @@ export class DesktopDevices {
 	#can = new Set<string>();
 	#kernel: KernelInstance | null = null;
 	#ring: DamageRing | null = null;
+	/** A port that has not greeted yet. */
+	#next: MessagePort | null = null;
 	/** The last place of the pointer, 0 to 1. */
 	#at: { x: number; y: number } | null = null;
 	/** The last change of the sound card, for a page that comes later. */
@@ -45,6 +47,7 @@ export class DesktopDevices {
 				this.#post(this.#sound);
 			},
 			onChunk: ({ data, format }) => {
+				if (!this.#port) return;
 				const copy = data.slice() as Uint8Array<ArrayBuffer>;
 				this.#post({ t: "samples", pcm: pcm(format), data: copy }, [copy.buffer]);
 			},
@@ -82,11 +85,15 @@ export class DesktopDevices {
 
 	/** The page shows the desktop on this port. Another port replaces it. */
 	connect(port: MessagePort): void {
-		this.#port?.close();
-		this.#port = null;
+		// The last one that asks has it, also when an earlier one greets later.
+		this.#next?.close();
+		this.#next = port;
+		this.#detach();
 		const shared = (globalThis as { crossOriginIsolated?: boolean }).crossOriginIsolated;
 		port.postMessage({ t: "hello", version: VERSION, can: ["screen", "cursor", "input", "sound", "agent", "windows", ...(shared ? ["shared"] : [])] } satisfies ToPage);
 		port.onmessage = ({ data }: MessageEvent<ToGuest>) => {
+			if (this.#next !== port) return;
+			this.#next = null;
 			// The page has read the version and closes the port too.
 			if (refuse(data)) return port.close();
 			this.#port = port;
@@ -96,6 +103,13 @@ export class DesktopDevices {
 			port.onmessage = ({ data }: MessageEvent<ToGuest>) => this.#take(data);
 			this.#all();
 		};
+	}
+
+	/** Nobody looks: no pixels and no sound are copied. */
+	#detach(): void {
+		this.#port?.close();
+		this.#port = this.#ring = null;
+		this.#can = new Set();
 	}
 
 	#post(m: ToPage, transfer: Transferable[] = []): void {
@@ -181,6 +195,10 @@ export class DesktopDevices {
 				this.#agent?.close();
 				if (m.on) void this.#dial();
 				return;
+			case "bye":
+				this.#wantAgent = false;
+				this.#agent?.close();
+				return this.#detach();
 			case "agent-data": return void this.#agentWriter?.write(m.data).catch(() => {});
 		}
 	}

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: 0BSD
 // The entry of the kernel's worker.
 
+import { CodedError } from "../../mem/src/codes.ts";
 import { serveVm, type WorkerHooks } from "../../mem/src/serve-vm.ts";
 import { machineHooks, type Extra } from "./disks.ts";
 
@@ -18,7 +19,10 @@ serveVm({
 	...machine,
 	async openData(cfg, log) {
 		const { desktop } = cfg.extra as Extra;
-		if (desktop) devices = (await import(desktop) as { desktopHooks: Devices }).desktopHooks;
+		// Before the disk is open. Without its devices the machine cannot start, and a saved one does not fit: try again later, and lose nothing.
+		if (desktop) devices = (await import(desktop).catch((e: Error) => {
+			throw new CodedError("content-missing", `the devices of the desktop: ${e.message}`);
+		}) as { desktopHooks: Devices }).desktopHooks;
 		return machine.openData!(cfg, log);
 	},
 	options: (cfg) => devices?.options(cfg) ?? {},

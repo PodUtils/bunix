@@ -6,6 +6,7 @@
 import { domButtonToLinux, domCodeToLinux } from "unkernel-sdk/core/input.ts";
 import { Agent } from "./agent.ts";
 import { InputLine } from "./line.ts";
+import { words } from "./words.ts";
 import { Keyboard } from "./keys.ts";
 import { makePainter, type Painter } from "./painter.ts";
 import { DamageRing, refuse, VERSION, type Rect, type Screen, type ToGuest, type ToPage } from "./protocol.ts";
@@ -15,6 +16,8 @@ import { Speaker } from "./speaker.ts";
 const WHEEL_STEP = 100;
 /** The guest has no picture for this long: then the page shows none either. */
 const BLANK_MS = 500;
+/** Ctrl+Alt+End opens the settings of the page. */
+const SETTINGS = (e: KeyboardEvent) => e.code === "End" && e.ctrlKey && e.altKey;
 /** Linux key codes. */
 const KEY_V = 47, KEY_INSERT = 110;
 /** Above this many pixels the guest draws at the size of CSS pixels, because its CPU is slow. */
@@ -25,6 +28,8 @@ export type Size = "auto" | "small" | "big";
 const SIZES: Record<Size, number> = { auto: 1, small: 0.8, big: 1.25 };
 
 export interface ViewOptions {
+	/** What goes to full screen: an element around the box with all that lies over the picture. */
+	frame?: HTMLElement;
 	painter?: "auto" | "webgl2" | "2d";
 	/** Called after each drawing, with the parts that changed. For the tests. */
 	onDraw?: (rects: readonly Rect[], at: number) => void;
@@ -56,6 +61,10 @@ export class DesktopView extends EventTarget {
 	#closed = false;
 	#wheel = 0;
 	#keys = new Keyboard((code, down) => this.#key(code, down), domCodeToLinux);
+	/** Buttons that the user holds. */
+	#buttons = new Set<number>();
+	/** The last picture of the pointer, for another scale. */
+	#pointer: (ToPage & { t: "cursor" })["cursor"] = null;
 	#line = new InputLine((m) => this.#post(m));
 	#watch: ResizeObserver;
 	#asked = "";
@@ -66,6 +75,8 @@ export class DesktopView extends EventTarget {
 		super();
 		this.box = box;
 		this.#o = o;
+		box.setAttribute("role", "application");
+		box.setAttribute("aria-label", words.screen);
 		this.onDraw = o.onDraw;
 		this.agent = new Agent({
 			write: (data) => this.#post({ t: "agent-data", data }),
@@ -85,6 +96,7 @@ export class DesktopView extends EventTarget {
 		this.#listen();
 		this.#watch = new ResizeObserver(() => this.resize());
 		this.#watch.observe(box);
+		this.#watchScale();
 	}
 
 	// --- the picture ---------------------------------------------------------
@@ -137,6 +149,7 @@ export class DesktopView extends EventTarget {
 		this.#keys.cancel();
 		this.#line.clear();
 		this.#post({ t: "release" });
+		this.#post({ t: "bye" });
 		this.#port?.close();
 		this.#port = null;
 	}
@@ -202,6 +215,7 @@ export class DesktopView extends EventTarget {
 	}
 
 	#cursor(c: (ToPage & { t: "cursor" })["cursor"]): void {
+		this.#pointer = c;
 		if (!c) return void (this.box.style.cursor = "default");
 		const px = document.createElement("canvas");
 		px.width = c.width;
@@ -220,6 +234,16 @@ export class DesktopView extends EventTarget {
 		px.getContext("2d")!.putImageData(image, 0, 0);
 		const dpr = this.#scale(), url = px.toDataURL();
 		this.box.style.cursor = `image-set(url(${url}) ${dpr}x) ${Math.round(c.hotX / dpr)} ${Math.round(c.hotY / dpr)}, default`;
+	}
+
+	/** The window went to a display with another scale, and its size in CSS pixels stayed. */
+	#watchScale(): void {
+		matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`).addEventListener("change", () => {
+			if (this.#closed) return;
+			this.#watchScale();
+			this.resize();
+			this.#cursor(this.#pointer);
+		}, { once: true, signal: this.#stop.signal });
 	}
 
 	/** Pixels of the guest for each CSS pixel. */
@@ -260,6 +284,12 @@ export class DesktopView extends EventTarget {
 		const on = <K extends keyof HTMLElementEventMap>(type: K, fn: (e: HTMLElementEventMap[K]) => void, passive = false) => b.addEventListener(type, fn, { signal, passive });
 		on("keydown", (e) => {
 			if (e.code === "F11") return; // Full screen, of the browser.
+			if (SETTINGS(e)) {
+				// The way out for a person without a mouse: Linux gets the Tab key.
+				e.preventDefault();
+				e.stopPropagation();
+				return void this.dispatchEvent(new CustomEvent("settings"));
+			}
 			const paste = !e.repeat && !e.altKey && ((e.code === "KeyV" && (e.ctrlKey || e.metaKey)) || (e.code === "Insert" && e.shiftKey));
 			if (paste && this.agent.up) this.#line.paste(e.code === "KeyV" ? KEY_V : KEY_INSERT, () => this.#pasted(!this.agent.holds));
 			const copy = (e.ctrlKey || e.metaKey) && !e.altKey && (["c", "x"].includes(e.key.toLowerCase()) || e.code === "Insert");
@@ -269,19 +299,18 @@ export class DesktopView extends EventTarget {
 			e.stopPropagation();
 		});
 		on("keyup", (e) => {
+			if (e.code === "F11") return;
 			if (this.#keys.event(e, false)) e.preventDefault();
 			e.stopPropagation();
 		});
+		// Another window: the element keeps the focus, and no "blur" comes to it.
+		b.ownerDocument.defaultView?.addEventListener("blur", () => this.#letGo(), { signal });
 		b.ownerDocument.addEventListener("paste", (e) => {
 			if (b.ownerDocument.activeElement !== b) return;
 			e.preventDefault();
 			void this.#paste(e.clipboardData);
 		}, { signal });
-		on("blur", () => {
-			this.#keys.flush();
-			// Behind a paste that still waits for its text.
-			this.#line.send({ t: "release" });
-		});
+		on("blur", () => this.#letGo());
 		on("pointermove", (e) => this.#move(e));
 		on("pointerdown", (e) => {
 			b.focus({ preventScroll: true });
@@ -292,6 +321,11 @@ export class DesktopView extends EventTarget {
 		on("mousedown", (e) => this.#button(e, true));
 		on("mouseup", (e) => {
 			this.#button(e, false);
+		});
+		// The browser took the pointer: no "mouseup" comes.
+		for (const t of ["pointercancel", "lostpointercapture"] as const) on(t, () => {
+			for (const code of this.#buttons) this.#line.send({ t: "button", code, down: false });
+			this.#buttons.clear();
 		});
 		on("contextmenu", (e) => e.preventDefault());
 		on("wheel", (e) => {
@@ -327,8 +361,17 @@ export class DesktopView extends EventTarget {
 		const code = domButtonToLinux(e.button);
 		if (code === undefined) return;
 		e.preventDefault();
+		// The same button up two times: after "lostpointercapture".
+		if (!down && !this.#buttons.has(code)) return;
+		this.#buttons[down ? "add" : "delete"](code);
 		this.#move(e, true);
 		this.#send({ t: "button", code, down });
+	}
+
+	/** The page lost the keyboard: no key stays down in the guest. The "release" goes behind a paste that still waits for its text. */
+	#letGo(): void {
+		this.#keys.flush();
+		this.#line.send({ t: "release" });
 	}
 
 	/** The answer for a paste whose text did not come: the guest gets the key, or not. */
@@ -362,7 +405,8 @@ export class DesktopView extends EventTarget {
 
 	/** Full screen, with the keys that a browser keeps for itself in a window. */
 	async fullScreen(): Promise<void> {
-		await this.box.requestFullscreen();
+		// With the questions and the settings of the page, which lie over the picture.
+		await (this.#o.frame ?? this.box).requestFullscreen();
 		await (navigator as { keyboard?: { lock?(): Promise<void> } }).keyboard?.lock?.().catch(() => {});
 		this.box.focus();
 	}

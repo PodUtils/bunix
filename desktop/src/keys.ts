@@ -124,6 +124,7 @@ export async function guessLayout(): Promise<Layout> {
 	const found = map && map.size ? matchLayout(map) : null;
 	if (found) return found;
 	const [lang, region] = (navigator.language || "en-US").toLowerCase().split("-");
+	if (region === "ch" && lang === "fr") return layouts.find((l) => l.layout === "ch" && l.variant === "fr")!;
 	const id = lang === "en" ? (region === "gb" ? "gb" : "us") : lang === "de" && region === "ch" ? "ch" : ({ sv: "se", nb: "no", da: "dk", cs: "cz", uk: "ua" } as Record<string, string>)[lang!] ?? lang!;
 	return layouts.find((l) => l.layout === id) ?? layouts[0]!;
 }

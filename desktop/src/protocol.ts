@@ -63,6 +63,8 @@ export type ToGuest =
 	| { t: "wheel"; clicks: number }
 	/** Send the whole picture again (without shared memory). */
 	| { t: "all" }
+	/** The page shows the desktop no more. The devices and the programs of the guest stay. */
+	| { t: "bye" }
 	/** Let go of all keys and buttons: the page lost the focus. */
 	| { t: "release" }
 	/** Connect to the agent of the guest, again and again until it answers. */

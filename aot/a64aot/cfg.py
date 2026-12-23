@@ -141,7 +141,9 @@ class Image:
     def select(self, hot):
         """Find functions and block entries for the selected word addresses."""
         self.hot = hot
-        heads = [pc for pc in sorted(self.hot) if pc - 4 not in self.hot or self.insn(pc - 4).op in ENDS]
+        # Each function has its own graph, including a fall-through entry.
+        heads = [pc for pc in sorted(self.hot)
+                 if pc in self.funcs or pc - 4 not in self.hot or self.insn(pc - 4).op in ENDS]
         out = {}
         for pc in heads:
             f = self.owner(pc)

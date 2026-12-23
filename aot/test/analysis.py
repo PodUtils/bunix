@@ -2,12 +2,15 @@
 """Regression tests for dataflow and profile selection."""
 
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from a64aot.cfg import Block
+from asm import elf
+from a64aot.cfg import Block, Image
+from a64aot.elf import Elf
 from a64aot.dec import decode
 from a64aot.flow import Flow
 from a64aot.profile import Profile
@@ -28,6 +31,19 @@ class AnalysisTest(unittest.TestCase):
 		f = SimpleNamespace(order=order, blocks={b.pc: b for b in order}, loops={})
 		flow = Flow(f)
 		self.assertIsNone(flow.kind_in[join.pc], "TST and CMP reach the same B.CS")
+
+	def test_hot_code_across_function_boundary(self):
+		start = 0x400000
+		second = start + 4
+		# NOP falls through to a second function with its own entry.
+		code = bytes.fromhex("1f2003d5 c0035fd6")
+		data = second.to_bytes(8, "little")
+		with tempfile.TemporaryDirectory() as tmp:
+			path = Path(tmp, "guest")
+			path.write_bytes(elf(start, [(start, code, 5, 0), (0x500000, data, 6, 0)]))
+			image = Image(Elf(path))
+			self.assertEqual(image.keys, [start, second])
+			self.assertEqual([f.start for f in image.select({start, second})], image.keys)
 
 	def test_counts_of_both_page_images(self):
 		profile = Profile([])

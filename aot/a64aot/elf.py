@@ -7,7 +7,8 @@ import struct
 class Elf:
     def __init__(self, path):
         self.path = path
-        d = self.d = open(path, "rb").read()
+        with open(path, "rb") as stream:
+            d = self.d = stream.read()
         if d[:4] != b"\x7fELF" or d[4] != 2 or struct.unpack_from("<H", d, 18)[0] != 183:
             raise ValueError(f"{path}: not an aarch64 ELF file")
         self.entry, phoff, shoff = struct.unpack_from("<QQQ", d, 24)

@@ -121,37 +121,38 @@ export async function session(options, log = console.error) {
 	const references = await locked(() => nativeOutputs(targets, names, env, log));
 
 	const records = [];
-	const one = async (target, checks, round) => {
+	const one = async (target, checks, round, lockWaitMs) => {
 		log(`round ${round + 1}, ${target.spec.name}`);
-		const result = await locked(async (lockWaitMs) => {
-			const loadBefore = loads();
-			const r = await runOnce(target, checks, { profile, stealMax: common.stealMax / 100, references, log });
-			return { ...r, lockWaitMs, loadBefore, loadAfter: loads() };
-		});
-		const record = { ...common, target: { ...target.spec, ids: target.ids }, round, order: records.length, ...result };
+		const loadBefore = loads();
+		const result = await runOnce(target, checks, { profile, stealMax: common.stealMax / 100, references, log });
+		const record = { ...common, target: { ...target.spec, ids: target.ids }, round, order: records.length, ...result, lockWaitMs, loadBefore, loadAfter: loads() };
 		const file = join(out, `${String(records.length).padStart(3, "0")}-${target.spec.name.replace(/[^a-z0-9.=-]+/gi, "_")}.json`);
 		writeFileSync(file, `${JSON.stringify(record, null, 1)}\n`);
 		records.push(record);
 	};
 
 	// ABBA: each target runs first as often as last, so a slow drift of the
-	// host does not favour one of them.
+	// host does not favour one of them. One lock covers a round, so the runs that
+	// the report compares are neighbours in time.
 	for (let round = 0; round < repeats; round++)
-		for (const t of round % 2 ? [...targets].reverse() : targets) await one(t, names, round);
+		await locked(async (waited) => {
+			for (const t of round % 2 ? [...targets].reverse() : targets) await one(t, names, round, waited);
+		});
 
 	// Replace the discarded samples with new runs of the same group of checks.
 	// A run that failed is not repeated: a failure is a result.
 	for (let extra = 0; extra < maxExtra; extra++) {
-		let ran = false;
+		const todo = [];
 		for (const t of extra % 2 ? [...targets].reverse() : targets) {
 			const mine = records.filter((r) => r.target.name === t.spec.name).flatMap((r) => r.samples);
 			const short = new Set(mine.filter((s) => s.discarded && mine.filter((x) => x.id === s.id && good(x)).length < repeats).map((s) => s.group));
 			const again = names.filter((n) => short.has(n));
-			if (!again.length) continue;
-			ran = true;
-			await one(t, again, repeats + extra);
+			if (again.length) todo.push([t, again]);
 		}
-		if (!ran) break;
+		if (!todo.length) break;
+		await locked(async (waited) => {
+			for (const [t, again] of todo) await one(t, again, repeats + extra, waited);
+		});
 	}
 	return { out, records };
 }

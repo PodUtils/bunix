@@ -62,7 +62,8 @@ export function fromBackend(backend: NetBackend, resolve?: Transport["resolve"])
 				onClose: (error) => {
 					if (over) return;
 					over = true;
-					ev.closed(error && fail(error));
+					if (error) return ev.closed(fail(error));
+					ev.closed(conn.buffered ? new NetError("ECONNRESET", "the target closed before it took each byte", "relay-lost") : null);
 				},
 			});
 			return {

@@ -11,7 +11,7 @@
 import type { CreateKernelOptions, KernelInstance } from "unkernel-sdk/core/instance.ts";
 import type { SoundSink, SoundState } from "unkernel-sdk/core/sound.ts";
 import type { VsockConnection } from "unkernel-sdk/core/vsock.ts";
-import { AGENT_PORT, DamageRing, type Rect, type ToGuest, type ToPage } from "./protocol.ts";
+import { AGENT_PORT, WINDOWS_PORT, DamageRing, type Rect, type ToGuest, type ToPage } from "./protocol.ts";
 
 const FIRST_SIZE = { width: 1280, height: 720, dpi: 96 };
 
@@ -24,6 +24,8 @@ export class DesktopDevices {
 	#agentWriter: WritableStreamDefaultWriter<Uint8Array> | null = null;
 	#wantAgent = false;
 	#dialing = false;
+	/** The relay called before the page was there. */
+	#windows: VsockConnection | null = null;
 
 	/** What createKernel() needs. */
 	options(): Pick<CreateKernelOptions, "gpu" | "display" | "sound" | "onInput"> {
@@ -48,7 +50,24 @@ export class DesktopDevices {
 		gpu.onScanout = () => this.#screen();
 		gpu.onFlush = (r) => this.#damage(r);
 		gpu.onCursor = () => this.#cursor();
+		void this.#listen(kernel);
 		if (this.#port) this.#all();
+	}
+
+	async #listen(kernel: KernelInstance): Promise<void> {
+		for await (const c of kernel.vsock!.listen(WINDOWS_PORT)) {
+			this.#windows?.close();
+			this.#windows = c;
+			this.#giveWindows();
+		}
+	}
+
+	#giveWindows(): void {
+		const c = this.#windows;
+		if (!c || !this.#port) return;
+		this.#windows = null;
+		const m: ToPage = { t: "windows", readable: c.readable, writable: c.writable as WritableStream<Uint8Array> };
+		this.#post(m, [m.readable, m.writable] as unknown as Transferable[]);
 	}
 
 	/** The page shows the desktop on this port. Another port replaces it. */
@@ -67,6 +86,7 @@ export class DesktopDevices {
 		this.#screen();
 		this.#cursor();
 		this.#input();
+		this.#giveWindows();
 	}
 
 	#input(): void {

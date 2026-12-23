@@ -6,6 +6,8 @@ import type { SoundEvent, SoundFormat, SoundState } from "unkernel-sdk/core/soun
 
 /** The vsock port of the guest's desktop agent (guest/agent.c). */
 export const AGENT_PORT = 1030;
+/** The vsock port of the page that the relay of the windows calls (wlandr --link vsock:2:1023). */
+export const WINDOWS_PORT = 1023;
 
 export type ToGuest =
 	/** The size of the picture in pixels, and pixels for each inch. */
@@ -35,6 +37,8 @@ export type ToPage =
 	| { t: "chunk"; data: Uint8Array<ArrayBuffer>; format: SoundFormat; state: SoundState }
 	| { t: "agent"; up: boolean }
 	| { t: "agent-data"; data: Uint8Array }
+	/** The relay of the windows called: its stream. A new one replaces the last. */
+	| { t: "windows"; readable: ReadableStream<Uint8Array>; writable: WritableStream<Uint8Array> }
 	/** The guest reads the keyboard and the pointer. */
 	| { t: "input"; keyboard: boolean; pointer: boolean };
 

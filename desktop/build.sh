@@ -56,7 +56,7 @@ step_part() {
 step_lab() {
 	mkdir -p "$out/lab"
 	bundle "$out/lab" "lab=$here/lab/lab.ts" "lab-worker=$here/lab/lab-worker.ts" "net-worker=$here/../app/src/net-worker.ts" "cpu-worker=$sdk/js/web/web-cpu-entry.ts"
-	cp "$here/lab/index.html" "$work/codec.wasm" "$out/lab/"
+	cp "$here/lab/index.html" "$work/codec.wasm" "$NODE_PATH_DIR/wland/dist/wland.wasm" "$out/lab/"
 	cp "$UNKERNEL_WASM" "$out/lab/unkernel.wasm"
 }
 

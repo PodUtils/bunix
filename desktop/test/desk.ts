@@ -6,7 +6,7 @@
 // Environment: CHROME, PLAYWRIGHT, WORK (a real disk), OUT (build.sh), IMAGE
 // (an erofs image with its .id beside it).
 
-import { rmSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { Browser, type Page } from "../../mem/test/browser.ts";
 import { serve, type TestServer } from "../../mem/test/serve.ts";
@@ -44,6 +44,8 @@ export interface DeskOptions {
 	/** The memory limit of the browser's cgroup. */
 	limitMiB?: number;
 	args?: string[];
+	/** More of the address of the page. */
+	query?: string;
 }
 
 export class Desk {
@@ -68,7 +70,7 @@ export class Desk {
 		if (paint) p.set("paint", paint);
 		if (relay) p.set("relay", relay);
 		if (cmd) p.set("cmd", cmd);
-		return `http://127.0.0.1:${this.server.port}/index.html?${p}`;
+		return `http://127.0.0.1:${this.server.port}/index.html?${p}${this.o.query ? `&${this.o.query}` : ""}`;
 	}
 
 	async start(): Promise<void> {
@@ -89,6 +91,33 @@ export class Desk {
 		const f = await this.eval<string | null>("lab.failed");
 		if (f) throw new Error(`the machine did not start: ${f}\n${(await this.eval<string[]>("lab.log")).join("\n")}`);
 		return this.eval("lab.times");
+	}
+
+	/** Memory of the browser in MiB: `tab` is the process of the page, `all` is every process of this browser. Private and shared memory, no files. */
+	memory(): { tab: number; all: number } {
+		let tab = 0, all = 0;
+		for (const p of this.browser.pids()) {
+			try {
+				const s = readFileSync(`/proc/${p}/status`, "utf8"), n = (k: string) => Number(new RegExp(`^${k}:\\s+(\\d+)`, "m").exec(s)?.[1] ?? 0) / 1024;
+				all += n("RssAnon");
+				tab = Math.max(tab, n("RssAnon") + n("RssShmem"));
+			} catch {
+				// It ended.
+			}
+		}
+		return { tab, all: all + Number(/^shmem (\d+)/m.exec(readFileSync(`${this.browser.cgroup}/memory.stat`, "utf8"))?.[1] ?? 0) / 1048576 };
+	}
+
+	/** MiB of memory that programs of the guest hold: what is not available. */
+	async guestUsed(): Promise<number> {
+		return Number(await this.sh("awk '/MemTotal/{t=$2}/MemAvailable/{a=$2}END{print (t-a)/1024}' /proc/meminfo"));
+	}
+
+	/** MiB that the page fetched of the image. */
+	fetched(): number {
+		let n = 0;
+		for (const [p, h] of this.server.hits) if (p.startsWith("/img/")) n += h.bytes;
+		return n / 1048576;
 	}
 
 	eval<T>(js: string): Promise<T> {

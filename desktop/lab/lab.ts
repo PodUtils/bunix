@@ -14,9 +14,9 @@ const q = new URLSearchParams(location.search), dec = new TextDecoder();
 const num = (k: string, d: number) => Number(q.get(k) ?? d);
 const t0 = performance.now();
 
-class Lab {
+export class Lab {
 	machine: Machine | null = null;
-	view = new DesktopView(document.getElementById("desk")!, { painter: (q.get("paint") ?? "auto") as "auto", onDraw: (r, at) => this.#drawn(r, at) });
+	view = new DesktopView(document.getElementById("desk")!, { painter: (q.get("paint") ?? "auto") as "auto", onDraw: (r, at) => this.drawn(r, at) });
 	console = "";
 	log: string[] = [];
 	failed: string | null = null;
@@ -28,7 +28,7 @@ class Lab {
 	frames = 0;
 	#waits: { from: number; area: Rect | null; done: (at: number) => void }[] = [];
 
-	#drawn(rects: readonly Rect[], at: number): void {
+	drawn(rects: readonly Rect[], at: number): void {
 		this.frames++;
 		if (this.recording) this.draws.push({ at, rects });
 		this.#waits = this.#waits.filter((w) => {
@@ -84,6 +84,27 @@ class Lab {
 		return r.stdout + (r.stderr ? `\n[stderr] ${r.stderr}` : "") + (r.exitCode ? `\n[exit ${r.exitCode}]` : "");
 	}
 
+	/** The part of this time in which the guest worked, 0 to 1. */
+	async busy(ms: number): Promise<number> {
+		type T = { idle: number; now: number };
+		const a = await this.machine!.ask<T>("idle");
+		await new Promise((r) => setTimeout(r, ms));
+		const b = await this.machine!.ask<T>("idle");
+		return 1 - (b.idle - a.idle) / (b.now - a.now);
+	}
+
+	/** Wait until the guest works less than `most` of the time for `ms`. Gives the page's time when that began. */
+	async calm(ms = 1500, most = 0.2, timeoutMs = 240_000): Promise<number> {
+		const step = 250, end = performance.now() + timeoutMs;
+		for (let since = 0; ;) {
+			const t = performance.now(), b = await this.busy(step);
+			if (b > most) since = 0;
+			else since ||= t;
+			if (since && performance.now() - since >= ms) return since;
+			if (performance.now() > end) throw new Error("the guest does not come to rest");
+		}
+	}
+
 	/** Pixels of the picture, as the guest drew them: BGRX. */
 	pixels(r: Rect): number[] {
 		const s = this.view.screen!, out: number[] = [], p = s.pixels!;
@@ -98,5 +119,6 @@ class Lab {
 const touches = (a: Rect, b: Rect) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 
 const lab = new Lab();
+if (q.has("wl")) void import("./wl.ts").then((m) => m.start(lab));
 (window as unknown as { lab: Lab }).lab = lab;
 lab.start().catch((e: Error) => (lab.failed = `${e.name}: ${e.message}`));

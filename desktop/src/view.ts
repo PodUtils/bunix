@@ -31,6 +31,7 @@ export class DesktopView extends EventTarget {
 	/** The guest reads the keyboard and the pointer. */
 	input = { keyboard: false, pointer: false };
 	onDraw: ViewOptions["onDraw"];
+	onWindows: ((readable: ReadableStream<Uint8Array>, writable: WritableStream<Uint8Array>) => void) | null = null;
 	#o: ViewOptions;
 	#port: MessagePort | null = null;
 	#ring: DamageRing | null = null;
@@ -103,6 +104,7 @@ export class DesktopView extends EventTarget {
 				this.agent.reset(m.up);
 				return void this.dispatchEvent(new CustomEvent("agent", { detail: m.up }));
 			case "agent-data": return this.agent.receive(m.data);
+			case "windows": return this.onWindows?.(m.readable, m.writable);
 			case "input":
 				this.input = { keyboard: m.keyboard, pointer: m.pointer };
 				return void this.dispatchEvent(new CustomEvent("input-ready", { detail: this.input }));

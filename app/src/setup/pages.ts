@@ -3,7 +3,7 @@
 // real radio buttons and check boxes, so the keyboard and a screen reader
 // work without more code.
 
-import { band, hem, logo, swatch } from "../../../design/src/samples.ts";
+import { logo, shots } from "../../../design/src/samples.ts";
 import type { Feature } from "../release.ts";
 import { size } from "../words.ts";
 import { addedBytes, closure, GROUPS } from "./catalog.ts";
@@ -80,9 +80,9 @@ function cards(name: string, label: string, all: Card[], value: string, pick: (i
 }
 
 function system(w: Wizard): View {
-	const t = text.system, all = Object.entries(w.release.systems).map(([id, s]): Card => {
+	const t = text.system, shot = shots(Object.keys(w.release.systems)), all = Object.entries(w.release.systems).map(([id, s]): Card => {
 		const c = w.cost({ system: id, features: [] }), words = systemWords(id, s.title);
-		return { id, title: `${words.title}${s.version ? ` ${s.version}` : ""}`, line: words.line, foot: t.origin(size(c.parts), words.project), picture: swatch(id), logo: logo(id), recommended: id === w.release.system };
+		return { id, title: `${words.title}${s.version ? ` ${s.version}` : ""}`, line: words.line, foot: t.origin(size(c.parts), words.project), ...(shot ? { picture: shot(id) } : {}), logo: logo(id), recommended: id === w.release.system };
 	});
 	const pick = (id: string) => {
 		w.set({ system: id });
@@ -137,7 +137,7 @@ export function featureList({ all, chosen, pick, bytes }: FeatureChoice, update:
 		} });
 		const r = rows[id] = { box, size: h("span", { id: `${at}-size` }), needs: h("span", { className: "card-foot", id: `${at}-needs` }) };
 		return h("label", { className: "feature" }, box,
-			h("span", { className: "card-text" }, h("span", { className: "card-title", id: `${at}-name` }, f.title), h("span", { className: "card-line", id: `${at}-line` }, f.line), r.needs), h("span", { className: "feature-size" }, r.size, band(id)));
+			h("span", { className: "card-text" }, h("span", { className: "card-title", id: `${at}-name` }, f.title), h("span", { className: "card-line", id: `${at}-line` }, f.line), r.needs), h("span", { className: "feature-size" }, r.size));
 	};
 	const groups = GROUPS.map((g) => ({ g, ids: ids.filter((id) => all[id]!.group === g) })).filter((x) => x.ids.length).map(({ g, ids: mine }) => h("fieldset", { className: "features" }, h("legend", {}, text.groups[g]), mine.map(row)));
 	draw();
@@ -167,7 +167,6 @@ function pc(w: Wizard): View {
 		i.oninput = () => {
 			const good = goodName(i.value);
 			w.setting({ [id]: i.value });
-			if (id === "title") hem({ system: w.recipe.system, name: i.value }, border);
 			if (good) i.removeAttribute("aria-invalid");
 			else i.setAttribute("aria-invalid", "true");
 			// The reason stands where the help was, and a screen reader hears it with the field.
@@ -176,7 +175,7 @@ function pc(w: Wizard): View {
 		return i;
 	};
 	const numbers = (all: number[], usual: number, words: (n: number) => string) => all.map((n) => ({ value: n === usual ? "" : String(n), text: n === usual ? t.usual(words(n)) : words(n) }));
-	const border = hem({ system: w.recipe.system, name: s.title }), number = (k: "memoryMiB" | "diskGiB") => (v: string) => w.setting({ [k]: v ? Number(v) : null });
+	const number = (k: "memoryMiB" | "diskGiB") => (v: string) => w.setting({ [k]: v ? Number(v) : null });
 	const own = (v: string) => (w.sets ? t.ownHelp(w.name, hostName(v)) : t.ownOnly(w.name));
 	const disks = [...new Set([8, 16, w.system.diskGiB, 64, 128])].sort((a, b) => a - b);
 	return {
@@ -189,7 +188,6 @@ function pc(w: Wizard): View {
 				w.sets && field("pc-zone", t.zone, select("pc-zone", z.all.map((x) => ({ value: x, text: zoneWords(x) })), s.zone, (v) => w.setting({ zone: v }))),
 				w.sets && w.desktop && field("pc-keyboard", t.keyboard, select("pc-keyboard", Object.entries(KEYBOARDS).map(([value, name]) => ({ value, text: name })), s.keyboard, (v) => w.setting({ keyboard: v })), t.keyboardHelp),
 			),
-			border, h("p", { className: "quiet" }, t.hem),
 			h("details", { id: "pc-more" }, h("summary", {}, t.more), h("div", { className: "fields" },
 				field("pc-memory", t.memory, select("pc-memory", numbers(sizes.all, sizes.usual, memory), s.memoryMiB && s.memoryMiB !== sizes.usual ? String(s.memoryMiB) : "", number("memoryMiB")), t.memoryHelp),
 				field("pc-disk", t.disk, select("pc-disk", numbers(disks, w.system.diskGiB, (n) => `${n} GB`), s.diskGiB && s.diskGiB !== w.system.diskGiB ? String(s.diskGiB) : "", number("diskGiB")), t.diskHelp),

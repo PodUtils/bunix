@@ -8,10 +8,9 @@
 
 :root {
 	color-scheme: light;
-	/* The page is the table, and the cloth lies on it. */
 	--ground: #eeefea; --field: #f7f7f2; --raised: #fbfbf8; --line: #cfd0c7;
 	--ink: #21292b; --soft: #525b5b; --go: #1f4c56; --go-over: #173c45; --go-ink: #f6f3ea; --bad: #9a3b2e; --warn: #75520d;
-	/* The two threads of the mark. */
+	/* The two colours of the mark. */
 	--warp: #1f4650; --weft: #8a4a55;
 	--shade: 0 1px 2px rgb(33 41 43 / 18%), 0 8px 24px rgb(33 41 43 / 14%);
 

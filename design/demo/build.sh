@@ -11,4 +11,4 @@ mkdir -p "$out"
 cat "$here"/css/tokens.css "$here"/css/base.css "$here"/css/setup.css "$here"/css/machine.css "$here/demo/demo.css" |
 	"$esb" --loader=css --minify --legal-comments=inline >"$out/bunix.css"
 node "$here/demo/page.ts" "$out"
-cp "$here/mark/icon.svg" "$here"/fonts/*.woff2 "$here/fonts/OFL.txt" "$out/"
+cp "$here/mark/icon.svg" "$here"/fonts/*.woff2 "$here/fonts/OFL.txt" "$here"/shots/*.webp "$out/"

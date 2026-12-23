@@ -6,11 +6,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { DYES } from "../src/draft.ts";
 
 type Theme = Record<string, string>;
 const root = join(import.meta.dirname, ".."), css = readFileSync(join(root, "css/tokens.css"), "utf8");
-const json = JSON.parse(readFileSync(join(root, "tokens.json"), "utf8")) as { light: Theme; dark: Theme; dyes: Record<string, string[]>; terminal: Record<"light" | "dark", { background: string; foreground: string; colors: string[] }> };
+const json = JSON.parse(readFileSync(join(root, "tokens.json"), "utf8")) as { light: Theme; dark: Theme; terminal: Record<"light" | "dark", { background: string; foreground: string; colors: string[] }> };
 /** The custom properties of a block that starts with `head`. */
 const block = (head: string): Theme => { const at = css.indexOf(head), body = css.slice(at, css.indexOf("}", at)); return Object.fromEntries([...body.matchAll(/--([\w-]+): (#[0-9a-f]{6});/g)].map((m) => [m[1]!, m[2]!])); };
 
@@ -21,7 +20,6 @@ test("the style sheet and the table have the same colours", () => {
 	assert.deepEqual(block(":root {"), json.light);
 	assert.deepEqual(block(":root[data-theme=dark] {"), json.dark);
 	assert.deepEqual(block(":root:not([data-theme=light]) {"), json.dark);
-	assert.deepEqual(DYES, json.dyes);
 });
 
 test("text can be read: 4.5 to 1", () => {

@@ -11,12 +11,12 @@
 // tab that stood still learns of its loss later than it goes on, so before it
 // deletes or writes something it asks who has the lock of the machine.
 
-import { faultOf, type Code } from "../../mem/src/codes.ts";
+import { CodedError, faultOf, type Code } from "../../mem/src/codes.ts";
 
 /** A tab that works answers at once. */
 const ANSWER_MS = 1500;
-/** Saving can take long on a slow disk. */
-const SAVE_MS = 90_000;
+/** Saving can take long on a slow disk. When the user allows the end of the programs, it has less time. */
+const SAVE_MS = 90_000, LOSE_MS = 15_000;
 /** The wait for a tab that changes or deletes the files at this moment. Longer: it stands still. */
 export const FILES_MS = 20_000;
 
@@ -85,7 +85,7 @@ export class Claim {
 		this.#channel.onmessage = ({ data }: MessageEvent<Word>) => {
 			if (data.t !== "ask" && data.t !== "want") return;
 			this.#channel.postMessage({ t: "wait" } satisfies Word);
-			this.#asked = this.#asked.then(async () => {
+			const answer = async () => {
 				if (!this.held) return;
 				try {
 					await onAsk(data.t === "ask");
@@ -94,7 +94,10 @@ export class Claim {
 					return;
 				}
 				this.release();
-			});
+			};
+			// A save that does not end must not hold up the user who knows that it is lost.
+			if (data.t === "ask") void answer();
+			else this.#asked = this.#asked.then(answer);
 		};
 	}
 
@@ -137,7 +140,7 @@ export class Claim {
 				};
 				resolve();
 			})) as Promise<void>;
-			all.catch((e) => (this.held ? reject(late.aborted ? new KeptError(null) : e) : resolve()));
+			all.catch((e) => (this.held ? reject(late.aborted ? new CodedError("disk-in-use", "another tab deletes this machine, or stands still") : e) : resolve()));
 		});
 	}
 
@@ -188,7 +191,7 @@ export class Claim {
 			if (data.t !== "wait" || answered) return;
 			answered = true;
 			clearTimeout(late);
-			late = setTimeout(() => stop.abort(), SAVE_MS);
+			late = setTimeout(() => stop.abort(), lose ? LOSE_MS : SAVE_MS);
 		};
 		const got = Claim.#hold(name, { signal: stop.signal }, onAsk, onLost);
 		c.postMessage({ t: lose ? "ask" : "want", n } satisfies Word);
@@ -196,7 +199,8 @@ export class Claim {
 			return await got;
 		} catch (e) {
 			if (!stop.signal.aborted) throw e;
-			if (!lose) throw kept;
+			// The yes of the user was for the tab that had the machine then. A tab that stood still in its turn lost the turn.
+			if (!lose || !(await holds(`turn ${name}`))) throw kept;
 			return await Claim.#hold(name, { steal: true }, onAsk, onLost);
 		} finally {
 			clearTimeout(late);

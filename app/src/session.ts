@@ -152,12 +152,6 @@ export class Session extends EventTarget {
 		this.#set("starting");
 		this.#emit("step", "kernel");
 		try {
-			// A page with a newer protocol cannot run the old kernel worker. The machine keeps its image and its disk.
-			if (this.system.protocol < PROTOCOL) {
-				if (!this.o.newest) throw new CodedError("content-offline", "the machine needs the new release, and the site did not answer");
-				await this.#renew();
-			}
-			if (run !== this.#run) return;
 			await this.#open(run);
 			if (run !== this.#run) return;
 			if (this.record.state !== "ready") await this.#record.change((r) => this.o.machines.made(r));
@@ -463,6 +457,15 @@ export class Session extends EventTarget {
 		this.#leaving = true;
 		// A save that runs now.
 		await this.#queue;
+		// A start that is on its way: what it goes on from comes only when it runs.
+		if (this.state === "starting" && !lose) await new Promise<void>((go) => {
+			const on = () => {
+				if (this.state === "starting") return;
+				this.removeEventListener("state", on);
+				go();
+			};
+			this.addEventListener("state", on);
+		});
 		// Without a machine the guest has just ended, and there is nothing to save.
 		if (this.machine && this.state === "running") try {
 			await this.sleep();

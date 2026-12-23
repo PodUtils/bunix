@@ -20,7 +20,7 @@ import { digestOf, isDigest, parseRelease, type Digest, type Release } from "./r
 export type MachineId = string;
 
 export interface MachineRecord {
-	format: 2;
+	format: 1;
 	id: MachineId;
 	/** `making`: no user worked with it yet. `gone`: the user erased it, and its files are on their way out. */
 	state: "making" | "ready" | "gone";
@@ -50,7 +50,9 @@ const releaseFile = (d: Digest): string => `release-${d}.json`, OLD_NAMES = ["re
 type Dir = FileSystemDirectoryHandle;
 type Listed = Dir & { keys(): AsyncIterable<string> };
 
-const TOP = "machines", RECORD = "machine.json", FORMAT = 2;
+const TOP = "machines", RECORD = "machine.json";
+/** Older pages of the site read the same records, for machines that only they can run. One record with another number, or with another state than theirs, makes them blind for all. */
+const FORMAT = 1;
 /** The wait for a change by another tab. Longer: that tab stands still. */
 const CHANGE_MS = 20_000;
 export const diskRef = (id: MachineId): DiskRef => ({ machine: id });
@@ -121,9 +123,14 @@ export class Machines {
 		if (text === null) return null;
 		// A power cut can leave an empty file. Its disk is still there, so this is no cut work that anybody may remove.
 		if (!text) throw Object.assign(new Error(`machine ${id}: an empty record`), { code: "disk-damaged", detail: "the record of the machine is empty", machine: id });
-		const r = JSON.parse(text) as MachineRecord;
-		// The first test version: it had no numbers of the visits, and other names for the files of the releases (#text).
-		if ((r.format as number) === 1) Object.assign(r, { format: FORMAT, visits: { resumed: 0, started: 0 } });
+		let r: MachineRecord;
+		try {
+			r = JSON.parse(text) as MachineRecord;
+		} catch {
+			throw Object.assign(new Error(`machine ${id}: a damaged record`), { code: "disk-damaged", detail: "the record of the machine is damaged", machine: id });
+		}
+		// The first test version had no numbers of the visits, and other names for the files of the releases (#text).
+		r.visits ??= { resumed: 0, started: 0 };
 		const fault = (code: Code) => Object.assign(new Error(`machine ${id}: format ${r.format}`), { code, detail: `the record has the format ${r.format}`, machine: id });
 		if (r.format !== FORMAT) throw fault("disk-unsupported");
 		return r;
@@ -163,8 +170,10 @@ export class Machines {
 		return this.#locked(r.id, async () => {
 			const now = await this.get(r.id);
 			if (!now || now.state === "gone") throw new CodedError("state", "this machine is erased");
+			// Another tab had the machine in the meantime, also if it is here again.
+			if (now.release !== r.release) throw new CodedError("state", "the machine has another release now");
 			if (file) await this.#write(r.id, file.name, file.text);
-			const next = { ...r, ...change }, dir = await this.#dir(r.id), named = [next.release, next.previous].filter((d) => d !== null), have = new Set<string>();
+			const next = { ...now, ...change }, dir = await this.#dir(r.id), named = [next.release, next.previous].filter((d) => d !== null), have = new Set<string>();
 			for await (const n of (dir as Listed).keys()) have.add(n);
 			// The first test version had them under other names.
 			for (const d of named) if (!have.has(releaseFile(d))) {

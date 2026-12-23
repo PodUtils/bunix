@@ -167,19 +167,6 @@ test("a new kernel comes only at a clean end, and stays when the guest has answe
 	assert.equal(w.made[2]!.o.kernelId, next.systems.test!.kernel);
 });
 
-test("a page with a newer protocol gives an old machine the new release at its start, and never says that it must go", async () => {
-	const { release: next } = await release({ kernel: "kernel 2" }), w = await world({ newest: next }), old = w.s.release.systems.test!;
-	old.protocol--;
-	await w.s.start();
-	await w.at(1);
-	assert.deepEqual([w.made.length, w.s.state, w.made[0]!.o.kernelId, w.s.record.previous], [1, "running", next.systems.test!.kernel, null]);
-	// Without the site: try again later, and lose nothing.
-	const off = await world();
-	off.s.release.systems.test!.protocol--;
-	await off.s.start();
-	assert.deepEqual([off.made.length, off.s.state, off.events.at(-1)], [0, "failed", "fail content-offline"]);
-});
-
 for (const [what, setup, code] of [
 	["does not start", (m) => (m.fail.open = "guest-fault"), "guest-fault"],
 	["never answers", (m) => (m.bad.ready = "never"), "guest-silent"],
@@ -321,6 +308,28 @@ test("a machine that cannot be saved for another tab stays and runs on, until th
 		m.fail.suspend = "disk-full";
 		await w.s.leave(true);
 		assert.deepEqual([m.did.at(-1), w.s.state], ["close", "gone"]);
+	}
+});
+
+test("another tab wants the machine while it starts: it gets it after the start, with a save, and at once if the user allows the loss", async () => {
+	for (const lose of [false, true]) {
+		let go: () => void = () => {};
+		const w = await world({ session: { open: async (x) => {
+			const m = new FakeMachine(x);
+			w.made.push(m);
+			x.onCreate?.(m as unknown as Machine);
+			await new Promise<void>((r) => (go = r));
+			m.report = { how: "resumed" };
+			return m as unknown as Machine;
+		} } });
+		void w.s.start();
+		await settle();
+		const leave = w.s.leave(lose);
+		await settle();
+		assert.equal(w.s.state, lose ? "gone" : "starting");
+		go();
+		await leave;
+		assert.deepEqual([w.made[0]!.did.includes("suspend"), w.made[0]!.did.at(-1), w.s.state], [!lose, "close", "gone"]);
 	}
 });
 

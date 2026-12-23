@@ -8,7 +8,6 @@ import { persistDisks } from "../../disk/src/place.ts";
 import { faultOf, type Code, type Fault } from "../../mem/src/codes.ts";
 import { storageRoot } from "../../mem/src/files.ts";
 import { Machine, type MachineOptions, type MachineStats } from "../../mem/src/machine.ts";
-import { PROTOCOL } from "../../mem/src/protocol.ts";
 import { whichBrowser } from "./browser.ts";
 import { freeSpace, judge, probe, type Problem } from "./checks.ts";
 import { alone, Claim, holds, KeptError } from "./claim.ts";
@@ -227,8 +226,6 @@ export class App {
 		const has = await (async () => (fresh || await this.machines.enter(id)) && this.machines.startWith(id, (d) => this.content.release(d)))().catch((e) => {
 			if (this.claim === claim) throw e;
 		});
-		// A page with a newer protocol cannot start this machine without the release of the site.
-		if (has && has.release.systems[has.record.system]!.protocol < PROTOCOL) this.newest ??= await this.content.release(this.site.release).catch(() => null);
 		// Another tab took the machine in the meantime.
 		if (this.claim !== claim) return;
 		// It was erased before this tab got it.

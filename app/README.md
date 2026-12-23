@@ -140,6 +140,7 @@ node --test app/test/unit/*.test.ts       # no browser
 app/build.sh tests                        # scripts that only the tests use
 export OUT=app/dist WORK=app/.work TEST_WORK=/a/real/disk DEBS=/a/directory
 node app/test/e2e.ts [CASE...]            # first tabs refuse park job resume power broken
+node app/test/sessions.ts [SECONDS] [SEED]  # random lives of a machine in several tabs, no browser
 node app/test/again.ts [WAY...]           # later visits: reload tab window term kill
 node app/test/files.ts [CASE...]          # saved files
 node app/test/limits.ts [CASE...]         # edge headers pieces full memory update

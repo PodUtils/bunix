@@ -5,7 +5,7 @@ import { CodedError } from "../../../mem/src/codes.ts";
 import { alone, Claim, holds, KeptError } from "../../src/claim.ts";
 
 /** The waits of claim.ts, made short: 1.5 s for an answer, 90 s for a save. */
-const real = globalThis.setTimeout, limit = AbortSignal.timeout, short = (ms: number) => (ms >= 90_000 ? 400 : ms === 20_000 ? 1500 : ms === 1500 ? 100 : ms);
+const real = globalThis.setTimeout, limit = AbortSignal.timeout, short = (ms: number) => (ms >= 90_000 || ms === 15_000 ? 400 : ms === 20_000 ? 1500 : ms === 1500 ? 100 : ms);
 beforeEach(() => {
 	globalThis.setTimeout = ((f: () => void, ms = 0) => real(f, short(ms))) as typeof setTimeout;
 	AbortSignal.timeout = (ms) => limit(short(ms));
@@ -172,7 +172,7 @@ test("a tab that deletes the files and stands still: the next one says so, and l
 	const name = `m${n++}`;
 	void navigator.locks.request(`files ${name}`, () => new Promise(() => {}));
 	await wait(10);
-	await assert.rejects(Claim.take(name, async () => {}, () => {}), KeptError);
+	await assert.rejects(Claim.take(name, async () => {}, () => {}), { code: "disk-in-use" });
 	await wait(20);
 	assert.equal(await navigator.locks.request(name, { ifAvailable: true }, async (l) => !!l), true);
 });
@@ -192,4 +192,26 @@ test("a tab that stood still while another one took the lock finds that out befo
 	assert.equal(await a!.alone(async () => { deleted = true; }), false);
 	assert.equal(deleted, false);
 	a!.release();
+});
+
+test("a yes of the user is for the tab of that moment: a tab that stood still in its turn takes nothing from the next owner", async (t) => {
+	const name = `m${n++}`, query = navigator.locks.query.bind(navigator.locks);
+	const a = await Claim.take(name, () => new Promise(() => {}), () => {});
+	// When its time for the force comes, the turn is with another tab.
+	t.mock.method(navigator.locks, "query", async () => {
+		const q = await query();
+		return { ...q, held: q.held!.map((l) => (l.name === `turn ${name}` ? { ...l, clientId: "another tab" } : l)) };
+	});
+	await assert.rejects(Claim.takeOver(name, async () => {}, () => {}, true), KeptError);
+	assert.ok(a!.held);
+	a!.release();
+});
+
+test("the user who allows the loss does not wait for a save that never ends", async () => {
+	const name = `m${n++}`, a = await Claim.take(name, (lose) => (lose ? Promise.resolve() : new Promise(() => {})), () => {});
+	const first = assert.rejects(Claim.takeOver(name, async () => {}, () => {}), KeptError);
+	await first;
+	const t0 = Date.now(), b = await Claim.takeOver(name, async () => {}, () => {}, true);
+	assert.ok(Date.now() - t0 < 100 && b!.held && !a!.held);
+	b!.release();
 });

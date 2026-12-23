@@ -182,13 +182,18 @@ export class PackFile implements Base {
 	async load(c: number, use: (data: Uint8Array) => void): Promise<void> {
 		const i = this.#find(c);
 		if (this.#where[i] !== c) throw new Error(`the file has no cluster ${c}`);
-		const n = popcount(this.#mask[i]!) * BLOCK, have = this.#ready.findIndex((r) => r.i === i);
-		if (have >= 0) {
+		const n = popcount(this.#mask[i]!) * BLOCK, ready = (): boolean => {
+			const have = this.#ready.findIndex((r) => r.i === i);
+			if (have < 0) return false;
 			const [r] = this.#ready.splice(have, 1);
 			this.#ready.push(r!);
-			return use(this.#c.u8.subarray(r!.at, r!.at + n));
-		}
+			use(this.#c.u8.subarray(r!.at, r!.at + n));
+			return true;
+		};
+		if (ready()) return;
 		const raw = await this.#record(i), k = this.#c, p = k.buffers[0]!;
+		// Another read of the same cluster can have it now.
+		if (ready()) return;
 		// No wait from here on: the buffers are for one record at a time.
 		k.u8.set(raw, p);
 		const r = getHeader(k, p);

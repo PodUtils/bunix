@@ -148,7 +148,7 @@ export class CachedImage implements BlockBase {
 	/** Chunk -> its fetch in flight. The promise does not reject. */
 	#pending = new Map<number, Promise<void>>();
 	#error: unknown;
-	/** performance.now() of the last byte from the network. */
+	/** performance.now() of the last byte from the network. Wrong bytes do not count. */
 	#lastByte = 0;
 	/** Requests that run, and those that wait for a place: the ones of the guest first. */
 	#running = 0;
@@ -395,6 +395,7 @@ export class CachedImage implements BlockBase {
 		} catch (e) {
 			reader?.cancel();
 			this.#error = e;
+			if (e instanceof CodedError && e.code === "content-damaged") this.#lastByte = 0;
 			if (!this.#closed) this.#log(`image: bytes ${start} to ${stop - 1}: ${(e as Error)?.message ?? e}`);
 			// The chunk in work has only a part of its bytes.
 			if (slot) this.ram.drop(c);

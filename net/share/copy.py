@@ -121,6 +121,7 @@ def copy(code, work, record, retry):
 	box = posixpath.join(posixpath.dirname(remote), ".bunix-copy-" + record["id"])
 	temp = posixpath.join(box, "part")
 	d, p, dst = map(quote, (box, temp, remote))
+	parent = quote(posixpath.dirname(remote) or ".")
 	if get:
 		if os.path.lexists(local):
 			info = local.lstat()
@@ -150,10 +151,12 @@ def copy(code, work, record, retry):
 		if status in ("linked", "finished"):
 			if remote_sum(code, remote) != check:
 				fail("The destination has a different SHA-256 sum.")
+			# The link can exist even if the previous flush failed.
+			login(code, f"sync -- {dst} {parent}")
 			if status == "linked":
-				login(code, f"rm -- {p} && rmdir -- {d}")
+				login(code, f"rm -- {p} && rmdir -- {d} && sync -- {parent}")
 			else:
-				login(code, f"test ! -d {d} || rmdir -- {d}")
+				login(code, f"test ! -d {d} || (rmdir -- {d} && sync -- {parent})")
 			return
 		if status != "free":
 			fail("The destination already exists.")
@@ -185,8 +188,9 @@ def copy(code, work, record, retry):
 		# Hard links publish a complete file and fail if another writer got there first.
 		os.link(part, local)
 	else:
-		login(code, f"ln -T -- {p} {dst}")
-		login(code, f"rm -- {p} && rmdir -- {d}")
+		# A matching digest can still be in the guest's page cache.
+		login(code, f"sync -- {p} && ln -T -- {p} {dst} && sync -- {parent}")
+		login(code, f"rm -- {p} && rmdir -- {d} && sync -- {parent}")
 
 
 def main(args):

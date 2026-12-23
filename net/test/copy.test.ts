@@ -58,10 +58,17 @@ for line in pathlib.Path(sys.argv[1]).read_text(encoding="utf-8").splitlines():
 		if os.environ.get("LOSE_REPLY"):
 			sys.exit(69)
 `);
+		writeFileSync(path.join(dir, "sync"), `#!/bin/sh
+for file do
+	if [ "$FAIL_DIR_SYNC" = 1 ] && [ -d "$file" ]; then exit 1; fi
+done
+exec /bin/sync "$@"
+`, { mode: 0o700 });
 		const trace = path.join(dir, "offsets");
-		const run = (args: string[], fault: "none" | "cut" | "cleanup" | "damage" | "reply" = "none") => spawnSync("python3", [script, ...args], {
+		const run = (args: string[], fault: "none" | "cut" | "cleanup" | "damage" | "reply" | "flush" = "none") => spawnSync("python3", [script, ...args], {
 			cwd: pc, encoding: "utf8", timeout: 10_000,
 			env: { ...process.env, BUNIX_CODE: "test", GUEST: guest, DOUBLE: double, TRACE: trace,
+				PATH: `${dir}:${process.env.PATH}`, FAIL_DIR_SYNC: fault === "flush" ? "1" : "0",
 				CUT: fault === "cut" ? "1" : "0", LOSE_CLEANUP: fault === "cleanup" ? "1" : "",
 				BAD_COPY: fault === "damage" ? "1" : "", LOSE_REPLY: fault === "reply" ? "1" : "" },
 		});
@@ -98,6 +105,15 @@ for line in pathlib.Path(sys.argv[1]).read_text(encoding="utf-8").splitlines():
 		assert.ok(occupied.status !== null && occupied.status !== 0);
 		assert.equal(readFileSync(target, "utf8"), "work already here");
 		if (direction === "put") {
+			const failedSync = run(["put", src, "flush check"], "flush");
+			assert.equal(failedSync.status, 1, "an upload succeeded after its directory flush failed");
+			assert.doesNotMatch(failedSync.stdout, /Verified SHA-256/);
+			const pending = readdirSync(pc).find((s) => s.startsWith(".bunix-copy-"))!;
+			assert.equal(run(["resume", pending], "flush").status, 1);
+			const written = readFileSync(trace, "utf8");
+			assert.equal(run(["resume", pending]).status, 0);
+			assert.equal(readFileSync(trace, "utf8"), written);
+			assert.equal(sum(readFileSync(path.join(guest, "flush check"))), sum(data));
 			const late = run(["put", src, "second copy"], "cleanup");
 			assert.ok(late.status !== null && late.status !== 0);
 			assert.equal(sum(readFileSync(path.join(guest, "second copy"))), sum(data));

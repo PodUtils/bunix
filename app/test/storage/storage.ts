@@ -132,6 +132,48 @@ P`, "user", 280_000);
 			wisp.kill();
 		}
 	},
+	/** The dialog as a user sees it: wrong numbers, then a limit, less memory and a larger disk. */
+	async dialog({ t, say, dir }) {
+		const text = (id: string) => page<string>(t, `document.getElementById("${id}").innerText`), shot = (n: string) => t.p.screenshot({ path: `${dir}-${n}.png` });
+		const open = async () => {
+			await t.p.click("#m-more");
+			await t.p.click("[data-do=memory]");
+			await t.p.waitForFunction("document.getElementById('d-storage').open", null, { timeout: 10_000 });
+		};
+		await open();
+		await shot("storage");
+		say(`${await text("st-pc")} | ${await text("st-advice")} | ${(await text("st-parts")).split("\n").join(" ")} | ${await text("st-sum")} | ${await text("st-least")}`);
+		assert.equal(await text("st-ok"), "Use it");
+		for (const [id, bad, good, want] of [["st-drive", "0.5", "20", /from [\d.]+ to 256/], ["st-disk", "3", "64", /can only grow/]] as const) {
+			await t.p.fill(`#${id}`, bad);
+			await t.p.click("#st-ok");
+			assert.match(await text("st-bad"), want);
+			assert.equal(await page(t, "document.getElementById('d-storage').open"), true, "nothing is used after a wrong number");
+			await t.p.fill(`#${id}`, good);
+		}
+		await t.p.selectOption("#st-memory", "other");
+		await t.p.fill("#st-memory-own", "100");
+		assert.match(await text("st-advice"), /from 256 to 3584/);
+		await t.p.fill("#st-memory-own", "300");
+		assert.equal(await text("st-ok"), "Use it and restart Linux");
+		await t.must("echo kept > /home/user/kept; sync");
+		await page(t, "globalThis.old = bunix.session.machine");
+		await t.p.click("#st-ok");
+		await t.p.waitForFunction("bunix.session.machine && bunix.session.machine !== old && bunix.session.state === 'running'", null, { timeout: 60_000 });
+		const got = await t.must("grep MemTotal /proc/meminfo; df -BG --output=size / | tail -1; cat /home/user/kept; cat /sys/fs/ext4/*/errors_count | sort -u");
+		say(`after it: ${got.split("\n").map((l) => l.replace(/\s+/g, " ")).join(" | ")}; record ${JSON.stringify(await page(t, "({ m: bunix.session.record.memoryMiB, s: bunix.session.record.storage })"))}`);
+		const [mem, size, kept, errors] = got.split("\n").map((l) => l.trim());
+		assert.ok(Number(mem!.replace(/\D/g, "")) < 304 * 1024 && Number(mem!.replace(/\D/g, "")) > 250 * 1024, mem);
+		assert.ok(parseInt(size!) >= 61 && parseInt(size!) <= 64, `Linux sees ${size}`);
+		assert.deepEqual([kept, errors], ["kept", "0"]);
+		// The first item of "More" opens it again, with the numbers of now.
+		await open();
+		assert.deepEqual([await page(t, "document.getElementById('st-drive').value"), await page(t, "document.getElementById('st-disk').value"), await page(t, "document.getElementById('st-most').checked")], ["20", "64", true]);
+		await t.p.click("#d-storage button[value=close]");
+		await t.p.click("#m-more");
+		await t.p.click("[data-do=folders]");
+		await shot("folders");
+	},
 	/** The limit stays after a restart of the page, and is there before the first program. */
 	async stays(c) {
 		const u = await use(c.t), most = Math.ceil((u.drive.imageAll! + u.drive.memoryAll!) / MiB) + 800;

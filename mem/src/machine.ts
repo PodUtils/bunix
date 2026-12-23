@@ -4,12 +4,17 @@
 //   off -> starting -> running -> freezing -> frozen -> suspended -> starting
 //                         ^          |          |
 //                         +--failed--+--thaw()--+
+//                         ^          |
+//                         +--parked--+
 //
 // running    the guest runs.
 // freezing   the guest is parked, and its memory goes to the snapshot file.
 // frozen     the snapshot is on disk and matches the disks. The guest is still
 //            in RAM, but no guest code runs. thaw() lets it go on (the
 //            snapshot is stale at its first disk write). release() ends it.
+// parked     as frozen, but the guest goes on by itself when something needs
+//            it: input, an order of the page, a frame from the network. This
+//            is the usual state of a machine that nobody uses.
 // suspended  only the files are there. resume() makes a new worker from them.
 // off        the guest ended (power off, panic), or it was never started.
 //
@@ -23,7 +28,7 @@ import { PROTOCOL } from "./protocol.ts";
 import type { FromVm, PageNote, Program, ToVm } from "./serve-vm.ts";
 import type { BootReport, FreezeReport, VmConfig, VmStats } from "./vm.ts";
 
-export type State = "off" | "starting" | "running" | "freezing" | "frozen" | "suspended";
+export type State = "off" | "starting" | "running" | "freezing" | "frozen" | "parked" | "suspended";
 
 export interface MachineOptions extends Omit<VmConfig, "module" | "codec"> {
 	/** The compiled kernel and the bytes of codec.wasm, if the page has them already. */
@@ -255,6 +260,11 @@ export class Machine extends EventTarget {
 				else c?.reject(asError(m.error));
 				return;
 			}
+			case "woke":
+				if (w !== this.#worker || this.state !== "parked") return;
+				this.#lastAt = Date.now();
+				this.#emit("log", `the machine goes on: ${m.why}`);
+				return this.#set("running");
 			case "exit":
 				if (m.saved) return;
 				this.#emit("exit", m);
@@ -294,7 +304,8 @@ export class Machine extends EventTarget {
 	write(text: string | Uint8Array): void {
 		if (this.state === "off") return;
 		this.#input.push(typeof text === "string" ? new TextEncoder().encode(text) : text);
-		if (this.state === "running") this.#flushInput();
+		// The worker wakes a parked guest for it.
+		if (this.state === "running" || this.state === "parked") this.#flushInput();
 		else if (this.state !== "starting") void this.resume().catch((e) => this.#emit("log", String(e)));
 	}
 
@@ -328,12 +339,22 @@ export class Machine extends EventTarget {
 		return this.#serial(() => this.#freeze(o));
 	}
 
-	async #freeze(o?: { keepCaches?: boolean }): Promise<FreezeReport> {
+	/**
+	 * Save the machine and let it stand still until something needs it:
+	 * running -> parked. While it is parked, nothing writes to its disks, so a
+	 * tab that ends without a word comes back with all of it. It rejects with
+	 * "save-cancelled" when something needs the guest during the save.
+	 */
+	park(): Promise<FreezeReport> {
+		return this.#serial(() => this.#freeze({ park: true }));
+	}
+
+	async #freeze(o?: { keepCaches?: boolean; park?: boolean }): Promise<FreezeReport> {
 		if (this.state !== "running") throw new CodedError("state", this.state);
 		this.#set("freezing");
 		try {
 			const r = await this.#call<FreezeReport>("freeze", { ...o, page: this.#page() });
-			this.#set("frozen");
+			this.#set(o?.park ? "parked" : "frozen");
 			return r;
 		} catch (e) {
 			this.#lastAt = Date.now();
@@ -359,7 +380,7 @@ export class Machine extends EventTarget {
 	 */
 	saveNow(ms: number): boolean {
 		if (!this.#last || Atomics.load(this.#last, 0) === 2) {
-			if (!this.#worker || !["running", "freezing", "frozen"].includes(this.state) || !globalThis.crossOriginIsolated) return false;
+			if (!this.#worker || !["running", "freezing", "frozen", "parked"].includes(this.state) || !globalThis.crossOriginIsolated) return false;
 			this.#last = new Int32Array(new SharedArrayBuffer(4));
 			this.#worker.postMessage({ t: "save-now", done: this.#last, page: this.#page() } satisfies ToVm);
 		}
@@ -375,13 +396,13 @@ export class Machine extends EventTarget {
 		this.#worker?.postMessage({ t: "go-on" } satisfies ToVm);
 	}
 
-	/** Give the RAM of a frozen machine back: frozen -> suspended. */
+	/** Give the RAM of a frozen or parked machine back: -> suspended. */
 	release(): Promise<void> {
 		return this.#serial(() => this.#release());
 	}
 
 	async #release(): Promise<void> {
-		if (this.state !== "frozen") throw new CodedError("state", this.state);
+		if (this.state !== "frozen" && this.state !== "parked") throw new CodedError("state", this.state);
 		try {
 			await this.#call("release");
 		} catch (e) {
@@ -401,8 +422,9 @@ export class Machine extends EventTarget {
 	resume(): Promise<void> {
 		if (this.state === "freezing") this.#worker?.postMessage({ t: "cancel" } satisfies ToVm);
 		return this.#serial(async () => {
-			if (this.state === "frozen") {
-				await this.#call("thaw");
+			if (this.state === "frozen" || this.state === "parked") {
+				// A parked one can wake by itself at this moment.
+				await this.#call("thaw").catch((e) => { if ((this.state as State) !== "running") throw e; });
 				this.#asleep = false;
 				this.#set("running");
 				this.#flushInput();
@@ -410,10 +432,10 @@ export class Machine extends EventTarget {
 		});
 	}
 
-	/** Save the machine and give all its RAM back. */
-	suspend(): Promise<FreezeReport> {
+	/** Save the machine and give all its RAM back. A parked machine is saved already: the result is then null. */
+	suspend(): Promise<FreezeReport | null> {
 		return this.#serial(async () => {
-			const r = await this.#freeze();
+			const r = this.state === "parked" ? null : await this.#freeze();
 			await this.#release();
 			return r;
 		});

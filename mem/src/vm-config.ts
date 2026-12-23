@@ -99,7 +99,12 @@ export interface BootReport {
 	page?: PageState;
 }
 
+/** What a parked guest goes on for: input of the user or an order of the page, or a frame from the network. */
+export type WakeReason = "event" | "network";
+
 export interface FreezeOptions {
+	/** The guest goes on by itself when something needs it, also during the save (Vm.onWake). */
+	park?: boolean;
 	/** Save the page cache of the guest too. */
 	keepCaches?: boolean;
 	page?: () => PageState;
@@ -136,8 +141,10 @@ export interface VmStats {
 	jitBytes: number;
 	/** The snapshot file still matches the disks: a new start would resume from it. */
 	saved: boolean;
-	/** The last save is also as new as the guest: it only waited since then. */
+	/** The guest stands still, and the last save has all of it. */
 	fresh: boolean;
+	/** Programs of the user that must not stop (GuestAgent.jobs). Null: not known. */
+	jobs: string[] | null;
 	/** The whole image is here, so Linux needs no server for it. */
 	offline: boolean;
 }

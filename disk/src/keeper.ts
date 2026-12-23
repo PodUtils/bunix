@@ -313,6 +313,8 @@ export class Keeper {
 		if (!dead.length || this.holds) return;
 		// A segment becomes empty only when neither of the two checkpoints needs it.
 		while (dead.some((i) => !segs.deadAt[i] || segs.deadAt[i]! >= this.ckpt.id)) await this.checkpoint();
+		// If a power cut takes the newest checkpoint away, the one that it replaced comes back, and it can need them.
+		this.secure();
 		for (const i of dead) {
 			if (this.holds) return;
 			await segs.reclaim(i);

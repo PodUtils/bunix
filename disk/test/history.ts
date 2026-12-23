@@ -88,8 +88,8 @@ export class History {
 		return op;
 	}
 
-	/** Check the whole content, as changesIn() gives it. The result is a message for the first violation, or null. */
-	check(found: Uint32Array, order: boolean): string | null {
+	/** Check the whole content, as changesIn() gives it. The result is a message for the first violation, or null. With `look`, the history stays as it is. */
+	check(found: Uint32Array, order: boolean, look = false): string | null {
 		let lo = this.flushed, hi = this.op;
 		const zeros: number[] = [], seen = new Map<number, number>();
 		for (let b = 0; b < this.blocks; b++) {
@@ -134,6 +134,7 @@ export class History {
 				return i >= 0 && list[i]!.zero ? i : -1;
 			});
 			if (at.includes(-1)) continue;
+			if (look) return null;
 			zeros.forEach((b, k) => seen.set(b, at[k]!));
 			for (const [b, i] of seen) this.#v[b]!.length = i + 1;
 			// A guest that starts takes what it reads as durable.

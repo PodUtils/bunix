@@ -47,7 +47,7 @@ test("a Debian SFTP copy crosses a capped reverse relay, resumes a cut and verif
 		lookup: async () => [], connect: (a, ev) => a.host === "127.0.0.1" && a.port === port ? backend.connect(a, ev) : refused(ev, new Error("outside the test")),
 	} }) });
 	t.after(() => { vm.stop(); backend.close(); });
-	let cut = true, peak = 0, caps = 0;
+	let cut = true, peak = 0, caps = 0, largestDownload = 0;
 	const pair = "p-" + "12".repeat(16), token = "local-test-token";
 	ws.on("connection", (peer: Peer, req: IncomingMessage) => {
 		peer.on("error", () => {});
@@ -84,6 +84,7 @@ test("a Debian SFTP copy crosses a capped reverse relay, resumes a cut and verif
 					await new Promise<void>((resolve, reject) => peer.send(part, (e) => e ? reject(e) : resolve()));
 					queued -= part.length;
 					sent += part.length;
+					largestDownload = Math.max(largestDownload, sent);
 					if (cut && sent >= 600000) { cut = false; peer.terminate(); }
 				}).catch(() => peer.terminate());
 			}
@@ -122,5 +123,15 @@ fi
 	await must(`${copy} put download returned.bin`);
 	await must(`cmp /home/user/source.bin ${root}/download && cmp ${root}/download /home/user/returned.bin`);
 	assert.equal(caps, 0);
-	t.diagnostic(`20971527 bytes each way, ${partial} saved at the cut, peak relay queue ${peak} bytes`);
+	assert.ok(largestDownload >= 20971527 - partial && largestDownload < 20971527,
+		`the resumed SSH session sent ${largestDownload} bytes including framing`);
+	t.diagnostic(`20971527 bytes each way, ${partial} saved at the cut, ${largestDownload} on the resumed wire, peak relay queue ${peak} bytes`);
+
+	// A separate native program reaches guest HTTP through OpenSSH's loopback forward.
+	await must(`mkdir ${root}/www && echo tunnel-test > ${root}/www/index.html
+		(cd ${root}/www && exec python3 -m http.server 18081 --bind 127.0.0.1) </dev/null >${root}/http.log 2>&1 &`);
+	await must(`cd ${root}; export SSL_CERT_FILE=$PWD/ca.pem BUNIX_CODE="$(sed -n '/^[A-Za-z0-9_-]\\{100,\\}$/p' login)"
+		sh ssh.sh -L127.0.0.1:18082:127.0.0.1:18081 -N </dev/null >forward.log 2>&1 &`);
+	assert.equal(await must("for n in $(seq 100); do curl -fsS --max-time 2 http://127.0.0.1:18082/ 2>/dev/null && exit 0; sleep .1; done; exit 1"), "tunnel-test");
+	t.diagnostic("native curl received the guest HTTP response through an SSH loopback forward");
 });

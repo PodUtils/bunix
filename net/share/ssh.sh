@@ -139,7 +139,9 @@ while (1) {
 		if ($op == 8) {
 			my $why = $n > 2 ? substr($d, 2) : '';
 			end_with('bunix is not reachable now. Is its tab open?') if !$ready;
-			print $say "The relay ended the link: $why\r\n" if my $lost = $why =~ /cap|lost|disconnect|timeout|pressure/;
+			my $status = $n >= 2 ? unpack('n', $d) : 1005;
+			my $lost = $status != 1000 || $why =~ /cap|lost|disconnect|timeout|pressure/;
+			print $say "The relay ended the link (WebSocket $status).\r\n" if $lost;
 			leave($lost ? 69 : 0);
 		} elsif ($op == 9) { $up .= frame(10, $d) }
 		elsif ($op == 1) { if ($d =~ /"type"\s*:\s*"ready"/) { $ready = 1; alarm 0 } elsif ($d =~ /"type"\s*:\s*"(reject|close)"/) { end_with('bunix does not take the connection. Is its tab open?') if !$ready; leave(0) } }

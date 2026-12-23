@@ -31,6 +31,9 @@ out = sys.stdout.buffer
 out.write(b"HTTP/1.1 101 Switching Protocols\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Accept: " + base64.b64encode(hashlib.sha1(key).digest()) + b"\\r\\n\\r\\n")
 ready = b'{"type":"ready"}'
 out.write(bytes((129,len(ready))) + ready)
+if os.environ.get("BAD_END"):
+	out.write(b"\\x88\\x02\\x03\\xf3")
+	sys.exit()
 part = b"x" * 32768
 pathlib.Path(os.environ["START"]).touch()
 for i in range(128):
@@ -54,4 +57,10 @@ out.write(b"\\x88\\x02\\x03\\xe8")
 	assert.deepEqual(await closed, [0, null]);
 	assert.equal(bytes, 4 << 20);
 	assert.equal(sentWhilePaused, false, "the TLS peer sent all four MiB while SSH read nothing");
+	const failed = spawn("perl", [path.join(dir, "road"), "go", dir], {
+		env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, BAD_END: "1" }, stdio: ["pipe", "ignore", "ignore"],
+	});
+	t.after(() => failed.kill("SIGTERM"));
+	const [exit] = await once(failed, "close");
+	assert.equal(exit, 69, "a relay error without a reason string must reach the SSH client");
 });

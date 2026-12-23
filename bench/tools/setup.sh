@@ -5,7 +5,7 @@
 # native roots) and about 3 GiB of disk. A second run does only what is
 # missing.
 #
-#   tools/setup.sh [alpine] [alpinecc] [debian]     (default: alpine)
+#   tools/setup.sh [alpine] [alpinecc] [debian] [debianwork]     (default: alpine)
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../.." && pwd)
@@ -122,12 +122,20 @@ for d in "${@:-alpine}"; do
 	guest_image "$d"
 	case $d in
 	alpine*) packages_apk "$d" ;;
-	debian) . "$here/debian.sh"; packages_deb ;;
+	debian) . "$here/debian.sh"; packages_deb debian ;;
+	debianwork)
+		. "$here/debian.sh"
+		. "$here/work.sh"
+		packages_deb debianwork
+		packages_deb debianwork-repo
+		work_files
+		;;
 	*) say "unknown system $d"; exit 64 ;;
 	esac
 	tools_disk "$d"
 	host_root "$d" x86_64 -
 	# There is no arm64 root of Debian: qemu-alpine is the yardstick.
-	[ "$d" = debian ] || host_root "$d" aarch64 "$W/qemu-aarch64"
+	case $d in debian*) continue ;; esac
+	host_root "$d" aarch64 "$W/qemu-aarch64"
 done
 say "ready in $W"

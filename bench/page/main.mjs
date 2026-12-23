@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: 0BSD
+import { type as typeKeys } from "./typing.mjs";
 // The page of a guest that uses the kernel SDK. The options are in the hash of
 // the URL as JSON. The page boots at once, so that the boot time starts at the
 // navigation, and not at a message of the harness. Every time is from
@@ -45,6 +46,30 @@ async function exec(cmd) {
 	return { ms: performance.now() - t0, stdout: r.stdout, stderr: r.stderr, exit: r.exitCode ?? `signal ${r.signal}` };
 }
 
+/**
+ * Run a program in a terminal that draws with xterm.js, and type. A key is on
+ * the screen at the frame after xterm.js took the output.
+ */
+async function type(file, args, keys) {
+	const { Terminal } = await import(o.xterm);
+	const term = new Terminal({ cols: 120, rows: 40, allowProposedApi: true });
+	document.body.replaceChildren();
+	term.open(document.body);
+	// xterm.js answers the questions of the program (cursor, colours), as in real use.
+	const pty = await vm.spawn(file, args, { user: "root", cwd: "/root", cols: 120, rows: 40, env: { LC_ALL: "C.UTF-8" } });
+	term.onData((d) => pty.write(d));
+	const frame = () => new Promise((done) => requestAnimationFrame(() => {
+		const { port1, port2 } = new MessageChannel();
+		port1.onmessage = done; // after the frame
+		port2.postMessage(0);
+	}));
+	const listen = async (f) => {
+		for await (const bytes of pty.output) f(bytes);
+	};
+	const show = (bytes) => new Promise((done) => term.write(bytes, done)).then(frame);
+	return typeKeys({ send: (t) => pty.write(t), listen, show, screen: "xterm.js" }, keys, pty.ended);
+}
+
 async function shutdown() {
 	await vm.exec("/bin/sh", ["-c", "sync"], { user: "root" });
 	vm.exec("/bin/sh", ["-c", "poweroff"], { user: "root" }).catch(() => {});
@@ -53,4 +78,4 @@ async function shutdown() {
 
 const booted = start();
 booted.catch(() => {});
-globalThis.bench = { booted, exec, shutdown, stats: async () => vm.stats(), console: () => tail.text };
+globalThis.bench = { booted, exec, type, shutdown, stats: async () => vm.stats(), console: () => tail.text };

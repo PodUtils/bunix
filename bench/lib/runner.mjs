@@ -24,27 +24,34 @@ class Context {
 		return r;
 	}
 
-	async #watch() {
+	/** Start to measure the noise; the result is a function that ends it. */
+	async watch() {
 		const stop = await watch(this.options.profile.cpus, () => this.target.cpuUs?.() ?? 0);
 		return async () => ({ ...(await stop()), ...this.target.fakeNoise?.() });
 	}
 
 	/** Time one command. A sample with a false output never enters the statistics. */
-	async timed(id, cmd, { unit = "ms", value = (ms) => ms, verify, out = (s) => s, check, extra, timeoutMs } = {}) {
+	async timed(id, cmd, { unit = "ms", value = (ms) => ms, verify, out = (s) => s, check, extra, timeoutMs, self = false } = {}) {
 		// A target can leave out checks that have no meaning for it.
 		if (this.target.only && !this.target.only.includes(id)) return;
-		const stop = await this.#watch();
+		const stop = await this.watch();
 		const r = await this.target.exec(cmd, timeoutMs);
 		const noise = await stop();
 		const sample = { id, group: this.group, unit, value: value(r.ms), ms: r.ms, hostMs: r.hostMs, exit: r.exit, noise };
 		if (extra) Object.assign(sample, extra(r.ms));
 		let text = out(r.stdout);
-		if (r.exit === 0 && verify) text += (await this.exec(verify)).stdout;
+		if (r.exit === 0 && verify) {
+			// A result that cannot be read is a false output, not a fault of the harness.
+			const v = await this.target.exec(verify, timeoutMs);
+			text += v.exit === 0 ? v.stdout : `exit ${v.exit}: ${v.stderr.slice(-300)}`;
+		}
 		sample.output = sha256(text);
 		const key = `${this.target.distro}/${id}/${this.work}`;
 		const { reference, references } = this.options;
 		if (r.exit !== 0) sample.failed = `exit ${r.exit}: ${r.stderr.slice(-300)}`;
 		else if (check && !check(text)) sample.failed = `false output: ${text.slice(0, 300)}`;
+		// self: the check compares two results of the same guest.
+		else if (self) sample.self = text.slice(0, 300);
 		else if (reference) references[key] = sample.output;
 		else if (!references[key]) sample.failed = "no output of the native system to compare with";
 		else if (references[key] !== sample.output) sample.failed = `the output differs from native: ${text.slice(0, 300)}`;

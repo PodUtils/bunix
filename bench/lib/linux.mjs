@@ -140,9 +140,11 @@ async function setWeight(value) {
 	await run("sudo", ["-n", "systemctl", "set-property", "--runtime", SLICE, `CPUWeight=${value}`]);
 	weight = value;
 }
-/** Remove the setting of the slice. systemd removes the empty slice. */
+/** Remove the setting of the slice, unless another session still uses it. */
 export async function cleanUp() {
 	if (weight === null) return;
+	const dir = `/sys/fs/cgroup/${SLICE}`;
+	if (existsSync(dir) && readdirSync(dir).some((n) => n.endsWith(".scope"))) return;
 	await run("sudo", ["-n", "systemctl", "revert", SLICE]);
 	await run("sudo", ["-n", "systemctl", "stop", SLICE]);
 	weight = null;

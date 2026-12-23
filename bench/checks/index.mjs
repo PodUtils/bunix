@@ -12,6 +12,7 @@ import { files, sqlite } from "./disk.mjs";
 import { fake } from "./fake.mjs";
 import { idle, memoryPrompt, memoryUsed, release } from "./resources.mjs";
 import { STUBS } from "./stubs.mjs";
+import { work } from "./work.mjs";
 
 const B = "/root/bench";
 const count = (c, n) => Math.round(n * c.work);
@@ -96,6 +97,7 @@ export const CHECKS = {
 	used: { title: "memory after the other checks", run: memoryUsed, browserOnly: true },
 	release: { title: "memory that comes back", run: release, browserOnly: true, ownBoot: true },
 	cc: { title: "C builds (podvm); long, needs alpinecc", run: cc, reference: true, optional: true },
+	work: { title: "jobs at a terminal; long, needs debianwork", run: work, reference: true, optional: true },
 	fake: { title: "self-test", run: fake, reference: true, hidden: true },
 	...STUBS,
 };

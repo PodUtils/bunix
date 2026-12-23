@@ -43,7 +43,7 @@ export class Unkernel {
 	async #serve() {
 		const { sdk, image, tools } = this.ids;
 		this.paths = { sdk: `/sdk/${sdk.slice(0, 16)}/`, distro: `/image/${image.slice(0, 16)}`, tools: `/tools/${tools.slice(0, 16)}` };
-		this.server = await startServer({ "/": PAGE, [this.paths.sdk]: this.dist, [this.paths.distro]: this.image, [this.paths.tools]: this.tools });
+		this.server = await startServer({ "/": PAGE, [this.paths.sdk]: this.dist, [this.paths.distro]: this.image, [this.paths.tools]: this.tools, "/xterm/": join(this.env.work, "dist/xterm") });
 	}
 
 	#url({ tools = false } = {}) {
@@ -51,6 +51,7 @@ export class Unkernel {
 		const o = {
 			sdk: `${this.paths.sdk}web.mjs`,
 			distro: this.paths.distro,
+			xterm: "/xterm/xterm.mjs",
 			...(this.spec.kernel ? { kernel: `${this.paths.sdk}${this.spec.kernel}` } : {}),
 			...(tools ? { tools: this.paths.tools } : {}),
 			// The rule of the unkernel page for the CPUs of the profile. The
@@ -100,6 +101,8 @@ export class Unkernel {
 		const r = await this.browser.page.evaluate(`bench.exec(${JSON.stringify(cmd)})`, timeoutMs);
 		return { ...r, hostMs: now() - t0 };
 	}
+
+	type = (file, args, keys) => this.browser.page.evaluate(`bench.type(${[file, args, keys].map((v) => JSON.stringify(v)).join()})`, 600_000);
 
 	stats = () => this.browser.group.usage();
 	cpuUs = () => this.browser?.group.cpuUs() ?? 0;
@@ -164,7 +167,7 @@ export class Unkernel {
 			await this.boot({ tools: true });
 			// The disks are in the order of page/main.mjs: image, data, tools.
 			const mount = "mkdir -p /mnt/bench && mount -o ro /dev/wdc /mnt/bench";
-			const r = await this.exec(`${mount} && sh /mnt/bench/prepare.sh`, 900_000);
+			const r = await this.exec(`${mount} && sh /mnt/bench/prepare.sh`, 3_600_000);
 			if (r.exit !== 0 || !r.stdout.endsWith("prepared\n")) throw new Error(`prepare: exit ${r.exit}\n${r.stdout}\n${r.stderr}\n${(await this.console()).slice(-1500)}`);
 			await this.shutdown();
 			// The second boot without the tools disk is the state of a run. It

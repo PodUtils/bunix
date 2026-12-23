@@ -52,6 +52,10 @@ for d in tmp run dev/shm; do
 	mkdir -p "$root/$d"
 	mount -t tmpfs -o mode=1777 tmpfs "$root/$d"
 done
+# Terminals of its own, for the editor of the set "work".
+mkdir -p "$root/dev/pts"
+mount -t devpts -o newinstance,ptmxmode=0666,mode=620 devpts "$root/dev/pts"
+ln -sf pts/ptmx "$root/dev/ptmx"
 [ "$tools" = - ] || mount --bind "$tools" "$root/mnt/bench"
 exec chroot "$root" /usr/bin/env -i HOME=/root LC_ALL=C \
 	PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin "$@"

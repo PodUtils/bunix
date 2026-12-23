@@ -20,17 +20,19 @@ get_debootstrap() {
 	dpkg-deb -x dl/debootstrap.deb debootstrap
 }
 
-packages_deb() {
+packages_deb() { # DISTRO
 	local arch deb
 	get_debootstrap
 	for arch in x86_64 aarch64; do
 		deb=$([ $arch = x86_64 ] && echo amd64 || echo arm64)
-		[ -f "pool/debian/$arch/.done" ] && continue
-		say "fetch the packages of debian for $arch"
-		mkdir -p "pool/debian/$arch"
+		[ "$(cat "pool/$1/$arch/.done" 2>/dev/null)" != "$(packages "$1")" ] || continue
+		say "fetch the packages of $1 for $arch"
+		rm -rf "pool/$1/$arch"
+		mkdir -p "pool/$1/$arch"
 		# The host resolves nothing: a private apt with its own directories
 		# lists all that python3 needs, from an empty system.
 		local a=$W/apt-$arch
+		rm -rf "$a"
 		mkdir -p "$a"/{lists/partial,cache/archives/partial,etc}
 		: >"$a/status"
 		echo "deb [signed-by=$W/debian-keys.gpg check-valid-until=no] $SNAPSHOT $DEBIAN main" >"$a/etc/sources.list"
@@ -40,9 +42,9 @@ packages_deb() {
 			-o "APT::Architecture=$deb" -o "APT::Architectures=$deb" -o "Debug::NoLocking=1" -o "APT::Install-Recommends=0")
 		"${apt[@]}" update >/dev/null
 		# shellcheck disable=SC2046
-		"${apt[@]}" --download-only -y install $(packages debian) >/dev/null
-		cp "$a"/cache/archives/*.deb "pool/debian/$arch/"
-		touch "pool/debian/$arch/.done"
+		"${apt[@]}" --download-only -y install $(packages "$1") >/dev/null
+		cp "$a"/cache/archives/*.deb "pool/$1/$arch/"
+		packages "$1" >"pool/$1/$arch/.done"
 	done
 	if [ ! -f dl/debian-x86_64.tar ]; then
 		say "make the Debian root for x86_64"

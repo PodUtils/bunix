@@ -2,16 +2,19 @@
 // SPDX-License-Identifier: 0BSD
 // Make the Markdown report from the JSON files of one or more sessions:
 //
-//   node report.mjs DIR... [--base TARGET] [--noise FILE] [--steal-max PERCENT]
+//   node report.mjs DIR... [--base TARGET] [--noise FILE] [--native DIR] [--steal-max PERCENT]
 //
 // The first target is the base of the ratios. --noise names a file that
 // selftest.mjs wrote (noise.json): the largest difference of A against A for
 // each check. A difference below it is not reported as a difference.
+// --native names a session with the target native-debianwork, for the ratios of
+// the set "work" on a host that has no native Linux.
 // --steal-max applies another limit to the samples than the session did.
 import { readFileSync, readdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { isWork, workTable } from "./lib/work-report.mjs";
 import { compare, detectable, geomean, median, quantile, summary } from "./lib/stats.mjs";
 
 const SPEED = ["shell-loop", "sort", "sha256sum", "gzip", "fs-walk", "storm", "coremark", "sqlite", "python-first"];
@@ -35,7 +38,7 @@ const short = (h) => (h ? h.slice(0, 12) : "-");
 function collect(records) {
 	const checks = new Map();
 	for (const r of records)
-		for (const s of r.samples) {
+		for (const s of r.samples.filter((x) => !isWork(x.id))) {
 			if (!checks.has(s.id)) checks.set(s.id, { unit: s.unit, by: {} });
 			const t = (checks.get(s.id).by[r.target.name] ??= { values: [], discarded: 0, failed: 0 });
 			if (s.failed) t.failed++;
@@ -109,7 +112,7 @@ function memoryTable(records, targets) {
 	return md && `\n**Memory of all processes, MiB (medians).** Anonymous and shared memory (PSS) with the swapped pages, without pages of files. The peak is that of the control group, with its page cache.\n\n${head(["target", "blank browser", "at the prompt", "after the checks", "peak of the group", "peak of its swap", "OOM kills (most)"])}${md}`;
 }
 
-export function report(records, { base, noise = { default: 0.05 } } = {}) {
+export function report(records, { base, noise = { default: 0.05 }, natives } = {}) {
 	if (!records.length) return "No results.\n";
 	let md = "";
 	const kinds = new Map();
@@ -143,7 +146,8 @@ export function report(records, { base, noise = { default: 0.05 } } = {}) {
 		}
 		const flags = rs.find((r) => r.browser)?.browser.flags;
 		if (flags) md += `- Chromium flags: \`${flags.join(" ")}\`\n`;
-		md += `\n${table(rs, ordered, first, noise)}${memoryTable(rs, ordered)}`;
+		const nativeWork = (natives ?? rs).filter((r) => r.target.system === "native" && r.samples.some((s) => isWork(s.id)));
+		md += `\n${table(rs, ordered, first, noise)}${memoryTable(rs, ordered)}${workTable(rs, ordered, nativeWork)}`;
 		const bad = rs.filter((r) => r.error);
 		for (const r of bad) md += `\n**Failed run**, ${r.target.name}, round ${r.round + 1}: ${r.error.split("\n")[0]}\n`;
 		for (const r of rs) for (const s of r.samples.filter((x) => x.failed)) md += `\n**False output**, ${r.target.name}, ${s.id}: ${s.failed.split("\n")[0]}\n`;
@@ -154,9 +158,9 @@ export function report(records, { base, noise = { default: 0.05 } } = {}) {
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
-	const { values, positionals } = parseArgs({ allowPositionals: true, options: { base: { type: "string" }, noise: { type: "string" }, "steal-max": { type: "string" } } });
+	const { values, positionals } = parseArgs({ allowPositionals: true, options: { base: { type: "string" }, noise: { type: "string" }, native: { type: "string" }, "steal-max": { type: "string" } } });
 	if (!positionals.length) {
-		console.error("usage: node report.mjs DIR... [--base TARGET] [--noise FILE] [--steal-max PERCENT]");
+		console.error("usage: node report.mjs DIR... [--base TARGET] [--noise FILE] [--native DIR] [--steal-max PERCENT]");
 		process.exit(64);
 	}
 	const noise = values.noise ? { default: 0.05, ...JSON.parse(readFileSync(values.noise, "utf8")) } : undefined;
@@ -166,5 +170,5 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
 			r.stealMax = Number(values["steal-max"]);
 			for (const s of r.samples) s.discarded = (s.noise?.steal ?? 0) * 100 > r.stealMax && "steal";
 		}
-	process.stdout.write(report(records, { base: values.base, ...(noise ? { noise } : {}) }));
+	process.stdout.write(report(records, { base: values.base, ...(values.native ? { natives: load([values.native]) } : {}), ...(noise ? { noise } : {}) }));
 }

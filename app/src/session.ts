@@ -307,7 +307,7 @@ export class Session extends EventTarget {
 		this.#run++;
 		this.#close();
 		const now = this.o.host.now(), clean = x.kind === "halt";
-		if (clean) await this.#renew();
+		if (clean) await this.o.machines.dropMemory(this.record.id).catch((e) => this.#emit("log", `the saved memory stays: ${faultOf(e).detail}`)).then(() => this.#renew());
 		if (this.#gone()) return;
 		if (!clean && this.record.previous) return this.#failed({ code: "guest-fault", detail: x.reason });
 		const again = this.#again || x.code === 2;
@@ -408,11 +408,7 @@ export class Session extends EventTarget {
 		}).catch(() => {});
 	}
 
-	/**
-	 * The page ends. If the last save is not as new as the guest, one is made
-	 * now, in the time that a browser gives a page for its end. If that is too
-	 * short, the next visit is a start from the disk.
-	 */
+	/** The page ends: a save is made now, in the time that a browser gives a page for its end. If that is too short, the next visit is a start from the disk. */
 	saveNow(ms: number): boolean {
 		// Its owner saves it, or it is not worth a save: nobody has to wait.
 		if (this.o.auto === false) return true;

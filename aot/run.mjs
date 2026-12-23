@@ -46,5 +46,5 @@ const status = run();
 const { user, system } = process.threadCpuUsage(t0);
 for (const e of jit.stats.errors) console.error(`jit host: ${e}`);
 console.error(`[run] status=${status} cpu=${((user + system) / 1e6).toFixed(3)} jit: ${jit.stats.compiles} compiles, ${(jit.stats.bytes / 1024) | 0} KiB; packs: ${JSON.stringify(pack.stats)}`);
-if (opt.profile) writeFileSync(opt.profile, JSON.stringify(pack.profile()));
+if (opt.profile) writeFileSync(opt.profile, JSON.stringify(pack.snapshot().profile));
 process.exitCode = status;

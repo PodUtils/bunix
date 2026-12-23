@@ -12,7 +12,7 @@ export function prepare(o) {
   let mem;
   const mode = o.record && !o.packs.length ? "interp" : o.mode;
   const jit = o.createJitHost({ available: mode !== "interp", eager: mode === "eager", mem32: o.mem32, chain: o.chain });
-  const pack = new o.PackHost({ packs: o.packs, record: o.record, memory: () => mem });
+  const pack = new o.PackHost({ packs: o.packs, record: o.record, memory: () => mem, memory64: () => !o.mem32, log: o.log });
   const inst = new WebAssembly.Instance(o.harness, {
     env: {
       host_write: (fd, p, n) => o.write(fd, dec.decode(new Uint8Array(mem.buffer, Number(p), Number(n)).slice())),

@@ -20,9 +20,31 @@ struct pk {
   u8 rest[0x40000 - 128 - 8 * 8192 - 32 * 2048];
   struct tlb r[16384], w[16384];
 };
-_Static_assert(__builtin_offsetof(struct pk, valid) == 128, "valid");
-_Static_assert(__builtin_offsetof(struct pk, r) == 0x40000, "r");
 enum { PC = 1, INTERP, SYSCALL, IRQ, BUDGET };
+// a64aot/abi.py has these numbers too, and gives them to the compiler.
+#define SAME(what, n) _Static_assert((what) == (n), #n)
+#define AT(field, n) SAME(__builtin_offsetof(struct pk, field), n)
+AT(code, ABI_CODE);
+AT(reserve, ABI_RESERVE);
+AT(fk, ABI_FK);
+AT(fa, ABI_FA);
+AT(fb, ABI_FB);
+AT(irqp, ABI_IRQP);
+AT(cpu, ABI_CPU);
+AT(valid, ABI_VALID);
+AT(xfer, ABI_XFER);
+AT(r, ABI_TLB_R);
+AT(w, ABI_TLB_W);
+SAME(sizeof ((struct pk *)0)->xfer, 32 * ABI_XFER_N);
+SAME(sizeof ((struct pk *)0)->r, 16 * ABI_TLB_N);
+SAME(PC, ABI_EXIT_PC);
+SAME(INTERP, ABI_EXIT_INTERP);
+SAME(SYSCALL, ABI_EXIT_SYSCALL);
+SAME(IRQ, ABI_EXIT_IRQ);
+SAME(BUDGET, ABI_EXIT_BUDGET);
+SAME(248, ABI_SP);
+SAME(256, ABI_PC);
+SAME(264, ABI_NZCV);
 // QUANTUM: words between two polls. After a call returns, up to DEBT words go
 // without a poll (region.py). The caller keeps them back: it calls with
 // n - DEBT and adds DEBT again after the call.

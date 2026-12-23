@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: 0BSD
 """One pack: LLVM module, tool runs and index."""
 
+import json
 import os
 import re
 import struct
@@ -63,6 +64,7 @@ class Options:
     smp = False
     shared = False
     max_pages = 65536
+    workload = ""       # what the pack is for: a name, not a rule
     table_base = 16
     page_base = 0
     debug = False       # keep function names
@@ -160,10 +162,19 @@ class Module:
         d = wasm.finish(d, [f.sym for f in self.regions], self.opt.table_base,
                         self.opt.shared, self.opt.max_pages, self.opt.debug,
                         hint.COLD if self.opt.hints else None)
-        d += wasm.custom("kwemu.pack", self.index())
+        d += wasm.custom("kwemu.about", self.about()) + wasm.custom("kwemu.pack", self.index())
         with open(t.path("pack.wasm"), "wb") as fh:
             fh.write(d)
         return len(d)
+
+    def about(self):
+        """What the pack says of itself (JSON; PackAbout in kwemu's pack.ts)."""
+        t = abi.text(self.opt.shared)
+        return json.dumps({
+            "abi": t, "id": abi.ident(t), "workload": self.opt.workload,
+            "pages": [self.opt.page_base, self.npages],
+            "slots": [self.opt.table_base, self.opt.table_base + len(self.regions)],
+            "words": self.words()}).encode()
 
     def index(self):
         """The custom section of the pack. All numbers are little-endian.
@@ -202,7 +213,7 @@ class Tools:
 
     def runtime(self):
         flags = ("-Xclang", "-target-abi", "-Xclang", "experimental-mv",
-                 "--target=wasm32-unknown-unknown", "-O2", "-fvisibility=hidden", "-ffreestanding", "-fno-builtin", "-Wall",
+                 "--target=wasm32-unknown-unknown", "-O2", "-fvisibility=hidden", "-ffreestanding", "-fno-builtin", "-Wall", *abi.defines(),
                  *("-m" + x[1:] for x in FEATURES.split(",")))
         self.run("clang", *flags, *(["-DPK_TEST"] if self.opt.test else []), "-c", os.path.join(HERE, "../rt.c"), "-o", self.path("rt.o"))
         self.run("clang", *flags, "-emit-llvm", "-S", os.path.join(HERE, "../rt-inline.c"), "-o", self.path("inline.ll"))

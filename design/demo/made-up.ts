@@ -13,7 +13,7 @@ const put = (role: Part["role"], mb: number): Digest => {
 	parts[d] = { role, need: "offline", bytes: mb * 1e6, files: ["x"] };
 	return d;
 };
-const feature = (group: Feature["group"], mb: number, needs: string[] = [], recommended = false): Feature => ({ group, needs, recommended, packages: ["x"], layer: null, packs: [], bytes: mb * 1e6, space: mb * 3.2e6, seconds: mb * .9 });
+const feature = (group: Feature["group"], mb: number, needs: string[] = [], recommended = false): Feature => ({ group, needs, recommended, packages: ["x"], packs: [], bytes: mb * 1e6, space: mb * 3.2e6, seconds: mb * .9 });
 const kernel = put("kernel", 5), runtime = put("runtime", .5);
 const system = (title: string, version: string, mb: number, features: Record<string, Feature>): System => ({
 	title, version, family: "linux", guest: { cpu: "aarch64", page: 4096 }, kernel, variant: { width: 32, smp: false }, image: put("image", mb), golden: null, packs: [], runtime, protocol: 1, restoreAbi: "", packAbi: "none",

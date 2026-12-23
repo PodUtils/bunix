@@ -108,9 +108,9 @@ export class Vm {
 		this.#tick = setInterval(() => void this.#sample(), LOOK);
 	}
 
-	/** Fetch the rest of the image while the guest is quiet. The page asks for it when the user has a prompt. */
+	/** Fetch the rest of the image while the guest is quiet. One that stands still leaves all room, and its last load says nothing. The page asks for it when the user has a prompt. */
 	fetchRest(): void {
-		if (this.image && !this.#fetching) void fetchRest(this.image, () => this.#busy < 0.5, this.#background.signal);
+		if (this.image && !this.#fetching) void fetchRest(this.image, () => this.frozen || this.#busy < 0.5, this.#background.signal);
 		this.#fetching = true;
 	}
 

@@ -14,7 +14,7 @@ import { faults, GuestOps, type Answer } from "./guest-ops.ts";
 import { loadPacks, machineOptions } from "./machine-options.ts";
 import type { MachineRecord } from "./machines.ts";
 import type { NetOrder, NetReport } from "./net-worker.ts";
-import { proofOf, restOf } from "./proof.ts";
+import { closing, NOT_THE_RELEASE, proofOf, restOf } from "./proof.ts";
 import { RecordKeeper } from "./record.ts";
 import { Saver } from "./saver.ts";
 import type { SessionOptions, SessionState } from "./session-options.ts";
@@ -25,18 +25,10 @@ export type { SessionOptions, SessionState, Step } from "./session-options.ts";
 
 /** Faults in a row, each soon after a start, before the user must decide. */
 const FAULTS = 3, SOON_MS = 60_000;
-const NOT_THE_RELEASE: Code[] = ["disk-in-use", "content-offline", "content-missing", "disk-full", "no-memory", "disk-ask", "disk-away", "disk-changed"];
-
-/** Rejects when a machine closes: then no operation on it gets an answer. */
-function closing(): PromiseWithResolvers<never> {
-	const c = Promise.withResolvers<never>();
-	c.promise.catch(() => {});
-	return c;
-}
 
 /**
  * Events: step (Step), progress ({done, all}), state (SessionState), output (Uint8Array), stats, net (NetReport), log (string),
- * proven (MachineRecord), off (Code), went-back (Code), saving ({done, all}), fail (Fault).
+ * proven (MachineRecord), off (Code), went-back (Code), saving ({done, all}), storage (StorageNote), fail (Fault).
  */
 export class Session extends EventTarget {
 	readonly o: SessionOptions;
@@ -134,6 +126,10 @@ export class Session extends EventTarget {
 	/** The user typed in this session. */
 	get typed(): boolean {
 		return this.#saver.used;
+	}
+	/** The user has work here that only the memory of the guest has. */
+	get unsaved(): boolean {
+		return this.typed && ["running", "saving"].includes(this.state) && this.system.abilities.includes("save") && !this.machine?.stats?.fresh;
 	}
 
 	setRelay(relay: string[]): void {

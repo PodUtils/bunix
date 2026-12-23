@@ -4,7 +4,6 @@
 // Without one, setup makes the first (setup/). `?m=ID` picks one of several.
 
 import { newId } from "../../disk/src/machine.ts";
-import { persistDisks } from "../../disk/src/place.ts";
 import { faultOf, type Code, type Fault } from "../../mem/src/codes.ts";
 import { storageRoot } from "../../mem/src/files.ts";
 import { Machine, type MachineOptions, type MachineStats } from "../../mem/src/machine.ts";
@@ -16,6 +15,8 @@ import { alone, Claim, holds, KeptError } from "./claim.ts";
 import { BUCKET, Content, silentMs } from "./content.ts";
 import { DesktopSlot } from "./desktop.ts";
 import { pageHost } from "./host.ts";
+import { askToKeep, installed } from "./keeping.ts";
+import { saveAtTheEnd } from "./leaving.ts";
 import { Look } from "./look.ts";
 import { isId, lockName, Machines, names, type MachineRecord } from "./machines.ts";
 import { Menu } from "./menu.ts";
@@ -31,7 +32,7 @@ import { Status } from "./status.ts";
 import { forgetHandles, hasPickers } from "./storage.ts";
 import { StoragePage } from "./storage-page.ts";
 import { StorageUi } from "./storage-ui.ts";
-import { dropStages, getNote, setNote } from "./store.ts";
+import { dropStages, getNote } from "./store.ts";
 import { Screen } from "./terminal.ts";
 import { cover, dropNotice, el, notice, onView, show, showProblems, Steps } from "./ui.ts";
 import { shellKept, updatePage, watchInstall } from "./update.ts";
@@ -44,8 +45,6 @@ interface TestHooks {
 	extra?: object;
 }
 
-/** The page speaks of the storage at this visit, after this time. */
-const KEEP_VISITS = 3, KEEP_MS = 60_000;
 const root = async () => await storageRoot(BUCKET) as unknown as FileSystemDirectoryHandle;
 /** After this time without a byte the page says it. */
 const SILENT_MS = 20_000;
@@ -114,7 +113,7 @@ export class App {
 		onView((v) => this.look.view(v));
 		({ site: this.site, config: this.config } = await loadSite(this.page));
 		if (await updatePage(this.site.build)) return;
-		watchInstall(this.menu, () => this.installed());
+		watchInstall(this.menu, () => installed(this));
 		this.machines.onRemove = forgetHandles;
 		this.storage.addEventListener("log", (e) => this.note((e as CustomEvent<string>).detail));
 		this.content = new Content({ page: this.page, mirrors: this.config.mirrors, spare: this.config.spare });
@@ -289,7 +288,7 @@ export class App {
 		this.record = record;
 		const s = this.begin(record, release, fresh, this.hooks.session);
 		await s.start();
-		if (s.state === "running") void this.#keep();
+		if (s.state === "running") void askToKeep(this);
 	}
 
 	/** Make a session. Its terminal and its events belong to the page from now on. */
@@ -315,29 +314,8 @@ export class App {
 		if (!s) return;
 		this.look.machine(s.record);
 		this.#show(s, true);
-		void this.#keep();
+		void askToKeep(this);
 		void this.#settle(s.record);
-	}
-
-	/**
-	 * Ask the browser to keep the files. Chrome and Edge decide without a
-	 * question, and can say yes at a later visit. The user hears of a "no" once,
-	 * and not on the first day.
-	 */
-	async #keep(): Promise<void> {
-		const { session: s } = this, kept = await persistDisks().catch(() => false), asked = getNote("asked");
-		this.note(`the browser ${kept ? "keeps" : "does not promise to keep"} the files`);
-		if (kept || asked.keep || !s || s.record.visits.resumed + s.record.visits.started < KEEP_VISITS) return;
-		await new Promise((r) => setTimeout(r, KEEP_MS));
-		if (this.session !== s || s.state !== "running") return;
-		setNote("asked", { ...asked, keep: true });
-		notice("keep", words.notKept, [this.menu.install ? { text: words.install, run: () => this.menu.do("install") } : { text: words.saveFile, run: () => this.menu.do("save") }]);
-	}
-
-	/** The user installed the page. Only the browser can say if it now keeps the files. */
-	async installed(): Promise<void> {
-		const kept = await persistDisks().catch(() => false);
-		notice("keep", kept ? words.kept : words.notPromised, kept ? [] : [{ text: words.saveFile, run: () => this.menu.do("save") }]);
 	}
 
 	/** The machine has reached its prompt: keep what a start without internet needs, and drop what nobody needs. */
@@ -498,17 +476,7 @@ el("cover").onclick = () => {
 };
 el("again").onclick = () => run(again(app));
 el("problem-file").onclick = () => run(newPlace(app));
-// The tab closes, or the page loads again. The machine is saved here, and the next visit goes on at this moment. A
-// browser waits about 1 s for the first event and 0.5 s for the second one.
-addEventListener("beforeunload", () => {
-	const s = app.session;
-	if (s?.saveNow(900) === undefined) return;
-	// Another tab of the window asked a question, and the user stays.
-	setTimeout(() => s.machine?.goOn(), 1500);
-});
-addEventListener("pagehide", () => app.session?.saveNow(450));
-// The browser kept the page, and the user comes back to it.
-addEventListener("pageshow", (e) => { if (e.persisted) app.session?.machine?.goOn(); });
+saveAtTheEnd(() => app.session);
 app.load().catch((e: Error) => {
 	app.note(e.stack ?? String(e));
 	app.fail(faultOf(e));

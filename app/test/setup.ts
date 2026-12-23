@@ -5,7 +5,7 @@
 //   quick     the recommended setup, from the first page to a Linux that works, and the next visit
 //   choose    each page with its main button, and one small feature
 //   python    the same with a larger one
-//   kill      the browser is killed in each state, and the next visit goes on
+//   kill      the browser is killed in each state, and the next visit goes on; kill-STATE: in this one only
 //   line      the site and the internet go away in the middle of the download
 //   full      the browser has no more room, then it has
 //   tabs      a double click, two tabs that install, and a tab that comes late
@@ -195,6 +195,31 @@ async function pictures(x: Bench): Promise<void> {
 	x.note(`${n * 2} pictures: ${[...taken].join(", ")}`);
 }
 
+/** The browser is killed in each of these states, and the next visit goes on with the same machine. */
+async function kill(x: Bench, cuts: typeof CUTS): Promise<void> {
+	let t = await open(x);
+	await t.p.click("#setup-own");
+	await t.p.click("#feature-tools");
+	for (const p of ["features", "pc", "summary"]) {
+		x.eq(await page(t), p, "the page");
+		await t.p.click("#setup button.main");
+	}
+	const id = await (async () => { await until(t, "the record", "bunix.record?.id", 10_000); return t.p.evaluate("bunix.record.id"); })();
+	for (const [state, when] of cuts) {
+		await until(t, `the state ${state}`, `document.body.dataset.sceneStep === ${JSON.stringify(state)} && (${when})`, 10 * 60_000);
+		x.b.kill("browser");
+		await x.b.gone();
+		await x.browser();
+		t = await open(x);
+		x.eq(await t.p.evaluate("bunix.record?.id"), id, `after the kill in ${state}: the same machine`);
+		x.eq(await page(t), "progress", `after the kill in ${state}: setup goes on by itself`);
+		x.note(`killed in ${state}: goes on at ${await step(t)}`);
+	}
+	await ready(x, t);
+	x.eq(await t.p.evaluate("bunix.machines.list().then((l) => l.length)"), 1, "machines");
+	await works(x, t, ["tools"]);
+}
+
 await main({
 	pictures: { run: pictures },
 	visits: { run: visits },
@@ -205,29 +230,8 @@ await main({
 	} },
 	choose: { run: (x) => choose(x, "tools") },
 	python: { run: (x) => choose(x, "python") },
-	kill: { async run(x) {
-		let t = await open(x);
-		await t.p.click("#setup-own");
-		await t.p.click("#feature-tools");
-		for (const p of ["features", "pc", "summary"]) {
-			x.eq(await page(t), p, "the page");
-			await t.p.click("#setup button.main");
-		}
-		const id = await (async () => { await until(t, "the record", "bunix.record?.id", 10_000); return t.p.evaluate("bunix.record.id"); })();
-		for (const [state, when] of CUTS) {
-			await until(t, `the state ${state}`, `document.body.dataset.sceneStep === ${JSON.stringify(state)} && (${when})`, 10 * 60_000);
-			x.b.kill("browser");
-			await x.b.gone();
-			await x.browser();
-			t = await open(x);
-			x.eq(await t.p.evaluate("bunix.record?.id"), id, `after the kill in ${state}: the same machine`);
-			x.eq(await page(t), "progress", `after the kill in ${state}: setup goes on by itself`);
-			x.note(`killed in ${state}: goes on at ${await step(t)}`);
-		}
-		await ready(x, t);
-		x.eq(await t.p.evaluate("bunix.machines.list().then((l) => l.length)"), 1, "machines");
-		await works(x, t, ["tools"]);
-	} },
+	kill: { run: (x) => kill(x, CUTS) },
+	...Object.fromEntries(CUTS.map((cut) => [`kill-${cut[0]}`, { run: (x: Bench) => kill(x, [cut]) }])),
 	line: { async run(x) {
 		const t = await open(x);
 		await t.p.click("#setup button.main");

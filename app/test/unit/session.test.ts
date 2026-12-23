@@ -9,9 +9,8 @@ import { Content } from "../../src/content.ts";
 import { Machines, type MachineRecord } from "../../src/machines.ts";
 import type { Release } from "../../src/release.ts";
 import { PROVE, Session, type SessionOptions } from "../../src/session.ts";
-import { asRoot, FakeHost, MemCaches, MemDir, release, settle, site } from "./fakes.ts";
+import { asRoot, FakeHost, MemCaches, MemDir, release, settle, site, wasm } from "./fakes.ts";
 
-const EMPTY = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]);
 type How = "resumed" | "booted" | "source";
 
 /** A machine that does what the test says. */
@@ -55,6 +54,7 @@ class FakeMachine extends EventTarget {
 	ask = async (op: string) => void this.did.push(op);
 	addPacks = (m: unknown[]) => void this.packs.push(...m);
 	resize() {}
+	write = (d: string) => void this.did.push(`write ${d}`);
 	close = () => void this.did.push("close");
 	end(kind: string, code: number) {
 		this.dispatchEvent(new CustomEvent("exit", { detail: { kind, code, reason: "test" } }));
@@ -75,9 +75,7 @@ interface World {
 
 async function world(o: { how?: How[]; newest?: Release; setup?: (m: FakeMachine, n: number) => void; words?: Parameters<typeof release>[0]; fetch?: (f: typeof fetch) => typeof fetch; fresh?: boolean; session?: Partial<SessionOptions> } = {}): Promise<World> {
 	const one = await release(o.words), files = new Map(one.files);
-	if (o.newest) for (const [d, p] of Object.entries(o.newest.parts)) files.set(`c/${d}/${p.files[0]}`, EMPTY);
-	// The page compiles these; their names were made from other bytes, and the page does not compare them at a start.
-	for (const k of files.keys()) if (k.endsWith(".wasm")) files.set(k, EMPTY);
+	if (o.newest) for (const [d, p] of Object.entries(o.newest.parts)) if (p.role === "kernel") files.set(`c/${d}/${p.files[0]}`, wasm(o.newest.title));
 	const host = new FakeHost(), root = new MemDir(), machines = new Machines(asRoot(root), () => host.now()), get = site(files);
 	const content = new Content({ page: new URL("http://site/"), fetch: o.fetch?.(get) ?? get, caches: new MemCaches(), root: asRoot(root) });
 	let record = await machines.create({ release: one.release, system: "test" });

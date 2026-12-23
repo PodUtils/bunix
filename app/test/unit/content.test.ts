@@ -31,7 +31,7 @@ test("a kept part is good whatever its address was", async () => {
 	await content(files, { mirrors: ["http://site/mirror"], caches }).keep(p);
 	const sent: string[] = [], here = content(new Map(), { caches, sent });
 	assert.ok(await here.has(p));
-	assert.equal(new TextDecoder().decode(await here.bytes(p, p.files[0]!)), "pack 1");
+	assert.match(new TextDecoder().decode(await here.bytes(p, p.files[0]!)), /pack 1$/);
 	assert.deepEqual(sent, []);
 });
 

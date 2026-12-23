@@ -18,6 +18,7 @@
 
 import { newId, type DiskRef } from "../../disk/src/machine.ts";
 import { CodedError, type Code } from "../../mem/src/codes.ts";
+import type { Recipe } from "./setup/recipe.ts";
 import type { SetupRecord } from "./setup/state.ts";
 import { digestOf, isDigest, parseRelease, type Digest, type Release } from "./release.ts";
 
@@ -50,6 +51,8 @@ export interface MachineRecord {
 	title?: string;
 	/** The programs that setup put in, by their ids in the release. The look of the page uses them. */
 	features?: string[];
+	/** What the user chose in setup: the same machine can be made again from it. */
+	recipe?: Recipe;
 	/** Where setup is. Not there: the machine is complete. */
 	setup?: SetupRecord | null;
 	/** How many visits went on from the saved memory, and how many started from the disk. */
@@ -90,8 +93,8 @@ export function imageOf(text: string): Digest | null {
 	}
 }
 
-/** The last change of a setup: the machine is ready, it keeps the names of its features, and the setup leaves the record. All at once. */
-export const setupEnd = (r: MachineRecord, now: number): Partial<MachineRecord> => ({ state: "ready", setup: undefined, used: now, visits: { resumed: 0, started: 0 }, features: r.setup ? Object.keys(r.setup.done) : r.features });
+/** The last change of a setup: the machine is ready, it keeps the names of its features and what the user wanted, and the setup leaves the record. All at once. */
+export const setupEnd = (r: MachineRecord, now: number): Partial<MachineRecord> => ({ state: "ready", setup: undefined, used: now, visits: { resumed: 0, started: 0 }, ...(r.setup ? { features: Object.keys(r.setup.done), recipe: r.setup.recipe } : {}) });
 
 /** The names of all parts of a release, and of the places of their chunks. */
 export const names = (r: Release | null): Digest[] => Object.entries(r?.parts ?? {}).flatMap(([d, p]) => (p.tree ? [d, p.tree] : [d]));

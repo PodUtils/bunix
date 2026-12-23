@@ -3,7 +3,8 @@
 // no write in place: a writer collects the new content beside the file, and
 // its close() puts all of it in place at once. Until then nobody can read
 // what the writer has. So new parts stay in memory until there are many, and
-// the file is put in place at a close, at an fsync, and after a pause.
+// the file is put in place at a close, at an fsync, and some seconds after a
+// write.
 //
 // If that fails, the PC has the old file, and the new content is lost. The
 // Body then stays as a mark at its path: no read, no fsync and no rename of
@@ -15,7 +16,7 @@ import { FsError } from "unkernel-sdk/core/fs.ts";
 const PART = 262144;
 /** Parts to have in memory before they go to the writer. The last ones stay: a program that appends needs them again. */
 const MOST = 32, STAY = 4;
-/** Put the file in place after this time without a write, and at least this many times the time that it takes. */
+/** Put the file in place this long after a write, and at least this many times the time that it takes. */
 const PAUSE_MS = 2000, PAUSE_TIMES = 20;
 /** Bytes of a removed file that programs still have open. */
 export const MOST_GONE = 16 << 20;
@@ -88,8 +89,8 @@ export class Body {
 		this.mtime = Date.now();
 		if (this.#gone) return;
 		this.#changed = true;
-		if (this.#timer) clearTimeout(this.#timer);
-		this.#timer = setTimeout(() => void this.commit().catch(() => {}), Math.max(PAUSE_MS, PAUSE_TIMES * this.#tookMs));
+		// From the first write on: a program that writes a line each second must not hold it up for ever.
+		this.#timer ??= setTimeout(() => void this.commit().catch(() => {}), Math.max(PAUSE_MS, PAUSE_TIMES * this.#tookMs));
 	}
 
 	async #old(from: number, to: number): Promise<Uint8Array> {

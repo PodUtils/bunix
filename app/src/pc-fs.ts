@@ -78,6 +78,8 @@ export class PcFolder implements Fs {
 
 	/** Connect the folder; null: take it away. After another folder, files that are open belong to nothing. */
 	connect(root: FileSystemDirectoryHandle | null): Promise<void> {
+		// The first one counts at once: a saved machine opens its files again before anything else runs.
+		if (!this.#root && !this.#gen) this.#root = root as Dir | null;
 		return this.#names(async () => {
 			const before = this.#root, same = !!before && !!root && await before.isSameEntry(root).catch(() => false);
 			if (before && !same) await this.sync().catch(() => {});

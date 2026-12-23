@@ -70,13 +70,14 @@ const CASES: Record<string, (c: Ctx) => Promise<void>> = {
 		await sleep(2000);
 		assert.ok(Number(await t.must("df -B1 --output=avail / | tail -1")) > 20 * 1024 * MiB);
 	},
-	/** The tab is hidden, and a database syncs at the limit. */
-	async hidden({ t, b, say }) {
+	/** A database syncs each change until the limit. In a window that is minimized: the timers of a page are slow then. */
+	async database({ t, b, say }) {
 		const u = await use(t);
 		await limit(t, Math.ceil((u.drive.imageAll! + u.drive.memoryAll!) / MiB) + 700);
-		const other = await b.ctx.newPage();
-		await other.bringToFront();
-		assert.equal(await page(t, "document.visibilityState"), "hidden");
+		const c = await b.ctx.newCDPSession(t.p), { windowId } = await c.send("Browser.getWindowForTarget") as { windowId: number };
+		await c.send("Browser.setWindowBounds", { windowId, bounds: { windowState: "minimized" } });
+		await sleep(1000);
+		say(`the page is ${await page(t, "document.visibilityState")}`);
 		const r = await t.sh(`python3 - <<'P' 2>&1
 import sqlite3, os
 d = sqlite3.connect('/home/user/t.db'); d.execute('create table t(i integer primary key, b blob)'); d.commit()
@@ -87,11 +88,10 @@ try:
 except sqlite3.OperationalError as e: print('stopped after', n, e)
 d.close(); d = sqlite3.connect('/home/user/t.db'); print('rows', d.execute('select count(*) from t').fetchone()[0] >= n, d.execute('pragma integrity_check').fetchone()[0])
 P`, "user", 280_000);
-		say(`sqlite in a hidden tab: ${r.stdout.trim().split("\n").join(" | ")}`);
+		say(`sqlite: ${r.stdout.trim().split("\n").join(" | ")}`);
 		if (/not found/.test(r.stdout + r.stderr)) return say("no python3 or no sqlite in the image");
 		assert.match(r.stdout, /disk is full[^]*rows True ok/);
 		assert.equal(await t.must("cat /sys/fs/ext4/*/errors_count | sort -u"), "0");
-		await other.close();
 	},
 	/** The limit stays after a restart of the page, and is there before the first program. */
 	async stays(c) {
@@ -106,6 +106,108 @@ P`, "user", 280_000);
 		assert.ok(Number(line.split("\n").at(-1)) < 800 * MiB);
 	},
 };
+
+const FOLDER: Record<string, (c: Ctx) => Promise<void>> = {
+	/** What programs do in a folder of the PC. */
+	async folder(c) {
+		const { t, b, pc, say } = c;
+		writeFileSync(join(pc, "from the PC.txt"), "hello\n");
+		mkdirSync(join(pc, "sub"));
+		await add(t, b, pc);
+		say(await t.must("mount | grep PC; ls -la /home/user/PC/Work", "user"));
+		assert.equal(await t.must("cat '/home/user/PC/Work/from the PC.txt'", "user"), "hello");
+		const run = async (what: string, script: string, want: RegExp, user = "user") => {
+			const t0 = Date.now(), r = await t.sh(`cd /home/user/PC/Work && { ${script}\n} 2>&1`, user, 120_000), out = `${r.stdout}${r.stderr}`.trim();
+			say(`${what} (${Date.now() - t0} ms, exit ${r.exitCode}): ${out.split("\n").slice(-4).join(" | ").slice(0, 300)}`);
+			assert.match(`${out}\nexit ${r.exitCode}`, want, what);
+			return out;
+		};
+		await run("cp", "cp /etc/os-release a.txt && cmp /etc/os-release a.txt && cp -a /etc/apt sub/ && diff -r /etc/apt sub/apt && echo same", /same\nexit 0/);
+		assert.equal(readFileSync(join(pc, "a.txt"), "utf8").trim(), await t.must("cat /etc/os-release"));
+		await run("append and sed", "echo one > b; echo two >> b; sed -i s/one/ONE/ b; cat b; rm b; ls b", /ONE\ntwo\n.*No such file[^]*exit 2/);
+		await run("mv", "mkdir d1; echo x > d1/f; mv d1 d2; cat d2/f; mv d2/f g; mv g h; cat h; rmdir d2; ls", /x\nx\n[^]*exit 0/);
+		await run("tar", "tar -C /etc -cf t.tar apt systemd/network 2>/dev/null; mkdir x; tar -C x -xf t.tar; echo tar $?; diff -r /etc/apt x/apt && echo same; rm -r x t.tar", /same[^]*exit 0/);
+		await run("a large file", "head -c 60000000 /dev/urandom > big; sync; sha256sum big | cut -c1-20; cp big big2; cmp big big2 && echo same; rm big big2", /same\nexit 0/);
+		await run("names", "touch 'a:b' 2>&1; mkdir .git; touch ok~; ls -A; rm ok~", /Invalid argument[^]*Permission denied[^]*ok~[^]*exit 0/);
+		await run("links and modes", "ln -s a.txt l; ln a.txt l; chmod 600 a.txt; echo chmod $?; stat -c %a a.txt", /not supported[^]*chmod 0\n755\nexit 0/);
+		await run("vim", "command -v vim.tiny vi vim nano | head -1; printf 'one\\ntwo\\n' > v.txt; vi -es -u NONE -c 'set backup' -c '%s/one/ONE/' -c 'wq' v.txt < /dev/null; echo vi $?; cat v.txt; ls -A | grep v.txt", /(ONE\ntwo|not found)/);
+		await run("git", "command -v git || exit 0; git init r 2>&1; mkdir -p ~/repo && cd ~/repo && git init -q . && git --work-tree=/home/user/PC/Work status --short | head -3", /(denied|ot permitted|exit 0)/);
+		await run("many small files", "mkdir many; time (for i in $(seq 300); do echo $i > many/$i; done); ls many | wc -l; rm -r many", /300\n[^]*exit 0/);
+		await run("read-only root", "echo r > root-file; stat -c %U root-file; rm root-file", /user\nexit 0/, "root");
+		// The PC changes something.
+		writeFileSync(join(pc, "a.txt"), "changed on the PC\n");
+		await sleep(1200);
+		assert.equal(await t.must("cat /home/user/PC/Work/a.txt"), "changed on the PC");
+		rmSync(join(pc, "a.txt"));
+		await sleep(1200);
+		await run("removed on the PC", "ls a.txt", /No such file/);
+	},
+	/** Another start of the browser, a saved machine, a drive that is away. */
+	async "folder-again"(c) {
+		await add(c.t, c.b, c.pc);
+		await c.t.must("echo before > /home/user/PC/Work/f; cd /home/user/PC/Work; nohup sh -c 'exec 5>>log; while sleep 1; do echo tick >&5; done' > /dev/null 2>&1 &", "user");
+		await sleep(3000);
+		// The machine is saved with the folder in use, and goes on in another browser process.
+		await page(c.t, "bunix.session.sleep().then(() => bunix.session.wake())");
+		await sleep(2500);
+		const n = readFileSync(join(c.pc, "log"), "utf8").length;
+		c.say(`after a save and a wake: ${n / 5} ticks on the PC`);
+		assert.ok(n >= 10);
+		await page(c.t, "bunix.session.sleep()");
+		await c.again();
+		const r = await c.t.report();
+		c.say(`second visit: ${r.how} ${JSON.stringify(r.why)}, waits: ${await page(c.t, "bunix.storage.waiting.length")}`);
+		assert.equal(await c.t.must("cat /home/user/PC/Work/f"), "before");
+		await sleep(4000);
+		assert.ok(readFileSync(join(c.pc, "log"), "utf8").length > n, "the program goes on");
+		// The drive goes away.
+		renameSync(c.pc, `${c.pc}-away`);
+		await sleep(1500);
+		const away = await c.t.sh("ls /home/user/PC/Work; cat /home/user/PC/Work/f; echo x > /home/user/PC/Work/new", "user");
+		c.say(`away: ${away.stderr.trim().split("\n").join(" | ")}; the page: ${await c.t.p.textContent("#notice-text")}`);
+		assert.doesNotMatch(away.stderr, /No such file/);
+		assert.match(away.stderr, /Input\/output error/);
+		renameSync(`${c.pc}-away`, c.pc);
+		await sleep(1500);
+		assert.equal(await c.t.must("cat /home/user/PC/Work/f"), "before");
+		// Not by a pattern that also fits this shell.
+		await c.t.must("pkill -f '[e]xec 5>>log' || true");
+		await sleep(500);
+		await page(c.t, "bunix.storage.dropFolder(bunix.storage.choice.folders[0].id)");
+		assert.equal(await c.t.must("mount | grep -c PC/Work || true"), "0");
+		assert.ok(existsSync(join(c.pc, "f")));
+	},
+	async copy(c) {
+		await drop(c.b, c.t.p, c.disk);
+		await page(c.t, "bunix.storage.setCopy(dropped)");
+		await wait(c, "done", 0);
+		const list = () => readdirSync(join(c.disk, readdirSync(c.disk)[0]!)), n0 = await state(c);
+		c.say(`first copy: ${(n0.bytes / MiB).toFixed(1)} MiB in ${n0.ms} ms, files: ${list().length}; ${await c.t.p.textContent("#s-copy")}`);
+		await c.t.must("echo small > /home/user/small; sync", "user");
+		await page(c.t, "bunix.storage.copyNow()");
+		const n1 = await state(c);
+		c.say(`after a small change: ${(n1.bytes / 1024).toFixed(0)} KiB in ${n1.ms} ms, files: ${list().length}`);
+		assert.ok(n1.bytes < 2 * MiB && n1.saved > n0.saved);
+	},
+};
+type CopyNote = { state: string; saved: number; bytes: number; ms: number; error?: { message: string } };
+const state = (c: Ctx) => page<CopyNote>(c.t, "bunix.storage.notes.get('copy')");
+async function wait(c: Ctx, want: string, after: number): Promise<CopyNote> {
+	for (const end = Date.now() + 60_000; Date.now() < end; await sleep(100)) {
+		const n = await state(c);
+		if (n?.state === "failed") throw new Error(n.error?.message);
+		if (n?.state === want && n.saved > after) return n;
+	}
+	throw new Error(`the copy is ${JSON.stringify(await state(c))}`);
+}
+/** Give a folder to Linux, as the dialog does. */
+async function add(t: Tab, b: Chrome, path: string): Promise<void> {
+	await drop(b, t.p, path);
+	await page(t, "bunix.storage.addFolder(dropped, false)");
+	for (const end = Date.now() + 30_000; Date.now() < end; await sleep(100)) if (await t.must("mount | grep -c PC/ || true") !== "0") return;
+	throw new Error("the folder is not there");
+}
+Object.assign(CASES, FOLDER);
 
 const names = process.argv.slice(2);
 let failed = 0;

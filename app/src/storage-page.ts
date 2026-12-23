@@ -10,7 +10,7 @@ import { forChanges, type DriveUse } from "./limits.ts";
 import type { MachineRecord, Machines } from "./machines.ts";
 import { part, type Release } from "./release.ts";
 import type { Session } from "./session.ts";
-import { allowed, askFor, dropHandle, handleOf, keepHandle, type FolderChoice, type HandleName, type StorageCalls, type StorageChoice, type StorageNote, type StorageOrder } from "./storage.ts";
+import { allowed, askFor, dropHandle, handleOf, keepHandle, type FolderChoice, type FolderOrder, type HandleName, type StorageCalls, type StorageChoice, type StorageNote, type StorageOrder } from "./storage.ts";
 
 const MiB = 1048576;
 type FileHandle = FileSystemFileHandle;
@@ -40,6 +40,11 @@ export class StoragePage extends EventTarget {
 	/** What Linux needs and the browser does not allow yet. */
 	waiting: Waiting[] = [];
 	session: Session | null = null;
+	/**
+	 * What the workers of this session get. A sleep or a compaction starts a
+	 * new worker, so each change while Linux runs goes in here too.
+	 */
+	#order: StorageOrder | null = null;
 
 	constructor(machines: Machines) {
 		super();
@@ -101,7 +106,7 @@ export class StoragePage extends EventTarget {
 		this.waiting = waiting;
 		this.#changed();
 		if (c.base && !base) return null;
-		return {
+		return this.#order = {
 			limit: c.driveMiB ? forChanges(c.driveMiB, { imageAll: part(release, p.image).bytes, memoryAll: (r.memoryMiB ?? p.memoryMiB) * MiB }) : null,
 			diskBytes: (c.diskGiB ?? 0) * 2 ** 30, base, copy: copy && { dir: copy, about: this.about(r) }, folders, place: p.folders ?? null,
 		};
@@ -130,9 +135,20 @@ export class StoragePage extends EventTarget {
 
 	async #connect(w: Waiting): Promise<void> {
 		if (w.what === "base") return this.#ask("storage-base", w.handle as FileHandle);
-		if (w.what === "copy") return this.#ask("storage-copy", { dir: w.handle as DirHandle, about: this.about(this.record!) });
+		if (w.what === "copy") return this.#copyTo(w.handle as DirHandle);
 		const f = this.choice.folders?.find((x) => `folder/${x.id}` === w.what);
-		if (f) await this.#ask("storage-folder", { ...f, dir: w.handle as DirHandle });
+		if (f) await this.#folderTo({ ...f, dir: w.handle as DirHandle });
+	}
+
+	async #folderTo(f: FolderOrder): Promise<void> {
+		await this.#ask("storage-folder", f);
+		this.#order!.folders = [...this.#order!.folders.filter((x) => x.id !== f.id), f];
+	}
+
+	async #copyTo(dir: DirHandle | null, replace = false): Promise<void> {
+		const copy = dir && { dir, about: this.about(this.record!) };
+		await this.#ask("storage-copy", copy && { ...copy, replace });
+		this.#order!.copy = copy;
 	}
 
 	// --- limits ----------------------------------------------------------------------------
@@ -153,7 +169,8 @@ export class StoragePage extends EventTarget {
 	async setLimit(driveMiB: number | null): Promise<void> {
 		const s = this.session!, all = { imageAll: part(s.release, s.system.image).bytes, memoryAll: s.memoryMiB * MiB };
 		await this.#save({ driveMiB });
-		await this.#ask("storage-limit", driveMiB === null ? null : forChanges(driveMiB, all));
+		this.#order!.limit = driveMiB === null ? null : forChanges(driveMiB, all);
+		await this.#ask("storage-limit", this.#order!.limit);
 	}
 
 	/** The size of the disk that Linux sees. It counts from the next restart. */
@@ -167,13 +184,14 @@ export class StoragePage extends EventTarget {
 		const all = this.choice.folders ?? [], f: FolderChoice = { id: newId().slice(0, 12), name: folderName(dir.name, all), readOnly };
 		await keepHandle(this.record!.id, `folder/${f.id}`, dir);
 		await this.#save({ folders: [...all, f] });
-		await this.#ask("storage-folder", { ...f, dir });
+		await this.#folderTo({ ...f, dir });
 		return f;
 	}
 
 	/** Linux does not see the folder any more. The files on the PC stay. */
 	async dropFolder(id: string): Promise<void> {
 		await this.#ask("storage-folder-off", id);
+		this.#order!.folders = this.#order!.folders.filter((f) => f.id !== id);
 		await this.#save({ folders: (this.choice.folders ?? []).filter((f) => f.id !== id) });
 		await dropHandle(this.record!.id, `folder/${id}`);
 		this.notes.delete(`folder/${id}`);
@@ -184,12 +202,12 @@ export class StoragePage extends EventTarget {
 	async setCopy(dir: DirHandle, replace = false): Promise<void> {
 		await keepHandle(this.record!.id, "copy", dir);
 		await this.#save({ copy: { folder: dir.name, saved: null } });
-		await this.#ask("storage-copy", { dir, about: this.about(this.record!), replace });
+		await this.#copyTo(dir, replace);
 	}
 
 	/** Make no more copies. The one in the folder stays. */
 	async dropCopy(): Promise<void> {
-		await this.#ask("storage-copy", null);
+		await this.#copyTo(null);
 		await this.#save({ copy: null });
 		await dropHandle(this.record!.id, "copy");
 		this.notes.delete("copy");

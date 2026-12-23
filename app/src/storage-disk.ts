@@ -7,7 +7,7 @@
 
 import { SegDevice, type GuestDisk } from "../../disk/src/device.ts";
 import type { SegDisk } from "../../disk/src/disk.ts";
-import { OtherCopyError, updateCopy, type Known } from "../../disk/src/folder-copy.ts";
+import { OtherCopyError, updateCopy } from "../../disk/src/folder-copy.ts";
 import { openDisk, type DiskSpec, type OpenOptions } from "../../disk/src/home.ts";
 import type { Home } from "../../disk/src/backend.ts";
 import type { DiskEvent } from "../../disk/src/keeper.ts";
@@ -25,12 +25,9 @@ import { PcFolder, type FolderState } from "./pc-fs.ts";
 import type { CopyOrder, FolderOrder, StorageCalls, StorageNote, StorageOrder, StorageUse } from "./storage.ts";
 import { copyFolder, userDir } from "./user-files.ts";
 
-/** Between two looks for a file that is away. */
 const LOOK_MS = 2000;
-/** The longest time that a copy keeps the machine in this worker. */
 const BUSY_MS = 15 * 60_000;
 
-/** What a saved machine knows about its folders, by their ids. */
 interface Saved {
 	folders: Record<string, FolderState>;
 }
@@ -40,7 +37,6 @@ const plain = (e: unknown) => ({ name: (e as Error)?.name ?? "Error", message: (
 
 /** The disk of the machine, and what it tells about the work of the guest. */
 export class StoredDisk<D extends GuestDisk = GuestDisk> extends SegDevice<D> implements HostDisk {
-	/** Writes and discards so far. */
 	changes = 0;
 	onMoved: (bytes: number) => void = () => {};
 
@@ -62,7 +58,6 @@ export class StoredDisk<D extends GuestDisk = GuestDisk> extends SegDevice<D> im
 }
 
 export class MachineStorage {
-	/** Progress of a save over the file of the base. */
 	onSaving: (done: number, all: number) => void = () => {};
 	readonly #o: StorageOrder;
 	readonly #machine: string;
@@ -72,11 +67,11 @@ export class MachineStorage {
 	#disk: SegDisk | LayerDisk | null = null;
 	#device: StoredDisk | null = null;
 	#vm: Vm | null = null;
-	/** The drive of the PC is full: the guest gets no new blocks, whatever the limit is. */
 	#hostFull = false;
 	#space = new GuestSpace({ room: () => this.#room(), tell: (n) => this.#tellGuest(n), onState: (state) => this.#say({ what: "limit", state }) });
 	#copy: CopyKeeper | null = null;
 	#copyEnds = new AbortController();
+	#previousCopy: Promise<void> = Promise.resolve();
 	#timer: ReturnType<typeof setInterval> | null = null;
 	#ended = false;
 
@@ -87,8 +82,6 @@ export class MachineStorage {
 		this.#limit = new Limit(o.limit ?? Infinity);
 		for (const f of o.folders) this.#folder(f);
 	}
-
-	// --- the disk ------------------------------------------------------------------------
 
 	/** Open the disk of the machine, with its limit, and on its file if it runs from one. */
 	async open(home: Home, spec: DiskSpec, { onEvent, ...o }: OpenOptions): Promise<SegDisk | LayerDisk> {
@@ -113,16 +106,14 @@ export class MachineStorage {
 		return d;
 	}
 
-	/** The reads of Linux wait now. Look for the file until it is there again: the user has nothing to click. */
+	/** Look for the file until it is there again. */
 	#lost(e: Error): void {
 		let state = "";
-		// To look again does not help: the user puts a good file there, or goes on without the part.
 		if (e.name === "CorruptDiskError") return this.#say({ what: "base", state: "damaged", why: e.message });
 		const say = (s: "lost" | "changed", why: string) => { if (s !== state) this.#say({ what: "base", state: state = s, why }); };
 		say("lost", e.message);
 		const look = async () => {
 			const d = this.#disk as LayerDisk;
-			// A save that replaces the file has its own end.
 			if (this.#ended || !d.lost) return;
 			try {
 				await d.attach(await openBase(this.#o.base!));
@@ -140,7 +131,6 @@ export class MachineStorage {
 		return "top" in d ? d.top : d;
 	}
 
-	/** An event that comes from the limit of the user, and not from the drive of the PC. */
 	#ownEvent(e: DiskEvent): boolean {
 		if (e.type !== "space") return false;
 		const own = this.#limit.bytes !== Infinity && this.#limit.used + 2 * this.#top.store.segBytes > this.#limit.bytes;
@@ -163,13 +153,11 @@ export class MachineStorage {
 			await agent.ask(`f ${Math.floor(bytes)}`);
 			return true;
 		} catch (e) {
-			// A guest that cannot do it says the same at each try.
 			if (codeOf(e) !== "guest-refused") return false;
 			this.#say({ what: "limit", state: "refused" });
 			return true;
 		}
 	}
-
 
 	#setLimit(bytes: number | null): void {
 		this.#limit.bytes = bytes ?? Infinity;
@@ -185,14 +173,11 @@ export class MachineStorage {
 		return { used: this.#limit.used, live, room: room === Infinity ? null : room, diskBytes: this.#disk!.size };
 	}
 
-	// --- the kernel -----------------------------------------------------------------------
-
-	/** Options for the kernel. A saved machine needs its folders at the restore; a new boot gets them when it can answer. */
+	/** A saved machine needs its folders at restore. A new boot gets them when it can answer. */
 	options(cmdline: string, restored: boolean, saved?: unknown): { cmdline: string; mounts?: Record<string, { fs: PcFolder; readOnly: boolean; inodes: "path"; requestTimeout: number }> } {
 		const room = this.#room(), known = (saved as Saved | undefined)?.folders ?? {};
 		if (restored) for (const [id, f] of this.#folders) if (known[id]) f.fs.restore(known[id]);
 		return {
-			// The limit is there before the first program runs.
 			cmdline: room === Infinity ? cmdline : `${cmdline} bunix.free=${room}`,
 			...(restored && this.#folders.size ? { mounts: Object.fromEntries([...this.#folders.values()].map((f) => [this.#path(f.o), { fs: f.fs, ...this.#mount(f.o) }])) } : {}),
 		};
@@ -210,19 +195,11 @@ export class MachineStorage {
 		if (!restored) for (const { o } of this.#folders.values()) void this.#mountLater(o);
 	}
 
-	/**
-	 * The guest stands still for a save, and this worker can end after it: the
-	 * PC must have all that Linux wrote. What cannot be saved is marked, and
-	 * the page says it; that is no reason to lose the machine too. The result
-	 * goes into the saved machine (options()).
-	 */
 	async parked(): Promise<Saved> {
 		const all = [...this.#folders];
 		await Promise.allSettled(all.map(([, f]) => f.fs.sync()));
 		return { folders: Object.fromEntries(all.map(([id, f]) => [id, f.fs.state()])) };
 	}
-
-	// --- folders of the PC -------------------------------------------------------------------
 
 	#path = (o: FolderOrder): string => `${this.#o.place!.path}/${o.name}`;
 	#mount = (o: FolderOrder) => ({ readOnly: o.readOnly, inodes: "path" as const, requestTimeout: 120_000 });
@@ -254,11 +231,9 @@ export class MachineStorage {
 		}
 	}
 
-	/** Add a folder, or connect one that was not connected. */
 	async #addFolder(o: FolderOrder): Promise<void> {
 		if (!this.#o.place) throw new CodedError("guest-refused", "the system has no place for folders");
 		const old = this.#folders.get(o.id);
-		// Read-only is a property of the mount.
 		if (old && old.o.readOnly !== o.readOnly) await this.#dropFolder(o.id);
 		const have = this.#folders.get(o.id);
 		if (!have) {
@@ -276,37 +251,31 @@ export class MachineStorage {
 		await f.fs.sync();
 		const m = this.#vm?.kernel.mounts.get(this.#path(f.o));
 		await m?.unmount().catch((e: Error) => {
-			// The folder stays, and the user can close the program.
 			throw /busy/i.test(e.message) ? new CodedError("device-busy", e.message) : e;
 		});
 		this.#folders.delete(id);
 	}
 
-	// --- the copy in a folder ------------------------------------------------------------------
-
-	/** The machine does not move to another worker during this work, but not for ever: a drive can hang. */
 	async #busy<T>(work: () => Promise<T>): Promise<T> {
 		const p = work();
 		void this.#vm?.session(() => Promise.race([p.then(() => {}, () => {}), new Promise<void>((f) => setTimeout(f, BUSY_MS))]));
 		return p;
 	}
 
-	#setCopy(o: CopyOrder | null): void {
-		// The end of an update to the folder before is of no use, and says nothing about this one.
+	#setCopy(o: CopyOrder | null): Promise<void> {
 		this.#copyEnds.abort(new CodedError("save-cancelled", "another folder"));
-		const { signal } = this.#copyEnds = new AbortController(), known: Known = new Map(), pause = () => new Promise<void>((f) => setTimeout(f, 5));
-		const old = this.#copy;
+		const { signal } = this.#copyEnds = new AbortController(), pause = () => new Promise<void>((f) => setTimeout(f, 5));
+		// A disconnect can arrive after the browser has started to close the index.
+		const previous = this.#previousCopy = this.#copy?.ended ?? this.#previousCopy;
 		let yes = o?.replace;
 		this.#copy = o && new CopyKeeper(async () => {
-			// It can be in its last step.
-			await old?.ended;
+			await previous;
 			signal.throwIfAborted();
 			const t0 = performance.now(), say = (n: Omit<Note & { what: "copy" }, "what" | "to">) => { if (!signal.aborted) this.#say({ what: "copy", to: o.id, ...n }); };
 			say({ state: "works", saved: null });
 			try {
 				const dir = await o.dir.getDirectoryHandle(copyFolder(this.#machine), { create: true });
-				const r = await this.#busy(() => updateCopy(userDir(dir), this.#top, { about: o.about, replace: yes, leave: true, known, pause, signal }));
-				// The yes was for what is there now.
+				const r = await this.#busy(() => updateCopy(userDir(dir), this.#top, { about: o.about, replace: yes, leave: true, pause, signal }));
 				if (!r.left) yes = undefined;
 				say({ state: "done", saved: r.saved, bytes: r.bytes, ms: Math.round(performance.now() - t0) });
 				return r.left;
@@ -315,11 +284,9 @@ export class MachineStorage {
 				throw e;
 			}
 		}, () => this.#device!.changes);
+		return previous;
 	}
 
-	// --- calls of the page -----------------------------------------------------------------------
-
-	/** The calls of storage.ts (StorageCalls). */
 	async call(op: string, arg: unknown): Promise<unknown> {
 		const calls: { [K in keyof StorageCalls]: (a: StorageCalls[K]["arg"]) => Promise<StorageCalls[K]["result"]> } = {
 			"storage-use": () => this.#use(),
@@ -336,14 +303,14 @@ export class MachineStorage {
 			},
 			"storage-save-over": async ({ file, about, whole }) => {
 				if (!(this.#disk instanceof LayerDisk)) throw new CodedError("state", "the machine does not run from a file");
-				// The yes was for the file that Linux runs from.
 				if (!await file.isSameEntry(this.#o.base!)) throw new CodedError("disk-changed", "Linux runs from another file");
 				await writeOver(this.#disk, file, about, whole ? this.#vm!.image : null, this.onSaving);
 			},
 			"storage-copy": async (o) => {
 				if (o && this.#disk instanceof LayerDisk) throw new CodedError("state", "the machine runs from a file");
-				this.#setCopy(o);
-				if (o) void this.#copy!.now().catch(() => {});
+				const stopped = this.#setCopy(o);
+				if (this.#copy) void this.#copy.now().catch(() => {});
+				await stopped;
 			},
 			"storage-copy-now": async () => {
 				if (!this.#copy) throw new CodedError("disk-away", "no folder for the copy");

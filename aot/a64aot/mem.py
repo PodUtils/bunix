@@ -25,7 +25,7 @@ class Mem:
         idx = self.t(f"trunc i64 {self.t(f'lshr i64 {va}, 8')} to i32")
         idx = self.t(f"and i32 {idx}, {(abi.TLB_N - 1) << 4}")
         e = self.t(f"getelementptr inbounds nuw i8, ptr %k, i32 {idx}")
-        base = abi.TLB_W if write else abi.TLB_R
+        base = self.opt.layout.write_tlb if write else self.opt.layout.read_tlb
         tag = self.t(f"load i64, ptr {self.gep(e, base)}, align 8, !tbaa !5")
         last = self.t(f"add i64 {va}, {n - 1}") if n > 1 else va
         c = self.t(f"icmp eq i64 {tag}, {self.t(f'lshr i64 {last}, 12')}")

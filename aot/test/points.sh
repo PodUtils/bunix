@@ -13,9 +13,13 @@ python3 "$here/aot.py" --test -j2 -o "$dir/pack" "$dir/guest"
 bad=0 k=1
 while [ "$k" -le "$n" ]; do
   for s in $((1048576 + k)) $((2097152 + k)); do
-    timeout 100 node --experimental-wasm-branch-hinting "$here/run.mjs" --pack "$dir/pack" --scatter --chaos --lockstep $s \
-      "$harness" "$dir/guest" > "$dir/log" 2>&1 || echo "exit $?" >> "$dir/log"
-    grep -q ' instructions, identical' "$dir/log" || { bad=$((bad + 1)); echo "seed $s:"; tail -8 "$dir/log"; }
+    if ! timeout 100 node --experimental-wasm-branch-hinting "$here/run.mjs" --pack "$dir/pack" --scatter --chaos --lockstep $s \
+      "$harness" "$dir/guest" > "$dir/log" 2>&1 ||
+       ! grep -Eq '^\[lockstep\] [0-9]+ events, [1-9][0-9]* instructions, identical$' "$dir/log"; then
+      bad=$((bad + 1))
+      echo "seed $s:"
+      tail -8 "$dir/log"
+    fi
   done
   k=$((k + 1))
 done

@@ -63,6 +63,7 @@ attributes #3 = { nounwind willreturn memory(none) }
 
 
 class Options:
+    layout = abi.LAYOUTS[1]
     windows = True      # share TLB checks (win.py)
     walk = True         # page caches in loops (walk.py)
     chase = True        # also for pointers that a loop loads through themselves
@@ -204,7 +205,7 @@ class Module:
         `slots` is the first table slot, `pages` is 8 * the first page id. So
         packs of different builds never ask for the same place.
         """
-        t = abi.text(self.opt.shared)
+        t = abi.text(self.opt.layout, self.opt.shared)
         return json.dumps({
             "abi": t, "id": abi.ident(t), "workload": self.opt.workload,
             "pages": self.npages, "slots": len(self.regions), "words": self.words(),
@@ -240,7 +241,7 @@ class Module:
                 slot += 1
         if slot > 65535 or any(e[2] > 65535 for e in entries):
             raise ValueError("kwemu keeps 16 bits of a table slot and of an entry number")
-        if self.npages > abi.MAX_PAGES:
+        if self.npages > self.opt.layout.pages:
             raise ValueError("more pages than kwemu has ids")
         head = struct.pack("<4sIIIII", b"KWPK", abi.INDEX, slot, len(pages), len(entries), 0)
         return head + b"".join(pages) + b"".join(struct.pack("<III", *e) for e in sorted(entries))
@@ -260,7 +261,7 @@ class Tools:
 
     def runtime(self):
         flags = ("-Xclang", "-target-abi", "-Xclang", "experimental-mv",
-                 "--target=wasm32-unknown-unknown", "-O2", "-fvisibility=hidden", "-ffreestanding", "-fno-builtin", "-Wall", *abi.defines(),
+                 "--target=wasm32-unknown-unknown", "-O2", "-fvisibility=hidden", "-ffreestanding", "-fno-builtin", "-Wall", *abi.defines(self.opt.layout),
                  *("-m" + x[1:] for x in FEATURES.split(",")))
         self.run("clang", *flags, *(["-DPK_TEST"] if self.opt.test else []), "-c", os.path.join(HERE, "../rt.c"), "-o", self.path("rt.o"))
         self.run("clang", *flags, "-emit-llvm", "-S", os.path.join(HERE, "../rt-inline.c"), "-o", self.path("inline.ll"))

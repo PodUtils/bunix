@@ -125,6 +125,10 @@ __attribute__((noinline)) int pk_genv(struct pk *k, u8 *x, u32 raw, u64 pc) {
 // not cost the guest calls on the wasm stack. A guest call from it is a wasm
 // call, and its RET is a return, as in translated code.
 COLD struct ret pk_cold(struct pk *k, u8 *x, u64 pc, i32 n, u32 e) {
+#if ABI_VERSION == 1
+  // This kernel resumes untranslated code after the pack returns.
+  return (struct ret){pc, n};
+#else
   // More turns are a loop: kwemu's own tiers can compile it.
   for (u32 turn = 0; turn < 16 && !(pc >> 56) && e >> 16 <= ABI_DEPTH; turn++) {
     if (n < BLOCK) {
@@ -162,6 +166,7 @@ COLD struct ret pk_cold(struct pk *k, u8 *x, u64 pc, i32 n, u32 e) {
   *(u64 *)(x + 256) = pc;
   k->code = PC;
   return (struct ret){1, n};
+#endif
 }
 
 // kwemu's entry: up to `left` words from pc on. Returns left << 8 | exit code.
@@ -178,7 +183,7 @@ __attribute__((export_name("enter"), visibility("default"))) u64 pk_enter(u64 x_
     if (s->pc == pc || FIND(0, k->cpu, pc, 0)) {
       *(u64 *)(x + 256) = pc;   // the entry of a hub reads it
       r = ((fn)s->fnum)(k, x, s->base1 - 1, n, s->entry);
-    } else if (cold++ < 32) {
+    } else if (ABI_VERSION == 2 && cold++ < 32) {
       r = pk_cold(k, x, pc, n, 0);
     } else {
       // A loop of small functions that no pack has: the other tiers.

@@ -6,6 +6,7 @@ Each one runs as a pack in lockstep with the reference interpreter, with the
 test runtime and the normal one. LLVM and UNKERNEL as for aot.py and run.mjs."""
 
 import os
+import re
 import subprocess
 import sys
 
@@ -180,7 +181,9 @@ def main():
                 raise RuntimeError(r.stdout[-2000:])
             for seed in ("1", "2", "3"):
                 r = sh("timeout", "60", *node, "--pack", p, "--lockstep", seed, harness, g)
-                same = " instructions, identical" in r.stdout
+                status = re.search(r"^\[run\] status=(-?\d+) cpu=", r.stdout, re.M)
+                same = (status and int(status[1]) % 256 == r.returncode
+                        and re.search(r"^\[lockstep\] \d+ events, [1-9]\d* instructions, identical$", r.stdout, re.M))
                 bad += not same
                 print(f"{name} {kind or 'normal'} {seed}: {'same' if same else 'DIFFERENT'}")
                 if not same or os.environ.get("SHOW"):

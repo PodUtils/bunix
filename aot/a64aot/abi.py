@@ -2,8 +2,8 @@
 """Numbers that packs share with kwemu (src/emu/pack.zig, State) and rt.c."""
 
 import re
+from dataclasses import dataclass
 
-VERSION = 2
 # Of the index and the imports, between a pack and its host (pack.ts).
 INDEX = 2
 
@@ -27,12 +27,26 @@ FB = 32
 IRQP = 40
 CPU = 48
 VALID = 128
-MAX_PAGES = 16384
-XFER = VALID + 8 * MAX_PAGES
-XFER_N = 4096
-TLB_R = 0xa0000
 TLB_N = 16384
-TLB_W = TLB_R + 16 * TLB_N
+
+
+@dataclass(frozen=True)
+class Layout:
+    version: int
+    pages: int
+    slots: int
+    read_tlb: int
+
+    @property
+    def xfer(self):
+        return VALID + 8 * self.pages
+
+    @property
+    def write_tlb(self):
+        return self.read_tlb + 16 * TLB_N
+
+
+LAYOUTS = {1: Layout(1, 8192, 2048, 0x40000), 2: Layout(2, 16384, 4096, 0xa0000)}
 
 # exit codes
 EXIT_PC = 1
@@ -49,19 +63,19 @@ DEPTH = 48
 
 # Raise these when the arguments or results of kwemu's helpers change, or the
 # rules for nested guest calls (pack.zig has the same numbers).
-FLAGS_V, HELPERS_V, CALLS_V = 1, 2, 2
+FLAGS_V = 1
 
 
-def text(smp=False):
+def text(layout, smp=False):
     """What a pack has built in. kwemu makes the same text from its real
     layout (pack.zig, abi_text). The host adds `mem`, and leaves out a pack
     with another text."""
-    return (f"kwpack={VERSION} cpu=a64 mode=el0 page=4096 smp={int(smp)}"
+    return (f"kwpack={layout.version} cpu=a64 mode=el0 page=4096 smp={int(smp)}"
             f" regs=x{X},sp{SP},pc{PC},nzcv{NZCV},fpcr{FPCR},fpsr{FPSR},tpidr{TPIDR},v{V}"
-            f" state=code{CODE},reserve{RESERVE},fk{FK},fa{FA},fb{FB},irqp{IRQP},cpu{CPU},valid{VALID}*{MAX_PAGES},xfer{XFER}*{XFER_N}"
-            f" slot=pc0,base8,fn16,entry20/32 dtlb={TLB_R},{TLB_W}*{TLB_N}:tag0,add8/16"
+            f" state=code{CODE},reserve{RESERVE},fk{FK},fa{FA},fb{FB},irqp{IRQP},cpu{CPU},valid{VALID}*{layout.pages},xfer{layout.xfer}*{layout.slots}"
+            f" slot=pc0,base8,fn16,entry20/32 dtlb={layout.read_tlb},{layout.write_tlb}*{TLB_N}:tag0,add8/16"
             f" exits={EXIT_PC},{EXIT_INTERP},{EXIT_SYSCALL},{EXIT_IRQ},{EXIT_BUDGET}"
-            f" flags={FLAGS_V} helpers={HELPERS_V} calls={CALLS_V} mem=32")
+            f" flags={FLAGS_V} helpers={layout.version} calls={layout.version} mem=32")
 
 
 def ident(t):
@@ -72,6 +86,8 @@ def ident(t):
     return f"{h:016x}"
 
 
-def defines():
-    """The numbers for rt.h, which checks its structures against them."""
-    return [f"-DABI_{k}={v}" for k, v in globals().items() if re.fullmatch("[A-Z][A-Z0-9_]*", k) and isinstance(v, int)]
+def defines(layout):
+    values = {k: v for k, v in globals().items() if re.fullmatch("[A-Z][A-Z0-9_]*", k) and isinstance(v, int)}
+    values.update(VERSION=layout.version, MAX_PAGES=layout.pages, XFER=layout.xfer,
+                  XFER_N=layout.slots, TLB_R=layout.read_tlb, TLB_W=layout.write_tlb)
+    return [f"-DABI_{k}={v}" for k, v in values.items()]

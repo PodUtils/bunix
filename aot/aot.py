@@ -12,6 +12,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from a64aot import abi
 from a64aot.cfg import Image            # noqa: E402
 from a64aot.elf import Elf              # noqa: E402
 from a64aot.hint import NeedsStack      # noqa: E402
@@ -21,6 +22,7 @@ from a64aot.profile import Profile      # noqa: E402
 
 def main():
     p = argparse.ArgumentParser()
+    p.add_argument("--abi", type=int, choices=sorted(abi.LAYOUTS), default=1, help="kernel pack interface (default: 1)")
     p.add_argument("--words", type=int, metavar="N", help="with a profile: only the N words that ran most often")
     p.add_argument("elf", nargs="*")
     p.add_argument("--root", help="find ELF files in this extracted image and explain omissions as JSON lines")
@@ -50,6 +52,7 @@ def main():
     if not 0 <= a.min <= 100 or (a.min and not a.root):
         p.error("--min requires --root and a percentage in 0..100")
     o = Options()
+    o.layout = abi.LAYOUTS[a.abi]
     o.windows, o.inline = not a.no_windows, a.inline
     o.hints = not a.no_hints
     o.keep, o.jobs = a.keep, a.jobs

@@ -111,3 +111,11 @@ build with `-Dkwemu-pack` and `test/harness.patch`.
 0BSD. A pack is a translation of the programs in it, so each part of it keeps
 the licence of its program. Give the list of the files with each pack that you
 publish.
+
+The builder targets the single-CPU kernel in the current image set (pack
+interface 1). Use `aot.py --abi 2` for a kernel with the cold execution
+helper. The kernel and the pack must report the same interface.
+
+To run the quick tests with installed inputs, set `LLVM` to the LLVM bin
+directory, `UNKERNEL` to its matching SDK and `AOT_HARNESS` to the absolute
+path of the lockstep harness. Run `sh scripts/aot-test.sh quick`.

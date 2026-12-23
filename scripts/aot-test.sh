@@ -22,7 +22,6 @@ umask 022
 root=$(cd "$(dirname "$0")/.." && pwd -P)
 tests=$root/aot/test
 cd "$root"
-. ./aot/test/inputs.env
 
 die() { echo "aot: $*" >&2; exit 1; }
 usage() { sed -n '3,19s/^# \{0,1\}//p' "$0" >&2; exit 64; }
@@ -113,14 +112,20 @@ trap finish 0
 trap 'exit 1' HUP INT TERM
 
 # The manifest also separates local caches when a pin or build step changes.
-sha256sum aot/test/inputs.env aot/test/harness.patch inputs.lock.json scripts/aot-test.sh \
-	scripts/setup.sh scripts/inputs.mjs .node-version > "$tmp/pins"
-key=$(sha256sum "$tmp/pins")
-cache=$root/.work/aot-cache/${key%% *}
-LLVM=$cache/llvm/bin
-UNKERNEL=$cache/unkernel
-harness=$cache/harness.wasm
-export LLVM UNKERNEL
+if [ -n "${AOT_HARNESS:-}" ]; then
+	harness=$AOT_HARNESS
+	: "${LLVM:?supply the LLVM bin directory}" "${UNKERNEL:?supply the matching SDK}"
+else
+	. ./aot/test/inputs.env
+	sha256sum aot/test/inputs.env aot/test/harness.patch inputs.lock.json scripts/aot-test.sh \
+		scripts/setup.sh scripts/inputs.mjs .node-version > "$tmp/pins"
+	key=$(sha256sum "$tmp/pins")
+	cache=$root/.work/aot-cache/${key%% *}
+	LLVM=$cache/llvm/bin
+	UNKERNEL=$cache/unkernel
+	harness=$cache/harness.wasm
+	export LLVM UNKERNEL
+fi
 
 download() {
 	curl --fail --location --silent --show-error --retry 3 \
@@ -242,11 +247,11 @@ build_inputs() {
 }
 
 setup() {
-	[ -d "$cache" ] || build_inputs
+	if [ -z "${AOT_HARNESS:-}" ] && [ ! -d "$cache" ]; then build_inputs; fi
 	for tool in clang llc opt llvm-link wasm-ld llvm-mc; do
 		"$LLVM/$tool" --version >/dev/null
 	done
-	[ -s "$cache/llvm/lib/clang/22/include/stddef.h" ] || die "missing clang headers"
+	[ -s "$LLVM/../lib/clang/22/include/stddef.h" ] || die "missing clang headers"
 	[ -s "$UNKERNEL/js/core/pack.ts" ] || die "missing pack host"
 	[ -s "$UNKERNEL/test/kwemu-jit-host.mjs" ] || die "missing JIT host"
 	# Without harness.patch the harness runs a program and compares nothing.
@@ -292,7 +297,7 @@ fuzz() {
 	while [ "$start" -le "$last" ]; do
 		end=$((start + 7))
 		[ "$end" -le "$last" ] || end=$last
-		logged python3 "$tests/fuzz.py" -j 4 --runs 2 "$harness" "$data" "$start" "$end"
+		logged python3 "$tests/fuzz.py" -j 3 --runs 2 "$harness" "$data" "$start" "$end"
 		words=$(sed -n 's/^.*} \([0-9][0-9]*\) instructions compared$/\1/p' "$data/log")
 		case "$words" in ''|*[!0-9]*) die "missing fuzz result" ;; esac
 		if [ "$words" -gt 0 ]; then compared=1; fi

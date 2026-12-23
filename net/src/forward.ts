@@ -5,8 +5,8 @@
 // the guest does not read, WebSocketStream stops the relay, and the relay
 // stops the target.
 //
-// Limits of the road that stay: the target does not hear the end of one
-// side while the other goes on, no UDP, no IPv6. The relay ends a connection
+// Limits of the road that stay: no UDP, no IPv6, and with a relay that does
+// not take `?end=frame` the target does not hear the end of one side. The relay ends a connection
 // with no payload for 180 s, because an open one costs its owner money. This
 // module sends nothing to prevent that: the guest gets a normal end, and its
 // program opens a new connection when it needs one. Chromium opens one
@@ -25,9 +25,24 @@ import { NetError, type Channel, type ChannelEvents, type Link, type LinkState, 
  */
 export const CONTRACT = "2026-12-08-r8";
 
+/**
+ * The end of one side, for a relay that takes `?end=frame` (podcrates,
+ * docs/wire.md, section 2): it says hello in its first frame. A page reads
+ * nothing after its own Close, so the Close cannot say it.
+ */
+const END = '{"type":"end"}';
+function takesEnd(text: string): boolean {
+	try {
+		const hello = JSON.parse(text) as { type?: unknown; end?: unknown } | null;
+		return hello?.type === "hello" && hello.end === "frame";
+	} catch {
+		return false;
+	}
+}
+
 interface Pair {
 	readable: ReadableStream<ArrayBuffer | string>;
-	writable: WritableStream<BufferSource>;
+	writable: WritableStream<BufferSource | string>;
 }
 interface SocketStream {
 	opened: Promise<Pair>;
@@ -99,7 +114,7 @@ class Stream implements Channel {
 	readonly #events: ChannelEvents;
 	readonly #gone: (stream: Stream) => void;
 	#socket: SocketStream | null = null;
-	#writer: WritableStreamDefaultWriter<BufferSource> | null = null;
+	#writer: WritableStreamDefaultWriter<BufferSource | string> | null = null;
 	#early: Uint8Array[] = [];
 	#held: Uint8Array[] = [];
 	#room: number;
@@ -107,6 +122,9 @@ class Stream implements Channel {
 	#ended = false;
 	/** The relay is gone, and bytes in front of that still wait for the guest. */
 	#lost: NetError | null = null;
+	/** The relay takes the end of one side, and it went out. */
+	#takesEnd = false;
+	#endSent = false;
 	/** The target spoke after the last byte of the guest. */
 	#answers = false;
 	/** A byte of the guest went to a relay, so the target can have it. */
@@ -153,6 +171,7 @@ class Stream implements Channel {
 	start(socket: SocketStream, pair: Pair, missed: (again: boolean) => void): void {
 		clearTimeout(this.#late);
 		const again = this.#socket !== null;
+		this.#takesEnd = this.#endSent = false;
 		this.#socket = socket;
 		this.#writer = pair.writable.getWriter();
 		this.#writer.closed.catch(() => {});
@@ -180,8 +199,15 @@ class Stream implements Channel {
 				if (this.over) break;
 				const { value, done } = await reader.read();
 				if (done || this.over) break;
+				if (typeof value === "string") {
+					if (!this.#takesEnd && takesEnd(value)) {
+						this.#takesEnd = true;
+						if (this.#ended) this.#wait();
+					}
+					continue;
+				}
 				// An empty frame keeps the way open, and carries nothing.
-				if (typeof value === "string" || !value.byteLength) continue;
+				if (!value.byteLength) continue;
 				heard = true;
 				this.#held.push(new Uint8Array(value));
 				// Before the guest gets the bytes: it can send its last ones in answer to them.
@@ -199,6 +225,8 @@ class Stream implements Channel {
 				missed(!this.#handed);
 				if (!this.#handed) return void (this.#writer = null);
 			}
+			// The target heard the end of the guest and did not close: nobody knows what it took.
+			if (this.#endSent && reason === "idle timeout") lost = new NetError("ECONNRESET", "the target does not end its side", "relay-limit");
 			if (end === "lost" || end === "limit") lost = new NetError("ECONNRESET", `the relay ended the connection: ${closeCode} ${reason}`, `relay-${end}`);
 		} catch {
 			lost = new NetError("ECONNRESET", "the connection to the relay is lost", "relay-lost");
@@ -267,13 +295,20 @@ class Stream implements Channel {
 	}
 
 	/**
-	 * The road has no sign for the end of the guest's side but its Close, which
-	 * also ends the answer. The time starts when each byte of the guest is gone:
-	 * a Close before that would cut an upload.
+	 * The guest ended its side. A relay that takes the end frame tells the target.
+	 * Else the road has no sign for it but its Close, which also ends the answer.
+	 * The time starts when each byte of the guest is gone: a Close before that
+	 * would cut an upload.
 	 */
 	#wait(): void {
 		clearTimeout(this.#linger);
-		if (this.#unsent || this.over) return;
+		if (this.over || this.#endSent) return;
+		if (this.#takesEnd) {
+			this.#endSent = true;
+			// It goes behind each byte that the writer still has.
+			return void this.#writer!.write(END).catch(() => {});
+		}
+		if (this.#unsent) return;
 		this.#linger = setTimeout(() => {
 			// While the guest does not read, more of the answer can wait. credit() starts the time again.
 			if (this.over || this.#unsent || this.#held.length || this.#room <= 0) return;
@@ -352,7 +387,7 @@ export function forward(options: ForwardOptions): Transport {
 	async function dial(host: string, target: string, token: string, query: string, stream?: Stream): Promise<{ socket: SocketStream; pair: Pair }> {
 		if (stream?.over || state === "closed") throw new Error("nobody waits for it");
 		const abort = new AbortController(), start = performance.now();
-		const socket = new Socket(`wss://${host}/connect/${target}?token=${encodeURIComponent(token)}${query}`, { signal: abort.signal });
+		const socket = new Socket(`wss://${host}/connect/${target}?token=${encodeURIComponent(token)}&end=frame${query}`, { signal: abort.signal });
 		socket.closed.catch(() => {});
 		const timer = setTimeout(() => abort.abort(), OPEN_MS);
 		try {

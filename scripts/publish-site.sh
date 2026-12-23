@@ -13,6 +13,8 @@
 #    and be as quick as on the site that is up, and 20 new machines must run
 #    with no failed unit and be 20 different machines. For information: the
 #    first visit on a slow line.
+#    The scoreboard measures both sites in turns, on Linux and in Edge on
+#    Windows: a number that is more than 10% worse stops the publication.
 # 2. The artifact of the run: only a site that the run built and tested.
 # 3. The workflow keep.yml: the content goes into the release `content`, where
 #    it stays for the machines that are made with it.
@@ -72,7 +74,7 @@ if [ "$back" = 0 ]; then
 	else id=$(start compare.yml -f "run=$run"); fi
 	echo "publish-site: comparison https://github.com/$repo/actions/runs/$id"
 	gh run watch "$id" -R $repo --exit-status >/dev/null && good=1 || good=0
-	gh run view "$id" -R $repo --log | grep -o '[a-z]*-site: .*' | grep -E 'next visit|first visit at|new machines|NOT GOOD' || true
+	gh run view "$id" -R $repo --log | grep -o -E '([a-z]*-site|score): .*' | grep -E 'next visit|first visit at|new machines|NOT GOOD|^score:' || true
 	[ "$good" = 1 ] || { echo "publish-site: the new site is not as good as the one that is up. Nothing is published" >&2; exit 1; }
 
 	id=$(start keep.yml -f "run=$run")

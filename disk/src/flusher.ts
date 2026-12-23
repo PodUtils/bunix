@@ -32,7 +32,9 @@ export class Flusher {
 		this.#worker = worker;
 		this.slow = this.#always = always;
 		worker.onmessage = ({ data }: MessageEvent<FlushReply>) => {
-			const w = this.#wait.get(data.id)!;
+			const w = this.#wait.get(data.id);
+			// An answer that comes after the end.
+			if (!w) return;
 			this.#wait.delete(data.id);
 			if (data.ms) this.#took(data.ms);
 			if (data.absent) this.#here(w);
@@ -96,6 +98,7 @@ export class Flusher {
 	}
 
 	end(): void {
+		this.#dead = true;
 		this.#worker.terminate();
 		for (const w of this.#wait.values()) w.fail(new Error("the disk is closed"));
 		this.#wait.clear();

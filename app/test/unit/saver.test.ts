@@ -190,7 +190,7 @@ test("a machine with a job of the user goes on after each save", async () => {
 });
 
 test("a save that something stopped is tried again soon, and one that failed after some time", async () => {
-	for (const [code, least, most] of [["save-cancelled", 4, 7], ["device-busy", 1, 2]] as const) {
+	for (const [code, least, most] of [["save-cancelled", 8, 14], ["device-busy", 1, 2]] as const) {
 		const w = await world({ setup: (m) => (m.fail.park = code) });
 		await w.s.start();
 		await settle();

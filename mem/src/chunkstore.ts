@@ -278,7 +278,8 @@ export class ChunkStore {
 		this.#slot[c] = 0;
 		if (this.#ok[c]) this.#sure--;
 		this.#ok[c] = 0;
-		if (this.#head!.complete && this.#owner) this.#writeHead({ ...this.#head!, complete: false });
+		// If that does not work, the next visit finds the same wrong chunk again.
+		if (this.#head!.complete && this.#owner && !this.#say({ complete: false })) this.#head = { ...this.#head!, complete: false };
 		this.count--;
 		// Only the same chunk uses this place again: a machine that reads the store can still know it by it.
 		if (!this.#slot.includes(slot)) this.#was.set(c, slot - 1);
@@ -297,7 +298,7 @@ export class ChunkStore {
 		if (this.#slot[c]) return true;
 		if (!this.#owner || performance.now() < this.#full) return false;
 		// Nobody has compared this chunk with the list that the others were compared with.
-		if (!this.by && this.#head!.by) this.#writeHead({ ...this.#head!, by: "", complete: false });
+		if (!this.by && this.#head!.by && !this.#say({ by: "", complete: false })) return false;
 		const len = this.length(c), hash = this.codec.hashRaw(len, 0n);
 		const own = this.#was.get(c), reused = own ?? this.#free.pop(), slot = reused ?? this.#next;
 		try {
@@ -325,8 +326,21 @@ export class ChunkStore {
 		return true;
 	}
 
-	/** Make the store durable now (it is never necessary for correctness). */
-	flush(): void {
+	/**
+	 * Make the store durable now. It is never necessary for correctness, so a
+	 * drive that cannot do it is no error here: false, and the next one tries
+	 * it again.
+	 */
+	flush(): boolean {
+		try {
+			this.#flush();
+			return true;
+		} catch {
+			return false;
+		}
+	}
+
+	#flush(): void {
 		const all = !!this.#owner && this.chunks > 0 && this.#sure === this.chunks && !(this.#head!.complete && this.trusted);
 		// Chunks of an earlier worker can be in the cache of the system only, so "complete" needs a flush in any case.
 		if (this.#dirty || all) {
@@ -335,6 +349,22 @@ export class ChunkStore {
 			this.#dirty = false;
 		}
 		if (all) this.#writeHead({ ...this.#head!, complete: true, by: this.by });
+	}
+
+	/** Somebody made room on the drive. */
+	retry(): void {
+		this.#full = 0;
+	}
+
+	/** Change the head. False: the drive did not take it. */
+	#say(change: Partial<Head>): boolean {
+		try {
+			this.#writeHead({ ...this.#head!, ...change });
+			return true;
+		} catch {
+			this.#full = performance.now() + FULL_MS;
+			return false;
+		}
 	}
 
 	#writeHead(h: Head): void {

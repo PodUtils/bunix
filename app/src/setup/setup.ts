@@ -120,7 +120,7 @@ export class Setup {
 			const made = await navigator.locks.request(MAKING, async (): Promise<{ record: MachineRecord; mine: boolean } | string> => {
 				const there = (await app.machines.unfinished())[0] ?? (another ? undefined : (await app.machines.list())[0]);
 				if (there) return { record: there, mine: false };
-				const free = await freeSpace(), { needs } = costOf(release, recipe, await partsHere(release, app.content, this.#loader));
+				const { needs } = costOf(release, recipe, await partsHere(release, app.content, this.#loader)), free = await freeSpace(needs);
 				if (free !== null && free < needs) return text.summary.noRoom(size(needs), size(free));
 				return { record: await this.#make(release, recipe, quick), mine: true };
 			});
@@ -194,10 +194,10 @@ export class Setup {
 		const share = Object.fromEntries(partsFor(release.systems[record.system]!, recipe.features).map((d) => [part(release, d).role, part(release, d).bytes]));
 		scene.tell({ share, parts: {} });
 		const work = this.#work = new SetupWork({
-			machines: app.machines, content: app.content, release, record, started: app.hooks.started,
+			machines: app.machines, content: app.content, release, record,
 			begin: (r, rel, fresh, o) => app.begin(r, rel, fresh, o),
 			makeLoader: this.#loader,
-			line: (l) => page.line(l), kept: (now) => { if (this.#stop === stop) app.record = now; }, tested: (f) => void this.tested.add(f), onPart: (role, p) => scene.tell({ parts: { ...scene.now.parts, [role]: Math.round(p * 100) / 100 } }),
+			line: (l) => page.line(l), log: (l) => app.note(l), kept: (now) => { if (this.#stop === stop) app.record = now; }, tested: (f) => void this.tested.add(f), onPart: (role, p) => scene.tell({ parts: { ...scene.now.parts, [role]: Math.round(p * 100) / 100 } }),
 		});
 		const runner = new Runner({ work, record: setup, stop: stop.signal, pause, estimate: new Estimate(release, recipe, this.#rate, 1), view: this.#view(page, stop.signal),
 			needs: (id) => release.systems[record.system]!.features?.[id]?.needs ?? [],

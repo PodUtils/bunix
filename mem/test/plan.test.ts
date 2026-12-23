@@ -39,6 +39,16 @@ test("a quiet machine stands still soon, and first after a start", () => {
 	assert.equal(at(90_000, {}, { fresh: true, peakUsed: 300e6 }), null, "it stands still");
 });
 
+test("after a new worker the next step is to stand still, whatever the numbers say", () => {
+	const p = new SavePlan(), at = asker(p), fat = { peakUsed: 300e6 };
+	assert.equal(at(20_000, {}, fat), "renew");
+	p.wrote(30e6);
+	assert.equal(at(30_000, {}, fat), "park");
+	p.wrote(1e6);
+	assert.equal(at(20_000 + SAVES.renewEvery - 1, {}, fat), "park");
+	assert.equal(at(20_000 + SAVES.renewEvery, {}, fat), "renew");
+});
+
 test("work of the user is never stopped, and still saved", () => {
 	const p = new SavePlan({ sleepAfter: 60_000 }), at = asker(p), jobs = ["make[7] running"];
 	assert.equal(at(20_000, {}, { jobs }), "keep");

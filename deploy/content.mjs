@@ -14,10 +14,14 @@
 //
 // The host has releases.json, for the page and for a person who looks:
 //   { "format": 1, "releases": [DIGEST, ...], "builds": [BUILD, ...],
-//     "images": { IMAGE_DIGEST: RELEASE_DIGEST, ... } }, the newest first.
+//     "images": { IMAGE_DIGEST: RELEASE_DIGEST, ... },
+//     "versions": [{ "protocol", "build", "release", "run" }, ...] }, the newest first.
 // `releases` is what was ever public; the store can also have a release that did
 // not pass its last check. `images` names the newest release of each image: the
-// page finds the release of a saved file with it.
+// page finds the release of a saved file with it. `versions` has the version
+// that is up, and for each other protocol of page and runtime the newest one.
+// Its whole page is at v/BUILD/: a machine that this page cannot start starts
+// there, with the page that made it.
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -29,6 +33,9 @@ export const REPO = "PodUtils/bunix", TAG = "content";
 export const sha256 = (b) => createHash("sha256").update(b).digest("hex");
 export const isDigest = (d) => /^[0-9a-f]{64}$/.test(d);
 const URL_OF = (name) => `https://github.com/${REPO}/releases/download/${TAG}/${name}`;
+
+/** The last version before releases.json had `versions`. */
+const FIRST = [{ protocol: 1, build: "a4011bb80d7c", release: "bf2ec090e7691a3fe17f5d785a31c042f0303a86cfb15bde439af7d2080bd016", run: 51291501184 }];
 
 export class Fault extends Error {}
 
@@ -167,11 +174,18 @@ export async function restore(digest, to, cache) {
 	return release;
 }
 
+/** The versions whose page stays: the new one, and for each other protocol the newest one that was up. */
+export function versionsOf(site, release, no, before) {
+	const own = { protocol: release.systems[release.system].protocol, build: site.build, release: site.release, run: Number(no) }, old = before?.versions ?? FIRST;
+	for (const v of [own, ...old]) if (!Number.isSafeInteger(v.protocol) || !/^[0-9a-f]{12}$/.test(v.build) || !isDigest(v.release) || !(Number.isSafeInteger(v.run) && v.run > 0)) throw new Fault(`a version of the site is not complete: ${JSON.stringify(v)}`);
+	return [own, ...old.filter((v) => v.protocol !== own.protocol)];
+}
+
 /** What releases.json says. `all` has [digest, manifest] of each release, the newest first. */
-export function list(all, builds) {
+export function list(all, builds, versions) {
 	const images = {};
 	for (const [digest, release] of all) for (const s of Object.values(release.systems ?? {})) images[s.image] ??= digest;
-	return { format: 1, releases: all.map(([d]) => d), builds, images };
+	return { format: 1, releases: all.map(([d]) => d), builds, images, versions };
 }
 
 /**
@@ -199,3 +213,29 @@ export async function restoreSite(no, dir, cache) {
 	await bring(`site-${no}.tar`, dir, (all) => all.includes("site.json") && !all.some((f) => f === "c" || f.startsWith("c/")));
 	await restore(JSON.parse(readFileSync(join(dir, "site.json"), "utf8")).release, join(dir, "c"), cache);
 }
+
+/**
+ * The page of an old version at v/BUILD/. Its content is the common one
+ * (_redirects). It has no service worker: that would remove the caches of the
+ * page that is up.
+ */
+export async function restoreVersion(v, dir) {
+	const at = join(dir, "v", v.build);
+	await bring(`site-${v.run}.tar`, at, (all) => all.includes("site.json") && all.includes("index.html") && !all.some((f) => f === "c" || f.startsWith("c/")));
+	const site = JSON.parse(readFileSync(join(at, "site.json"), "utf8"));
+	if (site.build !== v.build || site.release !== v.release) throw new Fault(`the site of run ${v.run} is build ${site.build}, not ${v.build}`);
+	oldPage(at, v.build);
+}
+
+/** Make the page of an old version ready for its place at v/BUILD/. */
+export function oldPage(at, build) {
+	for (const f of ["sw.js", "_headers", "_redirects", "releases.json"]) rmSync(join(at, f), { force: true });
+	// The first versions run the scripts of a saved file that somebody opens. A machine that is here does not need this button.
+	const page = readFileSync(join(at, "index.html"), "utf8"), whole = page.replace("</head>", "<style>#open-saved, [data-do=open] { display: none !important }</style></head>");
+	if (whole === page) throw new Fault(`the page of ${build} has no head`);
+	writeFileSync(join(at, "index.html"), whole);
+}
+
+/** For v/: only scripts of this site run. The addresses below v/BUILD/ that lead to the common files. The Worker gives relay.json and r/ there. */
+export const HEADERS = "/v/*\n  Content-Security-Policy: script-src 'self' blob: 'wasm-unsafe-eval'; object-src 'none'; base-uri 'none'\n";
+export const REDIRECTS = "/v/:build/c/* /c/:splat 200\n";

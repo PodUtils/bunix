@@ -89,8 +89,8 @@ const IMPORT = "bunix-import";
 const SPARE = 300 * MiB;
 /** A drive that gets full stops each machine of the browser, not only the new one. `here`: the image is on the disk. */
 async function askSpace({ sections: { disk, image } }: Head, here: () => Promise<boolean>): Promise<void> {
-	const free = await freeSpace();
 	let need = disk.bytes * 1.2 + SPARE;
+	const free = await freeSpace(need + (image?.bytes ?? 0));
 	if (image && free !== null && free < need + image.bytes && !(await here())) need += image.bytes;
 	if (free !== null && free < need) throw new CodedError("disk-full", `an import needs ${need} bytes, and ${free} are free`);
 }

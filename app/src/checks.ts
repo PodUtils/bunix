@@ -3,7 +3,9 @@
 // and gives the problems, each with a plain sentence and the setting that
 // repairs it. A problem that stops the start comes first.
 
+import { storageRoot } from "../../mem/src/files.ts";
 import type { Browser } from "./browser.ts";
+import { BUCKET } from "./content.ts";
 import { SPEED_INTERPRETER, type Probe } from "./probe.ts";
 
 export interface Facts extends Probe {
@@ -101,7 +103,43 @@ export function probe(url: URL, waitMs = 8000): Promise<Probe> {
 	});
 }
 
-export async function freeSpace(): Promise<number | null> {
-	const e = await navigator.storage?.estimate?.().catch(() => null);
-	return e?.quota === undefined ? null : Math.max(0, e.quota - (e.usage ?? 0));
+/** More than this is enough for each question of the page. */
+export const MUCH = 4e9;
+
+/**
+ * How many bytes this site can still store, at most `most`. Null: nobody
+ * knows. Chromium answers estimate() with the same number on each PC (10 GB,
+ * seen with 161), so that no site can know a PC by its drive. But a file cannot get a size for which
+ * there is no room: that is the truth, it takes some milliseconds, and nothing
+ * is written.
+ */
+export async function freeSpace(most = MUCH): Promise<number | null> {
+	const e = await navigator.storage?.estimate?.().catch(() => null), said = e?.quota === undefined ? null : Math.max(0, e.quota - (e.usage ?? 0));
+	try {
+		const root = await storageRoot(BUCKET) as unknown as FileSystemDirectoryHandle, file = await root.getFileHandle("room", { create: true });
+		const fits = async (bytes: number) => {
+			const w = await file.createWritable();
+			try {
+				await w.truncate(bytes);
+				return true;
+			} catch (x) {
+				if ((x as Error).name !== "QuotaExceededError") throw x;
+				return false;
+			} finally {
+				await w.abort().catch(() => {});
+			}
+		};
+		let low = 0, high = Math.round(Math.min(most, said ?? most));
+		if (await fits(high)) low = high;
+		else for (let i = 0; i < 8; i++) {
+			const middle = Math.round((low + high) / 2);
+			if (await fits(middle)) low = middle;
+			else high = middle;
+		}
+		await root.removeEntry("room").catch(() => {});
+		return low;
+	} catch {
+		// A browser without these files: judge() says that.
+		return said;
+	}
 }

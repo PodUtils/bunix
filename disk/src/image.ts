@@ -10,7 +10,7 @@
 //   raw   all bytes of the disk, as a disk image file has them.
 //   pack  only the clusters with data, compressed (pack.ts).
 
-import { DiskExistsError } from "./backend.ts";
+import { CorruptDiskError, DiskExistsError } from "./backend.ts";
 import { Codec } from "./codec.ts";
 import type { FormatOptions, SegDisk } from "./disk.ts";
 import { BLOCK, CLUSTER, CLUSTER_BLOCKS, DATA, HEADER, LZ4, MAX_RECORD, RAW, popcount, putRecord } from "./format.ts";
@@ -142,18 +142,20 @@ async function* packParts(m: Moment, o: ExportOptions): AsyncGenerator<Uint8Arra
 export interface ImportOptions extends Partial<Omit<FormatOptions, "parent" | "fill">> {
 	/** Bytes of the image that are complete. */
 	onProgress?: (done: number) => void;
+	/** Bytes of a raw image, if the disk becomes larger than it. A raw image has no end that shows if it is complete. */
+	raw?: number;
 }
 
 /**
  * Make a new disk from an image: a pack, or a raw image, whose size must be
- * given in `size`. It gets its own id, and the point of a pack becomes its
+ * given in `size` (`raw` if the disk is larger). It gets its own id, and the point of a pack becomes its
  * parent. It never goes over a complete disk: an image can be damaged at its
  * end. If the import does not finish, the files have no disk. A full host is
  * an error here, not a wait. home.ts puts the new disk in the place of an old
  * one.
  */
 export async function importDisk(d: SegDisk, stream: ReadableStream<Uint8Array>, o: ImportOptions = {}): Promise<void> {
-	const { onProgress, ...f } = o, p = new ImageReader(stream);
+	const { onProgress, raw, ...f } = o, p = new ImageReader(stream);
 	try {
 		if (d.complete) throw new DiskExistsError(`${d.name}: an import needs a new disk`);
 		const head = await p.head();
@@ -177,7 +179,11 @@ export async function importDisk(d: SegDisk, stream: ReadableStream<Uint8Array>,
 		await d.format({ ...f, size: f.size, fill: async () => {
 			for (let at = 0; ;) {
 				const b = await p.take(CLUSTER);
-				if (!b.length) return;
+				if (!b.length) {
+					const all = raw ?? d.size;
+					if (at !== all) throw new CorruptDiskError(`the image is not complete: ${at} of ${all} bytes`);
+					return;
+				}
 				if (at + b.length > d.size) throw new Error("the image is larger than the disk");
 				const len = Math.ceil(b.length / BLOCK) * BLOCK, whole = len === b.length ? b : new Uint8Array(len);
 				if (whole !== b) whole.set(b);

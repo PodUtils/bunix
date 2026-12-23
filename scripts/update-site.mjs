@@ -18,16 +18,17 @@
 // Exit codes: 0 good, 1 work of the user is lost or the machine does not
 // start, 2 the check could not run, 64 usage.
 
-import { existsSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { browser, drop, mirror, newProfile, prompt, root, serve, sleep, TEXT, type, user } from "./site-user.mjs";
+import { list, oldPage, versionsOf } from "../deploy/content.mjs";
+import { browser, drop, mirror, newProfile, prompt, root, serve, sleep, TEXT, type, until, user } from "./site-user.mjs";
 
 const [newDir, url = "https://bunix.ajam.dev/"] = process.argv.slice(2);
 if (!newDir || !existsSync(join(newDir, "site.json"))) {
 	console.error("usage: update-site.mjs NEW_DIR [URL]");
 	process.exit(64);
 }
-const live = join(root, ".work/live"), say = (text) => console.log(`update-site: ${text}`);
+const live = join(root, ".work/live"), added = join(root, ".work/added"), say = (text) => console.log(`update-site: ${text}`);
 
 const MAKE = [
 	"echo work-of-the-user >~/work.txt",
@@ -42,16 +43,13 @@ const LOOK = "clear; cat ~/work.txt; . /etc/profile.d/update-test.sh; echo $UPDA
 /** What the page says of itself. */
 const about = (p) => p.evaluate(() => {
 	const b = globalThis.bunix, s = b?.session, r = b?.record ?? s?.record;
-	return { view: document.body.dataset.view, build: b?.site?.build ?? null, how: s?.how ?? null, why: s?.why ?? null, release: r?.release?.slice?.(0, 12) ?? null };
+	return { page: location.pathname, view: document.body.dataset.view, build: b?.site?.build ?? null, how: s?.how ?? null, why: s?.why ?? null, release: r?.release?.slice?.(0, 12) ?? null };
 });
 
 /** One visit: the prompt, all three things, and what `then` does. */
 async function visit(server, profile, what, then = async () => {}) {
 	return browser(server, profile, async (p) => {
-		// A new version of the page can load the page again.
-		for (let n = 1; ; n++) try { await prompt(p); break; } catch (e) {
-			if (n === 3 || !/navigation|destroyed/.test(e.message)) throw new Error(`${what}: ${e.message.split("\n")[0]}`);
-		}
+		await prompt(p).catch((e) => { throw new Error(`${what}: ${e.message}`); });
 		await type(p, LOOK, "/L42L/");
 		const text = await p.evaluate(TEXT), lost = ["work-of-the-user", "etc-is-there", "package-is-there", "update-test\t1"].filter((x) => !text.replace(/ +/g, "\t").includes(x.replace(/ +/g, "\t"))), a = await about(p);
 		say(`${what}: ${JSON.stringify(a)}`);
@@ -59,6 +57,22 @@ async function visit(server, profile, what, then = async () => {}) {
 		await then(p);
 		return a;
 	});
+}
+
+/** What deploy.mjs adds to the new site: the list of versions, and the page of each old one. */
+function deployment() {
+	const read = (dir) => { const site = JSON.parse(readFileSync(join(dir, "site.json"), "utf8")); return [site, JSON.parse(readFileSync(join(dir, `c/${site.release}/release.json`), "utf8"))]; };
+	const at = join(live, "releases.json"), before = existsSync(at) ? JSON.parse(readFileSync(at, "utf8")) : null;
+	const [up, old] = read(live), [site, release] = read(resolve(newDir)), known = versionsOf(up, old, 1, before ?? { versions: [] }), versions = versionsOf(site, release, 2, { versions: known });
+	rmSync(added, { recursive: true, force: true });
+	mkdirSync(added, { recursive: true });
+	for (const v of versions.slice(1)) {
+		const to = join(added, "v", v.build), kept = join(live, "v", v.build);
+		cpSync(existsSync(kept) ? kept : live, to, { recursive: true, filter: (f) => !/[\\/]live[\\/](c|v)$/.test(f) });
+		if (!existsSync(kept)) oldPage(to, v.build);
+	}
+	writeFileSync(join(added, "releases.json"), JSON.stringify(list([[site.release, release], ...(site.release === up.release ? [] : [[up.release, old]])], [site.build, up.build], versions)));
+	say(`versions after the deployment: ${versions.map((v) => `${v.build} (protocol ${v.protocol})`).join(", ")}`);
 }
 
 /** The time that a machine must be quiet before the page saves it, and some more. */
@@ -80,13 +94,12 @@ async function over(name, quiet) {
 			e.public = true;
 			throw e;
 		}
-		// A deployment has the content and the scripts of the old versions too.
-		server.change([resolve(newDir), live]);
+		server.change([added, resolve(newDir), live]);
 		await visit(server, profile, `${name}: the first visit after the update`, () => sleep(5000));
 		await visit(server, profile, `${name}: the second visit`);
 		await visit(server, profile, `${name}: off and on`, async (p) => {
 			await type(p, "sudo poweroff", "/poweroff/");
-			await p.waitForFunction("document.body.dataset.view === 'off'", null, { timeout: 120_000 });
+			await until(p, "document.body.dataset.view === 'off'", 120_000);
 			await p.click("#on");
 			await prompt(p);
 			await type(p, LOOK, "/L42L/");
@@ -95,7 +108,8 @@ async function over(name, quiet) {
 		await visit(server, profile, `${name}: the visit after that`, () => sleep(quiet));
 		const last = await visit(server, profile, `${name}: the last visit`);
 		const { build } = JSON.parse(await (await fetch(new URL("site.json", server.url))).text());
-		if (last.build !== build) throw new Error(`the page is still build ${last.build}, not ${build}`);
+		// The machine runs with the new page, or with the page of its own version.
+		if (last.page === "/" ? last.build !== build : last.page !== `/v/${last.build}/`) throw new Error(`the page is ${last.page} with build ${last.build}, and the site is ${build}`);
 		return true;
 	} catch (e) {
 		if (e.public) throw e;
@@ -110,6 +124,7 @@ async function over(name, quiet) {
 try {
 	say(`copying ${url}`);
 	await mirror(url, live);
+	deployment();
 	const good = [await over("left at once", 3000), await over("slept", QUIET_MS)];
 	if (good.includes(false)) process.exit(1);
 	say("machines of the public site go on in the new one: 2 of 2");

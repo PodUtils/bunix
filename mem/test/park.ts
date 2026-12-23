@@ -4,7 +4,8 @@
 // a frame from the network. After a kill the next visit goes on from it.
 //
 //	IMAGE=(name of the image in $IMG) node test/park.ts [visits]
-//	JOBS=1: the image can name the jobs of the user, so the page asks it
+//	HEAD=1: with a window
+//	ASK_JOBS=1: the image can name the jobs of the user, so the page asks it
 //
 // The proof that it is the same machine is a random value that only a shell
 // variable has: a new shell can read each file, but not this.
@@ -18,7 +19,8 @@ const visits = Number(process.argv[2] ?? 20), sleep = (ms: number) => new Promis
 const s = await serve(0, { "/": process.env.OUT!, "/img/": process.env.IMG! });
 const url = (q = "") => `http://127.0.0.1:${s.port}/index.html?mem=384&zram=1&net=fake-net-worker.js&image=img/${process.env.IMAGE ?? "web-arm64.erofs"}${q}`;
 const profile = `park-${process.pid}`;
-let b = await Browser.launch(profile), page = b.ctx.pages()[0]!;
+const launch = () => Browser.launch(profile, { headless: !process.env.HEAD });
+let b = await launch(), page = b.ctx.pages()[0]!;
 
 interface Stats { saved: boolean; fresh: boolean; jobs: string[] | null; quietSince: number | null; busy: number }
 const ev = <T>(code: string) => page.evaluate(code) as Promise<T>;
@@ -151,13 +153,14 @@ try {
 		const how = i % 3 ? "kill" : "close";
 		if (how === "kill") b.kill("browser");
 		await b.close();
-		b = await Browser.launch(profile);
-		const t0 = performance.now(), rep = await open(b.ctx.pages()[0]!, `&plan=1${process.env.JOBS ? "" : "&nojobs=1"}`);
+		b = await launch();
+		const t0 = performance.now(), rep = await open(b.ctx.pages()[0]!, `&plan=1${process.env.ASK_JOBS ? "" : "&nojobs=1"}`);
 		assert.equal(rep.how, "resumed", `visit ${i} after a ${how}: ${JSON.stringify(rep)}`);
 		await typed(`echo m$X$N,\r`, `m${secret}${n},`);
 		times.push(performance.now() - t0);
+		console.log(`visit ${i + 1} after a ${how}: ${times.at(-1)!.toFixed(0)} ms, ${JSON.stringify(await ev("(({ ms, openMs, load }) => ({ ms: Math.round(ms), openMs: Math.round(openMs), loadMs: Math.round(load.ms) }))(machine.report)"))}`);
 	}
-	const files = (await exec("tail -n1 /root/visits 2>/dev/null; dmesg | grep -i -e 'EXT4-fs error' -e 'BUG' -e 'corrupt'")).trim();
+	const files = (await exec("tail -n1 /root/visits 2>/dev/null; dmesg | grep -e 'EXT4-fs error' -e 'BUG:' -e '[Cc]orrupt' -e 'did not park'")).trim();
 	assert.match(files, /^\d*$/);
 	console.log(`${visits} of ${visits} later visits went on with the same shell; from the address to its answer: median ${median(times).toFixed(0)} ms, most ${times.at(-1)!.toFixed(0)} ms`);
 	console.log("PASS parked machine");

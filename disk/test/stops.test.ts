@@ -411,3 +411,26 @@ for (const old of [false, true]) test(`names that a full host did not make durab
 	}
 	assert.deepEqual(bad.slice(0, 4), [], `${bad.length} of 40`);
 });
+
+test("a new checkpoint file: when the pool has made the names durable, a checkpoint is due for the guest again", async () => {
+	const { dir, disk } = await machine(1), at = [...dir.files.keys()].find((n) => n.endsWith("/ckpt-a"))!.slice(0, -7);
+	await disk.keeper.checkpoint();
+	disk.keeper.secure();
+	const other = `${at}/${CKPT[1 - disk.keeper.ckpt.slot]!}`;
+	disk.close();
+	dir.files.delete(other);
+	let refuse = true;
+	const home = dir.home(), { disk: d } = await openDisk({ ...home, dir: async (n, c) => {
+		const be = await home.dir(n, c);
+		return { ...be, syncNames: async () => {
+			if (refuse) throw full();
+			await be.syncNames();
+		} };
+	} }, SPEC, { ...OPTS, ckptBytes: 64 * K });
+	assert.ok(d.keeper.newFiles);
+	refuse = false;
+	const { id } = d.keeper.ckpt;
+	// Nobody calls maintain(). The log needs more files than the pool has.
+	for (let i = 0; i < 400; i++) await d.write(i % 100 * BLOCK, [crypto.getRandomValues(new Uint8Array(BLOCK))]);
+	assert.ok(!d.keeper.newFiles && d.keeper.ckpt.id > id + 5, `${d.keeper.ckpt.id - id} checkpoints`);
+});

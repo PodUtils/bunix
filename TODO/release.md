@@ -199,3 +199,81 @@ node scripts/check-live.mjs --all --full all
 node scripts/check-live.mjs --from r/ --full all
 gh run list -R PodUtils/bunix -w watch.yml -L 10
 ```
+
+# T-047: A machine of an older version goes on after an update
+
+**Source:** Measurement of a new version against the public site (2026-12-23)
+**Category:** defect
+**Milestone:** M1
+**Priority:** P0
+**Effort:** M
+**Status:** partial
+
+## Problem
+
+A page with another protocol cannot start a machine that an older version
+made. The page then offered only to erase it: for the user, a loss of all work.
+
+## Premise
+
+* Measured on 2026-12-23 with a machine of build a4011bb80d7c (protocol 1) and a
+  page with protocol 2, before that page was public: the second visit shows a
+  problem page, and the files stay in the browser with no way to them.
+* The machine has its release, and the host keeps the content of each release
+  that was public.
+
+## Approach
+
+1. The host keeps the page of the newest version of each older protocol at
+   `v/BUILD/` (`deploy/content.mjs`), and names it in `releases.json`.
+2. The page sends a machine that it cannot start to that address.
+3. `scripts/update-site.mjs` is a job of `compare.yml`: machines of the public
+   site, one left at once and one that slept, must go on in the new version with
+   a file, a change in `/etc` and a package. A version that fails it does not go
+   public. To add: a machine with a desktop, and one that is half set up.
+4. "Erase" is never the only offer: beside it stand the version that made the
+   machine, and a save to a file.
+
+## Prove
+
+```sh
+node scripts/update-site.mjs app/dist
+node --test deploy/test/publish.test.ts
+```
+
+# T-048: Two users never get the same machine
+
+**Source:** Test of a new image in the site build (2026-12-23)
+**Category:** defect
+**Milestone:** M1
+**Priority:** P0
+**Effort:** S
+**Status:** partial
+
+## Problem
+
+A build made a started machine that still had its identity. Each new user would
+get the same `/etc/machine-id` and the same host name.
+
+## Premise
+
+* Measured on 2026-12-23, 6 of 6 copies, before that build was public. The random
+  numbers and the id of the boot were different in each copy, so no key was
+  shared.
+* The description of the image did not name the operation `template`, and the page
+  took an operation that is not there as done.
+
+## Approach
+
+1. The page refuses to make a started machine without `template` and `identity`.
+2. The image leaves a mark when its identity is gone, and gives no new identity
+   to a copy without this mark (podos).
+3. `site.yml` starts 4 copies, and `compare.yml` starts 20 before a publication:
+   each id must be different.
+
+## Prove
+
+```sh
+node app/test/copies.ts 20
+node scripts/compare-site.mjs copies app/dist
+```

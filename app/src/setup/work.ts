@@ -4,7 +4,6 @@
 // the rest. The session belongs to this file while setup works.
 
 import { asError, CodedError, type Code, type Fault } from "../../../mem/src/codes.ts";
-import type { Machine } from "../../../mem/src/machine.ts";
 import type { Content } from "../content.ts";
 import { setupEnd, type MachineRecord, type Machines } from "../machines.ts";
 import { part, type Release, type System } from "../release.ts";
@@ -30,12 +29,12 @@ export interface WorkOptions {
 	line: (s: string) => void;
 	/** How much of one part is here, 0 to 1, by its role. */
 	onPart?: (role: string, part: number, bytes: number) => void;
+	/** A line for a report. */
+	log: (s: string) => void;
 	/** The record is on the drive. */
 	kept: (r: MachineRecord) => void;
 	/** The test of a feature has run and passed. */
 	tested: (id: string) => void;
-	/** For the tests: runs after each start. */
-	started?: (m: Machine) => Promise<void>;
 }
 
 /** Linux must answer in this time after a start. */
@@ -105,7 +104,6 @@ export class SetupWork implements Work {
 		await s.start();
 		await this.#answered;
 		this.record = s.record;
-		if (this.o.started) await this.o.started(s.machine!);
 	}
 
 	async start(stop: AbortSignal): Promise<void> {
@@ -142,13 +140,17 @@ export class SetupWork implements Work {
 	}
 
 	async check(): Promise<void> {
-		const ops = this.#ops(), s = this.session!;
+		const ops = this.#ops(), s = this.session!, t = [performance.now()], lap = () => t.push(performance.now());
 		// A clean end and a start from the disk: what does not come back after that would fail at some later visit.
 		await s.powerOff();
 		await this.#answered.catch(() => {});
 		await new Promise<void>((r) => (s.state === "off" || s.state === "gone" ? r() : s.addEventListener("off", () => r(), { once: true })));
+		lap();
 		await this.#start(false, { times: NO_SAVES, background: false });
+		lap();
 		if (ops.can("check")) await ops.run("check", []);
+		lap();
+		this.o.log(`setup: check: ${["the end", "the start", "the look at the packages"].map((what, i) => `${what} ${((t[i + 1]! - t[i]!) / 1000).toFixed(1)} s`).join(", ")}`);
 	}
 
 	async try(id: string): Promise<void> {

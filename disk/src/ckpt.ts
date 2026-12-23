@@ -42,6 +42,8 @@ export interface CkptHead {
 	chain: number;
 	/** Length of the file content. */
 	bytes: number;
+	/** See Store.line. */
+	line: number;
 }
 
 /** Collects chunks and writes them with few calls. */
@@ -108,7 +110,7 @@ export function writeCkpt(s: Store, f: SyncFile, id: number): number {
 		dv.setUint32(p, segs.used[i]!, true);
 		dv.setUint32(p + 4, segs.total[i]!, true);
 		dv.setUint32(p + 8, segs.deadAt[i]!, true);
-		dv.setUint32(p + 12, segs.state[i]!, true);
+		dv.setUint32(p + 12, segs.state[i]! && segs.born[i]! * 2 + 1, true);
 	}
 	for (let k = map.next(0); k >= 0; k = map.next(k + 1)) {
 		for (let i = map.lookup(k, refs) - 1; i >= 0; i--) {
@@ -125,7 +127,7 @@ export function writeCkpt(s: Store, f: SyncFile, id: number): number {
 	c.u8.fill(0, p, p + HEAD);
 	const words = [
 		0, MAGIC, VERSION, 0, 0, id, parseInt(s.super.uid.slice(8, 16), 16), s.epoch, s.seq >>> 0, Math.floor(s.seq / 0x100000000),
-		s.log.seg, s.log.pos, s.cold.seg, s.cold.pos, segs.count, map.refs, w.chunks, w.chain, w.at,
+		s.log.seg, s.log.pos, s.cold.seg, s.cold.pos, segs.count, map.refs, w.chunks, w.chain, w.at, s.line,
 	];
 	words.forEach((v, i) => dv.setUint32(p + 4 * i, v, true));
 	dv.setUint32(p, c.hash(p + 4, HEAD - 4, s.seed), true);
@@ -145,7 +147,7 @@ export function readCkptHead(c: Codec, io: number, f: SyncFile, seed: number, ui
 	if (w(0) !== c.hash(io + 4, HEAD - 4, seed)) return null;
 	return {
 		version: w(2), refuse: w(3), id: w(5), epoch: w(7), seq: w(8) + w(9) * 0x100000000, headSeg: w(10) | 0, headAt: w(11), coldSeg: w(12) | 0, coldAt: w(13),
-		slots: w(14), refs: w(15), chunks: w(16), chain: w(17), bytes: w(18),
+		slots: w(14), refs: w(15), chunks: w(16), chain: w(17), bytes: w(18), line: w(19),
 	};
 }
 
@@ -192,6 +194,7 @@ export function loadCkpt(s: Store, f: SyncFile, h: CkptHead): boolean {
 	const { c, segs, map, io, inBuf } = s, dv = c.dv, seed = (s.seed ^ h.id) >>> 0;
 	let at = HEAD, have = 0, pos = 0, chain = 0, slot = 0, refs = 0;
 	segs.count = Math.max(segs.count, h.slots);
+	segs.nextCkpt = h.id + 1;
 	for (let i = 0; i < h.chunks; i++) {
 		if (have - pos < CHUNK_HEAD + CHUNK) {
 			c.u8.copyWithin(io, io + pos, io + have);
@@ -215,7 +218,9 @@ export function loadCkpt(s: Store, f: SyncFile, h: CkptHead): boolean {
 			segs.used[slot] = dv.getUint32(q, true);
 			segs.total[slot] = dv.getUint32(q + 4, true);
 			segs.deadAt[slot] = dv.getUint32(q + 8, true);
-			segs.state[slot] = dv.getUint32(q + 12, true);
+			const word = dv.getUint32(q + 12, true);
+			segs.state[slot] = word & 1;
+			segs.born[slot] = word >>> 1;
 		}
 		for (; q < end; q += REF_BYTES, refs++) {
 			const k = dv.getUint32(q, true), loc = dv.getUint32(q + 4, true);

@@ -98,3 +98,18 @@ test("changes of the same block at the same time are all there, in their order",
 		assert.ok(!Buffer.compare(got, flat), `seed ${seed}: after a restart`);
 	}
 });
+
+test("a request that is not on the disk is an error, and changes nothing", async () => {
+	const dir = new ModelDir(), d = await SegDisk.open(dir.mount(), { create: true, batch: 4, waitMs: 0 }), size = 16 * B, b = new Uint8Array(B).fill(1);
+	await d.format({ size, segment: 256 * 1024 });
+	await d.write(size - B, [b]);
+	for (const [off, len] of [[size, B], [size - B, 2 * B], [-B, B], [2 ** 53, B], [NaN, B]] as const) {
+		const v = [new Uint8Array(len)];
+		for (const f of [() => d.write(off, v), () => d.read(off, v), () => d.discard(off, len), () => d.writeZeroes(off, len)]) await assert.rejects(async () => f(), RangeError, `${off} ${len}`);
+	}
+	await d.flush();
+	dir.kill();
+	const again = await SegDisk.open(dir.mount(), { waitMs: 0 }), got = new Uint8Array(B);
+	await again.read(size - B, [got]);
+	assert.deepEqual(got, b);
+});

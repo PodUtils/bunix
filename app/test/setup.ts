@@ -189,7 +189,7 @@ async function kill(x: Bench, cuts: typeof CUTS): Promise<void> {
 		x.b.kill("browser");
 		await x.b.gone();
 		await x.browser();
-		t = await open(x);
+		t = await open(x, "kill");
 		x.eq(await t.p.evaluate("bunix.record?.id"), id, `after the kill in ${state}: the same machine`);
 		x.eq(await page(t), "progress", `after the kill in ${state}: setup goes on by itself`);
 		x.note(`killed in ${state}: goes on at ${await step(t)}`);
@@ -216,7 +216,7 @@ async function programs(x: Bench): Promise<void> {
 	x.b.kill("browser");
 	await x.b.gone();
 	await x.browser();
-	t = await open(x);
+	t = await open(x, "kill");
 	await t.waitRunning();
 	await until(t, "the notice about the cut change", "!document.getElementById('notice').hidden", 30_000);
 	await t.p.click("#notice-buttons button");
@@ -305,7 +305,7 @@ async function file(x: Bench, cut = false): Promise<void> {
 		x.b.kill("browser");
 		await x.b.gone();
 		await x.browser();
-		t = await open(x);
+		t = await open(x, "kill");
 	}
 	await ready(x, t);
 	await t.p.click("#setup-next");

@@ -81,3 +81,11 @@ test("a name whose addresses change keeps its new ones as others", async () => {
 	mock.timers.reset();
 	assert.deepEqual(names.real("192.0.2.1").others, ["192.0.2.3"]);
 });
+
+test("a real address in the range of the stand-ins gets one itself", async () => {
+	const memory = new Memory(), names = new Names(memory);
+	memory.names["odd.example/4"] = { addresses: ["198.18.7.7", "198.19.7.7"], ttl: 60 };
+	const got = await names.lookup("odd.example");
+	assert.deepEqual(got.map((a) => names.real(a).host), ["198.18.7.7", "198.19.7.7"]);
+	assert.ok(got.every((a) => a.startsWith("198.18.") && a !== "198.18.7.7"));
+});

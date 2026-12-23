@@ -286,3 +286,57 @@ test("a link that is lost while the guest does not read is an error, and no good
 	await ticks(5);
 	assert.deepEqual(log, ["open", "data", "ECONNRESET"]);
 });
+
+const flush = async () => { for (let k = 0; k < 40; k++) await Promise.resolve(); };
+
+test("an answer that pauses after the end of the guest is not cut, and a longer silence is no good end", async () => {
+	for (const goesOn of [true, false]) {
+		Socket.all = [];
+		const { guest, conn } = net().connect("192.0.2.1");
+		await guest.until(() => guest.log.length === 1);
+		mock.timers.enable({ apis: ["setTimeout"] });
+		conn.end();
+		const relay = Socket.all[0]!;
+		void relay.stream(1);
+		await flush();
+		assert.equal(guest.bytes, 1000);
+		mock.timers.tick(goesOn ? 60_000 : 120_000);
+		if (goesOn) {
+			void relay.stream(1);
+			await flush();
+			relay.end(1000, "target closed");
+			await flush();
+			assert.deepEqual([guest.bytes, guest.log], [2000, ["connect", "end", "close"]]);
+		} else assert.deepEqual([guest.log, (guest.error as NetError | null)?.why], [["connect", "error"], "no-half-close"]);
+		mock.timers.reset();
+	}
+});
+
+test("a target that closes right after the last byte: the write that settles a moment later is no loss", async () => {
+	const { guest, conn } = net().connect("192.0.2.1");
+	await guest.until(() => guest.log.length === 1);
+	const relay = Socket.all[0]!;
+	relay.stuck = true;
+	conn.write(new Uint8Array(1000));
+	await ticks();
+	relay.end(1000, "target closed");
+	await ticks(5);
+	relay.go();
+	await guest.until(() => guest.log.length > 1);
+	assert.deepEqual(guest.log, ["connect", "end", "close"]);
+});
+
+test("a relay that ends the connection while the guest does not read is heard", async () => {
+	const log: string[] = [];
+	net();
+	const channel = open!.open({ proto: "tcp", host: "192.0.2.1", port: 22 }, 1000, {
+		opened: () => log.push("open"), data: () => log.push("data"), sent() {}, ended: () => log.push("end"), closed: (e) => log.push(e?.why ?? "close"),
+	});
+	await ticks(20);
+	void Socket.all[0]!.stream(1);
+	await ticks(5);
+	Socket.all[0]!.end(1001, "session time cap");
+	await ticks(5);
+	assert.deepEqual(log, ["open", "data", "relay-limit"]);
+	channel.reset();
+});

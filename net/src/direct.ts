@@ -58,6 +58,8 @@ const PACKED = /\.(apk|deb|udeb|gz|tgz|xz|zst|bz2|whl|crate|zip|jar|iso|img|cond
 function sameFile({ response: a, at }: Got, b: Response): boolean {
 	const tag = a.headers.get("etag"), other = b.headers.get("etag"), date = a.headers.get("last-modified");
 	// An encoding moves each offset. A page sees neither header of most hosts.
+	// Each file behind a redirect has tags of its own.
+	if (a.url !== b.url) return false;
 	if ([a, b].some((r) => !/^(identity)?$/.test(r.headers.get("content-encoding") ?? ""))) return false;
 	if (tag?.startsWith('"') || (tag && other && tag !== other)) return other === tag;
 	return !!date && b.headers.get("last-modified") === date && at - Date.parse(date) > 60_000;
@@ -199,6 +201,11 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 			}
 		}
 
+		/** Fetch the next ones too, once an answer shows that they do not go to the real host again. */
+		function ahead(): void {
+			if (answered) for (const next of jobs.slice(0, AHEAD - 1)) next.got ??= get(host, next);
+		}
+
 		async function run(): Promise<void> {
 			if (running) return;
 			running = true;
@@ -206,7 +213,7 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 				const job = (current = jobs.shift()!);
 				asked = job.raw.length;
 				job.got ??= get(host, job);
-				for (const next of jobs.slice(0, AHEAD - 1)) next.got ??= get(host, next);
+				ahead();
 				const got = await job.got;
 				asked = 0;
 				if (dead) return;
@@ -216,6 +223,7 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 					return;
 				}
 				answered = true;
+				ahead();
 				direct.requests++;
 				ev.onDrain();
 				if (dead) return;
@@ -282,11 +290,13 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 					return new NetError("ECONNRESET", "the body has another length");
 				} catch (error) {
 					if (dead) return null;
+					// A stream can fail with no error at all, and null means that all is well.
+					const broken = (error as Error | undefined) ?? new NetError("ECONNRESET", "the body stopped");
 					const can = total > 0 && !request.range && packed(request.path) && tries < TRIES;
 					options.log?.(`[net] ${got.source.base}: a body stopped at ${done} bytes${can ? ", goes on" : ""}`);
-					if (!can) return error as Error;
+					if (!can) return broken;
 					const next = await again(job, got, done, total);
-					if (!next) return dead ? null : ((error as Error | undefined) ?? new NetError("ECONNRESET", "the body stopped"));
+					if (!next) return dead ? null : broken;
 					response = next;
 				} finally {
 					if (dead) void reader?.cancel().catch(() => {});
@@ -317,7 +327,7 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 				joined.set(bytes, input.length);
 				input = joined;
 				read();
-				if (running) for (const next of jobs.slice(0, AHEAD - 1)) next.got ??= get(host, next);
+				if (running) ahead();
 				else if (jobs.length || last) void run();
 			},
 			end() {

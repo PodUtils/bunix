@@ -61,7 +61,7 @@ The Tailscale client of unkernel needs no part of this directory. It is a `tunne
 | UDP | yes | **no** | if the server has it | yes |
 | A target that does not answer | "refused" | a reset, or "refused" | a reset | "refused" |
 
-* On the forward road the page closes its side 15 s after the guest ended, each of its bytes is gone, and the target said nothing more. On Wisp the guest gets a reset after 120 s.
+* On the forward road the page closes its side 15 s after the guest ended and each of its bytes is gone, if the target says nothing. If the target answered after that end and then is silent for 120 s, the guest gets a reset, as the answer can be cut. On Wisp the guest gets a reset after 120 s.
 * **The guest hears a good end only when each of its bytes left the page.** Else it gets a reset in place of the end, after the last bytes of the target, because a program that sees an end goes away with success. Bytes for a target that is gone are a reset too. The browser can still hold some bytes that left the page: no road has a receipt of the target.
 * A connection that no relay takes in 20 s fails. It does not matter why: a relay that is silent, a socket that never opens, or a token that does not come. The time in the queue of the page does not count while the relay answers others.
 * Chromium opens one WebSocket after the other to one address: about 20 new connections in a second to one relay.

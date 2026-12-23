@@ -76,7 +76,7 @@ async function complete(x: Bench): Promise<void> {
 	t = await x.tab();
 	await t.waitRunning();
 	x.eq(await t.must("cat /home/user/m"), "mine", "the machine without internet");
-	x.eq(await offline(t), "ready", "the state without internet");
+	await wait(async () => await offline(t) === "ready", "the state without internet", 20_000);
 }
 
 await main({

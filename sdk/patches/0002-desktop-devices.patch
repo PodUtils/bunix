@@ -1,0 +1,247 @@
+diff -ruN '--exclude=unkernel.wasm' '--exclude=virgl.*' a/js/core/kernel.ts b/js/core/kernel.ts
+--- a/js/core/kernel.ts	2026-12-23 04:40:14.865288422 +0000
++++ b/js/core/kernel.ts	2026-12-23 04:41:37.122046673 +0000
+@@ -1089,7 +1089,7 @@
+ 		if (this.vsock.enabled) d.vsock = this.vsock.probed ? this.vsock.saveState() : null;
+ 		if (this.shm.enabled) d.shm = this.shm.probed ? this.shm.saveState() : null;
+ 		if (this.opts.net) d.network = this.netMac ? { mac: [...this.netMac] } : null;
+-		if (this.gpu) d.gpu = this.virtio.probed ? { transport: this.virtio.saveState() } : null;
++		if (this.gpu) d.gpu = this.virtio.probed ? { transport: this.virtio.saveState(), model: this.gpu.saveState() } : null;
+ 		if (this.serial.enabled) d.serial = this.serial.probed ? this.serial.saveState() : null;
+ 		if (this.bluetooth.enabled) d.bluetooth = this.bluetooth.probed ? this.bluetooth.saveState() : null;
+ 		if (this.usb.enabled) d.usb = this.usb.probed ? this.usb.saveState() : null;
+@@ -1109,7 +1109,10 @@
+ 		if (d.camera) this.camera.restoreState(d.camera);
+ 		if (d.vsock) this.vsock.restoreState(d.vsock);
+ 		if (d.shm) this.shm.restoreState(d.shm);
+-		if (d.gpu) this.virtio.restoreState(d.gpu.transport);
++		if (d.gpu) {
++			this.virtio.restoreState(d.gpu.transport);
++			if (d.gpu.model) this.gpu?.restoreState(d.gpu.model);
++		}
+ 		// No port state: ports the guest had open come back hung up (with or without the option now).
+ 		if (d.serial) this.serial.restoreState(d.serial);
+ 		// No controller state: the restored kernel drops its hci0 and takes what this machine attaches, as a new id.
+diff -ruN '--exclude=unkernel.wasm' '--exclude=virgl.*' a/js/core/snapshot.ts b/js/core/snapshot.ts
+--- a/js/core/snapshot.ts	2026-12-23 04:40:14.865601766 +0000
++++ b/js/core/snapshot.ts	2026-12-23 04:41:37.122818513 +0000
+@@ -29,6 +29,7 @@
+ import type { SoundSnapshot } from "./sound.ts";
+ import type { TtySessionSnapshot } from "./tty.ts";
+ import type { VirtioTransportSnapshot } from "./virtio.ts";
++import type { VirtioGpuSnapshot } from "./virtio-gpu.ts";
+ import type { VsockSnapshot } from "./vsock.ts";
+ import { hasSimd } from "./simd.ts";
+ import { isZeroBytes } from "./zero-scan.ts";
+@@ -51,11 +52,11 @@
+ 	/** The MAC the guest's kwnet got. */
+ 	network?: { mac: number[] } | null;
+ 	/**
+-	 * virtio-gpu (kwvirtio): the transport's state. A snapshot is refused
+-	 * while the device holds resources or commands (virtio-gpu.ts), so the
+-	 * model itself has nothing to keep.
++	 * virtio-gpu (kwvirtio): the transport's state, and the 2D resources
++	 * with the scanout. A snapshot is refused while a backend holds 3D
++	 * resources or a command is on its way (virtio-gpu.ts).
+ 	 */
+-	gpu?: { transport: VirtioTransportSnapshot[] } | null;
++	gpu?: { transport: VirtioTransportSnapshot[]; model?: VirtioGpuSnapshot } | null;
+ 	/**
+ 	 * kwserial: the port count and the ports the guest had open, which a
+ 	 * restore hangs up. No port state. Not checked against the restoring
+diff -ruN '--exclude=unkernel.wasm' '--exclude=virgl.*' a/js/core/virtio-gpu.ts b/js/core/virtio-gpu.ts
+--- a/js/core/virtio-gpu.ts	2026-12-23 04:40:14.859062758 +0000
++++ b/js/core/virtio-gpu.ts	2026-12-23 04:41:37.121051601 +0000
+@@ -9,8 +9,8 @@
+ // physical size of the display option, fitted by fitGpuSize(); a change on
+ // a running machine is a display event, displayChanged()), RESOURCE_CREATE_2D, RESOURCE_UNREF,
+ // RESOURCE_ATTACH_BACKING and DETACH_BACKING, SET_SCANOUT,
+-// TRANSFER_TO_HOST_2D, RESOURCE_FLUSH, and the cursor queue (taken and
+-// ignored). No capsets (no VIRTIO_GPU_F_VIRGL), so Mesa in the guest uses
++// TRANSFER_TO_HOST_2D, RESOURCE_FLUSH, and the cursor queue (UPDATE_CURSOR
++// of a 2D resource goes to onCursor). No capsets (no VIRTIO_GPU_F_VIRGL), so Mesa in the guest uses
+ // software rendering on dumb buffers.
+ //
+ // Resources: a guest resource's pixels live in its backing, guest pages the
+@@ -134,6 +134,21 @@
+ 	height: number;
+ }
+ 
++/** What a machine snapshot keeps of the 2D model: the pixels are in the backing, in the guest's memory. */
++export interface VirtioGpuSnapshot {
++	resources: { id: number; format: number; width: number; height: number; backing: [number, number][] | null }[];
++	scanout: { id: number; rect: Rect } | null;
++}
++
++/** The pointer's picture (UPDATE_CURSOR): BGRA with premultiplied alpha, and its hot spot; null hides it. */
++export interface CursorImage {
++	width: number;
++	height: number;
++	hotX: number;
++	hotY: number;
++	pixels: Uint8Array<ArrayBuffer>;
++}
++
+ /** What a backend is given besides a command. */
+ export interface GpuBackendContext {
+ 	/** The kernel's memory (read at call time; a backend on another thread gets copies). */
+@@ -176,7 +191,7 @@
+ 	memory: () => WebAssembly.Memory;
+ 	display: GpuDisplay;
+ 	backend?: GpuBackend;
+-	/** A RESOURCE_FLUSH of the scanout's resource (the rectangle). */
++	/** A RESOURCE_FLUSH of the scanout's resource (the rectangle). It can be set later too. */
+ 	onFlush?: (rect: Rect) => void;
+ 	log?: (msg: string) => void;
+ }
+@@ -210,7 +225,12 @@
+ 	#memory: () => WebAssembly.Memory;
+ 	#display: GpuDisplay;
+ 	#backend: GpuBackend | undefined;
+-	#onFlush: ((rect: Rect) => void) | undefined;
++	onFlush: ((rect: Rect) => void) | undefined;
++	/** The scanout shows another picture (scanoutPixels()), or none. */
++	onScanout: (() => void) | undefined;
++	onCursor: ((c: CursorImage | null) => void) | undefined;
++	/** The pointer's picture that the guest set last. */
++	cursor: CursorImage | null = null;
+ 	#log: (msg: string) => void;
+ 	#resources = new Map<number, Resource>();
+ 	/** Scanout 0: the resource and the rectangle shown, or null. */
+@@ -233,7 +253,7 @@
+ 		this.#memory = opts.memory;
+ 		this.#display = opts.display;
+ 		this.#backend = opts.backend;
+-		this.#onFlush = opts.onFlush;
++		this.onFlush = opts.onFlush;
+ 		this.#log = opts.log ?? (() => {});
+ 	}
+ 
+@@ -310,7 +330,70 @@
+ 	 */
+ 	held(): string {
+ 		const back = this.#backend?.blocker?.() ?? "";
+-		return this.#resources.size && !back.includes("virtio-gpu resources") ? ["virtio-gpu resources", back].filter(Boolean).join(", ") : back;
++		// 2D resources are in saveState().
++		return back;
++	}
++
++	/** The 2D model's state for a snapshot. A backend's resources are not in it (held()). */
++	saveState(): VirtioGpuSnapshot {
++		const s = this.#scanout;
++		return {
++			resources: [...this.#resources.values()].map(({ id, format, width, height, backing }) => ({
++				id, format, width, height, backing: backing && backing.map((b): [number, number] => [b.addr, b.len]),
++			})),
++			scanout: s && { id: s.res.id, rect: { ...s.rect } },
++		};
++	}
++
++	/** A restored snapshot: make the resources again, and the shown one's copy from the guest's memory, which is loaded. */
++	restoreState(s: VirtioGpuSnapshot): void {
++		this.#resources.clear();
++		for (const { id, format, width, height, backing } of s.resources) {
++			const starts: number[] = [];
++			let total = 0;
++			for (const [, len] of backing ?? []) {
++				starts.push(total);
++				total += len;
++			}
++			this.#resources.set(id, { id, format, width, height, backing: backing && backing.map(([addr, len]) => ({ addr, len })), starts, host: null });
++		}
++		const res = s.scanout && this.#resources.get(s.scanout.id);
++		if (!res) return;
++		this.#show(res);
++		this.#setScanout({ res, rect: s.scanout!.rect });
++	}
++
++	/** The host copy of a resource, made at its first scanout. */
++	#show(res: Resource): void {
++		if (res.host) return;
++		const n = res.width * res.height * 4;
++		// Shared where it can be: a page then draws from it, and no pixels are posted.
++		res.host = new Uint8Array((globalThis as { crossOriginIsolated?: boolean }).crossOriginIsolated ? new SharedArrayBuffer(n) : new ArrayBuffer(n));
++		this.#transfer(res, { x: 0, y: 0, width: res.width, height: res.height }, 0);
++	}
++
++	/** The host copy of the shown resource (XRGB8888) with its first pixel and its stride, or null. */
++	scanoutPixels(): { pixels: Uint8Array; offset: number; stride: number; width: number; height: number } | null {
++		const s = this.#scanout;
++		if (!s) return null;
++		const stride = s.res.width * 4;
++		return { pixels: s.res.host!, offset: s.rect.y * stride + s.rect.x * 4, stride, width: s.rect.width, height: s.rect.height };
++	}
++
++	/** struct virtio_gpu_update_cursor: the position (16 bytes), then the resource and the hot spot. */
++	#cursorCommand(req: Uint8Array): void {
++		const dv = new DataView(req.buffer, req.byteOffset, req.byteLength);
++		if (req.length < HDR + 28 || dv.getUint32(0, true) !== GPU_CMD.UPDATE_CURSOR) return;
++		const id = dv.getUint32(HDR + 16, true), res = this.#resources.get(id);
++		if (id && !res) return;
++		let c: CursorImage | null = null;
++		if (res?.backing) {
++			const pixels = new Uint8Array(res.width * res.height * 4);
++			this.#gather(res, new Uint8Array(this.#memory().buffer), 0, pixels, 0, pixels.length);
++			c = { width: res.width, height: res.height, hotX: dv.getUint32(HDR + 20, true), hotY: dv.getUint32(HDR + 24, true), pixels };
++		}
++		this.cursor = c;
++		try { this.onCursor?.(c); } catch {}
+ 	}
+ 
+ 	/** Resources the 2D model holds (for tests and stats). */
+@@ -330,6 +413,7 @@
+ 			// Cursor commands: no answer but the buffer back.
+ 			for (let c = q.pop(); c; c = q.pop()) {
+ 				this.stats.cursor++;
++				this.#cursorCommand(q.read(c));
+ 				q.push(c, 0);
+ 			}
+ 			return;
+@@ -502,10 +586,7 @@
+ 					return this.#toBackend(req, GPU_RESP.ERR_INVALID_RESOURCE_ID);
+ 				}
+ 				if (r.x + r.width > res.width || r.y + r.height > res.height) throw new GpuError(GPU_RESP.ERR_INVALID_PARAMETER, "set_scanout rect");
+-				if (!res.host) {
+-					res.host = new Uint8Array(res.width * res.height * 4);
+-					this.#transfer(res, { x: 0, y: 0, width: res.width, height: res.height }, 0);
+-				}
++				this.#show(res);
+ 				this.#setScanout({ res, rect: r });
+ 				return resp(GPU_RESP.OK_NODATA);
+ 			}
+@@ -526,13 +607,13 @@
+ 				if (!res) {
+ 					if (this.#scanout3d?.id === dv.getUint32(HDR + 16, true)) {
+ 						this.stats.flushes++;
+-						try { this.#onFlush?.(r); } catch {}
++						try { this.onFlush?.(r); } catch {}
+ 					}
+ 					return this.#toBackend(req, GPU_RESP.ERR_INVALID_RESOURCE_ID);
+ 				}
+ 				if (this.#scanout?.res === res) {
+ 					this.stats.flushes++;
+-					try { this.#onFlush?.(r); } catch {}
++					try { this.onFlush?.(r); } catch {}
+ 				}
+ 				return resp(GPU_RESP.OK_NODATA);
+ 			}
+@@ -575,7 +656,10 @@
+ 			if (!s) this.#display.setScanout(null);
+ 		}
+ 		if (!s) {
+-			if (was) this.#display.setScanout(null);
++			if (was) {
++				this.#display.setScanout(null);
++				try { this.onScanout?.(); } catch {}
++			}
+ 			return;
+ 		}
+ 		const { res, rect } = s;
+@@ -587,6 +671,7 @@
+ 			mode: { width: rect.width, height: rect.height, stride, format: FOURCC_XRGB8888 },
+ 			pixels: () => res.host!.subarray(start),
+ 		});
++		try { this.onScanout?.(); } catch {}
+ 	}
+ 
+ 	/** A backend's resource on the scanout: the display gets its mode and no pixels (the renderer presents it). */

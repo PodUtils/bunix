@@ -4,8 +4,8 @@
 # that belongs to a desktop session does too.
 [Unit]
 Description=Desktop on the page
-Requires=web-desktop-x.service
+# When X ends, the session ends, with all programs that belong to it.
+BindsTo=graphical-session.target web-desktop-x.service
 Wants=web-desktop-wm.service web-desktop-agent.service graphical-session-pre.target
-BindsTo=graphical-session.target
 Before=graphical-session.target
 After=graphical-session-pre.target web-desktop-x.service

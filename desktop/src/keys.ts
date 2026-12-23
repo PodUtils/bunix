@@ -2,35 +2,50 @@
 // The keyboard: physical keys to Linux key codes, the AltGr key of Windows,
 // and the layout of the user's keyboard as X11 names it.
 
-import { domCodeToLinux } from "unkernel-sdk/core/input.ts";
-
-/** Windows sends a left Ctrl with each AltGr. It comes this many ms before it at most. */
-const ALTGR_MS = 40;
+/** Windows sends a left Ctrl with each AltGr, just before it. A Ctrl waits this many ms for the next key. */
+const ALTGR_MS = 60;
+const CTRL = 29;
 
 export class Keyboard {
 	#send: (code: number, down: boolean) => void;
+	#codeOf: (code: string) => number | undefined;
 	/** The browser runs on Windows. */
 	#windows: boolean;
-	#ctrl: { timer: ReturnType<typeof setTimeout>; at: number } | null = null;
+	/** A left Ctrl that was not sent yet. */
+	#ctrl: ReturnType<typeof setTimeout> | null = null;
+	/** The Ctrl of an AltGr is down, and the guest does not know it. */
+	#hidden = false;
 
-	constructor(send: (code: number, down: boolean) => void, windows = navigator.platform.startsWith("Win")) {
+	/** `codeOf`: the Linux key code of KeyboardEvent.code. */
+	constructor(send: (code: number, down: boolean) => void, codeOf: (code: string) => number | undefined, windows = navigator.platform.startsWith("Win")) {
 		this.#send = send;
+		this.#codeOf = codeOf;
 		this.#windows = windows;
 	}
 
 	/** Returns whether the key goes to the guest. */
-	event(e: KeyboardEvent, down: boolean): boolean {
-		const code = domCodeToLinux(e.code);
+	event(e: Pick<KeyboardEvent, "code" | "key" | "repeat">, down: boolean): boolean {
+		const code = this.#codeOf(e.code);
 		if (code === undefined) return false;
 		if (e.repeat) return true; // The guest repeats keys itself.
-		if (this.#windows && down && e.code === "ControlLeft") {
-			this.#ctrl = { at: e.timeStamp, timer: setTimeout(() => this.flush(), ALTGR_MS) };
-			return true;
+		if (this.#windows && e.code === "ControlLeft") {
+			if (down) {
+				this.#hidden = false;
+				this.#ctrl = setTimeout(() => this.flush(), ALTGR_MS);
+				return true;
+			}
+			if (this.#hidden) {
+				this.#hidden = false;
+				return true;
+			}
 		}
-		// The Ctrl of an AltGr is dropped. The guest ignores the release of a key that it did not see.
-		if (down && e.code === "AltRight" && this.#ctrl && e.timeStamp - this.#ctrl.at < ALTGR_MS) {
-			clearTimeout(this.#ctrl.timer);
-			this.#ctrl = null;
+		// The browser names this key AltGraph only on a layout that has one. A right Alt with a Ctrl of the user keeps both.
+		if (down && e.code === "AltRight" && e.key === "AltGraph" && this.#windows) {
+			if (this.#ctrl) {
+				clearTimeout(this.#ctrl);
+				this.#ctrl = null;
+			} else this.#send(CTRL, false); // It was sent already, because this event came late.
+			this.#hidden = true;
 		} else this.flush();
 		this.#send(code, down);
 		return true;
@@ -39,9 +54,9 @@ export class Keyboard {
 	/** Send a Ctrl that waited for an AltGr. */
 	flush(): void {
 		if (!this.#ctrl) return;
-		clearTimeout(this.#ctrl.timer);
+		clearTimeout(this.#ctrl);
 		this.#ctrl = null;
-		this.#send(29, true);
+		this.#send(CTRL, true);
 	}
 }
 

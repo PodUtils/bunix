@@ -8,7 +8,7 @@ import { words } from "./words.ts";
 
 const CSS = `
 .dw { font: 15px/1.45 system-ui, sans-serif; color: #1e252c }
-.dw[hidden] { display: none }
+.dw [hidden] { display: none !important }
 .dw-cover { position: absolute; inset: 0; display: grid; place-items: center; background: #2b5a84 }
 .dw-card { background: #f7f8fa; border-radius: 8px; padding: 1.25rem 1.5rem; max-width: 24rem; box-shadow: 0 8px 30px #0005 }
 .dw-card h2 { font-size: 1.15rem; margin: 0 0 .6rem }

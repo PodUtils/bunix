@@ -43,14 +43,14 @@ const turn = () => new Promise((r) => setTimeout(r, 5));
 
 test("two clipboard writes and one answer: the answered one ends at once, the other one at its limit", async () => {
 	const g = greeted(), ends: string[] = [];
-	const a = g.agent.setClipboard("one").then(() => ends.push("one")), b = g.agent.setClipboard("two").then(() => ends.push("two"));
+	const a = g.agent.setClipboard("one").then((ok) => ends.push(`one ${ok}`)), b = g.agent.setClipboard("two").then((ok) => ends.push(`two ${ok}`));
 	const [one, two] = g.of("C");
 	assert.notEqual(one!.id, two!.id);
 	g.say(frame("k", two!.id));
 	await turn();
-	assert.deepEqual(ends, ["two"]);
+	assert.deepEqual(ends, ["two true"]);
 	await Promise.all([a, b]);
-	assert.deepEqual(ends, ["two", "one"]);
+	assert.deepEqual(ends, ["two true", "one false"]);
 });
 
 test("nothing is sent before the greeting, and the size and the layout follow it", () => {
@@ -59,15 +59,20 @@ test("nothing is sent before the greeting, and the size and the layout follow it
 	g.agent.layout("de");
 	assert.equal(g.got.length, 0);
 	g.say(frame("h", 0, `${AGENT_VERSION} clipboard files size layout`));
-	assert.deepEqual(g.got.map((x) => x.type + x.text), ["S1280 720 96", "Kde "]);
+	assert.deepEqual(g.got.map((x) => x.type + x.text), ["H1", "S1280 720 96", "Kde "]);
 	const old = greeted("clipboard");
 	old.agent.size(1, 2, 3);
-	assert.equal(old.got.length, 0, "a guest without this ability is not asked");
+	assert.deepEqual(old.of("S"), [], "a guest without this ability is not asked");
 });
 
 test("another version is refused, and nothing more is read", () => {
 	const g = new Guest();
-	g.say(frame("h", 0, `${AGENT_VERSION + 1} clipboard`), frame("c", 0, "text"));
+	// In one piece, and more of it later.
+	const h = frame("h", 0, `${AGENT_VERSION + 1} clipboard`), c = frame("c", 0, "text"), both = new Uint8Array(h.length + c.length);
+	both.set(h);
+	both.set(c, h.length);
+	g.say(both, frame("h", 0, `${AGENT_VERSION} clipboard`), c);
+	assert.equal(g.got.length, 0);
 	assert.equal(g.agent.up, false);
 	assert.match(g.dropped[0]!, /version 2/);
 	assert.deepEqual(g.copied, []);
@@ -118,4 +123,10 @@ test("an upload waits for answers, gives the path, and fails when the guest says
 	assert.equal(g.of("F").length, 3, "the next file goes on");
 	g.agent.reset();
 	await assert.rejects(next, /the desktop ended/);
+});
+
+test("a file that the guest cannot read to its end is not offered", () => {
+	const g = greeted();
+	g.say(frame("f", 3, "a.txt"), frame("d", 3, "half"), frame("z", 3), frame("e", 3), frame("f", 4, "b.txt"), frame("d", 4, "whole"), frame("e", 4));
+	assert.deepEqual(g.files.map((f) => f.name), ["b.txt"]);
 });

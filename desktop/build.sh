@@ -27,7 +27,7 @@ out=$(cd "$out" && pwd) sdk=$work/sdk
 step_agent() {
 	mkdir -p "$out/guest"
 	for a in aarch64:arm64 x86_64:amd64; do
-		zig cc -target "${a%:*}-linux-musl" -Os -static -s -Wall -Wextra -Werror -o "$out/guest/web-desktop-agent.${a#*:}" "$here/guest/agent.c" "$here/guest/x11.c"
+		zig cc -target "${a%:*}-linux-musl" -Os -static -s -Wall -Wextra -Wno-sign-compare -Werror -o "$out/guest/web-desktop-agent.${a#*:}" "$here"/guest/*.c
 	done
 }
 

@@ -1,0 +1,58 @@
+/* SPDX-License-Identifier: 0BSD */
+#ifndef PODOS_AGENT_H
+#define PODOS_AGENT_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "x11.h"
+
+#define VERSION "1"
+/* The longest frame, without its length field. */
+#define MAX_FRAME (16 << 20)
+/* A frame after its length: type, number of the request, data. */
+#define HEAD 5
+
+/* page.c: the stream to the page. Nothing in it waits: a frame goes into a
+ * buffer, and the poll loop sends it. */
+extern int page;
+/* Queue a frame for the page. Without a page it is dropped. */
+void frame(char type, uint32_t id, const void *d, size_t n);
+/* A new page, or none (-1): what belongs to the last one ends. */
+void page_set(int fd);
+void page_drop(void);
+/* The page can be read, or takes more. */
+void page_read(void);
+void page_write(void);
+/* Bytes that wait for the page. */
+size_t page_waiting(void);
+/* True when the page took nothing for too long. */
+int page_stuck(void);
+/* An order of the page, after its greeting. */
+void order(char type, uint32_t id, const uint8_t *d, size_t n);
+
+/* files.c: files into ~/Downloads and out. */
+void file_begin(uint32_t id, const uint8_t *d, size_t n);
+void file_data(uint32_t id, const uint8_t *d, size_t n);
+void file_end(uint32_t id);
+/* The page is gone. */
+void files_reset(void);
+/* The socket for programs of this user, and the client that is served. */
+int local_listen(void);
+int local_client(void);
+void local_accept(int s);
+void local_read(void);
+/* A file on its way out has more for the page. */
+int file_active(void);
+void file_more(void);
+int client(int argc, char **argv);
+
+/* clip.c: the clipboard of X. */
+void clip_start(struct x11 *x);
+void clip_own(uint32_t id, const uint8_t *d, size_t n);
+/* Returns whether the event was for the clipboard. */
+int clip_event(const uint8_t e[32]);
+
+void *must(void *p);
+
+#endif

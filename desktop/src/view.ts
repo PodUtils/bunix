@@ -3,7 +3,7 @@
 // takes the keyboard, the pointer and the wheel. The browser draws the
 // pointer itself, with the guest's picture for it, so it moves at once.
 
-import { domButtonToLinux } from "unkernel-sdk/core/input.ts";
+import { domButtonToLinux, domCodeToLinux } from "unkernel-sdk/core/input.ts";
 import { Agent } from "./agent.ts";
 import { Keyboard } from "./keys.ts";
 import { makePainter, type Painter } from "./painter.ts";
@@ -45,10 +45,13 @@ export class DesktopView extends EventTarget {
 	#ring: DamageRing | null = null;
 	#frame = 0;
 	#losses = 0;
+	#closed = false;
 	#wheel = 0;
-	#keys = new Keyboard((code, down) => this.#key(code, down));
-	/** A paste holds the keys back until the guest has the text. */
+	#keys = new Keyboard((code, down) => this.#key(code, down), domCodeToLinux);
+	/** A paste holds the keys back until the guest has the text. Each paste has its own list. */
 	#held: ToGuest[] | null = null;
+	/** Ends the wait for a paste event that does not come. */
+	#heldTimer: ReturnType<typeof setTimeout> | undefined;
 	#watch: ResizeObserver;
 	#asked = "";
 	#size: Size = "auto";
@@ -85,10 +88,13 @@ export class DesktopView extends EventTarget {
 
 	/** The GPU took the context away. Take another one, and after two losses do without. */
 	#lost(): void {
+		if (this.#closed) return;
 		this.#losses++;
 		this.painter = this.#place(makePainter(this.#losses > 2 ? "2d" : this.#o.painter ?? "auto", () => this.#lost()));
 		this.dispatchEvent(new CustomEvent("log", { detail: `the browser took the GL context away (${this.#losses}); now ${this.painter.kind}` }));
 		if (this.screen) this.#setScreen(this.screen);
+		// Without shared memory only the worker has the pixels.
+		if (this.screen && !this.screen.pixels) this.#post({ t: "all" });
 	}
 
 	/** Take the picture and the devices from this port. Call it again after each start of the kernel's worker. */
@@ -97,6 +103,7 @@ export class DesktopView extends EventTarget {
 		this.#port = port;
 		this.#asked = "";
 		this.agent.reset();
+		this.#held = null;
 		this.refused = null;
 		this.#post({ t: "hello", version: VERSION, can: ["screen", "shared", "cursor", "input", "sound", "agent", ...(this.onWindows ? ["windows"] : [])] });
 		port.onmessage = ({ data }: MessageEvent<ToPage>) => {
@@ -143,6 +150,8 @@ export class DesktopView extends EventTarget {
 	#setScreen(s: Screen | null): void {
 		this.screen = s;
 		this.#ring = s?.ring ? new DamageRing(s.ring) : null;
+		// An old picture must not stay when there is none.
+		this.painter.canvas.style.visibility = s ? "visible" : "hidden";
 		if (s) {
 			this.painter.screen(s);
 			if (s.pixels) this.#draw([{ x: 0, y: 0, width: s.width, height: s.height }]);
@@ -158,7 +167,6 @@ export class DesktopView extends EventTarget {
 			if (!ring || !s) return;
 			const got = ring.take();
 			this.#draw(got === "all" ? [{ x: 0, y: 0, width: s.width, height: s.height }] : merge(got));
-			if (!ring.empty) this.#wake();
 		});
 	}
 
@@ -252,7 +260,7 @@ export class DesktopView extends EventTarget {
 		on("pointerdown", (e) => {
 			b.focus({ preventScroll: true });
 			b.setPointerCapture(e.pointerId);
-			e.preventDefault();
+			// No preventDefault(): the browser would then send no mousedown and no mouseup.
 		});
 		// Buttons that change while another one is down come as pointermove, but always as mousedown and mouseup.
 		on("mousedown", (e) => this.#button(e, true));
@@ -300,10 +308,12 @@ export class DesktopView extends EventTarget {
 		if (this.#held) return;
 		this.#held = [];
 		// No paste event: an empty clipboard, or a browser that does not send one here.
-		setTimeout(() => this.#release(), 400);
+		clearTimeout(this.#heldTimer);
+		this.#heldTimer = setTimeout(() => this.#release(), 400);
 	}
 
 	#release(): void {
+		clearTimeout(this.#heldTimer);
 		const held = this.#held;
 		this.#held = null;
 		for (const m of held ?? []) this.#post(m);
@@ -311,9 +321,14 @@ export class DesktopView extends EventTarget {
 
 	async #paste(d: DataTransfer | null): Promise<void> {
 		for (const f of d?.files ?? []) void this.upload(f);
-		const text = d?.getData("text/plain");
-		if (text) await this.agent.setClipboard(text);
-		this.#release();
+		const text = d?.getData("text/plain"), mine = this.#held;
+		clearTimeout(this.#heldTimer);
+		// If the guest did not take the text, it must not paste an older one.
+		if (text && !(await this.agent.setClipboard(text)) && mine) {
+			const v = mine.findIndex((m) => m.t === "key" && m.down && (m.code === 47 || m.code === 110));
+			if (v >= 0) mine.splice(v, 1);
+		}
+		if (this.#held === mine) this.#release();
 	}
 
 	/** Put a file of this PC into the guest. */
@@ -343,6 +358,7 @@ export class DesktopView extends EventTarget {
 		this.#post({ t: "agent", on: false });
 		this.#port?.close();
 		this.#port = null;
+		this.#closed = true;
 		this.painter.close();
 		void this.speaker.close();
 		this.box.replaceChildren();

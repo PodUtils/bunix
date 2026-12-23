@@ -77,8 +77,8 @@ rm "$t/usr/sbin/policy-rc.d" "$t/etc/resolv.conf"
 mv "$b/resolv.conf" "$t/etc/resolv.conf"
 umount -l "$t/dev" "$t/run" "$t/proc"
 rm -rf "$b" "$t"/var/log/apt/* "$t/var/log/dpkg.log" "$t/var/log/alternatives.log" "$t/var/cache/ldconfig/aux-cache"
-# No time later than the snapshot. The times of directories stay, because the cache of fontconfig has them.
-find "$t" -newermt "@$SOURCE_DATE_EPOCH" ! -path "$t/usr/share/fonts*" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
+# No time later than the snapshot.
+find "$t" -newermt "@$SOURCE_DATE_EPOCH" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
 awk '/^Package:/ { p = $2 } /^Version:/ { print p " " $2 }' "$t/var/lib/dpkg/status" | LC_ALL=C sort >/work/out.packages.txt
 rm -f /work/out.erofs
 mkfs.erofs --quiet --workers="$(nproc)" -zzstd,level="${LEVEL:-9}" -C65536 -L kwroot -T "$SOURCE_DATE_EPOCH" --mkfs-time --preserve-mtime /work/out.erofs "$t"

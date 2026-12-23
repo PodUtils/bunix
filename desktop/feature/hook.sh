@@ -20,7 +20,11 @@ chmod 755 "$root"/usr/lib/podos/web-desktop*
 in_root systemctl enable web-desktop-menu.path >/dev/null 2>&1
 lib=$(basename "$(dirname "$(find "$root/usr/lib" -maxdepth 2 -name libc.so.6 | head -n 1)")")
 
-in_root fc-cache -s
+# The cache names each directory of fonts with its time. So the build gives
+# them their last time first. With -f, because a package can have made a cache
+# of a part.
+[ -z "${SOURCE_DATE_EPOCH:-}" ] || find "$root/usr/share/fonts" -newermt "@$SOURCE_DATE_EPOCH" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
+in_root env -u SOURCE_DATE_EPOCH fc-cache -s -f
 ls "$root"/var/cache/fontconfig/*.cache-* >/dev/null || { echo "hook: fontconfig made no cache" >&2; exit 1; }
 for d in "$root"/usr/share/icons/*/; do
 	[ ! -f "$d/index.theme" ] || in_root gtk-update-icon-cache -q -f "${d#"$root"}"
@@ -37,4 +41,6 @@ must usr/share/mime/mime.cache
 in_root update-desktop-database -q /usr/share/applications
 must usr/share/applications/mimeinfo.cache
 in_root /usr/lib/podos/web-desktop menu
+# The cache must be good for a program of the user: then this makes nothing new.
+[ -z "$(in_root env -u SOURCE_DATE_EPOCH FC_DEBUG=128 fc-match sans 2>&1 | grep -i 'scanning dir /usr/share/fonts')" ] || { echo "hook: the cache of fontconfig is not valid" >&2; exit 1; }
 must var/lib/podos/web-menu

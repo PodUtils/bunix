@@ -17,6 +17,7 @@ const FIRST_SIZE = { width: 1280, height: 720, dpi: 96 };
 /** The guest has one display. */
 const DISPLAY = 0;
 
+const NO_SOUND: ToPage & { t: "sound" } = { t: "sound", event: "close", pcm: null };
 const pcm = (f: SoundFormat): Pcm => ({ rate: f.rate, channels: f.channels, sample: f.format === SOUND_FORMAT_U8 ? "u8" : "s16" });
 
 export class DesktopDevices {
@@ -25,6 +26,8 @@ export class DesktopDevices {
 	#can = new Set<string>();
 	#kernel: KernelInstance | null = null;
 	#ring: DamageRing | null = null;
+	/** The last change of the sound card, for a page that comes later. */
+	#sound = NO_SOUND;
 	#agent: VsockConnection | null = null;
 	#agentWriter: WritableStreamDefaultWriter<Uint8Array> | null = null;
 	#wantAgent = false;
@@ -35,7 +38,10 @@ export class DesktopDevices {
 	/** What createKernel() needs. */
 	options(): Pick<CreateKernelOptions, "gpu" | "display" | "sound" | "onInput"> {
 		const sink: SoundSink = {
-			onState: ({ format }, event) => this.#post({ t: "sound", event: event === "prepare" ? "format" : event, pcm: format && pcm(format) }),
+			onState: ({ format }, event) => {
+				this.#sound = { t: "sound", event: event === "prepare" ? "format" : event, pcm: format && pcm(format) };
+				this.#post(this.#sound);
+			},
 			onChunk: ({ data, format }) => {
 				const copy = data.slice() as Uint8Array<ArrayBuffer>;
 				this.#post({ t: "samples", pcm: pcm(format), data: copy }, [copy.buffer]);
@@ -96,6 +102,7 @@ export class DesktopDevices {
 		this.#screen();
 		this.#cursor();
 		this.#input();
+		if (this.#sound !== NO_SOUND) this.#post(this.#sound);
 		this.#giveWindows();
 	}
 
@@ -144,6 +151,7 @@ export class DesktopDevices {
 			case "move": return void e?.moveTo(m.x, m.y);
 			case "button": return void e?.tabletButton(m.code, m.down);
 			case "wheel": return void e?.tabletWheel(m.clicks);
+			case "all": return this.#screen();
 			case "release": return void e?.releaseAll();
 			case "agent":
 				this.#wantAgent = m.on;

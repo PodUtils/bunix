@@ -4,8 +4,9 @@
 //
 // A frame is: length of the rest (u32, little endian), type (1 byte), number
 // of the request (u32), data. Lower-case types come from the guest. The guest
-// greets first with its version and what it can do; the page sends nothing
-// before that, and uses only what the guest can do.
+// greets first with its version and what it can do; the page answers with its
+// version, and sends nothing before that. Each side ends the connection to
+// another version, and does nothing for it.
 
 export const AGENT_VERSION = 1;
 /** The longest frame that a side takes, without its length field. */
@@ -13,6 +14,8 @@ export const MAX_FRAME = 16 << 20;
 const HEAD = 9;
 
 export type Order =
+	/** The version of the page. */
+	| "H"
 	/** Text for the clipboard of the guest; answered with "k". */
 	| "C"
 	/** "WIDTH HEIGHT DPI" */
@@ -60,7 +63,9 @@ export class Agent {
 	#size = "";
 	#layout = "";
 	/** Clipboard texts on their way. */
-	#clips = new Map<number, () => void>();
+	#clips = new Map<number, (taken: boolean) => void>();
+	/** The guest speaks another version, or sent a frame that cannot be: read nothing more of this connection. */
+	#refused = false;
 	#uploads = new Map<number, Upload>();
 	/** Text of the guest that waits for the next click or key: a browser writes the clipboard only then. */
 	#copy: string | null = null;
@@ -82,7 +87,8 @@ export class Agent {
 		this.#parts = [];
 		this.#have = 0;
 		this.#files.clear();
-		for (const done of [...this.#clips.values()]) done();
+		this.#refused = false;
+		for (const done of [...this.#clips.values()]) done(false);
 		for (const [id, u] of [...this.#uploads]) this.#fail(id, u, "the desktop ended");
 	}
 
@@ -95,20 +101,25 @@ export class Agent {
 		this.#o.write(f);
 	}
 
+	#refuse(why: string): void {
+		this.reset();
+		this.#refused = true;
+		this.#o.drop?.(why);
+	}
+
 	receive(d: Uint8Array): void {
+		if (this.#refused) return;
 		this.#parts.push(d);
 		this.#have += d.length;
 		while (this.#have >= 4) {
 			const b = this.#join(4), n = new DataView(b.buffer, b.byteOffset).getUint32(0, true);
-			if (n < 5 || n > MAX_FRAME) {
-				this.reset();
-				return this.#o.drop?.(`the desktop agent sent a frame of ${n} bytes`);
-			}
+			if (n < 5 || n > MAX_FRAME) return this.#refuse(`the desktop agent sent a frame of ${n} bytes`);
 			if (this.#have < 4 + n) return;
 			const all = this.#join(4 + n), dv = new DataView(all.buffer, all.byteOffset);
 			this.#parts = all.length > 4 + n ? [all.subarray(4 + n)] : [];
 			this.#have = all.length - 4 - n;
 			this.#frame(String.fromCharCode(all[4]!), dv.getUint32(5, true), all.slice(HEAD, 4 + n));
+			if (this.#refused) return;
 		}
 	}
 
@@ -132,7 +143,7 @@ export class Agent {
 		const u = this.#uploads.get(id), f = this.#files.get(id);
 		switch (type) {
 			case "s": return this.#o.onSettings?.();
-			case "k": return this.#clips.get(id)?.();
+			case "k": return this.#clips.get(id)?.(true);
 			case "c":
 				this.#copy = text.decode(d);
 				return this.gesture();
@@ -147,6 +158,8 @@ export class Agent {
 			case "x": return u && this.#fail(id, u, text.decode(d));
 			case "f": return void this.#files.set(id, { name: text.decode(d), parts: [] });
 			case "d": return void f?.parts.push(d);
+			// The guest could not read the file to its end.
+			case "z": return void this.#files.delete(id);
 			case "e":
 				this.#files.delete(id);
 				if (f) (this.#o.onFile ?? saveFile)(f.name, new Blob(f.parts));
@@ -156,8 +169,9 @@ export class Agent {
 	/** "VERSION WORD WORD...": the version and what the agent can do. */
 	#greet(s: string): void {
 		const [version, ...can] = s.split(" ");
-		if (Number(version) !== AGENT_VERSION) return this.#o.drop?.(`the desktop agent speaks version ${version}, and this page knows ${AGENT_VERSION}`);
+		if (Number(version) !== AGENT_VERSION) return this.#refuse(`the desktop agent speaks version ${version}, and this page knows ${AGENT_VERSION}`);
 		this.can = new Set(can);
+		this.#send("H", 0, String(AGENT_VERSION));
 		if (this.#size) this.#set("size", "S", this.#size);
 		if (this.#layout) this.#set("layout", "K", this.#layout);
 	}
@@ -183,18 +197,18 @@ export class Agent {
 		});
 	}
 
-	/** Give the guest this text as its clipboard. Resolves when programs can paste it, or when the guest does not answer. */
-	setClipboard(t: string): Promise<void> {
+	/** Give the guest this text as its clipboard. Resolves with true when programs can paste it, and with false when the guest did not take it. */
+	setClipboard(t: string): Promise<boolean> {
 		this.#copy = null;
 		const data = bytes.encode(t), id = ++this.#id;
-		if (!this.can.has("clipboard") || data.length > MAX_FRAME - 5) return Promise.resolve();
+		if (!this.can.has("clipboard") || data.length > MAX_FRAME - 5) return Promise.resolve(false);
 		return new Promise((resolve) => {
-			const done = () => {
+			const done = (taken: boolean) => {
 				clearTimeout(timer);
 				this.#clips.delete(id);
-				resolve();
+				resolve(taken);
 			};
-			const timer = setTimeout(done, this.#o.clipMs ?? CLIP_MS);
+			const timer = setTimeout(() => done(false), this.#o.clipMs ?? CLIP_MS);
 			this.#clips.set(id, done);
 			this.#send("C", id, data);
 		});

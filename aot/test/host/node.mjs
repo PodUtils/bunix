@@ -6,6 +6,7 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { gunzipSync } from "node:zlib";
+import { serve } from "./server.mjs";
 import { bindGolden } from "./golden.mjs";
 import { promptClock } from "./prompt.mjs";
 
@@ -16,7 +17,10 @@ export async function nodeHost(cfg) {
 	const sdk = await import(pathToFileURL(path.resolve(cfg.src, "js/node.ts")).href);
 	const bytes = readFileSync(cfg.bundle);
 	const template = sdk.bundledBoot(await WebAssembly.compile(bytes)).datadisk;
-	const packs = (cfg.packs ?? []).map((f) => new WebAssembly.Module(readFileSync(f)));
+	const files = cfg.packs ?? [];
+	const packs = files.map((f, i) => cfg.offers?.[i] ? null : new WebAssembly.Module(readFileSync(f)));
+	const offerFiles = Object.entries(cfg.offers ?? {}).map(([i, offer]) => [offer.url, files[i]]);
+	const server = offerFiles.length ? await serve(cfg.src, Object.fromEntries(offerFiles)) : null;
 	const snapshots = new Map();
 	const live = new Set();
 	const diskFile = (name) => path.join(cfg.workdir, `${name}.img`);
@@ -48,7 +52,8 @@ export async function nodeHost(cfg) {
 			distro: { kind: "file", path: cfg.image, readOnly: true, sha256: cfg.imageSha256 },
 			disks: [...(o.disk ? [{ kind: "file", path: diskFile(o.disk) }] : []), ...(o.packages ? [{ kind: "file", path: cfg.packages, readOnly: true }] : [])],
 			jit: o.jit,
-			packs: { packs: o.late ? [] : mine, record: o.record },
+			packs: { packs: o.late ? [] : mine, record: o.record,
+				offers: (o.offers ?? []).map((offer) => ({ ...offer, url: new URL(offer.url, server.url).href })) },
 			memoryMiB: o.mem ?? cfg.mem,
 			cpus: o.cpus ?? cfg.cpus,
 			net: o.net === false ? undefined : { kind: "net", backend: { kind: "direct" } },
@@ -102,6 +107,6 @@ export async function nodeHost(cfg) {
 			await disk.close?.();
 			snapshots.set(name, sdk.encodeSnapshot(bindGolden(sdk.decodeSnapshot(gunzipSync(readFileSync(path.join(dir, "golden.snap.gz")))), state)));
 		},
-		async close() { for (const p of live) await p.kill().catch(() => {}); },
+		async close() { for (const p of live) await p.kill().catch(() => {}); server?.close(); },
 	};
 }

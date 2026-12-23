@@ -39,7 +39,8 @@ globalThis.host = {
 			return packs;
 		}
 		vm = await sdk.createKernel({
-			jit: o.jit, packs: { packs: o.late ? [] : await loadPacks(), record: o.record },
+			jit: o.jit, packs: { packs: o.late ? [] : await loadPacks(), record: o.record,
+				offers: (o.offers ?? []).map((offer) => ({ ...offer, url: new URL(offer.url, location.href).href })) },
 			worker: true, kernel: "/unkernel.wasm", distro: { kind: "http", url: "/image.erofs", sha256: o.imageSha256 }, disks,
 			memoryMiB: o.mem, cpus: o.cpus, cmdline: o.cmdline, usb: o.usb ? true : undefined,
 			// No program of the tests needs a server: names resolve and the

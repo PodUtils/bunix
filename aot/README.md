@@ -71,8 +71,11 @@ aot/make.sh --name python --use --root "$PYROOT" --kernel "$KERNEL" \
 ```
 
 Read the `new` row in `check.json` for the instructions executed by the
-Python pack alone. The combined row counts both packs. The boot check loads
-the module at startup. It does not measure when a browser accepts an offer.
+Python pack alone. The combined row counts both packs. For
+`--use`, the boot check gives the SDK the ABI, page marks and URL from
+the pack manifest. The SDK requests the module when the guest executes a
+marked page. The check requires a completed load of that URL. Use
+`--host chromium` to exercise the browser's fetch and compile path.
 
 ## Load a pack
 

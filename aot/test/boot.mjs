@@ -13,6 +13,7 @@
 // --pack-counts records changes in the worker samples around each job.
 // The worker sends a sample every 500 ms. A short job can have no sample.
 // --pss records Linux browser process memory in MiB after the jobs.
+// --offer-manifest FILE loads its "use" packs when a marked guest page runs.
 // --expect CODE: the kernel must leave each pack out for this reason.
 // --other FILE is another kernel for the variant "other" (Node, without packs).
 // --jobs is a file of lines `NAME<TAB>SHELL COMMAND`; each runs with
@@ -20,7 +21,7 @@
 // Each machine gets a new copy of one disk. --record writes the
 // profile of the last machine. --show prints the outputs. --cpu adds the CPU time of all threads (Node). --first measures the first boot of a disk.
 import { createHash } from "node:crypto";
-import { mkdtempSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { loadavg, tmpdir } from "node:os";
 import path from "node:path";
 const lib = process.env.SYSTEM ? `${process.env.SYSTEM}/lib` : new URL("./host", import.meta.url).pathname;
@@ -45,6 +46,18 @@ const cfg = {
 	packs: (opt.packs ?? "").split(",").filter(Boolean).map((f) => path.resolve(f)),
 	imageSha256: createHash("sha256").update(readFileSync(opt.image)).digest("hex"),
 };
+// A release manifest and the check can use different links to the same pack.
+cfg.offers = {};
+if (opt["offer-manifest"]) {
+	const manifest = opt["offer-manifest"];
+	const paths = cfg.packs.map((file) => realpathSync(file));
+	for (const p of JSON.parse(readFileSync(manifest, "utf8")).packs.filter((p) => p.load === "use")) {
+		const i = paths.indexOf(realpathSync(path.resolve(path.dirname(manifest), p.file)));
+		if (i < 0 || cfg.offers[i] || !p.abi || !p.marks?.length) throw Error("unmatched or incomplete pack offer");
+		cfg.offers[i] = { abi: p.abi, marks: p.marks, url: `/pack${i}.wasm` };
+	}
+	if (!Object.keys(cfg.offers).length) throw Error("no offered pack in manifest");
+}
 const host = await (await import(`${lib}/${opt.host}.mjs`))[`${opt.host}Host`](cfg);
 const variants = (opt.variants ?? ["jit", ...cfg.packs.map((f) => path.basename(path.dirname(f)))].join(",")).split(",");
 const setup = { jit: { packs: [] }, interp: { packs: [], jit: false } };
@@ -68,7 +81,10 @@ if (!opt.first) {
 for (let i = 0; i < Number(opt.runs); i++) for (const v of i % 2 ? [...variants].reverse() : variants) {
 	await host.makeDisk("trial", opt.first ? undefined : "bench");
 	const user = () => process.cpuUsage().user / 1000, u0 = user();
-	const m = await Machine.start(host, { disk: "trial", packages: Boolean(opt.packages), record: Boolean(opt.record), ...options(v) });
+	const selected = options(v);
+	const offers = selected.packs.filter((i) => cfg.offers[i]).map((i) => cfg.offers[i]);
+	const packs = selected.packs.filter((i) => !cfg.offers[i]);
+	const m = await Machine.start(host, { disk: "trial", packages: Boolean(opt.packages), record: Boolean(opt.record), ...selected, packs, offers });
 	const row = { v, run: i, at: new Date().toISOString().slice(0, 19), load: loadavg()[0].toFixed(1), state: await m.booted(), running: m.ready_ms };
 	for (let k = 0; k < 100 && (await m.port.marks()).prompt === null; k++) await sleep(100);
 	Object.assign(row, await m.port.marks());
@@ -101,6 +117,12 @@ for (let i = 0; i < Number(opt.runs); i++) for (const v of i % 2 ? [...variants]
 	row.pack = { ...s.packs, profile: undefined, errors: undefined, minsns: Math.round(s.packs.insns / 1e6) };
 	if (s.packMs) row.packMs = Math.round(s.packMs);
 	const codes = [...new Set(s.packs.errors.map((e) => e.code))].join(), want = options(v).packs?.length ? opt.expect ?? "" : "";
+	for (const offer of offers) {
+		if (!want && !s.packs.loads.some((load) => new URL(load.url).pathname === offer.url && Number.isFinite(load.ms))) {
+			bad++;
+			console.log(`${v}: the guest did not load ${offer.url}`);
+		}
+	}
 	if (codes !== want) { bad++; console.log(s.packs.errors); }
 	if (options(v).packs?.length && s.packs.active !== (want ? 0 : options(v).packs.length)) { bad++; console.log(`${s.packs.active} packs in use`); }
 	// A pack that is there but never ran proves nothing.

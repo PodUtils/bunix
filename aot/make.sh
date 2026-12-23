@@ -28,7 +28,7 @@
 # the profiles, SHA256SUMS. OUT must be new. Publish only after exit code 0; a
 # run that failed leaves its files for a look. The default jobs need Debian:
 # give another image its own --jobs, with outputs that are always the same.
-# The check loads a --use pack at the start. BOOT_TIMEOUT=2h limits each part.
+# The check waits for the guest to request a --use pack. BOOT_TIMEOUT=2h limits each part.
 # Exit codes: 0 all right, 1 a check failed, 124 no end in time, 64 usage.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -95,7 +95,9 @@ if [ "$boot" = 1 ]; then
 		mkdir "$out/check/with$n" && ln -s "$p" "$out/check/with$n/pack.wasm"
 		packs=$packs,$out/check/with$n/pack.wasm variant="with$n&$variant" n=$((n + 1)) alone=new,
 	done
-	run --host "$host" --packs "$packs" --variants "$variant,${alone}jit" --jobs "$jobs" --json "$out/check.json" >"$out/check.txt" || rc=$?
+	offers=()
+	if [ -n "$load" ]; then offers=(--offer-manifest "$out/packs.json"); fi
+	run --host "$host" "${offers[@]}" --packs "$packs" --variants "$variant,${alone}jit" --jobs "$jobs" --json "$out/check.json" >"$out/check.txt" || rc=$?
 	tail -25 "$out/check.txt" >&2
 fi
 (cd "$out" && sha256sum "$file" packs.json abi.txt SOURCES.tsv >SHA256SUMS)

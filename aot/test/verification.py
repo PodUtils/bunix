@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: 0BSD
 """A comparison driver must fail if its reference did no work."""
 
+import json
 import os
 import subprocess
 import sys
@@ -33,7 +34,10 @@ class VerificationTest(unittest.TestCase):
 import { Machine as Guest } from 'MACHINE_URL';
 export class Machine extends Guest {
 	static async start(host, opt) {
-		const packed = opt.packs?.length ?? 0;
+		const loads = (opt.offers ?? []).map((offer) => ({
+			url: new URL(offer.url, 'http://localhost').href, ms: 3
+		}));
+		const packed = (opt.packs?.length ?? 0) + loads.length;
 		return new Machine(host, opt, {
 			exec: async () => ({
 				code: process.env.FAIL ? 7 : 0,
@@ -42,6 +46,7 @@ export class Machine extends Guest {
 			}),
 			marks: async () => ({prompt: 0}),
 			stats: async () => ({jit: {compiled: 0}, packs: {active: packed, errors: [],
+				loads: process.env.NO_LOAD ? [] : loads,
 				hits: 0, pages: 1, insns: process.env.IDLE ? 0 : packed * 10}}),
 		});
 	}
@@ -75,6 +80,20 @@ export class Machine extends Guest {
 						env={**os.environ, "SYSTEM": d, "TMPDIR": d, **env},
 						capture_output=True, text=True, timeout=15)
 					self.assertEqual(r.returncode == 0, good, r.stdout + r.stderr)
+
+			candidate = root / "candidate"
+			candidate.mkdir()
+			(candidate / "pack.wasm").touch()
+			manifest = candidate / "packs.json"
+			manifest.write_text(json.dumps({"packs": [
+				{"file": "pack.wasm", "load": "use", "abi": "test", "marks": ["page"]}
+			]}), encoding="utf-8")
+			jobs.write_text("job\techo same\n", encoding="utf-8")
+			for overrides, good in (({}, True), ({"NO_LOAD": "1"}, False)):
+				r = subprocess.run([*base, "--offer-manifest", manifest],
+					env={**os.environ, "SYSTEM": d, "TMPDIR": d, **overrides},
+					capture_output=True, text=True, timeout=15)
+				self.assertEqual(r.returncode == 0, good, r.stdout + r.stderr)
 
 	def test_empty_fuzz_range(self):
 		with tempfile.TemporaryDirectory() as d:

@@ -12,6 +12,7 @@ import argparse
 import json
 import os
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -48,7 +49,11 @@ def one(a, seed):
     node = ("node", "--experimental-wasm-branch-hinting", os.path.join(AOT, "run.mjs"))
     r = sh("timeout", "60", *node, "--ref", a.harness, g)
     if r.returncode:
-        return seed, "bad program", r.stdout.strip().splitlines()[:1], 0
+        status = re.search(r"^\[run\] status=(-?\d+) cpu=", r.stdout, re.M)
+        if not status or (int(status[1]) & 255) != r.returncode:
+            raise RuntimeError(f"reference failed for seed {seed}, exit {r.returncode}: {r.stdout[-2000:]}")
+        shutil.rmtree(d)
+        return seed, "bad program", [status[0].split(" cpu=")[0]], 0
     words, bad = 0, []
     prof = os.path.join(d, "prof.json")
     sh(*node, "--interp", "--profile", prof, a.harness, g, ok=True)
@@ -62,10 +67,11 @@ def one(a, seed):
         for s in range(1, a.runs + 1):
             r = sh("timeout", "100", *node, "--pack", p, "--scatter", "--chaos", "--lockstep", str(s), a.harness, g)
             l = [x for x in r.stdout.splitlines() if "lockstep" in x or "rror" in x]
-            if r.returncode or "identical" not in r.stdout:
+            compared = re.findall(r"^\[lockstep\] \d+ events, ([1-9]\d*) instructions, identical$", r.stdout, re.M)
+            if r.returncode or len(compared) != 1:
                 bad.append(f"{kind or 'normal'} seed {s} status {r.returncode}: " + "\n    ".join(l[:12]))
             else:
-                words += int(r.stdout.split(" instructions, identical")[0].split()[-1])
+                words += int(compared[0])
     if not bad:
         shutil.rmtree(d)
     return seed, "different" if bad else "same", bad, words
@@ -81,6 +87,8 @@ def main():
     p.add_argument("first", type=int)
     p.add_argument("last", type=int)
     a = p.parse_args()
+    if a.first > a.last or a.runs < 1 or a.j < 1:
+        p.error("supply an inclusive seed range and positive runs and jobs")
     n, words = {}, 0
     with ThreadPoolExecutor(a.j) as pool:
         for seed, what, info, w in pool.map(lambda s: one(a, s), range(a.first, a.last + 1)):
@@ -89,7 +97,7 @@ def main():
             if what != "same":
                 print(f"program {seed}: {what}", *info, sep="\n  ", flush=True)
     print(n, f"{words} instructions compared")
-    sys.exit(bool(n.get("different")))
+    sys.exit(bool(n.get("different")) or not words)
 
 
 main()

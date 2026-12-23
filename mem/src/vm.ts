@@ -20,7 +20,7 @@ import { disksDiffer, goodElsewhere, metaMatches, snapshotMatches, type Differs,
 import { CachedImage, httpSource, type ImageSource, type ImageStats } from "./image.ts";
 import { fetchRest } from "./prefetch.ts";
 import { GuestLink } from "./netlink.ts";
-import { imageDisk, withStamp } from "./vm-disks.ts";
+import { imageDisk, sumOf, withStamp } from "./vm-disks.ts";
 import { ResumeError, unhex } from "./vm-error.ts";
 import { SnapFile, type LoadStats } from "./snapfile.ts";
 import type { BootReport, FreezeOptions, FreezeReport, HostDisk, VmConfig, VmHooks, VmStats, WakeReason } from "./vm-config.ts";
@@ -44,8 +44,8 @@ export const unb64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt
 export class Vm {
 	readonly report: BootReport;
 	readonly kernel: KernelInstance;
-	/** The root image with its chunks. */
-	readonly image: CachedImage | null;
+	/** The root image with its chunks, and the layers over it. */
+	readonly images: readonly CachedImage[];
 	#cfg: VmConfig;
 	#snap: SnapFile;
 	#data: HostDisk | null;
@@ -88,13 +88,13 @@ export class Vm {
 	/** A parked guest goes on by itself. */
 	onWake: ((why: WakeReason) => void) | null = null;
 
-	private constructor(cfg: VmConfig, kernel: KernelInstance, report: BootReport, log: (m: string) => void, parts: { snap: SnapFile; image: CachedImage | null; data: HostDisk | null; more: HostDisk[]; link: GuestLink | null; disks: readonly GuardedDisk[]; saved: SnapMeta | null; others: boolean }) {
+	private constructor(cfg: VmConfig, kernel: KernelInstance, report: BootReport, log: (m: string) => void, parts: { snap: SnapFile; images: CachedImage[]; data: HostDisk | null; more: HostDisk[]; link: GuestLink | null; disks: readonly GuardedDisk[]; saved: SnapMeta | null; others: boolean }) {
 		this.#cfg = cfg;
 		this.#log = log;
 		this.kernel = kernel;
 		this.report = report;
 		this.#snap = parts.snap;
-		this.image = parts.image;
+		this.images = parts.images;
 		this.#data = parts.data;
 		this.#more = parts.more;
 		this.#disks = parts.disks;
@@ -107,35 +107,46 @@ export class Vm {
 		this.#tick = setInterval(() => void this.#sample(), LOOK);
 	}
 
-	/** Fetch the rest of the image while the guest is quiet. One that stands still leaves all room, and its last load says nothing. The page asks for it when the user has a prompt. */
+	/** The root image. */
+	get image(): CachedImage | null {
+		return this.images[0] ?? null;
+	}
+
+	/** Fetch the rest of the images, one after the other, while the guest is quiet. One that stands still leaves all room, and its last load says nothing. The page asks for it when the user has a prompt. */
 	fetchRest(): void {
-		if (this.image && !this.#fetching) void fetchRest(this.image, () => this.frozen || this.#busy < 0.5, this.#background.signal);
+		if (!this.#fetching) void (async () => {
+			for (const im of this.images) await fetchRest(im, () => this.frozen || this.#busy < 0.5, this.#background.signal);
+		})();
 		this.#fetching = true;
 	}
 
 	static async start(cfg: VmConfig, port: MessagePort | null, log: (m: string) => void, onOutput: (b: Uint8Array) => void, hooks: VmHooks = {}): Promise<Vm> {
 		const t0 = performance.now();
 		const codec = new Codec(cfg.codec);
-		const [snapDir, imageDir] = await Promise.all([opfsDir(cfg.dir, cfg.bucket), cfg.image ? opfsDir(cfg.image.dir, cfg.bucket) : null]);
+		const wanted = cfg.image ? [cfg.image, ...cfg.layers ?? []] : [];
+		const [snapDir, ...imageDirs] = await Promise.all([cfg, ...wanted].map((x) => opfsDir(x.dir, cfg.bucket)));
 		const openData = hooks.openData ?? ((c: VmConfig) => openDataDisk({
 			backend: "opfs", template: bundledBoot(c.module).datadisk!, name: c.data!.name, size: (c.data!.sizeMiB ?? 0) * MiB || undefined, log,
 		}).then(withStamp));
-		const [snap, image, data, more] = await Promise.all([
+		const [snap, images, data, more] = await Promise.all([
 			// Its own buffers: the image cache works while a save goes on.
-			SnapFile.open(snapDir, new Codec(cfg.codec)),
-			cfg.image ? CachedImage.open({
-				id: { sha256: cfg.image.sha256, size: cfg.image.size }, hashes: cfg.image.hashes, source: hooks.imageSource?.(cfg) ?? httpSource(cfg.image.url!), dir: imageDir!, codec,
-				ramBytes: (cfg.image.ramMiB ?? 16) * MiB, idleMs: cfg.image.idleMs, log,
-			}) : null,
+			SnapFile.open(snapDir!, new Codec(cfg.codec)),
+			Promise.all(wanted.map((x, i) => CachedImage.open({
+				id: { sha256: x.sha256, size: x.size }, hashes: x.hashes, source: hooks.imageSource?.(cfg, i) ?? httpSource(x.url!), dir: imageDirs[i]!, codec,
+				ramBytes: (x.ramMiB ?? 16) * MiB, idleMs: x.idleMs, log,
+			}))),
 			cfg.data ? openData(cfg, log) : null,
 			hooks.moreDisks?.(cfg, log) ?? [],
 		]);
-		if (image && cfg.image!.trace) image.trace = [];
+		// A layer that is not there would be a disk that fails later: the guest would start without it, and without the programs of the user.
+		await Promise.all(images.slice(1).map((im) => im.read(0, [new Uint8Array(4096)])));
+		const [image] = images, layers = images.slice(1).map((im, i) => imageDisk(im, `layer ${i + 1}`));
+		for (const [i, im] of images.entries()) if (wanted[i]!.trace) im.trace = [];
 		const link = port ? new GuestLink(port, unhex(cfg.mac ?? "52:54:00:12:34:56")) : null;
 		const distro = image ? await DistroDisk.open(imageDisk(image), { name: "image", sha256: /^[0-9a-f]{64}$/.test(cfg.image!.sha256) ? cfg.image!.sha256 : undefined, log }) : undefined;
 		const cpus = cfg.boot.cpus ?? 1;
 		// The order of the disks is the order in which createKernel attaches them.
-		const disks = [...(distro ? [distro] : []), ...(data ? [data] : []), ...more];
+		const disks = [...(distro ? [distro] : []), ...(data ? [data] : []), ...layers, ...more];
 		const openMs = performance.now() - t0;
 
 		let restore: KernelSnapshot | undefined, load: LoadStats | undefined, savedAt: number | undefined;
@@ -177,13 +188,13 @@ export class Vm {
 				defaultKernel: () => cfg.module, spawnCpu, whyNoCpus,
 			}, {
 				// A guest that got fewer CPUs than it was asked for keeps that number.
-				...cfg.boot, ...hooks.options?.(cfg), cpus: restore?.cpus ?? cpus, kernel: cfg.module, distro, disks: [...(data ? [data] : []), ...more],
+				...cfg.boot, ...hooks.options?.(cfg), cpus: restore?.cpus ?? cpus, kernel: cfg.module, distro, disks: [...(data ? [data] : []), ...layers, ...more],
 				net: link as never, vsock: true, restore, log,
 				...(cfg.packs?.length ? { packs: { packs: cfg.packs } } : {}),
 			});
 			kernel.onOutput((b) => first?.(b));
 			const report: BootReport = { how, why: m.ok ? undefined : { code: m.code, detail: m.detail }, ms: performance.now() - t0, openMs, load, savedAt, page: how === "resumed" && m.ok ? m.meta.page : undefined };
-			const vm = new Vm(cfg, kernel, report, log, { snap, image, data, more, link, disks, saved: how === "resumed" && m.ok ? m.meta : null, others });
+			const vm = new Vm(cfg, kernel, report, log, { snap, images, data, more, link, disks, saved: how === "resumed" && m.ok ? m.meta : null, others });
 			void kernel.exited.then(() => (first = null));
 			if (cfg.rest) vm.fetchRest();
 			hooks.started?.(vm);
@@ -309,9 +320,9 @@ export class Vm {
 		return {
 			guest: g, peakUsed: this.#peak, needed: g ? this.#outside(g) + g.total - g.free - g.cached : this.#peak,
 			wasmBytes: this.kernel.kernel.memory.buffer.byteLength,
-			image: this.image?.stats() ?? null, dataBytes: this.#data?.storedBytes ?? 0,
+			image: sumOf(this.images.map((im) => im.stats())), dataBytes: this.#data?.storedBytes ?? 0,
 			busy: this.#busy, networkSince: this.#networkSince, quietSince: this.#quietSince, sessions: this.#sessions,
-			saved: this.#isSaved(), fresh: this.frozen, jobs: this.#jobs, offline: this.image?.store.complete ?? true, frames: this.#link?.frames ?? 0, jitBytes: (this.kernel.stats().jit as { bytes?: number }).bytes ?? 0,
+			saved: this.#isSaved(), fresh: this.frozen, jobs: this.#jobs, offline: this.images.every((im) => im.store.complete), frames: this.#link?.frames ?? 0, jitBytes: (this.kernel.stats().jit as { bytes?: number }).bytes ?? 0,
 		};
 	}
 
@@ -491,7 +502,7 @@ export class Vm {
 		clearInterval(this.#tick);
 		this.#background.abort();
 		this.#link?.close();
-		this.image?.close();
+		for (const im of this.images) im.close();
 		this.#snap.close();
 		// A stopped kernel's SDK instance does not close disks that it did not open.
 		this.#data?.close?.();

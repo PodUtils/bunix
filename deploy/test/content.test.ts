@@ -65,3 +65,9 @@ test("the list names the newest release of each image", () => {
 	const r = (...images: string[]) => ({ systems: Object.fromEntries(images.map((image, i) => [`s${i}`, { image }])) });
 	assert.deepEqual(list([["r3", r("b")], ["r2", r("a", "b")], ["r1", r("a", "c")]], ["x"]), { format: 1, releases: ["r3", "r2", "r1"], builds: ["x"], images: { b: "r3", a: "r2", c: "r1" } });
 });
+
+test("layer lookup includes the base, shared layers and their order", () => {
+	const r = (image: string, layers: string[]) => ({ systems: { test: { image, selections: [{ layers }] } } });
+	const all = [["r4", r("b", ["x", "z"])], ["r3", r("a", ["y", "z"])], ["r2", r("a", ["x", "z"])], ["r1", r("a", ["z", "x"])]];
+	assert.deepEqual(list(all, []).images, { a: "r3", b: "r4", "b/x/z": "r4", "a/y/z": "r3", "a/x/z": "r2", "a/z/x": "r1" });
+});

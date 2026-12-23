@@ -18,6 +18,7 @@
 #   NODE_PATH_DIR  a node_modules directory with esbuild, @xterm/xterm,
 #                  @xterm/addon-fit and @xterm/addon-serialize; for `golden`
 #                  also playwright-core
+#   LAYERS         optional directory of built selections, grouped by system id
 #   CHROME         for `golden`: the browser
 #   WORK           default: app/.work
 #   OUT            the site. Default: app/dist

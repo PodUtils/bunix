@@ -8,6 +8,8 @@
 // The address of a part comes from its hash: c/HASH/NAME, under the page or
 // under a mirror (config.json). So a part can move, and a kept copy stays good.
 
+import { sameList, validLayers } from "../systems/layers.ts";
+
 export type Digest = string;
 
 export type Role =
@@ -95,6 +97,22 @@ export interface Feature {
 	bytes: number;
 	space: number;
 	seconds: number;
+	/** The image has it already, so no package and no layer comes for it. */
+	onBase?: true;
+}
+
+/**
+ * Features that the build has installed together. Each layer is a disk with
+ * files that lie between the image and the changes. The last one has what
+ * depends on all of them, such as the list of the packages. So a machine has
+ * the layers of one selection, all of them, and the package manager brings
+ * the other features.
+ */
+export interface Selection {
+	features: string[];
+	/** The lowest one first. */
+	layers: Digest[];
+	golden: Digest | null;
 }
 
 /** What to start: a kernel, a base image, and what belongs to them. The user picks one by its title. */
@@ -126,6 +144,11 @@ export interface System {
 	english?: boolean;
 	/** What setup offers with this system, by id. */
 	features?: Record<string, Feature>;
+	/** The selections that a new machine can have. The release of a machine has none (systems/layers.ts). */
+	selections?: Selection[];
+	/** Only in the release of a machine: the layers over its image, and the features that are in them. */
+	layers?: Digest[];
+	layered?: string[];
 	agent: GuestAgent;
 	cmdline: string;
 	cpus: number;
@@ -170,15 +193,20 @@ export function parseRelease(text: string): Release {
 	for (const [name, p] of Object.entries(r.systems)) {
 		if (!isSystemId(name)) throw bad(`the name ${name}`);
 		if (!p.agent?.path) throw bad(`${name} has no guest program`);
-		for (const d of [p.kernel, p.image, p.runtime, ...(p.golden ? [p.golden] : []), ...(p.desktop ? [p.desktop.part] : []), ...p.packs, ...featureParts(p)]) if (!r.parts[d]) throw bad(`${name} names ${d}, which is no part`);
+		for (const l of [...(p.layers ? [p.layers] : []), ...(p.selections ?? []).map((s) => s.layers)]) if (!validLayers(l, p.image) || l.some((d) => r.parts[d]?.role !== "layer")) throw bad(`the layers of ${name}`);
+		for (const d of partsOf(p)) if (!r.parts[d]) throw bad(`${name} names ${d}, which is no part`);
 	}
 	for (const { desktop: d } of Object.values(r.systems)) if (d && !r.parts[d.part]!.files.includes(d.module)) throw bad(`no module ${d.module}`);
 	if (!r.systems[r.system]) throw bad(`no system ${r.system}`);
 	return r;
 }
 
-/** All parts that a machine of this system uses. */
-export const partsOf = (p: System): Digest[] => [p.kernel, p.image, p.runtime, ...p.packs, ...(p.golden ? [p.golden] : []), ...(p.desktop ? [p.desktop.part] : []), ...featureParts(p)];
+const golden = (x: { golden: Digest | null }): Digest[] => (x.golden ? [x.golden] : []);
+/** All parts that this system names. */
+export const partsOf = (p: System): Digest[] => [
+	p.kernel, p.image, ...p.layers ?? [], p.runtime, ...p.packs, ...golden(p), ...(p.desktop ? [p.desktop.part] : []), ...featureParts(p),
+	...(p.selections ?? []).flatMap((s) => [...s.layers, ...golden(s)]),
+];
 const featureParts = (p: System): Digest[] => Object.values(p.features ?? {}).flatMap((f) => [...(f.layer ? [f.layer] : []), ...f.packs]);
 
 /** The name of the place where the chunks of an image are kept. */
@@ -194,14 +222,17 @@ export function part(r: Release, d: Digest): Named {
 
 /**
  * The next release of a machine: the new kernel and runtime with the image
- * that the machine has. The image under a machine never changes, because the
- * changes of the machine lie on it. So all that belongs to the image stays
+ * and the layers that the machine has. They never change under a machine,
+ * because its changes lie on them. So all that belongs to the image stays
  * too: the guest program, the command line, the disks, the desktop.
  */
 export function onImage(next: Release, old: Release, system: string): Release {
-	const o = old.systems[system], n = next.systems[system] ?? Object.values(next.systems).find((s) => s.guest.cpu === o?.guest.cpu && s.guest.page === o.guest.page);
-	if (!n || !o || n.guest.cpu !== o.guest.cpu || n.guest.page !== o.guest.page) return old;
-	const same = n.image === o.image && next.systems[system] !== undefined;
+	const was = old.systems[system];
+	if (!was) return old;
+	// What another machine could have is of no use for this one.
+	const { selections: _, ...o } = was, fits = ({ guest: g }: System) => g.cpu === o.guest.cpu && g.page === o.guest.page, n = next.systems[system] ?? Object.values(next.systems).find(fits);
+	if (!n || !fits(n)) return old;
+	const { layers = [] } = o, same = n.image === o.image && next.systems[system] !== undefined && (!layers.length || !!n.selections?.some((s) => sameList(s.layers, layers)));
 	const merged: System = {
 		...o, kernel: n.kernel, variant: n.variant, runtime: n.runtime, protocol: n.protocol, restoreAbi: n.restoreAbi, packAbi: n.packAbi, golden: null,
 		// These are made for one image. The page leaves out the packs that the new kernel cannot use.

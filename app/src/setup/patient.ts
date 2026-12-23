@@ -48,7 +48,9 @@ export async function patiently<T>({ view, stop, pause, what, tested }: Patience
 			stop.throwIfAborted();
 			const f = faultOf(e);
 			view.log(`setup: ${what}${without ? ` ${without}` : ""}: ${f.code}: ${f.detail}`);
-			if (PASSES.includes(f.code) && (f.code === "content-offline" || waits < WAITS)) {
+			// Another tab that sets up Linux too loads the same files. It ends, or this tab gets its turn.
+			const shared = f.code === "disk-in-use" && what === "loading";
+			if (shared || PASSES.includes(f.code) && (f.code === "content-offline" || waits < WAITS)) {
 				view.waits(f);
 				await pause(Math.min(60_000, 2000 * 2 ** waits++), stop);
 				continue;

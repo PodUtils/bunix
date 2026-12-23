@@ -97,10 +97,10 @@ export class Machine extends EventTarget {
 			opts.module ?? loadKernelModule(opts.kernelUrl ?? new URL("unkernel.wasm", base), { smp: (opts.boot.cpus ?? 1) > 1 }),
 			opts.codec ?? fetch(new URL("codec.wasm", base)).then((r) => r.arrayBuffer()),
 		]);
-		const { kernelId, abi, dir, bucket, image, data, mac, boot, guestCacheMiB, fresh, extra, savesStopped, packs, agent } = opts;
+		const { kernelId, abi, dir, bucket, image, layers, data, mac, boot, guestCacheMiB, fresh, extra, savesStopped, packs, agent } = opts;
 		const m = new Machine(opts, {
 			module, codec, kernelId, abi, dir, bucket, data, mac, boot, guestCacheMiB, fresh, extra, savesStopped, packs, agent,
-			image,
+			image, layers,
 		});
 		opts.onCreate?.(m);
 		await m.#serial(() => m.#start());
@@ -366,11 +366,6 @@ export class Machine extends EventTarget {
 	/** The save of saveNow() is in its file with all input, but perhaps not proven yet: if the page ends now, the next visit checks it and goes on from it. */
 	get written(): boolean {
 		return !!this.#end && !this.#input.length && [1, 3].includes(Atomics.load(this.#end.done, 0));
-	}
-
-	/** The page ends now: saveNow() was called, and goOn() was not. */
-	get ending(): boolean {
-		return this.#end !== null;
 	}
 
 	/** The page ends now: saveNow() was called, and goOn() was not. */

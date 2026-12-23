@@ -20,6 +20,8 @@ import type { Recipe } from "./setup/recipe.ts";
 import type { SetupRecord } from "./setup/state.ts";
 import { digestOf, isDigest, parseRelease, type Digest, type Release } from "./release.ts";
 
+import { MAX_LAYERS, requiredLayers, sameList, selectionFor, validLayers, withSelection } from "../systems/layers.ts";
+
 export type MachineId = string;
 
 export interface MachineRecord {
@@ -37,6 +39,8 @@ export interface MachineRecord {
 	system: string;
 	/** The hash of the release that it starts with. */
 	release: Digest;
+	/** Rebuild a local setup plan from the exact published release after a cut. */
+	plan?: { digest: Digest; source: Digest; features: string[] };
 	previous: Digest | null;
 	/** The new release did not reach a prompt with this machine, so it is not tried again. */
 	refused: Digest | null;
@@ -83,15 +87,34 @@ export const isId = (s: string | null): s is MachineId => !!s && /^[0-9a-f]{32}$
 
 /** The text in the superblock of a disk: the image that the changes on it lie on. The disk itself says which machine owns it. */
 export const imageText = (image: Digest): string => JSON.stringify({ bunix: 1, image });
-/** Null: the disk is not one that this page knows. */
-export function imageOf(text: string): Digest | null {
+export interface Base {
+	image: Digest;
+	layers: Digest[];
+}
+
+export function baseText({ image, layers }: Base): string {
+	if (!isDigest(image) || !validLayers(layers, image)) throw new CodedError("content-damaged", `a disk requires distinct layers, at most ${MAX_LAYERS}`);
+	return layers.length ? JSON.stringify({ bunix: 2, image, layers }) : imageText(image);
+}
+
+export function baseOf(text: string): Base | null {
 	try {
-		const o = JSON.parse(text) as { bunix: number; image: Digest };
-		return o.bunix === 1 && isDigest(o.image) ? o.image : null;
+		const o = JSON.parse(text);
+		if (!isDigest(o.image)) return null;
+		if (o.bunix === 1 && o.layers === undefined) return { image: o.image, layers: [] };
+		if (o.bunix === 2 && validLayers(o.layers, o.image) && o.layers.length) return { image: o.image, layers: o.layers };
 	} catch {
 		return null;
 	}
+	return null;
 }
+
+export function imageOf(text: string): Digest | null {
+	const base = baseOf(text);
+	return base && !base.layers.length ? base.image : null;
+}
+
+export const sameBase = (a: Base, b: Base): boolean => a.image === b.image && sameList(a.layers, b.layers);
 
 /** The last change of a setup: the machine is ready, it keeps the names of its features and what the user wanted, and the setup leaves the record. All at once. */
 export const setupEnd = (r: MachineRecord, now: number): Partial<MachineRecord> => ({ state: "ready", setup: undefined, used: now, visits: { resumed: 0, started: 0 }, ...(r.setup ? { features: Object.keys(r.setup.done), recipe: r.setup.recipe } : {}) });
@@ -257,10 +280,15 @@ export class Machines {
 
 	/** A new machine, which is there for the user only after made(). */
 	async create(o: { id?: MachineId; release: Release; system: string; parent?: MachineRecord["parent"]; memoryMiB?: number | null } & Pick<MachineRecord, "diskGiB" | "name" | "title" | "setup">): Promise<MachineRecord> {
-		const id = o.id ?? newId(), text = JSON.stringify(o.release), now = this.#now();
+		const system = o.release.systems[o.system]!, features = o.setup?.recipe.features ?? [];
+		const selected = selectionFor(system, features);
+		if (!selected && requiredLayers(system, features).length) throw new CodedError("content-missing", "these programs need layers that were not built together");
+		const plan = withSelection(o.release, o.system, selected);
+		const id = o.id ?? newId(), text = JSON.stringify(plan), now = this.#now();
+		const digest = await digestOf(new TextEncoder().encode(text));
 		const r: MachineRecord = {
 			format: FORMAT, id, state: "making", created: now, used: now, mac: newMac(), parent: o.parent ?? null, system: o.system,
-			release: await digestOf(new TextEncoder().encode(text)), previous: null, refused: null, memoryMiB: o.memoryMiB ?? null, diskGiB: o.diskGiB ?? null,
+			release: digest, ...(plan !== o.release ? { plan: { digest, source: await digestOf(new TextEncoder().encode(JSON.stringify(o.release))), features: [...features] } } : {}), previous: null, refused: null, memoryMiB: o.memoryMiB ?? null, diskGiB: o.diskGiB ?? null,
 			...(o.name ? { name: o.name } : {}), ...(o.title ? { title: o.title } : {}), ...(o.setup ? { setup: o.setup } : {}), visits: { resumed: 0, started: 0 }, started: null,
 		};
 		// After an error the caller removes what it made, and that must never be another machine.
@@ -288,9 +316,13 @@ export class Machines {
 		if (now) return { record: r, release: now };
 		const old = await this.release(r.id, "previous");
 		if (old) return { record: (await this.goBack(r, null))!, release: old };
-		const release = await site(r.release);
+		const plan = r.plan?.digest === r.release ? r.plan : null;
+		const source = await site(plan?.source ?? r.release);
+		const release = plan ? withSelection(source, r.system, selectionFor(source.systems[r.system]!, plan.features)) : source;
+		const text = JSON.stringify(release);
+		if (await digestOf(new TextEncoder().encode(text)) !== r.release) throw new CodedError("content-damaged", "the recovered release differs from the machine record");
 		// The clean-up of the content looks here for what the machine needs.
-		return { record: await this.change(r, {}, { name: releaseFile(r.release), text: JSON.stringify(release) }), release };
+		return { record: await this.change(r, {}, { name: releaseFile(r.release), text }), release };
 	}
 
 	/**
@@ -395,6 +427,7 @@ export class Machines {
 		const out = new Set<Digest>();
 		for (const id of await this.#ids()) {
 			const r = await this.get(id);
+			if (r?.plan && (r.release === r.plan.digest || r.previous === r.plan.digest)) out.add(r.plan.source);
 			for (const which of ["release", "previous"] as const) {
 				const m = await this.release(id, which);
 				// Without its release nobody knows what the machine needs, and then nothing may go.

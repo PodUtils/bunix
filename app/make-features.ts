@@ -14,34 +14,43 @@
 // the internet for the guest (config.json of the site).
 
 import { renameSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { drop } from "../mem/test/leftovers.ts";
 import { found, type Found } from "./features-found.ts";
 import { Chrome, need, sleep } from "./test/chrome.ts";
-import { Tab, TestSite } from "./test/site.ts";
-import type { Feature, System } from "./src/release.ts";
-import { packages, sourceHash, type FeatureResults, type Package } from "./systems.ts";
+import { profile, Tab, TestSite } from "./test/site.ts";
+import { requiredLayers, sameList, selectionFor } from "./systems/layers.ts";
+import { closure } from "./src/setup/catalog.ts";
+import type { Feature, Selection, System } from "./src/release.ts";
+import { packages, selectionHash, sourceHash, type FeatureResults, type Package } from "./systems.ts";
 
 const work = need("WORK"), LONGEST_MS = 40 * 60_000;
 process.env.TEST_WORK ??= work;
 
 /** The hash of a feature of a release, as if it stood in features.json (sourceHash). */
-const sourceOf = ({ layer: _l, packs: _p, bytes: _b, space: _s, seconds: _t, ...f }: Feature): string => sourceHash(f);
+const sourceOf = ({ onBase: _onBase, layer: _l, packs: _p, bytes: _b, space: _s, seconds: _t, ...f }: Feature & { onBase?: true }): string => sourceHash(f);
 
 /** Set a machine up with these features. The result is what each one cost. */
-async function set(s: TestSite, p: Package, features: string[]): Promise<Record<string, Found>> {
-	const profile = join(work, `features-profile-${process.pid}`);
-	rmSync(profile, { recursive: true, force: true });
+async function set(s: TestSite, p: Package, features: string[], selection: Selection | null): Promise<Record<string, Found>> {
+	const dir = profile("feature-trial");
 	await s.start();
-	const b = await Chrome.launch(profile);
+	let b: Chrome | undefined;
 	try {
+		b = await Chrome.launch(dir);
 		const t = await Tab.open(b, s);
 		await t.waitView("setup");
 		// The trial says something about the site that ran, so that must be the site of the files that are here now.
 		const site = await t.p.evaluate(`bunix.newest.systems[${JSON.stringify(p.id)}]`) as System;
 		if (site.image !== p.root.sha256) throw new Error(`${p.id}: the site has another image. Build it again.`);
-		for (const id of features) if (!site.features?.[id] || sourceOf(site.features[id]!) !== sourceHash(p.features[id]!)) throw new Error(`${p.id}: the site has another "${id}". Build it again.`);
+		for (const id of features) {
+			const { parts: _, ...definition } = p.features[id]!;
+			if (!site.features?.[id] || sourceOf(site.features[id]!) !== sourceHash(definition)) throw new Error(`${p.id}: build the site again for ${id}`);
+		}
+		// A package trial measures installation even if a layer also contains the package.
+		const choices = selection ? [selection] : [];
+		if (selection && !site.selections?.some((x) => sameList(x.features, selection.features) && sameList(x.layers, selection.layers))) throw new Error("the selection changed before the trial");
+		await t.p.evaluate(`globalThis.trialRelease = structuredClone(bunix.newest); trialRelease.systems[${JSON.stringify(p.id)}].selections = ${JSON.stringify(choices)}`);
 		await t.p.evaluate("globalThis.said = []; bunix.setup.onLine = (l) => void said.push(l)");
-		await t.p.evaluate(`void bunix.setup.install(bunix.newest, { format: 1, system: ${JSON.stringify(p.id)}, features: ${JSON.stringify(features)}, settings: { name: "", title: "", language: "en-US", keyboard: "us", zone: "Etc/UTC", memoryMiB: null, diskGiB: null } })`);
+		await t.p.evaluate(`void bunix.setup.install(trialRelease, { format: 1, system: ${JSON.stringify(p.id)}, features: ${JSON.stringify(features)}, settings: { name: "", title: "", language: "en-US", keyboard: "us", zone: "Etc/UTC", memoryMiB: null, diskGiB: null } })`);
 		const out: Record<string, Found> = {};
 		let at = Date.now(), now = "", from = 0;
 		for (const end = Date.now() + LONGEST_MS; ;) {
@@ -57,39 +66,56 @@ async function set(s: TestSite, p: Package, features: string[]): Promise<Record<
 			}
 			// A feature that fails, or fails its test, is a question on the page, and that has ended the trial above.
 			if (x.page === "ready") {
-				const no = features.filter((id) => !x.tested.includes(id) || !out[id] || p.features[id]!.packages.length && !out[id].bytes);
+				const disks = await t.p.evaluate(`bunix.release.systems[${JSON.stringify(p.id)}].layers ?? []`) as string[];
+				if (!sameList(disks, selection?.layers ?? [])) throw new Error("setup completed on different layers");
+				const no = features.filter((id) => !x.tested.includes(id) || (!selection?.features.includes(id) && (!out[id] || p.features[id]!.packages.length && !out[id].bytes)));
 				if (no.length) throw new Error(`${p.id}: no test or no numbers of ${no.join(", ")}`);
 				return out;
 			}
 			await sleep(200);
 		}
 	} finally {
-		await b.close();
+		await b?.close();
 		await s.stop();
-		rmSync(profile, { recursive: true, force: true });
+		drop(dir);
 	}
 }
 
 const wanted = process.argv.slice(2), s = new TestSite();
 for (const p of packages()) {
-	const all = Object.keys(p.features), mine = wanted.filter((w) => w.split(":")[0] === p.id);
+	const system: System = s.release.systems[p.id]!, all = Object.keys(system.features ?? {}), mine = wanted.filter((w) => w.split(":")[0] === p.id);
 	if (wanted.length && !mine.length || !all.length) continue;
 	const file = p.triedFile, result: FeatureResults = { image: p.root.sha256, features: {} };
 	// All features are tried again: until the last trial has ended, none counts, also after a cut.
 	if (!mine.some((w) => w.includes(":"))) rmSync(file, { force: true });
-	else if (p.tried?.image === result.image) result.features = p.tried.features;
-	const picked = mine.flatMap((w) => (w.includes(":") ? [w.split(":")[1]!.split("+")] : [])), sets = picked.length ? picked : [...all.map((id) => [id]), ...(all.length > 1 ? [all] : [])];
+	else if (p.tried?.image === result.image) Object.assign(result, p.tried);
+	const picked = mine.flatMap((w) => w.includes(":") ? [w.split(":")[1]!.split("+")] : []);
+	const key = (ids: string[]) => [...ids].sort().join("+");
+	const chosen = (ids: string[]) => !picked.length || picked.some((x) => key(x) === key(ids));
+	const selections = system.selections ?? [];
+	const jobs: { ids: string[]; selection: Selection | null }[] = selections.filter((s) => chosen(s.features)).map((selection) => ({ ids: selection.features, selection }));
+	const packageIds = all.filter((id) => !requiredLayers(system, closure(system.features!, [id])).length);
+	const sets = picked.length ? picked : [...packageIds.map((id) => [id]), ...(all.length > 1 ? [all] : [])];
 	for (const ids of sets) {
-		const t0 = Date.now();
+		if (ids.every((id) => packageIds.includes(id))) jobs.push({ ids, selection: null });
+		else if (!selections.some((s) => key(s.features) === key(ids))) {
+			const selection = selectionFor(system, ids);
+			if (!selection || requiredLayers(system, ids).some((id) => !selection.features.includes(id))) throw new Error(`no complete installation for ${ids.join("+")}`);
+			jobs.push({ ids, selection });
+		}
+	}
+	for (const { ids, selection } of jobs) {
+		const t0 = Date.now(), exact = selection && key(ids) === key(selection.features);
 		try {
-			const got = await set(s, p, ids);
-			// The numbers of a feature are those of its own run.
-			if (ids.length === 1) result.features[ids[0]!] = { of: sourceHash(p.features[ids[0]!]!), ...got[ids[0]!]! };
+			const got = await set(s, p, closure(system.features!, ids), selection);
+			if (exact) (result.selections ??= {})[key(ids)] = selectionHash(p, selection);
+			if (!selection && ids.length === 1) result.features[ids[0]!] = { of: sourceHash(p.features[ids[0]!]!), ...got[ids[0]!]! };
 			console.log(`features: ${p.id} with ${ids.join(" + ")}: good, ${((Date.now() - t0) / 1000).toFixed(0)} s, ${JSON.stringify(got)}`);
 		} catch (e) {
 			process.exitCode = 1;
-			for (const id of ids) delete result.features[id];
-			console.error(`features: ${p.id} with ${ids.join(" + ")}: NOT GOOD, it is not offered: ${(e as Error).message}`);
+			if (selection && result.selections) delete result.selections[key(selection.features)];
+			for (const id of ids) if (!selection?.features.includes(id)) delete result.features[id];
+			console.error(`features: ${p.id} with ${ids.join(" + ")}: ${(e as Error).message}`);
 		}
 	}
 	writeFileSync(`${file}.new`, `${JSON.stringify(result, null, "\t")}\n`);

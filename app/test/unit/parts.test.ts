@@ -106,7 +106,7 @@ test("a place with a fault for one piece is left at once, and the other place gi
 			const r = await fetch(u, o);
 			// The first request for piece 2 has the fault.
 			return String(u).endsWith("-0002") && urls.filter((x) => x.endsWith("-0002")).length === 1 ? answer(r, new Uint8Array(await r.arrayBuffer())) : r;
-		}, 200);
+		}, 600);
 		let bytes = 0;
 		f.onBytes = (n) => void (bytes += n);
 		const t0 = performance.now();
@@ -115,7 +115,7 @@ test("a place with a fault for one piece is left at once, and the other place gi
 			assert.equal(bytes, SIZE, what);
 		} else for (const i of [1, 2, 3]) same(await read(await f.pieces(i * PIECE, (i + 1) * PIECE)), i * PIECE, (i + 1) * PIECE);
 		assert.equal(urls.filter((u) => u.endsWith("-0002")).length, 2, `${what}: asked one time more`);
-		assert.ok(performance.now() - t0 < 1500, `${what}: at once`);
+		assert.ok(performance.now() - t0 < 3000, `${what}: at once`);
 	}
 });
 

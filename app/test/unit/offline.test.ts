@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: 0BSD
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { MachineStats } from "../../../mem/src/machine.ts";
+import { Content } from "../../src/content.ts";
+import { Offline } from "../../src/offline.ts";
+import { asRoot, MemCaches, MemDir, release, settle, site, until } from "./fakes.ts";
+
+const stats = (offline: boolean, chunks: number, total: number, failed = 0) => ({ offline, image: { chunks, total, failed } }) as unknown as MachineStats;
+
+test("the page says that Linux starts without internet only when each part is here, and gets what is missing", async () => {
+	const { release: r, files } = await release(), s = r.systems.test!, bad = new Set([`c/${s.runtime}/codec.wasm`, `c/${s.packs[0]}/a.wasm`]), good = site(files), log: string[] = [], pauses: number[] = [];
+	const content = new Content({ page: new URL("http://site/"), pauses: [], caches: new MemCaches(), root: asRoot(new MemDir()), fetch: async (u, i) => (bad.has(new URL(String(u)).pathname.slice(1)) ? new Response("", { status: 500 }) : good(u, i)) });
+	let shell = false, go: () => void = () => {};
+	const o = new Offline({ shell: async () => shell, log: (l) => void log.push(l), pause: (ms) => (pauses.push(ms), new Promise((r) => (go = r))) });
+	assert.equal(o.state.ready, false);
+	const done = o.keep(content, r, s);
+	await until(() => pauses.length === 1);
+	o.stats(stats(true, 4, 4));
+	const image = r.parts[s.image]!.bytes, kernel = r.parts[s.kernel]!.bytes, runtime = r.parts[s.runtime]!.bytes;
+	assert.deepEqual(o.state, { ready: false, have: image + kernel, all: image + kernel + runtime, waits: true });
+	assert.ok(log.some((l) => l.includes("content-missing")));
+
+	bad.clear();
+	go();
+	await until(() => pauses.length === 2);
+	assert.equal(o.state.ready, false, "the page itself is not kept yet");
+	shell = true;
+	go();
+	assert.equal(await done, true);
+	assert.deepEqual(o.state, { ready: true, have: image + kernel + runtime, all: image + kernel + runtime, waits: false });
+	assert.deepEqual(pauses, [5000, 10_000]);
+
+	// The drive lost a chunk of the image, or it never came.
+	o.stats(stats(false, 1, 4, 8));
+	assert.deepEqual([o.state.ready, o.state.waits, o.state.have], [false, true, Math.round(image / 4) + kernel + runtime]);
+});
+
+test("another machine in the tab begins anew, and an end stops the tries", async () => {
+	const { release: r } = await release(), content = new Content({ page: new URL("http://site/"), pauses: [], caches: new MemCaches(), root: asRoot(new MemDir()), fetch: async () => new Response("", { status: 404 }) });
+	const o = new Offline({ shell: async () => true, log: () => {} }), first = o.keep(content, r, r.systems.test!);
+	await settle();
+	const second = o.keep(content, r, r.systems.test!);
+	assert.equal(await first, false);
+	await settle();
+	o.end();
+	assert.equal(await second, false);
+	assert.equal(o.state.ready, false);
+});

@@ -109,6 +109,7 @@ read [SECURITY.md](SECURITY.md).
 
 * [AGENTS.md](AGENTS.md)
 * [docs/design.md](docs/design.md)
+* [docs/setup-file.md](docs/setup-file.md)
 * [docs/before-beta.md](docs/before-beta.md)
 * [docs/hosting.md](docs/hosting.md)
 * [docs/HANDOFF.md](docs/HANDOFF.md)

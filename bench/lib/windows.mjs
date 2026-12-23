@@ -98,10 +98,12 @@ const EXCLUSIVE = 0x10000000; // UV_FS_O_EXLOCK
 /**
  * The lock is not fair: a program that takes it again at once keeps all others
  * out. pauseMs: wait this long before the first try. A session uses it before
- * each round, so the programs that wait already come first.
+ * each round, so the programs that wait already come first. While the file
+ * PATH.hold exists, a session starts no round: others have more urgent work.
  */
 export async function lockFile(path, { pauseMs = 0 } = {}) {
 	const t0 = now();
+	if (pauseMs) while (existsSync(`${path}.hold`)) await sleep(1000);
 	await sleep(pauseMs);
 	for (;;) {
 		try {

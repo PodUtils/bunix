@@ -448,8 +448,13 @@ export class Session extends EventTarget {
 
 	// --- orders of the user --------------------------------------------------------------
 
-	write(data: string): void {
+	/** The user did something that does not go through write(): in the desktop. So the last save is old. */
+	touched(): void {
 		this.#typedAt = this.o.host.now();
+	}
+
+	write(data: string): void {
+		this.touched();
 		if (this.state === "asleep") void this.wake();
 		this.machine?.write(data);
 	}

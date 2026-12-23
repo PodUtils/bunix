@@ -89,6 +89,8 @@ export class Panel {
 			this.#ask(words.offer(f.name, sizeOf(f.size)), words.save, () => f.save(), () => f.drop());
 		});
 		view.addEventListener("file-refused", (e) => this.note(words.tooLarge((e as CustomEvent<string>).detail)));
+		view.addEventListener("not-copied", (e) => this.note((e as CustomEvent<string>).detail === "long" ? words.copyLong : words.copyOther));
+		view.addEventListener("not-pasted", () => this.note(words.notPasted));
 		view.addEventListener("copied", (e) => {
 			this.#copied?.remove();
 			const card = this.#copied = this.#ask(words.copied((e as CustomEvent<number>).detail), words.take, () => view.agent.acceptCopy());

@@ -119,7 +119,8 @@ static int serve(void)
 			int c = accept4(v, (void *)&who, &n, SOCK_CLOEXEC);
 			if (c >= 0 && who.svm_cid != VMADDR_CID_HOST) close(c);
 			else if (c >= 0) {
-				const char *hi = helper_path ? VERSION " clipboard files settings size layout" : VERSION " clipboard files settings";
+				char hi[80];
+				snprintf(hi, sizeof hi, "%s clipboard files settings%s%s", VERSION, helper_path ? " size layout" : "", clip_holds() ? " holds" : "");
 				page_set(c);
 				frame('h', 0, hi, strlen(hi));
 			}

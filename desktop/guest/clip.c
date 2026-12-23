@@ -21,6 +21,7 @@ static uint32_t win, A_CLIPBOARD, A_TARGETS, A_UTF8, A_PLAIN, A_PLAIN8, A_INCR, 
 /* The text that we own as the clipboard. */
 static char *text;
 static size_t text_len;
+static int holds;
 /* A paste of a long text: the window that reads it part by part. */
 static struct { int on; uint32_t window, prop, target; size_t at, len; char *text; time_t last; } out;
 /* A copy of a program: asked for, then all at once or part by part (on). One
@@ -70,10 +71,13 @@ void clip_own(uint32_t id, const uint8_t *d, size_t n)
 	uint8_t r[16] = { 22 };
 	p32(r + 4, win), p32(r + 8, A_CLIPBOARD);
 	x11_send(X, r, 16);
+	holds = 1;
 	/* A round trip: after it programs see the new owner. */
 	x11_atom(X, "CLIPBOARD");
 	frame('k', id, NULL, 0);
 }
+
+int clip_holds(void) { return holds; }
 
 static void answer(const uint8_t *e)
 {
@@ -149,8 +153,9 @@ static void take_property(void)
 	size_t len = (size_t)g32(a + 16) * (a[1] ? a[1] / 8 : 1);
 	if (type == A_INCR) in.on = 1, in.spoiled = 0, in.len = 0;
 	else if (!in.on) {
-		/* A text that is too long is not the text: the page keeps what it has. */
-		if (len && !more && len <= MAX_TEXT) frame('c', 0, a + 32, len);
+		/* A text that is too long is not the text: the page keeps what it has, and says so. */
+		if (more || len > MAX_TEXT) frame('o', 0, "long", 4);
+		else frame('c', 0, a + 32, len);
 		in_end();
 	} else if (len) {
 		if (more || in.len + len > MAX_TEXT) in.spoiled = 1;
@@ -160,7 +165,8 @@ static void take_property(void)
 			in.len += len;
 		}
 	} else {
-		if (!in.spoiled) frame('c', 0, in.text, in.len);
+		if (in.spoiled) frame('o', 0, "long", 4);
+		else frame('c', 0, in.text, in.len);
 		in_end();
 	}
 	free(a);
@@ -169,13 +175,18 @@ static void take_property(void)
 int clip_event(const uint8_t e[32])
 {
 	int t = e[0] & 0x7f;
-	if (t == 30) answer(e);
+	if (t == 29) holds = 0; /* Another program has the clipboard now. */
+	else if (t == 30) answer(e);
 	else if (t == 31) {
 		uint32_t prop = g32(e + 20);
 		if (!in.asked || (prop && prop != A_PROP[in.prop])) return 1;
 		in.asked = 0;
 		if (prop) take_property();
-		else in_end();
+		else {
+			/* A picture, or something else that is no text. */
+			frame('o', 0, NULL, 0);
+			in_end();
+		}
 	} else if (t == 28 && g32(e + 4) == win && g32(e + 8) == A_PROP[in.prop] && !e[16] && in.on) take_property();
 	else if (t == 28 && out.on && g32(e + 4) == out.window && g32(e + 8) == out.prop && e[16] == 1) next_part();
 	else if (X->xfixes_event && t == X->xfixes_event) new_owner(g32(e + 8), g32(e + 16));

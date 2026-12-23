@@ -23,6 +23,7 @@ class Guest {
 	files: Offered[] = [];
 	saved: { name: string; data: Blob }[] = [];
 	refused: string[] = [];
+	noCopy: string[] = [];
 	/** Characters of each text that the user is asked about. */
 	asked: number[] = [];
 	agent = new Agent({
@@ -32,7 +33,7 @@ class Guest {
 			this.got.push({ type: String.fromCharCode(f[4]!), id: dv.getUint32(5, true), text: f.length < 500 ? dec.decode(f.subarray(9)) : "", bytes: f.length - 9 });
 		},
 		drop: (why) => this.dropped.push(why), copy: async (t) => void this.copied.push(t), clipMs: 100, copyMs: Guest.copyMs,
-		onFile: (f) => this.files.push(f), save: (name, data) => this.saved.push({ name, data }), onRefused: (name) => this.refused.push(name), onCopy: (n) => this.asked.push(n),
+		onFile: (f) => this.files.push(f), save: (name, data) => this.saved.push({ name, data }), onRefused: (name) => this.refused.push(name), onCopy: (n) => this.asked.push(n), onNoCopy: (why) => this.noCopy.push(why),
 	});
 	say(...f: Uint8Array[]): void {
 		for (const x of f) this.agent.receive(x);
@@ -102,7 +103,7 @@ test("frames in pieces of any size give the same", async () => {
 		Guest.copyMs = 60_000;
 		const g = new Guest();
 		Guest.copyMs = 60;
-		g.agent.gesture();
+		g.agent.userCopies();
 		for (let at = 0; at < whole.length; at += step) g.agent.receive(whole.slice(at, at + step));
 		assert.equal(g.files.length, 1, `pieces of ${step}`);
 		assert.equal(g.files[0]!.size, 70_003);
@@ -180,27 +181,79 @@ test("a name from the guest shows what it is", () => {
 	assert.match(cleanName(`${"é".repeat(400)}.pdf`), /\.pdf$/);
 });
 
-test("only a copy soon after the user copied goes into the clipboard by itself", async () => {
+test("one copy soon after the keys for it goes into the clipboard by itself, and no other", async () => {
 	const g = greeted();
 	g.say(frame("c", 0, "first"));
-	g.agent.gesture();
+	g.agent.userCopies();
 	await turn();
-	assert.deepEqual([g.copied, g.asked], [[], [5]], "a click after the copy does not take it");
-	g.say(frame("c", 0, "second"));
+	assert.deepEqual([g.copied, g.asked], [[], [5]], "the keys after the copy do not take it");
+	g.say(frame("c", 0, "second"), frame("c", 0, "third!"));
 	await turn();
-	assert.deepEqual(g.copied, ["second"]);
+	assert.deepEqual([g.copied, g.asked], [["second"], [5, 6]]);
+	g.agent.userCopies();
 	await new Promise((r) => setTimeout(r, 80));
 	g.say(frame("c", 0, "late"));
 	await turn();
-	assert.deepEqual([g.copied, g.asked], [["second"], [5, 4]]);
+	assert.deepEqual([g.copied, g.asked], [["second"], [5, 6, 4]]);
 	g.agent.acceptCopy();
 	await turn();
 	assert.deepEqual(g.copied, ["second", "late"]);
-	g.agent.gesture();
+	g.agent.userCopies();
 	g.agent.reset();
 	g.say(frame("h", 0, `${AGENT_VERSION} clipboard`), frame("c", 0, "of another session"));
 	g.agent.reset();
 	g.agent.acceptCopy();
 	await turn();
 	assert.deepEqual(g.copied, ["second", "late"]);
+});
+
+test("the page knows whether the guest still has the text of the PC", async () => {
+	const g = greeted("clipboard");
+	assert.equal(g.agent.holds, false);
+	const taken = g.agent.setClipboard("from the PC");
+	g.say(frame("k", g.of("C")[0]!.id));
+	assert.equal(await taken, true);
+	assert.equal(g.agent.holds, true);
+	g.agent.userCopies();
+	g.say(frame("o", 0));
+	assert.equal(g.agent.holds, false, "a program copied a picture");
+	assert.deepEqual(g.noCopy, ["other"]);
+	g.say(frame("o", 0, "long"));
+	assert.deepEqual(g.noCopy, ["other"], "the user did not ask for this one");
+	assert.equal(greeted("clipboard holds").agent.holds, true, "a text of an earlier page");
+	assert.equal(greeted("clipboard holds").agent.can.has("holds"), false);
+});
+
+test("a file that waits for its turn does not go to the next connection", async () => {
+	const g = greeted(), read = Promise.withResolvers<ArrayBuffer>(), started = Promise.withResolvers<void>();
+	const slow = { name: "first.txt", size: 1, slice: () => ({ arrayBuffer: () => (started.resolve(), read.promise) }) } as unknown as File;
+	const both = Promise.allSettled([g.agent.upload(slow), g.agent.upload(new File([], "second.txt"))]);
+	await started.promise;
+	g.agent.reset();
+	g.say(frame("h", 0, `${AGENT_VERSION} files`));
+	read.resolve(new Uint8Array([65]).buffer);
+	assert.deepEqual((await both).map((r) => r.status), ["rejected", "rejected"]);
+	assert.deepEqual(g.of("F").map((f) => f.text), ["first.txt"]);
+});
+
+test("many small parts of a file do not become many objects", async () => {
+	const Real = globalThis.Blob;
+	let most = 0;
+	globalThis.Blob = class extends Real {
+		constructor(parts: BlobPart[] = [], o?: BlobPropertyBag) {
+			super(parts, o);
+			most = Math.max(most, parts.length);
+		}
+	};
+	try {
+		const g = greeted();
+		g.say(frame("f", 1, "a.txt"));
+		for (let i = 0; i < 300; i++) g.say(frame("d", 1, i % 3 ? String(i % 10) : ""));
+		g.say(frame("e", 1));
+		g.files[0]!.save();
+		assert.equal(await g.saved[0]!.data.text(), Array.from({ length: 300 }, (_, i) => (i % 3 ? String(i % 10) : "")).join(""));
+		assert.ok(most <= 32, `one blob of ${most} parts`);
+	} finally {
+		globalThis.Blob = Real;
+	}
 });

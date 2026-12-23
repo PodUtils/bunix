@@ -6,7 +6,8 @@
 // of the request (u32), data. Lower-case types come from the guest. The guest
 // greets first with its version and what it can do; the page answers with its
 // version, and sends nothing before that. Each side ends the connection to
-// another version, and does nothing for it.
+// another version, and does nothing for it. In the greeting, "holds" is a state
+// and not an ability: the guest's clipboard has a text of an earlier page.
 
 export const AGENT_VERSION = 1;
 /** The longest frame that a side takes, without its length field. */
@@ -38,8 +39,8 @@ const COPY_MS = 3000;
 const MAX_FILE = 1 << 30, MAX_OFFERED = 1 << 30;
 /** Files of the guest that wait for the user. */
 const MAX_OFFERS = 20;
-/** Bytes that become a blob, which the browser can put on the disk. */
-const BLOB = 8 << 20;
+/** Bytes, and parts, that become a blob, which the browser can put on the disk. */
+const BLOB = 8 << 20, PARTS = 32;
 
 interface Upload {
 	/** Data frames without an answer, and who waits for one. */
@@ -65,8 +66,10 @@ export interface AgentOptions {
 	onFile?: (f: Offered) => void;
 	/** A file of the guest is too large, or too many wait. */
 	onRefused?: (name: string) => void;
-	/** A program copied this many characters, and the user did not: acceptCopy() takes them. */
+	/** A program copied this many characters, and it is not clear that the user did it: acceptCopy() takes them. */
 	onCopy?: (characters: number) => void;
+	/** The user copied something that cannot come to the PC: "long", or no text at all. */
+	onNoCopy?: (why: "long" | "other") => void;
 	/** Save a file. Default: the download list of the browser. */
 	save?: (name: string, data: Blob) => void;
 	/** A program of the guest asks for the settings of the page. */
@@ -80,6 +83,10 @@ export interface AgentOptions {
 export class Agent {
 	/** What the agent of the guest can do; empty until it greets. */
 	can: ReadonlySet<string> = new Set();
+	/** The clipboard of the guest has a text that a page gave it, and no program copied since. */
+	holds = false;
+	/** Counts the connections: what waits for one is not for the next one. */
+	#link = 0;
 	#o: AgentOptions;
 	#parts: Uint8Array[] = [];
 	#have = 0;
@@ -113,6 +120,7 @@ export class Agent {
 	/** A new connection, or none. All that waited ends. */
 	reset(): void {
 		this.can = new Set();
+		this.#link++;
 		this.#parts = [];
 		this.#have = 0;
 		this.#file = null;
@@ -139,7 +147,7 @@ export class Agent {
 	}
 
 	receive(d: Uint8Array): void {
-		if (this.#refused) return;
+		if (this.#refused || !d.length) return;
 		this.#parts.push(d);
 		this.#have += d.length;
 		while (this.#have >= 4) {
@@ -174,11 +182,21 @@ export class Agent {
 		const u = this.#uploads.get(id), f = this.#file?.id === id ? this.#file : null;
 		switch (type) {
 			case "s": return this.#o.onSettings?.();
-			case "k": return this.#clips.get(id)?.(true);
-			case "c":
+			case "k":
+				this.holds = true;
+				return this.#clips.get(id)?.(true);
+			case "c": {
+				const wanted = this.#wanted();
+				this.holds = false;
 				this.#copy = text.decode(d);
-				if (performance.now() < this.#copyUntil) return this.acceptCopy();
-				return this.#o.onCopy?.(this.#copy.length);
+				if (wanted) return this.acceptCopy();
+				return this.#copy ? this.#o.onCopy?.(this.#copy.length) : undefined;
+			}
+			case "o":
+				this.holds = false;
+				this.#copy = null;
+				if (this.#wanted()) this.#o.onNoCopy?.(text.decode(d) === "long" ? "long" : "other");
+				return;
 			case "a":
 				if (!u) return;
 				u.inFlight--;
@@ -193,11 +211,11 @@ export class Agent {
 				if (this.#offers.size >= MAX_OFFERS) this.#noFile();
 				return;
 			case "d":
-				if (!f) return;
+				if (!f || !d.length) return;
 				f.size += d.length;
 				if (f.size > MAX_FILE || f.size + this.#offered() > MAX_OFFERED) return this.#noFile();
 				f.parts.push(d);
-				if ((f.loose += d.length) >= BLOB) {
+				if ((f.loose += d.length) >= BLOB || f.parts.length >= PARTS) {
 					f.parts = [new Blob(f.parts)];
 					f.loose = 0;
 				}
@@ -239,7 +257,8 @@ export class Agent {
 	#greet(s: string): void {
 		const [version, ...can] = s.split(" ");
 		if (Number(version) !== AGENT_VERSION) return this.#refuse(`the desktop agent speaks version ${version}, and this page knows ${AGENT_VERSION}`);
-		this.can = new Set(can);
+		this.holds = can.includes("holds");
+		this.can = new Set(can.filter((c) => c !== "holds"));
 		this.#send("H", 0, String(AGENT_VERSION));
 		if (this.#size) this.#set("size", "S", this.#size);
 		if (this.#layout) this.#set("layout", "K", this.#layout);
@@ -256,13 +275,19 @@ export class Agent {
 	}
 
 	/**
-	 * The user copied, or clicked something that can be "Copy" in a menu. Only
-	 * a copy that the guest sends soon after this goes into the clipboard of
-	 * the PC by itself: else a program of the guest could change what the user
+	 * The user pressed the keys for "copy". One text that the guest copies soon
+	 * after this goes into the clipboard of the PC by itself. For any other one
+	 * the page asks: else a program of the guest could change what the user
 	 * pastes somewhere else later.
 	 */
-	gesture(): void {
+	userCopies(): void {
 		this.#copyUntil = performance.now() + (this.#o.copyMs ?? COPY_MS);
+	}
+
+	#wanted(): boolean {
+		const yes = performance.now() < this.#copyUntil;
+		this.#copyUntil = 0;
+		return yes;
 	}
 
 	/** Put the text that a program copied into the clipboard of the PC. */
@@ -284,6 +309,7 @@ export class Agent {
 		if (!this.can.has("clipboard") || data.length > MAX_FRAME - 5) return Promise.resolve(false);
 		return new Promise((resolve) => {
 			const done = (taken: boolean) => {
+				if (taken) this.holds = true;
 				clearTimeout(timer);
 				this.#clips.delete(id);
 				resolve(taken);
@@ -304,7 +330,10 @@ export class Agent {
 
 	/** Put a file into ~/Downloads of the guest. Resolves with its path. One file goes after the other. */
 	upload(f: File): Promise<string> {
-		const p = this.#queue.then(() => this.#give(f));
+		const link = this.#link, p = this.#queue.then(() => {
+			if (link !== this.#link) throw new Error("the desktop ended");
+			return this.#give(f);
+		});
 		this.#queue = p.catch(() => {});
 		return p;
 	}

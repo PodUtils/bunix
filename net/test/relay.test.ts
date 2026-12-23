@@ -105,7 +105,7 @@ test("the contract is the one that the client was written for", { skip }, async 
 
 test("20 MB come back with their sum, and the end of the target is a good end", { skip }, async () => {
 	const bytes = randomBytes(20 << 20), port = await target((s) => { s.once("data", () => s.end(bytes)); });
-	const guest = new Guest(), conn = backend.connect({ host: LOCAL, port }, guest);
+	const guest = new Guest(), conn = (guest.closes = backend.connect({ host: LOCAL, port }, guest));
 	conn.write(Buffer.from("send"));
 	await guest.until(() => guest.log.includes("close"), 20_000);
 	const sum = (b: Buffer) => createHash("sha256").update(b).digest("hex");
@@ -117,7 +117,7 @@ test("an upload arrives whole", { skip }, async () => {
 	const sent = randomBytes(5 << 20);
 	let got = 0;
 	const port = await target((s) => { s.on("data", (d) => { if ((got += d.length) === sent.length) s.end("all"); }); });
-	const guest = new Guest(), conn = backend.connect({ host: LOCAL, port }, guest);
+	const guest = new Guest(), conn = (guest.closes = backend.connect({ host: LOCAL, port }, guest));
 	for (let i = 0; i < sent.length; i += 60_000) conn.write(new Uint8Array(sent.subarray(i, i + 60_000)));
 	await guest.until(() => guest.log.includes("close"), 20_000);
 	assert.deepEqual([got, guest.text, conn.buffered], [sent.length, "all", 0]);
@@ -126,7 +126,7 @@ test("an upload arrives whole", { skip }, async () => {
 test("a server that takes a request and breaks the connection gets it once", { skip }, async () => {
 	let requests = 0;
 	const port = await target((s) => { s.once("data", () => { requests++; s.resetAndDestroy(); }); });
-	const guest = new Guest(), conn = backend.connect({ host: LOCAL, port }, guest);
+	const guest = new Guest(), conn = (guest.closes = backend.connect({ host: LOCAL, port }, guest));
 	conn.write(Buffer.from("pay"));
 	await guest.until(() => guest.log.includes("close") || guest.error !== null, 20_000);
 	await new Promise((r) => setTimeout(r, 300));

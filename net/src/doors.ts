@@ -156,8 +156,9 @@ export function withDoors(inner: Transport, ports: DoorPorts, ways: (name: strin
 				const name = target.proto === "tcp" ? Object.keys(ports).find((n) => ports[n] === target.port) : undefined;
 				const way = name === undefined ? undefined : ways(name);
 				if (way) return new Door(way, credit, events);
-				queueMicrotask(() => events.closed(new NetError("ECONNREFUSED", `no door at port ${target.port}`, "no-door")));
-				return { send() {}, credit() {}, end() {}, reset() {} };
+				let gone = false;
+				queueMicrotask(() => { if (!gone) events.closed(new NetError("ECONNREFUSED", `no door at port ${target.port}`, "no-door")); });
+				return { send() {}, credit() {}, end() {}, reset() { gone = true; } };
 			};
 		},
 		set: (on, key, value) => Reflect.set(on, key, value, on),

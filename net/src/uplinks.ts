@@ -177,6 +177,7 @@ export function uplinks(list: readonly Uplink[], options: UplinkOptions = {}): U
 		};
 		const start = () => {
 			clearTimeout(timer);
+			if (state === "closed") return lose(new NetError("ECONNRESET", "the network is closed", "closed"));
 			const way = queue.shift();
 			if (!way) {
 				if (!running) lose(last ?? new NetError("EACCES", `no way out for ${target.host}:${target.port}`, "no-way"));
@@ -203,6 +204,10 @@ export function uplinks(list: readonly Uplink[], options: UplinkOptions = {}): U
 					// The first datagram has no answer yet, so it says nothing about the way.
 					if (target.proto === "tcp") way.good(took);
 					if (winner || over) return channel.reset();
+					if (state === "closed") {
+						channel.reset();
+						return lose(new NetError("ECONNRESET", "the network is closed", "closed"));
+					}
 					winner = channel;
 					clearTimeout(timer);
 					for (const other of tried) {
@@ -214,7 +219,7 @@ export function uplinks(list: readonly Uplink[], options: UplinkOptions = {}): U
 					changed();
 					for (const bytes of early.splice(0)) channel.send(bytes);
 					if (ended) channel.end();
-					events.opened();
+					if (!over) events.opened();
 				},
 				data(bytes) {
 					if (winner !== channel || over) return;
@@ -223,9 +228,9 @@ export function uplinks(list: readonly Uplink[], options: UplinkOptions = {}): U
 				},
 				sent(count) {
 					way.bytes += count;
-					events.sent(count);
+					if (winner === channel && !over) events.sent(count);
 				},
-				ended: () => events.ended(),
+				ended() { if (winner === channel && !over) events.ended(); },
 				closed(error) {
 					if (mine.failed) return;
 					mine.failed = true;

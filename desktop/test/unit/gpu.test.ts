@@ -11,8 +11,8 @@ const HDR = 24, W = 8, H = 4, SCREEN = 0x1000, POINTER = 0x2000;
 
 /** A device with a queue that gives it one command at a time. */
 function device(memory = new WebAssembly.Memory({ initial: 1 })) {
-	const flushes: Rect[] = [], cursors: unknown[] = [];
-	const gpu = new VirtioGpu({ memory: () => memory, display: { wantedSize: () => ({ width: W, height: H }), setScanout() {} }, onFlush: (r: Rect) => flushes.push(r) });
+	const flushes: Rect[] = [], cursors: unknown[] = [], want = { width: 1280, height: 720, dpi: 96 };
+	const gpu = new VirtioGpu({ memory: () => memory, display: { wantedSize: () => ({ ...want }), setScanout() {} }, onFlush: (r: Rect) => flushes.push(r) });
 	gpu.onCursor = (c: unknown) => cursors.push(c);
 	const send = (index: number, type: number, ...words: number[]) => {
 		const b = new Uint8Array(HDR + words.length * 4), dv = new DataView(b.buffer);
@@ -21,7 +21,7 @@ function device(memory = new WebAssembly.Memory({ initial: 1 })) {
 		let left = true;
 		gpu.notify({ index, pop: () => (left ? ((left = false), { readable: [], writable: [], inLen: 4096, outLen: b.length }) : null), read: () => b, write: () => HDR, push() {} });
 	};
-	return { gpu, memory, flushes, cursors, ctrl: (type: number, ...w: number[]) => send(0, type, ...w), cursor: (...w: number[]) => send(1, GPU_CMD.UPDATE_CURSOR, ...w) };
+	return { gpu, memory, flushes, cursors, want, ctrl: (type: number, ...w: number[]) => send(0, type, ...w), cursor: (...w: number[]) => send(1, GPU_CMD.UPDATE_CURSOR, ...w) };
 }
 
 const fill = (m: WebAssembly.Memory, at: number, v: number, words = W * H) => new Uint32Array(m.buffer, at, words).fill(v);
@@ -92,4 +92,43 @@ test("sizes that a guest names have a limit", () => {
 	d.ctrl(GPU_CMD.RESOURCE_ATTACH_BACKING, 90, 1, SCREEN, 0, 4096, 0);
 	d.cursor(0, 0, 0, 0, 90, 0, 0, 0);
 	assert.equal(d.gpu.cursor, null);
+});
+
+test("a size that changes while Linux reads the last one is told again", () => {
+	const d = device();
+	let irqs = 0;
+	d.gpu.configNotifier = () => irqs++;
+	const events = () => new DataView(d.gpu.config().buffer).getUint32(0, true);
+	/** What the driver does for an event (virtio_gpu_config_changed_work_func). */
+	const driver = (between = () => {}) => {
+		if (!(events() & 1)) return;
+		d.ctrl(GPU_CMD.GET_EDID, 0, 0);
+		between();
+		d.ctrl(GPU_CMD.GET_DISPLAY_INFO);
+		d.gpu.configWrite(4, Uint8Array.of(1, 0, 0, 0));
+	};
+	const size = (width: number) => {
+		d.want.width = width;
+		d.gpu.displayChanged();
+	};
+	// As after a restore, when the driver knows no size of this device.
+	d.gpu.displayChanged(true);
+	driver(() => size(1366));
+	assert.equal(events(), 1, "the modes are from the old EDID");
+	driver();
+	assert.equal(events(), 0);
+	assert.equal(irqs, 2);
+	size(1400);
+	driver(() => size(1500));
+	driver(() => size(1600));
+	driver();
+	assert.equal(events(), 0);
+	assert.equal(d.gpu.displaySize.width, 1600);
+});
+
+test("a snapshot keeps the size that the guest knows", () => {
+	const d = device();
+	d.want.width = 1500;
+	d.ctrl(GPU_CMD.GET_DISPLAY_INFO);
+	assert.equal(d.gpu.saveState().size.width, 1500);
 });

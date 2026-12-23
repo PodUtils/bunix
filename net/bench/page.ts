@@ -3,7 +3,7 @@
 // work without a guest.
 
 import * as uk from "unkernel/web";
-import { guestNet, wisp, type GuestNet } from "../src/index.ts";
+import { doh, guestNet, wisp, type GuestNet } from "../src/index.ts";
 import { leanStack } from "../src/device.ts";
 import type { NetBackend } from "../src/unkernel.ts";
 
@@ -23,7 +23,7 @@ let backend: NetBackend, ours: GuestNet | null = null, stack: uk.NetStack, vm: u
 
 async function way(w: Way): Promise<void> {
 	if (w.kind === "wisp") {
-		const transport = wisp({ client: (s) => uk.wispBackend(s), servers: w.url, ...(w.lanes && { lanes: w.lanes }), resolve: async () => ({ addresses: [], ttl: 1 }), log: say });
+		const transport = wisp({ client: (s) => uk.wispBackend(s), servers: w.url, ...(w.lanes && { lanes: w.lanes }), resolve: doh(), log: say });
 		backend = ours = guestNet(transport, { eagerPorts: [], log: say });
 	} else backend = uk.wispBackend(w.url, { log: say });
 	if (w.tailscale) {

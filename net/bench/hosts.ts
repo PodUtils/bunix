@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: 0BSD
 // The servers of the bench: a target and a Wisp server.
-//   node hosts.ts target PORT    HTTP /bytes/N; PORT+1 echo; PORT+2 answers after the end of its input
+//   node hosts.ts target PORT    HTTP /bytes/N; PORT+1 echo; PORT+2 answers after the end of its input; PORT+3 UDP echo
 //   node hosts.ts wisp PORT      wisp-js, the server that unkernel names for tests
 //   node hosts.ts whole PORT     wisp-js with another socket class to the target: its own
 //                                one drops the bytes in its queue when the target ends
 
-import http from "node:http";
+import dgram from "node:dgram";
 import { once } from "node:events";
+import http from "node:http";
 import net from "node:net";
 // @ts-expect-error: the package has no types.
 import { logging, server as wisp } from "@mercuryworkshop/wisp-js/server";
@@ -35,6 +36,8 @@ function target(port: number): void {
 		let bytes = 0;
 		s.on("error", () => {}).on("data", (d) => { bytes += d.length; }).on("end", () => s.end(`got ${bytes} bytes\n`));
 	}).listen(port + 2);
+	const udp = dgram.createSocket("udp4");
+	udp.on("message", (bytes, from) => udp.send(bytes, from.port, from.address)).bind(port + 3);
 }
 
 /** The socket interface of wisp-js, with each byte in front of the end. */

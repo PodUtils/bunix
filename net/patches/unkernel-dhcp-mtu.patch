@@ -1,0 +1,13 @@
+diff --git a/guest/base/rootfs/usr/lib/kw/udhcpc b/guest/base/rootfs/usr/lib/kw/udhcpc
+index 6aec9b7..096cafe 100755
+--- a/guest/base/rootfs/usr/lib/kw/udhcpc
++++ b/guest/base/rootfs/usr/lib/kw/udhcpc
+@@ -12,6 +12,8 @@ deconfig)
+ 	ip link set "$interface" up
+ 	;;
+ bound | renew)
++	# DHCP option 26: the MTU of the host (the `mtu` option of NetStack).
++	[ -z "$mtu" ] || ip link set "$interface" mtu "$mtu"
+ 	ip addr flush dev "$interface"
+ 	ip addr add "$ip/${mask:-24}" ${broadcast:+broadcast $broadcast} dev "$interface"
+ 	for r in $router; do ip route add default via "$r" dev "$interface" && break; done

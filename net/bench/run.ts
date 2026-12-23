@@ -2,7 +2,7 @@
 // The bench of the ways out, in headless Chromium. README.md has the use.
 //   node bench/run.ts CASE [upstream|wisp|tailscale]
 
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { browser, processes } from "./browser.ts";
@@ -45,7 +45,7 @@ const way: Way = {
 	...(env.LANES && { lanes: Number(env.LANES) }), ...(env.TAILSCALE && { tailscale: JSON.parse(env.TAILSCALE) }),
 };
 await b.page.evaluate((w) => bench.way(w), way);
-const boot = () => b.page.evaluate((o) => bench.boot(o), { distro: "/distros/alpine.erofs", memoryMiB: 256, lean: env.LEAN === "1" });
+const boot = () => b.page.evaluate((o) => bench.boot(o), { distro: `/distros/${env.DISTRO ?? "alpine"}.erofs`, memoryMiB: Number(env.GUEST_MIB ?? 256), lean: env.LEAN === "1" });
 const sh = (line: string) => b.page.evaluate((l) => bench.sh(l), line);
 const result: Record<string, unknown> = { case: what, kind, server };
 
@@ -119,9 +119,33 @@ const cases: Record<string, () => Promise<void>> = {
 		result.stats = await b.page.evaluate(() => bench.stats());
 		result.other = await within(30_000, b.page.evaluate(([h, p]) => bench.download(h, p, 1e7), [host, target] as const));
 	},
-	async halfclose() {
+	/** What the guest sees at the edges: the end of one side, a refused port, UDP. */
+	async edges() {
 		await boot();
-		result.answer = await within(10_000, sh(`echo hi | nc ${seen} ${target + 2}`));
+		result.halfClose = await within(10_000, sh(`echo hi | nc ${seen} ${target + 2}`));
+		result.refused = await within(10_000, sh(`wget -T 5 -qO- http://${seen}:${target + 9}/`));
+		result.udp = await within(10_000, sh(`echo hi | nc -u -w 2 ${seen} ${target + 3}; echo "exit $?"`));
+	},
+	/** The guest's own package manager, on the internet. */
+	async packages() {
+		await boot();
+		const start = performance.now();
+		result.out = (await sh(env.DISTRO === "debian" ? "apt-get update 2>&1 | tail -5" : "apk add jq 2>&1 | tail -5; echo '{\"a\":42}' | jq .a")).split("\n");
+		result.seconds = round((performance.now() - start) / 1000);
+	},
+	/** The command CUT breaks the link in the middle of a download: does its sum stay correct? */
+	async cut() {
+		const bytes = mib * 2 ** 20;
+		await boot();
+		const good = await sh(`yes 0123456789abcdef | tr -d '\\n' | head -c ${bytes} | sha256sum`), start = performance.now();
+		const sum = sh(`wget -qO- http://${seen}:${target}/bytes/${bytes} | sha256sum`).then((out) => {
+			result.endedAtS = round((performance.now() - start) / 1000);
+			return out;
+		});
+		await sleep(Number(env.CUT_MS ?? 700));
+		result.cutAtS = round((performance.now() - start) / 1000);
+		result.cut = execFileSync("sh", ["-c", env.CUT ?? "true"], { encoding: "utf8" }).trim().split("\n").length;
+		result.sha256 = await sum === good ? "correct" : `WRONG: ${await sum}`;
 	},
 	/** The Wisp server ends in the middle of a download and comes back after 2 s. */
 	async lost() {

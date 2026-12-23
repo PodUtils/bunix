@@ -33,7 +33,7 @@ export function processes(root: number): Process[] {
 	const list: Process[] = [], walk = (pid: number) => {
 		try {
 			const line = readFileSync(`/proc/${pid}/cmdline`, "latin1");
-			const kind = /network\.mojom/.test(line) ? "network" : /--type=([a-z-]+)/.exec(line)?.[1] ?? "main";
+			const kind = /network\.mojom/.test(line) ? "network" : /--type=([a-z-]+)/.exec(line)?.[1] ?? (/chrome/.test(line.split("\0")[0]!) ? "main" : "node");
 			const rss = /VmRSS:\s+(\d+)/.exec(readFileSync(`/proc/${pid}/status`, "latin1"))?.[1];
 			list.push({ pid, kind, cpu: cpu.get(pid) ?? 0, rssMiB: Number(rss ?? 0) / 1024 });
 		} catch { /* It ended. */ }
@@ -93,7 +93,8 @@ export async function browser(distros: string, log: boolean): Promise<Browser> {
 	await page.goto(`http://localhost:${(server.address() as AddressInfo).port}/`);
 	await page.waitForFunction(() => "bench" in globalThis);
 	const cdp = await page.context().newCDPSession(page);
-	const tree = () => processes(process.pid).filter((p) => p.pid !== process.pid);
+	// The servers of the bench are children of this process too.
+	const tree = () => processes(process.pid).filter((p) => p.kind !== "node");
 	return {
 		page,
 		cpu() {

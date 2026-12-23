@@ -117,7 +117,10 @@ export class DiskControl {
 		return await this.#ask({ what: "export", file, format }) as Point;
 	}
 
+	/** Questions without an answer get an error. */
 	close(): void {
 		this.#c.close();
+		for (const w of this.#wait.values()) w.fail(new Error("the control of the disk is closed"));
+		this.#wait.clear();
 	}
 }

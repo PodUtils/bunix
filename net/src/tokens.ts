@@ -28,13 +28,14 @@ const SHORT_MS = 10 * 60_000;
 /** Read the file again after this time at the earliest. */
 const AGAIN_MS = 60_000;
 /** An answer of the site or of the mint takes no longer. */
-const READ_MS = 15_000;
+const READ_MS = 10_000;
 /** Ports of short connections; a program on another port (ssh, a database, chat, mail) can keep its connection for hours. */
 const SHORT_PORTS = new Set([53, 80, 443, 3128, 8000, 8080, 8443, 9418]);
 
 export interface Tokens {
 	hosts: (port: number) => readonly string[];
-	token: (refused: boolean) => Promise<string>;
+	/** `refused`: a token that no relay took. */
+	token: (refused: string | null) => Promise<string>;
 	/** A token from elsewhere: a guest made it, or the relay answered the page. */
 	give(token: string, expires: number): void;
 	/** When the best token ends, for a guest that makes the next one. 0: there is none. */
@@ -47,13 +48,15 @@ export interface Tokens {
  */
 export function relayTokens(file: string | RelayFile, options: { mint?: () => Promise<{ token: string; expires: number }>; fetch?: typeof fetch } = {}): Tokens {
 	const doFetch = options.fetch ?? ((...a: Parameters<typeof fetch>) => fetch(...a));
-	let hosts: string[] = [], quiet: string[] = [], held: Held[] = [], readAt = -Infinity, reading: Promise<void> | null = null;
+	let hosts: string[] = [], quiet: string[] = [], held: Held[] = [], readAt = -Infinity, reading: Promise<void> | null = null, hurriedAt = -Infinity;
 	/** One that no relay refused comes first, then the one that lives longest. */
 	const rank = (t: Held) => t.expires - (t.doubt ? 1e13 : 0);
 	const best = () => held.reduce<Held | null>((a, b) => (a && rank(a) >= rank(b) ? a : b), null);
 	const keep = (token: string, expires: number) => {
+		// The site can still give one that was refused.
+		const doubt = held.find((t) => t.token === token)?.doubt;
 		held = held.filter((t) => t.expires > Date.now() && t.token !== token);
-		if (token && expires > Date.now()) held.push({ token, expires });
+		if (token && expires > Date.now()) held.push({ token, expires, ...(doubt && { doubt }) });
 	};
 	const take = (f: RelayFile) => {
 		const names = (list: string[] = []) => list.filter((h) => HOST.test(h));
@@ -62,34 +65,43 @@ export function relayTokens(file: string | RelayFile, options: { mint?: () => Pr
 	};
 	if (typeof file !== "string") take(file);
 
-	async function read(): Promise<void> {
-		readAt = Date.now();
-		const bad = best()?.doubt ? best()!.token : null;
-		if (typeof file === "string") {
-			await doFetch(file, { cache: "no-cache" }).then(async (r) => { if (r.ok) take(await r.json() as RelayFile); }).catch(() => {});
-		}
-		if (!best() || best()!.token === bad || best()!.expires - Date.now() < SHORT_MS) await options.mint?.().then((t) => keep(t.token, t.expires)).catch(() => {});
-		// The site can still give the token that was refused: any other one goes first.
-		const old = held.find((t) => t.token === bad);
-		if (old) old.doubt = held.length > 1;
-	}
-	/** `read`, but a site that never answers does not hold the connections for ever. */
-	const readSoon = () => new Promise<void>((resolve) => {
-		const timer = setTimeout(resolve, READ_MS);
-		void read().finally(() => {
+	/** What `ask` gives, or null after `READ_MS`: a late answer is an old one, and nobody waits for ever. */
+	const soon = <T>(ask: () => Promise<T | null>): Promise<T | null> => new Promise((resolve) => {
+		const timer = setTimeout(() => resolve(null), READ_MS);
+		Promise.resolve().then(ask).catch(() => null).then((answer) => {
 			clearTimeout(timer);
-			resolve();
+			resolve(answer);
 		});
 	});
+
+	async function read(): Promise<void> {
+		readAt = Date.now();
+		if (typeof file === "string") {
+			const now = await soon(async () => { const r = await doFetch(file, { cache: "no-cache", signal: AbortSignal.timeout(READ_MS) }); return r.ok ? await r.json() as RelayFile : null; });
+			if (now) take(now);
+		}
+		const { mint } = options, token = best();
+		if (!mint || (token && !token.doubt && token.expires - Date.now() >= SHORT_MS)) return;
+		const made = await soon(mint);
+		if (made) keep(made.token, made.expires);
+	}
 
 	return {
 		hosts: (port) => (SHORT_PORTS.has(port) ? [...hosts, ...quiet] : [...quiet, ...hosts]),
 		async token(refused) {
-			const now = best();
 			// The relay can have a new secret. But the network can also be away, so
 			// the token stays in use until there is another one.
-			if (refused && now) now.doubt = true;
-			if ((!now || now.doubt || now.expires - Date.now() < SHORT_MS) && Date.now() - readAt > AGAIN_MS) reading ??= readSoon().finally(() => { reading = null; });
+			const bad = held.find((t) => t.token === refused && !t.doubt), now = best();
+			if (bad) {
+				bad.doubt = true;
+				// While the relays are away, each token looks refused, and the site has a new one each time.
+				if (Date.now() - hurriedAt > AGAIN_MS) {
+					hurriedAt = Date.now();
+					readAt = -Infinity;
+				}
+			}
+			const bare = typeof file === "string" && !hosts.length;
+			if ((!now || now.doubt || bare || now.expires - Date.now() < SHORT_MS) && Date.now() - readAt > AGAIN_MS) reading ??= read().finally(() => { reading = null; });
 			if (!best() && reading) await reading;
 			const token = best();
 			if (!token) throw new Error("no token for the relay");

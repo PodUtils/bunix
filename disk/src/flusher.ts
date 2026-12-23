@@ -24,6 +24,8 @@ export class Flusher {
 	 */
 	slow: boolean;
 	#always: boolean;
+	/** The worker ended with an error: it answers nothing. */
+	#dead = false;
 
 	/** `always`: use the worker on a fast medium too (for tests). */
 	constructor(worker: Worker, always = false) {
@@ -42,6 +44,9 @@ export class Flusher {
 			const all = [...this.#wait.values()];
 			this.#wait.clear();
 			this.works = false;
+			this.#dead = true;
+			// This also closes its handles, if it has some.
+			worker.terminate();
 			for (const w of all) this.#here(w);
 		};
 	}
@@ -82,6 +87,7 @@ export class Flusher {
 
 	/** Close the handle of the worker. */
 	forget(key: number): Promise<void> {
+		if (this.#dead) return Promise.resolve();
 		return new Promise((done, fail) => {
 			const id = ++this.#id;
 			this.#wait.set(id, { done, fail, here: () => {} });

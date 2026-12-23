@@ -11,8 +11,10 @@
 //   source-*, SOURCES-*   the source of the GPL parts
 //
 // The host has releases.json, for the page and for a person who looks:
-//   { "format": 1, "releases": [DIGEST, ...], "builds": [BUILD, ...] }, the
-// newest first. `releases` is all of the store.
+//   { "format": 1, "releases": [DIGEST, ...], "builds": [BUILD, ...],
+//     "images": { IMAGE_DIGEST: RELEASE_DIGEST, ... } }, the newest first.
+// `releases` is all of the store. `images` names the newest release of each
+// image: the page finds the release of a saved file with it.
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -99,7 +101,8 @@ async function download(name) {
 
 /**
  * Bring a release from the store into the c/ of a site. `cache` is a c/ on
- * this PC that saves the download; what is damaged there comes again.
+ * this PC that saves the download; what is damaged there comes again. Gives
+ * the manifest.
  */
 export async function restore(digest, to, cache) {
 	mkdirSync(join(to, digest), { recursive: true });
@@ -121,6 +124,14 @@ export async function restore(digest, to, cache) {
 		for (const f of p.files) writeFileSync(join(to, d, f), readFileSync(join(cache, d, f)));
 		checkPart(to, d, p);
 	}
+	return release;
+}
+
+/** What releases.json says. `all` has [digest, manifest] of each release, the newest first. */
+export function list(all, builds) {
+	const images = {};
+	for (const [digest, release] of all) for (const s of Object.values(release.systems ?? {})) images[s.image] ??= digest;
+	return { format: 1, releases: all.map(([d]) => d), builds, images };
 }
 
 /** Bring the scripts of an old build of the page: a tab that is open can ask for them. */

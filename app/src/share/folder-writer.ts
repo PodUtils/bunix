@@ -8,7 +8,7 @@ import type { CachedImage } from "../../../mem/src/image.ts";
 import { imageOf } from "../machines.ts";
 import { digestOf } from "../release.ts";
 import type { CopyOrder } from "../storage.ts";
-import { copySlots, userDir } from "../user-files.ts";
+import { copySlots, indexFile, userDir } from "../user-files.ts";
 import { keepCopyImage } from "./copy-image.ts";
 
 interface Approval {
@@ -19,7 +19,6 @@ interface Approval {
 
 const generation = (x: CopyIndex) => digestOf(new TextEncoder().encode(JSON.stringify(x)));
 const SETTLE_MS = 60_000;
-const slot = (name: string) => name === "index-a.json" || name === "index-b.json";
 
 export class FolderWriter {
 	readonly #order: CopyOrder;
@@ -39,12 +38,12 @@ export class FolderWriter {
 			...files,
 			size: async (name) => {
 				const size = await files.size(name);
-				if (size === null && slot(name)) this.#observed.delete(name);
+				if (size === null && indexFile(name)) this.#observed.delete(name);
 				return size;
 			},
 			read: async (name, at, n) => {
 				const bytes = await files.read(name, at, n);
-				if (slot(name)) {
+				if (indexFile(name)) {
 					const hash = await digestOf(bytes);
 					if (this.#observed.get(name)?.hash !== hash) this.#observed.set(name, { hash, since: performance.now() });
 				}
@@ -91,7 +90,6 @@ export class FolderWriter {
 			const imageBytes = await keepCopyImage(dir, digest, image, signal);
 			signal.throwIfAborted();
 
-			// Bind the disk publisher's own slot reads to the states we just authorized.
 			const hashes = new Map([...states.keys()].map((name) => [name, this.#observed.get(name)!.hash]));
 			let published = false;
 			const changed = async (): Promise<never> => {
@@ -104,17 +102,17 @@ export class FolderWriter {
 				...files,
 				size: async (name) => {
 					const n = await files.size(name);
-					if (!published && slot(name) && hashes.has(name) !== (n !== null)) return changed();
+					if (!published && indexFile(name) && hashes.has(name) !== (n !== null)) return changed();
 					return n;
 				},
 				read: async (name, at, n) => {
 					const bytes = await files.read(name, at, n);
-					if (!published && slot(name) && hashes.get(name) !== this.#observed.get(name)?.hash) return changed();
+					if (!published && indexFile(name) && hashes.get(name) !== this.#observed.get(name)?.hash) return changed();
 					return bytes;
 				},
 				write: async (name, pieces) => {
 					await files.write(name, pieces);
-					if (slot(name)) published = true;
+					if (indexFile(name)) published = true;
 				},
 			};
 			const result = await updateCopy(guarded, disk, { about: this.#order.about, replace: this.#replace, leave: true, pause, signal });

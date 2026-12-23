@@ -2,38 +2,45 @@
 // Native file handles for folder copies and file-backed machines.
 
 import { copiesIn, ForeignFileError, type CopyIndex, type UserDir } from "../../disk/src/folder-copy.ts";
+import { Sha256 } from "./sha256.ts";
+import { stillOwned, type PartOwner } from "./share/part-owner.ts";
 import { pickFile } from "./ui.ts";
 
 type Dir = FileSystemDirectoryHandle & { entries(): AsyncIterable<[string, FileSystemHandle]> };
 const missing = (e: unknown): boolean => (e as Error)?.name === "NotFoundError";
-const slots = ["index-a.json", "index-b.json"];
-const indexFile = (name: string): boolean => slots.includes(name);
+export const indexSlots = ["index-a.json", "index-b.json", "index-c.json"] as const;
+export const indexFile = (name: string): boolean => indexSlots.some((slot) => slot === name);
 
-/** Read each occupied slot on its own. A damaged or unrelated file cannot authorize a write. */
+export function oneSlot(files: UserDir, name: string): UserDir {
+	return { ...files, size: (n) => n === name ? files.size(n) : Promise.resolve(null) };
+}
+
+/** A write needs positive identification of every occupied slot. */
 export async function copySlots(files: UserDir): Promise<Map<string, CopyIndex>> {
 	const found = new Map<string, CopyIndex>();
-	for (const name of slots) {
+	for (const name of indexSlots) {
 		if (await files.size(name) === null) continue;
-		const [index] = await copiesIn({
-			...files,
-			size: (n) => n === name ? files.size(n) : Promise.resolve(null),
-		});
+		const [index] = await copiesIn(oneSlot(files, name));
 		if (!index) throw new ForeignFileError(`${name} is occupied and cannot be identified`);
 		found.set(name, index);
 	}
 	return found;
 }
 
-/** A folder of the user. Each update gets a new adapter. */
 export function userDir(dir: FileSystemDirectoryHandle): UserDir {
-	let ownership: Promise<{ indexes: Set<string>; parts: Set<string> }> | undefined;
-	const beforeWrite = () => ownership ??= copySlots(files).then((found) => {
-		const parts = new Set<string>();
-		for (const x of found.values()) {
-			parts.add(x.ckpt.file);
-			for (const s of x.segments) for (const p of s.pieces) parts.add(p.file);
+	let ownership: Promise<{ indexes: Map<string, CopyIndex>; parts: Map<string, PartOwner | null> }> | undefined;
+	const beforeWrite = () => ownership ??= copySlots(files).then((indexes) => {
+		const parts = new Map<string, PartOwner | null>();
+		const add = (file: string, bytes: number, hash: string) => {
+			const old = parts.get(file);
+			if (old === undefined) parts.set(file, { bytes, hash, blocks: true });
+			else if (!old || old.bytes !== bytes || old.hash !== hash) parts.set(file, null);
+		};
+		for (const x of indexes.values()) {
+			add(x.ckpt.file, x.ckpt.bytes, x.ckpt.hash);
+			for (const s of x.segments) for (const p of s.pieces) add(p.file, p.to - p.from, p.hash);
 		}
-		return { indexes: new Set(found.keys()), parts };
+		return { indexes, parts };
 	});
 	const files: UserDir = {
 		async list() {
@@ -46,7 +53,6 @@ export function userDir(dir: FileSystemDirectoryHandle): UserDir {
 				return (await (await dir.getFileHandle(name)).getFile()).size;
 			} catch (e) {
 				if (!missing(e)) throw e;
-				// A drive that is away must not look like an empty folder.
 				await (dir as Dir).entries()[Symbol.asyncIterator]().next();
 				return null;
 			}
@@ -57,26 +63,45 @@ export function userDir(dir: FileSystemDirectoryHandle): UserDir {
 		async write(name, pieces) {
 			const owned = await beforeWrite(), part = !indexFile(name);
 			if ((part || !owned.indexes.has(name)) && await files.size(name) !== null) {
-				// Rollback can ask to remove the name after a refused write.
 				owned.parts.delete(name);
 				throw new ForeignFileError(`${name} is already in the folder`);
 			}
 			const file = await dir.getFileHandle(name, { create: true });
-			if (part) owned.parts.add(name);
-			const w = await file.createWritable();
+			const hash = part ? new Sha256() : null;
+			let bytes = 0;
+			if (part) {
+				if ((await file.getFile()).size !== 0) throw new ForeignFileError(`${name} is already in the folder`);
+				owned.parts.set(name, { bytes: 0, hash: new Sha256().hex(), blocks: false });
+			}
+			const w = await file.createWritable({ mode: "exclusive" } as FileSystemCreateWritableOptions);
 			try {
-				for await (const p of pieces) await w.write(p as Uint8Array<ArrayBuffer>);
+				for await (const p of pieces) {
+					hash?.update(p);
+					bytes += p.length;
+					await w.write(p as Uint8Array<ArrayBuffer>);
+				}
 				await w.close();
+				if (hash) owned.parts.set(name, { bytes, hash: hash.hex(), blocks: false });
 			} catch (e) {
 				await w.abort().catch(() => {});
 				throw e;
 			}
 		},
 		async remove(name) {
-			if ((await beforeWrite()).parts.has(name)) await dir.removeEntry(name);
+			const owned = await beforeWrite(), original = owned.indexes.get(name);
+			if (original) {
+				const current = (await copySlots(files)).get(name);
+				if (current && JSON.stringify(current) === JSON.stringify(original)) await dir.removeEntry(name);
+				return;
+			}
+			const part = owned.parts.get(name);
+			if (!part) return;
+			const h = await dir.getFileHandle(name), file = await h.getFile();
+			if (!await stillOwned(file, part)) return;
+			const now = await h.getFile();
+			if (now.size === file.size && now.lastModified === file.lastModified) await dir.removeEntry(name);
 		},
 		async time(name) {
-			// Index times guide retention. A part can change and keep its time.
 			if (!indexFile(name)) return null;
 			return await dir.getFileHandle(name).then((h) => h.getFile()).then((f) => f.lastModified, () => null);
 		},

@@ -16,14 +16,14 @@ import type { HostDisk, Vm } from "../../mem/src/vm.ts";
 import { BUCKET } from "./content.ts";
 import { CopyKeeper } from "./copy-keeper.ts";
 import { GuestSpace } from "./guest-space.ts";
-import { openBase, writeOver } from "./in-place.ts";
+import { openFileLayer, writeOver } from "./in-place.ts";
 import { PcFolder, type FolderState } from "./pc-fs.ts";
 import { FolderSync } from "./share/folder-sync.ts";
 import { FolderWriter } from "./share/folder-writer.ts";
+import { FileRecovery } from "./share/recover-file.ts";
 import type { CopyOrder, FolderOrder, StorageCalls, StorageNote, StorageOrder, StorageUse } from "./storage.ts";
 import { copyFolder } from "./user-files.ts";
 
-const LOOK_MS = 2000;
 const BUSY_MS = 15 * 60_000;
 
 interface Saved {
@@ -63,6 +63,7 @@ export class MachineStorage {
 	readonly #limit: Limit;
 	readonly #folders = new Map<string, Mount>();
 	readonly #sync = new FolderSync();
+	readonly #recovery = new FileRecovery(() => this.#disk as LayerDisk, () => this.#o.base!, (state, why) => this.#say({ what: "base", state, why }));
 	#disk: SegDisk | LayerDisk | null = null;
 	#device: StoredDisk | null = null;
 	#vm: Vm | null = null;
@@ -74,7 +75,6 @@ export class MachineStorage {
 	#previousCopy: Promise<void> = Promise.resolve();
 	#timer: ReturnType<typeof setInterval> | null = null;
 	#parking = false;
-	#ended = false;
 
 	constructor(machine: string, o: StorageOrder, say: (n: StorageNote) => void) {
 		this.#machine = machine;
@@ -88,13 +88,12 @@ export class MachineStorage {
 		const files = this.#limit.home(home), opts: OpenOptions = { ...o, onEvent: (e) => { if (!this.#ownEvent(e)) onEvent?.(e); } }, size = Math.max(spec.size, this.#o.diskBytes);
 		void this.#limit.count(home).catch(() => {});
 		if (!this.#o.base) return this.#disk = (await openDisk(files, { ...spec, size }, opts)).disk;
-		const { disk } = await LayerDisk.open(files, { ...spec, size }, await openBase(this.#o.base), { ...opts, onLost: (e) => this.#lost(e) });
-		return this.#disk = disk;
+		return this.#disk = await openFileLayer(files, { ...spec, size }, this.#o.base, { ...opts, onLost: (e) => this.#recovery.lost(e) });
 	}
 
 	device(onEnd: () => void): StoredDisk {
 		const d = this.#device = new StoredDisk(this.#disk!, () => {
-			this.#ended = true;
+			this.#recovery.stop();
 			if (this.#timer) clearInterval(this.#timer);
 			this.#copyEnds.abort();
 			onEnd();
@@ -102,25 +101,6 @@ export class MachineStorage {
 		d.onMoved = (n) => this.#space.moved(n);
 		if (this.#o.copy) this.#setCopy(this.#o.copy);
 		return d;
-	}
-
-	#lost(e: Error): void {
-		let state = "";
-		if (e.name === "CorruptDiskError") return this.#say({ what: "base", state: "damaged", why: e.message });
-		const say = (s: "lost" | "changed", why: string) => { if (s !== state) this.#say({ what: "base", state: state = s, why }); };
-		say("lost", e.message);
-		const look = async () => {
-			const d = this.#disk as LayerDisk;
-			if (this.#ended || !d.lost) return;
-			try {
-				await d.attach(await openBase(this.#o.base!));
-				this.#say({ what: "base", state: "ok" });
-			} catch (x) {
-				say(codeOf(x) === "disk-changed" ? "changed" : "lost", (x as Error).message);
-				setTimeout(look, LOOK_MS);
-			}
-		};
-		setTimeout(look, LOOK_MS);
 	}
 
 	get #top(): SegDisk {
@@ -305,14 +285,13 @@ export class MachineStorage {
 			"storage-limit": async (n) => this.#setLimit(n),
 			"storage-base": async (file) => {
 				if (!(this.#disk instanceof LayerDisk)) throw new CodedError("state", "the machine does not run from a file");
-				await this.#disk.attach(await openBase(file));
+				await this.#recovery.attach(file);
 				this.#o.base = file;
 				this.#say({ what: "base", state: "ok" });
 			},
 			"storage-base-without": async () => {
 				if (!(this.#disk instanceof LayerDisk)) throw new CodedError("state", "the machine does not run from a file");
-				this.#disk.goOn();
-				this.#say({ what: "base", state: "degraded" });
+				this.#recovery.without();
 			},
 			"storage-save-over": async ({ file, about, whole }) => {
 				if (!(this.#disk instanceof LayerDisk)) throw new CodedError("state", "the machine does not run from a file");

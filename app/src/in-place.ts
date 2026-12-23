@@ -4,7 +4,7 @@
 import type { Home } from "../../disk/src/backend.ts";
 import type { DiskSpec } from "../../disk/src/home.ts";
 import { LayerDisk, OtherBaseError, type LayerOptions } from "../../disk/src/layer.ts";
-import { PackFile, partOfFile } from "../../disk/src/pack-file.ts";
+import { PackFile, partOfFile, type Base } from "../../disk/src/pack-file.ts";
 import { CodedError } from "../../mem/src/codes.ts";
 import type { CachedImage } from "../../mem/src/image.ts";
 import { readEnvelope, writeEnvelope, type About } from "./envelope.ts";
@@ -23,7 +23,6 @@ function fileError(e: unknown): Error {
 	return e instanceof CodedError && e.code === "disk-changed" ? e : new CodedError(AWAY.includes(name) ? "disk-away" : "disk-changed", `${name}: ${message}`);
 }
 
-/** An explicit selection checks the entire proposed base before attachment. */
 export async function openBase(from: FileSystemFileHandle | File): Promise<ContentBase> {
 	try {
 		return await ContentBase.open(await openPack(from));
@@ -32,7 +31,19 @@ export async function openBase(from: FileSystemFileHandle | File): Promise<Conte
 	}
 }
 
-/** On a revisit, the layer header identifies the table and every lazy read checks its bytes. */
+/** Keep the original digests if a readable file has a damaged record. The user decides whether to continue. */
+export async function inspectBase(from: FileSystemFileHandle, expected: Base): Promise<{ base: ContentBase; damage?: Error }> {
+	const pack = await openPack(from).catch((e) => { throw fileError(e); });
+	try {
+		return { base: await ContentBase.open(pack) };
+	} catch (e) {
+		if ((e as Error).name !== "CorruptDiskError" || !(expected instanceof ContentBase)) throw fileError(e);
+		const base = await ContentBase.open(pack, expected.proof).catch((x) => { throw fileError(x); });
+		if (base.proof !== expected.proof) throw fileError(e);
+		return { base, damage: e as Error };
+	}
+}
+
 export async function openFileLayer(home: Home, spec: DiskSpec, from: FileSystemFileHandle, options: LayerOptions): Promise<LayerDisk> {
 	const pack = await openPack(from).catch((e) => { throw fileError(e); });
 	const saved = await readProof(home.top, pack);
@@ -42,7 +53,6 @@ export async function openFileLayer(home: Home, spec: DiskSpec, from: FileSystem
 	try {
 		result = await open();
 	} catch (e) {
-		// A different committed base can make a previously valid cache obsolete.
 		if (!(e instanceof OtherBaseError) || !saved || base.proof !== saved) throw e;
 		base = await openBase(from);
 		result = await open();
@@ -51,7 +61,6 @@ export async function openFileLayer(home: Home, spec: DiskSpec, from: FileSystem
 	return result.disk;
 }
 
-/** The caller has exclusive control of the destination. */
 export async function writeOver(d: LayerDisk, to: FileSystemFileHandle, about: About, image: CachedImage | null, onProgress: (done: number, all: number) => void): Promise<void> {
 	let staged: FileSystemWritableFileStream | undefined;
 	try {

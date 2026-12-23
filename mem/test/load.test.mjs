@@ -235,6 +235,29 @@ test("a machine that only reads the store finds what the other one brings", asyn
 	reader.close();
 });
 
+test("a reader uses the writer's chunk while its own network request is still silent", async () => {
+	const d = directory(), good = site(""), entered = Promise.withResolvers();
+	good.bad = -1;
+	const writer = await open(d, good), reader = await open(d, {
+		async read(_from, _to, { signal }) {
+			entered.resolve();
+			return new Promise((_, no) => signal.addEventListener("abort", () => no(signal.reason), { once: true }));
+		},
+	}, { waitMs: 30_000 });
+	const out = new Uint8Array(32).fill(91), read = Promise.resolve(reader.read(CHUNK + 11, [out]));
+	try {
+		await entered.promise;
+		await writer.fetchRange(0, 4);
+		assert.equal(await Promise.race([read.then(() => "read"), delay(2500).then(() => "still waiting")]), "read");
+		assert.deepEqual(out, data.slice(CHUNK + 11, CHUNK + 43));
+		assert.equal(reader.waiting, 0);
+	} finally {
+		reader.close();
+		writer.close();
+		await read.catch(() => {});
+	}
+});
+
 test("after close() nothing is read, also when a hash is on its way", async () => {
 	const s = site(""), im = await open(directory(), s), digest = crypto.subtle.digest.bind(crypto.subtle);
 	s.bad = -1;

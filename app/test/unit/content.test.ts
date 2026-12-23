@@ -162,6 +162,21 @@ test("the page knows for how long the site sends nothing", async () => {
 	assert.equal(silentMs(), 0);
 });
 
+test("the byte limit for a multi-file part covers all its responses together", async () => {
+	const files: [string, ArrayBuffer][] = ["codec.wasm", "cpu.js", "vm.js"].map((name, i) => [name, Uint8Array.of(i).buffer]);
+	const p = { digest: await partDigest(files), role: "runtime" as const, need: "prompt" as const, files: files.map(([name]) => name), bytes: 3 };
+	const paths: string[] = [];
+	const c = new Content({ page: PAGE, spare: ["r/"], pauses: [], caches: new MemCaches(), fetch: async (u) => {
+		const url = new URL(String(u)), name = url.pathname.split("/").at(-1)!;
+		if (url.pathname.startsWith("/r/")) return new Response(files.find(([f]) => f === name)![1]);
+		paths.push(name);
+		return new Response(new Uint8Array(p.bytes));
+	} });
+	await c.keep(p);
+	assert.deepEqual(paths, p.files.slice(0, 2));
+	assert.equal(await c.has(p), true);
+});
+
 test("an answer that does not end is left when it is longer than the part", async () => {
 	const r = await release(), p = part(r.release, r.release.systems.test!.runtime), good = site(r.files);
 	let sent = 0;

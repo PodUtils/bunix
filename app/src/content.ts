@@ -268,8 +268,13 @@ export class Content {
 	#load(p: Named): Promise<[string, ArrayBuffer][]> {
 		return this.#from(async (place, init) => {
 			const files: [string, ArrayBuffer][] = [];
-			for (const f of p.files) files.push([f, await bodyOf(await this.#get(place, p.digest, f, { cache: "force-cache", ...init }), p.bytes)]);
-			if (await partDigest(files) !== p.digest) throw new CodedError("content-damaged", `${p.role} ${p.digest}`);
+			let left = p.bytes;
+			for (const f of p.files) {
+				const b = await bodyOf(await this.#get(place, p.digest, f, { cache: "force-cache", ...init }), left);
+				files.push([f, b]);
+				left -= b.byteLength;
+			}
+			if (left || await partDigest(files) !== p.digest) throw new CodedError("content-damaged", `${p.role} ${p.digest}`);
 			return files;
 		});
 	}

@@ -61,8 +61,9 @@ for (const way of ways) {
 		for (let i = 1; i <= rounds; i++) {
 			await t.type(`echo $((${i}*7)) >f${i}; echo ok${i}`);
 			await t.waitText(new RegExp(`\\nok${i}\\n`));
-			await sleep(quiet * 1000);
+			// Before the wait: this wakes a machine that stands still after its save, as a user does.
 			const n = Number(await t.must("cat /run/count"));
+			await sleep(quiet * 1000);
 			if (way === "reload") await t.p.reload();
 			else if (way === "tab") {
 				// The browser itself stays.

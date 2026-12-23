@@ -58,12 +58,8 @@ async function call(op: string, arg: unknown): Promise<unknown> {
 		case "release": return vm.release();
 		case "sync": return vm.kernel.sync();
 		case "exec": {
-			vm.sessions++;
-			try {
-				return await vm.kernel.exec("/bin/sh", ["-c", String(arg)], { user: "root" });
-			} finally {
-				vm.sessions--;
-			}
+			const { kernel } = vm;
+			return vm.session(() => kernel.exec("/bin/sh", ["-c", String(arg)], { user: "root" }));
 		}
 	}
 	throw new Error(`unknown call ${op}`);

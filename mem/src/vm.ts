@@ -137,8 +137,7 @@ export class Vm {
 	#last = { t: performance.now(), idle: 0, frames: 0 };
 	#hold: ((d: "stop" | "continue") => void) | null = null;
 	#background = new AbortController();
-	/** Host programs in the guest that a freeze would cut off (the agent is not one). */
-	sessions = 0;
+	#sessions = 0;
 	frozen = false;
 
 	private constructor(cfg: VmConfig, kernel: KernelInstance, report: BootReport, parts: { snap: SnapFile; image: CachedImage | null; data: OpfsDisk | null; link: GuestLink | null }) {
@@ -208,6 +207,18 @@ export class Vm {
 		}
 	}
 
+	/** Run `fn` as a session: a program of the host in the guest, which a freeze would cut off. */
+	async session<T>(fn: () => Promise<T>): Promise<T> {
+		this.#sessions++;
+		try {
+			return await fn();
+		} finally {
+			this.#sessions--;
+			// Who ran one program often runs the next one soon.
+			this.#quietSince = null;
+		}
+	}
+
 	/** Start the guest agent. Its first answer means that user space runs. */
 	async startAgent(): Promise<void> {
 		this.#agent = await GuestAgent.start((f, a, o) => this.kernel.spawn(f, a, o) as never);
@@ -222,7 +233,7 @@ export class Vm {
 			this.#busy = Math.min(1, Math.max(0, 1 - (idle - this.#last.idle) / dt));
 			const moved = frames - this.#last.frames > dt / 20;
 			this.#last = { t: now, idle, frames };
-			if (this.#busy > 0.1 || moved) this.#quietSince = null;
+			if (this.#busy > 0.1 || moved || this.#sessions) this.#quietSince = null;
 			else this.#quietSince ??= wall();
 		}
 		const agent = this.#agent;
@@ -249,7 +260,7 @@ export class Vm {
 			guest: g, peakUsed: this.#peak, needed: g ? this.#outside(g) + g.total - g.free - g.cached : 0,
 			wasmBytes: this.kernel.kernel.memory.buffer.byteLength,
 			image: this.#image?.stats() ?? null, dataBytes: this.#data?.storedBytes ?? 0,
-			busy: this.#busy, quietSince: this.#quietSince, sessions: this.sessions,
+			busy: this.#busy, quietSince: this.#quietSince, sessions: this.#sessions,
 			frames: this.#link?.frames ?? 0, jitBytes: (this.kernel.stats().jit as { bytes?: number }).bytes ?? 0,
 		};
 	}

@@ -154,6 +154,17 @@ test("a page that ends while the machine opens or wakes saves it too, and asks f
 	assert.deepEqual(each(() => w.s.unsaved), [true, true, true, false], "a machine that is asleep is saved");
 });
 
+test("a file of a machine whose newest changes are not on its disk is written, and the page hears of it", async () => {
+	for (const [answer, want] of [[true, true], [false, false], [null, false]] as const) {
+		const w = await world();
+		await w.s.start();
+		await settle();
+		const m = w.made[0]!;
+		m.sync = async () => { if (answer === null) throw new Error("the drive has a fault"); return answer; };
+		assert.deepEqual([await w.s.saveTo({} as never), m.did.includes("save-to")], [want, true], `sync says ${answer}`);
+	}
+});
+
 test("a new release that waited while the machine was erased or moved is not written any more", async () => {
 	for (const erase of [true, false]) {
 		const { release: next } = await release({ kernel: "kernel 2" }), w = await world({ newest: next }), hold = w.s.o.content.hold.bind(w.s.o.content);

@@ -12,10 +12,13 @@
 //   stop      the user deletes a setup, and one that has ended is not deleted
 //   programs  a Linux that is ready gets one more program and loses another one, also with a kill in the middle
 //   second    a second Linux beside the first, the start page, and the deletion of one
+//   file      review, install and export a recipe with a package and shell commands
+//   file-kill the browser is killed in a shell command after its predecessor was recorded
+//   check-time measure the package audit, dependency check and guest operation in Debian
 //   pictures  a real setup, with a picture of each page and state in PICTURES (a directory), light and dark
 //   visits    20 later visits: each must go on from the saved memory in 2 s or less
 
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { main, type Bench } from "./case.ts";
 import { sleep, type Tab } from "./site.ts";
@@ -98,23 +101,19 @@ async function works(x: Bench, t: Tab, features: string[]): Promise<void> {
 		const ran = await t.p.evaluate(async ([file, args]) => (globalThis as never as { bunix: { session: { machine: { exec(o: object): Promise<{ exitCode: number }> } } } }).bunix.session.machine.exec({ file, args, user: "user", timeout: 120_000 }), [file === "sh" ? "/bin/sh" : `/usr/bin/${file}`, args] as const);
 		x.eq(ran.exitCode, 0, f);
 	}
-	// The user closes the browser after a while.
 	await until(t, "a save after the last work", "bunix.session.machine.stats?.saved", 60_000);
 	await x.b.close();
 	await x.browser();
 	const t0 = Date.now(), again = await open(x), seen = await again.waitRunning();
-	// How often this goes on from the saved memory has a case of its own (visits): it depends on the image, and not on setup.
 	x.note(`the next visit: ${seen.how}, ${Date.now() - t0} ms from the address to Linux`);
 	x.eq(await again.must("cat /home/user/made"), "42", "the file of the user");
 }
 
-/** The states and what is done in each before the kill: the first moment, and one in the middle of the work. */
 const CUTS: [string, string][] = [
 	["loading", "(bunix.record?.setup?.loaded.done ?? 0) > 30e6"], ["starting", "true"], ["settings", "true"],
 	["features", "/Unpacking|Setting up/.test(document.querySelector('#setup-say pre').textContent)"], ["features", "/Setting up/.test(document.querySelector('#setup-say pre').textContent)"], ["checking", "true"], ["saving", "true"], ["reopening", "true"],
 ];
 
-/** Through all pages, with one feature more. */
 async function choose(x: Bench, feature: string): Promise<void> {
 	const t = await open(x);
 	await t.p.click("#setup-own");
@@ -124,7 +123,6 @@ async function choose(x: Bench, feature: string): Promise<void> {
 	await works(x, t, [feature]);
 }
 
-/** Later visits, some after a look only, some after a command. VISITS says how many. */
 async function visits(x: Bench): Promise<void> {
 	let t = await open(x);
 	await press(x, t, ["welcome"]);
@@ -150,7 +148,6 @@ async function visits(x: Bench): Promise<void> {
 	x.eq(bad, [], "visits that started from the disk");
 }
 
-/** Pictures of a real setup: nothing in them is made up. The size is that of a usual laptop. */
 async function pictures(x: Bench): Promise<void> {
 	const dir = process.env.PICTURES ?? join(x.dir, "..", "pictures"), t = await open(x), view = { width: 1366, height: 768 };
 	mkdirSync(dir, { recursive: true });
@@ -198,7 +195,6 @@ async function pictures(x: Bench): Promise<void> {
 	x.note(`${n * 2} pictures: ${[...taken].join(", ")}`);
 }
 
-/** Wait until setup is in this state. The page looks each 10 ms and calls out, because on a fast machine a state can be over in 200 ms. */
 async function reach(x: Bench, t: Tab, state: string, when: string): Promise<void> {
 	const call = `cut here ${Math.random()}`, called = () => x.b.console.some((l) => l.includes(call));
 	await t.p.evaluate(`void (globalThis.cutTimer = setInterval(() => { if (document.body.dataset.sceneStep === ${JSON.stringify(state)} && (${when})) { clearInterval(globalThis.cutTimer); console.log(${JSON.stringify(call)}); } }, 10))`);
@@ -209,9 +205,7 @@ async function reach(x: Bench, t: Tab, state: string, when: string): Promise<voi
 	}
 }
 
-/** The browser is killed in each of these states, and the next visit goes on with the same machine. */
 async function kill(x: Bench, cuts: typeof CUTS): Promise<void> {
-	// An image without programs to choose, or without settings, has no such state.
 	const { features, agent } = x.s.main, tools = !!features?.tools, there = cuts.filter(([state]) => state === "features" ? tools : state !== "settings" || "settings" in agent.limits);
 	let t = await open(x);
 	await t.p.click("#setup-own");
@@ -236,7 +230,6 @@ async function kill(x: Bench, cuts: typeof CUTS): Promise<void> {
 	await works(x, t, tools ? ["tools"] : []);
 }
 
-/** "Add or remove programs" in a Linux that is ready. */
 async function programs(x: Bench): Promise<void> {
 	let t = await open(x);
 	await press(x, t, ["welcome"]);
@@ -269,7 +262,6 @@ async function programs(x: Bench): Promise<void> {
 	x.eq((await has() as unknown[])[1], [], "features after the removal");
 }
 
-/** A second Linux, and the page that says which one opens. */
 async function second(x: Bench): Promise<void> {
 	let t = await open(x);
 	await press(x, t, ["welcome"]);
@@ -303,7 +295,60 @@ async function second(x: Bench): Promise<void> {
 	x.eq(await t.must("cat /home/user/file"), "first", "one machine opens with no question");
 }
 
+async function file(x: Bench, cut = false): Promise<void> {
+	let t = await open(x);
+	const commands = ["id -un >> setup-proof", ...(cut ? ["if [ ! -e began ]; then touch began && sync && echo interrupt-here && sleep 120; fi"] : []), "pwd >> setup-proof", "printf '%s\\n' 'café' >> setup-proof"];
+	const recipe = { bunix: 1, system: "debian", features: [], settings: { title: "Lab" }, packages: ["dash"], commands };
+	const path = join(x.dir, "lab.bunix.json");
+	writeFileSync(path, JSON.stringify(recipe), "utf8");
+	const [picker] = await Promise.all([t.p.waitForEvent("filechooser"), t.p.click("#setup-file")]);
+	await picker.setFiles(path);
+	await until(t, "the file review", "document.getElementById('setup').dataset.page === 'summary'", 5000);
+	const review = await text(t);
+	for (const line of commands) x.ok(review.includes(line), "the full command is visible");
+	x.match(review, /run twice/);
+	x.eq(await t.p.evaluate("bunix.machines.unfinished().then(xs => xs.length)"), 0, "nothing installed before consent");
+	await t.p.click("#setup-next");
+	if (cut) {
+		await reach(x, t, "commands", "bunix.record.setup.nextCommand === 1 && document.querySelector('#setup-say pre').textContent.split('\\n').includes('interrupt-here')");
+		x.b.kill("browser");
+		await x.b.gone();
+		await x.browser();
+		t = await open(x);
+	}
+	await ready(x, t);
+	await t.p.click("#setup-next");
+	await t.waitRunning();
+	x.eq(await t.must("cat /home/user/setup-proof"), "user\n/home/user\ncafé", "each completed command ran once in the user's home");
+	x.eq(await t.must("dpkg-query -W -f='${Status}' dash"), "install ok installed", "the named package");
+	await t.p.click("#m-more");
+	const [download] = await Promise.all([t.p.waitForEvent("download"), t.p.click("[data-do=recipe]")]);
+	const saved = join(x.dir, "saved.bunix.json");
+	await download.saveAs(saved);
+	const doc = JSON.parse(readFileSync(saved, "utf8"));
+	x.eq([doc.bunix, doc.system, doc.features, doc.settings.title, doc.commands], [1, "debian", [], "Lab", commands], "exported recipe");
+	x.ok(doc.packages.includes("dash"), "the saved package choice");
+}
+
+async function checkTime(x: Bench): Promise<void> {
+	const t = await x.first(), p = x.s.main;
+	await t.waitRunning();
+	await t.p.evaluate("bunix.session.machine.ready.then(() => true)");
+	const measure = async (file: string, args: string[]) => {
+		const start = performance.now(), ran = await t.exec(file, args, "root", 180_000);
+		x.eq(ran.exitCode, 0, `${file} ${args.join(" ")}: ${ran.stderr}`);
+		x.note(`${Math.round(performance.now() - start)} ms  ${file} ${args.join(" ")}`);
+	};
+	await measure("/usr/bin/dpkg", ["--audit"]);
+	await measure("/usr/bin/apt-get", ["check"]);
+	await measure("/usr/bin/apt-get", ["check"]);
+	await measure(p.agent.path, ["--limit", String(p.agent.limits.check), "check"]);
+}
+
 await main({
+	file: { run: (x) => file(x) },
+	"file-kill": { run: (x) => file(x, true) },
+	"check-time": { run: checkTime },
 	programs: { run: programs },
 	second: { run: second },
 	pictures: { run: pictures },
@@ -335,7 +380,6 @@ await main({
 	} },
 	full: { async run(x) {
 		const t = await open(x), cdp = await x.b.ctx.newCDPSession(t.p), quota = (quotaSize?: number) => cdp.send("Storage.overrideQuotaForOrigin", { origin: new URL(x.s.url).origin, ...(quotaSize ? { quotaSize } : {}) });
-		// Not enough at the start: setup says so before it writes anything.
 		await quota(200e6);
 		await t.p.click("#setup button.main");
 		await until(t, "the refusal", "document.getElementById('setup-no')", 10_000);
@@ -354,7 +398,6 @@ await main({
 	} },
 	tabs: { async run(x) {
 		const a = await open(x), b = await open(x);
-		// Both show the wizard. A double click in one, and a click in the other.
 		await Promise.all([a.p.evaluate("(() => { const m = document.querySelector('#setup button.main'); m.click(); m.click(); })()"), b.p.evaluate("document.querySelector('#setup button.main').click()")]);
 		await until(a, "one of the two works", "document.getElementById('setup').dataset.page === 'progress' || document.body.dataset.view === 'other'", 20_000);
 		await until(b, "one of the two works", "document.getElementById('setup').dataset.page === 'progress' || document.body.dataset.view === 'other'", 20_000);
@@ -368,7 +411,6 @@ await main({
 		await works1.waitRunning();
 		await works1.must("echo mine >/home/user/file; sync");
 		await works1.p.close();
-		// This tab saw the setup, and it comes to the machine only after its end: its record is an old one.
 		x.ok(await waits.p.evaluate("!!bunix.record.setup"), "the record of the late tab is the one of the setup");
 		await waits.p.click("#take");
 		await waits.waitRunning();
@@ -379,7 +421,6 @@ await main({
 		const t = await open(x);
 		await t.p.click("#setup button.main");
 		await until(t, "a part of the download", "(bunix.record?.setup?.loaded.done ?? 0) > 30e6", 60_000);
-		// The question stands there until setup has ended: then the answer deletes nothing.
 		await t.p.click("#setup-stop");
 		await until(t, "the end of the setup", "document.getElementById('setup').dataset.page === 'ready'", 10 * 60_000);
 		await t.p.click("#ask-yes");
@@ -388,7 +429,6 @@ await main({
 		await t.p.click("#setup button.main");
 		await t.waitRunning();
 		await x.b.close();
-		// Another user stops in time.
 		(x as { dir: string }).dir += "-b";
 		await x.browser();
 		const u = await open(x);

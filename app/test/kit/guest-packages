@@ -126,7 +126,7 @@ install)
 	;;
 remove)
 	names "$@"
-	list= kept=
+	list='' kept=''
 	for n; do
 		if [ ! -s $base ] || grep -qxF "$n" $base; then kept="$kept${kept:+,}\"$n\""; else list="$list $n"; fi
 	done

@@ -14,7 +14,7 @@
 #   WORK      a directory for the tree. Default: desktop/.work/image
 #   CPUS      the CPUs of the container, as docker takes them
 #
-# Next to OUT comes .packages.txt. It needs docker and Linux 6.7 or later.
+# Next to OUT come .packages.txt, and .json if BASE has one. It needs docker and Linux 6.7 or later.
 # Exit codes: 0 done, 1 a step failed, 64 usage.
 set -euo pipefail
 
@@ -34,6 +34,16 @@ if [ "${1:-}" != --inside ]; then
 		python3 -I /podos/images/tools/arch-ns.py "$arch" bash /desktop/merged.sh --inside "$@"
 	mv "$work/out.erofs" "$out"
 	mv "$work/out.packages.txt" "${out%.erofs}.packages.txt"
+	# The description beside the image (podos-machine-1), which app/ reads: that of the base, with this root.
+	[ ! -f "${base%.erofs}.json" ] || python3 -I - "${base%.erofs}.json" "$out" "$@" >"${out%.erofs}.json" <<'PY'
+import hashlib, json, os, sys
+about, out, *features = sys.argv[1:]
+d = json.load(open(about))
+with open(out, "rb") as f:
+    sha = hashlib.file_digest(f, "sha256").hexdigest()
+d["root"].update(asset=os.path.basename(out), size=os.path.getsize(out), sha256=sha, id=f'{d["root"]["id"]}+{"+".join(features)}')
+json.dump(d, sys.stdout, indent=1)
+PY
 	exit
 fi
 

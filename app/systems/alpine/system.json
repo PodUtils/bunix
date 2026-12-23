@@ -4,6 +4,7 @@
 	"title": "Alpine 3.25",
 	"version": "3.25",
 	"family": "linux",
+	"english": true,
 	"abilities": ["save", "save-stopped", "memory"],
 	"cpus": 1,
 	"memoryMiB": 256,

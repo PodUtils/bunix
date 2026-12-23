@@ -35,7 +35,7 @@ export interface Package {
 	features: Record<string, FeatureSource>;
 	/** Scripts that only the build of the golden machine uses. */
 	build: { after?: string; copy?: string; cached?: string; warm?: string };
-	system: Pick<System, "title" | "version" | "family" | "guest" | "disks" | "abilities" | "cpus" | "memoryMiB" | "diskGiB" | "cmdline" | "agent">;
+	system: Pick<System, "title" | "version" | "english" | "family" | "guest" | "disks" | "abilities" | "cpus" | "memoryMiB" | "diskGiB" | "cmdline" | "agent">;
 }
 
 /** The page attaches these disks, in this order. */

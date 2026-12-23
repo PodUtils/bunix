@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: 0BSD
 // Make the Markdown report from the JSON files of one or more sessions:
 //
-//   node report.mjs DIR... [--base TARGET] [--noise FILE]
+//   node report.mjs DIR... [--base TARGET] [--noise FILE] [--steal-max PERCENT]
 //
 // The first target is the base of the ratios. --noise names a file that
 // selftest.mjs wrote (noise.json): the largest difference of A against A for
 // each check. A difference below it is not reported as a difference.
+// --steal-max applies another limit to the samples than the session did.
 import { readFileSync, readdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -117,7 +118,7 @@ export function report(records, { base, noise = { default: 0.05 } } = {}) {
 		md += `## ${key}\n\n${rs[0].limits.title}. Sessions: ${[...new Set(rs.map((r) => r.session))].join(", ")}. Runs: ${rs.length}. `;
 		md += `Harness ${[...new Set(rs.map((r) => `${short(r.harness.commit)}${r.harness.dirty ? " with local changes" : ""}`))].join(", ")}. `;
 		md += `Load of the host: ${range(rs.flatMap((r) => [r.loadBefore[0], r.loadAfter[0]]))}. `;
-		if (noises.length) md += `CPUs used by other programs: median ${num(median(noises.map((n) => n.foreignCpus ?? 0)))}, most ${num(Math.max(...noises.map((n) => n.foreignCpus ?? 0)))}. Steal limit ${rs[0].stealMax}%. `;
+		if (noises.length) md += `CPUs used by other programs: median ${num(median(noises.map((n) => n.foreignCpus ?? 0)))}, most ${num(Math.max(...noises.map((n) => n.foreignCpus ?? 0)))}. Steal time: median ${num(100 * median(noises.map((n) => n.steal ?? 0)))}%, limit ${rs[0].stealMax}%. `;
 		if (rs.some((r) => r.quiet === false)) md += "**NOISY: the host did not become quiet before this session.** ";
 		md += "\n\n";
 		for (const t of ordered) {
@@ -139,11 +140,17 @@ export function report(records, { base, noise = { default: 0.05 } } = {}) {
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
-	const { values, positionals } = parseArgs({ allowPositionals: true, options: { base: { type: "string" }, noise: { type: "string" } } });
+	const { values, positionals } = parseArgs({ allowPositionals: true, options: { base: { type: "string" }, noise: { type: "string" }, "steal-max": { type: "string" } } });
 	if (!positionals.length) {
-		console.error("usage: node report.mjs DIR... [--base TARGET] [--noise FILE]");
+		console.error("usage: node report.mjs DIR... [--base TARGET] [--noise FILE] [--steal-max PERCENT]");
 		process.exit(64);
 	}
 	const noise = values.noise ? { default: 0.05, ...JSON.parse(readFileSync(values.noise, "utf8")) } : undefined;
-	process.stdout.write(report(load(positionals), { base: values.base, ...(noise ? { noise } : {}) }));
+	const records = load(positionals);
+	if (values["steal-max"])
+		for (const r of records) {
+			r.stealMax = Number(values["steal-max"]);
+			for (const s of r.samples) s.discarded = (s.noise?.steal ?? 0) * 100 > r.stealMax && "steal";
+		}
+	process.stdout.write(report(records, { base: values.base, ...(noise ? { noise } : {}) }));
 }

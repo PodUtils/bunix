@@ -36,7 +36,7 @@ packages_deb() {
 		echo "deb [signed-by=$W/debian-keys.gpg check-valid-until=no] $SNAPSHOT $DEBIAN main" >"$a/etc/sources.list"
 		[ -f debian-keys.gpg ] || debian_keys
 		local apt=(apt-get -q -o "Dir::State=$a" -o "Dir::State::status=$a/status" -o "Dir::Cache=$a/cache" -o "Dir::Etc=$a/etc"
-			-o "Dir::Etc::sourceparts=-" -o "Dir::Etc::trustedparts=-" -o "Dir::Etc::parts=-" -o "Dir::Etc::preferencesparts=-"
+			-o "Dir::Etc::sourceparts=/dev/null" -o "Dir::Etc::trustedparts=/dev/null" -o "Dir::Etc::parts=/dev/null" -o "Dir::Etc::preferencesparts=/dev/null"
 			-o "APT::Architecture=$deb" -o "APT::Architectures=$deb" -o "Debug::NoLocking=1" -o "APT::Install-Recommends=0")
 		"${apt[@]}" update >/dev/null
 		# shellcheck disable=SC2046
@@ -47,8 +47,11 @@ packages_deb() {
 	if [ ! -f dl/debian-x86_64.tar ]; then
 		say "make the Debian root for x86_64"
 		sudo rm -rf "$W/debian-root"
+		# The user owns the output files, not root.
+		# shellcheck disable=SC2024
 		sudo env DEBOOTSTRAP_DIR="$W/debootstrap/usr/share/debootstrap" "$W/debootstrap/usr/sbin/debootstrap" \
 			--variant=minbase --arch=amd64 --keyring="$W/debian-keys.gpg" "$DEBIAN" "$W/debian-root" "$SNAPSHOT" >debootstrap.log
+		# shellcheck disable=SC2024
 		sudo tar --one-file-system -C "$W/debian-root" -cf - . >dl/debian-x86_64.tar.part
 		mv dl/debian-x86_64.tar.part dl/debian-x86_64.tar
 		sudo rm -rf --one-file-system "$W/debian-root"

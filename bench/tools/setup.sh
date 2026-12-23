@@ -112,6 +112,7 @@ for d in "${@:-alpine}"; do
 	esac
 	tools_disk "$d"
 	host_root "$d" x86_64 -
-	host_root "$d" aarch64 "$W/qemu-aarch64"
+	# There is no arm64 root of Debian: qemu-alpine is the yardstick.
+	[ "$d" = debian ] || host_root "$d" aarch64 "$W/qemu-aarch64"
 done
 say "ready in $W"

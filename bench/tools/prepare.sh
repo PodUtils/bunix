@@ -18,7 +18,10 @@ else
 		name=${deb##*/}
 		dpkg-query -W -f '${Status}' "${name%%_*}" 2>/dev/null | grep -q 'ok installed' || set -- "$@" "$deb"
 	done
-	DEBIAN_FRONTEND=noninteractive dpkg -i "$@" >/dev/null
+	export DEBIAN_FRONTEND=noninteractive
+	# dpkg does not order the packages by Pre-Depends: each pass can leave
+	# some for the next one. The last pass shows its errors.
+	dpkg -i "$@" >/dev/null 2>&1 || dpkg -i "$@" >/dev/null 2>&1 || dpkg -i "$@" >/dev/null
 fi
 
 mkdir -p "$dst"

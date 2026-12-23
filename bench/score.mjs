@@ -75,7 +75,8 @@ async function round(env, url, number) {
 	const dataDir = join(env.runDir, "score");
 	await remove(dataDir);
 	const one = (first, line, work) => visit({ env, dataDir, url, line, first, work });
-	const read = async (page) => (await command(page, "cat ~/note")).output.trim();
+	const last = async (page, cmd) => (await command(page, cmd)).output.trim().split("\n").at(-1);
+	const read = (page) => last(page, "cat ~/note");
 	const first = await one(true, { mbit: 20, rttMs: 40 }, async ({ page }) => {
 		await command(page, `KEEP=memory; echo a${number} >~/note; sync`);
 		await sleep(40_000);
@@ -86,20 +87,21 @@ async function round(env, url, number) {
 		out.keys = await keyDelay(page);
 		for (const [name, [cmd, answer]] of Object.entries(JOBS)) {
 			const r = await command(page, cmd, 600_000);
-			if (r.output.trim() !== answer) throw new Error(`${name}: false output ${r.output.slice(0, 200)}`);
+			// A long command goes over more than one line of the screen, so only the last line is the answer.
+			if (r.output.trim().split("\n").at(-1) !== answer) throw new Error(`${name}: false output ${r.output.slice(0, 200)}`);
 			out.jobs[name] = (r.at - r.sent) / 1000;
 		}
-		out.failed = Number((await command(page, "systemctl --failed --no-legend --plain | wc -l")).output.trim());
+		out.failed = Number(await last(page, "systemctl --failed --no-legend --plain | wc -l"));
 		await command(page, `echo b${number} >~/note; sync`);
 		await sleep(1000);
 		return out;
 	});
 	await dropCache(dataDir);
-	const last = await one(false, {}, async ({ page }) => ({ kept: (await read(page)) === `b${number}` }));
+	const third = await one(false, {}, async ({ page }) => ({ kept: (await read(page)) === `b${number}` }));
 	await remove(dataDir);
 	return {
 		first: first.marks.answer / 1000, firstMb: first.bytes.answer.site / 1e6, restMib: first.usageEnd.footprint / 2 ** 20,
-		later: [later.marks.answer / 1000, last.marks.answer / 1000], wentOn: [later.wentOn], kept: [later.kept, last.kept], keys: later.keys, ...later.jobs, failed: later.failed,
+		later: [later.marks.answer / 1000, third.marks.answer / 1000], wentOn: [later.wentOn], kept: [later.kept, third.kept], keys: later.keys, ...later.jobs, failed: later.failed,
 	};
 }
 

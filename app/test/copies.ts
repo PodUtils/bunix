@@ -15,9 +15,8 @@ for (let i = 1; i <= count; i++) {
 	try {
 		const t = await Tab.open(b, s);
 		await t.waitView("setup");
-		await t.p.evaluate(`(() => { const s = document.getElementById("system"); s.value = ${JSON.stringify(p.id)}; s.onchange(); })()`);
 		const t0 = Date.now();
-		await t.p.evaluate("void bunix.first()");
+		await t.p.evaluate(`void bunix.first(${JSON.stringify(p.id)})`);
 		const r = await t.waitRunning();
 		await t.waitText(/[$#%] ?$/);
 		ms.push(Date.now() - t0);

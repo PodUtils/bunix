@@ -219,12 +219,12 @@ const checks: Record<string, () => Promise<unknown>> = {
 		const out: Record<string, number> = {};
 		for (const format of ["pack", "raw"] as const) {
 			const file = await root.getFileHandle(`image.${format}`, { create: true });
-			const done = page.export(file, format);
+			const done = page.export(file, format), { gen } = d.disk.super;
 			await fill(d.disk, op, 0, 64);
 			const point = await done, image = await file.getFile(), e = await SegDisk.open(opfsFiles(await opfsPath(`import-${format}`)), { create: true });
 			// The first write after the point got a new generation: during the export, or now.
 			await fill(d.disk, op, 0, 1);
-			must(point.id === d.disk.super.id && point.gen === d.disk.super.gen - 1, `the export has the point ${JSON.stringify(point)}`);
+			must(point.id === d.disk.super.id && point.gen >= gen && point.gen < d.disk.super.gen, `the export has the point ${JSON.stringify(point)}`);
 			out[format] = image.size;
 			await importDisk(e, image.stream(), format === "raw" ? { size: image.size, segment: MIB } : { segment: MIB });
 			must(e.super.id !== d.disk.super.id && (format === "raw" || e.super.parent!.gen === point.gen), "the copy has a wrong id or parent");

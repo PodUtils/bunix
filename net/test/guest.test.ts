@@ -215,3 +215,46 @@ test("a rule with a name and a port holds for the connections of the guest", asy
 	await go("ads.example", 80);
 	assert.equal(ways.a.far.length + ways.b.far.length, 3);
 });
+
+test("bytes for a target that is gone are a reset, and not silence", async () => {
+	for (const late of [true, false]) {
+		const memory = new Memory(), net = guestNet(memory), guest = new Guest(), conn = net.connect({ host: "192.0.2.1", port: 22 }, guest), far = memory.far[0]!;
+		far.events.opened();
+		far.events.ended();
+		far.events.closed(null);
+		assert.deepEqual(guest.log, ["connect", "end"]);
+		if (late) conn.write(new Uint8Array(10));
+		else conn.end();
+		assert.deepEqual([guest.log.at(-1), (guest.error as NetError | null)?.code], late ? ["error", "ECONNRESET"] : ["close", undefined]);
+		assert.equal(net.stats().open, 0);
+	}
+});
+
+test("the bytes in front of an error reach a guest that reads late", async () => {
+	const memory = new Memory(), net = guestNet(memory), guest = new Guest(), conn = net.connect({ host: "192.0.2.1", port: 22 }, guest), far = memory.far[0]!;
+	far.events.opened();
+	conn.pause();
+	far.write(new Uint8Array(1000));
+	far.events.closed(new NetError("ECONNRESET", "lost"));
+	assert.deepEqual([guest.bytes, guest.log], [0, ["connect"]]);
+	conn.resume();
+	assert.deepEqual([guest.bytes, guest.log], [1000, ["connect", "error"]]);
+});
+
+test("with no flow control, all stopped readers share one limit, and the fullest one goes", async () => {
+	const memory = new Memory(), net = guestNet(memory, { window: limits, excess: 4 << 20 }), all: Guest[] = [];
+	memory.bounded = false;
+	for (let i = 0; i < 20; i++) {
+		const guest = new Guest();
+		all.push(guest);
+		net.connect({ host: "192.0.2.1", port: 7 }, guest).pause();
+		memory.far[i]!.events.opened();
+	}
+	for (let i = 0; i < 64; i++) memory.far[0]!.events.data(new Uint8Array(64 * KIB));
+	assert.equal(all[0]!.error, null);
+	for (let round = 0; round < 32; round++) for (const far of memory.far.slice(1)) far.events.data(new Uint8Array(64 * KIB));
+	assert.equal((all.at(0)!.error as NetError | null)?.why, "slow-reader");
+	const { held } = net.stats();
+	assert.ok(held <= (4 << 20) + 20 * limits.first + 64 * KIB, `${held >> 20} MiB held`);
+	net.close();
+});

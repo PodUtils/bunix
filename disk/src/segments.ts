@@ -55,6 +55,8 @@ export class Segments {
 	#extending: Promise<void> | null = null;
 	/** Segments that can have old content although they are free. */
 	#suspect = new Set<number>();
+	/** Free segments whose file or name a full host did not take at the start. Nobody uses them before extend(). */
+	absent = new Set<number>();
 	closed = false;
 
 	constructor(be: Backend, opts: PoolOptions) {
@@ -150,7 +152,7 @@ export class Segments {
 	async #prepare(): Promise<void> {
 		while (this.#ready.length < READY && !this.closed) {
 			let s = 0;
-			while (s < this.count && (this.state[s] !== FREE || this.#ready.includes(s))) s++;
+			while (s < this.count && (this.state[s] !== FREE || this.#ready.includes(s) || this.absent.has(s))) s++;
 			if (s === this.count) {
 				await this.#more();
 				continue;
@@ -174,10 +176,11 @@ export class Segments {
 
 	/** Add n files to the pool. A file gets data only after its name is durable. */
 	async extend(n: number): Promise<void> {
-		const from = this.count, to = Math.min(MAX_SLOTS, from + n);
-		if (to === from) throw new Error("the disk has the largest number of segments");
-		await this.create(Array.from({ length: to - from }, (_, i) => from + i));
+		const from = this.count, late = [...this.absent], to = late.length ? from : Math.min(MAX_SLOTS, from + n);
+		if (to === from && !late.length) throw new Error("the disk has the largest number of segments");
+		await this.create(late.length ? late : Array.from({ length: to - from }, (_, i) => from + i));
 		await this.be.syncNames();
+		this.absent.clear();
 		this.count = to;
 	}
 
@@ -209,7 +212,7 @@ export class Segments {
 
 	/** After recovery: free segments can have the content of writes that the crash made void. */
 	suspectFree(): void {
-		for (let s = 0; s < this.count; s++) if (this.state[s] === FREE) this.#suspect.add(s);
+		for (let s = 0; s < this.count; s++) if (this.state[s] === FREE && !this.absent.has(s)) this.#suspect.add(s);
 	}
 
 	/** Empty the free segments that still have content. The result is false when there is more to do. */

@@ -9,6 +9,7 @@
 
 import { HEAD_MOST, headEnd, parseHead, type HttpRequest } from "./http.ts";
 import { addressFor } from "./names.ts";
+import { refused } from "./refuse.ts";
 import { NetError } from "./transport.ts";
 import type { Address, NetBackend, NetConnection, NetConnectionEvents } from "./unkernel.ts";
 
@@ -50,14 +51,20 @@ const PACKED = /\.(apk|deb|udeb|gz|tgz|xz|zst|bz2|whl|crate|zip|jar|iso|img|cond
 
 /**
  * Whether two answers are parts of one file. A strong ETag says so, or a
- * Last-Modified that is a minute old (RFC 9110, section 8.8.2.2). Without one
+ * Last-Modified that was a minute old when the first answer came (RFC 9110,
+ * section 8.8.2.2). Without one
  * of them nothing does.
  */
-function sameFile(a: Response, b: Response): boolean {
-	const tag = a.headers.get("etag"), date = a.headers.get("last-modified");
-	if (tag?.startsWith('"')) return b.headers.get("etag") === tag;
-	return !!date && b.headers.get("last-modified") === date && Date.now() - Date.parse(date) > 60_000;
+function sameFile({ response: a, at }: Got, b: Response): boolean {
+	const tag = a.headers.get("etag"), other = b.headers.get("etag"), date = a.headers.get("last-modified");
+	// An encoding moves each offset. A page sees neither header of most hosts.
+	if ([a, b].some((r) => !/^(identity)?$/.test(r.headers.get("content-encoding") ?? ""))) return false;
+	if (tag?.startsWith('"') || (tag && other && tag !== other)) return other === tag;
+	return !!date && b.headers.get("last-modified") === date && at - Date.parse(date) > 60_000;
 }
+
+/** A package, whose length on the wire is its own: any other file can come compressed. */
+const packed = (path: string): boolean => PACKED.test(path.split("?", 1)[0]!);
 
 const text = new TextEncoder();
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -85,6 +92,8 @@ interface Host {
 interface Got {
 	response: Response;
 	source: Source;
+	/** When it came, by the server if a page can see its Date. */
+	at: number;
 }
 
 interface Job {
@@ -133,7 +142,7 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 					method, signal: job.abort.signal, credentials: "omit", referrerPolicy: "no-referrer",
 					cache: LIST.test(path) ? "no-cache" : "default", ...(range && { headers: { range } }),
 				});
-				if (response.status < 500 && response.status !== 403 && response.status !== 429) return { response, source };
+				if (response.status < 500 && response.status !== 403 && response.status !== 429) return { response, source, at: Date.parse(response.headers.get("date") ?? "") || Date.now() };
 				void response.body?.cancel().catch(() => {});
 				options.log?.(`[net] ${source.base}: status ${response.status}`);
 			} catch (error) {
@@ -149,6 +158,8 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 		let input = new Uint8Array(0), spliced: NetConnection | null = null;
 		let dead = false, running = false, guestEnded = false, last = false, answered = false, paused = false;
 		let wake: (() => void) | null = null, current: Job | null = null;
+		/** Bytes of the request that waits for its answer. */
+		let asked = 0;
 		const jobs: Job[] = [];
 		queueMicrotask(() => { if (!dead) ev.onConnect(); });
 
@@ -193,11 +204,11 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 			running = true;
 			while (jobs.length && !dead && !spliced) {
 				const job = (current = jobs.shift()!);
-				ev.onDrain();
-				if (dead) return;
+				asked = job.raw.length;
 				job.got ??= get(host, job);
 				for (const next of jobs.slice(0, AHEAD - 1)) next.got ??= get(host, next);
 				const got = await job.got;
+				asked = 0;
 				if (dead) return;
 				if (!got) {
 					if (!answered) splice([job.raw]);
@@ -206,6 +217,8 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 				}
 				answered = true;
 				direct.requests++;
+				ev.onDrain();
+				if (dead) return;
 				const error = await answer(job, got);
 				if (error) return finish(error);
 			}
@@ -231,7 +244,7 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 				const from = Number(/\d+/.exec(request.range)![0]);
 				head += `Content-Range: ${response.headers.get("content-range") ?? `bytes ${from}-${from + Number(length) - 1}/*`}\r\n`;
 			}
-			if (empty && length && status !== 204 && PACKED.test(request.path)) head += `Content-Length: ${length}\r\n`;
+			if (empty && length && status !== 204 && packed(request.path)) head += `Content-Length: ${length}\r\n`;
 			if (chunked) head += "Transfer-Encoding: chunked\r\n";
 			emit(text.encode(`${head}Connection: ${close ? "close" : "keep-alive"}\r\n\r\n`));
 			if (empty) return null;
@@ -262,14 +275,18 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 						emit(value);
 						if (chunked) emit(text.encode("\r\n"));
 					}
-					return null;
+					if (dead || !total || done === total || !got.response.ok || !packed(request.path)) return null;
+					// It is short, or the browser decoded it. The real host gives the bytes as they are.
+					got.source.rest();
+					options.log?.(`[net] ${got.source.base}: a body of ${done} bytes, not ${total}`);
+					return new NetError("ECONNRESET", "the body has another length");
 				} catch (error) {
 					if (dead) return null;
-					const can = total > 0 && !request.range && PACKED.test(request.path) && tries < TRIES;
+					const can = total > 0 && !request.range && packed(request.path) && tries < TRIES;
 					options.log?.(`[net] ${got.source.base}: a body stopped at ${done} bytes${can ? ", goes on" : ""}`);
 					if (!can) return error as Error;
 					const next = await again(job, got, done, total);
-					if (!next) return dead ? null : (error as Error);
+					if (!next) return dead ? null : ((error as Error | undefined) ?? new NetError("ECONNRESET", "the body stopped"));
 					response = next;
 				} finally {
 					if (dead) void reader?.cancel().catch(() => {});
@@ -277,13 +294,13 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 			}
 		}
 
-		async function again(job: Job, { source, response }: Got, from: number, total: number): Promise<Response | null> {
+		async function again(job: Job, first: Got, from: number, total: number): Promise<Response | null> {
 			for (let wait = 500; !dead && wait <= 16_000; wait *= 2) {
 				await sleep(wait);
 				try {
-					const r = await doFetch(source.base + job.request.path, { signal: job.abort.signal, credentials: "omit", headers: { range: `bytes=${from}-` } });
+					const r = await doFetch(first.source.base + job.request.path, { signal: job.abort.signal, credentials: "omit", headers: { range: `bytes=${from}-` } });
 					const at = r.headers.get("content-range");
-					if (r.status === 206 && Number(r.headers.get("content-length")) === total - from && (!at || at.startsWith(`bytes ${from}-`)) && sameFile(response, r)) return r;
+					if (r.status === 206 && Number(r.headers.get("content-length")) === total - from && (!at || at === `bytes ${from}-${total - 1}/${total}`) && sameFile(first, r)) return r;
 					void r.body?.cancel().catch(() => {});
 					return null;
 				} catch { /* The network is still away. */ }
@@ -323,10 +340,13 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 				wake?.();
 				wake = null;
 			},
-			get buffered() { return spliced?.buffered ?? jobs.reduce((n, j) => n + j.raw.length, input.length); },
+			get buffered() { return spliced?.buffered ?? jobs.reduce((n, j) => n + j.raw.length, input.length + asked); },
 		};
 	}
 
+	/** An address of this module, of now or of an earlier page. */
+	const ours = (host: string) => host.startsWith("198.19.");
+	const unknown = (host: string) => new NetError("ECONNREFUSED", `${host} is not known; look the name up again`, "old-address");
 	const innerUdp = inner.udp?.bind(inner), innerPing = inner.ping?.bind(inner);
 	return {
 		direct,
@@ -336,21 +356,18 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 		},
 		connect(addr, ev) {
 			const host = byIp.get(addr.host);
-			if (!host && addr.host.startsWith("198.19.")) {
-				queueMicrotask(() => ev.onClose(new NetError("ECONNREFUSED", `${addr.host} is not known; look the name up again`, "old-address")));
-				return { write() {}, end() {}, destroy() {}, pause() {}, resume() {}, buffered: 0 };
-			}
+			if (!host && ours(addr.host)) return refused(ev, unknown(addr.host));
 			if (!host) return inner.connect(addr, ev);
 			return addr.port === 80 && host.sources.some((s) => !s.rests) ? serve(host, ev) : through(host.name, addr.port, ev);
 		},
 		...(innerUdp && {
 			udp(addr: Address, ev: Parameters<NonNullable<NetBackend["udp"]>>[1]) {
-				if (!byIp.has(addr.host)) return innerUdp(addr, ev);
-				queueMicrotask(() => ev.onClose(Object.assign(new Error("no UDP to this host"), { code: "ECONNREFUSED" })));
-				return { send() {}, close() {} };
+				if (!ours(addr.host)) return innerUdp(addr, ev);
+				const refusal = refused(ev, byIp.has(addr.host) ? new NetError("ECONNREFUSED", "no UDP to this host", "no-udp") : unknown(addr.host));
+				return { send() {}, close: () => refusal.destroy() };
 			},
 		}),
-		...(innerPing && { ping: (host: string, ms: number) => byIp.has(host) ? Promise.resolve(true) : innerPing(host, ms) }),
+		...(innerPing && { ping: (host: string, ms: number) => ours(host) ? Promise.resolve(byIp.has(host)) : innerPing(host, ms) }),
 		close: () => inner.close?.(),
 	};
 }

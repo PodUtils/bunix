@@ -1,9 +1,10 @@
 # deploy/: the public site
 
 <https://bunix.ajam.dev> is a Cloudflare Worker with static files. The Worker
-answers one path, `/relay.json`: the relays of the site with a token that it
-renews itself. All other paths are plain files, and requests for them cost
-nothing.
+answers `/relay.json` (the relays of the site with a token that it renews
+itself) and `/r/c/` (the same content from a second source, for the case that a
+static file fails). All other paths are plain files, and requests for them
+cost nothing. `watch.yml` asks for all files each 15 minutes.
 
 ```sh
 sh scripts/publish-site.sh          # the newest green run of site.yml on main
@@ -20,8 +21,11 @@ The script runs on a PC that `gh` and `wrangler` know, and does this in order:
 2. `keep.yml` puts the content of the new site into the release `content` of
    this repository ([CONTENT.md](CONTENT.md)).
 3. `deploy/deploy.mjs` compares each file with the hashes of the release, scans
-   it, adds the content of all earlier releases from the store, and publishes.
-   The files of the tested site do not change.
+   it, and adds the content of all earlier releases from the store. The files of
+   the tested site do not change. The new content goes up first, beside the page
+   that is up, and also into a second source: the R2 bucket `bunix-content`,
+   which the Worker gives under `/r/c/`. `scripts/check-live.mjs` then asks for
+   each part from several places. Only when all are good, the new page goes up.
 4. `live.yml` opens the public address in Chrome and Edge on Windows.
 
 * The host sends the headers of `_headers`. A file can have at most 25 MiB, so

@@ -67,6 +67,8 @@ jobs:
           if [ "$WHAT" = score ]; then
             [ "$RUNNER_OS" != Windows ] || CHROME="C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"
             export CHROME
+            # Ubuntu forbids the sandbox of a browser that it did not install.
+            [ "$RUNNER_OS" != Linux ] || sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0
             node scripts/score-site.mjs .work/new
           else node scripts/compare-site.mjs "$WHAT" .work/new; fi
       - if: ${{ !cancelled() && matrix.what == 'score' }}

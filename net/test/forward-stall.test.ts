@@ -119,6 +119,39 @@ test("wake resets an expired half-close before the background timer runs", async
 	assert.deepEqual([...n.log], ["open", "ECONNRESET"]);
 });
 
+test("wake leaves a held answer for its reader and honors the full answer deadline", async (t) => {
+	const now = Date.now();
+	t.mock.timers.enable({ apis: ["Date", "setTimeout"], now });
+	const n = open(1);
+	t.after(() => n.way.close());
+	await flush();
+	t.mock.timers.tick(2);
+	await flush();
+	Socket.all[0]!.frame(Uint8Array.of(1, 2).buffer);
+	await flush();
+	assert.equal(n.got, 1);
+	n.channel.end();
+	t.mock.timers.setTime(now + 130_000);
+	n.way.wake?.();
+	assert.deepEqual([...n.log], ["open"]);
+	n.channel.credit(1);
+	assert.equal(n.got, 2);
+	t.mock.timers.setTime(now + 251_000);
+	n.way.wake?.();
+	assert.deepEqual([...n.log], ["open"], "the last byte used all the credit");
+	n.channel.credit(2);
+	Socket.all[0]!.frame(Uint8Array.of(3).buffer);
+	await flush();
+	assert.equal(n.got, 3);
+	t.mock.timers.setTime(now + 370_999);
+	n.way.wake?.();
+	assert.deepEqual([...n.log], ["open"]);
+	t.mock.timers.setTime(now + 371_000);
+	n.way.wake?.();
+	assert.deepEqual([...n.log], ["open", "ECONNRESET"]);
+	assert.equal(n.why, "no-half-close");
+});
+
 test("wake expires a day-old connection before a throttled timer runs", async (t) => {
 	const now = Date.now();
 	t.mock.timers.enable({ apis: ["Date", "setTimeout"], now });

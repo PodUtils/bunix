@@ -64,11 +64,13 @@ function sameFile({ response: a }: Got, b: Response): boolean {
 	// Each file behind a redirect has tags of its own.
 	if (a.url !== b.url) return false;
 	if ([a, b].some((r) => !/^(identity)?$/.test(r.headers.get("content-encoding") ?? ""))) return false;
-	if (tag?.startsWith('"') || (tag && other && tag !== other)) return other === tag;
+	if (tag && other && tag !== other) return false;
+	// An opaque tag is one quoted value. Its content excludes quotes, spaces and controls.
+	if (tag?.startsWith('"')) return other === tag && /^"[\x21\x23-\x7e\x80-\xff]*"$/.test(tag);
 	const origin = a.headers.get("date");
 	if (!origin || !date || b.headers.get("last-modified") !== date) return false;
 	const at = new Date(origin), modified = new Date(date);
-	return at.toUTCString() === origin && modified.toUTCString() === date && +at - +modified >= 60_000;
+	return at.toUTCString() === origin && modified.toUTCString() === date && at.getTime() - modified.getTime() >= 60_000;
 }
 
 /** A package, whose length on the wire is its own: any other file can come compressed. */

@@ -77,7 +77,7 @@
 	<ul class="menu">
 		<li><button data-do="save">Save to a file</button><span>All files and programs, as one file.</span></li>
 		<li><button data-do="open">Open a saved Linux</button><span>It replaces the Linux of this browser.</span></li>
-		<li><button data-do="relay">Internet settings</button><span>Set a relay, so that all programs can use the internet.</span></li>
+		<li><button data-do="relay">Internet settings</button><span>How Linux gets to the internet.</span></li>
 		<li><button data-do="memory">Memory</button><span>More of it for large programs.</span></li>
 		<li><button data-do="restart">Restart Linux</button><span>Programs that run end. Files stay.</span></li>
 		<li><button data-do="install" hidden>Install as an app</button><span hidden>Linux gets a window of its own.</span></li>
@@ -88,11 +88,11 @@
 
 <dialog id="d-relay">
 	<h2>Internet for Linux</h2>
-	<p>A browser cannot make connections of every kind by itself. A relay is a server that makes them for this page. It can see which servers Linux talks to, and all text that is not encrypted. Use only a relay that you trust.</p>
-	<label for="relay">Address of the relay (it speaks Wisp)</label>
+	<p>A browser cannot make connections of every kind by itself. A relay is a server that makes them for this page. It can see which servers Linux talks to, and all text that is not encrypted.</p>
+	<p id="relay-none" class="quiet"></p>
+	<label for="relay">A relay of your own (it speaks Wisp). It can stay empty.</label>
 	<input id="relay" type="text" placeholder="wss://relay.example/" autocomplete="off" spellcheck="false">
 	<p id="relay-bad" class="bad" hidden>An address starts with wss:// or, on this PC only, with ws://localhost.</p>
-	<p id="relay-none" class="quiet"></p>
 	<p class="row"><button id="relay-ok" class="main">Use it</button> <button value="close" class="plain">Cancel</button></p>
 </dialog>
 

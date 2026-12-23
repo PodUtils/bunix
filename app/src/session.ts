@@ -111,7 +111,8 @@ export class Session extends EventTarget {
 	}
 
 	setRelay(relay: string[]): void {
-		this.#net.postMessage({ t: "road", relay, mirrors: this.o.config.mirrors ?? {} } satisfies NetOrder);
+		const { relayFile, mirrors = {} } = this.o.config;
+		this.#net.postMessage({ t: "road", relay, file: relayFile ? new URL(relayFile, this.o.page).href : null, mirrors } satisfies NetOrder);
 	}
 
 	/** The compiled kernel. The browser's HTTP cache keeps the file, and V8 its compiled code. */

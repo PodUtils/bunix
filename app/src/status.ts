@@ -38,6 +38,6 @@ export class Status {
 	net(r: NetReport | null): void {
 		this.#net = r;
 		el("s-net").textContent = netWord(r, navigator.onLine);
-		el("s-net").dataset.state = navigator.onLine ? r?.relay ?? "idle" : "off";
+		el("s-net").dataset.state = navigator.onLine ? r?.relay ?? "on" : "off";
 	}
 }

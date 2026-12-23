@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: 0BSD
-// The network of the page: without a relay, and with a Wisp server on this
-// machine. The relay test needs the Internet.   node test/net.ts [CASE...]
+// The network of the page: without a relay, with a Wisp server on this
+// machine, and with the live relays. The last two need the internet.   node test/net.ts [CASE...]
 
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:net";
 import { join } from "node:path";
+import type { RelayFile } from "../../net/src/tokens.ts";
+import { relayFile } from "../relay-file.ts";
 import { main } from "./case.ts";
 import { PROMPT, sleep, type Tab } from "./site.ts";
 
+let live: RelayFile;
 const RELAY = 18_731 + Math.floor(Math.random() * 1000), notice = (t: Tab) => t.p.evaluate("document.getElementById('notice').hidden ? '' : document.getElementById('notice-text').textContent") as Promise<string>;
 
 await main({
@@ -81,5 +84,52 @@ await main({
 			wisp.kill();
 			far.close();
 		}
+	} },
+
+	/** The live relays of PodUtils, with the token file of the site: the internet is on, with no question. */
+	live: { options: { first(_req, res, path) {
+		const head = { "content-type": "application/json", "cross-origin-resource-policy": "same-origin" };
+		if (path === "/config.json") return !!res.writeHead(200, head).end(JSON.stringify({ relayFile: "relay.json" }));
+		return path === "/relay.json" && !!res.writeHead(200, head).end(JSON.stringify(live));
+	} }, async run(x) {
+		live = await relayFile();
+		const t = await x.first();
+		await t.waitRunning();
+		await t.waitText(PROMPT);
+		x.eq(await t.p.evaluate("document.getElementById('first-net').textContent"), "", "nothing to say about the internet");
+		x.match((await t.report()).bar, /Internet: on/);
+		const time = async (what: string, script: string, re: RegExp, user = "user") => {
+			const t0 = Date.now(), out = await t.must(script, user, 300_000);
+			x.match(out, re, what);
+			x.note(`${what}: ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+		};
+		await t.must("for i in $(seq 100); do getent ahostsv4 example.com >/dev/null && break; sleep 0.1; done");
+		await time("one HTTPS page", "curl -sS https://example.com/", /Example Domain/);
+		await time("apt-get update and install git", "sudo apt-get -q update >/dev/null && sudo DEBIAN_FRONTEND=noninteractive apt-get -y -q install git >/dev/null 2>&1; git --version", /git version/);
+		await time("git clone over HTTPS", "cd ~ && git clone -q --depth 1 https://github.com/octocat/Hello-World.git && ls Hello-World", /README/);
+		await time("20 HTTPS connections, 6 at a time", "seq 20 | xargs -P 6 -I{} curl -sS -o /dev/null -w '%{http_code}\n' https://www.debian.org/?{} | sort | uniq -c", /^\s*20 200$/);
+		await time("a 50 MB download with the right size", "curl -sS https://speed.cloudflare.com/__down?bytes=50000000 | wc -c", /^50000000$/);
+		await time("the greeting of an SSH server", "timeout 20 bash -c 'exec 5<>/dev/tcp/github.com/22; head -n1 <&5'", /^SSH-2.0/);
+		const c = await t.sh("curl -sS -m 30 https://example.com:81/");
+		x.ok(c.exitCode !== 0, "a closed port is an error");
+		await t.p.click("#s-net");
+		x.match(await t.p.textContent("#relay-none"), /The relays of this site: Works/);
+	} },
+
+	/** The relay does not answer: the page says it one time, and Linux goes on. */
+	dead: { options: { first(_req, res, path) {
+		const head = { "content-type": "application/json", "cross-origin-resource-policy": "same-origin" };
+		if (path === "/config.json") return !!res.writeHead(200, head).end(JSON.stringify({ relayFile: "relay.json" }));
+		return path === "/relay.json" && !!res.writeHead(200, head).end(JSON.stringify({ hosts: ["relay.invalid"], token: "x", expires: Date.now() + 1e7 }));
+	} }, async run(x) {
+		const t = await x.first();
+		await t.waitRunning();
+		await t.waitText(PROMPT);
+		await t.type("echo typed");
+		x.ok((await t.sh("curl -sS -m 40 https://example.com/")).exitCode !== 0, "no connection");
+		await sleep(1200);
+		x.match(await notice(t), /The relay does not answer now/);
+		x.match((await t.report()).bar, /the relay does not answer/);
+		x.match(await t.must("curl -sS http://pypi.org/simple/six/ | head -c 2000"), /Links for six/, "the other way still works");
 	} },
 });

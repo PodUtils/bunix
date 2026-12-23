@@ -3,25 +3,35 @@
 // long as the page, so connections go on when the kernel's worker is
 // replaced.
 //
-// Without a relay a page has no raw connections. Then these ways are open:
-// names over HTTPS, and plain HTTP to hosts that let each page read them.
-// Every other connection gets the answer "no route to host" at once.
+// The ways out, in this order: plain HTTP to hosts that let each page read
+// them, a relay that the user named, and the relays of the site. Names come
+// over HTTPS. Without any relay, each other connection fails at once.
 
 import { wispBackend } from "unkernel-sdk/core/net-wisp.ts";
 import { NetStack } from "unkernel-sdk/core/net.ts";
 import { HostLink } from "../../mem/src/netlink.ts";
 import type { ToNet } from "../../mem/src/net-worker.ts";
-import { directFetch, doh, guestNet, OPEN_HOSTS, wisp, type GuestNet, type Transport } from "../../net/src/index.ts";
+import { canForward, directFetch, doh, forward, guestNet, OPEN_HOSTS, relayTokens, uplinks, wisp, type GuestNet, type Transport, type Uplink, type UplinkState } from "../../net/src/index.ts";
 import { noRelay, type Refused } from "./no-relay.ts";
 
 /** Beside ToNet of mem/: the page sets the way out, before the start and at each change. */
-export type NetOrder = ToNet | { t: "road"; relay: string[]; mirrors: Record<string, string | string[]> };
+export type NetOrder = ToNet | Road;
+export interface Road {
+	t: "road";
+	/** Wisp servers that the user or the owner of the site named. */
+	relay: string[];
+	/** The address of the file with the relays of the site and a token (net/, RelayFile). */
+	file: string | null;
+	mirrors: Record<string, string | string[]>;
+}
 
 /** Sent when it changes, at most two times a second. */
 export interface NetReport {
 	t: "net";
-	/** `none`: no relay is set. `idle`: it is not connected, because nothing needs it. */
-	relay: "none" | "idle" | "connecting" | "up" | "down";
+	/** `none`: there is no way out but names and some web sites. `down`: no relay answers now. */
+	relay: "none" | "on" | "down";
+	/** Each relay, with a sentence about it. */
+	ways: Pick<UplinkState, "name" | "title" | "words">[];
 	open: number;
 	received: number;
 	sent: number;
@@ -35,9 +45,9 @@ const scope = globalThis as unknown as { postMessage(m: NetReport): void; onmess
 const MTU = 9000;
 
 let mac = "52:54:00:12:34:56";
-let link: HostLink | null = null, net: GuestNet | null = null, way: Transport | null = null;
+let link: HostLink | null = null, net: GuestNet | null = null, state: (() => UplinkState[]) | null = null;
 let direct: { direct: { bytes: number } } | null = null;
-let refused: Refused | null = null, names: boolean | null = null, hasRelay = false;
+let refused: Refused | null = null, names: boolean | null = null;
 let received = 0, sent = 0, last = "";
 
 const lookup = doh();
@@ -52,17 +62,29 @@ const resolve: Transport["resolve"] = async (name, family) => {
 	}
 };
 
-function road(relay: string[], mirrors: Record<string, string | string[]>): void {
+/** The relays that this browser can use. */
+function relays({ relay, file }: Road): Uplink[] {
+	const list: Uplink[] = [];
+	if (relay.length) list.push({ name: "own", title: "The relay from the settings", transport: wisp({ client: (servers) => wispBackend(servers as string | string[]), servers: relay, resolve }) });
+	if (file && canForward()) {
+		const { hosts, token } = relayTokens(file);
+		// The relay of the user is asked first, and this one takes over when it does not answer.
+		list.push({ name: "site", title: "The relays of this site", tier: 1, transport: forward({ hosts, token, resolve }) });
+	}
+	return list;
+}
+
+function road(r: Road): void {
 	// The counters of the last road stay in the sums.
 	const s = net?.stats();
 	received += (s?.received ?? 0) + (direct?.direct.bytes ?? 0);
 	sent += s?.sent ?? 0;
-	hasRelay = relay.length > 0;
 	refused = null;
-	way = hasRelay ? wisp({ client: (servers) => wispBackend(servers as string | string[]), servers: relay, resolve }) : noRelay(resolve, (r) => (refused = r));
+	const list = relays(r), all = list.length ? uplinks(list) : null;
+	state = all && all.state;
 	// Without a relay each connection must fail with its true reason, so none is reported as open too early.
-	net = guestNet(way, hasRelay ? {} : { eagerPorts: [] });
-	const backend = directFetch(net, { ...OPEN_HOSTS, ...mirrors });
+	net = guestNet(all ?? noRelay(resolve, (x) => (refused = x)), all ? {} : { eagerPorts: [] });
+	const backend = directFetch(net, { ...OPEN_HOSTS, ...r.mirrors });
 	direct = backend;
 	const card = new NetStack({ backend: backend as never, mac, mtu: MTU }) as never;
 	if (link) link.swap(card);
@@ -70,10 +92,10 @@ function road(relay: string[], mirrors: Record<string, string | string[]>): void
 }
 
 function report(): void {
-	if (!net || !way) return;
-	const s = net.stats(), state = way.link.state;
+	if (!net) return;
+	const s = net.stats(), ways = state?.() ?? [];
 	const m: NetReport = {
-		t: "net", relay: !hasRelay ? "none" : state === "closed" ? "down" : state, open: s.open,
+		t: "net", relay: !ways.length ? "none" : ways.every((w) => w.state === "fails") ? "down" : "on", ways: ways.map(({ name, title, words }) => ({ name, title, words })), open: s.open,
 		received: received + s.received + (direct?.direct.bytes ?? 0), sent: sent + s.sent, refused, names,
 	};
 	const text = JSON.stringify(m);
@@ -82,13 +104,13 @@ function report(): void {
 }
 setInterval(report, 500);
 
-let first: Extract<NetOrder, { t: "road" }> = { t: "road", relay: [], mirrors: {} };
+let first: Road = { t: "road", relay: [], file: null, mirrors: {} };
 scope.onmessage = ({ data: m }) => {
 	if (m.t === "road") {
 		first = m;
-		if (link) road(m.relay, m.mirrors);
+		if (link) road(m);
 	} else if (m.t === "open") {
 		mac = m.mac;
-		if (!link) road(first.relay, first.mirrors);
+		if (!link) road(first);
 	} else link!.connect(m.port);
 };

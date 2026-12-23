@@ -39,7 +39,13 @@ export interface Site {
 }
 
 export interface Config {
-	/** Wisp servers for raw connections. */
+	/**
+	 * The relays of the site: the address of a file with their hosts and a
+	 * token (net/, RelayFile), relative to the page. A schedule of the site
+	 * writes a new one before the token ends.
+	 */
+	relayFile?: string;
+	/** Wisp servers for raw connections, in place of relayFile or before it. */
 	relay?: string | string[];
 	/** Host name to addresses of mirrors that let a page read them: plain HTTP of the guest goes there. */
 	mirrors?: Record<string, string | string[]>;

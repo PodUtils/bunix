@@ -126,7 +126,7 @@ const site: Site = {
 	firstBytes: scriptBytes + kernel.length + packs.reduce((n, p) => n + p.bytes, 0) + (golden ? golden.size : 0) + needs,
 };
 writeFileSync(join(out, "site.json"), `${JSON.stringify(site)}\n`);
-if (!existsSync(join(out, "config.json"))) writeFileSync(join(out, "config.json"), "{}\n");
+if (!existsSync(join(out, "config.json"))) writeFileSync(join(out, "config.json"), `${process.env.CONFIG ?? "{}"}\n`);
 execFileSync(join(env("NODE_PATH_DIR"), ".bin/esbuild"), [join(here, "src/sw.ts"), "--bundle", "--format=iife", "--minify", "--target=chrome137",
 	`--define:SHELL=${JSON.stringify(shell)}`, `--define:BUILD=${JSON.stringify(build)}`, `--outfile=${join(out, "sw.js")}`, "--log-level=warning"]);
 

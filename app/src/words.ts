@@ -22,21 +22,20 @@ export const STEPS: Record<Exclude<Step, "ready">, string> = {
 export const NET = {
 	none: "Internet: web names only",
 	off: "Internet: off",
-	idle: "Internet: ready",
-	connecting: "Internet: connecting",
-	up: "Internet: on",
-	down: "Internet: no answer from the relay",
+	on: "Internet: on",
+	down: "Internet: the relay does not answer",
 };
 
 export function netWord(r: NetReport | null, online: boolean): string {
 	if (!online) return NET.off;
-	return NET[r?.relay ?? "idle"];
+	return NET[r?.relay ?? "on"];
 }
 
 /** What works without a relay. `mirror`: the site has a package mirror that a page can read. */
 export const noRelayText = (mirror: boolean): string => mirror
 	? "This page has no relay. Linux can install programs with apt and read a few web sites that allow it. Other connections, for example those of git and ssh, do not work until you set a relay."
 	: "This page has no relay. Linux can look up names and read a few web sites that allow it. Other connections, for example those of apt, git and ssh, do not work until you set a relay.";
+export const RELAY_DOWN = "The relay does not answer now, so programs in Linux cannot make new connections. Names and a few web sites still work. Linux tries the relay again by itself.";
 export const refusedText = (host: string, port: number): string => `A program in Linux tried to reach ${host}, port ${port}. This page has no relay, so it cannot make that connection.`;
 
 export const MSG = {

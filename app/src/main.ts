@@ -18,7 +18,7 @@ import { dropExport, getNote, keepScreen, keptScreen, setNote } from "./store.ts
 import { Screen } from "./terminal.ts";
 import { cover, el, notice, dropNotice, show, showProblems, showWarnings, Steps } from "./ui.ts";
 import { updatePage, watchInstall } from "./update.ts";
-import { MSG, noRelayText, refusedText, size, whyFailed } from "./words.ts";
+import { MSG, noRelayText, refusedText, RELAY_DOWN, size, whyFailed } from "./words.ts";
 
 /** A test sets it before the page loads. */
 interface TestHooks {
@@ -46,6 +46,12 @@ export class App {
 	log: string[] = [];
 	#warnings: Problem[] = [];
 	#toldRelay = false;
+	#relay = "";
+
+	/** The page has a way out for all programs. */
+	get hasRelay(): boolean {
+		return this.relay.length > 0 || !!this.config.relayFile;
+	}
 
 	get relay(): string[] {
 		return getNote("relay") ?? [this.config.relay ?? []].flat();
@@ -82,7 +88,7 @@ export class App {
 		if (disk) return this.start();
 		el("need").textContent = size(this.site.firstBytes);
 		el("rest").textContent = size(this.site.image.size);
-		el("first-net").textContent = this.relay.length ? "" : noRelayText(this.hasMirror);
+		el("first-net").textContent = this.hasRelay ? "" : noRelayText(this.hasMirror);
 		show("front");
 	}
 
@@ -204,6 +210,9 @@ export class App {
 	#net(r: NetReport): void {
 		this.status.net(r);
 		const x = r.refused, s = this.session;
+		if (r.relay === "on") dropNotice("relay-down");
+		if (r.relay === "down" && this.#relay !== "down" && s?.typed && navigator.onLine) notice("relay-down", RELAY_DOWN);
+		this.#relay = r.relay;
 		if (!x || !s?.typed || this.#toldRelay) return;
 		// Only for what the user started, not for a service of the system. One notice for each visit is enough: the status line stays.
 		this.#toldRelay = true;

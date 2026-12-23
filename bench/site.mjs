@@ -115,7 +115,7 @@ export async function visit({ env, dataDir, url, line: options, first, work }) {
 	const faults = [];
 	let browser;
 	try {
-		browser = await launch({ ...env, dataDir, flags: [line.flag] });
+		browser = await launch({ ...env, dataDir, flags: [line.flag, "--proxy-bypass-list=<-loopback>"] });
 		const { page } = browser;
 		page.listeners.push((method, p) => {
 			if (method === "Runtime.exceptionThrown") faults.push(p.exceptionDetails.exception?.description?.slice(0, 300) ?? p.exceptionDetails.text);
@@ -137,10 +137,17 @@ export async function visit({ env, dataDir, url, line: options, first, work }) {
 		let t0 = now();
 		await page.send("Page.navigate", { url });
 		if (first) {
-			mark("button", await until(page, 'document.body.dataset.view === "front" && document.querySelector("#start").getClientRects().length', "the start button", 120_000));
+			// The first page is one button, or a setup whose main button is all that a new user needs.
+			const shown = (at) => `[...document.querySelectorAll(${JSON.stringify(at)})].some((b) => b.getClientRects().length && !b.disabled)`, MAIN = "#setup button.main";
+			mark("button", await until(page, `document.body.dataset.view === "front" && ${shown("#start")} || document.body.dataset.view === "setup" && ${shown(MAIN)}`, "the first button", 120_000));
 			await sleep(500);
 			r.bytesBeforeClick = { site: site(), all: all() };
-			t0 = await click(page, "#start");
+			const setup = await page.evaluate("document.body.dataset.view") === "setup";
+			t0 = await click(page, setup ? MAIN : "#start");
+			if (setup) {
+				mark("setup", await until(page, `document.getElementById("setup").dataset.page === "ready" && ${shown(MAIN)}`, "the end of setup", 1_200_000));
+				await click(page, MAIN);
+			}
 		}
 		mark("prompt", await until(page, `document.body.dataset.view === "machine" && ${PROMPT}.test(${SCREEN})`, "the prompt", 600_000));
 		const answer = await command(page, "uname -srm", 300_000);

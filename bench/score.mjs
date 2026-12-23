@@ -4,6 +4,8 @@
 // and one line for it in a table.
 //
 //   node score.mjs [--url URL] [--rounds 3]       measure; writes score.json
+//   node score.mjs --url NEW --against OLD        both in turns on this machine;
+//                                                 exit 3 when NEW is worse
 //   node score.mjs add score.json --file SCORE.md   add the line; exit 3 when a
 //                                                 number is more than 10% worse
 //                                                 than the version before
@@ -12,6 +14,8 @@
 // 20 Mbit/s and 40 ms, with 40 s of rest; a later one with some work; and one
 // after the browser was closed 1 s after a write. It says when a version got
 // clearly worse. It is not a comparison with a verdict: that is series.mjs.
+// "Worse" is more than 10% and more than `least`: what two runs of the same
+// version differ by on a busy machine.
 //
 // Not in it yet: the systems beside Debian, desktop programs, a build with make
 // (the public image has no compiler), the network of the guest.
@@ -28,15 +32,15 @@ import { command, key, visit } from "./site.mjs";
 
 /** better: which direction is good. A "count" must reach its full number. */
 export const COLUMNS = [
-	{ id: "first", title: "first visit: click to answer, s", better: "less" },
-	{ id: "firstMb", title: "MB before it", better: "less" },
-	{ id: "later", title: "later visit: page to answer, s", better: "less" },
+	{ id: "first", title: "first visit: click to answer, s", better: "less", least: 1 },
+	{ id: "firstMb", title: "MB before it", better: "less", least: 1 },
+	{ id: "later", title: "later visit: page to answer, s", better: "less", least: 0.3 },
 	{ id: "wentOn", title: "later visits that went on", better: "count" },
-	{ id: "restMib", title: "memory at rest, MiB", better: "less" },
-	{ id: "keyMs", title: "key to screen, 95%, ms", better: "less" },
-	{ id: "loop", title: "shell loop, s", better: "less" },
-	{ id: "python", title: "python3, s", better: "less" },
-	{ id: "write", title: "write 20 MB + sync, s", better: "less" },
+	{ id: "restMib", title: "memory at rest, MiB", better: "less", least: 30 },
+	{ id: "keyMs", title: "key to screen, 95%, ms", better: "less", least: 10 },
+	{ id: "loop", title: "shell loop, s", better: "less", least: 0.3 },
+	{ id: "python", title: "python3, s", better: "less", least: 0.3 },
+	{ id: "write", title: "write 20 MB + sync, s", better: "less", least: 0.3 },
 	{ id: "kept", title: "files kept", better: "count" },
 	{ id: "failed", title: "failed units", better: "zero" },
 ];
@@ -118,7 +122,7 @@ const DATA = /<!-- score (\{.*\}) -->/;
 /** One line, and what is worse than in the last line of the same system. */
 export function line(score, before) {
 	const worse = [];
-	const cells = COLUMNS.map(({ id, title, better }) => {
+	const cells = COLUMNS.map(({ id, title, better, least = 0 }) => {
 		const v = score.values[id], old = before?.values[id];
 		if (better === "zero" && v > 0) worse.push(`${title}: ${v}`);
 		if (better === "count") {
@@ -128,7 +132,7 @@ export function line(score, before) {
 		}
 		if (better !== "less" || !(old > 0)) return show(v);
 		const change = v / old - 1;
-		if (change > 0.1) worse.push(`${title}: ${show(old)} to ${show(v)}`);
+		if (change > 0.1 && v - old > least) worse.push(`${title}: ${show(old)} to ${show(v)}`);
 		return `${show(v)} (${change < 0 ? "" : "+"}${(change * 100).toFixed(0)}%)`;
 	});
 	return { worse, text: `| ${score.date} | ${score.build} | ${score.system} | ${score.rounds} | ${cells.join(" | ")} | ${worse.length ? `**WORSE:** ${worse.join("; ")}` : before ? "ok" : "first line"} | <!-- score ${JSON.stringify({ system: score.system, build: score.build, values: score.values })} -->` };
@@ -145,7 +149,7 @@ export function add(score, file) {
 
 async function main() {
 	const { values: o, positionals } = parseArgs({ allowPositionals: true, options: {
-		url: { type: "string", default: "https://bunix.ajam.dev/" }, rounds: { type: "string", default: "3" }, profile: { type: "string", default: "L4" }, chrome: { type: "string" }, lock: { type: "string" }, file: { type: "string" },
+		url: { type: "string", default: "https://bunix.ajam.dev/" }, against: { type: "string" }, rounds: { type: "string", default: "3" }, profile: { type: "string", default: "L4" }, chrome: { type: "string" }, lock: { type: "string" }, file: { type: "string" },
 	} });
 	if (positionals[0] === "add") {
 		if (!positionals[1] || !o.file) throw new Error("usage: node score.mjs add score.json --file SCORE.md");
@@ -162,27 +166,36 @@ async function main() {
 	const profile = PROFILES[o.profile];
 	await guard();
 	if (profile.cpus) await keepAway(profile.cpus);
-	const rounds = [];
+	const rounds = [], others = [];
 	const t0 = now();
-	const { build } = await (await fetch(new URL("site.json", o.url))).json();
+	const buildOf = async (url) => (await (await fetch(new URL("site.json", url))).json()).build;
+	const build = await buildOf(o.url), other = o.against && await buildOf(o.against);
 	try {
 		for (let i = 0; i < Number(o.rounds); i++) {
-			const lock = await lockFile(o.lock ?? process.env.BENCH_LOCK ?? join(work, "bench.lock"), { pauseMs: 10_000 });
-			try {
-				rounds.push(await round({ chrome, profile, out, runDir: join(work, "run") }, o.url, i));
-			} finally {
-				await lock.release();
+			// In turns, and the first one changes: a machine that gets slower harms both.
+			const both = [[o.url, rounds, "this"], ...(other ? [[o.against, others, "the other"]] : [])];
+			for (const [url, list, name] of i % 2 ? both : both.reverse()) {
+				const lock = await lockFile(o.lock ?? process.env.BENCH_LOCK ?? join(work, "bench.lock"), { pauseMs: 10_000 });
+				try {
+					list.push(await round({ chrome, profile, out, runDir: join(work, "run") }, url, i));
+				} finally {
+					await lock.release();
+				}
+				console.log(`round ${i + 1}, ${name}: ${JSON.stringify(summary(list.slice(-1)))}`);
 			}
-			console.log(`round ${i + 1}: ${JSON.stringify(summary(rounds.slice(-1)))}`);
 		}
 	} finally {
 		await cleanUp();
 	}
-	if ((await (await fetch(new URL("site.json", o.url))).json()).build !== build) throw new Error("a new version was published during the test: start again");
+	if (await buildOf(o.url) !== build || (other && await buildOf(o.against) !== other)) throw new Error("a new version was published during the test: start again");
 	const score = { date: started.slice(0, 16).replace("T", " "), build, system: `${(await programVersion(chrome)).replace(/^Microsoft |^Google /, "").replace(/(\d+)\.[\d.]+/, "$1")}, ${process.platform === "win32" ? "Windows" : "Linux"}, ${o.profile}`, rounds: rounds.length, values: summary(rounds), raw: rounds };
+	const before = other ? { build: other, system: score.system, values: summary(others) } : undefined, { text, worse } = line(score, before);
+	if (before) Object.assign(score, { against: { ...before, raw: others }, worse });
 	writeFileSync(join(out, "score.json"), `${JSON.stringify(score, null, 1)}\n`, { flush: true });
-	console.log(`${line(score).text.replace(/ <!--.*/, "")}\n${((now() - t0) / 60_000).toFixed(1)} min; results: ${out}`);
-	return 0;
+	if (before) for (const { id, title } of COLUMNS) console.log(`score: ${title}: ${show(before.values[id])} to ${show(score.values[id])}`);
+	console.log(`${text.replace(/ <!--.*/, "")}\n${((now() - t0) / 60_000).toFixed(1)} min; results: ${out}`);
+	if (worse.length && before) console.log(`score: WORSE than ${other}: ${worse.join("; ")}`);
+	return worse.length && before ? 3 : 0;
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = await main();

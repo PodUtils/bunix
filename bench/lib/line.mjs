@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: 0BSD
 // A network line of a known speed between the browser and the Internet: an HTTP
-// proxy (CONNECT only) on this host. All of the browser goes through it, also
+// proxy on this host (CONNECT, and http for a site on this machine). All of the browser goes through it, also
 // its workers and WebSockets, which the network emulation of DevTools leaves
 // out in part. It counts the bytes of each host, as they are on the line: with
 // TLS and compression.
@@ -10,7 +10,7 @@
 // added to that of the real way to the server, which stays (realMs of each
 // host: the time of its connections). Not in the model: the slow start of TCP on
 // the added part, lost packets, and DNS. The browser cannot use HTTP/3 here.
-import { createServer } from "node:http";
+import { createServer, request } from "node:http";
 import { connect } from "node:net";
 import { now } from "./host.mjs";
 
@@ -70,18 +70,43 @@ export class Line {
 	}
 
 	async open() {
-		this.server = createServer((req, res) => res.writeHead(501).end());
+		this.server = createServer((req, res) => (this.offline ? req.destroy() : this.#plain(req, res)));
 		this.server.on("connect", (req, client, head) => (this.offline ? client.destroy() : this.#connect(req.url, client, head)));
 		await new Promise((done) => this.server.listen(0, "127.0.0.1", done));
 		this.flag = `--proxy-server=http://127.0.0.1:${this.server.address().port}`;
 		return this;
 	}
 
-	#connect(address, client, head) {
-		const [, host, port] = /^\[?(.*?)\]?:(\d+)$/.exec(address);
+	#count(host) {
 		const count = this.hosts.get(host) ?? { connections: 0, down: 0, up: 0, realMs: [] };
 		this.hosts.set(host, count);
 		count.connections++;
+		return count;
+	}
+
+	/** http without TLS, for a site on this machine: each request goes alone, and its answer over the same line. */
+	#plain(req, res) {
+		const url = new URL(req.url), count = this.#count(url.hostname), { "proxy-connection": _, ...headers } = req.headers;
+		this.up.send(Buffer.alloc(400), () => {
+			const out = request(url, { method: req.method, headers }, (r) => {
+				res.writeHead(r.statusCode, r.rawHeaders);
+				res.on("drain", () => this.#goOn(r, res));
+				r.on("data", (d) => this.#pass(this.down, d, res, r, (n) => {
+					count.down += n;
+					this.lastAt = count.lastAt = now();
+				}));
+				r.on("end", () => this.down.send(Buffer.alloc(1), () => res.end()));
+				r.on("error", () => res.destroy());
+			});
+			out.on("error", () => res.destroy());
+			res.on("close", () => out.destroy());
+			req.pipe(out);
+		});
+	}
+
+	#connect(address, client, head) {
+		const [, host, port] = /^\[?(.*?)\]?:(\d+)$/.exec(address);
+		const count = this.#count(host);
 		const asked = now();
 		const server = connect({ host, port: Number(port), noDelay: true });
 		client.setNoDelay(true);

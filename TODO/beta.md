@@ -193,8 +193,8 @@ can compile too. The start waits for all packs.
 ## Premise
 
 * Read before the first version: `app/src/session.ts`.
-* Built: a first version came with the move (`T-002`). The part that owns it
-  closes the entry with the commands of Prove.
+* Built: `aot/about.mjs` reads the id of a pack and of a kernel, and says if they
+  fit. The build of the site refuses a pack that does not fit (`app/pack.ts`).
 * The work belongs to the part: aot, app.
 
 ## Approach
@@ -898,7 +898,7 @@ node app/test/e2e.ts files
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -908,7 +908,8 @@ node app/test/e2e.ts files
 
 ## Premise
 
-* A code audit found them. They are not checked.
+* A code audit found them. Point 1 is repaired: the builder makes a new
+  directory of its own, and removes nothing of others. Point 2 is not checked.
 * The work belongs to the part: aot, desktop.
 
 ## Approach

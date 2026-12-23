@@ -47,7 +47,10 @@ def one(a, seed):
     sh(sys.executable, os.path.join(HERE, "gen.py"), str(seed), g, ok=True)
     node = ("node", "--experimental-wasm-branch-hinting", os.path.join(AOT, "run.mjs"))
     r = sh("timeout", "60", *node, "--ref", a.harness, g)
+    if "[run] status=" not in r.stdout:
+        raise RuntimeError(f"program {seed}: the reference did not run: {r.stdout[-2000:]}")
     if r.returncode:
+        shutil.rmtree(d)
         return seed, "bad program", r.stdout.strip().splitlines()[:1], 0
     words, bad = 0, []
     prof = os.path.join(d, "prof.json")
@@ -89,6 +92,8 @@ def main():
             if what != "same":
                 print(f"program {seed}: {what}", *info, sep="\n  ", flush=True)
     print(n, f"{words} instructions compared")
+    if sum(n.values()) != a.last - a.first + 1 or not words or n.get("bad program", 0) * 5 > sum(n.values()):
+        sys.exit("too few programs were compared")
     sys.exit(bool(n.get("different")))
 
 

@@ -3,7 +3,8 @@
 // page finds its work itself, from the address and from the test server.
 
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -14,18 +15,20 @@ export class Chrome {
 	readonly profile: string;
 	readonly child: ChildProcess;
 	log = "";
+	#tmp: string;
 
 	constructor(profile: string, url: string, args: string[] = [], binary = CHROME) {
 		this.profile = profile;
-		const tmp = join(profile, "tmp");
-		mkdirSync(tmp, { recursive: true });
+		mkdirSync(profile, { recursive: true });
+		// A short path: the browser makes a socket there, and the name of a socket has at most 108 bytes.
+		this.#tmp = mkdtempSync(join(tmpdir(), "c-"));
 		// A profile that a killed browser left has the lock of that browser.
 		for (const n of ["SingletonLock", "SingletonCookie", "SingletonSocket", "DevToolsActivePort"]) rmSync(join(profile, n), { force: true });
 		this.child = spawn(binary, [
 			`--user-data-dir=${profile}`, "--headless=new", "--no-sandbox", "--no-first-run", "--disable-gpu", "--disable-dev-shm-usage",
 			"--disable-component-update", "--disable-background-networking", "--disable-sync", "--no-default-browser-check", "--password-store=basic",
 			"--remote-debugging-port=0", ...args, url,
-		], { detached: true, stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, TMPDIR: tmp } });
+		], { detached: true, stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, TMPDIR: this.#tmp } });
 		this.child.stderr!.on("data", (b) => { this.log = (this.log + b).slice(-4000); });
 	}
 
@@ -42,6 +45,7 @@ export class Chrome {
 		await gone;
 		// The other processes of the group have the files open until they end.
 		while (this.#processes().length) await sleep(5);
+		rmSync(this.#tmp, { recursive: true, force: true });
 	}
 
 	/** End the browser as a user does. */

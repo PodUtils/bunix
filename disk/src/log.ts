@@ -3,7 +3,7 @@
 // buffer, makes them durable, and keeps the map current. The collector has a
 // second head for its copies.
 
-import { writeFully, type SyncFile } from "./backend.ts";
+import { isFull, writeFully, type SyncFile } from "./backend.ts";
 import { Codec } from "./codec.ts";
 import {
 	BLOCK, CLUSTER, CLUSTER_BLOCKS, DATA, EPOCH, HEADER, LINK, LZ4, MAX_RECORD, RAW, SUPER_SLOT, TRIM, UNIT, UNIT_BITS,
@@ -82,7 +82,7 @@ export class Store {
 	sinceCkpt = 0;
 	/** The newest flush on a different thread, until it is complete. */
 	#later: Promise<unknown> | null = null;
-	/** A flush on a different thread failed. The host can say that the next one is good, but the data is lost: no flush completes again. */
+	/** A flush failed. The host can say that the next one is good, but the data is perhaps lost: no flush completes again. */
 	#lost: unknown = null;
 	readonly stats: LogStats = { guestBytes: 0, fileBytes: 0, copyBytes: 0, ckptBytes: 0, fileWrites: 0, fileFlushes: 0, records: 0, trims: 0, checkpoints: 0, reclaimed: 0 };
 
@@ -284,20 +284,21 @@ export class Store {
 		if (this.#lost) throw this.#lost;
 		for (const s of set) {
 			const f = this.segs.get(s)!;
-			this.stats.fileFlushes++;
-			set.delete(s);
 			if (!f.flushLater) {
-				f.flush();
+				this.#flushFile(s);
+				set.delete(s);
 				continue;
 			}
+			this.stats.fileFlushes++;
+			set.delete(s);
 			flushing.set(s, (flushing.get(s) ?? 0) + 1);
 			const wait = f.flushLater().then(() => {
 				const n = flushing.get(s)! - 1;
 				if (n) flushing.set(s, n);
 				else flushing.delete(s);
-			});
+			}, (e) => { throw this.#fail(e); });
 			// The caller can have an error of its own before it waits for this one.
-			wait.catch((e) => { this.#lost ??= e; });
+			wait.catch(() => {});
 			waits.push(wait);
 		}
 		return waits;
@@ -312,10 +313,23 @@ export class Store {
 	#flush(set: Set<number>): void {
 		if (this.#lost) throw this.#lost;
 		for (const s of set) {
-			this.segs.get(s)!.flush();
-			this.stats.fileFlushes++;
+			this.#flushFile(s);
 			set.delete(s);
 		}
+	}
+
+	#flushFile(s: number): void {
+		this.stats.fileFlushes++;
+		try {
+			this.segs.get(s)!.flush();
+		} catch (e) {
+			throw this.#fail(e);
+		}
+	}
+
+	#fail(e: unknown): unknown {
+		// A full host is not a reason to wait here: the host accepted the data before.
+		return this.#lost ??= isFull(e) ? new Error("a flush failed: the host is full", { cause: e }) : e;
 	}
 
 	/** Write the next superblock and make it durable. */

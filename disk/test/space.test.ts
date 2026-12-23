@@ -117,6 +117,17 @@ test("an error of a flush on the other thread is never lost", async () => {
 	await assert.rejects(async () => d.write(0, [dataOf(2, 0, 1)]), bad);
 });
 
+test("a flush that fails in the housekeeping is an error for the next flush of the guest", async () => {
+	const { d } = await fresh(), bad = Object.assign(new Error("lost"), { name: "InvalidStateError" }), f = d.store.log.file!;
+	await d.write(0, [dataOf(1, 0, 1)]);
+	const flush = f.flush;
+	f.flush = () => { throw bad; };
+	const work = d.keeper.checkpoint().catch((e) => e);
+	f.flush = flush;
+	assert.throws(() => d.flush(), bad);
+	assert.equal(await work, bad);
+});
+
 test("host flushes for each guest flush", async () => {
 	const { d } = await fresh(), flushes = async (fn: () => unknown) => {
 		const n = d.info().fileFlushes!;

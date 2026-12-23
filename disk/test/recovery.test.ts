@@ -87,23 +87,41 @@ test("a torn tail: the records before the damage stay, the rest goes", async (t)
 });
 
 test("records of a lost session never come back", async () => {
+	const noise = (seed: number): Uint8Array => {
+		const r = random(seed);
+		return new Uint8Array(BLOCK).map(() => r() * 256);
+	};
+	const block = async (d: SegDisk, b: number): Promise<Uint8Array> => {
+		const out = new Uint8Array(BLOCK);
+		await d.read(b * BLOCK, [out]);
+		return out;
+	};
 	const { dir, d } = await fresh();
-	await put(d, 1, 0);
+	await d.write(0, [noise(1)]);
 	await d.flush();
 	const { name, at } = tail(d);
-	// Session 2 writes to the same place, and a cut keeps its second record but not its first one.
-	await put(d, 2, 1);
-	await put(d, 3, 2);
-	await d.flush();
 	dir.kill();
-	dir.damage(name, at + 8);
+	// Session 2 writes an EPOCH record and two records. A cut keeps all but the EPOCH, so the session is void.
 	const b = await SegDisk.open(dir.mount(), OPTS);
-	assert.deepEqual((await contents(b)).slice(0, 3), [1, 0, 0]);
-	// Session 3 writes one record of the same length: the old second record is directly behind it.
-	await put(b, 4, 1);
+	await b.write(BLOCK, [noise(2)]);
+	await b.write(2 * BLOCK, [noise(3)]);
 	await b.flush();
 	dir.kill();
-	assert.deepEqual((await contents(await SegDisk.open(dir.mount(), OPTS))).slice(0, 3), [1, 4, 0]);
+	dir.damage(name, at + 8);
+	// Session 3 cuts the void records off, but this truncate never reaches the medium.
+	const host = dir.mount(), open = host.open;
+	host.open = async (n, create) => Object.assign(await open(n, create), n === name ? { truncate: () => {} } : {});
+	const c = await SegDisk.open(host, OPTS), zero = new Uint8Array(BLOCK);
+	assert.deepEqual([await block(c, 1), await block(c, 2)], [zero, zero]);
+	// It writes an EPOCH and one record of the same length. The second record of session 2 is directly behind it, with the correct sequence number.
+	await c.write(BLOCK, [noise(4)]);
+	c.store.drain(c.store.log);
+	assert.equal(tail(c).name, name);
+	dir.kill();
+	const e = await SegDisk.open(dir.mount(), OPTS);
+	assert.deepEqual(await block(e, 0), noise(1));
+	assert.deepEqual(await block(e, 1), noise(4));
+	assert.deepEqual(await block(e, 2), zero, "a record of the void session is there again");
 });
 
 test("damaged checkpoints", async (t) => {

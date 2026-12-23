@@ -85,6 +85,23 @@ async function run(op: string, to: string): Promise<unknown> {
 		}
 		return at;
 	}
+	if (op === "damage-image") {
+		// One wrong byte in each of 40 places of the kept image, over all of it.
+		const out: [string, number][] = [];
+		for await (const [name] of await (await root()).getDirectoryHandle("images") as unknown as AsyncIterable<[string]>) {
+			const f = await openWait(await opfsDir(`images/${name}`, BUCKET), "chunks", 15_000), size = f.getSize(), b = new Uint8Array(1);
+			for (let i = 0; i < 40; i++) {
+				const at = Math.floor(size / 40 * i) + 12_345;
+				if (f.read(b, { at }) !== 1) continue;
+				b[0]! ^= 0x10;
+				f.write(b, { at });
+			}
+			f.flush();
+			f.close();
+			out.push([name.slice(0, 8), size]);
+		}
+		return out;
+	}
 	if (op === "remove") return remove();
 	if (op === "dump") return dump(to);
 	if (op === "fill") return fill(new URL("copy", to).href);

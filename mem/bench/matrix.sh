@@ -4,7 +4,7 @@
 # Set LOCK to a file that the timed runs of all users of this host share.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
-run() { flock "${LOCK:?set LOCK}" nice -n 15 node "$here/memory.ts" "$@" || echo "FAILED $1"; rm -rf "$WORK/bench-$1"; }
+run() { flock "${LOCK:?set LOCK}" nice -n 15 timeout 200 node "$here/memory.ts" "$@" || echo "FAILED $1"; rm -rf "$WORK/bench-$1"; }
 steps=boot,usr,tmpfs,compact
 for spec in ${SPECS:-"256:&zram=1" "256:&zram=1&zswap=1" "384:&zram=1" "384:" "512:&zram=1" "512:"}; do
 	mem=${spec%%:*} opts=${spec#*:}

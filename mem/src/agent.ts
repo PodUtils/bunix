@@ -26,6 +26,7 @@ const SCRIPT = `while read c a; do
 case $c in
 m) while read -r l; do echo "$l"; done </proc/meminfo; echo .;;
 d) echo 1 >/proc/sys/vm/drop_caches; echo .;;
+s) for f in /proc/[0-9]*/stat; do read -r l <$f && case \${l##*) } in [Tt]*) echo "$l";; esac; done; echo .;;
 esac; done 2>/dev/null`;
 
 export class GuestAgent {
@@ -75,10 +76,19 @@ export class GuestAgent {
 		await this.#ask("d");
 	}
 
+	/** The programs that are stopped (Ctrl-Z, SIGSTOP) or that a debugger holds, as "name[pid]". */
+	async stopped(): Promise<string[]> {
+		return parseStopped(await this.#ask("s"));
+	}
+
 	stop(): void {
 		void this.#w.close().catch(() => {});
 		void this.#r.cancel().catch(() => {});
 	}
+}
+
+export function parseStopped(text: string): string[] {
+	return [...text.matchAll(/^(\d+) \((.*)\) [Tt] /gm)].map((m) => `${m[2]}[${m[1]}]`);
 }
 
 export function parseMeminfo(text: string): GuestMem {

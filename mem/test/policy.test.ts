@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: 0BSD
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseMeminfo } from "../src/agent.ts";
+import { parseMeminfo, parseStopped } from "../src/agent.ts";
 import { GuestLink, HostLink } from "../src/netlink.ts";
 import { decide, DEFAULT_POLICY, type PolicyInput } from "../src/policy.ts";
 
@@ -69,4 +69,10 @@ test("frames keep their order over a change of the guest, and none is lost", asy
 	assert.deepEqual(toCard, toCard.map((_, i) => i));
 	assert.equal(toCard.length, sent);
 	assert.equal(host.dropped, 0);
+});
+
+test("stopped programs", () => {
+	const t = "1 (init) S 0 1\n131 (sh) T 1 131\n140 (a) b (c) t 1 140\n141 (T) S 1 141\n";
+	assert.deepEqual(parseStopped(t), ["sh[131]", "a) b (c[140]"]);
+	assert.deepEqual(parseStopped(""), []);
 });

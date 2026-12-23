@@ -277,6 +277,10 @@ export class Vm {
 	async freeze(signal?: AbortSignal): Promise<FreezeReport> {
 		if (this.frozen) throw new Error("the machine is frozen");
 		const t0 = performance.now();
+		// The kernel cannot park a stopped program: it would hold the whole
+		// guest for 2 s and then give up. So ask first, which costs 1 ms.
+		const stopped = await Promise.race([this.#agent?.stopped().catch(() => []), new Promise<string[]>((r) => setTimeout(r, 1000, []))]);
+		if (stopped?.length) throw new Error(`snapshot: ${stopped.join(", ")} is stopped, and this kernel cannot save a stopped program`);
 		this.#agent?.stop();
 		this.#agent = null;
 		for (let tries = 1; ; tries++) {
@@ -287,7 +291,10 @@ export class Vm {
 				this.#link?.resume();
 				this.#snap.clear();
 				// A request was in flight, or a task did not park: the guest needs a moment.
-				if (tries < 5 && !signal?.aborted && /in flight|did not park|errno/.test((e as Error)?.message)) {
+				// A task that did not park held the guest for 2 s, so that is tried only once more.
+				const why = (e as Error)?.message ?? "";
+				const most = /:[Tt] did not park/.test(why) ? 1 : /did not park/.test(why) ? 2 : /in flight|errno/.test(why) ? 5 : 1;
+				if (tries < most && !signal?.aborted) {
 					await new Promise((r) => setTimeout(r, 50 * tries));
 					continue;
 				}

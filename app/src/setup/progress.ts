@@ -9,7 +9,7 @@ import { Messages, TroubleBox, type Trouble } from "./asking.ts";
 import { h } from "./dom.ts";
 import { drawFrame, pagesOf, plain, type Page } from "./frame.ts";
 import { desktopPicture, terminalPicture } from "./pictures.ts";
-import { installs, STATES, type SetupRecord, type State } from "./state.ts";
+import { checks, STATES, type SetupRecord, type State } from "./state.ts";
 import { featureWords, list, text, time, upper } from "./words.ts";
 
 type Shown = keyof typeof text.states;
@@ -48,7 +48,7 @@ export class Progress {
 	show(before: { done: number; all: number } | null = null): void {
 		const t = text.progress, list = SHOWN.filter((s) => {
 			if (s === "settings") return this.#sets;
-			if (s === "checking") return installs(this.recipe);
+			if (s === "checking") return checks(this.recipe);
 			if (s === "features" || s === "packages" || s === "commands") return !!this.recipe[s]?.length;
 			return true;
 		});

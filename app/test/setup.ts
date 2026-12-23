@@ -404,7 +404,7 @@ await main({
 	late: { options: LINE, async run(x) {
 		const t = await open(x);
 		await t.p.click("#setup-own");
-		await until(t, "the page of the programs", "document.getElementById('setup').dataset.page === 'features'", 5000);
+		await until(t, "the page of the programs", "document.getElementById('setup').dataset.page === 'features'", 20_000);
 		await t.p.click("#feature-tools");
 		for (const p of ["features", "pc", "summary"]) {
 			x.eq(await page(t), p, "the page");

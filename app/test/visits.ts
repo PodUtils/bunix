@@ -5,7 +5,7 @@
 //
 //   node app/test/visits.ts [ROUNDS]      OUT: the site of one system
 import assert from "node:assert/strict";
-import { rmSync } from "node:fs";
+import { drop } from "../../mem/test/leftovers.ts";
 import { Chrome, profile, sleep, Tab, TestSite } from "./site.ts";
 
 /** The prompt of any shell. */
@@ -60,7 +60,7 @@ async function plain(out: string) {
 	} finally {
 		await browser?.close();
 		await s.stop();
-		rmSync(dir, { recursive: true, force: true });
+		drop(dir);
 	}
 }
 
@@ -84,7 +84,7 @@ for (const [name, line] of Object.entries(LINES)) {
 	const first: number[] = [], bytes: number[] = [], later: number[] = [], how = new Set<string>();
 	let memory = "";
 	for (let i = 0; i < rounds; i++) {
-		const s = await new TestSite({ ...line, brotli: true }).start(), dir = profile(`visits-${process.pid}`);
+		const s = await new TestSite({ ...line, brotli: true }).start(), dir = profile("visits");
 		let b = await Chrome.launch(dir);
 		try {
 			let t = await Tab.open(b, s, `globalThis.bunixTest = { session: { background: false } }`);
@@ -108,7 +108,7 @@ for (const [name, line] of Object.entries(LINES)) {
 		} finally {
 			await b.close();
 			await s.stop();
-			rmSync(dir, { recursive: true, force: true });
+			drop(dir);
 		}
 	}
 	console.log(`${name}: click to the first answer ${(median(first) / 1000).toFixed(1)} s (${first.map((x) => (x / 1000).toFixed(1)).join(" ")}), ${(median(bytes) / 1e6).toFixed(1)} MB; later visit ${(median(later) / 1000).toFixed(1)} s (${later.map((x) => (x / 1000).toFixed(1)).join(" ")}); ${memory}; ${[...how].join(", ")}`);

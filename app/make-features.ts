@@ -14,10 +14,10 @@
 // the internet for the guest (config.json of the site).
 
 import { renameSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { drop } from "../mem/test/leftovers.ts";
 import { found, type Found } from "./features-found.ts";
 import { Chrome, need, sleep } from "./test/chrome.ts";
-import { Tab, TestSite } from "./test/site.ts";
+import { profile, Tab, TestSite } from "./test/site.ts";
 import { sameList, selectionFor, type LayerSystem, type Selection } from "./systems/layers.ts";
 import type { Feature } from "./src/release.ts";
 import { packages, selectionHash, sourceHash, type FeatureResults, type Package } from "./systems.ts";
@@ -30,10 +30,9 @@ const sourceOf = ({ layer: _l, packs: _p, bytes: _b, space: _s, seconds: _t, ...
 
 /** Set a machine up with these features. The result is what each one cost. */
 async function set(s: TestSite, p: Package, features: string[], selection: Selection | null): Promise<Record<string, Found>> {
-	const profile = join(work, `features-profile-${process.pid}`);
-	rmSync(profile, { recursive: true, force: true });
+	const dir = profile("feature-trial");
 	await s.start();
-	const b = await Chrome.launch(profile);
+	const b = await Chrome.launch(dir);
 	try {
 		const t = await Tab.open(b, s);
 		await t.waitView("setup");
@@ -74,7 +73,7 @@ async function set(s: TestSite, p: Package, features: string[], selection: Selec
 	} finally {
 		await b.close();
 		await s.stop();
-		rmSync(profile, { recursive: true, force: true });
+		drop(dir);
 	}
 }
 

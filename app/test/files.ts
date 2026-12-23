@@ -74,6 +74,7 @@ async function saved(x: Bench): Promise<{ t: Tab; small: string; whole: string; 
 /** Another browser of another person. */
 async function elsewhere(x: Bench): Promise<Tab> {
 	await x.b.close();
+	rmSync(x.dir, { recursive: true, force: true });
 	(x as { dir: string }).dir = `${x.dir}-2`;
 	rmSync(x.dir, { recursive: true, force: true });
 	await x.browser();
@@ -86,7 +87,7 @@ const drop = (...files: string[]) => files.forEach((f) => rmSync(f, { force: tru
 const BAD = /^This file is not a complete saved Linux/;
 
 /** Fail only the final directory sync in the import worker. The disk still has room. */
-async function fullDuringImport(x: Bench, t: Tab, file: string): Promise<void> {
+async function fullDuringImport(x: Bench, t: Tab, file: string, tree: string): Promise<void> {
 	const first = x.s.options.first, path = "/test-image-quota.js", seen = "/test-image-quota-seen";
 	const worker = `/p/${readSite(x.s.dir).site.build}/files-worker.js`;
 	x.s.options.first = (req, res, url) => {
@@ -96,7 +97,7 @@ async function fullDuringImport(x: Bench, t: Tab, file: string): Promise<void> {
 			import ${JSON.stringify(worker)};
 			const get = FileSystemDirectoryHandle.prototype.getDirectoryHandle;
 			FileSystemDirectoryHandle.prototype.getDirectoryHandle = async function(name, options) {
-				if (options?.create && name.startsWith("churn-")) {
+				if (this.name === ${JSON.stringify(tree)} && options?.create && name.startsWith("churn-")) {
 					await fetch(${JSON.stringify(seen)});
 					throw new DOMException("full", "QuotaExceededError");
 				}
@@ -232,7 +233,8 @@ await main({
 		await open(t, a.small);
 		await wait(async () => /version of the system that this site does not have/.test(await said(t)), "the answer to a small file on a site that never had the image");
 		x.eq(await places(t), 0, "machines after that");
-		await fullDuringImport(x, t, a.whole);
+		const original = readSite(now);
+		await fullDuringImport(x, t, a.whole, original.release.parts[original.system.image]!.tree!);
 		await open(t, a.whole);
 		let r = await t.waitRunning();
 		x.eq(r.how, "booted", "it starts from its disk");

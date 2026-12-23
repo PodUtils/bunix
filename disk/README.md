@@ -151,7 +151,13 @@ and at once after `retry()`. Reads continue to work.
   until the system has written its cache (up to 30 seconds on Linux).
 * The browser must have `FileSystemSyncAccessHandle` (Chromium, in a
   dedicated worker). The second handle for flushes needs the mode
-  `readwrite-unsafe`; without it, a flush stops the thread of the disk.
+  `readwrite-unsafe`, and its worker starts from a `blob:` URL, which the
+  content security policy of the page must permit. Without them, a flush
+  always stops the thread of the disk.
+* The log heads and the reserve take quota in addition to the data: after a
+  package install and its removal, the browser counted 419 MiB for 252 MiB of
+  stored data. On a file system with sparse files, most of the difference is
+  not on the medium (the files took 255 MiB).
 * An error of the medium that is not a full host stops all writes. The data
   that is already durable stays readable.
 * If both checkpoints are damaged, the disk does not open. There is no repair

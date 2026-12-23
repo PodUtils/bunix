@@ -253,6 +253,8 @@ export class Machine extends EventTarget {
 	}
 
 	#flushInput(): void {
+		// A repeated close must see input that came after the first request.
+		if (this.#end) return;
 		for (const data of this.#input.splice(0)) this.#worker?.postMessage({ t: "write", data } satisfies ToVm);
 	}
 
@@ -346,6 +348,8 @@ export class Machine extends EventTarget {
 	 * the save of the last one is the newest state, and the next one waits.
 	 */
 	saveNow(ms: number): boolean {
+		// The worker cannot save input that still waits on the page. All else is saved, but the answer is no.
+		const all = !this.#input.length;
 		if (!this.#end || this.#end.worker !== this.#worker || Atomics.load(this.#end.done, 0) === 2) {
 			const between = !this.#worker && this.state === "suspended";
 			if (!between && !this.#worker || !["starting", "running", "freezing", "frozen", "parked", "suspended"].includes(this.state) || !globalThis.crossOriginIsolated) return false;
@@ -359,7 +363,7 @@ export class Machine extends EventTarget {
 		}
 		const { done } = this.#end;
 		for (const end = performance.now() + ms; !Atomics.load(done, 0) && performance.now() < end;);
-		return Atomics.load(done, 0) === 1;
+		return all && Atomics.load(done, 0) === 1;
 	}
 
 	/** The page ends now: saveNow() was called, and goOn() was not. */
@@ -375,6 +379,7 @@ export class Machine extends EventTarget {
 		clearTimeout(end.timer);
 		if (end.worker === this.#worker) end.worker?.postMessage({ t: "go-on" } satisfies ToVm);
 		end.over.resolve();
+		if (this.state === "running" || this.state === "parked" && !this.#leaving) this.#flushInput();
 	}
 
 	/** Give the RAM of a frozen or parked machine back: -> suspended. */

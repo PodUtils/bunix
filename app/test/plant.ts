@@ -60,6 +60,7 @@ const FAULTS: Fault[] = [
 	{ what: "a new worker does not wait for the end of the page", file: "mem/src/machine.ts", from: "while (this.#end) await this.#end.over.promise;", to: "", test: e2e("leave"), says: /FAIL leave.*between two workers/ },
 	{ what: "the saved memory of a Linux that turned off stays", file: "app/src/session.ts", from: "if (clean) await this.o.machines.dropMemory(this.record.id)", to: "if (clean) await Promise.resolve()", test: unit("session"), says: /✖ a restart of the page starts again/ },
 	{ what: "a record that another tab writes now is not there", file: "app/src/machines.ts", from: "if (tries > 20 || !missing(e) &&", to: "if (missing(e)) return null; if (tries > 0 || !missing(e) &&", test: e2e("tabs"), says: /FAIL tabs.*is written now is there/ },
+	{ what: "a page that ends while the machine wakes does not save it", file: "app/src/session.ts", from: "!(this.#fresh && this.state === \"starting\")", to: "this.state !== \"starting\"", test: unit("session"), says: /✖ a page that ends while/ },
 ];
 
 const here = import.meta.dirname, repo = join(here, "../.."), work = need("WORK"), root = join(need("TEST_WORK"), "plant");

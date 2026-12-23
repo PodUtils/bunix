@@ -6,11 +6,16 @@
 import { faultOf, type Code, type Fault } from "../../../mem/src/codes.ts";
 
 export type Answer = "again" | "skip";
+/** What the guest says about its refusal (Refusal in guest.ts). */
+export interface Refused {
+	steps?: string[];
+	needed?: string[];
+}
 export interface Asks {
 	/** The work goes on by itself later. Null: it goes on now. */
 	waits(why: Fault | null): void;
 	/** `without` names an optional feature or the settings. */
-	ask(why: Fault & { steps?: string[]; tested?: boolean }, without: string | null, operation?: string): Promise<Answer>;
+	ask(why: Fault & Refused & { tested?: boolean }, without: string | null, operation?: string): Promise<Answer>;
 	log(line: string): void;
 }
 
@@ -48,13 +53,14 @@ export async function patiently<T>({ view, stop, pause, what, tested }: Patience
 				await pause(Math.min(60_000, 2000 * 2 ** waits++), stop);
 				continue;
 			}
-			// A full drive does not get better by itself.
-			if (f.code !== "disk-full" && !PASSES.includes(f.code) && tries++ < TRIES) {
+			const { steps, needed } = e as Refused;
+			// A full drive does not get better by itself, and a program that others need stays needed.
+			if (f.code !== "disk-full" && !needed?.length && !PASSES.includes(f.code) && tries++ < TRIES) {
 				await pause(1000, stop);
 				continue;
 			}
 			view.waits(null);
-			if (await view.ask({ ...f, steps: (e as { steps?: string[] }).steps, tested }, without, what) === "skip" && without) return null;
+			if (await view.ask({ ...f, steps, needed, tested }, without, what) === "skip" && without) return null;
 			tries = 1;
 			waits = 0;
 		}

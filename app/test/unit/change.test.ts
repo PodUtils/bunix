@@ -6,6 +6,7 @@ import type { Machine } from "../../../mem/src/machine.ts";
 import type { MachineRecord } from "../../src/machines.ts";
 import type { Feature, System } from "../../src/release.ts";
 import { packagesOnlyOf, planChange, runChange, type Change } from "../../src/setup/change.ts";
+import { Refusal } from "../../src/setup/guest.ts";
 import { PLAIN } from "../../src/setup/recipe.ts";
 
 const feature = (packages: string[], needs: string[] = []): Feature => ({ group: "code", needs, packages, layer: null, packs: [], bytes: 1, space: 1, seconds: 1, check: ["true"] });
@@ -30,7 +31,7 @@ function world(o: { change?: Change; has?: string[]; bad?: string; packages?: st
 		did, writes, stop, machine, get record() { return record; },
 		beforeWrite: (_x: Partial<MachineRecord>) => {},
 		beforeGuest: (_op: string) => {},
-		answer: (_code: string, _id: string | null): "again" | "skip" => "skip",
+		answer: (_code: string, _id: string | null, _needed?: string[]): "again" | "skip" => "skip",
 		go: (change: Change) => runChange({
 			system, record: () => record, machine: () => machine as Machine, stop: stop.signal, pause: async () => {},
 			set: async (x: Partial<MachineRecord>) => {
@@ -40,7 +41,7 @@ function world(o: { change?: Change; has?: string[]; bad?: string; packages?: st
 			},
 			view: {
 				waits() {}, log() {}, step() {}, part() {}, line() {},
-				ask: async (f, id) => w.answer(f.code, id),
+				ask: async (f, id) => w.answer(f.code, id, f.needed),
 			},
 			ops: {
 				can: () => true,
@@ -149,4 +150,12 @@ test("removing a program keeps packages chosen separately in the setup file", as
 
 test("the release dependencies determine removal order for any recorded feature order", () => {
 	assert.deepEqual(planChange(all, ["web", "python"], []), { add: [], remove: ["web", "python"] });
+});
+
+test("a program that another one of the user needs stays, and the question comes at once with the names", async () => {
+	const w = world({ has: ["python"] }), asked: unknown[] = [];
+	w.beforeGuest = () => { throw new Refusal({ op: "remove", ok: false, ms: 1, faults: [{ step: "remove", code: "needed", exit: 1 }], needed: ["client"] }); };
+	w.answer = (code, id, needed) => (asked.push([code, id, needed]), "skip");
+	const end = await w.go({ add: [], remove: ["python"] });
+	assert.deepEqual([asked, end.kept, w.did.length, w.record.features], [[["guest-refused", "python", ["client"]]], ["python"], 1, ["python"]]);
 });

@@ -76,7 +76,7 @@ export function asking(show: (x: Trouble | null) => void, line: (s: string) => v
 			if (operation === "command") reason = "The command stopped before setup could mark it as done. It may already have changed files. Try again to run the command again.";
 			else if (PASSES.includes(f.code)) reason = t.gaveUp;
 			else if (!full && id) {
-				if (operation === "remove") reason = `Linux couldn't remove "${title}". You can keep it and continue.`;
+				if (operation === "remove") reason = f.needed?.length ? t.needed(title, f.needed) : t.notRemoved(title);
 				else if (id === "settings") reason = t.settings(f.steps ?? []);
 				else reason = (f.tested ? t.tested : t.feature)(title);
 			}

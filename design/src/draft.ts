@@ -159,7 +159,7 @@ export function clothOf({ system = "debian", desktop = true, features = [], name
 	}
 	for (const f of new Set(features)) {
 		if (f === "desktop") continue;
-		const { dye, weave } = FEATURES[f] ?? OTHER;
+		const { dye, weave } = Object.hasOwn(FEATURES, f) ? FEATURES[f]! : OTHER;
 		add("programs", 1, "plain", "linen", f);
 		add("programs", 6, weave, dye, f);
 	}

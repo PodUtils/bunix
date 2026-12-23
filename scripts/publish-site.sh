@@ -3,8 +3,11 @@
 # Bring a tested site to https://bunix.ajam.dev, from a PC that wrangler and
 # gh know.
 #
-#   scripts/publish-site.sh [RUN]     RUN: a green run of site.yml on main.
-#                                     Default: the newest one
+#   scripts/publish-site.sh [RUN]       RUN: a green run of site.yml on main.
+#                                       Default: the newest one
+#   scripts/publish-site.sh --back RUN  go back to an earlier public version, at
+#                                       any time: from the store, with no
+#                                       comparison (steps 4 and 5)
 #
 # 1. The workflow compare.yml: later visits must be as quick and as reliable
 #    as on the site that is up, and 20 new machines must run with no failed
@@ -23,7 +26,9 @@ set -eu
 
 cd "$(dirname "$0")/.."
 repo=PodUtils/bunix
-[ "$#" -le 1 ] || { sed -n '3,18s/^# \{0,1\}//p' "$0" >&2; exit 64; }
+back=0
+[ "${1:-}" != --back ] || { back=1; shift; }
+case "$back$#" in 00 | 01 | 11) ;; *) sed -n '3,24s/^# \{0,1\}//p' "$0" >&2; exit 64 ;; esac
 run=${1:-$(gh run list -R $repo -w site.yml -b main -s success -L 1 --json databaseId --jq '.[0].databaseId')}
 [ -n "$run" ] || { echo "publish-site: site.yml has no green run on main" >&2; exit 1; }
 commit=$(sh scripts/check-run.sh "$run")
@@ -31,15 +36,16 @@ commit=$(sh scripts/check-run.sh "$run")
 git fetch -q origin main
 [ -z "$(git status --porcelain)" ] && [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || { echo "publish-site: this checkout is not a clean main" >&2; exit 1; }
 mkdir -p .work
-mkdir .work/publish.lock 2>/dev/null || { echo "publish-site: another one runs here (.work/publish.lock)" >&2; exit 1; }
-dir=$(mktemp -d)
+mkdir .work/publish.lock 2>/dev/null || { echo "publish-site: another one runs here, or was stopped hard (then remove .work/publish.lock)" >&2; exit 1; }
+dir=
 trap 'rm -rf "$dir"; rmdir .work/publish.lock' EXIT
+dir=$(mktemp -d)
 echo "publish-site: run $run, commit $commit"
 
 # start WORKFLOW [ARGS]: dispatch it, and print the id of exactly that run:
 # the mark is in its title.
 start() {
-	mark="$(date +%s)-$$"
+	mark="$(date +%s)-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')"
 	gh workflow run -R $repo --ref main "$@" -f "mark=$mark" >/dev/null || return 1
 	for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
 		sleep 5
@@ -50,19 +56,32 @@ start() {
 	return 1
 }
 
-id=$(start compare.yml -f "run=$run")
-echo "publish-site: comparison https://github.com/$repo/actions/runs/$id"
-gh run watch "$id" -R $repo --exit-status >/dev/null && good=1 || good=0
-gh run view "$id" -R $repo --log | grep -o 'compare-site: .*' | grep -E 'visit|new machines|NOT GOOD' || true
-[ "$good" = 1 ] || { echo "publish-site: the new site is not as good as the one that is up. Nothing is published" >&2; exit 1; }
+# The number and the hash of the artifact of the run: a new attempt of the run
+# makes another one, and that one did not pass the comparison.
+artifact() { gh api "repos/$repo/actions/runs/$run/artifacts?name=site" --jq '.artifacts[] | select(.expired | not) | [.id, .digest] | join(" ")'; }
 
-id=$(start keep.yml -f "run=$run")
-echo "publish-site: the store https://github.com/$repo/actions/runs/$id"
-gh run watch "$id" -R $repo --exit-status >/dev/null || { echo "publish-site: the content is not in the store. Nothing is published" >&2; exit 1; }
+if [ "$back" = 0 ]; then
+	tested=$(artifact)
+	[ -n "$tested" ] || { echo "publish-site: run $run has no site any more. If it was public: publish-site.sh --back $run" >&2; exit 1; }
+	id=$(start compare.yml -f "run=$run")
+	echo "publish-site: comparison https://github.com/$repo/actions/runs/$id"
+	gh run watch "$id" -R $repo --exit-status >/dev/null && good=1 || good=0
+	gh run view "$id" -R $repo --log | grep -o 'compare-site: .*' | grep -E 'visit|new machines|NOT GOOD' || true
+	[ "$good" = 1 ] || { echo "publish-site: the new site is not as good as the one that is up. Nothing is published" >&2; exit 1; }
 
-gh run download "$run" -R $repo -n site -D "$dir"
+	id=$(start keep.yml -f "run=$run")
+	echo "publish-site: the store https://github.com/$repo/actions/runs/$id"
+	gh run watch "$id" -R $repo --exit-status >/dev/null || { echo "publish-site: the content is not in the store. Nothing is published" >&2; exit 1; }
+
+	gh run download "$run" -R $repo -n site -D "$dir"
+	[ "$(artifact)" = "$tested" ] || { echo "publish-site: the site of run $run is not the one that was compared. Nothing is published" >&2; exit 1; }
+	set -- "$dir/site.tar" --commit "$commit"
+	release=$(tar -xOf - ./site.json <"$dir/site.tar" | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).release')
+else
+	set -- --run "$run" --commit "$commit"
+	release=$(curl -qfsSL "https://github.com/$repo/releases/download/content/site-$run.tar" | tar -xOf - ./site.json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).release')
+fi
 npm ci --prefix deploy --ignore-scripts --no-audit --no-fund >/dev/null
-release=$(tar -xOf - ./site.json <"$dir/site.tar" | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).release')
 
 # places ARGS: check-live.mjs from this PC, and from each host of
 # BUNIX_CHECK_VIA (one command on a line that runs node on its input, for
@@ -76,7 +95,7 @@ places() {
 
 # First the content alone. Nothing names it, so a part that a place of the
 # host does not give harms no user.
-node deploy/deploy.mjs "$dir/site.tar" --commit "$commit" --stage
+node deploy/deploy.mjs "$@" --stage
 sleep 20
 if ! places --release "$release" --full all || ! places --release "$release" --from r/ --full all; then
 	echo "publish-site: a part of the new version does not arrive. The page of the old version stays up" >&2
@@ -87,11 +106,11 @@ echo "publish-site: the new content from GitHub's places https://github.com/$rep
 gh run watch "$id" -R $repo --exit-status >/dev/null || { echo "publish-site: a part does not arrive at GitHub's places. The page of the old version stays up" >&2; exit 1; }
 
 # Then the page.
-node deploy/deploy.mjs "$dir/site.tar" --commit "$commit"
+node deploy/deploy.mjs "$@"
 sleep 20
 places --rounds 2 || { echo "publish-site: THE PUBLIC SITE DOES NOT GIVE ALL FILES" >&2; exit 1; }
 
 live=$(start live.yml)
 echo "publish-site: live test https://github.com/$repo/actions/runs/$live"
-gh run watch "$live" -R $repo --exit-status >/dev/null || { echo "publish-site: THE PUBLIC SITE FAILED its test. Publish the last good run again: scripts/publish-site.sh RUN" >&2; exit 1; }
+gh run watch "$live" -R $repo --exit-status >/dev/null || { echo "publish-site: THE PUBLIC SITE FAILED its test. Go back to the last good run: scripts/publish-site.sh --back RUN" >&2; exit 1; }
 echo "publish-site: https://bunix.ajam.dev passed in Chrome and Edge on Windows"

@@ -51,6 +51,7 @@ jobs:
           . ./scripts/cloud-env.sh
           node scripts/label-testing.mjs app/dist/index.html
           echo '{ "relayFile": "relay.json", "spare": ["r/"] }' >app/dist/config.json
+          python3 -I scripts/private-names.py --files app/dist
           tar -cf "$RUNNER_TEMP/site.tar" -C app/dist .
           mkdir "$RUNNER_TEMP/unpacked" && tar -xf "$RUNNER_TEMP/site.tar" -C "$RUNNER_TEMP/unpacked"
           node app/relay-file.ts "$RUNNER_TEMP/unpacked/relay.json"

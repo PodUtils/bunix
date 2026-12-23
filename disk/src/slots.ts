@@ -26,8 +26,10 @@ import { UnsupportedDiskError, writeFully, type SyncFile } from "./backend.ts";
 import type { Codec } from "./codec.ts";
 
 export const VERSION = 1;
-/** The bits of `refuse` that this program knows. */
+/** The bits of `refuse` that each part of this program knows. */
 const KNOWN = 0;
+/** In `refuse` of a superblock: the disk has only the changes to a base in another place (layer.ts). */
+export const LAYER = 1;
 
 export const SLOT = 4096;
 const HEAD = 64;
@@ -40,8 +42,8 @@ export interface Slot {
 }
 
 /** An error if this program does not know the version or the features of a part of the disk. */
-export function mustKnow(what: string, version: number, refuse: number): void {
-	if (version !== VERSION || refuse & ~KNOWN) throw new UnsupportedDiskError(what, version, refuse);
+export function mustKnow(what: string, version: number, refuse: number, known = KNOWN): void {
+	if (version !== VERSION || refuse & ~known) throw new UnsupportedDiskError(what, version, refuse);
 }
 
 /** One slot. */
@@ -60,7 +62,7 @@ export function encodeSlot(c: Codec, scratch: number, magic: string, s: Slot): U
 /** The newest correct slot. `none`: no slot is correct. */
 export type Found<S extends Slot> = { state: "ok"; slot: S } | { state: "unsupported"; version: number; refuse: number } | { state: "none" };
 
-export function findSlot<S extends Slot>(c: Codec, scratch: number, magic: string, bytes: Uint8Array): Found<S> {
+export function findSlot<S extends Slot>(c: Codec, scratch: number, magic: string, bytes: Uint8Array, known = KNOWN): Found<S> {
 	let best: DataView | null = null, seq = -1;
 	for (let at = 0; at + SLOT <= bytes.length; at += SLOT) {
 		const s = bytes.slice(at, at + SLOT), dv = new DataView(s.buffer);
@@ -74,7 +76,7 @@ export function findSlot<S extends Slot>(c: Codec, scratch: number, magic: strin
 	}
 	if (!best) return { state: "none" };
 	const version = best.getUint32(12, true), refuse = best.getUint32(16, true);
-	if (version !== VERSION || refuse & ~KNOWN) return { state: "unsupported", version, refuse };
+	if (version !== VERSION || refuse & ~known) return { state: "unsupported", version, refuse };
 	const json = new Uint8Array(best.buffer, HEAD, best.getUint32(32, true));
 	// Keys that this program does not know stay in the object, and thus on the disk.
 	return { state: "ok", slot: { ...JSON.parse(new TextDecoder().decode(json)), seq, refuse, ignore: best.getUint32(20, true) } };

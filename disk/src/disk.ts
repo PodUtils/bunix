@@ -28,9 +28,10 @@ export interface DiskOptions extends KeeperOptions {
 	machine?: string;
 	/** Time to wait for a different owner of the files to close them. */
 	waitMs?: number;
-	/** Handles to keep open, and files to add when the pool is empty. */
+	/** Handles to keep open, files to add when the pool is empty, and features that the caller knows (slots.ts). */
 	maxOpen?: number;
 	batch?: number;
+	knows?: number;
 }
 
 export interface FormatOptions {
@@ -42,8 +43,9 @@ export interface FormatOptions {
 	segment?: number;
 	/** The machine that owns the disk. */
 	machine?: string;
-	/** The point that the first content is a copy of. */
+	/** The point that the first content is a copy of, and the features that a program must know (slots.ts). */
 	parent?: Point;
+	refuse?: number;
 	/** Writes the first content. A cut before its end gives no disk, not a part of one. */
 	fill?: () => Promise<void>;
 }
@@ -87,7 +89,7 @@ export class SegDisk {
 	static async open(be: Backend, o: DiskOptions = {}): Promise<SegDisk> {
 		const name = o.name ?? "the disk", c = Store.codec(), d = new SegDisk(be, o, c, await lock(be, SUPER, name, !!o.create, o.waitMs));
 		try {
-			const bytes = new Uint8Array(2 * SLOT), n = readFully(d.#superFile, bytes, 0), found = findSuper(c, c.buffers[2]!, bytes.subarray(0, n));
+			const bytes = new Uint8Array(2 * SLOT), n = readFully(d.#superFile, bytes, 0), found = findSuper(c, c.buffers[2]!, bytes.subarray(0, n), o.knows);
 			if (found.state === "unsupported") mustKnow(name, found.version, found.refuse);
 			if (found.state === "ok" && found.slot.complete) {
 				const { machine } = found.slot;
@@ -213,7 +215,7 @@ export class SegDisk {
 		this.recovery = null;
 		// Not complete: a cut from here on gives no disk, not a part of one.
 		const sup = writeSuper(this.codec, this.codec.buffers[2]!, this.#superFile, {
-			seq: 0, refuse: 0, ignore: 0, id: newId(), machine: f.machine ?? "", uid: newId(), size: f.size, segment, complete: false,
+			seq: 0, refuse: f.refuse ?? 0, ignore: 0, id: newId(), machine: f.machine ?? "", uid: newId(), size: f.size, segment, complete: false,
 			gen: 0, parent: f.parent ?? null, identity: f.identity ?? "", created: Date.now(),
 		});
 		await this.#openFiles();

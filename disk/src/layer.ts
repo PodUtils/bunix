@@ -1,0 +1,425 @@
+// SPDX-License-Identifier: 0BSD
+// A disk whose old content stays in a file of the user (the base), and whose
+// changes go to a SegDisk in the storage of the browser (the top). Nothing
+// writes to the base.
+//
+// A bit for each block of the base says that the top has the newer content
+// of it: data, or nothing if the block is empty now. The bits are on the top
+// too, far behind the size that the guest sees, with a header that names the
+// base. Order of a change: first the data, then its bit in memory, and at a
+// flush the bits before the flush of the top. The top keeps the order of its
+// writes in a crash. So after a crash a bit never comes without its data; data
+// without its bit belongs to a write that no flush covered, and the guest
+// sees the base again.
+//
+// A read that fails because the file is gone does not fail for the guest: it
+// waits until the owner gives the same file again (attach()), or closes the
+// disk.
+
+import { CorruptDiskError, errorName, type Home } from "./backend.ts";
+import { Bits, PAGE_CLUSTERS, maskOf } from "./bits.ts";
+import type { DiskInfo, MaybePromise, SegDisk } from "./disk.ts";
+import { BLOCK, CLUSTER, CLUSTER_BLOCKS, popcount } from "./format.ts";
+import { openDisk, type DiskSpec, type OpenOptions } from "./home.ts";
+import { fix, type Moment, type Source } from "./moment.ts";
+import type { Base } from "./pack-file.ts";
+import { LAYER, SLOT, encodeSlot, findSlot, type Slot } from "./slots.ts";
+import type { Point } from "./super.ts";
+
+/** Behind this byte the top has the header and the bits. The guest sees less than this. */
+const FAR = 2 ** 40, BITS = FAR + CLUSTER, PAGES = FAR / (PAGE_CLUSTERS * CLUSTER);
+const TOP = BITS + PAGES * BLOCK, MAGIC = "SEGLAYR\n";
+
+interface Head extends Slot {
+	/** The id of the base. */
+	base: string;
+	/** A save is on its way to put this base in the place of the other one. Both have the content that the top needs. */
+	next: string | null;
+	/** Bytes that the guest sees. */
+	size: number;
+}
+
+export interface LayerOptions extends OpenOptions {
+	/** The file of the base cannot be read now: requests wait. */
+	onLost?: (e: Error) => void;
+}
+
+/** The file is not the one that this disk lies on, or it changed. */
+export class OtherBaseError extends Error {
+	override name = "OtherBaseError";
+}
+
+export class LayerDisk implements Source {
+	readonly top: SegDisk;
+	#base: Base;
+	#head: Head;
+	/** The bits: the top has the newer content of this block of the base. */
+	#cut = new Bits();
+	/** Blocks that perhaps changed after the moment of a save that will replace the base. */
+	#since: Bits | null = null;
+	/** Another base will come: set the bit for each change, also where this base has nothing. */
+	#all = false;
+	/** Changes that wait for something. */
+	#running = new Set<{ first: number; end: number }>();
+	/** Writes of bits that are not complete. */
+	#busy = new Set<Promise<unknown>>();
+	/** Reads of the base wait for this. */
+	#gate: { wait: Promise<void>; open: () => void } | null = null;
+	#closed = false;
+	#onLost: (e: Error) => void;
+
+	private constructor(top: SegDisk, base: Base, head: Head, onLost: (e: Error) => void) {
+		this.top = top;
+		this.#base = base;
+		this.#head = head;
+		this.#onLost = onLost;
+	}
+
+	/** Open the changes of a machine on their base, or make them with `spec.create`. `spec.size`: the disk becomes larger if it has less. */
+	static async open(home: Home, spec: DiskSpec, base: Base, { onLost = () => {}, ...o }: LayerOptions = {}): Promise<{ disk: LayerDisk; fresh: boolean }> {
+		const size = Math.max(spec.size, base.head.size);
+		if (size > FAR || size % BLOCK) throw new Error(`bad disk size ${size}`);
+		const { disk: top, fresh } = await openDisk(home, { ...spec, size: 0 }, { ...o, knows: LAYER, make: (d) => d.format({
+			size: TOP, machine: spec.machine, identity: spec.identity ?? base.head.identity, parent: base.head.point, segment: spec.segment, refuse: LAYER,
+			fill: async () => d.write(FAR, [encodeHead(d, { seq: 1, refuse: 0, ignore: 0, base: base.id, next: null, size })]),
+		}) });
+		try {
+			if (!(top.super.refuse & LAYER)) throw new CorruptDiskError(`${top.name}: this disk has no base`);
+			const bytes = new Uint8Array(SLOT);
+			await top.read(FAR, [bytes]);
+			const found = findSlot<Head>(top.codec, top.codec.buffers[2]!, MAGIC, bytes);
+			if (found.state !== "ok") throw new CorruptDiskError(`${top.name}: the header of the changes is damaged`);
+			const d = new LayerDisk(top, base, found.slot, onLost);
+			if (base.id !== d.#head.base && base.id !== d.#head.next) throw new OtherBaseError(`${top.name}: the changes belong to the file ${d.#head.base}, not to ${base.id}`);
+			const page = new Uint8Array(BLOCK);
+			for (let c = base.next(0); c >= 0; c = base.next((Math.floor(c / PAGE_CLUSTERS) + 1) * PAGE_CLUSTERS)) {
+				const p = Math.floor(c / PAGE_CLUSTERS);
+				await top.read(BITS + p * BLOCK, [page]);
+				d.#cut.load(p, page);
+			}
+			if (d.#head.next) await d.#setHead({ base: base.id, next: null });
+			if (d.size < size) await d.#setHead({ size });
+			return { disk: d, fresh };
+		} catch (e) {
+			top.close();
+			throw e;
+		}
+	}
+
+	get name(): string {
+		return this.top.name;
+	}
+	get size(): number {
+		return this.#head.size;
+	}
+	get point(): Point {
+		return this.top.point;
+	}
+	get base(): Base {
+		return this.#base;
+	}
+
+	async #setHead(change: Partial<Head>): Promise<void> {
+		const head = { ...this.#head, ...change, seq: this.#head.seq + 1 };
+		await this.top.write(FAR, [encodeHead(this.top, head)]);
+		await this.top.flush();
+		this.#head = head;
+	}
+
+	// --- the base --------------------------------------------------------------------
+
+	#shut(): void {
+		if (this.#gate) return;
+		let open = () => {};
+		const wait = new Promise<void>((r) => { open = r; });
+		this.#gate = { wait, open };
+	}
+
+	#open(): void {
+		this.#gate?.open();
+		this.#gate = null;
+	}
+
+	/** The blocks of cluster c in the base, also after its file was away for some time. */
+	async #load(c: number, use: (data: Uint8Array, mask: number) => void): Promise<void> {
+		for (;;) {
+			await this.#gate?.wait;
+			if (this.#closed) throw new Error(`${this.name}: closed`);
+			const base = this.#base, mask = base.mask(c);
+			if (!mask) return use(new Uint8Array(0), 0);
+			try {
+				return await base.load(c, (data) => use(data, mask));
+			} catch (e) {
+				if (errorName(e) === "CorruptDiskError") throw e;
+				// Another read found it first, or the file is already there again.
+				if (this.#closed || this.#gate || base !== this.#base) continue;
+				this.#shut();
+				this.#onLost(e as Error);
+			}
+		}
+	}
+
+	/** The reads wait for the file. */
+	get lost(): boolean {
+		return this.#gate !== null;
+	}
+
+	/** The file is there again. Another file is an OtherBaseError, and the reads still wait. */
+	attach(base: Base): void {
+		if (base.id !== this.#head.base) throw new OtherBaseError(`${this.name}: the file is ${base.id}, not ${this.#head.base}`);
+		this.#base = base;
+		this.#open();
+	}
+
+	/** The blocks of cluster c that only the base has. */
+	#old(c: number): number {
+		return this.#base.mask(c) & ~this.#cut.get(c);
+	}
+
+	// --- requests of the guest ---------------------------------------------------------
+
+	read(off: number, views: Uint8Array[]): MaybePromise<void> {
+		const end = off + sizeOf(views), first = Math.floor(off / BLOCK), last = Math.ceil(end / BLOCK), need: [number, number][] = [];
+		for (let c = this.#base.next(Math.floor(first / CLUSTER_BLOCKS)); c >= 0 && c * CLUSTER_BLOCKS < last; c = this.#base.next(c + 1)) {
+			const m = this.#old(c) & maskOf(c, first, last);
+			if (m) need.push([c, m]);
+		}
+		const top = this.top.read(off, views);
+		return need.length ? this.#over(off, end, views, need, top) : top;
+	}
+
+	/** Put the blocks of the base over what the top gave. */
+	async #over(off: number, end: number, views: Uint8Array[], need: [number, number][], top: MaybePromise<void>): Promise<void> {
+		await top;
+		for (const [c, want] of need) await this.#load(c, (data, mask) => {
+			for (let b = 0; b < CLUSTER_BLOCKS; b++) {
+				if (!(want >> b & 1)) continue;
+				const at = c * CLUSTER + b * BLOCK, lo = Math.max(off, at), hi = Math.min(end, at + BLOCK), from = popcount(mask & (1 << b) - 1) * BLOCK - at;
+				// Not in the new base: the block became empty.
+				copyIn(views, lo - off, mask >> b & 1 ? data.subarray(from + lo, from + hi) : new Uint8Array(hi - lo));
+			}
+		});
+	}
+
+	write(off: number, views: Uint8Array[]): MaybePromise<void> {
+		const len = sizeOf(views);
+		if (off % BLOCK || len % BLOCK) return this.#unaligned(off, len, views);
+		return this.#change(off / BLOCK, (off + len) / BLOCK, () => this.top.write(off, views));
+	}
+
+	async #unaligned(off: number, len: number, views: Uint8Array[]): Promise<void> {
+		const lo = Math.floor(off / BLOCK) * BLOCK, hi = Math.ceil((off + len) / BLOCK) * BLOCK, data = new Uint8Array(hi - lo);
+		await this.read(lo, [data]);
+		let at = off - lo;
+		for (const v of views) {
+			data.set(v, at);
+			at += v.length;
+		}
+		await this.write(lo, [data]);
+	}
+
+	discard(off: number, len: number): MaybePromise<void> {
+		const first = Math.ceil(off / BLOCK), end = Math.floor((off + len) / BLOCK);
+		if (end > first) return this.#change(first, end, () => this.top.discard(off, len));
+	}
+
+	writeZeroes(off: number, len: number): MaybePromise<void> {
+		if (off % BLOCK || len % BLOCK) return this.write(off, [new Uint8Array(len)]);
+		return this.discard(off, len);
+	}
+
+	/** Change the top, and then set the bits of the blocks. */
+	#change(first: number, end: number, run: () => MaybePromise<void>): MaybePromise<void> {
+		this.#since?.range(first, end);
+		const done = () => {
+			if (this.#all) return this.#cut.range(first, end);
+			for (let c = this.#base.next(Math.floor(first / CLUSTER_BLOCKS)); c >= 0 && c * CLUSTER_BLOCKS < end; c = this.#base.next(c + 1)) {
+				this.#cut.set(c, maskOf(c, first, end) & this.#base.mask(c));
+			}
+		}, wait = run();
+		if (!wait) return done();
+		const on = { first, end };
+		this.#running.add(on);
+		return wait.then(done).finally(() => this.#running.delete(on));
+	}
+
+	/** Give the new bits to the top. The result is null if nothing has to wait. */
+	#writeBits(): Promise<unknown> | null {
+		for (const p of [...this.#cut.dirty]) {
+			this.#cut.dirty.delete(p);
+			const wait = this.top.write(BITS + p * BLOCK, [this.#cut.page(p)]);
+			if (!wait) continue;
+			const busy: Promise<unknown> = wait.finally(() => this.#busy.delete(busy));
+			busy.catch(() => {});
+			this.#busy.add(busy);
+		}
+		return this.#busy.size ? Promise.all(this.#busy) : null;
+	}
+
+	flush(): MaybePromise<void> {
+		const wait = this.#writeBits();
+		return wait ? wait.then(() => this.top.flush()) : this.top.flush();
+	}
+
+	/** For a machine snapshot. The guest stands still until `done`. */
+	sealLater(): { point: Point; done: Promise<void> } {
+		// New bits come only with new data, so the top has a new generation already, and the bits do not change it.
+		const wait = this.#writeBits();
+		if (!wait) return this.top.sealLater();
+		return { point: this.point, done: wait.then(() => this.top.sealLater().done) };
+	}
+
+	// --- a save ------------------------------------------------------------------------
+
+	/** The complete content, of the base and of the top. */
+	moment(): Promise<Moment> {
+		return this.#moment(false);
+	}
+
+	async #moment(track: boolean): Promise<Moment> {
+		let cut!: Bits;
+		const f = await fix(this.top, () => {
+			cut = this.#cut.copy();
+			if (!track) return;
+			this.#since = new Bits();
+			this.#all = true;
+			// A part of them can come after this moment.
+			for (const { first, end } of this.#running) this.#since.range(first, end);
+		}), base = this.#base, { size } = this, far = FAR / CLUSTER;
+		/** Each cluster with data: the blocks that come from the base, and the parts in the top. */
+		function* clusters() {
+			let b = base.next(0);
+			const old = (c: number) => base.mask(c) & ~cut.get(c);
+			for (const { c, parts } of f.parts()) {
+				if (c >= far) break;
+				for (; b >= 0 && b < c; b = base.next(b + 1)) if (old(b)) yield { c: b, old: old(b), top: 0, parts: [] };
+				if (b === c) b = base.next(b + 1);
+				yield { c, old: old(c), top: parts.reduce((m, p) => m | p.mask, 0) & ~old(c), parts };
+			}
+			for (; b >= 0; b = base.next(b + 1)) if (old(b)) yield { c: b, old: old(b), top: 0, parts: [] };
+		}
+		let blocks = 0;
+		for (const x of clusters()) blocks += popcount(x.old | x.top);
+		const self = this, one = new Uint8Array(CLUSTER), data = new Uint8Array(CLUSTER);
+		/** Put blocks of a cluster in their place among those of `mask`. */
+		const take = (mask: number, want: number, from: Uint8Array, has: number) => {
+			for (let b = 0; b < CLUSTER_BLOCKS; b++) if (want >> b & 1) {
+				const at = popcount(has & (1 << b) - 1) * BLOCK;
+				data.set(from.subarray(at, at + BLOCK), popcount(mask & (1 << b) - 1) * BLOCK);
+			}
+		};
+		return {
+			point: f.point, size, identity: this.top.super.identity, blocks, end: f.end,
+			async *clusters() {
+				for (const x of clusters()) {
+					const mask = x.old | x.top;
+					if (!mask) continue;
+					if (x.top) take(mask, x.top, one, await f.read(x.c, x.parts, one));
+					if (x.old) await self.#load(x.c, (b, has) => take(mask, x.old, b, has));
+					yield { c: x.c, mask, data: data.subarray(0, popcount(mask) * BLOCK) };
+				}
+			},
+		};
+	}
+
+	/**
+	 * Save the content as a new base, and go on with it. The top then has only
+	 * the changes after the save. `write` makes the file from the source, but
+	 * does not yet put it in the place of the old one; it gives the id of the
+	 * new base, and `place` for the step that replaces the file. A crash at
+	 * any time leaves one of the two files, and the top is right for both.
+	 */
+	async replaceBase(write: (s: Source) => Promise<{ id: string; place: () => Promise<Base> }>): Promise<void> {
+		if (this.#since) throw new Error(`${this.name}: a save is on its way`);
+		try {
+			const { id, place } = await write({ moment: () => this.#moment(true) });
+			// The bits have each change since the moment, so they are right for both files.
+			await this.flush();
+			await this.#setHead({ next: id });
+			this.#shut();
+			const base = await place();
+			if (base.id !== id) throw new OtherBaseError(`${this.name}: the new file is ${base.id}, not ${id}`);
+			this.#base = base;
+			await this.#setHead({ base: id, next: null });
+			this.#all = false;
+			this.#open();
+			await this.#drop();
+		} finally {
+			// After an error the old file is still the base, if it is there.
+			this.#all = false;
+			this.#open();
+			this.#since = null;
+		}
+	}
+
+	/** Remove what the top has and the base has too: all that did not change since the save. */
+	async #drop(): Promise<void> {
+		const since = this.#since!, { map } = this.top.store, far = FAR / CLUSTER;
+		for (const c of [...this.#cut.clusters()]) this.#cut.keep(c, since.get(c));
+		// The bits first: without a bit, nobody looks at the data.
+		await this.flush();
+		for (let c = map.next(0); c >= 0 && c < far; c = map.next(c + 1)) {
+			// `since` has a write from its start, so this never meets one that is on its way.
+			for (let b = 0, gone = ~since.get(c) & 0xffff; b < CLUSTER_BLOCKS; b++) {
+				if (!(gone >> b & 1)) continue;
+				let e = b;
+				while (gone >> e & 1) e++;
+				await this.top.discard(c * CLUSTER + b * BLOCK, (e - b) * BLOCK);
+				gone = ~since.get(c) & 0xffff;
+				b = e;
+			}
+		}
+	}
+
+	// --- the rest is work of the top ------------------------------------------------------
+
+	info(): DiskInfo {
+		return { ...this.top.info(), size: this.size };
+	}
+	retry(): void {
+		this.top.retry();
+	}
+	maintain(idle: boolean, pause?: () => Promise<void>): Promise<boolean> {
+		return this.top.maintain(idle, pause);
+	}
+
+	async stop(): Promise<void> {
+		if (!this.#closed && !this.top.failed) await this.flush();
+		this.#end();
+		await this.top.stop();
+	}
+
+	close(): void {
+		if (!this.#closed && !this.top.failed) try {
+			this.#writeBits()?.catch(() => {});
+		} catch {
+			// The disk has reported it.
+		}
+		this.#end();
+		this.top.close();
+	}
+
+	#end(): void {
+		this.#closed = true;
+		this.#open();
+	}
+}
+
+const sizeOf = (views: Uint8Array[]): number => views.reduce((n, v) => n + v.length, 0);
+
+/** Copy `data` to byte `at` of the views. */
+function copyIn(views: Uint8Array[], at: number, data: Uint8Array): void {
+	for (const v of views) {
+		if (!data.length) return;
+		if (at >= v.length) {
+			at -= v.length;
+			continue;
+		}
+		const n = Math.min(v.length - at, data.length);
+		v.set(data.subarray(0, n), at);
+		data = data.subarray(n);
+		at = 0;
+	}
+}
+
+const encodeHead = (d: SegDisk, h: Head): Uint8Array => encodeSlot(d.codec, d.codec.buffers[2]!, MAGIC, h);

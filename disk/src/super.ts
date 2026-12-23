@@ -40,5 +40,5 @@ const MAGIC = "SEGLOG\r\n";
 export const seedOf = (uid: string): number => parseInt(uid.slice(0, 8), 16) >>> 0;
 
 export const encodeSuper = (c: Codec, scratch: number, s: Super): Uint8Array => encodeSlot(c, scratch, MAGIC, s);
-export const findSuper = (c: Codec, scratch: number, bytes: Uint8Array): Found<Super> => findSlot(c, scratch, MAGIC, bytes);
+export const findSuper = (c: Codec, scratch: number, bytes: Uint8Array, known?: number): Found<Super> => findSlot(c, scratch, MAGIC, bytes, known);
 export const writeSuper = (c: Codec, scratch: number, f: SyncFile, s: Super): Super => writeSlots(c, scratch, MAGIC, f, s);

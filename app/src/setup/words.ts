@@ -52,7 +52,7 @@ const EN = {
 		/** The line that says who made what. */
 		/** Which project the packages are from. */
 		origin: (bytes: string, project: string) => (project ? `${bytes} to download. Software from ${project}.` : `${bytes} to download.`),
-		notMade: "These projects don't make or endorse bunix.",
+		notMade: "The names and logos belong to these projects. They don't make or endorse bunix.",
 	},
 
 	/** For whom each system is. A system that is not here shows its title only. */

@@ -3,7 +3,7 @@
 // real radio buttons and check boxes, so the keyboard and a screen reader
 // work without more code.
 
-import { band, hem, swatch } from "../../../design/src/samples.ts";
+import { band, hem, logo, swatch } from "../../../design/src/samples.ts";
 import { size } from "../words.ts";
 import { addedBytes, closure, GROUPS } from "./catalog.ts";
 import { h, select } from "./dom.ts";
@@ -57,6 +57,8 @@ interface Card extends CardWords {
 	id: string;
 	foot?: string;
 	picture?: Node;
+	/** Before the title. */
+	logo?: Node | null;
 	recommended?: boolean;
 }
 
@@ -68,7 +70,7 @@ function cards(name: string, label: string, all: Card[], value: string, pick: (i
 			h("input", { type: "radio", name, id, value: c.id, checked: c.id === value, onchange: () => pick(c.id), "aria-labelledby": `${id}-name`, "aria-describedby": `${id}-line ${id}-foot` }),
 			c.picture,
 			h("span", { className: "card-text" },
-				h("span", { className: "card-title", id: `${id}-name` }, c.title, c.recommended && h("span", { className: "tag" }, text.recommended)),
+				h("span", { className: "card-title", id: `${id}-name` }, c.logo, c.title, c.recommended && h("span", { className: "tag" }, text.recommended)),
 				h("span", { className: "card-line", id: `${id}-line` }, c.line), h("span", { className: "card-foot", id: `${id}-foot` }, c.foot ?? ""),
 			),
 		);
@@ -78,7 +80,7 @@ function cards(name: string, label: string, all: Card[], value: string, pick: (i
 function system(w: Wizard): View {
 	const t = text.system, all = Object.entries(w.release.systems).map(([id, s]): Card => {
 		const c = w.cost({ system: id, features: [] }), words = systemWords(id, s.title);
-		return { id, title: `${words.title}${s.version ? ` ${s.version}` : ""}`, line: words.line, foot: t.origin(size(c.parts), words.project), picture: swatch(id), recommended: id === w.release.system };
+		return { id, title: `${words.title}${s.version ? ` ${s.version}` : ""}`, line: words.line, foot: t.origin(size(c.parts), words.project), picture: swatch(id), logo: logo(id), recommended: id === w.release.system };
 	});
 	const pick = (id: string) => {
 		w.set({ system: id });
@@ -179,13 +181,13 @@ function pc(w: Wizard): View {
 
 function summary(w: Wizard): View {
 	const t = text.summary, { recipe: x, pages } = w, s = x.settings, cost = w.cost(), secs = w.seconds(), programs = x.features.filter((id) => id !== "desktop").map((id) => featureWords(id).title);
-	const row = (name: string, words: string, page?: Page, id?: string, full = "") => h("div", {}, h("dt", {}, name), h("dd", {}, h("span", { id }, words, full && h("span", { className: "full-name" }, full)), page && pages.includes(page) && h("button", { className: "link", onclick: () => w.change(page), "aria-label": `${text.change}: ${name}` }, text.change)));
+	const row = (name: string, words: string, page?: Page, id?: string, full = "", sign: Node | null = null) => h("div", {}, h("dt", {}, name), h("dd", {}, h("span", { id }, sign, words, full && h("span", { className: "full-name" }, full)), page && pages.includes(page) && h("button", { className: "link", onclick: () => w.change(page), "aria-label": `${text.change}: ${name}` }, text.change)));
 	return {
 		title: t.title, lead: t.lead,
 		body: [
 			h("dl", { className: "summary" },
 				row(t.name, s.title.trim() || w.name, "pc", undefined, s.title.trim() ? w.name : ""),
-				row(t.system, systemWords(x.system, w.system.title).title, "system"),
+				row(t.system, systemWords(x.system, w.system.title).title, "system", undefined, "", logo(x.system)),
 				row(t.use, w.desktop ? text.use.desktop.title : text.use.terminal.title, "use"),
 				row(t.features, programs.length ? list(programs) : t.nothing, "features"),
 				!!s.name.trim() && row(t.you, s.name.trim(), "pc"),

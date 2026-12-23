@@ -5,8 +5,9 @@
 
 import { DYES, ENDS } from "./draft.ts";
 import { drawFlat } from "./flat.ts";
+import { LOGOS } from "./logos.ts";
 import { AWAKE, CAMERA, camera, CORE, dot, fit, frame, LENGTH, PICKS, REACH, SAMPLES, WIDTH, wind, type Box } from "./scene/geometry.ts";
-import { ASLEEP, type Look } from "./scene/look.ts";
+import { ASLEEP, LABEL, labelOf, type Look } from "./scene/look.ts";
 
 const CELL = 6;
 type Point = readonly [number, number];
@@ -80,6 +81,22 @@ export function drawStill(canvas: HTMLCanvasElement, { cloth, pose, part, at }: 
 		const shade = .42 * (.98 - Math.min(1.1, Math.max(0, up * .85 + front * .36 - near * 1.1))) + (s < stored ? 0 : .2 * Math.exp(-9 * (s - stored)));
 		g.fillStyle = `rgb(24 26 24 / ${Math.round(100 * Math.max(0, Math.min(.6, shade)))}%)`;
 		g.fillRect(0, 0, tile.width, high + 1);
+	}
+	// The label with the logo, 24 units wide.
+	const [le, lp] = labelOf(cloth), corner = (x: number, y: number) => at2(LENGTH - field + lp / PICKS + y * LABEL, le / cloth.ends + x * LABEL / 2 / half), [o, r, d] = [corner(-1, -1), corner(1, -1), corner(-1, 1)];
+	if (!bare && LOGOS[cloth.system] && LENGTH - field + lp / PICKS - LABEL > stored - roll) {
+		g.setTransform((r[0] - o[0]) / 24, (r[1] - o[1]) / 24, (d[0] - o[0]) / 24, (d[1] - o[1]) / 24, o[0], o[1]);
+		g.fillStyle = dark ? "#cfc5ae" : "#e2d8c1";
+		g.fillRect(0, 0, 24, 24);
+		g.strokeStyle = ink("madder");
+		g.lineWidth = .45;
+		g.setLineDash([1.3, 1.1]);
+		g.strokeRect(1.7, 1.7, 20.6, 20.6);
+		g.setLineDash([]);
+		g.translate(4, 4);
+		g.scale(16 / 24, 16 / 24);
+		g.fillStyle = "#2b4a57";
+		g.fill(new Path2D(LOGOS[cloth.system]!));
 	}
 	g.setTransform(1, 0, 0, 1, 0, 0);
 	if (!bad) return;

@@ -1,26 +1,54 @@
 // SPDX-License-Identifier: 0BSD
 // A saved file that Linux reads in place. The writable layer stays in the browser.
 
-import type { LayerDisk } from "../../disk/src/layer.ts";
+import type { Home } from "../../disk/src/backend.ts";
+import type { DiskSpec } from "../../disk/src/home.ts";
+import { LayerDisk, OtherBaseError, type LayerOptions } from "../../disk/src/layer.ts";
 import { PackFile, partOfFile } from "../../disk/src/pack-file.ts";
 import { CodedError } from "../../mem/src/codes.ts";
 import type { CachedImage } from "../../mem/src/image.ts";
 import { readEnvelope, writeEnvelope, type About } from "./envelope.ts";
-import { ContentBase, proveExport, type BaseProof } from "./share/base-content.ts";
+import { ContentBase, keepProof, proveExport, readProof } from "./share/base-content.ts";
 
 const AWAY = ["NotFoundError", "NotReadableError", "NotAllowedError", "AbortError", "InvalidStateError"];
 
-/** An explicit selection reads all allocated clusters. A known startup proof also checks each lazy read. */
-export async function openBase(from: FileSystemFileHandle | File, saved?: BaseProof): Promise<ContentBase> {
+async function openPack(from: FileSystemFileHandle | File): Promise<PackFile> {
+	const file = "getFile" in from ? await from.getFile() : from, { sections: { disk, index } } = await readEnvelope(file);
+	if (!index) throw new CodedError("disk-changed", "the file has no index");
+	return PackFile.open(partOfFile(file, disk.at, disk.bytes), partOfFile(file, index.at, index.bytes));
+}
+
+function fileError(e: unknown): Error {
+	const { name, message } = e as Error;
+	return e instanceof CodedError && e.code === "disk-changed" ? e : new CodedError(AWAY.includes(name) ? "disk-away" : "disk-changed", `${name}: ${message}`);
+}
+
+/** An explicit selection checks the entire proposed base before attachment. */
+export async function openBase(from: FileSystemFileHandle | File): Promise<ContentBase> {
 	try {
-		const file = "getFile" in from ? await from.getFile() : from, { sections: { disk, index } } = await readEnvelope(file);
-		if (!index) throw new CodedError("disk-changed", "the file has no index");
-		const pack = await PackFile.open(partOfFile(file, disk.at, disk.bytes), partOfFile(file, index.at, index.bytes));
-		return await ContentBase.open(pack, saved);
+		return await ContentBase.open(await openPack(from));
 	} catch (e) {
-		const { name, message } = e as Error;
-		throw e instanceof CodedError && e.code === "disk-changed" ? e : new CodedError(AWAY.includes(name) ? "disk-away" : "disk-changed", `${name}: ${message}`);
+		throw fileError(e);
 	}
+}
+
+/** On a revisit, the layer header identifies the table and every lazy read checks its bytes. */
+export async function openFileLayer(home: Home, spec: DiskSpec, from: FileSystemFileHandle, options: LayerOptions): Promise<LayerDisk> {
+	const pack = await openPack(from).catch((e) => { throw fileError(e); });
+	const saved = await readProof(home.top, pack);
+	let base = await ContentBase.open(pack, saved).catch((e) => { throw fileError(e); });
+	const open = () => LayerDisk.open(home, spec, base, options);
+	let result: Awaited<ReturnType<typeof open>>;
+	try {
+		result = await open();
+	} catch (e) {
+		// A different committed base can make a previously valid cache obsolete.
+		if (!(e instanceof OtherBaseError) || !saved || base.proof !== saved) throw e;
+		base = await openBase(from);
+		result = await open();
+	}
+	if (saved !== base.proof) await keepProof(home.top, base.proof);
+	return result.disk;
 }
 
 /** The caller has exclusive control of the destination. */

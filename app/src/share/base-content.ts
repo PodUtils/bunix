@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: 0BSD
-// A layer identifies the disk geometry, allocation and contents of its base.
-// The browser can keep this table with the machine for a later start.
+// Identify the disk geometry, allocation and contents of a file-backed layer.
 
-import { CorruptDiskError } from "../../../disk/src/backend.ts";
+import { CorruptDiskError, readFully, writeFully, type Backend } from "../../../disk/src/backend.ts";
 import type { Moment, Source } from "../../../disk/src/moment.ts";
 import type { Base } from "../../../disk/src/pack-file.ts";
 import { Sha256 } from "../sha256.ts";
 
-const ROW = 40, PAGE = 1024 * ROW;
+const ROW = 40, PAGE = 1024 * ROW, CACHE = "base-checks-1";
+const ID_BYTES = "content-1-".length + 64;
 type Header = Pick<Moment, "point" | "size" | "identity" | "blocks">;
 
 export interface BaseProof {
@@ -23,6 +23,44 @@ function idOf(head: Header, rows: Uint8Array): string {
 
 const hash = async (bytes: Uint8Array<ArrayBuffer>): Promise<Uint8Array> =>
 	new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+
+/** A lost or partial cache costs a new scan. Only the layer header can accept an ID. */
+export async function readProof(be: Backend, pack: Base): Promise<BaseProof | undefined> {
+	try {
+		const f = await be.open(CACHE, false);
+		try {
+			let count = 0;
+			for (let c = pack.next(0); c >= 0; c = pack.next(c + 1)) count++;
+			if (f.getSize() !== ID_BYTES + ROW * count) return;
+			const name = new Uint8Array(ID_BYTES);
+			if (readFully(f, name, 0) !== name.length) return;
+			const id = new TextDecoder().decode(name);
+			if (!/^content-1-[0-9a-f]{64}$/.test(id)) return;
+			const rows = new Uint8Array(ROW * count);
+			if (readFully(f, rows, ID_BYTES) === rows.length) return { format: 1, id, rows };
+		} finally {
+			f.close();
+		}
+	} catch {
+		// Opening the source still works when the optional cache is unavailable.
+	}
+}
+
+export async function keepProof(be: Backend, proof: BaseProof): Promise<void> {
+	try {
+		const f = await be.open(CACHE, true);
+		try {
+			writeFully(f, new TextEncoder().encode(proof.id), 0);
+			writeFully(f, proof.rows, ID_BYTES);
+			f.truncate(ID_BYTES + proof.rows.length);
+			f.flush();
+		} finally {
+			f.close();
+		}
+	} catch {
+		// The next open verifies the source again if this write was interrupted.
+	}
+}
 
 class ProofWriter {
 	#pages: Uint8Array<ArrayBuffer>[] = [];
@@ -44,7 +82,6 @@ class ProofWriter {
 	}
 }
 
-/** Use the same moment for export and for the proposed layer header. */
 export function proveExport(source: Source): { source: Source; proof: () => BaseProof } {
 	let result: BaseProof | null = null;
 	return {

@@ -48,7 +48,8 @@ export default {
 			try {
 				body = JSON.stringify(await relays());
 			} catch (e) {
-				console.error("relay.json", e instanceof Error ? e.message : e);
+				// The text of a fault can have a part of the answer, and so of the token.
+				console.error("relay.json: the relay gave no token", e instanceof Error ? e.name : "");
 				return Response.json({ error: "the relay gave no token" }, { status: 503, headers: { ...HEADERS, "cache-control": "no-store" } });
 			}
 			ctx.waitUntil(cache.put(key, new Response(body, { headers: { ...HEADERS, "cache-control": `public, max-age=${KEEP_S}` } })));

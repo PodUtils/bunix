@@ -34,7 +34,7 @@
 		}
 	},
 	"tools": {
-		"node": "24",
+		"node": ".node-version has the exact version",
 		"chromium": "by the version of playwright-core in package-lock.json"
 	},
 	"files": {

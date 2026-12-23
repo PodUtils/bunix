@@ -56,7 +56,23 @@ export function onFiles<T extends FilesOrder["t"]>(base: string, o: FilesOrder &
 	}).finally(() => w.terminate());
 }
 
-type SavePicker = (o: object) => Promise<FileSystemFileHandle>;
+type FolderPicker = (o: { id: string; mode: "readwrite" }) => Promise<FileSystemDirectoryHandle>;
+
+async function freshFile(dir: FileSystemDirectoryHandle, name: string): Promise<FileSystemFileHandle> {
+	// Reserve the name before a second tab looks. Even an empty file may belong to the user.
+	return navigator.locks.request("bunix-backup-name", async () => {
+		const stem = name.replace(/\.bunix$/i, "");
+		for (let n = 1; ; n++) {
+			const next = n === 1 ? name : `${stem}-${n}.bunix`;
+			try {
+				await dir.getFileHandle(next);
+			} catch (e) {
+				if ((e as Error).name === "NotFoundError") return dir.getFileHandle(next, { create: true });
+				if ((e as Error).name !== "TypeMismatchError") throw e;
+			}
+		}
+	});
+}
 const STAGE = "save-";
 
 /**
@@ -66,16 +82,16 @@ const STAGE = "save-";
  * not hear how the download ends, so that is another answer.
  */
 export async function saveFile(name: string, write: (to: FileSystemFileHandle) => Promise<void>, bytes: number): Promise<"saved" | "download" | null> {
-	const picker = (globalThis as { showSaveFilePicker?: SavePicker }).showSaveFilePicker;
+	const picker = (globalThis as { showDirectoryPicker?: FolderPicker }).showDirectoryPicker;
 	if (picker) {
-		let file: FileSystemFileHandle;
+		let dir: FileSystemDirectoryHandle;
 		try {
-			file = await picker({ suggestedName: name, types: [{ description: "Saved Linux", accept: { "application/octet-stream": [".bunix"] } }] });
+			dir = await picker({ id: "bunix-backups", mode: "readwrite" });
 		} catch (e) {
 			if ((e as Error).name === "AbortError") return null;
 			throw e;
 		}
-		await write(file);
+		await write(await freshFile(dir, name));
 		return "saved";
 	}
 	// A download that began an hour ago has ended.

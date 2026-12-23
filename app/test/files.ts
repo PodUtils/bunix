@@ -15,7 +15,7 @@ import { sleep, type Tab } from "./site.ts";
 
 const ID = "cat /etc/hostname /etc/machine-id 2>/dev/null; true";
 /** This browser has no file picker, as Brave: the page then gives a download. */
-const NO_PICKER = "delete globalThis.showSaveFilePicker;";
+const NO_PICKER = "delete globalThis.showSaveFilePicker; delete globalThis.showDirectoryPicker;";
 /** A program that only the memory knows. */
 const COUNTER = "nohup sh -c 'i=0; while :; do i=$((i+1)); echo $i >/run/count; sleep 0.1; done' >/dev/null 2>&1 &";
 const counter = async (t: Tab) => Number(await t.must("cat /run/count 2>/dev/null || echo -1"));

@@ -178,29 +178,35 @@ test("a whole save with damaged source bytes keeps the destination uncommitted",
 	assert.equal(closed, false);
 });
 
-test("the file picker offers a fresh name when the selected file contains a backup", async () => {
+test("saving in a selected folder makes a fresh file beside an existing backup", async () => {
 	const old = to(() => {}), fresh = to(() => {});
 	await saveTo({ to: old, about, whole: false }, disk, null, () => {});
 	const before = Buffer.from(await (await old.getFile()).arrayBuffer());
-	const names: string[] = [], writes: FileSystemFileHandle[] = [];
-	const native = Object.getOwnPropertyDescriptor(globalThis, "showSaveFilePicker");
-	Object.defineProperty(globalThis, "showSaveFilePicker", { configurable: true, value: async (o: { suggestedName: string }) => {
-		names.push(o.suggestedName);
-		assert.ok(names.length <= 2);
-		return names.length === 1 ? old : fresh;
-	} });
+	const names = new Set<string>(), writes: FileSystemFileHandle[] = [];
+	const native = Object.getOwnPropertyDescriptor(globalThis, "showSaveFilePicker"), folders = Object.getOwnPropertyDescriptor(globalThis, "showDirectoryPicker");
+	Object.defineProperty(globalThis, "showSaveFilePicker", { configurable: true, value: async () => assert.fail("an overwrite dialog can commit before the page checks the file") });
+	Object.defineProperty(globalThis, "showDirectoryPicker", { configurable: true, value: async () => ({
+		async getFileHandle(name: string, o?: { create?: boolean }) {
+			names.add(name);
+			if (name === "linux.bunix") return old;
+			if (!o?.create) throw new DOMException("absent", "NotFoundError");
+			return fresh;
+		},
+	}) });
 	try {
 		assert.equal(await saveFile("linux.bunix", async (file) => {
 			writes.push(file);
 			await saveTo({ to: file, about: { ...about, saved: 6 }, whole: false }, disk, null, () => {});
 		}, before.length), "saved");
 		assert.deepEqual(writes, [fresh]);
-		assert.equal(new Set(names).size, 2);
+		assert.deepEqual([...names], ["linux.bunix", "linux-2.bunix"]);
 		assert.equal((await readEnvelope(await fresh.getFile())).about.saved, 6);
 		assert.ok(before.equals(Buffer.from(await (await old.getFile()).arrayBuffer())));
 	} finally {
 		if (native) Object.defineProperty(globalThis, "showSaveFilePicker", native);
 		else Reflect.deleteProperty(globalThis, "showSaveFilePicker");
+		if (folders) Object.defineProperty(globalThis, "showDirectoryPicker", folders);
+		else Reflect.deleteProperty(globalThis, "showDirectoryPicker");
 	}
 });
 

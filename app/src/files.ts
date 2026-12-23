@@ -35,7 +35,7 @@ export const openSaved = (app: App, given?: File): Promise<void> => once(() => o
 // --- save ------------------------------------------------------------------------
 
 /** Ask what the file must have. `alone`: no site has the image, so the file must have it. Null: the user stopped. */
-function askWhole(data: number, image: number, offline: boolean, alone: boolean): Promise<boolean | null> {
+function askWhole(data: number, image: number, offline: boolean, alone: boolean): Promise<{ name: string; whole: boolean } | null> {
 	const d = dialog("d-save"), whole = el<HTMLInputElement>("save-whole"), small = el<HTMLInputElement>("save-small");
 	el("save-small-size").textContent = size(data);
 	el("save-whole-size").textContent = size(data + image);
@@ -45,9 +45,21 @@ function askWhole(data: number, image: number, offline: boolean, alone: boolean)
 	small.checked = !offline && !alone;
 	el<HTMLButtonElement>("save-ok").disabled = alone && !offline;
 	el("save-wait").hidden = offline;
+	const label = document.createElement("label"), input = document.createElement("input");
+	input.type = "text";
+	input.required = true;
+	input.maxLength = 128;
+	input.pattern = String.raw`[^\\\/\|"\*\?:<>\x00-\x1f]+`;
+	input.value = `linux-${new Date().toISOString().replace(/[:.]/g, "-")}.bunix`;
+	label.append(`${words.saveFile} `, input);
+	d.querySelector(".row")!.before(label);
 	return new Promise((r) => {
-		el("save-ok").onclick = () => d.close("yes");
-		d.onclose = () => r(d.returnValue === "yes" ? whole.checked : null);
+		el("save-ok").onclick = () => { if (input.reportValidity()) d.close("yes"); };
+		d.onclose = () => {
+			const name = input.value.trim() || "linux";
+			label.remove();
+			r(d.returnValue === "yes" ? { whole: whole.checked, name: /\.bunix$/i.test(name) ? name : `${name}.bunix` } : null);
+		};
 		d.returnValue = "";
 		d.showModal();
 	});
@@ -58,22 +70,26 @@ async function save(app: App): Promise<void> {
 	if (!s || !stats) return;
 	const { release, system, record } = s, image = part(release, system.image), about = { system: record.system, image: system.image };
 	const alone = !!image.own && !(app.newest && await releaseFor(about, app.newest, app.content).catch(() => null));
-	const whole = await askWhole(stats.dataBytes, image.bytes, stats.offline, alone);
-	if (whole === null) return;
+	const choice = await askWhole(stats.dataBytes, image.bytes, stats.offline, alone);
+	if (!choice) return;
+	const { name, whole } = choice;
 	const bar = (e: Event) => {
 		const { done, all } = (e as CustomEvent<{ done: number; all: number }>).detail;
 		notice("save", `${words.saving} ${size(done)} of ${size(all)}.`, [], "");
 	};
 	s.addEventListener("saving", bar);
-	let done: Awaited<ReturnType<typeof saveFile>> = null, synced = true;
+	let done: Awaited<ReturnType<typeof saveFile>> = null, synced = true, savedName = name;
 	try {
 		const now = Date.now(), { id, created, memoryMiB } = record, all: About = { saved: now, machine: { id, created, memoryMiB }, ...about, release: record.release };
-		done = await saveFile(`linux-${new Date(now).toISOString().slice(0, 10)}.bunix`, async (to) => { synced = await s.saveTo({ to, about: all, whole }); }, stats.dataBytes + (whole ? image.bytes : 0));
+		done = await saveFile(name, async (to) => {
+			savedName = to.name;
+			synced = await s.saveTo({ to, about: all, whole });
+		}, stats.dataBytes + (whole ? image.bytes : 0));
 	} finally {
 		s.removeEventListener("saving", bar);
 		dropNotice("save");
 	}
-	if (done) notice("save", [done === "saved" ? words.saved : words.download, ...(synced ? [] : [words.notSynced])].join(" "));
+	if (done) notice("save", [done === "saved" ? `${savedName} — ${words.saved}` : words.download, ...(synced ? [] : [words.notSynced])].join(" "));
 }
 
 // --- open ------------------------------------------------------------------------

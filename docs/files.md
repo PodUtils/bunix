@@ -10,10 +10,12 @@ Machines in the same browser profile can share the image. One worker writes it. 
 
 ## Keep a copy outside the browser
 
-Choose **Save to a file**. Include the whole system if you want the file to carry its own image. This option becomes available when the image is complete. A smaller save needs the same image from the browser or the site when you open it.
+Choose **Save to a file**. Enter a name or keep the suggested one. Include the whole system if you want the file to carry its own image. This option becomes available when the image is complete. A smaller save needs the same image from the browser or the site when you open it.
+
+Choose a folder when the browser asks. Bunix writes one new `.bunix` file there. If the name is taken, it tries `-2`, `-3`, and so on. The success message gives the name it used. Earlier backups stay in place, including when a new save fails its readback check.
 
 The file contains the machine’s disk, including installed programs, passwords, and keys. Store it in a private place. Opening it creates another machine and starts Linux from that disk. Save open documents in their programs before you make the file.
 
 For a whole-system save, the page checks the image against the machine’s image digest before it closes the file. If the image fails this check, the page aborts the write.
 
-When the page writes directly to a file you picked, it closes the file and reads it back from start to end. It checks that every byte matches the save. It also checks the disk records before reporting success. When the browser handles a download, check that the download finished before you erase the machine or clear the browser’s storage.
+When the page writes directly to the chosen folder, it closes the new file and reads it back from start to end. It checks that every byte matches the save. It also checks the disk records before reporting success. Browsers without a folder picker use a download. If the browser asks for a download destination, choose a new file. Check that the download finished before you erase the machine or clear the browser’s storage.

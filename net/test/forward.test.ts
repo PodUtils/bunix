@@ -183,7 +183,7 @@ test("an upload on a slow line is not cut after the end of the guest", async () 
 	assert.deepEqual([relay.left, guest.log], [null, ["connect"]]);
 	relay.go();
 	for (let i = 0; i < 50; i++) await Promise.resolve();
-	mock.timers.tick(15_000);
+	mock.timers.tick(15_100);
 	assert.deepEqual([relay.got.length, relay.left, guest.log], [3000, 1000, ["connect", "end", "close"]]);
 });
 

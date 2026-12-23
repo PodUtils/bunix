@@ -1,6 +1,7 @@
 {
 	"format": 1,
 	"id": "emoji",
+	"layer": "12",
 	"title": "Coloured emoji",
 	"line": "Emoji in all programs.",
 	"needs": [

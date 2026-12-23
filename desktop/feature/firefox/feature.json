@@ -1,6 +1,7 @@
 {
 	"format": 1,
 	"id": "firefox",
+	"layer": "20",
 	"title": "Firefox",
 	"line": "The web browser. Pages open slowly, because Linux computes in your browser.",
 	"needs": [

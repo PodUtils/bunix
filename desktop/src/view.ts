@@ -12,6 +12,8 @@ import { Speaker } from "./speaker.ts";
 
 /** One click of a wheel in pixels, as Chromium reports it on Windows. */
 const WHEEL_STEP = 100;
+/** The guest has no picture for this long: then the page shows none either. */
+const BLANK_MS = 500;
 /** Above this many pixels the guest draws at the size of CSS pixels, because its CPU is slow. */
 const SHARP_PIXELS = 2_100_000;
 
@@ -45,6 +47,7 @@ export class DesktopView extends EventTarget {
 	#ring: DamageRing | null = null;
 	#frame = 0;
 	#losses = 0;
+	#blank: ReturnType<typeof setTimeout> | undefined;
 	#closed = false;
 	#wheel = 0;
 	#keys = new Keyboard((code, down) => this.#key(code, down), domCodeToLinux);
@@ -153,8 +156,10 @@ export class DesktopView extends EventTarget {
 	#setScreen(s: Screen | null): void {
 		this.screen = s;
 		this.#ring = s?.ring ? new DamageRing(s.ring) : null;
-		// An old picture must not stay when there is none.
-		this.painter.canvas.style.visibility = s ? "visible" : "hidden";
+		// Without a picture the old one goes. But at a change of the size the guest has none for a moment, and that must not flash.
+		clearTimeout(this.#blank);
+		if (s) this.painter.canvas.style.visibility = "visible";
+		else this.#blank = setTimeout(() => (this.painter.canvas.style.visibility = "hidden"), BLANK_MS);
 		if (s) {
 			this.painter.screen(s);
 			if (s.pixels) this.#draw([{ x: 0, y: 0, width: s.width, height: s.height }]);
@@ -364,6 +369,7 @@ export class DesktopView extends EventTarget {
 		this.#port?.close();
 		this.#port = null;
 		this.#closed = true;
+		clearTimeout(this.#blank);
 		this.painter.close();
 		void this.speaker.close();
 		this.box.replaceChildren();

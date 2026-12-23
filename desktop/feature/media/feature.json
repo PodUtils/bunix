@@ -1,6 +1,7 @@
 {
 	"format": 1,
 	"id": "media",
+	"layer": "50",
 	"title": "Sound and films",
 	"line": "Plays music and small films.",
 	"needs": [

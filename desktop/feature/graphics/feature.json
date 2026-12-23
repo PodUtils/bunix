@@ -1,6 +1,7 @@
 {
 	"format": 1,
 	"id": "graphics",
+	"layer": "40",
 	"title": "Pictures",
 	"line": "Looks at pictures and changes them.",
 	"needs": [

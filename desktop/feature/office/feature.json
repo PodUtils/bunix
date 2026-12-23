@@ -1,6 +1,7 @@
 {
 	"format": 1,
 	"id": "office",
+	"layer": "30",
 	"title": "LibreOffice",
 	"line": "Letters and tables: opens and saves Word and Excel files, and writes PDF.",
 	"needs": [

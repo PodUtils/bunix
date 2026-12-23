@@ -7,7 +7,7 @@
 #   PODOS=DIR FEATURES=DIR desktop/feature/merged.sh BASE.erofs OUT.erofs NAME...
 #
 #   PODOS     a checkout of podos: images/pin.env (the snapshot of Debian) and
-#             web/image/tools/arch-ns.py (programs of another architecture)
+#             images/tools/arch-ns.py (programs of another architecture)
 #   FEATURES  the output of desktop/build.sh features
 #   BASE      the image of podos, web/image/build.sh
 #   ARCH      default: arm64
@@ -31,7 +31,7 @@ if [ "${1:-}" != --inside ]; then
 	docker image inspect "$tag" >/dev/null 2>&1 || docker build -q -t "$tag" - <"$here/Dockerfile" >&2
 	docker run --rm --privileged --network host ${CPUS:+--cpuset-cpus "$CPUS"} -e "OWNER=$(id -u):$(id -g)" -e "ARCH=$arch" \
 		-v "$here:/desktop:ro" -v "$features:/features:ro" -v "$podos:/podos:ro" -v "$work:/work" -v "$base:/base.erofs:ro" "$tag" \
-		python3 -I /podos/web/image/tools/arch-ns.py "$arch" bash /desktop/merged.sh --inside "$@"
+		python3 -I /podos/images/tools/arch-ns.py "$arch" bash /desktop/merged.sh --inside "$@"
 	mv "$work/out.erofs" "$out"
 	mv "$work/out.packages.txt" "${out%.erofs}.packages.txt"
 	exit

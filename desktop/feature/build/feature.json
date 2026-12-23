@@ -1,6 +1,7 @@
 {
 	"format": 1,
 	"id": "build",
+	"layer": "60",
 	"title": "Programs from source",
 	"line": "Compilers for C and C++, and an editor for programs.",
 	"needs": [

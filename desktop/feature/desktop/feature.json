@@ -1,6 +1,7 @@
 {
 	"format": 1,
 	"id": "desktop",
+	"layer": "10",
 	"title": "Desktop",
 	"line": "Windows, a start menu, files, a terminal and a text editor.",
 	"needs": [],

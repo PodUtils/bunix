@@ -14,13 +14,15 @@ const CHUNK = 1 << 18, PIECE = 2 * CHUNK, SIZE = 6 * PIECE + CHUNK + 1234, data 
 const hashes: Buffer[] = [];
 for (let i = 0; i < SIZE; i += CHUNK) hashes.push(createHash("sha256").update(data.subarray(i, i + CHUNK)).digest().subarray(0, 16));
 const file: Pieces = { digest: "ab".repeat(32), bytes: SIZE, piece: PIECE, chunks: Buffer.concat(hashes).toString("base64") };
-const path = (i: number) => join(root, contentPath(file.digest, pieceName(i, PIECE)));
 const root = mkdtempSync(join(tmpdir(), "parts-"));
 let server: Server, site = "", asked: string[] = [];
 
 before(async () => {
-	mkdirSync(join(root, "c", file.digest), { recursive: true });
-	for (let i = 0; i * PIECE < SIZE; i++) writeFileSync(path(i), data.subarray(i * PIECE, (i + 1) * PIECE));
+	// Two places with the same files.
+	for (const place of ["", "bad"]) {
+		mkdirSync(join(root, place, "c", file.digest), { recursive: true });
+		for (let i = 0; i * PIECE < SIZE; i++) writeFileSync(join(root, place, contentPath(file.digest, pieceName(i, PIECE))), data.subarray(i * PIECE, (i + 1) * PIECE));
+	}
 	server = siteServer(root, { first: (req, _res, path) => { asked.push(`${path.split("/").at(-1)} ${req.headers.range ?? "all"}`); return false; } });
 	site = `http://127.0.0.1:${await listen(server)}/`;
 });
@@ -75,8 +77,6 @@ test("all() gives no wrong byte: it asks again, and the other place first", asyn
 		if (url.includes("/bad/") && b.length > CHUNK) b[CHUNK + 5]! ^= 1;
 		return b;
 	};
-	mkdirSync(join(root, "bad/c", file.digest), { recursive: true });
-	for (let i = 0; i * PIECE < SIZE; i++) writeFileSync(join(root, "bad", contentPath(file.digest, pieceName(i, PIECE))), data.subarray(i * PIECE, (i + 1) * PIECE));
 	same(await read(new PartsFile(file, [`${site}bad/`, site], change(bad)).all()), 0, SIZE);
 	await assert.rejects(read(new PartsFile(file, [`${site}bad/`], change(bad)).all(1)), { code: "content-damaged" });
 });
@@ -87,4 +87,45 @@ test("a missing or a short piece is an error, not wrong bytes", async () => {
 	// A host that gives its start page for each address.
 	const page: typeof fetch = async () => new Response("<!doctype html>", { headers: { "content-type": "text/html" } });
 	await assert.rejects(read(new PartsFile(file, [site], page).all()), { code: "content-missing" });
+});
+
+test("a place with a fault for one piece is left at once, and the other place gives the rest", async () => {
+	const wrong: Record<string, (r: Response, b: Uint8Array<ArrayBuffer>) => Response | Promise<Response>> = {
+		"500": () => new Response("no", { status: 500 }),
+		"404": () => new Response("no", { status: 404 }),
+		"a page of text": () => new Response("<!doctype html>", { headers: { "content-type": "text/html" } }),
+		"a cut body": (_, b) => new Response(b.slice(0, CHUNK + 5000)),
+		"wrong bytes": (_, b) => { b[CHUNK + 9]! ^= 1; return new Response(b); },
+		"an error in the body": (_, b) => new Response(new ReadableStream({ start(c) { c.enqueue(b.slice(0, CHUNK + 1)); }, pull(c) { c.error(new TypeError("network error")); } })),
+		"silence in the body": (_, b) => new Response(new ReadableStream({ start(c) { c.enqueue(b.slice(0, CHUNK + 1)); } })),
+		"no answer": () => new Promise(() => {}),
+	};
+	for (const [what, answer] of Object.entries(wrong)) for (const way of ["pieces", "all"]) {
+		const urls: string[] = [], f = new PartsFile(file, [site, `${site}bad/`], async (u, o) => {
+			urls.push(String(u));
+			const r = await fetch(u, o);
+			// The first request for piece 2 has the fault.
+			return String(u).endsWith("-0002") && urls.filter((x) => x.endsWith("-0002")).length === 1 ? answer(r, new Uint8Array(await r.arrayBuffer())) : r;
+		}, 200);
+		let bytes = 0;
+		f.onBytes = (n) => void (bytes += n);
+		const t0 = performance.now();
+		if (way === "all") {
+			same(await read(f.all()), 0, SIZE);
+			assert.equal(bytes, SIZE, what);
+		} else for (const i of [1, 2, 3]) same(await read(await f.pieces(i * PIECE, (i + 1) * PIECE)), i * PIECE, (i + 1) * PIECE);
+		assert.equal(urls.filter((u) => u.endsWith("-0002")).length, 2, `${what}: asked one time more`);
+		assert.ok(performance.now() - t0 < 1500, `${what}: at once`);
+	}
+});
+
+test("a reader with its own buffer gets the same bytes", async () => {
+	const r = (await new PartsFile(file, [site]).pieces(6 * PIECE, SIZE)).getReader({ mode: "byob" }), out: Uint8Array[] = [];
+	for (let buf = new Uint8Array(10_000); ;) {
+		const { value, done } = await r.read(buf);
+		if (done) break;
+		out.push(value.slice());
+		buf = new Uint8Array(value.buffer);
+	}
+	same(new Uint8Array(Buffer.concat(out)), 6 * PIECE, SIZE);
 });

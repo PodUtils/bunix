@@ -17,7 +17,7 @@ function piece(className: string): HTMLCanvasElement {
 /** A sample of the cloth of a system. */
 export function swatch(system: string): HTMLCanvasElement {
 	const c = piece("swatch"), cloth = clothOf({ system });
-	drawFlat(c, cloth, { cell: 4, dark: isDark(), from: 24, picks: 32, ends: Math.min(44, cloth.ends) });
+	drawFlat(c, cloth, { cell: 4, dark: isDark(), from: 40, picks: 32, firstEnd: Math.max(0, Math.floor(cloth.ends / 2) - 22 - 8), ends: 44 });
 	return c;
 }
 

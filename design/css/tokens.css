@@ -39,3 +39,5 @@
 	}
 }
 @media (prefers-reduced-motion: reduce) { :root { --quick: 0s; --calm: 0s; } }
+/* For pictures and tests. */
+:root[data-motion="0"] { --quick: 0s; --calm: 0s; }

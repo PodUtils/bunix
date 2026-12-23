@@ -103,10 +103,10 @@ void main() {
 		hide=yarn.w<0.;
 		float a=attr.y*tau*1.27;
 		float seam=len-field+field*max(0.,yarn.w);
-		vec3 anchor=surfaceAt(1.,seam,pose);
-		pos=vec3(anchor.x+.29*sin(a)+.25*attr.y,.018+.028*pow(1.-attr.y,2.),
-			anchor.z+.23*(1.-cos(a))+.3*attr.y);
-		pos.xz+=vec2(sin(a),-cos(a))*(u-.5)*.024;
+		vec3 anchor=surfaceAt(0.,seam,pose);
+		pos=vec3(anchor.x-.34*sin(a)-.3*attr.y,.018+.028*pow(1.-attr.y,2.),
+			anchor.z+.27*(1.-cos(a))+.34*attr.y);
+		pos.xz+=vec2(sin(a),cos(a))*(u-.5)*.034;
 		pos.y+=anchor.y*exp(-12.*attr.y);
 		uv=attr.xy; norm=vec3(0.,1.,0.);
 	} else {
@@ -140,12 +140,12 @@ out vec4 ink;
 const gaps = `
 bool missingRow(float pick, vec4 yarn) {
 	float delta=(pick-yarn.w)*yarn.y;
-	return yarn.w>=0. && abs(delta)<3. && mod(floor(pick*yarn.y),3.)!=0.;
+	return yarn.w>=0. && abs(delta)<2.5;
 }
 `;
 export const shadowInk = head + shared + inputs + gaps + `
 void main() {
-	if(kind<=2 && missingRow(uv.y,info(1))) discard;
+	if(kind<=2 && missingRow(uv.y,info(1)) && abs(fract(uv.x*info(1).x)-.5)>.3) discard;
 	ink=vec4(min(pos.y*.66,1.),0.,0.,1.);
 }
 `;
@@ -187,7 +187,6 @@ void main() {
 	vec3 dye;
 	float fibre=1., nap=.015;
 	if(kind<=2) {
-		if(missingRow(uv.y,yarn)) discard;
 		vec2 count=yarn.xy;
 		vec2 cell=uv*count;
 		float footprint=max(fwidth(cell.x),fwidth(cell.y));
@@ -216,6 +215,11 @@ void main() {
 		vec3 across=warp ? vec3(1.,0.,0.) : vec3(0.,-n.z,n.y);
 		n=normalize(mix(n,macroN,.7)+detail*across*a*.82);
 		dye=mix(distant,thread.rgb,detail);
+		// Where rows are missing one sees the warp, and the page between it.
+		if(missingRow(uv.y,yarn)) {
+			if(abs(fract(uv.x*count.x)-.5)>.3) discard;
+			dye=texture(endsMap,vec2(uv.x,.5)).rgb; fibre=.9;
+		}
 		if(kind!=0) {
 			dye*=.65+.17*sin(rim*9.);
 			n=normalize(norm);

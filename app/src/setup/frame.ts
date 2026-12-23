@@ -66,6 +66,7 @@ export function drawFrame(root: HTMLElement, all: Page[], page: Page, v: View): 
 	rail.replaceChildren(...steps(all, at));
 	main.replaceChildren(
 		drawView(v, at < all.length ? text.stepOf(at + 1, all.length) : ""),
-		(v.main || v.side) && h("div", { className: "setup-nav" }, v.side ?? [], h("span", { className: "space" }), v.main && h("button", { className: "main", id: "setup-next", onclick: once(v.main.run) }, v.main.text)) || "",
+		(v.main || v.side) && h("div", { className: "setup-nav" }, v.main && h("button", { className: "main", id: "setup-next", onclick: v.main.run }, v.main.text), v.side ?? []) || "",
+		v.after && h("div", { className: "setup-after" }, v.after) || "",
 	);
 }

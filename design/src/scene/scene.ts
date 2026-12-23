@@ -4,7 +4,7 @@
 // see it.
 
 import { DYES, ENDS, over, type Cloth, type Dye, type PartId } from "../draft.ts";
-import { AWAKE, CAMERA, LENGTH, PICKS, projection, SAMPLES, WIDTH, wind, type Camera } from "./geometry.ts";
+import { AWAKE, CAMERA, LENGTH, PICKS, projection, SAMPLES, WIDTH, wind, type Box, type Camera } from "./geometry.ts";
 import { Loom } from "./gl.ts";
 
 /**
@@ -30,6 +30,8 @@ export interface Options {
 	camera?: Camera;
 	/** For pictures: this much of the way into Linux, 0 to 1. */
 	at?: number;
+	/** For pictures: a rolled cloth fills the picture too. */
+	tight?: boolean;
 }
 
 /** What hangs out when the cloth is rolled up. */
@@ -46,6 +48,59 @@ interface Pull {
 	/** 0: the view of the page; 1: straight from above, the window is full of cloth. */
 	above: number;
 	folds: number;
+}
+
+/** Give the crossings to the graphics card: the dye on top, and if the same thread is on top before and after it. */
+function thread(loom: Loom, c: Cloth, dark: boolean): void {
+	const dye = Object.fromEntries(Object.entries(DYES).map(([k, v]) => [k, rgb(v[dark ? 1 : 0])])) as Record<Dye, number[]>;
+	const pixels = new Uint8Array(c.ends * c.picks * 4), warp = new Uint8Array(c.ends * 4);
+	const top = (e: number, p: number) => { const q = Math.max(0, Math.min(c.picks - 1, p)); return over(c.rows[q]!.weave, Math.max(0, Math.min(c.ends - 1, e)), q); };
+	for (let e = 0; e < c.ends; e++) {
+		warp.set([...dye[c.warp[e]!], 255], 4 * e);
+		for (let p = 0; p < c.picks; p++) {
+			const up = top(e, p), before = up ? top(e, p - 1) : !top(e - 1, p), after = up ? top(e, p + 1) : !top(e + 1, p);
+			pixels.set([...dye[up ? c.warp[e]! : c.rows[p]!.dye], Number(up) + 2 * Number(before) + 4 * Number(after)], 4 * (e + p * c.ends));
+		}
+	}
+	loom.thread(c.ends, c.picks, pixels, warp);
+}
+
+/** Where the cloth is when it rests. */
+function rest({ cloth, pose }: Look, above = 0): Pull {
+	const whole = cloth.picks / PICKS, bare = pose === "making" || pose === "bare";
+	return { out: pose === "asleep" ? ASLEEP : bare ? whole : Math.min(whole, AWAKE), above, folds: bare ? 0 : 1 };
+}
+
+/** All that the shaders need, in one table: the path of the cloth, and the state (shaders.ts). */
+function fill(t: Float32Array, { cloth: c, pose, part, at }: Look, { out, above, folds }: Pull, o: Options, box: Box, place: Box, [x, z, wave]: readonly [number, number, number] = [.5, .5, 1]): void {
+	const m = SAMPLES * 4, bad = pose === "fault" ? c.parts.find((p) => p.id === at && p.picks) ?? c.parts.find((p) => p.id === "base")! : null, roll = wind(t, out);
+	t.set([
+		out, roll, folds, pose === "making" ? part : pose === "bare" ? 0 : 1,
+		c.ends, c.picks, Number(pose === "making" || pose === "bare"), bad ? (bad.from + .55 * bad.picks) / c.picks : -1,
+		x, z, Number(!!o.dark), wave,
+	], m);
+	projection(t, m + 12, box, place, o.camera ?? CAMERA, above, WIDTH * c.ends / ENDS, o.tight && pose === "asleep" ? 1.9 : undefined);
+}
+
+const context = (canvas: HTMLCanvasElement) => canvas.getContext("webgl2", { alpha: true, premultipliedAlpha: true, antialias: true, depth: true, stencil: false, powerPreference: "low-power" });
+
+/** Still pictures of cloths, all with one context that goes away after them. `margin`: free space around the cloth, for its shadow. Empty: no WebGL2 here. */
+export async function pictures(looks: Look[], w: number, h: number, o: Options = {}, margin = .06, type = "image/webp"): Promise<Blob[]> {
+	const canvas = Object.assign(document.createElement("canvas"), { width: w, height: h }), gl = context(canvas), out: Blob[] = [], t = new Float32Array(SAMPLES * 8);
+	if (!gl) return out;
+	const loom = new Loom(gl), box = { left: 0, top: 0, width: w, height: h };
+	try {
+		for (const look of looks) {
+			thread(loom, look.cloth, !!o.dark);
+			fill(t, look, { ...rest(look, o.at), ...(o.at ? { out: LENGTH - .15 } : {}) }, o, box, { left: w * margin, top: h * margin, width: w * (1 - 2 * margin), height: h * (1 - 2 * margin) });
+			loom.draw(t, w, h, true);
+			const b = await new Promise<Blob | null>((r) => canvas.toBlob(r, type, .86));
+			if (b) out.push(b);
+		}
+	} finally {
+		loom.end();
+	}
+	return out;
 }
 
 export class ClothScene {
@@ -73,12 +128,13 @@ export class ClothScene {
 	#seen = false;
 	#dead = false;
 	#arrived: (() => void) | null = null;
+	#limit: ReturnType<typeof setTimeout> | undefined;
 	#size = new ResizeObserver(() => this.#next());
 	#view = new IntersectionObserver((e) => { this.#seen = e.at(-1)!.isIntersecting; this.#wake(); });
 
 	/** Null: this browser has no WebGL2, or it failed. The still picture stays. */
 	static open(canvas: HTMLCanvasElement, o: Options = {}): ClothScene | null {
-		const gl = canvas.getContext("webgl2", { alpha: true, premultipliedAlpha: true, antialias: true, depth: true, stencil: false, powerPreference: "low-power" });
+		const gl = context(canvas);
 		try {
 			return gl && new ClothScene(canvas, new Loom(gl), o);
 		} catch (e) {
@@ -100,12 +156,12 @@ export class ClothScene {
 
 	/** Show this. The way there is a movement, but the first picture is there at once. */
 	set(look: Look): void {
-		const old = this.#look, whole = look.cloth.picks / PICKS, { pose } = look;
+		const old = this.#look, { pose } = look;
 		this.#look = { ...look, part: clamp(look.part) };
 		this.#shadow = true;
 		if (old?.cloth === look.cloth && old.pose === pose) return this.#next();
-		const bare = pose === "making" || pose === "bare", swap = !!this.#shown && this.#shown !== look.cloth;
-		this.#go({ out: pose === "asleep" ? ASLEEP : bare ? whole : Math.min(whole, AWAKE), above: this.#o.at ?? 0, folds: bare ? 0 : 1 }, old ? (swap ? CHANGE : pose === "asleep" ? SLEEP : WAKE) : 0, swap);
+		const swap = !!this.#shown && this.#shown !== look.cloth;
+		this.#go(rest(look, this.#o.at), old ? (swap ? CHANGE : pose === "asleep" ? SLEEP : WAKE) : 0, swap);
 	}
 
 	/** The cloth comes down over the whole window. The caller then shows Linux on it. */
@@ -191,30 +247,14 @@ export class ClothScene {
 			if (this.#dead || !this.#look) return done();
 			this.#arrived = done;
 			// In a tab that nobody sees there are no pictures, and the caller must not wait for them.
-			setTimeout(() => this.#arrive(), ms + 1500);
+			this.#limit = setTimeout(() => this.#arrive(), ms + 1500);
 			this.#go(to, ms);
 		});
 	}
 	#arrive(): void {
+		clearTimeout(this.#limit);
 		this.#arrived?.();
 		this.#arrived = null;
-	}
-
-	/** Give the crossings to the graphics card: the dye on top, and if the same thread is on top before and after it. */
-	#thread(c: Cloth): void {
-		const dye = Object.fromEntries(Object.entries(DYES).map(([k, v]) => [k, rgb(v[this.#o.dark ? 1 : 0])])) as Record<Dye, number[]>;
-		const pixels = new Uint8Array(c.ends * c.picks * 4), warp = new Uint8Array(c.ends * 4);
-		const top = (e: number, p: number) => { const q = Math.max(0, Math.min(c.picks - 1, p)); return over(c.rows[q]!.weave, Math.max(0, Math.min(c.ends - 1, e)), q); };
-		for (let e = 0; e < c.ends; e++) {
-			warp.set([...dye[c.warp[e]!], 255], 4 * e);
-			for (let p = 0; p < c.picks; p++) {
-				const up = top(e, p), before = up ? top(e, p - 1) : !top(e - 1, p), after = up ? top(e, p + 1) : !top(e + 1, p);
-				pixels.set([...dye[up ? c.warp[e]! : c.rows[p]!.dye], Number(up) + 2 * Number(before) + 4 * Number(after)], 4 * (e + p * c.ends));
-			}
-		}
-		this.#loom.thread(c.ends, c.picks, pixels, warp);
-		this.#shown = c;
-		this.#shadow = true;
 	}
 
 	#draw(time: number): void {
@@ -224,21 +264,18 @@ export class ClothScene {
 		const now = { out: this.#o.at === undefined ? out : mix(out, LENGTH - .15, this.#o.at), above: mix(from.above, to.above, k), folds: mix(from.folds, to.folds, k) };
 		if (now.out !== this.#now.out || now.folds !== this.#now.folds) this.#shadow = true;
 		this.#now = now;
-		if (this.#shown !== look.cloth && (!this.#shown || !this.#swap || q >= .5)) this.#thread(look.cloth);
+		if (this.#shown !== look.cloth && (!this.#shown || !this.#swap || q >= .5)) {
+			thread(this.#loom, look.cloth, !!this.#o.dark);
+			this.#shown = look.cloth;
+			this.#shadow = true;
+		}
 		const c = this.#shown!, wave = clamp((time - this.#touch.at) / WAVE), moves = q < 1 || wave < 1, ratio = Math.min(2, devicePixelRatio || 1) * (moves ? this.#quality : 1);
 		if (wave < 1) this.#shadow = true;
 
 		const { canvas } = this, box = canvas.getBoundingClientRect(), w = Math.max(1, Math.round(box.width * ratio)), h = Math.max(1, Math.round(box.height * ratio));
 		if (canvas.width !== w || canvas.height !== h) Object.assign(canvas, { width: w, height: h });
-		const t = this.#table, m = SAMPLES * 4, bare = look.pose === "making" || look.pose === "bare", bad = look.pose === "fault" ? c.parts.find((p) => p.id === look.at && p.picks) ?? c.parts.find((p) => p.id === "base") : null;
-		const roll = wind(t, now.out);
-		t.set([
-			now.out, roll, now.folds, look.pose === "making" ? look.part : look.pose === "bare" ? 0 : 1,
-			c.ends, c.picks, Number(bare), bad ? (bad.from + .55 * bad.picks) / c.picks : -1,
-			this.#touch.x, this.#touch.z, Number(!!this.#o.dark), wave,
-		], m);
-		projection(t, m + 12, box, this.#o.place?.getBoundingClientRect() ?? box, this.#o.camera ?? CAMERA, now.above, WIDTH * c.ends / ENDS);
-		this.#loom.draw(t, w, h, this.#shadow);
+		fill(this.#table, { ...look, cloth: c }, now, this.#o, box, this.#o.place?.getBoundingClientRect() ?? box, [this.#touch.x, this.#touch.z, wave]);
+		this.#loom.draw(this.#table, w, h, this.#shadow);
 		this.#shadow = false;
 		this.frames++;
 		canvas.dataset.drawn = "";

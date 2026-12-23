@@ -78,13 +78,13 @@ function cards(name: string, label: string, all: Card[], value: string, pick: (i
 function system(w: Wizard): View {
 	const t = text.system, all = Object.entries(w.release.systems).map(([id, s]): Card => {
 		const c = w.cost({ system: id, features: [] }), words = systemWords(id, s.title);
-		return { id, title: `${words.title}${s.version ? ` ${s.version}` : ""}`, line: words.line, foot: `${t.size(size(c.parts))}. ${t.origin(words.project)}`, picture: swatch(id), recommended: id === w.release.system };
+		return { id, title: `${words.title}${s.version ? ` ${s.version}` : ""}`, line: words.line, foot: t.origin(size(c.parts), words.project), picture: swatch(id), recommended: id === w.release.system };
 	});
 	const pick = (id: string) => {
 		w.set({ system: id });
 		w.draw();
 	};
-	return { title: t.title, lead: t.lead, body: [cards("system", t.title, all, w.recipe.system, pick)], main: next(w), side: back(w) };
+	return { title: t.title, lead: t.lead, body: [cards("system", t.title, all, w.recipe.system, pick), h("p", { className: "test" }, t.notMade)], main: next(w), side: back(w) };
 }
 
 function use(w: Wizard): View {

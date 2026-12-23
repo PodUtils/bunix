@@ -117,9 +117,10 @@ export type Box = Pick<DOMRect, "left" | "top" | "width" | "height">;
 /**
  * The camera as four texels at `k`: three rows of the transform, and the view
  * from straight above for the way into Linux. The awake cloth fits in `area`,
- * and each other pose has the same scale, so nothing jumps.
+ * and each other pose has the same scale, so nothing jumps. `reach`: how far
+ * the cloth comes over the page.
  */
-export function projection(dst: Float32Array, k: number, bounds: Box, area: Box, camera: Camera, screen: number, wide: number): void {
+export function projection(dst: Float32Array, k: number, bounds: Box, area: Box, camera: Camera, screen: number, wide: number, reach = 4.7): void {
 	const rad = Math.PI / 180;
 	const yaw = (camera.yaw) * rad * (1 - screen);
 	const el = (camera.elevation * (1 - screen) + 90 * screen) * rad;
@@ -131,7 +132,7 @@ export function projection(dst: Float32Array, k: number, bounds: Box, area: Box,
 	const b = [-se * sy, ce, -se * cy, se * sy * cx - ce * hy + se * cy * cz] as const;
 	const w = [-ce * sy, -se, -ce * cy, d + ce * sy * cx + se * hy + ce * cy * cz] as const;
 	let left = Infinity, right = -Infinity, top = -Infinity, bottom = Infinity;
-	for (const x of [-2.68, 2.68]) for (const [y, z] of [[.44, -.47], [.91, 0], [.09, 4.7]] as const) {
+	for (const x of [-2.68, 2.68]) for (const [y, z] of [[.44, -.47], [.91, 0], [.09, reach]] as const) {
 		const depth = w[0] * x + w[1] * y + w[2] * z + w[3];
 		const u = f * (a[0] * x + a[2] * z + a[3]) / depth;
 		const v = f * (b[0] * x + b[1] * y + b[2] * z + b[3]) / depth;

@@ -9,8 +9,11 @@ body[data-view=setup] #setup { display: grid; grid-template-rows: minmax(0, 1fr)
 .setup-rail li[data-s=now] { color: var(--ink); font-weight: 600; box-shadow: 0 2px 0 var(--weft); }
 .stage { display: none; }
 
-.setup-main { display: grid; grid-template-rows: auto auto auto minmax(0, 1fr); min-height: 0; min-width: 0; width: 45vw; padding: clamp(.75rem, 4.5vh, 3.25rem) 0 1.5rem var(--edge); }
-.setup-page { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: .25rem 1.25rem .5rem .25rem; margin-left: -.25rem; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+.setup-main { display: grid; grid-template-rows: auto auto auto minmax(0, 1fr); min-height: 0; min-width: 0; width: 45vw; padding: clamp(.5rem, 3.4vh, 3.25rem) 0 1.2rem var(--edge); }
+.setup-page { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: .25rem 1.25rem .5rem .25rem; margin-left: -.25rem; }
+.setup-page::-webkit-scrollbar { width: 6px; }
+.setup-page::-webkit-scrollbar-thumb { background: var(--line); border-radius: 3px; }
+.setup-page::-webkit-scrollbar-button { display: none; }
 .setup-count { color: var(--soft); font-size: .92rem; margin: 0 0 .5rem; }
 .setup-page .lead { margin-bottom: 1.1rem; }
 .setup-nav { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem 1.6rem; padding: 1.1rem 0 0; }
@@ -34,8 +37,8 @@ summary[data-is=look] { color: var(--warn); font-weight: 600; }
 
 /* --- one of several: a sample of its cloth, and what it is for --- */
 #setup fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
-.cards { display: grid; gap: .35rem; }
-.card-choice { display: grid; grid-template-columns: auto auto 1fr; gap: 0 1rem; align-items: start; padding: .6rem .25rem; cursor: pointer; font-weight: 400; }
+.cards { display: grid; gap: .1rem; }
+.card-choice { display: grid; grid-template-columns: auto auto 1fr; gap: 0 1rem; align-items: start; padding: .42rem .25rem; cursor: pointer; font-weight: 400; }
 .swatch { display: block; width: 4.6rem; height: 3.3rem; object-fit: cover; margin-top: .2rem; box-shadow: 0 1px 2px rgb(33 41 43 / 25%); outline: 2px dashed transparent; outline-offset: 3px; transition: outline-color var(--quick); }
 .card-choice:hover .swatch { outline-color: var(--line); }
 .card-choice:has(input:checked) .swatch { outline-color: var(--weft); }
@@ -43,8 +46,8 @@ summary[data-is=look] { color: var(--warn); font-weight: 600; }
 .card-title { font: 600 1.18rem/1.25 var(--title); display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .7rem; }
 .card-choice:has(input:checked) .card-title, .feature:has(input:checked) .card-title { text-decoration: underline; text-decoration-color: var(--weft); text-decoration-thickness: 2px; text-underline-offset: .25em; }
 .tag { font: 500 .92rem var(--sans); color: var(--go); }
-.card-line { line-height: 1.4; }
-.card-foot { color: var(--soft); font-size: .92rem; }
+.card-line { font-size: var(--small); line-height: 1.35; }
+.card-foot { color: var(--soft); font-size: .9rem; line-height: 1.35; }
 .card-foot:empty { display: none; }
 .picture { display: block; width: 9rem; height: auto; margin-top: .3rem; outline: 2px dashed transparent; outline-offset: 3px; }
 .card-choice:has(input:checked) .picture { outline-color: var(--weft); }
@@ -93,7 +96,7 @@ summary[data-is=look] { color: var(--warn); font-weight: 600; }
 	.stage { display: block; }
 	/* The page is a sheet that lies on the end of the threads. */
 	.setup-main { grid-row: 2; width: auto; padding: 1.1rem var(--edge) 0; background: var(--ground); grid-template-rows: minmax(0, 1fr) auto; }
-	#setup[data-page=welcome] .setup-main { align-content: start; grid-template-rows: auto auto auto; overflow-y: auto; padding-bottom: 1.5rem; }
+	#setup[data-page=welcome] .setup-main { display: block; overflow-y: auto; padding-bottom: 1.5rem; }
 	.setup-page { padding-right: .25rem; }
 	.setup-nav { padding: .7rem 0; background: var(--ground); }
 	.setup-nav .main { flex: 1 0 100%; }

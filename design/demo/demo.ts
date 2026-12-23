@@ -16,8 +16,9 @@ import { Progress } from "../../app/src/setup/progress.ts";
 import type { Recipe } from "../../app/src/setup/recipe.ts";
 import { Wizard } from "../../app/src/setup/wizard.ts";
 import { dialog, el, show, type View } from "../../app/src/ui.ts";
-import type { ClothOf } from "../src/draft.ts";
-import { barHem, swatch, tabIcon } from "../src/samples.ts";
+import { clothOf, type ClothOf } from "../src/draft.ts";
+import { barHem, tabIcon } from "../src/samples.ts";
+import { pictures, type Look } from "../src/scene/scene.ts";
 import { Stage } from "../src/stage.ts";
 import { isDark } from "../src/theme.ts";
 import { pc, release, showTerminal } from "./made-up.ts";
@@ -75,9 +76,12 @@ function home(): void {
 		b.textContent = o.does;
 		b.className = "plain";
 		b.onclick = () => { machine = o; tell("asleep"); home(); };
-		li.append(swatch(o.system), t, p, b);
+		const i = document.createElement("img");
+		i.alt = "";
+		li.append(i, t, p, b);
 		return li;
 	}));
+	void pictures(rest.map((o): Look => ({ cloth: clothOf(o), pose: o.does === "Continue" ? "making" : "asleep", part: .61 })), 408, 220, { dark: isDark(), tight: true }).then((all) => [...el("home-list").querySelectorAll("img")].forEach((i, n) => { if (all[n]) i.src = URL.createObjectURL(all[n]); }));
 	document.title = "bunix";
 	show("home" as View);
 }

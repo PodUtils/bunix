@@ -50,7 +50,9 @@ const EN = {
 		lead: "Different groups of people make Linux, each in its own way. If you are not sure, take the one marked \"Recommended\".",
 		size: (bytes: string) => `Loads ${bytes}`,
 		/** The line that says who made what. */
-		origin: (project: string) => `It uses the software of ${project}. That project does not make or approve bunix.`,
+		/** Which project the packages are from. */
+		origin: (bytes: string, project: string) => (project ? `${bytes} to load, with packages from ${project}.` : `${bytes} to load.`),
+		notMade: "These projects do not make or approve bunix.",
 	},
 
 	/** For whom each system is. A system that is not here shows its title only. */

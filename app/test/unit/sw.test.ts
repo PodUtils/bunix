@@ -230,10 +230,15 @@ test("a failed settings write still saves the latest checked response in the que
 			w.site.config = JSON.stringify({ revision });
 			const r = await w.ask("config.json", "", writes);
 			assert.deepEqual(await r.json(), { revision });
-			if (revision === 1) await started.promise;
+			if (revision === 1) {
+				await started.promise;
+				w.site.config = "damaged";
+				assert.deepEqual(await (await w.ask("config.json")).json(), { revision });
+			}
 		}
 		w.site.config = "damaged";
-		await w.ask("config.json", "", writes);
+		const fallback = await w.ask("config.json", "", writes);
+		assert.deepEqual(await fallback.json(), { revision: 3 });
 	} finally {
 		release.resolve();
 		await Promise.all(writes);

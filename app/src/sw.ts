@@ -46,11 +46,13 @@ class Refresh {
 		return this.#writing ??= this.#flush(u);
 	}
 
+	fallback(): Response | undefined { return this.#pending?.clone(); }
+
 	async #flush(u: string): Promise<void> {
 		while (this.#pending) {
 			const next = this.#pending;
-			this.#pending = undefined;
-			await put(u, next);
+			await put(u, next.clone());
+			if (this.#pending === next) this.#pending = undefined;
 		}
 		this.#writing = undefined;
 	}
@@ -146,7 +148,7 @@ async function ofOldPage(r: Request, u: string, build: string): Promise<Response
 
 async function answer(e: Event2, u: string): Promise<Response> {
 	const refresh = FRESH.get(u), request = refresh ? ++refresh.requests : 0;
-	const hit = await caches.match(u, { cacheName: NAME }).catch(() => undefined);
+	const hit = refresh?.fallback() ?? await caches.match(u, { cacheName: NAME }).catch(() => undefined);
 	if (!refresh && hit) return hit;
 	const stop = new AbortController();
 	const now = load(u, stop.signal).then((r) => {

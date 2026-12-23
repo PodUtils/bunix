@@ -474,7 +474,7 @@ export class CachedImage implements BlockBase {
 			this.#idle = setTimeout(() => this.#onIdle(), Math.max(200, left));
 			return;
 		}
-		this.store.flush();
+		void this.store.finish();
 	}
 
 	close(): void {

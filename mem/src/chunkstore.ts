@@ -41,6 +41,8 @@ interface Head extends ImageId {
 	layout: string;
 	/** All chunks were compared with their hashes, and they are durable. */
 	complete?: boolean;
+	/** The names of the data and index files also survived the directory sync. */
+	names?: boolean;
 	/** The list of the publisher that all chunks were compared with (ChunkStore.by). */
 	by?: string;
 }
@@ -78,9 +80,12 @@ export class ChunkStore {
 
 	#dir: FileDir;
 	#closed = false;
+	#names: boolean;
+	#sync?: Promise<void>;
 
 	private constructor(dir: FileDir, codec: Codec, data: SyncFile, index: SyncFile, owner: SyncFile | null) {
 		this.#dir = dir;
+		this.#names = !dir.syncNames;
 		this.codec = codec;
 		this.#owner = owner;
 		this.#data = data;
@@ -173,7 +178,7 @@ export class ChunkStore {
 	 * says it, after all chunks were compared or written, and were flushed.
 	 */
 	get complete(): boolean {
-		return this.chunks > 0 && this.count === this.chunks && this.#head!.complete === true && (this.trusted || !this.#owner && this.#sure === this.chunks);
+		return this.chunks > 0 && this.count === this.chunks && this.#head!.complete === true && (!this.#dir.syncNames || this.#head!.names === true) && (this.trusted || !this.#owner && this.#sure === this.chunks);
 	}
 
 	/** Names the list of hashes that the publisher gives for the image, or "" without one. */
@@ -220,7 +225,8 @@ export class ChunkStore {
 		}
 		for (let s = 0; s < this.#next; s++) if (!used.has(s)) this.#free.push(s);
 		// After a power cut the data file can be shorter, or a new one.
-		if (short) this.#head = { ...best, complete: false };
+		if (short) this.#head = { ...best, complete: false, names: false };
+		this.#names = !this.#dir.syncNames || !short && best.names === true;
 	}
 
 	/** Use entry `e` of the index for chunk `c`, if it is one of this fill of the store. */
@@ -401,6 +407,22 @@ export class ChunkStore {
 		}
 	}
 
+	/** Finish the offline copy. A data flush alone cannot keep a newly created file's name. */
+	async finish(): Promise<boolean> {
+		if (this.#closed) return false;
+		if (this.#owner && !this.#names && this.chunks && this.#sure === this.chunks) {
+			try {
+				this.#sync ??= this.#dir.syncNames!().finally(() => { this.#sync = undefined; });
+				await this.#sync;
+				if (this.#closed) return false;
+				this.#names = true;
+			} catch {
+				return false;
+			}
+		}
+		return this.flush() && this.complete;
+	}
+
 	#flush(): void {
 		if (!this.#owner) {
 			// A reader sees new entries before the writer has flushed the data.
@@ -410,14 +432,14 @@ export class ChunkStore {
 			}
 			return;
 		}
-		const all = this.chunks > 0 && this.#sure === this.chunks && !(this.#head!.complete && this.trusted);
+		const all = this.#names && this.chunks > 0 && this.#sure === this.chunks && !this.complete;
 		// Chunks of an earlier worker can be in the cache of the system only, so "complete" needs a flush in any case.
 		if (this.#dirty || all) {
 			this.#data.flush();
 			this.#index.flush();
 			this.#dirty = false;
 		}
-		if (all) this.#writeHead({ ...this.#head!, complete: true, by: this.by });
+		if (all) this.#writeHead({ ...this.#head!, complete: true, names: true, by: this.by });
 	}
 
 	/** Somebody made room on the drive. */

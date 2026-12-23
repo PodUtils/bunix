@@ -170,7 +170,8 @@ export class Content {
 			for (const ms of once ? [] : this.#pauses) try {
 				return await this.#round(take);
 			} catch (e) {
-				if (typeof navigator === "object" && navigator.onLine === false) throw e;
+				// A local site can answer even when the browser has no route to the internet.
+				if (e instanceof TypeError && typeof navigator === "object" && navigator.onLine === false) throw e;
 				await waiting(new Promise((r) => setTimeout(r, ms)));
 			}
 			return await this.#round(take);

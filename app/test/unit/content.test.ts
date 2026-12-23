@@ -111,6 +111,21 @@ test("when the site has a fault for one part, the spare place has it", async () 
 	assert.deepEqual(sent.map((u) => new URL(u).pathname), [`/c/${p.digest}/unkernel.wasm`, `/r/c/${p.digest}/unkernel.wasm`]);
 });
 
+test("a responding site can recover while the browser reports no internet", async () => {
+	const { release: r, files } = await release(), s = r.systems.test!, good = site(files);
+	let tries = 0;
+	const c = new Content({ page: PAGE, pauses: [1], caches: new MemCaches(), fetch: async (u, i) => ++tries === 1 ? new Response("", { status: 503 }) : good(u, i) });
+	const before = Object.getOwnPropertyDescriptor(navigator, "onLine");
+	Object.defineProperty(navigator, "onLine", { value: false, configurable: true });
+	try {
+		await c.keep({ ...r.parts[s.kernel]!, digest: s.kernel });
+		assert.equal(tries, 2);
+	} finally {
+		if (before) Object.defineProperty(navigator, "onLine", before);
+		else Reflect.deleteProperty(navigator, "onLine");
+	}
+});
+
 test("a part with a fault for some time is asked again after pauses, but not when there is no internet or a kept copy", async () => {
 	const r = await release(), p = part(r.release, r.release.systems.test!.kernel), good = site(r.files), caches = new MemCaches();
 	for (const answer of [() => new Response("", { status: 500 }), () => new Response("", { status: 404 }), () => new Response(new Uint8Array(3)), () => { throw new TypeError("Failed to fetch"); }]) {

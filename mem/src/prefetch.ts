@@ -90,7 +90,7 @@ export async function fetchRest(im: CachedImage, quiet: () => boolean, signal: A
 				if (over()) break;
 			}
 			if (!left) {
-				if (store.flush() && store.complete) break;
+				if (await store.finish()) break;
 				await im.pause(flushWait);
 				flushWait = Math.min(LONGEST, flushWait * 2);
 				continue;

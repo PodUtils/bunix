@@ -11,11 +11,11 @@ const missing = (e: unknown): boolean => (e as Error)?.name === "NotFoundError";
 export const indexSlots = ["index-a.json", "index-b.json", "index-c.json"] as const;
 export const indexFile = (name: string): boolean => indexSlots.some((slot) => slot === name);
 
+/** Select one index and keep all of its checkpoint and segment files visible. */
 export function oneSlot(files: UserDir, name: string): UserDir {
-	return { ...files, size: (n) => n === name ? files.size(n) : Promise.resolve(null) };
+	return { ...files, size: (n) => indexFile(n) && n !== name ? Promise.resolve(null) : files.size(n) };
 }
 
-/** A write needs positive identification of every occupied slot. */
 export async function copySlots(files: UserDir): Promise<Map<string, CopyIndex>> {
 	const found = new Map<string, CopyIndex>();
 	for (const name of indexSlots) {

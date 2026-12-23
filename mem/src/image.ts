@@ -83,6 +83,7 @@ interface Waiting {
 	off: number;
 	views: Uint8Array[];
 	missing: Set<number>;
+	/** performance.now() when it began to wait, or got its last chunk. */
 	since: number;
 }
 
@@ -102,8 +103,6 @@ export class CachedImage implements BlockBase {
 	/** Chunk -> its fetch in flight. The promise does not reject. */
 	#pending = new Map<number, Promise<void>>();
 	#error: unknown;
-	/** performance.now() of the last complete chunk from the network. Bytes that are wrong or not enough do not count. */
-	#lastChunk = 0;
 	/** The reads of the guest that wait for the network now. */
 	#waiting = new Set<Waiting>();
 	/** Ends each pause between two tries. */
@@ -168,10 +167,9 @@ export class CachedImage implements BlockBase {
 		return this.#waiting.size;
 	}
 
-	/** For how long a read of the guest waits, and nothing arrives. */
+	/** For how long a read of the guest waits, and gets nothing. What arrives for others does not count. */
 	get stuckMs(): number {
-		const since = Math.min(...Array.from(this.#waiting, (w) => w.since));
-		return this.#waiting.size ? Math.max(0, performance.now() - Math.max(since, this.#lastChunk)) : 0;
+		return this.#waiting.size ? performance.now() - Math.min(...Array.from(this.#waiting, (w) => w.since)) : 0;
 	}
 
 	/** The user wants a try now. The time without an answer counts anew. */
@@ -426,8 +424,10 @@ export class CachedImage implements BlockBase {
 						throw new CodedError("content-damaged", `chunk ${c} of the image has wrong bytes`);
 					}
 					if (this.#closed) throw new CodedError("state", "the image is closed");
-					for (const w of this.#waiting) if (w.missing.delete(c)) this.#give(c, w.off, w.views, slot);
-					this.#lastChunk = performance.now();
+					for (const w of this.#waiting) if (w.missing.delete(c)) {
+						this.#give(c, w.off, w.views, slot);
+						w.since = performance.now();
+					}
 					this.codec.raw.set(slot);
 					// No room on disk: the RAM cache has the only copy.
 					this.store.store(c);

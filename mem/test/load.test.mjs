@@ -106,6 +106,7 @@ test("a guest that waits for the bad part does not stop the load of the others",
 	for (let i = 0; i < 400 && im.store.count < N - 4; i++) await delay(10);
 	assert.ok(im.store.count >= N - 4, `${im.store.count}`);
 	assert.equal(im.waiting, 1);
+	assert.ok(im.stuckMs > 1000, `what the load brings is not for the guest: ${im.stuckMs}`);
 	s.bad = -1;
 	im.retry();
 	await read;
@@ -127,7 +128,7 @@ test("the end of the image ends the load at once, also in a pause", async () => 
 
 /** An image with one place in RAM and a drive that takes nothing. */
 function ramOnly(source, waitMs) {
-	const store = { id: { size: 3 * CHUNK }, chunks: 3, trusted: true, writes: false, ready: () => false, has: () => false, load: () => false, store: () => false, flush() {}, close() {} };
+	const store = { id: { size: 3 * CHUNK }, chunks: 3, trusted: true, writes: false, ready: () => false, has: () => false, load: () => false, refresh: () => false, retry() {}, store: () => false, flush: () => true, close() {} };
 	return new CachedImage({ source, codec: codec(), ramBytes: CHUNK, waitMs }, store);
 }
 

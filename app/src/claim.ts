@@ -21,14 +21,12 @@ const SAVE_MS = 90_000, LOSE_MS = 15_000;
 export const FILES_MS = 20_000;
 
 /**
- * `want`: a question with the number `n`. `ask`: the same, and the user allows
- * the end of the programs. A page of the first test version knows only `ask`,
- * and ends its machine also when it cannot save it. So it hears nothing of a
- * `want`. `no`: the machine stays where it is. `force`: the lock is taken. The
- * worker of the kernel hears it too, also when its page stands still
+ * `want`: a question with the number `n`. `take`: the same, and the user allows
+ * the end of the programs. `no`: the machine stays where it is. `force`: the lock
+ * is taken. The worker of the kernel hears it too, also when its page stands still
  * (vm-worker.ts).
  */
-export type Word = { t: "want" | "ask"; n: number } | { t: "wait" } | { t: "no"; n: number; why: Code } | { t: "force" };
+export type Word = { t: "want" | "take"; n: number } | { t: "wait" } | { t: "no"; n: number; why: Code } | { t: "force" };
 
 /** The other tab keeps the machine: it could not save it, or (`code` is null) it does not answer. */
 export class KeptError extends Error {
@@ -83,12 +81,12 @@ export class Claim {
 		this.#channel = new BroadcastChannel(name);
 		this.#lost = onLost;
 		this.#channel.onmessage = ({ data }: MessageEvent<Word>) => {
-			if (data.t !== "ask" && data.t !== "want") return;
+			if (data.t !== "take" && data.t !== "want") return;
 			this.#channel.postMessage({ t: "wait" } satisfies Word);
 			const answer = async () => {
 				if (!this.held) return;
 				try {
-					await onAsk(data.t === "ask");
+					await onAsk(data.t === "take");
 				} catch (e) {
 					if (this.held) this.#channel.postMessage({ t: "no", n: data.n, why: faultOf(e).code } satisfies Word);
 					return;
@@ -96,7 +94,7 @@ export class Claim {
 				this.release();
 			};
 			// A save that does not end must not hold up the user who knows that it is lost.
-			if (data.t === "ask") void answer();
+			if (data.t === "take") void answer();
 			else this.#asked = this.#asked.then(answer);
 		};
 	}
@@ -194,7 +192,7 @@ export class Claim {
 			late = setTimeout(() => stop.abort(), lose ? LOSE_MS : SAVE_MS);
 		};
 		const got = Claim.#hold(name, { signal: stop.signal }, onAsk, onLost);
-		c.postMessage({ t: lose ? "ask" : "want", n } satisfies Word);
+		c.postMessage({ t: lose ? "take" : "want", n } satisfies Word);
 		try {
 			return await got;
 		} catch (e) {

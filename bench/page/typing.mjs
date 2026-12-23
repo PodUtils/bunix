@@ -5,7 +5,8 @@
 //   send(text)          write to the terminal
 //   listen(f)           call f(bytes) for each output
 //   show(bytes)         draw the bytes; the promise ends when they are visible
-//   keys                { before, text, after }: only the keys of text are timed
+//   keys                { start, before, text, after }: start is the time when
+//                       the program was asked for; only the keys of text are timed
 //
 // The delay of a key is the time from send() until all output that came as the
 // answer is visible. The answer ends when the program is silent for QUIET ms.
@@ -33,8 +34,7 @@ export async function type({ send, listen, show, screen }, keys, ended) {
 		}
 		return last - t0;
 	};
-	const t0 = performance.now();
-	const openMs = await settle(t0, 1000, 120_000);
+	const openMs = await settle(keys.start, 1000, 120_000);
 	await send(keys.before);
 	await settle(performance.now(), 1000, 60_000);
 	const delays = [];

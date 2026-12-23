@@ -88,26 +88,6 @@ test("a tab that cannot save the machine keeps it, also after the time for a sav
 	b!.release();
 });
 
-test("a tab of the first test version ends its machine for each question that it knows, so it gets one only when the user allows the loss", async () => {
-	const name = `m${n++}`, c = new BroadcastChannel(name), heard: string[] = [];
-	// Its page: it answers to "ask", and lets the lock go also when the save does not work.
-	void navigator.locks.request(name, () => new Promise<void>((free) => {
-		c.onmessage = ({ data }) => {
-			if (data.t !== "ask") return;
-			c.postMessage({ t: "wait" });
-			heard.push("ended");
-			free();
-		};
-	}));
-	await wait(10);
-	await assert.rejects(Claim.takeOver(name, async () => {}, () => {}), KeptError);
-	assert.deepEqual(heard, []);
-	const b = await Claim.takeOver(name, async () => {}, () => {}, true);
-	assert.deepEqual([heard, b!.held], [["ended"], true]);
-	b!.release();
-	c.close();
-});
-
 test("a machine that is being deleted goes to no other tab before its files are gone", async () => {
 	const name = `m${n++}`, did: string[] = [];
 	// The tab stands still: it says nothing, and its lock is taken.

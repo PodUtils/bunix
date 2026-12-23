@@ -8,6 +8,7 @@ import { now, sleep } from "../lib/host.mjs";
 const MB = 1024 * 1024;
 export const SETTLE_MS = 5000;
 export const IDLE_SECONDS = 30;
+const REST_MS = 40_000;
 
 /** Before the boot: the browser on about:blank. */
 export async function blank(target, withIdle) {
@@ -37,10 +38,19 @@ async function point(c, id) {
 	await c.record(id, { unit: "MiB", value: (s.footprint - (c.blank?.footprint ?? 0)) / MB, blank: c.blank?.footprint, footprint: s.footprint, blankCommit: c.blank?.commit, commit: s.commit, processes: s.processes, detail: s.detail });
 }
 
-export async function memoryPrompt(c) {
+/**
+ * With --rest a second point follows after 40 s without input: Chromium then has
+ * given back the buffers of the downloads and the memory of its compilers.
+ */
+async function points(c, id) {
 	await sleep(SETTLE_MS);
-	await point(c, "memory-prompt");
+	await point(c, id);
+	if (!c.options.rest) return;
+	await sleep(REST_MS);
+	await point(c, `${id}-rest`);
 }
+
+export const memoryPrompt = (c) => points(c, "memory-prompt");
 
 export async function idle(c) {
 	const share = await cpuShare(c.target);
@@ -50,8 +60,7 @@ export async function idle(c) {
 /** After the other checks: the memory of a used guest that has no page cache. */
 export async function memoryUsed(c) {
 	await c.exec("sync; echo 3 >/proc/sys/vm/drop_caches");
-	await sleep(SETTLE_MS);
-	await point(c, "memory-used");
+	await points(c, "memory-used");
 }
 
 /**

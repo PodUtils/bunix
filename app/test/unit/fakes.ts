@@ -111,6 +111,11 @@ export const settle = async (ms = 25): Promise<void> => {
 	for (const end = performance.now() + ms; performance.now() < end;) await new Promise((r) => setImmediate(r));
 };
 
+/** Wait for something that work in other threads brings, at most 5 s. */
+export async function until(fn: () => boolean): Promise<void> {
+	for (const end = performance.now() + 5000; !fn() && performance.now() < end;) await settle(5);
+}
+
 export const AGENT: GuestAgent = { path: "/guest", version: 2, limits: { serve: 0, ready: 10, checkpoint: 10, suspend: 10, resume: 10, identity: 10, stop: 10 } };
 
 /** An empty module with the word in a section that no engine reads. */

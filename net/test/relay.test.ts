@@ -5,18 +5,15 @@
 //   sh scripts/setup.sh podrelay; PODRELAY=.work/podrelay node --test net/test/relay.test.ts
 
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { after, before, test } from "node:test";
 import { CONTRACT, forward } from "../src/forward.ts";
 import { guestNet, type GuestNet } from "../src/guest.ts";
 import type { NetError, Transport } from "../src/transport.ts";
 import { Guest } from "./memory.ts";
+import { freePort, podrelay, type Podrelay } from "./podrelay.ts";
 
 const PODRELAY = process.env.PODRELAY, skip = PODRELAY ? false : "PODRELAY is not set";
 const LOCAL = "127.0.0.1";
@@ -27,7 +24,8 @@ class NodeStream {
 	closed: Promise<{ closeCode: number; reason: string }>;
 	#socket: WebSocket;
 	constructor(url: string) {
-		const socket = (this.#socket = new WebSocket(url));
+		// A browser always says of which page it is, and the page cannot stop that.
+		const socket = (this.#socket = new WebSocket(url, { headers: { Origin: "https://bunix.example" } } as unknown as string[]));
 		socket.binaryType = "arraybuffer";
 		let out!: ReadableStreamDefaultController;
 		const readable = new ReadableStream({ start: (c) => { out = c; } });
@@ -50,42 +48,20 @@ class NodeStream {
 const stop: (() => void)[] = [];
 let relay = "", transport: Transport, backend: GuestNet;
 
-async function freePort(): Promise<number> {
-	const server = net.createServer().listen(0, LOCAL);
-	await once(server, "listening");
-	const { port } = server.address() as net.AddressInfo;
-	server.close();
-	return port;
-}
 async function target(on: (socket: net.Socket) => void): Promise<number> {
 	const server = net.createServer((s) => { on(s.on("error", () => {})); }).listen(0, LOCAL);
 	await once(server, "listening");
 	stop.push(() => server.close());
 	return (server.address() as net.AddressInfo).port;
 }
-const get = (at: string, method = "GET") => fetch(`https://${relay}${at}`, method === "POST" ? { method, body: "{}" } : {});
+let get: Podrelay["get"];
 
 before(async () => {
 	if (skip) return;
-	const dir = mkdtempSync(path.join(tmpdir(), "bunix-relay-")), file = (name: string) => path.join(dir, name);
-	stop.push(() => rmSync(dir, { recursive: true, force: true }));
-	execFileSync("openssl", ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "2", "-subj", "/CN=relay.example.org",
-		"-addext", "subjectAltName=DNS:relay.example.org", "-keyout", file("key.pem"), "-out", file("cert.pem")], { stdio: "ignore" });
-	writeFileSync(file("secret"), `${randomBytes(32).toString("hex")}\n`, { mode: 0o600 });
-	const port = await freePort();
-	relay = `localhost:${port}`;
-	const child = spawn(path.resolve(PODRELAY!), ["serve", "--name", "relay.example.org", "--cert", file("cert.pem"), "--key", file("key.pem"), "--forward-secret", file("secret"),
-		"--https", `${LOCAL}:${port}`, "--http", "off", "--stun", "off", "--qad", "off", "--no-cover", "--allow-private"], { stdio: ["ignore", "ignore", "pipe"], env: { PATH: process.env.PATH, HOME: dir } });
-	stop.push(() => child.kill());
-	let said = "";
-	child.stderr.on("data", (d) => { said += d; });
-	// The certificate is of this run and of nobody's trust.
-	process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";
-	for (let n = 0; ; n++) {
-		if (await get("/health").then((r) => r.ok, () => false)) break;
-		if (n === 100 || child.exitCode !== null) throw new Error(`podrelay does not start: ${said}`);
-		await new Promise((r) => setTimeout(r, 50));
-	}
+	const server = await podrelay(PODRELAY!);
+	stop.push(server.stop);
+	relay = server.host;
+	get = server.get;
 	Object.assign(globalThis, { WebSocketStream: NodeStream });
 	const { token } = await (await get("/v1/mint", "POST")).json() as { token: string };
 	transport = forward({ hosts: () => [relay], token: async () => token, resolve: async () => ({ addresses: [], ttl: 1 }) });
@@ -148,4 +124,24 @@ test("a token that the relay does not take opens nothing", { skip }, async () =>
 	channel.reset();
 	bad.close();
 	assert.ok(!states.includes("opened"));
+});
+
+test("the end of one side: the target hears it where the relay takes the frame, and else nobody claims a good end", { skip }, async (t) => {
+	const doc = await (await get("/relays.json")).json() as { forward?: { end?: string } }, takes = doc.forward?.end === "frame";
+	t.diagnostic(takes ? "this relay takes the end frame" : "this relay does not know the end frame");
+	const port = await target((s) => {
+		let n = 0;
+		s.on("data", (d) => { n += d.length; }).on("end", () => setTimeout(() => s.end(`took ${n}`), 300));
+	});
+	const guest = new Guest(), conn = backend.connect({ host: LOCAL, port }, guest);
+	conn.write(Buffer.alloc(300_000));
+	conn.end();
+	if (takes) {
+		await guest.until(() => guest.log.includes("close") || guest.log.includes("error"));
+		assert.deepEqual([guest.text, guest.log], ["took 300000", ["connect", "end", "close"]]);
+	} else {
+		await new Promise((r) => setTimeout(r, 1500));
+		assert.deepEqual([guest.text, guest.log], ["", ["connect"]]);
+		conn.destroy?.();
+	}
 });

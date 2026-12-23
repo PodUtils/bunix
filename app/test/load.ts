@@ -147,6 +147,34 @@ await main({
 		x.eq(await t.p.evaluate("document.getElementById('notice').hidden"), true, "the sentence goes");
 	} },
 
+	/** A later visit has the kernel in site storage even after the HTTP cache is cleared. */
+	kept: { async run(x) {
+		const { system } = readSite(x.s.dir), kernel = `/c/${system.kernel}/unkernel.wasm`;
+		const part = `({...bunix.newest.parts["${system.kernel}"], digest:"${system.kernel}"})`;
+		let t = await x.tab();
+		await t.waitView("front");
+		await t.p.evaluate(`bunix.content.keep(${part})`);
+		await x.b.close();
+		await x.browser();
+		t = await x.tab();
+		await t.waitView("front");
+		const cdp = await t.p.context().newCDPSession(t.p);
+		await cdp.send("Network.enable");
+		await cdp.send("Network.clearBrowserCache");
+		let asked = 0;
+		const first = x.s.options.first;
+		x.s.options.first = (req, res, path) => {
+			if (path !== kernel) return first?.(req, res, path) ?? false;
+			asked++;
+			return true;
+		};
+		const start = performance.now();
+		const compiled = await Promise.race([t.p.evaluate(`bunix.content.wasm(${part}).then(m => m instanceof WebAssembly.Module)`), sleep(2000).then(() => false)]);
+		x.eq(compiled, true, "the kept kernel compiles within two seconds");
+		x.eq(asked, 0, "the returning visit needs no kernel from the site");
+		x.note(`kept kernel ready in ${Math.round(performance.now() - start)} ms with an empty HTTP cache`);
+	} },
+
 	/** The site takes the request and sends nothing: after 20 s there is a sentence with a button, and it goes when the bytes come. */
 	silent: { async run(x) {
 		const { system } = readSite(x.s.dir), kernel = `/c/${system.kernel}/unkernel.wasm`;

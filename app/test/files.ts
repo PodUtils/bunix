@@ -173,15 +173,6 @@ await main({
 		await open(t, a.small);
 		await wait(async () => /version of the system that this site does not have/.test(await said(t)), "the answer to a small file on a site that never had the image");
 		x.eq(await places(t), 0, "machines after that");
-		const damaged = `${x.dir}-foreign-damaged.bunix`;
-		try {
-			const bytes = readFileSync(a.whole), head = await readEnvelope(new Blob([bytes]));
-			bytes[head.sections.image!.at + 4096]! ^= 1;
-			writeFileSync(damaged, bytes);
-			await open(t, damaged);
-			await wait(async () => BAD.test(await said(t)), "the damaged foreign image is refused");
-			x.eq(await places(t), 0, "the damaged copy created no machine");
-		} finally { drop(damaged); }
 		await open(t, a.whole);
 		let r = await t.waitRunning();
 		x.eq(r.how, "booted", "it starts from its disk");
@@ -190,6 +181,22 @@ await main({
 		await t.p.reload();
 		await t.waitRunning();
 		x.eq(await t.must("sha256sum </home/user/big"), a.sum, "the file at the next visit");
+
+		// Back up the imported machine while this site still lacks its image.
+		await imageHere(t);
+		const backup = await save(x, t, "whole"), damaged = `${x.dir}-foreign-damaged.bunix`;
+		try {
+			t = await elsewhere(x);
+			const bytes = readFileSync(backup), head = await readEnvelope(new Blob([bytes]));
+			bytes[head.sections.image!.at + 4096]! ^= 1;
+			writeFileSync(damaged, bytes);
+			await open(t, damaged);
+			await wait(async () => BAD.test(await said(t)), "the damaged foreign image is refused");
+			x.eq(await places(t), 0, "the damaged copy created no machine");
+			await open(t, backup);
+			await t.waitRunning();
+			x.eq(await t.must("sha256sum </home/user/big"), a.sum, "the backup restores the user's file in an empty profile");
+		} finally { drop(damaged, backup); }
 
 		// The site lists the old release now, as each publishing does.
 		const old = readSite(now), list = `${other}/releases.json`, was = JSON.parse(readFileSync(list, "utf8")) as Published;

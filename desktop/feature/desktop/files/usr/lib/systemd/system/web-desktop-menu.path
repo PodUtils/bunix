@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: 0BSD
+[Unit]
+Description=Programs come and go: the start menu of the desktop
+
+[Path]
+PathChanged=/usr/share/applications
+
+[Install]
+WantedBy=multi-user.target

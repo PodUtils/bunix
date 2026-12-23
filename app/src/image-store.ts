@@ -5,7 +5,7 @@
 
 import { CHUNK, type ChunkStore } from "../../mem/src/chunkstore.ts";
 import { CodedError } from "../../mem/src/codes.ts";
-import { chunkIsRight } from "../../mem/src/image.ts";
+import { chunkIsRight } from "../../mem/src/image-source.ts";
 import { base64Bytes, type Named } from "./release.ts";
 
 /** The whole image is in the store, and each chunk of it can be read: after a power cut the index can say more than the data has. */

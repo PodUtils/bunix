@@ -20,7 +20,7 @@ const feature = (group: Feature["group"], mb: number, needs: string[] = [], reco
 const kernel = put("kernel", 5), runtime = put("runtime", 0.5);
 const system = (title: string, version: string, mb: number, features: Record<string, Feature>): System => ({
 	title, version, family: "linux", guest: { cpu: "aarch64", page: 4096 }, kernel, variant: { width: 32, smp: false }, image: put("image", mb), golden: null, packs: [], runtime, protocol: 1, restoreAbi: "", packAbi: "none",
-	desktop: { part: put("desktop", 0.3), module: "x", memoryMiB: 1024 }, disks: ["base", "changes"], abilities: ["save"], features, agent: { path: "/x", version: 2, limits: {} }, cmdline: "", cpus: 1, memoryMiB: 384, diskGiB: 32, firstBytes: 1,
+	desktop: { part: put("desktop", 0.3), module: "x", worker: "worker.js", memoryMiB: 1024 }, disks: ["base", "changes"], abilities: ["save"], features, agent: { path: "/x", version: 2, limits: {} }, cmdline: "", cpus: 1, memoryMiB: 384, diskGiB: 32, firstBytes: 1,
 });
 const all = {
 	desktop: feature("daily", 48, [], true), browser: feature("daily", 62, ["desktop"], true), office: feature("daily", 148, ["desktop"]), media: feature("daily", 71, ["desktop"]),

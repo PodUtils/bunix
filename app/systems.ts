@@ -20,7 +20,7 @@ interface Description {
 
 /** features.json of a system: what a feature is. Its sizes and its time come from the build. */
 export type FeatureSource = Omit<Feature, "layer" | "packs" | "bytes" | "space" | "seconds">;
-/** What make-features.ts found, for one image: WORK/features/ID.json. */
+/** What make-features.ts found, for one image: tried.json beside features.json. With another image nothing in it counts. */
 export interface FeatureResults {
 	image: string;
 	/** `of`: the hash of the source of the feature (sourceHash). With another package or another check the trial says nothing. */
@@ -36,6 +36,9 @@ export interface Package {
 	root: Description["root"];
 	/** What setup can offer with it, before the build has tried it (make-features.ts). */
 	features: Record<string, FeatureSource>;
+	/** The file with the results of the trials, and what is in it. Null: there is none. */
+	triedFile: string;
+	tried: FeatureResults | null;
 	/** Scripts that only the build of the golden machine uses. */
 	build: { after?: string; copy?: string; cached?: string; warm?: string };
 	system: Pick<System, "title" | "version" | "english" | "family" | "guest" | "disks" | "abilities" | "cpus" | "memoryMiB" | "diskGiB" | "cmdline" | "agent">;
@@ -58,7 +61,7 @@ export function packages(): Package[] {
 		for (const op of ["ready", "serve", "stop"]) if (!(op in d.agent.limits)) throw new Error(`${about}: the guest program has no operation ${op}`);
 		for (const r of DISKS) if (!d.disks[r]) throw new Error(`${about}: the image has no disk ${r}`);
 		return {
-			id, image: imageFile, kernel: kernelFile, root: d.root, features: JSON.parse(script("features.json") ?? "{}") as Package["features"],
+			id, image: imageFile, kernel: kernelFile, root: d.root, features: JSON.parse(script("features.json") ?? "{}") as Package["features"], triedFile: join(dir, "tried.json"), tried: JSON.parse(script("tried.json") ?? "null") as FeatureResults | null,
 			system: { ...own, guest, disks: DISKS, cmdline: d.cmdline, agent: d.agent },
 			build: { after: script("build/after.sh"), copy: script("build/copy.sh"), cached: script("build/cached.sh"), warm: script("build/warm.sh") },
 		};

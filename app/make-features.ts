@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: 0BSD
 // Try each feature of each system, as a user gets it: the wizard installs it
 // in a real browser, Linux starts again, and its check must pass. Setup
-// offers only what is in the result, WORK/features/ID.json (pack.ts). The site
-// must be built with FEATURES=all before, and once more after.
+// offers only what is in the result, tried.json beside the features.json of
+// the system (pack.ts). It belongs into the repository, so that each build of
+// the site has it; it counts only for this very image and these very features.
+// The site must be built with FEATURES=all before, and once more after.
 //
 //   node make-features.ts [SYSTEM[:FEATURE[+FEATURE...]]...]
 //
@@ -11,7 +13,7 @@
 // It needs CHROME, NODE_PATH_DIR, OUT and WORK as build.sh does, and a way to
 // the internet for the guest (config.json of the site).
 
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { found, type Found } from "./features-found.ts";
 import { Chrome, need, sleep } from "./test/chrome.ts";
@@ -69,17 +71,13 @@ async function set(s: TestSite, p: Package, features: string[]): Promise<Record<
 }
 
 const wanted = process.argv.slice(2), s = new TestSite();
-mkdirSync(join(work, "features"), { recursive: true });
 for (const p of packages()) {
 	const all = Object.keys(p.features), mine = wanted.filter((w) => w.split(":")[0] === p.id);
 	if (wanted.length && !mine.length || !all.length) continue;
-	const file = join(work, "features", `${p.id}.json`), result: FeatureResults = { image: p.root.sha256, features: {} };
+	const file = p.triedFile, result: FeatureResults = { image: p.root.sha256, features: {} };
 	// All features are tried again: until the last trial has ended, none counts, also after a cut.
 	if (!mine.some((w) => w.includes(":"))) rmSync(file, { force: true });
-	else if (existsSync(file)) {
-		const old = JSON.parse(readFileSync(file, "utf8")) as FeatureResults;
-		if (old.image === result.image) result.features = old.features;
-	}
+	else if (p.tried?.image === result.image) result.features = p.tried.features;
 	const picked = mine.flatMap((w) => (w.includes(":") ? [w.split(":")[1]!.split("+")] : [])), sets = picked.length ? picked : [...all.map((id) => [id]), ...(all.length > 1 ? [all] : [])];
 	for (const ids of sets) {
 		const t0 = Date.now();

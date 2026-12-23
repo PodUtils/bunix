@@ -20,7 +20,7 @@ import { PROTOCOL } from "../mem/src/protocol.ts";
 import { contentPath, parseRelease, pieceName, type Digest, type Need, type Part, type Release, type Role, type System } from "./src/release.ts";
 import type { Published } from "./src/releases.ts";
 import type { Site } from "./src/site.ts";
-import { canBeGolden, packages, sourceHash, type FeatureResults, type Package } from "./systems.ts";
+import { canBeGolden, packages, sourceHash, type Package } from "./systems.ts";
 
 const env = (k: string) => process.env[k] ?? (() => { throw new Error(`set ${k}`); })();
 const here = import.meta.dirname, work = env("WORK"), out = env("OUT");
@@ -133,8 +133,8 @@ if (process.env.DESKTOP) {
  * is for that build itself, which needs them before their numbers are there.
  */
 function featuresOf(p: Package): System["features"] {
-	const file = join(work, "features", `${p.id}.json`), found = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) as FeatureResults : null, good = found?.image === p.root.sha256 ? found.features : {};
-	if (found && found.image !== p.root.sha256) console.log(`pack: the features of ${p.id} were checked with another image. They are left out.`);
+	const { tried } = p, good = tried?.image === p.root.sha256 ? tried.features : {};
+	if (tried && tried.image !== p.root.sha256) console.log(`pack: the features of ${p.id} were tried with another image. They are left out: run make-features.ts.`);
 	const none = { bytes: 0, space: 0, seconds: 0 }, out: NonNullable<System["features"]> = {};
 	for (const [id, f] of Object.entries(p.features)) {
 		const has = good[id]?.of === sourceHash(f) ? good[id] : process.env.FEATURES === "all" ? none : null;

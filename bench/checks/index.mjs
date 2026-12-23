@@ -9,6 +9,7 @@
 // The sizes are fixed. A size change makes old results useless, so change the
 // name of the check with it.
 import { now } from "../lib/host.mjs";
+import { compiler } from "./compiler.mjs";
 import { files, sqlite } from "./disk.mjs";
 import { fake } from "./fake.mjs";
 import { idle, memoryPrompt, memoryUsed, release } from "./resources.mjs";
@@ -114,6 +115,7 @@ export const CHECKS = {
 	cc: { title: "C builds (podvm); long, needs alpinecc", run: cc, reference: true, optional: true },
 	work: { title: "jobs at a terminal; long, needs debianwork", run: work, reference: true, optional: true },
 	unseen: { title: "jobs that no pack was made from; needs debianwork", run: unseen, optional: true },
+	compiler: { title: "cc1 and its memory; needs debianwork", run: compiler, needsBlank: true, optional: true },
 	used: { title: "memory after the other checks", run: memoryUsed, browserOnly: true },
 	firstjob: { title: "start and a first real command", run: firstJob, browserOnly: true, ownBoot: true },
 	fake: { title: "self-test", run: fake, reference: true, hidden: true },

@@ -13,7 +13,7 @@
 //                                       for report.mjs --noise.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -26,6 +26,7 @@ import { Group, cleanUp, dropCache, keepAway, lockFile, stopDead, watch } from "
 import { selfTimes } from "./profile.mjs";
 import { collect, pairs, report } from "./report.mjs";
 import { WORK, session } from "./run.mjs";
+import { main as series } from "./series.mjs";
 import { Fake } from "./targets/fake.mjs";
 
 const SLOWDISK = fileURLToPath(new URL("slowdisk.sh", import.meta.url));
@@ -151,6 +152,32 @@ async function unit() {
 			for (const { title } of Object.values(UNSEEN)) assert.ok(one.includes(`| ${title} |`), title);
 			assert.match(one, /FAILED/);
 			assert.doesNotMatch(one, /Real work/);
+		});
+		await test("a series joins its rounds, turns the order round, and goes on after a round that was cut off", async () => {
+			const dir = join(out, "series");
+			const quiet = async (...args) => {
+				const { log } = console;
+				console.log = () => {};
+				try {
+					return await series(["compare", ...args, "--lock", join(out, "lock2")]);
+				} finally {
+					console.log = log;
+				}
+			};
+			assert.equal(await quiet("--targets", "fake-x,fake-y", "--checks", "fake", "--profile", "P0", "--rounds", "2", "--out", dir), 0);
+			assert.match(readFileSync(join(dir, "report.md"), "utf8"), /2 of 2 rounds. \*\*No verdict: that needs 6 rounds/);
+			// The state after a stop of the machine: files of a round, but no exit code of it.
+			const state = JSON.parse(readFileSync(join(dir, "series.json"), "utf8"));
+			delete state.rounds[1].exit;
+			writeFileSync(join(dir, "series.json"), JSON.stringify(state));
+			assert.equal(await quiet("--rounds", "6", "--resume", dir), 0);
+			const text = readFileSync(join(dir, "report.md"), "utf8");
+			assert.match(text, /6 of 6 rounds; 1 rounds were cut off/);
+			assert.match(text, /\| fake-a \| ms \| [\d.]+ \[[^|]+\] 6 \| [\d.]+ \[[^|]+\] 6 \| [\d.]+ \[.*\] (same|higher|lower) \|/);
+			const { rounds } = JSON.parse(readFileSync(join(dir, "series.json"), "utf8"));
+			const first = (r) => JSON.parse(readFileSync(join(dir, r.dir, readdirSync(join(dir, r.dir)).find((f) => f.startsWith("000"))), "utf8")).target.distro;
+			assert.equal(rounds.filter((r) => r.exit === 0).map(first).join(""), "xyxyxy");
+			await assert.rejects(quiet("--targets", "fake-x", "--out", dir), /use --resume/);
 		});
 		await test("a stub, an unknown check and a double name are refused", async () => {
 			await assert.rejects(go("fake-x", { checks: "durability" }), /is a stub/);

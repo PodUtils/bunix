@@ -229,15 +229,15 @@ class Flow:
         for b in f.order:
             k = "in"
             for i in b.ins:
-                if FLAGS in i.defs:
+                # A helper that reads the flags leaves them packed.
+                if FLAGS in i.defs or FLAGS in i.uses and i.op in ("gen", "genv"):
                     k = flag_kind(i)
             kind[b.pc] = k
         inn = {b.pc: "top" for b in f.order}
-        todo = []
+        todo = list(f.order)
         for b in f.order:
             if b.entry is not None:
                 inn[b.pc] = None if self.live[b.pc] >> FLAGS & 1 else "top"
-                todo.append(b)
         while todo:
             b = todo.pop(0)
             v = inn[b.pc] if kind[b.pc] == "in" else kind[b.pc]

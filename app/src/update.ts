@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: 0BSD
-// The service worker of the page: it keeps the small files, so that the page
-// opens without a network, and it can add the two headers for isolation
-// where the host cannot send them.
+// The service worker keeps the page offline. On hosts without isolation
+// headers, its first navigation adds them.
 
 import { CodedError } from "../../mem/src/codes.ts";
 import { LOCKS } from "./machines.ts";
@@ -11,15 +10,29 @@ const KEY = "bunix.isolate", OTHER = "bunix.build";
 /** The build of this script: it is in p/BUILD/. */
 const OWN = /\/p\/([0-9a-f]+)\//.exec(import.meta.url)?.[1];
 
-/** True: the installed worker can answer. False: a file of the site is missing, and it never will. */
-async function installed(reg: ServiceWorkerRegistration, ms = 15_000): Promise<boolean> {
-	const w = reg.installing;
-	let late: ReturnType<typeof setTimeout>;
-	return Promise.race([
-		navigator.serviceWorker.ready.then(() => true),
-		new Promise<boolean>((r) => w?.addEventListener("statechange", () => { if (w.state === "redundant") r(false); })),
-		new Promise<boolean>((r) => { late = setTimeout(r, ms, false); }),
-	]).finally(() => clearTimeout(late));
+/** A navigation can use an active worker even if this document has no controller. */
+function installed(reg: ServiceWorkerRegistration, ms = 15_000): Promise<boolean> {
+	const w = reg.active ?? reg.waiting ?? reg.installing;
+	if (!w) return Promise.resolve(false);
+	return new Promise((resolve) => {
+		const finish = (ok: boolean) => {
+			clearTimeout(late);
+			w.removeEventListener("statechange", check);
+			resolve(ok);
+		};
+		const check = () => {
+			if (w.state === "activated") finish(true);
+			else if (w.state === "redundant") finish(false);
+		};
+		const late = setTimeout(finish, ms, false);
+		if (w.state === "activated") {
+			clearTimeout(late);
+			resolve(true);
+			return;
+		}
+		w.addEventListener("statechange", check);
+		check();
+	});
 }
 
 /** Install the service worker. True: the page loads again, so do nothing more. `build`: that of site.json. */
@@ -41,14 +54,9 @@ export async function updatePage(build: string): Promise<boolean> {
 			if (reg.waiting && navigator.serviceWorker.controller) return await change(reg.waiting);
 			return false;
 		}
-		// Load again one time only: the answer then comes from the service worker, with the headers.
-		if (sessionStorage.getItem(KEY) === build) return false;
+		if (sessionStorage.getItem(KEY) === build || !(await installed(reg))) return false;
+		// Count the reload only once it can use the worker. A failed install can be retried.
 		sessionStorage.setItem(KEY, build);
-		if (!(await installed(reg))) return false;
-		if (!navigator.serviceWorker.controller) await new Promise<void>((r) => {
-			navigator.serviceWorker.addEventListener("controllerchange", () => r(), { once: true });
-			setTimeout(r, 3000);
-		});
 		location.reload();
 		return true;
 	} catch {

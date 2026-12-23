@@ -189,7 +189,6 @@ export class Runner {
 				stop.throwIfAborted();
 				const fault = faultOf(e);
 				view.log(`setup: command ${n}: ${fault.code}: ${fault.detail}`);
-				// Even a command that exits with an error can have changed the disk.
 				await view.ask(fault, null, "command");
 			}
 		}
@@ -211,7 +210,9 @@ export class Runner {
 				return work.install(id, (p) => this.#show(p));
 			}, id);
 			end();
-			await this.#keep(versions ? { done: { ...this.record.done, [id]: versions } } : { left: [...this.record.left, id] });
+			// Once the guest has answered, retry only the checkpoint.
+			const change = versions ? { done: { ...this.record.done, [id]: versions } } : { left: [...this.record.left, id] };
+			await this.#patient(() => this.#keep(change), null);
 		}
 	}
 }

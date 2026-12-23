@@ -9,6 +9,7 @@ import { Runner, stopped } from "../../src/setup/run.ts";
 import { newSetup } from "../../src/setup/state.ts";
 import { loadParts } from "../../src/setup/load.ts";
 import { SetupWork } from "../../src/setup/work.ts";
+import { runChange } from "../../src/setup/change.ts";
 import { parseSetupFile } from "../../src/setup/setup-file.ts";
 import { PLAIN } from "../../src/setup/recipe.ts";
 
@@ -172,4 +173,63 @@ test("the guest disk must flush before the host records a completed command", as
 	});
 	await f.runner.run();
 	assert.deepEqual(events, ["command", "sync", "sync", "record"]);
+});
+
+for (const adding of [true, false]) {
+	test(`a completed program ${adding ? "addition" : "removal"} survives loss of guest memory`, async () => {
+		let ram = !adding, disk = ram, flushes = 0, runs = 0;
+		let host = { features: ram ? ["editor"] : [] };
+		const commits = [];
+		const m = { async sync() { if (++flushes === 1) return false; disk = ram; return true; } };
+		await runChange({
+			system: { features: { editor: { packages: ["editor"], needs: [] } } },
+			record: () => host, machine: () => m, stop: new AbortController().signal, pause: async () => {},
+			ops: { can: () => false, run: async () => { runs++; ram = adding; return { ok: true }; } },
+			set: async x => {
+				host = structuredClone({ ...host, ...x });
+				commits.push([host.features.includes("editor"), disk]);
+			},
+			view: { step() {}, part() {}, line() {}, waits() {}, log() {}, ask: async () => { throw new Error("unexpected prompt"); } },
+		}, { add: adding ? ["editor"] : [], remove: adding ? [] : ["editor"] });
+		assert.deepEqual([host.features.includes("editor"), disk, host.change], [adding, adding, undefined]);
+		for (const [membership, durable] of commits) assert.equal(membership, durable, "record and disk agree at each host write");
+		assert.equal(runs, 1, "a flush retry does not repeat package work");
+	});
+}
+
+for (const stage of ["settings", "features"]) {
+	test(`the ${stage} checkpoint survives a cut immediately after its record write`, async () => {
+		const initial = record(stage, stage === "features" ? ["tool"] : []);
+		let ram = "before", disk = ram, atCommit, calls = 0, flushes = 0;
+		const session = {
+			record: { system: "debian", setup: initial },
+			machine: { async sync() { if (++flushes === 1) return false; disk = ram; return true; } },
+			async set(change) {
+				const next = change.setup;
+				if (!atCommit && next && (stage === "settings" ? next.state === "features" : Object.hasOwn(next.done, "tool"))) atCommit = disk;
+				this.record = { ...this.record, ...change };
+			},
+		};
+		const work = new SetupWork({ record: session.record, kept() {} });
+		work.session = session;
+		const apply = () => { ram = "applied"; calls++; };
+		await fixture(initial, {
+			settings: async () => apply(),
+			install: async () => { apply(); return ["tool=1"]; },
+			keep: next => work.keep(next),
+		}).runner.run();
+		assert.equal(atCommit, "applied", "disk at the first record which skips this work");
+		assert.equal(calls, 1, "a flush retry does not reapply the operation");
+	});
+}
+
+test("a guest failure before start settles is delivered to the setup caller", async () => {
+	const session = new EventTarget();
+	session.record = { system: "debian", setup: record("starting") };
+	session.start = async () => {
+		session.dispatchEvent(new CustomEvent("fail", { detail: { code: "guest-ended", detail: "early failure" } }));
+		await nextTurn();
+	};
+	const work = new SetupWork({ record: session.record, begin: () => session });
+	await assert.rejects(work.start(new AbortController().signal), /early failure/);
 });

@@ -116,7 +116,8 @@ try {
 		const program = readFileSync(`${process.env.OUT}/evshow`).toString("base64");
 		for (let i = 0; i < program.length; i += 60_000) await d.sh(`echo ${program.slice(i, i + 60_000)} | base64 -d >>/tmp/evshow`);
 		await d.sh(`printf '#!/bin/sh\\nexec /tmp/evshow >/tmp/events\\n' >/tmp/show; chmod 755 /tmp/show /tmp/evshow; ${SCRIPT} run -- /tmp/show`);
-		await d.until("the window", async () => /evshow/.test(await user("icesh list")), 20_000);
+		// icesh waits for ever for this window, which says nothing about itself.
+		await d.until("the program", async () => (await d.sh("pgrep -c evshow")).startsWith("1"), 20_000);
 		await d.eval("lab.calm(1000, 0.3)");
 		const keys = { KeyA: 38, KeyB: 56, KeyC: 54, KeyD: 40 }, want: string[] = [];
 		await d.sh("chmod 666 /tmp/events; : >/tmp/events; systemd-run --quiet --unit=hog sh -c 'while :; do :; done'");
@@ -254,6 +255,23 @@ command -v python3 >/dev/null && { (python3 /tmp/peer.py quiet & python3 /tmp/pe
 		await d.eval(`(window.asked = new Promise((ok) => lab.view.addEventListener("settings", () => ok(true), { once: true })), 0)`);
 		assert.match(await user(`${AGENT} settings; echo rc=$?`), /rc=0/);
 		assert.equal(await d.eval("Promise.race([window.asked, new Promise((r) => setTimeout(() => r(false), 5000))])"), true);
+	});
+	await check("choices-of-the-user", async () => {
+		const set = "/usr/lib/podos/web-desktop-set", conf = (text: string) => user(`mkdir -p ~/.config/bunix; printf '${text}' >~/.config/bunix/look.conf; ${set} again`);
+		assert.equal((await user(`${AGENT} volume 40; ${AGENT} volume`)).trim(), "40\n40");
+		assert.equal(await d.eval("lab.view.speaker.volume"), 40);
+		assert.match(await user(`${AGENT} volume 400; echo rc=$?`), /^40\nrc=1/);
+		await user(`${AGENT} volume 100`);
+		const now = async () => (await user("xrdb -query | grep -i xft.dpi; setxkbmap -query | grep -E 'layout|variant'")).replaceAll(/\s+/g, " ").trim();
+		assert.equal(await conf("size 125\\nkeyboard ch fr\\n"), "");
+		assert.equal(await now(), "Xft.dpi: 120 layout: ch variant: fr");
+		await d.eval(`lab.view.agent.layout("de")`);
+		await sleep(1500);
+		assert.equal(await now(), "Xft.dpi: 120 layout: ch variant: fr", "the page does not change the choice of the user");
+		assert.equal(await conf("size x; rm\\nkeyboard auto\\n"), "");
+		assert.equal(await now(), "Xft.dpi: 96 layout: de");
+		await d.eval(`lab.view.agent.layout("us")`);
+		await user("rm ~/.config/bunix/look.conf");
 	});
 	await check("lost-gl", async () => {
 		const grab = () => d.eval<string>(`(async () => { await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); const c = lab.view.painter.canvas, o = new OffscreenCanvas(c.width, c.height), x = o.getContext("2d"); x.drawImage(c, 0, 0); const p = x.getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < p.length; i += 4) if (p[i] || p[i + 1] || p[i + 2]) n++; return lab.view.painter.kind + " " + (n / (p.length / 4)).toFixed(2); })()`);

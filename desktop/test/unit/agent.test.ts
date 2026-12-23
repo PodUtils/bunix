@@ -212,6 +212,13 @@ test("one copy soon after the keys for it goes into the clipboard by itself, and
 	assert.deepEqual(g.copied, ["second", "late"]);
 });
 
+test("the volume from the guest is a whole number from 0 to 100", () => {
+	const set: number[] = [], agent = new Agent({ write() {}, onVolume: (v) => set.push(v) });
+	agent.receive(frame("h", 0, `${AGENT_VERSION} files`));
+	for (const v of ["40", "0", "101", "-1", "", "1e1", "x", "100"]) agent.receive(frame("v", 0, v));
+	assert.deepEqual(set, [40, 0, 100]);
+});
+
 test("a paste right after a return waits for the agent", async () => {
 	const g = new Guest(), up = g.agent.whenUp(500);
 	assert.equal(await g.agent.whenUp(20), false);

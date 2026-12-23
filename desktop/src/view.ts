@@ -83,6 +83,7 @@ export class DesktopView extends EventTarget {
 		this.agent = new Agent({
 			write: (data) => this.#post({ t: "agent-data", data }),
 			onSettings: () => this.dispatchEvent(new CustomEvent("settings")),
+			onVolume: (v) => (this.speaker.volume = v),
 			onFile: (f) => this.dispatchEvent(new CustomEvent("file", { detail: f })),
 			onRefused: (name) => this.dispatchEvent(new CustomEvent("file-refused", { detail: name })),
 			onCopy: (n) => this.dispatchEvent(new CustomEvent("copied", { detail: n })),

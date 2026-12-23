@@ -3,6 +3,7 @@
 xserver-xorg-core
 xserver-xorg-input-libinput
 x11-xserver-utils
+xinput
 x11-xkb-utils
 icewm
 icewm-common

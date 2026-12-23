@@ -78,6 +78,8 @@ export interface AgentOptions {
 	save?: (name: string, data: Blob) => void;
 	/** A program of the guest asks for the settings of the page. */
 	onSettings?: () => void;
+	/** A program of the guest sets the volume, 0 to 100. */
+	onVolume?: (v: number) => void;
 	/** Write the clipboard of the browser. */
 	copy?: (text: string) => Promise<void>;
 	clipMs?: number;
@@ -204,6 +206,10 @@ export class Agent {
 		const u = this.#uploads.get(id), f = this.#file?.id === id ? this.#file : null;
 		switch (type) {
 			case "s": return this.#o.onSettings?.();
+			case "v": {
+				const v = text.decode(d);
+				return /^(100|[1-9]?\d)$/.test(v) ? this.#o.onVolume?.(Number(v)) : undefined;
+			}
 			case "y": return this.#syncs.get(id)?.();
 			case "k":
 				this.holds = true;

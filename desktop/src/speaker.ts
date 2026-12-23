@@ -16,11 +16,26 @@ export class Speaker {
 	/** "waiting": the browser wants a click or a key before it plays. */
 	onChange: (s: AudioOutState) => void = () => {};
 	#muted = false;
+	#volume = 100;
 	/** Frames that came from the guest. */
 	frames = 0;
 
 	#audio(): AudioOut {
-		return (this.#out ??= createAudioOut({ muted: this.#muted, onChange: (s) => this.onChange(s) }));
+		if (!this.#out) {
+			this.#out = createAudioOut({ muted: this.#muted, onChange: (s) => this.onChange(s) });
+			this.volume = this.#volume;
+		}
+		return this.#out;
+	}
+
+	/** 0 to 100, as the user hears it: half is half as loud. */
+	get volume(): number {
+		return this.#volume;
+	}
+
+	set volume(v: number) {
+		this.#volume = Math.min(100, Math.max(0, Math.round(v)));
+		if (this.#out) this.#out.volume = (this.#volume / 100) ** 2;
 	}
 
 	get muted(): boolean {

@@ -7,6 +7,8 @@
  *   web-desktop-agent send FILE...      give files to the page, which offers
  *                                       them to the user as downloads
  *   web-desktop-agent settings          the page shows its settings
+ *   web-desktop-agent volume [0..100]   print the volume of the sound, or set
+ *                                       it; the page makes it louder or not
  *   web-desktop-agent ready DISPLAY     wait until the X server answers, at
  *                                       most 60 seconds
  *
@@ -134,6 +136,7 @@ static int serve(void)
 				snprintf(hi, sizeof hi, "%s clipboard files settings sync%s%s", VERSION, helper_path ? " size layout" : "", clip_holds() ? " holds" : "");
 				page_set(c);
 				frame('h', 0, hi, strlen(hi));
+				volume_send();
 			}
 		}
 		if (p[3].revents & POLLIN) local_accept(u);
@@ -163,8 +166,9 @@ int main(int argc, char **argv)
 	const char *verb = argc > 1 ? argv[1] : "serve";
 	if (argc > 2 && !strcmp(verb, "send")) return client(argc - 1, argv + 1);
 	if (argc == 2 && !strcmp(verb, "settings")) return client(1, argv + 1);
+	if ((argc == 2 || argc == 3) && !strcmp(verb, "volume")) return client(argc - 1, argv + 1);
 	if (argc == 3 && !strcmp(verb, "ready")) return ready(argv[2]);
-	if (argc > 3 || strcmp(verb, "serve")) return fprintf(stderr, "usage: web-desktop-agent [serve [HELPER] | send FILE... | settings | ready DISPLAY]\n"), 64;
+	if (argc > 3 || strcmp(verb, "serve")) return fprintf(stderr, "usage: web-desktop-agent [serve [HELPER] | send FILE... | settings | volume [N] | ready DISPLAY]\n"), 64;
 	if (argc == 3) helper_path = argv[2];
 	return serve();
 }

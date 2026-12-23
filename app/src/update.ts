@@ -6,8 +6,8 @@ import { CodedError } from "../../mem/src/codes.ts";
 import type { Menu } from "./menu.ts";
 
 const KEY = "bunix.isolate", OTHER = "bunix.build";
-/** The build of this script: it is in p/BUILD/. */
-const OWN = /\/p\/([0-9a-f]+)\//.exec(import.meta.url)?.[1];
+/** The bundled entry script lives in p/BUILD/. */
+const ENTRY = /\/p\/([0-9a-f]{12})\/[^/]+$/;
 
 /** Include registration in the deadline. A late install can serve the next visit. */
 function installed(registration: Promise<ServiceWorkerRegistration>): Promise<boolean> {
@@ -36,26 +36,29 @@ function installed(registration: Promise<ServiceWorkerRegistration>): Promise<bo
 }
 
 /** True if startup should stop for a reload. `build` comes from site.json. */
-export async function updatePage(build: string): Promise<boolean> {
-	if (OWN && OWN !== build) {
-		if (sessionStorage.getItem(OTHER) === build) throw new CodedError("protocol", `the page is build ${OWN}, and the site is ${build}`);
-		sessionStorage.setItem(OTHER, build);
-		await navigator.serviceWorker?.getRegistration().then((r) => r?.update()).catch(() => {});
-		location.reload();
-		return true;
+export async function updatePage(build: string, script = import.meta.url): Promise<boolean> {
+	const own = ENTRY.exec(new URL(script).pathname)?.[1];
+	if (own && own !== build) {
+		// A host in the middle of a deployment can answer with several build IDs.
+		try {
+			if (sessionStorage.getItem(OTHER) === null) {
+				sessionStorage.setItem(OTHER, "1");
+				location.reload();
+				return true;
+			}
+		} catch {}
+		throw new CodedError("protocol", `the page is build ${own}, and the site is ${build}`);
 	}
+	try { sessionStorage.removeItem(OTHER); } catch {}
 	if (!("serviceWorker" in navigator) || !isSecureContext) return false;
 	try {
 		const sw = navigator.serviceWorker, reg = sw.register("sw.js", { updateViaCache: "none" });
+		void reg.catch(() => {});
 		if (crossOriginIsolated && sw.controller) {
-			void reg.catch(() => {});
 			sessionStorage.removeItem(KEY);
 			return false;
 		}
-		if (sessionStorage.getItem(KEY) === build) {
-			void reg.catch(() => {});
-			return false;
-		}
+		if (sessionStorage.getItem(KEY) === build) return false;
 		if (!(await installed(reg))) return false;
 		// No machine has started. A fresh navigation can use the active worker.
 		sessionStorage.setItem(KEY, build);

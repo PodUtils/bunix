@@ -96,6 +96,31 @@ test("the first navigation through an active worker also works on a host with he
 	assert.equal(page.reloads, 1);
 });
 
+test("two different wrong builds get one retry even if the update check stalls", { timeout: 2000 }, async () => {
+	const { page, serviceWorker } = visit(), script = "https://site.example/p/aaaaaaaaaaaa/app.js";
+	Object.assign(serviceWorker, { getRegistration: () => new Promise(() => {}) });
+	assert.equal(await updatePage("bbbbbbbbbbbb", script), true);
+	await assert.rejects(updatePage("cccccccccccc", script), { code: "protocol" });
+	assert.equal(page.reloads, 1);
+});
+
+test("a blocked retry marker reports the mismatched builds without a reload", async () => {
+	const { page } = visit();
+	sessionStorage.setItem = () => { throw new Error("storage disabled"); };
+	await assert.rejects(updatePage("bbbbbbbbbbbb", "https://site.example/p/aaaaaaaaaaaa/app.js"), { code: "protocol" });
+	assert.equal(page.reloads, 0);
+});
+
+test("a consistent page clears the build mismatch from the previous navigation", async () => {
+	const { page, serviceWorker } = visit();
+	Object.assign(globalThis, { crossOriginIsolated: true });
+	serviceWorker.controller = { state: "activated" };
+	sessionStorage.setItem("bunix.build", "aaaaaaaaaaaa");
+	assert.equal(await updatePage("bbbbbbbbbbbb"), false);
+	assert.equal(sessionStorage.getItem("bunix.build"), null);
+	assert.equal(page.reloads, 0);
+});
+
 test("a registration that stalls cannot hold startup or reload a machine later", async (t) => {
 	t.mock.timers.enable({ apis: ["setTimeout"] });
 	const { reg, serviceWorker, page } = visit();

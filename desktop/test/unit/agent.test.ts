@@ -191,6 +191,11 @@ test("one copy soon after the keys for it goes into the clipboard by itself, and
 	await turn();
 	assert.deepEqual([g.copied, g.asked], [["second"], [5, 6]]);
 	g.agent.userCopies();
+	g.agent.userCopies();
+	g.say(frame("c", 0, "4th"), frame("c", 0, "5th"));
+	await turn();
+	assert.deepEqual(g.copied.splice(1), ["4th", "5th"], "one for each time");
+	g.agent.userCopies();
 	await new Promise((r) => setTimeout(r, 80));
 	g.say(frame("c", 0, "late"));
 	await turn();
@@ -205,6 +210,15 @@ test("one copy soon after the keys for it goes into the clipboard by itself, and
 	g.agent.acceptCopy();
 	await turn();
 	assert.deepEqual(g.copied, ["second", "late"]);
+});
+
+test("a paste right after a return waits for the agent", async () => {
+	const g = new Guest(), up = g.agent.whenUp(500);
+	assert.equal(await g.agent.whenUp(20), false);
+	g.say(frame("h", 0, `${AGENT_VERSION} clipboard`));
+	assert.equal(await up, true);
+	g.agent.reset();
+	assert.deepEqual([g.agent.up, g.agent.known], [false, true]);
 });
 
 test("the page knows whether the guest still has the text of the PC", async () => {

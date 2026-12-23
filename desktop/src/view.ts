@@ -19,7 +19,7 @@ const BLANK_MS = 500;
 /** Ctrl+Alt+End opens the settings of the page. */
 const SETTINGS = (e: KeyboardEvent) => e.code === "End" && e.ctrlKey && e.altKey;
 /** Linux key codes. */
-const KEY_V = 47, KEY_INSERT = 110;
+const KEY_V = 47, KEY_INSERT = 110, KEY_CTRL = 29;
 /** Above this many pixels the guest draws at the size of CSS pixels, because its CPU is slow. */
 const SHARP_PIXELS = 2_100_000;
 
@@ -65,7 +65,9 @@ export class DesktopView extends EventTarget {
 	#buttons = new Set<number>();
 	/** The last picture of the pointer, for another scale. */
 	#pointer: (ToPage & { t: "cursor" })["cursor"] = null;
-	#line = new InputLine((m) => this.#post(m));
+	#line = new InputLine((m) => this.#post(m), () => this.dispatchEvent(new CustomEvent("input-lost")));
+	/** The screen comes from the worker that runs now. */
+	live = false;
 	#watch: ResizeObserver;
 	#asked = "";
 	#size: Size = "auto";
@@ -122,6 +124,7 @@ export class DesktopView extends EventTarget {
 	connect(port: MessagePort): void {
 		this.#leave();
 		this.#port = port;
+		this.live = false;
 		this.#asked = "";
 		this.agent.reset();
 		this.refused = null;
@@ -156,7 +159,12 @@ export class DesktopView extends EventTarget {
 
 	/** The worker behind the port ends, and another one comes with connect(). What the user types now waits for it. */
 	pause(): void {
+		// Ctrl can wait for an AltGr.
+		this.#keys.flush();
 		this.#line.pause();
+		this.live = false;
+		// What the old worker still says counts no more, above all "the keyboard is open".
+		if (this.#port) this.#port.onmessage = null;
 	}
 
 	#take(m: ToPage): void {
@@ -185,6 +193,7 @@ export class DesktopView extends EventTarget {
 
 	#setScreen(s: Screen | null): void {
 		this.screen = s;
+		this.live = !!s;
 		this.#ring = s?.ring ? new DamageRing(s.ring) : null;
 		// Without a picture the old one goes. But at a change of the size the guest has none for a moment, and that must not flash.
 		clearTimeout(this.#blank);
@@ -291,11 +300,16 @@ export class DesktopView extends EventTarget {
 				return void this.dispatchEvent(new CustomEvent("settings"));
 			}
 			const paste = !e.repeat && !e.altKey && ((e.code === "KeyV" && (e.ctrlKey || e.metaKey)) || (e.code === "Insert" && e.shiftKey));
-			if (paste && this.agent.up) this.#line.paste(e.code === "KeyV" ? KEY_V : KEY_INSERT, () => this.#pasted(!this.agent.holds));
+			const waits = paste && this.agent.known;
+			if (waits) {
+				this.#keys.flush();
+				this.#line.paste(e.code === "KeyV" ? KEY_V : KEY_INSERT, () => this.#pasted(!this.agent.holds));
+				this.onUse?.();
+			}
 			const copy = (e.ctrlKey || e.metaKey) && !e.altKey && (["c", "x"].includes(e.key.toLowerCase()) || e.code === "Insert");
-			if (copy || (e.shiftKey && e.code === "Delete")) this.agent.userCopies();
+			if (!e.repeat && (copy || (e.shiftKey && e.code === "Delete"))) this.agent.userCopies();
 			// The browser sends its paste event only when the key keeps its default.
-			if (this.#keys.event(e, true) && !paste) e.preventDefault();
+			if (!waits && this.#keys.event(e, true) && !paste) e.preventDefault();
 			e.stopPropagation();
 		});
 		on("keyup", (e) => {
@@ -312,6 +326,10 @@ export class DesktopView extends EventTarget {
 		}, { signal });
 		on("blur", () => this.#letGo());
 		on("pointermove", (e) => this.#move(e));
+		// A button that went down here can come up anywhere: without a capture, when another button was down first.
+		b.ownerDocument.defaultView?.addEventListener("mouseup", (e) => {
+			if (e.target !== b && !b.contains(e.target as Node)) this.#button(e, false);
+		}, { signal });
 		on("pointerdown", (e) => {
 			b.focus({ preventScroll: true });
 			b.setPointerCapture(e.pointerId);
@@ -334,7 +352,7 @@ export class DesktopView extends EventTarget {
 			const clicks = Math.trunc(this.#wheel / WHEEL_STEP);
 			if (!clicks) return;
 			this.#wheel -= clicks * WHEEL_STEP;
-			this.#post({ t: "wheel", clicks });
+			this.#send({ t: "wheel", clicks });
 		});
 		on("dragover", (e) => {
 			e.preventDefault();
@@ -342,19 +360,17 @@ export class DesktopView extends EventTarget {
 		});
 		on("drop", (e) => {
 			e.preventDefault();
-			for (const f of e.dataTransfer?.files ?? []) void this.upload(f);
+			for (const f of e.dataTransfer?.files ?? []) this.upload(f).catch(() => {});
 		});
 	}
 
-	/** `line`: in the order of the keys and buttons, for the place of a click. */
-	#move(e: MouseEvent, line = false): void {
+	#move(e: MouseEvent): void {
 		const s = this.screen;
 		if (!s) return;
 		// The canvas fills the box, and the picture keeps its form in it, at the top left.
 		const r = this.box.getBoundingClientRect(), k = Math.min(r.width / s.width, r.height / s.height);
-		const m: ToGuest = { t: "move", display: this.display, x: (e.clientX - r.left) / (s.width * k), y: (e.clientY - r.top) / (s.height * k) };
-		if (line) this.#line.send(m);
-		else this.#post(m);
+		if (!k) return;
+		this.#line.send({ t: "move", display: this.display, x: (e.clientX - r.left) / (s.width * k), y: (e.clientY - r.top) / (s.height * k) });
 	}
 
 	#button(e: MouseEvent, down: boolean): void {
@@ -364,7 +380,7 @@ export class DesktopView extends EventTarget {
 		// The same button up two times: after "lostpointercapture".
 		if (!down && !this.#buttons.has(code)) return;
 		this.#buttons[down ? "add" : "delete"](code);
-		this.#move(e, true);
+		this.#move(e);
 		this.#send({ t: "button", code, down });
 	}
 
@@ -381,11 +397,14 @@ export class DesktopView extends EventTarget {
 	}
 
 	async #paste(d: DataTransfer | null): Promise<void> {
-		// Without keys (a menu of the browser) there is no key that waits.
-		const done = this.#line.pasteEvent(), text = d?.getData("text/plain");
-		if (text) return done(this.#pasted(await this.agent.setClipboard(text)));
+		const waits = this.#line.pasteEvent(), text = d?.getData("text/plain");
+		// Without keys: "Paste" in a menu of the browser. The guest gets the keys for it.
+		const done = waits ?? ((go: boolean) => {
+			if (go && text) for (const [code, down] of [[KEY_CTRL, true], [KEY_V, true], [KEY_V, false], [KEY_CTRL, false]] as const) this.#send({ t: "key", code, down });
+		});
+		if (text) return done(this.#pasted(await this.agent.whenUp() && await this.agent.setClipboard(text)));
 		const files = [...d?.files ?? []];
-		for (const f of files) void this.upload(f);
+		for (const f of files) this.upload(f).catch(() => {});
 		// A file or a picture goes to Downloads. Nothing on the PC: what a program of the guest copied can be pasted, but not an old text of the PC.
 		done(files.length ? false : this.#pasted(!this.agent.holds));
 	}
@@ -417,6 +436,7 @@ export class DesktopView extends EventTarget {
 		cancelAnimationFrame(this.#frame);
 		this.#post({ t: "agent", on: false });
 		this.#leave();
+		this.agent.reset();
 		this.#closed = true;
 		clearTimeout(this.#blank);
 		this.painter.close();

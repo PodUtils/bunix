@@ -35,7 +35,6 @@ export class DesktopDevices {
 	#agent: VsockConnection | null = null;
 	#agentWriter: WritableStreamDefaultWriter<Uint8Array> | null = null;
 	#wantAgent = false;
-	#dialing = false;
 	/** The relay called before the page was there. */
 	#windows: VsockConnection | null = null;
 
@@ -107,6 +106,7 @@ export class DesktopDevices {
 
 	/** Nobody looks: no pixels and no sound are copied. */
 	#detach(): void {
+		this.#hangUp();
 		this.#port?.close();
 		this.#port = this.#ring = null;
 		this.#can = new Set();
@@ -190,50 +190,55 @@ export class DesktopDevices {
 			case "all": return this.#screen();
 			case "release": return void e?.releaseAll();
 			case "agent":
-				this.#wantAgent = m.on;
-				// A connection of the last page has greeted already: this page needs a new one, and #dial() makes it when the old one has ended.
-				this.#agent?.close();
-				if (m.on) void this.#dial();
-				return;
-			case "bye":
-				this.#wantAgent = false;
-				this.#agent?.close();
-				return this.#detach();
+				if (!m.on) return this.#hangUp();
+				if (this.#wantAgent || !this.#port) return;
+				this.#wantAgent = true;
+				return void this.#dial(this.#port);
+			case "bye": return this.#detach();
 			case "agent-data": return void this.#agentWriter?.write(m.data).catch(() => {});
 		}
 	}
 
-	async #dial(): Promise<void> {
-		if (this.#dialing || this.#agent) return;
-		this.#dialing = true;
-		try {
-			for (let wait = 50; this.#wantAgent && this.#kernel && !this.#agent; wait = Math.min(1000, wait * 1.5)) {
-				try {
-					this.#agent = await this.#kernel.vsock!.connect(AGENT_PORT);
-				} catch {
-					// The session has not started yet.
-					await new Promise((r) => setTimeout(r, wait));
+	/** Keep a connection to the agent for the page of `port`, as long as that page wants one. Nothing of it goes to another page. */
+	async #dial(port: MessagePort): Promise<void> {
+		const mine = () => this.#port === port && this.#wantAgent;
+		for (let wait = 50; mine() && this.#kernel; ) {
+			let c: VsockConnection;
+			try {
+				c = await this.#kernel.vsock!.connect(AGENT_PORT);
+			} catch {
+				// The session has not started yet.
+				await new Promise((r) => setTimeout(r, wait));
+				wait = Math.min(1000, wait * 1.5);
+				continue;
+			}
+			wait = 50;
+			if (!mine()) return c.close();
+			this.#agent = c;
+			const writer = this.#agentWriter = c.writable.getWriter();
+			this.#post({ t: "agent", up: true });
+			try {
+				for (const r = c.readable.getReader(); ;) {
+					const { done, value } = await r.read();
+					if (done || !mine() || this.#agent !== c) break;
+					const data = value.slice();
+					this.#post({ t: "agent-data", data }, [data.buffer]);
 				}
+			} catch {
+				// The guest closed it.
 			}
-		} finally {
-			this.#dialing = false;
+			c.close();
+			if (this.#agentWriter === writer) this.#agent = this.#agentWriter = null;
+			if (!mine()) return;
+			this.#post({ t: "agent", up: false });
+			await new Promise((r) => setTimeout(r, 50));
 		}
-		const c = this.#agent;
-		if (!c) return;
-		this.#agentWriter = c.writable.getWriter();
-		this.#post({ t: "agent", up: true });
-		try {
-			for (const r = c.readable.getReader(); ;) {
-				const { done, value } = await r.read();
-				if (done) break;
-				const data = value.slice();
-				this.#post({ t: "agent-data", data }, [data.buffer]);
-			}
-		} catch {
-			// The guest closed it.
-		}
+	}
+
+	/** The page of now has no connection to the agent any more. */
+	#hangUp(): void {
+		this.#wantAgent = false;
+		this.#agent?.close();
 		this.#agent = this.#agentWriter = null;
-		this.#post({ t: "agent", up: false });
-		if (this.#wantAgent) setTimeout(() => void this.#dial(), 50);
 	}
 }

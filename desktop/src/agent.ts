@@ -101,8 +101,11 @@ export class Agent {
 	#uploads = new Map<number, Upload>();
 	/** Text that a program copied without the user. */
 	#copy: string | null = null;
-	/** The time until which a copy of the guest is one of the user. */
-	#copyUntil = 0;
+	/** For each copy of the user: the time until which a copy of the guest is this one. */
+	#copies: number[] = [];
+	/** An agent has greeted on some connection of this page, so there is one, and it comes again. */
+	known = false;
+	#waiting = new Set<() => void>();
 	#queue: Promise<unknown> = Promise.resolve();
 	/** The file that comes from the guest now. The agent sends one at a time. */
 	#file: { id: number; name: string; parts: BlobPart[]; size: number; loose: number } | null = null;
@@ -117,6 +120,19 @@ export class Agent {
 		return this.can.size > 0;
 	}
 
+	/** Resolves when the agent answers, or with false after a time: a machine that comes back needs a moment. */
+	whenUp(ms = 3000): Promise<boolean> {
+		if (this.up) return Promise.resolve(true);
+		return new Promise((resolve) => {
+			const end = () => {
+				clearTimeout(timer);
+				this.#waiting.delete(end);
+				resolve(this.up);
+			}, timer = setTimeout(end, ms);
+			this.#waiting.add(end);
+		});
+	}
+
 	/** A new connection, or none. All that waited ends. */
 	reset(): void {
 		this.can = new Set();
@@ -126,7 +142,7 @@ export class Agent {
 		this.#file = null;
 		this.#refused = false;
 		this.#copy = null;
-		this.#copyUntil = 0;
+		this.#copies = [];
 		for (const done of [...this.#clips.values()]) done(false);
 		for (const [id, u] of [...this.#uploads]) this.#fail(id, u, "the desktop ended");
 	}
@@ -259,7 +275,9 @@ export class Agent {
 		if (Number(version) !== AGENT_VERSION) return this.#refuse(`the desktop agent speaks version ${version}, and this page knows ${AGENT_VERSION}`);
 		this.holds = can.includes("holds");
 		this.can = new Set(can.filter((c) => c !== "holds"));
+		this.known = true;
 		this.#send("H", 0, String(AGENT_VERSION));
+		for (const go of [...this.#waiting]) go();
 		if (this.#size) this.#set("size", "S", this.#size);
 		if (this.#layout) this.#set("layout", "K", this.#layout);
 	}
@@ -281,13 +299,12 @@ export class Agent {
 	 * pastes somewhere else later.
 	 */
 	userCopies(): void {
-		this.#copyUntil = performance.now() + (this.#o.copyMs ?? COPY_MS);
+		this.#copies.push(performance.now() + (this.#o.copyMs ?? COPY_MS));
 	}
 
 	#wanted(): boolean {
-		const yes = performance.now() < this.#copyUntil;
-		this.#copyUntil = 0;
-		return yes;
+		this.#copies = this.#copies.filter((until) => performance.now() < until);
+		return this.#copies.shift() !== undefined;
 	}
 
 	/** Put the text that a program copied into the clipboard of the PC. */

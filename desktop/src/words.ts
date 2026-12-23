@@ -21,6 +21,7 @@ export const words = {
 	take: "Use it on this PC too",
 	copyLong: "This text is too long for the clipboard of this PC. In Linux you can paste it.",
 	copyOther: "Only text can go to the clipboard of this PC. In Linux you can paste it.",
+	inputLost: "Linux did not answer for a long time. Some of your last keys are lost.",
 	notPasted: "Nothing was pasted: the clipboard of this PC has no text for Linux, or Linux did not take it.",
 	sound: "Click here to hear the sound of Linux.",
 	screen: "Desktop of Linux. Ctrl+Alt+End opens its settings on the page.",

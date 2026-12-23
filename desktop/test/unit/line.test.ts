@@ -14,41 +14,43 @@ function line() {
 }
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** The keys for a paste, as the view gives them: the line takes the press itself. */
+function pasteKeys(l: InputLine, none: () => boolean = () => true): void {
+	l.paste(V, none);
+	l.send(key(V, false));
+}
+
 test("a paste waits for its text, and all that comes after it waits too", () => {
 	const { got, l, press } = line();
 	l.send(key(CTRL, true));
-	l.paste(V, () => assert.fail("the paste event came"));
-	press(V);
-	const done = l.pasteEvent();
+	pasteKeys(l, () => assert.fail("the paste event came"));
+	const done = l.pasteEvent()!;
 	l.send(key(CTRL, false));
 	press(A);
 	assert.deepEqual(got, ["+29"]);
 	done(true);
 	assert.deepEqual(got, ["+29", "+47", "-47", "-29", "+30", "-30"]);
+	assert.equal(l.pasteEvent(), null);
 });
 
 test("a text that did not arrive is not pasted, and no other key is lost", () => {
 	const { got, l, press } = line();
 	l.send(key(CTRL, true));
 	l.paste(V, () => true);
-	l.send(key(V, true));
-	const done = l.pasteEvent();
+	const done = l.pasteEvent()!;
 	l.send({ t: "release" });
 	assert.deepEqual(got, ["+29"], "the page lost the focus, and the old text must not go in");
 	done(false);
-	l.send(key(V, false));
 	press(A);
-	assert.deepEqual(got, ["+29", "release", "-47", "+30", "-30"]);
+	assert.deepEqual(got, ["+29", "release", "+30", "-30"]);
 });
 
 test("two pastes wait each for its own text", () => {
-	const { got, l, press } = line();
-	l.paste(V, () => true);
-	press(V);
-	const one = l.pasteEvent();
-	l.paste(V, () => true);
-	press(V);
-	const two = l.pasteEvent();
+	const { got, l } = line();
+	pasteKeys(l);
+	const one = l.pasteEvent()!;
+	pasteKeys(l);
+	const two = l.pasteEvent()!;
 	two(true);
 	assert.deepEqual(got, []);
 	one(false);
@@ -57,9 +59,8 @@ test("two pastes wait each for its own text", () => {
 
 test("without a paste event the owner decides", async () => {
 	for (const go of [true, false]) {
-		const { got, l, press } = line();
-		l.paste(V, () => go);
-		press(V);
+		const { got, l } = line();
+		pasteKeys(l, () => go);
 		await wait(450);
 		assert.deepEqual(got, go ? ["+47", "-47"] : ["-47"]);
 	}
@@ -79,12 +80,83 @@ test("what the user types while the machine is away comes after it, with the hel
 	assert.deepEqual(got.slice(3), ["+42", "+30", "-30", "-42", "+30", "-30"]);
 });
 
+test("a held key goes down again only if the guest had it down", () => {
+	// Ctrl went up behind a paste that waited, so the guest still has it down.
+	const a = line();
+	a.l.send(key(CTRL, true));
+	pasteKeys(a.l);
+	a.l.pasteEvent()!(true);
+	assert.deepEqual(a.got, ["+29", "+47", "-47"]);
+	pasteKeys(a.l);
+	const done = a.l.pasteEvent()!;
+	a.l.send(key(CTRL, false));
+	a.l.pause();
+	done(true);
+	a.got.length = 0;
+	a.l.clear();
+	a.l.resume();
+	assert.deepEqual(a.got, ["+29", "+47", "-47", "-29"]);
+	// Shift went down behind a paste that waited: the guest does not have it.
+	const b = line();
+	pasteKeys(b.l);
+	const go = b.l.pasteEvent()!;
+	b.press(A);
+	b.l.send(key(SHIFT, true));
+	b.l.pause();
+	go(false);
+	b.l.clear();
+	b.l.resume();
+	assert.deepEqual(b.got, ["-47", "+30", "-30", "+42"]);
+});
+
+test("a paste that was refused while the machine is away does not come later", () => {
+	const { got, l, press } = line();
+	l.send(key(CTRL, true));
+	l.pause();
+	pasteKeys(l);
+	l.pasteEvent()!(false);
+	pasteKeys(l);
+	l.pasteEvent();
+	l.clear();
+	l.resume();
+	press(A);
+	assert.ok(!got.includes("+47"), got.join(" "));
+	assert.deepEqual(got.slice(-2), ["+30", "-30"]);
+});
+
 test("a new connection of a machine that was not away gets no old keys", async () => {
 	const { got, l, press } = line();
-	l.paste(V, () => true);
-	press(V);
+	pasteKeys(l);
 	l.clear();
 	await wait(450);
 	press(A);
 	assert.deepEqual(got, ["+30", "-30"]);
+});
+
+test("the pointer keeps its order, and only the end of a way waits", () => {
+	const got: ToGuest[] = [], l = new InputLine((m) => got.push(m)), at = (x: number): ToGuest => ({ t: "move", display: 0, x, y: 0 });
+	pasteKeys(l);
+	const done = l.pasteEvent()!;
+	l.send(at(0.1));
+	l.send(at(0.2));
+	l.send({ t: "button", code: 272, down: true });
+	for (let i = 0; i < 5000; i++) l.send(at(i / 5000));
+	l.send(at(0.9));
+	done(false);
+	assert.deepEqual(got.slice(1), [at(0.2), { t: "button", code: 272, down: true }, at(0.9)]);
+});
+
+test("when too much waits, nothing stays down in the guest, and the user hears it", () => {
+	const down = new Set<number>();
+	let lost = 0;
+	const l = new InputLine((m) => {
+		if (m.t === "release") down.clear();
+		if (m.t === "key") down[m.down ? "add" : "delete"](m.code);
+	}, () => lost++);
+	l.pause();
+	for (let i = 0; i < 1003; i++) l.send(key(A, i % 2 === 0));
+	l.send(key(A, false));
+	l.resume();
+	assert.equal(lost, 1);
+	assert.equal(down.size, 0);
 });

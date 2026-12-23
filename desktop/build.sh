@@ -31,8 +31,12 @@ step_agent() {
 	done
 }
 
+# A host that stops in the middle of a write leaves files with the right size and only zeros.
+is_program() { [ "$(head -c 4 "$1" 2>/dev/null | od -An -tx1 | tr -d ' \n')" = 7f454c46 ]; }
+
 step_features() {
-	[ -f "$out/guest/web-desktop-agent.${ARCH:=arm64}" ] || step_agent
+	is_program "$out/guest/web-desktop-agent.${ARCH:=arm64}" || step_agent
+	is_program "$out/guest/web-desktop-agent.$ARCH" || { echo "build: the agent is not a program" >&2; exit 1; }
 	rm -rf "$out/features"
 	mkdir -p "$out/features"
 	for f in "$here"/feature/*/; do

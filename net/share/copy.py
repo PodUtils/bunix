@@ -204,6 +204,23 @@ def copy(code, work, record, retry):
 		login(code, f"rm -- {p} && rmdir -- {d} && sync -- {parent}")
 
 
+def retire(work):
+	# Remove the advertised name while its lock and record are still together.
+	parent = Path(tempfile.mkdtemp(prefix=".bunix-finished-", dir=work.parent))
+	receipt = parent / "receipt"
+	try:
+		work.rename(receipt)
+	except OSError:
+		parent.rmdir()
+		raise
+	sync_directory(parent)
+	sync_directory(work.parent)
+	(receipt / "state.json").unlink()
+	(receipt / "lock").unlink()
+	receipt.rmdir()
+	parent.rmdir()
+
+
 def main(args):
 	if not (len(args) == 3 and args[0] in ("get", "put") or len(args) == 2 and args[0] == "resume"):
 		fail(__doc__)
@@ -226,11 +243,11 @@ def main(args):
 		if record["kind"] == "get":
 			# Keep the staging link until the destination name is durable, also on retry.
 			sync_directory(Path(record["local"]).parent)
-		for name in ("part", "batch", "state.json"):
+		for name in ("part", "batch"):
 			(work / name).unlink(missing_ok=True)
-	(work / "lock").unlink()
-	work.rmdir()
-	print(f"Verified SHA-256 {record['sha256']}")
+		print(f"Verified SHA-256 {record['sha256']}", flush=True)
+	# Windows needs the lock handle closed before the directory can move.
+	retire(work)
 
 
 if __name__ == "__main__":

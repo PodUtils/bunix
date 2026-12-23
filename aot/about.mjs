@@ -1,0 +1,20 @@
+#!/usr/bin/env node
+// SPDX-License-Identifier: 0BSD
+// What packs say of themselves, as JSON for a release manifest, and whether a
+// kernel takes them. Exit code 1: one does not fit.
+//
+//   UNKERNEL=DIR node about.mjs [--kernel unkernel.wasm] [--memory64] PACK.wasm...
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { basename } from "node:path";
+import { parseArgs } from "node:util";
+
+const { kernelPackAbi, packAbiId, packAbout } = await import(`${process.env.UNKERNEL ?? "./unkernel"}/js/core/pack.ts`);
+const { values: opt, positionals } = parseArgs({ allowPositionals: true, options: { kernel: { type: "string" }, memory64: { type: "boolean" } } });
+const abi = opt.kernel && kernelPackAbi(readFileSync(opt.kernel), opt.memory64);
+const packs = positionals.map((f) => {
+  const bytes = readFileSync(f), about = packAbout(new WebAssembly.Module(bytes));
+  return { file: basename(f), sha256: createHash("sha256").update(bytes).digest("hex"), size: bytes.length, ...about, ...(opt.kernel ? { fits: about.abi === abi } : {}) };
+});
+console.log(JSON.stringify({ ...(opt.kernel ? { kernel: basename(opt.kernel), kernelPackId: abi ? packAbiId(abi) : null } : {}), packs }, null, 1));
+if (opt.kernel && !packs.every((p) => p.fits)) process.exitCode = 1;

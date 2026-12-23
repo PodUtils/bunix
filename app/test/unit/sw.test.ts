@@ -6,23 +6,29 @@ import { digestOf } from "../../src/release.ts";
 import { MemCaches } from "./fakes.ts";
 
 const ORIGIN = "https://site.example/", BUILD = "bbbbbbbbbbbb", OLD = "aaaaaaaaaaaa", WORKER = `p/${BUILD}/probe-worker.js`;
+const RELEASE = "a".repeat(64);
 let serial = 0;
 
 /** A service worker of its own, with its events. */
 async function worker(o: { script?: string; build?: string; page?: string; html?: boolean; icon?: boolean; offline?: () => boolean } = {}) {
 	const on = new Map<string, (e: object) => void>(), store = new MemCaches(), caches = { open: (n: string) => store.open(n), keys: async () => [...store.all.keys()], delete: async (n: string) => store.all.delete(n) };
-	const site = { config: "{}", asked: [] as string[] };
+	const site = { config: "{}", asked: [] as string[], manifest: "", page: "", release: "{}", claims: 0, skips: 0 };
 	const reply = (text: string, type: string) => new Response(text, { headers: { "content-type": type } });
+	const releasePath = `c/${await digestOf(new TextEncoder().encode(site.release))}/release.json`;
+	const shell = ["./", "site.json", "config.json", "icon.svg", WORKER, releasePath];
 	Object.assign(globalThis, {
-		SHELL: ["./", "site.json", "config.json", "icon.svg", WORKER], HASHES: { [WORKER]: await digestOf(new TextEncoder().encode("export {};")) }, BUILD, caches, registration: { scope: ORIGIN }, clients: { claim: async () => {} }, addEventListener: (n: string, f: (e: object) => void) => on.set(n, f),
+		SHELL: shell, HASHES: { [WORKER]: await digestOf(new TextEncoder().encode("export {};")) }, BUILD, caches, registration: { scope: ORIGIN },
+		clients: { claim: async () => { site.claims++; } }, skipWaiting: async () => { site.skips++; },
+		addEventListener: (n: string, f: (e: object) => void) => on.set(n, f),
 		fetch: async (u: string | Request) => {
 			const path = new URL(typeof u === "string" ? u : u.url).pathname.slice(1);
 			site.asked.push(path);
 			if (o.offline?.()) throw new TypeError("Failed to fetch");
-			if (!path) return reply(`<!doctype html><script src="p/${o.page ?? BUILD}/app.js"></script>`, "text/html");
+			if (!path) return reply(site.page || `<!doctype html><script src="p/${o.page ?? BUILD}/app.js"></script>`, "text/html");
 			if (path === "icon.svg") return reply("<svg/>", o.icon ? "text/html" : "image/svg+xml");
-			if (path === "site.json") return reply(JSON.stringify({ build: o.build ?? BUILD }), "application/json");
+			if (path === "site.json") return reply(site.manifest || JSON.stringify({ format: 1, build: o.build ?? BUILD, shell, release: releasePath.split("/")[1] }), "application/json");
 			if (path === "config.json") return reply(site.config, "application/json");
+			if (path === releasePath) return reply(site.release, "application/json");
 			if (path === WORKER) return o.html ? reply("<!doctype html>", "text/html") : reply(o.script ?? "export {};", "text/javascript");
 			return new Response(null, { status: 404 });
 		},
@@ -39,25 +45,31 @@ async function worker(o: { script?: string; build?: string; page?: string; html?
 		on.get("fetch")!({ request, respondWith: (p: Promise<Response>) => (r = p) });
 		return await (r ?? fetch(request));
 	};
-	return { life, ask, site, caches };
+	const current = async () => {
+		const names = (await caches.keys()).filter((k) => k.endsWith(BUILD));
+		assert.equal(names.length, 1);
+		return names[0]!;
+	};
+	return { life, ask, site, caches, on, current, releasePath };
 }
 
 test("a tab with the old page still gets its workers after the take-over, and older pages go", async () => {
 	const w = await worker(), path = `p/${OLD}/files-worker.js`;
+	await w.life("install");
+	const name = await w.current(), prefix = name.slice(0, -BUILD.length);
 	for (const [n, at] of [["111111111111", 1], ["222222222222", 2], [OLD, 3]] as const) {
-		const c = await w.caches.open(`bunix-shell-${n}`);
+		const c = await w.caches.open(prefix + n);
 		await c.put(new URL(`p/${n}/files-worker.js`, ORIGIN).href, new Response("export {};"));
 		await c.put(new URL("installed-at", ORIGIN).href, new Response(String(at)));
 	}
 	// A page of the first public versions is open too.
 	const first = `p/333333333333/files-worker.js`;
 	await (await w.caches.open("bunix-page-333333333333")).put(new URL(first, ORIGIN).href, new Response("export {};"));
-	await w.life("install");
 	await w.life("activate");
 	assert.equal((await w.ask(path)).status, 200);
 	assert.equal((await w.ask(first)).status, 200);
 	await w.caches.delete("bunix-page-333333333333");
-	assert.deepEqual((await w.caches.keys()).sort(), ["bunix-shell-222222222222", `bunix-shell-${OLD}`, `bunix-shell-${BUILD}`].sort());
+	assert.deepEqual((await w.caches.keys()).sort(), [prefix + "222222222222", prefix + OLD, name].sort());
 });
 
 test("a site in the middle of a deployment is not installed", async () => {
@@ -83,4 +95,95 @@ test("the settings of the owner of the site are the newest ones, and the kept on
 	w.site.asked = [];
 	assert.equal((await w.ask(WORKER)).status, 200);
 	assert.deepEqual(w.site.asked, [], "all else comes from the kept copy");
+});
+
+test("a message from a released page cannot replace the controller of another tab", async () => {
+	const w = await worker();
+	onMessage();
+	await w.life("install");
+	await w.life("activate");
+	assert.equal(w.site.skips, 0);
+	assert.equal(w.site.claims, 0);
+
+	function onMessage() {
+		w.on.get("message")?.({ data: "take-over", waitUntil() {} });
+	}
+});
+
+test("a failed install releases its partial cache and preserves the previous build", async () => {
+	const w = await worker({ script: "wrong" }), old = await w.caches.open("bunix-shell-" + OLD);
+	await old.put(new URL("./", ORIGIN).href, new Response("good"));
+	await assert.rejects(w.life("install"), /wrong bytes/);
+	assert.deepEqual(await w.caches.keys(), ["bunix-shell-" + OLD]);
+	assert.equal(await (await old.match(ORIGIN))!.text(), "good");
+});
+
+test("reinstalling a complete build during an outage preserves its offline shell", async () => {
+	let offline = false;
+	const w = await worker({ offline: () => offline });
+	await w.life("install");
+	offline = true;
+	w.site.asked = [];
+	await w.life("install");
+	assert.deepEqual(w.site.asked, []);
+	assert.equal(await (await w.ask(WORKER)).text(), "export {};");
+});
+
+test("the manifest must name this build and its release in their own fields", async () => {
+	const w = await worker();
+	w.site.manifest = JSON.stringify({ format: 1, build: OLD, release: RELEASE, shell: [WORKER] });
+	await assert.rejects(w.life("install"), /another build/);
+	w.site.manifest = JSON.stringify({ format: 1, build: BUILD, release: RELEASE, shell: [WORKER] });
+	await assert.rejects(w.life("install"));
+});
+
+test("a build number elsewhere on the page cannot vouch for the entry script", async () => {
+	const w = await worker();
+	w.site.page = `<!doctype html><!-- ${BUILD} --><script src="p/${OLD}/app.js"></script>`;
+	await assert.rejects(w.life("install"), /another build/);
+});
+
+test("a damaged release cannot become the only offline copy", async () => {
+	const w = await worker();
+	w.site.release = '{"damaged":true}';
+	await assert.rejects(w.life("install"), /wrong bytes/);
+});
+
+test("a bad settings file cannot become the first or last offline copy", async () => {
+	const w = await worker();
+	w.site.config = "{";
+	await assert.rejects(w.life("install"));
+	w.site.config = '{"relay":"local"}';
+	await w.life("install");
+	w.site.config = "[]";
+	assert.deepEqual(await (await w.ask("config.json")).json(), { relay: "local" });
+});
+
+test("the shell never serves an unchecked script after a cache miss", async () => {
+	const w = await worker(), key = new URL(WORKER, ORIGIN).href;
+	await w.life("install");
+	const c = await w.caches.open(await w.current());
+	await c.delete({ url: key } as Request);
+	const original = globalThis.fetch;
+	globalThis.fetch = async () => new Response("different build", { headers: { "content-type": "text/javascript" } });
+	try {
+		const r = await w.ask(WORKER).catch(() => null);
+		assert.ok(!r?.ok);
+	} finally {
+		globalThis.fetch = original;
+	}
+});
+
+test("activation leaves shell caches of other registrations on this origin alone", async () => {
+	const w = await worker();
+	const other = ["111111111111", "222222222222", OLD].map((id) => "bunix-shell-" + id);
+	for (const name of other) {
+		const c = await w.caches.open(name);
+		await c.put(new URL("archive/installed-at", ORIGIN).href, new Response("123"));
+	}
+	await w.life("install");
+	await w.life("activate");
+	for (const name of other) {
+		assert.equal(await (await (await w.caches.open(name)).match(new URL("archive/installed-at", ORIGIN).href))?.text(), "123");
+	}
 });

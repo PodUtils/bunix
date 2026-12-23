@@ -29,14 +29,12 @@ import { openWait, readFull, writeFull, type FileDir, type SyncFile } from "./fi
 import type { LoadStats, SaveOptions, SaveStats } from "./snaptypes.ts";
 import { FrameWriter, readFrames, type FrameTimes, type Run } from "./snapframes.ts";
 import { breathe } from "./breathe.ts";
-import { DATA, readSlot, wipeSlot, writeSlot, type Head, type Part } from "./snaphead.ts";
+import { canAppend, DATA, readSlot, wipeSlot, writeSlot, type Head, type Part } from "./snaphead.ts";
 
 export type * from "./snaptypes.ts";
 
 /** The names of the two files. */
 export const FILES = ["snapshot", "snapshot-2"] as const;
-/** With more parts than this, or with changes of more than half of the first part, all pages are saved again. */
-const MOST_PARTS = 24;
 /** The event loop gets a turn after this time (ms), or after this many pages without a look at the clock. */
 const TURN = 8, LOOK = 256;
 const enc = new TextEncoder(), dec = new TextDecoder();
@@ -219,8 +217,7 @@ export class SnapFile {
 		const t0 = performance.now(), { codec } = this, { raw } = codec, total = mem.byteLength / PAGE;
 		let cur = this.#cur;
 		if (mem.byteLength % PAGE) throw new Error("snapshot: the memory is not whole pages");
-		const [first, ...later] = cur?.head.parts ?? [], changes = later.reduce((n, p) => n + p.end - p.at, 0);
-		let base = cur && this.#known?.length === total && !this.#unsure && later.length < MOST_PARTS && (quick || changes < (first!.end - first!.at) / 2) ? this.#known : null;
+		let base = cur && this.#known?.length === total && !this.#unsure && canAppend(cur.head, quick) ? this.#known : null;
 		if (base && (this.#proved !== cur!.head || this.#saves.length > 1) && !await this.#checkBase(cur!, signal)) base = null;
 		if (!quick && base) this.#trim();
 		const f = base ? cur!.f : await this.#otherFile();

@@ -184,3 +184,23 @@ test("a crash at any write leaves the save before it, or the new one, and never 
 	console.log(`# ${kept.old} times the save before, ${kept.new} times the new one, 0 times none`);
 	assert.ok(kept.old > 50 && kept.new > 24);
 });
+
+test("repeated quick saves bound the bytes required by a later visit", async () => {
+	const rand = rng(21), mem = new Uint8Array(128 * PAGE), d = new MemDir(), s = await open(d);
+	for (let i = 0; i < mem.length; i++) mem[i] = rand() * 256;
+	try {
+		const first = await s.save(mem, undefined, 0);
+		let largestDelta = 0, full = 0;
+		for (let round = 1; round <= 16; round++) {
+			for (let p = 0; p < 16; p++) mem[p * PAGE] = round;
+			const next = await s.save(mem, undefined, round, { quick: true });
+			if (next.pages === first.pages) full++;
+			else largestDelta = Math.max(largestDelta, next.bytes);
+			assert.ok(next.size <= 2 * first.size + largestDelta);
+		}
+		assert.ok(full > 0);
+		const back = new Uint8Array(mem.length);
+		await s.load(back, 0);
+		assert.deepEqual(back, mem);
+	} finally { s.close(); }
+});

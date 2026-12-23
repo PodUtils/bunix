@@ -80,6 +80,9 @@ export class MemDir implements FileDir {
 		this.files.delete(name);
 	}
 
+	/** In this model a name is on the disk at once. */
+	async syncNames(): Promise<void> {}
+
 	async size(name: string): Promise<number> {
 		return this.files.get(name)!.now.size;
 	}

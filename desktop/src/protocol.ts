@@ -61,6 +61,10 @@ export type ToGuest =
 	| { t: "button"; code: number; down: boolean }
 	/** Clicks of the wheel, up is positive. */
 	| { t: "wheel"; clicks: number }
+	/** Send the whole picture again (without shared memory). */
+	| { t: "all" }
+	/** The page shows the desktop no more. The devices and the programs of the guest stay. */
+	| { t: "bye" }
 	/** Let go of all keys and buttons: the page lost the focus. */
 	| { t: "release" }
 	/** Connect to the agent of the guest, again and again until it answers. */
@@ -103,13 +107,17 @@ export interface Rect {
 	height: number;
 }
 
-/** Rectangles in the ring at most. More of them become one that holds all. */
+/** Rectangles in the ring at most, a power of two. More of them become one that holds all. */
 const SLOTS = 64;
-const HEAD = 0, TAIL = 1, FULL = 2, HDR = 4;
+const HEAD = 0, TAIL = 1, FULL = 2, AWAKE = 3, HDR = 4;
 
 /**
  * Changed rectangles from the worker to the page, in shared memory. One side
  * writes, the other reads. When it is full, the page draws the whole picture.
+ * The two run at the same time. So the writer sets a flag after each
+ * rectangle, and sends a "wake" when the flag was not set. The reader clears
+ * the flag first and reads after that: a rectangle that comes later sets it
+ * again.
  */
 export class DamageRing {
 	readonly array: Int32Array;
@@ -120,33 +128,30 @@ export class DamageRing {
 
 	/** Returns whether the reader must be woken. */
 	push(r: Rect): boolean {
-		const a = this.array, head = Atomics.load(a, HEAD), tail = Atomics.load(a, TAIL);
-		if (head - tail >= SLOTS) {
-			Atomics.store(a, FULL, 1);
-			return false;
+		// The counters run over; their distance and their slot stay right.
+		const a = this.array, head = Atomics.load(a, HEAD);
+		if (((head - Atomics.load(a, TAIL)) >>> 0) >= SLOTS) Atomics.store(a, FULL, 1);
+		else {
+			const at = HDR + (head & (SLOTS - 1)) * 4;
+			a[at] = r.x;
+			a[at + 1] = r.y;
+			a[at + 2] = r.width;
+			a[at + 3] = r.height;
+			Atomics.store(a, HEAD, (head + 1) | 0);
 		}
-		const at = HDR + (head % SLOTS) * 4;
-		a[at] = r.x;
-		a[at + 1] = r.y;
-		a[at + 2] = r.width;
-		a[at + 3] = r.height;
-		Atomics.store(a, HEAD, head + 1);
-		return head === tail;
+		return Atomics.exchange(a, AWAKE, 1) === 0;
 	}
 
 	/** Take all rectangles: a list, or "all" when some were lost. */
 	take(): Rect[] | "all" {
-		const a = this.array, head = Atomics.load(a, HEAD), out: Rect[] = [];
-		for (let i = Atomics.load(a, TAIL); i < head; i++) {
-			const at = HDR + (i % SLOTS) * 4;
+		const a = this.array, out: Rect[] = [];
+		Atomics.store(a, AWAKE, 0);
+		const full = Atomics.exchange(a, FULL, 0), head = Atomics.load(a, HEAD);
+		for (let i = Atomics.load(a, TAIL); i !== head; i = (i + 1) | 0) {
+			const at = HDR + (i & (SLOTS - 1)) * 4;
 			out.push({ x: a[at]!, y: a[at + 1]!, width: a[at + 2]!, height: a[at + 3]! });
 		}
 		Atomics.store(a, TAIL, head);
-		return Atomics.exchange(a, FULL, 0) ? "all" : out;
-	}
-
-	/** Nothing to draw. Look again after take(), because the writer wakes the reader only at an empty ring. */
-	get empty(): boolean {
-		return Atomics.load(this.array, HEAD) === Atomics.load(this.array, TAIL) && !Atomics.load(this.array, FULL);
+		return full ? "all" : out;
 	}
 }

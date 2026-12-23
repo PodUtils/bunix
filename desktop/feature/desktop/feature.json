@@ -1,0 +1,48 @@
+{
+	"format": 1,
+	"id": "desktop",
+	"layer": "10",
+	"title": "Desktop",
+	"line": "Windows, a start menu, files, a terminal and a text editor.",
+	"needs": [],
+	"memoryMiB": 768,
+	"smallPc": "",
+	"caches": [
+		{
+			"file": "/var/cache/fontconfig",
+			"make": "fc-cache -s"
+		},
+		{
+			"file": "/usr/share/icons/hicolor/icon-theme.cache",
+			"make": "gtk-update-icon-cache -q -f /usr/share/icons/hicolor"
+		},
+		{
+			"file": "/usr/share/icons/Adwaita/icon-theme.cache",
+			"make": "gtk-update-icon-cache -q -f /usr/share/icons/Adwaita"
+		},
+		{
+			"file": "/usr/share/glib-2.0/schemas/gschemas.compiled",
+			"make": "/usr/lib/aarch64-linux-gnu/glib-2.0/glib-compile-schemas /usr/share/glib-2.0/schemas"
+		},
+		{
+			"file": "/usr/lib/aarch64-linux-gnu/gdk-pixbuf-2.0/2.10.0/loaders.cache",
+			"make": "/usr/lib/aarch64-linux-gnu/gdk-pixbuf-2.0/gdk-pixbuf-query-loaders --update-cache"
+		},
+		{
+			"file": "/usr/lib/aarch64-linux-gnu/gtk-3.0/3.0.0/immodules.cache",
+			"make": "/usr/lib/aarch64-linux-gnu/libgtk-3-0t64/gtk-query-immodules-3.0 --update-cache"
+		},
+		{
+			"file": "/usr/share/mime/mime.cache",
+			"make": "update-mime-database /usr/share/mime"
+		},
+		{
+			"file": "/usr/share/applications/mimeinfo.cache",
+			"make": "update-desktop-database -q /usr/share/applications"
+		},
+		{
+			"file": "/var/lib/podos/web-menu",
+			"make": "/usr/lib/podos/web-desktop menu"
+		}
+	]
+}

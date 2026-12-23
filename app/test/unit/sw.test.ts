@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { digestOf } from "../../src/release.ts";
+import { shellKept } from "../../src/update.ts";
 import { MemCaches } from "./fakes.ts";
 
 const ORIGIN = "https://site.example/", BUILD = "bbbbbbbbbbbb", OLD = "aaaaaaaaaaaa", WORKER = `p/${BUILD}/probe-worker.js`;
@@ -83,4 +84,21 @@ test("the settings of the owner of the site are the newest ones, and the kept on
 	w.site.asked = [];
 	assert.equal((await w.ask(WORKER)).status, 200);
 	assert.deepEqual(w.site.asked, [], "all else comes from the kept copy");
+});
+
+test("the page is kept only when its files are in the cache of its service worker", async () => {
+	const w = await worker(), page = new URL(ORIGIN), kept = () => shellKept(BUILD, page);
+	Object.assign(w.caches, { has: async (n: string) => (await w.caches.keys()).includes(n) });
+	let active: object | null = {};
+	Object.defineProperty(globalThis, "navigator", { configurable: true, value: { serviceWorker: { getRegistration: async () => ({ active }) } } });
+	assert.equal(await kept(), false);
+	assert.deepEqual(await w.caches.keys(), [], "the question makes no cache");
+	await w.life("install");
+	assert.equal(await kept(), true);
+	assert.equal(await shellKept(OLD, page), false);
+	active = null;
+	assert.equal(await kept(), false);
+	active = {};
+	await (await w.caches.open(`bunix-shell-${BUILD}`)).delete({ url: page.href } as Request);
+	assert.equal(await kept(), false, "the worker is active, but the page is gone");
 });

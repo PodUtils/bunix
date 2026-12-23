@@ -38,7 +38,7 @@ export class Drive extends MemDir {
 	newFrame?: { name: string; at: number };
 	lastWrite = new Map<string, number>();
 
-	syncNames(): Promise<void> {
+	override syncNames(): Promise<void> {
 		for (const name of this.files.keys()) this.stableNames.add(name);
 		return Promise.resolve();
 	}

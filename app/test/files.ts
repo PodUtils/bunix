@@ -217,7 +217,8 @@ await main({
 		x.eq(await t.must("sha256sum </home/user/big"), a.sum, "the machine of the file");
 		await t.p.goto(`${x.s.url}?m=${first}`);
 		await t.waitRunning();
-		x.eq(await t.must("ls /home/user"), "", "the first machine");
+		// The image can have a place for the folders of the PC.
+		x.eq(await t.must("ls /home/user | grep -vx PC || true"), "", "the first machine");
 		drop(a.small, a.whole);
 	} },
 

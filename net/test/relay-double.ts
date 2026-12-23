@@ -17,18 +17,22 @@ export class Socket {
 	/** `host/target`: this relay does not reach this target. */
 	static deadAt = new Set<string>();
 	static takesMs = 2;
+	/** The relay takes `?end=frame`: it says hello first. */
+	static endFrame = false;
 	static tries = 0;
 	static most = 0;
 	readonly url: URL;
 	opened: Promise<{ readable: ReadableStream; writable: WritableStream }>;
 	closed: Promise<{ closeCode: number; reason: string }>;
 	got = "";
+	/** The text frames of the page. */
+	texts: string[] = [];
 	taken = 0;
 	left: number | null = null;
 	/** The relay takes no more bytes of the page until go(). */
 	stuck = false;
 	#go: (() => void) | null = null;
-	#out!: ReadableStreamDefaultController<ArrayBuffer>;
+	#out!: ReadableStreamDefaultController<ArrayBuffer | string>;
 	#pull: (() => void) | null = null;
 	#over!: (info: { closeCode: number; reason: string }) => void;
 	#lost!: (error: Error) => void;
@@ -50,13 +54,15 @@ export class Socket {
 			Socket.pending--;
 			if (Socket.away.has(this.url.host) || this.url.searchParams.get("token") !== Socket.good || (!lazy && (Socket.dead.has(target) || Socket.deadAt.has(`${this.url.host}/${target}`)))) throw new Error("WebSocketError");
 			if (!lazy) Socket.all.push(this);
-			const readable = new ReadableStream<ArrayBuffer>({
+			const readable = new ReadableStream<ArrayBuffer | string>({
 				start: (c) => { this.#out = c; },
 				pull: () => { this.taken++; this.#pull?.(); },
 			}, { highWaterMark: 0 });
-			return { readable, writable: new WritableStream<Uint8Array>({ write: async (m) => {
+			if (Socket.endFrame && this.url.searchParams.get("end") === "frame") this.#out.enqueue('{"type":"hello","end":"frame"}');
+			return { readable, writable: new WritableStream<Uint8Array | string>({ write: async (m) => {
 				if (this.stuck) await new Promise<void>((r) => { this.#go = r; });
-				this.got += Buffer.from(m).toString();
+				if (typeof m === "string") this.texts.push(m);
+				else this.got += Buffer.from(m).toString();
 			} }) };
 		});
 		this.opened.catch(() => {});
@@ -73,10 +79,10 @@ export class Socket {
 			this.#out.enqueue(new Uint8Array(1000).fill(i).buffer);
 		}
 	}
-	/** The link ends with no Close. */
-	lose(): void {
+	/** The link ends with no Close. `half`: the readable side does not say so. */
+	lose(half = false): void {
 		this.#lost(new Error("WebSocketError"));
-		this.#out.error(new Error("WebSocketError"));
+		if (!half) this.#out.error(new Error("WebSocketError"));
 	}
 	/** The relay's Close. */
 	end(closeCode: number, reason: string): void {
@@ -100,5 +106,6 @@ export function reset(): void {
 	Socket.good = "t1";
 	Socket.frozen = false;
 	Socket.takesMs = 2;
+	Socket.endFrame = false;
 	Socket.pending = Socket.most = Socket.tries = 0;
 }

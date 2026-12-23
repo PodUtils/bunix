@@ -9,11 +9,10 @@
 #                                       any time: from the store, with no
 #                                       comparison (steps 4 and 5)
 #
-# 1. The workflow compare.yml: a machine that a user made on the site that is
-#    up must go on in the new one with all its files; later visits must be as
-#    quick and as reliable; and 20 new machines must run with no failed unit
-#    and be 20 different machines. It also prints the first visit on a slow
-#    line, for information.
+# 1. The workflow compare.yml: later visits must go on from the saved memory
+#    and be as quick as on the site that is up, and 20 new machines must run
+#    with no failed unit and be 20 different machines. For information: the
+#    first visit on a slow line.
 # 2. The artifact of the run: only a site that the run built and tested.
 # 3. The workflow keep.yml: the content goes into the release `content`, where
 #    it stays for the machines that are made with it.
@@ -68,7 +67,7 @@ if [ "$back" = 0 ]; then
 	id=$(start compare.yml -f "run=$run")
 	echo "publish-site: comparison https://github.com/$repo/actions/runs/$id"
 	gh run watch "$id" -R $repo --exit-status >/dev/null && good=1 || good=0
-	gh run view "$id" -R $repo --log | grep -o '[a-z]*-site: .*' | grep -E 'next visit|first visit at|new machines|NOT GOOD|goes on' || true
+	gh run view "$id" -R $repo --log | grep -o '[a-z]*-site: .*' | grep -E 'next visit|first visit at|new machines|NOT GOOD' || true
 	[ "$good" = 1 ] || { echo "publish-site: the new site is not as good as the one that is up. Nothing is published" >&2; exit 1; }
 
 	id=$(start keep.yml -f "run=$run")

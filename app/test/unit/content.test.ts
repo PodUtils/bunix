@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: 0BSD
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Content, partDigest } from "../../src/content.ts";
+import { Content, partDigest, silentMs } from "../../src/content.ts";
 import { digestOf, part, pieceName } from "../../src/release.ts";
 import { asRoot, MemCaches, MemDir, release, settle, site } from "./fakes.ts";
 
 const PAGE = new URL("http://site/");
-function content(files: Map<string, Uint8Array<ArrayBuffer>>, o: { mirrors?: string[]; root?: MemDir; caches?: MemCaches; sent?: string[] } = {}) {
-	return new Content({ page: PAGE, mirrors: o.mirrors, fetch: site(files, o.sent), caches: o.caches ?? new MemCaches(), root: asRoot(o.root ?? new MemDir()) });
+function content(files: Map<string, Uint8Array<ArrayBuffer>>, o: { mirrors?: string[]; root?: MemDir; caches?: MemCaches; sent?: string[]; pauses?: number[] } = {}) {
+	return new Content({ page: PAGE, pauses: o.pauses ?? [], mirrors: o.mirrors, fetch: site(files, o.sent), caches: o.caches ?? new MemCaches(), root: asRoot(o.root ?? new MemDir()) });
 }
 
 test("what a machine or the page needs stays, and only the rest goes", async () => {
@@ -60,7 +60,7 @@ test("a kernel with wrong bytes is not used, and the right one of a second answe
 	const good = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]), bad = new Uint8Array([...good, 0, 2, 1, 65]), d = await digestOf(good), p = { role: "kernel" as const, need: "prompt" as const, bytes: 8, files: ["k.wasm"], digest: d };
 	let n = 0;
 	const get = (first: number): typeof fetch => async () => new Response(n++ < first ? bad : good, { headers: { "content-type": "application/wasm" } });
-	const c = (f: typeof fetch) => new Content({ page: PAGE, fetch: f, caches: new MemCaches(), root: asRoot(new MemDir()) });
+	const c = (f: typeof fetch) => new Content({ page: PAGE, pauses: [], fetch: f, caches: new MemCaches(), root: asRoot(new MemDir()) });
 	assert.ok(await c(get(0)).wasm(p) instanceof WebAssembly.Module);
 	n = 0;
 	assert.ok(await c(get(1)).wasm(p) instanceof WebAssembly.Module);
@@ -109,4 +109,52 @@ test("when the site has a fault for one part, the spare place has it", async () 
 	await c.keep(p);
 	assert.ok(await c.has(p));
 	assert.deepEqual(sent.map((u) => new URL(u).pathname), [`/c/${p.digest}/unkernel.wasm`, `/r/c/${p.digest}/unkernel.wasm`]);
+});
+
+test("a part with a fault for some time is asked again after pauses, but not when there is no internet or a kept copy", async () => {
+	const r = await release(), p = part(r.release, r.release.systems.test!.kernel), good = site(r.files), caches = new MemCaches();
+	for (const answer of [() => new Response("", { status: 500 }), () => new Response("", { status: 404 }), () => new Response(new Uint8Array(3)), () => { throw new TypeError("Failed to fetch"); }]) {
+		let n = 0;
+		const c = new Content({ page: PAGE, spare: ["r/"], pauses: [1, 1, 1], caches: new MemCaches(), root: asRoot(new MemDir()), fetch: async (u, i) => (++n <= 4 ? answer() : good(u, i)) });
+		await c.keep(p);
+		assert.ok(await c.has(p));
+	}
+	const none = (pauses: number[]) => new Content({ page: PAGE, pauses, caches, root: asRoot(new MemDir()), fetch: async () => { throw new TypeError("Failed to fetch"); } });
+	await content(r.files, { caches }).keep(p);
+	const t0 = performance.now();
+	assert.ok(await none([10_000]).wasm(p) instanceof WebAssembly.Module, "the kept copy, at once");
+	assert.ok(performance.now() - t0 < 5000);
+});
+
+test("the page knows for how long the site sends nothing", async () => {
+	const r = await release(), p = part(r.release, r.release.systems.test!.kernel), good = site(r.files);
+	let go: () => void = () => {};
+	const c = new Content({ page: PAGE, pauses: [], caches: new MemCaches(), root: asRoot(new MemDir()), fetch: async (u, i) => (await new Promise<void>((r) => (go = r)), good(u, i)) });
+	assert.equal(silentMs(), 0);
+	const k = c.keep(p);
+	await new Promise((r) => setTimeout(r, 120));
+	assert.ok(silentMs() > 80, `${silentMs()}`);
+	go();
+	await k;
+	assert.equal(silentMs(), 0);
+
+	// A new try, or an answer without the file, is not a sign of life.
+	const bad = new Content({ page: PAGE, pauses: [60, 60, 60], caches: new MemCaches(), root: asRoot(new MemDir()), fetch: async () => new Response("", { status: 500 }) }).keep(p);
+	bad.catch(() => {});
+	await new Promise((r) => setTimeout(r, 150));
+	assert.ok(silentMs() > 120, `${silentMs()}`);
+	await assert.rejects(bad);
+	assert.equal(silentMs(), 0);
+});
+
+test("an answer that does not end is left when it is longer than the part", async () => {
+	const r = await release(), p = part(r.release, r.release.systems.test!.runtime), good = site(r.files);
+	let sent = 0;
+	const c = new Content({ page: PAGE, spare: ["r/"], pauses: [], caches: new MemCaches(), root: asRoot(new MemDir()), fetch: async (u, i) => {
+		if (new URL(String(u)).pathname.startsWith("/r/")) return good(String(u).replace("/r/", "/"), i);
+		return new Response(new ReadableStream({ pull(x) { x.enqueue(new Uint8Array(1000)); sent += 1000; } }));
+	} });
+	await c.keep(p);
+	assert.ok(await c.has(p));
+	assert.ok(sent < p.bytes * p.files.length + 10_000, `${sent} bytes of ${p.bytes}`);
 });

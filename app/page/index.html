@@ -30,6 +30,7 @@
 		<h1 id="steps-title">Starting your Linux</h1>
 		<ol id="step-list"></ol>
 		<p id="step-more" class="quiet"></p>
+		<div id="step-silent" hidden><p id="step-silent-text"></p><p class="row"><button id="step-again" class="plain"></button></p></div>
 	</section>
 
 	<section id="problem" class="card" role="alert">
@@ -64,6 +65,7 @@
 <footer id="bar">
 	<span id="s-mem" title="How much memory your Linux is using and how much it has given back to this PC"></span>
 	<span id="s-disk" title="How much space your Linux uses on the drive"></span>
+	<span id="s-rest" title="When all of the system is here, your Linux also starts without internet" hidden></span>
 	<button id="s-net" class="link" title="Set up a relay"></button>
 	<span class="space"></span>
 	<button id="m-desktop" class="link" hidden>Start the desktop</button>

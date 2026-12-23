@@ -28,14 +28,14 @@ class Blocks {
 		this.sure = new Int32Array(n);
 	}
 
-	/** The content of the blocks from `first` on must be a change with an index from `from` on. */
-	check(first: number, bytes: Uint8Array, from: Int32Array): string | null {
+	/** The content of the blocks from `first` on must be a change with an index from `from` on, and below `to`. */
+	check(first: number, bytes: Uint8Array, from: Int32Array, to?: number[]): string | null {
 		const got = changesIn(bytes, first);
 		for (let i = 0; i < got.length; i++) {
 			const b = first + (i >> 3), op = got[i]!, list = this.lists[b]!;
 			if (op === DAMAGED) return `block ${b} sector ${i & 7}: damaged data`;
 			if (op !== got[i & ~7]) return `block ${b}: parts of ${got[i & ~7]} and ${op}`;
-			if (list.lastIndexOf(op) < from[b]!) return `block ${b}: change ${op}, but change ${list[from[b]!]} must be there (${list.slice(-5).join()})`;
+			if (list.lastIndexOf(op, (to?.[b] ?? list.length) - 1) < from[b]!) return `block ${b}: change ${op}, but change ${list[from[b]!]} must be there (${list.slice(-5).join()})`;
 		}
 		return null;
 	}
@@ -53,7 +53,7 @@ const turn = (): Promise<void> => new Promise((f) => setImmediate(f));
 
 /** The result is the violation, or null, and the number of crashes. `disks`: the programs that open the disk, a random one for each session. */
 export async function manyCase(seed: number, disks: (typeof SegDisk)[] = [SegDisk]): Promise<{ error: string | null; crashes: number }> {
-	const r = random(seed ^ 0x1f83d9ab), pick = (n: number) => Math.floor(r() * n), dir = new ModelDir({ later: r() < 0.7 });
+	const r = random(seed ^ 0x1f83d9ab), pick = (n: number) => Math.floor(r() * n), dir = new ModelDir({ later: r() < 0.7, hard: seed % 2 ? random(seed ^ 0x9b05688c) : undefined });
 	const blocks = 256 + pick(512), segment = [192 * K, 256 * K, 1024 * K][pick(3)]!, tight = r() < 0.6, depth = [2, 8, 32][pick(3)]!;
 	const rounds = 3 + pick(4);
 	let error: string | null = null, waits = 0, stuck = (): void => {}, op = 0, crashes = 0;
@@ -126,9 +126,14 @@ export async function manyCase(seed: number, disks: (typeof SegDisk)[] = [SegDis
 				}, seal);
 			} else if (k < 0.98) go(async () => { await d.maintain(r() < 0.6, turn); });
 			else go(async () => {
-				const m = await momentOf(d);
+				// Each block of the export is what it was at one moment between these two.
+				const from = v.done.slice(), lists = v.lists, m = await momentOf(d), to = lists.map((l) => l.length);
 				try {
-					for await (const _ of m.clusters());
+					const all = new Uint8Array(blocks * BLOCK);
+					for await (const c of m.clusters()) for (let b = 0, k = 0; b < 16; b++) if (c.mask >> b & 1) all.set(c.data.subarray(k * BLOCK, ++k * BLOCK), (c.c * 16 + b) * BLOCK);
+					if (lists !== v.lists) return;
+					const bad = v.check(0, all, from, to);
+					if (bad) error ??= `an export: ${bad}`;
 				} finally {
 					m.end();
 				}
@@ -145,7 +150,11 @@ export async function manyCase(seed: number, disks: (typeof SegDisk)[] = [SegDis
 		else dir.kill();
 		const bytes = new Uint8Array(blocks * BLOCK);
 		try {
+			// Some starts have no byte of free space. They must not wait for any.
+			if (session() < 0.3) dir.quota = dir.bytes;
+			const before = waits;
 			d = await open(false);
+			if (waits !== before) throw new Error("the start waits for space");
 			await d.read(0, [bytes]);
 		} catch (e) {
 			return { error: `many ${seed}, round ${round}: ${(e as Error).stack}`, crashes };

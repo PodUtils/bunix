@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: 0BSD
+// @ts-nocheck: the reviewer wrote these tests in plain JavaScript, with objects that have only what a test needs.
 // The edges of a setup, from an outside review: what a cut, a late write, a
 // refusal and a strange name must not do.
 

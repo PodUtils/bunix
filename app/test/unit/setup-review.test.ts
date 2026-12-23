@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: 0BSD
+// @ts-nocheck: the reviewer wrote these tests in plain JavaScript, with objects that have only what a test needs.
 // What a setup must do when it is stopped, cut or slow, from a second outside review.
 
 import test from "node:test";

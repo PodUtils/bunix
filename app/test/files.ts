@@ -36,7 +36,7 @@ async function wait(fn: () => Promise<unknown>, what: string, ms = 60_000): Prom
 /** Pick a file as a user does. `yes`: also answer the question. */
 async function open(t: Tab, file: string, yes = true): Promise<void> {
 	const pick = t.p.waitForEvent("filechooser", { timeout: 10_000 });
-	if (await t.view() === "front") await t.p.click("#open-saved");
+	if (await t.view() === "setup") await t.p.click("#setup-open");
 	else {
 		await t.p.click("#m-more");
 		await t.p.click("[data-do=open]");
@@ -79,7 +79,7 @@ async function elsewhere(x: Bench): Promise<Tab> {
 	rmSync(x.dir, { recursive: true, force: true });
 	await x.browser();
 	const t = await x.tab(NO_PICKER);
-	await t.waitView("front");
+	await t.waitView("setup");
 	return t;
 }
 
@@ -205,12 +205,12 @@ await main({
 		const a = await saved(x), t = await elsewhere(x);
 		await open(t, a.whole);
 		await wait(async () => /^Opening the file/.test(await said(t)), "the import");
-		await t.p.click("#start");
+		await t.p.evaluate("void bunix.first()");
 		await wait(async () => await count(t) === 2, "both machines", 120_000);
 		await t.waitRunning();
 		const list = await t.p.evaluate("bunix.machines.list().then((l) => l.map((r) => [r.id, r.parent && 'machine' in r.parent]))") as [string, boolean][], first = list.find(([, file]) => !file)![0], now = await t.p.evaluate("bunix.record.id") as string;
 		x.note(`the tab shows the ${now === first ? "first machine" : "machine of the file"}: ${await said(t)}`);
-		if (now === first) await wait(async () => /The Linux from the file is in this browser now/.test(await said(t)), "where the other machine is");
+		if (now === first) await wait(async () => /Your saved copy is now in this browser/.test(await said(t)), "where the other machine is");
 		await t.p.goto(`${x.s.url}?m=${list.find(([, file]) => file)![0]}`);
 		await t.waitRunning();
 		x.eq(await t.must("sha256sum </home/user/big"), a.sum, "the machine of the file");

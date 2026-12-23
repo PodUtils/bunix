@@ -20,7 +20,7 @@ await main({
 		const t = await x.first();
 		await t.waitRunning();
 		await t.waitText(PROMPT);
-		x.match(await t.p.evaluate("document.getElementById('first-net').textContent"), /apt, git and ssh, do not work until you set a relay/);
+		x.match(await t.p.evaluate("document.getElementById('setup-net').textContent"), /apt, Git and SSH use, need a relay/);
 		x.match((await t.report()).bar, /Internet: limited/);
 		const n0 = Date.now();
 		x.match(await t.must("for i in $(seq 100); do getent ahostsv4 deb.debian.org && break; sleep 0.1; done | head -1"), /^\d+\.\d+\.\d+\.\d+/, "a name");
@@ -96,7 +96,7 @@ await main({
 		const t = await x.first();
 		await t.waitRunning();
 		await t.waitText(PROMPT);
-		x.eq(await t.p.evaluate("document.getElementById('first-net').textContent"), "", "nothing to say about the internet");
+		x.eq(await t.p.evaluate("document.getElementById('setup-net').textContent"), "", "nothing to say about the internet");
 		x.match((await t.report()).bar, /Internet: on/);
 		const time = async (what: string, script: string, re: RegExp, user = "user") => {
 			const t0 = Date.now(), out = await t.must(script, user, 300_000);

@@ -21,6 +21,8 @@ export interface Pc {
 	memoryGiB: number | null;
 	/** Bytes that this site can still store. */
 	free: number | null;
+	/** What does not work, because the page has no relay. Empty: all works. */
+	net: string;
 	/** How much of the release is in this browser already. */
 	here: Here;
 	/** Bytes a second of the line; null until it is measured, and when that did not work. */
@@ -86,6 +88,10 @@ export class Wizard {
 	}
 	get desktop(): boolean {
 		return this.recipe.features.includes("desktop");
+	}
+	/** Setup can change the name, the language and the time zone of this Linux. */
+	get sets(): boolean {
+		return "settings" in this.system.agent.limits;
 	}
 
 	get pages(): Page[] {

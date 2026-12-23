@@ -82,6 +82,10 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 	let ending = false;
 	/** The guest stood not still before that. */
 	let forEnd = false;
+	/** All work of the last "save-now", and whether the page still wants it. */
+	let endSave: Promise<unknown> = Promise.resolve(), endWanted = {};
+	/** The check of the file and the end of the guest, when a release is on its way. */
+	let releasing: Promise<unknown> | null = null;
 	/** The save that runs now. */
 	let saving: Promise<unknown> = Promise.resolve();
 	const freeze = ({ page, ...o }: Omit<FreezeOptions, "page"> & { page?: PageNote } = {}) => {
@@ -119,7 +123,9 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 			case "thaw":
 				if (ending) throw new CodedError("state", "the page ends");
 				return vm.thaw();
-			case "release": return vm.release();
+			case "release":
+				if (ending) throw new CodedError("state", "the page ends");
+				return releasing = vm.release().finally(() => (releasing = null));
 			case "sync": return vm.kernel.sync();
 			case "fetch-rest": return vm.fetchRest();
 			case "trace": return vm.image?.trace;
@@ -146,8 +152,11 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 					Atomics.store(m.done, 0, n);
 					Atomics.notify(m.done, 0);
 				};
-				return void saving.then(async () => {
-					if (!vm) return end(2);
+				const mine = endWanted = {};
+				return void (endSave = saving.then(async () => {
+					if (!vm || mine !== endWanted) return end(2);
+					// The guest ends, and its save is good. Or the save is damaged: then the page must not hear that it is there.
+					if (releasing) return await releasing.then(() => end(1), () => end(2));
 					// Always a new save, and the guest stands still after it: what it did after an older one would be lost.
 					if (!vm.frozen) {
 						await freeze({ page: m.page, quick: true });
@@ -156,15 +165,17 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 					// A parked guest does not wake while the page ends.
 					ending = vm.ending = true;
 					end(1);
-				}).catch(() => end(2));
+				}).catch(() => end(2)));
 			}
 			// Only the stop for the end of the page: sleep and a hand-over have their own.
-			case "go-on": return void saving.then(() => {
-				ending = false;
-				if (vm) vm.ending = false;
-				if (forEnd && vm?.frozen) vm.thaw();
-				forEnd = false;
-			});
+			case "go-on":
+				endWanted = {};
+				return void endSave.then(() => {
+					ending = false;
+					if (vm) vm.ending = false;
+					if (forEnd && vm?.frozen) vm.thaw();
+					forEnd = false;
+				});
 			case "call":
 				call(m.op, m.arg).then((value) => post({ t: "reply", id: m.id, value }), (e) => post({ t: "reply", id: m.id, error: faultOf(e) }));
 		}

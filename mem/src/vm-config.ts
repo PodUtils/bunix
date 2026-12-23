@@ -103,8 +103,10 @@ export interface BootReport {
 export type WakeReason = "event" | "network";
 
 export interface FreezeOptions {
-	/** The guest goes on by itself when something needs it, also during the save (Vm.onWake). */
+	/** The guest goes on by itself when something needs it, also during the save (Vm.onWake). It is refused if the user has a job, or if nobody knows that. */
 	park?: boolean;
+	/** The caller knows that no job of the user runs. */
+	noJobs?: boolean;
 	/** Save the page cache of the guest too. */
 	keepCaches?: boolean;
 	page?: () => PageState;
@@ -143,8 +145,8 @@ export interface VmStats {
 	saved: boolean;
 	/** The guest stands still, and the last save has all of it. */
 	fresh: boolean;
-	/** Programs of the user that must not stop (GuestAgent.jobs). Null: not known. */
-	jobs: string[] | null;
+	/** Programs of the user that must not stop (GuestAgent.jobs). Null: this guest cannot say it. Undefined: ask a moment later. */
+	jobs: string[] | null | undefined;
 	/** The whole image is here, so Linux needs no server for it. */
 	offline: boolean;
 }

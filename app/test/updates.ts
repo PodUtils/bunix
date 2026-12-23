@@ -30,7 +30,7 @@ await main({
 		const now = process.env.OUT!, next = otherKernel(`${x.dir}-next`), show = new Switch(x, now), old = readSite(now).site.build, young = readSite(next).site.build;
 		await show.to(now);
 		const start1 = await x.tab(), start2 = await x.tab(), runs = await x.tab();
-		for (const t of [start1, start2, runs]) await t.waitView("front");
+		for (const t of [start1, start2, runs]) await t.waitView("setup");
 		await wait(() => worker(runs, "active"), "the first service worker");
 		await runs.p.click("#start");
 		await runs.waitRunning();
@@ -74,7 +74,7 @@ await main({
 		let wrong = 1;
 		x.s.options.first = (_, res, path) => path === "/site.json" && wrong-- > 0 && !!res.writeHead(200, { "content-type": "application/json", "cache-control": "no-cache" }).end(other);
 		let t = await x.tab();
-		await wait(async () => await t.view().catch(() => "") === "front", "the first page after one more load");
+		await wait(async () => await t.view().catch(() => "") === "setup", "the first page after one more load");
 		x.eq(await build(t), site.build, "the build after one wrong answer");
 		await x.b.close();
 		rmSync(x.dir, { recursive: true });
@@ -91,7 +91,7 @@ await main({
 		x.s.refuse = (path) => path === `/p/${site.build}/files-worker.js`;
 		const t0 = Date.now();
 		let t = await x.tab();
-		await wait(async () => ["problem", "front"].includes(await t.view()), "the page goes on without its service worker", 12_000);
+		await wait(async () => ["problem", "setup"].includes(await t.view()), "the page goes on without its service worker", 12_000);
 		x.note(`the page says what is wrong after ${Date.now() - t0} ms: ${(await t.p.textContent("#problem-list"))?.slice(0, 80)}`);
 		x.eq(await worker(t, "active"), false, "a service worker without all files");
 
@@ -100,7 +100,7 @@ await main({
 		x.s.options.first = (_, res, path) => path === `/p/${site.build}/files-worker.js` && !!res.writeHead(200, { "content-type": "text/html" }).end("<!doctype html>");
 		await t.p.close();
 		t = await x.tab();
-		await wait(async () => ["problem", "front"].includes(await t.view()), "the page with a wrong file", 12_000);
+		await wait(async () => ["problem", "setup"].includes(await t.view()), "the page with a wrong file", 12_000);
 		x.eq(await worker(t, "active"), false, "a service worker with a page of text as a script");
 
 		// A new browser: the old one has the script in its HTTP cache.
@@ -117,7 +117,7 @@ await main({
 
 		x.s.refuse = () => false;
 		t = await x.tab();
-		await t.waitView("front");
+		await t.waitView("setup");
 		x.eq(await t.p.evaluate("crossOriginIsolated"), true, "with all files, the service worker adds the headers");
 	} },
 
@@ -126,15 +126,15 @@ await main({
 		let text = "{}";
 		x.s.options.first = (_, res, path) => path === "/config.json" && !!res.writeHead(200, { "content-type": "application/json", "cache-control": "no-cache" }).end(text);
 		let t = await x.tab();
-		await t.waitView("front");
+		await t.waitView("setup");
 		await wait(() => worker(t, "active"), "the service worker");
 		text = '{"relay":"wss://relay.example/"}';
 		await t.p.reload();
-		await t.waitView("front");
+		await t.waitView("setup");
 		x.eq(await t.p.evaluate("bunix.relay"), ["wss://relay.example/"], "the new relay");
 		x.s.down = true;
 		await t.p.reload();
-		await wait(async () => ["problem", "front"].includes(await t.view()), "the page without a site");
+		await wait(async () => ["problem", "setup"].includes(await t.view()), "the page without a site");
 		x.eq(await t.p.evaluate("bunix.relay"), ["wss://relay.example/"], "the relay without internet");
 	} },
 
@@ -144,7 +144,7 @@ await main({
 		await x.browser({ csp: true });
 		const p = x.b.ctx.pages()[0]!, view = () => p.evaluate("document.body?.dataset.view") as Promise<string>;
 		await p.goto(x.s.url);
-		await wait(async () => await view() === "front", "the first page");
+		await wait(async () => await view() === "setup", "the first page");
 		await p.click("#start");
 		await wait(async () => await view() === "machine", "a machine", 120_000);
 		x.eq(await p.evaluate(`(async () => {

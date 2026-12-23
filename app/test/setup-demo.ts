@@ -33,7 +33,7 @@ export const release: Release = {
 };
 
 const tag = fullTag(navigator.language), pc: Pc = {
-	browser: "Edge 159", os: "Windows", memoryGiB: 8, free: 57e9, here: new Map(), rate: 3.1e6, slow: 1, saver: false, languages: navigator.languages, warnings: [],
+	browser: "Edge 159", os: "Windows", memoryGiB: 8, free: 57e9, here: new Map(), net: "", rate: 3.1e6, slow: 1, saver: false, languages: navigator.languages, warnings: [],
 	settings: { name: "", title: "", language: tag, keyboard: guessKeyboard(tag, null), zone: zones().own, memoryMiB: null, diskGiB: null },
 };
 if (new URLSearchParams(location.search).has("name")) pc.settings.name = "Anna Berg";

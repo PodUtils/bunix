@@ -51,8 +51,8 @@ for (const way of ways) {
 	const times: number[] = [], why: Record<string, number> = {};
 	let good = 0;
 	try {
-		await t.waitView("front");
-		await t.p.click("#start");
+		await t.waitView("setup");
+		await t.p.evaluate("void bunix.first()");
 		await t.waitRunning();
 		await t.waitText(PROMPT);
 		await t.p.waitForFunction("bunix.record.state === 'ready' && bunix.record.visits.started > 0", null, { timeout: 60_000 });

@@ -89,6 +89,7 @@ export class Vm {
 	#quietSince: number | null = null;
 	#tick: ReturnType<typeof setInterval>;
 	#last = { t: performance.now(), idle: 0, frames: 0 };
+	readonly #log: (m: string) => void;
 	#hold: ((d: "stop" | "continue" | "continue-still") => void) | null = null;
 	#background = new AbortController();
 	#sessions = 0;
@@ -107,13 +108,15 @@ export class Vm {
 	#heldAt = 0;
 	/** A freeze is on its way, so nobody asks the guest anything. */
 	#freezing = false;
-	#jobs: string[] | null = null;
+	/** Undefined: nobody has asked since the guest had something to do. */
+	#jobs: string[] | null | undefined;
 	#jobsAt = 0;
 	/** A parked guest goes on by itself. */
 	onWake: ((why: WakeReason) => void) | null = null;
 
-	private constructor(cfg: VmConfig, kernel: KernelInstance, report: BootReport, parts: { snap: SnapFile; image: CachedImage | null; data: HostDisk | null; more: HostDisk[]; link: GuestLink | null; disks: readonly GuardedDisk[]; saved: SnapMeta | null; others: boolean }) {
+	private constructor(cfg: VmConfig, kernel: KernelInstance, report: BootReport, log: (m: string) => void, parts: { snap: SnapFile; image: CachedImage | null; data: HostDisk | null; more: HostDisk[]; link: GuestLink | null; disks: readonly GuardedDisk[]; saved: SnapMeta | null; others: boolean }) {
 		this.#cfg = cfg;
+		this.#log = log;
 		this.kernel = kernel;
 		this.report = report;
 		this.#snap = parts.snap;
@@ -206,7 +209,7 @@ export class Vm {
 			});
 			kernel.onOutput((b) => first?.(b));
 			const report: BootReport = { how, why: m.ok ? undefined : { code: m.code, detail: m.detail }, ms: performance.now() - t0, openMs, load, savedAt, page: how === "resumed" && m.ok ? m.meta.page : undefined };
-			const vm = new Vm(cfg, kernel, report, { snap, image, data, more, link, disks, saved: how === "resumed" && m.ok ? m.meta : null, others });
+			const vm = new Vm(cfg, kernel, report, log, { snap, image, data, more, link, disks, saved: how === "resumed" && m.ok ? m.meta : null, others });
 			void kernel.exited.then(() => (first = null));
 			if (cfg.rest) vm.fetchRest();
 			hooks.started?.(vm);
@@ -254,6 +257,9 @@ export class Vm {
 	settle(): void {
 		if (!this.#others) return;
 		this.#others = false;
+		// No disk was written since that save, so it is still good for the one that can use it. A save of this release takes its place.
+		const old = this.#snap.meta<SnapMeta>();
+		if (old && !disksDiffer(old.disks, this.#disks)) return;
 		void this.#snap.dropOthers().catch(() => {});
 	}
 
@@ -275,7 +281,8 @@ export class Vm {
 			this.#peak = Math.max(this.#peak, this.#outside(g) + g.total - g.free);
 			const limit = (this.#cfg.guestCacheMiB ?? 0) * MiB;
 			if (limit && g.cached > limit) await agent.dropCaches();
-			if (this.#quietSince === null || wall() - this.#quietSince < JOBS_AFTER || now - this.#jobsAt < JOBS_EVERY) return;
+			if (this.#quietSince === null) this.#jobs = undefined;
+			if (this.#quietSince === null || wall() - this.#quietSince < JOBS_AFTER || this.#jobs !== undefined && now - this.#jobsAt < JOBS_EVERY) return;
 			this.#jobsAt = now;
 			this.#jobs = await agent.jobs();
 		} catch {
@@ -316,6 +323,8 @@ export class Vm {
 	 */
 	async freeze(signal?: AbortSignal, o: FreezeOptions = {}): Promise<FreezeReport> {
 		if (this.frozen || this.#freezing) throw new CodedError("state", "the machine is frozen");
+		if (o.park && !o.noJobs) await this.#mayPark();
+		if (this.frozen || this.#freezing) throw new CodedError("state", "the machine is frozen");
 		this.#freezing = true;
 		this.#owner = o.park ? "park" : "call";
 		this.#needed = null;
@@ -331,14 +340,21 @@ export class Vm {
 		}
 	}
 
+	/** Ask the guest now: the last answer can be some seconds old. */
+	async #mayPark(): Promise<void> {
+		const late = new Promise<undefined>((r) => setTimeout(r, 1000)), jobs = await Promise.race([this.#agent?.jobs().catch(() => undefined), late]);
+		if (this.#sessions) throw new CodedError("guest-works", "a program of the page runs");
+		if (!jobs) throw new CodedError("guest-works", "the guest does not say if the user has a job");
+		if (jobs.length) throw new CodedError("guest-works", jobs.join(", "));
+	}
+
 	/** Something needs the guest. A parked one goes on, and one that is being parked is not stopped. */
 	#need(why: WakeReason): void {
 		if (this.#owner !== "park") this.#needed ??= why;
-		else if (this.#parking) this.#parking.abort(new CodedError("save-cancelled", why));
 		else if (this.frozen) {
 			this.thaw();
 			this.onWake?.(why);
-		}
+		} else this.#parking?.abort(new CodedError("save-cancelled", why));
 	}
 
 	/** The page ends, or it did not end after all. Until then nothing wakes a guest that stands still. */
@@ -359,18 +375,22 @@ export class Vm {
 		if (stopped?.length) throw new CodedError("task-stopped", stopped.join(", "));
 		// Its program stays, because a question to it would be a request in flight. A guest that does not answer is stopped too.
 		await Promise.race([this.#agent?.idle(), new Promise((r) => setTimeout(r, 200))]);
+		await this.#clock;
 		for (let tries = 1; ; tries++) {
-			await this.#link?.pause();
+			signal?.throwIfAborted();
 			try {
+				await this.#link?.pause(signal);
 				return await this.#freezeOnce(t0, tries, signal, o);
 			} catch (e) {
 				// The save before this one is as it was.
 				this.#link?.resume();
 				// A request was in flight, or a task did not park: the guest needs a moment.
-				// A task that did not park held the guest for 2 s, so that is tried only once more.
-				const { code, detail } = faultOf(e), most = { "task-busy": 2, "device-busy": 5 }[code as string] ?? 1;
+				// A program that did not park held the guest for 2 s, so that is tried only once more. A worker of the kernel is
+				// ready some moments later.
+				const { code, detail } = faultOf(e), worker = code === "task-busy" && /\bkworker\//.test(detail);
+				const most = worker ? 4 : { "task-busy": 2, "device-busy": 5 }[code as string] ?? 1;
 				if (tries < most && !signal?.aborted) {
-					await new Promise((r) => setTimeout(r, 50 * tries));
+					await new Promise((r) => setTimeout(r, o.quick ? 20 : worker ? 200 : 50 * tries));
 					continue;
 				}
 				throw signal?.aborted && signal.reason instanceof CodedError ? signal.reason : new CodedError(code, detail, { cause: e });
@@ -384,6 +404,8 @@ export class Vm {
 			this.kernel.snapshot({
 				inPlace: true, dropCaches: !keepCaches, commitTimeoutMs: 120_000,
 				commit: async (s, given) => {
+					// The clock of the guest stands from here on, not from the end of the save.
+					this.#heldAt = performance.now();
 					const parkMs = performance.now() - t0;
 					const { memory, freeMap, freeBytes: _, load: _l, input, ...host } = s;
 					const meta: SnapMeta = {
@@ -398,7 +420,6 @@ export class Vm {
 				},
 				hold: () => new Promise<"stop" | "continue" | "continue-still">((r) => {
 					this.#hold = r;
-					this.#heldAt = performance.now();
 					this.frozen = true;
 					resolve(report);
 				}),
@@ -414,18 +435,22 @@ export class Vm {
 		if (!this.frozen) throw new CodedError("state", "the machine is not frozen");
 		this.frozen = false;
 		this.#quietSince = null;
-		this.#jobs = null;
+		this.#jobs = undefined;
 		this.#jobsAt = 0;
 		const still = performance.now() - this.#heldAt > STILL;
 		this.#hold!(still ? "continue-still" : "continue");
 		this.#hold = null;
-		this.#link?.resume();
-		if (still) void this.#setClock().catch(() => {});
+		if (!still) return this.#link?.resume();
+		// What the network brings then meets the right time.
+		this.#clock = this.#setClock().catch((e) => this.#log(`the clock of the guest: ${(e as Error).message}`)).then(() => this.#link?.resume());
 	}
+
+	#clock: Promise<unknown> = Promise.resolve();
 
 	/** The wall clock of the guest is behind by the time that it stood still. */
 	async #setClock(): Promise<void> {
-		if (await this.#agent?.clock(Date.now())) return;
+		const late = new Promise<false>((r) => setTimeout(r, 1000, false));
+		if (await Promise.race([this.#agent?.clock(Date.now()).catch(() => false), late])) return;
 		await this.kernel.exec("/bin/date", ["-u", "-s", `@${(Date.now() / 1000).toFixed(3)}`], { user: "root", timeout: 5000 });
 	}
 
@@ -444,6 +469,12 @@ export class Vm {
 		});
 		// The guest was let go meanwhile.
 		if (!this.frozen) throw new CodedError("state", "the machine is not frozen");
+		// Something came for it during the check, and the next worker would not know that.
+		if (this.#needed) {
+			this.#owner = "park";
+			this.#need(this.#needed);
+			throw new CodedError("save-cancelled", "something needs the guest");
+		}
 		this.#hold!("stop");
 		await this.kernel.exited;
 		this.close();

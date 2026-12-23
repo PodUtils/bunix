@@ -4,6 +4,7 @@
 // the finished machine to the page.
 
 import { newId } from "../../../disk/src/machine.ts";
+import { persistDisks } from "../../../disk/src/place.ts";
 import { faultOf, type Fault } from "../../../mem/src/codes.ts";
 import { freeSpace, type Problem } from "../checks.ts";
 import { Claim } from "../claim.ts";
@@ -14,8 +15,8 @@ import { part, type Digest, type Named, type Release } from "../release.ts";
 import { scene } from "../scene.ts";
 import { getNote, setNote } from "../store.ts";
 import { ask, el, show } from "../ui.ts";
-import { size } from "../words.ts";
-import { costOf, machineName, partsFor } from "./catalog.ts";
+import { noRelayText, size } from "../words.ts";
+import { costOf, machineName, partsFor, withoutLine } from "./catalog.ts";
 import { Estimate } from "./estimate.ts";
 import { guessKeyboard, fullTag, zones, type Keys } from "./locale.ts";
 import { imageHere } from "./load.ts";
@@ -74,7 +75,7 @@ export class Setup {
 		const keys = await nav.keyboard?.getLayoutMap?.().catch(() => null) ?? null, language = fullTag(navigator.language), platform = nav.userAgentData?.platform ?? "";
 		const settings: Settings = { ...PLAIN, language, keyboard: guessKeyboard(language, keys), zone: zones().own };
 		return {
-			browser: `${this.app.browser.name} ${this.app.browser.version}`, os: /^(Windows|macOS|Chrome OS)$/.test(platform) ? platform : "", memoryGiB: nav.deviceMemory ?? null, free, here: new Map(), rate: this.#rate, slow: 1,
+			browser: `${this.app.browser.name} ${this.app.browser.version}`, os: /^(Windows|macOS|Chrome OS)$/.test(platform) ? platform : "", memoryGiB: nav.deviceMemory ?? null, free, here: new Map(), net: this.app.hasRelay ? "" : noRelayText(this.app.hasMirror), rate: this.#rate, slow: 1,
 			saver: !!nav.connection?.saveData, languages: navigator.languages, warnings, settings,
 		};
 	}
@@ -83,7 +84,8 @@ export class Setup {
 	async open(release: Release, warnings: Problem[], free: number | null): Promise<void> {
 		const pc = await this.#pc(warnings, free), draft = parseRecipe(getNote("setup"), pc.settings), { content } = this.app;
 		pc.here = await partsHere(release, content, this.#loader);
-		const w = new Wizard(el("setup"), release, pc, {
+		// Without a way to the servers of the packages, only what is in the release can be offered.
+		const w = new Wizard(el("setup"), this.app.hasRelay || this.app.hasMirror ? release : withoutLine(release), pc, {
 			install: async (x, quick) => {
 				const no = await this.install(release, x, quick, () => w.close());
 				if (no) w.refuse(no);
@@ -140,6 +142,8 @@ export class Setup {
 	/** The first writes: the record with the recipe, and the plan beside it. The page has the claim before that. */
 	async #make(release: Release, recipe: Recipe, quick: boolean): Promise<MachineRecord> {
 		const { app } = this, id = newId(), p = release.systems[recipe.system]!, { settings: s } = recipe, usual = memorySizes(p, recipe.features.includes("desktop"), null).usual;
+		// The user has just decided to have a Linux here: the best moment to ask the browser to keep its files.
+		void persistDisks().catch(() => {});
 		app.claim = await Claim.take(lockName(id), app.leave, app.lost);
 		return app.content.hold(() => app.machines.create({
 			id, release, system: recipe.system, memoryMiB: s.memoryMiB ?? (usual === p.memoryMiB ? null : usual), diskGiB: s.diskGiB,

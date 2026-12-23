@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Feature, Release, System } from "../../src/release.ts";
-import { addedBytes, closure, costOf, machineName, partsFor, seconds, without } from "../../src/setup/catalog.ts";
+import { addedBytes, closure, costOf, machineName, partsFor, seconds, without, withoutLine } from "../../src/setup/catalog.ts";
 import { fullTag, guessKeyboard, linuxLocale, zoneName } from "../../src/setup/locale.ts";
 import { fit, goodName, hostName, memorySizes, parseRecipe, PLAIN, recommended, type Settings } from "../../src/setup/recipe.ts";
 import { list, recipeWords, time } from "../../src/setup/words.ts";
@@ -35,6 +35,12 @@ test("the cost has each part once, and a layer is no package", () => {
 	assert.equal(addedBytes(release, { system: "debian", features: ["desktop", "browser"] }, "browser"), 10);
 	assert.equal(seconds(c, null, 1), null);
 	assert.equal(Math.round(seconds(c, 151, 2)! - c.work * 2), 10);
+});
+
+test("a page without a relay offers only what is in the release", () => {
+	const packages = { ...all, python: feature({ packages: ["python3"] }), browser: feature({ needs: ["desktop"], packages: ["firefox"] }), mail: feature({ needs: ["browser"], layer: d(5) }) };
+	const r = withoutLine({ ...release, systems: { debian: { ...debian, features: packages } } });
+	assert.deepEqual(Object.keys(r.systems.debian!.features!), ["desktop"], "also not what needs a package of another one");
 });
 
 test("the name of a machine says what it is", () => {

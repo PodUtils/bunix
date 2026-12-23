@@ -47,6 +47,7 @@ function welcome(w: Wizard): View {
 				check(t.space, space ? "look" : pc.free === null ? "unknown" : "ok", space?.text ?? (pc.free === null ? t.spaceUnknown : t.spaceOk(size(pc.free))), space ? steps(space.id) : []),
 				others.map((p) => check(t.is.look, "look", p.text, steps(p.id))),
 			)),
+			h("p", { className: "test", id: "setup-net", hidden: !pc.net }, pc.net),
 			h("p", { className: "test" }, t.test),
 		],
 	};
@@ -176,16 +177,17 @@ function pc(w: Wizard): View {
 	};
 	const numbers = (all: number[], usual: number, words: (n: number) => string) => all.map((n) => ({ value: n === usual ? "" : String(n), text: n === usual ? t.usual(words(n)) : words(n) }));
 	const border = hem({ system: w.recipe.system, name: s.title }), number = (k: "memoryMiB" | "diskGiB") => (v: string) => w.setting({ [k]: v ? Number(v) : null });
+	const own = (v: string) => (w.sets ? t.ownHelp(w.name, hostName(v)) : t.ownOnly(w.name));
 	const disks = [...new Set([8, 16, w.system.diskGiB, 64, 128])].sort((a, b) => a - b);
 	return {
 		title: t.title, lead: t.lead,
 		body: [
 			h("div", { className: "fields" },
-				field("pc-name", t.name, typed("name", () => t.nameHelp), t.nameHelp),
-				field("pc-title", t.own, typed("title", (v) => t.ownHelp(w.name, hostName(v))), t.ownHelp(w.name, hostName(s.title))),
-				!w.system.english && field("pc-language", t.language, select("pc-language", languages([s.language, ...w.pc.languages]).map((l) => ({ value: l.tag, text: l.name })), s.language, (v) => w.setting({ language: v })), t.languageHelp),
-				field("pc-zone", t.zone, select("pc-zone", z.all.map((x) => ({ value: x, text: zoneWords(x) })), s.zone, (v) => w.setting({ zone: v }))),
-				w.desktop && field("pc-keyboard", t.keyboard, select("pc-keyboard", Object.entries(KEYBOARDS).map(([value, name]) => ({ value, text: name })), s.keyboard, (v) => w.setting({ keyboard: v })), t.keyboardHelp),
+				w.sets && field("pc-name", t.name, typed("name", () => t.nameHelp), t.nameHelp),
+				field("pc-title", t.own, typed("title", own), own(s.title)),
+				w.sets && !w.system.english && field("pc-language", t.language, select("pc-language", languages([s.language, ...w.pc.languages]).map((l) => ({ value: l.tag, text: l.name })), s.language, (v) => w.setting({ language: v })), t.languageHelp),
+				w.sets && field("pc-zone", t.zone, select("pc-zone", z.all.map((x) => ({ value: x, text: zoneWords(x) })), s.zone, (v) => w.setting({ zone: v }))),
+				w.sets && w.desktop && field("pc-keyboard", t.keyboard, select("pc-keyboard", Object.entries(KEYBOARDS).map(([value, name]) => ({ value, text: name })), s.keyboard, (v) => w.setting({ keyboard: v })), t.keyboardHelp),
 			),
 			border, h("p", { className: "quiet" }, t.hem),
 			h("details", { id: "pc-more" }, h("summary", {}, t.more), h("div", { className: "fields" },
@@ -211,7 +213,7 @@ function summary(w: Wizard): View {
 				row(t.use, w.desktop ? text.use.desktop.title : text.use.terminal.title, "use"),
 				row(t.features, programs.length ? list(programs) : t.nothing, "features"),
 				!!s.name.trim() && row(t.you, s.name.trim(), "pc"),
-				row(t.place, w.system.english ? zoneWords(s.zone) : `${languageName(s.language)}, ${zoneWords(s.zone)}`, "pc"),
+				w.sets && row(t.place, w.system.english ? zoneWords(s.zone) : `${languageName(s.language)}, ${zoneWords(s.zone)}`, "pc"),
 			),
 			h("dl", { className: "summary numbers" }, row(t.load, t.about(size(cost.parts + cost.packages))), row(t.space, t.about(size(cost.needs))), row(t.time, secs !== null ? t.timeText(time(secs)) : w.tried ? t.timeUnknown : `${text.progress.measuring}.`, undefined, "setup-time")),
 			...(w.pc.saver ? [h("p", { className: "test" }, t.saver)] : []),

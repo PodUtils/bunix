@@ -33,7 +33,7 @@ test("a machine is there only when it was ready once, and a cut creation is remo
 	// A directory without a record, and one of a newer page: nobody knows what is in them.
 	const none = "c".repeat(32), newer = await m.create({ release: r, system: "test" });
 	await (await (await top()).getDirectoryHandle(none, { create: true })).getFileHandle("x", { create: true });
-	await m.save({ ...newer, format: 3 as 2 });
+	await m.save({ ...newer, format: 2 as 1 });
 	await m.sweep(free);
 	assert.ok((await top()).dirs.has(none) && (await top()).dirs.has(newer.id));
 });
@@ -55,13 +55,13 @@ test("a machine of the first test version is there with all that it needs, also 
 	dir.files.set("previous.json", text(one.release));
 	dir.files.set("machine.json", text({ format: 1, id, state: "ready", created: 1, used: 2, mac: "52:54:00:00:00:01", parent: null, system: "test", release: two.name, previous: one.name, refused: null, memoryMiB: null, started: null }));
 	const [r] = await m.list();
-	assert.deepEqual([r!.id, r!.format, r!.visits], [id, 2, { resumed: 0, started: 0 }]);
+	assert.deepEqual([r!.id, r!.format, r!.visits], [id, 1, { resumed: 0, started: 0 }]);
 	assert.ok((await m.needs()).has(two.release.systems.test!.kernel));
 	assert.equal((await m.startWith(id, async () => { throw new Error("no site"); })).release.title, "kernel 2");
 	const back = (await m.goBack((await m.enter(id))!))!;
 	assert.deepEqual([back.release, (await m.release(id))?.title], [one.name, "kernel 1"]);
 	assert.deepEqual([...dir.files.keys()].sort(), ["machine.json", `release-${one.name}.json`].sort());
-	assert.equal(JSON.parse(new TextDecoder().decode(dir.files.get("machine.json")!)).format, 2);
+	assert.equal(JSON.parse(new TextDecoder().decode(dir.files.get("machine.json")!)).format, 1);
 });
 
 test("a new release is proven, or the old one comes back and the new one is not tried again", async () => {
@@ -100,7 +100,7 @@ test("a browser that cannot read its files is not an empty browser", async () =>
 
 test("a record of a newer page is not read as an old one", async () => {
 	const d = new MemDir(), m = new Machines(asRoot(d)), a = await m.create({ release: (await release()).release, system: "test" });
-	await m.save({ ...a, format: 3 as 2 });
+	await m.save({ ...a, format: 2 as 1 });
 	await assert.rejects(m.list(), { code: "disk-unsupported" });
 	await m.sweep(free).catch(() => {});
 	assert.equal(d.dirs.get("machines")!.dirs.size, 1, "and it is not removed");
@@ -129,7 +129,7 @@ test("a cut at any write of a new release leaves the old one, or a trial that kn
 test("a record that cannot be read does not hide the other machines", async () => {
 	const m = new Machines(asRoot(new MemDir())), { release: r } = await release();
 	const a = await m.proven(await m.create({ release: r, system: "test" }), false, started), b = await m.create({ release: r, system: "test" });
-	await m.save({ ...b, format: 3 as 2 });
+	await m.save({ ...b, format: 2 as 1 });
 	const bad: string[] = [];
 	assert.deepEqual((await m.list((id) => bad.push(id))).map((x) => x.id), [a.id]);
 	assert.deepEqual(bad, [b.id]);

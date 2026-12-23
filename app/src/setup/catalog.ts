@@ -25,6 +25,12 @@ export function without(all: Record<string, Feature>, ids: string[], id: string)
 	return ids.filter((x) => !closure(all, [x]).includes(id));
 }
 
+/** The same release without the features that need the package manager: the page has no way for it to its servers. */
+export function withoutLine(r: Release): Release {
+	const some = (all: Record<string, Feature> = {}) => Object.fromEntries(Object.entries(all).filter(([id]) => closure(all, [id]).every((x) => all[x]!.layer || !all[x]!.packages.length)));
+	return { ...r, systems: Object.fromEntries(Object.entries(r.systems).map(([id, p]) => [id, { ...p, features: some(p.features) }])) };
+}
+
 /** The parts of the release that a machine of this recipe has on the drive when setup ends. Setup starts Linux itself, so it needs no golden machine. */
 export function partsFor(p: System, features: string[]): Digest[] {
 	const f = features.map((id) => p.features?.[id]).filter((x) => !!x);

@@ -25,6 +25,8 @@ export class Progress {
 	readonly pages: Page[];
 	readonly recipe: Recipe;
 	#onStop: () => void;
+	/** This Linux has settings that setup can change. */
+	#sets: boolean;
 	#bar = h("progress", { id: "setup-bar", max: 1000, "aria-labelledby": "setup-title" });
 	#left = h("p", { className: "setup-left" }, text.progress.measuring);
 	#rows = {} as Record<Shown, Row>;
@@ -38,11 +40,12 @@ export class Progress {
 		this.recipe = recipe;
 		this.pages = quick ? ["welcome", "progress"] : pagesOf(release, recipe.system);
 		this.#onStop = onStop;
+		this.#sets = "settings" in release.systems[recipe.system]!.agent.limits;
 	}
 
 	/** `before`: bytes that an earlier visit has loaded, when this one goes on with its work. */
 	show(before: { done: number; all: number } | null = null): void {
-		const t = text.progress, list = SHOWN.filter((s) => s !== "features" || this.recipe.features.length);
+		const t = text.progress, list = SHOWN.filter((s) => (s !== "features" || this.recipe.features.length) && (s !== "settings" || this.#sets));
 		const rows = list.map((s) => {
 			const more = h("span", { className: "step-more" }), word = h("span", { className: "for-reader" }, t.later), li = h("li", { "data-step": s, "data-s": "next" }, h("span", {}, text.states[s]), word, more);
 			this.#rows[s] = { li, more, word };

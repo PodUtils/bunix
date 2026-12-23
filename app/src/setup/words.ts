@@ -105,6 +105,7 @@ const EN = {
 		nameHelp: "Linux programs can show your name in places like documents you write.",
 		badName: "Use 64 characters or fewer. Leave out colons (\":\") and commas (\",\").",
 		own: "Name your Linux (optional)",
+		ownOnly: (full: string) => `Its full name is ${full}. This name helps you find it.`,
 		ownHelp: (name: string, host: string) => `Its full name is ${name}. You'll see "${host}" where you type commands.`,
 		hem: "The hem of your cloth spells this name in ones and zeros.",
 		language: "Language for Linux programs",

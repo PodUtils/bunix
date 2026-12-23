@@ -8,7 +8,6 @@ import { persistDisks } from "../../disk/src/place.ts";
 import { faultOf, type Code, type Fault } from "../../mem/src/codes.ts";
 import { storageRoot } from "../../mem/src/files.ts";
 import { Machine, type MachineOptions, type MachineStats } from "../../mem/src/machine.ts";
-import { PROTOCOL } from "../../mem/src/protocol.ts";
 import { whichBrowser } from "./browser.ts";
 import { freeSpace, judge, probe, type Problem } from "./checks.ts";
 import { alone, Claim, holds, KeptError } from "./claim.ts";
@@ -25,7 +24,7 @@ import { Session } from "./session.ts";
 import { Setup } from "./setup/setup.ts";
 import { loadSite, type Config, type Site } from "./site.ts";
 import { Status } from "./status.ts";
-import { dropStages, getNote } from "./store.ts";
+import { dropStages, getNote, setNote } from "./store.ts";
 import { Screen } from "./terminal.ts";
 import { cover, dropNotice, el, notice, onView, show, showProblems, Steps } from "./ui.ts";
 import { updatePage, watchInstall } from "./update.ts";
@@ -39,6 +38,9 @@ interface TestHooks {
 	/** Runs in each start of a setup, when Linux has answered. */
 	started?: (m: Machine) => Promise<void>;
 }
+
+/** The page speaks of the storage at this visit, after this time. */
+const KEEP_VISITS = 3, KEEP_MS = 60_000;
 
 export class App {
 	readonly page = new URL("./", location.href.split(/[?#]/)[0]);
@@ -256,8 +258,6 @@ export class App {
 		const has = await (async () => (fresh || await this.machines.enter(id)) && this.machines.startWith(id, (d) => this.content.release(d)))().catch((e) => {
 			if (this.claim === claim) throw e;
 		});
-		// A page with a newer protocol cannot start this machine without the release of the site.
-		if (has && has.release.systems[has.record.system]!.protocol < PROTOCOL) this.newest ??= await this.content.release(this.site.release).catch(() => null);
 		// Another tab took the machine in the meantime.
 		if (this.claim !== claim) return;
 		// It was erased before this tab got it.
@@ -266,7 +266,7 @@ export class App {
 		this.record = record;
 		const s = this.begin(record, release, fresh, this.hooks.session);
 		await s.start();
-		if (s.state === "running") await this.#keep(fresh);
+		if (s.state === "running") void this.#keep();
 	}
 
 	/** Make a session. Its terminal and its events belong to the page from now on. */
@@ -290,15 +290,23 @@ export class App {
 		if (!s) return;
 		this.look.machine(s.record);
 		this.#show(s, true);
-		void this.#keep(true);
+		void this.#keep();
 		void this.#settle(s, s.record);
 	}
 
-	/** Ask the browser to keep the files. Chrome and Edge decide without a question, and can say yes at a later visit. */
-	async #keep(first: boolean): Promise<void> {
-		const kept = await persistDisks().catch(() => false);
+	/**
+	 * Ask the browser to keep the files. Chrome and Edge decide without a
+	 * question, and can say yes at a later visit. The user hears of a "no" once,
+	 * and not on the first day.
+	 */
+	async #keep(): Promise<void> {
+		const { session: s } = this, kept = await persistDisks().catch(() => false), asked = getNote("asked");
 		this.note(`the browser ${kept ? "keeps" : "does not promise to keep"} the files`);
-		if (first && !kept) notice("keep", words.notKept, [this.menu.install ? { text: words.install, run: () => this.menu.do("install") } : { text: words.saveFile, run: () => this.menu.do("save") }]);
+		if (kept || asked.keep || !s || s.record.visits.resumed + s.record.visits.started < KEEP_VISITS) return;
+		await new Promise((r) => setTimeout(r, KEEP_MS));
+		if (this.session !== s || s.state !== "running") return;
+		setNote("asked", { ...asked, keep: true });
+		notice("keep", words.notKept, [this.menu.install ? { text: words.install, run: () => this.menu.do("install") } : { text: words.saveFile, run: () => this.menu.do("save") }]);
 	}
 
 	/** The user installed the page. Only the browser can say if it now keeps the files. */

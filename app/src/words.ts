@@ -56,7 +56,7 @@ const EN = {
 	noAnswer: "The other tab isn't answering. The browser may have paused it to save power, or this PC's drive is slow. Have a look at that tab first: it wakes up when you open it.",
 	takeLoses: "You can still use it here, but the programs open in that tab will close, and anything you haven't saved in them is lost. The files on the Linux disk stay.",
 	opening: "Opening the file:",
-	notKept: "If the drive on this PC is almost full, this browser can delete your Linux and its files. Many browsers keep a site's files if you install the site as an app. Choose \"Save to a file\" to keep a separate copy.",
+	notKept: "Your Linux lives in this browser. If the drive of this PC gets almost full, the browser may clear it to make room. To be safe, save a copy to a file now and then, or install bunix as an app.",
 	kept: "This browser will now keep your Linux and its files even if the drive on this PC is almost full.",
 	notPromised: "You've installed the app. This browser may still delete your Linux and its files. Choose \"Save to a file\" from time to time to keep a copy.",
 	notify: "Your Linux was working while this tab was out of view. If you allow notifications, this browser will let your Linux keep running in the background. Your Linux can then tell you when a long job finishes.",

@@ -28,9 +28,9 @@ for (const [name, line] of Object.entries(LINES)) {
 		let b = await Chrome.launch(dir);
 		try {
 			let t = await Tab.open(b, s, `globalThis.bunixTest = { session: { background: false } }`);
-			await t.waitView("front", 120_000);
+			await t.waitView("setup", 120_000);
 			let t0 = Date.now();
-			await t.p.click("#start");
+			await t.p.evaluate("void bunix.first()");
 			await t.waitRunning(300_000);
 			first.push(await answer(t, t0));
 			bytes.push(s.bytes);

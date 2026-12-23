@@ -135,9 +135,10 @@ and at once after `retry()`. Reads continue to work.
 
 * One tab at a time can open a disk (`DiskInUseError`).
 * The largest disk has 8192 segments of 32 MiB: 256 GiB of compressed data.
-* Chromium gives an origin at most 60% of the complete size of the medium, and
-  it keeps 10% of the medium free (at most 2 GB). At this limit the host is
-  full for the disk, also if the medium has free space.
+* Chromium gives an origin at most 60% of the complete size of the medium. At
+  this limit the host is full for the disk, also if the medium has free space.
+  `navigator.storage.estimate()` does not show it: on a medium of 384 MiB, it
+  gave a quota of 1149 MiB.
 * A browser without storage buckets gets a disk in the root of the origin. In
   the first session of a new origin, a power cut can then remove the disk
   until the system has written its cache (up to 30 seconds on Linux).

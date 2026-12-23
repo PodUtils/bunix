@@ -244,7 +244,7 @@ const checks: Record<string, () => Promise<unknown>> = {
 		for (let i = 0; i < 600 && !events.includes("stalled") && !error; i++) await sleep(50);
 		must(!error, `the guest got an error: ${error}`);
 		must(events.join() === "low,stalled", `events: ${events}`);
-		const { usage: used, quota } = await navigator.storage.estimate(), stalled = { usedMiB: Math.round(used! / MIB), quotaMiB: Math.round(quota! / MIB) };
+		const { usage: used, quota } = await navigator.storage.estimate(), stalled = { usedMiB: Math.round(used! / MIB), estimatedQuotaMiB: Math.round(quota! / MIB) };
 		const at = b;
 		await sleep(2500);
 		must(!error && b <= at + 16, "the write did not wait");

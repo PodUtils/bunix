@@ -47,7 +47,7 @@ test("a Debian SFTP copy crosses a capped reverse relay, resumes a cut and verif
 		lookup: async () => [], connect: (a, ev) => a.host === "127.0.0.1" && a.port === port ? backend.connect(a, ev) : refused(ev, new Error("outside the test")),
 	} }) });
 	t.after(() => { vm.stop(); backend.close(); });
-	let cut = true, peak = 0, caps = 0, largestDownload = 0;
+	let cut = true, cutUpload = false, peak = 0, caps = 0, largestDownload = 0, largestUpload = 0;
 	const pair = "p-" + "12".repeat(16), token = "local-test-token";
 	ws.on("connection", (peer: Peer, req: IncomingMessage) => {
 		peer.on("error", () => {});
@@ -57,7 +57,7 @@ test("a Debian SFTP copy crosses a capped reverse relay, resumes a cut and verif
 	async function bridge(peer: Peer): Promise<void> {
 		const tcp = await vm.connect(1022);
 		const reader = tcp.readable.getReader(), writer = tcp.writable.getWriter();
-		let gone = false, queued = 0, sent = 0, drain = Promise.resolve();
+		let gone = false, queued = 0, sent = 0, uploaded = 0, drain = Promise.resolve();
 		peer.on("close", () => {
 			gone = true;
 			void reader.cancel().catch(() => {});
@@ -66,7 +66,14 @@ test("a Debian SFTP copy crosses a capped reverse relay, resumes a cut and verif
 		peer.on("message", (data, binary) => {
 			if (!binary) return peer.close(1003);
 			peer.pause();
-			void writer.write(data).then(() => peer.resume(), () => peer.terminate());
+			void writer.write(data).then(() => {
+				uploaded += data.length;
+				largestUpload = Math.max(largestUpload, uploaded);
+				if (cutUpload && uploaded >= 1048576) {
+					cutUpload = false;
+					peer.terminate();
+				} else if (!gone) peer.resume();
+			}, () => peer.terminate());
 		});
 		peer.send('{"type":"ready"}');
 		for (;;) {
@@ -120,7 +127,16 @@ fi
 	const partial = Number(await must(`cd ${root} && test ! -e download && set -- .bunix-copy-*/part && wc -c < "$1"`));
 	assert.ok(partial > 0 && partial < 20971527);
 	await must(`${copy} resume .bunix-copy-*`);
-	await must(`${copy} put download returned.bin`);
+	cutUpload = true;
+	const upload = await sh(`${copy} put download returned.bin`);
+	assert.notEqual(upload.exitCode, 0);
+	assert.equal(cutUpload, false, "the upload did not reach the planned cut");
+	const saved = Number(await must(`cd /home/user && test ! -e returned.bin && set -- .bunix-copy-*/part && wc -c < "$1"`));
+	assert.ok(saved > 0 && saved < 20971527);
+	await must(`${copy} resume .bunix-copy-*`);
+	assert.ok(largestUpload >= 20971527 - saved && largestUpload < 20971527,
+		`the resumed upload sent ${largestUpload} bytes including framing`);
+	t.diagnostic(`upload saved ${saved} bytes at the cut and sent ${largestUpload} on the resumed wire`);
 	await must(`cmp /home/user/source.bin ${root}/download && cmp ${root}/download /home/user/returned.bin`);
 	await must(`printf literal > '/home/user/report [1].txt'; printf other > '/home/user/report 1.txt'`);
 	await must(`${copy} get 'report [1].txt' 'local [1].txt'`);

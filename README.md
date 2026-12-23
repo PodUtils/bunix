@@ -67,6 +67,9 @@ of 7 runs, the kernel of upstream without our translator):
 * If the browser dies in the moment when `apt` writes the files of a package,
   `apt` can refuse all work after it. `sudo apt -f install` repairs it. The
   repair is in the next image.
+* If the drive of the PC changes a stored byte by itself, Linux never gets the
+  wrong byte: it loads that part again. Without internet, the program that
+  reads it waits until the internet is back.
 * The browser must have JSPI. Chrome and Edge 137 or later have it. Only
   Chromium and Edge are tested. Brave, Firefox and Safari are not tested.
 * Edge with "enhanced security" blocks the kernel: in the strict mode on each

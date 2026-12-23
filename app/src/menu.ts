@@ -10,18 +10,17 @@ import { CodedError, faultOf } from "../../mem/src/codes.ts";
 import { openSaved, saveMachine } from "./files.ts";
 import { diskRef, lockName } from "./machines.ts";
 import { part, type Release } from "./release.ts";
+import { exportSetup } from "./setup/export.ts";
 import { getNote, setNote } from "./store.ts";
 import { ask, dialog, dropNotice, el, notice, show } from "./ui.ts";
 import { noRelayText, say, size, words } from "./words.ts";
 
-export type Do = "save" | "open" | "relay" | "memory" | "restart" | "install" | "erase" | "off";
+export type Do = "save" | "open" | "relay" | "memory" | "restart" | "install" | "erase" | "off" | "home" | "programs" | "recipe";
 
-/** The event of Chromium that lets the page offer the installation. */
 interface InstallPrompt extends Event {
 	prompt(): Promise<{ outcome: string }>;
 }
 
-/** Work of the guest while the page is hidden that is worth a notification. */
 const LONG_JOB_MS = 60_000;
 
 export function relayAddresses(text: string): string[] | null {
@@ -66,6 +65,8 @@ export class Menu {
 		].join(", ") + (session && this.app.offline.state.ready ? `. ${words.offlineReady}` : ".");
 		const programs = document.querySelector<HTMLElement>("[data-do=programs]")!.closest("li")!;
 		programs.hidden = !this.app.programs.can;
+		el("recipe-choice").hidden = session?.state !== "running";
+		el("recipe-manual").hidden = Object.hasOwn(p.agent.limits, "manual");
 		dialog("d-more").showModal();
 	}
 
@@ -73,12 +74,11 @@ export class Menu {
 		await this.#try(what, this[`_${what}`]());
 	}
 
-	/** Say it when an order of the user did not work. */
 	async #try(what: string, work: Promise<void>): Promise<void> {
 		await work.catch((e) => {
 			const f = faultOf(e);
 			this.app.note(`${what}: ${f.code}: ${f.detail}`);
-			notice(what, `${words.didNotWork} ${f.code === "unknown" ? "" : say(f.code, navigator.onLine)}`);
+			notice(what, `${words.didNotWork} ${what === "recipe" ? f.detail : f.code === "unknown" ? "" : say(f.code, navigator.onLine)}`);
 		});
 	}
 
@@ -105,7 +105,10 @@ export class Menu {
 		this.app.programs.open();
 	}
 
-	/** The machine of this tab is saved first, and then the page shows all of them. */
+	_recipe(): Promise<void> {
+		return exportSetup(this.app);
+	}
+
 	async _home(): Promise<void> {
 		await this.app.session?.sleep();
 		location.assign("?home");
@@ -122,7 +125,6 @@ export class Menu {
 	async _erase(): Promise<void> {
 		const { app } = this, id = app.record?.id ?? app.broken;
 		if (!id || !(await ask("Delete this Linux?", "This deletes all its files and programs from this browser, and nobody can bring them back. To keep a copy, choose \"Save to a file\" first.", "Delete", true))) return;
-		// Another tab took it while the question was open, or has the one that this page cannot open.
 		if (app.record ? app.record.id !== id || !app.claim : !(app.claim = await Claim.take(lockName(id), app.leave, app.lost))) return;
 		const claim = app.claim!, last = app.session?.end();
 		app.session = null;
@@ -130,7 +132,6 @@ export class Menu {
 		dropNotice();
 		app.steps.begin(words.erased, "unknown");
 		try {
-			// The lock stays until the files are gone, also when another tab asks for it now.
 			await (app.busy = (async () => {
 				await last;
 				if (!await claim.alone(() => app.removeMachine(id, { broken: !app.record }))) throw new CodedError("disk-in-use", "another tab has the files of the machine open");
@@ -143,7 +144,6 @@ export class Menu {
 		app.broken = null;
 		claim.release();
 		if (app.claim !== claim) return;
-		// Another Linux of this browser, or setup. The address can still name the one that is gone.
 		location.assign(app.page);
 	}
 
@@ -169,7 +169,6 @@ export class Menu {
 		return this.memory();
 	}
 
-	/** How much memory the machine has from its next start on. `atLeast` is what a part of the page asks for. */
 	async memory(atLeast = 0): Promise<void> {
 		const { session } = this.app;
 		if (!session) return;
@@ -186,7 +185,6 @@ export class Menu {
 		d.showModal();
 	}
 
-	/** Listen to the disk of a machine, and to its work while the page is hidden. */
 	watch(s: Session): void {
 		this.#disk?.close();
 		const disk = this.#disk = new DiskControl(diskRef(s.record.id));
@@ -217,11 +215,10 @@ export class Menu {
 		});
 	}
 
-	/** Only after Linux worked in the background: then the permission has a use, and the user sees which. */
 	#askNotify(): void {
 		const asked = getNote("asked");
 		if (typeof Notification !== "function" || Notification.permission !== "default" || asked.notify) return;
-		notice("notify", words.notify, [{ text: "Allow", run: () => Notification.requestPermission() }], "Not now");
+		notice("notify", words.notify, [ { text: "Allow", run: () => Notification.requestPermission() } ], "Not now");
 		setNote("asked", { ...asked, notify: true });
 	}
 }

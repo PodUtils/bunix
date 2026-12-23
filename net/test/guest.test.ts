@@ -248,11 +248,26 @@ test("with no flow control, all stopped readers share one limit, and the fullest
 	net.close();
 });
 
-test("an error reaches a guest at once, also one that does not read", async () => {
-	const memory = new Memory(), net = guestNet(memory), guest = new Guest(), conn = net.connect({ host: "192.0.2.1", port: 22 }, guest), far = memory.far[0]!;
-	far.events.opened();
-	conn.pause();
-	far.write(new Uint8Array(1000));
-	far.events.closed(new NetError("ECONNRESET", "lost"));
-	assert.deepEqual([guest.log, net.stats().open, net.stats().held], [["connect", "error"], 0, 0]);
+test("an error comes after the bytes in front of it to a guest that reads, and at once to one that writes", async () => {
+	const start = () => {
+		const memory = new Memory(), net = guestNet(memory), guest = new Guest(), conn = net.connect({ host: "192.0.2.1", port: 22 }, guest), far = memory.far[0]!;
+		far.events.opened();
+		conn.pause();
+		far.write(new Uint8Array(1000));
+		return { net, guest, conn, lose: () => far.events.closed(new NetError("ECONNRESET", "lost")) };
+	};
+	const reads = start();
+	reads.lose();
+	assert.deepEqual([reads.guest.bytes, reads.guest.log], [0, ["connect"]]);
+	reads.conn.resume();
+	assert.deepEqual([reads.guest.bytes, reads.guest.log], [1000, ["connect", "error"]]);
+	// Its bytes wait: without the error it would wait with them for ever.
+	const waits = start();
+	waits.conn.write(new Uint8Array(10));
+	waits.lose();
+	assert.deepEqual(waits.guest.log, ["connect", "error"]);
+	const writes = start();
+	writes.lose();
+	writes.conn.write(new Uint8Array(10));
+	assert.deepEqual([writes.guest.log, writes.net.stats().open], [["connect", "error"], 0]);
 });

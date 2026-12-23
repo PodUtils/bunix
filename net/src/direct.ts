@@ -314,7 +314,8 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 			for (let wait = 500; !dead && wait <= 16_000; wait *= 2) {
 				await sleep(wait);
 				try {
-					const r = await doFetch(first.source.base + job.request.path, { signal: job.abort.signal, credentials: "omit", headers: { range: `bytes=${from}-` } });
+					// The last address behind a redirect: a new redirect could lead to another file.
+					const r = await doFetch(first.response.url || first.source.base + job.request.path, { signal: job.abort.signal, credentials: "omit", headers: { range: `bytes=${from}-` } });
 					const at = r.headers.get("content-range");
 					if (r.status === 206 && Number(r.headers.get("content-length")) === total - from && (!at || at === `bytes ${from}-${total - 1}/${total}`) && sameFile(first, r)) return r;
 					void r.body?.cancel().catch(() => {});

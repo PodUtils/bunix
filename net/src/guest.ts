@@ -96,9 +96,12 @@ class Stream implements NetConnection {
 			},
 			closed: (error) => {
 				if (this.#done) return;
-				// An error does not wait for a guest that does not read: it can be one that writes.
-				if (error) return this.#finish(error);
-				this.#farEnded = this.#closing = true;
+				// A guest that reads gets the bytes in front of the error first. One whose own
+				// bytes wait would wait with them for ever, so it hears the error now.
+				if (error && this.buffered > 0) return this.#finish(error);
+				this.#closing = true;
+				this.#error = error;
+				if (!error) this.#farEnded = true;
 				this.#settle();
 			},
 		});
@@ -144,7 +147,7 @@ class Stream implements NetConnection {
 	}
 
 	/**
-	 * Tell the guest about the end, after each byte in front of it.
+	 * Tell the guest about the end or the error, after each byte in front of it.
 	 * An error takes the place of the end: a program that sees an end first goes
 	 * away with success. While the guest still sends to a target that is gone,
 	 * nothing is final: its next bytes are a reset, as on each network.
@@ -174,7 +177,8 @@ class Stream implements NetConnection {
 	write(data: Uint8Array): void {
 		if (this.#done || !data.length) return;
 		if (this.#closing) {
-			this.#error ??= new NetError("ECONNRESET", "the target is gone", "relay-lost");
+			if (this.#error) return this.#finish(this.#error);
+			this.#error = new NetError("ECONNRESET", "the target is gone", "relay-lost");
 			return this.#settle();
 		}
 		this.buffered += data.length;

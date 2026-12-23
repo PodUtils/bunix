@@ -383,19 +383,35 @@ test("the time after the end of the guest does not count while its lane is stopp
 	assert.equal((slow.guest.error as NetError | null)?.why, "no-half-close");
 });
 
-test("a stopped reader hears at once that its socket is lost", async () => {
-	const t = transport(1), { guest } = connect(t, "192.0.2.1", 1000);
-	await guest.until(() => guest.log.length === 1);
-	void holder("192.0.2.1").stream("192.0.2.1", 5);
-	await ticks(5);
-	holder("192.0.2.1").lose();
-	await guest.until(() => guest.error !== null, 500);
-	assert.equal(guest.bytes, 1000);
-});
-
 test("a backend that closes within connect() is a failure, and not a fault of the adapter", async () => {
 	const log: string[] = [], way = fromBackend({ lookup: async () => [], connect: (_a, e) => { e.onClose(null); return { write() {}, end() {}, destroy() {}, pause() {}, resume() {}, buffered: 0 }; } });
 	way.open({ proto: "tcp", host: "192.0.2.1", port: 22 }, 1, { opened() {}, data() {}, sent() {}, ended() {}, closed: (e) => log.push(e?.code ?? "close") });
 	await ticks();
 	assert.deepEqual(log, ["close"]);
+});
+
+test("a lost socket: a reader gets its bytes first, a writer the error at once, and nothing stays", async () => {
+	const lost = async (writes: boolean) => {
+		Socket.all = [];
+		const t = transport(1), { guest, channel } = connect(t, "192.0.2.1", 1500);
+		await guest.until(() => guest.log.length === 1);
+		void holder("192.0.2.1").stream("192.0.2.1", 5);
+		await ticks(5);
+		holder("192.0.2.1").lose();
+		await ticks(5);
+		assert.deepEqual([guest.bytes, guest.log], [1500, ["connect"]]);
+		if (writes) channel.send(new Uint8Array(1));
+		else channel.credit(1e6);
+		await ticks(5);
+		assert.equal((guest.error as NetError | null)?.code, "ECONNRESET");
+		return guest.bytes;
+	};
+	assert.ok(await lost(false) >= 2000);
+	assert.equal(await lost(true), 1500);
+	mock.timers.enable({ apis: ["setTimeout"] });
+	const { guest, channel } = connect(transport(1), "192.0.2.3", 1000);
+	channel.reset();
+	channel.end();
+	mock.timers.tick(130_000);
+	assert.deepEqual(guest.log, []);
 });

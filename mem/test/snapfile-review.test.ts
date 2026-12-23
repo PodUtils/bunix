@@ -3,7 +3,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ChunkStore, CHUNK } from "../src/chunkstore.ts";
-import { Codec, PAGE } from "../src/codec.ts";
+import { Codec, FRAME_HEAD, PAGE } from "../src/codec.ts";
+import { DATA } from "../src/snaphead.ts";
 import { FILES, SnapFile } from "../src/snapfile.ts";
 import { codecWasm, Crash, MemDir, rng } from "./util.ts";
 
@@ -75,10 +76,28 @@ test("the older head in a file counts when the meta block of the newer one is da
 test("the check before the memory goes away sees each part", async () => {
 	const d = new MemDir(), s = await open(d), m = memory(2);
 	await s.save(m, undefined, "A");
-	used(d)[8192 + 544]! ^= 1;
 	await s.save(m, undefined, "B", { quick: true });
+	used(d)[DATA + FRAME_HEAD]! ^= 1;
 	await assert.rejects(s.verify(), /damaged/);
 	s.close();
+});
+
+test("a new save replaces a damaged first base from live memory", async () => {
+	for (const quick of [false, true]) for (const damaged of [false, true]) {
+		const d = new MemDir(), ram = memory(128);
+		let s = await open(d);
+		await s.save(ram, undefined, "A");
+		await s.prove(s.current);
+		if (damaged) used(d)[DATA + FRAME_HEAD]! ^= 1;
+		ram[PAGE] = 9;
+		const saved = await s.save(ram, undefined, "B", { quick });
+		assert.equal(saved.pages, damaged ? 128 : 1);
+		s.close();
+		s = await open(d);
+		assert.equal(s.meta(), "B");
+		assert.deepEqual(await back(s, ram.length), ram);
+		s.close();
+	}
 });
 
 test("wrong bytes with a right checksum are no save, and the one before it stays", async () => {

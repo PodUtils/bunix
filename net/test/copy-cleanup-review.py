@@ -3,6 +3,7 @@ import hashlib
 import importlib.util
 import os
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -11,7 +12,8 @@ from unittest.mock import patch
 helper = Path(__file__).resolve().parents[1] / "share" / "copy.py"
 spec = importlib.util.spec_from_file_location("bunix_copy", helper)
 copy = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(copy)
+with patch.object(sys, "dont_write_bytecode", True):
+	spec.loader.exec_module(copy)
 
 
 class PowerCut(Exception):

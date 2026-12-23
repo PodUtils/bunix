@@ -67,8 +67,12 @@ export async function serve(handler: Handler): Promise<{ server: Server; origin:
 			if (url.pathname === "/page") {
 				a.setHeader("Content-Type", "text/html");
 				a.end(`<!doctype html><title>test</title><script type="module">
-const w = new Worker("/" + new URLSearchParams(location.search).get("worker") + location.search, { type: "module" });
-w.onerror = (e) => fetch("/api/error" + location.search, { method: "POST", body: String(e.message) });
+const q = new URLSearchParams(location.search), post = (path, body) => fetch("/api/" + path + location.search, { method: "POST", body });
+if (q.has("call")) {
+	// A function for a page, not for a worker: MODULE:NAME.
+	const [file, name] = q.get("call").split(":");
+	import("/" + file).then((m) => m[name]()).then((r) => post("pass", JSON.stringify(r)), (e) => post("fail", String(e.stack ?? e)));
+} else new Worker("/" + q.get("worker") + location.search, { type: "module" }).onerror = (e) => post("error", String(e.message));
 </script>`);
 				return;
 			}

@@ -6,6 +6,7 @@ With profiles (run.mjs --profile), only the code that ran. The pack is
 DIR/pack.wasm, with its index in a custom section."""
 
 import argparse
+import json
 import os
 import sys
 import time
@@ -20,7 +21,9 @@ from a64aot.profile import Profile      # noqa: E402
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--words", type=int, metavar="N", help="with a profile: only the N words that ran most often")
-    p.add_argument("elf", nargs="+")
+    p.add_argument("elf", nargs="*")
+    p.add_argument("--root", help="find ELF files in this extracted image and explain omissions as JSON lines")
+    p.add_argument("--min", type=float, default=0, help="with --root: minimum percent of profile per file")
     p.add_argument("-o", dest="out", required=True)
     p.add_argument("--llvm", default=os.environ.get("LLVM", ""))
     p.add_argument("--no-windows", action="store_true")
@@ -39,6 +42,12 @@ def main():
         p.error("--words must be positive")
     if a.jobs < 1:
         p.error("-j must be positive")
+    if a.root and (a.elf or not a.profile):
+        p.error("--root requires profiles and supplies the ELF files")
+    if not a.root and not a.elf:
+        p.error("supply ELF files or --root")
+    if not 0 <= a.min <= 100 or (a.min and not a.root):
+        p.error("--min requires --root and a percentage in 0..100")
     o = Options()
     o.windows, o.inline = not a.no_windows, a.inline
     o.hints = not a.no_hints
@@ -47,6 +56,14 @@ def main():
     o.test, o.workload = a.test, a.workload
     t = time.time()
     prof = Profile(a.profile) if a.profile else None
+    def skipped(path, reason, **details):
+        print(json.dumps(dict(file=os.path.relpath(path, a.root), reason=reason, **details)))
+
+    if a.root:
+        from covered import discover
+        rows, total, left = discover(a.root, prof, a.min, skipped)
+        print(f"{100 * left / total:.2f}% of profiled instructions in no file")
+        a.elf = [path for _, path in rows]
     images = [Image(Elf(e)) for e in a.elf]
     if prof:
         runs = [(-n, unit, pc) for unit, img in enumerate(images)
@@ -65,6 +82,20 @@ def main():
         funcs = img.select(selected[unit]) if prof else list(img.funcs.values())
         if len(a.elf) > 1:
             print(f"{e}: {len(funcs)} of {len(img.funcs)} functions", flush=True)
+        if a.root:
+            chosen = {f.start for f in funcs}
+            ran = {f.start for pc in img.runs if (f := img.owner(pc))}
+            ranked = set()
+            for pc in sorted(selected[unit]):
+                f = img.owner(pc)
+                if f:
+                    ranked.add(f.start)
+                else:
+                    skipped(e, "no function covers word", pc=pc)
+            for pc, f in img.funcs.items():
+                if pc not in chosen:
+                    reason = "no reachable entry" if pc in ranked else "word budget" if pc in ran else "absent from profile"
+                    skipped(e, reason, pc=pc, name=f.name)
         if funcs:
             units.append((img, funcs))
     m = Module(units, o)

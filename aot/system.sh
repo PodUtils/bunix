@@ -27,7 +27,6 @@ boot() {
 boot --variants interp --record "$out/boot.json" > "$out/record.log"
 boot --variants interp --record "$out/jobs.json" --jobs "$jobs" >> "$out/record.log"
 profiles=("$out/boot.json:${BOOT:-10}" "$out/jobs.json")
-python3 "$here/covered.py" --min 0.0005 "$root" "${profiles[@]}" | tee "$out/files.txt" | tail -1
-cut -sf2 "$out/files.txt" | tr '\n' '\0' | xargs -0 -x python3 "$here/aot.py" \
-	--profile "${profiles[0]}" --profile "${profiles[1]}" --words "${WORDS:-100000}" --workload "${WORKLOAD:-boot,shell}" -j "${CPUS:-2}" -o "$out" | tail -2
+python3 "$here/aot.py" --root "$root" --min 0.0005 \
+	--profile "${profiles[0]}" --profile "${profiles[1]}" --words "${WORDS:-100000}" --workload "${WORKLOAD:-boot,shell}" -j "${CPUS:-2}" -o "$out" | tee "$out/selection.log" | tail -2
 boot --packs "$(realpath "$out")/pack.wasm" --jobs "$jobs" --json "$out/check.json"

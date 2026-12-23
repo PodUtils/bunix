@@ -71,4 +71,30 @@ with tempfile.TemporaryDirectory() as scratch:
 	pos = 24 + 24 * pages
 	assert int.from_bytes(index[pos:pos + 4], "little") & 4095 == 0
 
+	# Build from a profile and a root, with no manual list of ELF files.
+	# The first hard-link name in directory order can depend on extraction.
+	tree = root / "tree"
+	tree.mkdir()
+	late = tree / "z guest"
+	late.write_bytes(guest.read_bytes())
+	os.link(late, tree / "a guest")
+	other = tree / "other"
+	other.write_bytes(guest.read_bytes())
+	# Only the two non-entry functions ran. One should lose the tie.
+	profile.write_text(json.dumps({"counts": {min(hashes): [8, 10, 4, 10]}}), encoding="utf-8")
+	outputs = []
+	for jobs, seed in ((1, "17"), (3, "23")):
+		out = root / f"out{jobs}"
+		r = subprocess.run([sys.executable, AOT, "--root", tree, "--profile", profile,
+			"--words", "1", "-j", str(jobs), "-o", out], capture_output=True, text=True,
+			env={**os.environ, "PYTHONHASHSEED": seed})
+		assert r.returncode == 0, r.stdout + r.stderr
+		rows = [json.loads(line) for line in r.stdout.splitlines() if line.startswith("{")]
+		assert any(row.get("file") == "other" and row.get("reason") == "duplicate pages" for row in rows), rows
+		reasons = {row["pc"]: row["reason"] for row in rows
+			if row.get("file") == "a guest" and "pc" in row}
+		assert reasons == {code.base: "absent from profile", code.base + 8: "word budget"}, reasons
+		outputs.append(((out / "pack.wasm").read_bytes(), rows))
+	assert outputs[0] == outputs[1], "build or explanation depends on job count or hash seed"
+
 print("all right")

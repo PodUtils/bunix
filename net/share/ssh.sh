@@ -145,14 +145,16 @@ while (1) {
 		elsif ($op == 1) { if ($d =~ /"type"\s*:\s*"ready"/) { $ready = 1; alarm 0 } elsif ($d =~ /"type"\s*:\s*"(reject|close)"/) { end_with('bunix does not take the connection. Is its tab open?') if !$ready; leave(0) } }
 		elsif ($op == 2) { $down .= $d; alarm 60 if $ended }
 	}
-	my $read = IO::Select->new($in), my $write = IO::Select->new;
+	my $read = IO::Select->new, my $write = IO::Select->new;
+	# Stop reading the TLS pipe when SSH or the relay stops taking our bytes.
+	$read->add($in) if length($down) < 131072 && length($up) < 65536;
 	$read->add(\*STDIN) if $ready && !$ended && length $up < 1 << 16;
 	$write->add($out) if length $up;
 	$write->add(\*STDOUT) if length $down;
 	my ($r, $w) = IO::Select->select($read, $write) or next;
 	for my $h (@$w) { some($h, $h == $out ? \$up : \$down) }
 	for my $h (@$r) {
-		if ($h == $in) { sysread($in, $buf, 262144, length $buf) or leave($ready ? 0 : 69) }
+		if ($h == $in) { sysread($in, $buf, 65536, length $buf) or leave($ready ? 0 : 69) }
 		elsif (my $n = sysread(STDIN, my $d, 32768)) { $up .= frame(2, $d) }
 		else { $up .= frame(8, pack('n', 1000)); $ended = 1; $SIG{ALRM} = sub { kill 'TERM', $pid; exit 0 }; alarm 60 }
 	}

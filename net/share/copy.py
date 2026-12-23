@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import posixpath
 import re
+import stat
 from shlex import quote
 import subprocess
 import sys
@@ -102,7 +103,7 @@ def start(code, kind, source, target):
 	return work
 
 
-def copy(code, work, record):
+def copy(code, work, record, retry):
 	if record["version"] != 1 or record["kind"] not in ("get", "put"):
 		fail("Unknown copy format.")
 	check, remote = record["sha256"], record["remote"]
@@ -119,10 +120,15 @@ def copy(code, work, record):
 			if not local.is_symlink() and part.exists() and part.samefile(local) and digest(local) == check:
 				return
 			fail("The destination already exists.")
-		if remote_sum(code, remote) != check:
+		info = part.lstat() if os.path.lexists(part) else None
+		if info and (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1):
+			fail("The partial file is no longer private to this copy.")
+		n = info.st_size if info else 0
+		staged = digest(part) if info else None
+		complete = staged == check
+		if retry and not complete and remote_sum(code, remote) != check:
 			fail("The source changed. Start a new copy to use the new file.")
-		n = part.stat().st_size if part.exists() else 0
-		resume = n > 0 and digest(part) == remote_sum(code, remote, n)
+		resume = not complete and n > 0 and staged == remote_sum(code, remote, n)
 		op, src, out = ("reget" if resume else "get"), remote, part.as_posix()
 	else:
 		# Either publication or cleanup can succeed just before its reply is lost.
@@ -141,27 +147,30 @@ def copy(code, work, record):
 			return
 		if status != "free":
 			fail("The destination already exists.")
-		if digest(local) != check:
-			fail("The source changed. Start a new copy to use the new file.")
 		size = login(code, f"umask 077; (mkdir -- {d} 2>/dev/null || "
 			f"(test -d {d} && test ! -L {d})) && test ! -L {p} && "
-			f"(test -f {p} || (set -C; : > {p})) && wc -c < {p}")
+			f"(test -f {p} || (set -C; : > {p})) && "
+			f'test "$(stat -c %h -- {p})" = 1 && wc -c < {p}')
 		n = int(size)
-		resume = 0 < n <= local.stat().st_size and digest(local, n) == remote_sum(code, temp)
+		staged = remote_sum(code, temp) if n else hashlib.sha256(b"").hexdigest()
+		complete = staged == check
+		if retry and not complete and digest(local) != check:
+			fail("The source changed. Start a new copy to use the new file.")
+		resume = not complete and 0 < n <= local.stat().st_size and digest(local, n) == staged
 		op, src, out = ("reput" if resume else "put"), local.as_posix(), temp
-	batch = work / "batch"
-	batch.write_bytes((f"{op} {sftp_name(src)} {sftp_name(out)}\n").encode("utf-8"))
-	login(code, batch=batch)
+	if not complete:
+		batch = work / "batch"
+		batch.write_bytes((f"{op} {sftp_name(src)} {sftp_name(out)}\n").encode("utf-8"))
+		login(code, batch=batch)
+		received = digest(part) if get else remote_sum(code, temp)
+		if received != check:
+			fail("The copied file has a different SHA-256 sum.")
 	if get:
-		if digest(part) != check:
-			fail("The downloaded file has a different SHA-256 sum.")
 		with part.open("rb+") as f:
 			os.fsync(f.fileno())
 		# Hard links publish a complete file and fail if another writer got there first.
 		os.link(part, local)
 	else:
-		if remote_sum(code, temp) != check:
-			fail("The uploaded file has a different SHA-256 sum.")
 		login(code, f"ln -T -- {p} {dst}")
 		login(code, f"rm -- {p} && rmdir -- {d}")
 
@@ -184,7 +193,7 @@ def main(args):
 			import fcntl
 			fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
 		record = json.loads((work / "state.json").read_text(encoding="utf-8"))
-		copy(code, work, record)
+		copy(code, work, record, args[0] == "resume")
 		for name in ("part", "batch", "state.json"):
 			(work / name).unlink(missing_ok=True)
 	(work / "lock").unlink()

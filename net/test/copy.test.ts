@@ -49,18 +49,22 @@ for line in pathlib.Path(sys.argv[1]).read_text(encoding="utf-8").splitlines():
 			out.write(chunk)
 		if os.environ.get("BAD_COPY"):
 			out.write(b"x")
+		if os.environ.get("LOSE_REPLY"):
+			sys.exit(69)
 `);
 		const trace = path.join(dir, "offsets");
-		const run = (args: string[], cut = false, lost = false, corrupt = false) => spawnSync("python3", [script, ...args], {
+		const run = (args: string[], fault: "none" | "cut" | "cleanup" | "damage" | "reply" = "none") => spawnSync("python3", [script, ...args], {
 			cwd: pc, encoding: "utf8", timeout: 10_000,
-			env: { ...process.env, BUNIX_CODE: "test", GUEST: guest, DOUBLE: double, CUT: cut ? "1" : "0", TRACE: trace, LOSE_CLEANUP: lost ? "1" : "", BAD_COPY: corrupt ? "1" : "" },
+			env: { ...process.env, BUNIX_CODE: "test", GUEST: guest, DOUBLE: double, TRACE: trace,
+				CUT: fault === "cut" ? "1" : "0", LOSE_CLEANUP: fault === "cleanup" ? "1" : "",
+				BAD_COPY: fault === "damage" ? "1" : "", LOSE_REPLY: fault === "reply" ? "1" : "" },
 		});
 		const src = "input set's bytes", dst = "finished copy";
 		const source = path.join(direction === "get" ? guest : pc, src);
 		const target = path.join(direction === "get" ? pc : guest, dst);
 		const data = randomBytes(2 * 1024 * 1024 + 1);
 		writeFileSync(source, data);
-		const cut = run([direction, src, dst], true);
+		const cut = run([direction, src, dst], "cut");
 		assert.equal(cut.error, undefined);
 		assert.ok(cut.status !== null && cut.status !== 0);
 		assert.equal(existsSync(target), false);
@@ -76,7 +80,7 @@ for line in pathlib.Path(sys.argv[1]).read_text(encoding="utf-8").splitlines():
 		assert.ok(occupied.status !== null && occupied.status !== 0);
 		assert.equal(readFileSync(target, "utf8"), "work already here");
 		if (direction === "put") {
-			const late = run(["put", src, "second copy"], false, true);
+			const late = run(["put", src, "second copy"], "cleanup");
 			assert.ok(late.status !== null && late.status !== 0);
 			assert.equal(sum(readFileSync(path.join(guest, "second copy"))), sum(data));
 			const state = readdirSync(pc).find((s) => s.startsWith(".bunix-copy-"))!;
@@ -86,12 +90,19 @@ for line in pathlib.Path(sys.argv[1]).read_text(encoding="utf-8").splitlines():
 			assert.equal(readFileSync(trace, "utf8"), earlier, "an uploaded file was sent twice");
 		}
 		const badTarget = path.join(direction === "get" ? pc : guest, "checked");
-		const bad = run([direction, src, "checked"], false, false, true);
+		const bad = run([direction, src, "checked"], "damage");
 		assert.ok(bad.status !== null && bad.status !== 0);
 		assert.equal(existsSync(badTarget), false, "the receiver published a corrupt copy");
 		const state = readdirSync(pc).find((s) => s.startsWith(".bunix-copy-"))!;
 		const repaired = run(["resume", state]);
 		assert.equal(repaired.status, 0, repaired.stderr);
 		assert.equal(sum(readFileSync(badTarget)), sum(data));
+		const noReply = run([direction, src, "last reply lost"], "reply");
+		assert.ok(noReply.status !== null && noReply.status !== 0);
+		const beforeRetry = readFileSync(trace, "utf8");
+		const full = readdirSync(pc).find((s) => s.startsWith(".bunix-copy-"))!;
+		assert.equal(run(["resume", full]).status, 0);
+		assert.equal(readFileSync(trace, "utf8"), beforeRetry, "a complete staged file needs no SFTP request");
+		assert.equal(sum(readFileSync(path.join(direction === "get" ? pc : guest, "last reply lost"))), sum(data));
 	});
 }

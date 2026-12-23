@@ -3,6 +3,7 @@
 // of a copy (UserDir), and a saved file that a machine runs from.
 
 import type { UserDir } from "../../disk/src/folder-copy.ts";
+import { pickFile } from "./ui.ts";
 
 type Dir = FileSystemDirectoryHandle & { entries(): AsyncIterable<[string, FileSystemHandle]> };
 const missing = (e: unknown): boolean => (e as Error)?.name === "NotFoundError";
@@ -44,3 +45,17 @@ export function userDir(dir: FileSystemDirectoryHandle): UserDir {
 
 /** The folder of one machine in the folder that the user picked. So two machines never share one. */
 export const copyFolder = (machine: string): string => `bunix-${machine.slice(0, 8)}`;
+
+type OpenPicker = (o: object) => Promise<FileSystemFileHandle[]>;
+
+/** Let the user pick a saved Linux. With a handle, Linux can also run from the file. Null: the user stopped. */
+export async function pickSaved(): Promise<FileSystemFileHandle | File | null> {
+	const picker = (globalThis as { showOpenFilePicker?: OpenPicker }).showOpenFilePicker;
+	if (!picker) return pickFile();
+	try {
+		return (await picker({ types: [{ description: "Saved Linux", accept: { "application/octet-stream": [".bunix"] } }] }))[0] ?? null;
+	} catch (e) {
+		if ((e as Error).name === "AbortError") return null;
+		throw e;
+	}
+}

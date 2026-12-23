@@ -34,6 +34,8 @@ async function wait(fn: () => Promise<unknown>, what: string, ms = 60_000): Prom
 
 /** Pick a file as a user does. `yes`: also answer the question. */
 async function open(t: Tab, file: string, yes = true): Promise<void> {
+	// A headless browser has no picker for handles. Without it the page takes the input, as in Brave.
+	await t.p.evaluate("delete globalThis.showOpenFilePicker");
 	const pick = t.p.waitForEvent("filechooser", { timeout: 10_000 });
 	if (await t.view() === "front") await t.p.click("#open-saved");
 	else {

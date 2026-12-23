@@ -19,9 +19,10 @@ import { Menu } from "./menu.ts";
 import type { NetReport } from "./net-worker.ts";
 import { base64Bytes, part, type Release } from "./release.ts";
 import { Session, type SessionOptions } from "./session.ts";
-import { forgetHandles } from "./storage.ts";
+import { forgetHandles, hasPickers } from "./storage.ts";
 import { StoragePage } from "./storage-page.ts";
 import { StorageUi } from "./storage-ui.ts";
+import { pickSaved } from "./user-files.ts";
 import { loadSite, type Config, type Site } from "./site.ts";
 import { Status } from "./status.ts";
 import { dropStages, getNote } from "./store.ts";
@@ -311,8 +312,24 @@ export class App {
 		notice("relay", refusedText(x.host, x.port), [{ text: words.setRelay, run: () => this.menu.do("relay") }]);
 	}
 
+	/** "Try again". The browser asks for the file of the machine only after a click. */
+	async again(): Promise<void> {
+		if (!this.claim || this.record?.state !== "ready") return location.assign(this.page);
+		if (this.storage.waiting.length) await this.storage.allow();
+		await this.start();
+	}
+
+	/** The file that the machine runs from has another place now. */
+	async newPlace(): Promise<void> {
+		const file = await pickSaved(), { record } = this;
+		if (!file || !record || !("getFile" in file)) return;
+		await this.storage.setBase(record, file);
+		await this.start();
+	}
+
 	fail(f: Fault): void {
 		this.note(`${f.code}: ${f.detail}`);
+		el("problem-file").hidden = !["disk-away", "disk-changed"].includes(f.code) || !hasPickers();
 		el("problem-open").hidden = !["content-missing", "content-offline", "machine-gone", "disk-none"].includes(f.code);
 		el("problem-erase").hidden = !["disk-damaged", "disk-other", "disk-none", "release-old"].includes(f.code);
 		showProblems(words.failed, [{ id: f.code, stops: true, text: say(f.code, navigator.onLine), steps: [] }, ...this.#warnings.filter((w) => w.id === "low")], this.log.join("\n"));
@@ -328,7 +345,8 @@ el("cover").onclick = () => {
 	void app.session?.wake();
 	app.screen?.focus();
 };
-el("again").onclick = () => (app.claim && app.record?.state === "ready" ? void app.start() : location.assign(app.page));
+el("again").onclick = () => void app.again();
+el("problem-file").onclick = () => void app.newPlace();
 // The tab closes, or the page loads again. The machine is saved here, and the next visit goes on at this moment. A
 // browser waits about 1 s for the first event and 0.5 s for the second one.
 addEventListener("beforeunload", () => {

@@ -7,7 +7,7 @@ import { codeOf } from "../../mem/src/codes.ts";
 import { diskOf, driveOf, leastDrive, memoryAdvice, memoryChoices, memoryOf, usedOf, type DriveUse } from "./limits.ts";
 import type { App } from "./main.ts";
 import { hasPickers, type FolderChoice, type StorageNote } from "./storage.ts";
-import { ask, dialog, dropNotice, el, notice } from "./ui.ts";
+import { ask, cover, dialog, dropNotice, el, notice } from "./ui.ts";
 import { size, words } from "./words.ts";
 
 type DirPicker = (o: object) => Promise<FileSystemDirectoryHandle>;
@@ -208,7 +208,11 @@ export class StorageUi {
 
 	#note(n: StorageNote): void {
 		const { storage } = this.#app;
-		if (n.what === "limit") {
+		if (n.what === "base") {
+			if (n.state === "damaged") return notice("base", w.baseDamaged);
+			cover(n.state === "lost" ? w.baseLost : n.state === "changed" ? w.baseChanged : "");
+			this.#app.note(`base: ${n.state} ${n.why ?? ""}`);
+		} else if (n.what === "limit") {
 			if (n.state === "ok") dropNotice("limit");
 			else notice("limit", w.limitReached, [{ text: w.change, run: () => this.limits() }]);
 		} else if (n.what === "not-saved") {

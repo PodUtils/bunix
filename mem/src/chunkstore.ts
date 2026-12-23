@@ -14,6 +14,7 @@
 //   0 u32 slot + 1 (0: no chunk)   4 u32 length
 //   8 u64 XXH64 of the bytes      16 u64 check word
 
+import { CodedError } from "./codes.ts";
 import type { Codec } from "./codec.ts";
 import { RAW_BYTES } from "./codec.ts";
 import { openWait, readFull, writeFull, type FileDir, type SyncFile } from "./files.ts";
@@ -75,7 +76,11 @@ export class ChunkStore {
 	/** Shows a later writer that this store is in use. */
 	#reads: SyncFile | null = null;
 
-	private constructor(codec: Codec, data: SyncFile, index: SyncFile, owner: SyncFile | null) {
+	#dir: FileDir;
+	#closed = false;
+
+	private constructor(dir: FileDir, codec: Codec, data: SyncFile, index: SyncFile, owner: SyncFile | null) {
+		this.#dir = dir;
 		this.codec = codec;
 		this.#owner = owner;
 		this.#data = data;
@@ -105,18 +110,20 @@ export class ChunkStore {
 			if (alone ?? reads) open.push((alone ?? reads)!);
 			const index = await dir.open("index", true, true), at = open.push(index);
 			open.push(await dir.open("chunks", true, true));
-			const s = new ChunkStore(codec, open[at]!, index, owner);
+			const s = new ChunkStore(dir, codec, open[at]!, index, owner);
 			s.by = by;
 			s.#load();
 			if (id && (s.id?.sha256 !== id.sha256 || s.id.size !== id.size)) {
-				if (owner && !alone && s.id) {
+				if (owner && !alone) {
 					owner.close();
 					owner = s.#owner = null;
 				}
-				s.reset(id);
+				s.#reset(id);
 			}
 			alone?.close();
-			s.#reads = reads ??= await openWait(dir, "readers", undefined, true);
+			// The owner lock already excludes another writer.
+			if (owner) reads?.close();
+			else s.#reads = reads ?? await openWait(dir, "readers", undefined, true);
 			return s;
 		} catch (e) {
 			for (const f of open) f.close();
@@ -127,6 +134,28 @@ export class ChunkStore {
 	/** This worker can add chunks. */
 	get writes(): boolean {
 		return this.#owner !== null;
+	}
+
+	/** Take over from a writer that left. Its last entries decide which slots are free. */
+	async claim(): Promise<boolean> {
+		if (this.#closed || this.#owner) return false;
+		const owner = await this.#dir.open("owner", true).catch((e: unknown) => {
+			if ((e as Error)?.name !== "DiskInUseError") throw e;
+			return null;
+		});
+		if (!owner) return false;
+		try {
+			if (this.#closed) return false;
+			const head = this.#readHead();
+			if (!head || head.epoch !== this.#head?.epoch) return false;
+			this.#load(head);
+			this.#reads?.close();
+			this.#reads = null;
+			this.#owner = owner;
+			return true;
+		} finally {
+			if (this.#owner !== owner) owner.close();
+		}
 	}
 
 	/** The image that the chunks belong to, or null for an empty store. */
@@ -171,8 +200,7 @@ export class ChunkStore {
 		return best;
 	}
 
-	#load(): void {
-		const best = this.#readHead();
+	#load(best = this.#readHead()): void {
 		this.#head = best;
 		if (!best) return;
 		const n = Math.ceil(best.size / CHUNK);
@@ -240,7 +268,22 @@ export class ChunkStore {
 	}
 
 	/** Empty the store and give it to image `id`. The files stay. Without the right to write, the store is empty only here. */
-	reset(id: ImageId): void {
+	async reset(id: ImageId): Promise<void> {
+		if (this.#closed) throw new CodedError("state", "the image is closed");
+		if (!this.#owner) return this.#reset(id);
+		const alone = await this.#dir.open("readers", true).catch((e: unknown) => {
+			if ((e as Error)?.name === "DiskInUseError") throw new CodedError("disk-in-use", "another machine reads this image");
+			throw e;
+		});
+		try {
+			if (this.#closed) throw new CodedError("state", "the image is closed");
+			this.#reset(id);
+		} finally {
+			alone.close();
+		}
+	}
+
+	#reset(id: ImageId): void {
 		const epoch = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
 		const head: Head = { sha256: id.sha256, size: id.size, seq: this.#head?.seq ?? 0, epoch, layout: LAYOUT, by: this.by };
 		this.#alloc(Math.ceil(id.size / CHUNK));
@@ -407,6 +450,8 @@ export class ChunkStore {
 	}
 
 	close(): void {
+		if (this.#closed) return;
+		this.#closed = true;
 		this.#data.close();
 		this.#index.close();
 		this.#reads?.close();

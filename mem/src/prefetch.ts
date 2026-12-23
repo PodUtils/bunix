@@ -33,7 +33,7 @@ export async function fetchRest(im: CachedImage, quiet: () => boolean, signal: A
 	/** Steps that failed: when to try again, and the pause before that. */
 	const aside = new Map<number, { at: number; wait: number }>(), open = new Map<number, Promise<void>>(), done = new Uint8Array(steps);
 	const over = () => signal.aborted || im.closed, wake = () => im.retry();
-	let left = steps, last = now(), next = 0, { retries } = im;
+	let left = steps, last = now(), next = 0, claimAt = 0, flushWait = FIRST, { retries } = im;
 	/** All chunks of step `s` are here and right. */
 	const here = async (s: number) => {
 		for (let c = s * STEP; c < Math.min(store.chunks, (s + 1) * STEP); c++) if (!store.ready(c) && !(await im.recheck(c))) return false;
@@ -70,10 +70,31 @@ export async function fetchRest(im: CachedImage, quiet: () => boolean, signal: A
 	};
 	signal.addEventListener("abort", wake);
 	try {
-		while (left && !store.complete && !over()) {
-			// The user does not want to wait.
-			if (retries !== im.retries) for (const x of aside.values()) x.at = 0;
+		while (!store.complete && !over()) {
+			if (retries !== im.retries) {
+				for (const x of aside.values()) x.at = 0;
+				claimAt = 0;
+				flushWait = FIRST;
+			}
 			({ retries } = im);
+			if (!store.writes && !open.size && now() >= claimAt) {
+				claimAt = now() + FIRST;
+				if (await store.claim().catch(() => false)) {
+					// The writer read the latest index. Check each of its slots before the final flush.
+					done.fill(0);
+					aside.clear();
+					left = steps;
+					next = 0;
+					im.failed = 0;
+				}
+				if (over()) break;
+			}
+			if (!left) {
+				if (store.flush() && store.complete) break;
+				await im.pause(flushWait);
+				flushWait = Math.min(LONGEST, flushWait * 2);
+				continue;
+			}
 			// The reads of the guest go first, except when they wait for something that does not come.
 			const free = quiet() && now() - im.lastMiss >= 1000 && !(im.waiting && im.stuckMs < 2000);
 			if (!free && now() - last < slowest) {
@@ -94,11 +115,6 @@ export async function fetchRest(im: CachedImage, quiet: () => boolean, signal: A
 			open.set(s, p);
 			await Promise.race([p, im.pause(HANGS)]);
 			await im.pause(0);
-		}
-		// Only what the drive has for certain is complete.
-		for (let wait = FIRST; !left && !over() && !store.complete; wait = Math.min(LONGEST, wait * 2)) {
-			if (store.flush() && store.complete) break;
-			await im.pause(wait);
 		}
 	} finally {
 		signal.removeEventListener("abort", wake);

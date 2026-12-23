@@ -28,7 +28,7 @@ export async function keepImage(from: Blob, p: Named, store: ChunkStore, only: b
 		if (!(await chunkIsRight(hashes, i, b))) throw new CodedError("content-damaged", `chunk ${i} of the image in the file`);
 		onProgress(i * CHUNK);
 		// Not before the first good chunk: a wrong file changes nothing.
-		if (store.id?.sha256 !== p.digest) store.reset({ sha256: p.digest, size: p.bytes });
+		if (store.id?.sha256 !== p.digest) await store.reset({ sha256: p.digest, size: p.bytes });
 		// The good bytes are here now, so a kept chunk is read and not only looked up.
 		if (store.load(i)) continue;
 		// A machine that runs on the same image writes the store. The site can still have the chunk.

@@ -78,7 +78,7 @@ async function importCopy(dir: MemoryDir, input: Uint8Array[], disk: () => Promi
 test("a bad first chunk preserves the preceding image and its bytes across reopen", async () => {
 	const dir = new MemoryDir(), old = await open(dir);
 	try {
-		old.reset({ sha256: "1".repeat(64), size: 3 });
+		await old.reset({ sha256: "1".repeat(64), size: 3 });
 		old.codec.raw.set([8, 9, 10]);
 		assert.ok(old.store(0));
 		old.flush();

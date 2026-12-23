@@ -122,9 +122,32 @@ try {
 				next.postMessage({ t: "resume" });
 				next.postMessage({ t: "frames", f: [syn(17002)] });
 				await reply;
+				// The same paused machine keeps the reply across a kernel-port replacement.
+				const pause = () => new Promise<void>((resolve) => {
+					next.onmessage = ({ data }) => { if (data.t === "paused") resolve(); };
+					next.postMessage({ t: "pause" });
+				});
+				await pause();
+				next.postMessage({ t: "frames", f: [syn(17003)] });
+				await pause();
+				const compact = attach();
+				const kept = new Promise<number[]>((resolve) => {
+					compact.onmessage = ({ data }) => {
+						if (data.t === "frames") resolve(data.f.map((f: Uint8Array) => new DataView(f.buffer, f.byteOffset).getUint16(36)));
+					};
+				});
+				compact.postMessage({ t: "resume" });
+				const compactedPorts = await kept;
 				old.close();
 				next.close();
-				return { workerTimers: after.callbacks - before.callbacks, pageReports, observedMs: 3200, wakeListeners: changed.watchers, restoredPorts: ports };
+				compact.close();
+				await new Promise((r) => setTimeout(r, 650));
+				const settled = await sample(), reportsAtRest = reports;
+				await new Promise((r) => setTimeout(r, 3200));
+				const atRest = await sample();
+				return { workerTimers: after.callbacks - before.callbacks, pageReports, observedMs: 3200,
+					workerTimersAfterUse: atRest.callbacks - settled.callbacks, pageReportsAfterUse: reports - reportsAtRest,
+					wakeListeners: changed.watchers, restoredPorts: ports, compactedPorts };
 			} finally {
 				clearTimeout(limit);
 				w.terminate();
@@ -134,6 +157,9 @@ try {
 		assert.equal(measurement.wakeListeners, 1);
 		assert.equal(measurement.workerTimers, 0);
 		assert.equal(measurement.pageReports, 0);
+		assert.equal(measurement.workerTimersAfterUse, 0);
+		assert.equal(measurement.pageReportsAfterUse, 0);
 		assert.deepEqual(measurement.restoredPorts, [17002]);
+		assert.deepEqual(measurement.compactedPorts, [17003]);
 	} finally { await browser.close(); }
 } finally { server.close(); }

@@ -32,8 +32,10 @@ export class Programs {
 		const { session } = this.app, t = text.programs, root = el("setup");
 		if (!session || !this.can) return;
 		if (this.#stop) {
+			dropNotice("programs-wait");
 			show("setup");
-			root.querySelector<HTMLElement>("h1")?.focus({ preventScroll: true });
+			const at = root.querySelector<HTMLElement>(".trouble:not([hidden]) button") ?? root.querySelector<HTMLElement>("h1");
+			at?.focus();
 			return;
 		}
 		if (session.record.change) return void this.run(session.record.change);
@@ -63,9 +65,15 @@ export class Programs {
 		if (!session || this.#stop || !change) return;
 		dropNotice("programs");
 		const stop = this.#stop = new AbortController(), says = new Messages(), trouble = new TroubleBox(), bar = h("progress", { id: "setup-bar", max: 1000, value: 0, "aria-labelledby": "setup-title" }), now = h("p", { className: "setup-left", role: "status" });
+		const waiting = () => {
+			if (document.body.dataset.view === "machine" && trouble.box.querySelector("button")) {
+				notice("programs-wait", trouble.words, [{ text: "Show progress", run: () => this.open() }]);
+			}
+		};
 		drawFrame(root, PAGES, "progress", {
 			title: t.working, lead: t.workingLead,
-			body: [h("div", { className: "setup-total" }, bar, now), trouble.box, says.box], side: [plain(t.behind, () => this.#back(), "setup-back")],
+			body: [h("div", { className: "setup-total" }, bar, now), trouble.box, says.box],
+			side: [plain(t.behind, () => { this.#back(); waiting(); }, "setup-back")],
 		});
 		show("setup");
 		root.querySelector<HTMLElement>("h1")?.focus({ preventScroll: true });
@@ -73,12 +81,18 @@ export class Programs {
 			const { left, failed, kept } = await runChange({
 				system: session.system, record: () => session.record, machine: () => session.machine, set: (x) => session.set(x), stop: stop.signal, pause,
 				view: {
-					...asking((x) => trouble.show(x), (l) => says.line(l), stop.signal), log: (l) => app.note(l), line: (l) => says.line(l), part: (p) => (bar.value = Math.round(p * 1000)),
+					...asking((x) => {
+						trouble.show(x);
+						if (x?.buttons?.length) waiting();
+						else dropNotice("programs-wait");
+					}, (l) => says.line(l), stop.signal),
+					log: (l) => app.note(l), line: (l) => says.line(l), part: (p) => (bar.value = Math.round(p * 1000)),
 					step: (id, what, n, of) => (now.textContent = t.step[what](featureWords(id).title, n, of)),
 				},
 			}, change);
 			stop.signal.throwIfAborted();
-			app.look.machine(app.record = session.record);
+			app.record = session.record;
+			app.look.machine(session.record);
 			const names = (ids: string[]) => list(ids.map((id) => featureWords(id).title));
 			const notes = [
 				...(kept?.length ? [`Still installed: ${names(kept)}.`] : []),
@@ -94,6 +108,7 @@ export class Programs {
 		} catch (e) {
 			if (!stop.signal.aborted) throw e;
 		} finally {
+			dropNotice("programs-wait");
 			this.#stop = null;
 		}
 	}
@@ -105,5 +120,6 @@ export class Programs {
 
 	end(): void {
 		this.#stop?.abort(new Error("the machine is not in this tab any more"));
+		dropNotice("programs-wait");
 	}
 }

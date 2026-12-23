@@ -16,6 +16,7 @@ import { faults, GuestOps } from "./guest-ops.ts";
 import type { Host } from "./host.ts";
 import { diskRef, ramPath, type MachineRecord, type Machines } from "./machines.ts";
 import type { NetOrder, NetReport } from "./net-worker.ts";
+import { SavePlan, type SaveTimes } from "./saves.ts";
 import { base64Bytes, contentPath, digestOf, onImage, part, type Ability, type Release, type System } from "./release.ts";
 import type { Config } from "./site.ts";
 
@@ -23,15 +24,8 @@ import type { Config } from "./site.ts";
 export type Step = "kernel" | "disk" | "memory" | "boot" | "name" | "ready";
 export type SessionState = "off" | "starting" | "running" | "saving" | "asleep" | "failed" | "gone";
 
-/** Times in ms. A test can make them short. */
-export const TIMES = {
-	/** Hidden and quiet for this long: save the machine and give its memory back. */
-	sleepAfter: 10 * 60_000,
-	/** Quiet for this long before a save while Linux goes on, and the least time between two of them. */
-	quietHidden: 8000, quietVisible: 20_000, everyHidden: 60_000, everyVisible: 2 * 60_000,
-	/** A new release must answer in this time, or the machine goes back to the old one. */
-	prove: 5 * 60_000,
-};
+/** A new release must answer in this time (ms), or the machine goes back to the old one. */
+export const PROVE = 5 * 60_000;
 
 export interface SessionOptions {
 	host: Host;
@@ -49,7 +43,9 @@ export interface SessionOptions {
 	base: string;
 	relay: string[];
 	open: (o: MachineOptions) => Promise<Machine>;
-	times?: Partial<typeof TIMES>;
+	/** The text on the terminal, for each save. */
+	pageState?: () => string;
+	times?: Partial<SaveTimes>;
 	/** Take these in place of the usual ones. For the tests. */
 	machine?: Partial<MachineOptions>;
 	extra?: object;
@@ -57,6 +53,8 @@ export interface SessionOptions {
 	cold?: boolean;
 	/** Fetch the rest of the image after the prompt. Default true. */
 	background?: boolean;
+	/** Keep a list of all reads of the image, for the build. */
+	trace?: boolean;
 }
 
 /** Faults in a row, each soon after a start, before the user must decide. */
@@ -65,7 +63,7 @@ const MiB = 1048576;
 
 /**
  * Events: step (Step), progress ({done, all}), state (SessionState), output (Uint8Array), stats, net (NetReport), log (string),
- * save (call its detail with the work to do before the save), proven (MachineRecord), off (Code), went-back (Code), saving ({done, all}), fail (Fault).
+ * proven (MachineRecord), off (Code), went-back (Code), saving ({done, all}), fail (Fault).
  */
 export class Session extends EventTarget {
 	readonly o: SessionOptions;
@@ -80,18 +78,16 @@ export class Session extends EventTarget {
 	readyMs = 0;
 	/** Bytes that this session gave back. */
 	givenBack = 0;
-	readonly times: typeof TIMES;
+	readonly #plan: SavePlan;
 	#ops: GuestOps;
 	readonly #net: Worker;
 	#fresh: boolean;
 	#faults: number[] = [];
 	#hiddenSince: number;
-	#sleepTry = 0;
 	/** Counts the starts and the ends of the guest. */
 	#run = 0;
 	/** The first worker of a start is on its way. A compaction also starts a worker, but the user does not wait for it. */
 	#opening = false;
-	#keptAt = 0;
 	/** The worker of this start was replaced once. */
 	#lean = false;
 	#typedAt = 0;
@@ -108,7 +104,7 @@ export class Session extends EventTarget {
 		this.record = o.record;
 		this.release = o.release;
 		this.#fresh = o.fresh;
-		this.times = { ...TIMES, ...o.times };
+		this.#plan = new SavePlan(o.times);
 		this.#hiddenSince = host.view.hidden ? host.now() : 0;
 		this.#ops = this.#guest();
 		this.#net = host.makeWorker(new URL("net-worker.js", o.base), "net");
@@ -206,10 +202,10 @@ export class Session extends EventTarget {
 		return {
 			module, codec, kernelId: p.kernel, abi: p.restoreAbi, dir: ramPath(r.id), bucket: BUCKET, mac: r.mac, extra, savesStopped: can("save-stopped"), agent: { file: p.agent.path, args: ["serve"] },
 			base: new URL(contentPath(p.runtime, ""), o.page).href, netWorker: this.#net,
-			image: { sha256: image.digest, size: image.bytes, dir: imageDir(image.digest), hashes: image.chunks ? base64Bytes(image.chunks) : null },
+			image: { sha256: image.digest, size: image.bytes, dir: imageDir(image.digest), hashes: image.chunks ? base64Bytes(image.chunks) : null, trace: o.trace },
 			data: { name: labelOf(diskRef(r.id)) },
 			boot: { memoryMiB: this.memoryMiB, cpus: p.cpus, codeCacheMiB: 9, cmdline: p.cmdline },
-			view: o.host.view, makeWorker: o.host.makeWorker,
+			view: o.host.view, makeWorker: o.host.makeWorker, pageState: o.pageState,
 			// This class saves the machine, because the guest must hear of each save.
 			policy: false, ...o.machine,
 		};
@@ -218,7 +214,7 @@ export class Session extends EventTarget {
 	async #open(): Promise<void> {
 		this.#ops = this.#guest();
 		const { o, system: p, release } = this;
-		if (p.protocol !== PROTOCOL) throw new CodedError("protocol", `the release speaks ${p.protocol}, the page ${PROTOCOL}`);
+		if (p.protocol !== PROTOCOL) throw new CodedError(p.protocol < PROTOCOL ? "release-old" : "protocol", `the release speaks ${p.protocol}, the page ${PROTOCOL}`);
 		// The first start of a copy has more important things to load.
 		const golden = this.#fresh && p.golden && !o.cold, now = golden ? null : this.#packs(p);
 		const [module, codec] = await Promise.all([o.content.wasm(part(release, p.kernel)), o.content.bytes(part(release, p.runtime), "codec.wasm")]);
@@ -258,7 +254,7 @@ export class Session extends EventTarget {
 		const { host, machines } = this.o, trial = this.record.previous !== null;
 		let late: (() => void) | null = null;
 		try {
-			const silent = new Promise<never>((_, no) => { late = host.every(this.times.prove, () => no(new CodedError("guest-silent", `no answer in ${this.times.prove} ms`))); });
+			const silent = new Promise<never>((_, no) => { late = host.every(PROVE, () => no(new CodedError("guest-silent", `no answer in ${PROVE} ms`))); });
 			const s = await Promise.race([m.ready.then(async () => {
 				if (this.how === "resumed") await this.#ops.resume(false).catch((e) => this.#emit("log", (e as Error).message));
 				return this.#ops.ready();
@@ -267,7 +263,7 @@ export class Session extends EventTarget {
 			// A service that failed is no fault of the release: the machine runs.
 			if (!s.ok) this.#emit("log", `the system is not complete: ${faults(s)}`);
 			if (s.cpus && s.cpus !== this.system.cpus) this.#emit("log", `fewer-cpus: ${s.cpus}, not ${this.system.cpus}`);
-			this.record = await machines.proven(this.record, { at: host.now(), kernel: s.kernel ?? null, cpus: s.cpus ?? null, memoryMiB: s.memoryMiB ?? null });
+			this.record = await machines.proven(this.record, this.how === "resumed", { at: host.now(), kernel: s.kernel ?? null, cpus: s.cpus ?? null, memoryMiB: s.memoryMiB ?? null });
 			this.#emit("proven", this.record);
 			if (this.o.background !== false && this.machine === m) await m.ask("fetch-rest");
 		} catch (e) {
@@ -367,26 +363,15 @@ export class Session extends EventTarget {
 		const m = this.machine;
 		// A guest that works is not stopped, and one operation at a time is enough.
 		if (!m || this.state !== "running" || m.state !== "running" || !this.system.abilities.includes("save")) return;
-		const s = await m.refresh().catch(() => null) as MachineStats | null, now = this.o.host.now(), t = this.times, hidden = this.#hiddenSince;
-		if (!s || s.sessions || s.quietSince === null || this.machine !== m || this.state !== "running") return;
-		const quiet = now - Math.max(s.quietSince, this.#typedAt);
-		if (hidden && now - hidden >= t.sleepAfter && quiet >= Math.min(t.sleepAfter, 5000) && now - this.#sleepTry >= Math.min(t.sleepAfter, 60_000)) {
-			this.#sleepTry = now;
+		const s = await m.refresh().catch(() => null) as MachineStats | null, now = this.o.host.now();
+		if (!s || this.machine !== m || this.state !== "running") return;
+		const step = this.#plan.next({ now, hiddenSince: this.#hiddenSince, typedAt: this.#typedAt, stats: s });
+		if (step === "sleep") {
 			await this.sleep().catch((e) => this.#emit("log", `sleep: ${(e as Error).message}`));
 			if (!this.o.host.view.hidden) void this.wake();
-			return;
+		} else if (step) {
+			this.#plan.wrote(await this.keep(step === "renew").catch((e) => (this.#emit("log", `keep: ${(e as Error).message}`), null)));
 		}
-		const gain = s.peakUsed - s.needed, fat = gain >= 64 * MiB && gain >= s.peakUsed * 0.25;
-		if (s.saved && !fat || quiet < (hidden ? t.quietHidden : t.quietVisible) || now - this.#keptAt < (hidden ? t.everyHidden : t.everyVisible)) return;
-		this.#keptAt = now;
-		await this.keep(fat).catch((e) => this.#emit("log", `keep: ${(e as Error).message}`));
-	}
-
-	/** The page stores the screen with the machine. */
-	async #storeScreen(): Promise<void> {
-		const work: Promise<unknown>[] = [];
-		this.#emit("save", (p: Promise<unknown>) => work.push(p));
-		await Promise.allSettled(work);
 	}
 
 	/**
@@ -394,19 +379,34 @@ export class Session extends EventTarget {
 	 * comes back with its programs. The save is good until the guest writes to
 	 * its disk. `renew`: another worker goes on with it, and that gives back
 	 * all memory that the guest does not use. The first save after a start does
-	 * this too, for what the start left behind.
+	 * this too, for what the start left behind. The result is the bytes that it wrote.
 	 */
-	keep(renew = !this.#lean): Promise<void> {
+	keep(renew = false): Promise<number> {
 		return this.#serial(async () => {
 			const m = this.#live(), t0 = this.o.host.now();
 			if (this.state !== "running") throw new CodedError("state", this.state);
-			await this.#storeScreen();
+			renew ||= !this.#lean;
 			await this.#ops.checkpoint();
 			const { bytes } = renew ? (await m.compact()).freeze : await m.freeze();
 			if (!renew) await m.resume();
 			this.#lean ||= renew;
 			this.#emit("log", `kept${renew ? " with a new worker" : ""}: ${(bytes / 1e6).toFixed(0)} MB in ${this.o.host.now() - t0} ms`);
+			return bytes;
 		});
+	}
+
+	/**
+	 * Save the machine so that the next visit goes on from here. It resolves
+	 * when nothing has written to the disk for `calm` ms after the save. A guest
+	 * that writes all the time makes it reject after `tries` saves.
+	 */
+	async secure(calm = 1500, tries = 5): Promise<void> {
+		for (let i = 0; i < tries; i++) {
+			this.#plan.wrote(await this.keep());
+			await new Promise((r) => setTimeout(r, calm));
+			if ((await this.#live().refresh()).saved) return;
+		}
+		throw new CodedError("snapshot-old", `the guest wrote to its disk after each of ${tries} saves`);
 	}
 
 	/** Save the machine and give its memory back. If it cannot be saved, it runs on and this rejects. */
@@ -417,8 +417,7 @@ export class Session extends EventTarget {
 			this.#set("saving");
 			let ready = false;
 			try {
-				await this.#storeScreen();
-				await this.#ops.suspend();
+					await this.#ops.suspend();
 				ready = true;
 				await m.suspend();
 				this.#set("asleep");
@@ -448,6 +447,15 @@ export class Session extends EventTarget {
 				await this.#failed(faultOf(e));
 			}
 		});
+	}
+
+	/**
+	 * The page ends. If the last save is not as new as the guest, one is made
+	 * now, in the time that a browser gives a page for its end. If that is too
+	 * short, the next visit is a start from the disk.
+	 */
+	saveNow(ms: number): boolean {
+		return !!this.machine && ["running", "saving"].includes(this.state) && this.system.abilities.includes("save") && this.machine.saveNow(ms);
 	}
 
 	/** Write the machine to a file, while it runs. */

@@ -8,8 +8,7 @@
 //   machines/ID/release.json    the release that it starts with
 //   machines/ID/previous.json   the one before, until the new one has reached a prompt
 //   machines/ID/disks/          disk/
-//   machines/ID/ram/            the saved memory (mem/)
-//   machines/ID/screen
+//   machines/ID/ram/            the saved memory, with the text of the terminal (mem/)
 //
 // The files are beside the disks, in their storage bucket (disk/, place.ts). A machine is there when
 // its record says "ready". A directory without such a record is work that was
@@ -39,6 +38,8 @@ export interface MachineRecord {
 	refused: Digest | null;
 	/** The size of memory that the user asked for; null: that of the system. */
 	memoryMiB: number | null;
+	/** How many visits went on from the saved memory, and how many started from the disk. */
+	visits: { resumed: number; started: number };
 	/** What really started, from the guest itself. */
 	started: { at: number; kernel: string | null; cpus: number | null; memoryMiB: number | null } | null;
 }
@@ -143,7 +144,7 @@ export class Machines {
 		const id = o.id ?? newId(), text = JSON.stringify(o.release), now = this.#now();
 		const r: MachineRecord = {
 			format: 1, id, state: "making", created: now, used: now, mac: newMac(), parent: o.parent ?? null, system: o.system,
-			release: await digestOf(new TextEncoder().encode(text)), previous: null, refused: null, memoryMiB: o.memoryMiB ?? null, started: null,
+			release: await digestOf(new TextEncoder().encode(text)), previous: null, refused: null, memoryMiB: o.memoryMiB ?? null, visits: { resumed: 0, started: 0 }, started: null,
 		};
 		await this.#write(id, "release.json", text);
 		await this.save(r);
@@ -173,9 +174,10 @@ export class Machines {
 		return out;
 	}
 
-	/** The new release reached the prompt. */
-	async proven(r: MachineRecord, started: MachineRecord["started"]): Promise<MachineRecord> {
-		const out: MachineRecord = { ...r, state: "ready", used: this.#now(), previous: null, started };
+	/** The guest has answered after a start. So its release is good for this machine. */
+	async proven(r: MachineRecord, resumed: boolean, started: MachineRecord["started"]): Promise<MachineRecord> {
+		const { visits: v } = r, visits = { resumed: v.resumed + (resumed ? 1 : 0), started: v.started + (resumed ? 0 : 1) };
+		const out: MachineRecord = { ...r, state: "ready", used: this.#now(), previous: null, visits, started };
 		await this.save(out);
 		if (r.previous) await (await this.#dir(r.id)).removeEntry("previous.json").catch(() => {});
 		return out;
@@ -189,13 +191,6 @@ export class Machines {
 		const out: MachineRecord = { ...r, release: r.previous, previous: null, refused: r.release };
 		await this.save(out);
 		return out;
-	}
-
-	async screen(id: MachineId): Promise<string> {
-		return await this.#read(id, "screen") ?? "";
-	}
-	async keepScreen(id: MachineId, text: string): Promise<void> {
-		await this.#write(id, "screen", text);
 	}
 
 	/** Delete a machine. The record goes first: from then on it is not there. */

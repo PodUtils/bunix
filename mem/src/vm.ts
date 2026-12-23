@@ -18,7 +18,7 @@ import { CHUNK } from "./chunkstore.ts";
 import { Codec } from "./codec.ts";
 import { opfsDir, openWait } from "./files.ts";
 import { CodedError, faultOf, type Fault } from "./codes.ts";
-import { disksDiffer, goodElsewhere, metaMatches, snapshotMatches, type Differs, type GuardedDisk, type Match, type MachineNow, type MachineSource, type SnapMeta } from "./guard.ts";
+import { disksDiffer, goodElsewhere, metaMatches, snapshotMatches, type Differs, type GuardedDisk, type PageState, type Match, type MachineNow, type MachineSource, type SnapMeta } from "./guard.ts";
 import { CachedImage, httpSource, type ImageSource, type ImageStats } from "./image.ts";
 import { fetchRest } from "./prefetch.ts";
 import { GuestLink } from "./netlink.ts";
@@ -50,6 +50,8 @@ export interface VmConfig {
 		url?: string;
 		ramMiB?: number;
 		idleMs?: number;
+		/** Keep a list of all reads (CachedImage.trace). */
+		trace?: boolean;
 	};
 	/** The writable disk. */
 	data?: { name: string; sizeMiB?: number };
@@ -105,6 +107,8 @@ export interface BootReport {
 	openMs: number;
 	load?: LoadStats;
 	savedAt?: number;
+	/** After a resume: the page at the time of the save. */
+	page?: PageState;
 }
 
 export interface FreezeReport extends SaveStats {
@@ -152,8 +156,8 @@ export class ResumeError extends CodedError {
 
 const MiB = 1048576;
 const wall = () => performance.timeOrigin + performance.now();
-const b64 = (u: Uint8Array) => btoa(String.fromCharCode(...u));
-const unb64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+export const b64 = (u: Uint8Array) => btoa(String.fromCharCode(...u));
+export const unb64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 
 /** The cached image as a disk of the SDK. */
 function imageDisk(im: CachedImage): BlockDevice {
@@ -219,6 +223,7 @@ export class Vm {
 		this.#disks = parts.disks;
 		this.#savedMeta = parts.saved;
 		this.#others = parts.others;
+		this.#at = { traffic: 0, t: performance.now(), idle: this.#idleMs() };
 		this.#link = parts.link;
 		this.#peak = (report.load?.pages ?? 0) * 4096;
 		this.#tick = setInterval(() => void this.#sample(), 1000);
@@ -246,6 +251,7 @@ export class Vm {
 			cfg.data ? openData(cfg, log) : null,
 			hooks.moreDisks?.(cfg, log) ?? [],
 		]);
+		if (image && cfg.image!.trace) image.trace = [];
 		const link = port ? new GuestLink(port, unhex(cfg.mac ?? "52:54:00:12:34:56")) : null;
 		const distro = image ? await DistroDisk.open(imageDisk(image), { name: "image", sha256: /^[0-9a-f]{64}$/.test(cfg.image!.sha256) ? cfg.image!.sha256 : undefined, log }) : undefined;
 		const cpus = cfg.boot.cpus ?? 1;
@@ -299,7 +305,7 @@ export class Vm {
 				...(cfg.packs?.length ? { packs: { packs: cfg.packs } } : {}),
 			});
 			kernel.onOutput((b) => first?.(b));
-			const report: BootReport = { how, why: m.ok ? undefined : { code: m.code, detail: m.detail }, ms: performance.now() - t0, openMs, load, savedAt };
+			const report: BootReport = { how, why: m.ok ? undefined : { code: m.code, detail: m.detail }, ms: performance.now() - t0, openMs, load, savedAt, page: how === "resumed" && m.ok ? m.meta.page : undefined };
 			const vm = new Vm(cfg, kernel, report, { snap, image, data, more, link, disks, saved: how === "resumed" && m.ok ? m.meta : null, others });
 			void kernel.exited.then(() => (first = null));
 			hooks.started?.(vm);
@@ -309,6 +315,22 @@ export class Vm {
 			if (how === "resumed") snap.clear();
 			throw new ResumeError(faultOf(e), { cause: e });
 		}
+	}
+
+	/** Bytes that went in or out of the console. */
+	traffic = 0;
+	/** The guest at the last save: its traffic, the time, and its idle time. */
+	#at = { traffic: 0, t: 0, idle: 0 };
+
+	#idleMs(): number {
+		const s = this.kernel.kernel.stats;
+		return s.idleMs + (s.idleFrom ? performance.now() - s.idleFrom : 0);
+	}
+
+	/** The last save is as good as a new one: the disks are as they were, and since then the guest only waited. */
+	get asSaved(): boolean {
+		const worked = performance.now() - this.#at.t - (this.#idleMs() - this.#at.idle);
+		return this.#isSaved() && this.traffic === this.#at.traffic && worked < 500;
 	}
 
 	/** Run `fn` as a session: a program of the host in the guest, which a freeze would cut off. */
@@ -340,8 +362,7 @@ export class Vm {
 	}
 
 	async #sample(): Promise<void> {
-		const s = this.kernel.kernel.stats, now = performance.now(), frames = this.#link?.frames ?? 0;
-		const idle = s.idleMs + (s.idleFrom ? now - s.idleFrom : 0);
+		const now = performance.now(), frames = this.#link?.frames ?? 0, idle = this.#idleMs();
 		const dt = now - this.#last.t;
 		if (dt >= 100) {
 			this.#busy = Math.min(1, Math.max(0, 1 - (idle - this.#last.idle) / dt));
@@ -393,7 +414,7 @@ export class Vm {
 	 * `keepCaches`: save the page cache of the guest too, for a machine that
 	 * others start.
 	 */
-	async freeze(signal?: AbortSignal, keepCaches = false): Promise<FreezeReport> {
+	async freeze(signal?: AbortSignal, keepCaches = false, page?: () => PageState): Promise<FreezeReport> {
 		if (this.frozen) throw new CodedError("state", "the machine is frozen");
 		const t0 = performance.now();
 		// The kernel cannot park a stopped program: it would hold the whole
@@ -405,7 +426,7 @@ export class Vm {
 		for (let tries = 1; ; tries++) {
 			await this.#link?.pause();
 			try {
-				return await this.#freezeOnce(t0, tries, signal, keepCaches);
+				return await this.#freezeOnce(t0, tries, signal, keepCaches, page);
 			} catch (e) {
 				this.#link?.resume();
 				this.#snap.clear();
@@ -423,7 +444,7 @@ export class Vm {
 		}
 	}
 
-	#freezeOnce(t0: number, tries: number, signal: AbortSignal | undefined, keepCaches: boolean): Promise<FreezeReport> {
+	#freezeOnce(t0: number, tries: number, signal: AbortSignal | undefined, keepCaches: boolean, page?: () => PageState): Promise<FreezeReport> {
 		return new Promise((resolve, reject) => {
 			let report: FreezeReport;
 			this.kernel.snapshot({
@@ -433,7 +454,7 @@ export class Vm {
 					const { memory, freeMap, freeBytes: _, load: _l, input, ...host } = s;
 					const meta: SnapMeta = {
 						version: 2, kernelId: this.#cfg.kernelId, abi: this.#cfg.abi, cpus: this.#cfg.boot.cpus ?? 1, memoryBytes: memory.byteLength,
-						savedAt: Date.now(), disks: s.disks, host: { ...host, input: b64(input) },
+						savedAt: Date.now(), disks: s.disks, host: { ...host, input: b64(input) }, page: page?.(),
 					};
 					const stop = signal ? AbortSignal.any([given, signal]) : given;
 					const saved = await this.#snap.save(memory, freeMap, meta, stop);
@@ -459,6 +480,7 @@ export class Vm {
 	thaw(): void {
 		if (!this.frozen) throw new CodedError("state", "the machine is not frozen");
 		this.frozen = false;
+		this.#at = { traffic: this.traffic, t: performance.now(), idle: this.#idleMs() };
 		this.#hold!("continue");
 		this.#hold = null;
 		this.#link?.resume();

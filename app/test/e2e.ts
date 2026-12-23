@@ -116,7 +116,7 @@ await main({
 
 	/** Compactions, saves and sleep while a job runs. */
 	job: { async run(x) {
-		const t = await x.first(`globalThis.bunixTest = { session: { times: { sleepAfter: 2000, quietHidden: 1000, everyHidden: 4000 } } }; ${HIDE}`);
+		const t = await x.first(`globalThis.bunixTest = { session: { times: { sleepAfter: 2000, quietHidden: 1000 } } }; ${HIDE}`);
 		await t.waitRunning();
 		await t.waitText(PROMPT);
 		await t.must(COUNTER);

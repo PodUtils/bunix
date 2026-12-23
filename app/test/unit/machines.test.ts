@@ -11,10 +11,8 @@ test("two machines share no place, no lock and no network address", async () => 
 	const m = new Machines(asRoot(new MemDir())), { release: r } = await release();
 	const a = await m.create({ release: r, system: "test" }), b = await m.create({ release: r, system: "test" });
 	for (const get of [(x: typeof a) => x.id, (x) => x.mac, (x) => ramPath(x.id), (x) => lockName(x.id)] as ((x: typeof a) => string)[]) assert.notEqual(get(a), get(b));
-	await m.keepScreen(a.id, "one");
-	assert.deepEqual([await m.screen(a.id), await m.screen(b.id)], ["one", ""]);
-	await m.proven(a, started);
-	await m.proven(b, started);
+	await m.proven(a, false, started);
+	await m.proven(b, false, started);
 	await m.remove(a.id);
 	assert.deepEqual((await m.list()).map((x) => x.id), [b.id]);
 });
@@ -24,7 +22,7 @@ test("a machine is there only when it was ready once, and a cut creation is remo
 	m.onRemove = async (id) => void gone.push(id);
 	const a = await m.create({ release: r, system: "test" }), b = await m.create({ release: r, system: "test" }), busy = await m.create({ release: r, system: "test" });
 	assert.deepEqual(await m.list(), []);
-	await m.proven(a, started);
+	await m.proven(a, false, started);
 	// Another tab makes `busy` now.
 	await m.sweep(async (id, work) => { if (id !== busy.id) await work(); });
 	assert.deepEqual(gone, [b.id]);
@@ -34,7 +32,7 @@ test("a machine is there only when it was ready once, and a cut creation is remo
 
 test("a new release is proven, or the old one comes back and the new one is not tried again", async () => {
 	const m = new Machines(asRoot(new MemDir())), one = await release(), two = await release({ kernel: "kernel 2" });
-	const a = await m.proven(await m.create({ release: one.release, system: "test" }), started);
+	const a = await m.proven(await m.create({ release: one.release, system: "test" }), false, started);
 	let t = await m.tryRelease(a, two.release);
 	assert.deepEqual([t.release, t.previous], [two.name, one.name]);
 	assert.deepEqual([...await m.needs()].sort(), [...new Set([one.name, two.name, ...Object.keys(one.release.parts), ...Object.keys(two.release.parts)])].sort(), "both releases are kept during the trial");
@@ -43,14 +41,14 @@ test("a new release is proven, or the old one comes back and the new one is not 
 	t = await m.goBack((await m.get(a.id))!);
 	assert.deepEqual([t.release, t.previous, t.refused], [one.name, null, two.name]);
 	assert.equal((await m.release(a.id))?.title, "kernel 1");
-	t = await m.proven(await m.tryRelease(t, two.release), started);
+	t = await m.proven(await m.tryRelease(t, two.release), false, started);
 	assert.deepEqual([t.release, t.previous], [two.name, null]);
 	assert.equal(await m.release(a.id, "previous"), null);
 });
 
 test("two trials in a row keep the release that worked", async () => {
 	const m = new Machines(asRoot(new MemDir())), one = await release(), two = await release({ kernel: "2" }), three = await release({ kernel: "3" });
-	const a = await m.proven(await m.create({ release: one.release, system: "test" }), started);
+	const a = await m.proven(await m.create({ release: one.release, system: "test" }), false, started);
 	await m.tryRelease(await m.tryRelease(a, two.release), three.release);
 	assert.equal((await m.goBack((await m.get(a.id))!)).release, one.name);
 });

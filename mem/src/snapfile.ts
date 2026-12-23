@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: 0BSD
-// The saved machine: the pages in use, compressed, and the host state that
-// belongs to them. It is in two files, and a save never writes over the one
-// before it. A cut leaves the old save or the new one.
-// Two head slots point to a full save and its later changes (snaphead.ts).
-// Each part contains page frames followed by its metadata (snapframes.ts).
-// A new full save goes to the other file.
+// The saved machine: the pages in use, compressed, and the host state that belongs to them. It is in two files, and a save never writes over
+// the one before it. A cut leaves the old save or the new one. Two head slots point to a full save and its later changes (snaphead.ts).
+// Each part contains page frames followed by its metadata (snapframes.ts). A new full save goes to the other file.
 // Save order:
 //   1. the frames and the meta block, after all that the current head names
 //      or in the other file, then flush
@@ -23,13 +20,9 @@
 //     (FileDir.syncNames), it gets a new head that says so. The memory of the
 //     guest does not go away before that.
 //
-// The head has the hash of all page hashes, made from the guest's memory at
-// the save. A load makes it again from the pages that it wrote. So a mix of
-// two saves, or a page that another part of the program changed on its way,
-// is never a machine.
-//
-// Pages are compared by an XXH64, not byte for byte. The chance that a save
-// takes a changed page for an old one is about 1e-15.
+// The head has the hash of all page hashes, made from the guest's memory at the save. A load makes it again from the pages that it wrote.
+// So a mix of two saves, or a page that another part of the program changed on its way, is never a machine.
+// Pages are compared by an XXH64, not byte for byte. The chance that a save takes a changed page for an old one is about 1e-15.
 
 import type { Codec } from "./codec.ts";
 import { PAGE } from "./codec.ts";
@@ -95,7 +88,6 @@ export class SnapFile {
 		this.codec = codec;
 		this.#files = files;
 		this.#scan();
-		this.#measureBytes();
 		this.#named = this.#saves.some((s) => s.head.named);
 		this.#syncNames = syncNames;
 		this.#names = this.#named ? Promise.resolve(true) : this.#name();
@@ -144,21 +136,18 @@ export class SnapFile {
 		const p = this.#queue.then(() => {
 			if (this.#closed) throw new Error("the files of the saves are closed");
 			return fn();
-		}).finally(() => { if (!this.#closed) this.#measureBytes(); });
+		});
 		this.#queue = p.catch(() => {}).then(() => void this.#busy--);
 		return p;
 	}
 
 	get storedBytes(): number {
-		return this.#storedBytes;
-	}
-
-	#measureBytes(): void {
 		try {
 			this.#storedBytes = this.#files.reduce((n, f) => n + f.getSize(), 0);
 		} catch {
-			// A statistics read must not change the result of a save.
+			// The files are closed, or another save opens them: the last number stays.
 		}
+		return this.#storedBytes;
 	}
 
 	get #cur(): Save | undefined {

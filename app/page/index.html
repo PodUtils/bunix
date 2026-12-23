@@ -1,5 +1,4 @@
-<!doctype html>
-<!-- SPDX-License-Identifier: 0BSD -->
+<!doctype html><!-- SPDX-License-Identifier: 0BSD -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -25,6 +24,7 @@
 	</section>
 
 	<section id="setup" aria-label="Setup"></section>
+
 	<section id="home" aria-labelledby="home-title"></section>
 
 	<section id="steps" class="card" aria-live="polite">
@@ -81,7 +81,7 @@
 	<ul class="menu">
 		<li><button data-do="programs">Add or remove programs</button><span>Your Linux keeps running, and your files stay as they are.</span></li>
 		<li><button data-do="save">Save to a file</button><span>Keep a copy of all your Linux files and programs in one file.</span></li>
-		<li id="recipe-choice"><button data-do="recipe">Save the setup file</button><span>Save the choices for setting up another Linux. For a backup of your files, choose “Save to a file”. <span id="recipe-manual">This system can’t list packages you installed by hand.</span></span></li>
+		<li id="recipe-choice"><button data-do="recipe" aria-describedby="recipe-help">Save the setup file</button><span id="recipe-help">Save the choices for setting up another Linux. For a backup of your files, choose "Save to a file". <span id="recipe-manual">This system can't list packages you installed by hand.</span></span></li>
 		<li><button data-do="open">Open a saved copy</button><span>You can use both copies in this browser. Your current Linux and its files stay here.</span></li>
 		<li><button data-do="relay">Change internet settings</button><span>Choose how your Linux connects to the internet.</span></li>
 		<li><button data-do="memory">Change memory limit</button><span>Give large programs more memory.</span></li>
@@ -97,7 +97,7 @@
 
 <dialog id="d-relay">
 	<h2>Internet settings for your Linux</h2>
-	<p>This browser needs help to make some internet connections. A relay is a server that makes those connections to the internet. It can see which servers your Linux connects to. It can also read any text you send or receive over those connections without encryption.</p>
+	<p>This browser needs help to make some internet connections. A relay is a server that makes those connections for your Linux. It can see which servers your Linux connects to. It can also read any text you send or receive over those connections without encryption.</p>
 	<p id="relay-none" class="quiet"></p>
 	<label for="relay">Enter your own relay address if you have one. The relay must support Wisp. You can leave this blank.</label>
 	<input id="relay" type="text" placeholder="wss://relay.example/" autocomplete="off" spellcheck="false">
@@ -117,15 +117,14 @@
 <dialog id="d-save">
 	<h2>Save your Linux to a file</h2>
 	<ul class="choices">
-		<li><label><input type="radio" name="save" id="save-whole"> Include the whole system, <span id="save-whole-size"></span></label><p class="quiet">You can open this copy on any bunix site that offers this kind of Linux, even when this version is long gone.</p></li>
+		<li><label><input type="radio" name="save" id="save-whole"> Include the whole system, <span id="save-whole-size"></span></label><p class="quiet">You can open this copy on any bunix site that offers this kind of Linux, even when this version is long gone.</p><p class="quiet" id="save-wait">This browser doesn't have the whole system yet. You can choose this option once it's all here.</p></li>
 		<li><label><input type="radio" name="save" id="save-small"> Include only my files and programs, <span id="save-small-size"></span></label><p class="quiet">To open this copy, you'll need a site that still has this version of the system.</p></li>
 	</ul>
-	<p class="quiet" id="save-wait">This browser doesn't have the whole system yet. You can choose the whole system once it's all here.</p>
 	<p class="row"><button id="save-ok" class="main">Save to a file</button> <button value="close" class="plain">Cancel</button></p>
 </dialog>
 
 <dialog id="d-ask" aria-labelledby="ask-title" aria-describedby="ask-text">
-	<h2 id="ask-title"></h2>
+	<h2 id="ask-title" style="overflow-wrap:anywhere"></h2>
 	<p id="ask-text"></p>
 	<p class="row"><button id="ask-yes" class="main"></button> <button value="close" class="plain">Cancel</button></p>
 </dialog>

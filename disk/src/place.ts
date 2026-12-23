@@ -24,7 +24,14 @@ interface Bucket {
 }
 type WithBuckets = Navigator & { storageBuckets?: { open(name: string): Promise<Bucket> } };
 
-const bucket = async (): Promise<Bucket | null> => await (navigator as WithBuckets).storageBuckets?.open(BUCKET) ?? null;
+/**
+ * The bucket. It stays here until this thread ends: Chromium (159 and 161)
+ * never settles the promise of getDirectory() if the garbage collector takes
+ * the bucket during the call.
+ */
+let opened: Bucket | null = null;
+
+const bucket = async (): Promise<Bucket | null> => opened ??= await (navigator as WithBuckets).storageBuckets?.open(BUCKET) ?? null;
 
 async function walk(root: FileSystemDirectoryHandle, path: string, create: boolean): Promise<FileSystemDirectoryHandle> {
 	let dir = root;

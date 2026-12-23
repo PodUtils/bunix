@@ -8,7 +8,7 @@ import { Flusher } from "./flusher.ts";
 import { SUPER } from "./format.ts";
 
 /**
- * The file handles in use. Chromium 159 never settles the promise of
+ * The file handles in use. Chromium (159 and 161) never settles the promise of
  * createSyncAccessHandle() if the garbage collector takes the
  * FileSystemFileHandle first, and nothing else in this module refers to it
  * during the wait. A file stays here until its access handle is closed.

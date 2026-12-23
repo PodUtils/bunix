@@ -112,7 +112,7 @@ async function hostHasSpace(): Promise<{ ms: number; error: string }> {
 const settle = async (d: SegDisk) => { while (await d.maintain(true)); };
 
 const checks: Record<string, () => Promise<unknown>> = {
-	/** Chromium 159 never completes an open whose file handle was collected. */
+	/** Chromium never completes an open whose file handle was collected. */
 	async "open all files during garbage collection"() {
 		must(gc, "start the browser with --js-flags=--expose-gc");
 		const n = 512, d = await fresh("gc", 64 * MIB, MIB, { batch: n });
@@ -135,6 +135,22 @@ const checks: Record<string, () => Promise<unknown>> = {
 		for (const f of files) f.close();
 		be.end?.();
 		return { files: n, collections: rounds, ms: Math.round(performance.now() - t) };
+	},
+
+	/** The same for each other object that a start uses. Each start has its own thread, because a thread keeps its bucket. */
+	async "start the disk during garbage collection"() {
+		must(gc, "start the browser with --js-flags=--expose-gc");
+		const starts = 40;
+		let collections = 0;
+		for (let i = 0; i < starts; i++) {
+			const w = new Worker("/test/browser/start-worker.ts", { type: "module" });
+			collections += await new Promise<number>((done, fail) => {
+				w.onmessage = ({ data }) => data.error ? fail(new Error(`start ${i}: ${data.error}`)) : done(data.rounds);
+				w.onerror = (e) => fail(new Error(e.message));
+			});
+			w.terminate();
+		}
+		return { starts, collections };
 	},
 
 	async "a flush runs on the other thread"() {

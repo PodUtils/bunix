@@ -30,9 +30,19 @@ function main(): void {
 	/**
 	 * Open files, the least recently used first. The log is in one file for a
 	 * long time, so few are sufficient. The file handle stays here while its
-	 * access handle opens: Chromium 159 does not complete the open without it.
+	 * access handle opens: Chromium does not complete the open without it.
 	 */
 	const files = new Map<number, { file: FileSystemFileHandle; access: Promise<Access> }>(), most = 4;
+	/** Files whose open is not complete: a close can come before that and take the file from the map. */
+	const opening = new Set<FileSystemFileHandle>();
+	const open = async (file: FileSystemFileHandle): Promise<Access> => {
+		opening.add(file);
+		try {
+			return await (file as unknown as Openable).createSyncAccessHandle({ mode: "readwrite-unsafe" });
+		} finally {
+			opening.delete(file);
+		}
+	};
 	const drop = async (key: number): Promise<void> => {
 		const f = files.get(key);
 		files.delete(key);
@@ -43,7 +53,7 @@ function main(): void {
 	};
 	scope.onmessage = async ({ data: { id, key, file, close } }) => {
 		if (close) return drop(key).then(() => say(id, null));
-		const f = files.get(key) ?? { file: file!, access: (file as unknown as Openable).createSyncAccessHandle({ mode: "readwrite-unsafe" }) };
+		const f = files.get(key) ?? { file: file!, access: open(file!) };
 		files.delete(key);
 		files.set(key, f);
 		for (const k of files.keys()) if (files.size > most) void drop(k);

@@ -17,7 +17,7 @@ import { serve } from "./server.ts";
 /** Runs in the page: persist() of a bucket is not in a worker. The answer depends on the browser; an error is a failure. */
 const PERSIST = "the page asks to keep the disks";
 const NAMES = [
-	"open all files during garbage collection", "a flush runs on the other thread", "one owner", "the space goes back to the browser",
+	"open all files during garbage collection", "start the disk during garbage collection", "a flush runs on the other thread", "one owner", "the space goes back to the browser",
 	"export and import through the page's channel", "a disk is found where it is", PERSIST, "a full host",
 ];
 const { values: v, positionals } = parseArgs({ allowPositionals: true, options: { small: { type: "boolean" } } });

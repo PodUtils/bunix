@@ -12,6 +12,8 @@ import { MAX_SLOTS, UNIT, UNIT_BITS, segName } from "./format.ts";
 const FREE = 0, USED = 1;
 /** Empty segments to keep open: one for the log and one for the collector. */
 const READY = 2;
+/** With fewer free files than this, make new ones: durable names take up to a second. */
+const EARLY = 4;
 
 export interface PoolOptions {
 	/** Files to add when the pool has no free segment. */
@@ -46,6 +48,7 @@ export class Segments {
 	#opening = new Map<number, Promise<SyncFile>>();
 	#ready: number[] = [];
 	#preparing: Promise<void> | null = null;
+	#extending: Promise<void> | null = null;
 	/** Segments that can have old content although they are free. */
 	#suspect = new Set<number>();
 	closed = false;
@@ -143,7 +146,7 @@ export class Segments {
 			let s = 0;
 			while (s < this.count && (this.state[s] !== FREE || this.#ready.includes(s))) s++;
 			if (s === this.count) {
-				await this.extend(this.opts.batch);
+				await this.#more();
 				continue;
 			}
 			// First, so that sweep() does not touch this segment while it opens.
@@ -153,6 +156,14 @@ export class Segments {
 			this.#ready.push(s);
 			this.release(s);
 		}
+		let free = 0;
+		for (let s = 0; s < this.count; s++) if (this.state[s] === FREE) free++;
+		if (free < Math.min(EARLY, this.opts.batch) && this.count < MAX_SLOTS && !this.closed) this.#more().catch(() => {});
+	}
+
+	/** Add files, once for all callers. */
+	#more(): Promise<void> {
+		return this.#extending ??= this.extend(this.opts.batch).finally(() => { this.#extending = null; });
 	}
 
 	/** Add n files to the pool. A file gets data only after its name is durable. */

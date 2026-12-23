@@ -82,6 +82,8 @@ export class Store {
 	sinceCkpt = 0;
 	/** The newest flush on a different thread, until it is complete. */
 	#later: Promise<unknown> | null = null;
+	/** A flush on a different thread failed. The host can say that the next one is good, but the data is lost: no flush completes again. */
+	#lost: unknown = null;
 	readonly stats: LogStats = { guestBytes: 0, fileBytes: 0, copyBytes: 0, ckptBytes: 0, fileWrites: 0, fileFlushes: 0, records: 0, trims: 0, checkpoints: 0, reclaimed: 0 };
 
 	constructor(segs: Segments, c: Codec, sup: Super, superFile: SyncFile) {
@@ -271,6 +273,7 @@ export class Store {
 	/** Flush the log and the copies on a different thread, so that flushLog() and flushCold() have little to do after it. */
 	flushAllLater(): Promise<unknown> | null {
 		this.drain(this.cold);
+		this.drain(this.log);
 		const waits = this.#flushLater(this.segs.coldDirty), log = this.flushLogLater();
 		if (log) waits.push(log);
 		return waits.length ? Promise.all(waits) : null;
@@ -278,6 +281,7 @@ export class Store {
 
 	#flushLater(set: Set<number>): Promise<unknown>[] {
 		const { flushing } = this.segs, waits: Promise<unknown>[] = [];
+		if (this.#lost) throw this.#lost;
 		for (const s of set) {
 			const f = this.segs.get(s)!;
 			this.stats.fileFlushes++;
@@ -287,11 +291,14 @@ export class Store {
 				continue;
 			}
 			flushing.set(s, (flushing.get(s) ?? 0) + 1);
-			waits.push(f.flushLater().then(() => {
+			const wait = f.flushLater().then(() => {
 				const n = flushing.get(s)! - 1;
 				if (n) flushing.set(s, n);
 				else flushing.delete(s);
-			}));
+			});
+			// The caller can have an error of its own before it waits for this one.
+			wait.catch((e) => { this.#lost ??= e; });
+			waits.push(wait);
 		}
 		return waits;
 	}
@@ -303,6 +310,7 @@ export class Store {
 	}
 
 	#flush(set: Set<number>): void {
+		if (this.#lost) throw this.#lost;
 		for (const s of set) {
 			this.segs.get(s)!.flush();
 			this.stats.fileFlushes++;

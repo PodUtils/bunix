@@ -103,6 +103,20 @@ test("an I/O error stops the writes for ever, with one report", async () => {
 	assert.deepEqual(events, [{ type: "error", error: bad }]);
 });
 
+test("an error of a flush on the other thread is never lost", async () => {
+	const { d } = await fresh(), bad = Object.assign(new Error("lost"), { name: "InvalidStateError" });
+	const f = d.store.log.file! as { flushLater?: () => Promise<void> };
+	f.flushLater = async () => { throw bad; };
+	await d.write(0, [dataOf(1, 0, 1)]);
+	const p = d.flush() as Promise<void>;
+	delete f.flushLater;
+	await assert.rejects(p, bad);
+	// The host says now that all is well.
+	assert.throws(() => d.store.flushLog(), bad);
+	await assert.rejects(async () => d.flush(), bad);
+	await assert.rejects(async () => d.write(0, [dataOf(2, 0, 1)]), bad);
+});
+
 test("host flushes for each guest flush", async () => {
 	const { d } = await fresh(), flushes = async (fn: () => unknown) => {
 		const n = d.info().fileFlushes!;

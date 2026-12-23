@@ -19,7 +19,8 @@
 // One first visit, then 20 later ones, each with a new process of the browser
 // and a cold file cache, with or without a network. The value is the time from
 // the page load to an answered command. The table splits it: the page until the
-// machine starts, the kernel, systemd, and the rest until the prompt.
+// machine starts, and from there to the prompt, with the parts that the guest
+// itself reports for its kernel and systemd.
 //
 // The times are of the clock of this host, from the mouse event to the frame
 // that shows the answer. The browser is headless.
@@ -32,7 +33,7 @@ import { hostInfo, now, sleep } from "./lib/host.mjs";
 import { Line } from "./lib/line.mjs";
 import { PROFILES } from "./lib/profiles.mjs";
 import { median, quantile } from "./lib/stats.mjs";
-import { cleanUp, dropCache, keepAway, lockFile, programVersion, remove, watch } from "./lib/system.mjs";
+import { cleanUp, dropCache, guard, keepAway, lockFile, programVersion, remove, watch } from "./lib/system.mjs";
 
 const PROMPT = "/[$#] ?$/";
 /** The text of the terminal, without empty lines at its end. */
@@ -169,7 +170,7 @@ async function visit({ env, dataDir, url, line: options, first, work }) {
 async function loaded(line, host, t0) {
 	for (const end = now() + 600_000; now() < end; await sleep(500)) {
 		const c = line.hosts.get(host);
-		if (now() - (c?.lastAt ?? t0) > 10_000) return { allMs: c.lastAt - t0, allBytes: c.down };
+		if (now() - (c?.lastAt ?? t0) > 10_000) return { allMs: (c?.lastAt ?? t0) - t0, allBytes: c?.down ?? 0 };
 	}
 	return { allMs: null, allBytes: line.hosts.get(host)?.down };
 }
@@ -216,7 +217,7 @@ async function returns(env, url, { n, offline }, visits) {
 	}));
 	for (let i = 0; i < n; i++) {
 		await dropCache(dataDir);
-		visits.push(await one(false, async ({ page }) => {
+		const later = one(false, async ({ page }) => {
 			const how = (await command(page, "echo V${KEEP}V")).output.includes("VmemoryV") ? "went on" : "booted";
 			const fileKept = (await command(page, "cat ~/note")).output.trim() === "kept";
 			// The guest tells how its own boot divides: kernel, systemd.
@@ -228,21 +229,24 @@ async function returns(env, url, { n, offline }, visits) {
 			if (how === "booted") await command(page, "KEEP=memory");
 			await sleep(QUIET_MS);
 			return { how, fileKept, guest: { text, kernel: part("kernel"), userspace: part("userspace") } };
-		}, { offline }));
+		}, { offline });
+		visits.push(await later.catch((e) => ({ error: e.message.split("\n")[0].slice(0, 300) })));
 	}
 	await remove(dataDir);
 }
 
 function returnsReport({ url, site, visits, error, offline }) {
-	const later = visits.slice(1);
+	const tried = visits.slice(1);
+	const later = tried.filter((v) => !v.error);
 	const readyAt = (v) => Number(/^(\d+) ready: /m.exec(v.log.join("\n"))?.[1] ?? NaN);
-	let md = `## ${url}, build ${site?.build}: ${later.length} later visits${offline ? " without a network" : ""}\n\n| | visits | page load to answer, s | page until the machine starts, s | kernel, s | systemd, s | prompt after the machine started, s |\n| --- | --- | --- | --- | --- | --- | --- |\n`;
+	let md = `## ${url}, build ${site?.build}: ${later.length} good of ${tried.length} later visits${offline ? " without a network" : ""}\n\n| | visits | page load to answer, s | page until the machine starts, s | from there to the prompt, s | a part of it: kernel, s | a part of it: systemd, s |\n| --- | --- | --- | --- | --- | --- | --- |\n`;
 	for (const how of ["went on", "booted"]) {
 		const v = later.filter((x) => x.how === how);
 		const c = (f) => cell(v.map(f).filter(Number.isFinite), s);
-		md += `| ${how === "booted" ? "booted" : "went on from the saved memory"} | ${v.length} | ${c((x) => x.marks.answer)} | ${c(readyAt)} | ${how === "booted" ? c((x) => x.guest.kernel ?? NaN) : "-"} | ${how === "booted" ? c((x) => x.guest.userspace ?? NaN) : "-"} | ${c((x) => x.marks.prompt - readyAt(x))} |\n`;
+		md += `| ${how === "booted" ? "booted" : "went on from the saved memory"} | ${v.length} | ${c((x) => x.marks.answer)} | ${c(readyAt)} | ${c((x) => x.marks.prompt - readyAt(x))} | ${how === "booted" ? c((x) => x.guest.kernel ?? NaN) : "-"} | ${how === "booted" ? c((x) => x.guest.userspace ?? NaN) : "-"} |\n`;
 	}
 	md += `\nFile kept: ${later.filter((v) => v.fileKept).length} of ${later.length}.${error ? ` ERROR: ${error}` : ""}\n`;
+	for (const v of tried.filter((x) => x.error)) md += `* FAILED: ${v.error}\n`;
 	for (const l of new Set(later.flatMap((v) => v.log).filter((x) => / ready: /.test(x)).map((x) => x.replace(/^\d+ ready: /, "").replace(/, \d+ ms$/, "").replace(/generation \d+, not \d+/, "another generation")))) md += `* ${l}\n`;
 	return md;
 }
@@ -315,6 +319,7 @@ async function main() {
 	mkdirSync(out, { recursive: true });
 	const env = { chrome, profile, out, runDir: join(work, "run") };
 	const common = { schema: 1, session: started, url: o.url, profile: o.profile, host: hostInfo(), chrome: await programVersion(chrome) };
+	await guard();
 	if (profile.cpus) await keepAway(profile.cpus);
 	if (o.returns) {
 		const lock = await lockFile(o.lock ?? process.env.BENCH_LOCK ?? join(work, "bench.lock"));

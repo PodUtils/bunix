@@ -20,6 +20,7 @@ export async function work(c) {
 	};
 	// A job that fails is a result. The next job still runs.
 
+	await quiet("rm -f /tmp/summary.txt");
 	await job("csv", `python3 ${W}/report.py ${W}/sales.csv /tmp/summary.txt`, { verify: "cat /tmp/summary.txt && rm /tmp/summary.txt" });
 
 	// The files of /usr are not the same on two CPU types. So a second program
@@ -33,13 +34,13 @@ export async function work(c) {
 	});
 
 	const apt = `apt-get -qq -o Dir::Etc::sourcelist=${W}/repo.list -o Dir::Etc::sourceparts=/dev/null -o APT::Sandbox::User=root`;
-	await job("apt", `export DEBIAN_FRONTEND=noninteractive; ! command -v rg && ! command -v jq && ${apt} update && ${apt} install -y jq ripgrep tmux sqlite3 >/dev/null 2>&1 && rg --version | head -n 1 && tmux -V && sqlite3 :memory: "select 6*7" && echo "{\\"a\\":[1,2]}" | jq -c .a`, {
+	await job("apt", `export DEBIAN_FRONTEND=noninteractive; ! command -v rg && ! command -v jq && ! command -v tmux && ! command -v sqlite3 && ${apt} update && ${apt} install -y jq ripgrep tmux sqlite3 >/dev/null 2>&1 && rg --version | head -n 1 && tmux -V && sqlite3 :memory: "select 6*7" && echo "{\\"a\\":[1,2]}" | jq -c .a`, {
 		check: (s) => /^ripgrep .*\ntmux .*\n42\n\[1,2\]\n$/.test(s),
 		clean: `${apt} purge -y jq ripgrep tmux sqlite3 >/dev/null 2>&1; ${apt} autoremove -y >/dev/null 2>&1`,
 	});
 
 	const id = "-c user.name=bench -c user.email=bench@example.invalid";
-	await job("git", `rm -rf /root/clone && git clone -q --no-local ${W}/project.git /root/clone 2>/dev/null && cd /root/clone && sed -i s/redis/Redis/g README.md src/server.c && git add -A && git ${id} commit -qm change && git log --oneline | wc -l && git status --porcelain | wc -l`, {
+	await job("git", `rm -rf /root/clone && git clone -q --no-local ${W}/project.git /root/clone 2>/dev/null && cd /root/clone && sed -i s/redis/Redis/g README.md src/server.c && git add -A && git ${id} commit -qm change && git log --oneline | wc -l && s=$(git status --porcelain) && printf %s "$s" | wc -l`, {
 		verify: 'cd /root/clone && git rev-parse "HEAD^{tree}" && git fsck >/tmp/fsck 2>/dev/null && wc -l </tmp/fsck',
 	});
 

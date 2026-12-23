@@ -10,7 +10,7 @@ import { join } from "node:path";
 const U = "/root/unseen";
 const JOBS = {
 	// make also runs the tests: it packs and unpacks three files and compares.
-	c: { cmd: `cd ${U}/src && make clean >/dev/null && make >/tmp/make.log 2>&1 && ls -1 bzip2 libbz2.a && ./bzip2 -c words0 | ./bzip2 -dc | cmp - words0 && grep -c ^cmp /tmp/make.log`, answer: "bzip2\nlibbz2.a\n6\n" },
+	c: { cmd: `cd ${U}/src && make clean >/dev/null && make >/tmp/make.log 2>&1 && ls -1 bzip2 libbz2.a && ./bzip2 -c words0 >/tmp/words.bz2 && ./bzip2 -dc /tmp/words.bz2 >/tmp/words && cmp /tmp/words words0 && grep -c ^cmp /tmp/make.log`, answer: "bzip2\nlibbz2.a\n6\n" },
 	python: { cmd: `python3 ${U}/job.py ${U}/src/manual.xml`, answer: "e3701df81b82a3ac 1161 2277\n" },
 	git: { cmd: `sh ${U}/job.sh ${U}/src0 ${U}/repo`, answer: "1572\n 4 files changed, 299 insertions(+)\nc860581586097c8a77f7c898a2f54a8e2929bf01\n" },
 	node: { cmd: `node ${U}/job.mjs ${U}/src0`, answer: "b893de70bfa22ef2 42886 1185 31 Int32:314\n" },

@@ -123,7 +123,13 @@ export async function runOnce(target, names, options) {
 				await CHECKS[n].run(c);
 			}
 			result.guest = await target.guestStats?.().catch(() => null);
-			target.checkGuest?.(result.guest);
+			try {
+				target.checkGuest?.(result.guest);
+			} catch (e) {
+				// The target was not what its name says: no sample of this run counts.
+				for (const s of c.samples) s.failed ??= e.message;
+				throw e;
+			}
 			result.end = await target.stats();
 			await target.shutdown?.();
 			if (target.left) result.leftProcesses = target.left;

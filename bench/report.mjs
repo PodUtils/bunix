@@ -63,7 +63,7 @@ export function pairs(a, b) {
 	return [both.map((k) => a.rounds.get(k)), both.map((k) => b.rounds.get(k)), both];
 }
 
-export const ratioText = (r) => (r.n < LEAST_ROUNDS ? `${num(r.ratio)} (${r.n} rounds: too few for a claim)` : `${num(r.ratio)} [${num(r.low)}, ${num(r.high)}] ${r.verdict}`);
+export const ratioText = (r) => (Number.isNaN(r.ratio) ? r.verdict : r.n < LEAST_ROUNDS ? `${num(r.ratio)} (${r.n} rounds: too few for a claim)` : `${num(r.ratio)} [${num(r.low)}, ${num(r.high)}] ${r.verdict}`);
 
 /** The mean ratio of a fixed list of rows: one mean for each round, then the interval of the rounds. */
 function meanOf(checks, ids, base, t, title) {
@@ -98,7 +98,7 @@ function table(records, targets, base, noise) {
 		for (const t of others) {
 			const [a, b] = pairs(c.by[base], c.by[t]);
 			// A ratio of memory above a blank browser says nothing, but the difference does.
-			if (a.length && c.unit === "MiB") {
+			if (a.length && /^MiB/.test(c.unit)) {
 				const d = difference(a, b);
 				const sign = (v) => `${v < 0 ? "-" : "+"}${num(Math.abs(v))}`;
 				cells.push(`${sign(d.mid)} MiB ${d.n < LEAST_ROUNDS ? `(${d.n} rounds)` : `[${sign(d.low)}, ${sign(d.high)}]`}`);

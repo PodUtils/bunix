@@ -44,6 +44,7 @@ function signSums(ranks) {
  * are left out; equal sizes get their mean rank.
  */
 export function signedRankTest(differences) {
+	if (!differences.every(Number.isFinite)) throw new Error("signedRankTest: a difference is not a number");
 	const d = differences.filter((v) => v !== 0).sort((a, b) => Math.abs(a) - Math.abs(b));
 	if (!d.length) return 1;
 	const ranks = new Array(d.length);
@@ -103,9 +104,10 @@ export const difference = (a, b) => centre(a.map((v, i) => b[i] - v));
  * Say if b differs from a. The complete interval must be outside the noise that
  * the harness measured with A against A, and the test must give p < 0.05. Else
  * the answer is "same", which means "no difference shown". So "lower" with a
- * noise of 5% says: at least 5% lower.
+ * noise of 5% says: at least 1.05 times lower.
  */
 export function compare(a, b, { noise = 0.05 } = {}) {
+	if (![...a, ...b].every((v) => v > 0 && v < Infinity)) return { ratio: NaN, low: NaN, high: NaN, n: a.length, p: NaN, noise, verdict: "a value is not a time" };
 	const r = ratio(a, b);
 	const p = signedRankTest(a.map((v, i) => Math.log(b[i] / v)));
 	const verdict = !(r.n >= LEAST_ROUNDS) ? "too few rounds" : p >= 0.05 ? "same" : r.low > 1 + noise ? "higher" : r.high < 1 / (1 + noise) ? "lower" : "same";

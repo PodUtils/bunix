@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: 0BSD
+# shellcheck shell=sh
 # A job of the set "unseen": no pack is made from it. $1: a directory with
 # files, $2: the new repository. The commits have a fixed date and author, so
 # the hash of the last one is known.

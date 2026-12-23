@@ -100,8 +100,9 @@ export class Line {
 		from.waits = (from.waits ?? 0) + data.length;
 		if (from.waits > WAIT) from.pause();
 		direction.send(data, (part) => {
+			if (to.destroyed) return;
 			counted(part.length);
-			if (!to.destroyed) to.write(part);
+			if (!to.write(part)) from.pause();
 			from.waits -= part.length;
 			this.#goOn(from, to);
 		});

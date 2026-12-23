@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { compare, detectable, difference, median, quantile, random, ratio, selfNoise, signedRankTest } from "./lib/stats.mjs";
 import { now, run, sleep } from "./lib/host.mjs";
 import { Line } from "./lib/line.mjs";
-import { Group, cleanUp, dropCache, lockFile, watch } from "./lib/system.mjs";
+import { Group, cleanUp, dropCache, keepAway, lockFile, stopDead, watch } from "./lib/system.mjs";
 import { selfTimes } from "./profile.mjs";
 import { collect, pairs, report } from "./report.mjs";
 import { WORK, session } from "./run.mjs";
@@ -53,6 +53,8 @@ async function unit() {
 		assert.equal(signedRankTest([-1, 2, 3, 4, 5, 6, 7]), 4 / 128); // W = 1
 		assert.equal(signedRankTest([-1, -2, 3, 4, 5, 6, 7]), 10 / 128); // W = 3
 		assert.equal(signedRankTest([0, 0, 0]), 1);
+		assert.throws(() => signedRankTest([NaN]));
+		assert.equal(compare([0, 1], [0, 1]).verdict, "a value is not a time");
 	});
 	const ones = Array(7).fill(1);
 	await test("a drift of the host does not hide a constant ratio", () => {
@@ -338,6 +340,7 @@ async function host() {
 				await g.stop(0);
 				return { ms: Number(readFileSync(file, "utf8")), limits };
 			};
+			await keepAway([0, 2]); // as in a session: the helper must work all the same
 			const free = await loop({});
 			const slow = await loop({ slow: 0.6 });
 			const rate = await loop({ cpuRate: 0.5 });
@@ -357,20 +360,24 @@ async function host() {
 			assert.ok(peak > 300 * 2 ** 20 && peak <= 512 * 2 ** 20, `peak ${peak / 2 ** 20} MiB`);
 			if (existsSync(file)) assert.ok(Number(readFileSync(file, "utf8")) < 16);
 		});
-		await test("a harness that is killed leaves no process", async () => {
-			const file = join(dir, "pid");
-			const code = `import { Group } from "./lib/system.mjs"; const g = new Group({ cpus: null });
-				await g.start([process.execPath, "-e", "require('fs').writeFileSync(process.argv[1], String(process.pid)); setTimeout(() => {}, 60000)", ${JSON.stringify(file)}], {});`;
+	}
+	for (const signal of ["SIGTERM", "SIGKILL"])
+		await test(`a harness that ends with ${signal} leaves no process${signal === "SIGKILL" ? " after the start of the next one" : ""}`, async () => {
+			const file = join(dir, signal);
+			const code = `import { Group, guard } from "./lib/system.mjs"; await guard(); const g = new Group({ cpus: null });
+				await g.start([process.execPath, "-e", "require('fs').writeFileSync(process.argv[1], String(process.pid)); setTimeout(() => {}, 60000)", ${JSON.stringify(file)}], {}); setInterval(() => {}, 1000);`;
 			const child = spawn(process.execPath, ["--input-type=module", "-e", code], { cwd: fileURLToPath(new URL(".", import.meta.url)), stdio: "inherit" });
+			const ended = new Promise((done) => child.once("exit", done));
 			for (let i = 0; i < 100 && !existsSync(file); i++) await sleep(100);
-			await sleep(200);
+			await sleep(300);
 			const pid = Number(readFileSync(file, "utf8"));
 			process.kill(pid, 0);
-			child.kill("SIGKILL");
+			child.kill(signal);
+			await ended;
 			await sleep(1500);
+			if (signal === "SIGKILL" && process.platform === "linux") assert.equal((await stopDead()).length, 1);
 			assert.throws(() => process.kill(pid, 0));
 		});
-	}
 	rmSync(dir, { recursive: true, force: true });
 	await cleanUp();
 }

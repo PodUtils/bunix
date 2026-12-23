@@ -27,7 +27,7 @@ export function workTable(records, targets, natives, { collect, pairs, ratioText
 	let md = "";
 	for (const t of targets) {
 		md += `\n**Real work, ${t}.** Median [quartiles] n. "First" is the first time in a new boot, with cold files; the browser has its compiled code from an earlier visit. "Later" is the second time.`;
-		if (natives.length) md += ` The ratio is to native Linux${other ? ` on **another host** (${host(natives[0])}), so it is only a rough value` : " in the same session"}; there, make uses all CPUs of the profile.`;
+		if (natives.length) md += ` The ratio is to native Linux${other ? ` on **another host** (${host(natives[0])}), so it is only a rough value` : " on this host"}; there, make uses all CPUs of the profile.`;
 		md += "\n\n| job | unit | first | later | first / native | later / native | verdict: first | verdict: later | limits: good, usable |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n";
 		for (const [job, l] of jobs("work", LIMITS)) {
 			const cells = [l.title, l.unit ?? "s"];
@@ -56,7 +56,8 @@ export function workTable(records, targets, natives, { collect, pairs, ratioText
 					const cell = (x) => (x?.values.length ? `${num(median(x.values))}${x.failed ? `, **${x.failed} FAILED**` : ""}` : x ? "none good" : "-");
 					md += `| ${l.title} | ${turn} | ${cell(by[base])} | ${cell(by[t])} | ${a.length ? ratioText(compare(a, b)) : "-"} |\n`;
 				}
-			md += meanOf(checks, rows.flatMap(([job]) => TURNS.map((turn) => `${set}-${job}-${turn}`)), base, t, title.toLowerCase());
+			// A mean of a part of the jobs could be a choice of the good ones.
+			if (rows.length === Object.keys(list).length) md += meanOf(checks, rows.flatMap(([job]) => TURNS.map((turn) => `${set}-${job}-${turn}`)), base, t, title.toLowerCase());
 		}
 	return md;
 }

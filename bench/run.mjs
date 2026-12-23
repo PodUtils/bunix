@@ -11,7 +11,7 @@ import { findChrome } from "./lib/browser.mjs";
 import { hostInfo, now, run, sha256 } from "./lib/host.mjs";
 import { PROFILES } from "./lib/profiles.mjs";
 import { runOnce } from "./lib/runner.mjs";
-import { cleanUp, keepAway, loads, lockFile, programVersion, stopAll, waitQuiet } from "./lib/system.mjs";
+import { cleanUp, guard, keepAway, loads, lockFile, programVersion, waitQuiet } from "./lib/system.mjs";
 import { report } from "./report.mjs";
 import { makeTarget, parseSpec } from "./targets/index.mjs";
 
@@ -201,13 +201,7 @@ async function main() {
 		return o.help ? 0 : 64;
 	}
 	if (PROFILES[o.profile]?.slowDisk && !process.env.BENCH_SLOW_DIR) return belowSlowDisk(PROFILES[o.profile]);
-	// A signal stops the measured group too.
-	for (const s of ["SIGINT", "SIGTERM", "SIGHUP"])
-		process.once(s, async () => {
-			await stopAll();
-			await cleanUp().catch(() => {});
-			process.exit(1);
-		});
+	await guard();
 	const t0 = now();
 	const { out, records } = await session(o);
 	const failed = records.flatMap((r) => r.samples).filter((s) => s.failed).length;

@@ -275,13 +275,15 @@ static class WinJob {
 		ulong cpus = Convert.ToUInt64(mask, 16);
 		long whole = Stopwatch.Frequency * 8 / 1000, busy = whole * percent / 100;
 		long early = Stopwatch.Frequency / 2500; // the timer is about 0.4 ms late
+		// The caller can have an affinity without these CPUs, and a child gets it.
+		Process.GetCurrentProcess().ProcessorAffinity = new IntPtr((long)cpus);
 		Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.High;
 		for (int c = 0; c < 64; c++) {
 			if ((cpus >> c & 1) == 0) continue;
 			var one = new UIntPtr(1UL << c);
 			var t = new Thread(() => {
 				Thread.BeginThreadAffinity();
-				SetThreadAffinityMask(GetCurrentThread(), one);
+				if (SetThreadAffinityMask(GetCurrentThread(), one) == UIntPtr.Zero) Environment.Exit(1);
 				// 2: a timer with a high resolution, Windows 10 1803 and later.
 				IntPtr timer = CreateWaitableTimerExW(IntPtr.Zero, IntPtr.Zero, 2, 0x1F0003);
 				for (;;) {

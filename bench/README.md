@@ -98,7 +98,8 @@ fails.
 
 The stress profiles add one control each to L4, and `laptop-4gb` has two of
 them. A helper takes the first 60% of each 8 ms of both CPUs, so each CPU is 2.5
-times slower (`slow`). An allocation above 1 GiB of commit fails (`commitMax`).
+times slower (`slow`). It works in pulses, so a timer of the browser can be late
+by 5 ms; the report counts the helper as a foreign program. An allocation above 1 GiB of commit fails (`commitMax`).
 `cpuRate` limits the CPU time of the complete browser. The controls end with the
 session and change nothing in Windows. The results are from a server under
 stress, **not from a laptop**: the disk, the caches, the paging, the graphics and

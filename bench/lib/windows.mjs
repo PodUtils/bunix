@@ -115,6 +115,8 @@ let serial = 0;
 const groups = new Set();
 export const UNIT = `podos-bench-${process.pid}`;
 export const stopAll = () => Promise.all([...groups].map((g) => g.stop(0).catch(() => {})));
+/** Windows ends a job when the program that holds it ends, so nothing stays. */
+export const stopDead = async () => [];
 export async function cleanUp() {
 	meterProcess?.stdin.end();
 	meterProcess = null;

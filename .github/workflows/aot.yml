@@ -98,7 +98,7 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .work/aot-cache
-          key: aot-ubuntu24-x64-${{ hashFiles('aot/test/inputs.env', 'inputs.lock.json', 'scripts/aot-test.sh', 'scripts/setup.sh', 'scripts/inputs.mjs', '.node-version') }}
+          key: aot-ubuntu24-x64-${{ hashFiles('aot/test/inputs.env', 'aot/test/harness.patch', 'inputs.lock.json', 'scripts/aot-test.sh', 'scripts/setup.sh', 'scripts/inputs.mjs', '.node-version') }}
       - name: Compare with the interpreter
         env:
           MODE: ${{ matrix.mode }}

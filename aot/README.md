@@ -16,22 +16,29 @@ start, and `kwemu` uses it for each code page that has the same bytes.
 
 ## Make a pack
 
-You need Python 3, LLVM 22 (`clang`, `llc`, `opt`, `llvm-link`, `wasm-ld`), and
-for the other tools Node 24 and a checkout of the kernel with packs.
+You need Python 3, LLVM 22 (`clang`, `llc`, `opt`, `llvm-link`, `wasm-ld`),
+Node 24, `fsck.erofs` 1.9, and a checkout of the kernel with packs.
 
 ```sh
-# the pack of an image: records a boot and jobs, translates, compares all outputs
-UNKERNEL=DIR LLVM=DIR/bin aot/system.sh IMAGE.erofs ROOT OUT
+export UNKERNEL=DIR LLVM=DIR/bin
 
-# by hand, from profiles
-LLVM=DIR/bin python3 aot/aot.py --profile boot.json:10 --profile jobs.json --words 50000 -o OUT ELF...
+# the pack of an image: records a boot and jobs, translates, and checks
+aot/make.sh --name web-arm64-base --image IMAGE.erofs --kernel unkernel.wasm OUT
 
-# what a pack says of itself, and whether a kernel takes it (exit code 1: no)
-UNKERNEL=DIR node aot/about.mjs --kernel unkernel.wasm OUT/pack.wasm
+# the pack of one program, from profiles that exist, beside the base pack
+aot/make.sh --name firefox --use --image IMAGE.erofs --kernel unkernel.wasm \
+    --profile start1.json --profile start2.json --words 100000 \
+    --with OUT/web-arm64-base-HASH.wasm --jobs jobs.tsv OUT2
 
-# an SDK directory with packs, with the interface of the npm package
-UNKERNEL=DIR aot/sdk.sh SDK_DIST OUT START_PACK.wasm [OFFERED_PACK.wasm]...
+# only the translator
+python3 aot/aot.py --profile boot.json:10 --profile jobs.json --words 50000 -o DIR ELF...
 ```
+
+Exit code 0 of `make.sh` means: the kernel takes the pack, the machine boots
+with it, the pack ran, each job gave the same output with and without it, and
+each translated file has a package. OUT has all that a release needs, also
+the list of the source packages. A new kernel with the same id (`abi.txt`)
+needs no new pack. An image with the same versions of its packages neither.
 
 A profile has the number of instructions of each basic block. A machine with
 `packs: { record: true }` makes one (`test/boot.mjs --record`), or `run.mjs
@@ -85,8 +92,10 @@ are patches in podos (`bunix-kernel-packs`), under the licence of `kwemu`.
 
 ## Tests
 
-`HARNESS` is `kwemu-harness-jit.wasm` of a build with `-Dkwemu-pack`.
-All of them compare with the reference interpreter of `kwemu`.
+`scripts/aot-test.sh quick` makes all that the tests need and runs them; CI runs
+it on each change, and 600 new random programs each night. They compare with
+the reference interpreter of `kwemu`. `HARNESS` is `kwemu-harness-jit.wasm` of a
+build with `-Dkwemu-pack` and `test/harness.patch`.
 
 | Command | What it does |
 |---|---|

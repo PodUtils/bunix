@@ -127,7 +127,7 @@ test("an install still pending at eight seconds cannot reload a page that went o
 	installing.state = "activated";
 	installing.dispatchEvent(new Event("statechange"));
 	assert.equal(page.reloads, 0);
-	assert.equal(sessionStorage.getItem("bunix.isolate"), null);
+	assert.equal(sessionStorage.getItem("bunix.isolate:" + workerURL), null);
 });
 
 test("the first navigation through an active worker also works on a host with headers", async () => {
@@ -160,9 +160,9 @@ test("a consistent page clears the build mismatch from the previous navigation",
 	const { page, serviceWorker } = visit();
 	Object.assign(globalThis, { crossOriginIsolated: true });
 	serviceWorker.controller = { state: "activated", scriptURL: workerURL };
-	sessionStorage.setItem("bunix.build", "aaaaaaaaaaaa");
+	sessionStorage.setItem("bunix.build:" + workerURL, "aaaaaaaaaaaa");
 	assert.equal(await updatePage("bbbbbbbbbbbb"), false);
-	assert.equal(sessionStorage.getItem("bunix.build"), null);
+	assert.equal(sessionStorage.getItem("bunix.build:" + workerURL), null);
 	assert.equal(page.reloads, 0);
 });
 
@@ -208,4 +208,20 @@ test("the menu receives install events sent while the first screen loads", async
 	} finally {
 		Reflect.deleteProperty(globalThis, "window");
 	}
+});
+
+test("two sites in one tab get independent reload attempts", async () => {
+	const { reg, page } = visit();
+	reg.active = { state: "activated" };
+	const build = "aaaaaaaaaaaa";
+	const scripts = ["first", "second"].map((path) => `https://site.example/${path}/p/${build}/app.js`);
+	for (const script of scripts) {
+		assert.equal(await updatePage(build, script), true);
+		assert.equal(await updatePage(build, script), false);
+	}
+	for (const script of scripts) {
+		assert.equal(await updatePage("bbbbbbbbbbbb", script), true);
+		await assert.rejects(updatePage("bbbbbbbbbbbb", script), { code: "protocol" });
+	}
+	assert.equal(page.reloads, 4);
 });

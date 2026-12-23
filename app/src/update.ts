@@ -5,7 +5,6 @@
 import { CodedError } from "../../mem/src/codes.ts";
 import type { Menu } from "./menu.ts";
 
-const KEY = "bunix.isolate", OTHER = "bunix.build";
 /** The bundled entry script lives in p/BUILD/. */
 const ENTRY = /\/p\/([0-9a-f]{12})\/[^/]+$/;
 
@@ -38,34 +37,36 @@ function installed(registration: Promise<ServiceWorkerRegistration>): Promise<bo
 /** True if startup should stop for a reload. `build` comes from site.json. */
 export async function updatePage(build: string, script = import.meta.url): Promise<boolean> {
 	const own = ENTRY.exec(new URL(script).pathname)?.[1];
+	// Launcher documents can be several directories below the site.
+	const worker = own ? new URL("../../sw.js", script).href : new URL("sw.js", location.href).href;
+	// Sites in different directories share session storage in this tab.
+	const mismatch = "bunix.build:" + worker, isolate = "bunix.isolate:" + worker;
 	if (own && own !== build) {
 		// A host in the middle of a deployment can answer with several build IDs.
 		try {
-			if (sessionStorage.getItem(OTHER) === null) {
-				sessionStorage.setItem(OTHER, "1");
+			if (sessionStorage.getItem(mismatch) === null) {
+				sessionStorage.setItem(mismatch, "1");
 				location.reload();
 				return true;
 			}
 		} catch {}
 		throw new CodedError("protocol", `the page is build ${own}, and the site is ${build}`);
 	}
-	try { sessionStorage.removeItem(OTHER); } catch {}
+	try { sessionStorage.removeItem(mismatch); } catch {}
 	if (!("serviceWorker" in navigator) || !isSecureContext) return false;
 	try {
 		const sw = navigator.serviceWorker;
-		// Launcher documents can be several directories below the site.
-		const worker = own ? new URL("../../sw.js", script).href : new URL("sw.js", location.href).href;
 		const reg = sw.register(worker, { updateViaCache: "none" });
 		void reg.catch(() => {});
 		// A parent site's worker can control the first visit to this directory.
 		if (crossOriginIsolated && sw.controller?.scriptURL === worker) {
-			sessionStorage.removeItem(KEY);
+			sessionStorage.removeItem(isolate);
 			return false;
 		}
-		if (sessionStorage.getItem(KEY) === build) return false;
+		if (sessionStorage.getItem(isolate) === build) return false;
 		if (!(await installed(reg))) return false;
 		// No machine has started. A fresh navigation can use the active worker.
-		sessionStorage.setItem(KEY, build);
+		sessionStorage.setItem(isolate, build);
 		location.reload();
 		return true;
 	} catch {

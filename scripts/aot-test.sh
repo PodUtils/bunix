@@ -6,7 +6,8 @@
 #   scripts/aot-test.sh [setup|quick|night FIRST LAST]...   (default: quick)
 #
 #   setup    LLVM, and the test harness from the pinned kwemu with the patches
-#            of podos (aot/test/inputs.env), into .work/aot-cache
+#            of podos (aot/test/inputs.env) and harness.patch, into
+#            .work/aot-cache
 #   quick    the programs for faults of the past, the decoder against LLVM,
 #            40 random programs, two programs with a stop at each point
 #   night    the random programs FIRST to LAST, and the seeds AOT_POINTS
@@ -24,7 +25,7 @@ cd "$root"
 . ./aot/test/inputs.env
 
 die() { echo "aot: $*" >&2; exit 1; }
-usage() { sed -n '3,18s/^# \{0,1\}//p' "$0" >&2; exit 64; }
+usage() { sed -n '3,19s/^# \{0,1\}//p' "$0" >&2; exit 64; }
 seed() {
 	case "$1" in
 	0) ;;
@@ -112,7 +113,7 @@ trap finish 0
 trap 'exit 1' HUP INT TERM
 
 # The manifest also separates local caches when a pin or build step changes.
-sha256sum aot/test/inputs.env inputs.lock.json scripts/aot-test.sh \
+sha256sum aot/test/inputs.env aot/test/harness.patch inputs.lock.json scripts/aot-test.sh \
 	scripts/setup.sh scripts/inputs.mjs .node-version > "$tmp/pins"
 key=$(sha256sum "$tmp/pins")
 cache=$root/.work/aot-cache/${key%% *}
@@ -215,6 +216,7 @@ build_inputs() {
 			git -C "$tree" apply --index "$1"
 		done
 	)
+	git -C "$tree" apply --index "$root/aot/test/harness.patch"
 	mkdir "$stage/unkernel"
 	git -C "$tree" checkout-index --all --prefix="$stage/unkernel/"
 
@@ -247,7 +249,8 @@ setup() {
 	[ -s "$cache/llvm/lib/clang/22/include/stddef.h" ] || die "missing clang headers"
 	[ -s "$UNKERNEL/js/core/pack.ts" ] || die "missing pack host"
 	[ -s "$UNKERNEL/test/kwemu-jit-host.mjs" ] || die "missing JIT host"
-	[ -s "$harness" ] || die "missing test harness"
+	# Without harness.patch the harness runs a program and compares nothing.
+	grep -aqF '[lockstep]' "$harness" || die "a test harness without lockstep"
 }
 
 logged() {

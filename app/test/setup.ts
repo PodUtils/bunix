@@ -26,6 +26,21 @@ import { join } from "node:path";
 import { main, type Bench } from "./case.ts";
 import { choose, CUTS, leave, loaded, log, open, page, press, reach, ready, step, text, until, works } from "./setup-steps.ts";
 import { sleep, type Tab } from "./site.ts";
+/** A picture of the page as it is, light and dark, for a laptop and for a phone, when PICTURES names a directory. */
+async function picture(t: Tab, name: string): Promise<void> {
+	const dir = process.env.PICTURES, p = t.p as typeof t.p & { emulateMedia(o: object): Promise<void> };
+	if (!dir) return;
+	mkdirSync(dir, { recursive: true });
+	for (const [size, width, height] of [["wide", 1366, 768], ["small", 390, 844]] as const) for (const colorScheme of ["light", "dark"]) {
+		await p.setViewportSize({ width, height });
+		await p.emulateMedia({ colorScheme });
+		await sleep(400);
+		await p.screenshot({ path: join(dir, `${name}-${size}-${colorScheme}.png`), fullPage: size === "small" });
+	}
+	await p.setViewportSize({ width: 1366, height: 768 });
+	await p.emulateMedia({ colorScheme: "light" });
+}
+
 /** Each system that the wizard offers, one after the other in one browser, so that the later ones stand beside the earlier. */
 async function systems(x: Bench): Promise<void> {
 	const all = x.s.release.systems, ids = (process.env.SYSTEMS_ONLY ?? Object.keys(all).join(" ")).split(" ");
@@ -37,6 +52,7 @@ async function systems(x: Bench): Promise<void> {
 		first = false;
 		await until(t, "the first page", "document.getElementById('setup').dataset.page === 'welcome'", 60_000);
 		await t.p.click("#setup-own");
+		if (id === ids[0]) await picture(t, "systems");
 		if (Object.keys(all).length > 1) await t.p.click(`#system-${id}`);
 		for (let p = ""; (p = await page(t)) !== "progress";) {
 			await t.p.click("#setup button.main");
@@ -63,6 +79,7 @@ async function systems(x: Bench): Promise<void> {
 	if (ids.length > 1) {
 		await t.waitView("home");
 		x.eq(await t.p.evaluate("document.querySelectorAll('#home h2').length"), ids.length, "machines on the start page");
+		await picture(t, "home");
 	}
 }
 

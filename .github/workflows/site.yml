@@ -44,6 +44,12 @@ jobs:
         run: |
           . ./scripts/cloud-env.sh
           node app/test/e2e.ts first tabs resume
+      - name: Copies are different machines, saved files, updates
+        run: |
+          . ./scripts/cloud-env.sh
+          node app/test/copies.ts 4
+          node app/test/files.ts bad open
+          node app/test/updates.ts between missing policy
       # The site as a person gets it: these files go public with no change. The
       # token is in the unpacked copy only.
       - name: The packed site

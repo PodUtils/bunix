@@ -53,4 +53,4 @@ export function packages(): Package[] {
 }
 
 /** Whether the build can make a golden machine of it. */
-export const canBeGolden = ({ system: { agent, abilities } }: Package): boolean => "identity" in agent.limits && abilities.includes("save");
+export const canBeGolden = ({ system: { agent, abilities } }: Package): boolean => ["template", "identity"].every((op) => op in agent.limits) && abilities.includes("save");

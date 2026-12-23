@@ -51,6 +51,13 @@ export class Keyboard {
 		return true;
 	}
 
+	/** Forget a Ctrl that waits: it was for another connection. */
+	cancel(): void {
+		if (this.#ctrl) clearTimeout(this.#ctrl);
+		this.#ctrl = null;
+		this.#hidden = false;
+	}
+
 	/** Send a Ctrl that waited for an AltGr. */
 	flush(): void {
 		if (!this.#ctrl) return;

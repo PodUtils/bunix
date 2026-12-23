@@ -53,6 +53,8 @@ int client(int argc, char **argv);
 /* clip.c: the clipboard of X. */
 void clip_start(struct x11 *x);
 void clip_own(uint32_t id, const uint8_t *d, size_t n);
+/* The clipboard of X has a text of the page, of now or of an earlier one. */
+int clip_holds(void);
 /* Returns whether the event was for the clipboard. */
 int clip_event(const uint8_t e[32]);
 

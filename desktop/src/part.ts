@@ -41,7 +41,9 @@ class Part implements DesktopPart {
 		// A new worker of the kernel: after a give-back of memory, or after sleep.
 		m.addEventListener("state", (e) => {
 			if ((e as CustomEvent<string>).detail === "running") void this.#join();
+			else view.pause();
 		}, { signal });
+		view.onUse = () => host.session.touched();
 		void guessLayout().then((l) => panel.layout(l));
 		await this.#join();
 		await this.#run();
@@ -59,11 +61,8 @@ class Part implements DesktopPart {
 		if ((await m.exec({ file: SCRIPT, args: ["status"] })).exitCode === 0 && view.screen) return this.#ready();
 		panel.steps("system");
 		const count = setInterval(() => panel.fetched(Math.round(((m.stats?.image?.netBytes ?? before) - before) / 1e6)), 500);
-		const first = new Promise<void>((done) => view.addEventListener("screen", (e) => {
-			if (!(e as CustomEvent).detail) return;
-			panel.steps("windows");
-			done();
-		}, { signal: this.#off.signal }));
+		const first = firstScreen(view, this.#off.signal).then(() => panel.steps("windows"));
+		first.catch(() => {});
 		try {
 			panel.steps("screen");
 			const r = await m.exec({ file: SCRIPT, args: ["start"] });
@@ -85,7 +84,7 @@ class Part implements DesktopPart {
 		}, { signal: this.#off.signal });
 	}
 
-	/** A short gap is a change of the mode, or a unit that systemd starts again. */
+	/** A short gap is a change of the mode. */
 	async #gone(): Promise<void> {
 		for (let i = 0; i < 20; i++) {
 			await new Promise((r) => setTimeout(r, 250));
@@ -109,6 +108,23 @@ class Part implements DesktopPart {
 		this.#host?.box.replaceChildren();
 		this.#host = null;
 	}
+}
+
+/** Resolves at the first picture, or rejects at the end of the part. A change of the size later is not a start. */
+function firstScreen(view: DesktopView, signal: AbortSignal): Promise<void> {
+	return new Promise((done, no) => {
+		if (view.screen) return done();
+		const off = new AbortController();
+		view.addEventListener("screen", (e) => {
+			if (!(e as CustomEvent).detail) return;
+			off.abort();
+			done();
+		}, { signal: off.signal });
+		signal.addEventListener("abort", () => {
+			off.abort();
+			no(new Error("the desktop was closed"));
+		}, { once: true, signal: off.signal });
+	});
 }
 
 /** Resolves when nothing was drawn for `ms`, or after 20 seconds. */

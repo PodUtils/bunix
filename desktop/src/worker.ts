@@ -90,6 +90,8 @@ export class DesktopDevices {
 			// The page has read the version and closes the port too.
 			if (refuse(data)) return port.close();
 			this.#port = port;
+			// Nobody holds a key of the last page any more.
+			this.#kernel?.evdev?.releaseAll();
 			this.#can = new Set((data as Hello).can);
 			port.onmessage = ({ data }: MessageEvent<ToGuest>) => this.#take(data);
 			this.#all();
@@ -175,8 +177,9 @@ export class DesktopDevices {
 			case "release": return void e?.releaseAll();
 			case "agent":
 				this.#wantAgent = m.on;
+				// A connection of the last page has greeted already: this page needs a new one, and #dial() makes it when the old one has ended.
+				this.#agent?.close();
 				if (m.on) void this.#dial();
-				else this.#agent?.close();
 				return;
 			case "agent-data": return void this.#agentWriter?.write(m.data).catch(() => {});
 		}
@@ -213,6 +216,6 @@ export class DesktopDevices {
 		}
 		this.#agent = this.#agentWriter = null;
 		this.#post({ t: "agent", up: false });
-		if (this.#wantAgent) setTimeout(() => void this.#dial(), 200);
+		if (this.#wantAgent) setTimeout(() => void this.#dial(), 50);
 	}
 }

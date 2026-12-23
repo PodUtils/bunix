@@ -72,6 +72,15 @@ def sftp_name(name):
 	return '"' + name.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+def sync_directory(path):
+	if os.name == "posix":
+		fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+		try:
+			os.fsync(fd)
+		finally:
+			os.close(fd)
+
+
 def save_record(work, record):
 	temp = work / "state.new"
 	with temp.open("w", encoding="utf-8") as f:
@@ -79,6 +88,7 @@ def save_record(work, record):
 		f.flush()
 		os.fsync(f.fileno())
 	os.replace(temp, work / "state.json")
+	sync_directory(work)
 
 
 def start(code, kind, source, target):
@@ -104,8 +114,9 @@ def start(code, kind, source, target):
 	# Each attempt owns its files. Two hosts uploading to the same name never share a partial.
 	work = Path(tempfile.mkdtemp(prefix=".bunix-copy-", dir=local.parent if get else Path.cwd()))
 	record = dict(version=1, kind=kind, local=str(local), remote=remote, sha256=check, id=uuid.uuid4().hex)
-	save_record(work, record)
 	(work / "lock").write_bytes(b"1")
+	save_record(work, record)
+	sync_directory(work.parent)
 	return work
 
 
@@ -212,6 +223,9 @@ def main(args):
 			fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
 		record = json.loads((work / "state.json").read_text(encoding="utf-8"))
 		copy(code, work, record, args[0] == "resume")
+		if record["kind"] == "get":
+			# Keep the staging link until the destination name is durable, also on retry.
+			sync_directory(Path(record["local"]).parent)
 		for name in ("part", "batch", "state.json"):
 			(work / name).unlink(missing_ok=True)
 	(work / "lock").unlink()

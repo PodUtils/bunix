@@ -70,6 +70,36 @@ class PublishedDownload(unittest.TestCase):
 			self.assertEqual(target.read_bytes(), b"a verified download\n")
 			self.assertTrue((work / "state.json").exists())
 
+	@unittest.skipUnless(os.name == "posix", "uses POSIX directory descriptors")
+	def test_download_keeps_its_staging_link_until_the_destination_name_is_flushed(self):
+		with tempfile.TemporaryDirectory() as directory:
+			parent = Path(directory)
+			target = parent / "final"
+			content = b"a file whose name must survive a restart\n"
+			with patch.object(copy, "remote_sum", return_value=hashlib.sha256(content).hexdigest()):
+				work = copy.start("unused", "get", "source", str(target))
+			part = work / "part"
+			part.write_bytes(content)
+			fsync = os.fsync
+			parent_info = parent.stat()
+
+			def fail_publication(fd):
+				if target.exists() and os.path.samestat(os.fstat(fd), parent_info):
+					raise OSError("cannot flush destination directory")
+				return fsync(fd)
+
+			# Exercise both creating the final link and finding it on the next run.
+			with patch.object(os, "fsync", fail_publication):
+				for attempt in range(2):
+					with self.subTest(attempt=attempt):
+						with self.assertRaisesRegex(OSError, "cannot flush destination directory"):
+							self.resume(work)
+						self.assertTrue(part.samefile(target))
+						self.assertTrue((work / "state.json").is_file())
+			self.resume(work)
+			self.assertEqual(target.read_bytes(), content)
+			self.assertFalse(work.exists())
+
 
 if __name__ == "__main__":
 	unittest.main()

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: 0BSD
-import { isDigest, type Digest, type System } from "../src/release.ts";
+import { isDigest, partsOf, type Release, type Digest, type System } from "../src/release.ts";
 
 /** The kernel accepts 16 disks. The base and the writable disk use two. */
 export const MAX_LAYERS = 14;
@@ -41,4 +41,15 @@ export function selectionFor(p: LayerSystem, features: readonly string[]): Selec
 export function layeredIn(p: LayerSystem, features: readonly string[]): Pick<Selection, "features" | "layers"> {
 	if (p.layers) return { layers: p.layers, features: p.layered ?? [] };
 	return selectionFor(p, features) ?? { layers: [], features: [] };
+}
+
+/** Keep only the parts that the selected machine can use. */
+export function withSelection(r: Release, system: string, s: Selection | null): Release {
+	const source: LayerSystem = r.systems[system]!;
+	if (s && !source.selections?.includes(s)) throw Object.assign(new Error("the system has no such selection"), { code: "content-missing" });
+	if (!source.selections?.length && !s) return r;
+	const { selections: _, ...plain } = source;
+	const chosen: LayerSystem = s ? { ...plain, layers: s.layers, layered: s.features, golden: s.golden } : plain;
+	const keep = new Set([...partsOf(chosen), ...chosen.layers ?? []]);
+	return { ...r, system, systems: { [system]: chosen }, parts: Object.fromEntries([...keep].map((d) => [d, r.parts[d]!])) };
 }

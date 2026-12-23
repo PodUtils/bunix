@@ -20,7 +20,7 @@ import type { Recipe } from "./setup/recipe.ts";
 import type { SetupRecord } from "./setup/state.ts";
 import { digestOf, isDigest, parseRelease, type Digest, type Release } from "./release.ts";
 
-import { MAX_LAYERS, sameList, validLayers } from "../systems/layers.ts";
+import { MAX_LAYERS, sameList, selectionFor, validLayers, withSelection } from "../systems/layers.ts";
 
 export type MachineId = string;
 
@@ -258,7 +258,9 @@ export class Machines {
 
 	/** A new machine, which is there for the user only after made(). */
 	async create(o: { id?: MachineId; release: Release; system: string; parent?: MachineRecord["parent"]; memoryMiB?: number | null } & Pick<MachineRecord, "diskGiB" | "name" | "title" | "setup">): Promise<MachineRecord> {
-		const id = o.id ?? newId(), text = JSON.stringify(o.release), now = this.#now();
+		const selected = selectionFor(o.release.systems[o.system]!, o.setup?.recipe.features ?? []);
+		const plan = withSelection(o.release, o.system, selected);
+		const id = o.id ?? newId(), text = JSON.stringify(plan), now = this.#now();
 		const r: MachineRecord = {
 			format: FORMAT, id, state: "making", created: now, used: now, mac: newMac(), parent: o.parent ?? null, system: o.system,
 			release: await digestOf(new TextEncoder().encode(text)), previous: null, refused: null, memoryMiB: o.memoryMiB ?? null, diskGiB: o.diskGiB ?? null,

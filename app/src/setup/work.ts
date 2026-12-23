@@ -4,9 +4,10 @@
 // the rest. The session belongs to this file while setup works.
 
 import { asError, CodedError, type Code, type Fault } from "../../../mem/src/codes.ts";
+import type { LayerSystem } from "../../systems/layers.ts";
 import type { Content } from "../content.ts";
 import { setupEnd, type MachineRecord, type Machines } from "../machines.ts";
-import { part, type Release, type System } from "../release.ts";
+import { part, type Release } from "../release.ts";
 import type { Session, SessionOptions } from "../session.ts";
 import { partsFor } from "./catalog.ts";
 import { SetupOps } from "./guest.ts";
@@ -56,7 +57,7 @@ export class SetupWork implements Work {
 		this.record = o.record;
 	}
 
-	get system(): System {
+	get system(): LayerSystem {
 		return this.o.release.systems[this.record.system]!;
 	}
 	get #setup(): SetupRecord {
@@ -135,7 +136,7 @@ export class SetupWork implements Work {
 
 	async install(id: string, on: (part: number) => void): Promise<string[]> {
 		const f = this.system.features![id]!;
-		if (f.layer || !f.packages.length) return [];
+		if (this.system.layered?.includes(id) || f.layer || !f.packages.length) return [];
 		return (await this.#ops().run("install", f.packages, on)).packages ?? [];
 	}
 

@@ -3,6 +3,7 @@
 // release: a feature is there only when the build has installed, started and
 // checked it with its system.
 
+import { layeredIn } from "../../systems/layers.ts";
 import { part, type Digest, type Feature, type FeatureGroup, type Release, type System } from "../release.ts";
 import { BASE_SECONDS } from "./estimate.ts";
 import type { Recipe } from "./recipe.ts";
@@ -27,8 +28,11 @@ export function without(all: Record<string, Feature>, ids: string[], id: string)
 
 /** The same release without the features that need the package manager: the page has no way for it to its servers. */
 export function withoutLine(r: Release): Release {
-	const some = (all: Record<string, Feature> = {}) => Object.fromEntries(Object.entries(all).filter(([id]) => closure(all, [id]).every((x) => all[x]!.layer || !all[x]!.packages.length)));
-	return { ...r, systems: Object.fromEntries(Object.entries(r.systems).map(([id, p]) => [id, { ...p, features: some(p.features) }])) };
+	const some = (p: System, all = p.features ?? {}) => Object.fromEntries(Object.entries(all).filter(([id]) => {
+		const needs = closure(all, [id]), covered = layeredIn(p, needs).features;
+		return needs.every((x) => covered.includes(x) || all[x]!.layer || !all[x]!.packages.length);
+	}));
+	return { ...r, systems: Object.fromEntries(Object.entries(r.systems).map(([id, p]) => [id, { ...p, features: some(p) }])) };
 }
 
 /** The parts of the release that a machine of this recipe has on the drive when setup ends. Setup starts Linux itself, so it needs no golden machine. */
@@ -36,7 +40,7 @@ export function partsFor(p: System, features: string[]): Digest[] {
 	const f = features.map((id) => p.features?.[id]).filter((x) => !!x);
 	return [...new Set([
 		p.kernel, p.runtime, p.image, ...p.packs, ...(features.includes("desktop") && p.desktop ? [p.desktop.part] : []),
-		...f.flatMap((x) => [...(x.layer ? [x.layer] : []), ...x.packs]),
+		...layeredIn(p, features).layers, ...f.flatMap((x) => [...(x.layer ? [x.layer] : []), ...x.packs]),
 	])];
 }
 
@@ -73,7 +77,8 @@ const SAVED = 0.3 * 2 * 2 ** 20;
 export type Here = ReadonlyMap<Digest, number>;
 
 export function costOf(r: Release, x: Chosen, here: Here = new Map()): Cost {
-	const p = r.systems[x.system]!, f = x.features.map((id) => p.features?.[id]).filter((y) => !!y);
+	const p = r.systems[x.system]!, covered = layeredIn(p, x.features).features;
+	const f = [...new Set(x.features)].filter((id) => !covered.includes(id)).map((id) => p.features?.[id]).filter((y) => !!y);
 	const sum = (g: (y: Feature) => number) => f.reduce((n, y) => n + g(y), 0), bytes = (all: Digest[], f: (d: Digest) => number = () => 0) => all.reduce((n, d) => n + Math.max(0, part(r, d).bytes - f(d)), 0);
 	const all = partsFor(p, x.features), parts = bytes(all, (d) => here.get(d) ?? 0), packages = sum((y) => (y.layer ? 0 : y.bytes));
 	const memory = x.settings?.memoryMiB ?? Math.max(p.memoryMiB, x.features.includes("desktop") ? p.desktop?.memoryMiB ?? 0 : 0), own = sum((y) => (y.layer ? 0 : y.space)) + memory * SAVED + CHANGES;

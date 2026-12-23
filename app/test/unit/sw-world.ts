@@ -16,6 +16,7 @@ export async function worker(o: { script?: string; scriptType?: string; build?: 
 		keys: async () => [...store.all.keys()],
 		delete: async (n: string) => store.all.delete(n),
 	};
+	const windows: { url: string; postMessage(kind: string, ports: MessagePort[]): void }[] = [];
 	const registration = { scope: ORIGIN, active: {}, waiting: null as { postMessage(data: string, ports: MessagePort[]): void } | null };
 	const workerPath = `p/${id}/probe-worker.js`;
 	const site = { config: "{}", releases: "", asked: [] as string[], manifest: "", page: "", release: "{}", claims: 0, skips: 0 };
@@ -26,7 +27,7 @@ export async function worker(o: { script?: string; scriptType?: string; build?: 
 	const shell = ["./", "site.json", "config.json", "releases.json", "icon.svg", workerPath, releasePath];
 	Object.assign(globalThis, {
 		SHELL: shell, HASHES: { [workerPath]: await digestOf(new TextEncoder().encode("export {};")) }, BUILD: id, caches, registration,
-		clients: { claim: async () => { site.claims++; } }, skipWaiting: async () => { site.skips++; },
+		clients: { matchAll: async () => windows, claim: async () => { site.claims++; } }, skipWaiting: async () => { site.skips++; },
 		addEventListener: (n: string, f: (e: object) => void) => on.set(n, f),
 		fetch: async (u: string | Request) => {
 			const path = new URL(typeof u === "string" ? u : u.url).pathname.slice(1);
@@ -61,5 +62,5 @@ export async function worker(o: { script?: string; scriptType?: string; build?: 
 		assert.equal(names.length, 1);
 		return names[0]!;
 	};
-	return { registration, life, ask, site, caches, on, current, releasePath };
+	return { registration, windows, life, ask, site, caches, on, current, releasePath };
 }

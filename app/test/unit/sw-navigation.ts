@@ -57,3 +57,29 @@ test("a navigation retries its URL after takeover and serves its shell if contac
 		assert.match(await (await w.ask(path, "document")).text(), /app\.js/);
 	}
 });
+
+test("a wizard stays usable after three deployments and releases its shell on close", async () => {
+	const w = await worker();
+	await w.life("install");
+	const prefix = (await w.current()).slice(0, -12);
+	for (const [index, build] of [OLD, "cccccccccccc", "dddddddddddd"].entries()) {
+		const c = await w.caches.open(prefix + build);
+		await c.put(new URL("installed-at", ORIGIN).href, new Response(String(index + 1)));
+		await c.put(new URL(`p/${build}/boot.js`, ORIGIN).href, new Response(build));
+	}
+	let frozen = false;
+	const client = { url: ORIGIN, postMessage(kind: string, [port]: MessagePort[]) {
+		assert.equal(kind, "shell-build");
+		if (!frozen) port!.postMessage(OLD);
+		port!.close();
+	} };
+	w.windows.push(client);
+	await w.life("activate");
+	assert.equal(await (await w.ask(`p/${OLD}/boot.js`)).text(), OLD);
+	frozen = true;
+	await w.life("activate");
+	assert.ok((await w.caches.keys()).includes(prefix + OLD));
+	w.windows.pop();
+	await w.life("activate");
+	assert.ok(!(await w.caches.keys()).includes(prefix + OLD));
+});

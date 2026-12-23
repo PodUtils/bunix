@@ -18,6 +18,7 @@ interface Event2 extends Event {
 const sw = globalThis as unknown as {
 	addEventListener(t: string, f: (e: Event2) => void): void;
 	registration: ServiceWorkerRegistration;
+	clients: { matchAll(options: { type: "window"; includeUncontrolled: boolean }): Promise<(Peer & { url: string })[]> };
 	skipWaiting(): Promise<void>;
 };
 
@@ -162,6 +163,28 @@ async function install(): Promise<void> {
 	}
 }
 
+interface Peer {
+	postMessage(message: string, ports: MessagePort[]): void;
+}
+
+async function ask(peer: Peer, message: string, ms: number): Promise<unknown> {
+	const channel = new MessageChannel();
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		return await new Promise((resolve) => {
+			timer = setTimeout(resolve, ms, null);
+			channel.port1.onmessage = ({ data }) => resolve(data);
+			peer.postMessage(message, [channel.port2]);
+		});
+	} catch {
+		return null;
+	} finally {
+		clearTimeout(timer);
+		channel.port1.close();
+		channel.port2.close();
+	}
+}
+
 /** Keep two earlier builds for rollback. Only this registration owns these names. */
 async function dropOld(): Promise<void> {
 	const old: [string, number][] = [];
@@ -173,7 +196,13 @@ async function dropOld(): Promise<void> {
 	// A restored build becomes the newest one each time it takes control.
 	const order = (old[0]?.[1] ?? 0) + 1;
 	await (await caches.open(NAME)).put(stamp, new Response(String(order)));
-	for (const [k] of old.slice(2)) await caches.delete(k);
+	const extra = old.slice(2);
+	if (!extra.length) return;
+	const windows = await sw.clients.matchAll({ type: "window", includeUncontrolled: true });
+	const builds = await Promise.all(windows.filter((w) => w.url.startsWith(root)).map((w) => ask(w, "shell-build", 500)));
+	// A page can be loading or frozen. Keep its files until it can answer.
+	if (builds.some((b) => typeof b !== "string" || !/^[0-9a-f]{12}$/.test(b))) return;
+	for (const [k] of extra) if (!builds.includes(k.slice(PREFIX.length))) await caches.delete(k);
 }
 
 /** A versioned URL can name an earlier build kept by this registration. */
@@ -223,23 +252,8 @@ sw.addEventListener("message", (e) => {
 
 async function navigate(e: Event2): Promise<Response> {
 	const waiting = sw.registration.waiting;
-	if (waiting) {
-		const channel = new MessageChannel();
-		let timer: ReturnType<typeof setTimeout> | undefined;
-		try {
-			const changed = await new Promise<boolean>((resolve) => {
-				timer = setTimeout(resolve, 3500, false);
-				channel.port1.onmessage = ({ data }) => resolve(data === true);
-				waiting.postMessage("check-navigation", [channel.port2]);
-			});
-			if (changed) return Response.redirect(e.request.url, 307);
-		} catch {
-			// The waiting worker can disappear before it receives the request.
-		} finally {
-			clearTimeout(timer);
-			channel.port1.close();
-			channel.port2.close();
-		}
+	if (waiting && await ask(waiting, "check-navigation", 3500) === true) {
+		return Response.redirect(e.request.url, 307);
 	}
 	return answer(e, root);
 }

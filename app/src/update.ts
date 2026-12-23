@@ -56,6 +56,9 @@ export async function updatePage(build: string, script = import.meta.url): Promi
 	if (!("serviceWorker" in navigator) || !isSecureContext) return false;
 	try {
 		const sw = navigator.serviceWorker;
+		if (own) sw.addEventListener("message", ({ data, ports }) => {
+			if (data === "shell-build") ports[0]?.postMessage(own);
+		});
 		const reg = sw.register(worker, { updateViaCache: "none" });
 		void reg.catch(() => {});
 		// A parent site's worker can control the first visit to this directory.

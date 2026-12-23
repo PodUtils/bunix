@@ -108,7 +108,7 @@ export class ForeignFileError extends Error {
 	override name = "ForeignFileError";
 }
 
-const INDEX = ["index-a.json", "index-b.json"] as const, OURS = /^(?:seg-([0-9a-f]{16})-\d+-\d+-\d+|ckpt-([0-9a-f]{16}))-(\d+)-[0-9a-f]{8}\.bin$/, FIRST = "bunix copy ";
+const INDEX = ["index-a.json", "index-b.json", "index-c.json"] as const, OURS = /^(?:seg-([0-9a-f]{16})-\d+-\d+-\d+|ckpt-([0-9a-f]{16}))-(\d+)-[0-9a-f]{8}\.bin$/, FIRST = "bunix copy ";
 /** A drive has the files of an update after this time (ms). */
 const SETTLED = 60_000;
 /** Bytes of an index: enough for the files of a disk of 1 TB. */
@@ -287,10 +287,13 @@ export async function updateCopy(dir: UserDir, d: SegDisk, o: UpdateOptions): Pr
 	try {
 		const { super: sup, line } = d.store, seq = Math.max(states[0]?.index.seq ?? 0, before?.seq ?? 0) + 1, tail = `${seq}-${hex(crypto.getRandomValues(new Uint8Array(4)))}.bin`;
 		// The state that stays until the new one is proven.
-		let stays: Slot | null = null;
+		let stays: Slot | null = null, newest: Slot | null = null;
 		for (const s of states) {
 			if (stays && !await isNew(dir, stays)) break;
-			if (await isWhole(s.index)) stays = s;
+			if (await isWhole(s.index)) {
+				newest ??= s;
+				stays = s;
+			}
 		}
 		const have = new Map((mine?.disk.line === line ? mine.segments : []).filter((s) => s.pieces.every((p) => good.has(`${p.file} ${p.to - p.from} ${p.hash}`))).map((s) => [`${s.n} ${s.born}`, s]));
 		const segments: Segment[] = [], work: { s: Segment; from: number; to: number }[] = [];
@@ -330,7 +333,11 @@ export async function updateCopy(dir: UserDir, d: SegDisk, o: UpdateOptions): Pr
 		for (const p of partsOf(next)) if (!await isGood(p)) throw damaged(`${p.file} did not come to the drive`);
 		const json = JSON.stringify(next), index = enc.encode(`${FIRST}${await hashOf(enc.encode(json))}\n${json}`);
 		for (const s of slots) if (!same(s.raw, (await readSlot(dir, s.name)).raw)) throw new Error("another program writes to the copy in the folder");
-		const free = slots.filter((s) => s !== stays && s.name !== before?.at), at = free.find((s) => !s.index) ?? free[0];
+		// While the settled fallback is another disk, keep the replacement disk's latest whole state too.
+		const recent = stays?.index?.disk.id !== id && newest?.index?.disk.id === id ? newest : null;
+		const free = slots.filter((s) => s !== stays && s !== recent && s.name !== before?.at);
+		const used = free.filter((s) => s.index).sort((a, b) => a.index!.seq - b.index!.seq);
+		const at = used[0] ?? free[0];
 		if (!at) throw new Error("another update of the copy is on its way");
 		signal?.throwIfAborted();
 		onWay.set(dir, Object.assign(me, { seq, at: at.name }));
@@ -339,6 +346,12 @@ export async function updateCopy(dir: UserDir, d: SegDisk, o: UpdateOptions): Pr
 		if (!same(index, (await readSlot(dir, at.name)).raw)) throw damaged(`${at.name} did not come to the drive`);
 		const other = !!stays?.index && stays.index.disk.id !== id;
 		if (other && !o.leave) await dir.remove(stays!.name).catch(() => {});
+		// When two slots suffice again, retire only an unchanged, verified index.
+		if (!recent && stays && !before) for (const s of slots) {
+			if (!s.index || s === stays || s === at) continue;
+			signal?.throwIfAborted();
+			if (same(s.raw, (await readSlot(dir, s.name)).raw)) await dir.remove(s.name);
+		}
 		await clean(dir, mark, seq).catch(() => {});
 		for (const x of others) await clean(dir, await markOf(x.disk.id), Infinity).catch(() => {});
 		return { bytes: bytes + index.length, files: work.length + 2, all: bytesOf(next), saved, left: other && !!o.leave };

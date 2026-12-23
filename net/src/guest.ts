@@ -1,0 +1,259 @@
+// SPDX-License-Identifier: 0BSD
+// The backend of the guest's network device: it joins unkernel's NetStack to
+// a transport. NetStack ends the TCP connections of the guest; this module
+// gives the far end credit only for bytes that NetStack took, and tells the
+// guest about each end, reset and error.
+
+import { Names } from "./names.ts";
+import { NetError, type Channel, type Transport } from "./transport.ts";
+import type { Address, NetBackend, NetConnection, NetConnectionEvents, NetDatagramEvents, NetDatagramSocket } from "./unkernel.ts";
+import { watchWake } from "./wake.ts";
+import { Budget, RecvWindow, defaultLimits, type WindowLimits } from "./window.ts";
+
+export interface GuestNetOptions {
+	log?: (line: string) => void;
+	window?: Partial<WindowLimits>;
+	/**
+	 * Ports where the client always speaks first. The guest's connect succeeds
+	 * at once there, and its first bytes travel with the request, which saves
+	 * one round trip. A refused connection then shows as a reset. Default 80
+	 * and 443; an empty list gives each port the exact answer.
+	 */
+	eagerPorts?: readonly number[];
+	/** Held bytes past the credit before a transport with no flow control is cut. */
+	excess?: number;
+}
+
+export interface GuestNetStats {
+	open: number;
+	/** Bytes that wait in this module for the guest. */
+	held: number;
+	/** Bytes of the guest that wait for the transport. */
+	unsent: number;
+	/** Windows given to the far end and not used yet. */
+	windows: number;
+	received: number;
+	sent: number;
+}
+
+export interface GuestNet extends NetBackend {
+	udp(addr: Address, ev: NetDatagramEvents): NetDatagramSocket;
+	stats(): GuestNetStats;
+	readonly names: Names;
+	close(): void;
+}
+
+/** A guest that did not read for this long gets a small window again. */
+const LONG_PAUSE_MS = 1000;
+
+interface Shared {
+	transport: Transport;
+	limits: WindowLimits;
+	budget: Budget;
+	excess: number;
+	streams: Set<Stream>;
+	received: number;
+	sent: number;
+}
+
+class Stream implements NetConnection {
+	held: Uint8Array[] = [];
+	heldBytes = 0;
+	buffered = 0;
+	readonly window: RecvWindow;
+	readonly #shared: Shared;
+	readonly #ev: NetConnectionEvents;
+	readonly #channel: Channel;
+	#connected = false;
+	#paused = false;
+	#pausedAt = 0;
+	#guestEnded = false;
+	#farEnded = false;
+	#endTold = false;
+	#closing = false;
+	#done = false;
+
+	constructor(shared: Shared, addr: Address, others: readonly string[], eager: boolean, ev: NetConnectionEvents) {
+		this.#shared = shared;
+		this.#ev = ev;
+		this.window = new RecvWindow(shared.limits, shared.budget, performance.now());
+		shared.streams.add(this);
+		this.#channel = shared.transport.open({ proto: "tcp", host: addr.host, port: addr.port, others }, this.window.size, {
+			opened: () => this.#connect(),
+			data: (bytes) => this.#data(bytes),
+			sent: (count) => {
+				this.buffered -= count;
+				if (!this.#done) ev.onDrain();
+			},
+			ended: () => {
+				this.#farEnded = true;
+				this.#settle();
+			},
+			closed: (error) => {
+				if (this.#done) return;
+				if (error) return this.#finish(error);
+				this.#farEnded = this.#closing = true;
+				this.#settle();
+			},
+		});
+		// NetStack stores this object after connect() returns.
+		if (eager) queueMicrotask(() => this.#connect());
+	}
+
+	#connect(): void {
+		if (this.#connected || this.#done) return;
+		this.#connected = true;
+		this.#ev.onConnect();
+	}
+
+	#data(bytes: Uint8Array): void {
+		this.#shared.received += bytes.length;
+		if (this.#done) return;
+		if (!this.#paused) return this.#deliver(bytes);
+		this.held.push(bytes);
+		this.heldBytes += bytes.length;
+		if (!this.#shared.transport.bounded && this.heldBytes > this.window.size + this.#shared.excess) {
+			this.#channel.reset();
+			this.#finish(new NetError("ECONNRESET", "the transport has no flow control and the guest reads too slowly"));
+		}
+	}
+
+	#deliver(bytes: Uint8Array): void {
+		this.#ev.onData(bytes);
+		if (this.#done) return;
+		const credit = this.window.take(bytes.length, performance.now(), this.#shared.transport.link.rttMs);
+		if (credit && !this.#farEnded) this.#channel.credit(credit);
+	}
+
+	/** Tell the guest about the end, after each byte in front of it. */
+	#settle(): void {
+		if (this.#done || this.held.length) return;
+		if (this.#farEnded && !this.#endTold) {
+			this.#endTold = true;
+			this.#ev.onEnd();
+		}
+		if (this.#closing && !this.#done) this.#finish(null);
+	}
+
+	#finish(error: Error | null): void {
+		this.#release();
+		this.#ev.onClose(error);
+	}
+
+	#release(): void {
+		this.#done = true;
+		this.held = [];
+		this.heldBytes = 0;
+		this.window.close();
+		this.#shared.streams.delete(this);
+	}
+
+	write(data: Uint8Array): void {
+		if (this.#done || !data.length) return;
+		this.buffered += data.length;
+		this.#shared.sent += data.length;
+		// `data` is a part of one frame that NetStack copied out of the guest and
+		// does not use again. Its headers in front are the transport's headroom.
+		this.#channel.send(data);
+	}
+
+	end(): void {
+		if (this.#done || this.#guestEnded) return;
+		this.#guestEnded = true;
+		this.#channel.end();
+	}
+
+	destroy(): void {
+		if (this.#done) return;
+		// NetStack also calls this after a good end of the two sides. The bytes of
+		// the guest can still be on their way, and a reset would lose them.
+		const complete = this.#guestEnded && this.#farEnded;
+		this.#release();
+		if (!complete) this.#channel.reset();
+	}
+
+	pause(): void {
+		if (this.#paused) return;
+		this.#paused = true;
+		this.#pausedAt = performance.now();
+	}
+
+	resume(): void {
+		if (!this.#paused || this.#done) return;
+		this.#paused = false;
+		if (performance.now() - this.#pausedAt > LONG_PAUSE_MS) this.window.shrink();
+		while (this.held.length && !this.#paused && !this.#done) {
+			const bytes = this.held.shift()!;
+			this.heldBytes -= bytes.length;
+			this.#deliver(bytes);
+		}
+		this.#settle();
+	}
+}
+
+/** The network backend of unkernel (`net`, or `new NetStack({ backend })`) over `transport`. */
+export function guestNet(transport: Transport, options: GuestNetOptions = {}): GuestNet {
+	const limits = { ...defaultLimits(), ...options.window };
+	const eager = new Set(options.eagerPorts ?? [80, 443]);
+	const names = new Names(transport);
+	const shared: Shared = {
+		transport, limits, budget: new Budget(limits.total), excess: options.excess ?? 32 << 20,
+		streams: new Set(), received: 0, sent: 0,
+	};
+	let state = transport.link.state;
+	transport.onLink = (link) => {
+		if (link.state === "down") options.log?.("[net] the link is lost; connections wait for the next one");
+		if (link.state === "up" && state === "down") options.log?.("[net] the link is up again");
+		state = link.state;
+	};
+	const stopWatch = transport.wake ? watchWake(() => transport.wake!()) : () => {};
+
+	return {
+		names,
+		connect(addr, ev) {
+			const { host, others } = names.real(addr.host);
+			return new Stream(shared, { host, port: addr.port }, others, eager.has(addr.port), ev);
+		},
+		udp(addr, ev) {
+			let done = false;
+			const refuse = () => ev.onClose(new NetError("ECONNREFUSED", "this network path carries no UDP"));
+			if (!transport.udp) {
+				refuse();
+				return { send() {}, close() {} };
+			}
+			const channel = transport.open({ proto: "udp", host: names.real(addr.host).host, port: addr.port }, 0, {
+				opened() {},
+				data: (bytes) => { if (!done) ev.onMessage(bytes); },
+				sent() {},
+				ended() {},
+				closed: (error) => {
+					if (done) return;
+					done = true;
+					ev.onClose(error);
+				},
+			});
+			return {
+				send: (data) => { if (!done) channel.send(data); },
+				close: () => {
+					if (done) return;
+					done = true;
+					channel.reset();
+				},
+			};
+		},
+		lookup: (name) => names.lookup(name),
+		stats() {
+			let held = 0, unsent = 0, windows = 0;
+			for (const s of shared.streams) {
+				held += s.heldBytes;
+				unsent += s.buffered;
+				windows += s.window.open;
+			}
+			return { open: shared.streams.size, held, unsent, windows, received: shared.received, sent: shared.sent };
+		},
+		close() {
+			stopWatch();
+			transport.close();
+		},
+	};
+}

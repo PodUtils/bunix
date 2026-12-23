@@ -1,0 +1,191 @@
+// SPDX-License-Identifier: 0BSD
+// unkernel's Wisp client over sockets that can stop. The far end is a double
+// of a Wisp server in memory, which obeys the backpressure of its socket.
+
+import assert from "node:assert/strict";
+import { afterEach, mock, test } from "node:test";
+import { wispBackend } from "unkernel";
+import { NetError, wisp, type Transport } from "../src/index.ts";
+import { Guest, ticks } from "./memory.ts";
+
+const CONNECT = 1, DATA = 2, CONTINUE = 3, CLOSE = 4;
+const packet = (type: number, id: number, body: Uint8Array | number[] = []) => {
+	const b = new Uint8Array(5 + body.length);
+	b[0] = type;
+	new DataView(b.buffer).setUint32(1, id, true);
+	b.set(body, 5);
+	return b;
+};
+
+/** One socket at the server. */
+class Socket {
+	static all: Socket[] = [];
+	/** Set it to refuse new sockets, or to leave the questions of a probe with no answer. */
+	static away = false;
+	static mute = false;
+	opened: Promise<{ readable: ReadableStream; writable: WritableStream }>;
+	closed: Promise<unknown>;
+	hosts = new Map<number, string>();
+	got = new Map<number, string>();
+	sent = 0;
+	#over!: () => void;
+	#out: ReadableStreamDefaultController<ArrayBuffer> | null = null;
+	#pull: (() => void) | null = null;
+
+	constructor() {
+		this.closed = new Promise<void>((r) => { this.#over = r; });
+		if (Socket.away) {
+			this.opened = Promise.reject(new Error("refused"));
+			this.opened.catch(() => {});
+			return;
+		}
+		Socket.all.push(this);
+		const readable = new ReadableStream<ArrayBuffer>({
+			start: (c) => { this.#out = c; },
+			pull: () => { this.#pull?.(); },
+		}, { highWaterMark: 1 });
+		const writable = new WritableStream<Uint8Array>({ write: (m) => this.#packet(new Uint8Array(m)) });
+		this.opened = Promise.resolve({ readable, writable });
+		this.#out!.enqueue(packet(CONTINUE, 0, [128, 0, 0, 0]).buffer);
+	}
+
+	#packet(m: Uint8Array): void {
+		const id = new DataView(m.buffer).getUint32(1, true), body = Buffer.from(m.subarray(5));
+		if (m[0] === CONNECT) {
+			const host = body.subarray(3).toString();
+			if (host !== "probe.invalid") this.hosts.set(id, host);
+			else if (!Socket.mute) this.#out!.enqueue(packet(CLOSE, id, [0x42]).buffer);
+		} else if (m[0] === DATA) this.got.set(id, (this.got.get(id) ?? "") + body.toString());
+		else if (m[0] === CLOSE) this.hosts.delete(id);
+	}
+
+	id(host: string): number {
+		return [...this.hosts].find(([, h]) => h === host)![0];
+	}
+
+	/** Send `count` packets of 1000 bytes, each when the socket has room. */
+	async stream(host: string, count: number): Promise<void> {
+		const id = this.id(host);
+		for (let i = 0; i < count && this.hosts.has(id); i++) {
+			while (this.#out!.desiredSize! <= 0) await new Promise<void>((r) => { this.#pull = r; });
+			this.#out!.enqueue(packet(DATA, id, new Uint8Array(1000)).buffer);
+			this.sent++;
+		}
+	}
+
+	end(host: string, reason: number): void {
+		this.#out!.enqueue(packet(CLOSE, this.id(host), [reason]).buffer);
+	}
+
+	close(): void {
+		try { this.#out?.close(); } catch { /* It is closed. */ }
+		this.#over();
+	}
+}
+Object.assign(globalThis, { WebSocketStream: Socket });
+
+const open: Transport[] = [];
+function transport(lanes?: number, lines: string[] = []): Transport {
+	const t = wisp({ client: (s) => wispBackend(s), servers: "ws://wisp.example/", lanes, resolve: async () => ({ addresses: [], ttl: 1 }), log: (l) => lines.push(l) });
+	open.push(t);
+	return t;
+}
+afterEach(() => {
+	for (const t of open.splice(0)) t.close();
+	Socket.all = [];
+	Socket.away = Socket.mute = false;
+	mock.timers.reset();
+});
+
+/** A guest over a transport with no NetStack: it gives credit only when told to. */
+function connect(t: Transport, host: string, credit: number) {
+	const guest = new Guest();
+	const channel = t.open({ proto: "tcp", host, port: 80 }, credit, {
+		opened: () => guest.onConnect(), data: (b) => guest.onData(b), sent: () => guest.onDrain(),
+		ended: () => guest.onEnd(), closed: (e) => guest.onClose(e),
+	});
+	return { guest, channel };
+}
+const holder = (host: string) => Socket.all.find((s) => [...s.hosts.values()].includes(host))!;
+
+test("a reader that stops gets its credit and no more, and its neighbour goes on", async () => {
+	const t = transport(), slow = connect(t, "192.0.2.1", 5500);
+	await slow.guest.until(() => slow.guest.log.length === 1);
+	await ticks(5);
+	const fast = connect(t, "192.0.2.2", 1e9);
+	await fast.guest.until(() => fast.guest.log.length === 1);
+	await ticks();
+	assert.notEqual(holder("192.0.2.1"), holder("192.0.2.2"));
+	void holder("192.0.2.1").stream("192.0.2.1", 1000);
+	await holder("192.0.2.2").stream("192.0.2.2", 1000);
+	await fast.guest.until(() => fast.guest.bytes === 1e6);
+	assert.equal(slow.guest.bytes, 5500);
+	assert.ok(holder("192.0.2.1").sent <= 10, `${holder("192.0.2.1").sent} packets sent`);
+	slow.channel.credit(1e9);
+	await slow.guest.until(() => slow.guest.bytes === 1e6);
+	assert.equal(t.link.state, "up");
+});
+
+test("on a shared socket, a reader that stops too long ends, and the other goes on", async () => {
+	const lines: string[] = [], t = transport(1, lines), slow = connect(t, "192.0.2.1", 1000), fast = connect(t, "192.0.2.2", 1e9);
+	await fast.guest.until(() => fast.guest.log.length === 1);
+	await ticks();
+	assert.equal(Socket.all.length, 1);
+	mock.timers.enable({ apis: ["setTimeout"] });
+	const server = Socket.all[0]!;
+	void server.stream("192.0.2.1", 100);
+	void server.stream("192.0.2.2", 1000);
+	for (let i = 0; i < 50; i++) await Promise.resolve();
+	mock.timers.tick(15_000);
+	mock.timers.reset();
+	await fast.guest.until(() => fast.guest.bytes === 1e6);
+	assert.equal((slow.guest.error as NetError).code, "ECONNRESET");
+	assert.equal(lines.length, 1);
+});
+
+test("a connection waits while the server is away", async () => {
+	Socket.away = true;
+	const t = transport(), states: string[] = [];
+	t.onLink = (l) => states.push(l.state);
+	const { guest, channel } = connect(t, "192.0.2.1", 1000);
+	channel.send(new TextEncoder().encode("early"));
+	await ticks(300);
+	assert.deepEqual(guest.log, []);
+	Socket.away = false;
+	await guest.until(() => guest.log.length === 1);
+	await ticks();
+	assert.equal([...Socket.all[0]!.got.values()].join(), "early");
+	assert.deepEqual(states, ["connecting", "down", "up"]);
+});
+
+test("the reasons of the server, the end, and a lost socket", async () => {
+	const t = transport(), names = ["192.0.2.1", "192.0.2.2", "192.0.2.3"], all = names.map((n) => connect(t, n, 1e6));
+	for (const { guest } of all) await guest.until(() => guest.log.length === 1);
+	await ticks();
+	holder(names[0]!).end(names[0]!, 0x44);
+	holder(names[1]!).end(names[1]!, 0x02);
+	await all[1]!.guest.until(() => all[1]!.guest.log.length === 3);
+	assert.equal((all[0]!.guest.error as NetError).code, "ECONNREFUSED");
+	assert.deepEqual(all[1]!.guest.log, ["connect", "end", "close"]);
+	holder(names[2]!).close();
+	await all[2]!.guest.until(() => all[2]!.guest.log.length === 2);
+	assert.equal((all[2]!.guest.error as NetError).code, "ECONNRESET");
+});
+
+test("after a sleep, a socket that gives no answer closes, and one that answers stays", async () => {
+	const t = transport(), { guest } = connect(t, "192.0.2.1", 1e6);
+	await guest.until(() => guest.log.length === 1);
+	mock.timers.enable({ apis: ["setTimeout"] });
+	t.wake!();
+	await new Promise((r) => setImmediate(r));
+	mock.timers.tick(8000);
+	await new Promise((r) => setImmediate(r));
+	assert.deepEqual(guest.log, ["connect"]);
+	Socket.mute = true;
+	t.wake!();
+	await new Promise((r) => setImmediate(r));
+	mock.timers.tick(8000);
+	mock.timers.reset();
+	await guest.until(() => guest.log.length === 2);
+	assert.equal((guest.error as NetError).code, "ECONNRESET");
+});

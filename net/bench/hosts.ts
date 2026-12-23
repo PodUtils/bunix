@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: 0BSD
+// The servers of the bench: a target and a Wisp server.
+//   node hosts.ts target PORT    HTTP /bytes/N; PORT+1 echo; PORT+2 answers after the end of its input
+//   node hosts.ts wisp PORT      wisp-js, the server that unkernel names for tests
+
+import http from "node:http";
+import net from "node:net";
+// @ts-expect-error: the package has no types.
+import { logging, server as wisp } from "@mercuryworkshop/wisp-js/server";
+
+const block = Buffer.alloc(256 * 1024, "0123456789abcdef");
+
+function target(port: number): void {
+	let sent = 0;
+	http.createServer((request, response) => {
+		if (request.url === "/sent") return void response.end(String(sent));
+		let left = Number(/^\/bytes\/(\d+)/.exec(request.url ?? "")?.[1] ?? 0);
+		response.writeHead(200, { "content-length": left, "content-type": "application/octet-stream" }).on("error", () => {});
+		const more = () => {
+			while (left > 0) {
+				const part = block.subarray(0, left);
+				left -= part.length;
+				sent += part.length;
+				if (!response.write(part)) return void response.once("drain", more);
+			}
+			response.end();
+		};
+		more();
+	}).listen(port);
+	net.createServer((s) => { s.on("error", () => {}).setNoDelay().pipe(s); }).listen(port + 1);
+	net.createServer({ allowHalfOpen: true }, (s) => {
+		let bytes = 0;
+		s.on("error", () => {}).on("data", (d) => { bytes += d.length; }).on("end", () => s.end(`got ${bytes} bytes\n`));
+	}).listen(port + 2);
+}
+
+function relay(port: number): void {
+	logging.set_level(logging.ERROR);
+	Object.assign(wisp.options, { allow_loopback_ips: true, allow_private_ips: true });
+	http.createServer().on("upgrade", (q, s, head) => wisp.routeRequest(q, s, head)).listen(port);
+}
+
+const [, , what, port] = process.argv;
+if (what === "target") target(Number(port));
+else if (what === "wisp") relay(Number(port));
+else process.exit(64);

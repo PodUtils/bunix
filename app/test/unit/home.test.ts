@@ -12,13 +12,14 @@ import { chromium, type Browser, type Page } from "playwright-core";
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const fixture = `
 	import { Home } from "./app/src/home.ts";
+	import { Menu } from "./app/src/menu.ts";
 	import { Programs } from "./app/src/setup/programs.ts";
 	import { Setup } from "./app/src/setup/setup.ts";
 	import { Wizard } from "./app/src/setup/wizard.ts";
 	import { newSetup } from "./app/src/setup/state.ts";
 	import { PLAIN } from "./app/src/setup/recipe.ts";
-	const first = { id: "a".repeat(32), system: "debian", title: "School", used: 2, features: [] };
-	const second = { ...first, id: "b".repeat(32), title: "Work", used: 1 };
+	const first = { id: "a".repeat(32), system: "debian", title: "School", created: 1, used: 2, features: [] };
+	const second = { ...first, id: "b".repeat(32), title: "Work", created: 2, used: 1 };
 	const feature = { group: "code", packages: ["gcc"], needs: [], bytes: 1, space: 1, seconds: 1, packs: [] };
 	const opened = [], saved = Promise.withResolvers();
 	const session = {
@@ -48,7 +49,7 @@ const fixture = `
 		document.body.dataset.view = "setup";
 		w.go("welcome");
 	};
-	Object.assign(window, { first, second, machines, opened, saved, session, home: new Home(app), programs: new Programs(app), app, cut, release, recipe, setup: new Setup(app), installs, drafts, welcome });
+	Object.assign(window, { first, second, machines, opened, saved, session, home: new Home(app), programs: new Programs(app), app, cut, release, recipe, setup: new Setup(app), installs, drafts, welcome, Menu });
 `;
 
 describe("machine choices in the browser", { skip: !process.env.CHROME }, () => {
@@ -102,6 +103,17 @@ describe("machine choices in the browser", { skip: !process.env.CHROME }, () => 
 		} finally { await p.close(); }
 	});
 
+	it("identical long names have distinct visible and spoken deletion targets", async () => {
+		const p = await page();
+		try {
+			await p.evaluate(`(async () => { first.title = second.title = "A".repeat(64); await home.open(); })()`);
+			const names = await p.locator("#home h2").allTextContents();
+			assert.equal(new Set(names).size, 2);
+			for (const name of names) assert.equal(await p.getByRole("button", { name: `Delete: ${name}`, exact: true }).count(), 1);
+			assert.equal(await p.evaluate("document.documentElement.scrollWidth"), 360);
+		} finally { await p.close(); }
+	});
+
 	it("returning from Linux shows the same program change and its progress", async () => {
 		const p = await page();
 		try {
@@ -115,6 +127,20 @@ describe("machine choices in the browser", { skip: !process.env.CHROME }, () => 
 			assert.equal(await p.evaluate((b) => b === document.getElementById("setup-bar"), bar), true);
 			assert.equal(await p.locator("#setup-title").evaluate((h) => h === document.activeElement), true);
 			assert.equal(await p.evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
+		} finally { await p.close(); }
+	});
+
+	it("Linux shows when a background program change needs an answer", async () => {
+		const p = await page();
+		try {
+			await p.evaluate("programs.open()");
+			await p.getByRole("checkbox", { name: "Programming tools" }).check();
+			await p.getByRole("button", { name: "Apply", exact: true }).click();
+			await p.getByRole("button", { name: "Back to Linux, keep going" }).click();
+			await p.evaluate("saved.reject(new DOMException('full', 'QuotaExceededError'))");
+			await p.locator("#notice:not([hidden])").getByRole("button", { name: "Show progress" }).click();
+			assert.equal(await p.getByRole("button", { name: "Try again" }).isVisible(), true);
+			assert.match(await p.locator("#setup .trouble").innerText(), /couldn't save any more/);
 		} finally { await p.close(); }
 	});
 
@@ -185,6 +211,7 @@ describe("machine choices in the browser", { skip: !process.env.CHROME }, () => 
 			await install.waitFor();
 			const review = await p.locator("#setup").innerText();
 			for (const value of [...commands, "School", "768", "make"]) assert.ok(review.includes(value), value);
+			assert.ok(review.indexOf(commands[0]!) < review.indexOf("Additional packages"));
 			assert.match(review, /run (?:again|twice)/i);
 			assert.equal(await p.evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
 			assert.deepEqual(await p.evaluate("[installs, drafts]"), [[], []]);
@@ -206,6 +233,29 @@ describe("machine choices in the browser", { skip: !process.env.CHROME }, () => 
 			await p.getByRole("alert").filter({ hasText: "$.commands[0]" }).waitFor();
 			assert.deepEqual(await p.evaluate("[installs, drafts]"), [[], []]);
 			assert.equal(await p.getByRole("button", { name: "Use a setup file" }).isVisible(), true);
+		} finally { await p.close(); }
+	});
+
+	it("the running machine exports its current features and advertised manual packages", async () => {
+		const p = await page();
+		try {
+			await p.evaluate(`(() => {
+				session.release = release;
+				session.system = release.systems.debian;
+				session.system.agent.limits.manual = 30;
+				session.record = { ...first, features: ["code"], recipe: { ...recipe, packages: ["git"], commands: ["date"] } };
+				session.machine = { exec: async () => ({ exitCode: 0, stdout: '{"ok":true,"packages":["git","make"]}', stderr: "" }) };
+				app.programs = programs;
+				app.offline = { state: { ready: false } };
+				app.claim = { held: true };
+				new Menu(app);
+				document.body.dataset.view = "machine";
+			})()`);
+			await p.getByRole("button", { name: "More", exact: true }).click();
+			const [download] = await Promise.all([p.waitForEvent("download"), p.getByRole("button", { name: "Save the setup file" }).click()]);
+			assert.equal(download.suggestedFilename(), "school.bunix.json");
+			const doc = JSON.parse(await readFile((await download.path())!, "utf8"));
+			assert.deepEqual([doc.features, doc.packages, doc.commands], [["code"], ["git", "make"], ["date"]]);
 		} finally { await p.close(); }
 	});
 });

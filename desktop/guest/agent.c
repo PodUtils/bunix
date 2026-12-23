@@ -110,15 +110,17 @@ static int serve(void)
 	int v = socket(AF_VSOCK, SOCK_STREAM | SOCK_CLOEXEC, 0), u = local_listen();
 	if (v < 0 || bind(v, (void *)&vm, sizeof vm) || listen(v, 2)) return perror("web-desktop-agent: vsock"), 1;
 	if (u < 0) return perror("web-desktop-agent: socket"), 1;
+	/* ms until a program that waits gets the place of one that says nothing. */
+	int seat = 0;
 	for (;;) {
 		/* A file goes on when the page has taken most of the last part. */
 		int more = file_active() && page_waiting() < 65536;
 		struct pollfd p[] = {
 			{ X.fd, POLLIN, 0 }, { v, POLLIN, 0 }, { page, POLLIN | (page_waiting() ? POLLOUT : 0), 0 },
-			{ local_client() < 0 ? u : -1, POLLIN, 0 }, { file_active() || file_waits() ? -1 : local_client(), POLLIN, 0 },
+			{ file_active() || file_waits() || seat ? -1 : u, POLLIN, 0 }, { file_active() || file_waits() ? -1 : local_client(), POLLIN, 0 },
 		};
 		x_events();
-		if (poll(p, 5, more ? 0 : page_waiting() ? 5000 : -1) < 0) {
+		if (poll(p, 5, more ? 0 : seat ? seat : page_waiting() ? 5000 : -1) < 0) {
 			if (errno == EINTR) continue;
 			return perror("web-desktop-agent: poll"), 1;
 		}
@@ -139,8 +141,8 @@ static int serve(void)
 				volume_send();
 			}
 		}
-		if (p[3].revents & POLLIN) local_accept(u);
-		else if (p[4].revents) local_read();
+		if (p[4].revents) local_read();
+		seat = p[3].revents & POLLIN ? local_accept(u) : 0;
 		if (more && file_active()) file_more();
 	}
 }

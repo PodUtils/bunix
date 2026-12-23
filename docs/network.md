@@ -14,7 +14,7 @@ curl -fsSL https://bunix.ajam.dev/bunix-share -o "$share_dir/bunix-share" &&
 	"$share_dir/bunix-share" ssh
 ```
 
-On the other PC, save `copy.py` and the host script from the same bunix release in one folder. Windows uses `ssh.ps1` with the Windows OpenSSH Client. Linux and macOS use `ssh.sh`, OpenSSH, Perl and OpenSSL. The checked copy command uses Python 3.8 or later with its standard library. [Get the host scripts](../net/share/)
+On the other PC, save `copy.py` and the host script from the same bunix release in one folder. Get them from the release checkout under `net/share`. Windows uses `ssh.ps1` with the Windows OpenSSH Client. Linux and macOS use `ssh.sh`, OpenSSH, Perl and OpenSSL. The checked copy command uses Python 3.8 or later with its standard library. [Get the host scripts](../net/share/)
 
 Run the command on the PC. It prompts for the share code with input hidden. Guest paths are relative to the Linux user's home unless they start with `/`. PC paths are relative to the current directory.
 
@@ -33,7 +33,9 @@ py -3 .\copy.py resume 'C:\Work\.bunix-copy-abcd'
 
 The helper checks the saved bytes against the source before continuing. A damaged prefix starts again from byte zero. A changed source requires a new copy unless the receiver already has the complete file with the original digest. If the connection broke after the last write, the helper can verify and publish the staged file without another data transfer.
 
-For an upload, the helper flushes the file in Linux, publishes its name and flushes the containing directory before reporting success. If a flush fails, keep the transfer directory and use `resume`. For a download interrupted during cleanup, `resume` checks the published file's identity and digest. It leaves a replacement file alone. Success prints `Verified SHA-256` and the digest.
+For an upload, the helper flushes the file in Linux, publishes its name and flushes the containing directory before reporting success. For a download to a POSIX filesystem, it flushes the staged file and recovery record, creates the final name and flushes the destination directory before removing the staging link. If that last flush fails, the final name may already be visible. **Keep the transfer directory and run `resume`**. The helper checks the file's identity and digest and retries the flush without contacting the guest. It leaves a replacement file alone.
+
+On Windows the helper flushes the downloaded file and verifies its digest. Persistence of the final NTFS directory entry across a PC power failure remains unverified. Success on each platform prints `Verified SHA-256` and the digest.
 
 Allow space for one copy on the destination filesystem. A download keeps its partial file beside the requested destination, in the private `.bunix-copy-…` directory. An upload keeps its partial file in the guest beside the requested destination and its transfer record in the PC's working directory. Keep both until `resume` succeeds. The record contains file names and the expected digest. The code is requested again for each invocation.
 
@@ -49,6 +51,12 @@ try { & .\ssh.ps1 } finally { Remove-Item Env:BUNIX_SFTP }
 On Linux or macOS run `sh ./ssh.sh --sftp`. At the `sftp>` prompt, `get` downloads and `put` uploads. `reget` and `reput` resume by offset. For manual resume, use a separate partial file, check the source and destination digests yourself, and give the result its final name after they match. A raw SFTP resume trusts the existing prefix.
 
 Both host scripts request four 32 KiB blocks at a time. A slow receiver therefore has at most 128 KiB of **SFTP file requests** outstanding. SSH records, WebSocket framing and operating-system buffers add bytes. An ordinary SSH command producing a large stream still has OpenSSH's larger channel window. Use the checked file command for a large copy.
+
+## When the PC sleeps or changes network
+
+A relay connection can end while the PC sleeps. A reported reset means the program must decide whether to reconnect. For file copies, use the printed resume directory. For a command that changes remote data, check whether it completed before running it again.
+
+On a transport that carries UDP, bunix releases a guest UDP flow after five minutes without a datagram in either direction. The guest network backend reports `ETIMEDOUT` once. Its wake handler also checks the deadline when browser timers have been delayed. Each flow has its own deadline. An unused guest network schedules no UDP timer.
 
 ## Open a development server
 
@@ -71,7 +79,7 @@ sh ./ssh.sh -L127.0.0.1:18080:127.0.0.1:8000 -N
 curl http://127.0.0.1:18080/
 ```
 
-The test ran native `curl` through this kind of OpenSSH forward, the reverse relay double and the guest's share sshd to Python HTTP. This path uses the relay, works below HTTP and binds only loopback. Stop the SSH command to release the PC port.
+The test ran native Linux `curl` through this kind of OpenSSH forward, the reverse relay double and the guest's share sshd to Python HTTP. This path uses the relay, works below HTTP and binds only loopback. Stop the SSH command to release the PC port.
 
 For Windows acceptance, use the checkout's PowerShell script in one terminal and `curl.exe` in another. The Windows command below requests the same loopback forward and opens the guest login. Keep the login open during the test. This sequence still needs an end-to-end Windows run.
 
@@ -84,4 +92,4 @@ try { & .\ssh.ps1 } finally { Remove-Item Env:BUNIX_RUN }
 curl.exe --fail --max-time 15 http://127.0.0.1:18080/
 ```
 
-**VS Code.** A guest installation with `code serve-web` can serve the browser editor on guest loopback. Use a TCP forward for its HTTP and WebSocket traffic. `code tunnel` is a separate option that needs outbound connectivity and interactive sign-in to the tunnel provider. The supplied Debian image had Python and OpenSSH but neither `code` nor `code-server`. The editor, its terminal, file saving and reconnection are pending acceptance checks on an image with the editor installed.
+**VS Code.** A guest installation with `code serve-web` can serve the browser editor on guest loopback. Use a TCP forward for its HTTP and WebSocket traffic. `code tunnel` is a separate option that needs outbound connectivity and interactive sign-in to the tunnel provider. The previously tested Debian image had Python and OpenSSH but neither `code` nor `code-server`. The editor, its terminal, file saving and reconnection are pending acceptance checks on an image with the editor installed.

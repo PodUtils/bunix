@@ -72,7 +72,10 @@ class Maker {
 			await t.waitView("front");
 			await t.p.evaluate(`(() => { const s = document.getElementById("system"); s.value = ${JSON.stringify(this.p.id)}; s.onchange(); })()`);
 			await t.p.click("#start");
-			const r = await t.waitRunning(300_000);
+			const r = await t.waitRunning(300_000).catch((e: Error) => {
+				// The guest could not make a copy its own.
+				throw /guest-refused|guest-silent/.test(e.message) ? new Refused(e.message) : e;
+			});
 			await t.waitText(/[$#%] ?$/, 300_000);
 			return await fn(t, r);
 		} catch (e) {
@@ -158,7 +161,7 @@ for (const p of packages()) {
 		break;
 	} catch (e) {
 		if (!(e instanceof Refused) || i === 5) throw e;
-		console.log(`make-golden: run ${i} is refused: ${e.message}`);
+		console.log(`make-golden: run ${i} is refused: ${e.message.replace(/\s+/g, " ")}`);
 	}
 }
 

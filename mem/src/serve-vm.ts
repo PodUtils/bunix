@@ -83,6 +83,7 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 			case "release": return vm.release();
 			case "sync": return vm.kernel.sync();
 			case "fetch-rest": return vm.fetchRest();
+			case "trace": return vm.image?.trace;
 			case "packs": return vm.kernel.addPacks(arg as WebAssembly.Module[]);
 			case "exec": {
 				const { kernel } = vm, p: Program = typeof arg === "string" ? { file: "/bin/sh", args: ["-c", arg] } : arg as Program;

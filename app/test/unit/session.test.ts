@@ -8,7 +8,7 @@ import type { Machine, MachineOptions } from "../../../mem/src/machine.ts";
 import { Content } from "../../src/content.ts";
 import { Machines, type MachineRecord } from "../../src/machines.ts";
 import type { Release } from "../../src/release.ts";
-import { Session, TIMES, type SessionOptions } from "../../src/session.ts";
+import { PROVE, Session, type SessionOptions } from "../../src/session.ts";
 import { asRoot, FakeHost, MemCaches, MemDir, release, settle, site } from "./fakes.ts";
 
 const EMPTY = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]);
@@ -78,7 +78,7 @@ async function world(o: { how?: How[]; newest?: Release; setup?: (m: FakeMachine
 	const host = new FakeHost(), root = new MemDir(), machines = new Machines(asRoot(root), () => host.now()), get = site(files);
 	const content = new Content({ page: new URL("http://site/"), fetch: o.fetch?.(get) ?? get, caches: new MemCaches(), root: asRoot(root) });
 	let record = await machines.create({ release: one.release, system: "test" });
-	if (!o.fresh) record = await machines.proven(record, null);
+	if (!o.fresh) record = await machines.proven(record, false, null);
 	const made: FakeMachine[] = [], events: string[] = [];
 	const s = new Session({
 		host, machines, content, record, release: one.release, newest: o.newest ?? null, fresh: !!o.fresh, config: {}, page: new URL("http://site/"), base: "http://site/p/", relay: [],
@@ -157,7 +157,7 @@ for (const [what, setup, code] of [
 	w.made[0]!.end("halt", 2);
 	for (const end = performance.now() + 5000; w.made.length < 2 && performance.now() < end;) await settle(5);
 	await settle(30);
-	await w.host.pass(TIMES.prove + 2000);
+	await w.host.pass(PROVE + 2000);
 	await w.at(3);
 	const r = await w.record();
 	assert.deepEqual([r.release, r.previous, r.refused, w.s.state], [w.one.name, null, name, "running"]);

@@ -50,6 +50,8 @@ export interface VmConfig {
 		url?: string;
 		ramMiB?: number;
 		idleMs?: number;
+		/** Keep a list of all reads (CachedImage.trace). */
+		trace?: boolean;
 	};
 	/** The writable disk. */
 	data?: { name: string; sizeMiB?: number };
@@ -246,6 +248,7 @@ export class Vm {
 			cfg.data ? openData(cfg, log) : null,
 			hooks.moreDisks?.(cfg, log) ?? [],
 		]);
+		if (image && cfg.image!.trace) image.trace = [];
 		const link = port ? new GuestLink(port, unhex(cfg.mac ?? "52:54:00:12:34:56")) : null;
 		const distro = image ? await DistroDisk.open(imageDisk(image), { name: "image", sha256: /^[0-9a-f]{64}$/.test(cfg.image!.sha256) ? cfg.image!.sha256 : undefined, log }) : undefined;
 		const cpus = cfg.boot.cpus ?? 1;

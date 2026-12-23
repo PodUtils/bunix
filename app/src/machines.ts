@@ -39,6 +39,8 @@ export interface MachineRecord {
 	refused: Digest | null;
 	/** The size of memory that the user asked for; null: that of the system. */
 	memoryMiB: number | null;
+	/** How many visits went on from the saved memory, and how many started from the disk. */
+	visits: { resumed: number; started: number };
 	/** What really started, from the guest itself. */
 	started: { at: number; kernel: string | null; cpus: number | null; memoryMiB: number | null } | null;
 }
@@ -143,7 +145,7 @@ export class Machines {
 		const id = o.id ?? newId(), text = JSON.stringify(o.release), now = this.#now();
 		const r: MachineRecord = {
 			format: 1, id, state: "making", created: now, used: now, mac: newMac(), parent: o.parent ?? null, system: o.system,
-			release: await digestOf(new TextEncoder().encode(text)), previous: null, refused: null, memoryMiB: o.memoryMiB ?? null, started: null,
+			release: await digestOf(new TextEncoder().encode(text)), previous: null, refused: null, memoryMiB: o.memoryMiB ?? null, visits: { resumed: 0, started: 0 }, started: null,
 		};
 		await this.#write(id, "release.json", text);
 		await this.save(r);
@@ -173,9 +175,10 @@ export class Machines {
 		return out;
 	}
 
-	/** The new release reached the prompt. */
-	async proven(r: MachineRecord, started: MachineRecord["started"]): Promise<MachineRecord> {
-		const out: MachineRecord = { ...r, state: "ready", used: this.#now(), previous: null, started };
+	/** The guest has answered after a start. So its release is good for this machine. */
+	async proven(r: MachineRecord, resumed: boolean, started: MachineRecord["started"]): Promise<MachineRecord> {
+		const { visits: v } = r, visits = { resumed: v.resumed + (resumed ? 1 : 0), started: v.started + (resumed ? 0 : 1) };
+		const out: MachineRecord = { ...r, state: "ready", used: this.#now(), previous: null, visits, started };
 		await this.save(out);
 		if (r.previous) await (await this.#dir(r.id)).removeEntry("previous.json").catch(() => {});
 		return out;

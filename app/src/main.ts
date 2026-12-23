@@ -269,6 +269,8 @@ export class App {
 		s.machine?.resize(t.size.cols, t.size.rows);
 		t.focus();
 		this.menu.watch(s);
+		const { visits: v } = s.record;
+		this.note(`${v.resumed} of ${v.resumed + v.started} visits before went on from the saved memory`);
 		this.note(`${s.how}${s.why ? ` (${s.why.code} ${s.why.detail})` : ""} in ${Math.round(s.readyMs)} ms`);
 		// The saved machine did not match: say why its programs are gone.
 		if (s.how === "booted" && s.why && !["snapshot-none", "snapshot-unwanted"].includes(s.why.code)) notice("cold", words.cold);

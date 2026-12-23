@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: 0BSD
+ThemeDescription="web"
+ThemeAuthor="podos"
+Look=flat
+Gradients=""
+BorderSizeX=3
+BorderSizeY=3
+DlgBorderSizeX=3
+DlgBorderSizeY=3
+CornerSizeX=20
+CornerSizeY=20
+TitleBarHeight=28
+TitleBarJustify=2
+ShowMenuButtonIcon=1
+TitleButtonsLeft="s"
+TitleButtonsRight="xmi"
+ScrollBarX=14
+ScrollBarY=14
+MenuFontNameXft="Liberation Sans:size=11"
+TitleFontNameXft="Liberation Sans:size=10:bold"
+NormalTaskBarFontNameXft="Liberation Sans:size=10"
+ActiveTaskBarFontNameXft="Liberation Sans:size=10:bold"
+NormalButtonFontNameXft="Liberation Sans:size=10"
+ActiveButtonFontNameXft="Liberation Sans:size=10"
+ClockFontNameXft="Liberation Sans:size=10"
+ToolTipFontNameXft="Liberation Sans:size=10"
+QuickSwitchFontNameXft="Liberation Sans:size=11"
+StatusFontNameXft="Liberation Sans:size=11"
+InputFontNameXft="Liberation Mono:size=11"
+LabelFontNameXft="Liberation Sans:size=10"
+ColorActiveBorder="rgb:2B/57/9A"
+ColorNormalBorder="rgb:9A/A5/B1"
+ColorActiveTitleBar="rgb:2B/57/9A"
+ColorActiveTitleBarText="rgb:FF/FF/FF"
+ColorNormalTitleBar="rgb:D5/DA/E0"
+ColorNormalTitleBarText="rgb:4A/55/60"
+ColorActiveTitleButton="rgb:2B/57/9A"
+ColorActiveTitleButtonText="rgb:FF/FF/FF"
+ColorNormalTitleButton="rgb:D5/DA/E0"
+ColorNormalTitleButtonText="rgb:4A/55/60"
+ColorNormalMenu="rgb:F7/F8/FA"
+ColorNormalMenuItemText="rgb:1E/25/2C"
+ColorActiveMenuItem="rgb:2B/57/9A"
+ColorActiveMenuItemText="rgb:FF/FF/FF"
+ColorDisabledMenuItemText="rgb:9A/A5/B1"
+ColorDefaultTaskBar="rgb:1E/25/2C"
+ColorNormalTaskBarApp="rgb:1E/25/2C"
+ColorNormalTaskBarAppText="rgb:E6/EA/EE"
+ColorActiveTaskBarApp="rgb:3A/47/54"
+ColorActiveTaskBarAppText="rgb:FF/FF/FF"
+ColorMinimizedTaskBarApp="rgb:1E/25/2C"
+ColorMinimizedTaskBarAppText="rgb:9A/A5/B1"
+ColorNormalButton="rgb:2D/38/43"
+ColorNormalButtonText="rgb:F2/F4/F6"
+ColorActiveButton="rgb:3A/47/54"
+ColorActiveButtonText="rgb:FF/FF/FF"
+ColorToolButton="rgb:1E/25/2C"
+ColorClock="rgb:1E/25/2C"
+ColorClockText="rgb:F2/F4/F6"
+ColorToolTip="rgb:FF/FD/E8"
+ColorToolTipText="rgb:1E/25/2C"
+ColorQuickSwitch="rgb:F7/F8/FA"
+ColorQuickSwitchText="rgb:1E/25/2C"
+ColorQuickSwitchActive="rgb:2B/57/9A"
+ColorDialog="rgb:F7/F8/FA"
+DesktopBackgroundColor="rgb:2B/5A/84"
+DesktopBackgroundImage=""

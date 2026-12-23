@@ -4,12 +4,14 @@
 // own clock for all times.
 //
 // Environment: CHROME, PLAYWRIGHT, WORK (a real disk), OUT (build.sh), IMAGE
-// (an erofs image with its .id beside it).
+// (an erofs image with its .id beside it), FILES (see overlay()).
 
+import { execFileSync } from "node:child_process";
 import { readFileSync, rmSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { Browser, type Page } from "../../mem/test/browser.ts";
 import { serve, type TestServer } from "../../mem/test/serve.ts";
+import { WinBrowser } from "./browser-win.ts";
 import type { Rect } from "../src/protocol.ts";
 
 export interface Mouse {
@@ -51,7 +53,7 @@ export interface DeskOptions {
 export class Desk {
 	readonly o: DeskOptions;
 	server!: TestServer;
-	browser!: Browser;
+	browser!: Browser | WinBrowser;
 	page!: LabPage;
 
 	constructor(o: DeskOptions) {
@@ -78,7 +80,8 @@ export class Desk {
 		if (!keep) rmSync(`${process.env.WORK}/${name}`, { recursive: true, force: true });
 		this.server ??= await serve(0, { "/": `${process.env.OUT}/lab`, "/img/": dirname(image) });
 		// Clipboard reads and writes as on a page that the user looks at.
-		this.browser = await Browser.launch(name, { limitMiB, args: ["--autoplay-policy=no-user-gesture-required", ...args] });
+		const all = ["--autoplay-policy=no-user-gesture-required", ...args];
+		this.browser = process.platform === "win32" ? await WinBrowser.launch(name, { args: all }) : await Browser.launch(name, { limitMiB, args: all });
 		this.page = this.browser.ctx.pages()[0]! as LabPage;
 		this.page.on("pageerror", (e: never) => console.log("page error:", (e as Error).message));
 		if (this.o.size) await this.page.setViewportSize(this.o.size);
@@ -93,8 +96,25 @@ export class Desk {
 		return this.eval("lab.times");
 	}
 
+	/**
+	 * Copy the directories of FILES (with ":" between them) over the files of
+	 * the image, to test a change without a new image. Call it before the
+	 * desktop starts.
+	 */
+	async overlay(dirs = process.env.FILES): Promise<void> {
+		for (const dir of dirs?.split(":").filter(Boolean) ?? []) {
+			const tar = execFileSync("tar", ["czf", "-", "--owner=0", "--group=0", "-C", dir, "."], { maxBuffer: 1 << 28 }).toString("base64");
+			for (let at = 0; at < tar.length; at += 60_000) await this.sh(`echo ${tar.slice(at, at + 60_000)} | base64 -d >>/var/tmp/files.tgz`);
+			const said = await this.sh("tar xzf /var/tmp/files.tgz --keep-directory-symlink -C / && rm /var/tmp/files.tgz && systemctl daemon-reload");
+			if (said.trim()) throw new Error(`FILES ${dir}: ${said}`);
+			// The manager of the user runs already, with the units of the image.
+			await this.sh("XDG_RUNTIME_DIR=/run/user/1000 systemctl --user daemon-reload", "user");
+		}
+	}
+
 	/** Memory of the browser in MiB: `tab` is the process of the page, `all` is every process of this browser. Private and shared memory, no files. */
 	memory(): { tab: number; all: number } {
+		if (this.browser instanceof WinBrowser) return this.browser.memory();
 		let tab = 0, all = 0;
 		for (const p of this.browser.pids()) {
 			try {
@@ -118,6 +138,11 @@ export class Desk {
 		let n = 0;
 		for (const [p, h] of this.server.hits) if (p.startsWith("/img/")) n += h.bytes;
 		return n / 1048576;
+	}
+
+	/** The page reads and writes the clipboard without a question. */
+	async allowClipboard(): Promise<void> {
+		await (this.browser.ctx as unknown as { grantPermissions(p: string[]): Promise<void> }).grantPermissions(["clipboard-read", "clipboard-write"]);
 	}
 
 	eval<T>(js: string): Promise<T> {

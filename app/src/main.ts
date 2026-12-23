@@ -7,20 +7,23 @@ import { newId } from "../../disk/src/machine.ts";
 import { persistDisks } from "../../disk/src/place.ts";
 import { CodedError, faultOf, type Code, type Fault } from "../../mem/src/codes.ts";
 import { storageRoot } from "../../mem/src/files.ts";
-import { PROTOCOL } from "../../mem/src/protocol.ts";
 import { Machine, type MachineOptions, type MachineStats } from "../../mem/src/machine.ts";
+import { PROTOCOL } from "../../mem/src/protocol.ts";
 import { whichBrowser } from "./browser.ts";
 import { freeSpace, judge, probe, type Problem } from "./checks.ts";
 import { alone, Claim, holds, KeptError } from "./claim.ts";
-import { BUCKET, Content } from "./content.ts";
+import { BUCKET, Content, silentMs } from "./content.ts";
 import { DesktopSlot } from "./desktop.ts";
 import { pageHost } from "./host.ts";
 import { Home } from "./home.ts";
+import { saveAtTheEnd } from "./leaving.ts";
 import { Look } from "./look.ts";
 import { isId, lockName, Machines, names, type MachineRecord } from "./machines.ts";
 import { Menu } from "./menu.ts";
+import { NetNotices } from "./net-notices.ts";
 import type { NetReport } from "./net-worker.ts";
-import { base64Bytes, part, type Release } from "./release.ts";
+import { Offline } from "./offline.ts";
+import { base64Bytes, type Release } from "./release.ts";
 import type { SessionOptions } from "./session-options.ts";
 import { Session } from "./session.ts";
 import { Programs } from "./setup/programs.ts";
@@ -31,8 +34,8 @@ import { Status } from "./status.ts";
 import { dropStages, getNote, setNote } from "./store.ts";
 import { Screen } from "./terminal.ts";
 import { cover, dropNotice, el, notice, onView, show, showProblems, Steps } from "./ui.ts";
-import { updatePage, watchInstall } from "./update.ts";
-import { refusedText, say, words } from "./words.ts";
+import { shellKept, updatePage, watchInstall } from "./update.ts";
+import { say, words } from "./words.ts";
 
 /** A test sets it before the page loads. */
 interface TestHooks {
@@ -44,6 +47,8 @@ interface TestHooks {
 /** The page speaks of the storage at this visit, after this time. */
 const KEEP_VISITS = 3, KEEP_MS = 60_000;
 const root = async () => await storageRoot(BUCKET) as unknown as FileSystemDirectoryHandle;
+/** After this time without a byte the page says it. */
+const SILENT_MS = 20_000;
 
 export class App {
 	readonly page = new URL("./", location.href.split(/[?#]/)[0]);
@@ -60,16 +65,14 @@ export class App {
 	session: Session | null = null;
 	/** Work on the files of the machine without a session. Another tab gets the machine after it. */
 	busy: Promise<unknown> = Promise.resolve();
-	/** The kernel and the scripts of the machine are kept, so it starts without the site as soon as its image is complete. */
-	kept = false;
+	/** What a start without internet still needs. */
+	readonly offline = new Offline({ shell: () => shellKept(this.site.build, this.page), log: (l) => this.note(l) });
 	/** A machine of the browser that this page cannot open. */
 	broken: string | null = null;
 	claim: Claim | null = null;
 	screen: Screen | null = null;
 	readonly steps = new Steps();
-	readonly status = new Status();
-	readonly look = new Look(this.base);
-	readonly programs = new Programs(this);
+	readonly status = new Status(); readonly look = new Look(this.base); readonly programs = new Programs(this);
 	readonly menu = new Menu(this);
 	readonly desktop = new DesktopSlot(this);
 	readonly setup = new Setup(this);
@@ -78,8 +81,12 @@ export class App {
 	/** The last lines of the logs, for a report. */
 	log: string[] = [];
 	#warnings: Problem[] = [];
-	#toldRelay = false;
-	#relay = "";
+	readonly #notices = new NetNotices(() => void this.menu.do("relay"));
+	/** True when the kernel and the scripts of the machine are kept. */
+	#keeps: Promise<boolean> = Promise.resolve(false);
+	/** When the start got its last bytes of the ready machine, and the step that runs. */
+	#heard = 0;
+	#step = "";
 
 	/** The page has a way out for all programs. */
 	get hasRelay(): boolean {
@@ -137,6 +144,7 @@ export class App {
 		if (cannot) return this.fail(cannot, wanted);
 		if (!Array.isArray(all) && !wanted) return this.fail(all.fault, all.machine);
 		this.#warnings = problems;
+		setInterval(() => this.#look(), 2000);
 		const record = wanted ? [...list, ...cut].find((r) => r.id === wanted) : list[0] ?? cut[0];
 		if (wanted && !record) return this.fail({ code: "machine-gone", detail: `no machine ${wanted.slice(0, 40)}` });
 		if (record && !another) return this.open(record);
@@ -216,6 +224,7 @@ export class App {
 	}
 
 	#gone(): void {
+		this.offline.end();
 		this.session = null;
 		this.claim = null;
 		cover("");
@@ -268,7 +277,7 @@ export class App {
 			if (this.claim === claim) throw e;
 		});
 		// A page with a newer protocol starts this machine with the release of the site, and cannot without it.
-		if (has && has.release.systems[has.record.system]!.protocol < PROTOCOL) this.newest ??= await this.content.release(this.site.release).catch(() => null);
+		if (has && has.release.systems[has.record.system]!.protocol !== PROTOCOL) this.newest ??= await this.content.release(this.site.release).catch(() => null);
 		// Another tab took the machine in the meantime.
 		if (this.claim !== claim) return;
 		// It was erased before this tab got it.
@@ -304,7 +313,7 @@ export class App {
 		this.look.machine(s.record);
 		this.#show(s, true);
 		void this.#keep();
-		void this.#settle(s, s.record);
+		void this.#settle(s.record);
 	}
 
 	/**
@@ -329,20 +338,12 @@ export class App {
 	}
 
 	/** The machine has reached its prompt: keep what a start without internet needs, and drop what nobody needs. */
-	async #settle(s: Session, record: MachineRecord): Promise<void> {
+	async #settle(record: MachineRecord): Promise<void> {
 		this.record = record;
-		const { release, system } = s;
 		try {
-			// One after the other: each is a whole file in memory for some time.
-			const bad: string[] = [];
-			for (const d of [system.kernel, system.runtime, ...system.packs]) await this.content.keep(part(release, d)).catch((e) => {
-				bad.push(d);
-				this.note(`a part is not kept: ${faultOf(e).code}: ${faultOf(e).detail}`);
-			});
-			// Without a pack Linux is only slower.
-			this.kept = ![system.kernel, system.runtime].some((d) => bad.includes(d));
+			if (!(await this.#keeps)) return;
 			const gone = await this.clean();
-			this.note(`the parts for a start without internet are ${this.kept ? "" : "not "}kept${gone?.length ? `; ${gone.length} old ones are gone` : ""}`);
+			this.note(`the parts for a start without internet are kept${gone?.length ? `; ${gone.length} old ones are gone` : ""}`);
 		} catch (e) {
 			this.note(`the parts are not kept: ${faultOf(e).code}: ${faultOf(e).detail}`);
 		}
@@ -366,19 +367,27 @@ export class App {
 			if (this.session === s) fn((e as CustomEvent<T>).detail);
 		});
 		on<Parameters<Steps["at"]>[0]>("step", (x) => {
+			this.#heard = performance.now();
+			this.#step = x;
 			if (x === "ready") return void this.#ready(s);
 			if (this.setup.busy) return;
 			this.steps.at(x);
 			// A machine that starts again after a fault or a restart.
 			if (document.body.dataset.view === "machine") show("steps");
 		});
-		on<{ done: number; all: number }>("progress", (p) => this.steps.progress(p.done, p.all));
+		on<{ done: number; all: number }>("progress", (p) => {
+			this.steps.progress(p.done, p.all);
+			this.#heard = performance.now();
+		});
 		on<Uint8Array>("output", (d) => this.#terminal().write(d));
 		on<string>("log", (l) => this.note(l));
-		on<MachineStats>("stats", (x) => this.status.machine(x, s.givenBack, this.kept));
-		on<NetReport>("net", (r) => this.#net(r));
+		on<MachineStats>("stats", (x) => this.#stats(x, s));
+		on<NetReport>("net", (r) => {
+			this.status.net(r);
+			this.#notices.report(r, s.typed);
+		});
 		on<string>("state", (x) => this.#state(s, x));
-		on<MachineRecord>("proven", (r) => { if (!this.setup.busy) void this.#settle(s, r); });
+		on<MachineRecord>("proven", (r) => { if (!this.setup.busy) void this.#settle(r); });
 		on<Code>("off", (code) => {
 			if (this.setup.busy) return this.screen?.clear();
 			this.screen?.clear();
@@ -389,7 +398,31 @@ export class App {
 		on<Fault>("fail", (f) => { if (!this.setup.busy) this.fail(f); });
 	}
 
+	#stats(x: MachineStats, s: Session): void {
+		this.offline.stats(x);
+		this.status.machine(x, s.givenBack, this.offline.state);
+		// A program of Linux waits for a part of the system.
+		if ((x.image?.stuckMs ?? 0) > SILENT_MS) notice("silent", words.silent, [{ text: words.tryAgain, run: () => this.retry() }], "");
+		else dropNotice("silent");
+	}
+
+	/** The steps of a start say it when the site sends nothing. */
+	#look(): void {
+		if (document.body.dataset.view !== "steps") return;
+		const ms = Math.max(silentMs(), this.#step === "memory" ? performance.now() - this.#heard : 0, this.session?.machine?.stats?.image?.stuckMs ?? 0);
+		this.steps.silent(ms > SILENT_MS);
+	}
+
+	/** The user does not want to wait for the next try. */
+	retry(): void {
+		this.offline.retry();
+		void this.session?.machine?.ask("retry").catch(() => {});
+	}
+
 	#ready(s: Session): void {
+		// Not only after the guest answered: it can be late because a part is missing.
+		this.#keeps = this.offline.keep(this.content, s.release, s.system);
+		this.#keeps.catch(() => {});
 		if (this.setup.busy) this.#fill(s);
 		else this.#show(s);
 		this.note(`${s.how}${s.why ? ` (${s.why.code} ${s.why.detail})` : ""} in ${Math.round(s.readyMs)} ms`);
@@ -425,18 +458,6 @@ export class App {
 		else if (x === "running") cover("");
 		document.body.dataset.machine = x;
 		this.status.net(s.net);
-	}
-
-	#net(r: NetReport): void {
-		this.status.net(r);
-		const x = r.refused, s = this.session;
-		if (r.relay === "on") dropNotice("relay-down");
-		if (r.relay === "down" && this.#relay !== "down" && s?.typed && navigator.onLine) notice("relay-down", words.relayDown);
-		this.#relay = r.relay;
-		if (!x || !s?.typed || this.#toldRelay) return;
-		// Only for what the user started, not for a service of the system. One notice for each visit is enough: the status line stays.
-		this.#toldRelay = true;
-		notice("relay", refusedText(x.host, x.port), [{ text: words.setRelay, run: () => this.menu.do("relay") }]);
 	}
 
 	/** Delete a machine. A worker that just ended gives its files back some time later, and until then the browser does not delete them. */
@@ -479,17 +500,7 @@ el("cover").onclick = () => {
 	app.screen?.focus();
 };
 el("again").onclick = () => (app.claim && app.record?.state === "ready" ? run(app.start()) : location.assign(app.page));
-// The tab closes, or the page loads again. The machine is saved here, and the next visit goes on at this moment. A
-// browser waits about 1 s for the first event and 0.5 s for the second one.
-addEventListener("beforeunload", () => {
-	const s = app.session;
-	if (s?.saveNow(900) === undefined) return;
-	// Another tab of the window asked a question, and the user stays.
-	setTimeout(() => s.machine?.goOn(), 1500);
-});
-addEventListener("pagehide", () => app.session?.saveNow(450));
-// The browser kept the page, and the user comes back to it.
-addEventListener("pageshow", (e) => { if (e.persisted) app.session?.machine?.goOn(); });
+saveAtTheEnd(() => app.session);
 app.load().catch((e: Error) => {
 	app.note(e.stack ?? String(e));
 	app.fail(faultOf(e));

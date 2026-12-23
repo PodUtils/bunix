@@ -63,7 +63,7 @@ export class Menu {
 		el("more-about").textContent = [
 			`${title}, ${session?.memoryMiB ?? p.memoryMiB} MB of memory at most`, ...(s ? [`${size(s.dataBytes)} of changes on the drive`] : []),
 			...(record?.started?.kernel ? [`Linux ${record.started.kernel}`] : []),
-		].join(", ") + (s?.offline && this.app.kept ? ". It also starts without internet." : ".");
+		].join(", ") + (session && this.app.offline.state.ready ? `. ${words.offlineReady}` : ".");
 		const programs = document.querySelector<HTMLElement>("[data-do=programs]")!.closest("li")!;
 		programs.hidden = !this.app.programs.can;
 		dialog("d-more").showModal();
@@ -143,8 +143,8 @@ export class Menu {
 		app.broken = null;
 		claim.release();
 		if (app.claim !== claim) return;
-		// Setup asks what the next one shall be.
-		location.reload();
+		// Another Linux of this browser, or setup. The address can still name the one that is gone.
+		location.assign(app.page);
 	}
 
 	async _relay(): Promise<void> {

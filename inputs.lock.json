@@ -13,7 +13,7 @@
 		},
 		"podos": {
 			"url": "https://github.com/PodUtils/podos",
-			"commit": "c5f1f39532ddf05b271303e849e1b1e5994020ce",
+			"commit": "3a02346abf4dd57785675972ff5f182c8eb784c6",
 			"use": "the kernel, the image, the tests of the system",
 			"branch": "bunix-kernel-build",
 			"pull": "https://github.com/PodUtils/podos/pull/70"
@@ -39,6 +39,11 @@
 			"url": "https://github.com/PodUtils/podcrates/releases/download/v0.96.0/podrelay-x86_64-unknown-linux-musl",
 			"sha256": "b7ac97e1b144591e570b2a1dce7b5946b5628125e6d881a7aea5522fa131ccc9",
 			"size": 16740440
+		},
+		"podnet-x86_64-unknown-linux-musl": {
+			"url": "https://github.com/PodUtils/podnet/releases/download/v0.4.0-beta.28/podnet-x86_64-unknown-linux-musl",
+			"sha256": "e603df04a272b0892364eaf59223e577aaf9145fa5bfc38fe8cd8d8f2ba48ef1",
+			"size": 54456352
 		}
 	},
 	"release": {
@@ -57,9 +62,9 @@
 		},
 		"files": {
 			"SOURCES.md": {
-				"sha256": "3d36ba1bfa60a9f1c86f1f351e129c2824ada1cfd7aa6381dd0f4b231662843d",
+				"sha256": "f26bdd6e4f7eafc797eb4a3d462eb1a233a483c9b89e0ec03bd112e4c87ccb9c",
 				"size": 1782,
-				"asset": "3d36ba1bfa60-SOURCES.md"
+				"asset": "f26bdd6e4f7e-SOURCES.md"
 			},
 			"config-smp": {
 				"sha256": "f17de7d6058275409bcaad3ac08b2630e71f76def5b80dcfc1e67e3442dc4e01",
@@ -76,10 +81,10 @@
 				"size": 84185,
 				"asset": "8cf55eea2b2c-source-aot-6efe02d.tar.gz"
 			},
-			"source-podos-c5f1f39.tar.gz": {
-				"sha256": "732cedbdfe0c31253c93af4fb94b9fe16b9e1224f3f2535a7068c57dcf779ca2",
-				"size": 925847,
-				"asset": "732cedbdfe0c-source-podos-c5f1f39.tar.gz"
+			"source-podos-3a02346.tar.gz": {
+				"sha256": "06827d8dc7d53dea9af9052c174e1d687d0ff6b9860b5b1d4731f26687b50b7a",
+				"size": 933589,
+				"asset": "06827d8dc7d5-source-podos-3a02346.tar.gz"
 			},
 			"unkernel-artifact.json": {
 				"sha256": "39eb7c910898af9499f02b0ba7817b45c3de2031820974b15ea47800b02856d1",
@@ -112,14 +117,14 @@
 				"asset": "161c6c218104-web-arm64-base.sources.tsv"
 			},
 			"web-arm64.kwroot.erofs": {
-				"sha256": "4cae5f08c51c5598547679ffe655c5cf7bae0224e86f8f1db23d19fd73b21620",
-				"size": 163876864,
-				"asset": "4cae5f08c51c-web-arm64.kwroot.erofs"
+				"sha256": "c4cfd646cfc10e5e417295238dddd6244473089d8d4987ad8fe362c3ede66928",
+				"size": 163872768,
+				"asset": "c4cfd646cfc1-web-arm64.kwroot.erofs"
 			},
 			"web-arm64.kwroot.json": {
-				"sha256": "7aa17ae009319deeee9ddf4c900585ba7bfc0de27f43f0828246dfcd1e65fe40",
+				"sha256": "e62060b5dd40343722712b0dd476cb9a8d88e123fc1304bffb9315d1a8965996",
 				"size": 1092,
-				"asset": "7aa17ae00931-web-arm64.kwroot.json"
+				"asset": "e62060b5dd40-web-arm64.kwroot.json"
 			},
 			"web-arm64.packages.txt": {
 				"sha256": "1a96ab2b2868cbb1bb1542edba1cf16a67784e7ec0b69dc9541c08c1fceca518",

@@ -1,0 +1,235 @@
+#!/bin/sh
+# SPDX-License-Identifier: 0BSD
+# Reach this Linux from another PC, or show a web page of it. Nothing is open
+# until somebody asks for it, and no setting of the system changes.
+#
+#   bunix-share ssh           a login from another PC, for 72 hours at most
+#   bunix-share web PORT      a public address for a web server on this PORT
+#   bunix-share status        what is shared now
+#   bunix-share off           end all of it at once (--here: tell no relay)
+#
+# `ssh` starts a server of its own on the loopback address. It takes one key,
+# for one user, and no password. The key of the login and the key of the
+# server are made for this one share, and the code that it prints has them: so
+# the other PC asks no question, and the relay in between can neither log in
+# nor take the place of this Linux. Who has the code can log in.
+#
+# All of it is below /run: a cold start, a copy of the disk and the image have
+# none of it. A machine that comes back from its saved memory calls `off --here`.
+# Exit codes: 0 done, 1 nothing is shared (status), 64 usage, 69 the network or
+# a program is missing.
+set -eu
+
+RUN=/run/bunix-share PORT=1022
+SITE=${BUNIX_SITE:-https://bunix.ajam.dev}
+VERSION=v0.4.0-beta.28
+SUM_aarch64=3b79cc62b5ee43b261fa29b87c6d1a748800d29427cb7da818ae9e9eea7e8d25
+SUM_x86_64=e603df04a272b0892364eaf59223e577aaf9145fa5bfc38fe8cd8d8f2ba48ef1
+export PODNET_STATE_DIR=$RUN/podnet
+
+die() { code=$1; shift; echo "bunix-share: $*" >&2; exit "$code"; }
+
+if [ "$(id -u)" != 0 ]; then
+    case ${1:-} in ssh | web | status | off) exec sudo BUNIX_SITE="$SITE" BUNIX_USER="$(id -un)" "$0" "$@" ;; esac
+fi
+NAME=${BUNIX_USER:-${SUDO_USER:-$(id -un)}}
+
+need_podnet() {
+    command -v podnet > /dev/null && return
+    cpu=$(uname -m)
+    case $cpu in aarch64) sum=$SUM_aarch64 ;; x86_64) sum=$SUM_x86_64 ;; *) die 69 "there is no podnet for $cpu" ;; esac
+    echo "Loading podnet, the program for the connection (46 MB, only once) ..."
+    mkdir -p /usr/local/bin
+    new=$(mktemp /usr/local/bin/.podnet.XXXXXX)
+    if ! curl -fsSL -o "$new" "https://github.com/PodUtils/podnet/releases/download/$VERSION/podnet-$cpu-unknown-linux-musl" ||
+        ! echo "$sum  $new" | sha256sum -c --status; then
+        rm -f "$new"
+        die 69 "podnet did not arrive complete. Is there a network?"
+    fi
+    chmod 755 "$new"
+    mv "$new" /usr/local/bin/podnet
+}
+
+# field NAME FILE: one value of a flat JSON document.
+field() { sed -n "s/.*\"$1\" *: *\"\{0,1\}\([^\",}]*\).*/\1/p" "$2" | head -n 1; }
+
+# The 32 bytes at an offset of a key file of ssh-keygen: ed25519, no password.
+part() { sed '/^-/d' "$1" | base64 -d | tail -c +"$2" | head -c 32; }
+PUBLIC=126 SECRET=162
+hex() { od -An -v -tx1 | tr -d ' \n'; }
+# In octal: the printf of dash knows no \x.
+bytes() {
+    all_octal=$(for h in $(printf %s "$1" | sed 's/../& /g'); do printf '\\%03o' "0x$h"; done)
+    # shellcheck disable=SC2059
+    printf "$all_octal"
+}
+
+# The listener of this share, if it runs: a number in a file can belong to another program by now.
+listener() {
+    pid=$(cat "$RUN/ssh/pid" 2> /dev/null) && tr '\0' ' ' 2> /dev/null < "/proc/$pid/cmdline" | grep -qF "$RUN/ssh/config" && echo "$pid"
+}
+
+# What serves here ends with no network, so the code and the address are of no use from then on.
+close_ssh() {
+    if pid=$(listener); then
+        # Stopped, it takes nobody more while its logins end. Each of them is a process of its own.
+        kill -STOP "$pid" || true
+        for p in $(pgrep -P "$pid"); do kill "$p" 2> /dev/null || true; done
+        kill -KILL "$pid" || true
+    fi
+    [ ! -d "$RUN/ssh" ] || timeout 10 podnet stop bunix-ssh > /dev/null 2>&1 || true
+}
+close_web() {
+    [ ! -d "$RUN/web" ] || timeout 10 podnet stop bunix-web > /dev/null 2>&1 || true
+    rm -rf "$RUN/web"
+}
+end_ssh() {
+    close_ssh
+    if [ -s "$RUN/ssh/pair" ]; then
+        timeout 20 podnet relay stop "$(field name "$RUN/ssh/pair")" > /dev/null 2>&1 ||
+            echo "The relay does not answer. The code is of no use any more, as nothing listens here." >&2
+    fi
+    rm -rf "$RUN/ssh"
+}
+# undo WHAT: a start that fails, or that somebody stops, leaves nothing open.
+undo() {
+    # shellcheck disable=SC2064
+    trap "trap '' INT TERM HUP; $1" EXIT
+    trap 'exit 130' INT TERM HUP
+}
+
+start_ssh() {
+    [ -x /usr/sbin/sshd ] || die 69 "the SSH server is not installed: sudo apt install openssh-server"
+    [ "$NAME" != root ] || die 64 "call this as the user who logs in, and not as root"
+    need_podnet
+    end_ssh
+    undo end_ssh
+    d=$RUN/ssh
+    mkdir -p "$d" /run/sshd
+    for k in server login; do ssh-keygen -q -t ed25519 -N '' -C "bunix-share" -f "$d/$k"; done
+    mv "$d/login.pub" "$d/authorized_keys"
+    # sshd reads this file as the user.
+    chmod 711 "$RUN" "$d"
+    chmod 644 "$d/authorized_keys"
+    cat > "$d/config" << CONFIG
+ListenAddress 127.0.0.1:$PORT
+HostKey $d/server
+PidFile $d/pid
+AuthorizedKeysFile $d/authorized_keys
+AllowUsers $NAME
+AuthenticationMethods publickey
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin no
+UsePAM yes
+PrintMotd no
+AcceptEnv LANG LC_*
+Subsystem sftp internal-sftp
+CONFIG
+    /usr/sbin/sshd -f "$d/config" 9>&- || die 69 "the SSH server did not start"
+    if ! podnet relay pair --json > "$d/pair" 2> "$d/log" ||
+        ! podnet relay node "$(field name "$d/pair")" --to "127.0.0.1:$PORT" --name bunix-ssh --detach >> "$d/log" 2>&1 9>&-; then
+        tail -n 3 "$d/log" >&2
+        die 69 "the relay does not answer"
+    fi
+    show_ssh
+    : > "$d/ready"
+    trap - EXIT
+}
+
+# The code: base64url of version (1), pair, server key, login key, then token, relay and user, each
+# with its length before it, and 4 bytes of the SHA-256 of all that.
+code() {
+    d=$RUN/ssh pair=$(field name "$d/pair") token=$(field connect_token "$d/pair") relay=$(field relay "$d/pair")
+    relay=${relay#https://}
+    case ${pair#p-} in *[!0-9a-f]*) pair= ;; esac
+    case $token in *[!A-Za-z0-9._~+/=-]*) token= ;; esac
+    [ ${#pair} = 34 ] && [ ${#token} -ge 8 ] && [ ${#token} -le 255 ] || return 1
+    all=01${pair#p-}$(part "$d/server" $PUBLIC | hex)$(part "$d/login" $SECRET | hex)$(part "$d/login" $PUBLIC | hex)
+    for t in "$token" "$relay" "$NAME"; do all=$all$(printf %02x ${#t})$(printf %s "$t" | hex); done
+    all=$all$(bytes "$all" | sha256sum | cut -c1-8)
+    bytes "$all" | base64 | tr -d '\n=' | tr '+/' '-_'
+}
+
+until_when() { date -d "@$(($(field expires "$RUN/ssh/pair") / 1000))" '+%a %H:%M' 2> /dev/null || echo "72 hours from its start"; }
+
+show_ssh() {
+    word=$(code) || die 69 "this podnet makes a pair of another kind"
+    cat << TEXT
+
+This Linux can be reached from another PC until $(until_when).
+
+On the other PC, open PowerShell (Windows) or a terminal (Mac, Linux) and paste one line:
+
+  Windows      irm $SITE/ssh.ps1 | iex
+  Mac, Linux   curl -fsSL $SITE/ssh.sh | sh
+
+It asks for this code:
+
+$word
+
+Who has the code can use this Linux as you. It ends with:  bunix-share off
+TEXT
+}
+
+start_web() {
+    case ${1:-} in '' | *[!0-9]*) die 64 "which port? For example: bunix-share web 8080" ;; esac
+    [ "$1" -ge 1 ] && [ "$1" -le 65535 ] || die 64 "$1 is not a port"
+    # Any answer is good, also an error page.
+    curl -s -m 5 -o /dev/null "http://127.0.0.1:$1/" || die 69 "nothing answers at http://127.0.0.1:$1/ . Start the web server first."
+    need_podnet
+    close_web
+    undo close_web
+    mkdir -p "$RUN/web"
+    if ! podnet tunnel --port "$1" --no-verify --name bunix-web --detach > "$RUN/web/ready" 2> "$RUN/web/log" 9>&-; then
+        tail -n 3 "$RUN/web/log" >&2
+        die 69 "no public address came"
+    fi
+    show_web "$1"
+    echo "$1" > "$RUN/web/port"
+    trap - EXIT
+}
+show_web() {
+    cat << TEXT
+
+Everybody with this address sees all of http://127.0.0.1:$1/ :
+
+  $(field url "$RUN/web/ready")
+
+It goes through a free tunnel of Cloudflare, for tests. It ends with:  bunix-share off
+TEXT
+}
+
+umask 077
+# One command at a time. What goes on after it does not hold the lock (9>&-).
+case ${1:-} in ssh | web | off) exec 9> /run/bunix-share.lock; flock 9 ;; esac
+case ${1:-} in
+ssh)
+    if [ -e "$RUN/ssh/ready" ] && listener > /dev/null; then
+        owner=$(sed -n 's/^AllowUsers //p' "$RUN/ssh/config")
+        [ "$owner" = "$NAME" ] || die 64 "$owner shares a login now. End it first: bunix-share off"
+        show_ssh
+    else
+        start_ssh
+    fi
+    ;;
+web) shift; start_web "$@" ;;
+status)
+    # One line for each share, with no secret: `ssh USER until TIME`, `web PORT`.
+    none=1
+    if [ -e "$RUN/ssh/ready" ]; then echo "ssh $(sed -n 's/^AllowUsers //p' "$RUN/ssh/config") until $(until_when)"; none=0; fi
+    if [ -s "$RUN/web/port" ]; then echo "web $(cat "$RUN/web/port")"; none=0; fi
+    [ "$none" = 0 ] || echo "nothing is shared"
+    exit "$none"
+    ;;
+off)
+    # Half of it is worse than none.
+    trap '' INT TERM HUP
+    close_ssh
+    close_web
+    [ "${2:-}" = --here ] || end_ssh
+    rm -rf "$RUN"
+    echo "Nothing is shared any more."
+    ;;
+*) sed -n '6,9p' "$0" | cut -c3- >&2; exit 64 ;;
+esac

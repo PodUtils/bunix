@@ -1,0 +1,28 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: 0BSD -->
+<!-- The first page of Firefox: no script, no picture, no request, so it is there at once. -->
+<html lang="en">
+<meta charset="utf-8">
+<title>Start</title>
+<style>
+:root { color-scheme: light dark }
+body { font: 17px/1.5 "Liberation Sans", sans-serif; margin: 12vh auto 0; max-width: 34rem; padding: 0 1.2rem }
+h1 { font-size: 1.5rem; margin: 0 0 1rem }
+form { display: flex; gap: .5rem }
+input { flex: 1; font: inherit; padding: .5rem .7rem; border: 1px solid #8a94a0; border-radius: 6px }
+button { font: inherit; padding: .5rem 1.1rem; border: 0; border-radius: 6px; background: #2b579a; color: #fff }
+ul { display: flex; flex-wrap: wrap; gap: .4rem 1.4rem; list-style: none; padding: 0; margin: 1.6rem 0 }
+p { color: #6b7681 }
+</style>
+<h1>Search the web</h1>
+<form action="https://duckduckgo.com/">
+<input name="q" aria-label="Search the web" autofocus>
+<button>Search</button>
+</form>
+<ul>
+<li><a href="https://en.wikipedia.org/">Wikipedia</a>
+<li><a href="https://www.openstreetmap.org/">Maps</a>
+<li><a href="https://www.debian.org/">Debian</a>
+<li><a href="file:///home/user/Downloads/">Your downloads</a>
+</ul>
+<p>This browser runs in Linux, in your browser. Pages open more slowly here than on your PC.</p>

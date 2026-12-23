@@ -68,7 +68,7 @@ export class GuestOps {
 		const r = await this.#run(this.#agent.path, ["--limit", String(limit), ...options, op], (limit + MORE_S) * 1000);
 		try {
 			const a = JSON.parse(r.stdout.trimEnd().split("\n").at(-1)!) as Answer;
-			if (a.op === op && typeof a.ok === "boolean") return a;
+			if (a.op === op && typeof a.ok === "boolean" && (!a.ok || r.exitCode === 0)) return a;
 		} catch {
 			// Said below.
 		}
@@ -98,8 +98,6 @@ export class GuestOps {
 		await this.#must("identity", ["--mac", mac]);
 	}
 	async stop(): Promise<void> {
-		// An image without the guest program.
-		if (!this.can("stop")) return void await this.#run("/bin/sh", ["-c", "systemctl poweroff || poweroff"], MORE_S * 1000);
 		await this.#must("stop");
 	}
 	/** For the build of the golden machine. */

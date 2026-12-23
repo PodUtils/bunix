@@ -129,6 +129,7 @@ for d in "${@:-alpine}"; do
 		packages_deb debianwork
 		packages_deb debianwork-repo
 		work_files
+		unseen_files
 		;;
 	*) say "unknown system $d"; exit 64 ;;
 	esac

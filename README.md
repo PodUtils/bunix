@@ -75,7 +75,7 @@ of 7 runs, the kernel of upstream without our translator):
 
 The test site is <https://bunix.ajam.dev>. Do not keep anything in it that
 you need: an update can make a machine unusable. The first start gets about
-50 MB.
+40 MB before the first answer, and 200 MB until all of it is in the browser.
 
 A release will be an archive of static files with a small server script:
 unpack, run, open `http://localhost:8080/` (`T-005`).

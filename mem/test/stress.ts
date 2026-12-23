@@ -55,7 +55,7 @@ const page = b.ctx.pages()[0]!;
 const run = (c: string) => page.evaluate((c) => (window as never as { machine: { exec(s: string): Promise<{ stdout: string; stderr: string }> } }).machine.exec(c).then((r) => r.stdout + r.stderr), c);
 const file = (path: string, text: string) => run(`echo ${Buffer.from(text).toString("base64")} | base64 -d >${path}`);
 try {
-	await page.goto(`http://127.0.0.1:${s.port}/index.html?mem=256${query}`);
+	await page.goto(`http://127.0.0.1:${s.port}/index.html?mem=384${query}`);
 	await page.waitForFunction("window.failed || (window.machine && window.machine.state === 'running')", null, { timeout: 60_000 });
 	assert.equal(await page.evaluate("window.failed"), undefined);
 	await run("mkdir -p /run/s/age; mount -t tmpfs -o size=64M none /run/s/age");

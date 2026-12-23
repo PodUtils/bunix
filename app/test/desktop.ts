@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: 0BSD
+// The desktop in the real page, as a user has it: the button "Start desktop",
+// work in it, and each way in which it goes away and comes back.
+//
+//   node app/test/desktop.ts [CASE...]
+//
+// OUT is a site whose system has the desktop: app/build.sh page with
+// DESKTOP=(desktop/build.sh part), an IMAGE with the desktop feature, and
+// MEMORY_MIB=1024. SHOT: a directory for pictures.
+
+import { main, type Bench } from "./case.ts";
+import { PROMPT, sleep, type Tab } from "./site.ts";
+
+const until = async (what: string, fn: () => Promise<unknown>, ms = 60_000): Promise<void> => {
+	for (const end = Date.now() + ms; !(await fn().catch(() => false));) {
+		if (Date.now() > end) throw new Error(`waited ${ms} ms for: ${what}`);
+		await sleep(100);
+	}
+};
+const SCREEN = "document.querySelector('#desktop canvas')";
+/** The desktop is there: nothing lies over its picture. */
+const ready = (t: Tab) => until("the desktop", () => t.p.evaluate(`!document.getElementById("desktop").hidden && ${SCREEN}?.style.visibility === "visible" && [...document.querySelectorAll("#desktop .dw-cover")].every((c) => getComputedStyle(c).display === "none")`), 180_000);
+const shot = async (t: Tab, name: string) => void (process.env.SHOT && await t.p.screenshot({ path: `${process.env.SHOT}/app-${name}.png` }));
+/** What the user sees is not one colour. */
+async function picture(t: Tab, x: Bench, what: string): Promise<void> {
+	const png = await t.p.screenshot({}) as Buffer;
+	x.ok(png.length > 9000, `${what}: the picture has only ${png.length} bytes`);
+}
+
+const FILE = "/home/user/letter.txt", RUN = "/usr/lib/podos/web-desktop run --";
+/** All lines that the user typed. */
+const typed = new WeakMap<Bench, string>();
+/** Save with Ctrl+S. The file has all that the user typed: nothing lost, nothing two times. */
+async function saved(t: Tab, x: Bench): Promise<void> {
+	await t.p.keyboard.press("Control+s");
+	let got = "";
+	await until("the text in the file", async () => (got = (await t.sh(`cat ${FILE}`)).stdout) === typed.get(x), 20_000).catch(() => {});
+	x.eq(got, typed.get(x), "the file");
+}
+/** Type a line into the open editor. */
+async function write(t: Tab, x: Bench, line: string): Promise<void> {
+	await t.p.keyboard.press("Control+End");
+	await t.p.keyboard.type(line);
+	await t.p.keyboard.press("Enter");
+	typed.set(x, `${typed.get(x) ?? ""}${line}\n`);
+	await saved(t, x);
+}
+
+async function begin(x: Bench): Promise<{ t: Tab; pid: string }> {
+	const t = await x.first();
+	await t.waitRunning();
+	await t.waitText(PROMPT);
+	x.eq(await t.p.evaluate("document.getElementById('m-desktop').hidden"), false, "the button is hidden");
+	const t0 = Date.now();
+	await t.p.click("#m-desktop");
+	await ready(t);
+	x.note(`click on "Start desktop" to the desktop: ${Date.now() - t0} ms`);
+	await shot(t, "start");
+	await picture(t, x, "after the start");
+	await t.must(`touch ${FILE}; ${RUN} l3afpad ${FILE}`);
+	await until("the editor", async () => /letter/.test(await t.must("DISPLAY=:0 icesh list", "user")));
+	await sleep(2500);
+	await write(t, x, "written in the first session");
+	return { t, pid: await t.must("pgrep l3afpad") };
+}
+
+/** After a return: the same program, the keyboard, and the picture. */
+async function goesOn(t: Tab, x: Bench, pid: string, line: string): Promise<void> {
+	const r = await t.waitRunning();
+	x.eq(r.how, "resumed", `the machine: ${JSON.stringify(r.why)}`);
+	const t0 = Date.now();
+	await t.p.click("#m-desktop");
+	await ready(t);
+	x.note(`${line}: ready after ${Math.round(r.readyMs)} ms, the desktop ${Date.now() - t0} ms after the click`);
+	x.eq(await t.must("pgrep l3afpad"), pid, "the editor is the same process");
+	await picture(t, x, line);
+	await write(t, x, line);
+	await shot(t, line.replaceAll(" ", "-"));
+}
+
+await main({
+	/** Start, work, terminal and back, reload, a new browser, a killed browser. */
+	desktop: { async run(x) {
+		let { t, pid } = await begin(x);
+		// The terminal, and the desktop again.
+		await t.p.click("#m-desktop");
+		x.eq(await t.p.evaluate("document.getElementById('term').hidden"), false, "the terminal");
+		await t.p.click("#m-desktop");
+		await write(t, x, "after a look at the terminal");
+
+		await t.p.reload();
+		await goesOn(t, x, pid, "after a reload");
+
+		await x.b.close();
+		await x.browser();
+		t = await x.tab();
+		await goesOn(t, x, pid, "in a new browser");
+	} },
+	/** The user types while the page saves the machine and gives its memory back, ten times. */
+	busy: { async run(x) {
+		const { t } = await begin(x), text = "the quick brown fox jumps over the lazy dog 0123456789 ";
+		const worst: number[] = [];
+		for (let i = 0; i < 10; i++) {
+			const save = t.p.evaluate(`(async () => { const t0 = performance.now(); await bunix.session.keep(true); return performance.now() - t0; })()`);
+			for (const c of text) {
+				await t.p.keyboard.press(c === " " ? "Space" : c);
+				await sleep(50);
+			}
+			await t.p.keyboard.press("Enter");
+			worst.push(await save as number);
+			typed.set(x, `${typed.get(x) ?? ""}${text}\n`);
+			await saved(t, x);
+		}
+		x.note(`ten saves with a new worker, ${Math.round(Math.max(...worst))} ms at most, while the user typed`);
+	} },
+	/** The end of the X server is said, and one click brings the desktop back. */
+	crash: { async run(x) {
+		const { t } = await begin(x);
+		await t.must("pkill -KILL Xorg");
+		await until("the message", () => t.p.evaluate(`[...document.querySelectorAll("#desktop .dw-cover button")].some((b) => b.offsetParent)`), 30_000);
+		await shot(t, "ended");
+		await t.p.click("#desktop .dw-cover button.main");
+		await ready(t);
+		await picture(t, x, "after the crash");
+		x.match(await t.must(`cat ${FILE}`), /first session/);
+	} },
+});

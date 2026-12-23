@@ -24,6 +24,8 @@ export function saveAtTheEnd(session: () => Session | null): void {
 		if (!s) return;
 		// The save is not in its file yet: the first one, much memory, or a slow drive. The browser asks the user if the page can go, and the save
 		// comes to its end in this time. It asks only somebody who typed in Linux.
+		// No question is no promise. A save that is written but not proven yet stays after a closed or killed tab, but two things can still
+		// make it useless: a power cut within about a second, or wrong bytes on the drive. The next visit finds that out, and starts from the disk.
 		if (!s.saveNow(BEFORE_MS) && s.unsaved && !s.machine?.written) e.preventDefault();
 		for (const t of ["keydown", "pointerdown"]) addEventListener(t, goOn, true);
 	});

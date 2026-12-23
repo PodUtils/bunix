@@ -4,7 +4,7 @@
 // a frame from the network. After a kill the next visit goes on from it.
 //
 //	IMAGE=(name of the image in $IMG) node test/park.ts [visits]
-//	JOBS=1: the image can name the jobs of the user, so the page asks it
+//	ASK_JOBS=1: the image can name the jobs of the user, so the page asks it
 //
 // The proof that it is the same machine is a random value that only a shell
 // variable has: a new shell can read each file, but not this.
@@ -152,12 +152,12 @@ try {
 		if (how === "kill") b.kill("browser");
 		await b.close();
 		b = await Browser.launch(profile);
-		const t0 = performance.now(), rep = await open(b.ctx.pages()[0]!, `&plan=1${process.env.JOBS ? "" : "&nojobs=1"}`);
+		const t0 = performance.now(), rep = await open(b.ctx.pages()[0]!, `&plan=1${process.env.ASK_JOBS ? "" : "&nojobs=1"}`);
 		assert.equal(rep.how, "resumed", `visit ${i} after a ${how}: ${JSON.stringify(rep)}`);
 		await typed(`echo m$X$N,\r`, `m${secret}${n},`);
 		times.push(performance.now() - t0);
 	}
-	const files = (await exec("tail -n1 /root/visits 2>/dev/null; dmesg | grep -i -e 'EXT4-fs error' -e 'BUG' -e 'corrupt'")).trim();
+	const files = (await exec("tail -n1 /root/visits 2>/dev/null; dmesg | grep -e 'EXT4-fs error' -e 'BUG:' -e '[Cc]orrupt' -e 'did not park'")).trim();
 	assert.match(files, /^\d*$/);
 	console.log(`${visits} of ${visits} later visits went on with the same shell; from the address to its answer: median ${median(times).toFixed(0)} ms, most ${times.at(-1)!.toFixed(0)} ms`);
 	console.log("PASS parked machine");

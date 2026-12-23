@@ -27,6 +27,8 @@ export type ToVm =
 	| { t: "resize"; cols: number; rows: number }
 	| { t: "call"; id: number; op: string; arg?: unknown }
 	| { t: "cancel" }
+	/** Input waits on the page for a guest that is about to leave the memory. */
+	| { t: "need" }
 	/** The page ends: save now, and put 1 (saved) or 2 (not saved) in `done`. No answer comes, and the guest stands still. */
 	| { t: "save-now"; done: Int32Array; page: PageNote }
 	/** The page did not end: the guest goes on. */
@@ -86,6 +88,8 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 	let endSave: Promise<unknown> = Promise.resolve(), endWanted = {};
 	/** The check of the file and the end of the guest, when a release is on its way. */
 	let releasing: Promise<unknown> | null = null;
+	/** The save of the guest that stands still did not pass its check. */
+	let refused = false;
 	/** The save that runs now. */
 	let saving: Promise<unknown> = Promise.resolve();
 	const freeze = ({ page, ...o }: Omit<FreezeOptions, "page"> & { page?: PageNote } = {}) => {
@@ -125,7 +129,10 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 				return vm.thaw();
 			case "release":
 				if (ending) throw new CodedError("state", "the page ends");
-				return releasing = vm.release().finally(() => (releasing = null));
+				return releasing = vm.release().catch((e) => {
+					refused = vm!.frozen;
+					throw e;
+				}).finally(() => (releasing = null));
 			case "sync": return vm.kernel.sync();
 			case "fetch-rest": return vm.fetchRest();
 			case "trace": return vm.image?.trace;
@@ -146,6 +153,7 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 				return void boot(m.cfg, m.port);
 			case "write": return vm?.kernel.write(m.data);
 			case "resize": return vm?.kernel.resize(m.cols, m.rows);
+			case "need": return vm?.need();
 			case "cancel": return cancel.abort(new CodedError("save-cancelled", "the page asked for the machine"));
 			case "save-now": {
 				const end = (n: number) => {
@@ -159,23 +167,28 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 					if (releasing) return await releasing.then(() => end(1), () => end(2));
 					// Always a new save, and the guest stands still after it: what it did after an older one would be lost.
 					if (!vm.frozen) {
+						refused = false;
 						await freeze({ page: m.page, quick: true });
 						forEnd = true;
-					}
+					} else if (refused) return end(2);
 					// A parked guest does not wake while the page ends.
 					ending = vm.ending = true;
 					end(1);
 				}).catch(() => end(2)));
 			}
 			// Only the stop for the end of the page: sleep and a hand-over have their own.
-			case "go-on":
-				endWanted = {};
+			case "go-on": {
+				const mine = endWanted = {};
+				ending = false;
 				return void endSave.then(() => {
+					// The page ends again, and the guest stands still for that.
+					if (mine !== endWanted) return;
 					ending = false;
 					if (vm) vm.ending = false;
 					if (forEnd && vm?.frozen) vm.thaw();
 					forEnd = false;
 				});
+			}
 			case "call":
 				call(m.op, m.arg).then((value) => post({ t: "reply", id: m.id, value }), (e) => post({ t: "reply", id: m.id, error: faultOf(e) }));
 		}

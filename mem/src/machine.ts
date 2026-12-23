@@ -262,8 +262,10 @@ export class Machine extends EventTarget {
 		if (this.state === "off") return;
 		this.#input.push(typeof text === "string" ? new TextEncoder().encode(text) : text);
 		// The worker wakes a parked guest for it, if it stays. Else the bytes wait here for the next worker.
-		if (this.state === "running" || this.state === "parked" && !this.#leaving) this.#flushInput();
-		else if (this.state !== "starting") void this.resume().catch((e) => this.#emit("log", String(e)));
+		if (this.state === "running" || this.state === "parked" && !this.#leaving) return this.#flushInput();
+		// It stays, if there is still time for that.
+		if (this.#leaving) this.#worker?.postMessage({ t: "need" } satisfies ToVm);
+		if (this.state !== "starting") void this.resume().catch((e) => this.#emit("log", String(e)));
 	}
 
 	resize(cols: number, rows: number): void {
@@ -376,7 +378,9 @@ export class Machine extends EventTarget {
 		try {
 			await this.#call("release");
 		} catch (e) {
-			// The file is damaged, or something needs the guest, and it is still here. It goes on.
+			// The file is damaged, or something needs the guest, and it is still here. It goes on, but not while the page ends.
+			await this.#end?.over.promise;
+			// Refused: it goes on already.
 			if (this.#worker) await this.#call("thaw").catch(() => {});
 			if (this.#worker) {
 				this.#set("running");

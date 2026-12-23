@@ -112,7 +112,7 @@ async function fullDuringImport(x: Bench, t: Tab, file: string, tree: string): P
 	try {
 		await open(t, file);
 		await wait(async () => x.s.asked.includes(seen) && /space|room|tab/i.test(await said(t)), "the final storage error reaches the page");
-		x.match(await said(t), /does not have enough space/);
+		x.eq(await said(t), words.noRoomFile, "the drive has no room for it");
 		x.eq(await count(t), 0, "the failed import published no machine");
 		x.eq(await places(t), 0, "the failed import removed its unfinished machine");
 	} finally {
@@ -181,7 +181,7 @@ await main({
 			await t.p.click("#save-small");
 			await t.p.fill("#d-save input[type=text]", "work");
 			await t.p.click("#save-ok");
-			await wait(async () => (await said(t)).startsWith(expected + " — Saved."), `verified ${expected}`);
+			await wait(async () => (await said(t)).startsWith(`${expected} — ${words.saved}`), `verified ${expected}`);
 		};
 		await t.must("echo first >/home/user/m; sync");
 		await backup("work.bunix");

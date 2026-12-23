@@ -34,13 +34,14 @@ const FAULTS: [string, string, string, string, string][] = [
 	["layer", "an export and a save run at the same time", "layer.ts", "if (this.#saving || this.#head.next) throw", "if (this.#head.next) throw"],
 	["layer", "an open accepts any file", "layer.ts", "if (base.id !== d.#head.base && base.id !== d.#head.next) throw", "if (false) throw"],
 	["layer", "a record is not checked", "pack-file.ts", "|| !checkRecord(k, p, r, this.#seed)) throw damaged(`the data", ") throw damaged(`the data"],
-	["layer", "a read that failed is kept", "pack-file.ts", "piece.data.catch(() => { this.#pieces = this.#pieces.filter((p) => p !== piece); });", "piece.data.catch(() => {});"],
 	["layer", "an old program opens the changes alone", "layer.ts", "segment: spec.segment, refuse: LAYER,", "segment: spec.segment,"],
 	["folder-copy", "an update does not make the checkpoint durable", "folder-copy.ts", "		d.keeper.secure();\n", ""],
 	["folder-copy", "a step back of the disk is not seen", "disk.ts", "if (heads.length === 2 && !fallback && h.line) s.line = h.line;", "s.line = h.line;"],
 	["folder-copy", "a segment that was emptied is the same as before", "segments.ts", "			this.used[s] = this.total[s] = this.deadAt[s] = 0;\n			this.born[s] = this.nextCkpt;\n", "			this.used[s] = this.total[s] = this.deadAt[s] = 0;\n			this.born[s] = 1;\n"],
 	["folder-copy", "the collector can empty segments during an update", "folder-copy.ts", "	try {\n		const { super: sup, line } = d.store", "	f.end();\n	try {\n		const { super: sup, line } = d.store"],
-	["folder-copy", "files of the older state are removed", "folder-copy.ts", "...(old ? filesOf(old) : [])", ""],
+	["folder-copy", "files of the older state are removed", "folder-copy.ts", "new Set((await copiesIn(dir)).flatMap(filesOf))", "new Set((await copiesIn(dir)).slice(0, 1).flatMap(filesOf))"],
+	["folder-copy", "an update builds on files that are gone", "folder-copy.ts", "else if (await dir.size(p.file) !== p.to - p.from) throw damaged(p.file);", ""],
+	["folder-copy", "the copy of another disk is replaced without a question", "folder-copy.ts", "if (old && old.disk.id !== id && !o.replace) throw", "if (false) throw"],
 	["folder-copy", "the index is replaced first", "folder-copy.ts", "INDEX[seq % 2]!, one(index)", "INDEX[(seq + 1) % 2]!, one(index)"],
 	["folder-copy", "a file is not compared with its hash", "folder-copy.ts", "if (chain.hash !== hash) throw damaged(file);", ""],
 	["folder-copy", "a restore is not durable", "folder-copy.ts", "		await be.syncNames();\n", ""],
@@ -49,7 +50,7 @@ const FAULTS: [string, string, string, string, string][] = [
 const { values: v, positionals } = parseArgs({ allowPositionals: true, options: { part: { type: "string", default: "1/1" } } });
 const root = join(import.meta.dirname, ".."), [part, parts] = v.part.split("/").map(Number) as [number, number];
 const run = (dir: string, test: string) => {
-	const r = spawnSync(process.execPath, ["--test", "--test-force-exit", "--test-timeout=60000", join(dir, `test/${test}.test.ts`)], { encoding: "utf8", env: { ...process.env, SEEDS: "8" } });
+	const r = spawnSync(process.execPath, ["--test", "--test-force-exit", "--test-timeout=60000", join(dir, `test/${test}.test.ts`)], { encoding: "utf8", env: { ...process.env, SEEDS: process.env.SEEDS ?? "8" } });
 	const names = new Set([...r.stdout.matchAll(/^✖ (.*) \(/gm)].map((m) => m[1]!));
 	return r.status && !names.size ? ["the tests stopped with an error"] : [...names];
 };

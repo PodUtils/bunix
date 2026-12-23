@@ -1,0 +1,176 @@
+// SPDX-License-Identifier: 0BSD
+// T0: random work on the model, with a power cut or a kill at a random call
+// of the host interface, also while the disk recovers. Each case has some
+// crashes one after the other on the same files.
+//
+//   node disk/test/sim.ts [--cases N] [--first SEED] [--jobs N] [--seed SEED -v]
+import { fork } from "node:child_process";
+import { availableParallelism } from "node:os";
+import { parseArgs } from "node:util";
+import { SegDisk, type DiskOptions } from "../src/disk.ts";
+import { BLOCK, History } from "./history.ts";
+import { ModelDir, PowerCut } from "./model.ts";
+import { random } from "./random.ts";
+
+const K = 1024;
+
+export interface CaseResult {
+	/** The violation, or null. */
+	error: string | null;
+	crashes: number;
+	cuts: number;
+	recoveryCuts: number;
+	calls: number;
+	reclaimed: number;
+	stalls: number;
+}
+
+/** One case: the result depends only on the seed. */
+export async function simCase(seed: number, say: (m: string) => void = () => {}): Promise<CaseResult> {
+	const r = random(seed), pick = (n: number) => Math.floor(r() * n);
+	const out: CaseResult = { error: null, crashes: 0, cuts: 0, recoveryCuts: 0, calls: 0, reclaimed: 0, stalls: 0 };
+	const segment = [192 * K, 256 * K, 512 * K][pick(3)]!, blocks = 64 + pick(448), size = blocks * BLOCK;
+	const dir = new ModelDir(), h = new History(blocks);
+	const tight = r() < 0.15;
+	const opts: DiskOptions = {
+		batch: 4, maxOpen: 3 + pick(12), waitMs: 0, ckptBytes: [64 * K, 512 * K, 4096 * K][pick(3)]!,
+		idle: { garbageBytes: segment / 2, garbagePart: 0.1, segmentPart: 0.1, victims: 1 + pick(3) },
+		busy: { garbageBytes: segment, garbagePart: 0.3, segmentPart: 0.3, victims: 2 },
+		onEvent: (e) => { if (e.type === "space" && e.state === "stalled") out.stalls++; },
+		// A host that stays full: the owner makes some space.
+		delay: async () => { dir.quota += 256 * K; },
+	};
+	let d = await SegDisk.open(dir.mount(), opts);
+	await d.format({ size, segment });
+	if (tight) dir.quota = dir.bytes + segment * 3;
+
+	const isCut = (e: unknown) => e instanceof PowerCut || dir.off;
+	const rounds = 1 + pick(5);
+	for (let round = 0; round < rounds; round++) {
+		// The cut comes at a random call. Most sessions have 100 to 600 calls.
+		dir.cutAt = dir.calls + 1 + pick([30, 200, 800][pick(3)]!);
+		let work: Promise<unknown> = Promise.resolve();
+		try {
+			for (let i = 40 + pick(400); i > 0; i--) {
+				const k = r(), count = 1 + pick(k < 0.05 ? Math.min(blocks, 128) : Math.min(blocks, 20)), first = pick(blocks - count + 1);
+				if (k < 0.6) {
+					const data = h.change(first, count, false, r)!, cut = pick(count) * BLOCK;
+					await d.write(first * BLOCK, cut ? [data.subarray(0, cut), data.subarray(cut)] : [data]);
+				} else if (k < 0.7) {
+					h.change(first, count, true, r);
+					await (r() < 0.5 ? d.discard(first * BLOCK, count * BLOCK) : d.writeZeroes(first * BLOCK, count * BLOCK));
+				} else if (k < 0.85) {
+					const op = h.op;
+					await d.flush();
+					h.flushed = op;
+				} else if (k < 0.93) {
+					// The collector runs at the same time as the requests that follow.
+					const p = d.maintain(r() < 0.7, () => new Promise((res) => setImmediate(res)));
+					if (r() < 0.5) await p;
+					else work = Promise.all([work, p.catch((e) => { if (!isCut(e)) throw e; })]);
+				} else if (k < 0.935 && round < rounds - 1) {
+					await work;
+					await d.stop();
+					d = await SegDisk.open(dir.mount(), opts);
+				} else await d.read(first * BLOCK, [new Uint8Array(count * BLOCK)]);
+			}
+			await work;
+		} catch (e) {
+			if (!isCut(e)) {
+				out.error = `seed ${seed}: ${(e as Error).stack}`;
+				return out;
+			}
+		}
+		out.reclaimed += d.complete ? d.info().reclaimed! : 0;
+		dir.off = true;
+		await work.catch(() => {});
+		await new Promise((res) => setImmediate(res));
+		// Recover. The power can go off again while it does.
+		for (let again = 0; ; again++) {
+			out.crashes++;
+			if (r() < 0.7) {
+				dir.powerCut(r);
+				out.cuts++;
+			} else dir.kill();
+			dir.cutAt = again < 3 && r() < 0.4 ? dir.calls + 1 + pick(30) : Infinity;
+			try {
+				d = await SegDisk.open(dir.mount(), opts);
+				if (!d.complete) throw new Error("the disk is gone");
+				const all = new Uint8Array(size);
+				await d.read(0, [all]);
+				dir.cutAt = Infinity;
+				const bad = h.check(all, true);
+				if (bad) {
+					out.error = `seed ${seed}, round ${round}, turn ${again}: ${bad}`;
+					return out;
+				}
+				say(`round ${round}: ${JSON.stringify(d.recovery)}, change ${h.op}, flushed ${h.flushed}`);
+				break;
+			} catch (e) {
+				if (!isCut(e)) {
+					out.error = `seed ${seed}, round ${round}, turn ${again}: ${(e as Error).stack}`;
+					return out;
+				}
+				out.recoveryCuts++;
+				dir.off = true;
+				await new Promise((res) => setImmediate(res));
+			}
+		}
+	}
+	out.calls = dir.calls;
+	return out;
+}
+
+/** Run seeds first .. first + count - 1 in `jobs` processes; the result is the exit code. */
+export async function runMany(file: string, args: string[], first: number, count: number, jobs: number): Promise<{ total: Record<string, number>; errors: string[] }> {
+	const total: Record<string, number> = {}, errors: string[] = [], step = 250;
+	let next = first;
+	await Promise.all(Array.from({ length: jobs }, () => new Promise<void>((done, fail) => {
+		const child = fork(file, [...args, "--worker"]);
+		const more = () => {
+			if (next >= first + count) return void child.disconnect();
+			child.send({ first: next, count: Math.min(step, first + count - next) });
+			next += step;
+		};
+		child.on("message", (m: { sum: Record<string, number>; errors: string[] }) => {
+			for (const k in m.sum) total[k] = (total[k] ?? 0) + m.sum[k]!;
+			errors.push(...m.errors);
+			more();
+		});
+		child.on("exit", (code) => (code ? fail(new Error(`a worker ended with ${code}`)) : done()));
+		more();
+	})));
+	return { total, errors };
+}
+
+/** The other side of runMany(). */
+export function serveCases(run: (seed: number) => Promise<object & { error: string | null }>): void {
+	process.on("message", async (m: { first: number; count: number }) => {
+		const sum: Record<string, number> = { cases: 0, failed: 0 }, errors: string[] = [];
+		for (let s = m.first; s < m.first + m.count; s++) {
+			const c = await run(s);
+			sum.cases!++;
+			if (c.error) {
+				sum.failed!++;
+				if (errors.length < 3) errors.push(c.error);
+			}
+			for (const [k, v] of Object.entries(c)) if (typeof v === "number") sum[k] = (sum[k] ?? 0) + v;
+		}
+		process.send!({ sum, errors });
+	});
+}
+
+if (import.meta.main) {
+	const { values: v } = parseArgs({ options: {
+		cases: { type: "string", default: "20000" }, first: { type: "string", default: "1" }, jobs: { type: "string", default: String(availableParallelism()) },
+		seed: { type: "string" }, verbose: { type: "boolean", short: "v" }, worker: { type: "boolean" },
+	} });
+	if (v.worker) serveCases(simCase);
+	else if (v.seed) console.log(await simCase(Number(v.seed), v.verbose ? console.log : undefined));
+	else {
+		const t = performance.now(), { total, errors } = await runMany(import.meta.filename, [], Number(v.first), Number(v.cases), Number(v.jobs));
+		for (const e of errors.slice(0, 5)) console.log(e);
+		console.log(JSON.stringify({ ...total, seconds: Math.round((performance.now() - t) / 1000) }));
+		process.exitCode = total.failed ? 1 : 0;
+	}
+}

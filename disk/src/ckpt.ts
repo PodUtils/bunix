@@ -1,0 +1,189 @@
+// SPDX-License-Identifier: 0BSD
+// Checkpoints: the map and the segment table at one point of the log, in one
+// of two files. A new checkpoint goes to the file of the older one, so one
+// correct checkpoint is always there.
+//
+// A file is a header block of 4096 bytes and then chunks. The header has the
+// hash of all chunk hashes, so a file with parts of two checkpoints is not
+// correct. The chunks hold a stream: 16 bytes for each segment (used, total,
+// deadAt, state), then 12 bytes for each reference of the map (cluster,
+// location, size in units, mask).
+
+import { readFully, writeFully, type SyncFile } from "./backend.ts";
+import type { Codec } from "./codec.ts";
+import { CLUSTER, MAX_SLOTS, UNIT_BITS } from "./format.ts";
+import { IO_BUF, type Store } from "./log.ts";
+import { newRefs } from "./map.ts";
+
+const HEAD = 4096, HEAD_USED = 80, CHUNK_HEAD = 16;
+/** Bytes of the stream in a chunk: a multiple of 16 and of 12. */
+const CHUNK = 65520;
+const MAGIC = 0x4b434c53, VERSION = 1;
+const SLOT_BYTES = 16, REF_BYTES = 12;
+
+export interface CkptHead {
+	id: number;
+	epoch: number;
+	/** The first record after the checkpoint, and its place. */
+	seq: number;
+	headSeg: number;
+	headAt: number;
+	coldSeg: number;
+	coldAt: number;
+	slots: number;
+	refs: number;
+	chunks: number;
+	chain: number;
+	/** Length of the file content. */
+	bytes: number;
+}
+
+/** Collects chunks and writes them with few calls. */
+class Writer {
+	readonly s: Store;
+	readonly f: SyncFile;
+	readonly seed: number;
+	chunks = 0;
+	chain = 0;
+	/** Bytes in the staging buffer, bytes in the output buffer, and the file offset of the output buffer. */
+	raw = 0;
+	out = 0;
+	at = HEAD;
+
+	constructor(s: Store, f: SyncFile, id: number) {
+		this.s = s;
+		this.f = f;
+		this.seed = (s.seed ^ id) >>> 0;
+	}
+
+	/** Address for the next n bytes of the stream. */
+	next(n: number): number {
+		if (this.raw + n > CHUNK) this.chunk();
+		const p = this.s.inBuf + this.raw;
+		this.raw += n;
+		return p;
+	}
+
+	chunk(): void {
+		const { c, inBuf, io } = this.s, n = this.raw;
+		if (!n) return;
+		if (this.out + CHUNK_HEAD + n > IO_BUF) this.drain();
+		const p = io + this.out;
+		let length = c.compress(inBuf, n, p + CHUNK_HEAD, n - 1);
+		if (!length) {
+			c.u8.copyWithin(p + CHUNK_HEAD, inBuf, inBuf + n);
+			length = n;
+		}
+		c.dv.setUint32(p + 4, n, true);
+		c.dv.setUint32(p + 8, length, true);
+		c.dv.setUint32(p + 12, this.chunks++, true);
+		const hash = c.hash(p + 4, CHUNK_HEAD - 4 + length, this.seed);
+		c.dv.setUint32(p, hash, true);
+		this.chain = mix(this.chain, hash);
+		this.out += CHUNK_HEAD + length;
+		this.raw = 0;
+	}
+
+	drain(): void {
+		if (!this.out) return;
+		writeFully(this.f, this.s.c.u8.subarray(this.s.io, this.s.io + this.out), this.at);
+		this.at += this.out;
+		this.out = 0;
+	}
+}
+
+const mix = (a: number, b: number): number => Math.imul(a ^ b, 0x9e3779b1) + (a >>> 15) >>> 0;
+
+/** Write checkpoint `id` and make it durable. The log must be in its files and durable. The result is the size. */
+export function writeCkpt(s: Store, f: SyncFile, id: number): number {
+	const { c, segs, map } = s, dv = c.dv, w = new Writer(s, f, id), refs = newRefs();
+	for (let i = 0; i < segs.count; i++) {
+		const p = w.next(SLOT_BYTES);
+		dv.setUint32(p, segs.used[i]!, true);
+		dv.setUint32(p + 4, segs.total[i]!, true);
+		dv.setUint32(p + 8, segs.deadAt[i]!, true);
+		dv.setUint32(p + 12, segs.state[i]!, true);
+	}
+	for (let k = map.next(0); k >= 0; k = map.next(k + 1)) {
+		for (let i = map.lookup(k, refs) - 1; i >= 0; i--) {
+			const p = w.next(REF_BYTES), r = refs[i]!;
+			dv.setUint32(p, k, true);
+			dv.setUint32(p + 4, r.loc, true);
+			dv.setUint16(p + 8, r.len, true);
+			dv.setUint16(p + 10, r.mask, true);
+		}
+	}
+	w.chunk();
+	w.drain();
+	const p = s.io;
+	c.u8.fill(0, p, p + HEAD);
+	const words = [
+		0, MAGIC, VERSION, id, parseInt(s.super.uid.slice(8, 16), 16), s.epoch, s.seq >>> 0, Math.floor(s.seq / 0x100000000),
+		s.log.seg, s.log.pos, s.cold.seg, s.cold.pos, segs.count, map.refs, w.chunks, w.chain, w.at,
+	];
+	words.forEach((v, i) => dv.setUint32(p + 4 * i, v, true));
+	dv.setUint32(p, c.hash(p + 4, HEAD_USED - 4, s.seed), true);
+	writeFully(f, c.u8.subarray(p, p + HEAD), 0);
+	if (f.getSize() > w.at + 1048576) f.truncate(w.at);
+	f.flush();
+	s.stats.checkpoints++;
+	s.stats.ckptBytes += w.at;
+	s.stats.fileBytes += w.at;
+	s.stats.fileFlushes++;
+	return w.at;
+}
+
+/** The header of a checkpoint file, or null if it is not correct. The buffer at `io` is used. */
+export function readCkptHead(c: Codec, io: number, f: SyncFile, seed: number, uid: string): CkptHead | null {
+	const dv = c.dv, w = (i: number) => dv.getUint32(io + 4 * i, true);
+	if (readFully(f, c.u8.subarray(io, io + HEAD), 0) !== HEAD) return null;
+	if (w(1) !== MAGIC || w(2) !== VERSION || w(4) !== parseInt(uid.slice(8, 16), 16)) return null;
+	if (w(0) !== c.hash(io + 4, HEAD_USED - 4, seed)) return null;
+	return {
+		id: w(3), epoch: w(5), seq: w(6) + w(7) * 0x100000000, headSeg: w(8) | 0, headAt: w(9), coldSeg: w(10) | 0, coldAt: w(11),
+		slots: w(12), refs: w(13), chunks: w(14), chain: w(15), bytes: w(16),
+	};
+}
+
+/**
+ * Load the segment table and the map of a checkpoint into an empty store.
+ * The result is false if a chunk is not correct; then the store is not
+ * usable, and the caller starts again with a new one.
+ */
+export function loadCkpt(s: Store, f: SyncFile, h: CkptHead): boolean {
+	const { c, segs, map, io, inBuf } = s, dv = c.dv, seed = (s.seed ^ h.id) >>> 0;
+	let at = HEAD, have = 0, pos = 0, chain = 0, slot = 0, refs = 0;
+	segs.count = Math.max(segs.count, h.slots);
+	for (let i = 0; i < h.chunks; i++) {
+		if (have - pos < CHUNK_HEAD + CHUNK) {
+			c.u8.copyWithin(io, io + pos, io + have);
+			have -= pos;
+			pos = 0;
+			const n = readFully(f, c.u8.subarray(io + have, io + IO_BUF), at);
+			at += n;
+			have += n;
+		}
+		const p = io + pos, hash = dv.getUint32(p, true), n = dv.getUint32(p + 4, true), length = dv.getUint32(p + 8, true);
+		if (n > CHUNK || n > CLUSTER || length > n || pos + CHUNK_HEAD + length > have || dv.getUint32(p + 12, true) !== i) return false;
+		if (c.hash(p + 4, CHUNK_HEAD - 4 + length, seed) !== hash) return false;
+		chain = mix(chain, hash);
+		if (length === n) c.u8.copyWithin(inBuf, p + CHUNK_HEAD, p + CHUNK_HEAD + n);
+		else if (!c.decompress(p + CHUNK_HEAD, length, inBuf, n)) return false;
+		pos += CHUNK_HEAD + length;
+		let q = inBuf;
+		const end = inBuf + n;
+		for (; q < end && slot < h.slots; q += SLOT_BYTES, slot++) {
+			if (slot >= MAX_SLOTS) return false;
+			segs.used[slot] = dv.getUint32(q, true);
+			segs.total[slot] = dv.getUint32(q + 4, true);
+			segs.deadAt[slot] = dv.getUint32(q + 8, true);
+			segs.state[slot] = dv.getUint32(q + 12, true);
+		}
+		for (; q < end; q += REF_BYTES, refs++) {
+			const k = dv.getUint32(q, true), loc = dv.getUint32(q + 4, true);
+			if (k >= map.clusters || loc >>> UNIT_BITS >= h.slots) return false;
+			map.set(k, dv.getUint16(q + 10, true), loc, dv.getUint16(q + 8, true));
+		}
+	}
+	return chain === h.chain && slot === h.slots && refs === h.refs;
+}

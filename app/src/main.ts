@@ -401,11 +401,12 @@ export class App {
 	#look(): void {
 		if (document.body.dataset.view !== "steps") return;
 		const ms = Math.max(silentMs(), this.#step === "memory" ? performance.now() - this.#heard : 0, this.session?.machine?.stats?.image?.stuckMs ?? 0);
-		this.steps.silent(ms > SILENT_MS);
+		this.steps.silent(ms > SILENT_MS, () => this.retry());
 	}
 
 	/** The user does not want to wait for the next try. */
 	retry(): void {
+		this.content.retry();
 		this.offline.retry();
 		void this.session?.machine?.ask("retry").catch(() => {});
 	}

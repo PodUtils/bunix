@@ -55,6 +55,7 @@ import { CodedError } from "../../mem/src/codes.ts";
 import type { CachedImage } from "../../mem/src/image.ts";
 import { isId, type MachineId } from "./machines.ts";
 import { digestOf, isDigest, isSystemId, type Digest } from "./release.ts";
+import { Sha256 } from "./sha256.ts";
 
 type Bytes = Uint8Array<ArrayBuffer>;
 
@@ -127,12 +128,15 @@ export async function writeEnvelope(out: Out, about: About, disk: SegDisk | Sour
 	};
 	await put(enc.encode(MAGIC));
 	if (image) await section("image", async (put) => {
+		const hash = new Sha256();
 		for (let i = 0; i < image.size;) {
 			const b = new Uint8Array(Math.min(1 << 20, image.size - i));
 			await image.read(i, [b]);
+			hash.update(b);
 			await put(b);
 			onProgress(i += b.length, before);
 		}
+		if (hash.hex() !== about.image) throw bad("the system image is damaged");
 	});
 	const index = new IndexWriter();
 	await section("disk", async (put) => {
@@ -166,9 +170,15 @@ export async function saveTo(o: SaveOrder, disk: SegDisk | Source, image: Cached
 	const out = await o.to.createWritable({ mode: "exclusive" } as FileSystemCreateWritableOptions).catch((e: Error) => {
 		throw e.name === "NoModificationAllowedError" ? new CodedError("disk-in-use", "another tab writes this file") : e;
 	});
+	const written = new Sha256();
 	let last = 0;
 	try {
-		await writeEnvelope(out, o.about, disk, o.whole ? image : null, (done, all) => {
+		// Hold the exclusive writer while checking. Another save may just have filled this file.
+		if ((await o.to.getFile()).size) throw new CodedError("state", "choose an empty file for the new backup");
+		await writeEnvelope({ write: async (b) => {
+			written.update(b);
+			await out.write(b);
+		} }, o.about, disk, o.whole ? image : null, (done, all) => {
 			if (done < all && performance.now() - last < 200) return;
 			last = performance.now();
 			onProgress(done, all);
@@ -178,8 +188,11 @@ export async function saveTo(o: SaveOrder, disk: SegDisk | Source, image: Cached
 		await out.abort().catch(() => {});
 		throw e;
 	}
-	// Read it again: the head, and each record of the disk with its hash. The image is not the work of the user, and an import compares it.
-	const file = await o.to.getFile(), { sections } = await readEnvelope(file);
+	// A whole backup can be the only copy of this image. Check every byte after close.
+	const file = await o.to.getFile(), kept = new Sha256();
+	for (let at = 0; at < file.size; at += 1 << 20) kept.update(await read(file, at, at + (1 << 20)));
+	if (kept.hex() !== written.hex()) throw bad("the saved file is damaged: the drive returned different bytes");
+	const { sections } = await readEnvelope(file);
 	await checkImage(sectionOf(file, sections.disk).stream());
 }
 

@@ -12,8 +12,8 @@ export const GROUPS: FeatureGroup[] = ["daily", "code", "server"];
 /** The chosen features and all that they need, each after what it needs. */
 export function closure(all: Record<string, Feature>, ids: string[]): string[] {
 	const out: string[] = [], add = (id: string, way: string[]) => {
-		if (out.includes(id) || way.includes(id) || !all[id]) return;
-		for (const n of all[id].needs) add(n, [...way, id]);
+		if (out.includes(id) || way.includes(id) || !Object.hasOwn(all, id)) return;
+		for (const n of all[id]!.needs) add(n, [...way, id]);
 		out.push(id);
 	};
 	for (const id of ids) add(id, []);
@@ -45,22 +45,31 @@ export const machineName = (r: Release, x: Pick<Recipe, "system" | "features">):
 };
 
 export interface Cost {
-	/** Bytes that setup gets from the site, and from the servers of the system. */
+	/** Bytes that setup still gets from the site, and from the servers of the system. */
 	parts: number;
 	packages: number;
-	/** Bytes on the drive at the end. */
+	/** Bytes on the drive at the end, and those that are not there yet: about, because nobody knows how well the files of a user pack. */
 	space: number;
+	needs: number;
 	/** Seconds of work in Linux, on the PC that made the release. */
 	work: number;
 }
 
-/** A saved machine, and room for the first changes. */
-const ROOM = 300e6;
+/** What a choice needs to be known for its cost. */
+export type Chosen = Pick<Recipe, "system" | "features"> & { settings?: Pick<Recipe["settings"], "memoryMiB"> };
 
-export function costOf(r: Release, x: Pick<Recipe, "system" | "features">): Cost {
+/** The first changes of a machine. */
+const CHANGES = 100e6;
+/** A saved machine has the memory in use, packed: 0.17 of all at the prompt (measured), more with programs. There are two, because a new one never goes over the old one. */
+const SAVED = 0.3 * 2 * 2 ** 20;
+
+/** `here`: parts that are in this browser already. */
+export function costOf(r: Release, x: Chosen, here: ReadonlySet<Digest> = new Set()): Cost {
 	const p = r.systems[x.system]!, f = x.features.map((id) => p.features?.[id]).filter((y) => !!y);
-	const sum = (g: (y: Feature) => number) => f.reduce((n, y) => n + g(y), 0), parts = partsFor(p, x.features).reduce((n, d) => n + part(r, d).bytes, 0);
-	return { parts, packages: sum((y) => (y.layer ? 0 : y.bytes)), space: parts + sum((y) => (y.layer ? 0 : y.space)) + ROOM, work: BASE_SECONDS + sum((y) => y.seconds) };
+	const sum = (g: (y: Feature) => number) => f.reduce((n, y) => n + g(y), 0), bytes = (all: Digest[]) => all.reduce((n, d) => n + part(r, d).bytes, 0);
+	const all = partsFor(p, x.features), parts = bytes(all.filter((d) => !here.has(d))), packages = sum((y) => (y.layer ? 0 : y.bytes));
+	const memory = x.settings?.memoryMiB ?? Math.max(p.memoryMiB, x.features.includes("desktop") ? p.desktop?.memoryMiB ?? 0 : 0), own = sum((y) => (y.layer ? 0 : y.space)) + memory * SAVED + CHANGES;
+	return { parts, packages, space: bytes(all) + own, needs: parts + packages + own, work: BASE_SECONDS + sum((y) => y.seconds) };
 }
 
 /** Bytes that the choice of one more feature adds. */

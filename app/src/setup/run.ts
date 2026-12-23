@@ -13,6 +13,7 @@ export interface Work {
 	load(on: (done: number, all: number) => void, stop: AbortSignal): Promise<void>;
 	/** Start Linux if it does not run, and wait until it has answered. */
 	start(stop: AbortSignal): Promise<void>;
+	/** A setting that Linux refuses makes it reject. */
 	settings(): Promise<void>;
 	/** Install one feature, or finish what a cut left. The result is the versions of its packages. */
 	install(id: string, on: (part: number) => void): Promise<string[]>;
@@ -22,7 +23,10 @@ export interface Work {
 	save(): Promise<void>;
 	/** Open it again as a next visit does. False: it started from its disk, not from the saved memory. */
 	reopen(): Promise<boolean>;
-	/** Write the record. It is on the drive when this resolves. */
+	/**
+	 * Write the record. It is on the drive when this resolves. The state "ready"
+	 * is the last write: it makes the machine ready and takes the setup away, both at once.
+	 */
 	keep(s: SetupRecord): Promise<void>;
 }
 
@@ -35,13 +39,15 @@ export interface View {
 	total(part: number, left: number | null): void;
 	/** Setup goes on by itself later. Null: it goes on now. */
 	waits(why: Fault | null): void;
-	/** Setup needs the user. `feature`: it can go on without this one. */
-	ask(why: Fault, feature: string | null): Promise<Answer>;
+	/** Setup needs the user. `without`: a feature or "settings", and it can go on without that. `steps`: what the guest refused. */
+	ask(why: Fault & { steps?: string[] }, without: string | null): Promise<Answer>;
 	log(line: string): void;
 }
 
 /** Faults that pass without the user: the line, or a server. */
 const PASSES: Code[] = ["content-offline", "content-missing", "content-damaged"];
+/** A server that answers, and says each time that it does not have the file or sends wrong bytes: after this many times the user must know. */
+const WAITS = 8;
 /** Times that a state is tried again before the user is asked. */
 const TRIES = 3;
 /** Saves until the next visit goes on from the saved memory. After them, a start from the disk is good enough. */
@@ -62,8 +68,11 @@ export class Runner {
 	record: SetupRecord;
 	/** Whether the last start went on from the saved memory. */
 	resumed = false;
-	/** The state whose work goes on now, for the time that is left. */
+	/** How much of the present state is done, and the most that the bar has shown. */
 	#part = 0;
+	#shown = 0;
+	/** The count of bytes is on its way to the drive. Any other write waits for it, so that it never comes after a newer one. */
+	#counting: Promise<void> | null = null;
 
 	constructor(o: RunnerOptions) {
 		this.o = o;
@@ -71,37 +80,52 @@ export class Runner {
 	}
 
 	async #keep(x: Partial<SetupRecord>): Promise<void> {
-		this.record = { ...this.record, ...x };
-		await this.o.work.keep(this.record);
+		await this.#counting;
+		const next = { ...this.record, ...x };
+		await this.o.work.keep(next);
+		this.record = next;
+	}
+
+	/** Write how much is here. A write that is still on its way is enough, and one that fails does no harm. */
+	#count(): void {
+		const write = async () => this.o.work.keep(this.record);
+		this.#counting ??= write().catch(() => {}).finally(() => (this.#counting = null));
 	}
 
 	#show(part = this.#part): void {
 		this.#part = part;
 		const { estimate: e, view } = this.o;
-		view.total(e.part(this.record, part), e.left(this.record, part));
+		// A better guess of the time must not pull the bar back.
+		this.#shown = Math.max(this.#shown, e.part(this.record, part));
+		view.total(this.#shown, e.left(this.record, part));
 	}
 
 	/** The state is "ready" when this resolves. It rejects only when `stop` is aborted. */
 	async run(): Promise<void> {
 		const { view, stop } = this.o;
-		while (this.record.state !== "ready") {
-			stop.throwIfAborted();
-			const { state } = this.record;
-			view.state(state);
-			this.#show(0);
-			const next = await this.#patient(() => this.#step(state), null);
-			await this.#patient(() => this.#keep({ state: next! }), null);
+		try {
+			while (this.record.state !== "ready") {
+				stop.throwIfAborted();
+				const { state } = this.record;
+				view.state(state);
+				this.#show(0);
+				const next = await this.#patient(() => this.#step(state), state === "settings" ? "settings" : null);
+				await this.#patient(() => this.#keep({ state: next ?? "features" }), null);
+			}
+		} finally {
+			// Whoever has the machine next must not get an old write of this one.
+			await this.#counting;
 		}
 		view.state("ready");
-		this.#show(1);
+		view.total(1, 0);
 	}
 
 	/**
 	 * Do a piece of work until it is done. What passes by itself is waited
 	 * for. Other faults are tried again, and then the user decides. Null: the
-	 * user goes on without `feature`.
+	 * user goes on without it (`without`).
 	 */
-	async #patient<T>(fn: () => Promise<T>, feature: string | null): Promise<T | null> {
+	async #patient<T>(fn: () => Promise<T>, without: string | null): Promise<T | null> {
 		const { view, stop, pause } = this.o;
 		for (let tries = 1, waits = 0; ; ) {
 			try {
@@ -111,19 +135,19 @@ export class Runner {
 			} catch (e) {
 				stop.throwIfAborted();
 				const f = faultOf(e);
-				view.log(`setup: ${this.record.state}${feature ? ` ${feature}` : ""}: ${f.code}: ${f.detail}`);
-				if (PASSES.includes(f.code)) {
+				view.log(`setup: ${this.record.state}${without ? ` ${without}` : ""}: ${f.code}: ${f.detail}`);
+				if (PASSES.includes(f.code) && (f.code === "content-offline" || waits < WAITS)) {
 					view.waits(f);
 					await pause(Math.min(60_000, 2000 * 2 ** waits++), stop);
 					continue;
 				}
 				// A full drive does not get better by itself.
-				if (f.code !== "disk-full" && tries++ < TRIES) {
+				if (f.code !== "disk-full" && !PASSES.includes(f.code) && tries++ < TRIES) {
 					await pause(1000, stop);
 					continue;
 				}
 				view.waits(null);
-				if (await view.ask(f, feature) === "skip" && feature) return null;
+				if (await view.ask({ ...f, steps: (e as { steps?: string[] }).steps }, without) === "skip" && without) return null;
 				tries = 1;
 				waits = 0;
 			}
@@ -147,7 +171,7 @@ export class Runner {
 					this.#show(all ? done / all : 1);
 					// The number of the page "Setup is paused": now and then is enough.
 					const p = Math.floor(20 * done / (all || 1));
-					if (p !== shown) void work.keep(this.record).catch(() => {});
+					if (p !== shown) this.#count();
 					shown = p;
 				}, stop);
 				return "starting";
@@ -184,7 +208,7 @@ export class Runner {
 	async #features(): Promise<void> {
 		const { work, view, estimate } = this.o, all = this.record.recipe.features;
 		for (const [i, id] of all.entries()) {
-			if (this.record.done[id] || this.record.left.includes(id)) continue;
+			if (Object.hasOwn(this.record.done, id) || this.record.left.includes(id)) continue;
 			view.feature(id, i + 1, all.length);
 			this.#show(0);
 			const end = estimate.begin(id);

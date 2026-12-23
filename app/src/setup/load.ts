@@ -16,6 +16,8 @@ export interface LoadOptions {
 	codec: () => Promise<ArrayBuffer>;
 	makeWorker: () => Worker;
 	stop: AbortSignal;
+	/** Bytes of each part that an earlier try has seen. */
+	have?: Map<Digest, number>;
 	/** Bytes of all parts that are here. */
 	on: (done: number, all: number) => void;
 	/** The same for one part. */
@@ -26,23 +28,28 @@ export interface LoadOptions {
 const isImage = (p: Named) => p.role === "image" || p.role === "layer";
 
 export async function loadParts(o: LoadOptions): Promise<void> {
-	const all = o.parts.map((d) => part(o.release, d)), sum = all.reduce((n, p) => n + p.bytes, 0), have = new Map<Digest, number>();
-	const on = (p: Named, done: number) => {
+	const all = o.parts.map((d) => part(o.release, d)), sum = all.reduce((n, p) => n + p.bytes, 0), have = o.have ?? new Map<Digest, number>();
+	const on = (p: Named, done: number, tell = true) => {
 		have.set(p.digest, done);
 		o.onPart?.(p, done);
-		o.on([...have.values()].reduce((a, b) => a + b, 0), sum);
+		if (tell) o.on([...have.values()].reduce((a, b) => a + b, 0), sum);
 	};
-	// The small parts first: an image needs the codec among them.
-	for (const p of all.filter((x) => !isImage(x))) {
+	// First what is here, so that the count starts there and not at zero. An image needs the codec for that.
+	const small = all.filter((x) => !isImage(x)), images = all.filter(isImage);
+	for (const p of small) on(p, await o.content.has(p) ? p.bytes : 0, false);
+	const early = await o.codec().catch(() => null);
+	if (early) for (const p of images) await image(o, p, early, (done) => on(p, done, false), true);
+	if (have.size) o.on([...have.values()].reduce((a, b) => a + b, 0), sum);
+	for (const p of small) {
 		o.stop.throwIfAborted();
 		await o.content.keep(p);
 		on(p, p.bytes);
 	}
-	const codec = await o.codec();
-	for (const p of all.filter(isImage)) await image(o, p, codec, (done) => on(p, done));
+	const codec = early ?? await o.codec();
+	for (const p of images) await image(o, p, codec, (done) => on(p, done));
 }
 
-function image(o: LoadOptions, p: Named, codec: ArrayBuffer, on: (done: number) => void): Promise<void> {
+function image(o: LoadOptions, p: Named, codec: ArrayBuffer, on: (done: number) => void, look = false): Promise<void> {
 	return new Promise((resolve, reject) => {
 		o.stop.throwIfAborted();
 		const w = o.makeWorker(), end = () => {
@@ -62,9 +69,9 @@ function image(o: LoadOptions, p: Named, codec: ArrayBuffer, on: (done: number) 
 			if (m.t === "bytes") return on(m.done);
 			end();
 			if (m.t === "error") return reject(asError(m.error));
-			on(p.bytes);
+			if (!look) on(p.bytes);
 			resolve();
 		};
-		w.postMessage({ image: p, places: o.content.places, codec } satisfies LoadOrder);
+		w.postMessage({ image: p, places: o.content.places, codec, look } satisfies LoadOrder);
 	});
 }

@@ -4,7 +4,7 @@
 // work without more code.
 
 import { size } from "../words.ts";
-import { addedBytes, GROUPS } from "./catalog.ts";
+import { addedBytes, closure, GROUPS } from "./catalog.ts";
 import { h, select } from "./dom.ts";
 import { plain, type Page, type View } from "./frame.ts";
 import { KEYBOARDS, languageName, languages, zones, zoneWords } from "./locale.ts";
@@ -20,8 +20,9 @@ const inWords = (w: Wizard, x: { system: string; features: string[] }) => recipe
 
 // --- the first page ----------------------------------------------------------------
 
-function check(name: string, good: boolean, words: string, more: Node[] = []): HTMLElement {
-	return h("li", { "data-good": String(good) }, h("span", { className: "check-name" }, name), h("span", {}, h("span", { className: "for-reader" }, `${good ? text.welcome.good : text.welcome.look}: `), words, more));
+/** `is`: "ok", "unknown" (the browser does not say it), or "look" (the user should do something). The sign and the spoken word come from it. */
+function check(name: string, is: "ok" | "unknown" | "look", words: string, more: Node[] = []): HTMLElement {
+	return h("li", { "data-is": is }, h("span", { className: "check-name" }, name), h("span", {}, h("span", { className: "for-reader" }, `${text.welcome.is[is]}: `), words, more));
 }
 
 function welcome(w: Wizard): View {
@@ -32,13 +33,13 @@ function welcome(w: Wizard): View {
 	return {
 		title: t.title, lead: t.lead(pc.os),
 		body: [
-			h("p", { className: "offer", id: "setup-offer" }, t.what(inWords(w, usual), size(cost.parts + cost.packages), secs === null ? null : time(secs))),
+			h("p", { className: "offer", id: "setup-offer" }, t.what(inWords(w, usual), size(cost.parts + cost.packages), size(cost.needs), secs === null ? null : time(secs))),
 			// One line when all is good. It is open when the user must do something.
-			h("details", { className: "pc-check", id: "setup-check", open: !good }, h("summary", { "data-good": String(good) }, good ? t.allGood : t.check), h("ul", { className: "checks" },
-				check(t.browser, true, t.browserOk(pc.browser)),
-				check(t.memory, !warn("memory"), warn("memory")?.text ?? (pc.memoryGiB === null ? t.memoryUnknown : (pc.memoryGiB >= 8 ? t.memoryMore : t.memoryOk)(`${pc.memoryGiB} GB`)), steps("memory")),
-				check(t.space, !space, space?.text ?? (pc.free === null ? t.spaceUnknown : t.spaceOk(size(pc.free))), space ? steps(space.id) : []),
-				others.map((p) => check(t.look, false, p.text, steps(p.id))),
+			h("details", { className: "pc-check", id: "setup-check", open: !good }, h("summary", { "data-is": good ? "ok" : "look" }, good ? t.allGood : t.check), h("ul", { className: "checks" },
+				check(t.browser, "ok", t.browserOk(pc.browser)),
+				check(t.memory, warn("memory") ? "look" : pc.memoryGiB === null ? "unknown" : "ok", warn("memory")?.text ?? (pc.memoryGiB === null ? t.memoryUnknown : (pc.memoryGiB >= 8 ? t.memoryMore : t.memoryOk)(`${pc.memoryGiB} GB`)), steps("memory")),
+				check(t.space, space ? "look" : pc.free === null ? "unknown" : "ok", space?.text ?? (pc.free === null ? t.spaceUnknown : t.spaceOk(size(pc.free))), space ? steps(space.id) : []),
+				others.map((p) => check(t.is.look, "look", p.text, steps(p.id))),
 			)),
 			h("p", { className: "test" }, t.test),
 		],
@@ -58,11 +59,17 @@ interface Card extends CardWords {
 
 /** One of several. The whole card is the label of its radio button. */
 function cards(name: string, label: string, all: Card[], value: string, pick: (id: string) => void): HTMLElement {
-	return h("fieldset", { className: "cards", "data-name": name }, h("legend", { className: "for-reader" }, label), all.map((c) => h("label", { className: "card-choice" },
-		h("input", { type: "radio", name, id: `${name}-${c.id}`, value: c.id, checked: c.id === value, onchange: () => pick(c.id) }),
-		c.picture,
-		h("span", { className: "card-text" }, h("span", { className: "card-title" }, c.title, c.recommended && h("span", { className: "tag" }, text.recommended)), h("span", { className: "card-line" }, c.line), c.foot && h("span", { className: "card-foot" }, c.foot)),
-	)));
+	return h("fieldset", { className: "cards", "data-name": name }, h("legend", { className: "for-reader" }, label), all.map((c) => {
+		const id = `${name}-${c.id}`;
+		return h("label", { className: "card-choice" },
+			h("input", { type: "radio", name, id, value: c.id, checked: c.id === value, onchange: () => pick(c.id), "aria-labelledby": `${id}-name`, "aria-describedby": `${id}-line ${id}-foot` }),
+			c.picture,
+			h("span", { className: "card-text" },
+				h("span", { className: "card-title", id: `${id}-name` }, c.title, c.recommended && h("span", { className: "tag" }, text.recommended)),
+				h("span", { className: "card-line", id: `${id}-line` }, c.line), h("span", { className: "card-foot", id: `${id}-foot` }, c.foot ?? ""),
+			),
+		);
+	}));
 }
 
 function system(w: Wizard): View {
@@ -78,7 +85,7 @@ function system(w: Wizard): View {
 }
 
 function use(w: Wizard): View {
-	const t = text.use, p = w.system, gib = w.pc.memoryGiB, sizes = (d: boolean) => memory(memorySizes(p, d, gib).usual), desktop = p.features?.desktop;
+	const t = text.use, p = w.system, gib = w.pc.memoryGiB, sizes = (d: boolean) => memory(w.recipe.settings.memoryMiB ?? memorySizes(p, d, gib).usual), desktop = p.features?.desktop;
 	const all: Card[] = [
 		{ id: "desktop", ...t.desktop, foot: t.more(size(addedBytes(w.release, w.recipe, "desktop")), sizes(true)), picture: desktopPicture(), recommended: !!desktop?.recommended },
 		{ id: "terminal", ...t.terminal, foot: t.less(sizes(false)), picture: terminalPicture() },
@@ -89,25 +96,35 @@ function use(w: Wizard): View {
 // --- features ------------------------------------------------------------------------
 
 function features(w: Wizard): View {
-	const t = text.features, all = w.system.features ?? {}, chosen = w.recipe.features.filter((id) => id !== "desktop");
+	const t = text.features, all = w.system.features ?? {}, ids = Object.keys(all).filter((id) => id !== "desktop"), names = (x: string[]) => list(x.map((id) => featureWords(id).title));
+	const total = h("p", { className: "quiet" }), said = h("p", { className: "changed", role: "status" }), rows: Record<string, { box: HTMLInputElement; size: HTMLElement; needs: HTMLElement }> = {};
+	/** Only what is different changes, so a screen reader keeps its place and hears one sentence. */
+	const update = () => {
+		const chosen = w.recipe.features, now = (features: string[]) => { const c = w.cost({ system: w.recipe.system, features }); return c.parts + c.packages; };
+		for (const [id, r] of Object.entries(rows)) {
+			const more = closure(all, [id]).filter((n) => n !== id && !chosen.includes(n));
+			r.box.checked = chosen.includes(id);
+			r.size.textContent = size(addedBytes(w.release, w.recipe, id));
+			r.needs.textContent = more.length ? t.needs(names(more)) : "";
+		}
+		total.textContent = t.chosen(chosen.filter((id) => id !== "desktop").length, size(now(chosen) - now(chosen.includes("desktop") ? ["desktop"] : [])));
+	};
 	const row = (id: string) => {
-		const f = featureWords(id), needs = all[id]!.needs.filter((n) => !w.recipe.features.includes(n)).map((n) => featureWords(n).title);
-		return h("label", { className: "feature" },
-			h("input", { type: "checkbox", id: `feature-${id}`, checked: chosen.includes(id), onchange: (e: Event) => {
-				w.feature(id, (e.target as HTMLInputElement).checked);
-				w.draw();
-			} }),
-			h("span", { className: "card-text" }, h("span", { className: "card-title" }, f.title), h("span", { className: "card-line" }, f.line), needs.length > 0 && h("span", { className: "card-foot" }, t.needs(list(needs)))),
-			h("span", { className: "feature-size" }, size(addedBytes(w.release, w.recipe, id))),
-		);
+		const f = featureWords(id), at = `feature-${id}`;
+		const box = h("input", { type: "checkbox", id: at, "aria-labelledby": `${at}-name`, "aria-describedby": `${at}-line ${at}-needs ${at}-size`, onchange: () => {
+			const before = w.recipe.features;
+			w.feature(id, box.checked);
+			const after = w.recipe.features, added = after.filter((x) => x !== id && !before.includes(x)), gone = before.filter((x) => x !== id && !after.includes(x));
+			update();
+			said.textContent = added.length ? t.added(names(added)) : gone.length ? t.gone(names(gone)) : "";
+		} });
+		const r = rows[id] = { box, size: h("span", { className: "feature-size", id: `${at}-size` }), needs: h("span", { className: "card-foot", id: `${at}-needs` }) };
+		return h("label", { className: "feature" }, box,
+			h("span", { className: "card-text" }, h("span", { className: "card-title", id: `${at}-name` }, f.title), h("span", { className: "card-line", id: `${at}-line` }, f.line), r.needs), r.size);
 	};
-	const groups = GROUPS.map((g) => ({ g, ids: Object.keys(all).filter((id) => id !== "desktop" && all[id]!.group === g) })).filter((x) => x.ids.length);
-	const bytes = w.cost().parts + w.cost().packages - w.cost({ system: w.recipe.system, features: w.desktop ? ["desktop"] : [] }).parts - w.cost({ system: w.recipe.system, features: w.desktop ? ["desktop"] : [] }).packages;
-	return {
-		title: t.title, lead: groups.length ? t.lead : t.none,
-		body: [...groups.map(({ g, ids }) => h("fieldset", { className: "features" }, h("legend", {}, text.groups[g]), ids.map(row))), h("p", { className: "quiet", "aria-live": "polite" }, t.chosen(chosen.length, size(bytes)))],
-		main: next(w), side: back(w),
-	};
+	const groups = GROUPS.map((g) => ({ g, ids: ids.filter((id) => all[id]!.group === g) })).filter((x) => x.ids.length).map(({ g, ids: mine }) => h("fieldset", { className: "features" }, h("legend", {}, text.groups[g]), mine.map(row)));
+	update();
+	return { title: t.title, lead: groups.length ? t.lead : t.none, body: [...groups, said, total], main: next(w), side: back(w) };
 }
 
 // --- this PC -------------------------------------------------------------------------
@@ -119,13 +136,15 @@ function field(id: string, label: string, control: HTMLElement, help?: string): 
 
 function pc(w: Wizard): View {
 	const t = text.pc, s = w.recipe.settings, sizes = memorySizes(w.system, w.desktop, w.pc.memoryGiB), z = zones();
-	const typed = (id: "name" | "title", help?: (v: string) => string) => {
+	const typed = (id: "name" | "title", help: (v: string) => string) => {
 		const i = h("input", { type: "text", id: `pc-${id}`, value: s[id], maxlength: 64, autocomplete: "off", spellcheck: "false", "aria-invalid": !goodName(s[id]) && "true" });
 		i.oninput = () => {
+			const good = goodName(i.value);
 			w.setting({ [id]: i.value });
-			if (goodName(i.value)) i.removeAttribute("aria-invalid");
+			if (good) i.removeAttribute("aria-invalid");
 			else i.setAttribute("aria-invalid", "true");
-			if (help) document.getElementById(`pc-${id}-help`)!.textContent = help(i.value);
+			// The reason stands where the help was, and a screen reader hears it with the field.
+			document.getElementById(`pc-${id}-help`)!.textContent = good ? help(i.value) : t.badName;
 		};
 		return i;
 	};
@@ -136,7 +155,7 @@ function pc(w: Wizard): View {
 		title: t.title, lead: t.lead,
 		body: [
 			h("div", { className: "fields" },
-				field("pc-name", t.name, typed("name"), t.nameHelp),
+				field("pc-name", t.name, typed("name", () => t.nameHelp), t.nameHelp),
 				field("pc-title", t.own, typed("title", (v) => t.ownHelp(w.name, hostName(v))), t.ownHelp(w.name, hostName(s.title))),
 				field("pc-language", t.language, select("pc-language", languages([s.language, ...w.pc.languages]).map((l) => ({ value: l.tag, text: l.name })), s.language, (v) => w.setting({ language: v })), t.languageHelp),
 				field("pc-zone", t.zone, select("pc-zone", z.all.map((x) => ({ value: x, text: zoneWords(x) })), s.zone, (v) => w.setting({ zone: v }))),
@@ -155,7 +174,7 @@ function pc(w: Wizard): View {
 
 function summary(w: Wizard): View {
 	const t = text.summary, { recipe: x, pages } = w, s = x.settings, cost = w.cost(), secs = w.seconds(), programs = x.features.filter((id) => id !== "desktop").map((id) => featureWords(id).title);
-	const row = (name: string, words: string, page?: Page) => h("div", {}, h("dt", {}, name), h("dd", {}, h("span", {}, words), page && pages.includes(page) && h("button", { className: "link", onclick: () => w.change(page), "aria-label": `${text.change}: ${name}` }, text.change)));
+	const row = (name: string, words: string, page?: Page, id?: string) => h("div", {}, h("dt", {}, name), h("dd", {}, h("span", { id }, words), page && pages.includes(page) && h("button", { className: "link", onclick: () => w.change(page), "aria-label": `${text.change}: ${name}` }, text.change)));
 	return {
 		title: t.title, lead: t.lead,
 		body: [
@@ -167,7 +186,7 @@ function summary(w: Wizard): View {
 				!!s.name.trim() && row(t.you, s.name.trim(), "pc"),
 				row(t.place, `${languageName(s.language)}, ${zoneWords(s.zone)}`, "pc"),
 			),
-			h("dl", { className: "summary numbers" }, row(t.load, size(cost.parts + cost.packages)), row(t.space, size(cost.space)), row(t.time, secs === null ? `${text.progress.measuring}.` : t.timeText(time(secs)))),
+			h("dl", { className: "summary numbers" }, row(t.load, t.about(size(cost.parts + cost.packages))), row(t.space, t.about(size(cost.needs))), row(t.time, secs !== null ? t.timeText(time(secs)) : w.tried ? t.timeUnknown : `${text.progress.measuring}.`, undefined, "setup-time")),
 			...(w.pc.saver ? [h("p", { className: "test" }, t.saver)] : []),
 		],
 		main: next(w, t.main), side: back(w),

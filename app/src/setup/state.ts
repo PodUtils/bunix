@@ -12,8 +12,10 @@
 //   checking   Linux started once more, so that all settings hold, and what the
 //              user chose works: a file in the home, the packages, each feature
 //   saving     Linux is saved so that the next visit goes on from it
-//   reopening  the machine was closed, and it opens again as at a next visit
-//   ready      the machine is there for the user, and the record has no setup
+//   reopening  the machine was closed, and it opens again as at a next visit.
+//              This is the last state in a record: one write then makes the
+//              machine ready and takes the setup out of it
+//   ready      never written. The machine is there for the user
 //
 // The recipe is what the user wants. The plan is what it means: the release
 // with the SHA-256 of each part is in release.json of the machine from the

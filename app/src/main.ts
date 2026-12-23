@@ -128,8 +128,25 @@ export class App {
 	async open(record: MachineRecord): Promise<void> {
 		this.record = record;
 		this.claim = await Claim.take(lockName(record.id), this.leave, this.lost);
-		if (!this.claim) return show("other");
-		await (record.setup ? this.setup.resume(record) : this.start());
+		if (!this.claim) return this.#elsewhere(record);
+		await this.#enter(record.id);
+	}
+
+	/** The page has the claim. Until now another tab could finish the machine, change it or delete it, so only the record of this moment counts. */
+	async #enter(id: string): Promise<void> {
+		const now = await this.machines.get(id);
+		if (now?.state !== "ready" && !now?.setup) return location.reload();
+		this.record = now;
+		await (now.setup ? this.setup.resume(now) : this.start());
+	}
+
+	/** Another tab has it. */
+	#elsewhere(record: MachineRecord | null): void {
+		const t = record?.setup ? words.setupElsewhere : words.elsewhere;
+		el("other-title").textContent = t.title;
+		el("other-text").textContent = t.text;
+		el("take").textContent = t.take;
+		show("other");
 	}
 
 	/** Another tab asked for the machine. */
@@ -152,18 +169,14 @@ export class App {
 		this.claim = null;
 		cover("");
 		dropNotice();
-		show("other");
+		this.#elsewhere(this.record);
 	}
 
 	async takeOver(): Promise<void> {
 		if (!this.record) return location.reload();
 		this.steps.begin(words.moves, "unknown");
 		this.claim = await Claim.takeOver(lockName(this.record.id), this.leave, this.lost);
-		// The other tab may have erased it, or changed its record.
-		const now = await this.machines.get(this.record.id);
-		if (now?.state !== "ready" && !now?.setup) return location.reload();
-		this.record = now;
-		await (now.setup ? this.setup.resume(now) : this.start());
+		await this.#enter(this.record.id);
 	}
 
 	/** Show another machine, whose files are ready. */

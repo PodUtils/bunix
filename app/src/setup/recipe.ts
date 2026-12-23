@@ -54,8 +54,8 @@ export function recommended(r: Release, settings: Settings, memoryGiB: number | 
 
 /** Take away what this release does not offer. What is left can be installed. */
 export function fit(x: Recipe, r: Release): Recipe {
-	const system = r.systems[x.system] ? x.system : r.system, all = r.systems[system]!.features ?? {};
-	return { ...x, system, features: closure(all, x.features.filter((id) => all[id])) };
+	const system = Object.hasOwn(r.systems, x.system) ? x.system : r.system, all = r.systems[system]!.features ?? {};
+	return { ...x, system, features: closure(all, x.features.filter((id) => Object.hasOwn(all, id))) };
 }
 
 const within = (n: number | null, low: number, high: number): number | null => (typeof n === "number" && Number.isFinite(n) ? Math.min(high, Math.max(low, Math.round(n))) : null);

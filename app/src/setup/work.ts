@@ -43,6 +43,8 @@ export class SetupWork implements Work {
 	readonly o: WorkOptions;
 	record: MachineRecord;
 	session: Session | null = null;
+	/** Bytes of each part that were seen on the drive: a second try starts from them, not from zero. */
+	#have = new Map<string, number>();
 	/** Linux has answered after its last start. */
 	#answered: Promise<void> = Promise.resolve();
 
@@ -60,16 +62,17 @@ export class SetupWork implements Work {
 
 	async keep(setup: SetupRecord): Promise<void> {
 		// The session writes what it learns about the start into the same record.
-		const now = this.session?.record ?? this.record, next: MachineRecord = { ...now, setup };
+		const { machines } = this.o, now = this.session?.record ?? this.record;
+		const next = setup.state === "ready" ? await machines.finished(now) : { ...now, setup };
+		if (setup.state !== "ready") await machines.save(next);
 		this.record = next;
 		if (this.session) this.session.record = next;
-		await this.o.machines.save(next);
 	}
 
 	load(on: (done: number, all: number) => void, stop: AbortSignal): Promise<void> {
 		const { content, release, makeLoader, onPart } = this.o, p = this.system;
 		return loadParts({
-			release, content, stop, on, parts: partsFor(p, this.#setup.recipe.features), makeWorker: makeLoader,
+			release, content, stop, on, have: this.#have, parts: partsFor(p, this.#setup.recipe.features), makeWorker: makeLoader,
 			codec: () => content.bytes(part(release, p.runtime), "codec.wasm"), onPart: (x, done) => onPart?.(x.role, done / x.bytes, x.bytes),
 		});
 	}
@@ -124,11 +127,7 @@ export class SetupWork implements Work {
 			"--host", hostName(s.title), "--zone", s.zone, ...(s.name.trim() ? ["--name", s.name.trim()] : []), ...(features.includes("desktop") ? ["--keyboard", s.keyboard] : []),
 			// The words of Linux are English without a language of its own, and that needs no more packages.
 			"--language", s.language.startsWith("en") ? "C.UTF-8" : linuxLocale(s.language),
-		]).catch((e: CodedError) => {
-			// A language or a time zone that this Linux does not have is no reason to stop.
-			if (e.code !== "guest-refused") throw e;
-			this.o.line(`Some settings were not made: ${e.detail}`);
-		});
+		]);
 	}
 
 	async install(id: string, on: (part: number) => void): Promise<string[]> {

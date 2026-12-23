@@ -5,15 +5,17 @@
 
 import { newId } from "../../../disk/src/machine.ts";
 import { faultOf, type Fault } from "../../../mem/src/codes.ts";
-import type { Problem } from "../checks.ts";
+import { freeSpace, type Problem } from "../checks.ts";
 import { Claim } from "../claim.ts";
+import type { Content } from "../content.ts";
 import type { App } from "../main.ts";
 import { lockName, type MachineRecord } from "../machines.ts";
-import { part, type Release } from "../release.ts";
+import { part, type Digest, type Named, type Release } from "../release.ts";
 import { scene } from "../scene.ts";
-import { getNote, setNote } from "../store.ts";
+import { getNote, onFiles, setNote } from "../store.ts";
 import { ask, el, show } from "../ui.ts";
-import { machineName, partsFor } from "./catalog.ts";
+import { size } from "../words.ts";
+import { costOf, machineName, partsFor } from "./catalog.ts";
 import { Estimate } from "./estimate.ts";
 import { guessKeyboard, fullTag, zones, type Keys } from "./locale.ts";
 import { lineSpeed } from "./measure.ts";
@@ -34,6 +36,24 @@ interface Nav {
 }
 const nav = navigator as unknown as Nav;
 
+/** The lock of a tab that makes a new setup. */
+const MAKING = "bunix-new-setup";
+
+/** The parts of a release that are in this browser already. One that nobody can look at now, because a machine uses it, counts as missing. */
+async function partsHere(r: Release, content: Content, base: string): Promise<Set<Digest>> {
+	const out = new Set<Digest>(), all = Object.keys(r.parts).map((d) => part(r, d)), image = (p: Named) => p.role === "image" || p.role === "layer";
+	for (const p of all.filter((x) => !image(x))) if (await content.has(p).catch(() => false)) out.add(p.digest);
+	const runtime = all.find((p) => p.role === "runtime");
+	// Without the runtime nothing of the release was ever used here.
+	if (!runtime || !out.has(runtime.digest)) return out;
+	const codec = await content.bytes(runtime, "codec.wasm");
+	for (const p of all.filter(image)) {
+		const x = await onFiles(base, { t: "has", image: p, codec }).catch(() => null);
+		if (x?.t === "has" && x.yes) out.add(p.digest);
+	}
+	return out;
+}
+
 /** Resolves after `ms`, or when the browser says that the line is back. */
 function pause(ms: number, stop: AbortSignal): Promise<void> {
 	return new Promise((resolve, reject) => {
@@ -52,6 +72,8 @@ function pause(ms: number, stop: AbortSignal): Promise<void> {
 
 export class Setup {
 	readonly app: App;
+	/** Told of each count of bytes. For the tests. */
+	onBytes: (done: number) => void = () => {};
 	/** Setup has the page and the machine: the page shows neither. */
 	busy = false;
 	#stop: AbortController | null = null;
@@ -68,46 +90,68 @@ export class Setup {
 		const keys = await nav.keyboard?.getLayoutMap?.().catch(() => null) ?? null, language = fullTag(navigator.language), platform = nav.userAgentData?.platform ?? "";
 		const settings: Settings = { ...PLAIN, language, keyboard: guessKeyboard(language, keys), zone: zones().own };
 		return {
-			browser: `${this.app.browser.name} ${this.app.browser.version}`, os: /^(Windows|macOS|Chrome OS)$/.test(platform) ? platform : "", memoryGiB: nav.deviceMemory ?? null, free, rate: this.#rate, slow: 1,
+			browser: `${this.app.browser.name} ${this.app.browser.version}`, os: /^(Windows|macOS|Chrome OS)$/.test(platform) ? platform : "", memoryGiB: nav.deviceMemory ?? null, free, here: new Set(), rate: this.#rate, slow: 1,
 			saver: !!nav.connection?.saveData, languages: navigator.languages, warnings, settings,
 		};
 	}
 
 	/** Show the wizard. */
 	async open(release: Release, warnings: Problem[], free: number | null): Promise<void> {
-		const pc = await this.#pc(warnings, free), draft = parseRecipe(getNote("setup"), pc.settings);
+		const pc = await this.#pc(warnings, free), draft = parseRecipe(getNote("setup"), pc.settings), { content } = this.app;
+		pc.here = await partsHere(release, content, this.app.base);
 		const w = new Wizard(el("setup"), release, pc, {
-			install: (x, quick) => {
-				w.close();
-				void this.install(release, x, quick);
+			install: async (x, quick) => {
+				const no = await this.install(release, x, quick, () => w.close());
+				if (no) w.refuse(no);
 			},
 			openSaved: () => void this.app.menu.do("open"),
 			remember: (x) => setNote("setup", x),
 		}, draft);
 		show("setup");
 		w.go("welcome");
-		if (pc.saver || this.#rate) return;
-		this.#rate = pc.rate = await lineSpeed(part(release, w.system.image), this.app.content.places).catch(() => null);
-		if (!this.busy) w.draw();
+		if (pc.saver) return w.measured(null);
+		this.#rate ??= await lineSpeed(part(release, w.system.image), content.places).catch(() => null);
+		w.measured(this.#rate);
 	}
 
-	/** The user has decided. From the first write on, the plan is fixed: a new release of the site changes nothing in it. */
-	async install(release: Release, recipe: Recipe, quick = false): Promise<void> {
-		const { app } = this, id = newId(), p = release.systems[recipe.system]!, { settings: s } = recipe;
+	/**
+	 * The user has decided. From the first write on, the plan is fixed: a new
+	 * release of the site changes nothing in it. The result is a sentence when
+	 * it cannot begin, and then nothing was written. `begins`: it begins now.
+	 */
+	async install(release: Release, recipe: Recipe, quick = false, begins: () => void = () => {}): Promise<string | null> {
+		const { app } = this, p = release.systems[recipe.system]!, { settings: s } = recipe;
+		// A second click, while the first one is at work.
+		if (this.busy) return null;
 		this.busy = true;
 		try {
-			app.claim = await Claim.take(lockName(id), app.leave, app.lost);
-			const usual = memorySizes(p, recipe.features.includes("desktop"), null).usual;
-			const record = await app.machines.create({
-				id, release, system: recipe.system, memoryMiB: s.memoryMiB ?? (usual === p.memoryMiB ? null : usual), diskGiB: s.diskGiB,
-				name: machineName(release, recipe), title: s.title.trim(), setup: newSetup(recipe, quick),
+			const free = await freeSpace(), { needs } = costOf(release, recipe, await partsHere(release, app.content, app.base));
+			if (free !== null && free < needs) {
+				this.busy = false;
+				return text.summary.noRoom(size(needs), size(free));
+			}
+			// One tab makes a setup at a time. If another one has begun in the meantime, that one goes on.
+			const made = await navigator.locks.request(MAKING, async (): Promise<{ record: MachineRecord; mine: boolean }> => {
+				const cut = (await app.machines.unfinished())[0];
+				if (cut) return { record: cut, mine: false };
+				const id = newId(), usual = memorySizes(p, recipe.features.includes("desktop"), null).usual;
+				app.claim = await Claim.take(lockName(id), app.leave, app.lost);
+				const record = await app.machines.create({
+					id, release, system: recipe.system, memoryMiB: s.memoryMiB ?? (usual === p.memoryMiB ? null : usual), diskGiB: s.diskGiB,
+					name: machineName(release, recipe), title: s.title.trim(), setup: newSetup(recipe, quick),
+				});
+				return { record, mine: true };
 			});
+			begins();
 			setNote("setup", null);
-			await this.#run(record, release);
+			if (made.mine) return await this.#run(made.record, release), null;
+			this.busy = false;
+			await app.open(made.record);
 		} catch (e) {
 			this.busy = false;
 			app.fail(faultOf(e));
 		}
+		return null;
 	}
 
 	/** Go on with a setup that was cut. The page has its claim. */
@@ -121,6 +165,7 @@ export class Setup {
 		location.reload();
 	}
 
+	/** The run of this page. A later one waits until the one before has let go of the machine. */
 	#run(record: MachineRecord, release: Release): Promise<void> {
 		return this.#ended = this.#go(record, release);
 	}
@@ -129,7 +174,7 @@ export class Setup {
 		const { app } = this, stop = this.#stop = new AbortController(), setup = record.setup!, { recipe } = setup;
 		app.record = record;
 		app.release = release;
-		const page = new Progress(el("setup"), release, setup, () => void this.#drop());
+		const page = new Progress(el("setup"), release, setup, () => void this.#drop(stop, record.id));
 		show("setup");
 		page.show(setup.loaded.done ? { done: setup.loaded.done, all: setup.loaded.all } : null);
 		scene.tell({ system: record.system, name: record.name ?? null, features: recipe.features, done: Object.keys(setup.done), life: "making" });
@@ -145,9 +190,9 @@ export class Setup {
 		const awake = await nav.wakeLock?.request("screen").catch(() => null);
 		try {
 			await runner.run();
-			app.record = work.session!.record = await app.machines.finished(work.record);
+			app.record = work.record;
 			app.note(`setup: ready, ${runner.resumed ? "it went on from the saved memory" : "it started from its disk"}`);
-			page.ready(record.name ?? "", runner.record.left, () => {
+			page.ready(record.name ?? "", Object.keys(runner.record.done), runner.record.left, () => {
 				this.busy = false;
 				app.reveal();
 			});
@@ -163,38 +208,43 @@ export class Setup {
 	#view(page: Progress): View {
 		const say = (f: Fault): string => ({ "content-offline": navigator.onLine ? text.trouble.slow : text.trouble.offline, "content-missing": text.trouble.slow, "content-damaged": text.trouble.slow, "disk-full": text.trouble.full } as Partial<Record<Fault["code"], string>>)[f.code] ?? text.trouble.other;
 		return {
-			state: (s) => page.state(s), bytes: (done, all, rate) => page.bytes(done, all, rate), feature: (id, n, all) => page.feature(id, n, all), total: (p, left) => page.total(p, left),
+			state: (s) => page.state(s), bytes: (done, all, rate) => (this.onBytes(done), page.bytes(done, all, rate)), feature: (id, n, all) => page.feature(id, n, all), total: (p, left) => page.total(p, left),
 			log: (l) => this.app.note(l),
 			waits: (f) => page.trouble(f && { code: f.code, text: say(f) }),
 			ask: (f, id) => new Promise<Answer>((resolve, reject) => {
 				const end = (a: Answer) => () => {
 					page.trouble(null);
 					resolve(a);
-				};
+				}, t = text.trouble, full = f.code === "disk-full";
 				this.#stop!.signal.addEventListener("abort", () => reject(this.#stop!.signal.reason as Error), { once: true });
+				page.line(`${f.code}: ${f.detail}`);
 				page.trouble({
-					code: f.code, text: id && f.code !== "disk-full" ? text.trouble.feature(featureWords(id).title) : say(f),
-					buttons: [{ text: text.trouble.again, run: end("again") }, ...(id ? [{ text: text.trouble.skip, run: end("skip") }] : [])],
+					code: f.code, text: full || !id ? say(f) : id === "settings" ? t.settings(f.steps ?? []) : t.feature(featureWords(id).title),
+					buttons: [{ text: t.again, run: end("again") }, ...(id && !full ? [{ text: id === "settings" ? t.skipSettings : t.skip(featureWords(id).title), run: end("skip") }] : [])],
 				});
 			}),
 		};
 	}
 
-	/** Another tab wants the setup, or this page ends it. What is written stays. */
+	/** Another tab wants the machine, or this page ends the setup. What is written stays. */
 	async leave(): Promise<void> {
 		this.#stop?.abort(stopped());
-		this.#work?.end();
+		if (this.#work) this.#work.end();
+		// Setup is at its end, and Linux waits for the last click.
+		else await this.app.session?.leave();
 		await this.#ended.catch(() => {});
 		this.busy = false;
 	}
 
-	/** The user does not want this Linux. */
-	async #drop(): Promise<void> {
-		const t = text.progress, { app } = this, id = app.record?.id;
-		if (!id || !(await ask(t.stopTitle, t.stopText, t.stopYes, true))) return;
+	/** The user does not want this Linux. `run`: the setup whose button it was. */
+	async #drop(run: AbortController, id: string): Promise<void> {
+		const t = text.progress, { app } = this, { claim } = app;
+		if (!(await ask(t.stopTitle, t.stopText, t.stopYes, true))) return;
+		// While the question stood there, setup could end, or another tab could take the machine.
+		if (this.#stop !== run || run.signal.aborted || !claim || app.claim !== claim) return;
 		await this.leave();
-		await app.removeMachine(id);
-		app.claim?.release();
+		if ((await app.machines.get(id))?.setup) await app.removeMachine(id);
+		claim.release();
 		app.claim = app.record = null;
 		location.reload();
 	}

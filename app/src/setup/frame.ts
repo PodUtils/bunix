@@ -47,6 +47,14 @@ function steps(all: Page[], at: number): Node[] {
 	];
 }
 
+/** The title and the content of a page. */
+export const drawView = (v: View, count = ""): HTMLElement => h("div", { className: "setup-page" },
+	count && h("p", { className: "setup-count" }, count), h("h1", { id: "setup-title", tabindex: -1 }, v.title), v.lead && h("p", { className: "lead" }, v.lead), ...v.body,
+);
+
+/** The second click of a double click must not press the main button of the next page, which stands at the same place. */
+const once = (run: () => void) => (e: MouseEvent) => { if (e.detail < 2) run(); };
+
 /** Put a page into `root`. The page "ready" is after the last step. */
 export function drawFrame(root: HTMLElement, all: Page[], page: Page, v: View): void {
 	const at = page === "ready" ? all.length : all.indexOf(page);
@@ -55,12 +63,7 @@ export function drawFrame(root: HTMLElement, all: Page[], page: Page, v: View): 
 	const { rail, main } = slots(root);
 	rail.replaceChildren(...steps(all, at));
 	main.replaceChildren(
-		h("div", { className: "setup-page" },
-			at < all.length && h("p", { className: "setup-count" }, text.stepOf(at + 1, all.length)),
-			h("h1", { id: "setup-title", tabindex: -1 }, v.title),
-			v.lead && h("p", { className: "lead" }, v.lead),
-			...v.body,
-		),
-		(v.main || v.side) && h("div", { className: "setup-nav" }, v.side ?? [], h("span", { className: "space" }), v.main && h("button", { className: "main", id: "setup-next", onclick: v.main.run }, v.main.text)) || "",
+		drawView(v, at < all.length ? text.stepOf(at + 1, all.length) : ""),
+		(v.main || v.side) && h("div", { className: "setup-nav" }, v.side ?? [], h("span", { className: "space" }), v.main && h("button", { className: "main", id: "setup-next", onclick: once(v.main.run) }, v.main.text)) || "",
 	);
 }

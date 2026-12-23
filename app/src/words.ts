@@ -40,6 +40,9 @@ const EN = {
 	setRelay: "Set a relay",
 	tryAgain: "Try again",
 
+	elsewhere: { title: "Linux runs in another tab", text: "Only one tab at a time can have it. You can move it to this tab. Programs that run go on.", take: "Use Linux in this tab" },
+	setupElsewhere: { title: "Setup is open in another tab", text: "You can go back to that tab. Or let setup go on in this tab: nothing is lost.", take: "Go on with the setup in this tab" },
+
 	restart: "Linux starts again.",
 	fault: "Linux stopped because of a fault and starts again. Your files are on the disk.",
 	wentBack: "Linux has a new version, but this Linux did not start with it. It runs again with the old one, and nothing is lost.",

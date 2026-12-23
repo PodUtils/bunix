@@ -33,7 +33,7 @@ export const release: Release = {
 };
 
 const tag = fullTag(navigator.language), pc: Pc = {
-	browser: "Edge 159", os: "Windows", memoryGiB: 8, free: 57e9, rate: 3.1e6, slow: 1, saver: false, languages: navigator.languages, warnings: [],
+	browser: "Edge 159", os: "Windows", memoryGiB: 8, free: 57e9, here: new Set(), rate: 3.1e6, slow: 1, saver: false, languages: navigator.languages, warnings: [],
 	settings: { name: "", title: "", language: tag, keyboard: guessKeyboard(tag, null), zone: zones().own, memoryMiB: null, diskGiB: null },
 };
 if (new URLSearchParams(location.search).has("name")) pc.settings.name = "Anna Berg";
@@ -43,7 +43,7 @@ const seen: { recipe: Recipe | null; progress: Progress | null } = { recipe: nul
 const start = (r: Release, x: Partial<Pc> = {}) => {
 	const w = new Wizard(root, r, { ...pc, ...x }, {
 		openSaved() {}, remember() {},
-		install(recipe, quick) {
+		async install(recipe, quick) {
 			seen.recipe = recipe;
 			w.close();
 			seen.progress = new Progress(root, r, { recipe, quick }, () => {});

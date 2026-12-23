@@ -12,7 +12,7 @@ import { before, type SetupRecord, type State } from "./state.ts";
 export const SECONDS: Record<Exclude<State, "chosen" | "loading" | "features" | "ready">, number> = { starting: 12, settings: 8, checking: 16, saving: 8, reopening: 6 };
 export const BASE_SECONDS = Object.values(SECONDS).reduce((a, b) => a + b, 0);
 /** The speed is that of the last seconds. */
-const WINDOW_MS = 15_000, ENOUGH_MS = 1500;
+const WINDOW_MS = 15_000, ENOUGH_MS = 1500, GUESS = 2e6;
 
 export class Estimate {
 	/** Bytes a second. */
@@ -60,10 +60,8 @@ export class Estimate {
 	}
 
 	/** Seconds of all, and of what is done. `part`: how much of the present step is done, 0 to 1. */
-	#sum(r: SetupRecord, part: number): { all: number; done: number } | null {
-		const rate = this.rate;
-		if (!rate) return null;
-		let all = 0, done = 0, now = false;
+	#sum(r: SetupRecord, part: number, rate: number): { all: number; done: number; bytes: number } {
+		let all = 0, done = 0, bytes = 0, now = false;
 		const add = (s: number, is: "done" | "now" | "next") => {
 			all += s;
 			done += is === "done" ? s : is === "now" ? s * Math.min(1, part) : 0;
@@ -73,20 +71,22 @@ export class Estimate {
 		for (const id of r.recipe.features) {
 			const f = this.#features[id];
 			if (!f) continue;
-			const is: "done" | "now" | "next" = r.done[id] || r.left.includes(id) ? "done" : r.state === "features" && !now ? "now" : "next";
+			const is: "done" | "now" | "next" = Object.hasOwn(r.done, id) || r.left.includes(id) ? "done" : r.state === "features" && !now ? "now" : "next";
 			now ||= is === "now";
+			if (is !== "done" && !f.layer) bytes += f.bytes;
 			add(f.seconds * this.slow + (f.layer ? 0 : f.bytes / rate), is);
 		}
-		return { all, done };
+		return { all, done, bytes: bytes + (before("loading", r.state) ? 0 : this.#all) };
 	}
 
-	/** How much of all is done, 0 to 1. */
+	/** How much of all is done, 0 to 1. While the line is not measured, its share of the bar is a guess, and the time is not said. */
 	part(r: SetupRecord, part: number): number {
-		const s = this.#sum(r, part);
-		return s ? s.done / s.all : 0;
+		const s = this.#sum(r, part, this.rate ?? GUESS);
+		return s.done / s.all;
 	}
+	/** Seconds. Null: bytes are still to come, and nobody knows how fast. */
 	left(r: SetupRecord, part: number): number | null {
-		const s = this.#sum(r, part);
-		return s && s.all - s.done;
+		const s = this.#sum(r, part, this.rate ?? GUESS);
+		return this.rate === null && s.bytes ? null : s.all - s.done;
 	}
 }

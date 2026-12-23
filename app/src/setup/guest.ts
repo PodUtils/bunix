@@ -22,6 +22,15 @@ export interface SetupAnswer {
 /** What a fault of the guest is for the page: "network" passes by itself, "full" needs the user. Any other one is "guest-refused". */
 const CODES: Record<string, Code> = { network: "content-offline", full: "disk-full" };
 
+/** A refusal of the guest that names the steps which did not work. */
+export class Refusal extends CodedError {
+	readonly steps: string[];
+	constructor(a: SetupAnswer) {
+		super(CODES[a.faults[0]?.code ?? ""] ?? "guest-refused", `${a.op}: ${a.faults.map((x) => `${x.step} ${x.code} ${x.exit ?? ""}`.trim()).join(", ")}`);
+		this.steps = a.faults.map((f) => f.step);
+	}
+}
+
 let count = 0;
 
 export class SetupOps {
@@ -62,7 +71,7 @@ export class SetupOps {
 		const a = answer as SetupAnswer | null;
 		if (!a) throw new CodedError("guest-silent", end.silent ? `${op}: no word for ${limit} s` : `${op}: exit ${end.code} without a result`);
 		if (a.ok) return a;
-		throw new CodedError(CODES[a.faults[0]?.code ?? ""] ?? "guest-refused", `${op}: ${a.faults.map((x) => `${x.step} ${x.code} ${x.exit ?? ""}`.trim()).join(", ")}`);
+		throw new Refusal(a);
 	}
 }
 

@@ -30,9 +30,9 @@
 	</section>
 
 	<section id="other" class="card">
-		<h1>Linux runs in another tab</h1>
-		<p>Only one tab at a time can have it. You can move it to this tab. Programs that run go on.</p>
-		<p class="row"><button id="take" class="main">Use Linux in this tab</button></p>
+		<h1 id="other-title"></h1>
+		<p id="other-text"></p>
+		<p class="row"><button id="take" class="main"></button></p>
 	</section>
 
 	<section id="off" class="card">
@@ -105,7 +105,7 @@
 	<p class="row"><button id="save-ok" class="main">Save</button> <button value="close" class="plain">Cancel</button></p>
 </dialog>
 
-<dialog id="d-ask">
+<dialog id="d-ask" aria-labelledby="ask-title" aria-describedby="ask-text">
 	<h2 id="ask-title"></h2>
 	<p id="ask-text"></p>
 	<p class="row"><button id="ask-yes" class="main"></button> <button value="close" class="plain">Cancel</button></p>

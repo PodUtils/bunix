@@ -4,10 +4,11 @@
 // it gives a recipe to its owner (setup.ts).
 
 import type { Problem } from "../checks.ts";
-import type { Release, System } from "../release.ts";
+import type { Digest, Release, System } from "../release.ts";
 import { scene } from "../scene.ts";
-import { closure, costOf, machineName, seconds, without, type Cost } from "./catalog.ts";
-import { drawFrame, pagesOf, type Page } from "./frame.ts";
+import { closure, costOf, machineName, seconds, without, type Chosen, type Cost } from "./catalog.ts";
+import { h } from "./dom.ts";
+import { drawFrame, drawView, pagesOf, type Page } from "./frame.ts";
 import { VIEWS } from "./pages.ts";
 import { fit, goodName, recommended, type Recipe, type Settings } from "./recipe.ts";
 
@@ -20,7 +21,9 @@ export interface Pc {
 	memoryGiB: number | null;
 	/** Bytes that this site can still store. */
 	free: number | null;
-	/** Bytes a second of the line; null until it is measured. */
+	/** Parts of the release that are in this browser already. */
+	here: ReadonlySet<Digest>;
+	/** Bytes a second of the line; null until it is measured, and when that did not work. */
 	rate: number | null;
 	/** How much slower than the PC of the build. */
 	slow: number;
@@ -33,8 +36,8 @@ export interface Pc {
 }
 
 export interface WizardOwner {
-	/** The user has decided. */
-	install(x: Recipe, quick: boolean): void;
+	/** The user has decided. If it cannot begin, the owner calls refuse(). */
+	install(x: Recipe, quick: boolean): Promise<void>;
 	openSaved(): void;
 	/** The choices so far, for a page that is loaded again. */
 	remember(x: Recipe | null): void;
@@ -47,6 +50,10 @@ export class Wizard {
 	readonly owner: WizardOwner;
 	recipe: Recipe;
 	page: Page = "welcome";
+	/** The line was measured, or that did not work. */
+	tried = false;
+	/** Why the installation cannot begin. */
+	no = "";
 	/** The user came from the summary to change one thing, and goes back there. */
 	#detour = false;
 
@@ -58,8 +65,8 @@ export class Wizard {
 		this.recipe = draft ? fit(draft, release) : this.usual;
 		addEventListener("popstate", this.#onBack);
 		root.onkeydown = (e) => {
-			// Enter goes on from anywhere but a control that uses it itself.
-			if (e.key === "Enter" && !(e.target as HTMLElement).closest("button, a, select, summary, textarea")) {
+			// Right after a new page the focus is on its title, and Enter goes on from there. In a control Enter belongs to the control.
+			if (e.key === "Enter" && !e.repeat && (e.target as HTMLElement).tagName === "H1") {
 				e.preventDefault();
 				root.querySelector<HTMLButtonElement>("button.main")?.click();
 			}
@@ -85,10 +92,10 @@ export class Wizard {
 		return pagesOf(this.release, this.recipe.system);
 	}
 
-	cost(x: Pick<Recipe, "system" | "features"> = this.recipe): Cost {
-		return costOf(this.release, x);
+	cost(x: Chosen = this.recipe): Cost {
+		return costOf(this.release, x, this.pc.here);
 	}
-	seconds(x: Pick<Recipe, "system" | "features"> = this.recipe): number | null {
+	seconds(x: Chosen = this.recipe): number | null {
 		return seconds(this.cost(x), this.pc.rate, this.pc.slow);
 	}
 
@@ -99,6 +106,22 @@ export class Wizard {
 	setting(change: Partial<Settings>): void {
 		this.set({ settings: { ...this.recipe.settings, ...change } });
 	}
+	/** The installation cannot begin, and this is why. The user can change the choice. */
+	refuse(why: string): void {
+		this.no = why;
+		this.draw();
+		document.getElementById("setup-no")?.focus();
+	}
+	/** The line was measured, or not: only the words about time change, and nothing else moves. */
+	measured(rate: number | null): void {
+		this.pc.rate = rate;
+		this.tried = true;
+		const now = drawView(VIEWS[this.page](this));
+		for (const id of ["setup-offer", "setup-time"]) {
+			const old = this.root.querySelector(`#${id}`), next = now.querySelector(`#${id}`);
+			if (old && next) old.replaceChildren(...next.childNodes);
+		}
+	}
 	/** Turn a feature on, with what it needs, or off, with what needs it. */
 	feature(id: string, on: boolean): void {
 		const all = this.system.features ?? {}, { features } = this.recipe;
@@ -108,7 +131,7 @@ export class Wizard {
 	/** The recommended way: from the first page straight to the installation. */
 	quick(): void {
 		this.recipe = this.usual;
-		this.owner.install(this.recipe, true);
+		void this.owner.install(this.recipe, true);
 	}
 
 	/** A page can go on only when its answers are good. */
@@ -119,7 +142,7 @@ export class Wizard {
 
 	next(): void {
 		if (!this.#good) return void this.root.querySelector<HTMLElement>("[aria-invalid=true]")?.focus();
-		if (this.page === "summary") return this.owner.install(this.recipe, false);
+		if (this.page === "summary") return void this.owner.install(this.recipe, false);
 		const all = this.pages;
 		this.go(this.#detour ? "summary" : all[all.indexOf(this.page) + 1]!);
 	}
@@ -136,6 +159,7 @@ export class Wizard {
 	go(p: Page, keep = false): void {
 		if (p === "summary") this.#detour = false;
 		this.page = p;
+		this.no = "";
 		if (!keep) history[history.state?.setup ? "pushState" : "replaceState"]({ setup: p }, "");
 		this.draw();
 		const title = this.root.querySelector<HTMLElement>("h1");
@@ -146,14 +170,16 @@ export class Wizard {
 
 	readonly #onBack = (e: PopStateEvent) => {
 		const p = (e.state as { setup?: Page } | null)?.setup;
-		if (p && this.pages.includes(p) && p !== "progress" && this.page !== "progress") this.go(p, true);
+		// A page that this choice does not have any more: the first one is always there.
+		if (p) this.go(this.pages.includes(p) && p !== "progress" ? p : "welcome", true);
 	};
 
 	/** Draw the page again, for example when the line was measured. What has the focus keeps it. */
 	draw(): void {
 		const at = document.activeElement?.id, open = [...this.root.querySelectorAll<HTMLDetailsElement>("details[open]")].map((d) => d.id);
 		scene.tell({ system: this.recipe.system, name: this.name, features: this.recipe.features });
-		drawFrame(this.root, this.pages, this.page, VIEWS[this.page](this));
+		const v = VIEWS[this.page](this);
+		drawFrame(this.root, this.pages, this.page, this.no ? { ...v, body: [...v.body, h("p", { className: "trouble", id: "setup-no", role: "alert", tabindex: -1 }, this.no)] } : v);
 		for (const id of open) (document.getElementById(id) as HTMLDetailsElement | null)?.setAttribute("open", "");
 		if (at) document.getElementById(at)?.focus({ preventScroll: true });
 	}

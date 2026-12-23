@@ -17,13 +17,15 @@ export interface LoadOrder {
 	places: string[];
 	/** The bytes of codec.wasm. */
 	codec: ArrayBuffer;
+	/** Only say how much is here. */
+	look?: boolean;
 }
 export type LoadReport = { t: "bytes"; done: number } | { t: "done" } | { t: "error"; error: Fault };
 
 /** Pieces on their way at the same time: the way to a server is long for some users. */
 const AHEAD = 6;
 
-async function load({ image, places, codec }: LoadOrder, tell: (done: number) => void): Promise<void> {
+async function load({ image, places, codec, look }: LoadOrder, tell: (done: number) => void): Promise<void> {
 	const file = new PartsFile(image, places);
 	let last: unknown = null;
 	const im = await CachedImage.open({
@@ -33,6 +35,7 @@ async function load({ image, places, codec }: LoadOrder, tell: (done: number) =>
 	try {
 		const { store } = im, size = store.length(0), done = () => tell(Math.min(image.bytes, store.count * size));
 		done();
+		if (look) return;
 		const unit = file.piece / size, some = (a: number, b: number, is: (c: number) => boolean) => { for (let c = a; c < b; c++) if (is(c)) return true; return false; };
 		const all = (a: number, b: number) => !some(a, b, (c) => !store.has(c));
 		let next = 0, bad: unknown = null;

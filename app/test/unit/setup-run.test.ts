@@ -182,3 +182,23 @@ test("the time that is left", () => {
 	assert.equal(e.slow, 2, "this PC is two times slower than the one of the build");
 	assert.equal(e.left(at({ state: "saving", done: { a: [], b: [] } }), 0), 28);
 });
+
+test("a server that never has a file is a question for the user, a missing line is not", async () => {
+	const pc = new Pc(), s = seen();
+	let gone = true;
+	pc.at = (w) => { if (w === "load 2" && gone) throw new CodedError("content-missing", "404"); };
+	await runner(pc, view(s, () => (gone = false, "again"))).run();
+	whole(pc);
+	assert.equal(s.asked.length, 1);
+	assert.equal(s.waits.length, 8);
+});
+
+test("settings that Linux refuses: the user hears of it, and can go on", async () => {
+	const pc = new Pc(), s = seen(), steps: (string[] | undefined)[] = [];
+	pc.at = (w) => { if (w === "settings") throw Object.assign(new CodedError("guest-refused", "settings: language exit 2"), { steps: ["language"] }); };
+	const v = view(s, (_, what) => (what === "settings" ? "skip" : "again")), r = runner(pc, { ...v, ask: (f, w) => (steps.push(f.steps), v.ask(f, w)) });
+	pc.drive.set = true;
+	await r.run();
+	assert.equal(pc.drive.record.state, "ready");
+	assert.deepEqual([s.asked, steps], [["guest-refused settings"], [["language"]]]);
+});

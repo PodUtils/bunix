@@ -5,6 +5,10 @@
 //   quick     the recommended setup, from the first page to a Linux that works, and the next visit
 //   choose    each page with its main button, and one feature
 //   kill      the browser is killed in each state, and the next visit goes on
+//   line      the site and the internet go away in the middle of the download
+//   full      the browser has no more room, then it has
+//   tabs      a double click, two tabs that install, and a tab that comes late
+//   stop      the user deletes a setup, and one that has ended is not deleted
 
 import { main, type Bench } from "./case.ts";
 import { kitHooks } from "./kit.ts";
@@ -24,6 +28,11 @@ async function until(t: Tab, what: string, js: string, ms: number): Promise<void
 		await sleep(100);
 	}
 }
+
+/** The count of bytes on the page: now, and the least that it said since the last call with a watch. */
+const loaded = async (t: Tab): Promise<{ now: number; least: number }> => t.p.evaluate(`(() => {
+	const w = globalThis.watchBytes ??= (() => { const x = { now: 0, least: Infinity }; bunix.setup.onBytes = (n) => { x.now = n; x.least = Math.min(x.least, n); }; return x; })();
+	const out = { now: bunix.record?.setup?.loaded.done ?? w.now, least: w.least }; w.least = Infinity; return out; })()`) as Promise<{ now: number; least: number }>;
 
 async function open(x: Bench): Promise<Tab> {
 	x.s.asked = [];
@@ -64,6 +73,7 @@ async function ready(x: Bench, t: Tab): Promise<void> {
 /** What the user gets: the machine that setup made works, and the next visit goes on from it. */
 async function works(x: Bench, t: Tab, features: string[]): Promise<void> {
 	x.match(await text(t), /Linux is ready/);
+	x.match(await text(t), /bunix-debian-13\.8-(terminal|dev|desktop)/);
 	x.match(await log(t), /setup: ready, it went on from the saved memory/);
 	await t.p.click("#setup button.main");
 	await t.waitRunning();
@@ -92,7 +102,7 @@ async function works(x: Bench, t: Tab, features: string[]): Promise<void> {
 
 /** The states and what is done in each before the kill: the first moment, and one in the middle of the work. */
 const CUTS: [string, string][] = [
-	["loading", "bunix.setup && document.querySelector('[data-step=loading] .step-more')?.textContent && document.getElementById('setup-bar').value > 60"], ["starting", "true"], ["settings", "true"],
+	["loading", "bunix.setup && document.querySelector('[data-step=loading] .step-more')?.textContent && document.getElementById('setup-bar')?.value > 60"], ["starting", "true"], ["settings", "true"],
 	["features", "/Unpacking|Setting up/.test(document.querySelector('#setup-say pre').textContent)"], ["features", "/Setting up/.test(document.querySelector('#setup-say pre').textContent)"], ["checking", "true"], ["saving", "true"], ["reopening", "true"],
 ];
 
@@ -132,5 +142,87 @@ await main({
 		await ready(x, t);
 		x.eq(await t.p.evaluate("bunix.machines.list().then((l) => l.length)"), 1, "machines");
 		await works(x, t, ["python"]);
+	} },
+	line: { async run(x) {
+		const t = await open(x);
+		await t.p.click("#setup button.main");
+		await until(t, "a part of the download", "document.getElementById('setup-bar')?.value > 60", 60_000);
+		const had = await loaded(t);
+		x.s.down = true;
+		await x.b.ctx.setOffline(true);
+		await until(t, "the words about the line", "/no internet connection/.test(document.querySelector('.trouble').innerText)", 60_000);
+		x.match(await text(t), /Waiting/);
+		await sleep(5000);
+		x.s.down = false;
+		await x.b.ctx.setOffline(false);
+		await ready(x, t);
+		x.ok((await loaded(t)).least >= had.now, `the count went back from ${had.now}`);
+		await works(x, t, []);
+	} },
+	full: { async run(x) {
+		const t = await open(x), cdp = await x.b.ctx.newCDPSession(t.p), quota = (quotaSize?: number) => cdp.send("Storage.overrideQuotaForOrigin", { origin: new URL(x.s.url).origin, ...(quotaSize ? { quotaSize } : {}) });
+		// Not enough at the start: setup says so before it writes anything.
+		await quota(200e6);
+		await t.p.click("#setup button.main");
+		await until(t, "the refusal", "document.getElementById('setup-no')", 10_000);
+		x.match(await text(t), /This Linux needs about .* and the browser can give this site only/);
+		x.eq(await t.p.evaluate("bunix.machines.unfinished().then((l) => l.length)"), 0, "machines after the refusal");
+		await quota();
+		await t.p.click("#setup button.main");
+		await until(t, "a part of the download", "document.getElementById('setup-bar')?.value > 60", 60_000);
+		await quota(1e6);
+		await until(t, "the question", "document.querySelector('.trouble:not([hidden]) button')", 120_000).catch((e: Error) => { if (!/a problem before/.test(e.message)) throw e; });
+		x.match(await text(t), /could not store more files/);
+		await quota();
+		await t.p.click(".trouble button");
+		await ready(x, t);
+		await works(x, t, []);
+	} },
+	tabs: { async run(x) {
+		const a = await open(x), b = await open(x);
+		// Both show the wizard. A double click in one, and a click in the other.
+		await Promise.all([a.p.evaluate("(() => { const m = document.querySelector('#setup button.main'); m.click(); m.click(); })()"), b.p.evaluate("document.querySelector('#setup button.main').click()")]);
+		await until(a, "one of the two works", "document.getElementById('setup').dataset.page === 'progress' || document.body.dataset.view === 'other'", 20_000);
+		await until(b, "one of the two works", "document.getElementById('setup').dataset.page === 'progress' || document.body.dataset.view === 'other'", 20_000);
+		const views = [await a.view(), await b.view()].sort();
+		x.eq(views, ["other", "setup"], "one tab installs, and the other one says so");
+		x.eq(await a.p.evaluate("bunix.machines.unfinished().then((l) => l.length)"), 1, "setups");
+		const [works1, waits] = await a.view() === "setup" ? [a, b] : [b, a];
+		x.match(await waits.p.textContent("#other"), /Setup is open in another tab/);
+		// A tab that saw the setup, and comes to its machine only after its end (App.open with an old record).
+		const old = await waits.p.evaluate("bunix.machines.unfinished().then((l) => JSON.stringify(l[0]))") as string;
+		await ready(x, works1);
+		await works1.p.click("#setup button.main");
+		await works1.waitRunning();
+		await works1.must("echo mine >/home/user/file; sync");
+		await works1.p.close();
+		await waits.p.evaluate(`void bunix.open(${old})`);
+		await waits.waitRunning();
+		x.eq(await waits.must("cat /home/user/file"), "mine", "the file of the finished machine");
+		x.eq(await waits.p.evaluate("bunix.machines.list().then((l) => [l.length, l[0].setup ?? null])"), [1, null], "the machine is still ready");
+	} },
+	stop: { async run(x) {
+		const t = await open(x);
+		await t.p.click("#setup button.main");
+		await until(t, "a part of the download", "document.getElementById('setup-bar')?.value > 60", 60_000);
+		// The question stands there until setup has ended: then the answer deletes nothing.
+		await t.p.click("#setup-stop");
+		await until(t, "the end of the setup", "document.getElementById('setup').dataset.page === 'ready'", 10 * 60_000);
+		await t.p.click("#ask-yes");
+		await sleep(1000);
+		x.eq(await t.p.evaluate("bunix.machines.list().then((l) => l.length)"), 1, "machines after a late answer");
+		await t.p.click("#setup button.main");
+		await t.waitRunning();
+		await x.b.close();
+		// Another user stops in time.
+		(x as { dir: string }).dir += "-b";
+		await x.browser();
+		const u = await open(x);
+		await u.p.click("#setup button.main");
+		await until(u, "a part of the download", "document.getElementById('setup-bar')?.value > 60", 60_000);
+		await u.p.click("#setup-stop");
+		await u.p.click("#ask-yes");
+		await until(u, "the first page again", "document.getElementById('setup').dataset.page === 'welcome'", 60_000);
+		x.eq(await u.p.evaluate("(async () => { const d = await (await bunix.machines.unfinished()); let n = 0; const r = await navigator.storageBuckets.open('web-disk').then((b) => b.getDirectory()); for await (const _ of (await r.getDirectoryHandle('machines')).keys()) n++; return [d.length, n]; })()"), [0, 0], "nothing is left of it");
 	} },
 });

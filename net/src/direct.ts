@@ -321,7 +321,8 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 		return {
 			write(bytes) {
 				if (spliced) return spliced.write(bytes);
-				if (dead || last) return;
+				// Until the first answer all bytes can still go to the real host, also those behind the last request that this serves.
+				if (dead || (last && answered)) return;
 				const joined = new Uint8Array(input.length + bytes.length);
 				joined.set(input);
 				joined.set(bytes, input.length);

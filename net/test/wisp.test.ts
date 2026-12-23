@@ -90,6 +90,11 @@ class Socket {
 		}
 	}
 
+	/** Room for 128 more packets. */
+	more(host: string): void {
+		this.#out!.enqueue(packet(CONTINUE, this.id(host), [128, 0, 0, 0]).buffer);
+	}
+
 	end(host: string, reason: number): void {
 		this.#out!.enqueue(packet(CLOSE, this.id(host), [reason]).buffer);
 	}
@@ -358,4 +363,22 @@ test("a lost socket is seen while its reader is stopped, and a finished answer w
 	mock.timers.reset();
 	await two.guest.until(() => two.guest.log.length > 1);
 	assert.deepEqual([two.guest.bytes, two.guest.log], [3000, ["connect", "end", "close"]]);
+});
+
+test("the time after the end of the guest does not count while its lane is stopped or its upload goes on", async () => {
+	const t = transport(1), slow = connect(t, "192.0.2.1", 1000);
+	await slow.guest.until(() => slow.guest.log.length === 1);
+	const flush = async () => { for (let k = 0; k < 300; k++) await Promise.resolve(); };
+	mock.timers.enable({ apis: ["setTimeout"] });
+	// An upload of 200 packets: the server gives credit for 128 at a time.
+	for (let i = 0; i < 200; i++) slow.channel.send(new Uint8Array(64 * 1024));
+	slow.channel.end();
+	await flush();
+	mock.timers.tick(100_000);
+	holder("192.0.2.1").more("192.0.2.1");
+	await flush();
+	mock.timers.tick(100_000);
+	assert.deepEqual(slow.guest.log, ["connect"]);
+	mock.timers.tick(30_000);
+	assert.equal((slow.guest.error as NetError | null)?.why, "no-half-close");
 });

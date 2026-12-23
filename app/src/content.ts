@@ -25,6 +25,8 @@ export interface ContentOptions {
 	page: URL;
 	/** Other places, asked first. */
 	mirrors?: string[];
+	/** Other places, asked after the site. */
+	spare?: string[];
 	fetch?: typeof fetch;
 	caches?: Pick<CacheStorage, "open">;
 	/** The root of the storage bucket. */
@@ -45,7 +47,8 @@ export class Content {
 
 	constructor(o: ContentOptions) {
 		this.page = o.page;
-		this.places = [...(o.mirrors ?? []).map((m) => new URL(m, o.page).href.replace(/\/*$/, "/")), o.page.href];
+		const place = (m: string) => new URL(m, o.page).href.replace(/\/*$/, "/");
+		this.places = [...(o.mirrors ?? []).map(place), o.page.href, ...(o.spare ?? []).map(place)];
 		this.#fetch = o.fetch ?? ((...a) => fetch(...a));
 		this.#caches = o.caches ?? caches;
 		this.#root = o.root ?? (async () => await storageRoot(BUCKET) as unknown as FileSystemDirectoryHandle);

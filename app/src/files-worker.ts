@@ -65,13 +65,14 @@ async function writeImage(from: Blob, p: Named, only: boolean, codec: ArrayBuffe
 	if (from.size !== p.bytes || !p.chunks) throw new CodedError("content-damaged", `the image in the file has ${from.size} bytes`);
 	const hashes = base64Bytes(p.chunks), c = new Codec(codec), store = await openStore(p, c);
 	try {
-		if (store.id?.sha256 !== p.digest) store.reset({ sha256: p.digest, size: p.bytes });
 		for (let i = 0; i * CHUNK < p.bytes; i++) {
 			const b = new Uint8Array(await from.slice(i * CHUNK, (i + 1) * CHUNK).arrayBuffer());
 			if (!(await chunkIsRight(hashes, i, b))) throw new CodedError("content-damaged", `chunk ${i} of the image in the file`);
 			say(i * CHUNK);
-			// A chunk of a store that nobody can fill again is read, not only looked up.
-			if (only ? store.load(i) : store.has(i)) continue;
+			// Not before the first good chunk: a wrong file changes nothing.
+			if (store.id?.sha256 !== p.digest) store.reset({ sha256: p.digest, size: p.bytes });
+			// The good bytes are here now, so a kept chunk is read and not only looked up.
+			if (store.load(i)) continue;
 			// A machine that runs on the same image writes the store. The site can still have the chunk.
 			if (!store.writes && !only) continue;
 			c.raw.set(b);

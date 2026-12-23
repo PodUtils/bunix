@@ -80,7 +80,7 @@ export class App {
 		({ site: this.site, config: this.config } = await loadSite(this.page));
 		if (await updatePage(this.site.build)) return;
 		watchInstall(this.menu, () => this.installed());
-		this.content = new Content({ page: this.page, mirrors: this.config.mirrors ?? [] });
+		this.content = new Content({ page: this.page, mirrors: this.config.mirrors, spare: this.config.spare });
 		// A failure here is a failure: a browser that cannot say what it has is not an empty browser.
 		const [facts, all, free] = await Promise.all([probe(new URL("probe-worker.js", this.base)), "storage" in navigator ? this.machines.list((id, e) => this.note(`machine ${id} cannot be read: ${faultOf(e).detail}`)).catch((e) => faultOf(e)) : [], freeSpace()]);
 		const list = Array.isArray(all) ? all : [];

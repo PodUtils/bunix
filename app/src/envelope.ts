@@ -9,6 +9,11 @@
 //             the head, u64 length of the file, and the SHA-256 of these 32
 //             bytes and the head
 //
+// The head names each section with its place, its length and the SHA-256 of
+// its first 4096 bytes. The first bytes of a disk have its id and its
+// generation, and the hash of each record starts with them. So a disk or an
+// image of another save cannot be in the place of the right one.
+//
 // The tail is at the end, so that a stream can write the file, a file that is
 // cut is found before anything is read, and a file of the user can be read in
 // place.
@@ -45,7 +50,7 @@ import { IndexWriter } from "../../disk/src/pack-file.ts";
 import { CodedError } from "../../mem/src/codes.ts";
 import type { CachedImage } from "../../mem/src/image.ts";
 import { isId, type MachineId } from "./machines.ts";
-import { isDigest, isSystemId, type Digest } from "./release.ts";
+import { digestOf, isDigest, isSystemId, type Digest } from "./release.ts";
 
 type Bytes = Uint8Array<ArrayBuffer>;
 
@@ -66,6 +71,8 @@ export type Kind = "disk" | "index" | "image";
 export interface Section {
 	at: number;
 	bytes: number;
+	/** SHA-256 of its first bytes (START). */
+	start: Digest;
 }
 export interface Head {
 	about: About;
@@ -78,7 +85,7 @@ export interface Out {
 }
 
 const MAGIC = "BUNIX-2\n", END = "BUNIXEND", VERSION = 1;
-export const ALIGN = 4096, TAIL = 64;
+export const ALIGN = 4096, TAIL = 64, START = 4096;
 const HEAD_MOST = 1 << 20, SECTIONS_MOST = 64;
 const enc = new TextEncoder(), dec = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }), latin = new TextDecoder("latin1");
 const bad = (why: string) => new CodedError("content-damaged", why);
@@ -105,14 +112,17 @@ export async function writeEnvelope(out: Out, about: About, disk: SegDisk | Sour
 		await out.write(b);
 		at += b.length;
 	};
-	const section = async (kind: Kind, fill: () => Promise<void>) => {
+	const section = async (kind: Kind, fill: (put: (b: Bytes) => Promise<void>) => Promise<void>) => {
 		if (at % ALIGN) await put(new Uint8Array(ALIGN - at % ALIGN));
-		const from = at;
-		await fill();
-		sections.push({ kind, at: from, bytes: at - from });
+		const from = at, first = new Uint8Array(START);
+		await fill(async (b) => {
+			if (at - from < START) first.set(b.subarray(0, START - (at - from)), at - from);
+			await put(b);
+		});
+		sections.push({ kind, at: from, bytes: at - from, start: await digestOf(first.subarray(0, Math.min(START, at - from))) });
 	};
 	await put(enc.encode(MAGIC));
-	if (image) await section("image", async () => {
+	if (image) await section("image", async (put) => {
 		for (let i = 0; i < image.size;) {
 			const b = new Uint8Array(Math.min(1 << 20, image.size - i));
 			await image.read(i, [b]);
@@ -121,12 +131,12 @@ export async function writeEnvelope(out: Out, about: About, disk: SegDisk | Sour
 		}
 	});
 	const index = new IndexWriter();
-	await section("disk", async () => {
+	await section("disk", async (put) => {
 		const pack = exportDisk(disk, { format: "pack", onRecord: index.add, onProgress: (done, all) => onProgress(before + done, before + all) });
 		for await (const b of pack as unknown as AsyncIterable<Bytes>) await put(b);
 	});
 	const list = index.bytes();
-	await section("index", () => put(list));
+	await section("index", (put) => put(list));
 	const head = enc.encode(JSON.stringify({ about, sections })), tail = new Uint8Array(TAIL), dv = new DataView(tail.buffer);
 	tail.set(enc.encode(END));
 	[VERSION, 0, 0, head.length].forEach((v, i) => dv.setUint32(8 + 4 * i, v, true));
@@ -193,7 +203,9 @@ export async function readEnvelope(file: Blob): Promise<Head> {
 		throw bad("the head is no JSON");
 	}
 	const h = object(head, "the head");
-	return { about: readAbout(h.about), sections: readSections(h.sections, end) };
+	const about = readAbout(h.about), sections = readSections(h.sections, end);
+	for (const [kind, s] of Object.entries(sections)) if (await digestOf(await read(file, s.at, s.at + Math.min(START, s.bytes))) !== s.start) throw bad(`the ${kind} is not that of this file`);
+	return { about, sections };
 }
 
 function object(x: unknown, what: string): Record<string, unknown> {
@@ -216,12 +228,12 @@ function readSections(x: unknown, end: number): Head["sections"] {
 	const out: Partial<Record<Kind, Section>> = {};
 	let next = ALIGN;
 	for (const s of x.map((s) => object(s, "a section"))) {
-		const { kind, at, bytes, must } = s;
+		const { kind, at, bytes, start, must } = s;
 		if (typeof kind !== "string" || !count(at) || !count(bytes) || !bytes || at % ALIGN || at < next || at > end || bytes > end - at || must !== undefined && typeof must !== "boolean") throw bad("a section");
 		next = at + bytes;
 		if (kind === "disk" || kind === "index" || kind === "image") {
-			if (out[kind]) throw bad(`two sections ${kind}`);
-			out[kind] = { at, bytes };
+			if (out[kind] || !isDigest(start)) throw bad(`the section ${kind}`);
+			out[kind] = { at, bytes, start };
 		} else if (must) throw new CodedError("protocol", "the file has a section that this page does not know");
 	}
 	const { disk } = out;

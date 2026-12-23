@@ -102,3 +102,11 @@ test("a mirror that never answers does not hold up a start", { timeout: 40_000 }
 	t.mock.timers.tick(20_000);
 	assert.equal((await got).title, "kernel 1");
 });
+
+test("when the site has a fault for one part, the spare place has it", async () => {
+	const r = await release(), p = part(r.release, r.release.systems.test!.kernel), files = new Map([...r.files].map(([k, b]) => [`r/${k}`, b])), sent: string[] = [];
+	const c = new Content({ page: PAGE, spare: ["r/"], fetch: site(files, sent), caches: new MemCaches(), root: asRoot(new MemDir()) });
+	await c.keep(p);
+	assert.ok(await c.has(p));
+	assert.deepEqual(sent.map((u) => new URL(u).pathname), [`/c/${p.digest}/unkernel.wasm`, `/r/c/${p.digest}/unkernel.wasm`]);
+});

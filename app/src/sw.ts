@@ -92,7 +92,8 @@ async function answer(e: Event2): Promise<Response> {
 		const now = fetch(u.href, { cache: "no-cache" }).then(async (r) => {
 			if (!r.ok) throw new Error(`${u.href}: HTTP ${r.status}`);
 			// A page of text, or half of the file, does not take the place of the good copy.
-			JSON.parse(await r.clone().text());
+			const text = JSON.parse(await r.clone().text()) as unknown;
+			if (typeof text !== "object" || text === null) throw new Error(`${u.href} has no settings`);
 			await c.put(u.href, isolated(r.clone())).catch(() => {});
 			return isolated(r);
 		});

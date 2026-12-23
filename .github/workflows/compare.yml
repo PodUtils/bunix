@@ -24,8 +24,9 @@ jobs:
   compare:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    # The first visit is for information.
-    continue-on-error: ${{ matrix.what == 'speed' }}
+    # The first visit is for information, and so is a machine of the version
+    # before: nobody has work in one yet (the owner, 2026-12-23).
+    continue-on-error: ${{ matrix.what == 'speed' || matrix.what == 'update' }}
     strategy:
       fail-fast: false
       matrix:

@@ -50,6 +50,7 @@ done
 [[ $1 != *,* ]] || { echo "no comma in the name of OUT, please" >&2; exit 64; }
 out=$1 image=$(realpath "$image") kernel=$(realpath "$kernel") cpus=${CPUS:-2} UNKERNEL=$(realpath "$UNKERNEL")
 export UNKERNEL
+interface=$(node "$here/about.mjs" --kernel "$kernel" --interface)
 # A directory of its own: nothing that is there before is changed or removed.
 mkdir -p "$(dirname "$out")"
 mkdir "$out" || { echo "$out exists: name a new directory" >&2; exit 64; }
@@ -77,7 +78,7 @@ files=("${files[@]#*$'\t'}")
 args=()
 for p in "${profiles[@]}"; do args+=(--profile "$p"); done
 say "translate $words instructions of ${#files[@]} files"
-python3 "$here/aot.py" "${args[@]}" --words "$words" --workload "${workload:-$name}" -j "$cpus" -o "$out/build" "${files[@]}" | tee "$out/build.txt" | sed '/ functions$/d' >&2
+python3 "$here/aot.py" --abi "$interface" "${args[@]}" --words "$words" --workload "${workload:-$name}" -j "$cpus" -o "$out/build" "${files[@]}" | tee "$out/build.txt" | sed '/ functions$/d' >&2
 file=$name-$(sha256sum "$out/build/pack.wasm" | cut -c1-12).wasm
 mv "$out/build/pack.wasm" "$out/$file"
 rmdir "$out/build"

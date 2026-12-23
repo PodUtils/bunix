@@ -89,23 +89,24 @@ test("a machine that cannot be saved for another tab stays and runs on, until th
 	}
 });
 
-test("another tab wants the machine while it starts: it gets it after the start, with a save, and at once if the user allows the loss", async () => {
+test("another tab wants the machine while it starts: it gets it after the start, with a save, and at once if the user allows the loss", { timeout: 5000 }, async () => {
 	for (const lose of [false, true]) {
-		let go: () => void = () => {};
+		const opened = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>();
 		const w = await world({ session: { open: async (x) => {
 			const m = new FakeMachine(x);
 			w.made.push(m);
 			x.onCreate?.(m as unknown as Machine);
-			await new Promise<void>((r) => (go = r));
+			opened.resolve();
+			await resume.promise;
 			m.report = { how: "resumed" };
 			return m as unknown as Machine;
 		} } });
 		void w.s.start();
-		await settle();
+		await opened.promise;
 		const leave = w.s.leave(lose);
 		await settle();
 		assert.equal(w.s.state, lose ? "gone" : "starting");
-		go();
+		resume.resolve();
 		await leave;
 		assert.deepEqual([w.made[0]!.did.includes("suspend"), w.made[0]!.did.at(-1), w.s.state], [!lose, "close", "gone"]);
 	}

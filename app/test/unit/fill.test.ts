@@ -1,14 +1,19 @@
 // SPDX-License-Identifier: 0BSD
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { CHUNK } from "../../../mem/src/chunkstore.ts";
 import { Codec } from "../../../mem/src/codec.ts";
 import { CachedImage, CHUNK_HASH } from "../../../mem/src/image.ts";
-import { codecWasm, MemDir } from "../../../mem/test/util.ts";
+import { MemDir } from "../../../mem/test/util.ts";
 import { fill } from "../../src/setup/fill.ts";
 
-const wasm = codecWasm(), PIECE = 1048576, data = new Uint8Array(randomBytes(9 * PIECE + 4096 * 7));
+const codecDir = process.env.OUT ?? fileURLToPath(new URL("../../.work/", import.meta.url));
+const wasm = new Uint8Array(readFileSync(join(codecDir, "codec.wasm")));
+const PIECE = 1048576, data = new Uint8Array(randomBytes(9 * PIECE + 4096 * 7));
 const sha = (b: Uint8Array) => createHash("sha256").update(b).digest(), hashes = new Uint8Array(Math.ceil(data.length / CHUNK) * CHUNK_HASH);
 for (let c = 0; c * CHUNK < data.length; c++) hashes.set(sha(data.subarray(c * CHUNK, (c + 1) * CHUNK)).subarray(0, CHUNK_HASH), c * CHUNK_HASH);
 

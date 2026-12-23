@@ -7,7 +7,7 @@
 import { rmSync } from "node:fs";
 import { otherKernel, readSite, Switch } from "./builds.ts";
 import { main } from "./case.ts";
-import { sleep, type Tab } from "./site.ts";
+import { sleep, Tab } from "./site.ts";
 
 async function wait(fn: () => Promise<unknown>, what: string, ms = 60_000): Promise<void> {
 	for (const end = Date.now() + ms; !(await fn());) {
@@ -142,11 +142,11 @@ await main({
 	policy: { async run(x) {
 		await x.b.close();
 		await x.browser({ csp: true });
-		const p = x.b.ctx.pages()[0]!, view = () => p.evaluate("document.body?.dataset.view") as Promise<string>;
+		const p = x.b.ctx.pages()[0]!, tab = new Tab(p, x.s);
 		await p.goto(x.s.url);
-		await wait(async () => await view() === "setup", "the first page");
+		await tab.waitFor('document.body?.dataset.view === "setup"', 60_000);
 		await p.evaluate("void bunix.first()");
-		await wait(async () => await view() === "machine", "a machine", 120_000);
+		await tab.waitFor('document.body?.dataset.view === "machine"', 120_000);
 		x.eq(await p.evaluate(`(async () => {
 			const s = document.createElement("script"), d = document.createElement("div"), m = document.createElement("script");
 			s.textContent = "globalThis.pwned = 1";

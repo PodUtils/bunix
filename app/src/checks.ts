@@ -5,6 +5,7 @@
 
 import { storageRoot } from "../../mem/src/files.ts";
 import type { Browser } from "./browser.ts";
+import { words } from "./words.ts";
 import { BUCKET } from "./content.ts";
 import { SPEED_INTERPRETER, type Probe } from "./probe.ts";
 
@@ -63,13 +64,15 @@ export function judge(f: Facts): Problem[] {
 	} else if (!f.basics) stop("basics", "This browser doesn't have everything Linux needs.", ["Open this page in an up-to-date version of Chrome, Edge or Brave."]);
 	if (out.length) return out;
 
-	if (f.files) {
+	if (f.files === "QuotaExceededError") {
+		stop("space", words.siteFull, words.spaceSteps);
+	} else if (f.files) {
 		if (b.name === "Brave") stop("files", "Brave isn't letting this site save files, so Linux has nowhere to keep yours.", brave("Under \"Block cookies\", select \"Block third-party cookies\"."));
 		else stop("files", "This browser isn't letting this site save files, so Linux has nowhere to keep yours.", [
 			`Open ${b.name === "Edge" ? "edge://settings/content/cookies" : "chrome://settings/content/siteData"}.`, `Allow ${f.host} to save data on this device.`, "If this is a private window, open the page in a normal one.",
 		]);
 	} else if (!f.hasDisk && f.free !== null && f.free < NEEDS) {
-		stop("space", `Linux needs ${gb(NEEDS)} to start, and this browser can only give it ${gb(f.free)}.`, ["Free up space on the drive of this PC.", "If this is a private window, open the page in a normal one.", "Reload this page."]);
+		stop("space", `Linux needs ${gb(NEEDS)} to start, and this browser can only give it ${gb(f.free)}.`, words.spaceSteps);
 	} else if (f.free !== null && f.free < LOW) warn("low", `This browser only has ${gb(f.free)} left for Linux.`, ["Free up space on the drive of this PC before you install large programs."]);
 	if (!f.isolated) warn("isolated", "The server of this site leaves out two settings (the isolation headers), so Linux can only use one processor.", []);
 

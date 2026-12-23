@@ -69,10 +69,17 @@ test("the size of the pieces is in the address, so a new cut never meets an old 
 
 test("all() goes on after a break of the connection, and gives each byte once", async () => {
 	let bytes = 0;
-	const f = new PartsFile(file, [site], change((b, n) => (n === 2 || n === 5 || n === 9 ? b.slice(0, CHUNK + 1000 * n) : b)));
+	const broken = [1, 3, 5].map((i) => pieceName(i, PIECE));
+	const pending = new Set(broken);
+	const f = new PartsFile(file, [site], change((body, _, url) => {
+		const name = new URL(url).pathname.split("/").at(-1)!;
+		return pending.delete(name) ? body.slice(0, CHUNK + 1000) : body;
+	}));
 	f.onBytes = (n) => void (bytes += n);
 	same(await read(f.all()), 0, SIZE);
 	assert.equal(bytes, SIZE);
+	assert.equal(pending.size, 0);
+	for (const name of broken) assert.equal(asked.filter((request) => request === name + " all").length, 2);
 	assert.ok(asked.length >= 10);
 });
 

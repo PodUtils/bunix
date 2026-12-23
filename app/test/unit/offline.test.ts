@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { MachineStats } from "../../../mem/src/machine.ts";
-import { CACHE, Content } from "../../src/content.ts";
+import { CACHE, Content, partDigest } from "../../src/content.ts";
 import { part } from "../../src/release.ts";
 import { Offline } from "../../src/offline.ts";
 import { proofOf, REST, restOf } from "../../src/proof.ts";
@@ -145,7 +145,12 @@ test("online startup survives a full cache but cannot certify its damaged kernel
 });
 
 test("an empty cached codec prevents offline readiness until its original bytes return", async () => {
-	const { release: r, files } = await release(), s = r.systems.test!, kernel = part(r, s.kernel), runtime = part(r, s.runtime);
+	const { release: r, files } = await release(), s = r.systems.test!, kernel = part(r, s.kernel);
+	const codec = Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0);
+	const entries: [string, ArrayBuffer][] = [["codec.wasm", codec.buffer], ["vm-worker.js", new TextEncoder().encode("export {};").buffer], ["cpu-worker.js", new TextEncoder().encode("export default 1;").buffer]];
+	const runtime = { ...part(r, s.runtime), files: entries.map(([f]) => f), bytes: entries.reduce((n, [, b]) => n + b.byteLength, 0), digest: await partDigest(entries) };
+	r.parts[s.runtime = runtime.digest] = runtime;
+	for (const [f, b] of entries) files.set(`c/${s.runtime}/${f}`, new Uint8Array(b));
 	const page = new URL("http://site/"), caches = new MemCaches(), good = site(files);
 	let connected = true;
 	const c = new Content({ page, caches, pauses: [], fetch: (u, i) => {
@@ -174,6 +179,8 @@ test("an empty cached codec prevents offline readiness until its original bytes 
 		o.retry();
 		assert.equal(await keeping, true);
 		assert.equal(o.state.ready, true);
+		const next = new Content({ page, caches, pauses: [], fetch: async () => { throw new TypeError("disconnected"); } });
+		assert.ok(new WebAssembly.Instance(await WebAssembly.compile(await next.bytes(runtime, "codec.wasm"))) instanceof WebAssembly.Instance);
 	} finally { o.end(); }
 });
 

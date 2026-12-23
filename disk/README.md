@@ -169,7 +169,9 @@ also joins clusters whose data is in many small records.
    replays the log from the place that the checkpoint names. A record counts
    only if its checksum, its sequence number and its epoch are correct. The
    first record that is not correct is the end of the log. All flushed
-   records are before it, because the log has no gaps.
+   records are before it, because the log has no gaps. After a kill, the end
+   of the log can be in the cache of the host only. So the disk flushes it
+   before the guest reads: what a guest finds at its start stays.
 3. *Old records never come back.* The content after the end of the log can be
    from a session that the crash made void. Each session has a random epoch,
    and its first record names the epoch before it. So a record of a void
@@ -264,7 +266,7 @@ writes the commands that remove them to `undo.sh` in its directory.
 | Command | What it does |
 |---|---|
 | `node --test test/*.test.ts` | unit tests, some seconds. `home.test.ts` stops a restore and a removal at each call |
-| `node test/sim.ts --cases 3000` | the simulator: random work, with a kill or a power cut at a random call, also during recovery |
+| `node test/sim.ts --cases 3000` | the simulator: random work, with a kill or a power cut at a random call, also during recovery; then the same with small changes of one block at the same time |
 | `SEEDS=1000 node --test test/copy.test.ts` | more exports during writes, compared block by block |
 | `node test/plant.ts` | puts known faults into a copy of the sources; the tests must find each one |
 | `node test/sim-opfs-disk.ts --names real` | the same model with the `OpfsDisk` of unkernel |

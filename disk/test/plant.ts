@@ -24,6 +24,7 @@ const FAULTS: [string, string, string, string][] = [
 	["names are not made durable", "segments.ts", "		await this.be.syncNames();\n", ""],
 	["recovery accepts each epoch", "recover.ts", "if (r.epoch !== epoch && ", "if (false && "],
 	["recovery accepts records with a bad checksum", "recover.ts", "if (!checkRecord(c, p, r, s.seed)) break;\n		const size", "const size"],
+	["a start does not make the end of the log durable", "recover.ts", "	if (end.records) await s.flushLogLater();\n", ""],
 	["writes during a wait for space are lost", "disk.ts", "			wait = this.#try(step, touch);", "			wait = null;"],
 	["the version is read before the newest slot is selected", "slots.ts", "		const n = dv.getUint32(24, true)", "		if (dv.getUint32(12, true) !== VERSION) continue;\n		const n = dv.getUint32(24, true)"],
 	["a change of the superblock is in one slot only", "slots.ts", "	for (let i = 0; i < 2; i++) {\n		next =", "	for (let i = 0; i < 1; i++) {\n		next ="],

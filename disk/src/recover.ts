@@ -135,4 +135,6 @@ export async function goOn(s: Store, h: CkptHead, end: LogEnd): Promise<void> {
 		if (cold.getSize() > h.coldAt) cold.truncate(h.coldAt);
 		s.setHead(s.cold, h.coldSeg, h.coldAt);
 	}
+	// After a kill, the end of the log can be in the cache of the host only. The guest takes what it reads now as durable.
+	if (end.records) await s.flushLogLater();
 }

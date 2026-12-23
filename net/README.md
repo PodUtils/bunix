@@ -36,7 +36,7 @@ There is no relay server here. The relays, their protocols and their servers bel
 | `src/node.ts` | The sockets of the host: Node, or a browser of our own |
 | `src/from-backend.ts` | Any other backend of unkernel, unchanged |
 | `src/wake.ts` | It sees that the machine slept, and examines the sockets |
-| `guest/` | Files for the image: `bunix-wan` with its unit (the ways by name in the guest, by the router of podnet; off by default) and a setting for ssh |
+| `guest/` | Files for the image: `bunix-wan` with its unit (the ways by name in the guest, by the router of podnet, and the switch for Cloudflare WARP, which gives UDP; both are off by default) and a setting for ssh |
 
 The Tailscale client of unkernel needs no part of this directory. It is a `tunnel` of `NetStack`, beside the backend.
 

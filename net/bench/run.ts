@@ -164,8 +164,9 @@ const cases: Record<string, () => Promise<void>> = {
 	async script() {
 		await boot();
 		for (const line of readFileSync(env.SCRIPT ?? "", "utf8").split("\n").filter((l) => l.trim() && !l.startsWith("#"))) {
-			const start = performance.now(), out = await within(Number(env.WAIT ?? 300) * 1000, sh(line)), m = await b.memory();
-			console.log(`$ ${line}\n${out.slice(-1500)}\n  [${round((performance.now() - start) / 1000)} s, buffers ${m.buffersMiB} MiB, renderer ${m.rendererMiB} MiB]`);
+			const cpu = b.cpu(), start = performance.now(), out = await within(Number(env.WAIT ?? 300) * 1000, sh(line)), m = await b.memory();
+			const used = Object.entries(b.cpu()).reduce((n, [k, v]) => n + v - (cpu[k] ?? 0), 0);
+			console.log(`$ ${line}\n${out.slice(-1500)}\n  [${round((performance.now() - start) / 1000)} s, CPU ${round(used)} s, buffers ${m.buffersMiB} MiB, renderer ${m.rendererMiB} MiB]`);
 		}
 	},
 	/** One small request after the other, while the pipe of each way in turn stops, goes on, and dies. */

@@ -42,7 +42,7 @@ const fresh = (n: string) => ({ build: n.repeat(12), release: n.repeat(64) });
 test("the versions: the new one, and the newest one of each other protocol", () => {
 	assert.deepEqual(versionsOf(fresh("d"), release(2), 9, { versions: [ver(1, "a"), ver(0, "b")] }), [ver(2, "d", 9), ver(1, "a"), ver(0, "b")]);
 	assert.deepEqual(versionsOf(fresh("d"), release(1), "9", { versions: [ver(2, "c"), ver(1, "a")] }), [ver(1, "d", 9), ver(2, "c")], "the way back keeps the newer one");
-	assert.equal(versionsOf(fresh("d"), release(2), 9, { releases: [] })[1].build, "a4011bb80d7c", "a list of the time before versions");
+	assert.equal(versionsOf(fresh("d"), release(2), 9, { releases: [] })[1].build, "2c04b9e8b96d", "a list of the time before versions");
 	assert.throws(() => versionsOf(fresh("d"), release(2), undefined, null), fault(/not complete/));
 	assert.throws(() => versionsOf(fresh("d"), release(2), 9, { versions: [{ ...ver(1, "a"), build: "../x" }] }), fault(/not complete/));
 });

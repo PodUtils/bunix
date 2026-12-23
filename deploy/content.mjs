@@ -35,7 +35,7 @@ export const isDigest = (d) => /^[0-9a-f]{64}$/.test(d);
 const URL_OF = (name) => `https://github.com/${REPO}/releases/download/${TAG}/${name}`;
 
 /** The last version before releases.json had `versions`. */
-const FIRST = [{ protocol: 1, build: "a4011bb80d7c", release: "bf2ec090e7691a3fe17f5d785a31c042f0303a86cfb15bde439af7d2080bd016", run: 51291501184 }];
+const FIRST = [{ protocol: 1, build: "2c04b9e8b96d", release: "e1448391a3267748018f10e6995951b61db2e40a98a740525acf5490cb796567", run: 51329607326 }];
 
 export class Fault extends Error {}
 

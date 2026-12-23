@@ -14,6 +14,7 @@ import { SegDisk, type DiskOptions } from "./disk.ts";
 import { CURRENT } from "./format.ts";
 import { importDisk, type ImportOptions } from "./image.ts";
 import { labelOf, newId, type DiskRef } from "./machine.ts";
+import { headOf } from "./layer-head.ts";
 import { LAYER, SLOT, findSlot, mustKnow, settleSlots, writeSlots, type Slot } from "./slots.ts";
 import type { Point } from "./super.ts";
 
@@ -153,7 +154,7 @@ export interface DiskSpec extends DiskRef, Pick<DiskOptions, "ckptBytes" | "maxO
 export interface OpenOptions extends DiskOptions {
 	/** Write the first content of a new disk, with a format or an import. Without it the disk is empty. The disk is there only when this is complete. */
 	make?: (d: SegDisk) => Promise<void>;
-	/** Look at a disk that was there. After an error, the start changes nothing and removes nothing. */
+	/** Look at a disk that was there. After an error, the start removes nothing and does not grow the disk. The recovery before it does not change the content. */
 	check?: (d: SegDisk) => Promise<void>;
 }
 
@@ -257,6 +258,7 @@ export async function switchDisk(home: Home, r: DiskRef, dir: string, waitMs?: n
 			throw errorName(e) === "NotFoundError" ? new NoDiskError(name, "absent") : e;
 		}), d = await SegDisk.open(be, { name, machine: r.machine, waitMs, knows: LAYER });
 		try {
+			if (d.super.refuse & LAYER) await headOf(d);
 			if (cur.dir === dir) cur.secure();
 			else {
 				if (cur.dir) await notNewer(cur, name);

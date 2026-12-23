@@ -20,6 +20,8 @@ import type { Recipe } from "./setup/recipe.ts";
 import type { SetupRecord } from "./setup/state.ts";
 import { digestOf, isDigest, parseRelease, type Digest, type Release } from "./release.ts";
 
+import { MAX_LAYERS, sameList, validLayers } from "../systems/layers.ts";
+
 export type MachineId = string;
 
 export interface MachineRecord {
@@ -81,15 +83,34 @@ export const isId = (s: string | null): s is MachineId => !!s && /^[0-9a-f]{32}$
 
 /** The text in the superblock of a disk: the image that the changes on it lie on. The disk itself says which machine owns it. */
 export const imageText = (image: Digest): string => JSON.stringify({ bunix: 1, image });
-/** Null: the disk is not one that this page knows. */
-export function imageOf(text: string): Digest | null {
+export interface Base {
+	image: Digest;
+	layers: Digest[];
+}
+
+export function baseText({ image, layers }: Base): string {
+	if (!isDigest(image) || !validLayers(layers, image)) throw new CodedError("content-damaged", `a disk requires distinct layers, at most ${MAX_LAYERS}`);
+	return layers.length ? JSON.stringify({ bunix: 2, image, layers }) : imageText(image);
+}
+
+export function baseOf(text: string): Base | null {
 	try {
-		const o = JSON.parse(text) as { bunix: number; image: Digest };
-		return o.bunix === 1 && isDigest(o.image) ? o.image : null;
+		const o = JSON.parse(text);
+		if (!isDigest(o.image)) return null;
+		if (o.bunix === 1 && o.layers === undefined) return { image: o.image, layers: [] };
+		if (o.bunix === 2 && validLayers(o.layers, o.image) && o.layers.length) return { image: o.image, layers: o.layers };
 	} catch {
 		return null;
 	}
+	return null;
 }
+
+export function imageOf(text: string): Digest | null {
+	const base = baseOf(text);
+	return base && !base.layers.length ? base.image : null;
+}
+
+export const sameBase = (a: Base, b: Base): boolean => a.image === b.image && sameList(a.layers, b.layers);
 
 /** The last change of a setup: the machine is ready, it keeps the names of its features and what the user wanted, and the setup leaves the record. All at once. */
 export const setupEnd = (r: MachineRecord, now: number): Partial<MachineRecord> => ({ state: "ready", setup: undefined, used: now, visits: { resumed: 0, started: 0 }, ...(r.setup ? { features: Object.keys(r.setup.done), recipe: r.setup.recipe } : {}) });

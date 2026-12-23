@@ -107,6 +107,9 @@ if (process.argv[1] === import.meta.filename) for (const f of process.argv.slice
 }
 
 /** A file of the root of the machine, from the raw image, without the machine. */
-export function readFile(image: string, path: string, distro = "web"): Buffer {
-	return execFileSync("debugfs", ["-R", `cat /distros/${distro}/upper${path}`, image], { stdio: ["ignore", "pipe", "ignore"], maxBuffer: 1 << 28 });
+export function readFile(image: string, path: string): Buffer {
+	const ask = (what: string) => execFileSync("debugfs", ["-R", what, image], { stdio: ["ignore", "pipe", "ignore"], maxBuffer: 1 << 28 });
+	// One directory for the system, with its name.
+	const [system] = ask("ls -p /distros").toString().split("\n").map((l) => l.split("/")[5]).filter((n) => n && !n.startsWith("."));
+	return ask(`cat /distros/${system}/upper${path}`);
 }

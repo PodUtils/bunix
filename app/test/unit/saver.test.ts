@@ -33,6 +33,20 @@ test("a save that fails after the guest was ready is undone in the guest", async
 	assert.deepEqual([w.s.state, w.made[0]!.ran.at(-1)], ["running", "--same-network resume"]);
 });
 
+test("something needs the guest in the moment of a hand-over: the machine is saved a moment later, and moves", async () => {
+	for (const times of [2, 9]) {
+		const w = await world();
+		await w.s.start();
+		await settle();
+		const m = w.made[0]!, suspend = m.suspend;
+		let n = 0;
+		m.suspend = () => (n++ < times ? Promise.reject(new CodedError("save-cancelled", "something needs the guest")) : suspend());
+		if (times > 5) await assert.rejects(w.s.leave(), { code: "save-cancelled" }, "not for ever");
+		else await w.s.leave();
+		assert.deepEqual([n, w.s.state], times > 5 ? [5, "running"] : [3, "gone"]);
+	}
+});
+
 test("a hidden and quiet machine sleeps, and wakes when somebody looks", async () => {
 	const w = await world({ session: { times: { sleepAfter: 60_000 } } });
 	await w.s.start();

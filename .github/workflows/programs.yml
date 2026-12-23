@@ -1,0 +1,53 @@
+# Try each program that setup can offer: the wizard installs it in a real
+# browser, Linux starts again, and its test must pass (app/make-features.ts).
+# The result, tried.json, belongs beside features.json of the system: setup
+# offers only what stands in it, and only for this very image. Run this after
+# each change of the image or of features.json.
+name: programs
+
+on:
+  workflow_dispatch:
+    inputs:
+      only:
+        description: "SYSTEM:PROGRAM[+PROGRAM] ..., or nothing for all"
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  programs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      WORK: ${{ github.workspace }}/app/.work
+      OUT: ${{ github.workspace }}/app/dist
+      TEST_WORK: ${{ github.workspace }}/.work/test
+      FEATURES: all
+      ONLY: ${{ inputs.only }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - name: The inputs
+        run: sh scripts/setup.sh npm unkernel zig site chromium
+      - name: Build the site with all programs, and try them
+        run: |
+          . ./scripts/cloud-env.sh
+          sh app/build.sh sdk
+          sh app/build.sh page
+          echo '{ "relayFile": "relay.json" }' >app/dist/config.json
+          node app/relay-file.ts app/dist/relay.json
+          # shellcheck disable=SC2086
+          node app/make-features.ts $ONLY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: tried
+          path: app/systems/*/tried.json
+          if-no-files-found: error
+          retention-days: 7

@@ -205,10 +205,11 @@ export const sameList = (a: readonly string[], b: readonly string[]): boolean =>
 /** Names the form of a saved machine. The number of the layers is in it, because each one is a device of the guest. */
 export const abiOf = (p: System): string => (p.layers?.length ? `${p.restoreAbi}+${p.layers.length}` : p.restoreAbi);
 
-/** The largest selection with nothing in it that is not in `features`. Null: the package manager installs all of them. */
+/** The largest selection with nothing in it that is not in `features`. What the package manager cannot install counts most. Null: it installs all of them. */
 export function selectionFor(p: System, features: readonly string[]): Selection | null {
 	const fits = (p.selections ?? []).filter((s) => s.features.every((f) => features.includes(f)));
-	return fits.reduce<Selection | null>((a, b) => (a && a.features.length >= b.features.length ? a : b), null);
+	const worth = (s: Selection) => s.features.reduce((n, f) => n + (p.features?.[f]?.packages.length === 0 ? 100 : 1), 0);
+	return fits.reduce<Selection | null>((a, b) => (a && worth(a) >= worth(b) ? a : b), null);
 }
 
 /** What a machine with these features has as layers: its own ones, or those that it would get. */

@@ -132,13 +132,14 @@ if (process.env.DESKTOP) {
  * started and checked with this very image (make-features.ts). FEATURES=all
  * is for that build itself, which needs them before their numbers are there.
  */
-function featuresOf(p: Package): System["features"] {
+function featuresOf(p: Package, layered: Selection[]): System["features"] {
 	const file = join(work, "features", `${p.id}.json`), found = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) as FeatureResults : null, good = found?.image === p.root.sha256 ? found.features : {};
 	if (found && found.image !== p.root.sha256) console.log(`pack: the features of ${p.id} were checked with another image. They are left out.`);
 	const none = { bytes: 0, space: 0, seconds: 0 }, out: NonNullable<System["features"]> = {};
 	for (const [id, f] of Object.entries(p.features)) {
 		const has = good[id]?.of === sourceHash(f) ? good[id] : process.env.FEATURES === "all" ? none : null;
-		if (has && f.needs.every((n) => out[n])) out[id] = { ...f, packs: [], bytes: has.bytes, space: has.space, seconds: has.seconds };
+		const { parts: _, ...own } = f;
+		if (has && f.needs.every((n) => out[n]) && (f.packages.length || layered.some((s) => s.features.includes(id)))) out[id] = { ...own, packs: [], bytes: has.bytes, space: has.space, seconds: has.seconds };
 	}
 	return out;
 }
@@ -161,7 +162,10 @@ function selectionsOf(p: Package): Selection[] {
 			done.set(name, d);
 			return d;
 		});
-		out.push({ features: [...s.features].sort(), layers, golden: null });
+		// The names of the page. A layer can have more than they say, such as the emoji.
+		const features = Object.entries(p.features).filter(([id, f]) => (f.parts ?? [id]).every((x) => s.features.includes(x))).map(([id]) => id).sort();
+		if (!features.length || out.some((x) => x.features.join() === features.join())) throw new Error(`${f}: ${features.length ? "a second selection for" : "no feature of the page for"} ${s.features.join("+")}`);
+		out.push({ features, layers, golden: null });
 	}
 	return out;
 }
@@ -184,9 +188,9 @@ for (const p of all) {
 			needs = g.needs ?? needs;
 		} else console.log(`pack: the golden machine of ${p.id} is from another kernel, SDK, image or size of memory. It is left out.`);
 	}
-	const packs = about ? await packsOf(p.id, packAbi) : [];
+	const packs = about ? await packsOf(p.id, packAbi) : [], selections = selectionsOf(p);
 	systems[p.id] = {
-		...p.system, kernel, variant, image, golden, packs, runtime, protocol: PROTOCOL, restoreAbi, packAbi, desktop, memoryMiB, diskGiB, features: featuresOf(p), selections: selectionsOf(p),
+		...p.system, kernel, variant, image, golden, packs, runtime, protocol: PROTOCOL, restoreAbi, packAbi, desktop, memoryMiB, diskGiB, features: featuresOf(p, selections), selections,
 		firstBytes: scriptBytes + parts[kernel]!.bytes + parts[runtime]!.bytes + (golden ? parts[golden]!.bytes : 0) + needs,
 	};
 }

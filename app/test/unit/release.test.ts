@@ -68,6 +68,8 @@ test("a machine gets the layers of one selection, and nothing of the others", as
 	assert.equal(selectionFor(p, []), null);
 	assert.equal(selectionFor(p, ["office"]), null, "a part of a selection has no layers");
 	assert.deepEqual(selectionFor(p, ["python", "office", "desktop"])!.features, ["desktop", "office"]);
+	const f = (packages: string[]) => ({ group: "daily" as const, needs: [], packages, packs: [], bytes: 0, space: 0, seconds: 0 }), only = (id: string) => selectionFor({ ...p, features: { desktop: f(["a"]), code: f(["a"]), [id]: f([]) } }, ["desktop", "code"])!.features;
+	assert.deepEqual([only("desktop"), only("code")], [["desktop"], ["code"]], "what no package manager can install must be in the layers");
 	const one = withSelection(site, "test", selectionFor(p, ["desktop"])), s = one.systems.test!;
 	parseRelease(JSON.stringify(one));
 	assert.deepEqual([s.layers, s.layered, s.selections, s.golden], [[L(1), L(2)], ["desktop"], undefined, null], "the golden machine of the plain image has other disks");

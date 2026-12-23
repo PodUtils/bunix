@@ -85,6 +85,40 @@ async function elsewhere(x: Bench): Promise<Tab> {
 const drop = (...files: string[]) => files.forEach((f) => rmSync(f, { force: true }));
 const BAD = /^This file is not a complete saved Linux/;
 
+/** Fail only the final directory sync in the import worker. The disk still has room. */
+async function fullDuringImport(x: Bench, t: Tab, file: string): Promise<void> {
+	const first = x.s.options.first, path = "/test-image-quota.js", seen = "/test-image-quota-seen";
+	const worker = `/p/${readSite(x.s.dir).site.build}/files-worker.js`;
+	x.s.options.first = (req, res, url) => {
+		if (url === seen) return !!res.writeHead(204).end();
+		if (url !== path) return first?.(req, res, url) ?? false;
+		return !!res.writeHead(200, { "content-type": "text/javascript", "cache-control": "no-store", "cross-origin-embedder-policy": "require-corp" }).end(`
+			import ${JSON.stringify(worker)};
+			const get = FileSystemDirectoryHandle.prototype.getDirectoryHandle;
+			FileSystemDirectoryHandle.prototype.getDirectoryHandle = async function(name, options) {
+				if (options?.create && name.startsWith("churn-")) {
+					await fetch(${JSON.stringify(seen)});
+					throw new DOMException("full", "QuotaExceededError");
+				}
+				return get.call(this, name, options);
+			};
+		`);
+	};
+	await t.p.evaluate(`globalThis.Worker = class extends Worker {
+		constructor(url, options) { super(options?.name === "files" ? ${JSON.stringify(path)} : url, options); }
+	}`);
+	try {
+		await open(t, file);
+		await wait(async () => x.s.asked.includes(seen) && /space|room|tab/i.test(await said(t)), "the final storage error reaches the page");
+		x.match(await said(t), /does not have enough space/);
+		x.eq(await count(t), 0, "the failed import published no machine");
+		x.eq(await places(t), 0, "the failed import removed its unfinished machine");
+	} finally {
+		await t.p.evaluate("globalThis.Worker = Object.getPrototypeOf(globalThis.Worker)");
+		x.s.options.first = first;
+	}
+}
+
 await main({
 	/** Open a file in another browser, and beside a machine that runs. Erase is an act of its own, for one machine. */
 	open: { async run(x) {
@@ -130,6 +164,31 @@ await main({
 		drop(a.small, a.whole);
 	} },
 
+	/** The selected folder gets a new standalone backup even when the user repeats a name. */
+	backups: { async run(x) {
+		const t = await x.first(`globalThis.showDirectoryPicker = async () => (await navigator.storage.getDirectory()).getDirectoryHandle("backup-test", { create: true });`);
+		await t.waitRunning();
+		const store = `(await (await navigator.storage.getDirectory()).getDirectoryHandle("backup-test"))`;
+		const hash = (name: string) => t.p.evaluate(`(async () => {
+			const f = await (await ${store}.getFileHandle(${JSON.stringify(name)})).getFile();
+			return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", await f.arrayBuffer()))).join();
+		})()`);
+		const backup = async (expected: string) => {
+			await t.p.click("#m-save");
+			await t.p.click("#save-small");
+			await t.p.fill("#d-save input[type=text]", "work");
+			await t.p.click("#save-ok");
+			await wait(async () => (await said(t)).startsWith(expected + " — Saved."), `verified ${expected}`);
+		};
+		await t.must("echo first >/home/user/m; sync");
+		await backup("work.bunix");
+		const first = await hash("work.bunix");
+		await t.must("echo second >/home/user/m; sync");
+		await backup("work-2.bunix");
+		x.eq(await hash("work.bunix"), first, "the first file is unchanged");
+		x.ok(await hash("work-2.bunix") !== first, "the second file contains a different save");
+	} },
+
 	/** Files with damage and files that lie change nothing, and the machine beside them runs on. */
 	bad: { async run(x) {
 		const { t, small, whole, sum } = await saved(x), all = readFileSync(small), big = readFileSync(whole), file = `${x.dir}-bad.bunix`;
@@ -173,6 +232,7 @@ await main({
 		await open(t, a.small);
 		await wait(async () => /version of the system that this site does not have/.test(await said(t)), "the answer to a small file on a site that never had the image");
 		x.eq(await places(t), 0, "machines after that");
+		await fullDuringImport(x, t, a.whole);
 		await open(t, a.whole);
 		let r = await t.waitRunning();
 		x.eq(r.how, "booted", "it starts from its disk");

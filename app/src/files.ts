@@ -3,7 +3,7 @@
 // becomes another machine: nothing that is in the browser changes, and no
 // machine goes away. The page shows no text of the file as anything but text.
 
-import { CodedError, faultOf, type Code } from "../../mem/src/codes.ts";
+import { asError, CodedError, faultOf, type Code } from "../../mem/src/codes.ts";
 import { newId } from "../../disk/src/machine.ts";
 import type { About, Head } from "./envelope.ts";
 import { lockName } from "./machines.ts";
@@ -148,8 +148,8 @@ async function take(app: App, i: Import): Promise<boolean> {
 	const { machine, saved } = about;
 	try {
 		const record = await app.machines.create({ id, release, system, memoryMiB: memoryOf(machine.memoryMiB), parent: { machine: machine.id, saved } });
-		const { complete } = await onFiles(app.base, { t: "write", file, to: id, image, only: own, codec }, tell, stop);
-		if (sections.image && !complete && (own || !(await app.content.reachable(image)))) throw new CodedError("disk-in-use", "another machine writes this image, and the site does not have it");
+		const { complete, imageFault } = await onFiles(app.base, { t: "write", file, to: id, image, only: own, codec }, tell, stop);
+		if (sections.image && !complete && (own || !(await app.content.reachable(image)))) throw asError(imageFault ?? { code: "disk-failed", detail: "the image could not be kept" });
 		await app.machines.made(record);
 		return true;
 	} catch (e) {

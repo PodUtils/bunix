@@ -141,6 +141,18 @@ test("a foreign import reports a full drive before copying the disk when the nam
 	assert.deepEqual(events, ["disk", "ready"]);
 });
 
+test("an optional image keeps its quota error if the site is later unreachable", async () => {
+	const dir = new class extends MemoryDir {
+		async syncNames() { throw new DOMException("full", "QuotaExceededError"); }
+	}(), store = await open(dir);
+	try {
+		const faults: string[] = [];
+		const complete = await keepImage(new Blob(original), named, store, false, () => {}, (fault: { code: string }) => faults.push(fault.code));
+		assert.equal(complete, false);
+		assert.deepEqual(faults, ["disk-full"]);
+	} finally { store.close(); }
+});
+
 test("the offline availability decision agrees with reading the stored image", async () => {
 	const dir = new MemoryDir();
 	await importCopy(dir, original, async () => {}, () => {});

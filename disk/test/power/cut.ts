@@ -33,7 +33,7 @@ const { values: v } = parseArgs({ options: {
 	seed: { type: "string", default: "1" }, dir: { type: "string" }, plant: { type: "string", default: "" },
 	place: { type: "string" }, used: { type: "boolean" },
 } });
-const basic = setupFor(v.disk!), setup: Setup = { ...basic, syncNames: v.names === "sync", place: (v.place ?? basic.place) as Setup["place"] };
+const basic = setupFor(v.disk!), setup: Setup = { ...basic, syncNames: v.names === "sync", flushWorker: Number(v.seed) % 2 ? "always" : true, place: (v.place ?? basic.place) as Setup["place"] };
 const root = v.dir ?? mkdtempSync(join(tmpdir(), "web-disk-power-"));
 const cases = new Map<string, Case>();
 let usedNow = () => {};

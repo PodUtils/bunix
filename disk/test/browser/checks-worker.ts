@@ -35,7 +35,7 @@ function dense(n: number): number {
 }
 
 async function fresh(name: string, size: number, segment = MIB, o: object = {}): Promise<SegDisk> {
-	const d = await SegDisk.open(opfsFiles(await opfsPath(name)), { batch: 16, ...o });
+	const d = await SegDisk.open(opfsFiles(await opfsPath(name), { flushWorker: "always" }), { batch: 16, ...o });
 	await d.format({ size, segment });
 	return d;
 }
@@ -140,6 +140,9 @@ const checks: Record<string, () => Promise<unknown>> = {
 	async "a flush runs on the other thread"() {
 		const d = await fresh("flush", 16 * MIB);
 		await d.write(0, [dataOf(1, 0, 16)]);
+		// The first flush of a file is on this thread: its length was not the same before.
+		await d.flush();
+		await d.write(0, [dataOf(1, 0, 16)]);
 		const p = d.flush();
 		must(p instanceof Promise, "the flush was on this thread");
 		await p;
@@ -169,8 +172,9 @@ const checks: Record<string, () => Promise<unknown>> = {
 
 	async "the space goes back to the browser"() {
 		const before = await usage(), d = await fresh("space", 256 * MIB, 4 * MIB), empty = await usage();
-		await fill(d, dense(1), 0, 64 * MIB / BLOCK);
-		const full = await usage();
+		// With many flushes: a browser can count the growth of a file for each of its two handles.
+		for (let b = 0; b < 64 * MIB / BLOCK; b += 64) await fill(d, dense(1), b, b + 64);
+		const full = await usage(), stored = d.info().storedBytes!;
 		await d.discard(0, 256 * MIB);
 		await d.flush();
 		await settle(d);
@@ -178,6 +182,7 @@ const checks: Record<string, () => Promise<unknown>> = {
 		const after = await usage();
 		await d.stop();
 		must(full - empty > 25 * MIB, `usage grew only by ${full - empty}`);
+		must(full - empty < stored + 12 * MIB, `usage grew by ${full - empty} for ${stored} bytes`);
 		must(after - empty <= 8 * MIB, `usage is ${after - empty} more than for an empty disk`);
 		return { emptyMiB: (empty - before) / MIB, fullMiB: (full - before) / MIB, afterMiB: (after - before) / MIB };
 	},

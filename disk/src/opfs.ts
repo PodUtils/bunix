@@ -30,17 +30,38 @@ class OpfsFile implements SyncFile {
 	#flusher: Flusher | null;
 	/** The flusher has a handle of this file. */
 	#there = false;
-	flushLater?: () => Promise<void>;
+	/** The length at the newest flush. */
+	#size = -1;
+	flushLater?: () => Promise<void> | null;
 
 	constructor(file: FileSystemFileHandle, flusher: Flusher | null) {
 		this.file = file;
 		this.#flusher = flusher;
-		if (flusher?.works) this.flushLater = () => {
-			if (!flusher.works) return new Promise((done) => { done(this.flush()); });
+		if (flusher?.works) this.flushLater = () => this.#later(flusher);
+		inUse.add(this);
+	}
+
+	/**
+	 * Chromium adds the growth of a file to the quota once for each handle
+	 * that is open during the growth. So the worker has a handle only while
+	 * the length of the file does not change.
+	 */
+	#later(flusher: Flusher): Promise<void> | null {
+		const h = this.#h!, size = h.getSize(), same = size === this.#size;
+		this.#size = size;
+		if (same && flusher.works && flusher.slow) {
 			this.#there = true;
 			return flusher.flush(this.key, this.file, () => this.#h!.flush());
-		};
-		inUse.add(this);
+		}
+		if (!same) void this.settle();
+		flusher.now(() => h.flush());
+		return null;
+	}
+
+	settle(): Promise<void> | null {
+		if (!this.#there) return null;
+		this.#there = false;
+		return this.#flusher!.forget(this.key).catch(() => {});
 	}
 
 	async start(): Promise<this> {
@@ -76,7 +97,7 @@ class OpfsFile implements SyncFile {
 
 	close(): void {
 		this.#h?.close();
-		if (this.#there) this.#flusher!.forget(this.key);
+		void this.settle();
 		inUse.delete(this);
 	}
 }
@@ -114,13 +135,13 @@ async function churn(dir: FileSystemDirectoryHandle): Promise<void> {
 export interface OpfsOptions {
 	/** False: do not make names durable (for a test that shows the fault). */
 	syncNames?: boolean;
-	/** False: a flush stops this thread until it is complete (flush-worker.ts). */
-	flushWorker?: boolean;
+	/** False: a flush stops this thread until it is complete. Otherwise a slow medium gets a worker for it (flush-worker.ts); "always": each medium. */
+	flushWorker?: boolean | "always";
 }
 
 /** A Backend on a directory of the origin private file system. */
 export function opfsFiles(dir: FileSystemDirectoryHandle, o: OpfsOptions = {}): Backend {
-	const flusher = o.flushWorker !== false ? new Flusher(flushWorker()) : null;
+	const flusher = o.flushWorker !== false ? new Flusher(flushWorker(), o.flushWorker === "always") : null;
 	return {
 		async list() {
 			const names: string[] = [];

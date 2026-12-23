@@ -188,6 +188,7 @@ export class Segments {
 		// Not free until the end, so that prepare() does not take it.
 		this.state[s] = USED;
 		const f = await this.hold(s);
+		await f.settle?.();
 		if (f.getSize()) f.truncate(0);
 		this.#open.delete(s);
 		f.close();

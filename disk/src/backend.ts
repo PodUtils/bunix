@@ -15,10 +15,13 @@ export interface SyncFile {
 	/** When this returns, the content and the length of the file survive a power cut. */
 	flush(): void;
 	/**
-	 * Optional: a flush() on a different thread. When the promise resolves,
-	 * all writes before this call are durable.
+	 * Optional: a flush() that can run on a different thread. When the promise
+	 * resolves, all writes before this call are durable. Null: they are
+	 * durable now.
 	 */
-	flushLater?(): Promise<void>;
+	flushLater?(): Promise<void> | null;
+	/** Optional, for a file with flushLater(): call this before a change of its length, and wait. */
+	settle?(): Promise<void> | null;
 	close(): void;
 }
 

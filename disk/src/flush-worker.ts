@@ -5,7 +5,7 @@
 // readwrite-unsafe permits more than one); a flush of a file makes the
 // writes of all handles durable, because the host does it for the file.
 
-/** A flush of `file`, or the end of its use. `key` is the same for all messages about one file. */
+/** A flush of `file`, or the end of its use (the reply comes when its handle is closed). `key` is the same for all messages about one file. */
 export interface FlushRequest {
 	id: number;
 	key: number;
@@ -18,6 +18,8 @@ export interface FlushReply {
 	id: number;
 	error: { name: string; message: string } | null;
 	absent?: boolean;
+	/** Milliseconds that the medium needed. */
+	ms?: number;
 }
 
 /** The complete program of the worker. It starts from its own text, so it can use nothing from outside. */
@@ -31,20 +33,20 @@ function main(): void {
 	 * access handle opens: Chromium 159 does not complete the open without it.
 	 */
 	const files = new Map<number, { file: FileSystemFileHandle; access: Promise<Access> }>(), most = 4;
-	const drop = (key: number): void => {
+	const drop = async (key: number): Promise<void> => {
 		const f = files.get(key);
 		files.delete(key);
-		f?.access.then((a) => a.close(), () => {});
+		await f?.access.then((a) => a.close(), () => {});
 	};
-	const say = (id: number, e: unknown, absent = false): void => {
-		scope.postMessage({ id, absent, error: e ? { name: (e as Error).name, message: (e as Error).message } : null });
+	const say = (id: number, e: unknown, absent = false, ms = 0): void => {
+		scope.postMessage({ id, absent, ms, error: e ? { name: (e as Error).name, message: (e as Error).message } : null });
 	};
 	scope.onmessage = async ({ data: { id, key, file, close } }) => {
-		if (close) return drop(key);
+		if (close) return drop(key).then(() => say(id, null));
 		const f = files.get(key) ?? { file: file!, access: (file as unknown as Openable).createSyncAccessHandle({ mode: "readwrite-unsafe" }) };
 		files.delete(key);
 		files.set(key, f);
-		for (const k of files.keys()) if (files.size > most) drop(k);
+		for (const k of files.keys()) if (files.size > most) void drop(k);
 		let access: Access;
 		try {
 			access = await f.access;
@@ -53,8 +55,9 @@ function main(): void {
 			return say(id, e, true);
 		}
 		try {
+			const t = performance.now();
 			access.flush();
-			say(id, null);
+			say(id, null, false, performance.now() - t);
 		} catch (e) {
 			say(id, e);
 		}

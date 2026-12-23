@@ -79,6 +79,7 @@ export class FakeMachine extends EventTarget {
 }
 
 export interface World {
+	root: MemDir;
 	host: FakeHost;
 	machines: Machines;
 	made: FakeMachine[];
@@ -115,7 +116,7 @@ export async function world(o: { how?: How[]; newest?: Release; setup?: (m: Fake
 		const d = (e as CustomEvent).detail as { code?: string; release?: string } | string;
 		events.push(`${t} ${typeof d === "string" ? d : d?.code ?? d?.release?.slice(0, 4) ?? ""}`);
 	});
-	return { host, machines, made, events, s, one, record: async () => (await machines.get(record.id))!, async at(n, state = "running") {
+	return { host, root, machines, made, events, s, one, record: async () => (await machines.get(record.id))!, async at(n, state = "running") {
 		for (const end = performance.now() + 5000; (made.length !== n || s.state !== state) && performance.now() < end;) await settle(5);
 		await settle();
 	} };

@@ -92,7 +92,7 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 	let releasing: Promise<unknown> | null = null;
 	/** The save of the guest that stands still did not pass its check. */
 	let refused = false;
-	/** The save that runs now. */
+	/** The save that runs now, or the start: a page can end in that moment too. */
 	let saving: Promise<unknown> = Promise.resolve();
 	const freeze = ({ page, ...o }: Omit<FreezeOptions, "page"> & { page?: PageNote } = {}) => {
 		cancel = new AbortController();
@@ -102,6 +102,8 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 	};
 
 	async function boot(cfg: VmConfig, port: MessagePort | null): Promise<void> {
+		const started = Promise.withResolvers<void>();
+		saving = started.promise;
 		try {
 			vm = await Vm.start(cfg, port, (msg) => post({ t: "log", msg }), (b) => {
 				const data = b.slice();
@@ -110,6 +112,8 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 			}, hooks);
 		} catch (e) {
 			return post({ t: "boot", ok: false, resume: e instanceof ResumeError, error: faultOf(e) });
+		} finally {
+			started.resolve();
 		}
 		vm.onWake = (why) => post({ t: "woke", why });
 		post({ t: "boot", ok: true, report: vm.report });

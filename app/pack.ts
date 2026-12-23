@@ -71,12 +71,16 @@ function several(role: Role, need: Need, dir: string, names: string[], more: Par
 /** A large file, cut in pieces. One read of it gives the hashes and the pieces: the file can change under a build. */
 function large(role: Role, need: Need, path: string, more: Partial<Part>): Digest {
 	const h = createHash("sha256"), files: string[] = [], chunks: Buffer[] = [], next = join(out, "c", `.new-${process.pid}`);
-	let size = 0;
+	let size = 0, label: string | undefined;
 	if (PIECE % CHUNK) throw new Error(`PIECE_KIB must be a multiple of ${CHUNK / 1024}`);
 	rmSync(next, { recursive: true, force: true });
 	mkdirSync(next, { recursive: true });
 	blocks(path, PIECE, (b, i) => {
-		if (role === "layer" && i === 0 && (b.length < 1152 || b.readUInt32LE(1024) !== 0xe0f5e1e2)) throw new Error(`${basename(path)}: invalid EROFS layer`);
+		if (role === "layer" && i === 0) {
+			if (b.length < 1152 || b.readUInt32LE(1024) !== 0xe0f5e1e2) throw new Error(`${basename(path)}: invalid EROFS layer`);
+			label = b.toString("latin1", 1088, 1104).replace(/\0+$/, "");
+			if (!/^kwlayer-[0-9]{2}$/.test(label)) throw new Error(`${basename(path)}: the guest needs a kwlayer-NN volume label`);
+		}
 		h.update(b);
 		size += b.length;
 		for (let at = 0; at < b.length; at += CHUNK) chunks.push(createHash("sha256").update(b.subarray(at, at + CHUNK)).digest().subarray(0, CHUNK_HASH));
@@ -90,7 +94,7 @@ function large(role: Role, need: Need, path: string, more: Partial<Part>): Diges
 	mkdirSync(to, { recursive: true });
 	for (const f of files) renameSync(join(next, f), join(to, f));
 	rmSync(next, { recursive: true });
-	parts[d] = { role, need, bytes: size, files, piece: PIECE, chunks: Buffer.concat(chunks).toString("base64"), tree: sha256(Buffer.concat(chunks)), ...more };
+	parts[d] = { role, need, bytes: size, files, piece: PIECE, chunks: Buffer.concat(chunks).toString("base64"), tree: sha256(Buffer.concat(chunks)), ...(label ? { title: label } : {}), ...more };
 	return d;
 }
 
@@ -178,9 +182,13 @@ for (const p of all) {
 	const selections: Selection[] = [], written = new Map<string, Digest>();
 	for (const { selection, files } of selectionInputs(p, process.env.LAYERS)) {
 		if (process.env.FEATURES !== "all" && p.tried?.selections?.[selection.features.join("+")] !== selectionHash(p, selection)) continue;
+		let previous = "";
 		for (const [i, file] of files.entries()) {
 			const d = written.get(file) ?? large("layer", "offline", file, {});
 			if (d !== selection.layers[i] || !parts[d]!.bytes) throw new Error(`${file}: empty or incorrect layer`);
+			const label = parts[d]!.title!;
+			if (label <= previous) throw new Error(`${p.id}: layer labels must increase from the base to the top`);
+			previous = label;
 			written.set(file, d);
 		}
 		const golden = goldenFor(join(gdir, selection.features.join("+")), selection.layers).golden;

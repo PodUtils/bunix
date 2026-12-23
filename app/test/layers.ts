@@ -31,9 +31,9 @@ function fixture(at: string): void {
 	const put = (file: string, value: unknown) => writeFileSync(file, JSON.stringify(value));
 	put(join(system, "system.json"), { format: 1, id: p.id, image: p.image, kernel: p.kernel, ...own });
 	const features: Record<string, object> = {}, layers = [];
-	for (const id of ["lower", "upper"]) {
-		const name = "kwlayer-" + id, file = join(dir, id + ".erofs"), tree = mkdtempSync(join(at, "tree-"));
-		const marker = "/usr/lib/kw-layer/id-" + id;
+	for (const [id, number] of [["lower", "10"], ["upper", "20"]] as const) {
+		const name = "kwlayer-" + number, file = join(dir, id + ".erofs"), tree = mkdtempSync(join(at, "tree-"));
+		const marker = "/usr/lib/kw-layer/id-" + number;
 		try {
 			mkdirSync(join(tree, "usr/lib/kw-layer"), { recursive: true });
 			writeFileSync(join(tree, marker), id + "\n");
@@ -41,7 +41,7 @@ function fixture(at: string): void {
 		} finally {
 			rmSync(tree, { recursive: true, force: true });
 		}
-		features[id] = { group: "daily", needs: [], packages: [], check: ["cat", marker] };
+		features[id] = { group: "daily", needs: id === "upper" ? ["lower"] : [], packages: [], check: ["cat", marker] };
 		layers.push({ name: id, sha256: createHash("sha256").update(readFileSync(file)).digest("hex") });
 		put(join(dir, id + ".json"), { schema: "podos-selection-1", system: p.id, base: p.root.sha256, features: Object.keys(features), layers });
 	}

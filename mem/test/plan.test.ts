@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { SavePlan, SAVES, type Facts } from "../src/plan.ts";
 
-const stats = { sessions: 0, quietSince: 0 as number | null, fresh: false, peakUsed: 100e6, needed: 100e6, jobs: null as string[] | null };
+const stats = { sessions: 0, quietSince: 0 as number | null, fresh: false, peakUsed: 100e6, needed: 100e6, jobs: [] as string[] | null | undefined };
 type Stats = Partial<typeof stats>;
 const asker = (p: SavePlan, quietSince = 10_000) => (now: number, o: Partial<Facts> = {}, s: Stats = {}) => p.next({ now, hiddenSince: 0, typedAt: 0, ...o, stats: { ...stats, quietSince, ...s } });
 
@@ -46,6 +46,13 @@ test("work of the user is never stopped, and still saved", () => {
 	assert.equal(at(60_000, {}, { jobs }), null);
 	assert.equal(at(30 * 60_000, { hiddenSince: 1000 }, { jobs }), "keep", "a hidden page too, and it does not sleep");
 	assert.equal(at(30 * 60_000, {}, { jobs: [] }), "park");
+	assert.equal(at(30 * 60_000, {}, { jobs: undefined }), null, "the answer comes soon");
+});
+
+test("a guest that cannot name its jobs is saved, but does not stand still", () => {
+	const at = asker(new SavePlan());
+	assert.equal(at(20_000, {}, { jobs: null }), "keep");
+	assert.equal(at(20 * 60_000, { hiddenSince: 1000 }, { jobs: null }), "sleep", "a page that is hidden for long would lose it");
 });
 
 test("a guest that something wakes all the time is saved within the limit for the drive", () => {

@@ -102,7 +102,7 @@ try {
 		const [how] = await Promise.all([ev<string>("machine.park().then(() => 'parked', (e) => e.message)"), sleep(i * 12).then(() => ev("machine.write('\\r')"))]);
 		if (/save-cancelled/.test(how)) stopped++;
 		else assert.ok(how === "parked" || /device-busy|task-busy/.test(how), how);
-		await typed(`echo g$X${i}h\r`, `g${secret}${i}h`);
+		await typed(`echo g\${X}${i}h\r`, `g${secret}${i}h`);
 	}
 	assert.ok(stopped > 0, "a key came during a save");
 	console.log(`a key during the save: ${stopped} of 12 saves were stopped, and no key was lost`);

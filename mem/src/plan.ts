@@ -27,7 +27,8 @@ export type SaveTimes = typeof SAVES;
  * park   save it, and let it stand still until something needs it
  * renew  save it, and go on in a new worker, because that gives much memory
  *        back. The next step is then to park it
- * keep   save it, and let it go on: it has work of the user
+ * keep   save it, and let it go on: it has work of the user, or it is an old
+ *        guest that cannot say it
  * sleep  save it, and give all its memory back
  */
 export type Step = "park" | "renew" | "keep" | "sleep" | null;
@@ -63,7 +64,8 @@ export class SavePlan {
 		const { t } = this;
 		if (this.#at) this.#left = Math.min(t.burst, this.#left + (now - this.#at) / 3600_000 * t.hour);
 		this.#at = now;
-		const works = !!s.jobs?.length, long = !!hiddenSince && now - hiddenSince >= t.sleepAfter && !works && now - this.#sleepTry >= Math.min(t.sleepAfter, 60_000);
+		// A guest that cannot name its jobs can have one.
+		const works = !!s.jobs?.length, unsure = s.jobs === null, long = !!hiddenSince && now - hiddenSince >= t.sleepAfter && !works && now - this.#sleepTry >= Math.min(t.sleepAfter, 60_000);
 		if (s.fresh) {
 			// It costs nothing: the save is there.
 			if (!long) return null;
@@ -78,7 +80,8 @@ export class SavePlan {
 			return "sleep";
 		}
 		if (quiet < (hiddenSince ? t.quietHidden : this.#saved ? t.quietVisible : t.quietFirst) || this.#left < 0 || now < this.#retryAt) return null;
-		if (works) return now - this.#savedAt >= t.keepEvery ? "keep" : null;
+		if (s.jobs === undefined) return null;
+		if (works || unsure) return now - this.#savedAt >= t.keepEvery ? "keep" : null;
 		const gain = s.peakUsed - s.needed;
 		return gain >= 64 * MiB && gain >= s.peakUsed * 0.25 ? "renew" : "park";
 	}

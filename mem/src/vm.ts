@@ -107,7 +107,8 @@ export class Vm {
 	#heldAt = 0;
 	/** A freeze is on its way, so nobody asks the guest anything. */
 	#freezing = false;
-	#jobs: string[] | null = null;
+	/** Undefined: nobody has asked since the guest had something to do. */
+	#jobs: string[] | null | undefined;
 	#jobsAt = 0;
 	/** A parked guest goes on by itself. */
 	onWake: ((why: WakeReason) => void) | null = null;
@@ -275,7 +276,8 @@ export class Vm {
 			this.#peak = Math.max(this.#peak, this.#outside(g) + g.total - g.free);
 			const limit = (this.#cfg.guestCacheMiB ?? 0) * MiB;
 			if (limit && g.cached > limit) await agent.dropCaches();
-			if (this.#quietSince === null || wall() - this.#quietSince < JOBS_AFTER || now - this.#jobsAt < JOBS_EVERY) return;
+			if (this.#quietSince === null) this.#jobs = undefined;
+			if (this.#quietSince === null || wall() - this.#quietSince < JOBS_AFTER || this.#jobs !== undefined && now - this.#jobsAt < JOBS_EVERY) return;
 			this.#jobsAt = now;
 			this.#jobs = await agent.jobs();
 		} catch {
@@ -334,11 +336,10 @@ export class Vm {
 	/** Something needs the guest. A parked one goes on, and one that is being parked is not stopped. */
 	#need(why: WakeReason): void {
 		if (this.#owner !== "park") this.#needed ??= why;
-		else if (this.#parking) this.#parking.abort(new CodedError("save-cancelled", why));
 		else if (this.frozen) {
 			this.thaw();
 			this.onWake?.(why);
-		}
+		} else this.#parking?.abort(new CodedError("save-cancelled", why));
 	}
 
 	/** The page ends, or it did not end after all. Until then nothing wakes a guest that stands still. */
@@ -360,6 +361,7 @@ export class Vm {
 		// Its program stays, because a question to it would be a request in flight. A guest that does not answer is stopped too.
 		await Promise.race([this.#agent?.idle(), new Promise((r) => setTimeout(r, 200))]);
 		for (let tries = 1; ; tries++) {
+			signal?.throwIfAborted();
 			await this.#link?.pause();
 			try {
 				return await this.#freezeOnce(t0, tries, signal, o);
@@ -367,10 +369,12 @@ export class Vm {
 				// The save before this one is as it was.
 				this.#link?.resume();
 				// A request was in flight, or a task did not park: the guest needs a moment.
-				// A task that did not park held the guest for 2 s, so that is tried only once more.
-				const { code, detail } = faultOf(e), most = { "task-busy": 2, "device-busy": 5 }[code as string] ?? 1;
+				// A program that did not park held the guest for 2 s, so that is tried only once more. A worker of the kernel is
+				// ready some moments later.
+				const { code, detail } = faultOf(e), worker = code === "task-busy" && /\bkworker\//.test(detail);
+				const most = worker ? 4 : { "task-busy": 2, "device-busy": 5 }[code as string] ?? 1;
 				if (tries < most && !signal?.aborted) {
-					await new Promise((r) => setTimeout(r, 50 * tries));
+					await new Promise((r) => setTimeout(r, o.quick ? 20 : worker ? 200 : 50 * tries));
 					continue;
 				}
 				throw signal?.aborted && signal.reason instanceof CodedError ? signal.reason : new CodedError(code, detail, { cause: e });
@@ -414,7 +418,7 @@ export class Vm {
 		if (!this.frozen) throw new CodedError("state", "the machine is not frozen");
 		this.frozen = false;
 		this.#quietSince = null;
-		this.#jobs = null;
+		this.#jobs = undefined;
 		this.#jobsAt = 0;
 		const still = performance.now() - this.#heldAt > STILL;
 		this.#hold!(still ? "continue-still" : "continue");

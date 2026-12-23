@@ -7,8 +7,8 @@
 // Before a freeze the kernel's side sends "pause". The host side then keeps
 // its frames back and answers "paused"; all frames sent before that answer
 // are in the guest when it freezes. The next kernel's side sends "resume".
-// The first frame that waits after a pause sends "want": a parked guest wakes
-// for it.
+// The first frame with something in it that waits after a pause sends "want": a
+// parked guest wakes for it.
 
 export type LinkMessage =
 	| { t: "frames"; f: Uint8Array<ArrayBuffer>[] }
@@ -112,6 +112,20 @@ export class GuestLink implements NetCard {
 	}
 }
 
+/**
+ * Whether a parked guest must wake for this frame: it brings data, or a new
+ * connection. An acknowledgement, the end of a connection or an ARP waits
+ * with the others until the guest goes on for another reason.
+ */
+export function wakes(f: Uint8Array): boolean {
+	const dv = new DataView(f.buffer, f.byteOffset, f.byteLength), type = f.length >= 34 ? dv.getUint16(12) : 0;
+	if (type !== 0x0800) return type === 0x86dd;
+	const ip = 14 + (f[14]! & 15) * 4, end = 14 + dv.getUint16(16), proto = f[23]!;
+	if (proto !== 6 || f.length < ip + 20) return proto === 17;
+	const SYN = 2, data = end - ip - (f[ip + 12]! >> 4) * 4;
+	return data > 0 || (f[ip + 13]! & SYN) !== 0;
+}
+
 /** Bytes that wait for a guest that is away. More are dropped, and TCP sends them again. */
 const HELD_MAX = 4 * 1048576;
 
@@ -166,8 +180,10 @@ export class HostLink {
 
 	#toGuest(f: Uint8Array<ArrayBuffer>): void {
 		if (this.#open) return this.#out!.add(f);
-		this.#want?.();
-		this.#want = null;
+		if (this.#want && wakes(f)) {
+			this.#want();
+			this.#want = null;
+		}
 		if (this.#heldBytes + f.length > HELD_MAX) {
 			this.dropped++;
 			return;

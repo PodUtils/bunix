@@ -143,8 +143,8 @@ export interface VmStats {
 	saved: boolean;
 	/** The guest stands still, and the last save has all of it. */
 	fresh: boolean;
-	/** Programs of the user that must not stop (GuestAgent.jobs). Null: not known. */
-	jobs: string[] | null;
+	/** Programs of the user that must not stop (GuestAgent.jobs). Null: this guest cannot say it. Undefined: ask a moment later. */
+	jobs: string[] | null | undefined;
 	/** The whole image is here, so Linux needs no server for it. */
 	offline: boolean;
 }

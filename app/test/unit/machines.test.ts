@@ -100,3 +100,15 @@ test("a record that cannot be read does not hide the other machines", async () =
 	assert.deepEqual((await m.list((id) => bad.push(id))).map((x) => x.id), [a.id]);
 	assert.deepEqual(bad, [b.id]);
 });
+
+test("a record that a power cut emptied is not cut work, and a new machine never takes a place that is there", async () => {
+	const dir = new MemDir(), m = new Machines(asRoot(dir)), r = (await release()).release, a = await m.made(await m.create({ release: r, system: "test" })), files = dir.dirs.get("machines")!.dirs.get(a.id)!.files;
+	files.set("machine.json", new Uint8Array(0));
+	const bad: string[] = [];
+	await m.create({ release: r, system: "test" });
+	await m.sweep(async (_, work) => work());
+	await assert.rejects(m.list((id) => bad.push(id)), { code: "disk-damaged" });
+	assert.deepEqual(bad, [a.id]);
+	assert.deepEqual([...dir.dirs.get("machines")!.dirs.keys()], [a.id], "only the machine that was never ready goes");
+	await assert.rejects(m.create({ id: a.id, release: r, system: "test" }), { code: "state" });
+});

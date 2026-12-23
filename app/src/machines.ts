@@ -112,7 +112,9 @@ export class Machines {
 
 	async get(id: MachineId): Promise<MachineRecord | null> {
 		const text = await this.#read(id, "machine.json");
-		if (!text) return null;
+		if (text === null) return null;
+		// A power cut can leave an empty file. Its disk is still there, so this is no cut work that anybody may remove.
+		if (!text) throw Object.assign(new Error(`machine ${id}: an empty record`), { code: "disk-damaged", detail: "the record of the machine is empty" });
 		const r = JSON.parse(text) as MachineRecord;
 		if (r.format !== 1) throw Object.assign(new Error(`machine ${id}: format ${r.format}`), { code: "disk-unsupported", detail: `the record has the format ${r.format}` });
 		return r;
@@ -160,6 +162,8 @@ export class Machines {
 			format: 1, id, state: "making", created: now, used: now, mac: newMac(), parent: o.parent ?? null, system: o.system,
 			release: await digestOf(new TextEncoder().encode(text)), previous: null, refused: null, memoryMiB: o.memoryMiB ?? null, visits: { resumed: 0, started: 0 }, started: null,
 		};
+		// After an error the caller removes what it made, and that must never be another machine.
+		if ((await this.#ids()).includes(id)) throw Object.assign(new Error(`machine ${id} is there`), { code: "state", detail: `machine ${id} is there` });
 		await this.#write(id, releaseFile(r.release), text);
 		await this.save(r);
 		return r;

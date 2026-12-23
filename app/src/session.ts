@@ -153,11 +153,17 @@ export class Session extends EventTarget {
 		this.#emit("log", `${f.code}: ${f.detail}`);
 		// A disk that is in use, or no internet, says nothing about the release.
 		if (this.record.previous && !["disk-in-use", "content-offline", "content-missing", "disk-full"].includes(f.code)) {
+			const tried = this.record.release;
 			this.record = await this.o.machines.goBack(this.record);
+			// The old release is not here any more: a new start would try the same one for ever.
+			if (this.record.release === tried) return this.#end(f);
 			this.release = await this.o.machines.release(this.record.id) ?? this.release;
 			this.#emit("went-back", f.code);
 			return this.start();
 		}
+		this.#end(f);
+	}
+	#end(f: Fault): void {
 		this.#set("failed");
 		this.#emit("fail", f);
 	}
@@ -237,7 +243,8 @@ export class Session extends EventTarget {
 			if (s.cpus && s.cpus !== this.system.cpus) this.#emit("log", `fewer-cpus: ${s.cpus}, not ${this.system.cpus}`);
 			this.record = await machines.proven(this.record, this.how === "resumed", { at: host.now(), kernel: s.kernel ?? null, cpus: s.cpus ?? null, memoryMiB: s.memoryMiB ?? null });
 			this.#emit("proven", this.record);
-			if (this.o.background !== false && this.machine === m) await m.ask("fetch-rest");
+			// A fault of the site after the proof says nothing about the machine, which runs.
+			if (this.o.background !== false && this.machine === m) void m.ask("fetch-rest").catch((e) => this.#emit("log", `the rest of the image: ${faultOf(e).detail}`));
 		} catch (e) {
 			if (this.machine !== m) return;
 			this.#emit("log", `the machine is not proven: ${faultOf(e).code}: ${faultOf(e).detail}`);

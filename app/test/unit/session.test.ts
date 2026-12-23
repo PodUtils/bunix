@@ -52,7 +52,10 @@ class FakeMachine extends EventTarget {
 	suspend = () => this.#do("suspend", "suspended");
 	refresh = async () => this.stats;
 	sync = async () => {};
-	ask = async (op: string) => void this.did.push(op);
+	ask = async (op: string) => {
+		this.did.push(op);
+		if (this.fail[op]) throw new CodedError(this.fail[op]!, op);
+	};
 	addPacks = (m: unknown[]) => void this.packs.push(...m);
 	resize() {}
 	write = (d: string) => void this.did.push(`write ${d}`);
@@ -304,4 +307,28 @@ test("what is only in the memory of the guest is saved too", async () => {
 	m.stats.quietSince = w.host.now();
 	await w.host.pass(30_000);
 	assert.deepEqual(m.did.filter((x) => x === "compact" || x === "freeze"), ["compact", "freeze"]);
+});
+
+test("the rest of the image does not arrive after a trial: the machine runs on", async () => {
+	const { release: newest } = await release({ kernel: "kernel 2" }), w = await world({ newest, setup: (m) => (m.fail["fetch-rest"] = "content-missing") });
+	await w.s.start();
+	await w.at(1);
+	w.made[0]!.end("halt", 2);
+	await w.at(2);
+	await settle();
+	assert.ok(w.made[1]!.did.includes("fetch-rest"));
+	assert.equal(w.s.state, "running");
+	assert.equal(w.made.length, 2);
+	assert.ok(!w.events.some((e) => e.startsWith("went-back") || e.startsWith("fail")), w.events.join());
+	assert.equal((await w.record()).previous, null);
+});
+
+test("a trial fails and the old release is gone: one fault, and no start without an end", async () => {
+	const { release: newest } = await release({ kernel: "kernel 2" }), w = await world({ newest, setup: (m, n) => { if (n > 1) m.fail.open = "guest-fault"; } });
+	w.machines.goBack = async (r) => r;
+	await w.s.start();
+	await w.at(1);
+	w.made[0]!.end("halt", 2);
+	await w.at(2, "failed");
+	assert.deepEqual([w.made.length, w.events.filter((e) => e.startsWith("fail")), w.events.some((e) => e.startsWith("went-back"))], [2, ["fail guest-fault"], false]);
 });

@@ -28,6 +28,7 @@ export async function updatePage(build: string): Promise<boolean> {
 	if (OWN && OWN !== build) {
 		if (sessionStorage.getItem(OTHER) === build) throw new CodedError("protocol", `the page is build ${OWN}, and the site is ${build}`);
 		sessionStorage.setItem(OTHER, build);
+		await navigator.serviceWorker?.getRegistration().then((r) => r?.update()).catch(() => {});
 		location.reload();
 		return true;
 	}

@@ -24,6 +24,8 @@ const HEAD = 4096, CHUNK_HEAD = 16;
 const CHUNK = 65520;
 const MAGIC = 0x4b434c53;
 const SLOT_BYTES = 16, REF_BYTES = 12;
+/** The state of a free segment whose name is perhaps not durable. The state of a used one is odd. */
+const UNSURE = 2;
 
 export interface CkptHead {
 	version: number;
@@ -44,6 +46,8 @@ export interface CkptHead {
 	bytes: number;
 	/** See Store.line. */
 	line: number;
+	/** The writer looked at the names of the free segments. The first programs did not, and then any of them can be not durable. */
+	names: boolean;
 }
 
 /** Collects chunks and writes them with few calls. */
@@ -105,12 +109,15 @@ const mix = (a: number, b: number): number => Math.imul(a ^ b, 0x9e3779b1) + (a 
 /** Write checkpoint `id`, without a flush of its file. The log must be in its files and durable. The result is the size. */
 export function writeCkpt(s: Store, f: SyncFile, id: number): number {
 	const { c, segs, map } = s, dv = c.dv, w = new Writer(s, f, id), refs = newRefs();
-	for (let i = 0; i < segs.count; i++) {
+	// Without the free segments at the end whose names are perhaps not durable: then each program, also an older one, sees new files at its start.
+	let slots = segs.count;
+	while (slots && !segs.state[slots - 1] && segs.absent.has(slots - 1)) slots--;
+	for (let i = 0; i < slots; i++) {
 		const p = w.next(SLOT_BYTES);
 		dv.setUint32(p, segs.used[i]!, true);
 		dv.setUint32(p + 4, segs.total[i]!, true);
 		dv.setUint32(p + 8, segs.deadAt[i]!, true);
-		dv.setUint32(p + 12, segs.state[i]! && segs.born[i]! * 2 + 1, true);
+		dv.setUint32(p + 12, segs.state[i] ? segs.born[i]! * 2 + 1 : segs.absent.has(i) ? UNSURE : 0, true);
 	}
 	for (let k = map.next(0); k >= 0; k = map.next(k + 1)) {
 		for (let i = map.lookup(k, refs) - 1; i >= 0; i--) {
@@ -127,7 +134,7 @@ export function writeCkpt(s: Store, f: SyncFile, id: number): number {
 	c.u8.fill(0, p, p + HEAD);
 	const words = [
 		0, MAGIC, VERSION, 0, 0, id, parseInt(s.super.uid.slice(8, 16), 16), s.epoch, s.seq >>> 0, Math.floor(s.seq / 0x100000000),
-		s.log.seg, s.log.pos, s.cold.seg, s.cold.pos, segs.count, map.refs, w.chunks, w.chain, w.at, s.line,
+		s.log.seg, s.log.pos, s.cold.seg, s.cold.pos, slots, map.refs, w.chunks, w.chain, w.at, s.line, 1,
 	];
 	words.forEach((v, i) => dv.setUint32(p + 4 * i, v, true));
 	dv.setUint32(p, c.hash(p + 4, HEAD - 4, s.seed), true);
@@ -147,7 +154,7 @@ export function readCkptHead(c: Codec, io: number, f: SyncFile, seed: number, ui
 	if (w(0) !== c.hash(io + 4, HEAD - 4, seed)) return null;
 	return {
 		version: w(2), refuse: w(3), id: w(5), epoch: w(7), seq: w(8) + w(9) * 0x100000000, headSeg: w(10) | 0, headAt: w(11), coldSeg: w(12) | 0, coldAt: w(13),
-		slots: w(14), refs: w(15), chunks: w(16), chain: w(17), bytes: w(18), line: w(19),
+		slots: w(14), refs: w(15), chunks: w(16), chain: w(17), bytes: w(18), line: w(19), names: w(20) === 1,
 	};
 }
 
@@ -220,7 +227,8 @@ export function loadCkpt(s: Store, f: SyncFile, h: CkptHead): boolean {
 			segs.deadAt[slot] = dv.getUint32(q + 8, true);
 			const word = dv.getUint32(q + 12, true);
 			segs.state[slot] = word & 1;
-			segs.born[slot] = word >>> 1;
+			segs.born[slot] = word & 1 ? word >>> 1 : 0;
+			if (word === UNSURE) segs.absent.add(slot);
 		}
 		for (; q < end; q += REF_BYTES, refs++) {
 			const k = dv.getUint32(q, true), loc = dv.getUint32(q + 4, true);

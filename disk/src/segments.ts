@@ -55,8 +55,8 @@ export class Segments {
 	#extending: Promise<void> | null = null;
 	/** Segments that can have old content although they are free. */
 	#suspect = new Set<number>();
-	/** Free segments whose file or name a full host did not take at the start. Nobody uses them before extend(). */
-	absent = new Set<number>();
+	/** Free segments whose file or name a full host did not take at the start, also at an earlier one. Nobody uses them before extend(). */
+	readonly absent = new Set<number>();
 	closed = false;
 
 	constructor(be: Backend, opts: PoolOptions) {
@@ -142,6 +142,7 @@ export class Segments {
 		this.born[s] = this.nextCkpt;
 		this.deadAt[s] = 0;
 		this.#suspect.delete(s);
+		this.absent.delete(s);
 	}
 
 	/** Open empty segments until READY of them are open. It makes new files if the pool has none. */
@@ -257,12 +258,12 @@ export class Segments {
 	}
 }
 
-/** The file list of a pool: how many segments, and which of them are missing. */
+/** The file list of a pool: how many segments, and which of them are missing. A file with a different name is not ours. */
 export function poolNames(names: string[]): { count: number; missing: number[] } {
 	const have = new Set<number>();
 	for (const n of names) {
-		const m = /^seg-(\d+)$/.exec(n);
-		if (m) have.add(Number(m[1]));
+		const s = Number(/^seg-(\d+)$/.exec(n)?.[1] ?? -1);
+		if (s >= 0 && s < MAX_SLOTS && n === segName(s)) have.add(s);
 	}
 	const count = have.size ? Math.max(...have) + 1 : 0, missing: number[] = [];
 	for (let s = 0; s < count; s++) if (!have.has(s)) missing.push(s);

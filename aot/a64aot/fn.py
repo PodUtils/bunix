@@ -351,14 +351,24 @@ class Fn(Ints, Mem, Vec, Lift):
         ts = self.f.tables.get(i.pc)
         pc = self.rx(i.rn)
         if ts:
-            d = self.t(f"sub i64 {pc}, {self.pcv(self.f.start)}")
+            # A switch on the pc would become a tree of compares: hash it to
+            # a dense index first, and compare once in each case.
+            s1, s2, size = spread([t >> 2 for t in ts])
+            d = self.t(f"sub i64 {pc}, %B")
+            v = self.t(f"trunc i64 {self.t(f'lshr i64 {d}, 2')} to i32")
+            h = self.t(f"xor i32 {self.t(f'lshr i32 {v}, {s1}')}, {self.t(f'lshr i32 {v}, {s2}')}")
+            h = self.t(f"and i32 {h}, {size - 1}")
             out = self.lab("other")
             labs = [(t, self.lab("case")) for t in ts]
-            self.i(f"switch i64 {d}, label %{out} [" + " ".join(f"i64 {t - self.f.start}, label %{x}" for t, x in labs) + "]")
+            self.i(f"switch i32 {h}, label %{out} [" +
+                   " ".join(f"i32 {mix(t >> 2, s1, s2, size)}, label %{x}" for t, x in labs) + "]")
             cur = dict(self.cur)
             for t, x in labs:
                 self.at(x)
                 self.cur = dict(cur)
+                ok = self.lab("hit")
+                self.br(self.t(f"icmp eq i64 {d}, {t}"), ok, out, LIKELY)
+                self.at(ok)
                 self.goto(t)
             self.at(out)
             self.cur = cur
@@ -506,6 +516,21 @@ class Fn(Ints, Mem, Vec, Lift):
 
     def op_genv(self, i):
         self.op_gen(i, "pk_genv")
+
+
+def mix(v, s1, s2, size):
+    return (v >> s1 ^ v >> s2) & size - 1
+
+
+def spread(vs):
+    """Shifts and a size so that mix() is different for all of vs."""
+    size = 1 << (len(vs) - 1).bit_length()
+    while True:
+        for s2 in range(24, 0, -1):
+            for s1 in range(0, 12):
+                if len({mix(v, s1, s2, size) for v in vs}) == len(vs):
+                    return s1, s2, size
+        size *= 2
 
 
 __all__ = ["Fn"]

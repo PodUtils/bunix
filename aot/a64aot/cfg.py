@@ -34,8 +34,10 @@ class Func:
     def __init__(self, start, end, name):
         self.start, self.end, self.name = start, end, name
         self.blocks = {}
+        self.landing = None
         self.tables = {}        # pc of a BR -> its targets
         self.want = {start}     # pcs that need an entry
+        self.extra = set()      # targets of a BR whose table we cannot read
 
 
 class Image:
@@ -136,14 +138,18 @@ class Image:
             f = self.owner(pc)
             if f:
                 out.setdefault(f.start, (f, []))[1].append(pc)
-        # A block that no other block of the function reaches needs an entry.
+        # A block that no other block of the function reaches is the target
+        # of a BR, or needs an entry.
         for f, pcs in out.values():
             while True:
                 find_blocks(self, f)
                 miss = [p for p in pcs if not any(b.pc <= p < b.end for b in f.blocks.values())]
                 if not miss:
                     break
-                f.want.add(miss[0])
+                if all(f.tables.values()):
+                    f.want.add(miss[0])
+                else:
+                    f.extra.add(miss[0])
         return [f for f, _ in out.values()]
 
     def analyze(self, funcs):
@@ -186,7 +192,7 @@ def find_blocks(img, f):
             if i.op in ("bl", "blr", "svc", "bc", "cbz", "tbz") and inside(pc + 4):
                 out.append(pc + 4)
             if i.op == "br":
-                f.tables[pc] = jump_table(img, f, pc)
+                f.tables[pc] = jump_table(img, f, pc) or [t for t in sorted(f.extra | landing(img, f)) if inside(t)]
                 out += f.tables[pc]
             if out:
                 lead.update(out)
@@ -232,6 +238,13 @@ def finish(f):
 
 
 # ---- jump tables --------------------------------------------------------------------
+
+def landing(img, f):
+    """BTI J words of f: only a BR can come there."""
+    if f.landing is None:
+        f.landing = {p for p in range(f.start, f.end, 4) if img.elf.u32(p) in (0xd503249f, 0xd50324df)}
+    return f.landing
+
 
 def jump_table(img, f, pc):
     """Targets of the BR at pc if it is a table jump that we can read."""

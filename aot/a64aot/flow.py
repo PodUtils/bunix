@@ -234,8 +234,10 @@ class Flow:
             kind[b.pc] = k
         inn = {b.pc: "top" for b in f.order}
         todo = []
+        # After a call the flags come from the callee, in their packed form.
+        back = {b.ret for b in f.order if b.kind in ("bl", "blr")}
         for b in f.order:
-            if b.entry is not None:
+            if b.entry is not None or b.pc in back:
                 inn[b.pc] = None if self.live[b.pc] >> FLAGS & 1 else "top"
                 todo.append(b)
         while todo:

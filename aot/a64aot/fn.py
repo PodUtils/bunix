@@ -293,7 +293,7 @@ class Fn(Calls, Ints, Mem, Vec, Lift):
             ok, bad = self.lab("pg"), self.lab("nopg")
             self.page_check(t.page, ok, bad)
             self.at(bad)
-            self.leave(self.pcv(pc), self.d)
+            self.go_slow("pk_go", self.pcv(pc), self.d)
             self.at(ok)
         self.go(f"b.{pc:x}")
 

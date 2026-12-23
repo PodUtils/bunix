@@ -14,15 +14,29 @@ class Calls:
         """A jump out of the function: a tail call."""
         g = self.known(pc)
         if g is None:
-            return self.leave(self.pcv(pc), self.d)
+            return self.go_slow("pk_cold", self.pcv(pc), self.d)
+        self.check(pc, self.d)
+        self.sync(self.d)
+        self.tail(g, self.t("load i32, ptr %n"))
+
+    def check(self, pc, mask):
+        """Go on here if the page of pc is valid, else through the runtime."""
         if not self.near(pc):
             ok, bad = self.lab("pg"), self.lab("nopg")
             self.page_check(pc >> 12, ok, bad)
             self.at(bad)
-            self.leave(self.pcv(pc), self.d)
+            self.go_slow("pk_go", self.pcv(pc), mask)
             self.at(ok)
-        self.sync(self.d)
-        self.tail(g, self.t("load i32, ptr %n"))
+
+    def go_slow(self, fn, pc, mask):
+        """A tail call of the runtime, which finds the code at pc."""
+        cur = dict(self.cur)
+        self.sync(mask)
+        e = self.t("and i32 %e, -65536")
+        n = self.t("load i32, ptr %n")
+        self.i(f"%r{self.nt} = musttail call {RET} @{fn}(ptr %k, ptr %x, i64 {pc}, i32 {n}, i32 {e})")
+        self.i(f"ret {RET} %r{self.nt}")
+        self.cur = cur          # what this side path loaded stays in it
 
     def tail(self, g, n):
         e = self.t("and i32 %e, -65536")
@@ -68,33 +82,33 @@ class Calls:
                 self.goto(t)
             self.at(out)
             self.cur = cur
-        self.sync(self.d)
-        e = self.t("and i32 %e, -65536")
-        n = self.t("load i32, ptr %n")
-        self.i(f"%r{self.nt} = musttail call {RET} @pk_go(ptr %k, ptr %x, i64 {pc}, i32 {n}, i32 {e})")
-        self.i(f"ret {RET} %r{self.nt}")
+        self.go_slow("pk_go", pc, self.d)
 
     def op_bl(self, i):
         g = self.known(i.target)
         ret = i.pc + 4
         self.wx(30, self.pcv(ret))
         self.before_call(ret)
-        d = self.d | 1 << 30
-        if g and not self.near(i.target):
-            ok, bad = self.lab("pg"), self.lab("nopg")
-            self.page_check(i.target >> 12, ok, bad)
-            self.at(bad)
-            self.leave(self.pcv(i.target), d)
-            self.at(ok)
-        self.sync(d)
+        self.sync(self.d | 1 << 30)
         e = self.t("and i32 %e, -65536")
-        e = self.t(f"add i32 {e}, {(1 << 16) + (g[1] if g else 0)}")
+        e = self.t(f"add i32 {e}, 65536")
         n = self.lend()
-        if g:
-            r = self.t(f"call {RET} @{g[0]}(ptr %k, ptr %x, i64 %B, i32 {n}, i32 {e})")
-        else:
-            r = self.t(f"call {RET} @pk_go(ptr %k, ptr %x, i64 {self.pcv(i.target)}, i32 {n}, i32 {e})")
-        self.after_call(r, ret)
+        slow = f"call {RET} @pk_go(ptr %k, ptr %x, i64 {self.pcv(i.target)}, i32 {n}, i32 {e})"
+        if not g or not self.m.callable(i.target):
+            return self.after_call(self.t(slow), ret)
+        fast = f"call {RET} @{g[0]}(ptr %k, ptr %x, i64 %B, i32 {n}, i32 {self.t(f'or disjoint i32 {e}, {g[1]}')})"
+        if self.near(i.target):
+            return self.after_call(self.t(fast), ret)
+        ok, bad, both = self.lab("pg"), self.lab("nopg"), self.lab("back")
+        self.page_check(i.target >> 12, ok, bad)
+        self.at(ok)
+        a = self.t(fast)
+        self.go(both)
+        self.at(bad)
+        b = self.t(slow)
+        self.go(both)
+        self.at(both)
+        self.after_call(self.t(f"phi {RET} [ {a}, %{ok} ], [ {b}, %{bad} ]"), ret)
 
     def op_blr(self, i):
         ret = i.pc + 4
@@ -123,15 +137,16 @@ class Calls:
         g = self.known(ret)
         to = self.t(f"extractvalue {RET} {r}, 0")
         n = self.t(f"add i32 {self.t(f'extractvalue {RET} {r}, 1')}, {DEBT}")
-        if t is None and g is None:
-            return self.ret(to, n)
         self.br(self.t(f"icmp eq i64 {to}, {self.pcv(ret)}"), ok, up, LIKELY)
         self.at(up)
         self.ret(to, n)
         self.at(ok)
-        if t is None:
-            return self.tail(g, n)
         self.i(f"store i32 {n}, ptr %n")
+        if t is None and g is None:
+            return self.go_slow("pk_cold", to, 0)
+        if t is None:
+            self.check(ret, 0)
+            return self.tail(g, self.t("load i32, ptr %n"))
         facts = self.win.facts[ret]
         old = {q: self.rx(q) for q in facts}
         self.cur = {}
@@ -143,7 +158,7 @@ class Calls:
             ok, bad = self.lab("pg"), self.lab("nopg")
             self.page_check(t.page, ok, bad)
             self.at(bad)
-            self.leave(self.pcv(ret), 0)
+            self.go_slow("pk_go", self.pcv(ret), 0)
             self.at(ok)
         self.go(f"b.{ret:x}")
 

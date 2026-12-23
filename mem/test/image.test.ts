@@ -368,7 +368,7 @@ test("a source of whole pieces is asked for each piece once, also when a part of
 	assert.deepEqual([...new Set(first)].sort(), [...first].sort(), "a piece was fetched two times");
 	for (let off = 0; off < SIZE; off += 512 * 1024) await check(im, net, off, Math.min(512 * 1024, SIZE - off));
 	assert.equal(new Set(asked).size, asked.length);
-	assert.equal(im.store.complete, true);
+	assert.equal(await im.store.finish(), true);
 	im.close();
 	await assert.rejects(open(d, net, { source: { piece: CHUNK + 1, read: from(net).read } }), { code: "content-damaged" });
 });
@@ -463,8 +463,7 @@ test("a full drive never makes the store throw, also when it writes its head", a
 			s.retry();
 		}
 		assert.ok(steps.at(-1), JSON.stringify(steps));
-		s.flush();
-		assert.equal(s.complete, true);
+		assert.equal(await s.finish(), true);
 		s.close();
 	}
 });

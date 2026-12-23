@@ -27,6 +27,8 @@ export interface OfflineOptions {
 	/** The page itself is in this browser: its service worker is active. */
 	shell: () => Promise<boolean>;
 	log: (line: string) => void;
+	/** Wait until the start is over. */
+	settle?: () => Promise<void>;
 	pause?: (ms: number, stop: AbortSignal) => Promise<void>;
 }
 
@@ -75,12 +77,15 @@ export class Offline {
 		this.#shell = false;
 		this.#image = { ready: false, have: 0, waits: false };
 		this.#imageBytes = release.parts[system.image]?.bytes ?? 0;
+		// The start and the first command of the user come first: this reads the whole kernel.
+		await this.#o.settle?.();
 		const keep = async (parts: Named[]) => {
 			for (const p of parts) {
 				if (!mine()) return;
 				if (this.#kept.has(p.digest)) continue;
 				try {
-					await content.keep(p);
+					// The page promises a start without internet because of the needed ones. A usable entry of the HTTP cache can hide a damaged copy.
+					await content.keep(p, this.#needed.includes(p));
 					if (mine()) this.#kept.add(p.digest);
 				} catch (e) {
 					if (mine()) this.#o.log(`a part is not kept: ${faultOf(e).code}: ${faultOf(e).detail}`);

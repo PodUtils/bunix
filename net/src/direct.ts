@@ -283,7 +283,7 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 					options.log?.(`[net] ${got.source.base}: a body stopped at ${done} bytes${can ? ", goes on" : ""}`);
 					if (!can) return error as Error;
 					const next = await again(job, got, done, total);
-					if (!next) return dead ? null : (error as Error);
+					if (!next) return dead ? null : ((error as Error | undefined) ?? new NetError("ECONNRESET", "the body stopped"));
 					response = next;
 				} finally {
 					if (dead) void reader?.cancel().catch(() => {});

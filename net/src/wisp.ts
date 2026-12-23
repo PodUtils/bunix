@@ -215,7 +215,7 @@ class Stream implements Channel {
 			onData: (bytes) => {
 				this.#held.push(bytes);
 				this.#give();
-				if (this.#linger) this.end();
+				if (this.#linger && !this.#over) this.end();
 			},
 			onEnd() {},
 			onDrain: () => {
@@ -251,6 +251,8 @@ class Stream implements Channel {
 	}
 
 	#finish(error: Error | null): void {
+		// The client keeps what the server had no room for: the target did not get it.
+		if (!error && this.#conn?.buffered) error = new NetError("ECONNRESET", "the target closed before it took each byte", "relay-lost");
 		this.#leave();
 		if (!error) {
 			this.events.ended();

@@ -215,3 +215,15 @@ test("a connection that nobody used for long and that the relay lost opens again
 	await run(6);
 	assert.deepEqual([Socket.all.map((s) => s.url.host), guest.log], [["a", "b"], ["connect"]]);
 });
+
+test("a guest that ended early does not lose the second opening to its old timer", async () => {
+	mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+	const { connect } = net(["a", "b"]), { guest, conn } = connect("192.0.2.1"), run = async (s: number) => { for (let i = 0; i < s; i++) { mock.timers.tick(1000); for (let k = 0; k < 40; k++) await Promise.resolve(); } };
+	await run(1);
+	conn.end();
+	await run(13);
+	Socket.takesMs = 5000;
+	Socket.all[0]!.end(1011, "Network connection lost.");
+	await run(6);
+	assert.deepEqual([Socket.all.length, guest.log], [2, ["connect"]]);
+});

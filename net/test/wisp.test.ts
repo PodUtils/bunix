@@ -303,3 +303,14 @@ test("datagrams on a socket that never opens hear of it, and they do not let a s
 	await step(17);
 	assert.equal((slow.guest.error as NetError | null)?.why, "slow-reader");
 });
+
+test("a target that closes while an upload waits for credit is a reset", async () => {
+	const t = transport(), { guest, channel } = connect(t, "192.0.2.1", 1000);
+	await guest.until(() => guest.log.length === 1);
+	// The server takes 128 packets of 64 KiB before it gives more credit.
+	for (let i = 0; i < 200; i++) channel.send(new Uint8Array(64 * 1024));
+	await ticks(5);
+	holder("192.0.2.1").end("192.0.2.1", 2);
+	await guest.until(() => guest.log.length > 1);
+	assert.deepEqual([guest.log, (guest.error as NetError | null)?.code], [["connect", "error"], "ECONNRESET"]);
+});

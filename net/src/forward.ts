@@ -124,6 +124,7 @@ class Stream implements Channel {
 		this.#spent = 0;
 		this.#since = Date.now();
 		this.#queued = false;
+		clearTimeout(this.#linger);
 		this.wait(last);
 	}
 

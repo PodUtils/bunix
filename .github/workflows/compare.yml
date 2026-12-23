@@ -20,10 +20,12 @@ jobs:
   compare:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    # The first visit is for information.
+    continue-on-error: ${{ matrix.what == 'speed' }}
     strategy:
       fail-fast: false
       matrix:
-        what: [speed, copies]
+        what: [later, copies, speed]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

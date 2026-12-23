@@ -6,9 +6,9 @@
 #   scripts/publish-site.sh [RUN]     RUN: a green run of site.yml on main.
 #                                     Default: the newest one
 #
-# 1. The workflow compare.yml: a new user must get the first answer on a slow
-#    line at most 5 percent later than on the site that is up, and 20 new
-#    machines must run with no failed unit. Its log has both numbers.
+# 1. The workflow compare.yml: later visits must be as quick and as reliable
+#    as on the site that is up, and 20 new machines must run with no failed
+#    unit. It also prints the first visit on a slow line, for information.
 # 2. The artifact of the run: only a site that the run built and tested.
 # 3. deploy/deploy.mjs: each file against the hashes of the release, the scan
 #    for private names, the label "test version", the limits of the host, and
@@ -43,7 +43,7 @@ start() {
 id=$(start compare.yml -f "run=$run")
 echo "publish-site: comparison https://github.com/$repo/actions/runs/$id"
 gh run watch "$id" -R $repo --exit-status >/dev/null && good=1 || good=0
-gh run view "$id" -R $repo --log | grep -o 'compare-site: .*' | grep -E 'click to|new machines|NOT GOOD' || true
+gh run view "$id" -R $repo --log | grep -o 'compare-site: .*' | grep -E 'visit|new machines|NOT GOOD' || true
 [ "$good" = 1 ] || { echo "publish-site: the new site is not as good as the one that is up. Nothing is published" >&2; exit 1; }
 
 dir=.work/publish/$run

@@ -37,6 +37,7 @@ the superseded ones. A ruling stays in force until a later one replaces it.
 | 2026-12-23 | Publishing | Public sites and releases of `bunix` are approved in advance. |
 | 2026-12-23 | Address | The site is at `https://bunix.ajam.dev`, a Cloudflare Worker with static files. No credential of Cloudflare is in GitHub. |
 | 2026-12-23 | Other systems | podos gets a BSD kernel later, and users can get Ubuntu, Arch and others. No part may be fixed to Debian or to Linux. |
+| 2026-12-23 | Setup | A slow first visit is fine when all just works and later starts are quick. The first visit is a setup like the installer of a Linux ISO: the user picks a system, packages and features. An upgrade or another system uses the same steps. |
 | 2026-12-23 | Release `testing` | Until the first beta, temporary files are in one prerelease with the tag `testing`. Its files can be replaced. |
 
 ## Calls made without a ruling

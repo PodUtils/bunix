@@ -36,8 +36,6 @@ interface TestHooks {
 	machine?: Partial<MachineOptions>;
 	session?: Partial<SessionOptions>;
 	extra?: object;
-	/** Runs in each start of a setup, when Linux has answered. */
-	started?: (m: Machine) => Promise<void>;
 }
 
 /** The page speaks of the storage at this visit, after this time. */

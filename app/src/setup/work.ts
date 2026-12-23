@@ -4,7 +4,6 @@
 // the rest. The session belongs to this file while setup works.
 
 import { asError, CodedError, type Code, type Fault } from "../../../mem/src/codes.ts";
-import type { Machine } from "../../../mem/src/machine.ts";
 import type { Content } from "../content.ts";
 import { setupEnd, type MachineRecord, type Machines } from "../machines.ts";
 import { part, type Release, type System } from "../release.ts";
@@ -36,8 +35,6 @@ export interface WorkOptions {
 	kept: (r: MachineRecord) => void;
 	/** The test of a feature has run and passed. */
 	tested: (id: string) => void;
-	/** For the tests: runs after each start. */
-	started?: (m: Machine) => Promise<void>;
 }
 
 /** Linux must answer in this time after a start. */
@@ -107,7 +104,6 @@ export class SetupWork implements Work {
 		await s.start();
 		await this.#answered;
 		this.record = s.record;
-		if (this.o.started) await this.o.started(s.machine!);
 	}
 
 	async start(stop: AbortSignal): Promise<void> {

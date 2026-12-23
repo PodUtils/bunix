@@ -191,7 +191,7 @@ export class Setup {
 		const share = Object.fromEntries(partsFor(release.systems[record.system]!, recipe.features).map((d) => [part(release, d).role, part(release, d).bytes]));
 		scene.tell({ share, parts: {} });
 		const work = this.#work = new SetupWork({
-			machines: app.machines, content: app.content, release, record, started: app.hooks.started,
+			machines: app.machines, content: app.content, release, record,
 			begin: (r, rel, fresh, o) => app.begin(r, rel, fresh, o),
 			makeLoader: this.#loader,
 			line: (l) => page.line(l), log: (l) => app.note(l), kept: (now) => { if (this.#stop === stop) app.record = now; }, tested: (f) => void this.tested.add(f), onPart: (role, p) => scene.tell({ parts: { ...scene.now.parts, [role]: Math.round(p * 100) / 100 } }),

@@ -16,7 +16,6 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { main, type Bench } from "./case.ts";
-import { kitHooks } from "./kit.ts";
 import { sleep, type Tab } from "./site.ts";
 
 const page = (t: Tab) => t.p.evaluate("document.getElementById('setup').dataset.page ?? ''") as Promise<string>;
@@ -41,7 +40,7 @@ const loaded = async (t: Tab): Promise<{ now: number; least: number }> => t.p.ev
 
 async function open(x: Bench): Promise<Tab> {
 	x.s.asked = [];
-	const t = await x.tab(kitHooks(x.s.release));
+	const t = await x.tab();
 	try {
 		await t.p.waitForFunction("globalThis.bunix", null, { timeout: 60_000, polling: 100 });
 	} catch (e) {

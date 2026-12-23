@@ -17,7 +17,6 @@ import { renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { found, type Found } from "./features-found.ts";
 import { Chrome, need, sleep } from "./test/chrome.ts";
-import { kitHooks } from "./test/kit.ts";
 import { Tab, TestSite } from "./test/site.ts";
 import type { Feature, System } from "./src/release.ts";
 import { packages, sourceHash, type FeatureResults, type Package } from "./systems.ts";
@@ -35,7 +34,7 @@ async function set(s: TestSite, p: Package, features: string[]): Promise<Record<
 	await s.start();
 	const b = await Chrome.launch(profile);
 	try {
-		const t = await Tab.open(b, s, kitHooks(s.release));
+		const t = await Tab.open(b, s);
 		await t.waitView("setup");
 		// The trial says something about the site that ran, so that must be the site of the files that are here now.
 		const site = await t.p.evaluate(`bunix.newest.systems[${JSON.stringify(p.id)}]`) as System;

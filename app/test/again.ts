@@ -95,7 +95,7 @@ for (const way of ways) {
 		await t.p.click("#start");
 		await t.waitRunning();
 		await t.waitText(PROMPT);
-		await t.p.waitForFunction("bunix.record.state === 'ready' && bunix.record.visits.started > 0", null, { timeout: 60_000 });
+		await t.waitFor("bunix.record.state === 'ready' && bunix.record.visits.started > 0");
 		// A program that only RAM knows.
 		if (values.job) await t.must(COUNTER);
 		for (let i = 1; i <= rounds; i++) {

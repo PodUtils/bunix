@@ -4,21 +4,23 @@
 // machine is a copy of the golden machine's disk, or an empty file system.
 
 import { ControlServer } from "../../disk/src/control.ts";
-import { SegDevice } from "../../disk/src/device.ts";
 import type { SegDisk } from "../../disk/src/disk.ts";
-import { openDisk } from "../../disk/src/home.ts";
+import { openDisk, type OpenOptions } from "../../disk/src/home.ts";
 import { importDisk } from "../../disk/src/image.ts";
 import { diskHome } from "../../disk/src/place.ts";
 import { CodedError, faultOf, type Fault } from "../../mem/src/codes.ts";
 import type { MachineSource } from "../../mem/src/guard.ts";
 import { note, type WorkerHooks } from "../../mem/src/serve-vm.ts";
-import type { HostDisk, VmConfig, VmHooks } from "../../mem/src/vm.ts";
+import type { CreateKernelOptions } from "unkernel-sdk/core/instance.ts";
+import type { VmConfig, VmHooks } from "../../mem/src/vm.ts";
 import { GoldenReader } from "./golden.ts";
 import type { Word } from "./claim.ts";
 import { saveTo, type SaveOrder } from "./envelope.ts";
 import { diskRef, imageOf, imageText, lockName, type MachineId } from "./machines.ts";
 import { PartsFile } from "./parts.ts";
 import type { Named } from "./release.ts";
+import type { StorageNote, StorageOrder } from "./storage.ts";
+import { MachineStorage, StoredDisk } from "./storage-disk.ts";
 import { formatFromTemplate } from "./template.ts";
 
 /** What the page gives its kernel worker beside the options of mem/ (VmConfig.extra). */
@@ -32,6 +34,8 @@ export interface Extra {
 	golden: Named | null;
 	/** Addresses of directories with c/, in their order. */
 	places: string[];
+	/** What the user chose for the storage. Not there: nothing. */
+	storage?: StorageOrder;
 }
 
 /** What the worker tells the page (the event "note" of Machine). */
@@ -44,7 +48,8 @@ export type Note =
 	/** The disk is open. */
 	| { t: "disk"; golden: boolean }
 	/** The golden machine could not be used. */
-	| { t: "no-golden"; why: Fault };
+	| { t: "no-golden"; why: Fault }
+	| StorageNote;
 
 const tell = (n: Note) => note(n);
 
@@ -58,12 +63,6 @@ function meter(say: (n: number) => void): (n: number) => void {
 		last = now;
 		say(sum);
 	};
-}
-
-class DataDisk extends SegDevice implements HostDisk {
-	get storedBytes(): number {
-		return this.disk.complete ? this.disk.info().storedBytes! : 0;
-	}
 }
 
 /**
@@ -103,21 +102,23 @@ export function machineHooks(onForce: () => void = () => {}): VmHooks & { call: 
 		}
 	}
 
-	async function openData(cfg: VmConfig): Promise<DataDisk> {
+	async function openData(cfg: VmConfig): Promise<StoredDisk> {
 		const x = cfg.extra as Extra, ref = diskRef(x.machine), control = new ControlServer(ref);
 		new BroadcastChannel(lockName(x.machine)).onmessage = ({ data }: MessageEvent<Word>) => { if (data.t === "force") onForce(); };
 		try {
 			// Without `fresh`, a disk that is not there is an error: a new one would hide that from the user.
 			// The disk keeps its size: with another size, the saved memory does not fit.
-			const { disk } = await openDisk(await diskHome(ref, { create: x.fresh }), { ...ref, create: x.fresh, size: 0 }, { onEvent: control.onEvent, make: async (d) => {
+			const home = await diskHome(ref, { create: x.fresh }), spec = { ...ref, create: x.fresh, size: 0 }, opts: OpenOptions = { onEvent: control.onEvent, make: async (d) => {
 				if (await fromGolden(d, cfg, x)) return;
 				await formatFromTemplate(d, cfg.module, { size: x.diskBytes, machine: x.machine, identity: imageText(x.image.digest) });
-			} });
+			} };
+			storage = x.storage ? new MachineStorage(x.machine, x.storage, tell) : null;
+			const disk = storage ? await storage.open(home, spec, opts) : (await openDisk(home, spec, opts)).disk;
 			try {
-				const image = imageOf(disk.super.identity);
+				const image = imageOf(("top" in disk ? disk.top : disk).super.identity);
 				if (image !== x.image.digest) throw new CodedError("disk-other", image ? `the disk lies on the image ${image}` : "nobody knows what this disk lies on");
 				tell({ t: "disk", golden: golden !== null });
-				const d = new DataDisk(disk, () => control.close());
+				const d = storage ? storage.device(() => control.close()) : new StoredDisk(disk, () => control.close());
 				control.attach(d);
 				return d;
 			} catch (e) {
@@ -136,11 +137,15 @@ export function machineHooks(onForce: () => void = () => {}): VmHooks & { call: 
 	}
 
 	/** The open disk, for a save to a file. */
-	let data: DataDisk | null = null;
+	let data: StoredDisk | null = null, storage: MachineStorage | null = null;
 
 	return {
 		openData: async (cfg) => (data = await openData(cfg)), source,
+		options: (cfg, restored) => storage?.options(cfg.boot.cmdline ?? "", restored) as Partial<CreateKernelOptions> ?? {},
+		started: (vm, restored) => storage?.started(vm, restored),
+		parked: async () => storage?.parked(),
 		async call(vm, op, arg) {
+			if (storage && op.startsWith("storage-")) return storage.call(op, arg);
 			if (op !== "save-to" || !data) throw new CodedError("protocol", `unknown call ${op}`);
 			await saveTo(arg as SaveOrder, data.disk, vm.image, (done, all) => tell({ t: "saving", done, all }));
 		},

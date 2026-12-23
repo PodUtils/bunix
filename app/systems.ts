@@ -14,6 +14,7 @@ interface Description {
 	root: { size: number; sha256: string; id: string };
 	disks: Record<string, { label: string }>;
 	cmdline: string;
+	folders?: System["folders"];
 	agent: GuestAgent;
 }
 
@@ -46,7 +47,7 @@ export function packages(): Package[] {
 		for (const r of DISKS) if (!d.disks[r]) throw new Error(`${about}: the image has no disk ${r}`);
 		return {
 			id, image: imageFile, kernel: kernelFile, root: d.root,
-			system: { ...own, guest, disks: DISKS, cmdline: d.cmdline, agent: d.agent },
+			system: { ...own, guest, disks: DISKS, cmdline: d.cmdline, agent: d.agent, folders: d.folders },
 			build: { after: script("build/after.sh"), copy: script("build/copy.sh"), cached: script("build/cached.sh"), warm: script("build/warm.sh") },
 		};
 	});

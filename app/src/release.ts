@@ -88,6 +88,8 @@ export interface System {
 	disks: DiskRole[];
 	abilities: Ability[];
 	agent: GuestAgent;
+	/** Where folders of the PC appear in the guest, and who owns them. Not there: the system cannot have them. */
+	folders?: { path: string; uid: number; gid: number };
 	cmdline: string;
 	cpus: number;
 	memoryMiB: number;

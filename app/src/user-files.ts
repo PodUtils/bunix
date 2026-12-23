@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: 0BSD
+// Files and folders of the user behind the interfaces of disk/: the folder
+// of a copy (UserDir), and a saved file that a machine runs from.
+
+import type { UserDir } from "../../disk/src/folder-copy.ts";
+
+type Dir = FileSystemDirectoryHandle & { entries(): AsyncIterable<[string, FileSystemHandle]> };
+const missing = (e: unknown): boolean => (e as Error)?.name === "NotFoundError";
+
+/** A folder of the user. The browser puts a file in its place only when it is complete. */
+export function userDir(dir: FileSystemDirectoryHandle): UserDir {
+	return {
+		async list() {
+			const names: string[] = [];
+			for await (const [n, h] of (dir as Dir).entries()) if (h.kind === "file") names.push(n);
+			return names;
+		},
+		async size(name) {
+			try {
+				return (await (await dir.getFileHandle(name)).getFile()).size;
+			} catch (e) {
+				if (!missing(e)) throw e;
+				// Not the file, but the folder: a drive that is away must not look like an empty folder.
+				await (dir as Dir).entries()[Symbol.asyncIterator]().next();
+				return null;
+			}
+		},
+		async read(name, at, n) {
+			return new Uint8Array(await (await (await dir.getFileHandle(name)).getFile()).slice(at, at + n).arrayBuffer());
+		},
+		async write(name, pieces) {
+			const w = await (await dir.getFileHandle(name, { create: true })).createWritable();
+			try {
+				for await (const p of pieces) await w.write(p as Uint8Array<ArrayBuffer>);
+				await w.close();
+			} catch (e) {
+				await w.abort().catch(() => {});
+				throw e;
+			}
+		},
+		remove: (name) => dir.removeEntry(name),
+	};
+}
+
+/** The folder of one machine in the folder that the user picked. So two machines never share one. */
+export const copyFolder = (machine: string): string => `bunix-${machine.slice(0, 8)}`;

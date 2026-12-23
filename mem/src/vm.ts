@@ -86,9 +86,11 @@ export interface VmHooks {
 	/** Open the writable disk. Default: the OpfsDisk of the SDK. The disk must obey GuardedDisk. */
 	openData?(cfg: VmConfig, log: (m: string) => void): Promise<HostDisk>;
 	/** More devices and other options of createKernel. They must be the same at each start, because a snapshot fits only the same devices. */
-	options?(cfg: VmConfig): Partial<CreateKernelOptions>;
+	options?(cfg: VmConfig, restored: boolean): Partial<CreateKernelOptions>;
 	/** The kernel runs: it was booted or restored. */
-	started?(vm: Vm): void;
+	started?(vm: Vm, restored: boolean): void;
+	/** The guest stands still for a save. Another worker can go on with it, so what is only in the memory of this one must go to its place now. An error stops the save. */
+	parked?(): Promise<void>;
 	/** Disks after the writable one. */
 	moreDisks?(cfg: VmConfig, log: (m: string) => void): Promise<HostDisk[]>;
 	/** Where the bytes of the image come from. Default: one file at VmConfig.image.url. */
@@ -207,6 +209,7 @@ export class Vm {
 	#hold: ((d: "stop" | "continue") => void) | null = null;
 	#background = new AbortController();
 	#sessions = 0;
+	#parked: () => Promise<void> | undefined = () => undefined;
 	#fetching = false;
 	/** A snapshot of another release is still in the file: see settle(). */
 	#others: boolean;
@@ -300,7 +303,7 @@ export class Vm {
 				defaultKernel: () => cfg.module, spawnCpu, whyNoCpus,
 			}, {
 				// A guest that got fewer CPUs than it was asked for keeps that number.
-				...cfg.boot, ...hooks.options?.(cfg), cpus: restore?.cpus ?? cpus, kernel: cfg.module, distro, disks: [...(data ? [data] : []), ...more],
+				...cfg.boot, ...hooks.options?.(cfg, restore !== undefined), cpus: restore?.cpus ?? cpus, kernel: cfg.module, distro, disks: [...(data ? [data] : []), ...more],
 				net: link as never, vsock: true, restore, log,
 				...(cfg.packs?.length ? { packs: { packs: cfg.packs } } : {}),
 			});
@@ -308,7 +311,8 @@ export class Vm {
 			const report: BootReport = { how, why: m.ok ? undefined : { code: m.code, detail: m.detail }, ms: performance.now() - t0, openMs, load, savedAt, page: how === "resumed" && m.ok ? m.meta.page : undefined };
 			const vm = new Vm(cfg, kernel, report, { snap, image, data, more, link, disks, saved: how === "resumed" && m.ok ? m.meta : null, others });
 			void kernel.exited.then(() => (first = null));
-			hooks.started?.(vm);
+			vm.#parked = () => hooks.parked?.();
+			hooks.started?.(vm, restore !== undefined);
 			return vm;
 		} catch (e) {
 			if (!restore) throw e;
@@ -351,6 +355,11 @@ export class Vm {
 		this.#agent = new GuestAgent(await this.kernel.spawn(file, args, { pty: false, user: "root" }) as never);
 		await this.#sample();
 		this.settle();
+	}
+
+	/** Ask the program of the guest one question (agent.ts). Null: it does not run now. */
+	async askGuest(line: string): Promise<Record<string, unknown> | null> {
+		return this.frozen ? null : await this.#agent?.ask(line) ?? null;
 	}
 
 	/** This release runs: a snapshot that only another release could use has no more use. */
@@ -451,6 +460,7 @@ export class Vm {
 				inPlace: true, dropCaches: !keepCaches, commitTimeoutMs: 120_000,
 				commit: async (s, given) => {
 					const parkMs = performance.now() - t0;
+					await this.#parked();
 					const { memory, freeMap, freeBytes: _, load: _l, input, ...host } = s;
 					const meta: SnapMeta = {
 						version: 2, kernelId: this.#cfg.kernelId, abi: this.#cfg.abi, cpus: this.#cfg.boot.cpus ?? 1, memoryBytes: memory.byteLength,

@@ -15,7 +15,7 @@ import { getNote, onFiles, saveFile, setNote } from "./store.ts";
 import { ask, dialog, dropNotice, el, notice, pickFile, show } from "./ui.ts";
 import { noRelayText, say, size, words } from "./words.ts";
 
-export type Do = "save" | "open" | "relay" | "memory" | "restart" | "install" | "erase" | "off";
+export type Do = "save" | "open" | "relay" | "memory" | "folders" | "restart" | "install" | "erase" | "off";
 
 /** The event of Chromium that lets the page offer the installation. */
 interface InstallPrompt extends Event {
@@ -246,21 +246,13 @@ export class Menu {
 		return this.memory();
 	}
 
-	/** How much memory the machine has from its next start on. `atLeast` is what a part of the page asks for. */
-	async memory(atLeast = 0): Promise<void> {
-		const { session } = this.app;
-		if (!session) return;
-		const d = dialog("d-memory"), pick = el<HTMLSelectElement>("memory"), now = session.memoryMiB, usual = session.system.memoryMiB;
-		const sizes = [...new Set([usual, now, 768, 1024, 1536, 2048, 3072])].sort((a, b) => a - b);
-		pick.replaceChildren(...sizes.map((n) => new Option(n === usual ? `${n} MB (normal)` : `${n} MB`, String(n), false, n === now)));
-		if (atLeast > now) pick.value = String(sizes.find((n) => n >= atLeast) ?? sizes.at(-1));
-		el("memory-text").textContent = words.memory;
-		el("memory-ok").onclick = () => {
-			d.close();
-			const n = Number(pick.value);
-			if (n !== now) void session.restart(n === usual ? null : n);
-		};
-		d.showModal();
+	/** How much of the PC the machine may use. `atLeast`: memory in MiB that a part of the page asks for. */
+	memory(atLeast = 0): Promise<void> {
+		return this.app.storageUi.limits(atLeast);
+	}
+
+	async _folders(): Promise<void> {
+		this.app.storageUi.folders();
 	}
 
 	/** Listen to the disk of a machine, and to its work while the page is hidden. */

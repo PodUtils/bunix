@@ -18,6 +18,7 @@ import { diskRef, ramPath, type MachineRecord, type Machines } from "./machines.
 import type { NetOrder, NetReport } from "./net-worker.ts";
 import { SavePlan, type SaveTimes } from "./saves.ts";
 import { base64Bytes, contentPath, digestOf, onImage, part, type Ability, type Release, type System } from "./release.ts";
+import type { StorageOrder } from "./storage.ts";
 import type { Config } from "./site.ts";
 
 /** The steps of a start, in their order. */
@@ -43,6 +44,8 @@ export interface SessionOptions {
 	base: string;
 	relay: string[];
 	open: (o: MachineOptions) => Promise<Machine>;
+	/** What the user chose for the storage (storage-page.ts), asked at each start. Null: something waits for the user. */
+	storage?: (r: MachineRecord, release: Release) => Promise<StorageOrder | null>;
 	/** The text on the terminal, for each save. */
 	pageState?: () => string;
 	times?: Partial<SaveTimes>;
@@ -63,7 +66,7 @@ const MiB = 1048576;
 
 /**
  * Events: step (Step), progress ({done, all}), state (SessionState), output (Uint8Array), stats, net (NetReport), log (string),
- * proven (MachineRecord), off (Code), went-back (Code), saving ({done, all}), fail (Fault).
+ * proven (MachineRecord), storage (StorageNote), off (Code), went-back (Code), saving ({done, all}), fail (Fault).
  */
 export class Session extends EventTarget {
 	readonly o: SessionOptions;
@@ -192,11 +195,11 @@ export class Session extends EventTarget {
 		this.#emit("fail", f);
 	}
 
-	#options(module: WebAssembly.Module, codec: ArrayBuffer): MachineOptions {
+	#options(module: WebAssembly.Module, codec: ArrayBuffer, storage?: StorageOrder): MachineOptions {
 		const { o, record: r, release, system: p } = this, image = part(release, p.image);
 		const usual = this.memoryMiB === p.memoryMiB && !o.cold, can = (a: Ability) => p.abilities.includes(a);
 		const extra: Extra = {
-			machine: r.id, fresh: this.#fresh, diskBytes: p.diskGiB * 2 ** 30, image,
+			machine: r.id, fresh: this.#fresh, diskBytes: (r.storage?.diskGiB ?? p.diskGiB) * 2 ** 30, image, storage,
 			golden: usual && p.golden ? part(release, p.golden) : null, places: o.content.places, ...o.extra,
 		};
 		return {
@@ -217,12 +220,13 @@ export class Session extends EventTarget {
 		if (p.protocol !== PROTOCOL) throw new CodedError(p.protocol < PROTOCOL ? "release-old" : "protocol", `the release speaks ${p.protocol}, the page ${PROTOCOL}`);
 		// The first start of a copy has more important things to load.
 		const golden = this.#fresh && p.golden && !o.cold, now = golden ? null : this.#packs(p);
-		const [module, codec] = await Promise.all([o.content.wasm(part(release, p.kernel)), o.content.bytes(part(release, p.runtime), "codec.wasm")]);
+		const [module, codec, storage] = await Promise.all([o.content.wasm(part(release, p.kernel)), o.content.bytes(part(release, p.runtime), "codec.wasm"), o.storage?.(this.record, release)]);
+		if (storage === null) throw new CodedError("disk-away", this.record.storage?.base?.name ?? "");
 		this.#emit("step", "disk");
 		let mine: Machine | null = null;
 		this.#opening = true;
 		try {
-			const m = await o.open({ ...this.#options(module, codec), onCreate: (x) => this.#listen(mine = this.machine = x) });
+			const m = await o.open({ ...this.#options(module, codec, storage), onCreate: (x) => this.#listen(mine = this.machine = x) });
 			if (mine !== this.machine) throw new CodedError("state", "the machine was closed during its start");
 			void (now ?? this.#packs(p)).then((all) => { if (this.machine === m && all.length) m.addPacks(all); });
 			const { how, why } = m.report!;
@@ -296,6 +300,7 @@ export class Session extends EventTarget {
 		if (n.t === "disk" && this.#opening) this.#emit("step", n.golden ? "memory" : "boot");
 		else if (n.t === "golden") this.#emit("progress", { done: n.done, all: n.all });
 		else if (n.t === "image" && this.#opening) this.#emit("progress", { done: n.bytes, all: 0 });
+		else if (n.t === "storage") this.#emit("storage", n);
 		else if (n.t === "saving") this.#emit("saving", { done: n.done, all: n.all });
 		else if (n.t === "no-golden") this.#emit("log", `the ready machine of the site is not used: ${n.why.code}: ${n.why.detail}`);
 	}
@@ -470,6 +475,16 @@ export class Session extends EventTarget {
 		this.#typedAt = this.o.host.now();
 		if (this.state === "asleep") void this.wake();
 		this.machine?.write(data);
+	}
+
+	/** Change the record of the machine. */
+	async change(c: Partial<Pick<MachineRecord, "storage" | "memoryMiB">>): Promise<void> {
+		await this.o.machines.save(this.record = { ...this.record, ...c });
+	}
+
+	/** An operation of the worker that this class does not know (disks.ts). */
+	ask(op: string, arg?: unknown): Promise<unknown> {
+		return this.#live().ask(op, arg);
 	}
 
 	/** Stop as a real PC does: the programs end, and the disk is clean. */

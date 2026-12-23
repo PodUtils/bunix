@@ -19,6 +19,9 @@ import { Menu } from "./menu.ts";
 import type { NetReport } from "./net-worker.ts";
 import { base64Bytes, part, type Release } from "./release.ts";
 import { Session, type SessionOptions } from "./session.ts";
+import { forgetHandles } from "./storage.ts";
+import { StoragePage } from "./storage-page.ts";
+import { StorageUi } from "./storage-ui.ts";
 import { loadSite, type Config, type Site } from "./site.ts";
 import { Status } from "./status.ts";
 import { dropStages, getNote } from "./store.ts";
@@ -49,9 +52,11 @@ export class App {
 	session: Session | null = null;
 	claim: Claim | null = null;
 	screen: Screen | null = null;
+	readonly storage = new StoragePage(this.machines);
 	readonly steps = new Steps();
 	readonly status = new Status();
 	readonly menu = new Menu(this);
+	readonly storageUi = new StorageUi(this);
 	readonly desktop = new DesktopSlot(this);
 	/** The last lines of the logs, for a report. */
 	log: string[] = [];
@@ -81,6 +86,8 @@ export class App {
 		({ site: this.site, config: this.config } = await loadSite(this.page));
 		if (await updatePage(this.site.build)) return;
 		watchInstall(this.menu, () => this.installed());
+		this.machines.onRemove = forgetHandles;
+		this.storage.addEventListener("log", (e) => this.note((e as CustomEvent<string>).detail));
 		this.content = new Content({ page: this.page, mirrors: this.config.mirrors ?? [] });
 		// A failure here is a failure: a browser that cannot say what it has is not an empty browser.
 		const [facts, all, free] = await Promise.all([probe(new URL("probe-worker.js", this.base)), "storage" in navigator ? this.machines.list().catch((e) => faultOf(e)) : [], freeSpace()]);
@@ -186,9 +193,10 @@ export class App {
 		if (!release) return this.fail({ code: "content-missing", detail: `machine ${record.id} has no release` });
 		const s = this.session = new Session({
 			host: pageHost(), machines: this.machines, content: this.content, record, release, newest: this.newest, fresh, config: this.config,
-			page: this.page, base: this.base, relay: this.relay, open: (o) => Machine.open(o), pageState: () => this.screen?.save() ?? "", machine: this.hooks.machine, extra: this.hooks.extra, ...this.hooks.session,
+			page: this.page, base: this.base, relay: this.relay, open: (o) => Machine.open(o), storage: (r, x) => this.storage.order(r, x), pageState: () => this.screen?.save() ?? "", machine: this.hooks.machine, extra: this.hooks.extra, ...this.hooks.session,
 		});
 		this.#listen(s);
+		this.storage.watch(s);
 		await s.start();
 		if (s.state === "running") await this.#keep(fresh);
 	}

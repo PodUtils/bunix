@@ -15,7 +15,7 @@ export const CODES = [
 	// The image and other content of the site.
 	"content-offline", "content-damaged", "content-missing",
 	// The disk.
-	"disk-in-use", "disk-none", "disk-damaged", "disk-unsupported", "disk-other", "disk-full", "disk-failed",
+	"disk-in-use", "disk-none", "disk-damaged", "disk-unsupported", "disk-other", "disk-full", "disk-failed", "disk-away",
 	// The machine.
 	"no-memory", "guest-ended", "guest-fault", "guest-refused", "guest-silent", "fewer-cpus", "worker-failed", "protocol", "release-old", "state",
 	"unknown",

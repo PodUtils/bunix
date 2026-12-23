@@ -1,0 +1,206 @@
+// SPDX-License-Identifier: 0BSD
+// The page side of the storage choices: it makes the order for the worker of
+// the kernel from the record of the machine and the kept handles, asks for
+// permissions, and keeps the choices in the record. The dialogs are in
+// storage-ui.ts.
+
+import { newId } from "../../disk/src/machine.ts";
+import { faultOf } from "../../mem/src/codes.ts";
+import { forChanges, type DriveUse } from "./limits.ts";
+import type { MachineRecord, Machines } from "./machines.ts";
+import { part, type Release } from "./release.ts";
+import type { Session } from "./session.ts";
+import { allowed, askFor, dropHandle, handleOf, keepHandle, type FolderChoice, type HandleName, type StorageCalls, type StorageChoice, type StorageNote, type StorageOrder } from "./storage.ts";
+
+const MiB = 1048576;
+type FileHandle = FileSystemFileHandle;
+type DirHandle = FileSystemDirectoryHandle;
+
+/** Something that waits for a click of the user, because the browser asks for a permission only then. */
+export interface Waiting {
+	what: HandleName;
+	name: string;
+	handle: FileHandle | DirHandle;
+	write: boolean;
+}
+
+/** Another machine, or nobody, has this name in Linux. */
+export function folderName(wanted: string, others: FolderChoice[]): string {
+	const base = wanted.replace(/[/\0,]/g, "_").replace(/^\.+$/, "_").trim() || "Folder", used = new Set(others.map((f) => f.name));
+	for (let i = 1; ; i++) {
+		const n = i === 1 ? base : `${base} ${i}`;
+		if (!used.has(n)) return n;
+	}
+}
+
+export class StoragePage extends EventTarget {
+	readonly #machines: Machines;
+	/** The newest word of the worker about each thing. */
+	readonly notes = new Map<string, StorageNote>();
+	/** What Linux needs and the browser does not allow yet. */
+	waiting: Waiting[] = [];
+	session: Session | null = null;
+
+	constructor(machines: Machines) {
+		super();
+		this.#machines = machines;
+	}
+
+	get record(): MachineRecord | null {
+		return this.session?.record ?? null;
+	}
+	get choice(): StorageChoice {
+		return this.record?.storage ?? {};
+	}
+
+	/** Listen to a session. Call it once for each. */
+	watch(s: Session): void {
+		this.session = s;
+		this.notes.clear();
+		s.addEventListener("storage", (e) => {
+			if (this.session !== s) return;
+			const n = (e as CustomEvent<StorageNote>).detail;
+			this.notes.set("id" in n ? `${n.what}/${n.id}` : n.what, n);
+			if (n.what === "copy" && n.state === "done" && this.choice.copy) void this.#save({ copy: { ...this.choice.copy, saved: n.saved } });
+			this.dispatchEvent(new CustomEvent("note", { detail: n }));
+		});
+	}
+
+	#changed(): void {
+		this.dispatchEvent(new Event("change"));
+	}
+
+	async #save(change: Partial<StorageChoice>): Promise<void> {
+		const s = this.session!;
+		await s.change({ storage: { ...s.record.storage, ...change } });
+		this.#changed();
+	}
+
+	#ask<K extends keyof StorageCalls>(op: K, ...arg: StorageCalls[K]["arg"] extends undefined ? [] : [StorageCalls[K]["arg"]]): Promise<StorageCalls[K]["result"]> {
+		return this.session!.ask(op, arg[0]) as Promise<StorageCalls[K]["result"]>;
+	}
+
+	// --- the start ----------------------------------------------------------------------
+
+	/**
+	 * The order for the worker at a start. A folder without its permission is
+	 * in it without its handle. Null: the file of the base cannot be used yet,
+	 * so there is nothing to start (`waiting` says it).
+	 */
+	async order(r: MachineRecord, release: Release): Promise<StorageOrder | null> {
+		const c = r.storage ?? {}, p = release.systems[r.system]!, waiting: Waiting[] = [];
+		const get = async <T extends FileHandle | DirHandle>(what: HandleName, name: string, write: boolean): Promise<T | null> => {
+			const handle = await handleOf<T>(r.id, what);
+			if (!handle || await allowed(handle, write)) return handle;
+			waiting.push({ what, name, handle, write });
+			return null;
+		};
+		const base = c.base ? await get<FileHandle>("base", c.base.name, false) : null, copy = c.copy ? await get<DirHandle>("copy", c.copy.folder, true) : null;
+		const folders = [];
+		for (const f of p.folders ? c.folders ?? [] : []) folders.push({ ...f, dir: await get<DirHandle>(`folder/${f.id}`, f.name, !f.readOnly) });
+		this.waiting = waiting;
+		this.#changed();
+		if (c.base && !base) return null;
+		return {
+			limit: c.driveMiB ? forChanges(c.driveMiB, { imageAll: part(release, p.image).bytes, memoryAll: (r.memoryMiB ?? p.memoryMiB) * MiB }) : null,
+			diskBytes: (c.diskGiB ?? 0) * 2 ** 30, base, copy: copy && { dir: copy, about: this.about(r) }, folders, place: p.folders ?? null,
+		};
+	}
+
+	/** What a copy says about its machine. */
+	about(r: MachineRecord): unknown {
+		return { machine: { id: r.id, created: r.created, memoryMiB: r.memoryMiB }, system: r.system, release: r.release };
+	}
+
+	/** After a click: ask for all that waits, and connect it. The result is what still waits. */
+	async allow(): Promise<Waiting[]> {
+		for (const w of [...this.waiting]) {
+			// The browser permits one question for each click, and it gives a folder that has "every visit" at once.
+			if (!await askFor(w.handle, w.write)) continue;
+			this.waiting = this.waiting.filter((x) => x !== w);
+			if (this.session?.machine) await this.#connect(w).catch((e) => this.#log(`${w.what}: ${faultOf(e).detail}`));
+		}
+		this.#changed();
+		return this.waiting;
+	}
+
+	#log(line: string): void {
+		this.dispatchEvent(new CustomEvent("log", { detail: line }));
+	}
+
+	async #connect(w: Waiting): Promise<void> {
+		if (w.what === "base") return this.#ask("storage-base", w.handle as FileHandle);
+		if (w.what === "copy") return this.#ask("storage-copy", { dir: w.handle as DirHandle, about: this.about(this.record!) });
+		const f = this.choice.folders?.find((x) => `folder/${x.id}` === w.what);
+		if (f) await this.#ask("storage-folder", { ...f, dir: w.handle as DirHandle });
+	}
+
+	// --- limits ----------------------------------------------------------------------------
+
+	/** The bytes on the drive of this PC now. */
+	async use(): Promise<{ drive: DriveUse; live: number; diskGiB: number }> {
+		const s = this.session!, r = s.record, image = part(s.release, s.system.image), stats = s.machine?.stats, u = await this.#ask("storage-use");
+		return {
+			drive: {
+				changes: u.used, image: stats?.image?.storeBytes ?? 0, imageAll: image.bytes,
+				memory: await this.#machines.bytesOf(r.id, "ram"), memoryAll: s.memoryMiB * MiB,
+			},
+			live: u.live, diskGiB: Math.round(u.diskBytes / 2 ** 30),
+		};
+	}
+
+	/** Null: no limit. It counts at once. */
+	async setLimit(driveMiB: number | null): Promise<void> {
+		const s = this.session!, all = { imageAll: part(s.release, s.system.image).bytes, memoryAll: s.memoryMiB * MiB };
+		await this.#save({ driveMiB });
+		await this.#ask("storage-limit", driveMiB === null ? null : forChanges(driveMiB, all));
+	}
+
+	/** The size of the disk that Linux sees. It counts from the next restart. */
+	setDisk(diskGiB: number): Promise<void> {
+		return this.#save({ diskGiB });
+	}
+
+	// --- folders ------------------------------------------------------------------------------
+
+	async addFolder(dir: DirHandle, readOnly: boolean): Promise<FolderChoice> {
+		const all = this.choice.folders ?? [], f: FolderChoice = { id: newId().slice(0, 12), name: folderName(dir.name, all), readOnly };
+		await keepHandle(this.record!.id, `folder/${f.id}`, dir);
+		await this.#save({ folders: [...all, f] });
+		await this.#ask("storage-folder", { ...f, dir });
+		return f;
+	}
+
+	/** Linux does not see the folder any more. The files on the PC stay. */
+	async dropFolder(id: string): Promise<void> {
+		await this.#ask("storage-folder-off", id);
+		await this.#save({ folders: (this.choice.folders ?? []).filter((f) => f.id !== id) });
+		await dropHandle(this.record!.id, `folder/${id}`);
+		this.notes.delete(`folder/${id}`);
+	}
+
+	// --- the copy -------------------------------------------------------------------------------
+
+	async setCopy(dir: DirHandle, replace = false): Promise<void> {
+		await keepHandle(this.record!.id, "copy", dir);
+		await this.#save({ copy: { folder: dir.name, saved: null } });
+		await this.#ask("storage-copy", { dir, about: this.about(this.record!), replace });
+	}
+
+	/** Make no more copies. The one in the folder stays. */
+	async dropCopy(): Promise<void> {
+		await this.#ask("storage-copy", null);
+		await this.#save({ copy: null });
+		await dropHandle(this.record!.id, "copy");
+		this.notes.delete("copy");
+	}
+
+	copyNow(): Promise<void> {
+		return this.#ask("storage-copy-now");
+	}
+
+	/** Files that Linux wrote and that are not on the PC yet, or could not be saved. */
+	unsaved(): Promise<string[]> {
+		return this.#ask("storage-sync");
+	}
+}

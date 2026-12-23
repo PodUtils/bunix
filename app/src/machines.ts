@@ -15,6 +15,7 @@
 // cut, and it is removed.
 
 import { newId, type DiskRef } from "../../disk/src/machine.ts";
+import type { StorageChoice } from "./storage.ts";
 import { digestOf, isDigest, parseRelease, type Digest, type Release } from "./release.ts";
 
 export type MachineId = string;
@@ -38,6 +39,8 @@ export interface MachineRecord {
 	refused: Digest | null;
 	/** The size of memory that the user asked for; null: that of the system. */
 	memoryMiB: number | null;
+	/** Limits, the file that it runs from, its copy and its folders (storage.ts). */
+	storage?: StorageChoice;
 	/** How many visits went on from the saved memory, and how many started from the disk. */
 	visits: { resumed: number; started: number };
 	/** What really started, from the guest itself. */
@@ -191,6 +194,17 @@ export class Machines {
 		const out: MachineRecord = { ...r, release: r.previous, previous: null, refused: r.release };
 		await this.save(out);
 		return out;
+	}
+
+	/** Bytes of the files in a directory of a machine. */
+	async bytesOf(id: MachineId, dir: string): Promise<number> {
+		let n = 0;
+		try {
+			for await (const h of ((await (await this.#dir(id)).getDirectoryHandle(dir)) as unknown as { values(): AsyncIterable<FileSystemHandle> }).values()) if (h.kind === "file") n += (await (h as FileSystemFileHandle).getFile()).size;
+		} catch (e) {
+			if (!missing(e)) throw e;
+		}
+		return n;
 	}
 
 	/** Delete a machine. The record goes first: from then on it is not there. */

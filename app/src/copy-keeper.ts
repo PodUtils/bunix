@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: 0BSD
+// When the copy in a folder of the user is brought up to date: after the
+// guest wrote and then was quiet for a while, and in a long work each some
+// minutes. Between two updates is always some time, because a drive has the
+// files of an update only some seconds after it (disk/src/folder-copy.ts).
+
+export interface CopyTimes {
+	/** No write for this long. */
+	quiet: number;
+	/** Between two updates. */
+	least: number;
+	/** Do not wait longer for a quiet guest. */
+	most: number;
+	/** After an error. */
+	retry: number;
+}
+export const COPY_TIMES: CopyTimes = { quiet: 20_000, least: 60_000, most: 10 * 60_000, retry: 60_000 };
+
+export class CopyKeeper {
+	readonly #times: CopyTimes;
+	readonly #run: () => Promise<void>;
+	/** Counts the writes of the guest. */
+	readonly #writes: () => number;
+	readonly #now: () => number;
+	#copied = -1;
+	#seen = -1;
+	#quietSince = 0;
+	#dirtySince = 0;
+	#last = -Infinity;
+	#failed = -Infinity;
+	#busy: Promise<void> | null = null;
+
+	constructor(run: () => Promise<void>, writes: () => number, times: Partial<CopyTimes> = {}, now: () => number = () => performance.now()) {
+		this.#run = run;
+		this.#writes = writes;
+		this.#times = { ...COPY_TIMES, ...times };
+		this.#now = now;
+	}
+
+	/** Look if it is time. Call it each second. */
+	look(): void {
+		const now = this.#now(), n = this.#writes(), t = this.#times;
+		if (n !== this.#seen) {
+			this.#seen = n;
+			this.#quietSince = now;
+		}
+		if (n === this.#copied) {
+			this.#dirtySince = 0;
+			return;
+		}
+		this.#dirtySince ||= now;
+		if (this.#busy || now - this.#last < t.least || now - this.#failed < t.retry) return;
+		if (now - this.#quietSince >= t.quiet || now - this.#dirtySince >= t.most) void this.now().catch(() => {});
+	}
+
+	/** Bring it up to date now. An update that runs counts, if nothing was written since its start. */
+	async now(): Promise<void> {
+		if (this.#busy) {
+			await this.#busy.catch(() => {});
+			if (this.#copied === this.#writes()) return;
+		}
+		const n = this.#writes();
+		this.#busy = this.#run();
+		try {
+			await this.#busy;
+			this.#copied = n;
+			this.#dirtySince = 0;
+			this.#last = this.#now();
+		} catch (e) {
+			this.#failed = this.#now();
+			throw e;
+		} finally {
+			this.#busy = null;
+		}
+	}
+}

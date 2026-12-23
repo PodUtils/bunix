@@ -66,6 +66,7 @@
 	<span id="s-mem" title="Memory that Linux uses now, and memory that it gave back to this PC"></span>
 	<span id="s-disk" title="Space that Linux takes on the drive of this PC"></span>
 	<button id="s-net" class="link" title="Set the relay"></button>
+	<button id="s-copy" class="link" hidden></button>
 	<span class="space"></span>
 	<button id="m-desktop" class="link" hidden>Start desktop</button>
 	<button id="m-save" class="link">Save to a file</button>
@@ -80,7 +81,8 @@
 		<li><button data-do="save">Save to a file</button><span>All files and programs, as one file.</span></li>
 		<li><button data-do="open">Open a saved Linux</button><span>It replaces the Linux of this browser.</span></li>
 		<li><button data-do="relay">Internet settings</button><span>How Linux gets to the internet.</span></li>
-		<li><button data-do="memory">Memory</button><span>More of it for large programs.</span></li>
+		<li><button data-do="memory">Memory and storage</button><span>How much of this PC Linux may use.</span></li>
+		<li><button data-do="folders">Folders and copies</button><span>Folders of this PC in Linux, and a copy on another drive.</span></li>
 		<li><button data-do="restart">Restart Linux</button><span>Programs that run end. Files stay.</span></li>
 		<li><button data-do="install" hidden>Install as an app</button><span hidden>Linux gets a window of its own.</span></li>
 		<li><button data-do="erase" class="danger">Erase and start new</button><span>Deletes this Linux with all its files.</span></li>
@@ -98,13 +100,48 @@
 	<p class="row"><button id="relay-ok" class="main">Use it</button> <button value="close" class="plain">Cancel</button></p>
 </dialog>
 
-<dialog id="d-memory">
-	<h2>Memory for Linux</h2>
-	<p id="memory-text"></p>
-	<label for="memory">Memory</label>
-	<select id="memory"></select>
-	<p class="quiet">Linux restarts now. Programs that run end. Your files stay.</p>
-	<p class="row"><button id="memory-ok" class="main">Restart Linux</button> <button value="close" class="plain">Cancel</button></p>
+<dialog id="d-storage">
+	<h2>Memory and storage</h2>
+	<h3>Memory</h3>
+	<p>Linux takes only what its programs use, up to this size. <span id="st-pc"></span></p>
+	<p><label for="st-memory">At most</label> <select id="st-memory"></select> <input id="st-memory-own" type="number" min="256" max="3584" step="16" aria-label="Memory in MB" hidden></p>
+	<p id="st-advice" class="quiet"></p>
+	<h3>Space on the drive of this PC</h3>
+	<div id="st-bar" class="bar" aria-hidden="true"></div>
+	<ul id="st-parts" class="parts"></ul>
+	<p id="st-sum"></p>
+	<p><label><input id="st-any" type="radio" name="st-limit"> No limit, until the drive is almost full</label></p>
+	<p><label><input id="st-most" type="radio" name="st-limit"> At most</label> <input id="st-drive" type="number" step="0.5" aria-label="Limit in GB"> GB. <span id="st-least" class="quiet"></span></p>
+	<h3>Size of the disk in Linux</h3>
+	<p><input id="st-disk" type="number" step="1" aria-label="Size of the disk in GB"> GB. <span class="quiet">Linux shows this number. It takes no space on this PC until Linux writes. It can only grow.</span></p>
+	<p id="st-bad" class="bad" role="alert"></p>
+	<p class="quiet">A new size of the memory or of the disk needs a restart of Linux. Programs that run end. Your files stay.</p>
+	<p class="row"><button id="st-ok" class="main">Use it</button> <button value="close" class="plain">Cancel</button></p>
+</dialog>
+
+<dialog id="d-folders">
+	<h2>Folders and copies</h2>
+	<h3>Folders of this PC in Linux</h3>
+	<ul id="fo-list" class="folders"></ul>
+	<p id="fo-none" class="quiet"></p>
+	<p id="fo-read-row"><label><input id="fo-read" type="checkbox"> Linux may only read the next folder that I add</label></p>
+	<p class="row"><button id="fo-add">Add a folder</button> <button id="fo-allow" hidden>Connect</button></p>
+	<details><summary>What does not work in such a folder</summary>
+		<ul>
+			<li>All files belong to you and have the same rights. chmod, chown and touch with a time change nothing.</li>
+			<li>There are no links. The browser also does not let Linux make a folder ".git" there: keep repositories in the home folder of Linux.</li>
+			<li>Many small files are slow. Build programs and keep databases in the home folder of Linux.</li>
+			<li>A change that another program makes shows after a second.</li>
+		</ul>
+	</details>
+	<div id="fo-copies">
+		<h3>A copy of this Linux in a folder</h3>
+		<p>Pick a folder on another drive, a USB stick or OneDrive. The page writes what is new after you stopped working for a short time. The copy has all your files, passwords and keys, and it opens on another PC.</p>
+		<p id="fo-copy-state" class="quiet"></p>
+		<p class="row"><button id="fo-copy">Pick a folder</button> <button id="fo-copy-now" hidden>Copy now</button> <button id="fo-copy-stop" hidden>Stop copying</button></p>
+	</div>
+	<p id="fo-say" class="bad" role="alert"></p>
+	<p class="row"><button value="close" class="plain">Close</button></p>
 </dialog>
 
 <dialog id="d-save">

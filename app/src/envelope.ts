@@ -19,6 +19,7 @@
 
 import { exportDisk } from "../../disk/src/image.ts";
 import type { SegDisk } from "../../disk/src/disk.ts";
+import type { Source } from "../../disk/src/moment.ts";
 import { CodedError } from "../../mem/src/codes.ts";
 import type { CachedImage } from "../../mem/src/image.ts";
 import type { MachineId } from "./machines.ts";
@@ -64,7 +65,7 @@ async function first(h: Head): Promise<Uint8Array<ArrayBuffer>> {
 }
 
 /** Write the machine to a file, from the kernel's worker, while Linux runs. The disk is that of one moment. */
-export async function saveTo(o: SaveOrder, disk: SegDisk, image: CachedImage | null, onProgress: (done: number, all: number) => void): Promise<void> {
+export async function saveTo(o: SaveOrder, disk: SegDisk | Source, image: CachedImage | null, onProgress: (done: number, all: number) => void): Promise<void> {
 	const system = o.head.release.systems[o.head.system]!, whole = o.parts && image, small = o.parts ?? [];
 	if (whole && !image.store.complete) throw new CodedError("content-offline", "the image is not complete yet");
 	const sections: Head["sections"] = [...small.map((s) => ({ part: s.digest, files: s.files.map(([f, b]): [string, number] => [f, b.byteLength]) })), ...(whole ? [{ part: system.image, files: [[WHOLE, image.size]] as [string, number][] }] : []), { disk: "pack" }];

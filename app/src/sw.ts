@@ -98,7 +98,7 @@ sw.addEventListener("message", (e) => { if (e.data === "take-over") void sw.skip
 const PAGE = /\/p\/[0-9a-f]+\/[^/]+$/;
 const RUNTIME = /\/c\/[0-9a-f]{64}\/[^/]+\.js$/;
 async function runtime(r: Request): Promise<Response> {
-	const hit = await (await caches.open("bunix-content")).match(r.url);
+	const hit = await (await caches.open("bunix-parts")).match(r.url);
 	return hit ?? isolated(await fetch(r));
 }
 

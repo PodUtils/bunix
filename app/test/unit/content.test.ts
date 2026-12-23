@@ -18,7 +18,7 @@ test("what a machine or the page needs stays, and only the rest goes", async () 
 	}
 	const store = await root.getDirectoryHandle("c", { create: true });
 	for (const d of [old.release.systems.test!.image, "f".repeat(64)]) await store.getDirectoryHandle(d, { create: true });
-	const needed = new Set([now.name, ...Object.keys(now.release.parts)]), gone = await c.collect(needed);
+	const needed = new Set([now.name, ...Object.keys(now.release.parts)]), gone = await c.collect(async () => needed);
 	assert.deepEqual(gone.sort(), [old.name, old.release.systems.test!.kernel, "f".repeat(64)].sort());
 	// Both packs of the build are still here (the old page kept only the last one).
 	for (const d of now.release.systems.test!.packs) assert.ok(await c.has(part(now.release, d)));
@@ -67,4 +67,24 @@ test("a kernel with wrong bytes is not used, and the right one of a second answe
 	assert.equal(n, 2);
 	n = 0;
 	await assert.rejects(c(get(9)).wasm(p), { code: "content-damaged" });
+});
+
+test("a part is used only with its hash, also a single file of it", async () => {
+	const r = await release(), p = part(r.release, r.release.systems.test!.runtime), sent: string[] = [], wrong = new Map([...r.files].map(([k, b]) => [k, new Uint8Array(b.length)]));
+	await assert.rejects(content(wrong, { sent }).bytes(p, "codec.wasm"), { code: "content-damaged" });
+	assert.equal(sent.length, 2, "asked again without the HTTP cache");
+	const caches = new MemCaches(), c = content(r.files, { caches });
+	assert.match(new TextDecoder().decode(await c.bytes(p, "codec.wasm")), /runtime 1$/);
+	assert.ok(await content(new Map(), { caches }).has(p), "it is kept");
+	await assert.rejects(c.bytes(p, "other.js"), { code: "content-missing" });
+});
+
+test("a clean-up removes nothing while an import looks for its parts", async () => {
+	const r = await release(), c = content(r.files), p = part(r.release, r.release.systems.test!.kernel);
+	await c.keep(p);
+	await c.hold(async () => {
+		assert.deepEqual(await c.collect(async () => new Set()), []);
+		assert.ok(await c.has(p));
+	});
+	assert.deepEqual(await c.collect(async () => new Set()), [p.digest]);
 });

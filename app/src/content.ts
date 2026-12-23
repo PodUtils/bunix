@@ -8,12 +8,17 @@
 
 import { CodedError } from "../../mem/src/codes.ts";
 import { storageRoot } from "../../mem/src/files.ts";
-import { contentPath, digestOf, isPiece, parseRelease, type Digest, type Named, type Release } from "./release.ts";
+import { contentPath, digestOf, isDigest, isFileName, isPiece, parseRelease, type Digest, type Named, type Release } from "./release.ts";
 
-export const CACHE = "bunix-content";
+/** Only this class puts something in here, after a comparison with its hash. sw.ts reads it. */
+export const CACHE = "bunix-parts";
+/** An import holds it with others, and a clean-up alone: so nothing goes between the look for a part and its use. */
+const LOCK = "bunix-content";
 export const BUCKET = "web-disk";
 /** The chunk stores of the images, in the bucket: under the hash of the list of the chunks (Part.tree). */
 export const imageDir = (tree: Digest): string => `c/${tree}`;
+/** The directory of the kept chunks of an image. */
+export const placeOf = (p: Named): string => imageDir(p.tree ?? p.digest);
 
 export interface ContentOptions {
 	/** The address of the page. */
@@ -25,6 +30,9 @@ export interface ContentOptions {
 	/** The root of the storage bucket. */
 	root?: () => Promise<FileSystemDirectoryHandle>;
 }
+
+/** Name, bytes, type. */
+type Loaded = [string, ArrayBuffer, string];
 
 const digestIn = (url: string): Digest | null => /\/c\/([0-9a-f]{64})\/[^/]+$/.exec(url)?.[1] ?? null;
 
@@ -45,12 +53,21 @@ export class Content {
 
 	/** The name of a file in the cache. It does not depend on the place. */
 	#key(d: Digest, file: string): string {
+		// A part of a path in a name would be the place of another part.
+		if (!isDigest(d) || !isFileName(file)) throw new CodedError("content-damaged", `the name ${file} in the part ${d}`);
 		return new URL(contentPath(d, file), this.page).href;
 	}
 
 	/** The kept copy of a file. */
 	async kept(d: Digest, file: string): Promise<Response | undefined> {
 		return (await this.#caches.open(CACHE).catch(() => null))?.match(this.#key(d, file));
+	}
+
+	/** A file at the top of the site. Mirrors do not have it: only the site says what it publishes. */
+	async top<T>(name: string): Promise<T> {
+		const r = await this.#fetch(new URL(name, this.page), { cache: "no-cache" });
+		if (!r.ok) throw new CodedError("content-missing", `${name}: HTTP ${r.status}`);
+		return await r.json() as T;
 	}
 
 	/** Ask each place for a file. Its bytes are not checked here. */
@@ -117,14 +134,18 @@ export class Content {
 		return module;
 	}
 
-	/** The bytes of one small file: the kept copy, or from the site. */
+	/** The bytes of one small file of a part whose hash is right. The part is kept, if there is space. */
 	async bytes(p: Named, file: string): Promise<ArrayBuffer> {
-		return (await this.kept(p.digest, file) ?? await this.#get(p.digest, file)).arrayBuffer();
+		const have = await this.kept(p.digest, file);
+		if (have) return have.arrayBuffer();
+		const files = await this.#load(p), b = files.find(([f]) => f === file)?.[1];
+		if (!b) throw new CodedError("content-missing", `${p.role} ${p.digest} has no ${file}`);
+		await this.#store(p, files).catch(() => {});
+		return b;
 	}
 
-	/** Whether a part is here or can be fetched now. */
+	/** Whether the site has the first file of a part now. */
 	async reachable(p: Named): Promise<boolean> {
-		if (p.role !== "image" && await this.has(p)) return true;
 		return this.#get(p.digest, p.files[0]!, { method: "HEAD" }).then(() => true, () => false);
 	}
 
@@ -136,21 +157,39 @@ export class Content {
 
 	/** Keep a part. The hash is compared first: a file with wrong bytes is not kept, and the caller hears of it. */
 	async keep(p: Named): Promise<void> {
-		if (await this.has(p)) return;
-		const files: [string, ArrayBuffer, string][] = [];
+		if (!(await this.has(p))) await this.#store(p, await this.#load(p));
+	}
+
+	/** All files of a part from the site or a mirror. After wrong bytes they are asked for one time without the HTTP cache. */
+	async #load(p: Named, cache: RequestCache = "force-cache"): Promise<Loaded[]> {
+		const files: Loaded[] = [];
 		for (const f of p.files) {
-			const r = await this.#get(p.digest, f, { cache: "force-cache" });
+			const r = await this.#get(p.digest, f, { cache });
 			files.push([f, await r.arrayBuffer(), r.headers.get("content-type") ?? "application/octet-stream"]);
 		}
-		if (await partDigest(files.map(([f, b]) => [f, b])) !== p.digest) throw new CodedError("content-damaged", `${p.role} ${p.digest}`);
+		if (await partDigest(files.map(([f, b]) => [f, b])) === p.digest) return files;
+		if (cache !== "reload") return this.#load(p, "reload");
+		throw new CodedError("content-damaged", `${p.role} ${p.digest}`);
+	}
+	async #store(p: Named, files: Loaded[]): Promise<void> {
 		for (const [f, b, type] of files) await this.#keep(p.digest, f, b, type);
 	}
 
+	/** Nothing is removed while `work` runs. */
+	hold<T>(work: () => Promise<T>): Promise<T> {
+		return navigator.locks.request(LOCK, { mode: "shared" }, work) as Promise<T>;
+	}
+
 	/**
-	 * Remove each copy that nobody names: `needed` has the names of all
-	 * releases and parts of all machines and of the page.
+	 * Remove each copy that nobody names. `names` gives the names of all
+	 * releases and parts of all machines and of the page. It is asked when no
+	 * other tab can take a part into use; while one does, nothing is removed.
 	 */
-	async collect(needed: ReadonlySet<Digest>): Promise<Digest[]> {
+	async collect(names: () => Promise<ReadonlySet<Digest>>): Promise<Digest[]> {
+		return await navigator.locks.request(LOCK, { ifAvailable: true }, async (l) => (l ? this.#collect(await names()) : []));
+	}
+
+	async #collect(needed: ReadonlySet<Digest>): Promise<Digest[]> {
 		const gone = new Set<Digest>(), c = await this.#caches.open(CACHE);
 		for (const k of await c.keys()) {
 			const d = digestIn(k.url);

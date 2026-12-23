@@ -215,10 +215,8 @@ export class App {
 		try {
 			const kept = await Promise.allSettled([system.kernel, system.runtime, ...system.packs].map((d) => this.content.keep(part(release, d))));
 			for (const k of kept) if (k.status === "rejected") this.note(`a part is not kept: ${faultOf(k.reason).code}: ${faultOf(k.reason).detail}`);
-			const needed = await this.machines.needs();
-			if (this.newest) for (const d of [this.site.release, ...names(this.newest)]) needed.add(d);
 			// Without the release of the site nobody knows what the page still needs.
-			const gone = this.newest ? await this.content.collect(needed) : [];
+			const gone = this.newest ? await this.content.collect(async () => new Set([...await this.machines.needs(), this.site.release, ...names(this.newest)])) : [];
 			this.note(`the parts for a start without internet are kept${gone.length ? `; ${gone.length} old ones are gone` : ""}`);
 		} catch (e) {
 			this.note(`the parts are not kept: ${faultOf(e).code}: ${faultOf(e).detail}`);

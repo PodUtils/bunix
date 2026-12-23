@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: 0BSD
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { abiOf, layeredIn, onImage, parseRelease, partsOf, selectionFor, withSelection, type Digest, type Release } from "../../src/release.ts";
+import { abiOf, layeredIn, selectionFor, withSelection } from "../../systems/layers.ts";
+import { onImage, parseRelease, partsOf, type Digest, type Release } from "../../src/release.ts";
 import { release } from "./fakes.ts";
 
 test("a machine gets the new kernel, and keeps its image with all that belongs to it", async () => {
@@ -68,7 +69,7 @@ test("a machine gets the layers of one selection, and nothing of the others", as
 	assert.equal(selectionFor(p, []), null);
 	assert.equal(selectionFor(p, ["office"]), null, "a part of a selection has no layers");
 	assert.deepEqual(selectionFor(p, ["python", "office", "desktop"])!.features, ["desktop", "office"]);
-	const f = (packages: string[]) => ({ group: "daily" as const, needs: [], packages, packs: [], bytes: 0, space: 0, seconds: 0 }), only = (id: string) => selectionFor({ ...p, features: { desktop: f(["a"]), code: f(["a"]), [id]: f([]) } }, ["desktop", "code"])!.features;
+	const f = (packages: string[]) => ({ group: "daily" as const, needs: [], packages, layer: null, packs: [], bytes: 0, space: 0, seconds: 0 }), only = (id: string) => selectionFor({ ...p, features: { desktop: f(["a"]), code: f(["a"]), [id]: f([]) } }, ["desktop", "code"])!.features;
 	assert.deepEqual([only("desktop"), only("code")], [["desktop"], ["code"]], "what no package manager can install must be in the layers");
 	const one = withSelection(site, "test", selectionFor(p, ["desktop"])), s = one.systems.test!;
 	parseRelease(JSON.stringify(one));
@@ -102,4 +103,15 @@ test("a list of layers that is not one is refused", async () => {
 		assert.throws(() => parseRelease(JSON.stringify({ ...site, systems: { test: { ...p, selections: [{ features: ["x"], layers, golden: null }] } } })), { code: "content-damaged" });
 		assert.throws(() => parseRelease(JSON.stringify({ ...site, systems: { test: { ...p, layers } } })), { code: "content-damaged" });
 	}
+});
+
+test("an updated base with the same layers preserves the existing writable disk base", async () => {
+	const before = withLayers((await release({ image: "old base" })).release);
+	const old = withSelection(before, "test", before.systems.test!.selections![0]!);
+	const after = withLayers((await release({ kernel: "new kernel", image: "new base" })).release);
+	const updated = onImage(after, old, "test"), system = updated.systems.test!;
+	assert.equal(system.kernel, after.systems.test!.kernel);
+	assert.equal(system.image, before.systems.test!.image);
+	assert.deepEqual(system.layers, [L(1), L(2)]);
+	for (const d of system.layers!) assert.deepEqual(updated.parts[d], old.parts[d]);
 });

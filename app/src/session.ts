@@ -87,7 +87,7 @@ export class Session extends EventTarget {
 		this.#net = host.makeWorker(new URL("net-worker.js", o.base), "net");
 		this.#net.onmessage = ({ data }: MessageEvent<NetReport>) => this.#emit("net", (this.net = data));
 		this.setRelay(o.relay);
-		this.#ends = [host.view.onChange(this.#onView), host.every(2000, () => void this.#watch())];
+		this.#ends = [host.view.onChange(this.#onView), host.every(500, () => void this.#watch())];
 	}
 
 	#emit(type: string, detail?: unknown): void {

@@ -30,19 +30,20 @@ function plan(x: Bench): { system: string; release: Release; p: System } {
 	throw new Error("the site has no selection: build it with LAYERS");
 }
 
-const make = (t: Tab, o: { release: Release; system: string }): Promise<string> => t.p.evaluate(async ({ release, system }) => {
-	const { machines } = (globalThis as never as { bunix: { machines: { create(x: object): Promise<{ id: string }>; made(r: object): Promise<unknown> } } }).bunix, r = await machines.create({ release, system });
-	await machines.made(r);
-	return r.id;
+/** Make a machine with this release and start it, as the page does with that of the site. */
+const make = (t: Tab, o: { release: Release; system: string }): Promise<void> => t.p.evaluate(({ release, system }) => {
+	const { bunix } = globalThis as never as { bunix: { newest: Release; first(system: string): Promise<void> } };
+	bunix.newest = release;
+	void bunix.first(system);
 }, o);
 
 /** A new machine that runs on layers. */
 async function first(x: Bench): Promise<{ t: Tab; id: string; ids: string; p: System; system: string }> {
 	const { release, system, p } = plan(x), t = await x.tab(NO_PICKER);
 	await t.waitView("setup");
-	const id = await make(t, { release, system });
-	await t.p.goto(`${x.s.url}?m=${id}`);
+	await make(t, { release, system });
 	await t.waitRunning(240_000);
+	const id = await t.p.evaluate("bunix.record.id") as string;
 	const ids = await t.must(IDS);
 	x.eq(ids.split("\n").length, p.layers!.length, `the layers in the guest: ${ids}`);
 	x.note(`${p.layered!.join("+")}: ${p.layers!.length} layers`);
@@ -115,13 +116,14 @@ await main({
 	missing: { async run(x) {
 		const { release, system, p } = plan(x), t = await x.tab(), top = p.layers!.at(-1)!;
 		await t.waitView("setup");
-		const id = await make(t, { release, system });
 		x.s.refuse = (path) => path.startsWith(`/c/${top}/`);
-		await t.p.goto(`${x.s.url}?m=${id}`);
+		await make(t, { release, system });
 		const said = await problem(t);
 		x.match(said, /^problem: [^]*content-(missing|offline)/, `a start without a layer: ${said}`);
 		x.s.refuse = () => false;
-		await t.p.goto(`${x.s.url}?m=${id}`);
+		await t.p.goto(x.s.url);
+		await t.waitView("setup");
+		await make(t, { release, system });
 		await t.waitRunning(240_000);
 		x.eq((await t.must(IDS)).split("\n").length, p.layers!.length, "the layers when the site has them again");
 	} },

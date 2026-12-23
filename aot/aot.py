@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: 0BSD
+"""Compile aarch64 ELF files to a pack.
+usage: aot.py [--profile FILE[:WEIGHT]]... [--words N] [-j N] [--llvm DIR] -o DIR ELF...
+With profiles (run.mjs --profile), only the code that ran. The pack is
+DIR/pack.wasm, with its index in a custom section."""
+
+import argparse
+import os
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from a64aot.cfg import Image            # noqa: E402
+from a64aot.elf import Elf              # noqa: E402
+from a64aot.module import Module, Options   # noqa: E402
+from a64aot.profile import Profile      # noqa: E402
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--words", type=int, metavar="N", help="with a profile: only the N words that ran most often")
+    p.add_argument("elf", nargs="+")
+    p.add_argument("-o", dest="out", required=True)
+    p.add_argument("--llvm", default=os.environ.get("LLVM", ""))
+    p.add_argument("--no-windows", action="store_true")
+    p.add_argument("--no-walk", action="store_true")
+    p.add_argument("--no-chase", action="store_true")
+    p.add_argument("--inline", action="store_true")
+    p.add_argument("--no-hints", action="store_true")
+    p.add_argument("--profile", action="append", default=[])
+    p.add_argument("--keep", action="store_true")
+    p.add_argument("--workload", default="", help="a name for what the pack is for, such as boot,shell")
+    p.add_argument("-j", dest="jobs", type=int, default=2)
+    p.add_argument("--test", action="store_true", help="a runtime that polls often, for lockstep with --chaos")
+    p.add_argument("-g", dest="debug", action="store_true")
+    a = p.parse_args()
+    o = Options()
+    o.windows, o.inline = not a.no_windows, a.inline
+    o.hints = not a.no_hints
+    o.keep, o.jobs = a.keep, a.jobs
+    o.debug, o.walk, o.chase = a.debug, not a.no_walk, not a.no_chase
+    o.test, o.workload = a.test, a.workload
+    t = time.time()
+    prof = Profile(a.profile) if a.profile else None
+    images = [Image(Elf(e)) for e in a.elf]
+    least = 0
+    if prof:
+        if not any(i.weigh(prof) for i in images):
+            sys.exit("no word of the profile is in these files")
+        runs = sorted((n for i in images for n in i.weigh(prof).values()), reverse=True)
+        if a.words and len(runs) > a.words:
+            least = runs[a.words]
+        hot = [n for n in runs if n > least]
+        print(f"{len(runs)} words ran, {len(hot)} ran more than {least:.0f} times: {100 * sum(hot) / sum(runs):.2f}% of the time")
+    units = []
+    for img, e in zip(images, a.elf):
+        funcs = img.select(least) if prof else list(img.funcs.values())
+        if len(a.elf) > 1:
+            print(f"{e}: {len(funcs)} of {len(img.funcs)} functions", flush=True)
+        if funcs:
+            units.append((img, funcs))
+    m = Module(units, o)
+    n = m.build(a.out, a.llvm)
+    words, funcs = m.words(), sum(len(u.funcs) for u in m.units)
+    print(f"{funcs} functions, {words} words, {n} bytes, {n / words:.1f} bytes/word, {time.time() - t:.1f} s")
+
+
+main()

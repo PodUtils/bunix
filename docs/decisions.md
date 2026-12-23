@@ -35,6 +35,9 @@ the superseded ones. A ruling stays in force until a later one replaces it.
 | 2026-12-23 | bunix | The product has its own public repository, 0BSD, with the conventions of the other repositories of `PodUtils`. |
 | 2026-12-23 | Own browser | The product may ship a browser of its own if that is better than following the changes of the browsers. |
 | 2026-12-23 | Publishing | Public sites and releases of `bunix` are approved in advance. |
+| 2026-12-23 | Address | The site is at `https://bunix.ajam.dev`, a Cloudflare Worker with static files. No credential of Cloudflare is in GitHub. |
+| 2026-12-23 | Other systems | podos gets a BSD kernel later, and users can get Ubuntu, Arch and others. No part may be fixed to Debian or to Linux. |
+| 2026-12-23 | Release `testing` | Until the first beta, temporary files are in one prerelease with the tag `testing`. Its files can be replaced. |
 
 ## Calls made without a ruling
 
@@ -47,6 +50,7 @@ the superseded ones. A ruling stays in force until a later one replaces it.
 | 2026-12-23 | C5 | The disk format has its own code and not the crate `vm-state` of podos: that crate saves the state of a stopped machine by the rename of a directory, and the storage of a browser has no durable rename and needs a flush for each guest flush. |
 | 2026-12-23 | C6 | The benchmark has its own harness and not `pod-trial` of podcrates: the harness must run inside Node on Linux and Windows and drive a browser. It takes the ideas of the record, the limits and the check of leftovers. |
 | 2026-12-23 | C7 | The watchers, the record checker and the issue sync come from `PodUtils/podcrates` v0.95.0 (`2528c0406beccbebde611a033a9c2f81626c0f09`). |
+| 2026-12-23 | C8 | `inputs.lock.json` is the one place for inputs from outside, and `package-lock.json` for npm packages. |
 
 ## Superseded
 

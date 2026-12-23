@@ -120,11 +120,37 @@ key.
 ## Pins
 
 * Actions of a workflow: by full commit SHA, with the version in a comment.
-* `PodUtils/podcrates`: the tag and commit in `scripts/session-start.sh`,
-  `crates/bunix-todo/Cargo.toml` and `.github/workflows/issue-sync.yml`.
-  Raise the three together.
-* The SDK and the kernel of unkernel, podos, and each tool of the build: a
-  commit or a SHA-256 digest in one file at the root (`T-003`).
+* npm packages: `package-lock.json`, one for all parts.
+* All other inputs: `inputs.lock.json`. It names the source of the SDK, podos,
+  podcrates, zig, and the kernel and the image with their SHA-256.
+  `scripts/inputs.mjs` fetches and checks them. The tag of podcrates is also
+  in `scripts/session-start.sh`, `crates/bunix-todo/Cargo.toml`, `Cargo.lock`
+  and `.github/workflows/issue-sync.yml`; `scripts/check.sh inputs` fails
+  when they differ.
+
+### The release `testing`
+
+Until the first beta, the kernel, the image and their side files come from
+the release `testing` of this repository. Its files can be replaced (the
+owner, 2026-12-23). To replace some of them:
+
+1. Put the new files into an empty directory. Change `SOURCES.md` when the
+   source is a different one, and add the source archive.
+2. Run `node scripts/inputs.mjs put DIR`. It scans the files for private
+   names, uploads them, and writes the new sums into `inputs.lock.json`.
+3. Commit and push `inputs.lock.json` at once. An older commit cannot build
+   from replaced files.
+
+## The tests
+
+* `scripts/test.sh` runs what needs no kernel: types across the parts, unit
+  tests, the simulator of the disk, the disk in Chromium. `ci.yml` runs it on
+  each push.
+* `site.yml` builds the site from the pinned inputs, runs some end-to-end
+  tests, and starts the packed site with `scripts/live-test.mjs`: start, a
+  file, the network, sleep, wake, a new visit.
+* `pages.yml` publishes the tested site each day, and runs the same test on
+  the public address in Chrome and in Edge on Windows.
 
 ## A release
 

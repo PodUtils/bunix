@@ -17,6 +17,8 @@ and keep their licences.
 | The JavaScript SDK of unkernel | MIT, Copyright (c) 2026 Pooya Parsa | <https://github.com/pithings/unkernel> |
 | xterm.js and its add-ons `fit` and `serialize` | MIT | <https://github.com/xtermjs/xterm.js> |
 
+| wland, only in the test page of the desktop | MPL-2.0 AND MIT | <https://github.com/pithings/wland> |
+
 The build keeps the licence comments of these files in the scripts.
 
 ## Binary files of a release or a site

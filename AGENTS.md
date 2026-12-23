@@ -22,6 +22,7 @@ This repository has the product in the page:
 | aot/ | The translator: guest code translated before it runs ("packs") |
 | bench/ | The benchmark that each speed and memory claim comes from |
 | sdk/ | The patches for the JavaScript SDK of unkernel |
+| deploy/ | The public site: the Worker and the script that publishes it |
 
 Each part works alone with the SDK of upstream. A part that is late or
 fails does not stop the product.

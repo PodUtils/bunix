@@ -7,7 +7,7 @@ The repository: skeleton, move of the code, and CI.
 **Milestone:** M0
 **Priority:** P1
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -33,6 +33,12 @@ history for credentials.
 sh scripts/check.sh all
 ```
 
+## Done
+
+2026-12-23. `sh scripts/check.sh all HEAD` passes, and the workflows ci,
+secrets and issue-sync are green on `main`. The scan of the history finds a
+planted key.
+
 # T-002: Move the code of the product here with its history
 
 **Source:** The owner (2026-12-23)
@@ -40,7 +46,7 @@ sh scripts/check.sh all
 **Milestone:** M0
 **Priority:** P1
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -72,6 +78,13 @@ git log --follow --oneline disk/src/disk.ts
 sh scripts/check.sh all
 ```
 
+## Done
+
+2026-12-23. The history of app, disk, mem, net, desktop, aot and bench is
+on `main` with the authors and dates of each commit. `sh scripts/check.sh all
+HEAD` passes, and `git log --follow --oneline disk/src/disk.ts` shows the first
+commit of the file.
+
 # T-003: CI for the parts: types, unit tests, the disk simulator, tests in Chromium
 
 **Source:** Skeleton (2026-12-23)
@@ -79,7 +92,7 @@ sh scripts/check.sh all
 **Milestone:** M0
 **Priority:** P1
 **Effort:** M
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -91,17 +104,17 @@ simulator of crashes and tests in a real browser, and no push runs them.
 * Read: the tests need Node 24, zig 0.16, a Chromium, and the source of
   unkernel at its pin for the types of the SDK.
 * The tests of the whole page also need the kernel and the image (`T-004`).
-* Not measured: the time of the tests on a runner of GitHub.
+* Built: `scripts/test.sh`, `.github/workflows/ci.yml`,
+  `.github/workflows/site.yml` and `scripts/live-test.mjs`.
 
 ## Approach
 
-1. One lock file for the npm packages of the build and the tests, and one file
-   with the pins of unkernel, zig and Chromium.
-2. Quick jobs on each push: types, unit tests of each part, the simulator
-   with a fixed seed and a fixed number of cases, the checks of the disk in
-   headless Chromium.
-3. A job with a small set of the end-to-end tests when `T-004` is done.
-4. Long tests (kills, planted faults, many seeds) each night.
+1. Quick jobs on each push: types, unit tests of each part, the simulator with
+   a fixed seed, the checks of the disk in Chromium.
+2. The site from the pinned inputs, with a small set of the end-to-end tests.
+3. Long tests (kills, planted faults, many seeds) each night.
+4. The tests of aot/ against the reference interpreter. They need a build of
+   `kwemu`.
 
 ## Prove
 
@@ -110,7 +123,3 @@ node --test disk/test/*.test.ts
 node disk/test/sim.ts --cases 300 --first 1
 gh run list --workflow ci.yml --limit 1
 ```
-
-## Start condition
-
-`T-002` is done.

@@ -11,8 +11,9 @@ the guest are emulated.
 
 ## Status
 
-**In work. There is no release and no public page.** The code of the
-product moves into this repository now, with its history (`T-002`).
+**In work: there is no release.** All that is public now is for tests.
+Paths, names and formats change without a migration until the first beta
+([docs/before-beta.md](docs/before-beta.md)).
 [TODO/PROGRESS.md](TODO/PROGRESS.md) has the state and the order of the
 work.
 
@@ -72,19 +73,30 @@ of 7 runs, the kernel of upstream without our translator):
 
 ## Try it
 
-There is no page to open before the first beta (`T-006`). A release will be
-an archive of static files with a small server script: unpack, run, open
-`http://localhost:8080/`.
+The test site is <https://bunix.ajam.dev>. Do not keep anything in it that
+you need: an update can make a machine unusable. The first start gets about
+50 MB.
+
+A release will be an archive of static files with a small server script:
+unpack, run, open `http://localhost:8080/` (`T-005`).
 
 ## Build it
 
-The build needs the code of `T-002` and the kernel and image of podos
-(`T-004`). [docs/maintenance.md](docs/maintenance.md) gives the procedures.
-The checks of the repository run now:
+On Linux (x86-64) with git, Node 24 and `patch`:
 
 ```sh
-sh scripts/check.sh
+sh scripts/setup.sh npm unkernel zig site chromium   # each input is pinned
+. ./scripts/cloud-env.sh
+sh app/build.sh all                                  # the site is in app/dist
+node app/serve.ts                                    # http://localhost:8080/
+sh scripts/test.sh all                               # tests that need no kernel
+node scripts/live-test.mjs http://localhost:8080/ "$CHROME"
 ```
+
+`inputs.lock.json` names each input from outside: the source of the SDK, the
+kernel and the image of podos, and the compiler. Each part has a README:
+[app](app/README.md), [disk](disk/README.md), [mem](mem/README.md),
+[net](net/README.md), [bench](bench/README.md).
 
 ## Report a fault
 
@@ -97,6 +109,7 @@ read [SECURITY.md](SECURITY.md).
 
 * [AGENTS.md](AGENTS.md)
 * [docs/design.md](docs/design.md)
+* [docs/before-beta.md](docs/before-beta.md)
 * [docs/hosting.md](docs/hosting.md)
 * [docs/HANDOFF.md](docs/HANDOFF.md)
 * [docs/decisions.md](docs/decisions.md)

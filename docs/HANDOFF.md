@@ -2,9 +2,20 @@
 
 ## Current state
 
-The repository has the rules, the record, the checks and the documents. The
-code of the product moves here from its first place with its history
-(`T-002`). No release and no public site exists.
+The code of the product is here with its history (`T-002`). The page has a new
+layout: a release names each part by its SHA-256, each machine has an id, and
+each system is a package (app/systems). Its types and its unit tests pass.
+
+These checks are red on `main` until their owners finish the change to the
+new layout:
+
+* `site.yml`: the page does not start Linux with the new layout.
+* `ci.yml`, types: the test page of the desktop uses the old names of app/.
+* `ci.yml`, browser: the check "export and import" of the disk.
+
+No beta release exists: the rules of `docs/before-beta.md` come first (`T-015`
+to `T-041`). The public site is <https://bunix.ajam.dev> (`deploy/README.md`).
+Publish only a site that `site.yml` tested.
 
 ## First steps for a new session
 
@@ -19,5 +30,7 @@ code of the product moves here from its first place with its history
 
 ## Open blockers and questions
 
-* The kernel and the image come from a branch of `PodUtils/podos` that is
-  not published (`T-004`).
+* The kernel and the image are in the draft pull request `PodUtils/podos#70`.
+  Until it is merged, their files come from the release `testing` (`T-004`).
+* The relay for web pages is in the draft pull request
+  `PodUtils/podcrates#351` (`T-011`).

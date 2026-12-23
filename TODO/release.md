@@ -7,7 +7,7 @@ The inputs from podos, the release, and the public sites.
 **Milestone:** M1
 **Priority:** P1
 **Effort:** M
-**Status:** blocked
+**Status:** partial
 
 ## Problem
 
@@ -21,27 +21,22 @@ the BPF system call and HID) and no image with systemd for the browser.
   the same bytes. Sizes: kernel 15.6 MB, image 163.5 MB.
 * 12 of 13 checks of the system pass in Node and in Chromium. `IOWeight=` has
   no scheduler in this kernel.
-* The work is on a branch of podos that is not published.
+* The work is in the draft pull request `PodUtils/podos#70`. The files and
+  their source archive are in the release `testing` of this repository.
+* Built: `inputs.lock.json` and `scripts/inputs.mjs` fetch and check them.
 * Not measured: the time of both builds on a runner of GitHub.
 
 ## Approach
 
-Pin a commit of podos. A workflow builds the kernel and the image from it, and
-keeps both by their hashes, so that a push that changes only the page builds
-none of them. When podos has a release with these files, take them by URL and
-SHA-256, and remove the build.
+Take the files from the release `testing`. When podos has a release with them,
+change the address in `inputs.lock.json`, name the commit of podos there, and
+remove the release `testing`.
 
 ## Prove
 
 ```sh
-gh workflow run build.yml --ref main
-sha256sum --check SHA256SUMS
+node scripts/inputs.mjs get site
 ```
-
-## Blocker
-
-The session that owns the system part publishes its branch in `PodUtils/podos`
-(a pull request). The entry goes on when the commit is there.
 
 # T-005: Release workflow: the site as an archive, signed, with a check of the published files
 
@@ -62,6 +57,9 @@ any host with static files, and on a PC with one small server script.
 * Read: `PodUtils/podos:.github/workflows/release.yml` and
   `PodUtils/podos:scripts/verify-release.sh`. Both bind the signature to the
   commit of the tag.
+* Built and not run: `.github/workflows/release.yml`,
+  `scripts/release-assets.sh`, `scripts/verify-release.sh`, and the servers
+  `scripts/serve/serve.ps1` and `scripts/serve/serve.py`.
 * The site has about 200 MB. The image does not become smaller in an
   archive, because it is compressed.
 * The kernel, `kwemu` and the image need their source beside them
@@ -85,9 +83,9 @@ sh scripts/verify-release.sh TAG
 
 ## Start condition
 
-`T-003` and `T-004` are done.
+`T-003`, `T-004` and the rules `T-015` to `T-041` are done.
 
-# T-006: A public demo site on GitHub Pages
+# T-006: The public test site
 
 **Source:** The owner (2026-12-23)
 **Category:** feature
@@ -98,38 +96,31 @@ sh scripts/verify-release.sh TAG
 
 ## Problem
 
-A new user must be able to open a page and have Linux. No page exists.
+A new user must be able to open a page and have Linux.
 
 ## Premise
 
-* Measured: GitHub Pages answers range requests with 206, and sends
-  `Cache-Control: max-age=600`. It cannot send the headers for isolation.
-* The service worker of the page adds these headers. The first visit loads
-  the page two times.
-* Limits: 1 GB for the site, 100 GB of transfer a month (`docs/hosting.md`).
-* Built: a test page (`scripts/host-test/index.html`) and its workflow
-  (`.github/workflows/pages.yml`). It checks isolation, JSPI, a worker with
-  files, ranges, a part of 16 MiB and the relay, in Chrome and in Edge on
-  Windows.
-* Not measured: the page of the product on GitHub Pages.
+* The address is `https://bunix.ajam.dev` (the owner, 2026-12-23).
+* Built: `deploy/deploy.mjs` publishes the site that `site.yml` built and
+  tested. `.github/workflows/live.yml` opens the public site in Chrome and in
+  Edge on Windows.
+* Measured on 2026-12-23 with a test page on GitHub Pages: the isolation by
+  the service worker, ranges and the relay work in Chrome and Edge 159 on
+  Windows. GitHub Pages now holds a small page with the address.
+* Not measured: the bytes and the time of a first visit on a slow line.
 
 ## Approach
 
-Publish the site of the tested build with a workflow. Then open it in Chrome
-and in Edge on Windows with an empty profile: start, a file, a reload, a
-second visit, and the count of bytes. `docs/hosting.md` gets the numbers.
+Publish each tested build that changes something for a user, and run
+`live.yml` after it. The page says that it is a test version until the beta.
 
 ## Prove
 
 ```sh
-curl -fsSI https://podutils.github.io/bunix/
+gh workflow run live.yml -R PodUtils/bunix --ref main
 ```
 
-## Start condition
-
-`T-003` and `T-004` are done.
-
-# T-007: A host with real headers and a domain of its own
+# T-007: Publish the site with no PC in between
 
 **Source:** Skeleton (2026-12-23)
 **Category:** feature
@@ -140,29 +131,26 @@ curl -fsSI https://podutils.github.io/bunix/
 
 ## Problem
 
-GitHub Pages cannot send the headers, has a soft limit of 100 GB a month, and
-shares its host name with other pages of `PodUtils`. The storage of a user
-belongs to the host name: a later change of the domain leaves the machines of
-the users behind.
+A person publishes the site from a PC: 200 MB down from GitHub, then up to
+Cloudflare. A forgotten step leaves an old site.
 
 ## Premise
 
-* Read: Cloudflare Pages takes files of 25 MiB at most, reads `_headers`, and
-  has no limit of transfer in its documents. It does not answer ranges.
-* The site already cuts large files in parts of 16 MiB.
+* Read: wrangler sends only files that the host does not have.
+* The ruling "Test accounts" allows no test account of Cloudflare as a secret
+  of CI. A key for the deployment is a different case, and has no ruling.
 
 ## Approach
 
-Choose the domain before many users come. Publish the same build there, and
-let the page on GitHub Pages say how to move a machine (save to a file, open
-the file).
+A key that can only publish this Worker goes into the environment of one
+workflow, which runs by hand on `main`.
 
 ## Prove
 
 ```sh
-curl -fsSI https://DOMAIN/ | grep -i cross-origin
+gh workflow run deploy.yml -R PodUtils/bunix --ref main
 ```
 
 ## Blocker
 
-The owner answers Q1 of `TODO/PROGRESS.md`: the domain and the account.
+The owner answers Q1 of `TODO/PROGRESS.md`.

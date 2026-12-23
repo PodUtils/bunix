@@ -15,7 +15,7 @@ from .calls import Calls, LIKELY, RET
 from .walk import choose
 from .win import Windows
 from .ints import Ints
-from .mem import Mem, NOPAGE
+from .mem import Mem
 from .vec import Vec
 from .vlift import Lift
 
@@ -188,8 +188,9 @@ class Fn(Calls, Ints, Mem, Vec, Lift):
         head += [f"  {self.slot(r)} = alloca {self.ty(r)}" for r in sorted(used)]
         head += [f"  %h.{r} = alloca i32" for r in sorted(self.winregs)]
         for c in sorted(self.caches):
-            head.append(f"  %ph.{c} = alloca i32")
-            head += [f"  %{p}.{c} = alloca i64\n  store i64 {NOPAGE}, ptr %{p}.{c}" for p in ("pb", "pw")]
+            head += [f"  %ph.{c} = alloca i32", f"  %pb.{c} = alloca i64",
+                     f"  store i64 0, ptr %pb.{c}", f"  %mode.{c} = alloca i32",
+                     f"  store i32 0, ptr %mode.{c}"]
         head += ["  store i32 %n0, ptr %n"]
         return "\n".join(head + ents + body + tail + ["}", ""])
 

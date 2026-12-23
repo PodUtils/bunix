@@ -44,9 +44,10 @@ class Profile:
         """Address of a basic block -> instructions that ran from there."""
         out = {}
         for page, keys in self.pages(elf):
-            for h in keys:
+            for h in sorted(keys):
                 for off, n in self.counts.get(h, {}).items():
-                    out[(page << 12) + off] = n
+                    pc = (page << 12) + off
+                    out[pc] = out.get(pc, 0) + n
         return out
 
     def used(self, elf):

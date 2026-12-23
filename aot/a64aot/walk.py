@@ -1,10 +1,9 @@
 # SPDX-License-Identifier: 0BSD
 """Choose the loads and stores in loops that use a page cache.
 
-A page cache is a pair of locals for one base register: the guest page of the
-last check (%pb, for writes %pw) and its host address distance (%h). The
-check `address - %pb <= 4096 - size` needs no load, so the data load does not
-wait for a load from the TLB. It pays where the next address is mostly on the
+A page cache keeps the checked guest page, its host address distance and
+its access mode in locals. A hit needs permission and an access wholly
+inside the page. It pays where the next address is mostly on the
 same page: a pointer that moves by a step, or a pointer that a loop keeps.
 A page cache holds until the function ends, whatever the register does: no
 address translation changes while translated code is on the stack.

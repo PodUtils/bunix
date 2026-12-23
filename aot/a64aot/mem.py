@@ -12,7 +12,6 @@ from . import abi
 
 LIKELY = ", !prof !10"
 UNLIKELY = ", !prof !11"
-NOPAGE = 1 << 52          # no user address is near it, with or without a tag
 
 
 class Mem:
@@ -75,9 +74,12 @@ class Mem:
         va = self.t(f"add i64 {base}, {lo}") if lo else base
         n = hi - lo
         miss, self.tag = self.lab("page"), "0"
-        pb = self.t(f"load i64, ptr %{'pw' if write else 'pb'}.{name}")
+        pb = self.t(f"load i64, ptr %pb.{name}")
         d = self.t(f"sub i64 {va}, {pb}")
-        self.br(self.t(f"icmp ule i64 {d}, {4096 - n}"), fast, miss, LIKELY)
+        inside = self.t(f"icmp ule i64 {d}, {4096 - n}")
+        mode = self.t(f"load i32, ptr %mode.{name}")
+        allowed = self.t(f"icmp uge i32 {mode}, {2 if write else 1}")
+        self.br(self.t(f"and i1 {allowed}, {inside}"), fast, miss, LIKELY)
         self.at(miss)
         page = self.t(f"and i64 {va}, -4096")
         if self.opt.chase:
@@ -93,11 +95,11 @@ class Mem:
             self.at(some)
             h = self.t(f"phi i32 [ {h1}, %{hit} ], [ {h}, %{far} ]")
         ok = self.t(f"icmp ne i32 {h}, 0")
-        page = self.t(f"select i1 {ok}, i64 {page}, i64 {NOPAGE}")
-        # One distance serves both: a write to the page is a read from it too.
+        # A failed check revokes both permissions.
+        mode = self.t(f"select i1 {ok}, i32 {2 if write else 1}, i32 0")
+        self.i(f"store i32 {mode}, ptr %mode.{name}")
         self.i(f"store i32 {h}, ptr %ph.{name}")
         self.i(f"store i64 {page}, ptr %pb.{name}")
-        self.i(f"store i64 {page if write else NOPAGE}, ptr %pw.{name}")
         if wide is not None:
             self.set_h(wide, h)         # 0 too: the old window is not valid
         self.br(ok, fast, slow, LIKELY)

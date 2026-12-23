@@ -61,6 +61,7 @@ interface Save {
 
 export class SnapFile {
 	readonly codec: Codec;
+	#storedBytes = 0;
 	#files: SyncFile[];
 	/** Good heads, the newest first. The first one counts. */
 	#saves: Save[] = [];
@@ -94,6 +95,7 @@ export class SnapFile {
 		this.codec = codec;
 		this.#files = files;
 		this.#scan();
+		this.#measureBytes();
 		this.#named = this.#saves.some((s) => s.head.named);
 		this.#syncNames = syncNames;
 		this.#names = this.#named ? Promise.resolve(true) : this.#name();
@@ -142,9 +144,21 @@ export class SnapFile {
 		const p = this.#queue.then(() => {
 			if (this.#closed) throw new Error("the files of the saves are closed");
 			return fn();
-		});
+		}).finally(() => { if (!this.#closed) this.#measureBytes(); });
 		this.#queue = p.catch(() => {}).then(() => void this.#busy--);
 		return p;
+	}
+
+	get storedBytes(): number {
+		return this.#storedBytes;
+	}
+
+	#measureBytes(): void {
+		try {
+			this.#storedBytes = this.#files.reduce((n, f) => n + f.getSize(), 0);
+		} catch {
+			// A statistics read must not change the result of a save.
+		}
 	}
 
 	get #cur(): Save | undefined {

@@ -305,11 +305,11 @@ export class Vm {
 	}
 
 	stats(): VmStats {
-		const g = this.#mem;
+		const g = this.#mem, image = this.image?.stats() ?? null, dataBytes = this.#data?.storedBytes ?? 0;
 		return {
 			guest: g, peakUsed: this.#peak, needed: g ? this.#outside(g) + g.total - g.free - g.cached : this.#peak,
 			wasmBytes: this.kernel.kernel.memory.buffer.byteLength,
-			image: this.image?.stats() ?? null, dataBytes: this.#data?.storedBytes ?? 0,
+			image, dataBytes, driveBytes: (this.#data?.driveFileBytes?.() ?? dataBytes) + (image?.storeBytes ?? 0) + this.#snap.storedBytes,
 			busy: this.#busy, networkSince: this.#networkSince, quietSince: this.#quietSince, sessions: this.#sessions,
 			saved: this.#isSaved(), fresh: this.frozen, jobs: this.#jobs, offline: this.image?.store.complete ?? true, frames: this.#link?.frames ?? 0, jitBytes: (this.kernel.stats().jit as { bytes?: number }).bytes ?? 0,
 		};

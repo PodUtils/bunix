@@ -66,6 +66,8 @@ export interface VmConfig {
 export interface HostDisk extends BlockDevice {
 	/** Bytes that the disk takes in the storage of the browser. */
 	readonly storedBytes?: number;
+	/** File lengths, including reserved space. */
+	driveFileBytes?(): number;
 	close?(): void;
 }
 
@@ -135,6 +137,8 @@ export interface VmStats {
 	image: ImageStats | null;
 	/** Bytes that the data disk has in files. */
 	dataBytes: number;
+	/** Bytes in the writable disk, system image and memory snapshots. */
+	driveBytes: number;
 	/** The part of the last second in which the guest ran, 0 to 1. */
 	busy: number;
 	/** performance.timeOrigin based time since when the guest has been quiet, or null. */

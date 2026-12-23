@@ -84,7 +84,7 @@ function meterOf(say: (done: number, all: number) => void): (done: number, all: 
 export function machineHooks(onForce: () => void = () => {}): VmHooks & { call: NonNullable<WorkerHooks["call"]> } {
 	/** The golden machine whose disk was just copied. Its memory comes next in the stream. */
 	let golden: GoldenReader | null = null;
-	let data: StoredDisk | null = null, storage: MachineStorage | null = null;
+	let data: StoredDisk | null = null, storage: MachineStorage | null = null, activeOrder: StorageOrder | undefined;
 
 	/** Copy the golden machine's disk. False: there is none for this kernel, or it did not arrive. */
 	async function fromGolden(d: SegDisk, cfg: VmConfig, x: Extra): Promise<boolean> {
@@ -124,6 +124,7 @@ export function machineHooks(onForce: () => void = () => {}): VmHooks & { call: 
 				if (await fromGolden(d, cfg, x)) return;
 				await formatFromTemplate(d, cfg.module, { size: x.diskBytes, machine: x.machine, identity: imageText(x.image.digest) });
 			} };
+			activeOrder = x.storage;
 			storage = x.storage ? new MachineStorage(x.machine, x.storage, tell) : null;
 			if (storage) storage.onSaving = meterOf((done, all) => tell({ t: "saving", done, all }));
 			const disk = storage ? await storage.open(home, spec, opts) : (await openDisk(home, spec, opts)).disk;
@@ -158,7 +159,13 @@ export function machineHooks(onForce: () => void = () => {}): VmHooks & { call: 
 			if (storage && op.startsWith("storage-")) return storage.call(op, arg);
 			if (op !== "save-to" || !data) throw new CodedError("protocol", `unknown call ${op}`);
 			const { disk } = data;
-			await vm.session(() => saveTo(arg as SaveOrder, disk, vm.image, (done, all) => tell({ t: "saving", done, all })));
+			const order = arg as SaveOrder;
+			await vm.session(async () => {
+				if (activeOrder?.base && (await order.to.isSameEntry(activeOrder.base) || (await order.to.getFile()).size !== 0)) {
+					throw new CodedError("state", "Choose a new file name for this export.");
+				}
+				await saveTo(order, disk, vm.image, (done, all) => tell({ t: "saving", done, all }));
+			});
 		},
 		imageSource(cfg) {
 			const { image, places } = cfg.extra as Extra, file = new PartsFile(image, places);

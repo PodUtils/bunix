@@ -1,0 +1,193 @@
+// SPDX-License-Identifier: 0BSD
+// The actions of the user on the machine: save, open, restart, turn off,
+// erase, the relay, and the reports of the disk.
+
+import { DiskControl } from "../../disk/src/control.ts";
+import type { App } from "./main.ts";
+import type { Session } from "./session.ts";
+import { DISK_PATH, imageRecord } from "./site.ts";
+import { getNote, onFiles, saveMachine, setNote } from "./store.ts";
+import { ask, dialog, dropNotice, el, notice, pickFile, show } from "./ui.ts";
+import { MSG, NO_RELAY, size } from "./words.ts";
+
+export type Do = "save" | "open" | "relay" | "restart" | "install" | "erase" | "off";
+
+/** The event of Chromium that lets the page offer the installation. */
+interface InstallPrompt extends Event {
+	prompt(): Promise<{ outcome: string }>;
+}
+
+/** Work of the guest while the page is hidden that is worth a notification. */
+const LONG_JOB_MS = 60_000;
+
+export function relayAddresses(text: string): string[] | null {
+	const list = text.split(/[\s,]+/).filter(Boolean);
+	const good = list.every((a) => /^wss:\/\/[^/]+/.test(a) || /^ws:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/.test(a));
+	return good ? list.map((a) => (a.endsWith("/") ? a : `${a}/`)) : null;
+}
+
+export class Menu {
+	readonly app: App;
+	install: InstallPrompt | null = null;
+	#disk: DiskControl | null = null;
+
+	constructor(app: App) {
+		this.app = app;
+		el("m-save").onclick = () => void this.do("save");
+		el("m-off").onclick = () => void this.do("off");
+		el("m-more").onclick = () => this.#more();
+		el("s-net").onclick = () => void this.do("relay");
+		el("open-saved").onclick = () => void this.do("open");
+		el("problem-save").onclick = () => void this.do("save");
+		el("problem-erase").onclick = () => void this.do("erase");
+		for (const b of document.querySelectorAll<HTMLElement>("[data-do]")) b.onclick = () => {
+			el<HTMLDialogElement>("d-more").close();
+			void this.do(b.dataset.do as Do);
+		};
+	}
+
+	setInstall(e: InstallPrompt | null): void {
+		this.install = e;
+		const b = document.querySelector<HTMLElement>("[data-do=install]")!;
+		b.hidden = (b.nextElementSibling as HTMLElement).hidden = !e;
+	}
+
+	#more(): void {
+		const s = this.app.session?.machine?.stats, i = getNote("image") ?? this.app.site.image;
+		el("more-about").textContent = `${i.id}, ${this.app.site.memoryMiB} MB of memory at most${s ? `, ${size(s.dataBytes)} of changes on the drive` : ""}.`;
+		dialog("d-more").showModal();
+	}
+
+	async do(what: Do): Promise<void> {
+		try {
+			await this[`_${what}`]();
+		} catch (e) {
+			this.app.note(`${what}: ${(e as Error).name}: ${(e as Error).message}`);
+			notice(what, `That did not work: ${(e as Error).message}.`);
+		}
+	}
+
+	off(text: string): void {
+		el("off-text").textContent = text;
+		show("off");
+	}
+
+	async _off(): Promise<void> {
+		if (await ask("Turn Linux off?", "Programs that run end. Your files stay. You can also just close the tab.", "Turn off")) await this.app.session?.powerOff();
+	}
+
+	async _restart(): Promise<void> {
+		if (await ask("Restart Linux?", "Programs that run end. Your files stay.", "Restart")) await this.app.session?.restart();
+	}
+
+	async _install(): Promise<void> {
+		const e = this.install;
+		this.setInstall(null);
+		await e?.prompt();
+	}
+
+	async _save(): Promise<void> {
+		await this.app.session?.machine?.sync().catch(() => {});
+		const bar = (done: number, all: number) => notice("save", `Saving Linux to a file: ${size(done)} of ${size(all)}.`, [], "");
+		const name = `linux-${new Date().toISOString().slice(0, 10)}.bunix`;
+		if (await saveMachine(name, bar)) notice("save", MSG.saved);
+		else dropNotice("save");
+	}
+
+	async _open(): Promise<void> {
+		const { app } = this, file = await pickFile();
+		if (!file) return;
+		const say = (text: string) => (app.session ? notice("open", text, [], "") : el("warnings").replaceChildren(document.createTextNode(text)));
+		const end = (text: string) => (app.session ? notice("open", text) : say(text));
+		let sha256: string;
+		try {
+			const r = await onFiles(app.base, { t: "look", file }, (done, all) => say(`Reading the file: ${size(done)} of ${size(all)}.`));
+			sha256 = r.t === "looked" ? r.sha256 : "";
+		} catch (e) {
+			return end((e as Error).name === "OtherDisk" ? MSG.otherDisk : MSG.badFile);
+		}
+		const image = await imageRecord(app.site, app.page, sha256, getNote("image"));
+		if (!image) return end(MSG.otherVersion);
+		dropNotice("open");
+		if (app.session && !(await ask("Replace this Linux?", "The Linux of this browser and all its files are deleted. The Linux from the file takes its place.", "Replace", true))) return;
+		await this.#replace(() => onFiles(app.base, { t: "import", file }, (done, all) => app.steps.progress(done, all)), "Linux opens from the file");
+		setNote("image", image);
+		await app.start();
+	}
+
+	async _erase(): Promise<void> {
+		const { app } = this;
+		if (!(await ask("Erase this Linux?", "All its files and programs are deleted from this browser. Nobody can bring them back. To keep a copy, save it to a file first.", "Erase", true))) return;
+		await this.#replace(() => onFiles(app.base, { t: "erase" }), "Linux is erased");
+		setNote("image", null);
+		dropNotice();
+		await app.start();
+	}
+
+	/** End the machine and do something with its files. */
+	async #replace(run: () => Promise<unknown>, title: string): Promise<void> {
+		this.app.session?.end();
+		this.app.session = null;
+		this.app.screen?.clear();
+		setNote("screen", null);
+		this.app.steps.begin(title, "unknown");
+		this.app.steps.at("disk");
+		await run();
+	}
+
+	async _relay(): Promise<void> {
+		const d = dialog("d-relay"), input = el<HTMLInputElement>("relay");
+		input.value = this.app.relay.join(" ");
+		el("relay-bad").hidden = true;
+		el("relay-none").textContent = this.app.relay.length ? "Leave it empty to use no relay." : NO_RELAY;
+		el("relay-ok").onclick = () => {
+			const list = relayAddresses(input.value);
+			el("relay-bad").hidden = list !== null;
+			if (!list) return;
+			setNote("relay", list);
+			this.app.session?.setRelay(list);
+			dropNotice("relay");
+			d.close();
+		};
+		d.showModal();
+	}
+
+	/** Listen to the disk of a machine, and to its work while the page is hidden. */
+	watch(s: Session): void {
+		this.#disk?.close();
+		const disk = this.#disk = new DiskControl(DISK_PATH);
+		disk.onReport = (r) => {
+			if (r.type === "error") notice("disk", MSG.diskError, [{ text: "Save to a file", run: () => this.do("save") }]);
+			else if (r.type === "space") {
+				if (r.state === "ok") dropNotice("space");
+				else notice("space", r.state === "low" ? MSG.low : MSG.stalled, r.state === "low" ? [] : [{ text: "Try again", run: () => disk.retry() }], r.state === "low" ? "Close" : "");
+			}
+		};
+		let busySince = 0, wanted = false;
+		s.addEventListener("stats", (e) => {
+			const x = (e as CustomEvent<{ busy: number; quietSince: number | null }>).detail, now = Date.now(), hidden = document.visibilityState === "hidden";
+			if (x.quietSince === null) busySince ||= now;
+			const long = busySince && now - busySince > LONG_JOB_MS;
+			if (hidden && long) wanted = true;
+			if (x.quietSince !== null) {
+				if (hidden && long && Notification.permission === "granted") {
+					const n = new Notification("Linux", { body: MSG.jobDone, icon: new URL("icon-192.png", this.app.page).href, tag: "job" });
+					n.onclick = () => { focus(); n.close(); };
+				}
+				busySince = 0;
+			}
+			if (!hidden && wanted) {
+				wanted = false;
+				this.#askNotify();
+			}
+		});
+	}
+
+	/** Only after Linux worked in the background: then the permission has a use, and the user sees which. */
+	#askNotify(): void {
+		const asked = getNote("asked");
+		if (typeof Notification !== "function" || Notification.permission !== "default" || asked.notify) return;
+		notice("notify", MSG.notify, [{ text: "Allow", run: () => Notification.requestPermission() }], "Not now");
+		setNote("asked", { ...asked, notify: true });
+	}
+}

@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: 0BSD
+// The service worker of the page: it keeps the small files, so that the page
+// opens without a network, and it can add the two headers for isolation
+// where the host cannot send them.
+
+import type { Menu } from "./menu.ts";
+
+const KEY = "bunix.isolate";
+
+/** Install the service worker. True: the page loads again, so do nothing more. */
+export async function updatePage(build: string): Promise<boolean> {
+	if (!("serviceWorker" in navigator) || !isSecureContext) return false;
+	try {
+		const reg = await navigator.serviceWorker.register("sw.js", { updateViaCache: "none" });
+		if (crossOriginIsolated) {
+			sessionStorage.removeItem(KEY);
+			// A new version is ready, and no machine runs yet in this tab.
+			if (reg.waiting && navigator.serviceWorker.controller) return await change(reg.waiting);
+			return false;
+		}
+		// Load again one time only: the answer then comes from the service worker, with the headers.
+		if (sessionStorage.getItem(KEY) === build) return false;
+		sessionStorage.setItem(KEY, build);
+		await navigator.serviceWorker.ready;
+		if (!navigator.serviceWorker.controller) await new Promise<void>((r) => {
+			navigator.serviceWorker.addEventListener("controllerchange", () => r(), { once: true });
+			setTimeout(r, 3000);
+		});
+		location.reload();
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/** Let the waiting version take over, if no other tab has the machine. */
+async function change(w: ServiceWorker): Promise<boolean> {
+	const free = await navigator.locks.query().then((q) => !q.held?.some((l) => l.name === "bunix-machine"));
+	if (!free) return false;
+	const changed = new Promise<boolean>((r) => {
+		navigator.serviceWorker.addEventListener("controllerchange", () => r(true), { once: true });
+		setTimeout(() => r(false), 5000);
+	});
+	w.postMessage("take-over");
+	if (await changed) location.reload();
+	return changed;
+}
+
+export function watchInstall(menu: Menu): void {
+	addEventListener("beforeinstallprompt", (e) => {
+		e.preventDefault();
+		menu.setInstall(e as never);
+	});
+	addEventListener("appinstalled", () => menu.setInstall(null));
+}

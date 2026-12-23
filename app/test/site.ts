@@ -1,0 +1,171 @@
+// SPDX-License-Identifier: 0BSD
+// The site under test: its server, a browser, and the words of a test for
+// what a user does. The tests read the machine through globalThis.bunix, but
+// they start, stop and type as a user does.
+
+import { readFileSync, rmSync } from "node:fs";
+import type { Server } from "node:http";
+import { join } from "node:path";
+import type { Site } from "../src/site.ts";
+import { listen, siteServer, type Options } from "../serve.ts";
+import { Chrome, need, sleep, workDir, type Page } from "./chrome.ts";
+
+export interface Ran {
+	stdout: string;
+	stderr: string;
+	exitCode: number | null;
+	signal?: string | null;
+}
+
+export interface Report {
+	view: string;
+	state: string | null;
+	how: string | null;
+	why: string | null;
+	readyMs: number;
+	bar: string;
+	log: string[];
+}
+
+export class TestSite {
+	readonly dir = need("OUT");
+	readonly site: Site;
+	server!: Server;
+	port = 0;
+	/** Bytes that the server sent, for each path. */
+	sent = new Map<string, number>();
+	/** Paths of all requests. */
+	asked: string[] = [];
+	/** Refuse all requests: no network. */
+	down = false;
+	options: Options;
+
+	constructor(o: Options = {}) {
+		this.options = o;
+		this.site = JSON.parse(readFileSync(join(this.dir, "site.json"), "utf8")) as Site;
+	}
+
+	async start(port = 0): Promise<this> {
+		this.server = siteServer(this.dir, {
+			...this.options,
+			first: (req, res, path) => {
+				if (this.down) return !!req.socket.destroy();
+				this.asked.push(path);
+				return this.options.first?.(req, res, path) ?? false;
+			},
+			onSent: (path, n) => this.sent.set(path, (this.sent.get(path) ?? 0) + n),
+		});
+		this.port = await listen(this.server, port);
+		return this;
+	}
+
+	get url(): string {
+		return `http://localhost:${this.port}/`;
+	}
+
+	get bytes(): number {
+		return [...this.sent.values()].reduce((a, b) => a + b, 0);
+	}
+
+	forget(): void {
+		this.sent.clear();
+		this.asked = [];
+	}
+
+	async stop(): Promise<void> {
+		this.server.closeAllConnections();
+		await new Promise((r) => this.server.close(r));
+	}
+}
+
+/** One page of the site in a browser. */
+export class Tab {
+	readonly p: Page;
+	readonly s: TestSite;
+	constructor(p: Page, s: TestSite) {
+		this.p = p;
+		this.s = s;
+	}
+
+	static async open(b: Chrome, s: TestSite, init = ""): Promise<Tab> {
+		const p = b.ctx.pages().find((x) => (x as unknown as { url(): string }).url() === "about:blank") ?? await b.ctx.newPage();
+		if (init) await p.addInitScript(init);
+		const t = new Tab(p, s);
+		await p.goto(s.url);
+		return t;
+	}
+
+	view(): Promise<string> {
+		return this.p.evaluate("document.body.dataset.view");
+	}
+
+	async waitView(v: string, timeout = 60_000): Promise<void> {
+		await this.p.waitForFunction(`[${JSON.stringify(v)}, 'problem'].includes(document.body.dataset.view)`, null, { timeout, polling: 50 });
+		const now = await this.view();
+		if (now !== v) throw new Error(`the page shows "${now}", not "${v}": ${await this.p.textContent("#problem")}`);
+	}
+
+	async waitRunning(timeout = 120_000): Promise<Report> {
+		try {
+			await this.p.waitForFunction("document.body.dataset.view === 'problem' || document.body.dataset.view === 'machine' && bunix.session?.state === 'running'", null, { timeout, polling: 50 });
+		} catch (e) {
+			throw new Error(`${(e as Error).message}\n${JSON.stringify(await this.report(), null, 1)}`);
+		}
+		const r = await this.report();
+		if (r.view !== "machine") throw new Error(`the page shows a problem: ${await this.p.textContent("#problem")}`);
+		return r;
+	}
+
+	report(): Promise<Report> {
+		return this.p.evaluate(`({ view: document.body.dataset.view, state: bunix.session?.state ?? null, how: bunix.session?.how ?? null, why: bunix.session?.why ?? null,
+			readyMs: bunix.session?.readyMs ?? 0, bar: document.getElementById("bar").innerText, log: bunix.log })`);
+	}
+
+	/** Run a script as root in the guest, by the host's own way. */
+	async sh(script: string, user = "root", timeout = 120_000): Promise<Ran> {
+		return this.p.evaluate(async ([script, user, timeout]) => {
+			const m = (globalThis as never as { bunix: { session: { machine: { ready: Promise<void>; exec(x: object): Promise<Ran> } } } }).bunix.session.machine;
+			await m.ready;
+			return m.exec({ file: "/bin/bash", args: ["-c", script], user, timeout });
+		}, [script, user, timeout] as const);
+	}
+
+	async must(script: string, user?: string, timeout?: number): Promise<string> {
+		const r = await this.sh(script, user, timeout);
+		if (r.exitCode !== 0) throw new Error(`exit ${r.exitCode ?? r.signal}: ${script}\n${r.stdout.slice(-1500)}${r.stderr.slice(-1500)}`);
+		return r.stdout.trim();
+	}
+
+	/** The text on the terminal. */
+	text(): Promise<string> {
+		return this.p.evaluate(`(() => { const b = bunix.screen?.term.buffer.active; let t = ""; for (let i = 0; b && i < b.length; i++) t += (b.getLine(i)?.translateToString(true) ?? "") + "\\n"; return t.trimEnd(); })()`);
+	}
+
+	async waitText(re: RegExp, timeout = 30_000): Promise<string> {
+		for (const end = Date.now() + timeout; ;) {
+			const t = await this.text();
+			if (re.test(t)) return t;
+			if (Date.now() > end) throw new Error(`the terminal does not show ${re}. It shows:\n${t.slice(-1500)}`);
+			await sleep(50);
+		}
+	}
+
+	/** Type into the terminal as a user. */
+	async type(line: string): Promise<void> {
+		await this.p.click("#term");
+		await this.p.keyboard.type(line);
+		await this.p.keyboard.press("Enter");
+	}
+}
+
+/** The prompt of the shell of the user. */
+export const PROMPT = /user@[\w-]+:~\$ ?$/;
+
+/** A new profile, or the one that a test left. */
+export function profile(name: string, fresh = true): string {
+	const dir = workDir(name);
+	if (fresh) rmSync(dir, { recursive: true, force: true });
+	return dir;
+}
+
+export { Chrome, sleep };

@@ -49,6 +49,8 @@ int file_waits(void);
 void file_answer(uint32_t id, int taken);
 void file_more(void);
 int client(int argc, char **argv);
+/* Tell a new page the volume. */
+void volume_send(void);
 
 /* clip.c: the clipboard of X. */
 void clip_start(struct x11 *x);

@@ -1,6 +1,6 @@
 diff -ruN a/js/core/kernel.ts b/js/core/kernel.ts
---- a/js/core/kernel.ts	2026-12-23 08:20:15.326970896 +0000
-+++ b/js/core/kernel.ts	2026-12-23 08:20:15.389455189 +0000
+--- a/js/core/kernel.ts	2026-12-23 12:38:27.819770336 +0000
++++ b/js/core/kernel.ts	2026-12-23 12:38:27.828770298 +0000
 @@ -1089,7 +1089,7 @@
  		if (this.vsock.enabled) d.vsock = this.vsock.probed ? this.vsock.saveState() : null;
  		if (this.shm.enabled) d.shm = this.shm.probed ? this.shm.saveState() : null;
@@ -23,8 +23,8 @@ diff -ruN a/js/core/kernel.ts b/js/core/kernel.ts
  		if (d.serial) this.serial.restoreState(d.serial);
  		// No controller state: the restored kernel drops its hci0 and takes what this machine attaches, as a new id.
 diff -ruN a/js/core/snapshot.ts b/js/core/snapshot.ts
---- a/js/core/snapshot.ts	2026-12-23 08:20:15.327729680 +0000
-+++ b/js/core/snapshot.ts	2026-12-23 08:20:15.390626390 +0000
+--- a/js/core/snapshot.ts	2026-12-23 12:38:27.819770336 +0000
++++ b/js/core/snapshot.ts	2026-12-23 12:38:27.828770298 +0000
 @@ -29,6 +29,7 @@
  import type { SoundSnapshot } from "./sound.ts";
  import type { TtySessionSnapshot } from "./tty.ts";
@@ -51,7 +51,7 @@ diff -ruN a/js/core/snapshot.ts b/js/core/snapshot.ts
  	 * restore hangs up. No port state. Not checked against the restoring
 diff -ruN a/js/core/virtio-gpu.ts b/js/core/virtio-gpu.ts
 --- a/js/core/virtio-gpu.ts	2026-12-22 18:09:16.000000000 +0000
-+++ b/js/core/virtio-gpu.ts	2026-12-23 08:20:15.433517445 +0000
++++ b/js/core/virtio-gpu.ts	2026-12-23 12:38:27.829770294 +0000
 @@ -9,8 +9,8 @@
  // physical size of the display option, fitted by fitGpuSize(); a change on
  // a running machine is a display event, displayChanged()), RESOURCE_CREATE_2D, RESOURCE_UNREF,
@@ -269,3 +269,50 @@ diff -ruN a/js/core/virtio-gpu.ts b/js/core/virtio-gpu.ts
  	}
  
  	/** A backend's resource on the scanout: the display gets its mode and no pixels (the renderer presents it). */
+diff -ruN a/js/web/audio.ts b/js/web/audio.ts
+--- a/js/web/audio.ts	2026-12-22 18:09:16.000000000 +0000
++++ b/js/web/audio.ts	2026-12-23 12:38:27.829770294 +0000
+@@ -195,6 +195,8 @@
+ 	readonly playing: boolean;
+ 	/** Silences the output; the guest's stream goes on. */
+ 	muted: boolean;
++	/** 0 to 1, for the time when it is not muted. */
++	volume: number;
+ 	/**
+ 	 * Start or resume the output: call it from a click or key handler (a
+ 	 * play button). Not needed for gestures that reach the document, which
+@@ -241,7 +243,7 @@
+ 	const holdS = opts.holdSeconds !== undefined && opts.holdSeconds >= 0 ? opts.holdSeconds : HOLD_S;
+ 	let state: AudioOutState = "idle", told: AudioOutState = "idle";
+ 	let saidWaiting = false;
+-	let muted = opts.muted ?? false;
++	let muted = opts.muted ?? false, volume = 1;
+ 	let failed = false, closed = false;
+ 	let ctx: AudioContext | null = null;
+ 	let gain: GainNode | null = null;
+@@ -440,7 +442,7 @@
+ 		ctx = c;
+ 		c.addEventListener("statechange", onContextState);
+ 		gain = c.createGain();
+-		gain.gain.value = muted ? 0 : 1;
++		gain.gain.value = muted ? 0 : volume;
+ 		gain.connect(c.destination);
+ 		mode = c.audioWorklet && globalThis.isSecureContext ? "worklet" : "buffers";
+ 		log(`[audio] AudioContext ${c.sampleRate} Hz, ${mode === "worklet" ? "AudioWorklet" : "scheduled buffers (no AudioWorklet here)"}, ` +
+@@ -537,10 +539,15 @@
+ 		},
+ 		get state() { return state; },
+ 		get playing() { return playing; },
++		get volume() { return volume; },
++		set volume(v: number) {
++			volume = Math.min(1, Math.max(0, v));
++			if (gain && !muted) gain.gain.value = volume;
++		},
+ 		get muted() { return muted; },
+ 		set muted(on: boolean) {
+ 			muted = on;
+-			if (gain) gain.gain.value = on ? 0 : 1;
++			if (gain) gain.gain.value = on ? 0 : volume;
+ 		},
+ 		resume,
+ 		stats: () => ({

@@ -182,7 +182,16 @@ void local_accept(int s)
 	if (peer < 0) peer = accept4(s, NULL, NULL, SOCK_CLOEXEC | SOCK_NONBLOCK);
 }
 
-/* A record: a name with one open descriptor, or the word "settings". */
+/* The volume that a program of the guest set last. The page has the knob. */
+static int volume = 100;
+void volume_send(void)
+{
+	char s[8];
+	frame('v', 0, s, snprintf(s, sizeof s, "%d", volume));
+}
+
+/* A record: a name with one open descriptor, or the words "settings",
+ * "volume" and "volume N". */
 void local_read(void)
 {
 	static uint32_t id;
@@ -201,6 +210,14 @@ void local_read(void)
 	if (good && n == 0 && !strcmp(name, "settings")) {
 		frame('s', 0, NULL, 0);
 		return say(page >= 0 ? 'y' : 'n');
+	}
+	if (good && n == 0 && !strncmp(name, "volume", 6)) {
+		char s[8], *end;
+		long v = strtol(name + 6, &end, 10);
+		if (end != name + 6 && !*end && v >= 0 && v <= 100) volume = v, volume_send();
+		snprintf(s, sizeof s, "%d", volume);
+		if (send(peer, s, strlen(s), MSG_NOSIGNAL | MSG_DONTWAIT) < 0) peer_end();
+		return;
 	}
 	if (good && n == 1 && page >= 0 && out.fd < 0 && !out.sent && !fstat(fds[0], &st) && S_ISREG(st.st_mode)) {
 		const char *base = strrchr(name, '/');
@@ -234,6 +251,13 @@ int client(int argc, char **argv)
 	struct sockaddr_un a = local();
 	int s = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0), rc = 0;
 	if (connect(s, (void *)&a, sizeof a)) return fprintf(stderr, "web-desktop-agent: the desktop does not run\n"), 1;
+	if (!strcmp(argv[0], "volume")) {
+		char word[32], r[8] = "";
+		snprintf(word, sizeof word, "volume%s%s", argc > 1 ? " " : "", argc > 1 ? argv[1] : "");
+		if (send(s, word, strlen(word), MSG_NOSIGNAL) < 0 || recv(s, r, sizeof r - 1, 0) <= 0) return fprintf(stderr, "web-desktop-agent: no answer\n"), 1;
+		puts(r);
+		return argc > 1 && strcmp(r, argv[1]);
+	}
 	if (argc == 1) return ask(s, argv[0], -1) ? 0 : (fprintf(stderr, "web-desktop-agent: no page shows this desktop\n"), 1);
 	for (int i = 1; i < argc; i++) {
 		struct stat st;

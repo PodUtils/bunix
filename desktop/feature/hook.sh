@@ -18,7 +18,8 @@ must() { [ -s "$root/$1" ] || { echo "hook: no $1" >&2; exit 1; }; }
 
 chmod 755 "$root"/usr/lib/podos/web-desktop*
 # It must run on this system: its text for a wrong use is the proof.
-in_root /usr/lib/podos/web-desktop-agent --help 2>&1 | grep -q '^usage:' || { echo "hook: the agent of the desktop does not run" >&2; exit 1; }
+said=$(in_root /usr/lib/podos/web-desktop-agent --help 2>&1) || true
+case $said in usage:*) ;; *) echo "hook: the agent of the desktop does not run: $said" >&2; exit 1 ;; esac
 in_root systemctl enable web-desktop-menu.path >/dev/null 2>&1
 lib=$(basename "$(dirname "$(find "$root/usr/lib" -maxdepth 2 -name libc.so.6 | head -n 1)")")
 

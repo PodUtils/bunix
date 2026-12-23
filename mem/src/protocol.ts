@@ -5,4 +5,4 @@
  * an old worker. Raise it with each change that an old side does not
  * understand.
  */
-export const PROTOCOL = 1;
+export const PROTOCOL = 3;

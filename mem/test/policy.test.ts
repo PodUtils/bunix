@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: 0BSD
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseMeminfo, parseStopped } from "../src/agent.ts";
-import { GuestLink, HostLink } from "../src/netlink.ts";
+import { GuestAgent } from "../src/agent.ts";
+import { GuestLink, HostLink, wakes } from "../src/netlink.ts";
 import { decide, DEFAULT_POLICY, type PolicyInput } from "../src/policy.ts";
 
 const MiB = 1048576, T = 1e9;
@@ -27,11 +27,6 @@ test("the policy", () => {
 	assert.equal(d({ hidden: false, held: 0, hiddenSince: T - 700_000 }), "none");
 	assert.equal(d({ hidden: true, held: 0, hiddenSince: T - 700_000, quietSince: Infinity }), "none");
 	assert.equal(d({ hidden: true, held: 0, hiddenSince: T - 700_000 }, { suspendAfterMs: Infinity }), "none");
-});
-
-test("meminfo", () => {
-	const m = parseMeminfo("MemTotal:  1000 kB\nMemFree:  400 kB\nMemAvailable: 700 kB\nBuffers: 10 kB\nCached: 300 kB\nSwapCached: 5 kB\nShmem: 50 kB\nSwapTotal: 0 kB\n");
-	assert.deepEqual(m, { total: 1000 * 1024, free: 400 * 1024, available: 700 * 1024, cached: 260 * 1024, shmem: 50 * 1024, swapTotal: 0, swapFree: 0 });
 });
 
 test("frames keep their order over a change of the guest, and none is lost", async () => {
@@ -71,8 +66,48 @@ test("frames keep their order over a change of the guest, and none is lost", asy
 	assert.equal(host.dropped, 0);
 });
 
-test("stopped programs", () => {
-	const t = "1 (init) S 0 1\n131 (sh) T 1 131\n140 (a) b (c) t 1 140\n141 (T) S 1 141\n";
-	assert.deepEqual(parseStopped(t), ["sh[131]", "a) b (c[140]"]);
-	assert.deepEqual(parseStopped(""), []);
+/** A guest whose program answers with these lines, cut in small pieces. */
+function guest(answers: Record<string, string>, piece = 7): { agent: GuestAgent; asked: string[] } {
+	const asked: string[] = [], out = new TransformStream<Uint8Array, Uint8Array>(), w = out.writable.getWriter();
+	const stdin = new WritableStream<Uint8Array | string>({ async write(line) {
+		asked.push(String(line));
+		const a = answers[String(line).trim()];
+		if (a === undefined) return void w.close();
+		const b = new TextEncoder().encode(`${a}\n`);
+		void (async () => { for (let i = 0; i < b.length; i += piece) await w.write(b.slice(i, i + piece)); })();
+	} });
+	return { agent: new GuestAgent({ stdin, stdout: out.readable, kill() {} }), asked };
+}
+
+test("the program of the guest: each question gets its own answer", async () => {
+	const m = { total: 9, free: 8, available: 7, cached: 6, shmem: 5, swapTotal: 4, swapFree: 3 };
+	const { agent, asked } = guest({ m: JSON.stringify(m), s: '{"stopped":[{"pid":131,"name":"sh"},{"pid":140,"name":"a_ b"}]}', d: '{"ok":true}', x: '{"ok":false}' });
+	const [a, b, , c] = await Promise.all([agent.mem(), agent.stopped(), agent.dropCaches(), agent.mem()]);
+	assert.deepEqual([a, b, c], [m, ["sh[131]", "a_ b[140]"], m]);
+	assert.deepEqual(asked, ["m\n", "s\n", "d\n", "m\n"]);
+	await assert.rejects(agent.ask("x"), { code: "guest-refused" });
+	assert.deepEqual(await agent.mem(), m, "it goes on after a refusal");
+	await assert.rejects(agent.ask("end"), { code: "guest-silent" });
+});
+
+test("only a frame that brings something wakes a parked guest", () => {
+	const tcp = (flags: number, data: number, pad = 0) => {
+		const f = new Uint8Array(54 + data + pad), dv = new DataView(f.buffer);
+		dv.setUint16(12, 0x0800);
+		f[14] = 0x45;
+		dv.setUint16(16, 40 + data);
+		f[23] = 6;
+		f[46] = 5 << 4;
+		f[47] = flags;
+		return f;
+	};
+	const udp = tcp(0, 8), arp = new Uint8Array(42), v6 = new Uint8Array(74);
+	udp[23] = 17;
+	arp[12] = 8;
+	arp[13] = 6;
+	v6[12] = 0x86;
+	v6[13] = 0xdd;
+	assert.deepEqual([tcp(0x18, 100), tcp(0x10, 1), tcp(2, 0), tcp(0x12, 0), udp, v6].map(wakes), [true, true, true, true, true, true]);
+	// An acknowledgement (also one with the padding of a short frame), the end of a connection, a reset, ARP.
+	assert.deepEqual([tcp(0x10, 0), tcp(0x10, 0, 6), tcp(0x11, 0), tcp(4, 0), arp].map(wakes), [false, false, false, false, false]);
 });

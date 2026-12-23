@@ -4,16 +4,17 @@
 // for isolation, ranges, the right types, and long cache times for files
 // whose name comes from their content.
 //
-//   node app/serve.ts [DIR] [--port 8080] [--host 127.0.0.1] [--mbit N]
+//   node app/serve.ts [DIR] [--port 8080] [--host 127.0.0.1] [--mbit N] [--rtt MS]
 //
 // --mbit N shows how the site feels on a line of N Mbit/s.
 //
 // A browser gives Linux what it needs only on https, or on localhost.
 
-import { createReadStream, existsSync, statSync } from "node:fs";
+import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { extname, join, normalize, sep } from "node:path";
-import { Transform } from "node:stream";
+import { Readable, Transform } from "node:stream";
+import { brotliCompressSync, constants } from "node:zlib";
 
 const TYPES: Record<string, string> = {
 	".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json",
@@ -29,6 +30,10 @@ export interface Options {
 	first?: (req: IncomingMessage, res: ServerResponse, path: string) => boolean;
 	/** Bytes a second for all answers together: a slow line. */
 	rate?: number;
+	/** ms before the first byte of each answer. */
+	rtt?: number;
+	/** Send scripts, text and wasm with brotli, as most hosts do. */
+	brotli?: boolean;
 	/** Called with the bytes of each answer. */
 	onSent?: (path: string, bytes: number) => void;
 }
@@ -62,13 +67,31 @@ export function siteServer(root: string, o: Options = {}): Server {
 				head["content-range"] = `bytes ${from}-${to}/${st.size}`;
 			}
 		}
-		head["content-length"] = to - from + 1;
-		res.writeHead(status, head);
-		if (req.method === "HEAD" || !st.size) return void res.end();
-		const data = createReadStream(file, { start: from, end: to, highWaterMark: o.rate ? 16384 : 65536 }).on("data", (b) => o.onSent?.(path, b.length)).on("error", () => res.destroy());
-		if (o.rate) data.pipe(line(o.rate)).pipe(res);
-		else data.pipe(res);
+		const packed = o.brotli && status === 200 && /javascript|text|json|wasm|svg/.test(String(head["content-type"])) && /\bbr\b/.test(String(req.headers["accept-encoding"])) ? brotli(file, etag) : null;
+		if (packed) head["content-encoding"] = "br";
+		head["content-length"] = packed ? packed.length : to - from + 1;
+		const answer = () => {
+			res.writeHead(status, head);
+			if (req.method === "HEAD" || !st.size) return void res.end();
+			const step = o.rate ? 16384 : 65536, data = packed ? Readable.from(slices(packed, step)) : createReadStream(file, { start: from, end: to, highWaterMark: step });
+			data.on("data", (b: Buffer) => o.onSent?.(path, b.length)).on("error", () => res.destroy());
+			if (o.rate) data.pipe(line(o.rate)).pipe(res);
+			else data.pipe(res);
+		};
+		if (o.rtt) setTimeout(answer, o.rtt);
+		else answer();
 	});
+}
+
+const packs = new Map<string, Buffer>();
+/** Quality 5 is what hosts use for files that they compress at the first request. */
+function brotli(file: string, etag: string): Buffer {
+	const key = `${file} ${etag}`, b = packs.get(key) ?? brotliCompressSync(readFileSync(file), { params: { [constants.BROTLI_PARAM_QUALITY]: 5 } });
+	packs.set(key, b);
+	return b;
+}
+function* slices(b: Buffer, n: number): Generator<Buffer> {
+	for (let i = 0; i < b.length; i += n) yield b.subarray(i, i + n);
 }
 
 /** When the line is free again: all answers share it. */
@@ -95,11 +118,11 @@ if (process.argv[1] === import.meta.filename) {
 		const i = a.indexOf(`--${name}`);
 		return i < 0 ? d : a.splice(i, 2)[1]!;
 	};
-	const port = Number(opt("port", "8080")), host = opt("host", "127.0.0.1"), mbit = Number(opt("mbit", "0")), dir = a[0] ?? join(import.meta.dirname, "dist");
+	const port = Number(opt("port", "8080")), host = opt("host", "127.0.0.1"), mbit = Number(opt("mbit", "0")), rtt = Number(opt("rtt", "0")), dir = a[0] ?? join(import.meta.dirname, "dist");
 	if (!existsSync(join(dir, "site.json"))) {
 		console.error(`serve: ${dir} has no site.json. Build the site first (app/build.sh).`);
 		process.exit(1);
 	}
-	const got = await listen(siteServer(dir, mbit ? { rate: mbit * 125_000 } : {}), port, host);
+	const got = await listen(siteServer(dir, { brotli: true, rtt, ...(mbit ? { rate: mbit * 125_000 } : {}) }), port, host);
 	console.log(`http://${host === "127.0.0.1" ? "localhost" : host}:${got}/`);
 }

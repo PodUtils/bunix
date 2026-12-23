@@ -79,7 +79,7 @@ export async function pageHost(cfg: Config) {
 			known.add(o.disk);
 			const own = golden.has(o.disk), p = await b.ctx.newPage(), t = new Tab(p, { url: at(o.disk) } as TestSite);
 			const boot = { memoryMiB: o.mem ?? cfg.mem, cpus: o.cpus ?? cfg.cpus, codeCacheMiB: 9, cmdline: [cfg.cmdline, o.append].filter(Boolean).join(" "), ...(o.usb ? { usb: true } : {}) };
-			const hooks = own ? {} : { session: { cold: true, times: { sleepAfter: 1e12, quietHidden: 1e12, quietVisible: 1e12 } }, machine: { boot, vmWorker: "system-worker.js" }, extra: o.packages ? { packages: `${at(o.disk)}packages.ext4` } : {} };
+			const hooks = own ? {} : { session: { cold: true, auto: false }, machine: { boot, vmWorker: "system-worker.js" }, extra: o.packages ? { packages: `${at(o.disk)}packages.ext4` } : {} };
 			await p.addInitScript(`globalThis.bunixTest = ${JSON.stringify(hooks)}`);
 			await p.goto(at(o.disk));
 			await p.waitForFunction("['front', 'steps', 'machine', 'problem'].includes(document.body.dataset.view)", null, { timeout: 60_000, polling: 20 });

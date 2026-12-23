@@ -47,6 +47,8 @@ interface Node {
 	/** Writes and truncates since the last flush, in order. */
 	log: Write[];
 	open: boolean;
+	/** Handles that share the file. */
+	shared: number;
 }
 
 /**
@@ -59,6 +61,8 @@ export class MemDir implements FileDir {
 	/** Counts down with each write, truncate and flush; the one at 0 crashes. */
 	fuse = Infinity;
 	rand: () => number;
+	/** Each write fails: no space. */
+	full = false;
 
 	constructor(rand: () => number = Math.random) {
 		this.rand = rand;
@@ -85,14 +89,15 @@ export class MemDir implements FileDir {
 		return this.files.get(name)!.now.bytes;
 	}
 
-	async open(name: string, create: boolean): Promise<SyncFile> {
+	async open(name: string, create: boolean, shared = false): Promise<SyncFile> {
 		let n = this.files.get(name);
 		if (!n) {
 			if (!create) throw new DOMException("no such file", "NotFoundError");
-			this.files.set(name, n = { now: new Content(), safe: new Content(), log: [], open: false });
+			this.files.set(name, n = { now: new Content(), safe: new Content(), log: [], open: false, shared: 0 });
 		}
-		if (n.open) throw Object.assign(new Error("in use"), { name: "DiskInUseError" });
-		n.open = true;
+		if (n.open || n.shared && !shared) throw Object.assign(new Error("in use"), { name: "DiskInUseError" });
+		if (shared) n.shared++;
+		else n.open = true;
 		const f = n;
 		const change = (w: Write) => {
 			this.#step();
@@ -106,6 +111,7 @@ export class MemDir implements FileDir {
 				return part.length;
 			},
 			write: (buf, { at }) => {
+				if (this.full) throw new DOMException("no space", "QuotaExceededError");
 				change({ at, data: buf.slice() });
 				return buf.length;
 			},
@@ -117,7 +123,8 @@ export class MemDir implements FileDir {
 				f.log = [];
 			},
 			close: () => {
-				f.open = false;
+				if (shared) f.shared--;
+				else f.open = false;
 			},
 		};
 	}
@@ -136,6 +143,7 @@ export class MemDir implements FileDir {
 			f.now.apply({ at: 0, data: f.safe.bytes });
 			f.log = [];
 			f.open = false;
+			f.shared = 0;
 		}
 	}
 }

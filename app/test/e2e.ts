@@ -100,13 +100,16 @@ await main({
 		await c.type("echo second tab");
 		await c.waitText(/\nsecond tab\n/);
 
-		// A tab whose scripts stand still: it cannot answer, and it loses the machine.
+		// A tab whose scripts stand still: it cannot answer, and it loses the machine only if the user says so.
 		const cdp = await x.b.ctx.newCDPSession(c.p);
 		await cdp.send("Debugger.enable");
 		await cdp.send("Debugger.pause");
 		void c.p.evaluate("1").catch(() => {});
 		await sleep(300);
 		await a.p.click("#take");
+		await a.p.waitForFunction("!document.getElementById('take-lose').hidden", null, { timeout: 60_000, polling: 50 });
+		x.match(await a.p.textContent("#other-why"), /does not answer/);
+		await a.p.click("#take-lose");
 		const s = await a.waitRunning();
 		x.note(`from a tab that stands still: ${s.how} (${s.why?.code})`);
 		x.eq(await a.must("cat /home/user/.bash_history >/dev/null 2>&1; systemctl is-system-running --wait"), "running", "systemd");
@@ -114,9 +117,67 @@ await main({
 		await c.waitView("other");
 	} },
 
+	/** A machine that cannot be saved stays in its tab, until the user takes it without its programs. */
+	refuse: { async run(x) {
+		const a = await x.first();
+		await a.waitRunning();
+		await a.waitText(PROMPT);
+		await a.must(`${COUNTER}; echo kept >/home/user/f; sync`);
+		await a.p.evaluate("(() => { const m = bunix.session.machine; m.suspend = () => Promise.reject(new DOMException('full', 'QuotaExceededError')); })()");
+		const n = await counter(a), c = await x.tab();
+		await c.waitView("other");
+		await c.p.click("#take");
+		await c.p.waitForFunction("!document.getElementById('take-lose').hidden", null, { timeout: 60_000, polling: 50 });
+		x.match(await c.p.textContent("#other-why"), /runs on there.*The drive of this PC is full/);
+		x.match(await a.p.textContent("#notice"), /stays here/);
+		x.eq(await state(a), "running", "the first tab goes on");
+		x.ok(await counter(a) > n, "the program of the first tab goes on");
+		await a.type("echo first tab");
+		await a.waitText(/\nfirst tab\n/);
+		await c.p.click("#take-lose");
+		const r = await c.waitRunning();
+		await a.waitView("other");
+		x.eq([r.how, await c.must("cat /home/user/f"), await counter(c)], ["booted", "kept", -1], "a start from the disk");
+	} },
+
+	/** A quiet machine stands still, and goes on for the user, for a job and for the network. */
+	park: { async run(x) {
+		const t = await x.first(HIDE);
+		await t.waitRunning();
+		await t.waitText(PROMPT);
+		const parked = async (ms = 60_000) => {
+			const t0 = Date.now();
+			await wait(async () => await t.p.evaluate("bunix.session.machine.state") === "parked", "the machine stands still", ms);
+			return Date.now() - t0;
+		};
+		x.note(`parked ${await parked()} ms after the prompt`);
+		await sleep(8000);
+		x.eq(await t.p.evaluate("[bunix.session.machine.state, bunix.session.machine.stats.saved]"), ["parked", true], "nothing wakes it");
+		const times: number[] = [];
+		for (let i = 0; i < 5; i++) {
+			await parked();
+			const t0 = Date.now();
+			await t.type(`echo key$((${i}+10))`);
+			await t.waitText(new RegExp(`\nkey${i + 10}\n`));
+			times.push(Date.now() - t0);
+		}
+		x.note(`from the first key to the answer: ${times.join(", ")} ms`);
+		// A program that only waits is a job, too.
+		await parked();
+		await t.type("sleep 25; echo sle''pt; date +%s >/tmp/now");
+		const t0 = Date.now();
+		await t.waitText(/\nslept\n/, 60_000);
+		x.ok(Date.now() - t0 < 32_000, `a sleep of 25 s took ${Date.now() - t0} ms`);
+		// The clock is right after it stood still.
+		await parked();
+		await sleep(5000);
+		const now = Number(await t.must("date +%s"));
+		x.ok(Math.abs(now - Date.now() / 1000) < 3, `the clock is ${now - Date.now() / 1000} s wrong`);
+	} },
+
 	/** Compactions, saves and sleep while a job runs. */
 	job: { async run(x) {
-		const t = await x.first(`globalThis.bunixTest = { session: { times: { sleepAfter: 2000, quietHidden: 1000, everyHidden: 4000 } } }; ${HIDE}`);
+		const t = await x.first(`globalThis.bunixTest = { session: { times: { sleepAfter: 2000, quietHidden: 1000 } } }; ${HIDE}`);
 		await t.waitRunning();
 		await t.waitText(PROMPT);
 		await t.must(COUNTER);
@@ -124,7 +185,7 @@ await main({
 		await t.type("for i in $(seq 1 24); do seq 1 60000 | gzip -c | gunzip -c | sha256sum; done | sort | uniq -c > /tmp/r; echo job end");
 		let n = 0, last = await counter(t);
 		for (; n < 8 && !/\njob end\n/.test(await t.text()); n++) {
-			await t.p.evaluate(n % 2 ? "bunix.session.keep()" : "bunix.session.machine.compact().then(() => 0)");
+			await t.p.evaluate(n % 2 ? "bunix.session.keep('keep')" : "bunix.session.machine.compact().then(() => 0)");
 			const c = await counter(t);
 			x.ok(c > last, `the program goes on: ${last}, then ${c}`);
 			last = c;
@@ -265,83 +326,5 @@ await main({
 		}
 		(x as { dir: string }).dir = dir;
 		await x.browser();
-	} },
-
-	/** Save to a file, open it in another browser, refuse bad files, erase. */
-	files: { async run(x) {
-		const { copyFileSync, readFileSync, statSync, writeFileSync } = await import("node:fs"), file = `${x.dir}.bunix`;
-		// This browser has no file picker, as Brave: the page then gives a download.
-		const init = "delete globalThis.showSaveFilePicker;";
-		let t = await x.first(init);
-		await t.waitRunning();
-		const id = (await t.must(ID)).split("\n")[0]!;
-		const sum = await t.must("head -c 3000000 /dev/urandom >/home/user/big; sha256sum </home/user/big; sync");
-		await t.must(COUNTER);
-		const [d] = await Promise.all([t.p.waitForEvent("download", { timeout: 60_000 }), t.p.click("#m-save")]);
-		await d.saveAs(file);
-		await wait(async () => /^save: Saved/.test(await notice(t)), "the notice after the save");
-		x.ok(await counter(t) > 0, "Linux goes on during a save");
-		x.note(`the file: ${(statSync(file).size / 1e6).toFixed(1)} MB`);
-
-		// Bad files change nothing.
-		const bad = `${x.dir}-bad.bunix`, all = readFileSync(file);
-		const open = async (tab: Tab, f: string) => {
-			const pick = tab.p.waitForEvent("filechooser", { timeout: 10_000 });
-			if (await tab.view() === "front") await tab.p.click("#open-saved");
-			else {
-				await tab.p.click("#m-more");
-				await tab.p.click("[data-do=open]");
-			}
-			await (await pick).setFiles(f);
-		};
-		for (const [what, bytes] of [["half of the file", all.subarray(0, all.length >> 1)], ["one changed byte", Buffer.from(all).fill(all[1000]! ^ 1, 1000, 1001)], ["another file", Buffer.from("hello, this is a text")]] as const) {
-			writeFileSync(bad, bytes);
-			await open(t, bad);
-			await wait(async () => /^open: This file is not a complete saved Linux/.test(await notice(t)), `the notice for ${what}`);
-			await t.p.click("#notice button");
-		}
-		x.eq(await t.must("sha256sum </home/user/big"), sum, "the file in Linux after bad files");
-
-		// Another browser: open the file from the first page.
-		await x.b.close();
-		const dir = x.dir;
-		(x as { dir: string }).dir = `${dir}-2`;
-		(await import("node:fs")).rmSync(x.dir, { recursive: true, force: true });
-		await x.browser();
-		t = await x.tab(init);
-		await t.waitView("front");
-		await open(t, file);
-		const r = await t.waitRunning();
-		x.eq(r.how, "booted", "the machine of the file");
-		x.eq(await t.must("sha256sum </home/user/big"), sum, "the file in the other browser");
-		x.eq((await t.must(ID)).split("\n")[0], id, "it is the same machine");
-		x.eq(await t.must(RUNNING), "running", "systemd");
-
-		// Replace a machine that runs, but only after the question.
-		await t.must("echo new >/home/user/new; sync");
-		await open(t, file);
-		await t.p.waitForFunction("document.getElementById('d-ask').open", null, { timeout: 60_000 });
-		await t.p.evaluate("document.querySelector('#d-ask button[value=close]').click()");
-		x.eq(await t.must("cat /home/user/new"), "new", "after the answer no");
-		await open(t, file);
-		await t.p.waitForFunction("document.getElementById('d-ask').open", null, { timeout: 60_000 });
-		await t.p.click("#ask-yes");
-		await wait(async () => await t.view() !== "machine", "the machine goes away");
-		await t.waitRunning();
-		x.eq(await t.must("ls /home/user"), "big", "after the answer yes");
-
-		// Erase: a new machine, and nothing of the old one.
-		await t.p.evaluate("void bunix.menu.do('erase')");
-		await t.p.waitForFunction("document.getElementById('d-ask').open", null, { timeout: 60_000 });
-		x.match(await t.p.textContent("#d-ask"), /Nobody can bring them back/);
-		x.s.forget();
-		await t.p.click("#ask-yes");
-		await wait(async () => await t.view() !== "machine", "the machine goes away");
-		const e = await t.waitRunning();
-		x.eq(e.how, "source", "a new machine after an erase");
-		x.ok((await t.must(ID)).split("\n")[0] !== id, "it has a new identity");
-		x.eq(await t.must("ls /home/user"), "", "no file of the old machine");
-		copyFileSync(file, bad);
-		for (const f of [file, bad]) (await import("node:fs")).rmSync(f);
 	} },
 });

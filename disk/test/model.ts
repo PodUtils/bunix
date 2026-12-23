@@ -4,7 +4,7 @@
 // disks run on the same model.
 //
 // A file has a durable image and the list of changes since its last flush().
-// A power cut keeps any subset of these changes, in units of 512 bytes; a
+// A power cut keeps any subset of these changes, in complete sectors; a
 // truncate can be lost and a later write kept. Names have their own list: a
 // create or a remove is durable only after the name database is synchronous
 // with the medium, and a cut keeps the first part of the list, or any subset.
@@ -67,6 +67,13 @@ export interface ModelOptions {
 	later?: boolean;
 	/** Bytes that all files can have together. */
 	quota?: number;
+	/**
+	 * A random source: the host has more of what real ones do. Sectors of
+	 * 4096 bytes on some of them; writes that take only a part of the bytes;
+	 * no space for a write inside the length of a file; a later flush that is
+	 * complete long before its answer; and cuts that lose complete files.
+	 */
+	hard?: () => number;
 }
 
 /** The files of one host. mount() gives the Backend of one session: after a kill or a cut, no call of it works. */
@@ -75,6 +82,7 @@ export class ModelDir {
 	#durableNames = new Map<string, ModelFile>();
 	#nameChanges: NameChange[] = [];
 	readonly o: ModelOptions;
+	readonly #unit: number;
 	/** Calls so far, and the call at which the power goes off. */
 	calls = 0;
 	cutAt = Infinity;
@@ -90,6 +98,11 @@ export class ModelDir {
 	constructor(o: ModelOptions = {}) {
 		this.o = o;
 		this.quota = o.quota ?? Infinity;
+		this.#unit = this.#hard(0.5) ? 4096 : SECTOR;
+	}
+
+	#hard(chance: number): boolean {
+		return !!this.o.hard && this.o.hard() < chance;
 	}
 
 	/** The Backend for a new session. */
@@ -201,6 +214,8 @@ export class ModelDir {
 			},
 			write: (buf, { at }) => {
 				live();
+				if (buf.length > SECTOR && this.#hard(0.03)) buf = buf.subarray(0, 1 + Math.floor(this.o.hard!() * (buf.length - 1)));
+				if (this.bytes >= this.quota && this.#hard(0.3)) throw named("QuotaExceededError", "no space inside the length of the file");
 				const more = at + buf.length - f.size;
 				if (more > 0 && this.bytes + more > this.quota) throw named("QuotaExceededError", "no space");
 				change({ at, data: buf.slice() });
@@ -226,10 +241,12 @@ export class ModelDir {
 				this.changes++;
 				const same = f.size === f.flushedSize;
 				f.flushedSize = f.size;
-				if (!same) return f.sync(), null;
+				const early = this.#hard(0.5);
+				if (!same || early) f.sync();
+				if (!same) return null;
 				return new Promise<void>((done, fail) => setImmediate(() => {
 					if (session !== this.#session || this.off) return fail(new PowerCut("the flush did not complete"));
-					f.sync();
+					if (!early) f.sync();
 					done();
 				}));
 			} } : {}),
@@ -263,8 +280,9 @@ export class ModelDir {
 		if (r() < 0.5) for (const c of this.#nameChanges.slice(0, Math.floor(r() * (this.#nameChanges.length + 1)))) this.#applyName(names, c);
 		else for (const c of this.#nameChanges) if (r() < 0.5) this.#applyName(names, c);
 		// One style for each cut: nearly nothing, a half, or nearly all of the changes reach the medium.
-		const p = [0.05, 0.5, 0.95][Math.floor(r() * 3)]!;
+		const style = [0.05, 0.5, 0.95][Math.floor(r() * 3)]!, whole = this.#hard(0.25), unit = this.#unit;
 		for (const f of new Set([...names.values()])) {
+			const p = whole ? Number(this.#hard(0.5)) : style;
 			const after = new ModelFile();
 			after.data = f.durable.slice();
 			after.size = f.durable.length;
@@ -274,7 +292,10 @@ export class ModelDir {
 					if (r() < p) after.apply(c);
 					continue;
 				}
-				for (let i = 0; i < c.data.length; i += SECTOR) if (r() < p) after.apply({ at: c.at + i, data: c.data.subarray(i, i + SECTOR) });
+				for (let i = 0, end = 0; i < c.data.length; i = end) {
+					end = Math.min(c.data.length, i + unit - (c.at + i) % unit);
+					if (r() < p) after.apply({ at: c.at + i, data: c.data.subarray(i, end) });
+				}
 				// The length of the file can reach the medium without the data.
 				if (keepSize && r() < p && after.size < c.at + c.data.length) after.apply({ size: c.at + c.data.length });
 			}

@@ -210,8 +210,10 @@ also joins clusters whose data is in many small records.
    database without a sync, so a power cut can remove a file whose data is
    durable. The disk makes its files in advance, in groups, and makes their
    names durable before it writes to them (`opfs.ts`). It never removes or
-   renames a file. If a full host takes no names, the new files stay unused,
-   and the checkpoint says so for the next start (`ckpt.ts`).
+   renames a file. A session can end between the two steps. So a start makes
+   the names durable again if there are files that the checkpoint does not
+   know. If a full host refuses that, the disk opens, and these files stay
+   unused; a checkpoint says which ones they are (`ckpt.ts`).
 7. *A disk is current only when it is complete.* A format and an import make
    all files, the content and the names durable. Then one write to `current`
    makes them the disk. The old directory goes only after the second slot is
@@ -296,6 +298,20 @@ finished, so that they do not take its space.
   on the medium. The next start has the content of the last completed flush, or
   a later one. The segments have their full length before the first write, so
   this needs a host that gives a length without space.
+* The first start of a disk that the first program made (before 2026-12-23,
+  12:00 UTC) makes all names durable. If the host is full and refuses that, the
+  free files of the disk stay unused, so writes can wait although the first
+  program would go on. It could lose flushed writes in the same place.
+* The removal of a machine with more than one disk is one step for each disk.
+  A stop between two steps leaves a machine without some of its disks. The next
+  removal ends it.
+* A raw image does not show if it is complete. The caller must say its length
+  (`size`, or `raw` if the disk is larger).
+* If the worker of the kernel is killed, nobody answers the page. The page must
+  close its `DiskControl`; then all open questions get an error.
+* If a checkpoint file is missing (only damage does that) and a full host
+  takes no new name, the disk opens and works, but no checkpoint is written.
+  So the collector cannot give space back until the host has space again.
 * On a full host, a segment with less than 3% garbage stays as it is. So up to
   3% of the stored bytes can be garbage while the writes wait.
 * A flush in the second thread uses a second handle of the same file. A local
@@ -324,6 +340,7 @@ writes the commands that remove them to `undo.sh` in its directory.
 | `node --test test/*.test.ts` | unit tests, some seconds. `home.test.ts` stops a restore and a removal at each call, `stops.test.ts` stops two sessions one after the other, `order.test.ts` has work that overlaps |
 | `node test/sim.ts --cases 3000` | the simulator: random work, with a kill or a power cut at a random call, also during recovery; then the same with small changes of one block at the same time (`small.ts`), and with up to 32 requests at the same time, exports and little space (`many.ts`). It also compares each read during the work |
 | `SEEDS=1000 node --test test/copy.test.ts` | more exports during writes, compared block by block |
+| `node test/versions.ts --old COMMIT` | the program of an older commit and this one open the same disk in turn, on hosts that also refuse new names: no sequence may be worse than to stay on the older one |
 | `node test/plant.ts` | puts known faults into a copy of the sources; the tests must find each one. `test/plant-storage.ts` is the same for layers and saved files |
 | `node test/sim-opfs-disk.ts --names real` | the same model with the `OpfsDisk` of unkernel; `--crash both` is a kill, a start and then a power cut |
 | `node test/browser/checks.ts --small` | the OPFS back end: many files, quota, export, a full file system |

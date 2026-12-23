@@ -149,7 +149,7 @@ export function machineHooks(onForce: () => void = () => {}): VmHooks & { call: 
 		imageSource(cfg) {
 			const { image, places } = cfg.extra as Extra, file = new PartsFile(image, places);
 			file.onBytes = meter((bytes) => tell({ t: "image", bytes }));
-			return { piece: file.piece, read: (from, to, { priority }) => file.pieces(from, to, { priority }) };
+			return { piece: file.piece, read: (from, to, o) => file.pieces(from, to, o) };
 		},
 	};
 }

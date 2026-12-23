@@ -1,42 +1,56 @@
 // SPDX-License-Identifier: 0BSD
 // Reads the system packages of a build (systems/README.md). SYSTEMS is a list
-// of directories with ":" between them; the first one is what a new user gets.
+// of directories with ":" between them (Windows: ";"); the first one is what a new user gets.
 
 import { existsSync, readFileSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
-import type { Contract, System } from "./src/release.ts";
+import { delimiter, isAbsolute, join } from "node:path";
+import type { DiskRole, GuestAgent, System } from "./src/release.ts";
+
+/** The description that the image build writes (podos-machine-1). */
+interface Description {
+	schema: "podos-machine-1";
+	engine: string;
+	arch: string;
+	root: { size: number; sha256: string; id: string };
+	disks: Record<string, { label: string }>;
+	cmdline: string;
+	agent: GuestAgent;
+}
 
 export interface Package {
 	id: string;
-	dir: string;
 	image: string;
 	kernel: string;
-	cmdline: string;
-	imageTitle: string;
-	contract: Contract;
+	/** The SHA-256 and the size that the description names. */
+	root: Description["root"];
 	/** Scripts that only the build of the golden machine uses. */
-	build: { settled?: string; strip?: string; cached?: string; warm?: string };
-	json: Pick<System, "title" | "family" | "guest" | "disks" | "abilities" | "cpus" | "memoryMiB" | "diskGiB">;
+	build: { after?: string; copy?: string; cached?: string; warm?: string };
+	system: Pick<System, "title" | "family" | "guest" | "disks" | "abilities" | "cpus" | "memoryMiB" | "diskGiB" | "cmdline" | "agent">;
 }
 
-const OPS = ["about", "before", "after", "restored", "identity", "off", "restart"] as const, NEEDED = ["about", "off", "restart"];
+/** The page attaches these disks, in this order. */
+const DISKS: DiskRole[] = ["base", "changes"], GUESTS: Record<string, System["guest"]> = { arm64: { cpu: "aarch64", page: 4096 }, amd64: { cpu: "x86_64", page: 4096 } };
 
 export function packages(): Package[] {
-	const dirs = (process.env.SYSTEMS ?? join(import.meta.dirname, "systems/debian")).split(":").filter(Boolean);
+	const dirs = (process.env.SYSTEMS ?? join(import.meta.dirname, "systems/debian")).split(delimiter).filter(Boolean);
 	return dirs.map((dir) => {
-		const { format, id, image, kernel, ...json } = JSON.parse(readFileSync(join(dir, "system.json"), "utf8")) as Package["json"] & { format: number; id: string; image?: string; kernel?: string };
+		const { format, id, image, kernel, ...own } = JSON.parse(readFileSync(join(dir, "system.json"), "utf8")) as Omit<Package["system"], "guest" | "disks" | "cmdline" | "agent"> & { format: number; id: string; image?: string; kernel?: string };
 		if (format !== 1 || !/^[a-z][a-z0-9-]*$/.test(id)) throw new Error(`${dir}: bad system.json`);
 		const script = (name: string) => (existsSync(join(dir, name)) ? readFileSync(join(dir, name), "utf8") : undefined);
 		const big = id.toUpperCase().replaceAll("-", "_"), at = (p: string | undefined) => p && (isAbsolute(p) ? p : join(dir, p));
 		const imageFile = process.env[`IMAGE_${big}`] ?? at(image) ?? process.env.IMAGE, kernelFile = process.env[`KERNEL_${big}`] ?? at(kernel) ?? process.env.UNKERNEL_WASM;
 		if (!imageFile || !kernelFile) throw new Error(`${id}: set IMAGE_${big} (or IMAGE) and UNKERNEL_WASM`);
-		const ops = Object.fromEntries(OPS.flatMap((o) => { const s = script(`ops/${o}.sh`); return s ? [[o, s]] : []; })) as unknown as Contract["ops"];
-		for (const o of NEEDED) if (!(o in ops)) throw new Error(`${id}: ops/${o}.sh is missing`);
-		const side = (ext: string) => readFileSync(imageFile.replace(/\.[^.]+$/, ext), "utf8").trim(), agent = script("ops/agent.sh");
+		const about = imageFile.replace(/\.[^.]+$/, ".json"), d = JSON.parse(readFileSync(about, "utf8")) as Description, guest = GUESTS[d.arch];
+		if (d.schema !== "podos-machine-1" || d.engine !== "unkernel" || !guest || !d.agent?.path) throw new Error(`${about}: not a description that this build knows`);
+		for (const op of ["ready", "serve", "stop"]) if (!(op in d.agent.limits)) throw new Error(`${about}: the guest program has no operation ${op}`);
+		for (const r of DISKS) if (!d.disks[r]) throw new Error(`${about}: the image has no disk ${r}`);
 		return {
-			id, dir, image: imageFile, kernel: kernelFile, cmdline: side(".cmdline"), imageTitle: side(".id"), json,
-			contract: { version: 1, shell: ["/bin/sh", "-c"], ops, ...(agent ? { agent } : {}) },
-			build: { settled: script("build/settled.sh"), strip: script("build/strip.sh"), cached: script("build/cached.sh"), warm: script("build/warm.sh") },
+			id, image: imageFile, kernel: kernelFile, root: d.root,
+			system: { ...own, guest, disks: DISKS, cmdline: d.cmdline, agent: d.agent },
+			build: { after: script("build/after.sh"), copy: script("build/copy.sh"), cached: script("build/cached.sh"), warm: script("build/warm.sh") },
 		};
 	});
 }
+
+/** Whether the build can make a golden machine of it. Without `template`, all users would get the keys and the journal of the build. */
+export const canBeGolden = ({ system: { agent, abilities } }: Package): boolean => ["template", "identity"].every((op) => op in agent.limits) && abilities.includes("save");

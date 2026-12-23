@@ -3,12 +3,15 @@
 """Random programs, as packs, against the reference interpreter.
 usage: fuzz.py [-j N] [--runs N] [--flags AOT_FLAGS] HARNESS DIR FIRST LAST
 LLVM and UNKERNEL as for aot.py and run.mjs. Each program gets a pack with the
-test runtime (it polls at each check: interrupts everywhere) and a normal one.
+test runtime (it polls at each check: interrupts everywhere) and a normal one,
+and two of each with a random part of the basic blocks, as profiles give them.
 Each pack runs in lockstep with different seeds: slices of 1 to 20,000 words,
 pages that move, vanish and change. A program with a difference stays in DIR."""
 
 import argparse
+import json
 import os
+import random
 import shutil
 import subprocess
 import sys
@@ -25,6 +28,18 @@ def sh(*a, ok=False):
     return r
 
 
+def cut(src, dst, seed):
+    """Keep a random part of the blocks of a profile."""
+    r = random.Random(seed)
+    with open(src) as f:
+        counts = json.load(f)["counts"]
+    part, out = r.choice((.5, .8, .95)), {}
+    for h, v in counts.items():
+        out[h] = [x for k in range(0, len(v), 2) if r.random() < part for x in v[k:k + 2]]
+    with open(dst, "w") as f:
+        json.dump({"counts": out}, f)
+
+
 def one(a, seed):
     d = os.path.join(a.dir, str(seed))
     os.makedirs(d, exist_ok=True)
@@ -35,8 +50,14 @@ def one(a, seed):
     if r.returncode:
         return seed, "bad program", r.stdout.strip().splitlines()[:1], 0
     words, bad = 0, []
-    for kind in ("--test", ""):
-        p = os.path.join(d, "pack" + kind)
+    prof = os.path.join(d, "prof.json")
+    sh(*node, "--interp", "--profile", prof, a.harness, g, ok=True)
+    kinds = ["--test", ""]
+    for n in range(2):
+        cut(prof, f"{prof}.{n}", 2 * seed + n)
+        kinds += [f"--test --profile {prof}.{n}", f"--profile {prof}.{n}"]
+    for n, kind in enumerate(kinds):
+        p = os.path.join(d, f"pack{n}")
         sh(sys.executable, os.path.join(AOT, "aot.py"), *a.flags.split(), *kind.split(), "-j1", "-o", p, g, ok=True)
         for s in range(1, a.runs + 1):
             r = sh("timeout", "100", *node, "--pack", p, "--scatter", "--chaos", "--lockstep", str(s), a.harness, g)

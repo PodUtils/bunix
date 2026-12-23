@@ -162,8 +162,14 @@ class Region:
         for l in sorted(inner, key=lambda l: -len(l.body)):
             for p in self.loops[l.head]:
                 B[p].loop = l.head
+        # Entries from which each block can be reached: those that no edge
+        # goes to, then those of loops that only kwemu goes into.
         got = {s for b in self.order for s in nxt(b.pc)}
-        self.seeds = [p for p in self.entries if p not in got]
+        self.seeds, seen = [], set()
+        for p in sorted(self.entries, key=lambda p: p in got):
+            if p not in seen:
+                self.seeds.append(p)
+                seen.update(postorder([p], nxt))
 
     def out(self, nest):
         """Blocks of the function that the region goes to but does not have."""

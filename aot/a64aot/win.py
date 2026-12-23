@@ -201,13 +201,10 @@ class Windows:
                 nxt.append((f.blocks[b.ret], {r: v for r, v in st.items() if r in KEEP and r in a}))
             for s, v in nxt:
                 self._meet(s, v, inn, dead, count, todo)
-        self.facts = {p: v or {} for p, v in inn.items()}
-        for b in f.order:
-            if b.pc not in self.after:
-                st = {}
-                for k in range(len(b.ins)):
-                    self.fwd(st, b, k, aheads[b.pc], self.plan)
-                self.after[b.pc] = st
+        lost = [hex(p) for p, v in inn.items() if v is None]
+        if lost:
+            raise AssertionError(f"{f.sym}: no seed reaches {lost}")
+        self.facts = inn
         # Plans of the last pass are the ones that hold; find used leaders.
         self.used = set()
         for b in f.order:

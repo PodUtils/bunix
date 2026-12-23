@@ -145,22 +145,6 @@ export class Store {
 		if (h.seg >= 0) this.segs.release(h.seg);
 		this.setHead(h, h.next, 0);
 		h.next = -1;
-		this.lengthen(h);
-	}
-
-	/**
-	 * Give the segment of a head its full length now. Then its length does not
-	 * change with each write, so a flush has less to do, and a browser counts
-	 * its space once (it counts a growing file two times if two handles have
-	 * it open). A full host does not permit it: then the file grows.
-	 */
-	lengthen(h: Head): void {
-		if (!h.file) return;
-		try {
-			h.file.truncate(this.segBytes);
-		} catch (e) {
-			if (!isFull(e)) throw e;
-		}
 	}
 
 	/** At the end of a session: cut off the empty end of the heads. Not necessary for the next session. */
@@ -172,12 +156,23 @@ export class Store {
 		}
 	}
 
-	/** Continue at byte `at` of a segment that the caller holds. */
+	/**
+	 * Continue at byte `at` of a segment that the caller holds. The segment
+	 * gets its full length now. Then its length does not change with each
+	 * write, so a flush has less to do, and a browser counts its space once
+	 * (it counts a growing file two times if two handles have it open). A full
+	 * host does not permit it: then the file grows.
+	 */
 	setHead(h: Head, seg: number, at: number): void {
 		h.seg = seg;
 		h.file = seg < 0 ? null : this.segs.get(seg)!;
 		h.base = at;
 		h.len = 0;
+		try {
+			h.file?.truncate(this.segBytes);
+		} catch (e) {
+			if (!isFull(e)) throw e;
+		}
 	}
 
 	/** reserve() for the log. The first record of a session is an EPOCH or a LINK, which has the epoch before it. */

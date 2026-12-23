@@ -22,10 +22,10 @@ body[data-view=setup] #setup { display: grid; grid-template-rows: minmax(0, 1fr)
 .changed:empty { display: none; }
 
 /* --- the first page --- */
-#setup[data-page=welcome] .setup-main { align-content: center; grid-template-rows: auto auto auto; padding-bottom: 9vh; }
+#setup[data-page=welcome] .setup-main { align-content: center; grid-template-rows: auto auto auto; padding-bottom: 5vh; overflow-y: auto; }
 #setup[data-page=welcome] .setup-count { display: none; }
 #setup[data-page=welcome] h1 { font-size: var(--big); }
-#setup[data-page=welcome] .setup-page { overflow: visible; }
+#setup[data-page=welcome] .setup-page { overflow: visible; min-height: auto; padding-bottom: 0; }
 #setup[data-page=welcome] .lead { font-size: 1.15rem; }
 .offer { margin: 0; color: var(--soft); max-width: 33rem; }
 .checks { list-style: none; margin: .25rem 0 0; padding: 0; }

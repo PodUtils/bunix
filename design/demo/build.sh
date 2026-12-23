@@ -10,4 +10,4 @@ mkdir -p "$out"
 "$esb" "demo=$here/demo/demo.ts" --bundle --format=esm --target=chrome137 --minify --legal-comments=eof --outdir="$out" --log-level=warning
 cat "$here"/css/tokens.css "$here"/css/base.css "$here"/css/setup.css "$here"/css/machine.css "$here/demo/demo.css" |
 	"$esb" --loader=css --minify --legal-comments=inline >"$out/bunix.css"
-cp "$here/demo/index.html" "$here/mark/icon.svg" "$here"/fonts/*.woff2 "$out/"
+cp "$here/demo/index.html" "$here/mark/icon.svg" "$here"/fonts/*.woff2 "$here/fonts/OFL.txt" "$out/"

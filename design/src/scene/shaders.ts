@@ -123,7 +123,8 @@ void main() {
 	vec2 full=vec2(pos.x*screen.y,1.-(pos.z-screen.w)*screen.z);
 	gl_Position=vec4(mix(xy,full*depth,screen.x),depth*.97-.6,depth);
 	`}
-	if(hide) gl_Position=vec4(2.,2.,2.,1.);
+	// Single threads are finer than the points of the shadow: floorInk has one even shade for all of them.
+	if(hide ${shadow ? "|| kind==4" : ""}) gl_Position=vec4(2.,2.,2.,1.);
 }
 `;
 }
@@ -164,7 +165,8 @@ void main() {
 		shade+=texture(heightMap,st+shift).a;
 	}
 	float roll=exp(-8.*abs(pos.z)-14.*max(abs(pos.x)-2.38,0.));
-	float alpha=clamp(.037*shade+.16*roll,0.,.54);
+	float threads=info(1).z*smoothstep(.55,1.1,pos.z)*(1.-smoothstep(-.03,.06,abs(pos.x-.05)-wide*.5));
+	float alpha=clamp(.037*shade+.16*roll+.05*threads,0.,.54);
 	vec3 dye=mix(vec3(.095,.141,.15),vec3(.034,.028,.024),info(2).z);
 	ink=vec4(dye*alpha,alpha);
 }

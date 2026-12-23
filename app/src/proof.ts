@@ -61,3 +61,14 @@ export function closing(): PromiseWithResolvers<never> {
 	c.promise.catch(() => {});
 	return c;
 }
+
+/** It resolves when the session does not start any more. */
+export const afterStart = (s: EventTarget & { readonly state: string }): Promise<void> => new Promise((go) => {
+	const look = () => {
+		if (s.state === "starting") return;
+		s.removeEventListener("state", look);
+		go();
+	};
+	s.addEventListener("state", look);
+	look();
+});

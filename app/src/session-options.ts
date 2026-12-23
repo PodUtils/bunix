@@ -35,12 +35,12 @@ export interface SessionOptions {
 	/** The text on the terminal, for each save. */
 	pageState?: () => string;
 	times?: Partial<SaveTimes>;
-	/** Save the machine by itself while it runs. Default true. For the tests and the build of the golden machine. */
+	/** Save the machine by itself, while it runs and when the page closes. Default true. Setup and the build of the golden machine do it themselves. */
 	auto?: boolean;
 	/** Take these in place of the usual ones. For the tests. */
 	machine?: Partial<MachineOptions>;
 	extra?: object;
-	/** Use no golden machine. */
+	/** Start from the disk: use no golden machine and no saved memory. */
 	cold?: boolean;
 	/** Fetch the rest of the image after the prompt. Default true. */
 	background?: boolean;

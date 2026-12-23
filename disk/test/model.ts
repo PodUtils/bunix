@@ -61,6 +61,8 @@ type NameChange = { name: string; file: ModelFile | null };
 export interface ModelOptions {
 	/** Names are durable at once (to look at the other faults only). */
 	safeNames?: boolean;
+	/** Files also have flushLater(): it completes at a later turn of the event loop. */
+	later?: boolean;
 	/** Bytes that all files can have together. */
 	quota?: number;
 }
@@ -187,6 +189,12 @@ export class ModelDir {
 				live();
 				f.sync();
 			},
+			...(this.o.later ? { flushLater: async () => {
+				live();
+				await new Promise((r) => setImmediate(r));
+				if (session !== this.#session || this.off) throw new PowerCut("the flush did not complete");
+				f.sync();
+			} } : {}),
 			close: () => {
 				if (!closed && session === this.#session) f.open = null;
 				closed = true;

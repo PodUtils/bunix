@@ -30,7 +30,7 @@ export async function simCase(seed: number, say: (m: string) => void = () => {})
 	const r = random(seed), pick = (n: number) => Math.floor(r() * n);
 	const out: CaseResult = { error: null, crashes: 0, cuts: 0, recoveryCuts: 0, calls: 0, reclaimed: 0, stalls: 0 };
 	const segment = [192 * K, 256 * K, 512 * K][pick(3)]!, blocks = 64 + pick(448), size = blocks * BLOCK;
-	const dir = new ModelDir(), h = new History(blocks);
+	const dir = new ModelDir({ later: r() < 0.5 }), h = new History(blocks);
 	const tight = r() < 0.15;
 	const opts: DiskOptions = {
 		batch: 4, maxOpen: 3 + pick(12), waitMs: 0, ckptBytes: [64 * K, 512 * K, 4096 * K][pick(3)]!,
@@ -60,9 +60,14 @@ export async function simCase(seed: number, say: (m: string) => void = () => {})
 					h.change(first, count, true);
 					await (r() < 0.5 ? d.discard(first * BLOCK, count * BLOCK) : d.writeZeroes(first * BLOCK, count * BLOCK));
 				} else if (k < 0.85) {
-					const op = h.op;
-					await d.flush();
-					h.flushed = op;
+					const op = h.op, p = d.flush();
+					if (p && r() < 0.5) {
+						// The guest continues with other requests during the flush.
+						work = Promise.all([work, p.then(() => { h.flushed = Math.max(h.flushed, op); }, (e) => { if (!isCut(e)) throw e; })]);
+					} else {
+						await p;
+						h.flushed = Math.max(h.flushed, op);
+					}
 				} else if (k < 0.93) {
 					// The collector runs at the same time as the requests that follow.
 					const p = d.maintain(r() < 0.7, () => new Promise((res) => setImmediate(res)));

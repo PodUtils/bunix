@@ -34,6 +34,8 @@ export class Segments {
 	readonly deadAt = new Uint32Array(MAX_SLOTS);
 	/** Segments with writes that a guest flush must make durable. */
 	readonly dirty = new Set<number>();
+	/** Segments that a different thread flushes now, and how many times. */
+	readonly flushing = new Map<number, number>();
 	/** Segments with copies that only the next checkpoint must make durable. */
 	readonly coldDirty = new Set<number>();
 	/** Users that need segment s open: a head, the collector, or a request that waits for more than one segment. */
@@ -106,7 +108,7 @@ export class Segments {
 	#evict(keep: number): void {
 		for (const [s, f] of this.#open) {
 			if (this.#open.size <= this.opts.maxOpen) break;
-			if (s === keep || this.pins[s] || this.dirty.has(s) || this.coldDirty.has(s) || this.#ready.includes(s)) continue;
+			if (s === keep || this.pins[s] || this.dirty.has(s) || this.flushing.has(s) || this.coldDirty.has(s) || this.#ready.includes(s)) continue;
 			this.#open.delete(s);
 			f.close();
 		}

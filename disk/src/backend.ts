@@ -14,6 +14,11 @@ export interface SyncFile {
 	getSize(): number;
 	/** When this returns, the content and the length of the file survive a power cut. */
 	flush(): void;
+	/**
+	 * Optional: a flush() on a different thread. When the promise resolves,
+	 * all writes before this call are durable.
+	 */
+	flushLater?(): Promise<void>;
 	close(): void;
 }
 
@@ -31,6 +36,8 @@ export interface Backend {
 	remove(name: string): Promise<void>;
 	/** When this resolves, each file made before the call keeps its name after a power cut. */
 	syncNames(): Promise<void>;
+	/** The disk is closed. */
+	end?(): void;
 }
 
 /** A different tab, worker or process has the disk open. */

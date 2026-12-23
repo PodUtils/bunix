@@ -292,10 +292,23 @@ export class SegDisk {
 
 	/** Everything written before this call survives a power cut after it completes. */
 	flush(): MaybePromise<void> {
-		return this.#change((s) => {
-			s.flushLog();
+		let later: Promise<unknown> | null = null;
+		const wait = this.#change((s) => {
+			later = s.flushLogLater();
 			return null;
 		}, false);
+		if (wait) return wait.then(() => this.#flushed(later));
+		if (later) return this.#flushed(later);
+	}
+
+	async #flushed(later: Promise<unknown> | null): Promise<void> {
+		try {
+			await later;
+		} catch (e) {
+			throw this.#fail(e);
+		}
+		// Another flush or write failed during the wait.
+		if (this.failed) throw this.failed;
 	}
 
 	/** Run a step that writes. While the host is full it waits: the guest never gets an error for that. */
@@ -397,6 +410,7 @@ export class SegDisk {
 		for (const f of [...this.#files?.ckpts ?? [], this.#files?.reserve, this.#superFile]) {
 			try { f?.close(); } catch {}
 		}
+		this.be.end?.();
 	}
 
 	/** Numbers for the page, the tests and the benchmarks. */

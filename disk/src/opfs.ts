@@ -3,6 +3,8 @@
 // Synchronous access handles exist only in a dedicated worker.
 
 import { DiskInUseError, errorName, type Backend, type SyncFile } from "./backend.ts";
+import { Flusher } from "./flusher.ts";
+import { SUPER } from "./format.ts";
 
 /**
  * The file handles in use. Chromium 159 never settles the promise of
@@ -16,20 +18,34 @@ const inUse = new Set<OpfsFile>();
 export const openFiles = (): number => inUse.size;
 
 /** The type library has this only for a worker (FileSystemSyncAccessHandle). */
-type WithAccess = FileSystemFileHandle & { createSyncAccessHandle(): Promise<SyncFile> };
+type WithAccess = FileSystemFileHandle & { createSyncAccessHandle(o?: { mode: string }): Promise<SyncFile> };
+
+let keys = 0;
 
 class OpfsFile implements SyncFile {
 	readonly file: FileSystemFileHandle;
+	readonly key = ++keys;
 	#h: SyncFile | null = null;
+	#flusher: Flusher | null;
+	/** The flusher has a handle of this file. */
+	#there = false;
+	flushLater?: () => Promise<void>;
 
-	constructor(file: FileSystemFileHandle) {
+	constructor(file: FileSystemFileHandle, flusher: Flusher | null) {
 		this.file = file;
+		this.#flusher = flusher;
+		if (flusher?.works) this.flushLater = () => {
+			if (!flusher.works) return new Promise((done) => { done(this.flush()); });
+			this.#there = true;
+			return flusher.flush(this.key, this.file, () => this.#h!.flush());
+		};
 		inUse.add(this);
 	}
 
 	async start(): Promise<this> {
 		try {
-			this.#h = await (this.file as WithAccess).createSyncAccessHandle();
+			// Other browsers ignore the mode, and the handle is exclusive.
+			this.#h = await (this.file as WithAccess).createSyncAccessHandle(this.#flusher ? { mode: "readwrite-unsafe" } : undefined);
 			return this;
 		} catch (e) {
 			inUse.delete(this);
@@ -59,6 +75,7 @@ class OpfsFile implements SyncFile {
 
 	close(): void {
 		this.#h?.close();
+		if (this.#there) this.#flusher!.forget(this.key);
 		inUse.delete(this);
 	}
 }
@@ -94,10 +111,16 @@ async function churn(dir: FileSystemDirectoryHandle): Promise<void> {
 export interface OpfsOptions {
 	/** False: do not make names durable (for a test that shows the fault). */
 	syncNames?: boolean;
+	/** Makes the worker of flush-worker.ts. Without it, a flush stops this thread until it is complete. */
+	flushWorker?: () => Worker;
 }
+
+/** For OpfsOptions, when the sources are served as modules. A bundler needs its own form of this. */
+export const flushWorker = (): Worker => new Worker(new URL("./flush-worker.ts", import.meta.url), { type: "module" });
 
 /** A Backend on a directory of the origin private file system. */
 export function opfsFiles(dir: FileSystemDirectoryHandle, o: OpfsOptions = {}): Backend {
+	const flusher = o.flushWorker ? new Flusher(o.flushWorker()) : null;
 	return {
 		async list() {
 			const names: string[] = [];
@@ -111,7 +134,8 @@ export function opfsFiles(dir: FileSystemDirectoryHandle, o: OpfsOptions = {}): 
 		async open(name, create) {
 			const file = await dir.getFileHandle(name, { create });
 			try {
-				return await new OpfsFile(file).start();
+				// The superblock is the lock of the disk: its handle is always exclusive.
+				return await new OpfsFile(file, name === SUPER ? null : flusher).start();
 			} catch (e) {
 				if (errorName(e) === "NoModificationAllowedError") throw new DiskInUseError(`${name}: a different tab or worker has it open`, { cause: e });
 				throw e;
@@ -127,6 +151,9 @@ export function opfsFiles(dir: FileSystemDirectoryHandle, o: OpfsOptions = {}): 
 		},
 		async syncNames() {
 			if (o.syncNames !== false) await churn(dir);
+		},
+		end() {
+			flusher?.end();
 		},
 	};
 }

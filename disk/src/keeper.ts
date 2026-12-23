@@ -153,6 +153,9 @@ export class Keeper {
 	 */
 	async #findSpace(): Promise<void> {
 		const { stats } = this.store;
+		// The housekeeping also uses the reserve. It does not start again before this work is complete.
+		while (this.#work) await this.#work.catch(() => {});
+		if (this.closed) return;
 		if (this.#reserve === 2) {
 			this.#setSpace("low");
 			await this.#resize(1);
@@ -162,7 +165,6 @@ export class Keeper {
 			const before = stats.reclaimed;
 			await this.#resize(0);
 			try {
-				while (this.#work) await this.#work.catch(() => {});
 				await this.#empty(this.collector.pick({ garbageBytes: 0, garbagePart: 0, segmentPart: 0.03, victims: 1 }));
 			} catch (e) {
 				if (this.closed) return;

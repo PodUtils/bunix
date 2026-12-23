@@ -80,6 +80,8 @@ export class Store {
 	epochBefore = -1;
 	/** Bytes in the log since the newest checkpoint. */
 	sinceCkpt = 0;
+	/** The newest flush on a different thread, until it is complete. */
+	#later: Promise<unknown> | null = null;
 	readonly stats: LogStats = { guestBytes: 0, fileBytes: 0, copyBytes: 0, ckptBytes: 0, fileWrites: 0, fileFlushes: 0, records: 0, trims: 0, checkpoints: 0, reclaimed: 0 };
 
 	constructor(segs: Segments, c: Codec, sup: Super, superFile: SyncFile) {
@@ -250,7 +252,36 @@ export class Store {
 	/** Everything appended to the log before this call survives a power cut after it. */
 	flushLog(): void {
 		this.drain(this.log);
+		// A flush on a different thread is perhaps not complete: do these files again.
+		for (const s of this.segs.flushing.keys()) if (this.segs.get(s)) this.segs.dirty.add(s);
 		this.#flush(this.segs.dirty);
+	}
+
+	/** The same without a wait for the medium on this thread. The result is null if it is already complete. */
+	flushLogLater(): Promise<unknown> | null {
+		const { dirty, flushing } = this.segs;
+		this.drain(this.log);
+		const waits: Promise<unknown>[] = [];
+		for (const s of dirty) {
+			const f = this.segs.get(s)!;
+			this.stats.fileFlushes++;
+			dirty.delete(s);
+			if (!f.flushLater) {
+				f.flush();
+				continue;
+			}
+			flushing.set(s, (flushing.get(s) ?? 0) + 1);
+			waits.push(f.flushLater().then(() => {
+				const n = flushing.get(s)! - 1;
+				if (n) flushing.set(s, n);
+				else flushing.delete(s);
+			}));
+		}
+		// The writes of a flush before this one are also before this one.
+		if (this.#later) waits.push(this.#later);
+		if (!waits.length) return null;
+		const all: Promise<unknown> = this.#later = Promise.all(waits).then(() => { if (this.#later === all) this.#later = null; });
+		return all;
 	}
 
 	/** The same for the copies of the collector. */

@@ -25,6 +25,8 @@ export interface Setup {
 	batch: number;
 	ckptBytes: number;
 	syncNames: boolean;
+	/** Flushes run in a different worker. */
+	flushWorker: boolean;
 }
 
 /** Changes that a session can have made after the newest one that is visible: discards show only as zeros. */
@@ -112,7 +114,7 @@ export class Case {
 	}
 }
 
-export const SETUP: Setup = { disk: "seglog", size: 32 * 1048576, segment: 1048576, batch: 8, ckptBytes: 2097152, syncNames: true };
+export const SETUP: Setup = { disk: "seglog", size: 32 * 1048576, segment: 1048576, batch: 8, ckptBytes: 2097152, syncNames: true, flushWorker: true };
 
 async function main(): Promise<void> {
 	const { values: v } = parseArgs({ options: {

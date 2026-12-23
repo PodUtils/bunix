@@ -38,7 +38,7 @@ export async function fetchRest(im: CachedImage, quiet: () => boolean, signal: A
 		if (store.has(c)) {
 			// It is from an earlier visit. After a power cut its bytes can be missing.
 			if (store.ready(c)) c++;
-			else if (store.load(c)) await sleep(0);
+			else if (await im.recheck(c)) await sleep(0);
 			continue;
 		}
 		if (blocked()) {

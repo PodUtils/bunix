@@ -16,10 +16,17 @@
 //      or in the other file, then flush
 //   2. read them back, and compare them with what the guest had
 //   3. a head that names them, in a slot that does not count, then flush
-//   4. after a save of all pages: the old file is emptied
+//   4. at the next save: the file that does not count any more is emptied
 // If step 3 fails, nobody knows if the new head is there. It is then a right
 // save or none, because the frames of another try have another id. The next
 // save goes to a place where no good save is.
+//
+// Two things that a program sees can still be gone after a power cut, so the
+// save before them must stay until they are safe:
+//   * a head that another worker wrote and did not flush. The file is flushed
+//     before anything goes over the other one.
+//   * the name of a new file. The first save waits until both names are safe
+//     (FileDir.syncNames), and its head says so.
 //
 // The head has the hash of all page hashes, made from the guest's memory at
 // the save. A load makes it again from the pages that it wrote. So a mix of
@@ -31,6 +38,7 @@
 
 import type { Codec } from "./codec.ts";
 import { PAGE } from "./codec.ts";
+import { CodedError, codeOf } from "./codes.ts";
 import { openWait, readFull, writeFull, type FileDir, type SyncFile } from "./files.ts";
 import { FrameWriter, readFrames, type Run } from "./snapframes.ts";
 import { DATA, readSlot, wipeSlot, writeSlot, type Head, type Part } from "./snaphead.ts";
@@ -41,8 +49,6 @@ export const FILES = ["snapshot", "snapshot-2"] as const;
 const MOST_PARTS = 24;
 /** The event loop gets a turn after this time (ms), or after this many pages without a look at the clock. */
 const TURN = 8, LOOK = 256;
-/** The names of new files are not on stable storage at once, and no call makes them so. The old save stays this long (ms). */
-const NAMES = 60_000;
 
 const enc = new TextEncoder(), dec = new TextDecoder();
 
@@ -113,18 +119,32 @@ export class SnapFile {
 	#unsure = false;
 	/** This object has made a save. */
 	#own = false;
-	/** The old save must stay until this time. */
-	#keepUntil: number;
+	/** Files whose content is on stable storage, as far as this object did not change it. */
+	#flushed = new Set<SyncFile>();
+	/** Settles when the names of the files are safe. True: they are. */
+	#names: Promise<boolean>;
+	#named = false;
+	#busy = 0;
+	#closed = false;
 	/** One operation at a time: two would use the same buffers, and the hashes of the wrong save. */
 	#queue: Promise<unknown> = Promise.resolve();
 
-	private constructor(files: SyncFile[], codec: Codec, keepUntil: number) {
+	private constructor(files: SyncFile[], codec: Codec, syncNames: () => Promise<void>) {
 		this.codec = codec;
 		this.#files = files;
-		this.#keepUntil = keepUntil;
-		for (const f of files) {
+		this.#scan();
+		this.#named = this.#saves.some((s) => s.head.named);
+		this.#names = this.#named ? Promise.resolve(true) : syncNames().then(() => (this.#named = true), () => false);
+	}
+
+	/** Read all heads. */
+	#scan(): void {
+		this.#saves = [];
+		this.#known = null;
+		this.#foreign.clear();
+		for (const f of this.#files) {
 			for (const slot of [0, 1]) {
-				const head = readSlot(f, codec, slot);
+				const head = readSlot(f, this.codec, slot);
 				if (head === "foreign") this.#foreign.add(f);
 				if (!head || head === "foreign") continue;
 				this.#seq = Math.max(this.#seq, head.seq);
@@ -138,9 +158,8 @@ export class SnapFile {
 	static async open(dir: FileDir, codec: Codec, waitMs?: number): Promise<SnapFile> {
 		const open: SyncFile[] = [];
 		try {
-			const names = await dir.list(), all = FILES.every((n) => names.includes(n));
 			for (const n of FILES) open.push(await openWait(dir, n, waitMs));
-			return new SnapFile(open, codec, all ? 0 : performance.now() + NAMES);
+			return new SnapFile(open, codec, async () => dir.syncNames?.());
 		} catch (e) {
 			for (const f of open) f.close();
 			throw e;
@@ -148,8 +167,12 @@ export class SnapFile {
 	}
 
 	#serial<T>(fn: () => T | Promise<T>): Promise<T> {
-		const p = this.#queue.then(fn);
-		this.#queue = p.catch(() => {});
+		this.#busy++;
+		const p = this.#queue.then(() => {
+			if (this.#closed) throw new Error("the files of the saves are closed");
+			return fn();
+		});
+		this.#queue = p.catch(() => {}).then(() => void this.#busy--);
 		return p;
 	}
 
@@ -162,7 +185,7 @@ export class SnapFile {
 		return this.#saves.length > 0;
 	}
 
-	/** Whether there is a save of another form, which only another release can read. It stays until this release has a save of its own, or until dropOthers(). */
+	/** Whether there is a save of another form, which only another release can read. Only dropOthers() and clear() remove it. */
 	get foreign(): boolean {
 		return this.#foreign.size > 0;
 	}
@@ -191,15 +214,26 @@ export class SnapFile {
 		return this.#serial(() => this.#save(mem, free, meta, o));
 	}
 
-	/** Where a save with all pages goes: not over the save that counts, and over the one of another release only if there is no other place. */
+	/** Where a save with all pages goes: never over the save that counts, and never over one of another release. */
 	#otherFile(): SyncFile {
-		const free = this.#files.filter((f) => f !== this.#cur?.f);
-		return free.find((f) => !this.#foreign.has(f)) ?? free[0]!;
+		const cur = this.#cur, f = this.#files.find((x) => x !== cur?.f && !this.#foreign.has(x));
+		if (!f) throw new CodedError("snapshot-other-abi", "both files have a saved machine that this program cannot read");
+		this.#settle();
+		return f;
+	}
+
+	/** The save that counts must survive a power cut before anything goes over an older one. */
+	#settle(): void {
+		const f = this.#cur?.f;
+		if (!f || this.#flushed.has(f)) return;
+		f.flush();
+		this.#flushed.add(f);
 	}
 
 	async #save(mem: Uint8Array, free: Uint8Array | undefined, meta: unknown, { signal, quick = false }: SaveOptions): Promise<SaveStats> {
 		const t0 = performance.now(), { codec } = this, { raw } = codec, total = mem.byteLength / PAGE, cur = this.#cur;
 		if (mem.byteLength % PAGE) throw new Error("snapshot: the memory is not whole pages");
+		if (!quick) this.#trim();
 		const [first, ...later] = cur?.head.parts ?? [], changes = later.reduce((n, p) => n + p.end - p.at, 0);
 		const base = cur && this.#known?.length === total && !this.#unsure && later.length < MOST_PARTS && (quick || changes < (first!.end - first!.at) / 2) ? this.#known : null;
 		const f = base ? cur!.f : this.#otherFile(), start = base ? cur!.head.meta + cur!.head.metaBytes : DATA;
@@ -239,12 +273,15 @@ export class SnapFile {
 		f.flush();
 		st.flushMs = performance.now() - t1;
 		signal?.throwIfAborted();
-		const head: Head = { seq, parts, meta: at, metaBytes: m.length, metaHash: this.#metaHash({ parts }, m), total, live: st.live, sum: this.#sum(now) };
+		const head: Head = { seq, parts, meta: at, metaBytes: m.length, metaHash: this.#metaHash({ parts }, m), total, live: st.live, sum: this.#sum(now), named: this.#named };
 		if (!quick) {
 			const t2 = performance.now();
 			await this.#check(f, part, now, signal);
 			if (this.#metaOf(f, head) === null) throw new Error("snapshot: the meta block is damaged");
 			st.verifyMs = performance.now() - t2;
+			// Only the first save of a machine waits here.
+			if (!this.#named) head.named = await this.#names;
+			signal?.throwIfAborted();
 		}
 		// From here on the new save can be the one that counts, also if this throws.
 		const slot = cur?.f === f ? 1 - cur.slot : 0;
@@ -254,10 +291,10 @@ export class SnapFile {
 		st.flushMs += performance.now() - t3;
 		this.#unsure = false;
 		this.#own = true;
+		this.#flushed.add(f);
 		// The older saves of this file are gone, if this was a save of all pages.
 		this.#saves = [{ f, slot, head }, ...this.#saves.filter((s) => s.f !== f || base && s.slot !== slot)];
 		this.#known = now;
-		if (!quick) this.#trim();
 		st.bytes = at + m.length - start;
 		st.size = at + m.length;
 		st.ms = performance.now() - t0;
@@ -286,6 +323,9 @@ export class SnapFile {
 	async #replay(signal: AbortSignal | undefined, take: (runs: Run[], first: boolean) => void): Promise<BigUint64Array> {
 		const cur = this.#cur;
 		if (!cur) throw new Error("snapshot: the file has none");
+		// All that the next worker will read, also the head and the meta block.
+		const disk = readSlot(cur.f, this.codec, cur.slot);
+		if (!disk || disk === "foreign" || disk.seq !== cur.head.seq || disk.sum !== cur.head.sum || this.#metaOf(cur.f, disk) === null) throw new Error("snapshot: the meta block or the head is damaged");
 		const { f, head: h } = cur, known = new BigUint64Array(h.total);
 		let turn = performance.now();
 		for (const part of h.parts) {
@@ -331,13 +371,37 @@ export class SnapFile {
 		return this.#serial(async () => void await this.#replay(signal, () => {}));
 	}
 
-	/** The current save is damaged: forget it, durably. The one before it counts now, if there is one. */
-	reject(): Promise<void> {
-		return this.#serial(() => {
-			const bad = this.#saves.shift();
-			this.#known = null;
-			if (bad) wipeSlot(bad.f, bad.slot);
+	/** The same for the save `which`, if it still counts, for a machine that will live only in this file. A save that is damaged is forgotten (reject). */
+	prove(which: object | undefined): Promise<void> {
+		return this.#serial(async () => {
+			const cur = this.#cur;
+			if (!cur || cur.head !== which) throw new Error("snapshot: the file has another save now");
+			await this.#replay(undefined, () => {}).catch((e) => {
+				// An error of the drive says nothing about the save.
+				if (codeOf(e) === "snapshot-damaged") this.#reject(cur);
+				throw e;
+			});
 		});
+	}
+
+	/** Names the save that counts now, for reject(). */
+	get current(): object | undefined {
+		return this.#cur?.head;
+	}
+
+	/** The save `which` is damaged: forget it, durably. The one before it counts now, if there is one. */
+	reject(which = this.current): Promise<void> {
+		return this.#serial(() => this.#reject(this.#saves.find((s) => s.head === which)));
+	}
+
+	#reject(bad: Save | undefined): void {
+		if (!bad) return;
+		try {
+			wipeSlot(bad.f, bad.slot);
+		} finally {
+			// What the files say now is what the next worker sees.
+			this.#scan();
+		}
 	}
 
 	/** Forget all saves, also those of another release. It is durable when this resolves. */
@@ -348,15 +412,22 @@ export class SnapFile {
 	/** This release runs: forget the saves that it found and could not use, but not one that it made. */
 	dropOthers(): Promise<void> {
 		return this.#serial(() => {
-			if (!this.#own) this.#clear();
+			if (!this.#own) return this.#clear();
+			for (const f of this.#foreign) {
+				if (f === this.#cur?.f) continue;
+				this.#settle();
+				this.#empty(f);
+				this.#foreign.delete(f);
+			}
 		});
 	}
 
 	#clear(): void {
-		this.#saves = [];
-		this.#known = null;
-		this.#foreign.clear();
-		for (const f of this.#files) this.#empty(f);
+		try {
+			for (const f of this.#files) this.#empty(f);
+		} finally {
+			this.#scan();
+		}
 	}
 
 	/** Give the space of the older save back. */
@@ -364,17 +435,19 @@ export class SnapFile {
 		return this.#serial(() => this.#trim());
 	}
 
+	/** Only when this object has read all of the current save, or made it: then nobody needs the one before it. */
 	#trim(): void {
 		const cur = this.#cur;
-		if (!cur || performance.now() < this.#keepUntil) return;
+		if (!cur || !this.#known || this.#unsure || !cur.head.named) return;
 		for (const f of this.#files) {
-			if (f === cur.f || !f.getSize()) continue;
-			this.#saves = this.#saves.filter((s) => s.f !== f);
-			this.#foreign.delete(f);
+			if (f === cur.f || this.#foreign.has(f)) continue;
 			try {
+				if (!f.getSize()) continue;
+				this.#settle();
 				this.#empty(f);
+				this.#saves = this.#saves.filter((s) => s.f !== f);
 			} catch {
-				// The new save is complete. The next one tries this again.
+				// It is only space. The next save tries this again.
 			}
 		}
 	}
@@ -384,7 +457,12 @@ export class SnapFile {
 		f.truncate(0);
 	}
 
+	/** An operation that runs ends first, and no other one starts. */
 	close(): void {
-		for (const f of this.#files) f.close();
+		const end = () => { for (const f of this.#files) f.close(); };
+		if (this.#closed) return;
+		this.#closed = true;
+		if (this.#busy) void this.#queue.then(end);
+		else end();
 	}
 }

@@ -179,14 +179,13 @@ test("a file of another form is not empty, and stays until this release runs", a
 		// A save goes to the other file, and the two can be there.
 		await s.save(memory(1, 7), undefined, "ours", { quick: true });
 		assert.deepEqual(d.bytes(FILES[0]), was);
-		// This release has a save of its own, and that one stays.
-		await s.dropOthers();
-		assert.equal(s.meta(), "ours");
 		s.close();
 		s = await open(d);
 		assert.deepEqual([s.present, s.foreign], [true, true]);
+		await s.save(memory(1, 8), undefined, "ours again").catch(() => {});
+		assert.deepEqual(d.bytes(FILES[0]), was, "also a save of all pages does not take its place");
 		await s.dropOthers();
-		assert.deepEqual([s.present, s.foreign], [false, false]);
+		assert.deepEqual([s.present, s.foreign], [false, false], "this worker has no save of its own");
 		s.close();
 	}
 });
@@ -221,4 +220,127 @@ test("the image that arrives during a save changes no saved page, also with one 
 		await download;
 	}
 	assert.equal(Buffer.compare(await back(snap, mem.length), mem), 0);
+});
+
+/** A directory whose new names are on the disk only after syncNames(). */
+class NameDir extends MemDir {
+	safe = new Set<string>();
+	/** Holds syncNames() until it settles. */
+	wait: Promise<void> = Promise.resolve();
+	syncs = 0;
+	async syncNames(): Promise<void> {
+		this.syncs++;
+		await this.wait;
+		for (const n of this.files.keys()) this.safe.add(n);
+	}
+	cut(): void {
+		this.crash();
+		for (const n of this.files.keys()) if (!this.safe.has(n)) this.files.delete(n);
+	}
+}
+
+test("the first save counts only when the names of its files survive a power cut", async () => {
+	const d = new NameDir(), go = Promise.withResolvers<void>();
+	d.wait = go.promise;
+	let s = await open(d), done = false;
+	const first = s.save(memory(3), undefined, "A").then(() => (done = true));
+	await new Promise((r) => setTimeout(r, 50));
+	assert.equal(done, false);
+	go.resolve();
+	await first;
+	d.cut();
+	s = await open(d);
+	assert.equal(s.meta(), "A");
+	assert.deepEqual(await back(s, 3 * PAGE), memory(3));
+	assert.equal(d.syncs, 1, "a later visit does not do it again");
+	// A tab that ends too soon: the names are seen, but nobody made them safe.
+	const e = new NameDir();
+	e.wait = new Promise(() => {});
+	s = await open(e);
+	await s.save(memory(3), undefined, "quick", { quick: true });
+	s.close();
+	e.wait = Promise.resolve();
+	s = await open(e);
+	assert.equal(e.syncs, 2);
+	await s.save(memory(3, 2), undefined, "B");
+	e.cut();
+	s = await open(e);
+	assert.equal(s.meta(), "B");
+});
+
+test("a head that is only in the cache of the system does not replace a save on the disk", async () => {
+	for (const quick of [false, true]) {
+		const d = new MemDir(() => 0), real = d.open.bind(d);
+		let fail = false;
+		d.open = async (name, create, shared) => {
+			const f = await real(name, create, shared), flush = f.flush.bind(f);
+			let last = 8192;
+			const write = f.write.bind(f);
+			f.write = (b, o) => ((last = o.at), write(b, o));
+			f.flush = () => {
+				if (fail && last < 8192) throw new Crash("the head is not flushed");
+				flush();
+			};
+			return f;
+		};
+		let s = await open(d);
+		await s.save(memory(2), undefined, "A");
+		s.close();
+		s = await open(d);
+		fail = true;
+		await assert.rejects(s.save(memory(2, 2), undefined, "B"), Crash);
+		s.close();
+		fail = false;
+		// The tab ended, and the next one sees B. Its save is cut after the data.
+		s = await open(d);
+		assert.equal(s.meta(), "B");
+		const ac = new AbortController();
+		await assert.rejects(s.save(memory(2, 3), undefined, { toJSON: () => (ac.abort(new Error("cut")), "C") }, { quick, signal: ac.signal }), /cut/);
+		d.crash();
+		s = await open(d);
+		const tag = s.meta<string>()!;
+		assert.ok(tag === "A" || tag === "B", tag);
+		assert.deepEqual(await back(s, 2 * PAGE), memory(2, tag === "A" ? 1 : 2));
+		s.close();
+	}
+});
+
+test("the check before the memory goes away reads the head and the meta block again", async () => {
+	for (const at of [30, 4000, -1]) {
+		const d = new MemDir(), s = await open(d);
+		await s.save(memory(2), undefined, "A");
+		await s.save(memory(2, 2), undefined, "B");
+		const b = used(d), slot = [0, 1].sort((x, y) => head(b, y)!.seq - head(b, x)!.seq)[0]!;
+		b[at < 0 ? b.length - 1 : slot * 4096 + at]! ^= 1;
+		const both = await Promise.allSettled([s.prove(s.current), s.prove(s.current)]);
+		assert.deepEqual(both.map((x) => x.status), ["rejected", "rejected"]);
+		assert.equal(s.meta(), "A", "only the damaged save goes");
+		s.close();
+	}
+});
+
+test("an error of the drive says nothing about a save", async () => {
+	const d = new MemDir(), real = d.open.bind(d);
+	let fail = false;
+	d.open = async (name, create, shared) => {
+		const f = await real(name, create, shared), read = f.read.bind(f);
+		f.read = (b, o) => {
+			if (fail) throw new DOMException("read", "InvalidStateError");
+			return read(b, o);
+		};
+		return f;
+	};
+	const s = await open(d);
+	await s.save(memory(2), undefined, "A");
+	fail = true;
+	await assert.rejects(s.prove(s.current), /read/);
+	fail = false;
+	assert.equal(s.meta(), "A");
+	await s.prove(s.current);
+	d.full = true;
+	await assert.rejects(s.reject());
+	d.full = false;
+	assert.equal(s.meta(), "A", "it could not be removed, so it still counts");
+	s.close();
+	await assert.rejects(s.save(memory(2), undefined, "B"), /closed/);
 });

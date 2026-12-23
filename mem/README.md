@@ -32,6 +32,11 @@ m.addEventListener("stats", (e) => show(e.detail));
 
 ## States
 
+`running` -> `park()` -> `parked`: the guest is saved and stands still in RAM
+until something needs it (input, an order of the page, a frame from the
+network). It is the usual state of a machine that nobody uses, and its save
+stays good for its disk. `src/plan.ts` says when to do this.
+
 `running` -> `freeze()` -> `frozen` -> `thaw` (by `resume()`) or `release()` ->
 `suspended` -> `resume()`. In `frozen` and `suspended` no guest code runs, so
 the snapshot on disk stays equal to the disks. After the first disk write of a

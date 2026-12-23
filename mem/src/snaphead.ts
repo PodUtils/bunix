@@ -44,6 +44,8 @@ export interface Head {
 	live: number;
 	/** The hash of the hashes of all pages, made from the guest's memory. */
 	sum: string;
+	/** The names of both files were on stable storage before this save. */
+	named: boolean;
 }
 
 const whole = (...n: unknown[]) => n.every((x) => Number.isSafeInteger(x) && x as number >= 0);

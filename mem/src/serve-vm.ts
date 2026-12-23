@@ -78,7 +78,9 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 		sent += b.length;
 	};
 	const pageState = (n?: PageNote) => (n ? () => ({ text: n.text, tail: b64(tail.subarray(Math.max(0, tail.length - Math.max(0, sent - n.seen)))) }) : undefined);
-	/** The guest stands still because the page ends. */
+	/** The page ends, and it has the answer that the machine is saved: the guest stands still until "go-on". */
+	let ending = false;
+	/** The guest stood not still before that. */
 	let forEnd = false;
 	/** The save that runs now. */
 	let saving: Promise<unknown> = Promise.resolve();
@@ -114,7 +116,9 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 		switch (op) {
 			case "stats": return vm.stats();
 			case "freeze": return freeze(arg as Parameters<typeof freeze>[0]);
-			case "thaw": return vm.thaw();
+			case "thaw":
+				if (ending) throw new CodedError("state", "the page ends");
+				return vm.thaw();
 			case "release": return vm.release();
 			case "sync": return vm.kernel.sync();
 			case "fetch-rest": return vm.fetchRest();
@@ -150,12 +154,13 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 						forEnd = true;
 					}
 					// A parked guest does not wake while the page ends.
-					vm.ending = true;
+					ending = vm.ending = true;
 					end(1);
 				}).catch(() => end(2));
 			}
 			// Only the stop for the end of the page: sleep and a hand-over have their own.
 			case "go-on": return void saving.then(() => {
+				ending = false;
 				if (vm) vm.ending = false;
 				if (forEnd && vm?.frozen) vm.thaw();
 				forEnd = false;

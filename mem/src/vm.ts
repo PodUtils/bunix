@@ -100,6 +100,8 @@ export class Vm {
 	#owner: "park" | "call" | "end" = "call";
 	/** Something came for the guest while it could not go on by itself. */
 	#needed: WakeReason | null = null;
+	/** The save of the guest that stands still now (SnapFile.current). */
+	#frozenAs: object | undefined;
 	/** Ends the save of a guest that is on its way to be parked. */
 	#parking: AbortController | null = null;
 	#heldAt = 0;
@@ -171,6 +173,7 @@ export class Vm {
 			};
 		};
 		let how: BootReport["how"] = "booted", others = false;
+		const loaded = snap.current;
 		if (m.ok) {
 			from(m.meta, (dst, usedEnd) => snap.load(dst, usedEnd));
 			how = "resumed";
@@ -214,7 +217,7 @@ export class Vm {
 			if (!restore || f.code === "no-memory" && how === "resumed") throw e;
 			// The next worker takes the save before this one, if there is one. Another fault can be one of this moment:
 			// the save goes when the boot after this has shown that it runs.
-			if (how === "resumed" && f.code === "snapshot-damaged") await snap.reject().catch((x) => log(`reject: ${(x as Error).message}`));
+			if (how === "resumed" && f.code === "snapshot-damaged") await snap.reject(loaded).catch((x) => log(`reject: ${(x as Error).message}`));
 			throw new ResumeError(f, { cause: e });
 		}
 	}
@@ -239,7 +242,10 @@ export class Vm {
 	/** Start the guest agent. Its first answer means that user space runs. */
 	async startAgent(): Promise<void> {
 		const { file, args } = this.#cfg.agent;
-		this.#agent = new GuestAgent(await this.kernel.spawn(file, args, { pty: false, user: "root" }) as never);
+		const agent = new GuestAgent(await this.kernel.spawn(file, args, { pty: false, user: "root" }) as never);
+		// Only an answer shows that this release runs, and only then can an older save go.
+		await agent.mem();
+		this.#agent = agent;
 		await this.#sample();
 		this.settle();
 	}
@@ -387,6 +393,7 @@ export class Vm {
 					const stop = signal ? AbortSignal.any([given, signal]) : given;
 					const saved = await this.#snap.save(memory, freeMap, meta, { signal: stop, quick });
 					this.#savedMeta = meta;
+					this.#frozenAs = this.#snap.current;
 					report = { ...saved, parkMs, tries };
 				},
 				hold: () => new Promise<"stop" | "continue" | "continue-still">((r) => {
@@ -431,9 +438,8 @@ export class Vm {
 		// Nothing wakes it from now on.
 		this.#owner = "call";
 		// From here on the machine lives only in the file. save() has read its own part back, and this reads all parts.
-		await this.#snap.verify().catch(async (e) => {
+		await this.#snap.prove(this.#frozenAs).catch((e) => {
 			this.#savedMeta = null;
-			await this.#snap.reject();
 			throw e;
 		});
 		// The guest was let go meanwhile.

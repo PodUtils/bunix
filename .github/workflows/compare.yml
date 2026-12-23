@@ -27,9 +27,8 @@ jobs:
     defaults:
       run:
         shell: bash
-    # The first visit is for information, and so is a machine of the version
-    # before: nobody has work in one yet (the owner, 2026-12-23).
-    continue-on-error: ${{ matrix.what == 'speed' || matrix.what == 'update' }}
+    # The first visit is for information.
+    continue-on-error: ${{ matrix.what == 'speed' }}
     strategy:
       fail-fast: false
       matrix:
@@ -70,3 +69,13 @@ jobs:
             export CHROME
             node scripts/score-site.mjs .work/new
           else node scripts/compare-site.mjs "$WHAT" .work/new; fi
+      - if: ${{ !cancelled() && matrix.what == 'score' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: score-${{ runner.os }}
+          path: |
+            .work/score.json
+            .work/score/results/**/*.png
+          if-no-files-found: warn
+          include-hidden-files: true
+          retention-days: 30

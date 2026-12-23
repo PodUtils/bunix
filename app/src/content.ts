@@ -60,6 +60,19 @@ async function waiting<T>(p: Promise<T>): Promise<T> {
 	return p.finally(() => line.waits--);
 }
 
+/** End the pause as soon as the user asks for another try. */
+export function waitForRetry(ms: number, signal: AbortSignal): Promise<void> {
+	return new Promise((resolve) => {
+		const end = () => {
+			clearTimeout(timer);
+			signal.removeEventListener("abort", end);
+			resolve();
+		}, timer = setTimeout(end, ms);
+		signal.addEventListener("abort", end);
+		if (signal.aborted) end();
+	});
+}
+
 async function inTime<T>(p: Promise<T>, stop: AbortController): Promise<T> {
 	let late: ReturnType<typeof setTimeout>;
 	const silent = new Promise<never>((_, no) => {
@@ -106,6 +119,7 @@ export class Content {
 	#caches: Pick<CacheStorage, "open">;
 	#root: () => Promise<FileSystemDirectoryHandle>;
 	#pauses: number[];
+	#again = new AbortController();
 
 	constructor(o: ContentOptions) {
 		this.page = o.page;
@@ -115,6 +129,13 @@ export class Content {
 		this.#caches = o.caches ?? caches;
 		this.#pauses = o.pauses ?? PAUSES;
 		this.#root = o.root ?? (async () => await storageRoot(BUCKET) as unknown as FileSystemDirectoryHandle);
+	}
+
+	/** Retry active part requests and end their pauses. */
+	retry(): void {
+		const before = this.#again;
+		this.#again = new AbortController();
+		before.abort(new CodedError("content-offline", "another try was requested"));
 	}
 
 	/** The name of a file in the cache. It does not depend on the place. */
@@ -138,8 +159,8 @@ export class Content {
 
 	/** Ask for a file. A place that sends nothing for some time, before or in its answer, is as one that is not there. */
 	async #ask(url: URL, init?: RequestInit): Promise<Answer> {
-		const stop = new AbortController();
-		return { stop, r: await inTime(this.#fetch(url, { ...init, signal: stop.signal }), stop) };
+		const stop = new AbortController(), signal = init?.signal ? AbortSignal.any([init.signal, stop.signal]) : stop.signal;
+		return { stop, r: await inTime(this.#fetch(url, { ...init, signal }), stop) };
 	}
 
 	/** Whether the site has this address now. */
@@ -167,14 +188,18 @@ export class Content {
 		if (!line.waits) heard();
 		line.loads++;
 		try {
-			for (const ms of once ? [] : this.#pauses) try {
-				return await this.#round(take);
-			} catch (e) {
-				// A local site can answer even when the browser has no route to the internet.
-				if (e instanceof TypeError && typeof navigator === "object" && navigator.onLine === false) throw e;
-				await waiting(new Promise((r) => setTimeout(r, ms)));
+			for (let i = 0; ;) {
+				const { signal } = this.#again;
+				try {
+					return await this.#round(take);
+				} catch (e) {
+					if (once) throw e;
+					if (signal.aborted) continue;
+					// A local site can answer even when the browser has no route to the internet.
+					if (i >= this.#pauses.length || e instanceof TypeError && typeof navigator === "object" && navigator.onLine === false) throw e;
+					await waiting(waitForRetry(this.#pauses[i++]!, signal));
+				}
 			}
-			return await this.#round(take);
 		} finally {
 			line.loads--;
 		}
@@ -183,12 +208,12 @@ export class Content {
 	async #round<T>(take: (place: string, init: RequestInit) => Promise<T>): Promise<T> {
 		let last: unknown, damaged: unknown = null;
 		for (const place of this.places) try {
-			return await take(place, {});
+			return await take(place, { signal: this.#again.signal });
 		} catch (e) {
 			last = e;
 			if (codeOf(e) === "content-damaged") damaged = e;
 		}
-		if (damaged) return take(this.page.href, { cache: "reload" });
+		if (damaged) return take(this.page.href, { cache: "reload", signal: this.#again.signal });
 		throw last;
 	}
 

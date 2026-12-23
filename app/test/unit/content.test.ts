@@ -141,6 +141,39 @@ test("a part with a fault for some time is asked again after pauses, but not whe
 	assert.ok(performance.now() - t0 < 5000);
 });
 
+test("retry ends a silent request and starts another one", async () => {
+	const r = await release(), p = part(r.release, r.release.systems.test!.kernel), good = site(r.files);
+	const started = Promise.withResolvers<void>();
+	let tries = 0, ended = false;
+	const c = new Content({ page: PAGE, caches: new MemCaches(), pauses: [60_000], fetch: async (u, i) => {
+		if (++tries > 1) return good(u, i);
+		started.resolve();
+		return new Promise((_, reject) => i!.signal!.addEventListener("abort", () => {
+			ended = true;
+			reject(i!.signal!.reason);
+		}, { once: true }));
+	} });
+	const kept = c.keep(p);
+	await started.promise;
+	c.retry();
+	await kept;
+	assert.equal(ended, true);
+	assert.equal(tries, 2);
+	assert.equal(await c.has(p), true);
+});
+
+test("retry ends the pause after a failed request", async () => {
+	const r = await release(), p = part(r.release, r.release.systems.test!.kernel), good = site(r.files);
+	let tries = 0;
+	const c = new Content({ page: PAGE, caches: new MemCaches(), pauses: [60_000], fetch: async (u, i) => ++tries === 1 ? new Response("", { status: 503 }) : good(u, i) });
+	const kept = c.keep(p);
+	await settle();
+	assert.equal(tries, 1);
+	c.retry();
+	await kept;
+	assert.equal(tries, 2);
+});
+
 test("the page knows for how long the site sends nothing", async () => {
 	const r = await release(), p = part(r.release, r.release.systems.test!.kernel), good = site(r.files);
 	let go: () => void = () => {};

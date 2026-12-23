@@ -150,13 +150,8 @@ await main({
 	/** The site takes the request and sends nothing: after 20 s there is a sentence with a button, and it goes when the bytes come. */
 	silent: { async run(x) {
 		const { system } = readSite(x.s.dir), kernel = `/c/${system.kernel}/unkernel.wasm`;
-		const held: (() => void)[] = [], { readFileSync } = await import("node:fs");
 		let silent = true;
-		x.s.options.first = (_, res, path) => {
-			if (path !== kernel || !silent) return false;
-			held.push(() => void res.writeHead(200, { "content-type": "application/wasm", "cross-origin-resource-policy": "same-origin" }).end(readFileSync(`${x.s.dir}${kernel}`)));
-			return true;
-		};
+		x.s.options.first = (_, _res, path) => path === kernel && silent;
 		const t = await x.first(), t0 = Date.now(), hidden = () => t.p.evaluate("document.getElementById('step-silent').hidden") as Promise<boolean>;
 		await sleep(15_000);
 		x.eq(await hidden(), true, "no sentence before 20 s");

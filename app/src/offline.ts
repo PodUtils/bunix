@@ -7,7 +7,7 @@
 
 import type { MachineStats } from "../../mem/src/machine.ts";
 import { faultOf } from "../../mem/src/codes.ts";
-import type { Content } from "./content.ts";
+import { waitForRetry, type Content } from "./content.ts";
 import { part, type Digest, type Named, type Release, type System } from "./release.ts";
 
 export interface OfflineState {
@@ -29,12 +29,6 @@ export interface OfflineOptions {
 	log: (line: string) => void;
 	pause?: (ms: number, stop: AbortSignal) => Promise<void>;
 }
-
-const rest = (ms: number, stop: AbortSignal) => new Promise<void>((r) => {
-	const end = () => (clearTimeout(t), stop.removeEventListener("abort", end), r()), t = setTimeout(end, ms);
-	stop.addEventListener("abort", end);
-	if (stop.aborted) end();
-});
 
 export class Offline {
 	#o: OfflineOptions;
@@ -105,7 +99,7 @@ export class Offline {
 			packs ??= keep(all.slice(2)).finally(() => { packs = undefined; });
 			if (!this.#waits && shell) return true;
 			this.#early = new AbortController();
-			await (this.#o.pause ?? rest)(wait, AbortSignal.any([stop.signal, this.#early.signal]));
+			await (this.#o.pause ?? waitForRetry)(wait, AbortSignal.any([stop.signal, this.#early.signal]));
 		}
 		return false;
 	}

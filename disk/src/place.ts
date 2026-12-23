@@ -63,6 +63,13 @@ export async function diskPath(path: string, place?: Place): Promise<{ dir: File
 	return b ? { dir: await walk(b, path, true), place: "bucket" } : { dir: await opfsPath(path), place: "origin" };
 }
 
+/** Where the disk of `path` is now, or null. It makes nothing, and a page can call it. */
+export async function findDisk(path: string): Promise<Place | null> {
+	const b = await (await bucket())?.getDirectory();
+	if (b && await find(b, path)) return "bucket";
+	return await find(await navigator.storage.getDirectory(), path) ? "origin" : null;
+}
+
 /** Ask the browser to keep the disks when the host has little space. Only a page can call this. */
 export async function persistDisks(): Promise<boolean> {
 	const origin = await navigator.storage.persist(), b = await bucket();

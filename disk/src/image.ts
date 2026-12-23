@@ -19,9 +19,9 @@ import {
 	BLOCK, CLUSTER, CLUSTER_BLOCKS, DATA, HEADER, LZ4, RAW, UNIT_BITS, checkRecord, getHeader, padded, popcount, putRecord,
 } from "./format.ts";
 
-const PACK_MAGIC = "SEGPACK\n", END = 5;
+export const PACK_MAGIC = "SEGPACK\n", END = 5;
 /** Records of a pack have their own seed, because the disk that gets them has a different uid. */
-const PACK_SEED = 0x7061636b;
+export const PACK_SEED = 0x7061636b;
 /** Bytes in one piece of the output. */
 const PIECE = 262144;
 

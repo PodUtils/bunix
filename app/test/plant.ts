@@ -62,6 +62,7 @@ const FAULTS: Fault[] = [
 	{ what: "a record that another tab writes now is not there", file: "app/src/machines.ts", from: "if (tries > 20 || !missing(e) &&", to: "if (missing(e)) return null; if (tries > 0 || !missing(e) &&", test: e2e("tabs"), says: /FAIL tabs.*is written now is there/ },
 	{ what: "a page that ends while the machine wakes does not save it", file: "app/src/session.ts", from: "!(this.#fresh && this.state === \"starting\")", to: "this.state !== \"starting\"", test: unit("session"), says: /✖ a page that ends while/ },
 	{ what: "the page says saved although a command still waits", file: "mem/src/machine.ts", from: "const all = !this.#input.length;", to: "const all = true;", test: e2e("leave"), says: /FAIL leave.*between two workers/ },
+	{ what: "a file without the newest changes is called complete", file: "app/src/session.ts", from: "await m.sync().catch(", to: "await m.sync().then(() => true).catch(", test: unit("session"), says: /✖ a file of a machine whose newest/ },
 ];
 
 const here = import.meta.dirname, repo = join(here, "../.."), work = need("WORK"), root = join(need("TEST_WORK"), "plant");

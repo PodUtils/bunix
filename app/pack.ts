@@ -17,6 +17,7 @@ import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { PROTOCOL } from "../mem/src/protocol.ts";
 import { contentPath, parseRelease, pieceName, type Digest, type Need, type Part, type Release, type Role, type System } from "./src/release.ts";
+import type { Published } from "./src/releases.ts";
 import type { Site } from "./src/site.ts";
 import { packages, type FeatureResults, type Package } from "./systems.ts";
 
@@ -46,7 +47,7 @@ const parts: Record<Digest, Part> = {};
 function put(d: Digest, name: string, bytes: Uint8Array): void {
 	mkdirSync(join(out, "c", d), { recursive: true });
 	const file = join(out, contentPath(d, name));
-	if (!existsSync(file) || statSync(file).size !== bytes.length) writeFileSync(file, bytes);
+	if (!existsSync(file) || !readFileSync(file).equals(bytes)) writeFileSync(file, bytes);
 }
 
 /** A part of one file. */
@@ -169,16 +170,19 @@ put(name, "release.json", Buffer.from(text));
 const statics = ["manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png"];
 const page = readFileSync(join(here, "page/index.html"), "utf8");
 
-const build = sha256([...scripts.map((f) => sha256(readFileSync(join(work, "page", f)))), page, name, ...statics.map((f) => sha256(readFileSync(join(here, "page", f)))), readFileSync(join(here, "src/sw.ts"), "utf8")].join("\n")).slice(0, 12);
+const build = sha256([...scripts.map((f) => `${f} ${sha256(readFileSync(join(work, "page", f)))}`), page, name, ...statics.map((f) => sha256(readFileSync(join(here, "page", f)))), readFileSync(join(here, "src/sw.ts"), "utf8")].join("\n")).slice(0, 12);
 const base = `p/${build}/`;
 rmSync(join(out, "p"), { recursive: true, force: true });
 mkdirSync(join(out, base), { recursive: true });
 for (const f of scripts) cpSync(join(work, "page", f), join(out, base, f));
 writeFileSync(join(out, "index.html"), page.replaceAll("%BASE%", base));
 for (const f of statics) copyFileSync(join(here, "page", f), join(out, f));
-const shell = ["./", "site.json", "config.json", ...statics, ...scripts.map((f) => base + f), contentPath(name, "release.json")];
+const shell = ["./", "site.json", "config.json", "releases.json", ...statics, ...scripts.map((f) => base + f), contentPath(name, "release.json")];
 const site: Site = { format: 1, build, shell, release: name };
 writeFileSync(join(out, "site.json"), `${JSON.stringify(site)}\n`);
+// Each publishing puts the earlier releases in here too (deploy/): the page takes the release of a saved file from this list only.
+const published: Published = { format: 1, releases: [name], builds: [build], images: Object.fromEntries(Object.values(systems).map((s) => [s.image, name])) };
+writeFileSync(join(out, "releases.json"), `${JSON.stringify(published)}\n`);
 if (!existsSync(join(out, "config.json"))) writeFileSync(join(out, "config.json"), `${process.env.CONFIG ?? "{}"}\n`);
 execFileSync(join(env("NODE_PATH_DIR"), ".bin/esbuild"), [join(here, "src/sw.ts"), "--bundle", "--format=iife", "--minify", "--target=chrome137",
 	`--define:SHELL=${JSON.stringify(shell)}`, `--define:BUILD=${JSON.stringify(build)}`, `--outfile=${join(out, "sw.js")}`, "--log-level=warning"]);

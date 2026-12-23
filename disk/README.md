@@ -2,8 +2,9 @@
 
 A block device for a guest system in a browser tab. The data is in the
 origin private file system (OPFS) of the browser, or in a directory of plain
-files. The disk knows only blocks: the file system is the work of the guest. TypeScript without dependencies; the codec is a small wasm module
-with its C source in this directory.
+files. The disk knows only blocks: the file system is the work of the guest.
+TypeScript without dependencies; the codec is a small wasm module with its C
+source in this directory.
 
 * The disk is thin. It takes space only for blocks with data, and it gives
   space back after a discard of the guest.
@@ -41,8 +42,7 @@ A disk belongs to a machine. The id of the machine and the name of the disk
 (`main` if nothing else is given) are the directory, the lock and the name of
 the channel, so one site can have many machines. `listMachines()` and
 `removeMachine(id)` are in `src/place.ts`; a machine with an open disk is not
-removed. The page gives `create: true` only
-for a new machine. An open never makes a disk without it. `openDisk()` has the
+removed. The page gives `create: true` only for a new machine. An open never makes a disk without it. `openDisk()` has the
 option `make` for the first content of a new disk.
 
 A backup takes the place of a disk in two steps, in a worker of the page:
@@ -127,8 +127,9 @@ others. If a program finds a version, a feature in `refuse` or a correct
 record that it does not know, it reports `UnsupportedDiskError`. It reads
 all parts, also the complete log, before its first write. So it leaves no
 trace on such a disk. Each change of a slot file is durable in both slots
-before anything depends on it. A program that changes the format must do the
-same: first both slots, then the new content.
+before anything depends on it. A start that finds two different slots writes
+both again. A program that changes the format must do the same: first both
+slots, then the new content.
 
 **Identity.** Each disk has an id of its own, also a copy. `uid` is a
 different number: it is only the seed of the checksums. The write generation
@@ -183,7 +184,10 @@ also joins clusters whose data is in many small records.
    checksum of a checkpoint covers all of its parts.
 5. *A segment becomes empty only when nothing needs it.* Copies of the
    collector count only from the next checkpoint. The source is emptied when
-   neither of the two checkpoints refers to it.
+   neither of the two checkpoints refers to it, and only after the newer one
+   is durable. If a power cut took the newer one away, the checkpoint before
+   the older one would come back in its file, and that one can still refer to
+   the source.
 6. *Files keep their names.* Chromium writes the names of OPFS files to a
    database without a sync, so a power cut can remove a file whose data is
    durable. The disk makes its files in advance, in groups, and makes their
@@ -192,7 +196,9 @@ also joins clusters whose data is in many small records.
 7. *A disk is current only when it is complete.* A format and an import make
    all files, the content and the names durable. Then one write to `current`
    makes them the disk. The old directory goes only after the second slot is
-   durable.
+   durable. After an error between the two slots, both directories stay, and
+   the next start says which one is the disk. An import has a mark until a
+   switch takes it, and only an import with this mark can be dropped.
 8. *The directory keeps its owner.* Chromium also notes without a sync which
    directory belongs to a new origin. If a power cut loses this note, the next
    start of the browser deletes the directory with all of its files. The
@@ -220,13 +226,20 @@ no disk.
 ## A full host
 
 `reserve` takes space of two segments and the buffers of the log and the
-collector (2.25 segments of the usual size), and of two checkpoints. When the host is full, the guest can
-use one part of it, and the page gets the report `low`. The rest is only for
+collector (2.25 segments of the usual size), and of two checkpoints. When the
+host is full, the guest can use one part of it, and the page gets the report
+`low`. The rest is only for
 the disk: it needs space to write the end of the log and a checkpoint before
 it can give garbage back. If nothing more can be given back, the page gets
 `stalled`, and the writes of the guest wait. The disk tries again each second,
 and at once after `retry()`. Reads continue to work, and so do an export and
 a machine snapshot: they get the space that is only for the disk.
+
+On a full host the collector empties one segment at a time, and it copies the
+records as they are. It does not join the parts of a cluster then, because a
+joined cluster can be 16 times larger than the block that the segment had, and
+the reserve is not enough for that. New writes wait until the collector has
+finished, so that they do not take its space.
 
 ## Limits
 
@@ -269,7 +282,7 @@ writes the commands that remove them to `undo.sh` in its directory.
 | `node test/sim.ts --cases 3000` | the simulator: random work, with a kill or a power cut at a random call, also during recovery; then the same with small changes of one block at the same time |
 | `SEEDS=1000 node --test test/copy.test.ts` | more exports during writes, compared block by block |
 | `node test/plant.ts` | puts known faults into a copy of the sources; the tests must find each one |
-| `node test/sim-opfs-disk.ts --names real` | the same model with the `OpfsDisk` of unkernel |
+| `node test/sim-opfs-disk.ts --names real` | the same model with the `OpfsDisk` of unkernel; `--crash both` is a kill, a start and then a power cut |
 | `node test/browser/checks.ts --small` | the OPFS back end: many files, quota, export, a full file system |
 | `node test/browser/crash.ts --mode tab` or `browser` | kills the renderer or all of Chromium during a verified load |
 | `node test/browser/guest.ts` | a Debian guest on the disk: kills, `e2fsck`, and a restart after a clean stop |

@@ -8,7 +8,7 @@ import { CodedError, faultOf, type Fault } from "../../../mem/src/codes.ts";
 import { Codec } from "../../../mem/src/codec.ts";
 import { opfsDir } from "../../../mem/src/files.ts";
 import { CachedImage } from "../../../mem/src/image.ts";
-import { BUCKET, imageDir } from "../content.ts";
+import { BUCKET, placeOf } from "../content.ts";
 import { PartsFile } from "../parts.ts";
 import { base64Bytes, type Named } from "../release.ts";
 
@@ -29,7 +29,7 @@ async function load({ image, places, codec, look }: LoadOrder, tell: (done: numb
 	const file = new PartsFile(image, places);
 	let last: unknown = null;
 	const im = await CachedImage.open({
-		id: { sha256: image.digest, size: image.bytes }, hashes: image.chunks ? base64Bytes(image.chunks) : null, dir: await opfsDir(imageDir(image.digest), BUCKET), codec: new Codec(codec),
+		id: { sha256: image.digest, size: image.bytes }, hashes: image.chunks ? base64Bytes(image.chunks) : null, dir: await opfsDir(placeOf(image), BUCKET), codec: new Codec(codec),
 		source: { piece: file.piece, read: (from, to, { priority }) => file.pieces(from, to, { priority }).catch((e) => { throw last = e; }) },
 	});
 	try {

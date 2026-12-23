@@ -50,6 +50,12 @@ export class App {
 	newest: Release | null = null;
 	record: MachineRecord | null = null;
 	session: Session | null = null;
+	/** Work on the files of the machine without a session. Another tab gets the machine after it. */
+	busy: Promise<unknown> = Promise.resolve();
+	/** The kernel and the scripts of the machine are kept, so it starts without the site as soon as its image is complete. */
+	kept = false;
+	/** A machine of the browser that this page cannot open. */
+	broken: string | null = null;
 	claim: Claim | null = null;
 	screen: Screen | null = null;
 	readonly steps = new Steps();
@@ -87,16 +93,15 @@ export class App {
 		if (await updatePage(this.site.build)) return;
 		watchInstall(this.menu, () => this.installed());
 		this.content = new Content({ page: this.page, mirrors: this.config.mirrors ?? [] });
+		// Before the look at the space: what cut work left can be what fills the drive.
+		await this.#tidy();
 		// A failure here is a failure: a browser that cannot say what it has is not an empty browser.
-		const files = "storage" in navigator, [facts, all, cut] = await Promise.all([
-			probe(new URL("probe-worker.js", this.base)), files ? this.machines.list((id, e) => this.note(`machine ${id} cannot be read: ${faultOf(e).detail}`)).catch((e) => faultOf(e)) : [],
-			files ? this.machines.unfinished().catch(() => []) : [],
+		const files = "storage" in navigator, [facts, all, cut, free] = await Promise.all([
+			probe(new URL("probe-worker.js", this.base)),
+			files ? this.machines.list((id, e) => this.note(`machine ${id} cannot be read: ${faultOf(e).detail}`)).catch((e) => ({ fault: faultOf(e), machine: (e as { machine?: string }).machine ?? null })) : [],
+			files ? this.machines.unfinished().catch(() => []) : [], freeSpace(),
 		]);
 		const list = Array.isArray(all) ? all : [];
-		// What cut work left can be what fills the drive, so it goes away before the look at the space. With a machine there is no need to wait for it.
-		const tidy = this.#tidy();
-		if (!list.length) await tidy;
-		const free = await freeSpace();
 		// Edge can take it from the page, from the worker, or from both.
 		const jspi = facts.jspi && typeof WebAssembly === "object" && "Suspending" in WebAssembly;
 		const problems = judge({
@@ -105,19 +110,22 @@ export class App {
 		});
 		this.note(`${this.browser.name} ${this.browser.version}, ${Math.round(facts.speed / 1e6)} M turns, files ${facts.files ?? "ok"}, isolated ${crossOriginIsolated}, build ${this.site.build}, ${list.length} machines`);
 		if (problems.some((p) => p.stops)) return showProblems(words.cannotStart, problems.filter((p) => p.stops), this.log.join("\n"));
-		if (!Array.isArray(all)) return this.fail(all);
+		if (!Array.isArray(all)) return this.fail(all.fault, all.machine);
 		this.#warnings = problems;
 		const release = this.content.release(this.site.release).then((r) => (this.newest = r), (e) => (this.note(`the release of the site: ${faultOf(e).detail}`), null));
 		const wanted = new URLSearchParams(location.search).get("m"), record = wanted ? [...list, ...cut].find((r) => r.id === wanted) : list[0] ?? cut[0];
 		if (wanted && !record) return this.fail({ code: "machine-gone", detail: `no machine ${wanted.slice(0, 40)}` });
 		if (record) return this.open(record);
 		const r = await release;
+		// A cut import can leave a large image that no machine has.
+		void this.clean().catch(() => {});
 		if (!r) return this.fail({ code: navigator.onLine ? "content-missing" : "content-offline", detail: "no release" });
 		await this.setup.open(r, problems, free);
 	}
 
 	/** Remove what cut work of earlier visits left. Machines of other tabs hold their lock. */
 	async #tidy(): Promise<void> {
+		if (!("locks" in navigator && "storage" in navigator)) return;
 		await this.machines.sweep(async (id, work) => {
 			await navigator.locks.request(lockName(id), { ifAvailable: true }, async (l) => { if (l) await work(); });
 		}).catch((e) => this.note(`sweep: ${faultOf(e).detail}`));
@@ -154,6 +162,8 @@ export class App {
 		cover(words.saving);
 		if (this.setup.busy) await this.setup.leave();
 		else await this.session?.leave();
+		// The files that are being deleted: the lock stays until they are gone.
+		await this.busy.catch(() => {});
 		this.#gone();
 	};
 
@@ -183,9 +193,15 @@ export class App {
 	async show(id: string, claim: Claim | null, title: string): Promise<void> {
 		this.record = await this.machines.get(id);
 		this.claim = claim;
+		this.#address();
 		this.screen?.clear();
 		this.steps.begin(title, "unknown");
 		await this.start(false, false);
+	}
+
+	/** The address can name a machine that is not the one of this tab any more. */
+	#address(): void {
+		if (new URLSearchParams(location.search).has("m")) history.replaceState(null, "", this.page);
 	}
 
 	/** Make a new machine from the golden one and start it, with no question. The build uses it, and tests do. */
@@ -194,7 +210,8 @@ export class App {
 		try {
 			const release = this.newest ??= await this.content.release(this.site.release), id = newId();
 			this.claim = await Claim.take(lockName(id), this.leave, this.lost);
-			this.record = await this.machines.create({ id, release, system: system ?? release.system });
+			this.#address();
+			this.record = await this.content.hold(() => this.machines.create({ id, release, system: system ?? release.system }));
 			await this.start(true);
 		} catch (e) {
 			this.fail(faultOf(e));
@@ -251,15 +268,19 @@ export class App {
 		const { release, system } = s;
 		try {
 			const kept = await Promise.allSettled([system.kernel, system.runtime, ...system.packs].map((d) => this.content.keep(part(release, d))));
+			// Without a pack Linux is only slower.
+			this.kept = kept.slice(0, 2).every((k) => k.status === "fulfilled");
 			for (const k of kept) if (k.status === "rejected") this.note(`a part is not kept: ${faultOf(k.reason).code}: ${faultOf(k.reason).detail}`);
-			const needed = await this.machines.needs();
-			if (this.newest) for (const d of [this.site.release, ...names(this.newest)]) needed.add(d);
-			// Without the release of the site nobody knows what the page still needs.
-			const gone = this.newest ? await this.content.collect(needed) : [];
-			this.note(`the parts for a start without internet are kept${gone.length ? `; ${gone.length} old ones are gone` : ""}`);
+			const gone = await this.clean();
+			this.note(`the parts for a start without internet are ${this.kept ? "" : "not "}kept${gone.length ? `; ${gone.length} old ones are gone` : ""}`);
 		} catch (e) {
 			this.note(`the parts are not kept: ${faultOf(e).code}: ${faultOf(e).detail}`);
 		}
+	}
+
+	/** Remove the content that no machine and no page needs. Without the release of the site nobody knows what that is. */
+	async clean(): Promise<string[]> {
+		return this.newest ? await this.content.collect(async () => new Set([...await this.machines.needs(), this.site.release, ...names(this.newest)])) : [];
 	}
 
 	#terminal(): Screen {
@@ -284,7 +305,7 @@ export class App {
 		on<{ done: number; all: number }>("progress", (p) => this.steps.progress(p.done, p.all));
 		on<Uint8Array>("output", (d) => this.#terminal().write(d));
 		on<string>("log", (l) => this.note(l));
-		on<MachineStats>("stats", (x) => this.status.machine(x, s.givenBack));
+		on<MachineStats>("stats", (x) => this.status.machine(x, s.givenBack, this.kept));
 		on<NetReport>("net", (r) => this.#net(r));
 		on<string>("state", (x) => this.#state(s, x));
 		on<MachineRecord>("proven", (r) => { if (!this.setup.busy) void this.#settle(s, r); });
@@ -360,7 +381,9 @@ export class App {
 		}
 	}
 
-	fail(f: Fault): void {
+	/** `broken`: the machine that cannot be opened, if it is not the one of this tab. */
+	fail(f: Fault, broken: string | null = null): void {
+		this.broken = broken;
 		this.note(`${f.code}: ${f.detail}`);
 		el("problem-open").hidden = !["content-missing", "content-offline", "machine-gone", "disk-none"].includes(f.code);
 		el("problem-erase").hidden = !["disk-damaged", "disk-other", "disk-none", "release-old"].includes(f.code);

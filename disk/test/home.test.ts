@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DiskInUseError, type Home } from "../src/backend.ts";
+import { DiskInUseError, type Backend, type Home, type SyncFile } from "../src/backend.ts";
 import { Codec } from "../src/codec.ts";
 import type { DiskOptions, SegDisk } from "../src/disk.ts";
 import { dropImport, openDisk, removeDisks, stageImport, switchDisk, type DiskSpec } from "../src/home.ts";
@@ -83,17 +83,17 @@ test("a new disk is there completely or not at all", async () => {
 	assert.equal(Object.keys(seen).length, 3, JSON.stringify(seen));
 });
 
-test("a restore: the old disk, or the complete new disk, after a stop at each call", async () => {
+for (const runs of [true, false]) test(`a restore, the machine ${runs ? "runs" : "is stopped"} during the import: the old disk, or the complete new disk, after a stop at each call`, async () => {
 	const { image, content } = await backup(), seen = { old: 0, new: 0 };
 	let old = "";
 	const calls = await atEachCall(async () => {
 		const m = await machine(1);
 		old = await contents(m.disk);
+		if (!runs) await m.disk.stop();
 		return m;
 	}, async ({ home, disk }) => {
-		// The machine runs during the import.
 		const s = await stageImport(home, REF, stream(image), SMALL);
-		await disk.stop();
+		if (runs) await disk.stop();
 		await switchDisk(home, REF, s.dir, 0);
 	}, async (dir, done, cut) => {
 		const home = dir.home(), { disk } = await openDisk(home, SPEC, OPTS), got = await contents(disk);
@@ -128,7 +128,7 @@ test("an import with an error changes nothing", async (t) => {
 		const b = image.slice(), dv = new DataView(b.buffer, at), c = new Codec([200000]), n = 32 + dv.getUint32(20, true);
 		change(dv, b.subarray(at));
 		c.u8.set(b.subarray(at, at + n), c.buffers[0]!);
-		dv.setUint32(0, c.hash(c.buffers[0]! + 4, n - 4, 0x7061636b), true);
+		dv.setUint32(0, c.hash(c.buffers[0]! + 4, n - 4, u32(8)), true);
 		return b;
 	};
 	const join = (...p: Uint8Array[]) => new Uint8Array(Buffer.concat(p));
@@ -283,4 +283,124 @@ test("a machine with a disk in use keeps all of its disks", async () => {
 	await b.disk.stop();
 	await removeDisks(refs, 0);
 	assert.deepEqual([a.dir.dump(), b.dir.dump()], [{}, {}]);
+});
+
+/** A stop at each call of `step`, then a start, and then a power cut. What the start saw must stay. */
+async function stopStartCut(step: (dir: ModelDir) => Promise<void>, prepare: () => Promise<ModelDir>, spec: DiskSpec): Promise<void> {
+	for (let cut = 1, done = false; !done; cut++) for (const seed of [1, 2, 3, 4, 5, 6]) {
+		const dir = await prepare();
+		dir.cutAt = dir.calls + cut;
+		await step(dir).then(() => { done = true; }, (e) => assert.ok(e instanceof PowerCut, e.stack));
+		dir.kill();
+		const { disk } = await openDisk(dir.home(), spec, OPTS), { size } = disk, seen = await contents(disk), top = size / BLOCK - 1;
+		await disk.write(top * BLOCK, [dataOf(9, top, 1)]);
+		await disk.flush();
+		const now = await contents(disk);
+		// The removal of the old directory runs now.
+		for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+		dir.powerCut(random(cut * 100 + seed));
+		const got = await openDisk(dir.home(), { ...spec, size: 0, create: false }, OPTS).then(async ({ disk }) => `${disk.size} ${await contents(disk)}`, (e) => String(e));
+		assert.equal(got, `${size} ${now}`, `cut ${cut}, seed ${seed}: the start saw ${size} ${seen}`);
+	}
+}
+
+test("a stop during a switch, a start, and a power cut: the disk of the start stays", async () => {
+	const { image } = await backup();
+	let dir = "";
+	await stopStartCut((d) => switchDisk(d.home(), REF, dir, 0), async () => {
+		const m = await machine(1);
+		dir = (await stageImport(m.home, REF, stream(image), SMALL)).dir;
+		await m.disk.stop();
+		m.dir.kill();
+		return m.dir;
+	}, SPEC);
+});
+
+test("a stop during the first start or a growth, a start, and a power cut: the disk of the start stays", async () => {
+	const spec = { ...SPEC, create: true }, larger = { ...spec, size: 2 * SPEC.size };
+	await stopStartCut(async (d) => { await openDisk(d.home(), spec, OPTS); }, async () => new ModelDir(), spec);
+	await stopStartCut(async (d) => { await openDisk(d.home(), larger, OPTS); }, async () => {
+		const m = await machine(1);
+		await m.disk.stop();
+		m.dir.kill();
+		return m.dir;
+	}, SPEC);
+});
+
+/** The same home, but write number `at` to the file `current` is an error. */
+function failing(home: Home, at: number): Home {
+	let n = 0;
+	const top: Backend = { ...home.top, open: async (name, create) => {
+		const f = await home.top.open(name, create);
+		return { ...f, write: (b, o) => {
+			if (name === "current" && ++n === at) throw Object.assign(new Error("no write"), { name: "UnknownError" });
+			return f.write(b, o);
+		} } as SyncFile;
+	} };
+	return { ...home, top };
+}
+
+for (const at of [1, 2]) test(`an error at write ${at} of the reference: there is a disk, and nobody can drop it`, async () => {
+	const empty = new ModelDir();
+	await assert.rejects(openDisk(failing(empty.home(), at), { ...SPEC, create: true }, OPTS), { name: "UnknownError" });
+	await (await openDisk(empty.home(), { ...SPEC, create: true }, OPTS)).disk.stop();
+	const { image, content } = await backup(), { home, disk } = await machine(1), old = await contents(disk), s = await stageImport(home, REF, stream(image), SMALL);
+	await disk.stop();
+	await assert.rejects(switchDisk(failing(home, at), REF, s.dir, 0), { name: "UnknownError" });
+	await assert.rejects(dropImport(home, s.dir), { name: "DiskInUseError" });
+	const again = (await openDisk(home, SPEC, OPTS)).disk;
+	assert.equal(await contents(again), at === 1 ? old : content);
+	await again.stop();
+	// The page asks again, because the answer did not arrive.
+	if (at === 2) await switchDisk(home, REF, s.dir);
+	assert.equal((await home.dirs()).length, 1);
+});
+
+test("an import can be dropped until a switch takes it", async () => {
+	const { image, content } = await backup(), { home, disk } = await machine(1), stage = () => stageImport(home, REF, stream(image), SMALL);
+	const a = await stage(), b = await stage();
+	await dropImport(home, a.dir);
+	await dropImport(home, a.dir);
+	assert.equal((await home.dirs()).length, 2);
+	await disk.stop();
+	await assert.rejects(switchDisk(home, REF, a.dir, 0), { name: "NoDiskError" });
+	await switchDisk(home, REF, b.dir, 0);
+	await assert.rejects(dropImport(home, b.dir), { name: "DiskInUseError" });
+	assert.equal(await contents((await openDisk(home, SPEC, OPTS)).disk), content);
+});
+
+test("the removal of an old directory ends before the lock, and leaves later imports", async () => {
+	const { image, content } = await backup(), { home, disk } = await machine(1), old = await contents(disk);
+	await disk.stop();
+	const unused = await stageImport(home, REF, stream(image), SMALL);
+	let free = () => {};
+	const gate = new Promise<void>((r) => { free = r; }), slow: Home = { ...home, removeDir: async (d) => { await gate; return home.removeDir(d); } };
+	const a = (await openDisk(slow, SPEC, OPTS)).disk, later = await stageImport(home, REF, stream(image), SMALL);
+	await a.stop();
+	await assert.rejects(switchDisk(home, REF, unused.dir, 0), { name: "DiskInUseError" });
+	free();
+	await assert.rejects(switchDisk(home, REF, unused.dir), { name: "NoDiskError" });
+	assert.equal((await home.dirs()).length, 2);
+	const b = (await openDisk(home, SPEC, { ...OPTS, waitMs: 1000 })).disk;
+	assert.equal(await contents(b), old);
+	await b.stop();
+	const last = await stageImport(home, REF, stream(image), SMALL);
+	await switchDisk(home, REF, last.dir);
+	assert.notEqual(last.dir, later.dir);
+	assert.equal(await contents((await openDisk(home, SPEC, OPTS)).disk), content);
+});
+
+test("a switch does not go over an old disk that it cannot read now", async () => {
+	const { image } = await backup(), { dir, home, disk } = await machine(1), s = await stageImport(home, REF, stream(image), SMALL);
+	await disk.stop();
+	const old = (await home.dirs()).find((d) => d !== s.dir)!, name = `${old}/super`;
+	dir.load({ [name]: changeSuper(dir.dump()[name]!, { version: 2, text: "version 2" }, { version: 2, text: "version 2" }) });
+	await assert.rejects(switchDisk(home, REF, s.dir, 0), { name: "UnsupportedDiskError" });
+	const bad: Home = { ...home, dir: async (n, c) => {
+		if (n === old) throw Object.assign(new Error("a read error"), { name: "NotReadableError" });
+		return home.dir(n, c);
+	} };
+	await assert.rejects(switchDisk(bad, REF, s.dir, 0), { name: "NotReadableError" });
+	assert.ok((await home.dirs()).includes(old));
+	await dropImport(home, s.dir);
 });

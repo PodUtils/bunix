@@ -76,6 +76,8 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 		sent += b.length;
 	};
 	const pageState = (n?: PageNote) => (n ? () => ({ text: n.text, tail: b64(tail.subarray(Math.max(0, tail.length - Math.max(0, sent - n.seen)))) }) : undefined);
+	/** The guest stands still because the page ends. */
+	let forEnd = false;
 	/** The save that runs now. */
 	let saving: Promise<unknown> = Promise.resolve();
 	const freeze = ({ page, ...o }: { keepCaches?: boolean; quick?: boolean; page?: PageNote } = {}) => {
@@ -141,14 +143,21 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 					Atomics.store(m.done, 0, n);
 					Atomics.notify(m.done, 0);
 				};
-				// The save that runs now is as good, if it does not fail.
 				return void saving.then(async () => {
 					if (!vm) return end(2);
-					if (!vm.frozen && !vm.asSaved) await freeze({ page: m.page, quick: true });
+					// Always a new save, and the guest stands still after it: what it did after an older one would be lost.
+					if (!vm.frozen) {
+						await freeze({ page: m.page, quick: true });
+						forEnd = true;
+					}
 					end(1);
 				}).catch(() => end(2));
 			}
-			case "go-on": return void saving.then(() => { if (vm?.frozen) vm.thaw(); });
+			// Only the stop for the end of the page: sleep and a hand-over have their own.
+			case "go-on": return void saving.then(() => {
+				if (forEnd && vm?.frozen) vm.thaw();
+				forEnd = false;
+			});
 			case "call":
 				call(m.op, m.arg).then((value) => post({ t: "reply", id: m.id, value }), (e) => post({ t: "reply", id: m.id, error: faultOf(e) }));
 		}

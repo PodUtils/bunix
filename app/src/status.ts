@@ -19,10 +19,11 @@ export class Status {
 		for (const t of ["online", "offline"]) addEventListener(t, () => this.net(this.#net));
 	}
 
-	machine(x: MachineStats, back: number): void {
+	/** `kept`: the other parts of the system are here too, not only the image. */
+	machine(x: MachineStats, back: number, kept: boolean): void {
 		if (x.guest) el("s-mem").textContent = memoryText(x.peakUsed + x.hostCacheBytes, back);
 		el("s-disk").textContent = `Drive: ${size(x.dataBytes + (x.image?.storeBytes ?? 0))}`;
-		document.body.dataset.offline = x.offline ? "ready" : "not-yet";
+		document.body.dataset.offline = x.offline && kept ? "ready" : "not-yet";
 	}
 
 	net(r: NetReport | null): void {

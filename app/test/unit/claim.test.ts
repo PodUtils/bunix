@@ -51,3 +51,14 @@ test("three tabs: the one that waited longest asks the new owner, and does not t
 	(await c).release();
 	assert.deepEqual(did, ["a asked", "b asked"]);
 });
+
+test("two tabs want the machine of a tab that stands still: the second one asks the first one", async () => {
+	const name = `m${n++}`, did: string[] = [];
+	// It holds the lock and never hears a question.
+	void navigator.locks.request(name, () => new Promise(() => {})).catch(() => did.push("a lost"));
+	await wait(20);
+	const b = Claim.takeOver(name, async () => void did.push("b asked"), () => did.push("b lost")), c = Claim.takeOver(name, async () => void did.push("c asked"), () => did.push("c lost"));
+	await b;
+	(await c).release();
+	assert.deepEqual(did, ["a lost", "b asked"]);
+});

@@ -97,7 +97,11 @@ test("the encoders of version 1", () => {
 	const slot = encodeSuper(c, at, s), text = `{"id":"${s.id}","machine":"m","uid":"${s.uid}","size":4096,"segment":131072,"complete":true,"gen":3,"parent":{"id":"${s.parent!.id}","gen":2},"identity":"x","created":1}`;
 	assert.equal(new TextDecoder().decode(slot.subarray(64)).replace(/\0+$/, ""), text);
 	assert.equal(hex(slot.subarray(0, 8)) + hex(slot.subarray(12, 64)), `${Buffer.from("SEGLOG\r\n").toString("hex")}0100000000000000000000000700000001000000${text.length.toString(16)}000000${"00".repeat(28)}`);
-	assert.deepEqual(findSuper(c, at, slot), { state: "ok", slot: s });
+	assert.deepEqual(findSuper(c, at, slot), { state: "ok", both: false, slot: s });
+	const second = encodeSuper(c, at, { ...s, seq: s.seq + 1 }), pair = (b: Uint8Array) => findSuper(c, at, new Uint8Array(Buffer.concat([slot, b])));
+	assert.deepEqual(pair(second), { state: "ok", both: true, slot: { ...s, seq: s.seq + 1 } });
+	const other = pair(encodeSuper(c, at, { ...s, seq: s.seq + 1, gen: 4 }));
+	assert.ok(other.state === "ok" && !other.both && other.slot.gen === 4);
 	const size = putRecord(c, at, { type: 2, codec: 0, epoch: 0x01020304, seq: 0x100000005, mask: 0, length: 0, where: 6, arg: 7 }, 9);
 	assert.equal(size, 64);
 	assert.equal(hex(c.u8.slice(at + 4, at + 32)), "534c0200040302010500000001000000000000000600000007000000");

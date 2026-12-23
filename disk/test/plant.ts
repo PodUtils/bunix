@@ -31,8 +31,8 @@ const FAULTS: [string, string, string, string][] = [
 	["a checkpoint of a newer program is skipped", "disk.ts", "				mustKnow(`checkpoint ${h.id} of ${this.name}`, h.version, h.refuse);\n", "				if (h.version !== 1 || h.refuse) continue;\n"],
 	["a record of a newer program is the end of the log", "recover.ts", "			throw new UnsupportedDiskError(`the record", "			break;\n			throw new UnsupportedDiskError(`the record"],
 	["the log is cut before all of it is read", "recover.ts", "	for (;;) {\n		const { p, n } = scan.view(at)", "	file.flush();\n	for (;;) {\n		const { p, n } = scan.view(at)"],
-	["an export does not seal the disk", "image.ts", "const point = d.seal();", "const point = d.point;"],
-	["an export does not hold its segments", "image.ts", "		k.holds++;\n", "		k.holds += 0;\n		queueMicrotask(() => { k.holds++; setTimeout(() => { k.holds--; k.holds = Math.max(0, k.holds); }, 0); });\n"],
+	["an export does not seal the disk", "moment.ts", "const point = d.seal(),", "const point = d.point,"],
+	["an export does not hold its segments", "moment.ts", "		k.holds++;\n", "		k.holds += 0;\n		queueMicrotask(() => { k.holds++; setTimeout(() => { k.holds--; k.holds = Math.max(0, k.holds); }, 0); });\n"],
 	["changes of the same block have no order", "disk.ts", "before ? Promise.allSettled(before).then(change) : change()", "change()"],
 	["a larger disk is the same as before", "disk.ts", "s.writeSuper({ size, gen: s.super.gen + 1,", "s.writeSuper({ size,"],
 	["an image can have bytes after its end", "pack.ts", "if ((await this.take(1)).length) throw", "if (false) throw"],
@@ -44,6 +44,16 @@ const FAULTS: [string, string, string, string][] = [
 	["a write takes the space of the collector", "disk.ts", "			if (this.#keeper!.making) return this.#keeper!.makeSpace();\n", ""],
 	["a damaged segment stops the writes on a full host", "keeper.ts", "				if (errorName(e) === \"CorruptDiskError\") {\n					// The", "				if (false) {\n					// The"],
 	["an old disk stays because a worker ends now", "home.ts", "errorName(e) !== \"DiskInUseError\" || i === 40", "true"],
+	["an old state stays because the newest checkpoint is not durable", "keeper.ts", "		this.secure();\n		for (const i of dead)", "		for (const i of dead)"],
+	["a start does not repair the slots of the superblock", "disk.ts", "if (!found.both) ", "if (false) "],
+	["a start does not repair the slots of the reference", "home.ts", "			cur.secure();\n			if (disk.size", "			if (disk.size"],
+	["the new disk goes away after an error of the reference", "home.ts", "		this.#ref = { ...this.#ref, dir };\n		this.#ref = writeSlots(this.#c, this.#c.buffers[0]!, MAGIC, this.#file, this.#ref);", "		this.#ref = writeSlots(this.#c, this.#c.buffers[0]!, MAGIC, this.#file, { ...this.#ref, dir });"],
+	["a switch leaves the mark of an import", "home.ts", "				d.store.writeSuper({ staged: false });\n", ""],
+	["the lock ends before the removal", "home.ts", "if (this.#cleaning) this.#cleaning.finally(() => this.#file.close());\n		else this.#file.close();", "this.#file.close();"],
+	["a switch goes over a disk that it cannot read", "home.ts", "if (![\"CorruptDiskError\", \"NoDiskError\"].includes(errorName(e))) throw e;", "if (errorName(e) === \"UnsupportedDiskError\") throw e;"],
+	["a request behind the end of the disk", "disk.ts", "off + len <= this.size", "true"],
+	["records of all images have the same seed", "pack.ts", "new DataView(head.buffer, head.byteOffset).getUint32(8, true);", "head.length * 0;"],
+	["a full host copies before it empties", "keeper.ts", "!this.holds && this.collector.dead().length ? [] : this.collector.pick(ONE)", "this.collector.pick(ONE)"],
 	["a copy has the id of its parent", "disk.ts", "id: newId(), machine: f.machine", "id: f.parent?.id ?? newId(), machine: f.machine"],
 ];
 
@@ -51,7 +61,7 @@ const { values: v, positionals } = parseArgs({ allowPositionals: true, options: 
 const root = join(import.meta.dirname, "..");
 /** The names of the unit tests that fail. */
 function units(dir: string): string[] {
-	const r = spawnSync(process.execPath, ["--test", "--test-timeout=60000", ...["recovery", "space", "version", "copy", "disk", "home"].map((n) => join(dir, `test/${n}.test.ts`))], { encoding: "utf8" });
+	const r = spawnSync(process.execPath, ["--test", "--test-force-exit", "--test-timeout=60000", ...["recovery", "space", "version", "copy", "disk", "home"].map((n) => join(dir, `test/${n}.test.ts`))], { encoding: "utf8" });
 	const names = new Set([...r.stdout.matchAll(/^✖ (.*) \(/gm)].map((m) => m[1]!));
 	return r.status && !names.size ? ["the tests stopped with an error"] : [...names];
 }

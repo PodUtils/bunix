@@ -12,7 +12,7 @@ export const SAVES = {
 	sleepAfter: 10 * 60_000,
 	/** Quiet for this long before a save while Linux goes on. */
 	quietHidden: 1000, quietVisible: 4000,
-	/** Bytes that saves can write at once, and in each hour after that. */
+	/** Bytes that saves can write at once, and in each hour after that. A save that is larger than `burst` waits for the full amount. */
 	burst: 300e6, hour: 2.5e9,
 };
 export type SaveTimes = typeof SAVES;
@@ -55,7 +55,7 @@ export class SavePlan {
 			return "sleep";
 		}
 		const gain = s.peakUsed - s.needed, fat = gain >= 64 * MiB && gain >= s.peakUsed * 0.25;
-		if (s.fresh && !fat || quiet < (hiddenSince ? t.quietHidden : t.quietVisible) || this.#left < this.#size) return null;
+		if (s.fresh && !fat || quiet < (hiddenSince ? t.quietHidden : t.quietVisible) || this.#left < Math.min(this.#size, t.burst)) return null;
 		return fat ? "renew" : "keep";
 	}
 

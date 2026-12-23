@@ -8,16 +8,16 @@ import { CodedError, faultOf, type Code, type Fault } from "../../mem/src/codes.
 import type { Machine, MachineOptions, MachineStats } from "../../mem/src/machine.ts";
 import { PROTOCOL } from "../../mem/src/protocol.ts";
 import type { Differs } from "../../mem/src/guard.ts";
-import { labelOf } from "../../disk/src/machine.ts";
-import { BUCKET, imageDir, type Content } from "./content.ts";
-import type { Extra, Note } from "./disks.ts";
+import type { Content } from "./content.ts";
+import type { Note } from "./disks.ts";
 import type { SaveOrder } from "./envelope.ts";
 import { faults, GuestOps } from "./guest-ops.ts";
 import type { Host } from "./host.ts";
-import { diskRef, ramPath, type MachineRecord, type Machines } from "./machines.ts";
+import { loadPacks, machineOptions } from "./machine-options.ts";
+import type { MachineRecord, Machines } from "./machines.ts";
 import type { NetOrder, NetReport } from "./net-worker.ts";
 import { SavePlan, type SaveTimes } from "./saves.ts";
-import { base64Bytes, contentPath, digestOf, onImage, part, type Ability, type Release, type System } from "./release.ts";
+import { digestOf, onImage, part, type Release, type System } from "./release.ts";
 import type { Config } from "./site.ts";
 
 /** The steps of a start, in their order. */
@@ -59,8 +59,6 @@ export interface SessionOptions {
 
 /** Faults in a row, each soon after a start, before the user must decide. */
 const FAULTS = 3, SOON_MS = 60_000;
-const MiB = 1048576;
-
 /**
  * Events: step (Step), progress ({done, all}), state (SessionState), output (Uint8Array), stats, net (NetReport), log (string),
  * proven (MachineRecord), off (Code), went-back (Code), saving ({done, all}), fail (Fault).
@@ -118,7 +116,7 @@ export class Session extends EventTarget {
 	}
 
 	#set(s: SessionState): void {
-		if (this.state === s) return;
+		if (this.state === s || this.#gone()) return;
 		this.state = s;
 		this.#emit("state", s);
 	}
@@ -159,6 +157,8 @@ export class Session extends EventTarget {
 
 	/** Start the machine, in the way that its files allow. */
 	async start(): Promise<void> {
+		// After end() nothing starts here again, whatever was on its way.
+		if (this.#gone()) return;
 		const t0 = this.o.host.now(), run = ++this.#run;
 		this.#set("starting");
 		this.#emit("step", "kernel");
@@ -166,6 +166,7 @@ export class Session extends EventTarget {
 			await this.#open(run);
 			if (run !== this.#run) return;
 			if (this.record.state !== "ready") this.record = await this.o.machines.made(this.record);
+			if (run !== this.#run) return;
 			this.readyMs = this.o.host.now() - t0;
 			this.#emit("step", "ready");
 			this.#set("running");
@@ -174,10 +175,12 @@ export class Session extends EventTarget {
 			// The guest ended during this start, and that was handled.
 			if (run !== this.#run) return;
 			this.#close();
-			if ((this.state as SessionState) === "gone") return;
 			await this.#failed(faultOf(e));
 		}
 	}
+
+	/** Another tab has the files, or the page erased them. */
+	#gone = (): boolean => this.state === "gone";
 
 	/** The start did not work. A machine that tries a new release goes back to its old one. */
 	async #failed(f: Fault): Promise<void> {
@@ -186,30 +189,13 @@ export class Session extends EventTarget {
 		if (this.record.previous && !["disk-in-use", "content-offline", "content-missing", "disk-full"].includes(f.code)) {
 			this.record = await this.o.machines.goBack(this.record);
 			this.release = await this.o.machines.release(this.record.id) ?? this.release;
+			if (this.#gone()) return;
 			this.#emit("went-back", f.code);
 			return this.start();
 		}
+		if (this.#gone()) return;
 		this.#set("failed");
 		this.#emit("fail", f);
-	}
-
-	#options(module: WebAssembly.Module, codec: ArrayBuffer): MachineOptions {
-		const { o, record: r, release, system: p } = this, image = part(release, p.image);
-		const usual = this.memoryMiB === p.memoryMiB && !o.cold, can = (a: Ability) => p.abilities.includes(a);
-		const extra: Extra = {
-			machine: r.id, fresh: this.#fresh, diskBytes: (r.diskGiB ?? p.diskGiB) * 2 ** 30, image,
-			golden: usual && p.golden ? part(release, p.golden) : null, places: o.content.places, ...o.extra,
-		};
-		return {
-			module, codec, kernelId: p.kernel, abi: p.restoreAbi, dir: ramPath(r.id), bucket: BUCKET, mac: r.mac, extra, savesStopped: can("save-stopped"), agent: { file: p.agent.path, args: ["serve"] },
-			base: new URL(contentPath(p.runtime, ""), o.page).href, netWorker: this.#net,
-			image: { sha256: image.digest, size: image.bytes, dir: imageDir(image.tree ?? image.digest), hashes: image.chunks ? base64Bytes(image.chunks) : null, trace: o.trace },
-			data: { name: labelOf(diskRef(r.id)) },
-			boot: { memoryMiB: this.memoryMiB, cpus: p.cpus, codeCacheMiB: 9, cmdline: p.cmdline },
-			view: o.host.view, makeWorker: o.host.makeWorker, pageState: o.pageState,
-			// This class saves the machine, because the guest must hear of each save.
-			policy: false, ...o.machine,
-		};
 	}
 
 	async #open(run: number): Promise<void> {
@@ -217,7 +203,7 @@ export class Session extends EventTarget {
 		const { o, system: p, release } = this;
 		if (p.protocol !== PROTOCOL) throw new CodedError(p.protocol < PROTOCOL ? "release-old" : "protocol", `the release speaks ${p.protocol}, the page ${PROTOCOL}`);
 		// The first start of a copy has more important things to load.
-		const golden = this.#fresh && p.golden && !o.cold, now = golden ? null : this.#packs(p);
+		const golden = this.#fresh && p.golden && !o.cold, now = golden ? null : this.#packs();
 		// The scripts of the runtime come from the kept copy, whose hash was compared.
 		const own = part(release, p.runtime), [module, codec] = await Promise.all([o.content.wasm(part(release, p.kernel)), o.content.keep(own).catch(() => {}).then(() => o.content.bytes(own, "codec.wasm"))]);
 		if (run !== this.#run) return;
@@ -225,9 +211,9 @@ export class Session extends EventTarget {
 		let mine: Machine | null = null;
 		this.#opening = true;
 		try {
-			const m = await o.open({ ...this.#options(module, codec), onCreate: (x) => this.#listen(mine = this.machine = x) });
+			const m = await o.open({ ...machineOptions({ o, record: this.record, release, memoryMiB: this.memoryMiB, fresh: this.#fresh, net: this.#net, module, codec }), onCreate: (x) => this.#listen(mine = this.machine = x) });
 			if (mine !== this.machine) throw new CodedError("state", "the machine was closed during its start");
-			void (now ?? this.#packs(p)).then((all) => { if (this.machine === m && all.length) m.addPacks(all); });
+			void (now ?? this.#packs()).then((all) => { if (this.machine === m && all.length) m.addPacks(all); });
 			const { how, why } = m.report!;
 			this.how = how;
 			this.why = why ?? null;
@@ -244,12 +230,8 @@ export class Session extends EventTarget {
 		}
 	}
 
-	/** Translated code never holds up a start: the machine uses it from the moment when it is here. */
-	async #packs(p: System): Promise<WebAssembly.Module[]> {
-		const fits = p.packs.map((d) => part(this.release, d)).filter((x) => x.abi === p.packAbi);
-		if (fits.length < p.packs.length) this.#emit("log", `packs for another kernel are left out: ${p.packs.length - fits.length}`);
-		const all = await Promise.allSettled(fits.map((x) => this.o.content.wasm(x)));
-		return all.flatMap((r) => (r.status === "fulfilled" ? [r.value] : (this.#emit("log", `a pack is left out: ${faultOf(r.reason).detail}`), [])));
+	#packs(): Promise<WebAssembly.Module[]> {
+		return loadPacks(this.o.content, this.release, this.system, (l) => this.#emit("log", l));
 	}
 
 	/** Wait until the guest answers. Then the release is good for this machine, and the old one can go. */
@@ -310,7 +292,8 @@ export class Session extends EventTarget {
 		this.#close();
 		const now = this.o.host.now(), clean = x.kind === "halt";
 		if (clean) await this.#renew();
-		else if (this.record.previous) return this.#failed({ code: "guest-fault", detail: x.reason });
+		if (this.#gone()) return;
+		if (!clean && this.record.previous) return this.#failed({ code: "guest-fault", detail: x.reason });
 		const again = this.#again || x.code === 2;
 		this.#again = false;
 		if (clean && !again) {
@@ -334,7 +317,7 @@ export class Session extends EventTarget {
 			const next = onImage(newest, this.release, this.record.system), name = await digestOf(new TextEncoder().encode(JSON.stringify(next)));
 			// Refused: this machine did not start with it.
 			if (name === this.record.release || name === this.record.refused) return;
-			this.record = await machines.tryRelease(this.record, next);
+			this.record = await this.o.content.hold(() => machines.tryRelease(this.record, next));
 			this.release = next;
 		} catch (e) {
 			this.#emit("log", `the new release waits: ${faultOf(e).detail}`);
@@ -353,8 +336,8 @@ export class Session extends EventTarget {
 		const { host } = this.o;
 		if (host.view.hidden) {
 			this.#hiddenSince = host.now();
-			// The tab can end now without another word.
-			if (this.state === "running") void this.machine?.sync().catch(() => {});
+			// The tab can end now without another word. A good save stays good only while nothing writes to the disk.
+			if (this.state === "running" && !this.machine?.stats?.saved) void this.machine?.sync().catch(() => {});
 		} else {
 			this.#hiddenSince = 0;
 			if (this.state === "asleep") void this.wake();
@@ -463,7 +446,8 @@ export class Session extends EventTarget {
 
 	/** Write the machine to a file, while it runs. */
 	async saveTo(o: SaveOrder): Promise<void> {
-		await this.#live().sync().catch(() => {});
+		// A file without the newest work would not be what the page then calls saved.
+		await this.#live().sync();
 		await this.#live().ask("save-to", o);
 	}
 

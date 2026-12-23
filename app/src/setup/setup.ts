@@ -48,8 +48,7 @@ async function partsHere(r: Release, content: Content, base: string): Promise<Se
 	if (!runtime || !out.has(runtime.digest)) return out;
 	const codec = await content.bytes(runtime, "codec.wasm");
 	for (const p of all.filter(image)) {
-		const x = await onFiles(base, { t: "has", image: p, codec }).catch(() => null);
-		if (x?.t === "has" && x.yes) out.add(p.digest);
+		if (await onFiles(base, { t: "has", image: p, codec }).catch(() => false)) out.add(p.digest);
 	}
 	return out;
 }
@@ -136,10 +135,10 @@ export class Setup {
 				if (cut) return { record: cut, mine: false };
 				const id = newId(), usual = memorySizes(p, recipe.features.includes("desktop"), null).usual;
 				app.claim = await Claim.take(lockName(id), app.leave, app.lost);
-				const record = await app.machines.create({
+				const record = await app.content.hold(() => app.machines.create({
 					id, release, system: recipe.system, memoryMiB: s.memoryMiB ?? (usual === p.memoryMiB ? null : usual), diskGiB: s.diskGiB,
 					name: machineName(release, recipe), title: s.title.trim(), setup: newSetup(recipe, quick),
-				});
+				}));
 				return { record, mine: true };
 			});
 			begins();

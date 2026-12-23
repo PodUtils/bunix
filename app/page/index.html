@@ -5,6 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="script-src 'self' blob: 'wasm-unsafe-eval'; object-src 'none'; base-uri 'none'">
 <meta name="description" content="A complete Linux computer that runs in this browser. Nothing is installed on the PC, and there is no account.">
 <title>bunix: Linux in this tab</title>
 <link rel="manifest" href="manifest.webmanifest">
@@ -14,6 +15,11 @@
 </head>
 <body data-view="wait">
 <main>
+	<section id="wait" class="card">
+		<h1>Linux in this browser</h1>
+		<p>The page needs more time than usual. If nothing comes, load it again. If that does not help, the site has a fault now: try again later.</p>
+	</section>
+
 	<section id="setup" aria-label="Setup"></section>
 
 	<section id="steps" class="card" aria-live="polite">

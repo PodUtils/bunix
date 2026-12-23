@@ -72,8 +72,9 @@ export class Collector {
 	 */
 	async run(victims: number[], pause: () => Promise<void>, join = true): Promise<void> {
 		const { map, segs } = this.s, set = new Set(victims), refs = newRefs();
-		for (const v of victims) await segs.hold(v);
+		let held = 0;
 		try {
+			for (; held < victims.length;) await segs.hold(victims[held++]!);
 			let work = 0;
 			for (let c = map.next(0); c >= 0; c = map.next(c + 1)) {
 				let hit = false;
@@ -86,7 +87,7 @@ export class Collector {
 				}
 			}
 		} finally {
-			for (const v of victims) segs.release(v);
+			for (const v of victims.slice(0, held)) segs.release(v);
 		}
 	}
 

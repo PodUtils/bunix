@@ -8,17 +8,18 @@ const ORIGIN = "https://site.example/", BUILD = "bbbbbbbbbbbb", OLD = "aaaaaaaaa
 let serial = 0;
 
 /** A service worker of its own, with its events. */
-async function worker(o: { build?: string; html?: boolean; offline?: () => boolean } = {}) {
+async function worker(o: { build?: string; page?: string; html?: boolean; icon?: boolean; offline?: () => boolean } = {}) {
 	const on = new Map<string, (e: object) => void>(), store = new MemCaches(), caches = { open: (n: string) => store.open(n), keys: async () => [...store.all.keys()], delete: async (n: string) => store.all.delete(n) };
 	const site = { config: "{}", asked: [] as string[] };
 	const reply = (text: string, type: string) => new Response(text, { headers: { "content-type": type } });
 	Object.assign(globalThis, {
-		SHELL: ["./", "site.json", "config.json", WORKER], BUILD, caches, registration: { scope: ORIGIN }, clients: { claim: async () => {} }, addEventListener: (n: string, f: (e: object) => void) => on.set(n, f),
+		SHELL: ["./", "site.json", "config.json", "icon.svg", WORKER], BUILD, caches, registration: { scope: ORIGIN }, clients: { claim: async () => {} }, addEventListener: (n: string, f: (e: object) => void) => on.set(n, f),
 		fetch: async (u: string | Request) => {
 			const path = new URL(typeof u === "string" ? u : u.url).pathname.slice(1);
 			site.asked.push(path);
 			if (o.offline?.()) throw new TypeError("Failed to fetch");
-			if (!path) return reply("<!doctype html>", "text/html");
+			if (!path) return reply(`<!doctype html><script src="p/${o.page ?? BUILD}/app.js"></script>`, "text/html");
+			if (path === "icon.svg") return reply("<svg/>", o.icon ? "text/html" : "image/svg+xml");
 			if (path === "site.json") return reply(JSON.stringify({ build: o.build ?? BUILD }), "application/json");
 			if (path === "config.json") return reply(site.config, "application/json");
 			if (path === WORKER) return o.html ? reply("<!doctype html>", "text/html") : reply("export {};", "text/javascript");
@@ -42,7 +43,7 @@ async function worker(o: { build?: string; html?: boolean; offline?: () => boole
 
 test("a tab with the old page still gets its workers after the take-over, and older pages go", async () => {
 	const w = await worker(), path = `p/${OLD}/files-worker.js`;
-	for (const [n, at] of [["111111111111", 1], [OLD, 2]] as const) {
+	for (const [n, at] of [["111111111111", 1], ["222222222222", 2], [OLD, 3]] as const) {
 		const c = await w.caches.open(`bunix-page-${n}`);
 		await c.put(new URL(`p/${n}/files-worker.js`, ORIGIN).href, new Response("export {};"));
 		await c.put(new URL("installed-at", ORIGIN).href, new Response(String(at)));
@@ -50,12 +51,14 @@ test("a tab with the old page still gets its workers after the take-over, and ol
 	await w.life("install");
 	await w.life("activate");
 	assert.equal((await w.ask(path)).status, 200);
-	assert.deepEqual((await w.caches.keys()).sort(), [`bunix-page-${OLD}`, `bunix-page-${BUILD}`].sort());
+	assert.deepEqual((await w.caches.keys()).sort(), ["bunix-page-222222222222", `bunix-page-${OLD}`, `bunix-page-${BUILD}`].sort());
 });
 
 test("a site in the middle of a deployment is not installed", async () => {
 	await assert.rejects((await worker({ build: "cccccccccccc" })).life("install"), /another build/);
+	await assert.rejects((await worker({ page: "cccccccccccc" })).life("install"), /another build/);
 	await assert.rejects((await worker({ html: true })).life("install"), /text\/html/);
+	await assert.rejects((await worker({ icon: true })).life("install"), /text\/html/);
 	await (await worker()).life("install");
 });
 
@@ -64,6 +67,9 @@ test("the settings of the owner of the site are the newest ones, and the kept on
 	const w = await worker({ offline: () => offline }), relay = async () => (await (await w.ask("config.json")).json() as { relayFile?: string }).relayFile;
 	await w.life("install");
 	w.site.config = '{"relayFile":"relay.json"}';
+	assert.equal(await relay(), "relay.json");
+	// Half of a file does not take the place of the good one.
+	w.site.config = '{"relayFile":';
 	assert.equal(await relay(), "relay.json");
 	offline = true;
 	assert.equal(await relay(), "relay.json");

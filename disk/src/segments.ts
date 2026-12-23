@@ -32,6 +32,10 @@ export class Segments {
 	readonly used = new Uint32Array(MAX_SLOTS);
 	readonly total = new Uint32Array(MAX_SLOTS);
 	readonly live = new Uint32Array(MAX_SLOTS);
+	/** The first checkpoint that has the segment since it was empty, or 0. With `line` of the store it names the content: the bytes at a place never change then. */
+	readonly born = new Uint32Array(MAX_SLOTS);
+	/** The id of the next checkpoint. */
+	nextCkpt = 1;
 	/** The first checkpoint that has no reference to the segment, or 0. */
 	readonly deadAt = new Uint32Array(MAX_SLOTS);
 	/** Segments with writes that a guest flush must make durable. */
@@ -124,6 +128,7 @@ export class Segments {
 			this.state[s] = USED;
 			this.pins[s] = this.pins[s]! + 1;
 			this.used[s] = this.total[s] = this.deadAt[s] = 0;
+			this.born[s] = this.nextCkpt;
 		}
 		if (this.#ready.length < READY) this.prepare().catch(() => {});
 		return s;
@@ -132,6 +137,7 @@ export class Segments {
 	/** Mark segment s as in use without take(): recovery found it in the log. */
 	adopt(s: number): void {
 		this.state[s] = USED;
+		this.born[s] = this.nextCkpt;
 		this.deadAt[s] = 0;
 		this.#suspect.delete(s);
 	}
@@ -197,7 +203,7 @@ export class Segments {
 		this.release(s);
 		this.#suspect.delete(s);
 		this.onReclaim();
-		this.used[s] = this.total[s] = this.deadAt[s] = 0;
+		this.used[s] = this.total[s] = this.deadAt[s] = this.born[s] = 0;
 		this.state[s] = FREE;
 	}
 

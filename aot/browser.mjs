@@ -10,6 +10,7 @@ import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { readFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
+import { basename } from "node:path";
 const argv = process.argv.slice(2);
 let rounds = 3, headless = true;
 while (argv[0]?.startsWith("--")) {
@@ -50,12 +51,12 @@ await page.goto(`http://127.0.0.1:${server.address().port}/`);
 const got = jobs.map(() => ({ ms: [], out: new Set() }));
 for (let r = 0; r < rounds; r++) {
   for (const [i, j] of jobs.entries()) {
-    const x = await page.evaluate(({ i, args, pack }) => new Promise((ok, no) => {
+    const x = await page.evaluate(({ i, name, args, pack }) => new Promise((ok, no) => {
       const w = new Worker("/browser-worker.mjs", { type: "module" });
       w.onmessage = (e) => { w.terminate(); ok(e.data); };
       w.onerror = (e) => no(new Error(e.message));
-      w.postMessage({ i, args, pack });
-    }), { i, args: j.args, pack: !!j.pack });
+      w.postMessage({ i, name, args, pack });
+    }), { i, name: basename(j.elf), args: j.args, pack: !!j.pack });
     if (x.status !== (j.status ?? 0)) throw new Error(`${j.name}: status ${x.status}: ${x.out}${x.err}`);
     got[i].ms.push(x.ms);
     got[i].out.add(x.out.replace(new RegExp(j.ignore ?? "^$", "gm"), ""));

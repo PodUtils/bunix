@@ -7,7 +7,7 @@ import type { Published } from "./releases.ts";
 
 declare const SHELL: string[];
 declare const BUILD: string;
-/** SHA-256 of the files under p/BUILD/. */
+/** SHA-256 of the fixed files of this build. */
 declare const HASHES: Record<string, string>;
 
 interface Event2 extends Event {
@@ -17,7 +17,8 @@ interface Event2 extends Event {
 }
 const sw = globalThis as unknown as {
 	addEventListener(t: string, f: (e: Event2) => void): void;
-	registration: { scope: string };
+	registration: ServiceWorkerRegistration;
+	skipWaiting(): Promise<void>;
 };
 
 const url = (path: string) => new URL(path, sw.registration.scope).href;
@@ -194,9 +195,54 @@ async function answer(e: Event2, u: string): Promise<Response> {
 }
 
 sw.addEventListener("install", (e) => e.waitUntil(install()));
-// The browser activates this build when the last controlled page closes.
-// An idle first screen still needs its build when it starts a machine later.
+// Keep earlier versioned scripts for pages that stay open across activation.
 sw.addEventListener("activate", (e) => e.waitUntil(dropOld().catch(() => {})));
+
+// Only a navigation handled by the active worker can request this change.
+sw.addEventListener("message", (e) => {
+	const { data, source, ports } = e as unknown as MessageEvent;
+	if (data !== "check-navigation" || !source || source !== sw.registration.active || !ports[0]) return;
+	const port = ports[0];
+	e.waitUntil((async () => {
+		let changed = false;
+		try {
+			// The host can roll back after this worker finished installing.
+			await load(site, AbortSignal.timeout(2500));
+			const { held, pending } = await navigator.locks.query();
+			if (!held || [...held, ...pending ?? []].some((lock) => lock.name?.startsWith("bunix-machine-"))) return;
+			await sw.skipWaiting();
+			changed = true;
+		} catch {
+			// The installed build remains usable offline.
+		} finally {
+			port.postMessage(changed);
+			port.close();
+		}
+	})());
+});
+
+async function navigate(e: Event2): Promise<Response> {
+	const waiting = sw.registration.waiting;
+	if (waiting) {
+		const channel = new MessageChannel();
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		try {
+			const changed = await new Promise<boolean>((resolve) => {
+				timer = setTimeout(resolve, 3500, false);
+				channel.port1.onmessage = ({ data }) => resolve(data === true);
+				waiting.postMessage("check-navigation", [channel.port2]);
+			});
+			if (changed) return Response.redirect(e.request.url, 307);
+		} catch {
+			// The waiting worker can disappear before it receives the request.
+		} finally {
+			clearTimeout(timer);
+			channel.port1.close();
+			channel.port2.close();
+		}
+	}
+	return answer(e, root);
+}
 
 const PAGE = /^p\/([0-9a-f]+)\/[^/]+$/;
 const PART = /^c\/[0-9a-f]{64}\/[^/]+$/;
@@ -222,6 +268,6 @@ sw.addEventListener("fetch", (e) => {
 	const old = PAGE.exec(path);
 	if (old && !files.has(u.href)) return e.respondWith(ofOldPage(r, u.href, old[1]!));
 	if (r.mode === "navigate") {
-		if (u.href === root || u.href === url("index.html")) e.respondWith(answer(e, root));
+		if (u.href === root || u.href === url("index.html")) e.respondWith(navigate(e));
 	} else if (files.has(u.href)) e.respondWith(answer(e, u.href));
 });

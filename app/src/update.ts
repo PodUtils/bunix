@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: 0BSD
-// Let the browser keep the active build until its last tab closes.
+// Register the worker and bound the first isolation reload.
 // The first navigation through the worker also gets isolation headers.
 
 import { CodedError } from "../../mem/src/codes.ts";

@@ -2,6 +2,7 @@
 // The service worker in Node, with stand-ins for the cache and the network.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import "./sw-navigation.ts";
 import { shellKept } from "../../src/update.ts";
 import { MemCaches } from "./fakes.ts";
 

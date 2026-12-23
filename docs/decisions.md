@@ -56,6 +56,7 @@ the superseded ones. A ruling stays in force until a later one replaces it.
 | 2026-12-23 | C8 | `inputs.lock.json` is the one place for inputs from outside, and `package-lock.json` for npm packages. |
 | 2026-12-23 | C9 | The page's client of the forward road (`net/src/forward.ts`, `net/src/tokens.ts`) is in `bunix` until podcrates has a client for web pages (`T-011`). The ruling "Relays" gives it to podcrates. |
 | 2026-12-23 | C10 | A change comes to `main` only after the types and the unit tests of all parts passed on the merged tree. A change of the page, the disk or the memory also needs the site and its first user cases. |
+| 2026-12-23 | C11 | The content of each public version stays in the release `content`: files are only added (`deploy/CONTENT.md`). A deployment takes the old versions from there, so it does not depend on one PC. |
 
 ## Superseded
 

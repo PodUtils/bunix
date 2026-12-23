@@ -5,6 +5,7 @@
 // guest about each end, reset and error.
 
 import { Names } from "./names.ts";
+import { refused } from "./refuse.ts";
 import { NetError, type Channel, type Transport } from "./transport.ts";
 import type { Address, NetBackend, NetConnection, NetConnectionEvents, NetDatagramEvents, NetDatagramSocket } from "./unkernel.ts";
 import { watchWake } from "./wake.ts";
@@ -20,7 +21,10 @@ export interface GuestNetOptions {
 	 * and 443; an empty list gives each port the exact answer.
 	 */
 	eagerPorts?: readonly number[];
-	/** Held bytes past the credit before a transport with no flow control is cut. */
+	/**
+	 * Held bytes past the credit, of all connections together, over a transport
+	 * with no flow control. Then the one that holds the most is cut.
+	 */
 	excess?: number;
 }
 
@@ -71,6 +75,7 @@ class Stream implements NetConnection {
 	#farEnded = false;
 	#endTold = false;
 	#closing = false;
+	#error: NetError | null = null;
 	#done = false;
 
 	constructor(shared: Shared, addr: Address, others: readonly string[], eager: boolean, ev: NetConnectionEvents) {
@@ -91,8 +96,9 @@ class Stream implements NetConnection {
 			},
 			closed: (error) => {
 				if (this.#done) return;
-				if (error) return this.#finish(error);
-				this.#farEnded = this.#closing = true;
+				this.#closing = true;
+				this.#error = error;
+				if (!error) this.#farEnded = true;
 				this.#settle();
 			},
 		});
@@ -113,10 +119,21 @@ class Stream implements NetConnection {
 		if (!this.#paused && !this.held.length) return this.#deliver(bytes);
 		this.held.push(bytes);
 		this.heldBytes += bytes.length;
-		if (!this.#shared.transport.bounded && this.heldBytes > this.window.size + this.#shared.excess) {
-			this.#channel.reset();
-			this.#finish(new NetError("ECONNRESET", "the transport has no flow control and the guest reads too slowly", "slow-reader"));
+		if (this.#shared.transport.bounded || this.past <= 0) return;
+		let sum = 0, most: Stream = this;
+		for (const s of this.#shared.streams) {
+			sum += Math.max(0, s.past);
+			if (s.past > most.past) most = s;
 		}
+		if (sum > this.#shared.excess) most.cut();
+	}
+
+	/** Held bytes past the credit. */
+	get past(): number { return this.heldBytes - this.window.size; }
+
+	cut(): void {
+		this.#channel.reset();
+		this.#finish(new NetError("ECONNRESET", "the transport has no flow control and the guest reads too slowly", "slow-reader"));
 	}
 
 	#deliver(bytes: Uint8Array): void {
@@ -126,14 +143,19 @@ class Stream implements NetConnection {
 		if (credit && !this.#farEnded) this.#channel.credit(credit);
 	}
 
-	/** Tell the guest about the end, after each byte in front of it. */
+	/**
+	 * Tell the guest about the end or the error, after each byte in front of it.
+	 * An error takes the place of the end: a program that sees an end first goes
+	 * away with success. While the guest still sends to a target that is gone,
+	 * nothing is final: its next bytes are a reset, as on each network.
+	 */
 	#settle(): void {
 		if (this.#done || this.held.length) return;
-		if (this.#farEnded && !this.#endTold) {
+		if (this.#farEnded && !this.#endTold && !this.#error) {
 			this.#endTold = true;
 			this.#ev.onEnd();
 		}
-		if (this.#closing && !this.#done) this.#finish(null);
+		if (this.#closing && !this.#done && (this.#error || this.#guestEnded)) this.#finish(this.#error);
 	}
 
 	#finish(error: Error | null): void {
@@ -151,6 +173,10 @@ class Stream implements NetConnection {
 
 	write(data: Uint8Array): void {
 		if (this.#done || !data.length) return;
+		if (this.#closing) {
+			this.#error ??= new NetError("ECONNRESET", "the target is gone", "relay-lost");
+			return this.#settle();
+		}
 		this.buffered += data.length;
 		this.#shared.sent += data.length;
 		// `data` is a part of one frame that NetStack copied out of the guest and
@@ -161,7 +187,8 @@ class Stream implements NetConnection {
 	end(): void {
 		if (this.#done || this.#guestEnded) return;
 		this.#guestEnded = true;
-		this.#channel.end();
+		if (this.#closing) this.#settle();
+		else this.#channel.end();
 	}
 
 	destroy(): void {
@@ -216,24 +243,23 @@ export function guestNet(transport: Transport, options: GuestNetOptions = {}): G
 			try {
 				to = names.real(addr.host);
 			} catch (error) {
-				queueMicrotask(() => ev.onClose(error as Error));
-				return { write() {}, end() {}, destroy() {}, pause() {}, resume() {}, buffered: 0 };
+				return refused(ev, error as Error);
 			}
 			return new Stream(shared, { host: to.host, port: addr.port }, to.others, eager.has(addr.port), ev);
 		},
 		udp(addr, ev) {
 			let done = false;
-			const refuse = () => ev.onClose(new NetError("ECONNREFUSED", "this network path carries no UDP", "no-udp"));
-			if (!transport.udp) {
-				refuse();
+			// For datagrams the interface of unkernel takes the end during udp().
+			const refuse = (error: Error) => {
+				ev.onClose(error);
 				return { send() {}, close() {} };
-			}
+			};
+			if (!transport.udp) return refuse(new NetError("ECONNREFUSED", "this network path carries no UDP", "no-udp"));
 			let host: string;
 			try {
 				host = names.real(addr.host).host;
 			} catch (error) {
-				ev.onClose(error as Error);
-				return { send() {}, close() {} };
+				return refuse(error as Error);
 			}
 			const channel = transport.open({ proto: "udp", host, port: addr.port }, 0, {
 				opened() {},

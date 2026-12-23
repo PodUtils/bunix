@@ -1,0 +1,53 @@
+# Is the public site good? Each 15 minutes: the page, the relay file, each
+# file of all releases, one of them to its end, and some files of the second
+# source. A red run is the alarm. scripts/publish-site.sh also runs it for the
+# content of a new version, before its page goes up.
+name: watch
+run-name: "watch: ${{ inputs.release || 'the public site' }} ${{ inputs.mark }}"
+
+on:
+  schedule:
+    - cron: "7,22,37,52 * * * *"
+  workflow_dispatch:
+    inputs:
+      mark:
+        description: A text for the title of the run, so that its caller finds it
+        type: string
+        default: ""
+      release:
+        description: The digest of one release, to read all of its files
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  watch:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: ${{ fromJSON(github.event_name == 'schedule' && '["ubuntu-24.04"]' || '["ubuntu-24.04", "windows-2025", "macos-15"]') }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - name: Each file arrives
+        shell: bash
+        env:
+          RELEASE: ${{ inputs.release }}
+        run: |
+          alarm() { echo "::error title=THE PUBLIC SITE IS NOT GOOD::$1"; exit 1; }
+          if [ -n "$RELEASE" ]; then
+            node scripts/check-live.mjs --release "$RELEASE" --full all || alarm "a part of the new version does not arrive"
+            node scripts/check-live.mjs --release "$RELEASE" --from r/ --full 20 || alarm "the second source does not give the new version"
+            exit 0
+          fi
+          # A single lost answer is not an alarm: ask again after a minute.
+          node scripts/check-live.mjs --all --full 1 || { sleep 60; node scripts/check-live.mjs --all --full 1; } || alarm "https://bunix.ajam.dev does not give all files"
+          node scripts/check-live.mjs --from r/ --some 40 --full 1 || { sleep 60; node scripts/check-live.mjs --from r/ --some 40 --full 1; } || alarm "the second source of the content fails"

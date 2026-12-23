@@ -31,9 +31,9 @@ entries.
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
-| P0 | 2 | 5 | 0 | 1 | 8 |
-| P1 | 6 | 23 | 0 | 3 | 32 |
-| P2 | 4 | 3 | 1 | 0 | 8 |
+| P0 | 2 | 4 | 0 | 1 | 7 |
+| P1 | 7 | 23 | 0 | 3 | 33 |
+| P2 | 3 | 4 | 1 | 0 | 8 |
 | P3 | 0 | 0 | 0 | 0 | 0 |
 | **All** | 12 | 31 | 1 | 4 | 48 |
 
@@ -79,11 +79,11 @@ entries.
 | [T-038](beta.md) | P0 | S | M1 | defect | open | Two small writes at the same time in one block: one is lost |
 | [T-039](beta.md) | P1 | S | M1 | defect | open | Faults of the log and of the match with a snapshot |
 | [T-040](beta.md) | P1 | S | M1 | defect | open | Faults of the page: parts, erase, copies of packs |
-| [T-041](beta.md) | P2 | S | M1 | defect | open | Faults of the pack builder and of the clipboard of the desktop |
+| [T-041](beta.md) | P2 | S | M1 | defect | partial | Faults of the pack builder and of the clipboard of the desktop |
 | [T-042](core.md) | P1 | L | M1 | feature | partial | Setup: choose a system, packages and features, as in the installer of a Linux ISO |
 | [T-043](core.md) | P1 | S | M1 | feature | open | One name for each system: bunix-IMAGE-VERSION-EDITION |
 | [T-044](core.md) | P1 | M | M1 | feature | partial | One design for all pages, with a small 3D scene |
 | [T-045](core.md) | P1 | M | M1 | defect | open | The page compares each byte that it runs, and an update cannot mix two builds |
 | [T-046](release.md) | P0 | S | M1 | defect | partial | A part of the site answered HTTP 500 for each new user |
-| [T-047](release.md) | P0 | M | M1 | defect | partial | A machine of an older version goes on after an update |
+| [T-047](release.md) | P1 | M | M1 | feature | open | From the first beta on, a machine goes on after an update |
 | [T-048](release.md) | P0 | S | M1 | defect | partial | Two users never get the same machine |

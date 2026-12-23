@@ -1,0 +1,123 @@
+# The translator (aot/) against the reference interpreter of kwemu: a quick part
+# on each change, and new random programs each night (scripts/aot-test.sh). The
+# log has the seeds: the same numbers make the same programs on a PC.
+name: aot
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "aot/**"
+      - ".github/workflows/aot.yml"
+      - "scripts/aot-test.sh"
+      - "scripts/setup.sh"
+      - "scripts/inputs.mjs"
+      - "inputs.lock.json"
+      - ".node-version"
+  pull_request:
+    paths:
+      - "aot/**"
+      - ".github/workflows/aot.yml"
+      - "scripts/aot-test.sh"
+      - "scripts/setup.sh"
+      - "scripts/inputs.mjs"
+      - "inputs.lock.json"
+      - ".node-version"
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+    inputs:
+      count:
+        description: Number of random programs
+        type: string
+        default: "600"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aot-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  seeds:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    outputs:
+      matrix: ${{ steps.seeds.outputs.matrix }}
+    steps:
+      - id: seeds
+        env:
+          EVENT: ${{ github.event_name }}
+          COUNT: ${{ inputs.count }}
+        shell: python
+        run: |
+          import datetime
+          import json
+          import os
+          import re
+
+          rows = []
+          if os.environ["EVENT"] in ("push", "pull_request"):
+              rows.append(dict(mode="quick", part=0, first=1, last=40,
+                               points="1 2", minutes=25))
+          else:
+              value = os.environ["COUNT"] if os.environ["EVENT"] == "workflow_dispatch" else "600"
+              if not re.fullmatch(r"[1-9][0-9]*", value):
+                  raise SystemExit("count must be a positive decimal integer")
+              count = int(value)
+              today = datetime.datetime.now(datetime.timezone.utc).date()
+              first = (today - datetime.date(1970, 1, 1)).days * 65536
+              parts = min(4, count)
+              for i in range(parts):
+                  points = range(first + 5*i//parts, first + 5*(i+1)//parts)
+                  rows.append(dict(mode="night", part=i, first=first + count*i//parts,
+                                   last=first + count*(i+1)//parts - 1,
+                                   points=" ".join(map(str, points)), minutes=300))
+          matrix = json.dumps({"include": rows}, separators=(",", ":"))
+          print(matrix)
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              print("matrix=" + matrix, file=out)
+
+  test:
+    needs: seeds
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.seeds.outputs.matrix) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ matrix.minutes }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .work/aot-cache
+          key: aot-ubuntu24-x64-${{ hashFiles('aot/test/inputs.env', 'aot/test/harness.patch', 'inputs.lock.json', 'scripts/aot-test.sh', 'scripts/setup.sh', 'scripts/inputs.mjs', '.node-version') }}
+      - name: Compare with the interpreter
+        env:
+          MODE: ${{ matrix.mode }}
+          FIRST: ${{ matrix.first }}
+          LAST: ${{ matrix.last }}
+          AOT_POINTS: ${{ matrix.points }}
+        run: |
+          if [ "$MODE" = quick ]; then
+            sh scripts/aot-test.sh quick
+          else
+            sh scripts/aot-test.sh night "$FIRST" "$LAST"
+          fi
+      - name: Keep the failed program
+        if: ${{ failure() && hashFiles('.work/aot-runs/*/failure.tar.gz') != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: aot-${{ matrix.mode }}-${{ matrix.part }}-${{ github.run_attempt }}
+          path: .work/aot-runs/*/failure.tar.gz
+          include-hidden-files: true
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

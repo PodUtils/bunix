@@ -2,66 +2,10 @@
 // The service worker in Node, with stand-ins for the cache and the network.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { digestOf } from "../../src/release.ts";
+import { shellKept } from "../../src/update.ts";
 import { MemCaches } from "./fakes.ts";
 
-const ORIGIN = "https://site.example/", BUILD = "bbbbbbbbbbbb", OLD = "aaaaaaaaaaaa", WORKER = `p/${BUILD}/probe-worker.js`;
-const RELEASE = "a".repeat(64);
-let serial = 0;
-
-/** A service worker of its own, with its events. */
-async function worker(o: { script?: string; scriptType?: string; build?: string; page?: string; html?: boolean; icon?: boolean; offline?: () => boolean } = {}, id = BUILD, store = new MemCaches()) {
-	const on = new Map<string, (e: object) => void>(), caches = {
-		open: (n: string) => store.open(n),
-		match: async (u: string, o: { cacheName: string }) => store.all.get(o.cacheName)?.get(u)?.clone(),
-		keys: async () => [...store.all.keys()],
-		delete: async (n: string) => store.all.delete(n),
-	};
-	const workerPath = `p/${id}/probe-worker.js`;
-	const site = { config: "{}", releases: "", asked: [] as string[], manifest: "", page: "", release: "{}", claims: 0, skips: 0 };
-	const reply = (text: string, type: string) => new Response(text, { headers: { "content-type": type } });
-	const releasePath = `c/${await digestOf(new TextEncoder().encode(site.release))}/release.json`;
-	const digest = releasePath.split("/")[1]!;
-	site.releases = JSON.stringify({ format: 1, releases: [digest], builds: [id], images: { [RELEASE]: digest } });
-	const shell = ["./", "site.json", "config.json", "releases.json", "icon.svg", workerPath, releasePath];
-	Object.assign(globalThis, {
-		SHELL: shell, HASHES: { [workerPath]: await digestOf(new TextEncoder().encode("export {};")) }, BUILD: id, caches, registration: { scope: ORIGIN },
-		clients: { claim: async () => { site.claims++; } }, skipWaiting: async () => { site.skips++; },
-		addEventListener: (n: string, f: (e: object) => void) => on.set(n, f),
-		fetch: async (u: string | Request) => {
-			const path = new URL(typeof u === "string" ? u : u.url).pathname.slice(1);
-			site.asked.push(path);
-			if (o.offline?.()) throw new TypeError("Failed to fetch");
-			if (!path) return reply(site.page || `<!doctype html><script src="p/${o.page ?? id}/app.js"></script>`, "text/html");
-			if (path === "icon.svg") return reply("<svg/>", o.icon ? "text/html" : "image/svg+xml");
-			if (path === "site.json") return reply(site.manifest || JSON.stringify({ format: 1, build: o.build ?? id, shell, release: releasePath.split("/")[1] }), "application/json");
-			if (path === "config.json") return reply(site.config, "application/json");
-			if (path === "releases.json") return reply(site.releases, "application/json");
-			if (path === releasePath) return reply(site.release, "application/json");
-			if (path === workerPath) return o.html ? reply("<!doctype html>", "text/html") : reply(o.script ?? "export {};", o.scriptType ?? "text/javascript");
-			return new Response(null, { status: 404 });
-		},
-	});
-	await import(`../../src/sw.ts?n=${++serial}`);
-	const life = (name: string) => {
-		let done: Promise<void> = Promise.resolve();
-		on.get(name)!({ waitUntil: (p: Promise<void>) => (done = p) });
-		return done;
-	};
-	const ask = async (path: string, destination: RequestDestination = "", pending: Promise<unknown>[] = []): Promise<Response> => {
-		let r: Promise<Response> | null = null;
-		const request = new Request(new URL(path, ORIGIN));
-		Object.defineProperty(request, "destination", { value: destination });
-		on.get("fetch")!({ request, waitUntil: (p: Promise<unknown>) => pending.push(p), respondWith: (p: Promise<Response>) => (r = p) });
-		return await (r ?? fetch(request));
-	};
-	const current = async () => {
-		const names = (await caches.keys()).filter((k) => k.endsWith(id));
-		assert.equal(names.length, 1);
-		return names[0]!;
-	};
-	return { life, ask, site, caches, on, current, releasePath };
-}
+import { BUILD, OLD, ORIGIN, RELEASE, WORKER, worker } from "./sw-world.ts";
 
 test("versioned requests find the retained builds and activation prunes the oldest", async () => {
 	const w = await worker(), path = `p/${OLD}/files-worker.js`;
@@ -497,4 +441,22 @@ test("activation leaves shell caches of other registrations on this origin alone
 	for (const name of other) {
 		assert.equal(await (await (await w.caches.open(name)).match(new URL("archive/installed-at", ORIGIN).href))?.text(), "123");
 	}
+});
+
+test("the page is kept only when its files are in the cache of its service worker", async () => {
+	const w = await worker(), page = new URL(ORIGIN), kept = () => shellKept(BUILD, page);
+	Object.assign(w.caches, { has: async (n: string) => (await w.caches.keys()).includes(n) });
+	let active: object | null = {};
+	Object.defineProperty(globalThis, "navigator", { configurable: true, value: { serviceWorker: { getRegistration: async () => ({ active }) } } });
+	assert.equal(await kept(), false);
+	assert.deepEqual(await w.caches.keys(), [], "the question makes no cache");
+	await w.life("install");
+	await w.life("activate");
+	assert.equal(await kept(), true);
+	assert.equal(await shellKept(OLD, page), false);
+	active = null;
+	assert.equal(await kept(), false);
+	active = {};
+	await (await w.caches.open(await w.current())).delete({ url: page.href } as Request);
+	assert.equal(await kept(), false, "the worker is active, but the page is gone");
 });

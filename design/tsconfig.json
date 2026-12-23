@@ -1,0 +1,4 @@
+{
+	"extends": "../app/tsconfig.json",
+	"include": ["src", "demo", "test", "tools", "../app/.work/sdk/js/jspi.d.ts"]
+}

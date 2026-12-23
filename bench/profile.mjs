@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { PROFILES } from "./lib/profiles.mjs";
-import { browsers, cleanUp, lockFile, programVersion } from "./lib/system.mjs";
+import { browsers, cleanUp, guard, lockFile, programVersion } from "./lib/system.mjs";
 import { makeTarget, parseSpec } from "./targets/index.mjs";
 
 /** The program names without the CPU type and the version. */
@@ -75,10 +75,11 @@ async function main() {
 	const chrome = process.env.BENCH_CHROME ?? browsers()[0];
 	const env = { work, profile: PROFILES[values.profile], chrome, chromeVersion: chrome && (await programVersion(chrome)), log: console.error, runDir: join(work, "run") };
 	const target = makeTarget(text, env);
-	await target.identify?.();
-	await target.prepare?.();
+	await guard();
 	const lock = await lockFile(process.env.BENCH_LOCK ?? join(work, "bench.lock"));
 	try {
+		await target.identify?.();
+		await target.prepare?.();
 		await target.openPrepared?.();
 		await target.boot();
 		for (const f of ["wrap.c", "profile.sh"]) {

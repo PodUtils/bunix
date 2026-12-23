@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { SavePlan, SAVES, type Facts } from "../src/plan.ts";
 
-const stats = { sessions: 0, quietSince: 0 as number | null, fresh: false, peakUsed: 100e6, needed: 100e6, jobs: [] as string[] | null | undefined };
+const stats = { sessions: 0, networkSince: null as number | null, quietSince: 0 as number | null, fresh: false, peakUsed: 100e6, needed: 100e6, jobs: [] as string[] | null | undefined };
 type Stats = Partial<typeof stats>;
 const asker = (p: SavePlan, quietSince = 10_000) => (now: number, o: Partial<Facts> = {}, s: Stats = {}) => p.next({ now, hiddenSince: 0, typedAt: 0, ...o, stats: { ...stats, quietSince, ...s } });
 
@@ -99,4 +99,16 @@ test("hidden for long: sleep, also when it stands still already, and after a fai
 		assert.deepEqual([at(61_000), at(122_000)], ["sleep", "sleep"]);
 		assert.notEqual(at(123_000), "sleep");
 	}
+});
+
+test("sustained traffic gets periodic saves while the guest keeps running", () => {
+	const plan = new SavePlan(), at = asker(plan);
+	const stream = { quietSince: null, networkSince: 10_000, jobs: undefined };
+	const first = 10_000 + SAVES.quietFirst;
+	assert.equal(at(first - 1, {}, stream), null);
+	assert.equal(at(first, {}, { ...stream, sessions: 1 }), null);
+	assert.equal(at(first, {}, stream), "keep");
+	plan.wrote(1e6);
+	assert.equal(at(first + SAVES.keepEvery - 1, {}, stream), null);
+	assert.equal(at(first + SAVES.keepEvery, { hiddenSince: 1 }, stream), "keep");
 });

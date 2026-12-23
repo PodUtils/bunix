@@ -59,6 +59,7 @@ the superseded ones. A ruling stays in force until a later one replaces it.
 | 2026-12-23 | C11 | The content of each public version stays in the release `content`: files are only added (`deploy/CONTENT.md`). A deployment takes the old versions from there, so it does not depend on one PC. |
 | 2026-12-23 | C12 | `PodUtils/podcrates` moves to v0.96.0 (`cc4a4220b32d3f3b16a064f84db79b04ced8a630`), which has the relay for web pages. The watchers are the same files. |
 | 2026-12-23 | C13 | No version goes public that cannot open a machine of the version before it, also while the site is a test version. The page of the newest version of each older protocol stays at `v/BUILD/` (T-047). |
+| 2026-12-23 | C14 | C13 does not hold before the first beta: nobody has work in a machine yet, so formats may break, and no code serves an older version. An update of a machine (new kernel, same data) stays a feature (T-047). |
 
 ## Superseded
 

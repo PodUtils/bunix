@@ -108,9 +108,19 @@ test("an incomplete store works offline for what it has, and waits for the rest"
 	setTimeout(() => (net.down = false), 300);
 	await later;
 	net.down = true;
-	const im2 = new Uint8Array(512);
-	await assert.rejects(async () => im.read(20 * CHUNK, [im2]), (e: unknown) => codeOf(e) === "content-offline");
+	// The guest gets no error: it waits until the network is back, or until the image is closed.
+	const waits = check(im, net, 20 * CHUNK, 4096), last = Promise.resolve(im.read(30 * CHUNK, [new Uint8Array(512)]));
+	last.catch(() => {});
+	await new Promise((f) => setTimeout(f, 1500));
+	assert.equal(im.waiting, 2);
+	assert.ok(im.stuckMs > 1000 && im.stats().stuckMs > 1000, `${im.stuckMs}`);
+	net.down = false;
+	im.retry();
+	await waits;
 	im.close();
+	await last.catch((e: unknown) => assert.equal(codeOf(e), "state"));
+	assert.equal(im.waiting, 0);
+	assert.equal(im.stuckMs, 0);
 });
 
 test("Save-Data stops the background fetch, and reads go on", async () => {
@@ -312,8 +322,22 @@ test("wrong bytes of a server never reach the guest, and right ones do later", a
 	assert.ok(im.stats().refused > 0);
 	net.data = good.slice();
 	net.data[40 * CHUNK]! ^= 1;
-	await assert.rejects((await open(new MemDir(rng(9)), { ...net, fetch: net.fetch } as Net, { ...published(good), waitMs: 300 })).read(40 * CHUNK, [new Uint8Array(512)]) as Promise<void>, { code: "content-damaged" });
 	im.close();
+	// While all bytes are wrong the guest waits: nothing of them is in its memory or in the store.
+	const two = await open(new MemDir(rng(9)), net, { ...published(good), waitMs: 300 }), out = new Uint8Array(512).fill(0xee), read = two.read(40 * CHUNK, [out]) as Promise<void>;
+	await new Promise((f) => setTimeout(f, 1200));
+	assert.equal(two.waiting, 1);
+	assert.ok(two.stats().refused > 1, "asked again");
+	assert.ok(out.every((b) => b === 0xee));
+	assert.equal(two.store.has(40), false);
+	assert.ok(two.stuckMs > 1000);
+	two.retry();
+	assert.ok(two.stuckMs < 500, "a sentence of the page does not come back at once");
+	net.data = good;
+	two.retry();
+	await read;
+	assert.deepEqual(Buffer.from(out), Buffer.from(good.subarray(40 * CHUNK, 40 * CHUNK + 512)));
+	two.close();
 });
 
 test("a crash at any point never gives a wrong chunk", async () => {

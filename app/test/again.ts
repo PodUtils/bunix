@@ -3,7 +3,7 @@
 // goes away in one of several ways. The next visit must go on where the user
 // was: the same programs, the same text, the file of the last command.
 //
-//   node test/again.ts [WAY...] [--rounds 20] [--quiet SECONDS] [--limit MS] [--job]
+//   node test/again.ts [WAY...] [--rounds 20] [--quiet SECONDS] [--limit MS] [--job] [--site https://bunix.ajam.dev/]
 //
 //   reload   the page loads again
 //   tab      the user closes the tab
@@ -15,14 +15,15 @@
 // counts, and the guest must not have written to its disk after it. So a quiet
 // machine stands still after its save. `--job`: a program of the user runs all
 // the time. Then the machine cannot stand still, and `kill` gives a start from
-// the disk if the program, or the system, has written.
+// the disk if the program, or the system, has written. `--site`: the page at
+// this address, and not the one that was built here.
 
 import { execFileSync } from "node:child_process";
 import { parseArgs } from "node:util";
 import { rmSync } from "node:fs";
-import { Chrome, profile, PROMPT, sleep, Tab, TestSite } from "./site.ts";
+import { Chrome, profile, PROMPT, sleep, Tab, TestSite, type Address } from "./site.ts";
 
-const { values, positionals } = parseArgs({ allowPositionals: true, options: { rounds: { type: "string", default: "20" }, quiet: { type: "string" }, limit: { type: "string" }, job: { type: "boolean", default: false } } });
+const { values, positionals } = parseArgs({ allowPositionals: true, options: { rounds: { type: "string", default: "20" }, quiet: { type: "string" }, limit: { type: "string" }, site: { type: "string" }, job: { type: "boolean", default: false } } });
 const ways = positionals.length ? positionals : ["reload", "tab", "kill"], rounds = Number(values.rounds), COUNTER = "systemd-run -q --unit=counter sh -c 'i=0; while :; do i=$((i+1)); echo $i >/run/count; sleep 1; done'";
 let bad = 0;
 
@@ -59,7 +60,7 @@ public static class W {
 }`;
 
 /** The page of the next visit. After a crash Edge brings the old tabs back by itself, and then the user has the machine there. */
-async function visit(b: Chrome, s: TestSite): Promise<Tab> {
+async function visit(b: Chrome, s: Address): Promise<Tab> {
 	for (const end = Date.now() + (process.platform === "win32" ? 1500 : 0); Date.now() < end; await sleep(50)) {
 		const p = b.ctx.pages().find((x) => (x as unknown as { url(): string }).url().startsWith(s.url));
 		if (p) return new Tab(p, s);
@@ -86,13 +87,13 @@ async function wait(t: Tab, ms: number): Promise<number | null> {
 }
 
 for (const way of ways) {
-	const dir = profile(`again-${way}`), s = await new TestSite().start(), headless = way !== "window", quiet = Number(values.quiet ?? (way === "kill" ? 8 : 0));
+	const dir = profile(`again-${way}`), own = values.site ? null : await new TestSite().start(), s: Address = own ?? { url: new URL(values.site!).href }, headless = way !== "window", quiet = Number(values.quiet ?? (way === "kill" ? 8 : 0));
 	let b = await Chrome.launch(dir, { headless }), t = await Tab.open(b, s);
 	const times: number[] = [], stood: number[] = [], why: Record<string, number> = {};
-	let good = 0;
+	let good = 0, asked = 0;
 	try {
-		await t.waitView("front");
-		await t.p.click("#start");
+		await t.waitView("setup");
+		await t.p.evaluate("void bunix.first()");
 		await t.waitRunning();
 		await t.waitText(PROMPT);
 		await t.waitFor("bunix.record.state === 'ready' && bunix.record.visits.started > 0");
@@ -115,6 +116,7 @@ for (const way of ways) {
 				else b.kill("browser");
 				await b.gone();
 				await b.close().catch(() => {});
+				asked += b.asked;
 				b = await Chrome.launch(dir, { headless });
 			}
 			const t0 = Date.now();
@@ -139,12 +141,12 @@ for (const way of ways) {
 		console.log(e, JSON.stringify(await t.report().catch(String), null, 1));
 	} finally {
 		await b.close().catch(() => {});
-		await s.stop();
+		await own?.stop();
 	}
 	times.sort((x, y) => x - y);
 	stood.sort((x, y) => x - y);
 	if (good < rounds) bad++;
-	console.log(`${good === rounds ? "PASS" : "FAIL"} ${way}: ${good} of ${rounds} later visits went on, ${times[times.length >> 1]} ms to the prompt (${times[0]} to ${times.at(-1)}), ${JSON.stringify(why)}${quiet ? `; stood still before the end ${stood.length} times, ${stood[stood.length >> 1]} ms after the last command (${stood[0]} to ${stood.at(-1)})` : ""}`);
+	console.log(`${good === rounds ? "PASS" : "FAIL"} ${way}: ${good} of ${rounds} later visits went on, ${times[times.length >> 1]} ms to the prompt (${times[0]} to ${times.at(-1)}), ${JSON.stringify(why)}; the browser asked ${asked + b.asked} times${quiet ? `; stood still before the end ${stood.length} times, ${stood[stood.length >> 1]} ms after the last command (${stood[0]} to ${stood.at(-1)})` : ""}`);
 	rmSync(dir, { recursive: true, force: true });
 }
 process.exit(bad ? 1 : 0);

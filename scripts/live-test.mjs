@@ -10,6 +10,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { firstMachine } from "./site-user.mjs";
 
 const [url, ...browsers] = process.argv.slice(2);
 if (!url) {
@@ -27,8 +28,8 @@ async function visit(browser, profile, name, run) {
 	p.on("console", (m) => log.push(m.text()));
 	try {
 		await p.goto(url);
-		await p.waitForFunction(`['front', 'problem', 'machine'].includes(document.body.dataset.view) && crossOriginIsolated`, null, { timeout: 60_000 });
-		if (await p.evaluate("document.body.dataset.view") === "front") await p.click("#start");
+		await p.waitForFunction(`['front', 'setup', 'problem', 'machine'].includes(document.body.dataset.view) && crossOriginIsolated`, null, { timeout: 60_000 });
+		if (["front", "setup"].includes(await p.evaluate("document.body.dataset.view"))) await firstMachine(p);
 		await p.waitForFunction(RUNS, null, { timeout: 300_000 });
 		if (await p.evaluate("document.body.dataset.view") === "problem") throw new Error(`the page shows a problem: ${await p.textContent("#problem")}`);
 		say(true, `${await p.evaluate("bunix.session.how")}, ${((performance.now() - t0) / 1000).toFixed(1)} s from the address to the machine`);

@@ -49,6 +49,8 @@ export class Chrome {
 	readonly ctx: Context;
 	readonly profile: string;
 	readonly console: string[] = [];
+	/** How often the browser asked if a page can go. */
+	asked = 0;
 	#mark: string;
 
 	private constructor(ctx: Context, profile: string, mark: string) {
@@ -73,6 +75,11 @@ export class Chrome {
 		const c = new Chrome(ctx, profile, mark);
 		const watch = (p: Page) => {
 			p.on("console", (m: { type(): string; text(): string }) => c.console.push(`${m.type()}: ${m.text()}`));
+			// "Leave the site?": the user says yes.
+			p.on("dialog", (d: { accept(): Promise<void> }) => {
+				c.asked++;
+				void d.accept().catch(() => {});
+			});
 			p.on("pageerror", (e: Error) => c.console.push(`error: ${e.stack ?? e}`));
 		};
 		ctx.pages().forEach(watch);

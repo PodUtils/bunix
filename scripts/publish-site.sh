@@ -9,11 +9,10 @@
 #                                       any time: from the store, with no
 #                                       comparison (steps 4 and 5)
 #
-# 1. The workflow compare.yml: a machine that a user made on the site that is
-#    up must go on in the new one with all its files; later visits must be as
-#    quick and as reliable; and 20 new machines must run with no failed unit
-#    and be 20 different machines. It also prints the first visit on a slow
-#    line, for information.
+# 1. The workflow compare.yml: later visits must go on from the saved memory
+#    and be as quick as on the site that is up, and 20 new machines must run
+#    with no failed unit and be 20 different machines. For information: the
+#    first visit on a slow line.
 # 2. The artifact of the run: only a site that the run built and tested.
 # 3. The workflow keep.yml: the content goes into the release `content`, where
 #    it stays for the machines that are made with it.
@@ -65,10 +64,15 @@ artifact() { gh api "repos/$repo/actions/runs/$run/artifacts?name=site" --jq '.a
 if [ "$back" = 0 ]; then
 	tested=$(artifact)
 	[ -n "$tested" ] || { echo "publish-site: run $run has no site any more. If it was public: publish-site.sh --back $run" >&2; exit 1; }
-	id=$(start compare.yml -f "run=$run")
+	# BUNIX_COMPARED: a comparison of this run that passed already, against the site that is still up.
+	id=${BUNIX_COMPARED:-}
+	if [ -n "$id" ]; then
+		got=$(gh api "repos/$repo/actions/runs/$id" --jq '[.path, .head_branch, .conclusion, (.display_title | startswith("compare: the site of run '"$run"' "))] | join(" ")')
+		[ "$got" = ".github/workflows/compare.yml main success true" ] || { echo "publish-site: run $id is no good comparison of run $run: $got" >&2; exit 1; }
+	else id=$(start compare.yml -f "run=$run"); fi
 	echo "publish-site: comparison https://github.com/$repo/actions/runs/$id"
 	gh run watch "$id" -R $repo --exit-status >/dev/null && good=1 || good=0
-	gh run view "$id" -R $repo --log | grep -o '[a-z]*-site: .*' | grep -E 'next visit|first visit at|new machines|NOT GOOD|goes on' || true
+	gh run view "$id" -R $repo --log | grep -o '[a-z]*-site: .*' | grep -E 'next visit|first visit at|new machines|NOT GOOD' || true
 	[ "$good" = 1 ] || { echo "publish-site: the new site is not as good as the one that is up. Nothing is published" >&2; exit 1; }
 
 	id=$(start keep.yml -f "run=$run")
@@ -94,6 +98,14 @@ places() {
 		$via "$@" <scripts/check-live.mjs || exit 1
 	done
 }
+
+# BUNIX_GO names a file: all checks run, and nothing goes up before that file
+# is there. "no" in it ends the script. For a set whose last test still runs.
+if [ -n "${BUNIX_GO:-}" ]; then
+	echo "publish-site: all checks before the deployment are good. It waits for $BUNIX_GO"
+	until [ -s "$BUNIX_GO" ]; do sleep 10; done
+	case "$(cat "$BUNIX_GO")" in no*) echo "publish-site: the answer is no. Nothing is published" >&2; exit 1 ;; esac
+fi
 
 # First the content alone. Nothing names it, so a part that a place of the
 # host does not give harms no user.

@@ -8,6 +8,7 @@ import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "nod
 import { join } from "node:path";
 import type { Release } from "../src/release.ts";
 import type { Site } from "../src/site.ts";
+import { words } from "../src/words.ts";
 import { main, type Bench } from "./case.ts";
 import { need } from "./chrome.ts";
 import { fsck } from "./fsck.ts";
@@ -43,8 +44,8 @@ await main({
 		let t = await x.tab(EDGE + NO_JSPI);
 		await t.waitView("problem");
 		let text = await problem(t);
-		x.match(text, /^jspi: Edge has its enhanced security on for this site/);
-		x.match(text, /Click the lock at the left of the address/);
+		x.match(text, /^jspi: Edge is using enhanced security for this site/);
+		x.match(text, /Click the lock to the left of the address/);
 		x.match(text, /Turn off "Use enhanced security for this site"/);
 		x.match(text, /edge:\/\/settings\/privacy\/security/);
 		x.eq(await t.p.evaluate("bunix.session"), null, "no machine starts");
@@ -53,8 +54,8 @@ await main({
 
 		// The same page in a browser that is right has no problem: the check can fail and can pass.
 		t = await x.tab(EDGE);
-		await t.waitView("front");
-		await t.p.click("#start");
+		await t.waitView("setup");
+		await t.p.evaluate("void bunix.first()");
 		await t.waitRunning();
 		await t.must("echo mine >/home/user/m; sync");
 		await t.p.close();
@@ -71,7 +72,7 @@ await main({
 		t = await x.tab();
 		await t.waitView("problem");
 		text = await problem(t);
-		x.match(text, /^jspi: This browser has turned off a part of WebAssembly/);
+		x.match(text, /^jspi: This browser has turned off a feature that Linux needs/);
 	} },
 
 	/** A host that cannot send the two headers. */
@@ -110,7 +111,7 @@ await main({
 		const all = t.sh("cd /home/user; for i in $(seq 1 12); do head -c 20000000 /dev/urandom >f$i; sync; sha256sum f$i; done | tee /run/sums; echo end", "root", 400_000);
 		await wait(async () => /^space: /.test(await notice(t)), "the notice that the drive is almost full", 90_000);
 		x.note(`first: ${await notice(t)}`);
-		await wait(async () => /^space: The drive of this PC is full/.test(await notice(t)), "the notice that the drive is full", 90_000).catch(async (e) => {
+		await wait(async () => (await notice(t)).startsWith(`space: ${words.stalled}`), "the notice that the drive is full", 90_000).catch(async (e) => {
 			const info = await t.p.evaluate(`(async () => { const c = new BroadcastChannel("web-disk:" + bunix.record.id + "/main"), a = new Promise((r) => (c.onmessage = (e) => { if (e.data.answer === 7) r(e.data.value ?? e.data.error); })); c.postMessage({ ask: 7, what: "info" });
 				return JSON.stringify([await Promise.race([a, new Promise((r) => setTimeout(r, 3000, "no answer"))]), await navigator.storage.estimate(), bunix.session.state, bunix.session.machine?.state]); })()`);
 			throw new Error(`${(e as Error).message}\n${await notice(t)}\n${info}`);
@@ -224,13 +225,13 @@ await main({
 		t = await visit(broken);
 		await t.waitText(PROMPT);
 		await t.type("sudo reboot");
-		await wait(async () => /^back: Linux has a new version, but this Linux did not start with it/.test(await notice(t)), "the notice after a kernel that does not start");
+		await wait(async () => (await notice(t)).startsWith(`back: ${words.wentBack}`), "the notice after a kernel that does not start");
 		await t.waitRunning();
 		x.eq(await kernel(t), main(good).kernel, "the kernel that worked is back");
 		x.eq(await t.must(files), "old\nrunning", "the files after the broken kernel");
 		await t.waitText(PROMPT);
 		await t.type("sudo reboot");
-		await wait(async () => /^again: Linux starts again/.test(await notice(t)), "the notice of the restart");
+		await wait(async () => (await notice(t)).startsWith(`again: ${words.restart}`), "the notice of the restart");
 		await t.waitRunning();
 		x.eq(await kernel(t), main(good).kernel, "the broken kernel is not tried again");
 		for (const d of [link, good, broken]) rmSync(d, { recursive: true, force: true });

@@ -20,6 +20,7 @@ This repository has the product in the page:
 | net/ | The network of the guest, up to a transport interface |
 | desktop/ | The screen, keyboard and sound of the guest on the page |
 | aot/ | The translator: guest code translated before it runs ("packs") |
+| design/ | The look: colours, type, style sheets, the mark, and the cloth of a machine |
 | bench/ | The benchmark that each speed and memory claim comes from |
 | sdk/ | The patches for the JavaScript SDK of unkernel |
 | deploy/ | The public site: the Worker and the script that publishes it |

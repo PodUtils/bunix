@@ -98,8 +98,6 @@ export class GuestOps {
 		await this.#must("identity", ["--mac", mac]);
 	}
 	async stop(): Promise<void> {
-		// An image without the guest program.
-		if (!this.can("stop")) return void await this.#run("/bin/sh", ["-c", "systemctl poweroff || poweroff"], MORE_S * 1000);
 		await this.#must("stop");
 	}
 	/** For the build of the golden machine. */

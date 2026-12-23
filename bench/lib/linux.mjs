@@ -61,6 +61,10 @@ export async function waitQuiet(limit, minutes) {
 export async function lockFile(path) {
 	const t0 = now();
 	const child = spawn("flock", [path, "sh", "-c", "echo held; cat >/dev/null"], { stdio: ["pipe", "pipe", "inherit"] });
+	// A harness that ends while it waits must not stay in the queue.
+	const leave = () => child.kill();
+	process.once("exit", leave);
+	child.once("exit", () => process.off("exit", leave));
 	await new Promise((ok, bad) => {
 		child.stdout.once("data", ok);
 		child.once("exit", (code) => bad(new Error(`flock ${path}: exit ${code}`)));
@@ -127,6 +131,17 @@ let serial = 0;
 /** slowdisk.sh stops the groups that can use its disk, and knows them by this name. */
 export const UNIT = `${process.env.BENCH_UNIT ?? "podos-bench"}-${process.pid}`;
 export const stopAll = () => run("sudo", ["-n", "systemctl", "stop", `${UNIT}-*.scope`]).catch(() => {});
+/** End the groups of a session that was killed: systemd keeps them, and their programs would run on. */
+export async function stopDead() {
+	const name = UNIT.slice(0, UNIT.lastIndexOf("-"));
+	const { stdout } = await run("systemctl", ["list-units", "--plain", "--no-legend", `${name}-*.scope`]);
+	const dead = stdout.split("\n").map((l) => l.split(" ")[0]).filter((u) => u.startsWith(`${name}-`)).filter((u) => {
+		const pid = /^(\d+)-\d+\.scope$/.exec(u.slice(name.length + 1))?.[1];
+		return pid && !existsSync(`/proc/${pid}`);
+	});
+	if (dead.length) await run("sudo", ["-n", "systemctl", "stop", ...dead]);
+	return dead;
+}
 
 /**
  * The groups are in a slice of their own at the top of the tree. There the

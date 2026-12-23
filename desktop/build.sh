@@ -2,9 +2,11 @@
 # SPDX-License-Identifier: 0BSD
 # Build the desktop part of the web system.
 #
-#   desktop/build.sh [agent|part|lab|all]   (default: all)
+#   desktop/build.sh [agent|features|part|lab|all]   (default: all)
 #
 #   agent  the programs of the guest: $OUT/guest/web-desktop-agent.ARCH
+#   features  the features of a system (feature/NAME), ready for a layer build,
+#          with the agent in $OUT/features. ARCH: arm64 (default) or amd64
 #   part   the module for the page (app/, DESKTOP=$OUT/part)
 #   lab    the test page in $OUT/lab: a machine and its desktop, nothing else
 #
@@ -25,8 +27,25 @@ out=$(cd "$out" && pwd) sdk=$work/sdk
 step_agent() {
 	mkdir -p "$out/guest"
 	for a in aarch64:arm64 x86_64:amd64; do
-		zig cc -target "${a%:*}-linux-musl" -Os -static -s -Wall -Wextra -Werror -o "$out/guest/web-desktop-agent.${a#*:}" "$here/guest/agent.c" "$here/guest/x11.c"
+		zig cc -target "${a%:*}-linux-musl" -Os -static -s -Wall -Wextra -Wno-sign-compare -Werror -o "$out/guest/web-desktop-agent.${a#*:}" "$here"/guest/*.c
 	done
+}
+
+# A host that stops in the middle of a write leaves files with the right size and only zeros.
+is_program() { [ "$(head -c 4 "$1" 2>/dev/null | od -An -tx1 | tr -d ' \n')" = 7f454c46 ]; }
+
+step_features() {
+	is_program "$out/guest/web-desktop-agent.${ARCH:=arm64}" || step_agent
+	is_program "$out/guest/web-desktop-agent.$ARCH" || { echo "build: the agent is not a program" >&2; exit 1; }
+	rm -rf "$out/features"
+	mkdir -p "$out/features"
+	for f in "$here"/feature/*/; do
+		n=$(basename "$f")
+		cp -r "$f" "$out/features/$n"
+		cp "$here/feature/hook.sh" "$out/features/$n/"
+	done
+	cp "$out/guest/web-desktop-agent.$ARCH" "$out/features/desktop/files/usr/lib/podos/web-desktop-agent"
+	chmod 755 "$out"/features/desktop/files/usr/lib/podos/web-desktop*
 }
 
 bundle() {
@@ -39,7 +58,7 @@ bundle() {
 step_part() {
 	rm -rf "$out/part"
 	mkdir -p "$out/part"
-	MINIFY=--minify bundle "$out/part" "main=$here/src/part.ts"
+	MINIFY=--minify bundle "$out/part" "main=$here/src/part.ts" "worker=$here/src/hooks.ts"
 	cp "$here/desktop.json" "$out/part/"
 }
 
@@ -49,10 +68,11 @@ step_lab() {
 	bundle "$out/lab" "lab=$here/lab/lab.ts" "lab-worker=$here/lab/lab-worker.ts" "net-worker=$here/../app/src/net-worker.ts" "cpu-worker=$sdk/js/web/web-cpu-entry.ts"
 	cp "$here/lab/index.html" "$work/codec.wasm" "$NODE_PATH_DIR/wland/dist/wland.wasm" "$out/lab/"
 	cp "$UNKERNEL_WASM" "$out/lab/unkernel.wasm"
+	is_program "$out/evshow" || zig cc -target aarch64-linux-musl -Os -static -s -o "$out/evshow" "$here/test/evshow.c" "$here/guest/x11.c"
 }
 
 case "${1:-all}" in
-agent | part | lab) "step_$1" ;;
-all) step_agent; step_part; step_lab ;;
+agent | features | part | lab) "step_$1" ;;
+all) step_agent; step_features; step_part; step_lab ;;
 *) sed -n '3,20s/^# \{0,1\}//p' "$0" >&2; exit 64 ;;
 esac

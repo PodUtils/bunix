@@ -23,6 +23,14 @@ for f; do
 	n=$((n + 1))
 done
 node "$here/about.mjs" --kernel "$out.new/unkernel.wasm" "$@" >"$out.new/packs/packs.json"
+# The SDK can start without a second request for the pack list.
+node --input-type=module - "$out.new/packs/packs.json" >> "$out.new/web.mjs" <<'JS'
+import { readFileSync } from "node:fs";
+const { packs } = JSON.parse(readFileSync(process.argv[2], "utf8"));
+const list = packs.map(({ load, file, abi, marks }) =>
+	load === "start" ? { load, file } : { load, file, abi, marks });
+console.log(`const shipped = ${JSON.stringify(list)};`);
+JS
 (cd "$out.new" && find . -type f ! -name SHA256SUMS | LC_ALL=C sort | xargs sha256sum >SHA256SUMS)
 rm -rf "$out"
 mv "$out.new" "$out"

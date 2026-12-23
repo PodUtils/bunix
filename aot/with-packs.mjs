@@ -13,12 +13,17 @@ const at = (f) => new URL(f, import.meta.url).href;
 export async function createKernel(options = {}) {
 	if (new URL(import.meta.url).searchParams.get("packs") === "0") return create(options);
 	const log = options.log ?? (() => {});
-	const { packs } = await (await fetch(at("packs/packs.json"))).json();
 	const url = (p) => at(`packs/${p.file}`);
-	const now = packs.filter((p) => p.load === "start").map((p) => WebAssembly.compileStreaming(fetch(url(p))));
-	for (const p of now) p.catch(() => {});
-	const offers = packs.filter((p) => p.load === "use").map((p) => ({ url: url(p), abi: p.abi, marks: p.marks }));
-	const vm = await create({ ...options, packs: { offers } });
-	for (const p of now) p.then((m) => vm.addPacks([m]), (e) => log(`a pack did not load: ${e}`));
+	const offers = shipped.filter((p) => p.load === "use")
+		.map((p) => ({ url: url(p), abi: p.abi, marks: p.marks }));
+	const packs = { ...options.packs, offers: [...(options.packs?.offers ?? []), ...offers] };
+	const vm = await create({ ...options, packs });
+	for (const p of shipped) {
+		if (p.load === "start") {
+			WebAssembly.compileStreaming(fetch(url(p)))
+				.then((module) => vm.addPacks([module]))
+				.catch((error) => log(`a pack did not load: ${error}`));
+		}
+	}
 	return vm;
 }

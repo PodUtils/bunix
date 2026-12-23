@@ -52,7 +52,9 @@ if (v.small) {
 	const small = new Recorder(root, `small-${process.pid}`, 384 * 1048576);
 	try {
 		small.start("defaults", [0, 0, 0]);
-		writeFileSync(join(small.mountPoint, "filler"), new Uint8Array(160 * 1048576));
+		// Chromium gives an origin 60% of the complete size, whatever is free. The file system must be full
+		// long before that, or the space of the filler does not help.
+		writeFileSync(join(small.mountPoint, "filler"), new Uint8Array(230 * 1048576));
 		await check("a full host", small);
 	} finally {
 		small.end();

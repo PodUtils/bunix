@@ -4,8 +4,9 @@
 // be entered again, because its work does only what is missing. The record is
 // written before the next state begins, never before a state has ended.
 
-import { CodedError, faultOf, type Code, type Fault } from "../../../mem/src/codes.ts";
+import { CodedError } from "../../../mem/src/codes.ts";
 import type { Estimate } from "./estimate.ts";
+import { patiently, type Asks } from "./patient.ts";
 import { before, type SetupRecord, type State } from "./state.ts";
 
 export interface Work {
@@ -32,30 +33,13 @@ export interface Work {
 	keep(s: SetupRecord): Promise<void>;
 }
 
-/** Why setup waits, and what the user can do. "wait": it goes on by itself. */
-export type Answer = "again" | "skip";
-export interface View {
+export interface View extends Asks {
 	state(s: State): void;
 	bytes(done: number, all: number, rate: number | null): void;
 	feature(id: string, n: number, all: number): void;
 	total(part: number, left: number | null): void;
-	/** Setup goes on by itself later. Null: it goes on now. */
-	waits(why: Fault | null): void;
-	/**
-	 * Setup needs the user. `without`: a feature or "settings", and it can go
-	 * on without that. `steps`: what the guest refused. `tested`: the feature is
-	 * installed, and only its test failed.
-	 */
-	ask(why: Fault & { steps?: string[]; tested?: boolean }, without: string | null): Promise<Answer>;
-	log(line: string): void;
 }
 
-/** Faults that pass without the user: the line, or a server. */
-const PASSES: Code[] = ["content-offline", "content-missing", "content-damaged"];
-/** A server that answers, and says each time that it does not have the file or sends wrong bytes: after this many times the user must know. */
-const WAITS = 8;
-/** Times that a state is tried again before the user is asked. */
-const TRIES = 3;
 /** Saves until the next visit goes on from the saved memory. After them, a start from the disk is good enough. */
 const SAVES = 3;
 
@@ -133,40 +117,9 @@ export class Runner {
 		view.total(1, 0);
 	}
 
-	/**
-	 * Do a piece of work until it is done. What passes by itself is waited
-	 * for. Other faults are tried again, and then the user decides. Null: the
-	 * user goes on without it (`without`).
-	 */
-	async #patient<T>(fn: () => Promise<T>, without: string | null): Promise<T | null> {
-		const { view, stop, pause } = this.o;
-		for (let tries = 1, waits = 0; ; ) {
-			try {
-				const r = await fn();
-				// It ended well, but the setup was stopped in the meantime.
-				stop.throwIfAborted();
-				view.waits(null);
-				return r;
-			} catch (e) {
-				stop.throwIfAborted();
-				const f = faultOf(e);
-				view.log(`setup: ${this.record.state}${without ? ` ${without}` : ""}: ${f.code}: ${f.detail}`);
-				if (PASSES.includes(f.code) && (f.code === "content-offline" || waits < WAITS)) {
-					view.waits(f);
-					await pause(Math.min(60_000, 2000 * 2 ** waits++), stop);
-					continue;
-				}
-				// A full drive does not get better by itself.
-				if (f.code !== "disk-full" && !PASSES.includes(f.code) && tries++ < TRIES) {
-					await pause(1000, stop);
-					continue;
-				}
-				view.waits(null);
-				if (await view.ask({ ...f, steps: (e as { steps?: string[] }).steps, tested: this.record.state === "checking" }, without) === "skip" && without) return null;
-				tries = 1;
-				waits = 0;
-			}
-		}
+	#patient<T>(fn: () => Promise<T>, without: string | null): Promise<T | null> {
+		const { state } = this.record;
+		return patiently({ ...this.o, what: state, tested: state === "checking" }, fn, without);
 	}
 
 	/** The work of one state. The result is the next one. */

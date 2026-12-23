@@ -4,7 +4,8 @@
 # `guest` calls it, so the host knows one path only.
 #
 #   guest-packages install NAME...   install packages, or finish what a cut left
-#   guest-packages remove NAME...    remove them, and what only they needed
+#   guest-packages remove NAME...    remove them, and what only they needed. A package that
+#                                    was there before the first install stays: the system needs it
 #   guest-packages check             the home can be written, and all packages are whole
 #   guest-packages try COMMAND...    run a program as the user of the console: does it start?
 #
@@ -93,9 +94,13 @@ why() {
 	else echo exit; fi
 }
 
+# The packages that the machine had before the host installed the first one.
+base=/var/lib/podos/packages.base
+
 case $op in
 install)
 	names "$@"
+	[ -s $base ] || { dpkg-query -W -f '${Package}\n' >$base.new && mv $base.new $base; } || { fault base exit $?; result; }
 	# A cut can leave packages that are unpacked and not set up. Without a cut this does nothing.
 	if [ -n "$(dpkg --audit 2>/dev/null)" ] || [ -n "$(ls /var/lib/dpkg/updates 2>/dev/null)" ]; then
 		run plain dpkg --configure -a || run apt apt-get -y -f install || { rc=$?; fault repair "$(why)" $rc; result; }
@@ -121,7 +126,14 @@ install)
 	;;
 remove)
 	names "$@"
-	run apt apt-get -y --auto-remove purge "$@" || fault remove "$(why)" 1
+	list= kept=
+	for n; do
+		if [ ! -s $base ] || grep -qxF "$n" $base; then kept="$kept${kept:+,}\"$n\""; else list="$list $n"; fi
+	done
+	# The names are checked above, so they can be split here.
+	# shellcheck disable=SC2086
+	[ -z "$list" ] || run apt apt-get -y --auto-remove purge $list || fault remove "$(why)" 1
+	more=",\"kept\":[$kept]"
 	sync
 	;;
 check)

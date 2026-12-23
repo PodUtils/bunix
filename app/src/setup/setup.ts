@@ -22,7 +22,8 @@ import { imageHere } from "./load.ts";
 import { lineSpeed } from "./measure.ts";
 import { Progress } from "./progress.ts";
 import { memorySizes, parseRecipe, PLAIN, type Recipe, type Settings } from "./recipe.ts";
-import { Runner, stopped, type Answer, type View } from "./run.ts";
+import { asking, pause } from "./asking.ts";
+import { Runner, stopped, type View } from "./run.ts";
 import { newSetup } from "./state.ts";
 import { featureWords, text } from "./words.ts";
 import { Wizard, type Pc } from "./wizard.ts";
@@ -50,22 +51,6 @@ async function partsHere(r: Release, content: Content, makeLoader: () => Worker)
 	const codec = await content.bytes(runtime, "codec.wasm");
 	for (const p of all.filter(image)) out.set(p.digest, await imageHere(p, codec, makeLoader).catch(() => 0));
 	return out;
-}
-
-/** Resolves after `ms`, or when the browser says that the line is back. */
-function pause(ms: number, stop: AbortSignal): Promise<void> {
-	return new Promise((resolve, reject) => {
-		const end = () => {
-			clearTimeout(t);
-			removeEventListener("online", end);
-			stop.removeEventListener("abort", end);
-			if (stop.aborted) reject(stop.reason as Error);
-			else resolve();
-		};
-		const t = setTimeout(end, ms);
-		addEventListener("online", end);
-		stop.addEventListener("abort", end);
-	});
 }
 
 export class Setup {
@@ -227,23 +212,9 @@ export class Setup {
 	}
 
 	#view(page: Progress, stop: AbortSignal): View {
-		const say = (f: Fault): string => ({ "content-offline": navigator.onLine ? text.trouble.slow : text.trouble.offline, "content-missing": text.trouble.slow, "content-damaged": text.trouble.slow, "disk-full": text.trouble.full } as Partial<Record<Fault["code"], string>>)[f.code] ?? text.trouble.other;
 		return {
 			state: (s) => page.state(s), bytes: (done, all, rate) => (this.onBytes(done), page.bytes(done, all, rate)), feature: (id, n, all) => page.feature(id, n, all), total: (p, left) => page.total(p, left),
-			log: (l) => this.app.note(l),
-			waits: (f) => page.trouble(f && { code: f.code, text: say(f) }),
-			ask: (f, id) => new Promise<Answer>((resolve, reject) => {
-				const end = (a: Answer) => () => {
-					page.trouble(null);
-					resolve(a);
-				}, t = text.trouble, full = f.code === "disk-full";
-				stop.addEventListener("abort", () => reject(stop.reason as Error), { once: true });
-				page.line(`${f.code}: ${f.detail}`);
-				page.trouble({
-					code: f.code, text: full || !id ? say(f) : id === "settings" ? t.settings(f.steps ?? []) : (f.tested ? t.tested : t.feature)(featureWords(id).title),
-					buttons: [{ text: t.again, run: end("again") }, ...(id && !full ? [{ text: id === "settings" ? t.skipSettings : f.tested ? t.keep : t.skip(featureWords(id).title), run: end("skip") }] : [])],
-				});
-			}),
+			log: (l) => this.app.note(l), ...asking((x) => page.trouble(x), (l) => page.line(l), stop),
 		};
 	}
 

@@ -5,6 +5,7 @@
 import type { Release } from "../release.ts";
 import { scene } from "../scene.ts";
 import { size } from "../words.ts";
+import { Messages, TroubleBox, type Trouble } from "./asking.ts";
 import { h } from "./dom.ts";
 import { drawFrame, pagesOf, plain, type Page } from "./frame.ts";
 import { desktopPicture, terminalPicture } from "./pictures.ts";
@@ -19,16 +20,6 @@ interface Row {
 	word: HTMLElement;
 }
 const SHOWN = STATES.filter((s): s is Shown => s in text.states);
-/** Lines of Linux that the page keeps. */
-const LINES = 400;
-
-export interface Trouble {
-	/** For the scene: "offline", "full" ... */
-	code: string;
-	text: string;
-	buttons?: { text: string; run: () => void }[];
-}
-
 export class Progress {
 	readonly root: HTMLElement;
 	readonly pages: Page[];
@@ -39,10 +30,8 @@ export class Progress {
 	#rows = {} as Record<Shown, Row>;
 	/** What a screen reader hears: each new step once, and not each number. */
 	#said = h("p", { className: "for-reader", role: "status" });
-	#waits = "";
-	#trouble = h("div", { className: "trouble", role: "alert", hidden: true });
-	#out = h("pre", { tabindex: 0, "aria-label": text.progress.say });
-	#lines: string[] = [];
+	#trouble = new TroubleBox();
+	#says = new Messages();
 
 	constructor(root: HTMLElement, release: Release, { recipe, quick }: Pick<SetupRecord, "recipe" | "quick">, onStop: () => void) {
 		this.root = root;
@@ -62,8 +51,7 @@ export class Progress {
 		drawFrame(this.root, this.pages, "progress", {
 			title: before ? t.again : t.title, lead: before ? (before.done < before.all ? t.againLeft(size(before.done), size(before.all - before.done)) : t.againLoaded) : t.lead,
 			body: [
-				h("div", { className: "setup-total" }, this.#bar, this.#left, this.#said), this.#trouble, h("ol", { className: "setup-steps" }, rows),
-				h("details", { id: "setup-say" }, h("summary", {}, t.say), this.#out),
+				h("div", { className: "setup-total" }, this.#bar, this.#left, this.#said), this.#trouble.box, h("ol", { className: "setup-steps" }, rows), this.#says.box,
 			],
 			side: [plain(t.stop, () => this.#onStop(), "setup-stop")],
 		});
@@ -101,31 +89,21 @@ export class Progress {
 		scene.tell({ part: Math.round(part * 200) / 200 });
 		this.#bar.value = Math.round(part * 1000);
 		// While setup waits, nobody knows when it ends.
-		const words = this.#waits ? text.progress.waiting : left === null ? text.progress.measuring : text.progress.left(time(left));
+		const words = this.#trouble.words ? text.progress.waiting : left === null ? text.progress.measuring : text.progress.left(time(left));
 		if (this.#left.textContent !== words) this.#left.textContent = words;
 		document.title = `${Math.floor(part * 100)}% - bunix`;
 	}
 
 	/** A line that Linux wrote. */
-	line(s: string): void {
-		this.#lines.push(s);
-		if (this.#lines.length > LINES) this.#lines.splice(0, this.#lines.length - LINES);
-		const end = this.#out.scrollTop + this.#out.clientHeight >= this.#out.scrollHeight - 8;
-		this.#out.textContent = this.#lines.join("\n");
-		if (end) this.#out.scrollTop = this.#out.scrollHeight;
+	line(l: string): void {
+		this.#says.line(l);
 	}
 
 	/** Setup waits, and this is why. Null: it goes on. */
 	trouble(x: Trouble | null): void {
-		// The same words again: a button that has the focus must stay.
-		if ((x?.text ?? "") === this.#waits) return;
-		const had = this.#trouble.contains(document.activeElement);
-		this.#waits = x?.text ?? "";
+		if (!this.#trouble.show(x)) return;
 		scene.tell({ trouble: x?.code ?? null });
 		if (x) this.#left.textContent = text.progress.waiting;
-		this.#trouble.hidden = !x;
-		this.#trouble.replaceChildren(...(x ? [h("p", {}, x.text), x.buttons?.length ? h("p", { className: "row" }, x.buttons.map((b, i) => h("button", { className: i ? "plain" : "main", onclick: b.run }, b.text))) : ""] : []));
-		if (had && !x) this.root.querySelector<HTMLElement>("h1")?.focus({ preventScroll: true });
 	}
 
 	/** The end. `name`: bunix-debian-13.8-desktop; `done`: features that are in; `missing`: features that the user goes on without; `failed`: those that are in, and failed their test. */

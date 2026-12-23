@@ -95,3 +95,13 @@ test("words", () => {
 	assert.equal(recipeWords("Debian", ["desktop", "browser"]), "Debian with a desktop and a web browser");
 	assert.equal(recipeWords("Debian", []), "Debian");
 });
+
+test("the last use of a machine in words", async () => {
+	const { lastUsed, titleOf } = await import("../../src/setup/list.ts"), now = new Date(2026, 11, 23, 0, 30).getTime(), at = (d: number, hour: number) => new Date(2026, 11, d, hour, 5).getTime();
+	assert.equal(lastUsed(at(23, 0), now, "en-GB"), "Last used today at 0:05");
+	assert.equal(lastUsed(at(22, 23), now, "en-GB"), "Last used yesterday at 23:05");
+	assert.equal(lastUsed(at(3, 9), now, "en-GB"), "Last used 3 Dec 2026");
+	const r = { id: "ab".repeat(16), system: "debian" } as never;
+	assert.equal(titleOf(r), "debian ababab");
+	assert.equal(titleOf({ ...(r as object), name: "bunix-debian-13.8-dev", title: "School" } as never), "School");
+});

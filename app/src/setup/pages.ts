@@ -4,6 +4,7 @@
 // work without more code.
 
 import { band, hem, logo, swatch } from "../../../design/src/samples.ts";
+import type { Feature } from "../release.ts";
 import { size } from "../words.ts";
 import { addedBytes, closure, GROUPS } from "./catalog.ts";
 import { h, select } from "./dom.ts";
@@ -100,27 +101,37 @@ function use(w: Wizard): View {
 
 // --- features ------------------------------------------------------------------------
 
-function features(w: Wizard): View {
-	const t = text.features, all = w.system.features ?? {}, ids = Object.keys(all).filter((id) => id !== "desktop"), names = (x: string[]) => list(x.map((id) => featureWords(id).title));
-	const total = h("p", { className: "quiet" }), said = h("p", { className: "changed", role: "status" }), rows: Record<string, { box: HTMLInputElement; size: HTMLElement; needs: HTMLElement }> = {};
+export interface FeatureChoice {
+	all: Record<string, Feature>;
+	/** The features that are ticked now. */
+	chosen: () => string[];
+	/** The user ticks one, or takes the tick away. chosen() has the result, with all that it needs or that needs it. */
+	pick: (id: string, on: boolean) => void;
+	/** What one of them adds to the choice, in bytes. */
+	bytes: (id: string) => number;
+}
+
+/** The programs to tick, in their groups. `update`: after each change. */
+export function featureList({ all, chosen, pick, bytes }: FeatureChoice, update: () => void = () => {}): HTMLElement[] {
+	const t = text.features, ids = Object.keys(all).filter((id) => id !== "desktop"), names = (x: string[]) => list(x.map((id) => featureWords(id).title));
+	const said = h("p", { className: "changed", role: "status" }), rows: Record<string, { box: HTMLInputElement; size: HTMLElement; needs: HTMLElement }> = {};
 	/** Only what is different changes, so a screen reader keeps its place and hears one sentence. */
-	const update = () => {
-		const chosen = w.recipe.features, now = (features: string[]) => { const c = w.cost({ system: w.recipe.system, features }); return c.parts + c.packages; };
+	const draw = () => {
 		for (const [id, r] of Object.entries(rows)) {
-			const more = closure(all, [id]).filter((n) => n !== id && !chosen.includes(n));
-			r.box.checked = chosen.includes(id);
-			r.size.textContent = size(addedBytes(w.release, w.recipe, id));
+			const more = closure(all, [id]).filter((n) => n !== id && !chosen().includes(n));
+			r.box.checked = chosen().includes(id);
+			r.size.textContent = size(bytes(id));
 			r.needs.textContent = more.length ? t.needs(names(more)) : "";
 		}
-		total.textContent = t.chosen(chosen.filter((id) => id !== "desktop").length, size(now(chosen) - now(chosen.includes("desktop") ? ["desktop"] : [])));
+		update();
 	};
 	const row = (id: string) => {
 		const f = featureWords(id), at = `feature-${id}`;
 		const box = h("input", { type: "checkbox", id: at, "aria-labelledby": `${at}-name`, "aria-describedby": `${at}-line ${at}-needs ${at}-size`, onchange: () => {
-			const before = w.recipe.features;
-			w.feature(id, box.checked);
-			const after = w.recipe.features, added = after.filter((x) => x !== id && !before.includes(x)), gone = before.filter((x) => x !== id && !after.includes(x));
-			update();
+			const before = chosen();
+			pick(id, box.checked);
+			const after = chosen(), added = after.filter((x) => x !== id && !before.includes(x)), gone = before.filter((x) => x !== id && !after.includes(x));
+			draw();
 			said.textContent = added.length ? t.added(names(added)) : gone.length ? t.gone(names(gone)) : "";
 		} });
 		const r = rows[id] = { box, size: h("span", { id: `${at}-size` }), needs: h("span", { className: "card-foot", id: `${at}-needs` }) };
@@ -128,8 +139,17 @@ function features(w: Wizard): View {
 			h("span", { className: "card-text" }, h("span", { className: "card-title", id: `${at}-name` }, f.title), h("span", { className: "card-line", id: `${at}-line` }, f.line), r.needs), h("span", { className: "feature-size" }, r.size, band(id)));
 	};
 	const groups = GROUPS.map((g) => ({ g, ids: ids.filter((id) => all[id]!.group === g) })).filter((x) => x.ids.length).map(({ g, ids: mine }) => h("fieldset", { className: "features" }, h("legend", {}, text.groups[g]), mine.map(row)));
-	update();
-	return { title: t.title, lead: groups.length ? t.lead : t.none, body: [...groups, said, total], main: next(w), side: back(w) };
+	draw();
+	return groups.length ? [...groups, said] : [];
+}
+
+function features(w: Wizard): View {
+	const t = text.features, total = h("p", { className: "quiet" }), sum = (features: string[]) => { const c = w.cost({ system: w.recipe.system, features }); return c.parts + c.packages; };
+	const boxes = featureList({ all: w.system.features ?? {}, chosen: () => w.recipe.features, pick: (id, on) => w.feature(id, on), bytes: (id) => addedBytes(w.release, w.recipe, id) }, () => {
+		const { features: now } = w.recipe;
+		total.textContent = t.chosen(now.filter((id) => id !== "desktop").length, size(sum(now) - sum(now.includes("desktop") ? ["desktop"] : [])));
+	});
+	return { title: t.title, lead: boxes.length ? t.lead : t.none, body: [...boxes, total], main: next(w), side: back(w) };
 }
 
 // --- this PC -------------------------------------------------------------------------

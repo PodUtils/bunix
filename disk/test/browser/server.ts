@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: 0BSD
+// The test server: it gives the sources to the browser without a build step,
+// and it calls a handler for the messages of a page.
+
+import { readFile } from "node:fs/promises";
+import { createServer, type IncomingMessage, type Server } from "node:http";
+import { stripTypeScriptTypes } from "node:module";
+import { join, normalize } from "node:path";
+
+const ROOT = join(import.meta.dirname, "../..");
+const TYPES: Record<string, string> = { ".ts": "text/javascript", ".js": "text/javascript", ".html": "text/html", ".json": "application/json", ".wasm": "application/wasm" };
+
+/** Handle a message; the result becomes JSON. */
+export type Handler = (path: string, query: URLSearchParams, body: Buffer) => unknown;
+
+async function bodyOf(q: IncomingMessage): Promise<Buffer> {
+	const parts: Buffer[] = [];
+	for await (const p of q) parts.push(p as Buffer);
+	return Buffer.concat(parts);
+}
+
+/** Start the server on a free port of this host. */
+export async function serve(handler: Handler): Promise<{ server: Server; origin: string }> {
+	const cache = new Map<string, Promise<Buffer | string>>();
+	const source = (path: string): Promise<Buffer | string> => {
+		const base = path.startsWith("/unkernel/") ? process.env.UNKERNEL! : ROOT, file = join(base, normalize(path.replace(/^\/unkernel/, "")));
+		return readFile(file).then((b) => (file.endsWith(".ts") ? stripTypeScriptTypes(b.toString(), { mode: "transform" }) : b));
+	};
+	const server = createServer(async (q, a) => {
+		const url = new URL(q.url!, "http://x");
+		try {
+			// Isolated from other origins: the page can share memory with its workers.
+			a.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+			a.setHeader("Cross-Origin-Embedder-Policy", "require-corp");
+			a.setHeader("Cache-Control", "no-store");
+			if (url.pathname.startsWith("/api/")) {
+				const r = await handler(url.pathname.slice(5), url.searchParams, await bodyOf(q));
+				a.setHeader("Content-Type", "application/json");
+				a.end(JSON.stringify(r ?? null));
+				return;
+			}
+			if (url.pathname === "/page") {
+				a.setHeader("Content-Type", "text/html");
+				a.end(`<!doctype html><title>test</title><script type="module">
+const w = new Worker("/test/browser/" + new URLSearchParams(location.search).get("worker") + location.search, { type: "module" });
+w.onerror = (e) => fetch("/api/error" + location.search, { method: "POST", body: String(e.message) });
+</script>`);
+				return;
+			}
+			let b = cache.get(url.pathname);
+			if (!b) cache.set(url.pathname, b = source(url.pathname));
+			const out = await b;
+			a.setHeader("Content-Type", TYPES[/\.\w+$/.exec(url.pathname)?.[0] ?? ""] ?? "application/octet-stream");
+			a.end(out);
+		} catch (e) {
+			a.statusCode = (e as NodeJS.ErrnoException).code === "ENOENT" ? 404 : 500;
+			a.end(String(e));
+		}
+	});
+	server.keepAliveTimeout = 600000;
+	await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+	return { server, origin: `http://localhost:${(server.address() as { port: number }).port}` };
+}

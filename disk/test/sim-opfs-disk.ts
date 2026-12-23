@@ -9,7 +9,7 @@
 // do not come from names.
 import { availableParallelism } from "node:os";
 import { parseArgs } from "node:util";
-import { BLOCK, History } from "./history.ts";
+import { BLOCK, History, changesIn, dataOf } from "./history.ts";
 import { ModelDir, PowerCut } from "./model.ts";
 import { random } from "./random.ts";
 import { runMany, serveCases, type CaseResult } from "./sim.ts";
@@ -40,12 +40,12 @@ async function opfsCase(seed: number): Promise<CaseResult> {
 	try {
 		for (let i = 40 + pick(200); i > 0; i--) {
 			const k = r(), e = pick(extents), n = 1 + pick(8), first = e * PER_EXTENT + pick(PER_EXTENT - n);
-			if (k < 0.6) await d.write(at(first), [h.change(first, n, false, r)!]);
+			if (k < 0.6) await d.write(at(first), [dataOf(h.change(first, n, false), first, n)]);
 			else if (k < 0.66) {
-				h.change(first, n, true, r);
+				h.change(first, n, true);
 				await d.discard(at(first), n * BLOCK);
 			} else if (k < 0.72) {
-				h.change(e * PER_EXTENT, PER_EXTENT, true, r);
+				h.change(e * PER_EXTENT, PER_EXTENT, true);
 				await d.discard(e * OPFS_EXTENT, OPFS_EXTENT);
 			} else {
 				const op = h.op;
@@ -67,7 +67,7 @@ async function opfsCase(seed: number): Promise<CaseResult> {
 		if (!d.complete) throw new Error("the disk is gone");
 		const all = new Uint8Array(h.blocks * BLOCK);
 		for (let b = 0; b < h.blocks; b++) await d.read(at(b), [all.subarray(b * BLOCK, (b + 1) * BLOCK)]);
-		const bad = h.check(all, false);
+		const bad = h.check(changesIn(all), false);
 		if (bad) out.error = `seed ${seed}: ${bad}`;
 	} catch (e) {
 		out.error = `seed ${seed}: ${(e as Error).stack}`;

@@ -8,7 +8,7 @@ import { fork } from "node:child_process";
 import { availableParallelism } from "node:os";
 import { parseArgs } from "node:util";
 import { SegDisk, type DiskOptions } from "../src/disk.ts";
-import { BLOCK, History } from "./history.ts";
+import { BLOCK, History, changesIn, dataOf } from "./history.ts";
 import { ModelDir, PowerCut } from "./model.ts";
 import { random } from "./random.ts";
 
@@ -54,10 +54,10 @@ export async function simCase(seed: number, say: (m: string) => void = () => {})
 			for (let i = 40 + pick(400); i > 0; i--) {
 				const k = r(), count = 1 + pick(k < 0.05 ? Math.min(blocks, 128) : Math.min(blocks, 20)), first = pick(blocks - count + 1);
 				if (k < 0.6) {
-					const data = h.change(first, count, false, r)!, cut = pick(count) * BLOCK;
+					const data = dataOf(h.change(first, count, false), first, count), cut = pick(count) * BLOCK;
 					await d.write(first * BLOCK, cut ? [data.subarray(0, cut), data.subarray(cut)] : [data]);
 				} else if (k < 0.7) {
-					h.change(first, count, true, r);
+					h.change(first, count, true);
 					await (r() < 0.5 ? d.discard(first * BLOCK, count * BLOCK) : d.writeZeroes(first * BLOCK, count * BLOCK));
 				} else if (k < 0.85) {
 					const op = h.op;
@@ -99,7 +99,7 @@ export async function simCase(seed: number, say: (m: string) => void = () => {})
 				const all = new Uint8Array(size);
 				await d.read(0, [all]);
 				dir.cutAt = Infinity;
-				const bad = h.check(all, true);
+				const bad = h.check(changesIn(all), true);
 				if (bad) {
 					out.error = `seed ${seed}, round ${round}, turn ${again}: ${bad}`;
 					return out;

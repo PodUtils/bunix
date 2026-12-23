@@ -248,6 +248,8 @@ export class App {
 
 	/** Make a session. Its terminal and its events belong to the page from now on. */
 	begin(record: MachineRecord, release: Release, fresh: boolean, o: Partial<SessionOptions> = {}): Session {
+		// Setup starts Linux several times. The user must see the text of the last start only.
+		if (this.setup.busy) this.screen?.clear();
 		const s = this.session = new Session({
 			host: pageHost(), machines: this.machines, content: this.content, record, release, newest: this.newest, fresh, config: this.config,
 			page: this.page, base: this.base, relay: this.relay, open: (x) => Machine.open(x), pageState: () => this.screen?.save() ?? "", machine: this.hooks.machine, extra: this.hooks.extra, ...o,

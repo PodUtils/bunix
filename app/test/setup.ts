@@ -82,7 +82,8 @@ async function works(x: Bench, t: Tab, features: string[]): Promise<void> {
 	x.match(await log(t), /setup: ready, it went on from the saved memory/);
 	await t.p.click("#setup button.main");
 	await t.waitRunning();
-	await t.waitText(/user@bunix:~\$ ?$/);
+	const first = await t.waitText(/user@bunix:~\$ ?$/);
+	x.eq(first.match(/login: user/g)?.length, 1, "logins on the terminal, from one start only");
 	await t.type("echo $((6*7)) >made; hostname; id -un");
 	await t.waitText(/\nbunix\nuser\n/);
 	x.eq(await t.must("systemctl is-system-running"), "running", "systemd");

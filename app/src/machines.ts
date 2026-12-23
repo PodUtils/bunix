@@ -48,13 +48,12 @@ export interface MachineRecord {
 }
 
 type Which = "release" | "previous";
-const releaseFile = (d: Digest): string => `release-${d}.json`, OLD_NAMES = ["release.json", "previous.json"];
+const releaseFile = (d: Digest): string => `release-${d}.json`;
 type Dir = FileSystemDirectoryHandle;
 type Listed = Dir & { keys(): AsyncIterable<string> };
 
-/** Also in disk/src/place.ts. */
-const TOP = "machines-2", RECORD = "machine.json";
-const FORMAT = 1;
+/** Also in disk/src/place.ts. Older versions of the page have another place (versions.ts). */
+const TOP = "machines-2", RECORD = "machine.json", FORMAT = 1;
 /** The wait for a change by another tab. Longer: that tab stands still. */
 const CHANGE_MS = 20_000;
 export const diskRef = (id: MachineId): DiskRef => ({ machine: id });
@@ -131,8 +130,6 @@ export class Machines {
 		} catch {
 			throw Object.assign(new Error(`machine ${id}: a damaged record`), { code: "disk-damaged", detail: "the record of the machine is damaged", machine: id });
 		}
-		// The first test version had no numbers of the visits, and other names for the files of the releases (#text).
-		r.visits ??= { resumed: 0, started: 0 };
 		const fault = (code: Code) => Object.assign(new Error(`machine ${id}: format ${r.format}`), { code, detail: `the record has the format ${r.format}`, machine: id });
 		if (r.format !== FORMAT) throw fault("disk-unsupported");
 		return r;
@@ -177,13 +174,8 @@ export class Machines {
 			if (file) await this.#write(r.id, file.name, file.text);
 			const next = { ...now, ...change }, dir = await this.#dir(r.id), named = [next.release, next.previous].filter((d) => d !== null), have = new Set<string>();
 			for await (const n of (dir as Listed).keys()) have.add(n);
-			// The first test version had them under other names.
-			for (const d of named) if (!have.has(releaseFile(d))) {
-				const text = await this.#text(r.id, d);
-				if (text) await this.#write(r.id, releaseFile(d), text);
-			}
 			await this.save(next);
-			for (const n of have) if ((n.startsWith("release-") || OLD_NAMES.includes(n)) && !named.some((d) => n === releaseFile(d))) await dir.removeEntry(n).catch(() => {});
+			for (const n of have) if (n.startsWith("release-") && !named.some((d) => n === releaseFile(d))) await dir.removeEntry(n).catch(() => {});
 			return next;
 		});
 	}
@@ -234,18 +226,10 @@ export class Machines {
 		return r;
 	}
 
-	/** The text of the release `d`. Null: the file is not there, or a power cut damaged it. */
-	async #text(id: MachineId, d: Digest): Promise<string | null> {
-		for (const n of [releaseFile(d), ...OLD_NAMES]) {
-			const text = await this.#read(id, n);
-			if (text && await digestOf(new TextEncoder().encode(text)) === d) return text;
-		}
-		return null;
-	}
-
+	/** Null: the file is not there, or a power cut damaged it. */
 	async release(id: MachineId, which: Which = "release"): Promise<Release | null> {
-		const d = (await this.get(id))?.[which], text = d ? await this.#text(id, d) : null;
-		return text ? parseRelease(text) : null;
+		const d = (await this.get(id))?.[which], text = d ? await this.#read(id, releaseFile(d)) : null;
+		return text && await digestOf(new TextEncoder().encode(text)) === d ? parseRelease(text) : null;
 	}
 
 	/**

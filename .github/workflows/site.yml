@@ -44,6 +44,12 @@ jobs:
         run: |
           . ./scripts/cloud-env.sh
           node app/test/e2e.ts first tabs resume
+      - name: Copies are different machines, saved files, updates
+        run: |
+          . ./scripts/cloud-env.sh
+          node app/test/copies.ts 4
+          node app/test/files.ts bad open
+          node app/test/updates.ts between missing policy older
       # The site as a person gets it: these files go public with no change. The
       # token is in the unpacked copy only.
       - name: The packed site
@@ -51,6 +57,7 @@ jobs:
           . ./scripts/cloud-env.sh
           node scripts/label-testing.mjs app/dist/index.html
           echo '{ "relayFile": "relay.json", "spare": ["r/"] }' >app/dist/config.json
+          python3 -I scripts/private-names.py --files app/dist
           tar -cf "$RUNNER_TEMP/site.tar" -C app/dist .
           mkdir "$RUNNER_TEMP/unpacked" && tar -xf "$RUNNER_TEMP/site.tar" -C "$RUNNER_TEMP/unpacked"
           node app/relay-file.ts "$RUNNER_TEMP/unpacked/relay.json"

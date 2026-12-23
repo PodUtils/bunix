@@ -124,11 +124,11 @@ export class App {
 		if (problems.some((p) => p.id === "space") && await release) problems = look(await this.clean().then(freeSpace, () => space));
 		this.note(`${this.browser.name} ${this.browser.version}, ${Math.round(facts.speed / 1e6)} M turns, files ${facts.files ?? "ok"}, isolated ${crossOriginIsolated}, build ${this.site.build}, ${list.length} machines`);
 		if (problems.some((p) => p.stops)) return showProblems(words.cannotStart, problems.filter((p) => p.stops), this.log.join("\n"));
-		// The address can name one machine. Then the page says what is with that one, and with no other.
-		const wanted = new URLSearchParams(location.search).get("m"), cannot = wanted && isId(wanted) ? await this.machines.get(wanted).then(() => null, faultOf) : null;
-		if (cannot) return this.fail(cannot, wanted);
-		const last = this.older.find((m) => (wanted ? m.id === wanted : m.used > (list[0]?.used ?? 0)));
+		const wanted = new URLSearchParams(location.search).get("m"), last = this.older.find((m) => (wanted ? m.id === wanted : m.used > (list[0]?.used ?? 0)));
 		if (last) return this.#toVersion(last);
+		// The address can name one machine. Then the page says what is with that one, and with no other.
+		const cannot = wanted && isId(wanted) ? await this.machines.get(wanted).then(() => null, faultOf) : null;
+		if (cannot) return this.fail(cannot, wanted);
 		if (!Array.isArray(all) && !wanted) return this.fail(all.fault, all.machine);
 		// A new Linux can start beside it, but the user must know that the old one is not gone.
 		if (broken.length) {

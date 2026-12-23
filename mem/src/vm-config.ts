@@ -126,7 +126,8 @@ export interface VmStats {
 	 * Bytes of guest memory that the renderer holds, and that a compacted
 	 * machine needs. Both are estimates from the guest's counters: the first
 	 * is the largest use since the boot or resume, because a page that was
-	 * used once stays; the second is the use now without the page cache.
+	 * used once stays; the second is the use now without the page cache. A
+	 * guest that does not answer has the same number in both.
 	 */
 	peakUsed: number;
 	needed: number;

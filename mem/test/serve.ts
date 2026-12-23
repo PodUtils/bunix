@@ -5,7 +5,7 @@
 
 import { createReadStream, statSync } from "node:fs";
 import { createServer } from "node:http";
-import { join, normalize } from "node:path";
+import { join, posix } from "node:path";
 
 const TYPES: Record<string, string> = { html: "text/html", js: "text/javascript", mjs: "text/javascript", wasm: "application/wasm" };
 
@@ -23,7 +23,7 @@ export interface TestServer {
 export function serve(port: number, dirs: Record<string, string>): Promise<TestServer> {
 	const hits: TestServer["hits"] = new Map(), down = new Set<string>();
 	const server = createServer((req, res) => {
-		const path = normalize(decodeURIComponent(new URL(req.url!, "http://x").pathname));
+		const path = posix.normalize(decodeURIComponent(new URL(req.url!, "http://x").pathname));
 		const prefix = Object.keys(dirs).filter((p) => path.startsWith(p)).sort((a, b) => b.length - a.length)[0];
 		if (req.method === "POST") {
 			const parts: Buffer[] = [];

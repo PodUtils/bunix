@@ -13,6 +13,8 @@ import type { SessionState } from "./session-options.ts";
 
 /** ms between two orders to the guest to write all that it has. */
 const CHECK_MS = 5 * 60_000;
+/** ms between two looks at a machine that has a save. */
+const LOOK_MS = 2000;
 /** After this time a guest looks at its network again: the PC slept, or it is in another place. */
 const LONG_PARK = 5 * 60_000, SETTLE_MS = 3000;
 
@@ -36,6 +38,10 @@ export class Saver {
 	#typedAt = 0;
 	#checkedAt = -Infinity;
 	#parkedAt = 0;
+	/** The last look, and whether there is a save since the start. Until then a short quiet moment counts. */
+	#lookedAt = -Infinity;
+	#saved = false;
+	#looking = false;
 
 	constructor(s: Saved, times?: Partial<SaveTimes>) {
 		this.#s = s;
@@ -46,6 +52,7 @@ export class Saver {
 	/** Another worker, or another start of the guest. */
 	started(): void {
 		this.#checkedAt = -Infinity;
+		this.#saved = false;
 	}
 	typed(): void {
 		this.#typedAt = this.#s.host.now();
@@ -65,14 +72,21 @@ export class Saver {
 	/** What to do now. It saves the machine; the session puts it to sleep, if that is the result. */
 	async watch(): Promise<"sleep" | null> {
 		const { machine: m, state, host } = this.#s;
-		// One operation at a time is enough.
-		if (!m || state !== "running" || !["running", "parked"].includes(m.state)) return null;
-		const s = await m.refresh().catch(() => null) as MachineStats | null, now = host.now();
-		if (!s || this.#s.machine !== m || this.#s.state !== "running") return null;
-		const step = this.#plan.next({ now, hiddenSince: this.#hiddenSince, typedAt: this.#typedAt, stats: s });
-		if (step === "sleep") return step;
-		if (step) await this.keep(step).catch((e) => this.#s.log(`${step}: ${(e as Error).message}`));
-		return null;
+		// One look at a time, with the save that comes of it.
+		if (!m || this.#looking || state !== "running" || !["running", "parked"].includes(m.state)) return null;
+		if (this.#saved && host.now() - this.#lookedAt < LOOK_MS) return null;
+		this.#lookedAt = host.now();
+		this.#looking = true;
+		try {
+			const s = await m.refresh().catch(() => null) as MachineStats | null, now = host.now();
+			if (!s || this.#s.machine !== m || this.#s.state !== "running") return null;
+			const step = this.#plan.next({ now, hiddenSince: this.#hiddenSince, typedAt: this.#typedAt, stats: s });
+			if (step === "sleep") return step;
+			if (step) await this.keep(step).catch((e) => this.#s.log(`${step}: ${(e as Error).message}`));
+			return null;
+		} finally {
+			this.#looking = false;
+		}
 	}
 
 	/** Save the machine. With "park" it then stands still until something needs it. The result is the bytes that it wrote. */
@@ -91,6 +105,7 @@ export class Saver {
 				if (step === "park") this.#parkedAt = host.now();
 				if (step === "keep") await m.resume();
 				this.#plan.wrote(bytes);
+				this.#saved = true;
 				this.#s.log(`saved (${step}): ${(bytes / 1e6).toFixed(0)} MB in ${host.now() - t0} ms`);
 				return bytes;
 			} catch (e) {

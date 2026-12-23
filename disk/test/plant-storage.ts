@@ -25,7 +25,7 @@ const FAULTS: [string, string, string, string, string][] = [
 	["layer", "a save forgets the changes that are on their way", "layer.ts", "for (const { first, end } of this.#running) this.#since.range(first, end);", ""],
 	["layer", "a change during a save is noted at its end", "layer.ts", "		this.#since?.range(first, end);\n		const done = () => {\n", "		const done = () => {\n			this.#since?.range(first, end);\n"],
 	["layer", "changes during a save have bits only for the old file", "layer.ts", "			this.#all = true;\n", ""],
-	["layer", "the next file is not noted before it is in its place", "layer.ts", "			await this.#setHead({ next: id });\n", ""],
+	["layer", "the next file is not noted before it is in its place", "layer.ts", "			await this.#setHead({ base: this.#base.id, next: id });\n", ""],
 	["layer", "the data goes before the bits after a save", "layer.ts", "		// The bits first: without a bit, nobody looks at the data.\n		await this.flush();\n", "		this.#cut.dirty.clear();\n"],
 	["layer", "any file is accepted", "layer.ts", "if (base.id !== this.#base.id && !(", "if (false && !("],
 	["layer", "an open accepts any file", "layer.ts", "if (base.id !== d.#head.base && base.id !== d.#head.next) throw", "if (false) throw"],

@@ -107,7 +107,8 @@ await main({
 		await open(t, a.small);
 		await wait(async () => await t.p.evaluate("bunix.record.id") !== first, "the other machine");
 		r = await t.waitRunning();
-		x.eq(await t.must("ls /home/user"), "big", "the machine of the file");
+		// PC is the place of the image for folders of the PC.
+		x.eq(await t.must("ls /home/user | grep -v '^PC$'"), "big", "the machine of the file");
 		x.eq(await count(t), 2, "machines");
 
 		await t.p.evaluate("bunix.session.sleep()");

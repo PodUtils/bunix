@@ -68,27 +68,38 @@ export class Offline {
 
 	/**
 	 * Keep the parts of the machine that runs now, of whatever release it is.
-	 * This ends when they are here, or at the next call, or at end(). A pack
-	 * only makes Linux quicker, so nothing waits for it.
+	 * True: the kernel, the scripts and the page are here. This ends then, or
+	 * at the next call, or at end(). A pack only makes Linux quicker, so it
+	 * comes last, and a missing one does not count.
 	 */
 	async keep(content: Content, release: Release, system: System): Promise<boolean> {
 		this.end();
-		const stop = this.#stop = new AbortController(), mine = () => this.#stop === stop && !stop.signal.aborted;
-		this.#needed = [system.kernel, system.runtime].map((d) => part(release, d));
+		const stop = this.#stop = new AbortController(), mine = () => this.#stop === stop && !stop.signal.aborted, all = [system.kernel, system.runtime, ...system.packs].map((d) => part(release, d));
+		this.#needed = all.slice(0, 2);
 		this.#kept.clear();
+		// Nothing that another machine said counts for this one.
+		this.#shell = false;
+		this.#image = { ready: false, have: 0, waits: false };
 		this.#imageBytes = release.parts[system.image]?.bytes ?? 0;
 		for (let wait = FIRST; mine(); wait = Math.min(LONGEST, wait * 2)) {
-			const left = [...this.#needed, ...system.packs.map((d) => part(release, d))].filter((p) => !this.#kept.has(p.digest));
-			const got = await Promise.allSettled(left.map((p) => content.keep(p)));
+			let missing = false;
+			// One after the other: each is a whole file in memory for some time.
+			for (const p of all) if (!this.#kept.has(p.digest)) {
+				try {
+					await content.keep(p);
+					if (!mine()) return false;
+					this.#kept.add(p.digest);
+				} catch (e) {
+					if (!mine()) return false;
+					this.#o.log(`a part is not kept: ${faultOf(e).code}: ${faultOf(e).detail}`);
+					if (this.#needed.includes(p)) missing = true;
+				}
+				this.#waits = missing;
+			}
 			const shell = await this.#o.shell().catch(() => false);
 			if (!mine()) return false;
 			this.#shell = shell;
-			got.forEach((g, i) => {
-				if (g.status === "fulfilled") this.#kept.add(left[i]!.digest);
-				else this.#o.log(`a part is not kept: ${faultOf(g.reason).code}: ${faultOf(g.reason).detail}`);
-			});
-			this.#waits = got.some((g) => g.status === "rejected");
-			if (!this.#waits && shell) return true;
+			if (!missing && shell) return true;
 			this.#early = new AbortController();
 			await (this.#o.pause ?? rest)(wait, AbortSignal.any([stop.signal, this.#early.signal]));
 		}

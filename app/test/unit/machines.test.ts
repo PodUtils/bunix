@@ -47,22 +47,6 @@ test("a removal that was cut goes on at the next visit", async () => {
 	assert.equal(root.dirs.get("machines-2")!.dirs.size, 0);
 });
 
-test("a machine of the first test version is there with all that it needs, also in the middle of a trial, and gets the names of now", async () => {
-	const root = new MemDir(), m = new Machines(asRoot(root)), one = await release(), two = await release({ kernel: "kernel 2" }), id = "e".repeat(32);
-	const dir = await (await root.getDirectoryHandle("machines-2", { create: true })).getDirectoryHandle(id, { create: true }), text = (o: object) => new TextEncoder().encode(JSON.stringify(o));
-	dir.files.set("release.json", text(two.release));
-	dir.files.set("previous.json", text(one.release));
-	dir.files.set("machine.json", text({ format: 1, id, state: "ready", created: 1, used: 2, mac: "52:54:00:00:00:01", parent: null, system: "test", release: two.name, previous: one.name, refused: null, memoryMiB: null, started: null }));
-	const [r] = await m.list();
-	assert.deepEqual([r!.id, r!.format, r!.visits], [id, 1, { resumed: 0, started: 0 }]);
-	assert.ok((await m.needs()).has(two.release.systems.test!.kernel));
-	assert.equal((await m.startWith(id, async () => { throw new Error("no site"); })).release.title, "kernel 2");
-	const back = (await m.goBack((await m.enter(id))!))!;
-	assert.deepEqual([back.release, (await m.release(id))?.title], [one.name, "kernel 1"]);
-	assert.deepEqual([...dir.files.keys()].sort(), ["machine.json", `release-${one.name}.json`].sort());
-	assert.equal(JSON.parse(new TextDecoder().decode(dir.files.get("machine.json")!)).format, 1);
-});
-
 test("a new release is proven, or the old one comes back and the new one is not tried again", async () => {
 	const m = new Machines(asRoot(new MemDir())), one = await release(), two = await release({ kernel: "kernel 2" });
 	const a = await m.proven(await m.create({ release: one.release, system: "test" }), false, started);

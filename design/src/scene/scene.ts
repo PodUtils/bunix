@@ -3,24 +3,11 @@
 // drawn. It is drawn only while something moves, and never while nobody can
 // see it.
 
-import { DYES, ENDS, over, type Cloth, type Dye, type PartId } from "../draft.ts";
+import { DYES, ENDS, over, type Cloth, type Dye } from "../draft.ts";
 import { AWAKE, CAMERA, LENGTH, PICKS, projection, ROLLED, SAMPLES, WIDTH, wind, type Box, type Camera } from "./geometry.ts";
 import { Loom } from "./gl.ts";
+import { ASLEEP, type Look } from "./look.ts";
 
-/**
- * What the cloth shows. "preview": the cloth that a person would get;
- * "bare": the warp alone; "making": it grows with `part`; "fault": some rows
- * of the part `at` are missing, and a thread is loose.
- */
-export type Pose = "preview" | "bare" | "making" | "awake" | "asleep" | "fault";
-export interface Look {
-	cloth: Cloth;
-	pose: Pose;
-	/** How much is woven, 0 to 1. */
-	part: number;
-	/** The part with the fault. */
-	at?: PartId;
-}
 export interface Options {
 	/** Where the cloth lies. Without it: the whole canvas. */
 	place?: Element | null;
@@ -34,8 +21,6 @@ export interface Options {
 	tight?: boolean;
 }
 
-/** What hangs out when the cloth is rolled up. */
-const ASLEEP = 1.64;
 /** How long each way takes (ms), and the time between two pictures. */
 const WAKE = 1300, SLEEP = 1100, CHANGE = 1200, ENTER = 1500, LEAVE = 1200, WAVE = 1400, FRAME = 1000 / 30;
 /** Above this time for a picture (ms), the next one has fewer pixels. */

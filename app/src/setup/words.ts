@@ -124,7 +124,6 @@ const EN = {
 		lead: "Setup starts when you click \"Install\".",
 		main: "Install",
 		name: "Name",
-		nameText: (own: string, name: string) => `${own} (${name})`,
 		system: "Linux",
 		use: "Use",
 		features: "Programs",

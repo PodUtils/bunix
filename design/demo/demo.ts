@@ -8,6 +8,7 @@
 //   ?life=awake|asleep|making|failed   with view=home or problem
 //   ?p=0.42             the installation stands still here; 1 is its end
 //   ?enter=0.6          this much of the way into Linux, as a still picture
+//   ?flat               as in a browser without WebGL
 
 import type { Release } from "../../app/src/release.ts";
 import { scene, type Life } from "../../app/src/scene.ts";
@@ -18,7 +19,8 @@ import { Wizard } from "../../app/src/setup/wizard.ts";
 import { dialog, el, show, type View } from "../../app/src/ui.ts";
 import { clothOf, type ClothOf } from "../src/draft.ts";
 import { barHem, tabIcon } from "../src/samples.ts";
-import { pictures, type Look } from "../src/scene/scene.ts";
+import type { Look } from "../src/scene/look.ts";
+import { pictures } from "../src/scene/scene.ts";
 import { Stage } from "../src/stage.ts";
 import { isDark } from "../src/theme.ts";
 import { pc, release, showTerminal } from "./made-up.ts";
@@ -26,6 +28,8 @@ import { pc, release, showTerminal } from "./made-up.ts";
 const q = new URLSearchParams(location.search), root = document.documentElement;
 if (q.has("theme")) root.dataset.theme = q.get("theme")!;
 if (q.has("motion")) root.dataset.motion = q.get("motion")!;
+/** The name of a machine in the files and in the release. */
+const full = ({ system, features, desktop }: ClothOf) => `bunix-${system}-${{ debian: "13.8", ubuntu: "26.04", arch: "2026.12", alpine: "3.25" }[system ?? ""]}-${desktop === false || !features?.includes("desktop") ? "terminal" : "desktop"}`;
 const names: Record<string, string> = { debian: "Debian", ubuntu: "Ubuntu", arch: "Arch Linux", alpine: "Alpine Linux" };
 let stage: Stage | null = null, machine: ClothOf & { system: string } = { system: q.get("system") ?? "debian", features: q.get("features")?.split(",").filter(Boolean) ?? ["desktop", "browser"], name: q.get("name") ?? "Writing desk" };
 
@@ -59,18 +63,19 @@ async function sleep(): Promise<void> {
 
 function home(): void {
 	const others: (ClothOf & { system: string; line: string; does: string })[] = [
-		{ system: "ubuntu", features: ["browser", "python"], name: "Study room", line: "Saved yesterday at 09:10, 2.1 GB on this PC", does: "Wake Linux" },
+		{ system: "ubuntu", features: ["desktop", "browser", "python"], name: "Study room", line: "Saved yesterday at 09:10, 2.1 GB on this PC", does: "Wake Linux" },
 		{ system: "alpine", desktop: false, features: ["ssh"], name: "Pocket Linux", line: "Saved Monday at 18:45, 180 MB on this PC", does: "Wake Linux" },
-		{ system: "arch", features: ["code"], name: "Workshop", line: "Setup stopped at 61 percent, 146 MB on this PC", does: "Continue" },
+		{ system: "arch", features: ["desktop", "code"], name: "Workshop", line: "Setup stopped at 61 percent, 146 MB on this PC", does: "Continue" },
 	];
 	const rest = others.filter((o) => o.system !== machine.system);
 	el("home-what").textContent = `${names[machine.system]}${machine.features?.includes("desktop") ? " with a desktop" : ""}, ${scene.now.life === "awake" ? "awake" : "asleep"}`;
 	el("home-name").textContent = machine.name ?? "";
+	el("home-full").textContent = full(machine);
 	el("home-when").textContent = "Saved today at 14:20, 1.9 GB on this PC";
 	el("home-wake").textContent = scene.now.life === "awake" ? "Open Linux" : "Wake Linux";
 	el("home-list").replaceChildren(...rest.map((o) => {
 		const li = document.createElement("li"), t = document.createElement("h2"), p = document.createElement("p"), b = document.createElement("button");
-		t.textContent = o.name ?? "";
+		t.append(o.name ?? "", Object.assign(document.createElement("span"), { className: "full-name", textContent: full(o) }));
 		p.textContent = o.line;
 		p.className = "quiet";
 		b.textContent = o.does;
@@ -147,7 +152,7 @@ else if (view === "problem") {
 
 const begin = () => {
 	if (view === "machine") return;
-	stage = new Stage(scene, q.has("enter") ? { at: Number(q.get("enter")) } : {});
+	stage = new Stage(scene, { ...(q.has("enter") ? { at: Number(q.get("enter")) } : {}), flat: q.has("flat") });
 	Object.assign(globalThis, { stage });
 };
 if (q.get("motion") === "0") begin();

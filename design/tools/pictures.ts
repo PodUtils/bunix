@@ -2,7 +2,7 @@
 // Makes the pictures that need a graphics card, in a browser: the wallpapers
 // of the desktop inside Linux. tools/README in design/README.md says how.
 
-import { clothOf } from "../src/draft.ts";
+import { clothOf, DYES, over } from "../src/draft.ts";
 import { pictures } from "../src/scene/scene.ts";
 
 const GROUND = { light: "#eeefea", dark: "#24211e" };
@@ -23,3 +23,18 @@ async function wallpaper(system: string, theme: "light" | "dark", w: number, h: 
 	return new Promise((r) => c.toBlob((b) => r(b!), "image/jpeg", .9));
 }
 Object.assign(globalThis, { wallpaper, put: async (name: string, b: Blob) => (await fetch(`/out/${name}`, { method: "PUT", body: b })).status });
+
+/** The hem for the bar of the desktop: threads of `high` pixels, two rows, and one period of the pattern. */
+async function hem(theme: "light" | "dark", high: number): Promise<Blob> {
+	const c = document.createElement("canvas"), g = c.getContext("2d")!, cloth = clothOf({ features: ["desktop", "browser"], name: "bunix" }), dark = theme === "dark";
+	// One row of the weave for each pixel of the height, and three pixels along for each crossing.
+	const all = cloth.picks;
+	Object.assign(c, { width: all * 3, height: high });
+	for (let p = 0; p < all; p++) for (let y = 0; y < high; y++) {
+		const e = Math.floor(cloth.ends / 2) + y, up = over(cloth.rows[p]!.weave, e, p);
+		g.fillStyle = DYES[up ? cloth.warp[e]! : cloth.rows[p]!.dye][dark ? 1 : 0];
+		g.fillRect(p * 3, y, 3, 1);
+	}
+	return new Promise((r) => c.toBlob((b) => r(b!), "image/png"));
+}
+Object.assign(globalThis, { hem });

@@ -99,7 +99,7 @@ export function makeMesh(): { vertices: Float32Array; indices: Uint16Array; soli
 		patch(1, 56, (u, v) => [...profile[i - 1 + u]!, 3, v]);
 	}
 	for (let i = 0; i < ENDS; i++) patch(1, 12, (u, v) => [i, v, 4, u]);
-	for (let i = 0; i < 60; i++) patch(1, 5, (u, v) => [i, v, 5, u]);
+	for (let i = 0; i < ENDS; i++) patch(1, 5, (u, v) => [i, v, 5, u]);
 	patch(1, 80, (u, v) => [u, v, 6, 0]);
 	const solid = indices.length;
 	patch(1, 1, (u, v) => [u, v, 7, 0]);

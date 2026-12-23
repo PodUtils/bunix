@@ -47,7 +47,7 @@ vec3 surfaceAt(float u,float s,vec4 pose) {
 	float edge=smoothstep(.75,1.55,along)*smoothstep(0.,.65,len-s);
 	float v=along-.18*u+.08*sin(4.*u);
 	float ridges=.12*exp(-5.4*(v-2.06)*(v-2.06))
-		+.19*exp(-7.*(v-3.42-.25*u)*(v-3.42-.25*u));
+		+.19*mix(.3,1.,smoothstep(.12,.88,u))*exp(-7.*(v-3.42-.25*u)*(v-3.42-.25*u));
 	vec4 tap=info(2);
 	float dist=length(vec2((u-tap.x)*wide,along-tap.y*pose.x));
 	float wave=.065*sin(5.*(dist-4.*tap.w))*exp(-2.6*abs(dist-4.*tap.w))
@@ -84,18 +84,18 @@ void main() {
 		spindle=attr.y;
 	} else if(kind==4 || kind==5) {
 		bool longEnd=kind==4;
-		float index=longEnd ? u : floor(u*.5)*2.+mod(u,2.)*.73;
-		float n=longEnd ? yarn.x : 60.;
+		float index=u, n=yarn.x;
 		float endU=(index+.5)/n;
 		float v=attr.y;
-		hide=longEnd ? (!bare || u>=n || pose.w>=1.) : bare;
+		hide=u>=n || (longEnd ? !bare || pose.w>=1. : bare);
 		float from=longEnd ? boundary : len;
-		float travel=longEnd ? v*20. : v*(.12+.13*noise1(floor(u*.5))+.025*noise1(u));
+		// The ends of the warp lie a little beyond the place of the future hem.
+		float travel=longEnd ? v*(len-from+.35+.4*noise1(u)) : v*(.1+.08*noise1(floor(u*.5))+.08*noise1(u));
 		float inside=min(len,from+travel);
 		pos=surfaceAt(endU,inside,pose);
 		pos.z+=max(0.,from+travel-len);
 		pos.y+=longEnd ? .004 : -.045*sin(v*1.5);
-		pos.x+=(layer-.5)*(longEnd ? .012 : .018);
+		pos.x+=(layer-.5)*(longEnd ? .012 : .015);
 		if(!longEnd) pos.x+=v*v*(noise1(floor(u*.5))-.53)*.077;
 		uv=vec2(endU,v);
 		norm=vec3(0.,1.,0.);
@@ -106,7 +106,7 @@ void main() {
 		vec3 anchor=surfaceAt(0.,seam,pose);
 		pos=vec3(anchor.x-.34*sin(a)-.3*attr.y,.018+.028*pow(1.-attr.y,2.),
 			anchor.z+.27*(1.-cos(a))+.34*attr.y);
-		pos.xz+=vec2(sin(a),cos(a))*(u-.5)*.034;
+		pos.xz+=vec2(sin(a),cos(a))*(u-.5)*mix(.02,.012,attr.y);
 		pos.y+=anchor.y*exp(-12.*attr.y);
 		uv=attr.xy; norm=vec3(0.,1.,0.);
 	} else {
@@ -165,8 +165,9 @@ void main() {
 		shade+=texture(heightMap,st+shift).a;
 	}
 	float roll=exp(-8.*abs(pos.z)-14.*max(abs(pos.x)-2.38,0.));
-	float threads=info(1).z*smoothstep(.55,1.1,pos.z)*(1.-smoothstep(-.03,.06,abs(pos.x-.05)-wide*.5));
-	float alpha=clamp(.037*shade+.16*roll+.05*threads,0.,.54);
+	float ends=texelFetch(pathMap,ivec2(${SAMPLES - 1},0),0).y+.4;
+	float threads=info(1).z*smoothstep(.55,1.1,pos.z)*(1.-smoothstep(ends-.2,ends+.25,pos.z))*(1.-smoothstep(-.03,.06,abs(pos.x-.05)-wide*.5));
+	float alpha=clamp(.027*shade+.16*roll+.05*threads,0.,.54);
 	vec3 dye=mix(vec3(.095,.141,.15),vec3(.034,.028,.024),info(2).z);
 	ink=vec4(dye*alpha,alpha);
 }
@@ -187,12 +188,13 @@ void main() {
 	macroN*=inversesqrt(max(1e-15,dot(macroN,macroN)));
 	if(dot(macroN,n)<0.) macroN=-macroN;
 	vec3 dye;
-	float fibre=1., nap=.015;
+	float fibre=1., nap=.008;
 	if(kind<=2) {
 		vec2 count=yarn.xy;
 		vec2 cell=uv*count;
 		float footprint=max(fwidth(cell.x),fwidth(cell.y));
-		float detail=1.-smoothstep(.30,.62,footprint);
+		float detail=1.-smoothstep(.28,.6,footprint);
+		vec2 fine=max(fwidth(cell),vec2(.001));
 		// Behind the first pick the bolt goes on with the body of the cloth.
 		vec2 dx=dFdx(uv)*1.6, dy=dFdy(uv)*1.6;
 		if(cell.y<0.) cell.y=8.+mod(cell.y,48.);
@@ -202,6 +204,9 @@ void main() {
 		ivec2 ij=ivec2(cell);
 		vec4 thread=texelFetch(draft,ij,0);
 		int bits=int(round(thread.a*255.));
+		// The edge between two crossings goes over one pixel, and not over a stair.
+		vec2 border=floor(cell+.5);
+		vec3 crossing=textureLod(draft,(border+clamp((cell-border)/fine,-.5,.5))/count,0.).rgb;
 		bool warp=(bits&1)!=0;
 		vec2 offset=fract(cell)-.5;
 		float a=warp ? offset.x : offset.y;
@@ -216,26 +221,26 @@ void main() {
 		fibre=mix(.94,(.61+.48*shoulder-.17*dive+twist)*(1.+.05*slub),detail);
 		vec3 across=warp ? vec3(1.,0.,0.) : vec3(0.,-n.z,n.y);
 		n=normalize(mix(n,macroN,.7)+detail*across*a*.82);
-		dye=mix(distant,thread.rgb,detail);
+		dye=mix(distant,crossing,detail);
 		// Where rows are missing one sees the warp, and the page between it.
 		if(missingRow(uv.y,yarn)) {
 			if(abs(fract(uv.x*count.x)-.5)>.3) discard;
 			dye=texture(endsMap,vec2(uv.x,.5)).rgb; fibre=.9;
 		}
 		if(kind!=0) {
-			dye*=.65+.17*sin(rim*9.);
+			dye*=kind==2 ? mix(.84,.72,rim) : .65+.17*sin(rim*9.);
 			n=normalize(norm);
 		}
 		if(yarn.z>.5 && info(0).w<1.) {
 			float tip=1.-(1.-info(0).w)*info(0).x/field;
-			dye+=vec3(.11,.083,.043)*(1.-smoothstep(0.,1.2,abs(uv.y-tip)*count.y));
+			dye+=vec3(.07,.055,.03)*(1.-smoothstep(0.,1.2,abs(uv.y-tip)*count.y));
 		}
 	} else if(kind==3) {
 		bool cap=abs(pos.x)>2.678;
 		float ring=cap ? spindle*180.+.55*sin(uv.y*tau*3.) :
-			uv.y*175.+.7*sin(pos.x*4.7)+.38*sin(pos.x*13.);
+			uv.y*175.+1.8*sin(tau*7.*uv.y)+.7*sin(pos.x*4.7)+.38*sin(pos.x*13.);
 		float grain=.5+.5*sin(ring);
-		dye=mix(vec3(.23,.128,.063),vec3(.48,.32,.169),.39+.31*grain);
+		dye=mix(vec3(.23,.128,.063),vec3(.48,.32,.169),.46+.15*grain);
 		n=normalize(mix(n,macroN,.35)); nap=.028;
 	} else if(kind==6) {
 		dye=mix(vec3(.323,.044,.027),vec3(.768,.324,.237),info(2).z);
@@ -247,6 +252,7 @@ void main() {
 	float spec=pow(max(0.,dot(n,normalize(key+vec3(.18,.63,.75)))),9.);
 	float ao=1.-.15*exp(-6.*max(pos.y,0.))*exp(-1.8*abs(pos.z));
 	vec3 lit=dye*fibre*ao*(vec3(.45,.48,.51)+vec3(.78,.733,.659)*diffuse)+nap*spec;
+	lit*=mix(1.,.87,info(2).z);
 	float grain=fract(dot(gl_FragCoord.xy,vec2(.75487767,.56984029)))-.5;
 	ink=vec4(encode(lit)+grain/255.,1.);
 }

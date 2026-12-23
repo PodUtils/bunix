@@ -179,12 +179,12 @@ function pc(w: Wizard): View {
 
 function summary(w: Wizard): View {
 	const t = text.summary, { recipe: x, pages } = w, s = x.settings, cost = w.cost(), secs = w.seconds(), programs = x.features.filter((id) => id !== "desktop").map((id) => featureWords(id).title);
-	const row = (name: string, words: string, page?: Page, id?: string) => h("div", {}, h("dt", {}, name), h("dd", {}, h("span", { id }, words), page && pages.includes(page) && h("button", { className: "link", onclick: () => w.change(page), "aria-label": `${text.change}: ${name}` }, text.change)));
+	const row = (name: string, words: string, page?: Page, id?: string, full = "") => h("div", {}, h("dt", {}, name), h("dd", {}, h("span", { id }, words, full && h("span", { className: "full-name" }, full)), page && pages.includes(page) && h("button", { className: "link", onclick: () => w.change(page), "aria-label": `${text.change}: ${name}` }, text.change)));
 	return {
 		title: t.title, lead: t.lead,
 		body: [
 			h("dl", { className: "summary" },
-				row(t.name, s.title.trim() ? t.nameText(s.title.trim(), w.name) : w.name),
+				row(t.name, s.title.trim() || w.name, "pc", undefined, s.title.trim() ? w.name : ""),
 				row(t.system, systemWords(x.system, w.system.title).title, "system"),
 				row(t.use, w.desktop ? text.use.desktop.title : text.use.terminal.title, "use"),
 				row(t.features, programs.length ? list(programs) : t.nothing, "features"),

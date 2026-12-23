@@ -6,7 +6,9 @@
 
 import type { Scene, SceneState } from "../../app/src/scene.ts";
 import { clothOf, type Cloth, type PartId } from "./draft.ts";
-import { ClothScene, type Look, type Options } from "./scene/scene.ts";
+import type { Look } from "./scene/look.ts";
+import { ClothScene, type Options } from "./scene/scene.ts";
+import { drawStill } from "./still.ts";
 import { isDark, isStill, onTheme } from "./theme.ts";
 
 /** The parts of a release (Role in app/src/release.ts) as parts of the cloth. */
@@ -19,15 +21,22 @@ export function lookOf(s: SceneState, cloth: Cloth): Look {
 	return look(s.life === "none" ? "preview" : s.life === "asleep" || s.life === "saving" || s.life === "off" ? "asleep" : "awake");
 }
 
+export interface StageOptions extends Options {
+	/** Draw it as in a browser without WebGL. */
+	flat?: boolean;
+}
+
 export class Stage {
 	readonly facts: Scene;
 	#scene: ClothScene | null = null;
 	#key = "";
 	#cloth: Cloth = clothOf();
 	#off = onTheme(() => this.theme());
-	#o: Options;
+	#o: StageOptions;
+	/** Without WebGL: the still picture is drawn again when the window changes. */
+	#size: ResizeObserver | null = null;
 
-	constructor(facts: Scene, o: Options = {}) {
+	constructor(facts: Scene, o: StageOptions = {}) {
 		this.facts = facts;
 		this.#o = o;
 		facts.addEventListener("change", this.#facts);
@@ -44,11 +53,27 @@ export class Stage {
 
 	/** Show the cloth. After away() this needs a new canvas, because the old one has given its context back. */
 	open(): void {
-		if (this.#scene) return;
+		if (this.#scene || this.#size) return;
 		const canvas = document.getElementById("cloth") as HTMLCanvasElement;
-		this.#scene = ClothScene.open(canvas, { place: document.getElementById("place"), dark: isDark(), still: isStill(), ...this.#o });
-		canvas.addEventListener("lost", () => { this.#drop(); });
+		this.#scene = this.#o.flat ? null : ClothScene.open(canvas, { place: document.getElementById("place"), dark: isDark(), still: isStill(), ...this.#o });
+		if (!this.#scene) return this.#flat();
+		canvas.addEventListener("lost", () => { this.#drop(); this.#flat(); });
 		this.#facts();
+	}
+
+	/** This browser gives no WebGL2, or took it away: a still picture. */
+	#flat(): void {
+		// A canvas that had a WebGL context has no other one.
+		this.#fresh();
+		this.#size = new ResizeObserver(() => this.#still());
+		this.#size.observe(document.getElementById("sheet")!);
+		this.#size.observe(document.getElementById("place")!);
+		this.#facts();
+	}
+	#still(): void {
+		const canvas = document.getElementById("cloth") as HTMLCanvasElement;
+		drawStill(canvas, lookOf(this.facts.now, this.#cloth), canvas.getBoundingClientRect(), document.getElementById("place")!.getBoundingClientRect(), isDark());
+		canvas.dataset.drawn = "";
 	}
 
 	/** The cloth comes down over the page. It is there when the promise ends. Then show Linux, and call away(). */
@@ -59,7 +84,7 @@ export class Stage {
 	}
 	/** Linux has the window: the cloth goes, and with it all memory and the WebGL context. */
 	away(): void {
-		if (!this.#scene) return;
+		if (!this.#scene) return this.#drop();
 		document.body.dataset.cover = "away";
 		setTimeout(() => { if (document.body.dataset.cover === "away") this.#drop(); }, isStill() ? 0 : 320);
 	}
@@ -67,7 +92,7 @@ export class Stage {
 	async back(): Promise<void> {
 		this.#drop();
 		this.open();
-		const s = this.#scene as ClothScene | null;
+		const s = this.#scene;
 		if (!s) return;
 		document.body.dataset.cover = "down";
 		s.cover();
@@ -77,12 +102,18 @@ export class Stage {
 
 	theme(): void {
 		this.#scene?.change({ dark: isDark(), still: isStill() });
+		if (this.#size) this.#still();
 	}
 
 	#drop(): void {
 		this.#scene?.end();
 		this.#scene = null;
+		this.#size?.disconnect();
+		this.#size = null;
 		delete document.body.dataset.cover;
+		this.#fresh();
+	}
+	#fresh(): void {
 		const old = document.getElementById("cloth")!, fresh = old.cloneNode(false) as HTMLCanvasElement;
 		delete fresh.dataset.drawn;
 		fresh.width = fresh.height = 1;
@@ -94,6 +125,7 @@ export class Stage {
 		// The same machine keeps the same object: the scene sees by it that nothing has changed.
 		if (key !== this.#key) this.#cloth = clothOf({ system: s.system ?? "debian", desktop: !s.system || s.features.includes("desktop"), features: s.features, name: s.title ?? "" });
 		this.#key = key;
+		if (this.#size) return this.#still();
 		if (!document.body.dataset.cover) this.#scene?.set(lookOf(s, this.#cloth));
 	};
 

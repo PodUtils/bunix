@@ -137,7 +137,7 @@ export class Progress {
 			title: t.title, lead: t.lead(person.trim()),
 			body: [
 				...(missing.length ? [h("p", { className: "test" }, t.missing(list(missing.map((id) => featureWords(id).title))))] : []),
-				h("div", { className: "ready-picture" }, desktop ? desktopPicture() : terminalPicture()), h("p", { className: "quiet" }, title.trim() ? `${title.trim()} (${name})` : name),
+				h("div", { className: "ready-picture" }, desktop ? desktopPicture() : terminalPicture()), h("p", {}, title.trim(), h("span", { className: "full-name" }, name)),
 				h("p", {}, desktop ? t.hintDesktop : t.hintText, !desktop && command ? ` ${t.installHint(command)}` : ""),
 			],
 			main: { text: t.main, run: open },

@@ -2,10 +2,10 @@
 /* Text, controls, and the page as a table: the cloth lies on it (#sheet), and the text stands beside the cloth. */
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-/* The whole page grows with a large window: 16 px on a phone, 16.6 px at 1366, 20 px at 2560. */
-html { font-size: clamp(100%, .8rem + .28vw, 150%); height: 100%; }
-body { height: 100%; margin: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--ground); color: var(--ink); font: var(--text)/1.5 var(--sans); }
-main { flex: 1; min-height: 0; display: grid; position: relative; z-index: 1; }
+/* The whole page grows with a large window: 16 px on a phone, 16.7 px at 1366, 24 px at 2560. */
+html { font-size: clamp(100%, .52rem + .61vw, 150%); scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+body { min-height: 100dvh; margin: 0; display: flex; flex-direction: column; background: var(--ground); color: var(--ink); font: var(--text)/1.5 var(--sans); }
+main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); position: relative; z-index: 1; }
 main > section { display: none; min-width: 0; min-height: 0; }
 
 h1, h2, h3, legend { font-family: var(--title); font-weight: 600; text-wrap: balance; }
@@ -47,7 +47,7 @@ progress::-moz-progress-bar { background: var(--go); }
 #sheet { position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; }
 #cloth { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity var(--calm); }
 #cloth[data-drawn] { opacity: 1; }
-#place { position: absolute; left: 43.5%; right: -5%; top: 11%; height: 81%; }
+#place { position: absolute; left: 46%; right: .5%; top: 12%; height: 80%; }
 /* The still picture has the place as its frame. The scene fits the cloth in it in the same way. */
 #still { position: absolute; inset: -12%; width: 124%; height: 124%; object-fit: contain; transition: opacity var(--calm); }
 #cloth[data-drawn] ~ #place #still, body[data-view=machine] #still { opacity: 0; }
@@ -79,12 +79,13 @@ body[data-cover=away] #cloth { opacity: 0; }
 #step-list li[data-s=done]::before, .setup-steps li[data-s=done]::before { width: .95rem; height: .5rem; margin-top: .38em; background: none; border: solid var(--go); border-width: 0 0 2px 2px; rotate: -45deg; scale: .85; }
 
 @media (max-width: 59.99rem) {
-	#place { left: 3%; right: -12%; top: 4rem; height: 31vh; }
+	#place { left: 4%; right: -6%; top: 3.6rem; height: 23svh; }
 	#top { padding-top: 1rem; min-height: 0; }
 	.brand { height: 1.6rem; }
-	#sheet { bottom: auto; height: calc(4rem + 34vh); }
-	body[data-cover] #sheet { height: auto; bottom: 0; }
-	.card { align-self: start; width: 100%; padding: calc(33vh + 1.5rem) var(--edge) 2rem; }
+	/* The cloth goes up with the page. */
+	#sheet { position: absolute; bottom: auto; height: calc(3.6rem + 25svh); }
+	body[data-cover] #sheet { position: fixed; height: auto; bottom: 0; }
+	.card { align-self: start; width: 100%; padding: calc(25svh + 1.5rem) var(--edge) 2rem; }
 }
 
 /* --- questions and lists that lie above the page --- */

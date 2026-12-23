@@ -25,7 +25,7 @@ import { serve } from "../browser/server.ts";
 import { BLOCK, changesIn, dataOf } from "../history.ts";
 import { load } from "../load.ts";
 import { random } from "../random.ts";
-import { Recorder, WriteLog, clean, withImage } from "./device.ts";
+import { Recorder, WriteLog, clean, withImage, repaired } from "./device.ts";
 
 const { values: v } = parseArgs({ options: {
 	host: { type: "string", default: "chrome" }, runs: { type: "string", default: "4" }, cuts: { type: "string", default: "40" }, jobs: { type: "string", default: "2" },
@@ -183,5 +183,5 @@ server.close();
 server.closeAllConnections();
 if (!v.dir) rmSync(root, { recursive: true, force: true });
 for (const e of errors.slice(0, 8)) console.log(e);
-console.log(JSON.stringify({ host: v.host, disk: v.disk, names: v.names, place: setup.place, used: v.used ?? false, plant: v.plant, ...total, seconds: Math.round((performance.now() - t) / 1000) }));
+console.log(JSON.stringify({ host: v.host, disk: v.disk, names: v.names, place: setup.place, used: v.used ?? false, plant: v.plant, ...total, repairedHosts: repaired, seconds: Math.round((performance.now() - t) / 1000) }));
 process.exitCode = errors.length ? 1 : 0;

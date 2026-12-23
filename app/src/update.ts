@@ -52,9 +52,11 @@ export async function updatePage(build: string, script = import.meta.url): Promi
 	try { sessionStorage.removeItem(OTHER); } catch {}
 	if (!("serviceWorker" in navigator) || !isSecureContext) return false;
 	try {
-		const sw = navigator.serviceWorker, reg = sw.register("sw.js", { updateViaCache: "none" });
+		const sw = navigator.serviceWorker, worker = new URL("sw.js", location.href).href;
+		const reg = sw.register(worker, { updateViaCache: "none" });
 		void reg.catch(() => {});
-		if (crossOriginIsolated && sw.controller) {
+		// A parent site's worker can control the first visit to this directory.
+		if (crossOriginIsolated && sw.controller?.scriptURL === worker) {
 			sessionStorage.removeItem(KEY);
 			return false;
 		}

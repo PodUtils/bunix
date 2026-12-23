@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { updatePage } from "../../src/update.ts";
 
+const workerURL = "https://site.example/bunix/sw.js";
+
 function visit() {
 	const installing = Object.assign(new EventTarget(), { state: "installing" });
 	const reg = { installing: installing as typeof installing | null, waiting: null as { postMessage(data: unknown): void } | null, active: null as object | null };
@@ -21,7 +23,7 @@ function visit() {
 			setItem: (key: string, value: string) => storage.set(key, value),
 			removeItem: (key: string) => storage.delete(key),
 		},
-		location: { reload: () => { page.reloads++; } },
+		location: { href: "https://site.example/bunix/", reload: () => { page.reloads++; } },
 	});
 	return { reg, installing, serviceWorker, page };
 }
@@ -63,7 +65,7 @@ test("after the host repairs the same build, the tab can reload once for isolati
 	assert.equal(page.reloads, 0);
 
 	reg.installing = null;
-	reg.active = serviceWorker.controller = { state: "activated" };
+	reg.active = serviceWorker.controller = { state: "activated", scriptURL: workerURL };
 	serviceWorker.ready = Promise.resolve(reg);
 	assert.equal(await updatePage("build"), true);
 	assert.equal(page.reloads, 1);
@@ -75,7 +77,7 @@ test("empty machine locks do not let a waiting worker replace another tab's cont
 	t.mock.timers.enable({ apis: ["setTimeout"] });
 	const { reg, serviceWorker, page } = visit(), messages: unknown[] = [];
 	Object.assign(globalThis, { crossOriginIsolated: true });
-	serviceWorker.controller = reg.active = { state: "activated" };
+	serviceWorker.controller = reg.active = { state: "activated", scriptURL: workerURL };
 	reg.waiting = { postMessage: (m) => messages.push(m) };
 	const start = updatePage("build");
 	await new Promise((r) => setImmediate(r));
@@ -85,10 +87,41 @@ test("empty machine locks do not let a waiting worker replace another tab's cont
 	assert.equal(page.reloads, 0);
 });
 
+test("an isolated page controlled by the parent site acquires its own worker", async () => {
+	const { reg, serviceWorker, page } = visit();
+	Object.assign(globalThis, { crossOriginIsolated: true });
+	serviceWorker.controller = { scriptURL: "https://site.example/sw.js", state: "activated" };
+	reg.active = { scriptURL: workerURL, state: "activated" };
+	reg.installing = null;
+	assert.equal(await updatePage("build"), true);
+	assert.equal(page.reloads, 1);
+	serviceWorker.controller = reg.active;
+	assert.equal(await updatePage("build"), false);
+	assert.equal(page.reloads, 1);
+});
+
+test("an install still pending at eight seconds cannot reload a page that went on", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const { installing, page } = visit();
+	let result: boolean | undefined;
+	const start = updatePage("build").then((value) => { result = value; });
+	await new Promise((r) => setImmediate(r));
+	t.mock.timers.tick(7999);
+	await new Promise((r) => setImmediate(r));
+	assert.equal(result, undefined);
+	t.mock.timers.tick(1);
+	await start;
+	assert.equal(result, false);
+	installing.state = "activated";
+	installing.dispatchEvent(new Event("statechange"));
+	assert.equal(page.reloads, 0);
+	assert.equal(sessionStorage.getItem("bunix.isolate"), null);
+});
+
 test("the first navigation through an active worker also works on a host with headers", async () => {
 	const { reg, page } = visit();
 	Object.assign(globalThis, { crossOriginIsolated: true });
-	reg.active = { state: "activated" };
+	reg.active = { state: "activated", scriptURL: workerURL };
 	reg.installing = null;
 	assert.equal(await updatePage("build"), true);
 	assert.equal(page.reloads, 1);
@@ -114,7 +147,7 @@ test("a blocked retry marker reports the mismatched builds without a reload", as
 test("a consistent page clears the build mismatch from the previous navigation", async () => {
 	const { page, serviceWorker } = visit();
 	Object.assign(globalThis, { crossOriginIsolated: true });
-	serviceWorker.controller = { state: "activated" };
+	serviceWorker.controller = { state: "activated", scriptURL: workerURL };
 	sessionStorage.setItem("bunix.build", "aaaaaaaaaaaa");
 	assert.equal(await updatePage("bbbbbbbbbbbb"), false);
 	assert.equal(sessionStorage.getItem("bunix.build"), null);
@@ -124,7 +157,7 @@ test("a consistent page clears the build mismatch from the previous navigation",
 test("a registration that stalls cannot hold startup or reload a machine later", async (t) => {
 	t.mock.timers.enable({ apis: ["setTimeout"] });
 	const { reg, serviceWorker, page } = visit();
-	reg.active = { state: "activated" };
+	reg.active = { state: "activated", scriptURL: workerURL };
 	let registered!: () => void;
 	serviceWorker.register = () => new Promise((r) => { registered = () => r(reg); });
 	let result: boolean | undefined;

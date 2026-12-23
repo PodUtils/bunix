@@ -140,6 +140,27 @@ test("A: a successful end hold survives ordinary resume", async t => {
   m.goOn();
 });
 
+test("a save that is written but not proven is never called saved", async t => {
+  const old = Object.getOwnPropertyDescriptor(globalThis, "crossOriginIsolated");
+  Object.defineProperty(globalThis, "crossOriginIsolated", { configurable: true, value: true });
+  t.after(() => {
+    if (old) Object.defineProperty(globalThis, "crossOriginIsolated", old);
+    else delete globalThis.crossOriginIsolated;
+  });
+  const { m, current } = await machine();
+  t.after(() => m.close());
+  const worker = current(), post = worker.postMessage.bind(worker);
+  let done;
+  worker.postMessage = msg => (msg.t === "save-now" ? void Atomics.store(done = msg.done, 0, 3) : post(msg));
+  assert.deepEqual([m.written, m.saveNow(5), m.written], [false, false, true]);
+  Atomics.store(done, 0, 1);
+  assert.deepEqual([m.saveNow(5), m.written], [true, true]);
+  Atomics.store(done, 0, 2);
+  assert.equal(m.written, false);
+  m.goOn();
+  assert.equal(m.written, false);
+});
+
 test("B: an incoming reader cannot use a slot from before reset", async t => {
   const d = new Directory();
   const a = id("A", 2 * CHUNK), b = id("B", 2 * CHUNK);

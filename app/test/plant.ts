@@ -62,6 +62,9 @@ const FAULTS: Fault[] = [
 	{ what: "a record that another tab writes now is not there", file: "app/src/machines.ts", from: "if (tries > 20 || !missing(e) &&", to: "if (missing(e)) return null; if (tries > 0 || !missing(e) &&", test: e2e("tabs"), says: /FAIL tabs.*is written now is there/ },
 	{ what: "a page that ends while the machine wakes does not save it", file: "app/src/session.ts", from: "!(this.#fresh && this.state === \"starting\")", to: "this.state !== \"starting\"", test: unit("session"), says: /✖ a page that ends while/ },
 	{ what: "the page says saved although a command still waits", file: "mem/src/machine.ts", from: "const all = !this.#input.length;", to: "const all = true;", test: e2e("leave"), says: /FAIL leave.*between two workers/ },
+	{ what: "a file without the newest changes is called complete", file: "app/src/session.ts", from: "await m.sync().catch(", to: "await m.sync().then(() => true).catch(", test: unit("session"), says: /✖ a file of a machine whose newest/ },
+	{ what: "a slow PC compiles the kernel again at each visit", file: "app/src/content.ts", from: "const CACHE_MS = 1000;", to: "const CACHE_MS = 150;", test: unit("content"), says: /✖ a slow PC gets the kernel/ },
+	{ what: "the start reads the kept files only to compare them", file: "app/src/content.ts", from: "compare ? this.sound(p) : this.has(p)", to: "this.sound(p)", test: unit("content"), says: /✖ the start reads no kept file/ },
 ];
 
 const here = import.meta.dirname, repo = join(here, "../.."), work = need("WORK"), root = join(need("TEST_WORK"), "plant");

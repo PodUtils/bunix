@@ -15,6 +15,8 @@
 #   UNKERNEL_WASM  the kernel bundle of podos, web/kernel/build.sh (unkernel.wasm)
 #   IMAGE          the image of podos, web/image/build.sh (web-arm64.erofs, with its
 #                  .cmdline and .id next to it)
+#   LAYERS         not needed: LAYERS/ID/ has the selections of features for
+#                  the image of the system ID (podos, images/systems/features.sh)
 #   NODE_PATH_DIR  a node_modules directory with esbuild, @xterm/xterm,
 #                  @xterm/addon-fit and @xterm/addon-serialize; for `golden`
 #                  also playwright-core

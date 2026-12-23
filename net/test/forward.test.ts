@@ -1,0 +1,209 @@
+// SPDX-License-Identifier: 0BSD
+// The forward road, with a relay in memory behind a WebSocketStream double.
+import assert from "node:assert/strict";
+import { afterEach, mock, test } from "node:test";
+import { forward } from "../src/forward.ts";
+import { guestNet } from "../src/guest.ts";
+import { relayTokens } from "../src/tokens.ts";
+import type { NetError, Transport } from "../src/transport.ts";
+import { Guest, ticks } from "./memory.ts";
+
+/** One socket at the relay. */
+class Socket {
+	static all: Socket[] = [];
+	/** Hosts that are away, targets that no relay reaches, and the one good token. */
+	static away = new Set<string>();
+	static dead = new Set<string>();
+	static good = "t1";
+	static pending = 0;
+	static most = 0;
+	readonly url: URL;
+	opened: Promise<{ readable: ReadableStream; writable: WritableStream }>;
+	closed: Promise<{ closeCode: number; reason: string }>;
+	got = "";
+	taken = 0;
+	left: number | null = null;
+	#out!: ReadableStreamDefaultController<ArrayBuffer>;
+	#pull: (() => void) | null = null;
+	#over!: (info: { closeCode: number; reason: string }) => void;
+
+	constructor(url: string) {
+		this.url = new URL(url);
+		this.closed = new Promise((r) => { this.#over = r; });
+		Socket.most = Math.max(Socket.most, ++Socket.pending);
+		const lazy = this.url.searchParams.get("dial") === "lazy";
+		const target = this.url.pathname.split("/")[2]!;
+		this.opened = ticks(2).then(() => {
+			Socket.pending--;
+			if (Socket.away.has(this.url.host) || this.url.searchParams.get("token") !== Socket.good || (!lazy && Socket.dead.has(target))) throw new Error("WebSocketError");
+			if (!lazy) Socket.all.push(this);
+			const readable = new ReadableStream<ArrayBuffer>({
+				start: (c) => { this.#out = c; },
+				pull: () => { this.taken++; this.#pull?.(); },
+			}, { highWaterMark: 0 });
+			return { readable, writable: new WritableStream<Uint8Array>({ write: (m) => { this.got += Buffer.from(m).toString(); } }) };
+		});
+		this.opened.catch(() => {});
+	}
+	/** Send `count` frames of 1000 bytes, each once the page reads. */
+	async stream(count: number): Promise<void> {
+		for (let i = 0; i < count; i++) {
+			while (this.#out.desiredSize! <= 0 && !this.taken) await new Promise<void>((r) => { this.#pull = r; });
+			this.taken = 0;
+			this.#out.enqueue(new Uint8Array(1000).fill(i).buffer);
+		}
+	}
+	/** The relay's Close. */
+	end(closeCode: number, reason: string): void {
+		this.#out.close();
+		this.#over({ closeCode, reason });
+	}
+	close(info?: { closeCode?: number }): void {
+		this.left = info?.closeCode ?? 1005;
+		try { this.#out.close(); } catch { /* It is closed. */ }
+		this.#over({ closeCode: this.left, reason: "" });
+	}
+}
+Object.assign(globalThis, { WebSocketStream: Socket });
+
+let open: Transport | null = null;
+function net(hosts = ["a", "b"], more: Partial<Parameters<typeof forward>[0]> = {}) {
+	const lines: string[] = [];
+	open = forward({ hosts: () => hosts, token: async () => Socket.good, resolve: async () => ({ addresses: [], ttl: 1 }), ...more });
+	const backend = guestNet(open, { eagerPorts: [], log: (l) => lines.push(l) });
+	return { backend, lines, connect(host: string) {
+		const guest = new Guest();
+		return { guest, conn: backend.connect({ host, port: 22 }, guest) };
+	} };
+}
+afterEach(() => {
+	open?.close();
+	Socket.all = [];
+	Socket.away.clear();
+	Socket.dead.clear();
+	Socket.good = "t1";
+	Socket.most = 0;
+	mock.timers.reset();
+});
+
+test("bytes both ways, and the end of the target", async () => {
+	const { guest, conn } = net().connect("192.0.2.1");
+	conn.write(Buffer.from("early "));
+	await guest.until(() => guest.log.length === 1);
+	conn.write(Buffer.from("late"));
+	const relay = Socket.all[0]!;
+	assert.equal(relay.url.pathname, "/connect/192.0.2.1/22");
+	await relay.stream(5);
+	relay.end(1000, "target closed");
+	await guest.until(() => guest.log.includes("close"));
+	assert.deepEqual([guest.bytes, relay.got, guest.log], [5000, "early late", ["connect", "end", "close"]]);
+	assert.equal(conn.buffered, 0);
+});
+
+test("a guest that stops to read stops the relay, and the end waits for the bytes", async () => {
+	const { guest, conn } = net().connect("192.0.2.1");
+	await guest.until(() => guest.log.length === 1);
+	conn.pause();
+	let sent = false;
+	const relay = Socket.all[0]!;
+	void relay.stream(2000).then(() => {
+		sent = true;
+		relay.end(1000, "target closed");
+	});
+	await ticks(50);
+	assert.equal(sent, false);
+	assert.equal(guest.bytes, 0);
+	conn.resume();
+	await guest.until(() => guest.log.includes("close"));
+	assert.equal(guest.bytes, 2_000_000);
+	assert.ok(guest.parts.every((p, i, all) => i === 0 || (p[0]! - all[i - 1]!.at(-1)! + 256) % 256 <= 1), "in order");
+});
+
+test("a limit of the relay is a reset with its words", async () => {
+	const { guest } = net().connect("192.0.2.1");
+	await guest.until(() => guest.log.length === 1);
+	Socket.all[0]!.end(1001, "session time cap");
+	await guest.until(() => guest.error !== null);
+	assert.equal((guest.error as NetError).code, "ECONNRESET");
+	assert.match(guest.error!.message, /1001 session time cap/);
+});
+
+test("an idle connection ends as a server ends it", async () => {
+	const { guest } = net().connect("192.0.2.1");
+	await guest.until(() => guest.log.length === 1);
+	Socket.all[0]!.end(1001, "idle timeout");
+	await guest.until(() => guest.log.includes("close"));
+	assert.deepEqual(guest.log, ["connect", "end", "close"]);
+});
+
+test("a relay that does not reach the target after all: the next one gets the same bytes", async () => {
+	const { connect } = net(), { guest, conn } = connect("192.0.2.1");
+	conn.write(Buffer.from("one "));
+	await guest.until(() => guest.log.length === 1);
+	conn.write(Buffer.from("two "));
+	await ticks();
+	Socket.all[0]!.end(1011, "write failed: Network connection lost.");
+	await ticks(20);
+	conn.write(Buffer.from("three"));
+	await ticks();
+	const [first, second] = Socket.all;
+	assert.deepEqual([first!.url.host, second!.url.host, second!.got], ["a", "b", "one two three"]);
+	assert.equal(conn.buffered, 0);
+	await second!.stream(3);
+	second!.end(1000, "target closed");
+	await guest.until(() => guest.log.includes("close"));
+	assert.deepEqual([guest.bytes, guest.log], [3000, ["connect", "end", "close"]]);
+	// The next connection to this target starts at the relay that reached it.
+	const later = connect("192.0.2.1");
+	await later.guest.until(() => later.guest.log.length === 1);
+	assert.equal(Socket.all[2]!.url.host, "b");
+});
+
+test("after the first answer nothing is sent twice", async () => {
+	const { guest, conn } = net().connect("192.0.2.1");
+	conn.write(Buffer.from("pay once"));
+	await guest.until(() => guest.log.length === 1);
+	await Socket.all[0]!.stream(1);
+	await guest.until(() => guest.bytes === 1000);
+	Socket.all[0]!.end(1011, "Network connection lost.");
+	await guest.until(() => guest.error !== null);
+	assert.equal(Socket.all.length, 1);
+});
+
+test("a target that no host reaches is refused; a host that is away is not used", async () => {
+	Socket.dead.add("192.0.2.9");
+	Socket.away.add("a");
+	const { connect } = net(), bad = connect("192.0.2.9"), good = connect("192.0.2.1");
+	await good.guest.until(() => good.guest.log.length === 1);
+	await bad.guest.until(() => bad.guest.error !== null);
+	assert.equal((bad.guest.error as NetError).code, "ECONNREFUSED");
+	assert.equal(Socket.all[0]!.url.host, "b");
+});
+
+test("connections wait while no relay answers, and a new token opens them", async () => {
+	const file = { hosts: ["a"], token: "old", expires: Date.now() + 3.6e6 };
+	const tokens = relayTokens(file, { mint: async () => ({ token: "t2", expires: Date.now() + 7.2e6 }) });
+	Socket.good = "t2";
+	const { connect, lines } = net(["a"], { token: tokens.token, hosts: tokens.hosts }), { guest } = connect("192.0.2.1");
+	await guest.until(() => guest.log.length === 1);
+	assert.equal(Socket.all[0]!.url.searchParams.get("token"), "t2");
+	assert.equal(lines.length, 2);
+});
+
+test("a burst opens at most 10 sockets at the same time", async () => {
+	const { connect } = net(), all = Array.from({ length: 50 }, (_, i) => connect(`192.0.2.${i}`));
+	for (const { guest } of all) await guest.until(() => guest.log.length === 1);
+	assert.equal(Socket.most, 10);
+});
+
+test("the end of the guest closes the socket once the target is silent", async () => {
+	const { guest, conn } = net().connect("192.0.2.1");
+	await guest.until(() => guest.log.length === 1);
+	mock.timers.enable({ apis: ["setTimeout"] });
+	conn.end();
+	mock.timers.tick(14_000);
+	assert.equal(Socket.all[0]!.left, null);
+	mock.timers.tick(1000);
+	assert.equal(Socket.all[0]!.left, 1000);
+	assert.deepEqual(guest.log, ["connect", "end", "close"]);
+});

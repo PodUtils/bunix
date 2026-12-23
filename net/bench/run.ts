@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: 0BSD
 // The bench of the ways out, in headless Chromium. README.md has the use.
-//   node bench/run.ts CASE [upstream|wisp|tailscale]
+//   node bench/run.ts CASE [upstream|wisp|tailscale|forward]
 
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { browser, processes } from "./browser.ts";
@@ -40,7 +41,13 @@ const server = env.SERVER ?? "wisp";
 let wispServer = far(server, relay);
 await sleep(1000);
 const b = await browser(env.DISTROS ?? ".", env.LOG === "1");
+/** The live relay and a token of it, as the file of a site carries them. */
+async function live(at: string): Promise<Way["relay"]> {
+	const minted = await (await fetch(`${at}/v1/mint`, { method: "POST", body: "{}" })).json() as { token: string; expires: number };
+	return { hosts: [new URL(at).host, ...(env.HOSTS?.split(",") ?? [])], ...minted };
+}
 const way: Way = {
+	...(kind === "forward" && { relay: await live(env.RELAY ?? "https://tcp.ssh.relay.ajam.dev") }),
 	kind: kind as Way["kind"], url: `ws://${host}:${relay}/`,
 	...(env.LANES && { lanes: Number(env.LANES) }), ...(env.TAILSCALE && { tailscale: JSON.parse(env.TAILSCALE) }),
 };
@@ -148,6 +155,14 @@ const cases: Record<string, () => Promise<void>> = {
 		result.halfClose = await within(10_000, sh(`echo hi | nc ${seen} ${target + 2}`));
 		result.refused = await within(10_000, sh(`wget -T 5 -qO- http://${seen}:${target + 9}/`));
 		result.udp = await within(10_000, sh(`echo hi | nc -u -w 2 ${seen} ${target + 3}; echo "exit $?"`));
+	},
+	/** Each line of the file SCRIPT in the guest, with its time and the memory of the page after it. */
+	async script() {
+		await boot();
+		for (const line of readFileSync(env.SCRIPT ?? "", "utf8").split("\n").filter((l) => l.trim() && !l.startsWith("#"))) {
+			const start = performance.now(), out = await within(Number(env.WAIT ?? 300) * 1000, sh(line)), m = await b.memory();
+			console.log(`$ ${line}\n${out.slice(-1500)}\n  [${round((performance.now() - start) / 1000)} s, buffers ${m.buffersMiB} MiB, renderer ${m.rendererMiB} MiB]`);
+		}
 	},
 	/** The guest's own package manager, on the internet. */
 	async packages() {

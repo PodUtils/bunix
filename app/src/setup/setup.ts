@@ -77,9 +77,9 @@ export class Setup {
 	async open(release: Release, warnings: Problem[], free: number | null): Promise<void> {
 		const pc = await this.#pc(warnings, free), draft = parseRecipe(getNote("setup"), pc.settings);
 		const w = new Wizard(el("setup"), release, pc, {
-			install: (x) => {
+			install: (x, quick) => {
 				w.close();
-				void this.install(release, x);
+				void this.install(release, x, quick);
 			},
 			openSaved: () => void this.app.menu.do("open"),
 			remember: (x) => setNote("setup", x),
@@ -92,7 +92,7 @@ export class Setup {
 	}
 
 	/** The user has decided. From the first write on, the plan is fixed: a new release of the site changes nothing in it. */
-	async install(release: Release, recipe: Recipe): Promise<void> {
+	async install(release: Release, recipe: Recipe, quick = false): Promise<void> {
 		const { app } = this, id = newId(), p = release.systems[recipe.system]!, { settings: s } = recipe;
 		this.busy = true;
 		try {
@@ -100,7 +100,7 @@ export class Setup {
 			const usual = memorySizes(p, recipe.features.includes("desktop"), null).usual;
 			const record = await app.machines.create({
 				id, release, system: recipe.system, memoryMiB: s.memoryMiB ?? (usual === p.memoryMiB ? null : usual), diskGiB: s.diskGiB,
-				name: machineName(release, recipe), title: s.title.trim(), setup: newSetup(recipe),
+				name: machineName(release, recipe), title: s.title.trim(), setup: newSetup(recipe, quick),
 			});
 			setNote("setup", null);
 			await this.#run(record, release);
@@ -129,7 +129,7 @@ export class Setup {
 		const { app } = this, stop = this.#stop = new AbortController(), setup = record.setup!, { recipe } = setup;
 		app.record = record;
 		app.release = release;
-		const page = new Progress(el("setup"), release, recipe, () => void this.#drop());
+		const page = new Progress(el("setup"), release, setup, () => void this.#drop());
 		show("setup");
 		page.show(setup.loaded.done ? { done: setup.loaded.done, all: setup.loaded.all } : null);
 		scene.tell({ system: record.system, name: record.name ?? null, features: recipe.features, done: Object.keys(setup.done), life: "making" });
@@ -147,7 +147,7 @@ export class Setup {
 			await runner.run();
 			app.record = work.session!.record = await app.machines.finished(work.record);
 			app.note(`setup: ready, ${runner.resumed ? "it went on from the saved memory" : "it started from its disk"}`);
-			page.ready(runner.record.left, () => {
+			page.ready(record.name ?? "", runner.record.left, () => {
 				this.busy = false;
 				app.reveal();
 			});

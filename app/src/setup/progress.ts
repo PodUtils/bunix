@@ -9,7 +9,7 @@ import { h } from "./dom.ts";
 import { drawFrame, pagesOf, plain, type Page } from "./frame.ts";
 import { desktopPicture, terminalPicture } from "./pictures.ts";
 import type { Recipe } from "./recipe.ts";
-import { STATES, type State } from "./state.ts";
+import { STATES, type SetupRecord, type State } from "./state.ts";
 import { featureWords, list, text, time } from "./words.ts";
 
 type Shown = keyof typeof text.states;
@@ -36,10 +36,10 @@ export class Progress {
 	#out = h("pre", { tabindex: 0, "aria-label": text.progress.say });
 	#lines: string[] = [];
 
-	constructor(root: HTMLElement, release: Release, recipe: Recipe, onStop: () => void) {
+	constructor(root: HTMLElement, release: Release, { recipe, quick }: Pick<SetupRecord, "recipe" | "quick">, onStop: () => void) {
 		this.root = root;
 		this.recipe = recipe;
-		this.pages = pagesOf(release, recipe.system);
+		this.pages = quick ? ["welcome", "progress"] : pagesOf(release, recipe.system);
 		this.#onStop = onStop;
 	}
 
@@ -114,14 +114,14 @@ export class Progress {
 		this.#trouble.replaceChildren(...(x ? [h("p", {}, x.text), x.buttons?.length ? h("p", { className: "row" }, x.buttons.map((b, i) => h("button", { className: i ? "plain" : "main", onclick: b.run }, b.text))) : ""] : []));
 	}
 
-	/** The end. `missing`: features that the user goes on without. */
-	ready(missing: string[], open: () => void): void {
+	/** The end. `name`: bunix-debian-13.8-desktop; `missing`: features that the user goes on without. */
+	ready(name: string, missing: string[], open: () => void): void {
 		const t = text.ready, desktop = this.recipe.features.includes("desktop");
 		document.title = "bunix";
 		scene.tell({ step: null, part: 1, trouble: null });
 		drawFrame(this.root, this.pages, "ready", {
 			title: t.title, lead: t.lead(this.recipe.settings.name.trim()),
-			body: [h("div", { className: "ready-picture" }, desktop ? desktopPicture() : terminalPicture()), h("p", {}, desktop ? t.hintDesktop : t.hintText), ...(missing.length ? [h("p", { className: "test" }, t.missing(list(missing.map((id) => featureWords(id).title))))] : [])],
+			body: [h("div", { className: "ready-picture" }, desktop ? desktopPicture() : terminalPicture()), h("p", { className: "quiet" }, this.recipe.settings.title ? `${this.recipe.settings.title} (${name})` : name), h("p", {}, desktop ? t.hintDesktop : t.hintText), ...(missing.length ? [h("p", { className: "test" }, t.missing(list(missing.map((id) => featureWords(id).title))))] : [])],
 			main: { text: t.main, run: open },
 		});
 		this.root.querySelector<HTMLElement>("#setup-next")?.focus();

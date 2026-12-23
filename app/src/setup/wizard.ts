@@ -34,7 +34,7 @@ export interface Pc {
 
 export interface WizardOwner {
 	/** The user has decided. */
-	install(x: Recipe): void;
+	install(x: Recipe, quick: boolean): void;
 	openSaved(): void;
 	/** The choices so far, for a page that is loaded again. */
 	remember(x: Recipe | null): void;
@@ -108,7 +108,7 @@ export class Wizard {
 	/** The recommended way: from the first page straight to the installation. */
 	quick(): void {
 		this.recipe = this.usual;
-		this.owner.install(this.recipe);
+		this.owner.install(this.recipe, true);
 	}
 
 	/** A page can go on only when its answers are good. */
@@ -119,7 +119,7 @@ export class Wizard {
 
 	next(): void {
 		if (!this.#good) return void this.root.querySelector<HTMLElement>("[aria-invalid=true]")?.focus();
-		if (this.page === "summary") return this.owner.install(this.recipe);
+		if (this.page === "summary") return this.owner.install(this.recipe, false);
 		const all = this.pages;
 		this.go(this.#detour ? "summary" : all[all.indexOf(this.page) + 1]!);
 	}

@@ -43,10 +43,10 @@ const seen: { recipe: Recipe | null; progress: Progress | null } = { recipe: nul
 const start = (r: Release, x: Partial<Pc> = {}) => {
 	const w = new Wizard(root, r, { ...pc, ...x }, {
 		openSaved() {}, remember() {},
-		install(recipe) {
+		install(recipe, quick) {
 			seen.recipe = recipe;
 			w.close();
-			seen.progress = new Progress(root, r, recipe, () => {});
+			seen.progress = new Progress(root, r, { recipe, quick }, () => {});
 			seen.progress.show();
 		},
 	});

@@ -21,24 +21,25 @@ const inWords = (w: Wizard, x: { system: string; features: string[] }) => recipe
 // --- the first page ----------------------------------------------------------------
 
 function check(name: string, good: boolean, words: string, more: Node[] = []): HTMLElement {
-	return h("li", { "data-good": good }, h("span", { className: "check-name" }, name), h("span", {}, h("span", { className: "for-reader" }, `${good ? text.welcome.good : text.welcome.look}: `), words, more));
+	return h("li", { "data-good": String(good) }, h("span", { className: "check-name" }, name), h("span", {}, h("span", { className: "for-reader" }, `${good ? text.welcome.good : text.welcome.look}: `), words, more));
 }
 
 function welcome(w: Wizard): View {
 	const t = text.welcome, { pc } = w, usual = w.usual, cost = w.cost(usual), secs = w.seconds(usual), warn = (id: string) => pc.warnings.find((p) => p.id === id);
 	const steps = (id: string) => { const p = warn(id); return p?.steps.length ? [h("ol", {}, p.steps.map((s) => h("li", {}, s)))] : []; };
 	const space = warn("space") ?? warn("low"), others = pc.warnings.filter((p) => p !== space && p.id !== "memory");
+	const good = !warn("memory") && !space && !others.length;
 	return {
 		title: t.title, lead: t.lead(pc.os),
 		body: [
 			h("p", { className: "offer", id: "setup-offer" }, t.what(inWords(w, usual), size(cost.parts + cost.packages), secs === null ? null : time(secs))),
-			h("h2", {}, t.check),
-			h("ul", { className: "checks" },
+			// One line when all is good. It is open when the user must do something.
+			h("details", { className: "pc-check", id: "setup-check", open: !good }, h("summary", { "data-good": String(good) }, good ? t.allGood : t.check), h("ul", { className: "checks" },
 				check(t.browser, true, t.browserOk(pc.browser)),
 				check(t.memory, !warn("memory"), warn("memory")?.text ?? (pc.memoryGiB === null ? t.memoryUnknown : (pc.memoryGiB >= 8 ? t.memoryMore : t.memoryOk)(`${pc.memoryGiB} GB`)), steps("memory")),
 				check(t.space, !space, space?.text ?? (pc.free === null ? t.spaceUnknown : t.spaceOk(size(pc.free))), space ? steps(space.id) : []),
 				others.map((p) => check(t.look, false, p.text, steps(p.id))),
-			),
+			)),
 			h("p", { className: "test" }, t.test),
 		],
 		main: { text: t.main, run: () => w.quick() },

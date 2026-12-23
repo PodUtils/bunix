@@ -28,6 +28,8 @@ export type State = (typeof STATES)[number];
 export interface SetupRecord {
 	format: 1;
 	recipe: Recipe;
+	/** The user took the recommended setup: the pages between were never shown. */
+	quick?: boolean;
 	state: State;
 	/** The features that the guest has reported as installed, with the versions of their packages. */
 	done: Record<string, string[]>;
@@ -37,6 +39,6 @@ export interface SetupRecord {
 	loaded: { done: number; all: number };
 }
 
-export const newSetup = (recipe: Recipe): SetupRecord => ({ format: 1, recipe, state: "chosen", done: {}, left: [], loaded: { done: 0, all: 0 } });
+export const newSetup = (recipe: Recipe, quick = false): SetupRecord => ({ format: 1, recipe, quick, state: "chosen", done: {}, left: [], loaded: { done: 0, all: 0 } });
 /** Whether state `a` comes before `b`. */
 export const before = (a: State, b: State): boolean => STATES.indexOf(a) < STATES.indexOf(b);

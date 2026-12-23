@@ -26,7 +26,14 @@ async function until(t: Tab, what: string, js: string, ms: number): Promise<void
 }
 
 async function open(x: Bench): Promise<Tab> {
+	x.s.asked = [];
 	const t = await x.tab(kitHooks(x.s.release));
+	try {
+		await t.p.waitForFunction("globalThis.bunix", null, { timeout: 60_000, polling: 100 });
+	} catch (e) {
+		const at = await t.p.evaluate("({ at: document.readyState, sw: navigator.serviceWorker?.controller?.state ?? null, files: performance.getEntriesByType('resource').map((r) => [r.name, r.responseStatus, Math.round(r.duration)]) })");
+		throw new Error(`the page did not start: ${JSON.stringify(at)}; the server was asked for ${x.s.asked.join(" ")}`, { cause: e });
+	}
 	await until(t, "a page", "['setup', 'machine'].includes(document.body.dataset.view)", 60_000);
 	return t;
 }

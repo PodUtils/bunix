@@ -7,7 +7,7 @@
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { otherKernel, readSite, Switch } from "./builds.ts";
 import { main } from "./case.ts";
-import { PROMPT, sleep, type Tab } from "./site.ts";
+import { sleep, type Tab } from "./site.ts";
 
 async function wait(fn: () => Promise<unknown>, what: string, ms = 60_000): Promise<void> {
 	for (const end = Date.now() + ms; !(await fn());) {
@@ -49,7 +49,7 @@ await main({
 		await start1.p.click("#start");
 		await start1.waitRunning();
 		x.eq([await script(start1), await build(start1)], [old, old], "the old first page");
-		await start1.waitText(PROMPT);
+		await start1.must("true");
 		await start1.p.close();
 		await runs.p.close();
 
@@ -62,7 +62,7 @@ await main({
 		x.eq([await script(start2), await build(start2)], [old, old], "the old first page was not loaded again");
 		await start2.p.click("#start");
 		await start2.waitRunning();
-		await start2.waitText(PROMPT);
+		await start2.must("true");
 		x.eq(await t.p.evaluate("bunix.machines.list().then((l) => l.length)"), 3, "machines");
 		show.end();
 		rmSync(next, { recursive: true });
@@ -74,14 +74,14 @@ await main({
 		let wrong = 1;
 		x.s.options.first = (_, res, path) => path === "/site.json" && wrong-- > 0 && !!res.writeHead(200, { "content-type": "application/json", "cache-control": "no-cache" }).end(other);
 		let t = await x.tab();
-		await t.waitView("front");
+		await wait(async () => await t.view().catch(() => "") === "front", "the first page after one more load");
 		x.eq(await build(t), site.build, "the build after one wrong answer");
 		await x.b.close();
 		rmSync(x.dir, { recursive: true });
 		await x.browser();
 		wrong = 1000;
 		t = await x.tab();
-		await wait(async () => await t.view() === "problem", "the page says what is wrong", 20_000);
+		await wait(async () => await t.view().catch(() => "") === "problem", "the page says what is wrong", 20_000);
 		x.match(await t.p.textContent("#problem"), /Load the page again/);
 	} },
 
@@ -103,6 +103,10 @@ await main({
 		await wait(async () => ["problem", "front"].includes(await t.view()), "the page with a wrong file", 12_000);
 		x.eq(await worker(t, "active"), false, "a service worker with a page of text as a script");
 
+		// A new browser: the old one has the script in its HTTP cache.
+		await x.b.close();
+		rmSync(x.dir, { recursive: true });
+		await x.browser();
 		x.s.options.first = () => false;
 		x.s.refuse = (path) => path === `/p/${site.build}/app.js`;
 		t = await x.tab();
@@ -127,11 +131,11 @@ await main({
 		text = '{"relay":"wss://relay.example/"}';
 		await t.p.reload();
 		await t.waitView("front");
-		x.eq(await t.p.evaluate("bunix.config.relay"), "wss://relay.example/", "the new relay");
+		x.eq(await t.p.evaluate("bunix.relay"), ["wss://relay.example/"], "the new relay");
 		x.s.down = true;
 		await t.p.reload();
 		await wait(async () => ["problem", "front"].includes(await t.view()), "the page without a site");
-		x.eq(await t.p.evaluate("bunix.config.relay"), "wss://relay.example/", "the relay without internet");
+		x.eq(await t.p.evaluate("bunix.relay"), ["wss://relay.example/"], "the relay without internet");
 	} },
 
 	/** The page runs no script that is not a file of the site. The other tests turn this rule off, because their tool needs eval(). */

@@ -38,6 +38,8 @@ export interface Part {
 	chunks?: string;
 	/** The hash of that list. The kept chunks of an image are under this name, so nobody can put other bytes there. */
 	tree?: Digest;
+	/** This image came in a saved file, and no site had it: only this browser has its bytes. */
+	own?: true;
 	/** A word for people, for example web-13.8-0de49e9f. */
 	title?: string;
 }

@@ -62,9 +62,9 @@ host can serve it on https:
 | `src/golden.ts`, `src/golden-worker.ts`, `make-golden.ts` | The golden machine: how it is read, and how the build makes it |
 | `src/net-worker.ts` | The network's host side in its own worker |
 | `src/checks.ts`, `src/probe.ts`, `src/browser.ts` | The checks, and the setting that repairs each problem |
-| `src/files.ts`, `src/files-worker.ts`, `src/envelope.ts`, `src/store.ts` | Save to a file, and open a saved Linux as another machine |
+| `src/files.ts`, `src/files-worker.ts`, `src/envelope.ts`, `src/image-store.ts`, `src/image-hash.ts`, `src/sha256.ts` | Save to a file, and open one as another machine; the form of the file, with the rules for later forms |
 | `src/pc-fs.ts`, `src/pc-body.ts`, `src/pc-errors.ts` | A folder of the PC as a file system of the guest |
-| `src/menu.ts`, `src/ui.ts`, `src/status.ts`, `src/terminal.ts` | The menu, the views, the status line, the terminal |
+| `src/menu.ts`, `src/store.ts`, `src/ui.ts`, `src/status.ts`, `src/terminal.ts` | The actions of the user, the notes of the page, the views, the status line, the terminal |
 | `src/desktop.ts` | The place for a desktop beside the terminal |
 | `src/words.ts` | All text that a user sees |
 | `src/sw.ts`, `src/update.ts` | The service worker, and a new version of the page |
@@ -110,8 +110,18 @@ host can serve it on https:
 * The wasm files do not come from the service worker, because V8 keeps
   compiled code only for files of the network stack. A copy in the Cache API
   is for a visit without a network after the HTTP cache dropped the file.
-* A file that is opened becomes another machine. It changes nothing that is in
-  the browser, and it has data only, no scripts.
+* A saved file has data only, and it makes another machine (`SECURITY.md`,
+  "Files with a saved Linux"). It changes nothing that is in the browser. The
+  scripts, the kernel and the command line come from the releases that the site
+  names in `site.json` and `releases.json`.
+* No byte of a part is used before its hash was compared, except a script of
+  the runtime when the drive is too full to keep it: then the browser takes it
+  from the site itself.
+* The page runs only files of the site (Content-Security-Policy in
+  `page/index.html`). No inline script, no `eval()`.
+* A page never works with the files of another build. The service worker is
+  installed only when all files are of its build. It keeps the last two older
+  builds, for tabs that are open, and so does the host (`deploy/`).
 
 ## Places for other parts
 
@@ -137,6 +147,7 @@ node app/test/net.ts [CASE...]            # alone relay
 node app/test/debs.ts                     # packages for the next line
 node app/test/survive.ts close|tab|browser 20
 node app/test/copies.ts                   # 20 copies of one golden machine
+node app/test/updates.ts [CASE...]        # tabs between missing config policy: new versions of the site
 node app/test/sizes.ts [MBIT...]          # what a first visit downloads, and slow lines
 node app/test/plant.ts [NUMBER...]        # one known fault at a time: a test must find it
 ```

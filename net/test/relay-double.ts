@@ -17,6 +17,8 @@ export class Socket {
 	/** `host/target`: this relay does not reach this target. */
 	static deadAt = new Set<string>();
 	static takesMs = 2;
+	/** The time that a relay needs for one frame of the page. */
+	static frameMs = 0;
 	static tries = 0;
 	static most = 0;
 	readonly url: URL;
@@ -55,6 +57,7 @@ export class Socket {
 				pull: () => { this.taken++; this.#pull?.(); },
 			}, { highWaterMark: 0 });
 			return { readable, writable: new WritableStream<Uint8Array>({ write: async (m) => {
+				if (Socket.frameMs) await ticks(Socket.frameMs);
 				if (this.stuck) await new Promise<void>((r) => { this.#go = r; });
 				this.got += Buffer.from(m).toString();
 			} }) };
@@ -100,5 +103,6 @@ export function reset(): void {
 	Socket.good = "t1";
 	Socket.frozen = false;
 	Socket.takesMs = 2;
+	Socket.frameMs = 0;
 	Socket.pending = Socket.most = Socket.tries = 0;
 }

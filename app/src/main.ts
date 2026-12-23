@@ -19,7 +19,8 @@ import { isId, lockName, Machines, names, type MachineRecord } from "./machines.
 import { Menu } from "./menu.ts";
 import type { NetReport } from "./net-worker.ts";
 import { base64Bytes, part, type Release } from "./release.ts";
-import { Session, type SessionOptions } from "./session.ts";
+import type { SessionOptions } from "./session-options.ts";
+import { Session } from "./session.ts";
 import { loadSite, type Config, type Site } from "./site.ts";
 import { Status } from "./status.ts";
 import { dropStages, getNote } from "./store.ts";
@@ -87,7 +88,7 @@ export class App {
 		({ site: this.site, config: this.config } = await loadSite(this.page));
 		if (await updatePage(this.site.build)) return;
 		watchInstall(this.menu, () => this.installed());
-		this.content = new Content({ page: this.page, mirrors: this.config.mirrors ?? [] });
+		this.content = new Content({ page: this.page, mirrors: this.config.mirrors, spare: this.config.spare });
 		// A failure here is a failure: a browser that cannot say what it has is not an empty browser.
 		// Before the look at the space: what cut work left can be what fills the drive.
 		await this.#tidy();
@@ -266,15 +267,15 @@ export class App {
 			this.kept = kept.slice(0, 2).every((k) => k.status === "fulfilled");
 			for (const k of kept) if (k.status === "rejected") this.note(`a part is not kept: ${faultOf(k.reason).code}: ${faultOf(k.reason).detail}`);
 			const gone = await this.clean();
-			this.note(`the parts for a start without internet are ${this.kept ? "" : "not "}kept${gone.length ? `; ${gone.length} old ones are gone` : ""}`);
+			this.note(`the parts for a start without internet are ${this.kept ? "" : "not "}kept${gone?.length ? `; ${gone.length} old ones are gone` : ""}`);
 		} catch (e) {
 			this.note(`the parts are not kept: ${faultOf(e).code}: ${faultOf(e).detail}`);
 		}
 	}
 
-	/** Remove the content that no machine and no page needs. Without the release of the site nobody knows what that is. */
-	async clean(): Promise<string[]> {
-		return this.newest ? await this.content.collect(async () => new Set([...await this.machines.needs(), this.site.release, ...names(this.newest)])) : [];
+	/** Remove the content that no machine and no page needs. Null: not now. Another tab uses the content, or nobody knows what the page needs, because the release of the site is not here. */
+	async clean(): Promise<string[] | null> {
+		return this.newest ? await this.content.collect(async () => new Set([...await this.machines.needs(), this.site.release, ...names(this.newest)])) : null;
 	}
 
 	#terminal(): Screen {

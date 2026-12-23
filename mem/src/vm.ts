@@ -6,7 +6,7 @@
 
 import { createKernelOn } from "unkernel-sdk/core/create-kernel.ts";
 import { bundledBoot } from "unkernel-sdk/core/kernel.ts";
-import type { CreateKernelOptions, KernelInstance } from "unkernel-sdk/core/instance.ts";
+import type { KernelInstance } from "unkernel-sdk/core/instance.ts";
 import type { BlockDevice, DiskSnapshotState } from "unkernel-sdk/core/block.ts";
 import type { KernelSnapshot } from "unkernel-sdk/core/snapshot.ts";
 import type { OpfsDisk } from "unkernel-sdk/core/opfs-disk.ts";
@@ -18,8 +18,8 @@ import { CHUNK } from "./chunkstore.ts";
 import { Codec } from "./codec.ts";
 import { opfsDir } from "./files.ts";
 import { CodedError, faultOf, type Fault } from "./codes.ts";
-import { disksDiffer, goodElsewhere, metaMatches, snapshotMatches, type Differs, type GuardedDisk, type PageState, type Match, type MachineNow, type MachineSource, type SnapMeta } from "./guard.ts";
-import { CachedImage, httpSource, type ImageSource, type ImageStats } from "./image.ts";
+import { disksDiffer, goodElsewhere, metaMatches, snapshotMatches, type GuardedDisk, type PageState, type Match, type MachineNow, type MachineSource, type SnapMeta } from "./guard.ts";
+import { CachedImage, httpSource } from "./image.ts";
 import { fetchRest } from "./prefetch.ts";
 import { GuestLink } from "./netlink.ts";
 import { SnapFile, type LoadStats } from "./snapfile.ts";

@@ -46,7 +46,7 @@ export interface MachineRecord {
 }
 
 type Which = "release" | "previous";
-const releaseFile = (d: Digest): string => `release-${d}.json`;
+const releaseFile = (d: Digest): string => `release-${d}.json`, OLD_NAMES = ["release.json", "previous.json"];
 type Dir = FileSystemDirectoryHandle;
 type Listed = Dir & { keys(): AsyncIterable<string> };
 
@@ -118,10 +118,13 @@ export class Machines {
 
 	async get(id: MachineId): Promise<MachineRecord | null> {
 		const text = await this.#read(id, RECORD);
-		if (!text) return null;
+		if (text === null) return null;
+		// A power cut can leave an empty file. Its disk is still there, so this is no cut work that anybody may remove.
+		if (!text) throw Object.assign(new Error(`machine ${id}: an empty record`), { code: "disk-damaged", detail: "the record of the machine is empty", machine: id });
 		const r = JSON.parse(text) as MachineRecord;
+		// The first test version: it had no numbers of the visits, and other names for the files of the releases (#text).
+		if ((r.format as number) === 1) Object.assign(r, { format: FORMAT, visits: { resumed: 0, started: 0 } });
 		const fault = (code: Code) => Object.assign(new Error(`machine ${id}: format ${r.format}`), { code, detail: `the record has the format ${r.format}`, machine: id });
-		if (r.format < FORMAT) throw fault("release-old");
 		if (r.format !== FORMAT) throw fault("disk-unsupported");
 		return r;
 	}
@@ -161,10 +164,15 @@ export class Machines {
 			const now = await this.get(r.id);
 			if (!now || now.state === "gone") throw new CodedError("state", "this machine is erased");
 			if (file) await this.#write(r.id, file.name, file.text);
-			const next = { ...r, ...change };
+			const next = { ...r, ...change }, dir = await this.#dir(r.id), named = [next.release, next.previous].filter((d) => d !== null), have = new Set<string>();
+			for await (const n of (dir as Listed).keys()) have.add(n);
+			// The first test version had them under other names.
+			for (const d of named) if (!have.has(releaseFile(d))) {
+				const text = await this.#text(r.id, d);
+				if (text) await this.#write(r.id, releaseFile(d), text);
+			}
 			await this.save(next);
-			const dir = await this.#dir(r.id), keep = [next.release, next.previous].flatMap((d) => (d ? [releaseFile(d)] : []));
-			for await (const n of (dir as Listed).keys()) if (n.startsWith("release-") && !keep.includes(n)) await dir.removeEntry(n).catch(() => {});
+			for (const n of have) if ((n.startsWith("release-") || OLD_NAMES.includes(n)) && !named.some((d) => n === releaseFile(d))) await dir.removeEntry(n).catch(() => {});
 			return next;
 		});
 	}
@@ -207,16 +215,26 @@ export class Machines {
 			format: FORMAT, id, state: "making", created: now, used: now, mac: newMac(), parent: o.parent ?? null, system: o.system,
 			release: await digestOf(new TextEncoder().encode(text)), previous: null, refused: null, memoryMiB: o.memoryMiB ?? null, visits: { resumed: 0, started: 0 }, started: null,
 		};
+		// After an error the caller removes what it made, and that must never be another machine.
+		if ((await this.#ids()).includes(id)) throw new CodedError("state", `machine ${id} is there`);
 		// The record first: a directory without one belongs to nobody that this page knows.
 		await this.#write(id, RECORD, JSON.stringify(r), true);
 		await this.#write(id, releaseFile(r.release), text);
 		return r;
 	}
 
-	/** Null: the file is not there, or a power cut damaged it. */
+	/** The text of the release `d`. Null: the file is not there, or a power cut damaged it. */
+	async #text(id: MachineId, d: Digest): Promise<string | null> {
+		for (const n of [releaseFile(d), ...OLD_NAMES]) {
+			const text = await this.#read(id, n);
+			if (text && await digestOf(new TextEncoder().encode(text)) === d) return text;
+		}
+		return null;
+	}
+
 	async release(id: MachineId, which: Which = "release"): Promise<Release | null> {
-		const d = (await this.get(id))?.[which], text = d ? await this.#read(id, releaseFile(d)) : null;
-		return text && await digestOf(new TextEncoder().encode(text)) === d ? parseRelease(text) : null;
+		const d = (await this.get(id))?.[which], text = d ? await this.#text(id, d) : null;
+		return text ? parseRelease(text) : null;
 	}
 
 	/**
@@ -310,7 +328,8 @@ export class Machines {
 			const r = await this.get(id);
 			for (const which of ["release", "previous"] as const) {
 				const m = await this.release(id, which);
-				if (!m && which === "release" && r?.state === "ready") throw new Error(`machine ${id} has no release`);
+				// Without its release nobody knows what the machine needs, and then nothing may go.
+				if (r?.[which] && r.state !== "gone" && !m) throw new Error(`the ${which} of machine ${id} is missing`);
 				for (const d of names(m)) out.add(d);
 				if (r?.[which]) out.add(r[which]);
 			}

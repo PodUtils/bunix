@@ -54,10 +54,10 @@ export function fix(d: SegDisk, also: () => void = () => {}): Promise<Fixed> {
 		k.checkpointNow();
 		// Compressed and in memory: later checkpoints write over the file.
 		const map = new CkptRefs(k.store, k.files.ckpts[k.ckpt.slot]!);
-		also();
 		// Not before: until here the collector can make space for this step.
 		k.holds++;
 		let held = true;
+		also();
 		return {
 			point, blocks,
 			*parts() {

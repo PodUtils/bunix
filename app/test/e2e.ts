@@ -89,6 +89,11 @@ await main({
 		await c.waitView("other");
 		x.ok((await c.p.textContent("#other"))?.includes(words.elsewhere.title), "the words about the other tab");
 		x.eq(await state(a), "running", "the first tab goes on");
+		// One tab writes the record of its machine again and again, and the other one always sees the machine.
+		const writes = a.p.evaluate("(async () => { let n = 0; for (const end = Date.now() + 4000; Date.now() < end; n++) await bunix.machines.change(bunix.record, { used: Date.now() }); return n; })()") as Promise<number>;
+		const looks = await c.p.evaluate("(async () => { const seen = {}; for (const end = Date.now() + 3500; Date.now() < end;) { const k = await bunix.machines.list().then((l) => l.length, (e) => e.name + ' ' + (e.code ?? '')); seen[k] = (seen[k] ?? 0) + 1; } return seen; })()") as Record<string, number>;
+		x.note(`${await writes} writes of the record, and what the other tab saw: ${JSON.stringify(looks)}`);
+		x.eq(Object.keys(looks), ["1"], "a machine whose record is written now is there for the other tab");
 		const n = await counter(a), t0 = Date.now();
 		await c.p.click("#take");
 		const r = await c.waitRunning();

@@ -120,13 +120,25 @@ export class Machines {
 		return (await (await this.#root()).getDirectoryHandle(TOP, { create })).getDirectoryHandle(id, { create });
 	}
 
-	/** Null: there is no such file. Any other failure is a failure, not an empty browser. */
+	/**
+	 * Null: there is no such file. Any other failure is a failure, not an empty browser. Another tab can put a new file in its place between
+	 * the look and the read. Then the browser says "not found" or "not readable", and the new file is there at the next look.
+	 */
 	async #read(id: MachineId, name: string): Promise<string | null> {
-		try {
-			return await (await (await (await this.#dir(id)).getFileHandle(name)).getFile()).text();
-		} catch (e) {
-			if (missing(e)) return null;
-			throw e;
+		for (let tries = 1; ; tries++) {
+			let file: FileSystemFileHandle;
+			try {
+				file = await (await this.#dir(id)).getFileHandle(name);
+			} catch (e) {
+				if (missing(e)) return null;
+				throw e;
+			}
+			try {
+				return await (await file.getFile()).text();
+			} catch (e) {
+				if (tries > 20 || !missing(e) && (e as Error).name !== "NotReadableError") throw e;
+				await new Promise((next) => setTimeout(next, tries * 2));
+			}
 		}
 	}
 

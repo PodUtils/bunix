@@ -151,12 +151,42 @@ def flags_read(word):
     return program(main, body)
 
 
+def vector_mask():
+    def main(a):
+        a.const(0, RW)
+        a.const(1, RW + 32)
+        a.const(2, RW + 64)
+        for pattern in (0, 0x55aa, 0x8101, 0xffff):
+            # Change one bit per byte in the second input.
+            for byte in range(16):
+                a.movz(3, byte ^ (pattern >> byte & 1))
+                a.w(0x39000023 | byte << 10)  # STRB w3, [x1, #byte]
+            a.bl("f")
+            a.movz(8, 172)
+            a.w(SVC)
+            a.const(0, RW)                    # SVC returns in x0
+
+    def body(a):
+        a.at("f")
+        for word in (
+            0x3dc00000, 0x3dc00021, 0x3dc00042,  # LDR q0/q1/q2
+            0x6e218c03,  # CMEQ v3.16b, v0.16b, v1.16b
+            0x4e221c64,  # AND v4.16b, v3.16b, v2.16b
+            0x6e044085,  # EXT v5.16b, v4.16b, v4.16b, #8
+            0x4e053886,  # ZIP1 v6.16b, v4.16b, v5.16b
+            0x4e31b8c7,  # ADDV b7, v6.16b
+            RET,
+        ):
+            a.w(word)
+    return program(main, body)
+
+
 LDRB, STRB = 0x38401403, 0x38001403
 CASES = {
     "far-load": lambda: far(LDRB, False), "far-store": lambda: far(STRB, False),
     "far-load-again": lambda: far(LDRB, True), "far-store-again": lambda: far(STRB, True),
     "far-copy": lambda: copy(False),
-    "flags-join": flags_join,
+    "flags-join": flags_join, "vector-mask": vector_mask,
     "flags-fcsel": lambda: flags_read(0x1e620c20),          # FCSEL d0, d1, d2, eq
     "flags-mrs": lambda: flags_read(0xd53b4205),            # MRS x5, nzcv
 }

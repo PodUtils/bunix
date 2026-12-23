@@ -132,8 +132,11 @@ def function(body, slow):
         r.u()
         r.u()
     ins = decode(body, r.p, len(body))
-    if any(op == 0x24 for op, _, _ in ins):         # global.set: only the stack pointer
+    # A leaf can read the stack pointer without writing it back.
+    if any(op == 0x24 or op == 0x23 and v == 0 for op, _, v in ins):
         return None
+    if slow is None:
+        return []
     to = targets(ins)
     out = []
     for n, (op, at, _) in enumerate(ins):
@@ -156,6 +159,8 @@ def section(code, first, slow):
             funcs.append(uleb(first + n) + uleb(len(h)) + b"".join(uleb(at) + b"\1" + bytes((v,)) for at, v in h))
     if bad:
         raise NeedsStack(bad)
+    if slow is None:
+        return b""
     name = b"metadata.code.branch_hint"
     s = uleb(len(name)) + name + uleb(len(funcs)) + b"".join(funcs)
     return b"\0" + uleb(len(s)) + s

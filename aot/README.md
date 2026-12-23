@@ -119,3 +119,10 @@ helper. The kernel and the pack must report the same interface.
 To run the quick tests with installed inputs, set `LLVM` to the LLVM bin
 directory, `UNKERNEL` to its matching SDK and `AOT_HARNESS` to the absolute
 path of the lockstep harness. Run `sh scripts/aot-test.sh quick`.
+
+The final Wasm check rejects functions that use the stack pointer. It also
+runs with `--no-hints`. For a sampled build of a large SIMD library, run
+`python3 aot/test/simd_sample.py libxul.so OUT --seed 1 --words 300000`
+from the repository root. The sample reports each region that needs a stack.
+A sample build measures translation coverage. Use recorded profiles for
+an application pack.

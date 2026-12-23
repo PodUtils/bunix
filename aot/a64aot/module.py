@@ -11,7 +11,7 @@ import tempfile
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
-from . import abi, hint, wasm
+from . import abi, bitmask, hint, wasm
 from .hashes import page_contents, page_hash
 from .fn import Fn
 from .region import split
@@ -280,10 +280,19 @@ class Tools:
         p = self.path
         self.run("llvm-link", p(f"p{n}.ll"), p("inline.ll"), "-o", p(f"p{n}.bc"))
         inline = "cgscc(inline)," if self.opt.inline else ""
-        self.run("opt", "-passes=" + PASSES.format(inline=inline), p(f"p{n}.bc"), "-o", p(f"p{n}.opt.bc"))
-        self.run("llc", "-O2", *ABI, "-mattr=" + FEATURES, "-filetype=obj", p(f"p{n}.opt.bc"), "-o", p(f"p{n}.o"))
-        if not self.opt.keep:
-            for f in (f"p{n}.ll", f"p{n}.bc", f"p{n}.opt.bc"):
+        self.run("opt", "-S", "-passes=" + PASSES.format(inline=inline), p(f"p{n}.bc"), "-o", p(f"p{n}.opt.ll"))
+        optimized = p(f"p{n}.opt.ll")
+        with open(optimized) as fh:
+            ir = fh.read()
+        fixed = bitmask.lower(ir)
+        if fixed != ir:
+            with open(optimized, "w") as fh:
+                fh.write(fixed)
+        self.run("llc", "-O2", *ABI, "-mattr=" + FEATURES, "-filetype=obj", p(f"p{n}.opt.ll"), "-o", p(f"p{n}.o"))
+        if self.opt.keep:
+            self.run("opt", "-passes=verify", optimized, "-o", p(f"p{n}.opt.bc"))
+        else:
+            for f in (f"p{n}.ll", f"p{n}.bc", f"p{n}.opt.ll"):
                 os.remove(p(f))
         return p(f"p{n}.o")
 

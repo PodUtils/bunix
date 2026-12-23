@@ -110,7 +110,13 @@ def main():
         except NeedsStack as e:
             # The guest runs these in the other tiers. Say which, so that the
             # word behind it can be found (--keep has the LLVM code).
-            for u, f in {m.owner(s) for s in e.args[0]}:
+            rejected = {}
+            for sym in sorted(e.args[0]):
+                u, f = m.owner(sym)
+                rejected.setdefault((u, f), []).append(sym)
+            for (u, f), regions in rejected.items():
+                if a.root:
+                    skipped(u.img.elf.path, "needs a stack", pc=f.start, name=f.name, regions=regions)
                 print(f"left out: the function at {f.start:#x} of {u.img.elf.path} needs a stack; built again without it", flush=True)
                 units = [(img, [g for g in funcs if img is not u.img or g.start != f.start]) for img, funcs in units]
             units = [(img, funcs) for img, funcs in units if funcs]

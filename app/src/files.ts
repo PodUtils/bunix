@@ -184,15 +184,20 @@ async function go(app: App, id: string): Promise<void> {
 	const record = await app.machines.get(id);
 	if (!record) throw new CodedError("machine-gone", id);
 	const { session: old, claim } = app;
-	// The first machine starts in this moment.
-	if (!old && document.body.dataset.view === "steps") return notice("open", words.openBeside);
+	// The first machine starts in this moment, and it has a notice of its own at its end.
+	const starts = () => document.body.dataset.view === "steps", rest = (ms: number) => new Promise((r) => setTimeout(r, ms));
+	if (!old && starts()) {
+		while (starts()) await rest(500);
+		await rest(2000);
+		return notice("open", words.openBeside);
+	}
 	if (old) {
 		try {
 			if (["starting", "running", "saving"].includes(old.state)) await old.sleep();
 		} catch (e) {
 			app.note(`open: the machine here cannot sleep: ${faultOf(e).detail}`);
 			// Another save was faster.
-			if (app.session === old && old.state !== "asleep") return notice("open", words.openBeside);
+			if (app.session === old && old.state !== "asleep") return notice("open", `${words.openBeside} ${words.staysOpen}`);
 		}
 		if (app.session && app.session !== old) return notice("open", words.openBeside);
 		// With no wait after the sleep: a click on the page would wake it.

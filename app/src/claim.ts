@@ -10,7 +10,7 @@ const ANSWER_MS = 1500;
 const SAVE_MS = 90_000;
 
 /** `force`: the lock is taken. The worker of the kernel hears it too, also when its page stands still (vm-worker.ts). */
-export type Word = { t: "ask" } | { t: "wait" } | { t: "force" };
+export type Word = { t: "ask" } | { t: "wait"; from: string } | { t: "force" };
 
 export class Claim {
 	#free!: () => void;
@@ -22,9 +22,10 @@ export class Claim {
 		this.#channel = new BroadcastChannel(name);
 		this.#lost = onLost;
 		let asked = false;
+		const from = crypto.randomUUID();
 		this.#channel.onmessage = async ({ data }: MessageEvent<Word>) => {
 			if (data.t !== "ask") return;
-			this.#channel.postMessage({ t: "wait" } satisfies Word);
+			this.#channel.postMessage({ t: "wait", from } satisfies Word);
 			if (asked) return;
 			asked = true;
 			await onAsk().catch(() => {});
@@ -62,17 +63,32 @@ export class Claim {
 		return Claim.#hold(name, { ifAvailable: true }, onAsk, onLost);
 	}
 
-	/** Ask the other tab to save the machine, and wait for it. */
+	/**
+	 * Ask the other tab to save the machine, and wait for it. A tab that does
+	 * not answer, or that needs too long after its answer, loses the machine.
+	 * Several tabs can wait: the time counts for the tab that has the machine
+	 * now, so a new owner is asked first too.
+	 */
 	static async takeOver(name: string, onAsk: () => Promise<void>, onLost: () => void): Promise<Claim> {
-		const c = new BroadcastChannel(name), stop = new AbortController();
-		let late = setTimeout(() => stop.abort(), ANSWER_MS);
+		const c = new BroadcastChannel(name), stop = new AbortController(), ask = () => c.postMessage({ t: "ask" } satisfies Word);
+		let owner = "", asking = false, late: ReturnType<typeof setTimeout>;
+		const lost = () => stop.abort();
+		const again = () => {
+			asking = true;
+			late = setTimeout(lost, ANSWER_MS);
+			ask();
+		};
 		c.onmessage = ({ data }: MessageEvent<Word>) => {
-			if (data.t !== "wait") return;
+			// An answer to another tab that waits.
+			if (data.t !== "wait" || data.from === owner && !asking) return;
 			clearTimeout(late);
-			late = setTimeout(() => stop.abort(), SAVE_MS);
+			// The same owner had its time; for another one it begins now.
+			late = data.from === owner ? setTimeout(lost, 0) : setTimeout(again, SAVE_MS);
+			owner = data.from;
+			asking = false;
 		};
 		const got = Claim.#hold(name, { signal: stop.signal }, onAsk, onLost);
-		c.postMessage({ t: "ask" } satisfies Word);
+		again();
 		try {
 			return (await got)!;
 		} catch {
@@ -80,7 +96,7 @@ export class Claim {
 			c.postMessage({ t: "force" } satisfies Word);
 			return claim;
 		} finally {
-			clearTimeout(late);
+			clearTimeout(late!);
 			c.close();
 		}
 	}

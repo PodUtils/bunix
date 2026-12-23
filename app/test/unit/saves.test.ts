@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { SavePlan, SAVES, type Facts } from "../../src/saves.ts";
 
-const stats = { sessions: 0, quietSince: 0 as number | null, saved: false, peakUsed: 100e6, needed: 100e6 };
+const stats = { sessions: 0, quietSince: 0 as number | null, fresh: false, peakUsed: 100e6, needed: 100e6 };
 /** Ask each two seconds, and answer for a guest that writes to its disk `after` ms after each save. */
 function hours(n: number, after: number, size = 26e6): { saves: number; bytes: number; saved: number } {
 	const p = new SavePlan();
@@ -12,7 +12,7 @@ function hours(n: number, after: number, size = 26e6): { saves: number; bytes: n
 		const good = now - at < after;
 		asked++;
 		if (good) saved++;
-		if (p.next({ now, hiddenSince: 0, typedAt: 0, stats: { ...stats, saved: good } }) !== "keep") continue;
+		if (p.next({ now, hiddenSince: 0, typedAt: 0, stats: { ...stats, fresh: good } }) !== "keep") continue;
 		p.wrote(size);
 		at = now;
 		saves++;
@@ -27,8 +27,8 @@ test("a quiet machine is saved some seconds after the last work, and one time", 
 	assert.equal(at(10_000 + SAVES.quietVisible, {}, { quietSince: null }), null, "the guest works");
 	assert.equal(at(10_000 + SAVES.quietVisible, {}, { sessions: 1 }), null, "a program of the page runs");
 	assert.equal(at(10_000 + SAVES.quietVisible), "keep");
-	assert.equal(at(60_000, {}, { saved: true }), null);
-	assert.equal(at(60_000, {}, { saved: true, peakUsed: 300e6 }), "renew", "much memory can go back");
+	assert.equal(at(60_000, {}, { fresh: true }), null);
+	assert.equal(at(60_000, {}, { fresh: true, peakUsed: 300e6 }), "renew", "much memory can go back");
 	assert.equal(at(61_000, { hiddenSince: 59_500 }, { quietSince: 59_500 }), "keep", "a hidden page is saved sooner");
 });
 
@@ -52,6 +52,6 @@ test("a save that does not work is not tried again and again", () => {
 });
 
 test("hidden and quiet for long: sleep, and after a failure not at once again", () => {
-	const p = new SavePlan({ sleepAfter: 60_000 }), at = (now: number) => p.next({ now, hiddenSince: 1000, typedAt: 0, stats: { ...stats, saved: true } });
+	const p = new SavePlan({ sleepAfter: 60_000 }), at = (now: number) => p.next({ now, hiddenSince: 1000, typedAt: 0, stats: { ...stats, fresh: true } });
 	assert.deepEqual([at(30_000), at(61_000), at(63_000), at(122_000)], [null, "sleep", null, "sleep"]);
 });

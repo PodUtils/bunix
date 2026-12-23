@@ -78,7 +78,7 @@ function large(role: Role, need: Need, path: string, more: Partial<Part>): Diges
 		files.push(pieceName(i, PIECE));
 		put(d, pieceName(i, PIECE), b);
 	});
-	parts[d] = { role, need, bytes: size, files, piece: PIECE, chunks: Buffer.concat(chunks).toString("base64"), ...more };
+	parts[d] = { role, need, bytes: size, files, piece: PIECE, chunks: Buffer.concat(chunks).toString("base64"), tree: sha256(Buffer.concat(chunks)), ...more };
 	return d;
 }
 

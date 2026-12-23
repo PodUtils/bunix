@@ -43,6 +43,8 @@ export interface SessionOptions {
 	base: string;
 	relay: string[];
 	open: (o: MachineOptions) => Promise<Machine>;
+	/** The text on the terminal, for each save. */
+	pageState?: () => string;
 	times?: Partial<SaveTimes>;
 	/** Take these in place of the usual ones. For the tests. */
 	machine?: Partial<MachineOptions>;
@@ -61,7 +63,7 @@ const MiB = 1048576;
 
 /**
  * Events: step (Step), progress ({done, all}), state (SessionState), output (Uint8Array), stats, net (NetReport), log (string),
- * save (call its detail with the work to do before the save), proven (MachineRecord), off (Code), went-back (Code), saving ({done, all}), fail (Fault).
+ * proven (MachineRecord), off (Code), went-back (Code), saving ({done, all}), fail (Fault).
  */
 export class Session extends EventTarget {
 	readonly o: SessionOptions;
@@ -161,7 +163,8 @@ export class Session extends EventTarget {
 		this.#set("starting");
 		this.#emit("step", "kernel");
 		try {
-			await this.#open();
+			await this.#open(run);
+			if (run !== this.#run) return;
 			if (this.record.state !== "ready") this.record = await this.o.machines.made(this.record);
 			this.readyMs = this.o.host.now() - t0;
 			this.#emit("step", "ready");
@@ -200,23 +203,24 @@ export class Session extends EventTarget {
 		return {
 			module, codec, kernelId: p.kernel, abi: p.restoreAbi, dir: ramPath(r.id), bucket: BUCKET, mac: r.mac, extra, savesStopped: can("save-stopped"), agent: { file: p.agent.path, args: ["serve"] },
 			base: new URL(contentPath(p.runtime, ""), o.page).href, netWorker: this.#net,
-			image: { sha256: image.digest, size: image.bytes, dir: imageDir(image.digest), hashes: image.chunks ? base64Bytes(image.chunks) : null, trace: o.trace },
+			image: { sha256: image.digest, size: image.bytes, dir: imageDir(image.tree ?? image.digest), hashes: image.chunks ? base64Bytes(image.chunks) : null, trace: o.trace },
 			data: { name: labelOf(diskRef(r.id)) },
 			boot: { memoryMiB: this.memoryMiB, cpus: p.cpus, codeCacheMiB: 9, cmdline: p.cmdline },
-			view: o.host.view, makeWorker: o.host.makeWorker,
+			view: o.host.view, makeWorker: o.host.makeWorker, pageState: o.pageState,
 			// This class saves the machine, because the guest must hear of each save.
 			policy: false, ...o.machine,
 		};
 	}
 
-	async #open(): Promise<void> {
+	async #open(run: number): Promise<void> {
 		this.#ops = this.#guest();
 		const { o, system: p, release } = this;
-		if (p.protocol !== PROTOCOL) throw new CodedError("protocol", `the release speaks ${p.protocol}, the page ${PROTOCOL}`);
+		if (p.protocol !== PROTOCOL) throw new CodedError(p.protocol < PROTOCOL ? "release-old" : "protocol", `the release speaks ${p.protocol}, the page ${PROTOCOL}`);
 		// The first start of a copy has more important things to load.
 		const golden = this.#fresh && p.golden && !o.cold, now = golden ? null : this.#packs(p);
-		const [module, codec] = await Promise.all([o.content.wasm(part(release, p.kernel)), o.content.bytes(part(release, p.runtime), "codec.wasm")]);
-		if (this.state === "gone") throw new CodedError("state", "the session has ended");
+		// The scripts of the runtime come from the kept copy, whose hash was compared.
+		const own = part(release, p.runtime), [module, codec] = await Promise.all([o.content.wasm(part(release, p.kernel)), o.content.keep(own).catch(() => {}).then(() => o.content.bytes(own, "codec.wasm"))]);
+		if (run !== this.#run) return;
 		this.#emit("step", "disk");
 		let mine: Machine | null = null;
 		this.#opening = true;
@@ -255,7 +259,7 @@ export class Session extends EventTarget {
 		try {
 			const silent = new Promise<never>((_, no) => { late = host.every(PROVE, () => no(new CodedError("guest-silent", `no answer in ${PROVE} ms`))); });
 			const s = await Promise.race([m.ready.then(async () => {
-				if (this.how === "resumed") await this.#ops.resume(false).catch((e) => this.#emit("log", (e as Error).message));
+				if (this.how === "resumed") await this.#ops.resume().catch((e) => this.#emit("log", (e as Error).message));
 				return this.#ops.ready();
 			}), silent]);
 			if (this.machine !== m) return;
@@ -264,7 +268,7 @@ export class Session extends EventTarget {
 			if (s.cpus && s.cpus !== this.system.cpus) this.#emit("log", `fewer-cpus: ${s.cpus}, not ${this.system.cpus}`);
 			this.record = await machines.proven(this.record, this.how === "resumed", { at: host.now(), kernel: s.kernel ?? null, cpus: s.cpus ?? null, memoryMiB: s.memoryMiB ?? null });
 			this.#emit("proven", this.record);
-			if (this.o.background !== false && this.machine === m) await m.ask("fetch-rest");
+			if (this.o.background !== false && this.machine === m) await m.fetchRest();
 		} catch (e) {
 			if (this.machine !== m) return;
 			this.#emit("log", `the machine is not proven: ${faultOf(e).code}: ${faultOf(e).detail}`);
@@ -373,13 +377,6 @@ export class Session extends EventTarget {
 		}
 	}
 
-	/** The page stores the screen with the machine. */
-	async #storeScreen(): Promise<void> {
-		const work: Promise<unknown>[] = [];
-		this.#emit("save", (p: Promise<unknown>) => work.push(p));
-		await Promise.allSettled(work);
-	}
-
 	/**
 	 * Save the machine and let it go on, so that a tab that ends without a word
 	 * comes back with its programs. The save is good until the guest writes to
@@ -392,7 +389,6 @@ export class Session extends EventTarget {
 			const m = this.#live(), t0 = this.o.host.now();
 			if (this.state !== "running") throw new CodedError("state", this.state);
 			renew ||= !this.#lean;
-			await this.#storeScreen();
 			await this.#ops.checkpoint();
 			const { bytes } = renew ? (await m.compact()).freeze : await m.freeze();
 			if (!renew) await m.resume();
@@ -424,14 +420,13 @@ export class Session extends EventTarget {
 			this.#set("saving");
 			let ready = false;
 			try {
-				await this.#storeScreen();
-				await this.#ops.suspend();
+					await this.#ops.suspend();
 				ready = true;
 				await m.suspend();
 				this.#set("asleep");
 			} catch (e) {
 				if (this.machine === m) this.#set("running");
-				if (ready) await this.#ops.resume(true).catch((x) => this.#emit("log", (x as Error).message));
+				if (ready) await this.#ops.resume().catch((x) => this.#emit("log", (x as Error).message));
 				throw e;
 			}
 		});
@@ -448,13 +443,22 @@ export class Session extends EventTarget {
 				if (this.machine !== m) return;
 				this.#set("running");
 				await m.ready;
-				await this.#ops.resume(true).catch((e) => this.#emit("log", (e as Error).message));
+				await this.#ops.resume().catch((e) => this.#emit("log", (e as Error).message));
 			} catch (e) {
 				if (this.machine !== m) return;
 				this.#close();
 				await this.#failed(faultOf(e));
 			}
 		});
+	}
+
+	/**
+	 * The page ends. If the last save is not as new as the guest, one is made
+	 * now, in the time that a browser gives a page for its end. If that is too
+	 * short, the next visit is a start from the disk.
+	 */
+	saveNow(ms: number): boolean {
+		return !!this.machine && ["running", "saving"].includes(this.state) && this.system.abilities.includes("save") && this.machine.saveNow(ms);
 	}
 
 	/** Write the machine to a file, while it runs. */
@@ -486,14 +490,22 @@ export class Session extends EventTarget {
 		});
 	}
 
-	/** Save the machine for another tab, and end this session. */
+	/** Save the machine for another tab, and end this session. It ends also when the save does not work. */
 	async leave(): Promise<void> {
-		if (this.state === "running") await this.sleep().catch(() => this.machine?.sync());
-		this.end();
+		try {
+			// A save that runs now.
+			await this.#queue;
+			if (this.state === "running") await this.sleep().catch(() => this.machine?.sync());
+		} catch (e) {
+			this.#emit("log", `leave: ${(e as Error).message}`);
+		} finally {
+			this.end();
+		}
 	}
 
 	/** End at once: another tab has the files, or the page erases them. */
 	end(): void {
+		this.#run++;
 		this.#close();
 		for (const f of this.#ends.splice(0)) f();
 		this.#net.terminate();

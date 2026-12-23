@@ -6,7 +6,7 @@ import { openDisk } from "../../disk/src/home.ts";
 import { exportDisk } from "../../disk/src/image.ts";
 import { diskHome } from "../../disk/src/place.ts";
 import { Codec } from "../../mem/src/codec.ts";
-import { opfsDir, openWait } from "../../mem/src/files.ts";
+import { opfsDir } from "../../mem/src/files.ts";
 import type { SnapMeta } from "../../mem/src/guard.ts";
 import { SnapFile } from "../../mem/src/snapfile.ts";
 import { PAGE, type GoldenHead } from "./golden.ts";
@@ -22,7 +22,7 @@ async function send(to: string, name: string, body: Uint8Array<ArrayBuffer>): Pr
 }
 
 async function run(codec: ArrayBuffer, to: string, machine: MachineId): Promise<void> {
-	const snap = new SnapFile(await openWait(await opfsDir(ramPath(machine), BUCKET), "snapshot", 15000), new Codec(codec));
+	const snap = await SnapFile.open(await opfsDir(ramPath(machine), BUCKET), new Codec(codec), 15000);
 	const meta = snap.meta<SnapMeta>();
 	if (!meta) throw new Error("there is no saved machine");
 	const mem = new Uint8Array(meta.memoryBytes);

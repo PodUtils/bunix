@@ -8,8 +8,9 @@
 //   checkpoint()   before a save after which the machine goes on
 //   suspend()      before a save after which the machine stops. If it fails,
 //                  the guest has undone it, and the machine goes on
-//   resume()       after a start from a saved machine. `same`: the network of
-//                  the page is still the one from before
+//   resume()       after a start from a saved machine. The network of the guest
+//                  is always the one from before: each page gives it the same
+//                  addresses. A new lease would only write to the disk
 //   identity()     once, in a copy of the golden machine. If it fails, nobody
 //                  may use the copy
 //   stop()         a power off, with a clean disk
@@ -89,8 +90,8 @@ export class GuestOps {
 	async suspend(): Promise<void> {
 		await this.#must("suspend");
 	}
-	async resume(same: boolean): Promise<void> {
-		await this.#must("resume", same ? ["--same-network"] : []);
+	async resume(): Promise<void> {
+		await this.#must("resume", ["--same-network"]);
 	}
 	async identity(mac: string): Promise<void> {
 		if (!this.can("identity")) throw new CodedError("guest-refused", "the system cannot give a copy a new identity");

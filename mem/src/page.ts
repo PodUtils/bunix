@@ -58,7 +58,7 @@ w.start = async (o = {}) => {
 	size ||= Number((await fetch(image, { method: "HEAD" })).headers.get("content-length"));
 	localStorage.setItem(image, String(size));
 	const m = w.machine = await Machine.open({ ...options(), ...o });
-	if (q.has("background")) void m.ready.then(() => m.ask("fetch-rest"));
+	if (q.has("background")) void m.ready.then(() => m.fetchRest());
 	return m;
 };
 if (!q.has("manual")) w.start().catch((e) => (w.failed = String(e)));

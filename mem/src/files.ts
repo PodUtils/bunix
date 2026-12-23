@@ -19,8 +19,12 @@ export interface SyncFile {
 /** A directory of such files. */
 export interface FileDir {
 	list(): Promise<string[]>;
-	/** Rejects with an error whose name is DiskInUseError while another worker has the file. */
-	open(name: string, create: boolean): Promise<SyncFile>;
+	/**
+	 * Rejects with an error whose name is DiskInUseError while another worker
+	 * has the file. `shared`: several workers can have it at the same time, if
+	 * each of them asks for it so.
+	 */
+	open(name: string, create: boolean, shared?: boolean): Promise<SyncFile>;
 	remove(name: string): Promise<void>;
 	size(name: string): Promise<number>;
 }
@@ -31,7 +35,7 @@ export class DiskInUseError extends Error {
 
 interface FileHandle {
 	getFile(): Promise<File>;
-	createSyncAccessHandle(): Promise<SyncFile>;
+	createSyncAccessHandle(o?: { mode: "readwrite" | "readwrite-unsafe" }): Promise<SyncFile>;
 }
 interface DirHandle {
 	getDirectoryHandle(name: string, o?: { create?: boolean }): Promise<DirHandle>;
@@ -72,10 +76,10 @@ export async function opfsDir(path: string, bucket?: string): Promise<FileDir> {
 			for await (const n of h.keys()) out.push(n);
 			return out;
 		},
-		async open(name, create) {
+		async open(name, create, shared = false) {
 			const f = await get(name, create);
 			try {
-				return await f.createSyncAccessHandle();
+				return await (shared ? f.createSyncAccessHandle({ mode: "readwrite-unsafe" }) : f.createSyncAccessHandle());
 			} catch (e) {
 				if ((e as Error)?.name === "NotFoundError") handles.delete(name);
 				if ((e as Error)?.name === "NoModificationAllowedError") throw new DiskInUseError(`${path}/${name} is open in another worker`, { cause: e });

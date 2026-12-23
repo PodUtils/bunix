@@ -305,7 +305,6 @@ await main({
 			}
 			await (await pick).setFiles(f);
 		};
-		const asked = (tab: Tab) => tab.p.evaluate("document.getElementById('d-ask').open");
 		const count = (tab: Tab) => tab.p.evaluate("bunix.machines.list().then((l) => l.length)");
 		const flip = (b: Buffer, at: number) => {
 			const c = Buffer.from(b);
@@ -318,9 +317,6 @@ await main({
 		] as const) {
 			writeFileSync(bad, bytes);
 			await open(t, bad);
-			await wait(async () => await asked(t) || /^open: This file is not/.test(await notice(t)), `an answer to ${what}`);
-			// The head was good: the rest is read when the user has said yes.
-			if (await asked(t)) await t.p.click("#ask-yes");
 			await wait(async () => /^open: This file is not a complete saved Linux/.test(await notice(t)), `the notice for ${what}`, 60_000);
 			await t.p.click("#notice button");
 			x.eq(await count(t), 1, `machines after ${what}`);
@@ -347,19 +343,22 @@ await main({
 		x.eq(await t.must(RUNNING), "running", "systemd");
 		x.s.refuse = () => false;
 
-		// Replace a machine that runs, but only after the question.
+		// Open the file beside a machine that runs: both are there, and the old one goes on where it was.
 		await t.must("echo new >/home/user/new; sync");
+		await t.must(COUNTER);
+		const first = await t.p.evaluate("bunix.record.id") as string;
 		await open(t, small);
-		await wait(() => asked(t), "the question");
-		await t.p.evaluate("document.querySelector('#d-ask button[value=close]').click()");
-		x.eq(await t.must("cat /home/user/new"), "new", "after the answer no");
-		await open(t, small);
-		await wait(() => asked(t), "the question");
-		await t.p.click("#ask-yes");
-		await wait(async () => await t.view() !== "machine", "the machine goes away");
+		await wait(async () => await t.p.evaluate("bunix.record.id") !== first, "the other machine", 60_000);
 		r = await t.waitRunning();
-		x.eq(await t.must("ls /home/user"), "big", "after the answer yes");
-		await wait(async () => await count(t) === 1, "the old machine is deleted when the new one has started");
+		x.eq(await t.must("ls /home/user"), "big", "the machine of the file");
+		x.eq(await count(t), 2, "machines");
+
+		await t.p.evaluate("bunix.session.sleep()");
+		await t.p.goto(`${x.s.url}?m=${first}`);
+		r = await t.waitRunning();
+		x.eq(r.how, "resumed", "the first machine");
+		x.ok(await counter(t) > 0, "its program goes on");
+		x.eq(await t.must("cat /home/user/new"), "new", "its file");
 
 		// Erase: a new machine, and nothing of the old one.
 		await t.p.evaluate("void bunix.menu.do('erase')");
@@ -372,7 +371,8 @@ await main({
 		x.eq(e.how, "source", "a new machine after an erase");
 		x.ok((await t.must(ID)).split("\n")[0] !== id, "it has a new identity");
 		x.eq(await t.must("ls /home/user"), "", "no file of the old machine");
-		x.eq(await count(t), 1, "machines after an erase");
+		x.eq(await count(t), 2, "one machine went, a new one came, and the other one stays");
+		x.ok(!(await t.p.evaluate("bunix.machines.list().then((l) => l.map((r) => r.id).join())") as string).includes(first), "the machine that the user erased");
 		for (const f of [file, small, bad]) (await import("node:fs")).rmSync(f);
 	} },
 });

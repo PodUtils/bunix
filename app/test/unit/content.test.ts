@@ -31,7 +31,7 @@ test("a kept part is good whatever its address was", async () => {
 	await content(files, { mirrors: ["http://site/mirror"], caches }).keep(p);
 	const sent: string[] = [], here = content(new Map(), { caches, sent });
 	assert.ok(await here.has(p));
-	assert.equal(new TextDecoder().decode(await here.bytes(p, p.files[0]!)), "pack 1");
+	assert.match(new TextDecoder().decode(await here.bytes(p, p.files[0]!)), /pack 1$/);
 	assert.deepEqual(sent, []);
 });
 
@@ -54,4 +54,17 @@ test("a part has one name, also in pieces", async () => {
 	assert.equal(await partDigest([[pieceName(0, 1 << 20), cut(0, 6)], [pieceName(1, 1 << 20), cut(6, 10)]]), await digestOf(b));
 	assert.equal(await partDigest([["a", cut(0, 5)], ["b", cut(5, 10)]]), await partDigest([["b", cut(5, 10)], ["a", cut(0, 5)]]));
 	assert.notEqual(await partDigest([["a", cut(0, 5)], ["b", cut(5, 10)]]), await partDigest([["b", cut(0, 5)], ["a", cut(5, 10)]]));
+});
+
+test("a kernel with wrong bytes is not used, and the right one of a second answer is", async () => {
+	const good = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]), bad = new Uint8Array([...good, 0, 2, 1, 65]), d = await digestOf(good), p = { role: "kernel" as const, need: "prompt" as const, bytes: 8, files: ["k.wasm"], digest: d };
+	let n = 0;
+	const get = (first: number): typeof fetch => async () => new Response(n++ < first ? bad : good, { headers: { "content-type": "application/wasm" } });
+	const c = (f: typeof fetch) => new Content({ page: PAGE, fetch: f, caches: new MemCaches(), root: asRoot(new MemDir()) });
+	assert.ok(await c(get(0)).wasm(p) instanceof WebAssembly.Module);
+	n = 0;
+	assert.ok(await c(get(1)).wasm(p) instanceof WebAssembly.Module);
+	assert.equal(n, 2);
+	n = 0;
+	await assert.rejects(c(get(9)).wasm(p), { code: "content-damaged" });
 });

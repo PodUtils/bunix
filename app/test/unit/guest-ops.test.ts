@@ -10,12 +10,11 @@ test("each operation is the program of the guest with its limit, and the page wa
 	const ran: [string, string[], number][] = [], ops = new GuestOps(AGENT, async (file, args, ms) => (ran.push([file, args, ms]), answer(args.at(-1)!)));
 	await ops.checkpoint();
 	await ops.suspend();
-	await ops.resume(true);
-	await ops.resume(false);
+	await ops.resume();
 	await ops.identity("52:54:00:00:00:01");
 	await ops.stop();
 	assert.deepEqual(ran.map(([f, a]) => [f, ...a].join(" ")), [
-		"/guest --limit 10 checkpoint", "/guest --limit 10 suspend", "/guest --limit 10 --same-network resume", "/guest --limit 10 resume",
+		"/guest --limit 10 checkpoint", "/guest --limit 10 suspend", "/guest --limit 10 --same-network resume",
 		"/guest --limit 10 --mac 52:54:00:00:00:01 identity", "/guest --limit 10 stop",
 	]);
 	assert.ok(ran.every(([, , ms]) => ms > 10_000 + 30_000));
@@ -32,6 +31,6 @@ test("a fault, no answer and the answer to something else are three failures", a
 test("a system without an operation goes on without it, but never without an identity", async () => {
 	const ops = new GuestOps({ ...AGENT, limits: { stop: 1 } }, async () => { throw new Error("nothing may run"); });
 	await ops.checkpoint();
-	await ops.resume(false);
+	await ops.resume();
 	await assert.rejects(ops.identity("x"), { code: "guest-refused" });
 });

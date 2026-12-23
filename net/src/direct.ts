@@ -3,12 +3,13 @@
 // fetch(), over HTTPS, with no relay. Package tools check signatures or
 // hashes themselves. The browser's HTTP cache answers a second download.
 //
-// A known name gets a stand-in address of 198.19.0.0/16. Port 80 of it is
-// served here. When no source of the host answers, and for each other port,
+// A known name gets a stand-in address of 198.19.0.0/16, from a hash of the
+// name (names.ts tells why). Port 80 of it is served here. When no source of the host answers, and for each other port,
 // the connection goes to the inner backend.
 
 import { HEAD_MOST, headEnd, parseHead, type HttpRequest } from "./http.ts";
-import { quad } from "./names.ts";
+import { addressFor } from "./names.ts";
+import { NetError } from "./transport.ts";
 import type { Address, NetBackend, NetConnection, NetConnectionEvents } from "./unkernel.ts";
 
 /** Host name to base URLs, best first. `http://HOST/x` becomes `BASE/x`. */
@@ -20,7 +21,7 @@ export type Sources = Readonly<Record<string, string | readonly string[]>>;
  */
 export const OPEN_HOSTS: Sources = Object.fromEntries([
 	"registry.npmjs.org", "pypi.org", "files.pythonhosted.org", "static.crates.io", "proxy.golang.org",
-	"nodejs.org", "raw.githubusercontent.com", "cache.nixos.org", "conda.anaconda.org", "cdn.jsdelivr.net",
+	"raw.githubusercontent.com", "cache.nixos.org", "conda.anaconda.org", "cdn.jsdelivr.net",
 ].map((host) => [host, `https://${host}`]));
 
 export interface DirectOptions {
@@ -46,6 +47,17 @@ const TRIES = 5;
 const LIST = /(^|\/)(InRelease|Release|Release\.gpg|APKINDEX[^/]*|Packages[^/]*|Sources[^/]*)$|^\/(simple|dists)\//;
 /** Files that no server compresses again, so a byte offset is correct. */
 const PACKED = /\.(apk|deb|udeb|gz|tgz|xz|zst|bz2|whl|crate|zip|jar|iso|img|conda)$/;
+
+/**
+ * Whether two answers are parts of one file. A strong ETag says so, or a
+ * Last-Modified that is a minute old (RFC 9110, section 8.8.2.2). Without one
+ * of them nothing does.
+ */
+function sameFile(a: Response, b: Response): boolean {
+	const tag = a.headers.get("etag"), date = a.headers.get("last-modified");
+	if (tag?.startsWith('"')) return b.headers.get("etag") === tag;
+	return !!date && b.headers.get("last-modified") === date && Date.now() - Date.parse(date) > 60_000;
+}
 
 const text = new TextEncoder();
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -87,7 +99,7 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 	const direct: DirectStats = { requests: 0, bytes: 0, fallbacks: 0 };
 	const byName = new Map<string, Host>(), byIp = new Map<string, Host>();
 	for (const [name, bases] of Object.entries(sources)) {
-		const host = { name, ip: quad(BASE + byName.size + 1), sources: [bases].flat().map((b) => new Source(b)) };
+		const host = { name, ip: addressFor(name, BASE, (a) => byIp.has(a)), sources: [bases].flat().map((b) => new Source(b)) };
 		byName.set(name, host);
 		byIp.set(host.ip, host);
 	}
@@ -123,10 +135,10 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 				});
 				if (response.status < 500 && response.status !== 403 && response.status !== 429) return { response, source };
 				void response.body?.cancel().catch(() => {});
-				options.log?.(`[net] ${source.base}${path}: status ${response.status}`);
+				options.log?.(`[net] ${source.base}: status ${response.status}`);
 			} catch (error) {
 				if (job.abort.signal.aborted) return null;
-				options.log?.(`[net] ${source.base}${path}: ${(error as Error).message}`);
+				options.log?.(`[net] ${source.base}: ${(error as Error).name}`);
 			}
 			source.rest();
 		}
@@ -181,6 +193,8 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 			running = true;
 			while (jobs.length && !dead && !spliced) {
 				const job = (current = jobs.shift()!);
+				ev.onDrain();
+				if (dead) return;
 				job.got ??= get(host, job);
 				for (const next of jobs.slice(0, AHEAD - 1)) next.got ??= get(host, next);
 				const got = await job.got;
@@ -252,9 +266,9 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 				} catch (error) {
 					if (dead) return null;
 					const can = total > 0 && !request.range && PACKED.test(request.path) && tries < TRIES;
-					options.log?.(`[net] ${got.source.base}${request.path}: stopped at ${done} bytes${can ? ", goes on" : ""}`);
+					options.log?.(`[net] ${got.source.base}: a body stopped at ${done} bytes${can ? ", goes on" : ""}`);
 					if (!can) return error as Error;
-					const next = await again(job, got.source, done, total);
+					const next = await again(job, got, done, total);
 					if (!next) return dead ? null : (error as Error);
 					response = next;
 				} finally {
@@ -263,12 +277,13 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 			}
 		}
 
-		async function again(job: Job, source: Source, from: number, total: number): Promise<Response | null> {
+		async function again(job: Job, { source, response }: Got, from: number, total: number): Promise<Response | null> {
 			for (let wait = 500; !dead && wait <= 16_000; wait *= 2) {
 				await sleep(wait);
 				try {
 					const r = await doFetch(source.base + job.request.path, { signal: job.abort.signal, credentials: "omit", headers: { range: `bytes=${from}-` } });
-					if (r.status === 206 && Number(r.headers.get("content-length")) === total - from) return r;
+					const at = r.headers.get("content-range");
+					if (r.status === 206 && Number(r.headers.get("content-length")) === total - from && (!at || at.startsWith(`bytes ${from}-`)) && sameFile(response, r)) return r;
 					void r.body?.cancel().catch(() => {});
 					return null;
 				} catch { /* The network is still away. */ }
@@ -308,7 +323,7 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 				wake?.();
 				wake = null;
 			},
-			get buffered() { return spliced?.buffered ?? 0; },
+			get buffered() { return spliced?.buffered ?? jobs.reduce((n, j) => n + j.raw.length, input.length); },
 		};
 	}
 
@@ -321,6 +336,10 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 		},
 		connect(addr, ev) {
 			const host = byIp.get(addr.host);
+			if (!host && addr.host.startsWith("198.19.")) {
+				queueMicrotask(() => ev.onClose(new NetError("ECONNREFUSED", `${addr.host} is not known; look the name up again`, "old-address")));
+				return { write() {}, end() {}, destroy() {}, pause() {}, resume() {}, buffered: 0 };
+			}
 			if (!host) return inner.connect(addr, ev);
 			return addr.port === 80 && host.sources.some((s) => !s.rests) ? serve(host, ev) : through(host.name, addr.port, ev);
 		},

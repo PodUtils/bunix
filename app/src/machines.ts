@@ -5,11 +5,9 @@
 // it was made with.
 //
 //   machines/ID/machine.json    the record below
-//   machines/ID/release.json    the release that it starts with
-//   machines/ID/previous.json   the one before, until the new one has reached a prompt
+//   machines/ID/release-HASH.json   a release that the record names
 //   machines/ID/disks/          disk/
-//   machines/ID/ram/            the saved memory (mem/)
-//   machines/ID/screen
+//   machines/ID/ram/            the saved memory, with the text of the terminal (mem/)
 //
 // The files are beside the disks, in their storage bucket (disk/, place.ts). A machine is there when
 // its record says "ready". One that setup makes has `setup` in its record: it is not there for the
@@ -34,7 +32,7 @@ export interface MachineRecord {
 	/** What this machine is a copy of: the golden machine of a release, or a saved file of a machine. */
 	parent: { golden: Digest } | { machine: MachineId; saved: number } | null;
 	system: string;
-	/** The hash of release.json. */
+	/** The hash of the release that it starts with. */
 	release: Digest;
 	previous: Digest | null;
 	/** The new release did not reach a prompt with this machine, so it is not tried again. */
@@ -55,6 +53,7 @@ export interface MachineRecord {
 }
 
 type Which = "release" | "previous";
+const releaseFile = (d: Digest): string => `release-${d}.json`;
 type Dir = FileSystemDirectoryHandle;
 type Listed = Dir & { keys(): AsyncIterable<string> };
 
@@ -81,6 +80,9 @@ export function imageOf(text: string): Digest | null {
 		return null;
 	}
 }
+
+/** The names of all parts of a release, and of the places of their chunks. */
+export const names = (r: Release | null): Digest[] => Object.entries(r?.parts ?? {}).flatMap(([d, p]) => (p.tree ? [d, p.tree] : [d]));
 
 const missing = (e: unknown) => (e as Error)?.name === "NotFoundError";
 
@@ -139,25 +141,34 @@ export class Machines {
 		return ids;
 	}
 
-	/** All records. One that cannot be read does not hide the others; if there is no other, it is the answer. */
-	async #all(): Promise<MachineRecord[]> {
-		const out: MachineRecord[] = [];
-		let bad: unknown;
+	/**
+	 * All records, the last used one first. A record that this page cannot read
+	 * does not hide the others: `bad` gets its id and why. If there is no other
+	 * one, the first such fault is the result: a browser with a machine that
+	 * cannot be read is not an empty browser.
+	 */
+	async #all(bad: (id: MachineId, e: unknown) => void): Promise<MachineRecord[]> {
+		const out: MachineRecord[] = [], faults: unknown[] = [];
 		for (const id of await this.#ids()) {
-			const r = await this.get(id).catch((e) => void (bad ??= e));
-			if (r) out.push(r);
+			try {
+				const r = await this.get(id);
+				if (r) out.push(r);
+			} catch (e) {
+				faults.push(e);
+				bad(id, e);
+			}
 		}
-		if (bad && !out.length) throw bad;
+		if (!out.length && faults.length) throw faults[0];
 		return out.sort((a, b) => b.used - a.used);
 	}
 
-	/** The machines that are ready, the last used one first. */
-	async list(): Promise<MachineRecord[]> {
-		return (await this.#all()).filter((r) => r.state === "ready");
+	/** The machines that are ready. */
+	async list(bad: (id: MachineId, e: unknown) => void = () => {}): Promise<MachineRecord[]> {
+		return (await this.#all(bad)).filter((r) => r.state === "ready");
 	}
-	/** The machines whose setup can go on, the newest first. */
+	/** The machines whose setup can go on. */
 	async unfinished(): Promise<MachineRecord[]> {
-		return (await this.#all()).filter((r) => r.state !== "ready" && r.setup);
+		return (await this.#all(() => {})).filter((r) => r.state !== "ready" && r.setup);
 	}
 
 	/** A new machine, which is there for the user only after made(). */
@@ -168,25 +179,34 @@ export class Machines {
 			release: await digestOf(new TextEncoder().encode(text)), previous: null, refused: null, memoryMiB: o.memoryMiB ?? null, diskGiB: o.diskGiB ?? null,
 			...(o.name ? { name: o.name } : {}), ...(o.title ? { title: o.title } : {}), ...(o.setup ? { setup: o.setup } : {}), visits: { resumed: 0, started: 0 }, started: null,
 		};
-		await this.#write(id, "release.json", text);
+		await this.#write(id, releaseFile(r.release), text);
 		await this.save(r);
 		return r;
 	}
 
 	async release(id: MachineId, which: Which = "release"): Promise<Release | null> {
-		const text = await this.#read(id, `${which}.json`);
+		const d = (await this.get(id))?.[which], text = d ? await this.#read(id, releaseFile(d)) : null;
 		return text ? parseRelease(text) : null;
 	}
 
-	/** Give the machine another release for its next start. The one that worked stays as "previous". */
+	/**
+	 * Give the machine another release for its next start. The one that worked
+	 * stays as "previous". The change is one write of the record: a cut before
+	 * it leaves the old release, and after it the new one is on trial.
+	 */
 	async tryRelease(r: MachineRecord, next: Release): Promise<MachineRecord> {
-		const text = JSON.stringify(next), now = await this.#read(r.id, "release.json");
+		const text = JSON.stringify(next), release = await digestOf(new TextEncoder().encode(text));
+		await this.#write(r.id, releaseFile(release), text);
 		// A machine whose release was never proven keeps the older one that was.
-		if (!r.previous && now) await this.#write(r.id, "previous.json", now);
-		const out: MachineRecord = { ...r, previous: r.previous ?? r.release, release: await digestOf(new TextEncoder().encode(text)) };
-		await this.#write(r.id, "release.json", text);
-		await this.save(out);
-		return out;
+		return this.#changed({ ...r, previous: r.previous ?? r.release, release });
+	}
+
+	/** Save the record, and remove the releases that it does not name. */
+	async #changed(r: MachineRecord): Promise<MachineRecord> {
+		await this.save(r);
+		const dir = await this.#dir(r.id), keep = [r.release, r.previous].flatMap((d) => (d ? [releaseFile(d)] : []));
+		for await (const n of (dir as Listed).keys()) if (n.startsWith("release-") && !keep.includes(n)) await dir.removeEntry(n).catch(() => {});
+		return r;
 	}
 
 	/** The user can work with the machine from now on, so it must be there at the next visit. Setup says it at its own end. */
@@ -199,27 +219,13 @@ export class Machines {
 	/** The guest has answered after a start. So its release is good for this machine. */
 	async proven(r: MachineRecord, resumed: boolean, started: MachineRecord["started"]): Promise<MachineRecord> {
 		const { visits: v } = r, visits = { resumed: v.resumed + (resumed ? 1 : 0), started: v.started + (resumed ? 0 : 1) };
-		const out: MachineRecord = { ...r, state: r.setup ? "making" : "ready", used: this.#now(), previous: null, visits, started };
-		await this.save(out);
-		if (r.previous) await (await this.#dir(r.id)).removeEntry("previous.json").catch(() => {});
-		return out;
+		return this.#changed({ ...r, state: r.setup ? "making" : "ready", used: this.#now(), previous: null, visits, started });
 	}
 
 	/** The new release did not reach the prompt: go back to the one that did. */
 	async goBack(r: MachineRecord): Promise<MachineRecord> {
-		const old = await this.#read(r.id, "previous.json");
-		if (!r.previous || !old) return r;
-		await this.#write(r.id, "release.json", old);
-		const out: MachineRecord = { ...r, release: r.previous, previous: null, refused: r.release };
-		await this.save(out);
-		return out;
-	}
-
-	async screen(id: MachineId): Promise<string> {
-		return await this.#read(id, "screen") ?? "";
-	}
-	async keepScreen(id: MachineId, text: string): Promise<void> {
-		await this.#write(id, "screen", text);
+		if (!r.previous || !(await this.#read(r.id, releaseFile(r.previous)))) return r;
+		return this.#changed({ ...r, release: r.previous, previous: null, refused: r.release });
 	}
 
 	/** Delete a machine. The record goes first: from then on it is not there. */
@@ -242,7 +248,8 @@ export class Machines {
 
 	/** Remove what a cut creation or import left. `free` runs the work if no tab has the machine. */
 	async sweep(free: (id: MachineId, work: () => Promise<void>) => Promise<void>): Promise<void> {
-		for (const id of await this.#ids()) await free(id, async () => {
+		for (const id of await this.#ids()) if (await this.get(id).then(() => true, () => false)) await free(id, async () => {
+			// A record of a newer page is no cut work, and a setup goes on later.
 			const r = await this.get(id);
 			if (r?.state !== "ready" && !r?.setup) await this.remove(id);
 		});
@@ -255,7 +262,7 @@ export class Machines {
 			const r = await this.get(id);
 			for (const which of ["release", "previous"] as const) {
 				const m = await this.release(id, which);
-				for (const d of Object.keys(m?.parts ?? {})) out.add(d);
+				for (const d of names(m)) out.add(d);
 				if (r?.[which]) out.add(r[which]);
 			}
 		}

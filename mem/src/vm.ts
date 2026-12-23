@@ -89,6 +89,7 @@ export class Vm {
 	#quietSince: number | null = null;
 	#tick: ReturnType<typeof setInterval>;
 	#last = { t: performance.now(), idle: 0, frames: 0 };
+	readonly #log: (m: string) => void;
 	#hold: ((d: "stop" | "continue" | "continue-still") => void) | null = null;
 	#background = new AbortController();
 	#sessions = 0;
@@ -113,8 +114,9 @@ export class Vm {
 	/** A parked guest goes on by itself. */
 	onWake: ((why: WakeReason) => void) | null = null;
 
-	private constructor(cfg: VmConfig, kernel: KernelInstance, report: BootReport, parts: { snap: SnapFile; image: CachedImage | null; data: HostDisk | null; more: HostDisk[]; link: GuestLink | null; disks: readonly GuardedDisk[]; saved: SnapMeta | null; others: boolean }) {
+	private constructor(cfg: VmConfig, kernel: KernelInstance, report: BootReport, log: (m: string) => void, parts: { snap: SnapFile; image: CachedImage | null; data: HostDisk | null; more: HostDisk[]; link: GuestLink | null; disks: readonly GuardedDisk[]; saved: SnapMeta | null; others: boolean }) {
 		this.#cfg = cfg;
+		this.#log = log;
 		this.kernel = kernel;
 		this.report = report;
 		this.#snap = parts.snap;
@@ -207,7 +209,7 @@ export class Vm {
 			});
 			kernel.onOutput((b) => first?.(b));
 			const report: BootReport = { how, why: m.ok ? undefined : { code: m.code, detail: m.detail }, ms: performance.now() - t0, openMs, load, savedAt, page: how === "resumed" && m.ok ? m.meta.page : undefined };
-			const vm = new Vm(cfg, kernel, report, { snap, image, data, more, link, disks, saved: how === "resumed" && m.ok ? m.meta : null, others });
+			const vm = new Vm(cfg, kernel, report, log, { snap, image, data, more, link, disks, saved: how === "resumed" && m.ok ? m.meta : null, others });
 			void kernel.exited.then(() => (first = null));
 			if (cfg.rest) vm.fetchRest();
 			hooks.started?.(vm);
@@ -255,6 +257,9 @@ export class Vm {
 	settle(): void {
 		if (!this.#others) return;
 		this.#others = false;
+		// No disk was written since that save, so it is still good for the one that can use it. A save of this release takes its place.
+		const old = this.#snap.meta<SnapMeta>();
+		if (old && !disksDiffer(old.disks, this.#disks)) return;
 		void this.#snap.dropOthers().catch(() => {});
 	}
 
@@ -318,6 +323,8 @@ export class Vm {
 	 */
 	async freeze(signal?: AbortSignal, o: FreezeOptions = {}): Promise<FreezeReport> {
 		if (this.frozen || this.#freezing) throw new CodedError("state", "the machine is frozen");
+		if (o.park && !o.noJobs) await this.#mayPark();
+		if (this.frozen || this.#freezing) throw new CodedError("state", "the machine is frozen");
 		this.#freezing = true;
 		this.#owner = o.park ? "park" : "call";
 		this.#needed = null;
@@ -331,6 +338,14 @@ export class Vm {
 			this.#freezing = false;
 			this.#parking = null;
 		}
+	}
+
+	/** Ask the guest now: the last answer can be some seconds old. */
+	async #mayPark(): Promise<void> {
+		const late = new Promise<undefined>((r) => setTimeout(r, 1000)), jobs = await Promise.race([this.#agent?.jobs().catch(() => undefined), late]);
+		if (this.#sessions) throw new CodedError("guest-works", "a program of the page runs");
+		if (!jobs) throw new CodedError("guest-works", "the guest does not say if the user has a job");
+		if (jobs.length) throw new CodedError("guest-works", jobs.join(", "));
 	}
 
 	/** Something needs the guest. A parked one goes on, and one that is being parked is not stopped. */
@@ -360,10 +375,11 @@ export class Vm {
 		if (stopped?.length) throw new CodedError("task-stopped", stopped.join(", "));
 		// Its program stays, because a question to it would be a request in flight. A guest that does not answer is stopped too.
 		await Promise.race([this.#agent?.idle(), new Promise((r) => setTimeout(r, 200))]);
+		await this.#clock;
 		for (let tries = 1; ; tries++) {
 			signal?.throwIfAborted();
-			await this.#link?.pause();
 			try {
+				await this.#link?.pause(signal);
 				return await this.#freezeOnce(t0, tries, signal, o);
 			} catch (e) {
 				// The save before this one is as it was.
@@ -388,6 +404,8 @@ export class Vm {
 			this.kernel.snapshot({
 				inPlace: true, dropCaches: !keepCaches, commitTimeoutMs: 120_000,
 				commit: async (s, given) => {
+					// The clock of the guest stands from here on, not from the end of the save.
+					this.#heldAt = performance.now();
 					const parkMs = performance.now() - t0;
 					const { memory, freeMap, freeBytes: _, load: _l, input, ...host } = s;
 					const meta: SnapMeta = {
@@ -402,7 +420,6 @@ export class Vm {
 				},
 				hold: () => new Promise<"stop" | "continue" | "continue-still">((r) => {
 					this.#hold = r;
-					this.#heldAt = performance.now();
 					this.frozen = true;
 					resolve(report);
 				}),
@@ -423,13 +440,17 @@ export class Vm {
 		const still = performance.now() - this.#heldAt > STILL;
 		this.#hold!(still ? "continue-still" : "continue");
 		this.#hold = null;
-		this.#link?.resume();
-		if (still) void this.#setClock().catch(() => {});
+		if (!still) return this.#link?.resume();
+		// What the network brings then meets the right time.
+		this.#clock = this.#setClock().catch((e) => this.#log(`the clock of the guest: ${(e as Error).message}`)).then(() => this.#link?.resume());
 	}
+
+	#clock: Promise<unknown> = Promise.resolve();
 
 	/** The wall clock of the guest is behind by the time that it stood still. */
 	async #setClock(): Promise<void> {
-		if (await this.#agent?.clock(Date.now())) return;
+		const late = new Promise<false>((r) => setTimeout(r, 1000, false));
+		if (await Promise.race([this.#agent?.clock(Date.now()).catch(() => false), late])) return;
 		await this.kernel.exec("/bin/date", ["-u", "-s", `@${(Date.now() / 1000).toFixed(3)}`], { user: "root", timeout: 5000 });
 	}
 
@@ -448,6 +469,12 @@ export class Vm {
 		});
 		// The guest was let go meanwhile.
 		if (!this.frozen) throw new CodedError("state", "the machine is not frozen");
+		// Something came for it during the check, and the next worker would not know that.
+		if (this.#needed) {
+			this.#owner = "park";
+			this.#need(this.#needed);
+			throw new CodedError("save-cancelled", "something needs the guest");
+		}
 		this.#hold!("stop");
 		await this.kernel.exited;
 		this.close();

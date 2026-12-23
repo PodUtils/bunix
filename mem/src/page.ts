@@ -62,7 +62,11 @@ async function follow(m: Machine): Promise<void> {
 		if (m.state !== "running") continue;
 		const step = plan.next({ now: Date.now(), hiddenSince: 0, typedAt: 0, stats: await m.refresh() });
 		if (!step || m.state !== "running") continue;
-		await (step === "renew" ? m.compact().then((c) => c.freeze) : step === "sleep" ? m.suspend() : m.park())
+		const act = {
+			renew: () => m.compact().then((c) => c.freeze), sleep: () => m.suspend(), park: () => m.park(),
+			keep: () => m.freeze().then(async (r) => (await m.resume(), r)),
+		};
+		await act[step]()
 			.then((r) => plan.wrote(r?.bytes ?? 0), (e: Error) => (plan.wrote(null), w.events.push(["plan", Math.round(performance.now()), `${step}: ${e.message}`])));
 	}
 }

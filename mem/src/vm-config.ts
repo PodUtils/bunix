@@ -103,8 +103,10 @@ export interface BootReport {
 export type WakeReason = "event" | "network";
 
 export interface FreezeOptions {
-	/** The guest goes on by itself when something needs it, also during the save (Vm.onWake). */
+	/** The guest goes on by itself when something needs it, also during the save (Vm.onWake). It is refused if the user has a job, or if nobody knows that. */
 	park?: boolean;
+	/** The caller knows that no job of the user runs. */
+	noJobs?: boolean;
 	/** Save the page cache of the guest too. */
 	keepCaches?: boolean;
 	page?: () => PageState;

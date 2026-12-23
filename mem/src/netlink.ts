@@ -10,9 +10,16 @@
 // The first frame with something in it that waits after a pause sends "want": a
 // parked guest wakes for it.
 
+import { CodedError } from "./codes.ts";
+
 export type LinkMessage =
 	| { t: "frames"; f: Uint8Array<ArrayBuffer>[] }
-	| { t: "pause" | "paused" | "resume" | "want" };
+	/** `id`: names the pause, so that a late answer does not count for the next one. */
+	| { t: "pause" | "paused"; id: number }
+	| { t: "resume" | "want" };
+
+/** The host side answers in some ms. A worker that ended never does. */
+const PAUSE_MS = 2000;
 
 /** What the kernel's side needs of the SDK's Kernel. */
 interface FrameSink {
@@ -63,6 +70,7 @@ export class GuestLink implements NetCard {
 	/** Frames that came before the guest's driver was up. */
 	#early: Uint8Array[] = [];
 	#paused: (() => void) | null = null;
+	#pauses = 0;
 
 	constructor(port: MessagePort, mac: Uint8Array) {
 		this.#port = port;
@@ -71,7 +79,9 @@ export class GuestLink implements NetCard {
 		port.onmessage = (e: MessageEvent<LinkMessage>) => {
 			const m = e.data;
 			if (m.t === "frames") for (const f of m.f) this.#deliver(f);
-			else if (m.t === "paused") this.#paused?.();
+			else if (m.t === "paused") {
+				if (m.id === this.#pauses) this.#paused?.();
+			}
 			else if (m.t === "want") this.onWant?.();
 		};
 	}
@@ -93,13 +103,22 @@ export class GuestLink implements NetCard {
 		this.#out.add(own(frame));
 	}
 
-	/** Resolves when the host side holds its frames back and the earlier ones are here. */
-	async pause(): Promise<void> {
+	/** Resolves when the host side holds its frames back and the earlier ones are here. It rejects if that takes too long, or with the reason of `signal`. */
+	async pause(signal?: AbortSignal): Promise<void> {
 		this.#out.flush();
-		const p = new Promise<void>((r) => (this.#paused = r));
-		this.#port.postMessage({ t: "pause" } satisfies LinkMessage);
-		await p;
-		this.#paused = null;
+		signal?.throwIfAborted();
+		const { promise, resolve, reject } = Promise.withResolvers<void>(), stop = () => reject(signal!.reason as Error);
+		const t = setTimeout(() => reject(new CodedError("device-busy", "the network does not answer")), PAUSE_MS);
+		signal?.addEventListener("abort", stop);
+		this.#paused = resolve;
+		this.#port.postMessage({ t: "pause", id: ++this.#pauses } satisfies LinkMessage);
+		try {
+			await promise;
+		} finally {
+			clearTimeout(t);
+			signal?.removeEventListener("abort", stop);
+			this.#paused = null;
+		}
 	}
 
 	resume(): void {
@@ -167,7 +186,7 @@ export class HostLink {
 			else if (m.t === "pause") {
 				this.#open = false;
 				out.flush();
-				port.postMessage({ t: "paused" } satisfies LinkMessage);
+				port.postMessage({ t: "paused", id: m.id } satisfies LinkMessage);
 				this.#want = () => port.postMessage({ t: "want" } satisfies LinkMessage);
 			} else if (m.t === "resume") {
 				this.#open = true;

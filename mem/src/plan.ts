@@ -19,7 +19,7 @@ export const SAVES = {
 	/** After a save that did not work. */
 	retry: 15_000,
 	/** Bytes that saves can write at once, and in each hour after that. */
-	burst: 300e6, hour: 2.5e9,
+	burst: 300e6, hour: 1e9,
 };
 export type SaveTimes = typeof SAVES;
 
@@ -65,23 +65,22 @@ export class SavePlan {
 		if (this.#at) this.#left = Math.min(t.burst, this.#left + (now - this.#at) / 3600_000 * t.hour);
 		this.#at = now;
 		// A guest that cannot name its jobs can have one.
-		const works = !!s.jobs?.length, unsure = s.jobs === null, long = !!hiddenSince && now - hiddenSince >= t.sleepAfter && !works && now - this.#sleepTry >= Math.min(t.sleepAfter, 60_000);
+		const works = s.jobs === null || !!s.jobs?.length, long = !!hiddenSince && now - hiddenSince >= t.sleepAfter && !works && now - this.#sleepTry >= Math.min(t.sleepAfter, 60_000);
 		if (s.fresh) {
 			// It costs nothing: the save is there.
 			if (!long) return null;
 			this.#sleepTry = now;
 			return "sleep";
 		}
-		// A guest that works is not stopped.
-		if (s.sessions || s.quietSince === null) return null;
+		// A guest that works is not stopped, and the answer about its jobs comes soon.
+		if (s.sessions || s.quietSince === null || s.jobs === undefined) return null;
 		const quiet = now - Math.max(s.quietSince, typedAt);
 		if (long && quiet >= Math.min(t.sleepAfter, 5000)) {
 			this.#sleepTry = now;
 			return "sleep";
 		}
 		if (quiet < (hiddenSince ? t.quietHidden : this.#saved ? t.quietVisible : t.quietFirst) || this.#left < 0 || now < this.#retryAt) return null;
-		if (s.jobs === undefined) return null;
-		if (works || unsure) return now - this.#savedAt >= t.keepEvery ? "keep" : null;
+		if (works) return now - this.#savedAt >= t.keepEvery ? "keep" : null;
 		const gain = s.peakUsed - s.needed;
 		return gain >= 64 * MiB && gain >= s.peakUsed * 0.25 ? "renew" : "park";
 	}

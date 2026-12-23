@@ -3,7 +3,7 @@
 // release: a feature is there only when the build has installed, started and
 // checked it with its system.
 
-import { layeredIn } from "../../systems/layers.ts";
+import { layeredIn, requiredLayers } from "../../systems/layers.ts";
 import { part, type Digest, type Feature, type FeatureGroup, type Release, type System } from "../release.ts";
 import { BASE_SECONDS } from "./estimate.ts";
 import type { Recipe } from "./recipe.ts";
@@ -30,7 +30,7 @@ export function without(all: Record<string, Feature>, ids: string[], id: string)
 export function withoutLine(r: Release): Release {
 	const some = (p: System, all = p.features ?? {}) => Object.fromEntries(Object.entries(all).filter(([id]) => {
 		const needs = closure(all, [id]), covered = layeredIn(p, needs).features;
-		return needs.every((x) => covered.includes(x) || all[x]!.layer || !all[x]!.packages.length);
+		return requiredLayers(p, needs).every((x) => covered.includes(x)) && needs.every((x) => covered.includes(x) || all[x]!.layer || !all[x]!.packages.length);
 	}));
 	return { ...r, systems: Object.fromEntries(Object.entries(r.systems).map(([id, p]) => [id, { ...p, features: some(p) }])) };
 }

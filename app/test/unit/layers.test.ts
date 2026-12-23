@@ -110,3 +110,14 @@ test("a cut or wrong bytes inside the second layer leave the first layer readabl
 		for (const disk of disks) disk.store.close();
 	}
 });
+
+test("incompatible layer-only choices fail before machine creation", async () => {
+	const { release: r } = await release(), p = r.systems.test!;
+	const feature = { group: "daily" as const, needs: [], packages: [], layer: null, packs: [], bytes: 0, space: 0, seconds: 0 };
+	const make = (id: string, i: number) => ({ features: [id], layers: [digest(i)], golden: null });
+	const system = { ...p, selections: [make("a", 1), make("b", 2)], features: { a: feature, b: feature } };
+	const machines = new Machines(asRoot(new MemDir()));
+	const setup = newSetup({ format: 1, system: "test", features: ["a", "b"], settings: PLAIN });
+	await assert.rejects(machines.create({ release: { ...r, systems: { test: system } }, system: "test", setup }), { code: "content-missing" });
+	assert.deepEqual(await machines.unfinished(), []);
+});

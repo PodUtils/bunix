@@ -20,7 +20,7 @@ import type { Recipe } from "./setup/recipe.ts";
 import type { SetupRecord } from "./setup/state.ts";
 import { digestOf, isDigest, parseRelease, type Digest, type Release } from "./release.ts";
 
-import { MAX_LAYERS, sameList, selectionFor, validLayers, withSelection } from "../systems/layers.ts";
+import { MAX_LAYERS, requiredLayers, sameList, selectionFor, validLayers, withSelection } from "../systems/layers.ts";
 
 export type MachineId = string;
 
@@ -258,7 +258,9 @@ export class Machines {
 
 	/** A new machine, which is there for the user only after made(). */
 	async create(o: { id?: MachineId; release: Release; system: string; parent?: MachineRecord["parent"]; memoryMiB?: number | null } & Pick<MachineRecord, "diskGiB" | "name" | "title" | "setup">): Promise<MachineRecord> {
-		const selected = selectionFor(o.release.systems[o.system]!, o.setup?.recipe.features ?? []);
+		const system = o.release.systems[o.system]!, features = o.setup?.recipe.features ?? [];
+		const selected = selectionFor(system, features);
+		if (!selected && requiredLayers(system, features).length) throw new CodedError("content-missing", "these programs need layers that were not built together");
 		const plan = withSelection(o.release, o.system, selected);
 		const id = o.id ?? newId(), text = JSON.stringify(plan), now = this.#now();
 		const r: MachineRecord = {

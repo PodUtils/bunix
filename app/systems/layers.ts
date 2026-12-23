@@ -24,16 +24,18 @@ export function validLayers(layers: unknown, image: Digest): layers is Digest[] 
 export const sameList = (a: readonly string[], b: readonly string[]): boolean =>
 	a.length === b.length && a.every((value, i) => value === b[i]);
 
-/** Prefer the largest subset. Break ties in favor of features without packages. */
+/** These choices require a layer because the build has no tested package installation. */
+export function requiredLayers(p: LayerSystem, features: readonly string[]): string[] {
+	return features.filter((id) => p.features?.[id]?.packages.length === 0 && p.selections?.some((s) => s.features.includes(id)));
+}
+
+/** The largest subset that includes every feature that needs a layer. */
 export function selectionFor(p: LayerSystem, features: readonly string[]): Selection | null {
-	let best: Selection | null = null, bestRequired = 0;
+	const required = requiredLayers(p, features);
+	let best: Selection | null = null;
 	for (const s of p.selections ?? []) {
-		if (!s.features.every((id) => features.includes(id))) continue;
-		const required = s.features.filter((id) => p.features?.[id]?.packages.length === 0).length;
-		if (!best || s.features.length > best.features.length || (s.features.length === best.features.length && required > bestRequired)) {
-			best = s;
-			bestRequired = required;
-		}
+		if (s.features.every((id) => features.includes(id)) && required.every((id) => s.features.includes(id))
+			&& (!best || s.features.length > best.features.length)) best = s;
 	}
 	return best;
 }

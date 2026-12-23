@@ -135,6 +135,10 @@ export class Session extends EventTarget {
 	get typed(): boolean {
 		return this.#saver.used;
 	}
+	/** The user has work here that only the memory of the guest has. */
+	get unsaved(): boolean {
+		return this.typed && ["running", "saving"].includes(this.state) && this.system.abilities.includes("save") && !this.machine?.stats?.fresh;
+	}
 
 	setRelay(relay: string[]): void {
 		const { relayFile, hosts = {} } = this.o.config;

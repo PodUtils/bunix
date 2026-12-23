@@ -6,9 +6,9 @@ import { DiskControl } from "../../disk/src/control.ts";
 import { Claim } from "./claim.ts";
 import type { App } from "./main.ts";
 import type { Session } from "./session.ts";
-import { faultOf } from "../../mem/src/codes.ts";
+import { CodedError, faultOf } from "../../mem/src/codes.ts";
 import { openSaved, saveMachine } from "./files.ts";
-import { diskRef, lockName } from "./machines.ts";
+import { diskRef, lockName, type MachineRecord } from "./machines.ts";
 import { part, type Release } from "./release.ts";
 import { getNote, setNote } from "./store.ts";
 import { ask, dialog, dropNotice, el, notice, show } from "./ui.ts";
@@ -144,28 +144,35 @@ export class Menu {
 		if (!id || !(await ask("Erase this Linux?", "All its files and programs are deleted from this browser. Nobody can bring them back. To keep a copy, save it to a file first.", "Erase", true))) return;
 		// Another tab took it while the question was open, or has the one that this page cannot open.
 		if (app.record ? app.record.id !== id || !app.claim : !(app.claim = await Claim.take(lockName(id), app.leave, app.lost))) return;
-		const { claim } = app;
-		app.session?.end();
+		const claim = app.claim!, last = app.session?.end();
 		app.session = null;
 		app.screen?.clear();
 		dropNotice();
 		app.steps.begin(words.erased, "unknown");
-		// The lock stays until the files are gone, also when another tab asks for it now.
-		await (app.busy = this.#remove(id));
+		try {
+			// The lock stays until the files are gone, also when another tab asks for it now.
+			await (app.busy = (async () => {
+				await last;
+				if (!await claim.alone(() => this.#remove(id, app.record))) throw new CodedError("disk-in-use", "another tab has the files of the machine open");
+			})());
+		} catch (e) {
+			if (app.claim === claim) app.fail(faultOf(e), app.record ? null : id);
+			return;
+		}
 		app.record = null;
 		app.broken = null;
-		claim?.release();
+		claim.release();
 		if (app.claim !== claim) return;
 		await app.first();
 	}
 
 	/** A worker that just ended gives its files back some time later, and until then the browser does not delete them. */
-	async #remove(id: string): Promise<void> {
+	async #remove(id: string, r: MachineRecord | null): Promise<void> {
 		for (let i = 0; ; i++) {
 			try {
-				return await this.app.machines.remove(id);
+				return await this.app.machines.remove(id, r);
 			} catch (e) {
-				if (i > 100) throw e;
+				if (i > 100 || faultOf(e).code === "state") throw e;
 				await new Promise((r) => setTimeout(r, 100));
 			}
 		}

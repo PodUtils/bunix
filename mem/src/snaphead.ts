@@ -48,6 +48,15 @@ export interface Head {
 	named: boolean;
 }
 
+/** Limit the number of frame bytes that a later visit must replay. */
+export function canAppend(head: Head, quick: boolean): boolean {
+	const [first, ...later] = head.parts;
+	if (!first || later.length >= 24) return false;
+	const changes = later.reduce((n, part) => n + part.end - part.at, 0);
+	const fullBytes = first.end - first.at;
+	return changes === 0 || changes < fullBytes * (quick ? 1 : 0.5);
+}
+
 const whole = (...n: unknown[]) => n.every((x) => Number.isSafeInteger(x) && x as number >= 0);
 
 /** Whether the numbers of a head can be true in a file of `size` bytes. */

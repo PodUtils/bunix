@@ -34,6 +34,6 @@ export interface LoadStats {
 export interface SaveOptions {
 	/** Stops the save. The one before it is as it was. */
 	signal?: AbortSignal;
-	/** There is little time: write only the changes if that is possible at all, do not read them back, and leave the cleaning for later. A load checks all of it. */
+	/** There is little time: prefer a delta within the replay limit, skip its readback, and defer cleanup. A load checks all of it. */
 	quick?: boolean;
 }

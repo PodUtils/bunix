@@ -59,7 +59,9 @@ function thread(loom: Loom, c: Cloth, dark: boolean): void {
 	loom.thread(c.ends, c.picks, pixels, warp);
 	if (!LOGOS[c.system]) return;
 	const g = Object.assign(document.createElement("canvas"), { width: 256, height: 256 }).getContext("2d", { willReadFrequently: true })!;
-	g.scale(256 / 24, 256 / 24);
+	// With a margin, because the edge of a texture goes on outside of it.
+	g.translate(28, 28);
+	g.scale(200 / 24, 200 / 24);
 	g.fillStyle = "#fff";
 	g.fill(new Path2D(LOGOS[c.system]!));
 	loom.label(g.canvas);

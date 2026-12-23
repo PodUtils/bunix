@@ -235,7 +235,7 @@ void main() {
 		float rimQ=max(abs(q.x),abs(q.y));
 		if(kind==0 && patchAt.w>0. && rimQ<1.07) {
 			float px=max(fwidth(q.x),fwidth(q.y)), fineQ=1.-smoothstep(.012,.035,px);
-			float logo=textureGrad(logoMap,q*.66+.5,dFdx(q)*.66,dFdy(q)*.66).r;
+			float logo=textureGrad(logoMap,q*.63+.5,dFdx(q)*.63,dFdy(q)*.63).r;
 			// The yarn of the logo lies aslant, that of the label straight.
 			float satin=.5+.5*sin((q.x*.8+q.y)*95.), ground=.5+.5*sin(q.x*120.)*sin(q.y*120.);
 			vec3 linen=vec3(.80,.74,.61)*mix(1.,.93+.09*ground,fineQ);

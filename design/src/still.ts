@@ -110,8 +110,8 @@ export function drawStill(canvas: HTMLCanvasElement, look: Look, box: Box, place
 		g.setLineDash([1.3, 1.1]);
 		g.strokeRect(1.7, 1.7, 20.6, 20.6);
 		g.setLineDash([]);
-		g.translate(4, 4);
-		g.scale(16 / 24, 16 / 24);
+		g.translate(4.6, 4.6);
+		g.scale(14.8 / 24, 14.8 / 24);
 		g.fillStyle = "#2b4a57";
 		g.fill(new Path2D(LOGOS[cloth.system]!));
 	}

@@ -43,24 +43,30 @@ class Refresh {
 	async read(e: Event2, u: string): Promise<Response> {
 		const request = ++this.#requests;
 		this.#readers++;
-		let hit: Response | undefined, late: ReturnType<typeof setTimeout> | undefined;
+		let lookup: Promise<Response | undefined> | undefined;
+		const fallback = async () => {
+			const hit = this.#latest ? undefined : await (lookup ??= cached(u));
+			return this.#latest?.clone() ?? hit;
+		};
+		const stop = new AbortController();
+		let checked: Response | undefined, late: ReturnType<typeof setTimeout> | undefined;
 		try {
-			hit = this.#latest?.clone() ?? await cached(u);
-			const stop = new AbortController();
 			const now = load(u, stop.signal).then((r) => {
 				stop.signal.throwIfAborted();
 				e.waitUntil(this.#save(u, request, r));
+				checked = r;
 				return r;
 			});
-			// Bound the wait only when a checked fallback exists.
-			const deadline = hit && new Promise<never>((_, reject) => {
-				late = setTimeout(() => { stop.abort(); reject(stop.signal.reason); }, this.ms);
-			});
-			const reply = await (deadline ? Promise.race([now, deadline]) : now);
-			return this.#checked > request ? this.#latest!.clone() : reply;
+			// Consult storage only if the site fails or takes too long.
+			const deadline = new Promise<void>((resolve) => { late = setTimeout(resolve, this.ms); });
+			const slow = deadline.then(async () => await fallback() ?? now);
+			const reply = await Promise.race([now, slow]);
+			if (!checked) stop.abort();
+			if (checked && this.#checked === request) return checked;
+			return this.#latest?.clone() ?? reply;
 		} catch (err) {
-			const fallback = this.#latest?.clone() ?? hit;
-			if (fallback) return fallback;
+			const kept = await fallback();
+			if (kept) return kept;
 			throw err;
 		} finally {
 			clearTimeout(late);

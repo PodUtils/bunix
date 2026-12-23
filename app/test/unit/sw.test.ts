@@ -140,6 +140,40 @@ test("the settings of the owner of the site are the newest ones, and the kept on
 	assert.deepEqual(w.site.asked, [], "all else comes from the kept copy");
 });
 
+test("a healthy settings request needs no cache lookup", async (t) => {
+	const w = await worker(), match = t.mock.method(w.caches, "match");
+	await w.life("install");
+	w.site.config = '{"revision":2}';
+	const writes: Promise<unknown>[] = [];
+	assert.deepEqual(await (await w.ask("config.json", "", writes)).json(), { revision: 2 });
+	await Promise.all(writes);
+	assert.equal(match.mock.callCount(), 0);
+});
+
+test("settings can arrive while the fallback lookup is still pending", async (t) => {
+	const w = await worker(), fetch = globalThis.fetch;
+	await w.life("install");
+	const network = Promise.withResolvers<void>(), lookup = Promise.withResolvers<void>();
+	const reading = Promise.withResolvers<void>();
+	t.mock.method(globalThis, "fetch", async (...args: Parameters<typeof fetch>) => {
+		await network.promise;
+		return fetch(...args);
+	});
+	t.mock.method(w.caches, "match", async () => {
+		reading.resolve();
+		await lookup.promise;
+		return new Response("{}");
+	});
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	w.site.config = '{"revision":2}';
+	const writes: Promise<unknown>[] = [], reply = w.ask("config.json", "", writes);
+	t.mock.timers.tick(1000);
+	await reading.promise;
+	network.resolve();
+	try { assert.deepEqual(await (await reply).json(), { revision: 2 }); }
+	finally { lookup.resolve(); await Promise.all(writes); }
+});
+
 test("a slow cache write cannot hide the new site settings", async () => {
 	const w = await worker();
 	await w.life("install");

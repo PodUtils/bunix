@@ -5,19 +5,21 @@
 //   node selftest.mjs unit              known numbers, and a target with a
 //                                       known speed; some seconds, no root
 //   node selftest.mjs slowdisk          slowdisk.sh cleans up after each fault
+//   node selftest.mjs host               the limits, the counters and the clean-up
+//                                       of the module for this system
 //   node selftest.mjs live TARGET [N]   on a real target: A against A shows no
 //                                       difference, and 20% more work shows one.
 //                                       Writes $BENCH_WORK/noise-TARGET-PROFILE.json
 //                                       for report.mjs --noise.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { compare, detectable, median, quantile, random, rankTest, ratio, selfNoise } from "./lib/stats.mjs";
 import { now, run, sleep } from "./lib/host.mjs";
-import { lockFile } from "./lib/system.mjs";
+import { Group, cleanUp, dropCache, lockFile, watch } from "./lib/system.mjs";
 import { report } from "./report.mjs";
 import { WORK, session } from "./run.mjs";
 import { Fake } from "./targets/fake.mjs";
@@ -181,6 +183,81 @@ print("MS", (time.monotonic() - t) * 20)' $BENCH_SLOW_DIR/f`;
 		});
 }
 
+/** What the numbers of a group mean, on the system of this host. */
+async function host() {
+	const start = async (code, profile = { cpus: null }) => {
+		const g = new Group(profile);
+		await g.start([process.execPath, "-e", code], { stdio: ["ignore", "ignore", "inherit"] });
+		return g;
+	};
+	const burn = "const t = Date.now(); while (Date.now() - t < 1500);";
+	await test("4 busy processes on a list of 2 CPUs use 2 CPUs", async () => {
+		const g = await start(`for (let i = 0; i < 3; i++) require("child_process").spawn(process.execPath, ["-e", "for (;;);"], { stdio: "ignore" }); for (;;);`, { cpus: [0, 2] });
+		await sleep(1000);
+		const stop = await watch([0, 2], () => g.cpuUs());
+		const a = await g.cpuUs();
+		const t0 = now();
+		await sleep(3000);
+		const share = ((await g.cpuUs()) - a) / 1000 / (now() - t0);
+		const noise = await stop();
+		assert.equal(await g.stop(0), 4);
+		assert.ok(share > 1.2 && share < 2.05, `${share} CPUs`);
+		assert.ok(share + noise.foreignCpus < 2.1, `${share} + ${noise.foreignCpus} CPUs`);
+	});
+	await test("the CPU time contains processes that ended", async () => {
+		const g = await start(`require("child_process").spawnSync(process.execPath, ["-e", ${JSON.stringify(burn)}]); setTimeout(() => {}, 20000);`);
+		await sleep(4000);
+		const s = (await g.cpuUs()) / 1e6;
+		await g.stop(0);
+		assert.ok(s > 1.0 && s < 2.2, `${s} s`);
+	});
+	await test("200 MiB of touched memory add 200 MiB to the footprint", async () => {
+		const g = await start(`setTimeout(() => { globalThis.b = Buffer.alloc(200 << 20, 1); }, 3000); setTimeout(() => {}, 20000);`);
+		await sleep(1500);
+		const a = await g.usage();
+		await sleep(4000);
+		const b = await g.usage();
+		await g.stop(0);
+		const grown = (b.footprint - a.footprint) / 2 ** 20;
+		assert.equal(b.processes, 1);
+		assert.ok(grown > 195 && grown < 210, `${grown} MiB`);
+	});
+	const dir = join(WORK, "selftest");
+	rmSync(dir, { recursive: true, force: true });
+	mkdirSync(dir, { recursive: true });
+	await test("a file whose cache is dropped is slower to read", async () => {
+		const file = join(dir, "data");
+		writeFileSync(file, Buffer.alloc(256 << 20, 7));
+		const time = () => {
+			const t0 = now();
+			readFileSync(file);
+			return now() - t0;
+		};
+		time();
+		const cached = Math.min(time(), time(), time());
+		await dropCache(dir);
+		const cold = time();
+		console.log(`      256 MiB: ${cached.toFixed(0)} ms in the cache, ${cold.toFixed(0)} ms after dropCache`);
+		assert.ok(cold > 1.5 * cached);
+	});
+	if (process.platform === "win32")
+		await test("a harness that is killed leaves no process", async () => {
+			const file = join(dir, "pid");
+			const code = `import { Group } from "./lib/system.mjs"; const g = new Group({ cpus: null });
+				await g.start([process.execPath, "-e", "require('fs').writeFileSync(process.argv[1], String(process.pid)); setTimeout(() => {}, 60000)", ${JSON.stringify(file)}], {});`;
+			const child = spawn(process.execPath, ["--input-type=module", "-e", code], { cwd: fileURLToPath(new URL(".", import.meta.url)), stdio: "inherit" });
+			for (let i = 0; i < 100 && !existsSync(file); i++) await sleep(100);
+			await sleep(200);
+			const pid = Number(readFileSync(file, "utf8"));
+			process.kill(pid, 0);
+			child.kill("SIGKILL");
+			await sleep(1500);
+			assert.throws(() => process.kill(pid, 0));
+		});
+	rmSync(dir, { recursive: true, force: true });
+	await cleanUp();
+}
+
 /** The checks whose work the plant can scale by 20%. */
 const PLANTED = ["coremark", "shell-loop", "storm", "sys-getppid", "sys-read", "sys-open", "sys-fault", "sys-pipe", "sys-fork", "sys-exec"];
 
@@ -190,7 +267,7 @@ async function live(target, repeats = "7") {
 	const again = `${target}${join1}as=again`;
 	const slow = `${target}${join1}work=1.2`;
 	const t0 = now();
-	const { out, records } = await session({ targets: [target, again, slow].join(","), profile, repeats, checks: "python,syscalls,storm,coremark,shell,sqlite,files", "steal-max": process.env.BENCH_STEAL_MAX ?? "1" });
+	const { out, records } = await session({ targets: [target, again, slow].join(","), profile, repeats, checks: "python,syscalls,storm,coremark,shell,sqlite,files", references: process.env.BENCH_REFERENCES, "steal-max": process.env.BENCH_STEAL_MAX ?? "1" });
 	writeFileSync(join(out, "report.md"), report(records));
 	const noise = {};
 	const faults = [];
@@ -217,11 +294,12 @@ async function live(target, repeats = "7") {
 }
 
 const [what, ...rest] = process.argv.slice(2);
-if (what === "unit" || what === "slowdisk") {
-	await (what === "unit" ? unit() : slowdisk());
+const PARTS = { unit, slowdisk, host };
+if (PARTS[what]) {
+	await PARTS[what]();
 	console.log(`selftest ${what}: ${passed} passed`);
 } else if (what === "live" && rest[0]) process.exitCode = await live(...rest);
 else {
-	console.error("usage: node selftest.mjs unit | slowdisk | live TARGET [N]");
+	console.error("usage: node selftest.mjs unit | host | slowdisk | live TARGET [N]");
 	process.exitCode = 64;
 }

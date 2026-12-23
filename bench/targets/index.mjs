@@ -4,6 +4,7 @@
 //   unkernel-alpine              the published package, in Chromium
 //   native-debian                the same distribution on the host CPU
 //   qemu-alpine                  the arm64 distribution with qemu-user
+//   windows-debian               the Windows build of the few same programs
 //   unkernel-alpine?cpus=1       one guest CPU
 //   unkernel-alpine?mem=1024     guest memory in MiB
 //   native-alpine?work=1.2       20% more work: the planted fault of selftest.mjs
@@ -26,14 +27,16 @@
 //   openEmpty(), reopen() a first and a second visit (check "boot")
 //   cpuUs(), limits()     CPU time and limits, without a cost for a timed run
 //   shutdown(), close()   the normal end, and the end after a fault
+//   only                  the names of the samples that have a meaning here
 //
 // ms comes from the clock of the page or of the host, never from the guest.
 import { Fake } from "./fake.mjs";
 import { Native, Qemu } from "./native.mjs";
 import { Own } from "./own.mjs";
 import { Unkernel } from "./unkernel.mjs";
+import { Windows } from "./windows.mjs";
 
-const SYSTEMS = { native: Native, qemu: Qemu, unkernel: Unkernel, own: Own, fake: Fake };
+const SYSTEMS = { native: Native, qemu: Qemu, unkernel: Unkernel, own: Own, windows: Windows, fake: Fake };
 
 export function parseSpec(text) {
 	const [name, query = ""] = text.split("?");

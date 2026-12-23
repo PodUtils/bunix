@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: 0BSD
 // A guest that uses the unkernel SDK, in Chromium. Our own runtime uses the
 // same SDK, so it is this target with another directory (see own.mjs).
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { launch } from "../lib/browser.mjs";
 import { now, sha256, sha256File, sleep } from "../lib/host.mjs";
 import { PROFILES } from "../lib/profiles.mjs";
 import { startServer } from "../lib/server.mjs";
-import { copyCold, dropCache } from "../lib/system.mjs";
+import { copyCold, dropCache, remove } from "../lib/system.mjs";
 
 const PAGE = fileURLToPath(new URL("../page/", import.meta.url));
 
@@ -29,7 +29,7 @@ export class Unkernel {
 
 	/** The hashes that identify what runs. */
 	async identify() {
-		const files = readdirSync(this.dist, { recursive: true }).filter((f) => /\.(mjs|wasm)$/.test(f)).sort();
+		const files = readdirSync(this.dist, { recursive: true }).map((f) => f.replaceAll("\\", "/")).filter((f) => /\.(mjs|wasm)$/.test(f)).sort();
 		const sums = [];
 		for (const f of files) sums.push(`${await sha256File(join(this.dist, f))}  ${f}`);
 		const sdk = sha256(sums.join("\n"));
@@ -53,7 +53,9 @@ export class Unkernel {
 			distro: this.paths.distro,
 			...(this.spec.kernel ? { kernel: `${this.paths.sdk}${this.spec.kernel}` } : {}),
 			...(tools ? { tools: this.paths.tools } : {}),
-			...(this.spec.cpus ? { cpus: Number(this.spec.cpus) } : {}),
+			// The rule of the unkernel page for the CPUs of the profile. The
+			// page cannot know them on Windows, where Chromium counts all CPUs.
+			...(this.spec.cpus || p.cpus ? { cpus: Number(this.spec.cpus ?? Math.max(1, Math.min(4, p.cpus.length >> 1))) } : {}),
 			// A memory limit does not change navigator.deviceMemory. The SDK
 			// gives 512 MiB to a guest on a device of 4 GB.
 			memoryMiB: this.spec.mem ? Number(this.spec.mem) : p.deviceMemory === 4 ? 512 : undefined,
@@ -132,9 +134,9 @@ export class Unkernel {
 		await copyCold(this.golden, dir);
 		await this.open(dir);
 	}
-	openEmpty() {
+	async openEmpty() {
 		const dir = join(this.env.runDir, "visit");
-		rmSync(dir, { recursive: true, force: true });
+		await remove(dir);
 		return this.open(dir);
 	}
 	async reopen() {
@@ -153,7 +155,7 @@ export class Unkernel {
 		if (existsSync(this.golden)) return;
 		this.env.log(`${this.spec.name}: prepare the guest`);
 		const tmp = `${this.golden}.part`;
-		rmSync(tmp, { recursive: true, force: true });
+		await remove(tmp);
 		mkdirSync(join(this.env.work, "golden"), { recursive: true });
 		const env = this.env;
 		this.env = { ...env, profile: PROFILES.P0 };

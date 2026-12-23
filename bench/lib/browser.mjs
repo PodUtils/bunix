@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: 0BSD
 // Start Chromium in its own group of processes, with a persistent profile. The
 // storage of an incognito context is in memory, so this file never makes one.
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statfsSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statfsSync } from "node:fs";
 import { join } from "node:path";
 import { Cdp } from "./cdp.mjs";
 import { sleep } from "./host.mjs";
-import { Group } from "./system.mjs";
+import { Group, browsers } from "./system.mjs";
 
 const FLAGS = [
 	"--headless=new",
@@ -19,12 +19,10 @@ const FLAGS = [
 ];
 const TMPFS = 0x01021994;
 
-/** The path of Chromium: the option, BENCH_CHROME, or the browsers of Playwright. */
+/** The path of Chromium: the option, BENCH_CHROME, or a usual place of the system. */
 export function findChrome(asked = process.env.BENCH_CHROME) {
 	if (asked) return asked;
-	const dir = process.env.PLAYWRIGHT_BROWSERS_PATH ?? join(process.env.HOME, ".cache/ms-playwright");
-	const found = (existsSync(dir) ? readdirSync(dir) : []).filter((d) => /^chromium-\d+$/.test(d)).sort().reverse()
-		.map((d) => join(dir, d, "chrome-linux64/chrome")).find(existsSync);
+	const found = browsers().find((p) => existsSync(p));
 	if (!found) throw new Error("no Chromium: use --chrome PATH or set BENCH_CHROME");
 	return found;
 }
@@ -42,7 +40,7 @@ export async function launch({ chrome, profile, dataDir, flags = [] }) {
 	group.child.stdout.resume();
 	try {
 		for (let i = 0; !existsSync(portFile) || !readFileSync(portFile, "utf8").includes("\n"); i++) {
-			if (i > 1200 || group.child.exitCode !== null) throw new Error(`Chromium did not start: ${stderr}`);
+			if (i > 1200 || group.child.exitCode !== null) throw new Error(`the browser did not start: ${stderr}`);
 			await sleep(50);
 		}
 		const [port, path] = readFileSync(portFile, "utf8").trim().split("\n");

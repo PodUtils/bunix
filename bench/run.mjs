@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: 0BSD
 // Run the benchmark. See README.md.
 import { spawn } from "node:child_process";
-import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -11,7 +11,7 @@ import { findChrome } from "./lib/browser.mjs";
 import { hostInfo, now, run } from "./lib/host.mjs";
 import { PROFILES } from "./lib/profiles.mjs";
 import { runOnce } from "./lib/runner.mjs";
-import { cleanUp, keepAway, loads, lockFile, stopAll, waitQuiet } from "./lib/system.mjs";
+import { cleanUp, keepAway, loads, lockFile, programVersion, stopAll, waitQuiet } from "./lib/system.mjs";
 import { report } from "./report.mjs";
 import { makeTarget, parseSpec } from "./targets/index.mjs";
 
@@ -19,14 +19,16 @@ const HERE = fileURLToPath(new URL(".", import.meta.url));
 export const WORK = process.env.BENCH_WORK ?? join(HERE, "../../.work/web-bench");
 
 const USAGE = `usage: node run.mjs --targets A,B[,...] [options]
-  --profile P0|P0C|P1|P2 limits of the measured group (default P0; lib/profiles.mjs)
+  --profile P0|P0C|L4|P1|P2  limits of the measured group (default P0; lib/profiles.mjs)
   --checks a,b           a part of: ${Object.keys(CHECKS).filter((k) => !CHECKS[k].hidden && !CHECKS[k].stub).join(", ")}
   --repeats N            good samples for each check and target (default 7)
   --max-extra N          more runs to replace discarded samples (default: as --repeats)
   --steal-max PERCENT    discard a sample above this steal time (default 1)
   --wait-quiet MINUTES   wait until the load is low for one minute; give up after MINUTES
   --load-limit X         "low" for --wait-quiet (default 1.5)
-  --chrome PATH          Chromium (default BENCH_CHROME, then the browsers of Playwright)
+  --references FILE      the native outputs of a session on Linux (references.json); a host
+                         without native targets needs it (default BENCH_REFERENCES)
+  --chrome PATH          the browser (default BENCH_CHROME, then lib/system.mjs browsers())
   --lock FILE            lock around each run (default BENCH_LOCK, then $BENCH_WORK/bench.lock)
   --out DIR              results (default $BENCH_WORK/results/TIME-PROFILE)
 Exit codes: 0 good, 1 fault of the harness, 2 a false output or a failed run, 64 usage.`;
@@ -35,7 +37,7 @@ const OPTIONS = {
 	targets: { type: "string" }, profile: { type: "string", default: "P0" }, checks: { type: "string" },
 	repeats: { type: "string", default: "7" }, "max-extra": { type: "string" }, "steal-max": { type: "string", default: "1" },
 	"wait-quiet": { type: "string" }, "load-limit": { type: "string", default: "1.5" },
-	chrome: { type: "string" }, lock: { type: "string" }, out: { type: "string" }, help: { type: "boolean" },
+	references: { type: "string" }, chrome: { type: "string" }, lock: { type: "string" }, out: { type: "string" }, help: { type: "boolean" },
 };
 
 async function gitState() {
@@ -61,6 +63,16 @@ async function nativeOutputs(targets, names, env, log) {
 		if (bad) throw new Error(`the native outputs: ${bad}`);
 	}
 	return references;
+}
+
+/** The tools disk of each distribution: the programs and inputs of the checks. */
+const inputsOf = (targets) => Object.fromEntries(targets.filter((t) => t.spec.system !== "fake").map((t) => [t.distro, readFileSync(join(WORK, `images/tools-${t.distro}.ext4.sha256`), "utf8").trim()]));
+
+/** The outputs of another host are good only for the same tools disk. */
+function readReferences(file, targets) {
+	const { inputs, outputs } = JSON.parse(readFileSync(file, "utf8"));
+	for (const [distro, hash] of Object.entries(inputsOf(targets))) if (inputs[distro] !== hash) throw new Error(`${file} is for another tools disk of ${distro}`);
+	return outputs;
 }
 
 /** The samples that count: not false and not discarded. */
@@ -95,7 +107,7 @@ async function measure(options, log = console.error) {
 	const chrome = systems.has("unkernel") || systems.has("own") ? findChrome(o.chrome) : null;
 	const env = {
 		work: WORK, profile, chrome, log,
-		chromeVersion: chrome && (await run(chrome, ["--version"])).stdout.trim(),
+		chromeVersion: chrome && (await programVersion(chrome)),
 		runDir: join(profile.slowDisk && real ? process.env.BENCH_SLOW_DIR : WORK, "run"),
 	};
 	// The harness and its web server do not use the CPUs of the measured group.
@@ -126,7 +138,9 @@ async function measure(options, log = console.error) {
 			await held.release();
 		}
 	};
-	const references = await locked(() => nativeOutputs(targets, names, env, log));
+	const given = o.references ?? (real ? process.env.BENCH_REFERENCES : undefined);
+	const references = given ? readReferences(given, targets) : await locked(() => nativeOutputs(targets, names, env, log));
+	writeFileSync(join(out, "references.json"), `${JSON.stringify({ inputs: inputsOf(targets), outputs: references }, null, 1)}\n`);
 
 	const records = [];
 	const one = async (target, checks, round, lockWaitMs) => {
@@ -167,6 +181,7 @@ async function measure(options, log = console.error) {
 
 /** P1 and P2 run below slowdisk.sh, which removes the devices in each case. */
 async function belowSlowDisk(profile) {
+	if (process.platform !== "linux") throw new Error("P1 and P2 need Linux: they have a slow disk and a memory limit");
 	const swap = profile.swapMax === "0" ? "0" : "4G";
 	const child = spawn(join(HERE, "slowdisk.sh"), ["run", "--swap", swap, "--", process.execPath, ...process.argv.slice(1)], { stdio: "inherit", env: { ...process.env, BENCH_WORK: WORK } });
 	for (const s of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(s, () => child.kill(s));

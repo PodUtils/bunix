@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: 0BSD
 // Memory and idle CPU. "Memory" is the footprint of all processes of the target
-// (on Linux: PSS and swap), minus that of the same browser on about:blank. RSS counts shared pages many times,
-// and the memory functions of the page do not see all wasm memory.
+// (lib/system.mjs), minus that of the same browser on about:blank. RSS counts
+// shared pages many times, and the memory functions of the page do not see all
+// wasm memory.
 import { now, sleep } from "../lib/host.mjs";
 
 const MB = 1024 * 1024;
@@ -12,7 +13,7 @@ export const IDLE_SECONDS = 30;
 export async function blank(target, withIdle) {
 	await sleep(SETTLE_MS);
 	const s = await target.stats();
-	const out = { footprint: s.footprint, processes: s.processes };
+	const out = { footprint: s.footprint, commit: s.commit, processes: s.processes };
 	if (withIdle) out.idle = await cpuShare(target);
 	return out;
 }
@@ -26,7 +27,7 @@ async function cpuShare(target) {
 
 async function point(c, id) {
 	const s = await c.target.stats();
-	await c.record(id, { unit: "MiB", value: (s.footprint - (c.blank?.footprint ?? 0)) / MB, blank: c.blank?.footprint, footprint: s.footprint, processes: s.processes, detail: s.detail });
+	await c.record(id, { unit: "MiB", value: (s.footprint - (c.blank?.footprint ?? 0)) / MB, blank: c.blank?.footprint, footprint: s.footprint, blankCommit: c.blank?.commit, commit: s.commit, processes: s.processes, detail: s.detail });
 }
 
 export async function memoryPrompt(c) {

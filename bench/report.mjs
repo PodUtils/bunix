@@ -12,7 +12,7 @@ import { readFileSync, readdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { compare, detectable, geomean, median, summary } from "./lib/stats.mjs";
+import { compare, detectable, geomean, median, quantile, summary } from "./lib/stats.mjs";
 
 const SPEED = ["shell-loop", "sort", "sha256sum", "gzip", "fs-walk", "storm", "coremark", "sqlite", "python-first"];
 
@@ -21,6 +21,7 @@ export function load(dirs) {
 }
 
 const num = (v) => {
+	if (v === Infinity) return "more than 1";
 	if (!Number.isFinite(v)) return "-";
 	const a = Math.abs(v);
 	return a >= 1000 ? v.toFixed(0) : a >= 100 ? v.toFixed(0) : a >= 10 ? v.toFixed(1) : v.toFixed(2);
@@ -74,7 +75,8 @@ function table(records, targets, base, noise) {
 		}
 		const pools = targets.map((t) => c.by[t]?.values ?? []).filter((v) => v.length >= 5);
 		const least = pools.map((v) => Math.max(detectable(v), noise[id] ?? noise.default));
-		cells.push(least.length ? `${(Math.max(...least) * 100).toFixed(0)}%` : "-");
+		const most = Math.max(...least);
+		cells.push(!least.length ? "-" : most > 1 ? "above 100%" : `${(most * 100).toFixed(0)}%`);
 		md += row(cells);
 	}
 	for (const t of others) {
@@ -86,6 +88,7 @@ function table(records, targets, base, noise) {
 
 function memoryTable(records, targets) {
 	let md = "";
+	let windows = "";
 	for (const t of targets) {
 		const mine = records.filter((r) => r.target.name === t);
 		const at = (id, f) => mine.flatMap((r) => r.samples).filter((s) => s.id === id).map(f).filter(Number.isFinite);
@@ -93,11 +96,17 @@ function memoryTable(records, targets) {
 		const whole = mine.filter((r) => r.end && !r.error && r.checks.length > 3);
 		if (!at("memory-prompt", (s) => s.footprint).length) continue;
 		const group = whole.map((r) => r.end.detail.group ?? {});
+		if (at("memory-prompt", (s) => s.commit).length) {
+			windows += row([t, mib(at("memory-prompt", (s) => s.blank)), mib(at("memory-prompt", (s) => s.footprint)), mib(at("memory-used", (s) => s.footprint)),
+				mib(at("memory-prompt", (s) => s.blankCommit)), mib(at("memory-prompt", (s) => s.commit)), mib(at("memory-used", (s) => s.commit)), mib(whole.map((r) => r.end.peak))]);
+			continue;
+		}
 		md += row([t, mib(at("memory-prompt", (s) => s.blank)), mib(at("memory-prompt", (s) => s.footprint)), mib(at("memory-used", (s) => s.footprint)),
 			mib(whole.map((r) => r.end.peak)), mib(group.map((g) => g.swapPeak ?? NaN).filter(Number.isFinite)),
 			group.length ? String(Math.max(...group.map((g) => g.events?.oom_kill ?? 0))) : "-"]);
 	}
-	return md && `\n**Memory of all processes, MiB (medians).** On Linux: PSS with the swapped pages. The peak is that of the control group, with its page cache.\n\n${head(["target", "blank browser", "at the prompt", "after the checks", "peak of the group", "peak of its swap", "OOM kills (most)"])}${md}`;
+	if (windows) return `\n**Memory of all processes, MiB (medians).** Private working set (in RAM), then private commit.\n\n${head(["target", "blank browser", "at the prompt", "after the checks", "commit: blank", "commit: prompt", "commit: after the checks", "commit: highest"])}${windows}`;
+	return md && `\n**Memory of all processes, MiB (medians).** Anonymous and shared memory (PSS) with the swapped pages, without pages of files. The peak is that of the control group, with its page cache.\n\n${head(["target", "blank browser", "at the prompt", "after the checks", "peak of the group", "peak of its swap", "OOM kills (most)"])}${md}`;
 }
 
 export function report(records, { base, noise = { default: 0.05 } } = {}) {
@@ -117,8 +126,13 @@ export function report(records, { base, noise = { default: 0.05 } } = {}) {
 		const noises = rs.flatMap((r) => r.samples).map((s) => s.noise).filter(Boolean);
 		md += `## ${key}\n\n${rs[0].limits.title}. Sessions: ${[...new Set(rs.map((r) => r.session))].join(", ")}. Runs: ${rs.length}. `;
 		md += `Harness ${[...new Set(rs.map((r) => `${short(r.harness.commit)}${r.harness.dirty ? " with local changes" : ""}`))].join(", ")}. `;
-		md += `Load of the host: ${range(rs.flatMap((r) => [r.loadBefore[0], r.loadAfter[0]]))}. `;
-		if (noises.length) md += `CPUs used by other programs: median ${num(median(noises.map((n) => n.foreignCpus ?? 0)))}, most ${num(Math.max(...noises.map((n) => n.foreignCpus ?? 0)))}. Steal time: median ${num(100 * median(noises.map((n) => n.steal ?? 0)))}%, limit ${rs[0].stealMax}%. `;
+		const load = rs.flatMap((r) => [r.loadBefore[0], r.loadAfter[0]]).filter((v) => v !== null);
+		if (load.length) md += `Load of the host: ${range(load)}. `;
+		if (noises.length) md += `CPUs used by other programs: median ${num(median(noises.map((n) => n.foreignCpus ?? 0)))}, most ${num(Math.max(...noises.map((n) => n.foreignCpus ?? 0)))}. `;
+		const steal = noises.map((n) => n.steal).filter((v) => v !== null && v !== undefined);
+		if (steal.length) md += `Steal time: median ${num(100 * median(steal))}%, highest ${num(100 * Math.max(...steal))}%, limit ${rs[0].stealMax}%. `;
+		const spin = noises.flatMap((n) => n.spinUs ?? []);
+		if (spin.length) md += `Fixed loop on the measured CPUs: median ${num(median(spin) / 1000)} ms, quartiles ${num(quantile(spin, 0.25) / 1000)} to ${num(quantile(spin, 0.75) / 1000)}, highest ${num(Math.max(...spin) / 1000)}. `;
 		if (rs.some((r) => r.quiet === false)) md += "**NOISY: the host did not become quiet before this session.** ";
 		md += "\n\n";
 		for (const t of ordered) {

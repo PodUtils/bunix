@@ -24,16 +24,18 @@ class Context {
 		return r;
 	}
 
-	#watch() {
-		const stop = watch(this.options.profile.cpus, () => this.target.cpuUs?.() ?? 0);
-		return () => ({ ...stop(), ...this.target.fakeNoise?.() });
+	async #watch() {
+		const stop = await watch(this.options.profile.cpus, () => this.target.cpuUs?.() ?? 0);
+		return async () => ({ ...(await stop()), ...this.target.fakeNoise?.() });
 	}
 
 	/** Time one command. A sample with a false output never enters the statistics. */
 	async timed(id, cmd, { unit = "ms", value = (ms) => ms, verify, out = (s) => s, check, extra, timeoutMs } = {}) {
-		const stop = this.#watch();
+		// A target can leave out checks that have no meaning for it.
+		if (this.target.only && !this.target.only.includes(id)) return;
+		const stop = await this.#watch();
 		const r = await this.target.exec(cmd, timeoutMs);
-		const noise = stop();
+		const noise = await stop();
 		const sample = { id, group: this.group, unit, value: value(r.ms), ms: r.ms, hostMs: r.hostMs, exit: r.exit, noise };
 		if (extra) Object.assign(sample, extra(r.ms));
 		let text = out(r.stdout);
@@ -67,9 +69,9 @@ async function visits(target, c, name) {
 	for (const id of ["boot-first-visit", "boot-second-visit"]) {
 		await (id === "boot-first-visit" ? target.openEmpty() : target.reopen());
 		await sleep(1000);
-		const stop = watch(c.options.profile.cpus, () => target.cpuUs?.() ?? 0);
+		const stop = await watch(c.options.profile.cpus, () => target.cpuUs?.() ?? 0);
 		const b = await target.boot();
-		await c.record(id, { unit: "ms", value: b.ms, hostMs: b.hostMs, marks: b.marks, downloadBytes: b.downloadBytes, noise: stop(), limits: target.limits?.() });
+		await c.record(id, { unit: "ms", value: b.ms, hostMs: b.hostMs, marks: b.marks, downloadBytes: b.downloadBytes, noise: await stop(), limits: await target.limits?.() });
 		await target.shutdown();
 	}
 }
@@ -113,7 +115,7 @@ export async function runOnce(target, names, options) {
 		result.error = e.message;
 		result.console = await Promise.race([target.browser?.page.evaluate("bench.console()", 3000).catch(() => null), sleep(3500)]).catch(() => null);
 		c.log(`  ERROR ${e.message}`);
-		result.limits = target.limits?.();
+		result.limits = await Promise.resolve().then(() => target.limits?.()).catch(() => null);
 		await target.close?.({ kill: true }).catch((x) => (result.closeError = x.message));
 	}
 	result.seconds = (now() - t0) / 1000;

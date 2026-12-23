@@ -83,6 +83,21 @@ for arch in x86_64 aarch64; do
 		src/sqlite/speedtest1.c src/sqlite/sqlite3.c
 done
 
+# The same source, compiler and flags for the target "windows".
+for p in coremark speedtest1; do
+	[ ! -f "bin/windows/$p.exe" ] || continue
+	mkdir -p bin/windows
+	say "build bin/windows/$p.exe"
+	c=src/coremark
+	if [ $p = coremark ]; then
+		args=("-I$c" "-I$c/posix" -DPERFORMANCE_RUN=1 -DITERATIONS=0 "-DFLAGS_STR=\"$FLAGS\"" "$c"/core_{list_join,main,matrix,state,util}.c "$c/posix/core_portme.c")
+	else
+		args=(-Isrc/sqlite -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION src/sqlite/speedtest1.c src/sqlite/sqlite3.c)
+	fi
+	# shellcheck disable=SC2086
+	zig/zig cc -target x86_64-windows-gnu $FLAGS -s "${args[@]}" -o "bin/windows/$p.exe"
+done
+
 # --- The inputs. -----------------------------------------------------------
 node=${NODE:-node}
 "$node" "$here/inputs.mjs" inputs

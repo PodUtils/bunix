@@ -59,7 +59,8 @@ async function shell(c) {
 	await c.exec(`cat ${B}/lines.txt ${B}/data.txt ${B}/zip.txt >/dev/null; find ${B}/tree | wc -l; sha256sum </dev/null; sort </dev/null; gzip </dev/null | wc -c`);
 	await c.timed("shell-loop", `i=0; while [ $i -lt ${n} ]; do i=$((i+1)); done; echo $i`, { check: (s) => s === `${n}\n` });
 	await c.timed("sort", `sort ${B}/lines.txt >/tmp/sorted`, { verify: "sha256sum </tmp/sorted; rm /tmp/sorted" });
-	await c.timed("sha256sum", `sha256sum <${B}/data.txt`);
+	// GNU on Windows writes " *-" after the hash, and the others "  -".
+	await c.timed("sha256sum", `sha256sum <${B}/data.txt`, { out: (s) => s.slice(0, 64) });
 	await c.timed("gzip", `gzip -c ${B}/zip.txt >/tmp/z.gz`, { verify: "gzip -dc /tmp/z.gz | sha256sum; rm /tmp/z.gz" });
 	await c.timed("fs-walk", `for i in 1 2 3 4 5; do find ${B}/tree | wc -l; done`);
 }

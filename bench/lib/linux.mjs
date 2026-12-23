@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: 0BSD
 // lib/system.mjs for Linux: control groups (version 2), /proc and flock.
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { cpus as osCpus, loadavg } from "node:os";
+import { join } from "node:path";
 import { now, run, sleep } from "./host.mjs";
 
 export const loads = loadavg;
@@ -26,12 +27,12 @@ function cpuTicks(cpuList) {
  * CPUs of the group. One tick is below the resolution, so it is not counted.
  * foreignCpus: the CPU time of other programs on these CPUs, in CPUs.
  */
-export function watch(cpuList, ownCpuUs) {
+export async function watch(cpuList, ownCpuUs) {
 	const t0 = now();
 	const a = cpuTicks(cpuList);
 	const own0 = ownCpuUs();
 	const self0 = process.cpuUsage();
-	return () => {
+	return async () => {
 		const b = cpuTicks(cpuList);
 		const seconds = (now() - t0) / 1000;
 		const busy = b.busy - a.busy;
@@ -89,13 +90,16 @@ const read = (path) => {
 const table = (text) => Object.fromEntries((text ?? "").split("\n").filter(Boolean).map((l) => l.split(" ")).map(([k, v]) => [k, Number(v)]));
 
 /**
- * PSS of the processes, in bytes. Only root can read a renderer in the sandbox,
+ * PSS of the processes, in bytes, in three parts. fileBytes are pages of files,
+ * such as the program of the browser. They are not in the footprint: other
+ * processes on the host that use the same file make this part smaller, and the
+ * host can drop these pages. Only root can read a renderer in the sandbox,
  * so sudo reads the files. A process that ends during the read is left out.
  */
 async function pss(pids) {
 	const script = 'for p in "$@"; do [ -r /proc/$p/smaps_rollup ] || continue; echo "P $p $(tr "\\0" " " </proc/$p/cmdline | grep -o -- "--type=[a-z-]*" | head -n 1)"; cat /proc/$p/smaps_rollup 2>/dev/null; done; true';
 	const { stdout } = await run("sudo", ["-n", "sh", "-c", script, "sh", ...pids.map(String)]);
-	const out = { pss: 0, swapPss: 0, rss: 0, processes: 0, byType: {} };
+	const out = { pss: 0, own: 0, fileBytes: 0, swapPss: 0, rss: 0, processes: 0, byType: {} };
 	let type = "";
 	for (const line of stdout.split("\n")) {
 		const p = /^P \d+ (?:--type=)?(.*)$/.exec(line);
@@ -104,13 +108,15 @@ async function pss(pids) {
 			out.processes++;
 			continue;
 		}
-		const m = /^(Rss|Pss|SwapPss):\s+(\d+) kB$/.exec(line);
+		const m = /^(Rss|Pss|Pss_Anon|Pss_Shmem|Pss_File|SwapPss):\s+(\d+) kB$/.exec(line);
 		if (!m) continue;
 		const bytes = Number(m[2]) * 1024;
 		if (m[1] === "Rss") out.rss += bytes;
-		else if (m[1] === "SwapPss") out.swapPss += bytes;
+		else if (m[1] === "Pss") out.pss += bytes;
+		else if (m[1] === "Pss_File") out.fileBytes += bytes;
 		else {
-			out.pss += bytes;
+			if (m[1] === "SwapPss") out.swapPss += bytes;
+			out.own += bytes;
 			out.byType[type] = (out.byType[type] ?? 0) + bytes;
 		}
 	}
@@ -189,7 +195,7 @@ export class Group {
 	async usage() {
 		const p = await pss(this.pids());
 		const group = this.limits();
-		return { footprint: p.pss + p.swapPss, processes: p.processes, cpuUs: this.cpuUs(), peak: group.peak, detail: { ...p, group } };
+		return { footprint: p.own, processes: p.processes, cpuUs: this.cpuUs(), peak: group.peak, detail: { ...p, group } };
 	}
 
 	async stop(graceMs = 0) {
@@ -229,4 +235,11 @@ for d, _, names in os.walk(sys.argv[1]):
 `;
 	await sudo(root, ["sync", "-f", dir]);
 	await sudo(root, ["python3", "-I", "-c", py, dir]);
+}
+
+export const programVersion = async (path) => (await run(path, ["--version"])).stdout.trim();
+
+export function browsers() {
+	const dir = process.env.PLAYWRIGHT_BROWSERS_PATH ?? join(process.env.HOME, ".cache/ms-playwright");
+	return (existsSync(dir) ? readdirSync(dir) : []).filter((d) => /^chromium-\d+$/.test(d)).sort().reverse().map((d) => join(dir, d, "chrome-linux64/chrome"));
 }

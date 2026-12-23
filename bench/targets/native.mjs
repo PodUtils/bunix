@@ -12,24 +12,17 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { now, sha256File } from "../lib/host.mjs";
-import { Group, copyCold, remove } from "../lib/system.mjs";
+import { sha256File } from "../lib/host.mjs";
+import { copyCold, remove } from "../lib/system.mjs";
+import { Shell, agent } from "./shell.mjs";
 
 const ENTER = fileURLToPath(new URL("../tools/enter.sh", import.meta.url));
-/**
- * The agent is one shell that starts one shell for each command, as the
- * terminal server of the guest does. It sends the exit code first, so that the
- * time does not contain the copy of the output.
- */
-const AGENT = `while IFS= read -r c; do
-sh -c "$c" </dev/null >/run/.o 2>/run/.e
-echo "@X $?"; cat /run/.o; echo "@E"; cat /run/.e; echo "@Z"
-done`;
 
-export class Native {
+export class Native extends Shell {
 	constructor(spec, env, { arch = "x86_64", qemu = "-" } = {}) {
-		Object.assign(this, { spec, env, arch, qemu });
-		this.distro = spec.distro;
+		super(spec, env);
+		Object.assign(this, { arch, qemu });
+		if (process.platform !== "linux") throw new Error(`${spec.name} needs a Linux host`);
 	}
 
 	get root() {
@@ -42,68 +35,12 @@ export class Native {
 		return this.ids;
 	}
 
-	async prepare() {} // tools/setup.sh made the root
-
 	async openPrepared() {
 		mkdirSync(this.env.runDir, { recursive: true });
 		this.dir = join(this.env.runDir, "root");
 		await copyCold(this.root, this.dir, { root: true });
-		this.group = new Group(this.env.profile, { root: true });
-		this.text = "";
-		this.waiters = [];
-		this.ended = false;
-		await this.group.start(["sh", ENTER, this.dir, this.qemu, "-", "/bin/sh", "-c", AGENT], { stdio: ["pipe", "pipe", "inherit"] });
-		this.group.child.stdout.on("data", (b) => {
-			this.text += b;
-			this.waiters.forEach((f) => f());
-		});
-		this.group.exited.then(() => {
-			this.ended = true;
-			this.waiters.forEach((f) => f());
-		});
+		await this.startShell(["sh", ENTER, this.dir, this.qemu, "-", "/bin/sh", "-c", agent("/run")], { root: true });
 	}
-
-	async boot() {
-		const r = await this.exec("echo ok-$((6*7))");
-		if (r.stdout !== "ok-42\n") throw new Error(`the first command gave ${JSON.stringify(r)}`);
-		return { ms: null, cpus: this.env.profile.cpus?.length ?? null };
-	}
-
-	#until(pattern, timeoutMs) {
-		return new Promise((ok, bad) => {
-			let timer;
-			const end = (f, v) => {
-				clearTimeout(timer);
-				this.waiters = this.waiters.filter((w) => w !== look);
-				f(v);
-			};
-			const look = () => {
-				const at = now();
-				const m = pattern.exec(this.text);
-				if (m) end(ok, { m, at });
-				else if (this.ended) end(bad, new Error(`the shell of ${this.spec.name} ended`));
-			};
-			timer = setTimeout(() => end(bad, new Error(`no answer in ${timeoutMs} ms`)), timeoutMs);
-			this.waiters.push(look);
-			look();
-		});
-	}
-
-	async exec(cmd, timeoutMs = 240_000) {
-		if (cmd.includes("\n")) throw new Error("a command has one line");
-		this.text = "";
-		const t0 = now();
-		this.group.child.stdin.write(`cd /; ${cmd}\n`);
-		const { m, at } = await this.#until(/^@X (\d+)\n/, timeoutMs);
-		await this.#until(/@Z\n$/, 30_000);
-		const body = this.text.slice(m[0].length, -"@Z\n".length);
-		const cut = body.lastIndexOf("@E\n");
-		return { ms: at - t0, hostMs: at - t0, exit: Number(m[1]), stdout: body.slice(0, cut), stderr: body.slice(cut + 3) };
-	}
-
-	stats = () => this.group.usage();
-	cpuUs = () => this.group?.cpuUs() ?? 0;
-	limits = () => this.group?.limits();
 
 	async shutdown() {
 		this.group.child.stdin.end();

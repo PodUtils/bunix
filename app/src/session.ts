@@ -434,8 +434,11 @@ export class Session extends EventTarget {
 	async saveTo(o: SaveOrder): Promise<void> {
 		// A file without the newest work would not be what the page then calls saved.
 		await this.#live().sync();
-		await this.#live().ask("save-to", o);
+		await this.work("save-to", o);
 	}
+
+	/** A long operation of the worker. No save of the machine comes between, because after it another worker can go on. */
+	readonly work = (op: string, arg: unknown): Promise<unknown> => this.#serial(() => this.#live().ask(op, arg));
 
 	// --- orders of the user --------------------------------------------------------------
 

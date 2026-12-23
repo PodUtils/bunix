@@ -27,6 +27,8 @@ import { copyFolder, userDir } from "./user-files.ts";
 
 /** Between two looks for a file that is away. */
 const LOOK_MS = 2000;
+/** The longest time that a copy keeps the machine in this worker. */
+const BUSY_MS = 15 * 60_000;
 
 /** What a saved machine knows about its folders, by their ids. */
 interface Saved {
@@ -270,18 +272,29 @@ export class MachineStorage {
 
 	// --- the copy in a folder ------------------------------------------------------------------
 
+	/** The machine does not move to another worker during this work, but not for ever: a drive can hang. */
+	async #busy<T>(work: () => Promise<T>): Promise<T> {
+		const p = work();
+		void this.#vm?.session(() => Promise.race([p.then(() => {}, () => {}), new Promise<void>((f) => setTimeout(f, BUSY_MS))]));
+		return p;
+	}
+
 	#setCopy(o: CopyOrder | null): void {
 		// The end of an update to the folder before is of no use, and says nothing about this one.
 		this.#copyEnds.abort(new CodedError("save-cancelled", "another folder"));
 		const { signal } = this.#copyEnds = new AbortController(), known: Known = new Map(), pause = () => new Promise<void>((f) => setTimeout(f, 5));
 		let yes = o?.replace;
+		const old = this.#copy;
 		this.#copy = o && new CopyKeeper(async () => {
+			// It can be in its last step.
+			await old?.ended;
+			signal.throwIfAborted();
 			const t0 = performance.now(), say = (n: Omit<Note & { what: "copy" }, "what" | "to">) => { if (!signal.aborted) this.#say({ what: "copy", to: o.id, ...n }); }, replace = yes;
 			yes = undefined;
 			say({ state: "works", saved: null });
 			try {
 				const dir = await o.dir.getDirectoryHandle(copyFolder(this.#machine), { create: true });
-				const r = await updateCopy(userDir(dir), this.#top, { about: o.about, replace, known, pause, signal });
+				const r = await this.#busy(() => updateCopy(userDir(dir), this.#top, { about: o.about, replace, known, pause, signal }));
 				say({ state: "done", saved: r.saved, bytes: r.bytes, ms: Math.round(performance.now() - t0) });
 			} catch (e) {
 				say({ state: "failed", saved: null, error: plain(e), ...(e instanceof OtherCopyError ? { disk: e.disk } : {}) });

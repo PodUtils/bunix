@@ -264,16 +264,17 @@ export class Machine extends EventTarget {
 
 	#ended(w: Worker, why: Fault): void {
 		if (w !== this.#worker) return;
-		this.#drop();
-		for (const c of this.#calls.values()) c.reject(asError(why));
-		this.#calls.clear();
+		this.#drop(why);
 		this.#set("off");
 	}
 
 	/** End the worker. This gives the guest's memory back to the system. */
-	#drop(): void {
+	#drop(why: Fault = { code: "worker-failed", detail: "the machine went on in another worker" }): void {
 		this.#worker?.terminate();
 		this.#worker = null;
+		// Nobody answers these any more.
+		for (const c of this.#calls.values()) c.reject(asError(why));
+		this.#calls.clear();
 	}
 
 	#call<T>(op: (ToVm & { t: "call" })["op"], arg?: unknown, transfer: Transferable[] = []): Promise<T> {

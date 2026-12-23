@@ -217,12 +217,13 @@ export const openCopy = (app: App, given?: FileSystemDirectoryHandle): Promise<v
 		const got = await navigator.locks.request(lockName(id), () => app.content.hold(async () => {
 			const newest = app.newest ??= await app.content.release(app.site.release), f = await releaseFor(about, newest, app.content);
 			if (!f) return false;
-			const image = part(f.release, f.release.systems[f.system]!.image), { machine, saved } = about;
-			const record = await app.machines.create({ id, ...f, memoryMiB: memoryOf(machine.memoryMiB), parent: { machine: machine.id, saved } });
+			const image = part(f.release, f.release.systems[f.system]!.image), { machine } = about;
+			const record = await app.machines.create({ id, ...f, memoryMiB: memoryOf(machine.memoryMiB), parent: { machine: machine.id, saved: all[i]!.saved } });
 			try {
 				const s = await onFiles(app.base, { t: "unfold", dir, at, to: id, image }, tell, stop.signal);
 				if (s.older) older = s.saved;
-				await app.machines.made(record);
+				// All that the record says is from the state that is here.
+				await app.machines.made({ ...record, memoryMiB: memoryOf(s.about.machine.memoryMiB), parent: { machine: s.about.machine.id, saved: s.saved } });
 				return true;
 			} catch (e) {
 				await app.machines.remove(id).catch(() => {});

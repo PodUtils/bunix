@@ -23,6 +23,8 @@ export interface Waiting {
 	name: string;
 	handle: FileHandle | DirHandle;
 	write: boolean;
+	/** Of the choice of a folder for the copy. */
+	id?: string;
 }
 
 /** Another machine, or nobody, has this name in Linux. */
@@ -117,7 +119,7 @@ export class StoragePage extends EventTarget {
 		const get = async <T extends FileHandle | DirHandle>(what: HandleName, name: string, write: boolean): Promise<T | null> => {
 			const handle = await handleOf<T>(r.id, what);
 			if (!handle || await allowed(handle, write)) return handle;
-			waiting.push({ what, name, handle, write });
+			waiting.push({ what, name, handle, write, ...(what === "copy" ? { id: c.copy!.id } : {}) });
 			return null;
 		};
 		const base = c.base ? this.#trial ?? await get<FileHandle>("base", c.base.name, false) : null, copy = c.copy ? await get<DirHandle>("copy", c.copy.folder, true) : null;
@@ -155,7 +157,7 @@ export class StoragePage extends EventTarget {
 
 	async #connect(w: Waiting): Promise<void> {
 		if (w.what === "base") return this.#ask("storage-base", w.handle as FileHandle);
-		if (w.what === "copy") return this.#copyTo(this.choice.copy!.id, w.handle as DirHandle);
+		if (w.what === "copy") return w.id === this.choice.copy?.id ? this.#copyTo(w.id!, w.handle as DirHandle) : undefined;
 		const f = this.choice.folders?.find((x) => `folder/${x.id}` === w.what);
 		if (f) await this.#folderTo({ ...f, dir: w.handle as DirHandle });
 	}
@@ -230,7 +232,7 @@ export class StoragePage extends EventTarget {
 	async saveOver(): Promise<boolean> {
 		const s = this.session!, { base } = this.choice, file = await handleOf<FileHandle>(s.record.id, "base");
 		if (!base || !file || !await askFor(file, true)) return false;
-		await this.#ask("storage-save-over", { file, about: this.about(s.record, s.release), whole: base.whole });
+		await s.work("storage-save-over", { file, about: this.about(s.record, s.release), whole: base.whole } satisfies StorageCalls["storage-save-over"]["arg"]);
 		return true;
 	}
 
@@ -246,6 +248,7 @@ export class StoragePage extends EventTarget {
 
 	/** Linux does not see the folder any more. The files on the PC stay. */
 	async dropFolder(id: string): Promise<void> {
+		this.waiting = this.waiting.filter((w) => w.what !== `folder/${id}`);
 		await this.#ask("storage-folder-off", id);
 		this.#order!.folders = this.#order!.folders.filter((f) => f.id !== id);
 		await this.#save({ folders: (this.choice.folders ?? []).filter((f) => f.id !== id) });
@@ -257,6 +260,8 @@ export class StoragePage extends EventTarget {
 
 	async setCopy(dir: DirHandle): Promise<void> {
 		const id = newId().slice(0, 12);
+		// The folder before waits for nothing any more.
+		this.waiting = this.waiting.filter((w) => w.what !== "copy");
 		await keepHandle(this.record!.id, "copy", dir);
 		await this.#save({ copy: { id, folder: dir.name, saved: null } });
 		this.notes.delete("copy");
@@ -271,6 +276,7 @@ export class StoragePage extends EventTarget {
 
 	/** Make no more copies. The one in the folder stays. */
 	async dropCopy(): Promise<void> {
+		this.waiting = this.waiting.filter((w) => w.what !== "copy");
 		await this.#copyTo("", null);
 		await this.#save({ copy: null });
 		await dropHandle(this.record!.id, "copy");

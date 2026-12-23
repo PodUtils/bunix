@@ -64,8 +64,8 @@ export interface FilesAnswer {
 	write: { complete: boolean };
 	place: { complete: boolean };
 	find: FoundCopy[];
-	/** The time of the state that was good. `older`: the newest one was not. */
-	unfold: { saved: number; older: boolean };
+	/** The state that was good. `older`: the newest one was not. */
+	unfold: { about: About; saved: number; older: boolean };
 }
 export type FilesReport =
 	| { t: "progress"; done: number; all: number }
@@ -152,13 +152,13 @@ async function find(dir: FileSystemDirectoryHandle): Promise<FoundCopy[]> {
 	return out.sort((a, b) => b.saved - a.saved);
 }
 
-async function unfold(o: FilesOrder & { t: "unfold" }): Promise<{ saved: number; older: boolean }> {
+async function unfold(o: FilesOrder & { t: "unfold" }): Promise<FilesAnswer["unfold"]> {
 	const { to, image, at } = o, ref = diskRef(to), dir = at ? await o.dir.getDirectoryHandle(at) : o.dir, home = await diskHome(ref, { create: true });
 	const s = await stageCopy(home, ref, userDir(dir), (done, all) => (say ??= progress(all))(done));
 	// Only the disk itself says which image it lies on.
 	if (imageOf(s.index.disk.identity) !== image.digest) throw new CodedError("disk-other", "the disk lies on another image than the copy says");
 	await switchDisk(home, ref, s.dir);
-	return { saved: s.index.saved, older: s.older };
+	return { about: readAbout(s.index.about), saved: s.index.saved, older: s.older };
 }
 let say: ((done: number) => void) | null = null;
 

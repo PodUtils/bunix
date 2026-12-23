@@ -113,7 +113,7 @@ const EN = {
 		baseLost: "Linux waits: the browser cannot read the file that it runs from. Connect the drive again. Linux then goes on by itself, and nothing is lost.",
 		baseChanged: "Linux waits: the file that it runs from was changed, or another file is in its place. Put the right file back. Linux then goes on by itself.",
 		baseDamaged: "Linux waits: a part of the file that it runs from is damaged.",
-		baseChoice: "If you have a good copy of this file, put it in its place and click \"Try again\". Or go on without the damaged part: programs that need it get an error, and all other files work. Then save your files to another place, and check the drive.",
+		baseChoice: "If you have a good copy of this file, put it in its place and click \"Try again\". Or go on without it: programs that need this part, or another damaged part of the file, get an error, and all other files work. Then save your files to another place, and check the drive.",
 		goOnWithout: "Go on without it",
 
 		noPicker: "This browser does not let a page use folders of the PC. Edge and Chrome do. In Brave, the setting brave://flags/#file-system-access-api turns it on. \"Save to a file\" works in each browser.",

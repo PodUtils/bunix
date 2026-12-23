@@ -158,7 +158,8 @@ export function machineHooks(onForce: () => void = () => {}): VmHooks & { call: 
 		async call(vm, op, arg) {
 			if (storage && op.startsWith("storage-")) return storage.call(op, arg);
 			if (op !== "save-to" || !data) throw new CodedError("protocol", `unknown call ${op}`);
-			await saveTo(arg as SaveOrder, data.disk, vm.image, (done, all) => tell({ t: "saving", done, all }));
+			const { disk } = data;
+			await vm.session(() => saveTo(arg as SaveOrder, disk, vm.image, (done, all) => tell({ t: "saving", done, all })));
 		},
 		imageSource(cfg) {
 			const { image, places } = cfg.extra as Extra, file = new PartsFile(image, places);

@@ -3,7 +3,7 @@
 // file. The page gets the handle from a dropped folder, because a headless
 // browser has no picker; all other steps go through the dialogs.
 //
-//   node app/test/storage/in-place.ts [MIB]     MIB of data in the machine
+//   node app/test/storage/in-place.ts [MIB [measure]]     MIB of data in the machine
 
 import assert from "node:assert/strict";
 import { copyFileSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
@@ -62,14 +62,16 @@ try {
 		t0 = Date.now();
 		await t.p.click("#open-ok");
 		await other(before);
-		const up = Date.now() - t0, used = await changes();
+		const up = Date.now() - t0, used = await changes(), start = await page<number>("bunix.session.readyMs");
 		const t1 = Date.now();
 		await t.must("cat /home/user/big > /dev/null", "root", 170_000);
 		const first = Date.now() - t1;
 		assert.equal(await sum(), want, how);
-		say(`${how}: ${up} ms from the click to an answer of Linux; ${(used / MiB).toFixed(0)} MiB in the browser; first read of ${data} MiB: ${first} ms (${(data * 1000 / first).toFixed(0)} MiB/s)`);
+		say(`${how}: ${up} ms from the click to an answer of Linux, of them ${Math.round(start)} ms for the start; ${(used / MiB).toFixed(0)} MiB in the browser; first read of ${data} MiB: ${first} ms (${(data * 1000 / first).toFixed(0)} MiB/s)`);
 	}
 	assert.notEqual(await page("bunix.session.record.id"), id);
+	// Only the numbers: a large machine needs much space for the rest.
+	if (process.argv[3] === "measure") throw "measured";
 
 	// The drive goes away while Linux reads. It waits, and then it goes on.
 	await t.must("cd /home/user; echo two > new; sync; echo 3 > /proc/sys/vm/drop_caches");
@@ -156,7 +158,7 @@ try {
 	say("after a start: all there");
 	console.log("ok");
 } catch (e) {
-	process.exitCode = 1;
+	if (e !== "measured") process.exitCode = 1;
 	console.log(`FAILED: ${(e as Error).stack}`);
 	console.log(await t?.report().then((r) => `${r.view}\n${r.log.slice(-25).join("\n")}`, String), await text("problem-list").catch(() => ""), b?.console.slice(-10).join("\n"));
 	await t?.p.screenshot({ path: `${dir}.png` }).catch(() => {});

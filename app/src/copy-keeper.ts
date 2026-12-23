@@ -40,6 +40,11 @@ export class CopyKeeper {
 		this.#now = now;
 	}
 
+	/** The updates that were asked for so far have ended, well or not. */
+	get ended(): Promise<void> {
+		return this.#queue;
+	}
+
 	/** Look if it is time. Call it each second. */
 	look(): void {
 		const now = this.#now(), n = this.#writes(), t = this.#times;

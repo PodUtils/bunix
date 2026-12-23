@@ -76,8 +76,6 @@ export interface CopyIndex {
 	refuse: number;
 	/** The moment whose content this is, in ms since the epoch. */
 	saved: number;
-	/** The disk whose copy this one replaced, with a yes of the user. What is left of that copy can go. */
-	replaced?: string;
 	/** What the caller wants to know about the machine. */
 	about: unknown;
 	disk: { id: string; line: number; uid: string; size: number; segment: number; identity: string; refuse: number; point: Point };
@@ -111,6 +109,8 @@ export class ForeignFileError extends Error {
 const INDEX = ["index-a.json", "index-b.json"] as const, OURS = /^(?:seg-([0-9a-f]{16})-\d+-\d+-\d+|ckpt-([0-9a-f]{16}))-(\d+)-[0-9a-f]{8}\.bin$/, FIRST = "bunix copy ";
 /** A drive has the files of an update after this time (ms). */
 const SETTLED = 60_000;
+/** Bytes of an index: enough for the files of a disk of 1 TB. */
+const INDEX_MOST = 64 << 20;
 const STEP = 1048576;
 
 const enc = new TextEncoder(), dec = new TextDecoder();
@@ -156,7 +156,9 @@ function isIndex(x: CopyIndex): boolean {
 }
 
 async function readSlot(dir: UserDir, name: string): Promise<Slot> {
-	const size = await dir.size(name), raw = size === null ? null : await dir.read(name, 0, size);
+	const size = await dir.size(name);
+	if (size !== null && size > INDEX_MOST) throw new ForeignFileError(`${name} in the folder is too large for an index`);
+	const raw = size === null ? null : await dir.read(name, 0, size);
 	if (!raw?.some((b) => b)) return { name, raw, index: null };
 	const text = dec.decode(raw), cut = text.indexOf("\n"), json = text.slice(cut + 1);
 	if (!text.startsWith(FIRST)) throw new ForeignFileError(`${name} in the folder is not from this program`);
@@ -235,7 +237,9 @@ export async function updateCopy(dir: UserDir, d: SegDisk, o: UpdateOptions): Pr
 	if (d.super.refuse) throw new Error(`${d.name}: a disk that needs another file cannot be copied without it`);
 	const slots = await Promise.all(INDEX.map((n) => readSlot(dir, n))), states = slots.filter((s): s is Slot & { index: CopyIndex } => !!s.index).sort((a, b) => b.index.seq - a.index.seq);
 	const mine = states.find((s) => s.index.disk.id === id)?.index, others = states.map((s) => s.index).filter((x) => x.disk.id !== id);
-	for (const x of others) if (x.disk.id !== o.replace && x.disk.id !== mine?.replaced) throw new OtherCopyError(`the folder has the copy of the disk ${x.disk.id}`, x.disk.id);
+	// A drive that lost power can leave an index of zeros. Where nothing else is from this disk, such a file is not from it either.
+	if (!states.length && slots.some((s) => s.raw && !s.raw.some((b) => b)) && !(await dir.list()).some((n) => n.includes(mark))) throw new ForeignFileError("an index in the folder is empty, and nothing there is from this disk");
+	for (const x of others) if (x.disk.id !== o.replace) throw new OtherCopyError(`the folder has the copy of the disk ${x.disk.id}`, x.disk.id);
 
 	const table: { n: number; born: number; used: number }[] = [];
 	let ckpt = new Uint8Array(0), saved = 0;
@@ -250,11 +254,11 @@ export async function updateCopy(dir: UserDir, d: SegDisk, o: UpdateOptions): Pr
 	});
 	const made: string[] = [], good = new Set<string>();
 	let last = false;
-	/** Whether the folder has this file with the right content. */
-	const isGood = async (p: Part): Promise<boolean> => {
+	/** Whether the folder has this file with the right content. `again`: read it, whatever is known. */
+	const isGood = async (p: Part, again = false): Promise<boolean> => {
 		if (good.has(p.file)) return true;
 		const time = await dir.time?.(p.file) ?? null;
-		if (time === null || known?.get(p.file) !== time || await dir.size(p.file) !== p.bytes) {
+		if (again || time === null || known?.get(p.file) !== time || await dir.size(p.file) !== p.bytes) {
 			try {
 				for await (const _ of checked(dir, p.file, p.bytes, p.hash)) {
 					signal?.throwIfAborted();
@@ -269,12 +273,14 @@ export async function updateCopy(dir: UserDir, d: SegDisk, o: UpdateOptions): Pr
 		good.add(p.file);
 		return true;
 	}, isWhole = async (x: CopyIndex): Promise<boolean> => {
+		// What only this state has is always read: the other state goes when this one is good.
+		const others = new Set(states.filter((s) => s.index !== x).flatMap((s) => partsOf(s.index).map((p) => p.file)));
 		let ok = true;
-		for (const p of partsOf(x)) ok = await isGood(p) && ok;
+		for (const p of partsOf(x)) ok = await isGood(p, !others.has(p.file)) && ok;
 		return ok;
-	};
+	}, before = onWay.get(dir), me = { seq: 0, at: "" };
 	try {
-		const { super: sup, line } = d.store, seq = (states[0]?.index.seq ?? 0) + 1, tail = `${seq}-${hex(crypto.getRandomValues(new Uint8Array(4)))}.bin`;
+		const { super: sup, line } = d.store, seq = Math.max(states[0]?.index.seq ?? 0, before?.seq ?? 0) + 1, tail = `${seq}-${hex(crypto.getRandomValues(new Uint8Array(4)))}.bin`;
 		// The state that stays until the new one is proven.
 		let stays: Slot | null = null;
 		for (const s of states) {
@@ -314,12 +320,15 @@ export async function updateCopy(dir: UserDir, d: SegDisk, o: UpdateOptions): Pr
 		await put(file, one(ckpt));
 		const next: CopyIndex = {
 			seq, version: VERSION, refuse: 0, saved, about: o.about, ckpt: { file, bytes: ckpt.length, hash: await hashOf(ckpt) }, segments: segments.filter((s) => s.pieces.length),
-			disk: { id, line, uid: sup.uid, size: sup.size, segment: sup.segment, identity: sup.identity, refuse: sup.refuse, point: f.point }, ...(others[0] ? { replaced: others[0].disk.id } : {}),
+			disk: { id, line, uid: sup.uid, size: sup.size, segment: sup.segment, identity: sup.identity, refuse: sup.refuse, point: f.point },
 		};
 		for (const p of partsOf(next)) if (!await isGood(p)) throw damaged(`${p.file} did not come to the drive`);
 		const json = JSON.stringify(next), index = enc.encode(`${FIRST}${await hashOf(enc.encode(json))}\n${json}`);
 		for (const s of slots) if (!same(s.raw, (await readSlot(dir, s.name)).raw)) throw new Error("another program writes to the copy in the folder");
-		const at = slots.find((s) => s !== stays && !s.index) ?? slots.find((s) => s !== stays)!;
+		const free = slots.filter((s) => s !== stays && s.name !== before?.at), at = free.find((s) => !s.index) ?? free[0];
+		if (!at) throw new Error("another update of the copy is on its way");
+		signal?.throwIfAborted();
+		onWay.set(dir, Object.assign(me, { seq, at: at.name }));
 		last = true;
 		await dir.write(at.name, one(index));
 		if (!same(index, (await readSlot(dir, at.name)).raw)) throw damaged(`${at.name} did not come to the drive`);
@@ -335,9 +344,12 @@ export async function updateCopy(dir: UserDir, d: SegDisk, o: UpdateOptions): Pr
 		throw e;
 	} finally {
 		f.end();
+		if (onWay.get(dir) === me) onWay.delete(dir);
 	}
 }
 
+/** The last step of an update can be cancelled and still happen. A later one takes the other place and a higher number, so it stays the newest. */
+const onWay = new WeakMap<UserDir, { seq: number; at: string }>();
 const one = async function* (b: Uint8Array) { yield b; };
 const same = (a: Uint8Array | null, b: Uint8Array | null): boolean => a === b || !!a && !!b && a.length === b.length && a.every((x, i) => x === b[i]);
 /** In the names of the files of a disk. */

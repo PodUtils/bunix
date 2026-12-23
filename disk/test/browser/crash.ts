@@ -148,7 +148,8 @@ async function main(): Promise<void> {
 				if (c.error) break;
 				all.kills++;
 				if (v.mode === "tab") {
-					all.tabs += b.killTabs();
+					const n = await b.killTabs();
+					all.tabs += n;
 					wait = c.ready();
 					await b.open(url);
 				} else {

@@ -35,8 +35,9 @@ await disk.export(await showSaveFilePicker());   // while the guest runs
 await disk.retry();                              // the user made space on the host
 ```
 
-A page must ask for `navigator.storage.persist()`. Without it, the browser
-can remove the data of the site when the host has little space.
+The disks are in a storage bucket with the name `web-disk` (`src/place.ts`). A
+page must call `persistDisks()`. Without it, the browser can remove the data
+of the site when the host has little space.
 
 | File | Contents |
 |---|---|
@@ -106,10 +107,16 @@ also joins clusters whose data is in many small records.
 5. *A segment becomes empty only when nothing needs it.* Copies of the
    collector count only from the next checkpoint. The source is emptied when
    neither of the two checkpoints refers to it.
-6. *Files keep their names.* Chromium writes the names of OPFS files without
-   a sync, so a power cut can remove a file whose data is durable. The disk
-   makes its files in advance, in groups, and makes their names durable
-   before it writes to them (`opfs.ts`). It never removes or renames a file.
+6. *Files keep their names.* Chromium writes the names of OPFS files to a
+   database without a sync, so a power cut can remove a file whose data is
+   durable. The disk makes its files in advance, in groups, and makes their
+   names durable before it writes to them (`opfs.ts`). It never removes or
+   renames a file.
+7. *The directory keeps its owner.* Chromium also notes without a sync which
+   directory belongs to a new origin. If a power cut loses this note, the next
+   start of the browser deletes the directory with all of its files. The
+   record of a storage bucket is durable before the bucket is open, so the
+   disks are in a bucket (`place.ts`).
 
 The disk promises more than a hard disk does: after a crash the content is
 the one after some point in the order of the writes, and that point is not
@@ -128,6 +135,12 @@ and at once after `retry()`. Reads continue to work.
 
 * One tab at a time can open a disk (`DiskInUseError`).
 * The largest disk has 8192 segments of 32 MiB: 256 GiB of compressed data.
+* Chromium gives an origin at most 60% of the complete size of the medium, and
+  it keeps 10% of the medium free (at most 2 GB). At this limit the host is
+  full for the disk, also if the medium has free space.
+* A browser without storage buckets gets a disk in the root of the origin. In
+  the first session of a new origin, a power cut can then remove the disk
+  until the system has written its cache (up to 30 seconds on Linux).
 * The browser must have `FileSystemSyncAccessHandle` (Chromium, in a
   dedicated worker). The second handle for flushes needs the mode
   `readwrite-unsafe`; without it, a flush stops the thread of the disk.

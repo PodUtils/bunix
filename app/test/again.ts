@@ -40,9 +40,36 @@ for w in map(int, sys.argv[1:]):
 x.XFlush(ctypes.c_void_p(d))
 x.XCloseDisplay(ctypes.c_void_p(d))`;
 
+/** The same on Windows, also for a window on a desktop that nobody sees (a session of ssh). */
+const CLOSE_WINDOWS = `using System; using System.Text; using System.Runtime.InteropServices;
+public static class W {
+	delegate bool F(IntPtr h, IntPtr l);
+	[DllImport("user32.dll")] static extern bool EnumWindows(F f, IntPtr l);
+	[DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
+	[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+	[DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+	public static void Close(uint pid) {
+		EnumWindows((h, l) => {
+			uint p; GetWindowThreadProcessId(h, out p);
+			var s = new StringBuilder(200); GetClassName(h, s, 200);
+			if (p == pid && s.ToString() == "Chrome_WidgetWin_1") PostMessage(h, 0x10, IntPtr.Zero, IntPtr.Zero);
+			return true;
+		}, IntPtr.Zero);
+	}
+}`;
+
+/** The page of the next visit. After a crash Edge brings the old tabs back by itself, and then the user has the machine there. */
+async function visit(b: Chrome, s: TestSite): Promise<Tab> {
+	for (const end = Date.now() + (process.platform === "win32" ? 1500 : 0); Date.now() < end; await sleep(50)) {
+		const p = b.ctx.pages().find((x) => (x as unknown as { url(): string }).url().startsWith(s.url));
+		if (p) return new Tab(p, s);
+	}
+	return Tab.open(b, s);
+}
+
 function closeWindow(b: Chrome): void {
 	const pid = b.processes().find((p) => p.type === "")!.pid;
-	if (process.platform === "win32") return void execFileSync("taskkill", ["/PID", String(pid)]);
+	if (process.platform === "win32") return void execFileSync("powershell", ["-NoProfile", "-Command", `Add-Type -TypeDefinition @"\n${CLOSE_WINDOWS}\n"@\n[W]::Close(${pid})`]);
 	// The message that a window manager sends for the button in the title bar.
 	const ids = execFileSync("xdotool", ["search", "--onlyvisible", "--class", "chrom"], { encoding: "utf8" }).trim().split("\n");
 	execFileSync("python3", ["-I", "-c", CLOSE, ...ids]);
@@ -91,7 +118,8 @@ for (const way of ways) {
 				b = await Chrome.launch(dir, { headless });
 			}
 			const t0 = Date.now();
-			if (way !== "reload") t = await Tab.open(b, s);
+			if (way === "tab") t = await Tab.open(b, s);
+			else if (way !== "reload") t = await visit(b, s);
 			const r = await t.waitRunning();
 			await t.waitText(PROMPT);
 			const ms = Date.now() - t0, file = (await t.sh(`cat /home/user/f${i}`)).stdout.trim() === String(i * 7), text = (await t.text()).includes(`ok${i}`);

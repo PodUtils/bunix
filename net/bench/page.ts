@@ -3,12 +3,13 @@
 // work without a guest.
 
 import * as uk from "unkernel/web";
-import { doh, guestNet, wisp, type GuestNet } from "../src/index.ts";
+import { doh, forward, guestNet, relayTokens, wisp, type GuestNet, type RelayFile } from "../src/index.ts";
 import type { NetBackend } from "../src/unkernel.ts";
 
 export interface Way {
-	/** `upstream`: unkernel's Wisp client alone. `wisp`: the same client behind our transport. `tailscale`: its Tailscale client with an exit node. */
-	kind: "upstream" | "wisp" | "tailscale";
+	/** `upstream`: unkernel's Wisp client alone. `wisp`: the same client behind our transport. `tailscale`: its Tailscale client with an exit node. `forward`: the forward road of a relay. */
+	kind: "upstream" | "wisp" | "tailscale" | "forward";
+	relay?: RelayFile;
 	url: string;
 	lanes?: number;
 	/** The MTU of the guest for the downloads of `compare`. */
@@ -21,7 +22,10 @@ const say = (line: string) => console.log(line);
 let backend: NetBackend, ours: GuestNet | null = null, stack: uk.NetStack, vm: uk.KernelInstance, tail: Awaited<ReturnType<typeof uk.createTailscaleClient>> | undefined;
 
 async function way(w: Way): Promise<void> {
-	if (w.kind === "wisp") {
+	if (w.kind === "forward") {
+		const tokens = relayTokens(w.relay!);
+		backend = ours = guestNet(forward({ hosts: tokens.hosts, token: tokens.token, resolve: doh(), log: say }), { log: say });
+	} else if (w.kind === "wisp") {
 		const transport = wisp({ client: (s) => uk.wispBackend(s), servers: w.url, ...(w.lanes && { lanes: w.lanes }), resolve: doh(), log: say });
 		backend = ours = guestNet(transport, { eagerPorts: [], log: say });
 	} else backend = uk.wispBackend(w.url, { log: say });

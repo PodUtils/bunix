@@ -145,6 +145,8 @@ await main({
 	park: { async run(x) {
 		const t = await x.first(HIDE);
 		await t.waitRunning();
+		// The site gives no more of the image until the machine stands still.
+		x.s.refuse = (path) => path.startsWith(`/c/${x.s.main.image}/`);
 		await t.waitText(PROMPT);
 		const parked = async (ms = 60_000) => {
 			const t0 = Date.now();
@@ -152,6 +154,12 @@ await main({
 			return Date.now() - t0;
 		};
 		x.note(`parked ${await parked()} ms after the prompt`);
+		const here = () => t.p.evaluate("(({ chunks, total }) => [bunix.session.machine.state, chunks === total])(bunix.session.machine.stats.image)") as Promise<[string, boolean]>;
+		x.eq((await here())[1], false, "the image is not complete yet");
+		x.s.refuse = () => false;
+		await t.p.evaluate("bunix.retry()");
+		await wait(async () => (await here())[1], "all of the image arrives while the machine stands still", 40_000);
+		x.eq(await here(), ["parked", true], "the load wakes nobody");
 		await sleep(8000);
 		x.eq(await t.p.evaluate("[bunix.session.machine.state, bunix.session.machine.stats.saved]"), ["parked", true], "nothing wakes it");
 		const times: number[] = [];

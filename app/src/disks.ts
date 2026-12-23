@@ -115,7 +115,8 @@ export function machineHooks(onForce: () => void = () => {}): VmHooks & { call: 
 	async function openData(cfg: VmConfig): Promise<DataDisk> {
 		const x = cfg.extra as Extra, base = baseFor(x);
 		const disks = (cfg as VmConfig & { layers?: { sha256: string }[] }).layers ?? [];
-		if (base.layers.length && !sameList(base.layers, disks.map((d) => d.sha256))) throw new CodedError("disk-other", "the runtime did not attach the selected layers");
+		if (base.image !== cfg.image?.sha256) throw new CodedError("disk-other", "the runtime has a different base image");
+		if (!sameList(base.layers, disks.map((d) => d.sha256))) throw new CodedError("disk-other", "the runtime did not attach the selected layers");
 		const ref = diskRef(x.machine), control = new ControlServer(ref);
 		new BroadcastChannel(lockName(x.machine)).onmessage = ({ data }: MessageEvent<Word>) => { if (data.t === "force") onForce(); };
 		try {

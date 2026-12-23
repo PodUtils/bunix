@@ -17,7 +17,7 @@ import { GuestAgent, type GuestMem } from "./agent.ts";
 import { CHUNK } from "./chunkstore.ts";
 import { Codec } from "./codec.ts";
 import { opfsDir, openWait } from "./files.ts";
-import { snapshotMatches, type SnapMeta } from "./guard.ts";
+import { disksDiffer, metaMatches, snapshotMatches, type GuardedDisk, type MachineNow, type MachineSource, type SnapMeta } from "./guard.ts";
 import { CachedImage, type ImageStats } from "./image.ts";
 import { fetchRest } from "./prefetch.ts";
 import { GuestLink } from "./netlink.ts";
@@ -34,20 +34,48 @@ export interface VmConfig {
 	/** The directory of this machine in the origin's file system. */
 	dir: string;
 	/** The root image. */
-	image?: { url: string; ramMiB?: number; idleMs?: number; background?: boolean };
+	image?: {
+		url: string; ramMiB?: number; idleMs?: number; background?: boolean;
+		/** The SHA-256 of the image. A snapshot then agrees with the same image at another address. */
+		sha256?: string;
+	};
 	/** The writable disk. */
 	data?: { name: string; sizeMiB?: number };
 	mac?: string;
 	/** Options that go to createKernel as they are. */
-	boot: Pick<CreateKernelOptions, "memoryMiB" | "zram" | "zswap" | "codeCacheMiB" | "cpus" | "cmdline">;
+	boot: Pick<CreateKernelOptions, "memoryMiB" | "zram" | "zswap" | "codeCacheMiB" | "cpus" | "cmdline" | "usb" | "consoleSize">;
 	/** Drop the page cache when it is larger than this (0: never). */
 	guestCacheMiB?: number;
 	/** Ignore and delete the snapshot. */
 	fresh?: boolean;
+	/** Do not ask VmHooks.source: its machine could not be loaded. */
+	noSource?: boolean;
+	/** Plain data for the hooks of the worker. */
+	extra?: unknown;
+}
+
+/** A disk that the worker's own code opened. */
+export interface HostDisk extends BlockDevice {
+	/** Bytes that the disk takes in the storage of the browser. */
+	readonly storedBytes?: number;
+	close?(): void;
+}
+
+/** What another entry of the worker can put in place of the parts here (serve-vm.ts). */
+export interface VmHooks {
+	/** Open the writable disk. Default: the OpfsDisk of the SDK. The disk must obey GuardedDisk. */
+	openData?(cfg: VmConfig, log: (m: string) => void): Promise<HostDisk>;
+	/** Disks after the writable one. */
+	moreDisks?(cfg: VmConfig, log: (m: string) => void): Promise<HostDisk[]>;
+	/** The fetch() of the image cache, for a server that has the image in another form. */
+	imageFetch?(cfg: VmConfig): typeof fetch;
+	/** Asked when the snapshot file does not match. The answer goes through the same rule. */
+	source?(cfg: VmConfig, now: MachineNow): Promise<MachineSource | null>;
 }
 
 export interface BootReport {
-	how: "resumed" | "booted";
+	/** "source": the memory came from VmHooks.source. */
+	how: "resumed" | "booted" | "source";
 	/** Why the snapshot was not used. */
 	why?: string;
 	ms: number;
@@ -86,6 +114,8 @@ export interface VmStats {
 	sessions: number;
 	frames: number;
 	jitBytes: number;
+	/** The snapshot file still matches the disks: a new start would resume from it. */
+	saved: boolean;
 }
 
 /** Thrown by startVm when a snapshot matched but could not be loaded. The worker is of no more use. */
@@ -128,7 +158,12 @@ export class Vm {
 	#cfg: VmConfig;
 	#snap: SnapFile;
 	#image: CachedImage | null;
-	#data: OpfsDisk | null;
+	#data: HostDisk | null;
+	#more: HostDisk[];
+	/** All disks, in the order of a snapshot. */
+	#disks: readonly GuardedDisk[];
+	/** The snapshot that this worker loaded or saved last. */
+	#savedMeta: SnapMeta | null;
 	#link: GuestLink | null;
 	#agent: GuestAgent | null = null;
 	#mem: GuestMem | null = null;
@@ -142,52 +177,69 @@ export class Vm {
 	#sessions = 0;
 	frozen = false;
 
-	private constructor(cfg: VmConfig, kernel: KernelInstance, report: BootReport, parts: { snap: SnapFile; image: CachedImage | null; data: OpfsDisk | null; link: GuestLink | null }) {
+	private constructor(cfg: VmConfig, kernel: KernelInstance, report: BootReport, parts: { snap: SnapFile; image: CachedImage | null; data: HostDisk | null; more: HostDisk[]; link: GuestLink | null; disks: readonly GuardedDisk[]; saved: SnapMeta | null }) {
 		this.#cfg = cfg;
 		this.kernel = kernel;
 		this.report = report;
 		this.#snap = parts.snap;
 		this.#image = parts.image;
 		this.#data = parts.data;
+		this.#more = parts.more;
+		this.#disks = parts.disks;
+		this.#savedMeta = parts.saved;
 		this.#link = parts.link;
 		this.#peak = (report.load?.pages ?? 0) * 4096;
 		this.#tick = setInterval(() => void this.#sample(), 1000);
 		if (cfg.image?.background && parts.image) void fetchRest(parts.image, () => this.#busy < 0.5, this.#background.signal);
 	}
 
-	static async start(cfg: VmConfig, port: MessagePort | null, log: (m: string) => void, onOutput: (b: Uint8Array) => void): Promise<Vm> {
+	static async start(cfg: VmConfig, port: MessagePort | null, log: (m: string) => void, onOutput: (b: Uint8Array) => void, hooks: VmHooks = {}): Promise<Vm> {
 		const t0 = performance.now();
 		const codec = new Codec(cfg.codec);
 		const [snapDir, imageDir] = await Promise.all([opfsDir(`${cfg.dir}/machine`), opfsDir(`${cfg.dir}/image`)]);
-		const template = cfg.data && bundledBoot(cfg.module).datadisk;
-		const [snap, image, data] = await Promise.all([
+		const openData = hooks.openData ?? ((c: VmConfig) => openDataDisk({
+			backend: "opfs", template: bundledBoot(c.module).datadisk!, name: c.data!.name, size: (c.data!.sizeMiB ?? 0) * MiB || undefined, log,
+		}).then(withStamp));
+		const [snap, image, data, more] = await Promise.all([
 			openWait(snapDir, "snapshot").then((f) => new SnapFile(f, codec)),
-			cfg.image ? CachedImage.open({ url: cfg.image.url, dir: imageDir, codec, ramBytes: (cfg.image.ramMiB ?? 16) * MiB, idleMs: cfg.image.idleMs, log }) : null,
-			cfg.data ? openDataDisk({ backend: "opfs", template: template!, name: cfg.data.name, size: (cfg.data.sizeMiB ?? 0) * MiB || undefined, log }).then(withStamp) : null,
+			cfg.image ? CachedImage.open({ url: cfg.image.url, dir: imageDir, codec, ramBytes: (cfg.image.ramMiB ?? 16) * MiB, idleMs: cfg.image.idleMs, fetch: hooks.imageFetch?.(cfg), log }) : null,
+			cfg.data ? openData(cfg, log) : null,
+			hooks.moreDisks?.(cfg, log) ?? [],
 		]);
 		const link = port ? new GuestLink(port, unhex(cfg.mac ?? "52:54:00:12:34:56")) : null;
-		const distro = image ? await DistroDisk.open(imageDisk(image), { name: cfg.image!.url, log }) : undefined;
-		// The image names the part that a boot reads. Fetch it at once, not read by read.
-		if (image && distro?.info.prefetch) void image.fetchRange(0, Math.min(image.store.chunks, Math.ceil(distro.info.prefetch / CHUNK)));
+		const distro = image ? await DistroDisk.open(imageDisk(image), { name: cfg.image!.url, sha256: cfg.image!.sha256, log }) : undefined;
 		const cpus = cfg.boot.cpus ?? 1;
 		// The order of the disks is the order in which createKernel attaches them.
-		const disks = [...(distro ? [distro] : []), ...(data ? [data] : [])];
+		const disks = [...(distro ? [distro] : []), ...(data ? [data] : []), ...more];
 		const openMs = performance.now() - t0;
 
 		let restore: KernelSnapshot | undefined, load: LoadStats | undefined, savedAt: number | undefined;
-		const m = cfg.fresh ? { ok: false as const, why: "a fresh boot was asked for" } : snapshotMatches(snap, { kernelId: cfg.kernelId, cpus, memoryBytes: (cfg.boot.memoryMiB ?? 512) * MiB, disks });
-		if (m.ok) {
-			const h = m.meta.host as Omit<KernelSnapshot, "memory" | "input" | "load"> & { input: string };
-			savedAt = m.meta.savedAt;
+		const now: MachineNow = { kernelId: cfg.kernelId, cpus, memoryBytes: (cfg.boot.memoryMiB ?? 512) * MiB, disks };
+		const m = cfg.fresh ? { ok: false as const, why: "a fresh boot was asked for" } : snapshotMatches(snap, now);
+		const from = (meta: SnapMeta, read: MachineSource["load"]) => {
+			const h = meta.host as Omit<KernelSnapshot, "memory" | "input" | "load"> & { input: string };
+			savedAt = meta.savedAt;
 			restore = {
-				...h, input: unb64(h.input), memory: new Uint8Array(0), memoryBytes: m.meta.memoryBytes,
-				load: async (dst, usedEnd) => void (load = await snap.load(dst, usedEnd)),
+				...h, input: unb64(h.input), memory: new Uint8Array(0), memoryBytes: meta.memoryBytes,
+				load: async (dst, usedEnd) => void (load = await read(dst, usedEnd)),
 			};
+		};
+		let how: BootReport["how"] = "booted";
+		if (m.ok) {
+			from(m.meta, (dst, usedEnd) => snap.load(dst, usedEnd));
+			how = "resumed";
 		} else {
 			if (snap.present) log(`snapshot not used: ${m.why}`);
 			snap.clear();
 			snap.trim();
+			const src = cfg.noSource ? null : await hooks.source?.(cfg, now), ok = src && metaMatches(src.meta, now);
+			if (ok?.ok) {
+				from(ok.meta, (dst, usedEnd) => src!.load(dst, usedEnd));
+				how = "source";
+			} else if (ok) log(`the machine of the source is not used: ${ok.why}`);
 		}
+		// The image names the part that a boot reads. Fetch it at once, not read by read.
+		if (!restore && image && distro?.info.prefetch) void image.fetchRange(0, Math.min(image.store.chunks, Math.ceil(distro.info.prefetch / CHUNK)));
 
 		let first: ((b: Uint8Array) => void) | null = onOutput;
 		try {
@@ -195,12 +247,12 @@ export class Vm {
 				defaultKernel: () => cfg.module, spawnCpu, whyNoCpus,
 			}, {
 				// A guest that got fewer CPUs than it was asked for keeps that number.
-				...cfg.boot, cpus: restore?.cpus ?? cpus, kernel: cfg.module, distro, disks: data ? [data] : [],
+				...cfg.boot, cpus: restore?.cpus ?? cpus, kernel: cfg.module, distro, disks: [...(data ? [data] : []), ...more],
 				net: link as never, vsock: true, restore, log,
 			});
 			kernel.onOutput((b) => first?.(b));
-			const report: BootReport = { how: restore ? "resumed" : "booted", why: m.ok ? undefined : m.why, ms: performance.now() - t0, openMs, load, savedAt };
-			const vm = new Vm(cfg, kernel, report, { snap, image, data, link });
+			const report: BootReport = { how, why: m.ok ? undefined : m.why, ms: performance.now() - t0, openMs, load, savedAt };
+			const vm = new Vm(cfg, kernel, report, { snap, image, data, more, link, disks, saved: how === "resumed" && m.ok ? m.meta : null });
 			void kernel.exited.then(() => (first = null));
 			return vm;
 		} catch (e) {
@@ -257,6 +309,12 @@ export class Vm {
 		return this.kernel.kernel.memory.buffer.byteLength - g.total;
 	}
 
+	/** Whether a new start would resume from the snapshot file: no disk was written after it. */
+	#isSaved(): boolean {
+		const meta = this.#savedMeta;
+		return !!meta && !disksDiffer(meta.disks, this.#disks);
+	}
+
 	stats(): VmStats {
 		const g = this.#mem;
 		return {
@@ -264,7 +322,7 @@ export class Vm {
 			wasmBytes: this.kernel.kernel.memory.buffer.byteLength,
 			image: this.#image?.stats() ?? null, dataBytes: this.#data?.storedBytes ?? 0,
 			busy: this.#busy, quietSince: this.#quietSince, sessions: this.#sessions,
-			frames: this.#link?.frames ?? 0, jitBytes: (this.kernel.stats().jit as { bytes?: number }).bytes ?? 0,
+			saved: this.#isSaved(), frames: this.#link?.frames ?? 0, jitBytes: (this.kernel.stats().jit as { bytes?: number }).bytes ?? 0,
 		};
 	}
 
@@ -290,6 +348,7 @@ export class Vm {
 			} catch (e) {
 				this.#link?.resume();
 				this.#snap.clear();
+				this.#savedMeta = null;
 				// A request was in flight, or a task did not park: the guest needs a moment.
 				// A task that did not park held the guest for 2 s, so that is tried only once more.
 				const why = (e as Error)?.message ?? "";
@@ -321,6 +380,7 @@ export class Vm {
 					// The machine lives on only in this file soon, so read it back first.
 					const t1 = performance.now();
 					await this.#snap.verify(stop);
+					this.#savedMeta = meta;
 					report = { ...saved, verifyMs: performance.now() - t1, parkMs, tries };
 				},
 				hold: () => new Promise<"stop" | "continue">((r) => {
@@ -361,7 +421,8 @@ export class Vm {
 		this.#image?.close();
 		this.#snap.close();
 		// A stopped kernel's SDK instance does not close disks that it did not open.
-		this.#data?.close();
+		this.#data?.close?.();
+		for (const d of this.#more) d.close?.();
 	}
 }
 

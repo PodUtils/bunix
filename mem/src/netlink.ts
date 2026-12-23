@@ -112,7 +112,7 @@ const HELD_MAX = 4 * 1048576;
 
 /** The host's side: it looks like a kernel to the SDK's NetStack. */
 export class HostLink {
-	readonly card: NetCard;
+	card!: NetCard;
 	#out: Batch | null = null;
 	#held: Uint8Array<ArrayBuffer>[] = [];
 	#heldBytes = 0;
@@ -120,8 +120,18 @@ export class HostLink {
 	dropped = 0;
 
 	constructor(card: NetCard) {
+		this.#use(card);
+	}
+
+	#use(card: NetCard): void {
 		this.card = card;
-		card.attach?.({ receiveFrame: (f: Uint8Array) => this.#toGuest(own(f)) } as never);
+		card.attach?.({ receiveFrame: (f: Uint8Array) => { if (this.card === card) this.#toGuest(own(f)); } } as never);
+	}
+
+	/** Another host side for the same guest. The new one answers the open connections with a reset. */
+	swap(card: NetCard): void {
+		this.card.close?.();
+		this.#use(card);
 	}
 
 	/** A new kernel worker has the other end of `port`. */

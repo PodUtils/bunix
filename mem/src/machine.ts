@@ -18,19 +18,30 @@
 
 import { loadKernelModule } from "unkernel-sdk/core/load.ts";
 import { decide, DEFAULT_POLICY, type PolicyOptions } from "./policy.ts";
-import type { FromVm, ToVm } from "./vm-worker.ts";
+import type { FromVm, Program, ToVm } from "./serve-vm.ts";
 import type { BootReport, FreezeReport, VmConfig, VmStats } from "./vm.ts";
 
 export type State = "off" | "starting" | "running" | "freezing" | "frozen" | "suspended";
 
 export interface MachineOptions extends Omit<VmConfig, "module" | "codec"> {
+	/** The compiled kernel and the bytes of codec.wasm, if the page has them already. */
+	module?: WebAssembly.Module;
+	codec?: ArrayBuffer;
 	/** URLs of the kernel and of the workers' directory. Default: next to this script. */
 	kernelUrl?: string;
 	base?: string;
 	/** A Wisp server for the guest's network. Without it the guest has no network card. */
 	wisp?: string;
-	/** Another network worker than net-worker.js. It must take the messages ToNet (net-worker.ts). */
-	netWorker?: string;
+	/**
+	 * Another network worker than net-worker.js. It must take the messages
+	 * ToNet (net-worker.ts). A worker that is given as an object belongs to
+	 * the caller, and close() does not end it.
+	 */
+	netWorker?: string | Worker;
+	/** Another entry of the kernel's worker than vm-worker.js (serve-vm.ts). */
+	vmWorker?: string;
+	/** Called with the machine before it starts, to listen to its first events. */
+	onCreate?: (m: Machine) => void;
 	/** When to compact without being asked; false: never. */
 	policy?: Partial<PolicyOptions> | false;
 	/** How often stats() is refreshed and the policy runs. Default 2 s. */
@@ -56,7 +67,7 @@ export interface MachineStats extends VmStats {
 	compactions: number;
 }
 
-/** Events: state (State), output (Uint8Array), stats (MachineStats), compaction (Compaction), log (string), exit. */
+/** Events: state (State), output (Uint8Array), stats (MachineStats), compaction (Compaction), log (string), note (from a hook of the worker), exit. */
 export class Machine extends EventTarget {
 	state: State = "off";
 	/** The last boot or resume. */
@@ -94,7 +105,7 @@ export class Machine extends EventTarget {
 		this.#cfg = cfg;
 		this.policy = opts.policy === false ? null : { ...DEFAULT_POLICY, ...opts.policy };
 		if (opts.wisp || opts.netWorker) {
-			this.#net = new Worker(this.#url(opts.netWorker ?? "net-worker.js"), { type: "module", name: "net" });
+			this.#net = typeof opts.netWorker === "object" ? opts.netWorker : new Worker(this.#url(opts.netWorker ?? "net-worker.js"), { type: "module", name: "net" });
 			this.#net.postMessage({ t: "open", wisp: opts.wisp, mac: cfg.mac ?? "52:54:00:12:34:56" });
 		}
 		this.#timer = setInterval(() => void this.#policyTick(), opts.everyMs ?? 2000);
@@ -106,14 +117,15 @@ export class Machine extends EventTarget {
 		const base = opts.base ?? import.meta.url;
 		const [module, codec] = await Promise.all([
 			// The kernel for more than one CPU is derived from the same file.
-			loadKernelModule(opts.kernelUrl ?? new URL("unkernel.wasm", base), { smp: (opts.boot.cpus ?? 1) > 1 }),
-			fetch(new URL("codec.wasm", base)).then((r) => r.arrayBuffer()),
+			opts.module ?? loadKernelModule(opts.kernelUrl ?? new URL("unkernel.wasm", base), { smp: (opts.boot.cpus ?? 1) > 1 }),
+			opts.codec ?? fetch(new URL("codec.wasm", base)).then((r) => r.arrayBuffer()),
 		]);
-		const { kernelId, dir, image, data, mac, boot, guestCacheMiB, fresh } = opts;
+		const { kernelId, dir, image, data, mac, boot, guestCacheMiB, fresh, extra } = opts;
 		const m = new Machine(opts, {
-			module, codec, kernelId, dir, data, mac, boot, guestCacheMiB, fresh,
+			module, codec, kernelId, dir, data, mac, boot, guestCacheMiB, fresh, extra,
 			image: image && { ...image, url: new URL(image.url, location.href).href },
 		});
+		opts.onCreate?.(m);
 		await m.#serial(() => m.#start());
 		return m;
 	}
@@ -142,7 +154,7 @@ export class Machine extends EventTarget {
 		this.#asleep = false;
 		this.#set("starting");
 		for (;;) {
-			const w = new Worker(this.#url("vm-worker.js"), { type: "module", name: "kernel" });
+			const w = new Worker(this.#url(this.#opts.vmWorker ?? "vm-worker.js"), { type: "module", name: "kernel" });
 			this.#worker = w;
 			let port: MessagePort | null = null;
 			if (this.#net) {
@@ -178,7 +190,10 @@ export class Machine extends EventTarget {
 			this.#worker = null;
 			this.#emit("log", b.error);
 			// A damaged snapshot is gone now, so the next try is a cold boot.
-			if (b.resume) continue;
+			if (b.resume) {
+				this.#cfg.noSource = true;
+				continue;
+			}
 			this.#set("off");
 			throw new Error(b.error);
 		}
@@ -188,6 +203,7 @@ export class Machine extends EventTarget {
 		switch (m.t) {
 			case "out": return this.#emit("output", m.data);
 			case "log": return this.#emit("log", m.msg);
+			case "note": return this.#emit("note", m.note);
 			case "reply": {
 				const c = this.#calls.get(m.id);
 				this.#calls.delete(m.id);
@@ -242,9 +258,14 @@ export class Machine extends EventTarget {
 		this.#worker?.postMessage({ t: "resize", cols, rows } satisfies ToVm);
 	}
 
-	/** Run a shell command as root. A compaction does not start while it runs. */
-	exec(script: string): Promise<{ stdout: string; stderr: string; exitCode: number | null }> {
-		return this.#call("exec", script);
+	/** Run a shell command as root, or a program. A compaction does not start while it runs. */
+	exec(what: string | Program): Promise<{ stdout: string; stderr: string; exitCode: number | null; signal?: string | null }> {
+		return this.#call("exec", what);
+	}
+
+	/** An operation of the worker's own hooks. */
+	ask<T>(op: string, arg?: unknown): Promise<T> {
+		return this.#call(op, arg);
 	}
 
 	/** Write everything that the guest has to its disks. */
@@ -361,7 +382,7 @@ export class Machine extends EventTarget {
 		clearInterval(this.#timer);
 		document.removeEventListener("visibilitychange", this.#onVisibility);
 		this.#drop();
-		this.#net?.terminate();
+		if (typeof this.#opts.netWorker !== "object") this.#net?.terminate();
 		this.#set("off");
 	}
 }

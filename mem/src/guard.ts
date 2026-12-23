@@ -63,6 +63,13 @@ export interface MachineNow {
 	disks: readonly GuardedDisk[];
 }
 
+/** A stopped machine from another place than the snapshot file, for example the one that a site gives each new user. */
+export interface MachineSource {
+	meta: SnapMeta;
+	/** Write the saved pages into `dst`, and clear the pages below `usedEnd` that it does not have. */
+	load(dst: Uint8Array, usedEnd: number): Promise<{ pages: number; bytes: number; ms: number }>;
+}
+
 export type Match = { ok: true; meta: SnapMeta } | { ok: false; why: string };
 
 /** Why `disks` are not in the state of `saved`, or null if they are. */
@@ -91,7 +98,11 @@ export function disksDiffer(saved: readonly DiskState[], disks: readonly Guarded
  */
 export function snapshotMatches(file: SnapFile, now: MachineNow): Match {
 	if (!file.present) return { ok: false, why: "there is no snapshot" };
-	const meta = file.meta<SnapMeta>();
+	return metaMatches(file.meta<SnapMeta>(), now);
+}
+
+/** The same rule for a meta block from any place. */
+export function metaMatches(meta: SnapMeta | null, now: MachineNow): Match {
 	if (!meta || meta.version !== 1) return { ok: false, why: "the snapshot's meta block is damaged" };
 	if (meta.kernelId !== now.kernelId) return { ok: false, why: "the snapshot is from another kernel build" };
 	if (meta.cpus !== now.cpus) return { ok: false, why: `the snapshot has ${meta.cpus} CPUs, the machine has ${now.cpus}` };

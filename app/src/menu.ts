@@ -3,11 +3,12 @@
 // erase, the relay, and the reports of the disk.
 
 import { DiskControl } from "../../disk/src/control.ts";
+import { Claim } from "./claim.ts";
 import type { App } from "./main.ts";
 import type { Session } from "./session.ts";
 import { faultOf } from "../../mem/src/codes.ts";
 import { openSaved, saveMachine } from "./files.ts";
-import { diskRef } from "./machines.ts";
+import { diskRef, lockName } from "./machines.ts";
 import { part, type Release } from "./release.ts";
 import { getNote, setNote } from "./store.ts";
 import { ask, dialog, dropNotice, el, notice, show } from "./ui.ts";
@@ -82,7 +83,7 @@ export class Menu {
 		el("more-about").textContent = [
 			`${title}, ${session?.memoryMiB ?? p.memoryMiB} MB of memory at most`, ...(s ? [`${size(s.dataBytes)} of changes on the drive`] : []),
 			...(record?.started?.kernel ? [`Linux ${record.started.kernel}`] : []),
-		].join(", ") + (s?.offline ? ". It also starts without internet." : ".");
+		].join(", ") + (s?.offline && this.app.kept ? ". It also starts without internet." : ".");
 		void this.#others();
 		dialog("d-more").showModal();
 	}
@@ -139,18 +140,22 @@ export class Menu {
 	}
 
 	async _erase(): Promise<void> {
-		const { app } = this, id = app.record?.id;
+		const { app } = this, id = app.record?.id ?? app.broken;
 		if (!id || !(await ask("Erase this Linux?", "All its files and programs are deleted from this browser. Nobody can bring them back. To keep a copy, save it to a file first.", "Erase", true))) return;
-		// Another tab took it while the question was open.
-		if (app.record?.id !== id || !app.claim) return;
+		// Another tab took it while the question was open, or has the one that this page cannot open.
+		if (app.record ? app.record.id !== id || !app.claim : !(app.claim = await Claim.take(lockName(id), app.leave, app.lost))) return;
+		const { claim } = app;
 		app.session?.end();
 		app.session = null;
 		app.screen?.clear();
 		dropNotice();
 		app.steps.begin(words.erased, "unknown");
-		await this.#remove(id);
-		app.claim?.release();
+		// The lock stays until the files are gone, also when another tab asks for it now.
+		await (app.busy = this.#remove(id));
 		app.record = null;
+		app.broken = null;
+		claim?.release();
+		if (app.claim !== claim) return;
 		await app.first();
 	}
 

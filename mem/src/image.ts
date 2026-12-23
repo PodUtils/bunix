@@ -30,8 +30,8 @@ export interface BlockBase {
 export interface ImageSource {
 	/** The host gives only whole pieces of this many bytes: each read is for one of them. */
 	readonly piece?: number;
-	/** The bytes [from, to), exactly. It rejects if they cannot come now. */
-	read(from: number, to: number, o: { priority: "auto" | "low" }): Promise<ReadableStream<Uint8Array>>;
+	/** The bytes [from, to), exactly. It rejects if they cannot come now. `signal`: nobody wants them any more. */
+	read(from: number, to: number, o: { priority: "auto" | "low"; signal: AbortSignal }): Promise<ReadableStream<Uint8Array>>;
 }
 
 export interface ImageOptions {
@@ -47,10 +47,13 @@ export interface ImageOptions {
 	maxRequest?: number;
 	/** Give the RAM cache back after this time without a read. Default 5 s. */
 	idleMs?: number;
-	/** How long a read waits for the network before it fails. Default 60 s. */
+	/** How long a read waits without any byte from the network before it fails. Default 60 s. */
 	waitMs?: number;
 	log?: (msg: string) => void;
 }
+
+/** Requests at the same time. More of them only fill the memory, on a slow line and on a fast one. */
+const MOST_REQUESTS = 6;
 
 /** Bytes of a hash that the publisher gives for a chunk. */
 export const CHUNK_HASH = 16;
@@ -67,8 +70,8 @@ export async function chunkIsRight(hashes: Uint8Array, c: number, bytes: Uint8Ar
 /** One file on a server that answers ranges. */
 export function httpSource(url: string, doFetch: typeof fetch = (...a) => fetch(...a)): ImageSource {
 	return {
-		async read(from, to, { priority }) {
-			const r = await doFetch(url, { headers: { range: `bytes=${from}-${to - 1}` }, cache: "no-store", priority } as RequestInit);
+		async read(from, to, { priority, signal }) {
+			const r = await doFetch(url, { headers: { range: `bytes=${from}-${to - 1}` }, cache: "no-store", priority, signal } as RequestInit);
 			const m = /^bytes (\d+)-(\d+)\/\d+$/i.exec(r.headers.get("content-range") ?? "");
 			if (r.status === 206 && r.body && m && Number(m[1]) === from && Number(m[2]) === to - 1) return r.body;
 			void r.body?.cancel().catch(() => {});
@@ -145,6 +148,13 @@ export class CachedImage implements BlockBase {
 	/** Chunk -> its fetch in flight. The promise does not reject. */
 	#pending = new Map<number, Promise<void>>();
 	#error: unknown;
+	/** performance.now() of the last byte from the network. Wrong bytes do not count. */
+	#lastByte = 0;
+	/** Requests that run, and those that wait for a place: the ones of the guest first. */
+	#running = 0;
+	#queue: { c0: number; c1: number; go: () => void }[] = [];
+	#end = new AbortController();
+	#readers = new Set<BodyReader>();
 	#idle: ReturnType<typeof setTimeout> | undefined;
 	/** Read-ahead: the chunk after the last window, and its size. */
 	#aheadEnd = -1;
@@ -173,10 +183,9 @@ export class CachedImage implements BlockBase {
 
 	/** Open the image. It needs no network: the store has this content, or it is emptied for it. */
 	static async open(o: ImageOptions): Promise<CachedImage> {
-		const store = await ChunkStore.open(o.dir, o.codec);
+		const store = await ChunkStore.open(o.dir, o.codec, { id: o.id });
 		try {
 			if (o.hashes && o.hashes.length !== Math.ceil(o.id.size / CHUNK) * CHUNK_HASH) throw new CodedError("content-damaged", "the list of hashes does not fit the image");
-			if (store.id?.sha256 !== o.id.sha256 || store.id.size !== o.id.size) store.reset(o.id);
 			return new CachedImage(o, store);
 		} catch (e) {
 			store.close();
@@ -240,7 +249,7 @@ export class CachedImage implements BlockBase {
 			await Promise.all(waits);
 			if (this.#closed) throw new CodedError("state", "the image is closed");
 			if (!this.#prepare(c0, c1)) return this.#copy(off, views);
-			if (performance.now() > end) throw this.#error ?? new CodedError("content-offline", `chunks ${c0} to ${c1} did not arrive`);
+			if (performance.now() > Math.max(end, this.#lastByte + this.#waitMs)) throw this.#error ?? new CodedError("content-offline", `chunks ${c0} to ${c1} did not arrive`);
 			if (this.#error) {
 				await sleep(t.wait);
 				t.wait = Math.min(5000, t.wait * 2);
@@ -277,11 +286,12 @@ export class CachedImage implements BlockBase {
 	#request(c0: number, c1: number): void {
 		let first = -1;
 		for (let c = c0; c <= c1; c++) if (this.#wanted(c)) { first = c; break; }
-		if (first < 0) return;
+		if (first < 0) return this.#hurry(c0, c1);
 		const before = first > 0 && !this.#wanted(first - 1);
 		this.#aheadWin = Math.min(this.#max, first === this.#aheadEnd ? Math.max(4, this.#aheadWin * 2) : before ? 4 : 0);
 		const end = Math.min(this.store.chunks, c1 + 1 + this.#aheadWin);
 		this.fetchRange(first, end);
+		this.#hurry(c0, c1);
 		this.#aheadEnd = end;
 	}
 
@@ -308,6 +318,24 @@ export class CachedImage implements BlockBase {
 		return Promise.all(all);
 	}
 
+	/** The guest waits for these chunks now. */
+	#hurry(c0: number, c1: number): void {
+		const now = this.#queue.filter((q) => q.c0 <= c1 && q.c1 > c0);
+		if (now.length) this.#queue = [...now, ...this.#queue.filter((q) => !now.includes(q))];
+	}
+
+	/** Wait for a place among the requests. */
+	async #turn(c0: number, c1: number): Promise<void> {
+		if (this.#running >= MOST_REQUESTS) await new Promise<void>((go) => this.#queue.push({ c0, c1, go }));
+		else this.#running++;
+	}
+
+	#done(): void {
+		const next = this.#queue.shift();
+		if (next) next.go();
+		else this.#running--;
+	}
+
 	/** One request for the chunks [c0, c1). Each chunk is ready when its own bytes are in. */
 	async #run(c0: number, c1: number, priority: "auto" | "low"): Promise<void> {
 		const done = new Map<number, () => void>();
@@ -323,9 +351,12 @@ export class CachedImage implements BlockBase {
 		let reader: BodyReader | undefined;
 		// A chunk is put together in a slot of the cache, or here if all are in use.
 		let c = c0, fill = 0, slot: Uint8Array | undefined;
+		await this.#turn(c0, c1);
 		try {
+			if (this.#closed) throw new CodedError("state", "the image is closed");
 			this.#n.requests++;
-			reader = new BodyReader(await this.#source.read(start, stop, { priority }));
+			reader = new BodyReader(await this.#source.read(start, stop, { priority, signal: this.#end.signal }));
+			this.#readers.add(reader);
 			let pos = start;
 			for (;;) {
 				const value = await reader.read();
@@ -358,16 +389,20 @@ export class CachedImage implements BlockBase {
 				}
 				pos += value.length;
 				this.#n.netBytes += value.length;
+				this.#lastByte = performance.now();
 			}
 			if (pos !== stop) throw new CodedError("content-offline", "the answer is shorter than the range");
 		} catch (e) {
 			reader?.cancel();
 			this.#error = e;
+			if (e instanceof CodedError && e.code === "content-damaged") this.#lastByte = 0;
 			if (!this.#closed) this.#log(`image: bytes ${start} to ${stop - 1}: ${(e as Error)?.message ?? e}`);
 			// The chunk in work has only a part of its bytes.
 			if (slot) this.ram.drop(c);
 		} finally {
+			if (reader) this.#readers.delete(reader);
 			for (const k of [...done.keys()]) settle(k);
+			this.#done();
 		}
 	}
 
@@ -390,6 +425,9 @@ export class CachedImage implements BlockBase {
 	close(): void {
 		if (this.#closed) return;
 		this.#closed = true;
+		this.#end.abort();
+		for (const r of this.#readers) r.cancel();
+		for (const q of this.#queue.splice(0)) q.go();
 		clearTimeout(this.#idle);
 		this.store.flush();
 		this.store.close();

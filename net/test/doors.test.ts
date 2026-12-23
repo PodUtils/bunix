@@ -11,8 +11,8 @@ const HELLO = [5, 1, 0], NAME = [5, 1, 0, 3, 11, ...Buffer.from("example.org"), 
 function rig() {
 	const main = new Memory(), way = new Memory(), backend = guestNet(withDoors(main, { office: 1081 }, (n) => (n === "office" ? way : undefined)), { eagerPorts: [], window: { first: 65536 } });
 	return { main, way, connect(host = "127.0.0.1", port = 1081) {
-		const guest = new Guest();
-		return { guest, conn: backend.connect({ host, port }, guest) };
+		const guest = new Guest(), conn = (guest.closes = backend.connect({ host, port }, guest));
+		return { guest, conn };
 	} };
 }
 const OK = [5, 0, 5, 0, 0, 1, 0, 0, 0, 0, 0, 0];

@@ -88,6 +88,15 @@ export class History {
 		return op;
 	}
 
+	/** A read from block `first`, as changesIn() gives it, while no change is in progress: a message if it is not the newest content, or null. */
+	wrong(found: Uint32Array, first: number): string | null {
+		for (let s = 0; s < found.length; s++) {
+			const b = first + (s >> 3), { op, zero } = this.#v[b]!.at(-1)!, must = zero ? 0 : op;
+			if (found[s] !== must) return `a read of block ${b} sector ${s & 7} gives change ${found[s] === DAMAGED ? "?" : found[s]}, not ${must}`;
+		}
+		return null;
+	}
+
 	/** Check the whole content, as changesIn() gives it. The result is a message for the first violation, or null. With `look`, the history stays as it is. */
 	check(found: Uint32Array, order: boolean, look = false): string | null {
 		let lo = this.flushed, hi = this.op;

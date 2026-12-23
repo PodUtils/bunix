@@ -61,6 +61,8 @@ export class MemDir implements FileDir {
 	/** Counts down with each write, truncate and flush; the one at 0 crashes. */
 	fuse = Infinity;
 	rand: () => number;
+	/** Each write fails: no space. */
+	full = false;
 
 	constructor(rand: () => number = Math.random) {
 		this.rand = rand;
@@ -109,6 +111,7 @@ export class MemDir implements FileDir {
 				return part.length;
 			},
 			write: (buf, { at }) => {
+				if (this.full) throw new DOMException("no space", "QuotaExceededError");
 				change({ at, data: buf.slice() });
 				return buf.length;
 			},

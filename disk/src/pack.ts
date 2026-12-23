@@ -102,7 +102,7 @@ export class ImageReader {
 	/** The header of a pack, or null if the image is something else. Then take() gives all bytes from the first one. */
 	async head(): Promise<PackHead | null> {
 		const h = (await this.take(HEAD)).slice(), dv = new DataView(h.buffer), c = this.#c, at = c.buffers[0]!;
-		if (h.length < 8 || [...MAGIC].some((ch, i) => h[i] !== ch.charCodeAt(0))) {
+		if ([...MAGIC].some((ch, i) => i < h.length ? h[i] !== ch.charCodeAt(0) : !h.length)) {
 			const all = new Uint8Array(h.length + this.#have.length);
 			all.set(h);
 			all.set(this.#have, h.length);

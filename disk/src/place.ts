@@ -14,7 +14,7 @@
 // machine beside it: removeMachine() takes all of them. home.ts has the
 // directory of one disk.
 
-import { NoDiskError, errorName, type Home } from "./backend.ts";
+import { DiskInUseError, NoDiskError, errorName, type Home } from "./backend.ts";
 import { CURRENT } from "./format.ts";
 import { removeDisks } from "./home.ts";
 import { checkName, labelOf, type DiskRef } from "./machine.ts";
@@ -106,7 +106,13 @@ export async function listMachines(): Promise<string[]> {
 	return [...ids].sort();
 }
 
-/** Remove a machine with all of its files. If one of its disks is open, that is a DiskInUseError, and nothing is removed. Only in a worker. */
+/**
+ * Remove a machine with all of its files. If one of its disks is open, that
+ * is a DiskInUseError, and nothing is removed. No other tab must make a new
+ * disk for this machine at the same time: this function does not look again.
+ * Then the result is also a DiskInUseError, but the older disks are gone.
+ * Only in a worker.
+ */
 export async function removeMachine(machine: string, waitMs?: number): Promise<void> {
 	checkName(machine);
 	const found: { home: Home; ref: DiskRef }[] = [], dirs: FileSystemDirectoryHandle[] = [];
@@ -121,6 +127,7 @@ export async function removeMachine(machine: string, waitMs?: number): Promise<v
 	// First, no disk is complete. So a removal that stops in the middle leaves nothing that looks like a machine.
 	await removeDisks(found, waitMs);
 	for (const all of dirs) await all.removeEntry(machine, { recursive: true }).catch((e) => {
+		if (errorName(e) === "NoModificationAllowedError") throw new DiskInUseError(`${machine}: a different tab or worker has a file open`, { cause: e });
 		if (errorName(e) !== "NotFoundError") throw e;
 	});
 }

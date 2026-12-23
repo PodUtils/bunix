@@ -368,8 +368,8 @@ export class Store {
 		return this.#lost ??= isFull(e) ? new Error("a flush failed: the host is full", { cause: e }) : e;
 	}
 
-	/** Change the superblock and make it durable. */
+	/** Change the superblock and make it durable. After an error, the change is there if one slot has it. */
 	writeSuper(change: Partial<Super>): void {
-		this.super = writeSuper(this.c, this.inBuf, this.superFile, { ...this.super, ...change });
+		writeSuper(this.c, this.inBuf, this.superFile, { ...this.super, ...change }, (s) => { this.super = s; });
 	}
 }

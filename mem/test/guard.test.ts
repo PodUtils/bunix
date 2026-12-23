@@ -74,7 +74,7 @@ async function run(seed: number, rounds: number, lazy: boolean): Promise<{ resum
 	const r = rng(seed), d = new MemDir(r), n = { resumed: 0, cold: 0, wrong: 0 };
 	const codec = new Codec(wasm);
 	for (let i = 0; i < rounds; i++) {
-		const disk = await ModelDisk.open(d, lazy), snap = new SnapFile(await d.open("snap", true), codec);
+		const disk = await ModelDisk.open(d, lazy), snap = await SnapFile.open(d, codec);
 		// The guest's memory holds its view of the disk: the first bytes of each block.
 		let mem = new Uint8Array(4 * PAGE);
 		const m = snapshotMatches(snap, now(disk));
@@ -133,7 +133,7 @@ test("the model finds the fault of a disk that does not flush its generation", a
 });
 
 test("each part of the machine's identity counts", async () => {
-	const d = new MemDir(rng(1)), codec = new Codec(wasm), snap = new SnapFile(await d.open("snap", true), codec);
+	const d = new MemDir(rng(1)), codec = new Codec(wasm), snap = await SnapFile.open(d, codec);
 	const disk = (o: Partial<DiskState> = {}): GuardedDisk => ({ snapshotState: () => ({ name: "d", identity: "a", gen: 4, stamp: "s", ...o }) });
 	assert.equal(snapshotMatches(snap, now(disk())).ok, false);
 	const meta: SnapMeta = { version: 2, kernelId: "k", abi: "a", cpus: 1, memoryBytes: 4 * PAGE, savedAt: 0, disks: [disk().snapshotState!()], host: {} };

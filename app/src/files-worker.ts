@@ -66,14 +66,13 @@ function progress(all: number): (done: number) => void {
 	};
 }
 
-const openStore = async (p: Named, c: Codec) => ChunkStore.open(await opfsDir(placeOf(p), BUCKET), c, 1000);
+const openStore = async (p: Named, c: Codec) => ChunkStore.open(await opfsDir(placeOf(p), BUCKET), c, { id: { sha256: p.digest, size: p.bytes }, waitMs: 1000 });
 
 /** Write the image to its store, chunk by chunk, each one compared with the hash that the page knows. The result: all of it is there. */
 async function writeImage(from: Blob, p: Named, only: boolean, codec: ArrayBuffer, say: (done: number) => void): Promise<boolean> {
 	if (from.size !== p.bytes || !p.chunks) throw new CodedError("content-damaged", `the image in the file has ${from.size} bytes`);
 	const hashes = base64Bytes(p.chunks), c = new Codec(codec), store = await openStore(p, c);
 	try {
-		if (store.id?.sha256 !== p.digest) store.reset({ sha256: p.digest, size: p.bytes });
 		for (let i = 0; i * CHUNK < p.bytes; i++) {
 			const b = new Uint8Array(await from.slice(i * CHUNK, (i + 1) * CHUNK).arrayBuffer());
 			if (!(await chunkIsRight(hashes, i, b))) throw new CodedError("content-damaged", `chunk ${i} of the image in the file`);

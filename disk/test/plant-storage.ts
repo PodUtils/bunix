@@ -21,7 +21,7 @@ const FAULTS: [string, string, string, string, string][] = [
 	["layer", "a bit is set before its data", "layer.ts", "const wait = before.length ? Promise.allSettled(before).then(run) : run();", "this.#cut.range(first, end);\n		this.#writeBits();\n		const wait = before.length ? Promise.allSettled(before).then(run) : run();"],
 	["layer", "a flush leaves the bits out", "layer.ts", "const wait = this.#writeBits();\n		return wait ? wait.then(() => this.top.flush()) : this.top.flush();", "return this.top.flush();"],
 	["layer", "a flush does not wait for older bits", "layer.ts", "this.#busy.size ? Promise.all(this.#busy) : null", "null"],
-	["layer", "a discard sets no bit", "layer.ts", "return this.#change(first, end, () => this.top.discard(off, len));", "return this.top.discard(off, len);"],
+	["layer", "a discard sets no bit", "layer.ts", "return this.#change(first, end, () => this.top.discard(off, len, true));", "return this.top.discard(off, len, true);"],
 	["layer", "a save forgets the changes that are on their way", "layer.ts", "for (const { first, end } of this.#running) this.#since.range(first, end);", ""],
 	["layer", "a change during a save is noted at its end", "layer.ts", "		this.#since?.range(first, end);\n		const done = () => {\n", "		const done = () => {\n			this.#since?.range(first, end);\n"],
 	["layer", "changes during a save have bits only for the old file", "layer.ts", "			this.#all = true;\n", ""],
@@ -50,7 +50,7 @@ const FAULTS: [string, string, string, string, string][] = [
 const { values: v, positionals } = parseArgs({ allowPositionals: true, options: { part: { type: "string", default: "1/1" } } });
 const root = join(import.meta.dirname, ".."), [part, parts] = v.part.split("/").map(Number) as [number, number];
 const run = (dir: string, test: string) => {
-	const r = spawnSync(process.execPath, ["--test", "--test-force-exit", "--test-timeout=60000", join(dir, `test/${test}.test.ts`)], { encoding: "utf8", env: { ...process.env, SEEDS: process.env.SEEDS ?? "8" } });
+	const r = spawnSync(process.execPath, ["--test", "--test-force-exit", "--test-timeout=600000", join(dir, `test/${test}.test.ts`)], { encoding: "utf8", env: { ...process.env, SEEDS: process.env.SEEDS ?? "12" } });
 	const names = new Set([...r.stdout.matchAll(/^✖ (.*) \(/gm)].map((m) => m[1]!));
 	return r.status && !names.size ? ["the tests stopped with an error"] : [...names];
 };

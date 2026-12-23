@@ -8,13 +8,13 @@
 // The file is made before the first directory. So its name is durable when
 // the names in a directory are.
 
-import { CorruptDiskError, DiskInUseError, NoDiskError, errorName, lock, readFully, type Backend, type Home, type SyncFile } from "./backend.ts";
+import { CorruptDiskError, DiskInUseError, NoDiskError, errorName, isFull, lock, readFully, type Backend, type Home, type SyncFile } from "./backend.ts";
 import { Codec } from "./codec.ts";
 import { SegDisk, type DiskOptions } from "./disk.ts";
 import { CURRENT } from "./format.ts";
 import { importDisk, type ImportOptions } from "./image.ts";
 import { labelOf, newId, type DiskRef } from "./machine.ts";
-import { LAYER, SLOT, findSlot, mustKnow, writeSlots, type Slot } from "./slots.ts";
+import { LAYER, SLOT, findSlot, mustKnow, settleSlots, writeSlots, type Slot } from "./slots.ts";
 import type { Point } from "./super.ts";
 
 const MAGIC = "SEGHOME\n", ID = /^[0-9a-f]{32}$/;
@@ -91,15 +91,18 @@ class Current {
 
 	/** The first of the two writes is the step that replaces the disk. After the second one, damage to one slot does not bring the old disk back, so its files can go. */
 	set(dir: string | null): void {
+		// The slot that this does not write first can be in the cache of the host only, after a switch that was stopped.
+		this.#file.flush();
+		this.#both = false;
 		// Before the writes: after an error, one of the slots can have it.
 		this.#ref = { ...this.#ref, dir };
-		this.#ref = writeSlots(this.#c, this.#c.buffers[0]!, MAGIC, this.#file, this.#ref);
+		writeSlots(this.#c, this.#c.buffers[0]!, MAGIC, this.#file, this.#ref, (r) => { this.#ref = r; });
 		this.#both = true;
 	}
 
-	/** The program before this one can have stopped between the two writes, and the first one can be in the cache of the host only. */
+	/** For a start: the program before this one can have stopped between the two writes, or before a flush. */
 	secure(): void {
-		if (!this.#both) this.set(this.dir);
+		({ slot: this.#ref, both: this.#both } = settleSlots(this.#c, this.#c.buffers[0]!, MAGIC, this.#file, { slot: this.#ref, both: this.#both }));
 	}
 
 	/** The directories that are not the disk: an old disk, or an import that nobody used. */
@@ -107,9 +110,9 @@ class Current {
 		return (await this.#home.dirs()).filter((d) => ID.test(d) && d !== this.dir);
 	}
 
-	/** Remove these directories. The error of each that stays goes to `failed`. */
+	/** Remove these directories. The error of each that stays goes to `failed`. While one slot can name one of them, all stay. */
 	clean(old: string[], failed: (e: unknown) => void = () => {}): Promise<void> {
-		if (!old.length) return Promise.resolve();
+		if (!old.length || !this.#both) return Promise.resolve();
 		const all = async (): Promise<void> => {
 			for (const d of old) if (!this.#ended) await removeDir(this.#home, d, () => this.#ended).catch(failed);
 		};
@@ -150,10 +153,12 @@ export interface DiskSpec extends DiskRef, Pick<DiskOptions, "ckptBytes" | "maxO
 export interface OpenOptions extends DiskOptions {
 	/** Write the first content of a new disk, with a format or an import. Without it the disk is empty. The disk is there only when this is complete. */
 	make?: (d: SegDisk) => Promise<void>;
+	/** Look at a disk that was there. After an error, the start changes nothing and removes nothing. */
+	check?: (d: SegDisk) => Promise<void>;
 }
 
 /** Open the disk of a spec; make it larger, or make a new one, as the spec says. */
-export async function openDisk(home: Home, spec: DiskSpec, { make, ...o }: OpenOptions = {}): Promise<{ disk: SegDisk; fresh: boolean }> {
+export async function openDisk(home: Home, spec: DiskSpec, { make, check, ...o }: OpenOptions = {}): Promise<{ disk: SegDisk; fresh: boolean }> {
 	const { machine, disk: _, name = labelOf(spec), size, identity, segment, create = false, ...rest } = spec;
 	const cur = await Current.open(home, name, { create, waitMs: o.waitMs ?? spec.waitMs }), fresh = create && !cur.dir, opts: DiskOptions = { ...rest, ...o, name, machine, create: fresh };
 	let disk: SegDisk | null = null, closed = false, made = "";
@@ -172,8 +177,14 @@ export async function openDisk(home: Home, spec: DiskSpec, { make, ...o }: OpenO
 			cur.set(made);
 		} else {
 			disk = await complete(end(await cur.files(name)), opts);
+			await check?.(disk);
 			cur.secure();
-			if (disk.size < size) disk.grow(size);
+			try {
+				if (disk.size < size) disk.grow(size);
+			} catch (e) {
+				// The machine starts with the size that it had. The next start tries again.
+				if (!isFull(e)) throw e;
+			}
 		}
 		// In the background: the machine does not wait for it, and the next start does what is left. The list is from
 		// now, so an import that starts later is not in it.
@@ -242,19 +253,19 @@ export async function stageImport(home: Home, r: DiskRef, stream: ReadableStream
 export async function switchDisk(home: Home, r: DiskRef, dir: string, waitMs?: number): Promise<void> {
 	const name = labelOf(r), cur = await Current.open(home, name, { waitMs, over: "damaged" });
 	try {
-		if (cur.dir === dir) cur.secure();
-		else {
-			const be = await home.dir(dir, false).catch((e) => {
-				throw errorName(e) === "NotFoundError" ? new NoDiskError(name, "absent") : e;
-			}), d = await SegDisk.open(be, { name, machine: r.machine, waitMs, knows: LAYER });
-			try {
+		const be = await home.dir(dir, false).catch((e) => {
+			throw errorName(e) === "NotFoundError" ? new NoDiskError(name, "absent") : e;
+		}), d = await SegDisk.open(be, { name, machine: r.machine, waitMs, knows: LAYER });
+		try {
+			if (cur.dir === dir) cur.secure();
+			else {
 				if (cur.dir) await notNewer(cur, name);
 				// From here on dropImport() does not remove it, also if the next step fails.
 				d.store.writeSuper({ staged: false });
 				cur.set(dir);
-			} finally {
-				d.close();
 			}
+		} finally {
+			d.close();
 		}
 		await cur.clean(await cur.others());
 	} finally {
@@ -271,22 +282,26 @@ async function notNewer(cur: Current, name: string): Promise<void> {
 	}
 }
 
-/** Remove an import that is not the disk. After a switch to it, also one that ended with an error, this is a DiskInUseError. */
+/**
+ * Remove an import that is not the disk. After a switch to it, also one that
+ * ended with an error, this is a DiskInUseError. An import that is not
+ * complete stays: it can be one that goes on now. The next start of the
+ * machine removes it if nobody completed it.
+ */
 export async function dropImport(home: Home, dir: string): Promise<void> {
-	let d: SegDisk | null = null;
+	let d: SegDisk;
 	try {
 		d = await SegDisk.open(await home.dir(dir, false), { waitMs: 0, knows: LAYER });
 	} catch (e) {
-		if (errorName(e) === "NotFoundError") return;
-		// An import that did not end was never the disk.
-		if (errorName(e) !== "NoDiskError") throw e;
+		if (["NotFoundError", "NoDiskError"].includes(errorName(e))) return;
+		throw e;
 	}
 	try {
-		if (d && !d.super.staged) throw new DiskInUseError("this import is the disk of its machine now");
+		if (!d.super.staged) throw new DiskInUseError("this import is the disk of its machine now");
 		// From here on switchDisk() does not take it.
-		d?.store.writeSuper({ complete: false });
+		d.store.writeSuper({ complete: false });
 	} finally {
-		d?.close();
+		d.close();
 	}
 	await removeDir(home, dir);
 }

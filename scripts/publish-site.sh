@@ -14,7 +14,9 @@
 #    it stays for the machines that are made with it.
 # 4. deploy/deploy.mjs: each file against the hashes of the release, the scan
 #    for private names, the label "test version", the limits of the host, and
-#    `wrangler deploy`. The content of earlier releases stays on the host.
+#    the content of all earlier releases. The new content goes up alone, and
+#    each part of it must arrive at several places, from both sources. Only
+#    then the page of the new version goes up.
 # 5. The workflow live.yml: the public site in Chrome and Edge on Windows.
 # Exit codes: 0 the public site passed, 1 a step failed, 64 usage.
 set -eu
@@ -60,7 +62,34 @@ gh run watch "$id" -R $repo --exit-status >/dev/null || { echo "publish-site: th
 
 gh run download "$run" -R $repo -n site -D "$dir"
 npm ci --prefix deploy --ignore-scripts --no-audit --no-fund >/dev/null
+release=$(tar -xOf - ./site.json <"$dir/site.tar" | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).release')
+
+# places ARGS: check-live.mjs from this PC, and from each host of
+# BUNIX_CHECK_VIA (one command on a line that runs node on its input, for
+# example: ssh HOST node -).
+places() {
+	node scripts/check-live.mjs "$@" || return 1
+	[ -z "${BUNIX_CHECK_VIA:-}" ] || printf '%s\n' "$BUNIX_CHECK_VIA" | while IFS= read -r via; do
+		$via "$@" <scripts/check-live.mjs || exit 1
+	done
+}
+
+# First the content alone. Nothing names it, so a part that a place of the
+# host does not give harms no user.
+node deploy/deploy.mjs "$dir/site.tar" --commit "$commit" --stage
+sleep 20
+if ! places --release "$release" --full all || ! places --release "$release" --from r/ --full all; then
+	echo "publish-site: a part of the new version does not arrive. The page of the old version stays up" >&2
+	exit 1
+fi
+id=$(start watch.yml -f "release=$release")
+echo "publish-site: the new content from GitHub's places https://github.com/$repo/actions/runs/$id"
+gh run watch "$id" -R $repo --exit-status >/dev/null || { echo "publish-site: a part does not arrive at GitHub's places. The page of the old version stays up" >&2; exit 1; }
+
+# Then the page.
 node deploy/deploy.mjs "$dir/site.tar" --commit "$commit"
+sleep 20
+places --rounds 2 || { echo "publish-site: THE PUBLIC SITE DOES NOT GIVE ALL FILES" >&2; exit 1; }
 
 live=$(start live.yml)
 echo "publish-site: live test https://github.com/$repo/actions/runs/$live"

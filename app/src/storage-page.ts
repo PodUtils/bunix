@@ -78,12 +78,14 @@ export class StoragePage extends EventTarget {
 
 	async #save(change: Partial<StorageChoice>): Promise<void> {
 		const s = this.session!;
-		await s.change({ storage: { ...s.record.storage, ...change } });
+		await this.#machines.save(s.record = { ...s.record, storage: { ...s.record.storage, ...change } });
 		this.#changed();
 	}
 
-	#ask<K extends keyof StorageCalls>(op: K, ...arg: StorageCalls[K]["arg"] extends undefined ? [] : [StorageCalls[K]["arg"]]): Promise<StorageCalls[K]["result"]> {
-		return this.session!.ask(op, arg[0]) as Promise<StorageCalls[K]["result"]>;
+	async #ask<K extends keyof StorageCalls>(op: K, ...arg: StorageCalls[K]["arg"] extends undefined ? [] : [StorageCalls[K]["arg"]]): Promise<StorageCalls[K]["result"]> {
+		const { machine, state } = this.session!;
+		if (!machine) throw new CodedError("state", state);
+		return machine.ask(op, arg[0]) as Promise<StorageCalls[K]["result"]>;
 	}
 
 	// --- the start ----------------------------------------------------------------------

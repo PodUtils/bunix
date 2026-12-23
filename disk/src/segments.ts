@@ -55,8 +55,8 @@ export class Segments {
 	#extending: Promise<void> | null = null;
 	/** Segments that can have old content although they are free. */
 	#suspect = new Set<number>();
-	/** Free segments whose file or name a full host did not take at the start. Nobody uses them before extend(). */
-	absent = new Set<number>();
+	/** Free segments whose file or name a full host did not take at the start, also at an earlier one. Nobody uses them before extend(). */
+	readonly absent = new Set<number>();
 	closed = false;
 
 	constructor(be: Backend, opts: PoolOptions) {

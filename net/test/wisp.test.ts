@@ -5,7 +5,8 @@
 import assert from "node:assert/strict";
 import { afterEach, mock, test } from "node:test";
 import { wispBackend } from "unkernel";
-import { NetError, uplinks, wisp, type Transport } from "../src/index.ts";
+import { fromBackend, NetError, uplinks, wisp, type Transport } from "../src/index.ts";
+import type { NetConnectionEvents } from "../src/unkernel.ts";
 import { Guest, ticks } from "./memory.ts";
 
 const CONNECT = 1, DATA = 2, CONTINUE = 3, CLOSE = 4;
@@ -32,11 +33,13 @@ class Socket {
 	sent = 0;
 	done = false;
 	#over!: () => void;
+	#lost!: (error: Error) => void;
 	#out: ReadableStreamDefaultController<ArrayBuffer> | null = null;
 	#pull: (() => void) | null = null;
 
 	constructor(_url?: string, options?: { signal?: AbortSignal }) {
-		this.closed = new Promise<void>((r) => { this.#over = r; });
+		this.closed = new Promise<void>((resolve, reject) => [this.#over, this.#lost] = [resolve, reject]);
+		this.closed.catch(() => {});
 		if (Socket.frozen) {
 			this.opened = new Promise((_, reject) => options?.signal?.addEventListener("abort", () => reject(new Error("AbortError"))));
 			this.opened.catch(() => {});
@@ -69,6 +72,12 @@ class Socket {
 
 	id(host: string): number {
 		return [...this.hosts].find(([, h]) => h === host)![0];
+	}
+
+	/** The link ends with no Close. */
+	lose(): void {
+		this.#lost(new Error("WebSocketError"));
+		this.#out!.error(new Error("WebSocketError"));
 	}
 
 	/** Send `count` packets of 1000 bytes, each when the socket has room. */
@@ -313,4 +322,40 @@ test("a target that closes while an upload waits for credit is a reset", async (
 	holder("192.0.2.1").end("192.0.2.1", 2);
 	await guest.until(() => guest.log.length > 1);
 	assert.deepEqual([guest.log, (guest.error as NetError | null)?.code], [["connect", "error"], "ECONNRESET"]);
+});
+
+test("a backend that closes well with bytes of the guest on their way is a loss", async () => {
+	let ev!: NetConnectionEvents;
+	const conn = { write() {}, end() {}, destroy() {}, pause() {}, resume() {}, buffered: 0 }, log: string[] = [];
+	const way = fromBackend({ lookup: async () => [], connect: (_a, e) => { ev = e; return conn; } });
+	for (const left of [5, 0]) {
+		conn.buffered = left;
+		way.open({ proto: "tcp", host: "192.0.2.1", port: 22 }, 1, { opened() {}, data() {}, sent() {}, ended() {}, closed: (e) => log.push(e?.code ?? "close") }).send(new Uint8Array(5));
+		ev.onClose(null);
+	}
+	assert.deepEqual(log, ["ECONNRESET", "close"]);
+});
+
+test("a lost socket is seen while its reader is stopped, and a finished answer waits for a slow reader", async () => {
+	const t = transport(1), { guest, channel } = connect(t, "192.0.2.1", 1000);
+	await guest.until(() => guest.log.length === 1);
+	void holder("192.0.2.1").stream("192.0.2.1", 5);
+	await ticks(5);
+	holder("192.0.2.1").lose();
+	await ticks(5);
+	assert.equal(t.link.state, "down");
+	channel.reset();
+	const two = connect(t, "192.0.2.2", 1000);
+	await two.guest.until(() => two.guest.log.length === 1);
+	mock.timers.enable({ apis: ["setTimeout"] });
+	two.channel.end();
+	void holder("192.0.2.2").stream("192.0.2.2", 3).then(() => holder("192.0.2.2").end("192.0.2.2", 2));
+	for (let k = 0; k < 200; k++) await Promise.resolve();
+	two.channel.credit(1500);
+	for (let k = 0; k < 200; k++) await Promise.resolve();
+	mock.timers.tick(130_000);
+	two.channel.credit(10_000);
+	mock.timers.reset();
+	await two.guest.until(() => two.guest.log.length > 1);
+	assert.deepEqual([two.guest.bytes, two.guest.log], [3000, ["connect", "end", "close"]]);
 });

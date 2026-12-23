@@ -143,7 +143,7 @@ export class SegDisk {
 
 	/** Nothing is written before all parts are read: a part of a newer program is an error without a trace. */
 	async #load(sup: Super): Promise<void> {
-		const names = await this.be.list(), { count, missing } = poolNames(names), ckpts: (SyncFile | null)[] = [];
+		const names = await this.be.list(), { count, missing } = poolNames(names), ckpts: (SyncFile | null)[] = [], newFiles = CKPT.some((n) => !names.includes(n));
 		let s: Store | null = null;
 		try {
 			for (const n of CKPT) ckpts.push(names.includes(n) ? await this.be.open(n, false) : null);
@@ -168,11 +168,12 @@ export class SegDisk {
 				try {
 					await segs.create(missing);
 					// A session that ended early can leave files with names that are not durable yet.
-					if (missing.length || count > h.slots || CKPT.some((n) => !names.includes(n))) await this.be.syncNames();
+					if (missing.length || count > h.slots || segs.absent.size || newFiles) await this.be.syncNames();
+					segs.absent.clear();
 				} catch (e) {
-					if (!isFull(e)) throw e;
+					if (!isFull(e) || newFiles) throw e;
 					for (let i = h.slots; i < count; i++) missing.push(i);
-					segs.absent = new Set(missing.filter((i) => !segs.state[i]));
+					for (const i of missing) if (!segs.state[i]) segs.absent.add(i);
 				}
 				await goOn(s, h, end);
 				this.recovery = { id: h.id, slot: h.slot, fallback, records: end.records, bytes: end.bytes };
@@ -198,9 +199,12 @@ export class SegDisk {
 		this.#keeper?.close();
 		this.#keeper = null;
 		this.failed = this.recovery = null;
+		// The numbers go on from the newest good slot, also after a format that was stopped: no write goes over it, and first it is durable.
+		const bytes = new Uint8Array(2 * SLOT), found = findSuper(this.codec, this.codec.buffers[2]!, bytes.subarray(0, readFully(this.#superFile, bytes, 0)), -1);
+		this.#superFile.flush();
 		// Not complete: a cut from here on gives no disk, not a part of one.
 		const sup = writeSuper(this.codec, this.codec.buffers[2]!, this.#superFile, {
-			seq: 0, refuse: f.refuse ?? 0, ignore: 0, id: newId(), machine: f.machine ?? "", uid: newId(), size: f.size, segment, complete: false,
+			seq: found.state === "ok" ? found.slot.seq : 0, refuse: f.refuse ?? 0, ignore: 0, id: newId(), machine: f.machine ?? "", uid: newId(), size: f.size, segment, complete: false,
 			gen: 0, parent: f.parent ?? null, identity: f.identity ?? "", created: Date.now(),
 		});
 		await this.#openFiles();

@@ -6,10 +6,10 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { ALIGN, readEnvelope, type Head } from "../src/envelope.ts";
+import { readEnvelope, type Head } from "../src/envelope.ts";
 import type { Published } from "../src/releases.ts";
 import { main, type Bench } from "./case.ts";
-import { forge, type Forged } from "./forge.ts";
+import { forge, places as placesOf, type Forged } from "./forge.ts";
 import { otherImage, readSite, Switch } from "./builds.ts";
 import { sleep, type Tab } from "./site.ts";
 
@@ -140,7 +140,7 @@ await main({
 		const { about, sections } = await readEnvelope(new Blob([all])), { disk } = sections, h = await readEnvelope(new Blob([big])), pack = all.subarray(disk.at, disk.at + disk.bytes);
 		const other = "b".repeat(64), evil = "<img src=x onerror=globalThis.pwned=1><script>globalThis.pwned=1</script>";
 		/** The disk of the small file under another head. */
-		const lie = (o: object, f: Partial<Forged> = {}) => Buffer.from(forge({ head: { about: { ...about, ...o }, sections: [{ kind: "disk", at: ALIGN, bytes: pack.length }] }, body: [pack], ...f }));
+		const lie = (o: object, f: Partial<Forged> = {}) => Buffer.from(forge({ head: { about: { ...about, ...o }, sections: [{ kind: "disk", ...placesOf([pack])[0] }] }, body: [pack], ...f }));
 		const before = await places(t);
 		for (const [what, bytes, want, asks] of [
 			["half of the file", all.subarray(0, all.length >> 1), BAD], ["a changed byte in the head", flip(all, all.length - 100), BAD], ["a changed byte in the disk", flip(all, disk.at + (disk.bytes >> 1)), BAD, true],
@@ -199,6 +199,26 @@ await main({
 		drop(a.small, a.whole);
 	} },
 
+	/** The user starts the first machine while a file opens: both are there at the end, and no program ends. */
+	both: { async run(x) {
+		const a = await saved(x), t = await elsewhere(x);
+		await open(t, a.whole);
+		await wait(async () => /^Opening the file/.test(await said(t)), "the import");
+		await t.p.click("#start");
+		await wait(async () => await count(t) === 2, "both machines", 120_000);
+		await t.waitRunning();
+		const list = await t.p.evaluate("bunix.machines.list().then((l) => l.map((r) => [r.id, r.parent && 'machine' in r.parent]))") as [string, boolean][], first = list.find(([, file]) => !file)![0], now = await t.p.evaluate("bunix.record.id") as string;
+		x.note(`the tab shows the ${now === first ? "first machine" : "machine of the file"}: ${await said(t)}`);
+		if (now === first) await wait(async () => /The Linux from the file is in this browser now/.test(await said(t)), "where the other machine is");
+		await t.p.goto(`${x.s.url}?m=${list.find(([, file]) => file)![0]}`);
+		await t.waitRunning();
+		x.eq(await t.must("sha256sum </home/user/big"), a.sum, "the machine of the file");
+		await t.p.goto(`${x.s.url}?m=${first}`);
+		await t.waitRunning();
+		x.eq(await t.must("ls /home/user"), "", "the first machine");
+		drop(a.small, a.whole);
+	} },
+
 	/** The browser is killed while it opens a file: the next visit has the old machine, and nothing of the new one. */
 	cut: { async run(x) {
 		const a = await saved(x);
@@ -229,5 +249,5 @@ function oldFile(evil: string): Buffer {
 /** The head names an image that the file brings, and the disk lies on another one. */
 function foreignDisk(about: Head["about"], pack: Buffer): Buffer {
 	const image = randomBytes(1 << 20), digest = createHash("sha256").update(image).digest("hex");
-	return Buffer.from(forge({ head: { about: { ...about, image: digest }, sections: [{ kind: "image", at: ALIGN, bytes: image.length }, { kind: "disk", at: ALIGN + image.length, bytes: pack.length }] }, body: [image, pack] }));
+	return Buffer.from(forge({ head: { about: { ...about, image: digest }, sections: placesOf([image, pack]).map((p, i) => ({ kind: i ? "disk" : "image", ...p })) }, body: [image, pack] }));
 }

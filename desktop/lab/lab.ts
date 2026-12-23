@@ -52,6 +52,7 @@ export class Lab {
 		net.postMessage({ t: "road", relay: q.get("relay")?.split(",") ?? [], file: q.has("relays") ? new URL(q.get("relays")!, location.href).href : null, mirrors: {} });
 		const size = Number((await fetch(url, { method: "HEAD" })).headers.get("content-length")), packs = q.get("packs")?.split(",") ?? [];
 		const o: MachineOptions = {
+			agent: { file: q.get("agent") ?? "/usr/lib/podos/guest", args: ["serve"] },
 			kernelId: q.get("kernel") ?? "lab", abi: "lab", dir: "lab/machine", netWorker: net, base: import.meta.url, vmWorker: "lab-worker.js",
 			image: { url: url.href, sha256: q.get("sha") ?? "0".repeat(64), size, dir: "lab/image", ramMiB: num("ram", 16) }, data: { name: "lab" },
 			boot: { memoryMiB: num("mem", 1024), cpus: num("cpus", 1), codeCacheMiB: num("code", 24), cmdline: q.get("cmd") ?? "console=hvc0 rdinit=/init quiet kw.zram=50%" },

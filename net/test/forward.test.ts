@@ -340,3 +340,20 @@ test("a relay that ends the connection while the guest does not read is heard", 
 	assert.deepEqual(log, ["open", "data", "relay-limit"]);
 	channel.reset();
 });
+
+test("bytes that came before a bad end still reach a guest that reads late", async () => {
+	const got: number[] = [], log: string[] = [];
+	net();
+	const channel = open!.open({ proto: "tcp", host: "192.0.2.1", port: 22 }, 600, {
+		opened: () => log.push("open"), data: (b) => got.push(b.length), sent() {}, ended: () => log.push("end"), closed: (e) => log.push(e?.code ?? "close"),
+	});
+	await ticks(20);
+	void Socket.all[0]!.stream(1);
+	await ticks(5);
+	Socket.all[0]!.end(1011, "Network connection lost.");
+	await ticks(5);
+	assert.deepEqual([got, log], [[600], ["open"]]);
+	channel.credit(5000);
+	await ticks(5);
+	assert.deepEqual([got, log], [[600, 400], ["open", "ECONNRESET"]]);
+});

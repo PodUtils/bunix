@@ -69,7 +69,7 @@ const LINGER_MS = 15_000, ANSWER_MS = 120_000;
  */
 const HOLDS = 1 << 20, SLOW = 32_000;
 /** After the end of the target, a write that the socket has can take this long to settle. */
-const SETTLE_MS = 1000;
+const SETTLE_MS = 2000;
 /** A relay that did not reach a target is not asked for it again for this time. */
 const MISS_MS = 10 * 60_000, TRIES = 3;
 const RETRY_FIRST_MS = 250, RETRY_MOST_MS = 4000;
@@ -212,10 +212,10 @@ class Stream implements Channel {
 		} catch {
 			lost = new NetError("ECONNRESET", "the connection to the relay is lost", "relay-lost");
 		}
+		// The end, a good one or not, comes after the bytes that wait for credit.
+		while (this.#held.length && !this.over) await new Promise<void>((resolve) => { this.#more = resolve; });
 		if (this.over) return;
 		if (lost) return this.fail(lost);
-		// The end comes after the bytes that wait for credit.
-		while (this.#held.length && !this.over) await new Promise<void>((resolve) => { this.#more = resolve; });
 		// The target can close at the last byte, before the page hears that this byte is gone.
 		if (this.#unsent) {
 			let timer: ReturnType<typeof setTimeout> | undefined;

@@ -1,19 +1,17 @@
 # SPDX-License-Identifier: 0BSD
-"""Dataflow over the blocks of one function.
+"""Dataflow over the blocks of one region.
 
-dirty   registers whose value in memory is old (may), before each word
-live    registers that the function still needs from memory or a local
+need, live, cached, dirty: see the functions below
 pages   code pages that were checked on each path to a block (must)
 cost    longest way in words from a block to the next poll
-wins    data windows: for a base register, the byte range around its value
-        that a check has covered (win.py)
-Sets are integers with one bit for each register.
+Sets of registers are integers with one bit for each register.
 """
 
 from . import abi
 from .dec import FLAGS
 
-CALLS = ("bl", "blr", "svc")
+ALL = (1 << FLAGS + 1) - 1
+FLAGLESS = (1 << FLAGS) - 1
 
 
 def bits(regs):
@@ -41,108 +39,142 @@ class Flow:
             for i in b.ins:
                 self.use[i.pc] = bits(i.uses)
                 self.defs[i.pc] = bits(i.defs)
-        self._dirty()
-        self._flags()
+        self._need()
         self._live()
+        self._cached()
         self._pages()
         self._cost()
         self._kinds()
-
-    def step(self, d, i):
-        """Dirty registers after word i."""
-        if i.op in ("gen", "genv"):
-            return d & ~(self.use[i.pc] | self.defs[i.pc])
-        return d | self.defs[i.pc]
-
-    def _dirty(self):
-        f = self.f
-        self.dirty_in = {b.pc: 0 for b in f.order}
-        todo = list(f.order)
-        while todo:
-            b = todo.pop(0)
-            d = self.dirty_in[b.pc]
-            for i in b.ins:
-                d = self.step(d, i)
-            d &= ~(1 << FLAGS)          # see _flags
-            for s in b.succ:
-                if d & ~self.dirty_in[s.pc]:
-                    self.dirty_in[s.pc] |= d
-                    if s not in todo:
-                        todo.append(s)
-
-    def dirty(self, b):
-        """Dirty sets before each word of b, and after the last."""
-        d = self.dirty_in[b.pc]
-        out = [d]
-        for i in b.ins:
-            d = self.step(d, i)
-            out.append(d)
-        return out
-
-    def _flags(self):
-        """flags_out: the blocks that can come to an exit or a call before a
-        word that sets the flags. New flags go to memory on the edges to them,
-        so flags in locals are never newer than memory at the start of a
-        block. If they were, each path that joins would have to load flags,
-        and each loop would have to carry them."""
-        f, self.flags_out = self.f, set()
-        through = set()
-        for b in f.order:
-            out = b.poll
-            for i in b.ins:
-                if out or FLAGS in i.defs:
-                    break
-                out = self.may_exit(i)
-            else:
-                out = out or self.leaves(b)
-                through.add(b.pc)
-            if out:
-                self.flags_out.add(b.pc)
-        todo = [b for b in f.order if b.pc in self.flags_out]
-        while todo:
-            for p in todo.pop().pred:
-                if p.pc in through and p.pc not in self.flags_out:
-                    self.flags_out.add(p.pc)
-                    todo.append(p)
 
     def may_exit(self, i):
         return i.mem is not None or i.op in ("gen", "genv", "bad")
 
     def leaves(self, b):
-        """Whether an edge of b leaves the function."""
+        """Whether an edge of b leaves the region."""
         if b.kind in ("bl", "blr", "svc", "ret", "br", "bad"):
             return True
         n = {"bc": 2, "cbz": 2, "tbz": 2}.get(b.kind, 1)
         want = {b.ins[-1].target, b.end} if n == 2 else {b.ins[-1].target if b.kind == "b" else b.end}
         return len(b.succ) < len(want) or any(s.page != b.page for s in b.succ)
 
-    def _live(self):
-        f = self.f
-        self.live_in = {b.pc: 0 for b in f.order}
-        self.live_at = {}
-        D = {b.pc: self.dirty(b) for b in f.order}
-        todo = list(reversed(f.order))
+    def _back(self, out, word):
+        """Solve a backward problem: {pc: set at the start of the block}."""
+        inn = {b.pc: 0 for b in self.f.order}
+        todo, queued = list(reversed(self.f.order)), set(inn)
         while todo:
             b = todo.pop(0)
-            v = 0
+            queued.discard(b.pc)
+            v = out(b)
             for s in b.succ:
-                v |= self.live_in[s.pc]
-            d = D[b.pc]
-            if self.leaves(b):
-                v |= d[-1]
-            for k in range(len(b.ins) - 1, -1, -1):
-                i = b.ins[k]
-                self.live_at[i.pc] = v          # after word i
-                v = v & ~self.defs[i.pc] | self.use[i.pc]
-                if self.may_exit(i):
-                    v |= d[k]
-            if b.poll:
-                v |= d[0]                       # the poll can exit
-            if v & ~self.live_in[b.pc]:
-                self.live_in[b.pc] |= v
+                v |= inn[s.pc]
+            for i in reversed(b.ins):
+                v = word(v, i)
+            v = word(v, b)
+            if v != inn[b.pc]:
+                inn[b.pc] = v
                 for p in b.pred:
-                    if p not in todo:
+                    if p.pc not in queued:
+                        queued.add(p.pc)
                         todo.append(p)
+        return inn
+
+    def _need(self):
+        """need[pc]: registers that can come to an exit, a call or a poll
+        before a word that sets them: memory must get their values."""
+        def word(v, i):
+            if not hasattr(i, "raw"):
+                return ALL if i.poll else v
+            return ALL if self.may_exit(i) else v & ~self.defs[i.pc]
+        self.need = self._back(lambda b: ALL if self.leaves(b) else 0, word)
+
+    def _live(self):
+        """live[pc]: registers that a word of the region reads before it is
+        left or calls. Exits do not count."""
+        def word(v, i):
+            if not hasattr(i, "raw"):
+                return v
+            if i.op in ("gen", "genv"):         # it reads memory
+                return v & ~self.defs[i.pc] | self.use[i.pc] & 1 << FLAGS
+            return v & ~self.defs[i.pc] | self.use[i.pc]
+        self.live = self._back(lambda b: 0, word)
+
+    def step(self, c, d, i):
+        """(cached, dirty) after word i, from the state before it."""
+        u, w = self.use[i.pc], self.defs[i.pc]
+        if i.op in ("gen", "genv"):
+            return c & ~w, d & ~(u | w)
+        return c | u | w, d | w
+
+    def _through(self, b):
+        c, d = self.cached[b.pc], self.dirty_in[b.pc]
+        for i in b.ins:
+            c, d = self.step(c, d, i)
+        return c, d
+
+    def _cached(self):
+        """cached[pc]: registers whose value is in a local at the start of a
+        block, on all ways. dirty_in[pc]: those of them that memory does not
+        have. Other registers are loaded where a word reads them, so that few
+        values are live: V8 puts all of them on its stack at each call.
+
+        Where ways join, a register that is dirty on one way and read later
+        is loaded on the others. One that nobody reads goes to memory. The
+        header of a loop has the registers that the loop reads."""
+        f = self.f
+        reads = {h: 0 for h in f.loops}
+        for h, body in f.loops.items():
+            for p in body:
+                for i in f.blocks[p].ins:
+                    if i.op not in ("gen", "genv"):
+                        reads[h] |= self.use[i.pc]
+        self.cached = {b.pc: ALL for b in f.order}
+        self.dirty_in = {b.pc: 0 for b in f.order}
+        self.out = {}
+        calls = {b.ret for b in f.order if b.kind in ("bl", "blr") and b.ret in f.blocks}
+        todo, queued = list(f.order), set(self.cached)
+        while todo:
+            b = todo.pop(0)
+            queued.discard(b.pc)
+            ways = [self.out[p.pc] for p in b.pred if p.pc in self.out]
+            live = self.live[b.pc]
+            c, d = ALL, 0
+            for x, y in ways:
+                c, d = c & x, d | y
+            d &= FLAGLESS
+            if len(b.pred) + (b.pc in calls) + (b.entry is not None) > 1:
+                d &= live
+            else:
+                d &= live | self.need[b.pc]
+            if b.pc in calls or not b.pred:
+                c = 0
+            c = (c & live | reads.get(b.pc, 0) & live) & FLAGLESS | d
+            old = self.cached[b.pc], self.dirty_in[b.pc]
+            # Dirty registers only become more, others fewer.
+            d |= old[1]
+            c = c & old[0] | d
+            self.cached[b.pc], self.dirty_in[b.pc] = c, d
+            out = self._through(b)
+            if self.out.get(b.pc) != out:
+                self.out[b.pc] = out
+                for s in b.succ:
+                    if s.pc not in queued:
+                        queued.add(s.pc)
+                        todo.append(s)
+
+    def edge(self, b, s, d):
+        """(registers to store, registers to load) on the way from b to s,
+        with the dirty set d at the end of b."""
+        c = self.out[b.pc][0]
+        return d & ~self.dirty_in[s.pc] & self.need[s.pc], self.cached[s.pc] & ~c
+
+    def dirty(self, b):
+        """Dirty sets before each word of b, and after the last."""
+        c, d = self.cached[b.pc], self.dirty_in[b.pc]
+        out = [d]
+        for i in b.ins:
+            c, d = self.step(c, d, i)
+            out.append(d)
+        return out
 
     def _pages(self):
         f = self.f
@@ -202,7 +234,7 @@ class Flow:
         todo = []
         for b in f.order:
             if b.entry is not None:
-                inn[b.pc] = None if self.live_in[b.pc] >> FLAGS & 1 else "top"
+                inn[b.pc] = None if self.live[b.pc] >> FLAGS & 1 else "top"
                 todo.append(b)
         while todo:
             b = todo.pop(0)

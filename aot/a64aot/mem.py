@@ -118,9 +118,7 @@ class Mem:
             if i.idx is not None:
                 base = self.t(f"add i64 {base}, {self.extended(i.idx, i.ext, i.amt)}")
         va = self.t(f"add i64 {base}, {off}") if off else base
-        low = self.t(f"trunc i64 {base} to i32")
-        if off < 0:
-            low = self.t(f"add i32 {low}, {off}")
+        low = self.t(f"trunc i64 {va if off < 0 else base} to i32")
         name = self.caches_at.get(i.pc)
         if kind == "in":
             h = self.get_h(i.base)

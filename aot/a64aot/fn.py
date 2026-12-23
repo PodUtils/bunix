@@ -10,7 +10,7 @@ return and exit.
 """
 
 from . import abi
-from .flow import Flow, regs, FLAGS, CALLS
+from .flow import Flow, bits, regs, FLAGS
 from .walk import choose
 from .win import Windows
 from .ints import Ints
@@ -220,10 +220,7 @@ class Fn(Ints, Mem, Vec, Lift):
             if not b.poll:
                 # Another region came here; its poll did not count these words.
                 self.poll(b, 0)
-            mask = self.flow.live_in[pc]
-            for r in facts:
-                mask |= 1 << r
-            self.fetch(mask)
+            self.fetch(self.flow.cached[pc] | bits(facts) | self.flow.live[pc] & 1 << FLAGS)
             for r, (lo, hi, w, _) in facts.items():
                 self.window_call(r, self.rx(r), lo, hi, w)
             self.go(f"b.{pc:x}")
@@ -237,10 +234,14 @@ class Fn(Ints, Mem, Vec, Lift):
             self.poll(b, dirty[0])
         n = self.t("load i32, ptr %n")
         self.i(f"store i32 {self.t(f'add i32 {n}, -{len(b.ins)}')}, ptr %n")
-        self.flag = None
+        self.flag, have = None, self.flow.cached[b.pc]
         for k, i in enumerate(b.ins):
             self.ins, self.k, self.d = i, k, dirty[k]
             self.back = len(b.ins) - k
+            if i.op not in ("gen", "genv"):
+                u = self.flow.use[i.pc] & ~(1 << FLAGS)
+                self.fetch(u & ~have)
+            have = self.flow.step(have, 0, i)[0]
             getattr(self, "op_" + i.op)(i)
             if i.pc in self.win.copy:
                 rd, rn = self.win.copy[i.pc]
@@ -271,8 +272,9 @@ class Fn(Ints, Mem, Vec, Lift):
         t = self.f.blocks.get(pc)
         if t is None:
             return self.jump(pc)
-        if self.d >> FLAGS & 1 and pc in self.flow.flags_out:
-            self.sync(1 << FLAGS)
+        put, get = self.flow.edge(self.b, t, self.d)
+        self.sync(put)
+        self.fetch(get)
         if t.page not in self.flow.pages_in[self.b.pc] and t.page != self.b.page:
             ok, bad = self.lab("pg"), self.lab("nopg")
             self.page_check(t.page, ok, bad)
@@ -367,6 +369,7 @@ class Fn(Ints, Mem, Vec, Lift):
         g = self.known(i.target)
         ret = i.pc + 4
         self.wx(30, self.pcv(ret))
+        self.before_call(ret)
         d = self.d | 1 << 30
         if g and not self.near(i.target):
             ok, bad = self.lab("pg"), self.lab("nopg")
@@ -388,11 +391,16 @@ class Fn(Ints, Mem, Vec, Lift):
         ret = i.pc + 4
         pc = self.rx(i.rn)
         self.wx(30, self.pcv(ret))
+        self.before_call(ret)
         self.sync(self.d | 1 << 30)
         e = self.t("and i32 %e, -65536")
         e = self.t(f"add i32 {e}, 65536")
         n = self.t("load i32, ptr %n")
         self.after_call(self.t(f"call {RET} @pk_go(ptr %k, ptr %x, i64 {pc}, i32 {n}, i32 {e})"), ret)
+
+    def before_call(self, ret):
+        """after_call compares the registers that have windows."""
+        self.fetch(bits(self.win.facts.get(ret, ())) & ~self.flow.out[self.b.pc][0])
 
     def after_call(self, r, ret):
         """Go on after a call if the callee came back to its return address.
@@ -414,11 +422,8 @@ class Fn(Ints, Mem, Vec, Lift):
         self.i(f"store i32 {n}, ptr %n")
         facts = self.win.facts[ret]
         old = {q: self.rx(q) for q in facts}
-        mask = self.flow.live_in[ret]
-        for q in facts:
-            mask |= 1 << q
         self.cur = {}
-        self.fetch(mask)
+        self.fetch(self.flow.cached[ret] | bits(facts) | self.flow.live[ret] & 1 << FLAGS)
         for q in facts:
             same = self.t(f"icmp eq i64 {self.rx(q)}, {old[q]}")
             self.keep_h(q, q, same)
@@ -482,10 +487,19 @@ class Fn(Ints, Mem, Vec, Lift):
         self.at(ok)
         for q in regs(defs):
             self.cur.pop(q, None)
-        self.fetch(defs & fl.live_at[i.pc])
+        # The next word that reads a register loads it; flags are loaded here.
+        if defs >> FLAGS & 1 and self.flags_read():
+            self.fetch(1 << FLAGS)
+
+    def flags_read(self):
+        """Whether something reads the flags that this word sets."""
+        for i in self.b.ins[self.k + 1:]:
+            if FLAGS in i.uses or FLAGS in i.defs:
+                return FLAGS in i.uses
+        return any(self.flow.live[s.pc] >> FLAGS & 1 for s in self.b.succ)
 
     def op_genv(self, i):
         self.op_gen(i, "pk_genv")
 
 
-__all__ = ["Fn", "CALLS"]
+__all__ = ["Fn"]

@@ -349,7 +349,8 @@ test("a rejected list of chunk hashes leaves the previous image available offlin
 });
 
 test("a source of whole pieces is asked for each piece once, also when a part of it is here", async () => {
-	const d = new MemDir(rng(11)), net = new Net(), piece = 4 * CHUNK, asked: number[] = [];
+	let syncs = 0;
+	const d = Object.assign(new MemDir(rng(11)), { syncNames: async () => { syncs++; } }), net = new Net(), piece = 4 * CHUNK, asked: number[] = [];
 	const from = (n: Net): ImageSource => {
 		const s = httpSource("http://x/i", n.fetch);
 		return { piece, read: (a, b, o) => {
@@ -362,12 +363,16 @@ test("a source of whole pieces is asked for each piece once, also when a part of
 	let im = await open(d, net);
 	await check(im, net, 5 * CHUNK, 4096);
 	im.close();
-	im = await open(d, net, { source: from(net) });
+	im = await open(d, net, { source: from(net), idleMs: 60_000 });
 	await Promise.all([check(im, net, 4 * CHUNK + 1, 1), check(im, net, 7 * CHUNK - 5, 10), check(im, net, SIZE - 1, 1)]);
 	const first = [...asked];
 	assert.deepEqual([...new Set(first)].sort(), [...first].sort(), "a piece was fetched two times");
 	for (let off = 0; off < SIZE; off += 512 * 1024) await check(im, net, off, Math.min(512 * 1024, SIZE - off));
 	assert.equal(new Set(asked).size, asked.length);
+	assert.equal(im.store.count, im.store.chunks);
+	assert.equal(im.store.complete, false);
+	assert.equal(await im.store.finish(), true);
+	assert.equal(syncs, 1);
 	assert.equal(im.store.complete, true);
 	im.close();
 	await assert.rejects(open(d, net, { source: { piece: CHUNK + 1, read: from(net).read } }), { code: "content-damaged" });
@@ -445,7 +450,8 @@ test("a crash at any point never gives a wrong chunk", async () => {
 test("a full drive never makes the store throw, also when it writes its head", async () => {
 	const codec = new Codec(codecWasm()), id = { sha256: "f".repeat(64), size: 3 * CHUNK };
 	for (const by of ["", "list"]) {
-		const d = new MemDir(), fill = await ChunkStore.open(d, codec, { id, by: "list" });
+		let syncs = 0;
+		const d = Object.assign(new MemDir(), { syncNames: async () => { syncs++; } }), fill = await ChunkStore.open(d, codec, { id, by: "list" });
 		codec.raw.fill(1);
 		assert.ok(fill.store(0) && fill.store(1));
 		fill.close();
@@ -463,7 +469,10 @@ test("a full drive never makes the store throw, also when it writes its head", a
 			s.retry();
 		}
 		assert.ok(steps.at(-1), JSON.stringify(steps));
-		s.flush();
+		assert.equal(s.flush(), true);
+		assert.equal(s.complete, false);
+		assert.equal(await s.finish(), true);
+		assert.equal(syncs, 1);
 		assert.equal(s.complete, true);
 		s.close();
 	}

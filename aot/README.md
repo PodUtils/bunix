@@ -1,0 +1,104 @@
+# aot/: guest code that is translated before it runs
+
+The guest programs are arm64 code. The emulator `kwemu` in the kernel runs
+them: it interprets, and it compiles hot blocks to small wasm modules (JIT).
+This part translates whole functions with LLVM on the build machine. The
+result is a **pack**: one wasm file of a few MB. The page loads it after the
+start, and `kwemu` uses it for each code page that has the same bytes.
+
+* A pack is found by a 128-bit hash of each 4 KiB code page, not by a file or
+  an address. Another version of a program runs in the other tiers.
+* The code runs under the page tables of the kernel. All memory accesses go
+  through the TLB of `kwemu`.
+* Nothing waits for a pack, and nothing is wrong without it.
+* Each system image needs its own pack. Debian and Ubuntu have no code page
+  in common.
+
+## Make a pack
+
+You need Python 3, LLVM 22 (`clang`, `llc`, `opt`, `llvm-link`, `wasm-ld`), and
+for the other tools Node 24 and a checkout of the kernel with packs.
+
+```sh
+# the pack of an image: records a boot and jobs, translates, compares all outputs
+UNKERNEL=DIR LLVM=DIR/bin aot/system.sh IMAGE.erofs ROOT OUT
+
+# by hand, from profiles
+LLVM=DIR/bin python3 aot/aot.py --profile boot.json:10 --profile jobs.json --words 50000 -o OUT ELF...
+
+# what a pack says of itself, and whether a kernel takes it (exit code 1: no)
+UNKERNEL=DIR node aot/about.mjs --kernel unkernel.wasm OUT/pack.wasm
+
+# an SDK directory with packs, with the interface of the npm package
+UNKERNEL=DIR aot/sdk.sh SDK_DIST OUT START_PACK.wasm [OFFERED_PACK.wasm]...
+```
+
+A profile has the number of instructions of each basic block. A machine with
+`packs: { record: true }` makes one (`test/boot.mjs --record`), or `run.mjs
+--profile` for one static program. `covered.py` lists the files that a
+profile needs.
+
+The size decides the memory: 50,000 guest instructions are 4.3 MB of wasm,
+0.9 MB with brotli, and 12 MiB of memory of the browser. More than 100,000
+gain nothing for a shell. A pack for one large program (a compiler, a
+browser) is an **offer**: the page gives its `marks`, and the pack loads when the
+guest runs one of these pages.
+
+## Load a pack
+
+```js
+const pack = WebAssembly.compileStreaming(fetch(url)); // type application/wasm, for V8's code cache
+const vm = await createKernel({ ... });
+pack.then((m) => vm.addPacks([m]), () => {});
+```
+
+`stats().packs` has `active`, `insns` and `errors`. A pack for another kernel is
+left out with the code `abi`. The ABI text of a pack names the layout of the
+state of `kwemu`, its helpers and its rules for calls. A kernel has the same
+text in it.
+
+## Files
+
+| File | Contents |
+|---|---|
+| `aot.py`, `system.sh`, `sdk.sh`, `about.mjs`, `covered.py` | The commands above |
+| `a64aot/` | The translator: `elf`, `cfg` (functions and blocks), `dec` (decoder), `region` (loops with entries inside), `flow` (registers and flags), `win` and `walk` (shared TLB checks), `fn`, `calls`, `ints`, `mem`, `vec` (LLVM code), `module` and `wasm` (tools, index), `hint` (branch hints) |
+| `rt.c`, `rt-inline.c`, `rt.h` | The runtime in each pack: entry, polls, slow accesses, code that no pack has |
+| `with-packs.mjs` | `createKernel()` with packs, for `sdk.sh` |
+| `run.mjs`, `harness.mjs`, `browser.mjs` | Run a static program in the test harness of `kwemu`, in Node or in a browser |
+| `test/` | See below |
+
+`kwemu` itself has its side in `src/emu/pack.zig` and `js/core/pack.ts`. These
+are patches in podos (`bunix-kernel-packs`), under the licence of `kwemu`.
+
+## Rules that a change must keep
+
+1. An access reaches only the page that the TLB gives, or it leaves before
+   the instruction has an effect. A guest can have each 64-bit value in a
+   register, so no address can mean "empty".
+2. At each exit, call and helper all guest registers are in memory.
+3. The budget is exact, and an interrupt waits for at most one loop turn or
+   64 instructions.
+4. While translated code is on the stack, nothing makes a code page invalid.
+5. A pack has no data and no stack. The builder leaves out a function that
+   needs one, and says so.
+
+## Tests
+
+`HARNESS` is `kwemu-harness-jit.wasm` of a build with `-Dkwemu-pack`.
+All of them compare with the reference interpreter of `kwemu`.
+
+| Command | What it does |
+|---|---|
+| `test/fuzz.py -j 4 --runs 3 HARNESS DIR 1 100` | Random programs in lockstep: slices of any length, interrupts, pages that move, vanish or change, packs that a random profile cut |
+| `test/cases.py HARNESS DIR` | Small programs for faults of the past |
+| `test/points.sh` | Stops and interrupts at each point of a program |
+| `test/qemu.py HARNESS DIR` | Single words against qemu, the interpreter and a pack |
+| `node test/abi.mjs` | Packs that do not fit, that come late, two packs |
+| `test/decode.py` | The decoder against LLVM's disassembler |
+
+## Licence
+
+0BSD. A pack is a translation of the programs in it, so each part of it keeps
+the licence of its program. Give the list of the files with each pack that you
+publish.

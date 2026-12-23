@@ -259,10 +259,14 @@ export class App {
 		this.record = record;
 		const { release, system } = s;
 		try {
-			const kept = await Promise.allSettled([system.kernel, system.runtime, ...system.packs].map((d) => this.content.keep(part(release, d))));
+			// One after the other: each is a whole file in memory for some time.
+			const bad: string[] = [];
+			for (const d of [system.kernel, system.runtime, ...system.packs]) await this.content.keep(part(release, d)).catch((e) => {
+				bad.push(d);
+				this.note(`a part is not kept: ${faultOf(e).code}: ${faultOf(e).detail}`);
+			});
 			// Without a pack Linux is only slower.
-			this.kept = kept.slice(0, 2).every((k) => k.status === "fulfilled");
-			for (const k of kept) if (k.status === "rejected") this.note(`a part is not kept: ${faultOf(k.reason).code}: ${faultOf(k.reason).detail}`);
+			this.kept = ![system.kernel, system.runtime].some((d) => bad.includes(d));
 			const gone = await this.clean();
 			this.note(`the parts for a start without internet are ${this.kept ? "" : "not "}kept${gone?.length ? `; ${gone.length} old ones are gone` : ""}`);
 		} catch (e) {

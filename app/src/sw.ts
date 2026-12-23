@@ -2,6 +2,9 @@
 // Keep the small files of one build. Let the browser serve large downloads
 // and wasm so it can reuse compiled code. The kernel keeps its image in OPFS.
 
+import { isDigest } from "./release.ts";
+import type { Published } from "./releases.ts";
+
 declare const SHELL: string[];
 declare const BUILD: string;
 /** SHA-256 of the files under p/BUILD/. */
@@ -40,6 +43,16 @@ const hashOf = async (b: ArrayBuffer) => Array.from(new Uint8Array(await crypto.
 /** Some static hosts serve index.html for missing files. */
 const KIND: [RegExp, RegExp][] = [[/\/$/, /html/], [/\.\w+$/, /^(?!text\/html)/], [/\.js$/, /javascript/], [/\.css$/, /css/], [/\.json$/, /json/], [/\.wasm$/, /wasm/]];
 
+/** Keep the list that can still find a published release for a saved disk. */
+function published(value: object): boolean {
+	const { format, releases, builds, images } = value as Partial<Published>;
+	if (format !== 1 || !Array.isArray(releases) || !releases.length || !releases.every(isDigest)) return false;
+	if (!Array.isArray(builds) || !builds.length || !builds.every((b) => typeof b === "string" && /^[0-9a-f]{12}$/.test(b))) return false;
+	if (!images || typeof images !== "object" || Array.isArray(images)) return false;
+	const entries = Object.entries(images), names = new Set(releases);
+	return entries.length > 0 && entries.every(([image, release]) => isDigest(image) && names.has(release));
+}
+
 /** Check a shell file both at install and when recovering a missing entry. */
 async function load(u: string, signal?: AbortSignal): Promise<Response> {
 	const r = await fetch(u, { cache: "no-cache", signal }), type = r.headers.get("content-type") ?? "";
@@ -53,6 +66,7 @@ async function load(u: string, signal?: AbortSignal): Promise<Response> {
 	} else if (FRESH.has(u)) {
 		const value: unknown = await r.clone().json();
 		if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error(`${u} has no settings`);
+		if (u === url("releases.json") && !published(value)) throw new Error("invalid list of published releases");
 	}
 	const want = hashes.get(u) ?? /\/c\/([0-9a-f]{64})\/release\.json$/.exec(u)?.[1];
 	if (want && await hashOf(await r.clone().arrayBuffer()) !== want) throw new Error(`${u} has wrong bytes`);
@@ -98,11 +112,11 @@ async function ofOldPage(r: Request, u: string, build: string): Promise<Response
 }
 
 async function answer(u: string): Promise<Response> {
-	const c = await caches.open(NAME), hit = await c.match(u), ms = FRESH.get(u);
+	const c = await caches.open(NAME).catch(() => null), hit = await c?.match(u).catch(() => undefined), ms = FRESH.get(u);
 	if (ms === undefined && hit) return hit;
 	const stop = new AbortController();
 	const now = load(u, stop.signal).then(async (r) => {
-		await c.put(u, r.clone()).catch(() => {});
+		await c?.put(u, r.clone()).catch(() => {});
 		return r;
 	});
 	if (!hit || ms === undefined) return now;

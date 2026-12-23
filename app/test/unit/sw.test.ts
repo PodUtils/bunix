@@ -12,10 +12,12 @@ let serial = 0;
 /** A service worker of its own, with its events. */
 async function worker(o: { script?: string; build?: string; page?: string; html?: boolean; icon?: boolean; offline?: () => boolean } = {}) {
 	const on = new Map<string, (e: object) => void>(), store = new MemCaches(), caches = { open: (n: string) => store.open(n), keys: async () => [...store.all.keys()], delete: async (n: string) => store.all.delete(n) };
-	const site = { config: "{}", asked: [] as string[], manifest: "", page: "", release: "{}", claims: 0, skips: 0 };
+	const site = { config: "{}", releases: "", asked: [] as string[], manifest: "", page: "", release: "{}", claims: 0, skips: 0 };
 	const reply = (text: string, type: string) => new Response(text, { headers: { "content-type": type } });
 	const releasePath = `c/${await digestOf(new TextEncoder().encode(site.release))}/release.json`;
-	const shell = ["./", "site.json", "config.json", "icon.svg", WORKER, releasePath];
+	const digest = releasePath.split("/")[1]!;
+	site.releases = JSON.stringify({ format: 1, releases: [digest], builds: [BUILD], images: { [RELEASE]: digest } });
+	const shell = ["./", "site.json", "config.json", "releases.json", "icon.svg", WORKER, releasePath];
 	Object.assign(globalThis, {
 		SHELL: shell, HASHES: { [WORKER]: await digestOf(new TextEncoder().encode("export {};")) }, BUILD, caches, registration: { scope: ORIGIN },
 		clients: { claim: async () => { site.claims++; } }, skipWaiting: async () => { site.skips++; },
@@ -28,6 +30,7 @@ async function worker(o: { script?: string; build?: string; page?: string; html?
 			if (path === "icon.svg") return reply("<svg/>", o.icon ? "text/html" : "image/svg+xml");
 			if (path === "site.json") return reply(site.manifest || JSON.stringify({ format: 1, build: o.build ?? BUILD, shell, release: releasePath.split("/")[1] }), "application/json");
 			if (path === "config.json") return reply(site.config, "application/json");
+			if (path === "releases.json") return reply(site.releases, "application/json");
 			if (path === releasePath) return reply(site.release, "application/json");
 			if (path === WORKER) return o.html ? reply("<!doctype html>", "text/html") : reply(o.script ?? "export {};", "text/javascript");
 			return new Response(null, { status: 404 });
@@ -95,6 +98,37 @@ test("the settings of the owner of the site are the newest ones, and the kept on
 	w.site.asked = [];
 	assert.equal((await w.ask(WORKER)).status, 200);
 	assert.deepEqual(w.site.asked, [], "all else comes from the kept copy");
+});
+
+test("an unusable release list leaves the last published list available offline", async () => {
+	let offline = false;
+	const w = await worker({ offline: () => offline }), good = JSON.parse(w.site.releases);
+	await w.life("install");
+	for (const value of [{}, { ...good, releases: "unavailable" }, { ...good, format: 2 }, { ...good, images: { [RELEASE]: RELEASE } }]) {
+		w.site.releases = JSON.stringify(value);
+		assert.deepEqual(await (await w.ask("releases.json")).json(), good);
+	}
+	offline = true;
+	assert.deepEqual(await (await w.ask("releases.json")).json(), good);
+});
+
+test("a failed cache read can still serve the verified shell from the site", async () => {
+	const w = await worker();
+	await w.life("install");
+	const open = w.caches.open;
+	for (const failure of ["open", "match"]) {
+		w.caches.open = async (name) => {
+			if (failure === "open") throw new Error("cache unavailable");
+			const c = await open(name);
+			c.match = async () => { throw new Error("cache read failed"); };
+			return c;
+		};
+		w.site.asked = [];
+		const reply = await w.ask(WORKER);
+		assert.equal(await reply.text(), "export {};");
+		assert.equal(reply.headers.get("cross-origin-embedder-policy"), "require-corp");
+		assert.deepEqual(w.site.asked, [WORKER]);
+	}
 });
 
 test("a message from a released page cannot replace the controller of another tab", async () => {

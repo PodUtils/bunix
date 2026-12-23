@@ -14,7 +14,8 @@ class Calls:
         """A jump out of the function: a tail call."""
         g = self.known(pc)
         if g is None:
-            return self.go_slow("pk_cold", self.pcv(pc), self.d)
+            # Another pack can have a page that this one does not know.
+            return self.go_slow("pk_cold" if pc >> 12 in self.m.pages else "pk_go", self.pcv(pc), self.d)
         self.check(pc, self.d)
         self.sync(self.d)
         self.tail(g, self.t("load i32, ptr %n"))

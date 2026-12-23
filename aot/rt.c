@@ -149,7 +149,8 @@ COLD struct ret pk_cold(struct pk *k, u8 *x, u64 pc, i32 n, u32 e) {
       u64 to = *(u64 *)(x + 240);
       struct ret c = pk_go(k, x, pc, n - DEBT, (e & ~0xffffu) + 0x10000);
       n = c.n + DEBT;
-      if (c.pc != to) return (struct ret){c.pc, n};
+      // After an exit the pc is no address, whatever the guest has in x30.
+      if (k->code || c.pc != to) return (struct ret){c.pc, n};
       pc = to;
     }
     struct xfer *s = at(k, pc);
@@ -169,7 +170,7 @@ __attribute__((export_name("enter"), visibility("default"))) u64 pk_enter(u64 x_
   u8 *x = (u8 *)(u32)x_;
   k->reserve = left;
   i32 n = take(k, 0, 0);
-  for (;;) {
+  for (u32 cold = 0;;) {
     // After an exit the functions that were on the stack go on behind their
     // calls, where a pack mostly has no entry: pk_cold runs to the next one.
     struct xfer *s = at(k, pc);
@@ -177,8 +178,12 @@ __attribute__((export_name("enter"), visibility("default"))) u64 pk_enter(u64 x_
     if (s->pc == pc || FIND(0, k->cpu, pc, 0)) {
       *(u64 *)(x + 256) = pc;   // the entry of a hub reads it
       r = ((fn)s->fnum)(k, x, s->base1 - 1, n, s->entry);
-    } else {
+    } else if (cold++ < 32) {
       r = pk_cold(k, x, pc, n, 0);
+    } else {
+      // A loop of small functions that no pack has: the other tiers.
+      *(u64 *)(x + 256) = pc;
+      return (k->reserve + (u64)(i64)n) << 8 | PC;
     }
     n = r.n;
     u32 code = k->code;

@@ -4,10 +4,9 @@
 // name of the disk. The page gets the reports (the host is full, the disk is
 // damaged), and it can ask for the numbers, a new try, and an export.
 
-import type { SegDevice } from "./device.ts";
-import type { DiskInfo } from "./disk.ts";
+import type { GuestDisk, SegDevice } from "./device.ts";
 import { exportDisk } from "./image.ts";
-import type { DiskEvent, Space } from "./keeper.ts";
+import type { DiskEvent, DiskInfo, Space } from "./keeper.ts";
 import { labelOf, type DiskRef } from "./machine.ts";
 import type { Point } from "./super.ts";
 
@@ -27,14 +26,15 @@ const plain = (e: unknown) => ({ name: (e as Error)?.name ?? "Error", message: (
 /** The side of the disk. */
 export class ControlServer {
 	#c: BroadcastChannel;
-	#device: SegDevice | null = null;
+	#device: SegDevice<GuestDisk> | null = null;
 	/** The newest space state, for a page that comes later. */
 	#space: Space = "ok";
 
 	constructor(r: DiskRef) {
 		this.#c = new BroadcastChannel(channelName(r));
 		this.#c.onmessage = ({ data }: MessageEvent<Ask | Answer | DiskReport>) => {
-			if (!("ask" in data)) return;
+			// Without a disk, another tab has it, and the answer comes from there.
+			if (!("ask" in data) || !this.#device) return;
 			this.#do(data).then((value) => this.#say({ answer: data.ask, value }), (e) => this.#say({ answer: data.ask, error: plain(e) }));
 		};
 	}
@@ -45,7 +45,7 @@ export class ControlServer {
 		this.#say(e.type === "error" ? { type: "error", ...plain(e.error) } : e);
 	};
 
-	attach(d: SegDevice): void {
+	attach(d: SegDevice<GuestDisk>): void {
 		this.#device = d;
 	}
 
@@ -54,8 +54,7 @@ export class ControlServer {
 	}
 
 	async #do(a: Ask): Promise<unknown> {
-		const d = this.#device;
-		if (!d) throw new Error("the disk is not open");
+		const d = this.#device!;
 		if (a.what === "info") return { ...d.disk.info(), space: this.#space };
 		if (a.what === "retry") return d.disk.retry();
 		let last = 0, point: Point | null = null;
@@ -77,7 +76,7 @@ export class ControlServer {
 	}
 }
 
-/** The side of the page. */
+/** The side of the page. Ask after the start of the kernel: before that nobody answers. */
 export class DiskControl {
 	#c: BroadcastChannel;
 	#next = Math.floor(Math.random() * 2 ** 48);

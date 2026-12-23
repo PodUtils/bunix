@@ -10,7 +10,7 @@ import { loadCkpt } from "./ckpt.ts";
 import type { Codec } from "./codec.ts";
 import { BLOCK, CKPT, CLUSTER, CLUSTER_BLOCKS, MAX_SEGMENT, RESERVE, SUPER, UNIT, segName } from "./format.ts";
 import { Job, letGo, readStep, writeStep } from "./io.ts";
-import { Keeper, type CkptState, type Files, type KeeperOptions, type Space } from "./keeper.ts";
+import { Keeper, type CkptState, type DiskInfo, type Files, type KeeperOptions, type Space } from "./keeper.ts";
 import { Store } from "./log.ts";
 import { newId } from "./machine.ts";
 import { findCkpts, goOn, replay, type Recovery } from "./recover.ts";
@@ -28,9 +28,10 @@ export interface DiskOptions extends KeeperOptions {
 	machine?: string;
 	/** Time to wait for a different owner of the files to close them. */
 	waitMs?: number;
-	/** Handles to keep open, and files to add when the pool is empty. */
+	/** Handles to keep open, files to add when the pool is empty, and features that the caller knows (slots.ts). */
 	maxOpen?: number;
 	batch?: number;
+	knows?: number;
 }
 
 export interface FormatOptions {
@@ -42,8 +43,9 @@ export interface FormatOptions {
 	segment?: number;
 	/** The machine that owns the disk. */
 	machine?: string;
-	/** The point that the first content is a copy of. */
+	/** The point that the first content is a copy of, and the features that a program must know (slots.ts). */
 	parent?: Point;
+	refuse?: number;
 	/** Writes the first content. A cut before its end gives no disk, not a part of one. */
 	fill?: () => Promise<void>;
 }
@@ -87,12 +89,13 @@ export class SegDisk {
 	static async open(be: Backend, o: DiskOptions = {}): Promise<SegDisk> {
 		const name = o.name ?? "the disk", c = Store.codec(), d = new SegDisk(be, o, c, await lock(be, SUPER, name, !!o.create, o.waitMs));
 		try {
-			const bytes = new Uint8Array(2 * SLOT), n = readFully(d.#superFile, bytes, 0), found = findSuper(c, c.buffers[2]!, bytes.subarray(0, n));
+			const bytes = new Uint8Array(2 * SLOT), n = readFully(d.#superFile, bytes, 0), found = findSuper(c, c.buffers[2]!, bytes.subarray(0, n), o.knows);
 			if (found.state === "unsupported") mustKnow(name, found.version, found.refuse);
 			if (found.state === "ok" && found.slot.complete) {
 				const { machine } = found.slot;
 				if (o.machine && machine && machine !== o.machine) throw new WrongMachineError(`${name}: the disk belongs to the machine ${machine}`);
 				await d.#load(found.slot);
+				if (!found.both) d.store.writeSuper({});
 				return d;
 			}
 			if (found.state === "none") {
@@ -167,8 +170,9 @@ export class SegDisk {
 		let s: Store | null = null;
 		try {
 			for (const n of CKPT) ckpts.push(names.includes(n) ? await this.be.open(n, false) : null);
+			const heads = findCkpts(this.#newStore(sup), ckpts);
 			let fallback = false;
-			for (const h of findCkpts(this.#newStore(sup), ckpts)) {
+			for (const h of heads) {
 				mustKnow(`checkpoint ${h.id} of ${this.name}`, h.version, h.refuse);
 				s = this.#newStore(sup);
 				const { segs } = s;
@@ -181,6 +185,7 @@ export class SegDisk {
 				for (let i = count; i < h.slots; i++) missing.push(i);
 				const lost = missing.filter((i) => segs.state[i]);
 				if (lost.length) throw new CorruptDiskError(`${this.name}: segment files are missing: ${lost.join(", ")}`);
+				if (heads.length === 2 && !fallback && h.line) s.line = h.line;
 				const end = await replay(s, h);
 				await segs.create(missing);
 				await this.#openFiles(ckpts);
@@ -209,11 +214,10 @@ export class SegDisk {
 		await this.#keeper?.settle();
 		this.#keeper?.close();
 		this.#keeper = null;
-		this.failed = null;
-		this.recovery = null;
+		this.failed = this.recovery = null;
 		// Not complete: a cut from here on gives no disk, not a part of one.
 		const sup = writeSuper(this.codec, this.codec.buffers[2]!, this.#superFile, {
-			seq: 0, refuse: 0, ignore: 0, id: newId(), machine: f.machine ?? "", uid: newId(), size: f.size, segment, complete: false,
+			seq: 0, refuse: f.refuse ?? 0, ignore: 0, id: newId(), machine: f.machine ?? "", uid: newId(), size: f.size, segment, complete: false,
 			gen: 0, parent: f.parent ?? null, identity: f.identity ?? "", created: Date.now(),
 		});
 		await this.#openFiles();
@@ -257,8 +261,15 @@ export class SegDisk {
 
 	// --- guest requests ------------------------------------------------------------
 
+	/** No start can read a log with a record behind the end of the disk. */
+	#inside(off: number, len: number): void {
+		if (!(Number.isSafeInteger(off) && Number.isSafeInteger(len) && off >= 0 && len >= 0 && off + len <= this.size)) throw new RangeError(`${this.name}: no bytes ${off} to ${off + len}`);
+	}
+
 	read(off: number, views: Uint8Array[]): MaybePromise<void> {
-		const { store, reader } = this.keeper, j = new Job(off, views), wait = readStep(store, reader, j);
+		const { store, reader } = this.keeper, j = new Job(off, views);
+		this.#inside(off, j.len);
+		const wait = readStep(store, reader, j);
 		if (wait) return this.#waitRead(j, wait);
 	}
 
@@ -281,6 +292,7 @@ export class SegDisk {
 	 * change of this block between these steps would be lost.
 	 */
 	#inOrder(off: number, len: number, change: () => MaybePromise<void>): MaybePromise<void> {
+		this.#inside(off, len);
 		const first = Math.floor(off / BLOCK), end = Math.ceil((off + len) / BLOCK);
 		let before: Promise<unknown>[] | null = null;
 		for (const b of this.#busy) if (b.first < end && first < b.end) (before ??= []).push(b.done);
@@ -484,17 +496,5 @@ export class SegDisk {
 		this.be.end?.();
 	}
 
-	/** Numbers for the page, the tests and the benchmarks. */
-	info(): DiskInfo {
-		const { store: s, reader, collector, ckpt } = this.keeper, { segs, map } = s;
-		let inUse = 0;
-		for (let i = 0; i < segs.count; i++) inUse += segs.state[i]!;
-		return {
-			size: s.super.size, liveBytes: map.blocks * BLOCK, storedBytes: segs.bytes + ckpt.size, garbage: collector.garbage(),
-			segments: inUse, pool: segs.count, openFiles: segs.openCount, mapBytes: map.bytes, refs: map.refs, checkpoint: ckpt.id, ckptSize: ckpt.size,
-			...s.stats, reads: reader.reads, readBytes: reader.bytes, cacheHits: reader.hits,
-		};
-	}
+	info(): DiskInfo { return this.keeper.info(); }
 }
-
-export type DiskInfo = Record<string, number>;

@@ -211,6 +211,9 @@ const checks: Record<string, () => Promise<unknown>> = {
 		const blocks = 8 * MIB / BLOCK, op = dense(3), reports: DiskReport[] = [];
 		page.onReport = (r) => reports.push(r);
 		await fill(d.disk, op, 0, blocks);
+		// Another tab waits for the same disk, and does not answer in the place of this one.
+		const other = seglogDisk({ kind: "seglog", ...ref, size: 32 * MIB, waitMs: 1000 }, { index: 1 }).then(() => null, (e) => e.name);
+		await sleep(100);
 		must((await page.info()).size === 32 * MIB, "info");
 		const root = await opfsPath("files");
 		const out: Record<string, number> = {};
@@ -229,6 +232,7 @@ const checks: Record<string, () => Promise<unknown>> = {
 			await expect(e, 0, blocks, 32 * MIB / BLOCK);
 			await e.stop();
 		}
+		must(await other === "DiskInUseError", "a second tab has the disk");
 		must(reports.some((r) => r.type === "export" && r.done === r.all), "no report of the progress");
 		const missing = await page.export({ kind: "file" } as FileSystemFileHandle).then(() => null, (x: Error) => x);
 		must(missing, "an export to nothing did not fail");

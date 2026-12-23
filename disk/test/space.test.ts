@@ -118,13 +118,37 @@ test("a damaged segment on a full host: a report, and the other garbage gives th
 	f.write(x.map((v) => v ^ 1), { at });
 	segs.release(seg);
 	dir.quota = dir.bytes + SEGMENT;
-	for (let i = 3; i < 30; i++) await d.write(512 * BLOCK, [dataOf(dense(i), 512, 16)]);
+	// New blocks each time: a segment without data does not come by itself.
+	for (let b = 512; b < 768; b += 16) await d.write(b * BLOCK, [dataOf(dense(3), b, 16)]);
 	await d.flush();
 	assert.deepEqual(errors, ["CorruptDiskError"]);
 	assert.equal(d.failed, null);
 	const b = new Uint8Array(BLOCK);
 	await d.read(512 * BLOCK, [b]);
-	assert.equal(changesIn(b, 512)[0], dense(29));
+	assert.equal(changesIn(b, 512)[0], dense(3));
+});
+
+test("a full host without a reserve: segments without data give their space before the collector copies", async () => {
+	const { dir, d: first } = await fresh();
+	for (let b = 0; b < BLOCKS; b += 16) await first.write(b * BLOCK, [dataOf(dense(1), b, 16)]);
+	await first.stop();
+	dir.kill();
+	dir.load({ reserve: new Uint8Array(0) });
+	const d = await SegDisk.open(dir.mount(), { ...OPTS, delay: async () => { throw new Error("stalled"); } });
+	// The first segments have no data, and the others have garbage.
+	await d.discard(0, 512 * BLOCK);
+	for (let b = 512; b < BLOCKS; b += 64) await d.discard(b * BLOCK, 16 * BLOCK);
+	// No checkpoint needs the first ones now, but nobody emptied them.
+	for (let i = 0; i < 2; i++) await d.keeper.checkpoint();
+	assert.ok(d.keeper.collector.dead().length > 7);
+	dir.quota = dir.bytes;
+	for (let b = 0; b < 64; b += 16) await d.write(b * BLOCK, [dataOf(dense(2), b, 16)]);
+	await d.flush();
+	const b = new Uint8Array(BLOCK);
+	for (const [at, op] of [[0, 2], [63, 2], [540, 1]] as const) {
+		await d.read(at * BLOCK, [b]);
+		assert.equal(changesIn(b, at)[0], dense(op));
+	}
 });
 
 test("a discard on a full disk makes space without the owner", async () => {

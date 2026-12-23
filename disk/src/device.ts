@@ -5,6 +5,7 @@
 
 import type { MaybePromise, SegDisk } from "./disk.ts";
 import { BLOCK } from "./format.ts";
+import type { Source } from "./moment.ts";
 
 /** Flags of a block device (js/core/block.ts). */
 const F_FLUSH = 2, F_DISCARD = 4, F_WRITE_ZEROES = 8;
@@ -14,14 +15,17 @@ const IDLE = 300;
 /** Time between two looks at a busy disk, in ms. */
 const BUSY = 1000;
 
+/** What the device needs of a disk: a SegDisk, or a layer over a file of the user (layer.ts). */
+export type GuestDisk = Pick<SegDisk, "name" | "size" | "point" | "read" | "write" | "discard" | "writeZeroes" | "flush" | "sealLater" | "maintain" | "retry" | "info" | "stop" | "close"> & (SegDisk | Source);
+
 export interface DeviceState {
 	name: string;
 	identity: string;
 	gen: number;
 }
 
-export class SegDevice {
-	readonly disk: SegDisk;
+export class SegDevice<D extends GuestDisk = SegDisk> {
+	readonly disk: D;
 	readonly flags = F_FLUSH | F_DISCARD | F_WRITE_ZEROES;
 	readonly blockSize = BLOCK;
 	readonly persistent = true;
@@ -37,7 +41,7 @@ export class SegDevice {
 	#closed = false;
 	#onEnd: () => void;
 
-	constructor(disk: SegDisk, onEnd: () => void = () => {}) {
+	constructor(disk: D, onEnd: () => void = () => {}) {
 		this.disk = disk;
 		this.#onEnd = onEnd;
 		this.#plan(IDLE);

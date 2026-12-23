@@ -5,7 +5,7 @@
 //   node app/test/storage/storage.ts [CASE...]
 
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readdirSync, statfsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -305,6 +305,8 @@ const FOLDER: Record<string, (c: Ctx) => Promise<void>> = {
 				renameSync(`${c.pc}-away`, c.pc);
 				await sleep(1200);
 			}
+			// chmod does nothing for a folder of Windows.
+			if (process.platform === "win32") continue;
 			// The file can be made, but the folder takes no new content.
 			await mv("no permission", "Work", bytes, (s, d) => move(s, d.replace(" ", "-")), async () => { chmodSync(c.pc, 0o555); });
 			chmodSync(c.pc, 0o755);
@@ -358,8 +360,8 @@ const FOLDER: Record<string, (c: Ctx) => Promise<void>> = {
 			const want = await c.t.must("head -c 31000000 /dev/urandom > /tmp/new; sha256sum < /tmp/new | cut -d' ' -f1", "user");
 			void c.t.sh(how, "user").catch(() => {});
 			await sleep(60 + round * 170);
-			killBrowser(c.dir);
-			await sleep(700);
+			c.b.kill("browser");
+			await c.b.gone();
 			for (const [name, text] of [["small", `r${round}\n`], ["over", `r${round}\n`], ["synced", `r${round}`]] as const) assert.equal(readFileSync(join(c.pc, name), "utf8"), text, `${name} in round ${round}`);
 			assert.equal(readFileSync(join(c.pc, "log"), "utf8"), `first\n${Array.from({ length: round + 1 }, (_, i) => `line${i}\n`).join("")}`);
 			const big = readFileSync(join(c.pc, "big")), is = sum(big) === sum(now) ? "old" : sum(big) === want ? "new" : "MIXED";
@@ -466,10 +468,6 @@ const FOLDER: Record<string, (c: Ctx) => Promise<void>> = {
 	},
 
 };
-/** End the browser with this profile as a crash does. */
-function killBrowser(dir: string): void {
-	for (const l of execFileSync("ps", ["-eo", "pid=,args="], { encoding: "utf8" }).split("\n")) if (l.includes(`--user-data-dir=${dir}`) && !l.includes("--type=")) process.kill(Number(l.trim().split(" ")[0]), "SIGKILL");
-}
 type CopyNote = { state: string; saved: number; bytes: number; ms: number; error?: { message: string } };
 const state = (c: Ctx) => page<CopyNote>(c.t, "bunix.storage.notes.get('copy')");
 async function wait(c: Ctx, want: string, after: number): Promise<CopyNote> {

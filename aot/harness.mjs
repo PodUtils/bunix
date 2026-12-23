@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: 0BSD
 // Start a static ELF in the kwemu test harness. For node and for a worker.
-import { createPackHost } from "./pack-host.mjs";
 
 /**
- * o: { createJitHost, harness: Module, elf: Uint8Array, name, args: [string],
- *      packs: [{ module, index }], mode: jit | eager | interp, mem32, chain,
+ * o: { createJitHost, PackHost, harness: Module, elf: Uint8Array, name, args: [string],
+ *      packs: [Module], mode: jit | eager | interp, mem32, chain,
  *      flags, record, write(fd, text), now() in ns }
  * Returns { run(), jit, pack }: run() gives the exit status.
  */
@@ -13,13 +12,13 @@ export function prepare(o) {
   let mem;
   const mode = o.record && !o.packs.length ? "interp" : o.mode;
   const jit = o.createJitHost({ available: mode !== "interp", eager: mode === "eager", mem32: o.mem32, chain: o.chain });
-  const pack = createPackHost(o.packs, o.record);
+  const pack = new o.PackHost({ packs: o.packs, record: o.record, memory: () => mem });
   const inst = new WebAssembly.Instance(o.harness, {
     env: {
       host_write: (fd, p, n) => o.write(fd, dec.decode(new Uint8Array(mem.buffer, Number(p), Number(n)).slice())),
       host_now_ns: o.now,
     },
-    unkernel: { ...jit.imports, ...pack.imports },
+    unkernel: { ...jit.imports, ...pack.imports() },
   });
   const ex = inst.exports;
   mem = ex.memory;

@@ -128,6 +128,11 @@ def imported(sec):
     return k
 
 
+def custom(name, data):
+    data = uleb(len(name)) + name.encode() + data
+    return b"\0" + uleb(len(data)) + data
+
+
 def finish(d, names, base, shared=False, max_pages=65536, debug=False, hints=None):
     """names: functions for table slots base, base + 1, ...; hints: names of
     the slow helpers for hint.py."""

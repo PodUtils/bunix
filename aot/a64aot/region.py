@@ -132,7 +132,7 @@ class Nest:
 class Region:
     def __init__(self, f, loop):
         self.f, self.loop, self.start, self.tables = f, loop, f.start, f.tables
-        self.sym = f"g_{f.start:x}" + (f"_{loop.head:x}" if loop else "")
+        self.sym = f"{f.start:x}" + (f"_{loop.head:x}" if loop else "")
         self.entries = []
         self.blocks = {}
 

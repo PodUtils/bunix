@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: 0BSD
 """One pack: LLVM module, tool runs and index."""
 
-import json
 import os
 import re
+import struct
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 
@@ -58,7 +58,7 @@ attributes #3 = { nounwind willreturn memory(none) }
 class Options:
     windows = True      # share TLB checks (win.py)
     walk = True         # page caches in loops (walk.py)
-    chase = False       # also for pointers that a loop loads through themselves
+    chase = True        # also for pointers that a loop loads through themselves
     inline = False
     smp = False
     shared = False
@@ -73,43 +73,69 @@ class Options:
     hints = True        # branch hints for V8 (hint.py)
 
 
-class Module:
-    def __init__(self, img, funcs, opt):
-        self.img, self.funcs, self.opt = img, sorted(funcs, key=lambda f: f.start), opt
-        self.pages = {}
+class Unit:
+    """One ELF file of a pack: its functions, code pages and entries."""
+
+    def __init__(self, mod, n, img, funcs):
+        self.mod, self.img, self.funcs = mod, img, sorted(funcs, key=lambda f: f.start)
+        self.opt = mod.opt
+        self.prefix = f"g{n or ''}_"
+        self.pages = {}         # page of the image -> page id
+        self.regions = []
+        self.where = {}         # entry pc -> (symbol, entry number)
 
     def page_id(self, page):
         if page not in self.pages:
-            self.pages[page] = self.opt.page_base + len(self.pages)
+            self.pages[page] = self.mod.npages
+            self.mod.npages += 1
         return self.pages[page]
 
-    def parts(self):
-        """LLVM modules of about opt.part words each."""
+    def prepare(self):
         self.img.analyze(self.funcs)
         self.funcs = [f for f in self.funcs if f.blocks]
         self.regions = [r for f in self.funcs for r in split(f, self.img.used)]
-        self.where = {}         # entry pc -> (symbol, entry number)
         for r in self.regions:
+            r.sym = self.prefix + r.sym
             for n, pc in enumerate(r.entries):
                 self.where[pc] = r.sym, n
         for f in self.funcs:
             for b in f.blocks.values():
                 self.page_id(b.page)
+
+
+class Module:
+    """units: [(Image, functions)]"""
+
+    def __init__(self, units, opt):
+        self.opt, self.npages = opt, opt.page_base
+        self.units = [Unit(self, n, *u) for n, u in enumerate(units)]
+
+    @property
+    def regions(self):
+        return [r for u in self.units for r in u.regions]
+
+    def words(self):
+        return sum(len(b.ins) for u in self.units for f in u.funcs for b in f.blocks.values())
+
+    def parts(self):
+        """LLVM modules of about opt.part words each."""
         part, words = [], 0
-        for f in self.regions:
-            part.append(f)
-            words += sum(len(b.ins) for b in f.order)
-            if words >= self.opt.part:
-                yield self.text(part)
-                part, words = [], 0
+        for u in self.units:
+            u.prepare()
+            for r in u.regions:
+                part.append((u, r))
+                words += sum(len(b.ins) for b in r.order)
+                if words >= self.opt.part:
+                    yield self.text(part)
+                    part, words = [], 0
         if part:
             yield self.text(part)
 
     def text(self, funcs):
-        body = "\n".join(Fn(self, f).emit() for f in funcs)
+        body = "\n".join(Fn(u, r).emit() for u, r in funcs)
         names = sorted(set(re.findall(r"@(llvm\.[\w.]+)\(", body)))
-        here = {f.sym for f in funcs}
-        other = sorted(set(re.findall(r"@(g_[0-9a-f_]+)\(", body)) - here)
+        here = {r.sym for _, r in funcs}
+        other = sorted(set(re.findall(r"@(g\d*_[0-9a-f_]+)\(", body)) - here)
         decl = [intrinsic(n) for n in names] + [f"declare hidden {{ i64, i32 }} @{n}(ptr, ptr, i64, i32, i32) #0" for n in other]
         return HEAD + "\n".join(decl) + "\n" + body + TAIL % FEATURES
 
@@ -133,25 +159,28 @@ class Module:
         d = wasm.finish(d, [f.sym for f in self.regions], self.opt.table_base,
                         self.opt.shared, self.opt.max_pages, self.opt.debug,
                         hint.COLD if self.opt.hints else None)
+        d += wasm.custom("kwemu.pack", self.index())
         with open(t.path("pack.wasm"), "wb") as fh:
             fh.write(d)
-        with open(t.path("pack.json"), "w") as fh:
-            json.dump(self.index(), fh)
         return len(d)
 
     def index(self):
-        """Page hashes -> ids, and entry points of each page."""
-        elf = self.img.elf
-        pages, entries = [], {}
-        for page, pid in self.pages.items():
-            for h in sorted({page_hash(c) for c in page_contents(elf, page << 12)}):
-                pages.append([f"{h[0]:x}", f"{h[1]:x}", pid, page])
-        for n, f in enumerate(self.regions):
-            for e, pc in enumerate(f.entries):
-                entries[self.pages[pc >> 12] * 4096 + (pc & 4095)] = [self.opt.table_base + n, e]
-        return dict(abi=abi.VERSION, table=self.opt.table_base + len(self.regions), pages=pages,
-                    entries=[[k, *v] for k, v in sorted(entries.items())],
-                    words=sum(len(b.ins) for f in self.funcs for b in f.blocks.values()))
+        """The custom section of the pack. All numbers are little-endian.
+        u32: "KWPK", ABI version, table size, pages, entries, 0
+        pages: u64 hash[2], u32 page id, u32 page number in the image
+        entries, sorted: u32 page id << 12 | offset, u32 table slot, u32 entry
+        """
+        pages, entries, slot = [], [], self.opt.table_base
+        for u in self.units:
+            for page, pid in u.pages.items():
+                for h in sorted({page_hash(c) for c in page_contents(u.img.elf, page << 12)}):
+                    pages.append(struct.pack("<QQII", *h, pid, page))
+            for r in u.regions:
+                for e, pc in enumerate(r.entries):
+                    entries.append((u.pages[pc >> 12] << 12 | pc & 4095, slot, e))
+                slot += 1
+        head = struct.pack("<4sIIIII", b"KWPK", abi.VERSION, slot, len(pages), len(entries), 0)
+        return head + b"".join(pages) + b"".join(struct.pack("<III", *e) for e in sorted(entries))
 
 
 class Tools:

@@ -7,7 +7,7 @@
 // turns in each round. Prints best and median time, the rate n / best, and
 // whether all jobs with the same args gave the same output.
 import { createServer } from "node:http";
-import { createRequire } from "node:module";
+import { createRequire, stripTypeScriptTypes } from "node:module";
 import { readFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import { basename } from "node:path";
@@ -27,15 +27,13 @@ const files = {
   "/node-fs.mjs": ["text/javascript", "export const writeFileSync = () => {};"],
   "/harness.wasm": ["application/wasm", null, harness],
 };
-for (const f of ["harness.mjs", "pack-host.mjs", "browser-worker.mjs"]) files[`/${f}`] = ["text/javascript", null, here + f];
+files["/pack.mjs"] = ["text/javascript", stripTypeScriptTypes(readFileSync(`${process.env.UNKERNEL}/js/core/pack.ts`, "utf8"))];
+for (const f of ["harness.mjs", "browser-worker.mjs"]) files[`/${f}`] = ["text/javascript", null, here + f];
 const jitHost = readFileSync(`${process.env.UNKERNEL}/test/kwemu-jit-host.mjs`, "utf8").replace('"node:fs"', '"./node-fs.mjs"');
 files["/jit-host.mjs"] = ["text/javascript", jitHost];
 jobs.forEach((j, i) => {
   files[`/${i}/elf`] = ["application/octet-stream", null, j.elf];
-  if (j.pack) {
-    files[`/${i}/pack.wasm`] = ["application/wasm", null, `${j.pack}/pack.wasm`];
-    files[`/${i}/pack.json`] = ["application/json", null, `${j.pack}/pack.json`];
-  }
+  if (j.pack) files[`/${i}/pack.wasm`] = ["application/wasm", null, `${j.pack}/pack.wasm`];
 });
 const server = createServer(async (req, res) => {
   const f = files[req.url];

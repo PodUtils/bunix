@@ -5,16 +5,16 @@ globalThis.process = { env: {}, hrtime: { bigint: () => BigInt(Math.round(perfor
 onmessage = async ({ data: { i, name, args, pack } }) => {
   const get = (u) => fetch(u, { cache: "force-cache" });
   const { createJitHost } = await import("./jit-host.mjs");
-  const [harness, elf, module, index] = await Promise.all([
+  const { PackHost } = await import("./pack.mjs");
+  const [harness, elf, module] = await Promise.all([
     WebAssembly.compileStreaming(get("/harness.wasm")),
     get(`/${i}/elf`).then((r) => r.arrayBuffer()),
     pack && WebAssembly.compileStreaming(get(`/${i}/pack.wasm`)),
-    pack && get(`/${i}/pack.json`).then((r) => r.json()),
   ]);
   let out = "", err = "";
   const { run } = prepare({
-    createJitHost, harness, elf: new Uint8Array(elf), name, args,
-    packs: pack ? [{ module, index }] : [],
+    createJitHost, PackHost, harness, elf: new Uint8Array(elf), name, args,
+    packs: pack ? [module] : [],
     mode: "jit", mem32: true, chain: true, flags: 1, record: false,
     write: (fd, s) => { if (fd === 2) err += s; else out += s; },
     now: () => performance.now() * 1e6,

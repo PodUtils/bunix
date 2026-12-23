@@ -57,7 +57,7 @@ class Vec:
         self.wx(i.rd, f"<i64 {c}, i64 {c if i.q else 0}>")
 
     def op_vlogi(self, i):
-        c = cbits(~i.v if i.bic else i.v, 64)
+        c = cbits(i.v, 64)      # BIC: already inverted
         op = "and" if i.bic else "or"
         self.wx(i.rd, self.half(i.q, self.t(f"{op} <2 x i64> {self.rx(i.rd)}, <i64 {c}, i64 {c}>")))
 

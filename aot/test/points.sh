@@ -1,0 +1,21 @@
+#!/bin/sh
+# SPDX-License-Identifier: 0BSD
+# Stop one random program at each point: slices of 1 to N words, then an
+# interrupt after each number of polls from 1 to N.
+# usage: points.sh HARNESS DIR SEED N    (LLVM and UNKERNEL are set)
+set -e
+here=$(dirname "$0")
+harness=$1 dir=$2 seed=$3 n=$4
+mkdir -p "$dir"
+python3 "$here/gen.py" "$seed" "$dir/guest"
+python3 "$here/../aot.py" --test -j2 -o "$dir/pack" "$dir/guest" | tail -1
+bad=0 k=1
+while [ "$k" -le "$n" ]; do
+  for s in $((1048576 + k)) $((2097152 + k)); do
+    node --experimental-wasm-branch-hinting "$here/../run.mjs" --pack "$dir/pack" --scatter --chaos --lockstep $s \
+      "$harness" "$dir/guest" > "$dir/log" 2>&1 || { bad=$((bad + 1)); echo "seed $s:"; grep lockstep "$dir/log" | head -4; }
+  done
+  k=$((k + 1))
+done
+echo "program $seed: $((2 * n)) runs, $bad different"
+[ $bad = 0 ]

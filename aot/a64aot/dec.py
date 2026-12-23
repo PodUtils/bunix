@@ -317,7 +317,9 @@ def single(pc, w, size, v, rt, rn):
     else:
         n, reg = 1 << size, z(rt)
         if size == 3 and opc == 2:
-            return Insn(pc, w, "nop") if w >> 24 & 1 or w >> 10 & 3 in (0, 2) else Insn(pc, w, "bad")
+            # PRFM: scaled offset, register offset, PRFUM
+            ok = w >> 24 & 1 or (w >> 10 & 3 == 2 and w >> 14 & 1 if w >> 21 & 1 else not w >> 10 & 3)
+            return Insn(pc, w, "nop" if ok else "bad")
         if (size == 3 and opc == 3) or (size == 2 and opc == 3):
             return Insn(pc, w, "bad")
         load = opc != 0

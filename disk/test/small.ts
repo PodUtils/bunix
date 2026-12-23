@@ -45,7 +45,7 @@ function legal(base: Int32Array, list: Change[], flushed: number, got: Int32Arra
 
 /** The result is the violation, or null, and the number of crashes. */
 export async function smallCase(seed: number): Promise<{ error: string | null; crashes: number }> {
-	const r = random(seed ^ 0x5bd1e995), pick = (n: number) => Math.floor(r() * n), dir = new ModelDir({ later: r() < 0.5 });
+	const r = random(seed ^ 0x5bd1e995), pick = (n: number) => Math.floor(r() * n), dir = new ModelDir({ later: r() < 0.5, hard: seed % 2 ? random(seed ^ 0x510e527f) : undefined });
 	const opts: DiskOptions = { batch: 4, maxOpen: 4, waitMs: 0 }, isCut = (e: unknown) => e instanceof PowerCut || dir.off;
 	let d = await SegDisk.open(dir.mount(), { ...opts, create: true }), base: Int32Array = new Int32Array(SECTORS), op = 0, crashes = 0;
 	await d.format({ size: BLOCKS * BLOCK, segment: 128 * 1024 });

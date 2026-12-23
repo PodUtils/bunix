@@ -36,6 +36,8 @@ export interface Part {
 /** The map of a disk at one moment. Its segments keep their content until end(). */
 export interface Fixed {
 	point: Point;
+	size: number;
+	identity: string;
 	/** Blocks with data in the map. */
 	blocks: number;
 	/** The clusters with data, in rising order. */
@@ -50,16 +52,21 @@ export function fix(d: SegDisk, also: () => void = () => {}): Promise<Fixed> {
 	const k = d.keeper;
 	// The user can save the disk also when the host is full.
 	return k.urgent(() => {
-		const point = d.seal(), { blocks } = k.store.map;
+		const point = d.seal(), { blocks } = k.store.map, { size, identity } = d.super;
 		k.checkpointNow();
 		// Compressed and in memory: later checkpoints write over the file.
 		const map = new CkptRefs(k.store, k.files.ckpts[k.ckpt.slot]!);
 		// Not before: until here the collector can make space for this step.
 		k.holds++;
 		let held = true;
-		also();
+		try {
+			also();
+		} catch (e) {
+			k.holds--;
+			throw e;
+		}
 		return {
-			point, blocks,
+			point, size, identity, blocks,
 			*parts() {
 				let c = -1, parts: Part[] = [];
 				for (const r of map.refs()) {
@@ -105,7 +112,7 @@ async function gather(d: SegDisk, c: number, parts: Part[], out: Uint8Array): Pr
 export async function momentOf(d: SegDisk): Promise<Moment> {
 	const f = await fix(d), data = new Uint8Array(CLUSTER);
 	return {
-		point: f.point, size: d.size, identity: d.super.identity, blocks: f.blocks,
+		point: f.point, size: f.size, identity: f.identity, blocks: f.blocks,
 		async *clusters() {
 			for (const { c, parts } of f.parts()) {
 				const mask = await f.read(c, parts, data);

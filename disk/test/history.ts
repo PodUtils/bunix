@@ -97,6 +97,18 @@ export class History {
 		return null;
 	}
 
+	/** Change p is there in part: it must be a part from its start on, in complete clusters. */
+	#hole(found: Uint32Array, p: number): boolean {
+		let old = Infinity;
+		for (let b = 0; b < this.blocks; b++) {
+			const list = this.#v[b]!, i = list.findIndex((v) => v.op === p);
+			if (i <= 0 || list[i]!.zero && list[i - 1]!.zero) continue;
+			if (found[b * 8] !== (list[i]!.zero ? 0 : p)) old = Math.min(old, b >> 4);
+			else if (b >> 4 >= old) return true;
+		}
+		return false;
+	}
+
 	/** Check the whole content, as changesIn() gives it. The result is a message for the first violation, or null. With `look`, the history stays as it is. */
 	check(found: Uint32Array, order: boolean, look = false): string | null {
 		let lo = this.flushed, hi = this.op;
@@ -134,12 +146,13 @@ export class History {
 		}
 		if (lo > hi) return `no order: change ${lo} is there, change ${hi} is not`;
 		for (let p = hi; p >= lo; p--) {
+			if (p > this.flushed && this.#hole(found, p)) continue;
 			// The newest version up to P must be zero, or the one before it if P is there in part.
 			const at = zeros.map((b) => {
 				const list = this.#v[b]!;
 				let i = list.length - 1;
 				while (list[i]!.op > p) i--;
-				if (!list[i]!.zero && list[i]!.op === p) i--;
+				if (p > this.flushed && !list[i]!.zero && list[i]!.op === p) i--;
 				return i >= 0 && list[i]!.zero ? i : -1;
 			});
 			if (at.includes(-1)) continue;

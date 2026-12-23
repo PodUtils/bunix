@@ -43,7 +43,7 @@ async function main(): Promise<void> {
 	const task = await post("task") as Task;
 	if (task.make) {
 		const home = await diskHome(REF, { create: true }), image = await fetch("/api/new");
-		await switchDisk(home, REF, (await stageImport(home, REF, image.body!, { size: task.size, identity: "guest" })).dir);
+		await switchDisk(home, REF, (await stageImport(home, REF, image.body!, { size: task.size, raw: Number(image.headers.get("content-length")), identity: "guest" })).dir);
 	} else {
 		const { disk: d } = await openDisk(await diskHome(REF), { ...REF, size: 0 });
 		await sendImage(d);

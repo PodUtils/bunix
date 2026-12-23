@@ -48,6 +48,8 @@ export class Segments {
 	readonly pins = new Uint16Array(MAX_SLOTS);
 	/** A segment was emptied: its locations can get new content. */
 	onReclaim: () => void = () => {};
+	/** All names of now are durable. */
+	onNames: () => void = () => {};
 	#open = new Map<number, SyncFile>();
 	#opening = new Map<number, Promise<SyncFile>>();
 	#ready: number[] = [];
@@ -55,8 +57,10 @@ export class Segments {
 	#extending: Promise<void> | null = null;
 	/** Segments that can have old content although they are free. */
 	#suspect = new Set<number>();
-	/** Free segments whose file or name a full host did not take at the start, also at an earlier one. Nobody uses them before extend(). */
+	/** Free segments that have no file, or whose name is perhaps not durable. Nobody uses them before extend(). */
 	readonly absent = new Set<number>();
+	/** extend() made names durable that the newest checkpoint calls uncertain. */
+	confirmed = false;
 	closed = false;
 
 	constructor(be: Backend, opts: PoolOptions) {
@@ -166,7 +170,7 @@ export class Segments {
 			this.release(s);
 		}
 		let free = 0;
-		for (let s = 0; s < this.count; s++) if (this.state[s] === FREE) free++;
+		for (let s = 0; s < this.count; s++) if (this.state[s] === FREE && !this.absent.has(s)) free++;
 		if (free < Math.min(EARLY, this.opts.batch) && this.count < MAX_SLOTS && !this.closed) this.#more().catch(() => {});
 	}
 
@@ -179,8 +183,11 @@ export class Segments {
 	async extend(n: number): Promise<void> {
 		const from = this.count, late = [...this.absent], to = late.length ? from : Math.min(MAX_SLOTS, from + n);
 		if (to === from && !late.length) throw new Error("the disk has the largest number of segments");
-		await this.create(late.length ? late : Array.from({ length: to - from }, (_, i) => from + i));
+		const have = new Set(late.length ? await this.be.list() : []);
+		await this.create(late.length ? late.filter((s) => !have.has(segName(s))) : Array.from({ length: to - from }, (_, i) => from + i));
 		await this.be.syncNames();
+		this.onNames();
+		this.confirmed ||= late.length > 0;
 		this.absent.clear();
 		this.count = to;
 	}
@@ -188,9 +195,11 @@ export class Segments {
 	/** Make the files of the given segments. */
 	async create(list: number[]): Promise<void> {
 		let next = 0;
-		await Promise.all(Array.from({ length: 8 }, async () => {
-			while (next < list.length) (await this.be.open(segName(list[next++]!), true)).close();
-		}));
+		const all = await Promise.allSettled(Array.from({ length: 8 }, async () => {
+			while (next < list.length && !this.closed) (await this.be.open(segName(list[next++]!), true)).close();
+		})), bad = all.find((x) => x.status === "rejected");
+		if (bad) throw bad.reason;
+		if (this.closed) throw new Error("the disk is closed");
 	}
 
 	/** Empty segment s and give its space back. The host gives the quota back only when the handle closes. */
@@ -213,7 +222,7 @@ export class Segments {
 
 	/** After recovery: free segments can have the content of writes that the crash made void. */
 	suspectFree(): void {
-		for (let s = 0; s < this.count; s++) if (this.state[s] === FREE && !this.absent.has(s)) this.#suspect.add(s);
+		for (let s = 0; s < this.count; s++) if (this.state[s] === FREE) this.#suspect.add(s);
 	}
 
 	/** Empty the free segments that still have content. The result is false when there is more to do. */
@@ -247,6 +256,12 @@ export class Segments {
 	/** Bytes that a reference with `len` units has. */
 	static bytesOf(len: number): number {
 		return len * UNIT;
+	}
+
+	/** For a stop: nobody makes or opens files from now on, and those on their way are closed when this resolves. */
+	async settled(): Promise<void> {
+		this.closed = true;
+		for (let all; (all = [this.#preparing, this.#extending, ...this.#opening.values()].filter((p) => p)).length;) await Promise.allSettled(all);
 	}
 
 	close(): void {

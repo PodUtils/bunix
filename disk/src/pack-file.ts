@@ -120,7 +120,8 @@ export class PackFile implements Base {
 		this.#seed = seed;
 		this.head = head;
 		this.id = `${head.point.id}.${head.point.gen}.${dv.getUint32(8, true).toString(16).padStart(8, "0")}`;
-		this.#first = dv.getUint32(28, true);
+		// An empty disk has no first record: then this is the place of the END.
+		this.#first = n ? dv.getUint32(28, true) : pack.size - UNIT;
 		this.#where = new Uint32Array(n);
 		this.#at = new Uint32Array(n);
 		this.#len = new Uint16Array(n);

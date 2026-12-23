@@ -76,12 +76,14 @@ function large(role: Role, need: Need, path: string, more: Partial<Part>): Diges
 	rmSync(next, { recursive: true, force: true });
 	mkdirSync(next, { recursive: true });
 	blocks(path, PIECE, (b, i) => {
+		if (role === "layer" && i === 0 && (b.length < 1152 || b.readUInt32LE(1024) !== 0xe0f5e1e2)) throw new Error(`${basename(path)}: invalid EROFS layer`);
 		h.update(b);
 		size += b.length;
 		for (let at = 0; at < b.length; at += CHUNK) chunks.push(createHash("sha256").update(b.subarray(at, at + CHUNK)).digest().subarray(0, CHUNK_HASH));
 		files.push(pieceName(i, PIECE));
 		writeFileSync(join(next, pieceName(i, PIECE)), b);
 	});
+	if (role === "layer" && !size) throw new Error(`${basename(path)}: empty layer`);
 	const d = h.digest("hex");
 	if (parts[d] && parts[d]!.role !== role) throw new Error(`the same content has roles ${parts[d]!.role} and ${role}`);
 	const to = join(out, "c", d);

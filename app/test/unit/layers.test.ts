@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: 0BSD
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { baseOf, baseText, imageOf, imageText, sameBase } from "../../src/machines.ts";
+import { baseOf, baseText, imageOf, imageText, sameBase, Machines } from "../../src/machines.ts";
+
+import { abiOf, layeredIn, selectionFor, withSelection } from "../../systems/layers.ts";
+import { costOf, partsFor } from "../../src/setup/catalog.ts";
+import { asRoot, MemDir, release } from "./fakes.ts";
+import { newSetup } from "../../src/setup/state.ts";
+import { PLAIN } from "../../src/setup/recipe.ts";
 
 const digest = (i: number) => i.toString(16).padStart(64, "0");
 test("a disk identifies its base and its ordered layers", () => {
@@ -18,10 +24,6 @@ test("a disk identifies its base and its ordered layers", () => {
 	assert.throws(() => baseText({ image, layers: Array.from({ length: 89 }, (_, i) => digest(i + 1)) }), /14/);
 	assert.deepEqual(baseOf(baseText({ image, layers: Array.from({ length: 14 }, (_, i) => digest(i + 1)) }))?.layers.length, 14);
 });
-
-import { layeredIn, selectionFor, withSelection } from "../../systems/layers.ts";
-import { costOf, partsFor } from "../../src/setup/catalog.ts";
-import { release } from "./fakes.ts";
 
 test("a selection uses only the requested features and counts each download once", async () => {
 	const site = (await release()).release, plain = site.systems.test!, a = digest(1), b = digest(2);
@@ -44,4 +46,33 @@ test("a selection uses only the requested features and counts each download once
 	assert.equal(cost(ids).packages, 20);
 	assert.equal(cost(ids).work - cost([]).work, 2);
 	assert.equal(withSelection(site, "test", null), site);
+});
+
+
+test("deleting a machine releases only the layers no other machine needs", async () => {
+	const site = (await release()).release, plain = site.systems.test!, [common, left, right] = [digest(10), digest(11), digest(12)] as const;
+	const selections = [left, right].map((d, i) => ({ features: [i ? "right" : "left"], layers: [common, d], golden: null }));
+	const part = { role: "layer" as const, need: "offline" as const, bytes: 100, files: ["piece"] };
+	const r = { ...site, systems: { test: { ...plain, selections } }, parts: { ...site.parts, [common]: part, [left]: part, [right]: part } };
+	const m = new Machines(asRoot(new MemDir()));
+	const create = (id: string) => m.create({ system: "test", release: r, setup: newSetup({ format: 1, system: "test", features: [id], settings: PLAIN }) });
+	const a = await create("left"), b = await create("right");
+	const wa = (await m.release(a.id))!, wb = (await m.release(b.id))!;
+	assert.deepEqual(layeredIn(wa.systems.test!, []).layers, [common, left]);
+	assert.notEqual(abiOf(wa.systems.test!), abiOf(wb.systems.test!));
+	assert.equal(abiOf(plain), plain.restoreAbi);
+	assert.ok([common, left, right].every((d) => wa.parts[d] || wb.parts[d]));
+	await m.remove(a.id);
+	const kept = await m.needs();
+	assert.ok(!kept.has(left) && kept.has(common) && kept.has(right));
+	await m.remove(b.id);
+	assert.equal((await m.needs()).size, 0);
+});
+
+test("snapshot identity changes with the layer order or with a new base", async () => {
+	const site = (await release()).release, plain = site.systems.test!, layers = [digest(1), digest(2)];
+	const a = abiOf({ ...plain, layers });
+	assert.notEqual(a, abiOf({ ...plain, layers: layers.toReversed() }));
+	assert.notEqual(a, abiOf({ ...plain, image: digest(3), layers }));
+	assert.equal(abiOf({ ...plain, layers: [] }), plain.restoreAbi);
 });

@@ -263,6 +263,80 @@ test("a read outside the image is refused at once", async () => {
 	im.close();
 });
 
+test("closing the image releases a guest waiting for a stored chunk to be checked", async () => {
+	const d = directory(), s = site("");
+	s.bad = -1;
+	const first = await open(d, s, { hashes: null });
+	await first.fetchRange(0, 1);
+	first.close();
+
+	const im = await open(d, s), digest = crypto.subtle.digest;
+	const entered = Promise.withResolvers(), finish = Promise.withResolvers();
+	crypto.subtle.digest = async (...args) => {
+		entered.resolve();
+		await finish.promise;
+		return digest.apply(crypto.subtle, args);
+	};
+	const out = new Uint8Array(8).fill(91);
+	const read = Promise.resolve(im.read(0, [out]));
+	try {
+		await entered.promise;
+		im.close();
+		await assert.rejects(Promise.race([read, delay(500)]), { code: "state" });
+		assert.equal(im.waiting, 0);
+	} finally {
+		finish.resolve();
+		await read.catch(() => {});
+		crypto.subtle.digest = digest;
+		im.close();
+	}
+	assert.deepEqual([...out], Array(8).fill(91));
+	assert.equal(im.store.ready(0), false);
+});
+
+test("a background load gives its RAM back even before the first guest read", async () => {
+	const s = site(""), im = await open(directory(), s, { idleMs: 20 });
+	s.bad = -1;
+	try {
+		await im.fetchRange(0, 4, "low");
+		for (let i = 0; i < 100 && im.ram.bytes; i++) await delay(10);
+		assert.equal(im.ram.bytes, 0);
+		const out = new Uint8Array(64);
+		await im.read(CHUNK + 5, [out]);
+		assert.deepEqual(out, data.slice(CHUNK + 5, CHUNK + 69));
+		assert.deepEqual(s.asked, [0]);
+	} finally {
+		im.close();
+	}
+});
+
+test("a reader waits for the writer to make all chunks durable", async () => {
+	const d = directory(), s = site("");
+	s.bad = -1;
+	const writer = await open(d, s), reader = await open(d, s);
+	const stop = new AbortController();
+	let rest;
+	try {
+		d.full = "chunks";
+		await writer.fetchRange(0, N);
+		assert.equal(writer.store.count, N);
+		assert.equal(writer.store.complete, false);
+		rest = fetchRest(reader, () => true, stop.signal, () => false, 0);
+		for (let i = 0; i < 200 && !reader.store.ready(N - 1); i++) await delay(10);
+		assert.equal(reader.store.ready(N - 1), true);
+		assert.equal(reader.store.complete, false);
+		d.full = "";
+		assert.equal(writer.store.flush(), true);
+		reader.retry();
+		assert.equal(await Promise.race([rest, delay(3000)]), true);
+	} finally {
+		stop.abort();
+		reader.close();
+		writer.close();
+		await rest;
+	}
+});
+
 test("a source with limits of its own is not cut by the image", async () => {
 	const s = site(""), read = s.read.bind(s);
 	s.bad = -1;

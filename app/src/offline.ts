@@ -81,25 +81,29 @@ export class Offline {
 		this.#shell = false;
 		this.#image = { ready: false, have: 0, waits: false };
 		this.#imageBytes = release.parts[system.image]?.bytes ?? 0;
-		for (let wait = FIRST; mine(); wait = Math.min(LONGEST, wait * 2)) {
-			let missing = false;
-			// One after the other: each is a whole file in memory for some time.
-			for (const p of all) if (!this.#kept.has(p.digest)) {
+		const keep = async (parts: Named[]) => {
+			for (const p of parts) {
+				if (!mine()) return;
+				if (this.#kept.has(p.digest)) continue;
 				try {
 					await content.keep(p);
-					if (!mine()) return false;
-					this.#kept.add(p.digest);
+					if (mine()) this.#kept.add(p.digest);
 				} catch (e) {
-					if (!mine()) return false;
-					this.#o.log(`a part is not kept: ${faultOf(e).code}: ${faultOf(e).detail}`);
-					if (this.#needed.includes(p)) missing = true;
+					if (mine()) this.#o.log(`a part is not kept: ${faultOf(e).code}: ${faultOf(e).detail}`);
 				}
-				this.#waits = missing;
 			}
+		};
+		let packs: Promise<void> | undefined;
+		for (let wait = FIRST; mine(); wait = Math.min(LONGEST, wait * 2)) {
+			await keep(this.#needed);
+			if (!mine()) return false;
+			this.#waits = this.#needed.some((p) => !this.#kept.has(p.digest));
 			const shell = await this.#o.shell().catch(() => false);
 			if (!mine()) return false;
 			this.#shell = shell;
-			if (!missing && shell) return true;
+			// A slow pack must leave the page free to retry the parts needed to start.
+			packs ??= keep(all.slice(2)).finally(() => { packs = undefined; });
+			if (!this.#waits && shell) return true;
 			this.#early = new AbortController();
 			await (this.#o.pause ?? rest)(wait, AbortSignal.any([stop.signal, this.#early.signal]));
 		}

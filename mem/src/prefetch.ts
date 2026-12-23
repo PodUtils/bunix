@@ -96,7 +96,10 @@ export async function fetchRest(im: CachedImage, quiet: () => boolean, signal: A
 			await im.pause(0);
 		}
 		// Only what the drive has for certain is complete.
-		for (let wait = FIRST; !left && !over() && !store.flush(); wait = Math.min(LONGEST, wait * 2)) await im.pause(wait);
+		for (let wait = FIRST; !left && !over() && !store.complete; wait = Math.min(LONGEST, wait * 2)) {
+			if (store.flush() && store.complete) break;
+			await im.pause(wait);
+		}
 	} finally {
 		signal.removeEventListener("abort", wake);
 	}

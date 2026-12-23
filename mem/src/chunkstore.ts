@@ -144,7 +144,7 @@ export class ChunkStore {
 	 * says it, after all chunks were compared or written, and were flushed.
 	 */
 	get complete(): boolean {
-		return this.chunks > 0 && this.count === this.chunks && (this.#head!.complete === true && this.trusted || !this.#owner && this.#sure === this.chunks);
+		return this.chunks > 0 && this.count === this.chunks && this.#head!.complete === true && (this.trusted || !this.#owner && this.#sure === this.chunks);
 	}
 
 	/** Names the list of hashes that the publisher gives for the image, or "" without one. */
@@ -160,7 +160,7 @@ export class ChunkStore {
 		return this.#next * CHUNK;
 	}
 
-	#load(): void {
+	#readHead(): Head | null {
 		let best: Head | null = null;
 		const buf = new Uint8Array(SLOT);
 		for (const at of [0, SLOT]) {
@@ -168,6 +168,11 @@ export class ChunkStore {
 			const h = this.#decodeHead(buf);
 			if (h && (!best || h.seq > best.seq)) best = h;
 		}
+		return best;
+	}
+
+	#load(): void {
+		const best = this.#readHead();
 		this.#head = best;
 		if (!best) return;
 		const n = Math.ceil(best.size / CHUNK);
@@ -354,7 +359,15 @@ export class ChunkStore {
 	}
 
 	#flush(): void {
-		const all = !!this.#owner && this.chunks > 0 && this.#sure === this.chunks && !(this.#head!.complete && this.trusted);
+		if (!this.#owner) {
+			// A reader sees new entries before the writer has flushed the data.
+			if (this.chunks && this.#sure === this.chunks && !this.complete) {
+				const head = this.#readHead();
+				if (head && head.epoch === this.#head?.epoch) this.#head = head;
+			}
+			return;
+		}
+		const all = this.chunks > 0 && this.#sure === this.chunks && !(this.#head!.complete && this.trusted);
 		// Chunks of an earlier worker can be in the cache of the system only, so "complete" needs a flush in any case.
 		if (this.#dirty || all) {
 			this.#data.flush();

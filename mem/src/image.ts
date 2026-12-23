@@ -206,8 +206,7 @@ export class CachedImage implements BlockBase {
 		if (this.#closed) return Promise.reject(new CodedError("state", "the image is closed"));
 		if (off < 0 || off + len > this.size) return Promise.reject(new CodedError("state", `the image has no bytes ${off} to ${off + len}`));
 		this.trace?.push([off, len]);
-		if (this.#idle === undefined) this.#idle = setTimeout(() => this.#onIdle(), this.#idleMs);
-		this.#lastRead = performance.now();
+		this.#used();
 		const missing: number[] = [];
 		// Each chunk goes to the guest at once: the next one can take its place in the RAM cache.
 		for (let c = Math.floor(off / CHUNK); c * CHUNK < off + len; c++) if (!this.#copy(c, off, views)) missing.push(c);
@@ -217,6 +216,11 @@ export class CachedImage implements BlockBase {
 	}
 
 	#lastRead = 0;
+
+	#used(): void {
+		this.#lastRead = performance.now();
+		if (this.#idle === undefined) this.#idle = setTimeout(() => this.#onIdle(), this.#idleMs);
+	}
 
 	/** Copy the part of a read that is in chunk `c`. False: the chunk is not here, or nobody has compared it yet. */
 	#copy(c: number, off: number, views: Uint8Array[]): boolean {
@@ -283,7 +287,7 @@ export class CachedImage implements BlockBase {
 		if (this.store.ready(c)) return true;
 		if (!this.store.load(c)) return false;
 		if (this.store.ready(c)) return true;
-		const right = await chunkIsRight(this.#hashes!, c, this.codec.raw.slice(0, this.store.length(c)));
+		const right = await this.#inTime(chunkIsRight(this.#hashes!, c, this.codec.raw.slice(0, this.store.length(c))), 0);
 		if (this.#closed) return false;
 		if (right) this.store.confirm(c);
 		else this.store.forget(c);
@@ -399,6 +403,7 @@ export class CachedImage implements BlockBase {
 		await this.#turn(c0, c1);
 		try {
 			if (this.#closed) throw new CodedError("state", "the image is closed");
+			this.#used();
 			this.#n.requests++;
 			body = this.#source.read(start, stop, { priority, signal: AbortSignal.any([this.#end.signal, mine.signal]) });
 			reader = new BodyReader(await this.#inTime(body));

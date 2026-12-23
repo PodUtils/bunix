@@ -61,6 +61,31 @@ test("what is known of one machine does not count for the next one", async () =>
 	assert.equal(o.state.ready, false);
 });
 
+test("the page reports a complete offline copy while an optional pack still loads", async () => {
+	const { release: r } = await release(), s = r.systems.test!;
+	const content = new Content({ page: new URL("http://site/"), caches: new MemCaches() });
+	const started = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+	content.keep = async (p) => {
+		if (p.digest === s.packs[0]) {
+			started.resolve();
+			await finish.promise;
+		}
+	};
+	const o = new Offline({ shell: async () => true, log: () => {} });
+	const kept = o.keep(content, r, s);
+	try {
+		o.stats(stats(true, 4, 4));
+		await started.promise;
+		await settle();
+		assert.equal(o.state.ready, true);
+		assert.equal(o.state.have, o.state.all);
+	} finally {
+		finish.resolve();
+		await kept;
+		o.end();
+	}
+});
+
 test("a pack that does not come holds up nothing", async () => {
 	const { release: r, files } = await release(), s = r.systems.test!, get = site(files), content = new Content({ page: new URL("http://site/"), pauses: [], caches: new MemCaches(), root: asRoot(new MemDir()), fetch: async (u, i) => (String(u).includes(s.packs[0]!) ? new Response("", { status: 404 }) : get(u, i)) });
 	const o = new Offline({ shell: async () => true, log: () => {} });

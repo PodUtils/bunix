@@ -69,6 +69,28 @@ test("a kernel with wrong bytes is not used, and the right one of a second answe
 	await assert.rejects(c(get(9)).wasm(p), { code: "content-damaged" });
 });
 
+test("a kept kernel starts while the site stays silent", async () => {
+	const r = await release(), p = part(r.release, r.release.systems.test!.kernel), caches = new MemCaches();
+	await content(r.files, { caches }).keep(p);
+	const silent = Promise.withResolvers<Response>();
+	silent.promise.catch(() => {});
+	const c = new Content({ page: PAGE, caches, fetch: (_url, init) => {
+		init?.signal?.addEventListener("abort", () => silent.reject(init.signal!.reason), { once: true });
+		return silent.promise;
+	} });
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const module = c.wasm(p);
+	try {
+		const deadline = new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error("the kept kernel waited for the network")), 2000); });
+		const ready = await Promise.race([module, deadline]);
+		assert.ok(new WebAssembly.Instance(ready) instanceof WebAssembly.Instance);
+	} finally {
+		clearTimeout(timer);
+		silent.reject(new TypeError("connection closed"));
+		await module.catch(() => {});
+	}
+});
+
 test("a part is used only with its hash, also a single file of it", async () => {
 	const r = await release(), p = part(r.release, r.release.systems.test!.runtime), sent: string[] = [], wrong = new Map([...r.files].map(([k, b]) => [k, new Uint8Array(b.length)]));
 	await assert.rejects(content(wrong, { sent }).bytes(p, "codec.wasm"), { code: "content-damaged" });

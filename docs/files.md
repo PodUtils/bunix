@@ -14,4 +14,4 @@ Choose **Save to a file**. Include the whole system if you want the file to carr
 
 The file contains the machine’s disk, including installed programs, passwords, and keys. Store it in a private place. Opening it creates another machine and starts Linux from that disk. Save open documents in their programs before you make the file.
 
-When the page writes directly to a file you picked, it closes the file and reads back the saved disk before reporting success. When the browser handles a download, check that the download finished before you erase the machine or clear the browser’s storage.
+When the page writes directly to a file you picked, it closes the file and reads it back from start to end. It checks that every byte matches the save, including the whole system image if you selected it. It also checks the disk records before reporting success. When the browser handles a download, check that the download finished before you erase the machine or clear the browser’s storage.

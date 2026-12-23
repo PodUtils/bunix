@@ -173,6 +173,15 @@ await main({
 		await open(t, a.small);
 		await wait(async () => /version of the system that this site does not have/.test(await said(t)), "the answer to a small file on a site that never had the image");
 		x.eq(await places(t), 0, "machines after that");
+		const damaged = `${x.dir}-foreign-damaged.bunix`;
+		try {
+			const bytes = readFileSync(a.whole), head = await readEnvelope(new Blob([bytes]));
+			bytes[head.sections.image!.at + 4096]! ^= 1;
+			writeFileSync(damaged, bytes);
+			await open(t, damaged);
+			await wait(async () => BAD.test(await said(t)), "the damaged foreign image is refused");
+			x.eq(await places(t), 0, "the damaged copy created no machine");
+		} finally { drop(damaged); }
 		await open(t, a.whole);
 		let r = await t.waitRunning();
 		x.eq(r.how, "booted", "it starts from its disk");

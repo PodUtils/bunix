@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: 0BSD
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,7 +17,7 @@ import { forge, places } from "../forge.ts";
 
 const root = mkdtempSync(join(tmpdir(), "envelope-"));
 const place = (name: string) => (mkdirSync(join(root, name)), nodeFiles(join(root, name)));
-const picture = randomBytes(3_000_000), I = "1".repeat(64), R = "2".repeat(64), M = "a".repeat(32);
+const picture = randomBytes(3_000_000), I = createHash("sha256").update(picture).digest("hex"), R = "2".repeat(64), M = "a".repeat(32);
 const about: About = { saved: 5, machine: { id: M, created: 3, memoryMiB: 768 }, system: "debian", image: I, release: R };
 let disk: SegDisk;
 before(async () => {
@@ -146,17 +146,39 @@ test("the page computes the same facts of an image as the build", async () => {
 	assert.deepEqual(d, { digest: sha(picture).toString("hex"), bytes: picture.length, chunks: Buffer.concat(list).toString("base64"), tree: sha(Buffer.concat(list)).toString("hex") });
 });
 
+function to(change: (b: Uint8Array<ArrayBuffer>) => void | Promise<void>): FileSystemFileHandle {
+	let bytes = new Uint8Array(0);
+	return { getFile: async () => new Blob([bytes]), createWritable: async () => {
+		const parts: Uint8Array[] = [];
+		return { write: async (b: Uint8Array) => void parts.push(b.slice()), abort: async () => {}, close: async () => {
+			bytes = new Uint8Array(Buffer.concat(parts));
+			await change(bytes);
+		} };
+	} } as unknown as FileSystemFileHandle;
+}
+
+test("a whole save rejects a changed image byte beyond the section prefix", async () => {
+	const destination = to(async (bytes) => {
+		const head = await look(bytes), start = head.sections.image!.at;
+		bytes[start + 4096]! ^= 1;
+	});
+	await assert.rejects(saveTo({ to: destination, about, whole: true }, disk, image(true), () => {}), code("content-damaged"));
+});
+
+test("a whole save rejects a different valid backup of the same length on readback", async () => {
+	const original = to(() => {});
+	await saveTo({ to: original, about, whole: true }, disk, image(true), () => {});
+	const file = await original.getFile(), head = await readEnvelope(file);
+	assert.equal((await describe(sectionOf(file, head.sections.image!))).digest, about.image);
+	const destination = to(async (bytes) => {
+		assert.equal(bytes.length, file.size);
+		assert.equal((await look(bytes)).about.saved, 6);
+		bytes.set(new Uint8Array(await file.arrayBuffer()));
+	});
+	await assert.rejects(saveTo({ to: destination, about: { ...about, saved: 6 }, whole: true }, disk, image(true), () => {}), code("content-damaged"));
+});
+
 test("a save is good only when the drive gives the same bytes back", async () => {
-	const to = (change: (b: Uint8Array<ArrayBuffer>) => void) => {
-		let bytes = new Uint8Array(0);
-		return { getFile: async () => new Blob([bytes]), createWritable: async () => {
-			const parts: Uint8Array[] = [];
-			return { write: async (b: Uint8Array) => void parts.push(b.slice()), abort: async () => {}, close: async () => {
-				bytes = new Uint8Array(Buffer.concat(parts));
-				change(bytes);
-			} };
-		} } as unknown as FileSystemFileHandle;
-	};
 	await saveTo({ to: to(() => {}), about, whole: false }, disk, null, () => {});
 	await assert.rejects(saveTo({ to: to((b) => { b[ALIGN + 30_000]! ^= 1; }), about, whole: false }, disk, null, () => {}), /damaged/);
 });

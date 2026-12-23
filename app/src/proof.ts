@@ -46,11 +46,14 @@ export function restOf(host: Host, m: Machine, here: () => boolean, log: (line: 
 	const go = async () => {
 		if (on || !here()) return;
 		on = true;
-		await m.fetchRest().catch((e) => {
+		try {
+			await m.fetchRest();
+			stop();
+		} catch (e) {
 			on = false;
 			log(`the rest of the image: ${faultOf(e).detail}`);
-		});
+		}
 	};
-	const stop = host.every(REST, () => (on || !here() ? stop() : void go()));
+	const stop = host.every(REST, () => (here() ? void go() : stop()));
 	return go;
 }

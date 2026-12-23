@@ -4,12 +4,30 @@ import { test } from "node:test";
 import type { MachineStats } from "../../../mem/src/machine.ts";
 import { Content } from "../../src/content.ts";
 import { Offline } from "../../src/offline.ts";
-import { proofOf } from "../../src/proof.ts";
+import { proofOf, REST, restOf } from "../../src/proof.ts";
 import type { Host } from "../../src/host.ts";
 import type { Machine } from "../../../mem/src/machine.ts";
-import { asRoot, MemCaches, MemDir, release, settle, site, until } from "./fakes.ts";
+import { asRoot, FakeHost, MemCaches, MemDir, release, settle, site, until } from "./fakes.ts";
 
 const stats = (offline: boolean, chunks: number, total: number, failed = 0) => ({ offline, image: { chunks, total, failed } }) as unknown as MachineStats;
+
+test("background loading retries a failure that arrives after the next timer tick", async () => {
+	const host = new FakeHost(), first = Promise.withResolvers<void>(), log: string[] = [];
+	let calls = 0;
+	const m = { fetchRest: async () => { if (++calls === 1) await first.promise; } } as unknown as Machine;
+	const go = restOf(host, m, () => true, (line) => log.push(line));
+	const loading = go();
+	await host.pass(REST);
+	assert.equal(calls, 1);
+	first.reject(new Error("worker unavailable"));
+	await loading;
+	assert.equal(log.length, 1);
+	await host.pass(2 * REST);
+	assert.equal(calls, 2);
+	await host.pass(2 * REST);
+	await go();
+	assert.equal(calls, 2, "a successful load stays finished");
+});
 
 test("a guest gets time to answer after a network wait entirely between proof samples", async () => {
 	let tick = () => {}, stopped = 0;

@@ -77,8 +77,7 @@ export class App {
 	/** Running from a file waits for its test in Edge. */
 	readonly offered = { copy: true, place: false };
 	readonly steps = new Steps();
-	readonly status = new Status();
-	readonly look = new Look(this.base);
+	readonly status = new Status(); readonly look = new Look(this.base);
 	readonly programs = new Programs(this);
 	readonly menu = new Menu(this);
 	readonly storageUi = new StorageUi(this);

@@ -158,8 +158,8 @@ try {
 	say("after a start: all there");
 	console.log("ok");
 } catch (e) {
-	if (e !== "measured") process.exitCode = 1;
-	console.log(`FAILED: ${(e as Error).stack}`);
+	process.exitCode = e === "measured" ? 0 : 1;
+	console.log(e === "measured" ? "ok: only measured" : `FAILED: ${(e as Error).stack}`);
 	console.log(await t?.report().then((r) => `${r.view}\n${r.log.slice(-25).join("\n")}`, String), await text("problem-list").catch(() => ""), b?.console.slice(-10).join("\n"));
 	await t?.p.screenshot({ path: `${dir}.png` }).catch(() => {});
 } finally {

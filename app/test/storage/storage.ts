@@ -69,8 +69,12 @@ const CASES: Record<string, (c: Ctx) => Promise<void>> = {
 		say(`limit 2 GiB higher: ${(more / MiB).toFixed(0)} MiB free`);
 		assert.ok(more > back + 1500 * MiB);
 		await limit(t, null);
-		await sleep(2000);
-		assert.ok(Number(await t.must("df -B1 --output=avail / | tail -1")) > 20 * 1024 * MiB);
+		let all = 0;
+		const t1 = Date.now();
+		// On a PC that is busy the message to Linux takes some seconds.
+		while (Date.now() - t1 < 20_000 && all < 20 * 1024 * MiB) all = Number(await t.must("df -B1 --output=avail / | tail -1; sleep 0.3"));
+		say(`no limit: ${(all / MiB).toFixed(0)} MiB free after ${Date.now() - t1} ms`);
+		assert.ok(all > 20 * 1024 * MiB, String(all));
 	},
 	/** A database syncs each change until the limit. In a window that is minimized: the timers of a page are slow then. */
 	async database({ t, b, say }) {
@@ -482,7 +486,7 @@ async function wait(c: Ctx, want: string, after: number): Promise<CopyNote> {
 async function add(t: Tab, b: Chrome, path: string): Promise<void> {
 	await drop(b, t.p, path);
 	await page(t, "bunix.storage.addFolder(dropped, false)");
-	for (const end = Date.now() + 30_000; Date.now() < end; await sleep(100)) if (await t.must(`mount | grep -c 'PC/${path.split("/").at(-1)} ' || true`) !== "0") return;
+	for (const end = Date.now() + 30_000; Date.now() < end; await sleep(100)) if (await t.must(`mount | grep -c 'PC/${path.split(/[\\/]/).at(-1)} ' || true`) !== "0") return;
 	throw new Error("the folder is not there");
 }
 Object.assign(CASES, FOLDER);

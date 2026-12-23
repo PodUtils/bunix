@@ -35,10 +35,11 @@ step_sdk() {
 	: "${UNKERNEL_SRC:?set UNKERNEL_SRC}"
 	rm -rf "$work/sdk"
 	mkdir -p "$work/sdk"
-	git -C "$UNKERNEL_SRC" archive "${UNKERNEL_REV:-HEAD}" js package.json | tar -x -C "$work/sdk"
+	rev=$(git -C "$UNKERNEL_SRC" rev-parse --verify "${UNKERNEL_REV:-HEAD}^{commit}")
+	git -C "$UNKERNEL_SRC" archive "$rev" js package.json | tar -x -C "$work/sdk"
 	for p in "$here"/../sdk/patches/*.patch; do patch -s -p1 -d "$work/sdk" <"$p"; done
 	# A saved machine is of no use for another SDK or kernel: both are in its name.
-	{ git -C "$UNKERNEL_SRC" rev-parse "${UNKERNEL_REV:-HEAD}^{tree}"; cat "$here"/../sdk/patches/*.patch; } | sha256sum | cut -c1-16 >"$work/sdk/id"
+	{ git -C "$UNKERNEL_SRC" rev-parse "$rev^{tree}"; cat "$here"/../sdk/patches/*.patch; } | sha256sum | cut -c1-16 >"$work/sdk/id"
 	zig build-exe "$here/../mem/src/codec.zig" -target wasm32-freestanding -mcpu=generic+simd128+bulk_memory \
 		-O ReleaseFast -fno-entry -rdynamic -fstrip --cache-dir "$work/.zig" -femit-bin="$work/codec.wasm"
 }
@@ -74,7 +75,6 @@ step_tests() {
 
 step_golden() {
 	: "${CHROME:?set CHROME}"
-	rm -rf "$work/golden"
 	bundle "$work/tools" "golden-worker=$here/src/golden-worker.ts"
 	node "$here/make-golden.ts"
 }

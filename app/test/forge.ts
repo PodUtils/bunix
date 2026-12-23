@@ -3,7 +3,7 @@
 // sections that say what the test wants.
 
 import { createHash } from "node:crypto";
-import { ALIGN, TAIL } from "../src/envelope.ts";
+import { ALIGN, START, TAIL } from "../src/envelope.ts";
 
 export interface Forged {
 	magic?: string;
@@ -18,13 +18,13 @@ export interface Forged {
 	fileBytes?: bigint;
 }
 
-/** The place of each piece of `body` in a forged file. */
-export function places(body: Uint8Array[]): { at: number; bytes: number }[] {
+/** The place of each piece of `body` in a forged file, with the hash of its first bytes. */
+export function places(body: Uint8Array[]): { at: number; bytes: number; start: string }[] {
 	let next = ALIGN;
 	return body.map((b) => {
 		const at = next;
 		next += Math.ceil(b.length / ALIGN) * ALIGN;
-		return { at, bytes: b.length };
+		return { at, bytes: b.length, start: createHash("sha256").update(b.subarray(0, START)).digest("hex") };
 	});
 }
 

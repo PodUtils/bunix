@@ -1,16 +1,15 @@
 // SPDX-License-Identifier: 0BSD
-// Fills the chunk store of an image while no machine uses it. The store
-// takes one chunk after the other, each with its hash, so a visit that was cut
-// goes on with the chunks that are missing. The machine opens the same store
-// later (mem/, image.ts).
+// The worker that gets an image before its machine exists (fill.ts). The
+// machine opens the same store later (mem/, image.ts).
 
-import { CodedError, faultOf, type Fault } from "../../../mem/src/codes.ts";
+import { faultOf, type Fault } from "../../../mem/src/codes.ts";
 import { Codec } from "../../../mem/src/codec.ts";
 import { opfsDir } from "../../../mem/src/files.ts";
 import { CachedImage } from "../../../mem/src/image.ts";
 import { BUCKET, placeOf } from "../content.ts";
 import { PartsFile } from "../parts.ts";
 import { base64Bytes, type Named } from "../release.ts";
+import { fill } from "./fill.ts";
 
 export interface LoadOrder {
 	image: Named;
@@ -21,9 +20,6 @@ export interface LoadOrder {
 	look?: boolean;
 }
 export type LoadReport = { t: "bytes"; done: number } | { t: "done" } | { t: "error"; error: Fault };
-
-/** Pieces on their way at the same time: the way to a server is long for some users. */
-const AHEAD = 6;
 
 async function load({ image, places, codec, look }: LoadOrder, tell: (done: number) => void): Promise<void> {
 	const file = new PartsFile(image, places);
@@ -39,25 +35,7 @@ async function load({ image, places, codec, look }: LoadOrder, tell: (done: numb
 		if (look) return;
 		// Between two pieces the store grows chunk by chunk.
 		ticks = setInterval(done, 1000);
-		const unit = file.piece / size, some = (a: number, b: number, is: (c: number) => boolean) => { for (let c = a; c < b; c++) if (is(c)) return true; return false; };
-		const all = (a: number, b: number) => !some(a, b, (c) => !store.has(c));
-		let next = 0, bad: unknown = null;
-		const lane = async () => {
-			while (!bad && next < store.chunks) {
-				const from = next, to = Math.min(store.chunks, from + unit);
-				next = to;
-				if (all(from, to)) continue;
-				await im.fetchRange(from, to);
-				if (all(from, to)) done();
-				// A chunk that is only in RAM has come, and the store had no room for it. Any other one did not come, or came with wrong bytes.
-				else if (some(from, to, (c) => !store.has(c) && !!im.ram.get(c))) bad ??= new CodedError("disk-full", `chunks from ${from} did not fit`);
-				else bad ??= im.stats().refused ? new CodedError("content-damaged", `chunks from ${from}`) : last ?? new CodedError("content-offline", `chunks from ${from} did not come`);
-			}
-		};
-		await Promise.all(Array.from({ length: AHEAD }, lane));
-		if (bad) throw bad;
-		store.flush();
-		if (!store.complete) throw new CodedError("content-damaged", "the image is not complete");
+		await fill(im, { piece: file.piece, on: done, why: () => last });
 	} finally {
 		clearInterval(ticks);
 		im.close();

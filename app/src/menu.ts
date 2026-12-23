@@ -8,7 +8,7 @@ import type { App } from "./main.ts";
 import type { Session } from "./session.ts";
 import { CodedError, faultOf } from "../../mem/src/codes.ts";
 import { openSaved, saveMachine } from "./files.ts";
-import { diskRef, lockName, type MachineRecord } from "./machines.ts";
+import { diskRef, lockName } from "./machines.ts";
 import { part, type Release } from "./release.ts";
 import { getNote, setNote } from "./store.ts";
 import { ask, dialog, dropNotice, el, notice, show } from "./ui.ts";
@@ -83,13 +83,16 @@ export class Menu {
 	}
 
 	async do(what: Do): Promise<void> {
-		try {
-			await this[`_${what}`]();
-		} catch (e) {
+		await this.#try(what, this[`_${what}`]());
+	}
+
+	/** Say it when an order of the user did not work. */
+	async #try(what: string, work: Promise<void>): Promise<void> {
+		await work.catch((e) => {
 			const f = faultOf(e);
 			this.app.note(`${what}: ${f.code}: ${f.detail}`);
 			notice(what, `${words.didNotWork} ${f.code === "unknown" ? "" : say(f.code, navigator.onLine)}`);
-		}
+		});
 	}
 
 	off(text: string): void {
@@ -133,7 +136,7 @@ export class Menu {
 			// The lock stays until the files are gone, also when another tab asks for it now.
 			await (app.busy = (async () => {
 				await last;
-				if (!await claim.alone(() => this.#remove(id, app.record))) throw new CodedError("disk-in-use", "another tab has the files of the machine open");
+				if (!await claim.alone(() => app.removeMachine(id, !app.record))) throw new CodedError("disk-in-use", "another tab has the files of the machine open");
 			})());
 		} catch (e) {
 			if (app.claim === claim) app.fail(faultOf(e), app.record ? null : id);
@@ -145,11 +148,6 @@ export class Menu {
 		if (app.claim !== claim) return;
 		// Setup asks what the next one shall be.
 		location.reload();
-	}
-
-	/** A worker that just ended gives its files back some time later, and until then the browser does not delete them. */
-	async #remove(id: string, r: MachineRecord | null): Promise<void> {
-		await this.app.removeMachine(id, r);
 	}
 
 	async _relay(): Promise<void> {
@@ -186,7 +184,7 @@ export class Menu {
 		el("memory-ok").onclick = () => {
 			d.close();
 			const n = Number(pick.value);
-			if (n !== now) void session.restart(n === usual ? null : n);
+			if (n !== now) void this.#try("memory", session.restart(n === usual ? null : n));
 		};
 		d.showModal();
 	}

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: 0BSD
-// Faults of a save that an outside review found (snapfile.ts, snappart.ts).
+// Faults of a save that an outside review found (snapfile.ts, snaphead.ts, snapframes.ts).
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ChunkStore, CHUNK } from "../src/chunkstore.ts";
@@ -15,10 +15,12 @@ const back = async (s: SnapFile, bytes: number) => {
 	await s.load(dst, 0);
 	return dst;
 };
-/** The JSON of the head in a slot. */
+/** The bytes of the file that has a save. */
+const used = (d: MemDir) => FILES.map((f) => d.bytes(f)).find((b) => b.length > 8192)!;
+/** The JSON of the head in a slot, if there is one. */
 const head = (b: Uint8Array, slot: number) => {
-	const at = slot * 4096, n = new DataView(b.buffer, b.byteOffset + at).getUint32(16, true);
-	return JSON.parse(new TextDecoder().decode(b.subarray(at + 32, at + 32 + n))) as { meta: number };
+	const at = slot * 4096, n = b.length > at ? new DataView(b.buffer, b.byteOffset + at).getUint32(16, true) : 0;
+	return n ? JSON.parse(new TextDecoder().decode(b.subarray(at + 32, at + 32 + n))) as { seq: number; meta: number; parts: { at: number }[] } : null;
 };
 
 test("after a head that perhaps came to the disk, no other save uses its frames", async () => {
@@ -62,7 +64,7 @@ test("the older head in a file counts when the meta block of the newer one is da
 	m[0] = 2;
 	await s.save(m, undefined, "B");
 	s.close();
-	const bytes = FILES.map((f) => d.bytes(f)).find((b) => b.length > 8192)!, newest = [0, 1].map((n) => head(bytes, n).meta).sort((x, y) => y - x)[0]!;
+	const bytes = used(d), newest = [0, 1].map((n) => head(bytes, n)!.meta).sort((x, y) => y - x)[0]!;
 	bytes[newest]! ^= 1;
 	s = await open(d);
 	assert.equal(s.meta(), "A");
@@ -70,50 +72,130 @@ test("the older head in a file counts when the meta block of the newer one is da
 	s.close();
 });
 
-test("the check before the memory goes away sees each part, and each wrong page", async () => {
+test("the check before the memory goes away sees each part", async () => {
 	const d = new MemDir(), s = await open(d), m = memory(2);
 	await s.save(m, undefined, "A");
-	FILES.map((f) => d.bytes(f)).find((b) => b.length > 8192)![8192 + 544]! ^= 1;
+	used(d)[8192 + 544]! ^= 1;
 	await s.save(m, undefined, "B", { quick: true });
 	await assert.rejects(s.verify(), /damaged/);
-	// Wrong bytes with a right checksum: the pages are compared with the memory.
-	const codec = new Codec(wasm), t = await open(new MemDir(), codec), real = codec.compress.bind(codec);
-	codec.compress = (n) => {
-		codec.raw[5]! ^= 1;
-		return real(n);
-	};
-	await t.save(memory(4), undefined, "A");
-	await assert.rejects(t.verify(), /not the one of the memory/);
-	await assert.rejects(t.verify(undefined, false), /not the one of the memory/);
 	s.close();
-	t.close();
 });
 
-test("a file of another version is not empty, and only a clear on purpose removes it", async () => {
-	for (const change of [(b: Uint8Array) => b.set(new TextEncoder().encode("BXSNAPH1"), 4096), (b: Uint8Array) => b.set([9], 4096 + 8), (b: Uint8Array) => b.set([1], 4096 + 12)]) {
+test("wrong bytes with a right checksum are no save, and the one before it stays", async () => {
+	for (const quick of [false, true]) {
+		const d = new MemDir(), codec = new Codec(wasm), real = codec.compress.bind(codec), m = memory(4);
+		let s = await open(d, codec);
+		await s.save(m, undefined, "A");
+		m[PAGE] = 9;
+		// Another part of the program changes a page on its way to the file.
+		codec.compress = (n) => {
+			codec.raw[5]! ^= 1;
+			return real(n);
+		};
+		// Without time the save does not read itself back. Then the load sees it.
+		if (quick) await s.save(m, undefined, "B", { quick });
+		else await assert.rejects(s.save(m, undefined, "B"), /damaged/);
+		s.close();
+		s = await open(d);
+		assert.equal(s.meta(), quick ? "B" : "A");
+		if (quick) {
+			await assert.rejects(back(s, m.length), /damaged/);
+			await s.reject();
+			s.close();
+			s = await open(d);
+		}
+		assert.equal(s.meta(), "A");
+		assert.deepEqual(await back(s, m.length), memory(4));
+		s.close();
+	}
+});
+
+test("a damaged frame of the newest save leaves the one before it", async () => {
+	for (const all of [false, true]) {
+		const d = new MemDir(), m = memory(600);
+		let s = await open(d);
+		await s.save(m, undefined, "A");
+		if (all) {
+			// A new worker does not know the pages, so it saves all of them, in the other file.
+			s.close();
+			s = await open(d);
+		}
+		m[0] = 2;
+		await s.save(m, undefined, "B", { quick: true });
+		s.close();
+		const h = FILES.flatMap((f) => [0, 1].map((n) => ({ f, h: head(d.bytes(f), n) }))).filter((x) => x.h).sort((x, y) => y.h!.seq - x.h!.seq)[0]!;
+		d.bytes(h.f)[h.h!.parts.at(-1)!.at + 546]! ^= 1;
+		s = await open(d);
+		assert.equal(s.meta(), "B");
+		await assert.rejects(back(s, m.length), /damaged/);
+		await s.reject();
+		s.close();
+		s = await open(d);
+		assert.equal(s.meta(), "A");
+		assert.deepEqual(await back(s, m.length), memory(600));
+		s.close();
+	}
+});
+
+test("an error while the old save is emptied is no failed save", async () => {
+	const d = new MemDir(), real = d.open.bind(d);
+	let fail = false;
+	d.open = async (name, create, shared) => {
+		const f = await real(name, create, shared), truncate = f.truncate.bind(f);
+		f.truncate = (n) => {
+			if (fail && name === FILES[0]) throw new Error("truncate failed");
+			truncate(n);
+		};
+		return f;
+	};
+	let s = await open(d);
+	await s.save(memory(1), undefined, "A");
+	s.close();
+	s = await open(d);
+	fail = true;
+	await s.save(memory(1, 3), undefined, "B");
+	assert.equal(s.meta(), "B");
+	s.close();
+});
+
+test("a file of another form is not empty, and stays until this release runs", async () => {
+	const magic1 = (b: Uint8Array) => b.set(new TextEncoder().encode("BXSNAPH1"), 4096);
+	for (const change of [magic1, (b: Uint8Array) => b.set([9], 4096 + 8), (b: Uint8Array) => b.set([1], 4096 + 12)]) {
 		const d = new MemDir(), codec = new Codec(wasm);
 		let s = await open(d, codec);
 		await s.save(memory(1), undefined, "newer");
 		s.close();
-		const name = FILES.find((f) => d.bytes(f).length > 8192)!, b = d.bytes(name), at = [0, 4096].find((o) => b[o])!;
-		b.copyWithin(4096, at, at + 4096);
+		const b = d.bytes(FILES[0]);
+		b.copyWithin(4096, 0, 4096);
 		b.fill(0, 0, 4096);
 		change(b);
-		const dv = new DataView(b.buffer, b.byteOffset + 4096), n = dv.getUint32(16, true);
-		dv.setBigUint64(24, codec.hash(b.slice(4096 + 32, 4096 + 32 + n), codec.hash(b.slice(4096 + 8, 4096 + 24))), true);
+		const dv = new DataView(b.buffer, b.byteOffset + 4096);
+		dv.setBigUint64(24, 0n, true);
+		dv.setBigUint64(24, codec.hash(b.slice(4096, 8192)), true);
 		const was = b.slice();
 		s = await open(d);
 		assert.deepEqual([s.present, s.foreign], [false, true]);
-		s.clear();
-		s.trim();
-		assert.deepEqual(d.bytes(name), was);
+		await s.trim();
 		// A save goes to the other file, and the two can be there.
-		await s.save(memory(1, 7), undefined, "ours");
-		assert.deepEqual(d.bytes(name), was);
-		s.clear(true);
-		assert.deepEqual([s.present, s.foreign], [false, false]);
+		await s.save(memory(1, 7), undefined, "ours", { quick: true });
+		assert.deepEqual(d.bytes(FILES[0]), was);
+		s.close();
+		s = await open(d);
+		assert.deepEqual([s.present, s.foreign], [true, true]);
+		await s.save(memory(1, 8), undefined, "ours again").catch(() => {});
+		assert.deepEqual(d.bytes(FILES[0]), was, "also a save of all pages does not take its place");
+		await s.dropOthers();
+		assert.deepEqual([s.present, s.foreign], [false, false], "this worker has no save of its own");
 		s.close();
 	}
+});
+
+test("two operations at once wait for each other", async () => {
+	const d = new MemDir(), s = await open(d), a = memory(3000), b = memory(3000, 2);
+	const all = await Promise.all([s.save(a, undefined, "A"), s.save(b, undefined, "B"), s.verify(), back(s, a.length), s.dropOthers(), s.trim()]);
+	assert.deepEqual(all[3], b);
+	assert.equal(s.meta(), "B");
+	s.close();
 });
 
 test("the image that arrives during a save changes no saved page, also with one codec for both", async () => {
@@ -138,4 +220,127 @@ test("the image that arrives during a save changes no saved page, also with one 
 		await download;
 	}
 	assert.equal(Buffer.compare(await back(snap, mem.length), mem), 0);
+});
+
+/** A directory whose new names are on the disk only after syncNames(). */
+class NameDir extends MemDir {
+	safe = new Set<string>();
+	/** Holds syncNames() until it settles. */
+	wait: Promise<void> = Promise.resolve();
+	syncs = 0;
+	async syncNames(): Promise<void> {
+		this.syncs++;
+		await this.wait;
+		for (const n of this.files.keys()) this.safe.add(n);
+	}
+	cut(): void {
+		this.crash();
+		for (const n of this.files.keys()) if (!this.safe.has(n)) this.files.delete(n);
+	}
+}
+
+test("the first save counts only when the names of its files survive a power cut", async () => {
+	const d = new NameDir(), go = Promise.withResolvers<void>();
+	d.wait = go.promise;
+	let s = await open(d), done = false;
+	const first = s.save(memory(3), undefined, "A").then(() => (done = true));
+	await new Promise((r) => setTimeout(r, 50));
+	assert.equal(done, false);
+	go.resolve();
+	await first;
+	d.cut();
+	s = await open(d);
+	assert.equal(s.meta(), "A");
+	assert.deepEqual(await back(s, 3 * PAGE), memory(3));
+	assert.equal(d.syncs, 1, "a later visit does not do it again");
+	// A tab that ends too soon: the names are seen, but nobody made them safe.
+	const e = new NameDir();
+	e.wait = new Promise(() => {});
+	s = await open(e);
+	await s.save(memory(3), undefined, "quick", { quick: true });
+	s.close();
+	e.wait = Promise.resolve();
+	s = await open(e);
+	assert.equal(e.syncs, 2);
+	await s.save(memory(3, 2), undefined, "B");
+	e.cut();
+	s = await open(e);
+	assert.equal(s.meta(), "B");
+});
+
+test("a head that is only in the cache of the system does not replace a save on the disk", async () => {
+	for (const quick of [false, true]) {
+		const d = new MemDir(() => 0), real = d.open.bind(d);
+		let fail = false;
+		d.open = async (name, create, shared) => {
+			const f = await real(name, create, shared), flush = f.flush.bind(f);
+			let last = 8192;
+			const write = f.write.bind(f);
+			f.write = (b, o) => ((last = o.at), write(b, o));
+			f.flush = () => {
+				if (fail && last < 8192) throw new Crash("the head is not flushed");
+				flush();
+			};
+			return f;
+		};
+		let s = await open(d);
+		await s.save(memory(2), undefined, "A");
+		s.close();
+		s = await open(d);
+		fail = true;
+		await assert.rejects(s.save(memory(2, 2), undefined, "B"), Crash);
+		s.close();
+		fail = false;
+		// The tab ended, and the next one sees B. Its save is cut after the data.
+		s = await open(d);
+		assert.equal(s.meta(), "B");
+		const ac = new AbortController();
+		await assert.rejects(s.save(memory(2, 3), undefined, { toJSON: () => (ac.abort(new Error("cut")), "C") }, { quick, signal: ac.signal }), /cut/);
+		d.crash();
+		s = await open(d);
+		const tag = s.meta<string>()!;
+		assert.ok(tag === "A" || tag === "B", tag);
+		assert.deepEqual(await back(s, 2 * PAGE), memory(2, tag === "A" ? 1 : 2));
+		s.close();
+	}
+});
+
+test("the check before the memory goes away reads the head and the meta block again", async () => {
+	for (const at of [30, 4000, -1]) {
+		const d = new MemDir(), s = await open(d);
+		await s.save(memory(2), undefined, "A");
+		await s.save(memory(2, 2), undefined, "B");
+		const b = used(d), slot = [0, 1].sort((x, y) => head(b, y)!.seq - head(b, x)!.seq)[0]!;
+		b[at < 0 ? b.length - 1 : slot * 4096 + at]! ^= 1;
+		const both = await Promise.allSettled([s.prove(s.current), s.prove(s.current)]);
+		assert.deepEqual(both.map((x) => x.status), ["rejected", "rejected"]);
+		assert.equal(s.meta(), "A", "only the damaged save goes");
+		s.close();
+	}
+});
+
+test("an error of the drive says nothing about a save", async () => {
+	const d = new MemDir(), real = d.open.bind(d);
+	let fail = false;
+	d.open = async (name, create, shared) => {
+		const f = await real(name, create, shared), read = f.read.bind(f);
+		f.read = (b, o) => {
+			if (fail) throw new DOMException("read", "InvalidStateError");
+			return read(b, o);
+		};
+		return f;
+	};
+	const s = await open(d);
+	await s.save(memory(2), undefined, "A");
+	fail = true;
+	await assert.rejects(s.prove(s.current), /read/);
+	fail = false;
+	assert.equal(s.meta(), "A");
+	await s.prove(s.current);
+	d.full = true;
+	await assert.rejects(s.reject());
+	d.full = false;
+	assert.equal(s.meta(), "A", "it could not be removed, so it still counts");
+	s.close();
+	await assert.rejects(s.save(memory(2), undefined, "B"), /closed/);
 });

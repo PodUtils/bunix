@@ -94,9 +94,10 @@ export interface Differs {
 
 /**
  * The snapshot is of no use for this start, but it is a good one for the
- * release that made it, as long as no disk is written. So it stays.
+ * release that made it, or at another time, as long as no disk is written.
+ * So it stays.
  */
-export const goodElsewhere = (code: Code): boolean => /^snapshot-other-(kernel|abi|cpus|memory)$/.test(code);
+export const goodElsewhere = (code: Code): boolean => /^(snapshot-other-(kernel|abi|cpus|memory)|disk-failed)$/.test(code);
 
 /** Why `disks` are not in the state of `saved`, or null if they are. */
 export function disksDiffer(saved: readonly DiskState[], disks: readonly GuardedDisk[]): Differs | null {
@@ -109,7 +110,8 @@ export function disksDiffer(saved: readonly DiskState[], disks: readonly Guarded
 			if (!d.snapshotState) return other(`disk ${i} has no generation number`);
 			now = d.snapshotState();
 		} catch (e) {
-			return other(`disk ${i}: ${(e as Error).message}`);
+			// Nobody knows if it is another disk.
+			return { code: "disk-failed", detail: `disk ${i}: ${(e as Error).message}` };
 		}
 		if (now.identity !== s.identity) return other(`disk ${i} is ${now.name}, not ${s.name}`);
 		if (now.gen !== s.gen) return { code: "snapshot-old", detail: `disk ${i} (${now.name}) has the generation ${now.gen}, not ${s.gen}` };
@@ -124,7 +126,7 @@ export function disksDiffer(saved: readonly DiskState[], disks: readonly Guarded
  * open and before anything writes to them.
  */
 export function snapshotMatches(file: SnapFile, now: MachineNow): Match {
-	if (!file.present) return { ok: false, code: "snapshot-none", detail: "" };
+	if (!file.present) return file.foreign ? { ok: false, code: "snapshot-other-abi", detail: "a file of another version" } : { ok: false, code: "snapshot-none", detail: "" };
 	return metaMatches(file.meta<SnapMeta>(), now);
 }
 

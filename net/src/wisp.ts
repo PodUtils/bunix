@@ -227,6 +227,8 @@ class Stream implements Channel {
 				// Without a connection, the socket failed: the transport tries another lane.
 				if (this.#over || !this.#open || this.#conn !== conn) return;
 				this.#last = { error };
+				// What is left waits for the guest alone.
+				clearTimeout(this.#linger);
 				this.#give();
 			},
 		});
@@ -295,7 +297,12 @@ class Stream implements Channel {
 
 	end(): void {
 		clearTimeout(this.#linger);
-		this.#linger = setTimeout(() => this.fail(new NetError("ECONNRESET", "Wisp cannot tell the server that the guest ended", "no-half-close")), LINGER_MS);
+		if (this.#last) return;
+		this.#linger = setTimeout(() => {
+			// While the guest does not read, the rest of the answer and the Close behind it wait in the socket.
+			if (this.#held.length || this.#room <= 0) return this.end();
+			this.fail(new NetError("ECONNRESET", "Wisp cannot tell the server that the guest ended", "no-half-close"));
+		}, LINGER_MS);
 	}
 
 	reset(): void {

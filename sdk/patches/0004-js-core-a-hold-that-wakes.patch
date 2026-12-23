@@ -1,0 +1,94 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: bunix <bunix@localhost>
+Date: Wed, 23 Dec 2026 00:00:00 +0000
+Subject: [PATCH] js/core: a guest that stands still in a hold wakes for each event
+
+A hold tells its owner about each event that the host has for the guest
+(onHeldIrq), so that the owner can let it go on. "continue-still" ends a
+hold without a jump of the monotonic clock of the guest.
+
+---
+--- a/js/core/snapshot.ts
++++ b/js/core/snapshot.ts
+@@ -174,6 +174,10 @@
+  * sleeps), the guest's monotonic clock is advanced by the difference, so
+  * its wall clock stays right. A restore instead continues the monotonic
+  * clock from the saved value and steps the wall clock (kernel/parking.md).
++ * "continue-still" does the first half of that: the monotonic clock goes on
++ * from the value at the hold, as if no time had passed, so no watchdog and
++ * no timer of the guest sees the wait. The caller then sets the guest's wall
++ * clock, which is behind by the wait.
+  */
+ export interface SnapshotOptions {
+ 	/** Stop the kernel right after the copy (no task runs after it). */
+@@ -210,7 +214,7 @@
+ }
+ 
+ /** How a snapshot({ commit, hold }) hold ends: the kernel goes on, or stops at the snapshot. */
+-export type SnapshotHoldDecision = "stop" | "continue";
++export type SnapshotHoldDecision = "stop" | "continue" | "continue-still";
+ 
+ /**
+  * The host's wall clock ran ahead of its monotonic clock by this much over
+--- a/js/core/kernel.ts
++++ b/js/core/kernel.ts
+@@ -447,6 +447,13 @@
+ 	snapshotWaiter: SnapshotWaiter | null = null;
+ 	/** snapshot({ commit }): the kernel waits at its consistent point for the commit (and a hold). */
+ 	snapshotHeld = false;
++	/**
++	 * Called with the bits of each host event (setIrqBits) that comes while
++	 * snapshotHeld, and once at its start with those that wait already: the
++	 * guest has something to do. It is not called for the end of a request
++	 * of the guest, because none is in flight then.
++	 */
++	onHeldIrq: ((bits: number) => void) | undefined;
+ 	/** While snapshotHeld: settles once the sealed disks are durable (true) or failed (false); sync() answers with it. */
+ 	heldDurable: Promise<boolean> | null = null;
+ 	/** The kernel reports the syncs IRQ_SYNC runs (wasm_sync_begin, wasm_sync_end); an older one does not. */
+@@ -620,6 +627,7 @@
+ 			const dv = this.dv();
+ 			dv.setUint32(this.irqAddr, dv.getUint32(this.irqAddr, true) | bits, true);
+ 		}
++		if (this.snapshotHeld) this.onHeldIrq?.(bits);
+ 	}
+ 
+ 	/** Clear `bits` in wasm_host_irqs, as setIrqBits() sets them. */
+@@ -1208,6 +1216,9 @@
+ 	async holdForCommit(w: SnapshotWaiter, snap: KernelSnapshot, durable: Promise<void>[]): Promise<number> {
+ 		this.snapshotHeld = true;
+ 		const heldAt = { wall: this.wallClock(), mono: performance.now() };
++		// CPU 0 waits here, so nobody clears a bit that is set now before the guest goes on.
++		const waiting = this.dv().getUint32(this.irqAddr!, true);
++		if (waiting) this.onHeldIrq?.(waiting);
+ 		const sealed = Promise.all(durable);
+ 		this.heldDurable = sealed.then(() => true, () => false);
+ 		const ac = new AbortController();
+@@ -1258,8 +1269,8 @@
+ 			} finally {
+ 				exit.removeEventListener("abort", ended);
+ 			}
+-			if (how === "continue" && !this.result) {
+-				this.#leaveHold(heldAt);
++			if (how.startsWith("continue") && !this.result) {
++				this.#leaveHold(heldAt, how === "continue-still");
+ 				w.resolve(snap);
+ 				return 0;
+ 			}
+@@ -1278,9 +1289,15 @@
+ 	 * clock moved than its monotonic one, so the guest's wall clock, which
+ 	 * its monotonic clock carries on from the boot or restore, stays right.
+ 	 */
+-	#leaveHold(heldAt: { wall: number; mono: number }): void {
++	#leaveHold(heldAt: { wall: number; mono: number }, still = false): void {
+ 		this.snapshotHeld = false;
+ 		this.heldDurable = null;
++		if (still) {
++			// No CPU has read the clock since heldAt, so it never goes back.
++			this.wasi.monoOffset -= performance.now() - heldAt.mono;
++			if (this.clockEpoch) this.clockEpoch[0] = performance.timeOrigin - this.wasi.monoOffset;
++			return;
++		}
+ 		const lag = (this.wallClock() - heldAt.wall) - (performance.now() - heldAt.mono);
+ 		if (lag > HOLD_CLOCK_LAG_MS && !this.result) {
+ 			this.advanceClock(lag);

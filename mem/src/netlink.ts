@@ -7,10 +7,12 @@
 // Before a freeze the kernel's side sends "pause". The host side then keeps
 // its frames back and answers "paused"; all frames sent before that answer
 // are in the guest when it freezes. The next kernel's side sends "resume".
+// The first frame that waits after a pause sends "want": a parked guest wakes
+// for it.
 
 export type LinkMessage =
 	| { t: "frames"; f: Uint8Array<ArrayBuffer>[] }
-	| { t: "pause" | "paused" | "resume" };
+	| { t: "pause" | "paused" | "resume" | "want" };
 
 /** What the kernel's side needs of the SDK's Kernel. */
 interface FrameSink {
@@ -53,6 +55,8 @@ export class GuestLink implements NetCard {
 	readonly mac: Uint8Array;
 	/** Frames in both directions, for the test if the guest is busy. */
 	frames = 0;
+	/** The host side has a frame for a guest that is paused. */
+	onWant: (() => void) | null = null;
 	#port: MessagePort;
 	#out: Batch;
 	#kernel: FrameSink | null = null;
@@ -68,6 +72,7 @@ export class GuestLink implements NetCard {
 			const m = e.data;
 			if (m.t === "frames") for (const f of m.f) this.#deliver(f);
 			else if (m.t === "paused") this.#paused?.();
+			else if (m.t === "want") this.onWant?.();
 		};
 	}
 
@@ -117,6 +122,8 @@ export class HostLink {
 	#held: Uint8Array<ArrayBuffer>[] = [];
 	#heldBytes = 0;
 	#open = false;
+	/** Tell the kernel's side that a frame waits. */
+	#want: (() => void) | null = null;
 	dropped = 0;
 
 	constructor(card: NetCard) {
@@ -137,6 +144,7 @@ export class HostLink {
 	/** A new kernel worker has the other end of `port`. */
 	connect(port: MessagePort): void {
 		this.#open = false;
+		this.#want = null;
 		const out = this.#out = new Batch(port);
 		port.onmessage = (e: MessageEvent<LinkMessage>) => {
 			if (this.#out !== out) return;
@@ -146,8 +154,10 @@ export class HostLink {
 				this.#open = false;
 				out.flush();
 				port.postMessage({ t: "paused" } satisfies LinkMessage);
+				this.#want = () => port.postMessage({ t: "want" } satisfies LinkMessage);
 			} else if (m.t === "resume") {
 				this.#open = true;
+				this.#want = null;
 				for (const f of this.#held.splice(0)) out.add(f);
 				this.#heldBytes = 0;
 			}
@@ -156,6 +166,8 @@ export class HostLink {
 
 	#toGuest(f: Uint8Array<ArrayBuffer>): void {
 		if (this.#open) return this.#out!.add(f);
+		this.#want?.();
+		this.#want = null;
 		if (this.#heldBytes + f.length > HELD_MAX) {
 			this.dropped++;
 			return;

@@ -40,6 +40,8 @@ export interface Part {
 	chunks?: string;
 	/** The hash of that list. The kept chunks of an image are under this name, so nobody can put other bytes there. */
 	tree?: Digest;
+	/** This image came in a saved file, and no site had it: only this browser has its bytes. */
+	own?: true;
 	/** A word for people, for example web-13.8-0de49e9f. */
 	title?: string;
 }
@@ -167,6 +169,8 @@ export function parseRelease(text: string): Release {
 	for (const [d, p] of Object.entries(r.parts)) if (!isDigest(d) || !p.files.length || !p.files.every(isFileName) || !(p.bytes > 0)) throw bad(`part ${d}`);
 	for (const [name, p] of Object.entries(r.systems)) {
 		if (!isSystemId(name)) throw bad(`the name ${name}`);
+		// The images of the first test version have no guest program that this page knows. Such a machine starts from its disk at each visit.
+		if (!p.agent) Object.assign(p, { agent: { path: "", version: 0, limits: {} }, abilities: p.abilities.filter((a) => !a.startsWith("save")) });
 		for (const d of [p.kernel, p.image, p.runtime, ...(p.golden ? [p.golden] : []), ...(p.desktop ? [p.desktop.part] : []), ...p.packs, ...featureParts(p)]) if (!r.parts[d]) throw bad(`${name} names ${d}, which is no part`);
 	}
 	for (const { desktop: d } of Object.values(r.systems)) if (d && !r.parts[d.part]!.files.includes(d.module)) throw bad(`no module ${d.module}`);
@@ -198,14 +202,16 @@ export function part(r: Release, d: Digest): Named {
 export function onImage(next: Release, old: Release, system: string): Release {
 	const o = old.systems[system], n = next.systems[system] ?? Object.values(next.systems).find((s) => s.guest.cpu === o?.guest.cpu && s.guest.page === o.guest.page);
 	if (!n || !o || n.guest.cpu !== o.guest.cpu || n.guest.page !== o.guest.page) return old;
-	if (n.image === o.image && next.systems[system]) return next;
+	const same = n.image === o.image && next.systems[system] !== undefined;
 	const merged: System = {
 		...o, kernel: n.kernel, variant: n.variant, runtime: n.runtime, protocol: n.protocol, restoreAbi: n.restoreAbi, packAbi: n.packAbi, golden: null,
-		// The packs of the old image. The page leaves out those that the new kernel cannot use.
-		packs: o.packs, abilities: o.abilities.filter((a) => n.abilities.includes(a)), memoryMiB: n.memoryMiB,
+		// These are made for one image. The page leaves out the packs that the new kernel cannot use.
+		packs: same ? n.packs : o.packs, desktop: same ? n.desktop : o.desktop, abilities: o.abilities.filter((a) => n.abilities.includes(a)), memoryMiB: n.memoryMiB,
 	};
+	// The machine has all of it already.
+	if (JSON.stringify(merged) === JSON.stringify({ ...o, golden: null })) return old;
 	const parts = Object.fromEntries(partsOf(merged).map((d) => [d, next.parts[d] ?? old.parts[d]!]));
-	return { format: FORMAT, title: `${next.title} on ${old.title}`, system, systems: { [system]: merged }, parts };
+	return { format: FORMAT, title: same ? next.title : `${next.title} on ${old.parts[o.image]?.title ?? old.title}`, system, systems: { [system]: merged }, parts };
 }
 
 export const base64Bytes = (s: string): Uint8Array<ArrayBuffer> => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));

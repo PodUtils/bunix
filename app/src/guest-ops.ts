@@ -98,10 +98,13 @@ export class GuestOps {
 		await this.#must("identity", ["--mac", mac]);
 	}
 	async stop(): Promise<void> {
+		// An image without the guest program.
+		if (!this.can("stop")) return void await this.#run("/bin/sh", ["-c", "systemctl poweroff || poweroff"], MORE_S * 1000);
 		await this.#must("stop");
 	}
 	/** For the build of the golden machine. */
 	async template(): Promise<void> {
+		if (!this.can("template")) throw new CodedError("guest-refused", "the system cannot remove its identity");
 		await this.#must("template");
 	}
 }

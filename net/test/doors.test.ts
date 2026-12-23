@@ -66,3 +66,16 @@ test("a port stays with the name of its way", () => {
 	assert.equal(doorPorts(["relay", "phone", "office"], more).relay, 1081, "and that one gets it back");
 	assert.equal(wansFile(more, ["phone", "office"]), "phone 1083 socks5h://10.0.2.2:1083\noffice 1082 socks5h://10.0.2.2:1082\n");
 });
+
+test("a guest that ends before its request is complete hears the end, and a door shows a way with no flow control", async () => {
+	const { main, way, connect } = rig(), { guest, conn } = connect();
+	await ticks();
+	conn.write(Uint8Array.from(HELLO));
+	conn.end();
+	await ticks();
+	assert.deepEqual(guest.log, ["connect", "end", "close"]);
+	const all = withDoors(main, { office: 1081 }, () => way);
+	assert.equal(all.bounded, true);
+	way.bounded = false;
+	assert.equal(all.bounded, false);
+});

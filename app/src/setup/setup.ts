@@ -165,7 +165,7 @@ export class Setup {
 	/** The plan is the release that this setup began with. A power cut can take its file: then the site has it under its hash. */
 	#run(run: AbortController, record: MachineRecord): Promise<void> {
 		const { machines, content } = this.app;
-		return this.#ended = machines.startWith(record, (d) => content.release(d)).then((has) => {
+		return this.#ended = machines.startWith(record.id, (d) => content.release(d)).then((has) => {
 			run.signal.throwIfAborted();
 			return this.#go(run, has.record, has.release);
 		}).catch((e) => {
@@ -245,7 +245,7 @@ export class Setup {
 		const work = this.#work;
 		await this.leave();
 		// Another tab that asks for the machine now waits until its files are gone.
-		await (app.busy = claim.alone(() => app.removeMachine(id, work.record)));
+		await (app.busy = claim.alone(() => app.removeMachine(id)));
 		claim.release();
 		app.claim = app.record = null;
 		location.reload();

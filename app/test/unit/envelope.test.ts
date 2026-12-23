@@ -10,7 +10,7 @@ import { importDisk } from "../../../disk/src/image.ts";
 import { nodeFiles } from "../../../disk/src/node-files.ts";
 import { PackFile, partOfFile } from "../../../disk/src/pack-file.ts";
 import type { CachedImage } from "../../../mem/src/image.ts";
-import { ALIGN, readEnvelope, sectionOf, writeEnvelope, type About } from "../../src/envelope.ts";
+import { ALIGN, readEnvelope, saveTo, sectionOf, writeEnvelope, type About } from "../../src/envelope.ts";
 import { describe } from "../../src/image-hash.ts";
 import { imageText } from "../../src/machines.ts";
 import { forge, places } from "../forge.ts";
@@ -71,6 +71,10 @@ test("a file that is cut, longer, changed, or something else is refused", async 
 	const f = await save(false);
 	for (const n of [0, 5, 8, 4096, 4200, f.length >> 1, f.length - 64, f.length - 1]) await assert.rejects(look(f.slice(0, n)), code("content-damaged"), `${n} bytes`);
 	await assert.rejects(look(new Uint8Array(Buffer.concat([f, new Uint8Array(1)]))), code("content-damaged"));
+	// The disk of another save of the same length, in the place of the right one.
+	const other = f.slice(), { disk: d } = (await look(f)).sections;
+	other[d.at + 100]! ^= 1;
+	await assert.rejects(look(other), code("content-damaged"));
 	await assert.rejects(look(new TextEncoder().encode("<!doctype html> some page of text")), code("content-damaged"));
 	for (const from of [2, 30, 45, 60, 100, 200]) {
 		const c = f.slice();
@@ -97,19 +101,19 @@ test("a head that lies about its size, or about the sections, is refused before 
 	const s = disks[0]!;
 	for (const sections of [
 		[], {}, null, "disk", [null], [[]], [s, s], [{ ...s, at: 0 }], [{ ...s, at: 4097 }], [{ ...s, at: -4096 }], [{ ...s, at: 1e300 }], [{ ...s, at: "4096" }], [{ ...s, bytes: 0 }], [{ ...s, bytes: -1 }],
-		[{ ...s, bytes: 2 ** 53 }], [{ ...s, bytes: 6000 }], [{ ...s, at: 2 ** 40 }], [{ ...s, kind: "image" }], [{ ...s, kind: 7 }], [{ ...s, kind: "__proto__" }], [{ ...s, must: "false" }], [s, { ...s, kind: "image" }], Array(65).fill(s),
+		[{ ...s, bytes: 2 ** 53 }], [{ ...s, bytes: 6000 }], [{ ...s, at: 2 ** 40 }], [{ ...s, kind: "image" }], [{ ...s, kind: 7 }], [{ ...s, kind: "__proto__" }], [{ ...s, must: "false" }], [{ ...s, start: undefined }], [{ ...s, start: "0".repeat(64) }], [{ ...s, start: 7 }], [s, { ...s, kind: "image" }], Array(65).fill(s),
 	]) await assert.rejects(look(forge({ head: { about, sections }, body })), code("content-damaged"), JSON.stringify(sections)?.slice(0, 100));
 	for (const head of [null, [], 7, new TextEncoder().encode("{"), new Uint8Array([...new TextEncoder().encode(JSON.stringify(good).slice(0, -1)), 0x2c, 0x22, 0xff, 0x22, 0x3a, 0x31, 0x7d]), new TextEncoder().encode("[".repeat(500_000)), new Uint8Array(100)]) await assert.rejects(look(forge({ head, body })), code("content-damaged"));
 });
 
 test("a file larger than a whole number can say is refused before it is read", async () => {
 	const f = forge({ head: good, body }), blob = new Blob([f]);
-	const huge = { size: 2 ** 53, slice: (a: number, b: number) => { assert.equal(b, 8, "a read after the first bytes"); return blob.slice(a, b); } } as unknown as Blob;
+	const huge = { size: 2 ** 53, slice: (a: number, b: number) => { assert.ok(b <= ALIGN, "a read after the first bytes"); return blob.slice(a, b); } } as unknown as Blob;
 	await assert.rejects(readEnvelope(huge), code("content-damaged"));
 	// Places after 4 GB are places as others: the file is mostly a hole.
-	const at = 5 * 2 ** 30, head = forge({ head: { about, sections: [{ kind: "disk", at: 4096, bytes: 10 }, { kind: "image", at, bytes: 4096 }] }, body: [] }), size = at + 4096 + head.length - 4096;
-	const tail = forge({ head: { about, sections: [{ kind: "disk", at: 4096, bytes: 10 }, { kind: "image", at, bytes: 4096 }] }, body: [], fileBytes: BigInt(size) }), shift = size - tail.length;
-	const holes = { size, slice: (a: number, b: number) => (a < 8 ? new Blob([tail.slice(a, b)]) : new Blob([tail.slice(a - shift, b - shift)])) } as unknown as Blob;
+	const at = 5 * 2 ** 30, disk = randomBytes(5000), image = randomBytes(4096), [d, i] = places([disk, image]) as [ReturnType<typeof places>[0], ReturnType<typeof places>[0]];
+	const head = { about, sections: [{ kind: "disk", ...d }, { kind: "image", ...i, at }] }, near = forge({ head, body: [disk, image] }), shift = at - i.at, size = near.length + shift;
+	const far = forge({ head, body: [disk, image], fileBytes: BigInt(size) }), holes = { size, slice: (a: number, b: number) => new Blob([a < i.at ? far.slice(a, b) : far.slice(a - shift, b - shift)]) } as unknown as Blob;
 	assert.equal((await readEnvelope(holes)).sections.image!.at, at);
 });
 
@@ -140,4 +144,19 @@ test("the page computes the same facts of an image as the build", async () => {
 	for (let at = 0; at < picture.length; at += 262144) list.push(sha(picture.subarray(at, at + 262144)).subarray(0, 16));
 	const d = await describe(new Blob([new Uint8Array(picture)]));
 	assert.deepEqual(d, { digest: sha(picture).toString("hex"), bytes: picture.length, chunks: Buffer.concat(list).toString("base64"), tree: sha(Buffer.concat(list)).toString("hex") });
+});
+
+test("a save is good only when the drive gives the same bytes back", async () => {
+	const to = (change: (b: Uint8Array<ArrayBuffer>) => void) => {
+		let bytes = new Uint8Array(0);
+		return { getFile: async () => new Blob([bytes]), createWritable: async () => {
+			const parts: Uint8Array[] = [];
+			return { write: async (b: Uint8Array) => void parts.push(b.slice()), abort: async () => {}, close: async () => {
+				bytes = new Uint8Array(Buffer.concat(parts));
+				change(bytes);
+			} };
+		} } as unknown as FileSystemFileHandle;
+	};
+	await saveTo({ to: to(() => {}), about, whole: false }, disk, null, () => {});
+	await assert.rejects(saveTo({ to: to((b) => { b[ALIGN + 30_000]! ^= 1; }), about, whole: false }, disk, null, () => {}), /damaged/);
 });

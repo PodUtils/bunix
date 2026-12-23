@@ -24,6 +24,8 @@ const HEAD = 4096, CHUNK_HEAD = 16;
 const CHUNK = 65520;
 const MAGIC = 0x4b434c53;
 const SLOT_BYTES = 16, REF_BYTES = 12;
+/** The state of a free segment whose name is perhaps not durable. The state of a used one is odd. */
+const UNSURE = 2;
 
 export interface CkptHead {
 	version: number;
@@ -110,7 +112,7 @@ export function writeCkpt(s: Store, f: SyncFile, id: number): number {
 		dv.setUint32(p, segs.used[i]!, true);
 		dv.setUint32(p + 4, segs.total[i]!, true);
 		dv.setUint32(p + 8, segs.deadAt[i]!, true);
-		dv.setUint32(p + 12, segs.state[i]! && segs.born[i]! * 2 + 1, true);
+		dv.setUint32(p + 12, segs.state[i] ? segs.born[i]! * 2 + 1 : segs.absent.has(i) ? UNSURE : 0, true);
 	}
 	for (let k = map.next(0); k >= 0; k = map.next(k + 1)) {
 		for (let i = map.lookup(k, refs) - 1; i >= 0; i--) {
@@ -220,7 +222,8 @@ export function loadCkpt(s: Store, f: SyncFile, h: CkptHead): boolean {
 			segs.deadAt[slot] = dv.getUint32(q + 8, true);
 			const word = dv.getUint32(q + 12, true);
 			segs.state[slot] = word & 1;
-			segs.born[slot] = word >>> 1;
+			segs.born[slot] = word & 1 ? word >>> 1 : 0;
+			if (word === UNSURE) segs.absent.add(slot);
 		}
 		for (; q < end; q += REF_BYTES, refs++) {
 			const k = dv.getUint32(q, true), loc = dv.getUint32(q + 4, true);

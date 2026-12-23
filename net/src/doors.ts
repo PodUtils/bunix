@@ -115,7 +115,12 @@ class Door implements Channel {
 	}
 	end(): void {
 		this.#ended = true;
-		this.#inner?.end();
+		if (this.#inner) return this.#inner.end();
+		if (this.#over) return;
+		// The rest of the request does not come.
+		this.#over = true;
+		this.#events.ended();
+		this.#events.closed(null);
 	}
 	reset(): void {
 		this.#over = true;
@@ -147,6 +152,8 @@ export const wansFile = (ports: DoorPorts, names: readonly string[]): string =>
 export function withDoors(inner: Transport, ports: DoorPorts, ways: (name: string) => Transport | undefined): Transport {
 	return new Proxy(inner, {
 		get(on, key) {
+			// The page has one limit for all ways that cannot stop the far end.
+			if (key === "bounded") return on.bounded && Object.keys(ports).every((name) => ways(name)?.bounded ?? true);
 			if (key !== "open") {
 				const value = Reflect.get(on, key, on);
 				return typeof value === "function" ? value.bind(on) : value;

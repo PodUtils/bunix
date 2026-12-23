@@ -15,3 +15,5 @@ fonts-dejavu-core
 fonts-liberation
 librsvg2-common
 adwaita-icon-theme
+desktop-file-utils
+dbus-user-session

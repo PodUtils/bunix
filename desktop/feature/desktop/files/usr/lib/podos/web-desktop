@@ -6,6 +6,7 @@
 #   web-desktop stop [USER]     programs of the desktop get their end signal
 #   web-desktop status [USER]   prints active, inactive or failed
 #   web-desktop run [USER] -- COMMAND...   a program in the desktop
+#   web-desktop menu            write the start menu from the programs that are there
 #
 # Exit codes: 0 done (status: active), 1 a step failed, 3 not active, 64 usage.
 set -eu
@@ -13,7 +14,7 @@ verb=${1:-}
 [ $# -eq 0 ] || shift
 user=user
 case "${1:-}" in '' | --) ;; *) user=$1; shift ;; esac
-uid=$(id -u "$user") || exit 1
+[ "$verb" = menu ] || uid=$(id -u "$user") || exit 1
 as_user() { setpriv --reuid="$uid" --regid="$(id -g "$user")" --init-groups env -i HOME="$(getent passwd "$user" | cut -d: -f6)" USER="$user" LOGNAME="$user" PATH=/usr/local/bin:/usr/bin:/bin LANG="${LANG:-C.UTF-8}" XDG_RUNTIME_DIR="/run/user/$uid" "$@"; }
 case $verb in
 start)
@@ -34,8 +35,13 @@ run)
 	[ $# -gt 0 ] || exit 64
 	as_user systemd-run --user --quiet --collect --slice=app.slice --property=PartOf=graphical-session.target -- "$@"
 	;;
+menu)
+	mkdir -p /var/lib/podos
+	icewm-menu-fdo --no-sep-others >/var/lib/podos/web-menu.new
+	mv /var/lib/podos/web-menu.new /var/lib/podos/web-menu
+	;;
 *)
-	sed -n '3,12s/^# \{0,1\}//p' "$0" >&2
+	sed -n '3,13s/^# \{0,1\}//p' "$0" >&2
 	exit 64
 	;;
 esac

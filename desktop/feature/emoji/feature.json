@@ -1,0 +1,17 @@
+{
+	"format": 1,
+	"id": "emoji",
+	"title": "Coloured emoji",
+	"line": "Emoji in all programs.",
+	"needs": [
+		"desktop"
+	],
+	"memoryMiB": 768,
+	"smallPc": "",
+	"caches": [
+		{
+			"file": "/var/cache/fontconfig",
+			"make": "fc-cache -s"
+		}
+	]
+}

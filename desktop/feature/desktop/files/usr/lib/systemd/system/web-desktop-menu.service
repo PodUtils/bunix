@@ -6,4 +6,4 @@ Description=Write the start menu of the desktop
 Type=oneshot
 # apt writes many files in a row.
 ExecStartPre=/usr/bin/sleep 2
-ExecStart=/bin/sh -c 'mkdir -p /var/lib/podos && icewm-menu-fdo --no-sep-others >/var/lib/podos/web-menu.new && mv /var/lib/podos/web-menu.new /var/lib/podos/web-menu'
+ExecStart=/usr/lib/podos/web-desktop menu

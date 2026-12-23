@@ -1,48 +1,44 @@
 #!/bin/bash
 # SPDX-License-Identifier: 0BSD
-# Build the image with the desktop: the image of podos plus the packages of
-# layers/ and the files of files/.
+# Build one image with features in it, for the tests: the image of podos plus
+# the packages, the files and the hook of each feature. The product has each
+# feature as a layer of its own.
 #
-#   PODOS=DIR desktop/image/build.sh BASE.erofs OUT.erofs [LIST...]
+#   PODOS=DIR FEATURES=DIR desktop/feature/merged.sh BASE.erofs OUT.erofs NAME...
 #
-#   PODOS  a checkout of podos: images/pin.env (the snapshot of Debian) and
-#          web/image/tools/arch-ns.py (programs of another architecture)
-#   BASE   the image of podos, web/image/build.sh
-#   LIST   package lists. Default: layers/desktop.list layers/apps.list
+#   PODOS     a checkout of podos: images/pin.env (the snapshot of Debian) and
+#             web/image/tools/arch-ns.py (programs of another architecture)
+#   FEATURES  the output of desktop/build.sh features
+#   BASE      the image of podos, web/image/build.sh
+#   ARCH      default: arm64
+#   WORK      a directory for the tree. Default: desktop/.work/image
+#   CPUS      the CPUs of the container, as docker takes them
 #
-#   AGENT  web-desktop-agent for the image (desktop/build.sh agent).
-#          Default: desktop/dist/guest/web-desktop-agent.ARCH
-#   ARCH   default: arm64
-#   WORK   a directory for the tree. Default: desktop/.work/image
-#   CPUS   the CPUs of the container, as docker takes them
-#
-# Next to OUT come .packages.txt and .sizes.txt. It needs docker and Linux
-# 6.7 or later. Exit codes: 0 done, 1 a step failed, 64 usage.
+# Next to OUT comes .packages.txt. It needs docker and Linux 6.7 or later.
+# Exit codes: 0 done, 1 a step failed, 64 usage.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 arch=${ARCH:-arm64}
 if [ "${1:-}" != --inside ]; then
-	[ $# -ge 2 ] || { sed -n '6,20p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 64; }
+	[ $# -ge 3 ] || { sed -n '6,17p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 64; }
 	base=$(realpath "$1") out=$(realpath -m "$2")
 	shift 2
-	[ $# -gt 0 ] || set -- "$here/layers/desktop.list" "$here/layers/apps.list"
-	podos=$(realpath "${PODOS:?set PODOS}") work=${WORK:-$here/../.work/image} agent=$(realpath "${AGENT:-$here/../dist/guest/web-desktop-agent.$arch}")
+	podos=$(realpath "${PODOS:?set PODOS}") features=$(realpath "${FEATURES:?set FEATURES}") work=${WORK:-$here/../.work/image}
 	mkdir -p "$work" "$(dirname "$out")"
 	work=$(realpath "$work")
-	cat "$@" | grep -v -e '^#' -e '^$' >"$work/packages"
-	cp "$agent" "$work/agent"
 	tag=bunix-desktop-image:$(sha256sum <"$here/Dockerfile" | cut -c1-12)
 	docker image inspect "$tag" >/dev/null 2>&1 || docker build -q -t "$tag" - <"$here/Dockerfile" >&2
 	docker run --rm --privileged --network host ${CPUS:+--cpuset-cpus "$CPUS"} -e "OWNER=$(id -u):$(id -g)" -e "ARCH=$arch" \
-		-v "$here:/desktop:ro" -v "$podos:/podos:ro" -v "$work:/work" -v "$base:/base.erofs:ro" "$tag" \
-		python3 -I /podos/web/image/tools/arch-ns.py "$arch" bash /desktop/build.sh --inside
+		-v "$here:/desktop:ro" -v "$features:/features:ro" -v "$podos:/podos:ro" -v "$work:/work" -v "$base:/base.erofs:ro" "$tag" \
+		python3 -I /podos/web/image/tools/arch-ns.py "$arch" bash /desktop/merged.sh --inside "$@"
 	mv "$work/out.erofs" "$out"
 	mv "$work/out.packages.txt" "${out%.erofs}.packages.txt"
 	exit
 fi
 
 # --- in the container, as root of a namespace for programs of the image ------
+shift
 . /podos/images/pin.env
 export SOURCE_DATE_EPOCH
 t=/work/tree
@@ -70,11 +66,15 @@ apt() {
 run() { "$@" >>/work/build.log 2>&1 || { tail -n 25 /work/build.log >&2; echo "desktop: $1 $2 failed" >&2; exit 1; }; }
 : >/work/build.log
 run apt update
-mapfile -t packages </work/packages
-run apt install -y --no-install-recommends "${packages[@]}"
+for f; do
+	mapfile -t packages < <(grep -v -e '^#' -e '^$' "/features/$f/packages.debian")
+	run apt install -y --no-install-recommends "${packages[@]}"
+	[ ! -d "/features/$f/files" ] || cp -a --no-preserve=ownership "/features/$f/files/." "$t/"
+	run /features/"$f"/hook.sh "$t"
+	echo "$f: $(du -sm "$t" --exclude="$t/proc" --exclude="$t/dev" --exclude="$t/run" --exclude="$t/tmp" | cut -f1) MB in all" >>/work/build.log
+done
 rm "$t/usr/sbin/policy-rc.d" "$t/etc/resolv.conf"
 mv "$b/resolv.conf" "$t/etc/resolv.conf"
-run /desktop/hook.sh "$t" /work/agent
 umount -l "$t/dev" "$t/run" "$t/proc"
 rm -rf "$b" "$t"/var/log/apt/* "$t/var/log/dpkg.log" "$t/var/log/alternatives.log" "$t/var/cache/ldconfig/aux-cache"
 # No time later than the snapshot. The times of directories stay, because the cache of fontconfig has them.

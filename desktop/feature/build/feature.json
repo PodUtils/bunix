@@ -1,0 +1,25 @@
+{
+	"format": 1,
+	"id": "build",
+	"title": "Programs from source",
+	"line": "Compilers for C and C++, and an editor for programs.",
+	"needs": [
+		"desktop"
+	],
+	"memoryMiB": 1024,
+	"smallPc": "",
+	"caches": [
+		{
+			"file": "/usr/share/icons/hicolor/icon-theme.cache",
+			"make": "gtk-update-icon-cache -q -f /usr/share/icons/hicolor"
+		},
+		{
+			"file": "/usr/share/applications/mimeinfo.cache",
+			"make": "update-desktop-database -q /usr/share/applications"
+		},
+		{
+			"file": "/var/lib/podos/web-menu",
+			"make": "/usr/lib/podos/web-desktop menu"
+		}
+	]
+}

@@ -40,7 +40,7 @@ export async function simCase(seed: number, say: (m: string) => void = () => {})
 	const r = random(seed), pick = (n: number) => Math.floor(r() * n);
 	const out: CaseResult = { error: null, crashes: 0, cuts: 0, recoveryCuts: 0, calls: 0, reclaimed: 0, stalls: 0, back: 0 };
 	const segment = [192 * K, 256 * K, 512 * K][pick(3)]!, blocks = 64 + pick(448), size = blocks * BLOCK;
-	const dir = new ModelDir({ later: r() < 0.5 }), h = new History(blocks);
+	const dir = new ModelDir({ later: r() < 0.5, hard: seed % 2 ? random(seed ^ 0x3c6ef372) : undefined }), h = new History(blocks);
 	const tight = r() < 0.15;
 	const opts: DiskOptions = {
 		batch: 4, maxOpen: 3 + pick(12), waitMs: 0, ckptBytes: [64 * K, 512 * K, 4096 * K][pick(3)]!,
@@ -146,7 +146,8 @@ export async function simCase(seed: number, say: (m: string) => void = () => {})
 		// Recover. The power can go off again while it does.
 		for (let again = 0; ; again++) {
 			out.crashes++;
-			if (r() < 0.7) {
+			const power = r() < 0.7;
+			if (power) {
 				dir.powerCut(r);
 				out.cuts++;
 			} else dir.kill();
@@ -168,6 +169,19 @@ export async function simCase(seed: number, say: (m: string) => void = () => {})
 				if (bad) {
 					out.error = `seed ${seed}, round ${round}, turn ${again}: ${bad}`;
 					return out;
+				}
+				if (!power && other() < 0.4) {
+					// The guest has seen this content, so a power cut now must leave it.
+					dir.powerCut(other);
+					out.crashes++;
+					out.cuts++;
+					d = await SegDisk.open(dir.mount(), opts);
+					await d.read(0, [all]);
+					const lost = h.check(changesIn(all), true);
+					if (lost) {
+						out.error = `seed ${seed}, round ${round}, turn ${again}, a cut after the start: ${lost}`;
+						return out;
+					}
 				}
 				say(`round ${round}: ${JSON.stringify(d.recovery)}, change ${h.op}, flushed ${h.flushed}`);
 				break;

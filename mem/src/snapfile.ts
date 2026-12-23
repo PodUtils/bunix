@@ -179,11 +179,7 @@ export class SnapFile {
 		return m ? JSON.parse(m) as T : null;
 	}
 
-	/**
-	 * Save `mem` without the pages that `free` marks (one bit for each page,
-	 * the lowest bit first). `mem` must not change until this resolves. If it
-	 * rejects, the save before it is as it was.
-	 */
+	/** Save the pages outside the free bitmap (low bit first). Keep memory still until this resolves. */
 	save(mem: Uint8Array, free: Uint8Array | undefined, meta: unknown, o: SaveOptions = {}): Promise<SaveStats> {
 		return this.#serial(() => this.#save(mem, free, meta, o));
 	}
@@ -194,20 +190,24 @@ export class SnapFile {
 			const cur = this.#cur, f = this.#files.find((x) => x !== cur?.f && !this.#foreign.has(x));
 			if (!f) throw new CodedError("snapshot-other-abi", "both files have a saved machine that this program cannot read");
 			// An older save goes only when the newer one is good. If it is not, the older one counts, and another file is free.
-			if (cur && cur.head !== this.#proved && this.#saves.some((s) => s.f === f)) {
-				const bad = await this.#replay(undefined, () => {}).then(() => false, (e) => {
-					if (codeOf(e) !== "snapshot-damaged") throw e;
-					return true;
-				});
-				if (bad) {
-					await this.#reject(cur);
-					continue;
-				}
-			}
+			if (cur && this.#saves.some((s) => s.f === f) && !await this.#checkBase(cur)) continue;
 			// The same for its name: after a power cut the older save can be the only one that is still there.
 			if (!this.#named && this.#saves.some((s) => s.f === f) && !await this.#safeNames()) throw new CodedError("disk-failed", "the name of the newest save is not safe, so the older one stays");
 			this.#settle();
 			return f;
+		}
+	}
+
+	/** Check the base before a new save can depend on it or spend its fallback. */
+	async #checkBase(cur: Save, signal?: AbortSignal): Promise<boolean> {
+		if (this.#proved === cur.head) return true;
+		try {
+			await this.#replay(signal, () => {});
+			return true;
+		} catch (e) {
+			if (codeOf(e) !== "snapshot-damaged") throw e;
+			await this.#reject(cur);
+			return false;
 		}
 	}
 
@@ -225,8 +225,9 @@ export class SnapFile {
 		if (mem.byteLength % PAGE) throw new Error("snapshot: the memory is not whole pages");
 		if (!quick) this.#trim();
 		const [first, ...later] = cur?.head.parts ?? [], changes = later.reduce((n, p) => n + p.end - p.at, 0);
-		const base = cur && this.#known?.length === total && !this.#unsure && later.length < MOST_PARTS && (quick || changes < (first!.end - first!.at) / 2) ? this.#known : null;
-		const f = base ? cur!.f : await this.#otherFile(), proved = !base || this.#proved === cur!.head;
+		let base = cur && this.#known?.length === total && !this.#unsure && later.length < MOST_PARTS && (quick || changes < (first!.end - first!.at) / 2) ? this.#known : null;
+		if (base && this.#proved !== cur!.head && !await this.#checkBase(cur!, signal)) base = null;
+		const f = base ? cur!.f : await this.#otherFile();
 		cur = this.#cur;
 		const start = base ? cur!.head.meta + cur!.head.metaBytes : DATA;
 		const part: Part = { id: randomId(), at: start, frames: 0, end: start }, seq = ++this.#seq;
@@ -286,7 +287,7 @@ export class SnapFile {
 		// The older saves of this file are gone, if this was a save of all pages.
 		this.#saves = [{ f, slot, head }, ...this.#saves.filter((s) => s.f !== f || base && s.slot !== slot)];
 		this.#known = now;
-		this.#proved = proved && !quick ? head : null;
+		this.#proved = quick ? null : head;
 		if (!head.named) void this.#safeNames().then((ok) => (ok ? this.#serial(() => this.#sign()) : undefined)).catch(() => {});
 		st.named = head.named;
 		st.bytes = at + m.length - start;

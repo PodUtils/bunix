@@ -373,6 +373,11 @@ export class Machine extends EventTarget {
 		return this.#end !== null;
 	}
 
+	/** The page ends now: saveNow() was called, and goOn() was not. */
+	get ending(): boolean {
+		return this.#end !== null;
+	}
+
 	/** The page did not end after all. */
 	goOn(): void {
 		const end = this.#end;

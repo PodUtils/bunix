@@ -28,12 +28,21 @@ export interface FolderOrder extends FolderChoice {
 	dir: FileSystemDirectoryHandle | null;
 }
 
+/** The exact destination shown in the replacement question. It travels with that answer. */
+export interface CopyApproval {
+	choice: string;
+	source: string;
+	disk: string;
+	dir: FileSystemDirectoryHandle;
+	generations: string[];
+}
+
 export interface CopyOrder {
 	id: string;
 	dir: FileSystemDirectoryHandle;
 	about: unknown;
 	/** One approval for the disk currently in this folder. */
-	replace?: string;
+	approval?: CopyApproval;
 }
 
 export interface StorageOrder {
@@ -48,7 +57,7 @@ export interface StorageOrder {
 export type StorageNote = { t: "storage" } & (
 	/** Degraded reads return an error until a good base is attached. */
 	| { what: "base"; state: "lost" | "changed" | "ok" | "damaged" | "degraded"; why?: string }
-	| { what: "copy"; to: string; state: "works" | "done" | "failed"; saved: number | null; bytes?: number; ms?: number; error?: { name: string; message: string }; disk?: string }
+	| { what: "copy"; to: string; state: "works" | "done" | "failed"; saved: number | null; bytes?: number; ms?: number; error?: { name: string; message: string }; disk?: string; approval?: CopyApproval }
 	| { what: "folder"; id: string; state: "on" | "off" | "lost" | "failed"; error?: { name: string; message: string } }
 	| { what: "not-saved"; id: string; path: string; name: string }
 	| { what: "limit"; state: "reached" | "ok" | "refused" });

@@ -9,7 +9,7 @@ import { forChanges, type DriveUse } from "./limits.ts";
 import type { MachineRecord, Machines } from "./machines.ts";
 import { part, type Release } from "./release.ts";
 import type { Session } from "./session.ts";
-import { allowed, askFor, dropHandle, handleOf, keepHandle, type FolderChoice, type FolderOrder, type HandleName, type StorageCalls, type StorageChoice, type StorageNote, type StorageOrder } from "./storage.ts";
+import { allowed, askFor, dropHandle, handleOf, keepHandle, type CopyApproval, type FolderChoice, type FolderOrder, type HandleName, type StorageCalls, type StorageChoice, type StorageNote, type StorageOrder } from "./storage.ts";
 
 const MiB = 1048576;
 type FileHandle = FileSystemFileHandle;
@@ -167,10 +167,10 @@ export class StoragePage extends EventTarget {
 		order.folders = [...order.folders.filter((x) => x.id !== f.id), f];
 	}
 
-	async #copyTo(id: string, dir: DirHandle | null, replace?: string): Promise<void> {
+	async #copyTo(id: string, dir: DirHandle | null, approval?: CopyApproval): Promise<void> {
 		const copy = dir && { id, dir, about: this.about(this.record!, this.session!.release) };
 		this.#order!.copy = copy;
-		await this.#ask("storage-copy", copy && { ...copy, replace });
+		await this.#ask("storage-copy", copy && { ...copy, approval });
 	}
 
 	async use(): Promise<{ drive: DriveUse; live: number; diskGiB: number }> {
@@ -257,9 +257,9 @@ export class StoragePage extends EventTarget {
 		await this.#copyTo(id, dir);
 	}
 
-	async replaceCopy(disk: string): Promise<void> {
+	async replaceCopy(approval: CopyApproval): Promise<void> {
 		const { copy } = this.#order!;
-		if (copy) await this.#copyTo(copy.id, copy.dir, disk);
+		if (copy?.id === approval.choice) await this.#copyTo(copy.id, copy.dir, approval);
 	}
 
 	async dropCopy(): Promise<void> {

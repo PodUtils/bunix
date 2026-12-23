@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { copiesIn, type CopyIndex } from "../../../disk/src/folder-copy.ts";
 import { machine } from "./copy-fixture.ts";
+import { replace } from "./copy-question.ts";
 
 async function slotFor(files: Map<string, File>, index: CopyIndex): Promise<[string, File]> {
 	for (const name of ["index-a.json", "index-b.json"]) {
@@ -32,7 +33,7 @@ test("returning a different generation of the approved disk requires fresh appro
 		await a.storage.call("storage-copy", null);
 
 		await b.write(3, 0, 1);
-		await b.storage.call("storage-copy", { id: "replacement", dir: a.parent, about: "B", replace: first.disk.id });
+		await replace(b, { id: "replacement", dir: a.parent, about: "B" }, first.disk.id);
 		await b.copy();
 		const [slot] = await slotFor(a.folder.files, first);
 		for (const [name, file] of backup) {

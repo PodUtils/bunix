@@ -7,14 +7,17 @@ import { CodedError } from "../../../mem/src/codes.ts";
 import type { CachedImage } from "../../../mem/src/image.ts";
 import { imageOf } from "../machines.ts";
 import { digestOf } from "../release.ts";
-import type { CopyOrder } from "../storage.ts";
+import type { CopyApproval, CopyOrder } from "../storage.ts";
 import { copySlots, indexFile, userDir } from "../user-files.ts";
 import { keepCopyImage } from "./copy-image.ts";
 
-interface Approval {
-	dir: FileSystemDirectoryHandle;
-	disk: string;
-	states: Set<string>;
+export class CopyQuestion extends OtherCopyError {
+	readonly approval: CopyApproval;
+
+	constructor(approval: CopyApproval) {
+		super("The folder contains another saved Linux.", approval.disk);
+		this.approval = approval;
+	}
 }
 
 const generation = (x: CopyIndex) => digestOf(new TextEncoder().encode(JSON.stringify(x)));
@@ -22,15 +25,13 @@ const SETTLE_MS = 60_000;
 
 export class FolderWriter {
 	readonly #order: CopyOrder;
-	#replace?: string;
-	#approved: Approval | null;
-	#asked: Approval | null = null;
+	#approval?: CopyApproval;
+	#applied = false;
 	readonly #observed = new Map<string, { hash: string; since: number }>();
 
-	constructor(order: CopyOrder, previous: FolderWriter | null) {
+	constructor(order: CopyOrder) {
 		this.#order = order;
-		this.#replace = order.replace;
-		this.#approved = previous && previous.#order.id === order.id && previous.#asked?.disk === order.replace ? previous.#asked : null;
+		this.#approval = order.approval;
 	}
 
 	#timed(files: UserDir): UserDir {
@@ -60,21 +61,18 @@ export class FolderWriter {
 	async #authorize(dir: FileSystemDirectoryHandle, disk: SegDisk, states: Map<string, CopyIndex>): Promise<void> {
 		const foreign = [...states.values()].filter((x) => x.disk.id !== disk.super.id);
 		if (!foreign.length) {
-			this.#replace = undefined;
+			this.#approval = undefined;
 			return;
 		}
-		const other = foreign.find((x) => x.disk.id !== this.#replace) ?? foreign[0]!;
-		const keys = new Set(await Promise.all(foreign.filter((x) => x.disk.id === other.disk.id).map(generation)));
-		const current = { dir, disk: other.disk.id, states: keys }, approved = this.#approved;
-		if (other.disk.id !== this.#replace || (approved && (
-			approved.disk !== other.disk.id || [...keys].some((key) => !approved.states.has(key))
-			|| (dir !== approved.dir && !await dir.isSameEntry(approved.dir))
-		))) {
-			this.#asked = current;
-			this.#replace = undefined;
-			throw new OtherCopyError("The folder contains another saved Linux.", other.disk.id);
-		}
-		this.#approved ??= current;
+		const approved = this.#approval;
+		const other = foreign.find((x) => x.disk.id !== approved?.disk) ?? foreign[0]!;
+		const generations = await Promise.all(foreign.filter((x) => x.disk.id === other.disk.id).map(generation));
+		if (approved && approved.choice === this.#order.id && approved.source === disk.super.id && approved.disk === other.disk.id
+			&& (this.#applied || generations.length === approved.generations.length)
+			&& generations.every((hash) => approved.generations.includes(hash))
+			&& (dir === approved.dir || await dir.isSameEntry(approved.dir))) return;
+		this.#approval = undefined;
+		throw new CopyQuestion({ choice: this.#order.id, source: disk.super.id, disk: other.disk.id, dir, generations });
 	}
 
 	update(dir: FileSystemDirectoryHandle, disk: SegDisk, image: CachedImage | null, signal: AbortSignal, pause: () => Promise<void>): Promise<CopyReport> {
@@ -93,8 +91,7 @@ export class FolderWriter {
 			const hashes = new Map([...states.keys()].map((name) => [name, this.#observed.get(name)!.hash]));
 			let published = false;
 			const changed = async (): Promise<never> => {
-				this.#replace = undefined;
-				this.#approved = null;
+				this.#approval = undefined;
 				await this.#authorize(dir, disk, await copySlots(files));
 				throw new CodedError("state", "the folder changed during the copy");
 			};
@@ -115,11 +112,9 @@ export class FolderWriter {
 					if (indexFile(name)) published = true;
 				},
 			};
-			const result = await updateCopy(guarded, disk, { about: this.#order.about, replace: this.#replace, leave: true, pause, signal });
-			if (!result.left) {
-				this.#replace = undefined;
-				this.#approved = null;
-			}
+			const result = await updateCopy(guarded, disk, { about: this.#order.about, replace: this.#approval?.disk, leave: true, pause, signal });
+			this.#applied = result.left;
+			if (!result.left) this.#approval = undefined;
 			return { ...result, bytes: result.bytes + imageBytes, all: result.all + image.size };
 		} catch (e) {
 			this.#observed.clear();

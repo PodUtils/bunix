@@ -9,7 +9,7 @@ import type { CachedImage } from "../../../mem/src/image.ts";
 import type { About } from "../../src/envelope.ts";
 import { imageText } from "../../src/machines.ts";
 import { digestOf } from "../../src/release.ts";
-import { FolderWriter } from "../../src/share/folder-writer.ts";
+import { CopyQuestion, FolderWriter } from "../../src/share/folder-writer.ts";
 import { restoreCopyImage } from "../../src/share/restore-copy.ts";
 import { machine } from "./copy-fixture.ts";
 
@@ -25,8 +25,14 @@ for (const cause of ["checkpoint", "image", "unsupported system"]) test(`fallbac
 				await disk.write(0, [new Uint8Array(4096).fill(value)]);
 				await disk.flush();
 				const source = { size: image.length, store: { id: { sha256: digest } }, read: (_at: number, [out]: Uint8Array[]) => out!.set(image) } as unknown as CachedImage;
-				const writer = new FolderWriter({ dir, id: "test", about, replace }, null);
-				const report = await writer.update(dir, disk, source, new AbortController().signal, async () => {});
+				const order = { dir, id: "test", about }, signal = new AbortController().signal;
+				let writer = new FolderWriter(order);
+				if (replace) {
+					const denied = await writer.update(dir, disk, source, signal, async () => {}).catch((e: unknown) => e);
+					assert.ok(denied instanceof CopyQuestion && denied.disk === replace);
+					writer = new FolderWriter({ ...order, approval: denied.approval });
+				}
+				const report = await writer.update(dir, disk, source, signal, async () => {});
 				return { id: disk.super.id, saved: report.saved, about };
 			} finally {
 				disk.close();

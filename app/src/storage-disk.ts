@@ -3,7 +3,6 @@
 
 import { SegDevice, type GuestDisk } from "../../disk/src/device.ts";
 import type { SegDisk } from "../../disk/src/disk.ts";
-import { OtherCopyError } from "../../disk/src/folder-copy.ts";
 import { openDisk, type DiskSpec, type OpenOptions } from "../../disk/src/home.ts";
 import type { Home } from "../../disk/src/backend.ts";
 import type { DiskEvent } from "../../disk/src/keeper.ts";
@@ -19,7 +18,7 @@ import { GuestSpace } from "./guest-space.ts";
 import { openFileLayer, writeOver } from "./in-place.ts";
 import { PcFolder, type FolderState } from "./pc-fs.ts";
 import { FolderSync } from "./share/folder-sync.ts";
-import { FolderWriter } from "./share/folder-writer.ts";
+import { CopyQuestion, FolderWriter } from "./share/folder-writer.ts";
 import { FileRecovery } from "./share/recover-file.ts";
 import type { CopyOrder, FolderOrder, StorageCalls, StorageNote, StorageOrder, StorageUse } from "./storage.ts";
 import { copyFolder } from "./user-files.ts";
@@ -71,7 +70,6 @@ export class MachineStorage {
 	#hostFull = false;
 	#space = new GuestSpace({ room: () => this.#room(), tell: (n) => this.#tellGuest(n), onState: (state) => this.#say({ what: "limit", state }) });
 	#copy: CopyKeeper | null = null;
-	#writer: FolderWriter | null = null;
 	#copyEnds = new AbortController();
 	#previousCopy: Promise<void> = Promise.resolve();
 	#timer: ReturnType<typeof setInterval> | null = null;
@@ -261,7 +259,7 @@ export class MachineStorage {
 		this.#copyEnds.abort(new CodedError("save-cancelled", "another folder"));
 		const { signal } = this.#copyEnds = new AbortController(), pause = () => new Promise<void>((f) => setTimeout(f, 5));
 		const previous = this.#previousCopy = this.#copy?.ended ?? this.#previousCopy;
-		const writer = this.#writer = o && new FolderWriter(o, this.#writer);
+		const writer = o && new FolderWriter(o);
 		this.#copy = o && new CopyKeeper(async () => {
 			await previous;
 			signal.throwIfAborted();
@@ -273,7 +271,7 @@ export class MachineStorage {
 				say({ state: "done", saved: r.saved, bytes: r.bytes, ms: Math.round(performance.now() - t0) });
 				return r.left;
 			} catch (e) {
-				say({ state: "failed", saved: null, error: plain(e), ...(e instanceof OtherCopyError ? { disk: e.disk } : {}) });
+				say({ state: "failed", saved: null, error: plain(e), ...(e instanceof CopyQuestion ? { disk: e.disk, approval: e.approval } : {}) });
 				throw e;
 			}
 		}, () => this.#device!.changes);

@@ -5,6 +5,7 @@ import { copiesIn, stageCopy } from "../../../disk/src/folder-copy.ts";
 import { openDisk, switchDisk } from "../../../disk/src/home.ts";
 import { ModelDir } from "../../../disk/test/model.ts";
 import { machine } from "./copy-fixture.ts";
+import { replace } from "./copy-question.ts";
 
 test("after a replacement, damage to the newest checkpoint restores the previous copy of the replacement disk", async () => {
 	const a = await machine(), b = await machine();
@@ -17,7 +18,7 @@ test("after a replacement, damage to the newest checkpoint restores the previous
 
 		await b.write(3, 0, 1);
 		const three = b.expected.slice();
-		await b.storage.call("storage-copy", { id: "replacement", dir: a.parent, about: "replacement", replace: original.disk.id });
+		await replace(b, { id: "replacement", dir: a.parent, about: "replacement" }, original.disk.id);
 		await b.copy();
 		const [previous] = await copiesIn(a.dir);
 		assert.ok(previous);

@@ -216,9 +216,9 @@ export class StorageUi {
 			const f = storage.choice.folders?.find((x) => x.id === n.id);
 			notice(`folder-${n.id}`, w.folderLost(f?.name ?? ""));
 		} else if (n.what === "copy" && n.state === "failed") {
-			const { disk } = n, folder = storage.choice.copy?.folder ?? "";
-			if (disk) void ask(w.replaceCopyTitle, w.replaceCopy(folder), w.replace, true).then((yes) => {
-				if (storage.choice.copy?.id === n.to) void this.#try(() => (yes ? storage.replaceCopy(disk) : storage.dropCopy()));
+			const { approval } = n, folder = storage.choice.copy?.folder ?? "";
+			if (approval) void ask(w.replaceCopyTitle, w.replaceCopy(folder), w.replace, true).then((yes) => {
+				if (storage.choice.copy?.id === n.to) void this.#try(() => (yes ? storage.replaceCopy(approval) : storage.dropCopy()));
 			});
 			else if (n.error?.name === "ForeignFileError") notice("copy", w.copyForeign(folder));
 			else notice("copy", w.copyFailedWhy(storage.choice.copy?.folder ?? ""), [{ text: words.tryAgain, run: () => this.#try(() => storage.copyNow()) }]);

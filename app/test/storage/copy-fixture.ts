@@ -54,7 +54,7 @@ class Folder {
 	}
 }
 
-export async function machine(base: FileSystemFileHandle | null = null) {
+export async function machine(base: FileSystemFileHandle | null = null, home = new ModelDir().home()) {
 	const folder = new Folder(), dir = folder as unknown as FileSystemDirectoryHandle;
 	const parent = { getDirectoryHandle: async () => dir } as unknown as FileSystemDirectoryHandle;
 	const notes: StorageNote[] = [];
@@ -63,7 +63,7 @@ export async function machine(base: FileSystemFileHandle | null = null) {
 		copy: base ? null : { id: "choice", dir: parent, about: {} },
 	}, (n) => notes.push(n));
 	const size = 256 * BLOCK, data = new Uint8Array(BLOCK).fill(19), digest = await digestOf(data);
-	await storage.open(new ModelDir().home(), { machine: "source", size, identity: imageText(digest), segment: 192 * 1024, create: true }, { batch: 4, ckptBytes: 96 * 1024, waitMs: 0 });
+	await storage.open(home, { machine: "source", size, identity: imageText(digest), segment: 192 * 1024, create: true }, { batch: 4, ckptBytes: 96 * 1024, waitMs: 0 });
 	const device = storage.device(() => {});
 	storage.started({
 		image: { size: data.length, store: { id: { sha256: digest } }, read: (at: number, [out]: Uint8Array[]) => { out!.set(data.subarray(at, at + out!.length)); } },

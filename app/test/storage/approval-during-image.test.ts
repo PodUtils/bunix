@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { copiesIn } from "../../../disk/src/folder-copy.ts";
 import { machine } from "./copy-fixture.ts";
+import { replace } from "./copy-question.ts";
 
 test("an index replaced during image verification needs fresh approval before publication", async () => {
 	const a = await machine(), b = await machine();
@@ -35,7 +36,7 @@ test("an index replaced during image verification needs fresh approval before pu
 			return slice(...args);
 		};
 		await b.write(3, 0, 1);
-		await b.storage.call("storage-copy", { id: "replacement", dir: a.parent, about: "B", replace: first.disk.id });
+		await replace(b, { id: "replacement", dir: a.parent, about: "B" }, first.disk.id);
 		await b.storage.call("storage-copy-now", undefined).catch(() => {});
 		assert.equal(returned, true, "the other generation arrived during verification");
 		const indexes = await copiesIn(a.dir);

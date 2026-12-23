@@ -175,7 +175,9 @@ export fn decompress(clen: u32) i32 {
             }
         }
         if (lit > end - i or lit > RAW - d) return -1;
-        @memcpy(raw_buf[d..][0..lit], frame_buf[i..][0..lit]);
+        if (lit < 16 and end - i >= 16 and RAW - d >= 16) {
+            raw_buf[d..][0..16].* = frame_buf[i..][0..16].*;
+        } else @memcpy(raw_buf[d..][0..lit], frame_buf[i..][0..lit]);
         i += lit;
         d += lit;
         if (i == end) return @intCast(d);
@@ -196,23 +198,23 @@ export fn decompress(clen: u32) i32 {
         }
         ml += 4;
         if (ml > RAW - d) return -1;
-        if (offset >= 8) {
-            var left = ml;
-            while (left >= 8) : (left -= 8) {
-                raw_buf[d..][0..8].* = raw_buf[d - offset ..][0..8].*;
-                d += 8;
-            }
-            while (left > 0) : (left -= 1) {
-                raw_buf[d] = raw_buf[d - offset];
-                d += 1;
-            }
+        if (offset >= 16 and ml <= 16 and d <= RAW - 16) {
+            // The next sequence overwrites any bytes after the match.
+            raw_buf[d..][0..16].* = raw_buf[d - offset ..][0..16].*;
+        } else if (offset == 1) {
+            @memset(raw_buf[d..][0..ml], raw_buf[d - 1]);
         } else {
-            var left = ml;
-            while (left > 0) : (left -= 1) {
-                raw_buf[d] = raw_buf[d - offset];
-                d += 1;
+            // A repeated match can use the bytes just copied. Each copy is disjoint.
+            var copied: u32 = 0;
+            var available = offset;
+            while (copied < ml) {
+                const n = @min(available, ml - copied);
+                @memcpy(raw_buf[d + copied ..][0..n], raw_buf[d - offset ..][0..n]);
+                copied += n;
+                available += n;
             }
         }
+        d += ml;
     }
     return -1;
 }

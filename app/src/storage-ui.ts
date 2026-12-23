@@ -216,6 +216,7 @@ export class StorageUi {
 			else dropNotice("base");
 			this.#app.note(`base: ${n.state} ${n.why ?? ""}`);
 		} else if (n.what === "limit") {
+			if (n.state === "refused") return this.#app.note("limit: this Linux does not take the number");
 			if (n.state === "ok") dropNotice("limit");
 			else notice("limit", w.limitReached, [{ text: w.change, run: () => this.limits() }]);
 		} else if (n.what === "not-saved") {

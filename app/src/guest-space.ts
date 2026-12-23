@@ -10,15 +10,15 @@
 export interface GuestSpaceOptions {
 	/** Bytes that the guest can still write; Infinity: no limit. */
 	room: () => number;
-	/** Tell the guest. False: it does not answer now, so this is tried again. */
+	/** Tell the guest. False: it does not answer now, so this is tried again. Each try wakes a guest that stands still. */
 	tell: (bytes: number) => Promise<boolean>;
 	onState?: (s: "reached" | "ok") => void;
 	now?: () => number;
 }
 
 const MiB = 1048576;
-/** For "no limit": more than any disk has. */
-export const NO_LIMIT = 2 ** 52;
+/** For "no limit": more than any disk has. The program of the guest takes at most 15 digits. */
+export const NO_LIMIT = 2 ** 49;
 /** Less room than this is the end for most programs. */
 const LITTLE = 32 * MiB;
 

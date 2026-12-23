@@ -67,6 +67,7 @@ test("the guest hears of its room: at once after much work, never two messages a
 	room = Infinity;
 	await g.look();
 	assert.equal(told.at(-1), NO_LIMIT);
+	assert.ok(String(NO_LIMIT).length <= 15, "the guest takes no longer number");
 	assert.deepEqual(states, ["reached", "ok"]);
 	g.again();
 	await g.look();

@@ -157,8 +157,19 @@ export class MachineStorage {
 	}
 
 	async #tellGuest(bytes: number): Promise<boolean> {
-		return this.#vm && !this.#vm.frozen && await this.#vm.agent?.ask(`f ${Math.floor(bytes)}`).then(() => true, () => false) || false;
+		const vm = this.#vm, agent = vm?.agent;
+		if (!agent || vm!.frozen) return false;
+		try {
+			await agent.ask(`f ${Math.floor(bytes)}`);
+			return true;
+		} catch (e) {
+			// A guest that cannot do it says the same at each try.
+			if (codeOf(e) !== "guest-refused") return false;
+			this.#say({ what: "limit", state: "refused" });
+			return true;
+		}
 	}
+
 
 	#setLimit(bytes: number | null): void {
 		this.#limit.bytes = bytes ?? Infinity;

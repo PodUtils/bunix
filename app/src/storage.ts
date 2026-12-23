@@ -69,7 +69,8 @@ export type StorageNote = { t: "storage" } & (
 	/** What Linux wrote to this file of a folder is not on the PC. */
 	| { what: "not-saved"; id: string; path: string; name: string }
 	/** Linux has no space left because of the limit, or it has some again. */
-	| { what: "limit"; state: "reached" | "ok" });
+	/** "refused": this Linux cannot take the number. The disk keeps the limit, and its writes wait there. */
+	| { what: "limit"; state: "reached" | "ok" | "refused" });
 
 export interface StorageUse {
 	/** Bytes of the files of the disk now, and those that hold data that Linux still needs. */

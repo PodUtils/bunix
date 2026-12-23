@@ -228,7 +228,8 @@ class Stream implements Channel {
 			onClose: (error) => {
 				// Without a connection, the socket failed: the transport tries another lane.
 				if (this.#over || !this.#open || this.#conn !== conn) return;
-				if (error) return this.#finish(error);
+				// As on the forward road: a writer hears an error at once, a reader after the bytes in front of it.
+				if (error && conn.buffered) return this.#finish(error);
 				this.#last = { error };
 				// What is left waits for the guest alone.
 				clearTimeout(this.#linger);
@@ -288,6 +289,7 @@ class Stream implements Channel {
 
 	send(bytes: Uint8Array): void {
 		if (this.#over) return;
+		if (this.#last?.error) return this.#finish(this.#last.error);
 		this.#written += bytes.length;
 		if (this.#open) this.#conn!.write(bytes);
 		else this.#early.push(bytes);
@@ -300,7 +302,7 @@ class Stream implements Channel {
 
 	end(): void {
 		clearTimeout(this.#linger);
-		if (this.#last) return;
+		if (this.#last || this.#over) return;
 		this.#linger = setTimeout(() => {
 			// While a guest of this socket does not read, the rest of the answer and the Close behind it wait in the socket.
 			if (this.#held.length || this.#room <= 0 || this.lane?.stopped) return this.end();

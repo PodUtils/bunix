@@ -32,8 +32,9 @@ class OpfsFile implements SyncFile {
 	readonly key = ++keys;
 	#h: SyncFile | null = null;
 	#flusher: Flusher | null;
-	/** The flusher has a handle of this file. */
+	/** The flusher has a handle of this file, or it closes that now. */
 	#there = false;
+	#leaving: Promise<void> | null = null;
 	/** The length at the newest flush. */
 	#size = -1;
 	flushLater?: () => Promise<void> | null;
@@ -64,9 +65,9 @@ class OpfsFile implements SyncFile {
 	}
 
 	settle(): Promise<void> | null {
-		if (!this.#there) return null;
+		if (!this.#there) return this.#leaving;
 		this.#there = false;
-		return this.#flusher!.forget(this.key).catch(() => {});
+		return this.#leaving = this.#flusher!.forget(this.key).catch(() => {});
 	}
 
 	async start(): Promise<this> {

@@ -8,6 +8,7 @@ import { test } from "node:test";
 import { SegDevice } from "../src/device.ts";
 import { SegDisk, type DiskOptions } from "../src/disk.ts";
 import { exportDisk, importDisk } from "../src/image.ts";
+import type { DiskEvent } from "../src/keeper.ts";
 import { LayerDisk } from "../src/layer.ts";
 import type { Source } from "../src/moment.ts";
 import { IndexWriter, PackFile, type Bytes } from "../src/pack-file.ts";
@@ -348,4 +349,61 @@ test("a layer with a header of a newer program is refused as that, and nothing c
 	await top.write(far, [bytes]);
 	await d.stop();
 	await assert.rejects(openLayer(dir, file), { name: "UnsupportedDiskError" });
+});
+
+test("a layer with a damaged header: the start removes nothing", async () => {
+	const { file } = await makeBase(random(7)), dir = new ModelDir(), d = await openLayer(dir, file, { create: true });
+	await d.top.write(2 ** 40, [new Uint8Array(4096).fill(7)]);
+	await d.stop();
+	await (await dir.home().dir("ab".repeat(16), true)).open("super", true).then((f) => f.close());
+	await assert.rejects(openLayer(dir, file), { name: "CorruptDiskError" });
+	await new Promise((r) => setTimeout(r, 20));
+	assert.equal((await dir.home().dirs()).length, 2);
+});
+
+test("a full host at the end of a save: the layer opens and reads, and its changes come after the header", async () => {
+	for (const newer of [false, true]) {
+		const { file, flat } = await makeBase(random(9)), dir = new ModelDir(), d = await openLayer(dir, file, { create: true }), old = file.saved;
+		const data = dataOf(5000, 3, 2);
+		await d.write(3 * BLOCK, [data]);
+		flat.set(data, 3 * BLOCK);
+		// Stop between the mark of the save and the new file.
+		await assert.rejects(d.replaceBase(async (s) => {
+			const saved = await save(s);
+			return { id: (await new MemoryFile(saved).open()).id, place: async () => {
+				file.saved = saved;
+				dir.off = true;
+				throw new Error("stop");
+			} };
+		}));
+		dir.kill();
+		if (!newer) file.saved = old;
+		const quota = dir.quota, events: DiskEvent[] = [];
+		dir.quota = dir.bytes;
+		// The reserve gives no space here: the host takes nothing.
+		const home = dir.home(), none = { ...home, dir: async (n: string, c: boolean) => {
+			const be = await home.dir(n, c);
+			return { ...be, open: async (f: string, m: boolean) => {
+				const x = await be.open(f, m);
+				return f.startsWith("seg-") ? { ...x, write: (b: Uint8Array, o: { at: number }) => {
+					if (dir.quota !== quota) throw Object.assign(new Error("full"), { name: "QuotaExceededError" });
+					return x.write(b, o);
+				} } : x;
+			} };
+		} };
+		const { disk } = await LayerDisk.open(none, { ...REF, create: false, size: SIZE + 64 * K, segment: SEGMENT }, await file.open(), { ...OPTS, onEvent: (e) => events.push(e), delay: async () => { await new Promise((r) => setImmediate(r)); } });
+		assert.ok(events.some((e) => e.type === "space" && e.state === "stalled"));
+		same((await all(disk)).subarray(0, SIZE), flat, "a full host");
+		const next = dataOf(5001, 9, 1);
+		let done = false;
+		const wait = Promise.resolve(disk.write(9 * BLOCK, [next])).then(() => { done = true; });
+		await new Promise((r) => setTimeout(r, 20));
+		assert.equal(done, false);
+		dir.quota = quota;
+		await wait;
+		flat.set(next, 9 * BLOCK);
+		assert.equal(disk.size, SIZE + 64 * K);
+		same((await all(disk)).subarray(0, SIZE), flat, "after the wait");
+		await disk.flush();
+	}
 });

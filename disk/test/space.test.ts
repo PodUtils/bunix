@@ -280,3 +280,42 @@ test("a larger disk keeps its content; a smaller one is refused", async () => {
 	await again.read(0, [b]);
 	assert.equal(changesIn(b)[0], 5);
 });
+
+test("a host that takes no new file: a disk without some of its empty files opens, and makes them later", async () => {
+	const { dir, d } = await fresh();
+	await d.write(0, [dataOf(1, 0, 64)]);
+	await d.stop();
+	// The names of two empty segments were not durable at a power cut.
+	const empty = [...dir.files].filter(([n, f]) => n.startsWith("seg-") && !f.size).map(([n]) => n).slice(-2);
+	assert.equal(empty.length, 2);
+	for (const n of empty) dir.files.delete(n);
+	const be = dir.mount(), full = () => Object.assign(new Error("full"), { name: "QuotaExceededError" });
+	let takes = false;
+	const e = await SegDisk.open({
+		...be,
+		open: async (n, c) => {
+			if (c && !takes && !dir.files.has(n)) throw full();
+			return be.open(n, c);
+		},
+		syncNames: async () => {
+			if (!takes) throw full();
+			await be.syncNames();
+		},
+	}, { ...OPTS, delay: async () => { await new Promise((r) => setImmediate(r)); } });
+	const got = new Uint8Array(64 * BLOCK);
+	await e.read(0, [got]);
+	assert.deepEqual(got, dataOf(1, 0, 64));
+	assert.ok(empty.every((n) => !dir.files.has(n)));
+	const all = Promise.all(Array.from({ length: 48 }, async (_, i) => { await e.write((64 + i * 16) * BLOCK, [dataOf(2 + i, 64 + i * 16, 16)]); }));
+	await new Promise((r) => setTimeout(r, 50));
+	takes = true;
+	await all;
+	await e.flush();
+	assert.ok(empty.every((n) => dir.files.has(n)));
+	dir.powerCut(random(5));
+	const again = await SegDisk.open(dir.mount(), OPTS), data = new Uint8Array(16 * BLOCK);
+	for (let i = 0; i < 48; i++) {
+		await again.read((64 + i * 16) * BLOCK, [data]);
+		assert.deepEqual(data, dataOf(2 + i, 64 + i * 16, 16), `write ${i}`);
+	}
+});

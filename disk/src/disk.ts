@@ -164,10 +164,16 @@ export class SegDisk {
 				if (lost.length) throw new CorruptDiskError(`${this.name}: segment files are missing: ${lost.join(", ")}`);
 				if (heads.length === 2 && !fallback && h.line) s.line = h.line;
 				const end = await replay(s, h);
-				await segs.create(missing);
 				await this.#openFiles(ckpts);
-				// A session that ended early can leave files with names that are not durable yet.
-				if (missing.length || count > h.slots || CKPT.some((n) => !names.includes(n))) await this.be.syncNames();
+				try {
+					await segs.create(missing);
+					// A session that ended early can leave files with names that are not durable yet.
+					if (missing.length || count > h.slots || CKPT.some((n) => !names.includes(n))) await this.be.syncNames();
+				} catch (e) {
+					if (!isFull(e)) throw e;
+					for (let i = h.slots; i < count; i++) missing.push(i);
+					segs.absent = new Set(missing.filter((i) => !segs.state[i]));
+				}
 				await goOn(s, h, end);
 				this.recovery = { id: h.id, slot: h.slot, fallback, records: end.records, bytes: end.bytes };
 				// The checkpoint can still be in the cache of the host only.
@@ -199,11 +205,16 @@ export class SegDisk {
 		});
 		await this.#openFiles();
 		const s = this.#newStore(sup), { segs } = s, { count, missing } = poolNames(await this.be.list());
-		await segs.create(missing);
-		segs.count = count;
-		for (let i = 0; i < count; i++) if (await this.be.size(segName(i))) await segs.reclaim(i);
-		if (count) await this.be.syncNames();
-		await segs.prepare();
+		try {
+			await segs.create(missing);
+			segs.count = count;
+			for (let i = 0; i < count; i++) if (await this.be.size(segName(i))) await segs.reclaim(i);
+			if (count) await this.be.syncNames();
+			await segs.prepare();
+		} catch (e) {
+			segs.close();
+			throw e;
+		}
 		s.setHead(s.log, segs.take()!, 0);
 		const k = this.#keep(s, { id: 0, slot: 1, size: 0, safe: true });
 		k.checkpointNow();
@@ -232,8 +243,9 @@ export class SegDisk {
 	grow(size: number, identity?: string): void {
 		const s = this.store;
 		if (size < s.super.size || size % BLOCK || size / BLOCK > 0xffffffff) throw new Error(`cannot change the size from ${s.super.size} to ${size}`);
-		s.writeSuper({ size, gen: nextGen(s.super.gen), ...(identity === undefined ? {} : { identity }) });
+		// First, because after an error of the second slot the new size is there.
 		s.map.grow(Math.ceil(size / CLUSTER));
+		s.writeSuper({ size, gen: nextGen(s.super.gen), ...(identity === undefined ? {} : { identity }) });
 	}
 
 	// --- guest requests ------------------------------------------------------------

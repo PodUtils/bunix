@@ -91,9 +91,12 @@ class Current {
 
 	/** The first of the two writes is the step that replaces the disk. After the second one, damage to one slot does not bring the old disk back, so its files can go. */
 	set(dir: string | null): void {
+		// The slot that this does not write first can be in the cache of the host only, after a switch that was stopped.
+		this.#file.flush();
+		this.#both = false;
 		// Before the writes: after an error, one of the slots can have it.
 		this.#ref = { ...this.#ref, dir };
-		this.#ref = writeSlots(this.#c, this.#c.buffers[0]!, MAGIC, this.#file, this.#ref);
+		writeSlots(this.#c, this.#c.buffers[0]!, MAGIC, this.#file, this.#ref, (r) => { this.#ref = r; });
 		this.#both = true;
 	}
 
@@ -150,10 +153,12 @@ export interface DiskSpec extends DiskRef, Pick<DiskOptions, "ckptBytes" | "maxO
 export interface OpenOptions extends DiskOptions {
 	/** Write the first content of a new disk, with a format or an import. Without it the disk is empty. The disk is there only when this is complete. */
 	make?: (d: SegDisk) => Promise<void>;
+	/** Look at a disk that was there. After an error, the start changes nothing and removes nothing. */
+	check?: (d: SegDisk) => Promise<void>;
 }
 
 /** Open the disk of a spec; make it larger, or make a new one, as the spec says. */
-export async function openDisk(home: Home, spec: DiskSpec, { make, ...o }: OpenOptions = {}): Promise<{ disk: SegDisk; fresh: boolean }> {
+export async function openDisk(home: Home, spec: DiskSpec, { make, check, ...o }: OpenOptions = {}): Promise<{ disk: SegDisk; fresh: boolean }> {
 	const { machine, disk: _, name = labelOf(spec), size, identity, segment, create = false, ...rest } = spec;
 	const cur = await Current.open(home, name, { create, waitMs: o.waitMs ?? spec.waitMs }), fresh = create && !cur.dir, opts: DiskOptions = { ...rest, ...o, name, machine, create: fresh };
 	let disk: SegDisk | null = null, closed = false, made = "";
@@ -172,6 +177,7 @@ export async function openDisk(home: Home, spec: DiskSpec, { make, ...o }: OpenO
 			cur.set(made);
 		} else {
 			disk = await complete(end(await cur.files(name)), opts);
+			await check?.(disk);
 			cur.secure();
 			try {
 				if (disk.size < size) disk.grow(size);
@@ -247,19 +253,19 @@ export async function stageImport(home: Home, r: DiskRef, stream: ReadableStream
 export async function switchDisk(home: Home, r: DiskRef, dir: string, waitMs?: number): Promise<void> {
 	const name = labelOf(r), cur = await Current.open(home, name, { waitMs, over: "damaged" });
 	try {
-		if (cur.dir === dir) cur.secure();
-		else {
-			const be = await home.dir(dir, false).catch((e) => {
-				throw errorName(e) === "NotFoundError" ? new NoDiskError(name, "absent") : e;
-			}), d = await SegDisk.open(be, { name, machine: r.machine, waitMs, knows: LAYER });
-			try {
+		const be = await home.dir(dir, false).catch((e) => {
+			throw errorName(e) === "NotFoundError" ? new NoDiskError(name, "absent") : e;
+		}), d = await SegDisk.open(be, { name, machine: r.machine, waitMs, knows: LAYER });
+		try {
+			if (cur.dir === dir) cur.secure();
+			else {
 				if (cur.dir) await notNewer(cur, name);
 				// From here on dropImport() does not remove it, also if the next step fails.
 				d.store.writeSuper({ staged: false });
 				cur.set(dir);
-			} finally {
-				d.close();
 			}
+		} finally {
+			d.close();
 		}
 		await cur.clean(await cur.others());
 	} finally {

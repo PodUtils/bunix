@@ -100,13 +100,19 @@ export function findSlot<S extends Slot>(c: Codec, scratch: number, magic: strin
 	return { state: "ok", both, slot: { ...JSON.parse(new TextDecoder().decode(json)), seq, refuse, ignore: best.getUint32(20, true) } };
 }
 
-/** Write to both slots, one after the other, each durable. The result has its new number. */
-export function writeSlots<S extends Slot>(c: Codec, scratch: number, magic: string, f: SyncFile, s: S): S {
+/**
+ * Write to both slots, one after the other, each durable. `done` gets the
+ * content with its new number after each of them. The caller must keep it
+ * then, also if the second write fails: the next change starts from it. So a
+ * write never goes over the only slot that is good, and a cut can tear it.
+ */
+export function writeSlots<S extends Slot>(c: Codec, scratch: number, magic: string, f: SyncFile, s: S, done: (s: S) => void): S {
 	let next = s;
 	for (let i = 0; i < 2; i++) {
 		next = { ...next, seq: next.seq + 1 };
 		writeFully(f, encodeSlot(c, scratch, magic, next), (next.seq & 1) * SLOT);
 		f.flush();
+		done(next);
 	}
 	return next;
 }
@@ -125,10 +131,10 @@ export function settleSlots<S extends Slot>(c: Codec, scratch: number, magic: st
 	const slot = { ...found.slot, seq: found.slot.seq + 1 };
 	try {
 		writeFully(f, encodeSlot(c, scratch, magic, slot), (slot.seq & 1) * SLOT);
+		f.flush();
 	} catch (e) {
 		if (!isFull(e)) throw e;
 		return found;
 	}
-	f.flush();
 	return { slot, both: true };
 }

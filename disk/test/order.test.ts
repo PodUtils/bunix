@@ -123,7 +123,8 @@ test("a flush worker that does not start: the flush is done here, and nothing wa
 });
 
 test("a file opens again only after the flush worker closed it", async () => {
-	const size = 4096, handle: SyncFile = { read: () => 0, write: () => 0, truncate: () => {}, getSize: () => size, flush: () => {}, close: () => {} };
+	let size = 4096;
+	const handle: SyncFile = { read: () => 0, write: () => 0, truncate: () => {}, getSize: () => size, flush: () => {}, close: () => {} };
 	const dir = { getFileHandle: async (name: string) => ({ name, createSyncAccessHandle: async () => handle }) } as unknown as FileSystemDirectoryHandle;
 	const real = { Worker: globalThis.Worker, setTimeout: globalThis.setTimeout };
 	Object.assign(globalThis, { Worker: Double, setTimeout: () => 0 });
@@ -133,18 +134,27 @@ test("a file opens again only after the flush worker closed it", async () => {
 	} finally {
 		Object.assign(globalThis, real);
 	}
-	const w = Double.last, f = await be.open("seg-0000", false);
-	assert.equal(f.flushLater!(), null);
-	const later = f.flushLater!()!;
-	w.answer();
-	await later;
-	f.close();
-	assert.ok(w.sent[0]!.close);
-	const again = be.open("seg-0000", false);
-	assert.equal(await soon(again), "waits");
-	assert.equal(await soon(be.open("seg-0001", false)), "done");
-	w.answer();
-	assert.equal(await soon(again), "done");
+	const w = Double.last;
+	// With `grown`, the length changed before the close, and the worker had to close the file for that.
+	for (const grown of [false, true]) {
+		const f = await be.open("seg-0000", false);
+		assert.equal(f.flushLater!(), null);
+		const later = f.flushLater!()!;
+		w.answer();
+		await later;
+		if (grown) {
+			size += 4096;
+			assert.equal(f.flushLater!(), null);
+		}
+		f.close();
+		assert.equal(w.sent.length, 1);
+		assert.ok(w.sent[0]!.close);
+		const again = be.open("seg-0000", false);
+		assert.equal(await soon(again), "waits");
+		assert.equal(await soon(be.open("seg-0001", false)), "done");
+		w.answer();
+		assert.equal(await soon(again), "done");
+	}
 	be.end!();
 });
 
@@ -175,4 +185,17 @@ test("a format that cannot make all of its files leaves none of them open", asyn
 		d.close();
 		assert.deepEqual([...dir.files].filter(([, f]) => f.open).map(([n]) => n), []);
 	}
+});
+
+test("a format that cannot open all of its segments leaves none of them open", async () => {
+	const dir = new ModelDir(), be = dir.mount(), first = await SegDisk.open(be, { ...OPTS, create: true });
+	await first.format({ size: BLOCKS * BLOCK, segment: SEGMENT });
+	first.close();
+	const d = await SegDisk.open({ ...be, open: async (n, c) => {
+		if (n === "seg-0001" && !c) throw Object.assign(new Error("in use"), { name: "DiskInUseError" });
+		return be.open(n, c);
+	} }, { ...OPTS, create: true });
+	await assert.rejects(d.format({ size: BLOCKS * BLOCK, segment: SEGMENT }), { name: "DiskInUseError" });
+	d.close();
+	assert.deepEqual([...dir.files].filter(([, f]) => f.open).map(([n]) => n), []);
 });

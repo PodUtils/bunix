@@ -67,6 +67,8 @@ export class LayerDisk implements Source {
 	/** Reads of the base wait for this. */
 	#gate: { wait: Promise<void>; open: () => void } | null = null;
 	#closed = false;
+	/** The first write of the header is on its way. The changes of the guest come after it. */
+	#first: Promise<void> | null = null;
 	#onLost: (e: Error) => void;
 
 	private constructor(top: SegDisk, base: Base, head: Head, onLost: (e: Error) => void) {
@@ -77,21 +79,20 @@ export class LayerDisk implements Source {
 	}
 
 	/** Open the changes of a machine on their base, or make them with `spec.create`. `spec.size`: the disk becomes larger if it has less. */
-	static async open(home: Home, spec: DiskSpec, base: Base, { onLost = () => {}, ...o }: LayerOptions = {}): Promise<{ disk: LayerDisk; fresh: boolean }> {
+	static async open(home: Home, spec: DiskSpec, base: Base, { onLost = () => {}, onEvent, ...o }: LayerOptions = {}): Promise<{ disk: LayerDisk; fresh: boolean }> {
+		let full = () => {};
+		const stalled = new Promise<void>((r) => { full = r; });
 		const size = Math.max(spec.size, base.head.size);
 		if (size > FAR || size % BLOCK) throw new Error(`bad disk size ${size}`);
-		const { disk: top, fresh } = await openDisk(home, { ...spec, size: 0 }, { ...o, knows: LAYER, make: (d) => d.format({
+		const { disk: top, fresh } = await openDisk(home, { ...spec, size: 0 }, { ...o, onEvent: (e) => {
+			if (e.type === "space" && e.state === "stalled") full();
+			onEvent?.(e);
+		}, knows: LAYER, check: async (d) => { await headOf(d); }, make: (d) => d.format({
 			size: TOP, machine: spec.machine, identity: spec.identity ?? base.head.identity, parent: base.head.point, segment: spec.segment, refuse: LAYER,
 			fill: async () => d.write(FAR, [encodeHead(d, { seq: 1, refuse: 0, ignore: 0, base: base.id, next: null, size })]),
 		}) });
 		try {
-			if (!(top.super.refuse & LAYER)) throw new CorruptDiskError(`${top.name}: this disk has no base`);
-			const bytes = new Uint8Array(SLOT);
-			await top.read(FAR, [bytes]);
-			const found = findSlot<Head>(top.codec, top.codec.buffers[2]!, MAGIC, bytes);
-			if (found.state === "unsupported") mustKnow(`the header of the changes of ${top.name}`, found.version, found.refuse);
-			if (found.state !== "ok") throw new CorruptDiskError(`${top.name}: the header of the changes is damaged`);
-			const d = new LayerDisk(top, base, found.slot, onLost);
+			const d = new LayerDisk(top, base, await headOf(top), onLost);
 			if (base.id !== d.#head.base && base.id !== d.#head.next) throw new OtherBaseError(`${top.name}: the changes belong to the file ${d.#head.base}, not to ${base.id}`);
 			const page = new Uint8Array(BLOCK);
 			for (let c = base.next(0); c >= 0; c = base.next((Math.floor(c / PAGE_CLUSTERS) + 1) * PAGE_CLUSTERS)) {
@@ -99,8 +100,12 @@ export class LayerDisk implements Source {
 				await top.read(BITS + p * BLOCK, [page]);
 				d.#cut.load(p, page);
 			}
-			if (d.#head.next) await d.#setHead({ base: base.id, next: null });
-			if (d.size < size) await d.#setHead({ size });
+			if (d.#head.next || d.size < size) {
+				d.#first = d.#setHead({ base: base.id, next: null, size: Math.max(d.size, size) }).finally(() => { d.#first = null; });
+				d.#first.catch(() => {});
+				// On a full host the guest starts and reads, with the old size. Its changes wait, as always then.
+				await Promise.race([d.#first, stalled]);
+			}
 			return { disk: d, fresh };
 		} catch (e) {
 			top.close();
@@ -233,6 +238,7 @@ export class LayerDisk implements Source {
 
 	/** Change the top, and then set the bits of the blocks. */
 	#change(first: number, end: number, run: () => MaybePromise<void>): MaybePromise<void> {
+		if (this.#first) return this.#first.then(() => this.#change(first, end, run));
 		this.#since?.range(first, end);
 		const done = () => {
 			if (this.#all) return this.#cut.range(first, end);
@@ -334,6 +340,7 @@ export class LayerDisk implements Source {
 	 */
 	async replaceBase(write: (s: Source) => Promise<{ id: string; place: () => Promise<Base> }>): Promise<void> {
 		if (this.#since) throw new Error(`${this.name}: a save is on its way`);
+		await this.#first;
 		try {
 			const { id, place } = await write({ moment: () => this.#moment(true) });
 			// The bits have each change since the moment, so they are right for both files.
@@ -426,3 +433,14 @@ function copyIn(views: Uint8Array[], at: number, data: Uint8Array): void {
 }
 
 const encodeHead = (d: SegDisk, h: Head): Uint8Array => encodeSlot(d.codec, d.codec.buffers[2]!, MAGIC, h);
+
+/** The header on the top. */
+async function headOf(top: SegDisk): Promise<Head> {
+	if (!(top.super.refuse & LAYER)) throw new CorruptDiskError(`${top.name}: this disk has no base`);
+	const bytes = new Uint8Array(SLOT);
+	await top.read(FAR, [bytes]);
+	const found = findSlot<Head>(top.codec, top.codec.buffers[2]!, MAGIC, bytes);
+	if (found.state === "unsupported") mustKnow(`the header of the changes of ${top.name}`, found.version, found.refuse);
+	if (found.state !== "ok") throw new CorruptDiskError(`${top.name}: the header of the changes is damaged`);
+	return found.slot;
+}

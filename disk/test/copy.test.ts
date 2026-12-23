@@ -236,11 +236,14 @@ test("a record of a different image, or of a later state, is damage", async () =
 		await d.flush();
 		out.push(await collect(exportDisk(d)));
 	}
-	const [a, b] = out as [Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>], first = 64 + new DataView(a.buffer).getUint32(24, true), len = 4160;
-	assert.equal(a.length, b.length);
-	assert.equal(a.length, first + 4 * len + 64);
-	for (const x of [a, b]) await checkImage(stream(x));
-	a.set(b.subarray(first + len, first + 2 * len), first + len);
+	// The headers can have different lengths: a generation has 8 digits or more.
+	const [a, b] = out as [Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>], len = 4160;
+	const first = (x: Uint8Array<ArrayBuffer>) => 64 + new DataView(x.buffer).getUint32(24, true);
+	for (const x of [a, b]) {
+		assert.equal(x.length, first(x) + 4 * len + 64);
+		await checkImage(stream(x));
+	}
+	a.set(b.subarray(first(b) + len, first(b) + 2 * len), first(a) + len);
 	await assert.rejects(checkImage(stream(a)), { name: "CorruptDiskError" });
 });
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: 0BSD
-// The start page and program controls in Chromium, with machine records
-// and paused writes. These cases run without a Linux image.
+// The setup controls in Chromium, with machine records and paused writes.
+// These cases run without a Linux image.
 
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -14,6 +14,7 @@ const fixture = `
 	import { Home } from "./app/src/home.ts";
 	import { Programs } from "./app/src/setup/programs.ts";
 	import { Setup } from "./app/src/setup/setup.ts";
+	import { Wizard } from "./app/src/setup/wizard.ts";
 	import { newSetup } from "./app/src/setup/state.ts";
 	import { PLAIN } from "./app/src/setup/recipe.ts";
 	const first = { id: "a".repeat(32), system: "debian", title: "School", used: 2, features: [] };
@@ -33,12 +34,21 @@ const fixture = `
 	const recipe = { format: 1, system: "debian", features: [], settings: PLAIN };
 	const cut = { ...second, setup: newSetup(recipe) };
 	const d = "1".repeat(64), system = {
-		title: "Debian", memoryMiB: 256, diskGiB: 8, features: {}, agent: { limits: {} },
+		title: "Debian", memoryMiB: 256, diskGiB: 8, features: { code: feature }, agent: { limits: { settings: 5, install: 30 } },
 		kernel: d, image: d, runtime: d, packs: []
 	};
 	const release = { system: "debian", parts: { [d]: { role: "kernel", bytes: 1 } }, systems: { debian: system } };
 	app.content = { has: async () => false, bytes: () => saved.promise, hold: fn => fn() };
-	Object.assign(window, { first, second, machines, opened, saved, session, home: new Home(app), programs: new Programs(app), app, cut, release, recipe, setup: new Setup(app) });
+	const installs = [], drafts = [];
+	const welcome = () => {
+		const w = new Wizard(document.getElementById("setup"), release, {
+			browser: "Chromium", os: "Windows", memoryGiB: 4, free: 4e9, net: "", here: new Map(), rate: 1e6, slow: 1,
+			saver: false, languages: ["en-US"], settings: PLAIN, warnings: [],
+		}, { install: async r => { installs.push(r); }, openSaved() {}, remember: r => drafts.push(r) });
+		document.body.dataset.view = "setup";
+		w.go("welcome");
+	};
+	Object.assign(window, { first, second, machines, opened, saved, session, home: new Home(app), programs: new Programs(app), app, cut, release, recipe, setup: new Setup(app), installs, drafts, welcome });
 `;
 
 describe("machine choices in the browser", { skip: !process.env.CHROME }, () => {
@@ -160,6 +170,42 @@ describe("machine choices in the browser", { skip: !process.env.CHROME }, () => 
 			await p.getByRole("button", { name: "Delete unfinished installation" }).click();
 			await p.getByRole("dialog", { name: "Another tab is still using these files" }).waitFor();
 			assert.equal(await p.getByRole("button", { name: "Try again" }).count(), 1);
+		} finally { await p.close(); }
+	});
+
+	it("a picked setup file shows all its commands before the installation click", async () => {
+		const p = await page();
+		try {
+			await p.evaluate("welcome()");
+			const commands = ["printf '%s\\n' '<sample>'", `echo ${"a".repeat(400)} done`];
+			const file = { bunix: 1, features: ["code"], settings: { title: "School", memoryMiB: 768 }, packages: ["make"], commands };
+			const [chooser] = await Promise.all([p.waitForEvent("filechooser", { timeout: 5000 }), p.getByRole("button", { name: "Use a setup file" }).click()]);
+			await chooser.setFiles({ name: "school.bunix.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(file), "utf8") });
+			const install = p.getByRole("button", { name: "Install from this file" });
+			await install.waitFor();
+			const review = await p.locator("#setup").innerText();
+			for (const value of [...commands, "School", "768", "make"]) assert.ok(review.includes(value), value);
+			assert.match(review, /run (?:again|twice)/i);
+			assert.equal(await p.evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
+			assert.deepEqual(await p.evaluate("[installs, drafts]"), [[], []]);
+			await install.click();
+			assert.deepEqual(await p.evaluate("installs.map(x => x.commands)"), [commands]);
+		} finally { await p.close(); }
+	});
+
+	it("dropping a bad recipe names the field and leaves the welcome page usable", async () => {
+		const p = await page();
+		try {
+			await p.evaluate("welcome()");
+			const handled = await p.evaluate(() => {
+				const data = new DataTransfer();
+				data.items.add(new File(['{"bunix":1,"commands":[42]}'], "wrong.bunix.json", { type: "application/json" }));
+				return !document.body.dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }));
+			});
+			assert.equal(handled, true);
+			await p.getByRole("alert").filter({ hasText: "$.commands[0]" }).waitFor();
+			assert.deepEqual(await p.evaluate("[installs, drafts]"), [[], []]);
+			assert.equal(await p.getByRole("button", { name: "Use a setup file" }).isVisible(), true);
 		} finally { await p.close(); }
 	});
 });

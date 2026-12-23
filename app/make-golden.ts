@@ -16,8 +16,9 @@ import { join } from "node:path";
 import { constants, gzipSync } from "node:zlib";
 import type { GoldenHead } from "./src/golden.ts";
 import { Chrome, need, sleep } from "./test/chrome.ts";
-import { packages, type Package } from "./systems.ts";
-import { Tab, TestSite } from "./test/site.ts";
+import { faults, GuestOps } from "./src/guest-ops.ts";
+import { canBeGolden, packages, type Package } from "./systems.ts";
+import { Tab, TestSite, type Report } from "./test/site.ts";
 
 const work = need("WORK");
 process.env.TEST_WORK ??= work;
@@ -50,8 +51,18 @@ class Maker {
 		},
 	});
 
+	/** The guest program of the system, as the page calls it. */
+	#guest(t: Tab): GuestOps {
+		return new GuestOps(this.p.system.agent, (file, args, timeout) => t.exec(file, args, "root", timeout));
+	}
+
+	async #check(t: Tab, what: string, script?: string): Promise<void> {
+		const r = script ? await t.sh(script, "root", 300_000) : null;
+		if (r && r.exitCode !== 0) throw new Refused(`${what}: ${(r.stdout + r.stderr).trim()}`);
+	}
+
 	/** Start the machine in a new browser, and do something with it. */
-	async #with<T>(hooks: object, fn: (t: Tab) => Promise<T>): Promise<T> {
+	async #with<T>(hooks: object, fn: (t: Tab, r: Report) => Promise<T>): Promise<T> {
 		const profile = join(work, "golden-profile");
 		rmSync(profile, { recursive: true, force: true });
 		await this.s.start();
@@ -61,9 +72,12 @@ class Maker {
 			await t.waitView("front");
 			await t.p.evaluate(`(() => { const s = document.getElementById("system"); s.value = ${JSON.stringify(this.p.id)}; s.onchange(); })()`);
 			await t.p.click("#start");
-			await t.waitRunning(300_000);
+			const r = await t.waitRunning(300_000).catch((e: Error) => {
+				// The guest could not make a copy its own.
+				throw /guest-refused|guest-silent/.test(e.message) ? new Refused(e.message) : e;
+			});
 			await t.waitText(/[$#%] ?$/, 300_000);
-			return await fn(t);
+			return await fn(t, r);
 		} catch (e) {
 			console.error(b.console.slice(-20).join("\n"));
 			throw e;
@@ -73,18 +87,17 @@ class Maker {
 		}
 	}
 
-	async #whole(t: Tab, when: string): Promise<void> {
-		const state = await t.must(this.p.build.settled ?? "echo ready", "root", 300_000);
-		if (state !== "ready") throw new Refused(`${when}: ${state}`);
-	}
-
-	/** The pages that a first visit reads from its click to the prompt, and the bytes of the image that they cost. */
+	/**
+	 * Start a copy as a new user does. The result is the pages that it reads
+	 * from the click to the prompt, and the bytes of the image that they cost.
+	 */
 	trial(): Promise<{ list: string[]; bytes: number }> {
 		this.s.forget();
-		return this.#with({ session: { background: false, times: { quietVisible: 1e12 } } }, async (t) => {
-			const { how, log } = await t.report();
-			if (how !== "source") throw new Error(`the golden machine is not used: ${log.join("\n")}`);
-			await this.#whole(t, "a copy");
+		return this.#with({ session: { background: false, times: { quietVisible: 1e12 } } }, async (t, r) => {
+			if (r.how !== "source") throw new Error(`the golden machine is not used: ${r.log.join("\n")}`);
+			const state = await this.#guest(t).ready();
+			if (!state.ok) throw new Refused(`a copy: ${faults(state)}`);
+			await this.#check(t, "a copy", this.p.build.copy);
 			// The network and the services that a login starts.
 			await sleep(4000);
 			const bytes = [...this.s.sent].filter(([p]) => p.startsWith(`/c/${this.s.release.systems[this.p.id]!.image}/`)).reduce((n, [, b]) => n + b, 0);
@@ -98,10 +111,15 @@ class Maker {
 		rmSync(this.dir, { recursive: true, force: true });
 		mkdirSync(this.dir, { recursive: true });
 		await this.#with({ session: { cold: true, background: false, times: { quietVisible: 1e12 } } }, async (t) => {
-			await this.#whole(t, "after the start");
-			await t.must(this.p.build.strip!, "root", 300_000);
+			const g = this.#guest(t), whole = async (when: string) => {
+				const r = await g.ready();
+				if (!r.ok) throw new Refused(`${when}: ${faults(r)}`);
+			};
+			await whole("after the start");
+			await g.template();
 			// Each new user gets the state of this moment: a unit that failed now is failed for all of them.
-			await this.#whole(t, "without its identity");
+			await whole("after the operation template");
+			await this.#check(t, "the template", this.p.build.after);
 			if (this.p.build.warm) await t.must(`sh /dev/fd/3 3<<'SCRIPT_' <<'LIST_'\n${this.p.build.warm}\nSCRIPT_\n${warm.join("\n")}\nLIST_`, "root", 600_000);
 			await t.p.evaluate("bunix.session.machine.freeze({ keepCaches: true }).then(() => bunix.session.machine.release()).then(() => bunix.session.end())");
 			const ok = await t.p.evaluate(async ([runtime, machine]) => {
@@ -135,23 +153,22 @@ class Maker {
 const site = () => execFileSync(process.execPath, [join(import.meta.dirname, "pack.ts")], { stdio: "inherit" }), mb = (n: number) => `${(n / 1e6).toFixed(1)} MB`;
 for (const p of packages()) {
 	// A system that cannot give a copy a new identity boots cold.
-	if (!p.build.strip || !p.contract.ops.identity || !p.json.abilities.includes("save")) continue;
+	if (!canBeGolden(p)) continue;
 	console.log(`make-golden: ${p.id}`);
 	// A run whose system has a failed unit is thrown away. More than some of them is a fault of the image.
 	for (let i = 1; ; i++) try {
 		await golden(new Maker(p));
 		break;
 	} catch (e) {
-		if (!(e instanceof Refused) || i === 4) throw e;
-		console.log(`make-golden: run ${i} is refused: ${e.message}`);
+		if (!(e instanceof Refused) || i === 5) throw e;
+		console.log(`make-golden: run ${i} is refused: ${e.message.replace(/\s+/g, " ")}`);
 	}
 }
 
 async function golden(m: Maker): Promise<void> {
-	const { p } = m;
 	await m.make([]);
 	site();
-	if (p.build.cached && p.build.warm) {
+	if (m.p.build.cached && m.p.build.warm) {
 		const { list, bytes } = await m.trial();
 		console.log(`make-golden: a start reads ${mb(bytes)} of the image, for ${mb(list.reduce((n, l) => n + Number(l.split(" ")[2]), 0) * 4096)} in ${new Set(list.map((l) => l.split(" ")[0])).size} files`);
 		await m.make(list);

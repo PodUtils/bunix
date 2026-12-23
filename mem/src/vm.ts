@@ -6,7 +6,7 @@
 
 import { createKernelOn } from "unkernel-sdk/core/create-kernel.ts";
 import { bundledBoot } from "unkernel-sdk/core/kernel.ts";
-import type { CreateKernelOptions, KernelInstance } from "unkernel-sdk/core/instance.ts";
+import type { KernelInstance } from "unkernel-sdk/core/instance.ts";
 import type { BlockDevice, DiskSnapshotState } from "unkernel-sdk/core/block.ts";
 import type { KernelSnapshot } from "unkernel-sdk/core/snapshot.ts";
 import type { OpfsDisk } from "unkernel-sdk/core/opfs-disk.ts";
@@ -18,129 +18,15 @@ import { CHUNK } from "./chunkstore.ts";
 import { Codec } from "./codec.ts";
 import { opfsDir, openWait } from "./files.ts";
 import { CodedError, faultOf, type Fault } from "./codes.ts";
-import { disksDiffer, goodElsewhere, metaMatches, snapshotMatches, type Differs, type GuardedDisk, type Match, type MachineNow, type MachineSource, type SnapMeta } from "./guard.ts";
-import { CachedImage, httpSource, type ImageSource, type ImageStats } from "./image.ts";
+import { disksDiffer, goodElsewhere, metaMatches, snapshotMatches, type GuardedDisk, type PageState, type Match, type MachineNow, type MachineSource, type SnapMeta } from "./guard.ts";
+import { CachedImage, httpSource } from "./image.ts";
 import { fetchRest } from "./prefetch.ts";
 import { GuestLink } from "./netlink.ts";
-import { SnapFile, type LoadStats, type SaveStats } from "./snapfile.ts";
+import { SnapFile, type LoadStats } from "./snapfile.ts";
 
-/** Plain data: the page posts it to the worker. */
-export interface VmConfig {
-	/** The compiled kernel. The page compiles it once for all workers. */
-	module: WebAssembly.Module;
-	/** Names the kernel build, for the snapshot. */
-	kernelId: string;
-	/** Names the form of the saved host state and the set of devices, for the snapshot (guard.ts). */
-	abi: string;
-	/** The bytes of codec.wasm. */
-	codec: ArrayBuffer;
-	/** The directory of the snapshot of this machine. */
-	dir: string;
-	/** The storage bucket of all directories here. Default: the root of the origin. */
-	bucket?: string;
-	/** The root image. */
-	image?: {
-		sha256: string;
-		size: number;
-		/** The directory of its chunks. Machines with the same image share it. */
-		dir: string;
-		/** Hashes of the chunks, from the publisher (image.ts). */
-		hashes?: Uint8Array | null;
-		/** Where it is, if VmHooks.imageSource does not say it. */
-		url?: string;
-		ramMiB?: number;
-		idleMs?: number;
-	};
-	/** The writable disk. */
-	data?: { name: string; sizeMiB?: number };
-	mac?: string;
-	/** Options that go to createKernel as they are. */
-	boot: Pick<CreateKernelOptions, "memoryMiB" | "zram" | "zswap" | "codeCacheMiB" | "cpus" | "cmdline" | "usb" | "consoleSize">;
-	/** Drop the page cache when it is larger than this (0: never). */
-	guestCacheMiB?: number;
-	/** Ignore and delete the snapshot. */
-	fresh?: boolean;
-	/** Do not ask VmHooks.source: its machine could not be loaded. */
-	noSource?: boolean;
-	/** The script of the guest agent (agent.ts). Default: the one for Linux. */
-	agent?: string;
-	/** The kernel can save a stopped program (podos patch linux/0005): do not refuse it. */
-	savesStopped?: boolean;
-	/** Code of the guest that was translated ahead of time (aot/), for a kernel and an SDK that take it. */
-	packs?: WebAssembly.Module[];
-	/** Plain data for the hooks of the worker. */
-	extra?: unknown;
-}
+import type { BootReport, FreezeReport, HostDisk, VmConfig, VmHooks, VmStats } from "./vm-config.ts";
 
-/** A disk that the worker's own code opened. */
-export interface HostDisk extends BlockDevice {
-	/** Bytes that the disk takes in the storage of the browser. */
-	readonly storedBytes?: number;
-	close?(): void;
-}
-
-/** What another entry of the worker can put in place of the parts here (serve-vm.ts). */
-export interface VmHooks {
-	/** Open the writable disk. Default: the OpfsDisk of the SDK. The disk must obey GuardedDisk. */
-	openData?(cfg: VmConfig, log: (m: string) => void): Promise<HostDisk>;
-	/** More devices and other options of createKernel. They must be the same at each start, because a snapshot fits only the same devices. */
-	options?(cfg: VmConfig): Partial<CreateKernelOptions>;
-	/** The kernel runs: it was booted or restored. */
-	started?(vm: Vm): void;
-	/** Disks after the writable one. */
-	moreDisks?(cfg: VmConfig, log: (m: string) => void): Promise<HostDisk[]>;
-	/** Where the bytes of the image come from. Default: one file at VmConfig.image.url. */
-	imageSource?(cfg: VmConfig): ImageSource;
-	/** Asked when the snapshot file does not match. The answer goes through the same rule. */
-	source?(cfg: VmConfig, now: MachineNow): Promise<MachineSource | null>;
-}
-
-export interface BootReport {
-	/** "source": the memory came from VmHooks.source. */
-	how: "resumed" | "booted" | "source";
-	/** Why the snapshot was not used. */
-	why?: Differs;
-	ms: number;
-	/** The parts: files open, disks open, kernel ready. */
-	openMs: number;
-	load?: LoadStats;
-	savedAt?: number;
-}
-
-export interface FreezeReport extends SaveStats {
-	/** The time from the call to the moment the guest was parked. */
-	parkMs: number;
-	/** The time to read the file back and compare its checksums. */
-	verifyMs: number;
-	tries: number;
-}
-
-export interface VmStats {
-	guest: GuestMem | null;
-	/**
-	 * Bytes of guest memory that the renderer holds, and that a compacted
-	 * machine needs. Both are estimates from the guest's counters: the first
-	 * is the largest use since the boot or resume, because a page that was
-	 * used once stays; the second is the use now without the page cache.
-	 */
-	peakUsed: number;
-	needed: number;
-	wasmBytes: number;
-	image: ImageStats | null;
-	/** Bytes that the data disk has in files. */
-	dataBytes: number;
-	/** The part of the last second in which the guest ran, 0 to 1. */
-	busy: number;
-	/** performance.timeOrigin based time since when the guest has been quiet, or null. */
-	quietSince: number | null;
-	sessions: number;
-	frames: number;
-	jitBytes: number;
-	/** The snapshot file still matches the disks: a new start would resume from it. */
-	saved: boolean;
-	/** The whole image is here, so Linux needs no server for it. */
-	offline: boolean;
-}
+export type * from "./vm-config.ts";
 
 /** Thrown by startVm when a snapshot matched but could not be loaded. The worker is of no more use. */
 export class ResumeError extends CodedError {
@@ -152,8 +38,8 @@ export class ResumeError extends CodedError {
 
 const MiB = 1048576;
 const wall = () => performance.timeOrigin + performance.now();
-const b64 = (u: Uint8Array) => btoa(String.fromCharCode(...u));
-const unb64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+export const b64 = (u: Uint8Array) => btoa(String.fromCharCode(...u));
+export const unb64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 
 /** The cached image as a disk of the SDK. */
 function imageDisk(im: CachedImage): BlockDevice {
@@ -219,6 +105,7 @@ export class Vm {
 		this.#disks = parts.disks;
 		this.#savedMeta = parts.saved;
 		this.#others = parts.others;
+		this.#at = { traffic: 0, t: performance.now(), idle: this.#idleMs() };
 		this.#link = parts.link;
 		this.#peak = (report.load?.pages ?? 0) * 4096;
 		this.#tick = setInterval(() => void this.#sample(), 1000);
@@ -246,6 +133,7 @@ export class Vm {
 			cfg.data ? openData(cfg, log) : null,
 			hooks.moreDisks?.(cfg, log) ?? [],
 		]);
+		if (image && cfg.image!.trace) image.trace = [];
 		const link = port ? new GuestLink(port, unhex(cfg.mac ?? "52:54:00:12:34:56")) : null;
 		const distro = image ? await DistroDisk.open(imageDisk(image), { name: "image", sha256: /^[0-9a-f]{64}$/.test(cfg.image!.sha256) ? cfg.image!.sha256 : undefined, log }) : undefined;
 		const cpus = cfg.boot.cpus ?? 1;
@@ -271,7 +159,7 @@ export class Vm {
 		} else {
 			if (snap.present) log(`snapshot not used: ${m.code} ${m.detail}`);
 			// The release that made it can still go on with it, until this one has shown that it runs.
-			others = goodElsewhere(m.code);
+			others = snap.present && (goodElsewhere(m.code) || m.code === "snapshot-unwanted");
 			if (!others) {
 				snap.clear();
 				snap.trim();
@@ -299,16 +187,35 @@ export class Vm {
 				...(cfg.packs?.length ? { packs: { packs: cfg.packs } } : {}),
 			});
 			kernel.onOutput((b) => first?.(b));
-			const report: BootReport = { how, why: m.ok ? undefined : { code: m.code, detail: m.detail }, ms: performance.now() - t0, openMs, load, savedAt };
+			const report: BootReport = { how, why: m.ok ? undefined : { code: m.code, detail: m.detail }, ms: performance.now() - t0, openMs, load, savedAt, page: how === "resumed" && m.ok ? m.meta.page : undefined };
 			const vm = new Vm(cfg, kernel, report, { snap, image, data, more, link, disks, saved: how === "resumed" && m.ok ? m.meta : null, others });
 			void kernel.exited.then(() => (first = null));
 			hooks.started?.(vm);
 			return vm;
 		} catch (e) {
-			if (!restore) throw e;
-			if (how === "resumed") snap.clear();
-			throw new ResumeError(faultOf(e), { cause: e });
+			const f = faultOf(e);
+			// Without memory a boot does not work either, and the saved machine is good when the user has closed something.
+			if (!restore || f.code === "no-memory" && how === "resumed") throw e;
+			// Another fault can be one of this moment. The save goes when the boot after this has shown that it runs.
+			if (how === "resumed" && f.code === "snapshot-damaged") snap.clear();
+			throw new ResumeError(f, { cause: e });
 		}
+	}
+
+	/** Bytes that went in or out of the console. */
+	traffic = 0;
+	/** The guest at the last save: its traffic, the time, and its idle time. */
+	#at = { traffic: 0, t: 0, idle: 0 };
+
+	#idleMs(): number {
+		const s = this.kernel.kernel.stats;
+		return s.idleMs + (s.idleFrom ? performance.now() - s.idleFrom : 0);
+	}
+
+	/** The last save is as good as a new one: the disks are as they were, and since then the guest only waited. */
+	get asSaved(): boolean {
+		const worked = performance.now() - this.#at.t - (this.#idleMs() - this.#at.idle);
+		return this.#isSaved() && this.traffic === this.#at.traffic && worked < 500;
 	}
 
 	/** Run `fn` as a session: a program of the host in the guest, which a freeze would cut off. */
@@ -325,7 +232,8 @@ export class Vm {
 
 	/** Start the guest agent. Its first answer means that user space runs. */
 	async startAgent(): Promise<void> {
-		this.#agent = await GuestAgent.start((f, a, o) => this.kernel.spawn(f, a, o) as never, this.#cfg.agent);
+		const { file, args } = this.#cfg.agent;
+		this.#agent = new GuestAgent(await this.kernel.spawn(file, args, { pty: false, user: "root" }) as never);
 		await this.#sample();
 		this.settle();
 	}
@@ -339,8 +247,7 @@ export class Vm {
 	}
 
 	async #sample(): Promise<void> {
-		const s = this.kernel.kernel.stats, now = performance.now(), frames = this.#link?.frames ?? 0;
-		const idle = s.idleMs + (s.idleFrom ? now - s.idleFrom : 0);
+		const now = performance.now(), frames = this.#link?.frames ?? 0, idle = this.#idleMs();
 		const dt = now - this.#last.t;
 		if (dt >= 100) {
 			this.#busy = Math.min(1, Math.max(0, 1 - (idle - this.#last.idle) / dt));
@@ -380,7 +287,7 @@ export class Vm {
 			wasmBytes: this.kernel.kernel.memory.buffer.byteLength,
 			image: this.image?.stats() ?? null, dataBytes: this.#data?.storedBytes ?? 0,
 			busy: this.#busy, quietSince: this.#quietSince, sessions: this.#sessions,
-			saved: this.#isSaved(), offline: this.image?.store.complete ?? true, frames: this.#link?.frames ?? 0, jitBytes: (this.kernel.stats().jit as { bytes?: number }).bytes ?? 0,
+			saved: this.#isSaved(), fresh: this.asSaved, offline: this.image?.store.complete ?? true, frames: this.#link?.frames ?? 0, jitBytes: (this.kernel.stats().jit as { bytes?: number }).bytes ?? 0,
 		};
 	}
 
@@ -392,7 +299,7 @@ export class Vm {
 	 * `keepCaches`: save the page cache of the guest too, for a machine that
 	 * others start.
 	 */
-	async freeze(signal?: AbortSignal, keepCaches = false): Promise<FreezeReport> {
+	async freeze(signal?: AbortSignal, keepCaches = false, page?: () => PageState): Promise<FreezeReport> {
 		if (this.frozen) throw new CodedError("state", "the machine is frozen");
 		const t0 = performance.now();
 		// The kernel cannot park a stopped program: it would hold the whole
@@ -404,7 +311,7 @@ export class Vm {
 		for (let tries = 1; ; tries++) {
 			await this.#link?.pause();
 			try {
-				return await this.#freezeOnce(t0, tries, signal, keepCaches);
+				return await this.#freezeOnce(t0, tries, signal, keepCaches, page);
 			} catch (e) {
 				this.#link?.resume();
 				this.#snap.clear();
@@ -422,7 +329,7 @@ export class Vm {
 		}
 	}
 
-	#freezeOnce(t0: number, tries: number, signal: AbortSignal | undefined, keepCaches: boolean): Promise<FreezeReport> {
+	#freezeOnce(t0: number, tries: number, signal: AbortSignal | undefined, keepCaches: boolean, page?: () => PageState): Promise<FreezeReport> {
 		return new Promise((resolve, reject) => {
 			let report: FreezeReport;
 			this.kernel.snapshot({
@@ -432,7 +339,7 @@ export class Vm {
 					const { memory, freeMap, freeBytes: _, load: _l, input, ...host } = s;
 					const meta: SnapMeta = {
 						version: 2, kernelId: this.#cfg.kernelId, abi: this.#cfg.abi, cpus: this.#cfg.boot.cpus ?? 1, memoryBytes: memory.byteLength,
-						savedAt: Date.now(), disks: s.disks, host: { ...host, input: b64(input) },
+						savedAt: Date.now(), disks: s.disks, host: { ...host, input: b64(input) }, page: page?.(),
 					};
 					const stop = signal ? AbortSignal.any([given, signal]) : given;
 					const saved = await this.#snap.save(memory, freeMap, meta, stop);
@@ -458,6 +365,7 @@ export class Vm {
 	thaw(): void {
 		if (!this.frozen) throw new CodedError("state", "the machine is not frozen");
 		this.frozen = false;
+		this.#at = { traffic: this.traffic, t: performance.now(), idle: this.#idleMs() };
 		this.#hold!("continue");
 		this.#hold = null;
 		this.#link?.resume();

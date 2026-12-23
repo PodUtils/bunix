@@ -58,6 +58,16 @@ export interface SnapMeta {
 	disks: DiskState[];
 	/** The SDK's host state: clock, console, devices, terminal sessions. */
 	host: Record<string, unknown>;
+	/** What the page wants back with the memory. */
+	page?: PageState;
+}
+
+/** The state of the page at a save. */
+export interface PageState {
+	/** From the page (MachineOptions.pageState), for example the text on its terminal. */
+	text: string;
+	/** The console output after `text`, in base64. */
+	tail: string;
 }
 
 /** The machine that wants to resume. */

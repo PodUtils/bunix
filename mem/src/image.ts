@@ -151,6 +151,8 @@ export class CachedImage implements BlockBase {
 	#aheadWin = 0;
 	#closed = false;
 	#n = { requests: 0, netBytes: 0, ramHits: 0, diskBytes: 0, refused: 0 };
+	/** Each read of the guest as [offset, length], when somebody asked for it: the build looks for what a start needs. */
+	trace: [number, number][] | null = null;
 	/** performance.now() of the last read that had to wait. */
 	lastMiss = 0;
 
@@ -197,6 +199,7 @@ export class CachedImage implements BlockBase {
 
 	read(off: number, views: Uint8Array[]): void | Promise<void> {
 		const len = views.reduce((n, v) => n + v.length, 0);
+		this.trace?.push([off, len]);
 		if (this.#idle === undefined) this.#idle = setTimeout(() => this.#onIdle(), this.#idleMs);
 		this.#lastRead = performance.now();
 		const c0 = Math.floor(off / CHUNK), c1 = Math.floor((off + len - 1) / CHUNK);

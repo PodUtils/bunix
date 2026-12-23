@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: 0BSD
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseMeminfo, parseStopped } from "../src/agent.ts";
+import { GuestAgent } from "../src/agent.ts";
 import { GuestLink, HostLink } from "../src/netlink.ts";
 import { decide, DEFAULT_POLICY, type PolicyInput } from "../src/policy.ts";
 
@@ -27,11 +27,6 @@ test("the policy", () => {
 	assert.equal(d({ hidden: false, held: 0, hiddenSince: T - 700_000 }), "none");
 	assert.equal(d({ hidden: true, held: 0, hiddenSince: T - 700_000, quietSince: Infinity }), "none");
 	assert.equal(d({ hidden: true, held: 0, hiddenSince: T - 700_000 }, { suspendAfterMs: Infinity }), "none");
-});
-
-test("meminfo", () => {
-	const m = parseMeminfo("MemTotal:  1000 kB\nMemFree:  400 kB\nMemAvailable: 700 kB\nBuffers: 10 kB\nCached: 300 kB\nSwapCached: 5 kB\nShmem: 50 kB\nSwapTotal: 0 kB\n");
-	assert.deepEqual(m, { total: 1000 * 1024, free: 400 * 1024, available: 700 * 1024, cached: 260 * 1024, shmem: 50 * 1024, swapTotal: 0, swapFree: 0 });
 });
 
 test("frames keep their order over a change of the guest, and none is lost", async () => {
@@ -71,8 +66,26 @@ test("frames keep their order over a change of the guest, and none is lost", asy
 	assert.equal(host.dropped, 0);
 });
 
-test("stopped programs", () => {
-	const t = "1 (init) S 0 1\n131 (sh) T 1 131\n140 (a) b (c) t 1 140\n141 (T) S 1 141\n";
-	assert.deepEqual(parseStopped(t), ["sh[131]", "a) b (c[140]"]);
-	assert.deepEqual(parseStopped(""), []);
+/** A guest whose program answers with these lines, cut in small pieces. */
+function guest(answers: Record<string, string>, piece = 7): { agent: GuestAgent; asked: string[] } {
+	const asked: string[] = [], out = new TransformStream<Uint8Array, Uint8Array>(), w = out.writable.getWriter();
+	const stdin = new WritableStream<Uint8Array | string>({ async write(line) {
+		asked.push(String(line));
+		const a = answers[String(line).trim()];
+		if (a === undefined) return void w.close();
+		const b = new TextEncoder().encode(`${a}\n`);
+		void (async () => { for (let i = 0; i < b.length; i += piece) await w.write(b.slice(i, i + piece)); })();
+	} });
+	return { agent: new GuestAgent({ stdin, stdout: out.readable, kill() {} }), asked };
+}
+
+test("the program of the guest: each question gets its own answer", async () => {
+	const m = { total: 9, free: 8, available: 7, cached: 6, shmem: 5, swapTotal: 4, swapFree: 3 };
+	const { agent, asked } = guest({ m: JSON.stringify(m), s: '{"stopped":[{"pid":131,"name":"sh"},{"pid":140,"name":"a_ b"}]}', d: '{"ok":true}', x: '{"ok":false}' });
+	const [a, b, , c] = await Promise.all([agent.mem(), agent.stopped(), agent.dropCaches(), agent.mem()]);
+	assert.deepEqual([a, b, c], [m, ["sh[131]", "a_ b[140]"], m]);
+	assert.deepEqual(asked, ["m\n", "s\n", "d\n", "m\n"]);
+	await assert.rejects(agent.ask("x"), { code: "guest-refused" });
+	assert.deepEqual(await agent.mem(), m, "it goes on after a refusal");
+	await assert.rejects(agent.ask("end"), { code: "guest-silent" });
 });

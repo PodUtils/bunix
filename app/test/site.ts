@@ -139,12 +139,17 @@ export class Tab {
 	}
 
 	/** Run a script as root in the guest, by the host's own way. */
-	async sh(script: string, user = "root", timeout = 120_000): Promise<Ran> {
-		return this.p.evaluate(async ([script, user, timeout]) => {
+	sh(script: string, user = "root", timeout = 120_000): Promise<Ran> {
+		// Not each system has bash.
+		return this.exec("/bin/sh", ["-c", 'exec "$(command -v bash || echo sh)" -c "$1"', "sh", script], user, timeout);
+	}
+
+	exec(file: string, args: string[], user = "root", timeout = 120_000): Promise<Ran> {
+		return this.p.evaluate(async ([file, args, user, timeout]) => {
 			const m = (globalThis as never as { bunix: { session: { machine: { ready: Promise<void>; exec(x: object): Promise<Ran> } } } }).bunix.session.machine;
 			await m.ready;
-			return m.exec({ file: "/bin/bash", args: ["-c", script], user, timeout });
-		}, [script, user, timeout] as const);
+			return m.exec({ file, args: [...args], user, timeout });
+		}, [file, args, user, timeout] as const);
 	}
 
 	async must(script: string, user?: string, timeout?: number): Promise<string> {

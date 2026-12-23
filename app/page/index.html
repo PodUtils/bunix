@@ -5,6 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="script-src 'self' blob: 'wasm-unsafe-eval'; object-src 'none'; base-uri 'none'">
 <meta name="description" content="A complete Debian Linux that runs in this browser tab. No install, no account.">
 <title>bunix: Linux in this tab</title>
 <link rel="manifest" href="manifest.webmanifest">
@@ -14,6 +15,11 @@
 </head>
 <body data-view="wait">
 <main>
+	<section id="wait" class="card">
+		<h1>Linux in this tab</h1>
+		<p>The page needs more time than usual. If nothing comes, load it again. If that does not help, the site has a fault now: try again later.</p>
+	</section>
+
 	<section id="front" class="card">
 		<h1>Linux in this tab</h1>
 		<p class="lead"><span id="title">Debian</span>, complete. It runs in the browser and changes nothing else on this PC.</p>
@@ -37,7 +43,7 @@
 	<section id="problem" class="card" role="alert">
 		<h1 id="problem-title">Linux cannot start here yet</h1>
 		<div id="problem-list"></div>
-		<p class="row"><button id="again" class="main">Try again</button> <button id="problem-save" class="plain" hidden>Save to a file</button> <button id="problem-erase" class="plain" hidden>Erase and start new</button></p>
+		<p class="row"><button id="again" class="main">Try again</button> <button id="problem-save" class="plain" hidden>Save to a file</button> <button id="problem-erase" class="plain" hidden>Erase and start new</button> <button id="problem-open" class="plain" hidden>Open a saved Linux</button></p>
 		<details id="problem-more"><summary>Details for a report</summary><pre id="problem-log"></pre></details>
 	</section>
 
@@ -78,13 +84,14 @@
 	<p id="more-about" class="quiet"></p>
 	<ul class="menu">
 		<li><button data-do="save">Save to a file</button><span>All files and programs, as one file.</span></li>
-		<li><button data-do="open">Open a saved Linux</button><span>It replaces the Linux of this browser.</span></li>
+		<li><button data-do="open">Open a saved Linux</button><span>As another Linux in this browser. This one stays.</span></li>
 		<li><button data-do="relay">Internet settings</button><span>How Linux gets to the internet.</span></li>
 		<li><button data-do="memory">Memory</button><span>More of it for large programs.</span></li>
 		<li><button data-do="restart">Restart Linux</button><span>Programs that run end. Files stay.</span></li>
 		<li><button data-do="install" hidden>Install as an app</button><span hidden>Linux gets a window of its own.</span></li>
 		<li><button data-do="erase" class="danger">Erase and start new</button><span>Deletes this Linux with all its files.</span></li>
 	</ul>
+	<div id="others" hidden><h3>Other Linux machines in this browser</h3><ul id="others-list" class="menu"></ul></div>
 	<p class="row"><button value="close" class="plain">Close</button></p>
 </dialog>
 
@@ -110,7 +117,7 @@
 <dialog id="d-save">
 	<h2>Save Linux to a file</h2>
 	<ul class="choices">
-		<li><label><input type="radio" name="save" id="save-whole"> With the whole system, <span id="save-whole-size"></span></label><p class="quiet">The file opens on any site of this Linux, also in some years.</p><p class="quiet" id="save-wait">Not all of the system is in this browser yet. This choice comes when it is.</p></li>
+		<li><label><input type="radio" name="save" id="save-whole"> With the whole system, <span id="save-whole-size"></span></label><p class="quiet">The file has the base system too. It opens on any site of bunix that offers this kind of Linux, also when this version is gone.</p><p class="quiet" id="save-wait">Not all of the system is in this browser yet. This choice comes when it is.</p></li>
 		<li><label><input type="radio" name="save" id="save-small"> Only my files and programs, <span id="save-small-size"></span></label><p class="quiet">The site that opens it must still have this version of the system.</p></li>
 	</ul>
 	<p class="row"><button id="save-ok" class="main">Save</button> <button value="close" class="plain">Cancel</button></p>

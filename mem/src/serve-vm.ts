@@ -5,7 +5,7 @@
 
 import { CodedError, faultOf, SDK_STOPPED, type Fault } from "./codes.ts";
 import { PROTOCOL } from "./protocol.ts";
-import { ResumeError, Vm, type VmConfig, type VmHooks } from "./vm.ts";
+import { b64, ResumeError, Vm, type VmConfig, type VmHooks } from "./vm.ts";
 
 /** A program of the guest, as the SDK's exec() takes it. */
 export interface Program {
@@ -26,14 +26,25 @@ export type ToVm =
 	| { t: "write"; data: Uint8Array }
 	| { t: "resize"; cols: number; rows: number }
 	| { t: "call"; id: number; op: string; arg?: unknown }
-	| { t: "cancel" };
+	| { t: "cancel" }
+	/** The page ends: save now, and put 1 (saved) or 2 (not saved) in `done`. No answer comes, and the guest stands still. */
+	| { t: "save-now"; done: Int32Array; page: PageNote }
+	/** The page did not end: the guest goes on. */
+	| { t: "go-on" };
+
+/** What a save keeps for the page: its text, and how many bytes of the console it had then. */
+export interface PageNote {
+	text: string;
+	seen: number;
+}
 
 export type FromVm =
 	| { t: "out"; data: Uint8Array }
 	| { t: "log"; msg: string }
 	| { t: "boot"; ok: true; report: Vm["report"] }
 	| { t: "boot"; ok: false; resume: boolean; error: Fault }
-	| { t: "user" }
+	/** The program of the guest answers, or it does not start. */
+	| { t: "user"; error?: Fault }
 	/** From a hook, for the page's own code. */
 	| { t: "note"; note: unknown }
 	/** `saved`: the end that release() asked for. */
@@ -44,6 +55,8 @@ const scope = globalThis as unknown as {
 	postMessage(m: FromVm, transfer?: Transferable[]): void;
 	onmessage: ((e: MessageEvent<ToVm>) => void) | null;
 };
+/** Bytes of the console that a save can have after the text of the page. */
+const TAIL = 65536;
 const post = (m: FromVm, transfer: Transferable[] = []) => scope.postMessage(m, transfer);
 
 /** Tell the page something that is not in FromVm. */
@@ -53,11 +66,31 @@ export const note = (n: unknown): void => post({ t: "note", note: n });
 export function serveVm(hooks: WorkerHooks = {}): void {
 	let vm: Vm | null = null;
 	let cancel = new AbortController();
+	/** The newest output of the console, and the count of all bytes. The page can be some lines behind when it is saved. */
+	let tail = new Uint8Array(0), sent = 0;
+	const keepTail = (b: Uint8Array) => {
+		const all = new Uint8Array(tail.length + b.length);
+		all.set(tail);
+		all.set(b, tail.length);
+		tail = all.subarray(Math.max(0, all.length - TAIL));
+		sent += b.length;
+	};
+	const pageState = (n?: PageNote) => (n ? () => ({ text: n.text, tail: b64(tail.subarray(Math.max(0, tail.length - Math.max(0, sent - n.seen)))) }) : undefined);
+	/** The save that runs now. */
+	let saving: Promise<unknown> = Promise.resolve();
+	const freeze = (o: { keepCaches?: boolean; page?: PageNote } = {}) => {
+		cancel = new AbortController();
+		const p = vm!.freeze(cancel.signal, o.keepCaches, pageState(o.page));
+		saving = p.catch(() => {});
+		return p;
+	};
 
 	async function boot(cfg: VmConfig, port: MessagePort | null): Promise<void> {
 		try {
 			vm = await Vm.start(cfg, port, (msg) => post({ t: "log", msg }), (b) => {
 				const data = b.slice();
+				keepTail(data);
+				if (vm) vm.traffic += data.length;
 				post({ t: "out", data }, [data.buffer]);
 			}, hooks);
 		} catch (e) {
@@ -69,20 +102,20 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 			if (!saved) vm!.close();
 			post({ t: "exit", code: x.code, reason: x.reason, kind: x.kind, saved });
 		});
-		await vm.startAgent().then(() => post({ t: "user" }), (e) => post({ t: "log", msg: `guest agent: ${faultOf(e).detail}` }));
+		await vm.startAgent().then(() => post({ t: "user" }), (e) => post({ t: "user", error: faultOf(e) }));
 	}
 
 	async function call(op: string, arg: unknown): Promise<unknown> {
 		if (!vm) throw new CodedError("state", "the machine did not start");
 		switch (op) {
 			case "stats": return vm.stats();
-			case "freeze":
-				cancel = new AbortController();
-				return vm.freeze(cancel.signal, (arg as { keepCaches?: boolean } | undefined)?.keepCaches);
+			case "freeze": return freeze(arg as { keepCaches?: boolean; page?: PageNote } | undefined);
 			case "thaw": return vm.thaw();
 			case "release": return vm.release();
 			case "sync": return vm.kernel.sync();
 			case "fetch-rest": return vm.fetchRest();
+			case "trace": return vm.image?.trace;
+			case "packs": return vm.kernel.addPacks(arg as WebAssembly.Module[]);
 			case "exec": {
 				const { kernel } = vm, p: Program = typeof arg === "string" ? { file: "/bin/sh", args: ["-c", arg] } : arg as Program;
 				return vm.session(() => kernel.exec(p.file, p.args ?? [], { user: p.user ?? "root", timeout: p.timeout }));
@@ -97,9 +130,25 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 			case "boot":
 				if (m.protocol !== PROTOCOL) return post({ t: "boot", ok: false, resume: false, error: { code: "protocol", detail: `the page speaks ${m.protocol}, this release ${PROTOCOL}` } });
 				return void boot(m.cfg, m.port);
-			case "write": return vm?.kernel.write(m.data);
+			case "write":
+				if (!vm) return;
+				vm.traffic += m.data.length;
+				return vm.kernel.write(m.data);
 			case "resize": return vm?.kernel.resize(m.cols, m.rows);
 			case "cancel": return cancel.abort(new CodedError("save-cancelled", "the page asked for the machine"));
+			case "save-now": {
+				const end = (n: number) => {
+					Atomics.store(m.done, 0, n);
+					Atomics.notify(m.done, 0);
+				};
+				// The save that runs now is as good, if it does not fail.
+				return void saving.then(async () => {
+					if (!vm) return end(2);
+					if (!vm.frozen && !vm.asSaved) await freeze({ page: m.page });
+					end(1);
+				}).catch(() => end(2));
+			}
+			case "go-on": return void saving.then(() => { if (vm?.frozen) vm.thaw(); });
 			case "call":
 				call(m.op, m.arg).then((value) => post({ t: "reply", id: m.id, value }), (e) => post({ t: "reply", id: m.id, error: faultOf(e) }));
 		}

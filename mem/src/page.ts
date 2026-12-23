@@ -15,6 +15,7 @@ const dec = new TextDecoder();
 const options = (): MachineOptions => ({
 	kernelId: q.get("kernel") ?? "test",
 	abi: q.get("abi") ?? "test",
+	agent: { file: "/usr/lib/podos/guest", args: ["serve"] },
 	dir: "bunix/machine",
 	image: { url: image, sha256: image, size, dir: "bunix/image", ramMiB: num("ram", 16) },
 	data: { name: "bunix-data", sizeMiB: num("disk", 2048) },

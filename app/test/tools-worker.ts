@@ -22,14 +22,14 @@ const root = async () => await storageRoot(BUCKET) as unknown as FileSystemDirec
 
 /** Remove all machines. */
 async function remove(): Promise<void> {
-	await (await root()).removeEntry("machines", { recursive: true }).catch((e) => { if ((e as Error).name !== "NotFoundError") throw e; });
+	await (await root()).removeEntry("machines-2", { recursive: true }).catch((e) => { if ((e as Error).name !== "NotFoundError") throw e; });
 }
 
 /** Send the files of all machines. The server puts them together in this order. */
 async function dump(to: string): Promise<{ name: string; size: number }[]> {
 	const list = [];
 	for await (const [name, h] of files(await root())) {
-		if (!name.startsWith("machines/")) continue;
+		if (!name.startsWith("machines-2/")) continue;
 		const f = await h.getFile();
 		list.push({ name, size: f.size });
 		for (let i = 0; i < f.size; i += 4 << 20) await fetch(to, { method: "POST", body: await f.slice(i, i + (4 << 20)).arrayBuffer() });

@@ -175,6 +175,50 @@ await main({
 		x.eq(await t.must("cat /home/user/recovered"), "kept", "the machine runs with the repaired kernel");
 	} },
 
+	/** An already-running guest can hide a missing codec until the next cold start. */
+	runtime: { async run(x) {
+		let t = await x.first();
+		await t.waitRunning();
+		await t.must("echo restored >/home/user/runtime-check; sync");
+		await wait(async () => await offline(t) === "ready", "the first offline copy", 180_000);
+		const { system } = readSite(x.s.dir), key = new URL(`c/${system.runtime}/codec.wasm`, x.s.url).href;
+		const original = await t.p.evaluate(async (key) => {
+			const cache = await caches.open("bunix-parts"), r = await cache.match(key);
+			if (!r) throw new Error("the codec was not kept");
+			const bytes = Array.from(new Uint8Array(await r.arrayBuffer()));
+			await cache.put(key, new Response(new Uint8Array(0), { headers: { "content-type": "application/wasm" } }));
+			return bytes;
+		}, key);
+		const cdp = await t.p.context().newCDPSession(t.p);
+		await cdp.send("Network.enable");
+		await cdp.send("Network.clearBrowserCache");
+		await x.b.ctx.setOffline(true);
+		x.s.down = true;
+		const check = `(() => {
+			const s = bunix.session, kept = bunix.offline.keep(bunix.content, s.release, s.system);
+			bunix.offline.stats(s.machine.stats);
+			return kept;
+		})()`;
+		await t.p.evaluate(`void ${check}`);
+		await wait(() => t.p.evaluate("bunix.offline.state.waits || bunix.offline.state.ready"), "the fresh runtime check");
+		x.eq(await t.p.evaluate("bunix.offline.state.ready"), false, "an empty codec prevents an offline promise");
+		await t.p.evaluate(async ({ key, bytes }) => {
+			const cache = await caches.open("bunix-parts");
+			await cache.put(key, new Response(Uint8Array.from(bytes), { headers: { "content-type": "application/wasm" } }));
+		}, { key, bytes: original });
+		x.eq(await t.p.evaluate(check), true, "the original bytes pass the offline check");
+		x.eq(await t.p.evaluate("bunix.offline.state.ready"), true, "the complete copy is ready");
+		await t.p.evaluate("bunix.session.powerOff()");
+		await wait(() => t.p.evaluate("bunix.session.state === 'off'"), "a clean shutdown");
+		await x.b.close();
+		await x.browser();
+		await x.b.ctx.addInitScript("globalThis.bunixTest = { session: { cold: true, machine: { fresh: true, noSource: true } } }");
+		await x.b.ctx.setOffline(true);
+		t = await x.tab();
+		x.eq((await t.waitRunning()).how, "booted", "cold start without HTTP or a memory save");
+		x.eq(await t.must("cat /home/user/runtime-check"), "restored", "the guest file after a cold offline start");
+	} },
+
 	/** A later visit has the kernel in site storage even after the HTTP cache is cleared. */
 	kept: { async run(x) {
 		const { system } = readSite(x.s.dir), kernel = `/c/${system.kernel}/unkernel.wasm`;

@@ -297,7 +297,7 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 				} catch (error) {
 					if (dead) return null;
 					// A stream can fail with no error at all, and null means that all is well.
-					const broken = (error as Error | undefined) ?? new NetError("ECONNRESET", "the body stopped");
+					const broken = error instanceof Error ? error : new NetError("ECONNRESET", "the body stopped");
 					const can = total > 0 && !request.range && packed(request.path) && tries < TRIES;
 					options.log?.(`[net] ${got.source.base}: a body stopped at ${done} bytes${can ? ", goes on" : ""}`);
 					if (!can) return broken;

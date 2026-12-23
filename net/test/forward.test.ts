@@ -418,3 +418,13 @@ test("a guest that ends its upload while it takes the last answer does not wait 
 	mock.timers.tick(15_000);
 	assert.deepEqual(log, ["open", "no-half-close"]);
 });
+
+test("a lost link is heard with no credit left, also when only the socket says so", async () => {
+	const { log, channel, relay } = await raw(1000);
+	void relay.stream(1);
+	await ticks(5);
+	channel.end();
+	relay.lose(true);
+	await ticks(5);
+	assert.deepEqual(log, ["open", "relay-lost"]);
+});

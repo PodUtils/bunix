@@ -286,11 +286,13 @@ test("a stopped download does not go on at another URL behind a redirect", async
 });
 
 test("a body that fails without a reason has no good end", async () => {
-	const { backend } = inner(), net = directFetch(backend, sources, { fetch: async () => new Response(new ReadableStream({ pull(c) { c.enqueue(new Uint8Array(3)); c.error(); } })) });
-	const [ip] = await net.lookup("pkg.example"), guest = new Guest();
-	net.connect({ host: ip!, port: 80 }, guest).write(get("/x.html"));
-	await ticks(5);
-	assert.ok(guest.error && !guest.text.endsWith("0\r\n\r\n"), guest.log.join(" "));
+	for (const reason of [undefined, null, false, 0, ""]) {
+		const { backend } = inner(), net = directFetch(backend, sources, { fetch: async () => new Response(new ReadableStream({ pull(c) { c.enqueue(new Uint8Array(3)); c.error(reason); } })) });
+		const [ip] = await net.lookup("pkg.example"), guest = new Guest();
+		net.connect({ host: ip!, port: 80 }, guest).write(get("/x.html"));
+		await ticks(5);
+		assert.ok(guest.error && !guest.text.endsWith("0\r\n\r\n"), `${String(reason)}: ${guest.log.join(" ")}`);
+	}
 });
 
 test("a second request waits for the first answer, so none goes out twice", async () => {

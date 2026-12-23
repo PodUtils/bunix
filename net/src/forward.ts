@@ -169,7 +169,11 @@ class Stream implements Channel {
 			closed = true;
 			this.#more?.();
 		};
-		socket.closed.then(seen, seen);
+		socket.closed.then(seen, () => {
+			seen();
+			// A read that waits must end too, whatever the readable side says.
+			reader.cancel().catch(() => {});
+		});
 		try {
 			while (!this.over) {
 				while (this.#room <= 0 && !this.over && !closed) await new Promise<void>((resolve) => { this.#more = resolve; });

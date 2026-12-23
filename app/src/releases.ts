@@ -80,3 +80,6 @@ export function releaseWith(image: Pick<Named, "digest" | "bytes" | "chunks" | "
 	const release: Release = { ...newest, system, systems: { [system]: s }, parts: Object.fromEntries(partsOf(s).map((d) => [d, d === digest ? own : newest.parts[d]!])) };
 	return usable(release, system);
 }
+
+/** The cache with the small files of a build, without the number of the build. Registrations on one origin share the storage of caches. */
+export const shellCache = (scope: string): string => `bunix-site:${encodeURIComponent(scope)}:`;

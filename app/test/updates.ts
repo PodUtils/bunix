@@ -74,14 +74,14 @@ await main({
 		let wrong = 1;
 		x.s.options.first = (_, res, path) => path === "/site.json" && wrong-- > 0 && !!res.writeHead(200, { "content-type": "application/json", "cache-control": "no-cache" }).end(other);
 		let t = await x.tab();
-		await t.waitView("front");
+		await wait(async () => await t.view().catch(() => "") === "front", "the first page after one more load");
 		x.eq(await build(t), site.build, "the build after one wrong answer");
 		await x.b.close();
 		rmSync(x.dir, { recursive: true });
 		await x.browser();
 		wrong = 1000;
 		t = await x.tab();
-		await wait(async () => await t.view() === "problem", "the page says what is wrong", 20_000);
+		await wait(async () => await t.view().catch(() => "") === "problem", "the page says what is wrong", 20_000);
 		x.match(await t.p.textContent("#problem"), /Load the page again/);
 	} },
 
@@ -131,11 +131,11 @@ await main({
 		text = '{"relay":"wss://relay.example/"}';
 		await t.p.reload();
 		await t.waitView("front");
-		x.eq(await t.p.evaluate("bunix.config.relay"), "wss://relay.example/", "the new relay");
+		x.eq(await t.p.evaluate("bunix.relay"), ["wss://relay.example/"], "the new relay");
 		x.s.down = true;
 		await t.p.reload();
 		await wait(async () => ["problem", "front"].includes(await t.view()), "the page without a site");
-		x.eq(await t.p.evaluate("bunix.config.relay"), "wss://relay.example/", "the relay without internet");
+		x.eq(await t.p.evaluate("bunix.relay"), ["wss://relay.example/"], "the relay without internet");
 	} },
 
 	/** The page runs no script that is not a file of the site. The other tests turn this rule off, because their tool needs eval(). */

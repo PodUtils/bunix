@@ -5,7 +5,8 @@
 //   node app/test/storage/storage.ts [CASE...]
 
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Chrome, profile, PROMPT, sleep, Tab, TestSite } from "../site.ts";
@@ -209,11 +210,45 @@ const FOLDER: Record<string, (c: Ctx) => Promise<void>> = {
 		await sleep(1500);
 		assert.equal(await c.t.must("cat /home/user/PC/Work/f"), "before");
 		// Not by a pattern that also fits this shell.
-		await c.t.must("pkill -f '[e]xec 5>>log' || true");
-		await sleep(500);
+		assert.equal(await page(c.t, "bunix.storage.dropFolder(bunix.storage.choice.folders[0].id).then(() => 'gone', (e) => e.code)"), "device-busy", "a program uses the folder");
+		assert.equal(await c.t.must("cat /home/user/PC/Work/f"), "before", "the folder stays");
+		// Its "sleep 1" also uses the folder.
+		await c.t.must("pkill -f '[e]xec 5>>log' || true; sleep 1.2");
 		await page(c.t, "bunix.storage.dropFolder(bunix.storage.choice.folders[0].id)");
 		assert.equal(await c.t.must("mount | grep -c PC/Work || true"), "0");
 		assert.ok(existsSync(join(c.pc, "f")));
+	},
+	/** The browser is killed while Linux writes. On the PC each file is the old one or the new one, never a part, and what Linux heard as done is there. */
+	async "folder-kill"(c) {
+		const sum = (b: Buffer) => createHash("sha256").update(b).digest("hex"), old = randomBytes(30 * MiB);
+		writeFileSync(join(c.pc, "big"), old);
+		writeFileSync(join(c.pc, "log"), "first\n");
+		await add(c.t, c.b, c.pc);
+		const seen: string[] = [];
+		for (let round = 0; round < 6; round++) {
+			if (round) await c.again();
+			const w = "/home/user/PC/Work";
+			// Done for Linux: closed, or moved over another file, or synced.
+			await c.t.must(`cd ${w}; echo r${round} > small; echo r${round} > small.new && mv small.new over; echo line${round} >> log; printf r${round} | dd of=synced conv=fsync status=none`, "user");
+			const now = readFileSync(join(c.pc, "big"));
+			// A write over a large file, in three ways, that is cut somewhere.
+			const how = [`cat /tmp/new > ${w}/big`, `cp /tmp/new ${w}/big.tmp && mv ${w}/big.tmp ${w}/big`, `dd if=/tmp/new of=${w}/big bs=64k conv=notrunc status=none`][round % 3]!;
+			const want = await c.t.must("head -c 31000000 /dev/urandom > /tmp/new; sha256sum < /tmp/new | cut -d' ' -f1", "user");
+			void c.t.sh(how, "user").catch(() => {});
+			await sleep(60 + round * 170);
+			killBrowser(c.dir);
+			await sleep(700);
+			for (const [name, text] of [["small", `r${round}\n`], ["over", `r${round}\n`], ["synced", `r${round}`]] as const) assert.equal(readFileSync(join(c.pc, name), "utf8"), text, `${name} in round ${round}`);
+			assert.equal(readFileSync(join(c.pc, "log"), "utf8"), `first\n${Array.from({ length: round + 1 }, (_, i) => `line${i}\n`).join("")}`);
+			const big = readFileSync(join(c.pc, "big")), is = sum(big) === sum(now) ? "old" : sum(big) === want ? "new" : "MIXED";
+			seen.push(is);
+			// notrunc writes a part of the new content over the old one, so a state between them is right there: a prefix of the new one.
+			if (is === "MIXED") {
+				assert.equal(round % 3, 2, `big is a mix of ${big.length} bytes in round ${round}`);
+				assert.ok(big.length >= now.length, "no byte of the old file is lost");
+			}
+		}
+		c.say(`big after each kill: ${seen.join(", ")}; files on the PC: ${readdirSync(c.pc).join(" ")}`);
 	},
 	async copy(c) {
 		await drop(c.b, c.t.p, c.disk);
@@ -228,6 +263,10 @@ const FOLDER: Record<string, (c: Ctx) => Promise<void>> = {
 		assert.ok(n1.bytes < 2 * MiB && n1.saved > n0.saved);
 	},
 };
+/** End the browser with this profile as a crash does. */
+function killBrowser(dir: string): void {
+	for (const l of execFileSync("ps", ["-eo", "pid=,args="], { encoding: "utf8" }).split("\n")) if (l.includes(`--user-data-dir=${dir}`) && !l.includes("--type=")) process.kill(Number(l.trim().split(" ")[0]), "SIGKILL");
+}
 type CopyNote = { state: string; saved: number; bytes: number; ms: number; error?: { message: string } };
 const state = (c: Ctx) => page<CopyNote>(c.t, "bunix.storage.notes.get('copy')");
 async function wait(c: Ctx, want: string, after: number): Promise<CopyNote> {
@@ -266,7 +305,7 @@ for (const [name, run] of Object.entries(CASES)) {
 		await c.t.waitText(PROMPT);
 	};
 	c.again = async () => {
-		await c.b.close();
+		await c.b.close().catch(() => {});
 		await open(false);
 	};
 	try {

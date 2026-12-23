@@ -250,8 +250,10 @@ export class MachineStorage {
 		if (!f) return;
 		await f.fs.sync();
 		const m = this.#vm?.kernel.mounts.get(this.#path(f.o));
-		// EBUSY: a program in Linux uses the folder. Then it stays.
-		await m?.unmount();
+		await m?.unmount().catch((e: Error) => {
+			// The folder stays, and the user can close the program.
+			throw /busy/i.test(e.message) ? new CodedError("device-busy", e.message) : e;
+		});
 		this.#folders.delete(id);
 	}
 

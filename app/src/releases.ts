@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: 0BSD
+// The releases that the site publishes, and which of them a disk needs.
+//
+// A saved file or a copy in a folder names only the image that its disk lies
+// on. All that steers the page and the kernel comes from here: the kernel,
+// the scripts, the command line, the guest program, the hashes of the image.
+// So nobody but the site can choose them.
+
+import { PROTOCOL } from "../../mem/src/protocol.ts";
+import { CodedError } from "../../mem/src/codes.ts";
+import type { Content } from "./content.ts";
+import type { About } from "./envelope.ts";
+import { isDigest, onImage, partsOf, pieceName, type Digest, type Named, type Part, type Release, type System } from "./release.ts";
+
+/** releases.json. The build writes the first one, and each publishing adds to it (deploy/). */
+export interface Published {
+	format: 1;
+	/** All releases that were ever public, the newest first. */
+	releases: Digest[];
+	/** The builds of the page whose scripts are still there. */
+	builds: string[];
+	/** For each image: the newest release that has it. */
+	images: Record<Digest, Digest>;
+}
+
+/** The release of a machine that comes from outside, and its system in it. */
+export interface Fit {
+	release: Release;
+	system: string;
+}
+
+/** The name of the system with this image. */
+const systemOf = (r: Release, image: Digest): string | undefined => Object.keys(r.systems).find((id) => r.systems[id]!.image === image);
+
+/** The kernel of the site under this system. Null: the page cannot run it. */
+function usable(release: Release, system: string): Fit | null {
+	return release.systems[system]!.protocol === PROTOCOL ? { release, system } : null;
+}
+
+/** The newest release whose image this disk lies on, with the kernel of the site now. Null: the site does not know the image. */
+export async function releaseFor(about: Pick<About, "image">, newest: Release, content: Content): Promise<Fit | null> {
+	const { image } = about, now = systemOf(newest, image);
+	if (now) return usable(newest, now);
+	const list = await content.top<Published>("releases.json").catch(() => null), name = list?.images && Object.hasOwn(list.images, image) ? list.images[image] : null;
+	if (!isDigest(name) || !list!.releases.includes(name)) return null;
+	const old = await content.release(name), system = systemOf(old, image);
+	return system ? usable(onImage(newest, old, system), system) : null;
+}
+
+/** Bytes of a piece in the names of the files. The site does not have these files. */
+const PIECE = 1 << 20;
+
+/**
+ * A release for an image that the site does not know and that a file brings.
+ * The image is data for the guest, and `image` has what the page computed
+ * from its bytes. All else is that of the newest release, so Linux starts
+ * cold from its disk.
+ */
+export function releaseWith(image: Pick<Named, "digest" | "bytes" | "chunks" | "tree">, about: Pick<About, "system">, newest: Release): Fit {
+	const { digest, bytes, chunks, tree } = image, { system } = about;
+	if (!Object.hasOwn(newest.systems, system)) throw new CodedError("content-missing", `the site has no system ${system}`);
+	const files = Array.from({ length: Math.ceil(bytes / PIECE) }, (_, i) => pieceName(i, PIECE)), own: Part = { role: "image", need: "offline", bytes, files, piece: PIECE, chunks, tree };
+	const s: System = { ...newest.systems[system]!, image: digest, golden: null, packs: [] };
+	const release: Release = { ...newest, system, systems: { [system]: s }, parts: Object.fromEntries(partsOf(s).map((d) => [d, d === digest ? own : newest.parts[d]!])) };
+	return { release, system };
+}

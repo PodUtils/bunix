@@ -5,14 +5,12 @@
 import { DiskControl } from "../../disk/src/control.ts";
 import type { App } from "./main.ts";
 import type { Session } from "./session.ts";
-import { faultOf, type Code } from "../../mem/src/codes.ts";
-import { Claim } from "./claim.ts";
-import type { Head, SaveOrder } from "./envelope.ts";
-import { newId } from "../../disk/src/machine.ts";
-import { diskRef, lockName } from "./machines.ts";
-import { onImage, part, type Release } from "./release.ts";
-import { getNote, onFiles, saveFile, setNote } from "./store.ts";
-import { ask, dialog, dropNotice, el, notice, pickFile, show } from "./ui.ts";
+import { faultOf } from "../../mem/src/codes.ts";
+import { openSaved, saveMachine } from "./files.ts";
+import { diskRef } from "./machines.ts";
+import { part, type Release } from "./release.ts";
+import { getNote, setNote } from "./store.ts";
+import { ask, dialog, dropNotice, el, notice, show } from "./ui.ts";
 import { noRelayText, say, size, words } from "./words.ts";
 
 export type Do = "save" | "open" | "relay" | "memory" | "restart" | "install" | "erase" | "off";
@@ -132,80 +130,12 @@ export class Menu {
 		await e?.prompt();
 	}
 
-	async _save(): Promise<void> {
-		const { app } = this, s = app.session, stats = s?.machine?.stats;
-		if (!s || !stats) return;
-		const { release, system, record } = s, image = part(release, system.image), d = dialog("d-save"), whole = el<HTMLInputElement>("save-whole");
-		el("save-small-size").textContent = size(stats.dataBytes);
-		el("save-whole-size").textContent = size(stats.dataBytes + image.bytes);
-		whole.disabled = !stats.offline;
-		whole.checked = stats.offline;
-		el<HTMLInputElement>("save-small").checked = !stats.offline;
-		el("save-wait").hidden = stats.offline;
-		const yes = await new Promise<boolean>((r) => {
-			el("save-ok").onclick = () => d.close("yes");
-			d.onclose = () => r(d.returnValue === "yes");
-			d.returnValue = "";
-			d.showModal();
-		});
-		if (!yes) return;
-		const bar = (e: Event) => {
-			const { done, all } = (e as CustomEvent<{ done: number; all: number }>).detail;
-			notice("save", `${words.saving} ${size(done)} of ${size(all)}.`, [], "");
-		};
-		s.addEventListener("saving", bar);
-		try {
-			const now = Date.now(), head: SaveOrder["head"] = { saved: now, machine: { id: record.id, created: record.created, memoryMiB: record.memoryMiB }, system: record.system, release };
-			const done = await saveFile(`linux-${new Date(now).toISOString().slice(0, 10)}.bunix`, (to) => s.saveTo({ to, head, whole: whole.checked }), stats.dataBytes + (whole.checked ? image.bytes : 0));
-			if (done) notice("save", words.saved);
-			else dropNotice("save");
-		} catch (e) {
-			dropNotice("save");
-			throw e;
-		} finally {
-			s.removeEventListener("saving", bar);
-		}
+	_save(): Promise<void> {
+		return saveMachine(this.app);
 	}
 
-	/** Open a saved Linux as another machine. The one that is here is saved, and it stays. */
-	async _open(): Promise<void> {
-		const { app } = this, file = await pickFile();
-		if (!file) return;
-		const { session: old } = app;
-		const tell = (text: string, end = false) => (old ? notice("open", text, [], end ? undefined : "") : el("warnings").replaceChildren(document.createTextNode(text)));
-		let made: { id: string; claim: Claim | null } | null = null;
-		try {
-			const r = await onFiles(app.base, { t: "look", file });
-			if (r.t !== "looked") return;
-			const { head } = r, site = app.newest ??= await app.content.release(app.site.release), release = onImage(site, head.release, head.system);
-			const s = release.systems[head.system]!, image = part(release, s.image);
-			// The kernel and the scripts are those of the site. For another processor it has none.
-			if (!site.parts[s.kernel] || !site.parts[s.runtime]) return tell(words.missingParts, true);
-			// Its desktop is a program for the page.
-			if (s.desktop && !site.parts[s.desktop.part]) s.desktop = null;
-			const codec = await app.content.bytes(part(release, s.runtime), "codec.wasm");
-			// Without the image in the file, it is on this disk or on the site.
-			if (!("image" in head.sections[0]!)) {
-				const has = await onFiles(app.base, { t: "has", image, codec });
-				if (!(has.t === "has" && has.yes) && !(await app.content.reachable(image))) return tell(words.missingParts, true);
-			}
-			const id = newId();
-			made = { id, claim: await Claim.take(lockName(id), app.leave, app.lost) };
-			await app.machines.create({ id, release, system: head.system, memoryMiB: head.machine.memoryMiB, parent: { machine: head.machine.id, saved: head.saved } });
-			await onFiles(app.base, { t: "write", file, to: id, codec }, (done, all) => tell(`${words.opening} ${size(done)} of ${size(all)}.`));
-		} catch (e) {
-			// The one that is here was not touched, and it still runs.
-			made?.claim?.release();
-			if (made) await app.machines.remove(made.id).catch(() => {});
-			const f = faultOf(e), own: Partial<Record<Code, string>> = { "disk-other": words.otherDisk, "disk-full": words.noRoomFile, "protocol": words.newerFile, "disk-unsupported": words.newerFile, "content-offline": words.offline };
-			app.note(`open: ${f.code}: ${f.detail}`);
-			return tell(own[f.code] ?? words.badFile, true);
-		}
-		dropNotice("open");
-		const { claim } = app;
-		await old?.leave();
-		claim?.release();
-		await app.show(made.id, made.claim, words.opens);
+	_open(): Promise<void> {
+		return openSaved(this.app);
 	}
 
 	async _erase(): Promise<void> {

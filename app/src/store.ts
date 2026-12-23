@@ -7,7 +7,7 @@
 // (machines.ts), not here.
 
 import { asError, CodedError } from "../../mem/src/codes.ts";
-import type { FilesOrder, FilesReport } from "./files-worker.ts";
+import type { FilesAnswer, FilesOrder, FilesReport } from "./files-worker.ts";
 
 export interface Notes {
 	/** Wisp servers that the user set; null: those of the site. */
@@ -37,7 +37,7 @@ export function setNote<K extends keyof Notes>(k: K, v: Notes[K]): void {
 }
 
 /** Run one order of files-worker.ts. */
-export function onFiles(base: string, o: FilesOrder, onProgress: (done: number, all: number) => void = () => {}): Promise<Exclude<FilesReport, { t: "progress" | "error" }>> {
+export function onFiles<T extends FilesOrder["t"]>(base: string, o: FilesOrder & { t: T }, onProgress: (done: number, all: number) => void = () => {}): Promise<FilesAnswer[T]> {
 	return new Promise((resolve, reject) => {
 		const w = new Worker(new URL("files-worker.js", base), { type: "module", name: "files" });
 		w.onerror = (e) => {
@@ -48,7 +48,7 @@ export function onFiles(base: string, o: FilesOrder, onProgress: (done: number, 
 			if (m.t === "progress") return onProgress(m.done, m.all);
 			w.terminate();
 			if (m.t === "error") reject(asError(m.error));
-			else resolve(m);
+			else resolve(m.answer as FilesAnswer[T]);
 		};
 		w.postMessage(o);
 	});

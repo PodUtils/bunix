@@ -244,6 +244,17 @@ await main({
 		x.ok(await counter(t) >= n, "the program went on");
 		x.eq(await t.must(RUNNING), "running", "systemd");
 
+		// A save that needs more time than a page gets: the browser asks, and the save comes to its end meanwhile.
+		x.eq(x.b.asked, 0, "questions of the browser before");
+		await t.type("Y=late; echo typed");
+		await t.waitText(/\ntyped\n/);
+		await t.p.evaluate("(() => { const m = bunix.session.machine, now = m.saveNow.bind(m); let n = 0; m.saveNow = (ms) => (n++ ? now(ms) : (now(0), false)); })()");
+		await t.p.reload();
+		r = await t.waitRunning();
+		x.eq([x.b.asked, r.how], [1, "resumed"], "after one question");
+		await t.type("echo $Y");
+		await t.waitText(/\nlate\n/);
+
 		// A damaged snapshot: a cold boot from the disk, and no question.
 		await t.must("echo on-disk >/home/user/d; sync");
 		await t.p.evaluate("bunix.session.sleep()");

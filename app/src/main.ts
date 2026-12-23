@@ -15,6 +15,7 @@ import { alone, Claim, holds, KeptError } from "./claim.ts";
 import { BUCKET, Content, silentMs } from "./content.ts";
 import { DesktopSlot } from "./desktop.ts";
 import { pageHost } from "./host.ts";
+import { saveAtTheEnd } from "./leaving.ts";
 import { Look } from "./look.ts";
 import { isId, lockName, Machines, names, type MachineRecord } from "./machines.ts";
 import { Menu } from "./menu.ts";
@@ -483,17 +484,7 @@ el("cover").onclick = () => {
 	app.screen?.focus();
 };
 el("again").onclick = () => (app.claim && app.record?.state === "ready" ? run(app.start()) : location.assign(app.page));
-// The tab closes, or the page loads again. The machine is saved here, and the next visit goes on at this moment. A
-// browser waits about 1 s for the first event and 0.5 s for the second one.
-addEventListener("beforeunload", () => {
-	const s = app.session;
-	if (s?.saveNow(900) === undefined) return;
-	// Another tab of the window asked a question, and the user stays.
-	setTimeout(() => s.machine?.goOn(), 1500);
-});
-addEventListener("pagehide", () => app.session?.saveNow(450));
-// The browser kept the page, and the user comes back to it.
-addEventListener("pageshow", (e) => { if (e.persisted) app.session?.machine?.goOn(); });
+saveAtTheEnd(() => app.session);
 app.load().catch((e: Error) => {
 	app.note(e.stack ?? String(e));
 	app.fail(faultOf(e));

@@ -89,7 +89,7 @@ for (const way of ways) {
 	const dir = profile(`again-${way}`), s = await new TestSite().start(), headless = way !== "window", quiet = Number(values.quiet ?? (way === "kill" ? 8 : 0));
 	let b = await Chrome.launch(dir, { headless }), t = await Tab.open(b, s);
 	const times: number[] = [], stood: number[] = [], why: Record<string, number> = {};
-	let good = 0;
+	let good = 0, asked = 0;
 	try {
 		await t.waitView("setup");
 		await t.p.evaluate("void bunix.first()");
@@ -115,6 +115,7 @@ for (const way of ways) {
 				else b.kill("browser");
 				await b.gone();
 				await b.close().catch(() => {});
+				asked += b.asked;
 				b = await Chrome.launch(dir, { headless });
 			}
 			const t0 = Date.now();
@@ -144,7 +145,7 @@ for (const way of ways) {
 	times.sort((x, y) => x - y);
 	stood.sort((x, y) => x - y);
 	if (good < rounds) bad++;
-	console.log(`${good === rounds ? "PASS" : "FAIL"} ${way}: ${good} of ${rounds} later visits went on, ${times[times.length >> 1]} ms to the prompt (${times[0]} to ${times.at(-1)}), ${JSON.stringify(why)}${quiet ? `; stood still before the end ${stood.length} times, ${stood[stood.length >> 1]} ms after the last command (${stood[0]} to ${stood.at(-1)})` : ""}`);
+	console.log(`${good === rounds ? "PASS" : "FAIL"} ${way}: ${good} of ${rounds} later visits went on, ${times[times.length >> 1]} ms to the prompt (${times[0]} to ${times.at(-1)}), ${JSON.stringify(why)}; the browser asked ${asked + b.asked} times${quiet ? `; stood still before the end ${stood.length} times, ${stood[stood.length >> 1]} ms after the last command (${stood[0]} to ${stood.at(-1)})` : ""}`);
 	rmSync(dir, { recursive: true, force: true });
 }
 process.exit(bad ? 1 : 0);

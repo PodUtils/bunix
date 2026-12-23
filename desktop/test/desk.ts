@@ -10,6 +10,7 @@ import { readFileSync, rmSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { Browser, type Page } from "../../mem/test/browser.ts";
 import { serve, type TestServer } from "../../mem/test/serve.ts";
+import { WinBrowser } from "./browser-win.ts";
 import type { Rect } from "../src/protocol.ts";
 
 export interface Mouse {
@@ -51,7 +52,7 @@ export interface DeskOptions {
 export class Desk {
 	readonly o: DeskOptions;
 	server!: TestServer;
-	browser!: Browser;
+	browser!: Browser | WinBrowser;
 	page!: LabPage;
 
 	constructor(o: DeskOptions) {
@@ -78,7 +79,8 @@ export class Desk {
 		if (!keep) rmSync(`${process.env.WORK}/${name}`, { recursive: true, force: true });
 		this.server ??= await serve(0, { "/": `${process.env.OUT}/lab`, "/img/": dirname(image) });
 		// Clipboard reads and writes as on a page that the user looks at.
-		this.browser = await Browser.launch(name, { limitMiB, args: ["--autoplay-policy=no-user-gesture-required", ...args] });
+		const all = ["--autoplay-policy=no-user-gesture-required", ...args];
+		this.browser = process.platform === "win32" ? await WinBrowser.launch(name, { args: all }) : await Browser.launch(name, { limitMiB, args: all });
 		this.page = this.browser.ctx.pages()[0]! as LabPage;
 		this.page.on("pageerror", (e: never) => console.log("page error:", (e as Error).message));
 		if (this.o.size) await this.page.setViewportSize(this.o.size);
@@ -95,6 +97,7 @@ export class Desk {
 
 	/** Memory of the browser in MiB: `tab` is the process of the page, `all` is every process of this browser. Private and shared memory, no files. */
 	memory(): { tab: number; all: number } {
+		if (this.browser instanceof WinBrowser) return this.browser.memory();
 		let tab = 0, all = 0;
 		for (const p of this.browser.pids()) {
 			try {

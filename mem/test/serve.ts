@@ -5,7 +5,8 @@
 
 import { createReadStream, statSync } from "node:fs";
 import { createServer } from "node:http";
-import { join, normalize } from "node:path";
+import { join } from "node:path";
+import { normalize } from "node:path/posix";
 
 const TYPES: Record<string, string> = { html: "text/html", js: "text/javascript", mjs: "text/javascript", wasm: "application/wasm" };
 

@@ -140,7 +140,16 @@ allows web pages, and `ssh` does not work.
   fresh token.
 * The relay ends a connection with no payload for 180 s. The guest sees a
   normal end.
-* Not measured: many visitors at the same time.
+* Measured on 2026-12-23 in Chromium, over the live relay: `apt`, `git`, `npm`
+  and `ssh` work. 120 downloads at the same time are complete. A page opens
+  about 20 connections in a second.
+* Built: several ways out at the same time (`net/src/uplinks.ts`). Measured:
+  with one of two ways silent or dead, 104 of 104 requests succeed, the
+  slowest in 1.0 s.
+* Built, off by default: `bunix-wan warp-on` gives UDP to the guest through
+  Cloudflare WARP. Measured: the first request after 4.2 s, 1.3 s with a saved
+  device; 4 times the CPU time of the relay.
+* Not measured: many visitors at the same time, and a weak PC.
 
 ## Approach
 

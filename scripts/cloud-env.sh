@@ -33,6 +33,7 @@ export PATH CARGO_BUILD_JOBS CARGO_INCREMENTAL
 _bunix_root=$(git rev-parse --show-toplevel 2>/dev/null || :)
 if [ -n "$_bunix_root" ] && [ -f "$_bunix_root/inputs.lock.json" ]; then
     [ ! -x "$_bunix_root/.work/zig/zig" ] || PATH=$_bunix_root/.work/zig:$PATH
+    [ ! -x "$_bunix_root/.work/podrelay" ] || : "${PODRELAY:=$_bunix_root/.work/podrelay}"
     : "${UNKERNEL_SRC:=$_bunix_root/.work/unkernel}" "${NODE_PATH_DIR:=$_bunix_root/node_modules}"
     : "${PLAYWRIGHT:=$NODE_PATH_DIR/playwright-core}"
     if [ -z "${CHROME:-}" ] && [ -d "$PLAYWRIGHT" ] && command -v node > /dev/null; then
@@ -44,5 +45,6 @@ if [ -n "$_bunix_root" ] && [ -f "$_bunix_root/inputs.lock.json" ]; then
         export UNKERNEL_WASM IMAGE
     fi
     export UNKERNEL_SRC NODE_PATH_DIR PLAYWRIGHT CHROME
+    [ -z "${PODRELAY:-}" ] || export PODRELAY
 fi
 unset _bunix_root _bunix_in

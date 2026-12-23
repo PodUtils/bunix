@@ -86,12 +86,14 @@ class OpfsFile implements SyncFile {
 // Chromium keeps the names of OPFS files in a LevelDB database, and it writes
 // that database without a sync: a name that is some minutes old can be gone
 // after a power cut, and the content of the file with it. No call of the web
-// platform makes a name durable. But LevelDB moves its log to a table when
-// the log has more than 4 MiB, and it does sync the table. Long names of
-// directories, made and removed again, fill the log.
+// platform makes a name durable. But when LevelDB has 4 MiB of new records, it
+// writes them to a table on a different thread, and it does sync the table.
+// Long names of directories, made and removed again, fill this buffer. The
+// second full buffer must wait until the table of the first one is durable,
+// so after two of them the names are safe.
 
-/** LevelDB's default size of its write buffer, and a part for the overhead that is not counted here. */
-const CHURN_BYTES = 4 * 1048576 * 1.25;
+/** Two times LevelDB's default size of its write buffer, and a part for the overhead that is not counted here. */
+const CHURN_BYTES = 2 * 4 * 1048576 * 1.1;
 const CHURN_NAME = 12000;
 const CHURN = "churn-";
 
@@ -154,11 +156,4 @@ export function opfsFiles(dir: FileSystemDirectoryHandle, o: OpfsOptions = {}): 
 			flusher?.end();
 		},
 	};
-}
-
-/** The directory of one disk: `path` from the root of the origin private file system. It is made if it is missing. */
-export async function opfsPath(path: string): Promise<FileSystemDirectoryHandle> {
-	let dir = await navigator.storage.getDirectory();
-	for (const part of path.split("/")) dir = await dir.getDirectoryHandle(part, { create: true });
-	return dir;
 }

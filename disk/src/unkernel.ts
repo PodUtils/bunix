@@ -10,7 +10,8 @@
 
 import { ControlServer } from "./control.ts";
 import { SegDevice, openDisk, type DiskSpec } from "./device.ts";
-import { opfsFiles, opfsPath } from "./opfs.ts";
+import { opfsFiles } from "./opfs.ts";
+import { diskPath } from "./place.ts";
 
 export interface SeglogSpec extends DiskSpec {
 	kind: "seglog";
@@ -25,7 +26,7 @@ interface Context {
 export async function seglogDisk({ kind: _, ...spec }: SeglogSpec, ctx: Context): Promise<SegDevice> {
 	const control = new ControlServer(spec.path);
 	try {
-		const { disk } = await openDisk(opfsFiles(await opfsPath(spec.path)), spec, {
+		const { disk } = await openDisk(opfsFiles((await diskPath(spec.path)).dir), spec, {
 			onEvent: (e) => {
 				control.onEvent(e);
 				if (e.type === "error") ctx.onDiskError?.(ctx.index, e.error);

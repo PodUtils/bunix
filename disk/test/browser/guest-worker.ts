@@ -5,7 +5,8 @@
 
 import { SegDisk } from "../../src/disk.ts";
 import { exportDisk, importDisk } from "../../src/image.ts";
-import { opfsFiles, opfsPath } from "../../src/opfs.ts";
+import { opfsFiles } from "../../src/opfs.ts";
+import { diskPath } from "../../src/place.ts";
 import { seglogDisk } from "../../src/unkernel.ts";
 
 /** What guest.ts asks for. */
@@ -23,7 +24,7 @@ export interface Task {
 
 const PATH = "podos/guest", query = location.search;
 const post = async (path: string, body: BodyInit = ""): Promise<any> => (await fetch(`/api/${path}${query}`, { method: "POST", body })).json();
-const files = async () => opfsFiles(await opfsPath(PATH));
+const files = async () => opfsFiles((await diskPath(PATH)).dir);
 
 /** Send the content of the disk to the server, without the parts that are empty. */
 async function sendImage(): Promise<void> {

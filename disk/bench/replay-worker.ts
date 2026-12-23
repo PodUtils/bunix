@@ -4,7 +4,8 @@
 
 import { SegDevice, openDisk } from "../src/device.ts";
 import type { SegDisk } from "../src/disk.ts";
-import { opfsFiles, opfsPath } from "../src/opfs.ts";
+import { opfsFiles } from "../src/opfs.ts";
+import { diskPath } from "../src/place.ts";
 import { random } from "../test/random.ts";
 import type { Trace } from "./record-trace.ts";
 
@@ -53,7 +54,7 @@ const turn = () => new Promise<void>((r) => {
 let seg: SegDisk | null = null;
 
 async function open(size: number): Promise<Disk> {
-	const dir = await opfsPath(`disks/${kind}`);
+	const { dir } = await diskPath(`disks/${kind}`);
 	if (kind.startsWith("seglog")) {
 		const { disk } = await openDisk(opfsFiles(dir, { flushWorker: kind === "seglog" }), { path: "bench", size });
 		seg = disk;

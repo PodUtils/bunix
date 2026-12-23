@@ -7,7 +7,8 @@ import { SegDevice } from "../../src/device.ts";
 import { SegDisk } from "../../src/disk.ts";
 import { segName } from "../../src/format.ts";
 import { importDisk } from "../../src/image.ts";
-import { openFiles, opfsFiles, opfsPath } from "../../src/opfs.ts";
+import { openFiles, opfsFiles } from "../../src/opfs.ts";
+import { diskPath, opfsPath } from "../../src/place.ts";
 import { seglogDisk } from "../../src/unkernel.ts";
 import { BLOCK, changesIn, dataOf } from "../history.ts";
 
@@ -167,6 +168,20 @@ const checks: Record<string, () => Promise<unknown>> = {
 		page.close();
 		await d.stop();
 		return out;
+	},
+
+	/** A new disk goes to the bucket. A disk that is in the root of the origin is found there, and it is not hidden by a new one. */
+	async "a disk is found where it is"() {
+		const made = await diskPath("place/new"), old = await diskPath("place/old", "origin"), d = await SegDisk.open(opfsFiles(old.dir), { batch: 4 });
+		must(made.place === "bucket", `a new disk is in the ${made.place}`);
+		await d.format({ size: 4 * MIB, segment: MIB });
+		await fill(d, 7, 0, 64);
+		await d.stop();
+		const again = await diskPath("place/old");
+		must(again.place === "origin", `the old disk is in the ${again.place}`);
+		const e = await SegDisk.open(opfsFiles(again.dir), { batch: 4 });
+		await expect(e, 7, 0, 64);
+		await e.stop();
 	},
 
 	/** The runner limits the quota of the origin, or the profile is on a small file system. */

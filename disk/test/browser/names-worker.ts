@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: 0BSD
 // T4: makes files in OPFS, or counts the ones that a power cut left.
 
-import { opfsFiles, opfsPath } from "../../src/opfs.ts";
+import { opfsFiles } from "../../src/opfs.ts";
+import { diskPath, type Place } from "../../src/place.ts";
 
 const params = new URLSearchParams(location.search), count = Number(params.get("count"));
 const post = (path: string, body: string) => fetch(`/api/${path}${location.search}`, { method: "POST", body });
 const name = (i: number) => `seg-${String(i).padStart(4, "0")}`;
 
 async function main(): Promise<void> {
-	const be = opfsFiles(await opfsPath("disks/names"), { flushWorker: false });
+	const be = opfsFiles((await diskPath("disks/names", params.get("place") as Place)).dir, { flushWorker: false });
 	if (params.get("do") === "make") {
 		const t = performance.now();
 		for (let i = 0; i < count; i++) {

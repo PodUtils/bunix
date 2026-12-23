@@ -46,6 +46,7 @@ can remove the data of the site when the host has little space.
 | `src/image.ts` | export and import as a stream |
 | `src/backend.ts` | the interface of a host: seven calls for a file, six for a directory |
 | `src/opfs.ts`, `src/node-files.ts` | the two hosts |
+| `src/place.ts` | where the disks are: a storage bucket, or the root of the origin |
 | `src/flush-worker.ts`, `src/flusher.ts` | a second thread that only flushes, so that the kernel does not wait for the medium |
 | `src/log.ts`, `src/map.ts`, `src/read.ts`, `src/io.ts` | the log, the map, the readers, the requests |
 | `src/ckpt.ts`, `src/recover.ts` | checkpoints and recovery |

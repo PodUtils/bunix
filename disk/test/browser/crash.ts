@@ -16,6 +16,7 @@ import { History } from "../history.ts";
 import { Follower } from "../load.ts";
 import { random } from "../random.ts";
 import { Chrome } from "./chrome.ts";
+import type { Place } from "../../src/place.ts";
 import { serve } from "./server.ts";
 
 export interface Setup {
@@ -27,6 +28,8 @@ export interface Setup {
 	syncNames: boolean;
 	/** Flushes run in a different worker. */
 	flushWorker: boolean;
+	/** Where the disk is (place.ts). The disk of unkernel is always in the root of the origin. */
+	place: Place;
 }
 
 /** Changes that a session can have made after the newest one that is visible: discards show only as zeros. */
@@ -114,7 +117,8 @@ export class Case {
 	}
 }
 
-export const SETUP: Setup = { disk: "seglog", size: 32 * 1048576, segment: 1048576, batch: 8, ckptBytes: 2097152, syncNames: true, flushWorker: true };
+export const SETUP: Setup = { disk: "seglog", size: 32 * 1048576, segment: 1048576, batch: 8, ckptBytes: 2097152, syncNames: true, flushWorker: true, place: "bucket" };
+export const setupFor = (disk: string): Setup => ({ ...SETUP, disk: disk as Setup["disk"], place: disk === "opfs" ? "origin" : "bucket" });
 
 async function main(): Promise<void> {
 	const { values: v } = parseArgs({ options: {
@@ -127,7 +131,7 @@ async function main(): Promise<void> {
 	let next = 0;
 	await Promise.all(Array.from({ length: Number(v.jobs) }, async () => {
 		while (next * chain < kills) {
-			const n = next++, id = String(n), seed = Number(v.seed) + n * 1000, r = random(seed), c = new Case({ ...SETUP, disk: v.disk as Setup["disk"] }, seed);
+			const n = next++, id = String(n), seed = Number(v.seed) + n * 1000, r = random(seed), c = new Case(setupFor(v.disk!), seed);
 			cases.set(id, c);
 			const profile = join(root, `profile-${n}`), url = `${origin}/page?worker=test/browser/crash-worker.ts&id=${id}`;
 			let wait = c.ready(), b = new Chrome(profile, url);

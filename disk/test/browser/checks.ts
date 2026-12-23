@@ -16,7 +16,7 @@ import { serve } from "./server.ts";
 
 const NAMES = [
 	"open all files during garbage collection", "a flush runs on the other thread", "one owner", "the space goes back to the browser",
-	"export and import through the page's channel", "a full host",
+	"export and import through the page's channel", "a disk is found where it is", "a full host",
 ];
 const { values: v, positionals } = parseArgs({ allowPositionals: true, options: { small: { type: "boolean" } } });
 

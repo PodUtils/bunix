@@ -6,7 +6,9 @@
 //
 //   node disk/test/power/cut.ts --host chrome|node [--runs 4] [--cuts 40] [--jobs 2]
 //     [--seconds 8] [--disk seglog|opfs] [--names sync|unsafe] [--seed N] [--dir DIR]
-//     [--plant flush]
+//     [--place bucket|origin] [--used] [--plant flush]
+//   --place origin: the disk is in the root of the origin, not in a bucket.
+//   --used: an earlier session of the browser already used the origin.
 //   --names unsafe: the disk does not make the names of its files durable.
 //   --plant flush: with --host node, the host ignores flush(). This run must fail:
 //   it shows that the test finds a lost flush.
@@ -17,7 +19,7 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { SegDevice, openDisk } from "../../src/device.ts";
 import { nodeFiles } from "../../src/node-files.ts";
-import { Case, SETUP, type Setup } from "../browser/crash.ts";
+import { Case, setupFor, type Setup } from "../browser/crash.ts";
 import { Chrome } from "../browser/chrome.ts";
 import { serve } from "../browser/server.ts";
 import { BLOCK, changesIn, dataOf } from "../history.ts";
@@ -29,11 +31,14 @@ const { values: v } = parseArgs({ options: {
 	host: { type: "string", default: "chrome" }, runs: { type: "string", default: "4" }, cuts: { type: "string", default: "40" }, jobs: { type: "string", default: "2" },
 	seconds: { type: "string", default: "8" }, disk: { type: "string", default: "seglog" }, names: { type: "string", default: "sync" },
 	seed: { type: "string", default: "1" }, dir: { type: "string" }, plant: { type: "string", default: "" },
+	place: { type: "string" }, used: { type: "boolean" },
 } });
-const setup: Setup = { ...SETUP, disk: v.disk as Setup["disk"], syncNames: v.names === "sync" };
+const basic = setupFor(v.disk!), setup: Setup = { ...basic, syncNames: v.names === "sync", place: (v.place ?? basic.place) as Setup["place"] };
 const root = v.dir ?? mkdtempSync(join(tmpdir(), "web-disk-power-"));
 const cases = new Map<string, Case>();
+let usedNow = () => {};
 const { server, origin } = await serve((path, query, body) => {
+	if (path === "counted") return usedNow();
 	const id = query.get("id")!, r = cases.get(id)?.handle(path, query, body);
 	marks.get(id)?.(path, query);
 	return r;
@@ -53,6 +58,11 @@ async function recordChrome(rec: Recorder, id: string, seed: number): Promise<vo
 		if (path === "ack") rec.mark(`ack-${query.get("op")}`);
 		else if (path === "ready") rec.mark("ack-0");
 	});
+	if (v.used) {
+		const used = new Promise<void>((done) => { usedNow = done; }), first = new Chrome(join(rec.mountPoint, "profile"), `${origin}/page?worker=test/browser/names-worker.ts&place=origin&count=0`);
+		await used;
+		await first.kill();
+	}
 	const wait = c.ready(), b = new Chrome(join(rec.mountPoint, "profile"), page(id));
 	await wait;
 	if (!c.error) await sleep(Number(v.seconds) * 1000);
@@ -173,5 +183,5 @@ server.close();
 server.closeAllConnections();
 if (!v.dir) rmSync(root, { recursive: true, force: true });
 for (const e of errors.slice(0, 8)) console.log(e);
-console.log(JSON.stringify({ host: v.host, disk: v.disk, names: v.names, plant: v.plant, ...total, seconds: Math.round((performance.now() - t) / 1000) }));
+console.log(JSON.stringify({ host: v.host, disk: v.disk, names: v.names, place: setup.place, used: v.used ?? false, plant: v.plant, ...total, seconds: Math.round((performance.now() - t) / 1000) }));
 process.exitCode = errors.length ? 1 : 0;

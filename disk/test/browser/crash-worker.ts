@@ -5,7 +5,8 @@
 
 import { SegDevice, openDisk } from "../../src/device.ts";
 import type { SegDisk } from "../../src/disk.ts";
-import { opfsFiles, opfsPath } from "../../src/opfs.ts";
+import { opfsFiles } from "../../src/opfs.ts";
+import { diskPath } from "../../src/place.ts";
 import { BLOCK, changesIn, dataOf } from "../history.ts";
 import { load } from "../load.ts";
 import type { Setup } from "./crash.ts";
@@ -31,7 +32,7 @@ function ack(op: number): void {
 }
 
 async function open(s: Setup): Promise<Disk> {
-	const dir = await opfsPath(`disks/${s.disk}`);
+	const { dir } = await diskPath(`disks/${s.disk}`, s.place);
 	if (s.disk === "seglog") {
 		const { disk } = await openDisk(opfsFiles(dir, { syncNames: s.syncNames, flushWorker: s.flushWorker }), { path: "test", size: s.size, segment: s.segment, batch: s.batch, ckptBytes: s.ckptBytes }, {
 			busy: { garbageBytes: 4 * s.segment, garbagePart: 0.2, segmentPart: 0.3, victims: 2 },

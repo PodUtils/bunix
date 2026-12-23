@@ -8,6 +8,7 @@ import { Claim } from "./claim.ts";
 import { openCopy, openSaved, saveMachine } from "./files.ts";
 import { diskRef, lockName } from "./machines.ts";
 import type { App } from "./main.ts";
+import { fillOff, fillOthers } from "./others.ts";
 import { part } from "./release.ts";
 import type { Session } from "./session.ts";
 import { hasPickers } from "./storage.ts";
@@ -65,22 +66,14 @@ export class Menu {
 			part(r, p.image).title, session?.memoryMiB ?? p.memoryMiB, s ? size(s.dataBytes) : null,
 			record?.started?.kernel, !!session && this.app.offline.state.ready,
 		);
-		void this.#others();
+		void this.#others("others");
 		dialog("d-more").showModal();
 	}
 
-	/** The other machines of this browser. The address of the page says which one it opens. */
-	async #others(): Promise<void> {
-		const { app } = this, all = (await app.machines.list().catch(() => [])).filter((r) => r.id !== app.record?.id);
-		el("others").hidden = !all.length;
-		el("others-list").replaceChildren(...all.map((r) => {
-			const li = document.createElement("li"), a = document.createElement("a"), when = document.createElement("span");
-			a.href = `?m=${r.id}`;
-			a.textContent = `${words.openOther} ${r.id.slice(0, 6)}`;
-			when.textContent = `${words.lastUsed} ${new Date(r.used).toLocaleString()}`;
-			li.append(a, when);
-			return li;
-		}));
+	/** The other machines of this browser, also one whose setup has not ended. */
+	async #others(id: "others" | "off-others"): Promise<void> {
+		const { machines, record } = this.app, [all, cut] = await Promise.all([machines.list().catch(() => []), machines.unfinished().catch(() => [])]);
+		fillOthers(id, [...all, ...cut].filter((r) => r.id !== record?.id));
 	}
 
 	async do(what: Do): Promise<void> {
@@ -98,7 +91,9 @@ export class Menu {
 
 	off(text: string): void {
 		el("off-text").textContent = text;
+		fillOff(this.app.record);
 		show("off");
+		void this.#others("off-others");
 	}
 
 	async _off(): Promise<void> {

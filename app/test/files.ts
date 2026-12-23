@@ -255,7 +255,7 @@ await main({
 			bytes[head.sections.image!.at + 4096]! ^= 1;
 			writeFileSync(damaged, bytes);
 			await open(t, damaged);
-			await wait(async () => BAD.test(await said(t)), "the damaged foreign image is refused");
+			await wait(async () => (await said(t)) === BAD, "the damaged foreign image is refused");
 			x.eq(await places(t), 0, "the damaged copy created no machine");
 			await open(t, backup);
 			await t.waitRunning();

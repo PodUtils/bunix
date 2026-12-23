@@ -290,8 +290,8 @@ export class Content {
 
 	/** Whether all files of a part (not the image) are kept. */
 	async has(p: Named): Promise<boolean> {
-		if (p.role === "kernel") {
-			// A usable HTTP cache entry can hide a damaged offline copy.
+		// The page says "starts without internet" because of these. A usable entry of the HTTP cache can hide a damaged copy.
+		if (p.role !== "pack") {
 			return this.#readPart(p, async (file) => {
 				const r = await this.kept(p.digest, file);
 				return r ? { r, stop: new AbortController() } : undefined;

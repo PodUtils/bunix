@@ -59,6 +59,8 @@ const scope = globalThis as unknown as {
 };
 /** Bytes of the console that a save can have after the text of the page. */
 const TAIL = 65536;
+/** A guest that read from the network in this time still loads (ms). */
+const LOADS_MS = 30_000;
 const post = (m: FromVm, transfer: Transferable[] = []) => scope.postMessage(m, transfer);
 
 /** Tell the page something that is not in FromVm. */
@@ -112,7 +114,15 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 			if (!saved) vm!.close();
 			post({ t: "exit", code: x.code, reason: x.reason, kind: x.kind, saved });
 		});
-		await vm.startAgent().then(() => post({ t: "user" }), (e) => post({ t: "user", error: faultOf(e) }));
+		for (;;) try {
+			await vm.startAgent();
+			return post({ t: "user" });
+		} catch (e) {
+			// A guest that still loads its programs from the network is late, and not broken.
+			const { image } = vm;
+			if (!image || image.closed || (!image.waiting && performance.now() - image.lastMiss > LOADS_MS)) return post({ t: "user", error: faultOf(e) });
+			await image.pause(1000);
+		}
 	}
 
 	async function call(op: string, arg: unknown): Promise<unknown> {

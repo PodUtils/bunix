@@ -171,8 +171,9 @@ export class CachedImage implements BlockBase {
 		return this.#waiting.size ? Math.max(0, performance.now() - Math.max(since, this.#lastChunk)) : 0;
 	}
 
-	/** The user wants a try now. */
+	/** The user wants a try now. The time without an answer counts anew. */
 	retry(): void {
+		for (const w of this.#waiting) w.since = performance.now();
 		for (const f of [...this.#awake]) f();
 	}
 

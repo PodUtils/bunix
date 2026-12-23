@@ -23,6 +23,8 @@ export type { SessionOptions, SessionState, Step } from "./session-options.ts";
 
 /** A new release must answer in this time (ms), or the machine goes back to the old one. */
 export const PROVE = 5 * 60_000;
+/** The rest of the image loads after this time at the latest. */
+export const REST = 15_000;
 
 /** Faults in a row, each soon after a start, before the user must decide. */
 const FAULTS = 3, SOON_MS = 60_000;
@@ -194,7 +196,7 @@ export class Session extends EventTarget {
 		const { o, system: p, release } = this;
 		if (p.protocol !== PROTOCOL) throw new CodedError(p.protocol < PROTOCOL ? "release-old" : "protocol", `the release speaks ${p.protocol}, the page ${PROTOCOL}`);
 		// The first start of a copy has more important things to load.
-		const golden = this.#fresh && p.golden && !o.cold, now = golden ? null : this.#packs();
+		const packs = () => loadPacks(this.o.content, this.release, this.system, (l) => this.#emit("log", l)), golden = this.#fresh && p.golden && !o.cold, now = golden ? null : packs();
 		// The scripts of the runtime come from the kept copy, whose hash was compared.
 		const own = part(release, p.runtime), [module, codec] = await Promise.all([o.content.wasm(part(release, p.kernel)), o.content.keep(own).catch(() => {}).then(() => o.content.bytes(own, "codec.wasm"))]);
 		if (run !== this.#run) return;
@@ -204,7 +206,7 @@ export class Session extends EventTarget {
 		try {
 			const m = await o.open({ ...machineOptions({ o, record: this.record, release, memoryMiB: this.memoryMiB, fresh: this.#fresh, net: this.#net, module, codec }), onCreate: (x) => this.#listen(mine = this.machine = x) });
 			if (mine !== this.machine) throw new CodedError("state", "the machine was closed during its start");
-			void (now ?? this.#packs()).then((all) => { if (this.machine === m && all.length) m.addPacks(all); });
+			void (now ?? packs()).then((all) => { if (this.machine === m && all.length) m.addPacks(all); });
 			const { how, why } = m.report!;
 			this.how = how;
 			this.why = why ?? null;
@@ -221,16 +223,19 @@ export class Session extends EventTarget {
 		}
 	}
 
-	#packs(): Promise<WebAssembly.Module[]> {
-		return loadPacks(this.o.content, this.release, this.system, (l) => this.#emit("log", l));
-	}
-
 	/** Wait until the guest answers. Then the release is good for this machine, and the old one can go. */
 	async #prove(m: Machine): Promise<void> {
 		const { host } = this.o, trial = this.record.previous !== null, here = () => this.machine === m;
-		let late: (() => void) | null = null, s: Answer;
+		let late: (() => void) | null = null, s: Answer, asked = false;
+		// The rest of the image comes after the start. But a guest that waits for one bad part must not hold up all others.
+		const rest = async () => {
+			if (asked || this.o.background === false || !here()) return;
+			asked = true;
+			await m.fetchRest().catch((e) => this.#emit("log", `the rest of the image: ${faultOf(e).detail}`));
+		}, soon = host.every(REST, () => void rest());
 		try {
-			const silent = new Promise<never>((_, no) => { late = host.every(PROVE, () => no(new CodedError("guest-silent", `no answer in ${PROVE} ms`))); });
+			// A guest that waits for the network is not silent by a fault of the release.
+			const silent = new Promise<never>((_, no) => { late = host.every(PROVE, () => { if (!m.stats?.image?.stuckMs) no(new CodedError("guest-silent", `no answer in ${PROVE} ms`)); }); });
 			// Without a guest program nobody answers, and the prompt must do.
 			s = await Promise.race([(this.system.agent.path ? m.ready : Promise.resolve()).then(async () => {
 				if (this.how === "resumed") await this.#serial(() => this.#ops.resume()).catch((e) => this.#emit("log", (e as Error).message));
@@ -239,18 +244,20 @@ export class Session extends EventTarget {
 		} catch (e) {
 			if (!here()) return;
 			this.#emit("log", `the machine is not proven: ${faultOf(e).code}: ${faultOf(e).detail}`);
-			if (!trial) return;
+			// Without the network the new release showed nothing, good or bad. It stays on trial.
+			if (!trial || (m.stats?.image?.stuckMs ?? 0) > 0) return rest();
 			this.#close();
 			return this.#failed(faultOf(e));
 		} finally {
 			(late as (() => void) | null)?.();
+			soon();
 		}
 		if (!here()) return;
 		// A service that failed is no fault of the release: the machine runs.
 		if (!s.ok) this.#emit("log", `the system is not complete: ${faults(s)}`);
 		if (s.cpus && s.cpus !== this.system.cpus) this.#emit("log", `fewer-cpus: ${s.cpus}, not ${this.system.cpus}`);
 		await this.#proven(m, s);
-		if (this.o.background !== false && here()) await m.fetchRest().catch((e) => this.#emit("log", `the rest of the image: ${faultOf(e).detail}`));
+		await rest();
 	}
 
 	/** Linux runs, and the user works. So a drive that is full now is no reason to go back: the note waits. */

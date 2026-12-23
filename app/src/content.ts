@@ -49,16 +49,18 @@ interface Answer {
 	stop: AbortController;
 }
 
-/** The requests that wait for a byte now, and when the last byte came (performance.now()). */
-const line = { waiting: new Set<number>(), last: 0 };
-/** For how long the page waits for the site without a byte. 0: it waits for nothing. */
-export const silentMs = (): number => (line.waiting.size ? performance.now() - Math.max(line.last, Math.min(...line.waiting)) : 0);
-let serial = 0;
+/** Loads that run, those that wait for a byte or for their next try, and since when nothing came (performance.now()). */
+const line = { loads: 0, waits: 0, since: 0 };
+/** For how long the page waits for the site and gets nothing, over all tries of a load. 0: it waits for nothing. */
+export const silentMs = (): number => (line.loads && line.waits ? performance.now() - line.since : 0);
+const heard = () => { line.since = performance.now(); };
+
+async function waiting<T>(p: Promise<T>): Promise<T> {
+	line.waits++;
+	return p.finally(() => line.waits--);
+}
 
 async function inTime<T>(p: Promise<T>, stop: AbortController): Promise<T> {
-	// Two requests can begin in the same moment, and each needs an entry of its own.
-	const mine = performance.now() + ++serial * 1e-9;
-	line.waiting.add(mine);
 	let late: ReturnType<typeof setTimeout>;
 	const silent = new Promise<never>((_, no) => {
 		late = setTimeout(() => {
@@ -67,10 +69,7 @@ async function inTime<T>(p: Promise<T>, stop: AbortController): Promise<T> {
 			stop.abort(e);
 		}, ANSWER_MS);
 	});
-	return Promise.race([p, silent]).then((x) => (line.last = performance.now(), x)).finally(() => {
-		clearTimeout(late);
-		line.waiting.delete(mine);
-	});
+	return waiting(Promise.race([p, silent])).finally(() => clearTimeout(late));
 }
 
 /** All bytes of an answer. */
@@ -80,6 +79,7 @@ async function bodyOf({ r, stop }: Answer): Promise<ArrayBuffer> {
 	for (;;) {
 		const { value, done } = from ? await inTime(from.read(), stop) : { value: undefined, done: true };
 		if (done) break;
+		heard();
 		parts.push(value!);
 		size += value!.length;
 	}
@@ -160,13 +160,19 @@ export class Content {
 	 * `once`: the caller has another way.
 	 */
 	async #from<T>(take: (place: string, init: RequestInit) => Promise<T>, once = false): Promise<T> {
-		for (const ms of once ? [] : this.#pauses) try {
+		if (!line.waits) heard();
+		line.loads++;
+		try {
+			for (const ms of once ? [] : this.#pauses) try {
+				return await this.#round(take);
+			} catch (e) {
+				if (typeof navigator === "object" && navigator.onLine === false) throw e;
+				await waiting(new Promise((r) => setTimeout(r, ms)));
+			}
 			return await this.#round(take);
-		} catch (e) {
-			if (typeof navigator === "object" && navigator.onLine === false) throw e;
-			await new Promise((r) => setTimeout(r, ms));
+		} finally {
+			line.loads--;
 		}
-		return this.#round(take);
 	}
 
 	async #round<T>(take: (place: string, init: RequestInit) => Promise<T>): Promise<T> {

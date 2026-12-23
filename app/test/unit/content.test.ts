@@ -137,4 +137,12 @@ test("the page knows for how long the site sends nothing", async () => {
 	go();
 	await k;
 	assert.equal(silentMs(), 0);
+
+	// A new try, or an answer without the file, is not a sign of life.
+	const bad = new Content({ page: PAGE, pauses: [60, 60, 60], caches: new MemCaches(), root: asRoot(new MemDir()), fetch: async () => new Response("", { status: 500 }) }).keep(p);
+	bad.catch(() => {});
+	await new Promise((r) => setTimeout(r, 150));
+	assert.ok(silentMs() > 120, `${silentMs()}`);
+	await assert.rejects(bad);
+	assert.equal(silentMs(), 0);
 });

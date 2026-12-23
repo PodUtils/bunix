@@ -24,15 +24,29 @@ const about = async (t: Tab): Promise<string> => {
 	await t.p.click("#d-more button[value=close]");
 	return text ?? "";
 };
-/** The path of the last piece of the image: a start does not read it. */
-function lastPiece(x: Bench): string {
+const piece = (x: Bench, i: number): string => {
 	const { system, release } = readSite(x.s.dir);
-	return `/c/${system.image}/${release.parts[system.image]!.files.at(-1)}`;
+	return `/c/${system.image}/${release.parts[system.image]!.files.at(i)}`;
+};
+/** The path of a piece of the image that the guest does not read in these cases: a whole visit without a fault tells it. */
+async function unread(x: Bench): Promise<string> {
+	const { system, release } = readSite(x.s.dir), { files, bytes } = release.parts[system.image]!, size = Math.ceil(bytes / files.length / 1048576) * 1048576;
+	const t = await x.first("globalThis.bunixTest = { session: { trace: true } }");
+	await t.waitRunning();
+	await t.must("echo mine >/home/user/m; sync; cat /home/user/m");
+	const reads = await t.p.evaluate("bunix.session.machine.ask('trace')") as [number, number][], used = new Set(reads.flatMap(([at, n]) => [Math.floor(at / size), Math.floor((at + n - 1) / size)]));
+	const free = files.map((_, i) => i).filter((i) => !used.has(i));
+	x.ok(free.length, `a piece that nobody reads: ${files.length} pieces, ${reads.length} reads`);
+	await x.b.close();
+	rmSync(x.dir, { recursive: true });
+	await x.browser();
+	x.s.forget();
+	return piece(x, free.at(-1)!);
 }
 
 /** The first visit to a site that has a fault for one piece. */
 async function broken(x: Bench): Promise<Tab> {
-	const bad = lastPiece(x);
+	const bad = await unread(x);
 	x.s.refuse = (path) => path === bad;
 	const t = await x.first();
 	await t.waitRunning();
@@ -97,7 +111,7 @@ await main({
 
 	/** A fault of the site for one piece of the image and for the kernel: the spare place has them, and the user sees nothing. */
 	spare: { async run(x) {
-		const { system } = readSite(x.s.dir), bad = [lastPiece(x), `/c/${system.kernel}/unkernel.wasm`];
+		const { system } = readSite(x.s.dir), bad = [piece(x, -1), `/c/${system.kernel}/unkernel.wasm`];
 		x.s.refuse = (path) => bad.includes(path);
 		const { readFileSync } = await import("node:fs");
 		let spare = 0;
@@ -112,6 +126,25 @@ await main({
 		x.note(`the prompt after ${Date.now() - t0} ms, with a kernel from the spare place`);
 		await wait(async () => await offline(t) === "ready", "all is here", 120_000);
 		x.ok(spare >= 2, "the spare place was asked");
+	} },
+
+	/** The guest itself needs the bad piece: it waits, all others load, the page says it, and "Try again" goes on. */
+	needed: { async run(x) {
+		const bad = piece(x, -1);
+		x.s.refuse = (path) => path === bad;
+		const t = await x.first();
+		await t.waitView("machine");
+		await wait(async () => /The site does not send the rest now/.test(await line(t)), "all others load");
+		const [have, all] = await chunks(t);
+		x.ok(have! >= all! - 4, `${have} of ${all} chunks`);
+		await wait(async () => /The site sends nothing now/.test(await t.p.textContent("body") ?? ""), "the sentence", 40_000);
+		await sleep(15_000);
+		x.eq(await t.view(), "machine", "it still waits");
+		x.s.refuse = () => false;
+		await t.p.click("text=Try again");
+		await t.must("true");
+		await wait(async () => await offline(t) === "ready", "all is here", 90_000);
+		x.ok(!(await t.p.locator("text=The site sends nothing now").count()), "the sentence goes");
 	} },
 
 	/** The site takes the request and sends nothing: after 20 s there is a sentence with a button, and it goes when the bytes come. */

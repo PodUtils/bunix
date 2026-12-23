@@ -2,7 +2,7 @@
 // The controller of a machine without a browser: starts, new releases, and the end.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { PROVE } from "../../src/session.ts";
+import { PROVE, REST } from "../../src/session.ts";
 import { release, settle } from "./fakes.ts";
 import { FakeMachine, nameOn, world } from "./session-world.ts";
 
@@ -222,4 +222,36 @@ test("a trial fails and the old release is gone: one fault, and no start without
 	w.made[0]!.end("halt", 2);
 	await w.at(2, "failed");
 	assert.deepEqual([w.made.length, w.events.filter((e) => e.startsWith("fail")), w.events.some((e) => e.startsWith("went-back"))], [2, ["fail guest-fault"], false]);
+});
+
+test("a guest that waits for one bad part of the image does not hold up the load of the others, and is no fault of a new release", async () => {
+	const stuck = (m: FakeMachine) => {
+		m.ready = new Promise(() => {});
+		Object.assign(m.stats, { image: { stuckMs: 9000 } });
+	};
+	const w = await world({ setup: stuck });
+	await w.s.start();
+	await w.at(1);
+	assert.ok(!w.made[0]!.did.includes("fetch-rest"), "the start goes first");
+	await w.host.pass(REST + 1000);
+	assert.equal(w.made[0]!.did.filter((x) => x === "fetch-rest").length, 1);
+
+	// The guest gives up: the rest comes all the same.
+	const g = await world({ setup: (m) => { m.ready = Promise.reject(new Error("no terminal server")); m.ready.catch(() => {}); } });
+	await g.s.start();
+	await g.at(1);
+	assert.ok(g.made[0]!.did.includes("fetch-rest"));
+	assert.equal(g.s.state, "running");
+
+	const { release: next } = await release({ kernel: "kernel 2" }), t = await world({ newest: next, setup: (m, n) => { if (n === 2) stuck(m); } });
+	await t.s.start();
+	await t.at(1);
+	t.made[0]!.end("halt", 2);
+	await t.at(2);
+	await t.host.pass(PROVE + 2000);
+	assert.equal(t.s.state, "running");
+	assert.ok(!t.events.some((e) => e.startsWith("went-back")), t.events.join());
+	const r = await t.record();
+	assert.ok(r.previous && !r.refused, "still on trial");
+	assert.ok(t.made[1]!.did.includes("fetch-rest"));
 });

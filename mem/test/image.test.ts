@@ -330,6 +330,9 @@ test("wrong bytes of a server never reach the guest, and right ones do later", a
 	assert.ok(two.stats().refused > 1, "asked again");
 	assert.ok(out.every((b) => b === 0xee));
 	assert.equal(two.store.has(40), false);
+	assert.ok(two.stuckMs > 1000);
+	two.retry();
+	assert.ok(two.stuckMs < 500, "a sentence of the page does not come back at once");
 	net.data = good;
 	two.retry();
 	await read;

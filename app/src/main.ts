@@ -72,6 +72,8 @@ export class App {
 	log: string[] = [];
 	#warnings: Problem[] = [];
 	#toldRelay = false;
+	/** True when the kernel and the scripts of the machine are kept. */
+	#keeps: Promise<boolean> = Promise.resolve(false);
 	/** When the start got its last bytes of the ready machine, and the step that runs. */
 	#heard = 0;
 	#step = "";
@@ -289,11 +291,10 @@ export class App {
 	}
 
 	/** The machine has reached its prompt: keep what a start without internet needs, and drop what nobody needs. */
-	async #settle(s: Session, record: MachineRecord): Promise<void> {
+	async #settle(record: MachineRecord): Promise<void> {
 		this.record = record;
-		const { release, system } = s;
 		try {
-			if (!(await this.offline.keep(this.content, release, system))) return;
+			if (!(await this.#keeps)) return;
 			const gone = await this.clean();
 			this.note(`the parts for a start without internet are kept${gone?.length ? `; ${gone.length} old ones are gone` : ""}`);
 		} catch (e) {
@@ -336,7 +337,7 @@ export class App {
 		on<MachineStats>("stats", (x) => this.#stats(x, s));
 		on<NetReport>("net", (r) => this.#net(r));
 		on<string>("state", (x) => this.#state(s, x));
-		on<MachineRecord>("proven", (r) => void this.#settle(s, r));
+		on<MachineRecord>("proven", (r) => void this.#settle(r));
 		on<Code>("off", (code) => {
 			this.screen?.clear();
 			if (code === "guest-ended") return this.menu.off(words.off);
@@ -368,6 +369,9 @@ export class App {
 	}
 
 	#ready(s: Session): void {
+		// Not only after the guest answered: it can be late because a part is missing.
+		this.#keeps = this.offline.keep(this.content, s.release, s.system);
+		this.#keeps.catch(() => {});
 		const t = this.#terminal();
 		this.desktop.reset();
 		show("machine");

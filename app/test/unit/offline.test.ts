@@ -14,6 +14,7 @@ test("the page says that Linux starts without internet only when each part is he
 	let shell = false, go: () => void = () => {};
 	const o = new Offline({ shell: async () => shell, log: (l) => void log.push(l), pause: (ms) => (pauses.push(ms), new Promise((r) => (go = r))) });
 	assert.equal(o.state.ready, false);
+	assert.equal(o.state.all, 0, "nothing to say yet");
 	const done = o.keep(content, r, s);
 	await until(() => pauses.length === 1);
 	o.stats(stats(true, 4, 4));

@@ -66,6 +66,8 @@ interface World {
 	s: Session;
 	one: Awaited<ReturnType<typeof release>>;
 	record(): Promise<MachineRecord>;
+	/** Wait until machine number `n` runs, or the session has this state. */
+	at(n: number, state?: string): Promise<void>;
 }
 
 async function world(o: { how?: How[]; newest?: Release; setup?: (m: FakeMachine, n: number) => void; words?: Parameters<typeof release>[0]; fetch?: (f: typeof fetch) => typeof fetch; fresh?: boolean; session?: Partial<SessionOptions> } = {}): Promise<World> {
@@ -85,6 +87,7 @@ async function world(o: { how?: How[]; newest?: Release; setup?: (m: FakeMachine
 			made.push(m);
 			o.setup?.(m, made.length);
 			x.onCreate?.(m as unknown as Machine);
+			await new Promise((r) => setTimeout(r, 1));
 			if (m.fail.open) throw new CodedError(m.fail.open, "open");
 			m.report = { how: o.how?.[made.length - 1] ?? "booted" };
 			return m as unknown as Machine;
@@ -94,7 +97,10 @@ async function world(o: { how?: How[]; newest?: Release; setup?: (m: FakeMachine
 		const d = (e as CustomEvent).detail as { code?: string; release?: string } | string;
 		events.push(`${t} ${typeof d === "string" ? d : d?.code ?? d?.release?.slice(0, 4) ?? ""}`);
 	});
-	return { host, machines, made, events, s, one, record: async () => (await machines.get(record.id))! };
+	return { host, machines, made, events, s, one, record: async () => (await machines.get(record.id))!, async at(n, state = "running") {
+		for (const end = performance.now() + 5000; (made.length !== n || s.state !== state) && performance.now() < end;) await settle(5);
+		await settle();
+	} };
 }
 
 test("a pack that never arrives does not hold up the start, and one that does comes to the running machine", async () => {
@@ -128,10 +134,10 @@ test("a new kernel comes only at a clean end, and stays when the guest has answe
 	assert.equal((await w.record()).release, w.one.name, "the start uses the release of the machine");
 	// A fault is no clean end.
 	w.made[0]!.end("panic", 1);
-	await settle();
+	await w.at(2);
 	assert.equal((await w.record()).release, w.one.name);
 	w.made[1]!.end("halt", 2);
-	await settle();
+	await w.at(3);
 	const r = await w.record();
 	assert.deepEqual([r.release, r.previous, w.s.release.title], [name, null, "kernel 2"]);
 	assert.equal(w.made.length, 3);
@@ -143,18 +149,21 @@ for (const [what, setup, code] of [
 	["never answers", (m) => (m.bad.ready = "never"), "guest-silent"],
 	["gives a wrong answer", (m) => (m.bad.ready = "silent"), "guest-silent"],
 	["ends with a fault", (m) => { m.ready = new Promise(() => {}); setTimeout(() => m.end("panic", 1), 5); }, "guest-fault"],
+	["ends during its start", (m) => queueMicrotask(() => m.end("panic", 1)), "guest-fault"],
 ] as [string, (m: FakeMachine) => void, string][]) test(`a new kernel that ${what} goes away, and is not tried again`, async () => {
 	const { release: next, name } = await release({ kernel: "kernel 2" }), w = await world({ newest: next, setup: (m, n) => { if (n === 2) setup(m); } });
 	await w.s.start();
 	await settle();
 	w.made[0]!.end("halt", 2);
-	await new Promise((r) => setTimeout(r, 30));
+	for (const end = performance.now() + 5000; w.made.length < 2 && performance.now() < end;) await settle(5);
+	await settle(30);
 	await w.host.pass(TIMES.prove + 2000);
+	await w.at(3);
 	const r = await w.record();
 	assert.deepEqual([r.release, r.previous, r.refused, w.s.state], [w.one.name, null, name, "running"]);
 	assert.ok(w.events.includes(`went-back ${code}`), w.events.join(", "));
 	w.made[2]!.end("halt", 2);
-	await settle();
+	await w.at(4);
 	assert.equal(w.s.release.title, "kernel 1");
 	assert.equal(w.made.length, 4);
 });
@@ -164,7 +173,7 @@ test("no internet at the first start of a new kernel is no fault of it", async (
 	await w.s.start();
 	await settle();
 	w.made[0]!.end("halt", 2);
-	await settle();
+	await w.at(2, "failed");
 	assert.deepEqual([w.s.state, (await w.record()).refused], ["failed", null]);
 	assert.ok((await w.record()).previous, "the old release is still there");
 });
@@ -175,6 +184,11 @@ test("a copy of the golden machine is used only when it has its own identity", a
 	await settle();
 	assert.equal(w.made[0]!.ran[0], `--mac ${(await w.record()).mac} identity`);
 	assert.equal(w.s.state, "running");
+	// The guest has not said yet that its boot is complete. The user has a prompt, so the machine is one.
+	w = await world({ fresh: true, how: ["booted"], setup: (m) => (m.bad.ready = "never") });
+	await w.s.start();
+	await settle();
+	assert.equal((await w.record()).state, "ready");
 	w = await world({ fresh: true, words: { golden: "golden" }, how: ["source"], setup: (m) => (m.bad.identity = "fault") });
 	await w.s.start();
 	await settle();
@@ -226,11 +240,11 @@ test("a restart of the page starts again, a power off does not", async () => {
 	await w.s.restart(1024);
 	assert.equal(w.made[0]!.ran.at(-1), "stop");
 	w.made[0]!.end("halt", 0);
-	await settle();
+	await w.at(2);
 	assert.equal(w.made.length, 2);
 	assert.equal(w.made[1]!.o.boot!.memoryMiB, 1024);
 	await w.s.powerOff();
 	w.made[1]!.end("halt", 0);
-	await settle();
+	await w.at(2, "off");
 	assert.deepEqual([w.made.length, w.s.state], [2, "off"]);
 });

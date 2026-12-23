@@ -1,1 +1,0 @@
-fstrim /data || true

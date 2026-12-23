@@ -110,7 +110,7 @@ export const settle = async (ms = 25): Promise<void> => {
 	for (const end = performance.now() + ms; performance.now() < end;) await new Promise((r) => setImmediate(r));
 };
 
-export const AGENT: GuestAgent = { path: "/guest", version: 3, limits: { ready: 10, checkpoint: 10, suspend: 10, resume: 10, identity: 10, stop: 10 } };
+export const AGENT: GuestAgent = { path: "/guest", version: 2, limits: { serve: 0, ready: 10, checkpoint: 10, suspend: 10, resume: 10, identity: 10, stop: 10 } };
 
 /** A release whose parts have small real bytes. The result also has the files of the site. */
 export async function release(words: Partial<Record<Role | "pack2", string>> = {}, change: (s: System) => void = () => {}): Promise<{ release: Release; name: Digest; files: Map<string, Uint8Array<ArrayBuffer>> }> {

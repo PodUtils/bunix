@@ -56,6 +56,11 @@ class Maker {
 		return new GuestOps(this.p.system.agent, (file, args, timeout) => t.exec(file, args, "root", timeout));
 	}
 
+	async #check(t: Tab, what: string, script?: string): Promise<void> {
+		const r = script ? await t.sh(script, "root", 300_000) : null;
+		if (r && r.exitCode !== 0) throw new Refused(`${what}: ${(r.stdout + r.stderr).trim()}`);
+	}
+
 	/** Start the machine in a new browser, and do something with it. */
 	async #with<T>(hooks: object, fn: (t: Tab, r: Report) => Promise<T>): Promise<T> {
 		const profile = join(work, "golden-profile");
@@ -89,6 +94,7 @@ class Maker {
 			if (r.how !== "source") throw new Error(`the golden machine is not used: ${r.log.join("\n")}`);
 			const state = await this.#guest(t).ready();
 			if (!state.ok) throw new Refused(`a copy: ${faults(state)}`);
+			await this.#check(t, "a copy", this.p.build.copy);
 			// The network and the services that a login starts.
 			await sleep(4000);
 			const bytes = [...this.s.sent].filter(([p]) => p.startsWith(`/c/${this.s.release.systems[this.p.id]!.image}/`)).reduce((n, [, b]) => n + b, 0);
@@ -107,10 +113,10 @@ class Maker {
 				if (!r.ok) throw new Refused(`${when}: ${faults(r)}`);
 			};
 			await whole("after the start");
-			if (this.p.build.before) await t.must(this.p.build.before, "root", 300_000);
 			await g.template();
 			// Each new user gets the state of this moment: a unit that failed now is failed for all of them.
 			await whole("after the operation template");
+			await this.#check(t, "the template", this.p.build.after);
 			if (this.p.build.warm) await t.must(`sh /dev/fd/3 3<<'SCRIPT_' <<'LIST_'\n${this.p.build.warm}\nSCRIPT_\n${warm.join("\n")}\nLIST_`, "root", 600_000);
 			await t.p.evaluate("bunix.session.machine.freeze({ keepCaches: true }).then(() => bunix.session.machine.release()).then(() => bunix.session.end())");
 			const ok = await t.p.evaluate(async ([runtime, machine]) => {
@@ -151,7 +157,7 @@ for (const p of packages()) {
 		await golden(new Maker(p));
 		break;
 	} catch (e) {
-		if (!(e instanceof Refused) || i === 4) throw e;
+		if (!(e instanceof Refused) || i === 5) throw e;
 		console.log(`make-golden: run ${i} is refused: ${e.message}`);
 	}
 }

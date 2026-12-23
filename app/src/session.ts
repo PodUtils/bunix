@@ -87,6 +87,8 @@ export class Session extends EventTarget {
 	#faults: number[] = [];
 	#hiddenSince: number;
 	#sleepTry = 0;
+	/** Counts the starts and the ends of the guest. */
+	#run = 0;
 	/** The first worker of a start is on its way. A compaction also starts a worker, but the user does not wait for it. */
 	#opening = false;
 	#keptAt = 0;
@@ -161,16 +163,19 @@ export class Session extends EventTarget {
 
 	/** Start the machine, in the way that its files allow. */
 	async start(): Promise<void> {
-		const t0 = this.o.host.now();
+		const t0 = this.o.host.now(), run = ++this.#run;
 		this.#set("starting");
 		this.#emit("step", "kernel");
 		try {
 			await this.#open();
+			if (this.record.state !== "ready") this.record = await this.o.machines.made(this.record);
 			this.readyMs = this.o.host.now() - t0;
 			this.#emit("step", "ready");
 			this.#set("running");
 			void this.#prove(this.machine!);
 		} catch (e) {
+			// The guest ended during this start, and that was handled.
+			if (run !== this.#run) return;
 			this.#close();
 			if ((this.state as SessionState) === "gone") return;
 			await this.#failed(faultOf(e));
@@ -199,7 +204,7 @@ export class Session extends EventTarget {
 			golden: usual && p.golden ? part(release, p.golden) : null, places: o.content.places, ...o.extra,
 		};
 		return {
-			module, codec, kernelId: p.kernel, abi: p.restoreAbi, dir: ramPath(r.id), bucket: BUCKET, mac: r.mac, extra, savesStopped: can("save-stopped"),
+			module, codec, kernelId: p.kernel, abi: p.restoreAbi, dir: ramPath(r.id), bucket: BUCKET, mac: r.mac, extra, savesStopped: can("save-stopped"), agent: { file: p.agent.path, args: ["serve"] },
 			base: new URL(contentPath(p.runtime, ""), o.page).href, netWorker: this.#net,
 			image: { sha256: image.digest, size: image.bytes, dir: imageDir(image.digest), hashes: image.chunks ? base64Bytes(image.chunks) : null },
 			data: { name: labelOf(diskRef(r.id)) },
@@ -302,6 +307,7 @@ export class Session extends EventTarget {
 	/** The guest ended by itself: turned off (0, 1), a restart (2), or a fault. */
 	async #exit(x: { code: number; reason: string; kind: string }): Promise<void> {
 		this.#emit("log", `the guest ended: ${x.kind} ${x.code} ${x.reason}`);
+		this.#run++;
 		this.#close();
 		const now = this.o.host.now(), clean = x.kind === "halt";
 		if (clean) await this.#renew();

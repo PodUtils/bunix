@@ -13,6 +13,9 @@
 //   identity()     once, in a copy of the golden machine. If it fails, nobody
 //                  may use the copy
 //   stop()         a power off, with a clean disk
+//
+// The program also stays and tells how the guest uses its memory (`serve`,
+// mem/src/agent.ts).
 
 import { CodedError } from "../../mem/src/codes.ts";
 import type { GuestAgent } from "./release.ts";
@@ -42,8 +45,6 @@ export interface Answer {
 
 /** The program has its own limit, and 30 s more to undo a step. A guest that hangs needs this one. */
 const MORE_S = 35;
-/** The version from which `identity` takes the network address of the copy. */
-const WITH_MAC = 3;
 
 export class GuestOps {
 	readonly #agent: GuestAgent;
@@ -93,7 +94,7 @@ export class GuestOps {
 	}
 	async identity(mac: string): Promise<void> {
 		if (!this.can("identity")) throw new CodedError("guest-refused", "the system cannot give a copy a new identity");
-		await this.#must("identity", this.#agent.version >= WITH_MAC ? ["--mac", mac] : []);
+		await this.#must("identity", ["--mac", mac]);
 	}
 	async stop(): Promise<void> {
 		await this.#must("stop");

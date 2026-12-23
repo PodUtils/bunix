@@ -8,17 +8,17 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import { Codec } from "../../disk/src/codec.ts";
 import { BLOCK, CLUSTER, CLUSTER_BLOCKS, DATA, HEADER, MAX_RECORD, RAW, checkRecord, getHeader, padded, popcount } from "../../disk/src/format.ts";
-import { END, PACK_SEED } from "../../disk/src/image.ts";
+import { END, HEAD, PACK_SEED } from "../../disk/src/image.ts";
 import { need, type Chrome } from "./chrome.ts";
 import type { TestSite } from "./site.ts";
 
 /** Write the pack into a sparse raw image. The result is the size of the disk. */
 export function unpack(pack: Uint8Array, file: string): number {
 	const c = new Codec([MAX_RECORD, CLUSTER + 64]), [io, out] = c.buffers as [number, number], dv = new DataView(pack.buffer, pack.byteOffset, pack.length);
-	const n = dv.getUint32(8, true), size = (JSON.parse(new TextDecoder().decode(pack.subarray(16, 16 + n))) as { size: number }).size;
+	const n = dv.getUint32(24, true), size = (JSON.parse(new TextDecoder().decode(pack.subarray(HEAD, HEAD + n))) as { size: number }).size;
 	const fd = openSync(file, "w");
 	ftruncateSync(fd, size);
-	for (let at = 16 + n; ;) {
+	for (let at = HEAD + n; ;) {
 		const len = dv.getUint32(at + 20, true), all = padded(HEADER + len);
 		c.u8.set(pack.subarray(at, at + all), io);
 		const r = getHeader(c, io);

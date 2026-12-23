@@ -62,8 +62,8 @@ export interface VmConfig {
 	fresh?: boolean;
 	/** Do not ask VmHooks.source: its machine could not be loaded. */
 	noSource?: boolean;
-	/** The script of the guest agent (agent.ts). Default: the one for Linux. */
-	agent?: string;
+	/** The program of the guest that stays and answers (agent.ts). */
+	agent: { file: string; args: string[] };
 	/** The kernel can save a stopped program (podos patch linux/0005): do not refuse it. */
 	savesStopped?: boolean;
 	/** Code of the guest that was translated ahead of time (aot/), for a kernel and an SDK that take it. */
@@ -325,7 +325,8 @@ export class Vm {
 
 	/** Start the guest agent. Its first answer means that user space runs. */
 	async startAgent(): Promise<void> {
-		this.#agent = await GuestAgent.start((f, a, o) => this.kernel.spawn(f, a, o) as never, this.#cfg.agent);
+		const { file, args } = this.#cfg.agent;
+		this.#agent = new GuestAgent(await this.kernel.spawn(file, args, { pty: false, user: "root" }) as never);
 		await this.#sample();
 		this.settle();
 	}

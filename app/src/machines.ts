@@ -138,7 +138,7 @@ export class Machines {
 		return out.sort((a, b) => b.used - a.used);
 	}
 
-	/** A new machine, which is there for the user only after ready(). */
+	/** A new machine, which is there for the user only after made(). */
 	async create(o: { id?: MachineId; release: Release; system: string; parent?: MachineRecord["parent"]; memoryMiB?: number | null }): Promise<MachineRecord> {
 		const id = o.id ?? newId(), text = JSON.stringify(o.release), now = this.#now();
 		const r: MachineRecord = {
@@ -162,6 +162,13 @@ export class Machines {
 		if (!r.previous && now) await this.#write(r.id, "previous.json", now);
 		const out: MachineRecord = { ...r, previous: r.previous ?? r.release, release: await digestOf(new TextEncoder().encode(text)) };
 		await this.#write(r.id, "release.json", text);
+		await this.save(out);
+		return out;
+	}
+
+	/** The user can work with the machine from now on, so it must be there at the next visit. */
+	async made(r: MachineRecord): Promise<MachineRecord> {
+		const out: MachineRecord = { ...r, state: "ready", used: this.#now() };
 		await this.save(out);
 		return out;
 	}

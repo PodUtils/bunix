@@ -24,7 +24,7 @@ export interface Package {
 	/** The SHA-256 and the size that the description names. */
 	root: Description["root"];
 	/** Scripts that only the build of the golden machine uses. */
-	build: { before?: string; cached?: string; warm?: string };
+	build: { after?: string; copy?: string; cached?: string; warm?: string };
 	system: Pick<System, "title" | "family" | "guest" | "disks" | "abilities" | "cpus" | "memoryMiB" | "diskGiB" | "cmdline" | "agent">;
 }
 
@@ -42,14 +42,15 @@ export function packages(): Package[] {
 		if (!imageFile || !kernelFile) throw new Error(`${id}: set IMAGE_${big} (or IMAGE) and UNKERNEL_WASM`);
 		const about = imageFile.replace(/\.[^.]+$/, ".json"), d = JSON.parse(readFileSync(about, "utf8")) as Description, guest = GUESTS[d.arch];
 		if (d.schema !== "podos-machine-1" || d.engine !== "unkernel" || !guest || !d.agent?.path) throw new Error(`${about}: not a description that this build knows`);
+		for (const op of ["ready", "serve", "stop"]) if (!(op in d.agent.limits)) throw new Error(`${about}: the guest program has no operation ${op}`);
 		for (const r of DISKS) if (!d.disks[r]) throw new Error(`${about}: the image has no disk ${r}`);
 		return {
 			id, image: imageFile, kernel: kernelFile, root: d.root,
 			system: { ...own, guest, disks: DISKS, cmdline: d.cmdline, agent: d.agent },
-			build: { before: script("build/before.sh"), cached: script("build/cached.sh"), warm: script("build/warm.sh") },
+			build: { after: script("build/after.sh"), copy: script("build/copy.sh"), cached: script("build/cached.sh"), warm: script("build/warm.sh") },
 		};
 	});
 }
 
 /** Whether the build can make a golden machine of it. */
-export const canBeGolden = ({ system: { agent, abilities } }: Package): boolean => "identity" in agent.limits && "ready" in agent.limits && abilities.includes("save");
+export const canBeGolden = ({ system: { agent, abilities } }: Package): boolean => "identity" in agent.limits && abilities.includes("save");

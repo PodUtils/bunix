@@ -32,7 +32,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [later, copies, speed]
+        what: [later, silent, copies, speed]
         runner: [ubuntu-24.04]
         include:
           - { what: score, runner: ubuntu-24.04 }

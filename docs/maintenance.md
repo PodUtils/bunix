@@ -151,6 +151,10 @@ owner, 2026-12-23). To replace some of them:
   file, the network, sleep, wake, a new visit.
 * `pages.yml` publishes the tested site each day, and runs the same test on
   the public address in Chrome and in Edge on Windows.
+* `edge.yml` runs commands, or a list of steps on the page, in the real Edge
+  on Windows for any branch. Start it with
+  `tools/edge-run BRANCH 'node app/test/again.ts kill window'`. The command
+  waits, and gets the result, the log and the pictures.
 
 ## A release
 

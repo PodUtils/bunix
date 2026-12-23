@@ -134,7 +134,7 @@ export const FIRST = "['front', 'setup'].includes(document.body.dataset.view) &&
 export async function firstMachine(p) {
 	if (await p.evaluate("document.body.dataset.view") === "front") return p.click("#start");
 	await p.click("#setup button.main");
-	await p.waitForFunction("document.getElementById('setup').dataset.page === 'ready' || document.body.dataset.view === 'problem' || !!document.querySelector('.trouble:not([hidden]) button')", null, { timeout: 1_200_000 });
+	await until(p, "document.getElementById('setup').dataset.page === 'ready' || document.body.dataset.view === 'problem' || !!document.querySelector('.trouble:not([hidden]) button')", 1_200_000);
 	if (await p.evaluate("document.getElementById('setup').dataset.page") !== "ready") throw new Error(`setup did not reach its end: ${await p.evaluate("document.body.innerText.slice(0, 2000)")}`);
 	await p.click("#setup button.main");
 }

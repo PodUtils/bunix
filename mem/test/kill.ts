@@ -85,7 +85,7 @@ try {
 		if (i) await checkDisk(b, i);
 		const chunks = r() < 0.35;
 		if (chunks) version++;
-		await page.goto(`http://127.0.0.1:${s.port}/index.html?mem=256&disk=2048&image=img/debian.erofs%3Fv=${version}`);
+		await page.goto(`http://127.0.0.1:${s.port}/index.html?mem=256&disk=2048&${process.env.QUERY ?? ""}&image=img/debian.erofs%3Fv=${version}`);
 		const killAt = async (ms: number, what: string) => {
 			await sleep(ms);
 			const text = String(await Promise.race([page.evaluate("window.text"), sleep(300)]).catch(() => ""));

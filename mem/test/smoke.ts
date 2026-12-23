@@ -24,6 +24,7 @@ try {
 	console.log("before", b.mem());
 	const pk = new PeakSampler(b);
 	console.log(await page.evaluate("machine.compact().then(c => JSON.stringify(c))"));
+	assert.equal(await page.evaluate("machine.report.how"), "resumed");
 	console.log("peak", pk.stop(), "after", b.mem());
 	console.log(await run("cat /root/keep /run/x/f; sleep 2; wc -l /run/x/ticks; tail -1 /run/x/ticks; date +%s; free -m"));
 	console.log(await page.evaluate("machine.refresh().then(c => JSON.stringify(c))"));

@@ -32,6 +32,7 @@ test("a loaded memory is the saved one, without the free pages", async () => {
 		const r = rng(seed), d = new MemDir(r), { mem, free, want } = machine(r);
 		const a = await open(d);
 		const s = await a.file.save(mem, free, { hello: seed });
+		await a.file.verify();
 		assert.equal(s.pages + s.freePages + s.zeroPages, PAGES);
 		a.file.close();
 		const b = await open(d);
@@ -58,7 +59,10 @@ test("one changed byte anywhere is found", async () => {
 		file[at]! ^= 1 << Math.floor(r() * 8);
 		const b = await open(d);
 		let ok = b.file.meta() !== null;
+		const seen = await b.file.verify().then(() => true, () => false);
+		if (!ok) assert.equal(seen, false);
 		if (ok) ok = await b.file.load(new Uint8Array(PAGES * PAGE), 0).then(() => true, () => false);
+		assert.equal(ok, seen, "verify() and load() agree");
 		// Only the unused part of a head slot may change without a consequence.
 		if (ok) {
 			slack++;

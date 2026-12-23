@@ -16,6 +16,7 @@
 // compact() is freeze, release and resume. It gives back all memory that the
 // guest does not use, because it ends the worker that holds it.
 
+import { loadKernelModule } from "unkernel-sdk/core/load.ts";
 import { decide, DEFAULT_POLICY, type PolicyOptions } from "./policy.ts";
 import type { FromVm, ToVm } from "./vm-worker.ts";
 import type { BootReport, FreezeReport, VmConfig, VmStats } from "./vm.ts";
@@ -104,7 +105,8 @@ export class Machine extends EventTarget {
 	static async open(opts: MachineOptions): Promise<Machine> {
 		const base = opts.base ?? import.meta.url;
 		const [module, codec] = await Promise.all([
-			WebAssembly.compileStreaming(fetch(opts.kernelUrl ?? new URL("unkernel.wasm", base))),
+			// The kernel for more than one CPU is derived from the same file.
+			loadKernelModule(opts.kernelUrl ?? new URL("unkernel.wasm", base), { smp: (opts.boot.cpus ?? 1) > 1 }),
 			fetch(new URL("codec.wasm", base)).then((r) => r.arrayBuffer()),
 		]);
 		const { kernelId, dir, image, data, mac, boot, guestCacheMiB, fresh } = opts;
@@ -311,6 +313,8 @@ export class Machine extends EventTarget {
 			const freeze = await this.#freeze();
 			await this.#release();
 			const boot = await this.#start();
+			// The file was read back before the release, so this is a fault of the disk or of the kernel.
+			if (boot.how !== "resumed") throw new Error("the machine did not resume and was booted again");
 			await this.#user;
 			const c: Compaction = { at: Date.now(), ms: performance.now() - t0, freeze, boot, before: s.peakUsed, after: freeze.pages * 4096 };
 			this.lastCompaction = c;

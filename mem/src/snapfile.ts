@@ -197,6 +197,19 @@ export class SnapFile {
 		return st;
 	}
 
+	/** Read every frame and compare its checksum. Throws if one is damaged. */
+	async verify(signal?: AbortSignal): Promise<void> {
+		const h = this.#head;
+		if (!h?.epoch || this.meta() === null) throw new Error("snapshot: the meta block is damaged");
+		const dv = new DataView(this.codec.frame.buffer, this.codec.frame.byteOffset, this.codec.frame.byteLength);
+		for (let i = 0, at = DATA; i < h.frames; i++) {
+			at += this.#readFrame(at, h, i, dv).size;
+			if (i % BATCH !== BATCH - 1) continue;
+			await breathe();
+			signal?.throwIfAborted();
+		}
+	}
+
 	/** Forget the snapshot. It is durable when this returns. */
 	clear(): void {
 		if (this.present) this.#writeHead({ seq: this.seq + 1, epoch: "", frames: 0, end: DATA, metaBytes: 0, metaHash: "" });
@@ -246,8 +259,8 @@ export class SnapFile {
 		return FRAME_HEAD + clen;
 	}
 
-	/** Read the frame at `at`, check it, and decompress it into raw. */
-	#getFrame(at: number, h: Head, i: number, dv: DataView): { size: number; nr: number } {
+	/** Read the frame at `at` into the frame buffer and check it. */
+	#readFrame(at: number, h: Head, i: number, dv: DataView): { size: number; nr: number; len: number; clen: number; flags: number } {
 		const { codec } = this, { frame } = codec;
 		const bad = (why: string) => new Error(`snapshot: frame ${i} is damaged (${why})`);
 		const seed = this.#seed(h.epoch, i);
@@ -258,12 +271,18 @@ export class SnapFile {
 		const sum = dv.getBigUint64(24, true);
 		dv.setBigUint64(24, 0n, true);
 		if (codec.hashFrame(0, FRAME_HEAD + clen, seed) !== sum) throw bad("hash");
-		if (flags & STORED) codec.raw.set(frame.subarray(FRAME_HEAD, FRAME_HEAD + clen));
-		else if (codec.decompress(clen) !== len) throw bad("length");
+		return { size: FRAME_HEAD + clen, nr, len, clen, flags };
+	}
+
+	/** Read the frame at `at`, check it, and decompress it into raw. */
+	#getFrame(at: number, h: Head, i: number, dv: DataView): { size: number; nr: number } {
+		const { codec } = this, { size, nr, len, clen, flags } = this.#readFrame(at, h, i, dv);
+		if (flags & STORED) codec.raw.set(codec.frame.subarray(FRAME_HEAD, FRAME_HEAD + clen));
+		else if (codec.decompress(clen) !== len) throw new Error(`snapshot: frame ${i} is damaged (length)`);
 		let pages = 0;
 		for (let r = 0; r < nr; r++) pages += dv.getUint32(36 + r * 8, true);
-		if (pages * PAGE !== len) throw bad("runs");
-		return { size: FRAME_HEAD + clen, nr };
+		if (pages * PAGE !== len) throw new Error(`snapshot: frame ${i} is damaged (runs)`);
+		return { size, nr };
 	}
 
 	#readHead(at: number): Head | null {

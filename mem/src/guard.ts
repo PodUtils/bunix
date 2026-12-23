@@ -46,6 +46,7 @@ export interface SnapMeta {
 	version: 1;
 	/** Names the kernel build. Another build cannot read the memory. */
 	kernelId: string;
+	/** The number of CPUs that the machine was asked to have. */
 	cpus: number;
 	memoryBytes: number;
 	savedAt: number;

@@ -60,6 +60,8 @@ export interface BootReport {
 export interface FreezeReport extends SaveStats {
 	/** The time from the call to the moment the guest was parked. */
 	parkMs: number;
+	/** The time to read the file back and compare its checksums. */
+	verifyMs: number;
 	tries: number;
 }
 
@@ -192,7 +194,8 @@ export class Vm {
 			const kernel = await createKernelOn({
 				defaultKernel: () => cfg.module, spawnCpu, whyNoCpus,
 			}, {
-				...cfg.boot, kernel: cfg.module, distro, disks: data ? [data] : [],
+				// A guest that got fewer CPUs than it was asked for keeps that number.
+				...cfg.boot, cpus: restore?.cpus ?? cpus, kernel: cfg.module, distro, disks: data ? [data] : [],
 				net: link as never, vsock: true, restore, log,
 			});
 			kernel.onOutput((b) => first?.(b));
@@ -306,8 +309,12 @@ export class Vm {
 						version: 1, kernelId: this.#cfg.kernelId, cpus: this.#cfg.boot.cpus ?? 1, memoryBytes: memory.byteLength,
 						savedAt: Date.now(), disks: s.disks, host: { ...host, input: b64(input) },
 					};
-					const saved = await this.#snap.save(memory, freeMap, meta, signal ? AbortSignal.any([given, signal]) : given);
-					report = { ...saved, parkMs, tries };
+					const stop = signal ? AbortSignal.any([given, signal]) : given;
+					const saved = await this.#snap.save(memory, freeMap, meta, stop);
+					// The machine lives on only in this file soon, so read it back first.
+					const t1 = performance.now();
+					await this.#snap.verify(stop);
+					report = { ...saved, verifyMs: performance.now() - t1, parkMs, tries };
 				},
 				hold: () => new Promise<"stop" | "continue">((r) => {
 					this.#hold = r;

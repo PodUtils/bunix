@@ -37,7 +37,7 @@ export interface PhaseResult {
 	stopMax: number;
 }
 
-const params = new URLSearchParams(location.search), kind = params.get("disk")!;
+const params = new URLSearchParams(location.search), kind = params.get("disk")!, most = Number(params.get("most")) || Infinity;
 const post = async (path: string, body: BodyInit = ""): Promise<any> => (await fetch(`/api/${path}${location.search}`, { method: "POST", body })).json();
 const at = (sorted: number[], p: number) => (sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))]! : 0);
 const round = (x: number) => Math.round(x * 100) / 100;
@@ -108,7 +108,7 @@ async function main(): Promise<void> {
 	let offset = 0;
 	for (const [i, p] of t.phases.entries()) {
 		if (p.name === "end") break;
-		const phase = new Phase(p.name), end = (t.phases[i + 1]?.at ?? q.length / 3) * 3;
+		const phase = new Phase(p.name), last = (t.phases[i + 1]?.at ?? q.length / 3) * 3, end = Math.min(last, (p.at + most) * 3);
 		for (let k = p.at * 3; k < end;) {
 			let bytes = 0, to = k;
 			while (to < end && bytes < LOAD) {
@@ -133,6 +133,8 @@ async function main(): Promise<void> {
 			}
 			phase.pause();
 		}
+		// The data of the requests that this run does not make.
+		for (let k = end; k < last; k += 3) if (q[k] === WRITE) offset += q[k + 2]! * BLOCK;
 		await post("phase", JSON.stringify({ ...phase.end(), info: seg?.info() }));
 		if (p.name === "install") await reads(d, live);
 	}

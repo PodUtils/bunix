@@ -3,12 +3,13 @@
 // time of each flush, bytes to the medium, memory, and space after a delete.
 //
 //   CHROME=... UNKERNEL=... node disk/bench/replay.ts TRACE
-//     [--disk seglog,seglog-sync,seglog-worker,opfs] [--runs 3] [--delay READ,WRITE,FLUSH] [--dir DIR]
+//     [--disk seglog,seglog-sync,seglog-worker,opfs] [--runs 3] [--delay READ,WRITE,FLUSH] [--most N] [--dir DIR]
 //
 // seglog-sync never uses the worker for flushes, seglog-worker always, and
 // seglog only when the medium is slow; opfs is the
 // OpfsDisk of unkernel. The disks run in turn, each with a new profile.
 // --delay puts the profile on a device with these delays in ms (Linux, sudo).
+// It makes a run very long: --most takes only the first N requests of each phase.
 
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
@@ -22,7 +23,7 @@ import type { PhaseResult } from "./replay-worker.ts";
 import type { Trace } from "./record-trace.ts";
 
 const { values: v, positionals: [trace] } = parseArgs({ allowPositionals: true, options: {
-	disk: { type: "string", default: "seglog,opfs" }, runs: { type: "string", default: "3" }, delay: { type: "string" }, dir: { type: "string" }, json: { type: "boolean" },
+	disk: { type: "string", default: "seglog,opfs" }, runs: { type: "string", default: "3" }, delay: { type: "string" }, dir: { type: "string" }, most: { type: "string", default: "0" }, json: { type: "boolean" },
 } });
 if (!trace) throw new Error("which trace?");
 const meta = JSON.parse(readFileSync(`${trace}.json`, "utf8")) as Trace;
@@ -93,7 +94,7 @@ try {
 		result = { disk, phases: [], usage: 0, files: 0 };
 		before = 0;
 		const done = new Promise<void>((ok, fail) => { finish = (e) => (e ? fail(e) : ok()); });
-		chrome = new Chrome(profile, `${origin}/page?worker=bench/replay-worker.ts&disk=${disk}`);
+		chrome = new Chrome(profile, `${origin}/page?worker=bench/replay-worker.ts&disk=${disk}&most=${v.most}`);
 		try {
 			await done;
 		} finally {

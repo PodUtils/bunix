@@ -53,9 +53,11 @@ export class SetupWork implements Work {
 
 	async keep(setup: SetupRecord): Promise<void> {
 		const s = this.session, was = this.#setup;
-		const advanced = (setup.nextPackage ?? 0) > (was.nextPackage ?? 0) || (setup.nextCommand ?? 0) > (was.nextCommand ?? 0);
+		const advanced = was.state === "settings" && setup.state !== was.state
+			|| was.state === "features" && Object.keys(setup.done).some((id) => !Object.hasOwn(was.done, id))
+			|| (setup.nextPackage ?? 0) > (was.nextPackage ?? 0)
+			|| (setup.nextCommand ?? 0) > (was.nextCommand ?? 0);
 		// The disk effects must survive a cut before the record may skip the item.
-		// A flush timeout retries this checkpoint, including the flush.
 		if (advanced && !await this.#machine().sync()) throw new CodedError("disk-failed", "the guest disk has not finished writing");
 		const change = setup.state === "ready" ? setupEnd({ ...this.record, setup }, Date.now()) : { setup };
 		if (s) {

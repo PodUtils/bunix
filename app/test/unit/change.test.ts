@@ -20,6 +20,7 @@ test("a change removes first what needs another one, and adds what is needed fir
 
 function world(o: { change?: Change; has?: string[]; bad?: string; packages?: string[] } = {}) {
 	const did: string[] = [], writes: Partial<MachineRecord>[] = [], stop = new AbortController();
+	const machine = { sync: async () => true } as Machine;
 	let record = {
 		features: o.has ?? [], change: o.change,
 		recipe: { format: 1, system: "debian", settings: PLAIN, features: [], packages: o.packages ?? [] },
@@ -31,7 +32,7 @@ function world(o: { change?: Change; has?: string[]; bad?: string; packages?: st
 		beforeGuest: (_op: string) => {},
 		answer: (_code: string, _id: string | null): "again" | "skip" => "skip",
 		go: (change: Change) => runChange({
-			system, record: () => record, machine: () => ({}) as Machine, stop: stop.signal, pause: async () => {},
+			system, record: () => record, machine: () => machine, stop: stop.signal, pause: async () => {},
 			set: async (x: Partial<MachineRecord>) => {
 				w.beforeWrite(x);
 				writes.push(structuredClone(x));
@@ -132,7 +133,7 @@ test("a kill during a program test resumes the test with the installed program",
 
 test("removing a program keeps packages chosen separately in the setup file", async () => {
 	const w = world({ has: ["python"], packages: ["git"] });
-	await w.go({ add: [], remove: ["python"] });
+	await w.go({ add: ["code"].slice(0, 0), remove: ["python"] });
 	assert.deepEqual(w.did, ["remove python3"]);
 	assert.deepEqual(w.record.features, []);
 });

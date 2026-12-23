@@ -47,22 +47,19 @@ export interface ChangeOptions {
 	ops?: Pick<SetupOps, "can" | "run">;
 }
 
-function operations({ system, machine, view }: ChangeOptions): SetupOps {
-	const ops = new SetupOps(system.agent, () => {
-		const m = machine();
-		if (!m) throw new CodedError("guest-ended", "Linux does not run");
-		return m;
-	});
-	ops.onLine = view.line;
-	return ops;
-}
-
 export const canChange = (p: System): boolean => ["install", "remove"].every((op) => Object.hasOwn(p.agent.limits, op)) && Object.keys(p.features ?? {}).length > 0;
 
 export async function runChange(o: ChangeOptions, change: Change): Promise<{ left: string[]; failed: string[]; kept?: string[] }> {
-	const { system, view, stop, pause } = o, all = system.features ?? {}, ops = o.ops ?? operations(o);
+	const { system, view, stop, pause } = o, all = system.features ?? {};
+	const machine = () => {
+		const m = o.machine();
+		if (!m) throw new CodedError("guest-ended", "Linux does not run");
+		return m;
+	};
+	const agent = new SetupOps(system.agent, machine);
+	agent.onLine = view.line;
+	const ops = o.ops ?? agent, has = () => o.record().features ?? [];
 	const left = [...change.left ?? []], failed = [...change.failed ?? []], kept = [...change.kept ?? []];
-	const has = () => o.record().features ?? [];
 	const patient = <T>(what: string, fn: () => Promise<T>, id: string | null, tested = false) => patiently({ view, stop, pause, what, tested }, fn, id);
 	const keep = (x: Partial<MachineRecord>) => patient("save program choices", () => o.set(x), null);
 	let pending = { ...change };
@@ -70,14 +67,29 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<{ lef
 	const of = change.add.length + change.remove.length;
 	let n = 0;
 	const show = (id: string, what: "add" | "remove" | "test") => view.step(id, what, n, of), part = (p: number) => view.part((n - 1 + p) / of);
+	const packages = async (op: "install" | "remove", names: string[], id: string): Promise<boolean> => {
+		if (!names.length) return true;
+		const changed = await patient(op, async () => {
+			const m = machine();
+			await ops.run(op, names, part);
+			return m;
+		}, id);
+		if (!changed) return false;
+		// Retry the flush on the guest that did the work. Only then may the
+		// record say to skip this operation on the next visit.
+		await patient("flush program changes", async () => {
+			if (!await changed.sync()) throw new CodedError("disk-failed", "the guest disk has not finished writing");
+		}, null);
+		return true;
+	};
 	for (const id of change.remove) {
 		n++;
 		const installed = has();
 		let features = installed;
 		if (installed.includes(id) && all[id] && !installed.some((other) => other !== id && closure(all, [other]).includes(id))) {
 			show(id, "remove");
-			const packages = packagesOnlyOf(all, id, installed, o.record().recipe?.packages);
-			if (!packages.length || await patient("remove", () => ops.run("remove", packages, part), id)) features = installed.filter((x) => x !== id);
+			const names = packagesOnlyOf(all, id, installed, o.record().recipe?.packages);
+			if (await packages("remove", names, id)) features = installed.filter((x) => x !== id);
 		}
 		if (features.includes(id)) kept.push(id);
 		pending = { ...pending, remove: pending.remove.slice(1), kept: [...kept] };
@@ -90,8 +102,7 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<{ lef
 			if (!f || f.needs.some((x) => !has().includes(x))) left.push(id);
 			else {
 				show(id, "add");
-				if (!f.packages.length || await patient("install", () => ops.run("install", f.packages, part), id)) {
-					// The installed feature and its pending test reach the drive together.
+				if (await packages("install", f.packages, id)) {
 					pending = { ...pending, testing: id };
 					await keep({ features: [...has(), id], change: pending });
 				} else left.push(id);

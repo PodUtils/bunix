@@ -358,7 +358,8 @@ export class LayerDisk implements Source {
 			const { id, place } = await write({ moment: () => this.#moment(true) });
 			// The bits have each change since the moment, so they are right for both files.
 			await this.flush();
-			await this.#setHead({ next: id });
+			// After a save with an error, the header can name two files. The one that this save has read is there.
+			await this.#setHead({ base: this.#base.id, next: id });
 			this.#shut();
 			const base = await place();
 			if (base.id !== id) throw new OtherBaseError(`${this.name}: the new file is ${base.id}, not ${id}`);

@@ -112,7 +112,9 @@ test("a body that stops in the middle goes on from its offset", async () => {
 					if (part.length) c.enqueue(new Uint8Array(part)); else c.close();
 				},
 			});
-			return new Response(body, { status: range ? 206 : 200, headers: { "content-length": String(all.length - from), etag: '"1"' } });
+			const headers = new Headers({ "content-length": String(all.length - from), etag: '"1"' });
+			if (range) headers.set("content-range", `bytes ${from}-${all.length - 1}/${all.length}`);
+			return new Response(body, { status: range ? 206 : 200, headers });
 		},
 	});
 	const [ip] = await net.lookup("pkg.example"), guest = new Guest();
@@ -168,7 +170,8 @@ async function stopped(first: Record<string, string>, now: Record<string, string
 					c.enqueue(new Uint8Array(10_000).fill(range ? 66 : 65));
 				},
 			});
-			const response = new Response(body, { status: range ? 206 : 200, headers: { "content-length": String(60_000 - from), ...(range ? now : first) } });
+			const headers = { "content-length": String(60_000 - from), ...(range ? { "content-range": `bytes ${from}-59999/60000`, ...now } : first) };
+			const response = new Response(body, { status: range ? 206 : 200, headers });
 			return Object.defineProperty(response, "url", { value: urls[range ? 1 : 0] });
 		},
 	});

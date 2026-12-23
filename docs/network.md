@@ -35,7 +35,9 @@ The helper checks the saved bytes against the source before continuing. A damage
 
 For an upload, the helper flushes the file in Linux, publishes its name and flushes the containing directory before reporting success. For a download to a POSIX filesystem, it flushes the staged file and recovery record, creates the final name and flushes the destination directory before removing the staging link. If that last flush fails, the final name may already be visible. **Keep the transfer directory and run `resume`**. The helper checks the file's identity and digest and retries the flush without contacting the guest. It leaves a replacement file alone.
 
-On Windows the helper flushes the downloaded file and verifies its digest. Persistence of the final NTFS directory entry across a PC power failure remains unverified. Success on each platform prints `Verified SHA-256` and the digest.
+On Windows the helper flushes the downloaded file and verifies its digest. Persistence of the final NTFS directory entry across a PC power failure remains unverified.
+
+The helper prints `Verified SHA-256` and the digest before removing the printed recovery directory. As long as that directory remains, `resume` can check the result. If the process stops during the final cleanup, it may leave a small `.bunix-finished-…` directory beside the former recovery directory. After the verification message, you can remove that leftover directory.
 
 Allow space for one copy on the destination filesystem. A download keeps its partial file beside the requested destination, in the private `.bunix-copy-…` directory. An upload keeps its partial file in the guest beside the requested destination and its transfer record in the PC's working directory. Keep both until `resume` succeeds. The record contains file names and the expected digest. The code is requested again for each invocation.
 

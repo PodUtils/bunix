@@ -89,3 +89,28 @@ test("zero pages", () => {
 	}
 	assert.equal(c.zeroPage(1), true);
 });
+
+test("overlapping matches repeat each byte in order up to the end of raw", () => {
+	const c = codec();
+	for (const offset of [1, 2, 3, 5, 7, 8, 15, 16, 17, 31]) {
+		for (const length of [4, 15, 16, 17, 19, 260, RAW_BYTES - offset - 5]) {
+			const block: number[] = [];
+			const extra = (n: number) => {
+				for (; n >= 255; n -= 255) block.push(255);
+				block.push(n);
+			};
+			block.push((Math.min(offset, 15) << 4) | Math.min(length - 4, 15));
+			if (offset >= 15) extra(offset - 15);
+			for (let i = 0; i < offset; i++) block.push(i + 1);
+			block.push(offset, 0);
+			if (length >= 19) extra(length - 19);
+			block.push(0x50, 33, 34, 35, 36, 37);
+			c.frame.set(block, FRAME_HEAD);
+			const n = c.decompress(block.length);
+			assert.equal(n, offset + length + 5);
+			const expected = Uint8Array.from({ length: n }, (_, i) => i % offset + 1);
+			expected.set([33, 34, 35, 36, 37], n - 5);
+			assert.deepEqual(c.raw.subarray(0, n), expected);
+		}
+	}
+});

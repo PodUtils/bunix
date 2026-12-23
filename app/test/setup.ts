@@ -88,7 +88,9 @@ async function works(x: Bench, t: Tab, features: string[]): Promise<void> {
 	await t.waitText(/\nbunix\nuser\n/);
 	x.eq(await t.must("systemctl is-system-running"), "running", "systemd");
 	x.eq(await t.must("dpkg --audit; apt-get check >/dev/null && echo good"), "good", "the packages");
-	x.eq(await t.must("readlink /etc/localtime"), `/usr/share/zoneinfo/${await t.p.evaluate("bunix.setup.constructor.name && Intl.DateTimeFormat().resolvedOptions().timeZone === 'UTC' ? 'Etc/UTC' : Intl.DateTimeFormat().resolvedOptions().timeZone")}`, "the time zone");
+	// A zone can have two names (Asia/Katmandu and Asia/Kathmandu), and the browser knows both.
+	const zone = (await t.must("readlink /etc/localtime")).replace("/usr/share/zoneinfo/", "");
+	x.ok(await t.p.evaluate(`((z) => z(${JSON.stringify(zone)}) === z())((timeZone) => new Intl.DateTimeFormat("en", { timeZone }).resolvedOptions().timeZone)`), `the time zone: ${zone}`);
 	const r = await t.p.evaluate("bunix.record") as { state: string; setup?: unknown; name: string };
 	x.eq([r.state, r.setup ?? null, r.name], ["ready", null, `bunix-debian-13.8-${features.some((f) => ["python", "node", "code"].includes(f)) ? "dev" : "terminal"}`], "the record");
 	for (const f of features) {

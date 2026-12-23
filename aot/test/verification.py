@@ -30,22 +30,25 @@ class VerificationTest(unittest.TestCase):
 			lib = root / "lib"
 			lib.mkdir()
 			(lib / "machine.mjs").write_text("""
-export class Machine {
+import { Machine as Guest } from 'MACHINE_URL';
+export class Machine extends Guest {
 	static async start(host, opt) {
 		const packed = opt.packs?.length ?? 0;
-		return {
-			booted: async () => 'running',
-			powerOff: async () => {},
-			sh: async () => ({ok: !process.env.FAIL, code: process.env.FAIL ? 7 : 0,
-				out: 'same', err: ''}),
-			port: {marks: async () => ({prompt: 0}), stats: async () => ({
-				jit: {compiled: 0}, packs: {active: packed, errors: [], hits: 0,
-					pages: 1, insns: process.env.IDLE ? 0 : packed * 10}
-			})}
-		};
+		return new Machine(host, opt, {
+			exec: async () => ({
+				code: process.env.FAIL ? 7 : 0,
+				out: packed && process.env.OUT_SPACE ? 'same ' : 'same',
+				err: packed && process.env.ERR_SPACE ? ' ' : '',
+			}),
+			marks: async () => ({prompt: 0}),
+			stats: async () => ({jit: {compiled: 0}, packs: {active: packed, errors: [],
+				hits: 0, pages: 1, insns: process.env.IDLE ? 0 : packed * 10}}),
+		});
 	}
+	async booted() { return 'running'; }
+	async powerOff() {}
 }
-""", encoding="utf-8")
+""".replace("MACHINE_URL", (HERE / "host/machine.mjs").as_uri()), encoding="utf-8")
 			(lib / "node.mjs").write_text(
 				"export const nodeHost = async () => ({name:'test',makeDisk:async()=>{},close:async()=>{}});",
 				encoding="utf-8")
@@ -62,6 +65,8 @@ export class Machine {
 				("extra field", "job\techo same\textra", "1", {}, False),
 				("duplicate job", "job\techo same\njob\techo same", "1", {}, False),
 				("failed on both", "job\texit 7", "1", {"FAIL": "1"}, False),
+				("stdout space", "job\techo same", "1", {"OUT_SPACE": "1"}, False),
+				("stderr space", "job\techo same", "1", {"ERR_SPACE": "1"}, False),
 				("idle pack", "job\techo same", "1", {"IDLE": "1"}, False),
 			):
 				with self.subTest(name=name):

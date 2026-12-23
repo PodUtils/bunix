@@ -76,8 +76,10 @@ for (let i = 0; i < Number(opt.runs); i++) for (const v of i % 2 ? [...variants]
 	if (row.state !== "running") { bad++; console.log((await m.console()).slice(-2000)); }
 	for (const [name, cmd] of jobs) {
 		const before = opt["pack-counts"] && (await m.port.stats()).packs;
-		const u = user(), t = performance.now(), r = await m.sh(`set -eo pipefail\n${cmd}`, { timeout: 1800000 });
-		if (!r.ok) { bad++; console.log(`FAILED ${v} ${name}: exit ${r.code ?? r.signal}\n${r.err.slice(-600)}`); }
+		const u = user(), t = performance.now();
+		// Compare both output streams before the shell helper trims them.
+		const r = await m.port.exec("bash", ["-c", `set -eo pipefail\n${cmd}`], { user: "root", timeout: 1800000 });
+		if (r.code !== 0 || r.signal) { bad++; console.log(`FAILED ${v} ${name}: exit ${r.code ?? r.signal}\n${r.err.slice(-600)}`); }
 		row[name] = Math.round(performance.now() - t);
 		if (opt.cpu) row[`cpu ${name}`] = Math.round(user() - u);
 		if (before) {

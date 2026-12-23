@@ -148,6 +148,15 @@ in it. The native delay ends at the answer, because there is no screen.
 job "build". It puts a wrapper around `cc1`, `as`, `ld`, `make`, `sh` and the
 other programs. It is one run, so it finds the slow program and proves no gain.
 
+## The live page
+
+`node site.mjs` opens the public page in a new profile of the browser and
+measures what a new user sees: the time and the bytes from the click on "Start
+Linux" to the first answered command, then a second and a third visit. All of
+the browser goes through a network line of a known speed (`lib/line.mjs`), one
+time with no limit and one time with 20 Mbit/s and 40 ms. Run it after each new
+version of the page. The record names the build.
+
 ## Targets
 
 `targets/index.mjs` has the names, the options and the interface. A target needs

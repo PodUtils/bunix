@@ -210,8 +210,10 @@ also joins clusters whose data is in many small records.
    database without a sync, so a power cut can remove a file whose data is
    durable. The disk makes its files in advance, in groups, and makes their
    names durable before it writes to them (`opfs.ts`). It never removes or
-   renames a file. If a full host takes no names, the new files stay unused,
-   and the checkpoint says so for the next start (`ckpt.ts`).
+   renames a file. A session can end between the two steps. So a start does
+   not use an empty file that the checkpoint does not know, and a checkpoint
+   says which names are perhaps not durable (`ckpt.ts`). The pool makes them
+   durable when it needs these files, not at the start.
 7. *A disk is current only when it is complete.* A format and an import make
    all files, the content and the names durable. Then one write to `current`
    makes them the disk. The old directory goes only after the second slot is

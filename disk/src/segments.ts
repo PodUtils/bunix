@@ -55,8 +55,10 @@ export class Segments {
 	#extending: Promise<void> | null = null;
 	/** Segments that can have old content although they are free. */
 	#suspect = new Set<number>();
-	/** Free segments whose file or name a full host did not take at the start, also at an earlier one. Nobody uses them before extend(). */
+	/** Free segments that have no file, or whose name is perhaps not durable. Nobody uses them before extend(). */
 	readonly absent = new Set<number>();
+	/** extend() made names durable that the newest checkpoint calls uncertain. */
+	confirmed = false;
 	closed = false;
 
 	constructor(be: Backend, opts: PoolOptions) {
@@ -166,7 +168,7 @@ export class Segments {
 			this.release(s);
 		}
 		let free = 0;
-		for (let s = 0; s < this.count; s++) if (this.state[s] === FREE) free++;
+		for (let s = 0; s < this.count; s++) if (this.state[s] === FREE && !this.absent.has(s)) free++;
 		if (free < Math.min(EARLY, this.opts.batch) && this.count < MAX_SLOTS && !this.closed) this.#more().catch(() => {});
 	}
 
@@ -181,6 +183,7 @@ export class Segments {
 		if (to === from && !late.length) throw new Error("the disk has the largest number of segments");
 		await this.create(late.length ? late : Array.from({ length: to - from }, (_, i) => from + i));
 		await this.be.syncNames();
+		this.confirmed ||= late.length > 0;
 		this.absent.clear();
 		this.count = to;
 	}

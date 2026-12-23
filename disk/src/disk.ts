@@ -143,7 +143,7 @@ export class SegDisk {
 
 	/** Nothing is written before all parts are read: a part of a newer program is an error without a trace. */
 	async #load(sup: Super): Promise<void> {
-		const names = await this.be.list(), { count, missing } = poolNames(names), ckpts: (SyncFile | null)[] = [], newFiles = CKPT.some((n) => !names.includes(n));
+		const names = await this.be.list(), { count, missing } = poolNames(names), ckpts: (SyncFile | null)[] = [];
 		let s: Store | null = null;
 		try {
 			for (const n of CKPT) ckpts.push(names.includes(n) ? await this.be.open(n, false) : null);
@@ -164,21 +164,17 @@ export class SegDisk {
 				if (lost.length) throw new CorruptDiskError(`${this.name}: segment files are missing: ${lost.join(", ")}`);
 				if (heads.length === 2 && !fallback && h.line) s.line = h.line;
 				const end = await replay(s, h);
+				// A session that ended early can leave files with names that are not durable yet, and the first programs did not
+				// note them. A start does not wait for that: such segments stay unused until the pool needs them (extend()).
+				for (let i = h.names ? h.slots : 0; i < count; i++) missing.push(i);
+				for (const i of missing) if (!segs.state[i]) segs.absent.add(i);
+				// An empty checkpoint file is one that an earlier start made: its name is perhaps not durable too.
+				const newFiles = ckpts.some((f) => !f?.getSize());
 				await this.#openFiles(ckpts);
-				try {
-					await segs.create(missing);
-					// A session that ended early can leave files with names that are not durable yet.
-					if (missing.length || count > h.slots || segs.absent.size || newFiles || !h.names) await this.be.syncNames();
-					segs.absent.clear();
-				} catch (e) {
-					if (!isFull(e) || newFiles) throw e;
-					for (let i = h.names ? h.slots : 0; i < count; i++) missing.push(i);
-					for (const i of missing) if (!segs.state[i]) segs.absent.add(i);
-				}
 				await goOn(s, h, end);
 				this.recovery = { id: h.id, slot: h.slot, fallback, records: end.records, bytes: end.bytes };
 				// The checkpoint can still be in the cache of the host only.
-				this.#keep(s, { id: h.id, slot: h.slot, size: h.bytes, safe: false });
+				this.#keep(s, { id: h.id, slot: h.slot, size: h.bytes, safe: false }).newFiles = newFiles;
 				return;
 			}
 			throw new CorruptDiskError(`${this.name}: both checkpoints are damaged`);
@@ -464,7 +460,7 @@ export class SegDisk {
 			await this.flush();
 			await k.settle();
 			// An error of the checkpoint loses no data: the log has everything.
-			if (!k.closed && k.store.sinceCkpt) await k.checkpoint().then(() => k.secure()).then(() => k.store.shorten()).catch(() => {});
+			if (!k.closed && (k.store.sinceCkpt || k.store.segs.confirmed)) await k.checkpoint().then(() => k.secure()).then(() => k.store.shorten()).catch(() => {});
 		}
 		this.close();
 	}

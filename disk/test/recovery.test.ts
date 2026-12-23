@@ -184,7 +184,7 @@ test("damaged data is an error for the reader, never wrong data", async () => {
 	assert.equal(changesIn(b, 32)[0], 4);
 });
 
-test("a missing segment file: an error if it has data, a new file if not", async () => {
+test("a missing segment file: an error if it has data; if not, the pool makes it when it needs more files", async () => {
 	const { dir, d } = await fresh();
 	await put(d, 1, 0);
 	await d.stop();
@@ -193,7 +193,10 @@ test("a missing segment file: an error if it has data, a new file if not", async
 	await be.remove(empty);
 	const again = await SegDisk.open(dir.mount(), OPTS);
 	assert.equal((await contents(again))[0], 1);
+	assert.ok(!(await be.list()).includes(empty));
+	await again.store.segs.extend(1);
 	assert.ok((await be.list()).includes(empty));
+	assert.equal(again.store.segs.absent.size, 0);
 	again.close();
 	await be.remove(full);
 	await assert.rejects(SegDisk.open(dir.mount(), OPTS), { name: "CorruptDiskError", message: new RegExp(`missing: ${Number(full.slice(4))}$`) });

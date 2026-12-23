@@ -70,6 +70,18 @@ for line in pathlib.Path(sys.argv[1]).read_text(encoding="utf-8").splitlines():
 		assert.equal(existsSync(target), false);
 		const states = readdirSync(pc).filter((s) => s.startsWith(".bunix-copy-"));
 		assert.equal(states.length, 1, cut.stderr);
+		// The saved prefix still matches when only the tail changed during the outage.
+		const changed = Buffer.from(data);
+		changed.writeUInt8(255 - data.readUInt8(data.length - 1), data.length - 1);
+		writeFileSync(source, changed);
+		const before = readFileSync(trace, "utf8");
+		const stale = run(["resume", states[0]!]);
+		assert.equal(stale.status, 1, stale.stderr);
+		assert.match(stale.stderr, /source changed/i);
+		assert.equal(readFileSync(trace, "utf8"), before);
+		assert.equal(existsSync(target), false);
+		assert.deepEqual(readFileSync(source), changed);
+		writeFileSync(source, data);
 		const resume = run(["resume", states[0]!]);
 		assert.equal(resume.status, 0, resume.stderr);
 		assert.equal(sum(readFileSync(target)), sum(data));

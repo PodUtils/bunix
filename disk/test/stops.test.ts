@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Backend, Home, SyncFile } from "../src/backend.ts";
 import { Codec } from "../src/codec.ts";
-import type { DiskOptions, SegDisk } from "../src/disk.ts";
+import { SegDisk, type DiskOptions } from "../src/disk.ts";
 import { dropImport, openDisk, stageImport, switchDisk, type DiskSpec } from "../src/home.ts";
 import { exportDisk } from "../src/image.ts";
 import { SLOT, encodeSlot } from "../src/slots.ts";
@@ -251,4 +251,73 @@ test("a switch to the disk that is already current looks at it before it removes
 	await assert.rejects(switchDisk(dir.home(), REF, dirName, 0), { name: "CorruptDiskError" });
 	await turns(20);
 	assert.ok((await dir.home().dirs()).includes(other.dir));
+});
+
+test("two formats that a full host ended in the superblock, then a stop: the format can be done again", async () => {
+	const bad: string[] = [];
+	for (const how of ["kill", "cut"]) for (let seed = 1; seed <= 24; seed++) {
+		const dir = new ModelDir();
+		let left = Infinity;
+		const be = dir.mount(), d = await SegDisk.open({ ...be, open: async (n, c) => {
+			const f = await be.open(n, c);
+			return n !== "super" ? f : { ...f, write: (b, o) => {
+				if (--left > 0) return f.write(b, o);
+				f.write(b.subarray(0, 512), o);
+				throw full();
+			} };
+		} }, { ...OPTS, create: true });
+		const F = (x: string) => ({ size: SPEC.size, segment: 192 * K, identity: x.repeat(700) });
+		await d.format(F("o"));
+		left = 2;
+		await assert.rejects(d.format(F("a")));
+		left = 1;
+		await assert.rejects(d.format(F("b")));
+		if (how === "kill") dir.kill();
+		else dir.powerCut(random(seed));
+		await SegDisk.open(dir.mount(), { ...OPTS, create: true }).then((x) => x.format(F("c")), (e) => { bad.push(`${how} ${seed}: ${(e as Error).name}: ${(e as Error).message}`); });
+	}
+	assert.deepEqual([...new Set(bad.map((x) => x.replace(/ \d+:/, ":")))], [], `${bad.length} of 48`);
+});
+
+test("names that a full host did not make durable, a checkpoint, a kill, a flushed write, a power cut", async () => {
+	const bad: string[] = [];
+	for (let seed = 1; seed <= 40; seed++) {
+		const dir = new ModelDir(), o = { ...OPTS, batch: 2, maxOpen: 6, ckptBytes: 96 * K };
+		const d = await SegDisk.open(dir.mount(), { ...o, create: true });
+		await d.format({ size: 1024 * BLOCK, segment: 192 * K });
+		await d.write(0, [dataOf(1, 0, 16)]);
+		await d.stop();
+		dir.kill();
+		// A session made one more segment and ended before syncNames().
+		const n = [...dir.files.keys()].filter((x) => x.startsWith("seg-")).length, be0 = dir.mount(), names = [...dir.files.keys()].filter((x) => x.startsWith("seg-")).sort();
+		const digits = names[0]!.length - 4, last = `seg-${String(n).padStart(digits, "0")}`;
+		assert.ok(!dir.files.has(last), last);
+		await be0.open(last, true);
+		dir.kill();
+		const noNames = (): Backend => { const be = dir.mount(); return { ...be, syncNames: async () => { throw full(); } }; };
+		const e = await SegDisk.open(noNames(), { ...o, delay: async () => { await turns(1); } });
+		await e.write(16 * BLOCK, [dataOf(2, 16, 1)]);
+		await e.keeper.checkpoint();
+		e.keeper.secure();
+		await e.flush();
+		dir.kill();
+		const f = await SegDisk.open(noNames(), { ...o, delay: async () => { await turns(1); } }), done: number[] = [];
+		for (let i = 0; i < 60; i++) {
+			const w = Promise.resolve(f.write((32 + i * 16) * BLOCK, [dataOf(100 + i, 32 + i * 16, 16)])).then(() => f.flush()).then(() => true, () => false);
+			if (!await Promise.race([w, turns(60).then(() => false)])) break;
+			done.push(i);
+		}
+		const used = dir.files.get(last)!.size;
+		dir.powerCut(random(seed));
+		const got = await SegDisk.open(dir.mount(), o).then(async (g) => {
+			for (const i of done) {
+				const b = new Uint8Array(16 * BLOCK);
+				await g.read((32 + i * 16) * BLOCK, [b]);
+				if (Buffer.compare(b, dataOf(100 + i, 32 + i * 16, 16))) return `write ${i} is lost`;
+			}
+			return "";
+		}, (x: Error) => `${x.name}: ${x.message}`);
+		if (got) bad.push(`seed ${seed}, ${last} had ${used} bytes: ${got}`);
+	}
+	assert.deepEqual(bad.slice(0, 4), [], `${bad.length} of 40`);
 });

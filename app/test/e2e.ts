@@ -327,7 +327,7 @@ await main({
 		x.s.options.first = (_, res, path) => path.startsWith("/gone") && !!setTimeout(() => res.writeHead(200, { "content-type": "text/html" }).end("gone"), Number(path.slice(5)));
 		const how: string[] = [], moments = ["freezing 0", "freezing 150", "frozen 0", "suspended 0", "suspended 1", "starting 0", "starting 150", "running 0"].flatMap((m) => [`${m} 0`, `${m} 1200`, `${m} 2500`]);
 		for (const [i, moment] of moments.entries()) {
-			const [state, ms, slow] = moment.split(" ");
+			const [state, ms, slow] = moment.split(" "), before = x.b.asked;
 			await t.type(`Z=${i + 1}; echo $Z >>~/leaves; echo is ${i + 1}`);
 			await t.waitText(new RegExp(`\\nis ${i + 1}\\n`));
 			await t.p.evaluate(`(() => {
@@ -339,13 +339,15 @@ await main({
 			await wait(async () => await t.p.evaluate("document.readyState === 'complete' && location.pathname.startsWith('/gone')").catch(() => false), `the other address, ${moment}`);
 			await t.p.goto(x.s.url);
 			const r = await t.waitRunning();
-			how.push(`${moment}: ${r.how}${r.why?.code ? ` ${r.why.code}` : ""}`);
+			how.push(`${moment}: ${r.how}${r.why?.code ? ` ${r.why.code}` : ""}${x.b.asked > before ? ", asked" : ""}`);
 			// Not the bare prompt: the kernel can write a line after it.
 			await t.type(`echo now $Z $(tail -1 ~/leaves)`);
 			await t.waitText(new RegExp(`\\nnow ${r.how === "resumed" ? i + 1 : ""} ?${i + 1}\\n`), 15_000);
 		}
-		x.note(`${how.length} closes, not resumed: ${how.filter((h) => !h.endsWith("resumed")).join(", ") || "none"}`);
-		x.eq(how.filter((h) => !h.endsWith("resumed")), [], "a page that closes while the machine changes its worker");
+		const lost = how.filter((h) => !h.includes("resumed"));
+		x.note(`${how.length} closes, with a question of the browser: ${how.filter((h) => h.endsWith("asked")).length}, started from the disk: ${lost.join("; ") || "none"}`);
+		// The save can need more time than a page has. Then the browser asks, and this user says "leave". Without that question nothing may be lost.
+		x.eq(lost.filter((h) => !h.endsWith("asked")), [], "a page that closes while the machine changes its worker");
 	} },
 
 	/** Turn off, start, restart, and a fault of the kernel. */

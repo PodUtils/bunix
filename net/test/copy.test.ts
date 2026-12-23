@@ -22,6 +22,9 @@ for (const direction of ["get", "put"]) {
 		writeFileSync(path.join(dir, "ssh.sh"), `#!/bin/sh
 if [ "$1" = --sftp ]; then exec python3 "$DOUBLE" "$2"; fi
 cd "$GUEST" || exit 1
+case "$1" in
+	"rm -- "*) sh -c "$1" || exit 1; [ -z "$LOSE_CLEANUP" ] || exit 69; exit 0 ;;
+esac
 exec sh -c "$1"
 `, { mode: 0o700 });
 		const double = path.join(dir, "transfer.py");
@@ -46,9 +49,9 @@ for line in pathlib.Path(sys.argv[1]).read_text(encoding="utf-8").splitlines():
 			out.write(chunk)
 `);
 		const trace = path.join(dir, "offsets");
-		const run = (args: string[], cut = false) => spawnSync("python3", [script, ...args], {
+		const run = (args: string[], cut = false, lost = false) => spawnSync("python3", [script, ...args], {
 			cwd: pc, encoding: "utf8", timeout: 10_000,
-			env: { ...process.env, BUNIX_CODE: "test", GUEST: guest, DOUBLE: double, CUT: cut ? "1" : "0", TRACE: trace },
+			env: { ...process.env, BUNIX_CODE: "test", GUEST: guest, DOUBLE: double, CUT: cut ? "1" : "0", TRACE: trace, LOSE_CLEANUP: lost ? "1" : "" },
 		});
 		const src = "input set's bytes", dst = "finished copy";
 		const source = path.join(direction === "get" ? guest : pc, src);
@@ -70,5 +73,15 @@ for line in pathlib.Path(sys.argv[1]).read_text(encoding="utf-8").splitlines():
 		const occupied = run([direction, src, dst]);
 		assert.ok(occupied.status !== null && occupied.status !== 0);
 		assert.equal(readFileSync(target, "utf8"), "work already here");
+		if (direction === "put") {
+			const late = run(["put", src, "second copy"], false, true);
+			assert.ok(late.status !== null && late.status !== 0);
+			assert.equal(sum(readFileSync(path.join(guest, "second copy"))), sum(data));
+			const state = readdirSync(pc).find((s) => s.startsWith(".bunix-copy-"))!;
+			const earlier = readFileSync(trace, "utf8");
+			const again = run(["resume", state]);
+			assert.equal(again.status, 0, again.stderr);
+			assert.equal(readFileSync(trace, "utf8"), earlier, "an uploaded file was sent twice");
+		}
 	});
 }

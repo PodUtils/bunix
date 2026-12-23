@@ -15,7 +15,7 @@ import { canForward, directFetch, doh, forward, guestNet, OPEN_HOSTS, relayToken
 import { noRelay, type Refused } from "./no-relay.ts";
 
 /** Beside ToNet of mem/: the page sets the way out, before the start and at each change. */
-export type NetOrder = ToNet | Road;
+export type NetOrder = ToNet | Road | { t: "wake" };
 export interface Road {
 	t: "road";
 	/** Wisp servers that the user or the owner of the site named. */
@@ -52,24 +52,35 @@ const MTU = 9000;
 
 let mac = "52:54:00:12:34:56";
 let link: HostLink | null = null, net: GuestNet | null = null, state: (() => UplinkState[]) | null = null;
-let direct: { direct: { bytes: number } } | null = null;
+let direct: ReturnType<typeof directFetch> | null = null, wake: (() => void) | undefined;
 let refused: Refused | null = null, names: boolean | null = null;
 let received = 0, sent = 0, last = "";
 
-const lookup = doh();
-const resolve: Transport["resolve"] = async (name, family) => {
-	try {
-		const a = await lookup(name, family);
-		names = true;
-		return a;
-	} catch (e) {
-		names = (e as { code?: string }).code === "ENOTFOUND";
-		throw e;
-	}
-};
+let epoch = 0, pending = false;
+
+function changed(): void {
+	if (pending) return;
+	pending = true;
+	setTimeout(() => { pending = false; report(); }, 500);
+}
+
+function resolver(road: number): Transport["resolve"] {
+	const lookup = doh();
+	return async (name, family) => {
+		let works = true;
+		try {
+			return await lookup(name, family);
+		} catch (e) {
+			works = (e as { code?: string }).code === "ENOTFOUND";
+			throw e;
+		} finally {
+			if (road === epoch && names !== works) { names = works; changed(); }
+		}
+	};
+}
 
 /** The relays that this browser can use. */
-function relays({ relay, file }: Road): Uplink[] {
+function relays({ relay, file }: Road, resolve: Transport["resolve"]): Uplink[] {
 	const list: Uplink[] = [];
 	if (relay.length) list.push({ name: "own", transport: wisp({ client: (servers) => wispBackend(servers as string | string[]), servers: relay, resolve }) });
 	if (file && canForward()) {
@@ -85,16 +96,22 @@ function road(r: Road): void {
 	const s = net?.stats();
 	received += (s?.received ?? 0) + (direct?.direct.bytes ?? 0);
 	sent += s?.sent ?? 0;
-	refused = null;
-	const list = relays(r), all = list.length ? uplinks(list) : null;
+	const resolve = resolver(++epoch);
+	// NetStack.close() leaves its backend usable. End it while the old card can still send resets.
+	direct?.close?.();
+	names = refused = null;
+	const list = relays(r, resolve), all = list.length ? uplinks(list) : null;
 	state = all && all.state;
-	// Without a relay each connection must fail with its true reason, so none is reported as open too early.
-	net = guestNet(all ?? noRelay(resolve, (x) => (refused = x)), all ? {} : { eagerPorts: [] });
-	const backend = directFetch(net, { ...OPEN_HOSTS, ...r.mirrors });
+	if (all) all.onState = changed;
+	wake = all?.wake;
+	// Without a relay each connection must fail with its true reason.
+	net = guestNet(all ?? noRelay(resolve, (x) => { refused = x; changed(); }), { changed, ...(!all && { eagerPorts: [] }) });
+	const backend = directFetch(net, { ...OPEN_HOSTS, ...r.mirrors }, { changed });
 	direct = backend;
 	const card = new NetStack({ backend: backend as never, mac, mtu: MTU }) as never;
 	if (link) link.swap(card);
 	else link = new HostLink(card);
+	changed();
 }
 
 function report(): void {
@@ -108,7 +125,6 @@ function report(): void {
 	if (text !== last) scope.postMessage(m);
 	last = text;
 }
-setInterval(report, 500);
 
 let first: Road = { t: "road", relay: [], file: null, mirrors: {} };
 scope.onmessage = ({ data: m }) => {
@@ -118,5 +134,6 @@ scope.onmessage = ({ data: m }) => {
 	} else if (m.t === "open") {
 		mac = m.mac;
 		if (!link) road(first);
-	} else link!.connect(m.port);
+	} else if (m.t === "wake") wake?.();
+	else { link!.connect(m.port); wake?.(); }
 };

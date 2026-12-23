@@ -12,6 +12,8 @@ import { watchWake } from "./wake.ts";
 import { Budget, RecvWindow, defaultLimits, type WindowLimits } from "./window.ts";
 
 export interface GuestNetOptions {
+	/** The open connection count or a byte counter changed. */
+	changed?: () => void;
 	log?: (line: string) => void;
 	window?: Partial<WindowLimits>;
 	/**
@@ -53,6 +55,7 @@ const LONG_PAUSE_MS = 1000;
 const DRAIN_MS = 300_000;
 
 interface Shared {
+	changed?: () => void;
 	transport: Transport;
 	limits: WindowLimits;
 	budget: Budget;
@@ -86,6 +89,7 @@ class Stream implements NetConnection {
 		this.#ev = ev;
 		this.window = new RecvWindow(shared.limits, shared.budget, performance.now());
 		shared.streams.add(this);
+		shared.changed?.();
 		this.#channel = shared.transport.open({ proto: "tcp", host: addr.host, port: addr.port, others }, this.window.size, {
 			opened: () => this.#connect(),
 			data: (bytes) => this.#data(bytes),
@@ -120,8 +124,9 @@ class Stream implements NetConnection {
 	}
 
 	#data(bytes: Uint8Array): void {
-		this.#shared.received += bytes.length;
 		if (this.#done) return;
+		this.#shared.received += bytes.length;
+		this.#shared.changed?.();
 		// A credit can bring bytes at once, while older ones still wait in resume().
 		if (!this.#paused && !this.held.length) return this.#deliver(bytes);
 		this.held.push(bytes);
@@ -187,6 +192,7 @@ class Stream implements NetConnection {
 		this.heldBytes = 0;
 		this.window.close();
 		this.#shared.streams.delete(this);
+		this.#shared.changed?.();
 	}
 
 	write(data: Uint8Array): void {
@@ -198,6 +204,7 @@ class Stream implements NetConnection {
 		}
 		this.buffered += data.length;
 		this.#shared.sent += data.length;
+		this.#shared.changed?.();
 		// `data` is a part of one frame that NetStack copied out of the guest and
 		// does not use again. Its headers in front are the transport's headroom.
 		this.#channel.send(data);
@@ -250,7 +257,7 @@ export function guestNet(transport: Transport, options: GuestNetOptions = {}): G
 	const names = new Names(transport);
 	const shared: Shared = {
 		transport, limits, budget: new Budget(limits.total), excess: options.excess ?? 32 << 20,
-		streams: new Set(), received: 0, sent: 0,
+		streams: new Set(), received: 0, sent: 0, changed: options.changed,
 	};
 	let state = transport.link.state, closed = false;
 	const gone = () => new NetError("ECONNRESET", "the network is closed", "closed");

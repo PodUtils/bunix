@@ -125,18 +125,24 @@ def copy(code, work, record):
 		resume = n > 0 and digest(part) == remote_sum(code, remote, n)
 		op, src, out = ("reget" if resume else "get"), remote, part.as_posix()
 	else:
-		if digest(local) != check:
-			fail("The source changed. Start a new copy to use the new file.")
-		# A reply can be lost after the hard link succeeded. Never write that inode again.
+		# Either publication or cleanup can succeed just before its reply is lost.
 		status = login(code, f"if test -e {dst} || test -L {dst}; then "
-			f"test ! -L {dst} && test {dst} -ef {p} && echo published; else echo free; fi")
-		if status == "published":
+			f"test -f {dst} && test ! -L {dst} || exit 1; "
+			f"if test {dst} -ef {p}; then echo linked; "
+			f"elif test ! -e {p} && test ! -L {p}; then echo finished; else exit 1; fi; "
+			"else echo free; fi")
+		if status in ("linked", "finished"):
 			if remote_sum(code, remote) != check:
-				fail("The published file changed.")
-			login(code, f"rm -- {p} && rmdir -- {d}")
+				fail("The destination has a different SHA-256 sum.")
+			if status == "linked":
+				login(code, f"rm -- {p} && rmdir -- {d}")
+			else:
+				login(code, f"test ! -d {d} || rmdir -- {d}")
 			return
 		if status != "free":
 			fail("The destination already exists.")
+		if digest(local) != check:
+			fail("The source changed. Start a new copy to use the new file.")
 		size = login(code, f"umask 077; (mkdir -- {d} 2>/dev/null || "
 			f"(test -d {d} && test ! -L {d})) && test ! -L {p} && "
 			f"(test -f {p} || (set -C; : > {p})) && wc -c < {p}")

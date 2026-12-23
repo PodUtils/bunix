@@ -26,6 +26,8 @@ export const OPEN_HOSTS: Sources = Object.fromEntries([
 ].map((host) => [host, `https://${host}`]));
 
 export interface DirectOptions {
+	/** More body bytes went to the guest. */
+	changed?: () => void;
 	log?: (line: string) => void;
 	fetch?: typeof fetch;
 }
@@ -285,6 +287,7 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 						if (!value.length) continue;
 						done += value.length;
 						direct.bytes += value.length;
+						options.changed?.();
 						if (chunked) emit(text.encode(`${value.length.toString(16)}\r\n`));
 						emit(value);
 						if (chunked) emit(text.encode("\r\n"));

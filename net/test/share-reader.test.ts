@@ -30,9 +30,17 @@ key = headers[b"sec-websocket-key"] + b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 out = sys.stdout.buffer
 out.write(b"HTTP/1.1 101 Switching Protocols\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Accept: " + base64.b64encode(hashlib.sha1(key).digest()) + b"\\r\\n\\r\\n")
 ready = b'{"type":"ready"}'
-out.write(bytes((129,len(ready))) + ready)
-if os.environ.get("BAD_END"):
-	out.write(b"\\x88\\x02\\x03\\xf3")
+mode = os.environ.get("REPLY", "")
+if mode == "split":
+	out.write(bytes((1,7)) + ready[:7] + bytes((128,len(ready)-7)) + ready[7:])
+elif mode == "other":
+	note = b'{"type":"note","details":{"type":"ready"}}'
+	out.write(bytes((129,len(note))) + note)
+else:
+	out.write(bytes((129,len(ready))) + ready)
+if mode:
+	if mode == "error": out.write(b"\\x88\\x02\\x03\\xf3")
+	if mode in ("split","other"): out.write(b"\\x88\\x02\\x03\\xe8")
 	sys.exit()
 part = b"x" * 32768
 pathlib.Path(os.environ["START"]).touch()
@@ -57,10 +65,12 @@ out.write(b"\\x88\\x02\\x03\\xe8")
 	assert.deepEqual(await closed, [0, null]);
 	assert.equal(bytes, 4 << 20);
 	assert.equal(sentWhilePaused, false, "the TLS peer sent all four MiB while SSH read nothing");
-	const failed = spawn("perl", [path.join(dir, "road"), "go", dir], {
-		env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, BAD_END: "1" }, stdio: ["pipe", "ignore", "ignore"],
-	});
-	t.after(() => failed.kill("SIGTERM"));
-	const [exit] = await once(failed, "close");
-	assert.equal(exit, 69, "a relay error without a reason string must reach the SSH client");
+	for (const [reply, expected] of [["error", 69], ["eof", 69], ["split", 0], ["other", 69]] as const) {
+		const peer = spawn("perl", [path.join(dir, "road"), "go", dir], {
+			env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, REPLY: reply }, stdio: ["pipe", "ignore", "ignore"],
+		});
+		t.after(() => peer.kill("SIGTERM"));
+		const [exit] = await once(peer, "close");
+		assert.equal(exit, expected, reply);
+	}
 });

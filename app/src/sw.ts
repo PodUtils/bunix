@@ -32,29 +32,58 @@ async function put(u: string, copy: Response): Promise<void> {
 /** Keep the latest checked request, even when reads or writes finish out of order. */
 class Refresh {
 	readonly ms: number;
-	requests = 0;
+	#requests = 0;
+	#readers = 0;
 	#checked = 0;
-	#pending?: Response;
+	#latest?: Response;
 	#writing?: Promise<void>;
 
 	constructor(ms: number) { this.ms = ms; }
 
-	save(u: string, request: number, response: Response): Promise<void> {
+	async read(e: Event2, u: string): Promise<Response> {
+		const request = ++this.#requests;
+		this.#readers++;
+		let hit: Response | undefined, late: ReturnType<typeof setTimeout> | undefined;
+		try {
+			hit = this.#latest?.clone() ?? await cached(u);
+			const stop = new AbortController();
+			const now = load(u, stop.signal).then((r) => {
+				stop.signal.throwIfAborted();
+				e.waitUntil(this.#save(u, request, r));
+				return r;
+			});
+			// Bound the wait only when a checked fallback exists.
+			const deadline = hit && new Promise<never>((_, reject) => {
+				late = setTimeout(() => { stop.abort(); reject(stop.signal.reason); }, this.ms);
+			});
+			const reply = await (deadline ? Promise.race([now, deadline]) : now);
+			return this.#checked > request ? this.#latest!.clone() : reply;
+		} catch (err) {
+			const fallback = this.#latest?.clone() ?? hit;
+			if (fallback) return fallback;
+			throw err;
+		} finally {
+			clearTimeout(late);
+			this.#readers--;
+			if (!this.#readers && !this.#writing) this.#latest = undefined;
+		}
+	}
+
+	#save(u: string, request: number, response: Response): Promise<void> {
 		if (request < this.#checked) return Promise.resolve();
 		this.#checked = request;
-		this.#pending = response.clone();
+		this.#latest = response.clone();
 		return this.#writing ??= this.#flush(u);
 	}
 
-	fallback(): Response | undefined { return this.#pending?.clone(); }
-
 	async #flush(u: string): Promise<void> {
-		while (this.#pending) {
-			const next = this.#pending;
+		let next: Response;
+		do {
+			next = this.#latest!;
 			await put(u, next.clone());
-			if (this.#pending === next) this.#pending = undefined;
-		}
+		} while (this.#latest !== next);
 		this.#writing = undefined;
+		if (!this.#readers) this.#latest = undefined;
 	}
 }
 
@@ -146,23 +175,16 @@ async function ofOldPage(r: Request, u: string, build: string): Promise<Response
 	return hit ?? isolated(await fetch(r));
 }
 
+const cached = (u: string) => caches.match(u, { cacheName: NAME }).catch(() => undefined);
+
 async function answer(e: Event2, u: string): Promise<Response> {
-	const refresh = FRESH.get(u), request = refresh ? ++refresh.requests : 0;
-	const hit = refresh?.fallback() ?? await caches.match(u, { cacheName: NAME }).catch(() => undefined);
-	if (!refresh && hit) return hit;
-	const stop = new AbortController();
-	const now = load(u, stop.signal).then((r) => {
-		stop.signal.throwIfAborted();
-		// The page can use the checked response while storage finishes the write.
-		e.waitUntil(refresh ? refresh.save(u, request, r) : put(u, r.clone()));
-		return r;
-	});
-	if (!hit || !refresh) return now;
-	let late: ReturnType<typeof setTimeout>;
-	const kept = new Promise<Response>((resolve) => {
-		late = setTimeout(() => { resolve(hit); stop.abort(); }, refresh.ms);
-	});
-	return Promise.race([now, kept]).catch(() => hit).finally(() => clearTimeout(late));
+	const refresh = FRESH.get(u);
+	if (refresh) return refresh.read(e, u);
+	const hit = await cached(u);
+	if (hit) return hit;
+	const r = await load(u);
+	e.waitUntil(put(u, r.clone()));
+	return r;
 }
 
 sw.addEventListener("install", (e) => e.waitUntil(install()));

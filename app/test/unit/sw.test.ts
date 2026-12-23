@@ -208,6 +208,34 @@ for (const delay of ["network", "write"]) {
 	});
 }
 
+test("a delayed settings request uses the newer checked reply from another tab", async (t) => {
+	const w = await worker();
+	await w.life("install");
+	const fetch = globalThis.fetch;
+	for (const first of ['{"revision":1}', 'damaged']) {
+		const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+		w.site.config = first;
+		t.mock.method(globalThis, "fetch", async (...args: Parameters<typeof fetch>) => {
+			const response = await fetch(...args);
+			entered.resolve();
+			await release.promise;
+			return response;
+		});
+		const older = w.ask("config.json");
+		try {
+			await entered.promise;
+			t.mock.restoreAll();
+			w.site.config = JSON.stringify({ newestAfter: first });
+			const writes: Promise<unknown>[] = [];
+			assert.deepEqual(await (await w.ask("config.json", "", writes)).json(), { newestAfter: first });
+			await Promise.all(writes);
+		} finally {
+			release.resolve();
+		}
+		assert.deepEqual(await (await older).json(), { newestAfter: first });
+	}
+});
+
 test("a failed settings write still saves the latest checked response in the queue", async () => {
 	const w = await worker();
 	await w.life("install");

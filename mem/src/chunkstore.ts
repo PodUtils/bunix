@@ -296,6 +296,8 @@ export class ChunkStore {
 	store(c: number): boolean {
 		if (this.#slot[c]) return true;
 		if (!this.#owner || performance.now() < this.#full) return false;
+		// Nobody has compared this chunk with the list that the others were compared with.
+		if (!this.by && this.#head!.by) this.#writeHead({ ...this.#head!, by: "", complete: false });
 		const len = this.length(c), hash = this.codec.hashRaw(len, 0n);
 		const own = this.#was.get(c), reused = own ?? this.#free.pop(), slot = reused ?? this.#next;
 		try {

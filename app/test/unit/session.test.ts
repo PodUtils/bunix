@@ -18,7 +18,7 @@ class FakeMachine extends EventTarget {
 	readonly o: MachineOptions;
 	report: { how: How } | null = null;
 	state = "running";
-	stats = { peakUsed: 100e6, needed: 100e6, sessions: 0, fresh: false, quietSince: 0, jobs: null as string[] | null };
+	stats = { peakUsed: 100e6, needed: 100e6, sessions: 0, fresh: false, quietSince: 0, jobs: [] as string[] | null };
 	ready: Promise<void> = Promise.resolve();
 	readonly ran: string[] = [];
 	readonly did: string[] = [];

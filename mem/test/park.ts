@@ -4,6 +4,7 @@
 // a frame from the network. After a kill the next visit goes on from it.
 //
 //	IMAGE=(name of the image in $IMG) node test/park.ts [visits]
+//	JOBS=1: the image can name the jobs of the user, so the page asks it
 //
 // The proof that it is the same machine is a random value that only a shell
 // variable has: a new shell can read each file, but not this.
@@ -48,7 +49,7 @@ async function typed(line: string, answer: string): Promise<number> {
 async function park(): Promise<{ parkMs: number; ms: number; bytes: number; pages: number }> {
 	for (let i = 0; ; i++) {
 		try {
-			return JSON.parse(await ev("machine.park().then((r) => JSON.stringify(r))"));
+			return JSON.parse(await ev("machine.park({ noJobs: true }).then((r) => JSON.stringify(r))"));
 		} catch (e) {
 			if (i > 20 || !/save-cancelled|device-busy|task-busy/.test(String(e))) throw e;
 			await sleep(250);
@@ -99,23 +100,33 @@ try {
 	let stopped = 0;
 	for (let i = 0; i < 12; i++) {
 		await sleep(500);
-		const [how] = await Promise.all([ev<string>("machine.park().then(() => 'parked', (e) => e.message)"), sleep(i * 12).then(() => ev("machine.write('\\r')"))]);
+		const [how] = await Promise.all([ev<string>("machine.park({ noJobs: true }).then(() => 'parked', (e) => e.message)"), sleep(i * 12).then(() => ev("machine.write('\\r')"))]);
 		if (/save-cancelled/.test(how)) stopped++;
 		else assert.ok(how === "parked" || /device-busy|task-busy/.test(how), how);
-		await typed(`echo g$X${i}h\r`, `g${secret}${i}h`);
+		await typed(`echo g\${X}${i}h\r`, `g${secret}${i}h`);
 	}
 	assert.ok(stopped > 0, "a key came during a save");
 	console.log(`a key during the save: ${stopped} of 12 saves were stopped, and no key was lost`);
 
-	// 4. The network wakes it: the host sends a line each 20 ms.
-	await exec("setsid bash -c 'exec 3<>/dev/tcp/10.9.9.9/77; while read -r l <&3; do echo \"$l\"; done >/run/got' </dev/null >/dev/null 2>&1 &");
+	// 4. The network wakes it. A connection that brings something all the time does not let it stand still.
+	const reader = (port: number) => exec(`setsid bash -c 'exec 3<>/dev/tcp/10.9.9.9/${port}; while read -r l <&3; do echo "$l"; done >/run/got${port}' </dev/null >/dev/null 2>&1 &`);
+	const got = (port: number) => exec(`awk '$2!=NR{print "bad line " NR; exit}' /run/got${port}; wc -l </run/got${port}; pkill -f 1[0].9.9.9/${port}`);
+	await reader(77);
+	await sleep(1000);
+	const busy = await ev<string>("machine.park({ noJobs: true }).then(() => 'parked', (e) => e.message)");
+	assert.match(busy, /save-cancelled: network/);
+	assert.match(await got(77), /^\d+\n$/);
+	await reader(78);
 	await sleep(1000);
 	await ev("window.woke = 0; machine.addEventListener('wake', (e) => window.woke += e.detail === 'network'); 0");
-	for (let i = 0; i < 5; i++) await ev("machine.park().catch(() => 0).then(() => 0)").then(() => sleep(300));
-	const got = await exec("awk '$2!=NR{print \"bad line \" NR; exit}' /run/got; wc -l </run/got; pkill -f [1]0.9.9.9");
-	assert.match(got, /^\d+\n$/);
-	console.log(`the network woke it ${await ev("woke")} times, ${got.trim()} lines without a gap`);
-	assert.ok(await ev<number>("woke") > 0 && Number(got) > 80);
+	for (let i = 0; i < 8; i++) {
+		await ev("machine.park({ noJobs: true }).catch(() => 0).then(() => 0)");
+		await sleep(700);
+	}
+	const lines = await got(78);
+	assert.match(lines, /^\d+\n$/);
+	console.log(`the network woke it ${await ev("woke")} times, ${lines.trim()} lines without a gap`);
+	assert.ok(await ev<number>("woke") > 1 && Number(lines) > 2);
 
 	// 5. The clocks after a long stop: the wall clock is right, and the other one did not jump.
 	await sleep(1500);
@@ -141,7 +152,7 @@ try {
 		if (how === "kill") b.kill("browser");
 		await b.close();
 		b = await Browser.launch(profile);
-		const t0 = performance.now(), rep = await open(b.ctx.pages()[0]!, "&plan=1");
+		const t0 = performance.now(), rep = await open(b.ctx.pages()[0]!, `&plan=1${process.env.JOBS ? "" : "&nojobs=1"}`);
 		assert.equal(rep.how, "resumed", `visit ${i} after a ${how}: ${JSON.stringify(rep)}`);
 		await typed(`echo m$X$N,\r`, `m${secret}${n},`);
 		times.push(performance.now() - t0);

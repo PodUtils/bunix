@@ -55,14 +55,18 @@ el("in").addEventListener("keydown", (e) => {
 /** This page has no list of releases: the address is the name of the image, and the server says its size. */
 const image = new URL(q.get("image") ?? "img/debian.erofs", location.href).href;
 let size = Number(localStorage.getItem(image));
-/** Save the machine as a product does: the plan says when. */
+/** Save the machine as a product does: the plan says when. `nojobs`: for an image that cannot name its jobs. */
 async function follow(m: Machine): Promise<void> {
-	const plan = new SavePlan();
+	const plan = new SavePlan(), noJobs = q.has("nojobs");
 	for (; ; await new Promise((r) => setTimeout(r, 250))) {
 		if (m.state !== "running") continue;
-		const step = plan.next({ now: Date.now(), hiddenSince: 0, typedAt: 0, stats: await m.refresh() });
+		const step = plan.next({ now: Date.now(), hiddenSince: 0, typedAt: 0, stats: { ...await m.refresh(), ...(noJobs ? { jobs: [] } : {}) } });
 		if (!step || m.state !== "running") continue;
-		await (step === "renew" ? m.compact().then((c) => c.freeze) : step === "sleep" ? m.suspend() : m.park())
+		const act = {
+			renew: () => m.compact().then((c) => c.freeze), sleep: () => m.suspend(), park: () => m.park({ noJobs }),
+			keep: () => m.freeze().then(async (r) => (await m.resume(), r)),
+		};
+		await act[step]()
 			.then((r) => plan.wrote(r?.bytes ?? 0), (e: Error) => (plan.wrote(null), w.events.push(["plan", Math.round(performance.now()), `${step}: ${e.message}`])));
 	}
 }

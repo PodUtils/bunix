@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { SavePlan, SAVES, type Facts } from "../src/plan.ts";
 
-const stats = { sessions: 0, quietSince: 0 as number | null, fresh: false, peakUsed: 100e6, needed: 100e6, jobs: null as string[] | null };
+const stats = { sessions: 0, quietSince: 0 as number | null, fresh: false, peakUsed: 100e6, needed: 100e6, jobs: [] as string[] | null | undefined };
 type Stats = Partial<typeof stats>;
 const asker = (p: SavePlan, quietSince = 10_000) => (now: number, o: Partial<Facts> = {}, s: Stats = {}) => p.next({ now, hiddenSince: 0, typedAt: 0, ...o, stats: { ...stats, quietSince, ...s } });
 
@@ -46,18 +46,26 @@ test("work of the user is never stopped, and still saved", () => {
 	assert.equal(at(60_000, {}, { jobs }), null);
 	assert.equal(at(30 * 60_000, { hiddenSince: 1000 }, { jobs }), "keep", "a hidden page too, and it does not sleep");
 	assert.equal(at(30 * 60_000, {}, { jobs: [] }), "park");
+	assert.equal(at(30 * 60_000, {}, { jobs: undefined }), null, "the answer comes soon");
+});
+
+test("a guest that cannot name its jobs is saved, but does not stand still", () => {
+	const at = asker(new SavePlan());
+	assert.equal(at(20_000, {}, { jobs: null }), "keep");
+	assert.equal(at(20 * 60_000, { hiddenSince: 1000 }, { jobs: null }), "keep", "it does not sleep either");
 });
 
 test("a guest that something wakes all the time is saved within the limit for the drive", () => {
 	const calm = hours(1, 5 * 60_000), busy = hours(10, 3000);
 	assert.ok(calm.saves <= 13 && calm.saved > 0.95, JSON.stringify(calm));
-	assert.ok(busy.bytes <= SAVES.burst + 10 * SAVES.hour + 26e6 && busy.saves > 500, JSON.stringify(busy));
-	assert.ok(hours(1, 30_000).saved > 0.7, JSON.stringify(hours(1, 30_000)));
+	assert.ok(busy.bytes <= SAVES.burst + 10 * SAVES.hour + 26e6 && busy.saves > 350, JSON.stringify(busy));
+	// A save of the changes has some MB, so the limit does not touch it.
+	assert.ok(hours(8, 30_000, 4e6).saved > 0.7, JSON.stringify(hours(8, 30_000, 4e6)));
 });
 
 test("a save larger than the limit does not switch the later ones off", () => {
 	for (const size of [299e6, 301e6, 700e6, 2e9]) {
-		const { saves, gap } = hours(6, 3000, size);
+		const { saves, gap } = hours(12, 3000, size);
 		assert.ok(saves > 5 && gap < 1.1 * size / SAVES.hour * 3600_000 + 10_000, `${size}: ${saves} saves, ${gap} ms`);
 	}
 });

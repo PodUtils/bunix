@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Content } from "../../src/content.ts";
-import { parseRelease, type Digest } from "../../src/release.ts";
+import { digestOf, parseRelease, type Digest } from "../../src/release.ts";
 import { releaseFor, releaseWith } from "../../src/releases.ts";
 import { asRoot, MemCaches, MemDir, release, site } from "./fakes.ts";
 
@@ -54,4 +54,27 @@ test("of two systems with one image, the name decides; and a page without this p
 	assert.equal((await releaseFor({ image: t.image, system: "gone" }, two, c))!.system, "test");
 	const old = await release({}, (s) => { s.protocol++; });
 	assert.equal(releaseWith({ digest: "d".repeat(64), bytes: 1, chunks: "AAAA", tree: "e".repeat(64) }, { system: "test" }, old.release), null);
+});
+
+test("a disk that lies on layers gets exactly these layers, or nothing", async () => {
+	const L = (n: number): Digest => String(n).repeat(64), layer = { role: "layer" as const, need: "offline" as const, bytes: 10, files: ["1024k-0000"] };
+	const add = async (words: Parameters<typeof release>[0], ...sets: number[][]): Promise<Made> => {
+		const r = (await release(words)).release, t = { ...r.systems.test!, selections: sets.map((s, i) => ({ features: [`f${i}`], layers: s.map(L), golden: null })) };
+		const all = { ...r, systems: { test: t }, parts: { ...r.parts, ...Object.fromEntries(sets.flat().map((n) => [L(n), layer])) } }, text = new TextEncoder().encode(JSON.stringify(all)), name = await digestOf(text);
+		return { release: all, name, files: new Map([[`c/${name}/release.json`, text]]) };
+	};
+	const old = await add({}, [1, 2], [1, 3]), now = await add({ kernel: "kernel 2" }, [1, 4]), image = imageOf(now);
+	assert.equal(imageOf(old), image, "both have the same image");
+	const list = { ...listed(now, old), images: { [image]: now.name, [L(4)]: now.name, [L(2)]: old.name, [L(3)]: old.name } }, c = content([old, now], list);
+	const get = (layers?: Digest[]) => releaseFor({ image, system: "test", ...(layers ? { layers } : {}) }, now.release, c);
+	assert.equal((await get())!.release, now.release);
+	assert.deepEqual((await get([L(1), L(4)]))!.release.systems.test!.layers, [L(1), L(4)]);
+	const was = (await get([L(1), L(3)]))!.release.systems.test!;
+	assert.deepEqual([was.layers, was.layered, was.kernel], [[L(1), L(3)], ["f1"], now.release.systems.test!.kernel], "from the older release, with the kernel of now");
+	// Never the plain image, and never the layers in another order.
+	for (const no of [[L(1)], [L(3), L(1)], [L(1), L(2), L(3)], [L(9)]]) assert.equal(await get(no), null, no.map((d) => d[0]).join());
+	const own = (n: number) => ({ digest: L(n), bytes: 3_000_000, chunks: "AAAA", tree: L(n) }), f = releaseWith(own(7), { system: "test" }, now.release, [own(8), own(9)])!;
+	parseRelease(JSON.stringify(f.release));
+	assert.deepEqual([f.release.systems.test!.layers, f.release.parts[L(8)]!.role, f.release.systems.test!.selections], [[L(8), L(9)], "layer", undefined]);
+	assert.throws(() => releaseWith(own(7), { system: "test" }, now.release, [own(8), own(8)]), { code: "content-damaged" });
 });

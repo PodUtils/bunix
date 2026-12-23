@@ -17,7 +17,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { execFileSync } from "node:child_process";
 import { PROTOCOL } from "../mem/src/protocol.ts";
-import { contentPath, parseRelease, pieceName, type Digest, type Need, type Part, type Release, type Role, type System } from "./src/release.ts";
+import { contentPath, parseRelease, pieceName, type Digest, type Need, type Part, type Release, type Role, type Selection, type System } from "./src/release.ts";
 import type { Published } from "./src/releases.ts";
 import type { Site } from "./src/site.ts";
 import { canBeGolden, packages, sourceHash, type FeatureResults, type Package } from "./systems.ts";
@@ -138,7 +138,30 @@ function featuresOf(p: Package): System["features"] {
 	const none = { bytes: 0, space: 0, seconds: 0 }, out: NonNullable<System["features"]> = {};
 	for (const [id, f] of Object.entries(p.features)) {
 		const has = good[id]?.of === sourceHash(f) ? good[id] : process.env.FEATURES === "all" ? none : null;
-		if (has && f.needs.every((n) => out[n])) out[id] = { ...f, layer: null, packs: [], bytes: has.bytes, space: has.space, seconds: has.seconds };
+		if (has && f.needs.every((n) => out[n])) out[id] = { ...f, packs: [], bytes: has.bytes, space: has.space, seconds: has.seconds };
+	}
+	return out;
+}
+
+/**
+ * LAYERS/ID/: what images/systems/features.sh of podos makes for the image of
+ * a system. NAME.json names the layers of one selection.
+ */
+function selectionsOf(p: Package): Selection[] {
+	const dir = join(process.env.LAYERS ?? "", p.id), out: Selection[] = [], done = new Map<string, Digest>();
+	if (!process.env.LAYERS || !existsSync(dir)) return out;
+	for (const f of readdirSync(dir).filter((f) => f.endsWith(".json")).sort()) {
+		const s = JSON.parse(readFileSync(join(dir, f), "utf8")) as { schema: string; system: string; base: string; features: string[]; layers: { name: string; sha256: string }[] };
+		if (s.schema !== "podos-selection-1") continue;
+		// The id of an image ends with the start of the hash of its root.
+		if (s.system !== p.id || !p.root.id.endsWith(`-${s.base.slice(0, 16)}`)) throw new Error(`${f}: the layers are for ${s.system} ${s.base.slice(0, 16)}, and the image is ${p.root.id}`);
+		const layers = s.layers.map(({ name, sha256: want }) => {
+			const d = done.get(name) ?? large("layer", "offline", join(dir, `${name}.erofs`), { title: name });
+			if (d !== want) throw new Error(`${name}: not the layer of ${f}`);
+			done.set(name, d);
+			return d;
+		});
+		out.push({ features: [...s.features].sort(), layers, golden: null });
 	}
 	return out;
 }
@@ -163,7 +186,7 @@ for (const p of all) {
 	}
 	const packs = about ? await packsOf(p.id, packAbi) : [];
 	systems[p.id] = {
-		...p.system, kernel, variant, image, golden, packs, runtime, protocol: PROTOCOL, restoreAbi, packAbi, desktop, memoryMiB, diskGiB, features: featuresOf(p),
+		...p.system, kernel, variant, image, golden, packs, runtime, protocol: PROTOCOL, restoreAbi, packAbi, desktop, memoryMiB, diskGiB, features: featuresOf(p), selections: selectionsOf(p),
 		firstBytes: scriptBytes + parts[kernel]!.bytes + parts[runtime]!.bytes + (golden ? parts[golden]!.bytes : 0) + needs,
 	};
 }
@@ -188,7 +211,7 @@ const shell = ["./", "site.json", "config.json", "releases.json", ...statics, ..
 const site: Site = { format: 1, build, shell, release: name };
 writeFileSync(join(out, "site.json"), `${JSON.stringify(site)}\n`);
 // Each publishing puts the earlier releases in here too (deploy/): the page takes the release of a saved file from this list only.
-const published: Published = { format: 1, releases: [name], builds: [build], images: Object.fromEntries(Object.values(systems).map((s) => [s.image, name])) };
+const published: Published = { format: 1, releases: [name], builds: [build], images: Object.fromEntries(Object.values(systems).flatMap((s) => [s.image, ...(s.selections ?? []).map((x) => x.layers.at(-1)!)].map((d) => [d, name]))) };
 writeFileSync(join(out, "releases.json"), `${JSON.stringify(published)}\n`);
 if (!existsSync(join(out, "config.json"))) writeFileSync(join(out, "config.json"), `${process.env.CONFIG ?? "{}"}\n`);
 execFileSync(join(env("NODE_PATH_DIR"), ".bin/esbuild"), [join(here, "src/sw.ts"), "--bundle", "--format=iife", "--minify", "--target=chrome137",

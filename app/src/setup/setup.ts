@@ -10,7 +10,7 @@ import { Claim } from "../claim.ts";
 import type { Content } from "../content.ts";
 import type { App } from "../main.ts";
 import { lockName, type MachineRecord } from "../machines.ts";
-import { part, type Digest, type Named, type Release } from "../release.ts";
+import { part, selectionFor, withSelection, type Digest, type Named, type Release } from "../release.ts";
 import { scene } from "../scene.ts";
 import { getNote, setNote } from "../store.ts";
 import { ask, el, show } from "../ui.ts";
@@ -36,6 +36,12 @@ interface Nav {
 	wakeLock?: { request(k: "screen"): Promise<{ release(): Promise<void> }> };
 }
 const nav = navigator as unknown as Nav;
+
+/** The release of the machine: with the layers of the largest selection that is in the recipe. Without one, it is that of the site. */
+function planOf(r: Release, { system, features }: Recipe): Release {
+	const s = selectionFor(r.systems[system]!, features);
+	return s ? withSelection(r, system, s) : r;
+}
 
 /** The lock of a tab that makes a new setup. */
 const MAKING = "bunix-new-setup";
@@ -157,7 +163,7 @@ export class Setup {
 		const { app } = this, id = newId(), p = release.systems[recipe.system]!, { settings: s } = recipe, usual = memorySizes(p, recipe.features.includes("desktop"), null).usual;
 		app.claim = await Claim.take(lockName(id), app.leave, app.lost);
 		return app.content.hold(() => app.machines.create({
-			id, release, system: recipe.system, memoryMiB: s.memoryMiB ?? (usual === p.memoryMiB ? null : usual), diskGiB: s.diskGiB,
+			id, release: planOf(release, recipe), system: recipe.system, memoryMiB: s.memoryMiB ?? (usual === p.memoryMiB ? null : usual), diskGiB: s.diskGiB,
 			name: machineName(release, recipe), title: s.title.trim(), setup: newSetup(recipe, quick),
 		}));
 	}

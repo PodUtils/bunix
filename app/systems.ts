@@ -19,7 +19,7 @@ interface Description {
 }
 
 /** features.json of a system: what a feature is. Its sizes and its time come from the build. */
-export type FeatureSource = Omit<Feature, "layer" | "packs" | "bytes" | "space" | "seconds">;
+export type FeatureSource = Omit<Feature, "packs" | "bytes" | "space" | "seconds">;
 /** What make-features.ts found, for one image: WORK/features/ID.json. */
 export interface FeatureResults {
 	image: string;

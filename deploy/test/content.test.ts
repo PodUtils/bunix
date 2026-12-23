@@ -65,3 +65,8 @@ test("the list names the newest release of each image", () => {
 	const r = (...images: string[]) => ({ systems: Object.fromEntries(images.map((image, i) => [`s${i}`, { image }])) });
 	assert.deepEqual(list([["r3", r("b")], ["r2", r("a", "b")], ["r1", r("a", "c")]], ["x"]), { format: 1, releases: ["r3", "r2", "r1"], builds: ["x"], images: { b: "r3", a: "r2", c: "r1" } });
 });
+
+test("the list finds the release of a machine with layers by the last one of them", () => {
+	const r = (...sets: string[][]) => ({ systems: { s: { image: "a", selections: sets.map((layers) => ({ features: [], layers, golden: null })) } } });
+	assert.deepEqual(list([["r2", r(["l1", "x"])], ["r1", r(["l1", "x"], ["l1", "y"])]], []).images, { a: "r2", x: "r2", y: "r1" });
+});

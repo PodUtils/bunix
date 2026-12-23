@@ -130,7 +130,11 @@ export async function restore(digest, to, cache) {
 /** What releases.json says. `all` has [digest, manifest] of each release, the newest first. */
 export function list(all, builds) {
 	const images = {};
-	for (const [digest, release] of all) for (const s of Object.values(release.systems ?? {})) images[s.image] ??= digest;
+	for (const [digest, release] of all) for (const s of Object.values(release.systems ?? {})) {
+		images[s.image] ??= digest;
+		// The last layer of a selection belongs to no other one.
+		for (const x of s.selections ?? []) images[x.layers.at(-1)] ??= digest;
+	}
 	return { format: 1, releases: all.map(([d]) => d), builds, images };
 }
 

@@ -17,7 +17,7 @@
 import { newId, type DiskRef } from "../../disk/src/machine.ts";
 import { CodedError, faultOf, type Code } from "../../mem/src/codes.ts";
 import type { SetupRecord } from "./setup/state.ts";
-import { digestOf, isDigest, parseRelease, type Digest, type Release } from "./release.ts";
+import { digestOf, isDigest, parseRelease, sameList, type Digest, type Release } from "./release.ts";
 
 export type MachineId = string;
 
@@ -75,17 +75,24 @@ const hex = (n: number): string => Array.from(crypto.getRandomValues(new Uint8Ar
 export const newMac = (): string => `52:54:00:${hex(3).match(/../g)!.join(":")}`;
 export const isId = (s: string | null): s is MachineId => !!s && /^[0-9a-f]{32}$/.test(s);
 
-/** The text in the superblock of a disk: the image that the changes on it lie on. The disk itself says which machine owns it. */
-export const imageText = (image: Digest): string => JSON.stringify({ bunix: 1, image });
+/** What the changes on a disk lie on. Under another image or with other layers, the files of the user would be wrong. */
+export interface Base {
+	image: Digest;
+	/** The lowest one first. */
+	layers: Digest[];
+}
+/** The text in the superblock of a disk: its base. The disk itself says which machine owns it. */
+export const baseText = ({ image, layers }: Base): string => JSON.stringify({ bunix: 1, image, ...(layers.length ? { layers } : {}) });
 /** Null: the disk is not one that this page knows. */
-export function imageOf(text: string): Digest | null {
+export function baseOf(text: string): Base | null {
 	try {
-		const o = JSON.parse(text) as { bunix: number; image: Digest };
-		return o.bunix === 1 && isDigest(o.image) ? o.image : null;
+		const { bunix, image, layers = [] } = JSON.parse(text) as { bunix: number } & Base;
+		return bunix === 1 && isDigest(image) && Array.isArray(layers) && layers.every(isDigest) ? { image, layers } : null;
 	} catch {
 		return null;
 	}
 }
+export const sameBase = (a: Base, b: Base): boolean => a.image === b.image && sameList(a.layers, b.layers);
 
 /** The last change of a setup: the machine is ready, it keeps the names of its features, and the setup leaves the record. All at once. */
 export const setupEnd = (r: MachineRecord, now: number): Partial<MachineRecord> => ({ state: "ready", setup: undefined, used: now, features: r.setup ? Object.keys(r.setup.done) : r.features });

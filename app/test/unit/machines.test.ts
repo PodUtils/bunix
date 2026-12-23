@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: 0BSD
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { imageOf, imageText, lockName, Machines, ramPath } from "../../src/machines.ts";
+import { baseOf, baseText, lockName, Machines, ramPath, sameBase } from "../../src/machines.ts";
 import { newSetup } from "../../src/setup/state.ts";
 import { asRoot, MemDir, release } from "./fakes.ts";
 
@@ -90,8 +90,11 @@ test("a record of a newer page is not read as an old one", async () => {
 });
 
 test("a disk says which image it lies on, or that it is not ours", () => {
-	assert.equal(imageOf(imageText("a".repeat(64))), "a".repeat(64));
-	for (const s of ["", "bunix image=x", "{}", '{"bunix":1,"image":"x"}']) assert.equal(imageOf(s), null);
+	const base = { image: "a".repeat(64), layers: ["b".repeat(64), "c".repeat(64)] }, plain = { image: base.image, layers: [] };
+	assert.deepEqual([baseOf(baseText(base)), baseOf(baseText(plain))], [base, plain]);
+	assert.equal(baseText(plain), JSON.stringify({ bunix: 1, image: base.image }), "a disk without layers has the text that it always had");
+	for (const s of ["", "bunix image=x", "{}", '{"bunix":1,"image":"x"}', JSON.stringify({ bunix: 1, ...base, layers: ["x"] }), JSON.stringify({ bunix: 1, ...base, layers: 7 })]) assert.equal(baseOf(s), null);
+	assert.ok(sameBase(base, { ...base }) && !sameBase(base, plain) && !sameBase(base, { ...base, layers: base.layers.toReversed() }));
 });
 
 test("a cut at any write of a new release leaves the old one, or a trial that knows the way back", async () => {

@@ -10,10 +10,11 @@ import { fit, goodName, hostName, memorySizes, parseRecipe, PLAIN, recommended, 
 import { list, recipeWords, time } from "../../src/setup/words.ts";
 
 const d = (n: number) => String(n).padStart(64, "0"), usual: Settings = { name: "", title: "", language: "en-US", keyboard: "us", zone: "Europe/Berlin", memoryMiB: null, diskGiB: null };
-const feature = (x: Partial<Feature>): Feature => ({ group: "daily", needs: [], packages: [], layer: null, packs: [], bytes: 10, space: 30, seconds: 5, ...x });
+const feature = (x: Partial<Feature>): Feature => ({ group: "daily", needs: [], packages: [], packs: [], bytes: 10, space: 30, seconds: 5, ...x });
 const debian = {
 	title: "Debian", version: "13.8", kernel: d(1), runtime: d(2), image: d(3), golden: null, packs: [], desktop: { part: d(4), module: "x", memoryMiB: 1024 }, memoryMiB: 384, diskGiB: 32,
-	features: { desktop: feature({ recommended: true, layer: d(5), bytes: 0 }), browser: feature({ recommended: true, needs: ["desktop"] }), python: feature({ group: "code" }) },
+	features: { desktop: feature({ recommended: true }), browser: feature({ recommended: true, needs: ["desktop"] }), python: feature({ group: "code" }) },
+	selections: [{ features: ["desktop"], layers: [d(5)], golden: null }],
 } as unknown as System;
 const release = { format: 1, system: "debian", systems: { debian, bare: { ...debian, features: undefined } }, parts: Object.fromEntries([1, 2, 3, 4, 5].map((n) => [d(n), { bytes: 100 * n }])) } as unknown as Release;
 const all = debian.features!;

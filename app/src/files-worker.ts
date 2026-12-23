@@ -14,31 +14,32 @@ import { CodedError, faultOf, type Fault } from "../../mem/src/codes.ts";
 import { opfsDir } from "../../mem/src/files.ts";
 import { chunkIsRight } from "../../mem/src/image.ts";
 import { BUCKET, placeOf } from "./content.ts";
-import { readEnvelope, sectionOf, type Head } from "./envelope.ts";
+import { readEnvelope, sectionOf, type Head, type Section } from "./envelope.ts";
 import { describe, type Described } from "./image-hash.ts";
-import { diskRef, imageOf, type MachineId } from "./machines.ts";
-import { base64Bytes, type Named } from "./release.ts";
+import { baseOf, diskRef, sameBase, type MachineId } from "./machines.ts";
+import { base64Bytes, sameList, type Named } from "./release.ts";
 
 export type FilesOrder =
 	/** Read only the head: what the file is, and what it needs. */
 	| { t: "look"; file: Blob }
-	/** Read the image in the file, and compute its hash and the hashes of its chunks. */
+	/** Read the image and the layers in the file, and compute their hashes and the hashes of their chunks. */
 	| { t: "hash"; file: Blob }
-	/** Whether the whole image is on the disk. */
-	| { t: "has"; image: Named; codec: ArrayBuffer }
+	/** Whether the whole image and the layers after it in the list are on the disk. */
+	| { t: "has"; base: Named[]; codec: ArrayBuffer }
 	/**
-	 * Read all of the file, and write its image and its disk for the machine
-	 * `to`, which the page has made. `image` is from a release of the site, or
-	 * from "hash". `only`: the site does not have it, so all of it must be here.
+	 * Read all of the file, and write its base and its disk for the machine
+	 * `to`, which the page has made. `base` is the image and its layers, from a
+	 * release of the site, or from "hash". `only`: the site does not have it,
+	 * so all of it must be here.
 	 */
-	| { t: "write"; file: Blob; to: MachineId; image: Named; only: boolean; codec: ArrayBuffer };
+	| { t: "write"; file: Blob; to: MachineId; base: Named[]; only: boolean; codec: ArrayBuffer };
 
 /** The answer to each order. */
 export interface FilesAnswer {
 	look: Head;
-	hash: Described;
+	hash: Described[];
 	has: boolean;
-	/** Whether the whole image is on the disk now. */
+	/** Whether the whole base is on the disk now. */
 	write: { complete: boolean };
 }
 export type FilesReport =
@@ -84,28 +85,37 @@ async function writeImage(from: Blob, p: Named, only: boolean, codec: ArrayBuffe
 }
 
 async function write(o: FilesOrder & { t: "write" }): Promise<{ complete: boolean }> {
-	const { file, to, image } = o, { about, sections } = await readEnvelope(file), say = progress(file.size), ref = diskRef(to);
-	if (about.image !== image.digest || o.only && !sections.image) throw new CodedError("disk-other", "the file has another image now");
-	let done = 0, complete = false;
-	if (sections.image) {
-		complete = await writeImage(sectionOf(file, sections.image), image, o.only, o.codec, say);
-		done = sections.image.bytes;
+	const { file, to } = o, { about, sections } = await readEnvelope(file), say = progress(file.size), ref = diskRef(to), base = { image: about.image, layers: about.layers ?? [] }, inFile = imagesIn(sections);
+	if (!sameList([base.image, ...base.layers], o.base.map((p) => p.digest)) || o.only && !inFile.length) throw new CodedError("disk-other", "the file has another image now");
+	let done = 0, complete = inFile.length > 0;
+	for (const [i, s] of inFile.entries()) {
+		const all = await writeImage(sectionOf(file, s), o.base[i]!, o.only, o.codec, (n) => say(done + n));
+		complete &&= all;
+		done += s.bytes;
 	}
 	const { disk } = await openDisk(await diskHome(ref, { create: true }), { ...ref, create: true, size: 0 }, { make: async (d) => {
 		await importDisk(d, sectionOf(file, sections.disk).stream(), { machine: to, onProgress: (n) => say(done + n) });
 		// The changes on the disk lie on an image, and only the disk itself says which.
-		if (imageOf(d.super.identity) !== image.digest) throw new CodedError("disk-other", "the disk lies on another image than the file says");
+		const own = baseOf(d.super.identity);
+		if (!own || !sameBase(own, base)) throw new CodedError("disk-other", "the disk lies on another image than the file says");
 	} });
 	await disk.stop();
 	return { complete };
 }
 
-async function hash(file: Blob): Promise<Described> {
-	const { about, sections } = await readEnvelope(file);
-	if (!sections.image) throw new CodedError("content-missing", "the file has no image");
-	const got = await describe(sectionOf(file, sections.image), progress(sections.image.bytes));
-	if (got.digest !== about.image) throw new CodedError("content-damaged", "the image in the file does not have its hash");
-	return got;
+/** The image and the layers in a file, in their order. */
+const imagesIn = ({ image, layers = [] }: Head["sections"]): Section[] => (image ? [image, ...layers] : []);
+
+async function hash(file: Blob): Promise<Described[]> {
+	const { about, sections } = await readEnvelope(file), all = imagesIn(sections), say = progress(all.reduce((n, s) => n + s.bytes, 0)), out: Described[] = [];
+	if (!all.length) throw new CodedError("content-missing", "the file has no image");
+	let done = 0;
+	for (const s of all) {
+		out.push(await describe(sectionOf(file, s), (n) => say(done + n)));
+		done += s.bytes;
+	}
+	if (!sameList(out.map((x) => x.digest), [about.image, ...about.layers ?? []])) throw new CodedError("content-damaged", "the image in the file does not have its hash");
+	return out;
 }
 
 async function has(p: Named, codec: ArrayBuffer): Promise<boolean> {
@@ -117,8 +127,13 @@ async function has(p: Named, codec: ArrayBuffer): Promise<boolean> {
 	}
 }
 
+async function hasAll(base: Named[], codec: ArrayBuffer): Promise<boolean> {
+	for (const p of base) if (!(await has(p, codec))) return false;
+	return true;
+}
+
 const run = (o: FilesOrder): Promise<FilesAnswer[keyof FilesAnswer]> =>
-	o.t === "look" ? readEnvelope(o.file) : o.t === "hash" ? hash(o.file) : o.t === "has" ? has(o.image, o.codec) : write(o);
+	o.t === "look" ? readEnvelope(o.file) : o.t === "hash" ? hash(o.file) : o.t === "has" ? hasAll(o.base, o.codec) : write(o);
 
 scope.onmessage = ({ data }) => {
 	run(data).then((answer) => scope.postMessage({ t: "done", answer }), (e) => scope.postMessage({ t: "error", error: faultOf(e) }));

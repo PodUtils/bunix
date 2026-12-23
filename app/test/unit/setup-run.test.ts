@@ -11,7 +11,7 @@ import { BASE_SECONDS, Estimate, SECONDS } from "../../src/setup/estimate.ts";
 import { Runner, type View, type Work } from "../../src/setup/run.ts";
 import { newSetup, type SetupRecord } from "../../src/setup/state.ts";
 
-const d = (n: number) => String(n).padStart(64, "0"), feature = (seconds: number): Feature => ({ group: "code", needs: [], packages: ["x"], layer: null, packs: [], bytes: 1e6, space: 3e6, seconds });
+const d = (n: number) => String(n).padStart(64, "0"), feature = (seconds: number): Feature => ({ group: "code", needs: [], packages: ["x"], packs: [], bytes: 1e6, space: 3e6, seconds });
 const release = { format: 1, system: "debian", systems: { debian: { kernel: d(1), runtime: d(1), image: d(2), packs: [], features: { a: feature(20), b: feature(30) } } as unknown as System }, parts: { [d(1)]: { bytes: 1e6 }, [d(2)]: { bytes: 9e6 } } } as unknown as Release;
 const recipe = { format: 1 as const, system: "debian", features: ["a", "b"], settings: { name: "", title: "", language: "en-US", keyboard: "us", zone: "Etc/UTC", memoryMiB: null, diskGiB: null } };
 

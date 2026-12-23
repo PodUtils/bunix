@@ -132,7 +132,7 @@ export class SetupWork implements Work {
 
 	async install(id: string, on: (part: number) => void): Promise<string[]> {
 		const f = this.system.features![id]!;
-		if (f.layer || !f.packages.length) return [];
+		if (this.system.layered?.includes(id) || !f.packages.length) return [];
 		return (await this.#ops().run("install", f.packages, on)).packages ?? [];
 	}
 

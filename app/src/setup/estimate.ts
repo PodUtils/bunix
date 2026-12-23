@@ -4,7 +4,7 @@
 // from the work that it has done so far. While the line is not measured,
 // nobody knows, and then nobody says a number.
 
-import type { Feature, Release } from "../release.ts";
+import { layeredIn, type Feature, type Release } from "../release.ts";
 import { costOf } from "./catalog.ts";
 import { before, type SetupRecord, type State } from "./state.ts";
 
@@ -29,7 +29,8 @@ export class Estimate {
 	constructor(r: Release, recipe: SetupRecord["recipe"], rate: number | null, slow: number, now: () => number = () => performance.now()) {
 		this.rate = rate;
 		this.slow = slow;
-		this.#features = r.systems[recipe.system]!.features ?? {};
+		const p = r.systems[recipe.system]!, there = layeredIn(p, recipe.features).features;
+		this.#features = Object.fromEntries(Object.entries(p.features ?? {}).map(([id, f]) => [id, there.includes(id) ? { ...f, bytes: 0, seconds: 0 } : f]));
 		this.#all = costOf(r, recipe).parts;
 		this.#now = now;
 	}
@@ -73,8 +74,8 @@ export class Estimate {
 			if (!f) continue;
 			const is: "done" | "now" | "next" = Object.hasOwn(r.done, id) || r.left.includes(id) ? "done" : r.state === "features" && !now ? "now" : "next";
 			now ||= is === "now";
-			if (is !== "done" && !f.layer) bytes += f.bytes;
-			add(f.seconds * this.slow + (f.layer ? 0 : f.bytes / rate), is);
+			if (is !== "done") bytes += f.bytes;
+			add(f.seconds * this.slow + f.bytes / rate, is);
 		}
 		return { all, done, bytes: bytes + (before("loading", r.state) ? 0 : this.#all) };
 	}

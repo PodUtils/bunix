@@ -10,6 +10,22 @@ import type { ImageSource, ImageStats } from "./image.ts";
 import type { LoadStats, SaveStats } from "./snapfile.ts";
 import type { Vm } from "./vm.ts";
 
+/** A disk that is only read, in chunks that a server has. */
+export interface ImageConfig {
+	sha256: string;
+	size: number;
+	/** The directory of its chunks. Machines with the same image share it. */
+	dir: string;
+	/** Hashes of the chunks, from the publisher (image.ts). */
+	hashes?: Uint8Array | null;
+	/** Where it is, if VmHooks.imageSource does not say it. */
+	url?: string;
+	ramMiB?: number;
+	idleMs?: number;
+	/** Keep a list of all reads (CachedImage.trace). */
+	trace?: boolean;
+}
+
 /** Plain data: the page posts it to the worker. */
 export interface VmConfig {
 	/** The compiled kernel. The page compiles it once for all workers. */
@@ -25,20 +41,9 @@ export interface VmConfig {
 	/** The storage bucket of all directories here. Default: the root of the origin. */
 	bucket?: string;
 	/** The root image. */
-	image?: {
-		sha256: string;
-		size: number;
-		/** The directory of its chunks. Machines with the same image share it. */
-		dir: string;
-		/** Hashes of the chunks, from the publisher (image.ts). */
-		hashes?: Uint8Array | null;
-		/** Where it is, if VmHooks.imageSource does not say it. */
-		url?: string;
-		ramMiB?: number;
-		idleMs?: number;
-		/** Keep a list of all reads (CachedImage.trace). */
-		trace?: boolean;
-	};
+	image?: ImageConfig;
+	/** More disks that are only read, after the writable one. The guest finds each one by its label. */
+	layers?: ImageConfig[];
 	/** The writable disk. */
 	data?: { name: string; sizeMiB?: number };
 	mac?: string;
@@ -50,7 +55,7 @@ export interface VmConfig {
 	fresh?: boolean;
 	/** Do not ask VmHooks.source: its machine could not be loaded. */
 	noSource?: boolean;
-	/** Fetch the rest of the image, also in this worker (Machine.fetchRest). */
+	/** Fetch the rest of the images, also in this worker (Machine.fetchRest). */
 	rest?: boolean;
 	/** The program of the guest that stays and answers (agent.ts). */
 	agent: { file: string; args: string[] };
@@ -79,8 +84,8 @@ export interface VmHooks {
 	started?(vm: Vm): void;
 	/** Disks after the writable one. */
 	moreDisks?(cfg: VmConfig, log: (m: string) => void): Promise<HostDisk[]>;
-	/** Where the bytes of the image come from. Default: one file at VmConfig.image.url. */
-	imageSource?(cfg: VmConfig): ImageSource;
+	/** Where the bytes of the image (0) and of each layer (1 and more) come from. Default: one file at ImageConfig.url. */
+	imageSource?(cfg: VmConfig, which: number): ImageSource;
 	/** Asked when the snapshot file does not match. The answer goes through the same rule. */
 	source?(cfg: VmConfig, now: MachineNow): Promise<MachineSource | null>;
 }
@@ -129,6 +134,7 @@ export interface VmStats {
 	peakUsed: number;
 	needed: number;
 	wasmBytes: number;
+	/** The sums of the image and its layers. */
 	image: ImageStats | null;
 	/** Bytes that the data disk has in files. */
 	dataBytes: number;
@@ -145,6 +151,6 @@ export interface VmStats {
 	fresh: boolean;
 	/** Programs of the user that must not stop (GuestAgent.jobs). Null: not known. */
 	jobs: string[] | null;
-	/** The whole image is here, so Linux needs no server for it. */
+	/** The whole image and all layers are here, so Linux needs no server for them. */
 	offline: boolean;
 }

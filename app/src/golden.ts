@@ -19,8 +19,9 @@ export const PAGE = 4096;
 
 export interface GoldenHead {
 	meta: SnapMeta;
-	/** The hash of the image that the machine lies on. */
+	/** The hash of the image that the machine lies on, and those of the layers over it. */
 	image: string;
+	layers?: string[];
 	/** Bytes of the export of the disk. */
 	disk: { bytes: number };
 	memory: { runs: number; pages: number };

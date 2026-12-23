@@ -8,7 +8,7 @@ import { newId } from "../../disk/src/machine.ts";
 import type { About, Head } from "./envelope.ts";
 import { lockName } from "./machines.ts";
 import type { App } from "./main.ts";
-import { part, type Named } from "./release.ts";
+import { part, type Named, type Release, type System } from "./release.ts";
 import { releaseFor, releaseWith, type Fit } from "./releases.ts";
 import { onFiles, saveFile } from "./store.ts";
 import { ask, dialog, dropNotice, el, notice, pickFile } from "./ui.ts";
@@ -50,12 +50,15 @@ function askWhole(data: number, image: number, offline: boolean, alone: boolean)
 	});
 }
 
+/** The image of a machine and the layers over it. */
+const baseOfSystem = (r: Release, s: System): Named[] => [s.image, ...s.layers ?? []].map((d) => part(r, d));
+
 async function save(app: App): Promise<void> {
 	const s = app.session, stats = s?.machine?.stats;
 	if (!s || !stats) return;
-	const { release, system, record } = s, image = part(release, system.image), about = { system: record.system, image: system.image };
+	const { release, system, record } = s, base = baseOfSystem(release, system), about = { system: record.system, image: system.image, ...(system.layers?.length ? { layers: system.layers } : {}) }, bytes = base.reduce((n, p) => n + p.bytes, 0);
 	const alone = !!app.newest && !(await releaseFor(about, app.newest, app.content).catch(() => true));
-	const whole = await askWhole(stats.dataBytes, image.bytes, stats.offline, alone);
+	const whole = await askWhole(stats.dataBytes, bytes, stats.offline, alone);
 	if (whole === null) return;
 	const bar = (e: Event) => {
 		const { done, all } = (e as CustomEvent<{ done: number; all: number }>).detail;
@@ -65,7 +68,7 @@ async function save(app: App): Promise<void> {
 	let done: Awaited<ReturnType<typeof saveFile>> = null;
 	try {
 		const now = Date.now(), { id, created, memoryMiB } = record, all: About = { saved: now, machine: { id, created, memoryMiB }, ...about, release: record.release };
-		done = await saveFile(`linux-${new Date(now).toISOString().slice(0, 10)}.bunix`, (to) => s.saveTo({ to, about: all, whole }), stats.dataBytes + (whole ? image.bytes : 0));
+		done = await saveFile(`linux-${new Date(now).toISOString().slice(0, 10)}.bunix`, (to) => s.saveTo({ to, about: all, whole }), stats.dataBytes + (whole ? bytes : 0));
 	} finally {
 		s.removeEventListener("saving", bar);
 		dropNotice("save");
@@ -101,23 +104,25 @@ async function fit(app: App, { file, head, tell, stop }: Import): Promise<(Fit &
 		return null;
 	});
 	if (known) return { ...known, own: false };
-	const own = sections.image && releaseWith(await onFiles(app.base, { t: "hash", file }, tell, stop), about, newest);
-	return own ? { ...own, own: true } : null;
+	if (!sections.image) return null;
+	const [image, ...layers] = await onFiles(app.base, { t: "hash", file }, tell, stop), own = releaseWith(image!, about, newest, layers);
+	return own && { ...own, own: true };
 }
 
 /** Make the machine `id` from the file. True: all of it is here and correct. False: the site lacks something for it. */
 async function take(app: App, i: Import): Promise<boolean> {
 	const f = await fit(app, i);
 	if (!f) return false;
-	const { release, system, own } = f, { file, id, head: { about, sections }, tell, stop } = i, s = release.systems[system]!, image: Named = part(release, s.image);
+	const { release, system, own } = f, { file, id, head: { about, sections }, tell, stop } = i, s = release.systems[system]!, base = baseOfSystem(release, s);
+	const onSite = async () => (await Promise.all(base.map((p) => app.content.reachable(p)))).every(Boolean);
 	const codec = await app.content.bytes(part(release, s.runtime), "codec.wasm");
 	// Without the image in the file, it is on this disk or on the site.
-	if (!sections.image && !(await onFiles(app.base, { t: "has", image, codec }, tell, stop)) && !(await app.content.reachable(image))) return false;
+	if (!sections.image && !(await onFiles(app.base, { t: "has", base, codec }, tell, stop)) && !(await onSite())) return false;
 	const { machine, saved } = about;
 	const record = await app.machines.create({ id, release, system, memoryMiB: memoryOf(machine.memoryMiB), parent: { machine: machine.id, saved } });
 	try {
-		const { complete } = await onFiles(app.base, { t: "write", file, to: id, image, only: own, codec }, tell, stop);
-		if (sections.image && !complete && (own || !(await app.content.reachable(image)))) throw new CodedError("disk-in-use", "another machine writes this image, and the site does not have it");
+		const { complete } = await onFiles(app.base, { t: "write", file, to: id, base, only: own, codec }, tell, stop);
+		if (sections.image && !complete && (own || !(await onSite()))) throw new CodedError("disk-in-use", "another machine writes this image, and the site does not have it");
 		await app.machines.made(record);
 		return true;
 	} catch (e) {

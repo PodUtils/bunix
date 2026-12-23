@@ -1,0 +1,328 @@
+Subject: kwemu harness: lockstep of packs with changes of the translations
+SPDX-License-Identifier: GPL-2.0-or-later
+
+Only for the tests of aot/ (scripts/aot-test.sh), on top of the patches of
+podos for kwemu. The harness compares a program that runs with packs with the
+reference interpreter after each slice (--lockstep), raises interrupts at a
+chosen poll, puts the frames of the guest at other places, and moves, hides
+or exchanges pages between two slices.
+
+diff --git a/src/emu/harness.zig b/src/emu/harness.zig
+index ee5fca3..0ef2767 100644
+--- a/src/emu/harness.zig
++++ b/src/emu/harness.zig
+@@ -41,6 +41,15 @@ pub const Options = struct {
+     ref: bool = false,
+     /// clock_gettime from icount (lockstep: both machines see the same time).
+     fake_time: bool = false,
++    /// Physical frames out of order (within groups of 64), as in a system
++    /// that runs for a while: neighbor pages are not neighbors in memory.
++    scatter: bool = false,
++    /// lockstep: change translations between slices (`Machine.chaos`), and
++    /// raise interrupts from the test runtime of packs.
++    chaos: bool = false,
++    /// lockstep: after a difference in registers, take those of the reference
++    /// and go on (at most 100 times).
++    go_on: bool = false,
+ };
+ 
+ /// Not in the ABI: the A64 reference loop (src/a64/run.zig).
+@@ -64,6 +73,7 @@ const pte_u: u64 = 1 << 4;
+ const pte_a: u64 = 1 << 6;
+ const pte_d: u64 = 1 << 7;
+ const pte_resv: u64 = 1 << 8; // software: reserved, not yet populated
++const pte_keep: u64 = 1 << 9; // software: not valid now, but has a frame
+ const prot_bits = pte_r | pte_w | pte_x;
+ 
+ const stack_top: u64 = 0x3f_ffff_0000;
+@@ -101,6 +111,10 @@ pub const Machine = struct {
+     mmap_top: u64 = mmap_base,
+     exit_code: ?u8 = null,
+     rng: u64 = 0x9e37_79b9_7f4a_7c15,
++    /// Pages that faulted lately, and two pages that `chaos` may exchange.
++    seen: [64]u64 = @splat(0),
++    nseen: usize = 0,
++    pair: [2]u64 = @splat(0),
+     stats: Stats = .{},
+ 
+     pub fn init(host: Host, opt: Options, mem: []align(4096) u8, cpu_block: *align(8) [kw.KW_CPU_SIZE]u8) Machine {
+@@ -124,11 +138,18 @@ pub const Machine = struct {
+             m.print("harness: out of physical memory\n", .{});
+             @panic("oom");
+         }
+-        const pa = pa_base + m.next_frame;
++        const n = m.next_frame / page;
++        const pa = pa_base + (if (m.opt.scatter) ((n & ~@as(u64, 63)) | ((n *% 37 +% 11) & 63)) * page else m.next_frame);
+         m.next_frame += page; // bump allocator: frames are never reused, so already zero
+         return pa;
+     }
+ 
++    /// Bytes from the start of memory that may be in use.
++    pub fn usedBytes(m: *const Machine) usize {
++        const n = std.mem.alignForward(u64, m.next_frame, 64 * page);
++        return @intCast(@min(n, m.mem.len));
++    }
++
+     fn hostPtr(m: *Machine, pa: u64) [*]u8 {
+         return m.mem.ptr + @as(usize, @intCast(pa - pa_base));
+     }
+@@ -149,7 +170,50 @@ pub const Machine = struct {
+             }
+             t = (e.* >> 10) << 12;
+         }
+-        return &m.table(t)[@intCast((va >> 12) & 511)];
++        const s = &m.table(t)[@intCast((va >> 12) & 511)];
++        if (s.* & pte_keep != 0) s.* ^= pte_keep | pte_v;
++        return s;
++    }
++
++    /// What a kernel may do to translations between two runs of user code.
++    fn chaos(m: *Machine, r: u64) void {
++        const a = m.seen[(r >> 8) & 63];
++        const b = m.seen[(r >> 16) & 63];
++        const sa = (if (a != 0) m.slot(a, false) else null) orelse return;
++        const sb = (if (b != 0) m.slot(b, false) else null) orelse return;
++        if (sa.* & pte_v == 0) return;
++        switch (r & 7) {
++            0 => return kw.kw_flush_tlb_all(m.cpu),
++            // Both pages move to another frame, with their bytes.
++            1, 2 => {
++                if (sb.* & pte_v == 0 or sa == sb) return;
++                const pa = m.hostPtr(((sa.* >> 10) & ((1 << 44) - 1)) << 12);
++                const pb = m.hostPtr(((sb.* >> 10) & ((1 << 44) - 1)) << 12);
++                for (0..page) |i| std.mem.swap(u8, &pa[i], &pb[i]);
++                swapFrames(sa, sb);
++                kw.kw_flush_tlb_range(m.cpu, b, b + page);
++            },
++            3, 4 => sa.* &= ~(pte_a | pte_d),
++            5, 6 => sa.* = (sa.* & ~(pte_a | pte_d)) ^ (pte_keep | pte_v),
++            else => return m.exchange(),
++        }
++        kw.kw_flush_tlb_range(m.cpu, a, a + page);
++    }
++
++    fn swapFrames(a: *u64, b: *u64) void {
++        const x = (a.* ^ b.*) & ~@as(u64, 1023);
++        a.* ^= x;
++        b.* ^= x;
++    }
++
++    /// The two pages of `pair` get the bytes of each other, as if a file was
++    /// mapped over them.
++    fn exchange(m: *Machine) void {
++        const a = m.slot(m.pair[0], false) orelse return;
++        const b = m.slot(m.pair[1], false) orelse return;
++        if (a.* & b.* & pte_v == 0) return;
++        swapFrames(a, b);
++        for (m.pair) |p| kw.kw_flush_tlb_range(m.cpu, p, p + page);
+     }
+ 
+     fn protPte(prot: u64) u64 {
+@@ -456,6 +520,8 @@ pub const Machine = struct {
+         const pg = va & ~(page - 1);
+         const s = m.slot(va, false) orelse return m.die(11, "segfault at 0x{x} (no table) pc=0x{x}", .{ va, m.pc() });
+         const pte = s.*;
++        m.seen[m.nseen & 63] = pg;
++        m.nseen +%= 1;
+         if (pte & pte_v == 0) {
+             if (pte & pte_resv == 0) return m.die(11, "segfault at 0x{x} pc=0x{x}", .{ va, m.pc() });
+             m.populate(s);
+@@ -534,6 +600,8 @@ pub const Machine = struct {
+                 break :blk if (m.copyOut(a[0], &u)) 0 else neg(EFAULT);
+             },
+             172, 178 => 1, // getpid, gettid
++            154 => 0, // setpgid
++            155, 156 => 1, // getpgid, getsid
+             173, 174, 175, 176, 177 => 0, // getppid, get[e]uid, get[e]gid
+             214 => m.sysBrk(a[0]),
+             215 => blk: { // munmap
+@@ -548,6 +616,12 @@ pub const Machine = struct {
+                 break :blk 0;
+             },
+             233 => 0, // madvise
++            // Not Linux. 1000: exchange the pages x0 and x1; 1001: let `chaos` do it.
++            1000, 1001 => blk: {
++                m.pair = a[0..2].*;
++                if (nr == 1000) m.exchange();
++                break :blk 0;
++            },
+             261, 163, 293 => neg(ENOSYS), // prlimit64, getrlimit, rseq
+             278 => blk: { // getrandom
+                 var i: u64 = 0;
+@@ -607,6 +681,10 @@ pub const Machine = struct {
+     }
+ };
+ 
++/// `t`'s interrupt word, and after how many polls the test runtime of packs
++/// (web/aot/rt.c, PK_TEST) sets it.
++var irq: [2]u32 = @splat(0);
++
+ /// Run the guest on `t` (kw_run) and `r` (the reference) in lockstep: random
+ /// slices on `t`, then `r` exactly to the same icount, and both must agree
+ /// on the event, every register and memory. Returns the exit status, or 99
+@@ -614,21 +692,35 @@ pub const Machine = struct {
+ pub fn lockstep(t: *Machine, r: *Machine, seed: u64) u8 {
+     var rng: u64 = seed *% 2 +% 1;
+     var events: u64 = 0;
++    var failed: u32 = 0;
++    var stuck = false;
+     r.opt.ref = true;
+     t.opt.fake_time = true;
+     r.opt.fake_time = true;
++    irq = @splat(0);
++    if (t.opt.chaos) t.cpu.irq_pending = &irq;
++    defer t.cpu.irq_pending = null;
+     while (t.exit_code == null) {
+         rng ^= rng << 13;
+         rng ^= rng >> 7;
+         rng ^= rng << 17;
+-        const slice: u64 = switch (rng & 7) {
++        const random_slice: u64 = switch (rng & 7) {
+             0, 1 => 1 + (rng >> 8) % 8,
+             2, 3 => 1 + (rng >> 8) % 200,
+-            4, 5, 6 => 1 + (rng >> 8) % 20000,
+-            else => 1 + (rng >> 8) % 200_000,
++            4, 5, 6 => 1 + (rng >> 8) % @as(u64, if (t.opt.chaos) 2000 else 20000),
++            else => 1 + (rng >> 8) % @as(u64, if (t.opt.chaos) 20_000 else 200_000),
+         };
++        // Seeds from 1 << 20: all slices have one length, or all interrupts
++        // come after the same number of polls.
++        const fixed: u32 = @truncate(seed & 0xfffff);
++        const slice = if (seed >> 20 == 1) fixed else random_slice;
++        irq = .{ 0, if (seed >> 20 == 2) fixed else if (seed >> 20 == 1) 0 else if (rng >> 40 & 3 == 0) 0 else 1 + @as(u32, @truncate(rng >> 42)) % 64 };
++        // An interrupt that came before the first instruction would come
++        // there again each time: the next slice is without one.
++        if (stuck) irq = @splat(0);
+         const kt = t.step(slice);
+         const delta = t.cpu.icount - r.cpu.icount;
++        stuck = kt == kw.KW_EV_INTERRUPT and delta == 0;
+         const kr = r.step(switch (kt) {
+             kw.KW_EV_BUDGET, kw.KW_EV_INTERRUPT, kw.KW_EV_SYSCALL => delta,
+             else => delta + 1, // the event's instruction did not retire
+@@ -638,7 +730,7 @@ pub fn lockstep(t: *Machine, r: *Machine, seed: u64) u8 {
+         var bad = kr != want or t.cpu.icount != r.cpu.icount or !std.mem.eql(u8, std.mem.asBytes(&t.regs), std.mem.asBytes(&r.regs));
+         if (kt != kw.KW_EV_BUDGET and kt != kw.KW_EV_INTERRUPT and !std.mem.eql(u8, std.mem.asBytes(&t.cpu.ev), std.mem.asBytes(&r.cpu.ev))) bad = true;
+         if (!bad and (events % 64 == 0 or kt == kw.KW_EV_SYSCALL and t.regs.x[8] >= 93 and t.regs.x[8] <= 94))
+-            bad = t.next_frame != r.next_frame or !std.mem.eql(u8, t.mem[0..@intCast(t.next_frame)], r.mem[0..@intCast(r.next_frame)]);
++            bad = t.next_frame != r.next_frame or !std.mem.eql(u8, t.mem[0..t.usedBytes()], r.mem[0..r.usedBytes()]);
+         if (bad) {
+             t.print("[lockstep] difference after event {d} (slice {d}): kw_run {d} at icount {d} pc=0x{x}, reference {d} at icount {d} pc=0x{x}\n", .{
+                 events, slice, kt, t.cpu.icount, t.regs.pc, kr, r.cpu.icount, r.regs.pc,
+@@ -651,13 +743,20 @@ pub fn lockstep(t: *Machine, r: *Machine, seed: u64) u8 {
+             if (t.regs.nzcv != r.regs.nzcv) t.print("[lockstep] nzcv: 0x{x} vs 0x{x}\n", .{ t.regs.nzcv, r.regs.nzcv });
+             if (t.regs.fpsr != r.regs.fpsr or t.regs.fpcr != r.regs.fpcr) t.print("[lockstep] fpsr/fpcr differ\n", .{});
+             for (0..32) |i| if (!std.mem.eql(u64, &t.regs.v[i], &r.regs.v[i])) t.print("[lockstep] v{d} differs\n", .{i});
+-            if (!std.mem.eql(u8, t.mem[0..@intCast(t.next_frame)], r.mem[0..@intCast(@min(t.next_frame, r.next_frame))])) t.print("[lockstep] memory differs\n", .{});
+-            return 99;
++            if (!std.mem.eql(u8, t.mem[0..t.usedBytes()], r.mem[0..t.usedBytes()])) t.print("[lockstep] memory differs\n", .{});
++            failed += 1;
++            if (!t.opt.go_on or kr != want or t.cpu.icount != r.cpu.icount or t.regs.pc != r.regs.pc or failed == 100) return 99;
++            t.regs = r.regs;
+         }
+         r.opt.verbose = false;
+         t.service(kt);
+         r.service(kt);
++        if (t.opt.chaos and rng >> 50 & 3 == 0) {
++            t.chaos(rng >> 24);
++            r.chaos(rng >> 24);
++        }
+     }
++    if (failed != 0) return 99;
+     if (t.opt.stats) t.print("[lockstep] {d} events, {d} instructions, identical\n", .{ events, t.cpu.icount });
+     return t.exit_code.?;
+ }
+diff --git a/src/emu/harness_wasm.zig b/src/emu/harness_wasm.zig
+index e634d89..f6eb1ea 100644
+--- a/src/emu/harness_wasm.zig
++++ b/src/emu/harness_wasm.zig
+@@ -5,7 +5,9 @@
+ //! Imports (module "env"): host_write(fd: i32, ptr, len), host_now_ns() -> f64.
+ //! Exports: kwh_buf(len) -> ptr (scratch for ELF image + NUL-separated argv),
+ //!          kwh_run(elf_len, args_len, flags) -> exit status
+-//!          (flags: 1 = stats, 2 = verbose, 4 = reference interpreter).
++//!          (flags: 1 = stats, 2 = verbose, 4 = reference interpreter,
++//!          8 = physical frames out of order, 16 = lockstep with the
++//!          reference, seed in bits 8..).
+ 
+ const std = @import("std");
+ const kw = @import("kw_h");
+@@ -34,21 +36,32 @@ var cpu_block: [kw.KW_CPU_SIZE]u8 align(8) = undefined;
+ var scratch: [48 << 20]u8 = undefined;
+ var phys: ?[]align(4096) u8 = null;
+ var phys_used: usize = 0; // bytes handed out by the previous run
++// The reference's machine (lockstep).
++var cpu_block2: [kw.KW_CPU_SIZE]u8 align(8) = undefined;
++var phys2: ?[]align(4096) u8 = null;
+ const phys_size = 512 << 20;
+ 
+ export fn kwh_buf(len: usize) ?[*]u8 {
+     return if (len <= scratch.len) &scratch else null;
+ }
+ 
++fn area(at: *?[]align(4096) u8) ?[]align(4096) u8 {
++    if (at.*) |p| {
++        @memset(p[0..phys_used], 0);
++        return p;
++    }
++    const old = @wasmMemoryGrow(0, phys_size / 65536 + 1);
++    if (old < 0) return null;
++    const start = std.mem.alignForward(usize, @as(usize, @intCast(old)) * 65536, 4096);
++    at.* = @as([*]align(4096) u8, @ptrFromInt(start))[0..phys_size];
++    return at.*;
++}
++
+ export fn kwh_run(elf_len: usize, args_len: usize, flags: u32) i32 {
+     // Fresh zeroed physical memory per run (grown once; re-zero what was used).
+-    if (phys) |p| @memset(p[0..phys_used], 0) else {
+-        const pages = phys_size / 65536;
+-        const old = @wasmMemoryGrow(0, pages + 1);
+-        if (old < 0) return -1;
+-        const start = std.mem.alignForward(usize, @as(usize, @intCast(old)) * 65536, 4096);
+-        phys = @as([*]align(4096) u8, @ptrFromInt(start))[0..phys_size];
+-    }
++    const lock = flags & 16 != 0;
++    const p1 = area(&phys) orelse return -1;
++    const p2: []align(4096) u8 = if (lock) area(&phys2) orelse return -1 else &.{};
+     var argv: [harness.max_args - 3][]const u8 = undefined;
+     var argc: usize = 0;
+     var it = std.mem.splitScalar(u8, scratch[elf_len..][0..args_len], 0);
+@@ -58,17 +71,32 @@ export fn kwh_run(elf_len: usize, args_len: usize, flags: u32) i32 {
+         argv[argc] = s;
+         argc += 1;
+     }
+-    var m = harness.Machine.init(.{ .write = hostWrite, .now_ns = nowNs }, .{
++    const opt: harness.Options = .{
+         .stats = flags & 1 != 0,
+         .verbose = flags & 2 != 0,
+         .ref = flags & 4 != 0,
+-    }, phys.?, &cpu_block);
+-    m.load(scratch[0..elf_len], argv[0..argc], &.{ "HOME=/", "PATH=/bin", "TERM=dumb" }) catch |e| {
+-        hostWrite(2, @errorName(e));
+-        hostWrite(2, ": cannot load guest\n");
+-        return -2;
++        .scatter = flags & 8 != 0,
++        .chaos = flags & 32 != 0,
++        .go_on = flags & 64 != 0,
+     };
++    var m = harness.Machine.init(.{ .write = hostWrite, .now_ns = nowNs }, opt, p1, &cpu_block);
++    const env = [_][]const u8{ "HOME=/", "PATH=/bin", "TERM=dumb" };
++    m.load(scratch[0..elf_len], argv[0..argc], &env) catch |e| return cannot(e);
++    if (lock) {
++        var r = harness.Machine.init(.{ .write = noWrite, .now_ns = nowNs }, opt, p2, &cpu_block2);
++        r.load(scratch[0..elf_len], argv[0..argc], &env) catch |e| return cannot(e);
++        const status = harness.lockstep(&m, &r, flags >> 8);
++        phys_used = @max(m.usedBytes(), r.usedBytes());
++        return status;
++    }
+     const status = m.run();
+-    phys_used = @intCast(m.next_frame);
++    phys_used = m.usedBytes();
+     return status;
+ }
++
++fn noWrite(_: i32, _: []const u8) void {}
++fn cannot(e: anyerror) i32 {
++    hostWrite(2, @errorName(e));
++    hostWrite(2, ": cannot load guest\n");
++    return -2;
++}

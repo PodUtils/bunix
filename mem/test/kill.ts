@@ -69,6 +69,7 @@ async function checkDisk(b: Browser, i: number): Promise<void> {
 	await page.close();
 	if (!n) return void tally("no disk yet");
 	const replay = spawnSync(process.env.E2FSCK ?? "e2fsck", ["-p", "-E", "journal_only", img], { encoding: "utf8" });
+	if (replay.status !== 0 && replay.status !== 1) throw new Error(`kill ${i}: journal replay ${replay.status}: ${replay.error ?? replay.stderr}\n${replay.stdout}`);
 	const r = spawnSync(process.env.E2FSCK ?? "e2fsck", ["-fn", img], { encoding: "utf8" });
 	if (r.status !== 0) {
 		execFileSync("cp", ["--sparse=always", img, `${WORK}/kill-bad-${i}.img`]);

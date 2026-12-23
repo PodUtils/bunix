@@ -27,6 +27,7 @@ test("ordinary thaw cannot invalidate a successful unload acknowledgement", asyn
     report: {},
     kernel: { exited: new Promise(() => {}) },
     startAgent: async () => {},
+    prove: async () => {},
     thaw() { this.frozen = false; },
   };
   globalThis.postMessage = () => {};

@@ -16,7 +16,7 @@ import type { MachineRecord } from "./machines.ts";
 import type { NetOrder, NetReport } from "./net-worker.ts";
 import { RecordKeeper } from "./record.ts";
 import { Saver } from "./saver.ts";
-import type { SessionOptions, SessionState, Step } from "./session-options.ts";
+import type { SessionOptions, SessionState } from "./session-options.ts";
 import { part, type Release, type System } from "./release.ts";
 
 export type { SessionOptions, SessionState, Step } from "./session-options.ts";
@@ -152,6 +152,12 @@ export class Session extends EventTarget {
 		this.#set("starting");
 		this.#emit("step", "kernel");
 		try {
+			// This page speaks another protocol than the kernel worker of the machine. The machine keeps its image and its disk, and starts with the new one.
+			if (this.system.protocol !== PROTOCOL) {
+				if (!this.o.newest) throw new CodedError("content-offline", "the machine needs the new release, and the site did not answer");
+				await this.#renew();
+			}
+			if (run !== this.#run) return;
 			await this.#open(run);
 			if (run !== this.#run) return;
 			if (this.record.state !== "ready") await this.#record.change((r) => this.o.machines.made(r));
@@ -192,7 +198,7 @@ export class Session extends EventTarget {
 	async #open(run: number): Promise<void> {
 		this.#ops = this.#guest();
 		const { o, system: p, release } = this;
-		if (p.protocol !== PROTOCOL) throw new CodedError(p.protocol < PROTOCOL ? "release-old" : "protocol", `the release speaks ${p.protocol}, the page ${PROTOCOL}`);
+		if (p.protocol !== PROTOCOL) throw new CodedError("protocol", `the release speaks ${p.protocol}, the page ${PROTOCOL}`);
 		// The first start of a copy has more important things to load.
 		const golden = this.#fresh && p.golden && !o.cold, now = golden ? null : this.#packs();
 		// The scripts of the runtime come from the kept copy, whose hash was compared.
@@ -231,8 +237,7 @@ export class Session extends EventTarget {
 		let late: (() => void) | null = null, s: Answer;
 		try {
 			const silent = new Promise<never>((_, no) => { late = host.every(PROVE, () => no(new CodedError("guest-silent", `no answer in ${PROVE} ms`))); });
-			// Without a guest program nobody answers, and the prompt must do.
-			s = await Promise.race([(this.system.agent.path ? m.ready : Promise.resolve()).then(async () => {
+			s = await Promise.race([m.ready.then(async () => {
 				if (this.how === "resumed") await this.#serial(() => this.#ops.resume()).catch((e) => this.#emit("log", (e as Error).message));
 				return this.#ops.ready();
 			}), silent]);

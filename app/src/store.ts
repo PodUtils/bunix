@@ -14,11 +14,9 @@ export interface Notes {
 	relay: string[] | null;
 	/** Questions that the user answered. */
 	asked: Record<string, true>;
-	/** When a visit first saw no machine of an older version (versions.ts), in ms since the epoch. */
-	oldGone: number | null;
 }
 
-const KEY = "bunix.", DEFAULTS: Notes = { relay: null, asked: {}, oldGone: null };
+const KEY = "bunix.", DEFAULTS: Notes = { relay: null, asked: {} };
 
 export function getNote<K extends keyof Notes>(k: K): Notes[K] {
 	try {

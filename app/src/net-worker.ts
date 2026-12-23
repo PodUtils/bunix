@@ -109,11 +109,11 @@ function road(r: Road, fresh = false): void {
 	const list = relays(r, resolve), all = list.length ? uplinks(list) : null;
 	state = all && all.state;
 	if (all) all.onState = changed;
-	wake = all?.wake;
 	// Without a relay each connection must fail with its true reason.
 	net = guestNet(all ?? noRelay(resolve, (x) => { refused = x; changed(); }), { changed, ...(!all && { eagerPorts: [] }) });
 	const backend = directFetch(net, { ...OPEN_HOSTS, ...r.mirrors }, { changed });
 	direct = backend;
+	wake = () => { backend.wake(); net?.wake(); };
 	const card = new NetStack({ backend: backend as never, mac, mtu: MTU }) as never;
 	if (link) link.swap(card);
 	else link = new HostLink(card);

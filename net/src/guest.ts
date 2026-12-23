@@ -46,6 +46,7 @@ export interface GuestNetStats {
 export interface GuestNet extends NetBackend {
 	udp(addr: Address, ev: NetDatagramEvents): NetDatagramSocket;
 	stats(): GuestNetStats;
+	wake(): void;
 	readonly names: Names;
 	close(): void;
 }
@@ -148,6 +149,8 @@ class Stream implements NetConnection {
 
 	/** Held bytes past the credit. */
 	get past(): number { return this.heldBytes - this.window.size; }
+
+	wake(): void { this.#deadline.check(); }
 
 	cut(error = new NetError("ECONNRESET", "the guest reads too slowly", "slow-reader")): void {
 		if (this.#done) return;
@@ -262,11 +265,16 @@ export function guestNet(transport: Transport, options: GuestNetOptions = {}): G
 		if (link.state === "up" && state === "down") options.log?.("[net] the link is up again");
 		state = link.state;
 	};
-	const stopWatch = transport.wake ? watchWake(() => transport.wake!()) : () => {};
+	const wake = () => {
+		if (closed) return;
+		for (const stream of shared.streams) stream.wake();
+		transport.wake?.();
+	};
+	const stopWatch = watchWake(wake);
 	const datagrams = new Set<() => void>();
 
 	return {
-		names,
+		names, wake,
 		connect(addr, ev) {
 			if (closed) return refused(ev, gone());
 			if (!shared.budget.free) return refused(ev, new NetError("EAGAIN", "all receive windows are in use"));

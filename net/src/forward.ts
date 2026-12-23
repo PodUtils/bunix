@@ -145,9 +145,15 @@ class Stream implements Channel {
 		else this.#late = setTimeout(() => this.wait(last), left);
 	}
 
+	wake(last: () => number): void {
+		if (this.#late !== undefined) this.wait(last);
+		else this.#idle.check();
+	}
+
 	/** A relay took the connection. `missed`: it did not reach the target after all; `again`: ask another one. */
 	start(socket: SocketStream, pair: Pair, missed: (again: boolean) => void): void {
 		clearTimeout(this.#late);
+		this.#late = undefined;
 		const again = this.#socket !== null;
 		this.#takesEnd = this.#endSent = this.#endPending = false;
 		this.#socket = socket;
@@ -479,6 +485,7 @@ export function forward(options: ForwardOptions): Transport {
 			return stream;
 		},
 		resolve: options.resolve,
+		wake() { for (const stream of live) stream.wake(() => lastUp); },
 		close() {
 			say("closed");
 			stop.abort();

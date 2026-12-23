@@ -85,6 +85,20 @@ for (const mode of ["rejected", "pending"]) {
 	});
 }
 
+test("wake expires a day-old connection before a throttled timer runs", async (t) => {
+	const now = Date.now();
+	t.mock.timers.enable({ apis: ["Date", "setTimeout"], now });
+	const n = open(1024);
+	t.after(() => n.way.close());
+	await flush();
+	t.mock.timers.tick(2);
+	await flush();
+	assert.deepEqual([...n.log], ["open"]);
+	t.mock.timers.setTime(now + 86_400_000);
+	n.way.wake?.();
+	assert.deepEqual([...n.log], ["open", "ECONNRESET"]);
+});
+
 test("closing a download keeps queued frames behind receive credit", async (t) => {
 	const n = open(1);
 	t.after(() => n.way.close());

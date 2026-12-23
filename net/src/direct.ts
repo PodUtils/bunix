@@ -106,11 +106,11 @@ interface Job {
 	got?: Promise<Got | null>;
 }
 
-export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, options: DirectOptions = {}): NetBackend & { readonly direct: DirectStats } {
+export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, options: DirectOptions = {}): NetBackend & { readonly direct: DirectStats; wake(): void } {
 	const doFetch = options.fetch ?? ((...a: Parameters<typeof fetch>) => fetch(...a));
 	const direct: DirectStats = { requests: 0, bytes: 0, fallbacks: 0 };
 	/** Ends each connection that this module serves. */
-	const open = new Set<() => void>();
+	const open = new Map<() => void, Deadline>();
 	let closed = false;
 	const shut = () => new NetError("ECONNRESET", "the network is closed", "closed");
 	const byName = new Map<string, Host>(), byIp = new Map<string, Host>();
@@ -133,7 +133,7 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 			open.delete(cut);
 			if (error) ev.onClose(error);
 		};
-		open.add(cut);
+		open.set(cut, deadline);
 		deadline.touch();
 		inner.lookup(name).then((addresses) => {
 			if (dead) return;
@@ -193,7 +193,7 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 		const idle = new Deadline(300_000, () => finish(new NetError("ECONNRESET", "the web connection stopped making progress")));
 		const emit = (bytes: Uint8Array) => { if (!dead) { idle.touch(); ev.onData(bytes); } };
 		const cut = () => finish(shut());
-		open.add(cut);
+		open.set(cut, idle);
 		idle.touch();
 		const stop = () => {
 			dead = true;
@@ -403,6 +403,7 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 	const innerUdp = inner.udp?.bind(inner), innerPing = inner.ping?.bind(inner);
 	return {
 		direct,
+		wake() { for (const deadline of open.values()) deadline.check(); },
 		lookup(name) {
 			if (closed) return Promise.reject(shut());
 			const host = byName.get(name.toLowerCase().replace(/\.$/, ""));
@@ -426,7 +427,7 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 		close() {
 			if (closed) return;
 			closed = true;
-			for (const cut of [...open]) cut();
+			for (const cut of open.keys()) cut();
 			inner.close?.();
 		},
 	};

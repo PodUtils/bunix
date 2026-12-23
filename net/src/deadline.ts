@@ -43,6 +43,14 @@ export class Deadline {
 		(this.#timer as { unref?: () => void }).unref?.();
 	}
 
+	/** The browser resumed before it ran the old timeout. */
+	check(): void {
+		if (this.#timer !== undefined && Date.now() >= this.#until) {
+			this.clear();
+			this.#expire();
+		}
+	}
+
 	clear(): void {
 		clearTimeout(this.#timer);
 		this.#timer = undefined;

@@ -3,6 +3,7 @@
 // at a time, by the name in the address.
 
 import { DiskControl, ControlServer, type DiskReport } from "../../src/control.ts";
+import type { Backend } from "../../src/backend.ts";
 import { SegDevice } from "../../src/device.ts";
 import { SegDisk } from "../../src/disk.ts";
 import { segName } from "../../src/format.ts";
@@ -50,6 +51,45 @@ async function expect(d: SegDisk, op: number, from: number, to: number): Promise
 		await d.read(b * BLOCK, [buf]);
 		must(changesIn(buf, b).every((x) => x === op), `block ${b} does not have change ${op}`);
 	}
+}
+
+/** The host with a list of its slow and failed calls, to explain a failure. */
+function watched(be: Backend): { be: Backend; log: string[] } {
+	const log: string[] = [], start = performance.now();
+	const note = (what: string, t: number, e?: unknown) => {
+		const now = performance.now();
+		if (e || now - t > 50) log.push(`${Math.round(t - start)} ms: ${what}, ${Math.round(now - t)} ms${e ? `, ${e}` : ""}`);
+	};
+	const later = async <T>(what: string, p: Promise<T>): Promise<T> => {
+		const t = performance.now();
+		try {
+			const r = await p;
+			note(what, t);
+			return r;
+		} catch (e) {
+			note(what, t, e);
+			throw e;
+		}
+	};
+	return { log, be: { ...be, syncNames: () => later("syncNames", be.syncNames()), open: async (name, create) => {
+		const f = await later(`open ${name}`, be.open(name, create));
+		return new Proxy(f, { get: (o, k) => {
+			const v = Reflect.get(o, k);
+			if (typeof v !== "function") return v;
+			return (...a: unknown[]) => {
+				const t = performance.now(), what = `${String(k)} ${name}`;
+				try {
+					const r = v.apply(o, a);
+					if (r instanceof Promise) return later(what, r);
+					note(what, t);
+					return r;
+				} catch (e) {
+					note(what, t, e);
+					throw e;
+				}
+			};
+		} });
+	} } };
 }
 
 /** Milliseconds until the browser accepts data in a different file, and its last error before that. */
@@ -186,7 +226,7 @@ const checks: Record<string, () => Promise<unknown>> = {
 
 	/** The runner limits the quota of the origin, or the profile is on a small file system. */
 	async "a full host"() {
-		const events: string[] = [], server = new ControlServer("full"), d = await SegDisk.open(opfsFiles(await opfsPath("full")), {
+		const events: string[] = [], server = new ControlServer("full"), w = watched(opfsFiles(await opfsPath("full"))), d = await SegDisk.open(w.be, {
 			batch: 16, onEvent: (e) => { events.push(e.type === "space" ? e.state : `${e.error}`); },
 		});
 		await d.format({ size: 1024 * MIB, segment: 4 * MIB });
@@ -204,6 +244,7 @@ const checks: Record<string, () => Promise<unknown>> = {
 		for (let i = 0; i < 600 && !events.includes("stalled") && !error; i++) await sleep(50);
 		must(!error, `the guest got an error: ${error}`);
 		must(events.join() === "low,stalled", `events: ${events}`);
+		const { usage: used, quota } = await navigator.storage.estimate(), stalled = { usedMiB: Math.round(used! / MIB), estimatedQuotaMiB: Math.round(quota! / MIB) };
 		const at = b;
 		await sleep(2500);
 		must(!error && b <= at + 16, "the write did not wait");
@@ -213,7 +254,9 @@ const checks: Record<string, () => Promise<unknown>> = {
 		d.retry();
 		// The browser can need time to see the space. The disk must continue when a different file can grow.
 		const host = await within(100000, "the browser does not see the space", hostHasSpace()), t = performance.now();
-		await within(5000, `the write after the stall (the host had space after ${JSON.stringify(host)}, usage ${await usage()})`, work);
+		await within(5000, "the write after the stall", work).catch((e) => {
+			throw new Error(`${e.message}; the host had space after ${JSON.stringify(host)}, at the stall ${JSON.stringify(stalled)}; ${JSON.stringify(d.info())}\n${w.log.slice(-40).join("\n")}`);
+		});
 		const afterHostMs = Math.round(performance.now() - t);
 		must(!error, `after the stall: ${error}`);
 		await expect(d, op, 0, b);
@@ -224,7 +267,7 @@ const checks: Record<string, () => Promise<unknown>> = {
 		for (let i = 0; i < 100 && events.at(-1) !== "ok"; i++) await sleep(100);
 		must(events.at(-1) === "ok", `the last events: ${events}`);
 		await dev.stop();
-		return { stalledAtMiB: at * BLOCK / MIB, host, afterHostMs, events };
+		return { stalledAtMiB: at * BLOCK / MIB, ...stalled, host, afterHostMs, events };
 	},
 };
 

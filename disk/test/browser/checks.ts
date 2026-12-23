@@ -14,9 +14,11 @@ import { Recorder } from "../power/device.ts";
 import { Chrome } from "./chrome.ts";
 import { serve } from "./server.ts";
 
+/** Runs in the page: persist() of a bucket is not in a worker. The answer depends on the browser; an error is a failure. */
+const PERSIST = "the page asks to keep the disks";
 const NAMES = [
 	"open all files during garbage collection", "a flush runs on the other thread", "one owner", "the space goes back to the browser",
-	"export and import through the page's channel", "a disk is found where it is", "a full host",
+	"export and import through the page's channel", "a disk is found where it is", PERSIST, "a full host",
 ];
 const { values: v, positionals } = parseArgs({ allowPositionals: true, options: { small: { type: "boolean" } } });
 
@@ -26,7 +28,7 @@ const root = mkdtempSync(join(tmpdir(), "web-disk-checks-"));
 let failed = 0;
 
 async function check(name: string, small: Recorder | null): Promise<void> {
-	const profile = join(small?.mountPoint ?? root, "profile"), url = `${origin}/page?worker=test/browser/checks-worker.ts&check=${encodeURIComponent(name)}`;
+	const profile = join(small?.mountPoint ?? root, "profile"), url = `${origin}/page?${name === PERSIST ? "call=src/place.ts:persistDisks" : "worker=test/browser/checks-worker.ts"}&check=${encodeURIComponent(name)}`;
 	const t = performance.now(), b = new Chrome(profile, url, ["--js-flags=--expose-gc"]), filler = join(small?.mountPoint ?? root, "filler");
 	const r = await new Promise<string>((done) => {
 		const late = setTimeout(() => done("no answer in 150 s"), 150000);
@@ -52,7 +54,9 @@ if (v.small) {
 	const small = new Recorder(root, `small-${process.pid}`, 384 * 1048576);
 	try {
 		small.start("defaults", [0, 0, 0]);
-		writeFileSync(join(small.mountPoint, "filler"), new Uint8Array(160 * 1048576));
+		// Chromium gives an origin 60% of the complete size, whatever is free. The file system must be full
+		// long before that, or the space of the filler does not help.
+		writeFileSync(join(small.mountPoint, "filler"), new Uint8Array(230 * 1048576));
 		await check("a full host", small);
 	} finally {
 		small.end();

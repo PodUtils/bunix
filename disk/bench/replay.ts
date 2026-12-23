@@ -10,7 +10,7 @@
 // --delay puts the profile on a device with these delays in ms (Linux, sudo).
 
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -48,6 +48,16 @@ function* files(dir: string): Generator<{ path: string; bytes: number }> {
 	}
 }
 
+/** The space of all files of OPFS: the root of the origin and the buckets. */
+function used(profile: string): number {
+	let n = 0;
+	for (const top of ["File System", "WebStorage"]) {
+		const dir = join(profile, "Default", top);
+		if (existsSync(dir)) for (const f of files(dir)) n += f.bytes;
+	}
+	return n;
+}
+
 const { server, origin } = await serve(async (path, query, body) => {
 	if (path === "trace") return meta;
 	if (path === "data") return part(`${trace}.bin`, Number(query.get("at")), Number(query.get("n")));
@@ -61,7 +71,7 @@ const { server, origin } = await serve(async (path, query, body) => {
 		for (const f of files(chrome!.profile)) if (f.bytes > 65536) execFileSync("dd", [`if=${f.path}`, "iflag=nocache", "count=0", "status=none"]);
 	} else if (path === "idle") {
 		const { usage, info } = JSON.parse(body.toString());
-		Object.assign(result, { usage, info, files: [...files(join(chrome!.profile, "Default/File System"))].reduce((n, f) => n + f.bytes, 0) });
+		Object.assign(result, { usage, info, files: used(chrome!.profile) });
 	} else if (path === "done") finish();
 	else finish(new Error(`${path}: ${body.toString()}`));
 	return null;

@@ -13,15 +13,19 @@ from .hashes import page_contents, page_hash
 
 
 class Profile:
+    """files: NAME, or NAME:WEIGHT to multiply its counts."""
+
     def __init__(self, files):
         self.counts, self.entries = {}, {}
         for f in files:
+            f, _, weight = f.partition(":")
+            weight = float(weight or 1)
             with open(f) as fh:
                 d = json.load(fh)
             for h, v in d.get("counts", {}).items():
                 t = self.counts.setdefault(h, {})
                 for off, n in zip(v[::2], v[1::2]):
-                    t[off] = t.get(off, 0) + n
+                    t[off] = t.get(off, 0) + n * weight
             for h, v in d.get("entries", {}).items():
                 self.entries.setdefault(h, set()).update(v)
 

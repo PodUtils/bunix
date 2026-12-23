@@ -121,3 +121,23 @@ test("incompatible layer-only choices fail before machine creation", async () =>
 	await assert.rejects(machines.create({ release: { ...r, systems: { test: system } }, system: "test", setup }), { code: "content-missing" });
 	assert.deepEqual(await machines.unfinished(), []);
 });
+
+test("offline size includes the active layers only", async () => {
+	const { Content } = await import("../../src/content.ts");
+	const { Offline } = await import("../../src/offline.ts");
+	const { MemCaches, site } = await import("./fakes.ts");
+	const { release: r, files } = await release();
+	const layers = [digest(4), digest(5)], system = { ...r.systems.test!, layers };
+	const part = { role: "layer" as const, need: "offline" as const, bytes: 100, files: ["piece"] };
+	const releaseWithLayers = { ...r, systems: { test: system }, parts: { ...r.parts, [digest(4)]: part, [digest(5)]: part, [digest(6)]: part } };
+	const content = new Content({ page: new URL("http://site/"), caches: new MemCaches(), root: asRoot(new MemDir()), fetch: site(files) });
+	const offline = new Offline({ shell: async () => true, log: () => {} });
+	try {
+		await offline.keep(content, releaseWithLayers, system);
+		const size = [system.kernel, system.runtime, system.image, ...layers].reduce((n, d) => n + releaseWithLayers.parts[d]!.bytes, 0);
+		assert.equal(offline.state.all, size);
+		assert.equal(offline.state.ready, false);
+	} finally {
+		offline.end();
+	}
+});

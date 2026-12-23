@@ -15,6 +15,10 @@ const WHEEL_STEP = 100;
 /** Above this many pixels the guest draws at the size of CSS pixels, because its CPU is slow. */
 const SHARP_PIXELS = 1_600_000;
 
+/** How large the guest draws: as the system of the user does, with more space, or larger. */
+export type Size = "auto" | "small" | "big";
+const SIZES: Record<Size, number> = { auto: 1, small: 0.8, big: 1.25 };
+
 export interface ViewOptions {
 	painter?: "auto" | "webgl2" | "2d";
 	/** Called after each drawing, with the parts that changed. For the tests. */
@@ -47,6 +51,7 @@ export class DesktopView extends EventTarget {
 	#held: ToGuest[] | null = null;
 	#watch: ResizeObserver;
 	#asked = "";
+	#size: Size = "auto";
 	#stop = new AbortController();
 
 	constructor(box: HTMLElement, o: ViewOptions = {}) {
@@ -56,6 +61,7 @@ export class DesktopView extends EventTarget {
 		this.onDraw = o.onDraw;
 		this.agent = new Agent({
 			write: (data) => this.#post({ t: "agent-data", data }),
+			onSettings: () => this.dispatchEvent(new CustomEvent("settings")),
 			drop: (why) => {
 				this.dispatchEvent(new CustomEvent("log", { detail: why }));
 				this.#post({ t: "agent", on: false });
@@ -189,14 +195,18 @@ export class DesktopView extends EventTarget {
 		return this.box.clientWidth * this.box.clientHeight * dpr * dpr > SHARP_PIXELS ? 1 : dpr;
 	}
 
+	setSize(s: Size): void {
+		this.#size = s;
+		this.resize();
+	}
+
 	/** Ask the guest for the size of the element. */
 	resize(): void {
 		const s = this.#scale(), width = Math.floor(this.box.clientWidth * s) & ~1, height = Math.floor(this.box.clientHeight * s);
 		if (width < 320 || height < 200 || !this.#port) return;
-		const key = `${width}x${height}@${s}`;
+		const dpi = Math.round(96 * s * SIZES[this.#size]), key = `${width}x${height}@${dpi}`;
 		if (key === this.#asked) return;
 		this.#asked = key;
-		const dpi = Math.round(96 * s);
 		this.#post({ t: "size", display: this.display, width, height, dpi });
 		this.agent.size(width, height, dpi);
 	}

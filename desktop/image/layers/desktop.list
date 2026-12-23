@@ -1,0 +1,17 @@
+# The desktop: an X server, a window manager with a panel, and the small
+# programs that each PC has.
+xserver-xorg-core
+xserver-xorg-input-libinput
+x11-xserver-utils
+x11-xkb-utils
+icewm
+icewm-common
+pcmanfm
+lxterminal
+l3afpad
+alsa-utils
+xdg-utils
+fonts-dejavu-core
+fonts-liberation
+librsvg2-common
+adwaita-icon-theme

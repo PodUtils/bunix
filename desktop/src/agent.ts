@@ -42,6 +42,8 @@ export interface AgentOptions {
 	drop?: (why: string) => void;
 	/** A file from the guest is complete. */
 	onFile?: (name: string, data: Blob) => void;
+	/** A program of the guest asks for the settings of the page. */
+	onSettings?: () => void;
 	/** Write the clipboard of the browser. */
 	copy?: (text: string) => Promise<void>;
 	clipMs?: number;
@@ -129,6 +131,7 @@ export class Agent {
 		if (!this.up) return;
 		const u = this.#uploads.get(id), f = this.#files.get(id);
 		switch (type) {
+			case "s": return this.#o.onSettings?.();
 			case "k": return this.#clips.get(id)?.();
 			case "c":
 				this.#copy = text.decode(d);

@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: 0BSD
+prog "Firefox" firefox-esr firefox-esr
+prog "Files" system-file-manager pcmanfm
+prog "Terminal" utilities-terminal lxterminal
+prog "Text editor" accessories-text-editor l3afpad

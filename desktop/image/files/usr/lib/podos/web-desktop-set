@@ -1,0 +1,21 @@
+#!/bin/sh
+# SPDX-License-Identifier: 0BSD
+# What the agent of the desktop asks for:
+#
+#   web-desktop-set size WIDTH HEIGHT DPI   the page has this size now
+#   web-desktop-set hotplug                 the display has another best mode
+#   web-desktop-set layout LAYOUT [VARIANT] the keyboard of the user
+set -eu
+case "${1:-}" in
+size)
+	dpi=${4:-96}
+	if [ "$dpi" != "$(cat "$XDG_RUNTIME_DIR/web-desktop.dpi" 2>/dev/null || echo 96)" ]; then
+		echo "$dpi" >"$XDG_RUNTIME_DIR/web-desktop.dpi"
+		printf 'Xft.dpi: %s\n' "$dpi" | xrdb -nocpp -merge
+	fi
+	xrandr --output Virtual-1 --auto
+	;;
+hotplug) xrandr --output Virtual-1 --auto ;;
+layout) setxkbmap -layout "${2:-us}" -variant "${3:-}" ;;
+*) echo "usage: web-desktop-set size|hotplug|layout" >&2; exit 64 ;;
+esac

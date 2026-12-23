@@ -6,6 +6,9 @@
  *   web-desktop-agent [serve [HELPER]]  serve the page, until X ends
  *   web-desktop-agent send FILE...      give files to the page, which saves
  *                                       them on the PC of the user
+ *   web-desktop-agent settings          the page shows its settings
+ *   web-desktop-agent ready DISPLAY     wait until the X server answers, at
+ *                                       most 60 seconds
  *
  * It needs DISPLAY, HOME and XDG_RUNTIME_DIR, and no init system, no D-Bus
  * and no other program of a distribution. It does: the clipboard (text, both
@@ -370,6 +373,12 @@ static void from_program(int s)
 		struct msghdr m = { .msg_iov = &v, .msg_iovlen = 1, .msg_control = ctl, .msg_controllen = sizeof ctl };
 		ssize_t r = recvmsg(c, &m, MSG_CMSG_CLOEXEC);
 		struct cmsghdr *h = r > 0 ? CMSG_FIRSTHDR(&m) : NULL;
+		if (r > 0 && !h) {
+			/* A word without a file: "settings". */
+			frame('s', 0, name, r);
+			send(c, page >= 0 ? "y" : "n", 1, MSG_NOSIGNAL);
+			break;
+		}
 		if (!h || h->cmsg_type != SCM_RIGHTS) break;
 		memcpy(&fd, CMSG_DATA(h), sizeof fd);
 		name[r] = 0;
@@ -408,10 +417,43 @@ static int send_files(int n, char **names)
 	return rc;
 }
 
+static int settings(void)
+{
+	struct sockaddr_un a = local();
+	int s = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+	char ok = 'n';
+	if (connect(s, (void *)&a, sizeof a) || send(s, "settings", 8, 0) != 8 || recv(s, &ok, 1, 0) != 1 || ok != 'y')
+		return fprintf(stderr, "web-desktop-agent: no page shows this desktop\n"), 1;
+	return 0;
+}
+
+static int ready(const char *display)
+{
+	char path[64];
+	struct sockaddr_un a = { .sun_family = AF_UNIX };
+	if (display[0] != ':') return 64;
+	snprintf(path, sizeof path, "/tmp/.X11-unix/X%d", atoi(display + 1));
+	strcpy(a.sun_path, path);
+	for (int i = 0; i < 3000; i++, usleep(20000)) {
+		int s = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+		if (!connect(s, (void *)&a, sizeof a)) {
+			struct x11 x;
+			close(s);
+			setenv("DISPLAY", display, 1);
+			/* The first answer: the server has its screen now. */
+			return x11_open(&x) ? 1 : 0;
+		}
+		close(s);
+	}
+	return fprintf(stderr, "web-desktop-agent: the X server does not answer\n"), 1;
+}
+
 int main(int argc, char **argv)
 {
+	if (argc == 2 && !strcmp(argv[1], "settings")) return settings();
+	if (argc == 3 && !strcmp(argv[1], "ready")) return ready(argv[2]);
 	if (argc > 2 && !strcmp(argv[1], "send")) return send_files(argc - 2, argv + 2);
-	if (argc > 3 || (argc > 1 && strcmp(argv[1], "serve"))) return fprintf(stderr, "usage: web-desktop-agent [serve [HELPER] | send FILE...]\n"), 64;
+	if (argc > 3 || (argc > 1 && strcmp(argv[1], "serve"))) return fprintf(stderr, "usage: web-desktop-agent [serve [HELPER] | send FILE... | settings | ready DISPLAY]\n"), 64;
 	if (argc == 3) helper_path = argv[2];
 	signal(SIGCHLD, SIG_IGN);
 	x_start();
@@ -434,7 +476,7 @@ int main(int argc, char **argv)
 			int c = accept4(v, (void *)&who, &n, SOCK_CLOEXEC);
 			if (c >= 0 && who.svm_cid != VMADDR_CID_HOST) close(c);
 			else if (c >= 0) {
-				const char *hi = helper_path ? VERSION " clipboard files size layout" : VERSION " clipboard files";
+				const char *hi = helper_path ? VERSION " clipboard files settings size layout" : VERSION " clipboard files settings";
 				drop_page();
 				page = c;
 				frame('h', 0, hi, strlen(hi));

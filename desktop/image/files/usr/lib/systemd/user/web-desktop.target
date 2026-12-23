@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: 0BSD
+# The desktop that the page shows. /usr/lib/podos/web-desktop starts and
+# stops it. graphical-session.target comes and goes with it, so each unit
+# that belongs to a desktop session does too.
+[Unit]
+Description=Desktop on the page
+Requires=web-desktop-x.service
+Wants=web-desktop-wm.service web-desktop-agent.service graphical-session-pre.target
+BindsTo=graphical-session.target
+Before=graphical-session.target
+After=graphical-session-pre.target web-desktop-x.service

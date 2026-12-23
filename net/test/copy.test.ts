@@ -10,6 +10,12 @@ import { test } from "node:test";
 const helper = path.resolve(import.meta.dirname, "../share/copy.py");
 const sum = (data: Buffer) => createHash("sha256").update(data).digest("hex");
 
+test("a published download can finish cleanup after a cut", () => {
+	const result = spawnSync("python3", ["-B", path.join(import.meta.dirname, "copy-cleanup-review.py")], { encoding: "utf8", timeout: 10_000 });
+	assert.equal(result.error, undefined);
+	assert.equal(result.status, 0, result.stderr);
+});
+
 for (const direction of ["get", "put"]) {
 	test(`a verified ${direction} resumes a cut and publishes the complete file once`, (t) => {
 		const dir = mkdtempSync(path.join(tmpdir(), "bunix-copy-"));

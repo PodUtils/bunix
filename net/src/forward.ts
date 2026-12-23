@@ -104,7 +104,11 @@ class Stream implements Channel {
 	#answers = false;
 	/** A byte of the guest went to a relay, so the target can have it. */
 	#handed = false;
-	#linger: ReturnType<typeof setTimeout> | undefined;
+	readonly #linger = new Deadline(LINGER_MS, () => {
+		// With no credit, more of the answer can still be waiting.
+		if (!this.over && !this.#unsent && !this.#held.length && this.#room > 0)
+			this.fail(new NetError("ECONNRESET", "the road cannot tell the target that the guest ended", "no-half-close"));
+	});
 	// The relay normally closes at 180 s. A lost Close or a stuck writer still needs an end.
 	readonly #idle = new Deadline(240_000, () => this.fail(new NetError("ECONNRESET", "the relay stopped making progress", "relay-lost")));
 	over = false;
@@ -129,7 +133,7 @@ class Stream implements Channel {
 		this.#since = Date.now();
 		this.#queued = false;
 		this.#idle.clear();
-		clearTimeout(this.#linger);
+		this.#linger.clear();
 		this.wait(last);
 	}
 
@@ -146,6 +150,7 @@ class Stream implements Channel {
 	}
 
 	wake(last: () => number): void {
+		this.#linger.check();
 		if (this.#late !== undefined) this.wait(last);
 		else this.#idle.check();
 	}
@@ -297,7 +302,7 @@ class Stream implements Channel {
 	 * would cut an upload.
 	 */
 	#wait(): void {
-		clearTimeout(this.#linger);
+		this.#linger.clear();
 		if (this.over || this.#endSent) return;
 		if (this.#takesEnd) {
 			this.#endSent = this.#endPending = true;
@@ -310,12 +315,7 @@ class Stream implements Channel {
 			});
 		}
 		if (this.#unsent) return;
-		this.#linger = setTimeout(() => {
-			// While the guest does not read, more of the answer can wait. credit() starts the time again.
-			if (this.over || this.#unsent || this.#held.length || this.#room <= 0) return;
-			// The page closes, and not the target: nobody knows whether it took all, or has more to say.
-			this.fail(new NetError("ECONNRESET", "the road cannot tell the target that the guest ended", "no-half-close"));
-		}, this.#answers ? ANSWER_MS : LINGER_MS);
+		this.#linger.touch(this.#answers ? ANSWER_MS : LINGER_MS);
 	}
 
 	#leave(): void {
@@ -323,7 +323,7 @@ class Stream implements Channel {
 		this.stop.abort();
 		this.#held = [];
 		this.#early = [];
-		clearTimeout(this.#linger);
+		this.#linger.clear();
 		clearTimeout(this.#late);
 		this.#idle.clear();
 		this.#more?.();

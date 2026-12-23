@@ -58,14 +58,17 @@ const PACKED = /\.(apk|deb|udeb|gz|tgz|xz|zst|bz2|whl|crate|zip|jar|iso|img|cond
  * section 8.8.2.2). Without one
  * of them nothing does.
  */
-function sameFile({ response: a, at }: Got, b: Response): boolean {
+function sameFile({ response: a }: Got, b: Response): boolean {
 	const tag = a.headers.get("etag"), other = b.headers.get("etag"), date = a.headers.get("last-modified");
 	// An encoding moves each offset. A page sees neither header of most hosts.
 	// Each file behind a redirect has tags of its own.
 	if (a.url !== b.url) return false;
 	if ([a, b].some((r) => !/^(identity)?$/.test(r.headers.get("content-encoding") ?? ""))) return false;
 	if (tag?.startsWith('"') || (tag && other && tag !== other)) return other === tag;
-	return !!date && b.headers.get("last-modified") === date && at - Date.parse(date) > 60_000;
+	const origin = a.headers.get("date");
+	if (!origin || !date || b.headers.get("last-modified") !== date) return false;
+	const at = new Date(origin), modified = new Date(date);
+	return at.toUTCString() === origin && modified.toUTCString() === date && +at - +modified >= 60_000;
 }
 
 /** A package, whose length on the wire is its own: any other file can come compressed. */
@@ -95,8 +98,6 @@ interface Host {
 interface Got {
 	response: Response;
 	source: Source;
-	/** When it came, by the server if a page can see its Date. */
-	at: number;
 }
 
 interface Job {
@@ -168,7 +169,7 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 					method, signal: job.abort.signal, credentials: "omit", referrerPolicy: "no-referrer",
 					cache: LIST.test(path) ? "no-cache" : "default", ...(range && { headers: { range } }),
 				});
-				if (response.status < 500 && response.status !== 403 && response.status !== 429) return { response, source, at: Date.parse(response.headers.get("date") ?? "") || Date.now() };
+				if (response.status < 500 && response.status !== 403 && response.status !== 429) return { response, source };
 				void response.body?.cancel().catch(() => {});
 				options.log?.(`[net] ${source.base}: status ${response.status}`);
 			} catch (error) {

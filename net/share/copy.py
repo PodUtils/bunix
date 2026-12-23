@@ -72,6 +72,15 @@ def sftp_name(name):
 	return '"' + name.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+def save_record(work, record):
+	temp = work / "state.new"
+	with temp.open("w", encoding="utf-8") as f:
+		json.dump(record, f)
+		f.flush()
+		os.fsync(f.fileno())
+	os.replace(temp, work / "state.json")
+
+
 def start(code, kind, source, target):
 	get = kind == "get"
 	local = Path(os.path.abspath(target if get else source))
@@ -95,10 +104,7 @@ def start(code, kind, source, target):
 	# Each attempt owns its files. Two hosts uploading to the same name never share a partial.
 	work = Path(tempfile.mkdtemp(prefix=".bunix-copy-", dir=local.parent if get else Path.cwd()))
 	record = dict(version=1, kind=kind, local=str(local), remote=remote, sha256=check, id=uuid.uuid4().hex)
-	with (work / "state.json").open("x", encoding="utf-8") as f:
-		json.dump(record, f)
-		f.flush()
-		os.fsync(f.fileno())
+	save_record(work, record)
 	(work / "lock").write_bytes(b"1")
 	return work
 
@@ -117,8 +123,12 @@ def copy(code, work, record, retry):
 	d, p, dst = map(quote, (box, temp, remote))
 	if get:
 		if os.path.lexists(local):
-			if not local.is_symlink() and part.exists() and part.samefile(local) and digest(local) == check:
-				return
+			info = local.lstat()
+			if stat.S_ISREG(info.st_mode):
+				ours = (os.path.samestat(part.lstat(), info) if os.path.lexists(part)
+					else record.get("published") == [info.st_dev, info.st_ino])
+				if ours and digest(local) == check:
+					return
 			fail("The destination already exists.")
 		info = part.lstat() if os.path.lexists(part) else None
 		if info and (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1):
@@ -168,6 +178,10 @@ def copy(code, work, record, retry):
 	if get:
 		with part.open("rb+") as f:
 			os.fsync(f.fileno())
+			info = os.fstat(f.fileno())
+		# Keep the file's identity after cleanup removes its staging link.
+		record["published"] = [info.st_dev, info.st_ino]
+		save_record(work, record)
 		# Hard links publish a complete file and fail if another writer got there first.
 		os.link(part, local)
 	else:

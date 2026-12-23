@@ -26,14 +26,18 @@ export class Deadline {
 		this.#expire = expire;
 	}
 
-	touch(): void {
-		this.#until = Date.now() + this.#ms;
-		if (this.#timer === undefined) this.#arm(this.#ms);
+	touch(ms = this.#ms): void {
+		const until = Date.now() + ms;
+		if (until < this.#until) this.clear();
+		this.#until = until;
+		if (this.#timer === undefined) this.#arm(ms);
 	}
 
 	#arm(ms: number): void {
+		const due = Date.now() + ms;
 		this.#timer = setTimeout(() => {
-			const left = this.#until - Date.now();
+			// The timer's delay elapsed even if the wall clock moved back.
+			const left = this.#until - Math.max(due, Date.now());
 			if (left > 0) this.#arm(Math.min(left, this.#ms));
 			else {
 				this.#timer = undefined;

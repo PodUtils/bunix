@@ -11,12 +11,12 @@ const flush = async () => { for (let i = 0; i < 100; i++) await Promise.resolve(
 function open(credit: number) {
 	const way = forward({ hosts: () => ["relay.invalid"], token: async () => Socket.good, resolve: async () => ({ addresses: [], ttl: 1 }) });
 	const log: string[] = [];
-	let got = 0;
+	let got = 0, why: string | undefined;
 	const channel = way.open({ proto: "tcp", host: "192.0.2.1", port: 22 }, credit, {
 		opened() { log.push("open"); }, data(bytes) { got += bytes.length; }, sent() {},
-		ended() { log.push("end"); }, closed(error) { log.push(error?.code ?? "close"); },
+		ended() { log.push("end"); }, closed(error) { why = error?.why; log.push(error?.code ?? "close"); },
 	});
-	return { way, channel, log, get got() { return got; } };
+	return { way, channel, log, get got() { return got; }, get why() { return why; } };
 }
 
 test("a silent relay that holds the last write through a day of sleep gives one reset", async (t) => {
@@ -96,6 +96,27 @@ test("a rejected payload write reaches the guest while the relay is still open",
 	assert.deepEqual([...n.log], ["open", "ECONNRESET"]);
 	assert.notEqual(relay.left, null);
 	assert.equal(Socket.tries, 1);
+});
+
+test("wake resets an expired half-close before the background timer runs", async (t) => {
+	const now = Date.now();
+	t.mock.timers.enable({ apis: ["Date", "setTimeout"], now });
+	const n = open(1024);
+	t.after(() => n.way.close());
+	await flush();
+	t.mock.timers.tick(2);
+	await flush();
+	n.channel.send(Uint8Array.of(1));
+	await flush();
+	assert.deepEqual(Buffer.from(Socket.all[0]!.got), Buffer.from([1]));
+	n.channel.end();
+	t.mock.timers.setTime(now + 30_000);
+	n.way.wake?.();
+	assert.deepEqual([...n.log], ["open", "ECONNRESET"]);
+	assert.equal(n.why, "no-half-close");
+	t.mock.timers.tick(240_000);
+	await flush();
+	assert.deepEqual([...n.log], ["open", "ECONNRESET"]);
 });
 
 test("wake expires a day-old connection before a throttled timer runs", async (t) => {

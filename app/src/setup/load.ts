@@ -54,7 +54,8 @@ function within<T>(stop: AbortSignal, ms: number, work: Promise<T>): Promise<T> 
 const isImage = (p: Named) => p.role === "image" || p.role === "layer";
 
 export async function loadParts(o: LoadOptions): Promise<void> {
-	const all = o.parts.map((d) => part(o.release, d)), sum = all.reduce((n, p) => n + early(p), 0), have = o.have ?? new Map<Digest, number>();
+	const all = [...new Set(o.parts)].map((d) => part(o.release, d)), sum = all.reduce((n, p) => n + early(p), 0), have = o.have ?? new Map<Digest, number>();
+	for (const d of have.keys()) if (!o.parts.includes(d)) have.delete(d);
 	const on = (p: Named, done: number, tell = true) => {
 		have.set(p.digest, Math.min(done, early(p)));
 		o.onPart?.(p, done);
@@ -109,11 +110,19 @@ function image(o: ImageOptions, p: Named, codec: ArrayBuffer, on: (done: number)
 			end();
 			reject(new CodedError("worker-failed", e.message || "load-worker"));
 		};
+		let present = 0;
 		w.onmessage = ({ data: m }: MessageEvent<LoadReport>) => {
-			if (m.t === "bytes") return alive(), on(m.done);
+			if (m.t === "bytes") {
+				present = m.done;
+				alive();
+				on(present);
+				return;
+			}
 			end();
 			if (m.t === "error") return reject(asError(m.error));
-			if (!look && early(p) === p.bytes) on(p.bytes);
+			// Another tab fills this store now, and a machine starts only with whole layers. The base image is another thing: Linux gets what is missing.
+			if (!look && p.role === "layer" && present !== p.bytes) return reject(new CodedError("disk-in-use", `another tab has ${present} of ${p.bytes} bytes of the layer`));
+			if (!look && early(p) === p.bytes && present === p.bytes) on(p.bytes);
 			resolve();
 		};
 		w.postMessage({ image: p, places: o.content.places, codec, look, ...(early(p) < p.bytes ? { first: early(p) } : {}) } satisfies LoadOrder);

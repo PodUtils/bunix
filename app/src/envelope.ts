@@ -5,8 +5,8 @@
 //   sections  each one starts at a multiple of 4096 and has no wrapper
 //   head      JSON (Head)
 //   tail      the last 64 bytes: 8 bytes "BUNIXEND", then u32 version,
-//             u32 features to refuse, u32 features to ignore, u32 length of
-//             the head, u64 length of the file, and the SHA-256 of these 32
+//             u32 features to refuse (1: there are layers), u32 features to
+//             ignore, u32 length of the head, u64 length of the file, and the SHA-256 of these 32
 //             bytes and the head
 //
 // The head names each section with its place, its length and the SHA-256 of
@@ -24,6 +24,8 @@
 //           reader in place, which compares it with the disk
 //   image   the base image. Without it, the site that opens the file must
 //           have this image
+//   layer   one for each layer over the image, in their order. All of them
+//           are there when the image is, and none without it
 //
 // Rules for later forms, which hold for each reader from the first beta on:
 // a reader skips a section of a kind that it does not know, and refuses the
@@ -39,8 +41,8 @@
 //
 // A file can come from anybody, and scripts of this page can reach all
 // machines of the browser. So a file never brings a script, a kernel, an
-// address, a command line or a list of hashes. It names a system and an image, and
-// releases.ts finds a release of the site for them. The reader makes a new
+// address, a command line or a list of hashes. It names a system, an image and
+// layers, and releases.ts finds a release of the site for them. The reader makes a new
 // object from the fields that it knows, each one checked.
 //
 // The disk has all files of the machine, also its keys. The memory is not in
@@ -53,6 +55,7 @@ import { checkImage } from "../../disk/src/pack.ts";
 import { IndexWriter } from "../../disk/src/pack-file.ts";
 import { CodedError } from "../../mem/src/codes.ts";
 import type { CachedImage } from "../../mem/src/image.ts";
+import { validLayers } from "../systems/layers.ts";
 import { isId, type MachineId } from "./machines.ts";
 import { digestOf, isDigest, isSystemId, type Digest } from "./release.ts";
 import { Sha256 } from "./sha256.ts";
@@ -68,11 +71,13 @@ export interface About {
 	system: string;
 	/** The image that the disk lies on. */
 	image: Digest;
+	/** The layers between them, the lowest one first. */
+	layers?: Digest[];
 	/** The release that the machine had, for a report. */
 	release: Digest;
 }
 
-export type Kind = "disk" | "index" | "image";
+export type Kind = "disk" | "index" | "image" | "layer";
 export interface Section {
 	at: number;
 	bytes: number;
@@ -81,7 +86,7 @@ export interface Section {
 }
 export interface Head {
 	about: About;
-	sections: { disk: Section } & Partial<Record<Kind, Section>>;
+	sections: { disk: Section; index?: Section; image?: Section; layers?: Section[] };
 }
 
 /** What a save needs of a file: a stream of the browser has it. */
@@ -89,7 +94,7 @@ export interface Out {
 	write(b: Bytes): Promise<void>;
 }
 
-const MAGIC = "BUNIX-2\n", END = "BUNIXEND", VERSION = 1;
+const MAGIC = "BUNIX-2\n", END = "BUNIXEND", VERSION = 1, LAYERS = 1;
 export const ALIGN = 4096, TAIL = 64, START = 4096;
 const HEAD_MOST = 1 << 20, SECTIONS_MOST = 64;
 const enc = new TextEncoder(), dec = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }), latin = new TextDecoder("latin1");
@@ -109,10 +114,10 @@ async function hashOf(tail: Bytes, head: Bytes): Promise<Bytes> {
  * caller closes `out`, and only then the file is there. The result is the
  * index of the disk.
  */
-export async function writeEnvelope(out: Out, about: About, disk: SegDisk | Source, image: CachedImage | null, onProgress: (done: number, all: number) => void = () => {}): Promise<Bytes> {
-	if (image && !image.store.complete) throw new CodedError("content-offline", "the image is not complete yet");
-	const sections: (Section & { kind: Kind })[] = [], before = image?.size ?? 0;
-	let at = 0;
+export async function writeEnvelope(out: Out, about: About, disk: SegDisk | Source, images: readonly CachedImage[], onProgress: (done: number, all: number) => void = () => {}): Promise<Bytes> {
+	if (images.some((im) => !im.store.complete)) throw new CodedError("content-offline", "the image is not complete yet");
+	const sections: (Section & { kind: Kind })[] = [], before = images.reduce((n, im) => n + im.size, 0);
+	let at = 0, told = 0;
 	const put = async (b: Bytes) => {
 		await out.write(b);
 		at += b.length;
@@ -127,16 +132,17 @@ export async function writeEnvelope(out: Out, about: About, disk: SegDisk | Sour
 		sections.push({ kind, at: from, bytes: at - from, start: await digestOf(first.subarray(0, Math.min(START, at - from))) });
 	};
 	await put(enc.encode(MAGIC));
-	if (image) await section("image", async (put) => {
+	for (const [n, im] of images.entries()) await section(n ? "layer" : "image", async (put) => {
 		const hash = new Sha256();
-		for (let i = 0; i < image.size;) {
-			const b = new Uint8Array(Math.min(1 << 20, image.size - i));
-			await image.read(i, [b]);
+		for (let i = 0; i < im.size;) {
+			const b = new Uint8Array(Math.min(1 << 20, im.size - i));
+			await im.read(i, [b]);
 			hash.update(b);
 			await put(b);
-			onProgress(i += b.length, before);
+			i += b.length;
+			onProgress(told += b.length, before);
 		}
-		if (hash.hex() !== about.image) throw bad("the system image is damaged");
+		if (hash.hex() !== (n ? about.layers?.[n - 1] : about.image)) throw bad(n ? `layer ${n} is damaged` : "the system image is damaged");
 	});
 	const index = new IndexWriter();
 	await section("disk", async (put) => {
@@ -147,7 +153,7 @@ export async function writeEnvelope(out: Out, about: About, disk: SegDisk | Sour
 	await section("index", (put) => put(list));
 	const head = enc.encode(JSON.stringify({ about, sections })), tail = new Uint8Array(TAIL), dv = new DataView(tail.buffer);
 	tail.set(enc.encode(END));
-	[VERSION, 0, 0, head.length].forEach((v, i) => dv.setUint32(8 + 4 * i, v, true));
+	[VERSION, about.layers ? LAYERS : 0, 0, head.length].forEach((v, i) => dv.setUint32(8 + 4 * i, v, true));
 	dv.setBigUint64(24, BigInt(at + head.length + TAIL), true);
 	tail.set(await hashOf(tail, head), 32);
 	await put(head);
@@ -159,13 +165,13 @@ export async function writeEnvelope(out: Out, about: About, disk: SegDisk | Sour
 export interface SaveOrder {
 	to: FileSystemFileHandle;
 	about: About;
-	/** Put the image in the file too. */
+	/** Put the image and its layers in the file too. */
 	whole: boolean;
 }
 
 /** Write the machine to a file of the user. */
-export async function saveTo(o: SaveOrder, disk: SegDisk | Source, image: CachedImage | null, onProgress: (done: number, all: number) => void): Promise<void> {
-	if (o.whole && !image) throw new CodedError("content-offline", "there is no image");
+export async function saveTo(o: SaveOrder, disk: SegDisk | Source, images: readonly CachedImage[], onProgress: (done: number, all: number) => void): Promise<void> {
+	if (o.whole && images.length !== 1 + (o.about.layers?.length ?? 0)) throw new CodedError("content-offline", "there is no image");
 	// Two tabs can pick the same file: the second one must hear of it.
 	const out = await o.to.createWritable({ mode: "exclusive" } as FileSystemCreateWritableOptions).catch((e: Error) => {
 		throw e.name === "NoModificationAllowedError" ? new CodedError("disk-in-use", "another tab writes this file") : e;
@@ -178,7 +184,7 @@ export async function saveTo(o: SaveOrder, disk: SegDisk | Source, image: Cached
 		await writeEnvelope({ write: async (b) => {
 			written.update(b);
 			await out.write(b);
-		} }, o.about, disk, o.whole ? image : null, (done, all) => {
+		} }, o.about, disk, o.whole ? images : [], (done, all) => {
 			if (done < all && performance.now() - last < 200) return;
 			last = performance.now();
 			onProgress(done, all);
@@ -213,7 +219,7 @@ export async function readEnvelope(file: Blob): Promise<Head> {
 	const json = await read(file, end, end + n), hash = await hashOf(tail, json);
 	if (hash.some((x, i) => x !== tail[32 + i])) throw bad("the head has wrong bytes");
 	const version = dv.getUint32(8, true), refuse = dv.getUint32(12, true);
-	if (version !== VERSION || refuse) throw new CodedError("protocol", `the file has the version ${version} and the features ${refuse}`);
+	if (version !== VERSION || refuse & ~LAYERS) throw new CodedError("protocol", `the file has the version ${version} and the features ${refuse}`);
 	let head: unknown;
 	try {
 		const text = dec.decode(json);
@@ -224,7 +230,11 @@ export async function readEnvelope(file: Blob): Promise<Head> {
 	}
 	const h = object(head, "the head");
 	const about = readAbout(h.about), sections = readSections(h.sections, end);
-	for (const [kind, s] of Object.entries(sections)) if (await digestOf(await read(file, s.at, s.at + Math.min(START, s.bytes))) !== s.start) throw bad(`the ${kind} is not that of this file`);
+	const many = about.layers?.length ?? 0;
+	// A page that knows no layers must refuse the file, so the bit and the list say the same.
+	if (!many !== !(refuse & LAYERS) || (sections.layers?.length ?? 0) !== (sections.image ? many : 0)) throw bad("the layers");
+	const { layers = [], ...single } = sections;
+	for (const [kind, s] of [...Object.entries(single), ...layers.map((l) => ["layer", l] as const)]) if (await digestOf(await read(file, s.at, s.at + Math.min(START, s.bytes))) !== s.start) throw bad(`the ${kind} is not that of this file`);
 	return { about, sections };
 }
 
@@ -236,16 +246,17 @@ const count = (x: unknown): x is number => Number.isSafeInteger(x) && (x as numb
 
 /** Check the description of a machine that came from outside. The result has the known fields only. */
 export function readAbout(x: unknown): About {
-	const a = object(x, "about"), m = object(a.machine, "machine"), { saved, system, image, release } = a, { id, created, memoryMiB = null } = m;
+	const a = object(x, "about"), m = object(a.machine, "machine"), { saved, system, image, layers, release } = a, { id, created, memoryMiB = null } = m;
 	if (!count(saved) || !count(created) || typeof id !== "string" || !isId(id)) throw bad("the machine");
 	if (typeof system !== "string" || !isSystemId(system) || !isDigest(image) || !isDigest(release)) throw bad("the system");
 	if (memoryMiB !== null && !count(memoryMiB)) throw bad("the memory");
-	return { saved, machine: { id, created, memoryMiB }, system, image, release };
+	if (layers !== undefined && !(validLayers(layers, image) && layers.length)) throw bad("the list of layers");
+	return { saved, machine: { id, created, memoryMiB }, system, image, ...(layers ? { layers } : {}), release };
 }
 
 function readSections(x: unknown, end: number): Head["sections"] {
 	if (!Array.isArray(x) || x.length > SECTIONS_MOST) throw bad("the list of sections");
-	const out: Partial<Record<Kind, Section>> = {};
+	const out: Partial<Record<"disk" | "index" | "image", Section>> = {}, layers: Section[] = [];
 	let next = ALIGN;
 	for (const s of x.map((s) => object(s, "a section"))) {
 		const { kind, at, bytes, start, must } = s;
@@ -254,11 +265,14 @@ function readSections(x: unknown, end: number): Head["sections"] {
 		if (kind === "disk" || kind === "index" || kind === "image") {
 			if (out[kind] || !isDigest(start)) throw bad(`the section ${kind}`);
 			out[kind] = { at, bytes, start };
+		} else if (kind === "layer") {
+			if (!isDigest(start)) throw bad("the section of a layer");
+			layers.push({ at, bytes, start });
 		} else if (must) throw new CodedError("protocol", "the file has a section that this page does not know");
 	}
 	const { disk } = out;
 	if (!disk) throw bad("the file has no disk");
-	return { ...out, disk };
+	return { ...out, disk, ...(layers.length ? { layers } : {}) };
 }
 
 /** The bytes of a section. */

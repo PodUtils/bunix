@@ -4,11 +4,11 @@
 
 import type { BlockDevice, DiskSnapshotState } from "unkernel-sdk/core/block.ts";
 import type { OpfsDisk } from "unkernel-sdk/core/opfs-disk.ts";
-import type { CachedImage } from "./image.ts";
+import type { CachedImage, ImageStats } from "./image.ts";
 
-/** The cached image as a disk of the SDK. */
-export function imageDisk(im: CachedImage): BlockDevice {
-	const state = (): DiskSnapshotState => ({ name: "image", identity: im.identity, gen: 0 });
+/** A cached image as a disk of the SDK. */
+export function imageDisk(im: CachedImage, name = "image"): BlockDevice {
+	const state = (): DiskSnapshotState => ({ name, identity: im.identity, gen: 0 });
 	return {
 		size: Math.floor(im.size / 512) * 512,
 		readOnly: true,
@@ -17,6 +17,14 @@ export function imageDisk(im: CachedImage): BlockDevice {
 		snapshotState: state,
 		snapshotSeal: () => ({ state: state(), done: Promise.resolve() }),
 	};
+}
+
+/** The numbers of all images as one. A guest that waits for one of them waits. */
+export function sumOf([first, ...others]: ImageStats[]): ImageStats | null {
+	if (!first) return null;
+	const out = { ...first };
+	for (const s of others) for (const k of Object.keys(s) as (keyof ImageStats)[]) out[k] = k === "stuckMs" || k === "lastMiss" ? Math.max(out[k], s[k]) : out[k] + s[k];
+	return out;
 }
 
 /**

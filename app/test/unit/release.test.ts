@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: 0BSD
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { onImage, parseRelease } from "../../src/release.ts";
+import { abiOf, layeredIn, selectionFor, withSelection } from "../../systems/layers.ts";
+import { onImage, parseRelease, partsOf, type Digest, type Release } from "../../src/release.ts";
 import { release } from "./fakes.ts";
 
 test("a machine gets the new kernel, and keeps its image with all that belongs to it", async () => {
@@ -52,4 +53,65 @@ test("a name in a release is never a path", async () => {
 	const desktop = { part: d, module: "../../p/x/app.js", memoryMiB: 1 };
 	assert.throws(() => parseRelease(JSON.stringify({ ...r, systems: { test: { ...r.systems.test, desktop } } })), { code: "content-damaged" });
 	parseRelease(JSON.stringify({ ...r, systems: { test: { ...r.systems.test, desktop: { ...desktop, module: p.files[0] } } } }));
+});
+
+const L = (n: number): Digest => String(n).repeat(64);
+/** The same release with layers 1 to 4 and the selections desktop, desktop+office and code. */
+function withLayers(r: Release, layers = [[1, 2], [1, 3, 4], [5, 6]].map((x) => x.map(L))): Release {
+	const names = [["desktop"], ["desktop", "office"], ["code"]], selections = layers.map((l, i) => ({ features: names[i]!, layers: l, golden: null }));
+	const parts = Object.fromEntries(layers.flat().map((d) => [d, { role: "layer" as const, need: "offline" as const, bytes: 10, files: ["1024k-0000"], tree: d.replace(/./, "a") }]));
+	return { ...r, systems: { test: { ...r.systems.test!, selections } }, parts: { ...r.parts, ...parts } };
+}
+
+test("a machine gets the layers of one selection, and nothing of the others", async () => {
+	const site = withLayers((await release({ golden: "golden 1" })).release), p = site.systems.test!;
+	parseRelease(JSON.stringify(site));
+	assert.equal(selectionFor(p, []), null);
+	assert.equal(selectionFor(p, ["office"]), null, "a part of a selection has no layers");
+	assert.deepEqual(selectionFor(p, ["python", "office", "desktop"])!.features, ["desktop", "office"]);
+	const f = (packages: string[]) => ({ group: "daily" as const, needs: [], packages, layer: null, packs: [], bytes: 0, space: 0, seconds: 0 }), only = (id: string) => selectionFor({ ...p, features: { desktop: f(["a"]), code: f(["a"]), [id]: f([]) } }, ["desktop", "code"])!.features;
+	assert.deepEqual([only("desktop"), only("code")], [["desktop"], ["code"]], "what no package manager can install must be in the layers");
+	const one = withSelection(site, "test", selectionFor(p, ["desktop"])), s = one.systems.test!;
+	parseRelease(JSON.stringify(one));
+	assert.deepEqual([s.layers, s.layered, s.selections, s.golden], [[L(1), L(2)], ["desktop"], undefined, null], "the golden machine of the plain image has other disks");
+	assert.deepEqual(Object.keys(one.parts).sort(), partsOf(s).sort());
+	assert.deepEqual(layeredIn(s, ["desktop", "office"]), { layers: [L(1), L(2)], features: ["desktop"] }, "a machine keeps what it has");
+	assert.notEqual(abiOf(s), abiOf(p));
+	assert.throws(() => withSelection(site, "test", { features: ["desktop"], layers: [L(1)], golden: null }), { code: "content-missing" });
+	const plain = withSelection(site, "test", null).systems.test!;
+	assert.deepEqual([plain.layers, plain.golden, abiOf(plain)], [undefined, p.golden, p.restoreAbi]);
+});
+
+test("the layers under a machine never change: also when the same image has others now", async () => {
+	const site = withLayers((await release()).release), old = withSelection(site, "test", site.systems.test!.selections![0]!), o = old.systems.test!;
+	const desktop = (r: Release, d: Digest): Release => ({ ...r, systems: { test: { ...r.systems.test!, desktop: { part: d, module: "a", worker: "b", memoryMiB: 1 } } } });
+	const fresh = (await release({ kernel: "kernel 2", pack: "pack 2", golden: "golden 2" })).release;
+	// The site has the same selection, another one for the same features, and none.
+	for (const [now, same] of [[withLayers(fresh), true], [withLayers(fresh, [[7, 8].map(L)]), false], [fresh, false]] as const) {
+		const next = desktop(now, now.systems.test!.packs[0]!), got = onImage(next, old, "test"), s = got.systems.test!;
+		assert.deepEqual([s.layers, s.layered, s.image, s.golden, s.selections], [o.layers, ["desktop"], o.image, null, undefined]);
+		assert.equal(s.kernel, next.systems.test!.kernel);
+		assert.deepEqual([s.packs, !!s.desktop], same ? [next.systems.test!.packs, true] : [o.packs, false], "what is made for one set of disks");
+		for (const d of o.layers!) assert.ok(got.parts[d], "the layer stays a part");
+		assert.equal(onImage(next, got, "test"), got);
+	}
+});
+
+test("a list of layers that is not one is refused", async () => {
+	const site = withLayers((await release()).release), p = site.systems.test!;
+	for (const layers of [[L(9)], [L(1), L(1)], [p.kernel]]) {
+		assert.throws(() => parseRelease(JSON.stringify({ ...site, systems: { test: { ...p, selections: [{ features: ["x"], layers, golden: null }] } } })), { code: "content-damaged" });
+		assert.throws(() => parseRelease(JSON.stringify({ ...site, systems: { test: { ...p, layers } } })), { code: "content-damaged" });
+	}
+});
+
+test("an updated base with the same layers preserves the existing writable disk base", async () => {
+	const before = withLayers((await release({ image: "old base" })).release);
+	const old = withSelection(before, "test", before.systems.test!.selections![0]!);
+	const after = withLayers((await release({ kernel: "new kernel", image: "new base" })).release);
+	const updated = onImage(after, old, "test"), system = updated.systems.test!;
+	assert.equal(system.kernel, after.systems.test!.kernel);
+	assert.equal(system.image, before.systems.test!.image);
+	assert.deepEqual(system.layers, [L(1), L(2)]);
+	for (const d of system.layers!) assert.deepEqual(updated.parts[d], old.parts[d]);
 });

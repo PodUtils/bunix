@@ -97,9 +97,22 @@ export class SetupWork implements Work {
 
 	load(on: (done: number, all: number) => void, stop: AbortSignal): Promise<void> {
 		const { content, release, makeLoader, onPart } = this.o, p = this.system;
+		const parts = partsFor(p, this.#setup.recipe.features);
+		const roles = new Map<string, string[]>();
+		for (const digest of parts) {
+			const { role } = release.parts[digest]!;
+			if (!roles.has(role)) roles.set(role, []);
+			roles.get(role)!.push(digest);
+		}
 		return loadParts({
-			release, content, stop, on, have: this.#have, parts: partsFor(p, this.#setup.recipe.features), makeWorker: makeLoader,
-			codec: () => content.bytes(part(release, p.runtime), "codec.wasm"), onPart: (x, done) => onPart?.(x.role, done / x.bytes, x.bytes),
+			release, content, stop, on, have: this.#have, parts, makeWorker: makeLoader,
+			codec: () => content.bytes(part(release, p.runtime), "codec.wasm"), onPart: (x) => {
+				if (!onPart) return;
+				const group = roles.get(x.role)!;
+				const bytes = group.reduce((n, d) => n + release.parts[d]!.bytes, 0);
+				const done = group.reduce((n, d) => n + (this.#have.get(d) ?? 0), 0);
+				onPart(x.role, done / bytes, bytes);
+			},
 		});
 	}
 
@@ -205,7 +218,7 @@ export class SetupWork implements Work {
 
 	async install(id: string, on: (part: number) => void): Promise<string[]> {
 		const f = this.system.features![id]!;
-		if (f.layer || !f.packages.length) return [];
+		if (this.system.layered?.includes(id) || f.layer || !f.packages.length) return [];
 		return (await this.#lined(this.#ops().run("install", f.packages, on))).packages ?? [];
 	}
 

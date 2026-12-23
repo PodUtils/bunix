@@ -46,7 +46,7 @@ const EN = {
 	restart: "Your Linux is restarting. Running programs close. Your files stay on the Linux disk.",
 	fault: "Your Linux stopped because of an error. It's restarting. Your files are still on the Linux disk.",
 	wentBack: "Your Linux couldn't start with the new version. It's running again with the previous version. All your files are still there.",
-	off: "Your Linux is off. Your files are still on the Linux disk in this browser.",
+	off: "Your files are still on the Linux disk in this browser.",
 	cold: "The tab closed before it could save your session. Your Linux started again with the files on its disk. The programs you had open have stopped.",
 	asleep: "Your Linux is asleep. This browser has saved your session. Your Linux isn't using any memory. Click here or press a key to wake it.",
 	saving: "Saving your Linux.",

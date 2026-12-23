@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: 0BSD
 // The Linux computers of this browser, for the page of a Linux that is off
-// and for the menu. Each is known by its cloth, its logo and its name. The
+// and for the menu. Each is known by its logo, its picture and its name. The
 // address of a link says which one the page opens.
 
-import { logo, sample } from "../../design/src/samples.ts";
+import { logo, shots } from "../../design/src/samples.ts";
 import type { MachineRecord } from "./machines.ts";
 import { systemWords } from "./setup/words.ts";
 import { el } from "./ui.ts";
@@ -11,7 +11,7 @@ import { words } from "./words.ts";
 
 export const nameOf = (r: MachineRecord): string => r.title || systemWords(r.system, r.system).title;
 
-function line(r: MachineRecord): HTMLLIElement {
+function line(r: MachineRecord, picture: HTMLElement | ""): HTMLLIElement {
 	const li = document.createElement("li"), what = document.createElement("div"), name = document.createElement("h3"), full = document.createElement("p"), when = document.createElement("p"), a = document.createElement("a");
 	name.append(logo(r.system) ?? "", nameOf(r));
 	full.className = "full-name";
@@ -23,14 +23,15 @@ function line(r: MachineRecord): HTMLLIElement {
 	a.textContent = r.setup ? words.openUnfinished : words.openOther;
 	// Out of the line, the link still says which one it opens.
 	a.setAttribute("aria-label", `${a.textContent}: ${nameOf(r)}`);
-	li.append(sample({ system: r.system, features: r.features ?? [], desktop: !!r.features?.includes("desktop"), name: r.title ?? "" }), what, a);
+	li.append(picture, what, a);
 	return li;
 }
 
 /** Fill a list. The part of the page round it is there only when the list has something. */
 export function fillOthers(id: "others" | "off-others", all: MachineRecord[]): void {
 	el(id).hidden = !all.length;
-	el(`${id}-list`).replaceChildren(...all.map(line));
+	const shot = shots(all.map((r) => r.system));
+	el(`${id}-list`).replaceChildren(...all.map((r) => line(r, shot?.(r.system) ?? "")));
 }
 
 /** The page of a Linux that is off says which one it is. */

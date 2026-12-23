@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: 0BSD */
-/* Setup: where the user is (at the top right), one page of text, its buttons, and the cloth of the machine beside it. */
+/* Setup: where the user is (at the top right), one page of text, its buttons, and the scene beside it. */
 body[data-view=setup] #setup { display: grid; }
 .setup-rail { position: absolute; top: calc(-1 * var(--rail)); right: var(--edge); height: var(--rail); display: flex; align-items: center; --rail: 1.95rem; }
 .setup-brand { display: none; }
@@ -33,13 +33,14 @@ body[data-view=setup] #setup { display: grid; }
 .checks li[data-is=look] { color: var(--warn); } .checks li[data-is=look] ol { color: var(--ink); }
 summary[data-is=look] { color: var(--warn); font-weight: 600; }
 
-/* --- one of several: a sample of its cloth, and what it is for --- */
+/* --- one of several: what it looks like, and what it is for --- */
 #setup fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 .cards { display: grid; gap: .1rem; }
 .card-choice { display: grid; grid-template-columns: auto auto 1fr; gap: 0 1rem; align-items: start; padding: .42rem .25rem; cursor: pointer; font-weight: 400; }
-.swatch { display: block; width: 4.6rem; height: 3.3rem; object-fit: cover; margin-top: .2rem; box-shadow: 0 1px 2px rgb(33 41 43 / 25%); outline: 2px dashed transparent; outline-offset: 3px; transition: outline-color var(--quick); }
-.card-choice:hover .swatch { outline-color: var(--line); }
-.card-choice:has(input:checked) .swatch { outline-color: var(--weft); }
+/* A real picture of the system. */
+.shot { display: block; width: 9.6rem; margin-top: .2rem; border: 1px solid var(--line); border-radius: var(--round); overflow: hidden; }
+.shot img { display: block; width: 100%; height: auto; }
+.card-choice:has(input:checked) .shot { border-color: var(--go); box-shadow: 0 0 0 1px var(--go); }
 .card-text { display: grid; gap: .1rem; min-width: 0; }
 .card-title { font: 600 1.1rem/1.3 var(--sans); display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .7rem; }
 /* The logo of a system stands before its name, in the ink of the text. */
@@ -54,20 +55,18 @@ summary[data-is=look] { color: var(--warn); font-weight: 600; }
 .p-back { fill: var(--warp); } .p-window { fill: var(--raised); } .p-title, .p-soft { fill: var(--line); } .p-go { fill: var(--weft); } .p-go-soft { fill: color-mix(in srgb, var(--weft) 45%, var(--raised)); }
 .p-bar { fill: var(--field); } .p-screen { fill: #1d2324; } .p-light { fill: #ece6da; } .p-dim { fill: #7d8783; } .p-screen ~ .p-go { fill: #9fc4bf; }
 
-/* --- programs: each has a thread of its own --- */
+/* --- programs --- */
 .features { margin: 0 0 1.1rem !important; }
 .features legend { font-size: 1.3rem; padding: 0; margin-bottom: .25rem; }
 .feature { display: grid; grid-template-columns: auto 1fr auto; gap: 0 1rem; align-items: start; padding: .45rem .25rem; cursor: pointer; font-weight: 400; }
 .feature .card-title { font: 600 var(--text)/1.4 var(--sans); }
 .feature .card-line { color: var(--soft); font-size: var(--small); }
 .feature-size { display: grid; justify-items: end; gap: .2rem; color: var(--soft); font-size: var(--small); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.band { display: block; width: 3.4rem; height: .8rem; object-fit: cover; }
 
 /* --- this PC, and the summary --- */
 .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(14.5rem, 1fr)); gap: 1.1rem 1.5rem; }
 .field { display: grid; align-content: start; gap: .3rem; min-width: 0; }
 .field p { margin: 0; font-size: .92rem; line-height: 1.4; }
-.hem { display: block; width: 100%; height: auto; margin: 1.2rem 0 .4rem; image-rendering: pixelated; }
 #setup details { margin-top: 1rem; }
 #setup details[open] summary { margin-bottom: .4rem; }
 .summary { margin: 0 0 1.1rem; }
@@ -79,7 +78,7 @@ summary[data-is=look] { color: var(--warn); font-weight: 600; }
 /* The full name of a machine, under the one that the user gave. */
 .full-name { display: block; font: 400 .85rem/1.4 var(--sans); color: var(--soft); overflow-wrap: anywhere; }
 
-/* --- while it is woven --- */
+/* --- while it is made --- */
 .setup-total { margin: .4rem 0 1rem; max-width: 33rem; }
 .setup-left { margin: .5rem 0 0; font-weight: 600; }
 .setup-steps { list-style: none; margin: 0; padding: 0; }
@@ -95,8 +94,7 @@ summary[data-is=look] { color: var(--warn); font-weight: 600; }
 @media (max-width: 74rem) { .setup-rail ol { display: none; } }
 @media (max-width: 59.99rem) {
 	.setup-rail { display: none; }
-	.stage { display: block; height: 24svh; }
-	/* The page is a sheet that lies on the end of the threads. */
+	body[data-stage] .stage { display: block; height: 24svh; }
 	.setup-main, #setup[data-page=welcome] .setup-main { align-self: start; width: auto; padding: 1.1rem var(--edge) 0; background: var(--ground); }
 	.setup-nav { padding: .7rem 0; } .setup-nav .main { flex: 1 1 auto; }
 	.summary > div, .checks li { grid-template-columns: 1fr; padding: .4rem 0; }

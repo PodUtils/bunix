@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: 0BSD */
-/* Text, controls, and the page as a table: the cloth lies on it (#sheet), and the text stands beside the cloth. */
+/* Text, controls, and the place of the scene (#sheet) beside the text. */
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 /* The whole page grows with a large window: 16 px on a phone, 16.7 px at 1366, 24 px at 2560. */
@@ -43,20 +43,20 @@ progress::-webkit-progress-bar { background: var(--line); }
 progress::-webkit-progress-value { background: var(--go); }
 progress::-moz-progress-bar { background: var(--go); }
 
-/* --- the table and the cloth --- */
+/* --- the scene --- */
 #sheet { position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; }
-/* Only the part of the window where the cloth can be: each pixel costs memory on the graphics card. */
-#cloth { position: absolute; top: 0; right: 0; width: 62%; height: 100%; object-fit: cover; object-position: top left; opacity: 0; transition: opacity var(--calm); }
-#cloth[data-drawn] { opacity: 1; }
+/* Only the part of the window where the scene can be: each pixel costs memory on the graphics card. */
+#scene { position: absolute; top: 0; right: 0; width: 62%; height: 100%; object-fit: cover; object-position: top left; opacity: 0; transition: opacity var(--calm); }
+#scene[data-drawn] { opacity: 1; }
 #place { position: absolute; left: 46%; right: .5%; top: 12%; height: 80%; }
-/* The still picture has the place as its frame. The scene fits the cloth in it in the same way. */
+/* The still picture has the place as its frame. The scene uses it in the same way. */
 #still { position: absolute; inset: -12%; width: 124%; height: 124%; object-fit: contain; transition: opacity var(--calm); }
-#cloth[data-drawn] ~ #place #still, body[data-view=machine] #still { opacity: 0; }
-/* The cloth comes down over the page: it goes over the text, and the text goes away. */
+#scene[data-drawn] ~ #place #still, body[data-view=machine] #still { opacity: 0; }
+/* The way into Linux: the scene goes over the text, and the text goes away. */
 body[data-cover] #sheet { z-index: 5; }
-body[data-cover] #cloth { width: 100%; }
+body[data-cover] #scene { width: 100%; }
 body[data-cover] main > section:not(#machine), body[data-cover] #top { opacity: 0; transition: opacity var(--calm); }
-body[data-cover=away] #cloth { opacity: 0; }
+body[data-cover=away] #scene { opacity: 0; }
 
 #top { position: relative; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 1.5rem; padding: clamp(1rem, 4.2vh, 2.4rem) var(--edge) 0; min-height: 3.5rem; }
 .brand { display: block; height: 1.95rem; width: auto; fill: var(--ink); }
@@ -74,7 +74,7 @@ body[data-cover=away] #cloth { opacity: 0; }
 #step-list li progress { grid-column: 2 / 4; margin-top: .35rem; height: .3rem; }
 #step-list li span:last-child { font-variant-numeric: tabular-nums; }
 
-/* The marks of a step, in both lists: a stitch that is made, one that is being made, and one that comes. */
+/* The marks of a step, in both lists: done, now, and to come. */
 #step-list li::before, .setup-steps li::before { content: ""; align-self: start; margin-top: .62em; width: .85rem; height: .25rem; background: var(--line); }
 #step-list li[data-s=now], .setup-steps li[data-s=now] { color: var(--ink); font-weight: 600; }
 #step-list li[data-s=now]::before, .setup-steps li[data-s=now]::before { background: var(--weft); }
@@ -84,8 +84,8 @@ body[data-cover=away] #cloth { opacity: 0; }
 	#place { left: 4%; right: -6%; top: 3.6rem; height: 23svh; }
 	#top { padding-top: 1rem; min-height: 0; }
 	.brand { height: 1.6rem; }
-	/* The cloth goes up with the page. */
-	#cloth { width: 100%; }
+	/* The scene goes up with the page. */
+	#scene { width: 100%; }
 	#sheet { position: absolute; bottom: auto; height: calc(3.6rem + 25svh); }
 	body[data-cover] #sheet { position: fixed; height: auto; bottom: 0; }
 	.card { align-self: start; width: 100%; padding: calc(25svh + 1.5rem) var(--edge) 2rem; }
@@ -104,3 +104,17 @@ dialog input[type=text], dialog select { margin-top: .35rem; }
 .menu button, .menu a { text-align: left; }
 .menu span { color: var(--soft); font-size: var(--small); }
 @media (max-width: 34rem) { .menu li { grid-template-columns: 1fr; padding-bottom: .5rem; } .menu button { min-height: 2.2rem; padding-bottom: 0; } }
+
+/* --- a page without a scene: one column in the middle, and the head of the page has its width --- */
+body:not([data-stage]) { --edge: max(1.15rem, 50vw - 28rem); }
+body:not([data-stage]) :is(.card, .setup-main, #setup[data-page=welcome] .setup-main) { width: auto; padding-right: var(--edge); }
+body:not([data-stage]) :is(#step-list, #problem-more) { max-width: 40rem; }
+@media (min-width: 60rem) {
+	/* Wide enough for two choices beside each other. */
+	body:not([data-stage]) :is(.cards, .features) { display: grid; grid-template-columns: 1fr 1fr; gap: .8rem 2.4rem; }
+	body:not([data-stage]) .features legend { grid-column: 1 / -1; }
+	body:not([data-stage]) .cards:not(:has(> .card-choice + .card-choice)) { grid-template-columns: 1fr; }
+}
+body:not([data-stage]) #home { padding-top: 1.5rem; } body:not([data-stage]) .machine-first { min-height: 0; margin-bottom: 2rem; }
+body:not([data-stage]) #home .machines li { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.4fr) auto; }
+@media (max-width: 59.99rem) { body:not([data-stage]) .card { padding-top: 2rem; } body:not([data-stage]) #home .machines li { grid-template-columns: 1fr; } }

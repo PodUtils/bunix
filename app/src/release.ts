@@ -36,6 +36,8 @@ export interface Part {
 	first?: number;
 	/** For a large file: 16 bytes of the SHA-256 of each chunk of 256 KiB, in base64. */
 	chunks?: string;
+	/** The hash of that list. The kept chunks of an image are under this name, so nobody can put other bytes there. */
+	tree?: Digest;
 	/** A word for people, for example web-13.8-0de49e9f. */
 	title?: string;
 }
@@ -134,6 +136,9 @@ export function parseRelease(text: string): Release {
 /** All parts that a machine of this system uses. */
 export const partsOf = (p: System): Digest[] => [p.kernel, p.image, p.runtime, ...p.packs, ...(p.golden ? [p.golden] : []), ...(p.desktop ? [p.desktop.part] : [])];
 
+/** The name of the place where the chunks of an image are kept. */
+export const treeOf = (chunks: string): Promise<Digest> => digestOf(base64Bytes(chunks));
+
 /** A part of a release with its name. */
 export interface Named extends Part {
 	digest: Digest;
@@ -149,9 +154,9 @@ export function part(r: Release, d: Digest): Named {
  * too: the guest program, the command line, the disks, the desktop.
  */
 export function onImage(next: Release, old: Release, system: string): Release {
-	const n = next.systems[system], o = old.systems[system];
+	const o = old.systems[system], n = next.systems[system] ?? Object.values(next.systems).find((s) => s.guest.cpu === o?.guest.cpu && s.guest.page === o.guest.page);
 	if (!n || !o || n.guest.cpu !== o.guest.cpu || n.guest.page !== o.guest.page) return old;
-	if (n.image === o.image) return next;
+	if (n.image === o.image && next.systems[system]) return next;
 	const merged: System = {
 		...o, kernel: n.kernel, variant: n.variant, runtime: n.runtime, protocol: n.protocol, restoreAbi: n.restoreAbi, packAbi: n.packAbi, golden: null,
 		// The packs of the old image. The page leaves out those that the new kernel cannot use.

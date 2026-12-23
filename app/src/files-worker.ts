@@ -13,24 +13,25 @@ import { Codec } from "../../mem/src/codec.ts";
 import { CodedError, faultOf, type Fault } from "../../mem/src/codes.ts";
 import { opfsDir } from "../../mem/src/files.ts";
 import { chunkIsRight } from "../../mem/src/image.ts";
-import { BUCKET, imageDir, partDigest } from "./content.ts";
-import { openEnvelope, WHOLE, type Head } from "./envelope.ts";
+import { BUCKET, imageDir } from "./content.ts";
+import { openEnvelope, type Head } from "./envelope.ts";
 import type { Taker } from "./golden.ts";
 import { diskRef, imageOf, type MachineId } from "./machines.ts";
-import { base64Bytes, part, type Digest } from "./release.ts";
+import { base64Bytes, part, treeOf, type Named } from "./release.ts";
 
 export type FilesOrder =
 	/** Read only the head: what the file is, and what it needs. */
 	| { t: "look"; file: Blob }
+	/** Whether the whole image is on the disk. */
+	| { t: "has"; image: Named; codec: ArrayBuffer }
 	/** Read all of it, and write its image and its disk for the machine `to`, which the page has made. */
-	| { t: "write"; file: Blob; to: MachineId; codec: ArrayBuffer | null };
+	| { t: "write"; file: Blob; to: MachineId; codec: ArrayBuffer };
 
-/** The small parts that a file has, for the content store of the page. Their hashes are correct. */
-export type Small = { digest: Digest; files: [string, ArrayBuffer][] }[];
 export type FilesReport =
 	| { t: "progress"; done: number; all: number }
 	| { t: "looked"; head: Head }
-	| { t: "done"; small: Small }
+	| { t: "has"; yes: boolean }
+	| { t: "done" }
 	| { t: "error"; error: Fault };
 
 const scope = globalThis as unknown as { postMessage(m: FilesReport): void; onmessage: (e: MessageEvent<FilesOrder>) => void };
@@ -47,11 +48,12 @@ function progress(all: number): (done: number) => void {
 
 const exact = (t: Taker, n: number) => t.bytes(n).catch(() => { throw new CodedError("content-damaged", "the file ends too early"); });
 
+const openStore = async (p: Named, c: Codec) => ChunkStore.open(await opfsDir(imageDir(await treeOf(p.chunks!)), BUCKET), c, 1000);
+
 /** Write the image to its store, chunk by chunk, each one compared with the hash in its release. */
-async function image(t: Taker, head: Head, digest: Digest, codec: ArrayBuffer, say: (done: number) => void): Promise<void> {
-	const p = part(head.release, digest), hashes = p.chunks ? base64Bytes(p.chunks) : null;
-	if (!hashes) throw new CodedError("content-damaged", "the release in the file has no hashes for its image");
-	const c = new Codec(codec), store = await ChunkStore.open(await opfsDir(imageDir(digest), BUCKET), c, 1000);
+async function image(t: Taker, p: Named, codec: ArrayBuffer, say: (done: number) => void): Promise<void> {
+	// The place has the name of this list, so a file with a false list gets a place of its own.
+	const hashes = base64Bytes(p.chunks!), { digest } = p, c = new Codec(codec), store = await openStore(p, c);
 	try {
 		if (store.id?.sha256 !== digest) store.reset({ sha256: digest, size: p.bytes });
 		for (let i = 0; i * CHUNK < p.bytes; i++) {
@@ -59,6 +61,8 @@ async function image(t: Taker, head: Head, digest: Digest, codec: ArrayBuffer, s
 			if (!(await chunkIsRight(hashes, i, b))) throw new CodedError("content-damaged", `chunk ${i} of the image in the file`);
 			say(i * CHUNK);
 			if (store.has(i)) continue;
+			// A machine that runs on the same image writes the store.
+			if (!store.writes) continue;
 			c.raw.set(b);
 			if (!store.store(i)) throw new CodedError("disk-full", "no room for the image");
 		}
@@ -68,36 +72,22 @@ async function image(t: Taker, head: Head, digest: Digest, codec: ArrayBuffer, s
 	}
 }
 
-async function write(file: Blob, to: MachineId, given: ArrayBuffer | null): Promise<FilesReport> {
-	const { head, rest, at } = await openEnvelope(file.stream()), system = head.release.systems[head.system]!, say = progress(file.size), small: Small = [];
+async function write(file: Blob, to: MachineId, codec: ArrayBuffer): Promise<FilesReport> {
+	const { head, rest, at } = await openEnvelope(file.stream()), p = part(head.release, head.release.systems[head.system]!.image), say = progress(file.size);
 	let done = at;
-	for (const s of head.sections) {
-		if ("disk" in s) {
-			const ref = diskRef(to), start = done;
-			const { disk } = await openDisk(await diskHome(ref, { create: true }), { ...ref, create: true, size: 0 }, { make: async (d) => {
-				await importDisk(d, rest.section(), { machine: to, onProgress: (n) => say(start + n) });
-				// The changes of the disk lie on an image. It must be the one that the release in the file names.
-				if (imageOf(d.super.identity) !== system.image) throw new CodedError("disk-other", "the disk does not belong to the release in the file");
-			} });
-			await disk.stop();
-			continue;
-		}
-		const bytes = s.files.reduce((n, [, b]) => n + b, 0);
-		if (s.files[0]![0] === WHOLE) {
-			const codec = small.find((x) => x.digest === system.runtime)?.files.find(([f]) => f === "codec.wasm")?.[1] ?? given;
-			if (!codec) throw new CodedError("content-missing", "codec.wasm");
-			const start = done;
-			await image(rest, head, s.part, codec, (n) => say(start + n));
-		} else {
-			const files: [string, ArrayBuffer][] = [];
-			for (const [name, n] of s.files) files.push([name, (await exact(rest, n)).buffer]);
-			if (await partDigest(files) !== s.part) throw new CodedError("content-damaged", `the part ${s.part} in the file`);
-			small.push({ digest: s.part, files });
-		}
-		done += bytes;
+	if ("image" in head.sections[0]!) {
+		await image(rest, p, codec, (n) => say(at + n));
+		done += p.bytes;
 	}
+	const ref = diskRef(to), start = done;
+	const { disk } = await openDisk(await diskHome(ref, { create: true }), { ...ref, create: true, size: 0 }, { make: async (d) => {
+		await importDisk(d, rest.section(), { machine: to, onProgress: (n) => say(start + n) });
+		// The changes of the disk lie on an image. It must be the one that the release in the file names.
+		if (imageOf(d.super.identity) !== p.digest) throw new CodedError("disk-other", "the disk does not belong to the release in the file");
+	} });
+	await disk.stop();
 	rest.cancel();
-	return { t: "done", small };
+	return { t: "done" };
 }
 
 async function look(file: Blob): Promise<FilesReport> {
@@ -106,6 +96,15 @@ async function look(file: Blob): Promise<FilesReport> {
 	return { t: "looked", head };
 }
 
+async function has(p: Named, codec: ArrayBuffer): Promise<FilesReport> {
+	const store = await openStore(p, new Codec(codec));
+	try {
+		return { t: "has", yes: store.id?.sha256 === p.digest && store.complete };
+	} finally {
+		store.close();
+	}
+}
+
 scope.onmessage = ({ data: m }) => {
-	(m.t === "look" ? look(m.file) : write(m.file, m.to, m.codec)).then((r) => scope.postMessage(r), (e) => scope.postMessage({ t: "error", error: faultOf(e) }));
+	(m.t === "look" ? look(m.file) : m.t === "has" ? has(m.image, m.codec) : write(m.file, m.to, m.codec)).then((r) => scope.postMessage(r), (e) => scope.postMessage({ t: "error", error: faultOf(e) }));
 };

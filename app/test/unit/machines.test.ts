@@ -72,3 +72,27 @@ test("a disk says which image it lies on, or that it is not ours", () => {
 	assert.equal(imageOf(imageText("a".repeat(64))), "a".repeat(64));
 	for (const s of ["", "bunix image=x", "{}", '{"bunix":1,"image":"x"}']) assert.equal(imageOf(s), null);
 });
+
+test("a cut at any write of a new release leaves the old one, or a trial that knows the way back", async () => {
+	for (const cut of ["release-", "machine.json"]) {
+		const d = new MemDir(), m = new Machines(asRoot(d)), one = await release(), two = await release({ kernel: "kernel 2" });
+		const a = await m.proven(await m.create({ release: one.release, system: "test" }), false, started), dir = d.dirs.get("machines")!.dirs.get(a.id)!, open = dir.getFileHandle.bind(dir);
+		dir.getFileHandle = async (n, o) => {
+			if (o?.create && n.startsWith(cut)) throw Object.assign(new Error("full"), { name: "QuotaExceededError" });
+			return open(n, o);
+		};
+		await assert.rejects(m.tryRelease(a, two.release));
+		dir.getFileHandle = open;
+		const now = (await m.get(a.id))!;
+		assert.deepEqual([now.release, now.previous, (await m.release(a.id))?.title], [one.name, null, "kernel 1"], cut);
+	}
+});
+
+test("a record that cannot be read does not hide the other machines", async () => {
+	const m = new Machines(asRoot(new MemDir())), { release: r } = await release();
+	const a = await m.proven(await m.create({ release: r, system: "test" }), false, started), b = await m.create({ release: r, system: "test" });
+	await m.save({ ...b, format: 2 as 1 });
+	const bad: string[] = [];
+	assert.deepEqual((await m.list((id) => bad.push(id))).map((x) => x.id), [a.id]);
+	assert.deepEqual(bad, [b.id]);
+});

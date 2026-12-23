@@ -14,7 +14,7 @@ import { Claim } from "./claim.ts";
 import { BUCKET, Content } from "./content.ts";
 import { DesktopSlot } from "./desktop.ts";
 import { pageHost } from "./host.ts";
-import { isId, lockName, Machines, type MachineRecord } from "./machines.ts";
+import { lockName, Machines, names, type MachineRecord } from "./machines.ts";
 import { Menu } from "./menu.ts";
 import type { NetReport } from "./net-worker.ts";
 import { base64Bytes, part, type Release } from "./release.ts";
@@ -58,7 +58,6 @@ export class App {
 	#warnings: Problem[] = [];
 	#toldRelay = false;
 	#relay = "";
-	#then: (() => Promise<void>) | null = null;
 
 	/** The page has a way out for all programs. */
 	get hasRelay(): boolean {
@@ -83,7 +82,7 @@ export class App {
 		watchInstall(this.menu, () => this.installed());
 		this.content = new Content({ page: this.page, mirrors: this.config.mirrors ?? [] });
 		// A failure here is a failure: a browser that cannot say what it has is not an empty browser.
-		const [facts, all, free] = await Promise.all([probe(new URL("probe-worker.js", this.base)), "storage" in navigator ? this.machines.list().catch((e) => faultOf(e)) : [], freeSpace()]);
+		const [facts, all, free] = await Promise.all([probe(new URL("probe-worker.js", this.base)), "storage" in navigator ? this.machines.list((id, e) => this.note(`machine ${id} cannot be read: ${faultOf(e).detail}`)).catch((e) => faultOf(e)) : [], freeSpace()]);
 		const list = Array.isArray(all) ? all : [];
 		// Edge can take it from the page, from the worker, or from both.
 		const jspi = facts.jspi && typeof WebAssembly === "object" && "Suspending" in WebAssembly;
@@ -92,13 +91,15 @@ export class App {
 			basics: "locks" in navigator && typeof Worker === "function" && "storage" in navigator,
 		});
 		this.note(`${this.browser.name} ${this.browser.version}, ${Math.round(facts.speed / 1e6)} M turns, files ${facts.files ?? "ok"}, isolated ${crossOriginIsolated}, build ${this.site.build}, ${list.length} machines`);
+		// Before the look at the space: what cut work left can be what fills the drive.
+		void this.#tidy();
 		if (problems.some((p) => p.stops)) return showProblems(words.cannotStart, problems.filter((p) => p.stops), this.log.join("\n"));
 		if (!Array.isArray(all)) return this.fail(all);
 		this.#warnings = problems;
 		showWarnings(problems);
-		void this.#tidy();
 		const release = this.content.release(this.site.release).then((r) => (this.newest = r), (e) => (this.note(`the release of the site: ${faultOf(e).detail}`), null));
-		const wanted = new URLSearchParams(location.search).get("m"), record = (isId(wanted) ? list.find((r) => r.id === wanted) : null) ?? list[0] ?? null;
+		const wanted = new URLSearchParams(location.search).get("m"), record = wanted ? list.find((r) => r.id === wanted) : list[0];
+		if (wanted && !record) return this.fail({ code: "machine-gone", detail: `no machine ${wanted.slice(0, 40)}` });
 		if (record) return this.open(record);
 		const r = await release;
 		if (!r) return this.fail({ code: navigator.onLine ? "content-missing" : "content-offline", detail: "no release" });
@@ -155,13 +156,12 @@ export class App {
 		await this.start();
 	}
 
-	/** Show another machine, whose files are ready. `then` runs when it has reached its prompt. */
-	async show(o: { id: string; claim: Claim | null; title: string; then: () => Promise<void> }): Promise<void> {
-		this.record = await this.machines.get(o.id);
-		this.claim = o.claim;
+	/** Show another machine, whose files are ready. */
+	async show(id: string, claim: Claim | null, title: string): Promise<void> {
+		this.record = await this.machines.get(id);
+		this.claim = claim;
 		this.screen?.clear();
-		this.#then = o.then;
-		this.steps.begin(o.title, "unknown");
+		this.steps.begin(title, "unknown");
 		await this.start(false, false);
 	}
 
@@ -182,7 +182,9 @@ export class App {
 	async start(fresh = false, title = true): Promise<void> {
 		this.session?.end();
 		if (!fresh && title) this.steps.begin(words.starts, "unknown");
-		const record = this.record!, release = await this.machines.release(record.id);
+		const record = this.record!, claim = this.claim, release = await this.machines.release(record.id);
+		// Another tab took the machine in the meantime.
+		if (this.claim !== claim || this.record !== record) return;
 		if (!release) return this.fail({ code: "content-missing", detail: `machine ${record.id} has no release` });
 		const s = this.session = new Session({
 			host: pageHost(), machines: this.machines, content: this.content, record, release, newest: this.newest, fresh, config: this.config,
@@ -209,13 +211,12 @@ export class App {
 	/** The machine has reached its prompt: keep what a start without internet needs, and drop what nobody needs. */
 	async #settle(s: Session, record: MachineRecord): Promise<void> {
 		this.record = record;
-		const { release, system } = s, then = this.#then;
-		this.#then = null;
-		await then?.().catch((e) => this.note(`the old machine stays: ${faultOf(e).detail}`));
+		const { release, system } = s;
 		try {
-			for (const d of [system.kernel, system.runtime, ...system.packs]) await this.content.keep(part(release, d));
+			const kept = await Promise.allSettled([system.kernel, system.runtime, ...system.packs].map((d) => this.content.keep(part(release, d))));
+			for (const k of kept) if (k.status === "rejected") this.note(`a part is not kept: ${faultOf(k.reason).code}: ${faultOf(k.reason).detail}`);
 			const needed = await this.machines.needs();
-			if (this.newest) for (const d of [this.site.release, ...Object.keys(this.newest.parts)]) needed.add(d);
+			if (this.newest) for (const d of [this.site.release, ...names(this.newest)]) needed.add(d);
 			// Without the release of the site nobody knows what the page still needs.
 			const gone = this.newest ? await this.content.collect(needed) : [];
 			this.note(`the parts for a start without internet are kept${gone.length ? `; ${gone.length} old ones are gone` : ""}`);
@@ -300,6 +301,7 @@ export class App {
 
 	fail(f: Fault): void {
 		this.note(`${f.code}: ${f.detail}`);
+		el("problem-open").hidden = !["content-missing", "content-offline", "machine-gone", "disk-none"].includes(f.code);
 		el("problem-erase").hidden = !["disk-damaged", "disk-other", "disk-none", "release-old"].includes(f.code);
 		showProblems(words.failed, [{ id: f.code, stops: true, text: say(f.code, navigator.onLine), steps: [] }, ...this.#warnings.filter((w) => w.id === "low")], this.log.join("\n"));
 	}
@@ -314,7 +316,7 @@ el("cover").onclick = () => {
 	void app.session?.wake();
 	app.screen?.focus();
 };
-el("again").onclick = () => (app.claim && app.record?.state === "ready" ? void app.start() : location.reload());
+el("again").onclick = () => (app.claim && app.record?.state === "ready" ? void app.start() : location.assign(app.page));
 // The tab closes, or the page loads again. The machine is saved here, and the next visit goes on at this moment. A
 // browser waits about 1 s for the first event and 0.5 s for the second one.
 addEventListener("beforeunload", () => {

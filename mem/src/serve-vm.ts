@@ -43,7 +43,8 @@ export type FromVm =
 	| { t: "log"; msg: string }
 	| { t: "boot"; ok: true; report: Vm["report"] }
 	| { t: "boot"; ok: false; resume: boolean; error: Fault }
-	| { t: "user" }
+	/** The program of the guest answers, or it does not start. */
+	| { t: "user"; error?: Fault }
 	/** From a hook, for the page's own code. */
 	| { t: "note"; note: unknown }
 	/** `saved`: the end that release() asked for. */
@@ -101,7 +102,7 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 			if (!saved) vm!.close();
 			post({ t: "exit", code: x.code, reason: x.reason, kind: x.kind, saved });
 		});
-		await vm.startAgent().then(() => post({ t: "user" }), (e) => post({ t: "log", msg: `guest agent: ${faultOf(e).detail}` }));
+		await vm.startAgent().then(() => post({ t: "user" }), (e) => post({ t: "user", error: faultOf(e) }));
 	}
 
 	async function call(op: string, arg: unknown): Promise<unknown> {

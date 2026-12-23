@@ -142,6 +142,8 @@ export interface VmStats {
 	jitBytes: number;
 	/** The snapshot file still matches the disks: a new start would resume from it. */
 	saved: boolean;
+	/** The last save is also as new as the guest: it only waited since then. */
+	fresh: boolean;
 	/** The whole image is here, so Linux needs no server for it. */
 	offline: boolean;
 }
@@ -277,7 +279,7 @@ export class Vm {
 		} else {
 			if (snap.present) log(`snapshot not used: ${m.code} ${m.detail}`);
 			// The release that made it can still go on with it, until this one has shown that it runs.
-			others = goodElsewhere(m.code);
+			others = snap.present && (goodElsewhere(m.code) || m.code === "snapshot-unwanted");
 			if (!others) {
 				snap.clear();
 				snap.trim();
@@ -311,9 +313,12 @@ export class Vm {
 			hooks.started?.(vm);
 			return vm;
 		} catch (e) {
-			if (!restore) throw e;
-			if (how === "resumed") snap.clear();
-			throw new ResumeError(faultOf(e), { cause: e });
+			const f = faultOf(e);
+			// Without memory a boot does not work either, and the saved machine is good when the user has closed something.
+			if (!restore || f.code === "no-memory" && how === "resumed") throw e;
+			// Another fault can be one of this moment. The save goes when the boot after this has shown that it runs.
+			if (how === "resumed" && f.code === "snapshot-damaged") snap.clear();
+			throw new ResumeError(f, { cause: e });
 		}
 	}
 
@@ -402,7 +407,7 @@ export class Vm {
 			wasmBytes: this.kernel.kernel.memory.buffer.byteLength,
 			image: this.image?.stats() ?? null, dataBytes: this.#data?.storedBytes ?? 0,
 			busy: this.#busy, quietSince: this.#quietSince, sessions: this.#sessions,
-			saved: this.#isSaved(), offline: this.image?.store.complete ?? true, frames: this.#link?.frames ?? 0, jitBytes: (this.kernel.stats().jit as { bytes?: number }).bytes ?? 0,
+			saved: this.#isSaved(), fresh: this.asSaved, offline: this.image?.store.complete ?? true, frames: this.#link?.frames ?? 0, jitBytes: (this.kernel.stats().jit as { bytes?: number }).bytes ?? 0,
 		};
 	}
 

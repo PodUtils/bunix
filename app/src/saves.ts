@@ -2,7 +2,7 @@
 // When to save a machine that runs. A tab can end without a word, and then
 // the next visit starts from the last save, but only if the guest did not
 // write to its disk after it. So a quiet guest is saved soon, and saved again
-// after it has written. A limit for the bytes protects the drive of the user.
+// after it has worked, also if only its memory has changed. A limit for the bytes protects the drive of the user.
 
 import type { MachineStats } from "../../mem/src/machine.ts";
 
@@ -25,7 +25,7 @@ export interface Facts {
 	/** 0: the user sees the machine. */
 	hiddenSince: number;
 	typedAt: number;
-	stats: Pick<MachineStats, "sessions" | "quietSince" | "saved" | "peakUsed" | "needed">;
+	stats: Pick<MachineStats, "sessions" | "quietSince" | "fresh" | "peakUsed" | "needed">;
 }
 
 const MiB = 1048576;
@@ -55,7 +55,7 @@ export class SavePlan {
 			return "sleep";
 		}
 		const gain = s.peakUsed - s.needed, fat = gain >= 64 * MiB && gain >= s.peakUsed * 0.25;
-		if (s.saved && !fat || quiet < (hiddenSince ? t.quietHidden : t.quietVisible) || this.#left < this.#size) return null;
+		if (s.fresh && !fat || quiet < (hiddenSince ? t.quietHidden : t.quietVisible) || this.#left < this.#size) return null;
 		return fat ? "renew" : "keep";
 	}
 

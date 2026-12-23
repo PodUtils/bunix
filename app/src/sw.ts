@@ -35,31 +35,67 @@ function isolated(r: Response): Response {
 	return new Response(r.body, { status: r.status, statusText: r.statusText, headers });
 }
 
+/** What a file must be. Some hosts give a page of text for a file that is not there. */
+const KIND: [RegExp, RegExp][] = [[/\.js$/, /javascript/], [/\.css$/, /css/], [/\.json$/, /json/], [/\.wasm$/, /wasm/]];
+
 async function install(): Promise<void> {
 	const c = await caches.open(NAME);
 	// Not from the HTTP cache: site.json and the page have the same name in each build.
 	await Promise.all([...files].map(async (u) => {
-		const r = await fetch(u, { cache: "no-cache" });
-		if (!r.ok || r.redirected) throw new Error(`${u}: HTTP ${r.status}`);
+		const r = await fetch(u, { cache: "no-cache" }), type = r.headers.get("content-type") ?? "";
+		if (!r.ok || r.redirected || KIND.some(([name, is]) => name.test(u) && !is.test(type))) throw new Error(`${u}: HTTP ${r.status} ${type}`);
+		// In the middle of a deployment, the site can already be another build than this worker.
+		if (u === url("site.json") && (await r.clone().json() as { build?: string }).build !== BUILD) throw new Error("the site is another build now");
 		await c.put(u, isolated(r));
 	}));
+	await c.put(url("installed-at"), new Response(String(Date.now())));
+}
+
+/** This cache and the one of the build before it: a tab can still be open with the old page. */
+async function dropOld(): Promise<void> {
+	const old: [string, number][] = [];
+	for (const k of await caches.keys()) if (k.startsWith(PREFIX) && k !== NAME) {
+		const at = await (await caches.open(k)).match(url("installed-at"));
+		old.push([k, at ? Number(await at.text()) : 0]);
+	}
+	for (const [k] of old.sort((a, b) => b[1] - a[1]).slice(1)) await caches.delete(k);
+}
+
+/** A script of the page of another build that is still open. */
+async function ofOldPage(r: Request): Promise<Response> {
+	for (const k of await caches.keys()) {
+		const hit = k.startsWith(PREFIX) ? await (await caches.open(k)).match(r.url) : undefined;
+		if (hit) return hit;
+	}
+	return isolated(await fetch(r));
 }
 
 async function answer(e: Event2): Promise<Response> {
 	const u = new URL(e.request.url);
 	u.search = u.hash = "";
 	const c = await caches.open(NAME), hit = await c.match(e.request.mode === "navigate" ? url("./") : u.href);
+	if (u.href === url("config.json")) {
+		// The owner of the site changes it without a new build. Without internet, or after a second, the kept one is good.
+		const now = fetch(u.href, { cache: "no-cache" }).then(async (r) => {
+			if (!r.ok || !/json/.test(r.headers.get("content-type") ?? "")) throw new Error("no config");
+			await c.put(u.href, isolated(r.clone()));
+			return isolated(r);
+		});
+		if (!hit) return now;
+		return Promise.race([now, new Promise<Response>((r) => setTimeout(r, 1000, hit))]).catch(() => hit);
+	}
 	if (hit) return hit;
 	return isolated(await fetch(e.request));
 }
 
 sw.addEventListener("install", (e) => e.waitUntil(install()));
 sw.addEventListener("activate", (e) => e.waitUntil((async () => {
-	for (const k of await caches.keys()) if (k.startsWith(PREFIX) && k !== NAME) await caches.delete(k);
+	await dropOld();
 	await sw.clients.claim();
 })()));
 sw.addEventListener("message", (e) => { if (e.data === "take-over") void sw.skipWaiting(); });
 /** The scripts of the runtime of a release: the kept copy (content.ts), so that a machine starts without internet. */
+const PAGE = /\/p\/[0-9a-f]+\/[^/]+$/;
 const RUNTIME = /\/c\/[0-9a-f]{64}\/[^/]+\.js$/;
 async function runtime(r: Request): Promise<Response> {
 	const hit = await (await caches.open("bunix-content")).match(r.url);
@@ -71,5 +107,6 @@ sw.addEventListener("fetch", (e) => {
 	if (r.method !== "GET" || !u.href.startsWith(sw.registration.scope)) return;
 	u.search = u.hash = "";
 	if (RUNTIME.test(u.pathname)) return e.respondWith(runtime(r));
+	if (PAGE.test(u.pathname) && !files.has(u.href)) return e.respondWith(ofOldPage(r));
 	if (r.mode === "navigate" ? u.href === url("./") || u.href === url("index.html") : files.has(u.href)) e.respondWith(answer(e));
 });

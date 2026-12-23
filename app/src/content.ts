@@ -12,8 +12,8 @@ import { contentPath, digestOf, isPiece, parseRelease, type Digest, type Named, 
 
 export const CACHE = "bunix-content";
 export const BUCKET = "web-disk";
-/** The chunk stores of the images, in the bucket. */
-export const imageDir = (d: Digest): string => `c/${d}`;
+/** The chunk stores of the images, in the bucket: under the hash of the list of the chunks (Part.tree). */
+export const imageDir = (tree: Digest): string => `c/${tree}`;
 
 export interface ContentOptions {
 	/** The address of the page. */
@@ -92,17 +92,29 @@ export class Content {
 	 * Compile a wasm file. It comes from the network or the HTTP cache if it
 	 * can, because V8 keeps compiled code only for such a file. The kept copy
 	 * is for a start without internet after the HTTP cache dropped the file.
+	 * The module is used only when the bytes have the hash of the part. After
+	 * wrong bytes, the site is asked one time without the HTTP cache.
 	 */
 	async wasm(p: Named): Promise<WebAssembly.Module> {
 		const [file] = p.files as [string], cors: RequestInit = { mode: "cors", credentials: "omit" };
 		try {
-			const r = await this.#get(p.digest, file, cors), typed = /^application\/wasm\b/.test(r.headers.get("content-type") ?? "");
-			return typed ? await WebAssembly.compileStreaming(r) : await WebAssembly.compile(await r.arrayBuffer());
+			return await this.#checked(p, await this.#get(p.digest, file, cors)).catch(async (e) => {
+				if (!(e instanceof CodedError)) throw e;
+				return this.#checked(p, await this.#get(p.digest, file, { ...cors, cache: "reload" }));
+			});
 		} catch (e) {
 			const r = await this.kept(p.digest, file);
 			if (!r) throw e;
-			return WebAssembly.compile(await r.arrayBuffer());
+			return this.#checked(p, r);
 		}
+	}
+
+	async #checked(p: Named, r: Response): Promise<WebAssembly.Module> {
+		const copy = r.clone().arrayBuffer(), typed = /^application\/wasm\b/.test(r.headers.get("content-type") ?? "");
+		const module = typed ? WebAssembly.compileStreaming(r) : copy.then((b) => WebAssembly.compile(b));
+		module.catch(() => {});
+		if (await digestOf(await copy) !== p.digest) throw new CodedError("content-damaged", `${p.role} ${p.digest}`);
+		return module;
 	}
 
 	/** The bytes of one small file: the kept copy, or from the site. */
@@ -114,11 +126,6 @@ export class Content {
 	async reachable(p: Named): Promise<boolean> {
 		if (p.role !== "image" && await this.has(p)) return true;
 		return this.#get(p.digest, p.files[0]!, { method: "HEAD" }).then(() => true, () => false);
-	}
-
-	/** Keep a part whose bytes the caller has checked. */
-	async put(p: Named, files: [string, ArrayBuffer][]): Promise<void> {
-		for (const [f, b] of files) await this.#keep(p.digest, f, b, f.endsWith(".wasm") ? "application/wasm" : f.endsWith(".js") ? "text/javascript" : "application/octet-stream");
 	}
 
 	/** Whether all files of a part (not the image) are kept. */

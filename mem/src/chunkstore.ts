@@ -55,24 +55,42 @@ export class ChunkStore {
 	#dirty = false;
 	#full = false;
 
-	private constructor(codec: Codec, data: SyncFile, index: SyncFile) {
+	/** The right to write. Without it another worker writes, and this one only reads what is there. */
+	#owner: SyncFile | null;
+
+	private constructor(codec: Codec, data: SyncFile, index: SyncFile, owner: SyncFile | null) {
 		this.codec = codec;
+		this.#owner = owner;
 		this.#data = data;
 		this.#index = index;
 	}
 
-	static async open(dir: FileDir, codec: Codec, waitMs?: number): Promise<ChunkStore> {
-		const index = await openWait(dir, "index", waitMs);
-		let data: SyncFile;
+	/**
+	 * Open the store. Machines with the same image share it: the first one
+	 * writes, and the others read. A worker that ended gives its right back
+	 * some time later, so this waits a moment for it.
+	 */
+	static async open(dir: FileDir, codec: Codec, waitMs = 300): Promise<ChunkStore> {
+		const open: SyncFile[] = [];
 		try {
-			data = await openWait(dir, "chunks", waitMs);
+			const owner = await openWait(dir, "owner", waitMs).catch((e) => {
+				if ((e as Error)?.name !== "DiskInUseError") throw e;
+				return null;
+			});
+			if (owner) open.push(owner);
+			for (const n of ["index", "chunks"]) open.push(await dir.open(n, true, true));
+			const s = new ChunkStore(codec, open.at(-1)!, open.at(-2)!, owner);
+			s.#load();
+			return s;
 		} catch (e) {
-			index.close();
+			for (const f of open) f.close();
 			throw e;
 		}
-		const s = new ChunkStore(codec, data, index);
-		s.#load();
-		return s;
+	}
+
+	/** This worker can add chunks. */
+	get writes(): boolean {
+		return this.#owner !== null;
 	}
 
 	/** The image that the chunks belong to, or null for an empty store. */
@@ -150,7 +168,7 @@ export class ChunkStore {
 		return this.codec.hash(entry, this.codec.hash(enc.encode(`${this.#head!.epoch} ${c}`)));
 	}
 
-	/** Empty the store and give it to image `id`. The files stay. */
+	/** Empty the store and give it to image `id`. The files stay. Without the right to write, the store is empty only here. */
 	reset(id: ImageId): void {
 		const seq = (this.#head?.seq ?? 0) + 1;
 		const epoch = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
@@ -162,10 +180,11 @@ export class ChunkStore {
 		dv.setUint32(8, json.length, true);
 		buf.set(json, 24);
 		dv.setBigUint64(16, this.codec.hash(json), true);
-		// Old entries fail their check word under the new epoch.
-		writeFull(this.#index, buf, (seq & 1) * SLOT);
 		this.#head = head;
 		this.#alloc(Math.ceil(id.size / CHUNK));
+		if (!this.#owner) return;
+		// Old entries fail their check word under the new epoch.
+		writeFull(this.#index, buf, (seq & 1) * SLOT);
 		this.#data.truncate(0);
 		this.#dirty = true;
 	}
@@ -216,7 +235,7 @@ export class ChunkStore {
 	 */
 	store(c: number): boolean {
 		if (this.#slot[c]) return true;
-		if (this.#full) return false;
+		if (this.#full || !this.#owner) return false;
 		const len = this.length(c), hash = this.codec.hashRaw(len, 0n);
 		const reused = this.#free.pop(), slot = reused ?? this.#next;
 		try {
@@ -253,5 +272,6 @@ export class ChunkStore {
 	close(): void {
 		this.#data.close();
 		this.#index.close();
+		this.#owner?.close();
 	}
 }

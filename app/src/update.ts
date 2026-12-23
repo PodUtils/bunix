@@ -22,7 +22,8 @@ export async function updatePage(build: string): Promise<boolean> {
 		// Load again one time only: the answer then comes from the service worker, with the headers.
 		if (sessionStorage.getItem(KEY) === build) return false;
 		sessionStorage.setItem(KEY, build);
-		await navigator.serviceWorker.ready;
+		// It never gets ready when a file of the site is missing. The page then says what is wrong.
+		await Promise.race([navigator.serviceWorker.ready, new Promise((r) => setTimeout(r, 15_000))]);
 		if (!navigator.serviceWorker.controller) await new Promise<void>((r) => {
 			navigator.serviceWorker.addEventListener("controllerchange", () => r(), { once: true });
 			setTimeout(r, 3000);

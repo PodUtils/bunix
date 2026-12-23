@@ -19,7 +19,7 @@ class FakeMachine extends EventTarget {
 	readonly o: MachineOptions;
 	report: { how: How } | null = null;
 	state = "running";
-	stats = { peakUsed: 100e6, needed: 100e6, sessions: 0, saved: false, quietSince: 0 };
+	stats = { peakUsed: 100e6, needed: 100e6, sessions: 0, fresh: false, quietSince: 0 };
 	ready: Promise<void> = Promise.resolve();
 	readonly ran: string[] = [];
 	readonly did: string[] = [];
@@ -37,8 +37,11 @@ class FakeMachine extends EventTarget {
 		if (bad === "never") await new Promise(() => {});
 		return { stdout: bad === "silent" ? "" : JSON.stringify({ op, ok: !bad, ms: 1, faults: bad ? [{ step: "x", code: "exit", exit: 1 }] : [], cpus: 1, kernel: "7.3" }), stderr: "", exitCode: 0 };
 	}
+	slow: Promise<void> = Promise.resolve();
 	async #do(what: string, state?: string) {
+		await this.slow;
 		this.did.push(what);
+		if (what === "compact" || what === "freeze") this.stats.fresh = true;
 		if (this.fail[what]) throw new CodedError(this.fail[what], what);
 		if (state) this.state = state;
 		return { bytes: 1, freeze: { bytes: 1 } };
@@ -221,7 +224,7 @@ test("a hidden and quiet machine sleeps, and wakes when somebody looks", async (
 	await w.s.start();
 	await settle();
 	w.made[0]!.stats.quietSince = w.host.now();
-	w.made[0]!.stats.saved = true;
+	w.made[0]!.stats.fresh = true;
 	await w.host.pass(200_000);
 	assert.equal(w.s.state, "running", "it is visible");
 	w.host.show(false);
@@ -247,4 +250,59 @@ test("a restart of the page starts again, a power off does not", async () => {
 	w.made[1]!.end("halt", 0);
 	await w.at(2, "off");
 	assert.deepEqual([w.made.length, w.s.state], [2, "off"]);
+});
+
+test("the tab is asked for the machine in the middle of a save", async () => {
+	const w = await world();
+	await w.s.start();
+	await settle();
+	const m = w.made[0]!;
+	let go: () => void = () => {};
+	m.slow = new Promise((r) => (go = r));
+	const sleep = w.s.sleep(), leave = w.s.leave();
+	await settle();
+	assert.ok(!m.did.includes("close"), "it waits for the save");
+	go();
+	await Promise.all([sleep, leave]);
+	assert.deepEqual(m.did.slice(-2), ["suspend", "close"]);
+	assert.equal(w.s.state, "gone");
+});
+
+test("a hand-over whose save does not work still ends the machine here", async () => {
+	const w = await world({ setup: (m) => { m.bad.suspend = "fault"; m.sync = async () => { throw new CodedError("state", "off"); }; } });
+	await w.s.start();
+	await settle();
+	await w.s.leave();
+	assert.deepEqual([w.made[0]!.did.at(-1), w.s.state], ["close", "gone"]);
+});
+
+test("the session ends while the kernel is on its way: no machine starts", async () => {
+	let go: () => void = () => {};
+	const w = await world({ fetch: (get) => async (u, i) => {
+		if (String(u).endsWith("unkernel.wasm")) await new Promise<void>((r) => (go = r));
+		return get(u, i);
+	} });
+	const start = w.s.start();
+	await settle();
+	w.s.end();
+	go();
+	await start;
+	await settle();
+	assert.deepEqual([w.made.length, w.s.state], [0, "gone"]);
+});
+
+test("what is only in the memory of the guest is saved too", async () => {
+	const w = await world();
+	await w.s.start();
+	await settle();
+	const m = w.made[0]!;
+	m.stats.quietSince = w.host.now();
+	await w.host.pass(30_000);
+	assert.deepEqual(m.did.filter((x) => x === "compact" || x === "freeze"), ["compact"]);
+	// The disks are as they were, but the user has typed in an editor.
+	m.stats.fresh = false;
+	w.s.write("a line");
+	m.stats.quietSince = w.host.now();
+	await w.host.pass(30_000);
+	assert.deepEqual(m.did.filter((x) => x === "compact" || x === "freeze"), ["compact", "freeze"]);
 });

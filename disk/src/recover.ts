@@ -3,10 +3,11 @@
 // up to the first record that is not the next one. Nothing is written until
 // the complete log is read: it can have records of a newer program.
 
-import { CorruptDiskError, UnsupportedDiskError, errorName, readFully, type SyncFile } from "./backend.ts";
+import { CorruptDiskError, UnsupportedDiskError, errorName, isFull, readFully, type SyncFile } from "./backend.ts";
 import { readCkptHead, type CkptHead } from "./ckpt.ts";
 import { CLUSTER_BLOCKS, DATA, EPOCH, HEADER, LINK, LZ4, MAX_RECORD, TRIM, UNIT, UNIT_BITS, checkRecord, getHeader, padded, popcount } from "./format.ts";
 import { IO_BUF, newEpoch, type Store } from "./log.ts";
+import type { Segments } from "./segments.ts";
 import { VERSION } from "./slots.ts";
 
 export interface Recovery {
@@ -114,8 +115,8 @@ export async function replay(s: Store, h: CkptHead): Promise<LogEnd> {
 
 /** Continue the log at its end: everything behind it is cut off. The caller has a hold on the segment from replay(). */
 export async function goOn(s: Store, h: CkptHead, end: LogEnd): Promise<void> {
-	const { segs } = s, { seg, at } = end, file = segs.get(seg)!;
-	if (file.getSize() > at) file.truncate(at);
+	const { segs } = s, { seg, at } = end, file = segs.get(seg)!, tail = file.getSize() > at;
+	if (tail) file.truncate(at);
 	segs.dirty.add(seg);
 	segs.used[seg] = at;
 	s.setHead(s.log, seg, at);
@@ -129,5 +130,31 @@ export async function goOn(s: Store, h: CkptHead, end: LogEnd): Promise<void> {
 		s.setHead(s.cold, h.coldSeg, h.coldAt);
 	}
 	// After a kill, the end of the log can be in the cache of the host only. The guest takes what it reads now as durable.
-	if (end.records) await s.flushLogLater();
+	// This includes what is not there: a record behind the end must not come back after a power cut.
+	if (end.records || tail) await s.flushLogLater();
+}
+
+/**
+ * The files of the pool: make those that are missing, and make the names
+ * durable. A session that ended early can leave names that are not durable
+ * yet, and the first programs did not note them. If a full host refuses, the
+ * disk opens. The pool then tries again when it needs these files, and the
+ * keeper before the next checkpoint. `count`: segments of which the start
+ * found files. The result is false if the names are not certain.
+ */
+export async function nameFiles(segs: Segments, h: CkptHead, count: number, missing: number[], newFiles: boolean): Promise<boolean> {
+	try {
+		await segs.create(missing);
+		if (missing.length || count > h.slots || segs.absent.size || newFiles || !h.names) {
+			await segs.be.syncNames();
+			segs.absent.clear();
+			segs.confirmed = true;
+		}
+		return true;
+	} catch (e) {
+		if (!isFull(e)) throw e;
+		for (let i = h.names ? h.slots : 0; i < count; i++) missing.push(i);
+		for (const i of missing) if (!segs.state[i]) segs.absent.add(i);
+		return false;
+	}
 }

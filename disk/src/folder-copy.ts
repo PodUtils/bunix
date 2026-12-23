@@ -15,7 +15,7 @@
 // the drive is unplugged during an update, or a cloud service has not sent
 // all files yet: then the older index is the good one.
 
-import { CorruptDiskError, errorName, writeFully, type Backend, type Home } from "./backend.ts";
+import { CorruptDiskError, errorName, readFully, writeFully, type Backend, type Home } from "./backend.ts";
 import { readCkptHead } from "./ckpt.ts";
 import { Codec } from "./codec.ts";
 import type { SegDisk } from "./disk.ts";
@@ -71,7 +71,7 @@ export interface CopyReport {
 	saved: number;
 }
 
-const INDEX = ["index-a.json", "index-b.json"] as const, OURS = /^(seg|ckpt)-[0-9a-z-]+\.bin$/;
+const INDEX = ["index-a.json", "index-b.json"] as const, OURS = /^(seg-\d+-\d+-\d+-\d+|ckpt-\d+)\.bin$/;
 const STEP = 1048576, SEED = 0x636f7079;
 
 /** One hash for bytes that come in steps: the hash of a step is the seed of the next one. */
@@ -153,7 +153,7 @@ export async function updateCopy(dir: UserDir, d: SegDisk, o: UpdateOptions): Pr
 		// A crash must not go back behind this checkpoint, or a segment could get other bytes at a place that is in the copy.
 		d.keeper.secure();
 		ckpt = new Uint8Array(k.size);
-		files.ckpts[k.slot]!.read(ckpt, { at: 0 });
+		if (readFully(files.ckpts[k.slot]!, ckpt, 0) !== k.size) throw new CorruptDiskError(`${d.name}: the checkpoint is too short`);
 		for (let n = 0; n < s.segs.count; n++) if (s.segs.live[n] || n === s.log.seg || n === s.cold.seg) table.push({ n, born: s.segs.born[n]!, used: s.segs.used[n]! });
 	});
 	try {

@@ -93,13 +93,13 @@ for n in ("serve.ps1", "serve.py", "README.txt", "LICENSE", "THIRD_PARTY.md", "S
         bad.append(f"the archive has no {n}")
 if not bad:
     # The release of the site names each part by its SHA-256 (app/pack.ts).
-    files, digest = lock["release"]["files"], json.loads(z.read(top + "site/site.json"))["release"]
+    files, made_of, digest = lock["release"]["files"], lock["release"]["site"], json.loads(z.read(top + "site/site.json"))["release"]
     body = z.read(f"{top}site/c/{digest}/release.json")
     if hashlib.sha256(body).hexdigest() != digest:
         bad.append("release.json does not have the SHA-256 that site.json names")
     release = json.loads(body)
     system = release["systems"][release["system"]]
-    for role, want in (("kernel", files["unkernel.wasm"]), ("image", files["web-arm64.erofs"])):
+    for role, want in (("kernel", files[made_of["kernel"]]), ("image", files[made_of["image"]])):
         h = hashlib.sha256()
         for n in release["parts"][system[role]]["files"]:
             h.update(z.read(f"{top}site/c/{system[role]}/{n}"))

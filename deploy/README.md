@@ -8,7 +8,8 @@ cost nothing. `watch.yml` asks for all files each 15 minutes.
 
 ```sh
 sh scripts/publish-site.sh          # the newest green run of site.yml on main
-sh scripts/publish-site.sh RUN      # or this run, for example the last good one
+sh scripts/publish-site.sh RUN      # or this run
+sh scripts/publish-site.sh --back RUN   # go back to a version that was public
 ```
 
 The script runs on a PC that `gh` and `wrangler` know, and does this in order:
@@ -34,7 +35,20 @@ The script runs on a PC that `gh` and `wrangler` know, and does this in order:
 * The data of a user belongs to this address. It does not change.
 * A machine stays with its release, and a deployment removes each file that it
   does not have. So the content of all releases goes up each time, from the
-  release `content`, whoever publishes. If a part of an old release is
-  missing there, nothing is published. `releases.json` on the host lists the
-  releases and the last builds of the page.
+  release `content`, whoever publishes. If a part of an old release or the
+  scripts of an old build are missing there, or another version came up in the
+  meantime, nothing is published. `releases.json` on the host lists the
+  releases that were ever public and the last 30 builds of the page. A release
+  that is only in the store did not pass its last check, and stays there.
+* **Old versions stay.** `v/BUILD/` has the whole page of the newest version
+  of each older protocol (page and runtime), and `versions` in `releases.json`
+  names them. A machine that the page of today cannot start goes on there. The
+  content below that address is the common one (`_redirects`, `worker.ts`). It
+  has no service worker, runs only scripts of the site, and has no button to
+  open a saved file, because the first versions ran the scripts of such a file.
+* No version goes up that cannot open a machine of the version before it:
+  `scripts/update-site.mjs`, a job of `compare.yml`.
+* Go back: the store has the tested page of each public version
+  (`site-RUN.tar`), so the way back does not end with the 7 days of an
+  artifact. The Worker itself is always the one of `main`.
 * The credentials of Cloudflare are on the PC of the owner only.

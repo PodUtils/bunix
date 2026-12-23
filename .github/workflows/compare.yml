@@ -29,7 +29,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [later, copies, speed]
+        what: [update, later, copies, speed]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -57,4 +57,6 @@ jobs:
         run: |
           . ./scripts/cloud-env.sh
           mkdir -p .work/new && tar -xf dl/site.tar -C .work/new
-          node scripts/compare-site.mjs "$WHAT" .work/new
+          # A machine of the public version must go on in the new one.
+          if [ "$WHAT" = update ]; then node scripts/update-site.mjs .work/new
+          else node scripts/compare-site.mjs "$WHAT" .work/new; fi

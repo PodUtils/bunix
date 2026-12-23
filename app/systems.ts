@@ -3,8 +3,8 @@
 // of directories with ":" between them; the first one is what a new user gets.
 
 import { existsSync, readFileSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
-import type { DiskRole, GuestAgent, System } from "./src/release.ts";
+import { dirname, isAbsolute, join } from "node:path";
+import type { Ability, DiskRole, GuestAgent, System } from "./src/release.ts";
 
 /** The description that the image build writes (podos-machine-1). */
 interface Description {
@@ -32,6 +32,15 @@ export interface Package {
 /** The page attaches these disks, in this order. */
 const DISKS: DiskRole[] = ["base", "changes"], GUESTS: Record<string, System["guest"]> = { arm64: { cpu: "aarch64", page: 4096 }, amd64: { cpu: "x86_64", page: 4096 } };
 
+/** What the kernel can do beyond what each one can. Its build writes the file next to it, from the patches that it has. No file, or no word: it cannot. */
+function kernelCan(kernel: string): Ability[] {
+	const about = join(dirname(kernel), "unkernel-artifact.json");
+	if (!existsSync(about)) return [];
+	const { abilities = [] } = JSON.parse(readFileSync(about, "utf8")) as { abilities?: string[] };
+	// The page takes the words that it knows.
+	return abilities.includes("close-errors") ? ["close-errors"] : [];
+}
+
 export function packages(): Package[] {
 	const dirs = (process.env.SYSTEMS ?? join(import.meta.dirname, "systems/debian")).split(":").filter(Boolean);
 	return dirs.map((dir) => {
@@ -47,7 +56,7 @@ export function packages(): Package[] {
 		for (const r of DISKS) if (!d.disks[r]) throw new Error(`${about}: the image has no disk ${r}`);
 		return {
 			id, image: imageFile, kernel: kernelFile, root: d.root,
-			system: { ...own, guest, disks: DISKS, cmdline: d.cmdline, agent: d.agent, folders: d.folders },
+			system: { ...own, abilities: [...own.abilities, ...kernelCan(kernelFile)], guest, disks: DISKS, cmdline: d.cmdline, agent: d.agent, folders: d.folders },
 			build: { after: script("build/after.sh"), copy: script("build/copy.sh"), cached: script("build/cached.sh"), warm: script("build/warm.sh") },
 		};
 	});

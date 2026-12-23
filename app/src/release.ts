@@ -52,7 +52,11 @@ export type Ability =
 	/** Also while a program is stopped (Ctrl-Z). */
 	| "save-stopped"
 	/** The guest tells how it uses its memory, so the page can give the rest back. */
-	| "memory";
+	| "memory"
+	/** Of the kernel: a program hears at close() that the PC could not keep its file (podos patch linux/0009). Without it `mv` onto a full drive deletes the only copy, so there are no folders of the PC. */
+	| "close-errors";
+/** These come with the kernel, and the others with the image. */
+const OF_KERNEL: Ability[] = ["close-errors"];
 
 /**
  * The one program of the guest that the page calls (guest-ops.ts). The page
@@ -168,7 +172,7 @@ export function onImage(next: Release, old: Release, system: string): Release {
 	const merged: System = {
 		...o, kernel: n.kernel, variant: n.variant, runtime: n.runtime, protocol: n.protocol, restoreAbi: n.restoreAbi, packAbi: n.packAbi, golden: null,
 		// The packs of the old image. The page leaves out those that the new kernel cannot use.
-		packs: o.packs, abilities: o.abilities.filter((a) => n.abilities.includes(a)), memoryMiB: n.memoryMiB,
+		packs: o.packs, abilities: [...o.abilities.filter((a) => n.abilities.includes(a) && !OF_KERNEL.includes(a)), ...n.abilities.filter((a) => OF_KERNEL.includes(a))], memoryMiB: n.memoryMiB,
 	};
 	const parts = Object.fromEntries(partsOf(merged).map((d) => [d, next.parts[d] ?? old.parts[d]!]));
 	return { format: FORMAT, title: `${next.title} on ${old.title}`, system, systems: { [system]: merged }, parts };

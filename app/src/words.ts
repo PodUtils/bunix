@@ -114,7 +114,9 @@ const EN = {
 		baseDamaged: "A part of the file that this Linux runs from is damaged, and a program in Linux got an error. Save this Linux to another file now, and check the drive.",
 
 		noPicker: "This browser does not let a page use folders of the PC. Edge and Chrome do. In Brave, the setting brave://flags/#file-system-access-api turns it on. \"Save to a file\" works in each browser.",
-		noFolders: "This system cannot show folders of the PC.",
+		noFolders: "This Linux is from an older version of the system, which cannot show folders of the PC. A new Linux can.",
+		/** `ready`: the site has the newer kernel. */
+		oldKernel: (ready: boolean) => `Folders of the PC need a newer Linux kernel: with this one, a file could get lost when a drive is full. ${ready ? "Restart Linux to get it." : "It comes with the next version of this site."}`,
 		noneYet: "Linux sees no folder of this PC yet.",
 		notAFolder: "Drop a folder here, not a file.",
 		readOnly: "only for reading",

@@ -6,6 +6,7 @@
 import { codeOf } from "../../mem/src/codes.ts";
 import { diskOf, driveOf, leastDrive, memoryAdvice, memoryChoices, memoryOf, usedOf, type DriveUse } from "./limits.ts";
 import type { App } from "./main.ts";
+import { canFolders } from "./storage-page.ts";
 import { hasPickers, type FolderChoice, type StorageNote } from "./storage.ts";
 import { ask, cover, dialog, dropNotice, el, notice } from "./ui.ts";
 import { size, words } from "./words.ts";
@@ -180,9 +181,9 @@ export class StorageUi {
 	}
 
 	#draw(): void {
-		const { storage } = this.#app, c = storage.choice, can = hasPickers(), system = !!storage.session?.system.folders;
+		const { storage } = this.#app, c = storage.choice, can = hasPickers(), s = storage.session, system = !!s && canFolders(s.release, s.record.system);
 		el("fo-list").replaceChildren(...(c.folders ?? []).map((f) => this.#folderRow(f)));
-		el("fo-none").textContent = !can ? w.noPicker : !system ? w.noFolders : c.folders?.length ? "" : w.noneYet;
+		el("fo-none").textContent = !can ? w.noPicker : !system ? s?.system.folders ? w.oldKernel(!!this.#app.newest && canFolders(this.#app.newest, s.record.system)) : w.noFolders : c.folders?.length ? "" : w.noneYet;
 		el("fo-add").hidden = el("fo-read-row").hidden = !can || !system;
 		el("fo-copies").hidden = !this.#app.offered.copy;
 		el("fo-copy").hidden = !can || !!c.base;

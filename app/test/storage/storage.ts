@@ -173,6 +173,14 @@ P`, "user", 280_000);
 		await t.p.click("#m-more");
 		await t.p.click("[data-do=folders]");
 		await shot("folders");
+		// With a kernel that says nothing about a save that failed, there are no folders.
+		assert.equal(await page(t, "document.getElementById('fo-add').hidden"), false);
+		await t.p.click("#d-folders button[value=close]");
+		await page(t, "for (const r of [bunix.session.release, bunix.newest]) r.systems.debian.abilities = ['save']");
+		await t.p.click("#m-more");
+		await t.p.click("[data-do=folders]");
+		assert.equal(await page(t, "document.getElementById('fo-add').hidden"), true);
+		assert.match(await text("fo-none"), /need a newer Linux kernel.*comes with the next version/);
 	},
 	/** The limit stays after a restart of the page, and is there before the first program. */
 	async stays(c) {

@@ -34,6 +34,12 @@ export function folderName(wanted: string, others: FolderChoice[]): string {
 	}
 }
 
+/** Whether folders of the PC are safe in this system. If not: its image has no place for them, or its kernel is too old. */
+export function canFolders(release: Release, system: string): boolean {
+	const s = release.systems[system];
+	return !!s?.folders && s.abilities.includes("close-errors");
+}
+
 export class StoragePage extends EventTarget {
 	readonly #machines: Machines;
 	/** The newest word of the worker about each thing. */
@@ -105,7 +111,7 @@ export class StoragePage extends EventTarget {
 		};
 		const base = c.base ? await get<FileHandle>("base", c.base.name, false) : null, copy = c.copy ? await get<DirHandle>("copy", c.copy.folder, true) : null;
 		const folders = [];
-		for (const f of p.folders ? c.folders ?? [] : []) folders.push({ ...f, dir: await get<DirHandle>(`folder/${f.id}`, f.name, !f.readOnly) });
+		for (const f of canFolders(release, r.system) ? c.folders ?? [] : []) folders.push({ ...f, dir: await get<DirHandle>(`folder/${f.id}`, f.name, !f.readOnly) });
 		this.waiting = waiting;
 		this.#changed();
 		if (c.base && !base) throw new CodedError(waiting.some((w) => w.what === "base") ? "disk-ask" : "disk-away", c.base.name);

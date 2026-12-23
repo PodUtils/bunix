@@ -82,7 +82,9 @@ export class SavePlan {
 		// A command can finish while background work keeps the quiet timer at zero.
 		const inputDue = typedAt > 0 && typedAt > this.#savedAt && now - typedAt >= t.quietVisible;
 		if (since === null || (!network && s.jobs === undefined)) {
-			return inputDue && this.#left >= 0 && now >= this.#retryAt ? "keep" : null;
+			// A running job can keep both activity samples busy between checkpoints.
+			const periodic = since === null && this.#saved && now - this.#savedAt >= t.keepEvery && now - typedAt >= t.quietVisible;
+			return (inputDue || periodic) && this.#left >= 0 && now >= this.#retryAt ? "keep" : null;
 		}
 		const quiet = now - Math.max(since, typedAt);
 		if (long && quiet >= Math.min(t.sleepAfter, 5000)) {

@@ -218,7 +218,8 @@ export class SnapFile {
 		let cur = this.#cur;
 		if (mem.byteLength % PAGE) throw new Error("snapshot: the memory is not whole pages");
 		let base = cur && this.#known?.length === total && !this.#unsure && canAppend(cur.head, quick) ? this.#known : null;
-		if (base && (this.#proved !== cur!.head || this.#saves.length > 1) && !await this.#checkBase(cur!, signal)) base = null;
+		// A frame can change on disk after the last proof. Check it before a delta depends on it.
+		if (base && !await this.#checkBase(cur!, signal)) base = null;
 		if (!quick && base) this.#trim();
 		const f = base ? cur!.f : await this.#otherFile();
 		cur = this.#cur;

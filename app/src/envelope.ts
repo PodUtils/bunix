@@ -128,12 +128,15 @@ export async function writeEnvelope(out: Out, about: About, disk: SegDisk | Sour
 	};
 	await put(enc.encode(MAGIC));
 	if (image) await section("image", async (put) => {
+		const hash = new Sha256();
 		for (let i = 0; i < image.size;) {
 			const b = new Uint8Array(Math.min(1 << 20, image.size - i));
 			await image.read(i, [b]);
+			hash.update(b);
 			await put(b);
 			onProgress(i += b.length, before);
 		}
+		if (hash.hex() !== about.image) throw bad("the system image is damaged");
 	});
 	const index = new IndexWriter();
 	await section("disk", async (put) => {

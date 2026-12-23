@@ -165,6 +165,18 @@ test("a whole save rejects a changed image byte beyond the section prefix", asyn
 	await assert.rejects(saveTo({ to: destination, about, whole: true }, disk, image(true), () => {}), code("content-damaged"));
 });
 
+test("a whole save with damaged source bytes keeps the destination uncommitted", async () => {
+	const source = image(true), read = source.read.bind(source);
+	source.read = async (at, views) => {
+		await read(at, views);
+		if (at === 0) views[0]![4096]! ^= 1;
+	};
+	let closed = false;
+	const destination = to(() => { closed = true; });
+	await assert.rejects(saveTo({ to: destination, about, whole: true }, disk, source, () => {}), code("content-damaged"));
+	assert.equal(closed, false);
+});
+
 test("a whole save rejects a different valid backup of the same length on readback", async () => {
 	const original = to(() => {});
 	await saveTo({ to: original, about, whole: true }, disk, image(true), () => {});

@@ -70,6 +70,50 @@ test("a kernel with wrong bytes is not used, and the right one of a second answe
 	await assert.rejects(c(get(9)).wasm(p), { code: "content-damaged" });
 });
 
+test("a kept kernel starts while the site stays silent", async () => {
+	const r = await release(), p = part(r.release, r.release.systems.test!.kernel), caches = new MemCaches();
+	await content(r.files, { caches }).keep(p);
+	const silent = Promise.withResolvers<Response>();
+	silent.promise.catch(() => {});
+	const c = new Content({ page: PAGE, caches, fetch: (_url, init) => {
+		init?.signal?.addEventListener("abort", () => silent.reject(init.signal!.reason), { once: true });
+		return silent.promise;
+	} });
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const module = c.wasm(p);
+	try {
+		const deadline = new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error("the kept kernel waited for the network")), 2000); });
+		const ready = await Promise.race([module, deadline]);
+		assert.ok(new WebAssembly.Instance(ready) instanceof WebAssembly.Instance);
+	} finally {
+		clearTimeout(timer);
+		silent.reject(new TypeError("connection closed"));
+		await module.catch(() => {});
+	}
+});
+
+test("a stalled HTTP cache body gives way to the kept kernel", async () => {
+	const r = await release(), p = part(r.release, r.release.systems.test!.kernel), caches = new MemCaches();
+	await content(r.files, { caches }).keep(p);
+	let ended = false, asked = 0;
+	const c = new Content({ page: PAGE, caches, fetch: async (_u, init) => {
+		assert.equal(init?.cache, "only-if-cached");
+		assert.equal(init.mode, "same-origin");
+		asked++;
+		return new Response(new ReadableStream({ start(controller) {
+			controller.enqueue(Uint8Array.of(0));
+			init.signal!.addEventListener("abort", () => {
+				ended = true;
+				controller.error(init.signal!.reason);
+			}, { once: true });
+		} }), { headers: { "content-type": "application/wasm" } });
+	} });
+	const module = await c.wasm(p);
+	assert.ok(new WebAssembly.Instance(module) instanceof WebAssembly.Instance);
+	assert.equal(asked, 1);
+	assert.equal(ended, true);
+});
+
 test("a part is used only with its hash, also a single file of it", async () => {
 	const r = await release(), p = part(r.release, r.release.systems.test!.runtime), sent: string[] = [], wrong = new Map([...r.files].map(([k, b]) => [k, new Uint8Array(b.length)]));
 	await assert.rejects(content(wrong, { sent }).bytes(p, "codec.wasm"), { code: "content-damaged" });
@@ -112,6 +156,21 @@ test("when the site has a fault for one part, the spare place has it", async () 
 	assert.deepEqual(sent.map((u) => new URL(u).pathname), [`/c/${p.digest}/unkernel.wasm`, `/r/c/${p.digest}/unkernel.wasm`]);
 });
 
+test("a responding site can recover while the browser reports no internet", async () => {
+	const { release: r, files } = await release(), s = r.systems.test!, good = site(files);
+	let tries = 0;
+	const c = new Content({ page: PAGE, pauses: [1], caches: new MemCaches(), fetch: async (u, i) => ++tries === 1 ? new Response("", { status: 503 }) : good(u, i) });
+	const before = Object.getOwnPropertyDescriptor(navigator, "onLine");
+	Object.defineProperty(navigator, "onLine", { value: false, configurable: true });
+	try {
+		await c.keep({ ...r.parts[s.kernel]!, digest: s.kernel });
+		assert.equal(tries, 2);
+	} finally {
+		if (before) Object.defineProperty(navigator, "onLine", before);
+		else Reflect.deleteProperty(navigator, "onLine");
+	}
+});
+
 test("a part with a fault for some time is asked again after pauses, but not when there is no internet or a kept copy", async () => {
 	const r = await release(), p = part(r.release, r.release.systems.test!.kernel), good = site(r.files), caches = new MemCaches();
 	for (const answer of [() => new Response("", { status: 500 }), () => new Response("", { status: 404 }), () => new Response(new Uint8Array(3)), () => { throw new TypeError("Failed to fetch"); }]) {
@@ -125,6 +184,39 @@ test("a part with a fault for some time is asked again after pauses, but not whe
 	const t0 = performance.now();
 	assert.ok(await none([10_000]).wasm(p) instanceof WebAssembly.Module, "the kept copy, at once");
 	assert.ok(performance.now() - t0 < 5000);
+});
+
+test("retry ends a silent request and starts another one", async () => {
+	const r = await release(), p = part(r.release, r.release.systems.test!.kernel), good = site(r.files);
+	const started = Promise.withResolvers<void>();
+	let tries = 0, ended = false;
+	const c = new Content({ page: PAGE, caches: new MemCaches(), pauses: [60_000], fetch: async (u, i) => {
+		if (++tries > 1) return good(u, i);
+		started.resolve();
+		return new Promise((_, reject) => i!.signal!.addEventListener("abort", () => {
+			ended = true;
+			reject(i!.signal!.reason);
+		}, { once: true }));
+	} });
+	const kept = c.keep(p);
+	await started.promise;
+	c.retry();
+	await kept;
+	assert.equal(ended, true);
+	assert.equal(tries, 2);
+	assert.equal(await c.has(p), true);
+});
+
+test("retry ends the pause after a failed request", async () => {
+	const r = await release(), p = part(r.release, r.release.systems.test!.kernel), good = site(r.files);
+	let tries = 0;
+	const c = new Content({ page: PAGE, caches: new MemCaches(), pauses: [60_000], fetch: async (u, i) => ++tries === 1 ? new Response("", { status: 503 }) : good(u, i) });
+	const kept = c.keep(p);
+	await settle();
+	assert.equal(tries, 1);
+	c.retry();
+	await kept;
+	assert.equal(tries, 2);
 });
 
 test("the page knows for how long the site sends nothing", async () => {
@@ -146,6 +238,21 @@ test("the page knows for how long the site sends nothing", async () => {
 	assert.ok(silentMs() > 120, `${silentMs()}`);
 	await assert.rejects(bad);
 	assert.equal(silentMs(), 0);
+});
+
+test("the byte limit for a multi-file part covers all its responses together", async () => {
+	const files: [string, ArrayBuffer][] = ["codec.wasm", "cpu.js", "vm.js"].map((name, i) => [name, Uint8Array.of(i).buffer]);
+	const p = { digest: await partDigest(files), role: "runtime" as const, need: "prompt" as const, files: files.map(([name]) => name), bytes: 3 };
+	const paths: string[] = [];
+	const c = new Content({ page: PAGE, spare: ["r/"], pauses: [], caches: new MemCaches(), fetch: async (u) => {
+		const url = new URL(String(u)), name = url.pathname.split("/").at(-1)!;
+		if (url.pathname.startsWith("/r/")) return new Response(files.find(([f]) => f === name)![1]);
+		paths.push(name);
+		return new Response(new Uint8Array(p.bytes));
+	} });
+	await c.keep(p);
+	assert.deepEqual(paths, p.files.slice(0, 2));
+	assert.equal(await c.has(p), true);
 });
 
 test("an answer that does not end is left when it is longer than the part", async () => {

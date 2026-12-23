@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: 0BSD
-# Off by default: with one way out there is nothing to choose.
+# Off by default: the page chooses a way without it.
 [Unit]
-Description=A network device for each way out of the page
+Description=The ways out of the guest by name (podnet)
 ConditionPathExists=/etc/bunix/wans
 After=network-online.target
 Wants=network-online.target

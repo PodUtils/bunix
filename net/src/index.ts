@@ -2,7 +2,7 @@
 export { directFetch, OPEN_HOSTS, type DirectOptions, type DirectStats, type Sources } from "./direct.ts";
 export { doh, RESOLVERS, type DohOptions } from "./doh.ts";
 export { canForward, forward, type ForwardOptions } from "./forward.ts";
-export { doorPorts, withDoors, type DoorPorts } from "./doors.ts";
+export { doorPorts, wansFile, withDoors, type DoorPorts } from "./doors.ts";
 export { fromBackend } from "./from-backend.ts";
 export { guestNet, type GuestNet, type GuestNetOptions, type GuestNetStats } from "./guest.ts";
 export { relayTokens, type RelayFile, type Tokens } from "./tokens.ts";

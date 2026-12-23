@@ -139,6 +139,10 @@ export function doorPorts(names: readonly string[], saved: DoorPorts = {}): Door
 	return ports;
 }
 
+/** The lines of these ways for /etc/bunix/wans, the file of the router in the guest (guest/bunix-wan). */
+export const wansFile = (ports: DoorPorts, names: readonly string[]): string =>
+	names.filter((name) => name in ports).map((name) => `${name} ${ports[name]} socks5h://10.0.2.2:${ports[name]}\n`).join("");
+
 /** `inner`, with a door for each way of `ways` at its port; each other port of the gateway is refused. */
 export function withDoors(inner: Transport, ports: DoorPorts, ways: (name: string) => Transport | undefined): Transport {
 	return new Proxy(inner, {

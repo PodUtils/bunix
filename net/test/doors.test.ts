@@ -2,7 +2,7 @@
 // The SOCKS5 ports of the ways out, with bytes in each cut.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { doorPorts, request, withDoors } from "../src/doors.ts";
+import { doorPorts, request, wansFile, withDoors } from "../src/doors.ts";
 import { guestNet } from "../src/guest.ts";
 import { NetError } from "../src/transport.ts";
 import { Guest, Memory, ticks } from "./memory.ts";
@@ -64,4 +64,5 @@ test("a port stays with the name of its way", () => {
 	const less = doorPorts(["office"], first), more = doorPorts(["phone", "office"], less);
 	assert.deepEqual(more, { relay: 1081, office: 1082, phone: 1083 }, "a new way does not take the port of one that is gone");
 	assert.equal(doorPorts(["relay", "phone", "office"], more).relay, 1081, "and that one gets it back");
+	assert.equal(wansFile(more, ["phone", "office"]), "phone 1083 socks5h://10.0.2.2:1083\noffice 1082 socks5h://10.0.2.2:1082\n");
 });

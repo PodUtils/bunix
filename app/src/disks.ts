@@ -33,6 +33,8 @@ export interface Extra {
 	golden: Named | null;
 	/** Addresses of directories with c/, in their order. */
 	places: string[];
+	/** The module with the devices of the desktop (vm-worker.ts), for a system that has one. */
+	desktop?: string | null;
 }
 
 /** What the worker tells the page (the event "note" of Machine). */
@@ -151,7 +153,7 @@ export function machineHooks(onForce: () => void = () => {}): VmHooks & { call: 
 		imageSource(cfg) {
 			const { image, places } = cfg.extra as Extra, file = new PartsFile(image, places);
 			file.onBytes = meter((bytes) => tell({ t: "image", bytes }));
-			return { piece: file.piece, read: (from, to, o) => file.pieces(from, to, o) };
+			return { piece: file.piece, ends: true, read: (from, to, o) => file.pieces(from, to, o) };
 		},
 	};
 }

@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { after, afterEach, mock, test } from "node:test";
 // @ts-expect-error: the module has no types.
-import { checkPart, Fault, pack, restore, restorePage, restoreSite, restoreVersion, sha256, versionsOf, wanted } from "../content.mjs";
+import { checkPart, Fault, pack, restore, restorePage, restoreSite, sha256, wanted } from "../content.mjs";
 
 const root = mkdtempSync(join(tmpdir(), "publish-test-"));
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -35,17 +35,6 @@ for (const [what, n, s, u, l, says] of [
 	["a public release is not in the store", names.filter((f) => !f.includes(A)), site, up, { releases: [A], builds: ["1"] }, /is up, and the store does not have it/],
 	["the scripts of the build that is up are not in the store", names.filter((f) => f !== "page-1.tar"), site, up, { releases: [A], builds: ["1"] }, /scripts of the build 1/],
 ] as const) test(`refused: ${what}`, () => { assert.throws(() => wanted(n, s, u, l, 2), fault(says)); });
-
-const ver = (protocol: number, n: string, run = 1) => ({ protocol, build: n.repeat(12), release: n.repeat(64), run });
-const release = (protocol: number) => ({ system: "x", systems: { x: { protocol } } });
-const fresh = (n: string) => ({ build: n.repeat(12), release: n.repeat(64) });
-test("the versions: the new one, and the newest one of each other protocol", () => {
-	assert.deepEqual(versionsOf(fresh("d"), release(2), 9, { versions: [ver(1, "a"), ver(0, "b")] }), [ver(2, "d", 9), ver(1, "a"), ver(0, "b")]);
-	assert.deepEqual(versionsOf(fresh("d"), release(1), "9", { versions: [ver(2, "c"), ver(1, "a")] }), [ver(1, "d", 9), ver(2, "c")], "the way back keeps the newer one");
-	assert.equal(versionsOf(fresh("d"), release(2), 9, { releases: [] })[1].build, "2c04b9e8b96d", "a list of the time before versions");
-	assert.throws(() => versionsOf(fresh("d"), release(2), undefined, null), fault(/not complete/));
-	assert.throws(() => versionsOf(fresh("d"), release(2), 9, { versions: [{ ...ver(1, "a"), build: "../x" }] }), fault(/not complete/));
-});
 
 // --- from the store --------------------------------------------------------
 
@@ -89,15 +78,6 @@ test("the way back: the site of an earlier run and its release", async () => {
 	await restoreSite("7", dir, join(root, "back-cache"));
 	assert.equal(readFileSync(join(dir, "index.html"), "utf8"), "old");
 	assert.equal(readFileSync(join(dir, "c", d, "1k-0000"), "utf8"), "one");
-});
-
-test("the page of an old version: no service worker, no way to open a file, and only the right build", async () => {
-	const v = ver(1, "a", 7), dir = join(root, "old-page"), files = { "index.html": "<head></head>", "sw.js": "x", "site.json": JSON.stringify({ build: v.build, release: v.release }), [`p/${v.build}/app.js`]: "app" };
-	store({ "site-7.tar": tar("old-page-site", files, ".") });
-	await restoreVersion(v, dir);
-	assert.deepEqual(readdirSync(join(dir, "v", v.build)).sort(), ["index.html", "p", "site.json"]);
-	assert.match(readFileSync(join(dir, "v", v.build, "index.html"), "utf8"), /#open-saved.*display: none/);
-	await assert.rejects(restoreVersion({ ...v, build: "b".repeat(12) }, dir), fault(/is build a{12}/));
 });
 
 // --- into the store --------------------------------------------------------

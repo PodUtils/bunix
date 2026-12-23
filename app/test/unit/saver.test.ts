@@ -7,10 +7,17 @@ import type { Machine } from "../../../mem/src/machine.ts";
 import { settle } from "./fakes.ts";
 import { FakeMachine, world, type World } from "./session-world.ts";
 
+/** Before the first save of a page that got hidden, the guest must write all that it has. */
+const hide = (w: World) => {
+	w.host.time++;
+	w.host.show(false);
+};
+
 test("a guest that is not ready for a save is not saved, and runs on", async () => {
 	const w = await world({ setup: (m) => { m.bad.checkpoint = m.bad.suspend = "fault"; } }), m = () => w.made[0]!;
 	await w.s.start();
 	await settle();
+	hide(w);
 	await assert.rejects(w.s.keep(), { code: "guest-refused" });
 	await assert.rejects(w.s.sleep(), { code: "guest-refused" });
 	assert.equal(w.s.state, "running");
@@ -124,6 +131,7 @@ test("a guest that ends in the middle of an operation does not block the next on
 	const w = await world({ setup: (m, n) => { if (n === 1) m.bad.checkpoint = "never"; } });
 	await w.s.start();
 	await settle();
+	hide(w);
 	const keep = assert.rejects(w.s.keep(), { code: "state" });
 	await settle();
 	w.made[0]!.end("panic", 1);
@@ -144,6 +152,7 @@ test("the guest does one operation at a time: a power off waits for the end of t
 		return exec(p).finally(() => running--);
 	};
 	await settle();
+	hide(w);
 	const keep = w.s.keep();
 	await settle();
 	const off = w.s.powerOff();
@@ -167,16 +176,16 @@ test("a quiet machine is saved and stands still until the user needs it, also wh
 	await settle();
 	const m = w.made[0]!, asked = () => m.ran.filter((x) => x === "checkpoint").length;
 	await calm(w, 30_000);
-	assert.deepEqual([saves(m), m.state, w.s.state, asked()], [["park"], "parked", "running", 1]);
+	assert.deepEqual([saves(m), m.state, w.s.state, asked()], [["park"], "parked", "running", 0], "nothing comes before the first save");
 	// The user types in an editor: the disks are as they were.
 	w.s.write("a line");
 	assert.equal(m.state, "running");
 	await calm(w, 30_000);
-	assert.deepEqual([saves(m), asked()], [["park", "park"], 1], "the guest does not write all that it has before each save");
+	assert.deepEqual([saves(m), asked()], [["park", "park"], 0], "the guest does not write all that it has before each save");
 	w.s.write("a line");
 	w.host.show(false);
 	await calm(w, 4000);
-	assert.deepEqual([saves(m).length, asked()], [3, 2], "but when the page gets hidden");
+	assert.deepEqual([saves(m).length, asked()], [3, 1], "but when the page gets hidden");
 });
 
 test("a machine with a job of the user goes on after each save", async () => {

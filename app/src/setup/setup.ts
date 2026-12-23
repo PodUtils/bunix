@@ -59,6 +59,8 @@ export class Setup {
 	readonly app: App;
 	/** Told of each count of bytes. For the tests. */
 	onBytes: (done: number) => void = () => {};
+	/** Each line that Linux writes in a setup. The page itself keeps only the last ones. */
+	onLine: (line: string) => void = () => {};
 	/** Setup has the page and the machine: the page shows neither. */
 	busy = false;
 	/** The features whose test has run and passed in this visit. The build looks at it (make-features.ts). */
@@ -207,7 +209,7 @@ export class Setup {
 			machines: app.machines, content: app.content, release, record,
 			begin: (r, rel, fresh, o) => app.begin(r, rel, fresh, o),
 			makeLoader: this.#loader,
-			line: (l) => page.line(l), log: (l) => app.note(l), kept: (now) => { if (this.#stop === stop) app.record = now; }, tested: (f) => void this.tested.add(f), onPart: (role, p) => scene.tell({ parts: { ...scene.now.parts, [role]: Math.round(p * 100) / 100 } }),
+			line: (l) => (this.onLine(l), page.line(l)), log: (l) => app.note(l), kept: (now) => { if (this.#stop === stop) app.record = now; }, tested: (f) => void this.tested.add(f), onPart: (role, p) => scene.tell({ parts: { ...scene.now.parts, [role]: Math.round(p * 100) / 100 } }),
 		});
 		const runner = new Runner({ work, record: setup, stop: stop.signal, pause, estimate: new Estimate(release, recipe, this.#rate, 1), view: this.#view(page, stop.signal),
 			needs: (id) => release.systems[record.system]!.features?.[id]?.needs ?? [],

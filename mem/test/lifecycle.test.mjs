@@ -216,14 +216,15 @@ test("D: promotion after reopening flushes inherited data", async () => {
   } finally { third.close(); }
 });
 
-test("E: no network progress eventually settles a demand read", async () => {
+test("E: a request that never answers is ended and asked again, and the guest gets its bytes", async () => {
+  let asked = 0;
   const im = await image(new Directory(), id("release", 1), {
-    read: async () => new ReadableStream({}),
-  }, { waitMs: 20 });
-  const result = Promise.resolve(im.read(0, [new Uint8Array(1)]))
-    .then(() => "read", () => "error");
+    read: async () => ++asked < 3 ? new ReadableStream({}) : body(Uint8Array.of(5)),
+  }, { waitMs: 20 }), out = new Uint8Array(1);
+  const result = Promise.resolve(im.read(0, [out])).then(() => "read", () => "error");
   try {
-    assert.equal(await Promise.race([result, delay(1500).then(() => "hung")]), "error");
+    assert.equal(await Promise.race([result, delay(3000).then(() => "hung")]), "read");
+    assert.equal(asked, 3);
   } finally { im.close(); }
 });
 

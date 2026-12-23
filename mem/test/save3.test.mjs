@@ -66,8 +66,12 @@ test("names that cannot be made safe are tried again, and the save says so", asy
   try {
     // It survives the end of the tab and of the browser, so it is a save.
     assert.equal((await snap.save(new Uint8Array(PAGE), undefined, {})).named, false);
-    assert.equal((await snap.save(new Uint8Array(PAGE), undefined, {})).named, true);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(tries, 2);
+    await snap.save(new Uint8Array(PAGE), undefined, {});
+    await new Promise((r) => setTimeout(r, 20));
     assert.equal(tries, 3);
+    assert.equal((await snap.save(new Uint8Array(PAGE), undefined, {})).named, true);
   } finally {
     snap.close();
   }

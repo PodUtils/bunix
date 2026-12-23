@@ -36,7 +36,8 @@ There is no relay server here. The relays, their protocols and their servers bel
 | `src/node.ts` | The sockets of the host: Node, or a browser of our own |
 | `src/from-backend.ts` | Any other backend of unkernel, unchanged |
 | `src/wake.ts` | It sees that the machine slept, and examines the sockets |
-| `guest/` | Files for the image: `bunix-wan` with its unit (the ways by name in the guest, by the router of podnet, and the switch for Cloudflare WARP, which gives UDP; both are off by default) and a setting for ssh |
+| `guest/` | Files for the image: `bunix-wan` with its unit (the ways by name in the guest, by the router of podnet, and the switch for Cloudflare WARP, which gives UDP; both are off by default), `bunix-share` and a setting for ssh |
+| `share/` | `ssh.sh` and `ssh.ps1`: the other PC of `bunix-share ssh`. The site serves them |
 
 The Tailscale client of unkernel needs no part of this directory. It is a `tunnel` of `NetStack`, beside the backend.
 
@@ -56,18 +57,38 @@ The Tailscale client of unkernel needs no part of this directory. It is a `tunne
 | | Host sockets | Forward road | Wisp | Tailscale with an exit node |
 | --- | --- | --- | --- | --- |
 | A slow reader stops the far end | yes | yes | yes | yes |
-| The end of one side (`echo hi \| nc`) | yes | **no** | **no** | yes |
+| The end of one side (`echo hi \| nc`) | yes | if the relay takes the end frame | **no** | yes |
 | A download goes on after a lost link | - | **no** | **no** | yes |
 | UDP | yes | **no** | if the server has it | yes |
 | A target that does not answer | "refused" | a reset, or "refused" | a reset | "refused" |
 
-* No road but Tailscale can tell the target that the guest ended its side. So the page closes the forward road 15 s after the guest ended and the browser took each of its bytes, if the target says nothing, and 120 s after the last part of an answer. **The guest gets a reset then, and no good end**, because nobody knows whether the target took all. `echo hello | nc HOST PORT` so ends with an error after 15 s when the target does not close first, although the bytes went out. On Wisp the guest gets a reset after 120 s.
+* **The end of one side.** The page asks each relay for `?end=frame` (podcrates, `docs/wire.md`, section 2). A relay that takes it says so in its first frame, and `/relays.json` has `forward.end`. The end of the guest then goes to the target, the answer comes whole however late it is, and the end of the target is a true good end. A relay that does not know the option (v0.96.0 and the default one, 2026-12-23) says nothing, and for it and for Wisp the next point holds.
+* Without that, no road but Tailscale can tell the target that the guest ended its side. So the page closes the forward road 15 s after the guest ended and the browser took each of its bytes, if the target says nothing, and 120 s after the last part of an answer. **The guest gets a reset then, and no good end**, because nobody knows whether the target took all. `echo hello | nc HOST PORT` so ends with an error after 15 s when the target does not close first, although the bytes went out. On Wisp the guest gets a reset after 120 s.
 * **The guest hears a good end only when each of its bytes left the page.** Else it gets a reset in place of the end, after the last bytes of the target, because a program that sees an end goes away with success. Bytes for a target that is gone are a reset too. No road has a receipt of the target. A target that closes too early can so look like one that took all, and bytes that the browser took are lost if the page closes before they are gone. A page that stays open sends them: measured with a close right after the last byte, 4 MiB on a line of 200 KB/s in Chromium 161 and Edge 159, and 2 MB at 20 KB/s with a guest.
 * A connection that no relay takes in 20 s fails. It does not matter why: a relay that is silent, a socket that never opens, or a token that does not come. The time in the queue of the page does not count while the relay answers others.
 * Chromium opens one WebSocket after the other to one address: about 20 new connections in a second to one relay.
 * Wisp has no flow control for one connection of a socket. So `wisp()` spreads the connections over sockets ("lanes", 16, and at most 64 with those that a stopped reader holds up). Two connections on one lane can hold each other up. After 15 s the reader that stopped gets a reset.
 * Without `WebSocketStream` (Firefox, Safari) a page cannot stop a WebSocket. `canForward()` is false there, and `wisp()` uses the plain client. When guests that do not read hold more than 32 MiB in all, the connection with the most of it ends.
 * The guest kernel has no IPv6 (`CONFIG_IPV6` is not set). A name with only IPv6 addresses gets a stand-in address in 198.18.0.0/16, and the transport connects to the real one.
+
+## A login from another PC
+
+`bunix-share ssh` in the guest prints one line to paste on the other PC, and a code. No account, no open port and no installation: the other PC needs its own ssh, and perl and openssl on a Mac or on Linux.
+
+```sh
+bunix-share ssh           # a login from another PC, for 72 hours at most
+bunix-share web 8080      # a public address for a web server of the guest, through a quick tunnel of Cloudflare
+bunix-share status        # one line for each share, with no secret; exit code 1 when nothing is shared
+bunix-share off           # ends all of it, and each login that runs
+```
+
+* The way: `ssh` of the other PC, one WebSocket to the relay (the reverse road of podcrates), `podnet relay node` in the guest, and an sshd of this share alone on 127.0.0.1:1022. That sshd takes one key, for one user, and no password. The sshd of the system and its settings do not change, and a weak password of the user opens nothing.
+* The code has the key of the login and the key of the server. So the relay sees only bytes of ssh, and it can neither log in nor take the place of the guest. **Who has the code can log in as that user.**
+* All of it is in `/run/bunix-share`. A machine that comes back from its saved memory ends its share before its network is up (`ops/restored.sh`), because a copy of the machine would have the same one.
+* The code is base64url of: 1 (the version), 16 bytes of the pair, 32 of the public key of the server, 32 and 32 of the login key (secret, public), then token, relay and user, each with its length in one byte, and 4 bytes of the SHA-256 of all that.
+* `podnet` comes from its release at the first use (46 MB), by its SHA-256, unless the image has it.
+* **A copy of many MB can be cut** ("relay backpressure", exit code 255). OpenSSH keeps up to 2 MiB on the way, the relay holds 1 MiB for the other PC and then ends the session, and this road has no flow control. Measured on the default relay: 20 MB on a fast line, 3 of 4 whole; 8 MB at 500 KB/s, 4 of 4. A login in a terminal keeps 1 MiB on the way. So send large files another way, or in parts, until the two ends have a credit between them.
+* Other limits. The relay ends a login after 180 s with no byte. On Windows a login in a console works; a command whose large output goes to a file or a pipe (`$env:BUNIX_RUN`) stops, measured with OpenSSH 9.5p2 of Windows. A Mac is not tested.
 
 ## Patches
 
@@ -80,6 +101,9 @@ npm ci --ignore-scripts                         # at the root of the repository
 npm run typecheck
 npm test                                        # in memory, and with real sockets
 UNKERNEL_DISTRO=/path/alpine.erofs npm test     # and with a real Linux guest
+sh scripts/setup.sh podrelay podnet && . ./scripts/cloud-env.sh
+node --test net/test/relay.test.ts              # against podrelay of the pinned release
+SHARE_TEST=1 node --test net/test/share.test.ts # bunix-share, podnet, podrelay and ssh, all real; needs sudo with no password
 ```
 
 ## Bench

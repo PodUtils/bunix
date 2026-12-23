@@ -4,7 +4,7 @@
 // wait for ever.   node app/test/updates.ts [CASE...]
 //   `tabs` also needs the variables of build.sh
 
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { rmSync } from "node:fs";
 import { otherKernel, readSite, Switch } from "./builds.ts";
 import { main } from "./case.ts";
 import { sleep, type Tab } from "./site.ts";

@@ -53,7 +53,7 @@ async function save(x: Bench, t: Tab, kind: "whole" | "small"): Promise<string> 
 	await t.p.click(`#save-${kind}`);
 	const [d] = await Promise.all([t.p.waitForEvent("download", { timeout: 120_000 }), t.p.click("#save-ok")]);
 	await d.saveAs(to);
-	await wait(async () => /^The browser saves the file now/.test(await said(t)), "the notice after the save");
+	await wait(async () => (await said(t)).startsWith(words.download), "the notice after the save");
 	x.note(`the file ${kind}: ${(statSync(to).size / 1e6).toFixed(1)} MB`);
 	return to;
 }
@@ -84,7 +84,7 @@ async function elsewhere(x: Bench): Promise<Tab> {
 }
 
 const drop = (...files: string[]) => files.forEach((f) => rmSync(f, { force: true }));
-const BAD = /^This file is not a complete saved Linux/;
+const BAD = words.badFile;
 
 await main({
 	/** Open a file in another browser, and beside a machine that runs. Erase is an act of its own, for one machine. */
@@ -124,9 +124,10 @@ await main({
 		x.match(await t.p.textContent("#d-ask"), /nobody can bring them back/);
 		await t.p.click("#ask-yes");
 		await wait(async () => await t.view() !== "machine", "the machine goes away");
-		x.ok((await t.waitRunning()).how !== "resumed", "a new machine after an erase");
-		x.ok(await t.must(ID) !== a.id, "it has a new identity");
-		x.eq(await count(t), 2, "one machine went, a new one came, and the other one stays");
+		// The address named the machine that is gone. The other one is there.
+		await t.waitRunning();
+		x.eq(await t.must("ls /home/user | grep -v '^PC$'"), "big", "the machine of the file, after the erase");
+		x.eq(await count(t), 1, "machines after the erase");
 		x.ok(!(await t.p.evaluate("bunix.machines.list().then((l) => l.map((r) => r.id).join())") as string).includes(first), "the machine that the user erased");
 		drop(a.small, a.whole);
 	} },
@@ -149,14 +150,14 @@ await main({
 			["a changed byte in the image", flip(big, h.sections.image!.at + (h.sections.image!.bytes >> 1)), BAD, true], ["another file", Buffer.from("hello, this is a text"), BAD],
 			["a head of 4 GB", lie({}, { headBytes: 0xffffffff }), BAD], ["a script as the system", lie({ system: evil }), BAD], ["a path as the image", lie({ image: "../../../sw.js" }), BAD],
 			["a script as the time", lie({ saved: evil }), BAD], ["a path as the machine", lie({ machine: { ...about.machine, id: "../../machines" } }), BAD],
-			["an image that nobody has", lie({ image: other }), /version of the system that this site does not have/, true],
-			["a newer file", lie({}, { magic: "BUNIX-3\n" }), /newer version of this site/], ["a file that asks for a new feature", lie({}, { refuse: 4 }), /newer version of this site/],
-			["a file of an old test version", oldFile(evil), /old test version/],
-			["another disk than the head says", foreignDisk(about, pack), /not of this Linux|not a complete saved Linux/, true],
-		] as [string, Buffer, RegExp, boolean?][]) {
+			["an image that nobody has", lie({ image: other }), words.missingParts, true],
+			["a newer file", lie({}, { magic: "BUNIX-3\n" }), words.newerFile], ["a file that asks for a new feature", lie({}, { refuse: 4 }), words.newerFile],
+			["a file of an old test version", oldFile(evil), words.olderFile],
+			["another disk than the head says", foreignDisk(about, pack), [words.otherDisk, words.badFile], true],
+		] as [string, Buffer, string | string[], boolean?][]) {
 			writeFileSync(file, bytes);
 			await open(t, file, asks ?? false);
-			await wait(async () => want.test(await said(t)), `the notice for ${what}: ${await said(t)}`);
+			await wait(async () => [want].flat().includes(await said(t)), `the notice for ${what}: ${await said(t)}`);
 			await t.p.click("#notice button");
 			x.eq([await count(t), await places(t)], [1, before], `machines after ${what}`);
 		}
@@ -172,7 +173,7 @@ await main({
 		await show.to(other);
 		let t = await elsewhere(x);
 		await open(t, a.small);
-		await wait(async () => /version of the system that this site does not have/.test(await said(t)), "the answer to a small file on a site that never had the image");
+		await wait(async () => (await said(t)).includes(words.missingParts), "the answer to a small file on a site that never had the image");
 		x.eq(await places(t), 0, "machines after that");
 		await open(t, a.whole);
 		let r = await t.waitRunning();
@@ -211,13 +212,14 @@ await main({
 		await t.waitRunning();
 		const list = await t.p.evaluate("bunix.machines.list().then((l) => l.map((r) => [r.id, r.parent && 'machine' in r.parent]))") as [string, boolean][], first = list.find(([, file]) => !file)![0], now = await t.p.evaluate("bunix.record.id") as string;
 		x.note(`the tab shows the ${now === first ? "first machine" : "machine of the file"}: ${await said(t)}`);
-		if (now === first) await wait(async () => /Your saved copy is now in this browser/.test(await said(t)), "where the other machine is");
+		if (now === first) await wait(async () => (await said(t)).includes(words.openBeside), "where the other machine is");
 		await t.p.goto(`${x.s.url}?m=${list.find(([, file]) => file)![0]}`);
 		await t.waitRunning();
 		x.eq(await t.must("sha256sum </home/user/big"), a.sum, "the machine of the file");
 		await t.p.goto(`${x.s.url}?m=${first}`);
 		await t.waitRunning();
-		x.eq(await t.must("ls /home/user"), "", "the first machine");
+		// The image can have a place for the folders of the PC.
+		x.eq(await t.must("ls /home/user | grep -vx PC || true"), "", "the first machine");
 		drop(a.small, a.whole);
 	} },
 

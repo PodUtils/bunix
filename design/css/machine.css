@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: 0BSD */
 /* Linux runs: it has the whole window. The bar is below. */
 body[data-view=wait] #wait, body[data-view=steps] #steps, body[data-view=problem] #problem, body[data-view=other] #other, body[data-view=off] #off, body[data-view=home] #home { display: block; }
-#wait { visibility: hidden; animation: late 0s 8s forwards; }
+#wait { visibility: hidden; animation: late 0s 10s forwards; }
 @keyframes late { to { visibility: visible; } }
 body[data-view=machine] { height: 100dvh; overflow: hidden; }
 body[data-view=machine] #machine { display: grid; position: relative; background: var(--ground); }

@@ -1,0 +1,170 @@
+// SPDX-License-Identifier: 0BSD
+// A site with faults, in a real Chromium: one bad part never stops the load
+// of the others, a later visit completes it, the page says the truth about a
+// start without internet, and a spare place helps at once.
+//   node app/test/load.ts [CASE...]     `newer` also needs the variables of build.sh
+
+import { rmSync } from "node:fs";
+import { otherKernel, readSite, Switch } from "./builds.ts";
+import { main, type Bench } from "./case.ts";
+import { sleep, type Tab } from "./site.ts";
+
+async function wait(fn: () => Promise<unknown>, what: string, ms = 60_000): Promise<void> {
+	for (const end = Date.now() + ms; !(await fn());) {
+		if (Date.now() > end) throw new Error(`waited ${ms} ms for: ${what}`);
+		await sleep(100);
+	}
+}
+const offline = (t: Tab): Promise<string> => t.p.evaluate("document.body.dataset.offline ?? ''");
+const line = (t: Tab): Promise<string> => t.p.evaluate("(({ hidden, textContent }) => hidden ? '' : textContent)(document.getElementById('s-rest'))");
+const chunks = (t: Tab): Promise<number[]> => t.p.evaluate("(({ chunks, total }) => [chunks, total])(bunix.session?.machine?.stats?.image ?? { chunks: 0, total: 1 })");
+const about = async (t: Tab): Promise<string> => {
+	await t.p.click("#m-more");
+	const text = await t.p.textContent("#more-about");
+	await t.p.click("#d-more button[value=close]");
+	return text ?? "";
+};
+const piece = (x: Bench, i: number): string => {
+	const { system, release } = readSite(x.s.dir);
+	return `/c/${system.image}/${release.parts[system.image]!.files.at(i)}`;
+};
+/** The path of a piece of the image that the guest does not read in these cases: a whole visit without a fault tells it. */
+async function unread(x: Bench): Promise<string> {
+	const { system, release } = readSite(x.s.dir), { files, bytes } = release.parts[system.image]!, size = Math.ceil(bytes / files.length / 1048576) * 1048576;
+	const t = await x.first("globalThis.bunixTest = { session: { trace: true } }");
+	await t.waitRunning();
+	await t.must("echo mine >/home/user/m; sync; cat /home/user/m");
+	const reads = await t.p.evaluate("bunix.session.machine.ask('trace')") as [number, number][], used = new Set(reads.flatMap(([at, n]) => [Math.floor(at / size), Math.floor((at + n - 1) / size)]));
+	const free = files.map((_, i) => i).filter((i) => !used.has(i));
+	x.ok(free.length, `a piece that nobody reads: ${files.length} pieces, ${reads.length} reads`);
+	await x.b.close();
+	rmSync(x.dir, { recursive: true });
+	await x.browser();
+	x.s.forget();
+	return piece(x, free.at(-1)!);
+}
+
+/** The first visit to a site that has a fault for one piece. */
+async function broken(x: Bench): Promise<Tab> {
+	const bad = await unread(x);
+	x.s.refuse = (path) => path === bad;
+	const t = await x.first();
+	await t.waitRunning();
+	await t.must("echo mine >/home/user/m; sync");
+	await wait(async () => (([have, all]) => have! < all! && have! >= all! - 4)(await chunks(t)), "all other pieces", 120_000);
+	await wait(async () => /The site does not send the rest now/.test(await line(t)), "the state line says what is missing");
+	x.eq(await offline(t), "not-yet", "the state");
+	x.match(await about(t), /\.$/);
+	x.ok(!/without internet/.test(await about(t)), "no promise of a start without internet");
+	x.note(await line(t));
+	return t;
+}
+
+/** The site is good again: a visit completes the rest, and the next one needs no site. */
+async function complete(x: Bench): Promise<void> {
+	x.s.refuse = () => false;
+	x.s.forget();
+	let t = await x.tab();
+	await t.waitRunning();
+	await wait(async () => await offline(t) === "ready", "the rest arrives", 90_000);
+	x.eq(await line(t), "", "the state line goes");
+	x.match(await about(t), /It also starts without internet/);
+	await x.b.close();
+	x.s.down = true;
+	await x.browser();
+	await x.b.ctx.setOffline(true);
+	t = await x.tab();
+	await t.waitRunning();
+	x.eq(await t.must("cat /home/user/m"), "mine", "the machine without internet");
+	await wait(async () => await offline(t) === "ready", "the state without internet", 20_000);
+}
+
+await main({
+	/** HTTP 500 for one piece during the whole first visit. */
+	bad: { async run(x) {
+		const t = await broken(x);
+		// Within the same visit it comes too, when the site is good again.
+		x.s.refuse = () => false;
+		await wait(async () => await offline(t) === "ready", "the load comes back to the piece", 90_000);
+		await t.p.close();
+		await complete(x);
+	} },
+
+	/** The user leaves before the piece comes. Then the site has a newer release, and the machine still gets the rest of its own. */
+	newer: { async run(x) {
+		const now = process.env.OUT!, next = otherKernel(`${x.dir}-next`), show = new Switch(x, now), old = readSite(now);
+		await show.to(now);
+		const t = await broken(x);
+		await t.p.close();
+		await show.to(next);
+		const { readFileSync, existsSync } = await import("node:fs");
+		// The host keeps the content of the older release (deploy/).
+		x.s.options.first = (_, res, path) => {
+			if (!path.startsWith("/c/") || show.has(path.slice(1)) || !existsSync(`${now}${path}`)) return false;
+			return !!res.writeHead(200, { "content-type": path.endsWith(".js") ? "text/javascript" : path.endsWith(".wasm") ? "application/wasm" : "application/octet-stream", "cross-origin-resource-policy": "same-origin", "cross-origin-embedder-policy": "require-corp" }).end(readFileSync(`${now}${path}`));
+		};
+		await complete(x);
+		x.ok(old.site.release !== readSite(next).site.release, "the site has another release");
+		show.end();
+		rmSync(next, { recursive: true });
+	} },
+
+	/** A fault of the site for one piece of the image and for the kernel: the spare place has them, and the user sees nothing. */
+	spare: { async run(x) {
+		const { system } = readSite(x.s.dir), bad = [piece(x, -1), `/c/${system.kernel}/unkernel.wasm`];
+		x.s.refuse = (path) => bad.includes(path);
+		const { readFileSync } = await import("node:fs");
+		let spare = 0;
+		x.s.options.first = (_, res, path) => {
+			if (path === "/config.json") return !!res.writeHead(200, { "content-type": "application/json", "cache-control": "no-cache" }).end('{"spare":["r/"]}');
+			if (!path.startsWith("/r/")) return false;
+			spare++;
+			return !!res.writeHead(200, { "content-type": path.endsWith(".wasm") ? "application/wasm" : "application/octet-stream", "cross-origin-resource-policy": "same-origin" }).end(readFileSync(`${x.s.dir}/${path.slice(3)}`));
+		};
+		const t = await x.first(), t0 = Date.now();
+		await t.waitRunning();
+		x.note(`the prompt after ${Date.now() - t0} ms, with a kernel from the spare place`);
+		await wait(async () => await offline(t) === "ready", "all is here", 120_000);
+		x.ok(spare >= 2, "the spare place was asked");
+	} },
+
+	/** The guest itself needs the bad piece: it waits, all others load, the page says it, and "Try again" goes on. */
+	needed: { async run(x) {
+		const bad = piece(x, -1);
+		x.s.refuse = (path) => path === bad;
+		const t = await x.first();
+		await t.waitView("machine");
+		await wait(async () => /The site does not send the rest now/.test(await line(t)), "all others load");
+		const [have, all] = await chunks(t);
+		x.ok(have! >= all! - 4, `${have} of ${all} chunks`);
+		await wait(async () => /The site sends nothing now/.test(await t.p.textContent("body") ?? ""), "the sentence", 40_000);
+		await sleep(15_000);
+		x.eq(await t.view(), "machine", "it still waits");
+		x.s.refuse = () => false;
+		await t.p.click("#notice-buttons button");
+		await t.must("true");
+		await wait(async () => await offline(t) === "ready", "all is here", 90_000);
+		x.eq(await t.p.evaluate("document.getElementById('notice').hidden"), true, "the sentence goes");
+	} },
+
+	/** The site takes the request and sends nothing: after 20 s there is a sentence with a button, and it goes when the bytes come. */
+	silent: { async run(x) {
+		const { system } = readSite(x.s.dir), kernel = `/c/${system.kernel}/unkernel.wasm`;
+		const held: (() => void)[] = [], { readFileSync } = await import("node:fs");
+		let silent = true;
+		x.s.options.first = (_, res, path) => {
+			if (path !== kernel || !silent) return false;
+			held.push(() => void res.writeHead(200, { "content-type": "application/wasm", "cross-origin-resource-policy": "same-origin" }).end(readFileSync(`${x.s.dir}${kernel}`)));
+			return true;
+		};
+		const t = await x.first(), t0 = Date.now(), hidden = () => t.p.evaluate("document.getElementById('step-silent').hidden") as Promise<boolean>;
+		await sleep(15_000);
+		x.eq(await hidden(), true, "no sentence before 20 s");
+		await wait(async () => !(await hidden()), "the sentence", 15_000);
+		x.match(await t.p.textContent("#step-silent"), /The site sends nothing now.*Try again/s);
+		x.note(`the sentence after ${Date.now() - t0} ms`);
+		silent = false;
+		for (const f of held) f();
+		await t.waitRunning();
+	} },
+});

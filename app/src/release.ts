@@ -118,8 +118,8 @@ export interface System {
 	restoreAbi: string;
 	/** What a pack must fit. */
 	packAbi: string;
-	/** The desktop part, if the release has it (desktop.ts): its module, and the least memory in MiB. */
-	desktop?: { part: Digest; module: string; memoryMiB: number } | null;
+	/** The desktop part, if the release has it (desktop.ts): its module for the page, its module for the kernel's worker, and the least memory in MiB. */
+	desktop?: { part: Digest; module: string; worker: string; memoryMiB: number } | null;
 	disks: DiskRole[];
 	abilities: Ability[];
 	/** The system has English only: its C library knows no other language. */
@@ -169,8 +169,7 @@ export function parseRelease(text: string): Release {
 	for (const [d, p] of Object.entries(r.parts)) if (!isDigest(d) || !p.files.length || !p.files.every(isFileName) || !(p.bytes > 0)) throw bad(`part ${d}`);
 	for (const [name, p] of Object.entries(r.systems)) {
 		if (!isSystemId(name)) throw bad(`the name ${name}`);
-		// The images of the first test version have no guest program that this page knows. Such a machine starts from its disk at each visit.
-		if (!p.agent) Object.assign(p, { agent: { path: "", version: 0, limits: {} }, abilities: p.abilities.filter((a) => !a.startsWith("save")) });
+		if (!p.agent?.path) throw bad(`${name} has no guest program`);
 		for (const d of [p.kernel, p.image, p.runtime, ...(p.golden ? [p.golden] : []), ...(p.desktop ? [p.desktop.part] : []), ...p.packs, ...featureParts(p)]) if (!r.parts[d]) throw bad(`${name} names ${d}, which is no part`);
 	}
 	for (const { desktop: d } of Object.values(r.systems)) if (d && !r.parts[d.part]!.files.includes(d.module)) throw bad(`no module ${d.module}`);

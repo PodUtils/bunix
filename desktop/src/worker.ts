@@ -17,6 +17,7 @@ const FIRST_SIZE = { width: 1280, height: 720, dpi: 96 };
 /** The guest has one display. */
 const DISPLAY = 0;
 
+const NO_SOUND: ToPage & { t: "sound" } = { t: "sound", event: "close", pcm: null };
 const pcm = (f: SoundFormat): Pcm => ({ rate: f.rate, channels: f.channels, sample: f.format === SOUND_FORMAT_U8 ? "u8" : "s16" });
 
 export class DesktopDevices {
@@ -25,18 +26,27 @@ export class DesktopDevices {
 	#can = new Set<string>();
 	#kernel: KernelInstance | null = null;
 	#ring: DamageRing | null = null;
+	/** A port that has not greeted yet. */
+	#next: MessagePort | null = null;
+	/** The last place of the pointer, 0 to 1. */
+	#at: { x: number; y: number } | null = null;
+	/** The last change of the sound card, for a page that comes later. */
+	#sound = NO_SOUND;
 	#agent: VsockConnection | null = null;
 	#agentWriter: WritableStreamDefaultWriter<Uint8Array> | null = null;
 	#wantAgent = false;
-	#dialing = false;
 	/** The relay called before the page was there. */
 	#windows: VsockConnection | null = null;
 
 	/** What createKernel() needs. */
 	options(): Pick<CreateKernelOptions, "gpu" | "display" | "sound" | "onInput"> {
 		const sink: SoundSink = {
-			onState: ({ format }, event) => this.#post({ t: "sound", event: event === "prepare" ? "format" : event, pcm: format && pcm(format) }),
+			onState: ({ format }, event) => {
+				this.#sound = { t: "sound", event: event === "prepare" ? "format" : event, pcm: format && pcm(format) };
+				this.#post(this.#sound);
+			},
 			onChunk: ({ data, format }) => {
+				if (!this.#port) return;
 				const copy = data.slice() as Uint8Array<ArrayBuffer>;
 				this.#post({ t: "samples", pcm: pcm(format), data: copy }, [copy.buffer]);
 			},
@@ -74,18 +84,32 @@ export class DesktopDevices {
 
 	/** The page shows the desktop on this port. Another port replaces it. */
 	connect(port: MessagePort): void {
-		this.#port?.close();
-		this.#port = null;
+		// The last one that asks has it, also when an earlier one greets later.
+		this.#next?.close();
+		this.#next = port;
+		this.#detach();
 		const shared = (globalThis as { crossOriginIsolated?: boolean }).crossOriginIsolated;
 		port.postMessage({ t: "hello", version: VERSION, can: ["screen", "cursor", "input", "sound", "agent", "windows", ...(shared ? ["shared"] : [])] } satisfies ToPage);
 		port.onmessage = ({ data }: MessageEvent<ToGuest>) => {
+			if (this.#next !== port) return;
+			this.#next = null;
 			// The page has read the version and closes the port too.
 			if (refuse(data)) return port.close();
 			this.#port = port;
+			// Nobody holds a key of the last page any more.
+			this.#kernel?.evdev?.releaseAll();
 			this.#can = new Set((data as Hello).can);
 			port.onmessage = ({ data }: MessageEvent<ToGuest>) => this.#take(data);
 			this.#all();
 		};
+	}
+
+	/** Nobody looks: no pixels and no sound are copied. */
+	#detach(): void {
+		this.#hangUp();
+		this.#port?.close();
+		this.#port = this.#ring = null;
+		this.#can = new Set();
 	}
 
 	#post(m: ToPage, transfer: Transferable[] = []): void {
@@ -96,6 +120,7 @@ export class DesktopDevices {
 		this.#screen();
 		this.#cursor();
 		this.#input();
+		if (this.#sound !== NO_SOUND) this.#post(this.#sound);
 		this.#giveWindows();
 	}
 
@@ -136,55 +161,84 @@ export class DesktopDevices {
 		this.#post({ t: "cursor", cursor: c });
 	}
 
+	/**
+	 * Say again where the pointer is. A new X server has it in the middle until
+	 * it moves, and nobody in between passes on a position that did not change.
+	 * So go away by less than a pixel and back.
+	 */
+	#nudge(): void {
+		const e = this.#kernel?.evdev, { x, y } = this.#at ?? {};
+		if (!e || x === undefined || y === undefined) return;
+		e.moveTo(x < 0.5 ? x + 1 / 16384 : x - 1 / 16384, y);
+		e.moveTo(x, y);
+	}
+
 	#take(m: ToGuest): void {
 		const e = this.#kernel?.evdev;
 		switch (m.t) {
 			case "size": return this.#kernel?.updateDisplaySize({ width: m.width, height: m.height, dpi: m.dpi });
 			case "key": return void e?.key(m.code, m.down);
-			case "move": return void e?.moveTo(m.x, m.y);
-			case "button": return void e?.tabletButton(m.code, m.down);
-			case "wheel": return void e?.tabletWheel(m.clicks);
+			case "move":
+				this.#at = m;
+				return void e?.moveTo(m.x, m.y);
+			case "button":
+				if (m.down) this.#nudge();
+				return void e?.tabletButton(m.code, m.down);
+			case "wheel":
+				this.#nudge();
+				return void e?.tabletWheel(m.clicks);
+			case "all": return this.#screen();
 			case "release": return void e?.releaseAll();
 			case "agent":
-				this.#wantAgent = m.on;
-				if (m.on) void this.#dial();
-				else this.#agent?.close();
-				return;
+				if (!m.on) return this.#hangUp();
+				if (this.#wantAgent || !this.#port) return;
+				this.#wantAgent = true;
+				return void this.#dial(this.#port);
+			case "bye": return this.#detach();
 			case "agent-data": return void this.#agentWriter?.write(m.data).catch(() => {});
 		}
 	}
 
-	async #dial(): Promise<void> {
-		if (this.#dialing || this.#agent) return;
-		this.#dialing = true;
-		try {
-			for (let wait = 50; this.#wantAgent && this.#kernel && !this.#agent; wait = Math.min(1000, wait * 1.5)) {
-				try {
-					this.#agent = await this.#kernel.vsock!.connect(AGENT_PORT);
-				} catch {
-					// The session has not started yet.
-					await new Promise((r) => setTimeout(r, wait));
+	/** Keep a connection to the agent for the page of `port`, as long as that page wants one. Nothing of it goes to another page. */
+	async #dial(port: MessagePort): Promise<void> {
+		const mine = () => this.#port === port && this.#wantAgent;
+		for (let wait = 50; mine() && this.#kernel; ) {
+			let c: VsockConnection;
+			try {
+				c = await this.#kernel.vsock!.connect(AGENT_PORT);
+			} catch {
+				// The session has not started yet.
+				await new Promise((r) => setTimeout(r, wait));
+				wait = Math.min(1000, wait * 1.5);
+				continue;
+			}
+			wait = 50;
+			if (!mine()) return c.close();
+			this.#agent = c;
+			const writer = this.#agentWriter = c.writable.getWriter();
+			this.#post({ t: "agent", up: true });
+			try {
+				for (const r = c.readable.getReader(); ;) {
+					const { done, value } = await r.read();
+					if (done || !mine() || this.#agent !== c) break;
+					const data = value.slice();
+					this.#post({ t: "agent-data", data }, [data.buffer]);
 				}
+			} catch {
+				// The guest closed it.
 			}
-		} finally {
-			this.#dialing = false;
+			c.close();
+			if (this.#agentWriter === writer) this.#agent = this.#agentWriter = null;
+			if (!mine()) return;
+			this.#post({ t: "agent", up: false });
+			await new Promise((r) => setTimeout(r, 50));
 		}
-		const c = this.#agent;
-		if (!c) return;
-		this.#agentWriter = c.writable.getWriter();
-		this.#post({ t: "agent", up: true });
-		try {
-			for (const r = c.readable.getReader(); ;) {
-				const { done, value } = await r.read();
-				if (done) break;
-				const data = value.slice();
-				this.#post({ t: "agent-data", data }, [data.buffer]);
-			}
-		} catch {
-			// The guest closed it.
-		}
+	}
+
+	/** The page of now has no connection to the agent any more. */
+	#hangUp(): void {
+		this.#wantAgent = false;
+		this.#agent?.close();
 		this.#agent = this.#agentWriter = null;
-		this.#post({ t: "agent", up: false });
-		if (this.#wantAgent) setTimeout(() => void this.#dial(), 200);
 	}
 }

@@ -26,7 +26,8 @@ export function machineOptions({ o, record: r, release, memoryMiB, fresh, net, m
 	const p = release.systems[r.system]!, image = part(release, p.image), usual = memoryMiB === p.memoryMiB && !o.cold, can = (a: Ability) => p.abilities.includes(a);
 	const extra: Extra = {
 		machine: r.id, fresh, diskBytes: (r.diskGiB ?? p.diskGiB) * 2 ** 30, image,
-		golden: usual && p.golden ? part(release, p.golden) : null, places: o.content.places, ...o.extra,
+		golden: usual && p.golden ? part(release, p.golden) : null, places: o.content.places,
+		desktop: p.desktop ? new URL(contentPath(p.desktop.part, p.desktop.worker), o.page).href : null, ...o.extra,
 	};
 	return {
 		module, codec, kernelId: p.kernel, abi: p.restoreAbi, dir: ramPath(r.id), bucket: BUCKET, mac: r.mac, extra, savesStopped: can("save-stopped"), agent: { file: p.agent.path, args: ["serve"] },

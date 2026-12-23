@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: 0BSD
-// For the checks before a deployment (compare-site.mjs, update-site.mjs): a
+// For the checks before a deployment (compare-site.mjs): a
 // copy of a public site, a server with a slow line, and a user in a browser
 // that knows nothing of the inner parts of the page.
 // CHROME names the browser. It needs playwright-core.
@@ -10,11 +10,9 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, extname, join, resolve } from "node:path";
 import { brotliCompressSync, constants } from "node:zlib";
-import { HEADERS } from "../deploy/content.mjs";
 
 export const root = resolve(import.meta.dirname, ".."), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const { chromium } = createRequire(join(root, "x.js"))("playwright-core");
-const POLICY = /Content-Security-Policy: (.*)/.exec(HEADERS)[1];
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json", ".webmanifest": "application/manifest+json", ".wasm": "application/wasm", ".svg": "image/svg+xml", ".png": "image/png" };
 const PACKED = new Set([".html", ".js", ".css", ".json", ".webmanifest", ".wasm", ".svg"]);
 
@@ -44,13 +42,6 @@ export async function mirror(from, to) {
 		}
 	};
 	const site = JSON.parse(await get("site.json")), release = site.release ? JSON.parse(await get(`c/${site.release}/release.json`)) : null, list = filesOf(site, release);
-	// The pages of the versions before it, and the list of all.
-	const listed = await get("releases.json").then(JSON.parse, () => null);
-	for (const v of listed?.versions?.slice(1) ?? []) {
-		const at = `v/${v.build}/`, shell = JSON.parse(await get(`${at}site.json`)).shell;
-		list.push(`${at}index.html`, ...shell.filter((f) => f !== "./" && !f.startsWith("c/")).map((f) => at + f));
-	}
-	if (listed) list.push("releases.json");
 	rmSync(to, { recursive: true, force: true });
 	await Promise.all(Array.from({ length: 8 }, async () => {
 		for (let f; (f = list.pop());) {
@@ -60,19 +51,14 @@ export async function mirror(from, to) {
 	}));
 }
 
-/** One line for all answers: `perMs` bytes in a millisecond, 0 without a limit. `change` puts another site at the same address. */
+/** One line for all answers: `perMs` bytes in a millisecond, 0 without a limit. */
 export function serve(dir, perMs = 0, rtt = 0) {
 	const packed = new Map(), count = { bytes: 0 };
-	let free = 0, at = dir;
+	let free = 0;
 	const server = createServer(async (q, a) => {
 		let path = decodeURIComponent(new URL(q.url, "http://x").pathname);
-		// The page of an old version has the common content (deploy/content.mjs, REDIRECTS and HEADERS).
-		const old = path.startsWith("/v/");
-		path = path.replace(/^\/v\/[0-9a-f]{12}(?=\/(?:c\/|r\/|relay\.json$))/, "");
 		if (path.endsWith("/")) path += "index.html";
-		// `dir` can be a list: the first directory that has the file gives it.
-		const file = [at].flat().map((d) => join(d, path)).find((f) => existsSync(f)) ?? join([at].flat()[0], path), ext = extname(file), head = { "cross-origin-opener-policy": "same-origin", "cross-origin-embedder-policy": "require-corp", "cross-origin-resource-policy": "same-origin" };
-		if (old) head["content-security-policy"] = POLICY;
+		const file = join(dir, path), ext = extname(file), head = { "cross-origin-opener-policy": "same-origin", "cross-origin-embedder-policy": "require-corp", "cross-origin-resource-policy": "same-origin" };
 		await sleep(rtt);
 		if (path.includes("..") || !existsSync(file) || !statSync(file).isFile()) return void a.writeHead(404, head).end();
 		let body = packed.get(file);
@@ -100,7 +86,7 @@ export function serve(dir, perMs = 0, rtt = 0) {
 		}
 		a.end();
 	});
-	return new Promise((r) => server.listen(0, "127.0.0.1", () => r({ url: `http://localhost:${server.address().port}/`, count, change: (to) => { at = to; }, stop: () => { server.closeAllConnections(); server.close(); } })));
+	return new Promise((r) => server.listen(0, "127.0.0.1", () => r({ url: `http://localhost:${server.address().port}/`, count, stop: () => { server.closeAllConnections(); server.close(); } })));
 }
 
 export const TEXT = `(() => { const b = globalThis.bunix?.screen?.term.buffer.active; let t = ""; for (let i = 0; b && i < b.length; i++) t += (b.getLine(i)?.translateToString(true) ?? "") + "\\n"; return t.trimEnd(); })()`;

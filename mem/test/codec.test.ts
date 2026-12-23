@@ -114,3 +114,30 @@ test("overlapping matches repeat each byte in order up to the end of raw", () =>
 		}
 	}
 });
+
+test("short matches can use the last literals and the preceding match", () => {
+	const c = codec();
+	for (const literals of [0, 1, 7, 14]) {
+		for (const offset of [7, 8, 9, 15, 16, 17]) {
+			for (const match of [4, 8, 9, 16, 17, 18]) {
+				const expected = Array.from({ length: 32 }, (_, k) => k + 1);
+				const block = [0xf0, 17, ...expected, 8, 0];
+				expected.push(...expected.slice(-8, -4));
+				for (let seq = 0; seq < 4; seq++) {
+					block.push(literals << 4 | match - 4);
+					for (let k = 0; k < literals; k++) {
+						block.push(100 + k);
+						expected.push(100 + k);
+					}
+					block.push(offset, 0);
+					for (let k = 0; k < match; k++) expected.push(expected[expected.length - offset]!);
+				}
+				block.push(0x50, 41, 42, 43, 44, 45);
+				expected.push(41, 42, 43, 44, 45);
+				c.frame.set(block, FRAME_HEAD);
+				assert.equal(c.decompress(block.length), expected.length);
+				assert.deepEqual(c.raw.subarray(0, expected.length), Uint8Array.from(expected));
+			}
+		}
+	}
+});

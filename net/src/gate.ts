@@ -1,26 +1,34 @@
 // SPDX-License-Identifier: 0BSD
-// WebSockets that open at the same time, in the whole page. Chromium opens
-// one at a time to one address, and holds a new one back while many others
-// are not open yet: with 12 at once the last one waits 0.1 s, with 16 it
-// waits 2 s, with 20 it waits 4 s. So each transport asks here first.
+// Chromium queues WebSocket openings to one address. Give a freed place to
+// the oldest waiter, and remove waiters when their connection goes away.
 
 const MOST = 10;
-const waiting: (() => void)[] = [];
+const waiting = new Set<() => void>();
 let open = 0;
 
-/** Run `start`, which opens one socket, when there is room. The place is free again when it settles. */
-export async function opening<T>(start: () => Promise<T>): Promise<T> {
+export async function opening<T>(start: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+	signal?.throwIfAborted();
 	if (open < MOST) open++;
-	// The place of one that ends goes to this one, and not to one that comes in between.
-	else await new Promise<void>((resolve) => waiting.push(resolve));
+	else await new Promise<void>((resolve, reject) => {
+		const take = () => {
+			signal?.removeEventListener("abort", cancel);
+			resolve();
+		};
+		const cancel = () => {
+			waiting.delete(take);
+			reject(signal?.reason);
+		};
+		waiting.add(take);
+		signal?.addEventListener("abort", cancel, { once: true });
+	});
 	try {
+		signal?.throwIfAborted();
 		return await start();
 	} finally {
-		const next = waiting.shift();
-		if (next) next();
+		const next = waiting.values().next().value;
+		if (next) { waiting.delete(next); next(); }
 		else open--;
 	}
 }
 
-/** Whether a socket that opens now would not wait. */
 export const canOpen = (): boolean => open < MOST;

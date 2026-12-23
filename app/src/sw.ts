@@ -147,18 +147,18 @@ async function load(u: string, signal?: AbortSignal): Promise<Response> {
 	return isolated(r);
 }
 
-async function install(deadline?: AbortSignal): Promise<void> {
+async function install(repairDeadline?: AbortSignal): Promise<void> {
 	const c = await caches.open(NAME), keys = new Set((await c.keys()).map((r) => r.url));
 	const missing = [...files.keys()].filter((u) => !keys.has(u));
 	if (!missing.length) return;
 	const stop = new AbortController();
 	try {
-		const signal = deadline ? AbortSignal.any([deadline, stop.signal]) : stop.signal;
+		const signal = repairDeadline ? AbortSignal.any([repairDeadline, stop.signal]) : stop.signal;
 		await Promise.all(missing.map(async (u) => c.put(u, await load(u, signal))));
 	} catch (e) {
 		stop.abort();
-		// A missing stamp does not mean the rest of the shell is gone.
-		if (!keys.size) await caches.delete(NAME);
+		// A second navigation can finish a repair while the first one waits.
+		if (!repairDeadline && !keys.size) await caches.delete(NAME);
 		throw e;
 	}
 }

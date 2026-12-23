@@ -3,6 +3,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { OLD, ORIGIN, WORKER, worker } from "./sw-world.ts";
 
+async function request(w: Awaited<ReturnType<typeof worker>>, source: object) {
+	const replies: boolean[] = [], ports = [{ postMessage: (ok: boolean) => replies.push(ok), close() {} }];
+	let done: Promise<void> | undefined;
+	w.on.get("message")!({ data: "check-navigation", source, ports, waitUntil: (p: Promise<void>) => { done = p; } });
+	await done;
+	return replies;
+}
+
 test("only the active worker can request takeover of the live build without a machine", async () => {
 	const options = { html: false };
 	const w = await worker(options);
@@ -10,35 +18,61 @@ test("only the active worker can request takeover of the live build without a ma
 	let held: LockInfo[] = [], pending: LockInfo[] = [];
 	const locks = Object.getOwnPropertyDescriptor(navigator, "locks");
 	Object.defineProperty(navigator, "locks", { configurable: true, value: { query: async () => ({ held, pending }) } });
-	const request = async (source: object) => {
-		const replies: boolean[] = [], ports = [{ postMessage: (ok: boolean) => replies.push(ok), close() {} }];
-		let done: Promise<void> | undefined;
-		w.on.get("message")!({ data: "check-navigation", source, ports, waitUntil: (p: Promise<void>) => { done = p; } });
-		await done;
-		return replies;
-	};
+
 	try {
-		assert.deepEqual(await request({}), []);
+		assert.deepEqual(await request(w, {}), []);
 		held = [{ name: "bunix-machine-1" }];
-		assert.deepEqual(await request(w.registration.active), [false]);
+		assert.deepEqual(await request(w, w.registration.active), [false]);
 		pending = held;
 		held = [];
-		assert.deepEqual(await request(w.registration.active), [false]);
+		assert.deepEqual(await request(w, w.registration.active), [false]);
 		pending = [];
 		w.site.manifest = JSON.stringify({ format: 1, build: OLD });
-		assert.deepEqual(await request(w.registration.active), [false]);
+		assert.deepEqual(await request(w, w.registration.active), [false]);
 		assert.equal(w.site.skips, 0);
 		w.site.manifest = "";
 		const cache = await w.caches.open(await w.current());
 		await cache.delete(new Request(new URL(WORKER, ORIGIN)));
 		options.html = true;
-		assert.deepEqual(await request(w.registration.active), [false], "the new shell has lost a required script");
+		assert.deepEqual(await request(w, w.registration.active), [false], "the new shell has lost a required script");
 		assert.equal(w.site.skips, 0);
 		options.html = false;
-		assert.deepEqual(await request(w.registration.active), [true]);
+		assert.deepEqual(await request(w, w.registration.active), [true]);
 		assert.equal(w.site.skips, 1);
 		assert.ok(await cache.match(new URL(WORKER, ORIGIN).href));
 	} finally {
+		if (locks) Object.defineProperty(navigator, "locks", locks);
+		else Reflect.deleteProperty(navigator, "locks");
+	}
+});
+
+test("a failed repair keeps the files written by a second navigation", async (t) => {
+	const w = await worker();
+	await w.life("install");
+	const name = await w.current(), reading = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>();
+	await w.caches.delete(name);
+	const fetchFile = globalThis.fetch;
+	let first = true;
+	t.mock.method(globalThis, "fetch", async (u: string, options: RequestInit) => {
+		if (first && u === new URL(WORKER, ORIGIN).href) {
+			first = false;
+			reading.resolve();
+			await resume.promise;
+			throw new Error("interrupted read");
+		}
+		return fetchFile(u, options);
+	});
+	const locks = Object.getOwnPropertyDescriptor(navigator, "locks");
+	Object.defineProperty(navigator, "locks", { configurable: true, value: { query: async () => ({ held: [], pending: [] }) } });
+	try {
+		const slow = request(w, w.registration.active);
+		await reading.promise;
+		assert.deepEqual(await request(w, w.registration.active), [true]);
+		resume.resolve();
+		assert.deepEqual(await slow, [false]);
+		assert.ok(await w.caches.match(new URL(WORKER, ORIGIN).href, { cacheName: name }));
+	} finally {
+		resume.resolve();
 		if (locks) Object.defineProperty(navigator, "locks", locks);
 		else Reflect.deleteProperty(navigator, "locks");
 	}

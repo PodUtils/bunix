@@ -9,23 +9,16 @@ import { patiently, type Asks } from "./patient.ts";
 import { before, type SetupRecord, type State } from "./state.ts";
 
 export interface Work {
-	/** Get all parts that are not here. `on`: bytes that are here, and all bytes. */
 	load(on: (done: number, all: number) => void, stop: AbortSignal): Promise<void>;
-	/** Start Linux if it does not run, and wait until it has answered. */
 	start(stop: AbortSignal): Promise<void>;
 	settings(): Promise<void>;
-	/** Install one feature, or finish what a cut left. The result is the versions of its packages. */
 	install(id: string, on: (part: number) => void): Promise<string[]>;
-	/** The two operations used by setup files. */
 	installPackage?(name: string): Promise<void>;
 	command?(line: string): Promise<void>;
-	/** Linux starts once more from its disk, its home can be written, and its packages are whole. */
 	check(): Promise<void>;
 	try(id: string): Promise<void>;
 	save(): Promise<void>;
-	/** False: Linux started from its disk instead of the saved memory. */
 	reopen(): Promise<boolean>;
-	/** The ready write makes the machine ready and removes the setup at the same time. */
 	keep(s: SetupRecord): Promise<void>;
 }
 
@@ -106,10 +99,7 @@ export class Runner {
 
 	#patient<T>(fn: () => Promise<T>, without: string | null): Promise<T | null> {
 		const { state } = this.record;
-		return patiently({ ...this.o, what: state, tested: state === "checking" }, () => {
-			this.o.stop.throwIfAborted();
-			return fn();
-		}, without);
+		return patiently({ ...this.o, what: state, tested: state === "checking" }, fn, without);
 	}
 
 	async #step(state: Exclude<State, "packages" | "commands">): Promise<State> {
@@ -180,7 +170,6 @@ export class Runner {
 					await work.installPackage!(value);
 				}, null);
 			} else await this.#command(value, i + 1);
-			// If only the record is full, retry the write without running the line again.
 			await this.#patient(() => this.#keep({ [key]: i + 1 }), null);
 			this.#show((i + 1) / items.length);
 		}
@@ -201,7 +190,7 @@ export class Runner {
 				const fault = faultOf(e);
 				view.log(`setup: command ${n}: ${fault.code}: ${fault.detail}`);
 				// Even a command that exits with an error can have changed the disk.
-				await view.ask(fault, null);
+				await view.ask(fault, null, "command");
 			}
 		}
 	}

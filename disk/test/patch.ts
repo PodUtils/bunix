@@ -4,8 +4,7 @@
 
 import type { Codec } from "../src/codec.ts";
 import { Store } from "../src/log.ts";
-
-export const SLOT = 4096;
+import { SLOT } from "../src/slots.ts";
 
 /** The fixed words of a superblock slot, and its content as text. */
 export interface SlotChange {

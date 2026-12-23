@@ -5,7 +5,7 @@
 //
 // A file is a header block of 4096 bytes and then chunks. The first 7 words
 // of the header are the same in each version of the format: hash of the rest
-// of the block, magic, version, features to refuse and to ignore (super.ts),
+// of the block, magic, version, features to refuse and to ignore (slots.ts),
 // number of the checkpoint, and a part of the uid. The header also has the
 // hash of all chunk hashes, so a file with parts of two checkpoints is not
 // correct. The chunks hold a stream: 16 bytes for each segment (used, total,
@@ -17,7 +17,7 @@ import type { Codec } from "./codec.ts";
 import { CLUSTER, MAX_SLOTS, UNIT_BITS } from "./format.ts";
 import { IO_BUF, type Store } from "./log.ts";
 import { newRefs } from "./map.ts";
-import { VERSION } from "./super.ts";
+import { VERSION } from "./slots.ts";
 
 const HEAD = 4096, CHUNK_HEAD = 16;
 /** Bytes of the stream in a chunk: a multiple of 16 and of 12. */

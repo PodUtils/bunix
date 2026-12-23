@@ -5,10 +5,9 @@
 // known (machines.ts). So a bad file, a full drive or a closed tab never
 // harms a machine that is there.
 
-import { SegDisk } from "../../disk/src/disk.ts";
+import { openDisk } from "../../disk/src/home.ts";
 import { importDisk } from "../../disk/src/image.ts";
-import { opfsFiles } from "../../disk/src/opfs.ts";
-import { diskDir } from "../../disk/src/place.ts";
+import { diskHome } from "../../disk/src/place.ts";
 import { ChunkStore, CHUNK } from "../../mem/src/chunkstore.ts";
 import { Codec } from "../../mem/src/codec.ts";
 import { CodedError, faultOf, type Fault } from "../../mem/src/codes.ts";
@@ -74,17 +73,13 @@ async function write(file: Blob, to: MachineId, given: ArrayBuffer | null): Prom
 	let done = at;
 	for (const s of head.sections) {
 		if ("disk" in s) {
-			const { dir } = await diskDir(diskRef(to), { create: true }), start = done;
-			const d = await SegDisk.open(opfsFiles(dir), { name: to, machine: to, create: true });
-			try {
+			const ref = diskRef(to), start = done;
+			const { disk } = await openDisk(await diskHome(ref, { create: true }), { ...ref, create: true, size: 0 }, { make: async (d) => {
 				await importDisk(d, rest.section(), { machine: to, onProgress: (n) => say(start + n) });
 				// The changes of the disk lie on an image. It must be the one that the release in the file names.
 				if (imageOf(d.super.identity) !== system.image) throw new CodedError("disk-other", "the disk does not belong to the release in the file");
-				await d.stop();
-			} catch (e) {
-				d.close();
-				throw e;
-			}
+			} });
+			await disk.stop();
 			continue;
 		}
 		const bytes = s.files.reduce((n, [, b]) => n + b, 0);

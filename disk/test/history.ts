@@ -136,6 +136,8 @@ export class History {
 			if (at.includes(-1)) continue;
 			zeros.forEach((b, k) => seen.set(b, at[k]!));
 			for (const [b, i] of seen) this.#v[b]!.length = i + 1;
+			// A guest that starts takes what it reads as durable.
+			this.flushed = this.op;
 			return null;
 		}
 		return `no order: a discard between changes ${lo} and ${hi} is not there`;

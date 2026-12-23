@@ -6,13 +6,14 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { inflateRawSync } from "node:zlib";
-import { SegDisk, voidDisk, type DiskOptions } from "../src/disk.ts";
+import { SegDisk, type DiskOptions } from "../src/disk.ts";
 import { putRecord, segName } from "../src/format.ts";
 import { Store } from "../src/log.ts";
+import { SLOT } from "../src/slots.ts";
 import { encodeSuper, findSuper, type Super } from "../src/super.ts";
 import { BLOCK, changesIn, dataOf } from "./history.ts";
 import { ModelDir, PowerCut } from "./model.ts";
-import { SLOT, changeCkpt, changeSlot, damaged, recordOf, seqOf, slotOf } from "./patch.ts";
+import { changeCkpt, changeSlot, damaged, recordOf, seqOf, slotOf } from "./patch.ts";
 import { random } from "./random.ts";
 
 const OPTS: DiskOptions = { batch: 3, waitMs: 0 };
@@ -62,9 +63,8 @@ test("the bytes of version 1, now and later", async (t) => {
 			return;
 		}
 		const before = dir.dump(), tries: DiskOptions[] = [OPTS];
-		// Not even a caller that wants a new disk, or that gave up the data, writes over these.
+		// Not even a caller that wants a new disk writes over these.
 		if (want === "unsupported" || want === "damaged") tries.push({ ...OPTS, create: true });
-		if (want === "unsupported" && !name.includes("checkpoint") && !name.includes("log")) tries.push({ ...OPTS, create: true, damaged: true });
 		for (const o of tries) {
 			await assert.rejects(SegDisk.open(dir.mount(), o), ERRORS[want]!);
 			assert.equal(dir.changes, 0, `${dir.changes} calls that write`);
@@ -83,8 +83,8 @@ test("a feature to ignore, and unknown keys, stay on the disk", async () => {
 	await d.write(0, [dataOf(50, 0, 1)]);
 	await d.stop();
 	const found = findSuper(c, at, dir.dump().super!);
-	assert.ok(found.state === "ok" && found.super.ignore === 32);
-	assert.deepEqual((found.super as Super & { later: number[] }).later, [1, 2]);
+	assert.ok(found.state === "ok" && found.slot.ignore === 32);
+	assert.deepEqual((found.slot as Super & { later: number[] }).later, [1, 2]);
 });
 
 /** The encoders give the bytes that they always gave. */
@@ -97,7 +97,7 @@ test("the encoders of version 1", () => {
 	const slot = encodeSuper(c, at, s), text = `{"id":"${s.id}","machine":"m","uid":"${s.uid}","size":4096,"segment":131072,"complete":true,"gen":3,"parent":{"id":"${s.parent!.id}","gen":2},"identity":"x","created":1}`;
 	assert.equal(new TextDecoder().decode(slot.subarray(64)).replace(/\0+$/, ""), text);
 	assert.equal(hex(slot.subarray(0, 8)) + hex(slot.subarray(12, 64)), `${Buffer.from("SEGLOG\r\n").toString("hex")}0100000000000000000000000700000001000000${text.length.toString(16)}000000${"00".repeat(28)}`);
-	assert.deepEqual(findSuper(c, at, slot), { state: "ok", super: s });
+	assert.deepEqual(findSuper(c, at, slot), { state: "ok", slot: s });
 	const size = putRecord(c, at, { type: 2, codec: 0, epoch: 0x01020304, seq: 0x100000005, mask: 0, length: 0, where: 6, arg: 7 }, 9);
 	assert.equal(size, 64);
 	assert.equal(hex(c.u8.slice(at + 4, at + 32)), "534c0200040302010500000001000000000000000600000007000000");
@@ -170,25 +170,4 @@ test("an old program and a disk of version 2, after a crash at each call of the 
 		}
 	}
 	assert.ok(seen.ok > 20 && seen.unsupported > 20, JSON.stringify(seen));
-});
-
-test("a removal that stops at any call leaves the disk or no disk", async () => {
-	for (let cut = 1, done = false; !done; cut++) {
-		const dir = new ModelDir();
-		dir.load(filesOf(cut % 2 ? fixture.cases.find((x) => x.name === "version 2 in both slots")!.files : {}));
-		dir.cutAt = dir.calls + cut;
-		try {
-			const be = dir.mount();
-			await voidDisk(be);
-			for (const n of await be.list()) if (n !== "super") await be.remove(n);
-			await be.remove("super");
-			done = true;
-		} catch (e) {
-			assert.ok(e instanceof PowerCut, String(e));
-		}
-		dir.powerCut(random(cut));
-		const r = await SegDisk.open(dir.mount(), OPTS).catch((e: Error) => e.name);
-		if (r instanceof SegDisk) assert.deepEqual(await contents(r), fixture.content);
-		else assert.ok(r === "NoDiskError" || cut % 2 && r === "UnsupportedDiskError", `cut ${cut}: ${r}`);
-	}
 });

@@ -1,8 +1,8 @@
 # disk/: a persistent disk in a browser
 
-A block device for a Linux guest in a browser tab. The data is in the
+A block device for a guest system in a browser tab. The data is in the
 origin private file system (OPFS) of the browser, or in a directory of plain
-files. TypeScript without dependencies; the codec is a small wasm module
+files. The disk knows only blocks: the file system is the work of the guest. TypeScript without dependencies; the codec is a small wasm module
 with its C source in this directory.
 
 * The disk is thin. It takes space only for blocks with data, and it gives
@@ -40,8 +40,25 @@ await disk.retry();                              // the user made space on the h
 A disk belongs to a machine. The id of the machine and the name of the disk
 (`main` if nothing else is given) are the directory, the lock and the name of
 the channel, so one site can have many machines. `listMachines()` and
-`removeMachine(id)` are in `src/place.ts`. The page gives `create: true` only
-for a new machine. An open never makes a disk without it.
+`removeMachine(id)` are in `src/place.ts`; a machine with an open disk is not
+removed. The page gives `create: true` only
+for a new machine. An open never makes a disk without it. `openDisk()` has the
+option `make` for the first content of a new disk.
+
+A backup takes the place of a disk in two steps, in a worker of the page:
+
+```ts
+const ref = { machine }, home = await diskHome(ref, { create: true });
+const { dir } = await stageImport(home, ref, file.stream());   // the machine can run
+// stop the machine, then:
+await switchDisk(home, ref, dir);
+```
+
+`stageImport()` writes a new disk beside the old one. A bad image or a host
+without space for both is an error, and the old disk is as before.
+`switchDisk()` is one durable write: a crash gives the old disk or the
+complete new one. `checkImage(stream)` reads an image and writes nothing. It
+has the same decoder as the import.
 
 The name of an error says what the page can do:
 
@@ -52,7 +69,8 @@ The name of an error says what the page can do:
 | `CorruptDiskError` | there is a disk, and it is damaged |
 | `UnsupportedDiskError` | a newer program made it; nothing was written |
 | `WrongMachineError` | the files belong to a different machine |
-| `DiskExistsError` | an import does not go over a complete disk |
+| `DiskExistsError` | `importDisk()` does not go over a complete disk |
+| `QuotaExceededError` | only from an import or an export: the host has no space for it |
 | `DiskInUseError` | a different tab or worker has it open |
 
 The disks are in a storage bucket with the name `web-disk` (`src/place.ts`). A
@@ -64,9 +82,10 @@ of the site when the host has little space.
 | `src/disk.ts` | `SegDisk`: open, format, read, write, discard, flush |
 | `src/device.ts` | `SegDevice`: the `BlockDevice` of unkernel, and when to do the housekeeping |
 | `src/unkernel.ts`, `src/control.ts` | the device kind, and the channel to the page |
-| `src/image.ts` | export and import as a stream |
-| `src/super.ts`, `src/machine.ts` | the superblock and the rules for versions; ids and names |
-| `src/backend.ts` | the interface of a host: seven calls for a file, six for a directory |
+| `src/home.ts` | open, make, replace and remove a disk |
+| `src/image.ts`, `src/pack.ts` | export and import as a stream; the format of an image and its decoder |
+| `src/slots.ts`, `src/super.ts`, `src/machine.ts` | the rules for versions; the superblock; ids and names |
+| `src/backend.ts` | the interface of a host: eight calls for a file, six for a directory of files, four for the directory of a disk |
 | `src/opfs.ts`, `src/node-files.ts` | the two hosts |
 | `src/place.ts` | where the disks are: a storage bucket, or the root of the origin |
 | `src/flush-worker.ts`, `src/flusher.ts` | a second thread that only flushes, for a slow medium |
@@ -78,7 +97,11 @@ of the site when the host has little space.
 
 ## Format
 
-A disk is one directory with these files:
+A disk has a directory. In it are the file `current` and one directory with a
+random name for each format or import. `current` has two slots like the
+superblock. It says which directory is the disk, and its handle is the lock.
+The other directories are an old disk or an import that did not end; the next
+start removes them. The directory of the disk has these files:
 
 | File | Contents |
 |---|---|
@@ -95,15 +118,15 @@ contain only zeros are not stored: a second mask says that they are empty.
 The other types are TRIM (a range of blocks becomes empty), LINK (the next
 segment of the log) and EPOCH (a new session).
 
-**Versions.** The first 64 bytes of a superblock slot, the first 7 words of a
-checkpoint and the header of a record are the same in each version of the
-format (`super.ts`, `ckpt.ts`, `format.ts`). A program selects the newest slot
+**Versions.** The first 64 bytes of a slot, the first 7 words of a checkpoint
+and the header of a record are the same in each version of the format
+(`slots.ts`, `ckpt.ts`, `format.ts`). A program selects the newest slot
 with a correct checksum, and only then reads its version. Two words have
 features: `refuse` for those that a program must know, `ignore` for the
-others. If a program does not know the version, a feature in `refuse`, or a
-record with a correct checksum, it reports `UnsupportedDiskError`. It reads
+others. If a program finds a version, a feature in `refuse` or a correct
+record that it does not know, it reports `UnsupportedDiskError`. It reads
 all parts, also the complete log, before its first write. So it leaves no
-trace on such a disk. Each change of the superblock is durable in both slots
+trace on such a disk. Each change of a slot file is durable in both slots
 before anything depends on it. A program that changes the format must do the
 same: first both slots, then the new content.
 
@@ -113,7 +136,12 @@ grows with the first write after each seal (a machine snapshot, an export, a
 start). The id and the generation together name one content. A copy records
 the point that it came from as its `parent`. Until its first write, it still
 is that content, so a machine snapshot of the parent starts on it. After the
-write it has a point of its own, and two copies never have the same one.
+write it has a point of its own, and two copies never have the same one. A
+growth is also a new generation, and a machine snapshot also names the size.
+
+**Order.** Changes of the same block at the same time get the order in which
+they came. A write of a part of a block reads the block first, so without this
+order a different change of the same block would be lost.
 
 **The log.** All records of the guest go to one segment, the head, until it
 is full. Then a LINK record names the next one. A guest flush thus writes one
@@ -141,7 +169,9 @@ also joins clusters whose data is in many small records.
    replays the log from the place that the checkpoint names. A record counts
    only if its checksum, its sequence number and its epoch are correct. The
    first record that is not correct is the end of the log. All flushed
-   records are before it, because the log has no gaps.
+   records are before it, because the log has no gaps. After a kill, the end
+   of the log can be in the cache of the host only. So the disk flushes it
+   before the guest reads: what a guest finds at its start stays.
 3. *Old records never come back.* The content after the end of the log can be
    from a session that the crash made void. Each session has a random epoch,
    and its first record names the epoch before it. So a record of a void
@@ -159,7 +189,11 @@ also joins clusters whose data is in many small records.
    durable. The disk makes its files in advance, in groups, and makes their
    names durable before it writes to them (`opfs.ts`). It never removes or
    renames a file.
-7. *The directory keeps its owner.* Chromium also notes without a sync which
+7. *A disk is current only when it is complete.* A format and an import make
+   all files, the content and the names durable. Then one write to `current`
+   makes them the disk. The old directory goes only after the second slot is
+   durable.
+8. *The directory keeps its owner.* Chromium also notes without a sync which
    directory belongs to a new origin. If a power cut loses this note, the next
    start of the browser deletes the directory with all of its files. The
    record of a storage bucket is durable before the bucket is open, so the
@@ -185,12 +219,14 @@ no disk.
 
 ## A full host
 
-`reserve` takes space of 2.25 segments. When the host is full, the guest can
+`reserve` takes space of two segments and the buffers of the log and the
+collector (2.25 segments of the usual size), and of two checkpoints. When the host is full, the guest can
 use one part of it, and the page gets the report `low`. The rest is only for
 the disk: it needs space to write the end of the log and a checkpoint before
 it can give garbage back. If nothing more can be given back, the page gets
 `stalled`, and the writes of the guest wait. The disk tries again each second,
-and at once after `retry()`. Reads continue to work.
+and at once after `retry()`. Reads continue to work, and so do an export and
+a machine snapshot: they get the space that is only for the disk.
 
 ## Limits
 
@@ -214,6 +250,7 @@ and at once after `retry()`. Reads continue to work.
   not on the medium (the files took 255 MiB).
 * An error of the medium that is not a full host stops all writes. The data
   that is already durable stays readable.
+* A restore needs space for the old disk and the new one at the same time.
 * If both checkpoints are damaged, the disk does not open. There is no repair
   program.
 
@@ -228,8 +265,8 @@ writes the commands that remove them to `undo.sh` in its directory.
 
 | Command | What it does |
 |---|---|
-| `node --test test/*.test.ts` | unit tests, some seconds |
-| `node test/sim.ts --cases 3000` | the simulator: random work, with a kill or a power cut at a random call, also during recovery |
+| `node --test test/*.test.ts` | unit tests, some seconds. `home.test.ts` stops a restore and a removal at each call |
+| `node test/sim.ts --cases 3000` | the simulator: random work, with a kill or a power cut at a random call, also during recovery; then the same with small changes of one block at the same time |
 | `SEEDS=1000 node --test test/copy.test.ts` | more exports during writes, compared block by block |
 | `node test/plant.ts` | puts known faults into a copy of the sources; the tests must find each one |
 | `node test/sim-opfs-disk.ts --names real` | the same model with the `OpfsDisk` of unkernel |
@@ -242,7 +279,7 @@ writes the commands that remove them to `undo.sh` in its directory.
 | `node bench/replay.ts TRACE --disk seglog,opfs` | runs the record against the two disks |
 | `node bench/codec.ts FILES` | the speed of the codec |
 
-`test/fixtures/v1.json` has the bytes of a disk of version 1, and of 30
+`test/fixtures/v1.json` has the bytes of a disk of version 1, and of 29
 variants: damage, and parts of a newer program. This file never changes. A
 new version of the format gets a new file, and both must pass.
 

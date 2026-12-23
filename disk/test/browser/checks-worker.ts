@@ -7,7 +7,7 @@ import type { Backend } from "../../src/backend.ts";
 import { SegDevice } from "../../src/device.ts";
 import { SegDisk } from "../../src/disk.ts";
 import { segName } from "../../src/format.ts";
-import { openDisk, removeDisk, stageImport, switchDisk } from "../../src/home.ts";
+import { openDisk, removeDisks, stageImport, switchDisk } from "../../src/home.ts";
 import { exportDisk, importDisk } from "../../src/image.ts";
 import { openFiles, opfsFiles, opfsHome } from "../../src/opfs.ts";
 import { diskDir, diskHome, listMachines, removeMachine } from "../../src/place.ts";
@@ -259,7 +259,7 @@ const checks: Record<string, () => Promise<unknown>> = {
 		await expect(e, 7, 0, 64);
 		await e.stop();
 		// A machine that runs is not removed, and its disk goes on.
-		must(await removeMachine("b").then(() => null, (x) => x.name) === "DiskInUseError", "removed a disk in use");
+		must(await removeMachine("b", 100).then(() => null, (x) => x.name) === "DiskInUseError", "removed a disk in use");
 		await expect(b, 8, 0, 64);
 		await b.stop();
 		await removeMachine("b");
@@ -297,7 +297,7 @@ const checks: Record<string, () => Promise<unknown>> = {
 		await expect(c, 5, 0, 64);
 		for (let i = 0; (await home.dirs()).length > 1; i++, await sleep(20)) must(i < 100, "the unused import stays");
 		await c.stop();
-		await removeDisk(home, ref);
+		await removeDisks([{ home, ref }]);
 		must(!(await home.dirs()).length && !(await home.top.list()).length, "files after a removal");
 	},
 

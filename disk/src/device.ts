@@ -98,8 +98,8 @@ export class SegDevice {
 	}
 
 	snapshotSeal(): { state: DeviceState; done: Promise<void> } {
-		this.disk.seal();
-		return { state: this.snapshotState(), done: Promise.resolve() };
+		const { done } = this.disk.sealLater();
+		return { state: this.snapshotState(), done };
 	}
 
 	// --- housekeeping --------------------------------------------------------------

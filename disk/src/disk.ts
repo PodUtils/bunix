@@ -418,6 +418,17 @@ export class SegDisk {
 		return this.point;
 	}
 
+	/** The same for a full host: `done` settles when the writes are durable, with the space of the reserve. */
+	sealLater(): { point: Point; done: Promise<void> } {
+		try {
+			return { point: this.seal(), done: Promise.resolve() };
+		} catch (e) {
+			if (!isFull(e)) throw e;
+		}
+		this.#sealed = true;
+		return { point: this.point, done: this.keeper.urgent(() => this.store.flushLog()) };
+	}
+
 	// --- housekeeping and the end ----------------------------------------------------
 
 	/** See Keeper.maintain(). */

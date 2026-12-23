@@ -7,7 +7,7 @@ import { test } from "node:test";
 import type { Home } from "../src/backend.ts";
 import { Codec } from "../src/codec.ts";
 import type { DiskOptions, SegDisk } from "../src/disk.ts";
-import { dropImport, openDisk, removeDisk, stageImport, switchDisk, type DiskSpec } from "../src/home.ts";
+import { dropImport, openDisk, removeDisks, stageImport, switchDisk, type DiskSpec } from "../src/home.ts";
 import { exportDisk } from "../src/image.ts";
 import { checkImage } from "../src/pack.ts";
 import { SLOT } from "../src/slots.ts";
@@ -114,7 +114,7 @@ test("a removal: the disk, or no disk, after a stop at each call", async () => {
 		const m = await machine(500);
 		await m.disk.stop();
 		return m;
-	}, ({ home }) => removeDisk(home, REF, 0), async (dir, done, cut) => {
+	}, ({ home }) => removeDisks([{ home, ref: REF }], 0), async (dir, done, cut) => {
 		const got = await openDisk(dir.home(), SPEC, OPTS).then(({ disk }) => contents(disk), (e) => e.name);
 		assert.ok(got === "NoDiskError" || !done && got === content, `${cut}: ${got}`);
 	});
@@ -220,7 +220,7 @@ test("the reference of a newer program, and a damaged one", async (t) => {
 			return;
 		}
 		// The user can still remove it.
-		await removeDisk(home, REF, 0);
+		await removeDisks([{ home, ref: REF }], 0);
 		assert.deepEqual(dir.dump(), {});
 	});
 });
@@ -233,11 +233,23 @@ test("only a page that wants a new disk gets one, and only its machine gets it",
 	await disk.write(0, [dataOf(1, 0, 1)]);
 	assert.equal(disk.name, "m/main");
 	await assert.rejects(openDisk(home, SPEC, OPTS), { name: "DiskInUseError" });
-	await assert.rejects(removeDisk(home, REF, 0), { name: "DiskInUseError" });
+	await assert.rejects(removeDisks([{ home, ref: REF }], 0), { name: "DiskInUseError" });
 	await disk.stop();
 	dir.changes = 0;
 	await assert.rejects(openDisk(home, { ...SPEC, machine: "b", create: true }, OPTS), { name: "WrongMachineError" });
 	assert.equal(dir.changes, 0);
 	assert.equal((await openDisk(home, { ...SPEC, create: true }, OPTS)).fresh, false);
 	for (const machine of ["", "A", "../a", "a/b", "a".repeat(65)]) await assert.rejects(openDisk(home, { ...SPEC, machine }, OPTS), TypeError);
+});
+
+test("a machine with a disk in use keeps all of its disks", async () => {
+	const a = await machine(1), b = await machine(500), refs = [a, b].map(({ home }) => ({ home, ref: REF })), content = await contents(a.disk);
+	await a.disk.stop();
+	await assert.rejects(removeDisks(refs, 0), { name: "DiskInUseError" });
+	const again = await openDisk(a.home, SPEC, OPTS);
+	assert.equal(await contents(again.disk), content);
+	await again.disk.stop();
+	await b.disk.stop();
+	await removeDisks(refs, 0);
+	assert.deepEqual([a.dir.dump(), b.dir.dump()], [{}, {}]);
 });

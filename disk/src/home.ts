@@ -221,17 +221,18 @@ export async function dropImport(home: Home, dir: string): Promise<void> {
 }
 
 /**
- * Remove a disk of each version, complete or not. A DiskInUseError changes
- * nothing. After the first step there is no disk, also if the removal of the
- * files does not end. Files that stay are an error.
+ * Remove disks of each version, complete or not: all, or none if one of them
+ * is in use (a DiskInUseError). After the first step there is no disk, also
+ * if the removal of the files does not end. Files that stay are an error.
  */
-export async function removeDisk(home: Home, r: DiskRef, waitMs?: number): Promise<void> {
-	const cur = await Current.open(home, labelOf(r), { waitMs, over: "all" });
+export async function removeDisks(all: { home: Home; ref: DiskRef }[], waitMs?: number): Promise<void> {
+	const open: Current[] = [];
 	try {
-		cur.set(null);
-		await cur.clean((e) => { throw e; });
+		for (const { home, ref } of all) open.push(await Current.open(home, labelOf(ref), { waitMs, over: "all" }));
+		for (const cur of open) cur.set(null);
+		for (const cur of open) await cur.clean((e) => { throw e; });
 	} finally {
-		cur.close();
+		for (const cur of open) cur.close();
 	}
-	await home.top.remove(CURRENT);
+	for (const { home } of all) await home.top.remove(CURRENT);
 }

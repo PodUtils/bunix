@@ -40,7 +40,8 @@ await disk.retry();                              // the user made space on the h
 A disk belongs to a machine. The id of the machine and the name of the disk
 (`main` if nothing else is given) are the directory, the lock and the name of
 the channel, so one site can have many machines. `listMachines()` and
-`removeMachine(id)` are in `src/place.ts`. The page gives `create: true` only
+`removeMachine(id)` are in `src/place.ts`; a machine with an open disk is not
+removed. The page gives `create: true` only
 for a new machine. An open never makes a disk without it.
 
 A backup takes the place of a disk in two steps, in a worker of the page:
@@ -221,8 +222,8 @@ use one part of it, and the page gets the report `low`. The rest is only for
 the disk: it needs space to write the end of the log and a checkpoint before
 it can give garbage back. If nothing more can be given back, the page gets
 `stalled`, and the writes of the guest wait. The disk tries again each second,
-and at once after `retry()`. Reads continue to work, and so does an export: it
-gets the space that is only for the disk.
+and at once after `retry()`. Reads continue to work, and so do an export and
+a machine snapshot: they get the space that is only for the disk.
 
 ## Limits
 

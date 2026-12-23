@@ -16,7 +16,7 @@
 
 import { NoDiskError, errorName, type Home } from "./backend.ts";
 import { CURRENT } from "./format.ts";
-import { removeDisk } from "./home.ts";
+import { removeDisks } from "./home.ts";
 import { checkName, labelOf, type DiskRef } from "./machine.ts";
 import { opfsHome, type OpfsOptions } from "./opfs.ts";
 
@@ -106,20 +106,23 @@ export async function listMachines(): Promise<string[]> {
 	return [...ids].sort();
 }
 
-/** Remove a machine with all of its files. An open disk is a DiskInUseError, and then nothing is removed. Only in a worker. */
-export async function removeMachine(machine: string): Promise<void> {
+/** Remove a machine with all of its files. If one of its disks is open, that is a DiskInUseError, and nothing is removed. Only in a worker. */
+export async function removeMachine(machine: string, waitMs?: number): Promise<void> {
 	checkName(machine);
+	const found: { home: Home; ref: DiskRef }[] = [], dirs: FileSystemDirectoryHandle[] = [];
 	for (const { root } of await roots()) {
 		const all = await find(root, MACHINES), disks = all && await find(all, `${machine}/disks`);
-		// First, no disk is complete. So a removal that stops in the middle leaves nothing that looks like a machine.
-		if (disks) for await (const [name] of disks as unknown as AsyncIterable<[string]>) {
-			const dir = await find(disks, name, CURRENT);
-			if (dir) await removeDisk(opfsHome(dir, { flushWorker: false }), { machine, disk: name });
+		if (all) dirs.push(all);
+		if (disks) for await (const [disk] of disks as unknown as AsyncIterable<[string]>) {
+			const dir = await find(disks, disk, CURRENT);
+			if (dir) found.push({ home: opfsHome(dir, { flushWorker: false }), ref: { machine, disk } });
 		}
-		await all?.removeEntry(machine, { recursive: true }).catch((e) => {
-			if (errorName(e) !== "NotFoundError") throw e;
-		});
 	}
+	// First, no disk is complete. So a removal that stops in the middle leaves nothing that looks like a machine.
+	await removeDisks(found, waitMs);
+	for (const all of dirs) await all.removeEntry(machine, { recursive: true }).catch((e) => {
+		if (errorName(e) !== "NotFoundError") throw e;
+	});
 }
 
 /** Ask the browser to keep the disks when the host has little space. Only a page can call this. */

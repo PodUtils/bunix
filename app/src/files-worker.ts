@@ -38,7 +38,7 @@ export type FilesOrder =
 	 * Make the machine `to` for a file that stays where it is: only its index
 	 * is read, and its image if `only` (in-place.ts).
 	 */
-	| { t: "place"; file: FileSystemFileHandle; to: MachineId; image: Named; only: boolean; codec: ArrayBuffer }
+	| { t: "place"; file: File; to: MachineId; image: Named; only: boolean; codec: ArrayBuffer }
 	/**
 	 * Read all of the file, and write its image and its disk for the machine
 	 * `to`, which the page has made. `image` is from a release of the site, or
@@ -127,7 +127,8 @@ async function write(o: FilesOrder & { t: "write" }): Promise<{ complete: boolea
 }
 
 async function place(o: FilesOrder & { t: "place" }): Promise<{ complete: boolean }> {
-	const { to, image } = o, base = await openBase(o.file), ref = diskRef(to), file = await o.file.getFile(), { sections } = await readEnvelope(file);
+	// One version of the file for all: the one that the user said yes to.
+	const { to, image, file } = o, base = await openBase(file), ref = diskRef(to), { sections } = await readEnvelope(file);
 	if (imageOf(base.head.identity) !== image.digest || o.only && !sections.image) throw new CodedError("disk-other", "the disk in the file lies on another image");
 	const complete = o.only && await writeImage(sectionOf(file, sections.image!), image, true, o.codec, progress(sections.image!.bytes));
 	const { disk } = await LayerDisk.open(await diskHome(ref, { create: true }), { ...ref, create: true, size: 0 }, base);
@@ -158,7 +159,7 @@ async function unfold(o: FilesOrder & { t: "unfold" }): Promise<FilesAnswer["unf
 	// Only the disk itself says which image it lies on.
 	if (imageOf(s.index.disk.identity) !== image.digest) throw new CodedError("disk-other", "the disk lies on another image than the copy says");
 	await switchDisk(home, ref, s.dir);
-	return { about: readAbout(s.index.about), saved: s.index.saved, older: s.older };
+	return { about: readAbout(s.index.about), saved: s.index.saved, older: s.older || s.lost };
 }
 let say: ((done: number) => void) | null = null;
 

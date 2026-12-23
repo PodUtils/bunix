@@ -27,8 +27,8 @@ export interface StorageChoice {
 	folders?: FolderChoice[];
 }
 
-/** Which handle: the file of the base, the folder of the copy, or a folder by its id. */
-export type HandleName = "base" | "copy" | `folder/${string}`;
+/** Which handle: the file of the base, or a folder for the copy or for Linux by the id of its choice. */
+export type HandleName = "base" | `copy/${string}` | `folder/${string}`;
 export type Handle = FileSystemFileHandle | FileSystemDirectoryHandle;
 
 // --- the orders of the page for the worker of the kernel ----------------------------------

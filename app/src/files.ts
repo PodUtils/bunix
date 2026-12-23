@@ -144,7 +144,7 @@ async function take(app: App, i: Import): Promise<boolean> {
 	const record = await app.machines.create({ id, release, system, memoryMiB: memoryOf(machine.memoryMiB), parent: { machine: machine.id, saved } });
 	try {
 		if (i.place) {
-			const { complete } = await onFiles(app.base, { t: "place", file: i.place, to: id, image, only: own || !near, codec }, tell, stop);
+			const { complete } = await onFiles(app.base, { t: "place", file, to: id, image, only: own || !near, codec }, tell, stop);
 			if (!complete && !near) throw new CodedError("disk-in-use", "another machine writes this image, and the site does not have it");
 			await keepHandle(id, "base", i.place);
 			await app.machines.made({ ...record, storage: { base: { name: file.name, whole: !!sections.image } } });

@@ -185,6 +185,7 @@ export class LayerDisk implements Source {
 		// While the first header is on its way, it names the file that the disk was opened with.
 		if (this.#first ? base.id !== this.#base.id : base.id !== old && base.id !== next) throw new OtherBaseError(`${this.name}: the file is ${base.id}, not ${old}`);
 		this.#base = base;
+		this.#without = false;
 		// A save stopped at the step that replaces the file. Now it is known which of the two is there.
 		if (next && !this.#first) {
 			await this.#setHead({ base: base.id, next: null });
@@ -404,18 +405,17 @@ export class LayerDisk implements Source {
 			await this.#setHead({ next: id });
 			this.#replacing = true;
 			this.#shut();
-			let base: Base;
 			try {
-				base = await place();
+				const base = await place();
 				if (base.id !== id) throw new OtherBaseError(`${this.name}: the new file is ${base.id}, not ${id}`);
+				this.#base = base;
+				await this.#setHead({ base: id, next: null });
 			} catch (e) {
 				// The bits stay right for both files until attach().
 				this.#replacing = false;
 				if (!this.#closed) this.#onLost(e as Error);
 				throw e;
 			}
-			this.#base = base;
-			await this.#setHead({ base: id, next: null });
 			this.#all = this.#replacing = false;
 			this.#open();
 			await this.#drop(this.#since);

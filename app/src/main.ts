@@ -363,7 +363,7 @@ export class App {
 	async newPlace(): Promise<void> {
 		const file = await pickSaved(), { record } = this;
 		if (!file || !record || !("getFile" in file)) return;
-		await this.storage.setBase(file);
+		await this.storage.setBase(record, file);
 		await this.start();
 	}
 

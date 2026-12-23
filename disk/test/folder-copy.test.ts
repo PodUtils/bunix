@@ -67,12 +67,12 @@ async function all(d: SegDisk): Promise<Uint8Array> {
 }
 
 /** The disk that another PC gets from the folder. */
-async function restore(user: UserDir): Promise<{ d: SegDisk; index: CopyIndex }> {
+async function restore(user: UserDir): Promise<{ d: SegDisk; index: CopyIndex; lost: boolean }> {
 	const dir = new ModelDir(), s = await stageCopy(dir.home(), NEW, user);
 	await switchDisk(dir.home(), NEW, s.dir);
 	// The names and the content are durable: a power cut after the restore changes nothing.
 	dir.powerCut(random(1));
-	return { d: await open(dir, NEW), index: s.index };
+	return { d: await open(dir, NEW), index: s.index, lost: s.lost };
 }
 
 /** Random work of a guest on a disk and on a flat copy. */
@@ -249,7 +249,7 @@ test("other files, another disk and another writer in the folder", async () => {
 	old.files = new Map([...user.files].filter(([n]) => n !== `index-${"ba"[(user.files.size, 0)]}.json`));
 	await restore(old);
 	await assert.rejects(updateCopy(user, other, { about: 0, replace: "another one" }), { name: "OtherCopyError", disk: d.super.id });
-	await updateCopy(user, other, { about: 0, replace: d.super.id });
+	assert.equal((await updateCopy(user, other, { about: 0, replace: d.super.id })).left, false);
 	assert.deepEqual((await copiesIn(user)).map((x) => x.disk.id), [other.super.id], "nothing of the other disk is left");
 	await updateCopy(user, other, { about: 1 });
 	// The yes was for one disk and one time.
@@ -376,4 +376,73 @@ test("a file with the name of an index that is not ours stops the copy, and noth
 	const before = new Map(user.files);
 	await assert.rejects(updateCopy(user, d, { about: 0 }), { name: "ForeignFileError" });
 	assert.deepEqual(user.files, before);
+});
+
+test("the copy of another disk is replaced with care: it opens until the drive has the new one", async (t) => {
+	const { d: a } = await make(), { d: b } = await make(), user = new TimedDir(), ga = guest(random(18)), gb = guest(random(19));
+	t.mock.method(Date, "now", () => user.now);
+	await ga.work(a, 40);
+	await gb.work(b, 40);
+	await updateCopy(user, a, { about: "A" });
+	const durable = new Map(user.files), o = { replace: a.super.id, leave: true };
+	user.now += 100_000;
+	assert.equal((await updateCopy(user, b, { about: "B1", ...o })).left, true);
+	user.now += 5000;
+	assert.equal((await updateCopy(user, b, { about: "B2", ...o })).left, true, "still too soon");
+	assert.ok(same(await all((await restore(user)).d), gb.flat), "the new one is the newest");
+	// The stick is pulled out now: what was removed is gone, and what is new has only its length.
+	const pulled = new MemoryDir();
+	for (const [n, x] of user.files) pulled.files.set(n, durable.has(n) ? x : new Uint8Array(x.length));
+	const back = await restore(pulled);
+	assert.deepEqual([back.index.about, same(await all(back.d), ga.flat)], ["A", true]);
+	user.now += 100_000;
+	assert.equal((await updateCopy(user, b, { about: "B3", ...o })).left, false);
+	assert.deepEqual((await copiesIn(user)).map((x) => x.disk.id), [b.super.id, b.super.id]);
+	const mark = [...durable.keys()].find((n) => n.startsWith("ckpt"))!.split("-")[1]!;
+	assert.ok(![...user.files.keys()].some((n) => n.includes(mark)), "no file of the other disk is left");
+	await assert.rejects(updateCopy(user, a, { about: "A again" }), { name: "OtherCopyError" });
+});
+
+test("one index cannot be read for a moment: nothing is removed, and its state still opens", async (t) => {
+	const { d } = await make(), user = new TimedDir(), g = guest(random(20)), states: Uint8Array[] = [];
+	t.mock.method(Date, "now", () => user.now);
+	for (let i = 0; i < 3; i++) {
+		await g.work(d, 40);
+		user.now += 100_000;
+		await updateCopy(user, d, { about: i });
+		states.push(g.flat.slice());
+	}
+	await g.work(d, 40);
+	user.now += 100_000;
+	const list = user.list.bind(user), size = user.size.bind(user), old = (await copiesIn(user))[0]!;
+	// Only during the clean-up.
+	user.list = async () => {
+		const x = await list();
+		user.size = async (n) => { if (n.startsWith("index")) { user.size = size; throw Object.assign(new Error("busy"), { name: "NotReadableError" }); } return size(n); };
+		return x;
+	};
+	await updateCopy(user, d, { about: 3 });
+	Object.assign(user, { list, size });
+	for (const p of old.segments.flatMap((s) => s.pieces)) assert.ok(user.files.has(p.file), p.file);
+	// An index of zeros: nobody knows what it named, and the user hears of it.
+	const [newest] = await copiesIn(user), name = [...user.files].find(([n, b]) => n.startsWith("index") && new TextDecoder().decode(b).includes(`"seq":${newest!.seq},`))![0];
+	user.files.set(name, new Uint8Array(user.files.get(name)!.length));
+	const x = await restore(user);
+	assert.deepEqual([x.index.about, x.lost, same(await all(x.d), states[2]!)], [2, true, true]);
+});
+
+test("a time that the browser does not tell counts as new", async (t) => {
+	const { d } = await make(), user = new TimedDir(), g = guest(random(21));
+	t.mock.method(Date, "now", () => user.now);
+	const time = user.time.bind(user);
+	user.time = async (n) => (n.startsWith("index") ? null : time(n));
+	await g.work(d, 40);
+	await updateCopy(user, d, { about: "first" });
+	const flat = g.flat.slice(), first = new Map(user.files);
+	for (let i = 0; i < 3; i++) {
+		await g.work(d, 10);
+		await updateCopy(user, d, { about: i });
+	}
+	for (const n of [...user.files.keys()]) if (!first.has(n)) user.files.set(n, new Uint8Array(user.files.get(n)!.length));
+	assert.ok(same(await all((await restore(user)).d), flat));
 });

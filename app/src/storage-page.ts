@@ -19,7 +19,7 @@ type DirHandle = FileSystemDirectoryHandle;
 
 /** Something that waits for a click of the user, because the browser asks for a permission only then. */
 export interface Waiting {
-	what: HandleName;
+	what: "base" | "copy" | `folder/${string}`;
 	name: string;
 	handle: FileHandle | DirHandle;
 	write: boolean;
@@ -55,7 +55,7 @@ export class StoragePage extends EventTarget {
 	 */
 	#order: StorageOrder | null = null;
 	/** The user says that the machine runs from this file now. It is kept only after the worker has compared it. */
-	#trial: FileHandle | null = null;
+	#trial: { id: string; file: FileHandle } | null = null;
 
 	constructor(machines: Machines) {
 		super();
@@ -83,7 +83,7 @@ export class StoragePage extends EventTarget {
 			this.dispatchEvent(new CustomEvent("note", { detail: n }));
 		});
 		s.addEventListener("state", (e) => {
-			const file = this.#trial, state = (e as CustomEvent<string>).detail;
+			const file = this.#trial && this.#order?.base, state = (e as CustomEvent<string>).detail;
 			// Not "gone": the start with the new file ends the session before it.
 			if (this.session !== s || !file || !["running", "failed"].includes(state)) return;
 			this.#trial = null;
@@ -116,16 +116,18 @@ export class StoragePage extends EventTarget {
 	 */
 	async order(r: MachineRecord, release: Release): Promise<StorageOrder> {
 		const c = r.storage ?? {}, p = release.systems[r.system]!, waiting: Waiting[] = [];
-		const get = async <T extends FileHandle | DirHandle>(what: HandleName, name: string, write: boolean): Promise<T | null> => {
-			const handle = await handleOf<T>(r.id, what);
+		const get = async <T extends FileHandle | DirHandle>(what: Waiting["what"], name: string, write: boolean, key: HandleName = what as HandleName): Promise<T | null> => {
+			const handle = await handleOf<T>(r.id, key);
 			if (!handle || await allowed(handle, write)) return handle;
 			waiting.push({ what, name, handle, write, ...(what === "copy" ? { id: c.copy!.id } : {}) });
 			return null;
 		};
-		const base = c.base ? this.#trial ?? await get<FileHandle>("base", c.base.name, false) : null, copy = c.copy ? await get<DirHandle>("copy", c.copy.folder, true) : null;
+		const trial = this.#trial?.id === r.id ? this.#trial.file : null, base = c.base ? trial ?? await get<FileHandle>("base", c.base.name, false) : null, copy = c.copy ? await get<DirHandle>("copy", c.copy.folder, true, `copy/${c.copy.id}`) : null;
 		const folders = [];
 		for (const f of canFolders(release, r.system) ? c.folders ?? [] : []) folders.push({ ...f, dir: await get<DirHandle>(`folder/${f.id}`, f.name, !f.readOnly) });
 		this.waiting = waiting;
+		// The browser does not know the folder any more.
+		if (c.copy && !copy && !waiting.some((w) => w.what === "copy")) this.notes.set("copy", { t: "storage", what: "copy", to: c.copy.id, state: "failed", saved: null, error: { name: "NotFoundError", message: "no handle" } });
 		this.#changed();
 		if (c.base && !base) throw new CodedError(waiting.some((w) => w.what === "base") ? "disk-ask" : "disk-away", c.base.name);
 		return this.#order = {
@@ -204,8 +206,8 @@ export class StoragePage extends EventTarget {
 	// --- the file that the machine runs from -----------------------------------------------------
 
 	/** The user picked the file at its new place. It is compared at the start, or now if Linux waits for it, and only then it counts. */
-	async setBase(file: FileHandle): Promise<void> {
-		if (!this.session?.machine) return void (this.#trial = file);
+	async setBase(r: MachineRecord, file: FileHandle): Promise<void> {
+		if (!this.session?.machine) return void (this.#trial = { id: r.id, file });
 		await this.#ask("storage-base", file);
 		await this.#accept(file);
 	}
@@ -262,8 +264,11 @@ export class StoragePage extends EventTarget {
 		const id = newId().slice(0, 12);
 		// The folder before waits for nothing any more.
 		this.waiting = this.waiting.filter((w) => w.what !== "copy");
-		await keepHandle(this.record!.id, "copy", dir);
+		// The handle first, under its own name: a tab that ends between the two steps still has the folder before.
+		const old = this.choice.copy;
+		await keepHandle(this.record!.id, `copy/${id}`, dir);
 		await this.#save({ copy: { id, folder: dir.name, saved: null } });
+		if (old) await dropHandle(this.record!.id, `copy/${old.id}`);
 		this.notes.delete("copy");
 		await this.#copyTo(id, dir);
 	}
@@ -277,9 +282,10 @@ export class StoragePage extends EventTarget {
 	/** Make no more copies. The one in the folder stays. */
 	async dropCopy(): Promise<void> {
 		this.waiting = this.waiting.filter((w) => w.what !== "copy");
+		const old = this.choice.copy;
 		await this.#copyTo("", null);
 		await this.#save({ copy: null });
-		await dropHandle(this.record!.id, "copy");
+		if (old) await dropHandle(this.record!.id, `copy/${old.id}`);
 		this.notes.delete("copy");
 	}
 

@@ -283,19 +283,21 @@ export class MachineStorage {
 		// The end of an update to the folder before is of no use, and says nothing about this one.
 		this.#copyEnds.abort(new CodedError("save-cancelled", "another folder"));
 		const { signal } = this.#copyEnds = new AbortController(), known: Known = new Map(), pause = () => new Promise<void>((f) => setTimeout(f, 5));
-		let yes = o?.replace;
 		const old = this.#copy;
+		let yes = o?.replace;
 		this.#copy = o && new CopyKeeper(async () => {
 			// It can be in its last step.
 			await old?.ended;
 			signal.throwIfAborted();
-			const t0 = performance.now(), say = (n: Omit<Note & { what: "copy" }, "what" | "to">) => { if (!signal.aborted) this.#say({ what: "copy", to: o.id, ...n }); }, replace = yes;
-			yes = undefined;
+			const t0 = performance.now(), say = (n: Omit<Note & { what: "copy" }, "what" | "to">) => { if (!signal.aborted) this.#say({ what: "copy", to: o.id, ...n }); };
 			say({ state: "works", saved: null });
 			try {
 				const dir = await o.dir.getDirectoryHandle(copyFolder(this.#machine), { create: true });
-				const r = await this.#busy(() => updateCopy(userDir(dir), this.#top, { about: o.about, replace, known, pause, signal }));
+				const r = await this.#busy(() => updateCopy(userDir(dir), this.#top, { about: o.about, replace: yes, leave: true, known, pause, signal }));
+				// The yes was for what is there now.
+				if (!r.left) yes = undefined;
 				say({ state: "done", saved: r.saved, bytes: r.bytes, ms: Math.round(performance.now() - t0) });
+				return r.left;
 			} catch (e) {
 				say({ state: "failed", saved: null, error: plain(e), ...(e instanceof OtherCopyError ? { disk: e.disk } : {}) });
 				throw e;
@@ -331,7 +333,10 @@ export class MachineStorage {
 				this.#setCopy(o);
 				if (o) void this.#copy!.now().catch(() => {});
 			},
-			"storage-copy-now": async () => this.#copy?.now(),
+			"storage-copy-now": async () => {
+				if (!this.#copy) throw new CodedError("disk-away", "no folder for the copy");
+				await this.#copy.now();
+			},
 			"storage-folder": (o) => this.#addFolder(o),
 			"storage-folder-off": (id) => this.#dropFolder(id),
 			"storage-sync": async () => {

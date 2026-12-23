@@ -18,7 +18,7 @@ export const COPY_TIMES: CopyTimes = { quiet: 20_000, least: 60_000, most: 10 * 
 
 export class CopyKeeper {
 	readonly #times: CopyTimes;
-	readonly #run: () => Promise<void>;
+	readonly #run: () => Promise<boolean | void>;
 	/** Counts the writes of the guest. */
 	readonly #writes: () => number;
 	readonly #now: () => number;
@@ -33,7 +33,8 @@ export class CopyKeeper {
 	/** Counts the updates that began. */
 	#runs = 0;
 
-	constructor(run: () => Promise<void>, writes: () => number, times: Partial<CopyTimes> = {}, now: () => number = () => performance.now()) {
+	/** `run` gives true if it wants to run once more, some time later. */
+	constructor(run: () => Promise<boolean | void>, writes: () => number, times: Partial<CopyTimes> = {}, now: () => number = () => performance.now()) {
 		this.#run = run;
 		this.#writes = writes;
 		this.#times = { ...COPY_TIMES, ...times };
@@ -73,8 +74,7 @@ export class CopyKeeper {
 			this.#runs++;
 			this.#busy = true;
 			try {
-				await this.#run();
-				this.#copied = n;
+				this.#copied = await this.#run() ? -1 : n;
 				this.#dirtySince = 0;
 				this.#last = this.#now();
 			} catch (e) {

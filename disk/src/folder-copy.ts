@@ -89,6 +89,8 @@ export interface CopyReport {
 	files: number;
 	all: number;
 	saved: number;
+	/** The state of another disk is still there (UpdateOptions.leave). */
+	left: boolean;
 }
 
 /** The folder has the copy of another disk. It is replaced only if the user says so, and `disk` says which one. */
@@ -225,6 +227,8 @@ export interface UpdateOptions {
 	about: unknown;
 	/** Take the place of the copy of the disk with this id. */
 	replace?: string;
+	/** Leave the state of that disk there for now, because the drive can still lose the new one. The next update that comes some time later, with the same `replace`, removes it. */
+	leave?: boolean;
 	known?: Known;
 	pause?: () => Promise<void>;
 	signal?: AbortSignal;
@@ -256,7 +260,8 @@ export async function updateCopy(dir: UserDir, d: SegDisk, o: UpdateOptions): Pr
 	let last = false;
 	/** Whether the folder has this file with the right content. `again`: read it, whatever is known. */
 	const isGood = async (p: Part, again = false): Promise<boolean> => {
-		if (good.has(p.file)) return true;
+		const key = `${p.file} ${p.bytes} ${p.hash}`;
+		if (good.has(key)) return true;
 		const time = await dir.time?.(p.file) ?? null;
 		if (again || time === null || known?.get(p.file) !== time || await dir.size(p.file) !== p.bytes) {
 			try {
@@ -270,13 +275,13 @@ export async function updateCopy(dir: UserDir, d: SegDisk, o: UpdateOptions): Pr
 			}
 			if (time !== null) known?.set(p.file, time);
 		}
-		good.add(p.file);
+		good.add(key);
 		return true;
 	}, isWhole = async (x: CopyIndex): Promise<boolean> => {
-		// What only this state has is always read: the other state goes when this one is good.
+		// What only this state has is read again if the other state can go: then this is the only good one.
 		const others = new Set(states.filter((s) => s.index !== x).flatMap((s) => partsOf(s.index).map((p) => p.file)));
 		let ok = true;
-		for (const p of partsOf(x)) ok = await isGood(p, !others.has(p.file)) && ok;
+		for (const p of partsOf(x)) ok = await isGood(p, states.length > 1 && !others.has(p.file)) && ok;
 		return ok;
 	}, before = onWay.get(dir), me = { seq: 0, at: "" };
 	try {
@@ -287,7 +292,7 @@ export async function updateCopy(dir: UserDir, d: SegDisk, o: UpdateOptions): Pr
 			if (stays && !await isNew(dir, stays)) break;
 			if (await isWhole(s.index)) stays = s;
 		}
-		const have = new Map((mine?.disk.line === line ? mine.segments : []).filter((s) => s.pieces.every((p) => good.has(p.file))).map((s) => [`${s.n} ${s.born}`, s]));
+		const have = new Map((mine?.disk.line === line ? mine.segments : []).filter((s) => s.pieces.every((p) => good.has(`${p.file} ${p.to - p.from} ${p.hash}`))).map((s) => [`${s.n} ${s.born}`, s]));
 		const segments: Segment[] = [], work: { s: Segment; from: number; to: number }[] = [];
 		for (const { n, born, used } of table) {
 			const s: Segment = { n, born, pieces: [...have.get(`${n} ${born}`)?.pieces ?? []] };
@@ -332,11 +337,11 @@ export async function updateCopy(dir: UserDir, d: SegDisk, o: UpdateOptions): Pr
 		last = true;
 		await dir.write(at.name, one(index));
 		if (!same(index, (await readSlot(dir, at.name)).raw)) throw damaged(`${at.name} did not come to the drive`);
-		// The new state is proven, and what is left of a disk that the user gave up can go.
-		if (stays?.index && stays.index.disk.id !== id) await dir.remove(stays.name).catch(() => {});
+		const other = !!stays?.index && stays.index.disk.id !== id;
+		if (other && !o.leave) await dir.remove(stays!.name).catch(() => {});
 		await clean(dir, mark, seq).catch(() => {});
 		for (const x of others) await clean(dir, await markOf(x.disk.id), Infinity).catch(() => {});
-		return { bytes: bytes + index.length, files: work.length + 2, all: bytesOf(next), saved };
+		return { bytes: bytes + index.length, files: work.length + 2, all: bytesOf(next), saved, left: other && !!o.leave };
 	} catch (e) {
 		known?.clear();
 		// Before the index, nobody can need the new files. A drive that is away keeps them, and the next update removes them.
@@ -357,14 +362,18 @@ const markOf = async (id: string): Promise<string> => (await hashOf(enc.encode(i
 
 /** The drive can still lose this state if it is pulled out now. */
 async function isNew(dir: UserDir, s: Slot): Promise<boolean> {
-	const time = await dir.time?.(s.name) ?? null;
-	return time !== null && Math.abs(Date.now() - time) < SETTLED;
+	if (!dir.time) return false;
+	const time = await dir.time(s.name);
+	return time === null || Math.abs(Date.now() - time) < SETTLED;
 }
 
 /** Remove the files with this mark, of updates before `seq`, that no state names. Later ones can be the work of another writer. */
 async function clean(dir: UserDir, mark: string, seq: number): Promise<void> {
 	// The states after the list: what a new one names is not in the list, or it is named.
-	const list = await dir.list(), names = new Set((await copiesIn(dir)).flatMap((x) => partsOf(x).map((p) => p.file)));
+	const list = await dir.list(), slots = await Promise.all(INDEX.map((n) => readSlot(dir, n)));
+	// Nobody knows what an index names that cannot be read.
+	if (slots.some((s) => s.raw && !s.index)) return;
+	const names = new Set(slots.flatMap((s) => (s.index ? partsOf(s.index).map((p) => p.file) : [])));
 	for (const n of list) {
 		const file = n.replace(/(\.\d+)?\.crswap$/, ""), m = OURS.exec(file);
 		if (m && (m[1] ?? m[2]) === mark && Number(m[3]) < seq && !names.has(file)) await dir.remove(n).catch(() => {});
@@ -397,10 +406,11 @@ async function readState(dir: UserDir, x: CopyIndex, use: (what: "ckpt" | number
  * Make a disk from the newest good state of a folder, for a new machine. As
  * with stageImport() of home.ts, the disk is not the one of the machine
  * before switchDisk(). `index` says which state it is, and `older` that the
- * newest one of the folder was not good: the user must know that.
+ * newest one of the folder was not good: the user must know that. `lost`: one
+ * index cannot be read, so nobody knows if it was a newer state.
  */
-export async function stageCopy(home: Home, r: DiskRef, dir: UserDir, onProgress?: (done: number, all: number) => void): Promise<Staged & { index: CopyIndex; older: boolean }> {
-	const all = await copiesIn(dir);
+export async function stageCopy(home: Home, r: DiskRef, dir: UserDir, onProgress?: (done: number, all: number) => void): Promise<Staged & { index: CopyIndex; older: boolean; lost: boolean }> {
+	const all = await copiesIn(dir), lost = (await Promise.all(INDEX.map((n) => readSlot(dir, n).then((s) => !!s.raw && !s.index, () => true)))).some(Boolean);
 	let bad: unknown = all.length ? null : damaged("there is no index");
 	if (all.length) await home.top.open(CURRENT, true).then((f) => f.close(), (e) => { if (errorName(e) !== "DiskInUseError") throw e; });
 	for (const [i, index] of all.entries()) {
@@ -409,7 +419,7 @@ export async function stageCopy(home: Home, r: DiskRef, dir: UserDir, onProgress
 			await fill(await home.dir(id, true), r, dir, index, onProgress);
 			// All of its tables must be right too.
 			(await SegDisk.open(await home.dir(id, false), { name: "the copy", machine: r.machine, knows: index.disk.refuse })).close();
-			return { dir: id, size: index.disk.size, parent: index.disk.point, index, older: i > 0 };
+			return { dir: id, size: index.disk.size, parent: index.disk.point, index, older: i > 0, lost };
 		} catch (e) {
 			await home.removeDir(id).catch(() => {});
 			// A full browser and a newer program are no reason to take the older state.

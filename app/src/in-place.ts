@@ -13,9 +13,9 @@ import { readEnvelope, writeEnvelope, type About } from "./envelope.ts";
 const AWAY = ["NotFoundError", "NotReadableError", "NotAllowedError", "AbortError", "InvalidStateError"];
 
 /** Open the disk in a file of the user. "disk-away": try again later. "disk-changed": this is no complete saved Linux. */
-export async function openBase(from: FileSystemFileHandle): Promise<PackFile> {
+export async function openBase(from: FileSystemFileHandle | File): Promise<PackFile> {
 	try {
-		const file = await from.getFile(), { sections: { disk, index } } = await readEnvelope(file);
+		const file = "getFile" in from ? await from.getFile() : from, { sections: { disk, index } } = await readEnvelope(file);
 		if (!index) throw new CodedError("disk-changed", "the file has no index");
 		return await PackFile.open(partOfFile(file, disk.at, disk.bytes), partOfFile(file, index.at, index.bytes));
 	} catch (e) {
@@ -39,10 +39,12 @@ export async function writeOver(d: LayerDisk, to: FileSystemFileHandle, about: A
 			const index = await writeEnvelope(out, about, { moment: async () => (of = await s.moment()) }, image, onProgress);
 			return { id: idOf(of.point, index), place: async () => {
 				// As late as possible: is it still the file that Linux runs from?
-				const now = await openBase(to);
-				if (now.id !== d.base.id) {
-					await out.abort();
-					throw new CodedError("disk-changed", `the file is ${now.id} now`);
+				try {
+					const now = await openBase(to);
+					if (now.id !== d.base.id) throw new CodedError("disk-changed", `the file is ${now.id} now`);
+				} catch (e) {
+					await out.abort().catch(() => {});
+					throw e;
 				}
 				await out.close();
 				return openBase(to);

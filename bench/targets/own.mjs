@@ -9,9 +9,12 @@
 //      the files that they load).
 //   2. Run: node run.mjs --targets own-alpine,unkernel-alpine,native-alpine
 //
-// Options of the name select another build: own-alpine?dist=/abs/path,
-// ?kernel=FILE (a kernel file in dist), ?image=/abs/image.erofs, ?cpus=N,
-// ?mem=MIB. To compare two builds, use two directories:
+// A build with packs has them in dist/own/packs/*.wasm; ?packs=none leaves
+// them out. With dist/own/packs/packs.json the SDK gets the packs itself, and
+// the harness only tests that they were in use. Options of the name select
+// another build: own-alpine?dist=/abs/path, ?kernel=FILE (a kernel file in
+// dist), ?image=/abs/image.erofs, ?cpus=N, ?mem=MIB. To compare two builds, use
+// two directories:
 //   --targets own-alpine?dist=old,own-alpine?dist=new
 //
 // A runtime with another interface: change page/main.mjs (boot, exec, stats,

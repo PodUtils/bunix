@@ -13,18 +13,20 @@
 //                                       for report.mjs --noise.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { compare, detectable, median, quantile, random, rankTest, ratio, selfNoise } from "./lib/stats.mjs";
+import { UNSEEN } from "./checks/limits.mjs";
+import { compare, detectable, difference, median, quantile, random, ratio, selfNoise, signedRankTest } from "./lib/stats.mjs";
 import { now, run, sleep } from "./lib/host.mjs";
 import { Line } from "./lib/line.mjs";
-import { Group, cleanUp, dropCache, lockFile, watch } from "./lib/system.mjs";
+import { Group, cleanUp, dropCache, keepAway, lockFile, stopDead, watch } from "./lib/system.mjs";
 import { selfTimes } from "./profile.mjs";
-import { report } from "./report.mjs";
+import { collect, pairs, report } from "./report.mjs";
 import { WORK, session } from "./run.mjs";
+import { main as series } from "./series.mjs";
 import { Fake } from "./targets/fake.mjs";
 
 const SLOWDISK = fileURLToPath(new URL("slowdisk.sh", import.meta.url));
@@ -34,7 +36,12 @@ const test = async (name, f) => {
 	passed++;
 	console.log(`ok    ${name}`);
 };
-const values = (records, target, id) => records.filter((r) => r.target.name === target).flatMap((r) => r.samples).filter((s) => s.id === id && !s.failed && !s.discarded).map((s) => s.value);
+const values = (records, target, id) => collect(records).get(id)?.by[target]?.values ?? [];
+/** compare() for two targets in the rounds that have both. */
+const both = (records, a, b, id, options) => {
+	const by = collect(records).get(id).by;
+	return compare(...pairs(by[a], by[b]).slice(0, 2), options);
+};
 
 async function unit() {
 	await test("median and quartiles of known lists", () => {
@@ -43,30 +50,46 @@ async function unit() {
 		assert.equal(quantile([1, 2, 3, 4, 5], 0.25), 2);
 		assert.equal(quantile([0, 10], 0.75), 7.5);
 	});
-	await test("the rank test gives the exact values of the tables", () => {
-		assert.ok(Math.abs(rankTest([1, 2, 3], [4, 5, 6]) - 0.1) < 1e-12); // 2 / C(6,3)
-		assert.ok(Math.abs(rankTest([1, 2, 3, 4, 5, 6, 7], [8, 9, 10, 11, 12, 13, 14]) - 2 / 3432) < 1e-12);
-		assert.equal(rankTest([1, 1, 1], [1, 1, 1]), 1);
+	await test("the signed-rank test gives the exact values of the tables", () => {
+		assert.equal(signedRankTest([1, 2, 3, 4, 5, 6, 7]), 2 / 128);
+		assert.equal(signedRankTest([-1, 2, 3, 4, 5, 6, 7]), 4 / 128); // W = 1
+		assert.equal(signedRankTest([-1, -2, 3, 4, 5, 6, 7]), 10 / 128); // W = 3
+		assert.equal(signedRankTest([0, 0, 0]), 1);
+		assert.throws(() => signedRankTest([NaN]));
+		assert.equal(compare([0, 1], [0, 1]).verdict, "a value is not a time");
 	});
-	await test("the interval of a ratio contains the ratio", () => {
-		const r = ratio([10, 11, 12, 10, 11], [20, 22, 24, 21, 22]);
-		assert.ok(r.low <= r.ratio && r.ratio <= r.high && Math.abs(r.ratio - 2) < 0.01);
+	const ones = Array(7).fill(1);
+	await test("a drift of the host does not hide a constant ratio", () => {
+		const a = [10, 20, 30, 40, 50, 60, 70];
+		const r = compare(a, a.map((v) => v * 0.9));
+		assert.ok(Math.abs(r.low - 0.9) < 1e-12 && Math.abs(r.high - 0.9) < 1e-12);
+		assert.equal(r.verdict, "lower");
 	});
-	await test("compare: false alarms below 5%, 20% is found with a spread of 5%", () => {
+	await test("five rounds, or an interval that touches the noise, give no verdict", () => {
+		assert.equal(compare([1, 1, 1, 1, 1], [2, 2, 2, 2, 2]).verdict, "too few rounds");
+		assert.equal(compare(ones, [1.01, 1.02, 1.06, 1.07, 1.08, 1.06, 1.07]).verdict, "same"); // the low end is 1.03
+	});
+	await test("a difference has the interval of the signed-rank test", () => {
+		const d = difference(ones, [11, 12, 13, 14, 15, 16, 17]);
+		assert.deepEqual([d.mid, d.low, d.high], [13, 11, 15]);
+	});
+	await test("the interval contains the truth in 95% of trials; 20% is found with a scatter of 5%", () => {
 		const next = random(42);
-		const draw = (m) => Array.from({ length: 7 }, () => m * (1 + 0.05 * (next() + next() + next() - 1.5)));
-		let alarms = 0;
+		const draw = (m) => ones.map(() => m * (1 + 0.05 * (next() + next() + next() - 1.5)));
+		let missed = 0;
 		let found = 0;
-		for (let i = 0; i < 300; i++) {
-			alarms += compare(draw(1), draw(1), { noise: 0, resamples: 300 }).verdict !== "same";
-			found += compare(draw(1), draw(1.2), { noise: 0.05, resamples: 300 }).verdict === "higher";
+		for (let i = 0; i < 2000; i++) {
+			const r = ratio(draw(1), draw(1));
+			missed += r.low > 1 || r.high < 1;
+			found += compare(draw(1), draw(1.2)).verdict === "higher";
 		}
-		assert.ok(alarms < 15, `${alarms} false alarms in 300`);
-		assert.ok(found > 297, `found ${found} of 300`);
+		assert.ok(missed > 60 && missed < 125, `${missed} of 2000 intervals miss the truth`);
+		assert.ok(found > 1900, `found ${found} of 2000`);
 	});
-	await test("the smallest difference grows with the spread", () => {
-		assert.ok(detectable([100, 100.1, 99.9, 100, 100.2, 99.8, 100]) <= 0.02);
-		assert.ok(detectable([100, 130, 80, 100, 120, 70, 110]) >= 0.3);
+	await test("the smallest difference grows with the scatter", () => {
+		assert.ok(detectable(ones, [1, 1.001, 0.999, 1, 1.002, 0.998, 1]) <= 0.02);
+		assert.ok(detectable(ones, [1, 1.3, 0.8, 1, 1.2, 0.7, 1.1]) >= 0.3);
+		assert.ok(Number.isNaN(detectable([1, 1], [1, 1])));
 	});
 
 	await test("the profile gives each moment to the innermost program", () => {
@@ -85,13 +108,16 @@ async function unit() {
 		await test("a planted 20% is found, and A against A is the same", async () => {
 			const { records } = await go("fake-x?seed=1,fake-x?seed=2,fake-x?seed=3&work=1.2");
 			for (const id of ["fake-a", "fake-b", "fake-c"]) {
-				const a = values(records, "fake-x?seed=1", id);
-				assert.equal(compare(a, values(records, "fake-x?seed=2", id)).verdict, "same");
-				const slow = compare(a, values(records, "fake-x?seed=3&work=1.2", id));
+				assert.equal(both(records, "fake-x?seed=1", "fake-x?seed=2", id).verdict, "same");
+				const slow = both(records, "fake-x?seed=1", "fake-x?seed=3&work=1.2", id);
 				assert.equal(slow.verdict, "higher");
 				assert.ok(Math.abs(slow.ratio - 1.2) < 0.03);
 			}
 			assert.match(report(records), /higher/);
+			assert.throws(() => report([...records, records[0]]), /two times/);
+			const other = structuredClone(records[1]);
+			Object.assign(other, { session: "another", target: { ...other.target, ids: { fake: "2" } } });
+			assert.throws(() => report([...records, other]), /not the same build/);
 		});
 		await test("the targets run in the order ABBA", async () => {
 			const { records } = await go("fake-x,fake-y", { repeats: "4" });
@@ -113,6 +139,59 @@ async function unit() {
 			const { records } = await go("fake-x?steal=99", { repeats: "2", "max-extra": "3" });
 			assert.equal(records.length, 5);
 			assert.match(report(records), /none good \(0 false, 5 discarded\)/);
+		});
+		await test("the report compares the jobs, and it gives no mean when a row is not there", async () => {
+			const { records } = await go("fake-x,fake-y");
+			const jobs = (skip) => records.map((r) => ({ ...r, samples: ["c", "git", "node", "python"].flatMap((j) => ["first", "later"].map((t) => ({ id: `unseen-${j}-${t}`, unit: "s", value: (r.target.distro === "x" ? 10 : 5) * (1 + r.round / 10), ...(j === skip && t === "later" ? { failed: "planted" } : {}) }))) }));
+			const text = report(jobs());
+			assert.match(text, /first \| 13\.0 \| 6\.50 \| 0\.50 \[0\.50, 0\.50\] lower/);
+			assert.match(text, /Mean of jobs that no pack was made from, fake-y \/ fake-x: 0\.50 /);
+			assert.match(report(jobs("git")), /No mean of jobs that no pack was made from: no pairs of unseen-git-later/);
+			// One target: each job still has its line, and there is no empty table.
+			const one = report(jobs("git").filter((r) => r.target.distro === "x"));
+			for (const { title } of Object.values(UNSEEN)) assert.ok(one.includes(`| ${title} |`), title);
+			assert.match(one, /FAILED/);
+			assert.doesNotMatch(one, /Real work/);
+		});
+		await test("a series joins its rounds, turns the order round, and goes on after a round that was cut off", async () => {
+			const dir = join(out, "series");
+			const quiet = async (...args) => {
+				const { log } = console;
+				console.log = () => {};
+				try {
+					return await series(["compare", ...args, "--lock", join(out, "lock2")]);
+				} finally {
+					console.log = log;
+				}
+			};
+			assert.equal(await quiet("--targets", "fake-x,fake-y", "--checks", "fake", "--profile", "P0", "--rounds", "2", "--out", dir), 0);
+			assert.match(readFileSync(join(dir, "report.md"), "utf8"), /2 of 2 rounds. \*\*No verdict: that needs 6 rounds/);
+			// The state after a stop of the machine: files of a round, but no exit code of it.
+			const state = JSON.parse(readFileSync(join(dir, "series.json"), "utf8"));
+			delete state.rounds[1].exit;
+			writeFileSync(join(dir, "series.json"), JSON.stringify(state));
+			assert.equal(await quiet("--rounds", "6", "--resume", dir), 0);
+			const text = readFileSync(join(dir, "report.md"), "utf8");
+			assert.match(text, /6 of 6 rounds; 1 rounds were cut off/);
+			assert.match(text, /\| fake-a \| ms \| [\d.]+ \[[^|]+\] 6 \| [\d.]+ \[[^|]+\] 6 \| [\d.]+ \[.*\] (same|higher|lower) \|/);
+			const { rounds } = JSON.parse(readFileSync(join(dir, "series.json"), "utf8"));
+			const first = (r) => JSON.parse(readFileSync(join(dir, r.dir, readdirSync(join(dir, r.dir)).find((f) => f.startsWith("000"))), "utf8")).target.distro;
+			assert.equal(rounds.filter((r) => r.exit === 0).map(first).join(""), "xyxyxy");
+			await assert.rejects(quiet("--targets", "fake-x", "--out", dir), /use --resume/);
+			await assert.rejects(quiet("--ours", "new", "--resume", dir), /Leave out: --ours/);
+			// The SDK was replaced: the new round does not count, and the old ones stay good.
+			for (const { dir: d } of rounds)
+				for (const f of readdirSync(join(dir, d)).filter((x) => /^\d+-/.test(x))) {
+					const r = JSON.parse(readFileSync(join(dir, d, f), "utf8"));
+					r.target.ids = { fake: "an older build" };
+					writeFileSync(join(dir, d, f), JSON.stringify(r));
+				}
+			const { error } = console;
+			let said = "";
+			console.error = (m) => (said += m);
+			assert.equal(await quiet("--rounds", "7", "--resume", dir).finally(() => (console.error = error)), 1);
+			assert.match(said, /another build than before/);
+			assert.match(readFileSync(join(dir, "report.md"), "utf8"), /6 of 7 rounds; 2 rounds were cut off/);
 		});
 		await test("a stub, an unknown check and a double name are refused", async () => {
 			await assert.rejects(go("fake-x", { checks: "durability" }), /is a stub/);
@@ -218,19 +297,23 @@ async function throughLine(options) {
 	for (let i = 0; i < 9; i++) trips.push(await time(Buffer.from([1]), 1));
 	const load = await time(Buffer.from([2]), size);
 	const bytes = line.bytes()["127.0.0.1"];
+	const before = line.hosts.get("127.0.0.1").up;
+	await time(Buffer.alloc(100_000, 1), 100_000); // the server sends all of it back
+	const up = line.hosts.get("127.0.0.1").up - before;
 	s.destroy();
 	await line.close();
 	server.close();
-	return { connected, trip: median(trips), load, bytes: bytes - 9 - size };
+	return { connected, trip: median(trips), load, bytes: bytes - 9 - size, up };
 }
 
 async function host() {
 	await test("the network line: 40 ms for a round trip, 20 Mbit/s, and each byte is counted", async () => {
 		const r = await throughLine({ mbit: 20, rttMs: 40 });
-		assert.ok(r.connected >= 39 && r.connected < 60, `connected in ${r.connected} ms`);
-		assert.ok(r.trip >= 39 && r.trip < 58, `round trip ${r.trip} ms`);
+		assert.ok(r.connected >= 39 && r.connected < 50, `connected in ${r.connected} ms`);
+		assert.ok(r.trip >= 39 && r.trip < 45, `round trip ${r.trip} ms`);
 		assert.ok(r.load > 2000 && r.load < 2150, `5 MB in ${r.load} ms, not about 2040`);
 		assert.equal(r.bytes, 0);
+		assert.equal(r.up, 100_000);
 		const free = await throughLine({});
 		assert.ok(free.trip < 3 && free.load < 300, `no limit: ${free.trip} and ${free.load} ms`);
 		console.log(`      line: connect ${r.connected.toFixed(1)}, trip ${r.trip.toFixed(1)}, 5 MB ${r.load.toFixed(0)} ms; no limit: trip ${free.trip.toFixed(2)}, 5 MB ${free.load.toFixed(0)} ms`);
@@ -290,19 +373,71 @@ async function host() {
 		console.log(`      256 MiB: ${cached.toFixed(0)} ms in the cache, ${cold.toFixed(0)} ms after dropCache`);
 		assert.ok(cold > 1.5 * cached);
 	});
-	if (process.platform === "win32")
-		await test("a harness that is killed leaves no process", async () => {
-			const file = join(dir, "pid");
-			const code = `import { Group } from "./lib/system.mjs"; const g = new Group({ cpus: null });
-				await g.start([process.execPath, "-e", "require('fs').writeFileSync(process.argv[1], String(process.pid)); setTimeout(() => {}, 60000)", ${JSON.stringify(file)}], {});`;
+	if (process.platform === "win32") {
+		await test("the controls of the stress profiles do what they say", async () => {
+			const spin = "const out = []; for (let k = 0; k < 8; k++) { const t = performance.now(); let x = 1; for (let i = 0; i < 2e8; i++) x = (x * 31 + i) | 0; out.push(performance.now() - t + x * 0); } require('fs').writeFileSync(process.argv[1], out.reduce((a, b) => a + b, 0) + ''); setTimeout(() => {}, 20000)";
+			const loop = async (profile) => {
+				const file = join(dir, "spin");
+				rmSync(file, { force: true });
+				const g = new Group({ cpus: [0, 2], ...profile });
+				await g.start([process.execPath, "-e", spin, file], { stdio: ["ignore", "ignore", "inherit"] });
+				for (let i = 0; i < 800 && !existsSync(file); i++) await sleep(50);
+				await sleep(50);
+				const limits = await g.limits();
+				await g.stop(0);
+				return { ms: Number(readFileSync(file, "utf8")), limits };
+			};
+			await keepAway([0, 2]); // as in a session: the helper must work all the same
+			const free = await loop({});
+			const slow = await loop({ slow: 0.6 });
+			const rate = await loop({ cpuRate: 0.5 }); // one second of it can be 1.6 to 2.3 times
+			console.log(`      a fixed loop: ${free.ms.toFixed(0)} ms; with slow 0.6 ${(slow.ms / free.ms).toFixed(2)} times; with half a CPU ${(rate.ms / free.ms).toFixed(2)} times`);
+			assert.ok(slow.ms / free.ms > 2.25 && slow.ms / free.ms < 2.9);
+			assert.ok(rate.ms / free.ms > 1.7 && rate.ms / free.ms < 2.4);
+			assert.equal(free.limits.affinity, 5);
+			assert.equal(rate.limits.cpuRateFlags & 5, 5);
+			const eat = "const all = []; let n = 0; try { for (; n < 40; n++) all.push(Buffer.alloc(32 << 20, 1)); } catch {} require('fs').writeFileSync(process.argv[1], n + ''); setTimeout(() => {}, 20000)";
+			const file = join(dir, "eat");
+			const g = new Group({ cpus: [0, 2], commitMax: "512M" });
+			await g.start([process.execPath, "-e", eat, file], { stdio: ["ignore", "ignore", "ignore"] });
+			for (let i = 0; i < 100 && !existsSync(file) && g.child.exitCode === null; i++) await sleep(50);
+			const { peak, commit } = await g.usage();
+			assert.equal((await g.limits()).commitMax, 512 * 2 ** 20);
+			await g.stop(0);
+			assert.ok(commit <= 512 * 2 ** 20, `commit ${commit / 2 ** 20} MiB`);
+			// Windows adds the request that it refused, here 32 MiB, to the peak.
+			assert.ok(peak > 300 * 2 ** 20 && peak <= (512 + 32) * 2 ** 20, `peak ${peak / 2 ** 20} MiB`);
+			if (existsSync(file)) assert.ok(Number(readFileSync(file, "utf8")) < 16);
+		});
+	}
+	for (const signal of ["SIGTERM", "SIGKILL"])
+		await test(`a harness that ends with ${signal} leaves no process${signal === "SIGKILL" ? " after the start of the next one" : ""}`, async () => {
+			const file = join(dir, signal);
+			const code = `import { Group, guard } from "./lib/system.mjs"; await guard(); const g = new Group({ cpus: null });
+				await g.start([process.execPath, "-e", "require('fs').writeFileSync(process.argv[1], String(process.pid)); setTimeout(() => {}, 60000)", ${JSON.stringify(file)}], {}); setInterval(() => {}, 1000);`;
 			const child = spawn(process.execPath, ["--input-type=module", "-e", code], { cwd: fileURLToPath(new URL(".", import.meta.url)), stdio: "inherit" });
+			const ended = new Promise((done) => child.once("exit", done));
 			for (let i = 0; i < 100 && !existsSync(file); i++) await sleep(100);
-			await sleep(200);
+			await sleep(300);
 			const pid = Number(readFileSync(file, "utf8"));
 			process.kill(pid, 0);
-			child.kill("SIGKILL");
+			child.kill(signal);
+			await ended;
 			await sleep(1500);
+			if (signal === "SIGKILL" && process.platform === "linux") assert.equal((await stopDead()).length, 1);
 			assert.throws(() => process.kill(pid, 0));
+		});
+	if (process.platform === "linux")
+		await test("a harness that ends while it waits for the lock leaves the queue", async () => {
+			const lock = join(dir, "queue");
+			const held = await lockFile(lock);
+			const code = `import { guard, lockFile } from "./lib/system.mjs"; await guard(); setTimeout(() => process.kill(process.pid, "SIGTERM"), 500); await lockFile(${JSON.stringify(lock)});`;
+			const child = spawn(process.execPath, ["--input-type=module", "-e", code], { cwd: fileURLToPath(new URL(".", import.meta.url)), stdio: "inherit" });
+			await new Promise((done) => child.once("exit", done));
+			await sleep(300);
+			const { stdout } = await run("sh", ["-c", 'pgrep -fc "^flock $1 " || true', "sh", lock]);
+			await held.release();
+			assert.equal(stdout.trim(), "1"); // only the holder of this test
 		});
 	rmSync(dir, { recursive: true, force: true });
 	await cleanUp();
@@ -323,19 +458,18 @@ async function live(target, repeats = "7") {
 	const faults = [];
 	console.log("| check | A again / A | verdict | noise of A against A (95%) | 20% more work / A | verdict |\n| --- | --- | --- | --- | --- | --- |");
 	for (const id of [...new Set(records.flatMap((r) => r.samples).map((s) => s.id))].filter((i) => i !== "boot-prepared" && i !== "command")) {
-		const [a, b, c] = [target, again, slow].map((t) => values(records, t, id));
-		if (Math.min(a.length, b.length) < 5) {
-			faults.push(`${id}: too few good samples`);
+		const same = both(records, target, again, id, { noise: 0 });
+		if (same.verdict === "too few rounds") {
+			faults.push(`${id}: too few good rounds`);
 			continue;
 		}
-		const same = compare(a, b);
-		const pool = [...a, ...b];
-		noise[id] = Math.max(Math.abs(same.ratio - 1), selfNoise(pool, a.length));
-		const planted = PLANTED.includes(id) ? compare(a, c) : null;
+		noise[id] = Math.max(Math.abs(same.ratio - 1), selfNoise([target, again].flatMap((t) => values(records, t, id)), same.n));
+		const planted = PLANTED.includes(id) ? both(records, target, slow, id, { noise: 0 }) : null;
 		if (same.verdict !== "same") faults.push(`${id}: A against A shows ${same.ratio.toFixed(3)}`);
 		if (planted && (planted.verdict !== "higher" || Math.abs(planted.ratio - 1.2) > Math.max(0.06, noise[id]))) faults.push(`${id}: the plant shows ${planted.ratio.toFixed(3)}, ${planted.verdict}`);
 		console.log(`| ${id} | ${same.ratio.toFixed(3)} [${same.low.toFixed(3)}, ${same.high.toFixed(3)}] | ${same.verdict} | ${(noise[id] * 100).toFixed(1)}% | ${planted ? `${planted.ratio.toFixed(3)} [${planted.low.toFixed(3)}, ${planted.high.toFixed(3)}] | ${planted.verdict}` : "- | -"} |`);
 	}
+	for (const id of PLANTED.filter((i) => !(i in noise))) faults.push(`${id}: the plant was not tested`);
 	const file = join(WORK, `noise-${target.replace(/[^a-z0-9.=-]+/gi, "_")}-${profile}.json`);
 	writeFileSync(file, `${JSON.stringify(noise, null, 1)}\n`);
 	console.log(`\n${records.length} runs in ${((now() - t0) / 60_000).toFixed(1)} min. Results: ${out}. Noise: ${file}`);
@@ -346,7 +480,10 @@ async function live(target, repeats = "7") {
 const [what, ...rest] = process.argv.slice(2);
 const PARTS = { unit, slowdisk, host };
 if (PARTS[what]) {
+	// These parts load the host as a timed run does.
+	const lock = what === "unit" ? null : await lockFile(process.env.BENCH_LOCK ?? join(WORK, "bench.lock"));
 	await PARTS[what]();
+	await lock?.release();
 	console.log(`selftest ${what}: ${passed} passed`);
 } else if (what === "live" && rest[0]) process.exitCode = await live(...rest);
 else {

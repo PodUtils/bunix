@@ -200,45 +200,39 @@ node scripts/check-live.mjs --from r/ --full all
 gh run list -R PodUtils/bunix -w watch.yml -L 10
 ```
 
-# T-047: A machine of an older version goes on after an update
+# T-047: From the first beta on, a machine goes on after an update
 
 **Source:** Measurement of a new version against the public site (2026-12-23)
-**Category:** defect
+**Category:** feature
 **Milestone:** M1
-**Priority:** P0
+**Priority:** P1
 **Effort:** M
-**Status:** partial
+**Status:** open
 
 ## Problem
 
 A page with another protocol cannot start a machine that an older version
-made. The page then offered only to erase it: for the user, a loss of all work.
+made. For a person with work in it, that is a loss of all work.
 
 ## Premise
 
-* Measured on 2026-12-23 with a machine of build a4011bb80d7c (protocol 1) and a
-  page with protocol 2, before that page was public: the second visit shows a
-  problem page, and the files stay in the browser with no way to them.
-* The machine has its release, and the host keeps the content of each release
-  that was public.
+* The owner decided on 2026-12-23: before the first beta nobody has work in a
+  machine, so formats may break, and no code serves an older version.
+* Built, measured and taken out again: the page of each older protocol at an
+  address of its own, and a test with real machines of the public site (commits
+  `242d413` and `caf665d`). It passed with 2 of 2 machines.
+* Each format has a version number, so the beta can start clean.
 
 ## Approach
 
-1. The host keeps the page of the newest version of each older protocol at
-   `v/BUILD/` (`deploy/content.mjs`), and names it in `releases.json`.
-2. The page sends a machine that it cannot start to that address.
-3. `scripts/update-site.mjs` is a job of `compare.yml`: machines of the public
-   site, one left at once and one that slept, must go on in the new version with
-   a file, a change in `/etc` and a package. A version that fails it does not go
-   public. To add: a machine with a desktop, and one that is half set up.
-4. "Erase" is never the only offer: beside it stand the version that made the
-   machine, and a save to a file.
+With the first beta: freeze the formats, keep the page of each older protocol
+beside the new one, and bring the test back as a gate. "Erase" is never the only
+offer: beside it stand the version that made the machine, and a save to a file.
 
 ## Prove
 
 ```sh
-node scripts/update-site.mjs app/dist
-node --test deploy/test/publish.test.ts
+git show caf665d:scripts/update-site.mjs
 ```
 
 # T-048: Two users never get the same machine

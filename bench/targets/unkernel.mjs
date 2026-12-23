@@ -15,7 +15,8 @@ const PAGE = fileURLToPath(new URL("../page/", import.meta.url));
 export class Unkernel {
 	/**
 	 * spec: { name, distro, dist, kernel, cpus, mem, flags }. dist is the
-	 * directory of the SDK, relative to $BENCH_WORK/dist or absolute.
+	 * directory of the SDK, relative to $BENCH_WORK/dist or absolute. Its
+	 * directory "packs" can have packs (code translated ahead of time).
 	 */
 	constructor(spec, env) {
 		this.spec = spec;
@@ -30,6 +31,9 @@ export class Unkernel {
 	/** The hashes that identify what runs. */
 	async identify() {
 		const files = readdirSync(this.dist, { recursive: true }).map((f) => f.replaceAll("\\", "/")).filter((f) => /\.(mjs|wasm)$/.test(f)).sort();
+		// With packs/packs.json the SDK gets its packs itself, in its own time.
+		this.sdkPacks = existsSync(join(this.dist, "packs/packs.json"));
+		this.packs = this.sdkPacks || this.spec.packs === "none" ? [] : files.filter((f) => /^packs\/[^/]+\.wasm$/.test(f)).map((f) => f.slice(6));
 		const sums = [];
 		for (const f of files) sums.push(`${await sha256File(join(this.dist, f))}  ${f}`);
 		const sdk = sha256(sums.join("\n"));
@@ -54,6 +58,7 @@ export class Unkernel {
 			xterm: "/xterm/xterm.mjs",
 			...(this.spec.kernel ? { kernel: `${this.paths.sdk}${this.spec.kernel}` } : {}),
 			...(tools ? { tools: this.paths.tools } : {}),
+			...(this.packs.length ? { packs: this.packs.map((f) => `${this.paths.sdk}packs/${f}`) } : {}),
 			// The rule of the unkernel page for the CPUs of the profile. The
 			// page cannot know them on Windows, where Chromium counts all CPUs.
 			...(this.spec.cpus || p.cpus ? { cpus: Number(this.spec.cpus ?? Math.max(1, Math.min(4, p.cpus.length >> 1))) } : {}),
@@ -93,6 +98,8 @@ export class Unkernel {
 			const text = await page.evaluate("bench.console()", 5000).catch(() => "");
 			throw new Error(`boot: ${e.message}\n${text.slice(-1500)}`);
 		}
+		// The checks start with the packs in use. The boot time does not wait.
+		if (this.packs.length) info.packs = await page.evaluate("bench.packs()", 180_000);
 		return { ...info, ms: info.marks.answered, hostMs: now() - t0, downloadBytes: this.server.stats.bytes - sent };
 	}
 
@@ -102,13 +109,21 @@ export class Unkernel {
 		return { ...r, hostMs: now() - t0 };
 	}
 
-	type = (file, args, keys) => this.browser.page.evaluate(`bench.type(${[file, args, keys].map((v) => JSON.stringify(v)).join()})`, 600_000);
+	/** The terminal of a product is already loaded when a person starts a program. */
+	type = (file, args, keys) => this.browser.page.evaluate(`import("/xterm/xterm.mjs").then(() => bench.type(${[file, args].map((v) => JSON.stringify(v)).join()}, { ...${JSON.stringify(keys)}, start: performance.now() }))`, 600_000);
 
+	/** The bytes that the server sent since the browser started. */
+	sentBytes = () => this.server.stats.bytes;
 	stats = () => this.browser.group.usage();
 	cpuUs = () => this.browser?.group.cpuUs() ?? 0;
 	limits = () => this.browser?.group.limits();
 
 	guestStats = () => this.browser.page.evaluate("bench.stats()", 10_000);
+	/** A build with packs that does not use them must not count as one that does. */
+	checkGuest(stats) {
+		const p = stats?.packs;
+		if ((this.sdkPacks || this.packs.length) && (!p?.active || p.errors?.length)) throw new Error(`the packs were not in use: ${JSON.stringify(p)}`);
+	}
 	console = () => this.browser.page.evaluate("bench.console()", 5000);
 
 	/** Stop the guest in the normal way, then the browser. */

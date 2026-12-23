@@ -91,6 +91,8 @@ export class Session extends EventTarget {
 	}
 
 	#emit(type: string, detail?: unknown): void {
+		// What an ended session still finishes is of no interest to anybody.
+		if (this.#gone() && type !== "state") return;
 		this.dispatchEvent(new CustomEvent(type, { detail }));
 	}
 
@@ -400,8 +402,13 @@ export class Session extends EventTarget {
 
 	// --- orders of the user --------------------------------------------------------------
 
-	write(data: string): void {
+	/** The user did something that does not go through write(), for example in a desktop. */
+	touched(): void {
 		this.#saver.typed();
+	}
+
+	write(data: string): void {
+		this.touched();
 		void this.wake();
 		this.machine?.write(data);
 	}

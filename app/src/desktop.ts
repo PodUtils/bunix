@@ -34,6 +34,8 @@ export class DesktopSlot {
 	#from = "";
 	#running = false;
 	#visible = false;
+	/** A start that runs: a second click does not make another one. */
+	#starting: Promise<void> | null = null;
 
 	constructor(app: App) {
 		this.#app = app;
@@ -61,7 +63,11 @@ export class DesktopSlot {
 		if (!v) this.#app.screen?.focus();
 	}
 
-	async toggle(): Promise<void> {
+	toggle(): Promise<void> {
+		return this.#starting ??= this.#toggle().finally(() => { this.#starting = null; });
+	}
+
+	async #toggle(): Promise<void> {
 		const session = this.#app.session, d = session?.system.desktop;
 		if (!d || !session) return;
 		if (this.#visible || this.#running) return this.#show(!this.#visible);

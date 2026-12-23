@@ -114,6 +114,64 @@ await main({
 		await c.waitView("other");
 	} },
 
+	/** A machine that cannot be saved stays in its tab, until the user takes it without its programs. */
+	refuse: { async run(x) {
+		const a = await x.first();
+		await a.waitRunning();
+		await a.waitText(PROMPT);
+		await a.must(`${COUNTER}; echo kept >/home/user/f; sync`);
+		await a.p.evaluate("(() => { const m = bunix.session.machine; m.suspend = () => Promise.reject(new DOMException('full', 'QuotaExceededError')); })()");
+		const n = await counter(a), c = await x.tab();
+		await c.waitView("other");
+		await c.p.click("#take");
+		await c.p.waitForFunction("!document.getElementById('take-lose').hidden", null, { timeout: 60_000, polling: 50 });
+		x.match(await c.p.textContent("#other-why"), /runs on there.*The drive of this PC is full/);
+		x.match(await a.p.textContent("#notice"), /stays here/);
+		x.eq(await state(a), "running", "the first tab goes on");
+		x.ok(await counter(a) > n, "the program of the first tab goes on");
+		await a.type("echo first tab");
+		await a.waitText(/\nfirst tab\n/);
+		await c.p.click("#take-lose");
+		const r = await c.waitRunning();
+		await a.waitView("other");
+		x.eq([r.how, await c.must("cat /home/user/f"), await counter(c)], ["booted", "kept", -1], "a start from the disk");
+	} },
+
+	/** A quiet machine stands still, and goes on for the user, for a job and for the network. */
+	park: { async run(x) {
+		const t = await x.first(HIDE);
+		await t.waitRunning();
+		await t.waitText(PROMPT);
+		const parked = async (ms = 60_000) => {
+			const t0 = Date.now();
+			await wait(async () => await t.p.evaluate("bunix.session.machine.state") === "parked", "the machine stands still", ms);
+			return Date.now() - t0;
+		};
+		x.note(`parked ${await parked()} ms after the prompt`);
+		await sleep(8000);
+		x.eq(await t.p.evaluate("[bunix.session.machine.state, bunix.session.machine.stats.saved]"), ["parked", true], "nothing wakes it");
+		const times: number[] = [];
+		for (let i = 0; i < 5; i++) {
+			await parked();
+			const t0 = Date.now();
+			await t.type(`echo key$((${i}+10))`);
+			await t.waitText(new RegExp(`\nkey${i + 10}\n`));
+			times.push(Date.now() - t0);
+		}
+		x.note(`from the first key to the answer: ${times.join(", ")} ms`);
+		// A program that only waits is a job, too.
+		await parked();
+		await t.type("sleep 25; echo sle''pt; date +%s >/tmp/now");
+		const t0 = Date.now();
+		await t.waitText(/\nslept\n/, 60_000);
+		x.ok(Date.now() - t0 < 32_000, `a sleep of 25 s took ${Date.now() - t0} ms`);
+		// The clock is right after it stood still.
+		await parked();
+		await sleep(5000);
+		const now = Number(await t.must("date +%s"));
+		x.ok(Math.abs(now - Date.now() / 1000) < 3, `the clock is ${now - Date.now() / 1000} s wrong`);
+	} },
+
 	/** Compactions, saves and sleep while a job runs. */
 	job: { async run(x) {
 		const t = await x.first(`globalThis.bunixTest = { session: { times: { sleepAfter: 2000, quietHidden: 1000 } } }; ${HIDE}`);
@@ -124,7 +182,7 @@ await main({
 		await t.type("for i in $(seq 1 24); do seq 1 60000 | gzip -c | gunzip -c | sha256sum; done | sort | uniq -c > /tmp/r; echo job end");
 		let n = 0, last = await counter(t);
 		for (; n < 8 && !/\njob end\n/.test(await t.text()); n++) {
-			await t.p.evaluate(n % 2 ? "bunix.session.keep()" : "bunix.session.machine.compact().then(() => 0)");
+			await t.p.evaluate(n % 2 ? "bunix.session.keep('keep')" : "bunix.session.machine.compact().then(() => 0)");
 			const c = await counter(t);
 			x.ok(c > last, `the program goes on: ${last}, then ${c}`);
 			last = c;

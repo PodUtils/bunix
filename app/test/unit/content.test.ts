@@ -146,3 +146,15 @@ test("the page knows for how long the site sends nothing", async () => {
 	await assert.rejects(bad);
 	assert.equal(silentMs(), 0);
 });
+
+test("an answer that does not end is left when it is longer than the part", async () => {
+	const r = await release(), p = part(r.release, r.release.systems.test!.runtime), good = site(r.files);
+	let sent = 0;
+	const c = new Content({ page: PAGE, spare: ["r/"], pauses: [], caches: new MemCaches(), root: asRoot(new MemDir()), fetch: async (u, i) => {
+		if (new URL(String(u)).pathname.startsWith("/r/")) return good(String(u).replace("/r/", "/"), i);
+		return new Response(new ReadableStream({ pull(x) { x.enqueue(new Uint8Array(1000)); sent += 1000; } }));
+	} });
+	await c.keep(p);
+	assert.ok(await c.has(p));
+	assert.ok(sent < p.bytes * p.files.length + 10_000, `${sent} bytes of ${p.bytes}`);
+});

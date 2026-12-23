@@ -6,6 +6,8 @@ import type { Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, beforeEach, test } from "node:test";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { listen, siteServer } from "../../serve.ts";
 import { PartsFile, type Pieces } from "../../src/parts.ts";
 import { contentPath, pieceName } from "../../src/release.ts";
@@ -18,10 +20,12 @@ const root = mkdtempSync(join(tmpdir(), "parts-"));
 let server: Server, site = "", asked: string[] = [];
 
 before(async () => {
-	// Two places with the same files.
-	for (const place of ["", "bad"]) {
+	// Three places with the same files. One test damages those in "bad".
+	for (const place of ["", "bad", "other"]) {
 		mkdirSync(join(root, place, "c", file.digest), { recursive: true });
-		for (let i = 0; i * PIECE < SIZE; i++) writeFileSync(join(root, place, contentPath(file.digest, pieceName(i, PIECE))), data.subarray(i * PIECE, (i + 1) * PIECE));
+		for (let i = 0; i * PIECE < SIZE; i++) {
+			writeFileSync(join(root, place, contentPath(file.digest, pieceName(i, PIECE))), data.subarray(i * PIECE, (i + 1) * PIECE));
+		}
 	}
 	server = siteServer(root, { first: (req, _res, path) => { asked.push(`${path.split("/").at(-1)} ${req.headers.range ?? "all"}`); return false; } });
 	site = `http://127.0.0.1:${await listen(server)}/`;
@@ -128,4 +132,69 @@ test("a reader with its own buffer gets the same bytes", async () => {
 		buf = new Uint8Array(value.buffer);
 	}
 	same(new Uint8Array(Buffer.concat(out)), 6 * PIECE, SIZE);
+});
+
+test("a place that sends a byte now and then is left for another one, and a slow line gets more time", async () => {
+	/** Sends `n` bytes each 10 ms. */
+	const slow = (b: Uint8Array<ArrayBuffer>, n: number, signal?: AbortSignal | null) => {
+		let at = 0;
+		return new Response(new ReadableStream({ async pull(c) {
+			await new Promise((r) => setTimeout(r, 10));
+			if (signal?.aborted) return c.error(new Error("aborted"));
+			if (at >= b.length) return c.close();
+			c.enqueue(b.slice(at, at += n));
+		} }));
+	};
+	const urls: string[] = [], one = new PartsFile(file, [site, `${site}other/`], async (u, o) => {
+		urls.push(String(u));
+		const r = await fetch(u);
+		return String(u).includes("/other/") ? r : slow(new Uint8Array(await r.arrayBuffer()), 1, o?.signal);
+	}, 200, 300);
+	const t0 = performance.now();
+	same(await read(await one.pieces(0, PIECE)), 0, PIECE);
+	assert.ok(performance.now() - t0 < 1500);
+	assert.deepEqual(urls.map((u) => u.includes("/other/")), [false, true]);
+
+	// All places are slow: about 520 ms for a chunk, and 300 ms are too short.
+	let n = 0;
+	const both = new PartsFile(file, [site], async (u, o) => (n++, slow(new Uint8Array(await (await fetch(u)).arrayBuffer()), 5000, o?.signal)), 200, 300);
+	await assert.rejects(read(await both.pieces(0, PIECE)), { code: "content-offline" });
+	for (let i = 0; i < 3 && n < 5; i++) if (await both.pieces(0, PIECE).then(read).then((b) => (same(b, 0, PIECE), true), () => false)) return;
+	assert.fail("a slow line never gets a piece");
+});
+
+test("a request that is given up ends, and one that was made early belongs to its place", async () => {
+	const alive = new Set<string>(), asked: string[] = [];
+	const f = (bad: (u: string) => Promise<Response> | null) => async (u: string | URL | Request, o?: RequestInit) => {
+		const url = String(u);
+		asked.push(url.slice(site.length));
+		alive.add(url);
+		o?.signal?.addEventListener("abort", () => alive.delete(url));
+		return bad(url) ?? fetch(url);
+	};
+	const hangs = new PartsFile(file, [site, `${site}other/`], f((u) => (u.includes("/other/") ? null : new Promise(() => {}))), 300);
+	same(await read(await hangs.pieces(0, PIECE)), 0, PIECE);
+	assert.deepEqual([...alive], []);
+
+	// The first place has nothing. Each piece is asked there at most one time, and the other place gives it.
+	asked.length = 0;
+	const none = new PartsFile(file, [site, `${site}other/`], f((u) => (u.includes("/other/") ? null : Promise.resolve(new Response("", { status: 404 })))), 500);
+	same(await read(none.all(0)), 0, SIZE);
+	assert.equal(new Set(asked).size, asked.length, asked.join("\n"));
+	assert.deepEqual([...alive], []);
+});
+
+test("a piece that was asked for early is still whole when the garbage collector ran", async () => {
+	setFlagsFromString("--expose-gc");
+	const gc = runInNewContext("gc") as () => void, r = new PartsFile(file, [site]).all(0).getReader(), out: Uint8Array[] = [];
+	for (;;) {
+		const { value, done } = await r.read();
+		if (done) break;
+		out.push(value);
+		for (let i = 0; i < 2; i++) {
+			await new Promise((f) => setTimeout(f, 20));
+			gc();
+		}
+	}
+	same(new Uint8Array(Buffer.concat(out)), 0, SIZE);
 });

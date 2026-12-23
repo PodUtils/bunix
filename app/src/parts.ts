@@ -34,7 +34,8 @@ const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /** The body of a piece from one place. Nobody has checked its bytes. */
 interface Answer {
-	body: ReadableStream<Bytes>;
+	/** Not only its body: some engines end the body when nobody holds the answer. */
+	r: Response;
 	/** Ends the request. */
 	stop: AbortController;
 }
@@ -77,7 +78,7 @@ export class PartsFile {
 		const stop = new AbortController(), signal = init.signal ? AbortSignal.any([init.signal, stop.signal]) : stop.signal;
 		const r = await inTime(this.#fetch(new URL(path, place).href, { cache: "no-store", ...init, signal }), this.#silentMs, stop);
 		// Some hosts give a page of text for a file that is not there.
-		if (r.status === 200 && r.body && !/^text\/html/.test(r.headers.get("content-type") ?? "")) return { stop, body: r.body };
+		if (r.status === 200 && r.body && !/^text\/html/.test(r.headers.get("content-type") ?? "")) return { stop, r };
 		stop.abort();
 		throw new CodedError("content-missing", `${path}: HTTP ${r.status}`);
 	}
@@ -212,8 +213,9 @@ async function inTime<T>(p: Promise<T>, ms: number, stop: AbortController, error
  * be shorter). All of them are in one buffer: a worker that runs wasm collects
  * old buffers late, and an image left 200 MB of them behind.
  */
-async function* cut({ body: s, stop }: Answer, size: number, silentMs: number, chunkMs: number): AsyncGenerator<Bytes, void> {
+async function* cut({ r, stop }: Answer, size: number, silentMs: number, chunkMs: number): AsyncGenerator<Bytes, void> {
 	let own: ReadableStreamBYOBReader | null = null, any: ReadableStreamDefaultReader<Bytes> | null = null;
+	const s = r.body as ReadableStream<Bytes>;
 	try {
 		own = s.getReader({ mode: "byob" });
 	} catch {

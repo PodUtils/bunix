@@ -48,3 +48,23 @@ test("another machine in the tab begins anew, and an end stops the tries", async
 	assert.equal(await second, false);
 	assert.equal(o.state.ready, false);
 });
+
+test("what is known of one machine does not count for the next one", async () => {
+	const { release: r, files } = await release(), content = new Content({ page: new URL("http://site/"), pauses: [], caches: new MemCaches(), root: asRoot(new MemDir()), fetch: site(files) });
+	const o = new Offline({ shell: async () => true, log: () => {} });
+	o.stats(stats(true, 4, 4));
+	assert.equal(await o.keep(content, r, r.systems.test!), true);
+	assert.equal(o.state.ready, false, "the machine has said nothing of its image yet");
+	o.stats(stats(true, 4, 4));
+	assert.equal(o.state.ready, true);
+	assert.equal(await o.keep(content, r, r.systems.test!), true);
+	assert.equal(o.state.ready, false);
+});
+
+test("a pack that does not come holds up nothing", async () => {
+	const { release: r, files } = await release(), s = r.systems.test!, get = site(files), content = new Content({ page: new URL("http://site/"), pauses: [], caches: new MemCaches(), root: asRoot(new MemDir()), fetch: async (u, i) => (String(u).includes(s.packs[0]!) ? new Response("", { status: 404 }) : get(u, i)) });
+	const o = new Offline({ shell: async () => true, log: () => {} });
+	assert.equal(await o.keep(content, r, s), true);
+	o.stats(stats(true, 4, 4));
+	assert.deepEqual([o.state.ready, o.state.waits], [true, false]);
+});

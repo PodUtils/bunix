@@ -255,3 +255,31 @@ test("a guest that waits for one bad part of the image does not hold up the load
 	assert.ok(r.previous && !r.refused, "still on trial");
 	assert.ok(t.made[1]!.did.includes("fetch-rest"));
 });
+
+test("the time without the network does not count for a new release, and the load begins also during the first start", async () => {
+	const { release: next } = await release({ kernel: "kernel 2" });
+	let answer: () => void = () => {};
+	const t = await world({ newest: next, setup: (m, n) => { if (n === 2) { m.ready = new Promise((r) => (answer = r)); Object.assign(m.stats, { image: { stuckMs: 9000 } }); } } });
+	await t.s.start();
+	await t.at(1);
+	t.made[0]!.end("halt", 2);
+	await t.at(2);
+	await t.host.pass(PROVE - 1000);
+	// The network is back a moment before the end, and the guest needs some time more.
+	Object.assign(t.made[1]!.stats, { image: { stuckMs: 0 } });
+	await t.host.pass(PROVE / 2);
+	assert.equal(t.made.length, 2, t.events.join());
+	answer();
+	await settle(30);
+	const r = await t.record();
+	assert.deepEqual([r.previous, t.s.state], [null, "running"]);
+
+	// The guest of a copy needs the bad part before it has its name.
+	const f = await world({ fresh: true, how: ["source"], setup: (m) => { m.bad.identity = "never"; } });
+	void f.s.start();
+	await f.at(1, "starting");
+	await f.host.pass(REST + 1000);
+	assert.equal(f.s.state, "starting");
+	assert.equal(f.made[0]!.did.filter((x) => x === "fetch-rest").length, 1);
+	f.s.end();
+});

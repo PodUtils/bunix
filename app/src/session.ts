@@ -426,7 +426,7 @@ export class Session extends EventTarget {
 
 	/** Write the machine to a file, while it runs. False: the guest could not write its newest changes to its disk first. A user whose drive has a fault still needs the file. */
 	async saveTo(o: SaveOrder): Promise<boolean> {
-		const m = this.#live(), synced = await m.sync().then(() => true, (e) => (this.#emit("log", `sync: ${(e as Error).message}`), false));
+		const m = this.#live(), synced = await m.sync().catch((e) => (this.#emit("log", `sync: ${(e as Error).message}`), false));
 		await m.ask("save-to", o);
 		return synced;
 	}

@@ -70,7 +70,8 @@ for (const frozen of [false, true]) {
 				send({ t: "save-now", done, page: { text: "", seen: 0 } });
 				await nextTurn();
 				assert.equal(freezes, frozen ? 0 : 1);
-				assert.equal(Atomics.load(done, 0), 0, "save acknowledged before the name barrier");
+				// 3: it is in its file. Only 1 says that it is saved.
+				assert.equal(Atomics.load(done, 0), frozen ? 0 : 3, "save acknowledged before the name barrier");
 				gate.resolve(safe);
 				await nextTurn();
 				assert.equal(Atomics.load(done, 0), safe ? 1 : 2);

@@ -22,23 +22,11 @@ import type { MaybePromise, SegDisk } from "./disk.ts";
 import type { DiskInfo } from "./keeper.ts";
 import { BLOCK, CLUSTER, CLUSTER_BLOCKS, popcount } from "./format.ts";
 import { openDisk, type DiskSpec, type OpenOptions } from "./home.ts";
+import { BITS, FAR, PAGES, TOP, encodeHead, headOf, type Head } from "./layer-head.ts";
 import { fix, type Moment, type Source } from "./moment.ts";
 import type { Base } from "./pack-file.ts";
-import { LAYER, SLOT, encodeSlot, findSlot, mustKnow, type Slot } from "./slots.ts";
+import { LAYER } from "./slots.ts";
 import type { Point } from "./super.ts";
-
-/** Behind this byte the top has the header and the bits. The guest sees less than this. */
-const FAR = 2 ** 40, BITS = FAR + CLUSTER, PAGES = FAR / (PAGE_CLUSTERS * CLUSTER);
-const TOP = BITS + PAGES * BLOCK, MAGIC = "SEGLAYR\n";
-
-interface Head extends Slot {
-	/** The id of the base. */
-	base: string;
-	/** A save is on its way to put this base in the place of the other one. Both have the content that the top needs. */
-	next: string | null;
-	/** Bytes that the guest sees. */
-	size: number;
-}
 
 export interface LayerOptions extends OpenOptions {
 	/** The file of the base cannot be read now: requests wait. */
@@ -69,6 +57,9 @@ export class LayerDisk implements Source {
 	#closed = false;
 	/** The first write of the header is on its way. The changes of the guest come after it. */
 	#first: Promise<void> | null = null;
+	/** Changes that are not complete, and the newest of them that is not in complete blocks. */
+	#pending = new Set<Promise<void>>();
+	#alone: Promise<void> | null = null;
 	#onLost: (e: Error) => void;
 
 	private constructor(top: SegDisk, base: Base, head: Head, onLost: (e: Error) => void) {
@@ -173,7 +164,9 @@ export class LayerDisk implements Source {
 
 	/** The file is there again. Another file is an OtherBaseError, and the reads still wait. */
 	attach(base: Base): void {
-		if (base.id !== this.#head.base) throw new OtherBaseError(`${this.name}: the file is ${base.id}, not ${this.#head.base}`);
+		// After a save with an error, one of two files can be there, and the bits are right for both.
+		const { base: old, next } = this.#head;
+		if (base.id !== this.#base.id && !(this.#all && (base.id === old || base.id === next))) throw new OtherBaseError(`${this.name}: the file is ${base.id}, not ${this.#base.id}`);
 		this.#base = base;
 		this.#open();
 	}
@@ -214,15 +207,30 @@ export class LayerDisk implements Source {
 		return this.#change(off / BLOCK, (off + len) / BLOCK, () => this.top.write(off, views));
 	}
 
-	async #unaligned(off: number, len: number, views: Uint8Array[]): Promise<void> {
-		const lo = Math.floor(off / BLOCK) * BLOCK, hi = Math.ceil((off + len) / BLOCK) * BLOCK, data = new Uint8Array(hi - lo);
-		await this.read(lo, [data]);
-		let at = off - lo;
-		for (const v of views) {
-			data.set(v, at);
-			at += v.length;
-		}
-		await this.write(lo, [data]);
+	/** It reads, and then it writes complete blocks. So it waits for each change before it, and each change after it waits for it. */
+	#unaligned(off: number, len: number, views: Uint8Array[]): Promise<void> {
+		const lo = Math.floor(off / BLOCK) * BLOCK, hi = Math.ceil((off + len) / BLOCK) * BLOCK, data = new Uint8Array(hi - lo), before = [...this.#pending], first = this.#first;
+		const run = async () => {
+			await first;
+			await Promise.all(before);
+			await this.read(lo, [data]);
+			let at = off - lo;
+			for (const v of views) {
+				data.set(v, at);
+				at += v.length;
+			}
+			await this.#changeNow(lo / BLOCK, hi / BLOCK, () => this.top.write(lo, [data]));
+		}, p = run(), mine = this.#track(p);
+		this.#alone = mine;
+		mine.then(() => { if (this.#alone === mine) this.#alone = null; });
+		return p;
+	}
+
+	/** Keep `p` until it ends, for the changes after it. The result ends then, without its error. */
+	#track(p: Promise<void>): Promise<void> {
+		const end: Promise<void> = p.then(() => {}, () => {}).then(() => { this.#pending.delete(end); });
+		this.#pending.add(end);
+		return end;
 	}
 
 	discard(off: number, len: number): MaybePromise<void> {
@@ -236,9 +244,14 @@ export class LayerDisk implements Source {
 		return this.discard(off, len);
 	}
 
-	/** Change the top, and then set the bits of the blocks. */
 	#change(first: number, end: number, run: () => MaybePromise<void>): MaybePromise<void> {
-		if (this.#first) return this.#first.then(() => this.#change(first, end, run));
+		const before = this.#alone ?? this.#first, wait = before ? before.then(() => this.#changeNow(first, end, run)) : this.#changeNow(first, end, run);
+		if (wait) this.#track(wait);
+		return wait;
+	}
+
+	/** Change the top, and then set the bits of the blocks. */
+	#changeNow(first: number, end: number, run: () => MaybePromise<void>): MaybePromise<void> {
 		this.#since?.range(first, end);
 		const done = () => {
 			if (this.#all) return this.#cut.range(first, end);
@@ -345,7 +358,8 @@ export class LayerDisk implements Source {
 			const { id, place } = await write({ moment: () => this.#moment(true) });
 			// The bits have each change since the moment, so they are right for both files.
 			await this.flush();
-			await this.#setHead({ next: id });
+			// After a save with an error, the header can name two files. The one that this save has read is there.
+			await this.#setHead({ base: this.#base.id, next: id });
 			this.#shut();
 			const base = await place();
 			if (base.id !== id) throw new OtherBaseError(`${this.name}: the new file is ${base.id}, not ${id}`);
@@ -355,8 +369,8 @@ export class LayerDisk implements Source {
 			this.#open();
 			await this.#drop();
 		} finally {
-			// After an error the old file is still the base, if it is there.
-			this.#all = false;
+			// After an error, one of the two files is the base. As long as the header names both, the bits must be right for both.
+			this.#all = this.#head.next !== null;
 			this.#open();
 			this.#since = null;
 		}
@@ -430,17 +444,4 @@ function copyIn(views: Uint8Array[], at: number, data: Uint8Array): void {
 		data = data.subarray(n);
 		at = 0;
 	}
-}
-
-const encodeHead = (d: SegDisk, h: Head): Uint8Array => encodeSlot(d.codec, d.codec.buffers[2]!, MAGIC, h);
-
-/** The header on the top. */
-async function headOf(top: SegDisk): Promise<Head> {
-	if (!(top.super.refuse & LAYER)) throw new CorruptDiskError(`${top.name}: this disk has no base`);
-	const bytes = new Uint8Array(SLOT);
-	await top.read(FAR, [bytes]);
-	const found = findSlot<Head>(top.codec, top.codec.buffers[2]!, MAGIC, bytes);
-	if (found.state === "unsupported") mustKnow(`the header of the changes of ${top.name}`, found.version, found.refuse);
-	if (found.state !== "ok") throw new CorruptDiskError(`${top.name}: the header of the changes is damaged`);
-	return found.slot;
 }

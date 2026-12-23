@@ -60,6 +60,17 @@ sh ./ssh.sh -L127.0.0.1:18080:127.0.0.1:8000 -N
 curl http://127.0.0.1:18080/
 ```
 
-The test ran native `curl` through this kind of OpenSSH forward, the reverse relay double and the guest's share sshd to Python HTTP. This path uses the relay, works below HTTP and binds only loopback. Stop the SSH command to release the PC port. Windows OpenSSH and the PowerShell bridge still need an end-to-end Windows run.
+The test ran native `curl` through this kind of OpenSSH forward, the reverse relay double and the guest's share sshd to Python HTTP. This path uses the relay, works below HTTP and binds only loopback. Stop the SSH command to release the PC port.
+
+For Windows acceptance, use the checkout's PowerShell script in one terminal and `curl.exe` in another. The Windows command below requests the same loopback forward and opens the guest login. Keep the login open during the test. This sequence still needs an end-to-end Windows run.
+
+```powershell
+$env:BUNIX_RUN = '-L127.0.0.1:18080:127.0.0.1:8000'
+try { & .\ssh.ps1 } finally { Remove-Item Env:BUNIX_RUN }
+```
+
+```powershell
+curl.exe --fail --max-time 15 http://127.0.0.1:18080/
+```
 
 **VS Code.** A guest installation with `code serve-web` can serve the browser editor on guest loopback. Use a TCP forward for its HTTP and WebSocket traffic. `code tunnel` is a separate option that needs outbound connectivity and interactive sign-in to the tunnel provider. The supplied Debian image had Python and OpenSSH but neither `code` nor `code-server`. The editor, its terminal, file saving and reconnection are pending acceptance checks on an image with the editor installed.

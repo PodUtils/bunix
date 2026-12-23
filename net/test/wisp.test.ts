@@ -245,6 +245,19 @@ test("after a sleep, a socket that gives no answer closes, and one that answers 
 	assert.equal((guest.error as NetError).code, "ECONNRESET");
 });
 
+test("the last Wisp stream releases its used and spare sockets after one idle minute", async () => {
+	mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: Date.now() });
+	const t = transport(2), conn = connect(t, "192.0.2.1", 4096);
+	for (let i = 0; i < 100; i++) await Promise.resolve();
+	assert.deepEqual([...conn.guest.log], ["connect"]);
+	assert.equal(Socket.all.length, 2);
+	conn.channel.reset();
+	mock.timers.tick(60_001);
+	for (let i = 0; i < 100; i++) await Promise.resolve();
+	assert.ok(Socket.all.every((s) => s.done));
+	assert.equal(t.link.state, "idle");
+});
+
 test("a failed Wisp socket releases a reader even if its stream gives no further event", async () => {
 	const t = transport(1), conn = connect(t, "192.0.2.1", 4096);
 	await conn.guest.until(() => conn.guest.log.includes("connect"));

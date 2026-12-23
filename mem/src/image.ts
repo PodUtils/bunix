@@ -57,7 +57,9 @@ export const CHUNK_HASH = 16;
 
 /** Whether `bytes` are chunk `c` of the publisher, who gave `hashes`. */
 export async function chunkIsRight(hashes: Uint8Array, c: number, bytes: Uint8Array): Promise<boolean> {
-	const h = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes as Uint8Array<ArrayBuffer>));
+	// The browser takes no view of a buffer that can grow (the RAM cache).
+	const fixed = (bytes.buffer as ArrayBuffer).resizable ? bytes.slice() : bytes;
+	const h = new Uint8Array(await crypto.subtle.digest("SHA-256", fixed as Uint8Array<ArrayBuffer>));
 	for (let i = 0; i < CHUNK_HASH; i++) if (h[i] !== hashes[c * CHUNK_HASH + i]) return false;
 	return true;
 }

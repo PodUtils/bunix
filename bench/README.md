@@ -144,6 +144,10 @@ The delay of a key goes from the key to the frame after `xterm.js` drew the
 answer of `vim`. The browser is headless, so the time of a real monitor is not
 in it. The native delay ends at the answer, because there is no screen.
 
+`node profile.mjs unkernel-debianwork` shows which program takes the time of the
+job "build". It puts a wrapper around `cc1`, `as`, `ld`, `make`, `sh` and the
+other programs. It is one run, so it finds the slow program and proves no gain.
+
 ## Targets
 
 `targets/index.mjs` has the names, the options and the interface. A target needs

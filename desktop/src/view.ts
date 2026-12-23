@@ -54,7 +54,13 @@ export class DesktopView extends EventTarget {
 		this.box = box;
 		this.#o = o;
 		this.onDraw = o.onDraw;
-		this.agent = new Agent((data) => this.#post({ t: "agent-data", data }));
+		this.agent = new Agent({
+			write: (data) => this.#post({ t: "agent-data", data }),
+			drop: (why) => {
+				this.dispatchEvent(new CustomEvent("log", { detail: why }));
+				this.#post({ t: "agent", on: false });
+			},
+		});
 		this.painter = this.#place(makePainter(o.painter ?? "auto", () => this.#lost()));
 		box.tabIndex = 0;
 		box.style.outline = "none";
@@ -118,7 +124,7 @@ export class DesktopView extends EventTarget {
 			case "sound": return this.speaker.event(m.event, m.pcm);
 			case "samples": return this.speaker.samples(m.data, m.pcm);
 			case "agent":
-				this.agent.reset(m.up);
+				this.agent.reset();
 				return void this.dispatchEvent(new CustomEvent("agent", { detail: m.up }));
 			case "agent-data": return this.agent.receive(m.data);
 			case "windows": return this.onWindows?.(m.readable, m.writable);

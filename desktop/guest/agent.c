@@ -3,14 +3,16 @@
  * that shows it. The page connects to it over vsock, and connects again after
  * each restore of a snapshot.
  *
- *   web-desktop-agent             serve the page (a unit of the session)
- *   web-desktop-agent send FILE.. give files to the page, which saves them on
- *                                 the PC of the user
+ *   web-desktop-agent [serve [HELPER]]  serve the page, until X ends
+ *   web-desktop-agent send FILE...      give files to the page, which saves
+ *                                       them on the PC of the user
  *
- * It does: the clipboard (text, both ways), files into ~/Downloads and out,
- * and it runs /usr/lib/podos/web-desktop-set for a new size of the screen
- * ("size W H DPI"), a keyboard layout ("layout NAME VARIANT") and a change of
- * the display ("hotplug"). src/agent.ts has the frames.
+ * It needs DISPLAY, HOME and XDG_RUNTIME_DIR, and no init system, no D-Bus
+ * and no other program of a distribution. It does: the clipboard (text, both
+ * ways) and files into ~/Downloads and out. With a HELPER it runs that
+ * program for a new size of the screen ("size W H DPI"), a keyboard layout
+ * ("layout NAME VARIANT") and a change of the display ("hotplug").
+ * src/agent.ts has the frames, and test/agent.ts tests both sides together.
  * Exit codes: 0 done, 1 a fault, 64 usage. */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -29,8 +31,10 @@
 #include "x11.h"
 
 #define PORT 1030
-#define HELPER "/usr/lib/podos/web-desktop-set"
+#define VERSION "1"
 #define MAX_FRAME (16 << 20)
+/* A frame after its length: type, number of the request, data. */
+#define HEAD 5
 /* One X request holds this much of a selection; more goes in parts (INCR). */
 #define PART 200000
 
@@ -38,6 +42,7 @@ static struct x11 X;
 static uint8_t xfixes, randr;
 static uint32_t win, A_CLIPBOARD, A_TARGETS, A_UTF8, A_PLAIN, A_PLAIN8, A_INCR, A_PROP;
 
+static const char *helper_path;
 static int page = -1;
 static uint8_t *in;
 static size_t in_len, in_cap;
@@ -50,7 +55,7 @@ static struct { uint32_t window, prop, target; size_t at; char *text; size_t len
 /* A copy of a program that comes part by part. */
 static struct { char *text; size_t len; int on; } incoming;
 
-static struct { int fd; char part[600], name[256]; } file = { .fd = -1 };
+static struct { int fd; uint32_t id; char part[600], name[256]; } file = { .fd = -1 };
 
 static void drop_page(void)
 {
@@ -72,28 +77,30 @@ static void put(const void *d, size_t n)
 	}
 }
 
-static void frame(char type, const void *d, size_t n)
+static void frame(char type, uint32_t id, const void *d, size_t n)
 {
-	uint8_t h[5];
-	p32(h, n + 1);
+	uint8_t h[4 + HEAD];
+	p32(h, n + HEAD);
 	h[4] = type;
-	put(h, 5);
+	p32(h + 5, id);
+	put(h, sizeof h);
 	put(d, n);
 }
 
-static void helper(char *const argv[])
+static void helper(char *argv[])
 {
-	pid_t p = fork();
-	if (p) return;
+	if (!helper_path) return;
+	argv[0] = (char *)helper_path;
+	if (fork()) return;
 	signal(SIGCHLD, SIG_DFL);
 	setsid();
-	execv(HELPER, argv);
+	execv(helper_path, argv);
 	_exit(127);
 }
 
 /* --- the clipboard ------------------------------------------------------- */
 
-static void own(const uint8_t *d, size_t n)
+static void own(uint32_t id, const uint8_t *d, size_t n)
 {
 	free(clip);
 	clip = malloc(n + 1);
@@ -104,7 +111,7 @@ static void own(const uint8_t *d, size_t n)
 	x11_send(&X, r, 16);
 	/* A round trip: after it programs see the new owner. */
 	x11_atom(&X, "CLIPBOARD");
-	frame('k', NULL, 0);
+	frame('k', id, NULL, 0);
 }
 
 static void change_property(uint32_t w, uint32_t prop, uint32_t type, int format, const void *d, size_t n)
@@ -178,10 +185,10 @@ static void take_property(void)
 			memcpy(incoming.text + incoming.len, a + 32, len);
 			incoming.len += len;
 		} else {
-			if (!len) frame('c', incoming.text, incoming.len);
+			if (!len) frame('c', 0, incoming.text, incoming.len);
 			incoming.on = 0;
 		}
-	} else if (len) frame('c', a + 32, len);
+	} else if (len) frame('c', 0, a + 32, len);
 	free(a);
 }
 
@@ -199,7 +206,7 @@ static void x_events(void)
 			p32(r + 4, win), p32(r + 8, A_CLIPBOARD), p32(r + 12, A_UTF8), p32(r + 16, A_PROP);
 			memcpy(r + 20, e + 16, 4);
 			x11_send(&X, r, 24);
-		} else if (X.randr_event && t == X.randr_event + 1) helper((char *[]){ HELPER, "hotplug", NULL });
+		} else if (X.randr_event && t == X.randr_event + 1) helper((char *[]){ NULL, "hotplug", NULL });
 	}
 }
 
@@ -236,13 +243,16 @@ static void x_start(void)
 
 static void fail(const char *why)
 {
-	frame('x', why, strlen(why));
+	frame('x', file.id, why, strlen(why));
 	if (file.fd >= 0) close(file.fd), unlink(file.part);
 	file.fd = -1;
 }
 
-static void file_begin(const uint8_t *d, size_t n)
+static void file_begin(uint32_t id, const uint8_t *d, size_t n)
 {
+	/* A page that begins another file gave the last one up. */
+	if (file.fd >= 0) close(file.fd), unlink(file.part), file.fd = -1;
+	file.id = id;
 	const char *home = getenv("HOME");
 	size_t k = 0;
 	for (size_t i = 0; i < n && k < 200; i++)
@@ -256,50 +266,54 @@ static void file_begin(const uint8_t *d, size_t n)
 	if (file.fd < 0) fail(strerror(errno));
 }
 
-static void file_data(const uint8_t *d, size_t n)
+static void file_data(uint32_t id, const uint8_t *d, size_t n)
 {
-	for (size_t at = 0; at < n && file.fd >= 0;) {
+	if (file.fd < 0 || id != file.id) return;
+	for (size_t at = 0; at < n;) {
 		ssize_t r = write(file.fd, d + at, n - at);
 		if (r < 0 && errno == EINTR) continue;
 		if (r < 0) return fail(strerror(errno));
 		at += r;
 	}
-	frame('a', NULL, 0);
+	frame('a', id, NULL, 0);
 }
 
-static void file_end(void)
+static void file_end(uint32_t id)
 {
 	char path[640];
-	if (file.fd < 0) return;
+	if (file.fd < 0 || id != file.id) return;
 	const char *dir = getenv("HOME"), *dot = strrchr(file.name, '.');
 	int stem = dot && dot != file.name ? (int)(dot - file.name) : (int)strlen(file.name);
-	for (int i = 1; i < 1000; i++) {
+	int made = 0;
+	for (int i = 1; i < 1000 && !made; i++) {
 		if (i == 1) snprintf(path, sizeof path, "%s/Downloads/%s", dir ? dir : "/tmp", file.name);
 		else snprintf(path, sizeof path, "%s/Downloads/%.*s (%d)%s", dir ? dir : "/tmp", stem, file.name, i, file.name + stem);
-		if (!link(file.part, path)) break;
-		if (errno != EEXIST) return fail(strerror(errno));
+		made = !link(file.part, path);
+		if (!made && errno != EEXIST) return fail(strerror(errno));
 	}
+	if (!made) return fail("too many files of this name");
 	unlink(file.part);
 	close(file.fd);
 	file.fd = -1;
-	frame('p', path, strlen(path));
+	frame('p', id, path, strlen(path));
 }
 
 static void give(const char *name, int fd)
 {
 	static char b[65536];
+	static uint32_t id;
 	const char *base = strrchr(name, '/');
 	base = base ? base + 1 : name;
-	frame('f', base, strlen(base));
-	for (ssize_t r; page >= 0 && (r = read(fd, b, sizeof b)) > 0;) frame('d', b, r);
-	frame('e', NULL, 0);
+	frame('f', ++id, base, strlen(base));
+	for (ssize_t r; page >= 0 && (r = read(fd, b, sizeof b)) > 0;) frame('d', id, b, r);
+	frame('e', id, NULL, 0);
 }
 
 /* --- the page ------------------------------------------------------------- */
 
 static void words(char type, uint8_t *d, size_t n)
 {
-	char s[128], *v[6] = { HELPER, type == 'S' ? "size" : "layout" };
+	char s[128], *v[6] = { NULL, type == 'S' ? "size" : "layout" };
 	int c = 2;
 	if (n >= sizeof s) return;
 	memcpy(s, d, n);
@@ -317,17 +331,18 @@ static void from_page(void)
 	if (r <= 0) return drop_page();
 	in_len += r;
 	size_t at = 0;
-	while (page >= 0 && in_len - at >= 5) {
+	while (page >= 0 && in_len - at >= 4) {
 		size_t n = g32(in + at);
-		if (n < 1 || n > MAX_FRAME) return drop_page();
+		if (n < HEAD || n > MAX_FRAME) return drop_page();
 		if (in_len - at < 4 + n) break;
-		uint8_t *d = in + at + 5;
+		uint8_t *d = in + at + 4 + HEAD;
+		uint32_t id = g32(in + at + 5);
 		switch (in[at + 4]) {
-		case 'C': own(d, n - 1); break;
-		case 'S': case 'K': words(in[at + 4], d, n - 1); break;
-		case 'F': file_begin(d, n - 1); break;
-		case 'D': file_data(d, n - 1); break;
-		case 'E': file_end(); break;
+		case 'C': own(id, d, n - HEAD); break;
+		case 'S': case 'K': words(in[at + 4], d, n - HEAD); break;
+		case 'F': file_begin(id, d, n - HEAD); break;
+		case 'D': file_data(id, d, n - HEAD); break;
+		case 'E': file_end(id); break;
 		}
 		at += 4 + n;
 	}
@@ -396,7 +411,8 @@ static int send_files(int n, char **names)
 int main(int argc, char **argv)
 {
 	if (argc > 2 && !strcmp(argv[1], "send")) return send_files(argc - 2, argv + 2);
-	if (argc != 1) return fprintf(stderr, "usage: web-desktop-agent [send FILE...]\n"), 64;
+	if (argc > 3 || (argc > 1 && strcmp(argv[1], "serve"))) return fprintf(stderr, "usage: web-desktop-agent [serve [HELPER] | send FILE...]\n"), 64;
+	if (argc == 3) helper_path = argv[2];
 	signal(SIGCHLD, SIG_IGN);
 	x_start();
 	struct sockaddr_vm vm = { .svm_family = AF_VSOCK, .svm_port = PORT, .svm_cid = VMADDR_CID_ANY };
@@ -417,7 +433,12 @@ int main(int argc, char **argv)
 			socklen_t n = sizeof who;
 			int c = accept4(v, (void *)&who, &n, SOCK_CLOEXEC);
 			if (c >= 0 && who.svm_cid != VMADDR_CID_HOST) close(c);
-			else if (c >= 0) drop_page(), page = c;
+			else if (c >= 0) {
+				const char *hi = helper_path ? VERSION " clipboard files size layout" : VERSION " clipboard files";
+				drop_page();
+				page = c;
+				frame('h', 0, hi, strlen(hi));
+			}
 		}
 		if (p[2].revents & POLLIN) from_program(u);
 	}

@@ -2,10 +2,10 @@
 // The Backend of the browser: a directory of the origin private file system.
 // Synchronous access handles exist only in a dedicated worker.
 
-import { DiskInUseError, errorName, type Backend, type SyncFile } from "./backend.ts";
+import { DiskInUseError, errorName, type Backend, type Home, type SyncFile } from "./backend.ts";
 import { flushWorker } from "./flush-worker.ts";
 import { Flusher } from "./flusher.ts";
-import { SUPER } from "./format.ts";
+import { CURRENT, SUPER } from "./format.ts";
 
 /**
  * The file handles in use. Chromium (159 and 161) never settles the promise of
@@ -153,8 +153,8 @@ export function opfsFiles(dir: FileSystemDirectoryHandle, o: OpfsOptions = {}): 
 		async open(name, create) {
 			const file = await dir.getFileHandle(name, { create });
 			try {
-				// The superblock is the lock of the disk: its handle is always exclusive.
-				return await new OpfsFile(file, name === SUPER ? null : flusher).start();
+				// The handle of these files is the lock of the disk: it is always exclusive.
+				return await new OpfsFile(file, name === SUPER || name === CURRENT ? null : flusher).start();
 			} catch (e) {
 				if (errorName(e) === "NoModificationAllowedError") throw new DiskInUseError(`${name}: a different tab or worker has it open`, { cause: e });
 				throw e;
@@ -173,6 +173,27 @@ export function opfsFiles(dir: FileSystemDirectoryHandle, o: OpfsOptions = {}): 
 		},
 		end() {
 			flusher?.end();
+		},
+	};
+}
+
+/** The directory of a disk (home.ts). */
+export function opfsHome(dir: FileSystemDirectoryHandle, o: OpfsOptions = {}): Home {
+	return {
+		top: opfsFiles(dir, { ...o, flushWorker: false }),
+		async dirs() {
+			const names: string[] = [];
+			for await (const [name, h] of dir as unknown as AsyncIterable<[string, FileSystemHandle]>) if (h.kind === "directory") names.push(name);
+			return names;
+		},
+		async dir(name, create) {
+			return opfsFiles(await dir.getDirectoryHandle(name, { create }), o);
+		},
+		async removeDir(name) {
+			await dir.removeEntry(name, { recursive: true }).catch((e) => {
+				if (errorName(e) === "NoModificationAllowedError") throw new DiskInUseError(`${name}: a different tab or worker has it open`, { cause: e });
+				if (errorName(e) !== "NotFoundError") throw e;
+			});
 		},
 	};
 }

@@ -7,9 +7,10 @@ import type { Backend } from "../../src/backend.ts";
 import { SegDevice } from "../../src/device.ts";
 import { SegDisk } from "../../src/disk.ts";
 import { segName } from "../../src/format.ts";
-import { importDisk } from "../../src/image.ts";
-import { openFiles, opfsFiles } from "../../src/opfs.ts";
-import { diskDir, listMachines, removeMachine } from "../../src/place.ts";
+import { openDisk, removeDisks, stageImport, switchDisk } from "../../src/home.ts";
+import { exportDisk, importDisk } from "../../src/image.ts";
+import { openFiles, opfsFiles, opfsHome } from "../../src/opfs.ts";
+import { diskDir, diskHome, listMachines, removeMachine } from "../../src/place.ts";
 import { seglogDisk } from "../../src/unkernel.ts";
 import { BLOCK, changesIn, dataOf } from "../history.ts";
 
@@ -218,6 +219,8 @@ const checks: Record<string, () => Promise<unknown>> = {
 			const done = page.export(file, format);
 			await fill(d.disk, op, 0, 64);
 			const point = await done, image = await file.getFile(), e = await SegDisk.open(opfsFiles(await opfsPath(`import-${format}`)), { create: true });
+			// The first write after the point got a new generation: during the export, or now.
+			await fill(d.disk, op, 0, 1);
 			must(point.id === d.disk.super.id && point.gen === d.disk.super.gen - 1, `the export has the point ${JSON.stringify(point)}`);
 			out[format] = image.size;
 			await importDisk(e, image.stream(), format === "raw" ? { size: image.size, segment: MIB } : { segment: MIB });
@@ -239,8 +242,8 @@ const checks: Record<string, () => Promise<unknown>> = {
 		const make = async (machine: string, op: number, place?: "origin") => {
 			const at = await diskDir({ machine }, { create: true, place });
 			must(at.place === (place ?? "bucket"), `a new disk is in the ${at.place}`);
-			const d = await SegDisk.open(opfsFiles(at.dir), { batch: 4, create: true });
-			await d.format({ size: 4 * MIB, segment: MIB, machine });
+			const { disk: d, fresh } = await openDisk(opfsHome(at.dir), { machine, size: 4 * MIB, segment: MIB, batch: 4, create: true });
+			must(fresh, "the disk is not new");
 			await fill(d, op, 0, 64);
 			return d;
 		};
@@ -252,11 +255,11 @@ const checks: Record<string, () => Promise<unknown>> = {
 		must((await listMachines()).join() === "a,b,c", `machines: ${await listMachines()}`);
 		const again = await diskDir({ machine: "a" });
 		must(again.place === "origin", `the old disk is in the ${again.place}`);
-		const e = await SegDisk.open(opfsFiles(again.dir), { batch: 4, machine: "a" });
+		const { disk: e } = await openDisk(opfsHome(again.dir), { machine: "a", size: 0, batch: 4 });
 		await expect(e, 7, 0, 64);
 		await e.stop();
 		// A machine that runs is not removed, and its disk goes on.
-		must(await removeMachine("b").then(() => null, (x) => x.name) === "DiskInUseError", "removed a disk in use");
+		must(await removeMachine("b", 100).then(() => null, (x) => x.name) === "DiskInUseError", "removed a disk in use");
 		await expect(b, 8, 0, 64);
 		await b.stop();
 		await removeMachine("b");
@@ -266,6 +269,36 @@ const checks: Record<string, () => Promise<unknown>> = {
 		must((await listMachines()).join() === "c", `machines: ${await listMachines()}`);
 		await expect(c, 9, 0, 64);
 		await c.stop();
+	},
+
+	/** An import while the machine runs, a switch, and the removal of what is left. */
+	async "a restored disk takes the place of the old one"() {
+		const ref = { machine: "restore" }, spec = { ...ref, size: 4 * MIB, segment: MIB, batch: 4 }, home = await diskHome(ref, { create: true }), { disk: a } = await openDisk(home, { ...spec, create: true });
+		await fill(a, 5, 0, 64);
+		const image = await new Response(exportDisk(a)).blob();
+		await fill(a, 6, 0, 64);
+		const s = await stageImport(home, ref, image.stream(), { segment: MIB, batch: 4 });
+		must((await home.dirs()).length === 2, "the import is not beside the disk");
+		must(await switchDisk(home, ref, s.dir, 100).then(() => null, (e) => e.name) === "DiskInUseError", "a switch under a machine that runs");
+		must(await home.removeDir((await home.dirs()).find((n) => n !== s.dir)!).then(() => null, (e) => e.name) === "DiskInUseError", "removed the directory of an open disk");
+		await expect(a, 6, 0, 64);
+		await a.stop();
+		await switchDisk(home, ref, s.dir);
+		must((await home.dirs()).join() === s.dir, "the old disk is still there");
+		const { disk: b } = await openDisk(home, spec);
+		await expect(b, 5, 0, 64);
+		// An import that nobody uses goes away at the next start. A damaged one leaves nothing.
+		await stageImport(home, ref, image.stream(), { segment: MIB, batch: 4 });
+		const bad = await stageImport(home, ref, image.slice(0, image.size - 1).stream(), { segment: MIB, batch: 4 }).then(() => null, (e) => e.name);
+		must(bad === "CorruptDiskError", `a part of an image gives ${bad}`);
+		must((await home.dirs()).length === 2, "directories after a bad import");
+		await b.stop();
+		const { disk: c } = await openDisk(home, spec);
+		await expect(c, 5, 0, 64);
+		for (let i = 0; (await home.dirs()).length > 1; i++, await sleep(20)) must(i < 100, "the unused import stays");
+		await c.stop();
+		await removeDisks([{ home, ref }]);
+		must(!(await home.dirs()).length && !(await home.top.list()).length, "files after a removal");
 	},
 
 	/** The runner limits the quota of the origin, or the profile is on a small file system. */

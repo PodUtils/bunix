@@ -250,7 +250,7 @@ node app/test/limits.ts update
 **Milestone:** M1
 **Priority:** P0
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -276,6 +276,23 @@ reach the target.
 ```sh
 node --test net/test/forward.test.ts
 ```
+
+## Done
+
+2026-12-23, `d573dc6`.
+
+* `net/src/forward.ts`: a connection goes to another relay only while no byte
+  of the guest was handed to a relay. Else the guest gets a lost connection,
+  and the next connection to that target takes another relay.
+* Reason, measured at the live relays: the default relay answers "opened"
+  before its dial succeeded. A dead target and a lost answer end with the same
+  words, `1011 write failed: Network connection lost.` So no words of the
+  relay allow a second try.
+* `net/src/uplinks.ts`: the bytes of the guest go only to the way that opened
+  first.
+* Tests: "a server that commits a request and loses its answer gets the
+  request once" and the three tests after it. `node --test
+  net/test/forward.test.ts`: 13 passed, 0 failed.
 
 # T-023: The parts give codes, and only the page has sentences
 
@@ -445,7 +462,7 @@ node app/test/e2e.ts first
 **Milestone:** M1
 **Priority:** P1
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -468,6 +485,19 @@ A port belongs to a named uplink and stays with it.
 ```sh
 node --test net/test/*.test.ts
 ```
+
+## Done
+
+2026-12-23, `d573dc6`.
+
+* `doorPorts(names, saved)` of `net/src/doors.ts`: a name keeps its port in a
+  new order and after a removal, and the port of a way that is gone goes to no
+  other one. The page keeps the result with the machine. A port with no way
+  is refused.
+* `net/guest/bunix-wan` reads names with fixed ports, and `wansFile()` writes
+  the lines of the ways of the page.
+* Test: "a port stays with the name of its way". `node --test
+  net/test/*.test.ts`: 65 passed, 0 failed, with a real Linux guest.
 
 # T-029: Desktop protocol: version, abilities, display id
 

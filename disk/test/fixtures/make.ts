@@ -8,11 +8,12 @@
 
 import { writeFileSync } from "node:fs";
 import { deflateRawSync } from "node:zlib";
-import { SegDisk, voidDisk } from "../../src/disk.ts";
+import { SegDisk } from "../../src/disk.ts";
 import { segName } from "../../src/format.ts";
+import { SLOT } from "../../src/slots.ts";
 import { BLOCK, changesIn, dataOf } from "../history.ts";
 import { ModelDir } from "../model.ts";
-import { SLOT, changeCkpt, changeSuper, damaged, recordOf, seqOf, slotOf, textOf } from "../patch.ts";
+import { changeCkpt, changeSuper, damaged, recordOf, seqOf, slotOf, textOf } from "../patch.ts";
 
 type Files = Record<string, Uint8Array>;
 const deflate = (b: Uint8Array) => Buffer.from(deflateRawSync(b, { level: 9 })).toString("base64");
@@ -52,8 +53,6 @@ const { log, seed, seq, epoch } = d.store, seg = segName(log.seg), end = log.pos
 dir.kill();
 const base: Files = dir.dump(), sup = base.super!, top = seqOf(slotOf(sup, 0));
 if (top !== seqOf(slotOf(sup, 1)) + 1) throw new Error("slot 0 is not the newer one");
-await voidDisk(dir.mount());
-const removed = dir.dump().super!;
 
 const text = textOf(slotOf(sup, 0)), v2 = { version: 2, text: "a content that version 1 cannot read" }, none: Record<string, null> = Object.fromEntries(Object.keys(base).map((n) => [n, null]));
 const atEnd = (r: Parameters<typeof recordOf>[0]): Files => {
@@ -91,7 +90,6 @@ const cases: [string, string, Record<string, Uint8Array | null>][] = [
 	["a correct record is for a cluster behind the end", "damaged", atEnd({ type: 1, codec: 0, epoch, seq, mask: 1, where: 4, length: 4096 })],
 	["a first format stopped in its first write", "partial", { ...none, super: slotOf(changeSuper(sup, { seq: 1, text: partial }, null), 0).subarray(0, 1000) }],
 	["a format did not end", "partial", { super: changeSuper(sup, { text: partial }, { text: partial }) }],
-	["a removal did not end", "partial", { super: removed, [older]: null }],
 	["no files", "absent", none],
 	["an empty superblock only", "absent", { ...none, super: new Uint8Array(0) }],
 	["empty files, and a superblock with zeros", "absent", { ...none, super: new Uint8Array(2 * SLOT), "ckpt-a": new Uint8Array(0), "seg-0000": new Uint8Array(0) }],

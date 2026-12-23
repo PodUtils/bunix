@@ -141,7 +141,7 @@ await main({
 		await sleep(15_000);
 		x.eq(await t.view(), "machine", "it still waits");
 		x.s.refuse = () => false;
-		await t.p.click("text=Try again");
+		await t.p.click("#notice-buttons button");
 		await t.must("true");
 		await wait(async () => await offline(t) === "ready", "all is here", 90_000);
 		x.eq(await t.p.evaluate("document.getElementById('notice').hidden"), true, "the sentence goes");

@@ -57,12 +57,20 @@ function kill() {
 	} catch { /* it ended before */ }
 	ctx = null;
 }
+/** Not with waitForFunction(): it needs eval(), and the rules of the page forbid that. */
+async function until(js, ms = 60_000) {
+	for (const end = Date.now() + ms; ; await sleep(50)) {
+		// The page can load again in the middle.
+		if (await page.evaluate(`!!(${js})`).catch(() => false)) return;
+		if (Date.now() > end) throw new Error(`waited ${ms} ms for ${js.slice(0, 200)}`);
+	}
+}
 const go = (path) => page.goto(new URL(path === true ? "." : path || ".", base).href, { waitUntil: "commit" }).then(() => undefined);
 const DO = {
 	open: async (s) => { await browser(); await go(s.open); },
 	tab: async (s) => { await browser(); page = await ctx.newPage(); await go(s.tab); },
-	wait: async (s) => void await page.waitForFunction((t) => document.body?.innerText.includes(t), s.wait, { timeout: s.ms ?? 60_000, polling: 50 }),
-	until: async (s) => void await page.waitForFunction(s.until, undefined, { timeout: s.ms ?? 60_000, polling: 50 }),
+	wait: (s) => until(`document.body?.innerText.includes(${JSON.stringify(s.wait)})`, s.ms),
+	until: (s) => until(s.until, s.ms),
 	see: (s) => page.locator(s.see).first().waitFor({ timeout: s.ms ?? 60_000 }),
 	click: (s) => Array.isArray(s.click) ? page.mouse.click(...s.click) : page.locator(s.click).first().click({ timeout: s.ms ?? 30_000 }),
 	type: (s) => page.keyboard.type(s.type, { delay: s.delay ?? 20 }),

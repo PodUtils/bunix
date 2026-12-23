@@ -12,6 +12,7 @@ import { main, type Bench } from "./case.ts";
 import { forge, places as placesOf, type Forged } from "./forge.ts";
 import { otherImage, readSite, Switch } from "./builds.ts";
 import { sleep, type Tab } from "./site.ts";
+import { words } from "../src/words.ts";
 
 const ID = "cat /etc/hostname /etc/machine-id 2>/dev/null; true";
 /** This browser has no file picker, as Brave: the page then gives a download. */
@@ -101,7 +102,7 @@ await main({
 		const first = await t.p.evaluate("bunix.record.id") as string;
 		await open(t, a.small, false);
 		await wait(() => t.p.evaluate("document.getElementById('d-ask').open"), "the question");
-		x.match(await t.p.textContent("#d-ask"), /cannot reach this PC or your other Linux machines/);
+		x.match(await t.p.textContent("#d-ask"), /can't reach this PC or your other copies of Linux/);
 		await t.p.click("#d-ask button[value=close]");
 		x.eq(await places(t), 1, "machines after a No");
 		await open(t, a.small);
@@ -119,7 +120,7 @@ await main({
 
 		await t.p.evaluate("void bunix.menu.do('erase')");
 		await t.p.waitForFunction("document.getElementById('d-ask').open", null, { timeout: 60_000 });
-		x.match(await t.p.textContent("#d-ask"), /Nobody can bring them back/);
+		x.match(await t.p.textContent("#d-ask"), /nobody can bring them back/);
 		await t.p.click("#ask-yes");
 		await wait(async () => await t.view() !== "machine", "the machine goes away");
 		x.ok((await t.waitRunning()).how !== "resumed", "a new machine after an erase");

@@ -22,6 +22,8 @@ body[data-view=machine] #top, body:not([data-view=machine]) #bar { display: none
 #bar { position: relative; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 0 1.3rem; min-height: 2.1rem; padding: 4px 1rem 0; background: var(--field); font-size: .9rem; color: var(--soft); font-variant-numeric: tabular-nums; }
 /* `--hem` is a small picture of the threads of this machine (flat.ts). Without it there is a plain thread. */
 #bar::before { content: ""; position: absolute; inset: 0 0 auto; height: 4px; background: var(--hem, none) 0 0 / auto 4px repeat-x, var(--warp); image-rendering: pixelated; }
+/* The desktop inside Linux has the hem at its own bar. */
+body:has(#desktop:not([hidden])) #bar { padding-top: 0; } body:has(#desktop:not([hidden])) #bar::before { display: none; }
 #bar .space { flex: 1; }
 #bar button { font-size: inherit; font-weight: 500; min-height: 1.9rem; padding: .2rem 0; color: var(--ink); text-decoration: none; }
 #bar button:hover { text-decoration: underline; text-decoration-color: var(--weft); text-decoration-thickness: 2px; }

@@ -29,7 +29,10 @@
             # It never waits for a send alone: the relay ends a session that has 1 MiB waiting for us, and does not wait itself.
             $receive = $Socket.ReceiveAsync($segment, $none); $read = $net.ReadAsync($up, 0, $up.Length); $send = $null; $ended = $false
             while ($true) {
-                $null = [Threading.Tasks.Task]::WaitAny([Threading.Tasks.Task[]]@(@($receive, $read, $send) | Where-Object { $null -ne $_ }))
+                # A read and a send never wait together: the next read starts when the send is over.
+                if ($null -ne $read) { $null = [Threading.Tasks.Task]::WaitAny(@($receive, $read)) }
+                elseif ($null -ne $send) { $null = [Threading.Tasks.Task]::WaitAny(@($receive, $send)) }
+                else { $receive.Wait() }
                 if ($null -ne $send -and $send.IsCompleted) {
                     $null = $send.GetAwaiter().GetResult(); $send = $null
                     if (-not $ended) { $read = $net.ReadAsync($up, 0, $up.Length) }

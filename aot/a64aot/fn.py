@@ -11,9 +11,10 @@ return and exit.
 
 from . import abi
 from .flow import Flow, regs, FLAGS, CALLS
+from .walk import choose
 from .win import Windows
 from .ints import Ints
-from .mem import Mem
+from .mem import Mem, NOPAGE
 from .vec import Vec
 
 LIKELY = ", !prof !10"
@@ -30,7 +31,8 @@ class Fn(Ints, Mem, Vec):
         self.funnels = {}
         self.cur = {}
         self.winregs = set()
-        self.page_blocks = {}
+        self.caches_at = choose(f, mod.opt)
+        self.caches = set(self.caches_at.values())
 
     # ---- text ----------------------------------------------------------------------
 
@@ -181,7 +183,9 @@ class Fn(Ints, Mem, Vec):
         head = [f"define hidden i64 @{self.m.sym(f)}(ptr noalias nonnull %k, ptr noalias nonnull %x, i64 %B, i32 %n0, i32 %e) #0 {{",
                 "start:", "  %n = alloca i32", "  %xc = alloca i32", "  %fk = alloca i32", "  %fa = alloca i64", "  %fb = alloca i64"]
         head += [f"  {self.slot(r)} = alloca {self.ty(r)}" for r in sorted(used)]
-        head += [f"  %h.{r} = alloca i32" for r in sorted(self.winregs)]
+        head += [f"  %h.{r} = alloca i32" for r in sorted(self.winregs | self.caches)]
+        for c in sorted(self.caches):
+            head += [f"  %{p}.{c} = alloca i64\n  store i64 {NOPAGE}, ptr %{p}.{c}" for p in ("pb", "pw")]
         head += ["  store i32 %n0, ptr %n"]
         return "\n".join(head + ents + body + tail + ["}", ""])
 
@@ -229,8 +233,7 @@ class Fn(Ints, Mem, Vec):
             getattr(self, "op_" + i.op)(i)
             if i.pc in self.win.copy:
                 rd, rn = self.win.copy[i.pc]
-                self.winregs |= {rd, rn}
-                self.i(f"store i32 {self.t(f'load i32, ptr %h.{rn}')}, ptr %h.{rd}")
+                self.keep_h(rd, rn)
         self.d = dirty[-1]
         if b.kind == "fall":
             self.goto(b.end)
@@ -400,10 +403,8 @@ class Fn(Ints, Mem, Vec):
         self.cur = {}
         self.fetch(mask)
         for q in facts:
-            self.winregs.add(q)
             same = self.t(f"icmp eq i64 {self.rx(q)}, {old[q]}")
-            h = self.t(f"load i32, ptr %h.{q}")
-            self.i(f"store i32 {self.t(f'select i1 {same}, i32 {h}, i32 0')}, ptr %h.{q}")
+            self.keep_h(q, q, same)
         if t.page not in self.flow.pages_in[self.b.pc] and t.page != self.b.page:
             ok, bad = self.lab("pg"), self.lab("nopg")
             self.page_check(t.page, ok, bad)
@@ -424,6 +425,16 @@ class Fn(Ints, Mem, Vec):
 
     def op_bad(self, i):
         self.exit(i.pc, self.back, self.d)
+
+    def keep_h(self, rd, rn, same=None):
+        """Copy the window of rn to rd, or none if `same` is false."""
+        h, p = self.get_h(rn), [None, None]
+        if str(rd) in self.caches and str(rn) in self.caches:
+            p = [self.t(f"load i64, ptr %{x}.{rn}") for x in ("pb", "pw")]
+        if same:
+            h = self.t(f"select i1 {same}, i32 {h}, i32 0")
+            p = [x and self.t(f"select i1 {same}, i64 {x}, i64 {NOPAGE}") for x in p]
+        self.set_h(rd, h, *p)
 
     # ---- helpers of the emulator ---------------------------------------------------
 

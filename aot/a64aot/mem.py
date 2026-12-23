@@ -12,6 +12,7 @@ from . import abi
 
 LIKELY = ", !prof !10"
 UNLIKELY = ", !prof !11"
+NOPAGE = 1 << 52          # no user address is near it, with or without a tag
 
 
 class Mem:
@@ -35,22 +36,61 @@ class Mem:
 
     def window(self, r, base, lo, hi, write, fast=None, slow=None):
         """Check [base + lo, base + hi) and set %h.r."""
-        self.winregs.add(r)
         va = self.t(f"add i64 {base}, {lo}") if lo else base
         hit, miss = self.lab("hit"), self.lab("miss")
         done = fast or self.lab("win")
         e, off = self.probe(va, hi - lo, write, hit, miss)
         self.at(hit)
-        self.i(f"store i32 {self.t(f'load i32, ptr {self.gep(e, off)}, align 8, !tbaa !5')}, ptr %h.{r}")
+        self.set_h(r, self.t(f"load i32, ptr {self.gep(e, off)}, align 8, !tbaa !5"))
         self.go(done)
         self.at(miss)
         h = self.t(f"call i32 @pk_win(ptr %k, i64 {va}, i32 {hi - lo | (0x10000 if write else 0)})")
-        self.i(f"store i32 {h}, ptr %h.{r}")
+        self.set_h(r, h)
         if fast:
             self.br(self.t(f"icmp ne i32 {h}, 0"), fast, slow, LIKELY)
         else:
             self.go(done)
             self.at(done)
+
+    def get_h(self, name):
+        self.winregs.add(str(name))
+        return self.t(f"load i32, ptr %h.{name}")
+
+    def set_h(self, name, h, page=None, write=None):
+        """Set a window: h is the host distance, page the guest page that a
+        page cache (walk.py) can use it for."""
+        self.winregs.add(str(name))
+        self.i(f"store i32 {h}, ptr %h.{name}")
+        if str(name) in self.caches:
+            self.i(f"store i64 {page or NOPAGE}, ptr %pb.{name}")
+            self.i(f"store i64 {(write or NOPAGE) if page else NOPAGE}, ptr %pw.{name}")
+
+    def cached(self, name, base, lo, hi, write, fast, slow):
+        """The same check through the page cache `name`."""
+        va = self.t(f"add i64 {base}, {lo}") if lo else base
+        n = hi - lo
+        miss = self.lab("page")
+        pb = self.t(f"load i64, ptr %{'pw' if write else 'pb'}.{name}")
+        d = self.t(f"sub i64 {va}, {pb}")
+        self.br(self.t(f"icmp ule i64 {d}, {4096 - n}"), fast, miss, LIKELY)
+        self.at(miss)
+        page = self.t(f"and i64 {va}, -4096")
+        if self.opt.chase:
+            hit, far, some = self.lab("hit"), self.lab("miss"), self.lab("new")
+            e, off = self.probe(va, n, write, hit, far)
+            self.at(hit)
+            h1 = self.t(f"load i32, ptr {self.gep(e, off)}, align 8, !tbaa !5")
+            self.go(some)
+            self.at(far)
+        h = self.t(f"call i32 @pk_win(ptr %k, i64 {va}, i32 {n | (0x10000 if write else 0)})")
+        if self.opt.chase:
+            self.go(some)
+            self.at(some)
+            h = self.t(f"phi i32 [ {h1}, %{hit} ], [ {h}, %{far} ]")
+        ok = self.t(f"icmp ne i32 {h}, 0")
+        page = self.t(f"select i1 {ok}, i64 {page}, i64 {NOPAGE}")
+        self.set_h(name, h, page, page if write else None)
+        self.br(ok, fast, slow, LIKELY)
 
     def reach(self, i):
         """Emit the check for word i. The builder then stands in the fast
@@ -66,15 +106,21 @@ class Mem:
             if i.idx is not None:
                 base = self.t(f"add i64 {base}, {self.extended(i.idx, i.ext, i.amt)}")
         va = self.t(f"add i64 {base}, {off}") if off else base
+        name = self.caches_at.get(i.pc)
         if kind == "in":
-            self.winregs.add(i.base)
-            h = self.t(f"load i32, ptr %h.{i.base}")
+            h = self.get_h(i.base)
             self.br(self.t(f"icmp ne i32 {h}, 0"), fast, slow, LIKELY)
             self.at(fast)
+        elif name:
+            if kind == "one":
+                lo, hi = off, off + n
+            self.cached(name, base, lo, hi, w2, fast, slow)
+            self.at(fast)
+            h = self.get_h(name)
         elif kind == "wide":
             self.window(i.base, base, lo, hi, w2, fast, slow)
             self.at(fast)
-            h = self.t(f"load i32, ptr %h.{i.base}")
+            h = self.get_h(i.base)
         else:
             e, o = self.probe(va, n, w, fast, slow)
             self.at(fast)

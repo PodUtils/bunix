@@ -6,6 +6,7 @@ import os
 import re
 import struct
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 
 from . import abi, wasm
 from .fn import Fn
@@ -53,7 +54,9 @@ attributes #3 = { nounwind willreturn memory(none) }
 
 
 class Options:
-    windows = True
+    windows = True      # share TLB checks (win.py)
+    walk = True         # page caches in loops (walk.py)
+    chase = False       # also for pointers that a loop loads through themselves
     inline = False
     smp = False
     shared = False
@@ -61,6 +64,9 @@ class Options:
     table_base = 16
     page_base = 0
     debug = False       # keep function names
+    keep = False        # keep the files between the tools
+    part = 20000        # words of guest code in one LLVM module
+    jobs = 2
 
 
 class Module:
@@ -77,39 +83,54 @@ class Module:
             self.pages[page] = self.opt.page_base + len(self.pages)
         return self.pages[page]
 
-    def text(self):
+    def parts(self):
+        """LLVM modules of about opt.part words each."""
         self.img.analyze(self.funcs)
         self.funcs = [f for f in self.funcs if f.blocks]
         self.chosen = {f.start for f in self.funcs}
         for f in self.funcs:
             for b in f.order:
                 self.page_id(b.page)
-        body = "\n".join(Fn(self, f).emit() for f in self.funcs)
+        part, words = [], 0
+        for f in self.funcs:
+            part.append(f)
+            words += sum(len(b.ins) for b in f.order)
+            if words >= self.opt.part:
+                yield self.text(part)
+                part, words = [], 0
+        if part:
+            yield self.text(part)
+
+    def text(self, funcs):
+        body = "\n".join(Fn(self, f).emit() for f in funcs)
         names = sorted(set(re.findall(r"@(llvm\.[\w.]+)\(", body)))
-        return HEAD + "\n".join(intrinsic(n) for n in names) + "\n" + body + TAIL % FEATURES
+        here = {self.sym(f) for f in funcs}
+        other = sorted(set(re.findall(r"@(g_[0-9a-f]+)\(", body)) - here)
+        decl = [intrinsic(n) for n in names] + [f"declare hidden i64 @{n}(ptr, ptr, i64, i32, i32) #0" for n in other]
+        return HEAD + "\n".join(decl) + "\n" + body + TAIL % FEATURES
 
     def build(self, out, tools):
         os.makedirs(out, exist_ok=True)
-        p = lambda n: os.path.join(out, n)
-
-        def run(*a):
-            subprocess.run([os.path.join(tools, a[0]), *a[1:]], check=True)
-        with open(p("pack.ll"), "w") as fh:
-            fh.write(self.text())
-        run("clang", "--target=wasm32-unknown-unknown", "-O2", "-ffreestanding", "-fno-builtin", "-Wall",
-            *("-m" + x[1:] for x in FEATURES.split(",")), "-emit-llvm", "-c", os.path.join(HERE, "../rt.c"), "-o", p("rt.bc"))
-        run("llvm-link", p("pack.ll"), p("rt.bc"), "-o", p("all.bc"))
-        inline = "cgscc(inline)," if self.opt.inline else ""
-        run("opt", "-passes=" + PASSES.format(inline=inline), p("all.bc"), "-o", p("opt.bc"))
-        run("llc", "-O2", "-mattr=" + FEATURES, "-filetype=obj", p("opt.bc"), "-o", p("pack.o"))
-        run("wasm-ld", "--no-entry", "--import-memory", "--import-table", "--no-gc-sections",
-            "-z", "stack-size=0", p("pack.o"), "-o", p("linked.wasm"))
-        with open(p("linked.wasm"), "rb") as fh:
+        for f in os.listdir(out):
+            os.remove(os.path.join(out, f))
+        t = Tools(tools, out, self.opt)
+        t.runtime()
+        with ThreadPoolExecutor(self.opt.jobs) as pool:
+            jobs = []
+            for n, text in enumerate(self.parts()):
+                with open(t.path(f"p{n}.ll"), "w") as fh:
+                    fh.write(text)
+                jobs.append(pool.submit(t.part, n))
+            objs = [j.result() for j in jobs]
+        t.run("wasm-ld", "--no-entry", "--import-memory", "--import-table", "--no-gc-sections",
+              "-z", "stack-size=0", t.path("rt.o"), t.path("inline.o"), *objs, "-o", t.path("linked.wasm"))
+        with open(t.path("linked.wasm"), "rb") as fh:
             d = fh.read()
-        d = wasm.finish(d, [self.sym(f) for f in self.funcs], self.opt.table_base, self.opt.shared, self.opt.max_pages, self.opt.debug)
-        with open(p("pack.wasm"), "wb") as fh:
+        d = wasm.finish(d, [self.sym(f) for f in self.funcs], self.opt.table_base,
+                        self.opt.shared, self.opt.max_pages, self.opt.debug)
+        with open(t.path("pack.wasm"), "wb") as fh:
             fh.write(d)
-        with open(p("pack.json"), "w") as fh:
+        with open(t.path("pack.json"), "w") as fh:
             json.dump(self.index(), fh)
         return len(d)
 
@@ -126,6 +147,42 @@ class Module:
         return dict(abi=abi.VERSION, table=self.opt.table_base + len(self.funcs), pages=pages,
                     entries=[[k, *v] for k, v in sorted(entries.items())],
                     words=sum(len(b.ins) for f in self.funcs for b in f.order))
+
+
+class Tools:
+    """LLVM runs for one pack in the directory out."""
+
+    def __init__(self, bin_, out, opt):
+        self.bin, self.out, self.opt = bin_, out, opt
+
+    def path(self, n):
+        return os.path.join(self.out, n)
+
+    def run(self, *a):
+        subprocess.run([os.path.join(self.bin, a[0]), *a[1:]], check=True)
+
+    def runtime(self):
+        flags = ("--target=wasm32-unknown-unknown", "-O2", "-fvisibility=hidden", "-ffreestanding", "-fno-builtin", "-Wall",
+                 *("-m" + x[1:] for x in FEATURES.split(",")))
+        self.run("clang", *flags, "-c", os.path.join(HERE, "../rt.c"), "-o", self.path("rt.o"))
+        self.run("clang", *flags, "-emit-llvm", "-S", os.path.join(HERE, "../rt-inline.c"), "-o", self.path("inline.ll"))
+        with open(self.path("inline.ll")) as fh:
+            s = fh.read()
+        s = re.sub(r"^define hidden ", "define linkonce_odr hidden ", s, flags=re.M)
+        with open(self.path("inline.ll"), "w") as fh:
+            fh.write(s)
+        self.run("llc", "-O2", "-mattr=" + FEATURES, "-filetype=obj", self.path("inline.ll"), "-o", self.path("inline.o"))
+
+    def part(self, n):
+        p = self.path
+        self.run("llvm-link", p(f"p{n}.ll"), p("inline.ll"), "-o", p(f"p{n}.bc"))
+        inline = "cgscc(inline)," if self.opt.inline else ""
+        self.run("opt", "-passes=" + PASSES.format(inline=inline), p(f"p{n}.bc"), "-o", p(f"p{n}.opt.bc"))
+        self.run("llc", "-O2", "-mattr=" + FEATURES, "-filetype=obj", p(f"p{n}.opt.bc"), "-o", p(f"p{n}.o"))
+        if not self.opt.keep:
+            for f in (f"p{n}.ll", f"p{n}.bc", f"p{n}.opt.bc"):
+                os.remove(p(f))
+        return p(f"p{n}.o")
 
 
 def intrinsic(name):

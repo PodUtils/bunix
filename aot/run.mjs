@@ -43,7 +43,10 @@ const argBytes = new TextEncoder().encode([basename(elf), ...args].join("\0") + 
 const ptr = Number(ex.kwh_buf(big(image.length + argBytes.length)));
 new Uint8Array(mem.buffer, ptr, image.length).set(image);
 new Uint8Array(mem.buffer, ptr + image.length, argBytes.length).set(argBytes);
+// The CPU time of this thread: other work on the host changes it less than the clock.
+const t0 = process.threadCpuUsage();
 const status = ex.kwh_run(big(image.length), big(argBytes.length), 1 | (opt.ref ? 4 : 0) | (opt.scatter ? 8 : 0) | (opt.lockstep === null ? 0 : 16 | opt.lockstep << 8));
+const { user, system } = process.threadCpuUsage(t0);
 for (const e of jit.stats.errors) console.error(`jit host: ${e}`);
-console.error(`[run] status=${status} jit: ${jit.stats.compiles} compiles, ${(jit.stats.bytes / 1024) | 0} KiB; packs: ${JSON.stringify(pack.stats)}`);
+console.error(`[run] status=${status} cpu=${((user + system) / 1e6).toFixed(3)} jit: ${jit.stats.compiles} compiles, ${(jit.stats.bytes / 1024) | 0} KiB; packs: ${JSON.stringify(pack.stats)}`);
 process.exitCode = status;

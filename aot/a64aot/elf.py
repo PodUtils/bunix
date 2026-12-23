@@ -33,7 +33,14 @@ class Elf:
             s = self.sections.get(name)
             if s and s[1] != 8:
                 self._symbols(s, secs[s[6]])
-        self.fdes = self._fdes(eh) if eh is not None else []
+        code = [(s[3], s[3] + s[5]) for s in secs if s[2] & 6 == 6 and s[1] == 1]
+        if code:
+            self.exec_ = sorted(code)       # not the constants beside the code
+        frames = self.sections.get(".eh_frame")
+        if frames:
+            self.fdes = list(self._frames(frames[4], frames[5], frames[3] - frames[4]))
+        else:
+            self.fdes = self._fdes(eh) if eh is not None else []
 
     def _symbols(self, s, strs):
         for off in range(s[4], s[4] + s[5], 24):
@@ -64,6 +71,36 @@ class Elf:
 
     def writable(self, va):
         return any(v <= va < v + m and fl & 2 for v, _, _, m, fl in self.load)
+
+    def _frames(self, o, n, bias):
+        """(start, size) of each FDE in the .eh_frame section at offset o."""
+        end = o + n
+        while o + 8 <= end:
+            ln, cie = struct.unpack_from("<II", self.d, o)
+            if ln == 0 or ln == 0xffffffff:
+                o += 4
+                continue
+            if cie:
+                enc = self._fde_enc(o + 4 - cie)
+                wide = enc & 15 in (0, 4, 12)
+                a, size = struct.unpack_from("<qq" if wide else "<ii", self.d, o + 8)
+                yield (a + o + 8 + bias if enc & 0x70 == 0x10 else a), size
+            o += 4 + ln
+
+    def pointers(self):
+        """Words of the data segments that point into code."""
+        for v, off, fsz, _, fl in self.load:
+            if fl & 2:
+                for k in range(off + (-off & 7), off + fsz - 7, 8):
+                    a, = struct.unpack_from("<Q", self.d, k)
+                    if a & 3 == 0 and self.is_exec(a):
+                        yield a
+        for name in (".rela.dyn", ".rela.plt"):
+            s = self.sections.get(name)
+            for k in range(s[4], s[4] + s[5], 24) if s else ():
+                _, info, a = struct.unpack_from("<QQQ", self.d, k)
+                if info in (1027, 1032) and a & 3 == 0 and self.is_exec(a):
+                    yield a
 
     def _fdes(self, hdr):
         """(start, size) of each FDE, from the search table of .eh_frame_hdr."""

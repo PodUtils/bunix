@@ -2,69 +2,7 @@
 // Runtime of a pack: entry from kwemu, dispatch, and the slow ways of
 // translated code. Linked into each pack. The layout of the state is that of
 // kwemu's src/emu/pack.zig; a64aot/abi.py has the same numbers.
-typedef unsigned int u32;
-typedef int i32;
-typedef unsigned long long u64;
-typedef unsigned char u8;
-typedef unsigned short __attribute__((aligned(1))) ua16;
-typedef u32 __attribute__((aligned(1))) ua32;
-typedef u64 __attribute__((aligned(1))) ua64;
-
-struct xfer { u64 pc, base1; u32 fnum, entry; u64 pad; };
-struct tlb { u64 tag, add; };
-struct pk {
-  i32 n; u32 code; u64 reserve;
-  u32 fk, on; u64 fa, fb, irqp, cpu, count[4];
-  u32 exits[6]; u64 pad[2];
-  u64 valid[8192];
-  struct xfer xfer[2048];
-  u8 rest[0x40000 - 128 - 8 * 8192 - 32 * 2048];
-  struct tlb r[16384], w[16384];
-};
-_Static_assert(__builtin_offsetof(struct pk, valid) == 128, "valid");
-_Static_assert(__builtin_offsetof(struct pk, r) == 0x40000, "r");
-enum { PC = 1, INTERP, SYSCALL, IRQ, BUDGET };
-enum { QUANTUM = 2000 };
-
-#define COLD __attribute__((noinline, cold))
-#define PURE __attribute__((const))
-#define UNLIKELY(c) __builtin_expect(!!(c), 0)
-
-// Functions of kwemu, in the first slots of the packs' table.
-typedef u64 (*helper)(u64, u64, u64, u64);
-#define FILL ((helper)1)
-#define FIND ((helper)2)
-#define GENERIC ((helper)3)
-#define FP ((helper)4)
-typedef u64 (*fn)(struct pk *, u8 *, u64, i32, u32);
-
-u64 pk_pack(u32 kind, u64 a, u64 b) {
-  u32 sh = kind & 1 ? 32 : 0;
-  if (kind == 7) return a;
-  a <<= sh;
-  b <<= sh;
-  u64 r = kind <= 2 ? a - b : kind <= 4 ? a + b : a, f = 0;
-  if (r >> 63) f |= 1u << 31;
-  if (!r) f |= 1u << 30;
-  if (kind <= 2) {
-    if (a >= b) f |= 1u << 29;
-    if (((a ^ b) & (a ^ r)) >> 63) f |= 1u << 28;
-  } else if (kind <= 4) {
-    if (r < a) f |= 1u << 29;
-    if (((a ^ r) & (b ^ r)) >> 63) f |= 1u << 28;
-  }
-  return f;
-}
-
-// High half of the unsigned product. The empty asm hides the pattern from
-// LLVM, which would make a 128-bit product and call a library for it.
-u64 pk_mulh(u64 a, u64 b) {
-  u64 al = (u32)a, ah = a >> 32, bl = (u32)b, bh = b >> 32;
-  u64 m = ah * bl + (al * bl >> 32);
-  __asm__("" : "+r"(m));
-  u64 l = al * bh + (u32)m;
-  return ah * bh + (m >> 32) + (l >> 32);
-}
+#include "rt.h"
 
 // Make regs.nzcv current and return it.
 COLD u32 pk_flags(struct pk *k, u8 *x) {
@@ -174,22 +112,8 @@ __attribute__((noinline)) int pk_genv(struct pk *k, u8 *x, u32 raw, u64 pc) {
   return (int)FP((u32)x, k->cpu, raw, pc);
 }
 
-static inline u64 untag(u64 pc) { return pc >> 55 & 1 ? pc : pc & 0x00ffffffffffffffull; }
-static inline struct xfer *at(struct pk *k, u64 pc) { return &k->xfer[((u32)(pc >> 2) ^ (u32)(pc >> 13)) & 2047]; }
-
-// Go to translated code at pc (BR, BLR, a call to code that is not in this
-// pack), or return pc for pk_enter.
-u64 pk_go(struct pk *k, u8 *x, u64 pc, i32 n, u32 e) {
-  struct xfer *s = at(k, pc);
-  if (UNLIKELY(s->pc != pc)) {
-    k->n = n;
-    if (pc >> 56 || !FIND(0, k->cpu, pc, 0)) return pc;
-  }
-  __attribute__((musttail)) return ((fn)s->fnum)(k, x, s->base1 - 1, n, e | s->entry);
-}
-
 // kwemu's entry: up to `left` words from pc on. Returns left << 8 | exit code.
-__attribute__((export_name("enter"))) u64 pk_enter(u64 x_, u64 k_, u64 pc, u64 left) {
+__attribute__((export_name("enter"), visibility("default"))) u64 pk_enter(u64 x_, u64 k_, u64 pc, u64 left) {
   struct pk *k = (struct pk *)(u32)k_;
   u8 *x = (u8 *)(u32)x_;
   k->reserve = left;

@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: 0BSD
+// Machines whose files lie on layers over the image, in a real Chromium. The
+// site must have a selection (LAYERS of build.sh), whatever is in it.
+//   node app/test/layers.ts [CASE...]
+//
+//   start    a machine on the layers of a selection: first start, a later visit from the memory, a start from the disk
+//   file     both kinds of saved files, opened in another browser
+//   missing  a layer that the site does not have stops the start, and a later start works
+//   other    a disk never starts on other layers, or on none
+
+import { openAsBlob, rmSync, statSync } from "node:fs";
+import { readEnvelope } from "../src/envelope.ts";
+import { selectionFor, withSelection, type Release, type System } from "../src/release.ts";
+import { main, type Bench } from "./case.ts";
+import { sleep, type Tab } from "./site.ts";
+
+/** What the initramfs has mounted: the id of each layer, and no reason for the safe mode. */
+const IDS = "cat /usr/lib/kw-layer/id-* 2>/dev/null; cat /run/kw-overlay.msg 2>/dev/null; true";
+const NO_PICKER = "delete globalThis.showSaveFilePicker;";
+
+/** The release for a machine with the largest selection of the site. */
+function plan(x: Bench): { system: string; release: Release; p: System } {
+	const site = x.s.release;
+	for (const [system, p] of Object.entries(site.systems)) {
+		const s = selectionFor(p, (p.selections ?? []).flatMap((y) => y.features));
+		if (!s) continue;
+		const release = withSelection(site, system, s);
+		return { system, release, p: release.systems[system]! };
+	}
+	throw new Error("the site has no selection: build it with LAYERS");
+}
+
+const make = (t: Tab, o: { release: Release; system: string }): Promise<string> => t.p.evaluate(async ({ release, system }) => {
+	const { machines } = (globalThis as never as { bunix: { machines: { create(x: object): Promise<{ id: string }>; made(r: object): Promise<unknown> } } }).bunix, r = await machines.create({ release, system });
+	await machines.made(r);
+	return r.id;
+}, o);
+
+/** A new machine that runs on layers. */
+async function first(x: Bench): Promise<{ t: Tab; id: string; ids: string; p: System; system: string }> {
+	const { release, system, p } = plan(x), t = await x.tab(NO_PICKER);
+	await t.waitView("setup");
+	const id = await make(t, { release, system });
+	await t.p.goto(`${x.s.url}?m=${id}`);
+	await t.waitRunning(240_000);
+	const ids = await t.must(IDS);
+	x.eq(ids.split("\n").length, p.layers!.length, `the layers in the guest: ${ids}`);
+	x.note(`${p.layered!.join("+")}: ${p.layers!.length} layers`);
+	return { t, id, ids, p, system };
+}
+
+async function until(fn: () => Promise<unknown>, what: string, ms = 180_000): Promise<void> {
+	for (const end = Date.now() + ms; !(await fn()); await sleep(100)) if (Date.now() > end) throw new Error(`waited ${ms} ms for: ${what}`);
+}
+
+/** The code of the problem that the page shows. */
+async function problem(t: Tab): Promise<string> {
+	await t.p.waitForFunction("document.body.dataset.view === 'problem' || bunix.session?.state === 'running'", null, { timeout: 120_000 });
+	return `${await t.view()}: ${(await t.report()).log.slice(-8).join("\n")}`;
+}
+
+await main({
+	start: { async run(x) {
+		const { t, ids, id } = await first(x);
+		await t.must("echo mine >/home/user/f; mkdir /usr/share/mine; echo x >/usr/share/mine/x; sync; nohup sleep 1000 >/dev/null 2>&1 &");
+		await t.p.evaluate("bunix.session.sleep()");
+		await t.p.goto(`${x.s.url}?m=${id}`);
+		let r = await t.waitRunning();
+		x.eq(r.how, "resumed", `the later visit (${JSON.stringify(r.why)})`);
+		x.eq(await t.must("pgrep -x sleep >/dev/null && cat /home/user/f"), "mine", "the program and the file");
+		x.eq(await t.must(IDS), ids, "the layers after a resume");
+		await until(() => t.p.evaluate("bunix.session.machine.stats?.offline"), "the image and all layers are here");
+		// From the disk, and without the site.
+		await t.p.evaluate("bunix.session.powerOff()");
+		x.s.down = true;
+		await t.p.goto(`${x.s.url}?m=${id}`);
+		r = await t.waitRunning(240_000);
+		x.eq(r.how, "booted", "a start after a power off, with no site");
+		x.eq(await t.must(`cat /home/user/f /usr/share/mine/x; ${IDS}`), `mine\nx\n${ids}`, "the files and the layers after a cold start");
+	} },
+
+	file: { async run(x) {
+		const { t, ids, p } = await first(x), files: string[] = [];
+		const sum = await t.must("head -c 3000000 /dev/urandom >/home/user/big; sync; sha256sum </home/user/big");
+		await until(() => t.p.evaluate("bunix.session.machine.stats?.offline"), "the image and all layers are here");
+		for (const kind of ["small", "whole"]) {
+			await t.p.click("#m-save");
+			await t.p.click(`#save-${kind}`);
+			const [d] = await Promise.all([t.p.waitForEvent("download", { timeout: 120_000 }), t.p.click("#save-ok")]), to = `${x.dir}-${kind}.bunix`;
+			await d.saveAs(to);
+			await until(async () => /^The browser saves the file now/.test(await t.p.textContent("#notice-text") ?? ""), "the notice after the save");
+			const { about, sections } = await readEnvelope(await openAsBlob(to));
+			x.eq([about.layers, sections.layers?.length ?? 0], [p.layers, kind === "whole" ? p.layers!.length : 0], `the file ${kind}`);
+			x.note(`the file ${kind}: ${(statSync(to).size / 1e6).toFixed(1)} MB`);
+			files.push(to);
+		}
+		for (const [i, file] of files.entries()) {
+			await x.b.close();
+			(x as { dir: string }).dir = `${x.dir}-${i}`;
+			rmSync(x.dir, { recursive: true, force: true });
+			await x.browser();
+			const o = await x.tab(NO_PICKER);
+			await o.waitView("front");
+			const pick = o.p.waitForEvent("filechooser", { timeout: 10_000 });
+			await o.p.click("#open-saved");
+			await (await pick).setFiles(file);
+			await until(() => o.p.evaluate("document.getElementById('d-ask').open"), "the question");
+			await o.p.click("#ask-yes");
+			await o.waitRunning(240_000);
+			x.eq(await o.must(`sha256sum </home/user/big; ${IDS}`), `${sum}\n${ids}`, `the files and the layers of ${file}`);
+			rmSync(file);
+		}
+	} },
+
+	missing: { async run(x) {
+		const { release, system, p } = plan(x), t = await x.tab(), top = p.layers!.at(-1)!;
+		await t.waitView("setup");
+		const id = await make(t, { release, system });
+		x.s.refuse = (path) => path.startsWith(`/c/${top}/`);
+		await t.p.goto(`${x.s.url}?m=${id}`);
+		const said = await problem(t);
+		x.match(said, /^problem: [^]*content-(missing|offline)/, `a start without a layer: ${said}`);
+		x.s.refuse = () => false;
+		await t.p.goto(`${x.s.url}?m=${id}`);
+		await t.waitRunning(240_000);
+		x.eq((await t.must(IDS)).split("\n").length, p.layers!.length, "the layers when the site has them again");
+	} },
+
+	other: { async run(x) {
+		const { t, id, system } = await first(x);
+		await t.must("echo mine >/home/user/f; sync");
+		await t.p.evaluate("bunix.session.powerOff()");
+		// The same image, but the plain one: as a fault of the page would give it.
+		await t.p.evaluate(async ([id, release]) => {
+			const { machines } = (globalThis as never as { bunix: { machines: { get(id: string): Promise<object>; tryRelease(r: object, n: object): Promise<object> } } }).bunix;
+			await machines.tryRelease(await machines.get(id), release);
+		}, [id, withSelection(x.s.release, system, null)] as const);
+		await t.p.goto(`${x.s.url}?m=${id}`);
+		await t.p.waitForFunction("document.body.dataset.view === 'problem' || bunix.session?.state === 'running'", null, { timeout: 240_000 });
+		// Refused, or back on the release that worked: never an empty Linux.
+		if (await t.view() !== "problem") x.eq(await t.must("cat /home/user/f; ls /usr/lib/kw-layer | wc -l"), `mine\n${plan(x).p.layers!.length}`, "the machine is on its own layers");
+		else x.match(await problem(t), /disk-other/, "the disk is refused");
+	} },
+});

@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: 0BSD
-// All text of setup. Plain words: the reader has never used Linux. Each
-// Linux word is explained where it stands. Another language is another table
-// with the same names. The numbers come from the caller, already in words.
+// The words of the wizard. Numbers come from the caller in display units.
 
 import type { FeatureGroup } from "../release.ts";
 import type { Page } from "./frame.ts";
@@ -36,8 +34,8 @@ const EN = {
 		browser: "Browser",
 		browserOk: (name: string) => `${name} can run Linux.`,
 		memory: "Memory",
-		memoryOk: (gb: string) => `This PC has ${gb} of memory. That's enough to run Linux.`,
-		memoryMore: (gb: string) => `This PC has at least ${gb} of memory. That's enough to run Linux.`,
+		memoryOk: (gb: string) => `This browser reports about ${gb} of memory.`,
+		memoryMore: (gb: string) => `This browser reports at least ${gb} of memory.`,
 		memoryUnknown: "This browser doesn't say how much memory this PC has. You can still start Linux.",
 		space: "Space on the drive",
 		spaceOk: (free: string) => `This site can use ${free} on the drive.`,
@@ -50,32 +48,28 @@ const EN = {
 		title: "Which Linux would you like?",
 		lead: "Different groups make their own versions of Linux. If you're unsure, choose the one marked \"Recommended\".",
 		size: (bytes: string) => `Download size: ${bytes}`,
-		/** The line that says who made what. */
-		/** Which project the packages are from. */
 		origin: (bytes: string, project: string) => (project ? `${bytes} to download. Software from ${project}.` : `${bytes} to download.`),
 		notMade: "The names and logos belong to these projects. They don't make or endorse bunix.",
 	},
-
-	/** For whom each system is. A system that is not here shows its title only. */
 	systems: {
 		debian: { title: "Debian", project: "the Debian project", line: "Reliable, and a good choice for anyone. It changes slowly, and most Linux guides online apply to it." },
 		ubuntu: { title: "Ubuntu", line: "Built on Debian, with newer programs. Many guides online are written for it.", project: "Ubuntu" },
-		arch: { title: "Arch Linux", line: "Always has the latest programs. Choose it if you want to learn how Linux works.", project: "Arch Linux ARM" },
-		alpine: { title: "Alpine Linux", line: "Very small and quick to download. Best if you already know Linux: some programs won't run on it.", project: "Alpine Linux" },
+		arch: { title: "Arch Linux", line: "Updates arrive frequently. Choose it if you want to learn how Linux works.", project: "Arch Linux ARM" },
+		alpine: { title: "Alpine Linux", line: "Small and quick to download. Best if you already know Linux. Some programs need a different system.", project: "Alpine Linux" },
 	} as Record<string, CardWords & { project: string }>,
 
 	use: {
 		title: "How will you use Linux?",
-		lead: "Choose a desktop to use programs in windows. Choose text only to type commands. You can add a desktop later.",
-		desktop: { title: "Desktop", line: "You use a menu and a mouse pointer, just like on this PC. Programs open in windows." } satisfies CardWords,
-		terminal: { title: "Text only", line: "You type commands in a window called a terminal. This setup is smaller and faster. It uses less memory." } satisfies CardWords,
+		lead: "Choose a desktop to use programs in windows. Choose text only to type commands.",
+		desktop: { title: "Desktop", line: "Use a menu and a mouse pointer. Programs open in windows." } satisfies CardWords,
+		terminal: { title: "Text only", line: "Type commands in a window called a terminal. This setup needs fewer files." } satisfies CardWords,
 		more: (bytes: string, memory: string) => `Adds ${bytes} to the download. Uses up to ${memory} of memory.`,
 		less: (memory: string) => `Uses up to ${memory} of memory.`,
 	},
 
 	features: {
 		title: "Which programs would you like?",
-		lead: "You can add or remove programs any time later, so there's no wrong choice.",
+		lead: "Tick the programs you want to have when Linux opens.",
 		none: "Your Linux comes with the basic programs. You can add more after setup.",
 		size: (bytes: string) => bytes,
 		needs: (what: string) => `This choice also adds ${what}.`,
@@ -84,7 +78,6 @@ const EN = {
 		chosen: (n: number, bytes: string) => (n ? `${n} selected, ${bytes} to download` : "Just the basic programs, which are always included."),
 	},
 	groups: { daily: "Everyday use", code: "Programming", server: "Servers" } satisfies Record<FeatureGroup, string>,
-	/** The features by their ids. `short` goes after "with". */
 	feature: {
 		desktop: { title: "Desktop", short: "a desktop", line: "Use a menu and a mouse pointer to work with programs in windows." },
 		browser: { title: "Web browser", short: "a web browser", line: "Browse the web with Firefox inside your Linux." },
@@ -92,8 +85,8 @@ const EN = {
 		media: { title: "Photos, music and video", short: "photo and media programs", line: "Edit pictures with GIMP. Use the media player for music and videos." },
 		python: { title: "Python", short: "Python", line: "Learn to write programs in Python. Use the included tool, pip, to install Python packages." },
 		node: { title: "Node.js", short: "Node.js", line: "Run JavaScript outside a browser. Use the included tool, npm, to install packages." },
-		code: { title: "Programming tools", short: "programming tools", line: "Build C and C++ programs with the compiler and make. Use Git to track changes to your work." },
-		containers: { title: "Containers", short: "containers", line: "Like Docker, Podman runs programs that come with everything they need." },
+		code: { title: "Programming tools", short: "programming tools", line: "Build C and C++ programs with a compiler and make." },
+		containers: { title: "Containers", short: "containers", line: "Use Podman to run programs packaged in containers." },
 		tools: { title: "Handy tools", short: "handy tools", line: "Manage files side by side with mc, and see what your Linux is doing with htop. Both work without a desktop." },
 		ssh: { title: "Remote access", short: "remote access", line: "Use SSH to connect to other computers. You can copy files to and from them." },
 	} as Record<string, CardWords & { short: string }>,
@@ -101,10 +94,10 @@ const EN = {
 
 	pc: {
 		title: "Settings for your Linux",
-		lead: "Your Linux uses the language, time zone and keyboard settings from this browser. If they look right, choose \"Next\". You can change them later.",
+		lead: "Check the settings below. Setup uses this browser's settings where your Linux supports them.",
 		name: "Your name (optional)",
 		nameHelp: "Linux programs can show your name in places like documents you write.",
-		badName: "Use 64 characters or fewer. Leave out colons (\":\") and commas (\",\").",
+		badName: "Use 64 characters or fewer. Leave out control characters, colons and commas.",
 		own: "Name your Linux (optional)",
 		ownOnly: (full: string) => `Its full name is ${full}. This name helps you find it.`,
 		ownHelp: (name: string, host: string) => `Its full name is ${name}. You'll see "${host}" where you type commands.`,
@@ -115,9 +108,9 @@ const EN = {
 		zone: "Time zone",
 		more: "Memory and storage",
 		memory: "Memory limit for your Linux",
-		memoryHelp: "Your Linux uses only the memory its programs need. It gives the rest back to this PC.",
+		memoryHelp: "A higher limit gives Linux more room for large programs. Leave enough memory for this browser and your other programs.",
 		disk: "Space limit for your Linux files",
-		diskHelp: "Your Linux files take up only the space they need.",
+		diskHelp: "The disk grows as you save files. You can set a limit here before setup creates it.",
 		usual: (what: string) => `${what} (default)`,
 	},
 
@@ -139,7 +132,7 @@ const EN = {
 		timeUnknown: "Setup couldn't measure your connection speed to estimate the time. You can still install Linux.",
 		noRoom: (needs: string, free: string) => `Your Linux needs about ${needs}. This browser can give the site only ${free}. Free up space on the drive or choose fewer programs.`,
 		timeText: (time: string) => `${upper(time)} on your connection. You can use other tabs while you wait.`,
-		saver: "This browser has data saver turned on. Setup downloads everything in one go. The download may count toward your data plan.",
+		saver: "This browser has data saver turned on. Setup downloads the system files during installation. The download may count toward your data plan.",
 	},
 
 	progress: {
@@ -150,6 +143,7 @@ const EN = {
 		againLoaded: "Setup already downloaded the system files. It goes on with the next step.",
 		left: (time: string) => `${upper(time)} left`,
 		measuring: "Estimating the time left",
+		fileTime: "The time left depends on the work in your setup file.",
 		waiting: "Waiting",
 		stop: "Cancel installation",
 		stopTitle: "Delete this unfinished installation?",
@@ -167,13 +161,14 @@ const EN = {
 		loaded: (done: string, all: string, rate: string) => (rate ? `${done} of ${all}, ${rate} per second` : `${done} of ${all}`),
 		at: (what: string, n: number, all: number) => (all > 1 ? `${what} (${n} of ${all})` : what),
 	},
-	/** The states of a setup, as the user sees them. */
 	states: {
 		loading: "Download Linux",
 		starting: "Prepare Linux and start it for the first time",
-		settings: "Set your name, language and time zone",
+		settings: "Apply your Linux settings",
 		features: "Install your programs",
-		checking: "Check that everything works",
+		packages: "Install packages from the setup file",
+		checking: "Restart Linux and check the installation",
+		commands: "Run commands from the setup file",
 		saving: "Save your Linux, close it and open it again",
 	} satisfies Record<Exclude<State, "chosen" | "reopening" | "ready">, string>,
 
@@ -192,30 +187,28 @@ const EN = {
 		other: "Setup stopped. Choose \"Try again\" to pick up where you left off. If setup stops again, choose \"Show Linux messages\" below to see why.",
 	},
 
-	/** "Add or remove programs" in a Linux that runs. */
 	programs: {
 		title: "Add or remove programs",
-		lead: "Tick the programs you want. Your Linux keeps running, and your files stay as they are.",
+		lead: "Tick the programs you want. Your Linux keeps running while its package manager makes the changes.",
 		nothing: "Nothing changes yet.",
 		adds: (what: string, bytes: string) => `Adds ${what} (about ${bytes}).`,
 		removes: (what: string) => `Removes ${what}. Files you made with these programs stay.`,
 		apply: "Apply",
 		back: "Back to Linux",
 		working: "Changing your programs",
-		workingLead: "You can go back to your Linux and keep working. This goes on in the background.",
+		workingLead: "You can go back to Linux and keep working. To check progress, open \"Add or remove programs\" again.",
 		behind: "Back to Linux, keep going",
 		step: {
 			add: (what: string, n: number, all: number) => `Installing ${what} (${n} of ${all})`,
 			remove: (what: string, n: number, all: number) => `Removing ${what} (${n} of ${all})`,
 			test: (what: string, n: number, all: number) => `Testing ${what} (${n} of ${all})`,
 		},
-		done: "Your programs are up to date",
-		doneLead: "You can use them right away.",
+		done: "Program changes finished",
+		doneLead: "You can return to Linux.",
 		cut: "Setup was still changing your programs when this page closed.",
 		goOn: "Continue",
 	},
 
-	/** The start page with several machines, and the way to one more. */
 	home: {
 		title: "Your Linux computers",
 		open: "Open",
@@ -239,23 +232,20 @@ const EN = {
 
 	ready: {
 		title: "Your Linux is ready",
-		lead: (name: string) => `Welcome${name ? `, ${name}` : ""}. From now on, this page opens your Linux right away.`,
+		lead: (name: string) => `Welcome${name ? `, ${name}` : ""}. Open Linux to start using it.`,
 		main: "Open Linux",
 		untested: (what: string) => `${what}: installed, but it didn't pass a quick test. It might not work yet.`,
 		missing: (what: string) => `Left out: ${what}. Your Linux works without it.`,
-		hintDesktop: "Open the menu in the lower left to see all your programs. Your files are in the \"Home\" folder.",
+		hintDesktop: "Open the desktop menu to see your programs. Your files are in the \"Home\" folder.",
 		hintText: "You can type commands now. Try typing date and pressing Enter to see the date and time.",
-		/** How a program is installed, by system. */
 		install: { debian: "sudo apt install", ubuntu: "sudo apt install", arch: "sudo pacman -S", alpine: "sudo apk add" } as Record<string, string>,
 		installHint: (command: string) => `To install a program, type ${command} followed by a space and the program's name.`,
 	},
 };
-/** The settings as the guest names them when it refuses one. */
 const SETTINGS: Record<string, string> = { host: "the name of your Linux", hosts: "the name of your Linux", name: "your name", zone: "the time zone", language: "the language", keyboard: "the keyboard layout", other: "one of your settings" };
 export type SetupWords = typeof EN;
 export const text: SetupWords = EN;
 
-/** A time in words. It never says more than it knows. */
 export function time(seconds: number): string {
 	if (seconds < 50) return "less than a minute";
 	const m = Math.round(seconds / 60);
@@ -266,13 +256,9 @@ export function time(seconds: number): string {
 	return h <= 1 ? "about an hour" : `about ${h} hours`;
 }
 
-/** The same words at the start of a line. */
 export const upper = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
-
-/** "a", "a and b", "a, b and c" */
 export const list = (all: string[]): string => (all.length < 2 ? all.join("") : `${all.slice(0, -1).join(", ")} and ${all.at(-1)}`);
 
-export const systemWords = (id: string, title: string): CardWords & { project: string } => text.systems[id] ?? { title, line: "", project: title };
-export const featureWords = (id: string): CardWords & { short: string } => text.feature[id] ?? { title: id, short: id, line: "" };
-/** What a recipe has, in a few words: "Debian with a desktop and a web browser". */
+export const systemWords = (id: string, title: string): CardWords & { project: string } => Object.hasOwn(text.systems, id) ? text.systems[id]! : { title, line: "", project: title };
+export const featureWords = (id: string): CardWords & { short: string } => Object.hasOwn(text.feature, id) ? text.feature[id]! : { title: id, short: id, line: "" };
 export const recipeWords = (system: string, features: string[]): string => (features.length ? text.with(system, list(features.map((f) => featureWords(f).short))) : system);

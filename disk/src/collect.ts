@@ -67,9 +67,10 @@ export class Collector {
 	/**
 	 * Copy the live records of the victims to the cold head, in the order of
 	 * the guest's addresses. `pause` lets other work run. An error stops the
-	 * run: what is already copied stays valid.
+	 * run: what is already copied stays valid. Without `join`, the copies
+	 * never take more space than the victims have: that is for a full host.
 	 */
-	async run(victims: number[], pause: () => Promise<void>): Promise<void> {
+	async run(victims: number[], pause: () => Promise<void>, join = true): Promise<void> {
 		const { map, segs } = this.s, set = new Set(victims), refs = newRefs();
 		for (const v of victims) await segs.hold(v);
 		try {
@@ -77,7 +78,7 @@ export class Collector {
 			for (let c = map.next(0); c >= 0; c = map.next(c + 1)) {
 				let hit = false;
 				for (let i = map.lookup(c, refs) - 1; i >= 0; i--) hit ||= set.has(refs[i]!.loc >>> UNIT_BITS);
-				if (hit) work += await this.#move(c, set);
+				if (hit) work += await this.#move(c, set, join);
 				else work += COPY_STEP / SCAN_STEP;
 				if (work >= COPY_STEP) {
 					work = 0;
@@ -90,17 +91,18 @@ export class Collector {
 	}
 
 	/** Move the data of cluster c out of the victims; the result is the count of bytes copied. */
-	async #move(c: number, set: Set<number>): Promise<number> {
+	async #move(c: number, set: Set<number>, join: boolean): Promise<number> {
 		const held: number[] = [];
 		try {
-			return await this.#moveHeld(c, set, held);
+			return await this.#moveHeld(c, set, held, join);
 		} finally {
 			for (const h of held) this.s.segs.release(h);
 		}
 	}
 
-	async #moveHeld(c: number, set: Set<number>, held: number[]): Promise<number> {
+	async #moveHeld(c: number, set: Set<number>, held: number[], join: boolean): Promise<number> {
 		const { s, r } = this, { map, segs, cold } = s, refs = this.#refs;
+		let copied = 0;
 		for (;;) {
 			// Other work can run while this waits, so each turn starts with a new lookup.
 			const n = map.lookup(c, refs);
@@ -111,7 +113,7 @@ export class Collector {
 				if (seg === s.log.seg) hot = true;
 				if (!segs.get(seg)) missing = seg;
 			}
-			if (from < 0) return 0;
+			if (from < 0) return copied;
 			if (missing >= 0) {
 				held.push(missing);
 				await segs.hold(missing);
@@ -124,10 +126,10 @@ export class Collector {
 			}
 			try {
 				// Join the parts of a cluster that is not in use now: fewer references, and fewer reads later.
-				if (n > 1 && !hot) return this.#join(c, refs, n);
+				if (join && n > 1 && !hot) return this.#join(c, refs, n);
 				const ref = refs[from]!, before = cold.pos;
 				this.#copy(cold, c, ref);
-				return cold.pos - before + ref.len * UNIT;
+				copied += cold.pos - before + ref.len * UNIT;
 			} catch (e) {
 				const seg = refs[from]!.loc >>> UNIT_BITS;
 				this.bad.add(seg);

@@ -44,6 +44,9 @@ export interface CkptState {
 	safe: boolean;
 }
 
+/** For a full host: the one segment with the most garbage. */
+const ONE: CollectLimits = { garbageBytes: 0, garbagePart: 0, segmentPart: 0.03, victims: 1 };
+
 export class Keeper {
 	readonly be: Backend;
 	readonly store: Store;
@@ -231,7 +234,7 @@ export class Keeper {
 			await this.#resize(0);
 			await this.#runUrgent(false);
 			try {
-				await this.#empty(this.collector.pick({ garbageBytes: 0, garbagePart: 0, segmentPart: 0.03, victims: 1 }));
+				await this.#empty(this.collector.pick(ONE), undefined, false);
 			} catch (e) {
 				if (this.closed) return;
 				if (!isFull(e)) throw e;
@@ -293,9 +296,9 @@ export class Keeper {
 	}
 
 	/** Copy the live data out of the victims, and give back all segments without live data. */
-	async #empty(victims: number[], pause: () => Promise<void> = async () => {}): Promise<void> {
+	async #empty(victims: number[], pause: () => Promise<void> = async () => {}, join = true): Promise<void> {
 		const { segs } = this.store;
-		if (victims.length) await this.collector.run(victims, pause);
+		if (victims.length) await this.collector.run(victims, pause, join);
 		const dead = this.collector.dead();
 		if (!dead.length || this.holds) return;
 		// A segment becomes empty only when neither of the two checkpoints needs it.
@@ -320,6 +323,7 @@ export class Keeper {
 	async #maintain(idle: boolean, pause?: () => Promise<void>): Promise<boolean> {
 		if (this.closed || this.#making) return false;
 		const s = this.store, seg = s.segBytes, dead = this.holds ? 0 : this.collector.dead().length;
+		if (this.space !== "ok") return this.#maintainFull(idle);
 		const limits: CollectLimits = idle
 			? { garbageBytes: seg, garbagePart: 0.1, segmentPart: 0.2, victims: 8, ...this.#o.idle }
 			: { garbageBytes: 16 * seg, garbagePart: 0.5, segmentPart: 0.5, victims: 4, ...this.#o.busy };
@@ -338,6 +342,24 @@ export class Keeper {
 			this.emit({ type: "error", error: e as Error });
 			return true;
 		}
+	}
+
+	/**
+	 * The host is full, and the disk has a part of its reserve. That part is
+	 * enough to empty one segment, not some of them at the same time: a
+	 * collector that stops in the middle of its victims has given nothing back.
+	 */
+	async #maintainFull(idle: boolean): Promise<boolean> {
+		const { stats } = this.store, before = stats.reclaimed;
+		try {
+			// Data in the files survives the end of the tab, data in the buffer does not.
+			if (idle) this.store.drain(this.store.log);
+			if (this.#reserve) await this.#empty(this.collector.pick(ONE), undefined, false);
+			await this.takeReserve();
+		} catch (e) {
+			if (!isFull(e) && !this.closed) throw e;
+		}
+		return idle && stats.reclaimed > before;
 	}
 
 	/** Wait for the housekeeping in progress. */

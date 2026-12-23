@@ -120,13 +120,13 @@ __attribute__((noinline)) int pk_genv(struct pk *k, u8 *x, u32 raw, u64 pc) {
   return (int)FP((u32)x, k->cpu, raw, pc);
 }
 
-// Code that is not translated, or that cannot be entered now, with guest
-// calls on the wasm stack. kwemu runs it here one block at a time, so that a
-// rare branch or a small function does not cost these calls. A guest call
-// from it is a wasm call, and its RET is a return, as in translated code.
+// Code that is not translated, or that cannot be entered now. kwemu runs it
+// here a few blocks at a time, so that a rare branch or a small function does
+// not cost the guest calls on the wasm stack. A guest call from it is a wasm
+// call, and its RET is a return, as in translated code.
 COLD struct ret pk_cold(struct pk *k, u8 *x, u64 pc, i32 n, u32 e) {
   // More turns are a loop: kwemu's own tiers can compile it.
-  for (u32 turn = 0; turn < 64 && !(pc >> 56) && e >> 16 <= ABI_DEPTH; turn++) {
+  for (u32 turn = 0; turn < 16 && !(pc >> 56) && e >> 16 <= ABI_DEPTH; turn++) {
     if (n < BLOCK) {
       i32 m = pk_poll(k, n, BLOCK);
       if (m < 0) {
@@ -144,7 +144,7 @@ COLD struct ret pk_cold(struct pk *k, u8 *x, u64 pc, i32 n, u32 e) {
       k->code = INTERP;
       return (struct ret){1, n};
     }
-    if (how == 3) break;
+    if (how == 3) return (struct ret){pc, n};
     if (how == 2) {
       u64 to = *(u64 *)(x + 240);
       struct ret c = pk_go(k, x, pc, n - DEBT, (e & ~0xffffu) + 0x10000);
@@ -158,7 +158,9 @@ COLD struct ret pk_cold(struct pk *k, u8 *x, u64 pc, i32 n, u32 e) {
       __attribute__((musttail)) return ((fn)s->fnum)(k, x, s->base1 - 1, n, (e & ~0xffffu) | s->entry);
     }
   }
-  return (struct ret){pc, n};
+  *(u64 *)(x + 256) = pc;
+  k->code = PC;
+  return (struct ret){1, n};
 }
 
 // kwemu's entry: up to `left` words from pc on. Returns left << 8 | exit code.
@@ -167,23 +169,23 @@ __attribute__((export_name("enter"), visibility("default"))) u64 pk_enter(u64 x_
   u8 *x = (u8 *)(u32)x_;
   k->reserve = left;
   i32 n = take(k, 0, 0);
-  u32 code;
   for (;;) {
+    // After an exit the functions that were on the stack go on behind their
+    // calls, where a pack mostly has no entry: pk_cold runs to the next one.
     struct xfer *s = at(k, pc);
-    if (s->pc != pc && !FIND(0, k->cpu, pc, 0)) {
-      code = PC;
-      break;
+    struct ret r;
+    if (s->pc == pc || FIND(0, k->cpu, pc, 0)) {
+      *(u64 *)(x + 256) = pc;   // the entry of a hub reads it
+      r = ((fn)s->fnum)(k, x, s->base1 - 1, n, s->entry);
+    } else {
+      r = pk_cold(k, x, pc, n, 0);
     }
-    *(u64 *)(x + 256) = pc;     // the entry of a hub reads it
-    struct ret r = ((fn)s->fnum)(k, x, s->base1 - 1, n, s->entry);
     n = r.n;
-    code = k->code;
+    u32 code = k->code;
     if (code) {
       k->code = 0;
       return (k->reserve + (u64)(i64)n) << 8 | code;
     }
     pc = untag(r.pc);
   }
-  *(u64 *)(x + 256) = pc;
-  return (k->reserve + (u64)(i64)n) << 8 | code;
 }

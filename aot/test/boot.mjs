@@ -8,38 +8,39 @@
 //       [--append TEXT] [--record OUT] [--first] [--json FILE]
 //
 // Each pack is a variant with the name of its directory.
-// V+aslr is the variant V with address randomisation. DIR+late starts the machine first and gives it the pack later (in Node
+// A&B is a machine with both packs. V+aslr is the variant V with address randomisation. DIR+late starts the machine first and gives it the pack later (in Node
 // after 300 ms, in Chromium when it is compiled).
 // --expect CODE: the kernel must leave each pack out for this reason.
+// --other FILE is another kernel for the variant "other" (Node, without packs).
 // --jobs is a file of lines `NAME<TAB>SHELL COMMAND`. --record writes the
-// profile of the last machine. --first measures the first boot of a disk.
+// profile of the last machine. --show prints the outputs. --cpu adds the CPU time of all threads (Node). --first measures the first boot of a disk.
 import { createHash } from "node:crypto";
 import { mkdtempSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { loadavg, tmpdir } from "node:os";
 import path from "node:path";
-
-// The hosts are those of web/test/system, with system.patch.
-const lib = process.env.SYSTEM ? `${process.env.SYSTEM}/lib` : new URL("../../test/system/lib", import.meta.url).pathname;
-const { Machine } = await import(`${lib}/machine.mjs`);
+import { Machine } from "./host/machine.mjs";
 
 const opt = { host: "node", runs: "1", mem: "512", cpus: "1" };
-for (const a = process.argv.slice(2); a.length;) { const k = a.shift().replace(/^--/, ""); opt[k] = k === "first" ? true : a.shift(); }
+for (const a = process.argv.slice(2); a.length;) { const k = a.shift().replace(/^--/, ""); opt[k] = ["first", "show", "cpu"].includes(k) ? true : a.shift(); }
 const read = (f) => (f ? readFileSync(f, "utf8").trim() : "");
+const beside = (ext) => opt.image.replace(/\.erofs$/, ext); // podos: IMAGE.json has the command line
 const cfg = {
 	src: path.resolve(opt.src), bundle: path.resolve(opt.bundle), image: path.resolve(opt.image),
 	workdir: mkdtempSync(path.join(process.env.TMPDIR ?? tmpdir(), "aot-boot-")),
-	cmdline: read(opt.cmdline ?? opt.image.replace(/\.erofs$/, ".cmdline")), cpus: Number(opt.cpus), mem: Number(opt.mem),
+	cmdline: opt.cmdline ? read(opt.cmdline) : existsSync(beside(".json")) ? JSON.parse(read(beside(".json"))).cmdline : read(beside(".cmdline")), cpus: Number(opt.cpus), mem: Number(opt.mem),
+	packages: opt.packages && path.resolve(opt.packages),
 	packs: (opt.packs ?? "").split(",").filter(Boolean).map((f) => path.resolve(f)),
 	imageSha256: createHash("sha256").update(readFileSync(opt.image)).digest("hex"),
 };
-const host = await (await import(`${lib}/${opt.host}.mjs`))[`${opt.host}Host`](cfg);
+const host = await (await import(`./host/${opt.host}.mjs`))[`${opt.host}Host`](cfg);
 const jobs = read(opt.jobs).split("\n").filter(Boolean).map((l) => l.split("\t").map((x) => x.replaceAll("\\n", "\n")));
 const variants = (opt.variants ?? ["jit", ...cfg.packs.map((f) => path.basename(path.dirname(f)))].join(",")).split(",");
 const setup = { jit: { packs: [] }, interp: { packs: [], jit: false } };
+if (opt.other) setup.other = { packs: [], bundle: path.resolve(opt.other) };
 /** NAME[+late][+aslr] -> options of a machine. */
 function options(v) {
-	const [name, ...more] = v.split("+");
-	return { ...setup[name], ...(more.includes("late") ? { late: 300 } : {}), append: [opt.append, more.includes("aslr") && "kw.aslr=1"].filter(Boolean).join(" ") };
+	const [names, ...more] = v.split("+"), all = names.split("&").map((n) => setup[n]);
+	return { ...all[0], packs: all.flatMap((x) => x.packs), ...(more.includes("late") ? { late: 300 } : {}), append: [opt.append, more.includes("aslr") && "kw.aslr=1"].filter(Boolean).join(" ") };
 }
 cfg.packs.forEach((f, i) => { setup[path.basename(path.dirname(f))] = { packs: [i] }; });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -54,15 +55,19 @@ if (!opt.first) {
 }
 for (let i = 0; i < Number(opt.runs); i++) for (const v of i % 2 ? [...variants].reverse() : variants) {
 	if (opt.first) await host.makeDisk("bench");
-	const m = await Machine.start(host, { disk: "bench", record: Boolean(opt.record), ...options(v) });
-	const row = { v, run: i, load: loadavg()[0].toFixed(1), state: await m.booted(), running: m.ready_ms };
+	const user = () => process.cpuUsage().user / 1000, u0 = user();
+	const m = await Machine.start(host, { disk: "bench", packages: Boolean(opt.packages), record: Boolean(opt.record), ...options(v) });
+	const row = { v, run: i, at: new Date().toISOString().slice(0, 19), load: loadavg()[0].toFixed(1), state: await m.booted(), running: m.ready_ms };
 	for (let k = 0; k < 100 && (await m.port.marks()).prompt === null; k++) await sleep(100);
 	Object.assign(row, await m.port.marks());
+	if (opt.cpu) row["cpu running"] = Math.round(user() - u0);
 	if (row.state !== "running") { bad++; console.log((await m.console()).slice(-2000)); }
 	for (const [name, cmd] of jobs) {
-		const t = performance.now(), r = await m.sh(cmd, { timeout: 600000 });
+		const u = user(), t = performance.now(), r = await m.sh(cmd, { timeout: 1800000 });
 		row[name] = Math.round(performance.now() - t);
+		if (opt.cpu) row[`cpu ${name}`] = Math.round(user() - u);
 		const got = JSON.stringify([r.code, r.out, r.err]);
+		if (opt.show) console.log(`${name}: ${got.slice(0, 1500)}`);
 		if (!outs.has(name)) outs.set(name, got);
 		else if (outs.get(name) !== got) { bad++; console.log(`DIFFERENT ${v} ${name}\n  ${outs.get(name).slice(0, 600)}\n  ${got.slice(0, 600)}`); }
 		else row.same = (row.same ?? 0) + 1;
@@ -70,19 +75,20 @@ for (let i = 0; i < Number(opt.runs); i++) for (const v of i % 2 ? [...variants]
 	await sleep(600);
 	const s = await m.port.stats();
 	row.jitblocks = s.jit.compiled;
+	row.jit = s.jit;
 	row.packpages = `${s.packs.hits}/${s.packs.pages}`;
 	row.pack = { ...s.packs, profile: undefined, errors: undefined, insns: undefined, minsns: Math.round(s.packs.insns / 1e6) };
 	if (s.packMs) row.packMs = Math.round(s.packMs);
 	const codes = [...new Set(s.packs.errors.map((e) => e.code))].join(), want = options(v).packs?.length ? opt.expect ?? "" : "";
 	if (codes !== want) { bad++; console.log(s.packs.errors); }
-	if (options(v).packs?.length && s.packs.active !== (want ? 0 : 1)) { bad++; console.log(`${s.packs.active} packs in use`); }
+	if (options(v).packs?.length && s.packs.active !== (want ? 0 : options(v).packs.length)) { bad++; console.log(`${s.packs.active} packs in use`); }
 	if (opt.record) writeFileSync(opt.record, JSON.stringify(s.packs.profile));
 	rows.push(row);
 	console.log(JSON.stringify(row));
 	await m.powerOff();
 }
 const median = (a) => { const s = [...a].sort((x, y) => x - y), n = s.length; return n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2; };
-const keys = ["login", "prompt", "running", ...jobs.map((j) => j[0])];
+const keys = ["login", "prompt", "running", ...jobs.map((j) => j[0]), ...(opt.cpu ? ["cpu running", ...jobs.map((j) => `cpu ${j[0]}`)] : [])];
 console.log(`\n| | ${variants.join(" | ")} |\n| --- |${" ---: |".repeat(variants.length)}`);
 for (const k of keys) console.log(`| ${k} | ${variants.map((v) => { const x = rows.filter((r) => r.v === v).map((r) => r[k]); return `${Math.round(median(x))} (${Math.min(...x)}-${Math.max(...x)})`; }).join(" | ")} |`);
 console.log(`\n${host.name}, ${cfg.cpus} CPU, ${cfg.mem} MiB, ms, median (range), ${bad} faults`);

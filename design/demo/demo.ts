@@ -106,7 +106,7 @@ function install(r: Release, recipe: Recipe, quick: boolean, stopAt: number | nu
 		if (step === "features") p.feature("browser", 1, 1);
 		p.total(part, 320 * (1 - part));
 		if (part < 1) return;
-		p.ready(`bunix-${recipe.system}-desktop`, recipe.features, [], () => void openLinux());
+		p.ready(`bunix-${recipe.system}-desktop`, recipe.features, [], [], () => void openLinux());
 		scene.tell({ life: "awake", title: machine.name ?? null });
 	};
 	if (stopAt !== null) return at(stopAt);

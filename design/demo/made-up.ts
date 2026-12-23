@@ -30,7 +30,7 @@ export const release: Release = {
 };
 const tag = fullTag(navigator.language);
 export const pc: Pc = {
-	browser: "Edge 159", os: "Windows", memoryGiB: 4, free: 61e9, here: new Set(), rate: 3.1e6, slow: 1, saver: false, languages: navigator.languages, warnings: [],
+	browser: "Edge 159", os: "Windows", memoryGiB: 4, free: 61e9, here: new Map(), rate: 3.1e6, slow: 1, saver: false, languages: navigator.languages, warnings: [],
 	settings: { name: "", title: "", language: tag, keyboard: guessKeyboard(tag, null), zone: zones().own, memoryMiB: null, diskGiB: null },
 };
 

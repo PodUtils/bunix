@@ -18,8 +18,10 @@
 //
 // `release.site` of the lock file says which files the site is made of: the
 // kernel, the image, the files `beside` it, and the translated code (`packs`,
-// `packAbi`). scripts/cloud-env.sh gives them to app/build.sh. Another system
-// is a change of the lock file only.
+// `packAbi`). `systems` has the others beside Debian: { "alpine": "FILE.erofs" },
+// with FILE.json next to it; each has a directory in app/systems/, and setup
+// shows them in this order. scripts/cloud-env.sh gives all to app/build.sh.
+// Another system is a change of the lock file only.
 // Exit codes: 0 done, 1 a step failed, 2 a checksum is wrong, 64 usage.
 
 import { spawnSync } from "node:child_process";
@@ -102,9 +104,9 @@ const STEPS = {
 		chmodSync(path, 0o755);
 	},
 	async site() {
-		const { kernel, image, beside = [], packs = [], packAbi } = lock.release.site, dir = join(work, "inputs"), at = join(dir, "packs");
-		for (const n of [kernel, image, ...beside, ...packs]) await release(n);
-		const set = { UNKERNEL_WASM: kernel, IMAGE: image };
+		const { kernel, image, packs = [], packAbi } = lock.release.site, dir = join(work, "inputs"), at = join(dir, "packs"), more = others();
+		for (const n of siteFiles()) await release(n);
+		const set = { UNKERNEL_WASM: kernel, IMAGE: image, ...Object.fromEntries(more.map(([id, n]) => [`IMAGE_${id.toUpperCase().replaceAll("-", "_")}`, n])) };
 		rmSync(at, { recursive: true, force: true });
 		if (packs.length) {
 			mkdirSync(at);
@@ -113,9 +115,17 @@ const STEPS = {
 			set.PACKS = "packs";
 		}
 		// For scripts/cloud-env.sh. A value that is set already stays.
-		writeFileSync(join(dir, "site.sh"), Object.entries(set).map(([k, n]) => `: "\${${k}:=$_bunix_in/${n}}"\nexport ${k}\n`).join("") + (packs.length ? `: "\${PACK_ABI:=${packAbi}}"\nexport PACK_ABI\n` : ""));
+		const systems = more.length ? `: "\${SYSTEMS:=${["debian", ...more.map(([id]) => id)].map((id) => `$_bunix_root/app/systems/${id}`).join(":")}}"\nexport SYSTEMS\n` : "";
+		writeFileSync(join(dir, "site.sh"), systems + Object.entries(set).map(([k, n]) => `: "\${${k}:=$_bunix_in/${n}}"\nexport ${k}\n`).join("") + (packs.length ? `: "\${PACK_ABI:=${packAbi}}"\nexport PACK_ABI\n` : ""));
 	},
 };
+/** The systems beside Debian: [id, image]. */
+const others = () => Object.entries(lock.release.site.systems ?? {});
+/** All files that the site is made of. */
+function siteFiles() {
+	const { kernel, image, beside = [], packs = [] } = lock.release.site;
+	return [kernel, image, ...beside, ...packs, ...others().flatMap(([, n]) => [n, n.replace(/\.erofs$/, ".json")])];
+}
 async function release(name) {
 	const f = lock.release.files[name];
 	if (!f) fail(`inputs.lock.json has no ${name}`, 64);
@@ -132,8 +142,9 @@ function check() {
 	const podnet = lock.files["podnet-x86_64-unknown-linux-musl"], share = readFileSync(join(root, "net/guest/bunix-share"), "utf8");
 	if (!share.includes(`SUM_x86_64=${podnet.sha256}\n`) || !podnet.url.includes(`/${/^VERSION=(.+)$/m.exec(share)?.[1]}/`)) fail("net/guest/bunix-share names another podnet than inputs.lock.json");
 	const bad = Object.entries(wants).filter(([f, text]) => !readFileSync(join(root, f), "utf8").replaceAll("\r", "").includes(text)).map(([f]) => f);
-	const { kernel, image, beside = [], packs = [], packAbi } = lock.release.site;
-	for (const n of [kernel, image, ...beside, ...packs]) if (!lock.release.files[n]) fail(`the site needs ${n}, and inputs.lock.json has no such file`);
+	const { packs = [], packAbi } = lock.release.site;
+	for (const [id] of others()) if (!/^[a-z][a-z0-9-]*$/.test(id) || !existsSync(join(root, "app/systems", id, "system.json"))) fail(`inputs.lock.json names the system ${id}, and app/systems/ has no such one`);
+	for (const n of siteFiles()) if (!lock.release.files[n]) fail(`the site needs ${n}, and inputs.lock.json has no such file`);
 	if (packs.length ? !/^[0-9a-f]{16}$/.test(packAbi) : packAbi) fail("packAbi of inputs.lock.json does not agree with packs");
 	if (Object.keys(lock.release.files).some((n) => !NAME.test(n))) fail("inputs.lock.json has a bad name of a file");
 	if (bad.length) fail(`inputs.lock.json names podcrates ${tag} (${commit}), and these files do not: ${bad.join(", ")}`);

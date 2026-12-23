@@ -46,10 +46,13 @@ async function change(w: ServiceWorker): Promise<boolean> {
 	return changed;
 }
 
-export function watchInstall(menu: Menu): void {
+export function watchInstall(menu: Menu, done: () => unknown): void {
 	addEventListener("beforeinstallprompt", (e) => {
 		e.preventDefault();
 		menu.setInstall(e as never);
 	});
-	addEventListener("appinstalled", () => menu.setInstall(null));
+	addEventListener("appinstalled", () => {
+		menu.setInstall(null);
+		void done();
+	});
 }

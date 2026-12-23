@@ -49,9 +49,9 @@ const SNAPSHOT = "/usr/lib/podos/web-snapshot";
  */
 const KEEP = {
 	/** Quiet for this long, with the page hidden or visible. */
-	hiddenMs: 8000, visibleMs: 45_000,
+	hiddenMs: 8000, visibleMs: 20_000,
 	/** At least this long between two saves. */
-	hiddenEveryMs: 60_000, visibleEveryMs: 5 * 60_000,
+	hiddenEveryMs: 60_000, visibleEveryMs: 2 * 60_000,
 };
 
 /** Faults in a row, each soon after a start, before the user must decide. */
@@ -79,6 +79,8 @@ export class Session extends EventTarget {
 	/** The first worker of a start is on its way. A compaction also starts a worker, but the user does not wait for it. */
 	#opening = false;
 	#keptAt = 0;
+	/** The worker of this start was replaced once. */
+	#lean = false;
 	#typedAt = 0;
 	#image: Site["image"];
 	/** The image that the disk asks for, if it is another one. */
@@ -129,7 +131,7 @@ export class Session extends EventTarget {
 			...this.o.extra,
 		};
 		return {
-			module, kernelId: site.kernel.id, dir: DIR, base: this.o.base, netWorker: this.#net, extra,
+			module, kernelId: site.kernel.id, dir: DIR, base: this.o.base, netWorker: this.#net, extra, savesStopped: true,
 			image: { url: new URL(`${image.dir}/`, page).href, sha256: image.sha256, background: this.o.background ?? true },
 			data: { name: DISK_PATH },
 			boot: { memoryMiB: this.memoryMiB, cpus: 1, codeCacheMiB: 9, cmdline: site.cmdline },
@@ -174,6 +176,7 @@ export class Session extends EventTarget {
 		const m = await this.o.open({ ...this.#options(module), onCreate: (x) => this.#listen(mine = this.machine = x) });
 		if (mine !== this.machine) throw new Error("the machine was closed during its start");
 		this.#opening = false;
+		this.#lean = m.report!.how === "resumed";
 		const { how, why } = m.report!;
 		this.how = how;
 		this.why = why ?? null;
@@ -274,13 +277,23 @@ export class Session extends EventTarget {
 		await Promise.allSettled(work);
 	}
 
-	/** Save the machine and let it go on. */
+	/**
+	 * Save the machine and let it go on. The first time after a start, a new
+	 * worker goes on with it: that also gives back what the start left in the
+	 * old one (the download, free pages of the boot, garbage of the scripts).
+	 */
 	async keep(): Promise<void> {
 		const m = this.machine;
 		if (!m || this.state !== "running") throw new Error(`the machine is ${this.state}`);
 		await this.#beforeSave();
-		await m.freeze();
+		if (!this.#lean) {
+			this.#lean = true;
+			const c = await m.compact();
+			return this.#emit("log", `kept, with a new worker: ${(c.freeze.bytes / 1e6).toFixed(0)} MB in ${Math.round(c.ms)} ms`);
+		}
+		const t0 = performance.now(), { bytes } = await m.freeze();
 		await m.resume();
+		this.#emit("log", `kept: ${(bytes / 1e6).toFixed(0)} MB in ${Math.round(performance.now() - t0)} ms`);
 	}
 
 	/** Save the machine and give its memory back. If it cannot be saved, it runs on and this rejects. */

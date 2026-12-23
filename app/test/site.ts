@@ -155,7 +155,8 @@ export class Tab {
 
 	/** Type into the terminal as a user. */
 	async type(line: string): Promise<void> {
-		await this.p.click("#term");
+		// While the machine sleeps, a cover is over the terminal, and a click on it wakes the machine.
+		await this.p.click(await this.p.evaluate("document.getElementById('cover').hidden") ? "#term" : "#cover");
 		await this.p.keyboard.type(line);
 		await this.p.keyboard.press("Enter");
 	}

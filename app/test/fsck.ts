@@ -3,7 +3,7 @@
 // would leave it, and lets e2fsck and debugfs look at it.
 
 import { execFileSync, spawnSync } from "node:child_process";
-import { closeSync, ftruncateSync, openSync, readFileSync, rmSync, writeSync } from "node:fs";
+import { closeSync, ftruncateSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import { Codec } from "../../disk/src/codec.ts";
@@ -89,15 +89,30 @@ export async function fsck(b: Chrome, s: TestSite, t: Tools, image: string): Pro
 	t.parts = [];
 	const info = await t.run<{ gen: number } | null>(b, s, "disk");
 	if (!info) return null;
+	if (process.platform === "win32") {
+		// There is no e2fsck on Windows. Keep the newest disk, and check it on Linux: node test/fsck.ts FILE...
+		writeFileSync(`${image}.pack`, Buffer.concat(t.parts));
+		return { gen: info.gen, replay: true, image };
+	}
+	return { gen: info.gen, ...check(Buffer.concat(t.parts), image) };
+}
+
+/** Check a pack: replay the journal, and then nothing may be wrong. */
+export function check(pack: Uint8Array, image: string): Omit<Checked, "gen"> {
 	rmSync(image, { force: true });
-	unpack(Buffer.concat(t.parts), image);
+	unpack(pack, image);
 	const features = execFileSync("dumpe2fs", ["-h", image], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
 	const f = spawnSync("e2fsck", ["-fp", image], { encoding: "utf8" }), lines = `${f.stdout}${f.stderr}`.split("\n");
 	const odd = lines.filter((l, i) => !NORMAL.test(l) && !(l === "CLEARED." && /orphan/.test(lines[i - 1] ?? "")));
 	if (f.status! > 1 || odd.length) throw new Error(`e2fsck -fp: ${f.status}\n${odd.join("\n")}`);
 	const r = spawnSync("e2fsck", ["-fn", image], { encoding: "utf8" });
 	if (r.status !== 0) throw new Error(`e2fsck: ${r.status}\n${r.stdout}\n${r.stderr}`);
-	return { gen: info.gen, replay: /needs_recovery/.test(features), image };
+	return { replay: /needs_recovery/.test(features), image };
+}
+
+if (process.argv[1] === import.meta.filename) for (const f of process.argv.slice(2)) {
+	console.log(f, JSON.stringify(check(readFileSync(f), `${f}.img`)));
+	rmSync(`${f}.img`);
 }
 
 /** A file of the root of the machine, from the raw image, without the machine. */

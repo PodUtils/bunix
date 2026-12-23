@@ -144,7 +144,7 @@ await main({
 		await wait(async () => await state(t) === "asleep", "the machine sleeps", 90_000);
 		x.match(await t.p.textContent("#cover"), /uses no memory/);
 		x.match(await t.text(), /busy end/);
-		const pss = () => x.b.processes().reduce((n, p) => n + p.pss, 0), asleep = pss();
+		const pss = () => x.b.processes().reduce((n, p) => n + p.own, 0), asleep = pss();
 		await t.p.evaluate("setHidden(false)");
 		await t.waitRunning();
 		await t.type("echo awake");

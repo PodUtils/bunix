@@ -64,7 +64,7 @@ export class Chrome {
 		// The mark finds the processes of this browser again.
 		const mark = `--bunix-test=${process.pid}-${Math.random().toString(36).slice(2, 10)}`;
 		const ctx = await chromium.launchPersistentContext(profile, {
-			executablePath: o.exe ?? need("CHROME"), headless: o.headless ?? true, args: ["--no-sandbox", mark, ...(o.args ?? [])], viewport: { width: 1000, height: 700 },
+			executablePath: o.exe ?? need("CHROME"), headless: o.headless ?? true, args: [...(process.platform === "linux" ? ["--no-sandbox"] : []), mark, ...(o.args ?? [])], viewport: { width: 1000, height: 700 },
 			// Playwright turns these off for tests, but the page depends on them.
 			ignoreDefaultArgs: ["--disable-back-forward-cache", "--disable-renderer-backgrounding", ...(o.ignore ?? [])], env: { ...process.env, DBUS_SESSION_BUS_ADDRESS: "disabled:" },
 		});
@@ -78,10 +78,10 @@ export class Chrome {
 		return c;
 	}
 
-	/** All processes of this browser, with their type ("" for the main one). */
-	processes(): { pid: number; type: string; pss: number }[] {
-		const all: { pid: number; ppid: number; cmd: string }[] = [];
-		for (const d of readdirSync("/proc")) {
+	/** All processes of this browser, with their type ("" for the main one) and their own memory in MiB: anonymous pages on Linux, the private working set on Windows. */
+	processes(): { pid: number; type: string; own: number }[] {
+		const all: { pid: number; ppid: number; cmd: string; mib?: number }[] = process.platform === "win32" ? windowsProcesses() : [];
+		if (process.platform !== "win32") for (const d of readdirSync("/proc")) {
 			if (!/^\d+$/.test(d)) continue;
 			try {
 				const cmd = readFileSync(`/proc/${d}/cmdline`, "latin1"), stat = readFileSync(`/proc/${d}/stat`, "latin1");
@@ -93,24 +93,25 @@ export class Chrome {
 			more = false;
 			for (const p of all) if (!mine.has(p.pid) && mine.has(p.ppid)) more = !!mine.add(p.pid);
 		}
-		return all.filter((p) => mine.has(p.pid)).map(({ pid, cmd }) => {
-			let pss = 0;
-			try {
-				pss = Number(/^Pss:\s+(\d+)/m.exec(readFileSync(`/proc/${pid}/smaps_rollup`, "utf8"))?.[1] ?? 0) / 1024;
+		return all.filter((p) => mine.has(p.pid)).map(({ pid, cmd, mib }) => {
+			let own = mib ?? 0;
+			if (mib === undefined) try {
+				// Not PSS and not the cgroup: the user-mode kernel of the test machine leaves anonymous pages out of both.
+				own = Number(/^RssAnon:\s+(\d+)/m.exec(readFileSync(`/proc/${pid}/status`, "utf8"))?.[1] ?? 0) / 1024;
 			} catch {}
-			return { pid, type: /--type=([a-z-]+)/.exec(cmd)?.[1] ?? "", pss };
+			return { pid, type: /--type=([a-z-]+)/.exec(cmd)?.[1] ?? "", own };
 		});
 	}
 
 	/** Kill the page's process (the largest renderer), or the whole browser. */
 	kill(what: "tab" | "browser"): void {
 		const all = this.processes();
-		const list = what === "browser" ? all : all.filter((p) => p.type === "renderer").sort((a, b) => b.pss - a.pss).slice(0, 1);
+		const list = what === "browser" ? all : all.filter((p) => p.type === "renderer").sort((a, b) => b.own - a.own).slice(0, 1);
 		for (const p of list) try { process.kill(p.pid, "SIGKILL"); } catch {}
 	}
 
 	async gone(ms = 10_000): Promise<void> {
-		for (const end = Date.now() + ms; Date.now() < end && this.processes().length;) await sleep(25);
+		for (const end = Date.now() + ms; Date.now() < end && this.processes().length;) await sleep(process.platform === "win32" ? 250 : 25);
 	}
 
 	/** End the browser as a user does. */
@@ -122,10 +123,18 @@ export class Chrome {
 	}
 }
 
+/** The processes of Windows, with their private working set. */
+function windowsProcesses(): { pid: number; ppid: number; cmd: string; mib: number }[] {
+	const script = `$m = @{}; Get-CimInstance Win32_PerfRawData_PerfProc_Process | ForEach-Object { $m[[int]$_.IDProcess] = $_.WorkingSetPrivate };
+Get-CimInstance Win32_Process -Filter "Name like '%chrome%' or Name like '%edge%' or Name like '%brave%'" | ForEach-Object { [pscustomobject]@{ pid = $_.ProcessId; ppid = $_.ParentProcessId; cmd = [string]$_.CommandLine; mib = $m[[int]$_.ProcessId] / 1MB } } | ConvertTo-Json -Compress`;
+	const out = execFileSync("powershell", ["-NoProfile", "-Command", script], { encoding: "utf8", maxBuffer: 1 << 26 }).trim();
+	return out ? [JSON.parse(out)].flat() as { pid: number; ppid: number; cmd: string; mib: number }[] : [];
+}
+
 /** Free space and type of the file system under the profiles: a tmpfs counts as RAM. */
 export function workDir(name: string): string {
 	const root = need("TEST_WORK");
 	mkdirSync(root, { recursive: true });
-	if (/\btmpfs\b/.test(execFileSync("df", ["-T", root], { encoding: "utf8" }))) throw new Error(`${root} is on a tmpfs`);
+	if (process.platform === "linux" && /\btmpfs\b/.test(execFileSync("df", ["-T", root], { encoding: "utf8" }))) throw new Error(`${root} is on a tmpfs`);
 	return join(root, name);
 }

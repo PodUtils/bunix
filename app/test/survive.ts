@@ -118,7 +118,7 @@ try {
 		assert.ok(f, "there is no disk");
 		tally(f.replay ? "journal replayed, then clean" : "clean");
 		// The raw image has the file, also without the machine.
-		assert.ok(readFile(image, `/home/user/f/${name}`).length > 0, `${name} is not in the raw image`);
+		if (process.platform === "linux") assert.ok(readFile(image, `/home/user/f/${name}`).length > 0, `${name} is not in the raw image`);
 		if (i % 5 === 4) console.log(`# ${how}: ${i + 1} rounds, line ${line}, ${JSON.stringify(count)}`);
 	}
 	const median = (a: number[]) => a.sort((x, y) => x - y)[a.length >> 1];

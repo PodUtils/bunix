@@ -64,7 +64,7 @@ export class App {
 	async load(): Promise<void> {
 		({ site: this.site, config: this.config } = await loadSite(this.page));
 		if (await updatePage(this.site.build)) return;
-		watchInstall(this.menu);
+		watchInstall(this.menu, () => this.installed());
 		const [facts, disk, free] = await Promise.all([probe(new URL("probe-worker.js", this.base)), findDisk(DISK_PATH).catch(() => null), freeSpace()]);
 		// Edge can take it from the page, from the worker, or from both.
 		const jspi = facts.jspi && typeof WebAssembly === "object" && "Suspending" in WebAssembly;
@@ -125,13 +125,20 @@ export class App {
 		});
 		this.#listen(s);
 		await s.start();
-		if (first && s.state === "running") await this.#keep();
+		if (s.state === "running") await this.#keep(first);
 	}
 
-	/** Ask the browser to keep the files. Chrome and Edge decide without a question. */
-	async #keep(): Promise<void> {
+	/** Ask the browser to keep the files. Chrome and Edge decide without a question, and can say yes at a later visit. */
+	async #keep(first: boolean): Promise<void> {
 		const kept = await persistDisks().catch(() => false);
-		if (!kept) notice("keep", MSG.notKept, this.menu.install ? [{ text: "Install", run: () => this.menu.do("install") }] : []);
+		this.note(`the browser ${kept ? "keeps" : "does not promise to keep"} the files`);
+		if (first && !kept) notice("keep", MSG.notKept, this.menu.install ? [{ text: "Install", run: () => this.menu.do("install") }] : [{ text: "Save to a file", run: () => this.menu.do("save") }]);
+	}
+
+	/** The user installed the page. Only the browser can say if it now keeps the files. */
+	async installed(): Promise<void> {
+		const kept = await persistDisks().catch(() => false);
+		notice("keep", kept ? MSG.kept : MSG.notPromised, kept ? [] : [{ text: "Save to a file", run: () => this.menu.do("save") }]);
 	}
 
 	#terminal(): Screen {

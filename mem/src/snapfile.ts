@@ -89,6 +89,8 @@ export class SnapFile {
 	#syncNames: () => Promise<void>;
 	/** Settles when that ended. True: they are safe. */
 	#names: Promise<boolean>;
+	/** The wait of all that need the names now. */
+	#wait: Promise<boolean> | null = null;
 	#named = false;
 	#busy = 0;
 	#closed = false;
@@ -113,6 +115,8 @@ export class SnapFile {
 		this.#saves = [];
 		this.#known = null;
 		this.#foreign.clear();
+		// Some of what it reads can be in the cache of the system only.
+		this.#flushed.clear();
 		for (const f of this.#files) {
 			for (const slot of [0, 1]) {
 				const head = readSlot(f, this.codec, slot);
@@ -130,7 +134,10 @@ export class SnapFile {
 		const open: SyncFile[] = [];
 		try {
 			for (const n of FILES) open.push(await openWait(dir, n, waitMs));
-			return new SnapFile(open, codec, async () => dir.syncNames?.());
+			return new SnapFile(open, codec, async () => {
+				if (!dir.syncNames) throw new Error("nobody can make the names of these files safe");
+				await dir.syncNames();
+			});
 		} catch (e) {
 			for (const f of open) f.close();
 			throw e;
@@ -197,12 +204,12 @@ export class SnapFile {
 					return true;
 				});
 				if (bad) {
-					this.#reject(cur);
+					await this.#reject(cur);
 					continue;
 				}
 			}
 			// The same for its name: after a power cut the older save can be the only one that is still there.
-			if (!this.#named && this.#saves.some((s) => s.f === f) && !await (this.#names = this.#name())) throw new CodedError("disk-failed", "the name of the newest save is not safe, so the older one stays");
+			if (!this.#named && this.#saves.some((s) => s.f === f) && !await this.#safeNames()) throw new CodedError("disk-failed", "the name of the newest save is not safe, so the older one stays");
 			this.#settle();
 			return f;
 		}
@@ -274,6 +281,7 @@ export class SnapFile {
 		const slot = cur?.f === f ? 1 - cur.slot : 0;
 		this.#unsure = true;
 		const t3 = performance.now();
+		this.#flushed.delete(f);
 		writeSlot(f, codec, slot, head);
 		st.flushMs += performance.now() - t3;
 		this.#unsure = false;
@@ -292,17 +300,21 @@ export class SnapFile {
 	}
 
 	/** Wait until the names are safe, with one more try. */
-	async #safeNames(): Promise<boolean> {
-		return await this.#names || await (this.#names = this.#name());
+	#safeNames(): Promise<boolean> {
+		return this.#wait ??= this.#names.then((ok) => ok || (this.#names = this.#name())).finally(() => (this.#wait = null));
 	}
 
 	/** The names of the files are safe now: give the current save a head that says so. The old head stays good until this one is. */
-	#sign(): void {
+	async #sign(): Promise<void> {
 		const cur = this.#cur;
 		if (!cur || cur.head.named || !this.#named) return;
+		// The new head takes the place of an older save, so the current one must be good. If it is not, a load finds that out.
+		if (this.#proved !== cur.head && this.#saves.some((s) => s !== cur && s.f === cur.f)) await this.#replay(undefined, () => {});
 		this.#settle();
 		const head: Head = { ...cur.head, seq: ++this.#seq, named: true }, slot = 1 - cur.slot;
+		this.#flushed.delete(cur.f);
 		writeSlot(cur.f, this.codec, slot, head);
+		this.#flushed.add(cur.f);
 		this.#saves = [{ f: cur.f, slot, head }, ...this.#saves.filter((s) => s.f !== cur.f)];
 		if (this.#proved === cur.head) this.#proved = head;
 	}
@@ -381,15 +393,16 @@ export class SnapFile {
 	/** The same for the save `which`, if it still counts, for a machine that will live only in this file. A save that is damaged is forgotten (reject). */
 	prove(which: string | undefined): Promise<void> {
 		return this.#serial(async () => {
-			if (!this.#cur || this.current !== which) throw new Error("snapshot: the file has another save now");
-			// If that does not work, the save still survives all but a power cut.
-			if (!this.#cur.head.named && await this.#safeNames()) this.#sign();
 			const cur = this.#cur;
-			await this.#replay(undefined, () => {}).catch((e) => {
+			if (!cur || this.current !== which) throw new Error("snapshot: the file has another save now");
+			await this.#replay(undefined, () => {}).catch(async (e) => {
 				// An error of the drive says nothing about the save.
-				if (codeOf(e) === "snapshot-damaged") this.#reject(cur);
+				if (codeOf(e) === "snapshot-damaged") await this.#reject(cur);
 				throw e;
 			});
+			if (cur.head.named) return;
+			if (!await this.#safeNames()) throw new CodedError("disk-failed", "the names of the files are not safe, so the memory stays");
+			await this.#sign();
 		});
 	}
 
@@ -403,17 +416,22 @@ export class SnapFile {
 		return this.#serial(() => this.#reject(this.#saves.find((s) => s.head.parts.at(-1)!.id === which)));
 	}
 
-	#reject(bad: Save | undefined): void {
+	async #reject(bad: Save | undefined): Promise<void> {
 		if (!bad) return;
 		const id = bad.head.parts.at(-1)!.id;
 		try {
-			// A save can have two heads (#sign).
-			for (const slot of [0, 1]) {
-				const h = readSlot(bad.f, this.codec, slot);
-				if (slot === bad.slot || h && h !== "foreign" && h.parts.at(-1)!.id === id) wipeSlot(bad.f, slot);
-			}
+			wipeSlot(bad.f, bad.slot);
 		} finally {
 			// What the files say now is what the next worker sees.
+			this.#scan();
+		}
+		// A save can have two heads (#sign). The other one is as good as the pages are.
+		if (this.current !== id) return;
+		const twin = this.#cur!, again = await this.#replay(undefined, () => {}).then(() => null, (e) => e as Error);
+		if (!again || codeOf(again) !== "snapshot-damaged") return;
+		try {
+			wipeSlot(twin.f, twin.slot);
+		} finally {
 			this.#scan();
 		}
 	}

@@ -1,0 +1,300 @@
+// SPDX-License-Identifier: 0BSD
+// Several ways out at the same time. Each new connection goes to one way,
+// by rule and by what the way did so far, and stays on it. When a way does
+// not answer in its usual time, the next one starts beside it, and the first
+// that opens carries the connection.
+//
+// There is no probe by the clock: a relay pays for each connection. A way
+// shows its quality with the connections of the guest. A way that failed
+// gets one of them again later, with another way beside it.
+
+import { NetError, type Answer, type Channel, type ChannelEvents, type Link, type LinkState, type Target, type Transport } from "./transport.ts";
+
+export interface Uplink {
+	/** A word for rules and for the page, for example `relay`. */
+	name: string;
+	/** What the page shows, for example "The relay of PodUtils". */
+	title?: string;
+	transport: Transport;
+	/**
+	 * Ways of one tier share the connections; the next tier waits until no way
+	 * of this one works. Default 0.
+	 */
+	tier?: number;
+}
+
+/** The first rule that matches decides. */
+export interface Rule {
+	/** A name, `.example.org` for each name under it, or an address. */
+	host?: string;
+	port?: number;
+	/** The name of a way, or `reject`. */
+	via: string;
+}
+
+export interface UplinkOptions {
+	rules?: () => readonly Rule[];
+	/** The name of the one way to use, or null for all. The user's choice. */
+	only?: () => string | null;
+	log?: (line: string) => void;
+}
+
+export interface UplinkState {
+	name: string;
+	title: string;
+	/** `ready`: not used yet. */
+	state: "ready" | "works" | "slow" | "fails";
+	/** One plain sentence for the page. */
+	words: string;
+	/** The usual time to open a connection, in ms; 0: not known. */
+	openMs: number;
+	/** Connections now, and bytes both ways since the start. */
+	open: number;
+	bytes: number;
+}
+
+export interface Uplinks extends Transport {
+	state(): UplinkState[];
+	/** Called after a way changed its state. */
+	onState: (() => void) | null;
+}
+
+/** The next way starts after this many usual times of the first, within these limits. */
+const PATIENCE = 3, SOON_MS = 400, LATE_MS = 2500;
+/** A way that failed is tried again after this time, then twice as long, up to the most. */
+const AGAIN_MS = 10_000, AGAIN_MOST_MS = 5 * 60_000;
+/** An open connection counts as this much more time to open, so that parallel ones spread over equal ways. */
+const LOAD = 0.05;
+/** Ways that open faster than this are equal. */
+const FAST_MS = 20;
+
+class Way {
+	readonly uplink: Uplink;
+	readonly channels = new Set<Channel>();
+	openMs = 0;
+	bytes = 0;
+	outUntil = 0;
+	#wait = AGAIN_MS;
+
+	constructor(uplink: Uplink) {
+		this.uplink = uplink;
+	}
+
+	get out(): boolean { return this.outUntil > 0; }
+	/** It is time for one connection to see whether it works again. */
+	get due(): boolean { return this.out && Date.now() >= this.outUntil; }
+
+	good(ms: number): void {
+		this.openMs = this.openMs ? this.openMs * 0.8 + ms * 0.2 : ms;
+		this.outUntil = 0;
+		this.#wait = AGAIN_MS;
+	}
+	/** Another way opened first, `ms` after this one started. */
+	late(ms: number): void {
+		this.openMs = this.openMs ? this.openMs * 0.8 + ms * 0.2 : ms * 2;
+	}
+	bad(): void {
+		this.outUntil = Date.now() + this.#wait;
+		this.#wait = Math.min(this.#wait * 2, AGAIN_MOST_MS);
+	}
+	/** Less is better. `usual`: the time of the best way, for one that is not known. */
+	cost(usual: number): number {
+		const { state } = this.uplink.transport.link;
+		return (state === "down" || state === "closed" ? 1e6 : 0) + Math.max(FAST_MS, this.openMs || usual) * (1 + this.channels.size * LOAD);
+	}
+}
+
+/** One way that a connection was given to. */
+interface Try {
+	way: Way;
+	began: number;
+	failed: boolean;
+	channel: Channel;
+}
+
+const matches = (rule: Rule, target: Target): boolean => {
+	if (rule.port !== undefined && rule.port !== target.port) return false;
+	if (rule.host === undefined) return true;
+	const name = target.host.toLowerCase(), wanted = rule.host.toLowerCase();
+	return name === wanted || (wanted.startsWith(".") && (name.endsWith(wanted) || name === wanted.slice(1)));
+};
+
+export function uplinks(list: readonly Uplink[], options: UplinkOptions = {}): Uplinks {
+	const ways = list.map((u) => new Way(u));
+	let state: LinkState = "idle", shown = "";
+
+	/** The ways for a target, the best first; an empty list: the rules reject it. */
+	function order(target: Target): Way[] {
+		const only = options.only?.() ?? null, via = options.rules?.().find((r) => matches(r, target))?.via;
+		const usable = ways.filter((w) => target.proto === "tcp" || w.uplink.transport.udp);
+		const named = only ?? via;
+		// A named way is the user's word: no other one takes its place.
+		if (named) return usable.filter((w) => w.uplink.name === named);
+		const tier = (w: Way) => w.uplink.tier ?? 0, known = usable.map((w) => w.openMs).filter(Boolean), usual = known.length ? Math.min(...known) : FAST_MS;
+		const sorted = usable.sort((a, b) => Number(a.out) - Number(b.out) || tier(a) - tier(b) || a.cost(usual) - b.cost(usual));
+		// One connection looks whether a way that was out works again. The best one starts beside it soon.
+		const due = sorted.findIndex((w, i) => i > 0 && w.due && tier(w) <= tier(sorted[0]!));
+		if (due > 0) {
+			const [way] = sorted.splice(due, 1);
+			way!.outUntil = Date.now() + AGAIN_MS;
+			sorted.unshift(way!);
+		}
+		return sorted;
+	}
+
+	function changed(): void {
+		const states = ways.map((w) => w.uplink.transport.link.state);
+		const next = states.includes("up") ? "up" : states.includes("connecting") ? "connecting" : states.includes("down") ? "down" : "idle";
+		if (state !== "closed" && next !== state) {
+			state = next;
+			self.onLink?.(self.link);
+		}
+		const now = JSON.stringify(self.state().map((s) => [s.name, s.state]));
+		if (now === shown) return;
+		if (shown) for (const s of self.state()) options.log?.(`[net] ${s.title}: ${s.words}`);
+		shown = now;
+		self.onState?.();
+	}
+	for (const way of ways) way.uplink.transport.onLink = changed;
+
+	function open(target: Target, credit: number, events: ChannelEvents): Channel {
+		const queue = order(target), tried: Try[] = [], early: Uint8Array[] = [];
+		let winner: Channel | null = null, over = false, ended = false, running = 0, last: NetError | null = null, granted = credit;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+
+		const lose = (error: NetError) => {
+			if (over) return;
+			over = true;
+			clearTimeout(timer);
+			events.closed(error);
+		};
+		const start = () => {
+			clearTimeout(timer);
+			const way = queue.shift();
+			if (!way) {
+				if (!running) lose(last ?? new NetError("EACCES", `no way out for ${target.host}:${target.port}`));
+				return;
+			}
+			const began = performance.now();
+			running++;
+			let open = false;
+			const mine: Try = { way, began, failed: false, channel: null as unknown as Channel };
+			const channel: Channel = way.uplink.transport.open(target, granted, {
+				opened() {
+					open = true;
+					way.good(performance.now() - began);
+					if (winner || over) return channel.reset();
+					winner = channel;
+					clearTimeout(timer);
+					for (const other of tried) {
+						if (other.channel === channel) continue;
+						if (!other.failed) other.way.late(performance.now() - other.began);
+						other.channel.reset();
+					}
+					way.channels.add(channel);
+					changed();
+					events.opened();
+					for (const bytes of early.splice(0)) channel.send(bytes);
+					if (ended) channel.end();
+				},
+				data(bytes) {
+					if (winner !== channel || over) return;
+					way.bytes += bytes.length;
+					events.data(bytes);
+				},
+				sent(count) {
+					way.bytes += count;
+					events.sent(count);
+				},
+				ended: () => events.ended(),
+				closed(error) {
+					if (mine.failed) return;
+					mine.failed = true;
+					running--;
+					way.channels.delete(channel);
+					if (winner === channel) {
+						if (!over) events.closed(error);
+						over = true;
+						return changed();
+					}
+					if (winner || over || open) return;
+					last = error ?? last;
+					// A target that refuses says nothing about the way, unless another way reaches it.
+					if (error?.code !== "ECONNREFUSED") way.bad();
+					changed();
+					start();
+				},
+			});
+			mine.channel = channel;
+			tried.push(mine);
+			if (queue.length) timer = setTimeout(start, way.out ? SOON_MS : Math.min(LATE_MS, Math.max(SOON_MS, way.openMs * PATIENCE)));
+		};
+		// The rule of the interface: no event before this returns.
+		queueMicrotask(() => { if (!over) start(); });
+
+		return {
+			send(bytes) {
+				if (winner) winner.send(bytes);
+				else if (!over) early.push(bytes);
+			},
+			credit(count) {
+				granted += count;
+				for (const channel of winner ? [winner] : tried.map((t) => t.channel)) channel.credit(count);
+			},
+			end() {
+				ended = true;
+				winner?.end();
+			},
+			reset() {
+				over = true;
+				clearTimeout(timer);
+				for (const { way, channel } of tried) {
+					way.channels.delete(channel);
+					channel.reset();
+				}
+			},
+		};
+	}
+
+	const self: Uplinks = {
+		get link(): Link {
+			const used = ways.filter((w) => w.uplink.transport.link.state === "up").sort((a, b) => a.cost(0) - b.cost(0))[0];
+			return { state, rttMs: used?.uplink.transport.link.rttMs ?? 0 };
+		},
+		onLink: null,
+		onState: null,
+		get udp() { return ways.some((w) => w.uplink.transport.udp); },
+		headroom: 0,
+		get bounded() { return ways.every((w) => w.uplink.transport.bounded); },
+		open,
+		async resolve(name, family): Promise<Answer> {
+			let last: unknown;
+			for (const way of order({ proto: "tcp", host: name, port: 53 })) {
+				try {
+					return await way.uplink.transport.resolve(name, family);
+				} catch (error) {
+					if ((error as NetError).code === "ENOTFOUND") throw error;
+					last = error;
+				}
+			}
+			throw last ?? new NetError("EAGAIN", "no way out resolves names");
+		},
+		wake() { for (const way of ways) way.uplink.transport.wake?.(); },
+		close() {
+			state = "closed";
+			for (const way of ways) way.uplink.transport.close();
+		},
+		state: () => ways.map((w) => {
+			const { name, title = name, transport } = w.uplink, down = transport.link.state === "down";
+			const kind = w.out || down ? "fails" : !w.openMs ? "ready" : w.openMs > 1500 ? "slow" : "works";
+			const words = {
+				ready: "Not used yet.",
+				works: `Works. A new connection takes ${Math.round(w.openMs)} ms.`,
+				slow: `Works, but slowly: a new connection takes ${(w.openMs / 1000).toFixed(1)} s.`,
+				fails: "Does not answer now. Bunix tries it again later.",
+			}[kind];
+			return { name, title, state: kind, words, openMs: Math.round(w.openMs), open: w.channels.size, bytes: w.bytes };
+		}),
+	};
+	return self;
+}

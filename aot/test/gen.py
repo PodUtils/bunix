@@ -247,11 +247,32 @@ class Gen:
         if k + 1 >= self.nf:
             return
         g = r.randrange(max((k + self.nf) // 2, k + 1, self.nf - 3 if loop else 0), self.nf)
+        back = a.new() if r.random() < .3 else None
+        if back:
+            # A way around the call: the flags at the return address come
+            # from here or from the callee.
+            a.w(r.choice((0xeb00001f, 0x6b00001f, 0xab00001f, 0xea00001f)) | self.reg() << 16 | self.reg() << 5)
+            a.tbz(self.reg(), r.randrange(4), back, r.random() < .5)
+        if r.random() < .06:
+            # The last word of a page: the return address is on the next one.
+            last = a.new()
+            a.b(last)
+            while a.pc % 4096 != 4088:
+                a.w(0xd4200000)
+            a.at(last)
         if r.random() < .3:
             a.adr(16, f"f{g}")
             a.w(0xd63f0200)                         # BLR x16
         else:
+            a.w(0xd503201f)
             a.bl(f"f{g}")
+        if back:
+            a.at(back)
+            over = a.new()
+            a.bc(r.randrange(14), over)
+            a.w(self.p.word(r))
+            a.at(over)
+            a.w(0xd53b4200 | self.reg())            # MRS NZCV
 
     def syscall(self):
         self.a.movz(8, self.r.choice((172, 178, 174)))

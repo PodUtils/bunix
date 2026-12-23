@@ -17,14 +17,15 @@ export class Chrome {
 
 	constructor(profile: string, url: string, args: string[] = [], binary = CHROME) {
 		this.profile = profile;
-		mkdirSync(profile, { recursive: true });
+		const tmp = join(profile, "tmp");
+		mkdirSync(tmp, { recursive: true });
 		// A profile that a killed browser left has the lock of that browser.
 		for (const n of ["SingletonLock", "SingletonCookie", "SingletonSocket", "DevToolsActivePort"]) rmSync(join(profile, n), { force: true });
 		this.child = spawn(binary, [
 			`--user-data-dir=${profile}`, "--headless=new", "--no-sandbox", "--no-first-run", "--disable-gpu", "--disable-dev-shm-usage",
 			"--disable-component-update", "--disable-background-networking", "--disable-sync", "--no-default-browser-check", "--password-store=basic",
 			"--remote-debugging-port=0", ...args, url,
-		], { detached: true, stdio: ["ignore", "ignore", "pipe"] });
+		], { detached: true, stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, TMPDIR: tmp } });
 		this.child.stderr!.on("data", (b) => { this.log = (this.log + b).slice(-4000); });
 	}
 

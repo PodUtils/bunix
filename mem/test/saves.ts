@@ -99,7 +99,7 @@ async function runCase(seed: number, plant: number): Promise<Result> {
 		return -1;
 	};
 
-	let snap: SnapFile, image: ChunkStore, own = false;
+	let snap!: SnapFile, image!: ChunkStore, own = false;
 	const imageRandom = rng(seed ^ 0x372e15);
 	const chunkBytes = Array.from({ length: 12 }, (_, c) => Buffer.alloc(CHUNK, 173 + c));
 	const open = async () => {
@@ -372,4 +372,3 @@ if (!isMainThread) {
 	console.log(`${cases} cases, ${failed} failed, ${diagnosed} planted frame corruptions reported by load`);
 	if (failed) process.exitCode = 1;
 }
-

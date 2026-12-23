@@ -63,7 +63,7 @@ export class Progress {
 			title: before ? t.again : t.title, lead: before ? (before.done < before.all ? t.againLeft(size(before.done), size(before.all - before.done)) : t.againLoaded) : t.lead,
 			body: [
 				h("div", { className: "setup-total" }, this.#bar, this.#left, this.#said), this.#trouble, h("ol", { className: "setup-steps" }, rows),
-				h("details", { id: "setup-say" }, h("summary", {}, t.say), this.#out),
+				h("details", { id: "setup-say", ontoggle: (e: Event) => (e.target as HTMLDetailsElement).open && (e.target as HTMLElement).scrollIntoView({ block: "end" }) }, h("summary", {}, t.say), this.#out),
 			],
 			side: [plain(t.stop, () => this.#onStop(), "setup-stop")],
 		});

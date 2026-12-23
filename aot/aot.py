@@ -13,6 +13,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from a64aot.cfg import Image            # noqa: E402
 from a64aot.elf import Elf              # noqa: E402
+from a64aot.hint import NeedsStack      # noqa: E402
 from a64aot.module import Module, Options   # noqa: E402
 from a64aot.profile import Profile      # noqa: E402
 
@@ -60,8 +61,18 @@ def main():
             print(f"{e}: {len(funcs)} of {len(img.funcs)} functions", flush=True)
         if funcs:
             units.append((img, funcs))
-    m = Module(units, o)
-    n = m.build(a.out, a.llvm)
+    while True:
+        m = Module(units, o)
+        try:
+            n = m.build(a.out, a.llvm)
+            break
+        except NeedsStack as e:
+            # The guest runs these in the other tiers. Say which, so that the
+            # word behind it can be found (--keep has the LLVM code).
+            for u, f in {m.owner(s) for s in e.args[0]}:
+                print(f"left out: the function at {f.start:#x} of {u.img.elf.path} needs a stack; built again without it", flush=True)
+                units = [(img, [g for g in funcs if img is not u.img or g.start != f.start]) for img, funcs in units]
+            units = [(img, funcs) for img, funcs in units if funcs]
     words, funcs = m.words(), sum(len(u.funcs) for u in m.units)
     print(f"{funcs} functions, {words} words, {n} bytes, {n / words:.1f} bytes/word, {time.time() - t:.1f} s")
 

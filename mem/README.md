@@ -42,6 +42,12 @@ stays good for its disk. `src/plan.ts` says when to do this.
 the snapshot on disk stays equal to the disks. After the first disk write of a
 guest that runs on, the snapshot does not match and is not used.
 
+A page that closes can wait for a save with `saveNow(ms)`. A true result
+means the guest stands still, the worker has checked the saved memory, and
+both the selected head and its file name are durable. The deadline bounds
+the wait on the page. A false result gives no assurance about this save.
+If the page stays open, `goOn()` ends the hold for page close.
+
 ## What stops a compaction
 
 `compact()` and `freeze()` reject, and the guest runs on, when:

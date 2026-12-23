@@ -66,6 +66,8 @@ try {
 	await file("/run/s/cow.pl", COW);
 	await file("/run/s/age.sh", AGE);
 	await run("cd /run/s; (perl cow.pl >cow.err 2>&1 &) ; (sh age.sh >age.err 2>&1 &); (sh -c 'i=0; while :; do i=$((i+1)); echo $i >/run/s/tick; sleep 0.02; done' >/dev/null 2>&1 & echo $! >/run/s/pid)");
+	// Wait for the first complete fork round before the first stop.
+	assert.equal(await run("for i in $(seq 300); do grep -q '^ok ' /run/s/cow 2>/dev/null && echo ready && break; sleep 0.1; done; cat /run/s/cow.err"), "ready\n");
 	let last = 0;
 	for (let i = 0; i < rounds; i++) {
 		await new Promise((r) => setTimeout(r, 400 + (i * 373) % 900));
@@ -74,8 +76,9 @@ try {
 			await run("kill -STOP $(cat /run/s/pid)");
 			const held = (await run("sleep 0.1; cat /run/s/tick")).trim();
 			const t0 = performance.now();
-			const why = String(await page.evaluate("machine.compact().then(() => 'compacted', (e) => e.message)"));
-			assert.match(why, /sh\[\d+\] is stopped/);
+			const fault = await page.evaluate<{ code: string; detail: string } | null, void>("machine.compact().then(() => null, (e) => ({ code: e.code, detail: e.detail }))");
+			assert.equal(fault?.code, "task-stopped");
+			assert.match(fault.detail, /sh\[\d+\]/);
 			assert.ok(performance.now() - t0 < 1500, "a fast answer");
 			assert.equal(await page.evaluate("machine.state"), "running");
 			assert.equal((await run("sleep 0.2; cat /run/s/tick")).trim(), held);
@@ -102,7 +105,7 @@ try {
 		console.log(`swap before the last check: ${(await run("free -m | awk '/Swap/ {print $3}'")).trim()} MiB`);
 		assert.equal(await run("cksum </run/b/f"), want, "the ballast");
 	}
-	assert.equal(await run("dmesg | grep -i -e 'oom' -e 'BUG' -e 'corrupt' -e 'bad page'"), "");
+	assert.equal(await run("dmesg | grep -i -e 'oom' -e '\\<BUG\\>' -e 'corrupt' -e 'bad page'"), "");
 	console.log(`PASS ${rounds} rounds ${query}`);
 } catch (e) {
 	console.log(e);

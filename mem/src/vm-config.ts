@@ -139,6 +139,8 @@ export interface VmStats {
 	busy: number;
 	/** performance.timeOrigin based time since when the guest has been quiet, or null. */
 	quietSince: number | null;
+	/** Start of sustained network traffic after the guest agent answered. */
+	networkSince: number | null;
 	sessions: number;
 	frames: number;
 	jitBytes: number;

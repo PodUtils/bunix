@@ -163,7 +163,8 @@ await main({
 		x.eq((await here())[1], false, "the image is not complete yet");
 		x.s.refuse = () => false;
 		await wait(async () => (await here())[1], "all of the image arrives while the machine stands still", 40_000);
-		x.eq(await here(), ["parked", true], "the load wakes nobody");
+		// A read of Linux itself can have waited for one of these pieces. Then Linux goes on with it, and stands still again.
+		await parked();
 		await sleep(8000);
 		x.eq(await t.p.evaluate("[bunix.session.machine.state, bunix.session.machine.stats.saved]"), ["parked", true], "nothing wakes it");
 		const times: number[] = [];

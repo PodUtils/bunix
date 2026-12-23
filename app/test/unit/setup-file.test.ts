@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: 0BSD
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { CodedError } from "../../../mem/src/codes.ts";
 import type { Feature, Release, System } from "../../src/release.ts";
+import type { Estimate } from "../../src/setup/estimate.ts";
 import { PLAIN } from "../../src/setup/recipe.ts";
+import { Runner, type Work } from "../../src/setup/run.ts";
 import { parseSetupFile, setupFile } from "../../src/setup/setup-file.ts";
+import { newSetup } from "../../src/setup/state.ts";
 
 const feature = (needs: string[] = [], recommended = false): Feature => ({
 	group: "daily", needs, recommended, packages: [], layer: null, packs: [], bytes: 0, space: 0, seconds: 1,
@@ -68,4 +72,83 @@ test("export uses the current programs and keeps the exact order and text of she
 	assert.deepEqual(read(file).commands, commands);
 	assert.deepEqual(setupFile(recipe, []).packages, ["g++", "libc6-dev"]);
 	assert.deepEqual(recipe.features, ["desktop", "editor"]);
+});
+
+/** Each visit gets a new runner. Only completed record writes survive. */
+function visits() {
+	const recipe = read({ bunix: 1, features: ["desktop"], packages: ["git", "make"], commands: ["date", "date", "pwd"] });
+	const order: string[] = [], items: string[] = [], questions: string[] = [];
+	let record = newSetup(recipe);
+	const pc = {
+		order, items, questions, get record() { return record; },
+		at: (_op: string, _stop: AbortController) => {},
+		write: () => {},
+		ask: (code: string): "again" => { throw new Error(`unexpected question: ${code}`); },
+		async visit() {
+			const stop = new AbortController();
+			const item = async (op: string) => {
+				order.push(op);
+				items.push(op);
+				pc.at(op, stop);
+			};
+			const work = {
+				async load() {}, async start() {}, async settings() { order.push("settings"); },
+				async install(id: string) { order.push(`feature ${id}`); return []; },
+				installPackage: (name: string) => item(`package ${name}`),
+				command: (line: string) => item(`command ${line}`),
+				async check() { order.push("check"); }, async try(id: string) { order.push(`try ${id}`); },
+				async save() { order.push("save"); }, async reopen() { order.push("open"); return true; },
+				async keep(next: typeof record) { pc.write(); record = structuredClone(next); },
+			} satisfies Work;
+			await new Runner({
+				work, record: structuredClone(record), stop: stop.signal, pause: async () => {},
+				estimate: { loaded() {}, begin: () => () => {}, part: () => 0, left: () => null } as unknown as Estimate,
+				view: {
+					state() {}, bytes() {}, total() {}, feature() {}, waits() {}, log() {},
+					ask: async (f) => { questions.push(f.code); return pc.ask(f.code); },
+				},
+			}).run();
+		},
+	};
+	return pc;
+}
+
+const items = ["package git", "package make", "command date", "command date", "command pwd"];
+
+test("packages follow features and the shell lines run in order before the final save", async () => {
+	const pc = visits();
+	await pc.visit();
+	assert.deepEqual(pc.order, ["settings", "feature desktop", ...items.slice(0, 2), "check", "try desktop", ...items.slice(2), "save", "open"]);
+	assert.equal(pc.record.state, "ready");
+});
+
+test("a kill at each package or command replays only that position and later work", async () => {
+	for (let i = 0; i < items.length; i++) {
+		const pc = visits();
+		pc.at = (_, stop) => { if (pc.items.length === i + 1) stop.abort(new Error("power cut")); };
+		await assert.rejects(pc.visit(), /power cut/);
+		assert.deepEqual(pc.items, items.slice(0, i + 1));
+		pc.at = () => {};
+		await pc.visit();
+		assert.deepEqual(pc.items.slice(i + 1), items.slice(i), `cut during item ${i + 1}`);
+	}
+});
+
+test("a full record drive after a command retries only the write", async () => {
+	const pc = visits();
+	let full = false;
+	pc.at = (op) => { full = op === "command pwd"; };
+	pc.write = () => { if (full) throw new CodedError("disk-full", "record"); };
+	pc.ask = () => { full = false; return "again"; };
+	await pc.visit();
+	assert.deepEqual(pc.questions, ["disk-full"]);
+	assert.deepEqual(pc.items, items);
+});
+
+test("a command that exits with an error needs consent before it runs again", async () => {
+	const pc = visits();
+	pc.at = (op) => { if (op === "command date") throw new CodedError("guest-refused", "exit 1"); };
+	pc.ask = () => { throw new Error("user has not chosen to retry"); };
+	await assert.rejects(pc.visit(), /user has not chosen to retry/);
+	assert.deepEqual(pc.items, items.slice(0, 3));
 });

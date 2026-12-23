@@ -186,6 +186,8 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 						refused = false;
 						await freeze({ page: m.page, quick: true });
 						forEnd = true;
+						// It is in the file, and the next visit checks it. What follows is the proof.
+						if (mine === endWanted) Atomics.store(m.done, 0, 3);
 					} else if (refused) return end(2);
 					if (mine !== endWanted) return end(2);
 					// A parked guest does not wake while the page ends.

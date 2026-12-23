@@ -44,6 +44,6 @@ export async function fill(im: CachedImage, { piece, on, why }: FillOptions): Pr
 	};
 	await Promise.all(Array.from({ length: AHEAD }, lane));
 	if (bad) throw bad;
-	store.flush();
-	if (!store.complete) throw new CodedError("content-damaged", "the image is not complete");
+	// Also the names of its files must survive a power cut: only then it counts as complete.
+	await store.finish(true);
 }

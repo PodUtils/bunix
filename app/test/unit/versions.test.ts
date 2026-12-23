@@ -22,7 +22,10 @@ test("the machines of an older version are found, and never touched", async () =
 	await old(root, C, { format: 1, state: "making", used: 99, release: R1 });
 	await old(root, "d".repeat(32), "");
 	await old(root, "no id", { state: "ready" });
-	assert.deepEqual(await oldMachines(dir(root)), [{ id: B, used: 9, protocol: 1, release: null }, { id: A, used: 5, protocol: 1, release: R1 }]);
+	const bad: string[] = [];
+	assert.deepEqual(await oldMachines(dir(root), (id) => bad.push(id)), [{ id: B, used: 9, protocol: 1, release: null }, { id: A, used: 5, protocol: 1, release: R1 }]);
+	assert.deepEqual(bad, ["d".repeat(32)], "a power cut left an empty record: the disk can still be there");
+	await assert.rejects(oldMachines({ getDirectoryHandle: async () => { throw new Error("the storage is broken"); } } as unknown as FileSystemDirectoryHandle), /broken/);
 	// The new page does not see them as its own, and its clean-up of cut work does not reach them.
 	const m = new Machines(asRoot(root));
 	assert.deepEqual(await m.list(), []);
@@ -30,20 +33,24 @@ test("the machines of an older version are found, and never touched", async () =
 	assert.equal(root.dirs.get("machines")!.dirs.size, 5);
 });
 
-test("what an older version kept goes only with its last machine", async () => {
-	const root = new MemDir(), dropped: string[] = [], store = { delete: async (n: string) => !!dropped.push(n) };
+test("what an older version kept goes a month after its last machine", async () => {
+	const DAY = 86_400_000, names = ["bunix-content", "bunix-page-aaaaaaaaaaaa", "bunix-shell-bbbbbbbbbbbb", "bunix-parts"], root = new MemDir(), dropped: string[] = [], store = { keys: async () => names, delete: async (n: string) => !!dropped.push(n) };
 	await old(root, C, { state: "making" });
 	await (await root.getDirectoryHandle("c", { create: true })).getDirectoryHandle(R1, { create: true });
 	await (await root.getDirectoryHandle("images", { create: true })).getDirectoryHandle(R2, { create: true });
-	await dropOldContent(dir(root), store);
+	const visit = (since: number | null, day: number) => dropOldContent(dir(root), since, store, day * DAY);
+	assert.equal(await visit(1 * DAY, 99), null, "a machine is there");
+	root.dirs.get("machines")!.dirs.clear();
+	assert.equal(await visit(null, 100), 100 * DAY);
+	assert.equal(await visit(100 * DAY, 129), 100 * DAY);
+	assert.equal(await visit(500 * DAY, 129), 129 * DAY, "the clock of the PC was wrong");
 	assert.ok(root.dirs.has("c"));
 	assert.deepEqual(dropped, []);
-	root.dirs.get("machines")!.dirs.clear();
-	await dropOldContent(dir(root), store);
+	await visit(100 * DAY, 131);
 	assert.ok(!root.dirs.has("c"));
 	assert.ok(root.dirs.get("images")!.dirs.has(R2));
-	assert.deepEqual(dropped, ["bunix-content"]);
-	await dropOldContent(dir(root), store);
+	assert.deepEqual(dropped, ["bunix-content", "bunix-page-aaaaaaaaaaaa"]);
+	await visit(100 * DAY, 132);
 });
 
 test("the version of the same release is taken, then one with the same protocol, and nothing else", async () => {

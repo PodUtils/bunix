@@ -23,7 +23,7 @@ import type { SessionOptions } from "./session-options.ts";
 import { Session } from "./session.ts";
 import { loadSite, type Config, type Site } from "./site.ts";
 import { Status } from "./status.ts";
-import { dropStages, getNote } from "./store.ts";
+import { dropStages, getNote, setNote } from "./store.ts";
 import { Screen } from "./terminal.ts";
 import { cover, dropNotice, el, notice, show, showProblems, showWarnings, Steps } from "./ui.ts";
 import { updatePage, watchInstall } from "./update.ts";
@@ -104,7 +104,8 @@ export class App {
 		await this.#tidy();
 		const [facts, all, space] = await Promise.all([probe(new URL("probe-worker.js", this.base)), "storage" in navigator ? this.machines.list((id, e) => this.note(`machine ${id} cannot be read: ${faultOf(e).detail}`)).catch((e) => ({ fault: faultOf(e), machine: (e as { machine?: string }).machine ?? null })) : [], freeSpace()]);
 		const list = Array.isArray(all) ? all : [];
-		if ("storage" in navigator) this.older = await root().then(oldMachines).catch((e) => (this.note(`older machines: ${faultOf(e).detail}`), []));
+		const broken: string[] = [];
+		if ("storage" in navigator) this.older = await root().then((d) => oldMachines(d, (id) => broken.push(id))).catch((e) => (broken.push(faultOf(e).detail), []));
 		// Edge can take it from the page, from the worker, or from both.
 		const jspi = facts.jspi && typeof WebAssembly === "object" && "Suspending" in WebAssembly;
 		const look = (free: number | null) => judge({
@@ -127,6 +128,11 @@ export class App {
 		const last = this.older.find((m) => (wanted ? m.id === wanted : m.used > (list[0]?.used ?? 0)));
 		if (last) return this.#toVersion(last);
 		if (!Array.isArray(all) && !wanted) return this.fail(all.fault, all.machine);
+		// A new Linux can start beside it, but the user must know that the old one is not gone.
+		if (broken.length) {
+			this.note(`older machines that cannot be read: ${broken.join(", ")}`);
+			problems.push({ id: "older", stops: false, text: words.olderBroken, steps: [] });
+		}
 		this.#warnings = problems;
 		setInterval(() => this.#look(), 2000);
 		showWarnings(problems);
@@ -297,7 +303,7 @@ export class App {
 
 	/** Remove the content that no machine and no page needs, also that of older versions. Null: not now. Another tab uses the content, or nobody knows what the page needs, because the release of the site is not here. */
 	async clean(): Promise<string[] | null> {
-		await root().then((d) => dropOldContent(d));
+		setNote("oldGone", await dropOldContent(await root(), getNote("oldGone")));
 		return this.newest ? await this.content.collect(async () => new Set([...await this.machines.needs(), this.site.release, ...names(this.newest)])) : null;
 	}
 

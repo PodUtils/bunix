@@ -10,7 +10,7 @@
 //   page-BUILD.tar        the scripts of one build of the page, as in p/BUILD/
 //   site-RUN.tar          the tested site of one run of site.yml without c/, to
 //                         go back to it (publish-site.sh --back RUN)
-//   source-*, SOURCES-*   the source of the GPL parts
+//   source-*, SOURCES-*, config-NAME-HASH   the source of the GPL parts
 //
 // The host has releases.json, for the page and for a person who looks:
 //   { "format": 1, "releases": [DIGEST, ...], "builds": [BUILD, ...],

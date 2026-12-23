@@ -64,7 +64,12 @@ artifact() { gh api "repos/$repo/actions/runs/$run/artifacts?name=site" --jq '.a
 if [ "$back" = 0 ]; then
 	tested=$(artifact)
 	[ -n "$tested" ] || { echo "publish-site: run $run has no site any more. If it was public: publish-site.sh --back $run" >&2; exit 1; }
-	id=$(start compare.yml -f "run=$run")
+	# BUNIX_COMPARED: a comparison of this run that passed already, against the site that is still up.
+	id=${BUNIX_COMPARED:-}
+	if [ -n "$id" ]; then
+		got=$(gh api "repos/$repo/actions/runs/$id" --jq '[.path, .head_branch, .conclusion, (.display_title | startswith("compare: the site of run '"$run"' "))] | join(" ")')
+		[ "$got" = ".github/workflows/compare.yml main success true" ] || { echo "publish-site: run $id is no good comparison of run $run: $got" >&2; exit 1; }
+	else id=$(start compare.yml -f "run=$run"); fi
 	echo "publish-site: comparison https://github.com/$repo/actions/runs/$id"
 	gh run watch "$id" -R $repo --exit-status >/dev/null && good=1 || good=0
 	gh run view "$id" -R $repo --log | grep -o '[a-z]*-site: .*' | grep -E 'next visit|first visit at|new machines|NOT GOOD|goes on' || true

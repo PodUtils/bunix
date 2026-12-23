@@ -105,6 +105,25 @@ for (const depth of [1, 8]) test(`a full host with much garbage, small writes in
 	}
 });
 
+for (const used of [230, 260, 275]) test(`a full host with ${used} clusters and many large writes at the same time: none of them takes the space of the collector`, async () => {
+	const { dir, d } = await fresh({ delay: async () => { throw new Error("stalled"); } }, 8192), r = random(512), n = 16;
+	dir.quota = 24 * K * K;
+	let op = 0, low = 0;
+	const now = new Uint32Array(used), put = (at: number) => { now[at] = dense(++op); return d.write(at * n * BLOCK, [dataOf(now[at]!, at * n, n)]); };
+	for (let i = 0; i < used; i++) await put(i);
+	for (let i = 0; i < 12; i++) {
+		await Promise.all(Array.from({ length: 32 }, () => put(Math.floor(r() * used))));
+		if (d.space !== "ok") low++;
+		if (i % 8 === 0) await d.maintain(i === 0);
+	}
+	assert.ok(low, "the host was never full");
+	const b = new Uint8Array(BLOCK);
+	for (let at = 0; at < used; at++) {
+		await d.read(at * n * BLOCK, [b]);
+		assert.equal(changesIn(b, at * n)[0], now[at]);
+	}
+});
+
 test("a damaged segment on a full host: a report, and the other garbage gives the space", async () => {
 	const errors: string[] = [], { dir, d } = await fresh({ onEvent: (e) => { if (e.type === "error") errors.push(e.error.name); } }), { segs } = d.store;
 	// Each segment gets half garbage. Then some of them have wrong bytes in a live record.

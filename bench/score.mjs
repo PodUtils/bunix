@@ -10,6 +10,9 @@
 //                                                 number is more than 10% worse
 //                                                 than the version before
 //
+// BENCH_MACHINE is a name for the machine. It stands in the line, and a line is
+// compared only with one of the same machine.
+//
 // One round is a new profile and three visits: the first one over a line of
 // 20 Mbit/s and 40 ms, with 40 s of rest; a later one with some work; and one
 // after the browser was closed 1 s after a write. It says when a version got
@@ -190,7 +193,7 @@ async function main() {
 		await cleanUp();
 	}
 	if (await buildOf(o.url) !== build || (other && await buildOf(o.against) !== other)) throw new Error("a new version was published during the test: start again");
-	const score = { date: started.slice(0, 16).replace("T", " "), build, system: `${(await programVersion(chrome)).replace(/^Microsoft |^Google /, "").replace(/(\d+)\.[\d.]+/, "$1")}, ${process.platform === "win32" ? "Windows" : "Linux"}, ${o.profile}`, rounds: rounds.length, values: summary(rounds), raw: rounds };
+	const score = { date: started.slice(0, 16).replace("T", " "), build, system: `${(await programVersion(chrome)).replace(/^Microsoft |^Google /, "").replace(/(\d+)\.[\d.]+/, "$1")}, ${process.platform === "win32" ? "Windows" : "Linux"}, ${o.profile}${process.env.BENCH_MACHINE ? `, ${process.env.BENCH_MACHINE}` : ""}`, rounds: rounds.length, values: summary(rounds), raw: rounds };
 	const before = other ? { build: other, system: score.system, values: summary(others) } : undefined, { text, worse } = line(score, before);
 	if (before) Object.assign(score, { against: { ...before, raw: others }, worse });
 	writeFileSync(join(out, "score.json"), `${JSON.stringify(score, null, 1)}\n`, { flush: true });

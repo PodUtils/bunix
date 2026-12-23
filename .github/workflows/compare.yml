@@ -61,6 +61,7 @@ jobs:
       - name: The new site, and the one that is up
         env:
           WHAT: ${{ matrix.what }}
+          BENCH_MACHINE: GitHub ${{ matrix.runner }}
         run: |
           . ./scripts/cloud-env.sh
           mkdir -p .work/new && tar -xf dl/site.tar -C .work/new

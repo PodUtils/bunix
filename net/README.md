@@ -121,3 +121,5 @@ SHARE_TEST=1 node --test net/test/share.test.ts # bunix-share, podnet, podrelay 
 * Do not run `stalled` with `READERS=200` against `SERVER=wisp`: that server reads all from the target into its own memory.
 
 `bench/mtu.ts down|up` measures the MTU of the guest in Node, on host sockets, each MTU in turn in each round.
+
+`bench/idle.ts` counts timer callbacks in the shipped network worker and network reports delivered to the page. It samples for 3.2 seconds with a configured relay and no connections, then for another 3.2 seconds after traffic has stopped. Chromium on Linux and three runs of Edge on Windows recorded zero for both counters in both intervals. Each run retained one wake listener after four changes of road. A replacement machine received only its own reply, and replacing the kernel worker during compaction preserved the paused machine's queued reply. The measurement covers the network worker and its reports.

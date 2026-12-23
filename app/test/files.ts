@@ -9,7 +9,7 @@ import { readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { readEnvelope, type Head } from "../src/envelope.ts";
 import type { Published } from "../src/releases.ts";
 import { main, type Bench } from "./case.ts";
-import { forge, forgeFirst, places as placesOf, type Forged } from "./forge.ts";
+import { forge, places as placesOf, type Forged } from "./forge.ts";
 import { otherImage, readSite, Switch } from "./builds.ts";
 import { sleep, type Tab } from "./site.ts";
 
@@ -130,32 +130,6 @@ await main({
 		drop(a.small, a.whole);
 	} },
 
-	/** A file of the first public version opens with all its work, and nothing of the code in it runs. */
-	first: { async run(x) {
-		const a = await saved(x), code = "globalThis.pwned = 1; for (const n of ['pwned']) new BroadcastChannel(n).postMessage(1);", file = `${x.dir}-first.bunix`;
-		const parts = async (path: string) => {
-			const all = readFileSync(path), { about, sections: { disk, image } } = await readEnvelope(new Blob([all])), cut = (s: { at: number; bytes: number }) => all.subarray(s.at, s.at + s.bytes);
-			return { about, disk: cut(disk), image: image && cut(image) };
-		};
-		const small = await parts(a.small), whole = await parts(a.whole);
-		const t = await elsewhere(x);
-		await t.p.evaluate("void (new BroadcastChannel('pwned').onmessage = () => { globalThis.pwned = 1; })");
-		for (const [what, bytes, n] of [["small", forgeFirst(small.about, small.disk, code), 1], ["whole", forgeFirst(whole.about, whole.disk, code, whole.image), 2]] as const) {
-			writeFileSync(file, bytes);
-			x.s.forget();
-			await open(t, file);
-			await wait(async () => await count(t) === n && await t.view() === "machine", `the machine of the ${what} file`);
-			const r = await t.waitRunning();
-			x.eq(r.how, "booted", "the start");
-			x.eq(await t.must("sha256sum </home/user/big"), a.sum, `the work in the ${what} file`);
-			x.ok(!(await t.must("cat /proc/cmdline")).includes("init=/bin/sh"), "the command line is that of the site");
-		}
-		x.eq(await t.p.evaluate("globalThis.pwned ?? null"), null, "a script of a file");
-		const kept = await t.p.evaluate("(async () => { let n = 0; for (const k of await caches.keys()) for (const r of await (await caches.open(k)).keys()) { const b = await (await (await caches.open(k)).match(r)).text(); if (b.includes('pwned')) n++; } return n; })()");
-		x.eq(kept, 0, "scripts of a file in a cache");
-		drop(a.small, a.whole, file);
-	} },
-
 	/** Files with damage and files that lie change nothing, and the machine beside them runs on. */
 	bad: { async run(x) {
 		const { t, small, whole, sum } = await saved(x), all = readFileSync(small), big = readFileSync(whole), file = `${x.dir}-bad.bunix`;
@@ -176,9 +150,7 @@ await main({
 			["a script as the time", lie({ saved: evil }), BAD], ["a path as the machine", lie({ machine: { ...about.machine, id: "../../machines" } }), BAD],
 			["an image that nobody has", lie({ image: other }), /version of the system that this site does not have/, true],
 			["a newer file", lie({}, { magic: "BUNIX-3\n" }), /newer version of this site/], ["a file that asks for a new feature", lie({}, { refuse: 4 }), /newer version of this site/],
-			["a file of the first version with a script as the system", Buffer.from(forgeFirst({ ...about, system: evil }, pack, evil)), BAD],
-			["a file of the first version that is cut", Buffer.from(forgeFirst(about, pack.subarray(0, pack.length >> 1), evil)), BAD, true],
-			["a file of the first version with a head of 4 GB", Buffer.concat([Buffer.from("BUNIX-1\n"), Buffer.alloc(4, 255), pack]), BAD],
+			["a file of an old test version", oldFile(evil), /old test version/],
 			["another disk than the head says", foreignDisk(about, pack), /not of this Linux|not a complete saved Linux/, true],
 		] as [string, Buffer, RegExp, boolean?][]) {
 			writeFileSync(file, bytes);
@@ -265,6 +237,15 @@ await main({
 		drop(a.small, a.whole);
 	} },
 });
+
+/** A file as the first test versions wrote it, with a script in place of the kernel's worker. */
+function oldFile(evil: string): Buffer {
+	const code = Buffer.from("globalThis.pwned = 1; new BroadcastChannel('pwned').postMessage(1);"), d = createHash("sha256").update(code).digest("hex");
+	const head = Buffer.from(JSON.stringify({ format: 1, saved: 1, system: evil, release: { format: 1, title: evil, system: evil, systems: {}, parts: { [d]: { role: "runtime", files: ["vm-worker.js"], bytes: code.length } } }, sections: [{ part: d, files: [["vm-worker.js", code.length]] }, { disk: "pack" }], needs: [] }));
+	const first = Buffer.alloc(12, "BUNIX-1\n");
+	first.writeUInt32LE(head.length, 8);
+	return Buffer.concat([first, head, code, randomBytes(5000)]);
+}
 
 /** The head names an image that the file brings, and the disk lies on another one. */
 function foreignDisk(about: Head["about"], pack: Buffer): Buffer {

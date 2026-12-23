@@ -3,12 +3,11 @@
 // up to the first record that is not the next one. Nothing is written until
 // the complete log is read: it can have records of a newer program.
 
-import { CorruptDiskError, UnsupportedDiskError, readFully, type SyncFile } from "./backend.ts";
+import { CorruptDiskError, UnsupportedDiskError, errorName, readFully, type SyncFile } from "./backend.ts";
 import { readCkptHead, type CkptHead } from "./ckpt.ts";
 import { CLUSTER_BLOCKS, DATA, EPOCH, HEADER, LINK, LZ4, MAX_RECORD, TRIM, UNIT, UNIT_BITS, checkRecord, getHeader, padded, popcount } from "./format.ts";
 import { IO_BUF, type Store } from "./log.ts";
-import { isMissing } from "./segments.ts";
-import { VERSION } from "./super.ts";
+import { VERSION } from "./slots.ts";
 
 export interface Recovery {
 	/** The checkpoint in use, and which file has it. */
@@ -113,7 +112,7 @@ export async function replay(s: Store, h: CkptHead): Promise<LogEnd> {
 			if (seg >= segs.count) throw lost();
 			segs.adopt(seg);
 			segs.used[seg] = segs.total[seg] = 0;
-			file = await segs.hold(seg).catch((e) => { throw isMissing(e) ? lost(e) : e; });
+			file = await segs.hold(seg).catch((e) => { throw errorName(e) === "NotFoundError" ? lost(e) : e; });
 			scan = new Scan(s, file);
 		}
 	}

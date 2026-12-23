@@ -11,13 +11,14 @@
 //
 // In both places, a machine has the directory machines/ID, and its disks are
 // in disks/NAME there. Other parts of the site can keep their files of the
-// machine beside it: removeMachine() takes all of them.
+// machine beside it: removeMachine() takes all of them. home.ts has the
+// directory of one disk.
 
-import { NoDiskError, errorName } from "./backend.ts";
-import { voidDisk } from "./disk.ts";
-import { SUPER } from "./format.ts";
+import { NoDiskError, errorName, type Home } from "./backend.ts";
+import { CURRENT } from "./format.ts";
+import { removeDisk } from "./home.ts";
 import { checkName, labelOf, type DiskRef } from "./machine.ts";
-import { opfsFiles } from "./opfs.ts";
+import { opfsHome, type OpfsOptions } from "./opfs.ts";
 
 /** The name of the bucket, and of the directory in the root of the origin. */
 const BUCKET = "web-disk", MACHINES = "machines";
@@ -68,7 +69,7 @@ async function roots(make = false): Promise<{ root: FileSystemDirectoryHandle; p
 	return all;
 }
 
-export interface PlaceOptions {
+export interface PlaceOptions extends OpfsOptions {
 	/** Make the directory if there is no disk. Without it, that is a NoDiskError. */
 	create?: boolean;
 	/** For tests: only this place. */
@@ -76,13 +77,18 @@ export interface PlaceOptions {
 }
 
 /** The directory of a disk, wherever it is. A new one goes to the best place. */
+export async function diskHome(r: DiskRef, o: PlaceOptions = {}): Promise<Home> {
+	return opfsHome((await diskDir(r, o)).dir, o);
+}
+
+/** The same, as a handle of the browser, and the place that has it. */
 export async function diskDir(r: DiskRef, o: PlaceOptions = {}): Promise<{ dir: FileSystemDirectoryHandle; place: Place }> {
 	const label = labelOf(r), path = `${MACHINES}/${label.replace("/", "/disks/")}`;
 	let all = await roots(o.create);
 	if (o.place === "origin" && o.create) all = [{ root: await walk(await navigator.storage.getDirectory(), BUCKET, true), place: "origin" }];
 	if (o.place) all = all.filter((x) => x.place === o.place);
 	for (const { root, place } of all) {
-		const dir = await find(root, path, SUPER);
+		const dir = await find(root, path, CURRENT);
 		if (dir) return { dir, place };
 	}
 	if (!o.create) throw new NoDiskError(label, "absent");
@@ -107,8 +113,8 @@ export async function removeMachine(machine: string): Promise<void> {
 		const all = await find(root, MACHINES), disks = all && await find(all, `${machine}/disks`);
 		// First, no disk is complete. So a removal that stops in the middle leaves nothing that looks like a machine.
 		if (disks) for await (const [name] of disks as unknown as AsyncIterable<[string]>) {
-			const dir = await find(disks, name, SUPER);
-			if (dir) await voidDisk(opfsFiles(dir, { flushWorker: false }), `${machine}/${name}`);
+			const dir = await find(disks, name, CURRENT);
+			if (dir) await removeDisk(opfsHome(dir, { flushWorker: false }), { machine, disk: name });
 		}
 		await all?.removeEntry(machine, { recursive: true }).catch((e) => {
 			if (errorName(e) !== "NotFoundError") throw e;

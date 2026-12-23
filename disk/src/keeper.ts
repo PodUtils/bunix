@@ -6,7 +6,7 @@ import { errorName, isFull, writeFully, type Backend, type SyncFile } from "./ba
 import { writeCkpt } from "./ckpt.ts";
 import { Collector, type CollectLimits } from "./collect.ts";
 import { MAX_RECORD, RESERVE } from "./format.ts";
-import { LOG_BUF, type Store } from "./log.ts";
+import { COLD_BUF, LOG_BUF, type Store } from "./log.ts";
 import { Reader } from "./read.ts";
 
 /** What a disk tells its owner. */
@@ -64,6 +64,8 @@ export class Keeper {
 	#work: Promise<boolean> | null = null;
 	#making: Promise<void> | null = null;
 	#wake: () => void = () => {};
+	/** Steps that wait for the complete reserve. */
+	#urgent: ((last: boolean) => Promise<boolean>)[] = [];
 
 	constructor(be: Backend, store: Store, files: Files, ckpt: CkptState, o: KeeperOptions) {
 		this.be = be;
@@ -72,7 +74,7 @@ export class Keeper {
 		this.ckpt = ckpt;
 		this.#o = o;
 		const have = files.reserve.getSize();
-		this.#reserve = have >= store.segBytes * 2.25 ? 2 : have >= store.segBytes * 1.25 ? 1 : 0;
+		this.#reserve = have >= this.#parts(2) ? 2 : have >= this.#parts(1) ? 1 : 0;
 		this.reader = new Reader(store);
 		this.collector = new Collector(store, this.reader);
 		store.segs.onReclaim = () => {
@@ -136,12 +138,18 @@ export class Keeper {
 	/** Write a checkpoint when the log permits it. A full host is an error here. */
 	async checkpoint(): Promise<void> {
 		await this.early();
+		await this.#room();
+		this.checkpointNow();
+	}
+
+	/** Wait until the log head is not between two segments. */
+	async #room(): Promise<void> {
 		for (;;) {
+			if (this.closed) throw new Error("the disk is closed");
 			const room = this.store.reserveLog(0);
-			if (room === true) break;
+			if (room === true) return;
 			await room;
 		}
-		this.checkpointNow();
 	}
 
 	// --- space ---------------------------------------------------------------------
@@ -160,6 +168,39 @@ export class Keeper {
 	/** A write that waited is complete. */
 	moved(): void {
 		if (this.space === "stalled") this.#setSpace("low");
+	}
+
+	/**
+	 * Run a step that needs space for the end of the log and a checkpoint. On
+	 * a full host the writes of the guest wait, but this step gets the second
+	 * part of the reserve, and the space of each segment that becomes empty.
+	 * Only if nothing more can become empty, the full host is an error.
+	 */
+	async urgent<T>(step: () => T): Promise<T> {
+		const run = async (): Promise<T> => {
+			await this.#room();
+			return step();
+		};
+		try {
+			return await run();
+		} catch (e) {
+			if (!isFull(e)) throw e;
+		}
+		return new Promise<T>((done, fail) => {
+			const u = (last: boolean): Promise<boolean> => run().then((x) => { done(x); return true; }, (e) => {
+				if (isFull(e) && !last) return false;
+				fail(e);
+				return true;
+			});
+			const again = (): Promise<void> => this.makeSpace().then(() => (this.#urgent.includes(u) ? again() : undefined));
+			this.#urgent.push(u);
+			this.#wake();
+			again().catch(fail);
+		});
+	}
+
+	async #runUrgent(last: boolean): Promise<void> {
+		for (const u of [...this.#urgent]) if (await u(last)) this.#urgent = this.#urgent.filter((x) => x !== u);
 	}
 
 	/** The host is full: use the reserve, collect, or wait. When this resolves, the caller tries again. */
@@ -182,11 +223,13 @@ export class Keeper {
 		if (this.#reserve === 2) {
 			this.#setSpace("low");
 			await this.#resize(1);
-			return;
+			await this.#runUrgent(false);
+			if (!this.#urgent.length) return;
 		}
 		while (!this.closed) {
 			const before = stats.reclaimed;
 			await this.#resize(0);
+			await this.#runUrgent(false);
 			try {
 				await this.#empty(this.collector.pick({ garbageBytes: 0, garbagePart: 0, segmentPart: 0.03, victims: 1 }));
 			} catch (e) {
@@ -194,18 +237,27 @@ export class Keeper {
 				if (!isFull(e)) throw e;
 			}
 			const ready = await this.#resize(1), more = stats.reclaimed > before;
-			if (ready && more || this.closed) return;
+			if (ready && more && !this.#urgent.length || this.closed) return;
 			if (more) continue;
+			if (this.#urgent.length) {
+				await this.#resize(0);
+				await this.#runUrgent(true);
+				continue;
+			}
 			this.#setSpace("stalled");
 			await Promise.race([(this.#o.delay ?? sleep)(1000), new Promise<void>((r) => { this.#wake = r; })]);
-			if (ready) return;
+			if (ready && !this.#urgent.length) return;
 		}
 	}
 
-	/** Bytes of the reserve with 0, 1 or 2 of its parts. */
+	/** A part has space for the live data of one segment. And there is space for both buffers, whose data must be in the files before a segment can become empty. */
+	#parts(n: number): number {
+		return n && n * this.store.segBytes + Math.max(this.store.segBytes / 4, LOG_BUF + COLD_BUF + 2 * MAX_RECORD);
+	}
+
+	/** Bytes of the reserve with 0, 1 or 2 of its parts: also for two checkpoints. */
 	#reserveBytes(parts: number): number {
-		const seg = this.store.segBytes;
-		return parts ? Math.round(seg * (parts + 0.25)) + 2 * this.ckpt.size : 0;
+		return parts && this.#parts(parts) + 2 * this.ckpt.size;
 	}
 
 	/** Give the reserve this many parts. The result is false if the host has no space for them. */
@@ -297,6 +349,7 @@ export class Keeper {
 		this.closed = true;
 		this.store.segs.close();
 		this.#wake();
+		void this.#runUrgent(true);
 	}
 }
 

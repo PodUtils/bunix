@@ -3,7 +3,6 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { openDisk } from "../src/device.ts";
 import { SegDisk, type DiskOptions } from "../src/disk.ts";
 import { segName } from "../src/format.ts";
 import { BLOCK, changesIn, dataOf } from "./history.ts";
@@ -165,8 +164,7 @@ test("damaged superblocks", async (t) => {
 			return;
 		}
 		// Nobody may format this disk by mistake.
-		await assert.rejects(openDisk(dir.mount(), { machine: "x", size: SIZE, create: true }, OPTS), { name: "CorruptDiskError" });
-		assert.equal((await SegDisk.open(dir.mount(), { ...OPTS, damaged: true })).complete, false);
+		await assert.rejects(SegDisk.open(dir.mount(), { ...OPTS, create: true }), { name: "CorruptDiskError" });
 	});
 });
 

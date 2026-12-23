@@ -17,8 +17,10 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { SegDevice, openDisk } from "../../src/device.ts";
-import { nodeFiles } from "../../src/node-files.ts";
+import type { Backend } from "../../src/backend.ts";
+import { SegDevice } from "../../src/device.ts";
+import { openDisk } from "../../src/home.ts";
+import { nodeFiles, nodeHome } from "../../src/node-files.ts";
 import { Case, setupFor, type Setup } from "../browser/crash.ts";
 import { Chrome } from "../browser/chrome.ts";
 import { serve } from "../browser/server.ts";
@@ -84,13 +86,15 @@ async function checkChrome(mnt: string, id: string, c: Case): Promise<string | n
 const openNode = async (mnt: string, create: boolean) => {
 	const dir = join(mnt, "disk");
 	mkdirSync(dir, { recursive: true });
-	const be = nodeFiles(dir);
-	if (!setup.syncNames) be.syncNames = async () => {};
-	if (v.plant === "flush") {
-		const real = be.open;
-		be.open = async (name, create) => Object.assign(await real(name, create), { flush: () => {} });
-	}
-	return openDisk(be, { machine: "test", create, size: setup.size, segment: setup.segment, batch: setup.batch, ckptBytes: setup.ckptBytes }, {
+	const home = nodeHome(dir), faults = (be: Backend): Backend => {
+		if (!setup.syncNames) be.syncNames = async () => {};
+		if (v.plant === "flush") {
+			const real = be.open;
+			be.open = async (name, create) => Object.assign(await real(name, create), { flush: () => {} });
+		}
+		return be;
+	};
+	return openDisk({ ...home, top: faults(home.top), dir: async (name, create) => faults(await home.dir(name, create)) }, { machine: "test", create, size: setup.size, segment: setup.segment, batch: setup.batch, ckptBytes: setup.ckptBytes }, {
 		busy: { garbageBytes: 4 * setup.segment, garbagePart: 0.2, segmentPart: 0.3, victims: 2 },
 	});
 };

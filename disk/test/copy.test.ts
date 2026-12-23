@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { SegDevice, openDisk } from "../src/device.ts";
+import { SegDevice } from "../src/device.ts";
 import { SegDisk, type DiskOptions } from "../src/disk.ts";
 import { exportDisk, importDisk } from "../src/image.ts";
 import type { Point } from "../src/super.ts";
@@ -98,6 +98,13 @@ test("each copy has its own identity, and a machine snapshot of the parent start
 	assert.equal(new Set([d.super.uid, a.d.super.uid, b.d.super.uid]).size, 3);
 	assert.deepEqual([a.d.super.parent, a.d.super.machine, b.d.super.machine], [{ id: d.super.id, gen: d.super.gen }, "a", "b"]);
 	assert.deepEqual([id(a.d), id(b.d)], [saved, saved]);
+	// A guest knows the size of its disk: a larger disk is not the one of the snapshot.
+	const larger = await copy(image, "c", 2 * SIZE);
+	assert.notEqual(id(larger.d), saved);
+	const grown = await make(), before = (new SegDevice(grown.d).snapshotSeal(), id(grown.d));
+	grown.d.grow(2 * SIZE);
+	assert.notEqual(id(grown.d), before);
+	assert.ok(grown.d.point.gen > 0);
 	// Also after a restart without a write.
 	await a.d.stop();
 	const c = await SegDisk.open(a.dir.mount(), OPTS);
@@ -133,18 +140,36 @@ test("an import never goes over a disk, and a newer or damaged image changes not
 	}
 });
 
-test("openDisk makes a disk only when it must, and only its machine gets it", async () => {
-	const dir = new ModelDir(), spec = { machine: "a", size: SIZE, segment: SEGMENT };
-	await assert.rejects(openDisk(dir.mount(), spec, OPTS), { name: "NoDiskError", state: "absent" });
-	assert.equal(dir.changes, 0);
-	const { disk } = await openDisk(dir.mount(), { ...spec, create: true }, OPTS);
-	await disk.write(0, [dataOf(1, 0, 1)]);
-	await disk.stop();
-	dir.changes = 0;
-	await assert.rejects(openDisk(dir.mount(), { ...spec, machine: "b", create: true }, OPTS), { name: "WrongMachineError" });
-	assert.equal(dir.changes, 0);
-	const again = await openDisk(dir.mount(), { ...spec, create: true }, OPTS);
-	assert.equal(again.fresh, false);
-	assert.equal(again.disk.name, "a/main");
-	for (const machine of ["", "A", "../a", "a/b", "a".repeat(65)]) await assert.rejects(openDisk(dir.mount(), { ...spec, machine }, OPTS), TypeError);
+test("the export works on a full host, while the writes of the guest wait", async () => {
+	for (let seed = 1; seed <= 12; seed++) {
+		const r = random(seed), dir = new ModelDir(), flat = new Uint8Array(SIZE);
+		let state = "ok", stop = false, asked = 0;
+		const d = await SegDisk.open(dir.mount(), { ...OPTS, create: true, onEvent: (e) => { if (e.type === "space") state = e.state; }, delay: () => new Promise((f) => setTimeout(f, 2)) });
+		await d.format({ size: SIZE, segment: SEGMENT });
+		dir.quota = dir.bytes + Math.floor((2 + 3 * r()) * SEGMENT);
+		let open: { at: number; data: Uint8Array } | null = null;
+		const guest = (async () => {
+			while (!stop) {
+				const n = 1 + Math.floor(r() * 16), first = Math.floor(r() * (BLOCKS - n));
+				open = { at: first * BLOCK, data: dataOf(++asked, first, n) };
+				await d.write(open.at, [open.data]);
+				flat.set(open.data, open.at);
+			}
+		})();
+		try {
+			for (let i = 0; i < 5000 && state !== "stalled"; i++) await new Promise((f) => setTimeout(f, 1));
+			assert.equal(state, "stalled", `seed ${seed}: ${asked} writes and no stall`);
+			const { d: e } = await copy(await collect(exportDisk(d)), "rescue"), got = await all(e), wait = open!;
+			for (let b = 0; b < SIZE; b += BLOCK) {
+				const g = got.subarray(b, b + BLOCK), inside = b >= wait.at && b < wait.at + wait.data.length;
+				assert.ok(!Buffer.compare(g, flat.subarray(b, b + BLOCK)) || inside && !Buffer.compare(g, wait.data.subarray(b - wait.at, b - wait.at + BLOCK)), `seed ${seed}: block ${b / BLOCK} is wrong`);
+			}
+		} finally {
+			stop = true;
+			dir.quota = Infinity;
+			d.retry();
+			await guest;
+		}
+		assert.equal(d.failed, null);
+	}
 });

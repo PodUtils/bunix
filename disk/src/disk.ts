@@ -5,7 +5,7 @@
 // All methods for the guest finish at once when they can. They give a promise
 // only when a file must be opened first or when the host has no space.
 
-import { CorruptDiskError, DiskInUseError, NoDiskError, WrongMachineError, errorName, isFull, readFully, type Backend, type SyncFile } from "./backend.ts";
+import { CorruptDiskError, NoDiskError, WrongMachineError, isFull, lock, readFully, type Backend, type SyncFile } from "./backend.ts";
 import { loadCkpt } from "./ckpt.ts";
 import type { Codec } from "./codec.ts";
 import { BLOCK, CKPT, CLUSTER, CLUSTER_BLOCKS, MAX_SEGMENT, RESERVE, SUPER, UNIT, segName } from "./format.ts";
@@ -14,8 +14,9 @@ import { Keeper, type CkptState, type Files, type KeeperOptions, type Space } fr
 import { Store } from "./log.ts";
 import { newId } from "./machine.ts";
 import { findCkpts, goOn, replay, type Recovery } from "./recover.ts";
-import { Segments, isMissing, poolNames } from "./segments.ts";
-import { SUPER_SLOT, findSuper, mustKnow, writeSuper, type Point, type Super } from "./super.ts";
+import { Segments, poolNames } from "./segments.ts";
+import { SLOT, mustKnow } from "./slots.ts";
+import { findSuper, writeSuper, type Point, type Super } from "./super.ts";
 
 export type MaybePromise<T> = T | Promise<T>;
 
@@ -30,8 +31,6 @@ export interface DiskOptions extends KeeperOptions {
 	/** Handles to keep open, and files to add when the pool is empty. */
 	maxOpen?: number;
 	batch?: number;
-	/** Open damaged files too, as a disk that is not complete. Only for a caller that then calls format(). It does not help with files of a newer program. */
-	damaged?: boolean;
 }
 
 export interface FormatOptions {
@@ -67,6 +66,10 @@ export class SegDisk {
 	/** The next write starts a new write generation. */
 	#sealed = true;
 	#closed = false;
+	/** A format or an import writes the first content: a full host is an error, because nothing can wait for it. */
+	#filling = false;
+	/** Changes that wait for something. A later change of the same blocks starts after them. */
+	#busy = new Set<{ first: number; end: number; done: Promise<unknown> }>();
 
 	private constructor(be: Backend, o: DiskOptions, c: Codec, superFile: SyncFile) {
 		this.be = be;
@@ -82,21 +85,21 @@ export class SegDisk {
 	 * over data. With `create`, `complete` can be false: then call format().
 	 */
 	static async open(be: Backend, o: DiskOptions = {}): Promise<SegDisk> {
-		const name = o.name ?? "the disk", c = Store.codec(), d = new SegDisk(be, o, c, await lock(be, name, !!o.create, o.waitMs));
+		const name = o.name ?? "the disk", c = Store.codec(), d = new SegDisk(be, o, c, await lock(be, SUPER, name, !!o.create, o.waitMs));
 		try {
-			const bytes = new Uint8Array(2 * SUPER_SLOT), n = readFully(d.#superFile, bytes, 0), found = findSuper(c, c.buffers[2]!, bytes.subarray(0, n));
+			const bytes = new Uint8Array(2 * SLOT), n = readFully(d.#superFile, bytes, 0), found = findSuper(c, c.buffers[2]!, bytes.subarray(0, n));
 			if (found.state === "unsupported") mustKnow(name, found.version, found.refuse);
-			if (found.state === "ok" && !o.damaged) {
-				const { machine } = found.super;
+			if (found.state === "ok" && found.slot.complete) {
+				const { machine } = found.slot;
 				if (o.machine && machine && machine !== o.machine) throw new WrongMachineError(`${name}: the disk belongs to the machine ${machine}`);
-				await d.#load(found.super);
+				await d.#load(found.slot);
 				return d;
 			}
-			if (found.state === "none" && !o.damaged) {
+			if (found.state === "none") {
 				// A format makes both slots durable before any other file gets content.
 				for (const f of await be.list()) if (f !== SUPER && await be.size(f)) throw new CorruptDiskError(`${name}: the superblock is damaged`);
 			}
-			if (!o.create && !o.damaged) throw new NoDiskError(name, bytes.some((x) => x) ? "partial" : "absent");
+			if (!o.create) throw new NoDiskError(name, bytes.some((x) => x) ? "partial" : "absent");
 			return d;
 		} catch (e) {
 			d.#release();
@@ -225,6 +228,7 @@ export class SegDisk {
 		k.checkpointNow();
 		if (f.fill) {
 			this.#sealed = false;
+			this.#filling = true;
 			try {
 				await f.fill();
 				await k.checkpoint();
@@ -232,6 +236,8 @@ export class SegDisk {
 				this.#keeper = null;
 				k.close();
 				throw e;
+			} finally {
+				this.#filling = false;
 			}
 		}
 		k.checkpointNow();
@@ -241,11 +247,11 @@ export class SegDisk {
 		this.#sealed = true;
 	}
 
-	/** Make the disk larger. The new space is empty. */
+	/** Make the disk larger. The new space is empty. A machine snapshot from before has a smaller disk, so this is a new generation. */
 	grow(size: number, identity?: string): void {
 		const s = this.store;
 		if (size < s.super.size || size % BLOCK || size / BLOCK > 0xffffffff) throw new Error(`cannot change the size from ${s.super.size} to ${size}`);
-		s.writeSuper({ size, ...(identity === undefined ? {} : { identity }) });
+		s.writeSuper({ size, gen: s.super.gen + 1, ...(identity === undefined ? {} : { identity }) });
 		s.map.grow(Math.ceil(size / CLUSTER));
 	}
 
@@ -269,9 +275,29 @@ export class SegDisk {
 		}
 	}
 
+	/**
+	 * Run a change after all earlier changes of the same blocks. A write of a
+	 * part of a block reads the block, changes it and writes it. A different
+	 * change of this block between these steps would be lost.
+	 */
+	#inOrder(off: number, len: number, change: () => MaybePromise<void>): MaybePromise<void> {
+		const first = Math.floor(off / BLOCK), end = Math.ceil((off + len) / BLOCK);
+		let before: Promise<unknown>[] | null = null;
+		for (const b of this.#busy) if (b.first < end && first < b.end) (before ??= []).push(b.done);
+		const done = before ? Promise.allSettled(before).then(change) : change();
+		if (!done) return;
+		const me = { first, end, done }, out = (): void => { this.#busy.delete(me); };
+		this.#busy.add(me);
+		done.then(out, out);
+		return done;
+	}
+
 	write(off: number, views: Uint8Array[]): MaybePromise<void> {
 		const j = new Job(off, views);
-		if (off % BLOCK || j.len % BLOCK) return this.#unaligned(j);
+		return this.#inOrder(off, j.len, () => (off % BLOCK || j.len % BLOCK ? this.#unaligned(j) : this.#write(j)));
+	}
+
+	#write(j: Job): MaybePromise<void> {
 		return this.#change((s) => {
 			if (this.#keeper!.due) {
 				const early = this.#keeper!.early();
@@ -290,11 +316,15 @@ export class SegDisk {
 		const data = new Uint8Array(hi - lo);
 		await this.read(lo, [data]);
 		j.gather(data, j.off - lo, 0, j.len);
-		await this.write(lo, [data]);
+		await this.#write(new Job(lo, [data]));
 	}
 
 	/** The blocks that are completely in the range become empty. */
 	discard(off: number, len: number): MaybePromise<void> {
+		return this.#inOrder(off, len, () => this.#discard(off, len));
+	}
+
+	#discard(off: number, len: number): MaybePromise<void> {
 		const first = Math.ceil(off / BLOCK), end = Math.floor((off + len) / BLOCK);
 		if (end <= first) return;
 		const c = this.store.map.next(Math.floor(first / CLUSTER_BLOCKS));
@@ -308,15 +338,14 @@ export class SegDisk {
 	}
 
 	writeZeroes(off: number, len: number): MaybePromise<void> {
-		if (off % BLOCK || len % BLOCK) return this.#zeroEdges(off, len);
-		return this.discard(off, len);
+		return this.#inOrder(off, len, () => (off % BLOCK || len % BLOCK ? this.#zeroEdges(off, len) : this.#discard(off, len)));
 	}
 
 	async #zeroEdges(off: number, len: number): Promise<void> {
 		const end = off + len, lo = Math.min(end, Math.ceil(off / BLOCK) * BLOCK), hi = Math.max(lo, Math.floor(end / BLOCK) * BLOCK);
-		if (lo > off) await this.write(off, [new Uint8Array(lo - off)]);
-		await this.discard(lo, hi - lo);
-		if (end > hi) await this.write(hi, [new Uint8Array(end - hi)]);
+		if (lo > off) await this.#unaligned(new Job(off, [new Uint8Array(lo - off)]));
+		await this.#discard(lo, hi - lo);
+		if (end > hi) await this.#unaligned(new Job(hi, [new Uint8Array(end - hi)]));
 	}
 
 	/** Everything written before this call survives a power cut after it completes. */
@@ -356,7 +385,7 @@ export class SegDisk {
 			}
 			return step(store);
 		} catch (e) {
-			if (isFull(e)) return this.keeper.makeSpace();
+			if (isFull(e) && !this.#filling) return this.keeper.makeSpace();
 			throw this.#fail(e);
 		}
 	}
@@ -366,7 +395,7 @@ export class SegDisk {
 			try {
 				await wait;
 			} catch (e) {
-				if (!isFull(e)) throw this.#fail(e);
+				if (!isFull(e) || this.#filling) throw this.#fail(e);
 				await this.keeper.makeSpace();
 			}
 			wait = this.#try(step, touch);
@@ -457,33 +486,3 @@ export class SegDisk {
 }
 
 export type DiskInfo = Record<string, number>;
-
-/** Open the superblock. Its handle is the lock of the disk. */
-async function lock(be: Backend, name: string, create: boolean, waitMs = 5000): Promise<SyncFile> {
-	const until = Date.now() + waitMs;
-	for (;;) {
-		try {
-			return await be.open(SUPER, create);
-		} catch (e) {
-			if (isMissing(e)) throw new NoDiskError(name, "absent");
-			if (errorName(e) !== "DiskInUseError") throw e;
-			if (Date.now() >= until) throw new DiskInUseError(`${name} is open in a different tab or worker`);
-			await new Promise((r) => setTimeout(r, 50));
-		}
-	}
-}
-
-/**
- * The first step of a removal, for a disk of each version: after this there
- * is no disk, also if the removal of the files does not finish.
- */
-export async function voidDisk(be: Backend, name = "the disk"): Promise<void> {
-	const c = Store.codec(), f = await lock(be, name, false);
-	try {
-		writeSuper(c, c.buffers[2]!, f, {
-			seq: 0, refuse: 0, ignore: 0, id: newId(), machine: "", uid: newId(), size: 0, segment: 0, complete: false, gen: 0, parent: null, identity: "", created: 0,
-		});
-	} finally {
-		f.close();
-	}
-}

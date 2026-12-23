@@ -9,9 +9,9 @@
 //   createKernel({ worker: true, disks: [{ kind: "seglog", machine: ID, size: 64 * 2 ** 30 }] })
 
 import { ControlServer } from "./control.ts";
-import { SegDevice, openDisk, type DiskSpec } from "./device.ts";
-import { opfsFiles } from "./opfs.ts";
-import { diskDir } from "./place.ts";
+import { SegDevice } from "./device.ts";
+import { openDisk, type DiskSpec } from "./home.ts";
+import { diskHome } from "./place.ts";
 
 export interface SeglogSpec extends DiskSpec {
 	kind: "seglog";
@@ -26,7 +26,7 @@ interface Context {
 export async function seglogDisk({ kind: _, ...spec }: SeglogSpec, ctx: Context): Promise<SegDevice> {
 	const control = new ControlServer(spec);
 	try {
-		const { disk } = await openDisk(opfsFiles((await diskDir(spec, spec)).dir), spec, {
+		const { disk } = await openDisk(await diskHome(spec, { create: spec.create }), spec, {
 			onEvent: (e) => {
 				control.onEvent(e);
 				if (e.type === "error") ctx.onDiskError?.(ctx.index, e.error);

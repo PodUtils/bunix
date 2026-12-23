@@ -3,7 +3,10 @@
 // of two files. A new checkpoint goes to the file of the older one, so one
 // correct checkpoint is always there.
 //
-// A file is a header block of 4096 bytes and then chunks. The header has the
+// A file is a header block of 4096 bytes and then chunks. The first 7 words
+// of the header are the same in each version of the format: hash of the rest
+// of the block, magic, version, features to refuse and to ignore (super.ts),
+// number of the checkpoint, and a part of the uid. The header also has the
 // hash of all chunk hashes, so a file with parts of two checkpoints is not
 // correct. The chunks hold a stream: 16 bytes for each segment (used, total,
 // deadAt, state), then 12 bytes for each reference of the map (cluster,
@@ -14,14 +17,17 @@ import type { Codec } from "./codec.ts";
 import { CLUSTER, MAX_SLOTS, UNIT_BITS } from "./format.ts";
 import { IO_BUF, type Store } from "./log.ts";
 import { newRefs } from "./map.ts";
+import { VERSION } from "./super.ts";
 
-const HEAD = 4096, HEAD_USED = 80, CHUNK_HEAD = 16;
+const HEAD = 4096, CHUNK_HEAD = 16;
 /** Bytes of the stream in a chunk: a multiple of 16 and of 12. */
 const CHUNK = 65520;
-const MAGIC = 0x4b434c53, VERSION = 1;
+const MAGIC = 0x4b434c53;
 const SLOT_BYTES = 16, REF_BYTES = 12;
 
 export interface CkptHead {
+	version: number;
+	refuse: number;
 	id: number;
 	epoch: number;
 	/** The first record after the checkpoint, and its place. */
@@ -118,11 +124,11 @@ export function writeCkpt(s: Store, f: SyncFile, id: number): number {
 	const p = s.io;
 	c.u8.fill(0, p, p + HEAD);
 	const words = [
-		0, MAGIC, VERSION, id, parseInt(s.super.uid.slice(8, 16), 16), s.epoch, s.seq >>> 0, Math.floor(s.seq / 0x100000000),
+		0, MAGIC, VERSION, 0, 0, id, parseInt(s.super.uid.slice(8, 16), 16), s.epoch, s.seq >>> 0, Math.floor(s.seq / 0x100000000),
 		s.log.seg, s.log.pos, s.cold.seg, s.cold.pos, segs.count, map.refs, w.chunks, w.chain, w.at,
 	];
 	words.forEach((v, i) => dv.setUint32(p + 4 * i, v, true));
-	dv.setUint32(p, c.hash(p + 4, HEAD_USED - 4, s.seed), true);
+	dv.setUint32(p, c.hash(p + 4, HEAD - 4, s.seed), true);
 	writeFully(f, c.u8.subarray(p, p + HEAD), 0);
 	if (f.getSize() > w.at + 1048576) f.truncate(w.at);
 	s.stats.checkpoints++;
@@ -131,15 +137,15 @@ export function writeCkpt(s: Store, f: SyncFile, id: number): number {
 	return w.at;
 }
 
-/** The header of a checkpoint file, or null if it is not correct. The buffer at `io` is used. */
+/** The header of a checkpoint file, or null if it is not correct. The caller must look at the version. The buffer at `io` is used. */
 export function readCkptHead(c: Codec, io: number, f: SyncFile, seed: number, uid: string): CkptHead | null {
 	const dv = c.dv, w = (i: number) => dv.getUint32(io + 4 * i, true);
 	if (readFully(f, c.u8.subarray(io, io + HEAD), 0) !== HEAD) return null;
-	if (w(1) !== MAGIC || w(2) !== VERSION || w(4) !== parseInt(uid.slice(8, 16), 16)) return null;
-	if (w(0) !== c.hash(io + 4, HEAD_USED - 4, seed)) return null;
+	if (w(1) !== MAGIC || w(6) !== parseInt(uid.slice(8, 16), 16)) return null;
+	if (w(0) !== c.hash(io + 4, HEAD - 4, seed)) return null;
 	return {
-		id: w(3), epoch: w(5), seq: w(6) + w(7) * 0x100000000, headSeg: w(8) | 0, headAt: w(9), coldSeg: w(10) | 0, coldAt: w(11),
-		slots: w(12), refs: w(13), chunks: w(14), chain: w(15), bytes: w(16),
+		version: w(2), refuse: w(3), id: w(5), epoch: w(7), seq: w(8) + w(9) * 0x100000000, headSeg: w(10) | 0, headAt: w(11), coldSeg: w(12) | 0, coldAt: w(13),
+		slots: w(14), refs: w(15), chunks: w(16), chain: w(17), bytes: w(18),
 	};
 }
 

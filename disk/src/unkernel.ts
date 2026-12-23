@@ -6,12 +6,12 @@
 //
 // and a page then asks for it with a plain object:
 //
-//   createKernel({ worker: true, disks: [{ kind: "seglog", path: "podos/main", size: 64 * 2 ** 30 }] })
+//   createKernel({ worker: true, disks: [{ kind: "seglog", machine: ID, size: 64 * 2 ** 30 }] })
 
 import { ControlServer } from "./control.ts";
 import { SegDevice, openDisk, type DiskSpec } from "./device.ts";
 import { opfsFiles } from "./opfs.ts";
-import { diskPath } from "./place.ts";
+import { diskDir } from "./place.ts";
 
 export interface SeglogSpec extends DiskSpec {
 	kind: "seglog";
@@ -24,9 +24,9 @@ interface Context {
 }
 
 export async function seglogDisk({ kind: _, ...spec }: SeglogSpec, ctx: Context): Promise<SegDevice> {
-	const control = new ControlServer(spec.path);
+	const control = new ControlServer(spec);
 	try {
-		const { disk } = await openDisk(opfsFiles((await diskPath(spec.path)).dir), spec, {
+		const { disk } = await openDisk(opfsFiles((await diskDir(spec, spec)).dir), spec, {
 			onEvent: (e) => {
 				control.onEvent(e);
 				if (e.type === "error") ctx.onDiskError?.(ctx.index, e.error);

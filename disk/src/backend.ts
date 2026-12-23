@@ -53,6 +53,44 @@ export class CorruptDiskError extends Error {
 	override name = "CorruptDiskError";
 }
 
+/**
+ * There is no disk to open. `absent`: nothing was ever made here. `partial`:
+ * a format, an import or a removal did not end. Only then a new disk can
+ * take the place.
+ */
+export class NoDiskError extends Error {
+	override name = "NoDiskError";
+	readonly state: "absent" | "partial";
+
+	constructor(disk: string, state: "absent" | "partial") {
+		super(`${disk}: ${state === "absent" ? "there is no disk" : "the disk was not made completely"}`);
+		this.state = state;
+	}
+}
+
+/** There is a complete disk where a new one must go. */
+export class DiskExistsError extends Error {
+	override name = "DiskExistsError";
+}
+
+/** The files have the disk of a different machine: somebody copied or moved them by hand. An export and an import make a correct copy. */
+export class WrongMachineError extends Error {
+	override name = "WrongMachineError";
+}
+
+/** A newer program made this disk or this image. Nothing was written to it. */
+export class UnsupportedDiskError extends Error {
+	override name = "UnsupportedDiskError";
+	readonly version: number;
+	readonly features: number;
+
+	constructor(what: string, version: number, features: number) {
+		super(`${what} needs a newer program (version ${version}, features ${features.toString(16)})`);
+		this.version = version;
+		this.features = features;
+	}
+}
+
 export const errorName = (e: unknown): string => (e as Error)?.name ?? "";
 
 /** The host has no space for a write. */

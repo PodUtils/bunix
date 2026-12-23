@@ -5,26 +5,32 @@
 // All methods for the guest finish at once when they can. They give a promise
 // only when a file must be opened first or when the host has no space.
 
-import { CorruptDiskError, DiskInUseError, errorName, isFull, readFully, type Backend, type SyncFile } from "./backend.ts";
+import { CorruptDiskError, DiskInUseError, NoDiskError, WrongMachineError, errorName, isFull, readFully, type Backend, type SyncFile } from "./backend.ts";
 import { loadCkpt } from "./ckpt.ts";
 import type { Codec } from "./codec.ts";
-import { BLOCK, CKPT, CLUSTER, CLUSTER_BLOCKS, MAX_SEGMENT, RESERVE, SUPER, SUPER_SLOT, UNIT, decodeSuper, segName, type Super } from "./format.ts";
+import { BLOCK, CKPT, CLUSTER, CLUSTER_BLOCKS, MAX_SEGMENT, RESERVE, SUPER, UNIT, segName } from "./format.ts";
 import { Job, letGo, readStep, writeStep } from "./io.ts";
 import { Keeper, type CkptState, type Files, type KeeperOptions, type Space } from "./keeper.ts";
-import { Store, writeSuper } from "./log.ts";
-import { findCkpts, replay, type Recovery } from "./recover.ts";
-import { Segments, poolNames } from "./segments.ts";
+import { Store } from "./log.ts";
+import { newId } from "./machine.ts";
+import { findCkpts, goOn, replay, type Recovery } from "./recover.ts";
+import { Segments, isMissing, poolNames } from "./segments.ts";
+import { SUPER_SLOT, findSuper, mustKnow, writeSuper, type Point, type Super } from "./super.ts";
 
 export type MaybePromise<T> = T | Promise<T>;
 
 export interface DiskOptions extends KeeperOptions {
 	name?: string;
+	/** Also open a place without a disk, for a format() or an import. Without it, that is a NoDiskError. */
+	create?: boolean;
+	/** The id of the machine. A disk of a different machine is an error. */
+	machine?: string;
 	/** Time to wait for a different owner of the files to close them. */
 	waitMs?: number;
 	/** Handles to keep open, and files to add when the pool is empty. */
 	maxOpen?: number;
 	batch?: number;
-	/** Open damaged files too, as a disk that is not complete. Only for a caller that then calls format(). */
+	/** Open damaged files too, as a disk that is not complete. Only for a caller that then calls format(). It does not help with files of a newer program. */
 	damaged?: boolean;
 }
 
@@ -35,8 +41,10 @@ export interface FormatOptions {
 	identity?: string;
 	/** Bytes in a segment (default 32 MiB, which is the maximum). */
 	segment?: number;
-	uid?: string;
-	gen?: number;
+	/** The machine that owns the disk. */
+	machine?: string;
+	/** The point that the first content is a copy of. */
+	parent?: Point;
 	/** Writes the first content. A cut before its end gives no disk, not a part of one. */
 	fill?: () => Promise<void>;
 }
@@ -69,30 +77,26 @@ export class SegDisk {
 	}
 
 	/**
-	 * Open the disk. If `complete` is false after this, the files have no
-	 * disk: call format(). A damaged disk is an error, so that nobody formats
-	 * it without a decision.
+	 * Open the disk. A damaged disk, a disk of a newer program and a place
+	 * without a disk are different errors, so that nobody makes a new disk
+	 * over data. With `create`, `complete` can be false: then call format().
 	 */
 	static async open(be: Backend, o: DiskOptions = {}): Promise<SegDisk> {
-		const until = Date.now() + (o.waitMs ?? 5000);
-		let f: SyncFile;
-		for (;;) {
-			try {
-				f = await be.open(SUPER, true);
-				break;
-			} catch (e) {
-				if (errorName(e) !== "DiskInUseError") throw e;
-				if (Date.now() >= until) throw new DiskInUseError(`${o.name ?? "the disk"} is open in a different tab or worker`);
-				await new Promise((r) => setTimeout(r, 50));
-			}
-		}
-		const c = Store.codec(), d = new SegDisk(be, o, c, f);
+		const name = o.name ?? "the disk", c = Store.codec(), d = new SegDisk(be, o, c, await lock(be, name, !!o.create, o.waitMs));
 		try {
-			const bytes = new Uint8Array(2 * SUPER_SLOT);
-			const sup = decodeSuper(c, c.buffers[2]!, bytes.subarray(0, readFully(f, bytes, 0)));
-			// A format writes a checkpoint only after the superblock and all names are durable.
-			if (!sup && !o.damaged && (await be.list()).includes(CKPT[0]) && await be.size(CKPT[0])) throw new CorruptDiskError(`${d.name}: the superblock is damaged`);
-			if (sup?.complete && !o.damaged) await d.#load(sup);
+			const bytes = new Uint8Array(2 * SUPER_SLOT), n = readFully(d.#superFile, bytes, 0), found = findSuper(c, c.buffers[2]!, bytes.subarray(0, n));
+			if (found.state === "unsupported") mustKnow(name, found.version, found.refuse);
+			if (found.state === "ok" && !o.damaged) {
+				const { machine } = found.super;
+				if (o.machine && machine && machine !== o.machine) throw new WrongMachineError(`${name}: the disk belongs to the machine ${machine}`);
+				await d.#load(found.super);
+				return d;
+			}
+			if (found.state === "none" && !o.damaged) {
+				// A format makes both slots durable before any other file gets content.
+				for (const f of await be.list()) if (f !== SUPER && await be.size(f)) throw new CorruptDiskError(`${name}: the superblock is damaged`);
+			}
+			if (!o.create && !o.damaged) throw new NoDiskError(name, bytes.some((x) => x) ? "partial" : "absent");
 			return d;
 		} catch (e) {
 			d.#release();
@@ -121,6 +125,16 @@ export class SegDisk {
 		return this.store.super;
 	}
 
+	/**
+	 * What the content is now. A copy without a write is still the content of
+	 * its parent, so a machine snapshot of the parent starts on it. The first
+	 * write makes it a point of its own, and two copies never have the same one.
+	 */
+	get point(): Point {
+		const { id, gen, parent } = this.super;
+		return gen || !parent ? { id, gen } : parent;
+	}
+
 	get space(): Space {
 		return this.#keeper?.space ?? "ok";
 	}
@@ -132,40 +146,55 @@ export class SegDisk {
 		return new Store(segs, this.codec, sup, this.#superFile);
 	}
 
-	async #openFiles(): Promise<Files> {
-		if (this.#files) return this.#files;
+	/** Open the other files, and make those that are missing. `have`: the checkpoints that are open. */
+	async #openFiles(have: (SyncFile | null)[] = []): Promise<void> {
+		if (this.#files) return;
 		const ckpts: SyncFile[] = [];
-		for (const n of CKPT) ckpts.push(await this.be.open(n, true));
-		return this.#files = { ckpts, reserve: await this.be.open(RESERVE, true) };
+		for (const [i, n] of CKPT.entries()) ckpts.push(have[i] ??= await this.be.open(n, true));
+		this.#files = { ckpts, reserve: await this.be.open(RESERVE, true) };
 	}
 
 	#keep(s: Store, ckpt: CkptState): Keeper {
 		return this.#keeper = new Keeper(this.be, s, this.#files!, ckpt, this.#o);
 	}
 
+	/** Nothing is written before all parts are read: a part of a newer program is an error without a trace. */
 	async #load(sup: Super): Promise<void> {
-		const files = await this.#openFiles(), { count, missing } = poolNames(await this.be.list());
-		let fallback = false;
-		for (const h of findCkpts(this.#newStore(sup), files.ckpts)) {
-			const s = this.#newStore(sup), { segs } = s;
-			segs.count = count;
-			if (!loadCkpt(s, files.ckpts[h.slot]!, h)) {
-				segs.close();
-				fallback = true;
-				continue;
+		const names = await this.be.list(), { count, missing } = poolNames(names), ckpts: (SyncFile | null)[] = [];
+		let s: Store | null = null;
+		try {
+			for (const n of CKPT) ckpts.push(names.includes(n) ? await this.be.open(n, false) : null);
+			let fallback = false;
+			for (const h of findCkpts(this.#newStore(sup), ckpts)) {
+				mustKnow(`checkpoint ${h.id} of ${this.name}`, h.version, h.refuse);
+				s = this.#newStore(sup);
+				const { segs } = s;
+				segs.count = count;
+				if (!loadCkpt(s, ckpts[h.slot]!, h)) {
+					segs.close();
+					fallback = true;
+					continue;
+				}
+				for (let i = count; i < h.slots; i++) missing.push(i);
+				const lost = missing.filter((i) => segs.state[i]);
+				if (lost.length) throw new CorruptDiskError(`${this.name}: segment files are missing: ${lost.join(", ")}`);
+				const end = await replay(s, h);
+				await segs.create(missing);
+				await this.#openFiles(ckpts);
+				// A session that ended early can leave files with names that are not durable yet.
+				if (missing.length || count > h.slots || CKPT.some((n) => !names.includes(n))) await this.be.syncNames();
+				await goOn(s, h, end);
+				this.recovery = { id: h.id, slot: h.slot, fallback, records: end.records, bytes: end.bytes };
+				// The checkpoint can still be in the cache of the host only.
+				this.#keep(s, { id: h.id, slot: h.slot, size: h.bytes, safe: false });
+				return;
 			}
-			for (let i = count; i < h.slots; i++) missing.push(i);
-			const lost = missing.filter((i) => segs.state[i]);
-			if (lost.length) throw new CorruptDiskError(`${this.name}: segment files are missing: ${lost.join(", ")}`);
-			await segs.create(missing);
-			// A session that ended early can leave files with names that are not durable yet.
-			if (missing.length || count > h.slots) await this.be.syncNames();
-			this.recovery = { id: h.id, slot: h.slot, fallback, ...await replay(s, h) };
-			// The checkpoint can still be in the cache of the host only.
-			this.#keep(s, { id: h.id, slot: h.slot, size: h.bytes, safe: false });
-			return;
+			throw new CorruptDiskError(`${this.name}: both checkpoints are damaged`);
+		} catch (e) {
+			s?.segs.close();
+			for (const f of ckpts) f?.close();
+			throw e;
 		}
-		throw new CorruptDiskError(`${this.name}: both checkpoints are damaged`);
 	}
 
 	/** Make a new empty disk. All data in the files is lost. */
@@ -179,16 +208,13 @@ export class SegDisk {
 		this.#keeper = null;
 		this.failed = null;
 		this.recovery = null;
-		const uid = f.uid ?? Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
-		const sup: Super = {
-			version: 1, seq: 1, uid, size: f.size, segment, complete: false, gen: f.gen ?? 0, identity: f.identity ?? "", created: Date.now(),
-		};
-		// Not complete, and in both slots: a cut from here on gives no disk, not a part of one.
-		const scratch = this.codec.buffers[2]!;
-		writeSuper(this.codec, scratch, this.#superFile, sup);
-		writeSuper(this.codec, scratch, this.#superFile, { ...sup, seq: 2 });
+		// Not complete: a cut from here on gives no disk, not a part of one.
+		const sup = writeSuper(this.codec, this.codec.buffers[2]!, this.#superFile, {
+			seq: 0, refuse: 0, ignore: 0, id: newId(), machine: f.machine ?? "", uid: newId(), size: f.size, segment, complete: false,
+			gen: 0, parent: f.parent ?? null, identity: f.identity ?? "", created: Date.now(),
+		});
 		await this.#openFiles();
-		const s = this.#newStore({ ...sup, seq: 2 }), { segs } = s, { count, missing } = poolNames(await this.be.list());
+		const s = this.#newStore(sup), { segs } = s, { count, missing } = poolNames(await this.be.list());
 		await segs.create(missing);
 		segs.count = count;
 		for (let i = 0; i < count; i++) if (await this.be.size(segName(i))) await segs.reclaim(i);
@@ -356,10 +382,11 @@ export class SegDisk {
 		return this.failed;
 	}
 
-	/** For a machine snapshot: make all writes durable now. The next write changes `gen` first. */
-	seal(): void {
+	/** For a machine snapshot and an export: make all writes durable now. The next write changes `gen` first, so the result names this content only. */
+	seal(): Point {
 		this.store.flushLog();
 		this.#sealed = true;
+		return this.point;
 	}
 
 	// --- housekeeping and the end ----------------------------------------------------
@@ -430,3 +457,33 @@ export class SegDisk {
 }
 
 export type DiskInfo = Record<string, number>;
+
+/** Open the superblock. Its handle is the lock of the disk. */
+async function lock(be: Backend, name: string, create: boolean, waitMs = 5000): Promise<SyncFile> {
+	const until = Date.now() + waitMs;
+	for (;;) {
+		try {
+			return await be.open(SUPER, create);
+		} catch (e) {
+			if (isMissing(e)) throw new NoDiskError(name, "absent");
+			if (errorName(e) !== "DiskInUseError") throw e;
+			if (Date.now() >= until) throw new DiskInUseError(`${name} is open in a different tab or worker`);
+			await new Promise((r) => setTimeout(r, 50));
+		}
+	}
+}
+
+/**
+ * The first step of a removal, for a disk of each version: after this there
+ * is no disk, also if the removal of the files does not finish.
+ */
+export async function voidDisk(be: Backend, name = "the disk"): Promise<void> {
+	const c = Store.codec(), f = await lock(be, name, false);
+	try {
+		writeSuper(c, c.buffers[2]!, f, {
+			seq: 0, refuse: 0, ignore: 0, id: newId(), machine: "", uid: newId(), size: 0, segment: 0, complete: false, gen: 0, parent: null, identity: "", created: 0,
+		});
+	} finally {
+		f.close();
+	}
+}

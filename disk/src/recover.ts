@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: 0BSD
 // Recovery: load the newest correct checkpoint, then replay the log after it
-// up to the first record that is not the next one.
+// up to the first record that is not the next one. Nothing is written until
+// the complete log is read: it can have records of a newer program.
 
-import { CorruptDiskError, readFully, type SyncFile } from "./backend.ts";
-import { loadCkpt, readCkptHead, type CkptHead } from "./ckpt.ts";
-import { CLUSTER_BLOCKS, DATA, EPOCH, HEADER, LINK, MAX_RECORD, TRIM, UNIT, UNIT_BITS, checkRecord, getHeader, padded, popcount } from "./format.ts";
+import { CorruptDiskError, UnsupportedDiskError, readFully, type SyncFile } from "./backend.ts";
+import { readCkptHead, type CkptHead } from "./ckpt.ts";
+import { CLUSTER_BLOCKS, DATA, EPOCH, HEADER, LINK, LZ4, MAX_RECORD, TRIM, UNIT, UNIT_BITS, checkRecord, getHeader, padded, popcount } from "./format.ts";
 import { IO_BUF, type Store } from "./log.ts";
+import { isMissing } from "./segments.ts";
+import { VERSION } from "./super.ts";
 
 export interface Recovery {
 	/** The checkpoint in use, and which file has it. */
@@ -26,9 +29,9 @@ export interface Recovery {
 const newEpoch = (): number => crypto.getRandomValues(new Uint32Array(1))[0]!;
 
 /** The checkpoints in the two files, newest first. */
-export function findCkpts(s: Store, files: SyncFile[]): Array<CkptHead & { slot: number }> {
+export function findCkpts(s: Store, files: (SyncFile | null)[]): Array<CkptHead & { slot: number }> {
 	return files
-		.map((f, slot) => ({ slot, h: readCkptHead(s.c, s.io, f, s.seed, s.super.uid) }))
+		.map((f, slot) => ({ slot, h: f && readCkptHead(s.c, s.io, f, s.seed, s.super.uid) }))
 		.flatMap(({ slot, h }) => (h ? [{ ...h, slot }] : []))
 		.sort((a, b) => b.id - a.id);
 }
@@ -60,28 +63,39 @@ class Scan {
 	}
 }
 
-/**
- * Replay the log after the checkpoint. At the end, the log head is after the
- * last correct record, and everything behind it is cut off.
- */
-export async function replay(s: Store, h: CkptHead): Promise<{ records: number; bytes: number }> {
+/** The place after the last correct record of the log. */
+export interface LogEnd {
+	seg: number;
+	at: number;
+	seq: number;
+	epoch: number;
+	records: number;
+	bytes: number;
+}
+
+/** Replay the log after the checkpoint. This only reads the files. */
+export async function replay(s: Store, h: CkptHead): Promise<LogEnd> {
 	const { segs, map, c } = s;
 	let seg = h.headSeg, at = h.headAt, seq = h.seq, epoch = h.epoch, records = 0, bytes = 0;
 	let file = await segs.hold(seg), scan = new Scan(s, file);
 	for (;;) {
 		const { p, n } = scan.view(at), r = n >= HEADER ? getHeader(c, p) : null;
 		if (!r || r.seq !== seq || HEADER + r.length > n || at + padded(HEADER + r.length) > s.segBytes) break;
+		// A torn write has no correct hash. So this is not the end of the log: a newer program wrote it.
+		if (!(r.type >= DATA && r.type <= EPOCH) || r.codec > LZ4) {
+			if (!checkRecord(c, p, r, s.seed)) break;
+			throw new UnsupportedDiskError(`the record at segment ${seg}, byte ${at} (type ${r.type}, codec ${r.codec})`, VERSION, 0);
+		}
 		// Only an EPOCH or a LINK can start a new session, and it names the epoch before it.
 		if (r.epoch !== epoch && !((r.type === EPOCH || r.type === LINK) && r.where === epoch)) break;
 		if (!checkRecord(c, p, r, s.seed)) break;
 		const size = padded(HEADER + r.length);
 		if (r.type === DATA) {
-			if (r.where >= map.clusters || !r.mask) break;
+			if (r.where >= map.clusters || !r.mask) throw new CorruptDiskError(`the record at segment ${seg}, byte ${at} is for cluster ${r.where}, which is not on the disk`);
 			if (r.arg) map.clear(r.where, r.arg);
 			map.set(r.where, r.mask, (seg << UNIT_BITS | at / UNIT) >>> 0, size / UNIT);
 			segs.total[seg] = segs.total[seg]! + popcount(r.mask);
 		} else if (r.type === TRIM) s.applyTrim(r.where, Math.min(r.arg, map.clusters * CLUSTER_BLOCKS - r.where));
-		else if (r.type !== EPOCH && r.type !== LINK) break;
 		epoch = r.epoch;
 		seq++;
 		records++;
@@ -95,25 +109,31 @@ export async function replay(s: Store, h: CkptHead): Promise<{ records: number; 
 			segs.release(seg);
 			seg = r.arg;
 			at = 0;
-			if (seg >= segs.count) throw new CorruptDiskError(`the log continues in segment ${seg}, which is missing`);
+			const lost = (cause?: unknown) => new CorruptDiskError(`the log continues in segment ${seg}, which is missing`, { cause });
+			if (seg >= segs.count) throw lost();
 			segs.adopt(seg);
 			segs.used[seg] = segs.total[seg] = 0;
-			file = await segs.hold(seg);
+			file = await segs.hold(seg).catch((e) => { throw isMissing(e) ? lost(e) : e; });
 			scan = new Scan(s, file);
 		}
 	}
+	return { seg, at, seq, epoch, records, bytes };
+}
+
+/** Continue the log at its end: everything behind it is cut off. The caller has a hold on the segment from replay(). */
+export async function goOn(s: Store, h: CkptHead, end: LogEnd): Promise<void> {
+	const { segs } = s, { seg, at } = end, file = segs.get(seg)!;
 	if (file.getSize() > at) file.truncate(at);
 	segs.dirty.add(seg);
 	segs.used[seg] = at;
 	s.setHead(s.log, seg, at);
-	s.seq = seq;
-	s.epochBefore = epoch;
+	s.seq = end.seq;
+	s.epochBefore = end.epoch;
 	s.epoch = newEpoch();
-	s.sinceCkpt = bytes;
+	s.sinceCkpt = end.bytes;
 	if (h.coldSeg >= 0) {
 		const cold = await segs.hold(h.coldSeg);
 		if (cold.getSize() > h.coldAt) cold.truncate(h.coldAt);
 		s.setHead(s.cold, h.coldSeg, h.coldAt);
 	}
-	return { records, bytes };
 }

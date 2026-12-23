@@ -6,7 +6,7 @@
 import { SegDisk } from "../../src/disk.ts";
 import { exportDisk, importDisk } from "../../src/image.ts";
 import { opfsFiles } from "../../src/opfs.ts";
-import { diskPath } from "../../src/place.ts";
+import { diskDir } from "../../src/place.ts";
 import { seglogDisk } from "../../src/unkernel.ts";
 
 /** What guest.ts asks for. */
@@ -20,36 +20,39 @@ export interface Task {
 	first: number;
 	write: string;
 	last: string;
+	/** Export the disk while `last` runs. */
+	live: boolean;
 }
 
-const PATH = "podos/guest", query = location.search;
+const REF = { machine: "guest" }, query = location.search;
 const post = async (path: string, body: BodyInit = ""): Promise<any> => (await fetch(`/api/${path}${query}`, { method: "POST", body })).json();
-const files = async () => opfsFiles((await diskPath(PATH)).dir);
+const files = async (create = false) => opfsFiles((await diskDir(REF, { create })).dir);
 
-/** Send the content of the disk to the server, without the parts that are empty. */
-async function sendImage(): Promise<void> {
-	const d = await SegDisk.open(await files()), reader = exportDisk(d, { format: "raw" }).getReader();
-	let at = 0;
+/** Send the content of the disk to the server, without the parts that are empty. The result is the bytes that the guest wrote during this. */
+async function sendImage(d: SegDisk): Promise<number> {
+	let at = 0, before = 0;
+	const reader = exportDisk(d, { format: "raw", onPoint: () => { before = d.info().guestBytes!; } }).getReader();
 	for (;;) {
 		const { value, done } = await reader.read();
-		if (done) break;
+		if (done) return d.info().guestBytes! - before;
 		if (value.some((x) => x)) await fetch(`/api/image${query}&at=${at}`, { method: "POST", body: value });
 		at += value.length;
 	}
-	await d.stop();
 }
 
 async function main(): Promise<void> {
 	const task = await post("task") as Task;
 	if (task.make) {
-		const d = await SegDisk.open(await files()), image = await fetch("/api/new");
-		await importDisk(d, image.body!, { size: task.size, identity: "guest" });
+		const d = await SegDisk.open(await files(true), { create: true }), image = await fetch("/api/new");
+		await importDisk(d, image.body!, { size: task.size, identity: "guest", machine: REF.machine });
 		await d.stop();
 	} else {
-		await sendImage();
+		const d = await SegDisk.open(await files());
+		await sendImage(d);
+		await d.stop();
 		await post("sent");
 	}
-	const disk = await seglogDisk({ kind: "seglog", path: PATH, size: task.size, identity: "guest" }, { index: 0, onDiskError: (_, e) => post("error", String(e)) });
+	const disk = await seglogDisk({ kind: "seglog", ...REF, size: task.size, identity: "guest" }, { index: 0, onDiskError: (_, e) => post("error", String(e)) });
 	const dist = "/dist/web.mjs", { createKernel } = await import(dist);
 	await post("boot");
 	const vm = await createKernel({ distro: "/distros/debian.erofs", disks: [disk], memoryMiB: 512 });
@@ -68,7 +71,12 @@ async function main(): Promise<void> {
 			await post("synced", String(i));
 		}
 	}
-	await post("last", await run(task.last));
+	const last = run(task.last);
+	if (task.live) {
+		await post("live");
+		await post("livesent", String(await sendImage(disk.disk)));
+	}
+	await post("last", await last);
 	// The guest stops as on a real machine; the kernel ends, then the disk closes.
 	vm.exec("poweroff", [], { user: "root" }).catch(() => {});
 	const end = await vm.exited, info = disk.disk.info();

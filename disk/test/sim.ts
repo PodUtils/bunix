@@ -40,7 +40,7 @@ export async function simCase(seed: number, say: (m: string) => void = () => {})
 		// A host that stays full: the owner makes some space.
 		delay: async () => { dir.quota += 256 * K; },
 	};
-	let d = await SegDisk.open(dir.mount(), opts);
+	let d = await SegDisk.open(dir.mount(), { ...opts, create: true });
 	await d.format({ size, segment });
 	if (tight) dir.quota = dir.bytes + segment * 3;
 

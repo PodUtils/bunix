@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: 0BSD
 // Does the simulator find faults? This puts one fault at a time into a copy
 // of the sources and runs test/sim.ts on it, and the unit tests if that finds
-// nothing. Each fault must make one of them fail.
+// nothing. Each fault must make one of them fail. The last ones are faults
+// that no crash shows: the rules for newer programs and for copies.
 //
-//   node disk/test/plant.ts [--cases N] [--jobs N] [NAME...]
+//   node disk/test/plant.ts [--cases N] [--jobs N] [--part 1/3] [NAME...]
 
 import { spawnSync } from "node:child_process";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -24,12 +25,22 @@ const FAULTS: [string, string, string, string][] = [
 	["recovery accepts each epoch", "recover.ts", "if (r.epoch !== epoch && ", "if (false && "],
 	["recovery accepts records with a bad checksum", "recover.ts", "if (!checkRecord(c, p, r, s.seed)) break;", ""],
 	["writes during a wait for space are lost", "disk.ts", "			wait = this.#try(step, touch);", "			wait = null;"],
+	["the version is read before the newest slot is selected", "super.ts", "		const n = dv.getUint32(24, true)", "		if (dv.getUint32(12, true) !== VERSION) continue;\n		const n = dv.getUint32(24, true)"],
+	["a change of the superblock is in one slot only", "super.ts", "	for (let i = 0; i < 2; i++) {\n		next =", "	for (let i = 0; i < 1; i++) {\n		next ="],
+	["a checkpoint of a newer program is skipped", "disk.ts", "				mustKnow(`checkpoint ${h.id} of ${this.name}`, h.version, h.refuse);\n", "				if (h.version !== 1 || h.refuse) continue;\n"],
+	["a record of a newer program is the end of the log", "recover.ts", "			throw new UnsupportedDiskError(`the record", "			break;\n			throw new UnsupportedDiskError(`the record"],
+	["the log is cut before all of it is read", "recover.ts", "	for (;;) {\n		const { p, n } = scan.view(at)", "	file.flush();\n	for (;;) {\n		const { p, n } = scan.view(at)"],
+	["an export does not seal the disk", "image.ts", "const point = d.seal();", "const point = d.point;"],
+	["an export takes the map later than its point", "image.ts", "	k.checkpointNow();\n	const map", "	await new Promise((r) => setImmediate(r));\n	k.checkpointNow();\n	const map"],
+	["a copy has the id of its parent", "disk.ts", "id: newId(), machine: f.machine", "id: f.parent?.id ?? newId(), machine: f.machine"],
 ];
 
-const { values: v, positionals } = parseArgs({ allowPositionals: true, options: { cases: { type: "string", default: "1000" }, jobs: { type: "string", default: "2" } } });
+const { values: v, positionals } = parseArgs({ allowPositionals: true, options: { cases: { type: "string", default: "1000" }, jobs: { type: "string", default: "2" }, part: { type: "string", default: "1/1" } } });
 const root = join(import.meta.dirname, "..");
 let missed = 0;
-for (const [name, file, from, to] of FAULTS) {
+const [part, parts] = v.part.split("/").map(Number) as [number, number];
+for (const [i, [name, file, from, to]] of FAULTS.entries()) {
+	if (i % parts !== part - 1) continue;
 	if (positionals.length && !positionals.includes(name)) continue;
 	const dir = mkdtempSync(join(tmpdir(), "web-disk-plant-"));
 	try {
@@ -41,7 +52,7 @@ for (const [name, file, from, to] of FAULTS) {
 		const total = /"failed":(\d+)/.exec(r.stdout)?.[1];
 		let how = total ? `${total} of ${v.cases} cases fail` : "the simulator stopped with an error";
 		if (total === "0") {
-			const units = spawnSync(process.execPath, ["--test", join(dir, "test/recovery.test.ts"), join(dir, "test/space.test.ts")], { encoding: "utf8" });
+			const units = spawnSync(process.execPath, ["--test", ...["recovery", "space", "version", "copy"].map((n) => join(dir, `test/${n}.test.ts`))], { encoding: "utf8" });
 			how = units.status ? `unit test: ${/^✖ (.*) \(/m.exec(units.stdout)?.[1]}` : "";
 		}
 		if (!how) missed++;

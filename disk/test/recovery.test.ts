@@ -11,10 +11,10 @@ import { ModelDir } from "./model.ts";
 import { random } from "./random.ts";
 
 const K = 1024, SIZE = 256 * BLOCK, SEGMENT = 256 * K;
-const OPTS: DiskOptions = { batch: 4, waitMs: 0, maxOpen: 8 };
+const OPTS: DiskOptions = { batch: 4, waitMs: 0, maxOpen: 8 }, NEW: DiskOptions = { ...OPTS, create: true };
 
 async function fresh(o: DiskOptions = OPTS): Promise<{ dir: ModelDir; d: SegDisk }> {
-	const dir = new ModelDir(), d = await SegDisk.open(dir.mount(), o);
+	const dir = new ModelDir(), d = await SegDisk.open(dir.mount(), { ...o, create: true });
 	await d.format({ size: SIZE, segment: SEGMENT });
 	return { dir, d };
 }
@@ -165,7 +165,7 @@ test("damaged superblocks", async (t) => {
 			return;
 		}
 		// Nobody may format this disk by mistake.
-		await assert.rejects(openDisk(dir.mount(), { path: "x", size: SIZE }, OPTS), { name: "CorruptDiskError" });
+		await assert.rejects(openDisk(dir.mount(), { machine: "x", size: SIZE, create: true }, OPTS), { name: "CorruptDiskError" });
 		assert.equal((await SegDisk.open(dir.mount(), { ...OPTS, damaged: true })).complete, false);
 	});
 });
@@ -207,7 +207,7 @@ test("a cut during the first format gives no disk or a complete one", async () =
 		dir.cutAt = cut;
 		let done = false;
 		try {
-			const d = await SegDisk.open(dir.mount(), OPTS);
+			const d = await SegDisk.open(dir.mount(), NEW);
 			await d.format({ size: SIZE, segment: SEGMENT });
 			done = true;
 		} catch (e) {
@@ -218,7 +218,7 @@ test("a cut during the first format gives no disk or a complete one", async () =
 			return;
 		}
 		dir.powerCut(r);
-		const d = await SegDisk.open(dir.mount(), OPTS);
+		const d = await SegDisk.open(dir.mount(), NEW);
 		if (!d.complete) await d.format({ size: SIZE, segment: SEGMENT });
 		assert.ok((await contents(d)).every((x) => !x));
 	}
@@ -239,7 +239,7 @@ test("a cut during a new format never shows a part of the old content", async ()
 		}
 		if (done) return;
 		dir.powerCut(random(cut));
-		const again = await SegDisk.open(dir.mount(), OPTS);
+		const again = await SegDisk.open(dir.mount(), NEW);
 		if (!again.complete) continue;
 		const c = await contents(again);
 		assert.ok(c.every((x) => !x) || c.every((x, b) => x === (b < 40 ? b + 1 : 0)), `cut ${cut}: a mixture`);

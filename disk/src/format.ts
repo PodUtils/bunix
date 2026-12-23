@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: 0BSD
-// The on-disk format: sizes, the record header and the superblock. README.md
-// has the layout and the reason for each rule.
+// The on-disk format: sizes, names and the record header. README.md has the
+// layout and the reason for each rule; super.ts has the superblock.
 //
 // A record is a 32-byte header and its payload, padded to UNIT bytes:
 //    0 u32 hash     XXH32 of the bytes 4 to the end of the payload, seed: uid
@@ -14,6 +14,10 @@
 //                   LINK and EPOCH: the epoch before this record
 //   28 u32 arg      DATA: mask of blocks that become zero. TRIM: block count.
 //                   LINK: next segment
+//
+// Each version of the format has this header, and new records get new types
+// or codecs. So an old program sees a record that it does not know, and does
+// not take it for the end of the log.
 
 import type { Codec } from "./codec.ts";
 
@@ -95,59 +99,4 @@ export function getHeader(c: Codec, p: number): Record | null {
 /** The record at address p is complete and correct. */
 export function checkRecord(c: Codec, p: number, r: Record, seed: number): boolean {
 	return c.dv.getUint32(p, true) === c.hash(p + 4, HEADER + r.length - 4, seed);
-}
-
-/** The superblock: what the disk is. It changes only at a format, a grow and a new write generation. */
-export interface Super {
-	version: 1;
-	/** The slot with the larger number is the current one. */
-	seq: number;
-	/** 32 hexadecimal digits. The first 8 are the seed of each hash. */
-	uid: string;
-	/** Bytes that the guest sees. */
-	size: number;
-	/** Bytes in a full segment. */
-	segment: number;
-	/** The format is complete. */
-	complete: boolean;
-	/** The write generation, for machine snapshots. */
-	gen: number;
-	/** A free text for the caller: what the disk is. */
-	identity: string;
-	created: number;
-}
-
-export const SUPER_SLOT = 4096;
-const SUPER_MAGIC = "SEGLOG\r\n";
-
-export const seedOf = (uid: string): number => parseInt(uid.slice(0, 8), 16) >>> 0;
-
-/** One superblock slot: magic, u32 length, u32 hash, then JSON. */
-export function encodeSuper(c: Codec, scratch: number, s: Super): Uint8Array {
-	const json = new TextEncoder().encode(JSON.stringify(s));
-	if (json.length > SUPER_SLOT - 16) throw new Error("the superblock is too large");
-	c.u8.set(json, scratch);
-	const out = new Uint8Array(SUPER_SLOT), dv = new DataView(out.buffer);
-	for (let i = 0; i < 8; i++) out[i] = SUPER_MAGIC.charCodeAt(i);
-	dv.setUint32(8, json.length, true);
-	dv.setUint32(12, c.hash(scratch, json.length, 0), true);
-	out.set(json, 16);
-	return out;
-}
-
-/** The newer correct slot, or null. */
-export function decodeSuper(c: Codec, scratch: number, bytes: Uint8Array): Super | null {
-	let best: Super | null = null;
-	for (let at = 0; at + SUPER_SLOT <= bytes.length; at += SUPER_SLOT) {
-		const s = bytes.subarray(at, at + SUPER_SLOT), dv = new DataView(s.buffer, s.byteOffset, s.length);
-		if ([...SUPER_MAGIC].some((ch, i) => s[i] !== ch.charCodeAt(0))) continue;
-		const n = dv.getUint32(8, true);
-		if (n > SUPER_SLOT - 16) continue;
-		const json = s.slice(16, 16 + n);
-		c.u8.set(json, scratch);
-		if (c.hash(scratch, n, 0) !== dv.getUint32(12, true)) continue;
-		const v = JSON.parse(new TextDecoder().decode(json)) as Super;
-		if (v.version === 1 && (!best || v.seq > best.seq)) best = v;
-	}
-	return best;
 }

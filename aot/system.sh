@@ -12,7 +12,7 @@
 # profiles and check.json. Each distribution needs its own pack: Debian and
 # Ubuntu do not have one code page in common.
 #   JOBS=FILE      lines `NAME<TAB>SHELL COMMAND` (test/jobs.tsv)
-#   WORDS=100000   guest instructions to translate
+#   WORDS=50000    guest instructions to translate
 #   BOOT=10        weight of the boot against the jobs
 #   WORKLOAD=NAME  name in the pack (boot,shell)
 set -euo pipefail
@@ -29,5 +29,5 @@ boot --variants interp --record "$out/jobs.json" --jobs "$jobs" >> "$out/record.
 profiles=("$out/boot.json:${BOOT:-10}" "$out/jobs.json")
 python3 "$here/covered.py" --min 0.0005 "$root" "${profiles[@]}" | tee "$out/files.txt" | tail -1
 cut -sf2 "$out/files.txt" | tr '\n' '\0' | xargs -0 -x python3 "$here/aot.py" \
-	--profile "${profiles[0]}" --profile "${profiles[1]}" --words "${WORDS:-100000}" --workload "${WORKLOAD:-boot,shell}" -j "${CPUS:-2}" -o "$out" | tail -2
+	--profile "${profiles[0]}" --profile "${profiles[1]}" --words "${WORDS:-50000}" --workload "${WORKLOAD:-boot,shell}" -j "${CPUS:-2}" -o "$out" | tail -2
 boot --packs "$(realpath "$out")/pack.wasm" --jobs "$jobs" --json "$out/check.json"

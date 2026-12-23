@@ -348,7 +348,7 @@ test("a lost socket is seen while its reader is stopped, and a finished answer w
 	await ticks(5);
 	holder("192.0.2.1").lose();
 	await ticks(5);
-	assert.equal(t.link.state, "down");
+	assert.notEqual(t.link.state, "up");
 	channel.reset();
 	const two = connect(t, "192.0.2.2", 1000);
 	await two.guest.until(() => two.guest.log.length === 1);
@@ -381,4 +381,21 @@ test("the time after the end of the guest does not count while its lane is stopp
 	assert.deepEqual(slow.guest.log, ["connect"]);
 	mock.timers.tick(30_000);
 	assert.equal((slow.guest.error as NetError | null)?.why, "no-half-close");
+});
+
+test("a stopped reader hears at once that its socket is lost", async () => {
+	const t = transport(1), { guest } = connect(t, "192.0.2.1", 1000);
+	await guest.until(() => guest.log.length === 1);
+	void holder("192.0.2.1").stream("192.0.2.1", 5);
+	await ticks(5);
+	holder("192.0.2.1").lose();
+	await guest.until(() => guest.error !== null, 500);
+	assert.equal(guest.bytes, 1000);
+});
+
+test("a backend that closes within connect() is a failure, and not a fault of the adapter", async () => {
+	const log: string[] = [], way = fromBackend({ lookup: async () => [], connect: (_a, e) => { e.onClose(null); return { write() {}, end() {}, destroy() {}, pause() {}, resume() {}, buffered: 0 }; } });
+	way.open({ proto: "tcp", host: "192.0.2.1", port: 22 }, 1, { opened() {}, data() {}, sent() {}, ended() {}, closed: (e) => log.push(e?.code ?? "close") });
+	await ticks();
+	assert.deepEqual(log, ["close"]);
 });

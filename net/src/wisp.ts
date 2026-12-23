@@ -228,6 +228,7 @@ class Stream implements Channel {
 			onClose: (error) => {
 				// Without a connection, the socket failed: the transport tries another lane.
 				if (this.#over || !this.#open || this.#conn !== conn) return;
+				if (error) return this.#finish(error);
 				this.#last = { error };
 				// What is left waits for the guest alone.
 				clearTimeout(this.#linger);

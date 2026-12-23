@@ -183,7 +183,7 @@ test("an upload on a slow line is not cut after the end of the guest", async () 
 	assert.deepEqual([relay.left, guest.log], [null, ["connect"]]);
 	relay.go();
 	for (let i = 0; i < 50; i++) await Promise.resolve();
-	mock.timers.tick(15_100);
+	mock.timers.tick(15_000);
 	assert.deepEqual([relay.got.length, relay.left, guest.log], [3000, 1000, ["connect", "end", "close"]]);
 });
 
@@ -312,20 +312,6 @@ test("an answer that pauses after the end of the guest is not cut, and a longer 
 	}
 });
 
-test("a target that closes right after the last byte: the write that settles a moment later is no loss", async () => {
-	const { guest, conn } = net().connect("192.0.2.1");
-	await guest.until(() => guest.log.length === 1);
-	const relay = Socket.all[0]!;
-	relay.stuck = true;
-	conn.write(new Uint8Array(1000));
-	await ticks();
-	relay.end(1000, "target closed");
-	await ticks(5);
-	relay.go();
-	await guest.until(() => guest.log.length > 1);
-	assert.deepEqual(guest.log, ["connect", "end", "close"]);
-});
-
 test("a relay that ends the connection while the guest does not read is heard", async () => {
 	const log: string[] = [];
 	net();
@@ -341,19 +327,51 @@ test("a relay that ends the connection while the guest does not read is heard", 
 	channel.reset();
 });
 
-test("bytes that came before a bad end still reach a guest that reads late", async () => {
-	const got: number[] = [], log: string[] = [];
+/** A channel with no guest, so that a test gives each credit itself. */
+async function raw(credit: number) {
+	const log: string[] = [], got: number[] = [];
 	net();
-	const channel = open!.open({ proto: "tcp", host: "192.0.2.1", port: 22 }, 600, {
-		opened: () => log.push("open"), data: (b) => got.push(b.length), sent() {}, ended: () => log.push("end"), closed: (e) => log.push(e?.code ?? "close"),
+	const channel = open!.open({ proto: "tcp", host: "192.0.2.1", port: 22 }, credit, {
+		opened: () => log.push("open"), data: (b) => got.push(b.length), sent() {}, ended: () => log.push("end"), closed: (e) => log.push(e?.why ?? "close"),
 	});
 	await ticks(20);
-	void Socket.all[0]!.stream(1);
-	await ticks(5);
-	Socket.all[0]!.end(1011, "Network connection lost.");
-	await ticks(5);
-	assert.deepEqual([got, log], [[600], ["open"]]);
-	channel.credit(5000);
-	await ticks(5);
-	assert.deepEqual([got, log], [[600, 400], ["open", "ECONNRESET"]]);
+	return { log, got, channel, relay: Socket.all[0]! };
+}
+
+test("an end is seen with no credit left: a bad one at once, a good one after the bytes in front of it", async () => {
+	for (const [credit, code, words, first, then] of [
+		[600, 1011, "Network connection lost.", ["open", "relay-lost"], ["open", "relay-lost"]],
+		[1000, 1000, "target closed", ["open", "end", "close"], ["open", "end", "close"]],
+		[600, 1000, "target closed", ["open"], ["open", "end", "close"]],
+	] as const) {
+		Socket.all = [];
+		const { log, channel, relay } = await raw(credit);
+		void relay.stream(1);
+		await ticks(5);
+		relay.end(code, words);
+		await ticks(5);
+		assert.deepEqual(log, first, `${credit} ${words}`);
+		channel.credit(5000);
+		await ticks(5);
+		assert.deepEqual(log, then, `${credit} ${words}`);
+	}
+});
+
+test("an answer that began before the end of the guest has 2 minutes for its next part, a greeting before the upload has not", async () => {
+	for (const greeting of [false, true]) {
+		Socket.all = [];
+		const { log, channel, relay } = await raw(1e6);
+		mock.timers.enable({ apis: ["setTimeout"] });
+		if (!greeting) channel.send(new Uint8Array(10));
+		void relay.stream(1);
+		await flush();
+		if (greeting) channel.send(new Uint8Array(10));
+		await flush();
+		channel.end();
+		mock.timers.tick(16_000);
+		assert.deepEqual(log, greeting ? ["open", "end", "close"] : ["open"]);
+		mock.timers.tick(105_000);
+		assert.equal(log.at(-1), greeting ? "close" : "no-half-close");
+		mock.timers.reset();
+	}
 });

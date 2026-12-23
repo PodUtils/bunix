@@ -108,6 +108,8 @@ interface Job {
 export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, options: DirectOptions = {}): NetBackend & { readonly direct: DirectStats } {
 	const doFetch = options.fetch ?? ((...a: Parameters<typeof fetch>) => fetch(...a));
 	const direct: DirectStats = { requests: 0, bytes: 0, fallbacks: 0 };
+	/** Ends each connection that this module serves. */
+	const open = new Set<() => void>();
 	const byName = new Map<string, Host>(), byIp = new Map<string, Host>();
 	for (const [name, bases] of Object.entries(sources)) {
 		const host = { name, ip: addressFor(name, BASE, (a) => byIp.has(a)), sources: [bases].flat().map((b) => new Source(b)) };
@@ -166,8 +168,11 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 		queueMicrotask(() => { if (!dead) ev.onConnect(); });
 
 		const emit = (bytes: Uint8Array) => { if (!dead) ev.onData(bytes); };
+		const cut = () => finish(new NetError("ECONNRESET", "the network is closed", "closed"));
+		open.add(cut);
 		const stop = () => {
 			dead = true;
+			open.delete(cut);
 			for (const job of [current, ...jobs]) job?.abort.abort();
 			wake?.();
 		};
@@ -179,6 +184,7 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 		};
 		const splice = (from: Uint8Array[]) => {
 			direct.fallbacks++;
+			open.delete(cut);
 			spliced = through(host.name, 80, ev, [...from, ...jobs.splice(0).map((j) => { j.abort.abort(); return j.raw; }), input]);
 			if (paused) spliced.pause();
 			if (guestEnded) spliced.end();
@@ -379,6 +385,9 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 			},
 		}),
 		...(innerPing && { ping: (host: string, ms: number) => ours(host) ? Promise.resolve(byIp.has(host)) : innerPing(host, ms) }),
-		close: () => inner.close?.(),
+		close() {
+			for (const cut of [...open]) cut();
+			inner.close?.();
+		},
 	};
 }

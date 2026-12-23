@@ -60,16 +60,6 @@ const FRAME = 64 * 1024;
  * have more to say, so that end is no good one.
  */
 const LINGER_MS = 15_000, ANSWER_MS = 120_000;
-/**
- * A write settles when the browser has the bytes, and no event tells when they
- * left it. Chromium drops what it still holds soon after a Close: at 20 KB/s an
- * upload lost its last bytes. So the page waits for the time that `HOLDS` bytes
- * need at the speed of this upload, or at `SLOW` bytes in a second when the
- * upload is too short to show its speed.
- */
-const HOLDS = 1 << 20, SLOW = 32_000;
-/** After the end of the target, a write that the socket has can take this long to settle. */
-const SETTLE_MS = 2000;
 /** A relay that did not reach a target is not asked for it again for this time. */
 const MISS_MS = 10 * 60_000, TRIES = 3;
 const RETRY_FIRST_MS = 250, RETRY_MOST_MS = 4000;
@@ -101,13 +91,8 @@ class Stream implements Channel {
 	#spent = 0;
 	#since = Date.now();
 	#queued = false;
-	/** Bytes of the guest that the socket did not take yet, and its last write. */
+	/** Bytes of the guest that the socket did not take yet. */
 	#unsent = 0;
-	#written: Promise<void> = Promise.resolve();
-	/** All bytes of the guest, the time of the first one, and of the last one that the socket took. */
-	#bytes = 0;
-	#firstAt = 0;
-	#lastAt = 0;
 	/** The relays that did not reach the target. */
 	readonly tried = new Set<string>();
 	readonly #events: ChannelEvents;
@@ -119,7 +104,7 @@ class Stream implements Channel {
 	#room: number;
 	#more: (() => void) | null = null;
 	#ended = false;
-	/** The target spoke after the end of the guest. */
+	/** The target spoke after the last byte of the guest. */
 	#answers = false;
 	/** A byte of the guest went to a relay, so the target can have it. */
 	#handed = false;
@@ -175,17 +160,17 @@ class Stream implements Channel {
 	}
 
 	async #read(reader: ReadableStreamDefaultReader<ArrayBuffer | string>, socket: SocketStream, missed: (again: boolean) => void): Promise<void> {
-		let lost: NetError | null = null, heard = false, broken = false;
-		// A guest that does not read must hear of a relay that is gone too. A good end waits for its bytes.
-		void socket.closed.then(({ closeCode = 1005, reason = "" }) => ["lost", "limit"].includes(endOf(closeCode, reason)), () => true).then((bad) => {
-			if (!bad) return;
-			broken = true;
+		let lost: NetError | null = null, heard = false, closed = false;
+		// What came before the Close is in the page already: read it with no credit too, so that the end is seen.
+		const seen = () => {
+			closed = true;
 			this.#more?.();
-		});
+		};
+		socket.closed.then(seen, seen);
 		try {
 			while (!this.over) {
-				while (this.#room <= 0 && !this.over && !broken) await new Promise<void>((resolve) => { this.#more = resolve; });
-				if (this.over || (broken && this.#room <= 0)) break;
+				while (this.#room <= 0 && !this.over && !closed) await new Promise<void>((resolve) => { this.#more = resolve; });
+				if (this.over) break;
 				const { value, done } = await reader.read();
 				if (done || this.over) break;
 				// An empty frame keeps the way open, and carries nothing.
@@ -193,10 +178,8 @@ class Stream implements Channel {
 				heard = true;
 				this.#held.push(new Uint8Array(value));
 				this.#give();
-				if (this.#ended) {
-					this.#answers = true;
-					this.#wait();
-				}
+				this.#answers = true;
+				if (this.#ended) this.#wait();
 			}
 			const { closeCode = 1005, reason = "" } = await socket.closed;
 			const end = endOf(closeCode, reason);
@@ -212,16 +195,11 @@ class Stream implements Channel {
 		} catch {
 			lost = new NetError("ECONNRESET", "the connection to the relay is lost", "relay-lost");
 		}
-		// The end, a good one or not, comes after the bytes that wait for credit.
-		while (this.#held.length && !this.over) await new Promise<void>((resolve) => { this.#more = resolve; });
 		if (this.over) return;
+		// An error does not wait: a guest that writes and does not read would never hear of it.
 		if (lost) return this.fail(lost);
-		// The target can close at the last byte, before the page hears that this byte is gone.
-		if (this.#unsent) {
-			let timer: ReturnType<typeof setTimeout> | undefined;
-			await Promise.race([this.#written, new Promise((resolve) => { timer = setTimeout(resolve, SETTLE_MS); })]);
-			clearTimeout(timer);
-		}
+		// A good end comes after the bytes that wait for credit.
+		while (this.#held.length && !this.over) await new Promise<void>((resolve) => { this.#more = resolve; });
 		if (this.over) return;
 		// The target is gone, and it did not get each byte of the guest.
 		if (this.#unsent) return this.fail(new NetError("ECONNRESET", "the target closed before it took each byte", "relay-lost"));
@@ -242,16 +220,14 @@ class Stream implements Channel {
 
 	#write(bytes: Uint8Array): void {
 		this.#handed = true;
-		this.#firstAt ||= Date.now();
+		this.#answers = false;
 		for (let at = 0; at < bytes.length; at += FRAME) {
 			const part = bytes.subarray(at, at + FRAME) as Uint8Array<ArrayBuffer>;
 			const writer = this.#writer!;
 			this.#unsent += part.length;
 			// After a failure the count stays, and the Close of the socket says what became of the connection.
-			this.#written = writer.write(part).then(() => {
+			writer.write(part).then(() => {
 				this.#unsent -= part.length;
-				this.#bytes += part.length;
-				this.#lastAt = Date.now();
 				if (this.over || writer !== this.#writer) return;
 				this.#events.sent(part.length);
 				if (this.#ended) this.#wait();
@@ -279,14 +255,6 @@ class Stream implements Channel {
 		if (this.#writer) this.#wait();
 	}
 
-	/** The time that the browser can need for the bytes that it still holds. */
-	#drainMs(): number {
-		// Of all bytes, those above `HOLDS` left in the time so far, or more did.
-		const left = this.#bytes - HOLDS;
-		const ms = left > HOLDS / 4 ? HOLDS / left * (this.#lastAt - this.#firstAt) : Math.min(this.#bytes, HOLDS) / SLOW * 1000;
-		return Math.min(ms, ANSWER_MS);
-	}
-
 	/**
 	 * The road has no sign for the end of the guest's side but its Close, which
 	 * also ends the answer. The time starts when each byte of the guest is gone:
@@ -303,7 +271,7 @@ class Stream implements Channel {
 			this.#socket?.close({ closeCode: 1000 });
 			this.#events.ended();
 			this.#events.closed(null);
-		}, this.#answers ? ANSWER_MS : LINGER_MS + this.#drainMs());
+		}, this.#answers ? ANSWER_MS : LINGER_MS);
 	}
 
 	#leave(): void {

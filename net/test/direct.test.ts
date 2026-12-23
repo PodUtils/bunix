@@ -316,3 +316,13 @@ test("the body of a request that comes while an earlier one waits reaches the re
 	await ticks(5);
 	assert.ok(seen[0]!.text.startsWith("GET /a ") && seen[0]!.text.endsWith("\r\n\r\nabc"), seen[0]!.text);
 });
+
+test("close() ends the fetches that go on", async () => {
+	const { backend } = inner(), signals: AbortSignal[] = [];
+	const net = directFetch(backend, sources, { fetch: (_u, init) => { signals.push(init!.signal!); return new Promise(() => {}); } });
+	const [ip] = await net.lookup("pkg.example"), guest = new Guest();
+	net.connect({ host: ip!, port: 80 }, guest).write(get("/x.deb"));
+	await ticks();
+	net.close!();
+	assert.deepEqual([signals.map((s) => s.aborted), guest.log], [[true], ["connect", "error"]]);
+});

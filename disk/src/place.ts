@@ -38,9 +38,13 @@ type WithBuckets = Navigator & { storageBuckets?: { open(name: string): Promise<
  * never settles the promise of getDirectory() if the garbage collector takes
  * the bucket during the call.
  */
-let opened: Bucket | null = null;
+let opened: Promise<Bucket | null> | null = null;
 
-const bucket = async (): Promise<Bucket | null> => opened ??= await (navigator as WithBuckets).storageBuckets?.open(BUCKET) ?? null;
+/** One call for all callers: a second bucket object would take the place of the first one here. */
+const bucket = (): Promise<Bucket | null> => opened ??= (async () => await (navigator as WithBuckets).storageBuckets?.open(BUCKET) ?? null)().catch((e) => {
+	opened = null;
+	throw e;
+});
 
 async function walk(root: FileSystemDirectoryHandle, path: string, create: boolean): Promise<FileSystemDirectoryHandle> {
 	let dir = root;

@@ -8,7 +8,9 @@
 // The work is that of many.ts, on hosts that also refuse new names for some
 // time. It runs three times for each seed: only the older program, only this
 // one, and a random one of them for each session. It fails if this program
-// alone fails, or if the turns fail more often than the older program alone.
+// alone fails, or if the turns fail for a seed with which the older program
+// alone does not. The last one can also be a fault of the older program that
+// needs other sessions: look at the case.
 
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -26,14 +28,21 @@ try {
 	const tar = execFileSync("git", ["-C", root, "archive", v.old, "disk/src", "disk/package.json"], { maxBuffer: 1 << 26 });
 	execFileSync("tar", ["x", "-C", dir], { input: tar });
 	const older = (await import(pathToFileURL(join(dir, "disk/src/disk.ts")).href) as { SegDisk: typeof SegDisk }).SegDisk;
-	const ways = { older: [older], this: [SegDisk], turns: [older, SegDisk] }, failed = { older: 0, this: 0, turns: 0 }, crashes = { older: 0, this: 0, turns: 0 };
-	for (let seed = Number(v.first), end = seed + Number(v.cases); seed < end; seed++) for (const way of ["older", "this", "turns"] as const) {
-		const r = await manyCase(seed, ways[way]);
-		crashes[way] += r.crashes;
-		if (r.error && failed[way]++ < 5) console.log(`${way}: ${r.error.split("\n").slice(0, 3).join(" | ").slice(0, 400)}`);
+	const ways = { older: [older], this: [SegDisk], turns: [older, SegDisk] }, failed = { older: 0, this: 0, turns: 0 }, only: number[] = [], crashes = { older: 0, this: 0, turns: 0 };
+	for (let seed = Number(v.first), end = seed + Number(v.cases); seed < end; seed++) {
+		const bad: string[] = [];
+		for (const way of ["older", "this", "turns"] as const) {
+			const r = await manyCase(seed, ways[way]);
+			crashes[way] += r.crashes;
+			if (!r.error) continue;
+			failed[way]++;
+			bad.push(way);
+			console.log(`${way}: ${r.error.split("\n").slice(0, 3).join(" | ").slice(0, 400)}`);
+		}
+		if (bad.join() === "turns") only.push(seed);
 	}
-	console.log(JSON.stringify({ old: v.old, cases: Number(v.cases), crashes, failed, seconds: Math.round((performance.now() - t) / 1000) }));
-	process.exitCode = failed.this || failed.turns > failed.older ? 1 : 0;
+	console.log(JSON.stringify({ old: v.old, cases: Number(v.cases), crashes, failed, onlyInTurns: only, seconds: Math.round((performance.now() - t) / 1000) }));
+	process.exitCode = failed.this || only.length ? 1 : 0;
 } finally {
 	rmSync(dir, { recursive: true, force: true });
 }

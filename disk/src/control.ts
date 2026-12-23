@@ -18,6 +18,11 @@ export type DiskReport =
 	| { type: "export"; done: number; all: number };
 
 type Ask = { ask: number; what: "info" } | { ask: number; what: "retry" } | { ask: number; what: "export"; file: FileSystemFileHandle; format: "raw" | "pack" };
+/** The owner of the disk ends: it answers no more questions. */
+interface Gone {
+	gone: true;
+}
+
 type Answer = { answer: number; value?: unknown; error?: { name: string; message: string } };
 
 const channelName = (r: DiskRef): string => `web-disk:${labelOf(r)}`;
@@ -27,12 +32,13 @@ const plain = (e: unknown) => ({ name: (e as Error)?.name ?? "Error", message: (
 export class ControlServer {
 	#c: BroadcastChannel;
 	#device: SegDevice<GuestDisk> | null = null;
+	#closed = false;
 	/** The newest space state, for a page that comes later. */
 	#space: Space = "ok";
 
 	constructor(r: DiskRef) {
 		this.#c = new BroadcastChannel(channelName(r));
-		this.#c.onmessage = ({ data }: MessageEvent<Ask | Answer | DiskReport>) => {
+		this.#c.onmessage = ({ data }: MessageEvent<Ask | Answer | DiskReport | Gone>) => {
 			// Without a disk, another tab has it, and the answer comes from there.
 			if (!("ask" in data) || !this.#device) return;
 			this.#do(data).then((value) => this.#say({ answer: data.ask, value }), (e) => this.#say({ answer: data.ask, error: plain(e) }));
@@ -49,8 +55,8 @@ export class ControlServer {
 		this.#device = d;
 	}
 
-	#say(m: DiskReport | Answer): void {
-		this.#c.postMessage(m);
+	#say(m: DiskReport | Answer | Gone): void {
+		if (!this.#closed) this.#c.postMessage(m);
 	}
 
 	async #do(a: Ask): Promise<unknown> {
@@ -72,6 +78,8 @@ export class ControlServer {
 	}
 
 	close(): void {
+		if (this.#device) this.#say({ gone: true });
+		this.#closed = true;
 		this.#c.close();
 	}
 }
@@ -85,7 +93,8 @@ export class DiskControl {
 
 	constructor(r: DiskRef) {
 		this.#c = new BroadcastChannel(channelName(r));
-		this.#c.onmessage = ({ data }: MessageEvent<Ask | Answer | DiskReport>) => {
+		this.#c.onmessage = ({ data }: MessageEvent<Ask | Answer | DiskReport | Gone>) => {
+			if ("gone" in data) this.#drop("the disk was closed");
 			if ("type" in data) this.onReport(data);
 			if (!("answer" in data)) return;
 			const w = this.#wait.get(data.answer);
@@ -117,10 +126,14 @@ export class DiskControl {
 		return await this.#ask({ what: "export", file, format }) as Point;
 	}
 
-	/** Questions without an answer get an error. */
+	#drop(why: string): void {
+		for (const w of this.#wait.values()) w.fail(new Error(why));
+		this.#wait.clear();
+	}
+
+	/** Questions without an answer get an error. A worker that was killed says nothing: then call this. */
 	close(): void {
 		this.#c.close();
-		for (const w of this.#wait.values()) w.fail(new Error("the control of the disk is closed"));
-		this.#wait.clear();
+		this.#drop("the control of the disk is closed");
 	}
 }

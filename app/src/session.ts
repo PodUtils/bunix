@@ -59,8 +59,6 @@ export interface SessionOptions {
 
 /** Faults in a row, each soon after a start, before the user must decide. */
 const FAULTS = 3, SOON_MS = 60_000;
-const MiB = 1048576;
-
 /**
  * Events: step (Step), progress ({done, all}), state (SessionState), output (Uint8Array), stats, net (NetReport), log (string),
  * proven (MachineRecord), off (Code), went-back (Code), saving ({done, all}), fail (Fault).
@@ -182,9 +180,7 @@ export class Session extends EventTarget {
 	}
 
 	/** Another tab has the files, or the page erased them. */
-	#gone(): boolean {
-		return this.state === "gone";
-	}
+	#gone = (): boolean => this.state === "gone";
 
 	/** The start did not work. A machine that tries a new release goes back to its old one. */
 	async #failed(f: Fault): Promise<void> {
@@ -321,7 +317,7 @@ export class Session extends EventTarget {
 			const next = onImage(newest, this.release, this.record.system), name = await digestOf(new TextEncoder().encode(JSON.stringify(next)));
 			// Refused: this machine did not start with it.
 			if (name === this.record.release || name === this.record.refused) return;
-			this.record = await machines.tryRelease(this.record, next);
+			this.record = await this.o.content.hold(() => machines.tryRelease(this.record, next));
 			this.release = next;
 		} catch (e) {
 			this.#emit("log", `the new release waits: ${faultOf(e).detail}`);
@@ -340,8 +336,8 @@ export class Session extends EventTarget {
 		const { host } = this.o;
 		if (host.view.hidden) {
 			this.#hiddenSince = host.now();
-			// The tab can end now without another word.
-			if (this.state === "running") void this.machine?.sync().catch(() => {});
+			// The tab can end now without another word. A good save stays good only while nothing writes to the disk.
+			if (this.state === "running" && !this.machine?.stats?.saved) void this.machine?.sync().catch(() => {});
 		} else {
 			this.#hiddenSince = 0;
 			if (this.state === "asleep") void this.wake();
@@ -450,7 +446,8 @@ export class Session extends EventTarget {
 
 	/** Write the machine to a file, while it runs. */
 	async saveTo(o: SaveOrder): Promise<void> {
-		await this.#live().sync().catch(() => {});
+		// A file without the newest work would not be what the page then calls saved.
+		await this.#live().sync();
 		await this.#live().ask("save-to", o);
 	}
 

@@ -305,3 +305,49 @@ test("what is only in the memory of the guest is saved too", async () => {
 	await w.host.pass(30_000);
 	assert.deepEqual(m.did.filter((x) => x === "compact" || x === "freeze"), ["compact", "freeze"]);
 });
+
+test("after the end nothing starts again: in a clean stop, in the first start, and in the way back from a new kernel", async () => {
+	// The user turned Linux off or restarted it, and another tab took the machine at the same moment.
+	const { release: next } = await release({ kernel: "kernel 2" }), w = await world({ newest: next });
+	await w.s.start();
+	await settle();
+	w.made[0]!.end("halt", 2);
+	w.s.end();
+	await settle(60);
+	assert.deepEqual([w.made.length, w.s.state], [1, "gone"]);
+
+	const f = await world({ fresh: true }), made = f.machines.made.bind(f.machines);
+	f.machines.made = async (r) => {
+		f.s.end();
+		return made(r);
+	};
+	await f.s.start();
+	await settle(60);
+	assert.equal(f.s.state, "gone");
+
+	const b = await world({ newest: next, setup: (m, n) => { if (n === 2) m.fail.open = "guest-fault"; } }), back = b.machines.goBack.bind(b.machines);
+	b.machines.goBack = async (r) => {
+		b.s.end();
+		return back(r);
+	};
+	await b.s.start();
+	await settle();
+	b.made[0]!.end("halt", 2);
+	await settle(80);
+	assert.deepEqual([b.made.length, b.s.state], [2, "gone"]);
+});
+
+test("a hidden page writes the disk only when the last save is not good", async () => {
+	const w = await world(), synced: number[] = [];
+	await w.s.start();
+	await settle();
+	const m = w.made[0]! as FakeMachine & { sync: () => Promise<void> };
+	m.sync = async () => void synced.push(1);
+	Object.assign(m.stats, { saved: true });
+	w.host.show(false);
+	assert.equal(synced.length, 0);
+	w.host.show(true);
+	Object.assign(m.stats, { saved: false });
+	w.host.show(false);
+	assert.equal(synced.length, 1);
+});

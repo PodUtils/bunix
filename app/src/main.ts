@@ -49,6 +49,8 @@ export class App {
 	session: Session | null = null;
 	/** Work on the files of the machine without a session. Another tab gets the machine after it. */
 	busy: Promise<unknown> = Promise.resolve();
+	/** The kernel and the scripts of the machine are kept, so it starts without the site as soon as its image is complete. */
+	kept = false;
 	/** A machine of the browser that this page cannot open. */
 	broken: string | null = null;
 	claim: Claim | null = null;
@@ -106,6 +108,8 @@ export class App {
 		if (wanted && !record) return this.fail({ code: "machine-gone", detail: `no machine ${wanted.slice(0, 40)}` });
 		if (record) return this.open(record);
 		const r = await release;
+		// A cut import can leave a large image that no machine has.
+		void this.clean().catch(() => {});
 		if (!r) return this.fail({ code: navigator.onLine ? "content-missing" : "content-offline", detail: "no release" });
 		this.menu.systems(r);
 		el("first-net").textContent = this.hasRelay ? "" : noRelayText(this.hasMirror);
@@ -185,7 +189,7 @@ export class App {
 			const release = this.newest ??= await this.content.release(this.site.release), id = newId();
 			this.claim = await Claim.take(lockName(id), this.leave, this.lost);
 			this.#address();
-			this.record = await this.machines.create({ id, release, system: this.menu.system ?? release.system });
+			this.record = await this.content.hold(() => this.machines.create({ id, release, system: this.menu.system ?? release.system }));
 			await this.start(true);
 		} catch (e) {
 			this.fail(faultOf(e));
@@ -228,15 +232,19 @@ export class App {
 		const { release, system } = s;
 		try {
 			const kept = await Promise.allSettled([system.kernel, system.runtime, ...system.packs].map((d) => this.content.keep(part(release, d))));
+			// Without a pack Linux is only slower.
+			this.kept = kept.slice(0, 2).every((k) => k.status === "fulfilled");
 			for (const k of kept) if (k.status === "rejected") this.note(`a part is not kept: ${faultOf(k.reason).code}: ${faultOf(k.reason).detail}`);
-			const needed = await this.machines.needs();
-			if (this.newest) for (const d of [this.site.release, ...names(this.newest)]) needed.add(d);
-			// Without the release of the site nobody knows what the page still needs.
-			const gone = this.newest ? await this.content.collect(needed) : [];
-			this.note(`the parts for a start without internet are kept${gone.length ? `; ${gone.length} old ones are gone` : ""}`);
+			const gone = await this.clean();
+			this.note(`the parts for a start without internet are ${this.kept ? "" : "not "}kept${gone.length ? `; ${gone.length} old ones are gone` : ""}`);
 		} catch (e) {
 			this.note(`the parts are not kept: ${faultOf(e).code}: ${faultOf(e).detail}`);
 		}
+	}
+
+	/** Remove the content that no machine and no page needs. Without the release of the site nobody knows what that is. */
+	async clean(): Promise<string[]> {
+		return this.newest ? await this.content.collect(async () => new Set([...await this.machines.needs(), this.site.release, ...names(this.newest)])) : [];
 	}
 
 	#terminal(): Screen {
@@ -260,7 +268,7 @@ export class App {
 		on<{ done: number; all: number }>("progress", (p) => this.steps.progress(p.done, p.all));
 		on<Uint8Array>("output", (d) => this.#terminal().write(d));
 		on<string>("log", (l) => this.note(l));
-		on<MachineStats>("stats", (x) => this.status.machine(x, s.givenBack));
+		on<MachineStats>("stats", (x) => this.status.machine(x, s.givenBack, this.kept));
 		on<NetReport>("net", (r) => this.#net(r));
 		on<string>("state", (x) => this.#state(s, x));
 		on<MachineRecord>("proven", (r) => void this.#settle(s, r));

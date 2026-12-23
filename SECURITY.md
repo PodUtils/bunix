@@ -36,8 +36,33 @@ Only the latest release and `main` get fixes.
   (`kw.aslr=0`), because it makes a boot 28 to 59 percent slower. A guest
   program that reads hostile input is easier to attack. The sandbox of the
   browser does not change.
-* A saved machine has the passwords and keys that were in its memory. Handle
-  a file from "Save this Linux to a file" as a secret.
+* A mirror (`config.json`) can only send content that has the hash that the
+  site names. The page does not use other bytes.
+
+## Files with a saved Linux
+
+A file (`.bunix`, `app/src/envelope.ts`) can come from anybody.
+
+* It has data only: the disk, and perhaps the base image. The page takes the
+  scripts, the kernel, the command line and the hashes of an image from the
+  releases that the site publishes (`releases.json`), and never from a file.
+  So a file cannot run a script with the rights of the page.
+* It becomes another machine. It cannot change or remove a machine that is
+  in the browser. The page reads the disk and the image to their end, with
+  their hashes, before it shows the machine.
+* An image that the site does not know is used only when its bytes have the
+  hash that the disk names. It is data for that one machine.
+* **What it can do:** its programs run in that Linux, as `root` too. They can
+  use its network: the relays of the site, and also a relay that the user
+  set, with all that this relay can reach. They can show any text, also a
+  false question for a password. The page says this before it opens a file.
+* **What it cannot do:** read files of the PC, read or change other machines,
+  or run when its machine does not run. A fault in the browser, or in the
+  part of the page that serves the guest (disk, network, screen), can break
+  this rule: report it.
+* The file has all files of the machine, also its passwords and keys, and it
+  is not encrypted. Handle it as a secret. Two copies of one file are one
+  machine for a server: they have the same SSH keys.
 
 ## Dependencies
 

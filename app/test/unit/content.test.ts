@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Content, partDigest } from "../../src/content.ts";
 import { digestOf, part, pieceName } from "../../src/release.ts";
-import { asRoot, MemCaches, MemDir, release, site } from "./fakes.ts";
+import { asRoot, MemCaches, MemDir, release, settle, site } from "./fakes.ts";
 
 const PAGE = new URL("http://site/");
 function content(files: Map<string, Uint8Array<ArrayBuffer>>, o: { mirrors?: string[]; root?: MemDir; caches?: MemCaches; sent?: string[] } = {}) {
@@ -18,7 +18,7 @@ test("what a machine or the page needs stays, and only the rest goes", async () 
 	}
 	const store = await root.getDirectoryHandle("c", { create: true });
 	for (const d of [old.release.systems.test!.image, "f".repeat(64)]) await store.getDirectoryHandle(d, { create: true });
-	const needed = new Set([now.name, ...Object.keys(now.release.parts)]), gone = await c.collect(needed);
+	const needed = new Set([now.name, ...Object.keys(now.release.parts)]), gone = await c.collect(async () => needed);
 	assert.deepEqual(gone.sort(), [old.name, old.release.systems.test!.kernel, "f".repeat(64)].sort());
 	// Both packs of the build are still here (the old page kept only the last one).
 	for (const d of now.release.systems.test!.packs) assert.ok(await c.has(part(now.release, d)));
@@ -67,4 +67,38 @@ test("a kernel with wrong bytes is not used, and the right one of a second answe
 	assert.equal(n, 2);
 	n = 0;
 	await assert.rejects(c(get(9)).wasm(p), { code: "content-damaged" });
+});
+
+test("a part is used only with its hash, also a single file of it", async () => {
+	const r = await release(), p = part(r.release, r.release.systems.test!.runtime), sent: string[] = [], wrong = new Map([...r.files].map(([k, b]) => [k, new Uint8Array(b.length)]));
+	await assert.rejects(content(wrong, { sent }).bytes(p, "codec.wasm"), { code: "content-damaged" });
+	assert.equal(sent.length, 2, "asked again without the HTTP cache");
+	// A mirror with wrong bytes is passed over, and one with a wrong type does not decide the type.
+	const both = new Map([...r.files, ...[...wrong].map(([k, b]) => [`mirror/${k}`, b] as const)]), kept = new MemCaches();
+	assert.match(new TextDecoder().decode(await content(both, { mirrors: ["http://site/mirror/"], caches: kept }).bytes(p, "codec.wasm")), /runtime 1$/);
+	assert.equal((await (await kept.open("bunix-parts")).match(`http://site/c/${p.digest}/codec.wasm`))!.headers.get("content-type"), "application/wasm");
+	const caches = new MemCaches(), c = content(r.files, { caches });
+	assert.match(new TextDecoder().decode(await c.bytes(p, "codec.wasm")), /runtime 1$/);
+	assert.ok(await content(new Map(), { caches }).has(p), "it is kept");
+	await assert.rejects(c.bytes(p, "other.js"), { code: "content-missing" });
+});
+
+test("a clean-up removes nothing while an import looks for its parts", async () => {
+	const r = await release(), c = content(r.files), p = part(r.release, r.release.systems.test!.kernel);
+	await c.keep(p);
+	await c.hold(async () => {
+		assert.deepEqual(await c.collect(async () => new Set()), []);
+		assert.ok(await c.has(p));
+	});
+	assert.deepEqual(await c.collect(async () => new Set()), [p.digest]);
+});
+
+test("a mirror that never answers does not hold up a start", { timeout: 40_000 }, async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const r = await release(), good = site(r.files), c = new Content({ page: PAGE, mirrors: ["http://dead/"], caches: new MemCaches(), root: asRoot(new MemDir()), fetch: (u, o) => (String(u).startsWith("http://dead/")
+		? new Promise((_, no) => o!.signal!.addEventListener("abort", () => no(o!.signal!.reason))) : good(u, o)) });
+	const got = c.release(r.name);
+	await settle();
+	t.mock.timers.tick(20_000);
+	assert.equal((await got).title, "kernel 1");
 });

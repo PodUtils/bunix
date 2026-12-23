@@ -57,7 +57,7 @@ export class Chrome {
 		this.#mark = mark;
 	}
 
-	static async launch(profile: string, o: { headless?: boolean; args?: string[]; exe?: string; ignore?: string[] } = {}): Promise<Chrome> {
+	static async launch(profile: string, o: { headless?: boolean; args?: string[]; exe?: string; ignore?: string[]; csp?: boolean } = {}): Promise<Chrome> {
 		const { chromium } = createRequire(import.meta.url)(join(need("NODE_PATH_DIR"), "playwright-core")) as { chromium: { launchPersistentContext(d: string, o: object): Promise<Context> } };
 		mkdirSync(profile, { recursive: true });
 		for (const n of ["SingletonLock", "SingletonCookie", "SingletonSocket"]) rmSync(join(profile, n), { force: true });
@@ -65,6 +65,8 @@ export class Chrome {
 		const mark = `--bunix-test=${process.pid}-${Math.random().toString(36).slice(2, 10)}`;
 		const ctx = await chromium.launchPersistentContext(profile, {
 			executablePath: o.exe ?? need("CHROME"), headless: o.headless ?? true, args: [...(process.platform === "linux" ? ["--no-sandbox"] : []), mark, ...(o.args ?? [])], viewport: { width: 1000, height: 700 },
+			// waitForFunction() of playwright needs eval(), and the page forbids it. `csp`: a test that wants the page as it is.
+			bypassCSP: !o.csp,
 			// Playwright turns these off for tests, but the page depends on them.
 			ignoreDefaultArgs: ["--disable-back-forward-cache", "--disable-renderer-backgrounding", ...(o.ignore ?? [])], env: { ...process.env, DBUS_SESSION_BUS_ADDRESS: "disabled:" },
 		});

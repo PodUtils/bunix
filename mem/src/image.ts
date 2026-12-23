@@ -16,7 +16,7 @@ import { ChunkStore, CHUNK, type ImageId } from "./chunkstore.ts";
 import { CodedError } from "./codes.ts";
 import type { Codec } from "./codec.ts";
 import type { FileDir } from "./files.ts";
-import { BodyReader, CHUNK_HASH, chunkIsRight, type ImageSource } from "./image-source.ts";
+import { BodyReader, CHUNK_HASH, chunkIsRight, untilClosed, type ImageSource } from "./image-source.ts";
 import { RamCache } from "./ramcache.ts";
 
 export { CHUNK_HASH, chunkIsRight, httpSource, type ImageSource } from "./image-source.ts";
@@ -67,6 +67,8 @@ export interface ImageStats {
 	failed: number;
 	/** The guest waits for the network, and nothing arrived for this time (ms). 0: it does not wait. */
 	stuckMs: number;
+	/** Worker clock at the last guest read that had to wait. Background requests do not change it. */
+	lastMiss: number;
 	bad: number;
 	/** Chunks that came with wrong bytes. */
 	refused: number;
@@ -83,6 +85,7 @@ interface Waiting {
 	off: number;
 	views: Uint8Array[];
 	missing: Set<number>;
+	wake?: () => void;
 	/** performance.now() when it began to wait, or got its last chunk. */
 	since: number;
 }
@@ -143,9 +146,9 @@ export class CachedImage implements BlockBase {
 
 	/** Open the image. It needs no network: the store has this content, or it is emptied for it. */
 	static async open(o: ImageOptions): Promise<CachedImage> {
+		if (o.hashes && o.hashes.length !== Math.ceil(o.id.size / CHUNK) * CHUNK_HASH) throw new CodedError("content-damaged", "the list of hashes does not fit the image");
 		const store = await ChunkStore.open(o.dir, o.codec, { id: o.id, by: o.hashes ? listName(o.codec, o.hashes) : "" });
 		try {
-			if (o.hashes && o.hashes.length !== Math.ceil(o.id.size / CHUNK) * CHUNK_HASH) throw new CodedError("content-damaged", "the list of hashes does not fit the image");
 			return new CachedImage(o, store);
 		} catch (e) {
 			store.close();
@@ -181,15 +184,23 @@ export class CachedImage implements BlockBase {
 	}
 
 	/** A pause. True: retry() or close() ended it early. */
-	pause(ms: number): Promise<boolean> {
+	pause(ms: number, signal?: AbortSignal): Promise<boolean> {
+		return this.#pause(ms, undefined, signal);
+	}
+
+	#pause(ms: number, reader?: Waiting, signal?: AbortSignal): Promise<boolean> {
 		return new Promise((r) => {
 			const end = (early: boolean) => {
 				clearTimeout(t);
 				this.#awake.delete(wake);
+				signal?.removeEventListener("abort", wake);
+				if (reader) delete reader.wake;
 				r(early);
 			}, wake = () => end(true), t = setTimeout(end, ms, false);
 			this.#awake.add(wake);
-			if (this.#closed) wake();
+			if (reader) reader.wake = wake;
+			signal?.addEventListener("abort", wake);
+			if (this.#closed || signal?.aborted) wake();
 		});
 	}
 
@@ -198,16 +209,16 @@ export class CachedImage implements BlockBase {
 	}
 
 	stats(): ImageStats {
-		return { ...this.#n, failed: this.failed, stuckMs: this.stuckMs, chunks: this.store.count, total: this.store.chunks, bad: this.store.bad, ramBytes: this.ram.bytes, storeBytes: this.store.bytes };
+		return { ...this.#n, failed: this.failed, stuckMs: this.stuckMs, lastMiss: this.lastMiss, chunks: this.store.count, total: this.store.chunks, bad: this.store.bad, ramBytes: this.ram.bytes, storeBytes: this.store.bytes };
 	}
 
 	read(off: number, views: Uint8Array[]): void | Promise<void> {
 		const len = views.reduce((n, v) => n + v.length, 0);
 		if (this.#closed) return Promise.reject(new CodedError("state", "the image is closed"));
-		if (off < 0 || off + len > this.size) return Promise.reject(new CodedError("state", `the image has no bytes ${off} to ${off + len}`));
+		if (!Number.isSafeInteger(off) || off < 0 || len > this.size - off) return Promise.reject(new CodedError("state", `the image has no bytes ${off} to ${off + len}`));
+		if (!len) return;
 		this.trace?.push([off, len]);
-		if (this.#idle === undefined) this.#idle = setTimeout(() => this.#onIdle(), this.#idleMs);
-		this.#lastRead = performance.now();
+		this.#used();
 		const missing: number[] = [];
 		// Each chunk goes to the guest at once: the next one can take its place in the RAM cache.
 		for (let c = Math.floor(off / CHUNK); c * CHUNK < off + len; c++) if (!this.#copy(c, off, views)) missing.push(c);
@@ -218,9 +229,19 @@ export class CachedImage implements BlockBase {
 
 	#lastRead = 0;
 
+	#used(): void {
+		this.#lastRead = performance.now();
+		if (this.#idle === undefined) this.#idle = setTimeout(() => this.#onIdle(), this.#idleMs);
+	}
+
 	/** Copy the part of a read that is in chunk `c`. False: the chunk is not here, or nobody has compared it yet. */
 	#copy(c: number, off: number, views: Uint8Array[]): boolean {
-		if (this.#pending.has(c)) return false;
+		if (this.#pending.has(c)) {
+			// A writer in another tab can finish first. The RAM slot still belongs to our request.
+			if (!this.store.ready(c)) return false;
+			this.#give(c, off, views);
+			return true;
+		}
 		let slot: Uint8Array | undefined;
 		if (!this.store.ready(c) && !(slot = this.ram.get(c))) {
 			if (!this.store.trusted || !this.store.load(c)) return false;
@@ -262,7 +283,8 @@ export class CachedImage implements BlockBase {
 				this.#error = undefined;
 				this.#request(Math.min(...missing), Math.max(...missing));
 				// A chunk that arrives goes into `views` at once (#run): in a small RAM cache the next one takes its place.
-				await this.#inTime(Promise.all([...missing].map((c) => this.#pending.get(c))), 0);
+				if (this.store.writes) await this.#inTime(Promise.all([...missing].map((c) => this.#pending.get(c))), 0);
+				else await this.#pause(1000, me);
 				if (this.#closed) throw new CodedError("state", "the image is closed");
 				for (const c of [...missing]) if (this.#copy(c, off, views)) missing.delete(c);
 				if (!missing.size) return;
@@ -283,7 +305,7 @@ export class CachedImage implements BlockBase {
 		if (this.store.ready(c)) return true;
 		if (!this.store.load(c)) return false;
 		if (this.store.ready(c)) return true;
-		const right = await chunkIsRight(this.#hashes!, c, this.codec.raw.slice(0, this.store.length(c)));
+		const right = await this.#inTime(chunkIsRight(this.#hashes!, c, this.codec.raw.slice(0, this.store.length(c))), 0);
 		if (this.#closed) return false;
 		if (right) this.store.confirm(c);
 		else this.store.forget(c);
@@ -345,21 +367,8 @@ export class CachedImage implements BlockBase {
 	}
 
 	/** `p`, or an error when it takes longer than `ms` (0: no limit), or when the image is closed. */
-	async #inTime<T>(p: Promise<T>, ms = this.#waitMs): Promise<T> {
-		const { signal } = this.#end;
-		let end!: () => void, t: ReturnType<typeof setTimeout> | undefined;
-		const stop = new Promise<never>((_, no) => {
-			end = () => no(new CodedError("state", "the image is closed"));
-			if (ms) t = setTimeout(() => no(new CodedError("content-offline", `no byte in ${ms} ms`)), ms);
-			signal.addEventListener("abort", end);
-			if (signal.aborted) end();
-		});
-		try {
-			return await Promise.race([p, stop]);
-		} finally {
-			clearTimeout(t);
-			signal.removeEventListener("abort", end);
-		}
+	#inTime<T>(p: Promise<T>, ms = this.#waitMs): Promise<T> {
+		return untilClosed(p, this.#end.signal, ms);
 	}
 
 	/** The guest waits for these chunks now. */
@@ -387,9 +396,11 @@ export class CachedImage implements BlockBase {
 		for (let c = c0; c < c1; c++) if (this.#wanted(c)) this.#pending.set(c, new Promise((r) => done.set(c, r)));
 		const settle = (c: number) => {
 			this.ram.unpin(c);
+			if (!this.#closed && this.#idle === undefined) this.#used();
 			this.#pending.delete(c);
 			done.get(c)?.();
 			done.delete(c);
+			for (const w of this.#waiting) if (w.missing.has(c) || !w.missing.size) w.wake?.();
 		};
 		const start = c0 * CHUNK, stop = Math.min(this.size, c1 * CHUNK);
 		let body: Promise<ReadableStream<Uint8Array>> | undefined, reader: BodyReader | undefined;
@@ -399,6 +410,7 @@ export class CachedImage implements BlockBase {
 		await this.#turn(c0, c1);
 		try {
 			if (this.#closed) throw new CodedError("state", "the image is closed");
+			this.#used();
 			this.#n.requests++;
 			body = this.#source.read(start, stop, { priority, signal: AbortSignal.any([this.#end.signal, mine.signal]) });
 			reader = new BodyReader(await this.#inTime(body));
@@ -464,11 +476,9 @@ export class CachedImage implements BlockBase {
 		this.#idle = undefined;
 		if (this.#closed) return;
 		const left = this.#lastRead + this.#idleMs - performance.now();
-		if (left > 0 || this.busy || !this.ram.shrink()) {
-			this.#idle = setTimeout(() => this.#onIdle(), Math.max(200, left));
-			return;
-		}
-		this.store.flush();
+		if (left > 0) this.#idle = setTimeout(() => this.#onIdle(), Math.ceil(left));
+		// A pinned slot gets another idle timer when its request releases it.
+		else if (this.ram.shrink()) void this.store.finish();
 	}
 
 	close(): void {

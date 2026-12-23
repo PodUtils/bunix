@@ -19,11 +19,13 @@ const TURNS = 5;
  * guest has all of its time again.
  */
 export async function proofOf<T>(host: Host, m: Machine, answer: Promise<T>): Promise<T> {
-	let left = TURNS, stop = () => {};
+	let left = TURNS, last = m.stats?.image?.lastMiss ?? 0, stop = () => {};
 	const silent = new Promise<never>((_, no) => {
 		stop = host.every(PROVE / TURNS, () => {
-			if (m.stats?.image?.stuckMs) left = TURNS;
+			const image = m.stats?.image, miss = image?.lastMiss ?? 0;
+			if (image?.stuckMs || miss > last) left = TURNS;
 			else if (!--left) no(new CodedError("guest-silent", `no answer in ${PROVE} ms`));
+			last = miss;
 		});
 	});
 	try {
@@ -44,12 +46,15 @@ export function restOf(host: Host, m: Machine, here: () => boolean, log: (line: 
 	const go = async () => {
 		if (on || !here()) return;
 		on = true;
-		await m.fetchRest().catch((e) => {
+		try {
+			await m.fetchRest();
+			stop();
+		} catch (e) {
 			on = false;
 			log(`the rest of the image: ${faultOf(e).detail}`);
-		});
+		}
 	};
-	const stop = host.every(REST, () => (on || !here() ? stop() : void go()));
+	const stop = host.every(REST, () => (here() ? void go() : stop()));
 	return go;
 }
 

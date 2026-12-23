@@ -14,6 +14,7 @@
 //   0 u32 slot + 1 (0: no chunk)   4 u32 length
 //   8 u64 XXH64 of the bytes      16 u64 check word
 
+import { CodedError, faultOf } from "./codes.ts";
 import type { Codec } from "./codec.ts";
 import { RAW_BYTES } from "./codec.ts";
 import { openWait, readFull, writeFull, type FileDir, type SyncFile } from "./files.ts";
@@ -40,6 +41,8 @@ interface Head extends ImageId {
 	layout: string;
 	/** All chunks were compared with their hashes, and they are durable. */
 	complete?: boolean;
+	/** The names of the data and index files also survived the directory sync. */
+	names?: boolean;
 	/** The list of the publisher that all chunks were compared with (ChunkStore.by). */
 	by?: string;
 }
@@ -75,7 +78,14 @@ export class ChunkStore {
 	/** Shows a later writer that this store is in use. */
 	#reads: SyncFile | null = null;
 
-	private constructor(codec: Codec, data: SyncFile, index: SyncFile, owner: SyncFile | null) {
+	#dir: FileDir;
+	#closed = false;
+	#names: boolean;
+	#sync?: Promise<void>;
+
+	private constructor(dir: FileDir, codec: Codec, data: SyncFile, index: SyncFile, owner: SyncFile | null) {
+		this.#dir = dir;
+		this.#names = !dir.syncNames;
 		this.codec = codec;
 		this.#owner = owner;
 		this.#data = data;
@@ -105,18 +115,20 @@ export class ChunkStore {
 			if (alone ?? reads) open.push((alone ?? reads)!);
 			const index = await dir.open("index", true, true), at = open.push(index);
 			open.push(await dir.open("chunks", true, true));
-			const s = new ChunkStore(codec, open[at]!, index, owner);
+			const s = new ChunkStore(dir, codec, open[at]!, index, owner);
 			s.by = by;
 			s.#load();
 			if (id && (s.id?.sha256 !== id.sha256 || s.id.size !== id.size)) {
-				if (owner && !alone && s.id) {
+				if (owner && !alone) {
 					owner.close();
 					owner = s.#owner = null;
 				}
-				s.reset(id);
+				s.#reset(id);
 			}
 			alone?.close();
-			s.#reads = reads ??= await openWait(dir, "readers", undefined, true);
+			// The owner lock already excludes another writer.
+			if (owner) reads?.close();
+			else s.#reads = reads ?? await openWait(dir, "readers", undefined, true);
 			return s;
 		} catch (e) {
 			for (const f of open) f.close();
@@ -127,6 +139,28 @@ export class ChunkStore {
 	/** This worker can add chunks. */
 	get writes(): boolean {
 		return this.#owner !== null;
+	}
+
+	/** Take over from a writer that left. Its last entries decide which slots are free. */
+	async claim(): Promise<boolean> {
+		if (this.#closed || this.#owner) return false;
+		const owner = await this.#dir.open("owner", true).catch((e: unknown) => {
+			if ((e as Error)?.name !== "DiskInUseError") throw e;
+			return null;
+		});
+		if (!owner) return false;
+		try {
+			if (this.#closed) return false;
+			const head = this.#readHead();
+			if (!head || head.epoch !== this.#head?.epoch) return false;
+			this.#load(head);
+			this.#reads?.close();
+			this.#reads = null;
+			this.#owner = owner;
+			return true;
+		} finally {
+			if (this.#owner !== owner) owner.close();
+		}
 	}
 
 	/** The image that the chunks belong to, or null for an empty store. */
@@ -144,7 +178,7 @@ export class ChunkStore {
 	 * says it, after all chunks were compared or written, and were flushed.
 	 */
 	get complete(): boolean {
-		return this.chunks > 0 && this.count === this.chunks && (this.#head!.complete === true && this.trusted || !this.#owner && this.#sure === this.chunks);
+		return this.chunks > 0 && this.count === this.chunks && this.#head!.complete === true && (!this.#dir.syncNames || this.#head!.names === true) && (this.trusted || !this.#owner && this.#sure === this.chunks);
 	}
 
 	/** Names the list of hashes that the publisher gives for the image, or "" without one. */
@@ -160,7 +194,7 @@ export class ChunkStore {
 		return this.#next * CHUNK;
 	}
 
-	#load(): void {
+	#readHead(): Head | null {
 		let best: Head | null = null;
 		const buf = new Uint8Array(SLOT);
 		for (const at of [0, SLOT]) {
@@ -168,6 +202,10 @@ export class ChunkStore {
 			const h = this.#decodeHead(buf);
 			if (h && (!best || h.seq > best.seq)) best = h;
 		}
+		return best;
+	}
+
+	#load(best = this.#readHead()): void {
 		this.#head = best;
 		if (!best) return;
 		const n = Math.ceil(best.size / CHUNK);
@@ -187,7 +225,8 @@ export class ChunkStore {
 		}
 		for (let s = 0; s < this.#next; s++) if (!used.has(s)) this.#free.push(s);
 		// After a power cut the data file can be shorter, or a new one.
-		if (short) this.#head = { ...best, complete: false };
+		if (short) this.#head = { ...best, complete: false, names: false };
+		this.#names = !this.#dir.syncNames || !short && best.names === true;
 	}
 
 	/** Use entry `e` of the index for chunk `c`, if it is one of this fill of the store. */
@@ -235,7 +274,22 @@ export class ChunkStore {
 	}
 
 	/** Empty the store and give it to image `id`. The files stay. Without the right to write, the store is empty only here. */
-	reset(id: ImageId): void {
+	async reset(id: ImageId): Promise<void> {
+		if (this.#closed) throw new CodedError("state", "the image is closed");
+		if (!this.#owner) return this.#reset(id);
+		const alone = await this.#dir.open("readers", true).catch((e: unknown) => {
+			if ((e as Error)?.name === "DiskInUseError") throw new CodedError("disk-in-use", "another machine reads this image");
+			throw e;
+		});
+		try {
+			if (this.#closed) throw new CodedError("state", "the image is closed");
+			this.#reset(id);
+		} finally {
+			alone.close();
+		}
+	}
+
+	#reset(id: ImageId): void {
 		const epoch = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
 		const head: Head = { sha256: id.sha256, size: id.size, seq: this.#head?.seq ?? 0, epoch, layout: LAYOUT, by: this.by };
 		this.#alloc(Math.ceil(id.size / CHUNK));
@@ -353,15 +407,43 @@ export class ChunkStore {
 		}
 	}
 
+	/** Finish the offline copy. A data flush alone cannot keep a newly created file's name. */
+	async finish(required = false): Promise<boolean> {
+		try {
+			if (this.#closed) throw new CodedError("state", "the image is closed");
+			if (this.#owner && !this.#names && this.chunks && this.#sure === this.chunks) {
+				this.#sync ??= this.#dir.syncNames!().finally(() => { this.#sync = undefined; });
+				await this.#sync;
+				if (this.#closed) throw new CodedError("state", "the image is closed");
+				this.#names = true;
+			}
+			this.#flush();
+			if (required && !this.complete) throw new CodedError(this.#owner ? "disk-failed" : "disk-in-use", "the image has no durable completion record");
+			return this.complete;
+		} catch (e) {
+			if (!required) return false;
+			const { code, detail } = faultOf(e);
+			throw new CodedError(code === "unknown" ? "disk-failed" : code, detail, { cause: e });
+		}
+	}
+
 	#flush(): void {
-		const all = !!this.#owner && this.chunks > 0 && this.#sure === this.chunks && !(this.#head!.complete && this.trusted);
+		if (!this.#owner) {
+			// A reader sees new entries before the writer has flushed the data.
+			if (this.chunks && this.#sure === this.chunks && !this.complete) {
+				const head = this.#readHead();
+				if (head && head.epoch === this.#head?.epoch) this.#head = head;
+			}
+			return;
+		}
+		const all = this.#names && this.chunks > 0 && this.#sure === this.chunks && !this.complete;
 		// Chunks of an earlier worker can be in the cache of the system only, so "complete" needs a flush in any case.
 		if (this.#dirty || all) {
 			this.#data.flush();
 			this.#index.flush();
 			this.#dirty = false;
 		}
-		if (all) this.#writeHead({ ...this.#head!, complete: true, by: this.by });
+		if (all) this.#writeHead({ ...this.#head!, complete: true, names: true, by: this.by });
 	}
 
 	/** Somebody made room on the drive. */
@@ -394,6 +476,8 @@ export class ChunkStore {
 	}
 
 	close(): void {
+		if (this.#closed) return;
+		this.#closed = true;
 		this.#data.close();
 		this.#index.close();
 		this.#reads?.close();

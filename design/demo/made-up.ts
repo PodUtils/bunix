@@ -16,7 +16,7 @@ const feature = (group: Feature["group"], mb: number, needs: string[] = [], reco
 const kernel = put("kernel", 5), runtime = put("runtime", .5);
 const system = (title: string, version: string, mb: number, features: Record<string, Feature>): System => ({
 	title, version, family: "linux", guest: { cpu: "aarch64", page: 4096 }, kernel, variant: { width: 32, smp: false }, image: put("image", mb), golden: null, packs: [], runtime, protocol: 1, restoreAbi: "", packAbi: "none",
-	desktop: { part: put("desktop", .3), module: "x", memoryMiB: 1024 }, disks: ["base", "changes"], abilities: ["save"], features, agent: { path: "/x", version: 2, limits: {} }, cmdline: "", cpus: 1, memoryMiB: 384, diskGiB: 32, firstBytes: 1,
+	desktop: { part: put("desktop", .3), module: "x", worker: "x", memoryMiB: 1024 }, disks: ["base", "changes"], abilities: ["save"], features, agent: { path: "/x", version: 2, limits: {} }, cmdline: "", cpus: 1, memoryMiB: 384, diskGiB: 32, firstBytes: 1,
 });
 const all = {
 	desktop: feature("daily", 48, [], true), browser: feature("daily", 62, ["desktop"], true), office: feature("daily", 148, ["desktop"]), media: feature("daily", 71, ["desktop"]),
@@ -29,7 +29,7 @@ export const release: Release = {
 };
 const tag = fullTag(navigator.language);
 export const pc: Pc = {
-	browser: "Edge 159", os: "Windows", memoryGiB: 4, free: 61e9, here: new Map(), rate: 3.1e6, slow: 1, saver: false, languages: navigator.languages, warnings: [],
+	browser: "Edge 159", os: "Windows", memoryGiB: 4, free: 61e9, here: new Map(), net: "", rate: 3.1e6, slow: 1, saver: false, languages: navigator.languages, warnings: [],
 	settings: { name: "", title: "", language: tag, keyboard: guessKeyboard(tag, null), zone: zones().own, memoryMiB: null, diskGiB: null },
 };
 

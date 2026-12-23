@@ -19,7 +19,7 @@ test("what a machine or the page needs stays, and only the rest goes", async () 
 	const store = await root.getDirectoryHandle("c", { create: true });
 	for (const d of [old.release.systems.test!.image, "f".repeat(64)]) await store.getDirectoryHandle(d, { create: true });
 	const needed = new Set([now.name, ...Object.keys(now.release.parts)]), gone = await c.collect(async () => needed);
-	assert.deepEqual(gone.sort(), [old.name, old.release.systems.test!.kernel, "f".repeat(64)].sort());
+	assert.deepEqual(gone!.sort(), [old.name, old.release.systems.test!.kernel, "f".repeat(64)].sort());
 	// Both packs of the build are still here (the old page kept only the last one).
 	for (const d of now.release.systems.test!.packs) assert.ok(await c.has(part(now.release, d)));
 	assert.deepEqual([...store.dirs.keys()], [now.release.systems.test!.image]);

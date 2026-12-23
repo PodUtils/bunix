@@ -7,7 +7,7 @@
 // all entries before the last flush are there, the FUA entries up to n are
 // there, and of the other entries up to the next flush any part is there.
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { appendFileSync, closeSync, existsSync, ftruncateSync, mkdirSync, openSync, readFileSync, readSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 
@@ -205,14 +205,28 @@ export class WriteLog {
 	}
 }
 
-/** Mount an image (the file system repairs itself from its journal) while fn runs. */
+/** Images whose file system did not mount before a repair. */
+export let repaired = 0;
+
+/**
+ * Mount an image (the file system repairs itself from its journal) while fn
+ * runs. A cut can also tear the superblock of ext4, which has two sectors and
+ * no journal. Then a system runs e2fsck when it starts, and so does this.
+ */
 export async function withImage<T>(dir: string, file: string, fn: (mountPoint: string) => Promise<T>): Promise<T> {
 	mkdirSync(dir, { recursive: true });
 	const made = new Made(join(dir, "undo.sh"));
 	try {
 		const dev = sudo("losetup", "--find", "--show", file);
 		made.add("losetup", "-d", dev);
-		sudo("mount", dev, dir + "/mnt");
+		try {
+			sudo("mount", dev, dir + "/mnt");
+		} catch {
+			const r = spawnSync("sudo", ["-n", "e2fsck", "-fy", dev], { encoding: "utf8" });
+			if (r.status! > 1) throw new Error(`e2fsck: ${r.status} ${r.stdout}`);
+			repaired++;
+			sudo("mount", dev, dir + "/mnt");
+		}
 		made.add("umount", dir + "/mnt");
 		return await fn(dir + "/mnt");
 	} finally {

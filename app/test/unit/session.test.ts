@@ -119,7 +119,7 @@ test("a restart of the page starts again, a power off does not", async () => {
 test("a new release that waited while the machine was erased or moved is not written any more", async () => {
 	for (const erase of [true, false]) {
 		const { release: next } = await release({ kernel: "kernel 2" }), w = await world({ newest: next }), hold = w.s.o.content.hold.bind(w.s.o.content);
-		let go: () => void = () => {};
+		let go: (() => void) | null = null;
 		w.s.o.content.hold = async (fn) => {
 			await new Promise<void>((r) => (go = r));
 			return hold(fn);
@@ -127,14 +127,15 @@ test("a new release that waited while the machine was erased or moved is not wri
 		await w.s.start();
 		await settle();
 		w.made[0]!.end("halt", 0);
-		await settle();
+		// On a slow machine the write can need more turns until it waits here.
+		for (let i = 0; !go && i < 1000; i++) await settle();
 		let ended = false;
 		const end = w.s.end().then(() => (ended = true));
 		await settle();
 		assert.equal(ended, false, "the end waits for the write");
 		const before = await w.record();
 		if (erase) await w.machines.remove(before.id);
-		go();
+		(go as (() => void) | null)!();
 		await end;
 		assert.deepEqual(await w.machines.get(before.id), erase ? null : before);
 		assert.equal((await w.machines.list()).length, erase ? 0 : 1);

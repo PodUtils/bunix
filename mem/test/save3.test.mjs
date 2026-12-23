@@ -135,3 +135,25 @@ test("an unchecked intervening writer cannot inherit a list", async () => {
     checked.close();
   }
 });
+
+test("without safe names no save goes over an older one", async () => {
+  const dir = directory();
+  let good = false;
+  dir.syncNames = async () => { if (!good) throw Error("name sync failed"); };
+  // Each session starts without the hashes of the pages, so it saves all of them, in the other file.
+  const save = async (value) => {
+    const snap = await SnapFile.open(dir, codec());
+    try {
+      return await snap.save(new Uint8Array(PAGE).fill(value), undefined, { value });
+    } finally {
+      snap.close();
+    }
+  };
+  assert.equal((await save(1)).named, false);
+  assert.equal((await save(2)).named, false);
+  const files = () => ["snapshot", "snapshot-2"].map((n) => dir.files.get(n).bytes.slice()), was = files();
+  await assert.rejects(save(3), /not safe/);
+  assert.deepEqual(files(), was);
+  good = true;
+  assert.equal((await save(3)).named, true);
+});

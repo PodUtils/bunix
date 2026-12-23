@@ -4,20 +4,20 @@
 // memory, the screen, the settings, the network address and the release that
 // it was made with.
 //
-//   machines/ID/machine.json    the record below
-//   machines/ID/setup.json      the same record, while setup makes the machine (setup/state.ts)
-//   machines/ID/release-HASH.json   a release that the record names
-//   machines/ID/disks/          disk/
-//   machines/ID/ram/            the saved memory, with the text of the terminal (mem/)
+//   machines-2/ID/machine.json    the record below
+//   machines-2/ID/release-HASH.json   a release that the record names
+//   machines-2/ID/disks/          disk/
+//   machines-2/ID/ram/            the saved memory, with the text of the terminal (mem/)
+//
+// Machines of the first public versions are in machines/ (versions.ts).
 //
 // The files are beside the disks, in their storage bucket (disk/, place.ts). A machine is there when
-// its record says "ready". One that setup makes is not there for the user yet, but nothing of it is
-// lost. Its record has another name, because an older page of this site removes each machine whose
-// machine.json says something else than "ready". Any other directory is work that was cut, and it is
-// removed.
+// its record says "ready". One that setup makes has `setup` in its record: it is not there for the
+// user yet, but nothing of it is lost (setup/state.ts). Any other directory is work that was cut, and
+// it is removed.
 
 import { newId, type DiskRef } from "../../disk/src/machine.ts";
-import { CodedError, faultOf, type Code } from "../../mem/src/codes.ts";
+import { CodedError, type Code } from "../../mem/src/codes.ts";
 import type { SetupRecord } from "./setup/state.ts";
 import { digestOf, isDigest, parseRelease, type Digest, type Release } from "./release.ts";
 
@@ -59,13 +59,12 @@ export interface MachineRecord {
 }
 
 type Which = "release" | "previous";
-const releaseFile = (d: Digest): string => `release-${d}.json`, OLD_NAMES = ["release.json", "previous.json"];
+const releaseFile = (d: Digest): string => `release-${d}.json`;
 type Dir = FileSystemDirectoryHandle;
 type Listed = Dir & { keys(): AsyncIterable<string> };
 
-const TOP = "machines", RECORD = "machine.json", SETUP = "setup.json";
-/** Older pages of the site read the same records, for machines that only they can run. One record with another number, or with another state than theirs, makes them blind for all. */
-const FORMAT = 1;
+/** Also in disk/src/place.ts. Older versions of the page have another place (versions.ts). */
+const TOP = "machines-2", RECORD = "machine.json", FORMAT = 1;
 /** The wait for a change by another tab. Longer: that tab stands still. */
 const CHANGE_MS = 20_000;
 export const diskRef = (id: MachineId): DiskRef => ({ machine: id });
@@ -136,7 +135,7 @@ export class Machines {
 
 	async get(id: MachineId): Promise<MachineRecord | null> {
 		const text = await this.#read(id, RECORD);
-		if (text === null) return this.#setup(id);
+		if (text === null) return null;
 		// A power cut can leave an empty file. Its disk is still there, so this is no cut work that anybody may remove.
 		if (!text) throw Object.assign(new Error(`machine ${id}: an empty record`), { code: "disk-damaged", detail: "the record of the machine is empty", machine: id });
 		let r: MachineRecord;
@@ -145,27 +144,14 @@ export class Machines {
 		} catch {
 			throw Object.assign(new Error(`machine ${id}: a damaged record`), { code: "disk-damaged", detail: "the record of the machine is damaged", machine: id });
 		}
-		// The first test version had no numbers of the visits, and other names for the files of the releases (#text).
-		r.visits ??= { resumed: 0, started: 0 };
 		const fault = (code: Code) => Object.assign(new Error(`machine ${id}: format ${r.format}`), { code, detail: `the record has the format ${r.format}`, machine: id });
 		if (r.format !== FORMAT) throw fault("disk-unsupported");
 		return r;
 	}
 
-	/** The record of a machine that setup makes. Null: there is none, or a power cut damaged it. Then nothing of the user is in the machine, and sweep() removes it. */
-	async #setup(id: MachineId): Promise<MachineRecord | null> {
-		try {
-			const r = JSON.parse(await this.#read(id, SETUP) ?? "null") as MachineRecord | null;
-			return r?.setup ? r : null;
-		} catch (e) {
-			if (e instanceof SyntaxError) return null;
-			throw e;
-		}
-	}
-
 	/** Write the record as it is. Only for this class and its tests: all others use change(). */
 	async save(r: MachineRecord, create = false): Promise<void> {
-		await this.#write(r.id, r.setup ? SETUP : RECORD, JSON.stringify(r), create);
+		await this.#write(r.id, RECORD, JSON.stringify(r), create);
 	}
 
 	/**
@@ -202,15 +188,8 @@ export class Machines {
 			if (file) await this.#write(r.id, file.name, file.text);
 			const next = { ...now, ...change }, dir = await this.#dir(r.id), named = [next.release, next.previous].filter((d) => d !== null), have = new Set<string>();
 			for await (const n of (dir as Listed).keys()) have.add(n);
-			// The first test version had them under other names.
-			for (const d of named) if (!have.has(releaseFile(d))) {
-				const text = await this.#text(r.id, d);
-				if (text) await this.#write(r.id, releaseFile(d), text);
-			}
 			await this.save(next);
-			// The machine is ready, and from now on machine.json counts.
-			if (!next.setup && have.has(SETUP)) await dir.removeEntry(SETUP).catch(() => {});
-			for (const n of have) if ((n.startsWith("release-") || OLD_NAMES.includes(n)) && !named.some((d) => n === releaseFile(d))) await dir.removeEntry(n).catch(() => {});
+			for (const n of have) if (n.startsWith("release-") && !named.some((d) => n === releaseFile(d))) await dir.removeEntry(n).catch(() => {});
 			return next;
 		});
 	}
@@ -271,18 +250,10 @@ export class Machines {
 		return r;
 	}
 
-	/** The text of the release `d`. Null: the file is not there, or a power cut damaged it. */
-	async #text(id: MachineId, d: Digest): Promise<string | null> {
-		for (const n of [releaseFile(d), ...OLD_NAMES]) {
-			const text = await this.#read(id, n);
-			if (text && await digestOf(new TextEncoder().encode(text)) === d) return text;
-		}
-		return null;
-	}
-
+	/** Null: the file is not there, or a power cut damaged it. */
 	async release(id: MachineId, which: Which = "release"): Promise<Release | null> {
-		const d = (await this.get(id))?.[which], text = d ? await this.#text(id, d) : null;
-		return text ? parseRelease(text) : null;
+		const d = (await this.get(id))?.[which], text = d ? await this.#read(id, releaseFile(d)) : null;
+		return text && await digestOf(new TextEncoder().encode(text)) === d ? parseRelease(text) : null;
 	}
 
 	/**
@@ -346,15 +317,16 @@ export class Machines {
 				if (setup && now?.state === "ready") throw new CodedError("state", "setup has ended, and the machine is ready");
 				if (now?.state !== "ready" && !now?.setup) return;
 				await this.save({ ...now, state: "gone" }).catch(async (e) => {
-					// The drive is full. To take the record away needs no room, and an empty one says the same as "gone": sweep() goes on after a cut.
-					if (now.setup) return dir.removeEntry(SETUP).then(() => this.#write(id, SETUP, "")).catch((x) => { if (!missing(x) && faultOf(x).code !== "disk-full") throw e; });
-					// The saved memory makes the space: a machine can lose it and still start.
-					await dir.removeEntry("ram", { recursive: true }).catch(() => { throw e; });
+					// The drive is full. The saved memory makes the space: a machine can lose it and still start.
+					const ram = await dir.removeEntry("ram", { recursive: true }).then(() => true, () => false);
+					// A setup can be without it yet, but it gets the file of its release from the site again.
+					if (now.setup) await dir.removeEntry(releaseFile(now.release)).catch(() => {});
+					else if (!ram) throw e;
 					await this.save({ ...now, state: "gone" });
 				});
 			});
 			await this.onRemove(id);
-			for await (const n of dir.keys()) if (n !== RECORD && n !== SETUP) await dir.removeEntry(n, { recursive: true });
+			for await (const n of dir.keys()) if (n !== RECORD) await dir.removeEntry(n, { recursive: true });
 			await top.removeEntry(id, { recursive: true });
 		} catch (e) {
 			if (!missing(e)) throw e;
@@ -374,8 +346,8 @@ export class Machines {
 	 */
 	async sweep(free: (id: MachineId, work: () => Promise<void>) => Promise<unknown>, bad: (id: MachineId, e: unknown) => void = () => {}): Promise<void> {
 		const cut = async (id: MachineId) => {
-			const r = await this.get(id).catch(() => undefined);
-			return r?.state === "gone" || r?.state === "making" && !r.setup || r === null && await this.#read(id, SETUP) !== null;
+			const r = await this.get(id).catch(() => null);
+			return r?.state === "gone" || r?.state === "making" && !r.setup;
 		};
 		for (const id of await this.#ids()) if (await cut(id)) await free(id, async () => {
 			if (await cut(id)) await this.remove(id);

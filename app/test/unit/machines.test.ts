@@ -21,7 +21,7 @@ test("two machines share no place, no lock and no network address", async () => 
 test("a machine is there only when it was ready once, and a cut creation is removed", async () => {
 	const root = new MemDir(), m = new Machines(asRoot(root)), { release: r } = await release(), gone: string[] = [];
 	m.onRemove = async (id) => void gone.push(id);
-	const top = async () => root.dirs.get("machines")!;
+	const top = async () => root.dirs.get("machines-2")!;
 	const a = await m.create({ release: r, system: "test" }), b = await m.create({ release: r, system: "test" }), busy = await m.create({ release: r, system: "test" });
 	assert.deepEqual(await m.list(), []);
 	await m.proven(a, false, started);
@@ -45,23 +45,7 @@ test("a removal that was cut goes on at the next visit", async () => {
 	assert.deepEqual(await m.list(), []);
 	m.onRemove = async () => {};
 	await m.sweep(free);
-	assert.equal(root.dirs.get("machines")!.dirs.size, 0);
-});
-
-test("a machine of the first test version is there with all that it needs, also in the middle of a trial, and gets the names of now", async () => {
-	const root = new MemDir(), m = new Machines(asRoot(root)), one = await release(), two = await release({ kernel: "kernel 2" }), id = "e".repeat(32);
-	const dir = await (await root.getDirectoryHandle("machines", { create: true })).getDirectoryHandle(id, { create: true }), text = (o: object) => new TextEncoder().encode(JSON.stringify(o));
-	dir.files.set("release.json", text(two.release));
-	dir.files.set("previous.json", text(one.release));
-	dir.files.set("machine.json", text({ format: 1, id, state: "ready", created: 1, used: 2, mac: "52:54:00:00:00:01", parent: null, system: "test", release: two.name, previous: one.name, refused: null, memoryMiB: null, started: null }));
-	const [r] = await m.list();
-	assert.deepEqual([r!.id, r!.format, r!.visits], [id, 1, { resumed: 0, started: 0 }]);
-	assert.ok((await m.needs()).has(two.release.systems.test!.kernel));
-	assert.equal((await m.startWith(id, async () => { throw new Error("no site"); })).release.title, "kernel 2");
-	const back = (await m.goBack((await m.enter(id))!))!;
-	assert.deepEqual([back.release, (await m.release(id))?.title], [one.name, "kernel 1"]);
-	assert.deepEqual([...dir.files.keys()].sort(), ["machine.json", `release-${one.name}.json`].sort());
-	assert.equal(JSON.parse(new TextDecoder().decode(dir.files.get("machine.json")!)).format, 1);
+	assert.equal(root.dirs.get("machines-2")!.dirs.size, 0);
 });
 
 test("a new release is proven, or the old one comes back and the new one is not tried again", async () => {
@@ -93,7 +77,7 @@ test("a browser that cannot read its files is not an empty browser", async () =>
 	await assert.rejects(m.needs(), /broken/);
 	// A record whose release is gone: nobody knows what it needs, so nothing may be removed.
 	const dir = new MemDir(), lost = new Machines(asRoot(dir)), rec = await lost.create({ release: (await release()).release, system: "test" });
-	dir.dirs.get("machines")!.dirs.get(rec.id)!.files.delete(`release-${rec.release}.json`);
+	dir.dirs.get("machines-2")!.dirs.get(rec.id)!.files.delete(`release-${rec.release}.json`);
 	await assert.rejects(lost.needs(), /missing/);
 	assert.deepEqual(await new Machines(asRoot(new MemDir())).list(), []);
 });
@@ -103,7 +87,7 @@ test("a record of a newer page is not read as an old one", async () => {
 	await m.save({ ...a, format: 2 as 1 });
 	await assert.rejects(m.list(), { code: "disk-unsupported" });
 	await m.sweep(free).catch(() => {});
-	assert.equal(d.dirs.get("machines")!.dirs.size, 1, "and it is not removed");
+	assert.equal(d.dirs.get("machines-2")!.dirs.size, 1, "and it is not removed");
 });
 
 test("a disk says which image it lies on, or that it is not ours", () => {
@@ -114,7 +98,7 @@ test("a disk says which image it lies on, or that it is not ours", () => {
 test("a cut at any write of a new release leaves the old one, or a trial that knows the way back", async () => {
 	for (const cut of ["release-", "machine.json"]) {
 		const d = new MemDir(), m = new Machines(asRoot(d)), one = await release(), two = await release({ kernel: "kernel 2" });
-		const a = await m.proven(await m.create({ release: one.release, system: "test" }), false, started), dir = d.dirs.get("machines")!.dirs.get(a.id)!, open = dir.getFileHandle.bind(dir);
+		const a = await m.proven(await m.create({ release: one.release, system: "test" }), false, started), dir = d.dirs.get("machines-2")!.dirs.get(a.id)!, open = dir.getFileHandle.bind(dir);
 		dir.getFileHandle = async (n, o) => {
 			if (o?.create && n.startsWith(cut)) throw Object.assign(new Error("full"), { name: "QuotaExceededError" });
 			return open(n, o);
@@ -146,7 +130,7 @@ function fill(d: MemDir, full: () => boolean): void {
 
 test("a full drive: cut work is removed without a new file, one that cannot be removed does not hold up the others, and the user can erase a machine", async () => {
 	const root = new MemDir(), m = new Machines(asRoot(root)), { release: r } = await release(), make = () => m.create({ release: r, system: "test" });
-	const cut = await make(), gone = await make(), stuck = await make(), ready = await m.proven(await make(), false, started), dirs = root.dirs.get("machines")!.dirs;
+	const cut = await make(), gone = await make(), stuck = await make(), ready = await m.proven(await make(), false, started), dirs = root.dirs.get("machines-2")!.dirs;
 	await m.save({ ...gone, state: "gone" });
 	for (const d of dirs.values()) fill(d, () => !dirs.get(ready.id) || dirs.get(ready.id)!.dirs.has("ram"));
 	await dirs.get(ready.id)!.getDirectoryHandle("ram", { create: true });
@@ -160,7 +144,7 @@ test("a full drive: cut work is removed without a new file, one that cannot be r
 
 test("a power cut that takes the file of a new release: the old one starts, and the new one is tried again", async () => {
 	const root = new MemDir(), m = new Machines(asRoot(root)), one = await release(), two = await release({ kernel: "kernel 2" }), none = async () => { throw new Error("no site"); };
-	const a = await m.tryRelease(await m.proven(await m.create({ release: one.release, system: "test" }), false, started), two.release), files = root.dirs.get("machines")!.dirs.get(a.id)!.files;
+	const a = await m.tryRelease(await m.proven(await m.create({ release: one.release, system: "test" }), false, started), two.release), files = root.dirs.get("machines-2")!.dirs.get(a.id)!.files;
 	assert.equal((await m.startWith(a.id, none)).release.title, "kernel 2");
 	// A file with the right name and other bytes is as good as none.
 	files.set(`release-${two.name}.json`, new TextEncoder().encode("{}"));
@@ -180,7 +164,7 @@ test("nothing writes to a machine that was erased", async () => {
 	const a = await m.proven(await m.create({ release: one.release, system: "test" }), false, started);
 	await m.remove(a.id);
 	for (const late of [() => m.save(a), () => m.tryRelease(a, two.release), () => m.proven(a, true, started), () => m.made(a)]) await assert.rejects(late);
-	assert.equal(root.dirs.get("machines")!.dirs.size, 0);
+	assert.equal(root.dirs.get("machines-2")!.dirs.size, 0);
 	assert.deepEqual(await m.list(), []);
 });
 
@@ -190,7 +174,7 @@ test("a tab that lost its machine while it stood still changes and deletes nothi
 	const [m, other] = ["a", "b"].map((n) => new Machines(asRoot(root), undefined, async () => owner === n)) as [Machines, Machines];
 	const made = await m.proven(await m.create({ release: one.release, system: "test" }), false, started), a = (await m.enter(made.id))!;
 	// The other tab takes the lock in the middle of a change: the change ends first, and the next owner has it.
-	const dir = root.dirs.get("machines")!.dirs.get(a.id)!, open = dir.getFileHandle.bind(dir);
+	const dir = root.dirs.get("machines-2")!.dirs.get(a.id)!, open = dir.getFileHandle.bind(dir);
 	dir.getFileHandle = async (n, o) => {
 		if (o?.create) owner = "b";
 		await new Promise((r) => setTimeout(r, 5));
@@ -211,30 +195,30 @@ test("a tab that lost its machine while it stood still changes and deletes nothi
 
 test("a full drive does not keep the user out of a machine", async () => {
 	const root = new MemDir(), m = new Machines(asRoot(root)), one = await release(), a = await m.proven(await m.create({ release: one.release, system: "test" }), false, started);
-	fill(root.dirs.get("machines")!.dirs.get(a.id)!, () => true);
+	fill(root.dirs.get("machines-2")!.dirs.get(a.id)!, () => true);
 	assert.deepEqual(await m.enter(a.id), a);
 	assert.equal((await m.startWith(a.id, async () => { throw new Error("no site"); })).release.title, "kernel 1");
 });
 
 test("a machine whose record cannot be read goes only if the user knows it", async () => {
-	const root = new MemDir(), m = new Machines(asRoot(root)), a = await m.proven(await m.create({ release: (await release()).release, system: "test" }), false, started), { files } = root.dirs.get("machines")!.dirs.get(a.id)!;
+	const root = new MemDir(), m = new Machines(asRoot(root)), a = await m.proven(await m.create({ release: (await release()).release, system: "test" }), false, started), { files } = root.dirs.get("machines-2")!.dirs.get(a.id)!;
 	files.set("machine.json", new TextEncoder().encode("{ half"));
 	await assert.rejects(m.remove(a.id));
 	await m.sweep(free);
-	assert.equal(root.dirs.get("machines")!.dirs.size, 1);
+	assert.equal(root.dirs.get("machines-2")!.dirs.size, 1);
 	await m.remove(a.id, { broken: true });
-	assert.equal(root.dirs.get("machines")!.dirs.size, 0);
+	assert.equal(root.dirs.get("machines-2")!.dirs.size, 0);
 });
 
 test("a record that a power cut emptied is not cut work, and a new machine never takes a place that is there", async () => {
-	const dir = new MemDir(), m = new Machines(asRoot(dir)), r = (await release()).release, a = await m.made(await m.create({ release: r, system: "test" })), files = dir.dirs.get("machines")!.dirs.get(a.id)!.files;
+	const dir = new MemDir(), m = new Machines(asRoot(dir)), r = (await release()).release, a = await m.made(await m.create({ release: r, system: "test" })), files = dir.dirs.get("machines-2")!.dirs.get(a.id)!.files;
 	files.set("machine.json", new Uint8Array(0));
 	const bad: string[] = [];
 	await m.create({ release: r, system: "test" });
 	await m.sweep(async (_, work) => work());
 	await assert.rejects(m.list((id) => bad.push(id)), { code: "disk-damaged" });
 	assert.deepEqual(bad, [a.id]);
-	assert.deepEqual([...dir.dirs.get("machines")!.dirs.keys()], [a.id], "only the machine that was never ready goes");
+	assert.deepEqual([...dir.dirs.get("machines-2")!.dirs.keys()], [a.id], "only the machine that was never ready goes");
 	await assert.rejects(m.create({ id: a.id, release: r, system: "test" }), { code: "state" });
 });
 
@@ -242,24 +226,12 @@ const recipe = { format: 1 as const, system: "test", features: [], settings: { n
 
 test("a setup is private until its end: it goes on, it is in no list, and one write makes the machine ready", async () => {
 	const root = new MemDir(), m = new Machines(asRoot(root)), { release: r } = await release(), made = await m.create({ release: r, system: "test", name: "bunix-test-1-dev", setup: newSetup(recipe) });
-	const files = () => [...root.dirs.get("machines")!.dirs.get(made.id)!.files.keys()].filter((n) => !n.startsWith("release-"));
 	assert.deepEqual([(await m.list()).length, (await m.unfinished()).length], [0, 1]);
-	assert.deepEqual(files(), ["setup.json"], "an older page of the site finds no machine.json, so it removes nothing");
 	await m.sweep(free);
 	const a = (await m.enter(made.id))!, b = await m.proven(await m.made(a), false, started);
 	assert.equal(b.state, "making", "a prompt does not make it ready");
 	const end = await m.finished(b);
-	assert.deepEqual([end.state, (await m.get(made.id))?.setup, (await m.list())[0]?.name, (await m.unfinished()).length, files()], ["ready", undefined, "bunix-test-1-dev", 0, ["machine.json"]]);
-});
-
-test("a cut between the last two writes of a setup leaves a machine that is ready", async () => {
-	const root = new MemDir(), m = new Machines(asRoot(root)), { release: r } = await release(), a = await m.create({ release: r, system: "test", setup: newSetup(recipe) });
-	const dir = root.dirs.get("machines")!.dirs.get(a.id)!, old = dir.files.get("setup.json")!, b = await m.finished(a);
-	dir.files.set("setup.json", old);
-	assert.deepEqual([(await m.list()).length, (await m.unfinished()).length, (await m.enter(a.id))?.state], [1, 0, "ready"]);
-	await m.sweep(free);
-	await m.proven(b, true, started);
-	assert.ok(!dir.files.has("setup.json"), "the next change takes the old record away");
+	assert.deepEqual([end.state, (await m.get(made.id))?.setup, (await m.list())[0]?.name, (await m.unfinished()).length], ["ready", undefined, "bunix-test-1-dev", 0]);
 });
 
 test("a tab that lost a setup writes nothing over the finished machine, and deletes nothing", async () => {
@@ -287,29 +259,28 @@ test("a deletion of a setup that was cut goes on, and nobody can enter it", asyn
 	m.onRemove = async () => {};
 	await m.sweep(free);
 	assert.equal(await m.get(a.id), null);
-	// A power cut left an empty record of a setup: nothing of the user is in it.
-	const b = await m.create({ release: r, system: "test", setup: newSetup(recipe) });
-	root.dirs.get("machines")!.dirs.get(b.id)!.files.set("setup.json", new Uint8Array(0));
-	await m.sweep(free);
-	assert.equal(root.dirs.get("machines")!.dirs.size, 0);
 });
 
-test("a setup that ended first is not deleted, and a full drive does not stop a deletion", async () => {
-	const root = new MemDir(), m = new Machines(asRoot(root)), { release: r } = await release(), dirs = () => root.dirs.get("machines")!.dirs, make = () => m.create({ release: r, system: "test", setup: newSetup(recipe) });
+test("a setup that ended first is not deleted, and on a full drive a deletion is whole or does not begin", async () => {
+	const root = new MemDir(), m = new Machines(asRoot(root)), { release: r } = await release(), make = () => m.create({ release: r, system: "test", setup: newSetup(recipe) });
+	const top = [...root.dirs.keys()], gone: string[] = [];
+	assert.deepEqual(top, []);
+	m.onRemove = async (id) => void gone.push(id);
 	const a = await make();
 	await m.finished(a);
 	await assert.rejects(m.remove(a.id, { setup: true }), { code: "state" });
 	assert.equal((await m.enter(a.id))?.state, "ready");
-	// The mark "gone" does not fit on the drive, and then the tab ends in the middle of the deletion.
-	const b = await make(), save = m.save;
-	m.save = async () => { throw Object.assign(new Error("full"), { name: "QuotaExceededError" }); };
-	m.onRemove = async () => { throw new Error("cut"); };
-	await assert.rejects(m.remove(b.id, { setup: true }), /cut/);
+	// The mark "gone" does not fit on the drive, also not in the place of the file of the release.
+	const b = await make(), save = m.save, full = () => Object.assign(new Error("full"), { name: "QuotaExceededError" });
+	m.save = async () => { throw full(); };
+	await assert.rejects(m.remove(b.id, { setup: true }), { name: "QuotaExceededError" });
 	m.save = save;
-	m.onRemove = async () => {};
-	assert.deepEqual([await m.enter(b.id), (await m.unfinished()).length], [null, 0], "nobody goes on with half a machine");
-	await m.sweep(free);
-	assert.deepEqual([...dirs().keys()], [a.id]);
+	assert.deepEqual([gone, (await m.enter(b.id))?.state], [[], "making"], "nothing of it is deleted, and it can go on");
+	let tries = 0;
+	m.save = async (x) => { if (!tries++) throw full(); return save.call(m, x); };
+	await m.remove(b.id, { setup: true });
+	m.save = save;
+	assert.deepEqual([gone, await m.get(b.id)], [[b.id], null]);
 	// Nobody can read the record now: nothing is deleted.
 	const c = await make(), get = m.get;
 	m.get = async () => { throw new Error("the drive does not answer"); };

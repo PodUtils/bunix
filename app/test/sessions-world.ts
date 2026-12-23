@@ -78,7 +78,7 @@ export class World {
 		const valid = () => { if (t?.cut) throw interrupted(); };
 		const change = (parts: string[], op: string) => {
 			valid();
-			if (t && parts[0] === "machines" && parts[1]) w.writer(t, parts[1], op, admin);
+			if (t && parts[0] === "machines-2" && parts[1]) w.writer(t, parts[1], op, admin);
 		};
 		return {
 			async getDirectoryHandle(name: string, o: { create?: boolean } = {}) {
@@ -131,7 +131,7 @@ export class World {
 			async removeEntry(name: string, o: { recursive?: boolean } = {}) {
 				await w.lag(); change([...path, name], "unlink");
 				await node.removeEntry(name, o);
-				if (path.length === 1 && path[0] === "machines") w.media.delete(name);
+				if (path.length === 1 && path[0] === "machines-2") w.media.delete(name);
 			},
 			async *keys() { valid(); yield* node.keys(); },
 		} as unknown as FileSystemDirectoryHandle;

@@ -354,3 +354,30 @@ test("a crash at any point never gives a wrong chunk", async () => {
 	console.log(`# ${kept} chunks were good after a crash, ${bad} were found bad`);
 	assert.ok(kept > 500 && bad > 20);
 });
+
+test("a full drive never makes the store throw, also when it writes its head", async () => {
+	const codec = new Codec(codecWasm()), id = { sha256: "f".repeat(64), size: 3 * CHUNK };
+	for (const by of ["", "list"]) {
+		const d = new MemDir(), fill = await ChunkStore.open(d, codec, { id, by: "list" });
+		codec.raw.fill(1);
+		assert.ok(fill.store(0) && fill.store(1));
+		fill.close();
+		const s = await ChunkStore.open(d, codec, { id, by });
+		assert.ok(s.load(0) && s.load(1));
+		// The last chunk: the data, the entry, two flushes, and then the head.
+		const steps: boolean[] = [];
+		for (let fuse = 0; fuse < 9; fuse++) {
+			d.fuse = fuse;
+			codec.raw.fill(1);
+			steps.push(s.store(2));
+			d.fuse = Infinity;
+			if (steps.at(-1)) break;
+			// The drive counts as full for some time.
+			s.retry();
+		}
+		assert.ok(steps.at(-1), JSON.stringify(steps));
+		s.flush();
+		assert.equal(s.complete, true);
+		s.close();
+	}
+});

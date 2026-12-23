@@ -200,7 +200,8 @@ test("D: promotion after reopening flushes inherited data", async () => {
   const first = await store(d, identity);
   first.codec.raw[0] = 7;
   d.failFlush = "chunks";
-  assert.throws(() => first.store(0));
+  assert.equal(first.store(0), true);
+  assert.equal(first.complete, false);
   first.close();
   delete d.failFlush;
   const second = await store(d, identity);

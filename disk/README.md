@@ -298,6 +298,17 @@ finished, so that they do not take its space.
   on the medium. The next start has the content of the last completed flush, or
   a later one. The segments have their full length before the first write, so
   this needs a host that gives a length without space.
+* The first start of a disk that the first program made (before 2026-12-23,
+  12:00 UTC) makes all names durable. If the host is full and refuses that, the
+  free files of the disk stay unused, so writes can wait although the first
+  program would go on. It could lose flushed writes in the same place.
+* The removal of a machine with more than one disk is one step for each disk.
+  A stop between two steps leaves a machine without some of its disks. The next
+  removal ends it.
+* A raw image does not show if it is complete. The caller must say its length
+  (`size`, or `raw` if the disk is larger).
+* If the worker of the kernel is killed, nobody answers the page. The page must
+  close its `DiskControl`; then all open questions get an error.
 * If a checkpoint file is missing (only damage does that) and a full host
   takes no new name, the disk opens and works, but no checkpoint is written.
   So the collector cannot give space back until the host has space again.

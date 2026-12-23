@@ -45,14 +45,19 @@ async function worker(o: { script?: string; build?: string; page?: string; html?
 test("a tab with the old page still gets its workers after the take-over, and older pages go", async () => {
 	const w = await worker(), path = `p/${OLD}/files-worker.js`;
 	for (const [n, at] of [["111111111111", 1], ["222222222222", 2], [OLD, 3]] as const) {
-		const c = await w.caches.open(`bunix-page-${n}`);
+		const c = await w.caches.open(`bunix-shell-${n}`);
 		await c.put(new URL(`p/${n}/files-worker.js`, ORIGIN).href, new Response("export {};"));
 		await c.put(new URL("installed-at", ORIGIN).href, new Response(String(at)));
 	}
+	// A page of the first public versions is open too.
+	const first = `p/333333333333/files-worker.js`;
+	await (await w.caches.open("bunix-page-333333333333")).put(new URL(first, ORIGIN).href, new Response("export {};"));
 	await w.life("install");
 	await w.life("activate");
 	assert.equal((await w.ask(path)).status, 200);
-	assert.deepEqual((await w.caches.keys()).sort(), ["bunix-page-222222222222", `bunix-page-${OLD}`, `bunix-page-${BUILD}`].sort());
+	assert.equal((await w.ask(first)).status, 200);
+	await w.caches.delete("bunix-page-333333333333");
+	assert.deepEqual((await w.caches.keys()).sort(), ["bunix-shell-222222222222", `bunix-shell-${OLD}`, `bunix-shell-${BUILD}`].sort());
 });
 
 test("a site in the middle of a deployment is not installed", async () => {

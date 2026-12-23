@@ -24,7 +24,8 @@ const sw = globalThis as unknown as {
 	skipWaiting(): Promise<void>;
 };
 
-const PREFIX = "bunix-page-", NAME = PREFIX + BUILD;
+/** Not "bunix-page-": the service worker of the first public versions removes each cache with that start but its own (versions.ts). */
+const PREFIX = "bunix-shell-", NAME = PREFIX + BUILD, OLDEST = "bunix-page-";
 const url = (path: string) => new URL(path, sw.registration.scope).href;
 const files = new Set(SHELL.map(url)), hashes = new Map(Object.entries(HASHES).map(([p, h]) => [url(p), h]));
 /** What the site changes without a new build of the page, and how long the kept copy waits for the network (ms). */
@@ -70,14 +71,12 @@ async function dropOld(): Promise<void> {
 		old.push([k, at ? Number(await at.text()) : 0]);
 	}
 	for (const [k] of old.sort((a, b) => b[1] - a[1]).slice(OLD_BUILDS)) await caches.delete(k);
-	// The first test versions kept scripts from saved files in this one.
-	await caches.delete("bunix-content");
 }
 
 /** A script of the page of another build that is still open. */
 async function ofOldPage(r: Request): Promise<Response> {
 	for (const k of await caches.keys()) {
-		const hit = k.startsWith(PREFIX) ? await (await caches.open(k)).match(r.url) : undefined;
+		const hit = k.startsWith(PREFIX) || k.startsWith(OLDEST) ? await (await caches.open(k)).match(r.url) : undefined;
 		if (hit) return hit;
 	}
 	return isolated(await fetch(r));

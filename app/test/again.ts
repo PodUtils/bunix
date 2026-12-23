@@ -3,7 +3,7 @@
 // goes away in one of several ways. The next visit must go on where the user
 // was: the same programs, the same text, the file of the last command.
 //
-//   node test/again.ts [WAY...] [--rounds 20] [--quiet SECONDS] [--limit MS]
+//   node test/again.ts [WAY...] [--rounds 20] [--quiet SECONDS] [--limit MS] [--job]
 //
 //   reload   the page loads again
 //   tab      the user closes the tab
@@ -12,14 +12,17 @@
 //   kill     the browser dies without a word, some seconds after the last command
 //
 // `kill` is the only way in which the page can do nothing. Then the last save
-// counts, and the guest must not have written to its disk after it.
+// counts, and the guest must not have written to its disk after it. So a quiet
+// machine stands still after its save. `--job`: a program of the user runs all
+// the time. Then the machine cannot stand still, and `kill` gives a start from
+// the disk if the program, or the system, has written.
 
 import { execFileSync } from "node:child_process";
 import { parseArgs } from "node:util";
 import { rmSync } from "node:fs";
 import { Chrome, profile, PROMPT, sleep, Tab, TestSite } from "./site.ts";
 
-const { values, positionals } = parseArgs({ allowPositionals: true, options: { rounds: { type: "string", default: "20" }, quiet: { type: "string" }, limit: { type: "string" } } });
+const { values, positionals } = parseArgs({ allowPositionals: true, options: { rounds: { type: "string", default: "20" }, quiet: { type: "string" }, limit: { type: "string" }, job: { type: "boolean", default: false } } });
 const ways = positionals.length ? positionals : ["reload", "tab", "kill"], rounds = Number(values.rounds), COUNTER = "systemd-run -q --unit=counter sh -c 'i=0; while :; do i=$((i+1)); echo $i >/run/count; sleep 1; done'";
 let bad = 0;
 
@@ -45,10 +48,20 @@ function closeWindow(b: Chrome): void {
 	execFileSync("python3", ["-I", "-c", CLOSE, ...ids]);
 }
 
+/** Wait `ms`. The result: after how many ms the machine stood still, if it does at the end. */
+async function wait(t: Tab, ms: number): Promise<number | null> {
+	let at: number | null = null;
+	for (const t0 = Date.now(); Date.now() - t0 < ms; await sleep(50)) {
+		const still = await t.p.evaluate("bunix.session.machine?.state === 'parked'");
+		at = still ? at ?? Date.now() - t0 : null;
+	}
+	return at;
+}
+
 for (const way of ways) {
 	const dir = profile(`again-${way}`), s = await new TestSite().start(), headless = way !== "window", quiet = Number(values.quiet ?? (way === "kill" ? 8 : 0));
 	let b = await Chrome.launch(dir, { headless }), t = await Tab.open(b, s);
-	const times: number[] = [], why: Record<string, number> = {};
+	const times: number[] = [], stood: number[] = [], why: Record<string, number> = {};
 	let good = 0;
 	try {
 		await t.waitView("setup");
@@ -57,12 +70,12 @@ for (const way of ways) {
 		await t.waitText(PROMPT);
 		await t.p.waitForFunction("bunix.record.state === 'ready' && bunix.record.visits.started > 0", null, { timeout: 60_000 });
 		// A program that only RAM knows.
-		await t.must(COUNTER);
+		if (values.job) await t.must(COUNTER);
 		for (let i = 1; i <= rounds; i++) {
-			await t.type(`echo $((${i}*7)) >f${i}; echo ok${i}`);
+			// Only the shell knows X.
+			await t.type(`X=${i * 7}; echo $X >f${i}; echo ok${i}`);
 			await t.waitText(new RegExp(`\\nok${i}\\n`));
-			await sleep(quiet * 1000);
-			const n = Number(await t.must("cat /run/count"));
+			const n = values.job ? Number(await t.must("cat /run/count")) : 0, parked = await wait(t, quiet * 1000);
 			if (way === "reload") await t.p.reload();
 			else if (way === "tab") {
 				// The browser itself stays.
@@ -81,13 +94,16 @@ for (const way of ways) {
 			if (way !== "reload") t = await Tab.open(b, s);
 			const r = await t.waitRunning();
 			await t.waitText(PROMPT);
-			const ms = Date.now() - t0, file = (await t.sh(`cat /home/user/f${i}`)).stdout.trim() === String(i * 7), went = Number((await t.sh("cat /run/count || echo -1")).stdout) >= n, text = (await t.text()).includes(`ok${i}`);
+			const ms = Date.now() - t0, file = (await t.sh(`cat /home/user/f${i}`)).stdout.trim() === String(i * 7), text = (await t.text()).includes(`ok${i}`);
+			await t.type(`echo x$X`);
+			const went = await t.waitText(new RegExp(`\\nx${i * 7}\\n`), 5000).then(() => true, () => false) && (!values.job || Number((await t.sh("cat /run/count || echo -1")).stdout) >= n);
 			const ok = r.how === "resumed" && file && went && text && ms <= Number(values.limit ?? 1e9);
 			if (ok) good++;
 			else {
 				console.log(`${way} ${i}: ${r.how} (${r.why?.code} ${r.why?.detail}) in ${ms} ms, file ${file}, program ${went}, text ${text}\n   ${r.log.slice(-8).join("\n   ")}`);
-				if (!went) await t.must(COUNTER);
+				if (!went && values.job) await t.must(COUNTER);
 			}
+			if (parked !== null) stood.push(parked);
 			times.push(ms);
 			why[r.how === "resumed" ? "resumed" : r.why?.code ?? "?"] = (why[r.how === "resumed" ? "resumed" : r.why?.code ?? "?"] ?? 0) + 1;
 		}
@@ -98,8 +114,9 @@ for (const way of ways) {
 		await s.stop();
 	}
 	times.sort((x, y) => x - y);
+	stood.sort((x, y) => x - y);
 	if (good < rounds) bad++;
-	console.log(`${good === rounds ? "PASS" : "FAIL"} ${way}: ${good} of ${rounds} later visits went on, ${times[times.length >> 1]} ms to the prompt (${times[0]} to ${times.at(-1)}), ${JSON.stringify(why)}`);
+	console.log(`${good === rounds ? "PASS" : "FAIL"} ${way}: ${good} of ${rounds} later visits went on, ${times[times.length >> 1]} ms to the prompt (${times[0]} to ${times.at(-1)}), ${JSON.stringify(why)}${quiet ? `; stood still before the end ${stood.length} times, ${stood[stood.length >> 1]} ms after the last command (${stood[0]} to ${stood.at(-1)})` : ""}`);
 	rmSync(dir, { recursive: true, force: true });
 }
 process.exit(bad ? 1 : 0);

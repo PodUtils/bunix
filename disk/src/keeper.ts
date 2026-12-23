@@ -2,10 +2,10 @@
 // Keeper: the work that the guest does not ask for. It writes checkpoints,
 // gives space back to the host, and finds space when the host is full.
 
-import { errorName, isFull, writeFully, type Backend, type SyncFile } from "./backend.ts";
+import { NO_FILE, errorName, isFull, writeFully, type Backend, type SyncFile } from "./backend.ts";
 import { writeCkpt } from "./ckpt.ts";
 import { Collector, type CollectLimits } from "./collect.ts";
-import { BLOCK, MAX_RECORD, RESERVE } from "./format.ts";
+import { CKPT, BLOCK, MAX_RECORD, RESERVE } from "./format.ts";
 import { COLD_BUF, LOG_BUF, type Store } from "./log.ts";
 import { Reader } from "./read.ts";
 
@@ -88,6 +88,7 @@ export class Keeper {
 			store.stats.reclaimed++;
 			this.reader.forget();
 		};
+		store.segs.onNames = () => { this.newFiles &&= files.ckpts.includes(NO_FILE); };
 		store.segs.suspectFree();
 		store.segs.prepare().catch(() => {});
 	}
@@ -160,8 +161,10 @@ export class Keeper {
 		for (;;) {
 			if (this.closed) throw new Error("the disk is closed");
 			if (this.newFiles && ckpt) {
-				await this.be.syncNames();
-				this.newFiles = false;
+				const { ckpts } = this.files, i = ckpts.indexOf(NO_FILE), f = i < 0 ? null : await this.be.open(CKPT[i]!, true);
+				if (this.closed) f?.close();
+				else if (f) ckpts[i] = f;
+				else await this.be.syncNames().then(() => { this.newFiles = false; });
 				continue;
 			}
 			const room = this.store.reserveLog(0);
@@ -307,7 +310,7 @@ export class Keeper {
 		f.truncate(this.#reserveBytes(this.#reserve));
 		// The host gives the quota back only when the handle closes.
 		f.close();
-		const again = await this.be.open(RESERVE, true);
+		const again = await this.be.open(RESERVE, true).catch((e) => { if (!isFull(e)) throw e; return NO_FILE; });
 		if (this.closed) {
 			again.close();
 			return false;
@@ -348,7 +351,8 @@ export class Keeper {
 	/**
 	 * Collect garbage, write a checkpoint after a long log, and empty old
 	 * files. `idle` means that the guest does nothing now. `pause` lets the
-	 * requests of the guest run. The result is true if there can be more to do.
+	 * requests of the guest run, but it must not wait for one of them: that
+	 * request can wait for this work. The result is true if there can be more to do.
 	 */
 	maintain(idle: boolean, pause?: () => Promise<void>): Promise<boolean> {
 		return this.#work ??= this.#maintain(idle, pause).finally(() => { this.#work = null; });

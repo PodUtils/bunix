@@ -77,7 +77,7 @@ if [ "$back" = 0 ]; then
 
 	gh run download "$run" -R $repo -n site -D "$dir"
 	[ "$(artifact)" = "$tested" ] || { echo "publish-site: the site of run $run is not the one that was compared. Nothing is published" >&2; exit 1; }
-	set -- "$dir/site.tar" --commit "$commit"
+	set -- "$dir/site.tar" --run "$run" --commit "$commit"
 	release=$(tar -xOf - ./site.json <"$dir/site.tar" | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).release')
 else
 	set -- --run "$run" --commit "$commit"

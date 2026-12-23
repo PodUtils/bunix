@@ -13,7 +13,15 @@
 set -eu
 
 main() {
-    for p in ssh perl openssl; do
+    client=ssh
+    batch=
+    if [ "${1:-}" = --sftp ]; then
+        [ "$#" -le 2 ] || { echo "Use --sftp [batch-file]." >&2; exit 64; }
+        client=sftp
+        batch=${2:-}
+        shift "$#"
+    fi
+    for p in "$client" perl openssl; do
         command -v "$p" > /dev/null || { echo "This needs the program $p, and it is not here." >&2; exit 69; }
     done
     # In no environment of another program.
@@ -43,9 +51,18 @@ main() {
     set -- -F none -i "$dir/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o UserKnownHostsFile="$dir/known" \
         -o BatchMode=yes -o PreferredAuthentications=publickey -o ConnectTimeout=30 -o GlobalKnownHostsFile=/dev/null -o HostKeyAlias=bunix -o StrictHostKeyChecking=yes -o LogLevel=ERROR \
         -o ServerAliveInterval=150 -o ServerAliveCountMax=2 -o ProxyCommand="perl '$dir/road' go '$dir'" "$user@bunix" "$@"
+    if [ "$client" = sftp ]; then
+        # Four reads of 32 KiB leave room in the relay for SSH records and replies.
+        set -- -R 4 -B 32768 "$@"
+        if [ -n "$batch" ]; then set -- -b "$batch" "$@"; fi
+    fi
     status=0
     # With `curl | sh` the input is this script, so the keyboard comes from the terminal.
-    if [ -n "${BUNIX_STDIN:-}" ] || [ -t 0 ] || ! (: < /dev/tty) 2> /dev/null; then ssh "$@" || status=$?; else ssh "$@" < /dev/tty || status=$?; fi
+    if [ -n "${BUNIX_STDIN:-}" ] || [ -t 0 ] || ! (: < /dev/tty) 2> /dev/null; then
+        "$client" "$@" || status=$?
+    else
+        "$client" "$@" < /dev/tty || status=$?
+    fi
     exit "$status"
 }
 

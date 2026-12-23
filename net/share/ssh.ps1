@@ -58,9 +58,11 @@
     function Get-Field($Value) { $b = if ($Value -is [string]) { [Text.Encoding]::ASCII.GetBytes($Value) } else { [byte[]]$Value }; , (Join-Bytes @((Get-Number $b.Length), $b)) }
     function Get-Hex([byte[]]$Bytes) { -join ($Bytes | ForEach-Object { $_.ToString('x2') }) }
 
-    $ssh = Join-Path $env:SystemRoot 'System32\OpenSSH\ssh.exe'
-    if (-not (Test-Path $ssh)) { $ssh = (Get-Command ssh.exe -ErrorAction SilentlyContinue).Source }
-    if (-not $ssh) { Write-Host 'This PC has no ssh. Open Settings, search for "Optional features", and add "OpenSSH Client". Then paste the line again.'; $global:LASTEXITCODE = 65; return }
+    $sftp = $env:BUNIX_SFTP -eq '1'
+    $tool = if ($sftp) { 'sftp.exe' } else { 'ssh.exe' }
+    $program = Join-Path $env:SystemRoot "System32\OpenSSH\$tool"
+    if (-not (Test-Path $program)) { $program = (Get-Command $tool -ErrorAction SilentlyContinue).Source }
+    if (-not $program) { Write-Host "This PC needs $tool. Open Settings, search for 'Optional features', and add 'OpenSSH Client'."; $global:LASTEXITCODE = 65; return }
     $code = $env:BUNIX_CODE
     if (-not $code) {
         $typed = Read-Host 'Paste the code from bunix, then Enter' -AsSecureString
@@ -120,12 +122,16 @@
         $null = $pump.AddScript($road.ToString()).AddArgument($ws).AddArgument($listener)
         $null = $pump.BeginInvoke()
         # The end of a link shows after 5 minutes; a silent one stays (the relay ends it after 3).
-        $options = @('-F', 'none', '-p', $port, '-i', "$dir\key", '-o', 'IdentitiesOnly=yes', '-o', 'IdentityAgent=none',
+        $options = @('-F', 'none', '-o', "Port=$port", '-i', "$dir\key", '-o', 'IdentitiesOnly=yes', '-o', 'IdentityAgent=none',
             '-o', "UserKnownHostsFile=`"$dir\known`"", '-o', 'GlobalKnownHostsFile=none', '-o', 'HostKeyAlias=bunix', '-o', 'StrictHostKeyChecking=yes',
             '-o', 'BatchMode=yes', '-o', 'PreferredAuthentications=publickey', '-o', 'ConnectTimeout=30', '-o', 'LogLevel=ERROR', '-o', 'ServerAliveInterval=150', '-o', 'ServerAliveCountMax=2', "$user@127.0.0.1")
-        if ($env:BUNIX_RUN) { $options += $env:BUNIX_RUN }
+        if ($sftp) {
+            # Keep at most four 32 KiB file requests outstanding in this session.
+            $options = @('-R', '4', '-B', '32768') + $options
+            if ($env:BUNIX_SFTP_BATCH) { $options = @('-b', $env:BUNIX_SFTP_BATCH) + $options }
+        } elseif ($env:BUNIX_RUN) { $options += $env:BUNIX_RUN }
         # As a process of its own it has the console and the raw bytes: PowerShell would read its output as text.
-        $start = New-Object Diagnostics.ProcessStartInfo $ssh, (($options | ForEach-Object { '"' + ("$_" -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"' }) -join ' ')
+        $start = New-Object Diagnostics.ProcessStartInfo $program, (($options | ForEach-Object { '"' + ("$_" -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"' }) -join ' ')
         $start.UseShellExecute = $false
         $start.EnvironmentVariables.Remove('BUNIX_CODE')
         $run = [Diagnostics.Process]::Start($start)

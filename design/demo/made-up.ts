@@ -4,7 +4,6 @@
 import type { Digest, Feature, Part, Release, System } from "../../app/src/release.ts";
 import { fullTag, guessKeyboard, zones } from "../../app/src/setup/locale.ts";
 import type { Pc } from "../../app/src/setup/wizard.ts";
-import type { ClothOf } from "../src/draft.ts";
 
 const parts: Record<Digest, Part> = {};
 let count = 0;
@@ -23,10 +22,10 @@ const all = {
 	desktop: feature("daily", 48, [], true), browser: feature("daily", 62, ["desktop"], true), office: feature("daily", 148, ["desktop"]), media: feature("daily", 71, ["desktop"]),
 	python: feature("code", 12), node: feature("code", 21), code: feature("code", 64), containers: feature("server", 38), ssh: feature("server", 2),
 };
-const { desktop, browser, office, python, node, code, ssh } = all;
+const { python, node, code, ssh } = all;
 export const release: Release = {
 	format: 1, title: "design", system: "debian", parts,
-	systems: { debian: system("Debian 13", "13.8", 216, all), ubuntu: system("Ubuntu 26.04", "26.04", 245, { desktop, browser, office, python, node, code }), arch: system("Arch Linux ARM", "2026.12", 234, { desktop, browser, python, code }), alpine: system("Alpine 3.25", "3.25", 17, { python, node, ssh }) },
+	systems: { debian: system("Debian 13", "13.8", 216, all), ubuntu: system("Ubuntu 26.04", "26.04", 245, { python, node, code, ssh }), arch: system("Arch Linux ARM", "2026.12", 234, { python, node, code, ssh }), alpine: system("Alpine 3.25", "3.25", 17, { python, node, ssh }) },
 };
 const tag = fullTag(navigator.language);
 export const pc: Pc = {
@@ -34,7 +33,7 @@ export const pc: Pc = {
 	settings: { name: "", title: "", language: tag, keyboard: guessKeyboard(tag, null), zone: zones().own, memoryMiB: null, diskGiB: null },
 };
 
-export function showTerminal(at: HTMLElement, { name = "linux" }: ClothOf): void {
+export function showTerminal(at: HTMLElement, { name = "linux" }: { name?: string }): void {
 	const pre = document.createElement("pre"), host = name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
 	pre.style.cssText = "max-height:none;margin:.4rem 0;font-size:.95rem";
 	pre.textContent = `Debian GNU/Linux 13\n\nuser@${host}:~$ ls\nDocuments  Downloads  Music  Pictures\nuser@${host}:~$ `;

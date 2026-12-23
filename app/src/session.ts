@@ -414,6 +414,8 @@ export class Session extends EventTarget {
 	 * short, the next visit is a start from the disk.
 	 */
 	saveNow(ms: number): boolean {
+		// Its owner saves it, or it is not worth a save: nobody has to wait.
+		if (this.o.auto === false) return true;
 		return !!this.machine && ["running", "saving"].includes(this.state) && this.system.abilities.includes("save") && this.machine.saveNow(ms);
 	}
 

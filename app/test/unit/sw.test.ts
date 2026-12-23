@@ -10,7 +10,7 @@ const RELEASE = "a".repeat(64);
 let serial = 0;
 
 /** A service worker of its own, with its events. */
-async function worker(o: { script?: string; build?: string; page?: string; html?: boolean; icon?: boolean; offline?: () => boolean } = {}) {
+async function worker(o: { script?: string; scriptType?: string; build?: string; page?: string; html?: boolean; icon?: boolean; offline?: () => boolean } = {}) {
 	const on = new Map<string, (e: object) => void>(), store = new MemCaches(), caches = {
 		open: (n: string) => store.open(n),
 		match: async (u: string, o: { cacheName: string }) => store.all.get(o.cacheName)?.get(u)?.clone(),
@@ -37,7 +37,7 @@ async function worker(o: { script?: string; build?: string; page?: string; html?
 			if (path === "config.json") return reply(site.config, "application/json");
 			if (path === "releases.json") return reply(site.releases, "application/json");
 			if (path === releasePath) return reply(site.release, "application/json");
-			if (path === WORKER) return o.html ? reply("<!doctype html>", "text/html") : reply(o.script ?? "export {};", "text/javascript");
+			if (path === WORKER) return o.html ? reply("<!doctype html>", "text/html") : reply(o.script ?? "export {};", o.scriptType ?? "text/javascript");
 			return new Response(null, { status: 404 });
 		},
 	});
@@ -85,6 +85,18 @@ test("a site in the middle of a deployment is not installed", async () => {
 	await assert.rejects((await worker({ script: "export { };" })).life("install"), /wrong bytes/);
 	await assert.rejects((await worker({ icon: true })).life("install"), /text\/html/);
 	await (await worker()).life("install");
+});
+
+test("shell install uses the script media type that the browser checks", async () => {
+	for (const scriptType of ["text/plain; name=javascript", "application/not-javascript"]) {
+		const w = await worker({ scriptType });
+		await assert.rejects(w.life("install"));
+	}
+	for (const scriptType of ["TEXT/JAVASCRIPT; charset=UTF-8", "application/ecmascript"]) {
+		const w = await worker({ scriptType });
+		await w.life("install");
+		assert.equal(await (await w.ask(WORKER)).text(), "export {};");
+	}
 });
 
 test("the settings of the owner of the site are the newest ones, and the kept ones without internet", async () => {

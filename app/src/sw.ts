@@ -41,7 +41,11 @@ function isolated(r: Response, type?: string): Response {
 const hashOf = async (b: ArrayBuffer) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", b)), (x) => x.toString(16).padStart(2, "0")).join("");
 
 /** Some static hosts serve index.html for missing files. */
-const KIND: [RegExp, RegExp][] = [[/\/$/, /html/], [/\.\w+$/, /^(?!text\/html)/], [/\.js$/, /javascript/], [/\.css$/, /css/], [/\.json$/, /json/], [/\.wasm$/, /wasm/]];
+const JS = /^(?:application\/(?:x-)?(?:ecmascript|javascript)|text\/(?:(?:x-)?(?:ecmascript|javascript)|javascript1\.[0-5]|jscript|livescript))$/;
+const KIND: [RegExp, RegExp][] = [
+	[/\/$/, /^text\/html$/], [/\.\w+$/, /^(?!text\/html$)/],
+	[/\.js$/, JS], [/\.css$/, /^text\/css$/], [/\.json$/, /^(?:application|text)\/(?:[\w.+-]+\+)?json$/], [/\.wasm$/, /^application\/wasm$/],
+];
 
 /** Keep the list that can still find a published release for a saved disk. */
 function published(value: object): boolean {
@@ -56,7 +60,8 @@ function published(value: object): boolean {
 /** Check a shell file both at install and when recovering a missing entry. */
 async function load(u: string, signal?: AbortSignal): Promise<Response> {
 	const r = await fetch(u, { cache: "no-cache", signal }), type = r.headers.get("content-type") ?? "";
-	if (r.status !== 200 || r.redirected || KIND.some(([name, is]) => name.test(u) && !is.test(type))) throw new Error(`${u}: HTTP ${r.status} ${type}`);
+	const mime = type.split(";", 1)[0]!.trim().toLowerCase();
+	if (r.status !== 200 || r.redirected || KIND.some(([name, is]) => name.test(u) && !is.test(mime))) throw new Error(`${u}: HTTP ${r.status} ${type}`);
 	if (u === site) {
 		const s = await r.clone().json();
 		if (s?.format !== 1 || s.build !== BUILD || !/^[0-9a-f]{64}$/.test(s.release) || !files.has(url(`c/${s.release}/release.json`))) throw new Error("the site is another build now");

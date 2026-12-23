@@ -21,12 +21,14 @@ const SAVE_MS = 90_000;
 export const FILES_MS = 20_000;
 
 /**
- * `ask`: `n` is the number of the question, and `lose` allows the end of the
- * programs. `no`: the machine stays where it is. `force`: the lock is taken.
- * The worker of the kernel hears it too, also when its page stands still
+ * `want`: a question with the number `n`. `ask`: the same, and the user allows
+ * the end of the programs. A page of the first test version knows only `ask`,
+ * and ends its machine also when it cannot save it. So it hears nothing of a
+ * `want`. `no`: the machine stays where it is. `force`: the lock is taken. The
+ * worker of the kernel hears it too, also when its page stands still
  * (vm-worker.ts).
  */
-export type Word = { t: "ask"; n: number; lose: boolean } | { t: "wait" } | { t: "no"; n: number; why: Code } | { t: "force" };
+export type Word = { t: "want" | "ask"; n: number } | { t: "wait" } | { t: "no"; n: number; why: Code } | { t: "force" };
 
 /** The other tab keeps the machine: it could not save it, or (`code` is null) it does not answer. */
 export class KeptError extends Error {
@@ -81,12 +83,12 @@ export class Claim {
 		this.#channel = new BroadcastChannel(name);
 		this.#lost = onLost;
 		this.#channel.onmessage = ({ data }: MessageEvent<Word>) => {
-			if (data.t !== "ask") return;
+			if (data.t !== "ask" && data.t !== "want") return;
 			this.#channel.postMessage({ t: "wait" } satisfies Word);
 			this.#asked = this.#asked.then(async () => {
 				if (!this.held) return;
 				try {
-					await onAsk(data.lose);
+					await onAsk(data.t === "ask");
 				} catch (e) {
 					if (this.held) this.#channel.postMessage({ t: "no", n: data.n, why: faultOf(e).code } satisfies Word);
 					return;
@@ -189,7 +191,7 @@ export class Claim {
 			late = setTimeout(() => stop.abort(), SAVE_MS);
 		};
 		const got = Claim.#hold(name, { signal: stop.signal }, onAsk, onLost);
-		c.postMessage({ t: "ask", n, lose } satisfies Word);
+		c.postMessage({ t: lose ? "ask" : "want", n } satisfies Word);
 		try {
 			return await got;
 		} catch (e) {

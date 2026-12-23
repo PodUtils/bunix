@@ -132,6 +132,8 @@ export function parseRelease(text: string): Release {
 	for (const [d, p] of Object.entries(r.parts)) if (!isDigest(d) || !p.files.length || !p.files.every(isFileName) || !(p.bytes > 0)) throw bad(`part ${d}`);
 	for (const [name, p] of Object.entries(r.systems)) {
 		if (!isSystemId(name)) throw bad(`the name ${name}`);
+		// The images of the first test version have no guest program that this page knows. Such a machine starts from its disk at each visit.
+		if (!p.agent) Object.assign(p, { agent: { path: "", version: 0, limits: {} }, abilities: p.abilities.filter((a) => !a.startsWith("save")) });
 		for (const d of [p.kernel, p.image, p.runtime, ...(p.golden ? [p.golden] : []), ...(p.desktop ? [p.desktop.part] : []), ...p.packs]) if (!r.parts[d]) throw bad(`${name} names ${d}, which is no part`);
 	}
 	for (const { desktop: d } of Object.values(r.systems)) if (d && !r.parts[d.part]!.files.includes(d.module)) throw bad(`no module ${d.module}`);

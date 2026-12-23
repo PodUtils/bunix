@@ -44,6 +44,7 @@ const EN = {
 	wentBack: "Linux has a new version, but this Linux did not start with it. It runs again with the old one, and nothing is lost.",
 	off: "Linux is off. Your files are on the disk of this browser.",
 	cold: "The tab ended before Linux was saved. Linux started again from its disk, and the programs that ran have ended.",
+	newVersion: "Linux has a new version from this site, and it started again. Your files are here. The programs that ran at your last visit have ended.",
 	asleep: "Linux is saved and uses no memory. Click here or press a key to go on.",
 	saving: "Saving Linux.",
 	staysHere: "Another tab asked for this Linux. It could not be saved, so it stays here and runs on.",

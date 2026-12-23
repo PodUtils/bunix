@@ -10,7 +10,7 @@ import { PROTOCOL } from "../../mem/src/protocol.ts";
 import type { Differs } from "../../mem/src/guard.ts";
 import type { Note } from "./disks.ts";
 import type { SaveOrder } from "./envelope.ts";
-import { faults, GuestOps } from "./guest-ops.ts";
+import { faults, GuestOps, type Answer } from "./guest-ops.ts";
 import { loadPacks, machineOptions } from "./machine-options.ts";
 import type { MachineRecord } from "./machines.ts";
 import type { NetOrder, NetReport } from "./net-worker.ts";
@@ -152,6 +152,12 @@ export class Session extends EventTarget {
 		this.#set("starting");
 		this.#emit("step", "kernel");
 		try {
+			// A page with a newer protocol cannot run the old kernel worker. The machine keeps its image and its disk.
+			if (this.system.protocol < PROTOCOL) {
+				if (!this.o.newest) throw new CodedError("content-offline", "the machine needs the new release, and the site did not answer");
+				await this.#renew();
+			}
+			if (run !== this.#run) return;
 			await this.#open(run);
 			if (run !== this.#run) return;
 			if (this.record.state !== "ready") await this.#record.change((r) => this.o.machines.made(r));
@@ -227,29 +233,45 @@ export class Session extends EventTarget {
 
 	/** Wait until the guest answers. Then the release is good for this machine, and the old one can go. */
 	async #prove(m: Machine): Promise<void> {
-		const { host, machines } = this.o, trial = this.record.previous !== null;
-		let late: (() => void) | null = null;
+		const { host } = this.o, trial = this.record.previous !== null, here = () => this.machine === m;
+		let late: (() => void) | null = null, s: Answer;
 		try {
 			const silent = new Promise<never>((_, no) => { late = host.every(PROVE, () => no(new CodedError("guest-silent", `no answer in ${PROVE} ms`))); });
-			const s = await Promise.race([m.ready.then(async () => {
+			// Without a guest program nobody answers, and the prompt must do.
+			s = await Promise.race([(this.system.agent.path ? m.ready : Promise.resolve()).then(async () => {
 				if (this.how === "resumed") await this.#serial(() => this.#ops.resume()).catch((e) => this.#emit("log", (e as Error).message));
 				return this.#ops.ready();
 			}), silent]);
-			if (this.machine !== m) return;
-			// A service that failed is no fault of the release: the machine runs.
-			if (!s.ok) this.#emit("log", `the system is not complete: ${faults(s)}`);
-			if (s.cpus && s.cpus !== this.system.cpus) this.#emit("log", `fewer-cpus: ${s.cpus}, not ${this.system.cpus}`);
-			await this.#record.change((r) => machines.proven(r, this.how === "resumed", { at: host.now(), kernel: s.kernel ?? null, cpus: s.cpus ?? null, memoryMiB: s.memoryMiB ?? null }));
-			this.#emit("proven", this.record);
-			if (this.o.background !== false && this.machine === m) await m.fetchRest();
 		} catch (e) {
-			if (this.machine !== m) return;
+			if (!here()) return;
 			this.#emit("log", `the machine is not proven: ${faultOf(e).code}: ${faultOf(e).detail}`);
 			if (!trial) return;
 			this.#close();
-			await this.#failed(faultOf(e));
+			return this.#failed(faultOf(e));
 		} finally {
 			(late as (() => void) | null)?.();
+		}
+		if (!here()) return;
+		// A service that failed is no fault of the release: the machine runs.
+		if (!s.ok) this.#emit("log", `the system is not complete: ${faults(s)}`);
+		if (s.cpus && s.cpus !== this.system.cpus) this.#emit("log", `fewer-cpus: ${s.cpus}, not ${this.system.cpus}`);
+		await this.#proven(m, s);
+		if (this.o.background !== false && here()) await m.fetchRest().catch((e) => this.#emit("log", `the rest of the image: ${faultOf(e).detail}`));
+	}
+
+	/** Linux runs, and the user works. So a drive that is full now is no reason to go back: the note waits. */
+	async #proven(m: Machine, s: Answer): Promise<void> {
+		const { host, machines } = this.o, at = host.now();
+		try {
+			await this.#record.change((r) => machines.proven(r, this.how === "resumed", { at, kernel: s.kernel ?? null, cpus: s.cpus ?? null, memoryMiB: s.memoryMiB ?? null }));
+			this.#emit("proven", this.record);
+		} catch (e) {
+			if (this.machine !== m) return;
+			this.#emit("log", `the record waits: ${faultOf(e).code}: ${faultOf(e).detail}`);
+			const again = host.every(60_000, () => {
+				again();
+				if (this.machine === m) void this.#proven(m, s);
+			});
 		}
 	}
 

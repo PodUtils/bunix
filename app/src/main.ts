@@ -8,13 +8,14 @@ import { persistDisks } from "../../disk/src/place.ts";
 import { faultOf, type Code, type Fault } from "../../mem/src/codes.ts";
 import { storageRoot } from "../../mem/src/files.ts";
 import { Machine, type MachineOptions, type MachineStats } from "../../mem/src/machine.ts";
+import { PROTOCOL } from "../../mem/src/protocol.ts";
 import { whichBrowser } from "./browser.ts";
 import { freeSpace, judge, probe, type Problem } from "./checks.ts";
 import { alone, Claim, holds, KeptError } from "./claim.ts";
 import { BUCKET, Content } from "./content.ts";
 import { DesktopSlot } from "./desktop.ts";
 import { pageHost } from "./host.ts";
-import { lockName, Machines, names, type MachineRecord } from "./machines.ts";
+import { isId, lockName, Machines, names, type MachineRecord } from "./machines.ts";
 import { Menu } from "./menu.ts";
 import type { NetReport } from "./net-worker.ts";
 import { base64Bytes, part, type Release } from "./release.ts";
@@ -98,16 +99,23 @@ export class App {
 			...facts, jspi, browser: this.browser, secure: isSecureContext, isolated: crossOriginIsolated, free, hasDisk: list.length > 0, host: location.host,
 			basics: "locks" in navigator && typeof Worker === "function" && "storage" in navigator,
 		});
-		const release = this.content.release(this.site.release).then((r) => (this.newest = r), (e) => (this.note(`the release of the site: ${faultOf(e).detail}`), null));
+		const release = this.content.release(this.site.release).then((r) => {
+			// A machine that runs already gets it at its next clean end.
+			if (this.session) this.session.o.newest = r;
+			return this.newest = r;
+		}, (e) => (this.note(`the release of the site: ${faultOf(e).detail}`), null));
 		let problems = look(space);
 		// A cut import can leave a large image that no machine has.
 		if (problems.some((p) => p.id === "space") && await release) problems = look(await this.clean().then(freeSpace, () => space));
 		this.note(`${this.browser.name} ${this.browser.version}, ${Math.round(facts.speed / 1e6)} M turns, files ${facts.files ?? "ok"}, isolated ${crossOriginIsolated}, build ${this.site.build}, ${list.length} machines`);
 		if (problems.some((p) => p.stops)) return showProblems(words.cannotStart, problems.filter((p) => p.stops), this.log.join("\n"));
-		if (!Array.isArray(all)) return this.fail(all.fault, all.machine);
+		// The address can name one machine. Then the page says what is with that one, and with no other.
+		const wanted = new URLSearchParams(location.search).get("m"), cannot = wanted && isId(wanted) ? await this.machines.get(wanted).then(() => null, faultOf) : null;
+		if (cannot) return this.fail(cannot, wanted);
+		if (!Array.isArray(all) && !wanted) return this.fail(all.fault, all.machine);
 		this.#warnings = problems;
 		showWarnings(problems);
-		const wanted = new URLSearchParams(location.search).get("m"), record = wanted ? list.find((r) => r.id === wanted) : list[0];
+		const record = wanted ? list.find((r) => r.id === wanted) : list[0];
 		if (wanted && !record) return this.fail({ code: "machine-gone", detail: `no machine ${wanted.slice(0, 40)}` });
 		if (record) return this.open(record);
 		const r = await release;
@@ -218,6 +226,8 @@ export class App {
 		const has = await (async () => (fresh || await this.machines.enter(id)) && this.machines.startWith(id, (d) => this.content.release(d)))().catch((e) => {
 			if (this.claim === claim) throw e;
 		});
+		// A page with a newer protocol cannot start this machine without the release of the site.
+		if (has && has.release.systems[has.record.system]!.protocol < PROTOCOL) this.newest ??= await this.content.release(this.site.release).catch(() => null);
 		// Another tab took the machine in the meantime.
 		if (this.claim !== claim) return;
 		// It was erased before this tab got it.
@@ -318,7 +328,7 @@ export class App {
 		this.note(`${v.resumed} of ${v.resumed + v.started} visits before went on from the saved memory`);
 		this.note(`${s.how}${s.why ? ` (${s.why.code} ${s.why.detail})` : ""} in ${Math.round(s.readyMs)} ms`);
 		// The saved machine did not match: say why its programs are gone.
-		if (s.how === "booted" && s.why && !["snapshot-none", "snapshot-unwanted"].includes(s.why.code)) notice("cold", words.cold);
+		if (s.how === "booted" && s.why && !["snapshot-none", "snapshot-unwanted"].includes(s.why.code)) notice("cold", ["snapshot-other-kernel", "snapshot-other-abi"].includes(s.why.code) ? words.newVersion : words.cold);
 	}
 
 	#state(s: Session, x: string): void {

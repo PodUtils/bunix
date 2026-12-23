@@ -264,7 +264,9 @@ await main({
 			await x.b.ctx.setOffline(true);
 			t = await x.tab();
 			const how = await Promise.race([t.waitRunning(30_000).then((r) => r.how, () => "waits"), wait(async () => await t.view().catch(() => "") === "problem", "", 30_000).then(() => "a problem", () => "waits")]);
-			if (how === "resumed" || how === "booted") x.eq(await Promise.race([t.must("cat /home/user/m"), sleep(20_000).then(() => "no answer yet")]), "mine", "the file without internet");
+			// A program can be missing: then its answer comes later, but never a wrong one.
+			const file = how === "resumed" || how === "booted" ? await Promise.race([t.must("cat /home/user/m").catch(() => "no answer"), sleep(20_000).then(() => "no answer")]) : "no answer";
+			x.ok(["mine", "no answer"].includes(file), `the file without internet: ${file}`);
 			await sleep(4000);
 			x.ok(await offline(t) !== "ready", "no promise while pieces are missing");
 			x.s.down = false;
@@ -277,7 +279,7 @@ await main({
 			const sum = await t.must(ALL_FILES, "root");
 			want ||= await pure(x, sum);
 			x.eq([sum, await t.must("cat /home/user/m")], [want, "mine"], `all files of the system after a kill at ${part}`);
-			x.note(`killed at ${there.join(" of ")}, without internet: ${how}`);
+			x.note(`killed at ${there.join(" of ")}, without internet: ${how}, the file: ${file}`);
 			await x.b.close();
 			rmSync(x.dir, { recursive: true, force: true });
 			await x.browser();

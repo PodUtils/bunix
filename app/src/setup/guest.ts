@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: 0BSD
-// The operations of the guest that setup needs: settings, packages, checks.
-// It is the same one program as for a save (guest-ops.ts), but these write
-// lines while they work: progress as JSON, and what the package manager says.
+// Setup operations run through the image's agent. Shell lines from a setup
+// file run in a separate process as the Linux user.
 
 import { CodedError, type Code } from "../../../mem/src/codes.ts";
 import type { Machine } from "../../../mem/src/machine.ts";
 import type { Note } from "../disks.ts";
 import type { GuestAgent } from "../release.ts";
 import type { RunEnd, RunOrder } from "../run-lines.ts";
+import { packageName } from "./setup-file.ts";
 
 export type SetupOp = "settings" | "install" | "remove" | "check" | "try";
 export interface SetupAnswer {
@@ -15,14 +15,11 @@ export interface SetupAnswer {
 	ok: boolean;
 	ms: number;
 	faults: { step: string; code: string; exit?: number }[];
-	/** install: NAME=VERSION of each package that was asked for. */
 	packages?: string[];
 }
 
-/** What a fault of the guest is for the page: "network" passes by itself, "full" needs the user. Any other one is "guest-refused". */
 const CODES: Record<string, Code> = { network: "content-offline", full: "disk-full" };
 
-/** A refusal of the guest that names the steps which did not work. */
 export class Refusal extends CodedError {
 	readonly steps: string[];
 	constructor(a: SetupAnswer) {
@@ -33,10 +30,23 @@ export class Refusal extends CodedError {
 
 let count = 0;
 
+async function stream(m: Machine, order: Omit<RunOrder, "id">, line: (fd: 1 | 2, value: string) => void): Promise<RunEnd> {
+	const id = ++count;
+	const listen = (e: Event) => {
+		const n = (e as CustomEvent<Note>).detail;
+		if (n.t === "line" && n.id === id) line(n.fd, n.line);
+	};
+	m.addEventListener("note", listen);
+	try {
+		return await m.ask<RunEnd>("run", { ...order, id } satisfies RunOrder);
+	} finally {
+		m.removeEventListener("note", listen);
+	}
+}
+
 export class SetupOps {
 	readonly #agent: GuestAgent;
 	readonly #machine: () => Machine;
-	/** Each line that is no progress and no result. */
 	onLine: (line: string) => void = () => {};
 
 	constructor(agent: GuestAgent, machine: () => Machine) {
@@ -44,33 +54,42 @@ export class SetupOps {
 		this.#machine = machine;
 	}
 
-	can(op: SetupOp): boolean {
-		return op in this.#agent.limits;
+	can(op: SetupOp | "manual"): boolean {
+		return Object.hasOwn(this.#agent.limits, op);
 	}
 
-	/** Run an operation. `limit` of the system is the longest silence, not the longest time: a large package takes minutes. */
+	/** A manual package list can be much longer than a progress line. Read the complete result. */
+	async manual(): Promise<string[] | null> {
+		if (!this.can("manual")) return null;
+		const limit = this.#agent.limits.manual!;
+		const r = await this.#machine().exec({ file: this.#agent.path, args: ["--limit", String(limit), "manual"], timeout: (limit + 35) * 1000 });
+		const a = json(r.stdout.trim());
+		if (r.exitCode !== 0 || a?.ok !== true || !Array.isArray(a.packages) || !a.packages.every((p) => typeof p === "string" && packageName(p))) {
+			throw new CodedError("guest-refused", "Linux could not list its manually installed packages");
+		}
+		return a.packages as string[];
+	}
+
+	/** The login shell and working directory come from the user's Linux account. */
+	async command(line: string): Promise<void> {
+		const m = this.#machine();
+		const end = await stream(m, { file: "/bin/su", args: ["-l", "-c", line, "user"], silence: Infinity }, (_, s) => this.onLine(s));
+		if (end.code !== 0 || end.silent) throw new CodedError("guest-refused", `command ended with ${end.code ?? "a signal"}`);
+	}
+
+	/** `limit` is the longest silence. A working package manager may take minutes. */
 	async run(op: SetupOp, args: string[], on: (part: number) => void = () => {}): Promise<SetupAnswer> {
-		const limit = this.#agent.limits[op], m = this.#machine(), id = ++count;
+		const limit = this.#agent.limits[op];
 		if (limit === undefined) throw new CodedError("guest-refused", `the system has no operation ${op}`);
 		let answer: SetupAnswer | null = null;
-		const listen = (e: Event) => {
-			const n = (e as CustomEvent<Note>).detail;
-			if (n.t !== "line" || n.id !== id) return;
-			const x = n.fd === 1 ? json(n.line) : null;
+		const end = await stream(this.#machine(), { file: this.#agent.path, args: ["--limit", String(limit), op, ...args], silence: limit * 1000 }, (fd, line) => {
+			const x = fd === 1 ? json(line) : null;
 			if (x && typeof x.at === "number" && typeof x.of === "number") on(x.of ? x.at / x.of : 0);
 			else if (x && x.op === op && typeof x.ok === "boolean") answer = x as unknown as SetupAnswer;
-			else this.onLine(n.line);
-		};
-		m.addEventListener("note", listen);
-		let end: RunEnd;
-		try {
-			end = await m.ask<RunEnd>("run", { id, file: this.#agent.path, args: ["--limit", String(limit), op, ...args], silence: limit * 1000 } satisfies RunOrder);
-		} finally {
-			m.removeEventListener("note", listen);
-		}
+			else this.onLine(line);
+		});
 		const a = answer as SetupAnswer | null;
 		if (!a) throw new CodedError("guest-silent", end.silent ? `${op}: no word for ${limit} s` : `${op}: exit ${end.code} without a result`);
-		// A program that broke or hung after its result has not done its work.
 		if (a.ok && (end.silent || end.code !== 0)) throw new CodedError("guest-silent", `${op}: ${end.silent ? `no end for ${limit} s` : `exit ${end.code}`} after a good result`);
 		if (a.ok) return a;
 		throw new Refusal(a);

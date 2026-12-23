@@ -4,7 +4,7 @@
 // Without one, setup makes the first (setup/). `?m=ID` picks one of several.
 
 import { newId } from "../../disk/src/machine.ts";
-import { faultOf, type Code, type Fault } from "../../mem/src/codes.ts";
+import { CodedError, faultOf, type Code, type Fault } from "../../mem/src/codes.ts";
 import { storageRoot } from "../../mem/src/files.ts";
 import { Machine, type MachineOptions, type MachineStats } from "../../mem/src/machine.ts";
 import { PROTOCOL } from "../../mem/src/protocol.ts";
@@ -15,6 +15,7 @@ import { alone, Claim, holds, KeptError } from "./claim.ts";
 import { BUCKET, Content, silentMs } from "./content.ts";
 import { DesktopSlot } from "./desktop.ts";
 import { pageHost } from "./host.ts";
+import { Home } from "./home.ts";
 import { askToKeep, installed } from "./keeping.ts";
 import { saveAtTheEnd } from "./leaving.ts";
 import { Look } from "./look.ts";
@@ -26,7 +27,9 @@ import { Offline } from "./offline.ts";
 import { base64Bytes, type Release } from "./release.ts";
 import type { SessionOptions } from "./session-options.ts";
 import { Session } from "./session.ts";
+import { Programs } from "./setup/programs.ts";
 import { Setup } from "./setup/setup.ts";
+import { text } from "./setup/words.ts";
 import { loadSite, type Config, type Site } from "./site.ts";
 import { Status } from "./status.ts";
 import { forgetHandles, hasPickers } from "./storage.ts";
@@ -76,6 +79,7 @@ export class App {
 	readonly steps = new Steps();
 	readonly status = new Status();
 	readonly look = new Look(this.base);
+	readonly programs = new Programs(this);
 	readonly menu = new Menu(this);
 	readonly storageUi = new StorageUi(this);
 	readonly desktop = new DesktopSlot(this);
@@ -142,7 +146,9 @@ export class App {
 		if (problems.some((p) => p.id === "space") && await release) problems = look(await this.clean().then(() => freeSpace(), () => space));
 		this.note(`${this.browser.name} ${this.browser.version}, ${Math.round(facts.speed / 1e6)} M turns, files ${facts.files ?? "ok"}, isolated ${crossOriginIsolated}, build ${this.site.build}, ${list.length} machines`);
 		if (problems.some((p) => p.stops)) return showProblems(words.cannotStart, problems.filter((p) => p.stops), this.log.join("\n"));
-		const wanted = new URLSearchParams(location.search).get("m");
+		const wanted = new URLSearchParams(location.search).get("m"), asks = new URLSearchParams(location.search), count = list.length + cut.length, another = asks.has("new") && count > 0;
+		// More than one, and the address names none: the user says which.
+		if (!wanted && !another && (count > 1 || count && asks.has("home"))) return new Home(this).open();
 		// The address can name one machine. Then the page says what is with that one, and with no other.
 		const named = wanted && isId(wanted) ? await this.machines.get(wanted).then((r) => (r && opens(r) ? r : null), faultOf) : null;
 		if (named && "code" in named) return this.fail(named, wanted);
@@ -151,11 +157,11 @@ export class App {
 		setInterval(() => this.#look(), 2000);
 		const record = wanted ? named : list[0] ?? cut[0];
 		if (wanted && !record) return this.fail({ code: "machine-gone", detail: `no machine ${wanted.slice(0, 40)}` });
-		if (record) return this.open(record);
+		if (record && !another) return this.open(record);
 		const r = await release;
 		const free = await this.clean().then(() => freeSpace(), () => space);
 		if (!r) return this.fail({ code: navigator.onLine ? "content-missing" : "content-offline", detail: "no release" });
-		await this.setup.open(r, problems, free);
+		await this.setup.open(r, problems, free, another);
 	}
 
 	/** Remove what cut work of earlier visits left. Machines of other tabs hold their lock. */
@@ -193,6 +199,7 @@ export class App {
 	/** Another tab asked for the machine. If it cannot be saved, it stays here, and this rejects. */
 	readonly leave = async (lose: boolean) => {
 		cover(words.saving);
+		this.programs.end();
 		// What setup has done is on the disk, so its hand-over loses nothing.
 		try {
 			await (this.setup.busy ? this.setup.leave(lose) : this.session?.leave(lose));
@@ -208,6 +215,7 @@ export class App {
 
 	/** Another tab took the machine, because this one did not answer. */
 	readonly lost = () => {
+		this.programs.end();
 		if (this.setup.busy) this.setup.lost();
 		void this.session?.end();
 		this.#gone();
@@ -288,7 +296,9 @@ export class App {
 		this.record = record;
 		const s = this.begin(record, release, fresh, this.hooks.session);
 		await s.start();
-		if (s.state === "running") void askToKeep(this);
+		if (s.state !== "running") return;
+		void askToKeep(this);
+		if (s.record.change) notice("programs", text.programs.cut, [{ text: text.programs.goOn, run: () => void this.programs.run(s.record.change!) }]);
 	}
 
 	/** Make a session. Its terminal and its events belong to the page from now on. */
@@ -451,6 +461,13 @@ export class App {
 				await new Promise((next) => setTimeout(next, 100));
 			}
 		}
+	}
+
+	/** Delete a machine that is not the one of this tab. If another tab has it, this rejects. */
+	async removeOther({ id }: MachineRecord): Promise<void> {
+		const claim = await Claim.take(lockName(id), async () => { throw new CodedError("disk-in-use", "the files are being deleted"); }, () => {});
+		if (!claim || !await claim.alone(() => this.removeMachine(id))) throw new CodedError("disk-in-use", "another tab has it");
+		claim.release();
 	}
 
 	/** `broken`: the machine that cannot be opened, if it is not the one of this tab. */

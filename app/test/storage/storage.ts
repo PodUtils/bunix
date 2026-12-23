@@ -5,6 +5,7 @@
 //   node app/test/storage/storage.ts [CASE...]
 
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Chrome, profile, PROMPT, sleep, Tab, TestSite } from "../site.ts";
@@ -92,6 +93,43 @@ P`, "user", 280_000);
 		if (/not found/.test(r.stdout + r.stderr)) return say("no python3 or no sqlite in the image");
 		assert.match(r.stdout, /disk is full[^]*rows True ok/);
 		assert.equal(await t.must("cat /sys/fs/ext4/*/errors_count | sort -u"), "0");
+	},
+	/** Real packages from the internet: with little memory, and into the limit. Then the limit goes up, and dpkg goes on. */
+	async apt({ t, say }) {
+		const port = 19_800 + Math.floor(Math.random() * 1000), wisp = spawn(process.execPath, [join(import.meta.dirname, "../../../net/bench/hosts.ts"), "whole", String(port)], { stdio: ["pipe", "ignore", "inherit"] });
+		try {
+			await sleep(1000);
+			await page(t, `globalThis.old = bunix.session.machine, bunix.session.restart(256)`);
+			await t.p.waitForFunction("bunix.session.machine && bunix.session.machine !== old && bunix.session.state === 'running'", null, { timeout: 60_000 });
+			await page(t, `bunix.session.setRelay(["ws://127.0.0.1:${port}/"])`);
+			const run = async (what: string, cmd: string, ms = 200_000) => {
+				const t0 = Date.now(), r = await t.sh(cmd, "root", ms), out = `${r.stdout}${r.stderr}`.trim();
+				say(`${what} (${Date.now() - t0} ms, exit ${r.exitCode}): ${out.split("\n").slice(-3).join(" | ").slice(0, 330)}`);
+				return { out, code: r.exitCode };
+			};
+			assert.equal((await run("apt update, 256 MB", "apt-get update 2>&1 | tail -1; du -sm /var/lib/apt/lists | cut -f1; free -m | sed -n 2,3p; exit ${PIPESTATUS[0]}")).code, 0);
+			assert.equal((await run("apt install, 256 MB", "DEBIAN_FRONTEND=noninteractive apt-get install -y sqlite3 jq 2>&1 | tail -2; jq --version; systemctl is-system-running")).code, 0);
+			const u = await use(t);
+			await limit(t, Math.ceil((u.drive.imageAll! + u.drive.memoryAll! + u.drive.changes!) / MiB) + 420);
+			await sleep(2000);
+			await run("free at the limit", "df -m --output=avail / | tail -1");
+			const big = "DEBIAN_FRONTEND=noninteractive apt-get install -y -o APT::Sandbox::User=root gcc g++ clang";
+			const full = await run("apt install at the limit", `${big} 2>&1 | grep -i 'space\\|error' | sort | uniq -c | head -5; exit \${PIPESTATUS[0]}`);
+			assert.notEqual(full.code, 0);
+			assert.match(full.out, /space/i);
+			await run("journald", "for i in $(seq 200); do logger -p user.info \"line $i $(head -c 600 /dev/urandom | base64 -w0)\"; done; journalctl --sync; systemctl is-active systemd-journald; systemctl is-system-running");
+			assert.equal(await t.must("cat /sys/fs/ext4/*/errors_count | sort -u; grep -c ' /data ext4 rw' /proc/mounts"), "0\n1");
+			await limit(t, null);
+			await sleep(2000);
+			// No restart: the same system goes on.
+			// What Debian tells a user to do after an install that was cut off.
+			await run("after the limit went up", "DEBIAN_FRONTEND=noninteractive apt-get --fix-broken install -y 2>&1 | tail -2; exit ${PIPESTATUS[0]}");
+			assert.equal((await run("the same install again", `${big} 2>&1 | tail -1; exit \${PIPESTATUS[0]}`)).code, 0);
+			assert.equal(await t.must("dpkg --configure -a; dpkg --audit | wc -l"), "0");
+			assert.equal(await t.must("echo 'int main(){return 42;}' > /tmp/a.c && gcc /tmp/a.c -o /tmp/a; /tmp/a; echo $?"), "42");
+		} finally {
+			wisp.kill();
+		}
 	},
 	/** The limit stays after a restart of the page, and is there before the first program. */
 	async stays(c) {
@@ -247,4 +285,3 @@ for (const [name, run] of Object.entries(CASES)) {
 	}
 }
 process.exitCode = failed ? 1 : 0;
-void [drop, existsSync, readdirSync, readFileSync, renameSync, writeFileSync];

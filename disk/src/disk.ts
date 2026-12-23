@@ -125,9 +125,8 @@ export class SegDisk {
 	}
 
 	/** Open the other files, and make those that are missing. `have`: the checkpoints that are open. */
-	async #openFiles(have: (SyncFile | null)[] = []): Promise<void> {
+	async #openFiles(have: (SyncFile | null)[] = [], ckpts: SyncFile[] = []): Promise<void> {
 		if (this.#files) return;
-		const ckpts: SyncFile[] = [];
 		try {
 			for (const [i, n] of CKPT.entries()) ckpts.push(have[i] ??= await this.be.open(n, true));
 			this.#files = { ckpts, reserve: await this.be.open(RESERVE, true) };
@@ -143,7 +142,7 @@ export class SegDisk {
 
 	/** Nothing is written before all parts are read: a part of a newer program is an error without a trace. */
 	async #load(sup: Super): Promise<void> {
-		const names = await this.be.list(), { count, missing } = poolNames(names), ckpts: (SyncFile | null)[] = [], newFiles = CKPT.some((n) => !names.includes(n));
+		const names = await this.be.list(), { count, missing } = poolNames(names), ckpts: (SyncFile | null)[] = [];
 		let s: Store | null = null;
 		try {
 			for (const n of CKPT) ckpts.push(names.includes(n) ? await this.be.open(n, false) : null);
@@ -164,21 +163,28 @@ export class SegDisk {
 				if (lost.length) throw new CorruptDiskError(`${this.name}: segment files are missing: ${lost.join(", ")}`);
 				if (heads.length === 2 && !fallback && h.line) s.line = h.line;
 				const end = await replay(s, h);
+				// An empty checkpoint file is one that an earlier start made: its name is perhaps not durable.
+				let newFiles = ckpts.some((f) => !f?.getSize());
 				await this.#openFiles(ckpts);
 				try {
 					await segs.create(missing);
-					// A session that ended early can leave files with names that are not durable yet.
-					if (missing.length || count > h.slots || segs.absent.size || newFiles) await this.be.syncNames();
-					segs.absent.clear();
+					// A session that ended early can leave names that are not durable yet, and the first programs did not note them.
+					if (missing.length || count > h.slots || segs.absent.size || newFiles || !h.names) {
+						await this.be.syncNames();
+						segs.absent.clear();
+						newFiles = false;
+						segs.confirmed = true;
+					}
 				} catch (e) {
-					if (!isFull(e) || newFiles) throw e;
-					for (let i = h.slots; i < count; i++) missing.push(i);
+					if (!isFull(e)) throw e;
+					// The disk opens. The pool tries again when it needs these files, and the keeper before the next checkpoint.
+					for (let i = h.names ? h.slots : 0; i < count; i++) missing.push(i);
 					for (const i of missing) if (!segs.state[i]) segs.absent.add(i);
 				}
 				await goOn(s, h, end);
 				this.recovery = { id: h.id, slot: h.slot, fallback, records: end.records, bytes: end.bytes };
 				// The checkpoint can still be in the cache of the host only.
-				this.#keep(s, { id: h.id, slot: h.slot, size: h.bytes, safe: false });
+				this.#keep(s, { id: h.id, slot: h.slot, size: h.bytes, safe: false }).newFiles = newFiles;
 				return;
 			}
 			throw new CorruptDiskError(`${this.name}: both checkpoints are damaged`);
@@ -196,12 +202,13 @@ export class SegDisk {
 		if (!(f.size > 0) || f.size % BLOCK || f.size / BLOCK > 0xffffffff) throw new Error(`bad disk size ${f.size}`);
 		if (this.#closed) throw new Error(`${this.name}: closed`);
 		await this.#keeper?.settle();
-		this.#keeper?.close();
-		this.#keeper = null;
-		this.failed = this.recovery = null;
 		// The numbers go on from the newest good slot, also after a format that was stopped: no write goes over it, and first it is durable.
 		const bytes = new Uint8Array(2 * SLOT), found = findSuper(this.codec, this.codec.buffers[2]!, bytes.subarray(0, readFully(this.#superFile, bytes, 0)), -1);
 		this.#superFile.flush();
+		// Until here, an error leaves the disk as it was.
+		this.#keeper?.close();
+		this.#keeper = null;
+		this.failed = this.recovery = null;
 		// Not complete: a cut from here on gives no disk, not a part of one.
 		const sup = writeSuper(this.codec, this.codec.buffers[2]!, this.#superFile, {
 			seq: found.state === "ok" ? found.slot.seq : 0, refuse: f.refuse ?? 0, ignore: 0, id: newId(), machine: f.machine ?? "", uid: newId(), size: f.size, segment, complete: false,
@@ -432,7 +439,7 @@ export class SegDisk {
 			if (!isFull(e)) throw e;
 		}
 		this.#sealed = true;
-		return { point: this.point, done: this.keeper.urgent(() => this.store.flushLog()) };
+		return { point: this.point, done: this.keeper.urgent(() => this.store.flushLog(), false) };
 	}
 
 	// --- housekeeping and the end ----------------------------------------------------
@@ -463,7 +470,7 @@ export class SegDisk {
 			await this.flush();
 			await k.settle();
 			// An error of the checkpoint loses no data: the log has everything.
-			if (!k.closed && k.store.sinceCkpt) await k.checkpoint().then(() => k.secure()).then(() => k.store.shorten()).catch(() => {});
+			if (!k.closed && (k.store.sinceCkpt || k.store.segs.confirmed)) await k.checkpoint().then(() => k.secure()).then(() => k.store.shorten()).catch(() => {});
 		}
 		this.close();
 	}

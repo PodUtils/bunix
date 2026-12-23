@@ -6,8 +6,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Backend, Home, SyncFile } from "../src/backend.ts";
+import { readCkptHead } from "../src/ckpt.ts";
 import { Codec } from "../src/codec.ts";
 import { SegDisk, type DiskOptions } from "../src/disk.ts";
+import { CKPT } from "../src/format.ts";
 import { dropImport, openDisk, stageImport, switchDisk, type DiskSpec } from "../src/home.ts";
 import { exportDisk } from "../src/image.ts";
 import { SLOT, encodeSlot } from "../src/slots.ts";
@@ -279,7 +281,87 @@ test("two formats that a full host ended in the superblock, then a stop: the for
 	assert.deepEqual([...new Set(bad.map((x) => x.replace(/ \d+:/, ":")))], [], `${bad.length} of 48`);
 });
 
-test("names that a full host did not make durable, a checkpoint, a kill, a flushed write, a power cut", async () => {
+/** Make a checkpoint as the first program wrote it: without the word that its writer looked at the names. */
+function asFirst(d: SegDisk, slot: number): void {
+	const { codec: { u8, dv }, store: { io, seed } } = d, f = d.keeper.files.ckpts[slot]!;
+	assert.ok(readCkptHead(d.codec, io, f, seed, d.super.uid));
+	dv.setUint32(io + 80, 0, true);
+	dv.setUint32(io, d.codec.hash(io + 4, 4092, seed), true);
+	f.write(u8.slice(io, io + 4096), { at: 0 });
+	f.flush();
+}
+
+test("a disk of the first program: its names are made durable one time, also if nobody writes", async () => {
+	const { dir, home, disk } = await machine(1);
+	disk.keeper.checkpointNow();
+	disk.keeper.checkpointNow();
+	for (const slot of [0, 1]) asFirst(disk, slot);
+	disk.close();
+	let syncs = 0;
+	const count = (be: Backend): Backend => ({ ...be, syncNames: async () => {
+		syncs++;
+		await be.syncNames();
+	} }), counted: Home = { ...home, top: count(home.top), dir: async (n, c) => count(await home.dir(n, c)) };
+	for (const want of [1, 1, 1]) {
+		const { disk: d } = await openDisk(counted, SPEC, OPTS);
+		await contents(d);
+		await d.store.segs.prepare();
+		await turns(10);
+		await d.stop();
+		assert.equal(syncs, want);
+	}
+	void dir;
+});
+
+test("a checkpoint file is missing, and the host takes no names: the disk opens and works, and writes no checkpoint before the name is durable", async () => {
+	for (const first of [true, false]) {
+		const { dir, disk } = await machine(1), want = await contents(disk), at = [...dir.files.keys()].find((n) => n.endsWith("/ckpt-a"))!.slice(0, -7);
+		await disk.keeper.checkpoint();
+		disk.keeper.secure();
+		const other = `${at}/${CKPT[1 - disk.keeper.ckpt.slot]!}`;
+		disk.close();
+		dir.files.delete(other);
+		let takes = false;
+		const names = (home = dir.home()): Home => ({ ...home, dir: async (n, c) => {
+			const be = await home.dir(n, c);
+			return { ...be, syncNames: async () => {
+				if (!takes) throw full();
+				await be.syncNames();
+			} };
+		} });
+		if (first) {
+			// This session makes the file, and the next one finds it: its name is still not durable.
+			const { disk: d } = await openDisk(names(), SPEC, OPTS);
+			assert.equal(await contents(d), want);
+			dir.kill();
+			assert.ok(dir.files.has(other));
+		}
+		const { disk: d } = await openDisk(names(), SPEC, { ...OPTS, ckptBytes: 64 * K });
+		assert.equal(await contents(d), want);
+		await d.write(0, [dataOf(900, 0, 1)]);
+		await d.flush();
+		const { id } = d.keeper.ckpt;
+		// The guest writes much more than the length of the log at which a checkpoint is due, and never waits for the name. A snapshot does not either.
+		for (let i = 0; i < 60; i++) await d.write(i * BLOCK, [dataOf(901 + i, i, 1)]);
+		await d.sealLater().done;
+		assert.equal(d.failed, null);
+		assert.ok(d.store.sinceCkpt > Math.max(64 * K, 16 * d.keeper.ckpt.size), String(d.store.sinceCkpt));
+		await d.write(0, [dataOf(2000, 0, 1)]);
+		await d.flush();
+		const now = await contents(d);
+		await assert.rejects(d.keeper.checkpoint(), { name: "QuotaExceededError" });
+		assert.throws(() => d.keeper.checkpointNow(), /durable/);
+		assert.equal(d.keeper.ckpt.id, id);
+		takes = true;
+		while (await d.maintain(false, () => turns(1)));
+		assert.equal(d.keeper.ckpt.id, id + 1);
+		dir.powerCut(random(7));
+		const { disk: again } = await openDisk(dir.home(), SPEC, OPTS);
+		assert.equal(await contents(again), now);
+	}
+});
+
+for (const old of [false, true]) test(`names that a full host did not make durable, a checkpoint${old ? " of the first program" : ""}, a kill, a flushed write, a power cut`, async () => {
 	const bad: string[] = [];
 	for (let seed = 1; seed <= 40; seed++) {
 		const dir = new ModelDir(), o = { ...OPTS, batch: 2, maxOpen: 6, ckptBytes: 96 * K };
@@ -297,9 +379,17 @@ test("names that a full host did not make durable, a checkpoint, a kill, a flush
 		const noNames = (): Backend => { const be = dir.mount(); return { ...be, syncNames: async () => { throw full(); } }; };
 		const e = await SegDisk.open(noNames(), { ...o, delay: async () => { await turns(1); } });
 		await e.write(16 * BLOCK, [dataOf(2, 16, 1)]);
+		// The first program did not note these names, and it had no word for that.
+		if (old) e.store.segs.absent.clear();
 		await e.keeper.checkpoint();
 		e.keeper.secure();
 		await e.flush();
+		const { id, slot } = e.keeper.ckpt, h = e.keeper.files.ckpts[slot]!, seed = e.store.seed;
+		const head = readCkptHead(e.codec, e.store.io, h, seed, e.super.uid)!;
+		assert.equal(head.id, id);
+		// An older program makes the names durable at its start only if there are more files than this.
+		if (!old) assert.equal(head.slots, n);
+		else asFirst(e, slot);
 		dir.kill();
 		const f = await SegDisk.open(noNames(), { ...o, delay: async () => { await turns(1); } }), done: number[] = [];
 		for (let i = 0; i < 60; i++) {

@@ -55,6 +55,8 @@ export class LayerDisk implements Source {
 	/** Reads of the base wait for this. */
 	#gate: { wait: Promise<void>; open: () => void } | null = null;
 	#closed = false;
+	/** A save stopped while it put its file in place, so either of two files can be there. */
+	#unsure = false;
 	/** The first write of the header is on its way. The changes of the guest come after it. */
 	#first: Promise<void> | null = null;
 	/** Changes that are not complete, and the newest of them that is not in complete blocks. */
@@ -168,6 +170,7 @@ export class LayerDisk implements Source {
 		const { base: old, next } = this.#head;
 		if (base.id !== this.#base.id && !(this.#all && (base.id === old || base.id === next))) throw new OtherBaseError(`${this.name}: the file is ${base.id}, not ${this.#base.id}`);
 		this.#base = base;
+		this.#unsure = false;
 		this.#open();
 	}
 
@@ -350,19 +353,25 @@ export class LayerDisk implements Source {
 	 * does not yet put it in the place of the old one; it gives the id of the
 	 * new base, and `place` for the step that replaces the file. A crash at
 	 * any time leaves one of the two files, and the top is right for both.
+	 * After an error of `place`, open the file that is there and call
+	 * attach(): before that, a next save is refused.
 	 */
 	async replaceBase(write: (s: Source) => Promise<{ id: string; place: () => Promise<Base> }>): Promise<void> {
 		if (this.#since) throw new Error(`${this.name}: a save is on its way`);
+		if (this.#unsure) throw new Error(`${this.name}: the last save stopped at its end: attach the file that is there`);
 		await this.#first;
 		try {
 			const { id, place } = await write({ moment: () => this.#moment(true) });
 			// The bits have each change since the moment, so they are right for both files.
 			await this.flush();
-			await this.#setHead({ next: id });
+			// After a save with an error, the header can name two files. The one that this save has read is there.
+			await this.#setHead({ base: this.#base.id, next: id });
 			this.#shut();
+			this.#unsure = true;
 			const base = await place();
 			if (base.id !== id) throw new OtherBaseError(`${this.name}: the new file is ${base.id}, not ${id}`);
 			this.#base = base;
+			this.#unsure = false;
 			await this.#setHead({ base: id, next: null });
 			this.#all = false;
 			this.#open();

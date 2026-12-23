@@ -175,8 +175,12 @@ machine that reads this piece gets a fault of its root disk.
 * Measured at 08:36: the same piece was good from the same PC, the same place
   of the host (PDX), and two other countries. At 08:50 all 218 files of all
   releases were good from two places, read to the end.
-* The piece came with the first deployment of the day at about 07:50, which sent 196
-  files. A later deployment did not send it again.
+* The piece came with the first deployment of the day (07:46:39 UTC, 196 new
+  files). The next deployment (08:35:26) did not send it again, and seconds
+  after it the piece was good. So the fault was in the first deployment.
+* A browser that loaded build dff98d5dfae0 in this time can have an
+  incomplete copy of the image: the load in the background stopped at this
+  piece (measured: 120.8 MB of 200.7 MB). To test: a new build completes it.
 * The cause is not known. The logs of the Worker are off, and static files do
   not run the Worker.
 

@@ -141,6 +141,14 @@ test("a save that put its file in place and then failed: the changes after it ar
 		}), /stop/);
 		if (newer) d.attach(await next.open());
 		await d.write(100 * BLOCK, [b]);
+		await d.flush();
+		// The disk does not know which file is there: without this, a next save could forget it.
+		if (!newer) {
+			await assert.rejects(d.replaceBase(async () => assert.fail("a save")), /attach the file/);
+			d.attach(await file.open());
+		}
+		// One more save, which stops before its file is in place.
+		await assert.rejects(d.replaceBase(async (src) => ({ id: (await (await save(src)).open()).id, place: async () => { throw new Error("stop"); } })), /stop/);
 		await d.stop();
 		const got = new Uint8Array(BLOCK), again = (await LayerDisk.open(dir.home(), { ...REF, create: false, size: 0, segment: SEGMENT }, await (newer ? next : file).open(), OPTS)).disk;
 		await again.read(100 * BLOCK, [got]);

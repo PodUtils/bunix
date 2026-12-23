@@ -57,6 +57,8 @@ export class Keeper {
 	readonly files: Files;
 	readonly ckpt: CkptState;
 	space: Space = "ok";
+	/** The name of a checkpoint file is perhaps not durable. No checkpoint can go over the other one before it is. */
+	newFiles = false;
 	/** Readers of old locations (an export): segments must keep their content. */
 	holds = 0;
 	closed = false;
@@ -100,9 +102,9 @@ export class Keeper {
 		return Math.max(this.#o.ckptBytes ?? 64 * 1048576, 16 * this.ckpt.size);
 	}
 
-	/** The log since the newest checkpoint is long. */
+	/** The log since the newest checkpoint is long. The guest does not wait for the name of a new file: then only maintain() writes a checkpoint. */
 	get due(): boolean {
-		return this.store.sinceCkpt >= this.#limit();
+		return !this.newFiles && this.store.sinceCkpt >= this.#limit();
 	}
 
 	/** Write a checkpoint. The log head must not be between two segments: call reserveLog() before, in the same step. */
@@ -110,6 +112,7 @@ export class Keeper {
 		const s = this.store, { segs } = s, { ckpt, files } = this, id = ckpt.id + 1, slot = 1 - ckpt.slot;
 		// The checkpoint has the place behind the LINK, so a start would not find the next segment.
 		if (s.log.next >= 0) throw new Error("a checkpoint between two segments");
+		if (this.newFiles) throw new Error("a checkpoint before the name of its file is durable");
 		// Segments.born has 31 bits for a checkpoint, and a record has 48 bits for its number.
 		if (id >= 2 ** 31 - 1 || s.seq >= 2 ** 48 - 2 ** 32) throw new Error("the disk has no more numbers for checkpoints or records: export it, and import it as a new one");
 		s.flushLog();
@@ -124,6 +127,7 @@ export class Keeper {
 		ckpt.id = id;
 		ckpt.slot = slot;
 		ckpt.safe = false;
+		segs.confirmed = false;
 		this.#ready = false;
 		s.sinceCkpt = 0;
 	}
@@ -151,10 +155,15 @@ export class Keeper {
 		await this.#withRoom(() => this.checkpointNow());
 	}
 
-	/** Run a step when the log head is not between two segments. No other work can run between the look at the head and the step. */
-	async #withRoom<T>(step: () => T): Promise<T> {
+	/** Run a step when the log head is not between two segments. No other work can run between the look at the head and the step. `ckpt`: the step writes a checkpoint. */
+	async #withRoom<T>(step: () => T, ckpt = true): Promise<T> {
 		for (;;) {
 			if (this.closed) throw new Error("the disk is closed");
+			if (this.newFiles && ckpt) {
+				await this.be.syncNames();
+				this.newFiles = false;
+				continue;
+			}
 			const room = this.store.reserveLog(0);
 			if (room === true) return step();
 			await room;
@@ -185,8 +194,8 @@ export class Keeper {
 	 * part of the reserve, and the space of each segment that becomes empty.
 	 * Only if nothing more can become empty, the full host is an error.
 	 */
-	async urgent<T>(step: () => T): Promise<T> {
-		const run = (): Promise<T> => this.#withRoom(step);
+	async urgent<T>(step: () => T, ckpt = true): Promise<T> {
+		const run = (): Promise<T> => this.#withRoom(step, ckpt);
 		try {
 			return await run();
 		} catch (e) {
@@ -358,7 +367,7 @@ export class Keeper {
 			// Data in the files survives the end of the tab, data in the buffer does not.
 			if (idle) s.drain(s.log);
 			if (victims.length || dead > (idle || full ? 0 : 8)) await this.#empty(victims, pause, !full);
-			else if (idle && s.sinceCkpt > this.#limit() / 8) await this.checkpoint();
+			else if (s.sinceCkpt > this.#limit() / 8 ? idle || this.newFiles : idle && s.segs.confirmed) await this.checkpoint();
 			if (!idle) return false;
 			await this.takeReserve();
 			return !await s.segs.sweep(8) || victims.length > 0;

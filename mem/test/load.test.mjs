@@ -352,6 +352,56 @@ test("closing the image releases a guest waiting for a stored chunk to be checke
 	assert.equal(im.store.ready(0), false);
 });
 
+test("a completed background load leaves no retry or request timers pending", async () => {
+	const s = site(""), im = await open(directory(), s);
+	s.bad = -1;
+	const pause = im.pause.bind(im);
+	let pending = 0;
+	im.pause = (...args) => {
+		pending++;
+		return pause(...args).finally(() => { pending--; });
+	};
+	try {
+		assert.equal(await fetchRest(im, () => true, live(), () => false, 0), true);
+		await delay(0);
+		assert.equal(pending, 0);
+	} finally { im.close(); }
+});
+
+test("a silent request releases idle cache slots and can use RAM again when bytes arrive", async () => {
+	const entered = Promise.withResolvers(), send = Promise.withResolvers();
+	const s = site(""), read = s.read.bind(s);
+	s.bad = -1;
+	s.read = async (from, to) => {
+		if (from === PIECE) {
+			entered.resolve();
+			await send.promise;
+		}
+		return read(from, to);
+	};
+	const im = await open(directory(), s, { idleMs: 25 });
+	let loading;
+	try {
+		await im.fetchRange(0, 4);
+		assert.ok(im.ram.bytes > 0);
+		loading = im.fetchRange(4, 8);
+		await entered.promise;
+		for (let i = 0; i < 50 && im.ram.bytes; i++) await delay(10);
+		assert.equal(im.ram.bytes, 0);
+		send.resolve();
+		await loading;
+		const out = new Uint8Array(19);
+		await im.read(PIECE + 33, [out]);
+		assert.deepEqual(out, data.slice(PIECE + 33, PIECE + 52));
+		for (let i = 0; i < 50 && im.ram.bytes; i++) await delay(10);
+		assert.equal(im.ram.bytes, 0);
+	} finally {
+		send.resolve();
+		im.close();
+		await loading;
+	}
+});
+
 test("a background load gives its RAM back even before the first guest read", async () => {
 	const s = site(""), im = await open(directory(), s, { idleMs: 20 });
 	s.bad = -1;

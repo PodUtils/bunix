@@ -31,7 +31,8 @@ const HANGS = 3000, OPEN = 4;
 export async function fetchRest(im: CachedImage, quiet: () => boolean, signal: AbortSignal, blocked: () => boolean = saveData, slowest = SLOWEST): Promise<boolean> {
 	const { store } = im, steps = Math.ceil(store.chunks / STEP), now = () => performance.now();
 	/** Steps that failed: when to try again, and the pause before that. */
-	const aside = new Map<number, { at: number; wait: number }>(), open = new Map<number, Promise<void>>(), done = new Uint8Array(steps);
+	const aside = new Map<number, { at: number; wait: number }>(), open = new Set<number>(), done = new Uint8Array(steps);
+	let progress = new AbortController();
 	const over = () => signal.aborted || im.closed, wake = () => im.retry();
 	let left = steps, last = now(), next = 0, claimAt = 0, flushWait = FIRST, { retries } = im;
 	/** All chunks of step `s` are here and right. */
@@ -62,6 +63,8 @@ export async function fetchRest(im: CachedImage, quiet: () => boolean, signal: A
 			aside.set(s, { at: now() + wait, wait });
 		}
 		im.failed = store.writes ? aside.size * STEP : 0;
+		progress.abort();
+		progress = new AbortController();
 	};
 	/** The next step that nobody tried, and after them one whose pause is over. */
 	const pick = (): number | undefined => {
@@ -104,16 +107,16 @@ export async function fetchRest(im: CachedImage, quiet: () => boolean, signal: A
 			const s = open.size < OPEN ? pick() : undefined;
 			if (s === undefined) {
 				const at = Math.min(now() + LONGEST, ...Array.from(aside, ([k, x]) => (open.has(k) || open.size >= OPEN ? Infinity : x.at)));
-				await Promise.race([im.pause(Math.max(50, at - now())), ...open.values()]);
+				await im.pause(Math.max(50, at - now()), progress.signal);
 				continue;
 			}
 			if (blocked() && !(await here(s))) {
 				await im.pause(5000);
 				continue;
 			}
-			const p = work(s);
-			open.set(s, p);
-			await Promise.race([p, im.pause(HANGS)]);
+			open.add(s);
+			void work(s);
+			await im.pause(HANGS, progress.signal);
 			await im.pause(0);
 		}
 	} finally {

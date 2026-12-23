@@ -184,17 +184,23 @@ export class CachedImage implements BlockBase {
 	}
 
 	/** A pause. True: retry() or close() ended it early. */
-	pause(ms: number, reader?: Waiting): Promise<boolean> {
+	pause(ms: number, signal?: AbortSignal): Promise<boolean> {
+		return this.#pause(ms, undefined, signal);
+	}
+
+	#pause(ms: number, reader?: Waiting, signal?: AbortSignal): Promise<boolean> {
 		return new Promise((r) => {
 			const end = (early: boolean) => {
 				clearTimeout(t);
 				this.#awake.delete(wake);
+				signal?.removeEventListener("abort", wake);
 				if (reader) delete reader.wake;
 				r(early);
 			}, wake = () => end(true), t = setTimeout(end, ms, false);
 			this.#awake.add(wake);
 			if (reader) reader.wake = wake;
-			if (this.#closed) wake();
+			signal?.addEventListener("abort", wake);
+			if (this.#closed || signal?.aborted) wake();
 		});
 	}
 
@@ -278,7 +284,7 @@ export class CachedImage implements BlockBase {
 				this.#request(Math.min(...missing), Math.max(...missing));
 				// A chunk that arrives goes into `views` at once (#run): in a small RAM cache the next one takes its place.
 				if (this.store.writes) await this.#inTime(Promise.all([...missing].map((c) => this.#pending.get(c))), 0);
-				else await this.pause(1000, me);
+				else await this.#pause(1000, me);
 				if (this.#closed) throw new CodedError("state", "the image is closed");
 				for (const c of [...missing]) if (this.#copy(c, off, views)) missing.delete(c);
 				if (!missing.size) return;
@@ -390,6 +396,7 @@ export class CachedImage implements BlockBase {
 		for (let c = c0; c < c1; c++) if (this.#wanted(c)) this.#pending.set(c, new Promise((r) => done.set(c, r)));
 		const settle = (c: number) => {
 			this.ram.unpin(c);
+			if (!this.#closed && this.#idle === undefined) this.#used();
 			this.#pending.delete(c);
 			done.get(c)?.();
 			done.delete(c);
@@ -469,11 +476,9 @@ export class CachedImage implements BlockBase {
 		this.#idle = undefined;
 		if (this.#closed) return;
 		const left = this.#lastRead + this.#idleMs - performance.now();
-		if (left > 0 || this.busy || !this.ram.shrink()) {
-			this.#idle = setTimeout(() => this.#onIdle(), Math.max(200, left));
-			return;
-		}
-		void this.store.finish();
+		if (left > 0) this.#idle = setTimeout(() => this.#onIdle(), Math.ceil(left));
+		// A pinned slot gets another idle timer when its request releases it.
+		else if (this.ram.shrink()) void this.store.finish();
 	}
 
 	close(): void {

@@ -53,7 +53,7 @@ el("in").addEventListener("keydown", (e) => {
 	i.value = "";
 });
 /** This page has no list of releases: the address is the name of the image, and the server says its size. */
-const image = new URL(q.get("image") ?? "img/debian.erofs", location.href).href;
+const image = new URL(q.get("image") ?? "img/web-arm64.erofs", location.href).href;
 let size = Number(localStorage.getItem(image));
 /** Save the machine as a product does: the plan says when. `nojobs`: for an image that cannot name its jobs. */
 async function follow(m: Machine): Promise<void> {

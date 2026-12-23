@@ -3,13 +3,9 @@
 // belongs to them. It is in two files, and a save never writes over the one
 // before it. So a cut at any moment leaves the old save or the new one.
 //
-// A file (snaphead.ts, snapframes.ts):
-//   0 two slots for the head   8192 parts, each with frames; after each part
-//   the meta block of its save
-//
-// The first part has all pages. A later part has only what changed since the
-// part before it: new pages, and pages that are free or zero now. So most
-// saves write some MB. A save with all pages goes to the other file.
+// Two head slots point to a full save and its later changes (snaphead.ts).
+// Each part contains page frames followed by its metadata (snapframes.ts).
+// A new full save goes to the other file.
 //
 // save() works in this order, and that order is the whole safety rule:
 //   1. the frames and the meta block, after all that the current head names
@@ -400,7 +396,10 @@ export class SnapFile {
 				if (codeOf(e) === "snapshot-damaged") await this.#reject(cur);
 				throw e;
 			});
-			if (cur.head.named) return;
+			if (cur.head.named) {
+				this.#settle();
+				return;
+			}
 			if (!await this.#safeNames()) throw new CodedError("disk-failed", "the names of the files are not safe, so the memory stays");
 			await this.#sign();
 		});

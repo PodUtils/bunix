@@ -312,14 +312,7 @@ export class Vm {
 		};
 	}
 
-	/**
-	 * Save the machine and hold it still. When this resolves, the machine is
-	 * frozen: its snapshot is on disk, matches the disks, and stays so until
-	 * thaw(), because no guest code runs. If it rejects, the guest runs on
-	 * and there is no snapshot.
-	 * `keepCaches`: save the page cache of the guest too, for a machine that
-	 * others start.
-	 */
+	/** Save the guest and hold it still. No disk changes until thaw(). */
 	async freeze(signal?: AbortSignal, o: FreezeOptions = {}): Promise<FreezeReport> {
 		if (this.frozen || this.#freezing) throw new CodedError("state", "the machine is frozen");
 		if (o.park && !o.noJobs) await this.#mayPark();
@@ -458,17 +451,24 @@ export class Vm {
 		await this.kernel.exec("/bin/date", ["-u", "-s", `@${(Date.now() / 1000).toFixed(3)}`], { user: "root", timeout: 5000 });
 	}
 
-	/**
-	 * End a frozen machine. The snapshot keeps it, and the worker can go. If
-	 * the file is damaged, this rejects and the machine is still here.
-	 */
+	/** Check the copy that will remain after the worker ends. */
+	async prove(): Promise<void> {
+		if (!this.frozen) throw new CodedError("state", "the machine is not frozen");
+		try {
+			await this.#snap.prove(this.#frozenAs);
+		} catch (e) {
+			this.#savedMeta = null;
+			if (this.#owner === "end") this.#needed ??= "event";
+			throw e;
+		}
+	}
+
+	/** End a frozen machine once its save is durable. */
 	async release(): Promise<void> {
 		if (!this.frozen) throw new CodedError("state", "the machine is not frozen");
 		// Nothing wakes it from now on.
 		this.#owner = "call";
-		// From here on the machine lives only in the file. save() has read its own part back, and this reads all parts.
-		await this.#snap.prove(this.#frozenAs).catch((e) => {
-			this.#savedMeta = null;
+		await this.prove().catch((e) => {
 			// The guest is the only good copy now, so it goes on, and a save after this is a new one.
 			if (this.frozen) this.thaw();
 			throw e;

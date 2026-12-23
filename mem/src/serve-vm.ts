@@ -173,7 +173,8 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 					} else if (refused) return end(2);
 					// A parked guest does not wake while the page ends.
 					ending = vm.ending = true;
-					end(1);
+					await vm.prove();
+					end(mine === endWanted && vm.frozen ? 1 : 2);
 				}).catch(() => end(2)));
 			}
 			// Only the stop for the end of the page: sleep and a hand-over have their own.

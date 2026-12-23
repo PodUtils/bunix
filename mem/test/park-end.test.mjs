@@ -42,6 +42,7 @@ function guest() {
     report: {},
     kernel: { exited: new Promise(() => {}) },
     startAgent: async () => {},
+    prove: async () => {},
     frozen: false,
     ending: false,
     thaw() { this.frozen = false; }

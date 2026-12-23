@@ -8,8 +8,12 @@ import type { Scene, SceneState } from "../../app/src/scene.ts";
 import { clothOf, type Cloth, type PartId } from "./draft.ts";
 import type { Look } from "./scene/look.ts";
 import { ClothScene, type Options } from "./scene/scene.ts";
-import { drawStill } from "./still.ts";
+import { drawAbove, drawStill, restOf } from "./still.ts";
 import { isDark, isStill, onTheme } from "./theme.ts";
+
+/** Without a graphics card a way from one pose to another is this many pictures, one each so many ms: about 50 ms of the CPU for each. */
+const PICTURES = 7, EACH = 130;
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** The parts of a release (Role in app/src/release.ts) as parts of the cloth. */
 const PARTS: Record<string, PartId> = { kernel: "kernel", runtime: "kernel", image: "base", golden: "base", desktop: "desktop", layer: "programs", pack: "programs" };
@@ -25,6 +29,8 @@ export function lookOf(s: SceneState, cloth: Cloth): Look {
 export interface StageOptions extends Options {
 	/** Draw it as in a browser without WebGL. */
 	flat?: boolean;
+	/** False: without WebGL there is only the end of a way, for the time when Linux needs the CPU. */
+	steps?: boolean;
 }
 
 export class Stage {
@@ -38,6 +44,8 @@ export class Stage {
 	#size: ResizeObserver | null = null;
 	/** What the still picture shows. */
 	#drawn = "";
+	#out = 0;
+	#step: ReturnType<typeof setTimeout> | undefined;
 
 	constructor(facts: Scene, o: StageOptions = {}) {
 		this.facts = facts;
@@ -76,20 +84,41 @@ export class Stage {
 	#still(again = false): void {
 		const canvas = document.getElementById("cloth") as HTMLCanvasElement, look = lookOf(this.facts.now, this.#cloth), key = `${this.#key} ${look.pose} ${look.part} ${look.at}`;
 		if (key === this.#drawn && !again) return;
+		const from = this.#out, to = restOf(look), moves = !again && !!this.#drawn && Math.abs(to - from) > .5 && !isStill() && this.#o.steps !== false;
 		this.#drawn = key;
-		drawStill(canvas, look, canvas.getBoundingClientRect(), document.getElementById("place")!.getBoundingClientRect(), isDark());
-		canvas.dataset.drawn = "";
+		clearTimeout(this.#step);
+		const draw = (out: number) => {
+			this.#out = out;
+			drawStill(canvas, look, canvas.getBoundingClientRect(), document.getElementById("place")!.getBoundingClientRect(), isDark(), out);
+			canvas.dataset.drawn = "";
+		};
+		if (!moves) return draw(to);
+		const step = (n: number) => { const t = n / PICTURES; draw(from + (to - from) * t * t * (3 - 2 * t)); if (n < PICTURES) this.#step = setTimeout(() => step(n + 1), EACH); };
+		step(1);
 	}
 
 	/** The cloth comes down over the page. It is there when the promise ends. Then show Linux, and call away(). */
 	async cover(): Promise<void> {
+		if (this.#size) return this.#above();
 		if (!this.#scene) return;
 		document.body.dataset.cover = "down";
 		await this.#scene.enter();
 	}
+	/** The same without WebGL: the picture on the page goes over into one of the whole window. */
+	async #above(): Promise<void> {
+		const canvas = document.getElementById("cloth") as HTMLCanvasElement;
+		clearTimeout(this.#step);
+		this.#size!.disconnect();
+		canvas.style.opacity = "0";
+		await pause(isStill() ? 0 : 300);
+		document.body.dataset.cover = "down";
+		drawAbove(canvas, lookOf(this.facts.now, this.#cloth), innerWidth, innerHeight, isDark());
+		canvas.style.opacity = "";
+		await pause(isStill() ? 0 : 500);
+	}
 	/** Linux has the window: the cloth goes, and with it all memory and the WebGL context. */
 	away(): void {
-		if (!this.#scene) return this.#drop();
+		if (!this.#scene && !document.body.dataset.cover) return this.#drop();
 		document.body.dataset.cover = "away";
 		setTimeout(() => { if (document.body.dataset.cover === "away") this.#drop(); }, isStill() ? 0 : 320);
 	}
@@ -113,6 +142,8 @@ export class Stage {
 	#drop(): void {
 		this.#scene?.end();
 		this.#scene = null;
+		clearTimeout(this.#step);
+		this.#drawn = "";
 		this.#size?.disconnect();
 		this.#size = null;
 		delete document.body.dataset.cover;
@@ -130,7 +161,7 @@ export class Stage {
 		// The same machine keeps the same object: the scene sees by it that nothing has changed.
 		if (key !== this.#key) this.#cloth = clothOf({ system: s.system ?? "debian", desktop: !s.system || s.features.includes("desktop"), features: s.features, name: s.title ?? "" });
 		this.#key = key;
-		if (this.#size) return this.#still();
+		if (this.#size && !document.body.dataset.cover) return this.#still();
 		if (!document.body.dataset.cover) this.#scene?.set(lookOf(s, this.#cloth));
 	};
 

@@ -38,7 +38,7 @@ machine that it is about.
   the WebGL context and all memory are given back.
 * No library. three.js alone, with only the parts that a scene needs, is
   114 KB compressed (release 0.188, measured with esbuild and brotli); the
-  whole look with its scene is 12 KB.
+  whole look with its scene is 15 KB.
 * A colour or a size is a custom property of `tokens.css`. Code has none.
 * One picture shows one cloth: each picture uses `clothOf()`.
 * A new system needs a plan in `SYSTEMS`, a new program a line in `FEATURES`

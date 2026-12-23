@@ -13,8 +13,25 @@ const CELL = 6;
 type Point = readonly [number, number];
 const smooth = (a: number, b: number, x: number) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
-/** Draw `look` on a canvas that lies over `box`, so that the cloth is in `place`. Both are in CSS pixels. */
-export function drawStill(canvas: HTMLCanvasElement, { cloth, pose, part, at }: Look, box: Box, place: Box, dark: boolean): void {
+/** How much of the cloth is pulled out when it rests. */
+export function restOf({ cloth, pose }: Look): number {
+	const field = cloth.picks / PICKS;
+	return pose === "asleep" ? ASLEEP : pose === "making" || pose === "bare" ? field : Math.min(field, AWAKE);
+}
+
+/** The window full of cloth, seen from straight above. */
+export function drawAbove(canvas: HTMLCanvasElement, look: Look, w: number, h: number, dark: boolean): void {
+	const cell = Math.ceil(w / look.cloth.ends);
+	drawFlat(canvas, look.cloth, { cell, dark, relief: .7, from: 8, picks: Math.min(look.cloth.picks - 8, Math.ceil(h / cell)) });
+}
+
+/**
+ * Draw `look` on a canvas that lies over `box`, so that the cloth is in
+ * `place`. Both are in CSS pixels. `out`: how much is pulled out now, on the
+ * way to another pose.
+ */
+export function drawStill(canvas: HTMLCanvasElement, look: Look, box: Box, place: Box, dark: boolean, out = restOf(look)): void {
+	const { cloth, pose, part, at } = look;
 	const px = Math.min(2, devicePixelRatio || 1), g = canvas.getContext("2d", { willReadFrequently: true });
 	if (!g || !box.width || !box.height) return;
 	Object.assign(canvas, { width: Math.round(box.width * px), height: Math.round(box.height * px) });
@@ -22,7 +39,7 @@ export function drawStill(canvas: HTMLCanvasElement, { cloth, pose, part, at }: 
 		const w = dot(rows[2]!, x, y, z);
 		return [(mx - box.left + scale * dot(rows[0]!, x, y, z) / w) * px, (my - box.top - scale * dot(rows[1]!, x, y, z) / w) * px];
 	};
-	const bare = pose === "making" || pose === "bare", field = cloth.picks / PICKS, out = pose === "asleep" ? ASLEEP : bare ? field : Math.min(field, AWAKE), stored = LENGTH - out;
+	const bare = pose === "making" || pose === "bare", field = cloth.picks / PICKS, stored = LENGTH - out;
 	const table = new Float32Array(SAMPLES * 8), roll = wind(table, out), half = WIDTH * cloth.ends / ENDS / 2, woven = pose === "making" ? part : pose === "bare" ? 0 : 1;
 	/** The place, the slope and the light of the cloth at `s` from its inner end: the folds are those of the shader. */
 	const path = (s: number, u: number) => {

@@ -326,11 +326,12 @@ function supervise(seed: number, plant: number): Promise<{ result: Result; steps
 			clearTimeout(timer);
 			void worker.terminate().then(() => resolve({ result, steps }));
 		};
-		const arm = () => {
+		const arm = (ms = 10_000) => {
 			clearTimeout(timer);
-			timer = setTimeout(() => finish({ error: "step exceeded 10 seconds" }), 10_000);
+			timer = setTimeout(() => finish({ error: `step exceeded ${ms / 1000} seconds` }), ms);
 		};
-		arm();
+		// On a busy machine the thread itself needs some time.
+		arm(60_000);
 		worker.on("message", (m: Notice) => {
 			if (finished) return;
 			if ("step" in m) { steps.push(m.step); arm(); }

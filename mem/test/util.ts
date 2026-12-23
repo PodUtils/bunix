@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: 0BSD
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { FileDir, SyncFile } from "../src/files.ts";
 
-/** The codec module that build.sh made. */
+/** The codec module that build.sh made: the one of mem/ or that of app/, in the directories that the variables name, or in the usual ones. */
 export function codecWasm(): Uint8Array<ArrayBuffer> {
-	const dir = process.env.OUT ?? new URL("../dist", import.meta.url).pathname;
-	return new Uint8Array(readFileSync(`${dir}/codec.wasm`));
+	const { OUT, WORK } = process.env, here = import.meta.dirname, dirs = [OUT, WORK, join(here, "../dist"), join(here, "../../app/.work")].filter((d) => d !== undefined);
+	const file = dirs.map((d) => join(d, "codec.wasm")).find((f) => existsSync(f));
+	if (!file) throw new Error(`no codec.wasm in ${dirs.join(", ")}: run build.sh first`);
+	return new Uint8Array(readFileSync(file));
 }
 
 /** Thrown by a MemDir write at the point where the test wants a crash. */

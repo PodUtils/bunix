@@ -11,44 +11,94 @@ interface Connection {
 
 const saveData = () => !!(navigator as { connection?: Connection }).connection?.saveData;
 
+/** Chunks that one step asks for. A whole piece of the release has 4. */
+const STEP = 8;
+/** The first pause of a step that failed, and the longest one (ms). */
+const FIRST = 1000, LONGEST = 60_000;
+/** A guest that works without a pause still gets one step in this time (ms). */
+const SLOWEST = 10_000;
+/** The steps come one after the other. One that takes longer than this (ms) does not hold up the next one, up to so many. */
+const HANGS = 3000, OPEN = 4;
+
 /**
- * Resolves with true when the store is complete: all chunks are here, and
- * each one was compared with its hash. `quiet` says if the guest leaves room
- * for it now. Without a network it waits, and tries again each minute.
+ * Resolves with true when the store is complete: all chunks are here, each
+ * one was compared with its hash, and the drive has them. A step that fails is
+ * put aside with a pause that grows, and the others go on: one bad part never
+ * stops the rest. It ends only when all is here, or when the image closes.
+ * `quiet` says if the guest leaves room now. When another machine writes this
+ * store, this one loads nothing, and waits for what the other one brings.
  */
-export async function fetchRest(im: CachedImage, quiet: () => boolean, signal: AbortSignal, blocked: () => boolean = saveData): Promise<boolean> {
-	const sleep = (ms: number) => new Promise<void>((r) => {
-		const t = setTimeout(done, ms);
-		function done() {
-			clearTimeout(t);
-			signal.removeEventListener("abort", done);
-			r();
+export async function fetchRest(im: CachedImage, quiet: () => boolean, signal: AbortSignal, blocked: () => boolean = saveData, slowest = SLOWEST): Promise<boolean> {
+	const { store } = im, steps = Math.ceil(store.chunks / STEP), now = () => performance.now();
+	/** Steps that failed: when to try again, and the pause before that. */
+	const aside = new Map<number, { at: number; wait: number }>(), open = new Map<number, Promise<void>>(), done = new Uint8Array(steps);
+	const over = () => signal.aborted || im.closed, wake = () => im.retry();
+	let left = steps, last = now(), next = 0, { retries } = im;
+	/** All chunks of step `s` are here and right. */
+	const here = async (s: number) => {
+		for (let c = s * STEP; c < Math.min(store.chunks, (s + 1) * STEP); c++) if (!store.ready(c) && !(await im.recheck(c))) return false;
+		return true;
+	};
+	const work = async (s: number) => {
+		let ok = false;
+		try {
+			ok = await here(s);
+			if (!ok && store.writes && !over()) {
+				await im.fetchRange(s * STEP, Math.min(store.chunks, (s + 1) * STEP), "low");
+				ok = await here(s);
+			}
+		} catch {
+			// The drive gave an error. It can be better later.
 		}
-		signal.addEventListener("abort", done);
-	});
-	const { store } = im;
-	let fails = 0;
-	for (let c = 0; c < store.chunks && !signal.aborted && !store.complete;) {
-		// Another machine writes this store, and this one only reads.
-		if (!store.writes) return false;
-		if (!quiet() || performance.now() - im.lastMiss < 1000 || im.busy) {
-			await sleep(250);
-			continue;
+		open.delete(s);
+		if (over()) return;
+		last = now();
+		if (ok) {
+			done[s] = 1;
+			left--;
+			aside.delete(s);
+		} else {
+			const wait = Math.min(LONGEST, (aside.get(s)?.wait ?? FIRST / 2) * 2);
+			aside.set(s, { at: now() + wait, wait });
 		}
-		if (store.has(c)) {
-			// It is from an earlier visit. After a power cut its bytes can be missing.
-			if (store.ready(c)) c++;
-			else if (await im.recheck(c)) await sleep(0);
-			continue;
+		im.failed = store.writes ? aside.size * STEP : 0;
+	};
+	/** The next step that nobody tried, and after them one whose pause is over. */
+	const pick = (): number | undefined => {
+		while (next < steps && (done[next] || aside.has(next) || open.has(next))) next++;
+		return next < steps ? next : [...aside].find(([s, x]) => x.at <= now() && !open.has(s))?.[0];
+	};
+	signal.addEventListener("abort", wake);
+	try {
+		while (left && !store.complete && !over()) {
+			// The user does not want to wait.
+			if (retries !== im.retries) for (const x of aside.values()) x.at = 0;
+			({ retries } = im);
+			// The reads of the guest go first, except when they wait for something that does not come.
+			const free = quiet() && now() - im.lastMiss >= 1000 && !(im.waiting && im.stuckMs < 2000);
+			if (!free && now() - last < slowest) {
+				await im.pause(250);
+				continue;
+			}
+			const s = open.size < OPEN ? pick() : undefined;
+			if (s === undefined) {
+				const at = Math.min(now() + LONGEST, ...Array.from(aside, ([k, x]) => (open.has(k) || open.size >= OPEN ? Infinity : x.at)));
+				await Promise.race([im.pause(Math.max(50, at - now())), ...open.values()]);
+				continue;
+			}
+			if (blocked() && !(await here(s))) {
+				await im.pause(5000);
+				continue;
+			}
+			const p = work(s);
+			open.set(s, p);
+			await Promise.race([p, im.pause(HANGS)]);
+			await im.pause(0);
 		}
-		if (blocked()) {
-			await sleep(5000);
-			continue;
-		}
-		await im.fetchRange(c, Math.min(store.chunks, c + 8), "low");
-		if (store.has(c)) fails = 0;
-		else await sleep(Math.min(60_000, 1000 * 2 ** ++fails));
+		// Only what the drive has for certain is complete.
+		for (let wait = FIRST; !left && !over() && !store.flush(); wait = Math.min(LONGEST, wait * 2)) await im.pause(wait);
+	} finally {
+		signal.removeEventListener("abort", wake);
 	}
-	if (!signal.aborted) store.flush();
 	return store.complete;
 }

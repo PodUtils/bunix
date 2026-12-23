@@ -79,3 +79,16 @@ export function watchInstall(menu: Menu, done: () => unknown): void {
 		void done();
 	});
 }
+
+/**
+ * The page itself is in this browser, as its service worker keeps it (sw.ts,
+ * NAME). A worker that is active proves nothing: its cache can be gone.
+ */
+export async function shellKept(build: string, page: URL): Promise<boolean> {
+	const name = `bunix-shell-${build}`;
+	if (!(await navigator.serviceWorker?.getRegistration())?.active || !(await caches.has(name))) return false;
+	const c = await caches.open(name);
+	// The second one is written when all files are there.
+	for (const f of ["./", "installed-at"]) if (!(await c.match(new URL(f, page).href))) return false;
+	return true;
+}

@@ -175,23 +175,36 @@ export class ChunkStore {
 		const all = new Uint8Array(n * ENTRY);
 		const have = Math.min(all.length, Math.max(0, this.#index.getSize() - ENTRIES));
 		if (have) readFull(this.#index, all.subarray(0, have), ENTRIES);
-		const dv = new DataView(all.buffer);
-		const used = new Set<number>();
+		const used = new Set<number>(), size = this.#data.getSize();
+		let short = false;
 		for (let c = 0; c < n; c++) {
-			const at = c * ENTRY, slot = dv.getUint32(at, true);
-			if (!slot || dv.getUint32(at + 4, true) !== this.length(c)) continue;
-			if (dv.getBigUint64(at + 16, true) !== this.#check(c, all.subarray(at, at + 16))) continue;
+			if (!this.#take(c, all.subarray(c * ENTRY, (c + 1) * ENTRY))) continue;
 			// Two entries with one slot: at most one passes the hash later, so
 			// keep both, and never give the slot to a third chunk.
-			this.#slot[c] = slot;
-			this.#hash[c] = dv.getBigUint64(at + 8, true);
-			used.add(slot - 1);
-			this.count++;
-			this.#next = Math.max(this.#next, slot);
+			const slot = this.#slot[c]! - 1;
+			used.add(slot);
+			short ||= slot * CHUNK + this.length(c) > size;
 		}
 		for (let s = 0; s < this.#next; s++) if (!used.has(s)) this.#free.push(s);
-		// The name of the data file can be lost with a power cut, and then it is a new one.
-		if (this.#data.getSize() <= (this.#next - 1) * CHUNK) this.#head = { ...best, complete: false };
+		// After a power cut the data file can be shorter, or a new one.
+		if (short) this.#head = { ...best, complete: false };
+	}
+
+	/** Use entry `e` of the index for chunk `c`, if it is one of this fill of the store. */
+	#take(c: number, e: Uint8Array): boolean {
+		const dv = new DataView(e.buffer, e.byteOffset, ENTRY), slot = dv.getUint32(0, true);
+		if (!slot || dv.getUint32(4, true) !== this.length(c) || dv.getBigUint64(16, true) !== this.#check(c, e.subarray(0, 16))) return false;
+		this.#slot[c] = slot;
+		this.#hash[c] = dv.getBigUint64(8, true);
+		this.count++;
+		this.#next = Math.max(this.#next, slot);
+		return true;
+	}
+
+	/** A store that only reads: the machine that writes can have brought chunk `c` since the last look. */
+	refresh(c: number): boolean {
+		const e = new Uint8Array(ENTRY);
+		return !this.#owner && !this.#slot[c] && c < this.chunks && readFull(this.#index, e, ENTRIES + c * ENTRY) && this.#take(c, e);
 	}
 
 	#alloc(n: number): void {

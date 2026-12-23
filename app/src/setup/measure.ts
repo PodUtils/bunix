@@ -16,7 +16,7 @@ export async function lineSpeed(image: Named, places: readonly string[]): Promis
 	let bytes = 0, first = 0, last = 0;
 	try {
 		await Promise.all(Array.from({ length: PIECES }, async (_, i) => {
-			for await (const b of await file.get(i, { signal }) as unknown as AsyncIterable<Uint8Array>) {
+			for await (const b of await file.pieces(i * file.piece, Math.min((i + 1) * file.piece, image.bytes), { signal }) as unknown as AsyncIterable<Uint8Array>) {
 				last = performance.now();
 				// The time to the first byte is the way to the server, not the width of the line.
 				if (first) bytes += b.length;

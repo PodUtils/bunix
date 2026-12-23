@@ -49,6 +49,8 @@ export interface GuestNet extends NetBackend {
 
 /** A guest that did not read for this long gets a small window again. */
 const LONG_PAUSE_MS = 1000;
+/** Keep a blocked receive window or a closed channel for at most five minutes. */
+const DRAIN_MS = 300_000;
 
 interface Shared {
 	transport: Transport;
@@ -77,6 +79,7 @@ class Stream implements NetConnection {
 	#closing = false;
 	#error: NetError | null = null;
 	#done = false;
+	#deadline: ReturnType<typeof setTimeout> | undefined;
 
 	constructor(shared: Shared, addr: Address, others: readonly string[], eager: boolean, ev: NetConnectionEvents) {
 		this.#shared = shared;
@@ -101,6 +104,7 @@ class Stream implements NetConnection {
 				if (error && this.buffered > 0) return this.#finish(error);
 				this.#closing = true;
 				this.#error = error;
+				this.#limit();
 				if (!error) this.#farEnded = true;
 				this.#settle();
 			},
@@ -134,9 +138,19 @@ class Stream implements NetConnection {
 	/** Held bytes past the credit. */
 	get past(): number { return this.heldBytes - this.window.size; }
 
-	cut(): void {
+	cut(error = new NetError("ECONNRESET", "the guest reads too slowly", "slow-reader")): void {
+		if (this.#done) return;
+		this.#release();
 		this.#channel.reset();
-		this.#finish(new NetError("ECONNRESET", "the transport has no flow control and the guest reads too slowly", "slow-reader"));
+		this.#ev.onClose(error);
+	}
+
+	#limit(): void {
+		if (this.#deadline !== undefined || this.#done) return;
+		this.#deadline = setTimeout(() => {
+			this.cut(this.#error ?? new NetError("ECONNRESET", "the connection did not drain in time", "slow-reader"));
+		}, DRAIN_MS);
+		(this.#deadline as { unref?: () => void }).unref?.();
 	}
 
 	#deliver(bytes: Uint8Array): void {
@@ -168,6 +182,7 @@ class Stream implements NetConnection {
 
 	#release(): void {
 		this.#done = true;
+		clearTimeout(this.#deadline);
 		this.held = [];
 		this.heldBytes = 0;
 		this.window.close();
@@ -205,14 +220,19 @@ class Stream implements NetConnection {
 	}
 
 	pause(): void {
-		if (this.#paused) return;
+		if (this.#paused || this.#done) return;
 		this.#paused = true;
 		this.#pausedAt = performance.now();
+		this.#limit();
 	}
 
 	resume(): void {
 		if (!this.#paused || this.#done) return;
 		this.#paused = false;
+		if (!this.#closing) {
+			clearTimeout(this.#deadline);
+			this.#deadline = undefined;
+		}
 		if (performance.now() - this.#pausedAt > LONG_PAUSE_MS) this.window.shrink();
 		while (this.held.length && !this.#paused && !this.#done) {
 			const bytes = this.held.shift()!;
@@ -232,7 +252,8 @@ export function guestNet(transport: Transport, options: GuestNetOptions = {}): G
 		transport, limits, budget: new Budget(limits.total), excess: options.excess ?? 32 << 20,
 		streams: new Set(), received: 0, sent: 0,
 	};
-	let state = transport.link.state;
+	let state = transport.link.state, closed = false;
+	const gone = () => new NetError("ECONNRESET", "the network is closed", "closed");
 	transport.onLink = (link) => {
 		if (link.state === "down") options.log?.("[net] the link is lost; connections wait for the next one");
 		if (link.state === "up" && state === "down") options.log?.("[net] the link is up again");
@@ -243,6 +264,7 @@ export function guestNet(transport: Transport, options: GuestNetOptions = {}): G
 	return {
 		names,
 		connect(addr, ev) {
+			if (closed) return refused(ev, gone());
 			let to: ReturnType<Names["real"]>;
 			try {
 				to = names.real(addr.host);
@@ -258,6 +280,7 @@ export function guestNet(transport: Transport, options: GuestNetOptions = {}): G
 				ev.onClose(error);
 				return { send() {}, close() {} };
 			};
+			if (closed) return refuse(gone());
 			if (!transport.udp) return refuse(new NetError("ECONNREFUSED", "this network path carries no UDP", "no-udp"));
 			let host: string;
 			try {
@@ -296,7 +319,10 @@ export function guestNet(transport: Transport, options: GuestNetOptions = {}): G
 			return { open: shared.streams.size, held, unsent, windows, received: shared.received, sent: shared.sent };
 		},
 		close() {
+			if (closed) return;
+			closed = true;
 			stopWatch();
+			for (const stream of shared.streams) stream.cut(gone());
 			transport.close();
 		},
 	};

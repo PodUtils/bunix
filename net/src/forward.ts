@@ -95,9 +95,9 @@ export const canForward = (): boolean => "WebSocketStream" in globalThis;
  */
 type End = "ended" | "silent" | "lost" | "limit";
 export function endOf(code: number, reason: string): End {
-	if (reason.startsWith("target closed before")) return "silent";
-	if (code === 1000 || reason === "idle timeout") return "ended";
-	return code === 1001 || code === 1009 ? "limit" : "lost";
+	if (code === 1011 && reason === "target closed before sending anything") return "silent";
+	if ((code === 1000 && reason === "target closed") || (code === 1001 && reason === "idle timeout")) return "ended";
+	return code === 1001 || code === 1009 || code === 1013 ? "limit" : "lost";
 }
 
 class Stream implements Channel {
@@ -226,8 +226,8 @@ class Stream implements Channel {
 				if (!this.#handed) return void (this.#writer = null);
 			}
 			// The target heard the end of the guest and did not close: nobody knows what it took.
-			if (this.#endSent && reason === "idle timeout") lost = new NetError("ECONNRESET", "the target does not end its side", "relay-limit");
-			if (end === "lost" || end === "limit") lost = new NetError("ECONNRESET", `the relay ended the connection: ${closeCode} ${reason}`, `relay-${end}`);
+			if (this.#ended && closeCode === 1001 && reason === "idle timeout") lost = new NetError("ECONNRESET", "the target does not end its side", "relay-limit");
+			if (end !== "ended") lost = new NetError("ECONNRESET", `the relay ended the connection: ${closeCode} ${reason}`, end === "limit" ? "relay-limit" : "relay-lost");
 		} catch {
 			lost = new NetError("ECONNRESET", "the connection to the relay is lost", "relay-lost");
 		}

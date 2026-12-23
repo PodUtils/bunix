@@ -83,7 +83,7 @@ export async function pageHost(cfg: Config) {
 			await p.addInitScript(`globalThis.bunixTest = ${JSON.stringify(hooks)}`);
 			await p.goto(at(o.disk));
 			await p.waitForFunction("['front', 'steps', 'machine', 'problem'].includes(document.body.dataset.view)", null, { timeout: 60_000, polling: 20 });
-			if (await t.view() === "front") await p.click("#start");
+			if (await t.view() === "setup") await p.evaluate("void bunix.first()");
 			const r = await t.waitRunning(180_000);
 			if (o.restore && !own && r.how !== "resumed") {
 				await p.close();

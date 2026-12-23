@@ -14,10 +14,10 @@ import { faults, GuestOps, type Answer } from "./guest-ops.ts";
 import { loadPacks, machineOptions } from "./machine-options.ts";
 import type { MachineRecord } from "./machines.ts";
 import type { NetOrder, NetReport } from "./net-worker.ts";
-import { proofOf, restOf } from "./proof.ts";
+import { afterStart, proofOf, restOf } from "./proof.ts";
 import { RecordKeeper } from "./record.ts";
 import { Saver } from "./saver.ts";
-import type { SessionOptions, SessionState, Step } from "./session-options.ts";
+import type { SessionOptions, SessionState } from "./session-options.ts";
 import { part, type Release, type System } from "./release.ts";
 
 export type { SessionOptions, SessionState, Step } from "./session-options.ts";
@@ -135,6 +135,10 @@ export class Session extends EventTarget {
 	get typed(): boolean {
 		return this.#saver.used;
 	}
+	/** The user has work here that only the memory of the guest has. */
+	get unsaved(): boolean {
+		return this.typed && ["running", "saving"].includes(this.state) && this.system.abilities.includes("save") && (this.#saver.unsavedInput || this.machine?.state !== "parked");
+	}
 
 	setRelay(relay: string[]): void {
 		const { relayFile, hosts = {} } = this.o.config;
@@ -151,6 +155,12 @@ export class Session extends EventTarget {
 		this.#set("starting");
 		this.#emit("step", "kernel");
 		try {
+			// This page speaks another protocol than the kernel worker of the machine. The machine keeps its image and its disk, and starts with the new one.
+			if (this.system.protocol !== PROTOCOL) {
+				if (!this.o.newest) throw new CodedError("content-offline", "the machine needs the new release, and the site did not answer");
+				await this.#renew();
+			}
+			if (run !== this.#run) return;
 			await this.#open(run);
 			if (run !== this.#run) return;
 			if (this.record.state !== "ready") await this.#record.change((r) => this.o.machines.made(r));
@@ -191,7 +201,7 @@ export class Session extends EventTarget {
 	async #open(run: number): Promise<void> {
 		this.#ops = this.#guest();
 		const { o, system: p, release } = this;
-		if (p.protocol !== PROTOCOL) throw new CodedError(p.protocol < PROTOCOL ? "release-old" : "protocol", `the release speaks ${p.protocol}, the page ${PROTOCOL}`);
+		if (p.protocol !== PROTOCOL) throw new CodedError("protocol", `the release speaks ${p.protocol}, the page ${PROTOCOL}`);
 		// The first start of a copy has more important things to load.
 		const packs = () => loadPacks(this.o.content, this.release, this.system, (l) => this.#emit("log", l)), golden = this.#fresh && p.golden && !o.cold, now = golden ? null : packs();
 		// The scripts of the runtime come from the kept copy, whose hash was compared.
@@ -231,8 +241,7 @@ export class Session extends EventTarget {
 		const { host } = this.o, trial = this.record.previous !== null, here = () => this.machine === m;
 		let s: Answer;
 		try {
-			// Without a guest program nobody answers, and the prompt must do.
-			s = await proofOf(host, m, (this.system.agent.path ? m.ready : Promise.resolve()).then(async () => {
+			s = await proofOf(host, m, m.ready.then(async () => {
 				if (this.how === "resumed") await this.#serial(() => this.#ops.resume()).catch((e) => this.#emit("log", (e as Error).message));
 				return this.#ops.ready();
 			}));
@@ -298,7 +307,7 @@ export class Session extends EventTarget {
 		this.#run++;
 		this.#close();
 		const now = this.o.host.now(), clean = x.kind === "halt";
-		if (clean) await this.#renew();
+		if (clean) await this.o.machines.dropMemory(this.record.id).catch((e) => this.#emit("log", `the saved memory stays: ${faultOf(e).detail}`)).then(() => this.#renew());
 		if (this.#gone()) return;
 		if (!clean && this.record.previous) return this.#failed({ code: "guest-fault", detail: x.reason });
 		const again = this.#again || x.code === 2;
@@ -356,7 +365,15 @@ export class Session extends EventTarget {
 	}
 
 	/** Save the machine and give its memory back. If it cannot be saved, it runs on and this rejects. */
-	sleep(): Promise<void> {
+	sleep(tries = 5): Promise<void> {
+		return this.#sleep().catch(async (e) => {
+			// Something needed Linux in this moment. The next one is as good.
+			if (faultOf(e).code !== "save-cancelled" || tries < 2) throw e;
+			await new Promise((next) => setTimeout(next, 200));
+			return this.sleep(tries - 1);
+		});
+	}
+	#sleep(): Promise<void> {
 		return this.#serial(async () => {
 			const m = this.#live();
 			if (this.state !== "running") throw new CodedError("state", this.state);
@@ -399,12 +416,10 @@ export class Session extends EventTarget {
 		}).catch(() => {});
 	}
 
-	/**
-	 * The page ends. If the last save is not as new as the guest, one is made
-	 * now, in the time that a browser gives a page for its end. If that is too
-	 * short, the next visit is a start from the disk.
-	 */
+	/** The page ends: a save is made now, in the time that a browser gives a page for its end. If that is too short, the next visit is a start from the disk. */
 	saveNow(ms: number): boolean {
+		// Its owner saves it, or it is not worth a save: nobody has to wait.
+		if (this.o.auto === false) return true;
 		return !!this.machine && ["running", "saving"].includes(this.state) && this.system.abilities.includes("save") && this.machine.saveNow(ms);
 	}
 
@@ -457,14 +472,7 @@ export class Session extends EventTarget {
 		// A save that runs now.
 		await this.#queue;
 		// A start that is on its way: what it goes on from comes only when it runs.
-		if (this.state === "starting" && !lose) await new Promise<void>((go) => {
-			const on = () => {
-				if (this.state === "starting") return;
-				this.removeEventListener("state", on);
-				go();
-			};
-			this.addEventListener("state", on);
-		});
+		if (!lose) await afterStart(this);
 		// Without a machine the guest has just ended, and there is nothing to save.
 		if (this.machine && this.state === "running") try {
 			await this.sleep();

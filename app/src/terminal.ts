@@ -7,14 +7,16 @@
 
 import { FitAddon } from "@xterm/addon-fit";
 import { SerializeAddon } from "@xterm/addon-serialize";
-import { Terminal } from "@xterm/xterm";
+import { Terminal, type ITheme } from "@xterm/xterm";
+import { isDark, onTheme } from "../../design/src/theme.ts";
+import tokens from "../../design/tokens.json" with { type: "json" };
 
-const DARK = { background: "#14161a", foreground: "#e6e6e6", cursor: "#7dd3a0", cursorAccent: "#14161a", selectionBackground: "#3b5a7a" };
-const LIGHT = {
-	background: "#fbfbfa", foreground: "#1d2126", cursor: "#1f7a4d", cursorAccent: "#fbfbfa", selectionBackground: "#b9d5f0",
-	yellow: "#8a6100", brightYellow: "#7a5600", white: "#5b616a", brightWhite: "#30353c", green: "#1f7a4d", brightGreen: "#17663f", cyan: "#0b7285", brightCyan: "#096071",
-	blue: "#1f5fbf", brightBlue: "#1c56ad", magenta: "#8a3a9b", brightMagenta: "#7a3289", red: "#b02a2a", brightRed: "#a32424", black: "#1d2126", brightBlack: "#5b616a",
-};
+const NAMES = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white", "brightBlack", "brightRed", "brightGreen", "brightYellow", "brightBlue", "brightMagenta", "brightCyan", "brightWhite"] as const;
+/** The colours of the look, light or dark. */
+function theme(): ITheme {
+	const { colors, selection, cursor, background, foreground } = tokens.terminal[isDark() ? "dark" : "light"];
+	return { background, foreground, cursor, cursorAccent: background, selectionBackground: selection, ...Object.fromEntries(NAMES.map((n, i) => [n, colors[i]!])) };
+}
 
 export class Screen {
 	readonly term: Terminal;
@@ -24,12 +26,11 @@ export class Screen {
 	onSize: (cols: number, rows: number) => void = () => {};
 
 	constructor(box: HTMLElement) {
-		const light = matchMedia("(prefers-color-scheme: light)");
 		const t = this.term = new Terminal({
 			fontFamily: '"Cascadia Mono", Consolas, "DejaVu Sans Mono", Menlo, monospace', fontSize: 15, cursorBlink: true, scrollback: 5000,
-			theme: light.matches ? LIGHT : DARK, allowProposedApi: true, screenReaderMode: false,
+			theme: theme(), minimumContrastRatio: 4.5, allowProposedApi: true, screenReaderMode: false,
 		});
-		light.addEventListener("change", () => (t.options.theme = light.matches ? LIGHT : DARK));
+		onTheme(() => (t.options.theme = theme()));
 		t.loadAddon(this.#fit);
 		t.loadAddon(this.#text);
 		t.open(box);

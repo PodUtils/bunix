@@ -1,0 +1,6 @@
+<!-- SPDX-License-Identifier: 0BSD -->
+<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20">
+  <title>Turn off</title>
+  <path d="M10 2v7 M6.35 4.9a6.8 6.8 0 1 0 7.3 0"
+        fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="square"/>
+</svg>

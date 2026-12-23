@@ -25,8 +25,9 @@ export interface MachineFacts {
 export function machineOptions({ o, record: r, release, memoryMiB, fresh, net, module, codec }: MachineFacts): MachineOptions {
 	const p = release.systems[r.system]!, image = part(release, p.image), usual = memoryMiB === p.memoryMiB && !o.cold, can = (a: Ability) => p.abilities.includes(a);
 	const extra: Extra = {
-		machine: r.id, fresh, diskBytes: p.diskGiB * 2 ** 30, image,
-		golden: usual && p.golden ? part(release, p.golden) : null, places: o.content.places, ...o.extra,
+		machine: r.id, fresh, diskBytes: (r.diskGiB ?? p.diskGiB) * 2 ** 30, image,
+		golden: usual && p.golden ? part(release, p.golden) : null, places: o.content.places,
+		desktop: p.desktop ? new URL(contentPath(p.desktop.part, p.desktop.worker), o.page).href : null, ...o.extra,
 	};
 	return {
 		module, codec, kernelId: p.kernel, abi: p.restoreAbi, dir: ramPath(r.id), bucket: BUCKET, mac: r.mac, extra, savesStopped: can("save-stopped"), agent: { file: p.agent.path, args: ["serve"] },
@@ -36,7 +37,9 @@ export function machineOptions({ o, record: r, release, memoryMiB, fresh, net, m
 		boot: { memoryMiB, cpus: p.cpus, codeCacheMiB: 9, cmdline: p.cmdline },
 		view: o.host.view, makeWorker: o.host.makeWorker, pageState: o.pageState,
 		// The session saves the machine, because the guest must hear of each save.
-		policy: false, ...o.machine,
+		policy: false,
+		// Not only no golden machine, but also no save: it can be one of a Linux that was just turning off.
+		...(o.cold ? { fresh: true } : {}), ...o.machine,
 	};
 }
 

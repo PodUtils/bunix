@@ -57,3 +57,14 @@ export function restOf(host: Host, m: Machine, here: () => boolean, log: (line: 
 	const stop = host.every(REST, () => (here() ? void go() : stop()));
 	return go;
 }
+
+/** It resolves when the session does not start any more. */
+export const afterStart = (s: EventTarget & { readonly state: string }): Promise<void> => new Promise((go) => {
+	const look = () => {
+		if (s.state === "starting") return;
+		s.removeEventListener("state", look);
+		go();
+	};
+	s.addEventListener("state", look);
+	look();
+});

@@ -10,6 +10,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { firstMachine, until } from "./site-user.mjs";
 
 const [url, ...browsers] = process.argv.slice(2);
 if (!url) {
@@ -21,15 +22,15 @@ const RUNS = "document.body.dataset.view === 'problem' || (document.body.dataset
 let bad = 0;
 
 async function visit(browser, profile, name, run) {
-	const ctx = await chromium.launchPersistentContext(profile, { headless: true, bypassCSP: true, viewport: { width: 1000, height: 700 }, ...(/[\\/]/.test(browser) ? { executablePath: browser } : { channel: browser }) });
+	const ctx = await chromium.launchPersistentContext(profile, { headless: true, viewport: { width: 1000, height: 700 }, ...(/[\\/]/.test(browser) ? { executablePath: browser } : { channel: browser }) });
 	const t0 = performance.now(), say = (ok, text) => { console.log(`${ok ? "yes" : "NO "} ${browser} ${ctx.browser()?.version() ?? ""}, ${name}: ${text}`); if (!ok) bad++; };
 	const p = ctx.pages()[0] ?? await ctx.newPage(), log = [];
 	p.on("console", (m) => log.push(m.text()));
 	try {
 		await p.goto(url);
-		await p.waitForFunction(`['front', 'problem', 'machine'].includes(document.body.dataset.view) && crossOriginIsolated`, null, { timeout: 60_000 });
-		if (await p.evaluate("document.body.dataset.view") === "front") await p.click("#start");
-		await p.waitForFunction(RUNS, null, { timeout: 300_000 });
+		await until(p, `['front', 'setup', 'problem', 'machine'].includes(document.body.dataset.view) && crossOriginIsolated`, 60_000);
+		if (["front", "setup"].includes(await p.evaluate("document.body.dataset.view"))) await firstMachine(p);
+		await until(p, RUNS, 300_000);
 		if (await p.evaluate("document.body.dataset.view") === "problem") throw new Error(`the page shows a problem: ${await p.textContent("#problem")}`);
 		say(true, `${await p.evaluate("bunix.session.how")}, ${((performance.now() - t0) / 1000).toFixed(1)} s from the address to the machine`);
 		const sh = (script) => p.evaluate(async (s) => { const m = bunix.session.machine; await m.ready; return m.exec({ file: "/bin/bash", args: ["-c", s], user: "root", timeout: 300_000 }); }, script);

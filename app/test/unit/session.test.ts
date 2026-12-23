@@ -30,6 +30,19 @@ test("a pack for another kernel is not even fetched", async () => {
 	assert.equal(w.made[0]!.packs.length, 0);
 });
 
+test("a page with a newer protocol gives a machine the new release at its start", async () => {
+	const { release: next } = await release({ kernel: "kernel 2" }), w = await world({ newest: next });
+	w.s.release.systems.test!.protocol--;
+	await w.s.start();
+	await w.at(1);
+	assert.deepEqual([w.made.length, w.s.state, w.made[0]!.o.kernelId, w.s.record.previous], [1, "running", next.systems.test!.kernel, null]);
+	// Without the site: try again later, and lose nothing.
+	const off = await world();
+	off.s.release.systems.test!.protocol--;
+	await off.s.start();
+	assert.deepEqual([off.made.length, off.s.state, off.events.at(-1)], [0, "failed", "fail content-offline"]);
+});
+
 test("a new kernel comes only at a clean end, and stays when the guest has answered", async () => {
 	const { release: next } = await release({ kernel: "kernel 2" }), w = await world({ newest: next }), name = await nameOn(next, w);
 	await w.s.start();
@@ -111,15 +124,24 @@ test("a restart of the page starts again, a power off does not", async () => {
 	assert.equal(w.made.length, 2);
 	assert.equal(w.made[1]!.o.boot!.memoryMiB, 1024);
 	await w.s.powerOff();
+	// A save of the last moments would match the disk, and each later start would end again.
+	const dir = w.root.dirs.get("machines-2")!.dirs.get(w.s.record.id)!, tries: string[] = [], remove = dir.removeEntry.bind(dir);
+	await dir.getDirectoryHandle("ram", { create: true });
+	dir.removeEntry = async (n: string, o?: object) => {
+		tries.push(n);
+		// The worker that ended has the files for some more time.
+		if (n === "ram" && tries.length < 3) throw Object.assign(new Error("in use"), { name: "NoModificationAllowedError" });
+		return remove(n, o as never);
+	};
 	w.made[1]!.end("halt", 0);
 	await w.at(2, "off");
-	assert.deepEqual([w.made.length, w.s.state], [2, "off"]);
+	assert.deepEqual([w.made.length, w.s.state, dir.dirs.has("ram")], [2, "off", false]);
 });
 
 test("a new release that waited while the machine was erased or moved is not written any more", async () => {
 	for (const erase of [true, false]) {
 		const { release: next } = await release({ kernel: "kernel 2" }), w = await world({ newest: next }), hold = w.s.o.content.hold.bind(w.s.o.content);
-		let go: () => void = () => {};
+		let go: (() => void) | null = null;
 		w.s.o.content.hold = async (fn) => {
 			await new Promise<void>((r) => (go = r));
 			return hold(fn);
@@ -127,14 +149,15 @@ test("a new release that waited while the machine was erased or moved is not wri
 		await w.s.start();
 		await settle();
 		w.made[0]!.end("halt", 0);
-		await settle();
+		// On a slow machine the write can need more turns until it waits here.
+		for (let i = 0; !go && i < 1000; i++) await settle();
 		let ended = false;
 		const end = w.s.end().then(() => (ended = true));
 		await settle();
 		assert.equal(ended, false, "the end waits for the write");
 		const before = await w.record();
 		if (erase) await w.machines.remove(before.id);
-		go();
+		(go as (() => void) | null)!();
 		await end;
 		assert.deepEqual(await w.machines.get(before.id), erase ? null : before);
 		assert.equal((await w.machines.list()).length, erase ? 0 : 1);
@@ -282,4 +305,18 @@ test("the time without the network does not count for a new release, and the loa
 	assert.equal(f.s.state, "starting");
 	assert.equal(f.made[0]!.did.filter((x) => x === "fetch-rest").length, 1);
 	f.s.end();
+});
+
+test("a session with a cold start uses no saved memory, and one without saves of its own writes none when the page closes", async () => {
+	const w = await world({ session: { cold: true, auto: false } });
+	await w.s.start();
+	await settle();
+	// A save from the middle of a shutdown would bring the shutdown back.
+	assert.equal(w.made[0]!.o.fresh, true);
+	assert.equal(w.s.saveNow(500), true, "nobody waits");
+	await w.host.pass(200_000);
+	assert.ok(!w.made[0]!.did.some((x) => ["freeze", "park", "compact", "suspend", "saveNow"].includes(x)), w.made[0]!.did.join(" "));
+	const usual = await world();
+	await usual.s.start();
+	assert.ok(!usual.made[0]!.o.fresh);
 });

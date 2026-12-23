@@ -12,13 +12,13 @@ import type { FilesAnswer, FilesOrder, FilesReport } from "./files-worker.ts";
 export interface Notes {
 	/** Wisp servers that the user set; null: those of the site. */
 	relay: string[] | null;
+	/** What the user has chosen in setup so far, for a page that is loaded again (setup/recipe.ts checks it). */
+	setup: unknown;
 	/** Questions that the user answered. */
 	asked: Record<string, true>;
-	/** When a visit first saw no machine of an older version (versions.ts), in ms since the epoch. */
-	oldGone: number | null;
 }
 
-const KEY = "bunix.", DEFAULTS: Notes = { relay: null, asked: {}, oldGone: null };
+const KEY = "bunix.", DEFAULTS: Notes = { relay: null, setup: null, asked: {} };
 
 export function getNote<K extends keyof Notes>(k: K): Notes[K] {
 	try {

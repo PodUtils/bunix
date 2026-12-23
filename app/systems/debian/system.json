@@ -2,6 +2,7 @@
 	"format": 1,
 	"id": "debian",
 	"title": "Debian 13",
+	"version": "13.8",
 	"family": "linux",
 	"abilities": ["save", "save-stopped", "memory"],
 	"cpus": 1,

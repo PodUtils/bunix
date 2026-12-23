@@ -3,6 +3,7 @@
 // what a user does. The tests read the machine through globalThis.bunix, but
 // they start, stop and type as a user does.
 
+import { own } from "../../mem/test/leftovers.ts";
 import { readFileSync, rmSync } from "node:fs";
 import type { Server } from "node:http";
 import { join } from "node:path";
@@ -96,15 +97,20 @@ export class TestSite {
 }
 
 /** One page of the site in a browser. */
+/** A site that a tab opens: one of a test, or one that is public. */
+export interface Address {
+	readonly url: string;
+}
+
 export class Tab {
 	readonly p: Page;
-	readonly s: TestSite;
-	constructor(p: Page, s: TestSite) {
+	readonly s: Address;
+	constructor(p: Page, s: Address) {
 		this.p = p;
 		this.s = s;
 	}
 
-	static async open(b: Chrome, s: TestSite, init = ""): Promise<Tab> {
+	static async open(b: Chrome, s: Address, init = ""): Promise<Tab> {
 		const p = b.ctx.pages().find((x) => (x as unknown as { url(): string }).url() === "about:blank") ?? await b.ctx.newPage();
 		if (init) await p.addInitScript(init);
 		const t = new Tab(p, s);
@@ -197,6 +203,7 @@ export const PROMPT = /user@[\w-]+:~\$ ?$/;
 export function profile(name: string, fresh = true): string {
 	// Two runs of one test must not share a profile.
 	const dir = workDir(`${name}-${process.pid}`);
+	own(dir);
 	if (fresh) rmSync(dir, { recursive: true, force: true });
 	return dir;
 }

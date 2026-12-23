@@ -11,6 +11,18 @@ PROJECT=https://github.com/redis/redis
 PROJECT_TAG=7.2.5
 PROJECT_COMMIT=f60370ce28b946c1146dcea77c9c399d39601aaa
 
+# The files of the set "unseen" (checks/unseen.mjs), in $W/unseen.
+unseen_files() {
+	local t=unseen/tmp
+	fetch bzip2-1.0.8.tar.gz https://sourceware.org/pub/bzip2/bzip2-1.0.8.tar.gz
+	rm -rf unseen && mkdir -p $t/src
+	tar -xzf dl/bzip2-1.0.8.tar.gz -C $t/src --strip-components=1
+	rm $t/src/manual.ps $t/src/manual.pdf $t/src/manual.html
+	tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -cf - -C $t src | gzip -9n >unseen/src.tar.gz
+	cp "$here"/unseen/job.* unseen/
+	rm -rf $t
+}
+
 work_files() {
 	local c=work/common arch deb
 	fetch "zlib-$ZLIB.tar.gz" "https://github.com/madler/zlib/releases/download/v$ZLIB/zlib-$ZLIB.tar.gz"

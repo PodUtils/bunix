@@ -42,10 +42,64 @@ function guest() {
     report: {},
     kernel: { exited: new Promise(() => {}) },
     startAgent: async () => {},
+    prove: async () => {},
     frozen: false,
     ending: false,
     thaw() { this.frozen = false; }
   };
+}
+
+for (const frozen of [false, true]) {
+	for (const safe of [false, true]) {
+		test(`page end waits for durable storage: frozen=${frozen}, safe=${safe}`, async () => {
+			const vm = guest();
+			const gate = Promise.withResolvers();
+			let freezes = 0;
+			vm.frozen = frozen;
+			vm.freeze = async () => {
+				freezes++;
+				vm.frozen = true;
+				return { named: false };
+			};
+			vm.prove = async () => {
+				assert.equal(vm.frozen, true);
+				if (!await gate.promise) throw new Error("name sync failed");
+			};
+			await withWorker(vm, async send => {
+				const done = doneWord();
+				send({ t: "save-now", done, page: { text: "", seen: 0 } });
+				await nextTurn();
+				assert.equal(freezes, frozen ? 0 : 1);
+				assert.equal(Atomics.load(done, 0), 0, "save acknowledged before the name barrier");
+				gate.resolve(safe);
+				await nextTurn();
+				assert.equal(Atomics.load(done, 0), safe ? 1 : 2);
+			});
+		});
+	}
+}
+
+for (const held of [false, true]) {
+  test(`cancel while proof waits preserves the prior hold: ${held}`, async () => {
+    const vm = guest();
+    const proof = Promise.withResolvers();
+    vm.frozen = held;
+    vm.freeze = async () => { vm.frozen = true; };
+    vm.prove = () => proof.promise;
+    await withWorker(vm, async send => {
+      const done = doneWord();
+      send({ t: "save-now", done, page: { text: "", seen: 0 } });
+      await nextTurn();
+      assert.equal(vm.ending, true);
+      send({ t: "go-on" });
+      await nextTurn();
+      assert.equal(vm.ending, false);
+      assert.equal(vm.frozen, held);
+      proof.resolve();
+      await nextTurn();
+      assert.equal(Atomics.load(done, 0), 2);
+    });
+  });
 }
 
 test("a rejected held save cannot satisfy a late save-now", async () => {

@@ -24,7 +24,6 @@ const sw = globalThis as unknown as {
 	skipWaiting(): Promise<void>;
 };
 
-/** Not "bunix-page-": the service worker of the first public versions removes each cache with that start but its own (versions.ts). */
 const PREFIX = "bunix-shell-", NAME = PREFIX + BUILD, OLDEST = "bunix-page-";
 const url = (path: string) => new URL(path, sw.registration.scope).href;
 const files = new Set(SHELL.map(url)), hashes = new Map(Object.entries(HASHES).map(([p, h]) => [url(p), h]));

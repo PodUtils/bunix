@@ -22,14 +22,21 @@ run-name: "compare: the site of run ${{ inputs.run }} ${{ inputs.mark }}"
 
 jobs:
   compare:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
     # The first visit is for information.
     continue-on-error: ${{ matrix.what == 'speed' }}
     strategy:
       fail-fast: false
       matrix:
-        what: [update, later, copies, speed]
+        what: [later, silent, copies, speed]
+        runner: [ubuntu-24.04]
+        include:
+          - { what: score, runner: ubuntu-24.04 }
+          - { what: score, runner: windows-2025 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -42,7 +49,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RUN: ${{ inputs.run }}
-        run: sh scripts/check-run.sh "$RUN"
+        run: sh scripts/check-run.sh --next "$RUN"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: site
@@ -50,13 +57,28 @@ jobs:
           run-id: ${{ inputs.run }}
           github-token: ${{ github.token }}
       - name: The inputs
-        run: sh scripts/setup.sh npm chromium
+        run: sh scripts/setup.sh npm ${{ runner.os == 'Linux' && 'chromium' || '' }}
       - name: The new site, and the one that is up
         env:
           WHAT: ${{ matrix.what }}
+          BENCH_MACHINE: GitHub ${{ matrix.runner }}
         run: |
           . ./scripts/cloud-env.sh
           mkdir -p .work/new && tar -xf dl/site.tar -C .work/new
-          # A machine of the public version must go on in the new one.
-          if [ "$WHAT" = update ]; then node scripts/update-site.mjs .work/new
+          if [ "$WHAT" = score ]; then
+            [ "$RUNNER_OS" != Windows ] || CHROME="C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"
+            export CHROME
+            # Ubuntu forbids the sandbox of a browser that it did not install.
+            [ "$RUNNER_OS" != Linux ] || sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0
+            node scripts/score-site.mjs .work/new
           else node scripts/compare-site.mjs "$WHAT" .work/new; fi
+      - if: ${{ !cancelled() && matrix.what == 'score' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: score-${{ runner.os }}
+          path: |
+            .work/score.json
+            .work/score/results/**/*.png
+          if-no-files-found: warn
+          include-hidden-files: true
+          retention-days: 30

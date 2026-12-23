@@ -187,3 +187,24 @@ test("a small write that waits for the file of the user holds back only the chan
 	await d.read(5 * BLOCK, [got]);
 	assert.equal(Buffer.compare(got, want), 0);
 });
+
+test("no change of the guest goes to the top before the first write of the header is complete", async () => {
+	const file = await makeBase(), dir = new ModelDir(), s = { full: false };
+	await (await fresh(dir, file)).stop();
+	dir.kill();
+	s.full = true;
+	const { disk } = await LayerDisk.open(slow(dir, s), { ...REF, create: false, size: SIZE + 64 * K, segment: SEGMENT }, await file.open(), { ...OPTS, delay: async () => { await turns(1); } });
+	const write = disk.top.write.bind(disk.top), seen: unknown[] = [];
+	disk.top.write = (off, views) => {
+		seen.push(off);
+		return write(off, views);
+	};
+	const wait = Promise.all([disk.write(3 * BLOCK, [dataOf(5, 3, 1)]), disk.discard(9 * BLOCK, BLOCK)]);
+	await turns(30);
+	assert.equal(seen.length, 0);
+	s.full = false;
+	await wait;
+	assert.ok(seen.includes(3 * BLOCK));
+	assert.equal(disk.size, SIZE + 64 * K);
+	await disk.stop();
+});

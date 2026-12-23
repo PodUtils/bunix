@@ -41,7 +41,6 @@ export class Menu {
 		el("m-off").onclick = () => void this.do("off");
 		el("m-more").onclick = () => this.#more();
 		el("s-net").onclick = () => void this.do("relay");
-		el("open-saved").onclick = () => void this.do("open");
 		el("problem-save").onclick = () => void this.do("save");
 		el("problem-erase").onclick = () => void this.do("erase");
 		el("problem-open").onclick = () => void this.do("open");
@@ -49,25 +48,6 @@ export class Menu {
 			el<HTMLDialogElement>("d-more").close();
 			void this.do(b.dataset.do as Do);
 		};
-	}
-
-	/** The system that the user picked for a new machine. Null: the usual one. */
-	system: string | null = null;
-
-	/** Show the systems of a release, and what a first start of the picked one gets. One system needs no list. */
-	systems(r: Release): void {
-		const pick = el<HTMLSelectElement>("system"), all = Object.entries(r.systems);
-		pick.replaceChildren(...all.map(([id, s]) => new Option(s.title, id, false, id === r.system)));
-		el("systems").hidden = all.length < 2;
-		const tell = () => {
-			const s = r.systems[pick.value]!;
-			this.system = pick.value;
-			el("title").textContent = s.title;
-			el("need").textContent = size(s.firstBytes);
-			el("rest").textContent = size(part(r, s.image).bytes);
-		};
-		pick.onchange = tell;
-		tell();
 	}
 
 	setInstall(e: InstallPrompt | null): void {
@@ -90,7 +70,7 @@ export class Menu {
 
 	/** The other machines of this browser. The address of the page says which one it opens. */
 	async #others(): Promise<void> {
-		const { app } = this, all = [...await app.machines.list().catch(() => []), ...app.older].filter((r) => r.id !== app.record?.id);
+		const { app } = this, all = (await app.machines.list().catch(() => [])).filter((r) => r.id !== app.record?.id);
 		el("others").hidden = !all.length;
 		el("others-list").replaceChildren(...all.map((r) => {
 			const li = document.createElement("li"), a = document.createElement("a"), when = document.createElement("span");
@@ -121,11 +101,11 @@ export class Menu {
 	}
 
 	async _off(): Promise<void> {
-		if (await ask("Turn Linux off?", "Programs that run end. Your files stay. You can also just close the tab.", "Turn off")) await this.app.session?.powerOff();
+		if (await ask("Turn off your Linux?", "Your open programs will close. Your files stay. You can also just close the tab instead.", "Turn off")) await this.app.session?.powerOff();
 	}
 
 	async _restart(): Promise<void> {
-		if (await ask("Restart Linux?", "Programs that run end. Your files stay.", "Restart")) await this.app.session?.restart();
+		if (await ask("Restart your Linux?", "Your open programs will close. Your files stay.", "Restart")) await this.app.session?.restart();
 	}
 
 	async _install(): Promise<void> {
@@ -144,7 +124,7 @@ export class Menu {
 
 	async _erase(): Promise<void> {
 		const { app } = this, id = app.record?.id ?? app.broken;
-		if (!id || !(await ask("Erase this Linux?", "All its files and programs are deleted from this browser. Nobody can bring them back. To keep a copy, save it to a file first.", "Erase", true))) return;
+		if (!id || !(await ask("Delete this Linux?", "This deletes all its files and programs from this browser, and nobody can bring them back. To keep a copy, choose \"Save to a file\" first.", "Delete", true))) return;
 		// Another tab took it while the question was open, or has the one that this page cannot open.
 		if (app.record ? app.record.id !== id || !app.claim : !(app.claim = await Claim.take(lockName(id), app.leave, app.lost))) return;
 		const claim = app.claim!, last = app.session?.end();
@@ -156,7 +136,7 @@ export class Menu {
 			// The lock stays until the files are gone, also when another tab asks for it now.
 			await (app.busy = (async () => {
 				await last;
-				if (!await claim.alone(() => this.#remove(id, !app.record))) throw new CodedError("disk-in-use", "another tab has the files of the machine open");
+				if (!await claim.alone(() => app.removeMachine(id, { broken: !app.record }))) throw new CodedError("disk-in-use", "another tab has the files of the machine open");
 			})());
 		} catch (e) {
 			if (app.claim === claim) app.fail(faultOf(e), app.record ? null : id);
@@ -166,19 +146,8 @@ export class Menu {
 		app.broken = null;
 		claim.release();
 		if (app.claim !== claim) return;
-		await app.first();
-	}
-
-	/** A worker that just ended gives its files back some time later, and until then the browser does not delete them. */
-	async #remove(id: string, broken: boolean): Promise<void> {
-		for (let i = 0; ; i++) {
-			try {
-				return await this.app.machines.remove(id, { broken });
-			} catch (e) {
-				if (i > 100 || faultOf(e).code === "state") throw e;
-				await new Promise((r) => setTimeout(r, 100));
-			}
-		}
+		// Another Linux of this browser, or setup. The address can still name the one that is gone.
+		location.assign(app.page);
 	}
 
 	async _relay(): Promise<void> {

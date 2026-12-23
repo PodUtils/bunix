@@ -139,6 +139,8 @@ export class Machine extends EventTarget {
 	}
 
 	async #start(): Promise<BootReport> {
+		while (this.#end) await this.#end.over.promise;
+		if (this.#closed) throw new CodedError("state", "the machine is closed");
 		this.#asleep = false;
 		this.#set("starting");
 		for (let tries = 1, damaged = 0; ;) {
@@ -332,7 +334,7 @@ export class Machine extends EventTarget {
 	}
 
 	/** The save at the end of the page: the worker that makes it, and its answer. `over`: the page did not end. */
-	#end: { worker: Worker; done: Int32Array; over: PromiseWithResolvers<void>; timer: ReturnType<typeof setTimeout> } | null = null;
+	#end: { worker: Worker | null; done: Int32Array; over: PromiseWithResolvers<void>; timer: ReturnType<typeof setTimeout> } | null = null;
 
 	/**
 	 * The page ends: save the machine before this returns. It holds the thread
@@ -340,21 +342,29 @@ export class Machine extends EventTarget {
 	 * second call waits longer for the same save, or tries again if that one
 	 * did not work. False: it is not complete.
 	 * After it the guest stands still and no other order changes that, until
-	 * goOn(), or until the page has shown that it goes on.
+	 * goOn(), or until the page has shown that it goes on. Between two workers
+	 * the save of the last one is the newest state, and the next one waits.
 	 */
 	saveNow(ms: number): boolean {
 		if (!this.#end || this.#end.worker !== this.#worker || Atomics.load(this.#end.done, 0) === 2) {
-			if (!this.#worker || !["running", "freezing", "frozen", "parked"].includes(this.state) || !globalThis.crossOriginIsolated) return false;
+			const between = !this.#worker && this.state === "suspended";
+			if (!between && !this.#worker || !["starting", "running", "freezing", "frozen", "parked", "suspended"].includes(this.state) || !globalThis.crossOriginIsolated) return false;
 			clearTimeout(this.#end?.timer);
 			this.#end = {
 				worker: this.#worker, done: new Int32Array(new SharedArrayBuffer(4)), over: this.#end?.over ?? Promise.withResolvers<void>(),
 				timer: setTimeout(() => this.goOn(), STILL_HERE),
 			};
-			this.#worker.postMessage({ t: "save-now", done: this.#end.done, page: this.#page() } satisfies ToVm);
+			if (between) Atomics.store(this.#end.done, 0, 1);
+			this.#worker?.postMessage({ t: "save-now", done: this.#end.done, page: this.#page() } satisfies ToVm);
 		}
 		const { done } = this.#end;
 		for (const end = performance.now() + ms; !Atomics.load(done, 0) && performance.now() < end;);
 		return Atomics.load(done, 0) === 1;
+	}
+
+	/** The page ends now: saveNow() was called, and goOn() was not. */
+	get ending(): boolean {
+		return this.#end !== null;
 	}
 
 	/** The page did not end after all. */
@@ -363,7 +373,7 @@ export class Machine extends EventTarget {
 		if (!end) return;
 		this.#end = null;
 		clearTimeout(end.timer);
-		if (end.worker === this.#worker) end.worker.postMessage({ t: "go-on" } satisfies ToVm);
+		if (end.worker === this.#worker) end.worker?.postMessage({ t: "go-on" } satisfies ToVm);
 		end.over.resolve();
 	}
 

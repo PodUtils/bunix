@@ -1,0 +1,38 @@
+{
+	"format": 1,
+	"id": "office",
+	"layer": "30",
+	"title": "LibreOffice",
+	"line": "Letters, tables and slides: opens and saves Word, Excel and PowerPoint files, and writes PDF.",
+	"needs": [
+		"desktop"
+	],
+	"memoryMiB": 1024,
+	"smallPc": "",
+	"caches": [
+		{
+			"file": "/var/cache/fontconfig",
+			"make": "fc-cache -s"
+		},
+		{
+			"file": "/usr/share/icons/hicolor/icon-theme.cache",
+			"make": "gtk-update-icon-cache -q -f /usr/share/icons/hicolor"
+		},
+		{
+			"file": "/usr/share/glib-2.0/schemas/gschemas.compiled",
+			"make": "/usr/lib/aarch64-linux-gnu/glib-2.0/glib-compile-schemas /usr/share/glib-2.0/schemas"
+		},
+		{
+			"file": "/usr/share/mime/mime.cache",
+			"make": "update-mime-database /usr/share/mime"
+		},
+		{
+			"file": "/usr/share/applications/mimeinfo.cache",
+			"make": "update-desktop-database -q /usr/share/applications"
+		},
+		{
+			"file": "/var/lib/podos/web-menu",
+			"make": "/usr/lib/podos/web-desktop menu"
+		}
+	]
+}

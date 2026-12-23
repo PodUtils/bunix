@@ -9,10 +9,17 @@
 //        browser; then the time of the next visit from the address to an
 //        answered command. Exit 1 when the new site goes on from the saved
 //        memory less often, is more than 10 percent and 0.3 s slower in the
-//        median, or loses a file.
+//        median, or loses a file. The machine of a new site must also stand
+//        still after a minute of quiet, and each next visit must go on from
+//        the saved memory (the lead of the project, 2026-12-23).
 //   node scripts/compare-site.mjs copies NEW_DIR [--count 20]
 //        starts COUNT new machines. Each must run with no failed unit and
 //        have a machine id of its own.
+//   node scripts/compare-site.mjs silent NEW_DIR [URL] [--rounds 3]
+//        in turns on both: all content is on the disk of the user, and at the
+//        next visit the host takes each request for content and never answers.
+//        Exit 1 when the new site is slower to an answered command, by the
+//        same measure as "later", or does not start.
 //   node scripts/compare-site.mjs speed NEW_DIR [URL] [--rounds 3] [--mbit 20] [--rtt 40]
 //        the first visit on a slow line, for information: the time from the
 //        click to the first answered command, and the bytes. It never fails
@@ -32,8 +39,8 @@ import { browser, drop, mirror, newProfile, prompt, root, serve, sleep, TEXT, ty
 const { values: v, positionals: [what, newDir, url = "https://bunix.ajam.dev/"] } = parseArgs({ allowPositionals: true, options: {
 	rounds: { type: "string" }, mbit: { type: "string", default: "20" }, rtt: { type: "string", default: "40" }, count: { type: "string", default: "20" },
 } });
-if (!["later", "speed", "copies"].includes(what) || !newDir || !existsSync(join(newDir, "site.json"))) {
-	console.error("usage: compare-site.mjs later NEW_DIR [URL] [--rounds N] | copies NEW_DIR [--count N] | speed NEW_DIR [URL] [--rounds N] [--mbit N] [--rtt MS]");
+if (!["later", "silent", "speed", "copies"].includes(what) || !newDir || !existsSync(join(newDir, "site.json"))) {
+	console.error("usage: compare-site.mjs later|silent NEW_DIR [URL] [--rounds N] | copies NEW_DIR [--count N] | speed NEW_DIR [URL] [--rounds N] [--mbit N] [--rtt MS]");
 	process.exit(64);
 }
 const median = (a) => a.toSorted((x, y) => x - y)[Math.floor(a.length / 2)];
@@ -68,21 +75,23 @@ async function speed() {
 }
 
 /** The time that the machine must be quiet before the page saves it, and some more. */
-const QUIET_MS = 50_000;
+const QUIET_MS = 60_000;
 
 async function later() {
 	const [live, fresh] = await inTurns(Number(v.rounds ?? 5), 0, 0, async (server, i) => {
 		const profile = newProfile();
+		let still = null;
 		try {
 			await user(server, async (p) => {
 				await type(p, `KEEP=memory; echo kept-$((${i} + 100)) >~/note; sync; echo Z$((7*6))Z`, "/Z42Z/");
 				await sleep(QUIET_MS);
+				still = await p.evaluate("bunix.session?.machine?.state ?? null");
 			}, profile, true);
 			return await browser(server, profile, async (p, t0) => {
 				await prompt(p);
 				await type(p, "echo V${KEEP}V; cat ~/note; echo Y$((7*6))Y", "/Y42Y/");
 				const s = Number(((performance.now() - t0) / 1000).toFixed(2)), text = await p.evaluate(TEXT);
-				return { s, how: await p.evaluate("bunix.session?.how + (bunix.session?.why ? `: ${typeof bunix.session.why === 'string' ? bunix.session.why : JSON.stringify(bunix.session.why)}` : '')"), wentOn: /VmemoryV/.test(text), kept: text.includes(`kept-${i + 100}`) };
+				return { s, how: await p.evaluate("bunix.session?.how + (bunix.session?.why ? `: ${typeof bunix.session.why === 'string' ? bunix.session.why : JSON.stringify(bunix.session.why)}` : '')"), still, wentOn: /VmemoryV/.test(text), kept: text.includes(`kept-${i + 100}`) };
 			});
 		} finally {
 			drop(profile);
@@ -90,7 +99,32 @@ async function later() {
 	});
 	const s = (r) => median(r.map((x) => x.s)), on = (r) => r.filter((x) => x.wentOn).length, kept = (r) => r.filter((x) => x.kept).length;
 	console.log(`compare-site: next visit, address to an answered command: live ${s(live)} s (went on ${on(live)} of ${live.length}, file kept ${kept(live)}), new ${s(fresh)} s (went on ${on(fresh)} of ${fresh.length}, file kept ${kept(fresh)})`);
-	return kept(fresh) === fresh.length && on(fresh) >= on(live) && !(s(fresh) > s(live) * 1.1 && s(fresh) > s(live) + 0.3);
+	const parked = fresh.filter((x) => x.still === "parked").length;
+	console.log(`compare-site: next visit of the new site: ${parked} of ${fresh.length} machines stood still after ${QUIET_MS / 1000} s, ${on(fresh)} of ${fresh.length} went on from the saved memory`);
+	return kept(fresh) === fresh.length && parked === fresh.length && on(fresh) === fresh.length && !(s(fresh) > s(live) * 1.1 && s(fresh) > s(live) + 0.3);
+}
+
+async function silent() {
+	const [live, fresh] = await inTurns(Number(v.rounds ?? 3), 0, 0, async (server, i) => {
+		const profile = newProfile();
+		try {
+			await user(server, async (p) => {
+				await type(p, `echo kept-$((${i} + 100)) >~/note; sync; echo Z$((7*6))Z`, "/Z42Z/");
+				await sleep(QUIET_MS);
+			}, profile, true);
+			server.silent(/^\/(r\/)?c\/[0-9a-f]{64}\//);
+			return await browser(server, profile, async (p, t0) => {
+				await prompt(p);
+				await type(p, "cat ~/note; echo Y$((7*6))Y", "/Y42Y/");
+				return { s: Number(((performance.now() - t0) / 1000).toFixed(2)), how: await p.evaluate("bunix.session?.how ?? null"), kept: (await p.evaluate(TEXT)).includes(`kept-${i + 100}`) };
+			}).catch((e) => ({ s: 999, how: e.message.split("\n")[0].slice(0, 160), kept: false }));
+		} finally {
+			drop(profile);
+		}
+	});
+	const s = (r) => median(r.map((x) => x.s)), kept = (r) => r.filter((x) => x.kept).length;
+	console.log(`compare-site: next visit with a silent host, address to an answered command: live ${s(live)} s (file kept ${kept(live)} of ${live.length}), new ${s(fresh)} s (file kept ${kept(fresh)} of ${fresh.length})`);
+	return kept(fresh) >= kept(live) && !(s(fresh) > s(live) * 1.1 && s(fresh) > s(live) + 0.3);
 }
 
 async function copies() {
@@ -117,7 +151,7 @@ async function copies() {
 }
 
 try {
-	process.exit(await ({ later, speed, copies })[what]() ? 0 : 1);
+	process.exit(await ({ later, silent, speed, copies })[what]() ? 0 : 1);
 } catch (e) {
 	console.error(`compare-site: ${e.stack}`);
 	process.exit(2);

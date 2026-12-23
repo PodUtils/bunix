@@ -86,13 +86,13 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 	let ending = false;
 	/** The guest stood not still before that. */
 	let forEnd = false;
-	/** All work of the last "save-now", and whether the page still wants it. */
-	let endSave: Promise<unknown> = Promise.resolve(), endWanted = {};
+	/** Identity of the current close or cancellation. */
+	let endWanted = {};
 	/** The check of the file and the end of the guest, when a release is on its way. */
 	let releasing: Promise<unknown> | null = null;
 	/** The save of the guest that stands still did not pass its check. */
 	let refused = false;
-	/** The save that runs now. */
+	/** The save that runs now, or the start: a page can end in that moment too. */
 	let saving: Promise<unknown> = Promise.resolve();
 	const freeze = ({ page, ...o }: Omit<FreezeOptions, "page"> & { page?: PageNote } = {}) => {
 		cancel = new AbortController();
@@ -102,6 +102,8 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 	};
 
 	async function boot(cfg: VmConfig, port: MessagePort | null): Promise<void> {
+		const started = Promise.withResolvers<void>();
+		saving = started.promise;
 		try {
 			vm = await Vm.start(cfg, port, (msg) => post({ t: "log", msg }), (b) => {
 				const data = b.slice();
@@ -110,6 +112,8 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 			}, hooks);
 		} catch (e) {
 			return post({ t: "boot", ok: false, resume: e instanceof ResumeError, error: faultOf(e) });
+		} finally {
+			started.resolve();
 		}
 		vm.onWake = (why) => post({ t: "woke", why });
 		post({ t: "boot", ok: true, report: vm.report });
@@ -173,7 +177,7 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 					Atomics.notify(m.done, 0);
 				};
 				const mine = endWanted = {};
-				return void (endSave = saving.then(async () => {
+				return void saving.then(async () => {
 					if (!vm || mine !== endWanted) return end(2);
 					// The guest ends, and its save is good. Or the save is damaged: then the page must not hear that it is there.
 					if (releasing) return await releasing.then(() => end(1), () => end(2));
@@ -183,16 +187,18 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 						await freeze({ page: m.page, quick: true });
 						forEnd = true;
 					} else if (refused) return end(2);
+					if (mine !== endWanted) return end(2);
 					// A parked guest does not wake while the page ends.
 					ending = vm.ending = true;
-					end(1);
-				}).catch(() => end(2)));
+					await vm.prove();
+					end(mine === endWanted && vm.frozen ? 1 : 2);
+				}).catch(() => end(2));
 			}
 			// Only the stop for the end of the page: sleep and a hand-over have their own.
 			case "go-on": {
 				const mine = endWanted = {};
 				ending = false;
-				return void endSave.then(() => {
+				return void saving.then(() => {
 					// The page ends again, and the guest stands still for that.
 					if (mine !== endWanted) return;
 					ending = false;

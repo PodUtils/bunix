@@ -228,7 +228,7 @@ class NameDir extends MemDir {
 	/** Holds syncNames() until it settles. */
 	wait: Promise<void> = Promise.resolve();
 	syncs = 0;
-	async syncNames(): Promise<void> {
+	override async syncNames(): Promise<void> {
 		this.syncs++;
 		await this.wait;
 		for (const n of this.files.keys()) this.safe.add(n);
@@ -281,7 +281,10 @@ test("the first save counts at once, and says when the names of its files surviv
 	assert.equal(s.meta(), "A");
 	assert.deepEqual(await back(s, 3 * PAGE), memory(3));
 	assert.equal(e.syncs, 1, "a later visit does not do it again");
-	// A damaged save goes with both of its heads.
+	// One damaged head: the other one of the same save counts. Damaged pages: both go.
+	await s.reject();
+	assert.equal(s.meta(), "A");
+	used(e)[8192 + 550]! ^= 1;
 	await s.reject();
 	assert.equal(s.present, false);
 	s.close();

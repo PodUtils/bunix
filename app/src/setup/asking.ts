@@ -40,7 +40,7 @@ export class TroubleBox {
 export class Messages {
 	#out = h("pre", { tabindex: 0, "aria-label": text.progress.say });
 	#lines: string[] = [];
-	readonly box = h("details", { id: "setup-say" }, h("summary", {}, text.progress.say), this.#out);
+	readonly box = h("details", { id: "setup-say", ontoggle: (e: Event) => (e.target as HTMLDetailsElement).open && (e.target as HTMLElement).scrollIntoView({ block: "end" }) }, h("summary", {}, text.progress.say), this.#out);
 
 	line(s: string): void {
 		this.#lines.push(s);

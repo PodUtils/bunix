@@ -322,8 +322,19 @@ test("wrong bytes of a server never reach the guest, and right ones do later", a
 	assert.ok(im.stats().refused > 0);
 	net.data = good.slice();
 	net.data[40 * CHUNK]! ^= 1;
-	await assert.rejects((await open(new MemDir(rng(9)), { ...net, fetch: net.fetch } as Net, { ...published(good), waitMs: 300 })).read(40 * CHUNK, [new Uint8Array(512)]) as Promise<void>, { code: "content-damaged" });
 	im.close();
+	// While all bytes are wrong the guest waits: nothing of them is in its memory or in the store.
+	const two = await open(new MemDir(rng(9)), net, { ...published(good), waitMs: 300 }), out = new Uint8Array(512).fill(0xee), read = two.read(40 * CHUNK, [out]) as Promise<void>;
+	await new Promise((f) => setTimeout(f, 1200));
+	assert.equal(two.waiting, 1);
+	assert.ok(two.stats().refused > 1, "asked again");
+	assert.ok(out.every((b) => b === 0xee));
+	assert.equal(two.store.has(40), false);
+	net.data = good;
+	two.retry();
+	await read;
+	assert.deepEqual(Buffer.from(out), Buffer.from(good.subarray(40 * CHUNK, 40 * CHUNK + 512)));
+	two.close();
 });
 
 test("a crash at any point never gives a wrong chunk", async () => {

@@ -17,6 +17,7 @@ try {
 	const run = (c: string) => page.evaluate((c) => (window as never as { machine: { exec(s: string): Promise<{ stdout: string; stderr: string }> } }).machine.exec(c), c);
 	for (let i = 0; i < 40 && !(await run("ip -4 addr show eth0 2>/dev/null || cat /proc/net/fib_trie")).stdout.includes("10.0.2.15"); i++) await sleep(250);
 	await run(`cat >/run/n.sh <<'E'
+echo $$ >/run/pid
 exec 3<>/dev/tcp/10.9.9.9/77 || exit 1
 (i=0; while [ $i -lt 100000 ]; do i=$((i+1)); echo 1 >&3; echo $i >/run/sent; sleep 0.05; done) &
 while read -r l <&3; do echo "$l"; done >/run/got
@@ -30,7 +31,8 @@ setsid bash /run/n.sh </dev/null >/dev/null 2>/run/err &`);
 		pauses.push([Math.round(c.ms), c.freeze.tries]);
 		await sleep(1000);
 	}
-	const r = await run("pkill -STOP -f 'bash /run/n.sh'; sleep 0.2; cat /run/err; awk '$1!=1||$2!=NR{print \"bad line \" NR \": \" $0; exit}' /run/got; wc -l </run/got; tail -n1 /run/got; cat /run/sent");
+	// The group of the script's session: the script itself has the word that a pkill -f looks for.
+	const r = await run("kill -STOP -$(cat /run/pid); sleep 0.2; cat /run/err; awk '$1!=1||$2!=NR{print \"bad line \" NR \": \" $0; exit}' /run/got; wc -l </run/got; tail -n1 /run/got; cat /run/sent");
 	console.log(r.stdout.trim(), "pauses and tries", JSON.stringify(pauses));
 	const [n, last, sent] = r.stdout.trim().split("\n");
 	assert.ok(Number(n) > 150, r.stdout);

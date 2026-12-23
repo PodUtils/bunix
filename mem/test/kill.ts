@@ -19,7 +19,8 @@ import { rng } from "./util.ts";
 
 const kills = Number(process.argv[2] ?? 100), seed = Number(process.argv[3] ?? Date.now() % 1e9), r = rng(seed);
 const sleep = (ms: number) => new Promise<void>((f) => setTimeout(f, ms));
-const DISK = 2048 * 1048576, EXTENT = 8 * 1048576;
+/** The size of the SDK's template disk. */
+const DISK = 4096 * 1048576, EXTENT = 8 * 1048576;
 const s = await serve(0, { "/": process.env.OUT!, "/img/": process.env.IMG! });
 rmSync(`${WORK}/kill`, { recursive: true, force: true });
 console.log(`# seed ${seed}`);
@@ -67,8 +68,8 @@ async function checkDisk(b: Browser, i: number): Promise<void> {
 	closeSync(fd);
 	await page.close();
 	if (!n) return void tally("no disk yet");
-	const replay = spawnSync("e2fsck", ["-p", "-E", "journal_only", img], { encoding: "utf8" });
-	const r = spawnSync("e2fsck", ["-fn", img], { encoding: "utf8" });
+	const replay = spawnSync(process.env.E2FSCK ?? "e2fsck", ["-p", "-E", "journal_only", img], { encoding: "utf8" });
+	const r = spawnSync(process.env.E2FSCK ?? "e2fsck", ["-fn", img], { encoding: "utf8" });
 	if (r.status !== 0) {
 		execFileSync("cp", ["--sparse=always", img, `${WORK}/kill-bad-${i}.img`]);
 		throw new Error(`kill ${i}: e2fsck ${r.status}\n${replay.stdout}${replay.stderr}\n${r.stdout}\n${r.stderr}`);
@@ -132,7 +133,7 @@ try {
 			await killAt(r() * 1500, "chunk writes");
 		} else if (how < 0.6) {
 			void page.evaluate("void machine.compact().catch(() => {})").catch(() => {});
-			await killAt(r() * 700, "compaction");
+			await killAt(r() * 450, "compaction");
 		} else if (how < 0.75) {
 			void page.evaluate("void machine.freeze().then(() => machine.resume()).catch(() => {})").catch(() => {});
 			await killAt(r() * 400, "freeze and thaw");

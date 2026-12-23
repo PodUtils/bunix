@@ -4,7 +4,7 @@
 // see it.
 
 import { DYES, ENDS, over, type Cloth, type Dye, type PartId } from "../draft.ts";
-import { AWAKE, CAMERA, LENGTH, PICKS, projection, SAMPLES, WIDTH, wind, type Box, type Camera } from "./geometry.ts";
+import { AWAKE, CAMERA, LENGTH, PICKS, projection, ROLLED, SAMPLES, WIDTH, wind, type Box, type Camera } from "./geometry.ts";
 import { Loom } from "./gl.ts";
 
 /**
@@ -79,20 +79,20 @@ function fill(t: Float32Array, { cloth: c, pose, part, at }: Look, { out, above,
 		c.ends, c.picks, Number(pose === "making" || pose === "bare"), bad ? (bad.from + .55 * bad.picks) / c.picks : -1,
 		x, z, Number(!!o.dark), wave,
 	], m);
-	projection(t, m + 12, box, place, o.camera ?? CAMERA, above, WIDTH * c.ends / ENDS, o.tight && pose === "asleep" ? 1.9 : undefined);
+	projection(t, m + 12, box, place, o.camera ?? CAMERA, above, WIDTH * c.ends / ENDS, o.tight && pose === "asleep" ? ROLLED : undefined);
 }
 
 const context = (canvas: HTMLCanvasElement) => canvas.getContext("webgl2", { alpha: true, premultipliedAlpha: true, antialias: true, depth: true, stencil: false, powerPreference: "low-power" });
 
 /** Still pictures of cloths, all with one context that goes away after them. `margin`: free space around the cloth, for its shadow. Empty: no WebGL2 here. */
-export async function pictures(looks: Look[], w: number, h: number, o: Options = {}, margin = .06, type = "image/webp"): Promise<Blob[]> {
+export async function pictures(looks: Look[], w: number, h: number, o: Options = {}, margin = .06, type = "image/webp", place: Box = { left: w * margin, top: h * margin, width: w * (1 - 2 * margin), height: h * (1 - 2 * margin) }): Promise<Blob[]> {
 	const canvas = Object.assign(document.createElement("canvas"), { width: w, height: h }), gl = context(canvas), out: Blob[] = [], t = new Float32Array(SAMPLES * 8);
 	if (!gl) return out;
 	const loom = new Loom(gl), box = { left: 0, top: 0, width: w, height: h };
 	try {
 		for (const look of looks) {
 			thread(loom, look.cloth, !!o.dark);
-			fill(t, look, { ...rest(look, o.at), ...(o.at ? { out: LENGTH - .15 } : {}) }, o, box, { left: w * margin, top: h * margin, width: w * (1 - 2 * margin), height: h * (1 - 2 * margin) });
+			fill(t, look, { ...rest(look, o.at), ...(o.at ? { out: LENGTH - .15 } : {}) }, o, box, place);
 			loom.draw(t, w, h, true);
 			const b = await new Promise<Blob | null>((r) => canvas.toBlob(r, type, .86));
 			if (b) out.push(b);

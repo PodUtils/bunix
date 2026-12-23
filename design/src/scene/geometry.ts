@@ -10,6 +10,7 @@ export const LENGTH = 11.2, AWAKE = 4.55, WIDTH = 4.8, SAMPLES = 449;
 /** Rows for each unit of the length. */
 export const PICKS = 26;
 export const CORE = .24, PLY = .073;
+const mix = (a: number, b: number, x: number) => a + (b - a) * x;
 const pitch = PLY / (2 * Math.PI);
 const hemY = PLY + .009;
 
@@ -114,46 +115,49 @@ export const CAMERA: Camera = { yaw: -15, elevation: 43 };
 /** A part of the window, in CSS pixels. */
 export type Box = Pick<DOMRect, "left" | "top" | "width" | "height">;
 
+/** The middle of the view, the distance, and the width of the lens (22 degrees from top to bottom). */
+const LOOK_Y = .34, LOOK_Z = 1.86, FAR = 13, LENS = 1 / Math.tan(11 * Math.PI / 180);
+type Rows = readonly (readonly [number, number, number, number])[];
+
+/** The camera as three rows: to the right, up, and away. */
+export function camera({ yaw, elevation }: Camera): Rows {
+	const rad = Math.PI / 180, sy = Math.sin(yaw * rad), cy = Math.cos(yaw * rad), se = Math.sin(elevation * rad), ce = Math.cos(elevation * rad);
+	return [
+		[LENS * cy, 0, -LENS * sy, LENS * sy * LOOK_Z],
+		[-LENS * se * sy, LENS * ce, -LENS * se * cy, LENS * (se * cy * LOOK_Z - ce * LOOK_Y)],
+		[-ce * sy, -se, -ce * cy, FAR + se * LOOK_Y + ce * cy * LOOK_Z],
+	];
+}
+export const dot = (r: readonly number[], x: number, y: number, z: number): number => r[0]! * x + r[1]! * y + r[2]! * z + r[3]!;
+
+/** What the cloth takes of the picture when it comes `reach` far over the page: the wood, the roll, and the hem. */
+export function frame(rows: Rows, reach: number): { left: number; right: number; top: number; bottom: number } {
+	const all = [-2.68, 2.68].flatMap((x) => ([[.44, -.47], [.91, 0], [.09, reach]] as const).map(([y, z]) => { const w = dot(rows[2]!, x, y, z); return [dot(rows[0]!, x, y, z) / w, dot(rows[1]!, x, y, z) / w] as const; }));
+	return { left: Math.min(...all.map((p) => p[0])), right: Math.max(...all.map((p) => p[0])), top: Math.max(...all.map((p) => p[1])), bottom: Math.min(...all.map((p) => p[1])) };
+}
+/** How far the hem of an awake cloth and of a rolled one comes. */
+export const REACH = 4.7, ROLLED = 1.9;
+
+/** The scale and the shift that put `f` into the box `area` of the window: x and y are its middle, from the left and the top. */
+export function fit(f: ReturnType<typeof frame>, area: Box): { scale: number; x: number; y: number } {
+	const scale = Math.min(area.width / (f.right - f.left), area.height / (f.top - f.bottom)) * .965;
+	return { scale, x: area.left + area.width / 2 - scale * (f.right + f.left) / 2, y: area.top + area.height / 2 + scale * (f.top + f.bottom) / 2 };
+}
+
 /**
  * The camera as four texels at `k`: three rows of the transform, and the view
  * from straight above for the way into Linux. The awake cloth fits in `area`,
- * and each other pose has the same scale, so nothing jumps. `reach`: how far
- * the cloth comes over the page.
+ * and each other pose has the same scale, so nothing jumps.
  */
-export function projection(dst: Float32Array, k: number, bounds: Box, area: Box, camera: Camera, screen: number, wide: number, reach = 4.7): void {
-	const rad = Math.PI / 180;
-	const yaw = (camera.yaw) * rad * (1 - screen);
-	const el = (camera.elevation * (1 - screen) + 90 * screen) * rad;
-	const sy = Math.sin(yaw), cy = Math.cos(yaw), se = Math.sin(el), ce = Math.cos(el);
-	const d = 13;
-	const f = 1 / Math.tan(11 * rad), aspect = bounds.width / Math.max(1, bounds.height);
-	const cx = 0, hy = .34, cz = 1.86;
-	const a = [cy, 0, -sy, -cy * cx + sy * cz] as const;
-	const b = [-se * sy, ce, -se * cy, se * sy * cx - ce * hy + se * cy * cz] as const;
-	const w = [-ce * sy, -se, -ce * cy, d + ce * sy * cx + se * hy + ce * cy * cz] as const;
-	let left = Infinity, right = -Infinity, top = -Infinity, bottom = Infinity;
-	for (const x of [-2.68, 2.68]) for (const [y, z] of [[.44, -.47], [.91, 0], [.09, reach]] as const) {
-		const depth = w[0] * x + w[1] * y + w[2] * z + w[3];
-		const u = f * (a[0] * x + a[2] * z + a[3]) / depth;
-		const v = f * (b[0] * x + b[1] * y + b[2] * z + b[3]) / depth;
-		left = Math.min(left, u);
-		right = Math.max(right, u);
-		bottom = Math.min(bottom, v);
-		top = Math.max(top, v);
-	}
-	const scale = Math.min(area.width / (right - left), area.height / (top - bottom)) * .965;
-	const sx = 2 * scale / Math.max(1, bounds.width), sv = 2 * scale / Math.max(1, bounds.height);
-	const tx = 2 * (area.left - bounds.left + area.width / 2) / bounds.width - 1 - sx * (right + left) / 2;
-	const ty = 1 - 2 * (area.top - bounds.top + area.height / 2) / bounds.height - sv * (top + bottom) / 2;
+export function projection(dst: Float32Array, k: number, bounds: Box, area: Box, { yaw, elevation }: Camera, screen: number, wide: number, reach = REACH): void {
+	const rows = camera({ yaw: yaw * (1 - screen), elevation: mix(elevation, 90, screen) }), { scale, x, y } = fit(frame(rows, reach), area), bw = Math.max(1, bounds.width), bh = Math.max(1, bounds.height);
+	const sx = 2 * scale / bw, sy = 2 * scale / bh, tx = 2 * (x - bounds.left) / bw - 1, ty = 1 - 2 * (y - bounds.top) / bh;
 	for (let i = 0; i < 4; i++) {
-		dst[k + i] = sx * f * a[i]! + tx * w[i]!;
-		dst[k + 4 + i] = sv * f * b[i]! + ty * w[i]!;
-		dst[k + 8 + i] = w[i]!;
+		dst[k + i] = sx * rows[0]![i]! + tx * rows[2]![i]!;
+		dst[k + 4 + i] = sy * rows[1]![i]! + ty * rows[2]![i]!;
+		dst[k + 8 + i] = rows[2]![i]!;
 	}
 	// The window is full of cloth.
-	const span = Math.min(.97 * wide, 8.8 * aspect);
-	dst[k + 12] = screen;
-	dst[k + 13] = 2 / span;
-	dst[k + 14] = 2 * aspect / span;
-	dst[k + 15] = .81;
+	const aspect = bw / bh, span = Math.min(.97 * wide, 8.8 * aspect);
+	dst.set([screen, 2 / span, 2 * aspect / span, .81], k + 12);
 }

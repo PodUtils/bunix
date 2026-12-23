@@ -269,7 +269,7 @@ def ldst(pc, w):
         return pair(pc, w, size, v, rt, rn)
     if k == 7:
         return single(pc, w, size, v, rt, rn)
-    if k == 1 and not v and w >> 23 & 1 and not w >> 21 & 1 and (w >> 15 & 1) and w >> 10 & 31 == 31 and w >> 16 & 31 == 31:
+    if k == 1 and not v and not w >> 24 & 1 and w >> 23 & 1 and not w >> 21 & 1 and (w >> 15 & 1) and w >> 10 & 31 == 31 and w >> 16 & 31 == 31:
         # LDAR, STLR
         n = 1 << size
         if w >> 22 & 1:

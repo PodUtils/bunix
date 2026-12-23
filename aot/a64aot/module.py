@@ -182,6 +182,8 @@ class Module:
                     pcs = [s.pc for s in r.blocks[pc].succ if s.pc not in u.where] if pc & 3 else [pc]
                     entries += [(u.pages[p >> 12] << 12 | p & 4095, slot, e) for p in pcs]
                 slot += 1
+        if slot > 65535 or any(e[2] > 65535 for e in entries):
+            raise ValueError("kwemu keeps 16 bits of a table slot and of an entry number")
         head = struct.pack("<4sIIIII", b"KWPK", abi.VERSION, slot, len(pages), len(entries), 0)
         return head + b"".join(pages) + b"".join(struct.pack("<III", *e) for e in sorted(entries))
 

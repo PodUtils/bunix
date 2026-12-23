@@ -11,7 +11,8 @@
 //   node scripts/inputs.mjs put DIR
 //        put the files of DIR into the release `testing` and into the lock
 //        file. It scans them for private names first, an erofs image too
-//        (FSCK_EROFS=/path/fsck.erofs). It needs gh. In the release a file has
+//        (FSCK_EROFS=/path/fsck.erofs; SCANNED="NAME...": files that a person
+//        has read). It needs gh. In the release a file has
 //        its hash in its name (`asset` in the lock file), so nothing is
 //        replaced, and older commits still build.
 //
@@ -137,7 +138,9 @@ async function put(from) {
 	const tmp = mkdtempSync(join(tmpdir(), "inputs-"));
 	process.on("exit", () => { spawnSync("chmod", ["-R", "u+w", tmp]); rmSync(tmp, { recursive: true, force: true }); });
 	for (const n of names) if (n.endsWith(".erofs")) run(process.env.FSCK_EROFS ?? "fsck.erofs", [`--extract=${join(tmp, "x", n)}`, join(from, n)], { stdio: ["ignore", "ignore", "inherit"] });
-	run("python3", ["-I", join(root, "scripts/private-names.py"), "--files", from, tmp]);
+	// An archive of a public commit has nothing new in it: name it in SCANNED after you read its hits.
+	const read = (process.env.SCANNED ?? "").split(" ");
+	run(process.platform === "win32" ? "python" : "python3", ["-I", join(root, "scripts/private-names.py"), "--files", tmp, ...names.filter((n) => !read.includes(n)).map((n) => join(from, n))]);
 	const files = lock.release.files, there = new Set(spawnSync("gh", ["release", "view", "testing", "--repo", REPO, "--json", "assets", "--jq", ".assets[].name"], { encoding: "utf8" }).stdout.split("\n"));
 	for (const n of names) {
 		const sum = await sha256(join(from, n)), size = statSync(join(from, n)).size;
@@ -160,6 +163,6 @@ if (what === "get") {
 } else if (what === "check") check();
 else if (what === "put" && args.length === 1) await put(resolve(args[0]));
 else {
-	console.error(readFileSync(import.meta.filename, "utf8").split("\n").slice(2, 25).map((l) => l.replace(/^\/\/ ?/, "")).join("\n"));
+	console.error(readFileSync(import.meta.filename, "utf8").split("\n").slice(2, 26).map((l) => l.replace(/^\/\/ ?/, "")).join("\n"));
 	process.exit(64);
 }

@@ -17,6 +17,8 @@ async function wait(fn: () => Promise<unknown>, what: string, ms = 60_000): Prom
 	}
 }
 const offline = (t: Tab): Promise<string> => t.p.evaluate("document.body.dataset.offline ?? ''");
+/** What the state line adds when the site did not give a part. */
+const WAITS = words.rest("", "", true).slice(words.rest("", "", false).length);
 const line = (t: Tab): Promise<string> => t.p.evaluate("(({ hidden, textContent }) => hidden ? '' : textContent)(document.getElementById('s-rest'))");
 const chunks = (t: Tab): Promise<number[]> => t.p.evaluate("(({ chunks, total }) => [chunks, total])(bunix.session?.machine?.stats?.image ?? { chunks: 0, total: 1 })");
 const about = async (t: Tab): Promise<string> => {
@@ -53,7 +55,7 @@ async function broken(x: Bench): Promise<Tab> {
 	await t.waitRunning();
 	await t.must("echo mine >/home/user/m; sync");
 	await wait(async () => (([have, all]) => have! < all! && have! >= all! - 4)(await chunks(t)), "all other pieces", 120_000);
-	await wait(async () => /The site does not send the rest now/.test(await line(t)), "the state line says what is missing");
+	await wait(async () => (await line(t)).endsWith(WAITS), "the state line says what is missing");
 	x.eq(await offline(t), "not-yet", "the state");
 	x.match(await about(t), /\.$/);
 	x.ok(!/without internet/.test(await about(t)), "no promise of a start without internet");
@@ -135,7 +137,7 @@ await main({
 		x.s.refuse = (path) => path === bad;
 		const t = await x.first();
 		await t.waitView("machine");
-		await wait(async () => /The site does not send the rest now/.test(await line(t)), "all others load");
+		await wait(async () => (await line(t)).endsWith(WAITS), "all others load");
 		const [have, all] = await chunks(t);
 		x.ok(have! >= all! - 4, `${have} of ${all} chunks`);
 		await wait(async () => (await t.p.textContent("body") ?? "").includes(words.silent), "the sentence", 40_000);

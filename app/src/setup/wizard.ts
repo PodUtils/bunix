@@ -4,9 +4,9 @@
 // it gives a recipe to its owner (setup.ts).
 
 import type { Problem } from "../checks.ts";
-import type { Digest, Release, System } from "../release.ts";
+import type { Release, System } from "../release.ts";
 import { scene } from "../scene.ts";
-import { closure, costOf, machineName, seconds, without, type Chosen, type Cost } from "./catalog.ts";
+import { closure, costOf, machineName, seconds, without, type Chosen, type Cost, type Here } from "./catalog.ts";
 import { h } from "./dom.ts";
 import { drawFrame, drawView, pagesOf, type Page } from "./frame.ts";
 import { VIEWS } from "./pages.ts";
@@ -21,8 +21,8 @@ export interface Pc {
 	memoryGiB: number | null;
 	/** Bytes that this site can still store. */
 	free: number | null;
-	/** Parts of the release that are in this browser already. */
-	here: ReadonlySet<Digest>;
+	/** How much of the release is in this browser already. */
+	here: Here;
 	/** Bytes a second of the line; null until it is measured, and when that did not work. */
 	rate: number | null;
 	/** How much slower than the PC of the build. */

@@ -7,9 +7,9 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { inflateRawSync } from "node:zlib";
 import { SegDisk, type DiskOptions } from "../src/disk.ts";
-import { putRecord, segName } from "../src/format.ts";
+import { CLUSTER, DATA, putRecord, segName } from "../src/format.ts";
 import { Store } from "../src/log.ts";
-import { SLOT } from "../src/slots.ts";
+import { ENCRYPTED, SLOT } from "../src/slots.ts";
 import { encodeSuper, findSuper, type Super } from "../src/super.ts";
 import { BLOCK, changesIn, dataOf } from "./history.ts";
 import { ModelDir, PowerCut } from "./model.ts";
@@ -87,6 +87,13 @@ test("a feature to ignore, and unknown keys, stay on the disk", async () => {
 	assert.deepEqual((found.slot as Super & { later: number[] }).later, [1, 2]);
 });
 
+test("an encrypted disk of a later program is refused by name, and not as damage", async () => {
+	const dir = new ModelDir(), slot = slotOf(base.super!, 0);
+	const both = [0, 1].map((i) => changeSlot(slot, { refuse: ENCRYPTED, seq: seqOf(slot) + 2 + i }));
+	dir.load({ ...base, super: new Uint8Array(Buffer.concat(seqOf(slot) & 1 ? [both[1]!, both[0]!] : both)) });
+	await assert.rejects(SegDisk.open(dir.mount(), OPTS), (e: Error) => e.name === "UnsupportedDiskError" && /encrypted/.test(e.message));
+});
+
 /** The encoders give the bytes that they always gave. */
 test("the encoders of version 1", () => {
 	const c = Store.codec(), at = c.buffers[2]!, hex = (b: Uint8Array) => Buffer.from(b).toString("hex");
@@ -121,7 +128,8 @@ async function upgrade(dir: ModelDir, end: { seg: number; pos: number; seq: numb
 	}
 	wrote();
 	const seg = await be.open(segName(end.seg), false);
-	seg.write(recordOf({ type: 9, codec: 0, epoch: end.epoch, seq: end.seq, length: 3000 }, end.seed), { at: end.pos });
+	// A larger record: a program of version 1 takes it for the end of the log, so only the slots keep it away.
+	seg.write(recordOf({ type: DATA, codec: 0, epoch: end.epoch, seq: end.seq, length: CLUSTER + 512 }, end.seed), { at: end.pos });
 	seg.flush();
 	for (const n of ["ckpt-a", "ckpt-b"]) {
 		const k = await be.open(n, false), b = new Uint8Array(k.getSize());

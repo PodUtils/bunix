@@ -2,6 +2,7 @@
 // Reads the system packages of a build (systems/README.md). SYSTEMS is a list
 // of directories with ":" between them; the first one is what a new user gets.
 
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import type { DiskRole, Feature, GuestAgent, System } from "./src/release.ts";
@@ -22,8 +23,10 @@ export type FeatureSource = Omit<Feature, "layer" | "packs" | "bytes" | "space" 
 /** What make-features.ts found, for one image: WORK/features/ID.json. */
 export interface FeatureResults {
 	image: string;
-	features: Record<string, Pick<Feature, "packages" | "bytes" | "space" | "seconds">>;
+	/** `of`: the hash of the source of the feature (sourceHash). With another package or another check the trial says nothing. */
+	features: Record<string, Pick<Feature, "bytes" | "space" | "seconds"> & { of: string }>;
 }
+export const sourceHash = (f: FeatureSource): string => createHash("sha256").update(JSON.stringify(f)).digest("hex");
 
 export interface Package {
 	id: string;

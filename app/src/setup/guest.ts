@@ -70,6 +70,8 @@ export class SetupOps {
 		}
 		const a = answer as SetupAnswer | null;
 		if (!a) throw new CodedError("guest-silent", end.silent ? `${op}: no word for ${limit} s` : `${op}: exit ${end.code} without a result`);
+		// A program that broke or hung after its result has not done its work.
+		if (a.ok && (end.silent || end.code !== 0)) throw new CodedError("guest-silent", `${op}: ${end.silent ? `no end for ${limit} s` : `exit ${end.code}`} after a good result`);
 		if (a.ok) return a;
 		throw new Refusal(a);
 	}

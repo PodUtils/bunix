@@ -5,67 +5,44 @@
 // has what it needs of its surroundings.
 
 import { CodedError, faultOf, type Code, type Fault } from "../../mem/src/codes.ts";
-import type { Machine, MachineOptions, MachineStats } from "../../mem/src/machine.ts";
+import type { Machine, MachineStats } from "../../mem/src/machine.ts";
 import { PROTOCOL } from "../../mem/src/protocol.ts";
 import type { Differs } from "../../mem/src/guard.ts";
-import type { Content } from "./content.ts";
 import type { Note } from "./disks.ts";
 import type { SaveOrder } from "./envelope.ts";
 import { faults, GuestOps } from "./guest-ops.ts";
-import type { Host } from "./host.ts";
 import { loadPacks, machineOptions } from "./machine-options.ts";
-import type { MachineRecord, Machines } from "./machines.ts";
+import type { MachineRecord } from "./machines.ts";
 import type { NetOrder, NetReport } from "./net-worker.ts";
-import { SavePlan, type SaveTimes } from "./saves.ts";
-import { digestOf, onImage, part, type Release, type System } from "./release.ts";
-import type { Config } from "./site.ts";
+import { RecordKeeper } from "./record.ts";
+import { SavePlan } from "./saves.ts";
+import type { SessionOptions, SessionState, Step } from "./session-options.ts";
+import { part, type Release, type System } from "./release.ts";
 
-/** The steps of a start, in their order. */
-export type Step = "kernel" | "disk" | "memory" | "boot" | "name" | "ready";
-export type SessionState = "off" | "starting" | "running" | "saving" | "asleep" | "failed" | "gone";
+export type { SessionOptions, SessionState, Step } from "./session-options.ts";
 
 /** A new release must answer in this time (ms), or the machine goes back to the old one. */
 export const PROVE = 5 * 60_000;
 
-export interface SessionOptions {
-	host: Host;
-	machines: Machines;
-	content: Content;
-	record: MachineRecord;
-	release: Release;
-	/** The release of the site now: the machine gets its kernel at a clean restart. */
-	newest?: Release | null;
-	/** The page made the machine now, and it has no disk yet. */
-	fresh: boolean;
-	config: Config;
-	page: URL;
-	/** The directory of the page's own scripts. */
-	base: string;
-	relay: string[];
-	open: (o: MachineOptions) => Promise<Machine>;
-	/** The text on the terminal, for each save. */
-	pageState?: () => string;
-	times?: Partial<SaveTimes>;
-	/** Take these in place of the usual ones. For the tests. */
-	machine?: Partial<MachineOptions>;
-	extra?: object;
-	/** Use no golden machine. */
-	cold?: boolean;
-	/** Fetch the rest of the image after the prompt. Default true. */
-	background?: boolean;
-	/** Keep a list of all reads of the image, for the build. */
-	trace?: boolean;
-}
-
 /** Faults in a row, each soon after a start, before the user must decide. */
 const FAULTS = 3, SOON_MS = 60_000;
+/** These say nothing about the release that the machine tries. */
+const NOT_THE_RELEASE: Code[] = ["disk-in-use", "content-offline", "content-missing", "disk-full", "no-memory"];
+
+/** Rejects when a machine closes: then no operation on it gets an answer. */
+function closing(): PromiseWithResolvers<never> {
+	const c = Promise.withResolvers<never>();
+	c.promise.catch(() => {});
+	return c;
+}
+
 /**
  * Events: step (Step), progress ({done, all}), state (SessionState), output (Uint8Array), stats, net (NetReport), log (string),
  * proven (MachineRecord), off (Code), went-back (Code), saving ({done, all}), fail (Fault).
  */
 export class Session extends EventTarget {
 	readonly o: SessionOptions;
-	record: MachineRecord;
+	readonly #record: RecordKeeper;
 	release: Release;
 	state: SessionState = "off";
 	machine: Machine | null = null;
@@ -91,15 +68,18 @@ export class Session extends EventTarget {
 	#typedAt = 0;
 	/** The user asked for a restart: the machine starts after its power off. */
 	#again = false;
+	/** Another tab gets the machine: nothing wakes it here. */
+	#leaving = false;
 	/** One operation on the machine at a time. */
 	#queue: Promise<unknown> = Promise.resolve();
+	#closed = closing();
 	#ends: (() => void)[];
 
 	constructor(o: SessionOptions) {
 		super();
 		const { host } = o;
 		this.o = o;
-		this.record = o.record;
+		this.#record = new RecordKeeper(o.record);
 		this.release = o.release;
 		this.#fresh = o.fresh;
 		this.#plan = new SavePlan(o.times);
@@ -132,9 +112,17 @@ export class Session extends EventTarget {
 	}
 
 	#serial<T>(fn: () => Promise<T>): Promise<T> {
-		const p = this.#queue.then(fn);
+		const p = this.#queue.then(() => Promise.race([fn(), this.#closed.promise]));
 		this.#queue = p.catch(() => {});
 		return p;
+	}
+
+	get record(): MachineRecord {
+		return this.#record.now;
+	}
+	/** Change settings of the machine. An ended session refuses it. */
+	async set(change: Partial<MachineRecord>): Promise<void> {
+		await this.#record.change((r) => this.o.machines.change(r, change));
 	}
 
 	get system(): System {
@@ -165,7 +153,7 @@ export class Session extends EventTarget {
 		try {
 			await this.#open(run);
 			if (run !== this.#run) return;
-			if (this.record.state !== "ready") this.record = await this.o.machines.made(this.record);
+			if (this.record.state !== "ready") await this.#record.change((r) => this.o.machines.made(r));
 			if (run !== this.#run) return;
 			this.readyMs = this.o.host.now() - t0;
 			this.#emit("step", "ready");
@@ -185,13 +173,15 @@ export class Session extends EventTarget {
 	/** The start did not work. A machine that tries a new release goes back to its old one. */
 	async #failed(f: Fault): Promise<void> {
 		this.#emit("log", `${f.code}: ${f.detail}`);
-		// A disk that is in use, or no internet, says nothing about the release.
-		if (this.record.previous && !["disk-in-use", "content-offline", "content-missing", "disk-full"].includes(f.code)) {
-			this.record = await this.o.machines.goBack(this.record);
-			this.release = await this.o.machines.release(this.record.id) ?? this.release;
+		if (this.record.previous && !NOT_THE_RELEASE.includes(f.code)) {
+			const { machines } = this.o, bad = this.record.release, back = await this.#record.change((r) => machines.goBack(r)).catch((e) => (this.#emit("log", `no way back: ${faultOf(e).detail}`), false));
+			const old = back && this.record.release !== bad && await machines.release(this.record.id).catch(() => null);
 			if (this.#gone()) return;
-			this.#emit("went-back", f.code);
-			return this.start();
+			if (old) {
+				this.release = old;
+				this.#emit("went-back", f.code);
+				return this.start();
+			}
 		}
 		if (this.#gone()) return;
 		this.#set("failed");
@@ -241,14 +231,14 @@ export class Session extends EventTarget {
 		try {
 			const silent = new Promise<never>((_, no) => { late = host.every(PROVE, () => no(new CodedError("guest-silent", `no answer in ${PROVE} ms`))); });
 			const s = await Promise.race([m.ready.then(async () => {
-				if (this.how === "resumed") await this.#ops.resume().catch((e) => this.#emit("log", (e as Error).message));
+				if (this.how === "resumed") await this.#serial(() => this.#ops.resume()).catch((e) => this.#emit("log", (e as Error).message));
 				return this.#ops.ready();
 			}), silent]);
 			if (this.machine !== m) return;
 			// A service that failed is no fault of the release: the machine runs.
 			if (!s.ok) this.#emit("log", `the system is not complete: ${faults(s)}`);
 			if (s.cpus && s.cpus !== this.system.cpus) this.#emit("log", `fewer-cpus: ${s.cpus}, not ${this.system.cpus}`);
-			this.record = await machines.proven(this.record, this.how === "resumed", { at: host.now(), kernel: s.kernel ?? null, cpus: s.cpus ?? null, memoryMiB: s.memoryMiB ?? null });
+			await this.#record.change((r) => machines.proven(r, this.how === "resumed", { at: host.now(), kernel: s.kernel ?? null, cpus: s.cpus ?? null, memoryMiB: s.memoryMiB ?? null }));
 			this.#emit("proven", this.record);
 			if (this.o.background !== false && this.machine === m) await m.fetchRest();
 		} catch (e) {
@@ -309,25 +299,19 @@ export class Session extends EventTarget {
 		void this.start();
 	}
 
-	/** The disk is clean and nothing runs: the one moment when a machine can get a new kernel. Its image stays. */
+	/** The disk is clean and nothing runs: the one moment for a new release. */
 	async #renew(): Promise<void> {
-		const { newest, machines } = this.o;
-		if (!newest) return;
-		try {
-			const next = onImage(newest, this.release, this.record.system), name = await digestOf(new TextEncoder().encode(JSON.stringify(next)));
-			// Refused: this machine did not start with it.
-			if (name === this.record.release || name === this.record.refused) return;
-			this.record = await this.o.content.hold(() => machines.tryRelease(this.record, next));
-			this.release = next;
-		} catch (e) {
-			this.#emit("log", `the new release waits: ${faultOf(e).detail}`);
-		}
+		const { newest, machines, content } = this.o;
+		if (newest) this.release = await this.#record.renew(newest, this.release, machines, (fn) => content.hold(fn)).catch((e) => (this.#emit("log", `the new release waits: ${faultOf(e).detail}`), null)) ?? this.release;
 	}
 
 	#close(): void {
-		const m = this.machine;
+		const m = this.machine, c = this.#closed;
+		if (!m) return;
 		this.machine = null;
-		m?.close();
+		this.#closed = closing();
+		m.close();
+		c.reject(new CodedError("state", "the machine was closed"));
 	}
 
 	// --- saves -----------------------------------------------------------------------
@@ -340,7 +324,7 @@ export class Session extends EventTarget {
 			if (this.state === "running" && !this.machine?.stats?.saved) void this.machine?.sync().catch(() => {});
 		} else {
 			this.#hiddenSince = 0;
-			if (this.state === "asleep") void this.wake();
+			void this.wake();
 		}
 	};
 
@@ -400,10 +384,11 @@ export class Session extends EventTarget {
 		return this.#serial(async () => {
 			const m = this.#live();
 			if (this.state !== "running") throw new CodedError("state", this.state);
+			if (!this.system.abilities.includes("save")) throw new CodedError("guest-refused", "this system cannot be saved");
 			this.#set("saving");
 			let ready = false;
 			try {
-					await this.#ops.suspend();
+				await this.#ops.suspend();
 				ready = true;
 				await m.suspend();
 				this.#set("asleep");
@@ -415,11 +400,11 @@ export class Session extends EventTarget {
 		});
 	}
 
-	/** Go on after sleep(). The network of the page is the same one, so connections can go on. */
+	/** Go on after sleep(). The network of the page is the same one, so connections can go on. It never rejects: a fault is an event. */
 	wake(): Promise<void> {
-		return this.#serial(async () => {
+		return this.#leaving || this.state !== "asleep" && this.state !== "saving" ? Promise.resolve() : this.#serial(async () => {
 			const m = this.machine;
-			if (!m || this.state !== "asleep") return;
+			if (!m || this.#leaving || this.state !== "asleep") return;
 			this.#set("starting");
 			try {
 				await m.resume();
@@ -432,7 +417,7 @@ export class Session extends EventTarget {
 				this.#close();
 				await this.#failed(faultOf(e));
 			}
-		});
+		}).catch(() => {});
 	}
 
 	/**
@@ -455,44 +440,59 @@ export class Session extends EventTarget {
 
 	write(data: string): void {
 		this.#typedAt = this.o.host.now();
-		if (this.state === "asleep") void this.wake();
+		void this.wake();
 		this.machine?.write(data);
 	}
 
 	/** Stop as a real PC does: the programs end, and the disk is clean. */
 	async powerOff(): Promise<void> {
-		await this.#ops.stop();
+		const run = this.#run;
+		await this.#serial(() => this.#ops.stop()).catch((e) => {
+			// The guest has ended: that is what the user wanted.
+			if (run === this.#run) throw e;
+		});
 	}
 
 	/** Start again as a real PC does, with another size of memory if it is given. */
 	async restart(memoryMiB?: number | null): Promise<void> {
-		if (memoryMiB !== undefined) await this.o.machines.save(this.record = { ...this.record, memoryMiB });
+		if (memoryMiB !== undefined) await this.set({ memoryMiB });
 		this.#again = true;
-		await this.#ops.stop().catch((e) => {
+		await this.powerOff().catch((e) => {
 			this.#again = false;
 			throw e;
 		});
 	}
 
-	/** Save the machine for another tab, and end this session. It ends also when the save does not work. */
-	async leave(): Promise<void> {
-		try {
-			// A save that runs now.
-			await this.#queue;
-			if (this.state === "running") await this.sleep().catch(() => this.machine?.sync());
+	/**
+	 * Save the machine for another tab, and end this session. If it cannot be
+	 * saved, it runs on here and this rejects: its programs are only in this
+	 * tab. `lose`: the user knows that, and it ends in any case.
+	 */
+	async leave(lose = false): Promise<void> {
+		this.#leaving = true;
+		// A save that runs now.
+		await this.#queue;
+		// Without a machine the guest has just ended, and there is nothing to save.
+		if (this.machine && this.state === "running") try {
+			await this.sleep();
 		} catch (e) {
 			this.#emit("log", `leave: ${(e as Error).message}`);
-		} finally {
-			this.end();
+			if (this.machine && this.state === "running" && !lose) {
+				this.#leaving = false;
+				throw e;
+			}
+			await this.machine?.sync().catch((x) => this.#emit("log", `leave: ${(x as Error).message}`));
 		}
+		await this.end();
 	}
 
-	/** End at once: another tab has the files, or the page erases them. */
-	end(): void {
+	/** End at once: another tab has the files, or the page erases them. It resolves when no write to the record is on its way. */
+	end(): Promise<void> {
 		this.#run++;
 		this.#close();
 		for (const f of this.#ends.splice(0)) f();
 		this.#net.terminate();
 		this.#set("gone");
+		return this.#record.end();
 	}
 }

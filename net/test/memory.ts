@@ -3,7 +3,7 @@
 // the events that NetStack would get.
 
 import { NetError, type Answer, type Channel, type ChannelEvents, type Link, type Target, type Transport } from "../src/transport.ts";
-import type { NetConnectionEvents } from "../src/unkernel.ts";
+import type { NetConnection, NetConnectionEvents } from "../src/unkernel.ts";
 
 /** The far end of one channel. */
 export class Far {
@@ -108,6 +108,8 @@ export class Guest implements NetConnectionEvents {
 	parts: Uint8Array[] = [];
 	error: Error | null = null;
 	drains = 0;
+	/** Its connection, for a program that closes its side when it hears the end. */
+	closes: NetConnection | null = null;
 	#wait: Array<() => void> = [];
 
 	onConnect(): void { this.log.push("connect"); this.#tell(); }
@@ -116,7 +118,11 @@ export class Guest implements NetConnectionEvents {
 		this.parts.push(data);
 		this.#tell();
 	}
-	onEnd(): void { this.log.push("end"); this.#tell(); }
+	onEnd(): void {
+		this.log.push("end");
+		this.closes?.end();
+		this.#tell();
+	}
 	onDrain(): void { this.drains++; }
 	onClose(error: Error | null): void {
 		this.error = error;

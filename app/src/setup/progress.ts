@@ -10,7 +10,7 @@ import { drawFrame, pagesOf, plain, type Page } from "./frame.ts";
 import { desktopPicture, terminalPicture } from "./pictures.ts";
 import type { Recipe } from "./recipe.ts";
 import { STATES, type SetupRecord, type State } from "./state.ts";
-import { featureWords, list, text, time } from "./words.ts";
+import { featureWords, list, text, time, upper } from "./words.ts";
 
 type Shown = keyof typeof text.states;
 interface Row {
@@ -128,8 +128,8 @@ export class Progress {
 		if (had && !x) this.root.querySelector<HTMLElement>("h1")?.focus({ preventScroll: true });
 	}
 
-	/** The end. `name`: bunix-debian-13.8-desktop; `done`: features that are in; `missing`: features that the user goes on without. */
-	ready(name: string, done: string[], missing: string[], open: () => void): void {
+	/** The end. `name`: bunix-debian-13.8-desktop; `done`: features that are in; `missing`: features that the user goes on without; `failed`: those that are in, and failed their test. */
+	ready(name: string, done: string[], missing: string[], failed: string[], open: () => void): void {
 		const t = text.ready, { system, settings: { title, name: person } } = this.recipe, desktop = done.includes("desktop"), command = t.install[system];
 		document.title = "bunix";
 		scene.tell({ step: null, part: 1, trouble: null, done });
@@ -137,6 +137,7 @@ export class Progress {
 			title: t.title, lead: t.lead(person.trim()),
 			body: [
 				...(missing.length ? [h("p", { className: "test" }, t.missing(list(missing.map((id) => featureWords(id).title))))] : []),
+				...(failed.length ? [h("p", { className: "test" }, t.untested(upper(list(failed.map((id) => featureWords(id).title)))))] : []),
 				h("div", { className: "ready-picture" }, desktop ? desktopPicture() : terminalPicture()), h("p", {}, title.trim(), h("span", { className: "full-name" }, name)),
 				h("p", {}, desktop ? t.hintDesktop : t.hintText, !desktop && command ? ` ${t.installHint(command)}` : ""),
 			],

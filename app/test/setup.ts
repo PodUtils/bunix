@@ -10,8 +10,11 @@
 //   full      the browser has no more room, then it has
 //   tabs      a double click, two tabs that install, and a tab that comes late
 //   stop      the user deletes a setup, and one that has ended is not deleted
+//   pictures  a real setup, with a picture of each page and state in PICTURES (a directory), light and dark
 //   visits    20 later visits: each must go on from the saved memory in 2 s or less
 
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
 import { main, type Bench } from "./case.ts";
 import { kitHooks } from "./kit.ts";
 import { sleep, type Tab } from "./site.ts";
@@ -143,7 +146,56 @@ async function visits(x: Bench): Promise<void> {
 	x.eq(bad, [], "visits that started from the disk");
 }
 
+/** Pictures of a real setup: nothing in them is made up. The size is that of a usual laptop. */
+async function pictures(x: Bench): Promise<void> {
+	const dir = process.env.PICTURES ?? join(x.dir, "..", "pictures"), t = await open(x), view = { width: 1366, height: 768 };
+	mkdirSync(dir, { recursive: true });
+	await t.p.setViewportSize(view);
+	const page_ = t.p as typeof t.p & { emulateMedia(o: object): Promise<void> }, taken = new Set<string>();
+	let n = 0;
+	const shot = async (name: string) => {
+		if (taken.has(name)) return;
+		taken.add(name);
+		n++;
+		for (const colorScheme of ["light", "dark"]) {
+			await page_.emulateMedia({ colorScheme });
+			await sleep(400);
+			await t.p.screenshot({ path: join(dir, `real-${String(n).padStart(2, "0")}-${name}-${colorScheme}.png`) });
+		}
+	};
+	await sleep(3000);
+	await shot("welcome");
+	await t.p.click("#setup-own");
+	for (const p of ["system", "use", "features", "pc", "summary"]) {
+		if (await page(t) !== p) continue;
+		if (p === "features") await t.p.click("#feature-tools");
+		await sleep(300);
+		await shot(p);
+		await t.p.click("#setup button.main");
+	}
+	for (const end = Date.now() + 10 * 60_000; await page(t) !== "ready" && Date.now() < end; await sleep(150)) {
+		const s = await step(t), words = await t.p.evaluate("document.querySelector('#setup-say pre')?.textContent ?? ''") as string;
+		if (s === "loading" && await t.p.evaluate("document.getElementById('setup-bar').value > 80")) await shot("loading");
+		if (s === "features" && /Unpacking/.test(words)) {
+			await t.p.evaluate("document.getElementById('setup-say').open = true");
+			await shot("installing");
+			await t.p.evaluate("document.getElementById('setup-say').open = false");
+		}
+		if (s === "checking") await shot("checking");
+	}
+	await shot("ready");
+	await t.p.click("#setup button.main");
+	await t.waitRunning();
+	await t.waitText(/user@bunix:~\$ ?$/);
+	await t.type("date; cat /etc/os-release | head -2; mc --version | head -1");
+	await t.waitText(/Midnight Commander/);
+	await sleep(500);
+	await shot("linux");
+	x.note(`${n * 2} pictures: ${[...taken].join(", ")}`);
+}
+
 await main({
+	pictures: { run: pictures },
 	visits: { run: visits },
 	quick: { async run(x) {
 		const t = await open(x);

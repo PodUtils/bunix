@@ -40,8 +40,8 @@ const EN = {
 	setRelay: "Set up a relay",
 	tryAgain: "Try again",
 
-	elsewhere: { title: "Your Linux is running in another tab", text: "You can use your Linux in one tab at a time. If you move it here, your programs keep running.", take: "Move to this tab" },
-	setupElsewhere: { title: "Setup is open in another tab", text: "You can go back to that tab or continue setup here. Either way, you keep your files and progress.", take: "Continue setup here" },
+	elsewhere: { title: "Your Linux is running in another tab", text: "You can use your Linux in one tab at a time. If you move it here, your programs keep running.", take: "Move to this tab", lose: "Close its programs and use it here" },
+	setupElsewhere: { title: "Setup is open in another tab", text: "You can go back to that tab or continue setup here. Either way, you keep your files and progress.", take: "Continue setup here", lose: "Continue setup here" },
 
 	restart: "Your Linux is restarting. Running programs close. Your files stay on the Linux disk.",
 	fault: "Your Linux stopped because of an error. It's restarting. Your files are still on the Linux disk.",
@@ -50,6 +50,9 @@ const EN = {
 	cold: "The tab closed before it could save your session. Your Linux started again with the files on its disk. The programs you had open have stopped.",
 	asleep: "Your Linux is asleep. This browser has saved your session. Your Linux isn't using any memory. Click here or press a key to wake it.",
 	saving: "Saving your Linux.",
+	staysHere: "Another tab asked for your Linux. It couldn't be saved, so it's staying in this tab and keeps running.",
+	staysThere: "The other tab couldn't save your Linux, so it's still running there. You haven't lost anything.",
+	takeLoses: "You can still use it here, but the programs open in that tab will close, and anything you haven't saved in them is lost. The files on the Linux disk stay.",
 	opening: "Opening the file:",
 	notKept: "If the drive on this PC is almost full, this browser can delete your Linux and its files. Many browsers keep a site's files if you install the site as an app. Choose \"Save to a file\" to keep a separate copy.",
 	kept: "This browser will now keep your Linux and its files even if the drive on this PC is almost full.",

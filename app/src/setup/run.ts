@@ -41,8 +41,12 @@ export interface View {
 	total(part: number, left: number | null): void;
 	/** Setup goes on by itself later. Null: it goes on now. */
 	waits(why: Fault | null): void;
-	/** Setup needs the user. `without`: a feature or "settings", and it can go on without that. `steps`: what the guest refused. */
-	ask(why: Fault & { steps?: string[] }, without: string | null): Promise<Answer>;
+	/**
+	 * Setup needs the user. `without`: a feature or "settings", and it can go
+	 * on without that. `steps`: what the guest refused. `tested`: the feature is
+	 * installed, and only its test failed.
+	 */
+	ask(why: Fault & { steps?: string[]; tested?: boolean }, without: string | null): Promise<Answer>;
 	log(line: string): void;
 }
 
@@ -61,6 +65,8 @@ export interface RunnerOptions {
 	estimate: Estimate;
 	record: SetupRecord;
 	stop: AbortSignal;
+	/** The features that a feature needs. */
+	needs?: (id: string) => string[];
 	/** Resolves when the line may be back: after the event "online", or after `ms`. */
 	pause: (ms: number, stop: AbortSignal) => Promise<void>;
 }
@@ -83,6 +89,8 @@ export class Runner {
 
 	async #keep(x: Partial<SetupRecord>): Promise<void> {
 		await this.#counting;
+		// Whoever stopped this setup can have given the machine to another tab.
+		this.o.stop.throwIfAborted();
 		const next = { ...this.record, ...x };
 		await this.o.work.keep(next);
 		this.record = next;
@@ -90,6 +98,7 @@ export class Runner {
 
 	/** Write how much is here. A write that is still on its way is enough, and one that fails does no harm. */
 	#count(): void {
+		if (this.o.stop.aborted) return;
 		const write = async () => this.o.work.keep(this.record);
 		this.#counting ??= write().catch(() => {}).finally(() => (this.#counting = null));
 	}
@@ -110,7 +119,9 @@ export class Runner {
 				stop.throwIfAborted();
 				const { state } = this.record;
 				view.state(state);
-				this.#show(0);
+				const { done, all } = this.record.loaded;
+				// What an earlier visit has loaded is there from the first picture on.
+				this.#show(state === "loading" && all ? done / all : 0);
 				const next = await this.#patient(() => this.#step(state), state === "settings" ? "settings" : null);
 				await this.#patient(() => this.#keep({ state: next ?? "features" }), null);
 			}
@@ -132,6 +143,8 @@ export class Runner {
 		for (let tries = 1, waits = 0; ; ) {
 			try {
 				const r = await fn();
+				// It ended well, but the setup was stopped in the meantime.
+				stop.throwIfAborted();
 				view.waits(null);
 				return r;
 			} catch (e) {
@@ -149,7 +162,7 @@ export class Runner {
 					continue;
 				}
 				view.waits(null);
-				if (await view.ask({ ...f, steps: (e as { steps?: string[] }).steps }, without) === "skip" && without) return null;
+				if (await view.ask({ ...f, steps: (e as { steps?: string[] }).steps, tested: this.record.state === "checking" }, without) === "skip" && without) return null;
 				tries = 1;
 				waits = 0;
 			}
@@ -193,10 +206,9 @@ export class Runner {
 			case "checking":
 				await work.check();
 				for (const id of recipe.features) {
-					// One that does not work is a question about that one, and not the end of the setup.
+					// One that does not work is a question about that one, and not the end of the setup. It stays installed.
 					if (this.record.left.includes(id) || await this.#patient(async () => (await work.try(id), true), id)) continue;
-					const { [id]: _, ...done } = this.record.done;
-					await this.#keep({ done, left: [...this.record.left, id] });
+					await this.#keep({ failed: [...this.record.failed ?? [], id] });
 				}
 				return "saving";
 			case "saving":
@@ -217,6 +229,11 @@ export class Runner {
 		const { work, view, estimate } = this.o, all = this.record.recipe.features;
 		for (const [i, id] of all.entries()) {
 			if (Object.hasOwn(this.record.done, id) || this.record.left.includes(id)) continue;
+			// What it needs was left out, so it cannot work.
+			if (this.o.needs?.(id).some((n) => this.record.left.includes(n))) {
+				await this.#keep({ left: [...this.record.left, id] });
+				continue;
+			}
 			view.feature(id, i + 1, all.length);
 			this.#show(0);
 			const end = estimate.begin(id);

@@ -17,7 +17,7 @@ import { found, type Found } from "./features-found.ts";
 import { Chrome, need, sleep } from "./test/chrome.ts";
 import { kitHooks } from "./test/kit.ts";
 import { Tab, TestSite } from "./test/site.ts";
-import { packages, type FeatureResults, type Package } from "./systems.ts";
+import { packages, sourceHash, type FeatureResults, type Package } from "./systems.ts";
 
 const work = need("WORK"), LONGEST_MS = 40 * 60_000;
 process.env.TEST_WORK ??= work;
@@ -45,6 +45,7 @@ async function set(s: TestSite, p: Package, features: string[]): Promise<Record<
 				out[id] = found(x.lines.slice(from), Date.now() - at);
 				[at, from] = [Date.now(), x.lines.length];
 			}
+			// A feature that fails, or fails its test, is a question on the page, and that has ended the trial above.
 			if (x.page === "ready") return out;
 			await sleep(200);
 		}
@@ -73,7 +74,7 @@ for (const p of packages()) {
 		try {
 			const got = await set(s, p, ids);
 			// The numbers of a feature are those of its own run.
-			if (ids.length === 1) result.features[ids[0]!] = { packages: p.features[ids[0]!]!.packages, ...got[ids[0]!]! };
+			if (ids.length === 1) result.features[ids[0]!] = { of: sourceHash(p.features[ids[0]!]!), ...got[ids[0]!]! };
 			console.log(`features: ${p.id} with ${ids.join(" + ")}: good, ${((Date.now() - t0) / 1000).toFixed(0)} s, ${JSON.stringify(got)}`);
 		} catch (e) {
 			process.exitCode = 1;

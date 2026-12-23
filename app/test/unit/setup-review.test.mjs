@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: 0BSD
+// What a setup must do when it is stopped, cut or slow, from a second outside review.
+
+import test from "node:test";
+import assert from "node:assert/strict";
+import { setImmediate as nextTurn } from "node:timers/promises";
+import { Runner, stopped } from "../../src/setup/run.ts";
+import { newSetup } from "../../src/setup/state.ts";
+import { loadParts } from "../../src/setup/load.ts";
+
+function record(state, features = []) {
+  return {
+    ...newSetup({ format: 1, system: "debian", features, settings: {} }),
+    state
+  };
+}
+
+function fixture(initial, overrides = {}, viewOverrides = {}) {
+  const controller = new AbortController();
+  const persisted = { value: structuredClone(initial) };
+  const work = {
+    async load() {},
+    async start() {},
+    async settings() {},
+    async install() { return ["tool=1"]; },
+    async check() {},
+    async try() {},
+    async save() {},
+    async reopen() { return true; },
+    async keep(value) { persisted.value = structuredClone(value); },
+    ...overrides
+  };
+  const view = {
+    state() {}, bytes() {}, feature() {}, total() {}, waits() {}, log() {},
+    async ask() { return "skip"; },
+    ...viewOverrides
+  };
+  const estimate = {
+    loaded() {}, begin() { return () => {}; },
+    part(_record, fraction) { return fraction; },
+    left() { return 1; }
+  };
+  const runner = new Runner({
+    record: structuredClone(initial), work, view, estimate,
+    stop: controller.signal, pause: async () => {}
+  });
+  return { runner, controller, persisted };
+}
+
+test("a successful load returning after cancellation cannot checkpoint", async () => {
+  const f = fixture(record("loading"), {
+    async load() { f.controller.abort(stopped()); }
+  });
+  await assert.rejects(f.runner.run());
+  assert.equal(f.persisted.value.state, "loading");
+});
+
+test("a failed functional check preserves the installed package versions", async () => {
+  const initial = record("checking", ["tool"]);
+  initial.done.tool = ["tool=1"];
+  const f = fixture(initial, {
+    async try() { throw new Error("installed tool failed its check"); }
+  });
+  await f.runner.run();
+  assert.deepEqual(f.runner.record.done.tool, ["tool=1"]);
+  assert.deepEqual([f.runner.record.left, f.runner.record.failed], [[], ["tool"]]);
+});
+
+test("the first resumed loading paint uses retained progress", async () => {
+  const initial = record("loading");
+  initial.loaded = { done: 80, all: 100 };
+  const paints = [];
+  const f = fixture(initial, {
+    async load(on) { on(80, 100); }
+  }, {
+    total(value) { paints.push(value); }
+  });
+  await f.runner.run();
+  assert.equal(paints[0], 0.8);
+});
+
+test("cancellation settles a small-part load while its body is stalled", async () => {
+  const stop = new AbortController();
+  const entered = Promise.withResolvers();
+  const body = Promise.withResolvers();
+  const digest = "a".repeat(64);
+  const outcome = loadParts({
+    release: { parts: { [digest]: { role: "kernel", bytes: 1, files: ["kernel"] } } },
+    parts: [digest],
+    codec: async () => new ArrayBuffer(0),
+    stop: stop.signal,
+    on() {},
+    content: {
+      async has() { return false; },
+      async keep(_part, signal) {
+        entered.resolve();
+        if (signal?.aborted) throw signal.reason;
+        signal?.addEventListener("abort", () => body.reject(signal.reason), { once: true });
+        await body.promise;
+      }
+    }
+  }).then(() => "completed", () => "cancelled");
+  await entered.promise;
+  stop.abort(stopped());
+  try {
+    assert.equal(await Promise.race([outcome, nextTurn("still waiting")]), "cancelled");
+  } finally {
+    body.resolve();
+    await outcome;
+  }
+});

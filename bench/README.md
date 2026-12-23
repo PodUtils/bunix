@@ -71,6 +71,30 @@ does not change Windows. A Linux host makes the files, and Windows gets a copy:
 Start a session from a shell that stays open. When the session of `ssh` ends,
 Windows cannot start new programs in it.
 
+## After each release: four commands
+
+```sh
+node site.mjs --rounds 5                 # the live page; it needs no SDK; 20 min
+node series.mjs compare --ours NAME      # work and unseen jobs, L4; 7 rounds, 3 h
+node series.mjs stress --ours NAME       # the stress profile laptop-4gb; 6 rounds, 1 h
+node series.mjs compiler --ours NAME     # cc1 and its memory, L4; 6 rounds, 1.5 h
+```
+
+NAME is a directory `$BENCH_WORK/dist/NAME` with the SDK of the release: its
+`dist` (`web.mjs` and the files that it loads), `unkernel.wasm`, and `packs/`
+with `packs.json`. More than one name is possible (`--ours old,new`). The first
+column is always the npm unkernel; `--targets BASE,B,C` takes other ones.
+
+* Each command prints the directory of its results. `report.md` there has all
+  rounds that ended, and `series.json` the state.
+* A stop of the machine costs one round: `node series.mjs compare --resume DIR`.
+* The exit code is 0 when all is good, 2 when an output was false or a run
+  failed (the report names it), and 1 when two rounds in a row had a fault.
+* Before 6 rounds the report says "No verdict". Do not publish such a ratio.
+* When a pack was made from a job of the set `unseen`, first replace this job.
+* On Windows, keep the shell open, and set `BENCH_WORK`, `BENCH_LOCK` and
+  `BENCH_REFERENCES`. Copy the results to another machine after each round.
+
 ## Run
 
 ```sh

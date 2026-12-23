@@ -36,7 +36,8 @@ export async function work(c) {
 	const apt = `apt-get -qq -o Dir::Etc::sourcelist=${W}/repo.list -o Dir::Etc::sourceparts=/dev/null -o APT::Sandbox::User=root`;
 	// Not tmux: the published image of the guest has it already.
 	await job("apt", `export DEBIAN_FRONTEND=noninteractive; ! command -v rg && ! command -v jq && ! command -v sqlite3 && ${apt} update && ${apt} install -y jq ripgrep sqlite3 >/dev/null 2>&1 && rg --version | head -n 1 && sqlite3 :memory: "select 6*7" && echo "{\\"a\\":[1,2]}" | jq -c .a`, {
-		check: (s) => /^ripgrep .*\n42\n\[1,2\]\n$/.test(s),
+		self: true, // the answer is known
+		check: (s) => /^ripgrep 14\.1\.1.*\n42\n\[1,2\]\n$/.test(s),
 		clean: `${apt} purge -y jq ripgrep sqlite3 >/dev/null 2>&1; ${apt} autoremove -y >/dev/null 2>&1`,
 	});
 

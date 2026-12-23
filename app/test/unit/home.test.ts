@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: 0BSD
-// The start page and program controls in Chromium, with two machine records
-// and a paused record write. These cases run without a Linux image.
+// The start page and program controls in Chromium, with machine records
+// and paused writes. These cases run without a Linux image.
 
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -13,6 +13,9 @@ const root = fileURLToPath(new URL("../../../", import.meta.url));
 const fixture = `
 	import { Home } from "./app/src/home.ts";
 	import { Programs } from "./app/src/setup/programs.ts";
+	import { Setup } from "./app/src/setup/setup.ts";
+	import { newSetup } from "./app/src/setup/state.ts";
+	import { PLAIN } from "./app/src/setup/recipe.ts";
 	const first = { id: "a".repeat(32), system: "debian", title: "School", used: 2, features: [] };
 	const second = { ...first, id: "b".repeat(32), title: "Work", used: 1 };
 	const feature = { group: "code", packages: ["gcc"], needs: [], bytes: 1, space: 1, seconds: 1, packs: [] };
@@ -23,11 +26,19 @@ const fixture = `
 	};
 	const machines = { list: async () => [first, second], unfinished: async () => [] };
 	const app = {
-		machines, session, page: location.href, note() {}, look: { machine() {} },
-		open(r) { opened.push(r.id); return new Promise(() => {}); },
+		machines, session, page: location.href, base: location.href, note() {}, look: { machine() {} },
+		open(r) { opened.push(r.id); document.body.dataset.selection = "opened"; return new Promise(() => {}); },
 		fail(f) { throw new Error(f.detail); }
 	};
-	Object.assign(window, { first, second, machines, opened, saved, session, home: new Home(app), programs: new Programs(app) });
+	const recipe = { format: 1, system: "debian", features: [], settings: PLAIN };
+	const cut = { ...second, setup: newSetup(recipe) };
+	const d = "1".repeat(64), system = {
+		title: "Debian", memoryMiB: 256, diskGiB: 8, features: {}, agent: { limits: {} },
+		kernel: d, image: d, runtime: d, packs: []
+	};
+	const release = { system: "debian", parts: { [d]: { role: "kernel", bytes: 1 } }, systems: { debian: system } };
+	app.content = { has: async () => false, bytes: () => saved.promise, hold: fn => fn() };
+	Object.assign(window, { first, second, machines, opened, saved, session, home: new Home(app), programs: new Programs(app), app, cut, release, recipe, setup: new Setup(app) });
 `;
 
 describe("machine choices in the browser", { skip: !process.env.CHROME }, () => {
@@ -46,10 +57,11 @@ describe("machine choices in the browser", { skip: !process.env.CHROME }, () => 
 
 	async function page(): Promise<Page> {
 		const p = await browser.newPage({ viewport: { width: 360, height: 720 } });
+		p.setDefaultTimeout(5000);
 		await p.route("**/*", (r) => r.fulfill(r.request().url().endsWith("/fixture.js")
 			? { contentType: "text/javascript", body: script }
 			: { contentType: "text/html", body: html }));
-		await p.goto("http://bunix.test/");
+		await p.goto("http://localhost/");
 		await p.addStyleTag({ content: css });
 		return p;
 	}
@@ -93,6 +105,61 @@ describe("machine choices in the browser", { skip: !process.env.CHROME }, () => 
 			assert.equal(await p.evaluate((b) => b === document.getElementById("setup-bar"), bar), true);
 			assert.equal(await p.locator("#setup-title").evaluate((h) => h === document.activeElement), true);
 			assert.equal(await p.evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
+		} finally { await p.close(); }
+	});
+
+	it("setting up another Linux uses the new recipe even when a different setup is unfinished", async () => {
+		const p = await page();
+		try {
+			await p.evaluate(`(() => {
+				machines.unfinished = async () => [cut];
+				machines.create = async x => {
+					window.created = x;
+					document.body.dataset.selection = "created";
+					return { ...x, used: 3 };
+				};
+				machines.startWith = () => saved.promise;
+				void setup.install(release, { ...recipe, settings: { ...recipe.settings, title: "Music" } }, false, () => {}, true);
+			})()`);
+			await p.locator("body[data-selection]").waitFor({ state: "attached" });
+			assert.deepEqual(await p.evaluate("opened"), []);
+			assert.equal(await p.evaluate("created.setup.recipe.settings.title"), "Music");
+			assert.notEqual(await p.evaluate("created.id"), "b".repeat(32));
+		} finally { await p.close(); }
+	});
+
+	it("a failed first record write releases the new machine's claim", async () => {
+		const p = await page();
+		try {
+			const result = await p.evaluate(`(async () => {
+				let failure, attempted;
+				machines.create = async x => {
+					attempted = x.id;
+					throw new DOMException("full", "QuotaExceededError");
+				};
+				app.fail = f => { failure = f.code; };
+				await setup.install(release, recipe, false, () => {}, true);
+				const held = await navigator.locks.request("bunix-machine-" + attempted, { ifAvailable: true }, lock => !lock);
+				return [failure, held, app.claim?.held ?? false];
+			})()`);
+			assert.deepEqual(result, ["disk-full", false, false]);
+		} finally { await p.close(); }
+	});
+
+	it("cancelling an unfinished setup waits if another tab has its files", async () => {
+		const p = await page();
+		try {
+			await p.evaluate(`(() => {
+				app.session = null;
+				app.claim = { held: true, alone: async () => false, release() {} };
+				machines.startWith = async () => ({ record: cut, release });
+				machines.change = async (r, x) => ({ ...r, ...x });
+				void setup.resume(cut);
+			})()`);
+			await p.getByRole("button", { name: "Cancel installation" }).click();
+			await p.getByRole("button", { name: "Delete unfinished installation" }).click();
+			await p.getByRole("dialog", { name: "Another tab is still using these files" }).waitFor();
+			assert.equal(await p.getByRole("button", { name: "Try again" }).count(), 1);
 		} finally { await p.close(); }
 	});
 });

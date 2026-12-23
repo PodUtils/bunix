@@ -27,7 +27,7 @@ import { asking, pause } from "./asking.ts";
 import { untilStop } from "./patient.ts";
 import { Runner, stopped, type View } from "./run.ts";
 import { newSetup } from "./state.ts";
-import { featureWords, text } from "./words.ts";
+import { text } from "./words.ts";
 import { Wizard, type Pc } from "./wizard.ts";
 import { SetupWork } from "./work.ts";
 
@@ -104,25 +104,22 @@ export class Setup {
 		w.measured(this.#rate);
 	}
 
-	/**
-	 * The user has decided. From the first write on, the plan is fixed: a new
-	 * release of the site changes nothing in it. The result is a sentence when
-	 * it cannot begin, and then nothing was written. `begins`: it begins now.
-	 * `another`: the user wants one more machine beside those that are there.
-	 */
+	/** Start the chosen recipe. A refusal before creation leaves the wizard open. */
 	async install(release: Release, recipe: Recipe, quick = false, begins: () => void = () => {}, another = false): Promise<string | null> {
 		const { app } = this;
-		// A second click, while the first one is at work.
 		if (this.busy) return null;
 		const run = this.#begin();
 		try {
-			// One tab makes a setup at a time. If another one has begun or even ended in the meantime, this tab goes to that one.
-			const made = await navigator.locks.request(MAKING, async (): Promise<{ record: MachineRecord; mine: boolean } | string> => {
-				const there = (await app.machines.unfinished())[0] ?? (another ? undefined : (await app.machines.list())[0]);
-				if (there) return { record: there, mine: false };
+			const made = await navigator.locks.request(MAKING, { signal: run.signal }, async (): Promise<{ record: MachineRecord; mine: boolean } | string> => {
+				// Two first visits share one setup. "Set up another Linux" always gets its own.
+				if (!another) {
+					const there = (await app.machines.unfinished())[0] ?? (await app.machines.list())[0];
+					if (there) return { record: there, mine: false };
+				}
 				const { needs } = costOf(release, recipe, await partsHere(release, app.content, this.#loader)), free = await freeSpace(needs);
+				run.signal.throwIfAborted();
 				if (free !== null && free < needs) return text.summary.noRoom(size(needs), size(free));
-				return { record: await this.#make(release, recipe, quick), mine: true };
+				return { record: await this.#make(release, recipe, quick, run.signal), mine: true };
 			});
 			run.signal.throwIfAborted();
 			if (typeof made === "string") {
@@ -130,7 +127,7 @@ export class Setup {
 				return made;
 			}
 			begins();
-			// The page can be loaded again while the setup runs, and then it shows the same one.
+			// A reload should open the machine that this page just made.
 			if (another) history.replaceState(null, "", `?m=${made.record.id}`);
 			setNote("setup", null);
 			if (made.mine) await this.#run(run, made.record);
@@ -145,16 +142,29 @@ export class Setup {
 		return null;
 	}
 
-	/** The first writes: the record with the recipe, and the plan beside it. The page has the claim before that. */
-	async #make(release: Release, recipe: Recipe, quick: boolean): Promise<MachineRecord> {
+	/** Hold the claim while writing the recipe and its release. */
+	async #make(release: Release, recipe: Recipe, quick: boolean, stop: AbortSignal): Promise<MachineRecord> {
 		const { app } = this, id = newId(), p = release.systems[recipe.system]!, { settings: s } = recipe, usual = memorySizes(p, recipe.features.includes("desktop"), null).usual;
-		// The user has just decided to have a Linux here: the best moment to ask the browser to keep its files.
 		void persistDisks().catch(() => {});
-		app.claim = await Claim.take(lockName(id), app.leave, app.lost);
-		return app.content.hold(() => app.machines.create({
-			id, release, system: recipe.system, memoryMiB: s.memoryMiB ?? (usual === p.memoryMiB ? null : usual), diskGiB: s.diskGiB,
-			name: machineName(release, recipe), title: s.title.trim(), setup: newSetup(recipe, quick),
-		}));
+		const claim = await Claim.take(lockName(id), app.leave, app.lost);
+		if (!claim) throw new CodedError("disk-in-use", "another tab has this machine");
+		app.claim = claim;
+		try {
+			stop.throwIfAborted();
+			const writing = app.content.hold(() => {
+				stop.throwIfAborted();
+				return app.machines.create({
+					id, release, system: recipe.system, memoryMiB: s.memoryMiB ?? (usual === p.memoryMiB ? null : usual), diskGiB: s.diskGiB,
+					name: machineName(release, recipe), title: s.title.trim(), setup: newSetup(recipe, quick),
+				});
+			});
+			app.busy = writing;
+			return await writing;
+		} catch (e) {
+			if (claim.held) claim.release();
+			if (app.claim === claim) app.claim = null;
+			throw e;
+		}
 	}
 
 	/** Go on with a setup that was cut. The page has its claim, and this record is the one of now. */
@@ -249,22 +259,24 @@ export class Setup {
 	async #drop(run: AbortController, id: string): Promise<void> {
 		const t = text.progress, { app } = this, { claim } = app;
 		if (!(await ask(t.stopTitle, t.stopText, t.stopYes, true))) return;
-		// While the question stood there, setup could end, or another tab could take the machine.
 		if (this.#stop !== run || run.signal.aborted || !claim?.held || app.claim !== claim || !this.#work) return;
 		await this.leave();
-		// Another tab that asks for the machine now waits until its files are gone.
-		const gone = () => (app.busy = claim.alone(() => app.removeMachine(id, { setup: true })).then((did) => void (did || Promise.reject(new CodedError("disk-in-use", "another tab has the files open")))));
-		for (;;) try {
-			await gone();
-			break;
-		} catch (e) {
-			const { code } = faultOf(e);
-			// Its last write was faster than the answer: the user has a finished Linux, and the next page opens it.
-			if (code === "state") await ask(t.lateTitle, t.lateText, t.lateYes);
-			else if (code !== "disk-in-use") throw e;
-			else if (await ask(t.heldTitle, t.heldText, text.trouble.again)) continue;
-			break;
+		const remove = async () => {
+			if (!await claim.alone(() => app.removeMachine(id, { setup: true }))) throw new CodedError("disk-in-use", "another tab has the files open");
+		};
+		while (claim.held && app.claim === claim) {
+			try {
+				await (app.busy = remove());
+				break;
+			} catch (e) {
+				const { code } = faultOf(e);
+				if (code === "state") await ask(t.lateTitle, t.lateText, t.lateYes);
+				else if (code !== "disk-in-use") throw e;
+				else if (await ask(t.heldTitle, t.heldText, text.trouble.again)) continue;
+				break;
+			}
 		}
+		if (app.claim !== claim || !claim.held) return;
 		claim.release();
 		app.claim = app.record = null;
 		location.reload();

@@ -46,6 +46,8 @@ export interface MachineRecord {
 	/** What the machine is, for example bunix-debian-13.8-desktop, and a name of the user for it. */
 	name?: string;
 	title?: string;
+	/** The programs that setup put in, by their ids in the release. The look of the page uses them. */
+	features?: string[];
 	/** Where setup is. Not there: the machine is complete. */
 	setup?: SetupRecord | null;
 	/** How many visits went on from the saved memory, and how many started from the disk. */
@@ -253,8 +255,8 @@ export class Machines {
 
 	/** Setup has ended, and the machine is there for the user. */
 	async finished(r: MachineRecord): Promise<MachineRecord> {
-		const { setup: _, ...rest } = r;
-		return this.made(rest);
+		const { setup, ...rest } = r;
+		return this.made({ ...rest, ...(setup ? { features: Object.keys(setup.done) } : {}) });
 	}
 
 	/**

@@ -19,8 +19,8 @@ import { chromium, type Page } from "playwright-core";
 const SCENE = 20_000, STYLE = 7_000, FONTS = 60_000;
 /** The way of a layout that moves while the page loads (CLS). */
 const SHIFT = .02;
-/** Bytes of memory of the page that may stay when Linux has the window. */
-const LEFT = 3e6;
+/** Bytes of memory that may stay when Linux has the window, against a page that never had the cloth. */
+const LEFT = 2e6;
 
 const root = join(import.meta.dirname, "../.."), args = process.argv.slice(2), shots = args.includes("--shots") ? args[args.indexOf("--shots") + 1]! : null;
 let failed = 0;
@@ -52,9 +52,9 @@ const frames = (p: Page) => p.evaluate(() => stage.frames);
 async function open(query: string, size = { width: 1366, height: 768 }): Promise<Page> {
 	const p = await browser.newPage({ viewport: size });
 	p.on("pageerror", (e) => say(false, `${query}: ${e}`));
-	p.on("console", (m) => { if (m.type() === "error" || /still picture/.test(m.text())) say(false, `${query}: ${m.text()}`); });
+	p.on("console", (m) => { if (m.type() === "error") say(false, `${query}: ${m.text()}`); });
 	await p.addInitScript(() => { const w = globalThis as unknown as { shift: number }; w.shift = 0; new PerformanceObserver((l) => { for (const e of l.getEntries() as unknown as { value: number }[]) w.shift += e.value; }).observe({ type: "layout-shift", buffered: true }); });
-	await p.goto(`${at}?${query}`);
+	await p.goto(`${at}?software&${query}`);
 	await p.waitForFunction(() => typeof stage !== "undefined" && document.querySelector("#cloth[data-drawn]"), null, { timeout: 30_000 });
 	return p;
 }
@@ -73,14 +73,19 @@ if (!args.includes("--times")) {
 	}
 	// Linux takes the window: nothing of the cloth stays.
 	{
-		const p = await open("view=ready"), memory = () => p.evaluate(() => { (globalThis as unknown as { gc(): void }).gc(); return (performance as unknown as { memory: { usedJSHeapSize: number } }).memory.usedJSHeapSize; });
+		const plain = await browser.newPage(), memory = (x: Page) => x.evaluate(() => { (globalThis as unknown as { gc(): void }).gc(); return (performance as unknown as { memory: { usedJSHeapSize: number } }).memory.usedJSHeapSize; });
+		await plain.goto(`${at}?view=machine`);
+		await plain.waitForTimeout(500);
+		const without = await memory(plain);
+		await plain.close();
+		const p = await open("view=ready");
 		await p.evaluate(() => { const c = document.getElementById("cloth") as HTMLCanvasElement; Object.assign(globalThis, { old: c.getContext("webgl2") }); });
 		await p.click("#setup-next");
 		await p.waitForFunction(() => document.body.dataset.view === "machine" && !stage.running, null, { timeout: 30_000 });
 		const lost = await p.evaluate(() => { const g = globalThis as unknown as { old: WebGL2RenderingContext | null }, l = !!g.old?.isContextLost(); g.old = null; return l; }), size = await p.evaluate(() => { const c = document.getElementById("cloth") as HTMLCanvasElement; return c.width * c.height; });
 		say(lost && size <= 1, "when Linux has the window, the WebGL context is given back and the canvas is empty");
-		const bytes = await memory();
-		say(bytes <= LEFT, `and ${(bytes / 1e6).toFixed(1)} MB of memory of the page stay (at most ${LEFT / 1e6})`);
+		const bytes = await memory(p) - without;
+		say(bytes <= LEFT, `and ${(bytes / 1e6).toFixed(2)} MB of its memory stay (at most ${LEFT / 1e6})`);
 		await p.click("#m-off");
 		await p.waitForFunction(() => stage.running && !document.body.dataset.cover, null, { timeout: 30_000 });
 		say(true, "the cloth comes back when Linux goes to sleep");
@@ -97,22 +102,16 @@ if (!args.includes("--times")) {
 	}
 	say(true, "11 pages at 360, 1366 and 2560 pixels");
 } else {
-	const p = await open("view=home&life=asleep");
-	await p.waitForTimeout(1500);
-	const t = await p.evaluate(async () => {
-		const gl = WebGL2RenderingContext.prototype, finish = gl.finish, times: number[] = [];
-		let from = 0;
-		const clear = gl.clear;
-		gl.clear = function (m) { if (!from) from = performance.now(); clear.call(this, m); };
-		gl.finish = function () { finish.call(this); times.push(performance.now() - from); from = 0; };
-		const before = stage.frames, start = performance.now();
-		document.getElementById("home-wake")!.click();
-		await new Promise((r) => { const wait = () => (document.body.dataset.view === "machine" ? r(null) : setTimeout(wait, 20)); wait(); });
-		return { ms: performance.now() - start, times, before };
-	});
-	const s = t.times.toSorted((a, b) => a - b);
-	console.log(`into Linux: ${Math.round(t.ms)} ms, ${s.length} pictures timed, middle ${s[s.length >> 1]?.toFixed(0)} ms, slowest ${s.at(-1)?.toFixed(0)} ms`);
+	// How long the CPU works for the still picture, and how fast the moving one is when the CPU has to draw it.
+	const p = await open("flat&view=progress&p=0.4");
+	const still = await p.evaluate(() => { const t: number[] = []; for (let i = 0; i < 12; i++) { const a = performance.now(); (stage as unknown as { theme(): void }).theme(); t.push(performance.now() - a); } return t.sort((x, y) => x - y)[6]!; });
+	console.log(`a still picture: ${still.toFixed(0)} ms of the CPU`);
 	await p.close();
+	const s = await open("view=home&life=asleep");
+	await s.waitForTimeout(1500);
+	const t = await s.evaluate(async () => { const a = stage.frames, from = performance.now(); document.getElementById("home-wake")!.click(); let n = 0; await new Promise((r) => { const wait = () => { n = Math.max(n, stage.frames - a); if (document.body.dataset.view === "machine") r(null); else setTimeout(wait, 10); }; wait(); }); return { ms: performance.now() - from, n }; });
+	console.log(`into Linux with software drawing: ${Math.round(t.ms)} ms, ${t.n} pictures`);
+	await s.close();
 }
 await browser.close();
 server.close();

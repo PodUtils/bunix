@@ -66,7 +66,7 @@ export class DesktopSlot {
 		if (!d || !session) return;
 		if (this.#visible || this.#running) return this.#show(!this.#visible);
 		if (session.memoryMiB < d.memoryMiB) {
-			if (await ask("The desktop needs more memory", `It needs ${d.memoryMiB} MB, and Linux has ${session.memoryMiB} MB. Linux must restart with more. Programs that run end. Your files stay.`, "Choose the memory")) await this.#app.menu.memory(d.memoryMiB);
+			if (await ask("The desktop needs more memory", `It needs ${d.memoryMiB} MB, and your Linux has ${session.memoryMiB} MB. To get more, your Linux has to restart. Your open programs will close, and your files stay.`, "Choose memory")) await this.#app.menu.memory(d.memoryMiB);
 			return;
 		}
 		const from = contentPath(d.part, d.module);

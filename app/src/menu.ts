@@ -98,11 +98,11 @@ export class Menu {
 	}
 
 	async _off(): Promise<void> {
-		if (await ask("Turn Linux off?", "Programs that run end. Your files stay. You can also just close the tab.", "Turn off")) await this.app.session?.powerOff();
+		if (await ask("Turn off your Linux?", "Your open programs will close. Your files stay. You can also just close the tab instead.", "Turn off")) await this.app.session?.powerOff();
 	}
 
 	async _restart(): Promise<void> {
-		if (await ask("Restart Linux?", "Programs that run end. Your files stay.", "Restart")) await this.app.session?.restart();
+		if (await ask("Restart your Linux?", "Your open programs will close. Your files stay.", "Restart")) await this.app.session?.restart();
 	}
 
 	async _install(): Promise<void> {
@@ -121,7 +121,7 @@ export class Menu {
 
 	async _erase(): Promise<void> {
 		const { app } = this, id = app.record?.id ?? app.broken;
-		if (!id || !(await ask("Erase this Linux?", "All its files and programs are deleted from this browser. Nobody can bring them back. To keep a copy, save it to a file first.", "Erase", true))) return;
+		if (!id || !(await ask("Delete this Linux?", "This deletes all its files and programs from this browser, and nobody can bring them back. To keep a copy, choose \"Save to a file\" first.", "Delete", true))) return;
 		// Another tab took it while the question was open, or has the one that this page cannot open.
 		if (app.record ? app.record.id !== id || !app.claim : !(app.claim = await Claim.take(lockName(id), app.leave, app.lost))) return;
 		const { claim } = app;

@@ -45,7 +45,8 @@ progress::-moz-progress-bar { background: var(--go); }
 
 /* --- the table and the cloth --- */
 #sheet { position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; }
-#cloth { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity var(--calm); }
+/* Only the part of the window where the cloth can be: each pixel costs memory on the graphics card. */
+#cloth { position: absolute; top: 0; right: 0; width: 62%; height: 100%; opacity: 0; transition: opacity var(--calm); }
 #cloth[data-drawn] { opacity: 1; }
 #place { position: absolute; left: 46%; right: .5%; top: 12%; height: 80%; }
 /* The still picture has the place as its frame. The scene fits the cloth in it in the same way. */
@@ -53,6 +54,7 @@ progress::-moz-progress-bar { background: var(--go); }
 #cloth[data-drawn] ~ #place #still, body[data-view=machine] #still { opacity: 0; }
 /* The cloth comes down over the page: it goes over the text, and the text goes away. */
 body[data-cover] #sheet { z-index: 5; }
+body[data-cover] #cloth { width: 100%; }
 body[data-cover] main > section:not(#machine), body[data-cover] #top { opacity: 0; transition: opacity var(--calm); }
 body[data-cover=away] #cloth { opacity: 0; }
 
@@ -83,6 +85,7 @@ body[data-cover=away] #cloth { opacity: 0; }
 	#top { padding-top: 1rem; min-height: 0; }
 	.brand { height: 1.6rem; }
 	/* The cloth goes up with the page. */
+	#cloth { width: 100%; }
 	#sheet { position: absolute; bottom: auto; height: calc(3.6rem + 25svh); }
 	body[data-cover] #sheet { position: fixed; height: auto; bottom: 0; }
 	.card { align-self: start; width: 100%; padding: calc(25svh + 1.5rem) var(--edge) 2rem; }

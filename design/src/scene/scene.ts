@@ -19,12 +19,20 @@ export interface Options {
 	at?: number;
 	/** For pictures: a rolled cloth fills the picture too. */
 	tight?: boolean;
+	/** Draw also without a graphics card. Only for tests: it takes the CPU that Linux needs. */
+	software?: boolean;
 }
 
-/** How long each way takes (ms), and the time between two pictures. */
-const WAKE = 1300, SLEEP = 1100, CHANGE = 1200, ENTER = 1500, LEAVE = 1200, WAVE = 1400, FRAME = 1000 / 30;
-/** Above this time for a picture (ms), the next one has fewer pixels. */
-const SLOW = 24;
+/** How long each way takes (ms). */
+const WAKE = 1300, SLEEP = 1100, CHANGE = 1200, ENTER = 1500, LEAVE = 1200, WAVE = 1400;
+/**
+ * A PC that is late with the pictures gets half of them, and then fewer
+ * pixels too. The times (ms) between two pictures say it: gl.finish() does
+ * not wait in Chrome.
+ */
+const LATE = 24, HALF = 1000 / 30, SLOW = 48;
+/** The most pixels of a picture: with four samples for each and the depth, 1.5 million take about 50 MB on the graphics card. */
+const PIXELS = 1.5e6;
 const clamp = (x: number) => Math.max(0, Math.min(1, x)), ease = (x: number) => x * x * (3 - 2 * x), mix = (a: number, b: number, x: number) => a + (b - a) * x;
 const rgb = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
 
@@ -67,11 +75,12 @@ function fill(t: Float32Array, { cloth: c, pose, part, at }: Look, { out, above,
 	projection(t, m + 12, box, place, o.camera ?? CAMERA, above, WIDTH * c.ends / ENDS, o.tight && pose === "asleep" ? ROLLED : undefined);
 }
 
-const context = (canvas: HTMLCanvasElement) => canvas.getContext("webgl2", { alpha: true, premultipliedAlpha: true, antialias: true, depth: true, stencil: false, powerPreference: "low-power" });
+/** Null: no WebGL2, or one that the CPU would have to draw. */
+const context = (canvas: HTMLCanvasElement, software = false) => canvas.getContext("webgl2", { alpha: true, premultipliedAlpha: true, antialias: true, depth: true, stencil: false, powerPreference: "low-power", failIfMajorPerformanceCaveat: !software });
 
 /** Still pictures of cloths, all with one context that goes away after them. `margin`: free space around the cloth, for its shadow. Empty: no WebGL2 here. */
 export async function pictures(looks: Look[], w: number, h: number, o: Options = {}, margin = .06, type = "image/webp", place: Box = { left: w * margin, top: h * margin, width: w * (1 - 2 * margin), height: h * (1 - 2 * margin) }): Promise<Blob[]> {
-	const canvas = Object.assign(document.createElement("canvas"), { width: w, height: h }), gl = context(canvas), out: Blob[] = [], t = new Float32Array(SAMPLES * 8);
+	const canvas = Object.assign(document.createElement("canvas"), { width: w, height: h }), gl = context(canvas, o.software), out: Blob[] = [], t = new Float32Array(SAMPLES * 8);
 	if (!gl) return out;
 	const loom = new Loom(gl), box = { left: 0, top: 0, width: w, height: h };
 	try {
@@ -107,9 +116,11 @@ export class ClothScene {
 	#touch = { x: .5, z: .6, at: -Infinity };
 	#shadow = true;
 	#quality = 1;
+	#moves = false;
 	#last = -Infinity;
 	#raf = 0;
-	#timer: ReturnType<typeof setTimeout> | undefined;
+	/** The least time between two pictures. */
+	#gap = 0;
 	#seen = false;
 	#dead = false;
 	#arrived: (() => void) | null = null;
@@ -119,7 +130,7 @@ export class ClothScene {
 
 	/** Null: this browser has no WebGL2, or it failed. The still picture stays. */
 	static open(canvas: HTMLCanvasElement, o: Options = {}): ClothScene | null {
-		const gl = context(canvas);
+		const gl = context(canvas, o.software);
 		try {
 			return gl && new ClothScene(canvas, new Loom(gl), o);
 		} catch (e) {
@@ -187,7 +198,6 @@ export class ClothScene {
 		if (this.#dead) return;
 		this.#dead = true;
 		cancelAnimationFrame(this.#raf);
-		clearTimeout(this.#timer);
 		this.#size.disconnect();
 		this.#view.disconnect();
 		document.removeEventListener("visibilitychange", this.#wake);
@@ -203,18 +213,16 @@ export class ClothScene {
 	readonly #wake = (): void => {
 		if (this.#seen && !document.hidden) return this.#next();
 		cancelAnimationFrame(this.#raf);
-		clearTimeout(this.#timer);
 		this.#raf = 0;
-		this.#timer = undefined;
 	};
 
 	#next(): void {
-		if (this.#dead || !this.#seen || document.hidden || this.#raf || this.#timer !== undefined || !this.#look) return;
+		if (this.#dead || !this.#seen || document.hidden || this.#raf || !this.#look) return;
 		this.#raf = requestAnimationFrame((t) => {
 			this.#raf = 0;
-			const wait = FRAME - (t - this.#last);
-			if (wait < 1) return this.#draw(t);
-			this.#timer = setTimeout(() => { this.#timer = undefined; this.#next(); }, wait);
+			// A few ms too early is in time: the next chance is one picture of the screen later.
+			if (t - this.#last < this.#gap - 4) return this.#next();
+			this.#draw(t);
 		});
 	}
 
@@ -243,7 +251,7 @@ export class ClothScene {
 	}
 
 	#draw(time: number): void {
-		const began = performance.now(), look = this.#look!, q = this.#ms ? clamp((time - this.#start) / this.#ms) : 1, k = ease(q), { from, to } = { from: this.#from, to: this.#to };
+		const pace = time - this.#last, look = this.#look!, q = this.#ms ? clamp((time - this.#start) / this.#ms) : 1, k = ease(q), { from, to } = { from: this.#from, to: this.#to };
 		this.#last = time;
 		const out = this.#swap && q < 1 ? (q < .5 ? mix(from.out, ASLEEP, ease(2 * q)) : mix(ASLEEP, to.out, ease(2 * q - 1))) : mix(from.out, to.out, k);
 		const now = { out: this.#o.at === undefined ? out : mix(out, LENGTH - .15, this.#o.at), above: mix(from.above, to.above, k), folds: mix(from.folds, to.folds, k) };
@@ -254,10 +262,10 @@ export class ClothScene {
 			this.#shown = look.cloth;
 			this.#shadow = true;
 		}
-		const c = this.#shown!, wave = clamp((time - this.#touch.at) / WAVE), moves = q < 1 || wave < 1, ratio = Math.min(2, devicePixelRatio || 1) * (moves ? this.#quality : 1);
+		const c = this.#shown!, wave = clamp((time - this.#touch.at) / WAVE), moves = q < 1 || wave < 1, { canvas } = this, box = canvas.getBoundingClientRect(), ratio = Math.min(2, devicePixelRatio || 1, Math.sqrt(PIXELS / Math.max(1, box.width * box.height))) * (moves ? this.#quality : 1);
 		if (wave < 1) this.#shadow = true;
 
-		const { canvas } = this, box = canvas.getBoundingClientRect(), w = Math.max(1, Math.round(box.width * ratio)), h = Math.max(1, Math.round(box.height * ratio));
+		const w = Math.max(1, Math.round(box.width * ratio)), h = Math.max(1, Math.round(box.height * ratio));
 		if (canvas.width !== w || canvas.height !== h) Object.assign(canvas, { width: w, height: h });
 		fill(this.#table, { ...look, cloth: c }, now, this.#o, box, this.#o.place?.getBoundingClientRect() ?? box, [this.#touch.x, this.#touch.z, wave]);
 		this.#loom.draw(this.#table, w, h, this.#shadow);
@@ -265,13 +273,15 @@ export class ClothScene {
 		this.frames++;
 		canvas.dataset.drawn = "";
 		if (moves) {
-			// The time of the graphics card counts too.
-			if (this.#quality > .5) {
-				this.#loom.gl.finish();
-				if (performance.now() - began > SLOW) this.#quality = Math.max(.5, this.#quality - .25);
+			// The first picture of a way has no pace.
+			if (this.#moves && pace > LATE && pace < 1000) {
+				if (!this.#gap) this.#gap = HALF;
+				else if (pace > SLOW) this.#quality = Math.max(.5, this.#quality - .125);
 			}
+			this.#moves = true;
 			return this.#next();
 		}
+		this.#moves = false;
 		this.#swap = false;
 		this.#arrive();
 	}

@@ -14,6 +14,7 @@ import { Claim } from "./claim.ts";
 import { BUCKET, Content } from "./content.ts";
 import { DesktopSlot } from "./desktop.ts";
 import { pageHost } from "./host.ts";
+import { Look } from "./look.ts";
 import { lockName, Machines, names, type MachineRecord } from "./machines.ts";
 import { Menu } from "./menu.ts";
 import type { NetReport } from "./net-worker.ts";
@@ -24,7 +25,7 @@ import { loadSite, type Config, type Site } from "./site.ts";
 import { Status } from "./status.ts";
 import { dropStages, getNote } from "./store.ts";
 import { Screen } from "./terminal.ts";
-import { cover, dropNotice, el, notice, show, showProblems, Steps } from "./ui.ts";
+import { cover, dropNotice, el, notice, onView, show, showProblems, Steps } from "./ui.ts";
 import { updatePage, watchInstall } from "./update.ts";
 import { refusedText, say, words } from "./words.ts";
 
@@ -60,6 +61,7 @@ export class App {
 	screen: Screen | null = null;
 	readonly steps = new Steps();
 	readonly status = new Status();
+	readonly look = new Look(this.base);
 	readonly menu = new Menu(this);
 	readonly desktop = new DesktopSlot(this);
 	readonly setup = new Setup(this);
@@ -89,6 +91,7 @@ export class App {
 	}
 
 	async load(): Promise<void> {
+		onView((v) => this.look.view(v));
 		({ site: this.site, config: this.config } = await loadSite(this.page));
 		if (await updatePage(this.site.build)) return;
 		watchInstall(this.menu, () => this.installed());
@@ -238,12 +241,17 @@ export class App {
 			page: this.page, base: this.base, relay: this.relay, open: (x) => Machine.open(x), pageState: () => this.screen?.save() ?? "", machine: this.hooks.machine, extra: this.hooks.extra, ...o,
 		});
 		this.#listen(s);
+		this.look.machine(record);
 		return s;
 	}
 
 	/** Setup has ended: show the machine that runs. */
-	reveal(): void {
-		const s = this.session!;
+	async reveal(): Promise<void> {
+		await this.look.cover();
+		// In that time another tab can have taken it.
+		const s = this.session;
+		if (!s) return;
+		this.look.machine(s.record);
 		this.#show(s, true);
 		void this.#keep(true);
 		void this.#settle(s, s.record);

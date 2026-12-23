@@ -1,23 +1,33 @@
 // SPDX-License-Identifier: 0BSD
-// The page ends: the tab or the window closes, or the page loads again. The
-// machine is saved here, and the next visit goes on at this moment. A browser
-// waits about 1 s for "beforeunload" and 0.5 s for "pagehide".
+// The page ends: the tab or the window closes, the page loads again, or the
+// user goes to another address. The machine is saved here, and the next visit
+// goes on at this moment. A browser waits about 1 s for "beforeunload" and
+// 0.5 s for "pagehide".
+//
+// Between the two the page can live for seconds, while the next address
+// answers. Linux stands still in this time: what it writes to its disk now
+// would make the save useless. The browser does not say if the user stays. So
+// Linux goes on with the next key or click, or after some seconds
+// (STILL_HERE in mem/src/machine.ts).
 
 import type { Session } from "./session.ts";
 
 const BEFORE_MS = 900, HIDE_MS = 450;
 
 export function saveAtTheEnd(session: () => Session | null): void {
+	const goOn = () => {
+		for (const t of ["keydown", "pointerdown"]) removeEventListener(t, goOn, true);
+		session()?.machine?.goOn();
+	};
 	addEventListener("beforeunload", (e) => {
 		const s = session();
 		if (!s) return;
 		// Not all of it is on the drive: the first save, much memory, or a slow drive. The browser asks the user if the page can go, and the save
 		// comes to its end in this time. It asks only somebody who typed in Linux.
 		if (!s.saveNow(BEFORE_MS) && s.unsaved) e.preventDefault();
-		// The user stays, because of this question or that of another tab.
-		setTimeout(() => s.machine?.goOn(), 1500);
+		for (const t of ["keydown", "pointerdown"]) addEventListener(t, goOn, true);
 	});
 	addEventListener("pagehide", () => void session()?.saveNow(HIDE_MS));
 	// The browser kept the page, and the user comes back to it.
-	addEventListener("pageshow", (e) => { if (e.persisted) session()?.machine?.goOn(); });
+	addEventListener("pageshow", (e) => { if (e.persisted) goOn(); });
 }

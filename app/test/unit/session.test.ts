@@ -297,3 +297,17 @@ test("the time without the network does not count for a new release, and the loa
 	assert.equal(f.made[0]!.did.filter((x) => x === "fetch-rest").length, 1);
 	f.s.end();
 });
+
+test("a session with a cold start uses no saved memory, and one without saves of its own writes none when the page closes", async () => {
+	const w = await world({ session: { cold: true, auto: false } });
+	await w.s.start();
+	await settle();
+	// A save from the middle of a shutdown would bring the shutdown back.
+	assert.equal(w.made[0]!.o.fresh, true);
+	assert.equal(w.s.saveNow(500), true, "nobody waits");
+	await w.host.pass(200_000);
+	assert.ok(!w.made[0]!.did.some((x) => ["freeze", "park", "compact", "suspend", "saveNow"].includes(x)), w.made[0]!.did.join(" "));
+	const usual = await world();
+	await usual.s.start();
+	assert.ok(!usual.made[0]!.o.fresh);
+});

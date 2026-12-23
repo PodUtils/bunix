@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: 0BSD
+// The test page: the machine's options come from the address, and the test
+// program drives window.machine.
+
+import { Machine, type MachineOptions } from "./machine.ts";
+
+const q = new URLSearchParams(location.search);
+const num = (k: string, d: number) => Number(q.get(k) ?? d);
+const el = (id: string) => document.getElementById(id)!;
+const w = window as unknown as { machine?: Machine; text: string; events: unknown[]; failed?: string; start: (o?: Partial<MachineOptions>) => Promise<Machine> };
+w.text = "";
+w.events = [];
+const dec = new TextDecoder();
+
+const options = (): MachineOptions => ({
+	kernelId: q.get("kernel") ?? "test",
+	dir: "bunix",
+	image: { url: q.get("image") ?? "img/debian.erofs", ramMiB: num("ram", 16), background: q.has("background") },
+	data: { name: "bunix-data", sizeMiB: num("disk", 2048) },
+	boot: {
+		memoryMiB: num("mem", 512), cpus: num("cpus", 1), codeCacheMiB: num("code", 9),
+		...(q.has("zram") ? { zram: q.get("zram") === "1" ? true : num("zram", 0) || false } : {}),
+		...(q.has("zswap") ? { zswap: q.get("zswap") === "1" ? true : num("zswap", 0) || false } : {}),
+	},
+	wisp: q.get("wisp") ?? undefined,
+	netWorker: q.get("net") ?? undefined,
+	guestCacheMiB: num("gcache", 0),
+	policy: q.has("policy") ? { whenHidden: q.get("policy") as "compact" } : false,
+});
+
+// The first events come before open() resolves, so the page listens on the class.
+const send = Machine.prototype.dispatchEvent;
+Machine.prototype.dispatchEvent = function (this: Machine, e: Event): boolean {
+	const d = (e as CustomEvent).detail;
+	w.machine ??= this;
+	if (e.type === "output") {
+		w.text = (w.text + dec.decode(d as Uint8Array, { stream: true })).slice(-200_000);
+		el("out").textContent = w.text.slice(-8000);
+	} else if (e.type === "stats") el("stats").textContent = JSON.stringify(d, null, 1);
+	else {
+		w.events.push([e.type, Math.round(performance.now()), d]);
+		el("state").textContent = `${e.type}: ${JSON.stringify(d)}`;
+	}
+	return send.call(this, e);
+};
+el("in").addEventListener("keydown", (e) => {
+	if (e.key !== "Enter") return;
+	const i = e.target as HTMLInputElement;
+	w.machine?.write(`${i.value}\n`);
+	i.value = "";
+});
+w.start = async (o = {}) => (w.machine = await Machine.open({ ...options(), ...o }));
+if (!q.has("manual")) w.start().catch((e) => (w.failed = String(e)));

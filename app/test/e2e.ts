@@ -163,7 +163,8 @@ await main({
 		x.eq((await here())[1], false, "the image is not complete yet");
 		x.s.refuse = () => false;
 		await wait(async () => (await here())[1], "all of the image arrives while the machine stands still", 40_000);
-		x.eq(await here(), ["parked", true], "the load wakes nobody");
+		// A read of Linux itself can have waited for one of these pieces. Then Linux goes on with it, and stands still again.
+		await parked();
 		await sleep(8000);
 		x.eq(await t.p.evaluate("[bunix.session.machine.state, bunix.session.machine.stats.saved]"), ["parked", true], "nothing wakes it");
 		const times: number[] = [];
@@ -301,25 +302,29 @@ await main({
 		await t.type("(while :; do date >>~/beat; sync; done) & sleep 1; echo beats");
 		await t.waitText(/\nbeats\n/);
 
-		const how: string[] = [];
-		for (const [i, [state, ms]] of ([["freezing", 0], ["freezing", 150], ["frozen", 0], ["suspended", 0], ["suspended", 1], ["starting", 0], ["starting", 150], ["running", 0]] as [string, number][]).entries()) {
+		// The next address answers slowly, and until then the page is still there: shorter and longer than the page waits for its own end.
+		x.s.options.first = (_, res, path) => path.startsWith("/gone") && !!setTimeout(() => res.writeHead(200, { "content-type": "text/html" }).end("gone"), Number(path.slice(5)));
+		const how: string[] = [], moments = ["freezing 0", "freezing 150", "frozen 0", "suspended 0", "suspended 1", "starting 0", "starting 150", "running 0"].flatMap((m) => [`${m} 0`, `${m} 1200`, `${m} 2500`]);
+		for (const [i, moment] of moments.entries()) {
+			const [state, ms, slow] = moment.split(" ");
 			await t.type(`Z=${i + 1}; echo $Z >>~/leaves; echo is ${i + 1}`);
 			await t.waitText(new RegExp(`\\nis ${i + 1}\\n`));
 			const gone = t.p.waitForEvent("framenavigated", { timeout: 60_000 });
 			await t.p.evaluate(`(() => {
 				const m = bunix.session.machine;
-				const at = (e) => { if (m.state === ${JSON.stringify(state)}) { m.removeEventListener("state", at); setTimeout(() => location.reload(), ${ms}); } };
+				const at = (e) => { if (m.state === ${JSON.stringify(state)}) { m.removeEventListener("state", at); setTimeout(() => location.assign("http://127.0.0.1:${x.s.port}/gone${slow}"), ${ms}); } };
 				m.addEventListener("state", at);
 				bunix.session.keep("renew").catch(() => {});
 			})()`);
 			await gone;
+			await t.p.goto(x.s.url);
 			const r = await t.waitRunning();
-			how.push(`${state}+${ms}: ${r.how}${r.why?.code ? ` ${r.why.code}` : ""}`);
+			how.push(`${moment}: ${r.how}${r.why?.code ? ` ${r.why.code}` : ""}`);
 			await t.waitText(PROMPT);
 			await t.type(`echo now $Z $(tail -1 ~/leaves)`);
 			await t.waitText(new RegExp(`\\nnow ${r.how === "resumed" ? i + 1 : ""} ?${i + 1}\\n`), 15_000);
 		}
-		x.note(how.join(", "));
+		x.note(`${how.length} closes, not resumed: ${how.filter((h) => !h.endsWith("resumed")).join(", ") || "none"}`);
 		x.eq(how.filter((h) => !h.endsWith("resumed")), [], "a page that closes while the machine changes its worker");
 	} },
 

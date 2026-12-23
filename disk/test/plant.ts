@@ -4,7 +4,7 @@
 // nothing. Each fault must make one of them fail. The last ones are faults
 // that no crash shows: the rules for newer programs and for copies.
 //
-//   node disk/test/plant.ts [--cases N] [--jobs N] [NAME...]
+//   node disk/test/plant.ts [--cases N] [--jobs N] [--part 1/3] [NAME...]
 
 import { spawnSync } from "node:child_process";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -35,10 +35,12 @@ const FAULTS: [string, string, string, string][] = [
 	["a copy has the id of its parent", "disk.ts", "id: newId(), machine: f.machine", "id: f.parent?.id ?? newId(), machine: f.machine"],
 ];
 
-const { values: v, positionals } = parseArgs({ allowPositionals: true, options: { cases: { type: "string", default: "1000" }, jobs: { type: "string", default: "2" } } });
+const { values: v, positionals } = parseArgs({ allowPositionals: true, options: { cases: { type: "string", default: "1000" }, jobs: { type: "string", default: "2" }, part: { type: "string", default: "1/1" } } });
 const root = join(import.meta.dirname, "..");
 let missed = 0;
-for (const [name, file, from, to] of FAULTS) {
+const [part, parts] = v.part.split("/").map(Number) as [number, number];
+for (const [i, [name, file, from, to]] of FAULTS.entries()) {
+	if (i % parts !== part - 1) continue;
 	if (positionals.length && !positionals.includes(name)) continue;
 	const dir = mkdtempSync(join(tmpdir(), "web-disk-plant-"));
 	try {

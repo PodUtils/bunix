@@ -57,6 +57,8 @@ the superseded ones. A ruling stays in force until a later one replaces it.
 | 2026-12-23 | C9 | The page's client of the forward road (`net/src/forward.ts`, `net/src/tokens.ts`) is in `bunix` until podcrates has a client for web pages (`T-011`). The ruling "Relays" gives it to podcrates. |
 | 2026-12-23 | C10 | A change comes to `main` only after the types and the unit tests of all parts passed on the merged tree. A change of the page, the disk or the memory also needs the site and its first user cases. |
 | 2026-12-23 | C11 | The content of each public version stays in the release `content`: files are only added (`deploy/CONTENT.md`). A deployment takes the old versions from there, so it does not depend on one PC. |
+| 2026-12-23 | C12 | `PodUtils/podcrates` moves to v0.96.0 (`cc4a4220b32d3f3b16a064f84db79b04ced8a630`), which has the relay for web pages. The watchers are the same files. |
+| 2026-12-23 | C13 | No version goes public that cannot open a machine of the version before it, also while the site is a test version. The page of the newest version of each older protocol stays at `v/BUILD/` (T-047). |
 
 ## Superseded
 

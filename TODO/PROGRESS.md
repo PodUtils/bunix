@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 41 entries: 10 open, 26 partial, 1 blocked, 4 done.
+`TODO/INDEX.md` holds 45 entries: 12 open, 28 partial, 1 blocked, 4 done.
 
 ## State
 
@@ -17,11 +17,13 @@
    `T-025` to `T-027`, and the rules for other systems, `T-031` to `T-036`.
 3. `T-039` to `T-041`: the other faults of the audit.
 4. `T-003`: the long tests each night.
-5. `T-008` to `T-011`: finish the page, the disk, the memory and the network.
-6. `T-005`: the first beta release.
-7. `T-012`, `T-014`: speed, numbers from a laptop.
-8. `T-013`, `T-024`, `T-029`, `T-030`: the desktop and other hosts.
-9. `T-007`: publish with no PC in between.
+5. `T-042` to `T-044`: the setup, the names, the design. `T-045`: what the page
+   runs and updates.
+6. `T-008` to `T-011`: finish the page, the disk, the memory and the network.
+7. `T-005`: the first beta release.
+8. `T-012`, `T-014`: speed, numbers from a laptop.
+9. `T-013`, `T-024`, `T-029`, `T-030`: the desktop and other hosts.
+10. `T-007`: publish with no PC in between.
 
 ## Questions for the owner
 

@@ -32,7 +32,7 @@ async function visit(browser, profile, name, run) {
 		await p.waitForFunction(RUNS, null, { timeout: 300_000 });
 		if (await p.evaluate("document.body.dataset.view") === "problem") throw new Error(`the page shows a problem: ${await p.textContent("#problem")}`);
 		say(true, `${await p.evaluate("bunix.session.how")}, ${((performance.now() - t0) / 1000).toFixed(1)} s from the address to the machine`);
-		const sh = (script) => p.evaluate(async (s) => { const m = bunix.session.machine; await m.ready; return m.exec({ file: "/bin/bash", args: ["-c", s], user: "root", timeout: 120_000 }); }, script);
+		const sh = (script) => p.evaluate(async (s) => { const m = bunix.session.machine; await m.ready; return m.exec({ file: "/bin/bash", args: ["-c", s], user: "root", timeout: 300_000 }); }, script);
 		await run({ p, say, sh, async must(script, want) {
 			const r = await sh(script), got = r.stdout.trim();
 			say(r.exitCode === 0 && (want instanceof RegExp ? want.test(got) : got === want), `${script}: ${got.slice(0, 200)}${r.exitCode ? ` (exit ${r.exitCode}) ${r.stderr.slice(0, 200)}` : ""}`);
@@ -52,6 +52,7 @@ for (const b of browsers.length ? browsers : ["chrome"]) {
 		// The network comes up a moment after the prompt.
 		await must("t=$(date +%s); until getent hosts example.com >/dev/null; do [ $(($(date +%s) - t)) -lt 30 ] || exit 1; sleep 0.5; done; echo names", "names");
 		await must("exec 3<>/dev/tcp/example.com/80; printf 'GET / HTTP/1.0\\r\\nHost: example.com\\r\\n\\r\\n' >&3; head -n 1 <&3 | tr -d '\\r'", /^HTTP\/1\.[01] 200/);
+		await must("apt-get update -q >/dev/null 2>&1; apt-get install -y -q hello >/dev/null 2>&1; hello -g installed", "installed");
 		await p.evaluate("bunix.session.machine.suspend()");
 		say(await p.evaluate("bunix.session.machine.state") === "suspended", "it sleeps");
 		await p.evaluate("bunix.session.machine.resume()");

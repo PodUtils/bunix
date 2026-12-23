@@ -22,15 +22,18 @@ export function fromBackend(backend: NetBackend, resolve?: Transport["resolve"])
 		bounded: false,
 		open(target, _credit, ev) {
 			if (target.proto === "udp") {
+				let gone = false;
+				queueMicrotask(() => { if (!gone) ev.opened(); });
 				const socket = backend.udp!({ host: target.host, port: target.port }, {
 					onMessage: (bytes) => ev.data(bytes),
 					// Each failure must reach the guest, or its program waits for nothing.
 					onClose: (error) => {
 						if (/blocked|invalid/.test(error?.message ?? "")) udpWorks = false;
+						gone = true;
 						ev.closed(error && new NetError("ECONNREFUSED", error.message));
 					},
 				});
-				return { send: (bytes) => socket.send(bytes), credit() {}, end() {}, reset: () => socket.close() };
+				return { send: (bytes) => socket.send(bytes), credit() {}, end() {}, reset: () => { gone = true; socket.close(); } };
 			}
 			let told = 0, total = 0, over = false;
 			const drained = () => {

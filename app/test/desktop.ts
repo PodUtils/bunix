@@ -25,6 +25,13 @@ const shot = async (t: Tab, name: string) => void (process.env.SHOT && await t.p
 async function picture(t: Tab, x: Bench, what: string): Promise<void> {
 	const png = await t.p.screenshot({}) as Buffer;
 	x.ok(png.length > 9000, `${what}: the picture has only ${png.length} bytes`);
+	// The terminal bar alone can make a large screenshot even when the guest has drawn only its background.
+	await until(`colours on the desktop ${what}`, () => t.p.evaluate(`(() => {
+		const c = document.querySelector("#desktop canvas");
+		const ctx = new OffscreenCanvas(256, 128).getContext("2d");
+		ctx.drawImage(c, 0, 0, 256, 128);
+		return new Set(new Uint32Array(ctx.getImageData(0, 0, 256, 128).data.buffer)).size > 30;
+	})()`));
 }
 
 const FILE = "/home/user/letter.txt", RUN = "/usr/lib/podos/web-desktop run --";
@@ -46,20 +53,30 @@ async function write(t: Tab, x: Bench, line: string): Promise<void> {
 	await saved(t, x);
 }
 
-async function begin(x: Bench): Promise<{ t: Tab; pid: string }> {
+async function begin(x: Bench, parked = false): Promise<{ t: Tab; pid: string }> {
 	const t = await x.first();
 	await t.waitRunning();
 	await t.waitText(PROMPT);
 	x.eq(await t.p.evaluate("document.getElementById('m-desktop').hidden"), false, "the button is hidden");
+	if (parked) {
+		await t.p.evaluate("bunix.session.machine.park({noJobs:true})");
+		x.eq(await t.p.evaluate("bunix.session.machine.state"), "parked", "before starting the desktop");
+	}
 	const t0 = Date.now();
 	await t.p.click("#m-desktop");
 	await ready(t);
 	x.note(`click on "Start desktop" to the desktop: ${Date.now() - t0} ms`);
 	await shot(t, "start");
 	await picture(t, x, "after the start");
-	await t.must(`touch ${FILE}; ${RUN} l3afpad ${FILE}`);
-	await until("the editor", async () => /letter/.test(await t.must("DISPLAY=:0 icesh list", "user")));
-	await sleep(2500);
+	await t.must(`touch ${FILE} && test -w ${FILE}`, "user");
+	await t.must(`${RUN} l3afpad ${FILE}`);
+	// Without a target icesh can wait for a click. The active editor has the name of our file.
+	let title = "";
+	await until("the editor has focus", async () => {
+		const r = await t.sh("DISPLAY=:0 icesh -f getWindowTitle", "user", 3000);
+		title = r.stdout.trim() || r.stderr.trim();
+		return r.exitCode === 0 && title.includes("letter.txt");
+	}).catch((e: Error) => { throw new Error(`${e.message}. Active window: ${title}`); });
 	await write(t, x, "written in the first session");
 	return { t, pid: await t.must("pgrep l3afpad") };
 }
@@ -91,17 +108,34 @@ await main({
 		await t.p.reload();
 		await goesOn(t, x, pid, "after a reload");
 
+		// Let Chromium close the tab as a user does. Closing the automation context skips the page's unload events.
+		await t.p.close({ runBeforeUnload: true });
+		await until("the tab closes", async () => !x.b.ctx.pages().includes(t.p));
 		await x.b.close();
 		await x.browser();
 		t = await x.tab();
 		await goesOn(t, x, pid, "in a new browser");
+
+		// A process kill has no unload event. Recover the last completed save in a new browser.
+		await t.p.evaluate("bunix.session.sleep()");
+		x.b.kill("browser");
+		await x.b.gone();
+		await x.b.close();
+		await x.browser();
+		t = await x.tab();
+		await goesOn(t, x, pid, "after a browser kill");
 	} },
 	/** The user types while the page saves the machine and gives its memory back, ten times. */
 	busy: { async run(x) {
 		const { t } = await begin(x), text = "the quick brown fox jumps over the lazy dog 0123456789 ";
 		const worst: number[] = [];
 		for (let i = 0; i < 10; i++) {
-			const save = t.p.evaluate(`(async () => { const t0 = performance.now(); await bunix.session.keep(true); return performance.now() - t0; })()`);
+			const save = t.p.evaluate(`(async () => {
+				const m = bunix.session.machine, count = m.compactions, t0 = performance.now();
+				await bunix.session.keep("renew");
+				if (m.compactions !== count + 1) throw new Error("the save did not replace the worker");
+				return performance.now() - t0;
+			})()`);
 			for (const c of text) {
 				await t.p.keyboard.press(c === " " ? "Space" : c);
 				await sleep(50);
@@ -112,10 +146,17 @@ await main({
 			await saved(t, x);
 		}
 		x.note(`ten saves with a new worker, ${Math.round(Math.max(...worst))} ms at most, while the user typed`);
+		// This guest has only our idle editor. The desktop's first key must wake it without a terminal command.
+		await t.p.evaluate("bunix.session.machine.park({noJobs:true})");
+		x.eq(await t.p.evaluate("bunix.session.machine.state"), "parked", "before the key");
+		await t.p.keyboard.press("a");
+		await t.waitFor("bunix.session.machine.state === 'running'", 5000);
+		typed.set(x, `${typed.get(x)}a`);
+		await saved(t, x);
 	} },
 	/** The end of the X server is said, and one click brings the desktop back. */
 	crash: { async run(x) {
-		const { t } = await begin(x);
+		const { t } = await begin(x, true);
 		await t.must("pkill -KILL Xorg");
 		await until("the message", () => t.p.evaluate(`[...document.querySelectorAll("#desktop .dw-cover button")].some((b) => b.offsetParent)`), 30_000);
 		await shot(t, "ended");

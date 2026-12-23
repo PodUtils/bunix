@@ -114,7 +114,7 @@ try {
 		if (process.env.SHOT) await d.shot(`${process.env.SHOT}-${i}.png`);
 	}
 	const sum = Object.fromEntries(Object.keys(all[0]!).map((k) => [k, { median: Math.round(median(all.map((r) => r[k]!))), worst: Math.round(Math.max(...all.map((r) => r[k]!))) }]));
-	console.log(`PASS ${rounds} of ${rounds}`, JSON.stringify(sum));
+	console.log(JSON.stringify(sum));
 	if (process.env.JSON_OUT) writeFileSync(process.env.JSON_OUT, JSON.stringify({ rounds, kill, all, sum }));
 } catch (e) {
 	console.log(`FAIL in round ${all.length + 1}:`, e);
@@ -131,3 +131,4 @@ try {
 } finally {
 	await d.close();
 }
+if (!process.exitCode) console.log(`PASS ${rounds} of ${rounds}`);

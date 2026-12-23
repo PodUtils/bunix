@@ -190,6 +190,27 @@ test("a letter after a click waits until X has the click, and a click after a le
 	assert.equal(got.length, 10, "typing alone does not wait");
 });
 
+test("a paste installs its text after earlier keys, then sends the shortcut after the guest takes the text", async () => {
+	const { l, got, press, give } = slow(), installed = Promise.withResolvers<boolean>();
+	let writes = 0;
+	l.send(key(CTRL, true));
+	press(46);
+	pasteKeys(l);
+	l.pasteEvent()!(() => {
+		writes++;
+		return installed.promise;
+	});
+	l.send(key(CTRL, false));
+	assert.equal(writes, 0, "the earlier copy is still in the input queue");
+	assert.deepEqual(got, ["+29", "+46", "-46"]);
+	await give();
+	assert.equal(writes, 1, "install the text after the guest takes the copy keys");
+	assert.deepEqual(got, ["+29", "+46", "-46"], "the paste waits for the clipboard answer");
+	installed.resolve(true);
+	await wait(0);
+	assert.deepEqual(got, ["+29", "+46", "-46", "+47", "-47", "-29"]);
+});
+
 test("a queue of the guest never gets more than it holds", async () => {
 	const { got, press, give } = slow();
 	for (let i = 0; i < 40; i++) press(A);
@@ -200,6 +221,16 @@ test("a queue of the guest never gets more than it holds", async () => {
 		await give();
 	}
 	assert.equal(got.join(""), "+30-30".repeat(40));
+});
+
+test("a short key press does not wait for a queue slot between down and up", async () => {
+	const { got, l, press, give } = slow();
+	l.send(key(CTRL, true));
+	for (let i = 0; i < 7; i++) press(A);
+	press(48);
+	assert.equal(got.length, 15, "leave the last slot free until the whole press fits");
+	await give();
+	assert.deepEqual(got.slice(15), ["+48", "-48"]);
 });
 
 test("the sign of an old connection does not count for the new one", async () => {

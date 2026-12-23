@@ -332,9 +332,19 @@ export class Agent {
 		});
 	}
 
-	/** Give the guest this text as its clipboard. Resolves with true when programs can paste it, and with false when the guest did not take it. */
-	setClipboard(t: string): Promise<boolean> {
+	/** The PC has new text. Earlier guest copies can no longer replace it. The input queue calls the writer at the turn of this paste. */
+	prepareClipboard(t: string): () => Promise<boolean> {
+		this.#copies = [];
 		this.#copy = null;
+		return () => this.#setClipboard(t);
+	}
+
+	setClipboard(t: string): Promise<boolean> {
+		return this.prepareClipboard(t)();
+	}
+
+	/** Resolves when programs can paste this text, or with false when the guest did not take it. */
+	#setClipboard(t: string): Promise<boolean> {
 		const data = bytes.encode(t), id = ++this.#id;
 		if (!this.can.has("clipboard") || data.length > MAX_FRAME - 5) return Promise.resolve(false);
 		return new Promise((resolve) => {

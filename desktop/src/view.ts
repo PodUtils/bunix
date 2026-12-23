@@ -125,6 +125,7 @@ export class DesktopView extends EventTarget {
 	connect(port: MessagePort): void {
 		this.#leave();
 		this.#port = port;
+		this.input = { keyboard: false, pointer: false };
 		this.live = false;
 		this.#asked = "";
 		this.agent.reset();
@@ -183,13 +184,23 @@ export class DesktopView extends EventTarget {
 			case "agent":
 				this.agent.reset();
 				return void this.dispatchEvent(new CustomEvent("agent", { detail: m.up }));
-			case "agent-data": return this.agent.receive(m.data);
+			case "agent-data": {
+				const greeted = this.agent.up;
+				this.agent.receive(m.data);
+				if (!greeted && this.agent.up) this.#resumeInput();
+				return;
+			}
 			case "windows": return this.onWindows?.(m.readable, m.writable);
 			case "input":
 				this.input = { keyboard: m.keyboard, pointer: m.pointer };
-				if (m.keyboard) this.#line.resume();
+				this.#resumeInput();
 				return void this.dispatchEvent(new CustomEvent("input-ready", { detail: this.input }));
 		}
+	}
+
+	#resumeInput(): void {
+		// After a save, both devices must be ready. Without the agent's acknowledgements a burst of keys fills the guest queue.
+		if (this.input.keyboard && (!this.agent.known || this.agent.up)) this.#line.resume();
 	}
 
 	#setScreen(s: Screen | null): void {
@@ -397,17 +408,25 @@ export class DesktopView extends EventTarget {
 		return go;
 	}
 
-	async #paste(d: DataTransfer | null): Promise<void> {
-		const waits = this.#line.pasteEvent(), text = d?.getData("text/plain");
-		// Without keys: "Paste" in a menu of the browser. The guest gets the keys for it.
-		const done = waits ?? ((go: boolean) => {
-			if (go && text) for (const [code, down] of [[KEY_CTRL, true], [KEY_V, true], [KEY_V, false], [KEY_CTRL, false]] as const) this.#send({ t: "key", code, down });
-		});
-		if (text) return done(this.#pasted(await this.agent.whenUp() && await this.agent.setClipboard(text)));
+	#paste(d: DataTransfer | null): void {
+		let done = this.#line.pasteEvent();
+		const text = d?.getData("text/plain");
+		if (text) {
+			const install = this.agent.prepareClipboard(text);
+			// Paste from a browser menu has no shortcut. Give it a place in the same input queue.
+			if (!done) {
+				this.#key(KEY_CTRL, true);
+				this.#line.paste(KEY_V, () => false);
+				done = this.#line.pasteEvent()!;
+				this.#key(KEY_V, false);
+				this.#key(KEY_CTRL, false);
+			}
+			return done(async () => this.#pasted(await this.agent.whenUp() && await install()));
+		}
 		const files = [...d?.files ?? []];
 		for (const f of files) this.upload(f).catch(() => {});
 		// A file or a picture goes to Downloads. Nothing on the PC: what a program of the guest copied can be pasted, but not an old text of the PC.
-		done(files.length ? false : this.#pasted(!this.agent.holds));
+		done?.(files.length ? false : this.#pasted(!this.agent.holds));
 	}
 
 	/** Put a file of this PC into the guest. */

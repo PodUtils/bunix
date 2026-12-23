@@ -228,6 +228,18 @@ test("a paste right after a return waits for the agent", async () => {
 	assert.deepEqual([g.agent.up, g.agent.known], [false, true]);
 });
 
+test("a new PC paste retires pending copies of the previous guest selection", async () => {
+	const g = greeted("clipboard");
+	g.agent.userCopies();
+	g.agent.userCopies();
+	g.say(frame("c", 0, "editor"));
+	const taken = g.agent.setClipboard("new PC text");
+	g.say(frame("k", g.of("C")[0]!.id), frame("c", 0, "editor"));
+	assert.equal(await taken, true);
+	assert.deepEqual(g.copied, ["editor"], "the late copy must not overwrite the new PC clipboard");
+	assert.deepEqual(g.asked, [6], "the late text can still be accepted explicitly");
+});
+
 test("the page knows whether the guest still has the text of the PC", async () => {
 	const g = greeted("clipboard");
 	assert.equal(g.agent.holds, false);

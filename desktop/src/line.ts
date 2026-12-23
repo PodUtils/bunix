@@ -29,6 +29,7 @@ interface Paste {
 	go: boolean | null;
 	/** Its paste event came. */
 	event: boolean;
+	install?: () => Promise<boolean>;
 	timer: ReturnType<typeof setTimeout>;
 }
 
@@ -70,7 +71,9 @@ export class InputLine {
 	/** This one must wait for X. */
 	#early(m: ToGuest | Paste): boolean {
 		const kind = m.t === "paste" ? "key" : m.t;
-		if (!this.#open || (kind !== "key" && kind !== "button") || (kind === this.#kind && this.#open < FULL)) return false;
+		// Leave room for the release. A short tap must not repeat while its release waits for an answer.
+		const limit = m.t === "paste" || ((m.t === "key" || m.t === "button") && m.down) ? FULL - 1 : FULL;
+		if (!this.#open || (kind !== "key" && kind !== "button") || (kind === this.#kind && this.#open < limit)) return false;
 		this.#ask();
 		return this.#open > 0;
 	}
@@ -109,14 +112,19 @@ export class InputLine {
 		this.#line.push(p);
 	}
 
-	/** The paste event of the oldest paste that has none yet. Call the answer when the guest has the text (true), or will not get it. Without such a paste: null. */
-	pasteEvent(): ((go: boolean) => void) | null {
+	/** Attach the browser event to its shortcut. Install new text when the earlier keys have reached the guest. */
+	pasteEvent(): ((answer: boolean | (() => Promise<boolean>)) => void) | null {
 		const p = this.#line.find((x): x is Paste => x.t === "paste" && !x.event);
 		if (!p) return null;
 		p.event = true;
 		clearTimeout(p.timer);
 		p.timer = setTimeout(() => this.#answer(p, false), ANSWER_MS);
-		return (go) => this.#answer(p, go);
+		return (answer) => {
+			if (typeof answer === "boolean") return this.#answer(p, answer);
+			clearTimeout(p.timer);
+			p.install = answer;
+			this.#go();
+		};
 	}
 
 	#answer(p: Paste, go: boolean): void {
@@ -128,7 +136,17 @@ export class InputLine {
 	#go(): void {
 		while (!this.#paused && this.#line.length) {
 			const m = this.#line[0]!;
-			if ((m.t === "paste" && m.go === null) || this.#early(m)) return;
+			if (m.t === "paste" && m.go === null) {
+				if (!m.install) return;
+				if (this.#open) this.#ask();
+				if (this.#open) return;
+				const install = m.install;
+				delete m.install;
+				m.timer = setTimeout(() => this.#answer(m, false), ANSWER_MS);
+				void install().then((go) => this.#answer(m, go), () => this.#answer(m, false));
+				return;
+			}
+			if (this.#early(m)) return;
 			this.#line.shift();
 			// Without its press, the release of the key says nothing to the guest.
 			if (m.t !== "paste") this.#out(m);

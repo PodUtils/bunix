@@ -23,17 +23,32 @@ PODOS=... FEATURES=DIR/features desktop/feature/merged.sh BASE.erofs OUT.erofs d
 
 ## Tests
 
-`scripts/test.sh unit` runs `test/unit/`. The others need a browser and an image
-with the features (`test/desk.ts` names the environment):
+Run `node --test --test-force-exit desktop/test/*.test.ts` from the repository
+root after `app/build.sh sdk`. The browser tests need a kernel and an image
+with the desktop installed. `test/desk.ts` lists the lab settings.
 
 | Test | What it proves |
 | --- | --- |
-| `product.ts` | The real image, used as a person uses it: 17 checks |
-| `restore.ts 20` | The desktop comes back in a new browser, 20 times, at other sizes |
+| `product.ts` | The menu, input order, clipboard, files, sound, display size and recovery on the real image |
+| `restore.ts 20` | Open the same editor in a new browser 20 times. Check its text, picture, size, clipboard and sound after each return |
+| `restore.ts 20 kill` | Kill the browser process after each completed save and repeat the same checks |
 | `start.ts 5` | What each start costs: time, instructions of the guest, memory |
 | `firefox.ts 5` | Firefox with pages of the internet |
 | `record.ts` | Counts the code that runs, for a pack (`aot/`) |
-| `../app/test/desktop.ts` | The desktop in the page of the product |
+| `../app/test/desktop.ts` | Start, reload, reopen, kill after a save, type during ten worker replacements, wake with a key and recover from an X crash |
+
+For the product test, build the site with `DESKTOP` set to the built `part`
+directory. Use a desktop image with its matching `.json` description. Set
+`MEMORY_MIB` to at least the value in `desktop/desktop.json`. Point `OUT`
+at the site, `CHROME` at Chromium or Edge, `NODE_PATH_DIR` at `node_modules`,
+and `TEST_WORK` at a directory on disk. Run `node app/test/desktop.ts`.
+Each case uses a fresh profile and checks the text saved by the editor.
+The process-kill case covers work included in the completed save.
+
+For functional tests on Linux without a systemd user manager, set
+`DESK_NO_SCOPE=1` and set `NODE_PATH_DIR` to the directory that contains
+`playwright-core`. The browser still uses a profile on disk and supports
+a forced stop. Memory measurements and memory limits need a systemd scope.
 
 ## Rules
 

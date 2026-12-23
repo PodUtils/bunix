@@ -128,3 +128,16 @@ test("gaps between batches of traffic cannot postpone every later keep", () => {
 	activity.sample(SAVES.keepEvery + 7000, false, false, 0, true);
 	assert.equal(activity.networkSince, null);
 });
+
+test("unrecorded input gets a save while a job keeps the guest busy", () => {
+	const p = new SavePlan(), at = asker(p);
+	const active = { quietSince: null, jobs: undefined }, input = { typedAt: 10_000 };
+	assert.equal(at(13_999, input, active), null);
+	assert.equal(at(14_000, input, { ...active, sessions: 1 }), null);
+	assert.equal(at(14_000, input, active), "keep");
+	p.wrote(2e6);
+	assert.equal(at(20_000, input, active), null);
+	assert.equal(at(25_000, { typedAt: 21_000 }, active), "keep");
+	p.wrote(null);
+	assert.equal(at(26_000, { typedAt: 21_000 }, active), null);
+});

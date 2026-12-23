@@ -78,14 +78,19 @@ export class SavePlan {
 		}
 		// A guest that works is not stopped, and the answer about its jobs comes soon.
 		const since = s.networkSince ?? s.quietSince;
-		if (s.sessions || since === null || (!network && s.jobs === undefined)) return null;
+		if (s.sessions) return null;
+		// A command can finish while background work keeps the quiet timer at zero.
+		const inputDue = typedAt > 0 && typedAt > this.#savedAt && now - typedAt >= t.quietVisible;
+		if (since === null || (!network && s.jobs === undefined)) {
+			return inputDue && this.#left >= 0 && now >= this.#retryAt ? "keep" : null;
+		}
 		const quiet = now - Math.max(since, typedAt);
 		if (long && quiet >= Math.min(t.sleepAfter, 5000)) {
 			this.#sleepTry = now;
 			return "sleep";
 		}
 		if (quiet < (hiddenSince ? t.quietHidden : this.#saved ? t.quietVisible : t.quietFirst) || this.#left < 0 || now < this.#retryAt) return null;
-		if (works) return now - this.#savedAt >= t.keepEvery ? "keep" : null;
+		if (works) return inputDue || now - this.#savedAt >= t.keepEvery ? "keep" : null;
 		const gain = s.peakUsed - s.needed;
 		// The first save after a start is the most important one, so nothing comes before it.
 		if (!this.#saved || gain < 64 * MiB || gain < s.peakUsed * 0.25 || now - this.#renewAt < t.renewEvery) return "park";

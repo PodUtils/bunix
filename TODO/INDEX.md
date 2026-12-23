@@ -27,15 +27,15 @@ entries.
 
 ## Entries
 
-**48 entries: 12 open, 31 partial, 1 blocked, 4 done.**
+**48 entries: 13 open, 30 partial, 1 blocked, 4 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
-| P0 | 2 | 5 | 0 | 1 | 8 |
-| P1 | 6 | 23 | 0 | 3 | 32 |
+| P0 | 2 | 4 | 0 | 1 | 7 |
+| P1 | 7 | 23 | 0 | 3 | 33 |
 | P2 | 4 | 3 | 1 | 0 | 8 |
 | P3 | 0 | 0 | 0 | 0 | 0 |
-| **All** | 12 | 31 | 1 | 4 | 48 |
+| **All** | 13 | 30 | 1 | 4 | 48 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -85,5 +85,5 @@ entries.
 | [T-044](core.md) | P1 | M | M1 | feature | partial | One design for all pages, with a small 3D scene |
 | [T-045](core.md) | P1 | M | M1 | defect | open | The page compares each byte that it runs, and an update cannot mix two builds |
 | [T-046](release.md) | P0 | S | M1 | defect | partial | A part of the site answered HTTP 500 for each new user |
-| [T-047](release.md) | P0 | M | M1 | defect | partial | A machine of an older version goes on after an update |
+| [T-047](release.md) | P1 | M | M1 | feature | open | From the first beta on, a machine goes on after an update |
 | [T-048](release.md) | P0 | S | M1 | defect | partial | Two users never get the same machine |

@@ -23,10 +23,10 @@
 // Exit codes: 0 done, 1 a step failed, 64 usage.
 
 import { spawn } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { checkSite, Fault, HEADERS, list, REDIRECTS, restore, restorePage, restoreSite, restoreVersion, run, stored, unpack, versionsOf, wanted } from "./content.mjs";
+import { checkSite, Fault, list, restore, restorePage, restoreSite, run, stored, unpack, wanted } from "./content.mjs";
 
 /** What Cloudflare takes: 25 MiB for one file, 20,000 files on the free plan. */
 const MAX_BYTES = 25 * 1048576, MAX_FILES = 20_000;
@@ -93,21 +93,13 @@ async function main() {
 	const { releases, builds } = wanted(names, site, up, before, OLD_BUILDS);
 	for (const d of releases) if (d !== site.release) all.push([d, await restore(d, join(out, "c"), kept)]);
 	for (const b of builds) await restorePage(b, out);
-	const versions = versionsOf(site, release, v.run, before);
-	for (const x of versions.slice(1)) {
-		if (!releases.includes(x.release)) throw new Fault(`the version ${x.build} needs the release ${x.release.slice(0, 12)}, which does not go up`);
-		await restoreVersion(x, out);
-	}
-	if (versions.length > 1) scan(join(out, "v"));
-	writeFileSync(join(out, "_redirects"), REDIRECTS);
-	appendFileSync(join(out, "_headers"), HEADERS);
 	scan(join(out, "p"));
-	writeFileSync(join(out, "releases.json"), `${JSON.stringify(list(all, builds, versions))}\n`);
+	writeFileSync(join(out, "releases.json"), `${JSON.stringify(list(all, builds))}\n`);
 
 	const files = readdirSync(out, { recursive: true }).filter((f) => statSync(join(out, f)).isFile()), big = files.filter((f) => statSync(join(out, f)).size > MAX_BYTES);
 	if (big.length) throw new Fault(`more than 25 MiB: ${big.join(" ")}. Build with a smaller PIECE_KIB`);
 	if (files.length > MAX_FILES) throw new Fault(`${files.length} files, and the host takes ${MAX_FILES}. Which old releases can go is a decision of the owner`);
-	console.log(`deploy: ${v.commit ? `commit ${v.commit.slice(0, 12)}, ` : ""}build ${site.build}, release ${site.release.slice(0, 12)} (${release.title}); with ${releases.length} releases and ${builds.length} builds, ${versions.length - 1} old versions: ${files.length} files, ${(files.reduce((n, f) => n + statSync(join(out, f)).size, 0) / 1e6).toFixed(0)} MB`);
+	console.log(`deploy: ${v.commit ? `commit ${v.commit.slice(0, 12)}, ` : ""}build ${site.build}, release ${site.release.slice(0, 12)} (${release.title}); with ${releases.length} releases and ${builds.length} builds: ${files.length} files, ${(files.reduce((n, f) => n + statSync(join(out, f)).size, 0) / 1e6).toFixed(0)} MB`);
 	if (v.check) return 0;
 	if (v.stage) {
 		await fillSpare();

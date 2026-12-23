@@ -76,6 +76,8 @@ const EN = {
 	otherDisk: "This file contains a disk for a different copy of Linux. Your files haven't changed.",
 	openOther: "Open Linux",
 	lastUsed: "Last used:",
+	unfinished: "Setup isn't finished yet.",
+	openUnfinished: "Continue setup",
 	missingParts: "This site doesn't have the system version your saved copy needs. Your files haven't changed. A copy saved with the whole system opens on any bunix site.",
 	noRoomFile: "The drive on this PC doesn't have enough room for this copy of Linux. Your files haven't changed.",
 	memory: "This limit takes effect the next time your Linux starts. Your Linux uses only the memory its programs need. A higher limit gives large programs more room.",

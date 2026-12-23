@@ -31,6 +31,13 @@ export function swatch(system: string): HTMLCanvasElement {
 	return c;
 }
 
+/** The end of the cloth of one machine: the threads of its programs, and its name. */
+export function sample(x: ClothOf): HTMLCanvasElement {
+	const c = piece("swatch"), cloth = clothOf(x), last = cloth.parts.find((p) => p.id === "settings")!;
+	drawFlat(c, cloth, { cell: 4, dark: isDark(), from: last.from + last.picks - 32, picks: 32, firstEnd: 0, ends: 44 });
+	return c;
+}
+
 /** The thread of a program. Null: it has none of its own. */
 export function band(feature: string): HTMLCanvasElement | null {
 	if (!Object.hasOwn(FEATURES, feature)) return null;

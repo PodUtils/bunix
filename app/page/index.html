@@ -48,8 +48,10 @@
 
 	<section id="off" class="card">
 		<h1 id="off-title">Your Linux is off</h1>
+		<p id="off-which"><strong id="off-name"></strong><span class="full-name" id="off-full"></span></p>
 		<p id="off-text"></p>
 		<p class="row"><button id="on" class="main">Start your Linux</button></p>
+		<div id="off-others" hidden><h2>Your other Linux computers in this browser</h2><ul id="off-others-list" class="machines"></ul></div>
 	</section>
 
 	<section id="machine" aria-label="Linux">
@@ -84,7 +86,7 @@
 		<li><button data-do="install" hidden>Install as an app</button><span hidden>Open your Linux in its own window.</span></li>
 		<li><button data-do="erase" class="danger">Delete and start over</button><span>This deletes your Linux and all its files.</span></li>
 	</ul>
-	<div id="others" hidden><h3>Your other Linux computers in this browser</h3><ul id="others-list" class="menu"></ul></div>
+	<div id="others" hidden><h2>Your other Linux computers in this browser</h2><ul id="others-list" class="machines"></ul></div>
 	<p class="row"><button value="close" class="plain">Close</button></p>
 </dialog>
 

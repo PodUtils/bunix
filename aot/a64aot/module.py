@@ -23,10 +23,10 @@ HEAD = """target datalayout = "e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-i128:128-n32
 target triple = "wasm32-unknown-unknown"
 declare i32 @pk_poll(ptr, i32, i32) #1
 declare i32 @pk_flags(ptr, ptr) #1
-declare i32 @pk_win(ptr, i64, i32) #1
-declare i32 @pk_ld(ptr, i64, i32) #1
-declare i32 @pk_st(ptr, i64, i32, i64, i64) #1
-declare i32 @pk_st32(ptr, i64, i64, i64, i64, i64) #1
+declare i32 @pk_win(ptr, i64, i32, i64) #1
+declare i32 @pk_ld(ptr, i64, i32, i64) #1
+declare i32 @pk_st(ptr, i64, i32, i64, i64, i64) #1
+declare i32 @pk_st32(ptr, i64, i64, i64, i64, i64, i64) #1
 declare i32 @pk_gen(ptr, ptr, i32, i64) #2
 declare i32 @pk_genv(ptr, ptr, i32, i64) #2
 declare i64 @pk_pack(i32, i64, i64) #3

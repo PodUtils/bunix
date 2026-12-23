@@ -232,6 +232,8 @@ class Fn(Ints, Mem, Vec, Lift):
             self.ins, self.k, self.d = i, k, dirty[k]
             self.back = len(b.ins) - k
             getattr(self, "op_" + i.op)(i)
+            if i.pc in self.flow.flagged and i.op not in ("gen", "genv"):
+                self.sync(1 << FLAGS)
             if i.pc in self.win.copy:
                 rd, rn = self.win.copy[i.pc]
                 self.keep_h(rd, rn)

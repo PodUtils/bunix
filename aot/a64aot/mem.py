@@ -19,8 +19,10 @@ class Mem:
     # ---- checks --------------------------------------------------------------------
 
     def probe(self, va, n, write, hit, miss):
-        """Branch to hit if one TLB entry covers va..va+n-1. Returns the low
-        half of host - guest; it is valid at hit."""
+        """Branch to hit if one TLB entry covers va..va+n-1. Returns the place
+        of the low half of host - guest; it is valid at hit. Slow helpers get
+        self.tag, which they ignore: with one use only, V8 (13.6) loads the
+        tag twice, in an instruction of its own and in the compare."""
         idx = self.t(f"trunc i64 {self.t(f'lshr i64 {va}, 8')} to i32")
         idx = self.t(f"and i32 {idx}, {(abi.TLB_N - 1) << 4}")
         e = self.t(f"getelementptr inbounds nuw i8, ptr %k, i32 {idx}")
@@ -29,6 +31,7 @@ class Mem:
         last = self.t(f"add i64 {va}, {n - 1}") if n > 1 else va
         c = self.t(f"icmp eq i64 {tag}, {self.t(f'lshr i64 {last}, 12')}")
         self.br(c, hit, miss, LIKELY)
+        self.tag = tag
         return e, base + 8
 
     def gep(self, p, off):
@@ -44,7 +47,7 @@ class Mem:
         self.set_h(r, self.t(f"load i32, ptr {self.gep(e, off)}, align 8, !tbaa !5"))
         self.go(done)
         self.at(miss)
-        h = self.t(f"call i32 @pk_win(ptr %k, i64 {va}, i32 {hi - lo | (0x10000 if write else 0)})")
+        h = self.t(f"call i32 @pk_win(ptr %k, i64 {va}, i32 {hi - lo | (0x10000 if write else 0)}, i64 {self.tag})")
         self.set_h(r, h)
         if fast:
             self.br(self.t(f"icmp ne i32 {h}, 0"), fast, slow, LIKELY)
@@ -69,7 +72,7 @@ class Mem:
         """The same check through the page cache `name`."""
         va = self.t(f"add i64 {base}, {lo}") if lo else base
         n = hi - lo
-        miss = self.lab("page")
+        miss, self.tag = self.lab("page"), "0"
         pb = self.t(f"load i64, ptr %{'pw' if write else 'pb'}.{name}")
         d = self.t(f"sub i64 {va}, {pb}")
         self.br(self.t(f"icmp ule i64 {d}, {4096 - n}"), fast, miss, LIKELY)
@@ -82,7 +85,7 @@ class Mem:
             h1 = self.t(f"load i32, ptr {self.gep(e, off)}, align 8, !tbaa !5")
             self.go(some)
             self.at(far)
-        h = self.t(f"call i32 @pk_win(ptr %k, i64 {va}, i32 {n | (0x10000 if write else 0)})")
+        h = self.t(f"call i32 @pk_win(ptr %k, i64 {va}, i32 {n | (0x10000 if write else 0)}, i64 {self.tag})")
         if self.opt.chase:
             self.go(some)
             self.at(some)
@@ -94,7 +97,9 @@ class Mem:
 
     def reach(self, i):
         """Emit the check for word i. The builder then stands in the fast
-        block. Returns (host pointer, guest address, slow label)."""
+        block. Returns (low half of the base, host - guest address, offset,
+        guest address, slow label)."""
+        self.tag = "0"
         kind, lo, hi, w2 = self.win.plan[i.pc]
         _, off, n, w = i.mem
         off = off or 0
@@ -106,6 +111,9 @@ class Mem:
             if i.idx is not None:
                 base = self.t(f"add i64 {base}, {self.extended(i.idx, i.ext, i.amt)}")
         va = self.t(f"add i64 {base}, {off}") if off else base
+        low = self.t(f"trunc i64 {base} to i32")
+        if off < 0:
+            low = self.t(f"add i32 {low}, {off}")
         name = self.caches_at.get(i.pc)
         if kind == "in":
             h = self.get_h(i.base)
@@ -125,11 +133,11 @@ class Mem:
             e, o = self.probe(va, n, w, fast, slow)
             self.at(fast)
             h = self.t(f"load i32, ptr {self.gep(e, o)}, align 8, !tbaa !5")
-        host = self.t(f"add i32 {self.t(f'trunc i64 {base} to i32')}, {h}")
-        if off < 0:
-            host, off = self.t(f"add i32 {host}, {off}"), 0
-        p = self.t(f"inttoptr i32 {host} to ptr")
-        return (self.gep(p, off) if off else p), va, slow
+        return low, h, max(off, 0), va, slow
+
+    def host(self, low, h, off):
+        p = self.t(f"inttoptr i32 {self.t(f'add i32 {low}, {h}')} to ptr")
+        return self.gep(p, off) if off else p
 
     def failed(self, ok, i):
         """After a slow access: leave if ok is 0."""
@@ -141,25 +149,22 @@ class Mem:
 
     def load(self, i, parts):
         """Load [(offset, type)] of word i's access; returns the values."""
-        p, va, slow = self.reach(i)
-        fast_out, join, out = self.lab("ld"), self.lab("join"), []
-        a = [self.load1(p, o, ty) for o, ty in parts]
-        self.go(fast_out)
-        self.at(fast_out)
+        low, h, off, va, slow = self.reach(i)
+        ok, join, back = self.lab("ld"), self.lab("join"), self.lab("ld")
+        self.go(ok)
+        self.at(ok)
         self.go(join)
         self.at(slow)
-        q = self.t(f"call i32 @pk_ld(ptr %k, i64 {va}, i32 {i.mem[2]})")
+        q = self.t(f"call i32 @pk_ld(ptr %k, i64 {va}, i32 {i.mem[2]}, i64 {self.tag})")
         self.failed(q, i)
-        q = self.t(f"inttoptr i32 {q} to ptr")
-        b = [self.load1(q, o, ty) for o, ty in parts]
-        slow_out = self.lab("ld")
-        self.go(slow_out)
-        self.at(slow_out)
+        g = self.t(f"sub i32 {self.t(f'sub i32 {q}, {low}')}, {off}")
+        self.go(back)
+        self.at(back)
         self.go(join)
         self.at(join)
-        for (_, ty), v, u in zip(parts, a, b):
-            out.append(self.t(f"phi {ty} [ {v}, %{fast_out} ], [ {u}, %{slow_out} ]"))
-        return out
+        # One load for both ways: the host address is never near 0 or the end.
+        p = self.host(low, self.t(f"phi i32 [ {h}, %{ok} ], [ {g}, %{back} ]"), off)
+        return [self.load1(p, o, ty) for o, ty in parts]
 
     def load1(self, p, off, ty):
         return self.t(f"load {ty}, ptr {self.gep(p, off) if off else p}, align 1, !tbaa !2")
@@ -167,17 +172,17 @@ class Mem:
     def store(self, i, parts):
         """Store [(offset, type, value)] as one access."""
         n = i.mem[2]
-        p, va, slow = self.reach(i)
-        join = self.lab("join")
+        low, h, off, va, slow = self.reach(i)
+        p, join = self.host(low, h, off), self.lab("join")
         for o, ty, v in parts:
             self.i(f"store {ty} {v}, ptr {self.gep(p, o) if o else p}, align 1, !tbaa !2")
         self.go(join)
         self.at(slow)
         w = self.words(parts, n)
         if n <= 16:
-            q = self.t(f"call i32 @pk_st(ptr %k, i64 {va}, i32 {n}, i64 {w[0]}, i64 {w[1]})")
+            q = self.t(f"call i32 @pk_st(ptr %k, i64 {va}, i32 {n}, i64 {w[0]}, i64 {w[1]}, i64 {self.tag})")
         else:
-            q = self.t(f"call i32 @pk_st32(ptr %k, i64 {va}, i64 {w[0]}, i64 {w[1]}, i64 {w[2]}, i64 {w[3]})")
+            q = self.t(f"call i32 @pk_st32(ptr %k, i64 {va}, i64 {w[0]}, i64 {w[1]}, i64 {w[2]}, i64 {w[3]}, i64 {self.tag})")
         self.failed(q, i)
         self.go(join)
         self.at(join)

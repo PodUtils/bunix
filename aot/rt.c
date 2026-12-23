@@ -41,9 +41,11 @@ static int filled(struct pk *k, u64 va, int write) {
   return t->tag == va >> 12 || FILL(0, k->cpu, va, write ? 0x10000 : 0);
 }
 
+// The parameter tag of the slow ways has no use here; see mem.py, probe.
+
 // Host - guest address for (req & 0xffff) bytes at va, or 0. Pages that
 // follow each other in guest and host memory count as one.
-COLD u32 pk_win(struct pk *k, u64 va, u32 req) {
+COLD u32 pk_win(struct pk *k, u64 va, u32 req, u64 tag) {
   int write = req >> 16;
   u64 last = va + (req & 0xffff) - 1;
   if (!filled(k, va, write)) return 0;
@@ -54,7 +56,7 @@ COLD u32 pk_win(struct pk *k, u64 va, u32 req) {
 }
 
 // Host address of n readable bytes that are the guest's at va, or 0.
-COLD u32 pk_ld(struct pk *k, u64 va, u32 n) {
+COLD u32 pk_ld(struct pk *k, u64 va, u32 n, u64 tag) {
   u64 last = va + n - 1;
   if (!filled(k, va, 0)) return 0;
   u32 h = (u32)va + (u32)slot(k, va, 0)->add;
@@ -78,7 +80,7 @@ COLD static int put(struct pk *k, u64 va, u32 n, const u64 *v) {
   for (u32 i = 0; i < n; i++) *(volatile u8 *)((i < first ? h : h2) + i) = (u8)(v[i >> 3] >> (i & 7) * 8);
   return 1;
 }
-COLD int pk_st(struct pk *k, u64 va, u32 n, u64 a, u64 b) {
+COLD int pk_st(struct pk *k, u64 va, u32 n, u64 a, u64 b, u64 tag) {
   u64 last = va + n - 1;
   if (va >> 12 == last >> 12) {
     if (!filled(k, va, 1)) return 0;
@@ -95,7 +97,7 @@ COLD int pk_st(struct pk *k, u64 va, u32 n, u64 a, u64 b) {
   v[1] = b;
   return put(k, va, n, v);
 }
-COLD int pk_st32(struct pk *k, u64 va, u64 a, u64 b, u64 c, u64 d) {
+COLD int pk_st32(struct pk *k, u64 va, u64 a, u64 b, u64 c, u64 d, u64 tag) {
   u64 *v = (u64 *)(k->rest + sizeof k->rest - 32);
   v[0] = a;
   v[1] = b;

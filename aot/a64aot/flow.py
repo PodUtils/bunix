@@ -37,7 +37,13 @@ class Flow:
         self.f = f
         self.use = {}
         self.defs = {}
+        # The last word of each block that sets the flags. Its flags go to
+        # memory at once: for old flags in locals, each path that joins would
+        # have to load flags, and each loop would have to carry them.
+        self.flagged = set()
         for b in f.order:
+            last = [i.pc for i in b.ins if FLAGS in i.defs]
+            self.flagged |= set(last[-1:])
             for i in b.ins:
                 self.use[i.pc] = bits(i.uses)
                 self.defs[i.pc] = bits(i.defs)
@@ -51,7 +57,8 @@ class Flow:
         """Dirty registers after word i."""
         if i.op in ("gen", "genv"):
             return d & ~(self.use[i.pc] | self.defs[i.pc])
-        return d | self.defs[i.pc]
+        d |= self.defs[i.pc]
+        return d & ~(1 << FLAGS) if i.pc in self.flagged else d
 
     def _dirty(self):
         f = self.f

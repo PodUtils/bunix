@@ -27,7 +27,7 @@
 //   openEmpty(), reopen() a first and a second visit (check "boot")
 //   cpuUs(), limits()     CPU time and limits, without a cost for a timed run
 //   shutdown(), close()   the normal end, and the end after a fault
-//   only                  the names of the samples that have a meaning here
+//   checks, only          the checks and the samples that have a meaning here
 //
 // ms comes from the clock of the page or of the host, never from the guest.
 import { Fake } from "./fake.mjs";

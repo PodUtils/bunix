@@ -2,13 +2,13 @@
 // SPDX-License-Identifier: 0BSD
 // Run the benchmark. See README.md.
 import { spawn } from "node:child_process";
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { CHECKS, selectChecks } from "./checks/index.mjs";
 import { findChrome } from "./lib/browser.mjs";
-import { hostInfo, now, run } from "./lib/host.mjs";
+import { hostInfo, now, run, sha256 } from "./lib/host.mjs";
 import { PROFILES } from "./lib/profiles.mjs";
 import { runOnce } from "./lib/runner.mjs";
 import { cleanUp, keepAway, loads, lockFile, programVersion, stopAll, waitQuiet } from "./lib/system.mjs";
@@ -42,7 +42,10 @@ const OPTIONS = {
 
 async function gitState() {
 	const git = (...a) => run("git", ["-C", HERE, ...a]).then((r) => r.stdout.trim(), () => null);
-	return { commit: await git("rev-parse", "HEAD"), dirty: Boolean(await git("status", "--porcelain", "--", HERE)) };
+	// A host without the repository has only the hash of the sources.
+	const files = readdirSync(HERE, { recursive: true }).map((f) => f.replaceAll("\\", "/")).filter((f) => /\.(mjs|html|cs)$/.test(f)).sort();
+	const sources = sha256(files.map((f) => `${sha256(readFileSync(join(HERE, f)))}  ${f}\n`).join(""));
+	return { commit: await git("rev-parse", "HEAD"), dirty: Boolean(await git("status", "--porcelain", "--", HERE)), sources };
 }
 
 /**

@@ -84,7 +84,7 @@ export async function runOnce(target, names, options) {
 	const c = new Context(target, options);
 	const result = { started: new Date().toISOString(), checks: names, samples: c.samples };
 	const t0 = now();
-	const useful = names.filter((n) => !(CHECKS[n].browserOnly && !target.openEmpty));
+	const useful = names.filter((n) => !(CHECKS[n].browserOnly && !target.openEmpty) && (target.checks?.includes(n) ?? true));
 	try {
 		const boot = useful.find((n) => CHECKS[n].visits);
 		if (boot) await visits(target, c, boot);
@@ -115,7 +115,7 @@ export async function runOnce(target, names, options) {
 		result.error = e.message;
 		result.console = await Promise.race([target.browser?.page.evaluate("bench.console()", 3000).catch(() => null), sleep(3500)]).catch(() => null);
 		c.log(`  ERROR ${e.message}`);
-		result.limits = await Promise.resolve().then(() => target.limits?.()).catch(() => null);
+		result.groupAtError = await Promise.resolve().then(() => target.limits?.()).catch(() => null);
 		await target.close?.({ kill: true }).catch((x) => (result.closeError = x.message));
 	}
 	result.seconds = (now() - t0) / 1000;

@@ -25,8 +25,15 @@ async function cpuShare(target) {
 	return ((await target.stats()).cpuUs - a) / 1000 / (now() - t0);
 }
 
-async function point(c, id) {
+/** A browser that dies has a small footprint: the guest must answer after the reading. */
+async function reading(c) {
 	const s = await c.target.stats();
+	await c.exec("true");
+	return s;
+}
+
+async function point(c, id) {
+	const s = await reading(c);
 	await c.record(id, { unit: "MiB", value: (s.footprint - (c.blank?.footprint ?? 0)) / MB, blank: c.blank?.footprint, footprint: s.footprint, blankCommit: c.blank?.commit, commit: s.commit, processes: s.processes, detail: s.detail });
 }
 
@@ -54,7 +61,7 @@ export async function memoryUsed(c) {
  * the value is 0 although nothing came back.
  */
 export async function release(c) {
-	const total = async () => (await c.target.stats()).footprint;
+	const total = async () => (await reading(c)).footprint;
 	await sleep(SETTLE_MS);
 	const before = await total();
 	const r = await c.exec("dd if=/dev/urandom of=/tmp/big bs=1M count=128 2>/dev/null && wc -c </tmp/big");

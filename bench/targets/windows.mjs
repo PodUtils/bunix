@@ -14,6 +14,7 @@ import { Shell, agent } from "./shell.mjs";
 const GIT = process.env.BENCH_GIT ?? "C:/Program Files/Git";
 
 export class Windows extends Shell {
+	checks = ["memory", "coremark", "shell", "sqlite"];
 	only = ["coremark", "sha256sum", "gzip", "sqlite"];
 
 	constructor(spec, env) {
@@ -42,8 +43,10 @@ export class Windows extends Shell {
 		await this.startShell([join(GIT, "usr/bin/sh.exe"), "-c", agent(`${this.unix}/tmp`)], { env });
 	}
 
-	exec(cmd, timeoutMs) {
-		return super.exec(cmd.replaceAll("/root/bench", this.unix).replaceAll("/tmp/", `${this.unix}/tmp/`), timeoutMs);
+	/** Text of Windows programs has CR at the end of a line, and sha256sum writes "*-". */
+	async exec(cmd, timeoutMs) {
+		const r = await super.exec(cmd.replaceAll("/root/bench", this.unix).replaceAll("/tmp/", `${this.unix}/tmp/`), timeoutMs);
+		return { ...r, stdout: r.stdout.replaceAll("\r\n", "\n").replace(/^([0-9a-f]{64}) \*-$/gm, "$1  -") };
 	}
 
 	async shutdown() {

@@ -125,7 +125,7 @@ export function report(records, { base, noise = { default: 0.05 } } = {}) {
 		const ordered = [first, ...targets.filter((t) => t !== first)];
 		const noises = rs.flatMap((r) => r.samples).map((s) => s.noise).filter(Boolean);
 		md += `## ${key}\n\n${rs[0].limits.title}. Sessions: ${[...new Set(rs.map((r) => r.session))].join(", ")}. Runs: ${rs.length}. `;
-		md += `Harness ${[...new Set(rs.map((r) => `${short(r.harness.commit)}${r.harness.dirty ? " with local changes" : ""}`))].join(", ")}. `;
+		md += `Harness ${[...new Set(rs.map((r) => `${short(r.harness.commit)}${r.harness.dirty ? " with local changes" : ""} (sources ${short(r.harness.sources)})`))].join(", ")}. `;
 		const load = rs.flatMap((r) => [r.loadBefore[0], r.loadAfter[0]]).filter((v) => v !== null);
 		if (load.length) md += `Load of the host: ${range(load)}. `;
 		if (noises.length) md += `CPUs used by other programs: median ${num(median(noises.map((n) => n.foreignCpus ?? 0)))}, most ${num(Math.max(...noises.map((n) => n.foreignCpus ?? 0)))}. `;

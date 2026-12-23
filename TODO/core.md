@@ -1,0 +1,257 @@
+The parts of the product. Each entry says what is built, what is measured, and
+what is open.
+
+# T-008: The page: from the first visit to a saved machine
+
+**Source:** Research and first builds (2026-12-23)
+**Category:** feature
+**Milestone:** M1
+**Priority:** P1
+**Effort:** M
+**Status:** partial
+
+## Problem
+
+A person must get from a click to a prompt, find the machine again on the next
+visit, and be told in plain words what is wrong when the browser cannot run
+Linux.
+
+## Premise
+
+* Built: the checks of the browser, the start from a golden machine, one tab
+  at a time, sleep of a hidden page, save to a file and open, the setting of
+  the relay and of the memory, the service worker, a new version of the page.
+* Edge with "enhanced security" has no JSPI. The kernel cannot start there.
+  The fault does not show on `localhost`.
+* Not measured: Chrome and Edge on a weak laptop, Brave.
+
+## Approach
+
+Finish the end-to-end tests (first visit, tabs, jobs, power off, broken
+parts, hosts with limits) and run the 13 checks of the system in the page.
+Then test the archive of `T-005` on Windows.
+
+## Prove
+
+```sh
+node app/test/e2e.ts
+node app/test/limits.ts
+node app/test/survive.ts browser 20
+```
+
+# T-009: The disk: no flushed write is lost, and the space goes back
+
+**Source:** Research and first builds (2026-12-23)
+**Category:** feature
+**Milestone:** M1
+**Priority:** P0
+**Effort:** M
+**Status:** partial
+
+## Problem
+
+The disk of unkernel adds a file for each 8 MiB. Chromium does not make the
+names of files durable, so a power cut can remove a file whose data is
+durable. The data of a user is then damaged.
+
+## Premise
+
+* Built: a compressed log in a fixed pool of files with two checkpoints, in a
+  storage bucket. A simulator, planted faults, kills of the browser and
+  replayed power cuts test it.
+* If both checkpoints are damaged, the disk does not open.
+* Not measured: a real power cut on a PC.
+
+## Approach
+
+Keep the simulator in CI with a fixed seed, and run many seeds each night. Add
+a way to read the files of a disk that does not open.
+
+## Prove
+
+```sh
+node disk/test/sim.ts --cases 3000
+node disk/test/plant.ts
+node disk/test/power/cut.ts --host chrome
+```
+
+# T-010: Memory: give it back without a loss, also on a PC with 4 GB
+
+**Source:** Research and first builds (2026-12-23)
+**Category:** feature
+**Milestone:** M1
+**Priority:** P1
+**Effort:** M
+**Status:** partial
+
+## Problem
+
+A wasm memory never becomes smaller in Chromium. The tab of upstream stays at
+683 MiB after a job of 300 MB.
+
+## Premise
+
+* Measured in Chromium 161 on Linux, one run for each value: 127 MiB at the
+  prompt, 661 MiB after the job, 103 MiB after 60 s of idle time, pause 0.4 s.
+  These runs used the disk and the test image of upstream.
+* 270 random kills: 270 clean file systems, no wrong state.
+* Not measured: Windows, a PC with 4 GB, the same runs with the disk of
+  `T-009`.
+
+## Approach
+
+Repeat the table and the kills with the disk of `T-009` and the image of
+`T-004`, then on Windows. Decide the memory of the guest for a PC with 4 GB
+from these numbers.
+
+## Prove
+
+```sh
+node mem/test/kill.ts 100
+node mem/bench/memory.ts ours 'index.html?mem=512'
+```
+
+# T-011: Network for each visitor: a relay that a page can use
+
+**Source:** Research and first builds (2026-12-23)
+**Category:** feature
+**Milestone:** M2
+**Priority:** P1
+**Effort:** M
+**Status:** blocked
+
+## Problem
+
+A tab has no raw TCP. Without a relay, `apt` works only with a mirror that
+allows web pages, and `ssh` does not work.
+
+## Premise
+
+* Built: the card of the guest, credit for each connection, DNS over HTTPS,
+  plain `fetch()` for hosts that allow it, and a client for a Wisp server.
+* Measured: a slow reader in the guest keeps 18 MiB in the page, against 1.8 GiB
+  with the client of upstream after 16 s.
+* Measured: of 589 mirrors of distributions, one allows a web page to read it.
+* Read: the relays of `PodUtils/podcrates` refuse a request with an `Origin`.
+* The relays and their clients belong to podcrates. No relay code comes here.
+
+## Approach
+
+Use the interface of the transport in the part net/ for the client that
+podcrates provides. Test several ways out at the same time, and the loss of
+one of them.
+
+## Prove
+
+```sh
+node app/test/net.ts relay
+```
+
+## Blocker
+
+`PodUtils/podcrates` provides a client for web pages and a rule for `Origin`
+at its relays.
+
+# T-012: Packs: translated code for the common programs
+
+**Source:** Research and first builds (2026-12-23)
+**Category:** feature
+**Milestone:** M2
+**Priority:** P1
+**Effort:** L
+**Status:** partial
+
+## Problem
+
+Programs of the guest compute 4 to 9 times slower than native. The compiler of
+`kwemu` sees one small region at a time, and starts late.
+
+## Premise
+
+* Measured in Chromium 161: with packs, CoreMark is 2.07 times faster, a loop of
+  the shell of BusyBox 2.47, a loop of `bash` 3.01, Lua 1.9. The programs ran
+  in a test harness, not under the kernel.
+* All registers and the memory are compared with the reference interpreter,
+  with random programs and stops at each point: no difference is known.
+* A pack for all of BusyBox has 25 MB, and for the code that a profile saw
+  0.7 MB. So a pack needs a profile.
+* The change of `kwemu` belongs to `PodUtils/podos`.
+
+## Approach
+
+Run the packs under the real kernel. Make a profile of the boot, the shell,
+`apt` and Python. Load a pack from the site by the hash of its content, and
+measure the memory that it costs.
+
+## Prove
+
+```sh
+sh aot/test/points.sh
+node bench/run.mjs --targets unkernel-debian,own-debian --profile L4
+```
+
+# T-013: The desktop of the guest on the page
+
+**Source:** Research and first builds (2026-12-23)
+**Category:** feature
+**Milestone:** M3
+**Priority:** P2
+**Effort:** L
+**Status:** partial
+
+## Problem
+
+A person wants programs with windows, for example a browser in the guest.
+
+## Premise
+
+* Built: the picture of the guest on a canvas, keyboard, mouse, clipboard,
+  sound, and an agent in the guest for the size of the screen.
+* Not measured: the memory and the speed of a desktop with a browser.
+
+## Approach
+
+Join the part with the page (the directory `desktop.json` of the build). Choose
+the window manager and the browser of the image by their memory. Measure the
+time from a key to the picture.
+
+## Prove
+
+```sh
+node desktop/test/desk.ts
+```
+
+# T-014: Numbers from a real weak laptop, and of our own runtime
+
+**Source:** Research and first builds (2026-12-23)
+**Category:** measurement
+**Milestone:** M2
+**Priority:** P1
+**Effort:** M
+**Status:** partial
+
+## Problem
+
+All numbers come from servers. The product is for laptops with 4 to 8 GB, old
+processors and slow disks. The claims against upstream need runs of both in
+the same session.
+
+## Premise
+
+* Built: a harness for Linux and Windows that checks each output, and gives
+  the median and the spread. 7 runs on Windows Server 2022 exist for upstream.
+* On a shared host it cannot show a difference below 20 percent for most
+  checks.
+* Not measured: our runtime, and any laptop.
+
+## Approach
+
+Add the page of the product as a target. Run upstream and the product in turns.
+Then ask for one run on a laptop with 4 GB, with a script of one line.
+
+## Prove
+
+```sh
+node bench/selftest.mjs unit
+node bench/run.mjs --targets unkernel-debian,own-debian --profile L4
+```

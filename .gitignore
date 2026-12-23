@@ -1,0 +1,10 @@
+/target
+/.work
+/.claude/worktrees
+node_modules
+dist
+.work
+__pycache__/
+*.swp
+*.swo
+.DS_Store

@@ -1,0 +1,42 @@
+# The gate of bunix on each push (scripts/check.sh): line limits, shellcheck,
+# action pins, licences, private names, commit messages and the work record.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Tools
+        run: |
+          command -v shellcheck || { sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends shellcheck; }
+          rustup show active-toolchain || rustup toolchain install
+      - name: Gate
+        env:
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+        run: |
+          # The commits of the push. A new branch, a pull request or a run by
+          # hand checks each commit: the history is short.
+          range="$AFTER"
+          if [ -n "$BEFORE" ] && [ "${BEFORE#0000000}" = "$BEFORE" ] && git cat-file -e "$BEFORE" 2>/dev/null; then
+            range="$BEFORE..$AFTER"
+          fi
+          sh scripts/check.sh all "$range"

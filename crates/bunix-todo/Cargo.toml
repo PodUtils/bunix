@@ -1,0 +1,12 @@
+[package]
+name = "bunix-todo"
+description = "The checker of the work record of bunix (pod-todo with the facts of TODO/todo.toml)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+pod-todo = { git = "https://github.com/PodUtils/podcrates", tag = "v0.95.0" }

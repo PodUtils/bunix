@@ -73,6 +73,7 @@ export class Session extends EventTarget {
 	memoryMiB: number;
 	#net: Worker;
 	#module: Promise<WebAssembly.Module> | null = null;
+	#translated: Promise<WebAssembly.Module[]> | null = null;
 	#faults: number[] = [];
 	#hiddenSince = document.visibilityState === "hidden" ? Date.now() : 0;
 	#sleepTry = 0;
@@ -115,13 +116,22 @@ export class Session extends EventTarget {
 
 	/** The compiled kernel. The browser's HTTP cache keeps the file, and V8 its compiled code. */
 	#kernel(): Promise<WebAssembly.Module> {
-		return this.#module ??= loadKernel(new URL(this.o.site.kernel.url, this.o.page)).catch((e) => {
+		void this.#packs();
+		return this.#module ??= loadWasm(new URL(this.o.site.kernel.url, this.o.page)).catch((e) => {
 			this.#module = null;
 			throw e;
 		});
 	}
 
-	#options(module: WebAssembly.Module): MachineOptions {
+	/** The translated code. Linux also runs without it, only slower, so a pack that does not arrive is left out. */
+	#packs(): Promise<WebAssembly.Module[]> {
+		return this.#translated ??= Promise.all((this.o.site.packs ?? []).map((p) => loadWasm(new URL(p.url, this.o.page)).catch((e) => {
+			this.#emit("log", `a pack is left out: ${(e as Error).message}`);
+			return null;
+		}))).then((all) => all.filter((m) => m !== null));
+	}
+
+	#options(module: WebAssembly.Module, packs: WebAssembly.Module[]): MachineOptions {
 		const page = this.o.page.href, { site } = this.o, image = this.#image;
 		// The golden machine belongs to the image and the size of memory of the site.
 		const golden = image.sha256 === site.image.sha256 && this.memoryMiB === site.memoryMiB ? site.golden : null;
@@ -131,7 +141,7 @@ export class Session extends EventTarget {
 			...this.o.extra,
 		};
 		return {
-			module, kernelId: site.kernel.id, dir: DIR, base: this.o.base, netWorker: this.#net, extra, savesStopped: true,
+			module, kernelId: site.kernel.id, dir: DIR, base: this.o.base, netWorker: this.#net, extra, savesStopped: true, packs,
 			image: { url: new URL(`${image.dir}/`, page).href, sha256: image.sha256, background: this.o.background ?? true },
 			data: { name: DISK_PATH },
 			boot: { memoryMiB: this.memoryMiB, cpus: 1, codeCacheMiB: 9, cmdline: site.cmdline },
@@ -145,7 +155,7 @@ export class Session extends EventTarget {
 	async start(): Promise<void> {
 		const t0 = performance.now();
 		this.#set("starting");
-		this.#emit("step", "kernel");
+		this.#emit("step");
 		try {
 			const module = await this.#kernel();
 			this.#emit("step", "disk");
@@ -173,7 +183,7 @@ export class Session extends EventTarget {
 	async #open(module: WebAssembly.Module): Promise<void> {
 		let mine: Machine | null = null;
 		this.#opening = true;
-		const m = await this.o.open({ ...this.#options(module), onCreate: (x) => this.#listen(mine = this.machine = x) });
+		const m = await this.o.open({ ...this.#options(module, await this.#packs()), onCreate: (x) => this.#listen(mine = this.machine = x) });
 		if (mine !== this.machine) throw new Error("the machine was closed during its start");
 		this.#opening = false;
 		this.#lean = m.report!.how === "resumed";
@@ -373,19 +383,19 @@ export class Session extends EventTarget {
 const BIG = "bunix-big";
 
 /**
- * Load the kernel from the network or the HTTP cache. V8 keeps the compiled
+ * Load a wasm file from the network or the HTTP cache. V8 keeps the compiled
  * code only for a file that comes this way, so the service worker lets it
  * pass. The copy in the Cache API is for a visit without a network after the
  * HTTP cache dropped the file.
  */
-export async function loadKernel(url: URL): Promise<WebAssembly.Module> {
+export async function loadWasm(url: URL): Promise<WebAssembly.Module> {
 	const big = await caches.open(BIG).catch(() => null);
 	try {
 		const r = await fetch(url);
 		if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
 		const typed = /^application\/wasm\b/.test(r.headers.get("content-type") ?? "");
 		const module = typed ? await WebAssembly.compileStreaming(r) : await WebAssembly.compile(await r.arrayBuffer());
-		if (big && !(await big.match(url))) void keepKernel(big, url);
+		if (big && !(await big.match(url))) void keepCopy(big, url);
 		return module;
 	} catch (e) {
 		const r = await big?.match(url);
@@ -394,11 +404,15 @@ export async function loadKernel(url: URL): Promise<WebAssembly.Module> {
 	}
 }
 
-/** Keep one kernel: this one. */
-async function keepKernel(big: Cache, url: URL): Promise<void> {
+/** The directory of the wasm files of a kind: /k/HASH/unkernel.wasm, /a/HASH/NAME.wasm. */
+const shelf = (url: string) => url.split("/").at(-3);
+
+/** Keep the copy, and remove those of older builds: another directory next to this one. */
+async function keepCopy(big: Cache, url: URL): Promise<void> {
 	try {
 		await big.add(url);
-		for (const k of await big.keys()) if (k.url !== url.href) await big.delete(k);
+		const dir = url.href.slice(0, url.href.lastIndexOf("/"));
+		for (const k of await big.keys()) if (shelf(k.url) === shelf(url.href) && !k.url.startsWith(dir)) await big.delete(k);
 	} catch {
 		// There is no room, or the network is gone. The HTTP cache has the file.
 	}

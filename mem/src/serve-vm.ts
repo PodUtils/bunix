@@ -75,7 +75,7 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 			case "stats": return vm.stats();
 			case "freeze":
 				cancel = new AbortController();
-				return vm.freeze(cancel.signal);
+				return vm.freeze(cancel.signal, (arg as { keepCaches?: boolean } | undefined)?.keepCaches);
 			case "thaw": return vm.thaw();
 			case "release": return vm.release();
 			case "sync": return vm.kernel.sync();

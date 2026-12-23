@@ -81,6 +81,7 @@ export class App {
 		if (!this.claim) return show("other");
 		if (disk) return this.start();
 		el("need").textContent = size(this.site.firstBytes);
+		el("rest").textContent = size(this.site.image.size);
 		el("first-net").textContent = this.relay.length ? "" : noRelayText(this.hasMirror);
 		show("front");
 	}

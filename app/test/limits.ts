@@ -99,12 +99,15 @@ await main({
 			const used = await t.p.evaluate("navigator.storage.estimate().then((e) => e.usage)") as number;
 			await cdp.send("Storage.overrideQuotaForOrigin", { origin, ...(more === null ? {} : { quotaSize: used + more }) });
 		};
-		const all = t.sh("cd /home/user; for i in $(seq 1 12); do head -c 20000000 /dev/urandom >f$i; sync; sha256sum f$i; done | tee /run/sums; echo end", "root", 400_000);
-		await sleep(1500);
 		await limit(60e6);
+		const all = t.sh("cd /home/user; for i in $(seq 1 12); do head -c 20000000 /dev/urandom >f$i; sync; sha256sum f$i; done | tee /run/sums; echo end", "root", 400_000);
 		await wait(async () => /^space: /.test(await notice(t)), "the notice that the drive is almost full", 90_000);
 		x.note(`first: ${await notice(t)}`);
-		await wait(async () => /^space: The drive of this PC is full/.test(await notice(t)), "the notice that the drive is full", 90_000);
+		await wait(async () => /^space: The drive of this PC is full/.test(await notice(t)), "the notice that the drive is full", 90_000).catch(async (e) => {
+			const info = await t.p.evaluate(`(async () => { const c = new BroadcastChannel("web-disk:bunix/main"), a = new Promise((r) => (c.onmessage = (e) => { if (e.data.answer === 7) r(e.data.value ?? e.data.error); })); c.postMessage({ ask: 7, what: "info" });
+				return JSON.stringify([await Promise.race([a, new Promise((r) => setTimeout(r, 3000, "no answer"))]), await navigator.storage.estimate(), bunix.session.state, bunix.session.machine?.state]); })()`);
+			throw new Error(`${(e as Error).message}\n${await notice(t)}\n${info}`);
+		});
 		// The guest waits, and it still answers for what is in its memory.
 		const before = await t.p.evaluate("bunix.session.machine.stats.dataBytes") as number;
 		await sleep(3000);

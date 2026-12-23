@@ -27,6 +27,8 @@ export interface Site {
 	image: Parts & { id: string; /** Bytes that a boot reads first. */ boot: number };
 	/** A started machine that each new user gets a copy of. */
 	golden: Golden | null;
+	/** Code of the image that was translated ahead of time (aot/): wasm files that the page compiles, as the kernel. */
+	packs?: { url: string; bytes: number }[];
 	/** The desktop part, if this build has it (desktop.ts): its module, and the least memory in MiB. */
 	desktop?: { module: string; memoryMiB: number } | null;
 	cmdline: string;

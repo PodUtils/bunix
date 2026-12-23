@@ -9,6 +9,7 @@
 //   i/HASH/    the image in parts, and image.json
 //   g/HASH/    the golden machine in parts
 //   d/HASH/    the desktop, if the build has it
+//   a/HASH/    translated code, if the build has it
 
 import { createHash } from "node:crypto";
 import { closeSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -74,11 +75,12 @@ const image: Site["image"] = { ...cut("i", imageFile), id: side(".id"), boot: bo
 writeFileSync(join(out, image.dir, "image.json"), `${JSON.stringify(image)}\n`);
 
 const kernelId = `${kernelHash.slice(0, 16)}-${sdkId}`;
-let golden: Golden | null = null;
+/** Bytes of the image that a first start reads before the prompt. */
+let golden: Golden | null = null, needs = image.boot;
 const gfile = join(work, "golden/golden.bin");
 if (existsSync(gfile)) {
-	const g = JSON.parse(readFileSync(join(work, "golden/golden.json"), "utf8")) as { kernelId: string; image: string; memoryMiB: number; disk: number };
-	if (g.kernelId === kernelId && g.image === image.sha256 && g.memoryMiB === MEMORY) golden = { ...cut("g", gfile), disk: g.disk };
+	const g = JSON.parse(readFileSync(join(work, "golden/golden.json"), "utf8")) as { kernelId: string; image: string; memoryMiB: number; disk: number; needs?: number };
+	if (g.kernelId === kernelId && g.image === image.sha256 && g.memoryMiB === MEMORY) [golden, needs] = [{ ...cut("g", gfile), disk: g.disk }, g.needs ?? image.boot];
 	else console.log("pack: the golden machine is from another kernel, image or size of memory. It is left out.");
 }
 
@@ -92,13 +94,23 @@ if (process.env.DESKTOP) {
 	desktop = { module: `d/${hash}/${d.module}`, memoryMiB: d.memoryMiB };
 }
 
+/** Translated code: a directory of wasm files (aot/). */
+const packs: NonNullable<Site["packs"]> = [];
+rmSync(join(out, "a"), { recursive: true, force: true });
+if (process.env.PACKS) for (const f of readdirSync(process.env.PACKS).filter((f) => f.endsWith(".wasm")).sort()) {
+	const b = readFileSync(join(process.env.PACKS, f)), dir = `a/${sha256(b).slice(0, 16)}`;
+	mkdirSync(join(out, dir), { recursive: true });
+	writeFileSync(join(out, dir, f), b);
+	packs.push({ url: `${dir}/${f}`, bytes: b.length });
+}
+
 // --- the page --------------------------------------------------------------------
 
 const scripts = readdirSync(join(work, "page")).sort();
 const page = readFileSync(join(here, "page/index.html"), "utf8");
 const cmdline = side(".cmdline");
 const statics = ["manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png"];
-const build = sha256(scripts.map((f) => sha256(readFileSync(join(work, "page", f)))).join() + page + kernelId + image.sha256 + golden?.sha256 + desktop?.module + cmdline
+const build = sha256(scripts.map((f) => sha256(readFileSync(join(work, "page", f)))).join() + page + kernelId + image.sha256 + golden?.sha256 + desktop?.module + packs.map((p) => p.url).join() + cmdline
 	+ statics.map((f) => sha256(readFileSync(join(here, "page", f)))).join() + readFileSync(join(here, "src/sw.ts"), "utf8")).slice(0, 12);
 const base = `p/${build}/`;
 rmSync(join(out, "p"), { recursive: true, force: true });
@@ -110,8 +122,8 @@ const shell = ["./", "site.json", "config.json", ...statics, ...scripts.map((f) 
 const scriptBytes = scripts.reduce((n, f) => n + statSync(join(work, "page", f)).size, 0);
 const site: Site = {
 	version: 1, build, shell, kernel: { url: `${kernelDir}/unkernel.wasm`, bytes: kernel.length, id: kernelId },
-	image, golden, desktop, cmdline, memoryMiB: MEMORY, diskGiB: DISK_GIB,
-	firstBytes: scriptBytes + kernel.length + (golden ? golden.size : 0) + image.boot,
+	image, golden, desktop, packs, cmdline, memoryMiB: MEMORY, diskGiB: DISK_GIB,
+	firstBytes: scriptBytes + kernel.length + packs.reduce((n, p) => n + p.bytes, 0) + (golden ? golden.size : 0) + needs,
 };
 writeFileSync(join(out, "site.json"), `${JSON.stringify(site)}\n`);
 if (!existsSync(join(out, "config.json"))) writeFileSync(join(out, "config.json"), "{}\n");
@@ -123,5 +135,5 @@ writeFileSync(join(out, "_headers"), `/*
   Cross-Origin-Opener-Policy: same-origin
   Cross-Origin-Embedder-Policy: require-corp
   Cross-Origin-Resource-Policy: same-origin
-${["p", "k", "i", "g", "d"].map((d) => `/${d}/*\n  Cache-Control: public, max-age=31536000, immutable\n`).join("")}`);
+${["p", "k", "i", "g", "d", "a"].map((d) => `/${d}/*\n  Cache-Control: public, max-age=31536000, immutable\n`).join("")}`);
 console.log(`pack: build ${build}, kernel ${kernelId}, image ${image.id}, golden ${golden ? `${(golden.size / 1e6).toFixed(1)} MB` : "none"}`);

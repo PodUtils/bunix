@@ -52,6 +52,8 @@ export interface VmConfig {
 	noSource?: boolean;
 	/** The kernel can save a stopped program (podos patch linux/0005): do not refuse it. */
 	savesStopped?: boolean;
+	/** Code of the guest that was translated ahead of time (aot/), for a kernel and an SDK that take it. */
+	packs?: WebAssembly.Module[];
 	/** Plain data for the hooks of the worker. */
 	extra?: unknown;
 }
@@ -251,6 +253,7 @@ export class Vm {
 				// A guest that got fewer CPUs than it was asked for keeps that number.
 				...cfg.boot, cpus: restore?.cpus ?? cpus, kernel: cfg.module, distro, disks: [...(data ? [data] : []), ...more],
 				net: link as never, vsock: true, restore, log,
+				...(cfg.packs?.length ? { packs: { packs: cfg.packs } } : {}),
 			});
 			kernel.onOutput((b) => first?.(b));
 			const report: BootReport = { how, why: m.ok ? undefined : m.why, ms: performance.now() - t0, openMs, load, savedAt };
@@ -333,8 +336,10 @@ export class Vm {
 	 * frozen: its snapshot is on disk, matches the disks, and stays so until
 	 * thaw(), because no guest code runs. If it rejects, the guest runs on
 	 * and there is no snapshot.
+	 * `keepCaches`: save the page cache of the guest too, for a machine that
+	 * others start.
 	 */
-	async freeze(signal?: AbortSignal): Promise<FreezeReport> {
+	async freeze(signal?: AbortSignal, keepCaches = false): Promise<FreezeReport> {
 		if (this.frozen) throw new Error("the machine is frozen");
 		const t0 = performance.now();
 		// The kernel cannot park a stopped program: it would hold the whole
@@ -346,7 +351,7 @@ export class Vm {
 		for (let tries = 1; ; tries++) {
 			await this.#link?.pause();
 			try {
-				return await this.#freezeOnce(t0, tries, signal);
+				return await this.#freezeOnce(t0, tries, signal, keepCaches);
 			} catch (e) {
 				this.#link?.resume();
 				this.#snap.clear();
@@ -365,11 +370,11 @@ export class Vm {
 		}
 	}
 
-	#freezeOnce(t0: number, tries: number, signal?: AbortSignal): Promise<FreezeReport> {
+	#freezeOnce(t0: number, tries: number, signal: AbortSignal | undefined, keepCaches: boolean): Promise<FreezeReport> {
 		return new Promise((resolve, reject) => {
 			let report: FreezeReport;
 			this.kernel.snapshot({
-				inPlace: true, dropCaches: true, commitTimeoutMs: 120_000,
+				inPlace: true, dropCaches: !keepCaches, commitTimeoutMs: 120_000,
 				commit: async (s, given) => {
 					const parkMs = performance.now() - t0;
 					const { memory, freeMap, freeBytes: _, load: _l, input, ...host } = s;

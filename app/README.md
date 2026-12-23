@@ -94,9 +94,10 @@ to a mirror that lets a page read it (CORS), with no relay.
   `desktop.json` (`{ "module": "main.js", "memoryMiB": 1024 }`); the module
   exports a `DesktopPart` (`src/desktop.ts`). Without it, the page shows no
   button for it.
-* **Translated code** (`aot/`): packs are plain files that the kernel's
-  worker needs. Their place is a directory of `site.json`, given to the worker
-  in `Extra` (`src/site.ts`) and opened in `src/disks.ts` next to the image.
+* **Translated code** (`aot/`): `PACKS=directory` at the build, with wasm
+  files. The page compiles them as it compiles the kernel, so V8 keeps their
+  code, and gives them to the SDK as its option `packs`. It needs the kernel
+  and the SDK patch of `aot/`. A pack that does not arrive is left out.
 
 ## Tests
 

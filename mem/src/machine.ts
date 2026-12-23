@@ -120,9 +120,9 @@ export class Machine extends EventTarget {
 			opts.module ?? loadKernelModule(opts.kernelUrl ?? new URL("unkernel.wasm", base), { smp: (opts.boot.cpus ?? 1) > 1 }),
 			opts.codec ?? fetch(new URL("codec.wasm", base)).then((r) => r.arrayBuffer()),
 		]);
-		const { kernelId, dir, image, data, mac, boot, guestCacheMiB, fresh, extra, savesStopped } = opts;
+		const { kernelId, dir, image, data, mac, boot, guestCacheMiB, fresh, extra, savesStopped, packs } = opts;
 		const m = new Machine(opts, {
-			module, codec, kernelId, dir, data, mac, boot, guestCacheMiB, fresh, extra, savesStopped,
+			module, codec, kernelId, dir, data, mac, boot, guestCacheMiB, fresh, extra, savesStopped, packs,
 			image: image && { ...image, url: new URL(image.url, location.href).href },
 		});
 		opts.onCreate?.(m);
@@ -274,15 +274,15 @@ export class Machine extends EventTarget {
 	}
 
 	/** Save the machine and hold it: running -> frozen. If it rejects, the guest runs on. */
-	freeze(): Promise<FreezeReport> {
-		return this.#serial(() => this.#freeze());
+	freeze(o?: { keepCaches?: boolean }): Promise<FreezeReport> {
+		return this.#serial(() => this.#freeze(o));
 	}
 
-	async #freeze(): Promise<FreezeReport> {
+	async #freeze(o?: { keepCaches?: boolean }): Promise<FreezeReport> {
 		if (this.state !== "running") throw new Error(`the machine is ${this.state}`);
 		this.#set("freezing");
 		try {
-			const r = await this.#call<FreezeReport>("freeze");
+			const r = await this.#call<FreezeReport>("freeze", o);
 			this.#set("frozen");
 			return r;
 		} catch (e) {

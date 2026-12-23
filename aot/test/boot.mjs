@@ -25,6 +25,12 @@ const { Machine } = await import(`${lib}/machine.mjs`);
 const opt = { host: "node", runs: "1", mem: "512", cpus: "1" };
 for (const a = process.argv.slice(2); a.length;) { const k = a.shift().replace(/^--/, ""); opt[k] = k === "first" ? true : a.shift(); }
 const read = (f) => (f ? readFileSync(f, "utf8").trim() : "");
+if (!Number.isSafeInteger(Number(opt.runs)) || Number(opt.runs) < 1) throw Error("--runs must be a positive integer");
+const jobs = opt.jobs === undefined ? [] : readFileSync(opt.jobs, "utf8").split(/\r?\n/)
+	.filter((line) => line.length).map((line) => line.split("\t"));
+if (opt.jobs !== undefined && (!jobs.length || jobs.some((row) => row.length !== 2 || row.some((s) => !s.trim())) ||
+	new Set(jobs.map(([name]) => name)).size !== jobs.length)) throw Error("expected unique NAME<TAB>COMMAND rows in --jobs");
+for (const row of jobs) row[1] = row[1].replaceAll("\\n", "\n");
 const cfg = {
 	src: path.resolve(opt.src), bundle: path.resolve(opt.bundle), image: path.resolve(opt.image),
 	workdir: mkdtempSync(path.join(process.env.TMPDIR ?? tmpdir(), "aot-boot-")),
@@ -33,7 +39,6 @@ const cfg = {
 	imageSha256: createHash("sha256").update(readFileSync(opt.image)).digest("hex"),
 };
 const host = await (await import(`${lib}/${opt.host}.mjs`))[`${opt.host}Host`](cfg);
-const jobs = read(opt.jobs).split("\n").filter(Boolean).map((l) => l.split("\t").map((x) => x.replaceAll("\\n", "\n")));
 const variants = (opt.variants ?? ["jit", ...cfg.packs.map((f) => path.basename(path.dirname(f)))].join(",")).split(",");
 const setup = { jit: { packs: [] }, interp: { packs: [], jit: false } };
 /** NAME[+late][+aslr] -> options of a machine. */
@@ -60,8 +65,13 @@ for (let i = 0; i < Number(opt.runs); i++) for (const v of i % 2 ? [...variants]
 	Object.assign(row, await m.port.marks());
 	if (row.state !== "running") { bad++; console.log((await m.console()).slice(-2000)); }
 	for (const [name, cmd] of jobs) {
-		const t = performance.now(), r = await m.sh(cmd, { timeout: 600000 });
+		const t = performance.now(), r = await m.sh("set -e\n" + cmd, { timeout: 600000 });
 		row[name] = Math.round(performance.now() - t);
+		if (r.code !== 0 || r.signal || r.ok === false) {
+			bad++;
+			console.error(`${v} ${name} failed (${r.signal || r.code})\n${r.err}`);
+			continue;
+		}
 		const got = JSON.stringify([r.code, r.out, r.err]);
 		if (!outs.has(name)) outs.set(name, got);
 		else if (outs.get(name) !== got) { bad++; console.log(`DIFFERENT ${v} ${name}\n  ${outs.get(name).slice(0, 600)}\n  ${got.slice(0, 600)}`); }
@@ -71,11 +81,15 @@ for (let i = 0; i < Number(opt.runs); i++) for (const v of i % 2 ? [...variants]
 	const s = await m.port.stats();
 	row.jitblocks = s.jit.compiled;
 	row.packpages = `${s.packs.hits}/${s.packs.pages}`;
-	row.pack = { ...s.packs, profile: undefined, errors: undefined, insns: undefined, minsns: Math.round(s.packs.insns / 1e6) };
+	row.pack = { ...s.packs, profile: undefined, errors: undefined, minsns: Math.round(s.packs.insns / 1e6) };
 	if (s.packMs) row.packMs = Math.round(s.packMs);
 	const codes = [...new Set(s.packs.errors.map((e) => e.code))].join(), want = options(v).packs?.length ? opt.expect ?? "" : "";
 	if (codes !== want) { bad++; console.log(s.packs.errors); }
 	if (options(v).packs?.length && s.packs.active !== (want ? 0 : 1)) { bad++; console.log(`${s.packs.active} packs in use`); }
+	if (!want && options(v).packs?.length && !(s.packs.insns > 0)) {
+		bad++;
+		console.error(`${v} executed no instructions from the pack`);
+	}
 	if (opt.record) writeFileSync(opt.record, JSON.stringify(s.packs.profile));
 	rows.push(row);
 	console.log(JSON.stringify(row));

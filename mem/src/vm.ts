@@ -50,6 +50,8 @@ export interface VmConfig {
 	fresh?: boolean;
 	/** Do not ask VmHooks.source: its machine could not be loaded. */
 	noSource?: boolean;
+	/** The kernel can save a stopped program (podos patch linux/0005): do not refuse it. */
+	savesStopped?: boolean;
 	/** Plain data for the hooks of the worker. */
 	extra?: unknown;
 }
@@ -337,7 +339,7 @@ export class Vm {
 		const t0 = performance.now();
 		// The kernel cannot park a stopped program: it would hold the whole
 		// guest for 2 s and then give up. So ask first, which costs 1 ms.
-		const stopped = await Promise.race([this.#agent?.stopped().catch(() => []), new Promise<string[]>((r) => setTimeout(r, 1000, []))]);
+		const stopped = this.#cfg.savesStopped ? [] : await Promise.race([this.#agent?.stopped().catch(() => []), new Promise<string[]>((r) => setTimeout(r, 1000, []))]);
 		if (stopped?.length) throw new Error(`snapshot: ${stopped.join(", ")} is stopped, and this kernel cannot save a stopped program`);
 		this.#agent?.stop();
 		this.#agent = null;

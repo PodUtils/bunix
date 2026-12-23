@@ -120,9 +120,9 @@ export class Machine extends EventTarget {
 			opts.module ?? loadKernelModule(opts.kernelUrl ?? new URL("unkernel.wasm", base), { smp: (opts.boot.cpus ?? 1) > 1 }),
 			opts.codec ?? fetch(new URL("codec.wasm", base)).then((r) => r.arrayBuffer()),
 		]);
-		const { kernelId, dir, image, data, mac, boot, guestCacheMiB, fresh, extra } = opts;
+		const { kernelId, dir, image, data, mac, boot, guestCacheMiB, fresh, extra, savesStopped } = opts;
 		const m = new Machine(opts, {
-			module, codec, kernelId, dir, data, mac, boot, guestCacheMiB, fresh, extra,
+			module, codec, kernelId, dir, data, mac, boot, guestCacheMiB, fresh, extra, savesStopped,
 			image: image && { ...image, url: new URL(image.url, location.href).href },
 		});
 		opts.onCreate?.(m);

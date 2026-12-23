@@ -51,6 +51,39 @@ export interface ImageStats {
 	storeBytes: number;
 }
 
+/**
+ * Reads the body of an answer into one buffer that it uses again and again.
+ * The plain reader makes a new buffer for each piece, and a worker that runs
+ * wasm collects them late: 215 MB of an image left 200 MB behind.
+ */
+class BodyReader {
+	#own: ReadableStreamBYOBReader | null = null;
+	#any: ReadableStreamDefaultReader<Uint8Array> | null = null;
+	#buf = new Uint8Array(65536);
+
+	constructor(body: ReadableStream<Uint8Array>) {
+		try {
+			this.#own = body.getReader({ mode: "byob" });
+		} catch {
+			// Not a stream of bytes.
+			this.#any = body.getReader();
+		}
+	}
+
+	/** The next bytes, good until the next call, or null at the end. */
+	async read(): Promise<Uint8Array | null> {
+		if (this.#any) return (await this.#any.read()).value ?? null;
+		const { value, done } = await this.#own!.read(this.#buf);
+		if (done || !value) return null;
+		this.#buf = new Uint8Array(value.buffer as ArrayBuffer);
+		return value;
+	}
+
+	cancel(): void {
+		void (this.#own ?? this.#any)!.cancel().catch(() => {});
+	}
+}
+
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 export class CachedImage implements BlockBase {
@@ -261,18 +294,18 @@ export class CachedImage implements BlockBase {
 			done.delete(c);
 		};
 		const start = c0 * CHUNK, stop = Math.min(this.size, c1 * CHUNK);
-		let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+		let reader: BodyReader | undefined;
 		// A chunk is put together in a slot of the cache, or here if all are in use.
 		let c = c0, fill = 0, slot: Uint8Array | undefined;
 		try {
 			this.#n.requests++;
 			const r = await this.#fetch(this.url, { headers: { range: `bytes=${start}-${stop - 1}` }, cache: "no-store", priority } as RequestInit);
 			this.#verify(r, start, stop);
-			reader = r.body!.getReader();
+			reader = new BodyReader(r.body!);
 			let pos = start;
 			for (;;) {
-				const { done: eof, value } = await reader.read();
-				if (eof) break;
+				const value = await reader.read();
+				if (!value) break;
 				if (this.#closed) throw new Error("the image is closed");
 				if (pos + value.length > stop) throw new Error("the answer is longer than the range");
 				for (let o = 0; o < value.length;) {
@@ -295,7 +328,7 @@ export class CachedImage implements BlockBase {
 			}
 			if (pos !== stop) throw new Error("the answer is shorter than the range");
 		} catch (e) {
-			void reader?.cancel().catch(() => {});
+			reader?.cancel();
 			this.#error = e;
 			if (!this.#closed) this.#log(`image: bytes ${start} to ${stop - 1}: ${(e as Error)?.message ?? e}`);
 			// The chunk in work has only a part of its bytes.

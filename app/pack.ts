@@ -20,7 +20,8 @@ import { PROTOCOL } from "../mem/src/protocol.ts";
 import { contentPath, parseRelease, pieceName, type Digest, type Need, type Part, type Release, type Role, type System } from "./src/release.ts";
 import type { Published } from "./src/releases.ts";
 import type { Site } from "./src/site.ts";
-import { canBeGolden, packages, sourceHash, type Package } from "./systems.ts";
+import type { LayerSystem, Selection } from "./systems/layers.ts";
+import { canBeGolden, packages, selectionHash, selectionInputs, sourceHash, type Package } from "./systems.ts";
 
 const env = (k: string) => process.env[k] ?? (() => { throw new Error(`set ${k}`); })();
 const here = import.meta.dirname, work = env("WORK"), out = env("OUT");
@@ -81,7 +82,9 @@ function large(role: Role, need: Need, path: string, more: Partial<Part>): Diges
 		files.push(pieceName(i, PIECE));
 		writeFileSync(join(next, pieceName(i, PIECE)), b);
 	});
-	const d = h.digest("hex"), to = join(out, "c", d);
+	const d = h.digest("hex");
+	if (parts[d] && parts[d]!.role !== role) throw new Error(`the same content has roles ${parts[d]!.role} and ${role}`);
+	const to = join(out, "c", d);
 	mkdirSync(to, { recursive: true });
 	for (const f of files) renameSync(join(next, f), join(to, f));
 	rmSync(next, { recursive: true });
@@ -133,18 +136,21 @@ if (process.env.DESKTOP) {
  * started and checked with this very image (make-features.ts). FEATURES=all
  * is for that build itself, which needs them before their numbers are there.
  */
-function featuresOf(p: Package): System["features"] {
+function featuresOf(p: Package, selections: Selection[]): System["features"] {
 	const { tried } = p, good = tried?.image === p.root.sha256 ? tried.features : {};
 	if (tried && tried.image !== p.root.sha256) console.log(`pack: the features of ${p.id} were tried with another image. They are left out: run make-features.ts.`);
 	const none = { bytes: 0, space: 0, seconds: 0 }, out: NonNullable<System["features"]> = {};
 	for (const [id, f] of Object.entries(p.features)) {
 		const has = good[id]?.of === sourceHash(f) ? good[id] : process.env.FEATURES === "all" ? none : null;
-		if (has && f.needs.every((n) => out[n])) out[id] = { ...f, layer: null, packs: [], bytes: has.bytes, space: has.space, seconds: has.seconds };
+		const covered = selections.some((s) => s.features.includes(id));
+		if ((!has && !covered) || !f.needs.every((n) => out[n]) || (!f.packages.length && !covered)) continue;
+		const { parts: _, ...own } = f;
+		out[id] = { ...own, packages: has ? own.packages : [], layer: null, packs: [], bytes: has?.bytes ?? 0, space: has?.space ?? 0, seconds: has?.seconds ?? 0 };
 	}
 	return out;
 }
 
-const systems: Release["systems"] = {}, all = packages();
+const systems: Record<string, LayerSystem> = {}, all = packages();
 for (const p of all) {
 	const kernelBytes = readFileSync(p.kernel), kernel = one("kernel", "prompt", "unkernel.wasm", kernelBytes), about = kernelPackAbi(kernelBytes), packAbi = about ? packAbiId(about) : "none";
 	const image = large("image", "offline", p.image, { first: bootBytes(p.image), title: p.root.id });
@@ -163,8 +169,18 @@ for (const p of all) {
 		} else console.log(`pack: the golden machine of ${p.id} is from another kernel, SDK, image or size of memory. It is left out.`);
 	}
 	const packs = about ? await packsOf(p.id, packAbi) : [];
+	const selections: Selection[] = [], written = new Map<string, Digest>();
+	for (const { selection, files } of selectionInputs(p, process.env.LAYERS)) {
+		if (process.env.FEATURES !== "all" && p.tried?.selections?.[selection.features.join("+")] !== selectionHash(p, selection)) continue;
+		for (const [i, file] of files.entries()) {
+			const d = written.get(file) ?? large("layer", "offline", file, {});
+			if (d !== selection.layers[i] || !parts[d]!.bytes) throw new Error(`${file}: empty or incorrect layer`);
+			written.set(file, d);
+		}
+		selections.push(selection);
+	}
 	systems[p.id] = {
-		...p.system, kernel, variant, image, golden, packs, runtime, protocol: PROTOCOL, restoreAbi, packAbi, desktop, memoryMiB, diskGiB, features: featuresOf(p),
+		...p.system, kernel, variant, image, golden, packs, runtime, protocol: PROTOCOL, restoreAbi, packAbi, desktop, memoryMiB, diskGiB, features: featuresOf(p, selections), ...(selections.length ? { selections } : {}),
 		firstBytes: scriptBytes + parts[kernel]!.bytes + parts[runtime]!.bytes + (golden ? parts[golden]!.bytes : 0) + needs,
 	};
 }
@@ -192,7 +208,7 @@ const shell = ["./", "site.json", "config.json", "releases.json", ...statics, ..
 const site: Site = { format: 1, build, shell, release: name };
 writeFileSync(join(out, "site.json"), `${JSON.stringify(site)}\n`);
 // Each publishing puts the earlier releases in here too (deploy/): the page takes the release of a saved file from this list only.
-const published: Published = { format: 1, releases: [name], builds: [build], images: Object.fromEntries(Object.values(systems).map((s) => [s.image, name])) };
+const published: Published = { format: 1, releases: [name], builds: [build], images: Object.fromEntries(Object.values(systems).flatMap((s) => [s.image, ...(s.selections ?? []).map((x) => [s.image, ...x.layers].join("/"))].map((key) => [key, name]))) };
 writeFileSync(join(out, "releases.json"), `${JSON.stringify(published)}\n`);
 if (!existsSync(join(out, "config.json"))) writeFileSync(join(out, "config.json"), `${process.env.CONFIG ?? "{}"}\n`);
 const { buildSync } = createRequire(import.meta.url)(join(env("NODE_PATH_DIR"), "esbuild")) as { buildSync(o: object): void };

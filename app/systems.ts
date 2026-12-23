@@ -3,8 +3,10 @@
 // of directories with ":" between them (Windows: ";"); the first one is what a new user gets.
 
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { delimiter, isAbsolute, join } from "node:path";
+import { isDigest, isFileName } from "./src/release.ts";
+import { validLayers, type Selection } from "./systems/layers.ts";
 import type { DiskRole, Feature, GuestAgent, System } from "./src/release.ts";
 
 /** The description that the image build writes (podos-machine-1). */
@@ -19,11 +21,12 @@ interface Description {
 }
 
 /** features.json of a system: what a feature is. Its sizes and its time come from the build. */
-export type FeatureSource = Omit<Feature, "layer" | "packs" | "bytes" | "space" | "seconds">;
+export type FeatureSource = Omit<Feature, "layer" | "packs" | "bytes" | "space" | "seconds"> & { parts?: string[] };
 /** What make-features.ts found, for one image: tried.json beside features.json. With another image nothing in it counts. */
 export interface FeatureResults {
 	image: string;
 	/** `of`: the hash of the source of the feature (sourceHash). With another package or another check the trial says nothing. */
+	selections?: Record<string, string>;
 	features: Record<string, Pick<Feature, "bytes" | "space" | "seconds"> & { of: string }>;
 }
 export const sourceHash = (f: FeatureSource): string => createHash("sha256").update(JSON.stringify(f)).digest("hex");
@@ -70,3 +73,34 @@ export function packages(): Package[] {
 
 /** Whether the build can make a golden machine of it. Without `template`, all users would get the keys and the journal of the build. */
 export const canBeGolden = ({ system: { agent, abilities } }: Package): boolean => ["template", "identity"].every((op) => op in agent.limits) && abilities.includes("save");
+
+/** A trial belongs to these feature definitions and these disk contents. */
+export function selectionHash(p: Package, s: Selection): string {
+	return createHash("sha256").update(JSON.stringify([p.root.sha256, s.layers, s.features.map((id) => [id, sourceHash(p.features[id]!)])])).digest("hex");
+}
+
+/** Read the selection manifests before copying their disks. */
+export function selectionInputs(p: Package, root?: string): { selection: Selection; files: string[] }[] {
+	if (!root || !existsSync(join(root, p.id))) return [];
+	const dir = join(root, p.id), seen = new Set<string>();
+	const out = [];
+	for (const file of readdirSync(dir).filter((name) => name.endsWith(".json")).sort()) {
+		const s = JSON.parse(readFileSync(join(dir, file), "utf8"));
+		if (s.schema !== "podos-selection-1") continue;
+		if (s.system !== p.id || !isDigest(s.base) || !p.root.id.endsWith("-" + s.base.slice(0, 16))) throw new Error(`${file}: layers for another base image`);
+		if (!Array.isArray(s.features) || !s.features.every(isFileName) || !Array.isArray(s.layers) || !s.layers.length) throw new Error(`${file}: invalid selection`);
+		const layers: string[] = [], files: string[] = [];
+		for (const part of s.layers) {
+			if (!part || !isFileName(part.name) || !isDigest(part.sha256)) throw new Error(`${file}: invalid layer`);
+			layers.push(part.sha256);
+			files.push(join(dir, part.name + ".erofs"));
+		}
+		if (!validLayers(layers, p.root.sha256)) throw new Error(`${file}: invalid layer list`);
+		const features = Object.keys(p.features).filter((id) => (p.features[id]!.parts ?? [id]).every((name) => s.features.includes(name))).sort();
+		const key = features.join("+");
+		if (!key || seen.has(key) || features.some((id) => p.features[id]!.needs.some((n) => !features.includes(n)))) throw new Error(`${file}: incomplete or repeated selection ${key}`);
+		seen.add(key);
+		out.push({ selection: { features, layers, golden: null }, files });
+	}
+	return out;
+}

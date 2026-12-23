@@ -65,7 +65,7 @@ test("a disk that lies on layers gets exactly these layers, or nothing", async (
 	};
 	const old = await add({}, [1, 2], [1, 3]), now = await add({ kernel: "kernel 2" }, [1, 4]), image = imageOf(now);
 	assert.equal(imageOf(old), image, "both have the same image");
-	const list = { ...listed(now, old), images: { [image]: now.name, [L(4)]: now.name, [L(2)]: old.name, [L(3)]: old.name } }, c = content([old, now], list);
+	const list = { ...listed(now, old), images: { [image]: now.name, [[image, L(1), L(4)].join("/")]: now.name, [[image, L(1), L(2)].join("/")]: old.name, [[image, L(1), L(3)].join("/")]: old.name } }, c = content([old, now], list);
 	const get = (layers?: Digest[]) => releaseFor({ image, system: "test", ...(layers ? { layers } : {}) }, now.release, c);
 	assert.equal((await get())!.release, now.release);
 	assert.deepEqual((await get([L(1), L(4)]))!.release.systems.test!.layers, [L(1), L(4)]);

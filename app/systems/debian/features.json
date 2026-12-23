@@ -1,4 +1,8 @@
 {
+	"desktop": { "group": "daily", "needs": [], "packages": [], "check": ["sh", "-c", "test -s /var/lib/podos/web-menu && icewm --version && fc-match sans | grep -q DejaVu"] },
+	"browser": { "group": "daily", "needs": ["desktop"], "parts": ["firefox"], "packages": ["firefox-esr"], "check": ["firefox-esr", "--version"] },
+	"office": { "group": "daily", "needs": ["desktop"], "packages": ["libreoffice-writer", "libreoffice-calc", "libreoffice-gtk3"], "check": ["sh", "-c", "d=$(mktemp -d) && cd $d && echo 42 >a.txt && soffice --headless --convert-to pdf a.txt && test -s a.pdf && rm -r $d"] },
+	"media": { "group": "daily", "needs": ["desktop"], "parts": ["graphics", "media"], "packages": ["viewnior", "mtpaint", "mpv"], "check": ["sh", "-c", "mpv --version && command -v viewnior mtpaint"] },
 	"tools": { "group": "daily", "needs": [], "packages": ["mc", "htop"], "check": ["sh", "-c", "export TERM=xterm; mc --version && htop --version"] },
 	"python": { "group": "code", "needs": [], "packages": ["python3", "python3-pip", "python3-venv"], "check": ["python3", "-c", "import venv, pip, ssl, sqlite3; assert 6 * 7 == 42"] },
 	"node": { "group": "code", "needs": [], "packages": ["nodejs", "npm"], "check": ["node", "-e", "if (6 * 7 !== 42) process.exit(1)"] },

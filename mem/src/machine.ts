@@ -1,0 +1,367 @@
+// SPDX-License-Identifier: 0BSD
+// The page's side: one machine whose kernel worker comes and goes.
+//
+//   off -> starting -> running -> freezing -> frozen -> suspended -> starting
+//                         ^          |          |
+//                         +--failed--+--thaw()--+
+//
+// running    the guest runs.
+// freezing   the guest is parked, and its memory goes to the snapshot file.
+// frozen     the snapshot is on disk and matches the disks. The guest is still
+//            in RAM, but no guest code runs. thaw() lets it go on (the
+//            snapshot is stale at its first disk write). release() ends it.
+// suspended  only the files are there. resume() makes a new worker from them.
+// off        the guest ended (power off, panic), or it was never started.
+//
+// compact() is freeze, release and resume. It gives back all memory that the
+// guest does not use, because it ends the worker that holds it.
+
+import { loadKernelModule } from "unkernel-sdk/core/load.ts";
+import { decide, DEFAULT_POLICY, type PolicyOptions } from "./policy.ts";
+import type { FromVm, ToVm } from "./vm-worker.ts";
+import type { BootReport, FreezeReport, VmConfig, VmStats } from "./vm.ts";
+
+export type State = "off" | "starting" | "running" | "freezing" | "frozen" | "suspended";
+
+export interface MachineOptions extends Omit<VmConfig, "module" | "codec"> {
+	/** URLs of the kernel and of the workers' directory. Default: next to this script. */
+	kernelUrl?: string;
+	base?: string;
+	/** A Wisp server for the guest's network. Without it the guest has no network card. */
+	wisp?: string;
+	/** Another network worker than net-worker.js. It must take the messages ToNet (net-worker.ts). */
+	netWorker?: string;
+	/** When to compact without being asked; false: never. */
+	policy?: Partial<PolicyOptions> | false;
+	/** How often stats() is refreshed and the policy runs. Default 2 s. */
+	everyMs?: number;
+}
+
+export interface Compaction {
+	at: number;
+	/** The guest's pause, from the freeze to the resumed guest's first answer. */
+	ms: number;
+	freeze: FreezeReport;
+	boot: BootReport;
+	/** Estimated bytes of guest memory that the renderer held before, and holds now. */
+	before: number;
+	after: number;
+}
+
+export interface MachineStats extends VmStats {
+	state: State;
+	/** Bytes of RAM that the image cache of the host holds. */
+	hostCacheBytes: number;
+	lastCompaction: Compaction | null;
+	compactions: number;
+}
+
+/** Events: state (State), output (Uint8Array), stats (MachineStats), compaction (Compaction), log (string), exit. */
+export class Machine extends EventTarget {
+	state: State = "off";
+	/** The last boot or resume. */
+	report: BootReport | null = null;
+	stats: MachineStats | null = null;
+	lastCompaction: Compaction | null = null;
+	compactions = 0;
+	policy: PolicyOptions | null;
+	#cfg: VmConfig;
+	#opts: MachineOptions;
+	#worker: Worker | null = null;
+	#net: Worker | null = null;
+	#calls = new Map<number, { resolve: (v: never) => void; reject: (e: Error) => void }>();
+	#id = 0;
+	#timer: ReturnType<typeof setInterval>;
+	/** The time of the last boot, resume or failed freeze. */
+	#lastAt = 0;
+	/** Input that came while no guest could take it. */
+	#input: Uint8Array[] = [];
+	/** One change of state at a time. */
+	#queue: Promise<unknown> = Promise.resolve();
+	#user: Promise<void> = Promise.resolve();
+	#hiddenSince = Date.now();
+	/** The policy suspended the machine, so it wakes up when the page is visible again. */
+	#asleep = false;
+	#onVisibility = () => {
+		if (document.visibilityState === "hidden") this.#hiddenSince = Date.now();
+		else if (this.#asleep) void this.resume().catch((e) => this.#emit("log", String(e)));
+		void this.#policyTick();
+	};
+
+	private constructor(opts: MachineOptions, cfg: VmConfig) {
+		super();
+		this.#opts = opts;
+		this.#cfg = cfg;
+		this.policy = opts.policy === false ? null : { ...DEFAULT_POLICY, ...opts.policy };
+		if (opts.wisp || opts.netWorker) {
+			this.#net = new Worker(this.#url(opts.netWorker ?? "net-worker.js"), { type: "module", name: "net" });
+			this.#net.postMessage({ t: "open", wisp: opts.wisp, mac: cfg.mac ?? "52:54:00:12:34:56" });
+		}
+		this.#timer = setInterval(() => void this.#policyTick(), opts.everyMs ?? 2000);
+		document.addEventListener("visibilitychange", this.#onVisibility);
+	}
+
+	/** Load the kernel and start the machine: from its snapshot if that matches, else with a cold boot. */
+	static async open(opts: MachineOptions): Promise<Machine> {
+		const base = opts.base ?? import.meta.url;
+		const [module, codec] = await Promise.all([
+			// The kernel for more than one CPU is derived from the same file.
+			loadKernelModule(opts.kernelUrl ?? new URL("unkernel.wasm", base), { smp: (opts.boot.cpus ?? 1) > 1 }),
+			fetch(new URL("codec.wasm", base)).then((r) => r.arrayBuffer()),
+		]);
+		const { kernelId, dir, image, data, mac, boot, guestCacheMiB, fresh } = opts;
+		const m = new Machine(opts, {
+			module, codec, kernelId, dir, data, mac, boot, guestCacheMiB, fresh,
+			image: image && { ...image, url: new URL(image.url, location.href).href },
+		});
+		await m.#serial(() => m.#start());
+		return m;
+	}
+
+	#url(name: string): URL {
+		return new URL(name, this.#opts.base ?? import.meta.url);
+	}
+
+	#set(s: State): void {
+		if (this.state === s) return;
+		this.state = s;
+		this.#emit("state", s);
+	}
+
+	#emit(type: string, detail: unknown): void {
+		this.dispatchEvent(new CustomEvent(type, { detail }));
+	}
+
+	#serial<T>(fn: () => Promise<T>): Promise<T> {
+		const p = this.#queue.then(fn);
+		this.#queue = p.catch(() => {});
+		return p;
+	}
+
+	async #start(): Promise<BootReport> {
+		this.#asleep = false;
+		this.#set("starting");
+		for (;;) {
+			const w = new Worker(this.#url("vm-worker.js"), { type: "module", name: "kernel" });
+			this.#worker = w;
+			let port: MessagePort | null = null;
+			if (this.#net) {
+				const c = new MessageChannel();
+				this.#net.postMessage({ t: "guest", port: c.port1 }, [c.port1]);
+				port = c.port2;
+			}
+			const booted = Promise.withResolvers<FromVm & { t: "boot" }>();
+			const user = Promise.withResolvers<void>();
+			w.onmessage = ({ data: m }: MessageEvent<FromVm>) => {
+				if (m.t === "boot") booted.resolve(m);
+				else if (m.t === "user") user.resolve();
+				else this.#onMessage(w, m);
+			};
+			w.onerror = (e) => {
+				e.preventDefault();
+				const why = e.message || "the kernel's worker failed";
+				booted.resolve({ t: "boot", ok: false, resume: false, error: why });
+				this.#ended(w, why);
+			};
+			w.postMessage({ t: "boot", cfg: this.#cfg, port } satisfies ToVm, port ? [port] : []);
+			const b = await booted.promise;
+			this.#cfg.fresh = false;
+			if (b.ok) {
+				this.#user = user.promise;
+				this.report = b.report;
+				this.#lastAt = Date.now();
+				this.#set("running");
+				this.#flushInput();
+				return b.report;
+			}
+			w.terminate();
+			this.#worker = null;
+			this.#emit("log", b.error);
+			// A damaged snapshot is gone now, so the next try is a cold boot.
+			if (b.resume) continue;
+			this.#set("off");
+			throw new Error(b.error);
+		}
+	}
+
+	#onMessage(w: Worker, m: FromVm): void {
+		switch (m.t) {
+			case "out": return this.#emit("output", m.data);
+			case "log": return this.#emit("log", m.msg);
+			case "reply": {
+				const c = this.#calls.get(m.id);
+				this.#calls.delete(m.id);
+				if (m.error === undefined) c?.resolve(m.value as never);
+				else c?.reject(new Error(m.error));
+				return;
+			}
+			case "exit":
+				if (m.reason === "stopped after a snapshot") return;
+				this.#emit("exit", m);
+				this.#ended(w, `the guest ended: ${m.reason}`);
+		}
+	}
+
+	#ended(w: Worker, why: string): void {
+		if (w !== this.#worker) return;
+		this.#drop();
+		for (const c of this.#calls.values()) c.reject(new Error(why));
+		this.#calls.clear();
+		this.#set("off");
+	}
+
+	/** End the worker. This gives the guest's memory back to the system. */
+	#drop(): void {
+		this.#worker?.terminate();
+		this.#worker = null;
+	}
+
+	#call<T>(op: (ToVm & { t: "call" })["op"], arg?: unknown): Promise<T> {
+		const w = this.#worker;
+		if (!w) return Promise.reject(new Error(`the machine is ${this.state}`));
+		return new Promise<T>((resolve, reject) => {
+			const id = ++this.#id;
+			this.#calls.set(id, { resolve: resolve as (v: never) => void, reject });
+			w.postMessage({ t: "call", id, op, arg } satisfies ToVm);
+		});
+	}
+
+	#flushInput(): void {
+		for (const data of this.#input.splice(0)) this.#worker?.postMessage({ t: "write", data } satisfies ToVm);
+	}
+
+	/** Type into the console. A frozen or suspended machine wakes up for it. */
+	write(text: string | Uint8Array): void {
+		if (this.state === "off") return;
+		this.#input.push(typeof text === "string" ? new TextEncoder().encode(text) : text);
+		if (this.state === "running") this.#flushInput();
+		else if (this.state !== "starting") void this.resume().catch((e) => this.#emit("log", String(e)));
+	}
+
+	resize(cols: number, rows: number): void {
+		this.#worker?.postMessage({ t: "resize", cols, rows } satisfies ToVm);
+	}
+
+	/** Run a shell command as root. A compaction does not start while it runs. */
+	exec(script: string): Promise<{ stdout: string; stderr: string; exitCode: number | null }> {
+		return this.#call("exec", script);
+	}
+
+	/** Write everything that the guest has to its disks. */
+	sync(): Promise<boolean> {
+		return this.#call("sync");
+	}
+
+	/** Save the machine and hold it: running -> frozen. If it rejects, the guest runs on. */
+	freeze(): Promise<FreezeReport> {
+		return this.#serial(() => this.#freeze());
+	}
+
+	async #freeze(): Promise<FreezeReport> {
+		if (this.state !== "running") throw new Error(`the machine is ${this.state}`);
+		this.#set("freezing");
+		try {
+			const r = await this.#call<FreezeReport>("freeze");
+			this.#set("frozen");
+			return r;
+		} catch (e) {
+			this.#lastAt = Date.now();
+			if (this.#worker) this.#set("running");
+			this.#flushInput();
+			throw e;
+		}
+	}
+
+	/** Give the RAM of a frozen machine back: frozen -> suspended. */
+	release(): Promise<void> {
+		return this.#serial(() => this.#release());
+	}
+
+	async #release(): Promise<void> {
+		if (this.state !== "frozen") throw new Error(`the machine is ${this.state}`);
+		await this.#call("release");
+		this.#drop();
+		this.#set("suspended");
+	}
+
+	/** Let the guest run again: from RAM if it is frozen, from the file if it is suspended. */
+	resume(): Promise<void> {
+		if (this.state === "freezing") this.#worker?.postMessage({ t: "cancel" } satisfies ToVm);
+		return this.#serial(async () => {
+			if (this.state === "frozen") {
+				await this.#call("thaw");
+				this.#asleep = false;
+				this.#set("running");
+				this.#flushInput();
+			} else if (this.state === "suspended") await this.#start();
+		});
+	}
+
+	/** Save the machine and give all its RAM back. */
+	suspend(): Promise<FreezeReport> {
+		return this.#serial(async () => {
+			const r = await this.#freeze();
+			await this.#release();
+			return r;
+		});
+	}
+
+	/** Give back the memory that the guest does not use. */
+	compact(): Promise<Compaction> {
+		return this.#serial(async () => {
+			const s = await this.#call<VmStats>("stats"), t0 = performance.now();
+			const freeze = await this.#freeze();
+			await this.#release();
+			const boot = await this.#start();
+			// The file was read back before the release, so this is a fault of the disk or of the kernel.
+			if (boot.how !== "resumed") throw new Error("the machine did not resume and was booted again");
+			await this.#user;
+			const c: Compaction = { at: Date.now(), ms: performance.now() - t0, freeze, boot, before: s.peakUsed, after: freeze.pages * 4096 };
+			this.lastCompaction = c;
+			this.compactions++;
+			this.#emit("compaction", c);
+			return c;
+		});
+	}
+
+	/** Resolves when the guest's user space answers. */
+	get ready(): Promise<void> {
+		return this.#user;
+	}
+
+	async refresh(): Promise<MachineStats> {
+		const s = await this.#call<VmStats>("stats");
+		this.stats = { ...s, state: this.state, hostCacheBytes: s.image?.ramBytes ?? 0, lastCompaction: this.lastCompaction, compactions: this.compactions };
+		this.#emit("stats", this.stats);
+		return this.stats;
+	}
+
+	async #policyTick(): Promise<void> {
+		if (this.state !== "running") return;
+		const s = await this.refresh().catch(() => null);
+		if (!s || !this.policy || this.state !== "running") return;
+		const action = decide({
+			now: Date.now(), hidden: document.visibilityState === "hidden", hiddenSince: this.#hiddenSince, quietSince: s.quietSince ?? Infinity,
+			lastAt: this.#lastAt, held: s.peakUsed, needed: s.needed, sessions: s.sessions,
+		}, this.policy);
+		if (action === "none") return;
+		try {
+			if (action === "compact") return void await this.compact();
+			this.#asleep = true;
+			await this.suspend();
+			// The page came back during the save.
+			if (document.visibilityState !== "hidden") await this.resume();
+		} catch (e) {
+			this.#emit("log", `${action}: ${(e as Error).message}`);
+		}
+	}
+
+	/** End the machine without a word to the guest, as if its power went off. */
+	close(): void {
+		clearInterval(this.#timer);
+		document.removeEventListener("visibilitychange", this.#onVisibility);
+		this.#drop();
+		this.#net?.terminate();
+		this.#set("off");
+	}
+}

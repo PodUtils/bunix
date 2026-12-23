@@ -1,0 +1,17 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: 0BSD -->
+<meta charset="utf-8">
+<title>Export of the data disk, for the checks</title>
+<script type="module">
+// Posts each file of the disk's directory as it is on disk. No machine runs then.
+window.exportDisk = async (name) => {
+	let h = await navigator.storage.getDirectory();
+	for (const part of ["kwdisk", name]) h = await h.getDirectoryHandle(part);
+	let n = 0;
+	for await (const [file, f] of h.entries()) {
+		await fetch(`/up/${file}`, { method: "POST", body: await f.getFile() });
+		n++;
+	}
+	return n;
+};
+</script>

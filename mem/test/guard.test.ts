@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: 0BSD
+// The proof of the snapshot rule, by a model: a machine with a disk that has a
+// generation number, random crashes, and a check that a resume happens only
+// when the disk has exactly the contents that the machine had.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { Codec, PAGE } from "../src/codec.ts";
+import { readFull, writeFull, type SyncFile } from "../src/files.ts";
+import { snapshotMatches, type DiskState, type GuardedDisk, type SnapMeta } from "../src/guard.ts";
+import { SnapFile } from "../src/snapfile.ts";
+import { codecWasm, Crash, MemDir, rng } from "./util.ts";
+
+const wasm = codecWasm(), BLOCKS = 16, BLOCK = 512;
+
+/** The smallest disk that does the three duties of guard.ts. `lazy` breaks duty 1, for the counter-test. */
+class ModelDisk implements GuardedDisk {
+	gen = 0;
+	seq = 0;
+	sealed = true;
+	readonly data: SyncFile;
+	readonly head: SyncFile;
+	readonly lazy: boolean;
+	constructor(data: SyncFile, head: SyncFile, lazy: boolean) {
+		this.data = data;
+		this.head = head;
+		this.lazy = lazy;
+		const b = new Uint8Array(24);
+		for (const at of [0, 512]) {
+			if (!readFull(head, b, at)) continue;
+			const v = new DataView(b.buffer);
+			// seq, gen, and their sum as the check.
+			if (v.getUint32(8) === v.getUint32(0) + v.getUint32(4) + 77 && v.getUint32(0) > this.seq) [this.seq, this.gen] = [v.getUint32(0), v.getUint32(4)];
+		}
+	}
+	static async open(d: MemDir, lazy: boolean): Promise<ModelDisk> {
+		return new ModelDisk(await d.open("data", true), await d.open("head", true), lazy);
+	}
+	write(block: number, v: number): void {
+		if (this.sealed) {
+			this.gen++;
+			this.seq++;
+			const b = new Uint8Array(24), dv = new DataView(b.buffer);
+			dv.setUint32(0, this.seq);
+			dv.setUint32(4, this.gen);
+			dv.setUint32(8, this.seq + this.gen + 77);
+			writeFull(this.head, b, (this.seq & 1) * 512);
+			if (!this.lazy) this.head.flush();
+			this.sealed = false;
+		}
+		writeFull(this.data, new Uint8Array(BLOCK).fill(v), block * BLOCK);
+	}
+	flush(): void {
+		this.data.flush();
+	}
+	read(): string {
+		const b = new Uint8Array(BLOCKS * BLOCK);
+		readFull(this.data, b, 0);
+		return Buffer.from(b).toString("latin1");
+	}
+	snapshotState(): DiskState {
+		return { name: "model", identity: "model", gen: this.gen };
+	}
+	seal(): DiskState {
+		this.data.flush();
+		this.sealed = true;
+		return this.snapshotState();
+	}
+}
+
+const now = (disk: GuardedDisk) => ({ kernelId: "k", cpus: 1, memoryBytes: 4 * PAGE, disks: [disk] });
+
+/** Runs machines with crashes. Returns how many resumes there were, and how many were wrong. */
+async function run(seed: number, rounds: number, lazy: boolean): Promise<{ resumed: number; cold: number; wrong: number }> {
+	const r = rng(seed), d = new MemDir(r), n = { resumed: 0, cold: 0, wrong: 0 };
+	const codec = new Codec(wasm);
+	for (let i = 0; i < rounds; i++) {
+		const disk = await ModelDisk.open(d, lazy), snap = new SnapFile(await d.open("snap", true), codec);
+		// The guest's memory holds its view of the disk: the first bytes of each block.
+		let mem = new Uint8Array(4 * PAGE);
+		const m = snapshotMatches(snap, now(disk));
+		const loaded = m.ok && await snap.load(mem, 0).then(() => true, () => false);
+		const view = () => Buffer.from(mem.subarray(0, BLOCKS * BLOCK)).toString("latin1");
+		if (loaded) {
+			n.resumed++;
+			if (view() !== disk.read()) n.wrong++;
+		} else {
+			n.cold++;
+			mem = new Uint8Array(4 * PAGE);
+			mem.set(Buffer.from(disk.read(), "latin1"));
+		}
+		d.fuse = Math.floor(r() * 60);
+		try {
+			for (;;) {
+				const what = r();
+				if (what < 0.5) {
+					const b = Math.floor(r() * BLOCKS), v = Math.floor(r() * 256);
+					disk.write(b, v);
+					mem.fill(v, b * BLOCK, (b + 1) * BLOCK);
+				} else if (what < 0.6) disk.flush();
+				else if (what < 0.85) {
+					const state = disk.seal();
+					const meta: SnapMeta = { version: 1, kernelId: "k", cpus: 1, memoryBytes: mem.length, savedAt: 0, disks: [state], host: {} };
+					await snap.save(mem, undefined, meta);
+					// Frozen: thrown away here, or it runs on.
+					if (r() < 0.6) throw new Crash("released");
+				} else d.fuse -= 3;
+			}
+		} catch (e) {
+			if (!(e instanceof Crash)) throw e;
+		}
+		d.crash(r() < 0.4);
+	}
+	return n;
+}
+
+test("a resume never meets a disk that is newer than the snapshot", async () => {
+	const sum = { resumed: 0, cold: 0, wrong: 0 };
+	for (let seed = 0; seed < 60; seed++) {
+		const n = await run(seed, 150, false);
+		assert.equal(n.wrong, 0, `seed ${seed}`);
+		sum.resumed += n.resumed;
+		sum.cold += n.cold;
+	}
+	console.log(`# ${sum.resumed} resumes, ${sum.cold} cold boots, 0 wrong`);
+	assert.ok(sum.resumed > 1000 && sum.cold > 1000);
+});
+
+test("the model finds the fault of a disk that does not flush its generation", async () => {
+	let wrong = 0;
+	for (let seed = 0; seed < 60; seed++) wrong += (await run(seed, 150, true)).wrong;
+	console.log(`# ${wrong} wrong resumes with the fault`);
+	assert.ok(wrong > 0);
+});
+
+test("each part of the machine's identity counts", async () => {
+	const d = new MemDir(rng(1)), codec = new Codec(wasm), snap = new SnapFile(await d.open("snap", true), codec);
+	const disk = (o: Partial<DiskState> = {}): GuardedDisk => ({ snapshotState: () => ({ name: "d", identity: "a", gen: 4, stamp: "s", ...o }) });
+	assert.equal(snapshotMatches(snap, now(disk())).ok, false);
+	const meta: SnapMeta = { version: 1, kernelId: "k", cpus: 1, memoryBytes: 4 * PAGE, savedAt: 0, disks: [disk().snapshotState!()], host: {} };
+	await snap.save(new Uint8Array(4 * PAGE), undefined, meta);
+	const ok = now(disk());
+	assert.equal(snapshotMatches(snap, ok).ok, true);
+	for (const [o, why] of [
+		[{ kernelId: "k2" }, /kernel/], [{ cpus: 2 }, /CPU/], [{ memoryBytes: 8 * PAGE }, /memory/],
+		[{ disks: [] }, /disks/], [{ disks: [disk(), disk()] }, /disks/], [{ disks: [{}] }, /generation/],
+		[{ disks: [disk({ identity: "b" })] }, /another disk/], [{ disks: [disk({ gen: 5 })] }, /written after/],
+		[{ disks: [disk({ gen: 3 })] }, /written after/], [{ disks: [disk({ stamp: "t" })] }, /changed/],
+	] as const) {
+		const m = snapshotMatches(snap, { ...ok, ...o });
+		assert.ok(!m.ok && why.test(m.why), JSON.stringify([o, m]));
+	}
+});

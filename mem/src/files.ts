@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: 0BSD
+// Files with synchronous access handles in the origin private file system,
+// and the directory interface that the SDK's OpfsDisk uses.
+//
+// Chromium keeps the names of these files in a database that it does not
+// flush. So the code here makes a small set of files once and never deletes
+// or renames them while a machine runs.
+
+/** The part of FileSystemSyncAccessHandle that this project uses. */
+export interface SyncFile {
+	read(buf: Uint8Array, opts: { at: number }): number;
+	write(buf: Uint8Array, opts: { at: number }): number;
+	getSize(): number;
+	truncate(size: number): void;
+	flush(): void;
+	close(): void;
+}
+
+/** A directory of such files. */
+export interface FileDir {
+	list(): Promise<string[]>;
+	/** Rejects with an error whose name is DiskInUseError while another worker has the file. */
+	open(name: string, create: boolean): Promise<SyncFile>;
+	remove(name: string): Promise<void>;
+	size(name: string): Promise<number>;
+}
+
+export class DiskInUseError extends Error {
+	override name = "DiskInUseError";
+}
+
+interface FileHandle {
+	getFile(): Promise<File>;
+	createSyncAccessHandle(): Promise<SyncFile>;
+}
+interface DirHandle {
+	getDirectoryHandle(name: string, o?: { create?: boolean }): Promise<DirHandle>;
+	getFileHandle(name: string, o?: { create?: boolean }): Promise<FileHandle>;
+	removeEntry(name: string, o?: { recursive?: boolean }): Promise<void>;
+	keys(): AsyncIterable<string>;
+}
+
+/** The directory `path` (parts divided by "/") of the origin's file system; made if it is not there. */
+export async function opfsDir(path: string): Promise<FileDir> {
+	let h = await navigator.storage.getDirectory() as unknown as DirHandle;
+	for (const part of path.split("/")) h = await h.getDirectoryHandle(part, { create: true });
+	// The handles stay referenced: Chromium can lose a createSyncAccessHandle()
+	// call whose file handle was collected.
+	const handles = new Map<string, FileHandle>();
+	const get = async (name: string, create: boolean) => {
+		const known = handles.get(name) ?? await h.getFileHandle(name, { create });
+		handles.set(name, known);
+		return known;
+	};
+	return {
+		async list() {
+			const out: string[] = [];
+			for await (const n of h.keys()) out.push(n);
+			return out;
+		},
+		async open(name, create) {
+			const f = await get(name, create);
+			try {
+				return await f.createSyncAccessHandle();
+			} catch (e) {
+				if ((e as Error)?.name === "NotFoundError") handles.delete(name);
+				if ((e as Error)?.name === "NoModificationAllowedError") throw new DiskInUseError(`${path}/${name} is open in another worker`, { cause: e });
+				throw e;
+			}
+		},
+		async remove(name) {
+			handles.delete(name);
+			await h.removeEntry(name).catch((e: Error) => {
+				if (e?.name !== "NotFoundError") throw e;
+			});
+		},
+		async size(name) {
+			return (await (await get(name, false)).getFile()).size;
+		},
+	};
+}
+
+/**
+ * Open `name`, and wait while another worker still has it: a worker that
+ * ended gives its files back some time later.
+ */
+export async function openWait(dir: FileDir, name: string, waitMs = 5000): Promise<SyncFile> {
+	for (const end = performance.now() + waitMs; ;) {
+		try {
+			return await dir.open(name, true);
+		} catch (e) {
+			if ((e as Error)?.name !== "DiskInUseError" || performance.now() > end) throw e;
+			await new Promise((r) => setTimeout(r, 20));
+		}
+	}
+}
+
+/** Read exactly `buf.length` bytes, or return false (a short file). */
+export function readFull(f: SyncFile, buf: Uint8Array, at: number): boolean {
+	for (let n = 0; n < buf.length;) {
+		const k = f.read(n ? buf.subarray(n) : buf, { at: at + n });
+		if (k <= 0) return false;
+		n += k;
+	}
+	return true;
+}
+
+/** Write all of `buf`, or throw. */
+export function writeFull(f: SyncFile, buf: Uint8Array, at: number): void {
+	for (let n = 0; n < buf.length;) {
+		const k = f.write(n ? buf.subarray(n) : buf, { at: at + n });
+		if (k <= 0) throw new Error(`short write at ${at + n}`);
+		n += k;
+	}
+}

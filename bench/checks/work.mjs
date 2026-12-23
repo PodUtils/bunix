@@ -34,9 +34,10 @@ export async function work(c) {
 	});
 
 	const apt = `apt-get -qq -o Dir::Etc::sourcelist=${W}/repo.list -o Dir::Etc::sourceparts=/dev/null -o APT::Sandbox::User=root`;
-	await job("apt", `export DEBIAN_FRONTEND=noninteractive; ! command -v rg && ! command -v jq && ! command -v tmux && ! command -v sqlite3 && ${apt} update && ${apt} install -y jq ripgrep tmux sqlite3 >/dev/null 2>&1 && rg --version | head -n 1 && tmux -V && sqlite3 :memory: "select 6*7" && echo "{\\"a\\":[1,2]}" | jq -c .a`, {
-		check: (s) => /^ripgrep .*\ntmux .*\n42\n\[1,2\]\n$/.test(s),
-		clean: `${apt} purge -y jq ripgrep tmux sqlite3 >/dev/null 2>&1; ${apt} autoremove -y >/dev/null 2>&1`,
+	// Not tmux: the published image of the guest has it already.
+	await job("apt", `export DEBIAN_FRONTEND=noninteractive; ! command -v rg && ! command -v jq && ! command -v sqlite3 && ${apt} update && ${apt} install -y jq ripgrep sqlite3 >/dev/null 2>&1 && rg --version | head -n 1 && sqlite3 :memory: "select 6*7" && echo "{\\"a\\":[1,2]}" | jq -c .a`, {
+		check: (s) => /^ripgrep .*\n42\n\[1,2\]\n$/.test(s),
+		clean: `${apt} purge -y jq ripgrep sqlite3 >/dev/null 2>&1; ${apt} autoremove -y >/dev/null 2>&1`,
 	});
 
 	const id = "-c user.name=bench -c user.email=bench@example.invalid";

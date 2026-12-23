@@ -9,7 +9,7 @@
 //
 // Unit: seconds, for one job. For the editor: ms, for 95 of 100 keys.
 export const LIMITS = {
-	apt: { title: "apt: install 4 small tools", good: 10, usable: 30 },
+	apt: { title: "apt: install 3 small tools", good: 10, usable: 30 },
 	git: { title: "git: clone, change, commit, log", good: 10, usable: 30 },
 	build: { title: "zlib: configure, make, make test", good: 20, usable: 60 },
 	csv: { title: "python3: summary of a CSV file, 100,000 lines", good: 2, usable: 10 },

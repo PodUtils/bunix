@@ -267,11 +267,13 @@ export function guestNet(transport: Transport, options: GuestNetOptions = {}): G
 		state = link.state;
 	};
 	const stopWatch = transport.wake ? watchWake(() => transport.wake!()) : () => {};
+	const datagrams = new Set<() => void>();
 
 	return {
 		names,
 		connect(addr, ev) {
 			if (closed) return refused(ev, gone());
+			if (!shared.budget.free) return refused(ev, new NetError("EAGAIN", "all receive windows are in use"));
 			let to: ReturnType<Names["real"]>;
 			try {
 				to = names.real(addr.host);
@@ -295,6 +297,13 @@ export function guestNet(transport: Transport, options: GuestNetOptions = {}): G
 			} catch (error) {
 				return refuse(error as Error);
 			}
+			const cut = () => {
+				if (done) return;
+				done = true;
+				datagrams.delete(cut);
+				channel.reset();
+				ev.onClose(gone());
+			};
 			const channel = transport.open({ proto: "udp", host, port: addr.port }, 0, {
 				opened() {},
 				data: (bytes) => { if (!done) ev.onMessage(bytes); },
@@ -303,14 +312,17 @@ export function guestNet(transport: Transport, options: GuestNetOptions = {}): G
 				closed: (error) => {
 					if (done) return;
 					done = true;
+					datagrams.delete(cut);
 					ev.onClose(error);
 				},
 			});
+			if (!done) datagrams.add(cut);
 			return {
 				send: (data) => { if (!done) channel.send(data); },
 				close: () => {
 					if (done) return;
 					done = true;
+					datagrams.delete(cut);
 					channel.reset();
 				},
 			};
@@ -330,6 +342,7 @@ export function guestNet(transport: Transport, options: GuestNetOptions = {}): G
 			closed = true;
 			stopWatch();
 			for (const stream of shared.streams) stream.cut(gone());
+			for (const cut of datagrams) cut();
 			transport.close();
 		},
 	};

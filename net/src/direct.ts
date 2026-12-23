@@ -7,6 +7,7 @@
 // name (names.ts tells why). Port 80 of it is served here. When no source of the host answers, and for each other port,
 // the connection goes to the inner backend.
 
+import { Deadline } from "./deadline.ts";
 import { HEAD_MOST, headEnd, parseHead, type HttpRequest } from "./http.ts";
 import { addressFor } from "./names.ts";
 import { refused } from "./refuse.ts";
@@ -71,7 +72,18 @@ function sameFile({ response: a, at }: Got, b: Response): boolean {
 const packed = (path: string): boolean => PACKED.test(path.split("?", 1)[0]!);
 
 const text = new TextEncoder();
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+function delay(ms: number, signal: AbortSignal): Promise<void> {
+	return new Promise((resolve) => {
+		if (signal.aborted) return resolve();
+		const finish = () => {
+			clearTimeout(timer);
+			signal.removeEventListener("abort", finish);
+			resolve();
+		};
+		const timer = setTimeout(finish, ms);
+		signal.addEventListener("abort", finish);
+	});
+}
 
 class Source {
 	readonly base: string;
@@ -112,6 +124,8 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 	const direct: DirectStats = { requests: 0, bytes: 0, fallbacks: 0 };
 	/** Ends each connection that this module serves. */
 	const open = new Set<() => void>();
+	let closed = false;
+	const shut = () => new NetError("ECONNRESET", "the network is closed", "closed");
 	const byName = new Map<string, Host>(), byIp = new Map<string, Host>();
 	for (const [name, bases] of Object.entries(sources)) {
 		const host = { name, ip: addressFor(name, BASE, (a) => byIp.has(a)), sources: [bases].flat().map((b) => new Source(b)) };
@@ -122,17 +136,36 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 	/** A connection through the inner backend to the real address of `name`. */
 	function through(name: string, port: number, ev: NetConnectionEvents, first: Uint8Array[] = []): NetConnection {
 		let conn: NetConnection | null = null, dead = false, paused = false, ended = false;
+		const cut = () => stop(shut());
+		const deadline = new Deadline(20_000, () => stop(new NetError("ETIMEDOUT", "the lookup did not finish")));
+		const stop = (error?: Error) => {
+			if (dead) return;
+			dead = true;
+			first.length = 0;
+			deadline.clear();
+			open.delete(cut);
+			if (error) ev.onClose(error);
+		};
+		open.add(cut);
+		deadline.touch();
 		inner.lookup(name).then((addresses) => {
 			if (dead) return;
-			conn = inner.connect({ host: addresses[0]!, port }, ev);
+			if (!addresses[0]) throw new NetError("ENOTFOUND", "no address for the destination");
+			conn = inner.connect({ host: addresses[0], port }, ev);
+			deadline.clear();
+			open.delete(cut);
 			if (paused) conn.pause();
 			for (const bytes of first.splice(0)) conn.write(bytes);
 			if (ended) conn.end();
-		}, (error) => { if (!dead) ev.onClose(error as Error); });
+		}).catch((error) => stop(error instanceof Error ? error : new NetError("EAGAIN", "the lookup failed")));
 		return {
-			write(bytes) { if (conn) conn.write(bytes); else first.push(bytes); },
+			write(bytes) {
+				if (dead) return;
+				if (conn) conn.write(bytes);
+				else first.push(bytes);
+			},
 			end() { ended = true; conn?.end(); },
-			destroy() { dead = true; conn?.destroy(); },
+			destroy() { stop(); conn?.destroy(); },
 			pause() { paused = true; conn?.pause(); },
 			resume() { paused = false; conn?.resume(); },
 			get buffered() { return conn?.buffered ?? first.reduce((n, b) => n + b.length, 0); },
@@ -169,13 +202,21 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 		const jobs: Job[] = [];
 		queueMicrotask(() => { if (!dead) ev.onConnect(); });
 
-		const emit = (bytes: Uint8Array) => { if (!dead) ev.onData(bytes); };
-		const cut = () => finish(new NetError("ECONNRESET", "the network is closed", "closed"));
+		let reading: ReadableStreamDefaultReader<Uint8Array> | undefined;
+		const idle = new Deadline(300_000, () => finish(new NetError("ECONNRESET", "the web connection stopped making progress")));
+		const emit = (bytes: Uint8Array) => { if (!dead) { idle.touch(); ev.onData(bytes); } };
+		const cut = () => finish(shut());
 		open.add(cut);
+		idle.touch();
 		const stop = () => {
 			dead = true;
 			open.delete(cut);
+			idle.clear();
 			for (const job of [current, ...jobs]) job?.abort.abort();
+			void reading?.cancel().catch(() => {});
+			jobs.length = asked = 0;
+			input = new Uint8Array(0);
+			current = null;
 			wake?.();
 		};
 		const finish = (error: Error | null) => {
@@ -186,6 +227,7 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 		};
 		const splice = (from: Uint8Array[]) => {
 			direct.fallbacks++;
+			idle.clear();
 			open.delete(cut);
 			spliced = through(host.name, 80, ev, [...from, ...jobs.splice(0).map((j) => { j.abort.abort(); return j.raw; }), input]);
 			if (paused) spliced.pause();
@@ -276,7 +318,7 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 			const { request } = job;
 			let { response } = got, done = 0;
 			for (let tries = 0; ; tries++) {
-				const reader = response.body?.getReader();
+				const reader = reading = response.body?.getReader();
 				try {
 					while (reader) {
 						while (paused && !dead) await new Promise<void>((r) => { wake = r; });
@@ -308,14 +350,16 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 					if (!next) return dead ? null : broken;
 					response = next;
 				} finally {
-					if (dead) void reader?.cancel().catch(() => {});
+					reading = undefined;
+					reader?.releaseLock();
 				}
 			}
 		}
 
 		async function again(job: Job, first: Got, from: number, total: number): Promise<Response | null> {
 			for (let wait = 500; !dead && wait <= 16_000; wait *= 2) {
-				await sleep(wait);
+				await delay(wait, job.abort.signal);
+				if (dead) return null;
 				try {
 					// The last address behind a redirect: a new redirect could lead to another file.
 					const r = await doFetch(first.response.url || first.source.base + job.request.path, { signal: job.abort.signal, credentials: "omit", headers: { range: `bytes=${from}-` } });
@@ -333,6 +377,7 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 				if (spliced) return spliced.write(bytes);
 				// Until the first answer all bytes can still go to the real host, also those behind the last request that this serves.
 				if (dead || (last && answered)) return;
+				idle.touch();
 				const joined = new Uint8Array(input.length + bytes.length);
 				joined.set(input);
 				joined.set(bytes, input.length);
@@ -372,10 +417,12 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 	return {
 		direct,
 		lookup(name) {
+			if (closed) return Promise.reject(shut());
 			const host = byName.get(name.toLowerCase().replace(/\.$/, ""));
 			return host ? Promise.resolve([host.ip]) : inner.lookup(name);
 		},
 		connect(addr, ev) {
+			if (closed) return refused(ev, shut());
 			const host = byIp.get(addr.host);
 			if (!host && ours(addr.host)) return refused(ev, unknown(addr.host));
 			if (!host) return inner.connect(addr, ev);
@@ -383,13 +430,15 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 		},
 		...(innerUdp && {
 			udp(addr: Address, ev: Parameters<NonNullable<NetBackend["udp"]>>[1]) {
-				if (!ours(addr.host)) return innerUdp(addr, ev);
-				const refusal = refused(ev, byIp.has(addr.host) ? new NetError("ECONNREFUSED", "no UDP to this host", "no-udp") : unknown(addr.host));
+				if (!closed && !ours(addr.host)) return innerUdp(addr, ev);
+				const refusal = refused(ev, closed ? shut() : byIp.has(addr.host) ? new NetError("ECONNREFUSED", "no UDP to this host", "no-udp") : unknown(addr.host));
 				return { send() {}, close: () => refusal.destroy() };
 			},
 		}),
 		...(innerPing && { ping: (host: string, ms: number) => ours(host) ? Promise.resolve(byIp.has(host)) : innerPing(host, ms) }),
 		close() {
+			if (closed) return;
+			closed = true;
 			for (const cut of [...open]) cut();
 			inner.close?.();
 		},

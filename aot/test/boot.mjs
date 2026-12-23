@@ -9,7 +9,10 @@
 //
 // Each pack is a variant with the name of its directory.
 // A&B is a machine with both packs. V+aslr is the variant V with address randomisation. DIR+late starts the machine first and gives it the pack later (in Node
-// after 300 ms, in Chromium when it is compiled).
+// after 300 ms, in Chromium the download starts after createKernel returns).
+// --pack-counts records changes in the worker samples around each job.
+// The worker sends a sample every 500 ms. A short job can have no sample.
+// --pss records Linux browser process memory in MiB after the jobs.
 // --expect CODE: the kernel must leave each pack out for this reason.
 // --other FILE is another kernel for the variant "other" (Node, without packs).
 // --jobs is a file of lines `NAME<TAB>SHELL COMMAND`; each runs with
@@ -24,7 +27,8 @@ const lib = process.env.SYSTEM ? `${process.env.SYSTEM}/lib` : new URL("./host",
 const { Machine } = await import(`${lib}/machine.mjs`);
 
 const opt = { host: "node", runs: "1", mem: "512", cpus: "1" };
-for (const a = process.argv.slice(2); a.length;) { const k = a.shift().replace(/^--/, ""); opt[k] = ["first", "show", "cpu"].includes(k) ? true : a.shift(); }
+for (const a = process.argv.slice(2); a.length;) { const k = a.shift().replace(/^--/, ""); opt[k] = ["first", "show", "cpu", "pss", "pack-counts"].includes(k) ? true : a.shift(); }
+if (opt.pss && (opt.host !== "chromium" || process.platform !== "linux")) throw Error("--pss needs Chromium on Linux");
 const read = (f) => (f ? readFileSync(f, "utf8").trim() : "");
 if (!Number.isSafeInteger(Number(opt.runs)) || Number(opt.runs) < 1) throw Error("--runs must be a positive integer");
 const jobs = opt.jobs === undefined ? [] : readFileSync(opt.jobs, "utf8").split(/\r?\n/)
@@ -71,10 +75,15 @@ for (let i = 0; i < Number(opt.runs); i++) for (const v of i % 2 ? [...variants]
 	if (opt.cpu) row["cpu running"] = Math.round(user() - u0);
 	if (row.state !== "running") { bad++; console.log((await m.console()).slice(-2000)); }
 	for (const [name, cmd] of jobs) {
+		const before = opt["pack-counts"] && (await m.port.stats()).packs;
 		const u = user(), t = performance.now(), r = await m.sh(`set -eo pipefail\n${cmd}`, { timeout: 1800000 });
 		if (!r.ok) { bad++; console.log(`FAILED ${v} ${name}: exit ${r.code ?? r.signal}\n${r.err.slice(-600)}`); }
 		row[name] = Math.round(performance.now() - t);
 		if (opt.cpu) row[`cpu ${name}`] = Math.round(user() - u);
+		if (before) {
+			const after = (await m.port.stats()).packs;
+			(row.packCounts ??= {})[name] = { insns: after.insns - before.insns, entries: after.entries - before.entries };
+		}
 		const got = JSON.stringify([r.code, r.out, r.err]);
 		if (opt.show) console.log(`${name}: ${got.slice(0, 1500)}`);
 		if (!outs.has(name)) outs.set(name, got);
@@ -82,6 +91,7 @@ for (let i = 0; i < Number(opt.runs); i++) for (const v of i % 2 ? [...variants]
 		else row.same = (row.same ?? 0) + 1;
 	}
 	await sleep(600);
+	if (opt.pss) row.pssMiB = host.pss();
 	const s = await m.port.stats();
 	row.jitblocks = s.jit.compiled;
 	row.jit = s.jit;
@@ -101,8 +111,18 @@ for (let i = 0; i < Number(opt.runs); i++) for (const v of i % 2 ? [...variants]
 const median = (a) => { const s = [...a].sort((x, y) => x - y), n = s.length; return n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2; };
 const keys = ["login", "prompt", "running", ...jobs.map((j) => j[0]), ...(opt.cpu ? ["cpu running", ...jobs.map((j) => `cpu ${j[0]}`)] : [])];
 console.log(`\n| | ${variants.join(" | ")} |\n| --- |${" ---: |".repeat(variants.length)}`);
-for (const k of keys) console.log(`| ${k} | ${variants.map((v) => { const x = rows.filter((r) => r.v === v).map((r) => r[k]); return `${Math.round(median(x))} (${Math.min(...x)}-${Math.max(...x)})`; }).join(" | ")} |`);
-console.log(`\n${host.name}, ${cfg.cpus} CPU, ${cfg.mem} MiB, ms, median (range), ${bad} faults`);
+if (opt.pss) keys.push("pssMiB");
+for (const k of keys) {
+	const cells = variants.map((v) => {
+		const group = rows.filter((r) => r.v === v);
+		const values = group.map((r) => r[k]).filter(Number.isFinite);
+		if (!values.length) return "not measured";
+		const count = values.length === group.length ? "" : ` [${values.length}/${group.length}]`;
+		return `${Math.round(median(values))} (${Math.min(...values)}-${Math.max(...values)})${count}`;
+	});
+	console.log(`| ${k} | ${cells.join(" | ")} |`);
+}
+console.log(`\n${host.name}, ${cfg.cpus} CPU, ${cfg.mem} MiB, times in ms, median (range), ${bad} faults`);
 if (opt.json) writeFileSync(opt.json, `${JSON.stringify({ host: host.name, options: opt, rows }, null, 1)}\n`);
 await host.close();
 rmSync(cfg.workdir, { recursive: true, force: true });

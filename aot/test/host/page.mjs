@@ -8,7 +8,7 @@ import { promptClock } from "/prompt.mjs";
 
 const enc = new TextEncoder(), dec = new TextDecoder();
 let vm = null, text = "", out = new TextDecoder(), slot = null, ended = null, clock = null;
-let packMs = 0;
+let packMs = 0, packError = null;
 const log = [];
 
 async function diskDir(name, create = false) {
@@ -28,11 +28,18 @@ globalThis.host = {
 		const disks = [];
 		if (o.disk) disks.push({ kind: "data", template: "bundled", backend: "opfs", name: o.disk });
 		if (o.packages) disks.push({ kind: "http", url: "/packages.ext4", readOnly: true });
-		const t = performance.now();
-		const load = Promise.all((o.packUrls ?? []).map((u) => WebAssembly.compileStreaming(fetch(u))));
-		load.then(() => { packMs = performance.now() - t; });
+		packMs = 0;
+		packError = null;
+		async function loadPacks() {
+			const urls = o.packUrls ?? [];
+			if (!urls.length) return [];
+			const start = performance.now();
+			const packs = await Promise.all(urls.map((url) => WebAssembly.compileStreaming(fetch(url))));
+			packMs = performance.now() - start;
+			return packs;
+		}
 		vm = await sdk.createKernel({
-			jit: o.jit, packs: { packs: o.late ? [] : await load, record: o.record },
+			jit: o.jit, packs: { packs: o.late ? [] : await loadPacks(), record: o.record },
 			worker: true, kernel: "/unkernel.wasm", distro: { kind: "http", url: "/image.erofs", sha256: o.imageSha256 }, disks,
 			memoryMiB: o.mem, cpus: o.cpus, cmdline: o.cmdline, usb: o.usb ? true : undefined,
 			// No program of the tests needs a server: names resolve and the
@@ -43,7 +50,10 @@ globalThis.host = {
 			log: (...a) => { log.push(a.join(" ")); },
 			onOutput: (b) => { const s = out.decode(b, { stream: true }); text += s; clock.see(s); },
 		});
-		if (o.late) load.then((packs) => vm.addPacks(packs));
+		if (o.late && o.packUrls?.length) {
+			const machine = vm;
+			loadPacks().then((packs) => machine.addPacks(packs)).catch((error) => { packError = String(error); });
+		}
 		vm.exited.then((e) => { ended = e.kind ?? "exit"; });
 		return true;
 	},
@@ -54,7 +64,7 @@ globalThis.host = {
 	console: () => text,
 	marks: () => clock.at,
 	log: () => log,
-	stats: () => { const s = vm.stats(); return { packMs, jit: s.jit, packs: s.packs, compileMs: s.compileMs }; },
+	stats: () => { if (packError) throw Error(packError); const s = vm.stats(); return { packMs, jit: s.jit, packs: s.packs, compileMs: s.compileMs }; },
 	ended: () => ended,
 	write: (s) => vm.write(enc.encode(s)),
 	async kill() { vm.stop({ reason: "test: kill" }); await vm.exited; },

@@ -104,7 +104,15 @@ export async function chromiumHost(cfg) {
 			for (const todo = [child.pid]; todo.length;) {
 				const p = todo.pop();
 				todo.push(...(kids.get(p) ?? []));
-				kib += Number(/^Pss:\s+(\d+)/m.exec(readFileSync(`/proc/${p}/smaps_rollup`, "utf8"))[1]);
+				try {
+					const rollup = readFileSync(`/proc/${p}/smaps_rollup`, "utf8");
+					const match = /^Pss:\s+(\d+)/m.exec(rollup);
+					if (!match) throw new Error("Missing browser process PSS");
+					kib += Number(match[1]);
+				} catch (error) {
+					// A child can exit between the process list and the sample.
+					if (p === child.pid || !["ESRCH", "ENOENT"].includes(error.code)) throw error;
+				}
 			}
 			return Math.round(kib / 1024);
 		},

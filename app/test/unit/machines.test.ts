@@ -59,7 +59,7 @@ test("a browser that cannot read its files is not an empty browser", async () =>
 	await assert.rejects(m.needs(), /broken/);
 	// A record whose release is gone: nobody knows what it needs, so nothing may be removed.
 	const dir = new MemDir(), lost = new Machines(asRoot(dir)), rec = await lost.create({ release: (await release()).release, system: "test" });
-	dir.dirs.get("machines")!.dirs.get(rec.id)!.files.delete(`release-${rec.release}.json`);
+	dir.dirs.get("machines-2")!.dirs.get(rec.id)!.files.delete(`release-${rec.release}.json`);
 	await assert.rejects(lost.needs(), /missing/);
 	assert.deepEqual(await new Machines(asRoot(new MemDir())).list(), []);
 });
@@ -69,7 +69,7 @@ test("a record of a newer page is not read as an old one", async () => {
 	await m.save({ ...a, format: 2 as 1 });
 	await assert.rejects(m.list(), { code: "disk-unsupported" });
 	await m.sweep(free).catch(() => {});
-	assert.equal(d.dirs.get("machines")!.dirs.size, 1, "and it is not removed");
+	assert.equal(d.dirs.get("machines-2")!.dirs.size, 1, "and it is not removed");
 });
 
 test("a disk says which image it lies on, or that it is not ours", () => {
@@ -80,7 +80,7 @@ test("a disk says which image it lies on, or that it is not ours", () => {
 test("a cut at any write of a new release leaves the old one, or a trial that knows the way back", async () => {
 	for (const cut of ["release-", "machine.json"]) {
 		const d = new MemDir(), m = new Machines(asRoot(d)), one = await release(), two = await release({ kernel: "kernel 2" });
-		const a = await m.proven(await m.create({ release: one.release, system: "test" }), false, started), dir = d.dirs.get("machines")!.dirs.get(a.id)!, open = dir.getFileHandle.bind(dir);
+		const a = await m.proven(await m.create({ release: one.release, system: "test" }), false, started), dir = d.dirs.get("machines-2")!.dirs.get(a.id)!, open = dir.getFileHandle.bind(dir);
 		dir.getFileHandle = async (n, o) => {
 			if (o?.create && n.startsWith(cut)) throw Object.assign(new Error("full"), { name: "QuotaExceededError" });
 			return open(n, o);
@@ -102,13 +102,13 @@ test("a record that cannot be read does not hide the other machines", async () =
 });
 
 test("a record that a power cut emptied is not cut work, and a new machine never takes a place that is there", async () => {
-	const dir = new MemDir(), m = new Machines(asRoot(dir)), r = (await release()).release, a = await m.made(await m.create({ release: r, system: "test" })), files = dir.dirs.get("machines")!.dirs.get(a.id)!.files;
+	const dir = new MemDir(), m = new Machines(asRoot(dir)), r = (await release()).release, a = await m.made(await m.create({ release: r, system: "test" })), files = dir.dirs.get("machines-2")!.dirs.get(a.id)!.files;
 	files.set("machine.json", new Uint8Array(0));
 	const bad: string[] = [];
 	await m.create({ release: r, system: "test" });
 	await m.sweep(async (_, work) => work());
 	await assert.rejects(m.list((id) => bad.push(id)), { code: "disk-damaged" });
 	assert.deepEqual(bad, [a.id]);
-	assert.deepEqual([...dir.dirs.get("machines")!.dirs.keys()], [a.id], "only the machine that was never ready goes");
+	assert.deepEqual([...dir.dirs.get("machines-2")!.dirs.keys()], [a.id], "only the machine that was never ready goes");
 	await assert.rejects(m.create({ id: a.id, release: r, system: "test" }), { code: "state" });
 });

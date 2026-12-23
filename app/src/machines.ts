@@ -4,10 +4,12 @@
 // memory, the screen, the settings, the network address and the release that
 // it was made with.
 //
-//   machines/ID/machine.json    the record below
-//   machines/ID/release-HASH.json   a release that the record names
-//   machines/ID/disks/          disk/
-//   machines/ID/ram/            the saved memory, with the text of the terminal (mem/)
+//   machines-2/ID/machine.json    the record below
+//   machines-2/ID/release-HASH.json   a release that the record names
+//   machines-2/ID/disks/          disk/
+//   machines-2/ID/ram/            the saved memory, with the text of the terminal (mem/)
+//
+// Machines of the first public versions are in machines/ (versions.ts).
 //
 // The files are beside the disks, in their storage bucket (disk/, place.ts). A machine is there when
 // its record says "ready". A directory without such a record is work that was
@@ -48,7 +50,8 @@ const releaseFile = (d: Digest): string => `release-${d}.json`;
 type Dir = FileSystemDirectoryHandle;
 type Listed = Dir & { keys(): AsyncIterable<string> };
 
-const TOP = "machines";
+/** Also in disk/src/place.ts. */
+const TOP = "machines-2";
 export const diskRef = (id: MachineId): DiskRef => ({ machine: id });
 export const ramPath = (id: MachineId): string => `${TOP}/${id}/ram`;
 export const lockName = (id: MachineId): string => `${LOCKS}${id}`;

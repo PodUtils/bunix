@@ -15,8 +15,10 @@ export const CACHE = "bunix-parts";
 /** An import holds it with others, and a clean-up alone: so nothing goes between the look for a part and its use. */
 const LOCK = "bunix-content";
 export const BUCKET = "web-disk";
+/** Not c/: that one belongs to the first public versions of the page, whose clean-up removes what it does not know (versions.ts). */
+const IMAGES = "images";
 /** The chunk stores of the images, in the bucket: under the hash of the list of the chunks (Part.tree). */
-export const imageDir = (tree: Digest): string => `c/${tree}`;
+export const imageDir = (tree: Digest): string => `${IMAGES}/${tree}`;
 /** The directory of the kept chunks of an image. */
 export const placeOf = (p: Named): string => imageDir(p.tree ?? p.digest);
 
@@ -115,6 +117,11 @@ export class Content {
 	async #ask(url: URL, init?: RequestInit): Promise<Answer> {
 		const stop = new AbortController();
 		return { stop, r: await inTime(this.#fetch(url, { ...init, signal: stop.signal }), stop) };
+	}
+
+	/** Whether the site has this address now. */
+	async there(path: string): Promise<boolean> {
+		return this.#ask(new URL(path, this.page), { method: "HEAD", cache: "no-store" }).then(({ r }) => r.ok, () => false);
 	}
 
 	/** A file from one place. Its bytes are not checked here. */
@@ -253,7 +260,7 @@ export class Content {
 			await c.delete(k);
 			if (d) gone.add(d);
 		}
-		const dir = await (await this.#root()).getDirectoryHandle("c", { create: true });
+		const dir = await (await this.#root()).getDirectoryHandle(IMAGES, { create: true });
 		for await (const d of (dir as unknown as { keys(): AsyncIterable<string> }).keys()) {
 			if (needed.has(d)) continue;
 			// A store that is open stays: its machine runs in another tab.

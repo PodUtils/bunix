@@ -18,6 +18,7 @@ import { connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { UNSEEN } from "./checks/limits.mjs";
 import { compare, detectable, difference, median, quantile, random, ratio, selfNoise, signedRankTest } from "./lib/stats.mjs";
 import { now, run, sleep } from "./lib/host.mjs";
 import { Line } from "./lib/line.mjs";
@@ -145,6 +146,11 @@ async function unit() {
 			assert.match(text, /first \| 13\.0 \| 6\.50 \| 0\.50 \[0\.50, 0\.50\] lower/);
 			assert.match(text, /Mean of jobs that no pack was made from, fake-y \/ fake-x: 0\.50 /);
 			assert.match(report(jobs("git")), /No mean of jobs that no pack was made from: no pairs of unseen-git-later/);
+			// One target: each job still has its line, and there is no empty table.
+			const one = report(jobs("git").filter((r) => r.target.distro === "x"));
+			for (const { title } of Object.values(UNSEEN)) assert.ok(one.includes(`| ${title} |`), title);
+			assert.match(one, /FAILED/);
+			assert.doesNotMatch(one, /Real work/);
 		});
 		await test("a stub, an unknown check and a double name are refused", async () => {
 			await assert.rejects(go("fake-x", { checks: "durability" }), /is a stub/);
@@ -421,7 +427,10 @@ async function live(target, repeats = "7") {
 const [what, ...rest] = process.argv.slice(2);
 const PARTS = { unit, slowdisk, host };
 if (PARTS[what]) {
+	// These parts load the host as a timed run does.
+	const lock = what === "unit" ? null : await lockFile(process.env.BENCH_LOCK ?? join(WORK, "bench.lock"));
 	await PARTS[what]();
+	await lock?.release();
 	console.log(`selftest ${what}: ${passed} passed`);
 } else if (what === "live" && rest[0]) process.exitCode = await live(...rest);
 else {

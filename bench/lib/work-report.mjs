@@ -25,7 +25,7 @@ export function workTable(records, targets, natives, { collect, pairs, ratioText
 	const other = natives.length && host(natives[0]) !== host(records[0]);
 	const jobs = (set, list) => Object.entries(list).filter(([job]) => checks.has(`${set}-${job}-first`));
 	let md = "";
-	for (const t of targets) {
+	for (const t of jobs("work", LIMITS).length ? targets : []) {
 		md += `\n**Real work, ${t}.** Median [quartiles] n. "First" is the first time in a new boot, with cold files; the browser has its compiled code from an earlier visit. "Later" is the second time.`;
 		if (natives.length) md += ` The ratio is to native Linux${other ? ` on **another host** (${host(natives[0])}), so it is only a rough value` : " on this host"}; there, make uses all CPUs of the profile.`;
 		md += "\n\n| job | unit | first | later | first / native | later / native | verdict: first | verdict: later | limits: good, usable |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n";
@@ -44,6 +44,12 @@ export function workTable(records, targets, natives, { collect, pairs, ratioText
 	}
 	const [base, ...others] = targets;
 	const sets = [["work", LIMITS, "Real work"], ["unseen", UNSEEN, "Jobs that no pack was made from"]];
+	// A session of one target has nothing to compare, but its times must not get lost.
+	if (!others.length && jobs("unseen", UNSEEN).length) {
+		md += `\n**Jobs that no pack was made from, ${base}.** Seconds, median [quartiles] n.\n\n| job | first | later |\n| --- | --- | --- |\n`;
+		const cell = (x) => [x?.values.length ? `${num(median(x.values))} [${num(quantile(x.values, 0.25))}, ${num(quantile(x.values, 0.75))}] ${x.values.length}` : "", x?.failed && `**${x.failed} FAILED**`].filter(Boolean).join("; ") || "-";
+		for (const [job, l] of jobs("unseen", UNSEEN)) md += `| ${l.title} | ${TURNS.map((turn) => cell(checks.get(`unseen-${job}-${turn}`)?.by[base])).join(" | ")} |\n`;
+	}
 	for (const [set, list, title] of sets)
 		for (const t of others) {
 			const rows = jobs(set, list);

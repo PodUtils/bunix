@@ -119,10 +119,21 @@ async function measure(options, log = console.error) {
 	// The harness and its web server do not use the CPUs of the measured group.
 	if (profile.cpus && real) await keepAway(profile.cpus);
 	const targets = texts.map((t) => makeTarget(t, env));
-	for (const t of targets) {
-		await t.identify?.();
-		await t.prepare?.();
-	}
+	const lock = o.lock ?? process.env.BENCH_LOCK ?? join(WORK, "bench.lock");
+	const locked = async (f) => {
+		const held = await lockFile(lock);
+		try {
+			return await f(held.waitedMs);
+		} finally {
+			await held.release();
+		}
+	};
+	// Also the preparation holds the lock: it works as hard as a timed run.
+	for (const t of targets)
+		await locked(async () => {
+			await t.identify?.();
+			await t.prepare?.();
+		});
 
 	let quiet = null;
 	if (o["wait-quiet"]) {
@@ -131,18 +142,9 @@ async function measure(options, log = console.error) {
 		log(quiet ? "the host is quiet" : "the host did not become quiet: the results are marked as noisy");
 	}
 
-	const lock = o.lock ?? process.env.BENCH_LOCK ?? join(WORK, "bench.lock");
 	const common = {
 		schema: 1, session: started, profile: o.profile, limits: profile, quiet, repeats, stealMax: Number(o["steal-max"]),
 		harness: await gitState(), host: hostInfo(), chrome: env.chromeVersion,
-	};
-	const locked = async (f) => {
-		const held = await lockFile(lock);
-		try {
-			return await f(held.waitedMs);
-		} finally {
-			await held.release();
-		}
 	};
 	const given = o.references ?? (real ? process.env.BENCH_REFERENCES : undefined);
 	const references = given ? readReferences(given, targets) : await locked(() => nativeOutputs(targets, names, env, log));

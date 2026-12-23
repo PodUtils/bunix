@@ -76,10 +76,10 @@ async function main() {
 	const env = { work, profile: PROFILES[values.profile], chrome, chromeVersion: chrome && (await programVersion(chrome)), log: console.error, runDir: join(work, "run") };
 	const target = makeTarget(text, env);
 	await guard();
-	await target.identify?.();
-	await target.prepare?.();
 	const lock = await lockFile(process.env.BENCH_LOCK ?? join(work, "bench.lock"));
 	try {
+		await target.identify?.();
+		await target.prepare?.();
 		await target.openPrepared?.();
 		await target.boot();
 		for (const f of ["wrap.c", "profile.sh"]) {

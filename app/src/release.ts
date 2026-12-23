@@ -53,31 +53,15 @@ export type Ability =
 	| "memory";
 
 /**
- * What the page asks of a guest. The page knows no path, no unit, no user and
- * no device of a guest: the system gives a script for each operation, and
- * the page runs it with `shell` as the administrator. Exit 0: done.
+ * The one program of the guest that the page calls (guest-ops.ts). The page
+ * knows no other path, no unit, no user and no device of a guest. It comes
+ * from the description of the image (NAME.kwroot.json, `agent`).
  */
-export interface Contract {
-	version: 1;
-	/** The program that runs a script, which is its last argument. */
-	shell: string[];
-	ops: {
-		/** Prints three lines: the kernel, the count of processors, the memory in MiB. */
-		about: string;
-		/** Before each save. If it fails, the machine is not saved. */
-		before?: string;
-		/** After a save that the machine goes on from. It must not write to the disk. */
-		after?: string;
-		/** After a start from a saved machine in another page: the network is new. */
-		restored?: string;
-		/** Once in a copy of the golden machine: a new name and new keys. MAC has the new network address. */
-		identity?: string;
-		/** End as a real PC does. They return at once. */
-		off: string;
-		restart: string;
-	};
-	/** A script that stays and answers the lines m (memory), d (drop clean caches) and s (stopped programs): mem/, agent.ts. */
-	agent?: string;
+export interface GuestAgent {
+	path: string;
+	version: number;
+	/** The time limit of each operation in seconds. An operation that is not here is not there. */
+	limits: Record<string, number>;
 }
 
 /** What to start: a kernel, a base image, and what belongs to them. The user picks one by its title. */
@@ -103,7 +87,7 @@ export interface System {
 	desktop?: { part: Digest; module: string; memoryMiB: number } | null;
 	disks: DiskRole[];
 	abilities: Ability[];
-	contract: Contract;
+	agent: GuestAgent;
 	cmdline: string;
 	cpus: number;
 	memoryMiB: number;
@@ -161,14 +145,20 @@ export function part(r: Release, d: Digest): Named {
 /**
  * The next release of a machine: the new kernel and runtime with the image
  * that the machine has. The image under a machine never changes, because the
- * changes of the machine lie on it.
+ * changes of the machine lie on it. So all that belongs to the image stays
+ * too: the guest program, the command line, the disks, the desktop.
  */
 export function onImage(next: Release, old: Release, system: string): Release {
 	const n = next.systems[system], o = old.systems[system];
-	if (!n || !o || n.guest.cpu !== o.guest.cpu) return old;
+	if (!n || !o || n.guest.cpu !== o.guest.cpu || n.guest.page !== o.guest.page) return old;
 	if (n.image === o.image) return next;
-	const merged: System = { ...n, image: o.image, golden: null, packs: n.packs.filter((d) => o.packs.includes(d)), memoryMiB: n.memoryMiB };
-	return { ...next, title: `${next.title} on ${old.title}`, system, systems: { [system]: merged }, parts: { ...next.parts, [o.image]: old.parts[o.image]!, ...Object.fromEntries(merged.packs.map((d) => [d, next.parts[d]!])) } };
+	const merged: System = {
+		...o, kernel: n.kernel, variant: n.variant, runtime: n.runtime, protocol: n.protocol, restoreAbi: n.restoreAbi, packAbi: n.packAbi, golden: null,
+		// The packs of the old image. The page leaves out those that the new kernel cannot use.
+		packs: o.packs, abilities: o.abilities.filter((a) => n.abilities.includes(a)), memoryMiB: n.memoryMiB,
+	};
+	const parts = Object.fromEntries(partsOf(merged).map((d) => [d, next.parts[d] ?? old.parts[d]!]));
+	return { format: FORMAT, title: `${next.title} on ${old.title}`, system, systems: { [system]: merged }, parts };
 }
 
 export const base64Bytes = (s: string): Uint8Array<ArrayBuffer> => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));

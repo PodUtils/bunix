@@ -276,6 +276,9 @@ export class Vm {
 			if (ok?.ok) {
 				from(ok.meta, (dst, usedEnd) => src!.load(dst, usedEnd));
 				how = "source";
+				// The saved card has the address of the machine that was saved, and this one has its own.
+				const { devices } = restore!;
+				if (devices.network && cfg.mac) devices.network = { mac: [...unhex(cfg.mac)] };
 			} else if (ok) log(`the machine of the source is not used: ${ok.code} ${ok.detail}`);
 		}
 		// The image names the part that a boot reads. Fetch it at once, not read by read.

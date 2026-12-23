@@ -1,0 +1,663 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: podos <podos@localhost>
+Date: Wed, 23 Dec 2026 00:00:00 +0000
+Subject: [PATCH] js/core: the host side of packs
+
+createKernel({ packs }) takes packs, and addPacks() gives them to a kernel
+that runs, so that a page starts the machine first and never waits for a
+pack. stats().packs has the counters, and for each pack that was left out a
+code (index, abi, full, instance, host) and what differs. The host gives
+each pack its own page ids and table slots, so packs of different builds do
+not collide. kernelPackAbi() reads the ABI text from a kernel file, for the
+tool that makes a release. Without a pack all is as before.
+---
+ js/core/cpu.ts             |   9 +
+ js/core/instance.ts        |  22 +++
+ js/core/kernel.ts          |  10 +-
+ js/core/pack.ts            | 357 +++++++++++++++++++++++++++++++++++++
+ js/core/worker-host.ts     |   6 +
+ js/core/worker-protocol.ts |   4 +
+ js/core/worker-serve.ts    |   8 +
+ 7 files changed, 415 insertions(+), 1 deletion(-)
+ create mode 100644 js/core/pack.ts
+
+diff --git a/js/core/cpu.ts b/js/core/cpu.ts
+index 95fff32..b69fd78 100644
+--- a/js/core/cpu.ts
++++ b/js/core/cpu.ts
+@@ -23,6 +23,7 @@
+ 
+ import { DirectBlocks, type DirectDisk, type DirectReader, type DirectReadSpec } from "./block.ts";
+ import { ConsoleRing, type ConsoleBatch, type ConsoleFull } from "./console-ring.ts";
++import { PackHost, type PackOptions } from "./pack.ts";
+ import { JitHost } from "./jit.ts";
+ import { ERRNO, STACK_DROPPED, dropStack, never, stackDropped, yieldToEventLoop } from "./wasi.ts";
+ import { errorText } from "./output.ts";
+@@ -80,6 +81,8 @@ export interface CpuInit {
+ 	 */
+ 	resume?: boolean;
+ 	module: WebAssembly.Module;
++	/** Guest code translated ahead of time (pack.ts); only CPU 0 records. */
++	packs?: PackOptions;
+ 	/** The kernel's shared memory. */
+ 	memory: WebAssembly.Memory;
+ 	/** How many CPUs the kernel was offered (wasm_cpu_count). */
+@@ -327,11 +330,16 @@ export async function runCpu(init: CpuInit, port: CpuPort, hooks: CpuHooks = {})
+ 		enabled: init.jit, memory: () => memory, memory64: () => init.memory64, mirror: init.jitMirror,
+ 		log: (msg) => port.post({ t: "log", msg: `CPU ${cpu}: ${msg}` }),
+ 	});
++	const packs = new PackHost({
++		packs: init.packs?.packs, memory: () => memory, memory64: () => init.memory64,
++		log: (msg) => port.post({ t: "log", msg: `CPU ${cpu}: ${msg}` }),
++	});
+ 	const unkernel: Record<string, unknown> = {
+ 		wasm_init_flag: (): bigint => BigInt(init.initFlag),
+ 		wasm_cpu_count: (): number => init.cpus,
+ 		wasm_cpu_start: (): number => -38, // ENOSYS: only CPU 0 starts CPUs
+ 		...jit.imports(),
++		...packs.imports(),
+ 		// kwblk on this CPU: reads of F_ANY_CPU disks, served here; anything
+ 		// else goes back to the kernel, which hands it to CPU 0.
+ 		wasm_driver_block_submit: (req: bigint): number => blocks.submit(dv(), u8(), req, (msg) => port.post({ t: "log", msg: `CPU ${cpu}: ${msg}` })),
+@@ -391,6 +399,7 @@ export async function runCpu(init: CpuInit, port: CpuPort, hooks: CpuHooks = {})
+ 		return;
+ 	}
+ 	jit.attach(ex);
++	packs.attach(ex);
+ 	retFromFork = WebAssembly.promising(ex.ret_from_fork as (...args: unknown[]) => unknown) as typeof retFromFork;
+ 	const entry = WebAssembly.promising(ex[entryName] as (idle: bigint) => unknown);
+ 	let idle = init.idle;
+diff --git a/js/core/instance.ts b/js/core/instance.ts
+index 727f5f0..f06b2bf 100644
+--- a/js/core/instance.ts
++++ b/js/core/instance.ts
+@@ -8,6 +8,7 @@ import type { CpuBlocker, CpuEndpoint, CpuInit, CpuLimit } from "./cpu.ts";
+ import type { DisplayFrame, DisplayHost, DisplayMode, DisplayOption, DisplaySize, DisplayStats } from "./display.ts";
+ import type { Evdev, InputHost, InputState, InputStats } from "./input.ts";
+ import type { JitStats, KwemuStats } from "./jit.ts";
++import type { PackOptions, PackStats } from "./pack.ts";
+ import type { ProfileOptions, ProfileReport, SamplerHandle, SamplerInit } from "./profile.ts";
+ import type { SoundHost, SoundInOption, SoundInStats, SoundOption, SoundState, SoundStats } from "./sound.ts";
+ import { prepareCamera, type CameraFrameStore, type CameraFormat, type CameraOption, type CameraStats } from "./camera.ts";
+@@ -184,6 +185,12 @@ export interface CreateKernelOptions {
+ 	 * interpreter only.
+ 	 */
+ 	jit?: boolean;
++	/**
++	 * Guest programs translated to WebAssembly ahead of time (pack.ts),
++	 * which kwemu runs from the first instruction. Code that no pack has
++	 * runs as without them. For kernels with 32-bit memory.
++	 */
++	packs?: PackOptions;
+ 	/**
+ 	 * Guest address-space layout randomisation (ASLR): true appends
+ 	 * `kw.aslr=1` to the command line, which the bundled initramfs reads
+@@ -505,6 +512,8 @@ export interface InstanceStats extends KernelStats {
+ 	net?: NetStats;
+ 	/** JIT counters, of all CPUs together. */
+ 	jit: JitStats;
++	/** Pack counters of CPU 0. */
++	packs: PackStats;
+ 	/** With more than one CPU: the JIT counters per CPU (CPU 0 first). */
+ 	jitCpus?: JitStats[];
+ 	/** kwemu's counters, only from a -Dkwemu-stats kernel (`kernel/build.sh stats`); CPU 0's. */
+@@ -577,6 +586,12 @@ export interface KernelHandle {
+ 	readonly input: WritableStream<Uint8Array | string>;
+ 	/** Set the console window size; the guest's foreground process gets SIGWINCH. */
+ 	resize(cols: number, rows: number): void;
++	/**
++	 * Use these packs from now on (CreateKernelOptions.packs, but later): a
++	 * page starts the machine first and gives it the packs when they are
++	 * compiled. stats().packs says how many are in use, and why one is not.
++	 */
++	addPacks(packs: WebAssembly.Module[]): void;
+ 	/** Ask the guest to sync its file systems and disks; true once persistent disks have flushed. */
+ 	sync(opts?: { timeout?: number }): Promise<boolean>;
+ 	/** Stop the kernel now (no clean shutdown). Resolves with the exit. */
+@@ -1090,6 +1105,11 @@ export class KernelInstance implements KernelHandle {
+ 		this.kernel.setConsoleSize(cols, rows);
+ 	}
+ 
++	/** Use these packs from now on (see KernelHandle). */
++	addPacks(packs: WebAssembly.Module[]): void {
++		if (!this.kernel.result) this.kernel.packs.add(packs);
++	}
++
+ 	/**
+ 	 * Ask the guest to write back all file systems and flush its disks (the
+ 	 * sync IRQ), e.g. before a page goes away. Resolves true once the guest
+@@ -1147,6 +1167,7 @@ export class KernelInstance implements KernelHandle {
+ 			compileMs: this.#compileMs,
+ 			block: k.block.allStats(),
+ 			jit: k.jitStatsAll(),
++			packs: k.packs.snapshot(),
+ 			jitCpus: k.cpus > 1 ? k.jitStatsPerCpu() : undefined,
+ 			kwemu: k.jit.kwemuStats(),
+ 			kwemuCpus: k.cpus > 1 ? k.kwemuStatsPerCpu() : undefined,
+@@ -1395,6 +1416,7 @@ export async function bootLocalKernel(
+ 			memoryFallbackMiB: opts.memoryFallbackMiB ?? platform.defaultMemoryFallbackMiB,
+ 			memory64: opts.memory64,
+ 			jit: opts.jit,
++			packs: opts.packs,
+ 			cpus: opts.cpus,
+ 			spawnCpu: platform.spawnCpu,
+ 			whyNoCpus: platform.whyNoCpus,
+diff --git a/js/core/kernel.ts b/js/core/kernel.ts
+index 00b6763..b70c23a 100644
+--- a/js/core/kernel.ts
++++ b/js/core/kernel.ts
+@@ -39,6 +39,7 @@ import { DisplayHost, type DisplayMode, type DisplayOption } from "./display.ts"
+ import { InputHost, type InputState } from "./input.ts";
+ import { Profiler, profileOff, type ProfileOptions, type SamplerHandle, type SamplerInit } from "./profile.ts";
+ import { JIT_MIRROR_WORDS, JitHost, jitBufFromMirror, jitStatsFromMirror, sumJitStats, type JitStats, type KwemuStats } from "./jit.ts";
++import { PackHost, type PackOptions } from "./pack.ts";
+ import { SoundHost, type SoundInOption, type SoundOption } from "./sound.ts";
+ import { CameraHost, type CameraFrameStore, type CameraOption } from "./camera.ts";
+ import { ShmDevice } from "./shm.ts";
+@@ -241,6 +242,8 @@ export interface KernelConfig {
+ 	 * kernel built without the tier ignores it.
+ 	 */
+ 	jit?: boolean;
++	/** Guest code translated ahead of time (pack.ts). */
++	packs?: PackOptions;
+ 	/**
+ 	 * Resume this snapshot (snapshot()) instead of booting: same kernel
+ 	 * build, memory size and type, and as many CPUs (`cpus`, which an SMP
+@@ -391,6 +394,8 @@ export class Kernel {
+ 	block: BlockHost;
+ 	/** kwemu's JIT host (kw_host_jit_* imports); counters in jit.stats. */
+ 	jit: JitHost;
++	/** Its pack host (kw_host_pack_* imports). */
++	packs: PackHost;
+ 	netRx: Uint8Array[];
+ 	/** kwfb's host side: where the guest's pixels are, if anywhere. */
+ 	display: DisplayHost;
+@@ -553,6 +558,7 @@ export class Kernel {
+ 		// the other memory type. Another CPU's host has a JitHost of its own
+ 		// (cpu.ts), which mirrors its counters (jitMirrors).
+ 		this.jit = new JitHost({ enabled: opts.jit, memory: () => this.memory, memory64: () => this.memory64, log: this.log });
++		this.packs = new PackHost({ ...opts.packs, memory: () => this.memory, memory64: () => this.memory64, log: this.log });
+ 		this.netRx = [];
+ 		this.display = new DisplayHost({ enabled: opts.display, memory: () => this.memory, onChange: opts.onDisplay, log: this.log });
+ 		this.evdev = new InputHost({ enabled: !!opts.display, memory: () => this.memory, raise: () => this.raiseIrq(IRQ_INPUT), onChange: opts.onInput });
+@@ -723,7 +729,7 @@ export class Kernel {
+ 				epochMs: performance.timeOrigin - this.wasi.monoOffset, clock: this.sharedClock(),
+ 				// A restored kernel starts its CPUs only to resume them (__kw_resume).
+ 				resume: this.restored,
+-				jit: this.jit.stats.enabled, memory64: this.memory64, jitMirror,
++				jit: this.jit.stats.enabled, packs: this.opts.packs, memory64: this.memory64, jitMirror,
+ 				console: this.conRing!.buffer, consoleFull: this.conReader ? "post" : "wait",
+ 				blocks: this.block.directDisks(), blockCounters,
+ 			});
+@@ -1342,6 +1348,7 @@ export class Kernel {
+ 		Object.assign(unkernel, this.bluetooth.imports());
+ 		Object.assign(unkernel, this.usb.imports());
+ 		Object.assign(unkernel, this.jit.imports());
++		Object.assign(unkernel, this.packs.imports());
+ 
+ 		const imports: Record<string, Record<string, unknown>> = {
+ 			env: { memory: this.memory },
+@@ -1503,6 +1510,7 @@ export class Kernel {
+ 		// kwemu asks for the JIT in kw_cpu_init, early in _start (and in
+ 		// kw_host_reset after a restore).
+ 		this.jit.attach(ex);
++		this.packs.attach(ex);
+ 
+ 		// The kernel copies the initrd into memory it allocates (top-down);
+ 		// refuse to boot early if that cannot leave the kernel 32 MiB beside
+diff --git a/js/core/pack.ts b/js/core/pack.ts
+new file mode 100644
+index 0000000..16a1de0
+--- /dev/null
++++ b/js/core/pack.ts
+@@ -0,0 +1,357 @@
++// SPDX-License-Identifier: 0BSD
++// Host side of kwemu's packs (src/emu/pack.zig): guest functions that were
++// translated to wasm ahead of time. A pack is one wasm module. Its custom
++// section "kwemu.about" (JSON, PackAbout) says for which kernels it is, and
++// "kwemu.pack" is its index (aot/a64aot/module.py of podos).
++//
++// kwemu asks three questions (module "unkernel"):
++//
++//   kw_host_pack_init(desc) -> u32    connect the packs; 1: there are packs,
++//                                     2: none, but record a profile, 0: none
++//   kw_host_pack_page(h0, h1) -> i64  page id | page number << 32 for the
++//                                     hash of a code page, or -1
++//   kw_host_pack_entry(id, off) -> i64  table slot | entry << 32, or -1
++//
++// A pack has the layout of kwemu's state built in, so before a pack is
++// connected, its ABI text must be equal to that of the kernel. A pack that
++// does not fit is left out, and its code runs in kwemu's other tiers.
++//
++// All packs share one function table of their own: slots 1 to 4 are kwemu's
++// helpers, then the translated functions. The kernel's table gets only the
++// function `enter`. Any number of kernels can share the compiled modules;
++// each has its own instances.
++
++/** Versions of the descriptor, and of the index and the imports of a pack. */
++const DESC = 1, INDEX = 2;
++const NONE = -1n;
++/** Page ids that kwemu has; table slots of which it keeps 16 bits, after its own (0 to 15). */
++const MAX_PAGES = 8192;
++const MAX_SLOTS = 65536;
++const FIRST_SLOT = 16;
++/** Words of the descriptor: ABI, slot of `enter`, four helpers, addresses of the state, the counters and the ABI text. */
++const DESC_WORDS = 9;
++/** The start of an ABI text, also in a kernel file (kernelPackAbi). */
++const ABI_MARK = "kwpack=";
++
++/** What a pack says of itself. */
++export interface PackAbout {
++	/** Layout of the kernel's state that is built in, and the memory width. */
++	abi: string;
++	/** Short name of `abi` (packAbiId), for a manifest. */
++	id: string;
++	/** What the pack is for, such as "boot,shell". It does not decide whether it fits. */
++	workload: string;
++	/** Page ids and table slots that it needs. The host gives each pack its own ranges. */
++	pages: number;
++	slots: number;
++	/** Guest instructions translated. */
++	words: number;
++}
++
++/** Why a pack is not in use. */
++export interface PackError {
++	/**
++	 * index: no index, or one of another version; abi: made for another kernel, memory width or number of CPUs;
++	 * full: the earlier packs left too few page ids or table slots; instance: the engine refused it;
++	 * host: the kernel wants another host.
++	 */
++	code: "index" | "abi" | "full" | "instance" | "host";
++	/** Number of the pack, in the order they came. */
++	pack: number;
++	detail: string;
++}
++
++/** What ran, for `aot.py --profile`, for each page hash. */
++export interface PackProfile {
++	/** Recorded without packs and without the JIT: offset of a basic block, instructions that ran from there, and so on. */
++	counts?: Record<string, number[]>;
++	/** Entries that kwemu used (recorded with packs). */
++	entries?: Record<string, number[]>;
++}
++
++export interface PackStats {
++	/** Packs in use. */
++	active: number;
++	/** Pages of code that kwemu asked for, and those that a pack has. */
++	pages: number;
++	hits: number;
++	/** Entry points that kwemu asked for. */
++	lookups: number;
++	/** kwemu's counters: calls of translated code, guest instructions in it, how it came back (by exit code). */
++	entries: number;
++	insns: number;
++	exits: number[];
++	errors: PackError[];
++	/** What ran so far (PackOptions.record). */
++	profile?: PackProfile;
++}
++
++/** CreateKernelOptions.packs. */
++export interface PackOptions {
++	/** The packs (WebAssembly.compileStreaming keeps their machine code in a browser's cache). */
++	packs?: WebAssembly.Module[];
++	/** Keep what runs (stats().packs.profile). */
++	record?: boolean;
++}
++
++export interface PackHostOptions extends PackOptions {
++	memory: () => WebAssembly.Memory;
++	memory64?: () => boolean;
++	log?: (msg: string) => void;
++}
++
++interface Pack {
++	n: number;
++	module: WebAssembly.Module;
++	about: PackAbout;
++	/** Hash of a page -> page id in the pack | page number << 32. */
++	pages: Map<string, bigint>;
++	/** Sorted: page id in the pack << 12 | offset, slot in the pack, entry number. */
++	entries: Uint32Array;
++	active: boolean;
++	/** The ranges start here. */
++	page: number;
++	slot: number;
++}
++
++interface AnyTable {
++	readonly length: number | bigint;
++	get(index: number | bigint): unknown;
++	set(index: number | bigint, value: unknown): void;
++}
++
++class Refused extends Error {
++	readonly code: PackError["code"];
++	constructor(code: PackError["code"], detail: string) {
++		super(detail);
++		this.code = code;
++	}
++}
++
++const hex = (h: bigint): string => BigInt.asUintN(64, h).toString(16);
++
++/** The short name of an ABI text: FNV-1a, 64 bits. */
++export function packAbiId(text: string): string {
++	let h = 0xcbf29ce484222325n;
++	for (const b of new TextEncoder().encode(text)) h = BigInt.asUintN(64, (h ^ BigInt(b)) * 0x100000001b3n);
++	return h.toString(16).padStart(16, "0");
++}
++
++/** The ABI text of the packs that a kernel file takes (undefined: it has no pack tier), without a start of the kernel. */
++export function kernelPackAbi(file: Uint8Array, memory64 = false): string | undefined {
++	const mark = new TextEncoder().encode(ABI_MARK);
++	for (let i = file.indexOf(mark[0]!); i >= 0; i = file.indexOf(mark[0]!, i + 1)) {
++		if (!mark.every((b, k) => file[i + k] === b)) continue;
++		return `${new TextDecoder().decode(file.subarray(i, file.indexOf(0, i)))} mem=${memory64 ? 64 : 32}`;
++	}
++	return undefined;
++}
++
++/** What a pack says of itself; throws if the module is not a pack. */
++export function packAbout(module: WebAssembly.Module): PackAbout {
++	const raw = WebAssembly.Module.customSections(module, "kwemu.about")[0];
++	if (!raw) throw new Refused("index", "no section kwemu.about");
++	return JSON.parse(new TextDecoder().decode(raw)) as PackAbout;
++}
++
++/** The facts that differ, for a person who reads the log. */
++function difference(pack: string, kernel: string): string {
++	const a = new Set(pack.split(" ")), b = new Set(kernel.split(" "));
++	return `pack ${[...a].filter((x) => !b.has(x)).join(" ") || "-"}, kernel ${[...b].filter((x) => !a.has(x)).join(" ") || "-"}`;
++}
++
++export class PackHost {
++	readonly stats: PackStats = { active: 0, pages: 0, hits: 0, lookups: 0, entries: 0, insns: 0, exits: [], errors: [] };
++	#opts: PackHostOptions;
++	#packs: Pack[] = [];
++	#came = 0;
++	#kernel: AnyTable | undefined;
++	#table: WebAssembly.Table | undefined;
++	#nextPage = 0;
++	#nextSlot = FIRST_SLOT;
++	/** The descriptor and the ABI text of the running kernel. */
++	#desc: number[] | undefined;
++	#text = "";
++	/** Recording: page hash -> page id, and back; what ran on each. */
++	#ids = new Map<string, number>();
++	#names: string[] = [];
++	#seen = new Map<string, Set<number>>();
++	#counts: Float64Array[] = [];
++
++	constructor(opts: PackHostOptions) {
++		this.#opts = opts;
++		for (const m of opts.packs ?? []) this.#read(m);
++	}
++
++	#refuse(n: number, e: unknown, code: PackError["code"]): void {
++		const err: PackError = { code: e instanceof Refused ? e.code : code, pack: n, detail: e instanceof Error ? e.message : String(e) };
++		this.stats.errors.push(err);
++		this.#opts.log?.(`pack ${n} is left out (${err.code}): ${err.detail}`);
++	}
++
++	#read(module: WebAssembly.Module): void {
++		const n = this.#came++;
++		try {
++			const about = packAbout(module);
++			const raw = WebAssembly.Module.customSections(module, "kwemu.pack")[0];
++			if (!raw) throw new Refused("index", "no section kwemu.pack");
++			const d = new DataView(raw), u = (i: number) => d.getUint32(i, true);
++			if (u(0) !== 0x4b50574b || u(4) !== INDEX) throw new Refused("index", `version ${u(4)}, expected ${INDEX}`);
++			const count = u(12), pages = new Map<string, bigint>();
++			let at = 24;
++			for (let i = 0; i < count; i++, at += 24) {
++				const key = `${hex(d.getBigUint64(at, true))}-${hex(d.getBigUint64(at + 8, true))}`;
++				pages.set(key, BigInt(u(at + 16)) | BigInt(u(at + 20)) << 32n);
++			}
++			this.#packs.push({ n, module, about, pages, entries: new Uint32Array(raw, at, u(16) * 3), active: false, page: 0, slot: 0 });
++		} catch (e) {
++			this.#refuse(n, e, "index");
++		}
++	}
++
++	/** Bind to the kernel's function table; call after instantiation, before _start. */
++	attach(exports: WebAssembly.Exports): void {
++		const t = exports.__indirect_function_table;
++		this.#kernel = t instanceof WebAssembly.Table ? (t as unknown as AnyTable) : undefined;
++	}
++
++	/**
++	 * Packs that came after the start of the kernel: they are used from the
++	 * next instructions on. Call it only while the kernel waits in the host
++	 * (from any task of the event loop of its thread).
++	 */
++	add(modules: WebAssembly.Module[]): void {
++		for (const m of modules) this.#read(m);
++		if (this.#desc && this.#connect()) new Uint32Array(this.#opts.memory().buffer, this.#desc[6], 1)[0] = 3;
++	}
++
++	/** Connect the packs that fit and are not connected yet; whether there was one. */
++	#connect(): boolean {
++		const kernel = this.#kernel, desc = this.#desc!;
++		if (!kernel) return false;
++		const index = (n: number) => (typeof kernel.length === "bigint" ? BigInt(n) : n);
++		let any = false;
++		for (const p of this.#packs.filter((x) => !x.active)) {
++			try {
++				if (p.about.abi !== this.#text) throw new Refused("abi", difference(p.about.abi, this.#text));
++				const { pages, slots } = p.about, size = this.#nextSlot + slots;
++				if (this.#nextPage + pages > MAX_PAGES || size > MAX_SLOTS) throw new Refused("full", `${pages} pages and ${slots} slots, free are ${MAX_PAGES - this.#nextPage} and ${MAX_SLOTS - this.#nextSlot}`);
++				if (!this.#table) {
++					this.#table = new WebAssembly.Table({ element: "anyfunc", initial: size });
++					for (let i = 1; i <= 4; i++) this.#table.set(i, kernel.get(index(desc[i + 1]!)) as WebAssembly.ExportValue);
++				} else if (this.#table.length < size) this.#table.grow(size - this.#table.length);
++				const inst = new WebAssembly.Instance(p.module, { env: {
++					memory: this.#opts.memory(), __indirect_function_table: this.#table,
++					// Where its functions go in the table, and where its pages start in State.valid.
++					slots: this.#nextSlot, pages: 8 * this.#nextPage,
++				} });
++				if (!this.stats.active) kernel.set(index(desc[1]!), inst.exports.enter);
++				[p.page, p.slot] = [this.#nextPage, this.#nextSlot];
++				this.#nextPage += pages;
++				this.#nextSlot = size;
++				p.active = any = true;
++				this.stats.active++;
++			} catch (e) {
++				this.#refuse(p.n, e, "instance");
++			}
++		}
++		this.#packs = this.#packs.filter((p) => p.active);
++		return any;
++	}
++
++	#init(at: number): number {
++		const memory = this.#opts.memory(), record = this.#opts.record ? 2 : 0, wide = this.#opts.memory64?.() ?? false;
++		const desc = [...new Uint32Array(memory.buffer, at, DESC_WORDS)];
++		if (desc[0] !== DESC) {
++			this.#refuse(-1, `version ${desc[0]}, expected ${DESC}`, "host");
++			return 0;
++		}
++		// A copy: TextDecoder takes no shared memory.
++		const text = new TextDecoder().decode(new Uint8Array(memory.buffer, desc[8]!, 1024).slice());
++		this.#text = `${text.slice(0, text.indexOf("\0"))} mem=${wide ? 64 : 32}`;
++		this.#desc = desc;
++		this.#connect();
++		return this.stats.active ? 1 : record;
++	}
++
++	#page(h0: bigint, h1: bigint): bigint {
++		this.stats.pages++;
++		const key = `${hex(h0)}-${hex(h1)}`;
++		let r: bigint | undefined;
++		if (this.stats.active) {
++			for (const p of this.#packs) {
++				const local = p.pages.get(key);
++				if (local === undefined) continue;
++				r = local + BigInt(p.page);
++				break;
++			}
++		} else {
++			let id = this.#ids.get(key);
++			if (id === undefined && this.#ids.size < MAX_PAGES) this.#ids.set(key, (id = this.#ids.size));
++			if (id !== undefined) r = BigInt(id);
++		}
++		if (r === undefined) return NONE;
++		this.stats.hits++;
++		if (this.#opts.record) this.#names[Number(r & 0xffffffffn)] = key;
++		return r;
++	}
++
++	#entry(id: number, off: number): bigint {
++		this.stats.lookups++;
++		if (!this.stats.active) {
++			// The kernel saw a host that records: a count, not a question.
++			const c = (this.#counts[id] ??= new Float64Array(1024));
++			c[(off & 4095) >> 2]! += off >>> 12;
++			return NONE;
++		}
++		const p = this.#packs.find(({ page, about }) => id >= page && id < page + about.pages);
++		if (!p) return NONE;
++		const { entries } = p, key = (id - p.page << 12 | off) >>> 0;
++		let lo = 0, hi = entries.length / 3;
++		while (lo < hi) {
++			const m = (lo + hi) >> 1;
++			if (entries[3 * m]! < key) lo = m + 1;
++			else hi = m;
++		}
++		if (entries[3 * lo] !== key) return NONE;
++		if (this.#opts.record) {
++			const name = this.#names[id]!;
++			if (!this.#seen.has(name)) this.#seen.set(name, new Set());
++			this.#seen.get(name)!.add(off);
++		}
++		return BigInt(p.slot + entries[3 * lo + 1]!) | BigInt(entries[3 * lo + 2]!) << 32n;
++	}
++
++	imports(): Record<string, (...a: never[]) => unknown> {
++		return {
++			kw_host_pack_init: (desc: number | bigint) => this.#init(Number(desc)),
++			kw_host_pack_page: (h0: bigint, h1: bigint) => this.#page(h0, h1),
++			kw_host_pack_entry: (id: number, off: number) => this.#entry(id, off),
++		};
++	}
++
++	/** A copy of the counters, with the profile. */
++	snapshot(): PackStats {
++		const s = { ...this.stats, errors: [...this.stats.errors], profile: this.#profile() };
++		if (this.stats.active) {
++			const d = new DataView(this.#opts.memory().buffer, this.#desc![7], 56);
++			s.entries = Number(d.getBigUint64(0, true));
++			s.insns = Number(d.getBigUint64(8, true));
++			s.exits = [0, 1, 2, 3, 4, 5].map((i) => d.getUint32(32 + 4 * i, true));
++		}
++		return s;
++	}
++
++	/** What ran since the start, or undefined without `record`. */
++	#profile(): PackProfile | undefined {
++		if (!this.#opts.record) return undefined;
++		if (this.stats.active) return { entries: Object.fromEntries([...this.#seen].map(([k, v]) => [k, [...v].sort((a, b) => a - b)])) };
++		const counts: Record<string, number[]> = {};
++		this.#counts.forEach((c, id) => {
++			const v: number[] = [];
++			c.forEach((n, i) => n && v.push(4 * i, n));
++			counts[this.#names[id]!] = v;
++		});
++		return { counts };
++	}
++}
+diff --git a/js/core/worker-host.ts b/js/core/worker-host.ts
+index afd5162..2a222d6 100644
+--- a/js/core/worker-host.ts
++++ b/js/core/worker-host.ts
+@@ -783,6 +783,11 @@ export class WorkerKernel implements KernelHandle {
+ 		if (typeof this.#displayOpt === "function") this.#sendDisplaySize(false);
+ 	}
+ 
++	/** Use these packs from now on. */
++	addPacks(packs: WebAssembly.Module[]): void {
++		if (!this.#result) this.#endpoint.post({ t: "packs", packs });
++	}
++
+ 	/**
+ 	 * See KernelHandle.updateDisplaySize(): a `display` function is asked
+ 	 * here (inline the kernel calls it itself when it needs a size; the
+@@ -1325,6 +1330,7 @@ export async function createKernelInWorker(platform: Platform, opts: CreateKerne
+ 			zram: opts.zram,
+ 			zswap: opts.zswap,
+ 			jit: opts.jit,
++			packs: opts.packs,
+ 			aslr: opts.aslr,
+ 			codeCacheMiB: opts.codeCacheMiB,
+ 			cpus: opts.cpus,
+diff --git a/js/core/worker-protocol.ts b/js/core/worker-protocol.ts
+index 07cedc7..f841bc7 100644
+--- a/js/core/worker-protocol.ts
++++ b/js/core/worker-protocol.ts
+@@ -27,6 +27,7 @@ import type { ExitKind } from "./kernel.ts";
+ import type { FetchInit } from "./load.ts";
+ import type { BootProgress, InstanceStats } from "./instance.ts";
+ import type { KernelSnapshot } from "./snapshot.ts";
++import type { PackOptions } from "./pack.ts";
+ import type { ProfileOptions, ProfileReport } from "./profile.ts";
+ 
+ /**
+@@ -52,6 +53,8 @@ export interface WorkerBootSpec {
+ 	zram?: boolean | number;
+ 	zswap?: boolean | number;
+ 	jit?: boolean;
++	/** CreateKernelOptions.packs. */
++	packs?: PackOptions;
+ 	/** CreateKernelOptions.aslr: `kw.aslr=1` on the command line. */
+ 	aslr?: boolean;
+ 	/** CreateKernelOptions.codeCacheMiB: `kw.cache=` on the command line. */
+@@ -169,6 +172,7 @@ export type ToWorker =
+ 	| { t: "boot"; spec: WorkerBootSpec }
+ 	| { t: "input"; data: Uint8Array | string }
+ 	| { t: "resize"; cols: number; rows: number }
++	| { t: "packs"; packs: WebAssembly.Module[] }
+ 	| { t: "sync"; id: number; timeout?: number }
+ 	| { t: "stop"; code?: number; reason?: string }
+ 	/** The owner's AbortSignal fired during the boot: abort it (no effect once booted). */
+diff --git a/js/core/worker-serve.ts b/js/core/worker-serve.ts
+index 2e1f222..90442b0 100644
+--- a/js/core/worker-serve.ts
++++ b/js/core/worker-serve.ts
+@@ -234,6 +234,8 @@ function cloneableExit(res: ExitResult): WorkerExit {
+ /** Serve one kernel over `port`, for as long as the worker lives. */
+ export function serveKernel(port: WorkerPort, options: ServeKernelOptions = {}): void {
+ 	let instance: KernelInstance | undefined;
++	/** Packs that came before the kernel had started. */
++	const earlyPacks: WebAssembly.Module[] = [];
+ 	let tunnel: RemoteTunnel | undefined;
+ 	let booting = false;
+ 	const abort = new AbortController();
+@@ -458,6 +460,7 @@ export function serveKernel(port: WorkerPort, options: ServeKernelOptions = {}):
+ 				zram: spec.zram,
+ 				zswap: spec.zswap,
+ 				jit: spec.jit,
++				packs: spec.packs,
+ 				aslr: spec.aslr,
+ 				codeCacheMiB: spec.codeCacheMiB,
+ 				cpus: spec.cpus,
+@@ -501,6 +504,7 @@ export function serveKernel(port: WorkerPort, options: ServeKernelOptions = {}):
+ 		// aborted while the kernel instantiated still loads the snapshot (Kernel.boot()).
+ 		if (restore) restore.memory = new Uint8Array(0);
+ 		instance = vm;
++		if (earlyPacks.length) vm.addPacks(earlyPacks);
+ 		// The owner ends CPU 0's user code when it has written to the shared transport (worker-shared.ts, #ring()).
+ 		// Only on SMP (more than one CPU): a UP kernel takes no IPI bits, even on a shared memory.
+ 		const kernelMemory = vm.kernel.memory.buffer;
+@@ -611,6 +615,10 @@ export function serveKernel(port: WorkerPort, options: ServeKernelOptions = {}):
+ 		case "resize":
+ 			instance?.resize(msg.cols, msg.rows);
+ 			break;
++		case "packs":
++			if (instance) instance.addPacks(msg.packs);
++			else earlyPacks.push(...msg.packs);
++			break;
+ 		case "sync":
+ 			if (instance) {
+ 				const { id } = msg;

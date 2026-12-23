@@ -162,9 +162,10 @@ export class Machine extends EventTarget {
 		return this.#opts.makeWorker?.(url, name) ?? new Worker(url, { type: "module", name });
 	}
 
-	/** Translated code that arrived. The next worker of this machine uses it. */
+	/** Translated code that arrived. The guest uses it from now on, also in the next workers. */
 	addPacks(packs: WebAssembly.Module[]): void {
 		this.#cfg.packs = [...(this.#cfg.packs ?? []), ...packs];
+		if (this.#worker) void this.ask("packs", packs).catch((e) => this.#emit("log", String(e)));
 	}
 
 	#set(s: State): void {

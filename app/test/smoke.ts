@@ -24,7 +24,7 @@ try {
 	const t1 = Date.now();
 	r = await t.waitRunning();
 	await t.waitText(PROMPT);
-	console.log(`second visit: ${r.how} (${r.why}), ${Math.round(r.readyMs)} ms to the machine, ${Date.now() - t1} ms to the prompt, ${(s.bytes / 1e6).toFixed(1)} MB`);
+	console.log(`second visit: ${r.how} (${r.why?.code}), ${Math.round(r.readyMs)} ms to the machine, ${Date.now() - t1} ms to the prompt, ${(s.bytes / 1e6).toFixed(1)} MB`);
 	console.log((await t.report()).log.join("\n"));
 } catch (e) {
 	console.log(e);

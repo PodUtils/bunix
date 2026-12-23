@@ -5,7 +5,7 @@
 import { DiskControl } from "../../disk/src/control.ts";
 import type { App } from "./main.ts";
 import type { Session } from "./session.ts";
-import { codeOf, faultOf, type Code } from "../../mem/src/codes.ts";
+import { faultOf, type Code } from "../../mem/src/codes.ts";
 import { Claim } from "./claim.ts";
 import type { Head, SaveOrder } from "./envelope.ts";
 import { newId } from "../../disk/src/machine.ts";
@@ -82,7 +82,7 @@ export class Menu {
 		const title = part(r, p.image).title ?? "Debian";
 		el("more-about").textContent = [
 			`${title}, ${session?.memoryMiB ?? p.memoryMiB} MB of memory at most`, ...(s ? [`${size(s.dataBytes)} of changes on the drive`] : []),
-			...(record?.started ? [`Linux ${record.started.kernel}`] : []),
+			...(record?.started?.kernel ? [`Linux ${record.started.kernel}`] : []),
 		].join(", ") + (s?.offline ? ". It also starts without internet." : ".");
 		dialog("d-more").showModal();
 	}

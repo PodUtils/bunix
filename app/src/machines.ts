@@ -40,7 +40,7 @@ export interface MachineRecord {
 	/** The size of memory that the user asked for; null: that of the system. */
 	memoryMiB: number | null;
 	/** What really started, from the guest itself. */
-	started: { at: number; kernel: string; cpus: number; memoryMiB: number } | null;
+	started: { at: number; kernel: string | null; cpus: number | null; memoryMiB: number | null } | null;
 }
 
 type Which = "release" | "previous";
@@ -74,6 +74,8 @@ export function imageOf(text: string): Digest | null {
 const missing = (e: unknown) => (e as Error)?.name === "NotFoundError";
 
 export class Machines {
+	/** Called for each machine that goes away, before its files do. */
+	onRemove: (id: MachineId) => Promise<void> = async () => {};
 	#root: () => Promise<Dir>;
 	#now: () => number;
 
@@ -194,6 +196,7 @@ export class Machines {
 		const top = await (await this.#root()).getDirectoryHandle(TOP, { create: true });
 		try {
 			await (await top.getDirectoryHandle(id)).removeEntry("machine.json").catch((e) => { if (!missing(e)) throw e; });
+			await this.onRemove(id);
 			await top.removeEntry(id, { recursive: true });
 		} catch (e) {
 			if (!missing(e)) throw e;

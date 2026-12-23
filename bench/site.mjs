@@ -48,7 +48,7 @@ let QUIET_MS = 40_000;
 const LISTEN = `{ const say = EventTarget.prototype.dispatchEvent; globalThis.siteLog = [];
 EventTarget.prototype.dispatchEvent = function (e) {
 	if (e.type === "log" && siteLog.length < 200) siteLog.push(Math.round(performance.now()) + " " + e.detail);
-	if (e.type === "step" && e.detail === "ready") siteLog.push(Math.round(performance.now()) + " ready: " + this.how + ", " + (this.why ?? "") + ", " + Math.round(this.readyMs) + " ms");
+	if (e.type === "step" && e.detail === "ready") siteLog.push(Math.round(performance.now()) + " ready: " + this.how + ", " + (this.why?.code ? this.why.code + " " + (this.why.detail ?? "") : this.why ?? "") + ", " + Math.round(this.readyMs) + " ms");
 	return say.call(this, e);
 }; }`;
 

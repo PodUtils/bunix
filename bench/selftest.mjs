@@ -262,8 +262,8 @@ async function throughLine(options) {
 async function host() {
 	await test("the network line: 40 ms for a round trip, 20 Mbit/s, and each byte is counted", async () => {
 		const r = await throughLine({ mbit: 20, rttMs: 40 });
-		assert.ok(r.connected >= 39 && r.connected < 60, `connected in ${r.connected} ms`);
-		assert.ok(r.trip >= 39 && r.trip < 58, `round trip ${r.trip} ms`);
+		assert.ok(r.connected >= 39 && r.connected < 50, `connected in ${r.connected} ms`);
+		assert.ok(r.trip >= 39 && r.trip < 45, `round trip ${r.trip} ms`);
 		assert.ok(r.load > 2000 && r.load < 2150, `5 MB in ${r.load} ms, not about 2040`);
 		assert.equal(r.bytes, 0);
 		assert.equal(r.up, 100_000);
@@ -328,13 +328,13 @@ async function host() {
 	});
 	if (process.platform === "win32") {
 		await test("the controls of the stress profiles do what they say", async () => {
-			const spin = "const out = []; for (let k = 0; k < 5; k++) { const t = performance.now(); let x = 1; for (let i = 0; i < 2e8; i++) x = (x * 31 + i) | 0; out.push(performance.now() - t + x * 0); } require('fs').writeFileSync(process.argv[1], out.sort((a, b) => a - b)[2] + ''); setTimeout(() => {}, 20000)";
+			const spin = "const out = []; for (let k = 0; k < 8; k++) { const t = performance.now(); let x = 1; for (let i = 0; i < 2e8; i++) x = (x * 31 + i) | 0; out.push(performance.now() - t + x * 0); } require('fs').writeFileSync(process.argv[1], out.reduce((a, b) => a + b, 0) + ''); setTimeout(() => {}, 20000)";
 			const loop = async (profile) => {
 				const file = join(dir, "spin");
 				rmSync(file, { force: true });
 				const g = new Group({ cpus: [0, 2], ...profile });
 				await g.start([process.execPath, "-e", spin, file], { stdio: ["ignore", "ignore", "inherit"] });
-				for (let i = 0; i < 400 && !existsSync(file); i++) await sleep(50);
+				for (let i = 0; i < 800 && !existsSync(file); i++) await sleep(50);
 				await sleep(50);
 				const limits = await g.limits();
 				await g.stop(0);
@@ -343,7 +343,7 @@ async function host() {
 			await keepAway([0, 2]); // as in a session: the helper must work all the same
 			const free = await loop({});
 			const slow = await loop({ slow: 0.6 });
-			const rate = await loop({ cpuRate: 0.5 });
+			const rate = await loop({ cpuRate: 0.5 }); // one second of it can be 1.6 to 2.3 times
 			console.log(`      a fixed loop: ${free.ms.toFixed(0)} ms; with slow 0.6 ${(slow.ms / free.ms).toFixed(2)} times; with half a CPU ${(rate.ms / free.ms).toFixed(2)} times`);
 			assert.ok(slow.ms / free.ms > 2.25 && slow.ms / free.ms < 2.9);
 			assert.ok(rate.ms / free.ms > 1.7 && rate.ms / free.ms < 2.4);
@@ -354,10 +354,12 @@ async function host() {
 			const g = new Group({ cpus: [0, 2], commitMax: "512M" });
 			await g.start([process.execPath, "-e", eat, file], { stdio: ["ignore", "ignore", "ignore"] });
 			for (let i = 0; i < 100 && !existsSync(file) && g.child.exitCode === null; i++) await sleep(50);
-			const { peak } = await g.usage();
+			const { peak, commit } = await g.usage();
 			assert.equal((await g.limits()).commitMax, 512 * 2 ** 20);
 			await g.stop(0);
-			assert.ok(peak > 300 * 2 ** 20 && peak <= 512 * 2 ** 20, `peak ${peak / 2 ** 20} MiB`);
+			assert.ok(commit <= 512 * 2 ** 20, `commit ${commit / 2 ** 20} MiB`);
+			// Windows adds the request that it refused, here 32 MiB, to the peak.
+			assert.ok(peak > 300 * 2 ** 20 && peak <= (512 + 32) * 2 ** 20, `peak ${peak / 2 ** 20} MiB`);
 			if (existsSync(file)) assert.ok(Number(readFileSync(file, "utf8")) < 16);
 		});
 	}

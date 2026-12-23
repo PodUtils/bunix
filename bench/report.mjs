@@ -143,7 +143,7 @@ function memoryTable(records, targets) {
 			mib(whole.map((r) => r.end.peak)), mib(group.map((g) => g.swapPeak ?? NaN).filter(Number.isFinite)),
 			group.length ? String(Math.max(...group.map((g) => g.events?.oom_kill ?? 0))) : "-"]);
 	}
-	if (windows) return `\n**Memory of all processes, MiB (medians).** Private working set (in RAM), then private commit.\n\n${head(["target", "blank browser", "at the prompt", "after the checks", "commit: blank", "commit: prompt", "commit: after the checks", "commit: highest"])}${windows}`;
+	if (windows) return `\n**Memory of all processes, MiB (medians).** Private working set (in RAM), then private commit. Where the profile limits the commit, a request that was refused counts in the highest commit.\n\n${head(["target", "blank browser", "at the prompt", "after the checks", "commit: blank", "commit: prompt", "commit: after the checks", "commit: highest"])}${windows}`;
 	return md && `\n**Memory of all processes, MiB (medians).** Anonymous and shared memory (PSS) with the swapped pages, without pages of files. The peak is that of the control group, with its page cache.\n\n${head(["target", "blank browser", "at the prompt", "after the checks", "peak of the group", "peak of its swap", "OOM kills (most)"])}${md}`;
 }
 

@@ -18,9 +18,22 @@ const PART = 16 * 1024;
 /** Bytes that may wait in the queue of one connection before its source stops. */
 const WAIT = 256 * 1024;
 
+/**
+ * Call f at this time. A timer of Windows is late by up to 16 ms, and a round
+ * trip has two of them, so 40 ms were 40 to 62 ms. There the last 17 ms are a
+ * loop that also serves the sockets. It needs one CPU, and keepAway() holds it
+ * away from the measured ones.
+ */
+const LATE = process.platform === "win32" ? 17 : 0;
+function at(time, f) {
+	const left = time - now();
+	if (left > LATE) return void setTimeout(() => at(time, f), Math.ceil(left - LATE));
+	setImmediate(left > 0 ? () => at(time, f) : f);
+}
+
 class Direction {
 	constructor(bytesPerMs, delayMs) {
-		Object.assign(this, { bytesPerMs, delayMs, free: 0, queue: [], timer: null });
+		Object.assign(this, { bytesPerMs, delayMs, free: 0, queue: [], waits: false });
 	}
 
 	/** Call deliver(part) when the last bit of the part has arrived. */
@@ -31,19 +44,20 @@ class Direction {
 			this.free = Math.max(this.free, now()) + (this.bytesPerMs ? part.length / this.bytesPerMs : 0);
 			this.queue.push({ at: this.free + this.delayMs, part, deliver });
 		}
-		this.timer ??= setTimeout(this.#run, 0);
+		if (!this.waits) at(this.queue[0].at, this.#run);
+		this.waits = true;
 	}
 
 	#run = () => {
-		this.timer = null;
-		// Timers of Windows can be late by 15 ms. That changes the delay of a
-		// part, not the speed of the line: "at" does not come from the timer.
+		// A late call changes the delay of a part, not the speed of the line:
+		// "at" does not come from the clock of the timer.
 		const due = now();
 		while (this.queue.length && this.queue[0].at <= due) {
 			const { part, deliver } = this.queue.shift();
 			deliver(part);
 		}
-		if (this.queue.length) this.timer = setTimeout(this.#run, Math.max(0, Math.ceil(this.queue[0].at - now())));
+		this.waits = this.queue.length > 0;
+		if (this.waits) at(this.queue[0].at, this.#run);
 	};
 }
 
@@ -82,7 +96,7 @@ export class Line {
 		server.on("error", end).on("drain", () => this.#goOn(client, server));
 		server.on("connect", () => {
 			count.realMs.push(now() - asked);
-			setTimeout(() => client.write("HTTP/1.1 200 OK\r\n\r\n"), this.rttMs);
+			at(now() + this.rttMs, () => client.write("HTTP/1.1 200 OK\r\n\r\n"));
 			if (head.length) this.#pass(this.up, head, server, client, (n) => (count.up += n));
 			client.on("data", (d) => this.#pass(this.up, d, server, client, (n) => (count.up += n)));
 			server.on("data", (d) =>

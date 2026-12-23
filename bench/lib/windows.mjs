@@ -6,7 +6,8 @@
 //              on Linux while Windows does not page out.
 //   commit     the private commit. It counts against RAM plus page file, also
 //              when nothing touched the pages.
-//   peak       the largest commit of the job
+//   peak       the largest commit of the job. A request that commitMax refused
+//              counts too, so a peak above commitMax means "it was refused"
 //   steal      a Windows guest cannot read it. watch() runs a fixed loop on the
 //              measured CPUs before and after each timed command instead
 //              (spinUs). A slow loop shows a slow host.
@@ -108,7 +109,10 @@ export async function lockFile(path) {
 }
 
 export async function keepAway(cpuList) {
-	await meter(`affinity ${process.pid} ${maskOf([...osCpus().keys()].filter((c) => !cpuList.includes(c)))}`);
+	const others = [...osCpus().keys()].filter((c) => !cpuList.includes(c));
+	// CPU 2n and 2n + 1 are one core where the processor has two threads for each.
+	const cores = others.filter((c) => !cpuList.includes(c ^ 1));
+	await meter(`affinity ${process.pid} ${maskOf(cores.length ? cores : others)}`);
 }
 
 let serial = 0;

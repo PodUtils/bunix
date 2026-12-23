@@ -188,7 +188,7 @@ test("a file that changed during a stop does not become a mix of two files", asy
 		assert.ok(guest.error, JSON.stringify([first, now]));
 		assert.ok(!guest.text.endsWith("0\r\n\r\n"));
 	}
-	for (const same of [{ etag: '"1"' }, { "last-modified": old }] as Record<string, string>[]) {
+	for (const same of [{ etag: '"1"' }, { "last-modified": old, date: "Wed, 01 Jan 2025 00:02:00 GMT" }] as Record<string, string>[]) {
 		const { guest } = await stopped(same, same);
 		assert.deepEqual([guest.error, unchunk(guest.text.slice(guest.text.indexOf("\r\n\r\n") + 4)).length], [null, 60_000]);
 	}
@@ -270,7 +270,7 @@ test("no datagram and no ping goes to an address that this page did not give", a
 
 test("a date proves nothing when the first answer came in the minute of the change", async () => {
 	mock.timers.enable({ apis: ["Date"], now: Date.parse("Wed, 01 Jan 2025 00:00:30 GMT") });
-	const same = { "last-modified": "Wed, 01 Jan 2025 00:00:00 GMT" }, wait = stopped(same, same);
+	const same = { "last-modified": "Wed, 01 Jan 2025 00:00:00 GMT", date: "Wed, 01 Jan 2025 00:00:30 GMT" }, wait = stopped(same, same);
 	await ticks(100);
 	mock.timers.tick(120_000);
 	const { guest } = await wait;

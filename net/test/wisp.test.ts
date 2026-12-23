@@ -32,6 +32,7 @@ class Socket {
 	got = new Map<number, string>();
 	sent = 0;
 	done = false;
+	rejectWrites = false;
 	#over!: () => void;
 	#lost!: (error: Error) => void;
 	#out: ReadableStreamDefaultController<ArrayBuffer> | null = null;
@@ -55,7 +56,10 @@ class Socket {
 			start: (c) => { this.#out = c; },
 			pull: () => { this.#pull?.(); },
 		}, { highWaterMark: 1 });
-		const writable = new WritableStream<Uint8Array>({ write: (m) => this.#packet(new Uint8Array(m)) });
+		const writable = new WritableStream<Uint8Array>({ write: (m) => {
+			if (this.rejectWrites) throw new Error("write failed");
+			this.#packet(new Uint8Array(m));
+		} });
 		this.opened = Promise.resolve({ readable, writable });
 		this.#out!.enqueue(packet(CONTINUE, 0, [128, 0, 0, 0]).buffer);
 	}
@@ -75,9 +79,9 @@ class Socket {
 	}
 
 	/** The link ends with no Close. */
-	lose(): void {
+	lose(onlySocket = false): void {
 		this.#lost(new Error("WebSocketError"));
-		this.#out!.error(new Error("WebSocketError"));
+		if (!onlySocket) this.#out!.error(new Error("WebSocketError"));
 	}
 
 	/** Send `count` packets of 1000 bytes, each when the socket has room. */
@@ -239,6 +243,38 @@ test("after a sleep, a socket that gives no answer closes, and one that answers 
 	mock.timers.reset();
 	await guest.until(() => guest.log.length === 2);
 	assert.equal((guest.error as NetError).code, "ECONNRESET");
+});
+
+test("the last Wisp stream releases its used and spare sockets after one idle minute", async () => {
+	mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: Date.now() });
+	const t = transport(2), conn = connect(t, "192.0.2.1", 4096);
+	for (let i = 0; i < 100; i++) await Promise.resolve();
+	assert.deepEqual([...conn.guest.log], ["connect"]);
+	assert.equal(Socket.all.length, 2);
+	conn.channel.reset();
+	mock.timers.tick(60_001);
+	for (let i = 0; i < 100; i++) await Promise.resolve();
+	assert.ok(Socket.all.every((s) => s.done));
+	assert.equal(t.link.state, "idle");
+});
+
+test("a failed Wisp socket releases a reader even if its stream gives no further event", async () => {
+	const t = transport(1), conn = connect(t, "192.0.2.1", 4096);
+	await conn.guest.until(() => conn.guest.log.includes("connect"));
+	Socket.all[0]!.lose(true);
+	await new Promise((r) => setImmediate(r));
+	assert.deepEqual(conn.guest.log, ["connect", "error"]);
+	assert.notEqual(t.link.state, "up");
+});
+
+test("a Wisp writer failure reaches the guest even if the relay sends no close", async () => {
+	const t = transport(1), conn = connect(t, "192.0.2.1", 4096);
+	await conn.guest.until(() => conn.guest.log.includes("connect"));
+	const relay = Socket.all[0]!;
+	relay.rejectWrites = true;
+	conn.channel.send(Uint8Array.of(1));
+	await ticks();
+	assert.deepEqual([...conn.guest.log], ["connect", "error"]);
 });
 
 test("datagrams go out through the ways of the page", async () => {

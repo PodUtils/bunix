@@ -154,7 +154,11 @@ def finish(d, funcs, shared=False, max_pages=65536, debug=False, hints=None):
             put = True
         if i == 10 and hints:
             from . import hint
-            out += hint.section(s, first, {idx[n] for n in hints if n in idx})
+            try:
+                out += hint.section(s, first, {idx[n] for n in hints if n in idx})
+            except hint.NeedsStack as e:
+                name = {i: n for n, i in idx.items()}
+                raise hint.NeedsStack([name.get(i, str(i)) for i in e.args[0]]) from None
         if i == 2:
             first = imported(s)
             s = imports(s, shared, max_pages)

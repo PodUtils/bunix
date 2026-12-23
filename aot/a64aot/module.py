@@ -167,6 +167,8 @@ class Module:
                     fh.write(text)
                 jobs.append(pool.submit(t.part, n))
             objs = [j.result() for j in jobs]
+        if not objs:
+            raise ValueError("no function has a translatable entry in the selected code")
         t.run("wasm-ld", "--no-entry", "--import-memory", "--import-table", "--no-gc-sections",
               "-z", "stack-size=0", t.path("rt.o"), t.path("globals.o"), t.path("inline.o"), *objs, "-o", t.path("linked.wasm"))
         with open(t.path("linked.wasm"), "rb") as fh:

@@ -138,9 +138,9 @@ class Image:
                 self.runs[pc] = self.runs.get(pc, 0) + n / len(words)
         return self.runs
 
-    def select(self, least=0):
-        """The functions with words that ran more often than `least`."""
-        self.hot = {pc for pc, n in self.runs.items() if n > least}
+    def select(self, hot):
+        """Find functions and block entries for the selected word addresses."""
+        self.hot = hot
         heads = [pc for pc in sorted(self.hot) if pc - 4 not in self.hot or self.insn(pc - 4).op in ENDS]
         out = {}
         for pc in heads:

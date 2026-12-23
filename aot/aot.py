@@ -35,6 +35,10 @@ def main():
     p.add_argument("--test", action="store_true", help="a runtime that polls often, for lockstep with --chaos")
     p.add_argument("-g", dest="debug", action="store_true")
     a = p.parse_args()
+    if a.words is not None and a.words < 1:
+        p.error("--words must be positive")
+    if a.jobs < 1:
+        p.error("-j must be positive")
     o = Options()
     o.windows, o.inline = not a.no_windows, a.inline
     o.hints = not a.no_hints
@@ -44,18 +48,21 @@ def main():
     t = time.time()
     prof = Profile(a.profile) if a.profile else None
     images = [Image(Elf(e)) for e in a.elf]
-    least = 0
     if prof:
-        if not any(i.weigh(prof) for i in images):
+        runs = [(-n, unit, pc) for unit, img in enumerate(images)
+                for pc, n in img.weigh(prof).items() if n > 0]
+        if not runs:
             sys.exit("no word of the profile is in these files")
-        runs = sorted((n for i in images for n in i.weigh(prof).values()), reverse=True)
-        if a.words and len(runs) > a.words:
-            least = runs[a.words]
-        hot = [n for n in runs if n > least]
-        print(f"{len(runs)} words ran, {len(hot)} ran more than {least:.0f} times: {100 * sum(hot) / sum(runs):.2f}% of the time")
+        # Ties follow the input file order, then the address in the file.
+        hot = sorted(runs)[:a.words]
+        selected = [set() for img in images]
+        for _, unit, pc in hot:
+            selected[unit].add(pc)
+        share = 100 * sum(n for n, _, _ in hot) / sum(n for n, _, _ in runs)
+        print(f"{len(runs)} words ran, selected {len(hot)} carrying {share:.2f}% of the matched instructions")
     units = []
-    for img, e in zip(images, a.elf):
-        funcs = img.select(least) if prof else list(img.funcs.values())
+    for unit, (img, e) in enumerate(zip(images, a.elf)):
+        funcs = img.select(selected[unit]) if prof else list(img.funcs.values())
         if len(a.elf) > 1:
             print(f"{e}: {len(funcs)} of {len(img.funcs)} functions", flush=True)
         if funcs:

@@ -277,6 +277,40 @@ test("H: a read-only follower can read across two chunks with one RAM slot", asy
   assert.deepEqual([...out], [1, 2]);
 });
 
+test("offline readiness waits for the names of the image files to survive a power cut", async t => {
+	const d = new Directory(), identity = id("release", 1);
+	let attempts = 0, allowed = false, durableNames = false;
+	d.syncNames = async () => {
+		attempts++;
+		if (!allowed) throw new Error("the drive is full");
+		durableNames = true;
+	};
+	const bytes = Uint8Array.of(37);
+	let requests = 0;
+	const im = await image(d, identity, { async read() { requests++; return body(bytes); } });
+	t.after(() => im.close());
+	const { fetchRest } = await import("../src/prefetch.ts");
+	const rest = fetchRest(im, () => true, new AbortController().signal, () => false, 0);
+	for (let n = 0; n < 100 && !attempts && !im.store.complete; n++) await delay(10);
+	assert.equal(im.store.count, 1);
+	assert.equal(im.store.complete, false);
+	assert.ok(attempts > 0);
+	allowed = true;
+	im.retry();
+	assert.equal(await Promise.race([rest, delay(3000)]), true);
+	assert.equal(durableNames, true);
+	assert.equal(requests, 1);
+	im.close();
+	d.cut();
+	if (!durableNames) d.files.clear();
+	const next = await store(d, identity);
+	try {
+		assert.equal(next.complete, true);
+		assert.equal(next.load(0), true);
+		assert.equal(next.codec.raw[0], 37);
+	} finally { next.close(); }
+});
+
 test("I: close rejects calls and unexpected exit rejects readiness", async () => {
   const first = await machine();
   const call = first.m.ask("pending").then(() => "reply", () => "error");

@@ -60,6 +60,9 @@ of 7 runs, the kernel of upstream without our translator):
 
 ## Limits
 
+* While Linux loads something from the internet, the machine cannot move to
+  another tab, and "sleep" is refused. The regular save works, so no work is
+  lost. The repair is in test.
 * The browser must have JSPI. Chrome and Edge 137 or later have it. Only
   Chromium and Edge are tested. Brave, Firefox and Safari are not tested.
 * Edge with "enhanced security" blocks the kernel: in the strict mode on each

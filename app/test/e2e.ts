@@ -298,6 +298,25 @@ await main({
 		x.note(`the user stays: Linux answers after ${Date.now() - t0} ms`);
 		x.ok(Date.now() - t0 < 4000, "Linux goes on soon when the user stays");
 		x.b.stays = false;
+		// Between two workers the machine is saved already, and the next worker waits until the page goes on.
+		const between = await t.p.evaluate(`(async () => {
+			const m = bunix.session.machine, at = (s) => new Promise((go) => { const look = () => m.state === s && (m.removeEventListener("state", look), go()); m.addEventListener("state", look); look(); });
+			const renew = bunix.session.keep("renew");
+			await at("suspended");
+			const saved = m.saveNow(900);
+			await new Promise((go) => setTimeout(go, 1500));
+			const state = m.state;
+			// The user stays, types a command, and closes again before the next worker has it.
+			m.goOn();
+			bunix.session.write("Q=late\\n");
+			const again = m.saveNow(900);
+			m.goOn();
+			await renew;
+			return [saved, state, again, m.state];
+		})()`);
+		x.eq(between, [true, "suspended", false, "running"], "the end of the page between two workers");
+		await t.type("echo q$Q");
+		await t.waitText(/\nqlate\n/);
 		// It writes to the disk all the time. So a guest that runs for a moment after the last save makes that save useless.
 		await t.type("(while :; do date >>~/beat; sync; done) & sleep 1; echo beats");
 		await t.waitText(/\nbeats\n/);
@@ -319,7 +338,7 @@ await main({
 			await t.p.goto(x.s.url);
 			const r = await t.waitRunning();
 			how.push(`${moment}: ${r.how}${r.why?.code ? ` ${r.why.code}` : ""}`);
-			await t.waitText(PROMPT);
+			// Not the bare prompt: the kernel can write a line after it.
 			await t.type(`echo now $Z $(tail -1 ~/leaves)`);
 			await t.waitText(new RegExp(`\\nnow ${r.how === "resumed" ? i + 1 : ""} ?${i + 1}\\n`), 15_000);
 		}

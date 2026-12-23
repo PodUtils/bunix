@@ -39,6 +39,8 @@ export interface MachineRecord {
 	system: string;
 	/** The hash of the release that it starts with. */
 	release: Digest;
+	/** Rebuild a local setup plan from the exact published release after a cut. */
+	plan?: { digest: Digest; source: Digest; features: string[] };
 	previous: Digest | null;
 	/** The new release did not reach a prompt with this machine, so it is not tried again. */
 	refused: Digest | null;
@@ -263,9 +265,10 @@ export class Machines {
 		if (!selected && requiredLayers(system, features).length) throw new CodedError("content-missing", "these programs need layers that were not built together");
 		const plan = withSelection(o.release, o.system, selected);
 		const id = o.id ?? newId(), text = JSON.stringify(plan), now = this.#now();
+		const digest = await digestOf(new TextEncoder().encode(text));
 		const r: MachineRecord = {
 			format: FORMAT, id, state: "making", created: now, used: now, mac: newMac(), parent: o.parent ?? null, system: o.system,
-			release: await digestOf(new TextEncoder().encode(text)), previous: null, refused: null, memoryMiB: o.memoryMiB ?? null, diskGiB: o.diskGiB ?? null,
+			release: digest, ...(plan !== o.release ? { plan: { digest, source: await digestOf(new TextEncoder().encode(JSON.stringify(o.release))), features: [...features] } } : {}), previous: null, refused: null, memoryMiB: o.memoryMiB ?? null, diskGiB: o.diskGiB ?? null,
 			...(o.name ? { name: o.name } : {}), ...(o.title ? { title: o.title } : {}), ...(o.setup ? { setup: o.setup } : {}), visits: { resumed: 0, started: 0 }, started: null,
 		};
 		// After an error the caller removes what it made, and that must never be another machine.
@@ -293,9 +296,13 @@ export class Machines {
 		if (now) return { record: r, release: now };
 		const old = await this.release(r.id, "previous");
 		if (old) return { record: (await this.goBack(r, null))!, release: old };
-		const release = await site(r.release);
+		const plan = r.plan?.digest === r.release ? r.plan : null;
+		const source = await site(plan?.source ?? r.release);
+		const release = plan ? withSelection(source, r.system, selectionFor(source.systems[r.system]!, plan.features)) : source;
+		const text = JSON.stringify(release);
+		if (await digestOf(new TextEncoder().encode(text)) !== r.release) throw new CodedError("content-damaged", "the recovered release differs from the machine record");
 		// The clean-up of the content looks here for what the machine needs.
-		return { record: await this.change(r, {}, { name: releaseFile(r.release), text: JSON.stringify(release) }), release };
+		return { record: await this.change(r, {}, { name: releaseFile(r.release), text }), release };
 	}
 
 	/**
@@ -385,6 +392,7 @@ export class Machines {
 		const out = new Set<Digest>();
 		for (const id of await this.#ids()) {
 			const r = await this.get(id);
+			if (r?.plan && (r.release === r.plan.digest || r.previous === r.plan.digest)) out.add(r.plan.source);
 			for (const which of ["release", "previous"] as const) {
 				const m = await this.release(id, which);
 				// Without its release nobody knows what the machine needs, and then nothing may go.

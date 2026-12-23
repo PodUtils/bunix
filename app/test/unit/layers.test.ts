@@ -141,3 +141,16 @@ test("offline size includes the active layers only", async () => {
 		offline.end();
 	}
 });
+
+test("an interrupted plan write can recover from the published release", async () => {
+	const { release: r } = await release(), d = digest(9), layer = { bytes: 9, files: ["piece"], role: "layer" as const, need: "offline" as const };
+	const catalog = { ...r, systems: { test: { ...r.systems.test!, selections: [{ features: ["tools"], layers: [d], golden: null }] } }, parts: { ...r.parts, [d]: layer } };
+	const root = new MemDir(), machines = new Machines(asRoot(root));
+	const record = await machines.create({ system: "test", release: catalog, setup: newSetup({ format: 1, system: "test", features: ["tools"], settings: PLAIN }) });
+	root.dirs.get("machines-2")!.dirs.get(record.id)!.files.delete(`release-${record.release}.json`);
+	const { digestOf } = await import("../../src/release.ts");
+	const published = await digestOf(new TextEncoder().encode(JSON.stringify(catalog)));
+	const restored = await machines.startWith(record.id, async (d) => { assert.equal(d, published); return catalog; });
+	assert.deepEqual(layeredIn(restored.release.systems.test!, []).layers, [d]);
+	assert.deepEqual(await machines.release(record.id), restored.release);
+});

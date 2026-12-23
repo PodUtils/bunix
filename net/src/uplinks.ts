@@ -119,12 +119,12 @@ interface Try {
 	settle(): number;
 }
 
-const matches = (rule: Rule, target: Target): boolean => {
-	if (rule.port !== undefined && rule.port !== target.port) return false;
-	if (rule.host === undefined) return true;
-	const name = target.host.toLowerCase(), wanted = rule.host.toLowerCase();
+const about = (rule: Rule, host: string): boolean => {
+	const name = host.toLowerCase(), wanted = rule.host!.toLowerCase();
 	return name === wanted || (wanted.startsWith(".") && (name.endsWith(wanted) || name === wanted.slice(1)));
 };
+const matches = (rule: Rule, target: Target): boolean =>
+	(rule.port === undefined || rule.port === target.port) && (rule.host === undefined || about(rule, target.host));
 
 export function uplinks(list: readonly Uplink[], options: UplinkOptions = {}): Uplinks {
 	const ways = list.map((u) => new Way(u));
@@ -177,6 +177,7 @@ export function uplinks(list: readonly Uplink[], options: UplinkOptions = {}): U
 		};
 		const start = () => {
 			clearTimeout(timer);
+			if (state === "closed") return lose(new NetError("ECONNRESET", "the network is closed", "closed"));
 			const way = queue.shift();
 			if (!way) {
 				if (!running) lose(last ?? new NetError("EACCES", `no way out for ${target.host}:${target.port}`, "no-way"));
@@ -199,8 +200,14 @@ export function uplinks(list: readonly Uplink[], options: UplinkOptions = {}): U
 			const channel: Channel = way.uplink.transport.open(target, granted, {
 				opened() {
 					open = true;
-					way.good(mine.settle());
+					const took = mine.settle();
+					// The first datagram has no answer yet, so it says nothing about the way.
+					if (target.proto === "tcp") way.good(took);
 					if (winner || over) return channel.reset();
+					if (state === "closed") {
+						channel.reset();
+						return lose(new NetError("ECONNRESET", "the network is closed", "closed"));
+					}
 					winner = channel;
 					clearTimeout(timer);
 					for (const other of tried) {
@@ -210,9 +217,9 @@ export function uplinks(list: readonly Uplink[], options: UplinkOptions = {}): U
 					}
 					way.channels.add(channel);
 					changed();
-					events.opened();
 					for (const bytes of early.splice(0)) channel.send(bytes);
 					if (ended) channel.end();
+					if (!over) events.opened();
 				},
 				data(bytes) {
 					if (winner !== channel || over) return;
@@ -221,9 +228,9 @@ export function uplinks(list: readonly Uplink[], options: UplinkOptions = {}): U
 				},
 				sent(count) {
 					way.bytes += count;
-					events.sent(count);
+					if (winner === channel && !over) events.sent(count);
 				},
-				ended: () => events.ended(),
+				ended() { if (winner === channel && !over) events.ended(); },
 				closed(error) {
 					if (mine.failed) return;
 					mine.failed = true;
@@ -301,6 +308,7 @@ export function uplinks(list: readonly Uplink[], options: UplinkOptions = {}): U
 			}
 			throw last ?? new NetError("EAGAIN", "no way out resolves names", "no-way");
 		},
+		named: (name) => options.rules?.().some((r) => r.host !== undefined && about(r, name)) ?? false,
 		wake() { for (const way of ways) way.uplink.transport.wake?.(); },
 		close() {
 			state = "closed";

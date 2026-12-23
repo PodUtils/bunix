@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { guestNet } from "../src/guest.ts";
+import { uplinks } from "../src/uplinks.ts";
 import { Budget, LEAST, RecvWindow } from "../src/window.ts";
 import { NetError } from "../src/transport.ts";
 import { Guest, Memory, ticks } from "./memory.ts";
@@ -192,4 +193,81 @@ test("the state of the link goes to the log", () => {
 	memory.onLink!({ state: "up", rttMs: 0 });
 	assert.equal(lines.length, 2);
 	net.close();
+});
+
+test("a rule with a name and a port holds for the connections of the guest", async () => {
+	const ways = { a: new Memory(), b: new Memory() };
+	const rules = [{ host: "git.example", port: 443, via: "b" }, { host: "ads.example", port: 443, via: "reject" }];
+	for (const way of Object.values(ways)) for (const n of ["git.example", "www.example", "ads.example"]) way.names[`${n}/4`] = { addresses: ["192.0.2.80"], ttl: 60 };
+	const net = guestNet(uplinks([{ name: "a", transport: ways.a }, { name: "b", transport: ways.b }], { rules: () => rules }), { eagerPorts: [] });
+	const go = async (name: string, port: number) => {
+		const guest = new Guest(), [host] = await net.lookup(name);
+		net.connect({ host: host!, port }, guest);
+		await ticks();
+		return guest;
+	};
+	// The three names have one address, as on shared hosting.
+	await go("git.example", 443);
+	assert.deepEqual(ways.b.far.map((f) => f.target.host), ["git.example"]);
+	await go("www.example", 443);
+	assert.deepEqual([ways.a.far.map((f) => f.target.host), ways.b.far.length], [["192.0.2.80"], 1]);
+	assert.equal(((await go("ads.example", 443)).error as NetError).code, "EACCES");
+	await go("ads.example", 80);
+	assert.equal(ways.a.far.length + ways.b.far.length, 3);
+});
+
+test("bytes for a target that is gone are a reset, and not silence", async () => {
+	for (const late of [true, false]) {
+		const memory = new Memory(), net = guestNet(memory), guest = new Guest(), conn = net.connect({ host: "192.0.2.1", port: 22 }, guest), far = memory.far[0]!;
+		far.events.opened();
+		far.events.ended();
+		far.events.closed(null);
+		assert.deepEqual(guest.log, ["connect", "end"]);
+		if (late) conn.write(new Uint8Array(10));
+		else conn.end();
+		assert.deepEqual([guest.log.at(-1), (guest.error as NetError | null)?.code], late ? ["error", "ECONNRESET"] : ["close", undefined]);
+		assert.equal(net.stats().open, 0);
+	}
+});
+
+test("with no flow control, all stopped readers share one limit, and the fullest one goes", async () => {
+	const memory = new Memory(), net = guestNet(memory, { window: limits, excess: 4 << 20 }), all: Guest[] = [];
+	memory.bounded = false;
+	for (let i = 0; i < 20; i++) {
+		const guest = new Guest();
+		all.push(guest);
+		net.connect({ host: "192.0.2.1", port: 7 }, guest).pause();
+		memory.far[i]!.events.opened();
+	}
+	for (let i = 0; i < 64; i++) memory.far[0]!.events.data(new Uint8Array(64 * KIB));
+	assert.equal(all[0]!.error, null);
+	for (let round = 0; round < 32; round++) for (const far of memory.far.slice(1)) far.events.data(new Uint8Array(64 * KIB));
+	assert.equal((all.at(0)!.error as NetError | null)?.why, "slow-reader");
+	const { held } = net.stats();
+	assert.ok(held <= (4 << 20) + 20 * limits.first + 64 * KIB, `${held >> 20} MiB held`);
+	net.close();
+});
+
+test("an error comes after the bytes in front of it to a guest that reads, and at once to one that writes", async () => {
+	const start = () => {
+		const memory = new Memory(), net = guestNet(memory), guest = new Guest(), conn = net.connect({ host: "192.0.2.1", port: 22 }, guest), far = memory.far[0]!;
+		far.events.opened();
+		conn.pause();
+		far.write(new Uint8Array(1000));
+		return { net, guest, conn, lose: () => far.events.closed(new NetError("ECONNRESET", "lost")) };
+	};
+	const reads = start();
+	reads.lose();
+	assert.deepEqual([reads.guest.bytes, reads.guest.log], [0, ["connect"]]);
+	reads.conn.resume();
+	assert.deepEqual([reads.guest.bytes, reads.guest.log], [1000, ["connect", "error"]]);
+	// Its bytes wait: without the error it would wait with them for ever.
+	const waits = start();
+	waits.conn.write(new Uint8Array(10));
+	waits.lose();
+	assert.deepEqual(waits.guest.log, ["connect", "error"]);
+	const writes = start();
+	writes.lose();
+	writes.conn.write(new Uint8Array(10));
+	assert.deepEqual([writes.guest.log, writes.net.stats().open], [["connect", "error"], 0]);
 });

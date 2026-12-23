@@ -33,16 +33,17 @@ export PATH CARGO_BUILD_JOBS CARGO_INCREMENTAL
 _bunix_root=$(git rev-parse --show-toplevel 2>/dev/null || :)
 if [ -n "$_bunix_root" ] && [ -f "$_bunix_root/inputs.lock.json" ]; then
     [ ! -x "$_bunix_root/.work/zig/zig" ] || PATH=$_bunix_root/.work/zig:$PATH
+    [ ! -x "$_bunix_root/.work/podrelay" ] || : "${PODRELAY:=$_bunix_root/.work/podrelay}"
     : "${UNKERNEL_SRC:=$_bunix_root/.work/unkernel}" "${NODE_PATH_DIR:=$_bunix_root/node_modules}"
     : "${PLAYWRIGHT:=$NODE_PATH_DIR/playwright-core}"
     if [ -z "${CHROME:-}" ] && [ -d "$PLAYWRIGHT" ] && command -v node > /dev/null; then
         CHROME=$(node -p "require('$PLAYWRIGHT').chromium.executablePath()" 2> /dev/null || :)
     fi
     _bunix_in=$_bunix_root/.work/inputs
-    if [ -f "$_bunix_in/unkernel.wasm" ] && [ -f "$_bunix_in/web-arm64.erofs" ]; then
-        : "${UNKERNEL_WASM:=$_bunix_in/unkernel.wasm}" "${IMAGE:=$_bunix_in/web-arm64.erofs}"
-        export UNKERNEL_WASM IMAGE
-    fi
+    # The kernel, the image and the translated code (scripts/inputs.mjs get site).
+    # shellcheck source=/dev/null
+    [ ! -f "$_bunix_in/site.sh" ] || . "$_bunix_in/site.sh"
     export UNKERNEL_SRC NODE_PATH_DIR PLAYWRIGHT CHROME
+    [ -z "${PODRELAY:-}" ] || export PODRELAY
 fi
 unset _bunix_root _bunix_in

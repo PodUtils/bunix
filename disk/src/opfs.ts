@@ -2,10 +2,10 @@
 // The Backend of the browser: a directory of the origin private file system.
 // Synchronous access handles exist only in a dedicated worker.
 
-import { DiskInUseError, errorName, type Backend, type SyncFile } from "./backend.ts";
+import { DiskInUseError, errorName, type Backend, type Home, type SyncFile } from "./backend.ts";
 import { flushWorker } from "./flush-worker.ts";
 import { Flusher } from "./flusher.ts";
-import { SUPER } from "./format.ts";
+import { CURRENT, SUPER } from "./format.ts";
 
 /**
  * The file handles in use. Chromium (159 and 161) never settles the promise of
@@ -23,19 +23,25 @@ type WithAccess = FileSystemFileHandle & { createSyncAccessHandle(o?: { mode: st
 
 let keys = 0;
 
+/** Files that this thread closed, and that the flusher closes now. */
+type Closing = Map<string, Promise<void>>;
+
 class OpfsFile implements SyncFile {
 	readonly file: FileSystemFileHandle;
+	#closing: Closing;
 	readonly key = ++keys;
 	#h: SyncFile | null = null;
 	#flusher: Flusher | null;
-	/** The flusher has a handle of this file. */
+	/** The flusher has a handle of this file, or it closes that now. */
 	#there = false;
+	#leaving: Promise<void> | null = null;
 	/** The length at the newest flush. */
 	#size = -1;
 	flushLater?: () => Promise<void> | null;
 
-	constructor(file: FileSystemFileHandle, flusher: Flusher | null) {
+	constructor(file: FileSystemFileHandle, flusher: Flusher | null, closing: Closing) {
 		this.file = file;
+		this.#closing = closing;
 		this.#flusher = flusher;
 		if (flusher?.works) this.flushLater = () => this.#later(flusher);
 		inUse.add(this);
@@ -59,9 +65,9 @@ class OpfsFile implements SyncFile {
 	}
 
 	settle(): Promise<void> | null {
-		if (!this.#there) return null;
+		if (!this.#there) return this.#leaving;
 		this.#there = false;
-		return this.#flusher!.forget(this.key).catch(() => {});
+		return this.#leaving = this.#flusher!.forget(this.key).catch(() => {});
 	}
 
 	async start(): Promise<this> {
@@ -97,8 +103,9 @@ class OpfsFile implements SyncFile {
 
 	close(): void {
 		this.#h?.close();
-		void this.settle();
 		inUse.delete(this);
+		const { name } = this.file, all = this.#closing, end = this.settle()?.then(() => { if (all.get(name) === end) all.delete(name); });
+		if (end) all.set(name, end);
 	}
 }
 
@@ -143,7 +150,7 @@ export interface OpfsOptions {
 
 /** A Backend on a directory of the origin private file system. */
 export function opfsFiles(dir: FileSystemDirectoryHandle, o: OpfsOptions = {}): Backend {
-	const flusher = o.flushWorker !== false ? new Flusher(flushWorker(), o.flushWorker === "always") : null;
+	const flusher = o.flushWorker !== false ? new Flusher(flushWorker(), o.flushWorker === "always") : null, closing: Closing = new Map();
 	return {
 		async list() {
 			const names: string[] = [];
@@ -152,9 +159,11 @@ export function opfsFiles(dir: FileSystemDirectoryHandle, o: OpfsOptions = {}): 
 		},
 		async open(name, create) {
 			const file = await dir.getFileHandle(name, { create });
+			// The length of the file can change after this, and then no handle of the flusher can be there.
+			await closing.get(name);
 			try {
-				// The superblock is the lock of the disk: its handle is always exclusive.
-				return await new OpfsFile(file, name === SUPER ? null : flusher).start();
+				// The handle of these files is the lock of the disk: it is always exclusive.
+				return await new OpfsFile(file, name === SUPER || name === CURRENT ? null : flusher, closing).start();
 			} catch (e) {
 				if (errorName(e) === "NoModificationAllowedError") throw new DiskInUseError(`${name}: a different tab or worker has it open`, { cause: e });
 				throw e;
@@ -173,6 +182,27 @@ export function opfsFiles(dir: FileSystemDirectoryHandle, o: OpfsOptions = {}): 
 		},
 		end() {
 			flusher?.end();
+		},
+	};
+}
+
+/** The directory of a disk (home.ts). */
+export function opfsHome(dir: FileSystemDirectoryHandle, o: OpfsOptions = {}): Home {
+	return {
+		top: opfsFiles(dir, { ...o, flushWorker: false }),
+		async dirs() {
+			const names: string[] = [];
+			for await (const [name, h] of dir as unknown as AsyncIterable<[string, FileSystemHandle]>) if (h.kind === "directory") names.push(name);
+			return names;
+		},
+		async dir(name, create) {
+			return opfsFiles(await dir.getDirectoryHandle(name, { create }), o);
+		},
+		async removeDir(name) {
+			await dir.removeEntry(name, { recursive: true }).catch((e) => {
+				if (errorName(e) === "NoModificationAllowedError") throw new DiskInUseError(`${name}: a different tab or worker has it open`, { cause: e });
+				if (errorName(e) !== "NotFoundError") throw e;
+			});
 		},
 	};
 }

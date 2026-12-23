@@ -32,6 +32,10 @@ export class Segments {
 	readonly used = new Uint32Array(MAX_SLOTS);
 	readonly total = new Uint32Array(MAX_SLOTS);
 	readonly live = new Uint32Array(MAX_SLOTS);
+	/** The first checkpoint that has the segment since it was empty, or 0. With `line` of the store it names the content: the bytes at a place never change then. */
+	readonly born = new Uint32Array(MAX_SLOTS);
+	/** The id of the next checkpoint. */
+	nextCkpt = 1;
 	/** The first checkpoint that has no reference to the segment, or 0. */
 	readonly deadAt = new Uint32Array(MAX_SLOTS);
 	/** Segments with writes that a guest flush must make durable. */
@@ -51,6 +55,10 @@ export class Segments {
 	#extending: Promise<void> | null = null;
 	/** Segments that can have old content although they are free. */
 	#suspect = new Set<number>();
+	/** Free segments that have no file, or whose name is perhaps not durable. Nobody uses them before extend(). */
+	readonly absent = new Set<number>();
+	/** extend() made names durable that the newest checkpoint calls uncertain. */
+	confirmed = false;
 	closed = false;
 
 	constructor(be: Backend, opts: PoolOptions) {
@@ -124,6 +132,7 @@ export class Segments {
 			this.state[s] = USED;
 			this.pins[s] = this.pins[s]! + 1;
 			this.used[s] = this.total[s] = this.deadAt[s] = 0;
+			this.born[s] = this.nextCkpt;
 		}
 		if (this.#ready.length < READY) this.prepare().catch(() => {});
 		return s;
@@ -132,8 +141,10 @@ export class Segments {
 	/** Mark segment s as in use without take(): recovery found it in the log. */
 	adopt(s: number): void {
 		this.state[s] = USED;
+		this.born[s] = this.nextCkpt;
 		this.deadAt[s] = 0;
 		this.#suspect.delete(s);
+		this.absent.delete(s);
 	}
 
 	/** Open empty segments until READY of them are open. It makes new files if the pool has none. */
@@ -144,7 +155,7 @@ export class Segments {
 	async #prepare(): Promise<void> {
 		while (this.#ready.length < READY && !this.closed) {
 			let s = 0;
-			while (s < this.count && (this.state[s] !== FREE || this.#ready.includes(s))) s++;
+			while (s < this.count && (this.state[s] !== FREE || this.#ready.includes(s) || this.absent.has(s))) s++;
 			if (s === this.count) {
 				await this.#more();
 				continue;
@@ -157,7 +168,7 @@ export class Segments {
 			this.release(s);
 		}
 		let free = 0;
-		for (let s = 0; s < this.count; s++) if (this.state[s] === FREE) free++;
+		for (let s = 0; s < this.count; s++) if (this.state[s] === FREE && !this.absent.has(s)) free++;
 		if (free < Math.min(EARLY, this.opts.batch) && this.count < MAX_SLOTS && !this.closed) this.#more().catch(() => {});
 	}
 
@@ -168,10 +179,14 @@ export class Segments {
 
 	/** Add n files to the pool. A file gets data only after its name is durable. */
 	async extend(n: number): Promise<void> {
-		const from = this.count, to = Math.min(MAX_SLOTS, from + n);
-		if (to === from) throw new Error("the disk has the largest number of segments");
-		await this.create(Array.from({ length: to - from }, (_, i) => from + i));
+		const from = this.count, late = [...this.absent], to = late.length ? from : Math.min(MAX_SLOTS, from + n);
+		if (to === from && !late.length) throw new Error("the disk has the largest number of segments");
+		const have = new Set(late.length ? await this.be.list() : []);
+		await this.create(late.length ? late.filter((s) => !have.has(segName(s))) : Array.from({ length: to - from }, (_, i) => from + i));
 		await this.be.syncNames();
+		this.confirmed ||= late.length > 0;
+		for (const s of late) this.#suspect.add(s);
+		this.absent.clear();
 		this.count = to;
 	}
 
@@ -197,13 +212,13 @@ export class Segments {
 		this.release(s);
 		this.#suspect.delete(s);
 		this.onReclaim();
-		this.used[s] = this.total[s] = this.deadAt[s] = 0;
+		this.used[s] = this.total[s] = this.deadAt[s] = this.born[s] = 0;
 		this.state[s] = FREE;
 	}
 
 	/** After recovery: free segments can have the content of writes that the crash made void. */
 	suspectFree(): void {
-		for (let s = 0; s < this.count; s++) if (this.state[s] === FREE) this.#suspect.add(s);
+		for (let s = 0; s < this.count; s++) if (this.state[s] === FREE && !this.absent.has(s)) this.#suspect.add(s);
 	}
 
 	/** Empty the free segments that still have content. The result is false when there is more to do. */
@@ -248,16 +263,14 @@ export class Segments {
 	}
 }
 
-/** The file list of a pool: how many segments, and which of them are missing. */
+/** The file list of a pool: how many segments, and which of them are missing. A file with a different name is not ours. */
 export function poolNames(names: string[]): { count: number; missing: number[] } {
 	const have = new Set<number>();
 	for (const n of names) {
-		const m = /^seg-(\d+)$/.exec(n);
-		if (m) have.add(Number(m[1]));
+		const s = Number(/^seg-(\d+)$/.exec(n)?.[1] ?? -1);
+		if (s >= 0 && s < MAX_SLOTS && n === segName(s)) have.add(s);
 	}
 	const count = have.size ? Math.max(...have) + 1 : 0, missing: number[] = [];
 	for (let s = 0; s < count; s++) if (!have.has(s)) missing.push(s);
 	return { count, missing };
 }
-
-export const isMissing = (e: unknown): boolean => errorName(e) === "NotFoundError";

@@ -3,34 +3,36 @@
 // The inputs of the build that come from outside. inputs.lock.json is the one
 // place that names them, each with a commit or a SHA-256.
 //
-//   node scripts/inputs.mjs get [unkernel|zig|site|NAME]...   (default: all but NAME)
+//   node scripts/inputs.mjs get [unkernel|zig|site|podrelay|NAME]...   (default: all but NAME)
 //        fetch and check, into .work: the source of the SDK, zig, and the
 //        kernel and the image for the site (.work/inputs)
 //   node scripts/inputs.mjs check
 //        the other files of the repository name the same podcrates
 //   node scripts/inputs.mjs put DIR
-//        replace the files of DIR in the release `testing` and in the lock
+//        put the files of DIR into the release `testing` and into the lock
 //        file. It scans them for private names first, an erofs image too
-//        (FSCK_EROFS=/path/fsck.erofs). It needs gh. Commit the lock file at
-//        once: older commits cannot build from replaced files.
+//        (FSCK_EROFS=/path/fsck.erofs; SCANNED="NAME...": files that a person
+//        has read). It needs gh. In the release a file has
+//        its hash in its name (`asset` in the lock file), so nothing is
+//        replaced, and older commits still build.
 //
-// `put` works only for the release `testing`. The files of each other release
-// never change. Exit codes: 0 done, 1 a step failed, 2 a checksum is wrong,
-// 64 usage.
+// `release.site` of the lock file says which files the site is made of: the
+// kernel, the image, the files `beside` it, and the translated code (`packs`,
+// `packAbi`). scripts/cloud-env.sh gives them to app/build.sh. Another system
+// is a change of the lock file only.
+// Exit codes: 0 done, 1 a step failed, 2 a checksum is wrong, 64 usage.
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createReadStream, createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, createReadStream, createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
 const root = resolve(import.meta.dirname, ".."), work = join(root, ".work"), LOCK = join(root, "inputs.lock.json");
-const lock = JSON.parse(readFileSync(LOCK, "utf8"));
-/** What the build of the site reads. */
-const SITE = ["unkernel.wasm", "web-arm64.erofs", "web-arm64.cmdline", "web-arm64.id"];
-
+const REPO = "PodUtils/bunix";
+const lock = JSON.parse(readFileSync(LOCK, "utf8")), NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 function fail(text, code = 1) {
 	console.error(`inputs: ${text}`);
 	process.exit(code);
@@ -87,15 +89,32 @@ const STEPS = {
 		run("tar", ["-xJf", join(work, name), "-C", dir, "--strip-components=1"]);
 		writeFileSync(join(dir, `${f.sha256}.ok`), "");
 	},
+	/** The relay of the pinned podcrates, for net/test/relay.test.ts. */
+	async podrelay() {
+		const f = lock.files["podrelay-x86_64-unknown-linux-musl"], path = join(work, "podrelay");
+		await fetchFile(f.url, path, f);
+		chmodSync(path, 0o755);
+	},
 	async site() {
-		for (const n of SITE) await release(n);
+		const { kernel, image, beside = [], packs = [], packAbi } = lock.release.site, dir = join(work, "inputs"), at = join(dir, "packs");
+		for (const n of [kernel, image, ...beside, ...packs]) await release(n);
+		const set = { UNKERNEL_WASM: kernel, IMAGE: image };
+		rmSync(at, { recursive: true, force: true });
+		if (packs.length) {
+			mkdirSync(at);
+			for (const n of packs) copyFileSync(join(dir, n), join(at, n));
+			writeFileSync(join(at, "abi.txt"), `${packAbi}\n`);
+			set.PACKS = "packs";
+		}
+		// For scripts/cloud-env.sh. A value that is set already stays.
+		writeFileSync(join(dir, "site.sh"), Object.entries(set).map(([k, n]) => `: "\${${k}:=$_bunix_in/${n}}"\nexport ${k}\n`).join("") + (packs.length ? `: "\${PACK_ABI:=${packAbi}}"\nexport PACK_ABI\n` : ""));
 	},
 };
 async function release(name) {
 	const f = lock.release.files[name];
 	if (!f) fail(`inputs.lock.json has no ${name}`, 64);
 	mkdirSync(join(work, "inputs"), { recursive: true });
-	await fetchFile(`${lock.release.url}/${name}`, join(work, "inputs", name), f);
+	await fetchFile(`${lock.release.url}/${f.asset ?? name}`, join(work, "inputs", name), f);
 }
 
 function check() {
@@ -103,26 +122,38 @@ function check() {
 		"scripts/session-start.sh": `pin=${commit}\n`, "crates/bunix-todo/Cargo.toml": `podcrates", tag = "${tag}"`,
 		"Cargo.lock": `podcrates?tag=${tag}#${commit}`, ".github/workflows/issue-sync.yml": `issue-sync.yml@${commit} # ${tag}\n    with:\n      podcrates_ref: ${tag}\n`,
 	};
+	if (!lock.files["podrelay-x86_64-unknown-linux-musl"].url.includes(`/${tag}/`)) fail(`podrelay is not of podcrates ${tag}`);
 	const bad = Object.entries(wants).filter(([f, text]) => !readFileSync(join(root, f), "utf8").replaceAll("\r", "").includes(text)).map(([f]) => f);
+	const { kernel, image, beside = [], packs = [], packAbi } = lock.release.site;
+	for (const n of [kernel, image, ...beside, ...packs]) if (!lock.release.files[n]) fail(`the site needs ${n}, and inputs.lock.json has no such file`);
+	if (packs.length ? !/^[0-9a-f]{16}$/.test(packAbi) : packAbi) fail("packAbi of inputs.lock.json does not agree with packs");
+	if (Object.keys(lock.release.files).some((n) => !NAME.test(n))) fail("inputs.lock.json has a bad name of a file");
 	if (bad.length) fail(`inputs.lock.json names podcrates ${tag} (${commit}), and these files do not: ${bad.join(", ")}`);
 }
 
 async function put(from) {
 	if (!lock.release.url.endsWith("/testing")) fail("the inputs are not in the release testing: its files never change");
 	const names = readdirSync(from).filter((n) => n !== "SHA256SUMS" && statSync(join(from, n)).isFile()).sort();
-	if (!names.length || names.some((n) => !/^[A-Za-z0-9._-]+$/.test(n))) fail(`no files, or a bad name, in ${from}`);
+	if (!names.length || names.some((n) => !NAME.test(n))) fail(`no files, or a bad name, in ${from}`);
 	const tmp = mkdtempSync(join(tmpdir(), "inputs-"));
 	process.on("exit", () => { spawnSync("chmod", ["-R", "u+w", tmp]); rmSync(tmp, { recursive: true, force: true }); });
 	for (const n of names) if (n.endsWith(".erofs")) run(process.env.FSCK_EROFS ?? "fsck.erofs", [`--extract=${join(tmp, "x", n)}`, join(from, n)], { stdio: ["ignore", "ignore", "inherit"] });
-	run("python3", ["-I", join(root, "scripts/private-names.py"), "--files", from, tmp]);
-	const files = lock.release.files;
-	for (const n of names) files[n] = { sha256: await sha256(join(from, n)), size: statSync(join(from, n)).size };
+	// An archive of a public commit has nothing new in it: name it in SCANNED after you read its hits.
+	const read = (process.env.SCANNED ?? "").split(" ");
+	run(process.platform === "win32" ? "python" : "python3", ["-I", join(root, "scripts/private-names.py"), "--files", tmp, ...names.filter((n) => !read.includes(n)).map((n) => join(from, n))]);
+	const files = lock.release.files, there = new Set(spawnSync("gh", ["release", "view", "testing", "--repo", REPO, "--json", "assets", "--jq", ".assets[].name"], { encoding: "utf8" }).stdout.split("\n"));
+	for (const n of names) {
+		const sum = await sha256(join(from, n)), size = statSync(join(from, n)).size;
+		if (files[n]?.sha256 === sum) continue;
+		const asset = `${sum.slice(0, 12)}-${n}`;
+		files[n] = { sha256: sum, size, asset };
+		if (there.has(asset)) continue;
+		copyFileSync(join(from, n), join(tmp, asset));
+		run("gh", ["release", "upload", "testing", "--repo", REPO, join(tmp, asset)]);
+	}
 	lock.release.files = Object.fromEntries(Object.entries(files).sort(([a], [b]) => (a < b ? -1 : 1)));
-	const sums = join(tmp, "SHA256SUMS");
-	writeFileSync(sums, Object.entries(lock.release.files).map(([n, f]) => `${f.sha256}  ${n}\n`).join(""));
-	run("gh", ["release", "upload", "testing", "--repo", "PodUtils/bunix", "--clobber", ...names.map((n) => join(from, n)), sums]);
 	writeFileSync(LOCK, `${JSON.stringify(lock, null, "\t")}\n`);
-	console.log(`inputs: replaced ${names.join(" ")}. Commit inputs.lock.json now.`);
+	console.log(`inputs: ${names.join(" ")}. Set release.site, take out what no longer has a use, and commit inputs.lock.json.`);
 }
 
 const [what, ...args] = process.argv.slice(2);
@@ -132,6 +163,6 @@ if (what === "get") {
 } else if (what === "check") check();
 else if (what === "put" && args.length === 1) await put(resolve(args[0]));
 else {
-	console.error(readFileSync(import.meta.filename, "utf8").split("\n").slice(2, 21).map((l) => l.replace(/^\/\/ ?/, "")).join("\n"));
+	console.error(readFileSync(import.meta.filename, "utf8").split("\n").slice(2, 26).map((l) => l.replace(/^\/\/ ?/, "")).join("\n"));
 	process.exit(64);
 }

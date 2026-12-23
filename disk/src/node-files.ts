@@ -6,8 +6,8 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import { createServer, type Server } from "node:net";
 import { join } from "node:path";
-import { DiskInUseError, type Backend, type SyncFile } from "./backend.ts";
-import { SUPER } from "./format.ts";
+import { DiskInUseError, type Backend, type Home, type SyncFile } from "./backend.ts";
+import { CURRENT, SUPER } from "./format.ts";
 
 const hostError = (e: unknown): unknown => {
 	const code = (e as NodeJS.ErrnoException)?.code;
@@ -38,19 +38,59 @@ function lock(dir: string): Promise<Server | null> {
 	});
 }
 
+/** Make the names in a directory durable. Windows cannot do this; NTFS has its names in a journal. */
+function syncDir(dir: string): void {
+	if (process.platform === "win32") return;
+	const fd = fs.openSync(dir, "r");
+	try {
+		call(() => fs.fsyncSync(fd));
+	} finally {
+		fs.closeSync(fd);
+	}
+}
+
+/** The directory of a disk (home.ts), which must exist. */
+export function nodeHome(home: string): Home {
+	return {
+		top: nodeFiles(home),
+		async dirs() {
+			return fs.readdirSync(home, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
+		},
+		async dir(name, create) {
+			const path = join(home, name);
+			call(() => (create ? fs.mkdirSync(path, { recursive: true }) : fs.accessSync(path)));
+			const be = nodeFiles(path);
+			return { ...be, async syncNames() {
+				syncDir(path);
+				syncDir(home);
+			} };
+		},
+		async removeDir(name) {
+			const path = join(home, name);
+			if (!fs.existsSync(path)) return;
+			const mine = await lock(path);
+			try {
+				call(() => fs.rmSync(path, { recursive: true, force: true }));
+			} finally {
+				mine?.close();
+			}
+		},
+	};
+}
+
 /** A Backend on the directory `dir`, which must exist. */
 export function nodeFiles(dir: string): Backend {
 	const open = new Set<string>();
 	return {
 		async list() {
-			return fs.readdirSync(dir);
+			return fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isFile()).map((e) => e.name);
 		},
 		async open(name, create): Promise<SyncFile> {
 			if (open.has(name)) throw new DiskInUseError(`${name}: open`);
 			open.add(name);
 			let fd = -1, server: Server | null = null;
 			try {
-				if (name === SUPER) server = await lock(dir);
+				if (name === SUPER || name === CURRENT) server = await lock(dir);
 				fd = call(() => fs.openSync(join(dir, name), create ? fs.constants.O_RDWR | fs.constants.O_CREAT : fs.constants.O_RDWR, 0o600));
 			} catch (e) {
 				server?.close();
@@ -79,14 +119,7 @@ export function nodeFiles(dir: string): Backend {
 			fs.rmSync(join(dir, name), { force: true });
 		},
 		async syncNames() {
-			// Windows cannot sync a directory; NTFS has its names in a journal.
-			if (process.platform === "win32") return;
-			const fd = fs.openSync(dir, "r");
-			try {
-				call(() => fs.fsyncSync(fd));
-			} finally {
-				fs.closeSync(fd);
-			}
+			syncDir(dir);
 		},
 	};
 }

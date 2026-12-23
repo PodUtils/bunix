@@ -25,7 +25,6 @@ archive() {
 	cp scripts/serve/serve.py scripts/serve/serve.ps1 scripts/serve/README.txt LICENSE THIRD_PARTY.md "$tmp/$name/"
 	node scripts/inputs.mjs get SOURCES.md web-arm64.packages.txt
 	cp .work/inputs/SOURCES.md .work/inputs/web-arm64.packages.txt "$tmp/$name/"
-	node scripts/label-testing.mjs "$tmp/$name/site/index.html"
 	# The same files give the same archive.
 	find "$tmp/$name" -exec touch -h -d "@$(git log -1 --format=%ct)" {} +
 	(cd "$tmp" && find "$name" -type f | LC_ALL=C sort | TZ=UTC zip -q -X -@ out.zip)
@@ -40,15 +39,24 @@ source_of() {
 	tmp=$(mktemp -d)
 	git init -q "$tmp"
 	git -C "$tmp" fetch -q --depth 1 "$url" "$commit"
-	git -C "$tmp" archive --format=tar --prefix="$1-$commit/" FETCH_HEAD | xz -T0 -6 >"$2/source-$1-$(echo "$commit" | cut -c1-12).tar.xz"
+	# Two steps: a pipe would hide a fault of git behind the good end of xz.
+	tar=$2/source-$1-$(echo "$commit" | cut -c1-12).tar
+	git -C "$tmp" archive --format=tar --prefix="$1-$commit/" -o "$tar" FETCH_HEAD
+	files=$(tar -tf "$tar" | grep -c -v '/$')
+	[ "$files" = "$(git -C "$tmp" ls-tree -r FETCH_HEAD | grep -c -v '^160000')" ] || { echo "release-assets: the archive of $1 is not complete" >&2; exit 1; }
+	xz -T0 -6 "$tar"
 	rm -rf "$tmp"
 }
 
 sources() {
 	mkdir -p "$1"
+	# git writes the archive from another directory.
+	set -- "$(cd "$1" && pwd)"
 	source_of unkernel "$1"
 	source_of linux "$1"
-	for n in $(node -p "Object.keys(JSON.parse(require('fs').readFileSync('inputs.lock.json', 'utf8')).release.files).filter((n) => n.startsWith('source-') || n.startsWith('config-') || n === 'SOURCES.md').join(' ')"); do
+	names=$(node -p "Object.keys(JSON.parse(require('fs').readFileSync('inputs.lock.json', 'utf8')).release.files).filter((n) => n.startsWith('source-') || n.startsWith('config-') || n === 'SOURCES.md').join(' ')")
+	[ -n "$names" ] || { echo "release-assets: inputs.lock.json names no source" >&2; exit 1; }
+	for n in $names; do
 		node scripts/inputs.mjs get "$n"
 		cp ".work/inputs/$n" "$1/"
 	done

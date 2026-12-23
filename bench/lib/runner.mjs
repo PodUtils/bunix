@@ -50,7 +50,7 @@ class Context {
 		const { reference, references } = this.options;
 		if (r.exit !== 0) sample.failed = `exit ${r.exit}: ${r.stderr.slice(-300)}`;
 		else if (check && !check(text)) sample.failed = `false output: ${text.slice(0, 300)}`;
-		// self: the check compares two results of the same guest.
+		// self: the check itself knows the answer.
 		else if (self) sample.self = text.slice(0, 300);
 		else if (reference) references[key] = sample.output;
 		else if (!references[key]) sample.failed = "no output of the native system to compare with";

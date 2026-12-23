@@ -31,7 +31,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version-file: .node-version
           cache: npm
       - name: The inputs
         run: sh scripts/setup.sh npm unkernel zig site chromium
@@ -44,14 +44,17 @@ jobs:
         run: |
           . ./scripts/cloud-env.sh
           node app/test/e2e.ts first tabs resume
-      # The site as a person gets it: unpacked elsewhere, one small server.
+      # The site as a person gets it: these files go public with no change. The
+      # token is in the unpacked copy only.
       - name: The packed site
         run: |
           . ./scripts/cloud-env.sh
+          node scripts/label-testing.mjs app/dist/index.html
+          echo '{ "relayFile": "relay.json", "spare": ["r/"] }' >app/dist/config.json
+          python3 -I scripts/private-names.py --files app/dist
           tar -cf "$RUNNER_TEMP/site.tar" -C app/dist .
           mkdir "$RUNNER_TEMP/unpacked" && tar -xf "$RUNNER_TEMP/site.tar" -C "$RUNNER_TEMP/unpacked"
           node app/relay-file.ts "$RUNNER_TEMP/unpacked/relay.json"
-          echo '{ "relayFile": "relay.json" }' >"$RUNNER_TEMP/unpacked/config.json"
           node app/serve.ts "$RUNNER_TEMP/unpacked" --port 8080 &
           for _ in 1 2 3 4 5; do curl -qfsS -o /dev/null http://localhost:8080/ && break; sleep 1; done
           node scripts/live-test.mjs http://localhost:8080/ "$CHROME"

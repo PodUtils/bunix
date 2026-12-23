@@ -7,6 +7,8 @@
 //   * It gives `data` only within the credit that the page gave. It stops
 //     the far end when the credit is used up. It keeps no unbounded queue.
 //   * It calls no event before `open` returns.
+//   * `opened` comes after the bytes that `send` took before it went out, and
+//     for UDP too: it says that the way takes datagrams.
 //   * `closed` is the last event of a channel and comes once. It does not
 //     come after `reset`.
 //   * A channel whose two sides ended closes itself with `closed(null)`,
@@ -24,7 +26,7 @@ export type FailCode = "ECONNREFUSED" | "ETIMEDOUT" | "EHOSTUNREACH" | "ECONNRES
  */
 export type Why =
 	| "relay-lost" | "relay-limit" | "relay-away" | "target-unreached" | "no-half-close"
-	| "slow-reader" | "no-way" | "no-door" | "no-udp" | "closed";
+	| "slow-reader" | "no-way" | "no-door" | "no-udp" | "old-address" | "closed";
 
 export class NetError extends Error {
 	readonly code: FailCode;
@@ -110,6 +112,8 @@ export interface Transport {
 	open(target: Target, credit: number, events: ChannelEvents): Channel;
 	/** Resolve a name. It rejects with a NetError; `ENOTFOUND`: no such name. */
 	resolve(name: string, family: 4 | 6): Promise<Answer>;
+	/** Whether a rule asks for this name: `open` then gets the name and not one of its addresses. */
+	named?(name: string): boolean;
 	/** The host slept or its network changed: examine the link now. */
 	wake?(): void;
 	close(): void;

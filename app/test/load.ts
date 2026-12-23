@@ -183,12 +183,12 @@ await main({
 		const { system } = readSite(x.s.dir), kernel = `/c/${system.kernel}/unkernel.wasm`;
 		const part = `({...bunix.newest.parts["${system.kernel}"], digest:"${system.kernel}"})`;
 		let t = await x.tab();
-		await t.waitView("front");
+		await t.waitView("setup");
 		await t.p.evaluate(`bunix.content.keep(${part})`);
 		await x.b.close();
 		await x.browser();
 		t = await x.tab();
-		await t.waitView("front");
+		await t.waitView("setup");
 		const cdp = await t.p.context().newCDPSession(t.p);
 		await cdp.send("Network.enable");
 		await cdp.send("Network.clearBrowserCache");

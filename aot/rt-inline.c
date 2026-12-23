@@ -36,5 +36,6 @@ u64 pk_mulh(u64 a, u64 b) {
 struct ret pk_go(struct pk *k, u8 *x, u64 pc, i32 n, u32 e) {
   struct xfer *s = at(k, pc);
   if (UNLIKELY(s->pc != pc) && (pc >> 56 || !FIND(0, k->cpu, pc, 0))) return (struct ret){pc, n};
+  *(u64 *)(x + 256) = pc;       // the entry of a hub reads it
   __attribute__((musttail)) return ((fn)s->fnum)(k, x, s->base1 - 1, n, e | s->entry);
 }

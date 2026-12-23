@@ -133,6 +133,7 @@ __attribute__((export_name("enter"), visibility("default"))) u64 pk_enter(u64 x_
       code = PC;
       break;
     }
+    *(u64 *)(x + 256) = pc;     // the entry of a hub reads it
     struct ret r = ((fn)s->fnum)(k, x, s->base1 - 1, n, s->entry);
     n = r.n;
     code = k->code;

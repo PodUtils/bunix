@@ -34,8 +34,18 @@ class Calls:
         self.leave(self.rx(i.rn), self.d)
 
     def op_br(self, i):
-        ts = self.f.tables.get(i.pc)
-        pc = self.rx(i.rn)
+        ts, pc, hub = self.f.tables.get(i.pc), self.rx(i.rn), self.f.hubs.get(i.pc)
+        if hub in self.f.blocks:
+            self.i(f"store i64 {pc}, ptr %hub")
+            return self.goto(hub)
+        if hub:
+            self.sync(self.d)
+            self.i(f"store i64 {pc}, ptr {self.reg_pc()}, align 8, !tbaa !3")
+            return self.tail(self.known(hub), self.t("load i32, ptr %n"))
+        self.dispatch(pc, ts)
+
+    def dispatch(self, pc, ts):
+        """Go to pc, which is one of ts most of the time."""
         if ts:
             # A switch on the pc would become a tree of compares: hash it to
             # a dense index first, and compare once in each case.

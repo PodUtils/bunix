@@ -101,8 +101,8 @@ class Nest:
                 p = next(iter(c))
                 if len(c) == 1 and p not in nxt(p):
                     continue
-                heads = [p for p in c if p in f.want or any(q not in c for q in self.pred[p])]
-                l = Loop(min(heads or c, key=self.rpo.get), c, up)
+                heads = [p for p in c if p in f.want or any(q not in c for q in self.pred[p])] or c
+                l = Loop(min([p for p in heads if p & 3] or heads, key=self.rpo.get), c, up)
                 (up.kids if up else self.top).append(l)
                 self.loops.append(l)
                 todo.append((l, c))
@@ -131,7 +131,7 @@ class Nest:
 
 class Region:
     def __init__(self, f, loop):
-        self.f, self.loop, self.start, self.tables = f, loop, f.start, f.tables
+        self.f, self.loop, self.start, self.tables, self.hubs = f, loop, f.start, f.tables, f.hubs
         self.sym = f"{f.start:x}" + (f"_{loop.head:x}" if loop else "")
         self.entries = []
         self.blocks = {}
@@ -193,7 +193,7 @@ def split(f, used=None):
     nest = Nest(f)
     polls = {l.head for l in nest.loops if nest.quiet(l)}
     rets = {b.ret for b in f.blocks.values() if b.ret in f.blocks}
-    want = f.want | polls | (rets if used is None else used | {p for p in rets if not nest.place(p)})
+    want = f.want | polls | set(f.hubs.values()) | (rets if used is None else used | {p for p in rets if not nest.place(p)})
     want = [f.start] + sorted(want & f.blocks.keys() - {f.start})
     polls |= f.want
     polls |= {p for p in rets if debt(f, p, polls) > DEBT}

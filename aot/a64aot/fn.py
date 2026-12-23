@@ -184,7 +184,7 @@ class Fn(Calls, Ints, Mem, Vec, Lift):
         tail, self.o = self.o, []
         used = {r for b in f.order for i in b.ins for r in i.uses | i.defs if r != FLAGS}
         head = [f"define hidden {RET} @{f.sym}(ptr noalias nonnull %k, ptr noalias nonnull %x, i64 %B, i32 %n0, i32 %e) #0 {{",
-                "start:", "  %n = alloca i32", "  %xc = alloca i32", "  %fk = alloca i32", "  %fa = alloca i64", "  %fb = alloca i64"]
+                "start:", "  %n = alloca i32", "  %xc = alloca i32", "  %fk = alloca i32", "  %fa = alloca i64", "  %fb = alloca i64", "  %hub = alloca i64"]
         head += [f"  {self.slot(r)} = alloca {self.ty(r)}" for r in sorted(used)]
         head += [f"  %h.{r} = alloca i32" for r in sorted(self.winregs)]
         for c in sorted(self.caches):
@@ -211,6 +211,9 @@ class Fn(Calls, Ints, Mem, Vec, Lift):
             self.cur = {}
             b = f.blocks[pc]
             facts = self.win.facts[pc]
+            if b.kind == "hub":
+                v = self.t(f"load i64, ptr {self.reg_pc()}, align 8, !tbaa !3")
+                self.i(f"store i64 {v}, ptr %hub")
             if pc == f.start and any(x.kind in ("bl", "blr") for x in f.order):
                 deep = self.t(f"icmp ugt i32 %e, {abi.DEPTH << 16}")
                 a, c = self.lab("deep"), self.lab("ok")
@@ -250,6 +253,9 @@ class Fn(Calls, Ints, Mem, Vec, Lift):
         self.d = dirty[-1]
         if b.kind == "fall":
             self.goto(b.end)
+        elif b.kind == "hub":
+            self.back = 0
+            self.dispatch(self.t("load i64, ptr %hub"), [s.pc for s in b.succ])
 
     def poll(self, b, mask):
         m = self.flow.cost[b.pc]
@@ -262,8 +268,15 @@ class Fn(Calls, Ints, Mem, Vec, Lift):
         self.i(f"store i32 {v}, ptr %n")
         self.br(self.t(f"icmp slt i32 {v}, 0"), x, c, UNLIKELY)
         self.at(x)
-        self.i(f"store i32 {n}, ptr %n")
-        self.exit(b.pc, 0, mask, True)
+        if b.kind == "hub":
+            cur = dict(self.cur)
+            self.sync(mask)
+            self.i(f"store i64 {self.t('load i64, ptr %hub')}, ptr {self.reg_pc()}, align 8, !tbaa !3")
+            self.ret("1", n)
+            self.cur = cur
+        else:
+            self.i(f"store i32 {n}, ptr %n")
+            self.exit(b.pc, 0, mask, True)
         self.at(c)
 
     # ---- control flow --------------------------------------------------------------
@@ -276,7 +289,7 @@ class Fn(Calls, Ints, Mem, Vec, Lift):
         put, get = self.flow.edge(self.b, t, self.d)
         self.sync(put)
         self.fetch(get)
-        if t.page not in self.flow.pages_in[self.b.pc] and t.page != self.b.page:
+        if t.page is not None and t.page not in self.flow.pages_in[self.b.pc] and t.page != self.b.page:
             ok, bad = self.lab("pg"), self.lab("nopg")
             self.page_check(t.page, ok, bad)
             self.at(bad)

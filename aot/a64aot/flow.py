@@ -51,7 +51,9 @@ class Flow:
 
     def leaves(self, b):
         """Whether an edge of b leaves the region."""
-        if b.kind in ("bl", "blr", "svc", "ret", "br", "bad"):
+        if b.kind == "br" and any(s.kind == "hub" for s in b.succ):
+            return False
+        if b.kind in ("bl", "blr", "svc", "ret", "br", "bad", "hub"):
             return True
         n = {"bc": 2, "cbz": 2, "tbz": 2}.get(b.kind, 1)
         want = {b.ins[-1].target, b.end} if n == 2 else {b.ins[-1].target if b.kind == "b" else b.end}

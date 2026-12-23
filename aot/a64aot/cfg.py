@@ -16,14 +16,14 @@ class Block:
         self.pc, self.ins, self.succ, self.pred = pc, [], [], []
         self.poll = False       # check for an interrupt and the budget here
         self.entry = None       # entry number in the region
-        self.kind = "fall"      # how the block ends
+        self.kind = "fall"      # how the block ends; "hub": see hubs()
         self.ret = None         # pc after a call or SVC that ends the block
         self.rpo = 0
         self.loop = None        # header of the innermost loop
 
     @property
     def page(self):
-        return self.pc >> 12
+        return None if self.pc & 3 else self.pc >> 12
 
     @property
     def end(self):
@@ -36,6 +36,7 @@ class Func:
         self.blocks = {}
         self.landing = None
         self.tables = {}        # pc of a BR -> its targets
+        self.hubs = {}          # pc of a BR -> its hub
         self.want = {start}     # pcs that need an entry
         self.extra = set()      # targets of a BR whose table we cannot read
 
@@ -243,6 +244,26 @@ def finish(f):
             t = []
         b.succ = [B[x] for x in dict.fromkeys(t) if x in B]
         b.ret = nxt if k in ("bl", "blr", "svc") else None
+    hubs(f)
+
+
+def hubs(f):
+    """An interpreter has a table jump at the end of each handler. With an
+    edge from each jump to each handler, the loop would have as many headers
+    as handlers. So the jumps with the same table go to one block without
+    words, the hub, and only the hub goes to the handlers. Its pc is not a
+    multiple of 4; the real pc is in the local %hub."""
+    by = {}
+    for b in f.blocks.values():
+        if b.kind == "br" and len(b.succ) >= 4:
+            by.setdefault(tuple(sorted(s.pc for s in b.succ)), []).append(b)
+    f.hubs = {}
+    for n, bs in enumerate(b for b in by.values() if len(b) > 1):
+        h = f.blocks[f.start + 4 * n + 1] = Block(f.start + 4 * n + 1)
+        h.kind, h.succ = "hub", bs[0].succ
+        for b in bs:
+            b.succ = [h]
+            f.hubs[b.ins[-1].pc] = h.pc
 
 
 # ---- jump tables --------------------------------------------------------------------

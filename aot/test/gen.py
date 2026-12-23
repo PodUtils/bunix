@@ -210,6 +210,36 @@ class Gen:
             a.b(end)
         a.at(end)
 
+    def interp(self):
+        """An interpreter: a table jump at the end of each handler."""
+        a, r = self.a, self.r
+        labs, tab, end = [a.new() for _ in range(8)], a.new(), a.new()
+        calls = 2 if r.random() < .5 else 0
+        a.movz(CTR, 6 if calls else r.choice((20, 70)))
+
+        def dispatch():
+            a.subi(CTR, CTR, 1)
+            a.cbz(CTR, end, False, True)
+            a.andi(16, self.reg(), 3)
+            a.adr(17, tab)
+            a.w(0xb8b07a30)                         # LDRSW x16, [x17, x16, LSL #2]
+            a.w(0x8b110210)                         # ADD x16, x16, x17
+            a.w(0xd61f0200)                         # BR x16
+        dispatch()
+        a.tables.append((tab, labs))
+        for l in labs:
+            a.at(l)
+            a.w(0xd503249f)                         # BTI J
+            for _ in range(r.randrange(1, 6)):
+                a.w(self.p.word(r))
+            if r.random() < .3:
+                self.accesses()
+            if calls and r.random() < .4:
+                calls -= 1
+                self.call(self.k, True)
+            dispatch()
+        a.at(end)
+
     def call(self, k, loop=False):
         """Call a function with a larger number. The distance halves, so that
         a program does not run for ever."""
@@ -255,7 +285,7 @@ class Gen:
         elif self.budget > 0:
             self.budget -= 1
             self.a.str(CTR, SP, 24)
-            self.walk(True)
+            self.interp() if r.random() < .3 else self.walk(True)
             self.a.ldr(CTR, SP, 24)
 
     def func(self, k):

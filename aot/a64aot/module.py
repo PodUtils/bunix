@@ -100,7 +100,8 @@ class Unit:
                 self.where[pc] = r.sym, n
         for f in self.funcs:
             for b in f.blocks.values():
-                self.page_id(b.page)
+                if b.page is not None:
+                    self.page_id(b.page)
 
 
 class Module:
@@ -177,7 +178,9 @@ class Module:
                     pages.append(struct.pack("<QQII", *h, pid, page))
             for r in u.regions:
                 for e, pc in enumerate(r.entries):
-                    entries.append((u.pages[pc >> 12] << 12 | pc & 4095, slot, e))
+                    # kwemu can enter a hub with each of its targets.
+                    pcs = [s.pc for s in r.blocks[pc].succ if s.pc not in u.where] if pc & 3 else [pc]
+                    entries += [(u.pages[p >> 12] << 12 | p & 4095, slot, e) for p in pcs]
                 slot += 1
         head = struct.pack("<4sIIIII", b"KWPK", abi.VERSION, slot, len(pages), len(entries), 0)
         return head + b"".join(pages) + b"".join(struct.pack("<III", *e) for e in sorted(entries))

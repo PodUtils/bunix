@@ -1,0 +1,36 @@
+{
+	"policies": {
+		"Preferences": {
+			"gfx.webrender.software": {
+				"Value": true,
+				"Status": "default",
+				"Type": "boolean"
+			},
+			"layers.gpu-process.enabled": {
+				"Value": false,
+				"Status": "default",
+				"Type": "boolean"
+			},
+			"dom.ipc.processPrelaunch.enabled": {
+				"Value": false,
+				"Status": "default",
+				"Type": "boolean"
+			},
+			"layout.frame_rate": {
+				"Value": 30,
+				"Status": "default",
+				"Type": "number"
+			},
+			"general.smoothScroll": {
+				"Value": false,
+				"Status": "default",
+				"Type": "boolean"
+			},
+			"ui.prefersReducedMotion": {
+				"Value": 1,
+				"Status": "default",
+				"Type": "number"
+			}
+		}
+	}
+}

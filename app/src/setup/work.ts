@@ -136,19 +136,19 @@ export class SetupWork implements Work {
 		return (await this.#ops().run("install", f.packages, on)).packages ?? [];
 	}
 
-	async check(features: string[]): Promise<void> {
+	async check(): Promise<void> {
 		const ops = this.#ops(), s = this.session!;
 		// A clean end and a start from the disk: what does not come back after that would fail at some later visit.
 		await s.powerOff();
 		await this.#answered.catch(() => {});
 		await new Promise<void>((r) => (s.state === "off" || s.state === "gone" ? r() : s.addEventListener("off", () => r(), { once: true })));
 		await this.#start(false, { times: NO_SAVES, background: false });
-		if (!ops.can("check")) return;
-		await ops.run("check", []);
-		for (const id of features) {
-			const { check } = this.system.features![id]!;
-			if (check?.length) await ops.run("try", check);
-		}
+		if (ops.can("check")) await ops.run("check", []);
+	}
+
+	async try(id: string): Promise<void> {
+		const { check } = this.system.features![id]!, ops = this.#ops();
+		if (check?.length && ops.can("try")) await ops.run("try", check);
 	}
 
 	async save(): Promise<void> {

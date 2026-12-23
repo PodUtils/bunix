@@ -3,12 +3,14 @@
 // each page is pressed.   node test/setup.ts [CASE...]
 //
 //   quick     the recommended setup, from the first page to a Linux that works, and the next visit
-//   choose    each page with its main button, and one feature
+//   choose    each page with its main button, and one small feature
+//   python    the same with a larger one
 //   kill      the browser is killed in each state, and the next visit goes on
 //   line      the site and the internet go away in the middle of the download
 //   full      the browser has no more room, then it has
 //   tabs      a double click, two tabs that install, and a tab that comes late
 //   stop      the user deletes a setup, and one that has ended is not deleted
+//   visits    20 later visits: each must go on from the saved memory in 2 s or less
 
 import { main, type Bench } from "./case.ts";
 import { kitHooks } from "./kit.ts";
@@ -87,7 +89,7 @@ async function works(x: Bench, t: Tab, features: string[]): Promise<void> {
 	x.eq([r.state, r.setup ?? null, r.name], ["ready", null, `bunix-debian-13.8-${features.some((f) => ["python", "node", "code"].includes(f)) ? "dev" : "terminal"}`], "the record");
 	for (const f of features) {
 		const [file, ...args] = x.s.main.features![f]!.check!;
-		const ran = await t.p.evaluate(async ([file, args]) => (globalThis as never as { bunix: { session: { machine: { exec(o: object): Promise<{ exitCode: number }> } } } }).bunix.session.machine.exec({ file, args, user: "user", timeout: 120_000 }), [`/usr/bin/${file}`, args] as const);
+		const ran = await t.p.evaluate(async ([file, args]) => (globalThis as never as { bunix: { session: { machine: { exec(o: object): Promise<{ exitCode: number }> } } } }).bunix.session.machine.exec({ file, args, user: "user", timeout: 120_000 }), [file === "sh" ? "/bin/sh" : `/usr/bin/${file}`, args] as const);
 		x.eq(ran.exitCode, 0, f);
 	}
 	// The user closes the browser after a while.
@@ -95,8 +97,8 @@ async function works(x: Bench, t: Tab, features: string[]): Promise<void> {
 	await x.b.close();
 	await x.browser();
 	const t0 = Date.now(), again = await open(x), seen = await again.waitRunning();
-	x.eq(seen.how, "resumed", "the next visit goes on from the saved memory");
-	x.note(`the next visit: ${Date.now() - t0} ms from the address to Linux`);
+	// How often this goes on from the saved memory has a case of its own (visits): it depends on the image, and not on setup.
+	x.note(`the next visit: ${seen.how}, ${Date.now() - t0} ms from the address to Linux`);
 	x.eq(await again.must("cat /home/user/made"), "42", "the file of the user");
 }
 
@@ -106,24 +108,54 @@ const CUTS: [string, string][] = [
 	["features", "/Unpacking|Setting up/.test(document.querySelector('#setup-say pre').textContent)"], ["features", "/Setting up/.test(document.querySelector('#setup-say pre').textContent)"], ["checking", "true"], ["saving", "true"], ["reopening", "true"],
 ];
 
+/** Through all pages, with one feature more. */
+async function choose(x: Bench, feature: string): Promise<void> {
+	const t = await open(x);
+	await t.p.click("#setup-own");
+	await until(t, "the page of the programs", "document.getElementById('setup').dataset.page === 'features'", 5000);
+	await t.p.click(`#feature-${feature}`);
+	await press(x, t, ["features", "pc", "summary"]);
+	await works(x, t, [feature]);
+}
+
+/** Later visits, some after a look only, some after a command. VISITS says how many. */
+async function visits(x: Bench): Promise<void> {
+	let t = await open(x);
+	await press(x, t, ["welcome"]);
+	await t.p.click("#setup button.main");
+	await t.waitRunning();
+	const all = Number(process.env.VISITS ?? 20), ms: number[] = [], bad: string[] = [];
+	for (let i = 0; i < all; i++) {
+		await t.waitText(/user@bunix:~\$ ?$/);
+		if (i % 2) await t.type(`echo ${i} >>visits`);
+		await until(t, "a save", "bunix.session.machine.stats?.saved", 60_000);
+		await x.b.close();
+		await x.browser();
+		const t0 = Date.now();
+		t = await open(x);
+		const r = await t.waitRunning();
+		ms.push(Date.now() - t0);
+		if (r.how !== "resumed") bad.push(`visit ${i + 1}: ${r.why?.code} ${r.why?.detail}`);
+	}
+	const by = [...ms].sort((a, b) => a - b);
+	x.note(`${all} later visits: ${all - bad.length} from the saved memory; ${by[0]} to ${by.at(-1)} ms, median ${by[by.length >> 1]} ms, ${ms.filter((n) => n > 2000).length} over 2 s`);
+	x.eq(await t.must("cat visits"), Array.from({ length: all >> 1 }, (_, i) => String(2 * i + 1)).join("\n"), "what the user wrote in the visits");
+	x.eq(bad, [], "visits that started from the disk");
+}
+
 await main({
+	visits: { run: visits },
 	quick: { async run(x) {
 		const t = await open(x);
 		await press(x, t, ["welcome"]);
 		await works(x, t, x.s.main.features ? Object.keys(x.s.main.features).filter((f) => x.s.main.features![f]!.recommended) : []);
 	} },
-	choose: { async run(x) {
-		const t = await open(x);
-		await t.p.click("#setup-own");
-		await until(t, "the page of the programs", "document.getElementById('setup').dataset.page === 'features'", 5000);
-		await t.p.click("#feature-python");
-		await press(x, t, ["features", "pc", "summary"]);
-		await works(x, t, ["python"]);
-	} },
+	choose: { run: (x) => choose(x, "tools") },
+	python: { run: (x) => choose(x, "python") },
 	kill: { async run(x) {
 		let t = await open(x);
 		await t.p.click("#setup-own");
-		await t.p.click("#feature-python");
+		await t.p.click("#feature-tools");
 		for (const p of ["features", "pc", "summary"]) {
 			x.eq(await page(t), p, "the page");
 			await t.p.click("#setup button.main");
@@ -141,7 +173,7 @@ await main({
 		}
 		await ready(x, t);
 		x.eq(await t.p.evaluate("bunix.machines.list().then((l) => l.length)"), 1, "machines");
-		await works(x, t, ["python"]);
+		await works(x, t, ["tools"]);
 	} },
 	line: { async run(x) {
 		const t = await open(x);

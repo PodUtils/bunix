@@ -87,6 +87,7 @@ const EN = {
 		browser: { title: "Web browser", short: "a web browser", line: "Firefox, inside Linux." },
 		office: { title: "Office", short: "an office", line: "LibreOffice: texts, tables and slides. It opens Word and Excel files." },
 		media: { title: "Pictures and media", short: "programs for pictures and media", line: "GIMP to change pictures, and a player for music and video." },
+		tools: { title: "Handy tools", short: "handy tools", line: "mc, a file manager with two columns, and htop, which shows what Linux is doing. Both work without a desktop." },
 		python: { title: "Python", short: "Python", line: "A language that is good to learn with, and its package tool pip." },
 		node: { title: "Node.js", short: "Node.js", line: "JavaScript outside the browser, and its package tool npm." },
 		code: { title: "Programming tools", short: "programming tools", line: "The C and C++ compiler, make, and git to keep versions of your work." },

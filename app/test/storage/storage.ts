@@ -69,12 +69,12 @@ const CASES: Record<string, (c: Ctx) => Promise<void>> = {
 		say(`limit 2 GiB higher: ${(more / MiB).toFixed(0)} MiB free`);
 		assert.ok(more > back + 1500 * MiB);
 		await limit(t, null);
-		let all = 0;
+		let open = 0;
 		const t1 = Date.now();
 		// On a PC that is busy the message to Linux takes some seconds.
-		while (Date.now() - t1 < 20_000 && all < 20 * 1024 * MiB) all = Number(await t.must("df -B1 --output=avail / | tail -1; sleep 0.3"));
-		say(`no limit: ${(all / MiB).toFixed(0)} MiB free after ${Date.now() - t1} ms`);
-		assert.ok(all > 20 * 1024 * MiB, String(all));
+		while (Date.now() - t1 < 20_000 && open < 20 * 1024 * MiB) open = Number(await t.must("df -B1 --output=avail / | tail -1; sleep 0.3"));
+		say(`no limit: ${(open / MiB).toFixed(0)} MiB free after ${Date.now() - t1} ms`);
+		assert.ok(open > 20 * 1024 * MiB, String(open));
 	},
 	/** A database syncs each change until the limit. In a window that is minimized: the timers of a page are slow then. */
 	async database({ t, b, say }) {

@@ -8,10 +8,11 @@
 // Environment: CHROME (the browser), PLAYWRIGHT (the path of playwright-core),
 // WORK (a directory on a real disk for the profiles).
 
+import { own } from "./leftovers.ts";
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { basename } from "node:path";
+import { basename, join } from "node:path";
 
 /** The few parts of Playwright that the tests use. */
 export interface Page {
@@ -60,6 +61,8 @@ export class Browser {
 
 	static async launch(profile: string, { limitMiB = 0, headless = true, args = [] as string[] } = {}): Promise<Browser> {
 		const { chromium } = createRequire(import.meta.url)(need("PLAYWRIGHT")) as { chromium: { launchPersistentContext(d: string, o: object): Promise<Context> } };
+		mkdirSync(WORK, { recursive: true });
+		own(join(WORK, profile));
 		mkdirSync(`${WORK}/${profile}`, { recursive: true });
 		if (WINDOWS) {
 			const ctx = await chromium.launchPersistentContext(`${WORK}/${profile}`, { executablePath: need("CHROME"), headless, args, viewport: { width: 1000, height: 700 } });

@@ -49,6 +49,8 @@ def main():
     images = [Image(Elf(e)) for e in a.elf]
     least = 0
     if prof:
+        if not any(i.weigh(prof) for i in images):
+            sys.exit("no word of the profile is in these files")
         runs = sorted((n for i in images for n in i.weigh(prof).values()), reverse=True)
         if a.words and len(runs) > a.words:
             least = runs[a.words]

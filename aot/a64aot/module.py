@@ -69,6 +69,7 @@ class Options:
     keep = False        # keep the files between the tools
     part = 20000        # words of guest code in one LLVM module
     jobs = 2
+    test = False        # a runtime for tests: rt.c, PK_TEST
     hints = True        # branch hints for V8 (hint.py)
 
 
@@ -169,7 +170,7 @@ class Tools:
         flags = ("-Xclang", "-target-abi", "-Xclang", "experimental-mv",
                  "--target=wasm32-unknown-unknown", "-O2", "-fvisibility=hidden", "-ffreestanding", "-fno-builtin", "-Wall",
                  *("-m" + x[1:] for x in FEATURES.split(",")))
-        self.run("clang", *flags, "-c", os.path.join(HERE, "../rt.c"), "-o", self.path("rt.o"))
+        self.run("clang", *flags, *(["-DPK_TEST"] if self.opt.test else []), "-c", os.path.join(HERE, "../rt.c"), "-o", self.path("rt.o"))
         self.run("clang", *flags, "-emit-llvm", "-S", os.path.join(HERE, "../rt-inline.c"), "-o", self.path("inline.ll"))
         with open(self.path("inline.ll")) as fh:
             s = fh.read()

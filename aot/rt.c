@@ -23,6 +23,11 @@ static inline i32 take(struct pk *k, i32 n, i32 need) {
 // n is too low for the way to the next check: poll for an interrupt and take
 // words from the budget. Returns the new n, or -1 to leave with n as it was.
 COLD i32 pk_poll(struct pk *k, i32 n, i32 need) {
+#ifdef PK_TEST
+  // The harness wants an interrupt at the poll with this number.
+  volatile u32 *q = (u32 *)(u32)k->irqp;
+  if (q[1] && !--q[1]) q[0] = 1;
+#endif
   if (*(volatile u32 *)(u32)k->irqp) {
     k->code = IRQ;
     return -1;

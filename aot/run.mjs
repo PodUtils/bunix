@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: 0BSD
 // Run a static aarch64 ELF in the kwemu test harness, with or without packs.
 // UNKERNEL: directory of the unkernel sources.
-// usage: node run.mjs [--jit|--interp|--eager] [--mem64] [--pack DIR]... [--ref] [--scatter]
+// usage: node run.mjs [--jit|--interp|--eager] [--mem64] [--pack DIR]... [--ref] [--scatter] [--chaos]
 //        [--lockstep SEED] [--profile OUT] HARNESS ELF [ARG...]
 import { readFileSync, writeFileSync } from "node:fs";
 import { basename } from "node:path";
 import { prepare } from "./harness.mjs";
 const { createJitHost } = await import(`${process.env.UNKERNEL ?? "./unkernel"}/test/kwemu-jit-host.mjs`);
 const argv = process.argv.slice(2);
-const opt = { mode: "jit", mem32: true, packs: [], ref: false, scatter: false, lockstep: null, profile: null };
+const opt = { mode: "jit", mem32: true, packs: [], ref: false, scatter: false, chaos: false, lockstep: null, profile: null };
 while (argv[0]?.startsWith("--")) {
   const a = argv.shift();
   if (a === "--jit" || a === "--interp" || a === "--eager") opt.mode = a.slice(2);
@@ -17,6 +17,7 @@ while (argv[0]?.startsWith("--")) {
   else if (a === "--profile") opt.profile = argv.shift();
   else if (a === "--ref") opt.ref = true;
   else if (a === "--scatter") opt.scatter = true;
+  else if (a === "--chaos") opt.chaos = true;
   else if (a === "--lockstep") opt.lockstep = Number(argv.shift());
   else throw new Error(`unknown option ${a}`);
 }
@@ -31,7 +32,7 @@ const { run, jit, pack } = prepare({
   mode: opt.mode,
   mem32: opt.mem32,
   chain: process.env.KWEMU_JIT_CHAIN !== "0",
-  flags: 1 | (opt.ref ? 4 : 0) | (opt.scatter ? 8 : 0) | (opt.lockstep === null ? 0 : 16 | opt.lockstep << 8),
+  flags: 1 | (opt.ref ? 4 : 0) | (opt.scatter ? 8 : 0) | (opt.chaos ? 32 : 0) | (opt.lockstep === null ? 0 : 16 | opt.lockstep << 8),
   record: !!opt.profile,
   write: (fd, s) => (fd === 2 ? process.stderr : process.stdout).write(s),
   now: () => Number(process.hrtime.bigint()),

@@ -26,7 +26,11 @@ enum { PC = 1, INTERP, SYSCALL, IRQ, BUDGET };
 // QUANTUM: words between two polls. After a call returns, up to DEBT words go
 // without a poll (region.py). The caller keeps them back: it calls with
 // n - DEBT and adds DEBT again after the call.
+#ifdef PK_TEST
+enum { QUANTUM = 1, DEBT = 64 };    // each poll takes words from the budget
+#else
 enum { QUANTUM = 2000, DEBT = 64 };
+#endif
 
 #define COLD __attribute__((noinline, cold))
 #define PURE __attribute__((const))

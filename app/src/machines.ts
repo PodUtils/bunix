@@ -99,6 +99,9 @@ export const names = (r: Release | null): Digest[] => Object.entries(r?.parts ??
 
 const missing = (e: unknown) => (e as Error)?.name === "NotFoundError";
 
+/** The user can open it: it is ready, or its setup can go on. The others are cut work. */
+export const opens = (r: MachineRecord): boolean => r.state === "ready" || r.state === "making" && !!r.setup;
+
 export class Machines {
 	/** Called for each machine that goes away, before its files do. */
 	onRemove: (id: MachineId) => Promise<void> = async () => {};
@@ -117,13 +120,25 @@ export class Machines {
 		return (await (await this.#root()).getDirectoryHandle(TOP, { create })).getDirectoryHandle(id, { create });
 	}
 
-	/** Null: there is no such file. Any other failure is a failure, not an empty browser. */
+	/**
+	 * Null: there is no such file. Any other failure is a failure, not an empty browser. Another tab can put a new file in its place between
+	 * the look and the read. Then the browser says "not found" or "not readable", and the new file is there at the next look.
+	 */
 	async #read(id: MachineId, name: string): Promise<string | null> {
-		try {
-			return await (await (await (await this.#dir(id)).getFileHandle(name)).getFile()).text();
-		} catch (e) {
-			if (missing(e)) return null;
-			throw e;
+		for (let tries = 1; ; tries++) {
+			let file: FileSystemFileHandle;
+			try {
+				file = await (await this.#dir(id)).getFileHandle(name);
+			} catch (e) {
+				if (missing(e)) return null;
+				throw e;
+			}
+			try {
+				return await (await file.getFile()).text();
+			} catch (e) {
+				if (tries > 20 || !missing(e) && (e as Error).name !== "NotReadableError") throw e;
+				await new Promise((next) => setTimeout(next, tries * 2));
+			}
 		}
 	}
 
@@ -175,7 +190,7 @@ export class Machines {
 	enter(id: MachineId): Promise<MachineRecord | null> {
 		return this.#locked(id, async () => {
 			const r = await this.get(id);
-			return r?.state === "ready" || r?.state === "making" && r.setup ? r : null;
+			return r && opens(r) ? r : null;
 		});
 	}
 
@@ -226,13 +241,16 @@ export class Machines {
 		return out.sort((a, b) => b.used - a.used);
 	}
 
-	/** The machines that are ready. */
-	async list(bad: (id: MachineId, e: unknown) => void = () => {}): Promise<MachineRecord[]> {
-		return (await this.#all(bad)).filter((r) => r.state === "ready");
+	/** The machines that are ready, and those whose setup can go on, from one look: a setup that ends meanwhile is in one of them. */
+	async both(bad: (id: MachineId, e: unknown) => void = () => {}): Promise<{ ready: MachineRecord[]; cut: MachineRecord[] }> {
+		const all = await this.#all(bad);
+		return { ready: all.filter((r) => r.state === "ready"), cut: all.filter((r) => r.state !== "ready" && opens(r)) };
 	}
-	/** The machines whose setup can go on. */
+	async list(bad?: (id: MachineId, e: unknown) => void): Promise<MachineRecord[]> {
+		return (await this.both(bad)).ready;
+	}
 	async unfinished(): Promise<MachineRecord[]> {
-		return (await this.#all(() => {})).filter((r) => r.state === "making" && r.setup);
+		return (await this.both()).cut;
 	}
 
 	/** A new machine, which is there for the user only after made(). */
@@ -353,6 +371,21 @@ export class Machines {
 		for (const id of await this.#ids()) if (await cut(id)) await free(id, async () => {
 			if (await cut(id)) await this.remove(id);
 		}).catch((e) => bad(id, e));
+	}
+
+	/** Linux ended, and its saved memory goes: a save of its last moments would end again at the next start. The worker that just ended gives its files back some time later. */
+	dropMemory(id: MachineId): Promise<void> {
+		return this.#locked(id, async () => {
+			for (let tries = 1; ; tries++) {
+				try {
+					return await (await this.#dir(id)).removeEntry("ram", { recursive: true });
+				} catch (e) {
+					if (missing(e)) return;
+					if (tries > 100) throw e;
+					await new Promise((next) => setTimeout(next, 20));
+				}
+			}
+		});
 	}
 
 	/** The names of all content that the machines need, also those that another tab makes now. An error: nobody knows, so nothing can go. */

@@ -89,7 +89,7 @@ async function wait(t: Tab, ms: number): Promise<number | null> {
 for (const way of ways) {
 	const dir = profile(`again-${way}`), own = values.site ? null : await new TestSite().start(), s: Address = own ?? { url: new URL(values.site!).href }, headless = way !== "window", quiet = Number(values.quiet ?? (way === "kill" ? 8 : 0));
 	let b = await Chrome.launch(dir, { headless }), t = await Tab.open(b, s);
-	const times: number[] = [], stood: number[] = [], why: Record<string, number> = {};
+	const times: number[] = [], answers: number[] = [], stood: number[] = [], why: Record<string, number> = {};
 	let good = 0, asked = 0;
 	try {
 		await t.waitView("setup");
@@ -119,14 +119,16 @@ for (const way of ways) {
 				asked += b.asked;
 				b = await Chrome.launch(dir, { headless });
 			}
-			const t0 = Date.now();
 			if (way === "tab") t = await Tab.open(b, s);
 			else if (way !== "reload") t = await visit(b, s);
 			const r = await t.waitRunning();
 			await t.waitText(PROMPT);
-			const ms = Date.now() - t0, file = (await t.sh(`cat /home/user/f${i}`)).stdout.trim() === String(i * 7), text = (await t.text()).includes(`ok${i}`);
+			// From the first moment of the page, so the time in which the test looks for the tab is not in it.
+			const from = await t.p.evaluate("performance.timeOrigin") as number, ms = Math.round(Date.now() - from), text = (await t.text()).includes(`ok${i}`);
 			await t.type(`echo x$X`);
-			const went = await t.waitText(new RegExp(`\\nx${i * 7}\\n`), 5000).then(() => true, () => false) && (!values.job || Number((await t.sh("cat /run/count || echo -1")).stdout) >= n);
+			const shell = await t.waitText(new RegExp(`\\nx${i * 7}\\n`), 5000).then(() => true, () => false);
+			answers.push(Math.round(Date.now() - from));
+			const file = (await t.sh(`cat /home/user/f${i}`)).stdout.trim() === String(i * 7), went = shell && (!values.job || Number((await t.sh("cat /run/count || echo -1")).stdout) >= n);
 			const ok = r.how === "resumed" && file && went && text && ms <= Number(values.limit ?? 1e9);
 			if (ok) good++;
 			else {
@@ -144,9 +146,10 @@ for (const way of ways) {
 		await own?.stop();
 	}
 	times.sort((x, y) => x - y);
+	answers.sort((x, y) => x - y);
 	stood.sort((x, y) => x - y);
 	if (good < rounds) bad++;
-	console.log(`${good === rounds ? "PASS" : "FAIL"} ${way}: ${good} of ${rounds} later visits went on, ${times[times.length >> 1]} ms to the prompt (${times[0]} to ${times.at(-1)}), ${JSON.stringify(why)}; the browser asked ${asked + b.asked} times${quiet ? `; stood still before the end ${stood.length} times, ${stood[stood.length >> 1]} ms after the last command (${stood[0]} to ${stood.at(-1)})` : ""}`);
+	console.log(`${good === rounds ? "PASS" : "FAIL"} ${way}: ${good} of ${rounds} later visits went on, ${times[times.length >> 1]} ms to the prompt (${times[0]} to ${times.at(-1)}), ${answers[answers.length >> 1]} ms to the first answer of the shell (${answers[0]} to ${answers.at(-1)}), ${JSON.stringify(why)}; the browser asked ${asked + b.asked} times${quiet ? `; stood still before the end ${stood.length} times, ${stood[stood.length >> 1]} ms after the last command (${stood[0]} to ${stood.at(-1)})` : ""}`);
 	rmSync(dir, { recursive: true, force: true });
 }
 process.exit(bad ? 1 : 0);

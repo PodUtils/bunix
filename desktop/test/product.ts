@@ -89,6 +89,12 @@ try {
 		assert.equal((await user("systemctl --user --failed --no-legend")).trim(), "");
 		assert.equal((await user("systemctl --user is-active web-desktop.target graphical-session.target web-desktop-x web-desktop-wm web-desktop-agent")).trim(), "active\n".repeat(5).trim());
 	});
+	await check("environment", async () => {
+		// Programs of the desktop get the settings of the unit of X. Without the last one, letters overtake clicks.
+		await d.sh(`${SCRIPT} run -- sh -c 'env >/tmp/env'`);
+		const env = await d.until("the environment", async () => { const e = await d.sh("cat /tmp/env"); return e.includes("DISPLAY=") ? e : ""; }, 10_000);
+		for (const v of ["DISPLAY=:0", "XDG_SESSION_TYPE=x11", "GDK_CORE_DEVICE_EVENTS=1"]) assert.ok(env.includes(`${v}\n`), `${v} is not in ${env}`);
+	});
 	await check("menu", clickStart);
 	await check("menu-after-restart", async () => {
 		// The pointer of the user does not move between the two starts.
@@ -104,6 +110,49 @@ try {
 		// The driver types an H without Shift; a person cannot.
 		for (const c of "Hello, Linux 123") await d.page.keyboard.press(/[A-Z]/.test(c) ? `Shift+Key${c}` : c === " " ? "Space" : c);
 		assert.equal(await copyAll((s) => s === "Hello, Linux 123"), "Hello, Linux 123");
+	});
+	await check("order-of-input", async () => {
+		// Clicks and letters without any pause: a window gets each one, in the order and at the place of the page.
+		const program = readFileSync(`${process.env.OUT}/evshow`).toString("base64");
+		for (let i = 0; i < program.length; i += 60_000) await d.sh(`echo ${program.slice(i, i + 60_000)} | base64 -d >>/tmp/evshow`);
+		await d.sh(`printf '#!/bin/sh\\nexec /tmp/evshow >/tmp/events\\n' >/tmp/show; chmod 755 /tmp/show /tmp/evshow; ${SCRIPT} run -- /tmp/show`);
+		await d.until("the window", async () => /evshow/.test(await user("icesh list")), 20_000);
+		await d.eval("lab.calm(1000, 0.3)");
+		const keys = { KeyA: 38, KeyB: 56, KeyC: 54, KeyD: 40 }, want: string[] = [];
+		await d.sh("chmod 666 /tmp/events; : >/tmp/events; systemd-run --quiet --unit=hog sh -c 'while :; do :; done'");
+		for (let i = 0; i < 40; i++) {
+			const y = 34 + ((i * 5) % 14) * 19, [name, code] = Object.entries(keys)[i % 4]!;
+			await d.page.mouse.click(300, y + 32);
+			for (let n = 0; n < 2; n++) await d.page.keyboard.press(name);
+			want.push(`button 1 ${y}`, `button up 1 ${y}`, `key ${code} ${y}`, `key up ${code} ${y}`, `key ${code} ${y}`, `key up ${code} ${y}`);
+		}
+		await d.until("the last event", async () => Number((await d.sh("grep -a -c . /tmp/events")).split("\n")[0]) >= want.length, 20_000).catch(() => {});
+		await d.sh("systemctl stop hog; pkill evshow; true");
+		const got = (await d.sh("cat /tmp/events")).replaceAll("\0", "").trim().split("\n").map((l) => l.replace(/^\d+ (.*) at \d+ (\d+)$/, "$1 $2"));
+		assert.deepEqual(got, want);
+		return `${want.length} events`;
+	});
+	await check("click-then-type", async () => {
+		// The speed of a fast person, while a program takes the CPU: each letter is where the click was.
+		const lines = 14, want: string[] = Array(lines).fill("");
+		await freshEditor();
+		for (let i = 0; i < lines; i++) await d.page.keyboard.press("Enter");
+		await d.eval("lab.calm(700, 0.3)");
+		await d.sh("systemd-run --quiet --unit=hog sh -c 'while :; do :; done'");
+		for (let i = 0; i < 30; i++) {
+			const at = (i * 5) % lines, c = "abcdefghij"[i % 10]!;
+			await d.page.mouse.click(400, 66 + at * 19);
+			await sleep(100);
+			for (let n = 0; n < 2; n++) {
+				await d.page.keyboard.press(c);
+				await sleep(60);
+			}
+			want[at] += c + c;
+		}
+		await d.sh("systemctl stop hog");
+		await d.eval("lab.calm(700, 0.3)");
+		const text = `${want.join("\n")}\n`, got = await copyAll((s) => s === text);
+		assert.equal(got.replaceAll("\n", "|"), text.replaceAll("\n", "|"));
 	});
 	await check("german-layout", async () => {
 		await freshEditor();

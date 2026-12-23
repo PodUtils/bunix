@@ -68,6 +68,7 @@ step_lab() {
 	bundle "$out/lab" "lab=$here/lab/lab.ts" "lab-worker=$here/lab/lab-worker.ts" "net-worker=$here/../app/src/net-worker.ts" "cpu-worker=$sdk/js/web/web-cpu-entry.ts"
 	cp "$here/lab/index.html" "$work/codec.wasm" "$NODE_PATH_DIR/wland/dist/wland.wasm" "$out/lab/"
 	cp "$UNKERNEL_WASM" "$out/lab/unkernel.wasm"
+	is_program "$out/evshow" || zig cc -target aarch64-linux-musl -Os -static -s -o "$out/evshow" "$here/test/evshow.c" "$here/guest/x11.c"
 }
 
 case "${1:-all}" in

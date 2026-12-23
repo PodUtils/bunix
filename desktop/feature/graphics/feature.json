@@ -3,7 +3,7 @@
 	"id": "graphics",
 	"layer": "40",
 	"title": "Pictures",
-	"line": "Looks at pictures and changes them.",
+	"line": "Looks at pictures and changes them: GIMP, and a small paint program.",
 	"needs": [
 		"desktop"
 	],

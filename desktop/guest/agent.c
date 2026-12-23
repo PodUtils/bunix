@@ -60,6 +60,16 @@ static void words(const char *verb, const uint8_t *d, size_t n)
 	helper(v);
 }
 
+/* X has taken the input until now: it answers us, then its thread for the
+ * input gets the CPU, and it answers again. */
+static void sync_input(uint32_t id)
+{
+	x11_atom(&X, "CLIPBOARD");
+	usleep(2000);
+	x11_atom(&X, "CLIPBOARD");
+	frame('y', id, NULL, 0);
+}
+
 void order(char type, uint32_t id, const uint8_t *d, size_t n)
 {
 	switch (type) {
@@ -71,6 +81,7 @@ void order(char type, uint32_t id, const uint8_t *d, size_t n)
 	case 'E': file_end(id); break;
 	case 'T': file_answer(id, 1); break;
 	case 'N': file_answer(id, 0); break;
+	case 'Y': sync_input(id); break;
 	}
 }
 
@@ -120,7 +131,7 @@ static int serve(void)
 			if (c >= 0 && who.svm_cid != VMADDR_CID_HOST) close(c);
 			else if (c >= 0) {
 				char hi[80];
-				snprintf(hi, sizeof hi, "%s clipboard files settings%s%s", VERSION, helper_path ? " size layout" : "", clip_holds() ? " holds" : "");
+				snprintf(hi, sizeof hi, "%s clipboard files settings sync%s%s", VERSION, helper_path ? " size layout" : "", clip_holds() ? " holds" : "");
 				page_set(c);
 				frame('h', 0, hi, strlen(hi));
 			}

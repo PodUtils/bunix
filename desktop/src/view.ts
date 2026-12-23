@@ -65,7 +65,7 @@ export class DesktopView extends EventTarget {
 	#buttons = new Set<number>();
 	/** The last picture of the pointer, for another scale. */
 	#pointer: (ToPage & { t: "cursor" })["cursor"] = null;
-	#line = new InputLine((m) => this.#post(m), () => this.dispatchEvent(new CustomEvent("input-lost")));
+	#line = new InputLine((m) => this.#post(m), () => this.dispatchEvent(new CustomEvent("input-lost")), () => this.agent.sync());
 	/** The screen comes from the worker that runs now. */
 	live = false;
 	#watch: ResizeObserver;

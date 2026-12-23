@@ -1,6 +1,7 @@
-# LibreOffice Writer and Calc, with fonts of the width of Calibri and Cambria. Needs desktop.
+# LibreOffice Writer, Calc and Impress, with fonts of the width of Calibri and Cambria. Needs desktop.
 libreoffice-writer
 libreoffice-calc
+libreoffice-impress
 libreoffice-gtk3
 fonts-crosextra-carlito
 fonts-crosextra-caladea

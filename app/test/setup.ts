@@ -23,22 +23,8 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { main, type Bench } from "./case.ts";
+import { log, page, step, text, until } from "./setup-look.ts";
 import { sleep, type Tab } from "./site.ts";
-
-const page = (t: Tab) => t.p.evaluate("document.getElementById('setup').dataset.page ?? ''") as Promise<string>;
-const step = (t: Tab) => t.p.evaluate("document.body.dataset.sceneStep ?? ''") as Promise<string>;
-const text = (t: Tab) => t.p.evaluate("document.getElementById('setup').innerText") as Promise<string>;
-const log = (t: Tab) => t.p.evaluate("bunix.log.join('\\n')") as Promise<string>;
-
-/** Wait for something on the page. It ends at once when setup needs the user, or the page shows a problem. */
-async function until(t: Tab, what: string, js: string, ms: number): Promise<void> {
-	for (const end = Date.now() + ms; ;) {
-		const [ok, bad] = await t.p.evaluate(`[!!(${js}), document.body.dataset.view === "problem" || !!document.querySelector(".trouble:not([hidden]) button")]`) as [boolean, boolean];
-		if (ok) return;
-		if (bad || Date.now() > end) throw new Error(`${bad ? "a problem" : `${ms} ms`} before: ${what}\n${await t.p.evaluate("document.querySelector('.trouble')?.innerText + '\\n--- Linux says\\n' + (document.querySelector('#setup-say pre')?.textContent ?? '').slice(-3000)")}\n---\n${await log(t)}`);
-		await sleep(100);
-	}
-}
 
 const loaded = async (t: Tab): Promise<{ now: number; least: number }> => t.p.evaluate(`(() => {
 	const w = globalThis.watchBytes ??= (() => { const x = { now: 0, least: Infinity }; bunix.setup.onBytes = (n) => { x.now = n; x.least = Math.min(x.least, n); }; return x; })();

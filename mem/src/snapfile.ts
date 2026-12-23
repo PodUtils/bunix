@@ -39,7 +39,6 @@ export const FILES = ["snapshot", "snapshot-2"] as const;
 const MOST_PARTS = 24;
 /** The event loop gets a turn after this time (ms), or after this many pages without a look at the clock. */
 const TURN = 8, LOOK = 256;
-
 const enc = new TextEncoder(), dec = new TextDecoder();
 
 const randomId = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");

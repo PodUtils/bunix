@@ -8,6 +8,8 @@
 
 declare const SHELL: string[];
 declare const BUILD: string;
+/** The SHA-256 of each script of the build, by its path. */
+declare const HASHES: Record<string, string>;
 
 interface Event2 extends Event {
 	waitUntil(p: Promise<unknown>): void;
@@ -24,7 +26,7 @@ const sw = globalThis as unknown as {
 
 const PREFIX = "bunix-page-", NAME = PREFIX + BUILD;
 const url = (path: string) => new URL(path, sw.registration.scope).href;
-const files = new Set(SHELL.map(url));
+const files = new Set(SHELL.map(url)), hashes = new Map(Object.entries(HASHES).map(([p, h]) => [url(p), h]));
 /** What the site changes without a new build of the page, and how long the kept copy waits for the network (ms). */
 const FRESH = new Map([[url("config.json"), 1000], [url("releases.json"), 10_000]]);
 /** The parts of releases, whose hashes the page compared (content.ts). */
@@ -39,6 +41,8 @@ function isolated(r: Response): Response {
 	return new Response(r.body, { status: r.status, statusText: r.statusText, headers });
 }
 
+const hashOf = async (b: ArrayBuffer) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", b)), (x) => x.toString(16).padStart(2, "0")).join("");
+
 /** What a file must be. Some hosts give a page of text for a file that is not there. */
 const KIND: [RegExp, RegExp][] = [[/\/$/, /html/], [/\.\w+$/, /^(?!text\/html)/], [/\.js$/, /javascript/], [/\.css$/, /css/], [/\.json$/, /json/], [/\.wasm$/, /wasm/]];
 
@@ -50,6 +54,8 @@ async function install(): Promise<void> {
 		if (!r.ok || r.redirected || KIND.some(([name, is]) => name.test(u) && !is.test(type))) throw new Error(`${u}: HTTP ${r.status} ${type}`);
 		// In the middle of a deployment, the site can already be another build than this worker.
 		if ([url("site.json"), url("./")].includes(u) && !(await r.clone().text()).includes(BUILD)) throw new Error("the site is another build now");
+		const want = hashes.get(u);
+		if (want && await hashOf(await r.clone().arrayBuffer()) !== want) throw new Error(`${u} has wrong bytes`);
 		await c.put(u, isolated(r));
 	}));
 	await c.put(url("installed-at"), new Response(String(Date.now())));

@@ -53,7 +53,11 @@ to a mirror that lets a page read it (CORS), with no relay.
 | `src/net-worker.ts`, `src/no-relay.ts` | The network's host side in its own worker |
 | `src/checks.ts`, `src/probe.ts`, `src/browser.ts` | The checks, and the setting that repairs each problem |
 | `src/claim.ts` | One tab has the machine; another one can take it |
-| `src/menu.ts`, `src/store.ts`, `src/files-worker.ts`, `src/pack-check.ts` | Save to a file, open, erase, relay, memory |
+| `src/menu.ts`, `src/store.ts` | The actions of the user, and the notes of the page |
+| `src/envelope.ts` | The form of a saved file, with the rules for later forms |
+| `src/files.ts`, `src/files-worker.ts`, `src/image-hash.ts`, `src/sha256.ts` | Save to a file, and open one as another machine |
+| `src/releases.ts` | The releases that the site publishes, and which one a disk needs |
+| `src/content.ts` | The parts of releases by their hash: from a mirror, the site or the kept copy |
 | `src/desktop.ts` | The place for a desktop beside the terminal |
 | `src/words.ts` | All text that a user sees |
 | `src/sw.ts`, `src/update.ts` | The service worker, and a new version of the page |
@@ -86,7 +90,18 @@ to a mirror that lets a page read it (CORS), with no relay.
 * The wasm files do not come from the service worker, because V8 keeps
   compiled code only for files of the network stack. A copy in the Cache API
   is for a visit without a network after the HTTP cache dropped the file.
-* An import reads the whole file before it changes anything.
+* A saved file has data only, and it makes another machine (`SECURITY.md`,
+  "Files with a saved Linux"). The scripts, the kernel and the command line
+  come from the releases that the site names in `site.json` and
+  `releases.json`.
+* No byte of a part is used before its hash was compared, except a script of
+  the runtime when the drive is too full to keep it: then the browser takes it
+  from the site itself.
+* The page runs only files of the site (Content-Security-Policy in
+  `page/index.html`). No inline script, no `eval()`.
+* A page never works with the files of another build. The service worker is
+  installed only when all files are of its build. It keeps the last two older
+  builds, for tabs that are open, and so does the host (`deploy/`).
 
 ## Places for other parts
 
@@ -107,7 +122,9 @@ app/build.sh tests                        # scripts that only the tests use
 export OUT=app/dist WORK=app/.work TEST_WORK=/a/real/disk DEBS=/a/directory
 node app/test/debs.ts                     # packages for the next line
 node app/test/survive.ts close|tab|browser 20
-node app/test/e2e.ts [CASE...]            # first tabs job resume power broken files
+node app/test/e2e.ts [CASE...]            # first tabs job resume power broken
+node app/test/files.ts [CASE...]          # open bad foreign cut: saved files
+node app/test/updates.ts [CASE...]        # tabs between missing config policy: new versions of the site
 node app/test/limits.ts [CASE...]         # edge headers ranges full memory update
 node app/test/net.ts [CASE...]            # alone relay
 node app/test/sizes.ts [MBIT...]          # what a first visit downloads, and slow lines

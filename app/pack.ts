@@ -169,7 +169,8 @@ const published: Published = { format: 1, releases: [name], builds: [build], ima
 writeFileSync(join(out, "releases.json"), `${JSON.stringify(published)}\n`);
 if (!existsSync(join(out, "config.json"))) writeFileSync(join(out, "config.json"), `${process.env.CONFIG ?? "{}"}\n`);
 execFileSync(join(env("NODE_PATH_DIR"), ".bin/esbuild"), [join(here, "src/sw.ts"), "--bundle", "--format=iife", "--minify", "--target=chrome137",
-	`--define:SHELL=${JSON.stringify(shell)}`, `--define:BUILD=${JSON.stringify(build)}`, `--outfile=${join(out, "sw.js")}`, "--log-level=warning"]);
+	`--define:SHELL=${JSON.stringify(shell)}`, `--define:BUILD=${JSON.stringify(build)}`,
+	`--define:HASHES=${JSON.stringify(Object.fromEntries(scripts.map((f) => [base + f, sha256(readFileSync(join(work, "page", f)))])))}`, `--outfile=${join(out, "sw.js")}`, "--log-level=warning"]);
 
 // Hosts that read this file (Cloudflare Pages, Netlify) send these headers. For the others, the service worker adds them.
 writeFileSync(join(out, "_headers"), `/*

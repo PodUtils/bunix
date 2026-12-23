@@ -11,13 +11,14 @@ import { Machine, type MachineOptions, type MachineStats } from "../../mem/src/m
 import { whichBrowser } from "./browser.ts";
 import { freeSpace, judge, probe, type Problem } from "./checks.ts";
 import { alone, Claim, holds, KeptError } from "./claim.ts";
-import { BUCKET, Content } from "./content.ts";
+import { BUCKET, Content, silentMs } from "./content.ts";
 import { DesktopSlot } from "./desktop.ts";
 import { pageHost } from "./host.ts";
 import { isId, lockName, Machines, names, type MachineRecord } from "./machines.ts";
 import { Menu } from "./menu.ts";
 import type { NetReport } from "./net-worker.ts";
-import { base64Bytes, part, type Release } from "./release.ts";
+import { Offline } from "./offline.ts";
+import { base64Bytes, type Release } from "./release.ts";
 import type { SessionOptions } from "./session-options.ts";
 import { Session } from "./session.ts";
 import { loadSite, type Config, type Site } from "./site.ts";
@@ -37,6 +38,8 @@ interface TestHooks {
 }
 
 const root = async () => await storageRoot(BUCKET) as unknown as FileSystemDirectoryHandle;
+/** After this time without a byte the page says it. */
+const SILENT_MS = 20_000;
 
 export class App {
 	readonly page = new URL("./", location.href.split(/[?#]/)[0]);
@@ -55,8 +58,8 @@ export class App {
 	session: Session | null = null;
 	/** Work on the files of the machine without a session. Another tab gets the machine after it. */
 	busy: Promise<unknown> = Promise.resolve();
-	/** The kernel and the scripts of the machine are kept, so it starts without the site as soon as its image is complete. */
-	kept = false;
+	/** What a start without internet still needs. */
+	readonly offline = new Offline({ shell: async () => !!(await navigator.serviceWorker?.getRegistration())?.active, log: (l) => this.note(l) });
 	/** A machine of the browser that this page cannot open. */
 	broken: string | null = null;
 	claim: Claim | null = null;
@@ -69,6 +72,9 @@ export class App {
 	log: string[] = [];
 	#warnings: Problem[] = [];
 	#toldRelay = false;
+	/** When the start got its last bytes of the ready machine, and the step that runs. */
+	#heard = 0;
+	#step = "";
 	#relay = "";
 
 	/** The page has a way out for all programs. */
@@ -122,6 +128,7 @@ export class App {
 		if (last) return this.#toVersion(last);
 		if (!Array.isArray(all) && !wanted) return this.fail(all.fault, all.machine);
 		this.#warnings = problems;
+		setInterval(() => this.#look(), 2000);
 		showWarnings(problems);
 		const record = wanted ? list.find((r) => r.id === wanted) : list[0];
 		if (wanted && !record) return this.fail({ code: "machine-gone", detail: `no machine ${wanted.slice(0, 40)}` });
@@ -280,12 +287,9 @@ export class App {
 		this.record = record;
 		const { release, system } = s;
 		try {
-			const kept = await Promise.allSettled([system.kernel, system.runtime, ...system.packs].map((d) => this.content.keep(part(release, d))));
-			// Without a pack Linux is only slower.
-			this.kept = kept.slice(0, 2).every((k) => k.status === "fulfilled");
-			for (const k of kept) if (k.status === "rejected") this.note(`a part is not kept: ${faultOf(k.reason).code}: ${faultOf(k.reason).detail}`);
+			if (!(await this.offline.keep(this.content, release, system))) return;
 			const gone = await this.clean();
-			this.note(`the parts for a start without internet are ${this.kept ? "" : "not "}kept${gone?.length ? `; ${gone.length} old ones are gone` : ""}`);
+			this.note(`the parts for a start without internet are kept${gone?.length ? `; ${gone.length} old ones are gone` : ""}`);
 		} catch (e) {
 			this.note(`the parts are not kept: ${faultOf(e).code}: ${faultOf(e).detail}`);
 		}
@@ -310,15 +314,20 @@ export class App {
 			if (this.session === s) fn((e as CustomEvent<T>).detail);
 		});
 		on<Parameters<Steps["at"]>[0]>("step", (x) => {
+			this.#heard = performance.now();
+			this.#step = x;
 			if (x === "ready") return void this.#ready(s);
 			this.steps.at(x);
 			// A machine that starts again after a fault or a restart.
 			if (document.body.dataset.view === "machine") show("steps");
 		});
-		on<{ done: number; all: number }>("progress", (p) => this.steps.progress(p.done, p.all));
+		on<{ done: number; all: number }>("progress", (p) => {
+			this.steps.progress(p.done, p.all);
+			this.#heard = performance.now();
+		});
 		on<Uint8Array>("output", (d) => this.#terminal().write(d));
 		on<string>("log", (l) => this.note(l));
-		on<MachineStats>("stats", (x) => this.status.machine(x, s.givenBack, this.kept));
+		on<MachineStats>("stats", (x) => this.#stats(x, s));
 		on<NetReport>("net", (r) => this.#net(r));
 		on<string>("state", (x) => this.#state(s, x));
 		on<MachineRecord>("proven", (r) => void this.#settle(s, r));
@@ -329,6 +338,27 @@ export class App {
 		});
 		on<Code>("went-back", () => notice("back", words.wentBack));
 		on<Fault>("fail", (f) => this.fail(f));
+	}
+
+	#stats(x: MachineStats, s: Session): void {
+		this.offline.stats(x);
+		this.status.machine(x, s.givenBack, this.offline.state);
+		// A program of Linux waits for a part of the system.
+		if ((x.image?.stuckMs ?? 0) > SILENT_MS) notice("silent", words.silent, [{ text: words.tryAgain, run: () => this.retry() }], "");
+		else if (!x.image?.stuckMs) dropNotice("silent");
+	}
+
+	/** The steps of a start say it when the site sends nothing. */
+	#look(): void {
+		if (document.body.dataset.view !== "steps") return;
+		const ms = Math.max(silentMs(), this.#step === "memory" ? performance.now() - this.#heard : 0, this.session?.machine?.stats?.image?.stuckMs ?? 0);
+		this.steps.silent(ms > SILENT_MS);
+	}
+
+	/** The user does not want to wait for the next try. */
+	retry(): void {
+		this.offline.retry();
+		void this.session?.machine?.ask("retry").catch(() => {});
 	}
 
 	#ready(s: Session): void {

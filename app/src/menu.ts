@@ -83,7 +83,7 @@ export class Menu {
 		el("more-about").textContent = [
 			`${title}, ${session?.memoryMiB ?? p.memoryMiB} MB of memory at most`, ...(s ? [`${size(s.dataBytes)} of changes on the drive`] : []),
 			...(record?.started?.kernel ? [`Linux ${record.started.kernel}`] : []),
-		].join(", ") + (s?.offline && this.app.kept ? ". It also starts without internet." : ".");
+		].join(", ") + (session && this.app.offline.state.ready ? `. ${words.offlineReady}` : ".");
 		void this.#others();
 		dialog("d-more").showModal();
 	}

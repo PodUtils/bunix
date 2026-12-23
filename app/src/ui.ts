@@ -111,6 +111,15 @@ export class Steps {
 		return (performance.now() - this.#since) / 1000;
 	}
 
+	/** The site sends nothing: say it, with a way to begin again. */
+	silent(yes: boolean): void {
+		if (el("step-silent").hidden === !yes) return;
+		el("step-silent").hidden = !yes;
+		el("step-silent-text").textContent = words.silent;
+		el("step-again").textContent = words.tryAgain;
+		el("step-again").onclick = () => location.reload();
+	}
+
 	more(text: string): void {
 		el("step-more").textContent = text;
 	}

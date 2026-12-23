@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: 0BSD
+// Whether this Linux starts without internet. For that the image, the kernel,
+// the scripts of its release and the page itself must be in the browser, each
+// part compared with its hash. This class also gets what is missing, for as
+// long as the page is open: a fault of the site for some minutes must not
+// leave a user with half of a system who does not know it.
+
+import type { MachineStats } from "../../mem/src/machine.ts";
+import { faultOf } from "../../mem/src/codes.ts";
+import type { Content } from "./content.ts";
+import { part, type Digest, type Named, type Release, type System } from "./release.ts";
+
+export interface OfflineState {
+	/** All of it is here, and it was compared. Only then may the page say that Linux starts without internet. */
+	ready: boolean;
+	/** Bytes of the system that are here, and all of them. */
+	have: number;
+	all: number;
+	/** The last try for a part failed. The next one comes by itself. */
+	waits: boolean;
+}
+
+/** The first pause after a part that did not arrive, and the longest one (ms). */
+const FIRST = 5000, LONGEST = 5 * 60_000;
+
+export interface OfflineOptions {
+	/** The page itself is in this browser: its service worker is active. */
+	shell: () => Promise<boolean>;
+	log: (line: string) => void;
+	pause?: (ms: number, stop: AbortSignal) => Promise<void>;
+}
+
+const rest = (ms: number, stop: AbortSignal) => new Promise<void>((r) => {
+	const end = () => (clearTimeout(t), stop.removeEventListener("abort", end), r()), t = setTimeout(end, ms);
+	stop.addEventListener("abort", end);
+	if (stop.aborted) end();
+});
+
+export class Offline {
+	#o: OfflineOptions;
+	/** What a start needs beside the image. */
+	#needed: Named[] = [];
+	#kept = new Set<Digest>();
+	#shell = false;
+	#imageBytes = 0;
+	#image: { ready: boolean; have: number; waits: boolean } = { ready: false, have: 0, waits: false };
+	#waits = false;
+	#stop = new AbortController();
+	#early = new AbortController();
+
+	constructor(o: OfflineOptions) {
+		this.#o = o;
+	}
+
+	get state(): OfflineState {
+		const kept = this.#needed.filter((p) => this.#kept.has(p.digest)), sum = (l: Named[]) => l.reduce((n, p) => n + p.bytes, 0);
+		return {
+			ready: this.#image.ready && this.#shell && this.#needed.length > 0 && kept.length === this.#needed.length,
+			have: this.#image.have + sum(kept), all: this.#imageBytes + sum(this.#needed), waits: this.#waits || this.#image.waits,
+		};
+	}
+
+	/** What the machine says about its image. */
+	stats(x: MachineStats): void {
+		const i = x.image;
+		this.#image = { ready: x.offline, have: x.offline ? this.#imageBytes : i ? Math.round(i.chunks / Math.max(1, i.total) * this.#imageBytes) : 0, waits: !x.offline && (i?.failed ?? 0) > 0 };
+	}
+
+	/**
+	 * Keep the parts of the machine that runs now, of whatever release it is.
+	 * This ends when they are here, or at the next call, or at end(). A pack
+	 * only makes Linux quicker, so nothing waits for it.
+	 */
+	async keep(content: Content, release: Release, system: System): Promise<boolean> {
+		this.end();
+		const stop = this.#stop = new AbortController(), mine = () => this.#stop === stop && !stop.signal.aborted;
+		this.#needed = [system.kernel, system.runtime].map((d) => part(release, d));
+		this.#kept.clear();
+		this.#imageBytes = release.parts[system.image]?.bytes ?? 0;
+		for (let wait = FIRST; mine(); wait = Math.min(LONGEST, wait * 2)) {
+			const left = [...this.#needed, ...system.packs.map((d) => part(release, d))].filter((p) => !this.#kept.has(p.digest));
+			const got = await Promise.allSettled(left.map((p) => content.keep(p)));
+			const shell = await this.#o.shell().catch(() => false);
+			if (!mine()) return false;
+			this.#shell = shell;
+			got.forEach((g, i) => {
+				if (g.status === "fulfilled") this.#kept.add(left[i]!.digest);
+				else this.#o.log(`a part is not kept: ${faultOf(g.reason).code}: ${faultOf(g.reason).detail}`);
+			});
+			this.#waits = got.some((g) => g.status === "rejected");
+			if (!this.#waits && shell) return true;
+			this.#early = new AbortController();
+			await (this.#o.pause ?? rest)(wait, AbortSignal.any([stop.signal, this.#early.signal]));
+		}
+		return false;
+	}
+
+	/** The user wants a try now. */
+	retry(): void {
+		this.#early.abort();
+	}
+
+	end(): void {
+		this.#stop.abort();
+		this.#waits = false;
+	}
+}

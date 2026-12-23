@@ -27,6 +27,10 @@ const EN = {
 	ways: { own: "The relay from the settings", site: "The relays of this site" } satisfies Record<Way["name"], string>,
 	wayState: { ready: "not used yet.", works: "it works.", slow: "it works, but it is slow.", fails: "it does not answer." } satisfies Record<Way["state"], string>,
 
+	/** Bytes of the system that are here, and all of them. `waits`: the site did not give a part. */
+	rest: (have: string, all: string, waits: boolean): string => `${have} of ${all} of the system is here${waits ? ". The site does not send the rest now, and the page asks again" : ""}`,
+	offlineReady: "It also starts without internet.",
+	silent: "The site sends nothing now. Linux waits, and goes on by itself when the next part comes.",
 	first: "Linux starts for the first time",
 	starts: "Linux starts",
 	moves: "Linux moves to this tab",

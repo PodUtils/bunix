@@ -31,6 +31,8 @@ export interface ContentOptions {
 	spare?: string[];
 	fetch?: typeof fetch;
 	caches?: Pick<CacheStorage, "open">;
+	/** Default: PAUSES. */
+	pauses?: number[];
 	/** The root of the storage bucket. */
 	root?: () => Promise<FileSystemDirectoryHandle>;
 }
@@ -38,13 +40,25 @@ export interface ContentOptions {
 /** The longest time without a byte. */
 const ANSWER_MS = 20_000;
 
+/** The pauses before all places are asked again (ms). A site can have a fault for a part of a minute. */
+const PAUSES = [500, 1000, 2000, 4000, 8000];
+
 /** An answer, and the way to end it. */
 interface Answer {
 	r: Response;
 	stop: AbortController;
 }
 
+/** The requests that wait for a byte now, and when the last byte came (performance.now()). */
+const line = { waiting: new Set<number>(), last: 0 };
+/** For how long the page waits for the site without a byte. 0: it waits for nothing. */
+export const silentMs = (): number => (line.waiting.size ? performance.now() - Math.max(line.last, Math.min(...line.waiting)) : 0);
+let serial = 0;
+
 async function inTime<T>(p: Promise<T>, stop: AbortController): Promise<T> {
+	// Two requests can begin in the same moment, and each needs an entry of its own.
+	const mine = performance.now() + ++serial * 1e-9;
+	line.waiting.add(mine);
 	let late: ReturnType<typeof setTimeout>;
 	const silent = new Promise<never>((_, no) => {
 		late = setTimeout(() => {
@@ -53,7 +67,10 @@ async function inTime<T>(p: Promise<T>, stop: AbortController): Promise<T> {
 			stop.abort(e);
 		}, ANSWER_MS);
 	});
-	return Promise.race([p, silent]).finally(() => clearTimeout(late));
+	return Promise.race([p, silent]).then((x) => (line.last = performance.now(), x)).finally(() => {
+		clearTimeout(late);
+		line.waiting.delete(mine);
+	});
 }
 
 /** All bytes of an answer. */
@@ -84,6 +101,7 @@ export class Content {
 	#fetch: typeof fetch;
 	#caches: Pick<CacheStorage, "open">;
 	#root: () => Promise<FileSystemDirectoryHandle>;
+	#pauses: number[];
 
 	constructor(o: ContentOptions) {
 		this.page = o.page;
@@ -91,6 +109,7 @@ export class Content {
 		this.places = [...(o.mirrors ?? []).map(place), o.page.href, ...(o.spare ?? []).map(place)];
 		this.#fetch = o.fetch ?? ((...a) => fetch(...a));
 		this.#caches = o.caches ?? caches;
+		this.#pauses = o.pauses ?? PAUSES;
 		this.#root = o.root ?? (async () => await storageRoot(BUCKET) as unknown as FileSystemDirectoryHandle);
 	}
 
@@ -135,10 +154,22 @@ export class Content {
 
 	/**
 	 * Ask each place until `take` gets what it can use: a place without the
-	 * file, or with wrong bytes, is passed over. After wrong bytes the site is
-	 * asked one time more without the HTTP cache.
+	 * file, or with wrong bytes, is passed over at once. After wrong bytes the
+	 * site is asked one time more without the HTTP cache. When no place has it,
+	 * all are asked again after pauses that grow, but not without internet.
+	 * `once`: the caller has another way.
 	 */
-	async #from<T>(take: (place: string, init: RequestInit) => Promise<T>): Promise<T> {
+	async #from<T>(take: (place: string, init: RequestInit) => Promise<T>, once = false): Promise<T> {
+		for (const ms of once ? [] : this.#pauses) try {
+			return await this.#round(take);
+		} catch (e) {
+			if (typeof navigator === "object" && navigator.onLine === false) throw e;
+			await new Promise((r) => setTimeout(r, ms));
+		}
+		return this.#round(take);
+	}
+
+	async #round<T>(take: (place: string, init: RequestInit) => Promise<T>): Promise<T> {
 		let last: unknown, damaged: unknown = null;
 		for (const place of this.places) try {
 			return await take(place, {});
@@ -178,11 +209,10 @@ export class Content {
 	 * The module is used only when the bytes have the hash of the part.
 	 */
 	async wasm(p: Named): Promise<WebAssembly.Module> {
-		const [file] = p.files as [string];
+		const [file] = p.files as [string], r = await this.kept(p.digest, file);
 		try {
-			return await this.#from(async (place, init) => this.#checked(p, await this.#get(place, p.digest, file, { mode: "cors", credentials: "omit", ...init })));
+			return await this.#from(async (place, init) => this.#checked(p, await this.#get(place, p.digest, file, { mode: "cors", credentials: "omit", ...init })), !!r);
 		} catch (e) {
-			const r = await this.kept(p.digest, file);
 			if (!r) throw e;
 			return this.#checked(p, { r, stop: new AbortController() });
 		}
@@ -209,7 +239,7 @@ export class Content {
 
 	/** Whether a place has the first file of a part now. */
 	async reachable(p: Named): Promise<boolean> {
-		return this.#from((place) => this.#get(place, p.digest, p.files[0]!, { method: "HEAD" })).then(() => true, () => false);
+		return this.#from((place) => this.#get(place, p.digest, p.files[0]!, { method: "HEAD" }), true).then(() => true, () => false);
 	}
 
 	/** Whether all files of a part (not the image) are kept. */

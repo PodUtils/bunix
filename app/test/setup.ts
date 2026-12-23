@@ -235,7 +235,7 @@ await main({
 		const had = await loaded(t);
 		x.s.down = true;
 		await x.b.ctx.setOffline(true);
-		await until(t, "the words about the line", "/no internet connection/.test(document.querySelector('.trouble').innerText)", 60_000);
+		await until(t, "the words about the line", "/You're offline/.test(document.querySelector('.trouble').innerText)", 60_000);
 		x.match(await text(t), /Waiting/);
 		await sleep(5000);
 		x.s.down = false;
@@ -250,14 +250,14 @@ await main({
 		await quota(200e6);
 		await t.p.click("#setup button.main");
 		await until(t, "the refusal", "document.getElementById('setup-no')", 10_000);
-		x.match(await text(t), /This Linux needs about .* and the browser can give this site only/);
+		x.match(await text(t), /Your Linux needs about .* This browser can give the site only/);
 		x.eq(await t.p.evaluate("bunix.machines.unfinished().then((l) => l.length)"), 0, "machines after the refusal");
 		await quota();
 		await t.p.click("#setup button.main");
 		await until(t, "a part of the download", "document.getElementById('setup-bar')?.value > 60", 60_000);
 		await quota(1e6);
 		await until(t, "the question", "document.querySelector('.trouble:not([hidden]) button')", 120_000).catch((e: Error) => { if (!/a problem before/.test(e.message)) throw e; });
-		x.match(await text(t), /could not store more files/);
+		x.match(await text(t), /couldn't save any more Linux files/);
 		await quota();
 		await t.p.click(".trouble button");
 		await ready(x, t);

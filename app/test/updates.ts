@@ -82,7 +82,7 @@ await main({
 		wrong = 1000;
 		t = await x.tab();
 		await wait(async () => await t.view() === "problem", "the page says what is wrong", 20_000);
-		x.match(await t.p.textContent("#problem"), /Load the page again/);
+		x.match(await t.p.textContent("#problem"), /Reload the page/);
 	} },
 
 	/** A file of the site is missing at the first visit, on hosts with and without the headers. */

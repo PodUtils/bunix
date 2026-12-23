@@ -35,7 +35,7 @@ try {
 	await t.waitView("problem", 60_000).catch(() => {});
 	const text = await t.p.textContent("#problem"), jspi = await t.p.evaluate("typeof WebAssembly.Suspending");
 	check(jspi === "undefined", "Edge took the feature away from the new site", jspi);
-	check(await t.view() === "problem" && /Edge has its enhanced security on for this site/.test(text ?? ""), "the page names the setting", text);
+	check(await t.view() === "problem" && /Edge is using enhanced security for this site/.test(text ?? ""), "the page names the setting", text);
 	await settings.bringToFront();
 	check(await flip(settings) === false, "the setting is off again");
 	await t.p.bringToFront();

@@ -28,13 +28,22 @@ async function picture(t: Tab, x: Bench, what: string): Promise<void> {
 }
 
 const FILE = "/home/user/letter.txt", RUN = "/usr/lib/podos/web-desktop run --";
-/** Type a line into the open editor, save with Ctrl+S, and read the file in Linux. */
+/** All lines that the user typed. */
+const typed = new WeakMap<Bench, string>();
+/** Save with Ctrl+S. The file has all that the user typed: nothing lost, nothing two times. */
+async function saved(t: Tab, x: Bench): Promise<void> {
+	await t.p.keyboard.press("Control+s");
+	let got = "";
+	await until("the text in the file", async () => (got = (await t.sh(`cat ${FILE}`)).stdout) === typed.get(x), 20_000).catch(() => {});
+	x.eq(got, typed.get(x), "the file");
+}
+/** Type a line into the open editor. */
 async function write(t: Tab, x: Bench, line: string): Promise<void> {
 	await t.p.keyboard.press("Control+End");
 	await t.p.keyboard.type(line);
 	await t.p.keyboard.press("Enter");
-	await t.p.keyboard.press("Control+s");
-	await until(`"${line}" in the file`, async () => (await t.must(`cat ${FILE}`)).includes(line), 30_000);
+	typed.set(x, `${typed.get(x) ?? ""}${line}\n`);
+	await saved(t, x);
 }
 
 async function begin(x: Bench): Promise<{ t: Tab; pid: string }> {
@@ -86,7 +95,23 @@ await main({
 		await x.browser();
 		t = await x.tab();
 		await goesOn(t, x, pid, "in a new browser");
-		x.match(await t.must(`cat ${FILE}`), /first session[^]*terminal[^]*reload[^]*new browser/, "all lines");
+	} },
+	/** The user types while the page saves the machine and gives its memory back, ten times. */
+	busy: { async run(x) {
+		const { t } = await begin(x), text = "the quick brown fox jumps over the lazy dog 0123456789 ";
+		const worst: number[] = [];
+		for (let i = 0; i < 10; i++) {
+			const save = t.p.evaluate(`(async () => { const t0 = performance.now(); await bunix.session.keep(true); return performance.now() - t0; })()`);
+			for (const c of text) {
+				await t.p.keyboard.press(c === " " ? "Space" : c);
+				await sleep(50);
+			}
+			await t.p.keyboard.press("Enter");
+			worst.push(await save as number);
+			typed.set(x, `${typed.get(x) ?? ""}${text}\n`);
+			await saved(t, x);
+		}
+		x.note(`ten saves with a new worker, ${Math.round(Math.max(...worst))} ms at most, while the user typed`);
 	} },
 	/** The end of the X server is said, and one click brings the desktop back. */
 	crash: { async run(x) {

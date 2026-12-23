@@ -61,6 +61,10 @@ export class Panel {
 	/** Questions that wait for the user: files, and a text for the clipboard. */
 	#offers = make("div", { className: "dw-offers", role: "status" });
 	#copied: HTMLElement | null = null;
+	#copiedTimer: ReturnType<typeof setTimeout> | undefined;
+	/** Files that wait: they hold memory. */
+	#waiting = new Set<Offered>();
+	#problem: HTMLElement | null = null;
 	#dialog = make("dialog", {});
 	#keyboard = make("select", {});
 	#guess: Layout | null = null;
@@ -83,10 +87,16 @@ export class Panel {
 		view.speaker.onChange = (s) => {
 			if (s === "waiting") this.note(words.sound);
 		};
-		view.addEventListener("settings", () => this.#dialog.showModal());
+		view.addEventListener("settings", () => this.#dialog.open || this.#dialog.showModal());
+		this.#dialog.addEventListener("close", () => view.box.focus());
 		view.addEventListener("file", (e) => {
 			const f = (e as CustomEvent<Offered>).detail;
-			this.#ask(words.offer(f.name, sizeOf(f.size)), words.save, () => f.save(), () => f.drop());
+			this.#waiting.add(f);
+			const end = (then: () => void) => () => {
+				this.#waiting.delete(f);
+				then();
+			};
+			this.#ask(words.offer(f.name, sizeOf(f.size)), words.save, end(f.save), end(f.drop));
 		});
 		view.addEventListener("file-refused", (e) => this.note(words.tooLarge((e as CustomEvent<string>).detail)));
 		view.addEventListener("not-copied", (e) => this.note((e as CustomEvent<string>).detail === "long" ? words.copyLong : words.copyOther));
@@ -94,7 +104,8 @@ export class Panel {
 		view.addEventListener("copied", (e) => {
 			this.#copied?.remove();
 			const card = this.#copied = this.#ask(words.copied((e as CustomEvent<number>).detail), words.take, () => view.agent.acceptCopy());
-			setTimeout(() => card.remove(), 15_000);
+			clearTimeout(this.#copiedTimer);
+			this.#copiedTimer = setTimeout(() => card.remove(), 15_000);
 		});
 		view.addEventListener("upload", (e) => {
 			const { name, state } = (e as CustomEvent<{ name: string; state: "start" | "done" | "failed" }>).detail;
@@ -103,6 +114,7 @@ export class Panel {
 	}
 
 	steps(now: string): void {
+		this.#problem?.remove();
 		this.#cover.hidden = false;
 		for (const [k, li] of this.#steps) li.toggleAttribute("data-on", k === now);
 	}
@@ -112,18 +124,24 @@ export class Panel {
 	}
 
 	ready(): void {
+		this.#problem?.remove();
 		this.#cover.hidden = true;
 	}
 
-	/** The desktop is not there. `again` starts it. */
+	/** The desktop is not there. `again` starts it. One such message at a time; ready() and steps() take it away. */
 	problem(text: string, again?: () => void): void {
-		const card = make("div", { className: "dw-card" }, make("p", { textContent: text }));
+		const card = make("div", { className: "dw-card", role: "alert" }, make("p", { textContent: text }));
+		this.#problem?.remove();
 		if (again) card.append(make("button", { className: "main", textContent: words.again, onclick: () => {
-			cover.remove();
+			this.#problem?.remove();
 			again();
 		} }));
-		const cover = make("div", { className: "dw-cover" }, card);
-		this.#root.append(cover);
+		this.#root.append(this.#problem = make("div", { className: "dw-cover" }, card));
+	}
+
+	/** A question or the settings are open: the keyboard belongs to them. */
+	get asks(): boolean {
+		return this.#dialog.open;
 	}
 
 	note(text: string): void {
@@ -193,15 +211,19 @@ export class Panel {
 			make("label", {}, words.keyboard, this.#keyboard),
 			make("label", {}, words.size, size),
 			make("label", { className: "row" }, mute, words.mute),
+			make("p", { textContent: words.settingsKeys }),
 			make("button", { textContent: words.full, onclick: () => {
 				done();
-				void this.#view.fullScreen();
+				this.#view.fullScreen().catch(() => this.note(words.noFull));
 			} }), " ",
 			make("button", { className: "main", textContent: words.close, onclick: done })));
 	}
 
 	close(): void {
 		clearTimeout(this.#noteTimer);
+		clearTimeout(this.#copiedTimer);
+		for (const f of this.#waiting) f.drop();
+		this.#waiting.clear();
 		this.#root.remove();
 	}
 }

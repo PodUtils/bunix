@@ -11,132 +11,185 @@ import { Panel } from "./panel.ts";
 import { DesktopView } from "./view.ts";
 import { words } from "./words.ts";
 
-/** The script of the image (image/files/usr/lib/podos/web-desktop). */
+/** The script of the image (feature/desktop/files/usr/lib/podos/web-desktop). */
 const SCRIPT = "/usr/lib/podos/web-desktop";
 /** The desktop is there when the window manager has drawn: after the first picture, and quiet for this long. */
 const QUIET_MS = 400;
+/** The units run, so the picture must come. */
+const PICTURE_MS = 30_000;
+/** A change of the size takes the picture away for a moment. Without one for this long, the X server has ended. */
+const GONE_MS = 5000;
 
-class Part implements DesktopPart {
-	#view: DesktopView | null = null;
-	#panel: Panel | null = null;
-	#host: DesktopHost | null = null;
-	#machine: Machine | null = null;
+/** One desktop on the page, from its start to its end. Nothing of it touches the next one. */
+class Shown {
+	readonly view: DesktopView;
+	readonly panel: Panel;
+	#host: DesktopHost;
+	#m: Machine;
 	#off = new AbortController();
+	/** The join with the worker that runs now, and the number of that worker. */
+	#joined: Promise<void> | null = null;
+	#worker = 0;
+	#gone: ReturnType<typeof setTimeout> | undefined;
+	#up = false;
 
-	async start(host: DesktopHost): Promise<void> {
-		this.stop();
-		this.#off = new AbortController();
+	constructor(host: DesktopHost, m: Machine) {
 		this.#host = host;
-		const m = host.session.machine;
-		if (!m) throw new Error("the machine does not run");
-		this.#machine = m;
-		const box = document.createElement("div");
+		this.#m = m;
+		const box = document.createElement("div"), screen = document.createElement("div"), signal = this.#off.signal;
 		Object.assign(box.style, { position: "relative", width: "100%", height: "100%" });
-		host.box.replaceChildren(box);
-		const screen = document.createElement("div");
 		Object.assign(screen.style, { position: "absolute", inset: "0" });
 		box.append(screen);
-		const view = this.#view = new DesktopView(screen), panel = this.#panel = new Panel(box, view), signal = this.#off.signal;
-		view.addEventListener("refused", () => panel.problem(words.otherVersion), { signal });
+		host.box.replaceChildren(box);
+		this.view = new DesktopView(screen, { frame: box });
+		this.panel = new Panel(box, this.view);
+		this.view.onUse = () => host.session.touched();
+		this.view.addEventListener("refused", () => this.panel.problem(words.otherVersion), { signal });
+		this.view.addEventListener("screen", (e) => this.#screen(!!(e as CustomEvent).detail), { signal });
 		// A new worker of the kernel: after a give-back of memory, or after sleep.
 		m.addEventListener("state", (e) => {
-			if ((e as CustomEvent<string>).detail === "running") void this.#join();
-			else view.pause();
+			if ((e as CustomEvent<string>).detail === "running") return void this.#join().catch((e) => this.#failed(e));
+			this.#joined = null;
+			this.#worker++;
+			this.view.pause();
 		}, { signal });
-		view.onUse = () => host.session.touched();
-		void guessLayout().then((l) => panel.layout(l));
-		await this.#join();
-		await this.#run();
+		void guessLayout().then((l) => !signal.aborted && this.panel.layout(l));
 	}
 
-	async #join(): Promise<void> {
-		const c = new MessageChannel();
-		await this.#machine!.ask("desktop", c.port2, [c.port2]);
-		this.#view?.connect(c.port1);
+	/** One join for each worker, however many ask for it. */
+	#join(): Promise<void> {
+		return this.#joined ??= (async (worker) => {
+			const c = new MessageChannel();
+			try {
+				await this.#m.ask("desktop", c.port2, [c.port2]);
+			} catch (e) {
+				if (worker === this.#worker) this.#joined = null;
+				throw e;
+			}
+			// The worker went away meanwhile, or the part ended.
+			if (this.#off.signal.aborted || worker !== this.#worker) return c.port1.close();
+			this.view.connect(c.port1);
+		})(this.#worker);
 	}
 
 	/** Start the units, or find them running (a machine that came back from its file). */
-	async #run(): Promise<void> {
-		const m = this.#machine!, view = this.#view!, panel = this.#panel!, before = m.stats?.image?.netBytes ?? 0;
-		if ((await m.exec({ file: SCRIPT, args: ["status"] })).exitCode === 0 && view.screen) return this.#ready();
-		panel.steps("system");
-		const count = setInterval(() => panel.fetched(Math.round(((m.stats?.image?.netBytes ?? before) - before) / 1e6)), 500);
-		const first = firstScreen(view, this.#off.signal).then(() => panel.steps("windows"));
-		first.catch(() => {});
+	async run(): Promise<void> {
+		const { view, panel } = this, m = this.#m, signal = this.#off.signal, before = m.stats?.image?.netBytes ?? 0;
+		this.#up = false;
+		await this.#join();
+		signal.throwIfAborted();
+		const runs = (await m.exec({ file: SCRIPT, args: ["status"] })).exitCode === 0;
+		signal.throwIfAborted();
+		let count: ReturnType<typeof setInterval> | undefined;
 		try {
-			panel.steps("screen");
-			const r = await m.exec({ file: SCRIPT, args: ["start"] });
-			if (r.exitCode !== 0) throw new Error(`${SCRIPT} start: exit ${r.exitCode}: ${r.stderr.trim().slice(-300)}`);
-			await first;
-			await quiet(view, QUIET_MS);
-			this.#ready();
+			if (!runs) {
+				panel.steps("screen");
+				count = setInterval(() => panel.fetched(Math.round(((m.stats?.image?.netBytes ?? before) - before) / 1e6)), 500);
+				const r = await m.exec({ file: SCRIPT, args: ["start"] });
+				if (r.exitCode !== 0) throw new Error(`${SCRIPT} start: exit ${r.exitCode}: ${r.stderr.trim().slice(-300)}`);
+			}
+			await this.#picture();
+			if (!runs) {
+				panel.steps("windows");
+				await quiet(view, QUIET_MS, signal);
+			}
 		} finally {
 			clearInterval(count);
 		}
+		signal.throwIfAborted();
+		this.#up = true;
+		panel.ready();
+		if (!this.#host.box.hidden && !panel.asks) view.box.focus();
 	}
 
-	#ready(): void {
-		this.#panel!.ready();
-		this.#view!.box.focus();
-		// The X server ended, by a fault or by the menu of the desktop.
-		this.#view!.addEventListener("screen", (e) => {
-			if (!(e as CustomEvent).detail) void this.#gone();
-		}, { signal: this.#off.signal });
+	/** Resolves when there is a picture. A change of the size later is not a start. */
+	#picture(): Promise<void> {
+		const { view } = this, signal = this.#off.signal;
+		return new Promise((done, no) => {
+			if (view.screen) return done();
+			if (view.refused) return no(new Error(words.otherVersion));
+			const off = new AbortController(), end = (then: () => void) => () => {
+				clearTimeout(timer);
+				off.abort();
+				then();
+			};
+			const timer = setTimeout(end(() => no(new Error("the desktop runs, and there is no picture"))), PICTURE_MS);
+			view.addEventListener("screen", (e) => (e as CustomEvent).detail && end(done)(), { signal: off.signal });
+			view.addEventListener("refused", end(() => no(new Error(words.otherVersion))), { signal: off.signal });
+			signal.addEventListener("abort", end(() => no(signal.reason as Error)), { signal: off.signal });
+		});
 	}
 
-	/** A short gap is a change of the mode. */
-	async #gone(): Promise<void> {
-		for (let i = 0; i < 20; i++) {
-			await new Promise((r) => setTimeout(r, 250));
-			if (this.#view?.screen !== null || this.#machine?.state !== "running") return;
-		}
-		this.#panel!.problem(words.ended, () => void this.#run().catch(() => this.#panel?.problem(words.failed)));
+	/** After the start: the X server ended, by a fault or by the menu of the desktop, or it is back. */
+	#screen(there: boolean): void {
+		clearTimeout(this.#gone);
+		if (!this.#up) return;
+		if (there) return this.panel.ready();
+		this.#gone = setTimeout(() => {
+			// While the machine is away the picture says nothing.
+			if (this.#m.state === "running" && !this.view.screen) this.panel.problem(words.ended, () => this.#again());
+		}, GONE_MS);
 	}
 
-	show(visible: boolean): void {
-		if (visible) {
-			this.#view?.resize();
-			this.#view?.box.focus();
-		}
+	#again(): void {
+		void this.run().catch((e) => this.#failed(e));
 	}
 
-	stop(): void {
-		this.#off.abort();
-		this.#panel?.close();
-		this.#view?.close();
-		this.#view = this.#panel = this.#machine = null;
-		this.#host?.box.replaceChildren();
-		this.#host = null;
+	#failed(e: Error): void {
+		if (this.#off.signal.aborted) return;
+		this.#host.session.dispatchEvent?.(new CustomEvent("log", { detail: `desktop: ${e.message}` }));
+		this.panel.problem(words.failed, () => this.#again());
 	}
-}
 
-/** Resolves at the first picture, or rejects at the end of the part. A change of the size later is not a start. */
-function firstScreen(view: DesktopView, signal: AbortSignal): Promise<void> {
-	return new Promise((done, no) => {
-		if (view.screen) return done();
-		const off = new AbortController();
-		view.addEventListener("screen", (e) => {
-			if (!(e as CustomEvent).detail) return;
-			off.abort();
-			done();
-		}, { signal: off.signal });
-		signal.addEventListener("abort", () => {
-			off.abort();
-			no(new Error("the desktop was closed"));
-		}, { once: true, signal: off.signal });
-	});
+	close(): void {
+		clearTimeout(this.#gone);
+		this.#off.abort(new Error("the desktop was closed"));
+		this.panel.close();
+		this.view.close();
+		this.#host.box.replaceChildren();
+	}
 }
 
 /** Resolves when nothing was drawn for `ms`, or after 20 seconds. */
-async function quiet(view: DesktopView, ms: number): Promise<void> {
+async function quiet(view: DesktopView, ms: number, signal: AbortSignal): Promise<void> {
 	let last = performance.now();
 	const end = last + 20_000, old = view.onDraw;
 	view.onDraw = (r, at) => {
 		last = at;
 		old?.(r, at);
 	};
-	while (performance.now() - last < ms && performance.now() < end) await new Promise((r) => setTimeout(r, 50));
+	while (!signal.aborted && performance.now() - last < ms && performance.now() < end) await new Promise((r) => setTimeout(r, 50));
 	view.onDraw = old;
+}
+
+class Part implements DesktopPart {
+	#shown: Shown | null = null;
+
+	async start(host: DesktopHost): Promise<void> {
+		this.stop();
+		const m = host.session.machine;
+		if (!m) throw new Error("the machine does not run");
+		const mine = this.#shown = new Shown(host, m);
+		try {
+			await mine.run();
+		} catch (e) {
+			// A start that failed leaves nothing behind. The page says so, and its button starts again.
+			mine.close();
+			if (this.#shown === mine) this.#shown = null;
+			throw e;
+		}
+	}
+
+	show(visible: boolean): void {
+		if (!visible || !this.#shown) return;
+		this.#shown.view.resize();
+		if (!this.#shown.panel.asks) this.#shown.view.box.focus();
+	}
+
+	stop(): void {
+		this.#shown?.close();
+		this.#shown = null;
+	}
 }
 
 export default new Part();

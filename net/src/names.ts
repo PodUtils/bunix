@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: 0BSD
+// Names of the guest: real addresses from the transport, with a cache. The
+// guest's stack has IPv4 only. A host with IPv6 addresses alone gets a
+// stand-in address of 198.18.0.0/15, which `real` changes back.
+
+import { NetError, type Answer, type Transport } from "./transport.ts";
+
+const TTL_LEAST = 5, TTL_MOST = 300, TTL_MISS = 10;
+/** An old answer is better than none while the link is down. */
+const STALE_MS = 3600_000;
+const ENTRIES = 1024;
+const STAND_IN = (198 << 24 | 18 << 16) >>> 0, STAND_INS = 1 << 16;
+
+interface Entry {
+	addresses: string[];
+	missing: boolean;
+	until: number;
+}
+
+export const isIPv4 = (text: string): boolean => /^\d{1,3}(\.\d{1,3}){3}$/.test(text);
+export const quad = (n: number): string => `${n >>> 24}.${(n >>> 16) & 255}.${(n >>> 8) & 255}.${n & 255}`;
+
+/** Keep the newest `ENTRIES` of a map in order of use. */
+function keep<K, V>(map: Map<K, V>, key: K, value: V): void {
+	map.delete(key);
+	map.set(key, value);
+	if (map.size > ENTRIES) map.delete(map.keys().next().value!);
+}
+
+export class Names {
+	readonly #transport: Transport;
+	readonly #cache = new Map<string, Entry>();
+	readonly #asked = new Map<string, Promise<string[]>>();
+	/** The addresses of the last answer that gave each address. */
+	readonly #groups = new Map<string, string[]>();
+	readonly #standIns = new Map<string, string>();
+	readonly #standInOf = new Map<string, string>();
+	#next = 0;
+
+	constructor(transport: Transport) {
+		this.#transport = transport;
+	}
+
+	/** IPv4 addresses of `name`; rejects with `code` `ENOTFOUND` when there are none. */
+	lookup(name: string): Promise<string[]> {
+		const key = name.toLowerCase().replace(/\.$/, "");
+		if (isIPv4(key)) return Promise.resolve([key]);
+		const entry = this.#cache.get(key);
+		if (entry && entry.until > Date.now()) return this.#give(key, entry);
+		const running = this.#asked.get(key);
+		if (running) return running;
+		const asked = this.#ask(key, entry).finally(() => this.#asked.delete(key));
+		this.#asked.set(key, asked);
+		return asked;
+	}
+
+	/** The address to open for one that the guest uses, and the others of its answer. */
+	real(host: string): { host: string; others: readonly string[] } {
+		const at = this.#standIns.get(host) ?? host;
+		return { host: at, others: (this.#groups.get(host) ?? []).filter((a) => a !== host).map((a) => this.#standIns.get(a) ?? a) };
+	}
+
+	async #ask(key: string, old: Entry | undefined): Promise<string[]> {
+		let answer: Answer;
+		try {
+			answer = await this.#transport.resolve(key, 4);
+			if (!answer.addresses.length) {
+				const six = await this.#transport.resolve(key, 6);
+				answer = { addresses: six.addresses.map((a) => this.#standIn(a)), ttl: six.ttl };
+			}
+		} catch (error) {
+			if ((error as NetError).code === "ENOTFOUND") answer = { addresses: [], ttl: TTL_MISS };
+			else if (old && !old.missing && old.until + STALE_MS > Date.now()) return old.addresses;
+			else throw error;
+		}
+		const ttl = Math.min(TTL_MOST, Math.max(TTL_LEAST, answer.ttl));
+		const entry = { addresses: answer.addresses, missing: !answer.addresses.length, until: Date.now() + ttl * 1000 };
+		keep(this.#cache, key, entry);
+		for (const a of entry.addresses) keep(this.#groups, a, entry.addresses);
+		return this.#give(key, entry);
+	}
+
+	#give(key: string, entry: Entry): Promise<string[]> {
+		return entry.missing ? Promise.reject(new NetError("ENOTFOUND", `${key}: no such name`)) : Promise.resolve(entry.addresses);
+	}
+
+	#standIn(six: string): string {
+		let four = this.#standInOf.get(six);
+		if (!four) {
+			four = quad((STAND_IN + 1 + (this.#next++ % (STAND_INS - 2))) >>> 0);
+			const old = this.#standIns.get(four);
+			if (old) this.#standInOf.delete(old);
+			this.#standIns.set(four, six);
+			this.#standInOf.set(six, four);
+		}
+		return four;
+	}
+}

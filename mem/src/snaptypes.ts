@@ -22,6 +22,9 @@ export interface SaveStats {
 }
 
 export interface LoadStats {
+	/** Time in frame reads and unpacking, when the source measures them. */
+	readMs?: number;
+	unpackMs?: number;
 	/** Pages of the machine that are not zero. */
 	pages: number;
 	bytes: number;

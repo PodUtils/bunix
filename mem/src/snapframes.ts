@@ -98,26 +98,40 @@ export interface Run {
 	from: number;
 }
 
+/** Time inside file reads and inside unpacking in ms. */
+export interface FrameTimes {
+	readMs: number;
+	unpackMs: number;
+}
+
 /**
  * Reads the frames of `part` in their order, each into raw, and checks them.
  * raw is good until the next one.
  */
-export function* readFrames(f: SyncFile, codec: Codec, part: Part, total: number): Generator<Run[], void, void> {
+export function* readFrames(f: SyncFile, codec: Codec, part: Part, total: number, times?: FrameTimes): Generator<Run[], void, void> {
 	const { frame } = codec, dv = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
+	const read = (dst: Uint8Array, at: number) => {
+		const start = times ? performance.now() : 0;
+		const ok = readFull(f, dst, at);
+		if (times) times.readMs += performance.now() - start;
+		return ok;
+	};
 	let at = part.at, zeros = false, next = 0;
 	for (let i = 0; i < part.frames; i++) {
 		const bad = (why: string) => new Error(`snapshot: frame ${i} of ${part.id.slice(0, 8)} is damaged (${why})`);
-		if (at + FRAME_HEAD > part.end || !readFull(f, frame.subarray(0, FRAME_HEAD), at)) throw bad("short");
+		if (at + FRAME_HEAD > part.end || !read(frame.subarray(0, FRAME_HEAD), at)) throw bad("short");
 		const [magic, len, clen, nr, num, flags] = [0, 4, 8, 12, 16, 20].map((o) => dv.getUint32(o, true)) as [number, number, number, number, number, number];
 		if (magic !== FRAME_MAGIC || num !== i || len > RAW_BYTES || len % PAGE || !nr || nr > PAGES || flags > ZERO) throw bad("head");
 		if (flags === ZERO ? len || clen : !len || (flags === STORED ? clen !== len : clen >= len)) throw bad("sizes");
-		if (at + FRAME_HEAD + clen > part.end || !readFull(f, frame.subarray(FRAME_HEAD, FRAME_HEAD + clen), at + FRAME_HEAD)) throw bad("short");
+		if (at + FRAME_HEAD + clen > part.end || !read(frame.subarray(FRAME_HEAD, FRAME_HEAD + clen), at + FRAME_HEAD)) throw bad("short");
 		const sum = dv.getBigUint64(24, true), seed = seedOf(codec, part.id, i);
 		dv.setBigUint64(24, 0n, true);
 		if (codec.hashFrame(0, FRAME_HEAD + clen, seed) !== sum) throw bad("hash");
 		const zero = flags === ZERO, runs: Run[] = [];
+		const start = times ? performance.now() : 0;
 		if (flags === STORED) codec.raw.set(frame.subarray(FRAME_HEAD, FRAME_HEAD + clen));
 		else if (!zero && codec.decompress(clen) !== len) throw bad("length");
+		if (times) times.unpackMs += performance.now() - start;
 		// The pages come in their order, and after them the zero pages in theirs.
 		if (zero && !zeros) next = 0;
 		if (zeros && !zero) throw bad("order");

@@ -124,6 +124,22 @@ export function summary(rounds) {
 const show = (v) => (typeof v === "number" ? String(Number(v.toPrecision(3))) : v);
 const DATA = /<!-- score (\{.*\}) -->/;
 
+/**
+ * What stops a publication. bench/accepted.json names the numbers that may get
+ * worse, with the reason and a limit for each. It counts only against the
+ * build that it names, so it ends with the next version.
+ */
+export function verdict(worse, other, accepted = JSON.parse(readFileSync(join(import.meta.dirname, "accepted.json"), "utf8"))) {
+	if (!other) return { stop: [], known: [] };
+	const stop = [], known = [];
+	for (const w of worse) {
+		const id = COLUMNS.find((c) => w.startsWith(`${c.title}: `))?.id, a = accepted.against === other ? accepted.numbers[id] : undefined, now = Number(/ to ([\d.]+)$/.exec(w)?.[1]);
+		if (a && now <= a.atMost) known.push(`${w} (at most ${a.atMost}: ${a.why})`);
+		else stop.push(w);
+	}
+	return { stop, known };
+}
+
 /** One line, and what is worse than in the last line of the same system. */
 export function line(score, before) {
 	const worse = [];
@@ -199,8 +215,10 @@ async function main() {
 	writeFileSync(join(out, "score.json"), `${JSON.stringify(score, null, 1)}\n`, { flush: true });
 	if (before) for (const { id, title } of COLUMNS) console.log(`score: ${title}: ${show(before.values[id])} to ${show(score.values[id])}`);
 	console.log(`${text.replace(/ <!--.*/, "")}\n${((now() - t0) / 60_000).toFixed(1)} min; results: ${out}`);
-	if (worse.length && before) console.log(`score: WORSE than ${other}: ${worse.join("; ")}`);
-	return worse.length && before ? 3 : 0;
+	const { stop, known } = verdict(worse, other);
+	for (const k of known) console.log(`score: worse than ${other}, and accepted: ${k}`);
+	if (stop.length) console.log(`score: WORSE than ${other}: ${stop.join("; ")}`);
+	return stop.length ? 3 : 0;
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = await main();

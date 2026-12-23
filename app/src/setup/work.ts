@@ -148,7 +148,8 @@ export class SetupWork implements Work {
 
 	async try(id: string): Promise<void> {
 		const { check } = this.system.features![id]!, ops = this.#ops();
-		if (check?.length && ops.can("try")) await ops.run("try", check);
+		if (!check?.length || !ops.can("try")) return this.o.line(`${id}: not tested, because ${check?.length ? "this system has no way to do it" : "it has no test"}.`);
+		await ops.run("try", check);
 	}
 
 	async save(): Promise<void> {

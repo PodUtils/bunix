@@ -24,6 +24,29 @@ export interface LoadOptions {
 	onPart?: (p: Named, done: number) => void;
 }
 
+/** A small part must come in this time, and an image must grow in it: a minute, and 20 KB a second. A line that is open and silent is a lost line. */
+const SILENT_MS = 60_000, limit = (bytes: number): number => SILENT_MS + bytes / 20;
+
+/** `work`, but a stop or a silence ends the wait for it. What it still does harms nobody: the cache has each file under its hash. */
+function within<T>(stop: AbortSignal, ms: number, work: Promise<T>): Promise<T> {
+	return new Promise((resolve, reject) => {
+		const end = () => {
+			clearTimeout(late);
+			stop.removeEventListener("abort", no);
+		}, no = () => {
+			end();
+			reject(stop.reason as Error);
+		};
+		const late = setTimeout(() => {
+			end();
+			reject(new CodedError("content-offline", `nothing came for ${Math.round(ms / 1000)} s`));
+		}, ms);
+		if (stop.aborted) return no();
+		stop.addEventListener("abort", no);
+		work.then((x) => (end(), resolve(x)), (e) => (end(), reject(e as Error)));
+	});
+}
+
 /** Images are large and have a store of their own. */
 const isImage = (p: Named) => p.role === "image" || p.role === "layer";
 
@@ -37,22 +60,31 @@ export async function loadParts(o: LoadOptions): Promise<void> {
 	// First what is here, so that the count starts there and not at zero. An image needs the codec for that.
 	const small = all.filter((x) => !isImage(x)), images = all.filter(isImage);
 	for (const p of small) on(p, await o.content.has(p) ? p.bytes : 0, false);
-	const early = await o.codec().catch(() => null);
+	const early = await within(o.stop, SILENT_MS, o.codec()).catch(() => null);
+	o.stop.throwIfAborted();
 	if (early) for (const p of images) await image(o, p, early, (done) => on(p, done, false), true);
 	if (have.size) o.on([...have.values()].reduce((a, b) => a + b, 0), sum);
 	for (const p of small) {
-		o.stop.throwIfAborted();
-		await o.content.keep(p);
+		await within(o.stop, limit(p.bytes), o.content.keep(p));
 		on(p, p.bytes);
 	}
-	const codec = early ?? await o.codec();
+	const codec = early ?? await within(o.stop, SILENT_MS, o.codec());
 	for (const p of images) await image(o, p, codec, (done) => on(p, done));
 }
 
-function image(o: LoadOptions, p: Named, codec: ArrayBuffer, on: (done: number) => void, look = false): Promise<void> {
+/** How much of an image is here, in bytes. */
+export function imageHere(p: Named, codec: ArrayBuffer, makeWorker: () => Worker): Promise<number> {
+	let n = 0;
+	return image({ makeWorker, stop: AbortSignal.timeout(20_000), content: { places: [] } }, p, codec, (done) => (n = done), true).then(() => n);
+}
+
+type ImageOptions = Pick<LoadOptions, "makeWorker" | "stop"> & { content: Pick<Content, "places"> };
+
+function image(o: ImageOptions, p: Named, codec: ArrayBuffer, on: (done: number) => void, look = false): Promise<void> {
 	return new Promise((resolve, reject) => {
 		o.stop.throwIfAborted();
 		const w = o.makeWorker(), end = () => {
+			clearTimeout(late);
 			o.stop.removeEventListener("abort", stop);
 			w.terminate();
 		};
@@ -60,13 +92,22 @@ function image(o: LoadOptions, p: Named, codec: ArrayBuffer, on: (done: number) 
 			end();
 			reject(o.stop.reason as Error);
 		};
+		let late: ReturnType<typeof setTimeout> | undefined;
+		const alive = () => {
+			clearTimeout(late);
+			late = setTimeout(() => {
+				end();
+				reject(new CodedError("content-offline", `the image did not grow for ${SILENT_MS / 1000} s`));
+			}, SILENT_MS);
+		};
+		alive();
 		o.stop.addEventListener("abort", stop);
 		w.onerror = (e) => {
 			end();
 			reject(new CodedError("worker-failed", e.message || "load-worker"));
 		};
 		w.onmessage = ({ data: m }: MessageEvent<LoadReport>) => {
-			if (m.t === "bytes") return on(m.done);
+			if (m.t === "bytes") return alive(), on(m.done);
 			end();
 			if (m.t === "error") return reject(asError(m.error));
 			if (!look) on(p.bytes);

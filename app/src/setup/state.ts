@@ -35,8 +35,10 @@ export interface SetupRecord {
 	state: State;
 	/** The features that the guest has reported as installed, with the versions of their packages. */
 	done: Record<string, string[]>;
-	/** The features that failed and that the user goes on without. */
+	/** The features that could not be installed, and that the user goes on without. */
 	left: string[];
+	/** The features that are installed, and whose test failed. */
+	failed?: string[];
 	/** Bytes that are here, and all bytes, when the page wrote this last. */
 	loaded: { done: number; all: number };
 }

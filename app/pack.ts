@@ -19,7 +19,7 @@ import { PROTOCOL } from "../mem/src/protocol.ts";
 import { contentPath, parseRelease, pieceName, type Digest, type Need, type Part, type Release, type Role, type System } from "./src/release.ts";
 import type { Published } from "./src/releases.ts";
 import type { Site } from "./src/site.ts";
-import { packages, type FeatureResults, type Package } from "./systems.ts";
+import { packages, sourceHash, type FeatureResults, type Package } from "./systems.ts";
 
 const env = (k: string) => process.env[k] ?? (() => { throw new Error(`set ${k}`); })();
 const here = import.meta.dirname, work = env("WORK"), out = env("OUT");
@@ -131,7 +131,7 @@ function featuresOf(p: Package): System["features"] {
 	if (found && found.image !== p.root.sha256) console.log(`pack: the features of ${p.id} were checked with another image. They are left out.`);
 	const none = { bytes: 0, space: 0, seconds: 0 }, out: NonNullable<System["features"]> = {};
 	for (const [id, f] of Object.entries(p.features)) {
-		const has = good[id] && JSON.stringify(good[id].packages) === JSON.stringify(f.packages) ? good[id] : process.env.FEATURES === "all" ? none : null;
+		const has = good[id]?.of === sourceHash(f) ? good[id] : process.env.FEATURES === "all" ? none : null;
 		if (has && f.needs.every((n) => out[n])) out[id] = { ...f, layer: null, packs: [], bytes: has.bytes, space: has.space, seconds: has.seconds };
 	}
 	return out;

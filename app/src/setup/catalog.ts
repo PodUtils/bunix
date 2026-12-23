@@ -63,11 +63,13 @@ const CHANGES = 100e6;
 /** A saved machine has the memory in use, packed: 0.17 of all at the prompt (measured), more with programs. There are two, because a new one never goes over the old one. */
 const SAVED = 0.3 * 2 * 2 ** 20;
 
-/** `here`: parts that are in this browser already. */
-export function costOf(r: Release, x: Chosen, here: ReadonlySet<Digest> = new Set()): Cost {
+/** Bytes of each part that are in this browser already. */
+export type Here = ReadonlyMap<Digest, number>;
+
+export function costOf(r: Release, x: Chosen, here: Here = new Map()): Cost {
 	const p = r.systems[x.system]!, f = x.features.map((id) => p.features?.[id]).filter((y) => !!y);
-	const sum = (g: (y: Feature) => number) => f.reduce((n, y) => n + g(y), 0), bytes = (all: Digest[]) => all.reduce((n, d) => n + part(r, d).bytes, 0);
-	const all = partsFor(p, x.features), parts = bytes(all.filter((d) => !here.has(d))), packages = sum((y) => (y.layer ? 0 : y.bytes));
+	const sum = (g: (y: Feature) => number) => f.reduce((n, y) => n + g(y), 0), bytes = (all: Digest[], f: (d: Digest) => number = () => 0) => all.reduce((n, d) => n + Math.max(0, part(r, d).bytes - f(d)), 0);
+	const all = partsFor(p, x.features), parts = bytes(all, (d) => here.get(d) ?? 0), packages = sum((y) => (y.layer ? 0 : y.bytes));
 	const memory = x.settings?.memoryMiB ?? Math.max(p.memoryMiB, x.features.includes("desktop") ? p.desktop?.memoryMiB ?? 0 : 0), own = sum((y) => (y.layer ? 0 : y.space)) + memory * SAVED + CHANGES;
 	return { parts, packages, space: bytes(all) + own, needs: parts + packages + own, work: BASE_SECONDS + sum((y) => y.seconds) };
 }

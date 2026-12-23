@@ -32,10 +32,13 @@ async function load({ image, places, codec, look }: LoadOrder, tell: (done: numb
 		id: { sha256: image.digest, size: image.bytes }, hashes: image.chunks ? base64Bytes(image.chunks) : null, dir: await opfsDir(placeOf(image), BUCKET), codec: new Codec(codec),
 		source: { piece: file.piece, read: (from, to, { priority }) => file.pieces(from, to, { priority }).catch((e) => { throw last = e; }) },
 	});
+	let ticks: ReturnType<typeof setInterval> | undefined;
 	try {
 		const { store } = im, size = store.length(0), done = () => tell(Math.min(image.bytes, store.count * size));
 		done();
 		if (look) return;
+		// Between two pieces the store grows chunk by chunk.
+		ticks = setInterval(done, 1000);
 		const unit = file.piece / size, some = (a: number, b: number, is: (c: number) => boolean) => { for (let c = a; c < b; c++) if (is(c)) return true; return false; };
 		const all = (a: number, b: number) => !some(a, b, (c) => !store.has(c));
 		let next = 0, bad: unknown = null;
@@ -56,17 +59,20 @@ async function load({ image, places, codec, look }: LoadOrder, tell: (done: numb
 		store.flush();
 		if (!store.complete) throw new CodedError("content-damaged", "the image is not complete");
 	} finally {
+		clearInterval(ticks);
 		im.close();
 	}
 }
 
 const scope = globalThis as unknown as { document?: unknown; onmessage: ((e: MessageEvent<LoadOrder>) => void) | null; postMessage(m: LoadReport): void };
 if (typeof scope.document === "undefined" && "WorkerGlobalScope" in globalThis) scope.onmessage = ({ data }) => {
-	let last = 0;
+	let last = -Infinity, said = -1;
 	load(data, (done) => {
 		const now = performance.now();
-		if (now - last < 200 && done < data.image.bytes) return;
+		// The first count is always of use, and one that did not change says that nothing comes.
+		if (done === said || said >= 0 && now - last < 200 && done < data.image.bytes) return;
 		last = now;
+		said = done;
 		scope.postMessage({ t: "bytes", done });
 	}).then(() => scope.postMessage({ t: "done" }), (e) => scope.postMessage({ t: "error", error: faultOf(e) }));
 };

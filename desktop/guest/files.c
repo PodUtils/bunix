@@ -12,6 +12,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
+#include <time.h>
 #include <unistd.h>
 
 #define PART 65536
@@ -105,6 +106,14 @@ void file_end(uint32_t id)
 /* --- out ------------------------------------------------------------------ */
 
 static int peer = -1;
+/* When the program said something last, in ms. */
+static int64_t peer_at;
+static int64_t ms(void)
+{
+	struct timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return t.tv_sec * 1000LL + t.tv_nsec / 1000000;
+}
 /* A file on its way out: open while there is more of it, then `sent` until the page answers. */
 static struct { int fd, sent; uint32_t id; } out = { .fd = -1 };
 
@@ -126,6 +135,7 @@ static void out_end(char result)
 	if (out.fd >= 0) close(out.fd);
 	out.fd = -1;
 	out.sent = 0;
+	peer_at = ms();
 	say(result);
 }
 
@@ -177,9 +187,16 @@ int local_listen(void)
 
 int local_client(void) { return peer; }
 
-void local_accept(int s)
+/* Another program waits. One that says nothing loses its place after a
+ * second. Returns how many ms are left until then. */
+int local_accept(int s)
 {
-	if (peer < 0) peer = accept4(s, NULL, NULL, SOCK_CLOEXEC | SOCK_NONBLOCK);
+	int64_t left = peer < 0 ? 0 : peer_at + 1000 - ms();
+	if (left > 0) return left;
+	peer_end();
+	peer = accept4(s, NULL, NULL, SOCK_CLOEXEC | SOCK_NONBLOCK);
+	peer_at = ms();
+	return 0;
 }
 
 /* The volume that a program of the guest set last. The page has the knob. */
@@ -202,6 +219,7 @@ void local_read(void)
 	int fds[8], n = 0;
 	struct stat st;
 	if (r < 0 && (errno == EAGAIN || errno == EINTR)) return;
+	peer_at = ms();
 	for (struct cmsghdr *h = r > 0 ? CMSG_FIRSTHDR(&m) : NULL; h; h = CMSG_NXTHDR(&m, h))
 		if (h->cmsg_level == SOL_SOCKET && h->cmsg_type == SCM_RIGHTS)
 			for (size_t i = 0; CMSG_LEN((i + 1) * sizeof(int)) <= h->cmsg_len && n < 8; i++) memcpy(&fds[n++], CMSG_DATA(h) + i * sizeof(int), sizeof(int));

@@ -40,7 +40,7 @@ void files_reset(void);
 /* The socket for programs of this user, and the client that is served. */
 int local_listen(void);
 int local_client(void);
-void local_accept(int s);
+int local_accept(int s);
 void local_read(void);
 /* A file on its way out has more for the page. */
 int file_active(void);

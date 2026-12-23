@@ -115,6 +115,7 @@ try {
 		// Clicks and letters without any pause: a window gets each one, in the order and at the place of the page.
 		const program = readFileSync(`${process.env.OUT}/evshow`).toString("base64");
 		for (let i = 0; i < program.length; i += 60_000) await d.sh(`echo ${program.slice(i, i + 60_000)} | base64 -d >>/tmp/evshow`);
+		await d.sh("pkill l3afpad; true"); // The window must be at the top left.
 		await d.sh(`printf '#!/bin/sh\\nexec /tmp/evshow >/tmp/events\\n' >/tmp/show; chmod 755 /tmp/show /tmp/evshow; ${SCRIPT} run -- /tmp/show`);
 		// icesh waits for ever for this window, which says nothing about itself.
 		await d.until("the program", async () => (await d.sh("pgrep -c evshow")).startsWith("1"), 20_000);
@@ -226,17 +227,24 @@ try {
 		assert.match(await user(`${AGENT} send /etc; echo rc=$?`), /rc=1/, "a directory is not a file");
 	});
 	await check("agent-does-not-block", async () => {
-		// A program that opens the socket of the agent and says nothing, and one that sends rubbish.
-		await user(`cat > /tmp/peer.py <<'P'
+		// Programs that open the socket of the agent and say nothing, and one that sends rubbish. They stay for 25 seconds.
+		const said = await user(`cat > /tmp/peer.py <<'P'
 import socket, sys, time
 s = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET); s.connect("/run/user/1000/web-desktop.sock")
 if sys.argv[1] == "junk": s.send(b"x" * 900)
+open("/tmp/peer." + sys.argv[1], "w").close()
 time.sleep(25)
 P
-command -v python3 >/dev/null && { (python3 /tmp/peer.py quiet & python3 /tmp/peer.py junk &) >/dev/null 2>&1; }; true`);
+rm -f /tmp/peer.quiet /tmp/peer.junk; for w in quiet junk; do setsid python3 /tmp/peer.py $w </dev/null >/dev/null 2>/tmp/peer.err & done
+i=0; while [ ! -e /tmp/peer.quiet ] || [ ! -e /tmp/peer.junk ]; do i=$((i+1)); [ $i -lt 100 ] || { cat /tmp/peer.err; exit 1; }; sleep 0.1; done`);
+		assert.equal(said, "", "both programs are there");
 		await d.eval(`navigator.clipboard.writeText("still here")`);
 		const ok = await d.eval<boolean>(`Promise.race([lab.view.agent.setClipboard("still here"), new Promise((r) => setTimeout(() => r(false), 6000))])`);
 		assert.equal(ok, true, "the clipboard answers while a program holds the socket");
+		const t = Date.now();
+		assert.match(await user(`${AGENT} volume 55`), /^55/);
+		assert.ok(Date.now() - t < 4000, `a program that says nothing held all others for ${Date.now() - t} ms`);
+		await user(`${AGENT} volume 100; pkill -f /tmp/peer.py; true`);
 	});
 	await check("sound", async () => {
 		const frames = () => d.eval<number>("lab.view.speaker.frames"), before = await frames();

@@ -54,8 +54,10 @@ export async function mirror(from, to) {
 /** One line for all answers: `perMs` bytes in a millisecond, 0 without a limit. */
 export function serve(dir, perMs = 0, rtt = 0) {
 	const packed = new Map(), count = { bytes: 0 };
-	let free = 0;
+	let free = 0, silent = null;
 	const server = createServer(async (q, a) => {
+		// A host that takes the request and never answers.
+		if (silent?.test(q.url)) return;
 		let path = decodeURIComponent(new URL(q.url, "http://x").pathname);
 		if (path.endsWith("/")) path += "index.html";
 		const file = join(dir, path), ext = extname(file), head = { "cross-origin-opener-policy": "same-origin", "cross-origin-embedder-policy": "require-corp", "cross-origin-resource-policy": "same-origin" };
@@ -86,7 +88,7 @@ export function serve(dir, perMs = 0, rtt = 0) {
 		}
 		a.end();
 	});
-	return new Promise((r) => server.listen(0, "127.0.0.1", () => r({ url: `http://localhost:${server.address().port}/`, count, stop: () => { server.closeAllConnections(); server.close(); } })));
+	return new Promise((r) => server.listen(0, "127.0.0.1", () => r({ url: `http://localhost:${server.address().port}/`, count, silent: (re) => { silent = re; }, stop: () => { server.closeAllConnections(); server.close(); } })));
 }
 
 export const TEXT = `(() => { const b = globalThis.bunix?.screen?.term.buffer.active; let t = ""; for (let i = 0; b && i < b.length; i++) t += (b.getLine(i)?.translateToString(true) ?? "") + "\\n"; return t.trimEnd(); })()`;

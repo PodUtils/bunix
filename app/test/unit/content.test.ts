@@ -57,7 +57,8 @@ test("a part has one name, also in pieces", async () => {
 });
 
 test("a kernel with wrong bytes is not used, and the right one of a second answer is", async () => {
-	const good = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]), bad = new Uint8Array([...good, 0, 2, 1, 65]), d = await digestOf(good), p = { role: "kernel" as const, need: "prompt" as const, bytes: 8, files: ["k.wasm"], digest: d };
+	// Both are modules that V8 takes, and they have one length: only the hash tells them apart.
+	const head = [0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, 0, 2, 1], good = new Uint8Array([...head, 65]), bad = new Uint8Array([...head, 66]), d = await digestOf(good), p = { role: "kernel" as const, need: "prompt" as const, bytes: 12, files: ["k.wasm"], digest: d };
 	let n = 0;
 	const get = (first: number): typeof fetch => async () => new Response(n++ < first ? bad : good, { headers: { "content-type": "application/wasm" } });
 	const c = (f: typeof fetch) => new Content({ page: PAGE, pauses: [], fetch: f, caches: new MemCaches(), root: asRoot(new MemDir()) });

@@ -32,8 +32,9 @@ const sourceOf = ({ layer: _l, packs: _p, bytes: _b, space: _s, seconds: _t, ...
 async function set(s: TestSite, p: Package, features: string[], selection: Selection | null): Promise<Record<string, Found>> {
 	const dir = profile("feature-trial");
 	await s.start();
-	const b = await Chrome.launch(dir);
+	let b: Chrome | undefined;
 	try {
+		b = await Chrome.launch(dir);
 		const t = await Tab.open(b, s);
 		await t.waitView("setup");
 		// The trial says something about the site that ran, so that must be the site of the files that are here now.
@@ -64,6 +65,8 @@ async function set(s: TestSite, p: Package, features: string[], selection: Selec
 			}
 			// A feature that fails, or fails its test, is a question on the page, and that has ended the trial above.
 			if (x.page === "ready") {
+				const disks = await t.p.evaluate(`bunix.release.systems[${JSON.stringify(p.id)}].layers ?? []`) as string[];
+				if (!sameList(disks, selection?.layers ?? [])) throw new Error("setup completed on different layers");
 				const no = features.filter((id) => !x.tested.includes(id) || (!selection?.features.includes(id) && (!out[id] || p.features[id]!.packages.length && !out[id].bytes)));
 				if (no.length) throw new Error(`${p.id}: no test or no numbers of ${no.join(", ")}`);
 				return out;
@@ -71,7 +74,7 @@ async function set(s: TestSite, p: Package, features: string[], selection: Selec
 			await sleep(200);
 		}
 	} finally {
-		await b.close();
+		await b?.close();
 		await s.stop();
 		drop(dir);
 	}

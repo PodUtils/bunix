@@ -46,3 +46,29 @@ conversion and its byte sum. On set5, the conversion printed
 10,087 guest instructions in 353 functions. On its own it retired
 274,097,951 translated instructions. The combined count includes the base
 pack. These results apply to the upstream binary with the digest above.
+
+## Test release and acquire on two CPUs
+
+This test pins one guest thread to each of two CPUs. The producer writes
+a 64-bit message and publishes its number with a release store. The
+consumer uses an acquire load, checks the payload and acknowledges it.
+Both threads increment the same atomic counter.
+
+Build a static test program and put it on a disposable disk:
+
+```sh
+mkdir smp-root
+zig cc -target aarch64-linux-musl -O2 -mno-outline-atomics -static -pthread \
+  aot/test/smp.c -o smp-root/message
+truncate -s 16M smp.ext4
+mkfs.ext4 -q -L aotsmp -d smp-root smp.ext4
+printf 'message\t%s\n' 'mkdir -p /run/aot-smp; mount -o ro /dev/disk/by-label/aotsmp /run/aot-smp; timeout 120 /run/aot-smp/message' >smp-jobs.tsv
+node aot/test/boot.mjs --src "$SDK" --bundle "$KERNEL" --image "$IMAGE" \
+  --cpus 2 --packages smp.ext4 --jobs smp-jobs.tsv --variants jit --show
+```
+
+The set5 JIT control completed with two CPUs and 512 MiB. It printed
+`50000 messages, 100000 increments` and exited zero. The binary contained
+LDAR, STLR, LDXR and STXR. Repeat the same workload with a matching SMP
+pack when its code invalidation interface is available. A pass with the
+JIT establishes the reference result only.

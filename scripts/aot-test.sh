@@ -328,6 +328,8 @@ while [ "$#" -gt 0 ]; do
 	case "$mode" in
 	setup) ;;
 	quick)
+		python3 "$tests/analysis.py"
+		python3 "$tests/verification.py"
 		python3 "$tests/bitmask.py"
 		cases
 		data=$run/decode

@@ -39,6 +39,11 @@
 			"url": "https://github.com/PodUtils/podcrates/releases/download/v0.96.0/podrelay-x86_64-unknown-linux-musl",
 			"sha256": "b7ac97e1b144591e570b2a1dce7b5946b5628125e6d881a7aea5522fa131ccc9",
 			"size": 16740440
+		},
+		"podnet-x86_64-unknown-linux-musl": {
+			"url": "https://github.com/PodUtils/podnet/releases/download/v0.4.0-beta.28/podnet-x86_64-unknown-linux-musl",
+			"sha256": "e603df04a272b0892364eaf59223e577aaf9145fa5bfc38fe8cd8d8f2ba48ef1",
+			"size": 54456352
 		}
 	},
 	"release": {

@@ -428,3 +428,59 @@ test("a lost link is heard with no credit left, also when only the socket says s
 	await ticks(5);
 	assert.deepEqual(log, ["open", "relay-lost"]);
 });
+
+test("with a relay that takes the end of one side: the target hears it, and its late answer is whole", async () => {
+	Socket.endFrame = true;
+	const { guest, conn } = net().connect("192.0.2.1");
+	await guest.until(() => guest.log.length === 1);
+	const relay = Socket.all[0]!;
+	await ticks();
+	mock.timers.enable({ apis: ["setTimeout"] });
+	conn.write(Buffer.from("question"));
+	conn.end();
+	await flush();
+	assert.deepEqual([relay.got, relay.texts], ["question", ['{"type":"end"}']]);
+	mock.timers.tick(170_000);
+	assert.deepEqual([relay.left, guest.log], [null, ["connect"]]);
+	void relay.stream(2);
+	await flush();
+	relay.end(1000, "target closed");
+	await flush();
+	assert.deepEqual([guest.bytes, guest.log], [2000, ["connect", "end", "close"]]);
+});
+
+test("the end of one side goes out once, also when the guest ended before the relay said that it takes it", async () => {
+	Socket.endFrame = true;
+	const { guest, conn } = net().connect("192.0.2.1");
+	conn.write(Buffer.from("x"));
+	conn.end();
+	await guest.until(() => guest.log.length === 1);
+	await ticks(5);
+	assert.deepEqual([Socket.all[0]!.got, Socket.all[0]!.texts], ["x", ['{"type":"end"}']]);
+	// The target never closed: nobody knows whether it took all.
+	Socket.all[0]!.end(1001, "idle timeout");
+	await guest.until(() => guest.log.length > 1);
+	assert.deepEqual(guest.log, ["connect", "error"]);
+});
+
+test("a relay that does not take the end of one side gets no text frame", async () => {
+	const { guest, conn } = net().connect("192.0.2.1");
+	await guest.until(() => guest.log.length === 1);
+	assert.equal(Socket.all[0]!.url.searchParams.get("end"), "frame");
+	mock.timers.enable({ apis: ["setTimeout"] });
+	conn.end();
+	mock.timers.tick(15_000);
+	await flush();
+	assert.deepEqual([Socket.all[0]!.texts, guest.log], [[], ["connect", "error"]]);
+});
+
+test("a second opening says the end again", async () => {
+	Socket.endFrame = true;
+	const { guest, conn } = net().connect("192.0.2.1");
+	conn.end();
+	await guest.until(() => guest.log.length === 1);
+	await ticks(5);
+	Socket.all[0]!.end(1011, "Network connection lost.");
+	await ticks(20);
+	assert.deepEqual(Socket.all.map((s) => [s.url.host, s.texts.length]), [["a", 1], ["b", 1]]);
+});

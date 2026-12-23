@@ -8,7 +8,8 @@
 //            follows in the header), version, features to refuse, to ignore,
 //            length of the JSON. The JSON (PackHead) comes after them.
 //   records  one DATA record of format.ts for each cluster with data, in
-//            order, with a seed of their own.
+//            order. The hash of the header is their seed. So a record of a
+//            different image, or of a different state of the disk, is wrong.
 //   end      a record END with the count of the others. Nothing follows it.
 
 import { CorruptDiskError, UnsupportedDiskError } from "./backend.ts";
@@ -19,7 +20,7 @@ import type { Point } from "./super.ts";
 
 const MAGIC = "SEGPACK\n", HEAD = 64;
 export const END = 5;
-/** Records of a pack have their own seed, because the disk that gets them has a different uid. */
+/** The seed of the header. */
 export const PACK_SEED = 0x7061636b;
 
 export interface PackHead {
@@ -49,6 +50,9 @@ export function packHead(c: Codec, scratch: number, h: PackHead): Uint8Array<Arr
 	return out;
 }
 
+/** The seed of the records of the image with this header. */
+export const recordSeed = (head: Uint8Array): number => new DataView(head.buffer, head.byteOffset).getUint32(8, true);
+
 const count = (x: unknown, max = Number.MAX_SAFE_INTEGER): x is number => Number.isSafeInteger(x) && (x as number) >= 0 && (x as number) <= max;
 
 function isHead(h: PackHead): boolean {
@@ -60,6 +64,8 @@ function isHead(h: PackHead): boolean {
 export class ImageReader {
 	/** Bytes that are complete. */
 	bytes = 0;
+	/** See recordSeed(). After head(). */
+	seed = 0;
 	#r: ReadableStreamDefaultReader<Uint8Array>;
 	#have: Uint8Array = new Uint8Array(0);
 	#c = new Codec([MAX_RECORD, CLUSTER]);
@@ -96,7 +102,7 @@ export class ImageReader {
 	/** The header of a pack, or null if the image is something else. Then take() gives all bytes from the first one. */
 	async head(): Promise<PackHead | null> {
 		const h = (await this.take(HEAD)).slice(), dv = new DataView(h.buffer), c = this.#c, at = c.buffers[0]!;
-		if (h.length < 8 || [...MAGIC].some((ch, i) => h[i] !== ch.charCodeAt(0))) {
+		if ([...MAGIC].some((ch, i) => i < h.length ? h[i] !== ch.charCodeAt(0) : !h.length)) {
 			const all = new Uint8Array(h.length + this.#have.length);
 			all.set(h);
 			all.set(this.#have, h.length);
@@ -117,6 +123,7 @@ export class ImageReader {
 			throw this.#damaged();
 		}
 		if (!isHead(head)) throw this.#damaged();
+		this.seed = recordSeed(h);
 		return head;
 	}
 
@@ -136,7 +143,7 @@ export class ImageReader {
 			const rest = await this.take(padded(HEADER + r.length) - HEADER);
 			if (rest.length < padded(HEADER + r.length) - HEADER) throw new CorruptDiskError("the image is not complete");
 			c.u8.set(rest, io + HEADER);
-			if (!checkRecord(c, io, r, PACK_SEED) || r.seq !== i || r.epoch || rest.subarray(r.length).some((x) => x)) throw this.#damaged();
+			if (!checkRecord(c, io, r, this.seed) || r.seq !== i || r.epoch || rest.subarray(r.length).some((x) => x)) throw this.#damaged();
 			if (r.type !== DATA && r.type !== END || r.codec !== RAW && r.codec !== LZ4) throw new UnsupportedDiskError(`the image (record ${r.type}/${r.codec})`, VERSION, 0);
 			if (r.type === END) {
 				if (r.arg !== i || r.length || r.mask || r.where || r.codec !== RAW || blocks !== head.blocks) throw this.#damaged();

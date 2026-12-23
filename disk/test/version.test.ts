@@ -7,9 +7,9 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { inflateRawSync } from "node:zlib";
 import { SegDisk, type DiskOptions } from "../src/disk.ts";
-import { putRecord, segName } from "../src/format.ts";
+import { CLUSTER, DATA, putRecord, segName } from "../src/format.ts";
 import { Store } from "../src/log.ts";
-import { SLOT } from "../src/slots.ts";
+import { ENCRYPTED, SLOT } from "../src/slots.ts";
 import { encodeSuper, findSuper, type Super } from "../src/super.ts";
 import { BLOCK, changesIn, dataOf } from "./history.ts";
 import { ModelDir, PowerCut } from "./model.ts";
@@ -87,6 +87,13 @@ test("a feature to ignore, and unknown keys, stay on the disk", async () => {
 	assert.deepEqual((found.slot as Super & { later: number[] }).later, [1, 2]);
 });
 
+test("an encrypted disk of a later program is refused by name, and not as damage", async () => {
+	const dir = new ModelDir(), slot = slotOf(base.super!, 0);
+	const both = [0, 1].map((i) => changeSlot(slot, { refuse: ENCRYPTED, seq: seqOf(slot) + 2 + i }));
+	dir.load({ ...base, super: new Uint8Array(Buffer.concat(seqOf(slot) & 1 ? [both[1]!, both[0]!] : both)) });
+	await assert.rejects(SegDisk.open(dir.mount(), OPTS), (e: Error) => e.name === "UnsupportedDiskError" && /encrypted/.test(e.message));
+});
+
 /** The encoders give the bytes that they always gave. */
 test("the encoders of version 1", () => {
 	const c = Store.codec(), at = c.buffers[2]!, hex = (b: Uint8Array) => Buffer.from(b).toString("hex");
@@ -97,7 +104,11 @@ test("the encoders of version 1", () => {
 	const slot = encodeSuper(c, at, s), text = `{"id":"${s.id}","machine":"m","uid":"${s.uid}","size":4096,"segment":131072,"complete":true,"gen":3,"parent":{"id":"${s.parent!.id}","gen":2},"identity":"x","created":1}`;
 	assert.equal(new TextDecoder().decode(slot.subarray(64)).replace(/\0+$/, ""), text);
 	assert.equal(hex(slot.subarray(0, 8)) + hex(slot.subarray(12, 64)), `${Buffer.from("SEGLOG\r\n").toString("hex")}0100000000000000000000000700000001000000${text.length.toString(16)}000000${"00".repeat(28)}`);
-	assert.deepEqual(findSuper(c, at, slot), { state: "ok", slot: s });
+	assert.deepEqual(findSuper(c, at, slot), { state: "ok", both: false, slot: s });
+	const second = encodeSuper(c, at, { ...s, seq: s.seq + 1 }), pair = (b: Uint8Array) => findSuper(c, at, new Uint8Array(Buffer.concat([slot, b])));
+	assert.deepEqual(pair(second), { state: "ok", both: true, slot: { ...s, seq: s.seq + 1 } });
+	const other = pair(encodeSuper(c, at, { ...s, seq: s.seq + 1, gen: 4 }));
+	assert.ok(other.state === "ok" && !other.both && other.slot.gen === 4);
 	const size = putRecord(c, at, { type: 2, codec: 0, epoch: 0x01020304, seq: 0x100000005, mask: 0, length: 0, where: 6, arg: 7 }, 9);
 	assert.equal(size, 64);
 	assert.equal(hex(c.u8.slice(at + 4, at + 32)), "534c0200040302010500000001000000000000000600000007000000");
@@ -117,7 +128,8 @@ async function upgrade(dir: ModelDir, end: { seg: number; pos: number; seq: numb
 	}
 	wrote();
 	const seg = await be.open(segName(end.seg), false);
-	seg.write(recordOf({ type: 9, codec: 0, epoch: end.epoch, seq: end.seq, length: 3000 }, end.seed), { at: end.pos });
+	// A larger record: a program of version 1 takes it for the end of the log, so only the slots keep it away.
+	seg.write(recordOf({ type: DATA, codec: 0, epoch: end.epoch, seq: end.seq, length: CLUSTER + 512 }, end.seed), { at: end.pos });
 	seg.flush();
 	for (const n of ["ckpt-a", "ckpt-b"]) {
 		const k = await be.open(n, false), b = new Uint8Array(k.getSize());

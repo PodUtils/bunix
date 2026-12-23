@@ -107,8 +107,10 @@ export class Reader {
 	}
 
 	#fill(f: SyncFile, seg: number, at: number, n: number): void {
-		const { c, io } = this.s;
+		const { c, io, log, cold } = this.s;
 		this.#wSeg = -1;
+		// Behind the base of a head, the file does not have the records yet: they are in its buffer.
+		for (const h of [log, cold]) if (h.seg === seg) n = Math.min(n, h.base - at);
 		const got = readFully(f, c.u8.subarray(io, io + n), at);
 		this.reads++;
 		this.bytes += got;

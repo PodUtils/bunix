@@ -5,7 +5,8 @@
 import assert from "node:assert/strict";
 import { afterEach, mock, test } from "node:test";
 import { wispBackend } from "unkernel";
-import { NetError, uplinks, wisp, type Transport } from "../src/index.ts";
+import { fromBackend, NetError, uplinks, wisp, type Transport } from "../src/index.ts";
+import type { NetConnectionEvents } from "../src/unkernel.ts";
 import { Guest, ticks } from "./memory.ts";
 
 const CONNECT = 1, DATA = 2, CONTINUE = 3, CLOSE = 4;
@@ -30,12 +31,15 @@ class Socket {
 	hosts = new Map<number, string>();
 	got = new Map<number, string>();
 	sent = 0;
+	done = false;
 	#over!: () => void;
+	#lost!: (error: Error) => void;
 	#out: ReadableStreamDefaultController<ArrayBuffer> | null = null;
 	#pull: (() => void) | null = null;
 
 	constructor(_url?: string, options?: { signal?: AbortSignal }) {
-		this.closed = new Promise<void>((r) => { this.#over = r; });
+		this.closed = new Promise<void>((resolve, reject) => [this.#over, this.#lost] = [resolve, reject]);
+		this.closed.catch(() => {});
 		if (Socket.frozen) {
 			this.opened = new Promise((_, reject) => options?.signal?.addEventListener("abort", () => reject(new Error("AbortError"))));
 			this.opened.catch(() => {});
@@ -70,6 +74,12 @@ class Socket {
 		return [...this.hosts].find(([, h]) => h === host)![0];
 	}
 
+	/** The link ends with no Close. */
+	lose(): void {
+		this.#lost(new Error("WebSocketError"));
+		this.#out!.error(new Error("WebSocketError"));
+	}
+
 	/** Send `count` packets of 1000 bytes, each when the socket has room. */
 	async stream(host: string, count: number): Promise<void> {
 		const id = this.id(host);
@@ -85,6 +95,7 @@ class Socket {
 	}
 
 	close(): void {
+		this.done = true;
 		try { this.#out?.close(); } catch { /* It is closed. */ }
 		this.#over();
 	}
@@ -245,4 +256,106 @@ test("a server that takes the socket and says nothing: the connection ends in ti
 		for (let k = 0; k < 20; k++) await Promise.resolve();
 	}
 	assert.equal((guest.error as NetError | null)?.code, "EHOSTUNREACH");
+});
+
+test("the time for an opening holds over all sockets, and close() tells those that wait", async () => {
+	mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+	const step = async (s: number) => { for (let i = 0; i < s; i++) { mock.timers.tick(1000); for (let k = 0; k < 20; k++) await Promise.resolve(); } };
+	Socket.frozen = true;
+	const t = transport(), one = connect(t, "192.0.2.1", 1000);
+	await step(15);
+	assert.equal((one.guest.error as NetError | null)?.code, "EHOSTUNREACH");
+	const two = connect(t, "192.0.2.2", 1000);
+	await step(1);
+	t.close();
+	await step(1);
+	assert.deepEqual(two.guest.log, ["error"]);
+});
+
+test("a socket with datagrams alone stays open", async () => {
+	const client = (s: string | readonly string[]) => ({ ...wispBackend(s as string), udp: () => ({ send() {}, close() {} }) });
+	const own = wisp({ client: client as never, servers: "ws://wisp.example/", resolve: async () => ({ addresses: [], ttl: 1 }) }), log: string[] = [];
+	open.push(own);
+	Socket.frozen = true;
+	const events = { opened: () => log.push("open"), data() {}, sent() {}, ended() {}, closed: () => log.push("close") };
+	const early = own.open({ proto: "udp", host: "192.0.2.1", port: 53 }, 0, events);
+	await ticks(5);
+	assert.deepEqual(log, [], "a socket that is not open takes no datagrams");
+	early.reset();
+	own.close();
+	Socket.frozen = false;
+	const next = wisp({ client: client as never, servers: "ws://wisp.example/", resolve: async () => ({ addresses: [], ttl: 1 }) });
+	open.push(next);
+	next.open({ proto: "udp", host: "192.0.2.1", port: 53 }, 0, events);
+	await ticks(5);
+	next.wake!();
+	await ticks(5);
+	assert.deepEqual([log, Socket.all.some((s) => s.done)], [["open"], false]);
+});
+
+test("datagrams on a socket that never opens hear of it, and they do not let a stopped reader hold them", async () => {
+	mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+	const step = async (s: number) => { for (let i = 0; i < s; i++) { mock.timers.tick(1000); for (let k = 0; k < 30; k++) await Promise.resolve(); } };
+	const client = (s: string | readonly string[]) => ({ ...wispBackend(s as string), udp: () => ({ send() {}, close() {} }) }), log: string[] = [];
+	const own = wisp({ client: client as never, servers: "ws://wisp.example/", lanes: 1, resolve: async () => ({ addresses: [], ttl: 1 }) });
+	open.push(own);
+	const events = { opened: () => log.push("open"), data() {}, sent() {}, ended() {}, closed: () => log.push("close") };
+	Socket.frozen = true;
+	own.open({ proto: "udp", host: "192.0.2.1", port: 53 }, 0, events);
+	await step(11);
+	assert.deepEqual(log, ["close"]);
+	Socket.frozen = false;
+	const slow = connect(own, "192.0.2.1", 1000);
+	await step(1);
+	own.open({ proto: "udp", host: "192.0.2.1", port: 53 }, 0, events);
+	void holder("192.0.2.1").stream("192.0.2.1", 5);
+	await step(17);
+	assert.equal((slow.guest.error as NetError | null)?.why, "slow-reader");
+});
+
+test("a target that closes while an upload waits for credit is a reset", async () => {
+	const t = transport(), { guest, channel } = connect(t, "192.0.2.1", 1000);
+	await guest.until(() => guest.log.length === 1);
+	// The server takes 128 packets of 64 KiB before it gives more credit.
+	for (let i = 0; i < 200; i++) channel.send(new Uint8Array(64 * 1024));
+	await ticks(5);
+	holder("192.0.2.1").end("192.0.2.1", 2);
+	await guest.until(() => guest.log.length > 1);
+	assert.deepEqual([guest.log, (guest.error as NetError | null)?.code], [["connect", "error"], "ECONNRESET"]);
+});
+
+test("a backend that closes well with bytes of the guest on their way is a loss", async () => {
+	let ev!: NetConnectionEvents;
+	const conn = { write() {}, end() {}, destroy() {}, pause() {}, resume() {}, buffered: 0 }, log: string[] = [];
+	const way = fromBackend({ lookup: async () => [], connect: (_a, e) => { ev = e; return conn; } });
+	for (const left of [5, 0]) {
+		conn.buffered = left;
+		way.open({ proto: "tcp", host: "192.0.2.1", port: 22 }, 1, { opened() {}, data() {}, sent() {}, ended() {}, closed: (e) => log.push(e?.code ?? "close") }).send(new Uint8Array(5));
+		ev.onClose(null);
+	}
+	assert.deepEqual(log, ["ECONNRESET", "close"]);
+});
+
+test("a lost socket is seen while its reader is stopped, and a finished answer waits for a slow reader", async () => {
+	const t = transport(1), { guest, channel } = connect(t, "192.0.2.1", 1000);
+	await guest.until(() => guest.log.length === 1);
+	void holder("192.0.2.1").stream("192.0.2.1", 5);
+	await ticks(5);
+	holder("192.0.2.1").lose();
+	await ticks(5);
+	assert.equal(t.link.state, "down");
+	channel.reset();
+	const two = connect(t, "192.0.2.2", 1000);
+	await two.guest.until(() => two.guest.log.length === 1);
+	mock.timers.enable({ apis: ["setTimeout"] });
+	two.channel.end();
+	void holder("192.0.2.2").stream("192.0.2.2", 3).then(() => holder("192.0.2.2").end("192.0.2.2", 2));
+	for (let k = 0; k < 200; k++) await Promise.resolve();
+	two.channel.credit(1500);
+	for (let k = 0; k < 200; k++) await Promise.resolve();
+	mock.timers.tick(130_000);
+	two.channel.credit(10_000);
+	mock.timers.reset();
+	await two.guest.until(() => two.guest.log.length > 1);
+	assert.deepEqual([two.guest.bytes, two.guest.log], [3000, ["connect", "end", "close"]]);
 });

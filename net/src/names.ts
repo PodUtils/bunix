@@ -7,7 +7,9 @@
 //
 // A guest can keep a stand-in address longer than the page lives, in the
 // saved memory of its machine. So the address comes from a hash of what it
-// stands for, and one that this page did not give is refused.
+// stands for, and one that this page did not give is refused. What remains:
+// two names of one hash (1 of 65534 pairs) that come in another order after a
+// new start change their addresses.
 
 import { NetError, type Answer, type Transport } from "./transport.ts";
 
@@ -50,8 +52,8 @@ export class Names {
 	readonly #transport: Transport;
 	readonly #cache = new Map<string, Entry>();
 	readonly #asked = new Map<string, Promise<string[]>>();
-	/** The addresses of the last answer that gave each address. */
-	readonly #groups = new Map<string, string[]>();
+	/** What can take the place of each address, and the name that it came with; no name: several did. */
+	readonly #groups = new Map<string, { name: string; all: string[] }>();
 	readonly #standIns = new Map<string, string>();
 	readonly #standInOf = new Map<string, string>();
 
@@ -63,6 +65,8 @@ export class Names {
 	lookup(name: string): Promise<string[]> {
 		const key = name.toLowerCase().replace(/\.$/, "");
 		if (isIPv4(key)) return Promise.resolve([key]);
+		// The way of the rule finds the name itself: it can be one that only its network knows.
+		if (this.#transport.named?.(key)) return new Promise((resolve) => resolve([this.#standIn(key)]));
 		const entry = this.#cache.get(key);
 		if (entry && entry.until > Date.now()) return this.#give(key, entry);
 		const running = this.#asked.get(key);
@@ -79,13 +83,15 @@ export class Names {
 	real(host: string): { host: string; others: readonly string[] } {
 		if (host.startsWith("198.18.") && !this.#standIns.has(host)) throw new NetError("ECONNREFUSED", `${host} is not known; look the name up again`, "old-address");
 		const at = this.#standIns.get(host) ?? host;
-		return { host: at, others: (this.#groups.get(host) ?? []).filter((a) => a !== host).map((a) => this.#standIns.get(a) ?? a) };
+		return { host: at, others: (this.#groups.get(host)?.all ?? []).filter((a) => a !== host).map((a) => this.#standIns.get(a) ?? a) };
 	}
 
 	async #ask(key: string, old: Entry | undefined): Promise<string[]> {
 		let answer: Answer;
 		try {
 			answer = await this.#transport.resolve(key, 4);
+			// A real address that looks like a stand-in would mean what that one stands for.
+			answer = { ttl: answer.ttl, addresses: answer.addresses.map((a) => (/^198\.1[89]\./.test(a) ? this.#standIn(a) : a)) };
 			if (!answer.addresses.length) {
 				const six = await this.#transport.resolve(key, 6);
 				answer = { addresses: six.addresses.map((a) => this.#standIn(a)), ttl: six.ttl };
@@ -95,11 +101,14 @@ export class Names {
 			else if (old && !old.missing && old.until + STALE_MS > Date.now()) return old.addresses;
 			else throw error;
 		}
-		if (answer.addresses.length && this.#transport.named?.(key)) answer = { addresses: [this.#standIn(key)], ttl: answer.ttl };
 		const ttl = Math.min(TTL_MOST, Math.max(TTL_LEAST, answer.ttl));
 		const entry = { addresses: answer.addresses, missing: !answer.addresses.length, until: Date.now() + ttl * 1000 };
 		keep(this.#cache, key, entry);
-		for (const a of entry.addresses) keep(this.#groups, a, entry.addresses);
+		// Two names can share an address: only what is in both answers can take its place.
+		for (const a of entry.addresses) {
+			const old = this.#groups.get(a);
+			keep(this.#groups, a, !old || old.name === key ? { name: key, all: entry.addresses } : { name: "", all: old.all.filter((b) => entry.addresses.includes(b)) });
+		}
 		return this.#give(key, entry);
 	}
 

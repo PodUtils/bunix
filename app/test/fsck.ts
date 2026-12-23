@@ -6,32 +6,23 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { closeSync, ftruncateSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
-import { Codec } from "../../disk/src/codec.ts";
-import { BLOCK, CLUSTER, CLUSTER_BLOCKS, DATA, HEADER, MAX_RECORD, RAW, checkRecord, getHeader, padded, popcount } from "../../disk/src/format.ts";
-import { END, PACK_SEED } from "../../disk/src/pack.ts";
+import { BLOCK, CLUSTER, CLUSTER_BLOCKS } from "../../disk/src/format.ts";
+import { ImageReader } from "../../disk/src/pack.ts";
 import { need, type Chrome } from "./chrome.ts";
 import type { TestSite } from "./site.ts";
 
 /** Write the pack into a sparse raw image. The result is the size of the disk. */
-export function unpack(pack: Uint8Array, file: string): number {
-	const c = new Codec([MAX_RECORD, CLUSTER + 64]), [io, out] = c.buffers as [number, number], dv = new DataView(pack.buffer, pack.byteOffset, pack.length);
-	const n = dv.getUint32(8, true), size = (JSON.parse(new TextDecoder().decode(pack.subarray(16, 16 + n))) as { size: number }).size;
+export async function unpack(pack: Uint8Array<ArrayBuffer>, file: string): Promise<number> {
+	const r = new ImageReader(new Blob([pack]).stream()), head = await r.head();
+	if (!head) throw new Error("this is not a pack");
 	const fd = openSync(file, "w");
-	ftruncateSync(fd, size);
-	for (let at = 16 + n; ;) {
-		const len = dv.getUint32(at + 20, true), all = padded(HEADER + len);
-		c.u8.set(pack.subarray(at, at + all), io);
-		const r = getHeader(c, io);
-		if (!r || !checkRecord(c, io, r, PACK_SEED)) throw new Error(`the pack is damaged at ${at}`);
-		at += all;
-		if (r.type === END) break;
-		const bytes = popcount(r.mask) * BLOCK;
-		if (r.type !== DATA || r.codec !== RAW && !c.decompress(io + HEADER, r.length, out, bytes)) throw new Error("a record of the pack is damaged");
-		const from = r.codec === RAW ? io + HEADER : out;
-		for (let b = 0, k = 0; b < CLUSTER_BLOCKS; b++) if (r.mask >> b & 1) writeSync(fd, c.u8, from + k++ * BLOCK, BLOCK, r.where * CLUSTER + b * BLOCK);
+	try {
+		ftruncateSync(fd, head.size);
+		for await (const { c, mask, data } of r.clusters(head)) for (let b = 0, k = 0; b < CLUSTER_BLOCKS; b++) if (mask >> b & 1) writeSync(fd, data, k++ * BLOCK, BLOCK, c * CLUSTER + b * BLOCK);
+	} finally {
+		closeSync(fd);
 	}
-	closeSync(fd);
-	return size;
+	return head.size;
 }
 
 /** Serves the tools worker, and takes what it posts. */
@@ -94,13 +85,13 @@ export async function fsck(b: Chrome, s: TestSite, t: Tools, image: string): Pro
 		writeFileSync(`${image}.pack`, Buffer.concat(t.parts));
 		return { gen: info.gen, replay: true, image };
 	}
-	return { gen: info.gen, ...check(Buffer.concat(t.parts), image) };
+	return { gen: info.gen, ...await check(new Uint8Array(Buffer.concat(t.parts)), image) };
 }
 
 /** Check a pack: replay the journal, and then nothing may be wrong. */
-export function check(pack: Uint8Array, image: string): Omit<Checked, "gen"> {
+export async function check(pack: Uint8Array<ArrayBuffer>, image: string): Promise<Omit<Checked, "gen">> {
 	rmSync(image, { force: true });
-	unpack(pack, image);
+	await unpack(pack, image);
 	const features = execFileSync("dumpe2fs", ["-h", image], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
 	const f = spawnSync("e2fsck", ["-fp", image], { encoding: "utf8" }), lines = `${f.stdout}${f.stderr}`.split("\n");
 	const odd = lines.filter((l, i) => !NORMAL.test(l) && !(l === "CLEARED." && /orphan/.test(lines[i - 1] ?? "")));
@@ -111,7 +102,7 @@ export function check(pack: Uint8Array, image: string): Omit<Checked, "gen"> {
 }
 
 if (process.argv[1] === import.meta.filename) for (const f of process.argv.slice(2)) {
-	console.log(f, JSON.stringify(check(readFileSync(f), `${f}.img`)));
+	console.log(f, JSON.stringify(await check(new Uint8Array(readFileSync(f)), `${f}.img`)));
 	rmSync(`${f}.img`);
 }
 

@@ -39,8 +39,8 @@ type SocketStreamClass = new (url: string, options?: { signal?: AbortSignal }) =
 export interface ForwardOptions {
 	/** The hosts of the pool for a port, the best one first. */
 	hosts: (port: number) => readonly string[];
-	/** A token of the road. `refused`: no host took the last one. */
-	token: (refused: boolean) => Promise<string>;
+	/** A token of the road. `refused`: one that no host took. */
+	token: (refused: string | null) => Promise<string>;
 	/** Real addresses, for example `doh()`. */
 	resolve: Transport["resolve"];
 	log?: (line: string) => void;
@@ -54,8 +54,22 @@ const WAIT_MS = 20_000;
 const AVOID_MS = 30_000;
 /** The largest frame that each host takes is 256 KiB. */
 const FRAME = 64 * 1024;
-/** The guest ended its side: close when the target says nothing for this long. */
-const LINGER_MS = 15_000;
+/**
+ * The guest ended its side, and the target cannot know. One that says nothing
+ * for 15 s took an upload. One that answered and is silent for 2 minutes can
+ * have more to say, so that end is no good one.
+ */
+const LINGER_MS = 15_000, ANSWER_MS = 120_000;
+/**
+ * A write settles when the browser has the bytes, and no event tells when they
+ * left it. Chromium drops what it still holds soon after a Close: at 20 KB/s an
+ * upload lost its last bytes. So the page waits for the time that `HOLDS` bytes
+ * need at the speed of this upload, or at `SLOW` bytes in a second when the
+ * upload is too short to show its speed.
+ */
+const HOLDS = 1 << 20, SLOW = 32_000;
+/** After the end of the target, a write that the socket has can take this long to settle. */
+const SETTLE_MS = 1000;
 /** A relay that did not reach a target is not asked for it again for this time. */
 const MISS_MS = 10 * 60_000, TRIES = 3;
 const RETRY_FIRST_MS = 250, RETRY_MOST_MS = 4000;
@@ -83,8 +97,17 @@ export function endOf(code: number, reason: string): End {
 class Stream implements Channel {
 	readonly target: Target;
 	#late: ReturnType<typeof setTimeout> | undefined;
-	/** Bytes of the guest that the socket did not take yet. */
+	/** The time that its opening took so far, without that in the queue of the page. */
+	#spent = 0;
+	#since = Date.now();
+	#queued = false;
+	/** Bytes of the guest that the socket did not take yet, and its last write. */
 	#unsent = 0;
+	#written: Promise<void> = Promise.resolve();
+	/** All bytes of the guest, the time of the first one, and of the last one that the socket took. */
+	#bytes = 0;
+	#firstAt = 0;
+	#lastAt = 0;
 	/** The relays that did not reach the target. */
 	readonly tried = new Set<string>();
 	readonly #events: ChannelEvents;
@@ -96,6 +119,8 @@ class Stream implements Channel {
 	#room: number;
 	#more: (() => void) | null = null;
 	#ended = false;
+	/** The target spoke after the end of the guest. */
+	#answers = false;
 	/** A byte of the guest went to a relay, so the target can have it. */
 	#handed = false;
 	#linger: ReturnType<typeof setTimeout> | undefined;
@@ -108,13 +133,32 @@ class Stream implements Channel {
 		this.#gone = gone;
 	}
 
-	/** Fail when no relay takes the connection in time. `until`: the end of the time, as it is now. */
-	wait(until: () => number): void {
+	/** It waits in the queue of the page from now on, or no longer. */
+	queue(on: boolean): void {
+		if (!this.#queued) this.#spent += Date.now() - this.#since;
+		this.#since = Date.now();
+		this.#queued = on;
+	}
+
+	/** An opening starts now: `wait` with the whole time. */
+	begin(last: () => number): void {
+		this.#spent = 0;
+		this.#since = Date.now();
+		this.#queued = false;
+		clearTimeout(this.#linger);
+		this.wait(last);
+	}
+
+	/** Fail when no relay takes the connection in time. In the queue it waits while a relay answers others: `last` is the time of the last answer. */
+	wait(last: () => number): void {
 		clearTimeout(this.#late);
 		if (this.over) return;
-		const left = until() - Date.now();
-		if (left <= 0) this.fail(new NetError("EHOSTUNREACH", "no relay answers", "relay-away"));
-		else this.#late = setTimeout(() => this.wait(until), left);
+		const end = this.#since + WAIT_MS - this.#spent, left = (this.#queued ? Math.max(end, last() + OPEN_MS) : end) - Date.now();
+		if (left <= 0) {
+			this.fail(this.tried.size ? new NetError("ETIMEDOUT", `no relay reached ${this.target.host} in time`, "target-unreached")
+				: new NetError("EHOSTUNREACH", "no relay answers", "relay-away"));
+		}
+		else this.#late = setTimeout(() => this.wait(last), left);
 	}
 
 	/** A relay took the connection. `missed`: it did not reach the target after all; `again`: ask another one. */
@@ -131,11 +175,17 @@ class Stream implements Channel {
 	}
 
 	async #read(reader: ReadableStreamDefaultReader<ArrayBuffer | string>, socket: SocketStream, missed: (again: boolean) => void): Promise<void> {
-		let lost: NetError | null = null, heard = false;
+		let lost: NetError | null = null, heard = false, broken = false;
+		// A guest that does not read must hear of a relay that is gone too. A good end waits for its bytes.
+		void socket.closed.then(({ closeCode = 1005, reason = "" }) => ["lost", "limit"].includes(endOf(closeCode, reason)), () => true).then((bad) => {
+			if (!bad) return;
+			broken = true;
+			this.#more?.();
+		});
 		try {
 			while (!this.over) {
-				while (this.#room <= 0 && !this.over) await new Promise<void>((resolve) => { this.#more = resolve; });
-				if (this.over) break;
+				while (this.#room <= 0 && !this.over && !broken) await new Promise<void>((resolve) => { this.#more = resolve; });
+				if (this.over || (broken && this.#room <= 0)) break;
 				const { value, done } = await reader.read();
 				if (done || this.over) break;
 				// An empty frame keeps the way open, and carries nothing.
@@ -143,11 +193,13 @@ class Stream implements Channel {
 				heard = true;
 				this.#held.push(new Uint8Array(value));
 				this.#give();
-				if (this.#ended) this.#wait();
+				if (this.#ended) {
+					this.#answers = true;
+					this.#wait();
+				}
 			}
 			const { closeCode = 1005, reason = "" } = await socket.closed;
-			// Nobody used the connection, but bytes of the guest did not get through: they are lost.
-			const end = reason === "idle timeout" && this.#unsent ? "lost" : endOf(closeCode, reason);
+			const end = endOf(closeCode, reason);
 			// The relay can also say "opened" and lose the target a moment later. That
 			// looks the same as an answer that got lost on its way back: the target can
 			// have done what the guest asked. So only a target that got nothing is asked
@@ -164,7 +216,15 @@ class Stream implements Channel {
 		if (lost) return this.fail(lost);
 		// The end comes after the bytes that wait for credit.
 		while (this.#held.length && !this.over) await new Promise<void>((resolve) => { this.#more = resolve; });
+		// The target can close at the last byte, before the page hears that this byte is gone.
+		if (this.#unsent) {
+			let timer: ReturnType<typeof setTimeout> | undefined;
+			await Promise.race([this.#written, new Promise((resolve) => { timer = setTimeout(resolve, SETTLE_MS); })]);
+			clearTimeout(timer);
+		}
 		if (this.over) return;
+		// The target is gone, and it did not get each byte of the guest.
+		if (this.#unsent) return this.fail(new NetError("ECONNRESET", "the target closed before it took each byte", "relay-lost"));
 		this.#leave();
 		this.#events.ended();
 		this.#events.closed(null);
@@ -182,13 +242,16 @@ class Stream implements Channel {
 
 	#write(bytes: Uint8Array): void {
 		this.#handed = true;
+		this.#firstAt ||= Date.now();
 		for (let at = 0; at < bytes.length; at += FRAME) {
 			const part = bytes.subarray(at, at + FRAME) as Uint8Array<ArrayBuffer>;
 			const writer = this.#writer!;
 			this.#unsent += part.length;
 			// After a failure the count stays, and the Close of the socket says what became of the connection.
-			writer.write(part).then(() => {
+			this.#written = writer.write(part).then(() => {
 				this.#unsent -= part.length;
+				this.#bytes += part.length;
+				this.#lastAt = Date.now();
 				if (this.over || writer !== this.#writer) return;
 				this.#events.sent(part.length);
 				if (this.#ended) this.#wait();
@@ -216,6 +279,14 @@ class Stream implements Channel {
 		if (this.#writer) this.#wait();
 	}
 
+	/** The time that the browser can need for the bytes that it still holds. */
+	#drainMs(): number {
+		// Of all bytes, those above `HOLDS` left in the time so far, or more did.
+		const left = this.#bytes - HOLDS;
+		const ms = left > HOLDS / 4 ? HOLDS / left * (this.#lastAt - this.#firstAt) : Math.min(this.#bytes, HOLDS) / SLOW * 1000;
+		return Math.min(ms, ANSWER_MS);
+	}
+
 	/**
 	 * The road has no sign for the end of the guest's side but its Close, which
 	 * also ends the answer. The time starts when each byte of the guest is gone:
@@ -225,12 +296,14 @@ class Stream implements Channel {
 		clearTimeout(this.#linger);
 		if (this.#unsent || this.over) return;
 		this.#linger = setTimeout(() => {
-			if (this.over || this.#held.length) return;
+			// While the guest does not read, more of the answer can wait. credit() starts the time again.
+			if (this.over || this.#unsent || this.#held.length || this.#room <= 0) return;
+			if (this.#answers) return this.fail(new NetError("ECONNRESET", "the target did not end its answer", "no-half-close"));
 			this.#leave();
 			this.#socket?.close({ closeCode: 1000 });
 			this.#events.ended();
 			this.#events.closed(null);
-		}, LINGER_MS);
+		}, this.#answers ? ANSWER_MS : LINGER_MS + this.#drainMs());
 	}
 
 	#leave(): void {
@@ -262,7 +335,7 @@ export function forward(options: ForwardOptions): Transport {
 	const live = new Set<Stream>(), avoid = new Map<string, number>(), missed = new Map<string, number>();
 	/** When a relay last opened a socket. */
 	let state: LinkState = "idle", rttMs = 0, lastUp = 0;
-	let probing: { host: string; at: number; alive: Promise<boolean> } | null = null;
+	let probing: { host: string; at: number; alive: Promise<{ works: boolean; token: string | null }> } | null = null;
 
 	function say(next: LinkState): void {
 		if (state === next || state === "closed") return;
@@ -286,13 +359,23 @@ export function forward(options: ForwardOptions): Transport {
 		stream.tried.add(host);
 	}
 
-	/** `wanted`: false when the guest gave up while this one waited for its turn. */
-	const connect = (host: string, target: string, query = "", wanted = () => true) => opening(async (): Promise<{ socket: SocketStream; pair: Pair }> => {
-		if (!wanted()) throw new Error("not wanted");
+	async function connect(host: string, target: string, query = "", stream?: Stream, took?: (token: string) => void): Promise<{ socket: SocketStream; pair: Pair }> {
 		// An empty name would make the browser take the next part of the URL as the
 		// host, and give the token to it.
 		if (!host) throw new Error("no relay is known");
-		const token = await options.token(false), abort = new AbortController(), start = performance.now();
+		// A token that does not come must not keep a place of the page.
+		const token = await options.token(null);
+		took?.(token);
+		stream?.queue(true);
+		return opening(() => {
+			stream?.queue(false);
+			return dial(host, target, token, query, stream);
+		});
+	}
+
+	async function dial(host: string, target: string, token: string, query: string, stream?: Stream): Promise<{ socket: SocketStream; pair: Pair }> {
+		if (stream?.over || state === "closed") throw new Error("nobody waits for it");
+		const abort = new AbortController(), start = performance.now();
 		const socket = new Socket(`wss://${host}/connect/${target}?token=${encodeURIComponent(token)}${query}`, { signal: abort.signal });
 		socket.closed.catch(() => {});
 		const timer = setTimeout(() => abort.abort(), OPEN_MS);
@@ -304,30 +387,29 @@ export function forward(options: ForwardOptions): Transport {
 		} finally {
 			clearTimeout(timer);
 		}
-	});
+	}
 
 	/**
 	 * A page does not learn why a WebSocket was refused: a relay that is away,
 	 * a token that ended and a target that does not answer look the same. With
 	 * `dial=lazy` the relay checks the token and dials nothing.
 	 */
-	function alive(host: string): Promise<boolean> {
+	function alive(host: string): Promise<{ works: boolean; token: string | null }> {
 		if (probing?.host === host && Date.now() - probing.at < PROBE_KEPT_MS) return probing.alive;
-		const alive = connect(host, PROBE, "&dial=lazy").then(({ socket }) => {
+		let token: string | null = null;
+		const alive = connect(host, PROBE, "&dial=lazy", undefined, (t) => { token = t; }).then(({ socket }) => {
 			socket.close();
-			return true;
-		}, () => false);
+			return { works: true, token };
+		}, () => ({ works: false, token }));
 		probing = { host, at: Date.now(), alive };
 		return alive;
 	}
 
 	async function open(stream: Stream): Promise<void> {
 		if (state === "idle") say("connecting");
-		// In a long queue the relays still answer, so the time goes on from the last answer.
-		const deadline = Date.now() + WAIT_MS;
-		stream.wait(() => Math.max(deadline, lastUp + OPEN_MS));
+		stream.begin(() => lastUp);
 		// The hosts can come with the first token.
-		await options.token(false).catch(() => {});
+		await options.token(null).catch(() => {});
 		const { host: name, port } = stream.target;
 		let wait = RETRY_FIRST_MS;
 		while (!stream.over) {
@@ -337,7 +419,7 @@ export function forward(options: ForwardOptions): Transport {
 				return stream.fail(new NetError("ECONNREFUSED", `no relay reaches ${name}:${port}`, "target-unreached"));
 			}
 			try {
-				const { socket, pair } = await connect(host, `${encodeURIComponent(name)}/${port}`, "", () => !stream.over);
+				const { socket, pair } = await connect(host, `${encodeURIComponent(name)}/${port}`, "", stream);
 				say("up");
 				if (stream.over) return socket.close();
 				return stream.start(socket, pair, (again) => {
@@ -346,7 +428,12 @@ export function forward(options: ForwardOptions): Transport {
 				});
 			} catch { /* The probe tells why. */ }
 			if (state === "closed" || stream.over) return;
-			if (await alive(host)) {
+			// The probe can wait in the queue too.
+			stream.queue(true);
+			const probe = await alive(host);
+			stream.queue(false);
+			if (stream.over) return;
+			if (probe.works) {
 				say("up");
 				miss(stream, host);
 				continue;
@@ -355,7 +442,7 @@ export function forward(options: ForwardOptions): Transport {
 			if (stream.tried.size || options.hosts(port).some((h) => free(h, stream))) continue;
 			// No host takes this page: the network is away, or the token is bad.
 			say("down");
-			await options.token(true).catch(() => {});
+			await options.token(probe.token).catch(() => {});
 			await new Promise((resolve) => setTimeout(resolve, wait));
 			wait = Math.min(wait * 2, RETRY_MOST_MS);
 			avoid.clear();
@@ -371,6 +458,10 @@ export function forward(options: ForwardOptions): Transport {
 		open(target, credit, events) {
 			const stream = new Stream(target, credit, events, (s) => live.delete(s));
 			live.add(stream);
+			if (state === "closed") {
+				queueMicrotask(() => stream.fail(new NetError("ECONNRESET", "the network is closed", "closed")));
+				return stream;
+			}
 			// The rule of the interface: no event before this returns.
 			queueMicrotask(() => void open(stream));
 			return stream;

@@ -6,7 +6,7 @@
 import { CorruptDiskError, UnsupportedDiskError, errorName, readFully, type SyncFile } from "./backend.ts";
 import { readCkptHead, type CkptHead } from "./ckpt.ts";
 import { CLUSTER_BLOCKS, DATA, EPOCH, HEADER, LINK, LZ4, MAX_RECORD, TRIM, UNIT, UNIT_BITS, checkRecord, getHeader, padded, popcount } from "./format.ts";
-import { IO_BUF, type Store } from "./log.ts";
+import { IO_BUF, newEpoch, type Store } from "./log.ts";
 import { VERSION } from "./slots.ts";
 
 export interface Recovery {
@@ -19,13 +19,6 @@ export interface Recovery {
 	records: number;
 	bytes: number;
 }
-
-/**
- * The epoch is random. A counter is not sufficient: a session that lost its
- * EPOCH record in a power cut leaves records, and the next session must not
- * use the same number, or the two sets of records look like one log.
- */
-const newEpoch = (): number => crypto.getRandomValues(new Uint32Array(1))[0]!;
 
 /** The checkpoints in the two files, newest first. */
 export function findCkpts(s: Store, files: (SyncFile | null)[]): Array<CkptHead & { slot: number }> {

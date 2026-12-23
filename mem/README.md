@@ -37,6 +37,20 @@ m.addEventListener("stats", (e) => show(e.detail));
 the snapshot on disk stays equal to the disks. After the first disk write of a
 guest that runs on, the snapshot does not match and is not used.
 
+## What stops a compaction
+
+`compact()` and `freeze()` reject, and the guest runs on, when:
+
+* a program is stopped (Ctrl-Z, SIGSTOP) or a debugger holds it. The kernel
+  cannot park such a task. `src/agent.ts` finds it first, in 1 ms, because the
+  kernel's own attempt holds the guest for 2 s;
+* a task waits in the kernel for longer than 2 s;
+* the page asks for the machine during the save (`resume()`).
+
+Programs that the page started with `exec()` lose their pipes when the worker
+is replaced, so the policy waits for their end. The console, its shells and
+the guest's TCP connections go on.
+
 ## What a disk must do
 
 The interface is `GuardedDisk` in `src/guard.ts`:
@@ -60,6 +74,9 @@ export CHROME=... PLAYWRIGHT=... WORK=... IMG=...
 node test/smoke.ts                               # one compaction
 node test/net.ts                                 # a connection over compactions
 node test/kill.ts 100                            # random kills
+node test/auto.ts                                # the policy, sleep and wake
+node test/offline.ts                             # the image's server is down
+BALLAST=130 node test/stress.ts 9 '&zram=1'      # fork, stop, aged memory, swap
 node bench/memory.ts ours 'index.html?mem=512'   # the memory table
 ```
 

@@ -40,8 +40,6 @@ export interface WorkOptions {
 
 /** Linux must answer in this time after a start. */
 const ANSWER_MS = 6 * 60_000;
-/** Setup saves the machine itself, at its end. */
-const NO_SAVES = { sleepAfter: Infinity, quietHidden: Infinity, quietVisible: Infinity };
 
 export class SetupWork implements Work {
 	readonly o: WorkOptions;
@@ -97,7 +95,7 @@ export class SetupWork implements Work {
 
 	async #open(fresh: boolean, o: Partial<SessionOptions>): Promise<Session> {
 		await this.end();
-		const s = this.session = this.o.begin(this.record, this.o.release, fresh, { newest: null, cold: true, ...o });
+		const s = this.session = this.o.begin(this.record, this.o.release, fresh, { newest: null, cold: true, auto: false, background: false, ...o });
 		this.#answered = new Promise<void>((resolve, reject) => {
 			const late = setTimeout(() => no("guest-silent", `no answer in ${ANSWER_MS} ms`), ANSWER_MS);
 			const no = (code: Code, detail: string) => { clearTimeout(late); reject(new CodedError(code, detail)); };
@@ -113,7 +111,7 @@ export class SetupWork implements Work {
 		return s;
 	}
 
-	async #start(fresh: boolean, o: Partial<SessionOptions>): Promise<void> {
+	async #start(fresh: boolean, o: Partial<SessionOptions> = {}): Promise<void> {
 		const s = await this.#open(fresh, o);
 		await s.start();
 		await this.#answered;
@@ -124,7 +122,7 @@ export class SetupWork implements Work {
 		stop.throwIfAborted();
 		if (this.session?.state === "running") return this.#answered;
 		// A disk that is there is opened; only this state may make one.
-		await this.#start(before(this.#setup.state, "settings"), { times: NO_SAVES, background: false });
+		await this.#start(before(this.#setup.state, "settings"));
 	}
 
 	#ops(): SetupOps {
@@ -160,7 +158,7 @@ export class SetupWork implements Work {
 		await this.#answered.catch(() => {});
 		await new Promise<void>((r) => (s.state === "off" || s.state === "gone" ? r() : s.addEventListener("off", () => r(), { once: true })));
 		lap();
-		await this.#start(false, { times: NO_SAVES, background: false });
+		await this.#start(false);
 		lap();
 		if (ops.can("check")) await ops.run("check", []);
 		lap();
@@ -183,7 +181,7 @@ export class SetupWork implements Work {
 
 	async reopen(): Promise<boolean> {
 		// The session of a usual visit, but for the kernel: that stays the one of the plan until the user is there.
-		await this.#start(false, { cold: false });
+		await this.#start(false, { cold: false, auto: true, background: true });
 		return this.session!.how === "resumed";
 	}
 

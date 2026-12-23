@@ -55,7 +55,7 @@ export class Vm {
 	/** The snapshot that this worker loaded or saved last. */
 	#savedMeta: SnapMeta | null;
 	#link: GuestLink | null;
-	#agent: GuestAgent | null = null;
+	agent: GuestAgent | null = null;
 	#mem: GuestMem | null = null;
 	#peak = 0;
 	#busy = 1;
@@ -66,6 +66,8 @@ export class Vm {
 	#hold: ((d: "stop" | "continue" | "continue-still") => void) | null = null;
 	#background = new AbortController();
 	#sessions = 0;
+	/** The guest stands still for a save, and another worker can go on with it: what is only in the memory of this one must go to its place now. An error stops the save. The result (plain data) is in the saved machine, and VmHooks.options gets it. */
+	onParked: (() => Promise<unknown>) | null = null;
 	#fetching = false;
 	/** A snapshot of another release is still in the file: see settle(). */
 	#others: boolean;
@@ -176,7 +178,7 @@ export class Vm {
 				defaultKernel: () => cfg.module, spawnCpu, whyNoCpus,
 			}, {
 				// A guest that got fewer CPUs than it was asked for keeps that number.
-				...cfg.boot, ...hooks.options?.(cfg), cpus: restore?.cpus ?? cpus, kernel: cfg.module, distro, disks: [...(data ? [data] : []), ...more],
+				...cfg.boot, ...hooks.options?.(cfg, restore !== undefined, how === "resumed" && m.ok ? m.meta.hooks : undefined), cpus: restore?.cpus ?? cpus, kernel: cfg.module, distro, disks: [...(data ? [data] : []), ...more],
 				net: link as never, vsock: true, restore, log,
 				...(cfg.packs?.length ? { packs: { packs: cfg.packs } } : {}),
 			});
@@ -185,7 +187,7 @@ export class Vm {
 			const vm = new Vm(cfg, kernel, report, log, { snap, image, data, more, link, disks, saved: how === "resumed" && m.ok ? m.meta : null, others });
 			void kernel.exited.then(() => (first = null));
 			if (cfg.rest) vm.fetchRest();
-			hooks.started?.(vm);
+			hooks.started?.(vm, restore !== undefined);
 			return vm;
 		} catch (e) {
 			const f = faultOf(e);
@@ -225,7 +227,7 @@ export class Vm {
 			const agent = new GuestAgent(await this.kernel.spawn(file, args, { pty: false, user: "root" }) as never);
 			// Only an answer shows that this release runs, and only then can an older save go.
 			await agent.mem();
-			this.#agent = agent;
+			this.agent = agent;
 		} catch (e) {
 			// Nobody can say what the user runs.
 			this.#jobs = null;
@@ -238,6 +240,7 @@ export class Vm {
 	/** The time of the last start of the agent, and of a question that has no answer yet. */
 	#agentAt = 0;
 	#askedAt: number | null = null;
+
 
 	/** This release runs: a snapshot that only another release could use has no more use. */
 	settle(): void {
@@ -260,7 +263,7 @@ export class Vm {
 			if (this.#busy > 0.1 || moved || this.#sessions) this.#quietSince = null;
 			else this.#quietSince ??= wall();
 		}
-		const agent = this.#agent;
+		const agent = this.agent;
 		if (this.frozen || this.#freezing) return;
 		if (!agent) {
 			// It ended, perhaps for want of memory.
@@ -283,7 +286,7 @@ export class Vm {
 			this.#jobs = await agent.jobs();
 		} catch {
 			// It ended, or the guest did.
-			this.#agent = null;
+			this.agent = null;
 			this.#jobs = null;
 		} finally {
 			this.#askedAt = null;
@@ -341,7 +344,7 @@ export class Vm {
 
 	/** Ask the guest now: the last answer can be some seconds old. */
 	async #mayPark(): Promise<void> {
-		const late = new Promise<undefined>((r) => setTimeout(r, 1000)), jobs = await Promise.race([this.#agent?.jobs().catch(() => undefined), late]);
+		const late = new Promise<undefined>((r) => setTimeout(r, 1000)), jobs = await Promise.race([this.agent?.jobs().catch(() => undefined), late]);
 		if (this.#sessions) throw new CodedError("guest-works", "a program of the page runs");
 		if (!jobs) throw new CodedError("guest-works", "the guest does not say if the user has a job");
 		if (jobs.length) throw new CodedError("guest-works", jobs.join(", "));
@@ -375,10 +378,10 @@ export class Vm {
 		const t0 = performance.now();
 		// The kernel cannot park a stopped program: it would hold the whole
 		// guest for 2 s and then give up. So ask first, which costs 1 ms.
-		const stopped = this.#cfg.savesStopped ? [] : await Promise.race([this.#agent?.stopped().catch(() => []), new Promise<string[]>((r) => setTimeout(r, 1000, []))]);
+		const stopped = this.#cfg.savesStopped ? [] : await Promise.race([this.agent?.stopped().catch(() => []), new Promise<string[]>((r) => setTimeout(r, 1000, []))]);
 		if (stopped?.length) throw new CodedError("task-stopped", stopped.join(", "));
 		// Its program stays, because a question to it would be a request in flight. A guest that does not answer is stopped too.
-		await Promise.race([this.#agent?.idle(), new Promise((r) => setTimeout(r, 200))]);
+		await Promise.race([this.agent?.idle(), new Promise((r) => setTimeout(r, 200))]);
 		await this.#clock;
 		for (let tries = 1; ; tries++) {
 			signal?.throwIfAborted();
@@ -414,7 +417,7 @@ export class Vm {
 					const { memory, freeMap, freeBytes: _, load: _l, input, ...host } = s;
 					const meta: SnapMeta = {
 						version: 2, kernelId: this.#cfg.kernelId, abi: this.#cfg.abi, cpus: this.#cfg.boot.cpus ?? 1, memoryBytes: memory.byteLength,
-						savedAt: Date.now(), disks: s.disks, host: { ...host, input: b64(input) }, page: page?.(),
+						savedAt: Date.now(), disks: s.disks, hooks: await this.onParked?.(), host: { ...host, input: b64(input) }, page: page?.(),
 					};
 					const stop = signal ? AbortSignal.any([given, signal]) : given;
 					const saved = await this.#snap.save(memory, freeMap, meta, { signal: stop, quick });
@@ -454,7 +457,7 @@ export class Vm {
 	/** The wall clock of the guest is behind by the time that it stood still. */
 	async #setClock(): Promise<void> {
 		const late = new Promise<false>((r) => setTimeout(r, 1000, false));
-		if (await Promise.race([this.#agent?.clock(Date.now()).catch(() => false), late])) return;
+		if (await Promise.race([this.agent?.clock(Date.now()).catch(() => false), late])) return;
 		await this.kernel.exec("/bin/date", ["-u", "-s", `@${(Date.now() / 1000).toFixed(3)}`], { user: "root", timeout: 5000 });
 	}
 

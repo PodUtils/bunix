@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: 0BSD
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { onImage, parseRelease } from "../../src/release.ts";
+import { onImage, parseRelease, type Ability, type Release } from "../../src/release.ts";
 import { release } from "./fakes.ts";
 
 test("a machine gets the new kernel, and keeps its image with all that belongs to it", async () => {
@@ -20,6 +20,10 @@ test("a machine gets the new kernel, and keeps its image with all that belongs t
 	// The next clean restart finds nothing new.
 	assert.equal(onImage(next, got, "test"), got);
 	assert.equal(onImage(old, old, "test"), old);
+	// What the kernel can do comes from the new one, in both directions. The rest needs both.
+	const can = (r: Release, a: Ability[]): Release => ({ ...r, systems: { test: { ...r.systems.test!, abilities: a } } });
+	assert.deepEqual(onImage(can(next, ["save", "memory", "close-errors"]), can(old, ["save"]), "test").systems.test!.abilities, ["save", "close-errors"]);
+	assert.deepEqual(onImage(can(next, ["save"]), can(old, ["save", "memory", "close-errors"]), "test").systems.test!.abilities, ["save"]);
 });
 
 test("the same image with another description: the machine keeps what it was made with, and gets the kernel and its packs", async () => {

@@ -9,6 +9,7 @@ import { faultOf, type Code, type Fault } from "../../mem/src/codes.ts";
 import { storageRoot } from "../../mem/src/files.ts";
 import { Machine, type MachineOptions, type MachineStats } from "../../mem/src/machine.ts";
 import { PROTOCOL } from "../../mem/src/protocol.ts";
+import { again, newPlace } from "./again.ts";
 import { whichBrowser } from "./browser.ts";
 import { freeSpace, judge, probe, type Problem } from "./checks.ts";
 import { alone, Claim, holds, KeptError } from "./claim.ts";
@@ -27,6 +28,9 @@ import { Session } from "./session.ts";
 import { Setup } from "./setup/setup.ts";
 import { loadSite, type Config, type Site } from "./site.ts";
 import { Status } from "./status.ts";
+import { forgetHandles, hasPickers } from "./storage.ts";
+import { StoragePage } from "./storage-page.ts";
+import { StorageUi } from "./storage-ui.ts";
 import { dropStages, getNote, setNote } from "./store.ts";
 import { Screen } from "./terminal.ts";
 import { cover, dropNotice, el, notice, onView, show, showProblems, Steps } from "./ui.ts";
@@ -67,9 +71,14 @@ export class App {
 	broken: string | null = null;
 	claim: Claim | null = null;
 	screen: Screen | null = null;
+	readonly storage = new StoragePage(this.machines);
+	/** Running from a file waits for its test in Edge. */
+	readonly offered = { copy: true, place: false };
 	readonly steps = new Steps();
-	readonly status = new Status(); readonly look = new Look(this.base);
+	readonly status = new Status();
+	readonly look = new Look(this.base);
 	readonly menu = new Menu(this);
+	readonly storageUi = new StorageUi(this);
 	readonly desktop = new DesktopSlot(this);
 	readonly setup = new Setup(this);
 	/** The release of the machine that setup makes. */
@@ -106,6 +115,8 @@ export class App {
 		({ site: this.site, config: this.config } = await loadSite(this.page));
 		if (await updatePage(this.site.build)) return;
 		watchInstall(this.menu, () => this.installed());
+		this.machines.onRemove = forgetHandles;
+		this.storage.addEventListener("log", (e) => this.note((e as CustomEvent<string>).detail));
 		this.content = new Content({ page: this.page, mirrors: this.config.mirrors, spare: this.config.spare });
 		// Before the look at the space: what cut work left can be what fills the drive.
 		await this.#tidy();
@@ -287,9 +298,11 @@ export class App {
 		if (this.setup.busy) this.screen?.clear();
 		const s = this.session = new Session({
 			host: pageHost(), machines: this.machines, content: this.content, record, release, newest: this.newest, fresh, config: this.config,
-			page: this.page, base: this.base, relay: this.relay, open: (x) => Machine.open(x), pageState: () => this.screen?.save() ?? "", machine: this.hooks.machine, extra: this.hooks.extra, ...o,
+			page: this.page, base: this.base, relay: this.relay, open: (x) => Machine.open(x), storage: (r, x) => this.storage.order(r, x),
+			pageState: () => this.screen?.save() ?? "", machine: this.hooks.machine, extra: this.hooks.extra, ...o,
 		});
 		this.#listen(s);
+		this.storage.watch(s);
 		this.look.machine(record);
 		return s;
 	}
@@ -379,8 +392,8 @@ export class App {
 		on<string>("state", (x) => this.#state(s, x));
 		on<MachineRecord>("proven", (r) => { if (!this.setup.busy) void this.#settle(r); });
 		on<Code>("off", (code) => {
-			if (this.setup.busy) return this.screen?.clear();
 			this.screen?.clear();
+			if (this.setup.busy) return;
 			if (code === "guest-ended") return this.menu.off(words.off);
 			notice("again", code === "guest-fault" ? words.fault : words.restart);
 		});
@@ -466,6 +479,7 @@ export class App {
 	fail(f: Fault, broken: string | null = null): void {
 		this.broken = broken;
 		this.note(`${f.code}: ${f.detail}`);
+		el("problem-file").hidden = !["disk-away", "disk-changed"].includes(f.code) || !hasPickers();
 		el("problem-open").hidden = !["content-missing", "content-offline", "machine-gone", "disk-none", "release-old"].includes(f.code);
 		el("problem-erase").hidden = !["disk-damaged", "disk-other", "disk-none", "release-old"].includes(f.code);
 		showProblems(words.failed, [{ id: f.code, stops: true, text: say(f.code, navigator.onLine), steps: [] }, ...this.#warnings.filter((w) => w.id === "low")], this.log.join("\n"));
@@ -482,7 +496,8 @@ el("cover").onclick = () => {
 	void app.session?.wake();
 	app.screen?.focus();
 };
-el("again").onclick = () => (app.claim && app.record?.state === "ready" ? run(app.start()) : location.assign(app.page));
+el("again").onclick = () => run(again(app));
+el("problem-file").onclick = () => run(newPlace(app));
 // The tab closes, or the page loads again. The machine is saved here, and the next visit goes on at this moment. A
 // browser waits about 1 s for the first event and 0.5 s for the second one.
 addEventListener("beforeunload", () => {

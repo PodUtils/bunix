@@ -25,8 +25,7 @@ export type { SessionOptions, SessionState, Step } from "./session-options.ts";
 
 /** Faults in a row, each soon after a start, before the user must decide. */
 const FAULTS = 3, SOON_MS = 60_000;
-/** These say nothing about the release that the machine tries. */
-const NOT_THE_RELEASE: Code[] = ["disk-in-use", "content-offline", "content-missing", "disk-full", "no-memory"];
+const NOT_THE_RELEASE: Code[] = ["disk-in-use", "content-offline", "content-missing", "disk-full", "no-memory", "disk-ask", "disk-away", "disk-changed"];
 
 /** Rejects when a machine closes: then no operation on it gets an answer. */
 function closing(): PromiseWithResolvers<never> {
@@ -69,6 +68,7 @@ export class Session extends EventTarget {
 	#queue: Promise<unknown> = Promise.resolve();
 	#closed = closing();
 	#ends: (() => void)[];
+	#rest: () => Promise<void> = async () => {};
 
 	constructor(o: SessionOptions) {
 		super();
@@ -200,14 +200,17 @@ export class Session extends EventTarget {
 		if (p.protocol !== PROTOCOL) throw new CodedError("protocol", `the release speaks ${p.protocol}, the page ${PROTOCOL}`);
 		// The first start of a copy has more important things to load.
 		const packs = () => loadPacks(this.o.content, this.release, this.system, (l) => this.#emit("log", l)), golden = this.#fresh && p.golden && !o.cold, now = golden ? null : packs();
-		// The scripts of the runtime come from the kept copy, whose hash was compared.
-		const own = part(release, p.runtime), [module, codec] = await Promise.all([o.content.wasm(part(release, p.kernel)), o.content.keep(own).catch(() => {}).then(() => o.content.bytes(own, "codec.wasm"))]);
+		const own = part(release, p.runtime), [module, codec, storage] = await Promise.all([
+			o.content.wasm(part(release, p.kernel)),
+			o.content.keep(own).catch(() => {}).then(() => o.content.bytes(own, "codec.wasm")),
+			o.storage?.(this.record, release),
+		]);
 		if (run !== this.#run) return;
 		this.#emit("step", "disk");
 		let mine: Machine | null = null;
 		this.#opening = true;
 		try {
-			const m = await o.open({ ...machineOptions({ o, record: this.record, release, memoryMiB: this.memoryMiB, fresh: this.#fresh, net: this.#net, module, codec }), onCreate: (x) => {
+			const m = await o.open({ ...machineOptions({ o, record: this.record, release, memoryMiB: this.memoryMiB, fresh: this.#fresh, net: this.#net, module, codec, storage }), onCreate: (x) => {
 				this.#listen(mine = this.machine = x);
 				if (o.background !== false) this.#rest = restOf(o.host, x, () => this.machine === x, (l) => this.#emit("log", l));
 			} });
@@ -228,9 +231,6 @@ export class Session extends EventTarget {
 			this.#opening = false;
 		}
 	}
-
-	/** Load the rest of the image of this machine (proof.ts). */
-	#rest: () => Promise<void> = async () => {};
 
 	/** Wait until the guest answers. Then the release is good for this machine, and the old one can go. */
 	async #prove(m: Machine): Promise<void> {
@@ -265,7 +265,7 @@ export class Session extends EventTarget {
 			this.#emit("proven", this.record);
 		} catch (e) {
 			if (this.machine !== m) return;
-			this.#emit("log", `the record waits: ${faultOf(e).code}: ${faultOf(e).detail}`);
+			this.#emit("log", `the record waits: ${faultOf(e).detail}`);
 			const again = host.every(60_000, () => {
 				again();
 				if (this.machine === m) void this.#proven(m, s);
@@ -293,6 +293,7 @@ export class Session extends EventTarget {
 		if (n.t === "disk" && this.#opening) this.#emit("step", n.golden ? "memory" : "boot");
 		else if (n.t === "golden") this.#emit("progress", { done: n.done, all: n.all });
 		else if (n.t === "image" && this.#opening) this.#emit("progress", { done: n.bytes, all: 0 });
+		else if (n.t === "storage") this.#emit("storage", n);
 		else if (n.t === "saving") this.#emit("saving", { done: n.done, all: n.all });
 		else if (n.t === "no-golden") this.#emit("log", `the ready machine of the site is not used: ${n.why.code}: ${n.why.detail}`);
 	}
@@ -416,9 +417,11 @@ export class Session extends EventTarget {
 	/** Write the machine to a file, while it runs. False: the guest could not write its newest changes to its disk first. A user whose drive has a fault still needs the file. */
 	async saveTo(o: SaveOrder): Promise<boolean> {
 		const m = this.#live(), synced = await m.sync().then(() => true, (e) => (this.#emit("log", `sync: ${(e as Error).message}`), false));
-		await m.ask("save-to", o);
+		await this.work("save-to", o);
 		return synced;
 	}
+
+	readonly work = (op: string, arg: unknown): Promise<unknown> => this.#serial(() => this.#live().ask(op, arg));
 
 	// --- orders of the user --------------------------------------------------------------
 

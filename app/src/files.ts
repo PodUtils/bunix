@@ -13,7 +13,11 @@ import { MiB } from "./site.ts";
 import { part, type Named } from "./release.ts";
 import { releaseFor, releaseWith, type Fit } from "./releases.ts";
 import { onFiles, saveFile } from "./store.ts";
+import { keepHandle } from "./storage.ts";
 import { ask, dialog, dropNotice, el, notice, pickFile } from "./ui.ts";
+import { ago } from "./storage-ui.ts";
+import { pickFolder, pickSaved } from "./user-files.ts";
+import type { FoundCopy } from "./files-worker.ts";
 import { size, words } from "./words.ts";
 
 /** One save or open at a time in this tab: they use the same questions, and each open changes what the tab shows. */
@@ -30,7 +34,7 @@ async function once(work: () => Promise<void>): Promise<void> {
 
 export const saveMachine = (app: App): Promise<void> => once(() => save(app));
 /** Open a saved Linux as another machine, and show it. The one that runs here is saved, and it stays. */
-export const openSaved = (app: App, given?: File): Promise<void> => once(() => open(app, given));
+export const openSaved = (app: App, given?: File | FileSystemFileHandle): Promise<void> => once(() => open(app, given));
 
 // --- save ------------------------------------------------------------------------
 
@@ -57,6 +61,8 @@ async function save(app: App): Promise<void> {
 	const s = app.session, stats = s?.machine?.stats;
 	if (!s || !stats) return;
 	const { release, system, record } = s, image = part(release, system.image), about = { system: record.system, image: system.image };
+	const { base } = record.storage ?? {};
+	if (base && await ask(words.storage.saveOverTitle(base.name), words.storage.saveOver, words.storage.saveOverYes, false, words.storage.saveOther)) return void await over(app);
 	const alone = !!image.own && !(app.newest && await releaseFor(about, app.newest, app.content).catch(() => null));
 	const whole = await askWhole(stats.dataBytes, image.bytes, stats.offline, alone);
 	if (whole === null) return;
@@ -74,6 +80,24 @@ async function save(app: App): Promise<void> {
 		dropNotice("save");
 	}
 	if (done) notice("save", [done === "saved" ? words.saved : words.download, ...(synced ? [] : [words.notSynced])].join(" "));
+}
+
+/** Save into the file that the machine runs from. */
+async function over(app: App): Promise<void> {
+	const s = app.session!, bar = (e: Event) => {
+		const { done, all } = (e as CustomEvent<{ done: number; all: number }>).detail;
+		notice("save", `${words.saving} ${size(done)} of ${size(all)}.`, [], "");
+	};
+	s.addEventListener("saving", bar);
+	try {
+		const done = await app.storage.saveOver();
+		notice("save", done ? words.storage.savedOver : words.storage.notAllowed);
+	} catch (e) {
+		dropNotice("save");
+		throw e;
+	} finally {
+		s.removeEventListener("saving", bar);
+	}
 }
 
 // --- open ------------------------------------------------------------------------
@@ -101,6 +125,8 @@ const memoryOf = (n: number | null): number | null => (n && n >= 256 && n <= 409
 /** An import that runs: its file, the id of its machine, how far it is, and the button "Stop". */
 interface Import {
 	file: File;
+	/** Linux runs from the file. Null: all of it is copied into the browser. */
+	place: FileSystemFileHandle | null;
 	head: Head;
 	id: string;
 	tell: (done: number, all: number) => void;
@@ -127,11 +153,19 @@ async function take(app: App, i: Import): Promise<boolean> {
 	const codec = await app.content.bytes(part(release, s.runtime), "codec.wasm");
 	const here = () => onFiles(app.base, { t: "has", image, codec }, tell, stop);
 	// Without the image in the file, it is on this disk or on the site.
-	if (!sections.image && !(await here()) && !(await app.content.reachable(image))) return false;
-	await askSpace(i.head, here);
+	const near = (i.place || !sections.image) && (await here() || await app.content.reachable(image));
+	if (!sections.image && !near) return false;
+	if (!i.place) await askSpace(i.head, here);
 	const { machine, saved } = about;
 	try {
 		const record = await app.machines.create({ id, release, system, memoryMiB: memoryOf(machine.memoryMiB), parent: { machine: machine.id, saved } });
+		if (i.place) {
+			const { complete } = await onFiles(app.base, { t: "place", file, to: id, image, only: own || !near, codec }, tell, stop);
+			if (!complete && !near) throw new CodedError("disk-in-use", "another machine writes this image, and the site does not have it");
+			await keepHandle(id, "base", i.place);
+			await app.machines.made({ ...record, storage: { base: { name: file.name, whole: !!sections.image } } });
+			return true;
+		}
 		const { complete } = await onFiles(app.base, { t: "write", file, to: id, image, only: own, codec }, tell, stop);
 		if (sections.image && !complete && (own || !(await app.content.reachable(image)))) throw new CodedError("disk-in-use", "another machine writes this image, and the site does not have it");
 		await app.machines.made(record);
@@ -142,17 +176,34 @@ async function take(app: App, i: Import): Promise<boolean> {
 	}
 }
 
-async function open(app: App, given?: File): Promise<void> {
-	const file = given ?? await pickFile();
-	if (!file) return;
+/** Ask what to do with the file. `bytes`: its size, if Linux can run from it; or 0. */
+function askOpen(text: string, bytes: number): Promise<"copy" | "place" | null> {
+	const d = dialog("d-open"), place = el<HTMLInputElement>("open-place");
+	el("open-text").textContent = text;
+	el("open-how").hidden = !bytes;
+	el("open-size").textContent = size(bytes);
+	el<HTMLInputElement>("open-copy").checked = true;
+	return new Promise((r) => {
+		el("open-ok").onclick = () => d.close("yes");
+		d.onclose = () => r(d.returnValue !== "yes" ? null : bytes && place.checked ? "place" : "copy");
+		d.returnValue = "";
+		d.showModal();
+	});
+}
+
+async function open(app: App, given?: File | FileSystemFileHandle): Promise<void> {
+	const picked = given ?? await (app.offered.place ? pickSaved() : pickFile()) ?? null;
+	if (!picked) return;
+	const handle = "getFile" in picked ? picked : null, file = handle ? await handle.getFile() : picked as File;
 	const stop = new AbortController(), id = newId();
 	const say = (text: string, running = false) => notice("open", text, running ? [{ text: words.stop, run: () => stop.abort() }] : [], running ? "" : undefined);
 	try {
 		const head = await onFiles(app.base, { t: "look", file });
 		// A relay of the user can be on this PC or in its network.
-		if (!(await ask(words.openTitle, [words.openWarning, ...(app.relay.length ? [words.openRelay] : [])].join(" "), words.openYes))) return;
+		const how = await askOpen([words.openWarning, ...(app.relay.length ? [words.openRelay] : [])].join(" "), app.offered.place && handle && head.sections.index ? file.size : 0);
+		if (!how) return;
 		say(words.opening, true);
-		const i: Import = { file, head, id, stop: stop.signal, tell: (done, all) => say(`${words.opening} ${size(done)} of ${size(all)}.`, true) };
+		const i: Import = { file, head, id, place: how === "place" ? handle : null, stop: stop.signal, tell: (done, all) => say(`${words.opening} ${size(done)} of ${size(all)}.`, true) };
 		// The lock says to other tabs that the machine is not cut work. Nobody asks for it: it is in no list yet.
 		// One import at a time in this browser: two of them would count the same free space.
 		const got = await navigator.locks.request(IMPORT, { signal: stop.signal }, () => navigator.locks.request(lockName(id), () => app.content.hold(() => take(app, i))));
@@ -167,6 +218,59 @@ async function open(app: App, given?: File): Promise<void> {
 	}
 	dropNotice("open");
 	await go(app, id);
+}
+
+/** Open the copy in a folder of the user as another machine. Its files in the folder stay as they are. */
+export const openCopy = (app: App, given?: FileSystemDirectoryHandle): Promise<void> => once(async () => {
+	const dir = given ?? await pickFolder();
+	if (!dir) return;
+	const stop = new AbortController(), id = newId(), say = (text: string, running = false) => notice("open", text, running ? [{ text: words.stop, run: () => stop.abort() }] : [], running ? "" : undefined);
+	let older = 0;
+	try {
+		const all = await onFiles(app.base, { t: "find", dir });
+		if (!all.length) return say(words.storage.noCopyThere);
+		const i = await askCopy(all);
+		if (i === null) return;
+		const { at, about } = all[i]!, tell = (done: number, n: number) => say(`${words.openingCopy} ${size(done)} of ${size(n)}.`, true);
+		const got = await navigator.locks.request(lockName(id), () => app.content.hold(async () => {
+			const newest = app.newest ??= await app.content.release(app.site.release), f = await releaseFor(about, newest, app.content);
+			if (!f) return false;
+			const image = part(f.release, f.release.systems[f.system]!.image), { machine } = about;
+			const record = await app.machines.create({ id, ...f, memoryMiB: memoryOf(machine.memoryMiB), parent: { machine: machine.id, saved: all[i]!.saved } });
+			try {
+				const s = await onFiles(app.base, { t: "unfold", dir, at, to: id, image }, tell, stop.signal);
+				if (s.older) older = s.saved;
+				// All that the record says is from the state that is here.
+				await app.machines.made({ ...record, memoryMiB: memoryOf(s.about.machine.memoryMiB), parent: { machine: s.about.machine.id, saved: s.saved } });
+				return true;
+			} catch (e) {
+				await app.machines.remove(id).catch(() => {});
+				throw e;
+			}
+		}));
+		if (!got) return say(words.missingParts);
+	} catch (e) {
+		void app.clean().catch(() => {});
+		const f = faultOf(e);
+		app.note(`open a copy: ${f.code}: ${f.detail}`);
+		if (stop.signal.aborted) return dropNotice("open");
+		return say(f.code === "disk-damaged" ? words.storage.copyDamaged : FAULTS[f.code] ?? words.storage.copyUnreadable);
+	}
+	dropNotice("open");
+	await go(app, id);
+	if (older) notice("open", words.storage.copyOlder(ago(older)));
+});
+
+/** Which copy, and whether to open it. Null: the user stopped. */
+function askCopy(all: FoundCopy[]): Promise<number | null> {
+	const d = dialog("d-copy"), which = el<HTMLSelectElement>("copy-which");
+	which.replaceChildren(...all.map((c, i) => new Option(words.storage.copyFrom(ago(c.saved), size(c.bytes)), String(i))));
+	return new Promise((r) => {
+		el("copy-ok").onclick = () => d.close("yes");
+		d.onclose = () => r(d.returnValue === "yes" ? Number(which.value) : null);
+		d.returnValue = "";
+		d.showModal();
+	});
 }
 
 /** An image that nobody needs can have hundreds of MB. Another tab that imports now holds the lock for some time. */

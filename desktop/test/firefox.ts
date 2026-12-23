@@ -8,7 +8,7 @@
 // Environment: see desk.ts. IMAGE has the features desktop and firefox. The
 // guest needs the internet: QUERY has relay=... or relays=FILE. TAG names the
 // row in JSON_OUT (one line for each round). SHOT: a directory for pictures.
-// LIGHT=1: with the settings of "Lighter Firefox" (feature/firefox/README.md).
+// STOCK=1: without the settings of feature/firefox.
 
 import assert from "node:assert/strict";
 import { appendFileSync } from "node:fs";
@@ -52,11 +52,9 @@ async function round(i: number): Promise<Record<string, unknown>> {
 		await d.start();
 		r.boot = s1((await d.boot()).user!);
 		await d.sh("systemctl is-system-running --wait");
-		if (process.env.LIGHT === "1") {
-			await d.sh(`${SCRIPT} firefox-light on`);
-			assert.equal((await d.sh(`${SCRIPT} firefox-light status`)).trim(), "on");
-		}
-		r.light = process.env.LIGHT === "1";
+		// `rm` without -f: a wrong path must not look like a measurement of the usual Firefox.
+		if (process.env.STOCK === "1") assert.equal(await d.sh("rm /usr/share/firefox-esr/browser/defaults/preferences/web-desktop.js"), "");
+		r.stock = process.env.STOCK === "1";
 		let t = await now();
 		assert.match(await d.sh(`${SCRIPT} start; echo rc=$?`), /rc=0/);
 		await d.eval("lab.calm(800, 0.3)");

@@ -7,7 +7,9 @@ import { desktopHooks } from "../src/hooks.ts";
 
 serveVm({
 	openData: hooks.openData, ...desktopHooks,
+	options: (cfg) => ({ ...desktopHooks.options(cfg), profile: (cfg.extra as { profile?: boolean }).profile }),
 	call: async (vm, op, arg) => {
+		if (op === "profile") return vm.kernel.profile();
 		if (op !== "idle") return desktopHooks.call(vm, op, arg);
 		// The time in which the guest had nothing to do, and the time now.
 		const s = vm.kernel.kernel.stats, now = performance.now();

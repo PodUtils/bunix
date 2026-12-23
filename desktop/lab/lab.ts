@@ -4,7 +4,8 @@
 //
 //   ?image=URL&sha=HEX   the image (sha: its identity, for snapshots)
 //   &mem=MiB &cpus=N &paint=auto|webgl2|2d &relay=ws://... &cmd=KERNEL ARGUMENTS
-//   &nogpu               a machine with no desktop devices, for the comparison
+//   &wl                  windows as elements of the page
+//   &profile             sample the guest's code (lab.machine.ask("profile"))
 
 import { Machine, type MachineOptions } from "../../mem/src/machine.ts";
 import type { Rect } from "../src/protocol.ts";
@@ -50,7 +51,7 @@ export class Lab {
 			kernelId: q.get("kernel") ?? "lab", dir: "bunix", netWorker: net, base: import.meta.url, vmWorker: "lab-worker.js",
 			image: { url: q.get("image")!, sha256: q.get("sha") ?? undefined, ramMiB: num("ram", 16) }, data: { name: "bunix" },
 			boot: { memoryMiB: num("mem", 1024), cpus: num("cpus", 1), codeCacheMiB: num("code", 24), cmdline: q.get("cmd") ?? "console=hvc0 rdinit=/init quiet kw.zram=50%" },
-			extra: { disk: { path: "bunix", bytes: num("disk", 16) * 2 ** 30 }, image: { sha256: q.get("sha") ?? "0".repeat(64), base: location.href }, golden: null },
+			extra: { disk: { path: "bunix", bytes: num("disk", 16) * 2 ** 30 }, image: { sha256: q.get("sha") ?? "0".repeat(64), base: location.href }, golden: null, profile: q.has("profile") },
 			policy: false,
 			onCreate: (m) => this.#listen(m),
 		};

@@ -45,11 +45,12 @@ export class Native extends Shell {
 
 	/** script(1) makes the terminal. There is no screen, so show() does nothing. */
 	async type(file, args, keys) {
+		const start = performance.now();
 		const g = new Group(this.env.profile, { root: true });
 		const line = `stty cols 120 rows 40; TERM=xterm-256color LC_ALL=C.UTF-8 exec ${[file, ...args].join(" ")}`;
 		await g.start(["sh", ENTER, this.dir, this.qemu, "-", "script", "-qec", line, "/dev/null"], { stdio: ["pipe", "pipe", "inherit"] });
 		const terminal = { send: async (t) => g.child.stdin.write(t), listen: (f) => g.child.stdout.on("data", f), show: async () => {}, screen: "none" };
-		return type(terminal, keys, g.exited).finally(() => g.stop(0));
+		return type(terminal, { ...keys, start }, g.exited).finally(() => g.stop(0));
 	}
 
 	async shutdown() {

@@ -6,7 +6,8 @@
 //              on Linux while Windows does not page out.
 //   commit     the private commit. It counts against RAM plus page file, also
 //              when nothing touched the pages.
-//   peak       the largest commit of the job
+//   peak       the largest commit of the job. A request that commitMax refused
+//              counts too, so a peak above commitMax means "it was refused"
 //   steal      a Windows guest cannot read it. watch() runs a fixed loop on the
 //              measured CPUs before and after each timed command instead
 //              (spinUs). A slow loop shows a slow host.
@@ -94,11 +95,30 @@ export async function waitQuiet(limit, minutes) {
 
 /** Open the file without sharing. Windows closes it when this process ends. */
 const EXCLUSIVE = 0x10000000; // UV_FS_O_EXLOCK
-export async function lockFile(path) {
+/**
+ * The lock is not fair: a program that takes it again at once keeps all others
+ * out. pauseMs: wait this long before the first try. A session uses it before
+ * each round, so the programs that wait already come first. While the file
+ * PATH.hold exists, a session starts no round: others have more urgent work.
+ */
+export async function lockFile(path, { pauseMs = 0 } = {}) {
 	const t0 = now();
+	const hold = () => pauseMs > 0 && existsSync(`${path}.hold`);
+	let said = false;
+	await sleep(pauseMs);
 	for (;;) {
+		if (hold()) {
+			if (!said) console.error(`waiting: ${path}.hold exists`);
+			said = true;
+			await sleep(1000);
+			continue;
+		}
 		try {
 			const fd = openSync(path, constants.O_RDWR | constants.O_CREAT | EXCLUSIVE);
+			if (hold()) {
+				closeSync(fd);
+				continue;
+			}
 			return { waitedMs: now() - t0, release: async () => closeSync(fd) };
 		} catch (e) {
 			if (e.code !== "EBUSY" && e.code !== "EPERM" && e.code !== "EACCES") throw e;
@@ -108,13 +128,18 @@ export async function lockFile(path) {
 }
 
 export async function keepAway(cpuList) {
-	await meter(`affinity ${process.pid} ${maskOf([...osCpus().keys()].filter((c) => !cpuList.includes(c)))}`);
+	const others = [...osCpus().keys()].filter((c) => !cpuList.includes(c));
+	// CPU 2n and 2n + 1 are one core where the processor has two threads for each.
+	const cores = others.filter((c) => !cpuList.includes(c ^ 1));
+	await meter(`affinity ${process.pid} ${maskOf(cores.length ? cores : others)}`);
 }
 
 let serial = 0;
 const groups = new Set();
 export const UNIT = `podos-bench-${process.pid}`;
 export const stopAll = () => Promise.all([...groups].map((g) => g.stop(0).catch(() => {})));
+/** Windows ends a job when the program that holds it ends, so nothing stays. */
+export const stopDead = async () => [];
 export async function cleanUp() {
 	meterProcess?.stdin.end();
 	meterProcess = null;
@@ -123,16 +148,24 @@ export async function cleanUp() {
 const BYTES = { M: 2 ** 20, G: 2 ** 30 };
 
 export class Group {
-	/** memoryMax limits the commit. Windows cannot limit the RAM of a job. */
+	/**
+	 * commitMax limits the private commit of the job: an allocation above it
+	 * fails. Windows cannot limit the RAM of a job. cpuRate is the hard limit of
+	 * the job for its CPU time, in CPUs. slow is the part of each CPU of the
+	 * list that a helper with a high priority takes away.
+	 */
 	constructor(profile) {
 		this.mask = maskOf(profile.cpus);
+		this.rate = profile.cpuRate ? Math.round((profile.cpuRate / osCpus().length) * 10_000) : 0;
+		this.slow = profile.slow;
+		if (this.slow && !profile.cpus) throw new Error("slow needs a list of CPUs");
 		this.commit = profile.commitMax ? parseInt(profile.commitMax) * BYTES[profile.commitMax.at(-1)] : 0;
 		if (profile.memoryMax || profile.slowDisk) throw new Error("this profile needs Linux: Windows has no limit of the RAM of a job and no slow disk");
 	}
 
 	async start(command, { env = {}, stdio = ["ignore", "pipe", "pipe"] } = {}) {
 		const pipe = `${UNIT}-${++serial}`;
-		this.child = spawn(HELPER(), ["run", pipe, this.mask, String(this.commit), "--", ...command], { stdio, windowsHide: true, env: { ...process.env, ...env } });
+		this.child = spawn(HELPER(), ["run", pipe, this.mask, String(this.commit), String(this.rate), "--", ...command], { stdio, windowsHide: true, env: { ...process.env, ...env } });
 		this.exited = new Promise((done) => this.child.once("exit", (code, signal) => done({ code, signal })));
 		for (let i = 0; ; i++) {
 			const socket = await new Promise((ok) => {
@@ -147,11 +180,12 @@ export class Group {
 			await sleep(20);
 		}
 		groups.add(this);
+		if (this.slow) this.brake = spawn(HELPER(), ["slow", this.mask, String(Math.round(this.slow * 100))], { stdio: ["pipe", "ignore", "inherit"], windowsHide: true });
 		return this;
 	}
 
 	cpuUs = async () => Number(await this.ask("cpu"));
-	limits = async () => null;
+	limits = async () => JSON.parse(await this.ask("limits"));
 
 	async usage() {
 		const u = JSON.parse(await this.ask("usage"));
@@ -164,6 +198,7 @@ export class Group {
 		groups.delete(this);
 		const left = await this.ask(`stop ${graceMs}`).then(Number, () => 0);
 		await this.exited;
+		this.brake?.stdin.end(); // it ends when its input ends, also when this program dies
 		return left;
 	}
 }

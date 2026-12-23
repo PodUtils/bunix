@@ -73,10 +73,10 @@ export class Socket {
 			this.#out.enqueue(new Uint8Array(1000).fill(i).buffer);
 		}
 	}
-	/** The link ends with no Close. */
-	lose(): void {
+	/** The link ends with no Close. `half`: the readable side does not say so. */
+	lose(half = false): void {
 		this.#lost(new Error("WebSocketError"));
-		this.#out.error(new Error("WebSocketError"));
+		if (!half) this.#out.error(new Error("WebSocketError"));
 	}
 	/** The relay's Close. */
 	end(closeCode: number, reason: string): void {

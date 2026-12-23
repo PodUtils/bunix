@@ -12,6 +12,7 @@ import { drawFrame, drawView, pagesOf, plain, type Page } from "./frame.ts";
 import { VIEWS } from "./pages.ts";
 import { fit, goodName, recommended, type Recipe, type Settings } from "./recipe.ts";
 import { FILE_BYTES, parseSetupFile, type FileRecipe } from "./setup-file.ts";
+import { text } from "./words.ts";
 
 export interface Pc {
 	browser: string;
@@ -43,7 +44,7 @@ export class Wizard {
 	recipe: Recipe;
 	page: Page = "welcome";
 	tried = false;
-	no = "";
+	no: string | { home: string } = "";
 	#detour = false;
 	#file: FileRecipe | null = null;
 	#reading = 0;
@@ -102,7 +103,7 @@ export class Wizard {
 	setting(change: Partial<Settings>): void {
 		this.set({ settings: { ...this.recipe.settings, ...change } });
 	}
-	refuse(why: string): void {
+	refuse(why: Wizard["no"]): void {
 		this.no = why;
 		this.draw();
 		document.getElementById("setup-no")?.focus();
@@ -209,7 +210,11 @@ export class Wizard {
 			v.side = [...v.side ?? [], plain(fileWords.use, () => input.click(), "setup-file"), input];
 			v.after = [h("p", { className: "quiet" }, fileWords.help), ...v.after ?? []];
 		}
-		if (this.no) v.body.push(h("p", { className: "trouble", id: "setup-no", role: "alert", tabindex: -1 }, this.no));
+		if (this.no) {
+			const why = this.no;
+			v.body.push(h("p", { className: "trouble", id: "setup-no", role: "alert", tabindex: -1 },
+				typeof why === "string" ? why : [why.home, " ", h("a", { href: "?home" }, text.home.title)]));
+		}
 		drawFrame(this.root, this.#file ? ["welcome", "summary", "progress"] : this.pages, this.page, v);
 		for (const id of open) document.getElementById(id)?.setAttribute("open", "");
 		if (at) document.getElementById(at)?.focus({ preventScroll: true });

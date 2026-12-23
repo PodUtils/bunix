@@ -32,7 +32,6 @@ export const hostName = (title: string): string => {
 	const h = plainLetters(title).replace(/[^a-z0-9]+/g, "-").replace(/^-+/, "").slice(0, 40).replace(/-+$/, "");
 	return /[a-z]/.test(h) ? h : "bunix";
 };
-/** Control characters, colons and commas can end a field in the account file. */
 export const goodName = (s: string): boolean => s.length <= 64 && !/[\p{Cc}:,]/u.test(s);
 const goodId = (s: unknown): s is string => typeof s === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(s);
 const goodLanguage = (s: string): boolean => /^[a-z]{2,3}(-[A-Z][a-z]{3})?(-([A-Z]{2}|\d{3}))?$/.test(s);
@@ -55,6 +54,15 @@ const within = (n: number | null, low: number, high: number): number | null => (
 
 export const PLAIN: Settings = { name: "", title: "", language: "en-US", keyboard: "us", zone: "Etc/UTC", memoryMiB: null, diskGiB: null };
 
+/** Setting order in a JSON object has no meaning. Order in the work lists does. */
+export function sameRecipe(a: Recipe, b: Recipe | undefined): boolean {
+	const same = (x: string[], y: string[]) => x.length === y.length && x.every((v, i) => v === y[i]);
+	return !!b && a.format === b.format && a.system === b.system
+		&& (Object.keys(PLAIN) as (keyof Settings)[]).every((key) => a.settings[key] === b.settings?.[key])
+		&& Array.isArray(b.features) && same(a.features, b.features)
+		&& same(a.packages ?? [], b.packages ?? []) && same(a.commands ?? [], b.commands ?? []);
+}
+
 /** Recover ordinary wizard choices from a local draft. Extra packages and
  * shell lines enter the wizard only through the setup-file review. */
 export function parseRecipe(from: unknown, usual: Settings = PLAIN): Recipe | null {
@@ -71,7 +79,6 @@ export function parseRecipe(from: unknown, usual: Settings = PLAIN): Recipe | nu
 	};
 }
 
-/** The usual size is always offered, including on a small PC. */
 export function memorySizes(p: System, desktop: boolean, memoryGiB: number | null): { usual: number; all: number[] } {
 	const usual = Math.max(p.memoryMiB, desktop ? p.desktop?.memoryMiB ?? 0 : 0), most = Math.max(usual, Math.min(3584, (memoryGiB ?? 8) * 512));
 	return { usual, all: [...new Set([usual, 512, 768, 1024, 1536, 2048, 3072])].filter((n) => n >= Math.min(usual, 512) && n <= most).sort((a, b) => a - b) };

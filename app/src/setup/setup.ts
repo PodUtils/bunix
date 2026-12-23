@@ -21,7 +21,7 @@ import { guessKeyboard, fullTag, zones, type Keys } from "./locale.ts";
 import { imageHere } from "./load.ts";
 import { lineSpeed } from "./measure.ts";
 import { Progress } from "./progress.ts";
-import { memorySizes, parseRecipe, PLAIN, type Recipe, type Settings } from "./recipe.ts";
+import { memorySizes, parseRecipe, PLAIN, sameRecipe, type Recipe, type Settings } from "./recipe.ts";
 import { asking, pause } from "./asking.ts";
 import { untilStop } from "./patient.ts";
 import { Runner, stopped, type View } from "./run.ts";
@@ -39,6 +39,8 @@ interface Nav {
 }
 const nav = navigator as unknown as Nav;
 const MAKING = "bunix-new-setup";
+const CONFLICT = "Another tab started a Linux with different choices. Open your Linux computers to continue with it or set up another one.";
+type Creation = { record: MachineRecord; mine: boolean } | { home: string } | string;
 
 async function partsHere(r: Release, content: Content, makeLoader: () => Worker): Promise<Map<Digest, number>> {
 	const out = new Map<Digest, number>(), all = Object.keys(r.parts).map((d) => part(r, d)), image = (p: Named) => p.role === "image" || p.role === "layer";
@@ -94,16 +96,18 @@ export class Setup {
 		w.measured(this.#rate);
 	}
 
-	async install(release: Release, recipe: Recipe, quick = false, begins: () => void = () => {}, another = false): Promise<string | null> {
+	async install(release: Release, recipe: Recipe, quick = false, begins: () => void = () => {}, another = false): Promise<string | { home: string } | null> {
 		const { app } = this;
 		if (this.busy) return null;
 		const run = this.#begin();
 		try {
-			const made = await navigator.locks.request(MAKING, { signal: run.signal }, async (): Promise<{ record: MachineRecord; mine: boolean } | string> => {
-				// Two first visits share one setup. "Set up another Linux" always gets its own.
+			const made = await navigator.locks.request(MAKING, { signal: run.signal }, async (): Promise<Creation> => {
 				if (!another) {
 					const there = (await app.machines.unfinished())[0] ?? (await app.machines.list())[0];
-					if (there) return { record: there, mine: false };
+					if (there) {
+						if (!sameRecipe(recipe, there.setup?.recipe ?? there.recipe)) return { home: CONFLICT };
+						return { record: there, mine: false };
+					}
 				}
 				const { needs } = costOf(release, recipe, await partsHere(release, app.content, this.#loader)), free = await freeSpace(needs);
 				run.signal.throwIfAborted();
@@ -111,7 +115,7 @@ export class Setup {
 				return { record: await this.#make(release, recipe, quick, run.signal), mine: true };
 			});
 			run.signal.throwIfAborted();
-			if (typeof made === "string") {
+			if (typeof made === "string" || "home" in made) {
 				this.busy = false;
 				return made;
 			}

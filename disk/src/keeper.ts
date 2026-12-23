@@ -102,9 +102,9 @@ export class Keeper {
 		return Math.max(this.#o.ckptBytes ?? 64 * 1048576, 16 * this.ckpt.size);
 	}
 
-	/** The log since the newest checkpoint is long. */
+	/** The log since the newest checkpoint is long. The guest does not wait for the name of a new file: then only maintain() writes a checkpoint. */
 	get due(): boolean {
-		return this.store.sinceCkpt >= this.#limit();
+		return !this.newFiles && this.store.sinceCkpt >= this.#limit();
 	}
 
 	/** Write a checkpoint. The log head must not be between two segments: call reserveLog() before, in the same step. */
@@ -155,11 +155,11 @@ export class Keeper {
 		await this.#withRoom(() => this.checkpointNow());
 	}
 
-	/** Run a step when the log head is not between two segments. No other work can run between the look at the head and the step. */
-	async #withRoom<T>(step: () => T): Promise<T> {
+	/** Run a step when the log head is not between two segments. No other work can run between the look at the head and the step. `ckpt`: the step writes a checkpoint. */
+	async #withRoom<T>(step: () => T, ckpt = true): Promise<T> {
 		for (;;) {
 			if (this.closed) throw new Error("the disk is closed");
-			if (this.newFiles) {
+			if (this.newFiles && ckpt) {
 				await this.be.syncNames();
 				this.newFiles = false;
 				continue;
@@ -194,8 +194,8 @@ export class Keeper {
 	 * part of the reserve, and the space of each segment that becomes empty.
 	 * Only if nothing more can become empty, the full host is an error.
 	 */
-	async urgent<T>(step: () => T): Promise<T> {
-		const run = (): Promise<T> => this.#withRoom(step);
+	async urgent<T>(step: () => T, ckpt = true): Promise<T> {
+		const run = (): Promise<T> => this.#withRoom(step, ckpt);
 		try {
 			return await run();
 		} catch (e) {
@@ -367,7 +367,7 @@ export class Keeper {
 			// Data in the files survives the end of the tab, data in the buffer does not.
 			if (idle) s.drain(s.log);
 			if (victims.length || dead > (idle || full ? 0 : 8)) await this.#empty(victims, pause, !full);
-			else if (idle && (s.sinceCkpt > this.#limit() / 8 || s.segs.confirmed)) await this.checkpoint();
+			else if (s.sinceCkpt > this.#limit() / 8 ? idle || this.newFiles : idle && s.segs.confirmed) await this.checkpoint();
 			if (!idle) return false;
 			await this.takeReserve();
 			return !await s.segs.sweep(8) || victims.length > 0;

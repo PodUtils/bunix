@@ -181,9 +181,11 @@ export class Segments {
 	async extend(n: number): Promise<void> {
 		const from = this.count, late = [...this.absent], to = late.length ? from : Math.min(MAX_SLOTS, from + n);
 		if (to === from && !late.length) throw new Error("the disk has the largest number of segments");
-		await this.create(late.length ? late : Array.from({ length: to - from }, (_, i) => from + i));
+		const have = new Set(late.length ? await this.be.list() : []);
+		await this.create(late.length ? late.filter((s) => !have.has(segName(s))) : Array.from({ length: to - from }, (_, i) => from + i));
 		await this.be.syncNames();
 		this.confirmed ||= late.length > 0;
+		for (const s of late) this.#suspect.add(s);
 		this.absent.clear();
 		this.count = to;
 	}

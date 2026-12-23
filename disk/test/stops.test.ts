@@ -336,20 +336,28 @@ test("a checkpoint file is missing, and the host takes no names: the disk opens 
 			dir.kill();
 			assert.ok(dir.files.has(other));
 		}
-		const { disk: d } = await openDisk(names(), SPEC, OPTS);
+		const { disk: d } = await openDisk(names(), SPEC, { ...OPTS, ckptBytes: 64 * K });
 		assert.equal(await contents(d), want);
 		await d.write(0, [dataOf(900, 0, 1)]);
 		await d.flush();
 		const { id } = d.keeper.ckpt;
+		// The guest writes much more than the length of the log at which a checkpoint is due, and never waits for the name. A snapshot does not either.
+		for (let i = 0; i < 60; i++) await d.write(i * BLOCK, [dataOf(901 + i, i, 1)]);
+		await d.sealLater().done;
+		assert.equal(d.failed, null);
+		assert.ok(d.store.sinceCkpt > Math.max(64 * K, 16 * d.keeper.ckpt.size), String(d.store.sinceCkpt));
+		await d.write(0, [dataOf(2000, 0, 1)]);
+		await d.flush();
+		const now = await contents(d);
 		await assert.rejects(d.keeper.checkpoint(), { name: "QuotaExceededError" });
 		assert.throws(() => d.keeper.checkpointNow(), /durable/);
 		assert.equal(d.keeper.ckpt.id, id);
 		takes = true;
-		await d.keeper.checkpoint();
+		while (await d.maintain(false, () => turns(1)));
 		assert.equal(d.keeper.ckpt.id, id + 1);
 		dir.powerCut(random(7));
 		const { disk: again } = await openDisk(dir.home(), SPEC, OPTS);
-		assert.equal(await contents(again), want.replace(/^\d+/, "900"));
+		assert.equal(await contents(again), now);
 	}
 });
 

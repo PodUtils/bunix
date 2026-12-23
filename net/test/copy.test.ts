@@ -47,11 +47,13 @@ for line in pathlib.Path(sys.argv[1]).read_text(encoding="utf-8").splitlines():
 			sys.exit(69)
 		while chunk := inp.read(32768):
 			out.write(chunk)
+		if os.environ.get("BAD_COPY"):
+			out.write(b"x")
 `);
 		const trace = path.join(dir, "offsets");
-		const run = (args: string[], cut = false, lost = false) => spawnSync("python3", [script, ...args], {
+		const run = (args: string[], cut = false, lost = false, corrupt = false) => spawnSync("python3", [script, ...args], {
 			cwd: pc, encoding: "utf8", timeout: 10_000,
-			env: { ...process.env, BUNIX_CODE: "test", GUEST: guest, DOUBLE: double, CUT: cut ? "1" : "0", TRACE: trace, LOSE_CLEANUP: lost ? "1" : "" },
+			env: { ...process.env, BUNIX_CODE: "test", GUEST: guest, DOUBLE: double, CUT: cut ? "1" : "0", TRACE: trace, LOSE_CLEANUP: lost ? "1" : "", BAD_COPY: corrupt ? "1" : "" },
 		});
 		const src = "input set's bytes", dst = "finished copy";
 		const source = path.join(direction === "get" ? guest : pc, src);
@@ -83,5 +85,13 @@ for line in pathlib.Path(sys.argv[1]).read_text(encoding="utf-8").splitlines():
 			assert.equal(again.status, 0, again.stderr);
 			assert.equal(readFileSync(trace, "utf8"), earlier, "an uploaded file was sent twice");
 		}
+		const badTarget = path.join(direction === "get" ? pc : guest, "checked");
+		const bad = run([direction, src, "checked"], false, false, true);
+		assert.ok(bad.status !== null && bad.status !== 0);
+		assert.equal(existsSync(badTarget), false, "the receiver published a corrupt copy");
+		const state = readdirSync(pc).find((s) => s.startsWith(".bunix-copy-"))!;
+		const repaired = run(["resume", state]);
+		assert.equal(repaired.status, 0, repaired.stderr);
+		assert.equal(sum(readFileSync(badTarget)), sum(data));
 	});
 }

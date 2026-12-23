@@ -50,10 +50,15 @@ try {
 		const measurement = await page.evaluate(async () => {
 			const w = new Worker("/worker.js", { type: "module" });
 			let reports = 0;
+			let refused: (() => void) | undefined;
 			const ready = new Promise<void>((resolve, reject) => {
 				w.onerror = (e) => reject(new Error(e.message));
 				w.onmessage = ({ data }) => {
-					if (data.t === "net") { reports++; resolve(); }
+					if (data.t === "net") {
+						reports++;
+						resolve();
+						if (data.refused?.port === 8080) refused?.();
+					}
 				};
 			});
 			const sample = () => new Promise<{ callbacks: number; watchers: number }>((resolve) => {
@@ -75,7 +80,51 @@ try {
 				const after = await sample(), pageReports = reports - first;
 				for (let i = 0; i < 4; i++) w.postMessage({ t: "road", relay: ["ws://127.0.0.1:1/"], file: null, mirrors: {} });
 				const changed = await sample();
-				return { workerTimers: after.callbacks - before.callbacks, pageReports, observedMs: 3200, wakeListeners: changed.watchers };
+				// A saved machine starts with "open". A compaction only replaces the port.
+				const attach = () => {
+					const c = new MessageChannel();
+					w.postMessage({ t: "guest", port: c.port2 }, [c.port2]);
+					return c.port1;
+				};
+				const syn = (sourcePort: number) => {
+					const f = new Uint8Array(54), v = new DataView(f.buffer);
+					f.set([0x52, 0x54, 0x00, 0x12, 0x34, 0x56], 6);
+					v.setUint16(12, 0x0800);
+					f[14] = 0x45;
+					v.setUint16(16, 40);
+					f[22] = 64;
+					f[23] = 6;
+					f.set([10, 0, 2, 15, 192, 0, 2, 19], 26);
+					v.setUint16(34, sourcePort);
+					v.setUint16(36, 8080);
+					f[46] = 0x50;
+					f[47] = 2;
+					v.setUint16(48, 32768);
+					return f;
+				};
+				w.postMessage({ t: "road", relay: [], file: null, mirrors: {} });
+				const old = attach();
+				const notice = new Promise<void>((resolve) => { refused = resolve; });
+				// Its reply is held for the old guest while that guest is paused.
+				old.postMessage({ t: "frames", f: [syn(17001)] });
+				await notice;
+				w.postMessage({ t: "open", mac: "52:54:00:12:34:56", wisp: "" });
+				const next = attach(), ports: number[] = [];
+				const reply = new Promise<void>((resolve) => {
+					next.onmessage = ({ data }) => {
+						for (const frame of data.f ?? []) {
+							const f = frame as Uint8Array;
+							if (f[23] === 6) ports.push(new DataView(f.buffer, f.byteOffset).getUint16(36));
+						}
+						if (ports.includes(17002)) resolve();
+					};
+				});
+				next.postMessage({ t: "resume" });
+				next.postMessage({ t: "frames", f: [syn(17002)] });
+				await reply;
+				old.close();
+				next.close();
+				return { workerTimers: after.callbacks - before.callbacks, pageReports, observedMs: 3200, wakeListeners: changed.watchers, restoredPorts: ports };
 			} finally {
 				clearTimeout(limit);
 				w.terminate();
@@ -85,5 +134,6 @@ try {
 		assert.equal(measurement.wakeListeners, 1);
 		assert.equal(measurement.workerTimers, 0);
 		assert.equal(measurement.pageReports, 0);
+		assert.deepEqual(measurement.restoredPorts, [17002]);
 	} finally { await browser.close(); }
 } finally { server.close(); }

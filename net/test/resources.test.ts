@@ -18,6 +18,18 @@ test("200 stopped readers fit inside the reserved budget on a 4 GB PC", () => {
 	} finally { net.close(); }
 });
 
+test("an established connection whose backend never responds releases its reservation", (t) => {
+	t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+	const memory = new Memory(), net = guestNet(memory), guest = new Guest();
+	t.after(() => net.close());
+	net.connect({ host: "192.0.2.1", port: 22 }, guest);
+	memory.far[0]!.events.opened();
+	t.mock.timers.tick(24 * 60 * 60 * 1000);
+	assert.deepEqual(guest.log, ["connect", "error"]);
+	assert.ok(memory.far[0]!.reset);
+	assert.equal(net.stats().windows, 0);
+});
+
 test("a replaced network closes its datagrams even when the backend is silent", () => {
 	const memory = new Memory(), net = guestNet(memory), events: string[] = [];
 	const sock = net.udp({ host: "192.0.2.1", port: 53 }, {

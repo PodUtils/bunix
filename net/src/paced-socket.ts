@@ -36,6 +36,8 @@ export class PacedSocket {
 	readonly #abort = new AbortController();
 	readonly #stream: SocketStream;
 	#writer: WritableStreamDefaultWriter<BufferSource> | null = null;
+	#reader: ReadableStreamDefaultReader<ArrayBuffer | string> | null = null;
+	#failed = false;
 	#paused = false;
 	#more: (() => void) | null = null;
 	#closed = false;
@@ -50,7 +52,11 @@ export class PacedSocket {
 			this.#gone = true;
 			this.#more?.();
 		};
-		this.#stream.closed.then(gone, gone);
+		this.#stream.closed.then(gone, () => {
+			this.#failed = true;
+			gone();
+			void this.#reader?.cancel().catch(() => {});
+		});
 		void this.#run();
 	}
 
@@ -64,8 +70,8 @@ export class PacedSocket {
 				this.#watch?.opened();
 				this.onopen?.();
 			}
-			const reader = readable.getReader();
-			for (;;) {
+			const reader = this.#reader = readable.getReader();
+			while (!this.#failed && !this.#closed) {
 				while (this.#paused && !this.#closed && !this.#gone) await new Promise<void>((resolve) => { this.#more = resolve; });
 				const { value, done } = await reader.read();
 				if (done || this.#closed) break;
@@ -74,6 +80,8 @@ export class PacedSocket {
 		} catch {
 			this.onerror?.();
 		}
+		this.#reader?.releaseLock();
+		this.#reader = null;
 		this.#closed = true;
 		this.onclose?.();
 		this.#watch?.closed();
@@ -100,6 +108,7 @@ export class PacedSocket {
 		if (this.#closed) return;
 		this.#closed = true;
 		this.resume();
+		void this.#reader?.cancel().catch(() => {});
 		if (this.#writer) this.#stream.close();
 		else this.#abort.abort();
 	}

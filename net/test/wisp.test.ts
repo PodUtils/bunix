@@ -75,9 +75,9 @@ class Socket {
 	}
 
 	/** The link ends with no Close. */
-	lose(): void {
+	lose(onlySocket = false): void {
 		this.#lost(new Error("WebSocketError"));
-		this.#out!.error(new Error("WebSocketError"));
+		if (!onlySocket) this.#out!.error(new Error("WebSocketError"));
 	}
 
 	/** Send `count` packets of 1000 bytes, each when the socket has room. */
@@ -239,6 +239,15 @@ test("after a sleep, a socket that gives no answer closes, and one that answers 
 	mock.timers.reset();
 	await guest.until(() => guest.log.length === 2);
 	assert.equal((guest.error as NetError).code, "ECONNRESET");
+});
+
+test("a failed Wisp socket releases a reader even if its stream gives no further event", async () => {
+	const t = transport(1), conn = connect(t, "192.0.2.1", 4096);
+	await conn.guest.until(() => conn.guest.log.includes("connect"));
+	Socket.all[0]!.lose(true);
+	await new Promise((r) => setImmediate(r));
+	assert.deepEqual(conn.guest.log, ["connect", "error"]);
+	assert.notEqual(t.link.state, "up");
 });
 
 test("datagrams go out through the ways of the page", async () => {

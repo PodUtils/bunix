@@ -4,6 +4,7 @@
 // gives the far end credit only for bytes that NetStack took, and tells the
 // guest about each end, reset and error.
 
+import { Deadline } from "./deadline.ts";
 import { Names } from "./names.ts";
 import { refused } from "./refuse.ts";
 import { NetError, type Channel, type Transport } from "./transport.ts";
@@ -51,7 +52,7 @@ export interface GuestNet extends NetBackend {
 
 /** A guest that did not read for this long gets a small window again. */
 const LONG_PAUSE_MS = 1000;
-/** Keep a blocked receive window or a closed channel for at most five minutes. */
+/** Keep a channel without progress for at most five minutes. */
 const DRAIN_MS = 300_000;
 
 interface Shared {
@@ -82,20 +83,24 @@ class Stream implements NetConnection {
 	#closing = false;
 	#error: NetError | null = null;
 	#done = false;
-	#deadline: ReturnType<typeof setTimeout> | undefined;
+	readonly #deadline = new Deadline(DRAIN_MS, () => this.cut(this.#error ?? new NetError("ECONNRESET",
+		"the connection stopped making progress", this.#paused ? "slow-reader" : undefined)));
 
 	constructor(shared: Shared, addr: Address, others: readonly string[], eager: boolean, ev: NetConnectionEvents) {
 		this.#shared = shared;
 		this.#ev = ev;
 		this.window = new RecvWindow(shared.limits, shared.budget, performance.now());
 		shared.streams.add(this);
+		this.#deadline.touch();
 		shared.changed?.();
 		this.#channel = shared.transport.open({ proto: "tcp", host: addr.host, port: addr.port, others }, this.window.size, {
 			opened: () => this.#connect(),
 			data: (bytes) => this.#data(bytes),
 			sent: (count) => {
+				if (this.#done) return;
 				this.buffered -= count;
-				if (!this.#done) ev.onDrain();
+				if (count && !this.#paused && !this.#closing) this.#deadline.touch();
+				ev.onDrain();
 			},
 			ended: () => {
 				this.#farEnded = true;
@@ -108,7 +113,7 @@ class Stream implements NetConnection {
 				if (error && this.buffered > 0) return this.#finish(error);
 				this.#closing = true;
 				this.#error = error;
-				this.#limit();
+				this.#deadline.touch();
 				if (!error) this.#farEnded = true;
 				this.#settle();
 			},
@@ -120,6 +125,7 @@ class Stream implements NetConnection {
 	#connect(): void {
 		if (this.#connected || this.#done) return;
 		this.#connected = true;
+		this.#deadline.touch();
 		this.#ev.onConnect();
 	}
 
@@ -150,17 +156,10 @@ class Stream implements NetConnection {
 		this.#ev.onClose(error);
 	}
 
-	#limit(): void {
-		if (this.#deadline !== undefined || this.#done) return;
-		this.#deadline = setTimeout(() => {
-			this.cut(this.#error ?? new NetError("ECONNRESET", "the connection did not drain in time", "slow-reader"));
-		}, DRAIN_MS);
-		(this.#deadline as { unref?: () => void }).unref?.();
-	}
-
 	#deliver(bytes: Uint8Array): void {
 		this.#ev.onData(bytes);
 		if (this.#done) return;
+		if (bytes.length) this.#deadline.touch();
 		const credit = this.window.take(bytes.length, performance.now(), this.#shared.transport.link.rttMs);
 		if (credit && !this.#farEnded) this.#channel.credit(credit);
 	}
@@ -187,7 +186,7 @@ class Stream implements NetConnection {
 
 	#release(): void {
 		this.#done = true;
-		clearTimeout(this.#deadline);
+		this.#deadline.clear();
 		this.held = [];
 		this.heldBytes = 0;
 		this.window.close();
@@ -230,16 +229,13 @@ class Stream implements NetConnection {
 		if (this.#paused || this.#done) return;
 		this.#paused = true;
 		this.#pausedAt = performance.now();
-		this.#limit();
+		this.#deadline.touch();
 	}
 
 	resume(): void {
 		if (!this.#paused || this.#done) return;
 		this.#paused = false;
-		if (!this.#closing) {
-			clearTimeout(this.#deadline);
-			this.#deadline = undefined;
-		}
+		this.#deadline.touch();
 		if (performance.now() - this.#pausedAt > LONG_PAUSE_MS) this.window.shrink();
 		while (this.held.length && !this.#paused && !this.#done) {
 			const bytes = this.held.shift()!;

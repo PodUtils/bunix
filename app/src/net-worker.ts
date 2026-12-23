@@ -50,7 +50,7 @@ export interface NetReport {
 const scope = globalThis as unknown as { postMessage(m: NetReport): void; onmessage: (e: MessageEvent<NetOrder>) => void };
 const MTU = 9000;
 
-let mac = "52:54:00:12:34:56";
+let mac = "52:54:00:12:34:56", peer: MessagePort | null = null;
 let link: HostLink | null = null, net: GuestNet | null = null, state: (() => UplinkState[]) | null = null;
 let direct: ReturnType<typeof directFetch> | null = null, wake: (() => void) | undefined;
 let refused: Refused | null = null, names: boolean | null = null;
@@ -91,7 +91,7 @@ function relays({ relay, file }: Road, resolve: Transport["resolve"]): Uplink[] 
 	return list;
 }
 
-function road(r: Road): void {
+function road(r: Road, fresh = false): void {
 	// The counters of the last road stay in the sums.
 	const s = net?.stats();
 	received += (s?.received ?? 0) + (direct?.direct.bytes ?? 0);
@@ -99,6 +99,12 @@ function road(r: Road): void {
 	const resolve = resolver(++epoch);
 	// NetStack.close() leaves its backend usable. End it while the old card can still send resets.
 	direct?.close?.();
+	if (fresh) {
+		peer?.close();
+		peer = null;
+		link?.card.close?.();
+		link = null;
+	}
 	names = refused = null;
 	const list = relays(r, resolve), all = list.length ? uplinks(list) : null;
 	state = all && all.state;
@@ -133,7 +139,12 @@ scope.onmessage = ({ data: m }) => {
 		if (link) road(m);
 	} else if (m.t === "open") {
 		mac = m.mac;
-		if (!link) road(first);
+		road(first, true);
 	} else if (m.t === "wake") wake?.();
-	else { link!.connect(m.port); wake?.(); }
+	else {
+		peer?.close();
+		peer = m.port;
+		link!.connect(peer);
+		wake?.();
+	}
 };

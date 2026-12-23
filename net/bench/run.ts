@@ -40,11 +40,15 @@ far("target", target);
 const server = env.SERVER ?? "wisp";
 let wispServer = far(server, relay);
 await sleep(1000);
-const b = await browser(env.DISTROS ?? ".", env.LOG === "1");
+const pool = ["tcp.ssh.relay.ajam.dev", ...(env.HOSTS?.split(",") ?? [])];
+/** For `failover`: the hosts of each way of the page go through a pipe of their own. */
+const pipes = what === "failover" ? [0, 1].map((n) => far("pipe", target + 20 + n, pool[0]!)) : [];
+const rules = pool.map((h, i) => `MAP ${h} 127.0.0.1:${target + 20 + (i % 2)}`).join(",");
+const b = await browser(env.DISTROS ?? ".", env.LOG === "1", pipes.length ? [`--host-resolver-rules=${rules}`] : []);
 /** The live relay and a token of it, as the file of a site carries them. */
 async function live(at: string): Promise<Way["relay"]> {
 	const minted = await (await fetch(`${at}/v1/mint`, { method: "POST", body: "{}" })).json() as { token: string; expires: number };
-	return { hosts: [new URL(at).host, ...(env.HOSTS?.split(",") ?? [])], ...minted };
+	return { hosts: pool, ...minted };
 }
 const way: Way = {
 	...(kind === "forward" && { relay: await live(env.RELAY ?? "https://tcp.ssh.relay.ajam.dev") }),
@@ -163,6 +167,35 @@ const cases: Record<string, () => Promise<void>> = {
 			const start = performance.now(), out = await within(Number(env.WAIT ?? 300) * 1000, sh(line)), m = await b.memory();
 			console.log(`$ ${line}\n${out.slice(-1500)}\n  [${round((performance.now() - start) / 1000)} s, buffers ${m.buffersMiB} MiB, renderer ${m.rendererMiB} MiB]`);
 		}
+	},
+	/** One small request after the other, while the pipe of each way in turn stops, goes on, and dies. */
+	async failover() {
+		await boot();
+		await sh("curl -s -o /dev/null http://deb.debian.org/debian/README");
+		const rows: { at: number; ms: number; code: string }[] = [], start = performance.now(), at = () => Math.round((performance.now() - start) / 100) / 10;
+		const events: [number, string][] = [];
+		const act = (words: string, n: number, signal: NodeJS.Signals) => { events.push([at(), words]); process.kill(processes(pipes[n]!.pid!)[0]!.pid, signal); };
+		let over = false;
+		const loop = (async () => {
+			while (!over) {
+				const from = performance.now(), began = at();
+				const code = await sh("curl -s -m 30 -o /dev/null -w '%{http_code}' http://deb.debian.org/debian/README");
+				rows.push({ at: began, ms: Math.round(performance.now() - from), code });
+				await sleep(200);
+			}
+		})();
+		for (const [words, n, signal] of [["way 1 is silent", 0, "SIGSTOP"], ["way 1 goes on", 0, "SIGCONT"], ["way 2 is silent", 1, "SIGSTOP"], ["way 2 goes on", 1, "SIGCONT"], ["way 1 is dead", 0, "SIGKILL"]] as const) {
+			await sleep(9000);
+			act(words, n, signal);
+		}
+		await sleep(9000);
+		over = true;
+		await loop;
+		const mid = (l: number[]) => l.sort((x, y) => x - y)[l.length >> 1];
+		result.phases = [[0, "both ways work"] as [number, string], ...events].map(([from, words], i, all) => {
+			const part = rows.filter((r) => r.at >= from && r.at < (all[i + 1]?.[0] ?? Infinity));
+			return { from, words, requests: part.length, failed: part.filter((r) => r.code !== "200").length, medianMs: mid(part.map((r) => r.ms)), mostMs: Math.max(...part.map((r) => r.ms)) };
+		});
 	},
 	/** The guest's own package manager, on the internet. */
 	async packages() {

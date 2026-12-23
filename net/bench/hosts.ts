@@ -2,6 +2,7 @@
 // The servers of the bench: a target and a Wisp server.
 //   node hosts.ts target PORT    HTTP /bytes/N; PORT+1 echo; PORT+2 answers after the end of its input; PORT+3 UDP echo
 //   node hosts.ts wisp PORT      wisp-js, the server that unkernel names for tests
+//   node hosts.ts pipe PORT HOST  to port 443 of HOST: a way that a test can stop or kill
 //   node hosts.ts whole PORT     wisp-js with another socket class to the target: its own
 //                                one drops the bytes in its queue when the target ends
 
@@ -77,8 +78,14 @@ function relay(port: number, more: object): void {
 
 // The run holds the other end of the input, and its end stops the server too.
 process.stdin.resume().on("end", () => process.exit(0));
-const [, , what, port] = process.argv;
+const [, , what, port, host = ""] = process.argv;
 if (what === "target") target(Number(port));
 else if (what === "wisp") relay(Number(port), {});
-else if (what === "whole") relay(Number(port), { TCPSocket: WholeSocket });
+else if (what === "pipe") {
+	net.createServer((near) => {
+		const far = net.connect(443, host);
+		near.on("error", () => far.destroy()).pipe(far);
+		far.on("error", () => near.destroy()).pipe(near);
+	}).listen(Number(port), "127.0.0.1");
+} else if (what === "whole") relay(Number(port), { TCPSocket: WholeSocket });
 else process.exit(64);

@@ -11,7 +11,7 @@ import { Guest, Memory } from "./memory.ts";
 const settle = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
 function rig(names = ["a", "b"], more: { rules?: Rule[]; only?: string; tiers?: number[] } = {}) {
 	const ways = Object.fromEntries(names.map((n) => [n, new Memory()])), lines: string[] = [];
-	const net = uplinks(names.map((name, i) => ({ name, title: `Way ${name}`, transport: ways[name]!, tier: more.tiers?.[i] })), {
+	const net = uplinks(names.map((name, i) => ({ name, transport: ways[name]!, tier: more.tiers?.[i] })), {
 		rules: () => more.rules ?? [], only: () => more.only ?? null, log: (l) => lines.push(l),
 	});
 	const backend = guestNet(net, { eagerPorts: [] });
@@ -48,7 +48,7 @@ test("a way that fails gives the connection to the next one at once, and then ge
 	for (let i = 0; i < 30; i++) await r.connect();
 	assert.deepEqual(count(r), [1, 31]);
 	assert.deepEqual(r.net.state().map((s) => s.state), ["fails", "works"]);
-	assert.match(r.lines.join("\n"), /Way a: Does not answer now/);
+	assert.match(r.lines.join("\n"), /way a: fails/);
 });
 
 test("a way that was out gets one connection later, with a good way soon beside it", async () => {

@@ -13,6 +13,7 @@
 // WebSocket at a time to one address, so a page gets about 20 new
 // connections in a second.
 
+import { opening } from "./gate.ts";
 import { NetError, type Channel, type ChannelEvents, type Link, type LinkState, type Target, type Transport } from "./transport.ts";
 
 interface Pair {
@@ -36,8 +37,6 @@ export interface ForwardOptions {
 	log?: (line: string) => void;
 }
 
-/** Sockets that open at the same time: Chromium holds back more than about 12. */
-const OPENING = 10;
 /** One opening: the relay dials the target in it, 10 s at most. */
 const OPEN_MS = 12_000;
 /** A connection waits this long for a relay that answers. */
@@ -54,8 +53,6 @@ const LINGER_MS = 15_000;
  * page takes one message in each period, this many times.
  */
 const TRICKLE_MS = 40_000, TRICKLES = 6;
-/** The first bytes of the guest are kept until the target answers, for another relay. */
-const REPLAY = 64 * 1024;
 /** A relay that did not reach a target is not asked for it again for this time. */
 const MISS_MS = 10 * 60_000, TRIES = 3;
 const RETRY_FIRST_MS = 250, RETRY_MOST_MS = 4000;
@@ -64,6 +61,21 @@ const PROBE = "example.com/443", PROBE_KEPT_MS = 2000;
 
 /** Whether this browser can use the road with a bounded memory. */
 export const canForward = (): boolean => "WebSocketStream" in globalThis;
+
+/**
+ * What the Close of a relay says. The words are those of the contract of the
+ * road ("Forward close codes"); no other module reads them.
+ *
+ * `ended`: the target ended, or nobody used the connection. `silent`: the
+ * target ended and sent nothing. `lost`: the relay did not reach the target,
+ * or lost it. `limit`: a cap of the relay.
+ */
+type End = "ended" | "silent" | "lost" | "limit";
+export function endOf(code: number, reason: string): End {
+	if (reason.startsWith("target closed before")) return "silent";
+	if (code === 1000 || reason === "idle timeout") return "ended";
+	return code === 1001 || code === 1009 ? "limit" : "lost";
+}
 
 class Stream implements Channel {
 	readonly target: Target;
@@ -79,12 +91,8 @@ class Stream implements Channel {
 	#room: number;
 	#more: (() => void) | null = null;
 	#ended = false;
-	/** What the guest sent before the first answer; null once it cannot be sent again. */
-	#replay: Uint8Array[] | null = [];
-	#replayBytes = 0;
-	/** Bytes that this socket took, and bytes that the guest's side knows of. */
-	#took = 0;
-	#told = 0;
+	/** A byte of the guest went to a relay, so the target can have it. */
+	#handed = false;
 	#linger: ReturnType<typeof setTimeout> | undefined;
 	over = false;
 
@@ -95,22 +103,20 @@ class Stream implements Channel {
 		this.#gone = gone;
 	}
 
-	/** A relay took the connection. `missed`: it did not reach the target after all. */
-	start(socket: SocketStream, pair: Pair, missed: () => void): void {
+	/** A relay took the connection. `missed`: it did not reach the target after all; `again`: ask another one. */
+	start(socket: SocketStream, pair: Pair, missed: (again: boolean) => void): void {
 		const again = this.#socket !== null;
 		this.#socket = socket;
-		this.#took = 0;
 		this.#writer = pair.writable.getWriter();
 		this.#writer.closed.catch(() => {});
 		if (!again) this.#events.opened();
-		for (const bytes of again ? this.#replay! : []) this.#put(bytes);
 		for (const bytes of this.#early.splice(0)) this.#write(bytes);
 		if (this.#ended) this.#wait();
 		void this.#read(pair.readable.getReader(), socket, missed);
 	}
 
-	async #read(reader: ReadableStreamDefaultReader<ArrayBuffer | string>, socket: SocketStream, missed: () => void): Promise<void> {
-		let lost = "", heard = false, trickles = 0;
+	async #read(reader: ReadableStreamDefaultReader<ArrayBuffer | string>, socket: SocketStream, missed: (again: boolean) => void): Promise<void> {
+		let lost: NetError | null = null, heard = false, trickles = 0;
 		try {
 			while (!this.over) {
 				if (this.#room > 0) trickles = 0;
@@ -120,26 +126,26 @@ class Stream implements Channel {
 				// An empty frame keeps the way open, and carries nothing.
 				if (typeof value === "string" || !value.byteLength) continue;
 				heard = true;
-				this.#replay = null;
 				this.#held.push(new Uint8Array(value));
 				this.#give();
 				if (this.#ended) this.#wait();
 			}
 			const { closeCode = 1005, reason = "" } = await socket.closed;
-			// "target closed before sending anything" (1011) is an end of the target too,
-			// and an idle connection ends as a server ends it.
-			const good = closeCode === 1000 || /^(target closed|idle timeout)/.test(reason);
-			if (!good) lost = `the relay ended the connection: ${closeCode} ${reason}`;
-			// The contract of the road: 1011 before the first byte is a fault of this relay.
-			if (!good && closeCode === 1011 && !heard && this.#replay && !this.over) {
-				this.#writer = null;
-				return missed();
+			const end = endOf(closeCode, reason);
+			// The relay can also say "opened" and lose the target a moment later. That
+			// looks the same as an answer that got lost on its way back: the target can
+			// have done what the guest asked. So only a target that got nothing is asked
+			// again, and the next connection to it takes another relay.
+			if (!heard && !this.over && (end === "lost" || end === "silent")) {
+				missed(!this.#handed);
+				if (!this.#handed) return void (this.#writer = null);
 			}
+			if (end === "lost" || end === "limit") lost = new NetError("ECONNRESET", `the relay ended the connection: ${closeCode} ${reason}`, `relay-${end}`);
 		} catch {
-			lost = "the connection to the relay is lost";
+			lost = new NetError("ECONNRESET", "the connection to the relay is lost", "relay-lost");
 		}
 		if (this.over) return;
-		if (lost) return this.fail(new NetError("ECONNRESET", lost));
+		if (lost) return this.fail(lost);
 		// The end comes after the bytes that wait for credit.
 		while (this.#held.length && !this.over) await new Promise<void>((resolve) => { this.#more = resolve; });
 		if (this.over) return;
@@ -170,25 +176,13 @@ class Stream implements Channel {
 	}
 
 	#write(bytes: Uint8Array): void {
-		if (this.#replay) {
-			this.#replay.push(bytes);
-			this.#replayBytes += bytes.length;
-			if (this.#replayBytes > REPLAY) this.#replay = null;
-		}
-		this.#put(bytes);
-	}
-
-	#put(bytes: Uint8Array): void {
+		this.#handed = true;
 		for (let at = 0; at < bytes.length; at += FRAME) {
 			const part = bytes.subarray(at, at + FRAME) as Uint8Array<ArrayBuffer>;
 			const writer = this.#writer!;
 			writer.write(part).then(() => {
 				if (this.over || writer !== this.#writer) return;
-				this.#took += part.length;
-				if (this.#took <= this.#told) return;
-				const more = this.#took - this.#told;
-				this.#told = this.#took;
-				this.#events.sent(more);
+				this.#events.sent(part.length);
 			}, () => {});
 		}
 	}
@@ -249,8 +243,8 @@ class Stream implements Channel {
 
 export function forward(options: ForwardOptions): Transport {
 	const Socket = (globalThis as unknown as { WebSocketStream: SocketStreamClass }).WebSocketStream;
-	const live = new Set<Stream>(), queue: Stream[] = [], avoid = new Map<string, number>(), missed = new Map<string, number>();
-	let state: LinkState = "idle", opening = 0, rttMs = 0, refused = false;
+	const live = new Set<Stream>(), avoid = new Map<string, number>(), missed = new Map<string, number>();
+	let state: LinkState = "idle", rttMs = 0, refused = false;
 	let probing: { host: string; at: number; alive: Promise<boolean> } | null = null;
 
 	function say(next: LinkState): void {
@@ -275,30 +269,22 @@ export function forward(options: ForwardOptions): Transport {
 		stream.tried.add(host);
 	}
 
-	function next(): void {
-		while (opening < OPENING && queue.length) {
-			const stream = queue.shift()!;
-			if (stream.over) continue;
-			opening++;
-			void open(stream).finally(() => {
-				opening--;
-				next();
-			});
-		}
-	}
-
-	async function connect(host: string, target: string, query = ""): Promise<{ socket: SocketStream; pair: Pair }> {
-		const token = await options.token(refused), abort = new AbortController();
+	/** `wanted`: false when the guest gave up while this one waited for its turn. */
+	const connect = (host: string, target: string, query = "", wanted = () => true) => opening(async (): Promise<{ socket: SocketStream; pair: Pair }> => {
+		if (!wanted()) throw new Error("not wanted");
+		const token = await options.token(refused), abort = new AbortController(), start = performance.now();
 		refused = false;
 		const socket = new Socket(`wss://${host}/connect/${target}?token=${encodeURIComponent(token)}${query}`, { signal: abort.signal });
 		socket.closed.catch(() => {});
 		const timer = setTimeout(() => abort.abort(), OPEN_MS);
 		try {
-			return { socket, pair: await socket.opened };
+			const pair = await socket.opened;
+			rttMs = performance.now() - start;
+			return { socket, pair };
 		} finally {
 			clearTimeout(timer);
 		}
-	}
+	});
 
 	/**
 	 * A page does not learn why a WebSocket was refused: a relay that is away,
@@ -322,20 +308,18 @@ export function forward(options: ForwardOptions): Transport {
 		const { host: name, port } = stream.target;
 		let wait = RETRY_FIRST_MS;
 		while (!stream.over) {
-			const host = pick(stream), start = performance.now();
+			const host = pick(stream);
 			// A relay that works did not reach the target, and no other one is left.
 			if (stream.tried.size >= TRIES || (stream.tried.size && !free(host, stream))) {
-				return stream.fail(new NetError("ECONNREFUSED", `no relay reaches ${name}:${port}`));
+				return stream.fail(new NetError("ECONNREFUSED", `no relay reaches ${name}:${port}`, "target-unreached"));
 			}
 			try {
-				const { socket, pair } = await connect(host, `${encodeURIComponent(name)}/${port}`);
-				rttMs = performance.now() - start;
+				const { socket, pair } = await connect(host, `${encodeURIComponent(name)}/${port}`, "", () => !stream.over);
 				say("up");
 				if (stream.over) return socket.close();
-				return stream.start(socket, pair, () => {
+				return stream.start(socket, pair, (again) => {
 					miss(stream, host);
-					queue.unshift(stream);
-					next();
+					if (again) void open(stream);
 				});
 			} catch { /* The probe tells why. */ }
 			if (state === "closed" || stream.over) return;
@@ -349,7 +333,7 @@ export function forward(options: ForwardOptions): Transport {
 			// No host takes this page: the network is away, or the token is bad.
 			refused = true;
 			say("down");
-			if (Date.now() > stream.deadline) return stream.fail(new NetError("EHOSTUNREACH", "no relay answers"));
+			if (Date.now() > stream.deadline) return stream.fail(new NetError("EHOSTUNREACH", "no relay answers", "relay-away"));
 			await new Promise((resolve) => setTimeout(resolve, wait));
 			wait = Math.min(wait * 2, RETRY_MOST_MS);
 			avoid.clear();
@@ -365,15 +349,14 @@ export function forward(options: ForwardOptions): Transport {
 		open(target, credit, events) {
 			const stream = new Stream(target, credit, events, (s) => live.delete(s));
 			live.add(stream);
-			queue.push(stream);
 			// The rule of the interface: no event before this returns.
-			queueMicrotask(next);
+			queueMicrotask(() => void open(stream));
 			return stream;
 		},
 		resolve: options.resolve,
 		close() {
 			say("closed");
-			for (const stream of [...live]) stream.fail(new NetError("ECONNRESET", "the network is closed"));
+			for (const stream of [...live]) stream.fail(new NetError("ECONNRESET", "the network is closed", "closed"));
 		},
 	};
 	return transport;

@@ -1,0 +1,69 @@
+#!/bin/sh
+# SPDX-License-Identifier: 0BSD
+# One network device in the guest for each way out, by the router of podnet.
+#
+#   bunix-wan up      make the devices and start the router
+#   bunix-wan down    stop it and remove them
+#   bunix-wan show    the devices and the state of the router
+#
+# /etc/bunix/wans has a line for each way: NAME SPEC [udp]. SPEC is a network
+# of podnet. The page gives port 1081 and up of the gateway for its own ways.
+#   relay1 socks5h://10.0.2.2:1081
+#   office wg:/etc/wireguard/office.conf
+#   warp warp udp
+# `udp`: the UDP of the guest goes this way, as the relay carries none.
+#
+# The default route stays on eth0, where the page chooses the way. So a
+# program uses a device only when it asks (`curl --interface wan-relay1`), or
+# by a rule (`ip rule add to 192.0.2.0/24 lookup 101`). There is no group in
+# the file of the router, and so no probe that opens connections by the clock.
+set -eu
+WANS=${BUNIX_WANS:-/etc/bunix/wans} RUN=/run/bunix-wan STATE=${STATE_DIRECTORY:-/var/lib/bunix-wan}
+PODNET=${PODNET:-podnet}
+
+# Call "$@" NUMBER NAME SPEC UDP for each way.
+each() {
+    n=0
+    while read -r name spec udp || [ -n "${name:-}" ]; do
+        case $name in '' | '#'*) continue ;; esac
+        case $name in *[!a-z0-9]*) echo "bunix-wan: $WANS: a name has a-z and 0-9 only: $name" >&2; exit 78 ;; esac
+        [ "${#name}" -le 11 ] || { echo "bunix-wan: $WANS: a name has 11 characters at most: $name" >&2; exit 78; }
+        n=$((n + 1))
+        "$@" "$n" "$name" "$spec" "${udp:-}"
+    done < "$WANS"
+}
+network() { echo "  $2: $3"; }
+wire() { printf '  - wire: tun:wan-%s\n    name: %s\n    net: 10.66.%s.0/24\n    via: %s\n    mtu: 9000\n    default_blocks: false\n' "$2" "$2" "$1" "$2"; }
+add() {
+    ip tuntap add dev "wan-$2" mode tun
+    ip addr add "10.66.$1.2/24" dev "wan-$2"
+    ip link set "wan-$2" mtu 9000 up
+    ip route add default via "10.66.$1.1" dev "wan-$2" table $((100 + $1))
+    ip rule add oif "wan-$2" lookup $((100 + $1)) priority 1000
+    ip rule add from "10.66.$1.2" lookup $((100 + $1)) priority 1000
+    [ "$4" != udp ] || ip rule add ipproto udp lookup $((100 + $1)) priority 2000
+}
+remove() {
+    for rule in "oif wan-$2" "from 10.66.$1.2" "ipproto udp"; do
+        # shellcheck disable=SC2086 # The words of the rule.
+        ip rule del $rule lookup $((100 + $1)) 2>/dev/null || :
+    done
+    ip link del "wan-$2" 2>/dev/null || :
+}
+
+case ${1:-} in
+up)
+    mkdir -p "$RUN" "$STATE"
+    { echo networks:; each network; echo "control: unix:$RUN/ctl"; echo "state_dir: $STATE"; echo guests:; each wire; } > "$RUN/router.yml"
+    "$PODNET" route --config "$RUN/router.yml" --check > /dev/null
+    each remove
+    each add
+    PODNET_STATE_DIR=$STATE exec "$PODNET" route --config "$RUN/router.yml"
+    ;;
+down) each remove ;;
+show)
+    ip -br addr show | grep '^wan-' || :
+    "$PODNET" route --status "unix:$RUN/ctl"
+    ;;
+*) sed -n '3,9p' "$0" >&2; exit 64 ;;
+esac

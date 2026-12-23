@@ -8,13 +8,12 @@
 // shows its quality with the connections of the guest. A way that failed
 // gets one of them again later, with another way beside it.
 
+import { canOpen } from "./gate.ts";
 import { NetError, type Answer, type Channel, type ChannelEvents, type Link, type LinkState, type Target, type Transport } from "./transport.ts";
 
 export interface Uplink {
 	/** A word for rules and for the page, for example `relay`. */
 	name: string;
-	/** What the page shows, for example "The relay of PodUtils". */
-	title?: string;
 	transport: Transport;
 	/**
 	 * Ways of one tier share the connections; the next tier waits until no way
@@ -41,11 +40,8 @@ export interface UplinkOptions {
 
 export interface UplinkState {
 	name: string;
-	title: string;
-	/** `ready`: not used yet. */
+	/** `ready`: not used yet. `fails`: it did not answer; one connection tries it again later. */
 	state: "ready" | "works" | "slow" | "fails";
-	/** One plain sentence for the page. */
-	words: string;
 	/** The usual time to open a connection, in ms; 0: not known. */
 	openMs: number;
 	/** Connections now, and bytes both ways since the start. */
@@ -59,8 +55,8 @@ export interface Uplinks extends Transport {
 	onState: (() => void) | null;
 }
 
-/** The next way starts after this many usual times of the first, within these limits. */
-const PATIENCE = 3, SOON_MS = 400, LATE_MS = 2500;
+/** The next way starts after this many usual times of the first, and not before `SOON_MS`. */
+const PATIENCE = 3, SOON_MS = 400;
 /** A way that failed is tried again after this time, then twice as long, up to the most. */
 const AGAIN_MS = 10_000, AGAIN_MOST_MS = 5 * 60_000;
 /** An open connection counts as this much more time to open, so that parallel ones spread over equal ways. */
@@ -71,7 +67,12 @@ const FAST_MS = 20;
 class Way {
 	readonly uplink: Uplink;
 	readonly channels = new Set<Channel>();
+	/**
+	 * The usual time to open one connection. A browser opens the WebSockets to
+	 * one address one after the other, so with others in front it takes longer.
+	 */
 	openMs = 0;
+	opening = 0;
 	bytes = 0;
 	outUntil = 0;
 	#wait = AGAIN_MS;
@@ -97,19 +98,25 @@ class Way {
 		this.outUntil = Date.now() + this.#wait;
 		this.#wait = Math.min(this.#wait * 2, AGAIN_MOST_MS);
 	}
-	/** Less is better. `usual`: the time of the best way, for one that is not known. */
+	/** The time that the next connection takes. `usual`: the time of the best way, for one that is not known. */
+	expected(usual: number): number {
+		return Math.max(FAST_MS, this.openMs || usual) * (1 + this.opening);
+	}
+	/** Less is better. */
 	cost(usual: number): number {
 		const { state } = this.uplink.transport.link;
-		return (state === "down" || state === "closed" ? 1e6 : 0) + Math.max(FAST_MS, this.openMs || usual) * (1 + this.channels.size * LOAD);
+		return (state === "down" || state === "closed" ? 1e6 : 0) + this.expected(usual) * (1 + this.channels.size * LOAD);
 	}
 }
 
 /** One way that a connection was given to. */
 interface Try {
 	way: Way;
-	began: number;
-	failed: boolean;
 	channel: Channel;
+	failed: boolean;
+	settled?: boolean;
+	/** It no longer opens: the time that it took, without those in front. */
+	settle(): number;
 }
 
 const matches = (rule: Rule, target: Target): boolean => {
@@ -151,7 +158,7 @@ export function uplinks(list: readonly Uplink[], options: UplinkOptions = {}): U
 		}
 		const now = JSON.stringify(self.state().map((s) => [s.name, s.state]));
 		if (now === shown) return;
-		if (shown) for (const s of self.state()) options.log?.(`[net] ${s.title}: ${s.words}`);
+		if (shown) for (const s of self.state()) options.log?.(`[net] way ${s.name}: ${s.state}, ${s.openMs} ms to open`);
 		shown = now;
 		self.onState?.();
 	}
@@ -172,23 +179,33 @@ export function uplinks(list: readonly Uplink[], options: UplinkOptions = {}): U
 			clearTimeout(timer);
 			const way = queue.shift();
 			if (!way) {
-				if (!running) lose(last ?? new NetError("EACCES", `no way out for ${target.host}:${target.port}`));
+				if (!running) lose(last ?? new NetError("EACCES", `no way out for ${target.host}:${target.port}`, "no-way"));
 				return;
 			}
-			const began = performance.now();
+			// Those in front take their time first: the rest is this one's own.
+			const began = performance.now(), share = 1 + way.opening, expected = way.expected(FAST_MS);
 			running++;
+			way.opening++;
 			let open = false;
-			const mine: Try = { way, began, failed: false, channel: null as unknown as Channel };
+			const mine: Try = {
+				way, failed: false, channel: null as unknown as Channel,
+				settle: () => {
+					if (mine.settled) return 0;
+					mine.settled = true;
+					way.opening--;
+					return (performance.now() - began) / share;
+				},
+			};
 			const channel: Channel = way.uplink.transport.open(target, granted, {
 				opened() {
 					open = true;
-					way.good(performance.now() - began);
+					way.good(mine.settle());
 					if (winner || over) return channel.reset();
 					winner = channel;
 					clearTimeout(timer);
 					for (const other of tried) {
 						if (other.channel === channel) continue;
-						if (!other.failed) other.way.late(performance.now() - other.began);
+						if (!other.failed && !other.settled) other.way.late(other.settle());
 						other.channel.reset();
 					}
 					way.channels.add(channel);
@@ -210,6 +227,7 @@ export function uplinks(list: readonly Uplink[], options: UplinkOptions = {}): U
 				closed(error) {
 					if (mine.failed) return;
 					mine.failed = true;
+					mine.settle();
 					running--;
 					way.channels.delete(channel);
 					if (winner === channel) {
@@ -227,7 +245,10 @@ export function uplinks(list: readonly Uplink[], options: UplinkOptions = {}): U
 			});
 			mine.channel = channel;
 			tried.push(mine);
-			if (queue.length) timer = setTimeout(start, way.out ? SOON_MS : Math.min(LATE_MS, Math.max(SOON_MS, way.openMs * PATIENCE)));
+			const patience = way.out ? SOON_MS : Math.max(SOON_MS, expected * PATIENCE);
+			// While the page opens many sockets, each way waits: a second one would only make it longer.
+			const later = () => { if (canOpen()) start(); else timer = setTimeout(later, patience); };
+			if (queue.length) timer = setTimeout(later, patience);
 		};
 		// The rule of the interface: no event before this returns.
 		queueMicrotask(() => { if (!over) start(); });
@@ -248,7 +269,8 @@ export function uplinks(list: readonly Uplink[], options: UplinkOptions = {}): U
 			reset() {
 				over = true;
 				clearTimeout(timer);
-				for (const { way, channel } of tried) {
+				for (const { way, channel, settle } of tried) {
+					settle();
 					way.channels.delete(channel);
 					channel.reset();
 				}
@@ -277,7 +299,7 @@ export function uplinks(list: readonly Uplink[], options: UplinkOptions = {}): U
 					last = error;
 				}
 			}
-			throw last ?? new NetError("EAGAIN", "no way out resolves names");
+			throw last ?? new NetError("EAGAIN", "no way out resolves names", "no-way");
 		},
 		wake() { for (const way of ways) way.uplink.transport.wake?.(); },
 		close() {
@@ -285,15 +307,9 @@ export function uplinks(list: readonly Uplink[], options: UplinkOptions = {}): U
 			for (const way of ways) way.uplink.transport.close();
 		},
 		state: () => ways.map((w) => {
-			const { name, title = name, transport } = w.uplink, down = transport.link.state === "down";
+			const { name, transport } = w.uplink, down = transport.link.state === "down";
 			const kind = w.out || down ? "fails" : !w.openMs ? "ready" : w.openMs > 1500 ? "slow" : "works";
-			const words = {
-				ready: "Not used yet.",
-				works: `Works. A new connection takes ${Math.round(w.openMs)} ms.`,
-				slow: `Works, but slowly: a new connection takes ${(w.openMs / 1000).toFixed(1)} s.`,
-				fails: "Does not answer now. Bunix tries it again later.",
-			}[kind];
-			return { name, title, state: kind, words, openMs: Math.round(w.openMs), open: w.channels.size, bytes: w.bytes };
+			return { name, state: kind, openMs: Math.round(w.openMs), open: w.channels.size, bytes: w.bytes };
 		}),
 	};
 	return self;

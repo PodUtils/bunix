@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: 0BSD
-import { isDigest, partsOf, type Release, type Digest, type System } from "../src/release.ts";
+import { isDigest, partsOf, type Release, type Digest, type Feature, type System } from "../src/release.ts";
 
 /** The kernel accepts 16 disks. The base and the writable disk use two. */
 export const MAX_LAYERS = 14;
@@ -12,6 +12,7 @@ export interface Selection {
 
 export interface LayerSystem extends System {
 	selections?: Selection[];
+	features?: Record<string, Feature & { onBase?: true }>;
 	layers?: Digest[];
 	layered?: string[];
 }
@@ -26,7 +27,7 @@ export const sameList = (a: readonly string[], b: readonly string[]): boolean =>
 
 /** These choices require a layer because the build has no tested package installation. */
 export function requiredLayers(p: LayerSystem, features: readonly string[]): string[] {
-	return features.filter((id) => p.features?.[id]?.packages.length === 0 && p.selections?.some((s) => s.features.includes(id)));
+	return features.filter((id) => p.features?.[id]?.packages.length === 0 && !p.features[id]!.onBase && p.selections?.some((s) => s.features.includes(id)));
 }
 
 /** The largest subset that includes every feature that needs a layer. */

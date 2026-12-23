@@ -18,7 +18,8 @@ import { drop } from "../mem/test/leftovers.ts";
 import { found, type Found } from "./features-found.ts";
 import { Chrome, need, sleep } from "./test/chrome.ts";
 import { profile, Tab, TestSite } from "./test/site.ts";
-import { sameList, selectionFor, type LayerSystem, type Selection } from "./systems/layers.ts";
+import { requiredLayers, sameList, selectionFor, type LayerSystem, type Selection } from "./systems/layers.ts";
+import { closure } from "./src/setup/catalog.ts";
 import type { Feature } from "./src/release.ts";
 import { packages, selectionHash, sourceHash, type FeatureResults, type Package } from "./systems.ts";
 
@@ -26,7 +27,7 @@ const work = need("WORK"), LONGEST_MS = 40 * 60_000;
 process.env.TEST_WORK ??= work;
 
 /** The hash of a feature of a release, as if it stood in features.json (sourceHash). */
-const sourceOf = ({ layer: _l, packs: _p, bytes: _b, space: _s, seconds: _t, ...f }: Feature): string => sourceHash(f);
+const sourceOf = ({ onBase: _onBase, layer: _l, packs: _p, bytes: _b, space: _s, seconds: _t, ...f }: Feature & { onBase?: true }): string => sourceHash(f);
 
 /** Set a machine up with these features. The result is what each one cost. */
 async function set(s: TestSite, p: Package, features: string[], selection: Selection | null): Promise<Record<string, Found>> {
@@ -93,20 +94,20 @@ for (const p of packages()) {
 	const chosen = (ids: string[]) => !picked.length || picked.some((x) => key(x) === key(ids));
 	const selections = system.selections ?? [];
 	const jobs: { ids: string[]; selection: Selection | null }[] = selections.filter((s) => chosen(s.features)).map((selection) => ({ ids: selection.features, selection }));
-	const packageIds = all.filter((id) => p.features[id]!.packages.length && p.features[id]!.needs.every((need) => p.features[need]!.packages.length));
+	const packageIds = all.filter((id) => !requiredLayers(system, closure(system.features!, [id])).length);
 	const sets = picked.length ? picked : [...packageIds.map((id) => [id]), ...(all.length > 1 ? [all] : [])];
 	for (const ids of sets) {
 		if (ids.every((id) => packageIds.includes(id))) jobs.push({ ids, selection: null });
 		else if (!selections.some((s) => key(s.features) === key(ids))) {
 			const selection = selectionFor(system, ids);
-			if (!selection || ids.some((id) => !selection.features.includes(id) && !p.features[id]?.packages.length)) throw new Error(`no complete installation for ${ids.join("+")}`);
+			if (!selection || requiredLayers(system, ids).some((id) => !selection.features.includes(id))) throw new Error(`no complete installation for ${ids.join("+")}`);
 			jobs.push({ ids, selection });
 		}
 	}
 	for (const { ids, selection } of jobs) {
 		const t0 = Date.now(), exact = selection && key(ids) === key(selection.features);
 		try {
-			const got = await set(s, p, ids, selection);
+			const got = await set(s, p, closure(system.features!, ids), selection);
 			if (exact) (result.selections ??= {})[key(ids)] = selectionHash(p, selection);
 			if (!selection && ids.length === 1) result.features[ids[0]!] = { of: sourceHash(p.features[ids[0]!]!), ...got[ids[0]!]! };
 			console.log(`features: ${p.id} with ${ids.join(" + ")}: good, ${((Date.now() - t0) / 1000).toFixed(0)} s, ${JSON.stringify(got)}`);

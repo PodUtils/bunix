@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { delimiter, isAbsolute, join } from "node:path";
 import { isDigest, isFileName } from "./src/release.ts";
-import { validLayers, type Selection } from "./systems/layers.ts";
+import { validLayers, type LayerSystem, type Selection } from "./systems/layers.ts";
 import type { DiskRole, Feature, GuestAgent, System } from "./src/release.ts";
 
 /** The description that the image build writes (podos-machine-1). */
@@ -101,6 +101,26 @@ export function selectionInputs(p: Package, root?: string): { selection: Selecti
 		if (!key || seen.has(key) || features.some((id) => p.features[id]!.needs.some((n) => !features.includes(n)))) throw new Error(`${file}: incomplete or repeated selection ${key}`);
 		seen.add(key);
 		out.push({ selection: { features, layers, golden: null }, files });
+	}
+	return out;
+}
+
+/**
+ * What setup offers with a system: the features that the build has installed,
+ * started and checked with this very image (make-features.ts). FEATURES=all
+ * is for that build itself, which needs them before their numbers are there.
+ */
+export function featuresOf(p: Pick<Package, "id" | "root" | "features" | "tried">, selections: Selection[], trial: boolean): NonNullable<LayerSystem["features"]> {
+	const { tried } = p, good = tried?.image === p.root.sha256 ? tried.features : {};
+	if (tried && tried.image !== p.root.sha256) console.log(`pack: the features of ${p.id} were tried with another image. They are left out: run make-features.ts.`);
+	const none = { bytes: 0, space: 0, seconds: 0 }, out: NonNullable<LayerSystem["features"]> = {};
+	for (const [id, f] of Object.entries(p.features)) {
+		const tested = good[id]?.of === sourceHash(f) ? good[id] : null;
+		const has = tested ?? (trial ? none : null);
+		const covered = selections.some((s) => s.features.includes(id));
+		if ((!has && !covered) || !f.needs.every((n) => out[n])) continue;
+		const { parts: _, ...own } = f;
+		out[id] = { ...own, ...(covered && tested && !own.packages.length ? { onBase: true } : {}), packages: has ? own.packages : [], layer: null, packs: [], bytes: has?.bytes ?? 0, space: has?.space ?? 0, seconds: has?.seconds ?? 0 };
 	}
 	return out;
 }

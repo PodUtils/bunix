@@ -183,3 +183,21 @@ test("setup keeps partial progress when a shared layer is still loading", async 
 	await run();
 	assert.equal(progress.at(-1), 200);
 });
+
+test("a feature tested on the base can run without a layer or a package", async () => {
+	const { featuresOf, sourceHash } = await import("../../systems.ts");
+	const builtin = { group: "daily" as const, needs: [], packages: [], check: ["/bin/true"] };
+	const image = digest(4), root = { sha256: image, size: 1024, id: "test" };
+	const tried = { image, features: { builtin: { of: sourceHash(builtin), bytes: 0, space: 0, seconds: 1 } } };
+	const pkg = { id: "test", root, tried, features: { builtin, extra: { ...builtin, check: ["/bin/extra"] } } };
+	const plain = featuresOf(pkg, [], false);
+	assert.deepEqual(Object.keys(plain), ["builtin"]);
+	assert.equal(Object.hasOwn(plain.builtin!, "onBase"), false);
+	assert.deepEqual(featuresOf({ ...pkg, tried: null }, [], false), {});
+	assert.ok(featuresOf({ ...pkg, tried: null }, [], true).builtin);
+	const selection = { features: ["builtin", "extra"], layers: [digest(5)], golden: null };
+	const features = featuresOf(pkg, [selection], false);
+	const system = { ...(await release()).release.systems.test!, features, selections: [selection] };
+	const { requiredLayers } = await import("../../systems/layers.ts");
+	assert.deepEqual(requiredLayers(system, ["builtin", "extra"]), ["extra"]);
+});

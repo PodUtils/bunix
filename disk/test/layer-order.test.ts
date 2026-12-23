@@ -142,6 +142,11 @@ test("a save that put its file in place and then failed: the changes after it ar
 		if (newer) d.attach(await next.open());
 		await d.write(100 * BLOCK, [b]);
 		await d.flush();
+		// The disk does not know which file is there: without this, a next save could forget it.
+		if (!newer) {
+			await assert.rejects(d.replaceBase(async () => assert.fail("a save")), /attach the file/);
+			d.attach(await file.open());
+		}
 		// One more save, which stops before its file is in place.
 		await assert.rejects(d.replaceBase(async (src) => ({ id: (await (await save(src)).open()).id, place: async () => { throw new Error("stop"); } })), /stop/);
 		await d.stop();
@@ -163,4 +168,22 @@ test("a save that put its file in place and then failed: the changes after it ar
 	const again = (await LayerDisk.open(dir.home(), { ...REF, create: false, size: 0, segment: SEGMENT }, await next.open(), OPTS)).disk;
 	await again.read(100 * BLOCK, [got]);
 	assert.equal(Buffer.compare(got, b), 0);
+});
+
+test("a small write that waits for the file of the user holds back only the changes of its own block", async () => {
+	const file = await makeBase(), d = await fresh(new ModelDir(), file), want = dataOf(1000, 0, 32).slice(5 * BLOCK, 6 * BLOCK);
+	file.state.away = true;
+	let small = false, same = false;
+	const a = Promise.resolve(d.write(5 * BLOCK + 512, [new Uint8Array(512).fill(1)])).then(() => { small = true; });
+	const b = Promise.resolve(d.write(5 * BLOCK + 1024, [new Uint8Array(512).fill(2)])).then(() => { same = true; });
+	await d.write(100 * BLOCK, [dataOf(7, 100, 1)]);
+	await turns(20);
+	assert.deepEqual([small, same], [false, false]);
+	file.state.away = false;
+	d.attach(await file.open());
+	await Promise.all([a, b]);
+	want.fill(1, 512, 1024).fill(2, 1024, 1536);
+	const got = new Uint8Array(BLOCK);
+	await d.read(5 * BLOCK, [got]);
+	assert.equal(Buffer.compare(got, want), 0);
 });

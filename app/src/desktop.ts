@@ -5,7 +5,7 @@
 // first click.
 
 import type { App } from "./main.ts";
-import { contentPath } from "./release.ts";
+import { contentPath, part } from "./release.ts";
 import type { Session } from "./session.ts";
 import { ask, el, notice } from "./ui.ts";
 import { words } from "./words.ts";
@@ -30,8 +30,12 @@ export interface DesktopHost {
 export class DesktopSlot {
 	readonly #app: App;
 	#part: DesktopPart | null = null;
+	/** The place of that module: a machine with another release has another one. */
+	#from = "";
 	#running = false;
 	#visible = false;
+	/** A start that runs: a second click does not make another one. */
+	#starting: Promise<void> | null = null;
 
 	constructor(app: App) {
 		this.#app = app;
@@ -59,7 +63,11 @@ export class DesktopSlot {
 		if (!v) this.#app.screen?.focus();
 	}
 
-	async toggle(): Promise<void> {
+	toggle(): Promise<void> {
+		return this.#starting ??= this.#toggle().finally(() => { this.#starting = null; });
+	}
+
+	async #toggle(): Promise<void> {
 		const session = this.#app.session, d = session?.system.desktop;
 		if (!d || !session) return;
 		if (this.#visible || this.#running) return this.#show(!this.#visible);
@@ -67,11 +75,18 @@ export class DesktopSlot {
 			if (await ask("The desktop needs more memory", `It needs ${d.memoryMiB} MB, and Linux has ${session.memoryMiB} MB. Linux must restart with more. Programs that run end. Your files stay.`, "Choose the memory")) await this.#app.menu.memory(d.memoryMiB);
 			return;
 		}
-		this.#part ??= (await import(new URL(contentPath(d.part, d.module), this.#app.page).href) as { default: DesktopPart }).default;
+		const from = contentPath(d.part, d.module);
+		if (this.#from !== from) {
+			// The service worker gives the kept copy, whose hash was compared.
+			await this.#app.content.keep(part(session.release, d.part));
+			this.#part = (await import(new URL(from, this.#app.page).href) as { default: DesktopPart }).default;
+			this.#from = from;
+			if (this.#app.session !== session) return;
+		}
 		this.#running = true;
 		this.#show(true);
 		try {
-			await this.#part.start({ box: el("desktop"), session });
+			await this.#part!.start({ box: el("desktop"), session });
 		} catch (e) {
 			this.#running = false;
 			throw e;

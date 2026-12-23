@@ -8,5 +8,6 @@ downloads for people.**
 * `part-DIGEST.tar`: the files of one part: the kernel, the image, a started
   machine, scripts.
 * `page-BUILD.tar`: the scripts of one build of the page.
+* `site-RUN.tar`: the whole page of one version, to go back to it.
 * `SOURCES-DIGEST.md` and `source-*`: what the binary files are, their
   licences, and their complete source.

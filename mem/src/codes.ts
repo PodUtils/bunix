@@ -11,13 +11,13 @@ export const CODES = [
 	"snapshot-none", "snapshot-unwanted", "snapshot-damaged", "snapshot-old", "snapshot-other-disk",
 	"snapshot-other-kernel", "snapshot-other-abi", "snapshot-other-cpus", "snapshot-other-memory",
 	// Why a machine cannot be saved now.
-	"task-busy", "task-stopped", "device-busy", "save-cancelled",
+	"guest-works", "task-busy", "task-stopped", "device-busy", "save-cancelled",
 	// The image and other content of the site.
 	"content-offline", "content-damaged", "content-missing",
 	// The disk.
 	"disk-in-use", "disk-none", "disk-damaged", "disk-unsupported", "disk-other", "disk-full", "disk-failed",
 	// The machine.
-	"no-memory", "guest-ended", "guest-fault", "guest-refused", "guest-silent", "fewer-cpus", "worker-failed", "protocol", "state",
+	"no-memory", "guest-ended", "guest-fault", "guest-refused", "guest-silent", "fewer-cpus", "worker-failed", "protocol", "release-old", "machine-gone", "state",
 	"unknown",
 ] as const;
 export type Code = (typeof CODES)[number];
@@ -52,6 +52,8 @@ const NAMES: Record<string, Code> = {
 const WORDS: [RegExp, Code][] = [
 	[/:[Tt] did not park/, "task-stopped"], [/did not park/, "task-busy"], [/in flight|errno -?\d+/, "device-busy"],
 	[/could not allocate|out of memory|allocation failed|cannot allocate|memory\.grow/i, "no-memory"],
+	// SnapFile (snapfile.ts).
+	[/^snapshot: (frame|a page|the meta|the file)/, "snapshot-damaged"],
 	[/written after the snapshot|was not in the snapshot/, "snapshot-old"],
 	[/saved by another kernel build|unsupported version/, "snapshot-other-kernel"],
 	[/Failed to fetch|NetworkError|network error|Load failed/i, "content-offline"],

@@ -10,22 +10,24 @@ import { storageRoot } from "../../mem/src/files.ts";
 import { Machine, type MachineOptions, type MachineStats } from "../../mem/src/machine.ts";
 import { whichBrowser } from "./browser.ts";
 import { freeSpace, judge, probe, type Problem } from "./checks.ts";
-import { Claim } from "./claim.ts";
+import { alone, Claim, holds, KeptError } from "./claim.ts";
 import { BUCKET, Content } from "./content.ts";
 import { DesktopSlot } from "./desktop.ts";
 import { pageHost } from "./host.ts";
-import { isId, lockName, Machines, type MachineRecord } from "./machines.ts";
+import { isId, lockName, Machines, names, type MachineRecord } from "./machines.ts";
 import { Menu } from "./menu.ts";
 import type { NetReport } from "./net-worker.ts";
-import { part, type Release } from "./release.ts";
-import { Session, type SessionOptions } from "./session.ts";
+import { base64Bytes, part, type Release } from "./release.ts";
+import type { SessionOptions } from "./session-options.ts";
+import { Session } from "./session.ts";
 import { loadSite, type Config, type Site } from "./site.ts";
 import { Status } from "./status.ts";
-import { dropStages, getNote } from "./store.ts";
+import { dropStages, getNote, setNote } from "./store.ts";
 import { Screen } from "./terminal.ts";
 import { cover, dropNotice, el, notice, show, showProblems, showWarnings, Steps } from "./ui.ts";
 import { updatePage, watchInstall } from "./update.ts";
-import { noRelayText, refusedText, say, size, words } from "./words.ts";
+import { dropOldContent, oldMachines, runsHere, versionFor, type OldMachine } from "./versions.ts";
+import { noRelayText, refusedText, say, words } from "./words.ts";
 
 /** A test sets it before the page loads. */
 interface TestHooks {
@@ -34,12 +36,16 @@ interface TestHooks {
 	extra?: object;
 }
 
+const root = async () => await storageRoot(BUCKET) as unknown as FileSystemDirectoryHandle;
+
 export class App {
 	readonly page = new URL("./", location.href.split(/[?#]/)[0]);
 	readonly base = new URL("./", import.meta.url).href;
 	readonly browser = whichBrowser();
 	readonly hooks = (globalThis as { bunixTest?: TestHooks }).bunixTest ?? {};
-	readonly machines = new Machines(async () => await storageRoot(BUCKET) as unknown as FileSystemDirectoryHandle);
+	readonly machines = new Machines(root, Date.now, (id) => holds(lockName(id)));
+	/** Machines that start only with an older version of the page. */
+	older: OldMachine[] = [];
 	site!: Site;
 	config!: Config;
 	content!: Content;
@@ -47,6 +53,12 @@ export class App {
 	newest: Release | null = null;
 	record: MachineRecord | null = null;
 	session: Session | null = null;
+	/** Work on the files of the machine without a session. Another tab gets the machine after it. */
+	busy: Promise<unknown> = Promise.resolve();
+	/** The kernel and the scripts of the machine are kept, so it starts without the site as soon as its image is complete. */
+	kept = false;
+	/** A machine of the browser that this page cannot open. */
+	broken: string | null = null;
 	claim: Claim | null = null;
 	screen: Screen | null = null;
 	readonly steps = new Steps();
@@ -58,7 +70,6 @@ export class App {
 	#warnings: Problem[] = [];
 	#toldRelay = false;
 	#relay = "";
-	#then: (() => Promise<void>) | null = null;
 
 	/** The page has a way out for all programs. */
 	get hasRelay(): boolean {
@@ -81,26 +92,48 @@ export class App {
 		({ site: this.site, config: this.config } = await loadSite(this.page));
 		if (await updatePage(this.site.build)) return;
 		watchInstall(this.menu, () => this.installed());
-		this.content = new Content({ page: this.page, mirrors: this.config.mirrors ?? [] });
+		this.content = new Content({ page: this.page, mirrors: this.config.mirrors, spare: this.config.spare });
 		// A failure here is a failure: a browser that cannot say what it has is not an empty browser.
-		const [facts, all, free] = await Promise.all([probe(new URL("probe-worker.js", this.base)), "storage" in navigator ? this.machines.list().catch((e) => faultOf(e)) : [], freeSpace()]);
+		// Before the look at the space: what cut work left can be what fills the drive.
+		await this.#tidy();
+		const [facts, all, space] = await Promise.all([probe(new URL("probe-worker.js", this.base)), "storage" in navigator ? this.machines.list((id, e) => this.note(`machine ${id} cannot be read: ${faultOf(e).detail}`)).catch((e) => ({ fault: faultOf(e), machine: (e as { machine?: string }).machine ?? null })) : [], freeSpace()]);
 		const list = Array.isArray(all) ? all : [];
+		const broken: string[] = [];
+		if ("storage" in navigator) this.older = await root().then((d) => oldMachines(d, (id) => broken.push(id))).catch((e) => (broken.push(faultOf(e).detail), []));
 		// Edge can take it from the page, from the worker, or from both.
 		const jspi = facts.jspi && typeof WebAssembly === "object" && "Suspending" in WebAssembly;
-		const problems = judge({
-			...facts, jspi, browser: this.browser, secure: isSecureContext, isolated: crossOriginIsolated, free, hasDisk: list.length > 0, host: location.host,
+		const look = (free: number | null) => judge({
+			...facts, jspi, browser: this.browser, secure: isSecureContext, isolated: crossOriginIsolated, free, hasDisk: list.length + this.older.length > 0, host: location.host,
 			basics: "locks" in navigator && typeof Worker === "function" && "storage" in navigator,
 		});
+		const release = this.content.release(this.site.release).then((r) => {
+			// A machine that runs already gets it at its next clean end.
+			if (this.session) this.session.o.newest = r;
+			return this.newest = r;
+		}, (e) => (this.note(`the release of the site: ${faultOf(e).detail}`), null));
+		let problems = look(space);
+		// A cut import can leave a large image that no machine has.
+		if (problems.some((p) => p.id === "space") && await release) problems = look(await this.clean().then(freeSpace, () => space));
 		this.note(`${this.browser.name} ${this.browser.version}, ${Math.round(facts.speed / 1e6)} M turns, files ${facts.files ?? "ok"}, isolated ${crossOriginIsolated}, build ${this.site.build}, ${list.length} machines`);
 		if (problems.some((p) => p.stops)) return showProblems(words.cannotStart, problems.filter((p) => p.stops), this.log.join("\n"));
-		if (!Array.isArray(all)) return this.fail(all);
+		const wanted = new URLSearchParams(location.search).get("m"), last = this.older.find((m) => (wanted ? m.id === wanted : m.used > (list[0]?.used ?? 0)));
+		if (last) return this.#toVersion(last);
+		// The address can name one machine. Then the page says what is with that one, and with no other.
+		const cannot = wanted && isId(wanted) ? await this.machines.get(wanted).then(() => null, faultOf) : null;
+		if (cannot) return this.fail(cannot, wanted);
+		if (!Array.isArray(all) && !wanted) return this.fail(all.fault, all.machine);
+		// A new Linux can start beside it, but the user must know that the old one is not gone.
+		if (broken.length) {
+			this.note(`older machines that cannot be read: ${broken.join(", ")}`);
+			problems.push({ id: "older", stops: false, text: words.olderBroken, steps: [] });
+		}
 		this.#warnings = problems;
 		showWarnings(problems);
-		void this.#tidy();
-		const release = this.content.release(this.site.release).then((r) => (this.newest = r), (e) => (this.note(`the release of the site: ${faultOf(e).detail}`), null));
-		const wanted = new URLSearchParams(location.search).get("m"), record = (isId(wanted) ? list.find((r) => r.id === wanted) : null) ?? list[0] ?? null;
+		const record = wanted ? list.find((r) => r.id === wanted) : list[0];
+		if (wanted && !record) return this.fail({ code: "machine-gone", detail: `no machine ${wanted.slice(0, 40)}` });
 		if (record) return this.open(record);
 		const r = await release;
+		void this.clean().catch(() => {});
 		if (!r) return this.fail({ code: navigator.onLine ? "content-missing" : "content-offline", detail: "no release" });
 		this.menu.systems(r);
 		el("first-net").textContent = this.hasRelay ? "" : noRelayText(this.hasMirror);
@@ -109,60 +142,84 @@ export class App {
 
 	/** Remove what cut work of earlier visits left. Machines of other tabs hold their lock. */
 	async #tidy(): Promise<void> {
+		if (!("locks" in navigator && "storage" in navigator)) return;
 		await this.machines.sweep(async (id, work) => {
-			await navigator.locks.request(lockName(id), { ifAvailable: true }, async (l) => { if (l) await work(); });
-		}).catch((e) => this.note(`sweep: ${faultOf(e).detail}`));
+			await navigator.locks.request(lockName(id), { ifAvailable: true }, async (l) => { if (l) await alone(lockName(id), work); });
+		}, (id, e) => this.note(`machine ${id} cannot be removed now: ${faultOf(e).detail}`)).catch((e) => this.note(`sweep: ${faultOf(e).detail}`));
 		await dropStages().catch(() => {});
+	}
+
+	/** Go to the version of the page that made the machine. This tab must not hold it. */
+	async #toVersion(m: OldMachine): Promise<void> {
+		this.steps.begin(words.older, "unknown");
+		const path = await versionFor(m, this.content);
+		if (!path) return this.fail({ code: navigator.onLine ? "release-old" : "content-offline", detail: `no version of the page for machine ${m.id}: protocol ${m.protocol}, release ${m.release}` });
+		location.replace(new URL(`${path}?m=${m.id}`, this.page));
 	}
 
 	/** Take a machine for this tab, and start it. */
 	async open(record: MachineRecord): Promise<void> {
 		this.record = record;
-		this.claim = await Claim.take(lockName(record.id), this.leave, this.lost);
-		if (!this.claim) return show("other");
+		this.claim = await Claim.take(lockName(record.id), this.leave, this.lost).catch((e) => {
+			if (e instanceof KeptError) return null;
+			throw e;
+		});
 		await this.start();
 	}
 
-	/** Another tab asked for the machine. */
-	readonly leave = async () => {
+	/** Another tab asked for the machine. If it cannot be saved, it stays here, and this rejects. */
+	readonly leave = async (lose: boolean) => {
 		cover(words.saving);
-		await this.session?.leave();
+		try {
+			await this.session?.leave(lose);
+		} catch (e) {
+			cover("");
+			notice("leave", `${words.staysHere} ${words.codes[faultOf(e).code] ?? ""}`);
+			throw e;
+		}
+		// The files that are being deleted: the lock stays until they are gone.
+		await this.busy.catch(() => {});
 		this.#gone();
 	};
 
 	/** Another tab took the machine, because this one did not answer. */
 	readonly lost = () => {
-		this.session?.end();
+		void this.session?.end();
 		this.#gone();
 	};
+
+	/** The machine is in another tab. `kept`: that tab keeps it, because it cannot save it or does not answer. */
+	#other(kept: KeptError | null = null): void {
+		const why = kept?.code ? `${words.staysThere} ${words.codes[kept.code] ?? ""}` : words.noAnswer;
+		el("other-why").textContent = kept ? `${why} ${words.takeLoses}` : "";
+		el("take-lose").hidden = !kept;
+		show("other");
+	}
 
 	#gone(): void {
 		this.session = null;
 		this.claim = null;
 		cover("");
 		dropNotice();
-		show("other");
+		this.#other();
 	}
 
-	async takeOver(): Promise<void> {
+	/** Get the machine from another tab. `lose`: also when that tab cannot save its programs. */
+	async takeOver(lose = false): Promise<void> {
 		if (!this.record) return location.reload();
 		this.steps.begin(words.moves, "unknown");
-		this.claim = await Claim.takeOver(lockName(this.record.id), this.leave, this.lost);
-		// The other tab may have erased it, or changed its record.
-		const now = await this.machines.get(this.record.id);
-		if (now?.state !== "ready") return location.reload();
-		this.record = now;
+		try {
+			this.claim = await Claim.takeOver(lockName(this.record.id), this.leave, this.lost, lose);
+		} catch (e) {
+			if (e instanceof KeptError) return this.#other(e);
+			throw e;
+		}
 		await this.start();
 	}
 
-	/** Show another machine, whose files are ready. `then` runs when it has reached its prompt. */
-	async show(o: { id: string; claim: Claim | null; title: string; then: () => Promise<void> }): Promise<void> {
-		this.record = await this.machines.get(o.id);
-		this.claim = o.claim;
-		this.screen?.clear();
-		this.#then = o.then;
-		this.steps.begin(o.title, "unknown");
-		await this.start(false, false);
+	/** The address can name a machine that is not the one of this tab any more. */
+	#address(): void {
+		if (new URLSearchParams(location.search).has("m")) history.replaceState(null, "", this.page);
 	}
 
 	/** Make a new machine and start it. */
@@ -171,22 +228,40 @@ export class App {
 		try {
 			const release = this.newest ??= await this.content.release(this.site.release), id = newId();
 			this.claim = await Claim.take(lockName(id), this.leave, this.lost);
-			this.record = await this.machines.create({ id, release, system: this.menu.system ?? release.system });
+			this.#address();
+			this.record = await this.content.hold(() => this.machines.create({ id, release, system: this.menu.system ?? release.system }));
 			await this.start(true);
 		} catch (e) {
 			this.fail(faultOf(e));
 		}
 	}
 
-	/** Start or go on. The page has the claim. */
-	async start(fresh = false, title = true): Promise<void> {
-		this.session?.end();
-		if (!fresh && title) this.steps.begin(words.starts, "unknown");
-		const record = this.record!, release = await this.machines.release(record.id);
-		if (!release) return this.fail({ code: "content-missing", detail: `machine ${record.id} has no release` });
+	/** Start or go on. Only the tab that has the machine can do it. */
+	async start(fresh = false): Promise<void> {
+		await this.session?.end();
+		const { claim } = this, { id } = this.record!;
+		if (!claim?.held) {
+			this.claim = null;
+			return this.#other();
+		}
+		if (!fresh) this.steps.begin(words.starts, "unknown");
+		const has = await (async () => (fresh || await this.machines.enter(id)) && this.machines.startWith(id, (d) => this.content.release(d)))().catch((e) => {
+			if (this.claim === claim) throw e;
+		});
+		// Another tab took the machine in the meantime.
+		if (this.claim !== claim) return;
+		// It was erased before this tab got it.
+		if (!has) return location.reload();
+		const { record, release } = has;
+		this.record = record;
+		if (!runsHere(release, record.system)) {
+			claim.release();
+			this.claim = null;
+			return this.#toVersion({ id, used: record.used, protocol: release.systems[record.system]?.protocol ?? 0, release: record.release });
+		}
 		const s = this.session = new Session({
 			host: pageHost(), machines: this.machines, content: this.content, record, release, newest: this.newest, fresh, config: this.config,
-			page: this.page, base: this.base, relay: this.relay, open: (o) => Machine.open(o), machine: this.hooks.machine, extra: this.hooks.extra, ...this.hooks.session,
+			page: this.page, base: this.base, relay: this.relay, open: (o) => Machine.open(o), pageState: () => this.screen?.save() ?? "", machine: this.hooks.machine, extra: this.hooks.extra, ...this.hooks.session,
 		});
 		this.#listen(s);
 		await s.start();
@@ -209,19 +284,27 @@ export class App {
 	/** The machine has reached its prompt: keep what a start without internet needs, and drop what nobody needs. */
 	async #settle(s: Session, record: MachineRecord): Promise<void> {
 		this.record = record;
-		const { release, system } = s, then = this.#then;
-		this.#then = null;
-		await then?.().catch((e) => this.note(`the old machine stays: ${faultOf(e).detail}`));
+		const { release, system } = s;
 		try {
-			for (const d of [system.kernel, system.runtime, ...system.packs]) await this.content.keep(part(release, d));
-			const needed = await this.machines.needs();
-			if (this.newest) for (const d of [this.site.release, ...Object.keys(this.newest.parts)]) needed.add(d);
-			// Without the release of the site nobody knows what the page still needs.
-			const gone = this.newest ? await this.content.collect(needed) : [];
-			this.note(`the parts for a start without internet are kept${gone.length ? `; ${gone.length} old ones are gone` : ""}`);
+			// One after the other: each is a whole file in memory for some time.
+			const bad: string[] = [];
+			for (const d of [system.kernel, system.runtime, ...system.packs]) await this.content.keep(part(release, d)).catch((e) => {
+				bad.push(d);
+				this.note(`a part is not kept: ${faultOf(e).code}: ${faultOf(e).detail}`);
+			});
+			// Without a pack Linux is only slower.
+			this.kept = ![system.kernel, system.runtime].some((d) => bad.includes(d));
+			const gone = await this.clean();
+			this.note(`the parts for a start without internet are ${this.kept ? "" : "not "}kept${gone?.length ? `; ${gone.length} old ones are gone` : ""}`);
 		} catch (e) {
 			this.note(`the parts are not kept: ${faultOf(e).code}: ${faultOf(e).detail}`);
 		}
+	}
+
+	/** Remove the content that no machine and no page needs, also that of older versions. Null: not now. Another tab uses the content, or nobody knows what the page needs, because the release of the site is not here. */
+	async clean(): Promise<string[] | null> {
+		setNote("oldGone", await dropOldContent(await root(), getNote("oldGone")));
+		return this.newest ? await this.content.collect(async () => new Set([...await this.machines.needs(), this.site.release, ...names(this.newest)])) : null;
 	}
 
 	#terminal(): Screen {
@@ -245,13 +328,11 @@ export class App {
 		on<{ done: number; all: number }>("progress", (p) => this.steps.progress(p.done, p.all));
 		on<Uint8Array>("output", (d) => this.#terminal().write(d));
 		on<string>("log", (l) => this.note(l));
-		on<MachineStats>("stats", (x) => this.status.machine(x, s.givenBack));
+		on<MachineStats>("stats", (x) => this.status.machine(x, s.givenBack, this.kept));
 		on<NetReport>("net", (r) => this.#net(r));
 		on<string>("state", (x) => this.#state(s, x));
 		on<MachineRecord>("proven", (r) => void this.#settle(s, r));
-		on<(p: Promise<unknown>) => void>("save", (add) => add(this.machines.keepScreen(s.record.id, this.screen?.save() ?? "")));
 		on<Code>("off", (code) => {
-			void this.machines.keepScreen(s.record.id, "").catch(() => {});
 			this.screen?.clear();
 			if (code === "guest-ended") return this.menu.off(words.off);
 			notice("again", code === "guest-fault" ? words.fault : words.restart);
@@ -260,18 +341,24 @@ export class App {
 		on<Fault>("fail", (f) => this.fail(f));
 	}
 
-	async #ready(s: Session): Promise<void> {
+	#ready(s: Session): void {
 		const t = this.#terminal();
 		this.desktop.reset();
 		show("machine");
 		t.fit();
-		if (s.how === "resumed") t.write(await this.machines.screen(s.record.id).catch(() => ""));
+		const { page } = s.machine?.report ?? {};
+		if (s.how === "resumed" && page) {
+			t.write(page.text);
+			t.write(base64Bytes(page.tail));
+		}
 		s.machine?.resize(t.size.cols, t.size.rows);
 		t.focus();
 		this.menu.watch(s);
+		const { visits: v } = s.record;
+		this.note(`${v.resumed} of ${v.resumed + v.started} visits before went on from the saved memory`);
 		this.note(`${s.how}${s.why ? ` (${s.why.code} ${s.why.detail})` : ""} in ${Math.round(s.readyMs)} ms`);
 		// The saved machine did not match: say why its programs are gone.
-		if (s.how === "booted" && s.why && !["snapshot-none", "snapshot-unwanted"].includes(s.why.code)) notice("cold", words.cold);
+		if (s.how === "booted" && s.why && !["snapshot-none", "snapshot-unwanted"].includes(s.why.code)) notice("cold", ["snapshot-other-kernel", "snapshot-other-abi"].includes(s.why.code) ? words.newVersion : words.cold);
 	}
 
 	#state(s: Session, x: string): void {
@@ -294,8 +381,11 @@ export class App {
 		notice("relay", refusedText(x.host, x.port), [{ text: words.setRelay, run: () => this.menu.do("relay") }]);
 	}
 
-	fail(f: Fault): void {
+	/** `broken`: the machine that cannot be opened, if it is not the one of this tab. */
+	fail(f: Fault, broken: string | null = null): void {
+		this.broken = broken;
 		this.note(`${f.code}: ${f.detail}`);
+		el("problem-open").hidden = !["content-missing", "content-offline", "machine-gone", "disk-none", "release-old"].includes(f.code);
 		el("problem-erase").hidden = !["disk-damaged", "disk-other", "disk-none"].includes(f.code);
 		showProblems(words.failed, [{ id: f.code, stops: true, text: say(f.code, navigator.onLine), steps: [] }, ...this.#warnings.filter((w) => w.id === "low")], this.log.join("\n"));
 	}
@@ -303,14 +393,27 @@ export class App {
 
 const app = new App();
 (globalThis as { bunix?: App }).bunix = app;
-el("start").onclick = () => void app.first();
-el("on").onclick = () => void app.start();
-el("take").onclick = () => void app.takeOver();
+const run = (work: Promise<void>) => void work.catch((e) => app.fail(faultOf(e)));
+el("start").onclick = () => run(app.first());
+el("on").onclick = () => run(app.start());
+el("take").onclick = () => run(app.takeOver());
+el("take-lose").onclick = () => run(app.takeOver(true));
 el("cover").onclick = () => {
 	void app.session?.wake();
 	app.screen?.focus();
 };
-el("again").onclick = () => (app.claim && app.record?.state === "ready" ? void app.start() : location.reload());
+el("again").onclick = () => (app.claim && app.record?.state === "ready" ? run(app.start()) : location.assign(app.page));
+// The tab closes, or the page loads again. The machine is saved here, and the next visit goes on at this moment. A
+// browser waits about 1 s for the first event and 0.5 s for the second one.
+addEventListener("beforeunload", () => {
+	const s = app.session;
+	if (s?.saveNow(900) === undefined) return;
+	// Another tab of the window asked a question, and the user stays.
+	setTimeout(() => s.machine?.goOn(), 1500);
+});
+addEventListener("pagehide", () => app.session?.saveNow(450));
+// The browser kept the page, and the user comes back to it.
+addEventListener("pageshow", (e) => { if (e.persisted) app.session?.machine?.goOn(); });
 app.load().catch((e: Error) => {
 	app.note(e.stack ?? String(e));
 	app.fail(faultOf(e));

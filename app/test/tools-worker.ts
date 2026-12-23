@@ -6,6 +6,7 @@ import { openDisk } from "../../disk/src/home.ts";
 import { exportDisk } from "../../disk/src/image.ts";
 import { diskHome } from "../../disk/src/place.ts";
 import { opfsDir, openWait, storageRoot } from "../../mem/src/files.ts";
+import { FILES } from "../../mem/src/snapfile.ts";
 import { BUCKET } from "../src/content.ts";
 import { diskRef, Machines, ramPath } from "../src/machines.ts";
 
@@ -22,14 +23,14 @@ const root = async () => await storageRoot(BUCKET) as unknown as FileSystemDirec
 
 /** Remove all machines. */
 async function remove(): Promise<void> {
-	await (await root()).removeEntry("machines", { recursive: true }).catch((e) => { if ((e as Error).name !== "NotFoundError") throw e; });
+	await (await root()).removeEntry("machines-2", { recursive: true }).catch((e) => { if ((e as Error).name !== "NotFoundError") throw e; });
 }
 
 /** Send the files of all machines. The server puts them together in this order. */
 async function dump(to: string): Promise<{ name: string; size: number }[]> {
 	const list = [];
 	for await (const [name, h] of files(await root())) {
-		if (!name.startsWith("machines/")) continue;
+		if (!name.startsWith("machines-2/")) continue;
 		const f = await h.getFile();
 		list.push({ name, size: f.size });
 		for (let i = 0; i < f.size; i += 4 << 20) await fetch(to, { method: "POST", body: await f.slice(i, i + (4 << 20)).arrayBuffer() });
@@ -70,12 +71,18 @@ async function run(op: string, to: string): Promise<unknown> {
 		return s;
 	}
 	if (op === "damage-snapshot") {
-		const f = await openWait(await opfsDir(ramPath((await id())!), BUCKET), "snapshot", 15_000), at = Math.floor(f.getSize() / 2), b = new Uint8Array(1);
-		f.read(b, { at });
-		b[0]! ^= 0x40;
-		f.write(b, { at });
-		f.flush();
-		f.close();
+		const dir = await opfsDir(ramPath((await id())!), BUCKET), at: number[] = [];
+		for (const n of FILES) {
+			const f = await openWait(dir, n, 15_000), size = f.getSize(), b = new Uint8Array(1);
+			if (size > 65536) {
+				at.push(Math.floor(size / 2));
+				f.read(b, { at: at.at(-1)! });
+				b[0]! ^= 0x40;
+				f.write(b, { at: at.at(-1)! });
+				f.flush();
+			}
+			f.close();
+		}
 		return at;
 	}
 	if (op === "remove") return remove();

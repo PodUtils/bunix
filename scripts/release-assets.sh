@@ -50,6 +50,8 @@ source_of() {
 
 sources() {
 	mkdir -p "$1"
+	# git writes the archive from another directory.
+	set -- "$(cd "$1" && pwd)"
 	source_of unkernel "$1"
 	source_of linux "$1"
 	names=$(node -p "Object.keys(JSON.parse(require('fs').readFileSync('inputs.lock.json', 'utf8')).release.files).filter((n) => n.startsWith('source-') || n.startsWith('config-') || n === 'SOURCES.md').join(' ')")

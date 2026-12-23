@@ -17,7 +17,6 @@ The Linux in the tab gets its raw connections through a relay. The file
 site/relay.json is not in this archive, because its token ends after three
 days. To make one, run in a checkout of the repository:
    node app/relay-file.ts site/relay.json
-and write { "relayFile": "relay.json" } into site/config.json.
 Without it, plain web names work, and other connections do not.
 
 Licences and the source of the kernel, the emulator and the Debian packages:

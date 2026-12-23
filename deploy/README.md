@@ -23,8 +23,8 @@ Chrome and Edge on Windows (`live.yml`).
   the build cuts large files in pieces of 1 MiB.
 * It answers a range with the whole file, so the page loads whole pieces.
 * The data of a user belongs to this address. It does not change.
-* A machine stays with its release. deploy/kept on the PC collects the content
-  of all releases, and each deployment has all of it. `--fresh` of
-  `deploy/deploy.mjs` drops the old ones: then an older machine must start
-  from what the browser kept.
+* A machine stays with its release. `releases.json` on the host lists all
+  releases that were up, and each deployment has the content of all of them,
+  from any PC. `--fresh` of `deploy/deploy.mjs` drops the old ones: then an
+  older machine must start from what the browser kept.
 * The credentials of Cloudflare are on the PC of the owner only.

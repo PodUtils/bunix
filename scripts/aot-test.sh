@@ -230,7 +230,7 @@ build_inputs() {
 	tar -xzf "$tmp/binaryen.tar.gz" -C "$tmp/binaryen" --strip-components=1
 	(
 		cd "$tree"
-		"$base/.work/zig/zig" build -Dkwemu-jit=true -Dkwemu-pack=true
+		"$base/.work/zig/zig" build pack-harness -j3 -Dkwemu-jit=true -Dkwemu-pack=true
 		LD_LIBRARY_PATH="$tmp/binaryen/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
 			"$tmp/binaryen/bin/wasm-opt" -g zig-out/bin/kwemu-harness-jit.wasm \
 			--enable-memory64 --enable-bulk-memory --enable-sign-ext \

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: 0BSD
-// The words of the wizard. Numbers come from the caller in display units.
+// All text of setup. Plain words: the reader has never used Linux. Each
+// Linux word is explained where it stands. Another language is another table
+// with the same names. The numbers come from the caller, already in words.
 
 import type { FeatureGroup } from "../release.ts";
 import type { Page } from "./frame.ts";
@@ -48,9 +50,12 @@ const EN = {
 		title: "Which Linux would you like?",
 		lead: "Different groups make their own versions of Linux. If you're unsure, choose the one marked \"Recommended\".",
 		size: (bytes: string) => `Download size: ${bytes}`,
+		/** The line that says who made what. */
+		/** Which project the packages are from. */
 		origin: (bytes: string, project: string) => (project ? `${bytes} to download. Software from ${project}.` : `${bytes} to download.`),
 		notMade: "The names and logos belong to these projects. They don't make or endorse bunix.",
 	},
+	/** For whom each system is. A system that is not here shows its title only. */
 	systems: {
 		debian: { title: "Debian", project: "the Debian project", line: "Reliable, and a good choice for anyone. It changes slowly, and most Linux guides online apply to it." },
 		ubuntu: { title: "Ubuntu", line: "Built on Debian, with newer programs. Many guides online are written for it.", project: "Ubuntu" },
@@ -78,6 +83,7 @@ const EN = {
 		chosen: (n: number, bytes: string) => (n ? `${n} selected, ${bytes} to download` : "Just the basic programs, which are always included."),
 	},
 	groups: { daily: "Everyday use", code: "Programming", server: "Servers" } satisfies Record<FeatureGroup, string>,
+	/** The features by their ids. `short` goes after "with". */
 	feature: {
 		desktop: { title: "Desktop", short: "a desktop", line: "Use a menu and a mouse pointer to work with programs in windows." },
 		browser: { title: "Web browser", short: "a web browser", line: "Browse the web with Firefox inside your Linux." },
@@ -161,6 +167,7 @@ const EN = {
 		loaded: (done: string, all: string, rate: string) => (rate ? `${done} of ${all}, ${rate} per second` : `${done} of ${all}`),
 		at: (what: string, n: number, all: number) => (all > 1 ? `${what} (${n} of ${all})` : what),
 	},
+	/** The states of a setup, as the user sees them. */
 	states: {
 		loading: "Download Linux",
 		starting: "Prepare Linux and start it for the first time",
@@ -238,14 +245,17 @@ const EN = {
 		missing: (what: string) => `Left out: ${what}. Your Linux works without it.`,
 		hintDesktop: "Open the desktop menu to see your programs. Your files are in the \"Home\" folder.",
 		hintText: "You can type commands now. Try typing date and pressing Enter to see the date and time.",
+		/** How a program is installed, by system. */
 		install: { debian: "sudo apt install", ubuntu: "sudo apt install", arch: "sudo pacman -S", alpine: "sudo apk add" } as Record<string, string>,
 		installHint: (command: string) => `To install a program, type ${command} followed by a space and the program's name.`,
 	},
 };
+/** The settings as the guest names them when it refuses one. */
 const SETTINGS: Record<string, string> = { host: "the name of your Linux", hosts: "the name of your Linux", name: "your name", zone: "the time zone", language: "the language", keyboard: "the keyboard layout", other: "one of your settings" };
 export type SetupWords = typeof EN;
 export const text: SetupWords = EN;
 
+/** A time in words. It never says more than it knows. */
 export function time(seconds: number): string {
 	if (seconds < 50) return "less than a minute";
 	const m = Math.round(seconds / 60);
@@ -256,9 +266,12 @@ export function time(seconds: number): string {
 	return h <= 1 ? "about an hour" : `about ${h} hours`;
 }
 
+/** The same words at the start of a line. */
 export const upper = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
+/** "a", "a and b", "a, b and c" */
 export const list = (all: string[]): string => (all.length < 2 ? all.join("") : `${all.slice(0, -1).join(", ")} and ${all.at(-1)}`);
 
 export const systemWords = (id: string, title: string): CardWords & { project: string } => Object.hasOwn(text.systems, id) ? text.systems[id]! : { title, line: "", project: title };
 export const featureWords = (id: string): CardWords & { short: string } => Object.hasOwn(text.feature, id) ? text.feature[id]! : { title: id, short: id, line: "" };
+/** What a recipe has, in a few words: "Debian with a desktop and a web browser". */
 export const recipeWords = (system: string, features: string[]): string => (features.length ? text.with(system, list(features.map((f) => featureWords(f).short))) : system);

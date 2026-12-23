@@ -1,6 +1,28 @@
 // SPDX-License-Identifier: 0BSD
-// Setup writes the next state only after the current work ends. The last
-// write makes the machine ready and removes the setup at the same time.
+// Where the setup of a machine is. It is in the record of the machine
+// (machines.ts), so a closed tab or a killed browser loses nothing: each
+// state can be entered again, and it does only what is missing.
+//
+//   chosen     the recipe and the plan are written. Nothing is loaded
+//   loading    the parts of the system come to the drive, chunk by chunk
+//   starting   the disk is made, Linux starts for the first time, and it gets
+//              its own identity
+//   settings   names, language, keyboard, time zone
+//   features   one feature after the other. `done` has those that are in
+//   packages   those that a setup file names, one after the other
+//   checking   Linux started once more, so that all settings hold, and what the
+//              user chose works: a file in the home, the packages, each feature
+//   commands   the shell lines of a setup file, one after the other
+//   saving     Linux is saved so that the next visit goes on from it
+//   reopening  the machine was closed, and it opens again as at a next visit.
+//              This is the last state in a record: one write then makes the
+//              machine ready and takes the setup out of it
+//   ready      never written. The machine is there for the user
+//
+// The recipe is what the user wants. The plan is what it means: the release
+// with the SHA-256 of each part is in release.json of the machine from the
+// first state on, and `versions` has the packages that the guest chose. So a
+// new release of the site changes nothing in a setup that has begun.
 
 import type { Recipe } from "./recipe.ts";
 

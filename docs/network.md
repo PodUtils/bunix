@@ -5,7 +5,16 @@
 
 Run `bunix-share ssh` in the Linux terminal. Keep the tab open. The command prints a share code. Anyone with the code can log in as you until the share ends. Run `bunix-share off` to close it.
 
-On the other PC, save `copy.py` and the host script from the same bunix release in one folder. Windows uses `ssh.ps1` with the Windows OpenSSH Client. Linux and macOS use `ssh.sh`, OpenSSH, Perl and OpenSSL. The checked copy command uses Python 3.8 or later with its standard library. The files are in [net/share](../net/share/).
+If your guest image lacks `bunix-share`, download it from the bunix site you use. For the standard site, run these commands in the guest. Keep this terminal so you can end the share with `"$share_dir/bunix-share" off`.
+
+```sh
+share_dir=$(mktemp -d)
+curl -fsSL https://bunix.ajam.dev/bunix-share -o "$share_dir/bunix-share" &&
+	chmod 700 "$share_dir/bunix-share" &&
+	"$share_dir/bunix-share" ssh
+```
+
+On the other PC, save `copy.py` and the host script from the same bunix release in one folder. Windows uses `ssh.ps1` with the Windows OpenSSH Client. Linux and macOS use `ssh.sh`, OpenSSH, Perl and OpenSSL. The checked copy command uses Python 3.8 or later with its standard library. [Get the host scripts](../net/share/)
 
 Run the command on the PC. It prompts for the share code with input hidden. Guest paths are relative to the Linux user's home unless they start with `/`. PC paths are relative to the current directory.
 

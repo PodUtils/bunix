@@ -196,7 +196,8 @@ const published: Published = { format: 1, releases: [name], builds: [build], ima
 writeFileSync(join(out, "releases.json"), `${JSON.stringify(published)}\n`);
 if (!existsSync(join(out, "config.json"))) writeFileSync(join(out, "config.json"), `${process.env.CONFIG ?? "{}"}\n`);
 const { buildSync } = createRequire(import.meta.url)(join(env("NODE_PATH_DIR"), "esbuild")) as { buildSync(o: object): void };
-const hashes = Object.fromEntries(scripts.map((f) => [base + f, sha256(readFileSync(join(work, "page", f)))]));
+// From the files as the site has them. The service worker takes no other bytes for this build (config.json and releases.json change without one).
+const hashes = Object.fromEntries(shell.filter((f) => !["config.json", "releases.json"].includes(f)).map((f) => [f, sha256(readFileSync(join(out, f === "./" ? "index.html" : f)))]));
 buildSync({
 	entryPoints: [join(here, "src/sw.ts")], bundle: true, format: "iife", minify: true, target: "chrome137", logLevel: "warning",
 	define: { SHELL: JSON.stringify(shell), BUILD: JSON.stringify(build), HASHES: JSON.stringify(hashes) }, outfile: join(out, "sw.js"),

@@ -1,43 +1,42 @@
 // SPDX-License-Identifier: 0BSD
-// The service worker keeps the page offline. On hosts without isolation
-// headers, its first navigation adds them.
+// Let the browser keep the active build until its last tab closes.
+// The first navigation through the worker also gets isolation headers.
 
 import { CodedError } from "../../mem/src/codes.ts";
-import { LOCKS } from "./machines.ts";
 import type { Menu } from "./menu.ts";
 
 const KEY = "bunix.isolate", OTHER = "bunix.build";
 /** The build of this script: it is in p/BUILD/. */
 const OWN = /\/p\/([0-9a-f]+)\//.exec(import.meta.url)?.[1];
 
-/** A navigation can use an active worker even if this document has no controller. */
-function installed(reg: ServiceWorkerRegistration, ms = 15_000): Promise<boolean> {
-	const w = reg.active ?? reg.waiting ?? reg.installing;
-	if (!w) return Promise.resolve(false);
+/** Include registration in the deadline. A late install can serve the next visit. */
+function installed(registration: Promise<ServiceWorkerRegistration>): Promise<boolean> {
 	return new Promise((resolve) => {
+		let worker: ServiceWorker | null = null, done = false;
 		const finish = (ok: boolean) => {
+			done = true;
 			clearTimeout(late);
-			w.removeEventListener("statechange", check);
+			worker?.removeEventListener("statechange", check);
 			resolve(ok);
 		};
 		const check = () => {
-			if (w.state === "activated") finish(true);
-			else if (w.state === "redundant") finish(false);
+			if (worker?.state === "activated") finish(true);
+			else if (worker?.state === "redundant") finish(false);
 		};
-		const late = setTimeout(finish, ms, false);
-		if (w.state === "activated") {
-			clearTimeout(late);
-			resolve(true);
-			return;
-		}
-		w.addEventListener("statechange", check);
-		check();
+		const late = setTimeout(finish, 8000, false);
+		void registration.then((reg) => {
+			if (done) return;
+			const w = reg.active ?? reg.waiting ?? reg.installing;
+			if (!w || w.state === "redundant") return finish(false);
+			if (w.state === "activated") return finish(true);
+			worker = w;
+			w.addEventListener("statechange", check);
+		}, () => finish(false));
 	});
 }
 
-/** Install the service worker. True: the page loads again, so do nothing more. `build`: that of site.json. */
+/** True if startup should stop for a reload. `build` comes from site.json. */
 export async function updatePage(build: string): Promise<boolean> {
-	// A deployment, or a new worker, came between this script and site.json. A page never works with the files of another build.
 	if (OWN && OWN !== build) {
 		if (sessionStorage.getItem(OTHER) === build) throw new CodedError("protocol", `the page is build ${OWN}, and the site is ${build}`);
 		sessionStorage.setItem(OTHER, build);
@@ -47,34 +46,24 @@ export async function updatePage(build: string): Promise<boolean> {
 	}
 	if (!("serviceWorker" in navigator) || !isSecureContext) return false;
 	try {
-		const reg = await navigator.serviceWorker.register("sw.js", { updateViaCache: "none" });
-		if (crossOriginIsolated) {
+		const sw = navigator.serviceWorker, reg = sw.register("sw.js", { updateViaCache: "none" });
+		if (crossOriginIsolated && sw.controller) {
+			void reg.catch(() => {});
 			sessionStorage.removeItem(KEY);
-			// A new version is ready, and no machine runs yet in this tab.
-			if (reg.waiting && navigator.serviceWorker.controller) return await change(reg.waiting);
 			return false;
 		}
-		if (sessionStorage.getItem(KEY) === build || !(await installed(reg))) return false;
-		// Count the reload only once it can use the worker. A failed install can be retried.
+		if (sessionStorage.getItem(KEY) === build) {
+			void reg.catch(() => {});
+			return false;
+		}
+		if (!(await installed(reg))) return false;
+		// No machine has started. A fresh navigation can use the active worker.
 		sessionStorage.setItem(KEY, build);
 		location.reload();
 		return true;
 	} catch {
 		return false;
 	}
-}
-
-/** Let the waiting version take over, if no other tab has the machine. */
-async function change(w: ServiceWorker): Promise<boolean> {
-	const free = await navigator.locks.query().then((q) => !q.held?.some((l) => l.name?.startsWith(LOCKS)));
-	if (!free) return false;
-	const changed = new Promise<boolean>((r) => {
-		navigator.serviceWorker.addEventListener("controllerchange", () => r(true), { once: true });
-		setTimeout(() => r(false), 5000);
-	});
-	w.postMessage("take-over");
-	if (await changed) location.reload();
-	return changed;
 }
 
 export function watchInstall(menu: Menu, done: () => unknown): void {

@@ -35,9 +35,11 @@ export class SegDevice {
 	#requests = 0;
 	#seen = 0;
 	#closed = false;
+	#onEnd: () => void;
 
-	constructor(disk: SegDisk) {
+	constructor(disk: SegDisk, onEnd: () => void = () => {}) {
 		this.disk = disk;
+		this.#onEnd = onEnd;
 		this.#plan(IDLE);
 	}
 
@@ -153,6 +155,7 @@ export class SegDevice {
 	}
 
 	#end(): void {
+		if (!this.#closed) this.#onEnd();
 		this.#closed = true;
 		if (this.#timer) clearTimeout(this.#timer);
 		this.#timer = null;

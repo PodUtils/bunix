@@ -2,7 +2,7 @@
 // The test server: it gives the sources to the browser without a build step,
 // and it calls a handler for the messages of a page.
 
-import { readFile } from "node:fs/promises";
+import { open, readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { stripTypeScriptTypes } from "node:module";
 import { join, normalize } from "node:path";
@@ -10,8 +10,23 @@ import { join, normalize } from "node:path";
 const ROOT = join(import.meta.dirname, "../..");
 const TYPES: Record<string, string> = { ".ts": "text/javascript", ".js": "text/javascript", ".html": "text/html", ".json": "application/json", ".wasm": "application/wasm" };
 
-/** Handle a message; the result becomes JSON. */
+/** Handle a message; the result becomes JSON, or it goes as it is if it is a Buffer. */
 export type Handler = (path: string, query: URLSearchParams, body: Buffer) => unknown;
+
+/** A part of a large file. */
+export async function part(file: string, at: number, n: number): Promise<Buffer> {
+	const f = await open(file), b = Buffer.allocUnsafe(n);
+	try {
+		for (let k = 0; k < n;) {
+			const { bytesRead } = await f.read(b, k, n - k, at + k);
+			if (!bytesRead) throw new Error(`${file} is too short`);
+			k += bytesRead;
+		}
+		return b;
+	} finally {
+		await f.close();
+	}
+}
 
 async function bodyOf(q: IncomingMessage): Promise<Buffer> {
 	const parts: Buffer[] = [];
@@ -35,14 +50,14 @@ export async function serve(handler: Handler): Promise<{ server: Server; origin:
 			a.setHeader("Cache-Control", "no-store");
 			if (url.pathname.startsWith("/api/")) {
 				const r = await handler(url.pathname.slice(5), url.searchParams, await bodyOf(q));
-				a.setHeader("Content-Type", "application/json");
-				a.end(JSON.stringify(r ?? null));
+				a.setHeader("Content-Type", Buffer.isBuffer(r) ? "application/octet-stream" : "application/json");
+				a.end(Buffer.isBuffer(r) ? r : JSON.stringify(r ?? null));
 				return;
 			}
 			if (url.pathname === "/page") {
 				a.setHeader("Content-Type", "text/html");
 				a.end(`<!doctype html><title>test</title><script type="module">
-const w = new Worker("/test/browser/" + new URLSearchParams(location.search).get("worker") + location.search, { type: "module" });
+const w = new Worker("/" + new URLSearchParams(location.search).get("worker") + location.search, { type: "module" });
 w.onerror = (e) => fetch("/api/error" + location.search, { method: "POST", body: String(e.message) });
 </script>`);
 				return;

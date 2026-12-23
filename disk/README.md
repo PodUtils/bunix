@@ -1,0 +1,134 @@
+# disk/: a persistent disk in a browser
+
+A block device for a Linux guest in a browser tab. The data is in the
+origin private file system (OPFS) of the browser, or in a directory of plain
+files. TypeScript without dependencies; the codec is a small wasm module
+with its C source in this directory.
+
+* The disk is thin. It takes space only for blocks with data, and it gives
+  space back after a discard of the guest.
+* The data is compressed (LZ4) and each record has a checksum (XXH32).
+* Each flush that completed survives the end of the tab, of the browser and
+  of the power.
+* A full host never gives the guest an I/O error. The writes wait, and the
+  page gets a report.
+* The memory for the map is about 128 KiB for each GiB of data.
+
+## Use
+
+With unkernel, the worker entry of the kernel adds the device kind:
+
+```ts
+import { seglogDisk } from "disk/src/unkernel.ts";
+serveKernel(port, { devices: extendDevices(webDevices, { disks: { seglog: seglogDisk } }), ... });
+```
+
+The page then asks for the disk with a plain object, and it controls the
+disk through a channel:
+
+```ts
+createKernel({ worker: true, disks: [{ kind: "seglog", path: "podos/main", size: 64 * 2 ** 30 }] });
+
+const disk = new DiskControl("podos/main");
+disk.onReport = (r) => { /* space: ok, low, stalled; error; progress of an export */ };
+await disk.export(await showSaveFilePicker());   // while the guest runs
+await disk.retry();                              // the user made space on the host
+```
+
+A page must ask for `navigator.storage.persist()`. Without it, the browser
+can remove the data of the site when the host has little space.
+
+| File | Contents |
+|---|---|
+| `src/disk.ts` | `SegDisk`: open, format, read, write, discard, flush |
+| `src/device.ts` | `SegDevice`: the `BlockDevice` of unkernel, and when to do the housekeeping |
+| `src/unkernel.ts`, `src/control.ts` | the device kind, and the channel to the page |
+| `src/image.ts` | export and import as a stream |
+| `src/backend.ts` | the interface of a host: seven calls for a file, six for a directory |
+| `src/opfs.ts`, `src/node-files.ts` | the two hosts |
+| `src/log.ts`, `src/map.ts`, `src/read.ts`, `src/io.ts` | the log, the map, the readers, the requests |
+| `src/ckpt.ts`, `src/recover.ts` | checkpoints and recovery |
+| `src/segments.ts`, `src/collect.ts`, `src/keeper.ts` | the files, the collector, the housekeeping |
+| `codec/` | LZ4 and XXH32 in C; `sh codec/build.sh` makes `src/codec-wasm.ts` |
+
+## Format
+
+A disk is one directory with these files:
+
+| File | Contents |
+|---|---|
+| `super` | two slots of 4096 bytes with JSON and a checksum: size, segment size, uid, write generation |
+| `ckpt-a`, `ckpt-b` | the newest two checkpoints |
+| `reserve` | space for a full host (see below) |
+| `seg-0000` ... | segments of up to 32 MiB with records; at most 8192 |
+
+**Records.** The disk is divided into clusters of 64 KiB (16 blocks). A
+record has the data of one cluster, or of a part of it, as one LZ4 block. It
+starts at a multiple of 64 bytes and has a header of 32 bytes (`format.ts`):
+checksum, type, epoch, sequence number, and a mask of the blocks. Blocks that
+contain only zeros are not stored: a second mask says that they are empty.
+The other types are TRIM (a range of blocks becomes empty), LINK (the next
+segment of the log) and EPOCH (a new session).
+
+**The log.** All records of the guest go to one segment, the head, until it
+is full. Then a LINK record names the next one. A guest flush thus writes one
+file and flushes one file, whatever blocks the guest changed.
+
+**The map** says where the newest data of each cluster is. It is in memory
+only: 8 bytes for each cluster, and 12 bytes for each record of a cluster
+with more than one. A checkpoint is a compressed copy of it.
+
+**The collector** copies the live data out of segments with much garbage. It
+writes to its own segment, the cold head, which is not a part of the log. It
+also joins clusters whose data is in many small records.
+
+## Why a crash loses nothing
+
+1. *A flush covers all writes before it.* It writes the buffer of the log to
+   the head and flushes each file with new log data. Only then it completes.
+2. *Recovery finds these writes.* It loads the newest correct checkpoint, and
+   replays the log from the place that the checkpoint names. A record counts
+   only if its checksum, its sequence number and its epoch are correct. The
+   first record that is not correct is the end of the log. All flushed
+   records are before it, because the log has no gaps.
+3. *Old records never come back.* The content after the end of the log can be
+   from a session that the crash made void. Each session has a random epoch,
+   and its first record names the epoch before it. So a record of a void
+   session never continues a different session. A counter would not be
+   sufficient, because two sessions after the same crash would get the same
+   number.
+4. *One correct checkpoint is always there.* The two files are used in turn.
+   Before the disk writes over the older one, it flushes the newer one. The
+   checksum of a checkpoint covers all of its parts.
+5. *A segment becomes empty only when nothing needs it.* Copies of the
+   collector count only from the next checkpoint. The source is emptied when
+   neither of the two checkpoints refers to it.
+6. *Files keep their names.* Chromium writes the names of OPFS files without
+   a sync, so a power cut can remove a file whose data is durable. The disk
+   makes its files in advance, in groups, and makes their names durable
+   before it writes to them (`opfs.ts`). It never removes or renames a file.
+
+The disk promises more than a hard disk does: after a crash the content is
+the one after some point in the order of the writes, and that point is not
+before the last completed flush.
+
+## A full host
+
+`reserve` takes space of 2.25 segments. When the host is full, the guest can
+use one part of it, and the page gets the report `low`. The rest is only for
+the disk: it needs space to write the end of the log and a checkpoint before
+it can give garbage back. If nothing more can be given back, the page gets
+`stalled`, and the writes of the guest wait. The disk tries again each second,
+and at once after `retry()`. Reads continue to work.
+
+## Limits
+
+* One tab at a time can open a disk (`DiskInUseError`).
+* The largest disk has 8192 segments of 32 MiB: 256 GiB of compressed data.
+* The browser must have `FileSystemSyncAccessHandle` (Chromium, in a
+  dedicated worker). The second handle for flushes needs the mode
+  `readwrite-unsafe`; without it, a flush stops the thread of the disk.
+* An error of the medium that is not a full host stops all writes. The data
+  that is already durable stays readable.
+* If both checkpoints are damaged, the disk does not open. There is no repair
+  program.

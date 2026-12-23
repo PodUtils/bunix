@@ -94,7 +94,7 @@ class Writer {
 
 const mix = (a: number, b: number): number => Math.imul(a ^ b, 0x9e3779b1) + (a >>> 15) >>> 0;
 
-/** Write checkpoint `id` and make it durable. The log must be in its files and durable. The result is the size. */
+/** Write checkpoint `id`, without a flush of its file. The log must be in its files and durable. The result is the size. */
 export function writeCkpt(s: Store, f: SyncFile, id: number): number {
 	const { c, segs, map } = s, dv = c.dv, w = new Writer(s, f, id), refs = newRefs();
 	for (let i = 0; i < segs.count; i++) {
@@ -125,11 +125,9 @@ export function writeCkpt(s: Store, f: SyncFile, id: number): number {
 	dv.setUint32(p, c.hash(p + 4, HEAD_USED - 4, s.seed), true);
 	writeFully(f, c.u8.subarray(p, p + HEAD), 0);
 	if (f.getSize() > w.at + 1048576) f.truncate(w.at);
-	f.flush();
 	s.stats.checkpoints++;
 	s.stats.ckptBytes += w.at;
 	s.stats.fileBytes += w.at;
-	s.stats.fileFlushes++;
 	return w.at;
 }
 

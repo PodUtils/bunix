@@ -41,7 +41,7 @@ const { server, origin } = await serve((path, query, body) => {
 /** What to put into the write log for each message of a session. */
 const marks = new Map<string, (path: string, query: URLSearchParams) => void>();
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const page = (id: string) => `${origin}/page?worker=crash-worker.ts&id=${id}`;
+const page = (id: string) => `${origin}/page?worker=test/browser/crash-worker.ts&id=${id}`;
 
 // --- the two hosts ----------------------------------------------------------------
 

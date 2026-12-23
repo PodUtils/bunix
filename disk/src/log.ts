@@ -259,13 +259,29 @@ export class Store {
 
 	/** The same without a wait for the medium on this thread. The result is null if it is already complete. */
 	flushLogLater(): Promise<unknown> | null {
-		const { dirty, flushing } = this.segs;
 		this.drain(this.log);
-		const waits: Promise<unknown>[] = [];
-		for (const s of dirty) {
+		const waits = this.#flushLater(this.segs.dirty);
+		// The writes of a flush before this one are also before this one.
+		if (this.#later) waits.push(this.#later);
+		if (!waits.length) return null;
+		const all: Promise<unknown> = this.#later = Promise.all(waits).then(() => { if (this.#later === all) this.#later = null; });
+		return all;
+	}
+
+	/** Flush the log and the copies on a different thread, so that flushLog() and flushCold() have little to do after it. */
+	flushAllLater(): Promise<unknown> | null {
+		this.drain(this.cold);
+		const waits = this.#flushLater(this.segs.coldDirty), log = this.flushLogLater();
+		if (log) waits.push(log);
+		return waits.length ? Promise.all(waits) : null;
+	}
+
+	#flushLater(set: Set<number>): Promise<unknown>[] {
+		const { flushing } = this.segs, waits: Promise<unknown>[] = [];
+		for (const s of set) {
 			const f = this.segs.get(s)!;
 			this.stats.fileFlushes++;
-			dirty.delete(s);
+			set.delete(s);
 			if (!f.flushLater) {
 				f.flush();
 				continue;
@@ -277,11 +293,7 @@ export class Store {
 				else flushing.delete(s);
 			}));
 		}
-		// The writes of a flush before this one are also before this one.
-		if (this.#later) waits.push(this.#later);
-		if (!waits.length) return null;
-		const all: Promise<unknown> = this.#later = Promise.all(waits).then(() => { if (this.#later === all) this.#later = null; });
-		return all;
+		return waits;
 	}
 
 	/** The same for the copies of the collector. */

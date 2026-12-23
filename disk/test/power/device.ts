@@ -11,7 +11,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, closeSync, existsSync, ftruncateSync, mkdirSync, openSync, readFileSync, readSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 
-const FLUSH = 1, FUA = 2, DISCARD = 4, MARK = 8;
+export const FLUSH = 1, FUA = 2, DISCARD = 4, MARK = 8;
 const MAGIC = 0x6a736677736872n;
 
 export const sudo = (...args: string[]): string => execFileSync("sudo", ["-n", ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -94,13 +94,15 @@ export class Recorder {
 		return dev;
 	}
 
-	start(): void {
-		const data = this.#loop(this.#file("data.img", this.bytes)), log = this.#loop(this.#file("log.img", 16 * 2 ** 30));
-		sudo("dmsetup", "create", this.name, "--table", `0 ${this.bytes / 512} log-writes ${data} ${log}`);
+	/** Make the device and mount a new ext4 with these options. With `delay` (ms for a read, a write, a flush) it is a slow device without a log. */
+	start(mountOptions = "defaults", delay?: number[]): void {
+		const data = this.#loop(this.#file("data.img", this.bytes)), sectors = `0 ${this.bytes / 512}`;
+		const table = delay ? `${sectors} delay ${delay.map((ms) => `${data} 0 ${ms}`).join(" ")}` : `${sectors} log-writes ${data} ${this.#loop(this.#file("log.img", 16 * 2 ** 30))}`;
+		sudo("dmsetup", "create", this.name, "--table", table);
 		this.made.add("dmsetup", "remove", this.name);
 		const dev = `/dev/mapper/${this.name}`;
 		sudo("mkfs.ext4", "-q", "-E", "nodiscard,lazy_itable_init=0,lazy_journal_init=0", "-O", "^metadata_csum_seed", dev);
-		sudo("mount", dev, this.mountPoint);
+		sudo("mount", "-o", mountOptions, dev, this.mountPoint);
 		this.made.add("umount", this.mountPoint);
 		sudo("chown", `${process.getuid!()}`, this.mountPoint);
 		this.#mapped = 1;
@@ -150,10 +152,16 @@ export class WriteLog {
 		}
 	}
 
-	#apply(fd: number, e: Entry, r: (() => number) | null, part: number): void {
-		if (e.flags & (DISCARD | MARK) || !e.count) return;
+	/** The data of an entry. */
+	data(e: Entry): Buffer {
 		const b = Buffer.alloc(e.count * 512);
 		readSync(this.#log, b, 0, b.length, e.at);
+		return b;
+	}
+
+	#apply(fd: number, e: Entry, r: (() => number) | null, part: number): void {
+		if (e.flags & (DISCARD | MARK) || !e.count) return;
+		const b = this.data(e);
 		if (!r) {
 			writeSync(fd, b, 0, b.length, e.sector * 512);
 			return;

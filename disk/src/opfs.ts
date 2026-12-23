@@ -3,6 +3,7 @@
 // Synchronous access handles exist only in a dedicated worker.
 
 import { DiskInUseError, errorName, type Backend, type SyncFile } from "./backend.ts";
+import { flushWorker } from "./flush-worker.ts";
 import { Flusher } from "./flusher.ts";
 import { SUPER } from "./format.ts";
 
@@ -111,16 +112,13 @@ async function churn(dir: FileSystemDirectoryHandle): Promise<void> {
 export interface OpfsOptions {
 	/** False: do not make names durable (for a test that shows the fault). */
 	syncNames?: boolean;
-	/** Makes the worker of flush-worker.ts. Without it, a flush stops this thread until it is complete. */
-	flushWorker?: () => Worker;
+	/** False: a flush stops this thread until it is complete (flush-worker.ts). */
+	flushWorker?: boolean;
 }
-
-/** For OpfsOptions, when the sources are served as modules. A bundler needs its own form of this. */
-export const flushWorker = (): Worker => new Worker(new URL("./flush-worker.ts", import.meta.url), { type: "module" });
 
 /** A Backend on a directory of the origin private file system. */
 export function opfsFiles(dir: FileSystemDirectoryHandle, o: OpfsOptions = {}): Backend {
-	const flusher = o.flushWorker ? new Flusher(o.flushWorker()) : null;
+	const flusher = o.flushWorker !== false ? new Flusher(flushWorker()) : null;
 	return {
 		async list() {
 			const names: string[] = [];

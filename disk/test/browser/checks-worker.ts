@@ -1,0 +1,197 @@
+// SPDX-License-Identifier: 0BSD
+// Checks of the OPFS back end in a real browser. checks.ts starts them, one
+// at a time, by the name in the address.
+
+import { DiskControl, ControlServer, type DiskReport } from "../../src/control.ts";
+import { SegDevice } from "../../src/device.ts";
+import { SegDisk } from "../../src/disk.ts";
+import { segName } from "../../src/format.ts";
+import { importDisk } from "../../src/image.ts";
+import { openFiles, opfsFiles, opfsPath } from "../../src/opfs.ts";
+import { seglogDisk } from "../../src/unkernel.ts";
+import { BLOCK, changesIn, dataOf } from "../history.ts";
+
+const MIB = 1048576;
+const post = async (path: string, body: BodyInit = ""): Promise<any> => (await fetch(`/api/${path}${location.search}`, { method: "POST", body })).json();
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const usage = async () => (await navigator.storage.estimate()).usage!;
+const gc = (globalThis as unknown as { gc?: () => void }).gc;
+
+function must(ok: unknown, why: string): asserts ok {
+	if (!ok) throw new Error(why);
+}
+
+async function within<T>(ms: number, what: string, p: Promise<T>): Promise<T> {
+	return Promise.race([p, sleep(ms).then(() => { throw new Error(`${what}: no result in ${ms} ms`); })]);
+}
+
+/** A change number whose data does not compress well, near n. */
+function dense(n: number): number {
+	let op = n * 1000 + 1;
+	while (Math.imul(op, 0x9e3779b1) >= 0) op++;
+	return op;
+}
+
+async function fresh(name: string, size: number, segment = MIB, o: object = {}): Promise<SegDisk> {
+	const d = await SegDisk.open(opfsFiles(await opfsPath(name)), { batch: 16, ...o });
+	await d.format({ size, segment });
+	return d;
+}
+
+async function fill(d: SegDisk, op: number, from: number, to: number): Promise<void> {
+	for (let b = from; b < to; b += 16) await d.write(b * BLOCK, [dataOf(op, b, 16)]);
+	await d.flush();
+}
+
+async function expect(d: SegDisk, op: number, from: number, to: number): Promise<void> {
+	const buf = new Uint8Array(16 * BLOCK);
+	for (let b = from; b < to; b += 16) {
+		await d.read(b * BLOCK, [buf]);
+		must(changesIn(buf, b).every((x) => x === op), `block ${b} does not have change ${op}`);
+	}
+}
+
+const settle = async (d: SegDisk) => { while (await d.maintain(true)); };
+
+const checks: Record<string, () => Promise<unknown>> = {
+	/** Chromium 159 never completes an open whose file handle was collected. */
+	async "open all files during garbage collection"() {
+		must(gc, "start the browser with --js-flags=--expose-gc");
+		const n = 512, d = await fresh("gc", 64 * MIB, MIB, { batch: n });
+		must(d.store.segs.count === n, `${d.store.segs.count} files`);
+		d.close();
+		must(openFiles() === 0, `${openFiles()} files stay open`);
+		let rounds = 0, stop = false;
+		const collect = (async () => {
+			while (!stop) {
+				gc();
+				rounds++;
+				await sleep(0);
+			}
+		})();
+		const be = opfsFiles(await opfsPath("gc")), t = performance.now();
+		const files = await within(30000, "open", Promise.all(Array.from({ length: n }, (_, i) => be.open(segName(i), false))));
+		stop = true;
+		await collect;
+		must(rounds > 2, `only ${rounds} collections`);
+		for (const f of files) f.close();
+		be.end?.();
+		return { files: n, collections: rounds, ms: Math.round(performance.now() - t) };
+	},
+
+	async "a flush runs on the other thread"() {
+		const d = await fresh("flush", 16 * MIB);
+		await d.write(0, [dataOf(1, 0, 16)]);
+		const p = d.flush();
+		must(p instanceof Promise, "the flush was on this thread");
+		await p;
+		await d.write(0, [dataOf(2, 0, 16)]);
+		// A second flush, a checkpoint and the end during a flush.
+		const a = d.flush(), b = d.flush();
+		await d.keeper.checkpoint();
+		await Promise.all([a, b]);
+		must(d.flush() === undefined, "nothing to flush");
+		must(d.store.log.file!.flushLater, "the browser refused the second handle");
+		await d.write(0, [dataOf(3, 0, 16)]);
+		const last = d.flush() as Promise<void>;
+		d.close();
+		await last.catch(() => {});
+		const again = await SegDisk.open(opfsFiles(await opfsPath("flush")));
+		await expect(again, 3, 0, 16);
+		again.close();
+	},
+
+	async "one owner"() {
+		const d = await fresh("owner", 16 * MIB), other = async () => SegDisk.open(opfsFiles(await opfsPath("owner")), { waitMs: 100 });
+		const e = await other().then(() => null, (x: Error) => x);
+		must(e?.name === "DiskInUseError", `the second open gave ${e}`);
+		d.close();
+		(await other()).close();
+	},
+
+	async "the space goes back to the browser"() {
+		const before = await usage(), d = await fresh("space", 256 * MIB, 4 * MIB), empty = await usage();
+		await fill(d, dense(1), 0, 64 * MIB / BLOCK);
+		const full = await usage();
+		await d.discard(0, 256 * MIB);
+		await d.flush();
+		await settle(d);
+		await sleep(500);
+		const after = await usage();
+		await d.stop();
+		must(full - empty > 25 * MIB, `usage grew only by ${full - empty}`);
+		must(after - empty <= 8 * MIB, `usage is ${after - empty} more than for an empty disk`);
+		return { emptyMiB: (empty - before) / MIB, fullMiB: (full - before) / MIB, afterMiB: (after - before) / MIB };
+	},
+
+	async "export and import through the page's channel"() {
+		const path = "podos/export", d = await seglogDisk({ kind: "seglog", path, size: 32 * MIB, segment: MIB }, { index: 0 }), page = new DiskControl(path);
+		const blocks = 8 * MIB / BLOCK, op = dense(3), reports: DiskReport[] = [];
+		page.onReport = (r) => reports.push(r);
+		await fill(d.disk, op, 0, blocks);
+		must((await page.info()).size === 32 * MIB, "info");
+		const root = await opfsPath("files");
+		const out: Record<string, number> = {};
+		for (const format of ["pack", "raw"] as const) {
+			const file = await root.getFileHandle(`image.${format}`, { create: true });
+			const done = page.export(file, format);
+			await fill(d.disk, op, 0, 64);
+			await done;
+			const image = await file.getFile(), e = await SegDisk.open(opfsFiles(await opfsPath("import")));
+			out[format] = image.size;
+			await importDisk(e, image.stream(), format === "raw" ? { size: image.size, segment: MIB } : { segment: MIB });
+			await expect(e, op, 0, blocks);
+			await expect(e, 0, blocks, 32 * MIB / BLOCK);
+			await e.stop();
+		}
+		must(reports.some((r) => r.type === "export" && r.done === r.all), "no report of the progress");
+		const missing = await page.export({ kind: "file" } as FileSystemFileHandle).then(() => null, (x: Error) => x);
+		must(missing, "an export to nothing did not fail");
+		page.close();
+		await d.stop();
+		return out;
+	},
+
+	/** The runner limits the quota of the origin, or the profile is on a small file system. */
+	async "a full host"() {
+		const events: string[] = [], server = new ControlServer("full"), d = await SegDisk.open(opfsFiles(await opfsPath("full")), {
+			batch: 16, onEvent: (e) => { events.push(e.type === "space" ? e.state : `${e.error}`); },
+		});
+		await d.format({ size: 1024 * MIB, segment: 4 * MIB });
+		const dev = new SegDevice(d, () => server.close());
+		await post("limit", String(await usage() + 60 * MIB));
+		const op = dense(5);
+		let b = 0, error: unknown = null, end = false;
+		const work = (async () => {
+			for (; b < 512 * MIB / BLOCK && !end; b += 16) {
+				await dev.write(b * BLOCK, [dataOf(op, b, 16)]);
+				if (b % 1024 === 0) await dev.flush();
+			}
+			await dev.flush();
+		})().catch((e) => { error = e; });
+		for (let i = 0; i < 600 && !events.includes("stalled") && !error; i++) await sleep(50);
+		must(!error, `the guest got an error: ${error}`);
+		must(events.join() === "low,stalled", `events: ${events}`);
+		const at = b;
+		await sleep(2500);
+		must(!error && b <= at + 16, "the write did not wait");
+		await expect(d, op, 0, 256);
+		end = true;
+		await post("free");
+		d.retry();
+		await within(20000, "the write after the stall", work);
+		must(!error, `after the stall: ${error}`);
+		await expect(d, op, 0, b);
+		await d.flush();
+		// The guest deletes half of its data: the disk takes its reserve again.
+		await dev.discard(0, b * BLOCK / 2 & -65536);
+		await dev.flush();
+		for (let i = 0; i < 100 && events.at(-1) !== "ok"; i++) await sleep(100);
+		must(events.at(-1) === "ok", `the last events: ${events}`);
+		await dev.stop();
+		return { stalledAtMiB: at * BLOCK / MIB, events };
+	},
+};
+
+const name = new URLSearchParams(location.search).get("check")!;
+checks[name]!().then((r) => post("pass", JSON.stringify(r ?? {})), (e) => post("fail", String((e as Error)?.stack ?? e)));

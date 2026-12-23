@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: 0BSD
+// Runs checks-worker.ts in a real Chromium, each check with its own profile.
+//
+//   CHROME=/path/to/chrome node disk/test/browser/checks.ts [--small] [NAME...]
+//
+// "a full host" runs with a limit from the browser; with --small it runs a
+// second time on a small file system that becomes full (Linux, sudo).
+
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { parseArgs } from "node:util";
+import { Recorder } from "../power/device.ts";
+import { Chrome } from "./chrome.ts";
+import { serve } from "./server.ts";
+
+const NAMES = [
+	"open all files during garbage collection", "a flush runs on the other thread", "one owner", "the space goes back to the browser",
+	"export and import through the page's channel", "a full host",
+];
+const { values: v, positionals } = parseArgs({ allowPositionals: true, options: { small: { type: "boolean" } } });
+
+let on: (path: string, body: string) => Promise<void> | void = () => {};
+const { server, origin } = await serve((path, _, body) => on(path, body.toString()));
+const root = mkdtempSync(join(tmpdir(), "web-disk-checks-"));
+let failed = 0;
+
+async function check(name: string, small: Recorder | null): Promise<void> {
+	const profile = join(small?.mountPoint ?? root, "profile"), url = `${origin}/page?worker=test/browser/checks-worker.ts&check=${encodeURIComponent(name)}`;
+	const t = performance.now(), b = new Chrome(profile, url, ["--js-flags=--expose-gc"]), filler = join(small?.mountPoint ?? root, "filler");
+	const r = await new Promise<string>((done) => {
+		const late = setTimeout(() => done("no answer in 90 s"), 90000);
+		on = async (path, body) => {
+			// The limit of the browser needs a connection that stays open; the second command of "free" removes it.
+			if (path === "limit" && !small) await b.command(url, "Storage.overrideQuotaForOrigin", { origin, quotaSize: Number(body) });
+			else if (path === "free" && small) rmSync(filler);
+			else if (path === "free") await b.command(url, "Storage.overrideQuotaForOrigin", { origin });
+			else if (path === "pass" || path === "fail" || path === "error") {
+				clearTimeout(late);
+				done(path === "pass" ? `ok ${body}` : body);
+			}
+		};
+	});
+	await b.kill();
+	rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
+	if (!r.startsWith("ok ")) failed++;
+	console.log(`${r.startsWith("ok ") ? "ok" : "FAILED"} ${name}${small ? " (small file system)" : ""}, ${Math.round(performance.now() - t)} ms: ${r.replace(/^ok /, "")}`);
+}
+
+for (const name of positionals.length ? positionals : NAMES) await check(name, null);
+if (v.small) {
+	const small = new Recorder(root, `small-${process.pid}`, 384 * 1048576);
+	try {
+		small.start("defaults", [0, 0, 0]);
+		writeFileSync(join(small.mountPoint, "filler"), new Uint8Array(160 * 1048576));
+		await check("a full host", small);
+	} finally {
+		small.end();
+	}
+}
+server.close();
+server.closeAllConnections();
+rmSync(root, { recursive: true, force: true });
+process.exitCode = failed ? 1 : 0;

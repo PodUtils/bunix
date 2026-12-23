@@ -58,6 +58,9 @@ export class Keeper {
 	#o: KeeperOptions;
 	/** Parts of the reserve that are there: 0, 1 or 2. */
 	#reserve: number;
+	/** The flush before a checkpoint: in progress, or complete. */
+	#early: Promise<unknown> | null = null;
+	#ready = false;
 	#work: Promise<boolean> | null = null;
 	#making: Promise<void> | null = null;
 	#wake: () => void = () => {};
@@ -100,19 +103,39 @@ export class Keeper {
 		const s = this.store, { segs } = s, { ckpt, files } = this, id = ckpt.id + 1, slot = 1 - ckpt.slot;
 		s.flushLog();
 		s.flushCold();
-		// The next checkpoint destroys the older one, so the newer one must be durable.
-		if (!ckpt.safe) files.ckpts[ckpt.slot]!.flush();
-		ckpt.safe = true;
+		// This destroys the older checkpoint, so the newer one must be durable. Its flush is only
+		// now, when the host has written it long ago: until then a cut costs a longer replay, no data.
+		this.secure();
 		for (const i of this.collector.dead()) segs.deadAt[i] ||= id;
 		this.reader.forgetWindow();
 		ckpt.size = writeCkpt(s, files.ckpts[slot]!, id);
 		ckpt.id = id;
 		ckpt.slot = slot;
+		ckpt.safe = false;
+		this.#ready = false;
 		s.sinceCkpt = 0;
+	}
+
+	/** Make the newest checkpoint durable. */
+	secure(): void {
+		if (this.ckpt.safe) return;
+		this.files.ckpts[this.ckpt.slot]!.flush();
+		this.store.stats.fileFlushes++;
+		this.ckpt.safe = true;
+	}
+
+	/**
+	 * Before checkpointNow(): flush the data on a different thread, so that
+	 * the guest can run during the most part of the work. Null: go on now.
+	 */
+	early(): Promise<unknown> | null {
+		if (this.#ready) return null;
+		return this.#early ??= this.store.flushAllLater()?.then(() => { this.#ready = true; }).finally(() => { this.#early = null; }) ?? null;
 	}
 
 	/** Write a checkpoint when the log permits it. A full host is an error here. */
 	async checkpoint(): Promise<void> {
+		await this.early();
 		for (;;) {
 			const room = this.store.reserveLog(0);
 			if (room === true) break;

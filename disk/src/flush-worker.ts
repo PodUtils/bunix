@@ -20,44 +20,51 @@ export interface FlushReply {
 	absent?: boolean;
 }
 
-type Access = { flush(): void; close(): void };
-type Openable = { createSyncAccessHandle(o: { mode: string }): Promise<Access> };
-
-/** Open files, the least recently used first. The log is in one file for a long time, so few are sufficient. */
-const files = new Map<number, { file: FileSystemFileHandle; access: Promise<Access> }>();
-const MOST = 4;
-
-function drop(key: number): void {
-	const f = files.get(key);
-	files.delete(key);
-	f?.access.then((a) => a.close(), () => {});
+/** The complete program of the worker. It starts from its own text, so it can use nothing from outside. */
+function main(): void {
+	type Access = { flush(): void; close(): void };
+	type Openable = { createSyncAccessHandle(o: { mode: string }): Promise<Access> };
+	const scope = globalThis as unknown as { onmessage: (e: { data: FlushRequest }) => void; postMessage(m: FlushReply): void };
+	/**
+	 * Open files, the least recently used first. The log is in one file for a
+	 * long time, so few are sufficient. The file handle stays here while its
+	 * access handle opens: Chromium 159 does not complete the open without it.
+	 */
+	const files = new Map<number, { file: FileSystemFileHandle; access: Promise<Access> }>(), most = 4;
+	const drop = (key: number): void => {
+		const f = files.get(key);
+		files.delete(key);
+		f?.access.then((a) => a.close(), () => {});
+	};
+	const say = (id: number, e: unknown, absent = false): void => {
+		scope.postMessage({ id, absent, error: e ? { name: (e as Error).name, message: (e as Error).message } : null });
+	};
+	scope.onmessage = async ({ data: { id, key, file, close } }) => {
+		if (close) return drop(key);
+		const f = files.get(key) ?? { file: file!, access: (file as unknown as Openable).createSyncAccessHandle({ mode: "readwrite-unsafe" }) };
+		files.delete(key);
+		files.set(key, f);
+		for (const k of files.keys()) if (files.size > most) drop(k);
+		let access: Access;
+		try {
+			access = await f.access;
+		} catch (e) {
+			files.delete(key);
+			return say(id, e, true);
+		}
+		try {
+			access.flush();
+			say(id, null);
+		} catch (e) {
+			say(id, e);
+		}
+	};
 }
 
-async function run(m: FlushRequest): Promise<FlushReply | null> {
-	if (m.close) {
-		drop(m.key);
-		return null;
-	}
-	const file = files.get(m.key) ?? { file: m.file!, access: (m.file as unknown as Openable).createSyncAccessHandle({ mode: "readwrite-unsafe" }) };
-	files.delete(m.key);
-	files.set(m.key, file);
-	for (const key of files.keys()) if (files.size > MOST) drop(key);
-	let access: Access;
-	try {
-		access = await file.access;
-	} catch (e) {
-		files.delete(m.key);
-		return { id: m.id, error: { name: (e as Error).name, message: (e as Error).message }, absent: true };
-	}
-	try {
-		access.flush();
-		return { id: m.id, error: null };
-	} catch (e) {
-		return { id: m.id, error: { name: (e as Error).name, message: (e as Error).message } };
-	}
+/** Start the worker. It comes from a Blob: a bundle has no file for it. */
+export function flushWorker(): Worker {
+	const url = URL.createObjectURL(new Blob([`(${main})()`], { type: "text/javascript" }));
+	const w = new Worker(url, { name: "web-disk flush" });
+	setTimeout(() => URL.revokeObjectURL(url), 10000);
+	return w;
 }
-
-const scope = globalThis as unknown as { onmessage: (e: { data: FlushRequest }) => void; postMessage(m: FlushReply): void };
-scope.onmessage = ({ data }) => {
-	run(data).then((r) => { if (r) scope.postMessage(r); });
-};

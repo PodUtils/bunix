@@ -129,7 +129,7 @@ async function main(): Promise<void> {
 		while (next * chain < kills) {
 			const n = next++, id = String(n), seed = Number(v.seed) + n * 1000, r = random(seed), c = new Case({ ...SETUP, disk: v.disk as Setup["disk"] }, seed);
 			cases.set(id, c);
-			const profile = join(root, `profile-${n}`), url = `${origin}/page?worker=crash-worker.ts&id=${id}`;
+			const profile = join(root, `profile-${n}`), url = `${origin}/page?worker=test/browser/crash-worker.ts&id=${id}`;
 			let wait = c.ready(), b = new Chrome(profile, url);
 			for (let k = 0; ; k++) {
 				await wait;

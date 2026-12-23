@@ -68,6 +68,36 @@ export class Chrome {
 		return out;
 	}
 
+	/** Send one command of the DevTools protocol to a page. The connection stays open: some settings end with it. */
+	async command(pageUrl: string, method: string, params: object): Promise<void> {
+		const port = readFileSync(join(this.profile, "DevToolsActivePort"), "utf8").split("\n")[0];
+		const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json() as { type: string; url: string; webSocketDebuggerUrl: string }[];
+		const ws = new WebSocket(list.find((t) => t.type === "page" && t.url === pageUrl)!.webSocketDebuggerUrl);
+		await new Promise((done, fail) => {
+			ws.onopen = () => ws.send(JSON.stringify({ id: 1, method, params }));
+			ws.onmessage = (m) => {
+				const r = JSON.parse(String(m.data)) as { id?: number; error?: { message: string } };
+				if (r.id === 1) r.error ? fail(new Error(r.error.message)) : done(null);
+			};
+			ws.onerror = () => fail(new Error("no connection to the page"));
+		});
+	}
+
+	/** Bytes that all processes of the browser sent to the medium, and the memory of its largest renderer, in bytes. */
+	usage(): { written: number; memory: number } {
+		const sum = (list: number[], file: string, key: RegExp) => list.map((p) => {
+			try {
+				return Number(key.exec(readFileSync(`/proc/${p}/${file}`, "latin1"))?.[1] ?? 0);
+			} catch {
+				return 0;
+			}
+		});
+		return {
+			written: sum(this.#processes(), "io", /^write_bytes: (\d+)/m).reduce((a, b) => a + b, 0),
+			memory: Math.max(0, ...sum(this.#processes("renderer"), "smaps_rollup", /^Pss_Anon:\s+(\d+)/m)) * 1024,
+		};
+	}
+
 	/** Kill the renderer processes: each tab ends, the browser stays. */
 	killTabs(): number {
 		const list = this.#processes("renderer");

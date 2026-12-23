@@ -209,6 +209,7 @@ export class SegDisk {
 			}
 		}
 		k.checkpointNow();
+		k.secure();
 		await k.takeReserve();
 		s.writeSuper({ complete: true });
 		this.#sealed = true;
@@ -247,6 +248,8 @@ export class SegDisk {
 		if (off % BLOCK || j.len % BLOCK) return this.#unaligned(j);
 		return this.#change((s) => {
 			if (this.#keeper!.due) {
+				const early = this.#keeper!.early();
+				if (early) return early;
 				const room = s.reserveLog(0);
 				if (room !== true) return room;
 				this.#keeper!.checkpointNow();
@@ -387,7 +390,7 @@ export class SegDisk {
 			await this.flush();
 			await k.settle();
 			// An error of the checkpoint loses no data: the log has everything.
-			if (!k.closed && k.store.sinceCkpt) await k.checkpoint().catch(() => {});
+			if (!k.closed && k.store.sinceCkpt) await k.checkpoint().then(() => k.secure()).catch(() => {});
 		}
 		this.close();
 	}

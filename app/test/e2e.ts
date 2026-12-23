@@ -332,7 +332,8 @@ await main({
 		await t.waitView("off", 60_000);
 		x.eq(await t.p.textContent("#off-text"), words.off, "the words after the end");
 		await t.p.click("#on");
-		await t.waitRunning();
+		const on = await t.waitRunning();
+		x.eq([on.how, on.why?.code], ["booted", "snapshot-none"], "the saved memory went with the end of Linux");
 		x.eq(await t.must("cat /home/user/p; dmesg | grep -c 'recovery complete' || true"), "here\n0", "a clean disk after the power off");
 		await t.waitText(PROMPT);
 		await t.type("sudo reboot");

@@ -14,51 +14,38 @@
 //   1. the frames and the meta block, after all that the current head names
 //      or in the other file, then flush
 //   2. a head that names them, with a larger number, then flush
-//   3. after a save of all pages: the old file is emptied
+//   3. at a later save, the file that is not current any more is emptied
 // Each frame carries an XXH64 that is seeded with the epoch of the file and
 // the frame's number. So a head can never accept frames of another save of
-// all pages, also when the system wrote the parts in another order.
+// all pages, also when the system wrote the parts in another order. When the
+// write of a head fails, nobody knows if it is on the disk. Then the next
+// save has all pages, a new epoch and the other file.
+//
+// The first 32 bytes of a head slot are the same in each version:
+//   0 8 bytes magic   8 u32 version   12 u32 features that a reader must know
+//   16 u32 length of the JSON   20 zero   24 u64 hash of bytes 8 to 23 and the JSON
+// A file of a newer version, or with another magic, is not empty: only
+// clear(true) removes it.
 //
 // Both directions stream: a save reads the guest's memory in place, a load
 // writes it in place, and neither holds more than one frame of 256 KiB.
 
 import type { Codec } from "./codec.ts";
-import { FRAME_HEAD, PAGE, RAW_BYTES } from "./codec.ts";
-import { openWait, readFull, writeFull, type FileDir, type SyncFile } from "./files.ts";
+import { CodedError } from "./codes.ts";
+import { PAGE } from "./codec.ts";
+import { openWait, writeFull, type FileDir, type SyncFile } from "./files.ts";
+import { DATA, Frames, SnapPart, type Part } from "./snappart.ts";
 
-const SLOT = 4096;
-const DATA = 2 * SLOT;
-const MAGIC = "BXSNAPH2";
-const FRAME_MAGIC = 0x46585342;
-const PAGES = RAW_BYTES / PAGE;
-/** Frame flags: the payload is not compressed; the pages of the frame are zero, and there is no payload. */
-const STORED = 1, ZERO = 2;
 /** Frames, and pages without a change, between two breaks for the event loop. */
 const BATCH = 16, SCAN = 8192;
 /** The names of the two files. */
 export const FILES = ["snapshot", "snapshot-2"] as const;
 /** With more parts than this, or with changes of more than half of the first part, all pages are saved again. */
 const MOST_PARTS = 24;
+/** The browser needs some time until the name of a new file survives a power cut. Until then the file before it stays. */
+const NAMES_MS = 60_000;
 
-const enc = new TextEncoder(), dec = new TextDecoder();
-
-interface Part {
-	at: number;
-	frames: number;
-	/** The end of the frames. */
-	end: number;
-}
-
-interface Head {
-	seq: number;
-	/** "" for a file without a snapshot. */
-	epoch: string;
-	parts: Part[];
-	/** Where the meta block starts. */
-	meta: number;
-	metaBytes: number;
-	metaHash: string;
-}
+const enc = new TextEncoder();
 
 export interface SaveStats {
 	/** Pages written, and pages left out because they are free, zero, or as in the save before. */
@@ -101,147 +88,6 @@ export function breathe(): Promise<void> {
 
 const randomId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
 
-/** Collects pages in raw, and writes a frame when it is full. */
-class Frames {
-	readonly runs = new Uint32Array(PAGES * 2);
-	fill = 0;
-	nr = 0;
-	pages = 0;
-	#put: (f: Frames) => void;
-	constructor(put: (f: Frames) => void) {
-		this.#put = put;
-	}
-	/** Page `p` is at the end of raw. Pages come in their order. */
-	add(p: number): boolean {
-		const { runs } = this;
-		if (this.nr && runs[this.nr * 2 - 2]! + runs[this.nr * 2 - 1]! === p) runs[this.nr * 2 - 1]!++;
-		else {
-			runs[this.nr * 2] = p;
-			runs[this.nr++ * 2 + 1] = 1;
-		}
-		this.fill++;
-		const full = this.fill === PAGES;
-		if (full) this.flush();
-		return full;
-	}
-	flush(): void {
-		if (!this.fill) return;
-		this.#put(this);
-		this.pages += this.fill;
-		this.fill = this.nr = 0;
-	}
-}
-
-/** One of the two files. */
-class SnapPart {
-	readonly codec: Codec;
-	readonly f: SyncFile;
-	head: Head | null = null;
-
-	constructor(file: SyncFile, codec: Codec) {
-		this.f = file;
-		this.codec = codec;
-		for (const at of [0, SLOT]) {
-			const h = this.#readHead(at);
-			if (h && h.seq > (this.head?.seq ?? -1)) this.head = h;
-		}
-	}
-
-	get present(): boolean {
-		return !!this.head?.epoch;
-	}
-
-	/** The meta block, or null if there is no snapshot or the block is damaged. */
-	meta(): string | null {
-		const h = this.head;
-		if (!h?.epoch) return null;
-		const b = new Uint8Array(h.metaBytes);
-		return readFull(this.f, b, h.meta) && this.metaHash(h.epoch, b) === h.metaHash ? dec.decode(b) : null;
-	}
-
-	metaHash(epoch: string, m: Uint8Array): string {
-		return this.codec.hash(m, this.codec.hash(enc.encode(epoch))).toString(16);
-	}
-
-	/** The seed of frame `i`. It uses the frame buffer, because raw holds the pages. */
-	#seed(epoch: string, i: number): bigint {
-		const s = enc.encode(`${epoch} ${i}`);
-		this.codec.frame.set(s);
-		return this.codec.hashFrame(0, s.length, 0n);
-	}
-
-	/** Write the pages of raw, or a list of zero pages, with their runs. Returns the size in the file. */
-	put(at: number, epoch: string, i: number, { fill, nr, runs }: Frames, zero = false): number {
-		const { codec } = this, { frame } = codec, len = zero ? 0 : fill * PAGE, seed = this.#seed(epoch, i);
-		let clen = zero ? 0 : codec.compress(len), flags = zero ? ZERO : 0;
-		if (clen >= len && !zero) {
-			frame.set(codec.raw.subarray(0, len), FRAME_HEAD);
-			clen = len;
-			flags = STORED;
-		}
-		const dv = new DataView(frame.buffer, frame.byteOffset, FRAME_HEAD);
-		frame.fill(0, 0, FRAME_HEAD);
-		[FRAME_MAGIC, len, clen, nr, i, flags].forEach((v, k) => dv.setUint32(k * 4, v, true));
-		for (let k = 0; k < nr * 2; k++) dv.setUint32(32 + k * 4, runs[k]!, true);
-		dv.setBigUint64(24, codec.hashFrame(0, FRAME_HEAD + clen, seed), true);
-		writeFull(this.f, frame.subarray(0, FRAME_HEAD + clen), at);
-		return FRAME_HEAD + clen;
-	}
-
-	/** Read the frame at `at` into the frame buffer and check it. */
-	read(at: number, h: Head, i: number, dv: DataView): { size: number; nr: number; len: number; clen: number; flags: number } {
-		const { codec } = this, { frame } = codec;
-		const bad = (why: string) => new Error(`snapshot: frame ${i} is damaged (${why})`);
-		const seed = this.#seed(h.epoch, i);
-		if (!readFull(this.f, frame.subarray(0, FRAME_HEAD), at)) throw bad("short");
-		const len = dv.getUint32(4, true), clen = dv.getUint32(8, true), nr = dv.getUint32(12, true), flags = dv.getUint32(20, true);
-		if (dv.getUint32(0, true) !== FRAME_MAGIC || dv.getUint32(16, true) !== i || len > RAW_BYTES || len % PAGE || nr > PAGES || clen > len || flags > ZERO) throw bad("head");
-		if (!readFull(this.f, frame.subarray(FRAME_HEAD, FRAME_HEAD + clen), at + FRAME_HEAD)) throw bad("short");
-		const sum = dv.getBigUint64(24, true);
-		dv.setBigUint64(24, 0n, true);
-		if (codec.hashFrame(0, FRAME_HEAD + clen, seed) !== sum) throw bad("hash");
-		return { size: FRAME_HEAD + clen, nr, len, clen, flags };
-	}
-
-	/** Read the frame at `at`, check it, and decompress it into raw. */
-	get(at: number, h: Head, i: number, dv: DataView): { size: number; nr: number; zero: boolean } {
-		const { codec } = this, { size, nr, len, clen, flags } = this.read(at, h, i, dv), zero = flags === ZERO;
-		if (flags === STORED) codec.raw.set(codec.frame.subarray(FRAME_HEAD, FRAME_HEAD + clen));
-		else if (!zero && codec.decompress(clen) !== len) throw new Error(`snapshot: frame ${i} is damaged (length)`);
-		let pages = 0;
-		for (let r = 0; r < nr; r++) pages += dv.getUint32(36 + r * 8, true);
-		if (!zero && pages * PAGE !== len) throw new Error(`snapshot: frame ${i} is damaged (runs)`);
-		return { size, nr, zero };
-	}
-
-	/** Forget the snapshot, durably, and give its space back. */
-	empty(): void {
-		if (this.present) this.write({ seq: this.head!.seq + 1, epoch: "", parts: [], meta: DATA, metaBytes: 0, metaHash: "" });
-		if (this.f.getSize() > DATA) this.f.truncate(DATA);
-	}
-
-	#readHead(at: number): Head | null {
-		const buf = new Uint8Array(SLOT);
-		if (!readFull(this.f, buf, at) || dec.decode(buf.subarray(0, 8)) !== MAGIC) return null;
-		const dv = new DataView(buf.buffer), len = dv.getUint32(8, true);
-		if (len > SLOT - 24 || this.codec.hash(buf.subarray(24, 24 + len)) !== dv.getBigUint64(16, true)) return null;
-		return JSON.parse(dec.decode(buf.subarray(24, 24 + len))) as Head;
-	}
-
-	/** Durable when it returns. The slots are used in turn, so the head before this one stays correct until then. */
-	write(h: Head): void {
-		const json = enc.encode(JSON.stringify(h)), buf = new Uint8Array(SLOT), dv = new DataView(buf.buffer);
-		if (json.length > SLOT - 24) throw new Error("snapshot: the head is too long");
-		buf.set(enc.encode(MAGIC));
-		dv.setUint32(8, json.length, true);
-		buf.set(json, 24);
-		dv.setBigUint64(16, this.codec.hash(json), true);
-		writeFull(this.f, buf, (h.seq & 1) * SLOT);
-		this.f.flush();
-		this.head = h;
-	}
-}
-
 export class SnapFile {
 	readonly codec: Codec;
 	#files: SnapPart[];
@@ -249,11 +95,17 @@ export class SnapFile {
 	#cur: SnapPart;
 	/** The hash of each page in the current snapshot, 0 for a page that it does not have. Null: not known, before load(). */
 	#known: BigUint64Array | null = null;
+	/** The number of the last head that was written, or that a write tried. */
+	#seq: number;
+	/** Counts the saves, so that a load does not change what a later save knows. */
+	#saves = 0;
+	readonly #opened = performance.now();
 
 	private constructor(files: SyncFile[], codec: Codec) {
 		this.codec = codec;
 		this.#files = files.map((f) => new SnapPart(f, codec));
 		this.#cur = this.#newest();
+		this.#seq = Math.max(...this.#files.map((f) => f.seq));
 	}
 
 	/** Open the files of a machine, and wait for a worker that just ended. */
@@ -270,12 +122,17 @@ export class SnapFile {
 
 	/** The newest file whose meta block is correct, or the first one. */
 	#newest(): SnapPart {
-		return this.#files.filter((f) => f.present).sort((a, b) => b.head!.seq - a.head!.seq).find((f) => f.meta() !== null) ?? this.#files.find((f) => f.present) ?? this.#files[0]!;
+		return this.#files.filter((f) => f.present).sort((a, b) => b.head!.seq - a.head!.seq).find((f) => f.meta() !== null) ?? this.#files.find((f) => f.present) ?? this.#files.find((f) => !f.foreign) ?? this.#files[0]!;
 	}
 
 	/** Whether there is a complete snapshot (load() checks its frames). */
 	get present(): boolean {
 		return this.#cur.present;
+	}
+
+	/** There is a snapshot that this program cannot read. A newer program made it, or a much older one. */
+	get foreign(): boolean {
+		return this.#files.some((f) => f.foreign);
 	}
 
 	/** The meta block, or null if there is no snapshot or the block is damaged. */
@@ -292,10 +149,13 @@ export class SnapFile {
 	async save(mem: Uint8Array, free: Uint8Array | undefined, meta: unknown, { signal, quick = false }: SaveOptions = {}): Promise<SaveStats> {
 		const t0 = performance.now(), { codec } = this, { raw } = codec, total = mem.byteLength / PAGE;
 		if (mem.byteLength % PAGE) throw new Error("snapshot: the memory is not whole pages");
+		if (!quick) this.trim();
+		this.#saves++;
 		const old = this.#cur.head, known = this.#known?.length === total && old?.epoch ? this.#known : null;
 		const [first, ...later] = old?.parts ?? [], changes = later.reduce((n, p) => n + p.end - p.at, 0);
 		const base = known && first && later.length < MOST_PARTS && (quick || changes < (first.end - first.at) / 2) ? known : null;
-		const to = base || !this.present ? this.#cur : this.#files.find((f) => f !== this.#cur)!;
+		const to = base ? this.#cur : [this.#files.find((f) => f !== this.#cur)!, this.#cur].find((f) => !f.foreign && (f !== this.#cur || !this.present));
+		if (!to) throw new CodedError("snapshot-other-abi", "there is a saved machine that this program cannot read");
 		const epoch = base ? old!.epoch : randomId(), start = base ? old!.meta + old!.metaBytes : DATA;
 		let frames = base ? old!.parts.reduce((n, p) => n + p.frames, 0) : 0, at = start;
 		const begun = frames, st: SaveStats = { pages: 0, freePages: 0, zeroPages: 0, samePages: 0, bytes: 0, size: 0, ms: 0, flushMs: 0 };
@@ -327,6 +187,8 @@ export class SnapFile {
 				if (!out.add(p) || (frames - begun) % BATCH) continue;
 			}
 			last = p;
+			// Others use the same buffers in this gap, so no page can wait there.
+			out.flush();
 			await breathe();
 			signal?.throwIfAborted();
 		}
@@ -340,14 +202,12 @@ export class SnapFile {
 		const t1 = performance.now();
 		to.f.flush();
 		signal?.throwIfAborted();
-		let seq = Math.max(...this.#files.map((f) => f.head?.seq ?? 0)) + 1;
-		// Never over the slot of the head that counts now.
-		if (to.present && (seq ^ to.head!.seq) % 2 === 0) seq++;
-		to.write({ seq, epoch, parts: base ? [...old!.parts, part] : [part], meta: at, metaBytes: m.length, metaHash: to.metaHash(epoch, m) });
+		// From here until the head is durable, nobody knows which one is on the disk.
+		this.#known = null;
+		to.write({ seq: ++this.#seq, epoch, parts: base ? [...old!.parts, part] : [part], meta: at, metaBytes: m.length, metaHash: to.metaHash(epoch, m) });
 		st.flushMs = performance.now() - t1;
 		this.#cur = to;
 		this.#known = now;
-		if (!quick) this.trim();
 		st.bytes = at + m.length - start;
 		st.size = at + m.length;
 		st.ms = performance.now() - t0;
@@ -360,7 +220,7 @@ export class SnapFile {
 	 * frame is damaged: `dst` is then not usable.
 	 */
 	async load(dst: Uint8Array, usedEnd: number): Promise<LoadStats> {
-		const file = this.#cur, h = file.head, t0 = performance.now(), { codec } = this;
+		const file = this.#cur, h = file.head, t0 = performance.now(), { codec } = this, saves = this.#saves;
 		if (!h?.epoch) throw new Error("snapshot: the file has none");
 		const st: LoadStats = { pages: 0, bytes: 0, ms: 0 }, total = dst.byteLength / PAGE, known = new BigUint64Array(total);
 		const dirty = Math.min(Math.ceil(usedEnd / PAGE), total);
@@ -373,7 +233,8 @@ export class SnapFile {
 				const to = Math.min(p, dirty);
 				if (!n && next < to) dst.fill(0, next * PAGE, to * PAGE);
 			};
-			for (let k = 0, at = part.at; k < part.frames; k++, i++) {
+			let at = part.at;
+			for (let k = 0; k < part.frames; k++, i++) {
 				const { size, nr, zero } = file.get(at, h, i, dv);
 				at += size;
 				if (zero && !zeros) next = 0;
@@ -396,42 +257,59 @@ export class SnapFile {
 				if (i % BATCH === BATCH - 1) await breathe();
 			}
 			clearTo(dirty);
+			if (at !== part.end) throw new Error("snapshot: a page is missing");
 			st.bytes += part.end - part.at;
 		}
-		this.#known = known;
+		if (saves === this.#saves) this.#known = known;
 		st.ms = performance.now() - t0;
 		return st;
 	}
 
-	/** Read the frames and compare their checksums: all of them, or only those of the last save. Throws if one is damaged. */
+	/**
+	 * Read the last save as a load does, and compare each page with the memory
+	 * that it came from: with the hashes that save() took. `all`: also the
+	 * parts of earlier saves, for a machine that lives on only in the file.
+	 */
 	async verify(signal?: AbortSignal, all = true): Promise<void> {
-		const file = this.#cur, h = file.head;
+		const file = this.#cur, h = file.head, known = this.#known, { codec } = this;
 		if (!h?.epoch || file.meta() === null) throw new Error("snapshot: the meta block is damaged");
-		const dv = new DataView(this.codec.frame.buffer, this.codec.frame.byteOffset, this.codec.frame.byteLength);
-		let i = 0;
-		for (const part of h.parts) {
-			if (!all && part !== h.parts.at(-1)) {
-				i += part.frames;
-				continue;
-			}
-			for (let k = 0, at = part.at; k < part.frames; k++, i++) {
-				at += file.read(at, h, i, dv).size;
+		const dv = new DataView(codec.frame.buffer, codec.frame.byteOffset, codec.frame.byteLength), first = all ? 0 : h.parts.length - 1;
+		const got = known && new BigUint64Array(all ? known.length : 0), wrong = (p: number) => new Error(`snapshot: page ${p} is not the one of the memory`);
+		let i = h.parts.slice(0, first).reduce((n, p) => n + p.frames, 0);
+		for (const part of h.parts.slice(first)) {
+			let at = part.at;
+			for (let k = 0; k < part.frames; k++, i++) {
+				const { size, nr, zero } = file.get(at, h, i, dv);
+				at += size;
+				for (let r = 0, from = 0; r < nr && known; r++) {
+					const p = dv.getUint32(32 + r * 8, true), c = dv.getUint32(36 + r * 8, true);
+					if (p + c > known.length) throw new Error("snapshot: a page is out of order");
+					for (let q = 0; q < c; q++) {
+						const x = zero ? 0n : codec.hashPage(from + q);
+						if (all) got![p + q] = x;
+						else if (x !== known[p + q]) throw wrong(p + q);
+					}
+					from += c;
+				}
 				if (i % BATCH !== BATCH - 1) continue;
 				await breathe();
 				signal?.throwIfAborted();
 			}
+			if (at !== part.end) throw new Error("snapshot: a page is missing");
 		}
+		if (all && known) for (let p = 0; p < known.length; p++) if (got![p] !== known[p]) throw wrong(p);
 	}
 
-	/** Forget the snapshot. It is durable when this returns. */
-	clear(): void {
-		for (const f of this.#files) f.empty();
+	/** Forget the snapshot. It is durable when this returns. `foreign`: also one that this program cannot read. */
+	clear(foreign = false): void {
+		for (const f of this.#files) if (foreign || !f.foreign) f.empty(++this.#seq);
 		this.#known = null;
 	}
 
 	/** Give the space of an older snapshot back. */
 	trim(): void {
-		for (const f of this.#files) if (f !== this.#cur || !f.present) f.empty();
+		if (this.present && performance.now() - this.#opened < NAMES_MS) return;
+		for (const f of this.#files) if (!f.foreign && (f !== this.#cur || !f.present)) f.empty(++this.#seq);
 	}
 
 	close(): void {

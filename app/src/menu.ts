@@ -209,18 +209,22 @@ export class Menu {
 	}
 
 	async _erase(): Promise<void> {
-		const { app } = this, id = app.record?.id;
+		const { app } = this, id = app.record?.id ?? app.broken;
 		if (!id || !(await ask("Erase this Linux?", "All its files and programs are deleted from this browser. Nobody can bring them back. To keep a copy, save it to a file first.", "Erase", true))) return;
-		// Another tab took it while the question was open.
-		if (app.record?.id !== id || !app.claim) return;
+		// Another tab took it while the question was open, or has the one that this page cannot open.
+		if (app.record ? app.record.id !== id || !app.claim : !(app.claim = await Claim.take(lockName(id), app.leave, app.lost))) return;
+		const { claim } = app;
 		app.session?.end();
 		app.session = null;
 		app.screen?.clear();
 		dropNotice();
 		app.steps.begin(words.erased, "unknown");
-		await this.#remove(id);
-		app.claim?.release();
+		// The lock stays until the files are gone, also when another tab asks for it now.
+		await (app.busy = this.#remove(id));
 		app.record = null;
+		app.broken = null;
+		claim?.release();
+		if (app.claim !== claim) return;
 		await app.first();
 	}
 

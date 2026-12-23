@@ -55,3 +55,8 @@ test("hidden and quiet for long: sleep, and after a failure not at once again", 
 	const p = new SavePlan({ sleepAfter: 60_000 }), at = (now: number) => p.next({ now, hiddenSince: 1000, typedAt: 0, stats: { ...stats, fresh: true } });
 	assert.deepEqual([at(30_000), at(61_000), at(63_000), at(122_000)], [null, "sleep", null, "sleep"]);
 });
+
+test("a save that is larger than the limit still happens, only not as often", () => {
+	const large = hours(3, 3000, 700e6);
+	assert.ok(large.saves >= 5 && large.saves < 20, JSON.stringify(large));
+});

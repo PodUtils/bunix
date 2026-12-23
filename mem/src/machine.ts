@@ -191,7 +191,7 @@ export class Machine extends EventTarget {
 	async #start(): Promise<BootReport> {
 		this.#asleep = false;
 		this.#set("starting");
-		for (;;) {
+		for (let tries = 1; ; tries++) {
 			const w = this.#make(this.#opts.vmWorker ?? "vm-worker.js", "kernel");
 			this.#worker = w;
 			this.#seen = 0;
@@ -229,9 +229,11 @@ export class Machine extends EventTarget {
 			w.terminate();
 			this.#worker = null;
 			this.#emit("log", `${b.error.code}: ${b.error.detail}`);
-			// A damaged snapshot is gone now, so the next try is a cold boot.
-			if (b.resume) {
+			// A damaged snapshot is gone now, and any other one gets a second try. Then the machine boots without it, and the
+			// worker removes it only when that boot has shown that it runs.
+			if (b.resume && tries < 3) {
 				this.#cfg.noSource = true;
+				this.#cfg.fresh = tries === 2;
 				continue;
 			}
 			this.#set("off");
@@ -351,11 +353,12 @@ export class Machine extends EventTarget {
 	/**
 	 * The page ends: save the machine before this returns. It holds the thread
 	 * for `ms` at most, because a page that ends can wait in no other way. A
-	 * second call waits longer for the same save. False: it is not complete.
+	 * second call waits longer for the same save, or tries again if that one
+	 * did not work. False: it is not complete.
 	 * After it the guest stands still, until goOn().
 	 */
 	saveNow(ms: number): boolean {
-		if (!this.#last) {
+		if (!this.#last || Atomics.load(this.#last, 0) === 2) {
 			if (!this.#worker || !["running", "freezing", "frozen"].includes(this.state) || !globalThis.crossOriginIsolated) return false;
 			this.#last = new Int32Array(new SharedArrayBuffer(4));
 			this.#worker.postMessage({ t: "save-now", done: this.#last, page: this.#page() } satisfies ToVm);
@@ -417,7 +420,7 @@ export class Machine extends EventTarget {
 			if (boot.how !== "resumed") throw new CodedError("snapshot-damaged", "the machine did not resume and was booted again");
 			// Without its program the guest runs too, and it can be saved again.
 			await this.#user.catch((e) => this.#emit("log", `the program of the guest: ${(e as Error).message}`));
-			const c: Compaction = { at: Date.now(), ms: performance.now() - t0, freeze, boot, before: s.peakUsed, after: freeze.pages * 4096 };
+			const c: Compaction = { at: Date.now(), ms: performance.now() - t0, freeze, boot, before: s.peakUsed, after: (freeze.pages + freeze.samePages) * 4096 };
 			this.lastCompaction = c;
 			this.compactions++;
 			this.#emit("compaction", c);

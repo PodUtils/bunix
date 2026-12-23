@@ -47,6 +47,10 @@ export class App {
 	newest: Release | null = null;
 	record: MachineRecord | null = null;
 	session: Session | null = null;
+	/** Work on the files of the machine without a session. Another tab gets the machine after it. */
+	busy: Promise<unknown> = Promise.resolve();
+	/** A machine of the browser that this page cannot open. */
+	broken: string | null = null;
 	claim: Claim | null = null;
 	screen: Screen | null = null;
 	readonly steps = new Steps();
@@ -82,7 +86,9 @@ export class App {
 		watchInstall(this.menu, () => this.installed());
 		this.content = new Content({ page: this.page, mirrors: this.config.mirrors ?? [] });
 		// A failure here is a failure: a browser that cannot say what it has is not an empty browser.
-		const [facts, all, free] = await Promise.all([probe(new URL("probe-worker.js", this.base)), "storage" in navigator ? this.machines.list((id, e) => this.note(`machine ${id} cannot be read: ${faultOf(e).detail}`)).catch((e) => faultOf(e)) : [], freeSpace()]);
+		// Before the look at the space: what cut work left can be what fills the drive.
+		await this.#tidy();
+		const [facts, all, free] = await Promise.all([probe(new URL("probe-worker.js", this.base)), "storage" in navigator ? this.machines.list((id, e) => this.note(`machine ${id} cannot be read: ${faultOf(e).detail}`)).catch((e) => ({ fault: faultOf(e), machine: (e as { machine?: string }).machine ?? null })) : [], freeSpace()]);
 		const list = Array.isArray(all) ? all : [];
 		// Edge can take it from the page, from the worker, or from both.
 		const jspi = facts.jspi && typeof WebAssembly === "object" && "Suspending" in WebAssembly;
@@ -91,10 +97,8 @@ export class App {
 			basics: "locks" in navigator && typeof Worker === "function" && "storage" in navigator,
 		});
 		this.note(`${this.browser.name} ${this.browser.version}, ${Math.round(facts.speed / 1e6)} M turns, files ${facts.files ?? "ok"}, isolated ${crossOriginIsolated}, build ${this.site.build}, ${list.length} machines`);
-		// Before the look at the space: what cut work left can be what fills the drive.
-		void this.#tidy();
 		if (problems.some((p) => p.stops)) return showProblems(words.cannotStart, problems.filter((p) => p.stops), this.log.join("\n"));
-		if (!Array.isArray(all)) return this.fail(all);
+		if (!Array.isArray(all)) return this.fail(all.fault, all.machine);
 		this.#warnings = problems;
 		showWarnings(problems);
 		const release = this.content.release(this.site.release).then((r) => (this.newest = r), (e) => (this.note(`the release of the site: ${faultOf(e).detail}`), null));
@@ -110,6 +114,7 @@ export class App {
 
 	/** Remove what cut work of earlier visits left. Machines of other tabs hold their lock. */
 	async #tidy(): Promise<void> {
+		if (!("locks" in navigator && "storage" in navigator)) return;
 		await this.machines.sweep(async (id, work) => {
 			await navigator.locks.request(lockName(id), { ifAvailable: true }, async (l) => { if (l) await work(); });
 		}).catch((e) => this.note(`sweep: ${faultOf(e).detail}`));
@@ -128,6 +133,8 @@ export class App {
 	readonly leave = async () => {
 		cover(words.saving);
 		await this.session?.leave();
+		// The files that are being deleted: the lock stays until they are gone.
+		await this.busy.catch(() => {});
 		this.#gone();
 	};
 
@@ -160,9 +167,15 @@ export class App {
 	async show(id: string, claim: Claim | null, title: string): Promise<void> {
 		this.record = await this.machines.get(id);
 		this.claim = claim;
+		this.#address();
 		this.screen?.clear();
 		this.steps.begin(title, "unknown");
 		await this.start(false, false);
+	}
+
+	/** The address can name a machine that is not the one of this tab any more. */
+	#address(): void {
+		if (new URLSearchParams(location.search).has("m")) history.replaceState(null, "", this.page);
 	}
 
 	/** Make a new machine and start it. */
@@ -171,6 +184,7 @@ export class App {
 		try {
 			const release = this.newest ??= await this.content.release(this.site.release), id = newId();
 			this.claim = await Claim.take(lockName(id), this.leave, this.lost);
+			this.#address();
 			this.record = await this.machines.create({ id, release, system: this.menu.system ?? release.system });
 			await this.start(true);
 		} catch (e) {
@@ -299,7 +313,9 @@ export class App {
 		notice("relay", refusedText(x.host, x.port), [{ text: words.setRelay, run: () => this.menu.do("relay") }]);
 	}
 
-	fail(f: Fault): void {
+	/** `broken`: the machine that cannot be opened, if it is not the one of this tab. */
+	fail(f: Fault, broken: string | null = null): void {
+		this.broken = broken;
 		this.note(`${f.code}: ${f.detail}`);
 		el("problem-open").hidden = !["content-missing", "content-offline", "machine-gone", "disk-none"].includes(f.code);
 		el("problem-erase").hidden = !["disk-damaged", "disk-other", "disk-none", "release-old"].includes(f.code);

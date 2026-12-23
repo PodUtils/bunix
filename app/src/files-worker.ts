@@ -48,7 +48,7 @@ function progress(all: number): (done: number) => void {
 
 const exact = (t: Taker, n: number) => t.bytes(n).catch(() => { throw new CodedError("content-damaged", "the file ends too early"); });
 
-const openStore = async (p: Named, c: Codec) => ChunkStore.open(await opfsDir(imageDir(await treeOf(p.chunks!)), BUCKET), c, 1000);
+const openStore = async (p: Named, c: Codec) => ChunkStore.open(await opfsDir(imageDir(await treeOf(p.chunks!)), BUCKET), c, { waitMs: 1000 });
 
 /** Write the image to its store, chunk by chunk, each one compared with the hash in its release. */
 async function image(t: Taker, p: Named, codec: ArrayBuffer, say: (done: number) => void): Promise<void> {

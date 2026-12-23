@@ -14,14 +14,16 @@
 // cut, and it is removed.
 
 import { newId, type DiskRef } from "../../disk/src/machine.ts";
+import type { Code } from "../../mem/src/codes.ts";
 import { digestOf, isDigest, parseRelease, type Digest, type Release } from "./release.ts";
 
 export type MachineId = string;
 
 export interface MachineRecord {
-	format: 1;
+	format: 2;
 	id: MachineId;
-	state: "making" | "ready";
+	/** `making`: no user worked with it yet. `gone`: the user erased it, and its files are on their way out. */
+	state: "making" | "ready" | "gone";
 	/** ms since the epoch. */
 	created: number;
 	used: number;
@@ -48,7 +50,7 @@ const releaseFile = (d: Digest): string => `release-${d}.json`;
 type Dir = FileSystemDirectoryHandle;
 type Listed = Dir & { keys(): AsyncIterable<string> };
 
-const TOP = "machines";
+const TOP = "machines", RECORD = "machine.json", FORMAT = 2;
 export const diskRef = (id: MachineId): DiskRef => ({ machine: id });
 export const ramPath = (id: MachineId): string => `${TOP}/${id}/ram`;
 export const lockName = (id: MachineId): string => `${LOCKS}${id}`;
@@ -111,15 +113,17 @@ export class Machines {
 	}
 
 	async get(id: MachineId): Promise<MachineRecord | null> {
-		const text = await this.#read(id, "machine.json");
+		const text = await this.#read(id, RECORD);
 		if (!text) return null;
 		const r = JSON.parse(text) as MachineRecord;
-		if (r.format !== 1) throw Object.assign(new Error(`machine ${id}: format ${r.format}`), { code: "disk-unsupported", detail: `the record has the format ${r.format}` });
+		const fault = (code: Code) => Object.assign(new Error(`machine ${id}: format ${r.format}`), { code, detail: `the record has the format ${r.format}`, machine: id });
+		if (r.format < FORMAT) throw fault("release-old");
+		if (r.format !== FORMAT) throw fault("disk-unsupported");
 		return r;
 	}
 
 	async save(r: MachineRecord): Promise<void> {
-		await this.#write(r.id, "machine.json", JSON.stringify(r));
+		await this.#write(r.id, RECORD, JSON.stringify(r));
 	}
 
 	async #ids(): Promise<MachineId[]> {
@@ -157,11 +161,12 @@ export class Machines {
 	async create(o: { id?: MachineId; release: Release; system: string; parent?: MachineRecord["parent"]; memoryMiB?: number | null }): Promise<MachineRecord> {
 		const id = o.id ?? newId(), text = JSON.stringify(o.release), now = this.#now();
 		const r: MachineRecord = {
-			format: 1, id, state: "making", created: now, used: now, mac: newMac(), parent: o.parent ?? null, system: o.system,
+			format: FORMAT, id, state: "making", created: now, used: now, mac: newMac(), parent: o.parent ?? null, system: o.system,
 			release: await digestOf(new TextEncoder().encode(text)), previous: null, refused: null, memoryMiB: o.memoryMiB ?? null, visits: { resumed: 0, started: 0 }, started: null,
 		};
-		await this.#write(id, releaseFile(r.release), text);
+		// The record first: a directory without one belongs to nobody that this page knows.
 		await this.save(r);
+		await this.#write(id, releaseFile(r.release), text);
 		return r;
 	}
 
@@ -209,23 +214,33 @@ export class Machines {
 		return this.#changed({ ...r, release: r.previous, previous: null, refused: r.release });
 	}
 
-	/** Delete a machine. The record goes first: from then on it is not there. */
+	/**
+	 * Delete a machine. First its record says that it is gone, and it goes as
+	 * the last one: a cut between them leaves work for sweep(). The caller has
+	 * the lock of the machine.
+	 */
 	async remove(id: MachineId): Promise<void> {
 		const top = await (await this.#root()).getDirectoryHandle(TOP, { create: true });
 		try {
-			await (await top.getDirectoryHandle(id)).removeEntry("machine.json").catch((e) => { if (!missing(e)) throw e; });
+			const dir = await top.getDirectoryHandle(id) as Listed, r = await this.get(id).catch(() => null);
+			if (r) await this.save({ ...r, state: "gone" });
 			await this.onRemove(id);
+			for await (const n of dir.keys()) if (n !== RECORD) await dir.removeEntry(n, { recursive: true });
 			await top.removeEntry(id, { recursive: true });
 		} catch (e) {
 			if (!missing(e)) throw e;
 		}
 	}
 
-	/** Remove what a cut creation or import left. `free` runs the work if no tab has the machine. */
+	/**
+	 * Remove what a cut creation, import or removal left: only machines whose
+	 * record says so, and that this page can read. `free` runs the work if no
+	 * tab has the machine.
+	 */
 	async sweep(free: (id: MachineId, work: () => Promise<void>) => Promise<void>): Promise<void> {
-		for (const id of await this.#ids()) if (await this.get(id).then(() => true, () => false)) await free(id, async () => {
-			// A record of a newer page is no cut work.
-			if ((await this.get(id))?.state !== "ready") await this.remove(id);
+		const cut = async (id: MachineId) => ["making", "gone"].includes((await this.get(id).catch(() => null))?.state ?? "");
+		for (const id of await this.#ids()) if (await cut(id)) await free(id, async () => {
+			if (await cut(id)) await this.remove(id);
 		});
 	}
 

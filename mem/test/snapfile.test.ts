@@ -128,6 +128,34 @@ test("a save of the changes is small, and gives the whole memory back", async ()
 	}
 });
 
+test("the image cache uses the same buffers during a save and a load", async () => {
+	const r = rng(77), d = new MemDir(r), codec = new Codec(wasm), a = await SnapFile.open(d, codec), count = 40_000;
+	const mem = new Uint8Array(count * PAGE), free = new Uint8Array(count / 8);
+	for (let p = 0; p < count; p += 3) mem.fill(1 + p % 250, p * PAGE, p * PAGE + 100);
+	let on = true, turns = 0;
+	// It works in each gap that the save leaves.
+	const other = () => {
+		codec.raw.fill(0xee);
+		codec.frame.fill(0xee);
+		turns++;
+		if (on) setImmediate(other);
+	};
+	other();
+	try {
+		await a.save(mem, free, 0);
+		for (let n = 1; n < 6; n++) {
+			for (let k = 0; k < 30; k++) mem[Math.floor(r() * count) * PAGE + 7]! ^= 0x55;
+			await a.save(mem, free, n);
+			const dst = new Uint8Array(count * PAGE);
+			await a.load(dst, 0);
+			assert.equal(Buffer.compare(dst, mem), 0, `save ${n}`);
+		}
+	} finally {
+		on = false;
+	}
+	assert.ok(turns > 20, `${turns} turns`);
+});
+
 test("a crash at any write leaves the save before it, or the new one, and never none", async () => {
 	const kept = { old: 0, new: 0 };
 	for (let seed = 0; seed < 24; seed++) {

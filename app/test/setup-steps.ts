@@ -3,7 +3,7 @@
 // through them, the wait for a state, and what must be true at the end.
 
 import type { Bench } from "./case.ts";
-import { sleep, type Tab } from "./site.ts";
+import { sleep, Tab } from "./site.ts";
 export const page = (t: Tab) => t.p.evaluate("document.getElementById('setup').dataset.page ?? ''") as Promise<string>;
 
 export const step = (t: Tab) => t.p.evaluate("document.body.dataset.sceneStep ?? ''") as Promise<string>;
@@ -27,15 +27,22 @@ export const loaded = async (t: Tab): Promise<{ now: number; least: number }> =>
 	const w = globalThis.watchBytes ??= (() => { const x = { now: 0, least: Infinity }; bunix.setup.onBytes = (n) => { x.now = n; x.least = Math.min(x.least, n); }; return x; })();
 	const out = { now: bunix.record?.setup?.loaded.done ?? w.now, least: w.least }; w.least = Infinity; return out; })()`) as Promise<{ now: number; least: number }>;
 
-export async function open(x: Bench): Promise<Tab> {
+/**
+ * Open the page. `after`: the browser was killed before. Then Edge brings the
+ * old tab back by itself, and setup goes on there: a second tab would only say
+ * that another one has it.
+ */
+export async function open(x: Bench, after: "kill" | "" = ""): Promise<Tab> {
 	x.s.asked = [];
-	const t = await x.tab();
-	try {
-		await t.p.waitForFunction("globalThis.bunix", null, { timeout: 60_000, polling: 100 });
-	} catch (e) {
-		const at = await t.p.evaluate("({ at: document.readyState, sw: navigator.serviceWorker?.controller?.state ?? null, files: performance.getEntriesByType('resource').map((r) => [r.name, r.responseStatus, Math.round(r.duration)]) })");
-		throw new Error(`the page did not start: ${JSON.stringify(at)}; the server was asked for ${x.s.asked.join(" ")}`, { cause: e });
+	let t: Tab | null = null;
+	for (const end = Date.now() + (after && process.platform === "win32" ? 1500 : 0); !t && Date.now() < end; await sleep(50)) {
+		const p = x.b.ctx.pages().find((y) => (y as unknown as { url(): string }).url().startsWith(x.s.url));
+		if (p) t = new Tab(p, x.s);
 	}
+	t ??= await x.tab();
+	await t.waitFor("!!globalThis.bunix").catch(async (e: Error) => {
+		throw new Error(`the page did not start; the server was asked for ${x.s.asked.join(" ")}`, { cause: e });
+	});
 	await until(t, "a page", "['setup', 'machine'].includes(document.body.dataset.view)", 60_000);
 	return t;
 }

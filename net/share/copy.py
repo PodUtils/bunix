@@ -93,7 +93,13 @@ def save_record(work, record):
 
 def start(code, kind, source, target):
 	get = kind == "get"
-	local = Path(os.path.abspath(target if get else source))
+	parent, name = os.path.split(target if get else source)
+	if name in ("", ".", ".."):
+		fail("Give a file name on the PC.")
+	if not os.path.isdir(parent or "."):
+		fail("The local parent directory does not exist or is not a directory.")
+	# Follow links in the parent before interpreting .. and keep the final name for publication.
+	local = Path(parent or ".").resolve(strict=True) / name
 	remote = source if get else target
 	if not remote or remote.endswith("/"):
 		fail("Give a file name on the guest.")

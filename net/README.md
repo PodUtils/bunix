@@ -43,7 +43,7 @@ The Tailscale client of unkernel needs no part of this directory. It is a `tunne
 
 ## Rules
 
-* **Nothing is sent twice.** A relay can lose the answer of a target that did what the guest asked, and it says the same words when it did not reach the target. So a connection goes to another relay only while no byte of the guest was handed over. Else the guest gets a lost connection, and the next connection to that target takes another relay.
+* A forward connection can try another relay while the first has received neither a payload write nor a negotiated END write from the page. Submitting either write stops failover for that request. A target can act on EOF alone, and the page cannot tell whether it acted before the reply was lost. The guest receives a reset in that case.
 * The forward relay ends a silent connection after 180 s. The documented idle close gives a normal end if the guest still has its writing side open and the browser has taken its writes. A missing close, an unfinished write or a timeout after the guest ended gives a reset. `guest/20-bunix.conf` keeps an SSH session in use open.
 * Receive windows share an 8 MiB budget on a small PC and 16 MiB otherwise. When all credit is reserved, a new TCP open fails with `EAGAIN`. The browser, guest TCP stack and transports have additional buffers. A guest TCP channel without progress releases its window after five minutes.
 * The network worker posts a changed report at most twice a second. With no activity it schedules no reports. A new machine gets a fresh link. Replacing only the kernel worker keeps the current machine's link and held frames.

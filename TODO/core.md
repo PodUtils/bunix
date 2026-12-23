@@ -140,7 +140,16 @@ allows web pages, and `ssh` does not work.
   fresh token.
 * The relay ends a connection with no payload for 180 s. The guest sees a
   normal end.
-* Not measured: many visitors at the same time.
+* Measured on 2026-12-23 in Chromium, over the live relay: `apt`, `git`, `npm`
+  and `ssh` work. 120 downloads at the same time are complete. A page opens
+  about 20 connections in a second.
+* Built: several ways out at the same time (`net/src/uplinks.ts`). Measured:
+  with one of two ways silent or dead, 104 of 104 requests succeed, the
+  slowest in 1.0 s.
+* Built, off by default: `bunix-wan warp-on` gives UDP to the guest through
+  Cloudflare WARP. Measured: the first request after 4.2 s, 1.3 s with a saved
+  device; 4 times the CPU time of the relay.
+* Not measured: many visitors at the same time, and a weak PC.
 
 ## Approach
 
@@ -260,4 +269,47 @@ Then ask for one run on a laptop with 4 GB, with a script of one line.
 ```sh
 node bench/selftest.mjs unit
 node bench/run.mjs --targets unkernel-debian,own-debian --profile L4
+```
+
+# T-042: Setup: choose a system, packages and features, as in the installer of a Linux ISO
+
+**Source:** The owner (2026-12-23)
+**Category:** feature
+**Milestone:** M1
+**Priority:** P1
+**Effort:** L
+**Status:** partial
+
+## Problem
+
+Each new user gets the same Debian with a terminal. The user cannot choose
+another system, a desktop, or programs, and there is no way to add them later
+in the page.
+
+## Premise
+
+* The ruling "Setup" in `docs/decisions.md`: a slow first visit is fine, later
+  starts must be quick.
+* A release already lists its systems and parts with their hashes (`T-017`,
+  `T-031`).
+* Not measured: a base image with two or more layers of features, and the
+  package database after them.
+
+## Approach
+
+1. A part of its own (branch setup) with the steps: check of the PC, system, use, features,
+   settings, summary, progress, ready. The same steps add features, a second
+   system or an upgrade later.
+2. A feature is a layer that a build made and checked, not an installation in
+   the guest. A choice that the build did not check is not offered.
+3. The choices are a small file without secrets. The state of a setup is in
+   the record of the machine, so that it goes on after a closed tab.
+4. An upgrade makes a new machine beside the old one, and the old one stays
+   until the user removes it.
+
+## Prove
+
+```sh
+node scripts/compare-site.mjs later app/dist
+node scripts/live-test.mjs http://localhost:8080/
 ```

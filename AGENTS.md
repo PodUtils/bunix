@@ -34,8 +34,10 @@ What belongs to other repositories:
   the CPU emulator `kwemu`, the Debian image and the tests of the system
   are there. `bunix` pins a commit or a release of podos and has no copy.
 * `PodUtils/podcrates` owns the relays, their protocols and their clients
-  (the owner, 2026-12-08). No relay code comes to `bunix`. The part net/
-  stops at its transport interface.
+  (the owner, 2026-12-08). No relay and no protocol of a relay comes to
+  `bunix`. One exception until podcrates has a client for web pages (`T-011`):
+  `net/src/forward.ts` and `net/src/tokens.ts` are the page's client of the
+  forward road.
 * `pithings/unkernel` is the base of the kernel bundle. It is pinned by
   commit, and changes to it are patch files.
 

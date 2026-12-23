@@ -60,6 +60,13 @@ async function check(im: CachedImage, net: Net, off: number, len: number): Promi
 	assert.equal(Buffer.compare(Buffer.concat(views), net.data.subarray(off, off + len)), 0, `bytes at ${off}`);
 }
 
+// Chromium takes no view of a buffer that can grow. Node does, so this test says no in its place.
+const digest = crypto.subtle.digest.bind(crypto.subtle);
+crypto.subtle.digest = async (how, b) => {
+	if (((ArrayBuffer.isView(b) ? b.buffer : b) as ArrayBuffer).resizable) throw new TypeError("The provided ArrayBufferView value must not be resizable.");
+	return digest(how, b);
+};
+
 test("random reads are correct, single flight, and stay in the RAM limit", async () => {
 	const r = rng(3), d = new MemDir(r), net = new Net(), im = await open(d, net, { ramBytes: 4 * CHUNK });
 	await Promise.all(Array.from({ length: 200 }, async () => {

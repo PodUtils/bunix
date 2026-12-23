@@ -33,7 +33,8 @@
 		"zig-linux-x86_64.tar.xz": {
 			"url": "https://ziglang.org/download/0.16.0/zig-x86_64-linux-0.16.0.tar.xz",
 			"sha256": "70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00",
-			"size": 55478392
+			"size": 55478392,
+			"mirror": "https://github.com/PodUtils/bunix/releases/download/testing/70e49664a743-zig-linux-x86_64.tar.xz"
 		},
 		"podrelay-x86_64-unknown-linux-musl": {
 			"url": "https://github.com/PodUtils/podcrates/releases/download/v0.96.0/podrelay-x86_64-unknown-linux-musl",

@@ -1,0 +1,26 @@
+{
+	"format": 1,
+	"id": "graphics",
+	"layer": "40",
+	"title": "Pictures",
+	"line": "Looks at pictures and changes them: GIMP, and a small paint program.",
+	"needs": [
+		"desktop"
+	],
+	"memoryMiB": 768,
+	"smallPc": "",
+	"caches": [
+		{
+			"file": "/usr/share/icons/hicolor/icon-theme.cache",
+			"make": "gtk-update-icon-cache -q -f /usr/share/icons/hicolor"
+		},
+		{
+			"file": "/usr/share/applications/mimeinfo.cache",
+			"make": "update-desktop-database -q /usr/share/applications"
+		},
+		{
+			"file": "/var/lib/podos/web-menu",
+			"make": "/usr/lib/podos/web-desktop menu"
+		}
+	]
+}

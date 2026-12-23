@@ -3,7 +3,7 @@
 // The inputs of the build that come from outside. inputs.lock.json is the one
 // place that names them, each with a commit or a SHA-256.
 //
-//   node scripts/inputs.mjs get [unkernel|zig|site|podrelay|NAME]...   (default: all but NAME)
+//   node scripts/inputs.mjs get [unkernel|zig|site|podrelay|podnet|NAME]...   (default: all but NAME)
 //        fetch and check, into .work: the source of the SDK, zig, and the
 //        kernel and the image for the site (.work/inputs)
 //   node scripts/inputs.mjs check
@@ -52,9 +52,11 @@ const good = async (path, f) => existsSync(path) && statSync(path).size === f.si
 /** Fetch one file with its sum. A file that is there and correct stays. */
 async function fetchFile(url, path, f) {
 	if (await good(path, f)) return;
+	// Our own copy first, then the other place, in turns. A host that sends nothing must not hold up a build.
+	const from = [f.mirror, url].filter(Boolean);
 	for (let n = 1; ; n++) {
 		try {
-			const r = await fetch(url);
+			const r = await fetch(from[(n - 1) % from.length], { signal: AbortSignal.timeout(180_000) });
 			if (!r.ok) throw new Error(`HTTP ${r.status}`);
 			await pipeline(Readable.fromWeb(r.body), createWriteStream(`${path}.part`));
 			break;
@@ -95,6 +97,12 @@ const STEPS = {
 		await fetchFile(f.url, path, f);
 		chmodSync(path, 0o755);
 	},
+	/** The program of the guest for `bunix-share`, for net/test/share.test.ts. net/guest/bunix-share names the same one. */
+	async podnet() {
+		const f = lock.files["podnet-x86_64-unknown-linux-musl"], path = join(work, "podnet");
+		await fetchFile(f.url, path, f);
+		chmodSync(path, 0o755);
+	},
 	async site() {
 		const { kernel, image, beside = [], packs = [], packAbi } = lock.release.site, dir = join(work, "inputs"), at = join(dir, "packs");
 		for (const n of [kernel, image, ...beside, ...packs]) await release(n);
@@ -123,6 +131,8 @@ function check() {
 		"Cargo.lock": `podcrates?tag=${tag}#${commit}`, ".github/workflows/issue-sync.yml": `issue-sync.yml@${commit} # ${tag}\n    with:\n      podcrates_ref: ${tag}\n`,
 	};
 	if (!lock.files["podrelay-x86_64-unknown-linux-musl"].url.includes(`/${tag}/`)) fail(`podrelay is not of podcrates ${tag}`);
+	const podnet = lock.files["podnet-x86_64-unknown-linux-musl"], share = readFileSync(join(root, "net/guest/bunix-share"), "utf8");
+	if (!share.includes(`SUM_x86_64=${podnet.sha256}\n`) || !podnet.url.includes(`/${/^VERSION=(.+)$/m.exec(share)?.[1]}/`)) fail("net/guest/bunix-share names another podnet than inputs.lock.json");
 	const bad = Object.entries(wants).filter(([f, text]) => !readFileSync(join(root, f), "utf8").replaceAll("\r", "").includes(text)).map(([f]) => f);
 	const { kernel, image, beside = [], packs = [], packAbi } = lock.release.site;
 	for (const n of [kernel, image, ...beside, ...packs]) if (!lock.release.files[n]) fail(`the site needs ${n}, and inputs.lock.json has no such file`);

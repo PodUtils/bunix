@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: 0BSD
+# IceWM: the windows, the panel and the start menu in one process.
+[Unit]
+Description=Window manager and panel of the desktop
+PartOf=web-desktop.target graphical-session.target
+Requires=web-desktop-x.service
+After=web-desktop-x.service
+
+[Service]
+Environment=DISPLAY=:0
+ExecStart=/usr/bin/icewm --replace
+Restart=always
+RestartSec=1
+Slice=session.slice

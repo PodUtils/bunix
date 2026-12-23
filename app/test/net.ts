@@ -5,6 +5,7 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:net";
+import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import type { RelayFile } from "../../net/src/tokens.ts";
 import { relayFile } from "../relay-file.ts";
@@ -20,8 +21,8 @@ await main({
 		const t = await x.first();
 		await t.waitRunning();
 		await t.waitText(PROMPT);
-		x.match(await t.p.evaluate("document.getElementById('first-net').textContent"), /apt, git and ssh, do not work until you set a relay/);
-		x.match((await t.report()).bar, /Internet: web names only/);
+		x.match(await t.p.evaluate("document.getElementById('setup-net').textContent"), /apt, Git and SSH use, need a relay/);
+		x.match((await t.report()).bar, /Internet: limited/);
 		const n0 = Date.now();
 		x.match(await t.must("for i in $(seq 100); do getent ahostsv4 deb.debian.org && break; sleep 0.1; done | head -1"), /^\d+\.\d+\.\d+\.\d+/, "a name");
 		x.note(`names work ${Date.now() - n0} ms after the prompt of a new machine`);
@@ -33,7 +34,7 @@ await main({
 		x.eq(c.exitCode, 7, "a raw connection fails");
 		x.ok(Date.now() - t0 < 3000, "and it fails at once");
 		await sleep(1200);
-		x.match(await notice(t), /tried to reach [\d.]+, port 443. This page has no relay/);
+		x.match(await notice(t), /tried to connect to [\d.]+ on port 443\. This page has no relay/);
 		x.note(`curl says: ${c.stderr.trim()}`);
 	} },
 
@@ -86,6 +87,52 @@ await main({
 		}
 	} },
 
+	/** A connection that brings data all the time stops no save: the machine sleeps, and it moves to another tab. */
+	busy: { async run(x) {
+		const at = Object.values(networkInterfaces()).flat().find((a) => a && a.family === "IPv4" && !a.internal)!.address, port = RELAY + 1001;
+		const wisp = spawn(process.execPath, [join(import.meta.dirname, "../../net/bench/hosts.ts"), "whole", String(RELAY + 1)], { stdio: ["pipe", "inherit", "inherit"] });
+		// 50 packets a second.
+		const far = createServer((c) => { c.on("error", () => {}); let n = 0; const i = setInterval(() => c.write(`${++n}\n`), 20); c.on("close", () => clearInterval(i)); });
+		far.listen(port, at);
+		await once(far, "listening");
+		await sleep(1000);
+		try {
+			const a = await x.first(), lines = async (t: Tab) => (await t.must("cat /run/count")).trim().split("\n").map(Number);
+			await a.waitRunning();
+			await a.waitText(PROMPT);
+			await a.p.click("#s-net");
+			await a.p.fill("#relay", `ws://127.0.0.1:${RELAY + 1}/`);
+			await a.p.click("#relay-ok");
+			await a.must(`systemd-run -q --unit=count bash -c 'exec 5<>/dev/tcp/${at}/${port}; cat <&5 >/run/count'; sleep 2`);
+			const n = (await lines(a)).length;
+			x.ok(n > 40, `the connection brings data: ${n} lines in 2 s`);
+			for (let i = 0; i < 5; i++) {
+				await a.p.evaluate("bunix.session.sleep()");
+				await sleep(300);
+				await a.p.evaluate("bunix.session.wake()");
+				await sleep(700);
+			}
+			const got = await lines(a);
+			x.ok(got.every((v, i) => v === i + 1) && got.length > n + 40, `after five sleeps the connection has a gap or stopped: ${n}, then ${got.length} lines`);
+
+			const c = await x.tab();
+			await c.waitView("other");
+			const t0 = Date.now();
+			await c.p.click("#take");
+			const s = await c.waitRunning();
+			x.eq([s.how, s.why?.code], ["resumed", undefined], "the machine with a busy connection, in the second tab");
+			x.note(`it moved in ${Date.now() - t0} ms`);
+			await a.waitView("other");
+			x.match(await c.must(`timeout 20 bash -c 'exec 5<>/dev/tcp/${at}/${port}; head -3 <&5'`), /^1\n2\n3/, "a new connection from the second tab");
+			const l1 = (await lines(c)).length;
+			await sleep(1500);
+			x.note(`the old connection in the second tab: ${(await c.sh("systemctl is-active count")).stdout.trim()}, ${l1} lines, then ${(await lines(c)).length}`);
+		} finally {
+			wisp.kill();
+			far.close();
+		}
+	} },
+
 	/** The live relays of PodUtils, with the token file of the site: the internet is on, with no question. */
 	live: { options: { first(_req, res, path) {
 		const head = { "content-type": "application/json", "cross-origin-resource-policy": "same-origin" };
@@ -96,7 +143,7 @@ await main({
 		const t = await x.first();
 		await t.waitRunning();
 		await t.waitText(PROMPT);
-		x.eq(await t.p.evaluate("document.getElementById('first-net').textContent"), "", "nothing to say about the internet");
+		x.eq(await t.p.evaluate("document.getElementById('setup-net').textContent"), "", "nothing to say about the internet");
 		x.match((await t.report()).bar, /Internet: on/);
 		const time = async (what: string, script: string, re: RegExp, user = "user") => {
 			const t0 = Date.now(), out = await t.must(script, user, 300_000);
@@ -113,7 +160,7 @@ await main({
 		const c = await t.sh("curl -sS -m 30 https://example.com:81/");
 		x.ok(c.exitCode !== 0, "a closed port is an error");
 		await t.p.click("#s-net");
-		x.match(await t.p.textContent("#relay-none"), /The relays of this site: Works/);
+		x.match(await t.p.textContent("#relay-none"), /This site's relays: working/);
 	} },
 
 	/** The relay does not answer: the page says it one time, and Linux goes on. */
@@ -128,8 +175,8 @@ await main({
 		await t.type("echo typed");
 		x.ok((await t.sh("curl -sS -m 40 https://example.com/")).exitCode !== 0, "no connection");
 		await sleep(1200);
-		x.match(await notice(t), /The relay does not answer now/);
-		x.match((await t.report()).bar, /the relay does not answer/);
+		x.match(await notice(t), /The relay isn't responding/);
+		x.match((await t.report()).bar, /relay isn't responding/);
 		x.match(await t.must("curl -sS http://pypi.org/simple/six/ | head -c 2000"), /Links for six/, "the other way still works");
 	} },
 });

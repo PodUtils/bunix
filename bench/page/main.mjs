@@ -7,8 +7,20 @@ import { type as typeKeys } from "./typing.mjs";
 const o = JSON.parse(decodeURIComponent(location.hash.slice(1)));
 const tail = { text: "", add(s) { this.text = (this.text + s).slice(-8000); } };
 let vm;
+let packs = Promise.resolve(null);
+
+/** Code translated ahead of time: as in the product, the machine never waits for it. */
+async function addPacks(modules) {
+	await vm.addPacks(await modules);
+	const ms = performance.now();
+	const p = (await vm.stats()).packs;
+	if (!p?.active || p.errors?.length) throw new Error(`the packs are not in use: ${JSON.stringify(p)}`);
+	return { ms, active: p.active };
+}
 
 async function start() {
+	const modules = Promise.all((o.packs ?? []).map((u) => WebAssembly.compileStreaming(fetch(u))));
+	modules.catch(() => {});
 	const sdk = await import(o.sdk);
 	const marks = { sdk: performance.now() };
 	// The rules of the unkernel page: half of the threads, at most 4, and one
@@ -30,6 +42,8 @@ async function start() {
 		log: (m) => tail.add(`[host] ${m}\n`),
 	});
 	marks.kernel = performance.now();
+	if (o.packs?.length) packs = addPacks(modules);
+	packs.catch(() => {});
 	const text = new TextDecoder();
 	vm.onOutput((b) => tail.add(text.decode(b, { stream: true })));
 	const first = await exec("echo ok-$((6*7))");
@@ -78,4 +92,4 @@ async function shutdown() {
 
 const booted = start();
 booted.catch(() => {});
-globalThis.bench = { booted, exec, type, shutdown, stats: async () => vm.stats(), console: () => tail.text };
+globalThis.bench = { booted, packs: () => packs, exec, type, shutdown, stats: async () => vm.stats(), console: () => tail.text };

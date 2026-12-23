@@ -6,12 +6,17 @@ import type { Problem } from "./checks.ts";
 import type { Step } from "./session.ts";
 import { size, words } from "./words.ts";
 
-export type View = "wait" | "front" | "steps" | "problem" | "other" | "off" | "machine";
+export type View = "wait" | "setup" | "steps" | "problem" | "other" | "off" | "machine";
 
 export const el = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
 
+let watch: (v: View) => void = () => {};
+/** One listener for each change of the view. */
+export const onView = (f: (v: View) => void): void => { watch = f; };
+
 export function show(v: View): void {
 	document.body.dataset.view = v;
+	watch(v);
 	document.querySelector<HTMLElement>(`#${v} button.main`)?.focus({ preventScroll: true });
 }
 
@@ -41,14 +46,6 @@ export function showProblems(title: string, list: Problem[], log = ""): void {
 	el("problem-log").textContent = log;
 	el("problem-more").hidden = !log;
 	show("problem");
-}
-
-export function showWarnings(list: Problem[]): void {
-	el("warnings").replaceChildren(...list.map((p) => {
-		const li = make("li");
-		li.append(problemNode(p));
-		return li;
-	}));
 }
 
 // --- the steps of a start --------------------------------------------------------
@@ -109,6 +106,15 @@ export class Steps {
 	/** Seconds in the step that runs now. */
 	get seconds(): number {
 		return (performance.now() - this.#since) / 1000;
+	}
+
+	/** The site sends nothing: say it, with a way to begin again. */
+	silent(yes: boolean): void {
+		if (el("step-silent").hidden === !yes) return;
+		el("step-silent").hidden = !yes;
+		el("step-silent-text").textContent = words.silent;
+		el("step-again").textContent = words.tryAgain;
+		el("step-again").onclick = () => location.reload();
 	}
 
 	more(text: string): void {

@@ -1,0 +1,2 @@
+fstrim /data || true
+sync

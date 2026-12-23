@@ -41,7 +41,7 @@ check_lines() {
 	done
 	out=$(git grep -I -l "$(printf '\r')" -- . ':!*.patch' || true)
 	[ -z "$out" ] || bad "CR line ends in: $out"
-	for f in $(git ls-files | grep -v -E '\.(png|ico|wasm|patch|bin)$'); do
+	for f in $(git ls-files | grep -v -E '\.(png|webp|ico|wasm|patch|bin)$'); do
 		[ ! -s "$f" ] || [ -L "$f" ] || [ -z "$(tail -c 1 "$f" | tr -d '\n')" ] || bad "$f: no line end at the end of the file"
 	done
 }

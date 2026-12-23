@@ -9,14 +9,15 @@
 //   machines-2/ID/disks/          disk/
 //   machines-2/ID/ram/            the saved memory, with the text of the terminal (mem/)
 //
-// Machines of the first public versions are in machines/ (versions.ts).
-//
 // The files are beside the disks, in their storage bucket (disk/, place.ts). A machine is there when
-// its record says "ready". A directory without such a record is work that was
-// cut, and it is removed.
+// its record says "ready". One that setup makes has `setup` in its record: it is not there for the
+// user yet, but nothing of it is lost (setup/state.ts). Any other directory is work that was cut, and
+// it is removed.
 
 import { newId, type DiskRef } from "../../disk/src/machine.ts";
 import { CodedError, type Code } from "../../mem/src/codes.ts";
+import type { Recipe } from "./setup/recipe.ts";
+import type { SetupRecord } from "./setup/state.ts";
 import { digestOf, isDigest, parseRelease, type Digest, type Release } from "./release.ts";
 
 export type MachineId = string;
@@ -41,6 +42,17 @@ export interface MachineRecord {
 	refused: Digest | null;
 	/** The size of memory that the user asked for; null: that of the system. */
 	memoryMiB: number | null;
+	/** The same for the disk. The size of a disk stays as it was made. */
+	diskGiB?: number | null;
+	/** What the machine is, for example bunix-debian-13.8-desktop, and a name of the user for it. */
+	name?: string;
+	title?: string;
+	/** The programs that setup put in, by their ids in the release. The look of the page uses them. */
+	features?: string[];
+	/** What the user chose in setup: the same machine can be made again from it. */
+	recipe?: Recipe;
+	/** Where setup is. Not there: the machine is complete. */
+	setup?: SetupRecord | null;
 	/** How many visits went on from the saved memory, and how many started from the disk. */
 	visits: { resumed: number; started: number };
 	/** What really started, from the guest itself. */
@@ -52,7 +64,7 @@ const releaseFile = (d: Digest): string => `release-${d}.json`;
 type Dir = FileSystemDirectoryHandle;
 type Listed = Dir & { keys(): AsyncIterable<string> };
 
-/** Also in disk/src/place.ts. Older versions of the page have another place (versions.ts). */
+/** Also in disk/src/place.ts. */
 const TOP = "machines-2", RECORD = "machine.json", FORMAT = 1;
 /** The wait for a change by another tab. Longer: that tab stands still. */
 const CHANGE_MS = 20_000;
@@ -78,6 +90,9 @@ export function imageOf(text: string): Digest | null {
 		return null;
 	}
 }
+
+/** The last change of a setup: the machine is ready, it keeps the names of its features and what the user wanted, and the setup leaves the record. All at once. */
+export const setupEnd = (r: MachineRecord, now: number): Partial<MachineRecord> => ({ state: "ready", setup: undefined, used: now, visits: { resumed: 0, started: 0 }, ...(r.setup ? { features: Object.keys(r.setup.done), recipe: r.setup.recipe } : {}) });
 
 /** The names of all parts of a release, and of the places of their chunks. */
 export const names = (r: Release | null): Digest[] => Object.entries(r?.parts ?? {}).flatMap(([d, p]) => (p.tree ? [d, p.tree] : [d]));
@@ -136,8 +151,8 @@ export class Machines {
 	}
 
 	/** Write the record as it is. Only for this class and its tests: all others use change(). */
-	async save(r: MachineRecord): Promise<void> {
-		await this.#write(r.id, RECORD, JSON.stringify(r));
+	async save(r: MachineRecord, create = false): Promise<void> {
+		await this.#write(r.id, RECORD, JSON.stringify(r), create);
 	}
 
 	/**
@@ -156,11 +171,11 @@ export class Machines {
 		}) as Promise<T>;
 	}
 
-	/** This tab has the lock of the machine: the record as it is now. Null: the machine is not there any more. */
+	/** This tab has the lock of the machine: the record as it is now. Null: the machine is not there any more, or it is cut work. A setup that can go on is there. */
 	enter(id: MachineId): Promise<MachineRecord | null> {
 		return this.#locked(id, async () => {
 			const r = await this.get(id);
-			return r?.state === "ready" ? r : null;
+			return r?.state === "ready" || r?.state === "making" && r.setup ? r : null;
 		});
 	}
 
@@ -191,17 +206,17 @@ export class Machines {
 	}
 
 	/**
-	 * The machines that are ready, the last used one first. A record that this
-	 * page cannot read does not hide the others: `bad` gets its id and why. If
-	 * there is no other one, the first such fault is the result: a browser with
-	 * a machine that cannot be read is not an empty browser.
+	 * All records, the last used one first. A record that this page cannot read
+	 * does not hide the others: `bad` gets its id and why. If there is no other
+	 * one, the first such fault is the result: a browser with a machine that
+	 * cannot be read is not an empty browser.
 	 */
-	async list(bad: (id: MachineId, e: unknown) => void = () => {}): Promise<MachineRecord[]> {
+	async #all(bad: (id: MachineId, e: unknown) => void): Promise<MachineRecord[]> {
 		const out: MachineRecord[] = [], faults: unknown[] = [];
 		for (const id of await this.#ids()) {
 			try {
 				const r = await this.get(id);
-				if (r?.state === "ready") out.push(r);
+				if (r) out.push(r);
 			} catch (e) {
 				faults.push(e);
 				bad(id, e);
@@ -211,17 +226,27 @@ export class Machines {
 		return out.sort((a, b) => b.used - a.used);
 	}
 
+	/** The machines that are ready. */
+	async list(bad: (id: MachineId, e: unknown) => void = () => {}): Promise<MachineRecord[]> {
+		return (await this.#all(bad)).filter((r) => r.state === "ready");
+	}
+	/** The machines whose setup can go on. */
+	async unfinished(): Promise<MachineRecord[]> {
+		return (await this.#all(() => {})).filter((r) => r.state === "making" && r.setup);
+	}
+
 	/** A new machine, which is there for the user only after made(). */
-	async create(o: { id?: MachineId; release: Release; system: string; parent?: MachineRecord["parent"]; memoryMiB?: number | null }): Promise<MachineRecord> {
+	async create(o: { id?: MachineId; release: Release; system: string; parent?: MachineRecord["parent"]; memoryMiB?: number | null } & Pick<MachineRecord, "diskGiB" | "name" | "title" | "setup">): Promise<MachineRecord> {
 		const id = o.id ?? newId(), text = JSON.stringify(o.release), now = this.#now();
 		const r: MachineRecord = {
 			format: FORMAT, id, state: "making", created: now, used: now, mac: newMac(), parent: o.parent ?? null, system: o.system,
-			release: await digestOf(new TextEncoder().encode(text)), previous: null, refused: null, memoryMiB: o.memoryMiB ?? null, visits: { resumed: 0, started: 0 }, started: null,
+			release: await digestOf(new TextEncoder().encode(text)), previous: null, refused: null, memoryMiB: o.memoryMiB ?? null, diskGiB: o.diskGiB ?? null,
+			...(o.name ? { name: o.name } : {}), ...(o.title ? { title: o.title } : {}), ...(o.setup ? { setup: o.setup } : {}), visits: { resumed: 0, started: 0 }, started: null,
 		};
 		// After an error the caller removes what it made, and that must never be another machine.
 		if ((await this.#ids()).includes(id)) throw new CodedError("state", `machine ${id} is there`);
 		// The record first: a directory without one belongs to nobody that this page knows.
-		await this.#write(id, RECORD, JSON.stringify(r), true);
+		await this.save(r, true);
 		await this.#write(id, releaseFile(r.release), text);
 		return r;
 	}
@@ -259,15 +284,15 @@ export class Machines {
 		return this.change(r, { previous: r.previous ?? r.release, release }, { name: releaseFile(release), text });
 	}
 
-	/** The user can work with the machine from now on, so it must be there at the next visit. */
+	/** The user can work with the machine from now on, so it must be there at the next visit. Setup says it at its own end (finished). */
 	made(r: MachineRecord): Promise<MachineRecord> {
-		return this.change(r, { state: "ready", used: this.#now() });
+		return this.change(r, { state: r.setup ? "making" : "ready", used: this.#now() });
 	}
 
 	/** The guest has answered after a start. So its release is good for this machine. */
 	proven(r: MachineRecord, resumed: boolean, started: MachineRecord["started"]): Promise<MachineRecord> {
 		const { visits: v } = r, visits = { resumed: v.resumed + (resumed ? 1 : 0), started: v.started + (resumed ? 0 : 1) };
-		return this.change(r, { state: "ready", used: this.#now(), previous: null, visits, started });
+		return this.change(r, { state: r.setup ? "making" : "ready", used: this.#now(), previous: null, visits, started });
 	}
 
 	/** The new release did not reach the prompt: go back to the one that did. Null: that one is not there. */
@@ -280,19 +305,24 @@ export class Machines {
 	 * Delete a machine. First its record says that it is gone, and it goes as
 	 * the last one: a cut between them leaves work for sweep(). The caller has
 	 * the lock of the machine. `broken`: the user knows that nobody can read the
-	 * record. Else such a machine stays.
+	 * record. Else such a machine stays. `setup`: only a machine that setup still
+	 * makes. If its last write came first, the machine is ready, and it stays.
 	 */
-	async remove(id: MachineId, { broken = false }: { broken?: boolean } = {}): Promise<void> {
+	async remove(id: MachineId, { broken = false, setup = false }: { broken?: boolean; setup?: boolean } = {}): Promise<void> {
 		const top = await (await this.#root()).getDirectoryHandle(TOP, { create: true });
 		try {
 			const dir = await top.getDirectoryHandle(id) as Listed;
 			await this.#locked(id, async () => {
 				const now = await this.get(id).catch((e) => { if (!broken) throw e; return null; });
-				// Only a machine that the user has needs the mark. The others are cut work already, and a full drive takes no mark.
-				if (now?.state !== "ready") return;
+				// Only a machine that the user has, and a setup that could go on, need the mark. The others are cut work already, and a full drive takes no mark.
+				if (setup && now?.state === "ready") throw new CodedError("state", "setup has ended, and the machine is ready");
+				if (now?.state !== "ready" && !now?.setup) return;
 				await this.save({ ...now, state: "gone" }).catch(async (e) => {
-					// The saved memory makes the space: a machine can lose it and still start.
-					await dir.removeEntry("ram", { recursive: true }).catch(() => { throw e; });
+					// The drive is full. The saved memory makes the space: a machine can lose it and still start.
+					const ram = await dir.removeEntry("ram", { recursive: true }).then(() => true, () => false);
+					// A setup can be without it yet, but it gets the file of its release from the site again.
+					if (now.setup) await dir.removeEntry(releaseFile(now.release)).catch(() => {});
+					else if (!ram) throw e;
 					await this.save({ ...now, state: "gone" });
 				});
 			});
@@ -304,13 +334,22 @@ export class Machines {
 		}
 	}
 
+	/** Setup has ended, and the machine is there for the user. */
+	finished(r: MachineRecord): Promise<MachineRecord> {
+		return this.change(r, setupEnd(r, this.#now()));
+	}
+
 	/**
 	 * Remove what a cut creation, import or removal left: only machines whose
-	 * record says so, and that this page can read. `free` runs the work if no
-	 * tab has the machine. `bad`: this one cannot be removed now.
+	 * record says so, and that this page can read. A setup goes on later, so
+	 * it is no cut work. `free` runs the work if no tab has the machine.
+	 * `bad`: this one cannot be removed now.
 	 */
 	async sweep(free: (id: MachineId, work: () => Promise<void>) => Promise<unknown>, bad: (id: MachineId, e: unknown) => void = () => {}): Promise<void> {
-		const cut = async (id: MachineId) => ["making", "gone"].includes((await this.get(id).catch(() => null))?.state ?? "");
+		const cut = async (id: MachineId) => {
+			const r = await this.get(id).catch(() => null);
+			return r?.state === "gone" || r?.state === "making" && !r.setup;
+		};
 		for (const id of await this.#ids()) if (await cut(id)) await free(id, async () => {
 			if (await cut(id)) await this.remove(id);
 		}).catch((e) => bad(id, e));

@@ -31,11 +31,11 @@ export class Bench {
 		return Tab.open(this.b, this.s, init);
 	}
 
-	/** Open the page and click "Start Linux". */
+	/** Open the page and start the golden machine, with no setup. */
 	async first(init = ""): Promise<Tab> {
 		const t = await this.tab(init);
-		await t.waitView("front");
-		await t.p.click("#start");
+		await t.waitView("setup");
+		await t.p.evaluate("void bunix.first()");
 		return t;
 	}
 

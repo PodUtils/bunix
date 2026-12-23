@@ -2,7 +2,7 @@
 // The controller of a machine without a browser: starts, new releases, and the end.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { PROVE } from "../../src/session.ts";
+import { PROVE, REST } from "../../src/proof.ts";
 import { release, settle } from "./fakes.ts";
 import { FakeMachine, nameOn, world } from "./session-world.ts";
 
@@ -28,6 +28,19 @@ test("a pack for another kernel is not even fetched", async () => {
 	await settle();
 	assert.ok(!asked.some((u) => u.endsWith("a.wasm")));
 	assert.equal(w.made[0]!.packs.length, 0);
+});
+
+test("a page with a newer protocol gives a machine the new release at its start", async () => {
+	const { release: next } = await release({ kernel: "kernel 2" }), w = await world({ newest: next });
+	w.s.release.systems.test!.protocol--;
+	await w.s.start();
+	await w.at(1);
+	assert.deepEqual([w.made.length, w.s.state, w.made[0]!.o.kernelId, w.s.record.previous], [1, "running", next.systems.test!.kernel, null]);
+	// Without the site: try again later, and lose nothing.
+	const off = await world();
+	off.s.release.systems.test!.protocol--;
+	await off.s.start();
+	assert.deepEqual([off.made.length, off.s.state, off.events.at(-1)], [0, "failed", "fail content-offline"]);
 });
 
 test("a new kernel comes only at a clean end, and stays when the guest has answered", async () => {
@@ -119,7 +132,7 @@ test("a restart of the page starts again, a power off does not", async () => {
 test("a new release that waited while the machine was erased or moved is not written any more", async () => {
 	for (const erase of [true, false]) {
 		const { release: next } = await release({ kernel: "kernel 2" }), w = await world({ newest: next }), hold = w.s.o.content.hold.bind(w.s.o.content);
-		let go: () => void = () => {};
+		let go: (() => void) | null = null;
 		w.s.o.content.hold = async (fn) => {
 			await new Promise<void>((r) => (go = r));
 			return hold(fn);
@@ -127,14 +140,15 @@ test("a new release that waited while the machine was erased or moved is not wri
 		await w.s.start();
 		await settle();
 		w.made[0]!.end("halt", 0);
-		await settle();
+		// On a slow machine the write can need more turns until it waits here.
+		for (let i = 0; !go && i < 1000; i++) await settle();
 		let ended = false;
 		const end = w.s.end().then(() => (ended = true));
 		await settle();
 		assert.equal(ended, false, "the end waits for the write");
 		const before = await w.record();
 		if (erase) await w.machines.remove(before.id);
-		go();
+		(go as (() => void) | null)!();
 		await end;
 		assert.deepEqual(await w.machines.get(before.id), erase ? null : before);
 		assert.equal((await w.machines.list()).length, erase ? 0 : 1);
@@ -222,4 +236,64 @@ test("a trial fails and the old release is gone: one fault, and no start without
 	w.made[0]!.end("halt", 2);
 	await w.at(2, "failed");
 	assert.deepEqual([w.made.length, w.events.filter((e) => e.startsWith("fail")), w.events.some((e) => e.startsWith("went-back"))], [2, ["fail guest-fault"], false]);
+});
+
+test("a guest that waits for one bad part of the image does not hold up the load of the others, and is no fault of a new release", async () => {
+	const stuck = (m: FakeMachine) => {
+		m.ready = new Promise(() => {});
+		Object.assign(m.stats, { image: { stuckMs: 9000 } });
+	};
+	const w = await world({ setup: stuck });
+	await w.s.start();
+	await w.at(1);
+	assert.ok(!w.made[0]!.did.includes("fetch-rest"), "the start goes first");
+	await w.host.pass(REST + 1000);
+	assert.equal(w.made[0]!.did.filter((x) => x === "fetch-rest").length, 1);
+
+	// The guest gives up: the rest comes all the same.
+	const g = await world({ setup: (m) => { m.ready = Promise.reject(new Error("no terminal server")); m.ready.catch(() => {}); } });
+	await g.s.start();
+	await g.at(1);
+	assert.ok(g.made[0]!.did.includes("fetch-rest"));
+	assert.equal(g.s.state, "running");
+
+	const { release: next } = await release({ kernel: "kernel 2" }), t = await world({ newest: next, setup: (m, n) => { if (n === 2) stuck(m); } });
+	await t.s.start();
+	await t.at(1);
+	t.made[0]!.end("halt", 2);
+	await t.at(2);
+	await t.host.pass(PROVE + 2000);
+	assert.equal(t.s.state, "running");
+	assert.ok(!t.events.some((e) => e.startsWith("went-back")), t.events.join());
+	const r = await t.record();
+	assert.ok(r.previous && !r.refused, "still on trial");
+	assert.ok(t.made[1]!.did.includes("fetch-rest"));
+});
+
+test("the time without the network does not count for a new release, and the load begins also during the first start", async () => {
+	const { release: next } = await release({ kernel: "kernel 2" });
+	let answer: () => void = () => {};
+	const t = await world({ newest: next, setup: (m, n) => { if (n === 2) { m.ready = new Promise((r) => (answer = r)); Object.assign(m.stats, { image: { stuckMs: 9000 } }); } } });
+	await t.s.start();
+	await t.at(1);
+	t.made[0]!.end("halt", 2);
+	await t.at(2);
+	await t.host.pass(PROVE - 1000);
+	// The network is back a moment before the end, and the guest needs some time more.
+	Object.assign(t.made[1]!.stats, { image: { stuckMs: 0 } });
+	await t.host.pass(PROVE / 2);
+	assert.equal(t.made.length, 2, t.events.join());
+	answer();
+	await settle(30);
+	const r = await t.record();
+	assert.deepEqual([r.previous, t.s.state], [null, "running"]);
+
+	// The guest of a copy needs the bad part before it has its name.
+	const f = await world({ fresh: true, how: ["source"], setup: (m) => { m.bad.identity = "never"; } });
+	void f.s.start();
+	await f.at(1, "starting");
+	await f.host.pass(REST + 1000);
+	assert.equal(f.s.state, "starting");
+	assert.equal(f.made[0]!.did.filter((x) => x === "fetch-rest").length, 1);
+	f.s.end();
 });

@@ -61,6 +61,8 @@ const scope = globalThis as unknown as {
 };
 /** Bytes of the console that a save can have after the text of the page. */
 const TAIL = 65536;
+/** A guest that read from the network in this time still loads (ms). */
+const LOADS_MS = 30_000;
 const post = (m: FromVm, transfer: Transferable[] = []) => scope.postMessage(m, transfer);
 
 /** Tell the page something that is not in FromVm. */
@@ -84,8 +86,8 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 	let ending = false;
 	/** The guest stood not still before that. */
 	let forEnd = false;
-	/** All work of the last "save-now", and whether the page still wants it. */
-	let endSave: Promise<unknown> = Promise.resolve(), endWanted = {};
+	/** Identity of the current close or cancellation. */
+	let endWanted = {};
 	/** The check of the file and the end of the guest, when a release is on its way. */
 	let releasing: Promise<unknown> | null = null;
 	/** The save of the guest that stands still did not pass its check. */
@@ -116,7 +118,16 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 			if (!saved) vm!.close();
 			post({ t: "exit", code: x.code, reason: x.reason, kind: x.kind, saved });
 		});
-		await vm.startAgent().then(() => post({ t: "user" }), (e) => post({ t: "user", error: faultOf(e) }));
+		for (;;) try {
+			await vm.startAgent();
+			return post({ t: "user" });
+		} catch (e) {
+			// A guest that still loads its programs from the network is late, and not broken.
+			const { image } = vm;
+			if (!image || image.closed || (!image.waiting && performance.now() - image.lastMiss > LOADS_MS)) return post({ t: "user", error: faultOf(e) });
+			await image.pause(1000);
+			if (image.closed) return;
+		}
 	}
 
 	async function call(op: string, arg: unknown): Promise<unknown> {
@@ -135,6 +146,7 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 				}).finally(() => (releasing = null));
 			case "sync": return vm.kernel.sync();
 			case "fetch-rest": return vm.fetchRest();
+			case "retry": return void vm.image?.retry();
 			case "trace": return vm.image?.trace;
 			case "packs": return vm.kernel.addPacks(arg as WebAssembly.Module[]);
 			case "exec": {
@@ -161,7 +173,7 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 					Atomics.notify(m.done, 0);
 				};
 				const mine = endWanted = {};
-				return void (endSave = saving.then(async () => {
+				return void saving.then(async () => {
 					if (!vm || mine !== endWanted) return end(2);
 					// The guest ends, and its save is good. Or the save is damaged: then the page must not hear that it is there.
 					if (releasing) return await releasing.then(() => end(1), () => end(2));
@@ -171,16 +183,18 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 						await freeze({ page: m.page, quick: true });
 						forEnd = true;
 					} else if (refused) return end(2);
+					if (mine !== endWanted) return end(2);
 					// A parked guest does not wake while the page ends.
 					ending = vm.ending = true;
-					end(1);
-				}).catch(() => end(2)));
+					await vm.prove();
+					end(mine === endWanted && vm.frozen ? 1 : 2);
+				}).catch(() => end(2));
 			}
 			// Only the stop for the end of the page: sleep and a hand-over have their own.
 			case "go-on": {
 				const mine = endWanted = {};
 				ending = false;
-				return void endSave.then(() => {
+				return void saving.then(() => {
 					// The page ends again, and the guest stands still for that.
 					if (mine !== endWanted) return;
 					ending = false;

@@ -42,7 +42,7 @@ export interface Facts {
 	/** The last input of the user. */
 	typedAt: number;
 	/** `fresh`: the machine stands still already. */
-	stats: Pick<VmStats, "sessions" | "quietSince" | "fresh" | "peakUsed" | "needed" | "jobs">;
+	stats: Pick<VmStats, "sessions" | "networkSince" | "quietSince" | "fresh" | "peakUsed" | "needed" | "jobs">;
 }
 
 const MiB = 1048576;
@@ -68,7 +68,8 @@ export class SavePlan {
 		if (this.#at) this.#left = Math.min(t.burst, this.#left + (now - this.#at) / 3600_000 * t.hour);
 		this.#at = now;
 		// A guest that cannot name its jobs can have one.
-		const works = s.jobs === null || !!s.jobs?.length, long = !!hiddenSince && now - hiddenSince >= t.sleepAfter && !works && now - this.#sleepTry >= Math.min(t.sleepAfter, 60_000);
+		const network = s.networkSince != null;
+		const works = network || s.jobs === null || !!s.jobs?.length, long = !!hiddenSince && now - hiddenSince >= t.sleepAfter && !works && now - this.#sleepTry >= Math.min(t.sleepAfter, 60_000);
 		if (s.fresh) {
 			// It costs nothing: the save is there.
 			if (!long) return null;
@@ -76,8 +77,9 @@ export class SavePlan {
 			return "sleep";
 		}
 		// A guest that works is not stopped, and the answer about its jobs comes soon.
-		if (s.sessions || s.quietSince === null || s.jobs === undefined) return null;
-		const quiet = now - Math.max(s.quietSince, typedAt);
+		const since = s.networkSince ?? s.quietSince;
+		if (s.sessions || since === null || (!network && s.jobs === undefined)) return null;
+		const quiet = now - Math.max(since, typedAt);
 		if (long && quiet >= Math.min(t.sleepAfter, 5000)) {
 			this.#sleepTry = now;
 			return "sleep";

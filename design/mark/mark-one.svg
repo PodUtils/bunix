@@ -1,0 +1,6 @@
+<!-- SPDX-License-Identifier: 0BSD -->
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <title>bunix</title>
+  <path fill="currentColor" d="M6 1h4v12H6z M6 19h4v4H6z M14 1h4v4h-4z M14 11h4v12h-4z
+    M1 6h4v4H1z M11 6h12v4H11z M1 14h12v4H1z M19 14h4v4h-4z"/>
+</svg>

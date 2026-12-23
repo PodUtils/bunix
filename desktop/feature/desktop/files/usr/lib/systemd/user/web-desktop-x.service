@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: 0BSD
+# X.Org without root: the user is in the groups video and input. It draws on
+# the virtio-gpu of the page. There is no virtual terminal.
+[Unit]
+Description=X server of the desktop
+PartOf=web-desktop.target
+After=graphical-session-pre.target
+
+[Service]
+ExecStart=/usr/lib/xorg/Xorg :0 -configdir web-desktop.conf.d -nolisten tcp -noreset -keeptty -novtswitch -background none
+ExecStartPost=/usr/lib/podos/web-desktop-agent ready :0
+# GTK with XInput 2 gets a letter before the click that came before it. The events
+# of the core protocol keep their order (test: product.ts, click-then-type).
+ExecStartPost=/usr/bin/systemctl --user set-environment DISPLAY=:0 XDG_SESSION_TYPE=x11 XDG_CURRENT_DESKTOP=ICEWM GTK_A11Y=none NO_AT_BRIDGE=1 GTK_OVERLAY_SCROLLING=0 GDK_CORE_DEVICE_EVENTS=1
+# One colour: a picture would be drawn again at each change of the size.
+ExecStartPost=/usr/bin/xsetroot -display :0 -solid #2b5a84
+ExecStopPost=/usr/bin/systemctl --user unset-environment DISPLAY XDG_SESSION_TYPE XDG_CURRENT_DESKTOP
+# No restart of X alone: its programs are gone, and the page starts all again.
+TimeoutStopSec=5
+Slice=session.slice
+OOMScoreAdjust=-100

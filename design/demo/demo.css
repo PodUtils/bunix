@@ -1,0 +1,4 @@
+/* SPDX-License-Identifier: 0BSD */
+#demo-note { position: relative; z-index: 1; margin: 0; padding: .1rem var(--edge); font-size: .85rem; color: var(--soft); background: var(--field); }
+#demo-note button { font-size: inherit; min-height: 1.7rem; padding: 0 0 0 1rem; }
+body[data-view=machine] #demo-note { display: none; }

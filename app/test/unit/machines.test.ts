@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { imageOf, imageText, lockName, Machines, ramPath } from "../../src/machines.ts";
+import { newSetup } from "../../src/setup/state.ts";
 import { asRoot, MemDir, release } from "./fakes.ts";
 
 const started = { at: 1, kernel: "7.3", cpus: 1, memoryMiB: 384 };
@@ -219,4 +220,72 @@ test("a record that a power cut emptied is not cut work, and a new machine never
 	assert.deepEqual(bad, [a.id]);
 	assert.deepEqual([...dir.dirs.get("machines-2")!.dirs.keys()], [a.id], "only the machine that was never ready goes");
 	await assert.rejects(m.create({ id: a.id, release: r, system: "test" }), { code: "state" });
+});
+
+const recipe = { format: 1 as const, system: "test", features: [], settings: { name: "", title: "", language: "en-US", keyboard: "us", zone: "Etc/UTC", memoryMiB: null, diskGiB: null } };
+
+test("a setup is private until its end: it goes on, it is in no list, and one write makes the machine ready", async () => {
+	const root = new MemDir(), m = new Machines(asRoot(root)), { release: r } = await release(), made = await m.create({ release: r, system: "test", name: "bunix-test-1-dev", setup: newSetup(recipe) });
+	assert.deepEqual([(await m.list()).length, (await m.unfinished()).length], [0, 1]);
+	await m.sweep(free);
+	const a = (await m.enter(made.id))!, b = await m.proven(await m.made(a), false, started);
+	assert.equal(b.state, "making", "a prompt does not make it ready");
+	const end = await m.finished(b);
+	assert.deepEqual((await m.get(made.id))?.recipe, recipe, "what the user wanted stays");
+	assert.deepEqual([end.state, (await m.get(made.id))?.setup, (await m.list())[0]?.name, (await m.unfinished()).length], ["ready", undefined, "bunix-test-1-dev", 0]);
+});
+
+test("a tab that lost a setup writes nothing over the finished machine, and deletes nothing", async () => {
+	let mine = true;
+	const root = asRoot(new MemDir()), { release: r } = await release(), now = new Machines(root), late = new Machines(root, Date.now, async () => mine);
+	const a = await late.create({ release: r, system: "test", setup: newSetup(recipe) });
+	mine = false;
+	await now.finished((await now.enter(a.id))!);
+	await assert.rejects(late.change(a, { setup: { ...newSetup(recipe), state: "loading" } }), { code: "state" });
+	await assert.rejects(late.finished(a), { code: "state" });
+	await assert.rejects(late.remove(a.id), { code: "state" });
+	assert.deepEqual([(await now.list()).length, (await now.get(a.id))?.setup], [1, undefined]);
+	// The user deletes a setup: a late write of its own tab does not bring it back.
+	const two = await now.create({ release: r, system: "test", setup: newSetup(recipe) });
+	await now.remove(two.id);
+	await assert.rejects(now.change(two, { setup: newSetup(recipe) }));
+	assert.deepEqual([await now.get(two.id), await now.enter(two.id)], [null, null]);
+});
+
+test("a deletion of a setup that was cut goes on, and nobody can enter it", async () => {
+	const root = new MemDir(), m = new Machines(asRoot(root)), { release: r } = await release(), a = await m.create({ release: r, system: "test", setup: newSetup(recipe) });
+	m.onRemove = async () => { throw new Error("cut"); };
+	await assert.rejects(m.remove(a.id), /cut/);
+	assert.deepEqual([await m.enter(a.id), await m.unfinished()], [null, []]);
+	m.onRemove = async () => {};
+	await m.sweep(free);
+	assert.equal(await m.get(a.id), null);
+});
+
+test("a setup that ended first is not deleted, and on a full drive a deletion is whole or does not begin", async () => {
+	const root = new MemDir(), m = new Machines(asRoot(root)), { release: r } = await release(), make = () => m.create({ release: r, system: "test", setup: newSetup(recipe) });
+	const top = [...root.dirs.keys()], gone: string[] = [];
+	assert.deepEqual(top, []);
+	m.onRemove = async (id) => void gone.push(id);
+	const a = await make();
+	await m.finished(a);
+	await assert.rejects(m.remove(a.id, { setup: true }), { code: "state" });
+	assert.equal((await m.enter(a.id))?.state, "ready");
+	// The mark "gone" does not fit on the drive, also not in the place of the file of the release.
+	const b = await make(), save = m.save, full = () => Object.assign(new Error("full"), { name: "QuotaExceededError" });
+	m.save = async () => { throw full(); };
+	await assert.rejects(m.remove(b.id, { setup: true }), { name: "QuotaExceededError" });
+	m.save = save;
+	assert.deepEqual([gone, (await m.enter(b.id))?.state], [[], "making"], "nothing of it is deleted, and it can go on");
+	let tries = 0;
+	m.save = async (x) => { if (!tries++) throw full(); return save.call(m, x); };
+	await m.remove(b.id, { setup: true });
+	m.save = save;
+	assert.deepEqual([gone, await m.get(b.id)], [[b.id], null]);
+	// Nobody can read the record now: nothing is deleted.
+	const c = await make(), get = m.get;
+	m.get = async () => { throw new Error("the drive does not answer"); };
+	await assert.rejects(m.remove(c.id, { setup: true }), /does not answer/);
+	m.get = get;
+	assert.equal((await m.enter(c.id))?.state, "making");
 });

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: 0BSD
-// What the kernel's worker needs for the desktop: join these with the other
-// hooks of the page (VmHooks of mem/).
+// What the kernel's worker needs for the desktop. The worker of app/ loads
+// this file as a module of its own, for a system with a desktop only, and
+// joins it with its other hooks (VmHooks of mem/).
 
 import type { WorkerHooks } from "../../mem/src/serve-vm.ts";
 import { DesktopDevices } from "./worker.ts";

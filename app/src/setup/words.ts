@@ -1,0 +1,233 @@
+// SPDX-License-Identifier: 0BSD
+// All text of setup. Plain words: the reader has never used Linux. Each
+// Linux word is explained where it stands. Another language is another table
+// with the same names. The numbers come from the caller, already in words.
+
+import type { FeatureGroup } from "../release.ts";
+import type { Page } from "./frame.ts";
+import type { State } from "./state.ts";
+
+export interface CardWords {
+	title: string;
+	line: string;
+}
+
+const EN = {
+	pages: {
+		welcome: "Welcome", system: "Choose Linux", use: "Desktop", features: "Programs", pc: "Settings", summary: "Summary", progress: "Installation", ready: "Ready",
+	} satisfies Record<Page, string>,
+	railLabel: "Setup steps",
+	stepOf: (n: number, all: number) => `Step ${n} of ${all}`,
+	next: "Next",
+	back: "Back",
+	change: "Change",
+	recommended: "Recommended",
+
+	welcome: {
+		title: "Set up Linux in this browser",
+		lead: (os: string) => `${os || "Your operating system"} stays as it is. Linux runs in this browser. Your Linux files stay here when you close the tab. You can delete your Linux and its files at any time. You don't need an account.`,
+		main: "Install the recommended Linux",
+		own: "Choose my own setup",
+		open: "Open a saved copy (.bunix file)",
+		what: (what: string, bytes: string, space: string, time: string | null) => `We recommend ${what} for this PC. Setup downloads about ${bytes}. You'll need about ${space} on the drive.${time ? ` Setup takes ${time} on your connection.` : ""}`,
+		check: "Can this PC run Linux?",
+		allGood: "This PC can run Linux.",
+		is: { ok: "OK", unknown: "Unknown", look: "Needs attention" },
+		browser: "Browser",
+		browserOk: (name: string) => `${name} can run Linux.`,
+		memory: "Memory",
+		memoryOk: (gb: string) => `This PC has ${gb} of memory. That's enough to run Linux.`,
+		memoryMore: (gb: string) => `This PC has at least ${gb} of memory. That's enough to run Linux.`,
+		memoryUnknown: "This browser doesn't say how much memory this PC has. You can still start Linux.",
+		space: "Space on the drive",
+		spaceOk: (free: string) => `This site can use ${free} on the drive.`,
+		spaceMuch: "There's enough space on the drive.",
+		spaceUnknown: "This browser doesn't say how much space is free. You can still start Linux.",
+		test: "This is a test version of bunix. A later version might not open the Linux you set up now. If you clear this site's data, you delete your Linux and its files too. To keep a copy, open your Linux and choose \"Save to a file\".",
+	},
+
+	system: {
+		title: "Which Linux would you like?",
+		lead: "Different groups make their own versions of Linux. If you're unsure, choose the one marked \"Recommended\".",
+		size: (bytes: string) => `Download size: ${bytes}`,
+		/** The line that says who made what. */
+		/** Which project the packages are from. */
+		origin: (bytes: string, project: string) => (project ? `${bytes} to download. Software from ${project}.` : `${bytes} to download.`),
+		notMade: "The names and logos belong to these projects. They don't make or endorse bunix.",
+	},
+
+	/** For whom each system is. A system that is not here shows its title only. */
+	systems: {
+		debian: { title: "Debian", project: "the Debian project", line: "Reliable, and a good choice for anyone. It changes slowly, and most Linux guides online apply to it." },
+		ubuntu: { title: "Ubuntu", line: "Built on Debian, with newer programs. Many guides online are written for it.", project: "Ubuntu" },
+		arch: { title: "Arch Linux", line: "Always has the latest programs. Choose it if you want to learn how Linux works.", project: "Arch Linux ARM" },
+		alpine: { title: "Alpine Linux", line: "Very small and quick to download. Best if you already know Linux: some programs won't run on it.", project: "Alpine Linux" },
+	} as Record<string, CardWords & { project: string }>,
+
+	use: {
+		title: "How will you use Linux?",
+		lead: "Choose a desktop to use programs in windows. Choose text only to type commands. You can add a desktop later.",
+		desktop: { title: "Desktop", line: "You use a menu and a mouse pointer, just like on this PC. Programs open in windows." } satisfies CardWords,
+		terminal: { title: "Text only", line: "You type commands in a window called a terminal. This setup is smaller and faster. It uses less memory." } satisfies CardWords,
+		more: (bytes: string, memory: string) => `Adds ${bytes} to the download. Uses up to ${memory} of memory.`,
+		less: (memory: string) => `Uses up to ${memory} of memory.`,
+	},
+
+	features: {
+		title: "Which programs would you like?",
+		lead: "You can add or remove programs any time later, so there's no wrong choice.",
+		none: "Your Linux comes with the basic programs. You can add more after setup.",
+		size: (bytes: string) => bytes,
+		needs: (what: string) => `This choice also adds ${what}.`,
+		added: (what: string) => `Setup also added ${what} to your selection.`,
+		gone: (what: string) => `Setup also removed ${what} from your selection.`,
+		chosen: (n: number, bytes: string) => (n ? `${n} selected, ${bytes} to download` : "Just the basic programs, which are always included."),
+	},
+	groups: { daily: "Everyday use", code: "Programming", server: "Servers" } satisfies Record<FeatureGroup, string>,
+	/** The features by their ids. `short` goes after "with". */
+	feature: {
+		desktop: { title: "Desktop", short: "a desktop", line: "Use a menu and a mouse pointer to work with programs in windows." },
+		browser: { title: "Web browser", short: "a web browser", line: "Browse the web with Firefox inside your Linux." },
+		office: { title: "Office programs", short: "office programs", line: "Create documents, spreadsheets and slides with LibreOffice. You can open Word and Excel files." },
+		media: { title: "Photos, music and video", short: "photo and media programs", line: "Edit pictures with GIMP. Use the media player for music and videos." },
+		python: { title: "Python", short: "Python", line: "Learn to write programs in Python. Use the included tool, pip, to install Python packages." },
+		node: { title: "Node.js", short: "Node.js", line: "Run JavaScript outside a browser. Use the included tool, npm, to install packages." },
+		code: { title: "Programming tools", short: "programming tools", line: "Build C and C++ programs with the compiler and make. Use Git to track changes to your work." },
+		containers: { title: "Containers", short: "containers", line: "Like Docker, Podman runs programs that come with everything they need." },
+		tools: { title: "Handy tools", short: "handy tools", line: "Manage files side by side with mc, and see what your Linux is doing with htop. Both work without a desktop." },
+		ssh: { title: "Remote access", short: "remote access", line: "Use SSH to connect to other computers. You can copy files to and from them." },
+	} as Record<string, CardWords & { short: string }>,
+	with: (system: string, what: string) => `${system} with ${what}`,
+
+	pc: {
+		title: "Settings for your Linux",
+		lead: "Your Linux uses the language, time zone and keyboard settings from this browser. If they look right, choose \"Next\". You can change them later.",
+		name: "Your name (optional)",
+		nameHelp: "Linux programs can show your name in places like documents you write.",
+		badName: "Use 64 characters or fewer. Leave out colons (\":\") and commas (\",\").",
+		own: "Name your Linux (optional)",
+		ownOnly: (full: string) => `Its full name is ${full}. This name helps you find it.`,
+		ownHelp: (name: string, host: string) => `Its full name is ${name}. You'll see "${host}" where you type commands.`,
+		language: "Language for Linux programs",
+		languageHelp: "Many Linux programs are available only in English.",
+		keyboard: "Keyboard layout",
+		keyboardHelp: "The desktop uses this layout. If a key types a different letter than the one on it, change the layout here.",
+		zone: "Time zone",
+		more: "Memory and storage",
+		memory: "Memory limit for your Linux",
+		memoryHelp: "Your Linux uses only the memory its programs need. It gives the rest back to this PC.",
+		disk: "Space limit for your Linux files",
+		diskHelp: "Your Linux files take up only the space they need.",
+		usual: (what: string) => `${what} (default)`,
+	},
+
+	summary: {
+		title: "Ready to install",
+		lead: "Choose \"Install\" to start setup.",
+		main: "Install",
+		name: "Name",
+		system: "Linux",
+		use: "Desktop or text only",
+		features: "Programs",
+		nothing: "Basic programs only",
+		you: "Your name",
+		place: "Language and time zone",
+		load: "Download size",
+		space: "Space on the drive",
+		time: "Time needed",
+		about: (x: string) => `About ${x}`,
+		timeUnknown: "Setup couldn't measure your connection speed to estimate the time. You can still install Linux.",
+		noRoom: (needs: string, free: string) => `Your Linux needs about ${needs}. This browser can give the site only ${free}. Free up space on the drive or choose fewer programs.`,
+		timeText: (time: string) => `${upper(time)} on your connection. You can use other tabs while you wait.`,
+		saver: "This browser has data saver turned on. Setup downloads everything in one go. The download may count toward your data plan.",
+	},
+
+	progress: {
+		title: "Installing your Linux",
+		lead: "You can use other tabs and programs during setup. Close this tab to pause and keep your progress. To continue, open this page again in this browser.",
+		again: "Picking up where setup left off",
+		againLeft: (done: string, left: string) => `Setup already downloaded ${done} of the system files. There's about ${left} of them left.`,
+		againLoaded: "Setup already downloaded the system files. It goes on with the next step.",
+		left: (time: string) => `${upper(time)} left`,
+		measuring: "Estimating the time left",
+		waiting: "Waiting",
+		stop: "Cancel installation",
+		stopTitle: "Delete this unfinished installation?",
+		stopText: "Deleting removes this unfinished copy of Linux and its files from this browser. Your other copies of Linux on this site and your other files on this PC stay where they are. To pause and keep your progress, close this tab.",
+		stopYes: "Delete unfinished installation",
+		lateTitle: "Your Linux is finished already",
+		lateText: "Setup finished before you chose to delete it, so nothing was deleted. To delete this Linux, open it and choose \"More\".",
+		lateYes: "Open Linux",
+		heldTitle: "Another tab is still using these files",
+		heldText: "Close the other tab with this Linux, then try again. Until then, nothing is deleted.",
+		say: "Show Linux messages",
+		done: "Done",
+		now: "In progress",
+		later: "Not started",
+		loaded: (done: string, all: string, rate: string) => (rate ? `${done} of ${all}, ${rate} per second` : `${done} of ${all}`),
+		at: (what: string, n: number, all: number) => (all > 1 ? `${what} (${n} of ${all})` : what),
+	},
+	/** The states of a setup, as the user sees them. */
+	states: {
+		loading: "Download Linux",
+		starting: "Prepare Linux and start it for the first time",
+		settings: "Set your name, language and time zone",
+		features: "Install your programs",
+		checking: "Check that everything works",
+		saving: "Save your Linux, close it and open it again",
+	} satisfies Record<Exclude<State, "chosen" | "reopening" | "ready">, string>,
+
+	trouble: {
+		again: "Try again",
+		offline: "You're offline. Setup has kept your files and progress. It will continue when you're back online.",
+		slow: "The site isn't responding. Setup has kept your files and progress. It will try again on its own.",
+		gaveUp: "The site isn't responding. Setup has kept your files and progress. Choose \"Try again\" when you're ready, or close this tab and come back later.",
+		full: "This browser couldn't save any more Linux files. Free up space on the drive, then choose \"Try again\". Setup will pick up where it left off.",
+		feature: (what: string) => `Setup couldn't install "${what}". Your Linux works without it.`,
+		skip: (what: string) => `Continue without "${what}"`,
+		tested: (what: string) => `"${what}" is installed, but it didn't pass a quick test, so it might not work.`,
+		keep: "Keep it and continue",
+		settings: (steps: string[]) => `Linux couldn't apply ${list([...new Set(steps.map((x) => SETTINGS[x] ?? SETTINGS.other!))])}. You can still use your Linux. You can change these settings later.`,
+		skipSettings: "Continue with current settings",
+		other: "Setup stopped. Choose \"Try again\" to pick up where you left off. If setup stops again, choose \"Show Linux messages\" below to see why.",
+	},
+
+	ready: {
+		title: "Your Linux is ready",
+		lead: (name: string) => `Welcome${name ? `, ${name}` : ""}. From now on, this page opens your Linux right away.`,
+		main: "Open Linux",
+		untested: (what: string) => `${what}: installed, but it didn't pass a quick test. It might not work yet.`,
+		missing: (what: string) => `Left out: ${what}. Your Linux works without it.`,
+		hintDesktop: "Open the menu in the lower left to see all your programs. Your files are in the \"Home\" folder.",
+		hintText: "You can type commands now. Try typing date and pressing Enter to see the date and time.",
+		/** How a program is installed, by system. */
+		install: { debian: "sudo apt install", ubuntu: "sudo apt install", arch: "sudo pacman -S", alpine: "sudo apk add" } as Record<string, string>,
+		installHint: (command: string) => `To install a program, type ${command} followed by a space and the program's name.`,
+	},
+};
+/** The settings as the guest names them when it refuses one. */
+const SETTINGS: Record<string, string> = { host: "the name of your Linux", hosts: "the name of your Linux", name: "your name", zone: "the time zone", language: "the language", keyboard: "the keyboard layout", other: "one of your settings" };
+export type SetupWords = typeof EN;
+export const text: SetupWords = EN;
+
+/** A time in words. It never says more than it knows. */
+export function time(seconds: number): string {
+	if (seconds < 50) return "less than a minute";
+	const m = Math.round(seconds / 60);
+	if (m <= 1) return "about a minute";
+	if (m < 10) return `about ${m} minutes`;
+	if (m < 55) return `about ${Math.round(m / 5) * 5} minutes`;
+	const h = Math.round(seconds / 1800) / 2;
+	return h <= 1 ? "about an hour" : `about ${h} hours`;
+}
+
+/** The same words at the start of a line. */
+export const upper = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** "a", "a and b", "a, b and c" */
+export const list = (all: string[]): string => (all.length < 2 ? all.join("") : `${all.slice(0, -1).join(", ")} and ${all.at(-1)}`);
+
+export const systemWords = (id: string, title: string): CardWords & { project: string } => text.systems[id] ?? { title, line: "", project: title };
+export const featureWords = (id: string): CardWords & { short: string } => text.feature[id] ?? { title: id, short: id, line: "" };
+/** What a recipe has, in a few words: "Debian with a desktop and a web browser". */
+export const recipeWords = (system: string, features: string[]): string => (features.length ? text.with(system, list(features.map((f) => featureWords(f).short))) : system);

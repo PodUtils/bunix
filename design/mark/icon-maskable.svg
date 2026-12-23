@@ -1,0 +1,21 @@
+<!-- SPDX-License-Identifier: 0BSD -->
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <title>bunix</title>
+  <style>
+    g { --ground: #eeefea; --warp: #1f4650; --weft: #8a4a55; }
+    @media (prefers-color-scheme: dark) {
+      g { --ground: #24211e; --warp: #9fc4bf; --weft: #d9b98a; }
+    }
+    #light:target ~ g { --ground: #eeefea; --warp: #1f4650; --weft: #8a4a55; }
+    #dark:target ~ g { --ground: #24211e; --warp: #9fc4bf; --weft: #d9b98a; }
+  </style>
+  <view id="light" viewBox="0 0 512 512"/>
+  <view id="dark" viewBox="0 0 512 512"/>
+  <g>
+    <rect width="512" height="512" fill="var(--ground)"/>
+    <g transform="translate(64 64) scale(16)">
+      <path fill="var(--warp)" d="M6 1h4v12H6z M6 19h4v4H6z M14 1h4v4h-4z M14 11h4v12h-4z"/>
+      <path fill="var(--weft)" d="M1 6h4v4H1z M11 6h12v4H11z M1 14h12v4H1z M19 14h4v4h-4z"/>
+    </g>
+  </g>
+</svg>

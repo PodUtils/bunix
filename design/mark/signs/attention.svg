@@ -1,0 +1,9 @@
+<!-- SPDX-License-Identifier: 0BSD -->
+<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20">
+  <title>Attention</title>
+  <g fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="square">
+    <path d="m10 2.25 8 14.5H2z" stroke-linejoin="bevel"/>
+    <path d="M10 7.5v3.25"/>
+  </g>
+  <path fill="currentColor" d="M9.125 12.875h1.75v1.75h-1.75z"/>
+</svg>

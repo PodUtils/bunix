@@ -139,6 +139,8 @@ export class Machine extends EventTarget {
 	}
 
 	async #start(): Promise<BootReport> {
+		while (this.#end) await this.#end.over.promise;
+		if (this.#closed) throw new CodedError("state", "the machine is closed");
 		this.#asleep = false;
 		this.#set("starting");
 		for (let tries = 1, damaged = 0; ;) {

@@ -102,9 +102,9 @@ await main({
 			rmSync(x.dir, { recursive: true, force: true });
 			await x.browser();
 			const o = await x.tab(NO_PICKER);
-			await o.waitView("front");
+			await o.waitView("setup");
 			const pick = o.p.waitForEvent("filechooser", { timeout: 10_000 });
-			await o.p.click("#open-saved");
+			await o.p.evaluate("void bunix.menu.do('open')");
 			await (await pick).setFiles(file);
 			await until(() => o.p.evaluate("document.getElementById('d-ask').open"), "the question");
 			await o.p.click("#ask-yes");

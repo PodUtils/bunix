@@ -27,31 +27,28 @@ export async function openBase(from: FileSystemFileHandle | File): Promise<PackF
 /**
  * Put the complete machine in the place of the file that it runs from. The
  * browser writes it beside the old one, so the drive needs the space of both
- * for a short time. Then the browser has no changes.
+ * for a short time.
  */
 export async function writeOver(d: LayerDisk, to: FileSystemFileHandle, about: About, image: CachedImage | null, onProgress: (done: number, all: number) => void): Promise<void> {
-	await d.replaceBase(async (s) => {
-		const out = await to.createWritable({ mode: "exclusive" } as FileSystemCreateWritableOptions).catch((e: Error) => {
-			throw e.name === "NoModificationAllowedError" ? new CodedError("disk-in-use", "another tab writes this file") : e;
-		});
-		try {
+	let staged: FileSystemWritableFileStream | undefined;
+	try {
+		await d.replaceBase(async (s) => {
+			const out = await to.createWritable({ mode: "exclusive" } as FileSystemCreateWritableOptions).catch((e: Error) => {
+				throw e.name === "NoModificationAllowedError" ? new CodedError("disk-in-use", "another tab writes this file") : e;
+			});
+			staged = out;
 			let of!: Moment;
 			const index = await writeEnvelope(out, about, { moment: async () => (of = await s.moment()) }, image, onProgress);
 			return { id: idOf(of.point, index), place: async () => {
-				// As late as possible: is it still the file that Linux runs from?
-				try {
-					const now = await openBase(to);
-					if (now.id !== d.base.id) throw new CodedError("disk-changed", `the file is ${now.id} now`);
-				} catch (e) {
-					await out.abort().catch(() => {});
-					throw e;
-				}
+				const now = await openBase(to);
+				if (now.id !== d.base.id) throw new CodedError("disk-changed", `the file is ${now.id} now`);
 				await out.close();
+				staged = undefined;
 				return openBase(to);
 			} };
-		} catch (e) {
-			await out.abort().catch(() => {});
-			throw e;
-		}
-	});
+		});
+	} finally {
+		// The layer can fail after the file is written and before it calls place.
+		await staged?.abort().catch(() => {});
+	}
 }

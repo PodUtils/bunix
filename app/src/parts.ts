@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: 0BSD
 // Reads a file that the build cut in parts (site.ts, Parts). A static host
-// needs no Range support: a host that ignores the range sends the whole part,
-// and the browser's HTTP cache keeps it for the next read.
+// needs no Range support: when a host sends the whole part for a range, the
+// newest two parts stay in memory for some seconds, because the next read is
+// often in the same part.
 
 import type { Parts } from "./site.ts";
 
@@ -14,8 +15,9 @@ export class PartsFile {
 	readonly parts: Parts;
 	readonly base: string;
 	#fetch: Fetch;
-	/** The host sends whole parts. */
-	#whole = false;
+	/** The host sends whole parts: the newest ones. */
+	#whole: Map<number, Promise<Uint8Array<ArrayBuffer>>> | null = null;
+	#forget: ReturnType<typeof setTimeout> | undefined;
 	/** Called with the count of bytes that arrived. */
 	onBytes: (n: number) => void = () => {};
 
@@ -31,7 +33,7 @@ export class PartsFile {
 
 	/** The bytes [from, to) as a stream. An error of the network is an error of the stream. */
 	read(from: number, to: number, signal?: AbortSignal | null): ReadableStream<Uint8Array<ArrayBuffer>> {
-		let at = from, reader: ReadableStreamDefaultReader<Uint8Array<ArrayBuffer>> | null = null, skip = 0, left = 0;
+		let at = from, reader: ReadableStreamDefaultReader<Uint8Array<ArrayBuffer>> | null = null, left = 0;
 		return new ReadableStream({
 			pull: async (ctl) => {
 				for (;;) {
@@ -39,13 +41,12 @@ export class PartsFile {
 					if (!reader) {
 						const i = Math.floor(at / this.parts.part), start = i * this.parts.part;
 						const end = Math.min(to, start + this.parts.part, this.parts.size);
-						[reader, skip] = await this.#open(i, at - start, end - start, signal);
+						reader = await this.#open(i, at - start, end - start, signal);
 						left = end - at;
 					}
 					const { value, done } = await reader.read();
 					if (done) throw new Error(`${this.parts.dir}: a part is shorter than ${this.parts.part} bytes`);
-					const bytes = value.subarray(Math.min(skip, value.length)).subarray(0, left);
-					skip -= Math.min(skip, value.length);
+					const bytes = value.subarray(0, left);
 					if (!bytes.length) continue;
 					at += bytes.length;
 					left -= bytes.length;
@@ -61,12 +62,37 @@ export class PartsFile {
 		});
 	}
 
-	/** The body of part `i` from byte `from` to `to`, and how many bytes to skip in it. */
-	async #open(i: number, from: number, to: number, signal?: AbortSignal | null): Promise<[ReadableStreamDefaultReader<Uint8Array<ArrayBuffer>>, number]> {
+	/** Keep whole part `i` for the next reads. */
+	#keep(i: number, get: () => Promise<Uint8Array<ArrayBuffer>>): Promise<Uint8Array<ArrayBuffer>> {
+		const kept = this.#whole ??= new Map();
+		let p = kept.get(i);
+		if (!p) {
+			p = get();
+			p.catch(() => kept.delete(i));
+		}
+		kept.delete(i);
+		kept.set(i, p);
+		while (kept.size > 2) kept.delete(kept.keys().next().value!);
+		clearTimeout(this.#forget);
+		this.#forget = setTimeout(() => kept.clear(), 5000);
+		return p;
+	}
+
+	/** The bytes [from, to) of part `i`. */
+	async #open(i: number, from: number, to: number, signal?: AbortSignal | null): Promise<ReadableStreamDefaultReader<Uint8Array<ArrayBuffer>>> {
 		const url = this.url + partName(i), size = Math.min(this.parts.part, this.parts.size - i * this.parts.part);
 		const all = from === 0 && to === size;
-		const init: RequestInit = { signal: signal ?? null, cache: this.#whole ? "force-cache" : "no-store" };
-		if (!all && !this.#whole) init.headers = { range: `bytes=${from}-${to - 1}` };
+		const cut = (b: Uint8Array<ArrayBuffer>): ReadableStreamDefaultReader<Uint8Array<ArrayBuffer>> => {
+			if (b.length !== size) throw new Error(`${url}: the part has ${b.length} bytes, not ${size}: it is shorter or longer than the build says`);
+			return new Response(b.subarray(from, to)).body!.getReader() as ReadableStreamDefaultReader<Uint8Array<ArrayBuffer>>;
+		};
+		if (this.#whole && !all) return cut(await this.#keep(i, async () => {
+			const r = await this.#fetch(url, { cache: "no-store" });
+			if (r.status !== 200) throw new Error(`${url}: HTTP ${r.status}`);
+			return new Uint8Array(await r.arrayBuffer());
+		}));
+		const init: RequestInit = { signal: signal ?? null, cache: "no-store" };
+		if (!all) init.headers = { range: `bytes=${from}-${to - 1}` };
 		const r = await this.#fetch(url, init);
 		// Some hosts give a page of text for a file that is not there.
 		const bad = !r.ok || !r.body || /^text\/html/.test(r.headers.get("content-type") ?? "");
@@ -77,10 +103,10 @@ export class PartsFile {
 		if (r.status === 206) {
 			const m = /^bytes (\d+)-(\d+)\//.exec(r.headers.get("content-range") ?? "");
 			if (m && (Number(m[1]) !== from || Number(m[2]) !== to - 1)) throw new Error(`${url}: another range than the one that was asked for`);
-			return [r.body!.getReader(), 0];
+			return r.body!.getReader();
 		}
-		if (!all) this.#whole = true;
-		return [r.body!.getReader(), from];
+		if (!all) return cut(await this.#keep(i, async () => new Uint8Array(await r.arrayBuffer())));
+		return r.body!.getReader();
 	}
 
 	/** The whole file. A break of the connection is tried again at the byte where it stopped; a file that does not even start, once. */

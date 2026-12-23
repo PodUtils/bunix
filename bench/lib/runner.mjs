@@ -50,7 +50,7 @@ class Context {
 	}
 
 	async record(id, fields) {
-		this.#keep({ id, ...fields });
+		this.#keep({ id, group: this.group, ...fields });
 	}
 
 	#keep(sample) {
@@ -62,7 +62,8 @@ class Context {
 }
 
 /** The first and the second visit: an empty profile, then the same profile again. */
-async function visits(target, c) {
+async function visits(target, c, name) {
+	c.group = name;
 	for (const id of ["boot-first-visit", "boot-second-visit"]) {
 		await (id === "boot-first-visit" ? target.openEmpty() : target.reopen());
 		await sleep(1000);
@@ -83,7 +84,8 @@ export async function runOnce(target, names, options) {
 	const t0 = now();
 	const useful = names.filter((n) => !(CHECKS[n].browserOnly && !target.openEmpty));
 	try {
-		if (useful.some((n) => CHECKS[n].visits)) await visits(target, c);
+		const boot = useful.find((n) => CHECKS[n].visits);
+		if (boot) await visits(target, c, boot);
 		const inside = useful.filter((n) => CHECKS[n].run && !CHECKS[n].ownBoot);
 		if (inside.length) {
 			await target.openPrepared?.();

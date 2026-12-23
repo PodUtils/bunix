@@ -115,6 +115,8 @@ devices after an error or a signal. After `kill -9`, run `slowdisk.sh down`.
 | `files` | `file-*` | 64 MiB write with fsync, 64 MiB cold read, 4 KiB cold random reads, 4 KiB writes with `fdatasync`, small files |
 | `cc` | `cc3`, `build17` | the C builds of podvm (experiments 504 and 516), with its sources. Long. Not in the default set. It needs `alpinecc`. |
 
+| `work` | `work-*` | Jobs at a terminal, on `debianwork`. See below. Long: 11 minutes for each run. Not in the default set. |
+
 `checks/stubs.mjs` describes two checks that other work packages own: the boot of
 systemd, and durability.
 
@@ -122,6 +124,25 @@ A sync write is fast when the guest does not send the flush to the disk. On P1,
 the sample has `flushesPerSync`: the flushes that arrived at the device for each
 `fdatasync`. A value below 1 means that the guest loses synced data at a power
 cut.
+
+## Real work
+
+The set `work` has jobs that a person does: `apt-get install`, `git clone` and a
+commit, `configure` and `make` and the tests of zlib, a Python summary of a CSV
+file, `npm install`, `grep` and `find` in `/usr`, `tar` with `zstd`, and typing
+in `vim`. Each job runs two times in a new boot, and its result is checked. No
+job uses a network: the package repository, the git repository (Redis, 1000
+steps of history) and the npm registry are on the disk of the guest. So the
+times do not contain a download.
+
+The report has one line for each job, with the ratio to native Linux and a
+verdict. `checks/limits.mjs` has the limits. They were fixed before the first
+run in a guest. On Windows, `--native DIR` of `report.mjs` takes the ratio from
+a session of `native-debianwork` on a Linux host.
+
+The delay of a key goes from the key to the frame after `xterm.js` drew the
+answer of `vim`. The browser is headless, so the time of a real monitor is not
+in it. The native delay ends at the answer, because there is no screen.
 
 ## Targets
 

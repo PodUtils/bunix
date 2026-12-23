@@ -5,7 +5,7 @@
 
 import { CodedError, faultOf, SDK_STOPPED, type Fault } from "./codes.ts";
 import { PROTOCOL } from "./protocol.ts";
-import { b64, ResumeError, Vm, type VmConfig, type VmHooks } from "./vm.ts";
+import { b64, ResumeError, Vm, type FreezeOptions, type VmConfig, type VmHooks, type WakeReason } from "./vm.ts";
 
 /** A program of the guest, as the SDK's exec() takes it. */
 export interface Program {
@@ -43,6 +43,8 @@ export type FromVm =
 	| { t: "log"; msg: string }
 	| { t: "boot"; ok: true; report: Vm["report"] }
 	| { t: "boot"; ok: false; resume: boolean; error: Fault }
+	/** A parked guest goes on by itself. */
+	| { t: "woke"; why: WakeReason }
 	/** The program of the guest answers, or it does not start. */
 	| { t: "user"; error?: Fault }
 	/** From a hook, for the page's own code. */
@@ -76,11 +78,13 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 		sent += b.length;
 	};
 	const pageState = (n?: PageNote) => (n ? () => ({ text: n.text, tail: b64(tail.subarray(Math.max(0, tail.length - Math.max(0, sent - n.seen)))) }) : undefined);
-	/** The guest stands still because the page ends. */
+	/** The page ends, and it has the answer that the machine is saved: the guest stands still until "go-on". */
+	let ending = false;
+	/** The guest stood not still before that. */
 	let forEnd = false;
 	/** The save that runs now. */
 	let saving: Promise<unknown> = Promise.resolve();
-	const freeze = ({ page, ...o }: { keepCaches?: boolean; quick?: boolean; page?: PageNote } = {}) => {
+	const freeze = ({ page, ...o }: Omit<FreezeOptions, "page"> & { page?: PageNote } = {}) => {
 		cancel = new AbortController();
 		const p = vm!.freeze(cancel.signal, { ...o, page: pageState(page) });
 		saving = p.catch(() => {});
@@ -92,12 +96,12 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 			vm = await Vm.start(cfg, port, (msg) => post({ t: "log", msg }), (b) => {
 				const data = b.slice();
 				keepTail(data);
-				if (vm) vm.traffic += data.length;
 				post({ t: "out", data }, [data.buffer]);
 			}, hooks);
 		} catch (e) {
 			return post({ t: "boot", ok: false, resume: e instanceof ResumeError, error: faultOf(e) });
 		}
+		vm.onWake = (why) => post({ t: "woke", why });
 		post({ t: "boot", ok: true, report: vm.report });
 		void vm.kernel.exited.then((x) => {
 			const saved = x.reason === SDK_STOPPED;
@@ -111,8 +115,10 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 		if (!vm) throw new CodedError("state", "the machine did not start");
 		switch (op) {
 			case "stats": return vm.stats();
-			case "freeze": return freeze(arg as { keepCaches?: boolean; page?: PageNote } | undefined);
-			case "thaw": return vm.thaw();
+			case "freeze": return freeze(arg as Parameters<typeof freeze>[0]);
+			case "thaw":
+				if (ending) throw new CodedError("state", "the page ends");
+				return vm.thaw();
 			case "release": return vm.release();
 			case "sync": return vm.kernel.sync();
 			case "fetch-rest": return vm.fetchRest();
@@ -132,10 +138,7 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 			case "boot":
 				if (m.protocol !== PROTOCOL) return post({ t: "boot", ok: false, resume: false, error: { code: "protocol", detail: `the page speaks ${m.protocol}, this release ${PROTOCOL}` } });
 				return void boot(m.cfg, m.port);
-			case "write":
-				if (!vm) return;
-				vm.traffic += m.data.length;
-				return vm.kernel.write(m.data);
+			case "write": return vm?.kernel.write(m.data);
 			case "resize": return vm?.kernel.resize(m.cols, m.rows);
 			case "cancel": return cancel.abort(new CodedError("save-cancelled", "the page asked for the machine"));
 			case "save-now": {
@@ -150,11 +153,15 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 						await freeze({ page: m.page, quick: true });
 						forEnd = true;
 					}
+					// A parked guest does not wake while the page ends.
+					ending = vm.ending = true;
 					end(1);
 				}).catch(() => end(2));
 			}
 			// Only the stop for the end of the page: sleep and a hand-over have their own.
 			case "go-on": return void saving.then(() => {
+				ending = false;
+				if (vm) vm.ending = false;
 				if (forEnd && vm?.frozen) vm.thaw();
 				forEnd = false;
 			});

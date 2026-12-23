@@ -17,6 +17,9 @@ const BOUND: u32 = RAW + RAW / 255 + 16;
 
 var raw_buf: [RAW]u8 align(16) = undefined;
 var frame_buf: [HEAD + BOUND]u8 align(16) = undefined;
+/// For the hash of anything else, so that it never touches the pages in raw.
+const MISC: u32 = 64 * 1024;
+var misc_buf: [MISC]u8 align(16) = undefined;
 
 const HASH_LOG = 14;
 var table: [1 << HASH_LOG]u32 = undefined;
@@ -26,6 +29,15 @@ export fn raw_ptr() [*]u8 {
 }
 export fn frame_ptr() [*]u8 {
     return &frame_buf;
+}
+
+export fn misc_ptr() [*]u8 {
+    return &misc_buf;
+}
+
+/// XXH64 of `len` bytes of the misc buffer.
+export fn hash_misc(len: u32, seed: u64) u64 {
+    return std.hash.XxHash64.hash(seed, misc_buf[0..@min(len, MISC)]);
 }
 
 /// XXH64 of `len` bytes of the raw buffer.

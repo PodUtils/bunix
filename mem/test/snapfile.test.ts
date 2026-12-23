@@ -50,8 +50,8 @@ test("one changed byte anywhere is found", async () => {
 	const a = await open(d);
 	const s = await a.save(mem, free, { x: 1 });
 	a.close();
-	const file = bytes(d), used = file.slice(0, s.bytes);
-	let slack = 0;
+	const file = bytes(d), used = file.slice(0, s.size);
+	assert.equal(used.length, file.length);
 	for (let i = 0; i < 400; i++) {
 		const at = Math.floor(r() * used.length);
 		file.set(used);
@@ -62,14 +62,10 @@ test("one changed byte anywhere is found", async () => {
 		if (!ok) assert.equal(seen, false);
 		if (ok) ok = await b.load(new Uint8Array(PAGES * PAGE), 0).then(() => true, () => false);
 		assert.equal(ok, seen, "verify() and load() agree");
-		// Only the unused part of a head slot may change without a consequence.
-		if (ok) {
-			slack++;
-			assert.ok(at < 8192, `byte ${at} changed and nothing saw it`);
-		}
+		// The slot without a head has one kind of damage that is seen as a save of another form, and the save is good.
+		if (ok) assert.ok(at >= 4096 && at < 8192, `byte ${at} changed and nothing saw it`);
 		b.close();
 	}
-	assert.ok(slack < 10);
 });
 
 test("an abort leaves the snapshot before it", async () => {
@@ -111,7 +107,7 @@ test("a save of the changes is small, and gives the whole memory back", async ()
 		for (let n = 1; n < 40; n++) {
 			m = work(m, r, n % 7 ? 0.02 : 0.5);
 			const s = await a.save(m.mem, m.free, n, { quick: r() < 0.5 });
-			await a.verify(undefined, r() < 0.5);
+			if (r() < 0.5) await a.verify();
 			if (n === 1) assert.ok(s.bytes < all.bytes / 5 && s.samePages > 300, JSON.stringify([all, s]));
 			if (r() < 0.3) {
 				// A new worker.

@@ -102,6 +102,7 @@ export class GuestOps {
 	}
 	/** For the build of the golden machine. */
 	async template(): Promise<void> {
+		if (!this.can("template")) throw new CodedError("guest-refused", "the system cannot remove its identity");
 		await this.#must("template");
 	}
 }

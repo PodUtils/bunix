@@ -12,14 +12,15 @@
 // whole system.
 
 import { createHash } from "node:crypto";
-import { closeSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { execFileSync } from "node:child_process";
 import { PROTOCOL } from "../mem/src/protocol.ts";
 import { contentPath, parseRelease, pieceName, type Digest, type Need, type Part, type Release, type Role, type System } from "./src/release.ts";
 import type { Published } from "./src/releases.ts";
 import type { Site } from "./src/site.ts";
-import { packages, sourceHash, type FeatureResults, type Package } from "./systems.ts";
+import { canBeGolden, packages, sourceHash, type FeatureResults, type Package } from "./systems.ts";
 
 const env = (k: string) => process.env[k] ?? (() => { throw new Error(`set ${k}`); })();
 const here = import.meta.dirname, work = env("WORK"), out = env("OUT");
@@ -66,19 +67,24 @@ function several(role: Role, need: Need, dir: string, names: string[], more: Par
 	return d;
 }
 
-/** A large file, cut in pieces. */
+/** A large file, cut in pieces. One read of it gives the hashes and the pieces: the file can change under a build. */
 function large(role: Role, need: Need, path: string, more: Partial<Part>): Digest {
-	const h = createHash("sha256"), size = statSync(path).size, files: string[] = [], chunks: Buffer[] = [];
+	const h = createHash("sha256"), files: string[] = [], chunks: Buffer[] = [], next = join(out, "c", `.new-${process.pid}`);
+	let size = 0;
 	if (PIECE % CHUNK) throw new Error(`PIECE_KIB must be a multiple of ${CHUNK / 1024}`);
-	blocks(path, CHUNK, (b) => {
-		h.update(b);
-		chunks.push(createHash("sha256").update(b).digest().subarray(0, CHUNK_HASH));
-	});
-	const d = h.digest("hex");
+	rmSync(next, { recursive: true, force: true });
+	mkdirSync(next, { recursive: true });
 	blocks(path, PIECE, (b, i) => {
+		h.update(b);
+		size += b.length;
+		for (let at = 0; at < b.length; at += CHUNK) chunks.push(createHash("sha256").update(b.subarray(at, at + CHUNK)).digest().subarray(0, CHUNK_HASH));
 		files.push(pieceName(i, PIECE));
-		put(d, pieceName(i, PIECE), b);
+		writeFileSync(join(next, pieceName(i, PIECE)), b);
 	});
+	const d = h.digest("hex"), to = join(out, "c", d);
+	mkdirSync(to, { recursive: true });
+	for (const f of files) renameSync(join(next, f), join(to, f));
+	rmSync(next, { recursive: true });
 	parts[d] = { role, need, bytes: size, files, piece: PIECE, chunks: Buffer.concat(chunks).toString("base64"), tree: sha256(Buffer.concat(chunks)), ...more };
 	return d;
 }
@@ -98,7 +104,7 @@ const sdkId = readFileSync(join(work, "sdk/id"), "utf8").trim(), runtime = sever
 const scripts = readdirSync(join(work, "page")).filter((f) => !RUNTIME.includes(f)).sort(), scriptBytes = scripts.reduce((n, f) => n + statSync(join(work, "page", f)).size, 0);
 
 /** The SDK says what a kernel and a pack expect of each other (js/core/pack.ts). */
-const { kernelPackAbi, packAbiId, packAbout } = await import(join(work, "sdk/js/core/pack.ts")) as {
+const { kernelPackAbi, packAbiId, packAbout } = await import(pathToFileURL(join(work, "sdk/js/core/pack.ts")).href) as {
 	kernelPackAbi(b: Uint8Array): string | null; packAbiId(abi: string): string; packAbout(m: WebAssembly.Module): { id: string } | null;
 };
 
@@ -146,9 +152,10 @@ for (const p of all) {
 	// What a saved machine depends on beside its kernel: the SDK and its patches, the kernel variant, and the devices that src/session.ts gives it.
 	const restoreAbi = `r1-${sha256(JSON.stringify([sdkId, variant, ["net", "vsock", ...p.system.disks]])).slice(0, 16)}`;
 	let golden: Digest | null = null, needs = parts[image]!.first!;
-	const gfile = join(work, "golden", p.id, "golden.bin");
-	if (existsSync(gfile)) {
-		const g = JSON.parse(readFileSync(join(work, "golden", p.id, "golden.json"), "utf8")) as { kernel: Digest; abi: string; image: Digest; memoryMiB: number; disk: number; needs?: number };
+	// While make-golden.ts looks if a new one is good, it is not in the usual place.
+	const trial = process.env.GOLDEN_TRIAL && join(process.env.GOLDEN_TRIAL, p.id), gdir = trial && existsSync(trial) ? trial : join(work, "golden", p.id), gfile = join(gdir, "golden.bin");
+	if (existsSync(gfile) && canBeGolden(p)) {
+		const g = JSON.parse(readFileSync(join(gdir, "golden.json"), "utf8")) as { kernel: Digest; abi: string; image: Digest; memoryMiB: number; disk: number; needs?: number };
 		if (g.kernel === kernel && g.abi === restoreAbi && g.image === image && g.memoryMiB === memoryMiB) {
 			golden = large("golden", "prompt", gfile, { first: g.disk });
 			needs = g.needs ?? needs;

@@ -30,6 +30,7 @@ export class GuestAgent {
 	#buf = "";
 	#tail: Promise<unknown> = Promise.resolve();
 	#dec = new TextDecoder();
+	#noJobs = false;
 
 	constructor(p: PipeProcess) {
 		this.#w = p.stdin.getWriter();
@@ -72,6 +73,36 @@ export class GuestAgent {
 	async stopped(): Promise<string[]> {
 		const { stopped } = await this.ask("s") as { stopped: { pid: number; name: string }[] };
 		return stopped.map((p) => `${p.name}[${p.pid}]`);
+	}
+
+	/**
+	 * What the user runs and must not stop: a build, a download, a program with
+	 * a timer. Not in the list: what waits for the user, and the services of the
+	 * image. Null: this guest cannot say it.
+	 */
+	async jobs(): Promise<string[] | null> {
+		if (this.#noJobs) return null;
+		try {
+			const { jobs } = await this.ask("j") as { jobs: { pid: number; name: string; why: string }[] };
+			return jobs.map((p) => `${p.name}[${p.pid}] ${p.why}`);
+		} catch (e) {
+			if ((e as CodedError).code !== "guest-refused") throw e;
+			this.#noJobs = true;
+			return null;
+		}
+	}
+
+	/** Set the wall clock of the guest. False: this guest cannot do it so. */
+	async clock(ms: number): Promise<boolean> {
+		return await this.ask(`c ${Math.round(ms)}`).then(() => true, (e: CodedError) => {
+			if (e.code === "guest-refused") return false;
+			throw e;
+		});
+	}
+
+	/** Resolves when no question is on its way. */
+	idle(): Promise<unknown> {
+		return this.#tail;
 	}
 
 	stop(): void {

@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: 0BSD
+// The saves of a machine that runs (session.ts). A quiet guest is saved and
+// then stands still until something needs it (mem/, Machine.park). So a tab
+// that ends without a word comes back with its programs, because nothing has
+// written to the disk after the save. mem/src/plan.ts says when.
+
+import { CodedError, faultOf } from "../../mem/src/codes.ts";
+import type { Machine, MachineStats } from "../../mem/src/machine.ts";
+import { SavePlan, type SaveTimes, type Step } from "../../mem/src/plan.ts";
+import type { GuestOps } from "./guest-ops.ts";
+import type { Host } from "./host.ts";
+import type { SessionState } from "./session-options.ts";
+
+/** ms between two orders to the guest to write all that it has. */
+const CHECK_MS = 5 * 60_000;
+/** After this time a guest looks at its network again: the PC slept, or it is in another place. */
+const LONG_PARK = 5 * 60_000, SETTLE_MS = 3000;
+
+/** What it needs of the session. */
+export interface Saved {
+	readonly host: Host;
+	readonly machine: Machine | null;
+	readonly state: SessionState;
+	readonly ops: GuestOps;
+	/** One operation on the machine at a time. */
+	serial<T>(fn: () => Promise<T>): Promise<T>;
+	log(line: string): void;
+}
+
+export class Saver {
+	readonly #s: Saved;
+	readonly #plan: SavePlan;
+	#hiddenSince: number;
+	#typedAt = 0;
+	#checkedAt = -Infinity;
+	#parkedAt = 0;
+
+	constructor(s: Saved, times?: Partial<SaveTimes>) {
+		this.#s = s;
+		this.#plan = new SavePlan(times);
+		this.#hiddenSince = s.host.view.hidden ? s.host.now() : 0;
+	}
+
+	/** Another worker, or another start of the guest. */
+	started(): void {
+		this.#checkedAt = -Infinity;
+	}
+	typed(): void {
+		this.#typedAt = this.#s.host.now();
+	}
+	/** The user typed in this session. */
+	get used(): boolean {
+		return this.#typedAt > 0;
+	}
+
+	look(hidden: boolean): void {
+		const { host, machine: m, state } = this.#s;
+		this.#hiddenSince = hidden ? host.now() : 0;
+		// The tab can end now without another word. A good save stays good only while nothing writes to the disk.
+		if (hidden && m && state === "running" && m.state !== "parked" && !m.stats?.saved) void m.sync().catch(() => {});
+	}
+
+	/** What to do now. It saves the machine; the session puts it to sleep, if that is the result. */
+	async watch(): Promise<"sleep" | null> {
+		const { machine: m, state, host } = this.#s;
+		// One operation at a time is enough.
+		if (!m || state !== "running" || !["running", "parked"].includes(m.state)) return null;
+		const s = await m.refresh().catch(() => null) as MachineStats | null, now = host.now();
+		if (!s || this.#s.machine !== m || this.#s.state !== "running") return null;
+		const step = this.#plan.next({ now, hiddenSince: this.#hiddenSince, typedAt: this.#typedAt, stats: s });
+		if (step === "sleep") return step;
+		if (step) await this.keep(step).catch((e) => this.#s.log(`${step}: ${(e as Error).message}`));
+		return null;
+	}
+
+	/** Save the machine. With "park" it then stands still until something needs it. The result is the bytes that it wrote. */
+	keep(step: Exclude<Step, "sleep" | null> = "park"): Promise<number> {
+		return this.#s.serial(async () => {
+			const { machine: m, state, host, ops } = this.#s, t0 = host.now();
+			if (!m || state !== "running") throw new CodedError("state", state);
+			if (m.state === "parked") return 0;
+			try {
+				// It costs time and wakes programs, so not before each save.
+				if (t0 - this.#checkedAt > CHECK_MS || this.#hiddenSince > this.#checkedAt) {
+					await ops.checkpoint();
+					this.#checkedAt = host.now();
+				}
+				const { bytes } = step === "renew" ? (await m.compact()).freeze : step === "park" ? await m.park() : await m.freeze();
+				if (step === "park") this.#parkedAt = host.now();
+				if (step === "keep") await m.resume();
+				this.#plan.wrote(bytes);
+				this.#s.log(`saved (${step}): ${(bytes / 1e6).toFixed(0)} MB in ${host.now() - t0} ms`);
+				return bytes;
+			} catch (e) {
+				// Something needed the guest during the save. That is no fault, and the next quiet moment is soon.
+				if (faultOf(e).code !== "save-cancelled") this.#plan.wrote(null);
+				throw e;
+			}
+		});
+	}
+
+	/** A parked guest goes on. */
+	woke(m: Machine, why: string): void {
+		const { host, serial, log } = this.#s, ms = host.now() - this.#parkedAt;
+		if (ms < LONG_PARK) return;
+		log(`goes on after ${Math.round(ms / 60_000)} minutes: ${why}`);
+		const once = host.every(SETTLE_MS, () => {
+			once();
+			if (this.#s.machine === m && this.#s.state === "running") void serial(() => this.#s.ops.resume()).catch((e) => log((e as Error).message));
+		});
+	}
+
+	/**
+	 * Save the machine so that the next visit goes on from here. It resolves
+	 * when nothing has written to the disk for `calm` ms after the save. A guest
+	 * that writes all the time makes it reject after `tries` saves.
+	 */
+	async secure(calm = 1500, tries = 5): Promise<void> {
+		for (let i = 0; i < tries; i++) {
+			await this.keep().catch((e) => { if (faultOf(e).code !== "save-cancelled") throw e; });
+			await new Promise((r) => setTimeout(r, calm));
+			const { machine: m, state } = this.#s;
+			if (!m) throw new CodedError("state", state);
+			if ((await m.refresh()).saved) return;
+		}
+		throw new CodedError("snapshot-old", `the guest wrote to its disk after each of ${tries} saves`);
+	}
+}

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: 0BSD
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { CodedError } from "../../../mem/src/codes.ts";
 import type { Machine } from "../../../mem/src/machine.ts";
 import type { MachineRecord } from "../../src/machines.ts";
 import type { Feature, System } from "../../src/release.ts";
@@ -16,26 +17,37 @@ test("a change removes first what needs another one, and adds what is needed fir
 	assert.deepEqual(packagesOnlyOf(all, "python", ["python", "code"]), ["python3"], "git stays for the other one");
 });
 
-/** A Linux that runs the operations, a drive with the record, and a user who answers "go on without". */
+/** A running Linux and the record that survives the tab. */
 function world(o: { change?: Change; has?: string[]; bad?: string } = {}) {
 	const did: string[] = [], writes: Partial<MachineRecord>[] = [], stop = new AbortController();
 	let record = { features: o.has ?? [], ...(o.change ? { change: o.change } : {}) } as unknown as MachineRecord;
 	const system = { agent: { path: "/g", version: 2, limits: { install: 10, remove: 10, try: 10 } }, features: all } as unknown as System;
-	const run = (op: string, args: string[]) => {
-		did.push(`${op} ${args.join(" ")}`);
-		return o.bad && args.includes(o.bad) ? { ok: false } : { ok: true, packages: args };
-	};
 	const w = {
 		did, writes, stop, get record() { return record; },
+		beforeWrite: (_x: Partial<MachineRecord>) => {},
+		beforeGuest: (_op: string) => {},
+		answer: (_code: string, _id: string | null): "again" | "skip" => "skip",
 		go: (change: Change) => runChange({
 			system, record: () => record, machine: () => ({}) as Machine, stop: stop.signal, pause: async () => {},
 			set: async (x: Partial<MachineRecord>) => {
+				w.beforeWrite(x);
 				writes.push(structuredClone(x));
 				record = JSON.parse(JSON.stringify({ ...record, ...x })) as MachineRecord;
 			},
-			view: { waits() {}, log() {}, step() {}, part() {}, line() {}, ask: async () => "skip" },
-			ops: { can: () => true, run: async (op: string, args: string[]) => { const a = run(op, args); if (!a.ok) throw Object.assign(new Error("no"), { code: "guest-refused" }); return a; } },
-		} as unknown as Parameters<typeof runChange>[0], change),
+			view: {
+				waits() {}, log() {}, step() {}, part() {}, line() {},
+				ask: async (f, id) => w.answer(f.code, id),
+			},
+			ops: {
+				can: () => true,
+				run: async (op, args) => {
+					did.push(`${op} ${args.join(" ")}`);
+					w.beforeGuest(op);
+					if (o.bad && args.includes(o.bad)) throw new CodedError("guest-refused", "no");
+					return { op, ok: true, ms: 1, faults: [], packages: args };
+				},
+			},
+		}, change),
 	};
 	return w;
 }
@@ -82,4 +94,34 @@ test("a tab that has lost the machine cannot begin a program change", async () =
 	await assert.rejects(w.go({ add: ["code"], remove: [] }), /the machine moved/);
 	assert.deepEqual(w.writes, []);
 	assert.deepEqual(w.did, []);
+});
+
+test("a full drive retries the record write without repeating the guest operation", async () => {
+	const w = world(), questions: unknown[] = [];
+	let full = true;
+	w.beforeWrite = (x) => {
+		if (full && x.features?.includes("code")) throw new CodedError("disk-full", "the record did not fit");
+	};
+	w.answer = (code, id) => {
+		questions.push([code, id]);
+		full = false;
+		return "again";
+	};
+	await w.go({ add: ["code"], remove: [] });
+	assert.deepEqual(questions, [["disk-full", null]]);
+	assert.deepEqual(w.did, ["install gcc git", "try true"]);
+	assert.deepEqual([w.record.features, w.record.change], [["code"], undefined]);
+});
+
+test("a kill during a program test resumes the test with the installed program", async () => {
+	const first = world();
+	first.beforeGuest = (op) => {
+		if (op === "try") first.stop.abort(new Error("power cut"));
+	};
+	await assert.rejects(first.go({ add: ["code"], remove: [] }), /power cut/);
+	assert.ok(first.record.change);
+	const next = world({ has: first.record.features, change: first.record.change });
+	await next.go(next.record.change!);
+	assert.deepEqual(next.did, ["try true"]);
+	assert.deepEqual([next.record.features, next.record.change], [["code"], undefined]);
 });

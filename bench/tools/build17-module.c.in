@@ -1,0 +1,72 @@
+#include "common.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <zlib.h>
+#include <openssl/evp.h>
+#include <openssl/sha.h>
+
+typedef struct { unsigned k; double v; char name[24]; } rec;
+
+static unsigned mix(unsigned x) {
+	x ^= x >> 16; x *= 0x7feb352du + @I@u; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16;
+	return x;
+}
+#define F(n) static unsigned f##n(unsigned x) { \
+	for (int j = 0; j < (n) + 3; j++) { x = mix(x + (unsigned)j * (n)); if (x & 1) x ^= 0x9e3779b9u; else x = (x << 3) | (x >> 29); } \
+	return x; }
+F(1) F(2) F(3) F(4) F(5) F(6) F(7) F(8) F(9) F(10) F(11) F(12)
+F(13) F(14) F(15) F(16) F(17) F(18) F(19) F(20) F(21) F(22) F(23) F(24)
+static unsigned (*const fs[])(unsigned) = { f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12,
+	f13, f14, f15, f16, f17, f18, f19, f20, f21, f22, f23, f24 };
+
+static int cmp(const void *a, const void *b) {
+	const rec *x = a, *y = b;
+	if (x->k != y->k) return x->k < y->k ? -1 : 1;
+	return x->v < y->v ? -1 : x->v > y->v;
+}
+
+struct ent { unsigned key; unsigned val; struct ent *next; };
+static unsigned table_sum(const rec *r, size_t n) {
+	struct ent *slots[257] = { 0 }, *pool = calloc(n, sizeof *pool);
+	unsigned s = 0;
+	if (!pool) return 0;
+	for (size_t i = 0; i < n; i++) {
+		unsigned h = r[i].k % 257;
+		pool[i] = (struct ent){ r[i].k, (unsigned)i, slots[h] };
+		slots[h] = &pool[i];
+	}
+	for (size_t i = 0; i < n; i += 3)
+		for (struct ent *e = slots[r[i].k % 257]; e; e = e->next)
+			if (e->key == r[i].k) { s += e->val; break; }
+	free(pool);
+	return s;
+}
+
+unsigned long mod@I@_run(unsigned seed) {
+	enum { N = 4000 };
+	rec *r = malloc(N * sizeof *r);
+	unsigned char buf[8192], packed[9000], back[8192], md[SHA256_DIGEST_LENGTH];
+	unsigned long sum = 0;
+	if (!r) return 0;
+	for (int i = 0; i < N; i++) {
+		unsigned x = fs[i % 24](seed + (unsigned)i);
+		r[i].k = x % 1000; r[i].v = (double)(x >> 8) / 3.0;
+		snprintf(r[i].name, sizeof r[i].name, "m@I@-%u", x % 99991);
+	}
+	qsort(r, N, sizeof *r, cmp);
+	sum += table_sum(r, N);
+	for (size_t i = 0; i < sizeof buf; i++) buf[i] = (unsigned char)(r[i % N].name[i % 8] ^ (i * @I@));
+	uLongf plen = sizeof packed, blen = sizeof back;
+	if (compress2(packed, &plen, buf, sizeof buf, 6) != Z_OK) { free(r); return 0; }
+	if (uncompress(back, &blen, packed, plen) != Z_OK || blen != sizeof buf || memcmp(buf, back, blen)) { free(r); return 0; }
+	sum += crc32(0L, packed, (uInt)plen);
+	EVP_MD_CTX *ctx = EVP_MD_CTX_new();
+	unsigned mdlen = 0;
+	if (!ctx || !EVP_DigestInit_ex(ctx, EVP_sha256(), NULL) || !EVP_DigestUpdate(ctx, buf, sizeof buf) ||
+	    !EVP_DigestFinal_ex(ctx, md, &mdlen)) { EVP_MD_CTX_free(ctx); free(r); return 0; }
+	EVP_MD_CTX_free(ctx);
+	for (unsigned i = 0; i < mdlen; i++) sum = sum * 31 + md[i];
+	free(r);
+	return sum ? sum : 1;
+}

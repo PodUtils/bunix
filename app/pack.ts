@@ -219,7 +219,8 @@ const published: Published = { format: 1, releases: [name], builds: [build], ima
 writeFileSync(join(out, "releases.json"), `${JSON.stringify(published)}\n`);
 if (!existsSync(join(out, "config.json"))) writeFileSync(join(out, "config.json"), `${process.env.CONFIG ?? "{}"}\n`);
 const { buildSync } = createRequire(import.meta.url)(join(env("NODE_PATH_DIR"), "esbuild")) as { buildSync(o: object): void };
-const hashes = Object.fromEntries(scripts.map((f) => [base + f, sha256(readFileSync(join(work, "page", f)))]));
+const fixed = ["./", "site.json", ...statics, ...scripts.map((f) => base + f)];
+const hashes = Object.fromEntries(fixed.map((path) => [path, sha256(readFileSync(join(out, path === "./" ? "index.html" : path)))]));
 buildSync({
 	entryPoints: [join(here, "src/sw.ts")], bundle: true, format: "iife", minify: true, target: "chrome137", logLevel: "warning",
 	define: { SHELL: JSON.stringify(shell), BUILD: JSON.stringify(build), HASHES: JSON.stringify(hashes) }, outfile: join(out, "sw.js"),

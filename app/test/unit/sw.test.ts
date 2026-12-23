@@ -162,6 +162,86 @@ test("a slow cache write cannot hide the new site settings", async () => {
 	assert.deepEqual(await (await c.match(new URL("config.json", ORIGIN).href))!.json(), { relayFile: "new.json" });
 });
 
+for (const delay of ["network", "write"]) {
+	test(`a slow ${delay} cannot replace a later checked copy offline`, async (t) => {
+		let offline = false;
+		const w = await worker({ offline: () => offline });
+		await w.life("install");
+		const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+		const writes: Promise<unknown>[] = [];
+		let first = true;
+		const pause = async () => {
+			if (!first) return;
+			first = false;
+			entered.resolve();
+			await release.promise;
+		};
+		if (delay === "network") {
+			const fetch = globalThis.fetch;
+			t.mock.method(globalThis, "fetch", async (...args: Parameters<typeof fetch>) => {
+				const response = await fetch(...args);
+				await pause();
+				return response;
+			});
+		} else {
+			const cache = await w.caches.open(await w.current()), put = cache.put.bind(cache);
+			cache.put = async (key, response) => {
+				await pause();
+				return put(key, response);
+			};
+			w.caches.open = async () => cache;
+		}
+		w.site.config = '{"revision":1}';
+		const older = w.ask("config.json", "", writes);
+		try {
+			await entered.promise;
+			w.site.config = '{"revision":2}';
+			assert.deepEqual(await (await w.ask("config.json", "", writes)).json(), { revision: 2 });
+		} finally {
+			release.resolve();
+			await older;
+			await Promise.all(writes);
+			t.mock.restoreAll();
+		}
+		offline = true;
+		assert.deepEqual(await (await w.ask("config.json")).json(), { revision: 2 }, delay);
+	});
+}
+
+test("a failed settings write still saves the latest checked response in the queue", async () => {
+	const w = await worker();
+	await w.life("install");
+	const cache = await w.caches.open(await w.current()), put = cache.put.bind(cache);
+	const release = Promise.withResolvers<void>(), started = Promise.withResolvers<void>();
+	const stored: number[] = [], writes: Promise<unknown>[] = [];
+	cache.put = async (key, response) => {
+		const { revision } = await response.clone().json();
+		stored.push(revision);
+		if (revision === 1) {
+			started.resolve();
+			await release.promise;
+			throw new Error("storage full");
+		}
+		await put(key, response);
+	};
+	w.caches.open = async () => cache;
+	try {
+		for (const revision of [1, 2, 3]) {
+			w.site.config = JSON.stringify({ revision });
+			const r = await w.ask("config.json", "", writes);
+			assert.deepEqual(await r.json(), { revision });
+			if (revision === 1) await started.promise;
+		}
+		w.site.config = "damaged";
+		await w.ask("config.json", "", writes);
+	} finally {
+		release.resolve();
+		await Promise.all(writes);
+	}
+	assert.deepEqual(stored, [1, 3]);
+	assert.deepEqual(await (await cache.match(new URL("config.json", ORIGIN).href))!.json(), { revision: 3 });
+});
+
 test("an unusable release list leaves the last published list available offline", async () => {
 	let offline = false;
 	const w = await worker({ offline: () => offline }), good = JSON.parse(w.site.releases);

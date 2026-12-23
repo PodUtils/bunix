@@ -25,7 +25,38 @@ const url = (path: string) => new URL(path, sw.registration.scope).href;
 const PREFIX = `bunix-site:${encodeURIComponent(sw.registration.scope)}:`, NAME = PREFIX + BUILD;
 const files = new Set(SHELL.map(url)), hashes = new Map(Object.entries(HASHES).map(([p, h]) => [url(p), h]));
 const stamp = url("installed-at"), root = url("./"), site = url("site.json");
-const FRESH = new Map([[url("config.json"), 1000], [url("releases.json"), 10_000]]);
+async function put(u: string, copy: Response): Promise<void> {
+	try { await (await caches.open(NAME)).put(u, copy); } catch {}
+}
+
+/** Keep the latest checked request, even when reads or writes finish out of order. */
+class Refresh {
+	readonly ms: number;
+	requests = 0;
+	#checked = 0;
+	#pending?: Response;
+	#writing?: Promise<void>;
+
+	constructor(ms: number) { this.ms = ms; }
+
+	save(u: string, request: number, response: Response): Promise<void> {
+		if (request < this.#checked) return Promise.resolve();
+		this.#checked = request;
+		this.#pending = response.clone();
+		return this.#writing ??= this.#flush(u);
+	}
+
+	async #flush(u: string): Promise<void> {
+		while (this.#pending) {
+			const next = this.#pending;
+			this.#pending = undefined;
+			await put(u, next);
+		}
+		this.#writing = undefined;
+	}
+}
+
+const FRESH = new Map([[url("config.json"), new Refresh(1000)], [url("releases.json"), new Refresh(10_000)]]);
 const PARTS = "bunix-parts";
 
 /** Give a cached response the headers that isolate the document and workers. */
@@ -114,20 +145,20 @@ async function ofOldPage(r: Request, u: string, build: string): Promise<Response
 }
 
 async function answer(e: Event2, u: string): Promise<Response> {
-	const hit = await caches.match(u, { cacheName: NAME }).catch(() => undefined), ms = FRESH.get(u);
-	if (ms === undefined && hit) return hit;
+	const refresh = FRESH.get(u), request = refresh ? ++refresh.requests : 0;
+	const hit = await caches.match(u, { cacheName: NAME }).catch(() => undefined);
+	if (!refresh && hit) return hit;
 	const stop = new AbortController();
 	const now = load(u, stop.signal).then((r) => {
 		stop.signal.throwIfAborted();
 		// The page can use the checked response while storage finishes the write.
-		const copy = r.clone();
-		e.waitUntil(caches.open(NAME).then((cache) => cache.put(u, copy)).catch(() => {}));
+		e.waitUntil(refresh ? refresh.save(u, request, r) : put(u, r.clone()));
 		return r;
 	});
-	if (!hit || ms === undefined) return now;
+	if (!hit || !refresh) return now;
 	let late: ReturnType<typeof setTimeout>;
 	const kept = new Promise<Response>((resolve) => {
-		late = setTimeout(() => { resolve(hit); stop.abort(); }, ms);
+		late = setTimeout(() => { resolve(hit); stop.abort(); }, refresh.ms);
 	});
 	return Promise.race([now, kept]).catch(() => hit).finally(() => clearTimeout(late));
 }

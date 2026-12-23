@@ -55,5 +55,5 @@ export function withSelection(r: Release, system: string, s: Selection | null): 
 }
 
 /** A snapshot depends on the base and every read-only disk in device order. */
-export const abiOf = (p: LayerSystem): string =>
+export const abiOf = (p: Pick<LayerSystem, "restoreAbi" | "image" | "layers">): string =>
 	p.layers?.length ? [p.restoreAbi, p.image, ...p.layers].join("+") : p.restoreAbi;

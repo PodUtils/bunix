@@ -20,7 +20,7 @@ import { PROTOCOL } from "../mem/src/protocol.ts";
 import { contentPath, parseRelease, pieceName, type Digest, type Need, type Part, type Release, type Role, type System } from "./src/release.ts";
 import type { Published } from "./src/releases.ts";
 import type { Site } from "./src/site.ts";
-import type { LayerSystem, Selection } from "./systems/layers.ts";
+import { abiOf, sameList, type LayerSystem, type Selection } from "./systems/layers.ts";
 import { canBeGolden, packages, selectionHash, selectionInputs, sourceHash, type Package } from "./systems.ts";
 
 const env = (k: string) => process.env[k] ?? (() => { throw new Error(`set ${k}`); })();
@@ -160,16 +160,20 @@ for (const p of all) {
 	const variant = { width: 32 as const, smp: false }, memoryMiB = Number(process.env.MEMORY_MIB ?? p.system.memoryMiB), diskGiB = Number(process.env.DISK_GIB ?? p.system.diskGiB);
 	// What a saved machine depends on beside its kernel: the SDK and its patches, the kernel variant, and the devices that src/session.ts gives it.
 	const restoreAbi = `r1-${sha256(JSON.stringify([sdkId, variant, ["net", "vsock", ...(desktop ? ["screen", "input", "sound"] : []), ...p.system.disks]])).slice(0, 16)}`;
-	let golden: Digest | null = null, needs = parts[image]!.first!;
-	// While make-golden.ts looks if a new one is good, it is not in the usual place.
-	const trial = process.env.GOLDEN_TRIAL && join(process.env.GOLDEN_TRIAL, p.id), gdir = trial && existsSync(trial) ? trial : join(work, "golden", p.id), gfile = join(gdir, "golden.bin");
-	if (existsSync(gfile) && canBeGolden(p)) {
-		const g = JSON.parse(readFileSync(join(gdir, "golden.json"), "utf8")) as { kernel: Digest; abi: string; image: Digest; memoryMiB: number; disk: number; needs?: number };
-		if (g.kernel === kernel && g.abi === restoreAbi && g.image === image && g.memoryMiB === memoryMiB) {
-			golden = large("golden", "prompt", gfile, { first: g.disk });
-			needs = g.needs ?? needs;
-		} else console.log(`pack: the golden machine of ${p.id} is from another kernel, SDK, image or size of memory. It is left out.`);
+	// A trial copy has its own directory until the build has checked it.
+	const trial = process.env.GOLDEN_TRIAL && join(process.env.GOLDEN_TRIAL, p.id);
+	const gdir = trial && existsSync(trial) ? trial : join(work, "golden", p.id);
+	function goldenFor(dir: string, layers: Digest[]) {
+		const file = join(dir, "golden.bin"), fallback = { golden: null, needs: parts[image]!.first! };
+		if (!existsSync(file) || !canBeGolden(p)) return fallback;
+		const g = JSON.parse(readFileSync(join(dir, "golden.json"), "utf8"));
+		if (g.kernel !== kernel || g.abi !== abiOf({ image, layers, restoreAbi }) || g.image !== image || g.memoryMiB !== memoryMiB || !Array.isArray(g.layers ?? []) || !sameList(g.layers ?? [], layers)) {
+			console.log(`pack: the golden machine of ${p.id} does not match its disks, kernel or memory.`);
+			return fallback;
+		}
+		return { golden: large("golden", "prompt", file, { first: g.disk }), needs: g.needs ?? fallback.needs };
 	}
+	const { golden, needs } = goldenFor(gdir, []);
 	const packs = about ? await packsOf(p.id, packAbi) : [];
 	const selections: Selection[] = [], written = new Map<string, Digest>();
 	for (const { selection, files } of selectionInputs(p, process.env.LAYERS)) {
@@ -179,7 +183,8 @@ for (const p of all) {
 			if (d !== selection.layers[i] || !parts[d]!.bytes) throw new Error(`${file}: empty or incorrect layer`);
 			written.set(file, d);
 		}
-		selections.push(selection);
+		const golden = goldenFor(join(gdir, selection.features.join("+")), selection.layers).golden;
+		selections.push({ ...selection, golden });
 	}
 	systems[p.id] = {
 		...p.system, kernel, variant, image, golden, packs, runtime, protocol: PROTOCOL, restoreAbi, packAbi, desktop, memoryMiB, diskGiB, features: featuresOf(p, selections), ...(selections.length ? { selections } : {}),

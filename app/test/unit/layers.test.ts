@@ -76,3 +76,37 @@ test("snapshot identity changes with the layer order or with a new base", async 
 	assert.notEqual(a, abiOf({ ...plain, image: digest(3), layers }));
 	assert.equal(abiOf({ ...plain, layers: [] }), plain.restoreAbi);
 });
+
+test("a cut or wrong bytes inside the second layer leave the first layer readable", async () => {
+	const { CHUNK, ChunkStore } = await import("../../../mem/src/chunkstore.ts");
+	const { Codec } = await import("../../../mem/src/codec.ts");
+	const { MemDir: MemoryDir, codecWasm } = await import("../../../mem/test/util.ts");
+	const { describe } = await import("../../src/image-hash.ts");
+	const { holdsAll, keepImage } = await import("../../src/image-store.ts");
+	const disks = await Promise.all([3, 7].map(async (value) => {
+		const bytes = new Uint8Array(CHUNK * 3).fill(value), blob = new Blob([bytes]);
+		const part = { ...await describe(blob), role: "layer" as const, need: "offline" as const, files: ["piece"] };
+		const store = await ChunkStore.open(new MemoryDir(), new Codec(codecWasm()));
+		return { bytes, blob, part, store };
+	}));
+	const [first, second] = disks as [typeof disks[number], typeof disks[number]];
+	try {
+		assert.equal(await keepImage(first.blob, first.part, first.store, true), true);
+		const cut = new Error("read interrupted");
+		const interrupted = { size: second.blob.size, slice(a: number, b: number) {
+			if (a >= CHUNK) throw cut;
+			return second.blob.slice(a, b);
+		} } as Blob;
+		await assert.rejects(keepImage(interrupted, second.part, second.store, true), cut);
+		assert.equal(holdsAll(second.store, second.part), false);
+		const changed = second.bytes.slice();
+		changed[CHUNK + 100]! ^= 1;
+		await assert.rejects(keepImage(new Blob([changed]), second.part, second.store, true), { code: "content-damaged" });
+		assert.equal(holdsAll(second.store, second.part), false);
+		assert.equal(holdsAll(first.store, first.part), true);
+		assert.equal(await keepImage(second.blob, second.part, second.store, true), true);
+		assert.equal(holdsAll(second.store, second.part), true);
+	} finally {
+		for (const disk of disks) disk.store.close();
+	}
+});

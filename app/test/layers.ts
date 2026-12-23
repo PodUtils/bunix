@@ -121,6 +121,15 @@ await main({
 		x.eq(await t.must(`cat /home/user/f /usr/share/mine/x; ${IDS}`), `mine\nx\n${ids}`, "the files and the layers after a cold start");
 	} },
 
+	park: { async run(x) {
+		const { t, ids } = await first(x);
+		await t.must("echo parked >/run/layer-check");
+		await t.p.evaluate("bunix.session.machine.park()");
+		x.eq(await t.p.evaluate("bunix.session.machine.state"), "parked", "the guest parked");
+		await t.p.evaluate("bunix.session.wake()");
+		x.eq(await t.must(`cat /run/layer-check; ${IDS}`), `parked\n${ids}`, "the memory and layer disks after wake");
+	} },
+
 	file: { async run(x) {
 		const { t, ids, p } = await first(x), files: string[] = [];
 		const sum = await t.must("head -c 3000000 /dev/urandom >/home/user/big; sync; sha256sum </home/user/big");

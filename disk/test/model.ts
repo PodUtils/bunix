@@ -9,7 +9,7 @@
 // create or a remove is durable only after the name database is synchronous
 // with the medium, and a cut keeps the first part of the list, or any subset.
 
-import { DiskInUseError, type Backend, type SyncFile } from "../src/backend.ts";
+import { DiskInUseError, type Backend, type Home, type SyncFile } from "../src/backend.ts";
 
 const SECTOR = 512;
 const named = (name: string, msg: string) => Object.assign(new Error(msg), { name });
@@ -108,6 +108,30 @@ export class ModelDir {
 				this.changes++;
 				this.#durableNames = new Map(this.files);
 				this.#nameChanges = [];
+			},
+		};
+	}
+
+	/** The same files as the directory of a disk: a name with a "/" is a file in a directory. */
+	home(): Home {
+		const be = this.mount(), view = (at: string): Backend => ({
+			list: async () => (await be.list()).filter((n) => n.startsWith(at) && !n.includes("/", at.length)).map((n) => n.slice(at.length)),
+			open: (n, create) => be.open(at + n, create),
+			size: (n) => be.size(at + n),
+			remove: (n) => be.remove(at + n),
+			syncNames: () => be.syncNames(),
+		});
+		const dirs = async () => [...new Set((await be.list()).filter((n) => n.includes("/")).map((n) => n.split("/")[0]!))];
+		return {
+			top: view(""), dirs,
+			dir: async (name, create) => {
+				if (!create && !(await dirs()).includes(name)) throw named("NotFoundError", `${name}: not found`);
+				return view(`${name}/`);
+			},
+			removeDir: async (name) => {
+				const all = (await be.list()).filter((n) => n.startsWith(`${name}/`));
+				if (all.some((n) => this.files.get(n)!.open)) throw new DiskInUseError(`${name}: open`);
+				for (const n of all) await be.remove(n);
 			},
 		};
 	}

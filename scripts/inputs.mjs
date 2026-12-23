@@ -3,7 +3,7 @@
 // The inputs of the build that come from outside. inputs.lock.json is the one
 // place that names them, each with a commit or a SHA-256.
 //
-//   node scripts/inputs.mjs get [unkernel|zig|site|NAME]...   (default: all but NAME)
+//   node scripts/inputs.mjs get [unkernel|zig|site|podrelay|NAME]...   (default: all but NAME)
 //        fetch and check, into .work: the source of the SDK, zig, and the
 //        kernel and the image for the site (.work/inputs)
 //   node scripts/inputs.mjs check
@@ -20,7 +20,7 @@
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createReadStream, createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, createReadStream, createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Readable } from "node:stream";
@@ -87,6 +87,12 @@ const STEPS = {
 		run("tar", ["-xJf", join(work, name), "-C", dir, "--strip-components=1"]);
 		writeFileSync(join(dir, `${f.sha256}.ok`), "");
 	},
+	/** The relay of the pinned podcrates, for net/test/relay.test.ts. */
+	async podrelay() {
+		const f = lock.files["podrelay-x86_64-unknown-linux-musl"], path = join(work, "podrelay");
+		await fetchFile(f.url, path, f);
+		chmodSync(path, 0o755);
+	},
 	async site() {
 		for (const n of SITE) await release(n);
 	},
@@ -103,6 +109,7 @@ function check() {
 		"scripts/session-start.sh": `pin=${commit}\n`, "crates/bunix-todo/Cargo.toml": `podcrates", tag = "${tag}"`,
 		"Cargo.lock": `podcrates?tag=${tag}#${commit}`, ".github/workflows/issue-sync.yml": `issue-sync.yml@${commit} # ${tag}\n    with:\n      podcrates_ref: ${tag}\n`,
 	};
+	if (!lock.files["podrelay-x86_64-unknown-linux-musl"].url.includes(`/${tag}/`)) fail(`podrelay is not of podcrates ${tag}`);
 	const bad = Object.entries(wants).filter(([f, text]) => !readFileSync(join(root, f), "utf8").replaceAll("\r", "").includes(text)).map(([f]) => f);
 	if (bad.length) fail(`inputs.lock.json names podcrates ${tag} (${commit}), and these files do not: ${bad.join(", ")}`);
 }

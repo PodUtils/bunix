@@ -23,20 +23,44 @@ const FAULTS: [string, string, string, string][] = [
 	["the copies are not durable before the checkpoint", "keeper.ts", "		s.flushCold();\n", "		s.drain(s.cold);\n"],
 	["names are not made durable", "segments.ts", "		await this.be.syncNames();\n", ""],
 	["recovery accepts each epoch", "recover.ts", "if (r.epoch !== epoch && ", "if (false && "],
-	["recovery accepts records with a bad checksum", "recover.ts", "if (!checkRecord(c, p, r, s.seed)) break;", ""],
+	["recovery accepts records with a bad checksum", "recover.ts", "if (!checkRecord(c, p, r, s.seed)) break;\n		const size", "const size"],
+	["a start does not make the end of the log durable", "recover.ts", "	if (end.records) await s.flushLogLater();\n", ""],
 	["writes during a wait for space are lost", "disk.ts", "			wait = this.#try(step, touch);", "			wait = null;"],
-	["the version is read before the newest slot is selected", "super.ts", "		const n = dv.getUint32(24, true)", "		if (dv.getUint32(12, true) !== VERSION) continue;\n		const n = dv.getUint32(24, true)"],
-	["a change of the superblock is in one slot only", "super.ts", "	for (let i = 0; i < 2; i++) {\n		next =", "	for (let i = 0; i < 1; i++) {\n		next ="],
+	["the version is read before the newest slot is selected", "slots.ts", "		const n = dv.getUint32(24, true)", "		if (dv.getUint32(12, true) !== VERSION) continue;\n		const n = dv.getUint32(24, true)"],
+	["a change of the superblock is in one slot only", "slots.ts", "	for (let i = 0; i < 2; i++) {\n		next =", "	for (let i = 0; i < 1; i++) {\n		next ="],
 	["a checkpoint of a newer program is skipped", "disk.ts", "				mustKnow(`checkpoint ${h.id} of ${this.name}`, h.version, h.refuse);\n", "				if (h.version !== 1 || h.refuse) continue;\n"],
 	["a record of a newer program is the end of the log", "recover.ts", "			throw new UnsupportedDiskError(`the record", "			break;\n			throw new UnsupportedDiskError(`the record"],
 	["the log is cut before all of it is read", "recover.ts", "	for (;;) {\n		const { p, n } = scan.view(at)", "	file.flush();\n	for (;;) {\n		const { p, n } = scan.view(at)"],
 	["an export does not seal the disk", "image.ts", "const point = d.seal();", "const point = d.point;"],
-	["an export takes the map later than its point", "image.ts", "	k.checkpointNow();\n	const map", "	await new Promise((r) => setImmediate(r));\n	k.checkpointNow();\n	const map"],
+	["an export does not hold its segments", "image.ts", "		k.holds++;\n", "		k.holds += 0;\n		queueMicrotask(() => { k.holds++; setTimeout(() => { k.holds--; k.holds = Math.max(0, k.holds); }, 0); });\n"],
+	["changes of the same block have no order", "disk.ts", "before ? Promise.allSettled(before).then(change) : change()", "change()"],
+	["a larger disk is the same as before", "disk.ts", "s.writeSuper({ size, gen: s.super.gen + 1,", "s.writeSuper({ size,"],
+	["an image can have bytes after its end", "pack.ts", "if ((await this.take(1)).length) throw", "if (false) throw"],
+	["the old disk goes before the new one is current", "home.ts", "		cur.set(dir);\n		await cur.clean();", "		if (cur.dir) await home.removeDir(cur.dir);\n		cur.set(dir);\n		await cur.clean();"],
+	["an import is current before it is complete", "home.ts", "			await importDisk(d, stream, {", "			await Current.open(home, name, { waitMs: 0 }).then((c) => { c.set(dir); c.close(); }, () => {});\n			await importDisk(d, stream, {"],
+	["an import waits for space", "disk.ts", "if (isFull(e) && !this.#filling)", "if (isFull(e))"],
+	["an export on a full host gives up at once", "keeper.ts", "				if (isFull(e) && !last) return false;\n", ""],
+	["the collector joins clusters on a full host", "collect.ts", "if (join && n > 1", "if (n > 1"],
+	["a write takes the space of the collector", "disk.ts", "			if (this.#keeper!.making) return this.#keeper!.makeSpace();\n", ""],
+	["a damaged segment stops the writes on a full host", "keeper.ts", "				if (errorName(e) === \"CorruptDiskError\") {\n					// The", "				if (false) {\n					// The"],
+	["an old disk stays because a worker ends now", "home.ts", "errorName(e) !== \"DiskInUseError\" || i === 40", "true"],
 	["a copy has the id of its parent", "disk.ts", "id: newId(), machine: f.machine", "id: f.parent?.id ?? newId(), machine: f.machine"],
 ];
 
 const { values: v, positionals } = parseArgs({ allowPositionals: true, options: { cases: { type: "string", default: "1000" }, jobs: { type: "string", default: "2" }, part: { type: "string", default: "1/1" } } });
 const root = join(import.meta.dirname, "..");
+/** The names of the unit tests that fail. */
+function units(dir: string): string[] {
+	const r = spawnSync(process.execPath, ["--test", "--test-timeout=60000", ...["recovery", "space", "version", "copy", "disk", "home"].map((n) => join(dir, `test/${n}.test.ts`))], { encoding: "utf8" });
+	const names = new Set([...r.stdout.matchAll(/^✖ (.*) \(/gm)].map((m) => m[1]!));
+	return r.status && !names.size ? ["the tests stopped with an error"] : [...names];
+}
+
+// Without a fault, no test fails. Otherwise a result below means nothing.
+for (let i = 0; i < 3; i++) {
+	const failed = units(root);
+	if (failed.length) throw new Error(`the correct sources fail: ${failed.join("; ")}`);
+}
 let missed = 0;
 const [part, parts] = v.part.split("/").map(Number) as [number, number];
 for (const [i, [name, file, from, to]] of FAULTS.entries()) {
@@ -52,8 +76,8 @@ for (const [i, [name, file, from, to]] of FAULTS.entries()) {
 		const total = /"failed":(\d+)/.exec(r.stdout)?.[1];
 		let how = total ? `${total} of ${v.cases} cases fail` : "the simulator stopped with an error";
 		if (total === "0") {
-			const units = spawnSync(process.execPath, ["--test", ...["recovery", "space", "version", "copy"].map((n) => join(dir, `test/${n}.test.ts`))], { encoding: "utf8" });
-			how = units.status ? `unit test: ${/^✖ (.*) \(/m.exec(units.stdout)?.[1]}` : "";
+			const failed = units(dir);
+			how = failed.length ? `unit test: ${failed.join("; ")}` : "";
 		}
 		if (!how) missed++;
 		console.log(`${how ? "found" : "NOT FOUND"}: ${name} ${how && `(${how})`}`);

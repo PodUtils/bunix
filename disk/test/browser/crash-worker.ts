@@ -3,9 +3,10 @@
 // then write until somebody kills this process. Each completed flush goes to
 // the test server with a synchronous request before the next guest request.
 
-import { SegDevice, openDisk } from "../../src/device.ts";
+import { SegDevice } from "../../src/device.ts";
 import type { SegDisk } from "../../src/disk.ts";
-import { opfsFiles } from "../../src/opfs.ts";
+import { openDisk } from "../../src/home.ts";
+import { opfsHome } from "../../src/opfs.ts";
 import { diskDir } from "../../src/place.ts";
 import { BLOCK, changesIn, dataOf } from "../history.ts";
 import { load } from "../load.ts";
@@ -34,7 +35,7 @@ function ack(op: number): void {
 async function open(s: Setup): Promise<Disk> {
 	const ref = { machine: "test", disk: s.disk }, { dir } = await diskDir(ref, { create: s.create || s.disk === "opfs", place: s.place });
 	if (s.disk === "seglog") {
-		const { disk } = await openDisk(opfsFiles(dir, { syncNames: s.syncNames, flushWorker: s.flushWorker }), { ...ref, create: s.create, size: s.size, segment: s.segment, batch: s.batch, ckptBytes: s.ckptBytes }, {
+		const { disk } = await openDisk(opfsHome(dir, { syncNames: s.syncNames, flushWorker: s.flushWorker }), { ...ref, create: s.create, size: s.size, segment: s.segment, batch: s.batch, ckptBytes: s.ckptBytes }, {
 			busy: { garbageBytes: 4 * s.segment, garbagePart: 0.2, segmentPart: 0.3, victims: 2 },
 			onEvent: (e) => { if (e.type === "error") post("error", String(e.error)); },
 		});

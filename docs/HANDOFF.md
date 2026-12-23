@@ -6,16 +6,11 @@ The code of the product is here with its history (`T-002`). The page has a new
 layout: a release names each part by its SHA-256, each machine has an id, and
 each system is a package (app/systems). Its types and its unit tests pass.
 
-These checks are red on `main` until their owners finish the change to the
-new layout:
-
-* `site.yml`: the page does not start Linux with the new layout.
-* `ci.yml`, types: the test page of the desktop uses the old names of app/.
-* `ci.yml`, browser: the check "export and import" of the disk.
+`site.yml` builds the site from the release `testing` and starts it as a user
+would. Publish only such a site: `scripts/publish-site.sh`.
 
 No beta release exists: the rules of `docs/before-beta.md` come first (`T-015`
 to `T-041`). The public site is <https://bunix.ajam.dev> (`deploy/README.md`).
-Publish only a site that `site.yml` tested.
 
 ## First steps for a new session
 

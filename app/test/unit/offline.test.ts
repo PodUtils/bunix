@@ -144,6 +144,39 @@ test("online startup survives a full cache but cannot certify its damaged kernel
 	} finally { o.end(); }
 });
 
+test("an empty cached codec prevents offline readiness until its original bytes return", async () => {
+	const { release: r, files } = await release(), s = r.systems.test!, kernel = part(r, s.kernel), runtime = part(r, s.runtime);
+	const page = new URL("http://site/"), caches = new MemCaches(), good = site(files);
+	let connected = true;
+	const c = new Content({ page, caches, pauses: [], fetch: (u, i) => {
+		if (!connected) throw new TypeError("disconnected");
+		return good(u, i);
+	} });
+	await c.keep(kernel);
+	await c.keep(runtime);
+	const cache = await caches.open(CACHE), key = new URL(`c/${s.runtime}/codec.wasm`, page).href;
+	const original = await cache.match(key);
+	assert.ok(original);
+	await cache.put(key, new Response(new Uint8Array(0), { headers: { "content-type": "application/wasm" } }));
+	connected = false;
+	let paused = false;
+	const o = new Offline({ shell: async () => true, log: () => {}, pause: (_ms, signal) => new Promise<void>(resolve => {
+		paused = true;
+		signal.addEventListener("abort", () => resolve(), { once: true });
+	}) });
+	const keeping = o.keep(c, r, s);
+	try {
+		o.stats(stats(true, 1, 1));
+		await until(() => paused || o.state.ready);
+		assert.equal(o.state.ready, false, "every required runtime byte must be present");
+		assert.equal(o.state.waits, true);
+		await cache.put(key, original);
+		o.retry();
+		assert.equal(await keeping, true);
+		assert.equal(o.state.ready, true);
+	} finally { o.end(); }
+});
+
 test("what is known of one machine does not count for the next one", async () => {
 	const { release: r, files } = await release(), content = new Content({ page: new URL("http://site/"), pauses: [], caches: new MemCaches(), root: asRoot(new MemDir()), fetch: site(files) });
 	const o = new Offline({ shell: async () => true, log: () => {} });

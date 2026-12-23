@@ -228,6 +228,8 @@ await main({
 	/** The site changes: it still opens the files of the releases that it lists, and others only with their image, with the kernel of the site. */
 	foreign: { async run(x) {
 		const a = await saved(x), now = process.env.OUT!, other = otherImage(`${x.dir}-other`), show = new Switch(x, now);
+		await a.t.must("echo newer >/home/user/small-only; sync");
+		await save(x, a.t, "small");
 		await show.to(other);
 		let t = await elsewhere(x);
 		await open(t, a.small);
@@ -243,6 +245,15 @@ await main({
 		await t.p.reload();
 		await t.waitRunning();
 		x.eq(await t.must("sha256sum </home/user/big"), a.sum, "the file at the next visit");
+
+		// The local image can now serve the newer small backup. The site's list is still unchanged.
+		await imageHere(t);
+		const before = await count(t), first = await t.p.evaluate("bunix.record.id");
+		await open(t, a.small);
+		await wait(async () => await count(t) === before + 1 && await t.p.evaluate("bunix.record.id") !== first, "the small backup opens beside the whole one");
+		await t.waitRunning();
+		x.eq(await t.must("cat /home/user/small-only"), "newer", "work present only on the small backup's disk");
+		x.eq(await t.must("sha256sum </home/user/big"), a.sum, "the restored disk uses the local image");
 
 		// Back up the imported machine while this site still lacks its image.
 		await imageHere(t);

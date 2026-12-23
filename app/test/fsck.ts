@@ -8,7 +8,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import { Codec } from "../../disk/src/codec.ts";
 import { BLOCK, CLUSTER, CLUSTER_BLOCKS, DATA, HEADER, MAX_RECORD, RAW, checkRecord, getHeader, padded, popcount } from "../../disk/src/format.ts";
-import { END, PACK_SEED } from "../../disk/src/image.ts";
+import { END, PACK_SEED } from "../../disk/src/pack.ts";
 import { need, type Chrome } from "./chrome.ts";
 import type { TestSite } from "./site.ts";
 

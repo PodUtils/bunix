@@ -140,7 +140,19 @@ allows web pages, and `ssh` does not work.
   fresh token.
 * The relay ends a connection with no payload for 180 s. The guest sees a
   normal end.
-* Not measured: many visitors at the same time.
+* Measured on 2026-12-23 in Chromium, over the live relay: `apt`, `git`, `npm`
+  and `ssh` work. 120 downloads at the same time are complete. A page opens
+  about 20 connections in a second.
+* Built: several ways out at the same time (`net/src/uplinks.ts`). Measured:
+  with one of two ways silent or dead, 104 of 104 requests succeed, the
+  slowest in 1.0 s.
+* Built, off by default: `bunix-wan warp-on` gives UDP to the guest through
+  Cloudflare WARP. Measured: the first request after 4.2 s, 1.3 s with a saved
+  device; 4 times the CPU time of the relay.
+* An outside review of `net/` gave 12 findings on 2026-12-23. Eleven are repaired,
+  each with a test that failed before. One is no fault: a GET with no
+  secret to a package host can go out two times.
+* Not measured: many visitors at the same time, and a weak PC.
 
 ## Approach
 
@@ -260,4 +272,162 @@ Then ask for one run on a laptop with 4 GB, with a script of one line.
 ```sh
 node bench/selftest.mjs unit
 node bench/run.mjs --targets unkernel-debian,own-debian --profile L4
+```
+
+# T-042: Setup: choose a system, packages and features, as in the installer of a Linux ISO
+
+**Source:** The owner (2026-12-23)
+**Category:** feature
+**Milestone:** M1
+**Priority:** P1
+**Effort:** L
+**Status:** partial
+
+## Problem
+
+Each new user gets the same Debian with a terminal. The user cannot choose
+another system, a desktop, or programs, and there is no way to add them later
+in the page.
+
+## Premise
+
+* The ruling "Setup" in `docs/decisions.md`: a slow first visit is fine, later
+  starts must be quick.
+* A release already lists its systems and parts with their hashes (`T-017`,
+  `T-031`).
+* Measured on 2026-12-23 in Chromium: after 50 s of quiet, 0 of 10 later visits
+  went on from the saved memory. Each one booted, 5.3 s to an answer.
+* Not measured: a base image with two or more layers of features, and the
+  package database after them.
+
+## Approach
+
+1. A part of its own (branch setup) with the steps: check of the PC, system, use, features,
+   settings, summary, progress, ready. The same steps add features, a second
+   system or an upgrade later.
+2. A feature is a layer that a build made and checked, not an installation in
+   the guest. A choice that the build did not check is not offered.
+3. The choices are a small file without secrets. The state of a setup is in
+   the record of the machine, so that it goes on after a closed tab.
+4. An upgrade makes a new machine beside the old one, and the old one stays
+   until the user removes it.
+
+## Prove
+
+```sh
+node scripts/compare-site.mjs later app/dist
+node scripts/live-test.mjs http://localhost:8080/
+```
+
+# T-043: One name for each system: bunix-IMAGE-VERSION-EDITION
+
+**Source:** The owner (2026-12-23)
+**Category:** feature
+**Milestone:** M1
+**Priority:** P1
+**Effort:** S
+**Status:** open
+
+## Problem
+
+The image has the name `web-13.8-HASH`, the page says "Linux in this tab", and
+an archive of a release has the name of its tag. A user cannot see that these
+are the same system.
+
+## Premise
+
+* The ruling "Names" in `docs/decisions.md`. Examples: bunix-debian-13.8-desktop,
+  bunix-alpine-3.25-terminal.
+* Read: `scripts/release-assets.sh` names the archive after the tag.
+
+## Approach
+
+The release manifest has the name of each system. The page, the setup, a saved
+file, a recipe and the files of a release take it from there. Beside it is one
+plain line: from which project the packages come, and that this project did
+not make or approve bunix. No logos of the projects.
+
+## Prove
+
+```sh
+node --test app/test/unit/*.test.ts
+sh scripts/verify-release.sh TAG
+```
+
+# T-044: One design for all pages, with a small 3D scene
+
+**Source:** The owner (2026-12-23)
+**Category:** feature
+**Milestone:** M1
+**Priority:** P1
+**Effort:** M
+**Status:** partial
+
+## Problem
+
+The front page, the setup and the frame of the running Linux have no common
+design.
+
+## Premise
+
+* The ruling "Design" in `docs/decisions.md`.
+* The page must start on a PC with 4 GB and an integrated graphics chip.
+
+## Approach
+
+A part of its own (branch design): tokens, one style sheet, the scene, and a test
+that holds a budget for bytes, memory and time of a frame. The other parts keep
+colours and sizes out of their code. The scene stops while Linux runs or when
+the user asks for less motion.
+
+## Prove
+
+```sh
+sh scripts/test.sh types unit
+node scripts/live-test.mjs http://localhost:8080/
+```
+
+# T-045: The page compares each byte that it runs, and an update cannot mix two builds
+
+**Source:** Review of the way from the build to the user (2026-12-23)
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** M
+**Status:** open
+
+## Problem
+
+1. The page compiles the kernel and the packs from an answer of the network that
+   it did not compare with the hash. An earlier check of another answer does
+   not help, and the cache keeps a bad file for a year.
+2. A script of the runtime that is not in the cache comes from the network with
+   no check.
+3. The service worker fetches the page, `site.json` and the scripts one by one.
+   A deployment between two of them can put files of two builds into one cache.
+   An old tab can ask for a script of its build after the host dropped it.
+
+## Premise
+
+* Read: `app/src/content.ts`, function `wasm`, and `app/src/sw.ts`. Points 1
+  and 2 are certain from the code. Point 3 is a race that nobody saw.
+* The page itself and `site.json` come from the host with no signature, so
+  these checks help against a damaged file and against another mirror, not
+  against the owner of the host.
+
+## Approach
+
+1. Compile and hash the same answer at the same time (a second reader of the
+   stream), and use the module only when the hash is right. V8 then keeps its
+   code. After a wrong hash, ask again with `cache: "reload"`, then the next
+   mirror.
+2. Give a runtime script only when its part was checked.
+3. The service worker compares the shell with a list of hashes of its build
+   before it becomes active. The host keeps `p/BUILD/` of the last builds.
+
+## Prove
+
+```sh
+node --test app/test/unit/*.test.ts
+node app/test/limits.ts update
 ```

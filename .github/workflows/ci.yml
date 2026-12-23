@@ -27,7 +27,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version-file: .node-version
       - name: Tools
         run: |
           command -v shellcheck || { sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends shellcheck; }
@@ -54,10 +54,10 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version-file: .node-version
           cache: npm
       - name: The inputs
-        run: sh scripts/setup.sh npm unkernel zig chromium
+        run: sh scripts/setup.sh npm unkernel zig podrelay chromium
       # The types go across the parts: a part that changes a name fails here.
       - name: Types
         run: sh scripts/test.sh types

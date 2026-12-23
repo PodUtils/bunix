@@ -3,6 +3,7 @@
 // rules, and what the page shows.
 import assert from "node:assert/strict";
 import { afterEach, mock, test } from "node:test";
+import { fromBackend } from "../src/from-backend.ts";
 import { guestNet } from "../src/guest.ts";
 import { NetError } from "../src/transport.ts";
 import { uplinks, type Rule } from "../src/uplinks.ts";
@@ -110,4 +111,26 @@ test("UDP takes a way that carries it", async () => {
 	r.net.open({ proto: "udp", host: "192.0.2.1", port: 53 }, 0, { opened() {}, data() {}, sent() {}, ended() {}, closed() {} });
 	await settle();
 	assert.deepEqual([r.net.udp, count(r)], [true, [0, 1]]);
+});
+
+test("bytes that the guest writes in the moment of the opening come after the earlier ones", async () => {
+	const way = new Memory(), net = uplinks([{ name: "a", transport: way }]);
+	const channel = net.open({ proto: "tcp", host: "192.0.2.1", port: 22 }, 1000, {
+		opened: () => channel.send(Buffer.from("B")), data() {}, sent() {}, ended() {}, closed() {},
+	});
+	channel.send(Buffer.from("A"));
+	await settle();
+	way.far[0]!.events.opened();
+	assert.equal(Buffer.concat(way.far[0]!.got).toString(), "AB");
+});
+
+test("datagrams over a backend of unkernel leave the page", async () => {
+	const sent: string[] = [];
+	const backend = { lookup: async () => [], connect() { throw new Error("no TCP here"); }, udp: () => ({ send: (b: Uint8Array) => sent.push(Buffer.from(b).toString()), close() {} }) };
+	const net = uplinks([{ name: "own", transport: fromBackend(backend as never) }]);
+	const channel = net.open({ proto: "udp", host: "192.0.2.1", port: 53 }, 0, { opened() {}, data() {}, sent() {}, ended() {}, closed() {} });
+	channel.send(Buffer.from("question"));
+	await settle();
+	channel.send(Buffer.from("again"));
+	assert.deepEqual(sent, ["question", "again"]);
 });

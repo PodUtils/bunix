@@ -2,9 +2,10 @@
 // The browser side of replay.ts: it sends the requests of a trace to a disk
 // and measures the time of each one.
 
-import { SegDevice, openDisk } from "../src/device.ts";
+import { SegDevice } from "../src/device.ts";
+import { openDisk } from "../src/home.ts";
 import type { SegDisk } from "../src/disk.ts";
-import { opfsFiles } from "../src/opfs.ts";
+import { opfsHome } from "../src/opfs.ts";
 import { diskDir } from "../src/place.ts";
 import { random } from "../test/random.ts";
 import type { Trace } from "./record-trace.ts";
@@ -56,7 +57,7 @@ let seg: SegDisk | null = null;
 async function open(size: number): Promise<Disk> {
 	const ref = { machine: "bench", disk: kind }, { dir } = await diskDir(ref, { create: true });
 	if (kind.startsWith("seglog")) {
-		const { disk } = await openDisk(opfsFiles(dir, { flushWorker: kind === "seglog-worker" ? "always" : kind !== "seglog-sync" }), { ...ref, size, create: true });
+		const { disk } = await openDisk(opfsHome(dir, { flushWorker: kind === "seglog-worker" ? "always" : kind !== "seglog-sync" }), { ...ref, size, create: true });
 		seg = disk;
 		return new SegDevice(disk);
 	}

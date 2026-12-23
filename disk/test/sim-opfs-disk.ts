@@ -3,10 +3,12 @@
 // a power cut or a kill at a random call. The rule is the weaker one: each
 // sector must be from the last completed flush or later.
 //
-//   UNKERNEL=/path/to/unkernel node disk/test/sim-opfs-disk.ts [--cases N] [--names safe] [--crash cut|kill] [--seed SEED]
+//   UNKERNEL=/path/to/unkernel node disk/test/sim-opfs-disk.ts [--cases N] [--names safe] [--crash cut|kill|both] [--seed SEED]
 //
 // --names safe makes each name durable at once, which shows the faults that
-// do not come from names.
+// do not come from names. --crash both is a kill, a start that reads the
+// disk, and then a power cut before the guest writes: the disk must still
+// have what the guest read.
 import { availableParallelism } from "node:os";
 import { parseArgs } from "node:util";
 import { BLOCK, History, changesIn, dataOf } from "./history.ts";
@@ -62,12 +64,21 @@ async function opfsCase(seed: number): Promise<CaseResult> {
 		out.cuts++;
 	} else dir.kill();
 	out.calls = dir.calls;
-	try {
+	/** Start, read all, and compare. The next call takes what this one found as durable. */
+	const look = async (): Promise<string | null> => {
 		d = await open();
 		if (!d.complete) throw new Error("the disk is gone");
 		const all = new Uint8Array(h.blocks * BLOCK);
 		for (let b = 0; b < h.blocks; b++) await d.read(at(b), [all.subarray(b * BLOCK, (b + 1) * BLOCK)]);
-		const bad = h.check(changesIn(all), false);
+		return h.check(changesIn(all), false);
+	};
+	try {
+		let bad = await look();
+		if (!bad && v.crash === "both") {
+			dir.powerCut(r);
+			out.cuts++;
+			bad = await look();
+		}
 		if (bad) out.error = `seed ${seed}: ${bad}`;
 	} catch (e) {
 		out.error = `seed ${seed}: ${(e as Error).stack}`;

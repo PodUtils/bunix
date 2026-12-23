@@ -259,5 +259,3 @@ export function poolNames(names: string[]): { count: number; missing: number[] }
 	for (let s = 0; s < count; s++) if (!have.has(s)) missing.push(s);
 	return { count, missing };
 }
-
-export const isMissing = (e: unknown): boolean => errorName(e) === "NotFoundError";

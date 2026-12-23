@@ -1,49 +1,80 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: 0BSD
 // Publish a packed site at https://bunix.ajam.dev: a Cloudflare Worker with
-// static files (wrangler.jsonc). A person runs it on a PC that wrangler knows.
-// No credential of Cloudflare is in GitHub.
+// static files (wrangler.jsonc). scripts/publish-site.sh calls this on a PC
+// that gh and wrangler know. No credential of Cloudflare is in GitHub.
 //
-//   gh run download RUN -R PodUtils/bunix -n site -D DIR     the artifact of site.yml
-//   node deploy/deploy.mjs DIR/site.tar [--check]
+//   node deploy/deploy.mjs SITE.tar [--commit SHA] [--check]
 //
-// It unpacks the site into deploy/site, names the relay file in config.json,
-// labels the page as a test version, and checks what the host can take. With
-// --check it stops there. Else it publishes with wrangler, and opens the
-// public address (scripts/live-test.mjs) when CHROME is set. A host drops the
-// files that are not in deploy/site: --keep DIR adds the content (c/) of an
-// earlier deployment, because each machine stays with its release. Exit codes: 0 done, 1 a step failed,
-// 64 usage.
+//   --check   make and check what would go up, and publish nothing
+//
+// The files of the site do not change here. A deployment removes each file
+// that it does not have, and a machine of a user needs the files of its
+// release. So the content of all releases goes up each time, from the store
+// (content.mjs), and the deployment stops when something is missing there.
+// deploy/kept saves the download on this PC; it can be removed at any time.
+// Exit codes: 0 done, 1 a step failed, 64 usage.
 
-import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { parseArgs } from "node:util";
+import { checkSite, Fault, isDigest, list, restore, restorePage, run, stored, unpack } from "./content.mjs";
 
 /** What Cloudflare takes: 25 MiB for one file, 20,000 files on the free plan. */
 const MAX_BYTES = 25 * 1048576, MAX_FILES = 20_000;
-const here = import.meta.dirname, root = join(here, ".."), out = join(here, "site"), args = process.argv.slice(2);
-const flag = (name) => { const i = args.indexOf(name); return i >= 0 && !!args.splice(i, 1); };
-const check = flag("--check"), k = args.indexOf("--keep"), keep = k >= 0 ? args.splice(k, 2)[1] : null;
-const fail = (text) => { console.error(`deploy: ${text}`); process.exit(1); };
-const run = (cmd, a, o = {}) => { const r = spawnSync(cmd, a, { stdio: "inherit", ...o }); if (r.status !== 0) fail(`${cmd} ${a[0]}: ${r.error?.message ?? `exit ${r.status}`}`); };
-if (args.length !== 1 || !existsSync(args[0])) {
-	console.error("usage: deploy.mjs SITE.tar [--keep OLD_SITE] [--check]");
-	process.exit(64);
-}
-rmSync(out, { recursive: true, force: true });
-mkdirSync(out);
-// Relative names, because tar takes C: for the name of a host.
-run("tar", ["-xf", "-", "-C", "site"], { cwd: here, stdio: ["pipe", "inherit", "inherit"], input: readFileSync(resolve(args[0])), maxBuffer: 1 << 30 });
-if (keep) cpSync(join(keep, "c"), join(out, "c"), { recursive: true, force: false });
-writeFileSync(join(out, "config.json"), '{ "relayFile": "relay.json" }\n');
-rmSync(join(out, "relay.json"), { force: true });
-run(process.execPath, [join(root, "scripts/label-testing.mjs"), join(out, "index.html")]);
+/** Builds of the page beside the new one, for tabs that are open. */
+const OLD_BUILDS = 2;
+const LIVE = "https://bunix.ajam.dev/";
+const here = import.meta.dirname, root = join(here, ".."), out = join(here, "site"), kept = join(here, "kept/c");
 
-const files = readdirSync(out, { recursive: true }).filter((f) => statSync(join(out, f)).isFile()), big = files.filter((f) => statSync(join(out, f)).size > MAX_BYTES);
-if (big.length) fail(`more than 25 MiB: ${big.join(" ")}. Build with a smaller PIECE_KIB`);
-if (files.length > MAX_FILES) fail(`${files.length} files, and the host takes ${MAX_FILES}`);
-const site = JSON.parse(readFileSync(join(out, "site.json"), "utf8"));
-console.log(`deploy: build ${site.build}, ${files.length} files, ${(files.reduce((n, f) => n + statSync(join(out, f)).size, 0) / 1e6).toFixed(0)} MB`);
-if (check) process.exit(0);
-run("npx", ["--yes", "wrangler@4.177.0", "deploy"], { cwd: here, shell: process.platform === "win32" });
-if (process.env.CHROME) run(process.execPath, [join(root, "scripts/live-test.mjs"), "https://bunix.ajam.dev/", process.env.CHROME]);
+/** A file of the site that is up; null when it is not there. */
+async function live(path) {
+	for (let n = 1; ; n++) {
+		const r = await fetch(new URL(path, LIVE), { cache: "no-store" }).catch(() => null);
+		if (r?.ok) return JSON.parse(await r.text());
+		if (r?.status === 404) return null;
+		if (n === 5) throw new Fault(`cannot read ${path} of the site that is up`);
+		await new Promise((done) => setTimeout(done, n * 2000));
+	}
+}
+
+async function main() {
+	const { values: v, positionals } = parseArgs({ allowPositionals: true, options: { commit: { type: "string" }, check: { type: "boolean" } } });
+	if (positionals.length !== 1 || !existsSync(positionals[0])) {
+		console.error("usage: deploy.mjs SITE.tar [--commit SHA] [--check]");
+		return 64;
+	}
+	if (!v.check && !existsSync(join(here, "node_modules/wrangler"))) throw new Fault("no wrangler: run npm ci --ignore-scripts in deploy/");
+	rmSync(out, { recursive: true, force: true });
+	mkdirSync(kept, { recursive: true });
+	unpack(readFileSync(resolve(positionals[0])), out);
+	const { site, release } = checkSite(out);
+	if (existsSync(join(out, "relay.json"))) throw new Fault("the site has a relay.json: its token must not go public with the files");
+	if (!/Test version/.test(readFileSync(join(out, "index.html"), "utf8"))) throw new Fault("the page does not say that it is a test version");
+	run(process.platform === "win32" ? "python" : "python3", ["-I", join(root, "scripts/private-names.py"), "--files", out], { stdio: "inherit" });
+
+	// --- the releases and builds that machines and open tabs still need -------------------
+
+	const names = stored(), releases = names.map((n) => /^release-([0-9a-f]{64})\.json$/.exec(n)?.[1]).filter(Boolean);
+	if (!releases.includes(site.release)) throw new Fault(`the store does not have the release ${site.release.slice(0, 12)}: run keep.yml for this site first`);
+	const up = await live("site.json"), before = await live("releases.json"), all = [[site.release, release]];
+	for (const d of [up?.release, ...(before?.releases ?? [])]) if (isDigest(d) && !releases.includes(d)) throw new Fault(`the release ${d.slice(0, 12)} is up, and the store does not have it`);
+	for (const d of releases) if (d !== site.release) all.push([d, await restore(d, join(out, "c"), kept)]);
+	const builds = [...new Set([site.build, up?.build, ...(before?.builds ?? [])])].filter((b) => names.includes(`page-${b}.tar`)).slice(0, 1 + OLD_BUILDS);
+	for (const b of builds) await restorePage(b, out);
+	writeFileSync(join(out, "releases.json"), `${JSON.stringify(list(all, builds))}\n`);
+
+	const files = readdirSync(out, { recursive: true }).filter((f) => statSync(join(out, f)).isFile()), big = files.filter((f) => statSync(join(out, f)).size > MAX_BYTES);
+	if (big.length) throw new Fault(`more than 25 MiB: ${big.join(" ")}. Build with a smaller PIECE_KIB`);
+	if (files.length > MAX_FILES) throw new Fault(`${files.length} files, and the host takes ${MAX_FILES}. Which old releases can go is a decision of the owner`);
+	console.log(`deploy: ${v.commit ? `commit ${v.commit.slice(0, 12)}, ` : ""}build ${site.build}, release ${site.release.slice(0, 12)} (${release.title}); with ${releases.length} releases and ${builds.length} builds: ${files.length} files, ${(files.reduce((n, f) => n + statSync(join(out, f)).size, 0) / 1e6).toFixed(0)} MB`);
+	if (v.check) return 0;
+	// wrangler from its own lock file, and with no shell: the shell of Windows cuts an argument at its spaces.
+	run(process.execPath, [join(here, "node_modules/wrangler/bin/wrangler.js"), "deploy", ...(v.commit ? ["--message", `commit ${v.commit}`] : [])], { cwd: here, stdio: "inherit", env: { ...process.env, WRANGLER_SEND_METRICS: "false" } });
+	return 0;
+}
+
+main().then((code) => process.exit(code), (e) => {
+	console.error(e instanceof Fault ? `deploy: ${e.message}` : e);
+	process.exit(1);
+});

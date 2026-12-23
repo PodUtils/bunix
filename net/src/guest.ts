@@ -212,8 +212,14 @@ export function guestNet(transport: Transport, options: GuestNetOptions = {}): G
 	return {
 		names,
 		connect(addr, ev) {
-			const { host, others } = names.real(addr.host);
-			return new Stream(shared, { host, port: addr.port }, others, eager.has(addr.port), ev);
+			let to: ReturnType<Names["real"]>;
+			try {
+				to = names.real(addr.host);
+			} catch (error) {
+				queueMicrotask(() => ev.onClose(error as Error));
+				return { write() {}, end() {}, destroy() {}, pause() {}, resume() {}, buffered: 0 };
+			}
+			return new Stream(shared, { host: to.host, port: addr.port }, to.others, eager.has(addr.port), ev);
 		},
 		udp(addr, ev) {
 			let done = false;
@@ -222,7 +228,14 @@ export function guestNet(transport: Transport, options: GuestNetOptions = {}): G
 				refuse();
 				return { send() {}, close() {} };
 			}
-			const channel = transport.open({ proto: "udp", host: names.real(addr.host).host, port: addr.port }, 0, {
+			let host: string;
+			try {
+				host = names.real(addr.host).host;
+			} catch (error) {
+				ev.onClose(error as Error);
+				return { send() {}, close() {} };
+			}
+			const channel = transport.open({ proto: "udp", host, port: addr.port }, 0, {
 				opened() {},
 				data: (bytes) => { if (!done) ev.onMessage(bytes); },
 				sent() {},

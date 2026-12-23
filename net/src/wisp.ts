@@ -40,6 +40,8 @@ const HOLD_MS = 15_000;
 /** The guest ended its side, and the server does not know: wait this long for its bytes. */
 const LINGER_MS = 120_000;
 const PROBE_MS = 8000;
+/** A socket that is not open after this time closes, and its connections try the next one. */
+const SOCKET_MS = 10_000;
 const SWEEP_MS = 15_000, IDLE_MS = 60_000;
 /** The client connects to it to see whether the server is there. The name never exists (RFC 6761). */
 const PROBE = { host: "probe.invalid", port: 9 };
@@ -75,14 +77,17 @@ class Lane {
 		this.backend = options.client(options.servers);
 		const sockets = this.#sockets;
 		let live = 0;
+		const late = setTimeout(() => { for (const s of sockets) s.close(); }, SOCKET_MS);
 		const watch = {
 			opened: () => {
+				clearTimeout(late);
 				this.up = true;
 				changed(this);
 			},
 			closed: () => {
 				if (--live) return;
 				this.dead = true;
+				clearTimeout(late);
 				clearTimeout(this.#hold);
 				changed(this);
 			},
@@ -193,8 +198,8 @@ class Stream implements Channel {
 		const conn = lane.connect({ host: this.target.host, port: this.target.port }, {
 			onConnect: () => {
 				this.#open = true;
-				this.events.opened();
 				for (const bytes of this.#early.splice(0)) conn.write(bytes);
+				this.events.opened();
 			},
 			onData: (bytes) => {
 				this.#held.push(bytes);
@@ -387,14 +392,17 @@ export function wisp(options: WispOptions): Transport {
 	/** A server without UDP closes the stream: the guest must hear it, and then no more is tried. */
 	function datagrams(target: Target, events: ChannelEvents): Channel {
 		const l = pick();
+		let gone = false;
+		queueMicrotask(() => { if (!gone) events.opened(); });
 		const socket = l.backend.udp!({ host: target.host, port: target.port }, {
 			onMessage: (bytes) => events.data(bytes),
 			onClose: (error) => {
 				if (/blocked|invalid/.test(error?.message ?? "")) udpWorks = false;
+				gone = true;
 				events.closed(error && new NetError("ECONNREFUSED", error.message));
 			},
 		});
-		return { send: (bytes) => socket.send(bytes), credit() {}, end() {}, reset: () => socket.close() };
+		return { send: (bytes) => socket.send(bytes), credit() {}, end() {}, reset: () => { gone = true; socket.close(); } };
 	}
 
 	return transport;

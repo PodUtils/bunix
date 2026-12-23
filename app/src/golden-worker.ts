@@ -2,10 +2,9 @@
 // For the build only: reads a saved machine from the files of the browser and
 // sends its parts to the build (make-golden.ts).
 
+import { openDisk } from "../../disk/src/home.ts";
 import { exportDisk } from "../../disk/src/image.ts";
-import { SegDisk } from "../../disk/src/disk.ts";
-import { opfsFiles } from "../../disk/src/opfs.ts";
-import { diskDir } from "../../disk/src/place.ts";
+import { diskHome } from "../../disk/src/place.ts";
 import { Codec } from "../../mem/src/codec.ts";
 import { opfsDir, openWait } from "../../mem/src/files.ts";
 import type { SnapMeta } from "../../mem/src/guard.ts";
@@ -40,7 +39,7 @@ async function run(codec: ArrayBuffer, to: string, machine: MachineId): Promise<
 		if (runs.length && runs.at(-2)! + runs.at(-1)! === p) runs[runs.length - 1]!++;
 		else runs.push(p, 1);
 	}
-	const disk = await SegDisk.open(opfsFiles((await diskDir(diskRef(machine))).dir), { machine, waitMs: 15000 });
+	const ref = diskRef(machine), { disk } = await openDisk(await diskHome(ref), { ...ref, size: 0, waitMs: 15000 });
 	const head: GoldenHead = { meta, image: imageOf(disk.super.identity)!, disk: { bytes: 0 }, memory: { runs: runs.length / 2, pages } };
 	const reader = exportDisk(disk, { format: "pack" }).getReader();
 	for (;;) {

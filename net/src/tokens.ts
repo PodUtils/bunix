@@ -14,6 +14,9 @@ export interface RelayFile {
 	expires: number;
 }
 
+/** The token goes to this host, so a word that is no full name is left out. */
+const HOST = /^(localhost|([a-z0-9-]+\.)+[a-z0-9-]+)(:\d+)?$/i;
+
 interface Held {
 	token: string;
 	expires: number;
@@ -24,6 +27,8 @@ interface Held {
 const SHORT_MS = 10 * 60_000;
 /** Read the file again after this time at the earliest. */
 const AGAIN_MS = 60_000;
+/** An answer of the site or of the mint takes no longer. */
+const READ_MS = 15_000;
 /** Ports of short connections; a program on another port (ssh, a database, chat, mail) can keep its connection for hours. */
 const SHORT_PORTS = new Set([53, 80, 443, 3128, 8000, 8080, 8443, 9418]);
 
@@ -51,18 +56,31 @@ export function relayTokens(file: string | RelayFile, options: { mint?: () => Pr
 		if (token && expires > Date.now()) held.push({ token, expires });
 	};
 	const take = (f: RelayFile) => {
-		if (f.hosts?.length) [hosts, quiet] = [f.hosts, f.quiet ?? []];
+		const names = (list: string[] = []) => list.filter((h) => HOST.test(h));
+		if (names(f.hosts).length) [hosts, quiet] = [names(f.hosts), names(f.quiet)];
 		keep(f.token, f.expires);
 	};
 	if (typeof file !== "string") take(file);
 
 	async function read(): Promise<void> {
 		readAt = Date.now();
+		const bad = best()?.doubt ? best()!.token : null;
 		if (typeof file === "string") {
 			await doFetch(file, { cache: "no-cache" }).then(async (r) => { if (r.ok) take(await r.json() as RelayFile); }).catch(() => {});
 		}
-		if (!best() || best()!.doubt || best()!.expires - Date.now() < SHORT_MS) await options.mint?.().then((t) => keep(t.token, t.expires)).catch(() => {});
+		if (!best() || best()!.token === bad || best()!.expires - Date.now() < SHORT_MS) await options.mint?.().then((t) => keep(t.token, t.expires)).catch(() => {});
+		// The site can still give the token that was refused: any other one goes first.
+		const old = held.find((t) => t.token === bad);
+		if (old) old.doubt = held.length > 1;
 	}
+	/** `read`, but a site that never answers does not hold the connections for ever. */
+	const readSoon = () => new Promise<void>((resolve) => {
+		const timer = setTimeout(resolve, READ_MS);
+		void read().finally(() => {
+			clearTimeout(timer);
+			resolve();
+		});
+	});
 
 	return {
 		hosts: (port) => (SHORT_PORTS.has(port) ? [...hosts, ...quiet] : [...quiet, ...hosts]),
@@ -71,7 +89,7 @@ export function relayTokens(file: string | RelayFile, options: { mint?: () => Pr
 			// The relay can have a new secret. But the network can also be away, so
 			// the token stays in use until there is another one.
 			if (refused && now) now.doubt = true;
-			if ((!now || now.doubt || now.expires - Date.now() < SHORT_MS) && Date.now() - readAt > AGAIN_MS) reading ??= read().finally(() => { reading = null; });
+			if ((!now || now.doubt || now.expires - Date.now() < SHORT_MS) && Date.now() - readAt > AGAIN_MS) reading ??= readSoon().finally(() => { reading = null; });
 			if (!best() && reading) await reading;
 			const token = best();
 			if (!token) throw new Error("no token for the relay");

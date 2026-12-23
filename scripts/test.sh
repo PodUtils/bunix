@@ -25,14 +25,16 @@ sdk() { [ -s app/.work/sdk/id ] && [ -s app/.work/codec.wasm ] || app/build.sh s
 run_types() {
 	rm -f app/.work/sdk/id
 	sdk || return
-	for p in disk net mem app desktop deploy; do
-		node_modules/.bin/tsc -p "$p" || bad "types of $p/"
+	# Each directory with a tsconfig.json, so a new part cannot be forgotten.
+	for p in */tsconfig.json; do
+		node_modules/.bin/tsc -p "${p%/*}" || bad "types of ${p%/*}/"
 	done
 }
 
 run_unit() {
 	sdk || return
-	for p in disk/test mem/test net/test app/test/unit desktop/test/unit; do
+	for p in */test */test/unit; do
+		ls "$p"/*.test.ts >/dev/null 2>&1 || continue
 		# shellcheck disable=SC2086
 		OUT=$root/app/.work node --test --test-reporter=dot $p/*.test.ts || bad "unit tests in $p/"
 	done

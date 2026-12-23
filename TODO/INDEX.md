@@ -27,15 +27,15 @@ entries.
 
 ## Entries
 
-**41 entries: 10 open, 28 partial, 1 blocked, 2 done.**
+**45 entries: 12 open, 28 partial, 1 blocked, 4 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
-| P0 | 2 | 3 | 0 | 0 | 5 |
-| P1 | 4 | 22 | 0 | 2 | 28 |
+| P0 | 2 | 2 | 0 | 1 | 5 |
+| P1 | 6 | 23 | 0 | 3 | 32 |
 | P2 | 4 | 3 | 1 | 0 | 8 |
 | P3 | 0 | 0 | 0 | 0 | 0 |
-| **All** | 10 | 28 | 1 | 2 | 41 |
+| **All** | 12 | 28 | 1 | 4 | 45 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -60,13 +60,13 @@ entries.
 | [T-019](beta.md) | P1 | S | M1 | feature | partial | One id for all that a snapshot depends on |
 | [T-020](beta.md) | P1 | S | M1 | feature | partial | One id for all that a pack depends on |
 | [T-021](beta.md) | P1 | M | M1 | feature | partial | Updates keep the machine of a user as it is |
-| [T-022](beta.md) | P0 | S | M1 | defect | partial | A relay never sends the data of the guest two times |
+| [T-022](beta.md) | P0 | S | M1 | defect | done | A relay never sends the data of the guest two times |
 | [T-023](beta.md) | P1 | M | M1 | feature | partial | The parts give codes, and only the page has sentences |
 | [T-024](beta.md) | P2 | M | M1 | feature | open | Named boot profiles |
 | [T-025](beta.md) | P1 | M | M1 | feature | partial | Four operations on the guest, with a result |
 | [T-026](beta.md) | P1 | M | M1 | feature | partial | An export that can start later and elsewhere |
 | [T-027](beta.md) | P1 | S | M1 | feature | partial | Copies of a machine are different machines |
-| [T-028](beta.md) | P1 | S | M1 | feature | partial | Uplinks have names |
+| [T-028](beta.md) | P1 | S | M1 | feature | done | Uplinks have names |
 | [T-029](beta.md) | P2 | S | M1 | feature | partial | Desktop protocol: version, abilities, display id |
 | [T-030](beta.md) | P2 | M | M1 | feature | open | The controller of a machine does not know the page |
 | [T-031](beta.md) | P1 | L | M1 | feature | partial | A system is a package, not a set of names in the page |
@@ -80,3 +80,7 @@ entries.
 | [T-039](beta.md) | P1 | S | M1 | defect | open | Faults of the log and of the match with a snapshot |
 | [T-040](beta.md) | P1 | S | M1 | defect | open | Faults of the page: parts, erase, copies of packs |
 | [T-041](beta.md) | P2 | S | M1 | defect | open | Faults of the pack builder and of the clipboard of the desktop |
+| [T-042](core.md) | P1 | L | M1 | feature | partial | Setup: choose a system, packages and features, as in the installer of a Linux ISO |
+| [T-043](core.md) | P1 | S | M1 | feature | open | One name for each system: bunix-IMAGE-VERSION-EDITION |
+| [T-044](core.md) | P1 | M | M1 | feature | partial | One design for all pages, with a small 3D scene |
+| [T-045](core.md) | P1 | M | M1 | defect | open | The page compares each byte that it runs, and an update cannot mix two builds |

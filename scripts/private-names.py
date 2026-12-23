@@ -33,7 +33,7 @@ KINDS = {
     "home-path": r"(?<![\w.])/home/(?!user\b)[a-z][\w.-]*",
     "e-mail": r"\b[\w.%+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b",
     "private-key": r"-----BEGIN [A-Z ]*PRIVATE KEY",
-    "token": r"(?<![\w-])(?:gh[pousr]_\w{20,}|github_pat_\w{20,}|tskey-\w{8,}|AKIA[0-9A-Z]{16}|xox[abp]-[\w-]{10,}|sk-(?!ssh-|ecdsa-)[\w-]{20,}|npm_\w{30,})",
+    "token": r"(?<![\w-])(?:gh[pousr]_\w{20,}|github_pat_\w{20,}|tskey-\w{8,}|AKIA[0-9A-Z]{16}|xox[abp]-[\w-]{10,}|sk-(?!ssh-|ecdsa-)[\w-]{20,}|npm_\w{30,}|ephm1\.\d{10,}\.\w+)",
     "public-ssh-key": r"\bssh-(?:ed25519|rsa) AAAA[\w+/]{20,}",
 }
 # The addresses of the guest's own network and of the tests, names of units

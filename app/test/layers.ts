@@ -2,6 +2,7 @@
 // Machines whose files lie on layers over the image, in a real Chromium. The
 // site must have a selection (LAYERS of build.sh), whatever is in it.
 //   node app/test/layers.ts --make DIR     Make two EROFS disks for the configured system.
+//   node app/test/layers.ts --guest DIR    Check both disks across an SDK snapshot.
 //   SYSTEMS=DIR/system LAYERS=DIR/layers FEATURES=all sh app/build.sh page
 //   node app/test/layers.ts [CASE...]
 //
@@ -51,6 +52,33 @@ function fixture(at: string): void {
 if (process.argv[2] === "--make") {
 	if (!process.argv[3]) throw new Error("give an empty fixture directory");
 	fixture(process.argv[3]);
+	process.exit(0);
+}
+
+if (process.argv[2] === "--guest") {
+	const at = process.argv[3];
+	if (!at) throw new Error("give the fixture directory");
+	const sdk = await import(new URL("../.work/sdk/js/node.ts", import.meta.url).href);
+	const p = packages()[0]!;
+	const options = {
+		worker: true, kernel: readFileSync(p.kernel), memoryMiB: p.system.memoryMiB, cpus: 1, cmdline: p.system.cmdline,
+		distro: { kind: "file", path: p.image, sha256: p.root.sha256, readOnly: true },
+		disks: ["lower", "upper"].map((id) => ({ kind: "file", path: join(at, "layers", p.id, id + ".erofs"), readOnly: true })),
+	};
+	let vm = await sdk.createKernel(options);
+	try {
+		const ready = await vm.exec("/bin/sh", ["-c", "echo saved >/tmp/layer-check"], { timeout: 60_000 });
+		if (ready.exitCode !== 0) throw new Error("the guest could not write the snapshot marker");
+		const restore = await vm.snapshot({ stop: true, dropCaches: true });
+		await vm.exited;
+		vm = await sdk.createKernel({ ...options, restore });
+		const result = await vm.exec("/bin/cat", ["/tmp/layer-check", "/usr/lib/kw-layer/id-10", "/usr/lib/kw-layer/id-20"], { timeout: 60_000 });
+		if (result.exitCode !== 0 || result.stdout.trim() !== "saved\nlower\nupper") throw new Error("the guest did not restore all three marker files");
+		console.log("The restored guest read its saved file and both layers.");
+	} finally {
+		vm.stop({ reason: "fixture complete" });
+		await vm.exited;
+	}
 	process.exit(0);
 }
 

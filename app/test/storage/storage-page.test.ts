@@ -6,7 +6,7 @@ import { setImmediate as nextTurn } from "node:timers/promises";
 import type { MachineRecord, Machines } from "../../src/machines.ts";
 import type { Release } from "../../src/release.ts";
 import type { Session } from "../../src/session.ts";
-import type { StorageChoice, StorageNote } from "../../src/storage.ts";
+import type { CopyOrder, StorageChoice, StorageNote } from "../../src/storage.ts";
 import { handleOf, keepHandle } from "./page-handles.ts";
 
 const source = new URL("../../src/storage-page.ts", import.meta.url).href;
@@ -106,4 +106,45 @@ test("a failed folder choice commit leaves the previous handle and saved time to
 	watch(restarted, v);
 	assert.equal((await restarted.order(v.record, release)).copy?.dir, first);
 	assert.deepEqual(v.record.storage?.copy, { id: "original", folder: "First", saved: 17 });
+});
+
+test("a delayed permission grant cannot pair the old handle with the new choice", async () => {
+	const entered = Promise.withResolvers<void>(), grant = Promise.withResolvers<PermissionState>();
+	const first = {
+		name: "First", kind: "directory", queryPermission: async () => "prompt",
+		requestPermission: async () => { entered.resolve(); return grant.promise; },
+	} as unknown as FileSystemDirectoryHandle;
+	const p = page(), v = new Visit("permission", { copy: { id: "old", folder: "First", saved: 23 } });
+	await keepHandle(v.record.id, "copy/old", first);
+	const sent: CopyOrder[] = [];
+	v.machine.ask = async (op, arg) => { if (op === "storage-copy" && arg) sent.push(arg as CopyOrder); };
+	watch(p, v);
+	assert.equal((await p.order(v.record, release)).copy, null);
+	const allowing = p.allow();
+	await entered.promise;
+	const second = folder("Second");
+	await p.setCopy(second);
+	grant.resolve("granted");
+	await allowing;
+	assert.deepEqual(sent.map((o) => [o.id, o.dir]), [[v.record.storage!.copy!.id, second]]);
+	assert.equal(p.waiting.length, 0);
+	assert.equal(v.record.storage?.copy?.saved, null);
+});
+
+test("an interrupted first copy with a missing handle cannot report working or saved", async () => {
+	const p = page(), v = new Visit("interrupted", { copy: { id: "missing", folder: "Drive", saved: null } });
+	watch(p, v);
+	assert.equal((await p.order(v.record, release)).copy, null);
+	const note = p.notes.get("copy");
+	assert.ok(note?.what === "copy" && note.state === "failed" && note.error?.name === "NotFoundError");
+	assert.equal(v.record.storage?.copy?.saved, null);
+	const { machine } = await import("./copy-fixture.ts"), worker = await machine();
+	try {
+		await worker.storage.call("storage-copy", null);
+		v.machine.ask = (op, arg) => worker.storage.call(op, arg);
+		await assert.rejects(p.copyNow(), { code: "disk-away" });
+		assert.equal(p.notes.get("copy"), note);
+	} finally {
+		worker.device.close();
+	}
 });

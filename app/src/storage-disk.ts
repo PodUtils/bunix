@@ -18,6 +18,7 @@ import { CopyKeeper } from "./copy-keeper.ts";
 import { GuestSpace } from "./guest-space.ts";
 import { openBase, writeOver } from "./in-place.ts";
 import { PcFolder, type FolderState } from "./pc-fs.ts";
+import { FolderSync } from "./share/folder-sync.ts";
 import { FolderWriter } from "./share/folder-writer.ts";
 import type { CopyOrder, FolderOrder, StorageCalls, StorageNote, StorageOrder, StorageUse } from "./storage.ts";
 import { copyFolder } from "./user-files.ts";
@@ -29,6 +30,7 @@ interface Saved {
 	folders: Record<string, FolderState>;
 }
 
+type Mount = { o: FolderOrder; fs: PcFolder };
 type Note = StorageNote extends infer N ? N extends StorageNote ? Omit<N, "t"> : never : never;
 const plain = (e: unknown) => ({ name: (e as Error)?.name ?? "Error", message: (e as Error)?.message ?? String(e) });
 
@@ -59,7 +61,8 @@ export class MachineStorage {
 	readonly #machine: string;
 	readonly #say: (n: Note) => void;
 	readonly #limit: Limit;
-	readonly #folders = new Map<string, { o: FolderOrder; fs: PcFolder }>();
+	readonly #folders = new Map<string, Mount>();
+	readonly #sync = new FolderSync();
 	#disk: SegDisk | LayerDisk | null = null;
 	#device: StoredDisk | null = null;
 	#vm: Vm | null = null;
@@ -70,6 +73,7 @@ export class MachineStorage {
 	#copyEnds = new AbortController();
 	#previousCopy: Promise<void> = Promise.resolve();
 	#timer: ReturnType<typeof setInterval> | null = null;
+	#parking = false;
 	#ended = false;
 
 	constructor(machine: string, o: StorageOrder, say: (n: StorageNote) => void) {
@@ -82,7 +86,6 @@ export class MachineStorage {
 
 	async open(home: Home, spec: DiskSpec, { onEvent, ...o }: OpenOptions): Promise<SegDisk | LayerDisk> {
 		const files = this.#limit.home(home), opts: OpenOptions = { ...o, onEvent: (e) => { if (!this.#ownEvent(e)) onEvent?.(e); } }, size = Math.max(spec.size, this.#o.diskBytes);
-		// Counting unopened files can take time on a large disk.
 		void this.#limit.count(home).catch(() => {});
 		if (!this.#o.base) return this.#disk = (await openDisk(files, { ...spec, size }, opts)).disk;
 		const { disk } = await LayerDisk.open(files, { ...spec, size }, await openBase(this.#o.base), { ...opts, onLost: (e) => this.#lost(e) });
@@ -182,16 +185,26 @@ export class MachineStorage {
 		this.#space.again();
 		for (const f of this.#folders.values()) f.fs.started();
 		this.#timer = setInterval(() => {
+			if (this.#parking || vm.frozen) return;
 			void this.#space.look();
 			this.#copy?.look();
 		}, 1000);
 		if (!restored) for (const { o } of this.#folders.values()) void this.#mountLater(o);
 	}
 
+	#flush(f: Mount, snapshot = false): Promise<void> {
+		return this.#sync.wait(f.fs, f.o.name, (e) => this.#say({ what: "folder", id: f.o.id, state: "failed", error: plain(e) }), snapshot);
+	}
+
 	async parked(): Promise<Saved> {
 		const all = [...this.#folders];
-		await Promise.allSettled(all.map(([, f]) => f.fs.sync()));
-		return { folders: Object.fromEntries(all.map(([id, f]) => [id, f.fs.state()])) };
+		this.#parking = true;
+		try {
+			await Promise.all([this.#sync.copy(this.#copy?.ended ?? this.#previousCopy), ...all.map(([, f]) => this.#flush(f, true))]);
+			return { folders: Object.fromEntries(all.map(([id, f]) => [id, f.fs.state()])) };
+		} finally {
+			this.#parking = false;
+		}
 	}
 
 	#path = (o: FolderOrder): string => `${this.#o.place!.path}/${o.name}`;
@@ -241,7 +254,7 @@ export class MachineStorage {
 	async #dropFolder(id: string): Promise<void> {
 		const f = this.#folders.get(id);
 		if (!f) return;
-		await f.fs.sync();
+		await this.#flush(f);
 		const m = this.#vm?.kernel.mounts.get(this.#path(f.o));
 		await m?.unmount().catch((e: Error) => {
 			throw /busy/i.test(e.message) ? new CodedError("device-busy", e.message) : e;
@@ -286,6 +299,7 @@ export class MachineStorage {
 	}
 
 	async call(op: string, arg: unknown): Promise<unknown> {
+		if (this.#parking && (op === "storage-copy" || op === "storage-copy-now")) throw new CodedError("device-busy", "the machine is saving");
 		const calls: { [K in keyof StorageCalls]: (a: StorageCalls[K]["arg"]) => Promise<StorageCalls[K]["result"]> } = {
 			"storage-use": () => this.#use(),
 			"storage-limit": async (n) => this.#setLimit(n),
@@ -320,7 +334,7 @@ export class MachineStorage {
 			"storage-folder": (o) => this.#addFolder(o),
 			"storage-folder-off": (id) => this.#dropFolder(id),
 			"storage-sync": async () => {
-				await Promise.all([...this.#folders.values()].map((f) => f.fs.sync()));
+				await Promise.all([...this.#folders.values()].map((f) => this.#flush(f)));
 				return [...this.#folders.values()].flatMap((f) => f.fs.waiting.map((p) => `${f.o.name}${p}`));
 			},
 		};

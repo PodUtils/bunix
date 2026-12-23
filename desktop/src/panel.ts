@@ -3,6 +3,7 @@
 // message, and the settings.
 
 import { layouts, type Layout } from "./keys.ts";
+import type { Offered } from "./agent.ts";
 import type { DesktopView, Size } from "./view.ts";
 import { words } from "./words.ts";
 
@@ -21,6 +22,9 @@ const CSS = `
 .dw-card label.row { display: flex; align-items: center; gap: .5rem }
 .dw-card select { font: inherit; padding: .3rem; border-radius: 6px; border: 1px solid #9aa5b1; background: #fff; color: inherit }
 .dw-note { position: absolute; left: 50%; bottom: 3.2rem; transform: translateX(-50%); background: #1e252c; color: #fff; padding: .5rem .9rem; border-radius: 6px; max-width: 80%; cursor: pointer }
+.dw-offers { position: absolute; right: 1rem; top: 1rem; display: grid; gap: .5rem; max-width: min(24rem, 90%) }
+.dw-offers .dw-card { padding: .7rem .9rem }
+.dw-offers p { margin: 0 0 .5rem; overflow-wrap: anywhere }
 .dw dialog { border: 0; padding: 0; background: none }
 `;
 const KEY = "bunix.desktop";
@@ -44,6 +48,8 @@ const make = <K extends keyof HTMLElementTagNameMap>(tag: K, set: Partial<HTMLEl
 	return e;
 };
 
+const sizeOf = (n: number) => (n < 1000 ? `${n} B` : n < 1e6 ? `${Math.round(n / 1e3)} KB` : `${(n / 1e6).toFixed(1)} MB`);
+
 export class Panel {
 	#view: DesktopView;
 	#root = make("div", { className: "dw" });
@@ -52,6 +58,9 @@ export class Panel {
 	#steps = new Map<string, HTMLElement>();
 	#note = make("div", { className: "dw-note", hidden: true });
 	#noteTimer: ReturnType<typeof setTimeout> | undefined;
+	/** Questions that wait for the user: files, and a text for the clipboard. */
+	#offers = make("div", { className: "dw-offers", role: "status" });
+	#copied: HTMLElement | null = null;
 	#dialog = make("dialog", {});
 	#keyboard = make("select", {});
 	#guess: Layout | null = null;
@@ -59,7 +68,7 @@ export class Panel {
 
 	constructor(box: HTMLElement, view: DesktopView) {
 		this.#view = view;
-		this.#root.append(make("style", { textContent: CSS }), this.#cover, this.#note, this.#dialog);
+		this.#root.append(make("style", { textContent: CSS }), this.#offers, this.#cover, this.#note, this.#dialog);
 		box.append(this.#root);
 		const list = make("ol");
 		for (const [k, text] of Object.entries(words.steps)) {
@@ -75,6 +84,16 @@ export class Panel {
 			if (s === "waiting") this.note(words.sound);
 		};
 		view.addEventListener("settings", () => this.#dialog.showModal());
+		view.addEventListener("file", (e) => {
+			const f = (e as CustomEvent<Offered>).detail;
+			this.#ask(words.offer(f.name, sizeOf(f.size)), words.save, () => f.save(), () => f.drop());
+		});
+		view.addEventListener("file-refused", (e) => this.note(words.tooLarge((e as CustomEvent<string>).detail)));
+		view.addEventListener("copied", (e) => {
+			this.#copied?.remove();
+			const card = this.#copied = this.#ask(words.copied((e as CustomEvent<number>).detail), words.take, () => view.agent.acceptCopy());
+			setTimeout(() => card.remove(), 15_000);
+		});
 		view.addEventListener("upload", (e) => {
 			const { name, state } = (e as CustomEvent<{ name: string; state: "start" | "done" | "failed" }>).detail;
 			this.note(state === "start" ? words.upload(name) : state === "done" ? words.uploaded(name) : words.notUploaded(name));
@@ -111,6 +130,18 @@ export class Panel {
 		clearTimeout(this.#noteTimer);
 		this.#noteTimer = setTimeout(() => (this.#note.hidden = true), 6000);
 		this.#note.onclick = () => (this.#note.hidden = true);
+	}
+
+	#ask(text: string, yes: string, take: () => void, leave?: () => void): HTMLElement {
+		const end = (then?: () => void) => () => {
+			card.remove();
+			then?.();
+			this.#view.box.focus();
+		};
+		const card = make("div", { className: "dw-card" }, make("p", { textContent: text }),
+			make("button", { className: "main", textContent: yes, onclick: end(take) }), " ", make("button", { textContent: words.no, onclick: end(leave) }));
+		this.#offers.append(card);
+		return card;
 	}
 
 	/** The layout that the browser tells. A choice of the user stays. */

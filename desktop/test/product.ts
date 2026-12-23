@@ -170,7 +170,12 @@ try {
 		await user("head -c 2000000 /dev/urandom > /tmp/out.bin");
 		type Download = { suggestedFilename(): string; path(): Promise<string> };
 		const page = d.page as unknown as { waitForEvent(e: "download", o: object): Promise<Download> }, came = page.waitForEvent("download", { timeout: 20_000 });
-		const [file, said] = await Promise.all([came, user(`${AGENT} send /tmp/out.bin; echo rc=$?`)]);
+		came.catch(() => {});
+		await d.eval(`(window.offered = [], lab.view.addEventListener("file", (e) => offered.push(e.detail)), 0)`);
+		const said = await user(`${AGENT} send /tmp/out.bin; echo rc=$?`);
+		assert.deepEqual(await d.eval("offered.map((f) => [f.name, f.size])"), [["out.bin", 2_000_000]], "the user is asked");
+		await d.eval("(offered[0].save(), 0)");
+		const file = await came;
 		assert.match(said, /rc=0/);
 		assert.equal(file.suggestedFilename(), "out.bin");
 		assert.equal(sha(readFileSync(await file.path())), (await user("sha256sum < /tmp/out.bin")).slice(0, 64));

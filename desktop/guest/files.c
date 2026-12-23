@@ -105,7 +105,8 @@ void file_end(uint32_t id)
 /* --- out ------------------------------------------------------------------ */
 
 static int peer = -1;
-static struct { int fd; uint32_t id; } out = { .fd = -1 };
+/* A file on its way out: open while there is more of it, then `sent` until the page answers. */
+static struct { int fd, sent; uint32_t id; } out = { .fd = -1 };
 
 static void peer_end(void)
 {
@@ -113,7 +114,7 @@ static void peer_end(void)
 	peer = -1;
 }
 
-/* Tell the program: 'y' the page has all of it, 'n' it has not. */
+/* Tell the program: 'y' the page has all of it and offers it to the user, 'n' it has not. */
 static void say(char c)
 {
 	if (peer >= 0 && send(peer, &c, 1, MSG_NOSIGNAL | MSG_DONTWAIT) != 1) peer_end();
@@ -121,9 +122,10 @@ static void say(char c)
 
 static void out_end(char result)
 {
-	if (out.fd < 0) return;
-	close(out.fd);
+	if (out.fd < 0 && !out.sent) return;
+	if (out.fd >= 0) close(out.fd);
 	out.fd = -1;
+	out.sent = 0;
 	say(result);
 }
 
@@ -134,6 +136,13 @@ void files_reset(void)
 }
 
 int file_active(void) { return out.fd >= 0; }
+int file_waits(void) { return out.sent; }
+
+void file_answer(uint32_t id, int taken)
+{
+	/* A page that does not want it can say so before the end. */
+	if (id == out.id && (out.sent || !taken)) out_end(taken ? 'y' : 'n');
+}
 
 void file_more(void)
 {
@@ -143,7 +152,10 @@ void file_more(void)
 	if (r > 0) return frame('d', out.id, b, r);
 	/* 'e': all of it was sent. 'z': the file cannot be read, throw the parts away. */
 	frame(r ? 'z' : 'e', out.id, NULL, 0);
-	out_end(r ? 'n' : 'y');
+	if (r) return out_end('n');
+	if (out.fd < 0) return; /* The page went away in frame(). */
+	close(out.fd);
+	out.fd = -1, out.sent = 1;
 }
 
 static struct sockaddr_un local(void)
@@ -190,7 +202,7 @@ void local_read(void)
 		frame('s', 0, NULL, 0);
 		return say(page >= 0 ? 'y' : 'n');
 	}
-	if (good && n == 1 && page >= 0 && out.fd < 0 && !fstat(fds[0], &st) && S_ISREG(st.st_mode)) {
+	if (good && n == 1 && page >= 0 && out.fd < 0 && !out.sent && !fstat(fds[0], &st) && S_ISREG(st.st_mode)) {
 		const char *base = strrchr(name, '/');
 		base = base ? base + 1 : name;
 		out.fd = fds[0], out.id = ++id;

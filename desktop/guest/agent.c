@@ -69,6 +69,8 @@ void order(char type, uint32_t id, const uint8_t *d, size_t n)
 	case 'F': file_begin(id, d, n); break;
 	case 'D': file_data(id, d, n); break;
 	case 'E': file_end(id); break;
+	case 'T': file_answer(id, 1); break;
+	case 'N': file_answer(id, 0); break;
 	}
 }
 
@@ -100,7 +102,7 @@ static int serve(void)
 		int more = file_active() && page_waiting() < 65536;
 		struct pollfd p[] = {
 			{ X.fd, POLLIN, 0 }, { v, POLLIN, 0 }, { page, POLLIN | (page_waiting() ? POLLOUT : 0), 0 },
-			{ local_client() < 0 ? u : -1, POLLIN, 0 }, { file_active() ? -1 : local_client(), POLLIN, 0 },
+			{ local_client() < 0 ? u : -1, POLLIN, 0 }, { file_active() || file_waits() ? -1 : local_client(), POLLIN, 0 },
 		};
 		x_events();
 		if (poll(p, 5, more ? 0 : page_waiting() ? 5000 : -1) < 0) {

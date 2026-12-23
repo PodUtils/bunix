@@ -74,3 +74,22 @@ test("a flush names the part of the screen, also when the screen is a part of th
 	assert.deepEqual(flush(0, 0, 2, 4), []);
 	assert.deepEqual(flush(0, 0, W, H), [{ x: 0, y: 0, width: 4, height: 2 }]);
 });
+
+test("sizes that a guest names have a limit", () => {
+	const d = device(), show = (id: number, w: number, h: number) => {
+		d.ctrl(GPU_CMD.RESOURCE_CREATE_2D, id, 1, w, h);
+		const before = d.gpu.stats.errors;
+		d.ctrl(GPU_CMD.SET_SCANOUT, 0, 0, w, h, 0, id);
+		return d.gpu.stats.errors === before;
+	};
+	assert.equal(show(1, 3840, 2160), true);
+	assert.equal(show(2, 30_000, 30_000), false);
+	assert.deepEqual([d.gpu.scanoutPixels().width, d.gpu.scanoutPixels().height], [3840, 2160], "the last good picture stays");
+	let shown = 1;
+	for (let id = 3; id < 40; id++) if (show(id, 3840, 2160)) shown++;
+	assert.equal(shown, 8, "all pictures together");
+	d.ctrl(GPU_CMD.RESOURCE_CREATE_2D, 90, 1, 4000, 4000);
+	d.ctrl(GPU_CMD.RESOURCE_ATTACH_BACKING, 90, 1, SCREEN, 0, 4096, 0);
+	d.cursor(0, 0, 0, 0, 90, 0, 0, 0);
+	assert.equal(d.gpu.cursor, null);
+});

@@ -2,7 +2,7 @@
 // The page's side of the agent against a guest that this file plays.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Agent, AGENT_VERSION, MAX_FRAME } from "../../src/agent.ts";
+import { Agent, AGENT_VERSION, cleanName, MAX_FRAME, type Offered } from "../../src/agent.ts";
 
 const enc = new TextEncoder(), dec = new TextDecoder();
 const frame = (type: string, id: number, d: Uint8Array | string = "") => {
@@ -15,17 +15,24 @@ const frame = (type: string, id: number, d: Uint8Array | string = "") => {
 };
 
 class Guest {
+	/** How long after a copy of the user a copy of the guest counts as one of the user. */
+	static copyMs = 60;
 	got: { type: string; id: number; text: string; bytes: number }[] = [];
 	dropped: string[] = [];
 	copied: string[] = [];
-	files: { name: string; data: Blob }[] = [];
+	files: Offered[] = [];
+	saved: { name: string; data: Blob }[] = [];
+	refused: string[] = [];
+	/** Characters of each text that the user is asked about. */
+	asked: number[] = [];
 	agent = new Agent({
 		write: (f) => {
 			const dv = new DataView(f.buffer, f.byteOffset);
 			assert.equal(dv.getUint32(0, true), f.length - 4, "one frame in each write");
 			this.got.push({ type: String.fromCharCode(f[4]!), id: dv.getUint32(5, true), text: f.length < 500 ? dec.decode(f.subarray(9)) : "", bytes: f.length - 9 });
 		},
-		drop: (why) => this.dropped.push(why), copy: async (t) => void this.copied.push(t), onFile: (name, data) => this.files.push({ name, data }), clipMs: 100,
+		drop: (why) => this.dropped.push(why), copy: async (t) => void this.copied.push(t), clipMs: 100, copyMs: Guest.copyMs,
+		onFile: (f) => this.files.push(f), save: (name, data) => this.saved.push({ name, data }), onRefused: (name) => this.refused.push(name), onCopy: (n) => this.asked.push(n),
 	});
 	say(...f: Uint8Array[]): void {
 		for (const x of f) this.agent.receive(x);
@@ -92,10 +99,13 @@ test("frames in pieces of any size give the same", async () => {
 	const all = [frame("h", 0, `${AGENT_VERSION} files`), frame("f", 7, "photo.jpg"), frame("d", 7, new Uint8Array(70_000).fill(5)), frame("d", 7, "end"), frame("c", 0, "grüße"), frame("e", 7)];
 	const whole = new Uint8Array(await new Blob(all as BlobPart[]).arrayBuffer());
 	for (const step of [1, 3, 4096, 65_536, whole.length]) {
+		Guest.copyMs = 60_000;
 		const g = new Guest();
+		Guest.copyMs = 60;
+		g.agent.gesture();
 		for (let at = 0; at < whole.length; at += step) g.agent.receive(whole.slice(at, at + step));
 		assert.equal(g.files.length, 1, `pieces of ${step}`);
-		assert.equal(g.files[0]!.data.size, 70_003);
+		assert.equal(g.files[0]!.size, 70_003);
 		assert.deepEqual(g.copied, ["grüße"]);
 	}
 });
@@ -129,4 +139,68 @@ test("a file that the guest cannot read to its end is not offered", () => {
 	const g = greeted();
 	g.say(frame("f", 3, "a.txt"), frame("d", 3, "half"), frame("z", 3), frame("e", 3), frame("f", 4, "b.txt"), frame("d", 4, "whole"), frame("e", 4));
 	assert.deepEqual(g.files.map((f) => f.name), ["b.txt"]);
+	assert.deepEqual(g.of("T").map((x) => x.id), [4], "the guest hears that the page has the second one");
+});
+
+test("a file is saved only when the user says so, and one time", async () => {
+	const g = greeted();
+	g.say(frame("f", 1, "a.txt"), frame("d", 1, "text"), frame("e", 1), frame("f", 2, "b.txt"), frame("e", 2));
+	assert.equal(g.saved.length, 0);
+	g.files[1]!.drop();
+	g.files[1]!.save();
+	g.files[0]!.save();
+	g.files[0]!.save();
+	assert.deepEqual(g.saved.map((f) => f.name), ["a.txt"]);
+	assert.equal(await g.saved[0]!.data.text(), "text");
+});
+
+test("a file above the limit, parts of all files above it, and too many files are refused", () => {
+	const g = greeted(), part = new Uint8Array(MAX_FRAME - 5);
+	g.say(frame("f", 1, "endless"));
+	const full = frame("d", 1, part);
+	for (let i = 0; i < 80 && !g.refused.length; i++) g.say(full);
+	assert.deepEqual(g.refused, ["endless"]);
+	assert.deepEqual(g.of("N").map((x) => x.id), [1]);
+	g.say(full, frame("e", 1));
+	assert.equal(g.files.length, 0);
+	for (let i = 10; i < 40; i++) g.say(frame("f", i, `f${i}`), frame("d", i, "x"), frame("e", i));
+	assert.equal(g.files.length, 20);
+	assert.equal(g.of("N").length, 11);
+	g.files[0]!.save();
+	g.say(frame("f", 50, "more"), frame("e", 50));
+	assert.equal(g.files.length, 21, "there is room again");
+});
+
+test("a name from the guest shows what it is", () => {
+	assert.equal(cleanName("photo\u202Egpj.exe"), "photogpj.exe");
+	assert.equal(cleanName("../../a\\b:c\u0000\n.txt"), "_.._a_b_c.txt");
+	assert.equal(cleanName(" .. "), "file");
+	assert.equal(cleanName("Grüße 漢字 (2).pdf"), "Grüße 漢字 (2).pdf");
+	assert.equal([...cleanName(`${"é".repeat(400)}.pdf`)].length, 120);
+	assert.match(cleanName(`${"é".repeat(400)}.pdf`), /\.pdf$/);
+});
+
+test("only a copy soon after the user copied goes into the clipboard by itself", async () => {
+	const g = greeted();
+	g.say(frame("c", 0, "first"));
+	g.agent.gesture();
+	await turn();
+	assert.deepEqual([g.copied, g.asked], [[], [5]], "a click after the copy does not take it");
+	g.say(frame("c", 0, "second"));
+	await turn();
+	assert.deepEqual(g.copied, ["second"]);
+	await new Promise((r) => setTimeout(r, 80));
+	g.say(frame("c", 0, "late"));
+	await turn();
+	assert.deepEqual([g.copied, g.asked], [["second"], [5, 4]]);
+	g.agent.acceptCopy();
+	await turn();
+	assert.deepEqual(g.copied, ["second", "late"]);
+	g.agent.gesture();
+	g.agent.reset();
+	g.say(frame("h", 0, `${AGENT_VERSION} clipboard`), frame("c", 0, "of another session"));
+	g.agent.reset();
+	g.agent.acceptCopy();
+	await turn();
+	assert.deepEqual(g.copied, ["second", "late"]);
 });

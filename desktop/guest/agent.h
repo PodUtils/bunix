@@ -44,6 +44,9 @@ void local_accept(int s);
 void local_read(void);
 /* A file on its way out has more for the page. */
 int file_active(void);
+/* All of it was sent, and the page has not answered yet. */
+int file_waits(void);
+void file_answer(uint32_t id, int taken);
 void file_more(void);
 int client(int argc, char **argv);
 

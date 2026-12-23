@@ -65,6 +65,9 @@ export class DesktopView extends EventTarget {
 		this.agent = new Agent({
 			write: (data) => this.#post({ t: "agent-data", data }),
 			onSettings: () => this.dispatchEvent(new CustomEvent("settings")),
+			onFile: (f) => this.dispatchEvent(new CustomEvent("file", { detail: f })),
+			onRefused: (name) => this.dispatchEvent(new CustomEvent("file-refused", { detail: name })),
+			onCopy: (n) => this.dispatchEvent(new CustomEvent("copied", { detail: n })),
 			drop: (why) => {
 				this.dispatchEvent(new CustomEvent("log", { detail: why }));
 				this.#post({ t: "agent", on: false });
@@ -237,13 +240,14 @@ export class DesktopView extends EventTarget {
 			if (e.code === "F11") return; // Full screen, of the browser.
 			const paste = !e.repeat && !e.altKey && ((e.code === "KeyV" && (e.ctrlKey || e.metaKey)) || (e.code === "Insert" && e.shiftKey));
 			if (paste && this.agent.up) this.#hold();
+			const copy = (e.ctrlKey || e.metaKey) && !e.altKey && (["c", "x"].includes(e.key.toLowerCase()) || e.code === "Insert");
+			if (copy || (e.shiftKey && e.code === "Delete")) this.agent.gesture();
 			// The browser sends its paste event only when the key keeps its default.
 			if (this.#keys.event(e, true) && !paste) e.preventDefault();
 			e.stopPropagation();
 		});
 		on("keyup", (e) => {
 			if (this.#keys.event(e, false)) e.preventDefault();
-			this.agent.gesture();
 			e.stopPropagation();
 		});
 		b.ownerDocument.addEventListener("paste", (e) => {
@@ -265,8 +269,9 @@ export class DesktopView extends EventTarget {
 		// Buttons that change while another one is down come as pointermove, but always as mousedown and mouseup.
 		on("mousedown", (e) => this.#button(e, true));
 		on("mouseup", (e) => {
-			this.#button(e, false);
+			// It can be "Copy" in a menu.
 			this.agent.gesture();
+			this.#button(e, false);
 		});
 		on("contextmenu", (e) => e.preventDefault());
 		on("wheel", (e) => {

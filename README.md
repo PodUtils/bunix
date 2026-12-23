@@ -64,6 +64,9 @@ of 7 runs, the kernel of upstream without our translator):
 * When your Linux moves to another tab, or when you open it again later,
   downloads and other connections that were running stop. Start them again.
   "Sleep" in the same tab does not cut them.
+* If the browser dies in the moment when `apt` writes the files of a package,
+  `apt` can refuse all work after it. `sudo apt -f install` repairs it. The
+  repair is in the next image.
 * The browser must have JSPI. Chrome and Edge 137 or later have it. Only
   Chromium and Edge are tested. Brave, Firefox and Safari are not tested.
 * Edge with "enhanced security" blocks the kernel: in the strict mode on each

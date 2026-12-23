@@ -10,10 +10,12 @@
 #    as on the site that is up, and 20 new machines must run with no failed
 #    unit. It also prints the first visit on a slow line, for information.
 # 2. The artifact of the run: only a site that the run built and tested.
-# 3. deploy/deploy.mjs: each file against the hashes of the release, the scan
+# 3. The workflow keep.yml: the content goes into the release `content`, where
+#    it stays for the machines that are made with it.
+# 4. deploy/deploy.mjs: each file against the hashes of the release, the scan
 #    for private names, the label "test version", the limits of the host, and
 #    `wrangler deploy`. The content of earlier releases stays on the host.
-# 4. The workflow live.yml: the public site in Chrome and Edge on Windows.
+# 5. The workflow live.yml: the public site in Chrome and Edge on Windows.
 # Exit codes: 0 the public site passed, 1 a step failed, 64 usage.
 set -eu
 
@@ -51,6 +53,10 @@ echo "publish-site: comparison https://github.com/$repo/actions/runs/$id"
 gh run watch "$id" -R $repo --exit-status >/dev/null && good=1 || good=0
 gh run view "$id" -R $repo --log | grep -o 'compare-site: .*' | grep -E 'visit|new machines|NOT GOOD' || true
 [ "$good" = 1 ] || { echo "publish-site: the new site is not as good as the one that is up. Nothing is published" >&2; exit 1; }
+
+id=$(start keep.yml -f "run=$run")
+echo "publish-site: the store https://github.com/$repo/actions/runs/$id"
+gh run watch "$id" -R $repo --exit-status >/dev/null || { echo "publish-site: the content is not in the store. Nothing is published" >&2; exit 1; }
 
 gh run download "$run" -R $repo -n site -D "$dir"
 npm ci --prefix deploy --ignore-scripts --no-audit --no-fund >/dev/null

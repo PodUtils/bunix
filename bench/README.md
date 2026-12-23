@@ -26,9 +26,16 @@ of the project comes from here.
   guest cannot read its steal time. There the harness runs a fixed loop on the
   measured CPUs before and after each timed command, and the report shows its
   spread.
-* A difference is reported only when three conditions hold: the 95% interval of
-  the ratio does not contain 1, the exact rank test gives p < 0.05, and the
-  change is larger than the noise of A against A.
+* A ratio compares the runs of one round, because they are neighbours in time.
+  The report gives the estimate of Hodges and Lehmann and the exact 95% interval
+  of the signed-rank test. A difference is reported only when that test gives
+  p < 0.05 and the complete interval is outside the noise limit. Fewer than 6
+  rounds with good samples of both targets give no verdict.
+* The report never mixes two builds, hosts or browsers, and it gives a mean only
+  when all rows of the mean are there.
+* A pack is code that was translated ahead of time from a profile of programs. So
+  the jobs of a profile are not a fair test of a pack. The set `unseen` has jobs
+  that no profile contains, and a claim names the origin of the pack.
 
 ## Set up
 
@@ -64,6 +71,43 @@ does not change Windows. A Linux host makes the files, and Windows gets a copy:
 Start a session from a shell that stays open. When the session of `ssh` ends,
 Windows cannot start new programs in it.
 
+## Before each publication: the scoreboard
+
+```sh
+node score.mjs --url URL                      # 3 rounds, 10 min; writes score.json
+node score.mjs add score.json --file SCORE.md  # one line for this version
+```
+
+It shows what a user gets: the first and the later visit, the memory at rest,
+the delay of a key, three small jobs, and if files were kept. The second command
+exits with 3 when a number is more than 10% worse than in the version before on
+the same system, when a file was lost, or when a unit failed. Then do not
+publish. It is a warning and not a verdict: 3 rounds cannot prove a small change.
+
+## After each release: four commands
+
+```sh
+node site.mjs --rounds 5                 # the live page; it needs no SDK; 20 min
+node series.mjs compare --ours NAME      # work and unseen jobs, L4; 7 rounds, 3 h
+node series.mjs stress --ours NAME       # the stress profile laptop-4gb; 6 rounds, 1 h
+node series.mjs compiler --ours NAME     # cc1 and its memory, L4; 6 rounds, 1.5 h
+```
+
+NAME is a directory `$BENCH_WORK/dist/NAME` with the SDK of the release: its
+`dist` (`web.mjs` and the files that it loads), `unkernel.wasm`, and `packs/`
+with `packs.json`. More than one name is possible (`--ours old,new`). The first
+column is always the npm unkernel; `--targets BASE,B,C` takes other ones.
+
+* Each command prints the directory of its results. `report.md` there has all
+  rounds that ended, and `series.json` the state.
+* A stop of the machine costs one round: `node series.mjs compare --resume DIR`.
+* The exit code is 0 when all is good, 2 when an output was false or a run
+  failed (the report names it), and 1 when two rounds in a row had a fault.
+* Before 6 rounds the report says "No verdict". Do not publish such a ratio.
+* When a pack was made from a job of the set `unseen`, first replace this job.
+* On Windows, keep the shell open, and set `BENCH_WORK`, `BENCH_LOCK` and
+  `BENCH_REFERENCES`. Copy the results to another machine after each round.
+
 ## Run
 
 ```sh
@@ -85,11 +129,25 @@ fails.
 | P0 | none |
 | P0C | 2 CPUs. Use it on a shared host. |
 | L4 | 2 CPUs, and the guest memory that a PC with 4 GB gets (512 MiB). Use it on Windows. |
+| L4-slow, L4-rate, L4-memory, laptop-4gb | Stress tests on Windows, see below |
 | P1 | 2 CPUs, 2 GiB, swap 4 GiB, disk and swap with 8 ms for each request |
 | P2 | 2 CPUs, 1 GiB, no swap, the same disk |
 
-P1 and P2 need Linux. They imitate the cores, the memory and the disk latency of a weak laptop.
-They do not imitate an old core: report ratios, not absolute times. The group
+The stress profiles add one control each to L4, and `laptop-4gb` has two of
+them. A helper takes the first 60% of each 8 ms of both CPUs, so each CPU is 2.5
+times slower (`slow`). It works in pulses, so a timer of the browser can be late
+by 5 ms; the report counts the helper as a foreign program. An
+allocation above 1 GiB of commit fails (`commitMax`). Windows adds the refused
+request to the highest commit, so a value above the limit shows a refusal.
+`cpuRate` limits the CPU time of the complete browser; it is exact over 10
+seconds, but a time of one second can be 20% off. The controls end with the
+session and change nothing in Windows. The results are from a server under
+stress, **not from a laptop**: the disk, the caches, the paging, the graphics and
+the battery of a laptop are not in them. `tools/laptop/` has a test for a person
+with a real laptop.
+
+P1 and P2 need Linux. They imitate the cores, the memory and the disk latency of
+a weak laptop. They do not imitate an old core: report ratios, not absolute times. The group
 of a profile with 2 CPUs is in the slice `podosbench.slice`, which has 100 times
 the CPU weight of the other slices. Another program on these CPUs gets only the
 time that is left. It still shares the caches, and the second thread of each
@@ -113,8 +171,9 @@ devices after an error or a signal. After `kill -9`, run `slowdisk.sh down`.
 | `shell` | `shell-loop`, `sort`, `sha256sum`, `gzip`, `fs-walk` | programs of the distribution, inputs in the page cache |
 | `sqlite` | `sqlite` | `speedtest1 --size 10 --verify` on the root disk |
 | `files` | `file-*` | 64 MiB write with fsync, 64 MiB cold read, 4 KiB cold random reads, 4 KiB writes with `fdatasync`, small files |
+| `firstjob` | `first-job` | from the start of the visit to the answer of a first Python command, given at once at the prompt. A build that loads more behind the prompt pays here. |
 | `cc` | `cc3`, `build17` | the C builds of podvm (experiments 504 and 516), with its sources. Long. Not in the default set. It needs `alpinecc`. |
-
+| `unseen` | `unseen-*` | Jobs that no pack was made from, on `debianwork`. Not in the default set. |
 | `work` | `work-*` | Jobs at a terminal, on `debianwork`. See below. Long: 11 minutes for each run. Not in the default set. |
 
 `checks/stubs.mjs` describes two checks that other work packages own: the boot of
@@ -140,6 +199,12 @@ verdict. `checks/limits.mjs` has the limits. They were fixed before the first
 run in a guest. On Windows, `--native DIR` of `report.mjs` takes the ratio from
 a session of `native-debianwork` on a Linux host.
 
+The set `unseen` compares two builds. It has a C library with its tests, a Python
+program, a new git repository with 40 commits, and a node program. Their files
+are not on the disk of the guest: they come from `$BENCH_WORK/unseen`. When a
+pack is made from one of these jobs, replace the job. `--jobs a,b` runs a part of
+the jobs of `work` and `unseen`.
+
 The delay of a key goes from the key to the frame after `xterm.js` drew the
 answer of `vim`. The browser is headless, so the time of a real monitor is not
 in it. The native delay ends at the answer, because there is no screen.
@@ -154,7 +219,8 @@ other programs. It is one run, so it finds the slow program and proves no gain.
 measures what a new user sees: the time and the bytes from the click on "Start
 Linux" to the first answered command, then a second and a third visit. All of
 the browser goes through a network line of a known speed (`lib/line.mjs`), one
-time with no limit and one time with 20 Mbit/s and 40 ms. Run it after each new
+time with no limit and one time with 20 Mbit/s and 40 ms. The 40 ms are added to
+the real way to the site, which the report shows. Run it after each new
 version of the page. The record names the build.
 
 ## Targets

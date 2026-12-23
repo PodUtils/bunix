@@ -21,8 +21,9 @@ test("a name with IPv6 alone gets a stand-in address", async () => {
 	memory.names["six.example"] = { addresses: [], ttl: 1 };
 	memory.names["six.example/6"] = { addresses: ["2001:db8::1", "2001:db8::2"], ttl: 60 };
 	const got = await names.lookup("six.example");
-	assert.deepEqual(got, ["198.18.0.1", "198.18.0.2"]);
-	assert.deepEqual(names.real("198.18.0.1"), { host: "2001:db8::1", others: ["2001:db8::2"] });
+	assert.equal(new Set(got).size, 2);
+	assert.ok(got.every((a) => a.startsWith("198.18.")), got.join(" "));
+	assert.deepEqual(names.real(got[0]!), { host: "2001:db8::1", others: ["2001:db8::2"] });
 });
 
 test("a missing name is ENOTFOUND, a failure is not", async () => {
@@ -32,4 +33,19 @@ test("a missing name is ENOTFOUND, a failure is not", async () => {
 	assert.equal(memory.asked.length, 1);
 	memory.broken = true;
 	await assert.rejects(names.lookup("other.example"), { code: "EAGAIN" });
+});
+
+test("an address that a restored machine still has never means another host", async () => {
+	const memory = new Memory(), first = new Names(memory);
+	for (const [n, six] of [["a.example", "2001:db8::a"], ["b.example", "2001:db8::b"]] as const) {
+		memory.names[n] = { addresses: [], ttl: 1 };
+		memory.names[`${n}/6`] = { addresses: [six], ttl: 60 };
+	}
+	const [old] = await first.lookup("a.example");
+	// The page starts again, and the guest goes on from its saved memory.
+	const second = new Names(memory);
+	await second.lookup("b.example");
+	assert.throws(() => second.real(old!), { code: "ECONNREFUSED" });
+	assert.deepEqual(await second.lookup("a.example"), [old]);
+	assert.equal(second.real(old!).host, "2001:db8::a");
 });

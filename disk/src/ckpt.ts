@@ -145,6 +145,40 @@ export function readCkptHead(c: Codec, io: number, f: SyncFile, seed: number, ui
 	};
 }
 
+/** The references of the newest checkpoint, for a reader that takes a long time. It keeps the compressed file in memory. */
+export class CkptRefs {
+	readonly s: Store;
+	readonly #bytes: Uint8Array;
+	readonly #head: CkptHead;
+
+	/** The checkpoint must be correct: the caller wrote it just now. */
+	constructor(s: Store, f: SyncFile) {
+		this.s = s;
+		this.#head = readCkptHead(s.c, s.io, f, s.seed, s.super.uid)!;
+		this.#bytes = new Uint8Array(this.#head.bytes);
+		readFully(f, this.#bytes, 0);
+	}
+
+	*refs(): Generator<{ c: number; loc: number; len: number; mask: number }> {
+		const { c, out, inBuf } = this.s, bytes = this.#bytes, dv = new DataView(bytes.buffer);
+		let skip = this.#head.slots * SLOT_BYTES;
+		for (let at = HEAD; at < bytes.length;) {
+			const n = dv.getUint32(at + 4, true), length = dv.getUint32(at + 8, true), body = at + CHUNK_HEAD;
+			let raw = bytes.subarray(body, body + length);
+			if (length !== n) {
+				c.u8.set(raw, inBuf);
+				if (!c.decompress(inBuf, length, out, n)) throw new Error("the checkpoint in memory is damaged");
+				raw = c.u8.slice(out, out + n);
+			}
+			const v = new DataView(raw.buffer, raw.byteOffset, n);
+			let q = Math.min(skip, n);
+			skip -= q;
+			for (; q < n; q += REF_BYTES) yield { c: v.getUint32(q, true), loc: v.getUint32(q + 4, true), len: v.getUint16(q + 8, true), mask: v.getUint16(q + 10, true) };
+			at = body + length;
+		}
+	}
+}
+
 /**
  * Load the segment table and the map of a checkpoint into an empty store.
  * The result is false if a chunk is not correct; then the store is not

@@ -35,6 +35,8 @@ export interface FormatOptions {
 	segment?: number;
 	uid?: string;
 	gen?: number;
+	/** Writes the first content. A cut before its end gives no disk, not a part of one. */
+	fill?: () => Promise<void>;
 }
 
 /** A step of a request that writes: null when it is complete, or a promise to wait for before the next try. */
@@ -187,6 +189,17 @@ export class SegDisk {
 		s.setHead(s.log, segs.take()!, 0);
 		const k = this.#keep(s, { id: 0, slot: 1, size: 0, safe: true });
 		k.checkpointNow();
+		if (f.fill) {
+			this.#sealed = false;
+			try {
+				await f.fill();
+				await k.checkpoint();
+			} catch (e) {
+				this.#keeper = null;
+				k.close();
+				throw e;
+			}
+		}
 		k.checkpointNow();
 		k.takeReserve();
 		s.writeSuper({ complete: true });

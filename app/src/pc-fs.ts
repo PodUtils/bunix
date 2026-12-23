@@ -268,17 +268,21 @@ export class PcFolder implements Fs {
 	}
 
 	async #close(f: OpenFile): Promise<void> {
-		this.#open.delete(f);
+		if (!this.#open.delete(f) || !f.body) return;
 		const b = f.body;
-		if (!b) return;
-		await b.commit().catch(() => {});
-		await this.#names(async () => {
-			const path = this.#pathOf(b);
-			if (--b.users || b.dirty || b.failed || path === undefined) return;
-			this.#bodies.delete(path);
-			if (b.seen) this.#conflicts.seen(path, b.seen);
-			for (const x of this.#open) if (x.path === path && !x.gone) x.file = x.stamp = null;
-		});
+		try {
+			await b.commit();
+		} catch (e) {
+			throw fsError(e, f.path);
+		} finally {
+			await this.#names(async () => {
+				const path = this.#pathOf(b);
+				if (--b.users || b.dirty || b.failed || path === undefined) return;
+				this.#bodies.delete(path);
+				if (b.seen) this.#conflicts.seen(path, b.seen);
+				for (const x of this.#open) if (x.path === path && !x.gone) x.file = x.stamp = null;
+			});
+		}
 	}
 
 	async #there(path: string): Promise<boolean> {

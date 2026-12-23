@@ -28,13 +28,19 @@ export async function begin(dir: FileSystemDirectoryHandle, mode: Mode): Promise
 	const f = await fs.open(path, { ...flags, write: true, truncate: mode === "rewrite" });
 	await f.write!(0, mode === "rewrite" ? bytes : bytes.subarray(0, 1));
 	return async () => {
+		let result = "saved";
 		try {
 			await f.fsync!();
-			return "saved";
 		} catch (e) {
-			return (e as { code: string }).code;
-		} finally {
-			await f.close!();
+			result = (e as { code: string }).code;
 		}
+		let close = "saved";
+		try {
+			await f.close!();
+		} catch (e) {
+			close = (e as { code: string }).code;
+		}
+		if (close !== result) throw new Error(`fsync returned ${result} and close returned ${close}`);
+		return result;
 	};
 }

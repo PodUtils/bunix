@@ -59,7 +59,13 @@ export class FolderWriter {
 		};
 	}
 
-	async update(dir: FileSystemDirectoryHandle, disk: SegDisk, image: CachedImage | null, signal: AbortSignal, pause: () => Promise<void>): Promise<CopyReport> {
+	update(dir: FileSystemDirectoryHandle, disk: SegDisk, image: CachedImage | null, signal: AbortSignal, pause: () => Promise<void>): Promise<CopyReport> {
+		// Different workers receive different handle objects for the same native folder.
+		// Equal machine-folder names on separate drives also share this lock.
+		return navigator.locks.request(`bunix folder copy ${dir.name}`, { signal }, () => this.#publish(dir, disk, image, signal, pause));
+	}
+
+	async #publish(dir: FileSystemDirectoryHandle, disk: SegDisk, image: CachedImage | null, signal: AbortSignal, pause: () => Promise<void>): Promise<CopyReport> {
 		try {
 			const files = this.#timed(userDir(dir)), states = [...(await copySlots(files)).values()];
 			const foreign = states.filter((x) => x.disk.id !== disk.super.id);
@@ -89,7 +95,6 @@ export class FolderWriter {
 			}
 			return { ...result, bytes: result.bytes + imageBytes, all: result.all + image.size };
 		} catch (e) {
-			// The drive can have been disconnected.
 			this.#observed.clear();
 			throw e;
 		}

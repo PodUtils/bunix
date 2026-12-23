@@ -72,19 +72,21 @@ const cases: Record<string, () => Promise<void>> = {
 		result.columns = "s, heap, buffers, waiting in the page, renderer, network process (MiB)";
 		result.rows = rows;
 	},
-	/** Downloads into the guest with their SHA-256. */
+	/** A download into the guest with its SHA-256, and then three that only count the time: the sum costs the guest more than the network. */
 	async download() {
-		const bytes = mib * 2 ** 20, runs: number[] = [];
+		const bytes = mib * 2 ** 20, runs: number[] = [], url = `http://${seen}:${target}/bytes/${bytes}`;
 		await boot();
-		const good = await sh(`yes 0123456789abcdef | tr -d '\\n' | head -c ${bytes} | sha256sum`);
+		if (env.MTU) await sh(`ip link set eth0 mtu ${env.MTU}`);
+		result.mtu = Number(await sh("cat /sys/class/net/eth0/mtu"));
+		const good = await sh(`yes 0123456789abcdef | tr -d '\\n' | head -c ${bytes} | sha256sum`), sum = await sh(`wget -qO- ${url} | sha256sum`);
+		result.sha256 = sum === good ? "correct" : `WRONG: ${sum}`;
 		await cost(3 * mib / 1024, async () => {
 			for (let i = 0; i < 3; i++) {
-				const start = performance.now(), sum = await sh(`wget -qO- http://${seen}:${target}/bytes/${bytes} | sha256sum`);
-				if (sum !== good) throw new Error(`the sum is wrong: ${sum}, not ${good}`);
+				const start = performance.now(), out = await sh(`wget -qO /dev/null ${url} && echo ok`);
+				if (out !== "ok") throw new Error(out);
 				runs.push(round(bytes / (performance.now() - start) / 1000));
 			}
 		});
-		result.sha256 = "correct";
 		result.MBps = runs;
 	},
 	/** A reader that sleeps 6 s in front of the bytes, and then takes them all. */
@@ -98,6 +100,7 @@ const cases: Record<string, () => Promise<void>> = {
 	},
 	/** The transport alone, with no guest. */
 	async raw() {
+		await sleep(3000); // The start of the browser costs CPU time too.
 		result.download = await cost(mib / 1024, () => b.page.evaluate(([h, p, n]) => bench.download(h, p, n), [host, target, mib * 2 ** 20] as const));
 	},
 	async latency() {

@@ -158,6 +158,19 @@ test("a new connection gets its own socket when stopped readers hold up all othe
 	assert.notEqual(holder("192.0.2.1"), holder("192.0.2.2"));
 });
 
+test("a burst of connections opens few sockets at once, and later ones use more", async () => {
+	const t = transport(), first = Array.from({ length: 40 }, (_, i) => connect(t, `192.0.2.${i}`, 1000));
+	assert.equal(Socket.all.length, 6);
+	for (const { guest } of first) await guest.until(() => guest.log.length === 1);
+	await ticks();
+	assert.deepEqual(Socket.all.reduce((n, s) => n + s.hosts.size, 0), 40);
+	for (let i = 0; i < 40; i++) {
+		connect(t, `198.51.100.${i}`, 1000);
+		await ticks();
+	}
+	assert.equal(Socket.all.length, 16);
+});
+
 test("a connection waits while the server is away", async () => {
 	Socket.away = true;
 	const t = transport(), states: string[] = [];

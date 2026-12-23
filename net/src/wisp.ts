@@ -27,6 +27,11 @@ export interface WispOptions {
 
 /** The most sockets with those that a stopped reader holds up. */
 const LANES_ALL = 64;
+/**
+ * Sockets that open at the same time. Chromium holds a new WebSocket back while
+ * others are not open yet: 12 at once take 0.1 s, 16 take 2 s, 20 take 4 s.
+ */
+const OPENING = 6;
 /** A connection waits this long for a socket before it fails. */
 const OPEN_WAIT_MS = 15_000;
 const RETRY_FIRST_MS = 250, RETRY_MOST_MS = 4000;
@@ -342,7 +347,8 @@ export function wisp(options: WispOptions): Transport {
 	}
 
 	function room(): boolean {
-		return lanes.size < LANES_ALL && [...lanes].filter((l) => !l.stopped).length < most;
+		const count = (test: (l: Lane) => boolean) => [...lanes].filter(test).length;
+		return lanes.size < LANES_ALL && count((l) => !l.stopped) < most && count((l) => !l.up) < OPENING;
 	}
 
 	function trim(): void {

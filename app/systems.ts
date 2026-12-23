@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: 0BSD
 // Reads the system packages of a build (systems/README.md). SYSTEMS is a list
-// of directories with ":" between them; the first one is what a new user gets.
+// of directories with ":" between them (Windows: ";"); the first one is what a new user gets.
 
 import { existsSync, readFileSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { delimiter, isAbsolute, join } from "node:path";
 import type { DiskRole, GuestAgent, System } from "./src/release.ts";
 
 /** The description that the image build writes (podos-machine-1). */
@@ -32,7 +32,7 @@ export interface Package {
 const DISKS: DiskRole[] = ["base", "changes"], GUESTS: Record<string, System["guest"]> = { arm64: { cpu: "aarch64", page: 4096 }, amd64: { cpu: "x86_64", page: 4096 } };
 
 export function packages(): Package[] {
-	const dirs = (process.env.SYSTEMS ?? join(import.meta.dirname, "systems/debian")).split(":").filter(Boolean);
+	const dirs = (process.env.SYSTEMS ?? join(import.meta.dirname, "systems/debian")).split(delimiter).filter(Boolean);
 	return dirs.map((dir) => {
 		const { format, id, image, kernel, ...own } = JSON.parse(readFileSync(join(dir, "system.json"), "utf8")) as Omit<Package["system"], "guest" | "disks" | "cmdline" | "agent"> & { format: number; id: string; image?: string; kernel?: string };
 		if (format !== 1 || !/^[a-z][a-z0-9-]*$/.test(id)) throw new Error(`${dir}: bad system.json`);

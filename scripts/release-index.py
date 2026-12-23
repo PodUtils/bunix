@@ -206,13 +206,15 @@ def agrees(doc, body, sums):
             raise Fault(f"SHA256SUMS names {name!r}, which the index does not")
 
 
-def signed_as(doc, prefix):
+def signed_as(doc, prefix, tag=None):
     """Index::signed_as for release.yml of bunix at refs/heads/main."""
     s = doc["signature"]
     if (s["sums"], s["bundle"]) != (SUMS, BUNDLE):
         raise Fault(f"the index names the signature {s['sums']!r} and {s['bundle']!r}")
     if (s["identity"], s["issuer"]) != (IDENTITY, ISSUER):
         raise Fault(f"the index names the signer {s['identity']!r} of {s['issuer']!r}, not {IDENTITY}")
+    if tag and doc["version"] != tag:
+        raise Fault(f"the index is of {doc['version']}, not {tag}")
     if doc["project"] != PROJECT:
         raise Fault(f"the index is of {doc['project']}, not {PROJECT}")
     short = doc["version"].rsplit("-", 1)[-1]
@@ -226,7 +228,7 @@ def signed_as(doc, prefix):
         raise Fault(f"the version {doc['version']} does not end with the start of the commit {prefix}")
 
 
-def verify(d, prefix):
+def verify(d, prefix, tag=None):
     try:
         with open(os.path.join(d, FILE), "rb") as f:
             body = f.read()
@@ -240,13 +242,13 @@ def verify(d, prefix):
         raise Fault(f"{FILE} is not JSON: {e}") from None
     check(doc)
     agrees(doc, body, sums)
-    signed_as(doc, prefix)
+    signed_as(doc, prefix, tag)
     return doc
 
 
 def main(argv):
     usage = "usage: release-index.py DIR TAG --commit SHA [--date EPOCH] | --verify DIR [--commit SHA]"
-    opts = {"--commit": None, "--date": None}
+    opts = {"--commit": None, "--date": None, "--tag": None}
     pos, mode = [], "write"
     it = iter(argv)
     for a in it:
@@ -264,7 +266,7 @@ def main(argv):
             if len(pos) != 1 or (opts["--commit"] and not re.fullmatch(r"[0-9a-f]{7,40}", opts["--commit"])):
                 print(usage, file=sys.stderr)
                 return 2
-            doc = verify(pos[0], opts["--commit"])
+            doc = verify(pos[0], opts["--commit"], opts["--tag"])
             print(f"release-index: {doc['version']} commit {doc['commit']}: {len(doc['files'])} files agree with SHA256SUMS")
             return 0
         if len(pos) != 2:

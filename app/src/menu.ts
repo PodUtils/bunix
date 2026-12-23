@@ -5,14 +5,12 @@
 import { DiskControl } from "../../disk/src/control.ts";
 import type { App } from "./main.ts";
 import type { Session } from "./session.ts";
-import { faultOf, type Code } from "../../mem/src/codes.ts";
-import { Claim } from "./claim.ts";
-import type { Head, SaveOrder } from "./envelope.ts";
-import { newId } from "../../disk/src/machine.ts";
-import { diskRef, lockName } from "./machines.ts";
+import { faultOf } from "../../mem/src/codes.ts";
+import { openSaved, saveMachine } from "./files.ts";
+import { diskRef } from "./machines.ts";
 import { part, type Release } from "./release.ts";
-import { getNote, onFiles, saveFile, setNote } from "./store.ts";
-import { ask, dialog, dropNotice, el, notice, pickFile, show } from "./ui.ts";
+import { getNote, setNote } from "./store.ts";
+import { ask, dialog, dropNotice, el, notice, show } from "./ui.ts";
 import { noRelayText, say, size, words } from "./words.ts";
 
 export type Do = "save" | "open" | "relay" | "memory" | "folders" | "restart" | "install" | "erase" | "off";
@@ -45,6 +43,7 @@ export class Menu {
 		el("open-saved").onclick = () => void this.do("open");
 		el("problem-save").onclick = () => void this.do("save");
 		el("problem-erase").onclick = () => void this.do("erase");
+		el("problem-open").onclick = () => void this.do("open");
 		for (const b of document.querySelectorAll<HTMLElement>("[data-do]")) b.onclick = () => {
 			el<HTMLDialogElement>("d-more").close();
 			void this.do(b.dataset.do as Do);
@@ -84,7 +83,22 @@ export class Menu {
 			`${title}, ${session?.memoryMiB ?? p.memoryMiB} MB of memory at most`, ...(s ? [`${size(s.dataBytes)} of changes on the drive`] : []),
 			...(record?.started?.kernel ? [`Linux ${record.started.kernel}`] : []),
 		].join(", ") + (s?.offline ? ". It also starts without internet." : ".");
+		void this.#others();
 		dialog("d-more").showModal();
+	}
+
+	/** The other machines of this browser. The address of the page says which one it opens. */
+	async #others(): Promise<void> {
+		const { app } = this, all = (await app.machines.list().catch(() => [])).filter((r) => r.id !== app.record?.id);
+		el("others").hidden = !all.length;
+		el("others-list").replaceChildren(...all.map((r) => {
+			const li = document.createElement("li"), a = document.createElement("a"), when = document.createElement("span");
+			a.href = `?m=${r.id}`;
+			a.textContent = `${words.openOther} ${r.id.slice(0, 6)}`;
+			when.textContent = `${words.lastUsed} ${new Date(r.used).toLocaleString()}`;
+			li.append(a, when);
+			return li;
+		}));
 	}
 
 	async do(what: Do): Promise<void> {
@@ -116,91 +130,19 @@ export class Menu {
 		await e?.prompt();
 	}
 
-	async _save(): Promise<void> {
-		const { app } = this, s = app.session, stats = s?.machine?.stats;
-		if (!s || !stats) return;
-		const { release, system, record } = s, image = part(release, system.image), d = dialog("d-save"), whole = el<HTMLInputElement>("save-whole");
-		el("save-small-size").textContent = size(stats.dataBytes);
-		el("save-whole-size").textContent = size(stats.dataBytes + image.bytes);
-		whole.disabled = !stats.offline;
-		whole.checked = stats.offline;
-		el<HTMLInputElement>("save-small").checked = !stats.offline;
-		el("save-wait").hidden = stats.offline;
-		const yes = await new Promise<boolean>((r) => {
-			el("save-ok").onclick = () => d.close("yes");
-			d.onclose = () => r(d.returnValue === "yes");
-			d.returnValue = "";
-			d.showModal();
-		});
-		if (!yes) return;
-		const bar = (e: Event) => {
-			const { done, all } = (e as CustomEvent<{ done: number; all: number }>).detail;
-			notice("save", `${words.saving} ${size(done)} of ${size(all)}.`, [], "");
-		};
-		s.addEventListener("saving", bar);
-		try {
-			const parts: SaveOrder["parts"] = whole.checked ? await Promise.all([system.kernel, system.runtime].map(async (x) => ({
-				digest: x, files: await Promise.all(part(release, x).files.map(async (f): Promise<[string, ArrayBuffer]> => [f, await app.content.bytes(part(release, x), f)])),
-			}))) : null;
-			const now = Date.now(), head: SaveOrder["head"] = { saved: now, machine: { id: record.id, created: record.created, memoryMiB: record.memoryMiB }, system: record.system, release };
-			const done = await saveFile(`linux-${new Date(now).toISOString().slice(0, 10)}.bunix`, (to) => s.saveTo({ to, head, parts }), stats.dataBytes + (parts ? image.bytes : 0));
-			if (done) notice("save", words.saved);
-			else dropNotice("save");
-		} catch (e) {
-			dropNotice("save");
-			throw e;
-		} finally {
-			s.removeEventListener("saving", bar);
-		}
+	_save(): Promise<void> {
+		return saveMachine(this.app);
 	}
 
-	/** Open a saved Linux. It gets a place of its own, and the one that is here goes away only when the new one has started. */
-	async _open(): Promise<void> {
-		const { app } = this, file = await pickFile();
-		if (!file) return;
-		const { session: old, record: oldRecord, claim: oldClaim } = app;
-		const tell = (text: string, end = false) => (old ? notice("open", text, [], end ? undefined : "") : el("warnings").replaceChildren(document.createTextNode(text)));
-		const failed = (e: unknown) => {
-			const f = faultOf(e);
-			app.note(`open: ${f.code}: ${f.detail}`);
-			const own: Partial<Record<Code, string>> = { "disk-other": words.otherDisk, "disk-full": words.noRoomFile, "protocol": words.newerFile, "disk-unsupported": words.newerFile };
-			tell(own[f.code] ?? words.badFile, true);
-		};
-		let head: Head;
-		try {
-			const r = await onFiles(app.base, { t: "look", file });
-			if (r.t !== "looked") return;
-			head = r.head;
-		} catch (e) {
-			return failed(e);
-		}
-		for (const d of head.needs) if (!(await app.content.reachable(part(head.release, d)))) return tell(words.missingParts, true);
-		dropNotice("open");
-		if (old && !(await ask("Replace this Linux?", "The Linux from the file takes the place of the Linux in this browser. When it has started, the old one and all its files are deleted.", "Replace", true))) return;
-
-		const id = newId(), claim = await Claim.take(lockName(id), app.leave, app.lost), { runtime } = head.release.systems[head.system]!;
-		try {
-			await app.machines.create({ id, release: head.release, system: head.system, memoryMiB: head.machine.memoryMiB, parent: { machine: head.machine.id, saved: head.saved } });
-			const codec = head.sections.some((s) => "part" in s && s.part === runtime) ? null : await app.content.bytes(part(head.release, runtime), "codec.wasm");
-			const r = await onFiles(app.base, { t: "write", file, to: id, codec }, (done, all) => tell(`${words.opening} ${size(done)} of ${size(all)}.`));
-			if (r.t === "done") for (const s of r.small) await app.content.put(part(head.release, s.digest), s.files);
-		} catch (e) {
-			// The one that is here was not touched, and it still runs.
-			claim?.release();
-			await app.machines.remove(id).catch(() => {});
-			return failed(e);
-		}
-		dropNotice("open");
-		await old?.leave();
-		await app.show({ id, claim, title: words.opens, then: async () => {
-			oldClaim?.release();
-			if (oldRecord) await this.#remove(oldRecord.id);
-		} });
+	_open(): Promise<void> {
+		return openSaved(this.app);
 	}
 
 	async _erase(): Promise<void> {
 		const { app } = this, id = app.record?.id;
 		if (!id || !(await ask("Erase this Linux?", "All its files and programs are deleted from this browser. Nobody can bring them back. To keep a copy, save it to a file first.", "Erase", true))) return;
+		// Another tab took it while the question was open.
+		if (app.record?.id !== id || !app.claim) return;
 		app.session?.end();
 		app.session = null;
 		app.screen?.clear();

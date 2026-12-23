@@ -31,13 +31,18 @@ export interface Config {
 
 export const MiB = 1048576;
 
-async function json<T>(url: URL): Promise<T | null> {
-	const r = await fetch(url).catch(() => null);
-	return r?.ok ? await r.json() as T : null;
+/** Null: there is no such file, or no answer in `ms`. A host that hangs must not hold up the page. */
+async function json<T>(url: URL, ms: number): Promise<T | null> {
+	try {
+		const r = await fetch(url, { signal: AbortSignal.timeout(ms) });
+		return r.ok ? await r.json() as T : null;
+	} catch {
+		return null;
+	}
 }
 
 export async function loadSite(base: URL): Promise<{ site: Site; config: Config }> {
-	const [site, config] = await Promise.all([json<Site>(new URL("site.json", base)), json<Config>(new URL("config.json", base))]);
+	const [site, config] = await Promise.all([json<Site>(new URL("site.json", base), 30_000), json<Config>(new URL("config.json", base), 10_000)]);
 	if (!site || site.format !== 1 || !isDigest(site.release)) throw Object.assign(new Error("site.json"), { code: "content-missing", detail: "site.json is missing or damaged" });
 	return { site, config: config ?? {} };
 }

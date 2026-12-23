@@ -5,6 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="script-src 'self' blob: 'wasm-unsafe-eval'; object-src 'none'; base-uri 'none'">
 <meta name="description" content="A complete Debian Linux that runs in this browser tab. No install, no account.">
 <title>bunix: Linux in this tab</title>
 <link rel="manifest" href="manifest.webmanifest">
@@ -14,6 +15,11 @@
 </head>
 <body data-view="wait">
 <main>
+	<section id="wait" class="card">
+		<h1>Linux in this tab</h1>
+		<p>The page needs more time than usual. If nothing comes, load it again. If that does not help, the site has a fault now: try again later.</p>
+	</section>
+
 	<section id="front" class="card">
 		<h1>Linux in this tab</h1>
 		<p class="lead"><span id="title">Debian</span>, complete. It runs in the browser and changes nothing else on this PC.</p>
@@ -37,7 +43,7 @@
 	<section id="problem" class="card" role="alert">
 		<h1 id="problem-title">Linux cannot start here yet</h1>
 		<div id="problem-list"></div>
-		<p class="row"><button id="again" class="main">Try again</button> <button id="problem-save" class="plain" hidden>Save to a file</button> <button id="problem-erase" class="plain" hidden>Erase and start new</button></p>
+		<p class="row"><button id="again" class="main">Try again</button> <button id="problem-save" class="plain" hidden>Save to a file</button> <button id="problem-erase" class="plain" hidden>Erase and start new</button> <button id="problem-open" class="plain" hidden>Open a saved Linux</button></p>
 		<details id="problem-more"><summary>Details for a report</summary><pre id="problem-log"></pre></details>
 	</section>
 
@@ -79,7 +85,7 @@
 	<p id="more-about" class="quiet"></p>
 	<ul class="menu">
 		<li><button data-do="save">Save to a file</button><span>All files and programs, as one file.</span></li>
-		<li><button data-do="open">Open a saved Linux</button><span>It replaces the Linux of this browser.</span></li>
+		<li><button data-do="open">Open a saved Linux</button><span>As another Linux in this browser. This one stays.</span></li>
 		<li><button data-do="relay">Internet settings</button><span>How Linux gets to the internet.</span></li>
 		<li><button data-do="memory">Memory and storage</button><span>How much of this PC Linux may use.</span></li>
 		<li><button data-do="folders">Folders and copies</button><span>Folders of this PC in Linux, and a copy on another drive.</span></li>
@@ -87,6 +93,7 @@
 		<li><button data-do="install" hidden>Install as an app</button><span hidden>Linux gets a window of its own.</span></li>
 		<li><button data-do="erase" class="danger">Erase and start new</button><span>Deletes this Linux with all its files.</span></li>
 	</ul>
+	<div id="others" hidden><h3>Other Linux machines in this browser</h3><ul id="others-list" class="menu"></ul></div>
 	<p class="row"><button value="close" class="plain">Close</button></p>
 </dialog>
 

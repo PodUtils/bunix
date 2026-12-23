@@ -166,7 +166,8 @@ export class Session extends EventTarget {
 		this.#set("starting");
 		this.#emit("step", "kernel");
 		try {
-			await this.#open();
+			await this.#open(run);
+			if (run !== this.#run) return;
 			if (this.record.state !== "ready") this.record = await this.o.machines.made(this.record);
 			this.readyMs = this.o.host.now() - t0;
 			this.#emit("step", "ready");
@@ -205,7 +206,7 @@ export class Session extends EventTarget {
 		return {
 			module, codec, kernelId: p.kernel, abi: p.restoreAbi, dir: ramPath(r.id), bucket: BUCKET, mac: r.mac, extra, savesStopped: can("save-stopped"), agent: { file: p.agent.path, args: ["serve"] },
 			base: new URL(contentPath(p.runtime, ""), o.page).href, netWorker: this.#net,
-			image: { sha256: image.digest, size: image.bytes, dir: imageDir(image.digest), hashes: image.chunks ? base64Bytes(image.chunks) : null, trace: o.trace },
+			image: { sha256: image.digest, size: image.bytes, dir: imageDir(image.tree ?? image.digest), hashes: image.chunks ? base64Bytes(image.chunks) : null, trace: o.trace },
 			data: { name: labelOf(diskRef(r.id)) },
 			boot: { memoryMiB: this.memoryMiB, cpus: p.cpus, codeCacheMiB: 9, cmdline: p.cmdline },
 			view: o.host.view, makeWorker: o.host.makeWorker, pageState: o.pageState,
@@ -214,13 +215,17 @@ export class Session extends EventTarget {
 		};
 	}
 
-	async #open(): Promise<void> {
+	async #open(run: number): Promise<void> {
 		this.#ops = this.#guest();
 		const { o, system: p, release } = this;
 		if (p.protocol !== PROTOCOL) throw new CodedError(p.protocol < PROTOCOL ? "release-old" : "protocol", `the release speaks ${p.protocol}, the page ${PROTOCOL}`);
 		// The first start of a copy has more important things to load.
 		const golden = this.#fresh && p.golden && !o.cold, now = golden ? null : this.#packs(p);
-		const [module, codec, storage] = await Promise.all([o.content.wasm(part(release, p.kernel)), o.content.bytes(part(release, p.runtime), "codec.wasm"), o.storage?.(this.record, release)]);
+		// The scripts of the runtime come from the kept copy, whose hash was compared.
+		const own = part(release, p.runtime), [module, codec, storage] = await Promise.all([
+			o.content.wasm(part(release, p.kernel)), o.content.keep(own).catch(() => {}).then(() => o.content.bytes(own, "codec.wasm")), o.storage?.(this.record, release),
+		]);
+		if (run !== this.#run) return;
 		if (storage === null) throw new CodedError("disk-away", this.record.storage?.base?.name ?? "");
 		this.#emit("step", "disk");
 		let mine: Machine | null = null;
@@ -336,7 +341,7 @@ export class Session extends EventTarget {
 			const next = onImage(newest, this.release, this.record.system), name = await digestOf(new TextEncoder().encode(JSON.stringify(next)));
 			// Refused: this machine did not start with it.
 			if (name === this.record.release || name === this.record.refused) return;
-			this.record = await machines.tryRelease(this.record, next);
+			this.record = await this.o.content.hold(() => machines.tryRelease(this.record, next));
 			this.release = next;
 		} catch (e) {
 			this.#emit("log", `the new release waits: ${faultOf(e).detail}`);
@@ -502,14 +507,22 @@ export class Session extends EventTarget {
 		});
 	}
 
-	/** Save the machine for another tab, and end this session. */
+	/** Save the machine for another tab, and end this session. It ends also when the save does not work. */
 	async leave(): Promise<void> {
-		if (this.state === "running") await this.sleep().catch(() => this.machine?.sync());
-		this.end();
+		try {
+			// A save that runs now.
+			await this.#queue;
+			if (this.state === "running") await this.sleep().catch(() => this.machine?.sync());
+		} catch (e) {
+			this.#emit("log", `leave: ${(e as Error).message}`);
+		} finally {
+			this.end();
+		}
 	}
 
 	/** End at once: another tab has the files, or the page erases them. */
 	end(): void {
+		this.#run++;
 		this.#close();
 		for (const f of this.#ends.splice(0)) f();
 		this.#net.terminate();

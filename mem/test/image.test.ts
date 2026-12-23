@@ -153,6 +153,23 @@ test("another address of the same image keeps the store", async () => {
 	im.close();
 });
 
+test("two machines with one image: the first one writes, and the second one reads what is there", async () => {
+	const d = new MemDir(rng(21)), net = new Net(), one = await open(d, net);
+	await check(one, net, 0, 4096);
+	const two = await open(d, net), before = net.requests;
+	assert.deepEqual([one.store.writes, two.store.writes], [true, false]);
+	await check(two, net, 0, 4096);
+	assert.equal(net.requests, before, "the chunk of the first machine");
+	await check(two, net, 20 * CHUNK, 4096);
+	assert.equal(two.store.count, 1, "the second one keeps nothing");
+	await check(one, net, 40 * CHUNK, 4096);
+	one.close();
+	two.close();
+	const three = await open(d, net);
+	assert.deepEqual([three.store.writes, three.store.count], [true, 2]);
+	three.close();
+});
+
 test("a source of whole pieces is asked for each piece once, also when a part of it is here", async () => {
 	const d = new MemDir(rng(11)), net = new Net(), piece = 4 * CHUNK, asked: number[] = [];
 	const from = (n: Net): ImageSource => {

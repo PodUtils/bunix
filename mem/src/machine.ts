@@ -203,9 +203,10 @@ export class Machine extends EventTarget {
 			}
 			const booted = Promise.withResolvers<FromVm & { t: "boot" }>();
 			const user = Promise.withResolvers<void>();
+			user.promise.catch(() => {});
 			w.onmessage = ({ data: m }: MessageEvent<FromVm>) => {
 				if (m.t === "boot") booted.resolve(m);
-				else if (m.t === "user") user.resolve();
+				else if (m.t === "user") m.error ? user.reject(asError(m.error)) : user.resolve();
 				else this.#onMessage(w, m);
 			};
 			w.onerror = (e) => {
@@ -408,7 +409,8 @@ export class Machine extends EventTarget {
 			const boot = await this.#start();
 			// The file was read back before the release, so this is a fault of the disk or of the kernel.
 			if (boot.how !== "resumed") throw new CodedError("snapshot-damaged", "the machine did not resume and was booted again");
-			await this.#user;
+			// Without its program the guest runs too, and it can be saved again.
+			await this.#user.catch((e) => this.#emit("log", `the program of the guest: ${(e as Error).message}`));
 			const c: Compaction = { at: Date.now(), ms: performance.now() - t0, freeze, boot, before: s.peakUsed, after: freeze.pages * 4096 };
 			this.lastCompaction = c;
 			this.compactions++;
@@ -417,7 +419,7 @@ export class Machine extends EventTarget {
 		});
 	}
 
-	/** Resolves when the guest's user space answers. */
+	/** Resolves when the guest's user space answers, and rejects if it does not. */
 	get ready(): Promise<void> {
 		return this.#user;
 	}

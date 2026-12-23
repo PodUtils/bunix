@@ -6,14 +6,19 @@
 // The small and the wasm files are in the Cache API. The image is in the
 // chunk store of mem/, in a directory with its hash as the name.
 
-import { CodedError } from "../../mem/src/codes.ts";
+import { CodedError, codeOf } from "../../mem/src/codes.ts";
 import { storageRoot } from "../../mem/src/files.ts";
-import { contentPath, digestOf, isPiece, parseRelease, type Digest, type Named, type Release } from "./release.ts";
+import { contentPath, digestOf, isDigest, isFileName, isPiece, parseRelease, type Digest, type Named, type Release } from "./release.ts";
 
-export const CACHE = "bunix-content";
+/** Only this class puts something in here, after a comparison with its hash. sw.ts reads it. */
+export const CACHE = "bunix-parts";
+/** An import holds it with others, and a clean-up alone: so nothing goes between the look for a part and its use. */
+const LOCK = "bunix-content";
 export const BUCKET = "web-disk";
-/** The chunk stores of the images, in the bucket. */
-export const imageDir = (d: Digest): string => `c/${d}`;
+/** The chunk stores of the images, in the bucket: under the hash of the list of the chunks (Part.tree). */
+export const imageDir = (tree: Digest): string => `c/${tree}`;
+/** The directory of the kept chunks of an image. */
+export const placeOf = (p: Named): string => imageDir(p.tree ?? p.digest);
 
 export interface ContentOptions {
 	/** The address of the page. */
@@ -25,6 +30,9 @@ export interface ContentOptions {
 	/** The root of the storage bucket. */
 	root?: () => Promise<FileSystemDirectoryHandle>;
 }
+
+/** The time for the first byte of an answer. */
+const ANSWER_MS = 20_000;
 
 const digestIn = (url: string): Digest | null => /\/c\/([0-9a-f]{64})\/[^/]+$/.exec(url)?.[1] ?? null;
 
@@ -45,6 +53,8 @@ export class Content {
 
 	/** The name of a file in the cache. It does not depend on the place. */
 	#key(d: Digest, file: string): string {
+		// A part of a path in a name would be the place of another part.
+		if (!isDigest(d) || !isFileName(file)) throw new CodedError("content-damaged", `the name ${file} in the part ${d}`);
 		return new URL(contentPath(d, file), this.page).href;
 	}
 
@@ -53,19 +63,46 @@ export class Content {
 		return (await this.#caches.open(CACHE).catch(() => null))?.match(this.#key(d, file));
 	}
 
-	/** Ask each place for a file. Its bytes are not checked here. */
-	async #get(d: Digest, file: string, init?: RequestInit): Promise<Response> {
-		let last: unknown;
-		for (const place of this.places) {
-			try {
-				const r = await this.#fetch(new URL(contentPath(d, file), place), init);
-				if (r.ok && !/^text\/html/.test(r.headers.get("content-type") ?? "")) return r;
-				void r.body?.cancel().catch(() => {});
-				last = new CodedError("content-missing", `${contentPath(d, file)}: HTTP ${r.status}`);
-			} catch (e) {
-				last = e;
-			}
+	/** A file at the top of the site. Mirrors do not have it: only the site says what it publishes. */
+	async top<T>(name: string): Promise<T> {
+		const r = await this.#ask(new URL(name, this.page), { cache: "no-cache" });
+		if (!r.ok) throw new CodedError("content-missing", `${name}: HTTP ${r.status}`);
+		return await r.json() as T;
+	}
+
+	/** A place that does not begin to answer is as one that is not there. */
+	async #ask(url: URL, init?: RequestInit): Promise<Response> {
+		const stop = new AbortController(), late = setTimeout(() => stop.abort(new CodedError("content-offline", `no answer from ${url.host}`)), ANSWER_MS);
+		try {
+			return await this.#fetch(url, { ...init, signal: stop.signal });
+		} finally {
+			clearTimeout(late);
 		}
+	}
+
+	/** A file from one place. Its bytes are not checked here. */
+	async #get(place: string, d: Digest, file: string, init?: RequestInit): Promise<Response> {
+		const path = contentPath(d, file), r = await this.#ask(new URL(path, place), init);
+		// Some hosts give a page of text for a file that is not there.
+		if (r.ok && !/^text\/html/.test(r.headers.get("content-type") ?? "")) return r;
+		void r.body?.cancel().catch(() => {});
+		throw new CodedError("content-missing", `${path}: HTTP ${r.status}`);
+	}
+
+	/**
+	 * Ask each place until `take` gets what it can use: a place without the
+	 * file, or with wrong bytes, is passed over. After wrong bytes the site is
+	 * asked one time more without the HTTP cache.
+	 */
+	async #from<T>(take: (place: string, init: RequestInit) => Promise<T>): Promise<T> {
+		let last: unknown, damaged: unknown = null;
+		for (const place of this.places) try {
+			return await take(place, {});
+		} catch (e) {
+			last = e;
+			if (codeOf(e) === "content-damaged") damaged = e;
+		}
+		if (damaged) return take(this.page.href, { cache: "reload" });
 		throw last;
 	}
 
@@ -81,8 +118,11 @@ export class Content {
 	async release(d: Digest): Promise<Release> {
 		const have = await this.kept(d, "release.json");
 		if (have) return parseRelease(await have.text());
-		const text = await (await this.#get(d, "release.json")).text();
-		if (await digestOf(new TextEncoder().encode(text)) !== d) throw new CodedError("content-damaged", `release ${d}`);
+		const text = await this.#from(async (place, init) => {
+			const b = await (await this.#get(place, d, "release.json", init)).arrayBuffer();
+			if (await digestOf(b) !== d) throw new CodedError("content-damaged", `release ${d}`);
+			return new TextDecoder().decode(b);
+		});
 		const r = parseRelease(text);
 		await this.#keep(d, "release.json", text, "application/json").catch(() => {});
 		return r;
@@ -92,33 +132,40 @@ export class Content {
 	 * Compile a wasm file. It comes from the network or the HTTP cache if it
 	 * can, because V8 keeps compiled code only for such a file. The kept copy
 	 * is for a start without internet after the HTTP cache dropped the file.
+	 * The module is used only when the bytes have the hash of the part.
 	 */
 	async wasm(p: Named): Promise<WebAssembly.Module> {
-		const [file] = p.files as [string], cors: RequestInit = { mode: "cors", credentials: "omit" };
+		const [file] = p.files as [string];
 		try {
-			const r = await this.#get(p.digest, file, cors), typed = /^application\/wasm\b/.test(r.headers.get("content-type") ?? "");
-			return typed ? await WebAssembly.compileStreaming(r) : await WebAssembly.compile(await r.arrayBuffer());
+			return await this.#from(async (place, init) => this.#checked(p, await this.#get(place, p.digest, file, { mode: "cors", credentials: "omit", ...init })));
 		} catch (e) {
 			const r = await this.kept(p.digest, file);
 			if (!r) throw e;
-			return WebAssembly.compile(await r.arrayBuffer());
+			return this.#checked(p, r);
 		}
 	}
 
-	/** The bytes of one small file: the kept copy, or from the site. */
+	async #checked(p: Named, r: Response): Promise<WebAssembly.Module> {
+		const copy = r.clone().arrayBuffer(), typed = /^application\/wasm\b/.test(r.headers.get("content-type") ?? "");
+		const module = typed ? WebAssembly.compileStreaming(r) : copy.then((b) => WebAssembly.compile(b));
+		module.catch(() => {});
+		if (await digestOf(await copy) !== p.digest) throw new CodedError("content-damaged", `${p.role} ${p.digest}`);
+		return module;
+	}
+
+	/** The bytes of one small file of a part whose hash is right. The part is kept, if there is space. */
 	async bytes(p: Named, file: string): Promise<ArrayBuffer> {
-		return (await this.kept(p.digest, file) ?? await this.#get(p.digest, file)).arrayBuffer();
+		const have = await this.kept(p.digest, file);
+		if (have) return have.arrayBuffer();
+		const files = await this.#load(p), b = files.find(([f]) => f === file)?.[1];
+		if (!b) throw new CodedError("content-missing", `${p.role} ${p.digest} has no ${file}`);
+		await this.#store(p, files).catch(() => {});
+		return b;
 	}
 
-	/** Whether a part is here or can be fetched now. */
+	/** Whether a place has the first file of a part now. */
 	async reachable(p: Named): Promise<boolean> {
-		if (p.role !== "image" && await this.has(p)) return true;
-		return this.#get(p.digest, p.files[0]!, { method: "HEAD" }).then(() => true, () => false);
-	}
-
-	/** Keep a part whose bytes the caller has checked. */
-	async put(p: Named, files: [string, ArrayBuffer][]): Promise<void> {
-		for (const [f, b] of files) await this.#keep(p.digest, f, b, f.endsWith(".wasm") ? "application/wasm" : f.endsWith(".js") ? "text/javascript" : "application/octet-stream");
+		return this.#from((place) => this.#get(place, p.digest, p.files[0]!, { method: "HEAD" })).then(() => true, () => false);
 	}
 
 	/** Whether all files of a part (not the image) are kept. */
@@ -129,21 +176,38 @@ export class Content {
 
 	/** Keep a part. The hash is compared first: a file with wrong bytes is not kept, and the caller hears of it. */
 	async keep(p: Named): Promise<void> {
-		if (await this.has(p)) return;
-		const files: [string, ArrayBuffer, string][] = [];
-		for (const f of p.files) {
-			const r = await this.#get(p.digest, f, { cache: "force-cache" });
-			files.push([f, await r.arrayBuffer(), r.headers.get("content-type") ?? "application/octet-stream"]);
-		}
-		if (await partDigest(files.map(([f, b]) => [f, b])) !== p.digest) throw new CodedError("content-damaged", `${p.role} ${p.digest}`);
-		for (const [f, b, type] of files) await this.#keep(p.digest, f, b, type);
+		if (!(await this.has(p))) await this.#store(p, await this.#load(p));
+	}
+
+	/** All files of a part, from one place. */
+	#load(p: Named): Promise<[string, ArrayBuffer][]> {
+		return this.#from(async (place, init) => {
+			const files: [string, ArrayBuffer][] = [];
+			for (const f of p.files) files.push([f, await (await this.#get(place, p.digest, f, { cache: "force-cache", ...init })).arrayBuffer()]);
+			if (await partDigest(files) !== p.digest) throw new CodedError("content-damaged", `${p.role} ${p.digest}`);
+			return files;
+		});
+	}
+	/** The type comes from the name: a mirror can send the right bytes with a type that no browser runs. */
+	async #store(p: Named, files: [string, ArrayBuffer][]): Promise<void> {
+		for (const [f, b] of files) await this.#keep(p.digest, f, b, f.endsWith(".wasm") ? "application/wasm" : f.endsWith(".js") ? "text/javascript" : "application/octet-stream");
+	}
+
+	/** Nothing is removed while `work` runs. */
+	hold<T>(work: () => Promise<T>): Promise<T> {
+		return navigator.locks.request(LOCK, { mode: "shared" }, work) as Promise<T>;
 	}
 
 	/**
-	 * Remove each copy that nobody names: `needed` has the names of all
-	 * releases and parts of all machines and of the page.
+	 * Remove each copy that nobody names. `names` gives the names of all
+	 * releases and parts of all machines and of the page. It is asked when no
+	 * other tab can take a part into use; while one does, nothing is removed.
 	 */
-	async collect(needed: ReadonlySet<Digest>): Promise<Digest[]> {
+	async collect(names: () => Promise<ReadonlySet<Digest>>): Promise<Digest[]> {
+		return await navigator.locks.request(LOCK, { ifAvailable: true }, async (l) => (l ? this.#collect(await names()) : []));
+	}
+
+	async #collect(needed: ReadonlySet<Digest>): Promise<Digest[]> {
 		const gone = new Set<Digest>(), c = await this.#caches.open(CACHE);
 		for (const k of await c.keys()) {
 			const d = digestIn(k.url);

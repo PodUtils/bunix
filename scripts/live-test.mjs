@@ -21,7 +21,7 @@ const RUNS = "document.body.dataset.view === 'problem' || (document.body.dataset
 let bad = 0;
 
 async function visit(browser, profile, name, run) {
-	const ctx = await chromium.launchPersistentContext(profile, { headless: true, viewport: { width: 1000, height: 700 }, ...(/[\\/]/.test(browser) ? { executablePath: browser } : { channel: browser }) });
+	const ctx = await chromium.launchPersistentContext(profile, { headless: true, bypassCSP: true, viewport: { width: 1000, height: 700 }, ...(/[\\/]/.test(browser) ? { executablePath: browser } : { channel: browser }) });
 	const t0 = performance.now(), say = (ok, text) => { console.log(`${ok ? "yes" : "NO "} ${browser} ${ctx.browser()?.version() ?? ""}, ${name}: ${text}`); if (!ok) bad++; };
 	const p = ctx.pages()[0] ?? await ctx.newPage(), log = [];
 	p.on("console", (m) => log.push(m.text()));

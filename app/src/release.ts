@@ -36,6 +36,8 @@ export interface Part {
 	first?: number;
 	/** For a large file: 16 bytes of the SHA-256 of each chunk of 256 KiB, in base64. */
 	chunks?: string;
+	/** The hash of that list. The kept chunks of an image are under this name, so nobody can put other bytes there. */
+	tree?: Digest;
 	/** A word for people, for example web-13.8-0de49e9f. */
 	title?: string;
 }
@@ -111,6 +113,10 @@ export interface Release {
 export const FORMAT = 1;
 const HEX = /^[0-9a-f]{64}$/;
 export const isDigest = (x: unknown): x is Digest => typeof x === "string" && HEX.test(x);
+/** The name of a system. It goes into saved files, so it never gets another meaning. */
+export const isSystemId = (x: unknown): x is string => typeof x === "string" && /^[a-z0-9][a-z0-9.-]{0,63}$/.test(x);
+/** The name of a file in a part. It has no directory in it, in any spelling. */
+export const isFileName = (x: unknown): x is string => typeof x === "string" && /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/.test(x);
 export const contentPath = (d: Digest, file: string): string => `c/${d}/${file}`;
 /** The size is in the name: the same content in other pieces has other addresses. */
 export const pieceName = (i: number, piece: number): string => `${piece / 1024}k-${String(i).padStart(4, "0")}`;
@@ -125,16 +131,21 @@ export function parseRelease(text: string): Release {
 	const r = JSON.parse(text) as Release;
 	const bad = (why: string) => Object.assign(new Error(`the release is not usable: ${why}`), { code: "content-damaged", detail: why });
 	if (r.format !== FORMAT) throw Object.assign(bad(`format ${r.format}`), { code: "protocol" });
-	for (const [d, p] of Object.entries(r.parts)) if (!isDigest(d) || !p.files.length || !(p.bytes > 0)) throw bad(`part ${d}`);
+	for (const [d, p] of Object.entries(r.parts)) if (!isDigest(d) || !p.files.length || !p.files.every(isFileName) || !(p.bytes > 0)) throw bad(`part ${d}`);
 	for (const [name, p] of Object.entries(r.systems)) {
+		if (!isSystemId(name)) throw bad(`the name ${name}`);
 		for (const d of [p.kernel, p.image, p.runtime, ...(p.golden ? [p.golden] : []), ...(p.desktop ? [p.desktop.part] : []), ...p.packs]) if (!r.parts[d]) throw bad(`${name} names ${d}, which is no part`);
 	}
+	for (const { desktop: d } of Object.values(r.systems)) if (d && !r.parts[d.part]!.files.includes(d.module)) throw bad(`no module ${d.module}`);
 	if (!r.systems[r.system]) throw bad(`no system ${r.system}`);
 	return r;
 }
 
 /** All parts that a machine of this system uses. */
 export const partsOf = (p: System): Digest[] => [p.kernel, p.image, p.runtime, ...p.packs, ...(p.golden ? [p.golden] : []), ...(p.desktop ? [p.desktop.part] : [])];
+
+/** The name of the place where the chunks of an image are kept. */
+export const treeOf = (chunks: string): Promise<Digest> => digestOf(base64Bytes(chunks));
 
 /** A part of a release with its name. */
 export interface Named extends Part {
@@ -151,9 +162,9 @@ export function part(r: Release, d: Digest): Named {
  * too: the guest program, the command line, the disks, the desktop.
  */
 export function onImage(next: Release, old: Release, system: string): Release {
-	const n = next.systems[system], o = old.systems[system];
+	const o = old.systems[system], n = next.systems[system] ?? Object.values(next.systems).find((s) => s.guest.cpu === o?.guest.cpu && s.guest.page === o.guest.page);
 	if (!n || !o || n.guest.cpu !== o.guest.cpu || n.guest.page !== o.guest.page) return old;
-	if (n.image === o.image) return next;
+	if (n.image === o.image && next.systems[system]) return next;
 	const merged: System = {
 		...o, kernel: n.kernel, variant: n.variant, runtime: n.runtime, protocol: n.protocol, restoreAbi: n.restoreAbi, packAbi: n.packAbi, golden: null,
 		// The packs of the old image. The page leaves out those that the new kernel cannot use.

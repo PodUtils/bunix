@@ -1,0 +1,70 @@
+# Put the content of a tested site into the release `content`, before it goes
+# public (deploy/content.mjs). The files there are only added: a machine of a
+# user needs the files of its release for as long as it lives.
+name: keep
+run-name: "keep: the site of run ${{ inputs.run }} ${{ inputs.mark }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      mark:
+        description: A text for the title of the run, so that its caller finds it
+        type: string
+        default: ""
+      run:
+        description: The run of site.yml whose site goes public
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: keep
+  cancel-in-progress: false
+
+jobs:
+  keep:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN: ${{ inputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - name: The run is a green site on main
+        run: |
+          commit=$(sh scripts/check-run.sh "$RUN")
+          echo "COMMIT=$commit" >>"$GITHUB_ENV"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: site
+          path: ${{ runner.temp }}
+          run-id: ${{ inputs.run }}
+          github-token: ${{ github.token }}
+      # The sources that the commit of the site names, not those of today.
+      - name: The source of the binary files
+        run: |
+          mkdir -p "$RUNNER_TEMP/then/scripts" "$RUNNER_TEMP/sources"
+          git show "$COMMIT:inputs.lock.json" >"$RUNNER_TEMP/then/inputs.lock.json"
+          cp scripts/inputs.mjs "$RUNNER_TEMP/then/scripts/"
+          names=$(node -p 'Object.keys(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).release.files).filter((n) => n.startsWith("source-") || n === "SOURCES.md").join(" ")' "$RUNNER_TEMP/then/inputs.lock.json")
+          # shellcheck disable=SC2086
+          node "$RUNNER_TEMP/then/scripts/inputs.mjs" get $names
+          cp "$RUNNER_TEMP"/then/.work/inputs/* "$RUNNER_TEMP/sources/"
+      - name: The store
+        run: |
+          gh release view content -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
+            gh release create content -R "$GITHUB_REPOSITORY" --prerelease --title "The content of the public site" --notes-file deploy/CONTENT.md
+          mkdir "$RUNNER_TEMP/site"
+          tar -xf "$RUNNER_TEMP/site.tar" -C "$RUNNER_TEMP/site"
+          node deploy/keep.mjs "$RUNNER_TEMP/site" "$RUNNER_TEMP/sources"

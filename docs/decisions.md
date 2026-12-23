@@ -38,6 +38,8 @@ the superseded ones. A ruling stays in force until a later one replaces it.
 | 2026-12-23 | Address | The site is at `https://bunix.ajam.dev`, a Cloudflare Worker with static files. No credential of Cloudflare is in GitHub. |
 | 2026-12-23 | Other systems | podos gets a BSD kernel later, and users can get Ubuntu, Arch and others. No part may be fixed to Debian or to Linux. |
 | 2026-12-23 | Setup | A slow first visit is fine when all just works and later starts are quick. The first visit is a setup like the installer of a Linux ISO: the user picks a system, packages and features. An upgrade or another system uses the same steps. |
+| 2026-12-23 | Names | Each system has the name `bunix-<image>-<version>-<feature-set-or-edition>`, in release files, the manifest, saved files and on the site. |
+| 2026-12-23 | Design | One modern, elegant and quick design for all pages, with a 3D scene in the style of three.js, and no stereotypes such as neon colours. |
 | 2026-12-23 | Release `testing` | Until the first beta, temporary files are in one prerelease with the tag `testing`. Its files can be replaced. |
 
 ## Calls made without a ruling
@@ -54,6 +56,7 @@ the superseded ones. A ruling stays in force until a later one replaces it.
 | 2026-12-23 | C8 | `inputs.lock.json` is the one place for inputs from outside, and `package-lock.json` for npm packages. |
 | 2026-12-23 | C9 | The page's client of the forward road (`net/src/forward.ts`, `net/src/tokens.ts`) is in `bunix` until podcrates has a client for web pages (`T-011`). The ruling "Relays" gives it to podcrates. |
 | 2026-12-23 | C10 | A change comes to `main` only after the types and the unit tests of all parts passed on the merged tree. A change of the page, the disk or the memory also needs the site and its first user cases. |
+| 2026-12-23 | C11 | The content of each public version stays in the release `content`: files are only added (`deploy/CONTENT.md`). A deployment takes the old versions from there, so it does not depend on one PC. |
 
 ## Superseded
 

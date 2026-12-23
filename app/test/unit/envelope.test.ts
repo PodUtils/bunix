@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: 0BSD
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,11 +13,12 @@ import type { CachedImage } from "../../../mem/src/image.ts";
 import { ALIGN, readEnvelope, saveTo, sectionOf, writeEnvelope, type About } from "../../src/envelope.ts";
 import { describe } from "../../src/image-hash.ts";
 import { imageText } from "../../src/machines.ts";
+import { saveFile } from "../../src/store.ts";
 import { forge, places } from "../forge.ts";
 
 const root = mkdtempSync(join(tmpdir(), "envelope-"));
 const place = (name: string) => (mkdirSync(join(root, name)), nodeFiles(join(root, name)));
-const picture = randomBytes(3_000_000), I = "1".repeat(64), R = "2".repeat(64), M = "a".repeat(32);
+const picture = randomBytes(3_000_000), I = createHash("sha256").update(picture).digest("hex"), R = "2".repeat(64), M = "a".repeat(32);
 const about: About = { saved: 5, machine: { id: M, created: 3, memoryMiB: 768 }, system: "debian", image: I, release: R };
 let disk: SegDisk;
 before(async () => {
@@ -146,17 +147,107 @@ test("the page computes the same facts of an image as the build", async () => {
 	assert.deepEqual(d, { digest: sha(picture).toString("hex"), bytes: picture.length, chunks: Buffer.concat(list).toString("base64"), tree: sha(Buffer.concat(list)).toString("hex") });
 });
 
-test("a save is good only when the drive gives the same bytes back", async () => {
-	const to = (change: (b: Uint8Array<ArrayBuffer>) => void) => {
-		let bytes = new Uint8Array(0);
-		return { getFile: async () => new Blob([bytes]), createWritable: async () => {
-			const parts: Uint8Array[] = [];
-			return { write: async (b: Uint8Array) => void parts.push(b.slice()), abort: async () => {}, close: async () => {
-				bytes = new Uint8Array(Buffer.concat(parts));
-				change(bytes);
-			} };
-		} } as unknown as FileSystemFileHandle;
+function to(change: (b: Uint8Array<ArrayBuffer>) => void | Promise<void>): FileSystemFileHandle {
+	let bytes = new Uint8Array(0);
+	return { getFile: async () => new Blob([bytes]), createWritable: async () => {
+		const parts: Uint8Array[] = [];
+		return { write: async (b: Uint8Array) => void parts.push(b.slice()), abort: async () => {}, close: async () => {
+			bytes = new Uint8Array(Buffer.concat(parts));
+			await change(bytes);
+		} };
+	} } as unknown as FileSystemFileHandle;
+}
+
+test("a whole save rejects a changed image byte beyond the section prefix", async () => {
+	const destination = to(async (bytes) => {
+		const head = await look(bytes), start = head.sections.image!.at;
+		bytes[start + 4096]! ^= 1;
+	});
+	await assert.rejects(saveTo({ to: destination, about, whole: true }, disk, image(true), () => {}), code("content-damaged"));
+});
+
+test("a whole save with damaged source bytes keeps the destination uncommitted", async () => {
+	const source = image(true), read = source.read.bind(source);
+	source.read = async (at, views) => {
+		await read(at, views);
+		if (at === 0) views[0]![4096]! ^= 1;
 	};
+	let closed = false;
+	const destination = to(() => { closed = true; });
+	await assert.rejects(saveTo({ to: destination, about, whole: true }, disk, source, () => {}), code("content-damaged"));
+	assert.equal(closed, false);
+});
+
+test("saving in a selected folder makes a fresh file beside an existing backup", async () => {
+	const old = to(() => {}), fresh = to(() => {});
+	await saveTo({ to: old, about, whole: false }, disk, null, () => {});
+	const before = Buffer.from(await (await old.getFile()).arrayBuffer());
+	const names = new Set<string>(), writes: FileSystemFileHandle[] = [], saved = new Map([["linux.bunix", old]]);
+	const damaged = to(async (bytes) => { bytes[(await look(bytes)).sections.image!.at + 4096]! ^= 1; });
+	const native = Object.getOwnPropertyDescriptor(globalThis, "showSaveFilePicker"), folders = Object.getOwnPropertyDescriptor(globalThis, "showDirectoryPicker");
+	Object.defineProperty(globalThis, "showSaveFilePicker", { configurable: true, value: async () => assert.fail("an overwrite dialog can commit before the page checks the file") });
+	Object.defineProperty(globalThis, "showDirectoryPicker", { configurable: true, value: async () => ({
+		async getFileHandle(name: string, o?: { create?: boolean }) {
+			names.add(name);
+			const existing = saved.get(name);
+			if (existing) return existing;
+			if (!o?.create) throw new DOMException("absent", "NotFoundError");
+			const file = name === "linux-2.bunix" ? fresh : damaged;
+			saved.set(name, file);
+			return file;
+		},
+	}) });
+	try {
+		assert.equal(await saveFile("linux.bunix", async (file) => {
+			writes.push(file);
+			await saveTo({ to: file, about: { ...about, saved: 6 }, whole: false }, disk, null, () => {});
+		}, before.length), "saved");
+		assert.deepEqual(writes, [fresh]);
+		assert.deepEqual([...names], ["linux.bunix", "linux-2.bunix"]);
+		assert.equal((await readEnvelope(await fresh.getFile())).about.saved, 6);
+		const second = Buffer.from(await (await fresh.getFile()).arrayBuffer());
+		await assert.rejects(saveFile("linux.bunix", (file) => saveTo({ to: file, about: { ...about, saved: 7 }, whole: true }, disk, image(true), () => {}), picture.length), code("content-damaged"));
+		assert.ok((await damaged.getFile()).size > 0, "the injected byte changed after the new file was committed");
+		assert.ok(before.equals(Buffer.from(await (await old.getFile()).arrayBuffer())));
+		assert.ok(second.equals(Buffer.from(await (await fresh.getFile()).arrayBuffer())));
+		assert.equal((await readEnvelope(await old.getFile())).about.saved, 5);
+	} finally {
+		if (native) Object.defineProperty(globalThis, "showSaveFilePicker", native);
+		else Reflect.deleteProperty(globalThis, "showSaveFilePicker");
+		if (folders) Object.defineProperty(globalThis, "showDirectoryPicker", folders);
+		else Reflect.deleteProperty(globalThis, "showDirectoryPicker");
+	}
+});
+
+test("a failed second save preserves every byte of the preceding backup", async () => {
+	let damage = false;
+	const destination = to(async (bytes) => {
+		if (damage) bytes[(await look(bytes)).sections.image!.at + 4096]! ^= 1;
+	});
+	const order = { to: destination, about, whole: true };
+	await saveTo(order, disk, image(true), () => {});
+	const before = Buffer.from(await (await destination.getFile()).arrayBuffer());
+	damage = true;
+	await assert.rejects(saveTo({ ...order, about: { ...about, saved: 6 } }, disk, image(true), () => {}));
+	const after = await destination.getFile();
+	assert.equal((await readEnvelope(after)).about.saved, 5, "the preceding recovery point still opens");
+	assert.ok(before.equals(Buffer.from(await after.arrayBuffer())), "all of its bytes survived");
+});
+
+test("a whole save rejects a different valid backup of the same length on readback", async () => {
+	const original = to(() => {});
+	await saveTo({ to: original, about, whole: true }, disk, image(true), () => {});
+	const file = await original.getFile(), head = await readEnvelope(file);
+	assert.equal((await describe(sectionOf(file, head.sections.image!))).digest, about.image);
+	const destination = to(async (bytes) => {
+		assert.equal(bytes.length, file.size);
+		assert.equal((await look(bytes)).about.saved, 6);
+		bytes.set(new Uint8Array(await file.arrayBuffer()));
+	});
+	await assert.rejects(saveTo({ to: destination, about: { ...about, saved: 6 }, whole: true }, disk, image(true), () => {}), code("content-damaged"));
+});
+
+test("a save is good only when the drive gives the same bytes back", async () => {
 	await saveTo({ to: to(() => {}), about, whole: false }, disk, null, () => {});
 	await assert.rejects(saveTo({ to: to((b) => { b[ALIGN + 30_000]! ^= 1; }), about, whole: false }, disk, null, () => {}), /damaged/);
 });

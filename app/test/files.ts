@@ -15,7 +15,8 @@ import { sleep, type Tab } from "./site.ts";
 import { words } from "../src/words.ts";
 
 const ID = "cat /etc/hostname /etc/machine-id 2>/dev/null; true";
-const NO_PICKER = "delete globalThis.showSaveFilePicker; delete globalThis.showOpenFilePicker;";
+/** This browser has no file picker, as Brave: the page then gives a download. */
+const NO_PICKER = "delete globalThis.showSaveFilePicker; delete globalThis.showOpenFilePicker; delete globalThis.showDirectoryPicker;";
 /** A program that only the memory knows. */
 const COUNTER = "nohup sh -c 'i=0; while :; do i=$((i+1)); echo $i >/run/count; sleep 0.1; done' >/dev/null 2>&1 &";
 const counter = async (t: Tab) => Number(await t.must("cat /run/count 2>/dev/null || echo -1"));
@@ -74,6 +75,7 @@ async function saved(x: Bench): Promise<{ t: Tab; small: string; whole: string; 
 /** Another browser of another person. */
 async function elsewhere(x: Bench): Promise<Tab> {
 	await x.b.close();
+	rmSync(x.dir, { recursive: true, force: true });
 	(x as { dir: string }).dir = `${x.dir}-2`;
 	rmSync(x.dir, { recursive: true, force: true });
 	await x.browser();
@@ -84,6 +86,40 @@ async function elsewhere(x: Bench): Promise<Tab> {
 
 const drop = (...files: string[]) => files.forEach((f) => rmSync(f, { force: true }));
 const BAD = words.badFile;
+
+/** Fail only the final directory sync in the import worker. The disk still has room. */
+async function fullDuringImport(x: Bench, t: Tab, file: string, tree: string): Promise<void> {
+	const first = x.s.options.first, path = "/test-image-quota.js", seen = "/test-image-quota-seen";
+	const worker = `/p/${readSite(x.s.dir).site.build}/files-worker.js`;
+	x.s.options.first = (req, res, url) => {
+		if (url === seen) return !!res.writeHead(204).end();
+		if (url !== path) return first?.(req, res, url) ?? false;
+		return !!res.writeHead(200, { "content-type": "text/javascript", "cache-control": "no-store", "cross-origin-embedder-policy": "require-corp" }).end(`
+			import ${JSON.stringify(worker)};
+			const get = FileSystemDirectoryHandle.prototype.getDirectoryHandle;
+			FileSystemDirectoryHandle.prototype.getDirectoryHandle = async function(name, options) {
+				if (this.name === ${JSON.stringify(tree)} && options?.create && name.startsWith("churn-")) {
+					await fetch(${JSON.stringify(seen)});
+					throw new DOMException("full", "QuotaExceededError");
+				}
+				return get.call(this, name, options);
+			};
+		`);
+	};
+	await t.p.evaluate(`globalThis.Worker = class extends Worker {
+		constructor(url, options) { super(options?.name === "files" ? ${JSON.stringify(path)} : url, options); }
+	}`);
+	try {
+		await open(t, file);
+		await wait(async () => x.s.asked.includes(seen) && /space|room|tab/i.test(await said(t)), "the final storage error reaches the page");
+		x.eq(await said(t), words.noRoomFile, "the drive has no room for it");
+		x.eq(await count(t), 0, "the failed import published no machine");
+		x.eq(await places(t), 0, "the failed import removed its unfinished machine");
+	} finally {
+		await t.p.evaluate("globalThis.Worker = Object.getPrototypeOf(globalThis.Worker)");
+		x.s.options.first = first;
+	}
+}
 
 await main({
 	/** Open a file in another browser, and beside a machine that runs. Erase is an act of its own, for one machine. */
@@ -132,6 +168,31 @@ await main({
 		drop(a.small, a.whole);
 	} },
 
+	/** The selected folder gets a new standalone backup even when the user repeats a name. */
+	backups: { async run(x) {
+		const t = await x.first(`globalThis.showDirectoryPicker = async () => (await navigator.storage.getDirectory()).getDirectoryHandle("backup-test", { create: true });`);
+		await t.waitRunning();
+		const store = `(await (await navigator.storage.getDirectory()).getDirectoryHandle("backup-test"))`;
+		const hash = (name: string) => t.p.evaluate(`(async () => {
+			const f = await (await ${store}.getFileHandle(${JSON.stringify(name)})).getFile();
+			return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", await f.arrayBuffer()))).join();
+		})()`);
+		const backup = async (expected: string) => {
+			await t.p.click("#m-save");
+			await t.p.click("#save-small");
+			await t.p.fill("#d-save input[type=text]", "work");
+			await t.p.click("#save-ok");
+			await wait(async () => (await said(t)).startsWith(`${expected} — ${words.saved}`), `verified ${expected}`);
+		};
+		await t.must("echo first >/home/user/m; sync");
+		await backup("work.bunix");
+		const first = await hash("work.bunix");
+		await t.must("echo second >/home/user/m; sync");
+		await backup("work-2.bunix");
+		x.eq(await hash("work.bunix"), first, "the first file is unchanged");
+		x.ok(await hash("work-2.bunix") !== first, "the second file contains a different save");
+	} },
+
 	/** Files with damage and files that lie change nothing, and the machine beside them runs on. */
 	bad: { async run(x) {
 		const { t, small, whole, sum } = await saved(x), all = readFileSync(small), big = readFileSync(whole), file = `${x.dir}-bad.bunix`;
@@ -175,6 +236,8 @@ await main({
 		await open(t, a.small);
 		await wait(async () => (await said(t)).includes(words.missingParts), "the answer to a small file on a site that never had the image");
 		x.eq(await places(t), 0, "machines after that");
+		const original = readSite(now);
+		await fullDuringImport(x, t, a.whole, original.release.parts[original.system.image]!.tree!);
 		await open(t, a.whole);
 		let r = await t.waitRunning();
 		x.eq(r.how, "booted", "it starts from its disk");
@@ -183,6 +246,22 @@ await main({
 		await t.p.reload();
 		await t.waitRunning();
 		x.eq(await t.must("sha256sum </home/user/big"), a.sum, "the file at the next visit");
+
+		// Back up the imported machine while this site still lacks its image.
+		await imageHere(t);
+		const backup = await save(x, t, "whole"), damaged = `${x.dir}-foreign-damaged.bunix`;
+		try {
+			t = await elsewhere(x);
+			const bytes = readFileSync(backup), head = await readEnvelope(new Blob([bytes]));
+			bytes[head.sections.image!.at + 4096]! ^= 1;
+			writeFileSync(damaged, bytes);
+			await open(t, damaged);
+			await wait(async () => (await said(t)) === BAD, "the damaged foreign image is refused");
+			x.eq(await places(t), 0, "the damaged copy created no machine");
+			await open(t, backup);
+			await t.waitRunning();
+			x.eq(await t.must("sha256sum </home/user/big"), a.sum, "the backup restores the user's file in an empty profile");
+		} finally { drop(damaged, backup); }
 
 		// The site lists the old release now, as each publishing does.
 		const old = readSite(now), list = `${other}/releases.json`, was = JSON.parse(readFileSync(list, "utf8")) as Published;

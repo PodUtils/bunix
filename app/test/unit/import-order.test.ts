@@ -57,7 +57,7 @@ function codec(): Codec {
 	return { raw, hash, hashRaw: (length: number, seed: bigint) => hash(raw.subarray(0, length), seed) } as unknown as Codec;
 }
 
-const open = (d: MemoryDir) => ChunkStore.open(d as unknown as FileDir, codec(), { waitMs: 0 });
+const open = (d: MemoryDir, by = "") => ChunkStore.open(d as unknown as FileDir, codec(), { waitMs: 0, by });
 const original = [new Uint8Array(CHUNK).fill(31), Uint8Array.of(41, 42, 43)];
 const image = { sha256: sha(Buffer.concat(original)).toString("hex"), size: CHUNK + 3 };
 const named = { digest: image.sha256, bytes: image.size, chunks: Buffer.concat(original.map(b => sha(b).subarray(0, 16))).toString("base64") } as Named;
@@ -78,7 +78,7 @@ async function importCopy(dir: MemoryDir, input: Uint8Array[], disk: () => Promi
 test("a bad first chunk preserves the preceding image and its bytes across reopen", async () => {
 	const dir = new MemoryDir(), old = await open(dir);
 	try {
-		old.reset({ sha256: "1".repeat(64), size: 3 });
+		await old.reset({ sha256: "1".repeat(64), size: 3 });
 		old.codec.raw.set([8, 9, 10]);
 		assert.ok(old.store(0));
 		old.flush();
@@ -126,6 +126,33 @@ for (const failure of ["last chunk", "index write", "disk import"]) {
 	});
 }
 
+test("a foreign import reports a full drive before copying the disk when the name sync fails", async () => {
+	let full = true;
+	const dir = new class extends MemoryDir {
+		async syncNames() {
+			if (full) throw new DOMException("full", "QuotaExceededError");
+		}
+	}();
+	const events: string[] = [], copy = () => importCopy(dir, original, async () => { events.push("disk"); }, () => { events.push("ready"); });
+	await assert.rejects(copy(), { code: "disk-full" });
+	assert.deepEqual(events, []);
+	full = false;
+	await copy();
+	assert.deepEqual(events, ["disk", "ready"]);
+});
+
+test("an optional image keeps its quota error if the site is later unreachable", async () => {
+	const dir = new class extends MemoryDir {
+		async syncNames() { throw new DOMException("full", "QuotaExceededError"); }
+	}(), store = await open(dir);
+	try {
+		const faults: string[] = [];
+		const complete = await keepImage(new Blob(original), named, store, false, () => {}, (fault: { code: string }) => faults.push(fault.code));
+		assert.equal(complete, false);
+		assert.deepEqual(faults, ["disk-full"]);
+	} finally { store.close(); }
+});
+
 test("the offline availability decision agrees with reading the stored image", async () => {
 	const dir = new MemoryDir();
 	await importCopy(dir, original, async () => {}, () => {});
@@ -138,6 +165,33 @@ test("the offline availability decision agrees with reading the stored image", a
 		assert.equal(readable, false, "fixture must lose data");
 		assert.equal(available, readable, "a disk-only import relies on this answer when offline");
 	} finally { s.close(); }
+});
+
+for (const correct of [true, false]) test(`a whole-file import checks previously stored chunks when their bytes are ${correct ? "right" : "different"}`, async () => {
+	const dir = new MemoryDir(), first = await open(dir);
+	try {
+		await first.reset(image);
+		for (const [c, bytes] of original.entries()) {
+			first.codec.raw.set(bytes);
+			if (!correct) first.codec.raw[0]! ^= 1;
+			assert.equal(first.store(c), true);
+		}
+		assert.equal(first.complete, true);
+	} finally { first.close(); }
+
+	const store = await open(dir, "publisher");
+	try {
+		const file = new Blob(original);
+		assert.equal(await keepImage(file, named, store, true), true);
+	} finally { store.close(); }
+	const again = await open(dir, "publisher");
+	try {
+		assert.equal(holdsAll(again, named), true);
+		for (const [c, bytes] of original.entries()) {
+			assert.equal(again.load(c), true);
+			assert.deepEqual(again.codec.raw.subarray(0, bytes.length), bytes);
+		}
+	} finally { again.close(); }
 });
 
 test("a kept chunk whose data is lost gets the good bytes of the file", async () => {

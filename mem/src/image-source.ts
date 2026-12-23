@@ -5,6 +5,23 @@
 
 import { CodedError } from "./codes.ts";
 
+/** Wait for the result until close or the time limit. Zero means no time limit. */
+export async function untilClosed<T>(p: Promise<T>, signal: AbortSignal, ms: number): Promise<T> {
+	let end!: () => void, t: ReturnType<typeof setTimeout> | undefined;
+	const stop = new Promise<never>((_, no) => {
+		end = () => no(new CodedError("state", "the image is closed"));
+		if (ms) t = setTimeout(() => no(new CodedError("content-offline", `no byte in ${ms} ms`)), ms);
+		signal.addEventListener("abort", end);
+		if (signal.aborted) end();
+	});
+	try {
+		return await Promise.race([p, stop]);
+	} finally {
+		clearTimeout(t);
+		signal.removeEventListener("abort", end);
+	}
+}
+
 /** Where the bytes of an image come from. */
 export interface ImageSource {
 	/** The host gives only whole pieces of this many bytes: each read is for one of them. */

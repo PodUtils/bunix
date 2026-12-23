@@ -4,6 +4,7 @@
 // start without internet, and a spare place helps at once.
 //   node app/test/load.ts [CASE...]     `newer` also needs the variables of build.sh
 
+import { words } from "../src/words.ts";
 import { rmSync } from "node:fs";
 import { otherKernel, readSite, Switch } from "./builds.ts";
 import { main, type Bench } from "./case.ts";
@@ -16,6 +17,8 @@ async function wait(fn: () => Promise<unknown>, what: string, ms = 60_000): Prom
 	}
 }
 const offline = (t: Tab): Promise<string> => t.p.evaluate("document.body.dataset.offline ?? ''");
+/** What the state line adds when the site did not give a part. */
+const WAITS = words.rest("", "", true).slice(words.rest("", "", false).length);
 const line = (t: Tab): Promise<string> => t.p.evaluate("(({ hidden, textContent }) => hidden ? '' : textContent)(document.getElementById('s-rest'))");
 const chunks = (t: Tab): Promise<number[]> => t.p.evaluate("(({ chunks, total }) => [chunks, total])(bunix.session?.machine?.stats?.image ?? { chunks: 0, total: 1 })");
 const about = async (t: Tab): Promise<string> => {
@@ -52,7 +55,7 @@ async function broken(x: Bench): Promise<Tab> {
 	await t.waitRunning();
 	await t.must("echo mine >/home/user/m; sync");
 	await wait(async () => (([have, all]) => have! < all! && have! >= all! - 4)(await chunks(t)), "all other pieces", 120_000);
-	await wait(async () => /The site does not send the rest now/.test(await line(t)), "the state line says what is missing");
+	await wait(async () => (await line(t)).endsWith(WAITS), "the state line says what is missing");
 	x.eq(await offline(t), "not-yet", "the state");
 	x.match(await about(t), /\.$/);
 	x.ok(!/without internet/.test(await about(t)), "no promise of a start without internet");
@@ -68,7 +71,7 @@ async function complete(x: Bench): Promise<void> {
 	await t.waitRunning();
 	await wait(async () => await offline(t) === "ready", "the rest arrives", 90_000);
 	x.eq(await line(t), "", "the state line goes");
-	x.match(await about(t), /It also starts without internet/);
+	x.ok((await about(t)).includes(words.offlineReady), "the page says that it starts without internet");
 	await x.b.close();
 	x.s.down = true;
 	await x.browser();
@@ -134,10 +137,10 @@ await main({
 		x.s.refuse = (path) => path === bad;
 		const t = await x.first();
 		await t.waitView("machine");
-		await wait(async () => /The site does not send the rest now/.test(await line(t)), "all others load");
+		await wait(async () => (await line(t)).endsWith(WAITS), "all others load");
 		const [have, all] = await chunks(t);
 		x.ok(have! >= all! - 4, `${have} of ${all} chunks`);
-		await wait(async () => /The site sends nothing now/.test(await t.p.textContent("body") ?? ""), "the sentence", 40_000);
+		await wait(async () => (await t.p.textContent("body") ?? "").includes(words.silent), "the sentence", 40_000);
 		await sleep(15_000);
 		x.eq(await t.view(), "machine", "it still waits");
 		x.s.refuse = () => false;
@@ -147,24 +150,78 @@ await main({
 		x.eq(await t.p.evaluate("document.getElementById('notice').hidden"), true, "the sentence goes");
 	} },
 
+	/** An online restart repairs a damaged kept kernel before the next offline start. */
+	recovered: { async run(x) {
+		const { system } = readSite(x.s.dir), key = `/c/${system.kernel}/unkernel.wasm`;
+		let t = await x.first();
+		await t.waitRunning();
+		await t.must("echo kept >/home/user/recovered; sync");
+		await wait(async () => await offline(t) === "ready", "the complete first copy", 180_000);
+		await t.p.evaluate(async (key) => {
+			const cache = await caches.open("bunix-parts");
+			await cache.put(new URL(key, location.href), new Response(new Uint8Array(0), { headers: { "content-type": "application/wasm" } }));
+		}, key);
+		const reopen = async (disconnected: boolean) => {
+			await x.b.close();
+			await x.browser();
+			const p = await x.b.ctx.newPage(), cdp = await x.b.ctx.newCDPSession(p);
+			await cdp.send("Network.enable");
+			await cdp.send("Network.clearBrowserCache");
+			await x.b.ctx.setOffline(disconnected);
+			x.s.down = disconnected;
+			t = await x.tab();
+			await t.waitRunning();
+			await wait(async () => await offline(t) === "ready", "offline readiness after restart", 60_000);
+		};
+		await reopen(false);
+		await reopen(true);
+		x.eq(await t.must("cat /home/user/recovered"), "kept", "the machine runs with the repaired kernel");
+	} },
+
+	/** A later visit has the kernel in site storage even after the HTTP cache is cleared. */
+	kept: { async run(x) {
+		const { system } = readSite(x.s.dir), kernel = `/c/${system.kernel}/unkernel.wasm`;
+		const part = `({...bunix.newest.parts["${system.kernel}"], digest:"${system.kernel}"})`;
+		let t = await x.tab();
+		await t.waitView("setup");
+		await t.p.evaluate(`bunix.content.keep(${part})`);
+		await x.b.close();
+		await x.browser();
+		t = await x.tab();
+		await t.waitView("setup");
+		const cdp = await t.p.context().newCDPSession(t.p);
+		await cdp.send("Network.enable");
+		await cdp.send("Network.clearBrowserCache");
+		let asked = 0;
+		const first = x.s.options.first;
+		x.s.options.first = (req, res, path) => {
+			if (path !== kernel) return first?.(req, res, path) ?? false;
+			asked++;
+			return true;
+		};
+		const start = performance.now();
+		const compiled = await Promise.race([t.p.evaluate(`bunix.content.wasm(${part}).then(m => m instanceof WebAssembly.Module)`), sleep(2000).then(() => false)]);
+		x.eq(compiled, true, "the kept kernel compiles within two seconds");
+		x.eq(asked, 0, "the returning visit needs no kernel from the site");
+		x.note(`kept kernel ready in ${Math.round(performance.now() - start)} ms with an empty HTTP cache`);
+	} },
+
 	/** The site takes the request and sends nothing: after 20 s there is a sentence with a button, and it goes when the bytes come. */
 	silent: { async run(x) {
 		const { system } = readSite(x.s.dir), kernel = `/c/${system.kernel}/unkernel.wasm`;
-		const held: (() => void)[] = [], { readFileSync } = await import("node:fs");
 		let silent = true;
-		x.s.options.first = (_, res, path) => {
-			if (path !== kernel || !silent) return false;
-			held.push(() => void res.writeHead(200, { "content-type": "application/wasm", "cross-origin-resource-policy": "same-origin" }).end(readFileSync(`${x.s.dir}${kernel}`)));
-			return true;
-		};
+		x.s.options.first = (_, _res, path) => path === kernel && silent;
 		const t = await x.first(), t0 = Date.now(), hidden = () => t.p.evaluate("document.getElementById('step-silent').hidden") as Promise<boolean>;
 		await sleep(15_000);
 		x.eq(await hidden(), true, "no sentence before 20 s");
 		await wait(async () => !(await hidden()), "the sentence", 15_000);
-		x.match(await t.p.textContent("#step-silent"), /The site sends nothing now.*Try again/s);
+		x.eq(await t.p.evaluate("['step-silent-text', 'step-again'].map((i) => document.getElementById(i).textContent)"), [words.silent, words.tryAgain], "the sentence and the button");
 		x.note(`the sentence after ${Date.now() - t0} ms`);
+		// The current request stays silent. Only a new request can finish.
+		const before = x.s.asked.filter((path) => path === kernel).length;
 		silent = false;
-		for (const f of held) f();
+		await t.p.click("#step-silent button");
+		await wait(async () => x.s.asked.filter((path) => path === kernel).length > before, "Try again sends a new kernel request", 3000);
 		await t.waitRunning();
 	} },
 });

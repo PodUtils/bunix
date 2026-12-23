@@ -15,6 +15,11 @@
 //   node scripts/compare-site.mjs copies NEW_DIR [--count 20]
 //        starts COUNT new machines. Each must run with no failed unit and
 //        have a machine id of its own.
+//   node scripts/compare-site.mjs silent NEW_DIR [URL] [--rounds 3]
+//        in turns on both: all content is on the disk of the user, and at the
+//        next visit the host takes each request for content and never answers.
+//        Exit 1 when the new site is slower to an answered command, by the
+//        same measure as "later", or does not start.
 //   node scripts/compare-site.mjs speed NEW_DIR [URL] [--rounds 3] [--mbit 20] [--rtt 40]
 //        the first visit on a slow line, for information: the time from the
 //        click to the first answered command, and the bytes. It never fails
@@ -34,8 +39,8 @@ import { browser, drop, mirror, newProfile, prompt, root, serve, sleep, TEXT, ty
 const { values: v, positionals: [what, newDir, url = "https://bunix.ajam.dev/"] } = parseArgs({ allowPositionals: true, options: {
 	rounds: { type: "string" }, mbit: { type: "string", default: "20" }, rtt: { type: "string", default: "40" }, count: { type: "string", default: "20" },
 } });
-if (!["later", "speed", "copies"].includes(what) || !newDir || !existsSync(join(newDir, "site.json"))) {
-	console.error("usage: compare-site.mjs later NEW_DIR [URL] [--rounds N] | copies NEW_DIR [--count N] | speed NEW_DIR [URL] [--rounds N] [--mbit N] [--rtt MS]");
+if (!["later", "silent", "speed", "copies"].includes(what) || !newDir || !existsSync(join(newDir, "site.json"))) {
+	console.error("usage: compare-site.mjs later|silent NEW_DIR [URL] [--rounds N] | copies NEW_DIR [--count N] | speed NEW_DIR [URL] [--rounds N] [--mbit N] [--rtt MS]");
 	process.exit(64);
 }
 const median = (a) => a.toSorted((x, y) => x - y)[Math.floor(a.length / 2)];
@@ -99,6 +104,29 @@ async function later() {
 	return kept(fresh) === fresh.length && parked === fresh.length && on(fresh) === fresh.length && !(s(fresh) > s(live) * 1.1 && s(fresh) > s(live) + 0.3);
 }
 
+async function silent() {
+	const [live, fresh] = await inTurns(Number(v.rounds ?? 3), 0, 0, async (server, i) => {
+		const profile = newProfile();
+		try {
+			await user(server, async (p) => {
+				await type(p, `echo kept-$((${i} + 100)) >~/note; sync; echo Z$((7*6))Z`, "/Z42Z/");
+				await sleep(QUIET_MS);
+			}, profile, true);
+			server.silent(/^\/(r\/)?c\/[0-9a-f]{64}\//);
+			return await browser(server, profile, async (p, t0) => {
+				await prompt(p);
+				await type(p, "cat ~/note; echo Y$((7*6))Y", "/Y42Y/");
+				return { s: Number(((performance.now() - t0) / 1000).toFixed(2)), how: await p.evaluate("bunix.session?.how ?? null"), kept: (await p.evaluate(TEXT)).includes(`kept-${i + 100}`) };
+			}).catch((e) => ({ s: 999, how: e.message.split("\n")[0].slice(0, 160), kept: false }));
+		} finally {
+			drop(profile);
+		}
+	});
+	const s = (r) => median(r.map((x) => x.s)), kept = (r) => r.filter((x) => x.kept).length;
+	console.log(`compare-site: next visit with a silent host, address to an answered command: live ${s(live)} s (file kept ${kept(live)} of ${live.length}), new ${s(fresh)} s (file kept ${kept(fresh)} of ${fresh.length})`);
+	return kept(fresh) >= kept(live) && !(s(fresh) > s(live) * 1.1 && s(fresh) > s(live) + 0.3);
+}
+
 async function copies() {
 	const server = await serve(resolve(newDir), 0, 0), ids = new Set();
 	let bad = 0;
@@ -123,7 +151,7 @@ async function copies() {
 }
 
 try {
-	process.exit(await ({ later, speed, copies })[what]() ? 0 : 1);
+	process.exit(await ({ later, silent, speed, copies })[what]() ? 0 : 1);
 } catch (e) {
 	console.error(`compare-site: ${e.stack}`);
 	process.exit(2);

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: 0BSD
-// Setup as the page sees it: it opens the wizard, makes the machine from the
-// recipe, runs the installation, goes on with one that was cut, and hands
-// the finished machine to the page.
+// Setup opens the wizard, makes or resumes a machine, and hands the finished
+// Linux to the page.
 
 import { newId } from "../../../disk/src/machine.ts";
 import { persistDisks } from "../../../disk/src/place.ts";
@@ -39,16 +38,12 @@ interface Nav {
 	wakeLock?: { request(k: "screen"): Promise<{ release(): Promise<void> }> };
 }
 const nav = navigator as unknown as Nav;
-
-/** The lock of a tab that makes a new setup. */
 const MAKING = "bunix-new-setup";
 
-/** How much of a release is in this browser already. What nobody can look at now, because a machine uses it, counts as missing. */
 async function partsHere(r: Release, content: Content, makeLoader: () => Worker): Promise<Map<Digest, number>> {
 	const out = new Map<Digest, number>(), all = Object.keys(r.parts).map((d) => part(r, d)), image = (p: Named) => p.role === "image" || p.role === "layer";
 	for (const p of all.filter((x) => !image(x))) if (await content.has(p).catch(() => false)) out.set(p.digest, p.bytes);
 	const runtime = all.find((p) => p.role === "runtime");
-	// Without the runtime nothing of the release was ever used here.
 	if (!runtime || !out.has(runtime.digest)) return out;
 	const codec = await content.bytes(runtime, "codec.wasm");
 	for (const p of all.filter(image)) out.set(p.digest, await imageHere(p, codec, makeLoader).catch(() => 0));
@@ -57,17 +52,12 @@ async function partsHere(r: Release, content: Content, makeLoader: () => Worker)
 
 export class Setup {
 	readonly app: App;
-	/** Told of each count of bytes. For the tests. */
 	onBytes: (done: number) => void = () => {};
-	/** Each line that Linux writes in a setup. The page itself keeps only the last ones. */
 	onLine: (line: string) => void = () => {};
-	/** Setup has the page and the machine: the page shows neither. */
 	busy = false;
-	/** The features whose test has run and passed in this visit. The build looks at it (make-features.ts). */
 	readonly tested = new Set<string>();
 	#stop: AbortController | null = null;
 	#work: SetupWork | null = null;
-	/** The end of the present run, also of one that was stopped. */
 	#ended: Promise<void> = Promise.resolve();
 	#rate: number | null = null;
 	readonly #loader = () => new Worker(new URL("load-worker.js", this.app.base), { type: "module", name: "load" });
@@ -85,12 +75,10 @@ export class Setup {
 		};
 	}
 
-	/** Show the wizard. */
 	async open(release: Release, warnings: Problem[], free: number | null, another = false): Promise<void> {
 		const pc = await this.#pc(warnings, free), draft = parseRecipe(getNote("setup"), pc.settings), { content } = this.app;
 		pc.here = await partsHere(release, content, this.#loader);
 		pc.another = another;
-		// Without a way to the servers of the packages, only what is in the release can be offered.
 		const w = new Wizard(el("setup"), this.app.hasRelay || this.app.hasMirror ? release : withoutLine(release), pc, {
 			install: async (x, quick) => {
 				const no = await this.install(release, x, quick, () => w.close(), another);
@@ -106,7 +94,6 @@ export class Setup {
 		w.measured(this.#rate);
 	}
 
-	/** Start the chosen recipe. A refusal before creation leaves the wizard open. */
 	async install(release: Release, recipe: Recipe, quick = false, begins: () => void = () => {}, another = false): Promise<string | null> {
 		const { app } = this;
 		if (this.busy) return null;
@@ -129,7 +116,6 @@ export class Setup {
 				return made;
 			}
 			begins();
-			// A reload should open the machine that this page just made.
 			if (another) history.replaceState(null, "", `?m=${made.record.id}`);
 			setNote("setup", null);
 			if (made.mine) await this.#run(run, made.record);
@@ -144,7 +130,6 @@ export class Setup {
 		return null;
 	}
 
-	/** Hold the claim while writing the recipe and its release. */
 	async #make(release: Release, recipe: Recipe, quick: boolean, stop: AbortSignal): Promise<MachineRecord> {
 		const { app } = this, id = newId(), p = release.systems[recipe.system]!, { settings: s } = recipe, usual = memorySizes(p, recipe.features.includes("desktop"), null).usual;
 		void persistDisks().catch(() => {});
@@ -169,7 +154,6 @@ export class Setup {
 		}
 	}
 
-	/** Go on with a setup that was cut. The page has its claim, and this record is the one of now. */
 	async resume(record: MachineRecord): Promise<void> {
 		const run = this.#begin();
 		await this.#run(run, record).catch((e) => {
@@ -178,13 +162,11 @@ export class Setup {
 		});
 	}
 
-	/** From now on the page and the machine belong to setup, and leave() can stop it: also while it still waits for its first file. */
 	#begin(): AbortController {
 		this.busy = true;
 		return this.#stop = new AbortController();
 	}
 
-	/** The plan is the release that this setup began with. A power cut can take its file: then the site has it under its hash. */
 	#run(run: AbortController, record: MachineRecord): Promise<void> {
 		const { machines, content } = this.app;
 		return this.#ended = untilStop(run.signal, machines.startWith(record.id, (d) => content.release(d))).then((has) => {
@@ -234,41 +216,39 @@ export class Setup {
 
 	#view(page: Progress, stop: AbortSignal): View {
 		return {
-			state: (s) => page.state(s), bytes: (done, all, rate) => (this.onBytes(done), page.bytes(done, all, rate)), feature: (id, n, all) => page.feature(id, n, all), total: (p, left) => page.total(p, left),
-			log: (l) => this.app.note(l), ...asking((x) => page.trouble(x), (l) => page.line(l), stop),
+			state: (s) => page.state(s), bytes: (done, all, rate) => (this.onBytes(done), page.bytes(done, all, rate)),
+			feature: (id, n, all) => page.feature(id, n, all), item: (state, value, n, all) => page.item(state, value, n, all),
+			total: (p, left) => page.total(p, left), log: (l) => this.app.note(l), ...asking((x) => page.trouble(x), (l) => page.line(l), stop),
 		};
 	}
 
-	/** Another tab wants the machine, or this page ends the setup. What is written stays. `lose`: also when Linux cannot be saved. */
 	async leave(lose = false): Promise<void> {
 		const { session } = this.app, work = this.#work;
 		this.#stop?.abort(stopped());
 		if (work) await work.end();
-		// Setup is at its end, and Linux waits for the last click.
 		else await session?.leave(lose);
 		await this.#ended.catch(() => {});
 		this.busy = false;
 	}
 
-	/** Another tab took the machine by force. */
 	lost(): void {
 		this.#stop?.abort(stopped());
 		void this.#work?.end();
 		this.busy = false;
 	}
 
-	/** The user does not want this Linux. `run`: the setup whose button it was. */
 	async #drop(run: AbortController, id: string): Promise<void> {
 		const t = text.progress, { app } = this, { claim } = app;
 		if (!(await ask(t.stopTitle, t.stopText, t.stopYes, true))) return;
 		if (this.#stop !== run || run.signal.aborted || !claim?.held || app.claim !== claim || !this.#work) return;
 		await this.leave();
-		const remove = async () => {
-			if (!await claim.alone(() => app.removeMachine(id, { setup: true }))) throw new CodedError("disk-in-use", "another tab has the files open");
-		};
+		let deleted = false;
 		while (claim.held && app.claim === claim) {
 			try {
-				await (app.busy = remove());
+				await (app.busy = claim.alone(() => app.removeMachine(id, { setup: true })).then((did) => {
+					if (!did) throw new CodedError("disk-in-use", "another tab has the files open");
+				}));
+				deleted = true;
 				break;
 			} catch (e) {
 				const { code } = faultOf(e);
@@ -281,6 +261,7 @@ export class Setup {
 		if (app.claim !== claim || !claim.held) return;
 		claim.release();
 		app.claim = app.record = null;
-		location.reload();
+		if (deleted) location.assign(app.page);
+		else location.reload();
 	}
 }

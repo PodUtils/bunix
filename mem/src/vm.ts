@@ -14,6 +14,7 @@ import { DistroDisk } from "unkernel-sdk/core/distro.ts";
 import { spawnCpu, whyNoCpus } from "./cpus.ts";
 import { openDataDisk } from "unkernel-sdk/web/disk.ts";
 import { GuestAgent, type GuestMem } from "./agent.ts";
+import { CHUNK } from "./chunkstore.ts";
 import { Codec } from "./codec.ts";
 import { opfsDir, openWait } from "./files.ts";
 import { snapshotMatches, type SnapMeta } from "./guard.ts";
@@ -165,6 +166,8 @@ export class Vm {
 		]);
 		const link = port ? new GuestLink(port, unhex(cfg.mac ?? "52:54:00:12:34:56")) : null;
 		const distro = image ? await DistroDisk.open(imageDisk(image), { name: cfg.image!.url, log }) : undefined;
+		// The image names the part that a boot reads. Fetch it at once, not read by read.
+		if (image && distro?.info.prefetch) void image.fetchRange(0, Math.min(image.store.chunks, Math.ceil(distro.info.prefetch / CHUNK)));
 		const cpus = cfg.boot.cpus ?? 1;
 		// The order of the disks is the order in which createKernel attaches them.
 		const disks = [...(distro ? [distro] : []), ...(data ? [data] : [])];

@@ -1,0 +1,192 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: 0BSD
+"""Small programs for faults that a random program finds too seldom.
+usage: cases.py HARNESS DIR [NAME...]
+Each one runs as a pack in lockstep with the reference interpreter, with the
+test runtime and the normal one. LLVM and UNKERNEL as for aot.py and run.mjs."""
+
+import os
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from asm import Asm, elf                    # noqa: E402
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+AOT = os.path.join(HERE, "..")
+TEXT, RW = 0x400000, 0x500000
+EQ, CS = 0, 2
+RET, SVC = 0xd65f03c0, 0xd4000001
+
+
+def program(main, body):
+    a = Asm(TEXT)
+    a.at("_start")
+    main(a)
+    a.movz(0, 0)
+    a.movz(8, 93)
+    a.w(SVC)
+    body(a)
+    return elf(TEXT, [(TEXT, a.bytes(), 5, 0), (RW, bytes(range(256)) * 32, 6, 0)])
+
+
+def cset(a, d, cond):
+    a.w(0x9a9f07e0 | (cond ^ 1) << 12 | d)
+
+
+def cmp(a, n, m):
+    a.w(0xeb00001f | m << 16 | n << 5)
+
+
+def call(a, f, *args):
+    for r, v in enumerate(args):
+        a.movz(r, v)
+    a.bl(f)
+    a.movz(8, 172)
+    a.w(SVC)                                # the harness compares here
+
+
+def bytes_loop(word):
+    """x1 times one byte at x0, which goes up."""
+    def body(a):
+        a.at("f")
+        top = a.label()
+        a.w(word)
+        a.w(0x8b030042)                     # ADD x2, x2, x3
+        a.subi(1, 1, 1)
+        a.cbnz(1, top)
+        a.w(RET)
+    return body
+
+
+def far(word, first):
+    """An address with bit 52 set is no page of a user: it must be a fault,
+    in the first turn of the loop or after a good call."""
+    def main(a):
+        if first:
+            a.const(0, RW)
+            a.movz(1, 5000)
+            a.bl("f")
+        a.movz(0, 16, 3)
+        a.addi(0, 0, 64)
+        a.movz(1, 100)
+        a.bl("f")
+    return program(main, bytes_loop(word))
+
+
+def copy(back):
+    """A loop that reads a page, then writes at the address with bit 52."""
+    def main(a):
+        a.const(0, RW)
+        a.movz(1, 64)
+        a.movz(4, 0)
+        a.bl("f")
+        a.const(0, RW)
+        a.movz(1, 64)
+        a.movz(4, 16, 3)
+        a.bl("f")
+
+    def body(a):
+        a.at("f")
+        top = a.label()
+        a.w(0x38401403)                     # LDRB w3, [x0], #1
+        skip = a.new()
+        a.cbz(4, skip, False, True)
+        a.mov(0, 4)
+        a.w(0x38001403)                     # STRB w3, [x0], #1
+        a.at(skip)
+        a.subi(1, 1, 1)
+        a.cbnz(1, top)
+        a.w(RET)
+    return program(main, body)
+
+
+def flags_join():
+    """Two ways to one CSET: a TST without a flag before it, and a CMP after
+    a call."""
+    def main(a):
+        for x in ((0, 5, 5), (1, 5, 5), (0, 4, 3), (1, 3, 4), (0, 0, 0)):
+            call(a, "f", *x)
+
+    def body(a):
+        a.at("f")
+        a.w(0xa9bf7bfd)                     # STP x29, x30, [sp, #-16]!
+        test, join = a.new(), a.new()
+        a.cbz(0, test, False, True)
+        a.bl("g")
+        cmp(a, 1, 2)
+        a.b(join)
+        a.at(test)
+        a.w(0xea02003f)                     # TST x1, x2
+        a.at(join)
+        cset(a, 3, CS)
+        cset(a, 4, EQ)
+        a.w(0xa8c17bfd)                     # LDP x29, x30, [sp], #16
+        a.w(RET)
+        a.at("g")
+        a.w(RET)
+    return program(main, body)
+
+
+def flags_read(word):
+    """A helper reads the flags of a CMP, and the next block reads them again."""
+    def main(a):
+        for x in ((1, 5, 5), (0, 5, 5), (1, 5, 4), (1, 4, 5), (0, 4, 5)):
+            call(a, "f", *x)
+
+    def body(a):
+        a.at("f")
+        other, join = a.new(), a.new()
+        a.cbz(0, other, False, True)
+        cmp(a, 1, 2)
+        a.w(word)
+        a.b(join)
+        a.at(other)
+        cmp(a, 2, 1)
+        a.at(join)
+        cset(a, 3, CS)
+        cset(a, 4, EQ)
+        a.w(RET)
+    return program(main, body)
+
+
+LDRB, STRB = 0x38401403, 0x38001403
+CASES = {
+    "far-load": lambda: far(LDRB, False), "far-store": lambda: far(STRB, False),
+    "far-load-again": lambda: far(LDRB, True), "far-store-again": lambda: far(STRB, True),
+    "far-copy": lambda: copy(False),
+    "flags-join": flags_join,
+    "flags-fcsel": lambda: flags_read(0x1e620c20),          # FCSEL d0, d1, d2, eq
+    "flags-mrs": lambda: flags_read(0xd53b4205),            # MRS x5, nzcv
+}
+
+
+def sh(*a):
+    return subprocess.run(a, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+
+
+def main():
+    harness, d, *names = sys.argv[1:]
+    os.makedirs(d, exist_ok=True)
+    node, bad = ("node", "--experimental-wasm-branch-hinting", os.path.join(AOT, "run.mjs")), 0
+    for name in names or CASES:
+        g = os.path.join(d, name)
+        with open(g, "wb") as f:
+            f.write(CASES[name]())
+        for kind in ("--test", ""):
+            p = f"{g}.pack{kind}"
+            r = sh(sys.executable, os.path.join(AOT, "aot.py"), *kind.split(), "-j1", "-o", p, g)
+            if r.returncode:
+                raise RuntimeError(r.stdout[-2000:])
+            for seed in ("1", "2", "3"):
+                r = sh("timeout", "60", *node, "--pack", p, "--lockstep", seed, harness, g)
+                same = " instructions, identical" in r.stdout
+                bad += not same
+                print(f"{name} {kind or 'normal'} {seed}: {'same' if same else 'DIFFERENT'}")
+                if not same or os.environ.get("SHOW"):
+                    print("    " + "\n    ".join(r.stdout.splitlines()[:8])[:1500])
+    return bad > 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

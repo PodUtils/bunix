@@ -129,7 +129,7 @@ export class Session extends EventTarget {
 	}
 	/** The user has work here that only the memory of the guest has. */
 	get unsaved(): boolean {
-		return this.typed && ["running", "saving"].includes(this.state) && this.system.abilities.includes("save") && !this.machine?.stats?.fresh;
+		return this.typed && ["running", "saving"].includes(this.state) && this.system.abilities.includes("save") && (this.#saver.unsavedInput || this.machine?.state !== "parked");
 	}
 
 	setRelay(relay: string[]): void {

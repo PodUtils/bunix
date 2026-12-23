@@ -7,5 +7,5 @@ gzip	cat /usr/bin/bash /usr/bin/ls | gzip -6 | gzip -d | sha256sum
 pystart	for i in 1 2 3 4 5; do python3 -c 'import json, re, os; print(json.dumps({"a": [1, 2, 3]}), bool(re.match("a+b", "aaab")))'; done
 pyloop	python3 -c '\nd = {}\nfor i in range(150000):\n    d[i % 1000] = d.get(i % 1000, 0) + i * i % 7\nprint(sum(d.values()), "-".join(str(d[k]) for k in range(20)))'
 perl	perl -e 'my %h; for my $i (1..150000) { $h{$i % 97} .= chr(65 + $i % 26) if $i % 3 } my $s = join ",", map { length $h{$_} } sort { $a <=> $b } keys %h; print "$s\n"; my $n = 0; $n++ while $h{5} =~ /[AEIOU]./g; print "$n\n"'
-pkg	dpkg -l | wc -l; dpkg -S /bin/ls /usr/bin/bash; apt-cache stats 2>/dev/null | head -3
-units	systemctl list-units --all --no-legend --plain | awk '{print $1}' | grep -c service; systemctl cat systemd-journald | sha256sum; journalctl -b --no-pager -o cat | wc -l > /dev/null; systemd-analyze verify /usr/lib/systemd/system/systemd-journald.service; echo $?
+pkg	dpkg -l | wc -l; dpkg -S /usr/bin/bash; apt-cache stats 2>/dev/null | sed -n 1,3p
+units	systemctl list-units --all --no-legend --plain | awk '{print $1}' | grep -c service; systemctl cat systemd-journald | sha256sum; journalctl -b --no-pager -o cat | wc -l > /dev/null; systemd-analyze verify --man=no /usr/lib/systemd/system/systemd-journald.service && echo good

@@ -21,8 +21,9 @@ def main():
     a = p.parse_args()
     prof = Profile(a.profile)
     total, seen, rows, done = sum(sum(v.values()) for v in prof.counts.values()), set(), [], set()
-    for d, _, files in os.walk(a.dir):
-        for f in files:
+    for d, dirs, files in os.walk(a.dir):
+        dirs.sort()
+        for f in sorted(files):
             path = os.path.join(d, f)
             if os.path.islink(path) or not os.path.isfile(path):
                 continue
@@ -42,6 +43,8 @@ def main():
     for n, path, pages in sorted(rows, key=lambda r: (-r[0], r[1])):
         # ls, dir and vdir are three files with one code.
         if n >= a.min and pages - have:
+            if any(c in path for c in "\t\r\n"):
+                sys.exit(f"a name that a table cannot have: {path!r}")
             print(f"{n:.3f}\t{path}")
             have |= pages
     left = sum(sum(v.values()) for h, v in prof.counts.items() if h not in seen)

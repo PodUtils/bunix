@@ -8,8 +8,7 @@
 //   machines/ID/release.json    the release that it starts with
 //   machines/ID/previous.json   the one before, until the new one has reached a prompt
 //   machines/ID/disks/          disk/
-//   machines/ID/ram/            the saved memory (mem/)
-//   machines/ID/screen
+//   machines/ID/ram/            the saved memory, with the text of the terminal (mem/)
 //
 // The files are beside the disks, in their storage bucket (disk/, place.ts). A machine is there when
 // its record says "ready". A directory without such a record is work that was
@@ -192,13 +191,6 @@ export class Machines {
 		const out: MachineRecord = { ...r, release: r.previous, previous: null, refused: r.release };
 		await this.save(out);
 		return out;
-	}
-
-	async screen(id: MachineId): Promise<string> {
-		return await this.#read(id, "screen") ?? "";
-	}
-	async keepScreen(id: MachineId, text: string): Promise<void> {
-		await this.#write(id, "screen", text);
 	}
 
 	/** Delete a machine. The record goes first: from then on it is not there. */

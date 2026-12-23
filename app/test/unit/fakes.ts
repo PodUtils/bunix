@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: 0BSD
 // Stand-ins for the browser, so that the parts of the page run in Node.
 
+import { PROTOCOL } from "../../../mem/src/protocol.ts";
 import type { Host } from "../../src/host.ts";
 import { contentPath, digestOf, type Digest, type GuestAgent, type Release, type Role, type System } from "../../src/release.ts";
 
@@ -126,7 +127,7 @@ export async function release(words: Partial<Record<Role | "pack2", string>> = {
 		title: "Test", family: "linux", guest: { cpu: "aarch64", page: 4096 }, kernel: await add("kernel", w.kernel, "unkernel.wasm"), variant: { width: 32, smp: false },
 		image: await add("image", w.image, "1024k-0000"), golden: w.golden ? await add("golden", w.golden, "1024k-0000") : null,
 		packs: [await add("pack", w.pack, "a.wasm", "abi"), ...(w.pack2 ? [await add("pack", w.pack2, "b.wasm", "abi")] : [])],
-		runtime: await add("runtime", w.runtime, "codec.wasm"), protocol: 1, restoreAbi: "r1", packAbi: "abi", disks: ["base", "changes"], abilities: ["save", "save-stopped", "memory"],
+		runtime: await add("runtime", w.runtime, "codec.wasm"), protocol: PROTOCOL, restoreAbi: "r1", packAbi: "abi", disks: ["base", "changes"], abilities: ["save", "save-stopped", "memory"],
 		agent: AGENT, cmdline: "", cpus: 1, memoryMiB: 384, diskGiB: 32, firstBytes: 1,
 	};
 	change(system);

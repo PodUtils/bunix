@@ -17,7 +17,7 @@ import { pageHost } from "./host.ts";
 import { isId, lockName, Machines, type MachineRecord } from "./machines.ts";
 import { Menu } from "./menu.ts";
 import type { NetReport } from "./net-worker.ts";
-import { part, type Release } from "./release.ts";
+import { base64Bytes, part, type Release } from "./release.ts";
 import { Session, type SessionOptions } from "./session.ts";
 import { loadSite, type Config, type Site } from "./site.ts";
 import { Status } from "./status.ts";
@@ -186,7 +186,7 @@ export class App {
 		if (!release) return this.fail({ code: "content-missing", detail: `machine ${record.id} has no release` });
 		const s = this.session = new Session({
 			host: pageHost(), machines: this.machines, content: this.content, record, release, newest: this.newest, fresh, config: this.config,
-			page: this.page, base: this.base, relay: this.relay, open: (o) => Machine.open(o), machine: this.hooks.machine, extra: this.hooks.extra, ...this.hooks.session,
+			page: this.page, base: this.base, relay: this.relay, open: (o) => Machine.open(o), pageState: () => this.screen?.save() ?? "", machine: this.hooks.machine, extra: this.hooks.extra, ...this.hooks.session,
 		});
 		this.#listen(s);
 		await s.start();
@@ -249,9 +249,7 @@ export class App {
 		on<NetReport>("net", (r) => this.#net(r));
 		on<string>("state", (x) => this.#state(s, x));
 		on<MachineRecord>("proven", (r) => void this.#settle(s, r));
-		on<(p: Promise<unknown>) => void>("save", (add) => add(this.machines.keepScreen(s.record.id, this.screen?.save() ?? "")));
 		on<Code>("off", (code) => {
-			void this.machines.keepScreen(s.record.id, "").catch(() => {});
 			this.screen?.clear();
 			if (code === "guest-ended") return this.menu.off(words.off);
 			notice("again", code === "guest-fault" ? words.fault : words.restart);
@@ -260,12 +258,16 @@ export class App {
 		on<Fault>("fail", (f) => this.fail(f));
 	}
 
-	async #ready(s: Session): Promise<void> {
+	#ready(s: Session): void {
 		const t = this.#terminal();
 		this.desktop.reset();
 		show("machine");
 		t.fit();
-		if (s.how === "resumed") t.write(await this.machines.screen(s.record.id).catch(() => ""));
+		const { page } = s.machine?.report ?? {};
+		if (s.how === "resumed" && page) {
+			t.write(page.text);
+			t.write(base64Bytes(page.tail));
+		}
 		s.machine?.resize(t.size.cols, t.size.rows);
 		t.focus();
 		this.menu.watch(s);
@@ -298,7 +300,7 @@ export class App {
 
 	fail(f: Fault): void {
 		this.note(`${f.code}: ${f.detail}`);
-		el("problem-erase").hidden = !["disk-damaged", "disk-other", "disk-none"].includes(f.code);
+		el("problem-erase").hidden = !["disk-damaged", "disk-other", "disk-none", "release-old"].includes(f.code);
 		showProblems(words.failed, [{ id: f.code, stops: true, text: say(f.code, navigator.onLine), steps: [] }, ...this.#warnings.filter((w) => w.id === "low")], this.log.join("\n"));
 	}
 }
@@ -313,6 +315,15 @@ el("cover").onclick = () => {
 	app.screen?.focus();
 };
 el("again").onclick = () => (app.claim && app.record?.state === "ready" ? void app.start() : location.reload());
+// The tab closes, or the page loads again. The machine is saved here, and the next visit goes on at this moment. A
+// browser waits about 1 s for the first event and 0.5 s for the second one.
+addEventListener("beforeunload", () => {
+	const s = app.session;
+	if (s?.saveNow(900) === undefined) return;
+	// Another tab of the window asked a question, and the user stays.
+	setTimeout(() => s.machine?.goOn(), 1500);
+});
+addEventListener("pagehide", () => app.session?.saveNow(450));
 app.load().catch((e: Error) => {
 	app.note(e.stack ?? String(e));
 	app.fail(faultOf(e));

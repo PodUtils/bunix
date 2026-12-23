@@ -20,7 +20,7 @@ import { loadKernelModule } from "unkernel-sdk/core/load.ts";
 import { decide, DEFAULT_POLICY, type PolicyOptions } from "./policy.ts";
 import { asError, CodedError, type Fault } from "./codes.ts";
 import { PROTOCOL } from "./protocol.ts";
-import type { FromVm, Program, ToVm } from "./serve-vm.ts";
+import type { FromVm, PageNote, Program, ToVm } from "./serve-vm.ts";
 import type { BootReport, FreezeReport, VmConfig, VmStats } from "./vm.ts";
 
 export type State = "off" | "starting" | "running" | "freezing" | "frozen" | "suspended";
@@ -44,6 +44,8 @@ export interface MachineOptions extends Omit<VmConfig, "module" | "codec"> {
 	vmWorker?: string;
 	/** Called with the machine before it starts, to listen to its first events. */
 	onCreate?: (m: Machine) => void;
+	/** A text of the page that each save keeps, for example what is on its terminal. BootReport.page has it after a resume. */
+	pageState?: () => string;
 	/** Whether the user sees the machine. Default: the document, or always where there is none. */
 	view?: View;
 	/** Makes the workers. Default: new Worker(). */
@@ -103,6 +105,8 @@ export class Machine extends EventTarget {
 	#cfg: VmConfig;
 	#opts: MachineOptions;
 	#worker: Worker | null = null;
+	/** Bytes of the console that came from this worker. */
+	#seen = 0;
 	#net: Worker | null = null;
 	#calls = new Map<number, { resolve: (v: never) => void; reject: (e: Error) => void }>();
 	#id = 0;
@@ -190,6 +194,7 @@ export class Machine extends EventTarget {
 		for (;;) {
 			const w = this.#make(this.#opts.vmWorker ?? "vm-worker.js", "kernel");
 			this.#worker = w;
+			this.#seen = 0;
 			let port: MessagePort | null = null;
 			if (this.#net) {
 				const c = new MessageChannel();
@@ -235,7 +240,9 @@ export class Machine extends EventTarget {
 
 	#onMessage(w: Worker, m: FromVm): void {
 		switch (m.t) {
-			case "out": return this.#emit("output", m.data);
+			case "out":
+				this.#seen += m.data.length;
+				return this.#emit("output", m.data);
 			case "log": return this.#emit("log", m.msg);
 			case "note": return this.#emit("note", m.note);
 			case "reply": {
@@ -316,7 +323,7 @@ export class Machine extends EventTarget {
 		if (this.state !== "running") throw new CodedError("state", this.state);
 		this.#set("freezing");
 		try {
-			const r = await this.#call<FreezeReport>("freeze", o);
+			const r = await this.#call<FreezeReport>("freeze", { ...o, page: this.#page() });
 			this.#set("frozen");
 			return r;
 		} catch (e) {
@@ -325,6 +332,37 @@ export class Machine extends EventTarget {
 			this.#flushInput();
 			throw e;
 		}
+	}
+
+	#page(): PageNote {
+		return { text: this.#opts.pageState?.() ?? "", seen: this.#seen };
+	}
+
+	/** The answer to the save at the end of the page. */
+	#last: Int32Array | null = null;
+
+	/**
+	 * The page ends: save the machine before this returns. It holds the thread
+	 * for `ms` at most, because a page that ends can wait in no other way. A
+	 * second call waits longer for the same save. False: it is not complete.
+	 * After it the guest stands still, until goOn().
+	 */
+	saveNow(ms: number): boolean {
+		if (!this.#last) {
+			if (!this.#worker || !["running", "freezing", "frozen"].includes(this.state) || !globalThis.crossOriginIsolated) return false;
+			this.#last = new Int32Array(new SharedArrayBuffer(4));
+			this.#worker.postMessage({ t: "save-now", done: this.#last, page: this.#page() } satisfies ToVm);
+		}
+		const done = this.#last;
+		for (const end = performance.now() + ms; !Atomics.load(done, 0) && performance.now() < end;);
+		return Atomics.load(done, 0) === 1;
+	}
+
+	/** The page did not end after all. */
+	goOn(): void {
+		if (!this.#last) return;
+		this.#last = null;
+		this.#worker?.postMessage({ t: "go-on" } satisfies ToVm);
 	}
 
 	/** Give the RAM of a frozen machine back: frozen -> suspended. */

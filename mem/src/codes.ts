@@ -17,7 +17,7 @@ export const CODES = [
 	// The disk.
 	"disk-in-use", "disk-none", "disk-damaged", "disk-unsupported", "disk-other", "disk-full", "disk-failed",
 	// The machine.
-	"no-memory", "guest-ended", "guest-fault", "guest-refused", "guest-silent", "fewer-cpus", "worker-failed", "protocol", "state",
+	"no-memory", "guest-ended", "guest-fault", "guest-refused", "guest-silent", "fewer-cpus", "worker-failed", "protocol", "release-old", "state",
 	"unknown",
 ] as const;
 export type Code = (typeof CODES)[number];

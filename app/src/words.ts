@@ -82,6 +82,7 @@ const EN = {
 		"guest-fault": "Linux stopped each time it started.",
 		"guest-silent": "Linux did not answer after its start.",
 		"guest-refused": "Linux could not get ready for this.",
+		"release-old": "This Linux was made with an older test version of this site, and this version cannot open it. You can erase it and start with a new Linux.",
 		"protocol": "This Linux needs another version of this page. Load the page again.",
 		"worker-failed": "The browser did not start a part of this page. Load the page again.",
 		"task-stopped": "A program in Linux is stopped, so Linux cannot be saved now.",

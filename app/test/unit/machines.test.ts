@@ -11,8 +11,6 @@ test("two machines share no place, no lock and no network address", async () => 
 	const m = new Machines(asRoot(new MemDir())), { release: r } = await release();
 	const a = await m.create({ release: r, system: "test" }), b = await m.create({ release: r, system: "test" });
 	for (const get of [(x: typeof a) => x.id, (x) => x.mac, (x) => ramPath(x.id), (x) => lockName(x.id)] as ((x: typeof a) => string)[]) assert.notEqual(get(a), get(b));
-	await m.keepScreen(a.id, "one");
-	assert.deepEqual([await m.screen(a.id), await m.screen(b.id)], ["one", ""]);
 	await m.proven(a, false, started);
 	await m.proven(b, false, started);
 	await m.remove(a.id);

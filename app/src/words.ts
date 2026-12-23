@@ -138,6 +138,8 @@ const EN = {
 		pickFolder: "Pick a folder",
 		otherFolder: "Pick another folder",
 		noCopy: "There is no copy yet.",
+		copyOnlyHere: "This site does not have the system of this Linux, so a copy in a folder would not open on another PC. Use \"Save to a file\", \"With the whole system\".",
+		copyNotYet: (folder: string) => `Copy to "${folder}": not complete yet`,
 		copyWorks: (folder: string) => `Copy to "${folder}": in work`,
 		copyAt: (folder: string, when: string) => `Copy in "${folder}": ${when}`,
 		copyWaits: (folder: string) => `Copy in "${folder}": waits for your click on "Connect"`,

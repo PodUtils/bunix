@@ -6,6 +6,7 @@
 import { codeOf } from "../../mem/src/codes.ts";
 import { diskOf, driveOf, leastDrive, memoryAdvice, memoryChoices, memoryOf, usedOf, type DriveUse } from "./limits.ts";
 import type { App } from "./main.ts";
+import { releaseFor } from "./releases.ts";
 import { canFolders } from "./storage-page.ts";
 import { hasPickers, type FolderChoice, type StorageNote } from "./storage.ts";
 import { ask, cover, dialog, dropNotice, el, notice } from "./ui.ts";
@@ -164,7 +165,12 @@ export class StorageUi {
 	}
 
 	#copyTo(d: FileSystemDirectoryHandle): Promise<void> {
-		return this.#try(() => this.#app.storage.setCopy(d));
+		return this.#try(async () => {
+			const s = this.#app.session!, newest = this.#app.newest;
+			// The copy has no system in it. On another PC the site must have it.
+			if (newest && !await releaseFor({ system: s.record.system, image: s.system.image }, newest, this.#app.content)) return this.#say(w.copyOnlyHere);
+			await this.#app.storage.setCopy(d);
+		});
 	}
 
 	#folderRow(f: FolderChoice): HTMLElement {
@@ -194,7 +200,7 @@ export class StorageUi {
 	/** The state line of the copy, in the dialog and at the bottom of the page. */
 	#state(): void {
 		const { storage } = this.#app, { copy } = storage.choice, n = storage.notes.get("copy"), waits = storage.waiting.some((x) => x.what === "copy");
-		const text = !copy ? "" : waits ? w.copyWaits(copy.folder) : n?.what === "copy" && n.state === "failed" ? w.copyFailed(copy.folder) : n?.what === "copy" && n.state === "works" && !copy.saved ? w.copyWorks(copy.folder) : copy.saved ? w.copyAt(copy.folder, ago(copy.saved)) : w.copyWorks(copy.folder);
+		const text = !copy ? "" : waits ? w.copyWaits(copy.folder) : n?.what === "copy" && n.state === "failed" ? w.copyFailed(copy.folder) : n?.what === "copy" && n.state === "works" && !copy.saved ? w.copyWorks(copy.folder) : copy.saved ? w.copyAt(copy.folder, ago(copy.saved)) : n?.what === "copy" ? w.copyWorks(copy.folder) : w.copyNotYet(copy.folder);
 		el("s-copy").textContent = text;
 		el("s-copy").hidden = !text;
 		el("fo-copy-state").textContent = text ? `${text}.` : w.noCopy;

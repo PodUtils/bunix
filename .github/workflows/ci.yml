@@ -1,5 +1,6 @@
-# The gate of bunix on each push (scripts/check.sh): line limits, shellcheck,
-# action pins, licences, private names, commit messages and the work record.
+# The checks of bunix on each push: the gate (scripts/check.sh), and the
+# tests of the parts that need no kernel (scripts/test.sh). The site with the
+# kernel is tested in site.yml.
 name: ci
 
 on:
@@ -24,6 +25,9 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
       - name: Tools
         run: |
           command -v shellcheck || { sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends shellcheck; }
@@ -40,3 +44,29 @@ jobs:
             range="$BEFORE..$AFTER"
           fi
           sh scripts/check.sh all "$range"
+
+  parts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - name: The inputs
+        run: sh scripts/setup.sh npm unkernel zig chromium
+      # The types go across the parts: a part that changes a name fails here.
+      - name: Types
+        run: sh scripts/test.sh types
+      - name: Unit tests
+        if: ${{ !cancelled() }}
+        run: sh scripts/test.sh unit
+      - name: The simulator of the disk, with a fixed seed
+        if: ${{ !cancelled() }}
+        run: sh scripts/test.sh sim
+      - name: The disk in Chromium
+        if: ${{ !cancelled() }}
+        run: sh scripts/test.sh browser

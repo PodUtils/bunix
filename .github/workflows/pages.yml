@@ -1,18 +1,11 @@
-# The public site on GitHub Pages. Each day it goes out again with a fresh
-# token for the relay (relay.json, 72 hours at most). The token is in the
-# deployment only: not in the repository, and not in a log.
-#
-# Without a release the site is the test page of scripts/host-test: it shows
-# what the host and the browser give to the product (T-006).
+# A small page on GitHub Pages that names the address of the site.
 name: pages
 
 on:
   workflow_dispatch:
-  schedule:
-    - cron: "23 3 * * *"
   push:
     branches: [main]
-    paths: [".github/workflows/pages.yml", "scripts/host-test/**", "scripts/relay-file.mjs"]
+    paths: [".github/workflows/pages.yml", "scripts/pages/**"]
 
 permissions:
   contents: read
@@ -24,58 +17,27 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-      - name: The site
-        run: node scripts/host-test/make.mjs "$RUNNER_TEMP/site"
-      # A fault here stops the job: the old site stays, with a token that is
-      # good for two more days.
-      - name: The token of the relay
-        run: node scripts/relay-file.mjs "$RUNNER_TEMP/site/relay.json"
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
-          path: ${{ runner.temp }}/site
+          path: scripts/pages
           retention-days: 1
 
   # A job of its own: GitHub lists an artifact some seconds after its upload.
   deploy:
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 10
     permissions:
       pages: write
       id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
-    outputs:
-      url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - id: deploy
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
-
-  # The live page in the browsers that a user has.
-  windows:
-    needs: deploy
-    runs-on: windows-2025
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-      - name: Chrome and Edge
-        shell: bash
-        env:
-          URL: ${{ needs.deploy.outputs.url }}
-        run: |
-          npm install --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.66.1
-          node scripts/host-test/run.mjs "$URL" chrome msedge

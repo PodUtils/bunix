@@ -1,0 +1,64 @@
+# The site with the kernel and the image: build it from the pinned inputs, and
+# test it as a user would. The artifact `site` is what was tested.
+name: site
+
+on:
+  push:
+    branches: [main]
+    paths: ["app/**", "disk/**", "mem/**", "net/**", "sdk/**", "scripts/**", "inputs.lock.json", "package-lock.json", ".github/workflows/site.yml"]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  site:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      WORK: ${{ github.workspace }}/app/.work
+      OUT: ${{ github.workspace }}/app/dist
+      TEST_WORK: ${{ github.workspace }}/.work/test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - name: The inputs
+        run: sh scripts/setup.sh npm unkernel zig site chromium
+      - name: Build the site and its started machine
+        run: |
+          . ./scripts/cloud-env.sh
+          sh app/build.sh all
+          sh app/build.sh tests
+      - name: A new user, tabs, a reload
+        run: |
+          . ./scripts/cloud-env.sh
+          node app/test/e2e.ts first tabs resume
+      # The site as a person gets it: unpacked elsewhere, one small server.
+      - name: The packed site
+        run: |
+          . ./scripts/cloud-env.sh
+          tar -cf "$RUNNER_TEMP/site.tar" -C app/dist .
+          mkdir "$RUNNER_TEMP/unpacked" && tar -xf "$RUNNER_TEMP/site.tar" -C "$RUNNER_TEMP/unpacked"
+          node app/relay-file.ts "$RUNNER_TEMP/unpacked/relay.json"
+          echo '{ "relayFile": "relay.json" }' >"$RUNNER_TEMP/unpacked/config.json"
+          node app/serve.ts "$RUNNER_TEMP/unpacked" --port 8080 &
+          for _ in 1 2 3 4 5; do curl -qfsS -o /dev/null http://localhost:8080/ && break; sleep 1; done
+          node scripts/live-test.mjs http://localhost:8080/ "$CHROME"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: site
+          path: ${{ runner.temp }}/site.tar
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

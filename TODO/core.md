@@ -149,6 +149,9 @@ allows web pages, and `ssh` does not work.
 * Built, off by default: `bunix-wan warp-on` gives UDP to the guest through
   Cloudflare WARP. Measured: the first request after 4.2 s, 1.3 s with a saved
   device; 4 times the CPU time of the relay.
+* An outside review of `net/` gave 12 findings on 2026-12-23. Eleven are repaired,
+  each with a test that failed before. One is no fault: a GET with no
+  secret to a package host can go out two times.
 * Not measured: many visitors at the same time, and a weak PC.
 
 ## Approach

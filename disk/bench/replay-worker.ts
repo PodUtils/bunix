@@ -56,7 +56,7 @@ let seg: SegDisk | null = null;
 async function open(size: number): Promise<Disk> {
 	const { dir } = await diskPath(`disks/${kind}`);
 	if (kind.startsWith("seglog")) {
-		const { disk } = await openDisk(opfsFiles(dir, { flushWorker: kind === "seglog" }), { path: "bench", size });
+		const { disk } = await openDisk(opfsFiles(dir, { flushWorker: kind === "seglog-worker" ? "always" : kind !== "seglog-sync" }), { path: "bench", size });
 		seg = disk;
 		return new SegDevice(disk);
 	}

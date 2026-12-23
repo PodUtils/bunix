@@ -28,6 +28,8 @@ class ModelFile {
 	durable: Uint8Array<ArrayBuffer> = new Uint8Array(0);
 	pending: Change[] = [];
 	open: object | null = null;
+	/** The length at the newest flushLater(). */
+	flushedSize = -1;
 
 	apply(c: Change): void {
 		if ("size" in c) {
@@ -61,7 +63,7 @@ type NameChange = { name: string; file: ModelFile | null };
 export interface ModelOptions {
 	/** Names are durable at once (to look at the other faults only). */
 	safeNames?: boolean;
-	/** Files also have flushLater(): it completes at a later turn of the event loop. */
+	/** Files also have flushLater(): it completes at a later turn of the event loop, or at once when the length changed (as opfs.ts does). */
 	later?: boolean;
 	/** Bytes that all files can have together. */
 	quota?: number;
@@ -189,11 +191,16 @@ export class ModelDir {
 				live();
 				f.sync();
 			},
-			...(this.o.later ? { flushLater: async () => {
+			...(this.o.later ? { flushLater: () => {
 				live();
-				await new Promise((r) => setImmediate(r));
-				if (session !== this.#session || this.off) throw new PowerCut("the flush did not complete");
-				f.sync();
+				const same = f.size === f.flushedSize;
+				f.flushedSize = f.size;
+				if (!same) return f.sync(), null;
+				return new Promise<void>((done, fail) => setImmediate(() => {
+					if (session !== this.#session || this.off) return fail(new PowerCut("the flush did not complete"));
+					f.sync();
+					done();
+				}));
 			} } : {}),
 			close: () => {
 				if (!closed && session === this.#session) f.open = null;

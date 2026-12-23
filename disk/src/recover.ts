@@ -106,6 +106,7 @@ export async function replay(s: Store, h: CkptHead): Promise<{ records: number; 
 	segs.dirty.add(seg);
 	segs.used[seg] = at;
 	s.setHead(s.log, seg, at);
+	s.lengthen(s.log);
 	s.seq = seq;
 	s.epochBefore = epoch;
 	s.epoch = newEpoch();
@@ -114,6 +115,7 @@ export async function replay(s: Store, h: CkptHead): Promise<{ records: number; 
 		const cold = await segs.hold(h.coldSeg);
 		if (cold.getSize() > h.coldAt) cold.truncate(h.coldAt);
 		s.setHead(s.cold, h.coldSeg, h.coldAt);
+		s.lengthen(s.cold);
 	}
 	return { records, bytes };
 }

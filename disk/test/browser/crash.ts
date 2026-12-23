@@ -26,8 +26,8 @@ export interface Setup {
 	batch: number;
 	ckptBytes: number;
 	syncNames: boolean;
-	/** Flushes run in a different worker. */
-	flushWorker: boolean;
+	/** Flushes run in a different worker: on a slow medium, never, or always. */
+	flushWorker: boolean | "always";
 	/** Where the disk is (place.ts). The disk of unkernel is always in the root of the origin. */
 	place: Place;
 }
@@ -131,7 +131,7 @@ async function main(): Promise<void> {
 	let next = 0;
 	await Promise.all(Array.from({ length: Number(v.jobs) }, async () => {
 		while (next * chain < kills) {
-			const n = next++, id = String(n), seed = Number(v.seed) + n * 1000, r = random(seed), c = new Case(setupFor(v.disk!), seed);
+			const n = next++, id = String(n), seed = Number(v.seed) + n * 1000, r = random(seed), c = new Case({ ...setupFor(v.disk!), flushWorker: n % 2 ? true : "always" }, seed);
 			cases.set(id, c);
 			const profile = join(root, `profile-${n}`), url = `${origin}/page?worker=test/browser/crash-worker.ts&id=${id}`;
 			let wait = c.ready(), b = new Chrome(profile, url);

@@ -3,9 +3,10 @@
 // time of each flush, bytes to the medium, memory, and space after a delete.
 //
 //   CHROME=... UNKERNEL=... node disk/bench/replay.ts TRACE
-//     [--disk seglog,seglog-sync,opfs] [--runs 3] [--delay READ,WRITE,FLUSH] [--dir DIR]
+//     [--disk seglog,seglog-sync,seglog-worker,opfs] [--runs 3] [--delay READ,WRITE,FLUSH] [--dir DIR]
 //
-// seglog-sync is the disk without the worker for flushes; opfs is the
+// seglog-sync never uses the worker for flushes, seglog-worker always, and
+// seglog only when the medium is slow; opfs is the
 // OpfsDisk of unkernel. The disks run in turn, each with a new profile.
 // --delay puts the profile on a device with these delays in ms (Linux, sudo).
 

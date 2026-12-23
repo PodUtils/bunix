@@ -145,6 +145,31 @@ export class Store {
 		if (h.seg >= 0) this.segs.release(h.seg);
 		this.setHead(h, h.next, 0);
 		h.next = -1;
+		this.lengthen(h);
+	}
+
+	/**
+	 * Give the segment of a head its full length now. Then its length does not
+	 * change with each write, so a flush has less to do, and a browser counts
+	 * its space once (it counts a growing file two times if two handles have
+	 * it open). A full host does not permit it: then the file grows.
+	 */
+	lengthen(h: Head): void {
+		if (!h.file) return;
+		try {
+			h.file.truncate(this.segBytes);
+		} catch (e) {
+			if (!isFull(e)) throw e;
+		}
+	}
+
+	/** At the end of a session: cut off the empty end of the heads. Not necessary for the next session. */
+	async shorten(): Promise<void> {
+		for (const h of [this.log, this.cold]) {
+			if (!h.file || h.len) continue;
+			await h.file.settle?.();
+			h.file.truncate(h.base);
+		}
 	}
 
 	/** Continue at byte `at` of a segment that the caller holds. */
@@ -284,15 +309,17 @@ export class Store {
 		if (this.#lost) throw this.#lost;
 		for (const s of set) {
 			const f = this.segs.get(s)!;
-			if (!f.flushLater) {
-				this.#flushFile(s);
-				set.delete(s);
-				continue;
-			}
 			this.stats.fileFlushes++;
+			let later: Promise<void> | null;
+			try {
+				later = f.flushLater ? f.flushLater() : f.flush() ?? null;
+			} catch (e) {
+				throw this.#fail(e);
+			}
 			set.delete(s);
+			if (!later) continue;
 			flushing.set(s, (flushing.get(s) ?? 0) + 1);
-			const wait = f.flushLater().then(() => {
+			const wait = later.then(() => {
 				const n = flushing.get(s)! - 1;
 				if (n) flushing.set(s, n);
 				else flushing.delete(s);

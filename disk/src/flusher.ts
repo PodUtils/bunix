@@ -16,12 +16,23 @@ export class Flusher {
 	#worker: Worker;
 	#wait = new Map<number, Waiting>();
 	#id = 0;
+	/** What a flush costs now, in ms: a moving mean. */
+	#cost = 0;
+	/**
+	 * The medium is slow, so a flush is worth the way to the other thread and
+	 * back, which costs about half a millisecond. On a fast medium it is not.
+	 */
+	slow: boolean;
+	#always: boolean;
 
-	constructor(worker: Worker) {
+	/** `always`: use the worker on a fast medium too (for tests). */
+	constructor(worker: Worker, always = false) {
 		this.#worker = worker;
+		this.slow = this.#always = always;
 		worker.onmessage = ({ data }: MessageEvent<FlushReply>) => {
 			const w = this.#wait.get(data.id)!;
 			this.#wait.delete(data.id);
+			if (data.ms) this.#took(data.ms);
 			if (data.absent) this.#here(w);
 			else if (data.error) w.fail(Object.assign(new Error(data.error.message), { name: data.error.name }));
 			else w.done();
@@ -45,6 +56,18 @@ export class Flusher {
 		}
 	}
 
+	#took(ms: number): void {
+		this.#cost += (ms - this.#cost) / 8;
+		this.slow = this.#always || this.#cost > (this.slow ? 1 : 2);
+	}
+
+	/** Flush on this thread. */
+	now(flush: () => void): void {
+		const t = performance.now();
+		flush();
+		this.#took(performance.now() - t);
+	}
+
 	#send(m: FlushRequest): void {
 		this.#worker.postMessage(m);
 	}
@@ -57,9 +80,13 @@ export class Flusher {
 		});
 	}
 
-	/** The file is closed on this thread. The host gives its space back only when the worker closes it too. */
-	forget(key: number): void {
-		this.#send({ id: 0, key, close: true });
+	/** Close the handle of the worker. */
+	forget(key: number): Promise<void> {
+		return new Promise((done, fail) => {
+			const id = ++this.#id;
+			this.#wait.set(id, { done, fail, here: () => {} });
+			this.#send({ id, key, close: true });
+		});
 	}
 
 	end(): void {

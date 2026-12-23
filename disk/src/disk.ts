@@ -390,7 +390,7 @@ export class SegDisk {
 			await this.flush();
 			await k.settle();
 			// An error of the checkpoint loses no data: the log has everything.
-			if (!k.closed && k.store.sinceCkpt) await k.checkpoint().then(() => k.secure()).catch(() => {});
+			if (!k.closed && k.store.sinceCkpt) await k.checkpoint().then(() => k.secure()).then(() => k.store.shorten()).catch(() => {});
 		}
 		this.close();
 	}

@@ -47,9 +47,10 @@ async function worker(o: { script?: string; build?: string; page?: string; html?
 		on.get(name)!({ waitUntil: (p: Promise<void>) => (done = p) });
 		return done;
 	};
-	const ask = async (path: string): Promise<Response> => {
+	const ask = async (path: string, destination: RequestDestination = ""): Promise<Response> => {
 		let r: Promise<Response> | null = null;
 		const request = new Request(new URL(path, ORIGIN));
+		Object.defineProperty(request, "destination", { value: destination });
 		on.get("fetch")!({ request, respondWith: (p: Promise<Response>) => (r = p) });
 		return await (r ?? fetch(request));
 	};
@@ -219,6 +220,43 @@ test("a bad settings file cannot become the first or last offline copy", async (
 	await w.life("install");
 	w.site.config = "[]";
 	assert.deepEqual(await (await w.ask("config.json")).json(), { relay: "local" });
+});
+
+test("a late desktop import uses the kept module even when its name has no .js suffix", async () => {
+	const w = await worker({ offline: () => true }), c = await w.caches.open("bunix-parts");
+	await c.put(new URL(`c/${RELEASE}/desktop.json`, ORIGIN).href, new Response('{"module":"desktop","memoryMiB":384}'));
+	for (const file of ["desktop.mjs", "desktop"]) {
+		const path = `c/${RELEASE}/${file}`;
+		await c.put(new URL(path, ORIGIN).href, new Response("export const screen = 1;", { headers: {
+			"content-type": "application/octet-stream", "cross-origin-embedder-policy": "require-corp",
+		} }));
+		const r = await w.ask(path, "script");
+		assert.equal(await r.text(), "export const screen = 1;");
+		assert.match(r.headers.get("content-type") ?? "", /javascript/);
+		assert.equal(r.headers.get("cross-origin-embedder-policy"), "require-corp");
+	}
+	assert.deepEqual(w.site.asked, []);
+});
+
+test("a runtime worker can load from its versioned site URL when its cache cannot be read", async () => {
+	const w = await worker(), path = `c/${RELEASE}/vm-worker.js`, original = globalThis.fetch;
+	const unavailable = async () => { throw new Error("cache read failed"); };
+	w.caches.open = unavailable;
+	w.caches.match = unavailable;
+	let requests = 0;
+	globalThis.fetch = async (input) => {
+		assert.equal((input as Request).url, new URL(path, ORIGIN).href);
+		requests++;
+		return new Response("export {};", { headers: { "content-type": "text/javascript" } });
+	};
+	try {
+		const r = await w.ask(path, "worker");
+		assert.equal(await r.text(), "export {};");
+		assert.equal(r.headers.get("cross-origin-embedder-policy"), "require-corp");
+		assert.equal(requests, 1);
+	} finally {
+		globalThis.fetch = original;
+	}
 });
 
 test("the shell never serves an unchecked script after a cache miss", async () => {

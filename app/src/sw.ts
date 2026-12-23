@@ -29,8 +29,9 @@ const FRESH = new Map([[url("config.json"), 1000], [url("releases.json"), 10_000
 const PARTS = "bunix-parts";
 
 /** Give a cached response the headers that isolate the document and workers. */
-function isolated(r: Response): Response {
+function isolated(r: Response, type?: string): Response {
 	const headers = new Headers(r.headers);
+	if (type) headers.set("content-type", type);
 	headers.set("cross-origin-opener-policy", "same-origin");
 	headers.set("cross-origin-embedder-policy", "require-corp");
 	headers.set("cross-origin-resource-policy", "same-origin");
@@ -126,10 +127,18 @@ sw.addEventListener("install", (e) => e.waitUntil(install()));
 sw.addEventListener("activate", (e) => e.waitUntil(dropOld().catch(() => {})));
 
 const PAGE = /^p\/([0-9a-f]+)\/[^/]+$/;
-const RUNTIME = /^c\/[0-9a-f]{64}\/[^/]+\.js$/;
+const PART = /^c\/[0-9a-f]{64}\/[^/]+$/;
+const scriptRequest = (r: Request) => ["script", "worker", "sharedworker"].includes(r.destination);
+const kept = (u: string) => caches.match(u, { cacheName: PARTS }).catch(() => undefined);
+
 async function runtime(r: Request, u: string): Promise<Response> {
-	const hit = await (await caches.open(PARTS)).match(u);
-	return hit ?? isolated(await fetch(r));
+	const hit = await kept(u);
+	if (!hit) return isolated(await fetch(r));
+	// A verified desktop part can name a module without a .js suffix.
+	if (scriptRequest(r) && hit.headers.get("content-type") === "application/octet-stream" && await kept(new URL("desktop.json", u).href)) {
+		return isolated(hit, "text/javascript");
+	}
+	return hit;
 }
 
 sw.addEventListener("fetch", (e) => {
@@ -137,7 +146,7 @@ sw.addEventListener("fetch", (e) => {
 	if (r.method !== "GET" || !u.href.startsWith(sw.registration.scope)) return;
 	u.search = u.hash = "";
 	const path = u.href.slice(sw.registration.scope.length);
-	if (RUNTIME.test(path)) return e.respondWith(runtime(r, u.href));
+	if (PART.test(path) && (path.endsWith(".js") || scriptRequest(r))) return e.respondWith(runtime(r, u.href));
 	const old = PAGE.exec(path);
 	if (old && !files.has(u.href)) return e.respondWith(ofOldPage(r, u.href, old[1]!));
 	if (r.mode === "navigate") {

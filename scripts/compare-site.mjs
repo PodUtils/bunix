@@ -14,7 +14,8 @@
 //        the saved memory (the lead of the project, 2026-12-23).
 //   node scripts/compare-site.mjs copies NEW_DIR [--count 20]
 //        starts COUNT new machines. Each must run with no failed unit and
-//        have a machine id of its own.
+//        have a machine id of its own. Setup closes the new machine and opens
+//        it again, so it comes from its save then ("resumed").
 //   node scripts/compare-site.mjs silent NEW_DIR [URL] [--rounds 3]
 //        in turns on both: all content is on the disk of the user, and at the
 //        next visit the host takes each request for content and never answers.
@@ -136,9 +137,9 @@ async function copies() {
 				const m = globalThis.bunix.session.machine;
 				await m.ready;
 				const x = await m.exec({ file: "/bin/bash", args: ["-c", "systemctl is-system-running --wait; systemctl --failed --no-legend --plain; cat /etc/machine-id"], user: "root", timeout: 120_000 });
-				return { how: globalThis.bunix.session.how, out: x.stdout.trim().split("\n") };
+				return { how: globalThis.bunix.session.how, setup: !!document.getElementById("setup"), out: x.stdout.trim().split("\n") };
 			}));
-			const id = r.out.at(-1), good = r.out[0] === "running" && r.out.length === 2 && /^[0-9a-f]{32}$/.test(id) && !ids.has(id) && r.how === "source";
+			const id = r.out.at(-1), good = r.out[0] === "running" && r.out.length === 2 && /^[0-9a-f]{32}$/.test(id) && !ids.has(id) && r.how === (r.setup ? "resumed" : "source");
 			ids.add(id);
 			if (!good) bad++;
 			if (!good || i % 5 === 0) console.log(`compare-site: copy ${i}: ${good ? "good" : `NOT GOOD: ${r.how}: ${r.out.join(" | ")}`}`);

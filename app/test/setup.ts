@@ -122,6 +122,14 @@ async function choose(x: Bench, feature: string): Promise<void> {
 	await works(x, t, [feature]);
 }
 
+/** Close the tab as a user does. The page saves Linux then, and can ask the browser to wait: the user says yes. */
+async function leave(x: Bench, t: Tab): Promise<void> {
+	(t.p as unknown as { on(e: "dialog", f: (d: { accept(): Promise<void> }) => void): void }).on("dialog", (d) => void d.accept().catch(() => {}));
+	await Promise.all([t.p.waitForEvent("close", { timeout: 30_000 }), t.p.close({ runBeforeUnload: true })]);
+	await x.b.close();
+}
+
+/** VISITS_KILL=1: the browser goes away with no word to the page, as after a crash. */
 async function visits(x: Bench): Promise<void> {
 	let t = await open(x);
 	await press(x, t, ["welcome"]);
@@ -131,14 +139,17 @@ async function visits(x: Bench): Promise<void> {
 	for (let i = 0; i < all; i++) {
 		await t.waitText(/user@bunix:~\$ ?$/);
 		if (i % 2) await t.type(`echo ${i} >>visits`);
-		await until(t, "a save", "bunix.session.machine.stats?.saved", 60_000);
-		await x.b.close();
+		if (process.env.VISITS_KILL) await until(t, "a save", "bunix.session.machine.stats?.saved", 60_000);
+		// A user who typed sees the answer before the window closes.
+		else if (i % 2) await t.waitText(new RegExp(`echo ${i} >>visits\\n(?:.*\\n)*user@bunix:~\\$ ?$`));
+		const was = await t.p.evaluate("bunix.session.machine.state + ', saved ' + bunix.session.machine.stats?.saved + '; ' + bunix.log.slice(-3).join(' | ')");
+		await (process.env.VISITS_KILL ? x.b.close() : leave(x, t));
 		await x.browser();
 		const t0 = Date.now();
 		t = await open(x);
 		const r = await t.waitRunning();
 		ms.push(Date.now() - t0);
-		if (r.how !== "resumed") bad.push(`visit ${i + 1}: ${r.why?.code} ${r.why?.detail}`);
+		if (r.how !== "resumed") bad.push(`visit ${i + 1}: ${r.why?.code} ${r.why?.detail}; before the end: ${was}`);
 	}
 	const by = [...ms].sort((a, b) => a - b);
 	x.note(`${all} later visits: ${all - bad.length} from the saved memory; ${by[0]} to ${by.at(-1)} ms, median ${by[by.length >> 1]} ms, ${ms.filter((n) => n > 2000).length} over 2 s`);

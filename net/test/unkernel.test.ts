@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: 0BSD
 // Against the published unkernel package: the types fit, its Wisp client
 // works as a transport, and a real Linux guest uses the backend. The guest
-// needs an Alpine image of unkernel: UNKERNEL_DISTRO=/path/alpine.erofs.
+// needs an image with wget and either nc or Python 3.
 
 import assert from "node:assert/strict";
 import { once } from "node:events";
@@ -69,8 +69,17 @@ test("a Linux guest: half-close, a download and many connections", { skip: distr
 	const backend = guestNet(nodeSockets());
 	const vm = await uk.createKernel({ distro: distro!, memoryMiB: 256, net: new uk.NetStack({ backend, hostLoopback: true }) });
 	closers.push(() => vm.stop());
-	const sh = async (line: string) => (await vm.exec("sh", ["-c", line], { user: "root" })).stdout.trim();
-	assert.equal(await sh(`echo hi | nc 10.0.2.2 ${answer}`), "got hi");
+	const sh = async (line: string) => {
+		const r = await vm.exec("sh", ["-c", line], { user: "root" });
+		assert.equal(r.exitCode, 0, r.stderr);
+		return r.stdout.trim();
+	};
+	const half = `import socket
+with socket.create_connection(("10.0.2.2", ${answer}), timeout=20) as s:
+	s.sendall(b"hi\\n")
+	s.shutdown(socket.SHUT_WR)
+	print(s.makefile().read(), end="")`;
+	assert.equal(await sh(`if command -v python3 >/dev/null; then python3 -c '${half}'; else echo hi | nc 10.0.2.2 ${answer}; fi`), "got hi");
 	assert.equal(await sh(`wget -qO- http://10.0.2.2:${web}/ | wc -c`), String(1 << 20));
 	assert.equal(await sh(`for i in $(seq 40); do wget -qO- http://10.0.2.2:${web}/ | wc -c & done | sort | uniq -c`), `40 ${1 << 20}`);
 	assert.equal(backend.stats().held, 0);

@@ -88,6 +88,13 @@ test("the file of a finished save comes back while the header waits", async () =
 	disk.attach(await next.open());
 	await read;
 	assert.equal(Buffer.compare(got, dataOf(1000, 0, 32).subarray(5 * BLOCK, 6 * BLOCK)), 0);
+	// The page can close a disk that still waits for space. Its first write then ends with an error, and nothing goes on.
+	const late = assert.rejects(Promise.resolve(disk.write(0, [new Uint8Array(BLOCK)])));
+	disk.close();
+	await late;
+	const calls = dir.calls;
+	await turns(50);
+	assert.equal(dir.calls, calls);
 });
 
 test("a switch to the current layer with a damaged header removes no other disk", async () => {

@@ -4,6 +4,7 @@
 //
 //   8 bytes  "BUNIX-1\n"
 //   u32      length of the head
+//   32 bytes SHA-256 of the head
 //   head     JSON (Head)
 //   then the sections in the order of the head: a part of the release (its
 //   length is known), and as the last one the disk (disk/, format "pack",
@@ -50,11 +51,15 @@ export interface SaveOrder {
 /** The name of the image's bytes in a section: they are not cut in pieces there. */
 export const WHOLE = "whole";
 
-function first(h: Head): Uint8Array<ArrayBuffer> {
-	const json = new TextEncoder().encode(JSON.stringify(h)), b = new Uint8Array(12 + json.length);
+const FIRST = 44;
+const sha256 = async (b: Uint8Array<ArrayBuffer>) => new Uint8Array(await crypto.subtle.digest("SHA-256", b));
+
+async function first(h: Head): Promise<Uint8Array<ArrayBuffer>> {
+	const json = new TextEncoder().encode(JSON.stringify(h)), b = new Uint8Array(FIRST + json.length);
 	b.set(new TextEncoder().encode(MAGIC));
 	new DataView(b.buffer).setUint32(8, json.length, true);
-	b.set(json, 12);
+	b.set(await sha256(json), 12);
+	b.set(json, FIRST);
 	return b;
 }
 
@@ -67,7 +72,7 @@ export async function saveTo(o: SaveOrder, disk: SegDisk, image: CachedImage | n
 	const head: Head = { format: 1, ...o.head, sections, needs: [system.kernel, system.runtime, system.image].filter((d) => !inside.has(d)) };
 	const out = await o.to.createWritable(), start = whole ? image.size : 0;
 	try {
-		await out.write(first(head));
+		await out.write(await first(head));
 		for (const s of small) for (const [, b] of s.files) await out.write(b);
 		if (whole) for (let at = 0; at < image.size;) {
 			const b = new Uint8Array(Math.min(1 << 20, image.size - at));
@@ -91,16 +96,18 @@ export async function saveTo(o: SaveOrder, disk: SegDisk, image: CachedImage | n
 /** Read the head of a file, and give the sections after it. */
 export async function openEnvelope(s: ReadableStream<Uint8Array>): Promise<{ head: Head; rest: Taker; at: number }> {
 	const bad = (why: string) => new CodedError("content-damaged", why), t = new Taker(s);
-	const start = await t.bytes(12).catch(() => { throw bad("the file ends too early"); });
+	const start = await t.bytes(FIRST).catch(() => { throw bad("the file ends too early"); });
 	if (new TextDecoder().decode(start.subarray(0, 8)) !== MAGIC) {
 		const newer = /^BUNIX-\d+\n$/.test(new TextDecoder().decode(start.subarray(0, 8)));
 		throw newer ? new CodedError("protocol", "the file is from a newer Bunix") : bad("this is not a saved Linux");
 	}
 	const n = new DataView(start.buffer).getUint32(8, true);
 	if (n > HEAD_MOST) throw bad("the head is too long");
+	const json = await t.bytes(n).catch(() => { throw bad("the file ends too early"); }), hash = await sha256(json);
+	if (hash.some((x, i) => x !== start[12 + i])) throw bad("the head has wrong bytes");
 	let head: Head;
 	try {
-		head = JSON.parse(new TextDecoder().decode(await t.bytes(n))) as Head;
+		head = JSON.parse(new TextDecoder().decode(json)) as Head;
 		parseRelease(JSON.stringify(head.release));
 	} catch (e) {
 		throw e instanceof CodedError ? e : bad(`the head: ${(e as Error).message}`);
@@ -108,5 +115,5 @@ export async function openEnvelope(s: ReadableStream<Uint8Array>): Promise<{ hea
 	if (head.format !== 1) throw new CodedError("protocol", `format ${head.format}`);
 	const last = head.sections.at(-1);
 	if (!last || !("disk" in last) || last.disk !== "pack" || !head.release.systems[head.system] || head.sections.slice(0, -1).some((x) => !("part" in x) || !isDigest(x.part) || !head.release.parts[x.part])) throw bad("the list of sections");
-	return { head, rest: t, at: 12 + n };
+	return { head, rest: t, at: FIRST + n };
 }

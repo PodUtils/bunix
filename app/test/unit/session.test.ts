@@ -1,0 +1,236 @@
+// SPDX-License-Identifier: 0BSD
+// The controller of a machine without a browser: the host, the storage and
+// the machine are stand-ins.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { CodedError, type Code } from "../../../mem/src/codes.ts";
+import type { Machine, MachineOptions } from "../../../mem/src/machine.ts";
+import { Content } from "../../src/content.ts";
+import { Machines, type MachineRecord } from "../../src/machines.ts";
+import type { Release } from "../../src/release.ts";
+import { Session, TIMES, type SessionOptions } from "../../src/session.ts";
+import { asRoot, FakeHost, MemCaches, MemDir, release, settle, site } from "./fakes.ts";
+
+const EMPTY = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]);
+type How = "resumed" | "booted" | "source";
+
+/** A machine that does what the test says. */
+class FakeMachine extends EventTarget {
+	readonly o: MachineOptions;
+	report: { how: How } | null = null;
+	state = "running";
+	stats = { peakUsed: 100e6, needed: 100e6, sessions: 0, saved: false, quietSince: 0 };
+	ready: Promise<void> = Promise.resolve();
+	readonly ran: string[] = [];
+	readonly did: string[] = [];
+	packs: unknown[] = [];
+	/** Operations of the guest that report a fault, or no answer. */
+	bad: Record<string, "fault" | "silent" | "never"> = {};
+	fail: Record<string, Code> = {};
+	constructor(o: MachineOptions) {
+		super();
+		this.o = o;
+	}
+	async exec(p: { args?: string[] }) {
+		const op = p.args!.at(-1)!, bad = this.bad[op];
+		this.ran.push(p.args!.slice(2).join(" "));
+		if (bad === "never") await new Promise(() => {});
+		return { stdout: bad === "silent" ? "" : JSON.stringify({ op, ok: !bad, ms: 1, faults: bad ? [{ step: "x", code: "exit", exit: 1 }] : [], cpus: 1, kernel: "7.3" }), stderr: "", exitCode: 0 };
+	}
+	async #do(what: string, state?: string) {
+		this.did.push(what);
+		if (this.fail[what]) throw new CodedError(this.fail[what], what);
+		if (state) this.state = state;
+		return { bytes: 1, freeze: { bytes: 1 } };
+	}
+	compact = () => this.#do("compact");
+	freeze = () => this.#do("freeze", "frozen");
+	resume = () => this.#do("resume", "running");
+	suspend = () => this.#do("suspend", "suspended");
+	refresh = async () => this.stats;
+	sync = async () => {};
+	ask = async (op: string) => void this.did.push(op);
+	addPacks = (m: unknown[]) => void this.packs.push(...m);
+	resize() {}
+	close = () => void this.did.push("close");
+	end(kind: string, code: number) {
+		this.dispatchEvent(new CustomEvent("exit", { detail: { kind, code, reason: "test" } }));
+	}
+}
+
+interface World {
+	host: FakeHost;
+	machines: Machines;
+	made: FakeMachine[];
+	events: string[];
+	s: Session;
+	one: Awaited<ReturnType<typeof release>>;
+	record(): Promise<MachineRecord>;
+}
+
+async function world(o: { how?: How[]; newest?: Release; setup?: (m: FakeMachine, n: number) => void; words?: Parameters<typeof release>[0]; fetch?: (f: typeof fetch) => typeof fetch; fresh?: boolean; session?: Partial<SessionOptions> } = {}): Promise<World> {
+	const one = await release(o.words), files = new Map(one.files);
+	if (o.newest) for (const [d, p] of Object.entries(o.newest.parts)) files.set(`c/${d}/${p.files[0]}`, EMPTY);
+	// The page compiles these; their names were made from other bytes, and the page does not compare them at a start.
+	for (const k of files.keys()) if (k.endsWith(".wasm")) files.set(k, EMPTY);
+	const host = new FakeHost(), root = new MemDir(), machines = new Machines(asRoot(root), () => host.now()), get = site(files);
+	const content = new Content({ page: new URL("http://site/"), fetch: o.fetch?.(get) ?? get, caches: new MemCaches(), root: asRoot(root) });
+	let record = await machines.create({ release: one.release, system: "test" });
+	if (!o.fresh) record = await machines.proven(record, null);
+	const made: FakeMachine[] = [], events: string[] = [];
+	const s = new Session({
+		host, machines, content, record, release: one.release, newest: o.newest ?? null, fresh: !!o.fresh, config: {}, page: new URL("http://site/"), base: "http://site/p/", relay: [],
+		open: async (x) => {
+			const m = new FakeMachine(x);
+			made.push(m);
+			o.setup?.(m, made.length);
+			x.onCreate?.(m as unknown as Machine);
+			if (m.fail.open) throw new CodedError(m.fail.open, "open");
+			m.report = { how: o.how?.[made.length - 1] ?? "booted" };
+			return m as unknown as Machine;
+		}, ...o.session,
+	});
+	for (const t of ["state", "step", "off", "went-back", "fail", "proven"]) s.addEventListener(t, (e) => {
+		const d = (e as CustomEvent).detail as { code?: string; release?: string } | string;
+		events.push(`${t} ${typeof d === "string" ? d : d?.code ?? d?.release?.slice(0, 4) ?? ""}`);
+	});
+	return { host, machines, made, events, s, one, record: async () => (await machines.get(record.id))! };
+}
+
+test("a pack that never arrives does not hold up the start, and one that does comes to the running machine", async () => {
+	let give: () => void = () => {};
+	const w = await world({ fetch: (get) => async (u, i) => {
+		if (String(u).endsWith("a.wasm")) await new Promise<void>((r) => (give = r));
+		return get(u, i);
+	} });
+	await w.s.start();
+	await settle();
+	assert.equal(w.s.state, "running");
+	assert.deepEqual(w.made[0]!.packs, []);
+	give();
+	await settle();
+	assert.equal(w.made[0]!.packs.length, 1);
+});
+
+test("a pack for another kernel is not even fetched", async () => {
+	const asked: string[] = [], w = await world({ fetch: (get) => async (u, i) => (asked.push(String(u)), get(u, i)) });
+	w.s.release.systems.test!.packAbi = "another";
+	await w.s.start();
+	await settle();
+	assert.ok(!asked.some((u) => u.endsWith("a.wasm")));
+	assert.equal(w.made[0]!.packs.length, 0);
+});
+
+test("a new kernel comes only at a clean end, and stays when the guest has answered", async () => {
+	const { release: next, name } = await release({ kernel: "kernel 2" }), w = await world({ newest: next });
+	await w.s.start();
+	await settle();
+	assert.equal((await w.record()).release, w.one.name, "the start uses the release of the machine");
+	// A fault is no clean end.
+	w.made[0]!.end("panic", 1);
+	await settle();
+	assert.equal((await w.record()).release, w.one.name);
+	w.made[1]!.end("halt", 2);
+	await settle();
+	const r = await w.record();
+	assert.deepEqual([r.release, r.previous, w.s.release.title], [name, null, "kernel 2"]);
+	assert.equal(w.made.length, 3);
+	assert.equal(w.made[2]!.o.kernelId, next.systems.test!.kernel);
+});
+
+for (const [what, setup, code] of [
+	["does not start", (m) => (m.fail.open = "guest-fault"), "guest-fault"],
+	["never answers", (m) => (m.bad.ready = "never"), "guest-silent"],
+	["gives a wrong answer", (m) => (m.bad.ready = "silent"), "guest-silent"],
+	["ends with a fault", (m) => { m.ready = new Promise(() => {}); setTimeout(() => m.end("panic", 1), 5); }, "guest-fault"],
+] as [string, (m: FakeMachine) => void, string][]) test(`a new kernel that ${what} goes away, and is not tried again`, async () => {
+	const { release: next, name } = await release({ kernel: "kernel 2" }), w = await world({ newest: next, setup: (m, n) => { if (n === 2) setup(m); } });
+	await w.s.start();
+	await settle();
+	w.made[0]!.end("halt", 2);
+	await new Promise((r) => setTimeout(r, 30));
+	await w.host.pass(TIMES.prove + 2000);
+	const r = await w.record();
+	assert.deepEqual([r.release, r.previous, r.refused, w.s.state], [w.one.name, null, name, "running"]);
+	assert.ok(w.events.includes(`went-back ${code}`), w.events.join(", "));
+	w.made[2]!.end("halt", 2);
+	await settle();
+	assert.equal(w.s.release.title, "kernel 1");
+	assert.equal(w.made.length, 4);
+});
+
+test("no internet at the first start of a new kernel is no fault of it", async () => {
+	const { release: next } = await release({ kernel: "kernel 2" }), w = await world({ newest: next, setup: (m, n) => { if (n === 2) m.fail.open = "content-offline"; } });
+	await w.s.start();
+	await settle();
+	w.made[0]!.end("halt", 2);
+	await settle();
+	assert.deepEqual([w.s.state, (await w.record()).refused], ["failed", null]);
+	assert.ok((await w.record()).previous, "the old release is still there");
+});
+
+test("a copy of the golden machine is used only when it has its own identity", async () => {
+	let w = await world({ fresh: true, words: { golden: "golden" }, how: ["source"] });
+	await w.s.start();
+	await settle();
+	assert.equal(w.made[0]!.ran[0], `--mac ${(await w.record()).mac} identity`);
+	assert.equal(w.s.state, "running");
+	w = await world({ fresh: true, words: { golden: "golden" }, how: ["source"], setup: (m) => (m.bad.identity = "fault") });
+	await w.s.start();
+	await settle();
+	assert.equal(w.s.state, "failed");
+	assert.ok(w.made[0]!.did.includes("close"));
+	assert.equal((await w.record()).state, "making", "and it is no machine");
+});
+
+test("a guest that is not ready for a save is not saved, and runs on", async () => {
+	const w = await world({ setup: (m) => { m.bad.checkpoint = m.bad.suspend = "fault"; } }), m = () => w.made[0]!;
+	await w.s.start();
+	await settle();
+	await assert.rejects(w.s.keep(), { code: "guest-refused" });
+	await assert.rejects(w.s.sleep(), { code: "guest-refused" });
+	assert.equal(w.s.state, "running");
+	assert.ok(!m().did.some((x) => ["compact", "freeze", "suspend"].includes(x)));
+	assert.ok(!m().ran.some((x) => x.endsWith("resume")), "the guest has undone it by itself");
+});
+
+test("a save that fails after the guest was ready is undone in the guest", async () => {
+	const w = await world({ setup: (m) => (m.fail.suspend = "task-stopped") });
+	await w.s.start();
+	await settle();
+	await assert.rejects(w.s.sleep(), { code: "task-stopped" });
+	assert.deepEqual([w.s.state, w.made[0]!.ran.at(-1)], ["running", "--same-network resume"]);
+});
+
+test("a hidden and quiet machine sleeps, and wakes when somebody looks", async () => {
+	const w = await world({ session: { times: { sleepAfter: 60_000 } } });
+	await w.s.start();
+	await settle();
+	w.made[0]!.stats.quietSince = w.host.now();
+	w.made[0]!.stats.saved = true;
+	await w.host.pass(200_000);
+	assert.equal(w.s.state, "running", "it is visible");
+	w.host.show(false);
+	await w.host.pass(70_000);
+	assert.equal(w.s.state, "asleep");
+	w.host.show(true);
+	await settle();
+	assert.equal(w.s.state, "running");
+	assert.equal(w.made[0]!.ran.at(-1), "--same-network resume");
+});
+
+test("a restart of the page starts again, a power off does not", async () => {
+	const w = await world();
+	await w.s.start();
+	await settle();
+	await w.s.restart(1024);
+	assert.equal(w.made[0]!.ran.at(-1), "stop");
+	w.made[0]!.end("halt", 0);
+	await settle();
+	assert.equal(w.made.length, 2);
+	assert.equal(w.made[1]!.o.boot!.memoryMiB, 1024);
+	await w.s.powerOff();
+	w.made[1]!.end("halt", 0);
+	await settle();
+	assert.deepEqual([w.made.length, w.s.state], [2, "off"]);
+});

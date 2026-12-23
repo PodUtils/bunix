@@ -345,9 +345,9 @@ export class Session extends EventTarget {
 	// --- saves -----------------------------------------------------------------------
 
 	#onView = () => {
-		const { view, now } = this.o.host;
-		if (view.hidden) {
-			this.#hiddenSince = now();
+		const { host } = this.o;
+		if (host.view.hidden) {
+			this.#hiddenSince = host.now();
 			// The tab can end now without another word.
 			if (this.state === "running") void this.machine?.sync().catch(() => {});
 		} else {

@@ -269,7 +269,7 @@ await main({
 
 	/** Save to a file, open it in another browser, refuse bad files, erase. */
 	files: { async run(x) {
-		const { copyFileSync, readFileSync, statSync, writeFileSync } = await import("node:fs"), file = `${x.dir}.bunix`;
+		const { readFileSync, statSync, writeFileSync } = await import("node:fs"), file = `${x.dir}.bunix`;
 		// This browser has no file picker, as Brave: the page then gives a download.
 		const init = "delete globalThis.showSaveFilePicker;";
 		let t = await x.first(init);
@@ -277,14 +277,25 @@ await main({
 		const id = (await t.must(ID)).split("\n")[0]!;
 		const sum = await t.must("head -c 3000000 /dev/urandom >/home/user/big; sha256sum </home/user/big; sync");
 		await t.must(COUNTER);
-		const [d] = await Promise.all([t.p.waitForEvent("download", { timeout: 60_000 }), t.p.click("#m-save")]);
-		await d.saveAs(file);
-		await wait(async () => /^save: Saved/.test(await notice(t)), "the notice after the save");
+		const save = async (tab: Tab, kind: "whole" | "small", to: string) => {
+			await tab.p.click("#m-save");
+			await tab.p.click(`#save-${kind}`);
+			const [d] = await Promise.all([tab.p.waitForEvent("download", { timeout: 120_000 }), tab.p.click("#save-ok")]);
+			await d.saveAs(to);
+			await wait(async () => /^save: Saved/.test(await notice(tab)), "the notice after the save");
+			x.note(`the file ${kind}: ${(statSync(to).size / 1e6).toFixed(1)} MB`);
+		};
+		const small = `${x.dir}-small.bunix`, bad = `${x.dir}-bad.bunix`;
+		await t.p.click("#m-save");
+		if (await t.p.evaluate("!bunix.session.machine.stats.offline")) x.eq(await t.p.evaluate("document.getElementById('save-whole').disabled"), true, "the whole system before it is here");
+		await t.p.evaluate("document.getElementById('d-save').close('')");
+		await whole(x, t);
+		await save(t, "small", small);
+		await save(t, "whole", file);
 		x.ok(await counter(t) > 0, "Linux goes on during a save");
-		x.note(`the file: ${(statSync(file).size / 1e6).toFixed(1)} MB`);
 
 		// Bad files change nothing.
-		const bad = `${x.dir}-bad.bunix`, all = readFileSync(file);
+		const all = readFileSync(small), big = readFileSync(file);
 		const open = async (tab: Tab, f: string) => {
 			const pick = tab.p.waitForEvent("filechooser", { timeout: 10_000 });
 			if (await tab.view() === "front") await tab.p.click("#open-saved");
@@ -294,15 +305,30 @@ await main({
 			}
 			await (await pick).setFiles(f);
 		};
-		for (const [what, bytes] of [["half of the file", all.subarray(0, all.length >> 1)], ["one changed byte", Buffer.from(all).fill(all[1000]! ^ 1, 1000, 1001)], ["another file", Buffer.from("hello, this is a text")]] as const) {
+		const asked = (tab: Tab) => tab.p.evaluate("document.getElementById('d-ask').open");
+		const count = (tab: Tab) => tab.p.evaluate("bunix.machines.list().then((l) => l.length)");
+		const flip = (b: Buffer, at: number) => {
+			const c = Buffer.from(b);
+			c[at]! ^= 1;
+			return c;
+		};
+		for (const [what, bytes] of [
+			["half of the file", all.subarray(0, all.length >> 1)], ["a changed byte in the head", flip(all, 1000)], ["a changed byte in the disk", flip(all, all.length - 9000)],
+			["a changed byte in the image", flip(big, big.length >> 1)], ["another file", Buffer.from("hello, this is a text")],
+		] as const) {
 			writeFileSync(bad, bytes);
 			await open(t, bad);
-			await wait(async () => /^open: This file is not a complete saved Linux/.test(await notice(t)), `the notice for ${what}`);
+			await wait(async () => await asked(t) || /^open: This file is not/.test(await notice(t)), `an answer to ${what}`);
+			// The head was good: the rest is read when the user has said yes.
+			if (await asked(t)) await t.p.click("#ask-yes");
+			await wait(async () => /^open: This file is not a complete saved Linux/.test(await notice(t)), `the notice for ${what}`, 60_000);
 			await t.p.click("#notice button");
+			x.eq(await count(t), 1, `machines after ${what}`);
 		}
 		x.eq(await t.must("sha256sum </home/user/big"), sum, "the file in Linux after bad files");
+		x.ok(await counter(t) > 0, "the program still runs");
 
-		// Another browser: open the file from the first page.
+		// Another browser, and a site that has no part of this release any more.
 		await x.b.close();
 		const dir = x.dir;
 		(x as { dir: string }).dir = `${dir}-2`;
@@ -310,25 +336,30 @@ await main({
 		await x.browser();
 		t = await x.tab(init);
 		await t.waitView("front");
+		x.s.refuse = (path) => path.startsWith("/c/") && !path.endsWith("/release.json");
+		await open(t, small);
+		await wait(async () => /version of the system that this site does not have/.test(await t.p.textContent("#warnings") ?? ""), "the answer to a small file on a site without the system");
 		await open(t, file);
-		const r = await t.waitRunning();
+		let r = await t.waitRunning();
 		x.eq(r.how, "booted", "the machine of the file");
 		x.eq(await t.must("sha256sum </home/user/big"), sum, "the file in the other browser");
 		x.eq((await t.must(ID)).split("\n")[0], id, "it is the same machine");
 		x.eq(await t.must(RUNNING), "running", "systemd");
+		x.s.refuse = () => false;
 
 		// Replace a machine that runs, but only after the question.
 		await t.must("echo new >/home/user/new; sync");
-		await open(t, file);
-		await t.p.waitForFunction("document.getElementById('d-ask').open", null, { timeout: 60_000 });
+		await open(t, small);
+		await wait(() => asked(t), "the question");
 		await t.p.evaluate("document.querySelector('#d-ask button[value=close]').click()");
 		x.eq(await t.must("cat /home/user/new"), "new", "after the answer no");
-		await open(t, file);
-		await t.p.waitForFunction("document.getElementById('d-ask').open", null, { timeout: 60_000 });
+		await open(t, small);
+		await wait(() => asked(t), "the question");
 		await t.p.click("#ask-yes");
 		await wait(async () => await t.view() !== "machine", "the machine goes away");
-		await t.waitRunning();
+		r = await t.waitRunning();
 		x.eq(await t.must("ls /home/user"), "big", "after the answer yes");
+		await wait(async () => await count(t) === 1, "the old machine is deleted when the new one has started");
 
 		// Erase: a new machine, and nothing of the old one.
 		await t.p.evaluate("void bunix.menu.do('erase')");
@@ -341,7 +372,7 @@ await main({
 		x.eq(e.how, "source", "a new machine after an erase");
 		x.ok((await t.must(ID)).split("\n")[0] !== id, "it has a new identity");
 		x.eq(await t.must("ls /home/user"), "", "no file of the old machine");
-		copyFileSync(file, bad);
-		for (const f of [file, bad]) (await import("node:fs")).rmSync(f);
+		x.eq(await count(t), 1, "machines after an erase");
+		for (const f of [file, small, bad]) (await import("node:fs")).rmSync(f);
 	} },
 });

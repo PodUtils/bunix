@@ -27,13 +27,17 @@ export class MemDir {
 		return {
 			kind: "file", name,
 			getFile: async () => new Blob([this.files.get(name)!]),
-			// As in the browser: the new content is there when the file closes.
+			// As in the browser: the new content is there when the file closes, and the stream has write() and close() of its own.
 			createWritable: async () => {
-				const parts: Uint8Array[] = [];
-				return new WritableStream({
-					write: (b: string | Uint8Array) => void parts.push(typeof b === "string" ? new TextEncoder().encode(b) : b.slice()),
+				const parts: Uint8Array[] = [], out = new WritableStream<string | Uint8Array | ArrayBuffer>({
+					write: (b) => void parts.push(typeof b === "string" ? new TextEncoder().encode(b) : new Uint8Array(b instanceof ArrayBuffer ? b : b.slice())),
 					close: () => void this.files.set(name, new Uint8Array(Buffer.concat(parts))),
-				}) as WritableStream & { write?: unknown };
+				});
+				const with_ = async (fn: (w: WritableStreamDefaultWriter<string | Uint8Array | ArrayBuffer>) => Promise<void>) => {
+					const w = out.getWriter();
+					await fn(w).finally(() => w.releaseLock());
+				};
+				return Object.assign(out, { write: (b: string | Uint8Array) => with_((w) => w.write(b)), close: () => with_((w) => w.close()) });
 			},
 		};
 	}
@@ -46,19 +50,6 @@ export class MemDir {
 		yield* [...this.dirs.keys(), ...this.files.keys()];
 	}
 }
-
-/** createWritable() of the browser has write() and close() on the stream itself. */
-const plain = MemDir.prototype.getFileHandle;
-MemDir.prototype.getFileHandle = async function (this: MemDir, ...a) {
-	const h = await plain.apply(this, a) as { createWritable(): Promise<WritableStream> };
-	const make = h.createWritable;
-	h.createWritable = async () => {
-		const s = await make(), direct = { w: null as WritableStreamDefaultWriter | null };
-		const w = () => direct.w ??= s.getWriter();
-		return Object.assign(s, { write: (b: unknown) => w().write(b), close: () => (direct.w ? direct.w.close() : WritableStream.prototype.close.call(s)), abort: async () => {} });
-	};
-	return h;
-};
 
 export const asRoot = (d: MemDir) => async () => d as unknown as FileSystemDirectoryHandle;
 
@@ -109,14 +100,14 @@ export class FakeHost implements Host {
 				t.next = this.time + t.ms;
 				t.fn();
 			}
-			await settle();
+			await settle(0.5);
 		}
 	}
 }
 
-/** Let all promises that are ready go on. */
-export const settle = async (): Promise<void> => {
-	for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+/** Let all work that is ready go on. Hashes and wasm files take some real time in other threads. */
+export const settle = async (ms = 25): Promise<void> => {
+	for (const end = performance.now() + ms; performance.now() < end;) await new Promise((r) => setImmediate(r));
 };
 
 export const AGENT: GuestAgent = { path: "/guest", version: 3, limits: { ready: 10, checkpoint: 10, suspend: 10, resume: 10, identity: 10, stop: 10 } };

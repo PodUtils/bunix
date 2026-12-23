@@ -13,7 +13,7 @@ Exit: a push that breaks a part is red.
 
 The kernel and the image from podos at a pin (`T-004`), a signed release
 that a person can run (`T-005`), a demo site (`T-006`), and the page, the
-disk and the memory that carry it (`T-008`, `T-009`, `T-010`).
+disk, the memory and the network that carry it (`T-008` to `T-011`).
 
 Exit: a new user opens the site in Chrome or Edge on Windows, works, closes
 the browser, comes back and finds the machine. No acknowledged write is lost
@@ -21,8 +21,8 @@ in the kills and in the replayed power cuts.
 
 ## M2: Daily use
 
-A host with real headers (`T-007`), a network for each visitor (`T-011`),
-translated code (`T-012`), and numbers from a weak laptop (`T-014`).
+A host with real headers (`T-007`), translated code (`T-012`), and numbers
+from a weak laptop (`T-014`).
 
 Exit: the targets below hold against upstream in the same session.
 

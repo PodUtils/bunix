@@ -27,15 +27,15 @@ entries.
 
 ## Entries
 
-**14 entries: 3 open, 8 partial, 3 blocked, 0 done.**
+**14 entries: 3 open, 9 partial, 2 blocked, 0 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 1 | 0 | 0 | 1 |
-| P1 | 3 | 6 | 2 | 0 | 11 |
+| P1 | 3 | 7 | 1 | 0 | 11 |
 | P2 | 0 | 1 | 1 | 0 | 2 |
 | P3 | 0 | 0 | 0 | 0 | 0 |
-| **All** | 3 | 8 | 3 | 0 | 14 |
+| **All** | 3 | 9 | 2 | 0 | 14 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -49,7 +49,7 @@ entries.
 | [T-008](core.md) | P1 | M | M1 | feature | partial | The page: from the first visit to a saved machine |
 | [T-009](core.md) | P0 | M | M1 | feature | partial | The disk: no flushed write is lost, and the space goes back |
 | [T-010](core.md) | P1 | M | M1 | feature | partial | Memory: give it back without a loss, also on a PC with 4 GB |
-| [T-011](core.md) | P1 | M | M2 | feature | blocked | Network for each visitor: a relay that a page can use |
+| [T-011](core.md) | P1 | M | M1 | feature | partial | Network for each visitor through the relay of PodUtils |
 | [T-012](core.md) | P1 | L | M2 | feature | partial | Packs: translated code for the common programs |
 | [T-013](core.md) | P2 | L | M3 | feature | partial | The desktop of the guest on the page |
 | [T-014](core.md) | P1 | M | M2 | measurement | partial | Numbers from a real weak laptop, and of our own runtime |

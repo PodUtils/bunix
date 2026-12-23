@@ -18,25 +18,26 @@ work.
 
 ## What works now
 
-Seen in Chromium 161 on Linux servers, if a line does not say more. The
-entries of the record have the details.
+The numbers of this table come from Linux servers (Xeon with 8 shared
+processors, Chromium 161 without a window, 2026-12-23). They are single runs
+if a line does not say more.
 
 | Part | State |
 | --- | --- |
 | systemd | It boots with no failed unit. 13 groups of checks (sockets, timers, control groups, sandbox options, sessions, journal, containers, `apt`): 12 pass. `IOWeight=` does not work, because the kernel has no scheduler with weights. |
-| Start | A new user gets a started machine with a new identity: 2.4 to 3.2 s to the prompt, without the time of the download. A cold boot takes about 5 s. |
-| Disk | A compressed log in the storage of the browser. It is tested with a simulator, kills of the browser and replayed power cuts. |
-| Memory | After 300 MB of work in the guest, the tab goes from 661 MiB back to 103 MiB within 60 s, with a pause of 0.4 s. |
+| Start | A new user gets a started machine with a new identity: 2.4 to 3.2 s to the prompt, from a local server. The time of the download comes on top. A cold boot takes about 5 s (measured in Node). |
+| Disk | A compressed log in the storage of the browser. A simulator, kills of the browser and replayed power cuts test it. |
+| Memory | After a job of 300 MB in the guest, the tab goes from 661 MiB back to 103 MiB within 60 s, with a pause of 0.4 s. |
 | Snapshots | 270 random kills of the tab or the browser gave no damaged file system and no wrong state. |
-| Network | The guest has a network card, DNS and TCP through a relay. No relay for the public exists (`T-011`). |
+| Network | The guest has a network card, DNS and TCP. The way out goes through the public relay of `PodUtils`. It is in work (`T-011`). |
 | Desktop | A first version shows the screen of the guest. It is not joined with the page (`T-013`). |
 
 ## How fast it is
 
 The kernel is fast. Programs that compute are slow, because they are
 emulated. Time against the same program native on the same PC (Windows
-Server 2022, Xeon 8559C with 2 processors, Edge 159, median of 7 runs,
-upstream kernel without our translator):
+Server 2022, Xeon 8559C with 2 processors, Edge 159 without a window, median
+of 7 runs, the kernel of upstream without our translator):
 
 | Task | Times slower than native |
 | --- | --- |
@@ -45,19 +46,25 @@ upstream kernel without our translator):
 | gzip | 8.7 |
 | sha256sum | 4.5 |
 
-A new program starts in 0.06 ms, and the first import of `json`, `ssl` and
-`asyncio` in Python takes 2.2 s. The tab needs 108 MiB at the prompt.
-
-A translator that prepares the code of common programs makes CoreMark 2.1
-times and a loop in `bash` 3 times faster in a test. It is not part of the
-product (`T-012`). `docs/design.md` gives the upper limits.
+* On the same PC, the first import of `json`, `ssl` and `asyncio` in Python
+  takes 2.2 s, and the tab needs 108 MiB more than an empty tab at the
+  prompt.
+* The start of a small program takes 0.7 to 1.0 ms for BusyBox (the same
+  Windows server, the kernel in Node), and about 3 ms for an empty program
+  in the page (the Linux server, 2 processors).
+* A translator that prepares the code of common programs makes CoreMark 2.1
+  times and a loop in `bash` 3 times faster. This was measured in Chromium
+  161 on the Linux server, in a test harness. It is not part of the product
+  (`T-012`). `docs/design.md` gives the upper limits.
 
 ## Limits
 
-* A browser with JSPI is necessary: Chrome, Edge or Brave, version 137 or
-  later. Firefox and Safari do not work. Edge with "enhanced security" for
-  the site does not work.
-* No laptop with 4 GB is measured. The numbers come from servers.
+* The browser must have JSPI. Chrome and Edge 137 or later have it. Only
+  Chromium and Edge are tested. Brave, Firefox and Safari are not tested.
+* Edge with "enhanced security" blocks the kernel: in the strict mode on each
+  site, and in the balanced mode on a site that is new to the user. The page
+  explains how to make an exception for it.
+* No laptop with 4 GB is measured.
 * The browser can delete the data of a site when the disk of the PC is full
   and the page has no permission to keep it. Save the machine to a file if
   it matters.

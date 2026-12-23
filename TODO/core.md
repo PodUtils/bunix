@@ -111,14 +111,14 @@ node mem/test/kill.ts 100
 node mem/bench/memory.ts ours 'index.html?mem=512'
 ```
 
-# T-011: Network for each visitor: a relay that a page can use
+# T-011: Network for each visitor through the relay of PodUtils
 
 **Source:** Research and first builds (2026-12-23)
 **Category:** feature
-**Milestone:** M2
+**Milestone:** M1
 **Priority:** P1
 **Effort:** M
-**Status:** blocked
+**Status:** partial
 
 ## Problem
 
@@ -128,29 +128,35 @@ allows web pages, and `ssh` does not work.
 ## Premise
 
 * Built: the card of the guest, credit for each connection, DNS over HTTPS,
-  plain `fetch()` for hosts that allow it, and a client for a Wisp server.
+  plain `fetch()` for hosts that allow it, a client for a Wisp server, and
+  a transport over the forward road of the relay of `PodUtils/podcrates`.
 * Measured: a slow reader in the guest keeps 18 MiB in the page, against 1.8 GiB
   with the client of upstream after 16 s.
 * Measured: of 589 mirrors of distributions, one allows a web page to read it.
-* Read: the relays of `PodUtils/podcrates` refuse a request with an `Origin`.
-* The relays and their clients belong to podcrates. No relay code comes here.
+* Measured on 2026-12-23: the default relay takes the connection of a page. One
+  session carried 120 MiB at 15.5 MiB/s.
+* The relay gives a token to anybody (`POST /v1/mint`, 72 h), but a page of
+  another site cannot read the answer. So the site carries a file with a
+  fresh token.
+* The relay ends a connection with no payload for 180 s. The guest sees a
+  normal end.
+* Not measured: many visitors at the same time.
 
 ## Approach
 
-Use the interface of the transport in the part net/ for the client that
-podcrates provides. Test several ways out at the same time, and the loss of
-one of them.
+1. The page uses the relay as its default way out. A person can name another
+   relay, or none.
+2. A workflow asks the relay for a token each day and publishes the file
+   relay.json with the site. The token never goes into the repository or
+   into a log.
+3. Then several ways out at the same time, and the loss of one of them.
 
 ## Prove
 
 ```sh
+node --test net/test/forward.test.ts
 node app/test/net.ts relay
 ```
-
-## Blocker
-
-`PodUtils/podcrates` provides a client for web pages and a rule for `Origin`
-at its relays.
 
 # T-012: Packs: translated code for the common programs
 

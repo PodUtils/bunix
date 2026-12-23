@@ -90,10 +90,12 @@ Two other engines were tested and not taken:
   (upper limits, measured with the address check that the kernel needs).
 * Chromium does not return parts of a live wasm memory. The return of memory
   costs a pause of 0.3 to 0.4 s.
-* A tab has no raw TCP. Connections to hosts that do not allow web pages need
-  a relay on a server.
-* Edge with "enhanced security" does not run the kernel (no JSPI). The page
-  must say so and name the setting.
-* Firefox and Safari are not supported.
+* A tab has no raw TCP. Connections to hosts that do not allow web pages go
+  through a relay on a server. The relays belong to `PodUtils/podcrates`.
+* Edge with "enhanced security" does not run the kernel (no JSPI): in the
+  strict mode on each site, and in the balanced mode on a site that is new to
+  the user. The page must say so and explain the exception.
+* Brave, Firefox and Safari are not tested. Without `WebSocketStream`
+  (Firefox, Safari) a page cannot stop a sender that is too fast.
 * A laptop with 4 GB is not measured. The numbers come from servers with
   limits.

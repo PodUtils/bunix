@@ -10,6 +10,10 @@ and write these items:
 * the steps that show the fault;
 * what an attacker can do, and what the attacker must have first.
 
+If GitHub does not offer you the private report, open a public issue with
+the title "Security: please contact me" and no detail. The maintainer then
+opens a private way to you.
+
 The maintainer replies in the report. A fix comes in a new release, and
 the report becomes a public advisory after the release.
 

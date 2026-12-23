@@ -87,7 +87,7 @@ test("a clean-up removes nothing while an import looks for its parts", async () 
 	const r = await release(), c = content(r.files), p = part(r.release, r.release.systems.test!.kernel);
 	await c.keep(p);
 	await c.hold(async () => {
-		assert.deepEqual(await c.collect(async () => new Set()), []);
+		assert.equal(await c.collect(async () => new Set()), null);
 		assert.ok(await c.has(p));
 	});
 	assert.deepEqual(await c.collect(async () => new Set()), [p.digest]);

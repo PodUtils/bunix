@@ -30,9 +30,12 @@
 // file if that section has `must: true`. What is left after a skip is always
 // a complete machine that can start from its disk. A new meaning of a kind,
 // of a field or of the tail gets a new kind, or a bit in "features to
-// refuse". Fields that a reader does not know mean nothing. The head is
-// strict UTF-8, each name in an object is there one time, numbers are whole
-// and below 2^53, and sections do not overlap and are in the order of the file.
+// refuse". Fields that a reader does not know mean nothing, and what is
+// between two sections means nothing. The head is UTF-8 and exactly what
+// JSON.stringify() makes of its content: so no name is there two times, and
+// no number changes when it is read. No name in it is a number. Numbers of
+// known fields are whole and below 2^53. Sections do not overlap, and they
+// are in the order of the file.
 //
 // A file can come from anybody, and scripts of this page can reach all
 // machines of the browser. So a file never brings a script, a kernel, an
@@ -54,7 +57,7 @@ import { digestOf, isDigest, isSystemId, type Digest } from "./release.ts";
 
 type Bytes = Uint8Array<ArrayBuffer>;
 
-/** What the file says about the machine. Nobody has compared it with the disk yet. */
+/** What the file says about the machine. Only `image` is compared with the disk; the rest is a claim of the file. */
 export interface About {
 	/** ms since the epoch. */
 	saved: number;
@@ -184,10 +187,10 @@ const read = async (file: Blob, from: number, to: number): Promise<Bytes> => new
 
 /** Read what the file is. All that is not exactly right is an error with a code, and nothing of it is used. */
 export async function readEnvelope(file: Blob): Promise<Head> {
-	const magic = /^BUNIX-(\d{1,4})\n$/.exec(latin.decode(await read(file, 0, 8)));
+	const first = await read(file, 0, ALIGN), magic = /^BUNIX-(\d{1,4})\n$/.exec(latin.decode(first.subarray(0, 8)));
 	if (!magic) throw bad("this is not a saved Linux");
 	if (magic[0] !== MAGIC) throw new CodedError(Number(magic[1]) < 2 ? "release-old" : "protocol", `the file has the format ${magic[1]}`);
-	if (file.size < ALIGN + TAIL || !Number.isSafeInteger(file.size)) throw bad("the file is not complete");
+	if (first.subarray(8).some((x) => x) || file.size < ALIGN + TAIL || !Number.isSafeInteger(file.size)) throw bad("the file is not complete");
 	const tail = await read(file, file.size - TAIL, file.size), dv = new DataView(tail.buffer);
 	if (latin.decode(tail.subarray(0, 8)) !== END || dv.getBigUint64(24, true) !== BigInt(file.size)) throw bad("the file is not complete");
 	const n = dv.getUint32(20, true), end = file.size - TAIL - n;
@@ -198,9 +201,11 @@ export async function readEnvelope(file: Blob): Promise<Head> {
 	if (version !== VERSION || refuse) throw new CodedError("protocol", `the file has the version ${version} and the features ${refuse}`);
 	let head: unknown;
 	try {
-		head = JSON.parse(dec.decode(json));
+		const text = dec.decode(json);
+		head = JSON.parse(text);
+		if (JSON.stringify(head) !== text) throw bad("the form of the head");
 	} catch {
-		throw bad("the head is no JSON");
+		throw bad("the head is not the JSON that a save writes");
 	}
 	const h = object(head, "the head");
 	const about = readAbout(h.about), sections = readSections(h.sections, end);

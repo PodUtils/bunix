@@ -8,23 +8,23 @@
 import { openDisk } from "../../disk/src/home.ts";
 import { importDisk } from "../../disk/src/image.ts";
 import { diskHome } from "../../disk/src/place.ts";
-import { ChunkStore, CHUNK } from "../../mem/src/chunkstore.ts";
+import { ChunkStore } from "../../mem/src/chunkstore.ts";
 import { Codec } from "../../mem/src/codec.ts";
 import { CodedError, faultOf, type Fault } from "../../mem/src/codes.ts";
 import { opfsDir } from "../../mem/src/files.ts";
-import { chunkIsRight } from "../../mem/src/image.ts";
 import { BUCKET, placeOf } from "./content.ts";
 import { readEnvelope, sectionOf, type Head } from "./envelope.ts";
 import { describe, type Described } from "./image-hash.ts";
+import { holdsAll, keepImage } from "./image-store.ts";
 import { diskRef, imageOf, type MachineId } from "./machines.ts";
-import { base64Bytes, type Named } from "./release.ts";
+import type { Named } from "./release.ts";
 
 export type FilesOrder =
 	/** Read only the head: what the file is, and what it needs. */
 	| { t: "look"; file: Blob }
 	/** Read the image in the file, and compute its hash and the hashes of its chunks. */
 	| { t: "hash"; file: Blob }
-	/** Whether the whole image is on the disk. */
+	/** Whether the whole image is on the disk, and each chunk of it can be read. */
 	| { t: "has"; image: Named; codec: ArrayBuffer }
 	/**
 	 * Read all of the file, and write its image and its disk for the machine
@@ -58,39 +58,19 @@ function progress(all: number): (done: number) => void {
 	};
 }
 
-const openStore = async (p: Named, c: Codec) => ChunkStore.open(await opfsDir(placeOf(p), BUCKET), c, 1000);
-
-/** Write the image to its store, chunk by chunk, each one compared with the hash that the page knows. The result: all of it is there. */
-async function writeImage(from: Blob, p: Named, only: boolean, codec: ArrayBuffer, say: (done: number) => void): Promise<boolean> {
-	if (from.size !== p.bytes || !p.chunks) throw new CodedError("content-damaged", `the image in the file has ${from.size} bytes`);
-	const hashes = base64Bytes(p.chunks), c = new Codec(codec), store = await openStore(p, c);
-	try {
-		for (let i = 0; i * CHUNK < p.bytes; i++) {
-			const b = new Uint8Array(await from.slice(i * CHUNK, (i + 1) * CHUNK).arrayBuffer());
-			if (!(await chunkIsRight(hashes, i, b))) throw new CodedError("content-damaged", `chunk ${i} of the image in the file`);
-			say(i * CHUNK);
-			// Not before the first good chunk: a wrong file changes nothing.
-			if (store.id?.sha256 !== p.digest) store.reset({ sha256: p.digest, size: p.bytes });
-			// The good bytes are here now, so a kept chunk is read and not only looked up.
-			if (store.load(i)) continue;
-			// A machine that runs on the same image writes the store. The site can still have the chunk.
-			if (!store.writes && !only) continue;
-			c.raw.set(b);
-			if (!store.store(i)) throw new CodedError(store.writes ? "disk-full" : "disk-in-use", "the image cannot be kept");
-		}
-		store.flush();
-		return store.complete;
-	} finally {
-		store.close();
-	}
-}
+const openStore = async (p: Named, codec: ArrayBuffer) => ChunkStore.open(await opfsDir(placeOf(p), BUCKET), new Codec(codec), 1000);
 
 async function write(o: FilesOrder & { t: "write" }): Promise<{ complete: boolean }> {
 	const { file, to, image } = o, { about, sections } = await readEnvelope(file), say = progress(file.size), ref = diskRef(to);
 	if (about.image !== image.digest || o.only && !sections.image) throw new CodedError("disk-other", "the file has another image now");
 	let done = 0, complete = false;
 	if (sections.image) {
-		complete = await writeImage(sectionOf(file, sections.image), image, o.only, o.codec, say);
+		const store = await openStore(image, o.codec);
+		try {
+			complete = await keepImage(sectionOf(file, sections.image), image, store, o.only, say);
+		} finally {
+			store.close();
+		}
 		done = sections.image.bytes;
 	}
 	const { disk } = await openDisk(await diskHome(ref, { create: true }), { ...ref, create: true, size: 0 }, { make: async (d) => {
@@ -111,9 +91,9 @@ async function hash(file: Blob): Promise<Described> {
 }
 
 async function has(p: Named, codec: ArrayBuffer): Promise<boolean> {
-	const store = await openStore(p, new Codec(codec));
+	const store = await openStore(p, codec);
 	try {
-		return store.id?.sha256 === p.digest && store.complete;
+		return holdsAll(store, p);
 	} finally {
 		store.close();
 	}

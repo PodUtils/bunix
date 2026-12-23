@@ -31,6 +31,8 @@ export interface Config {
 	hosts?: Record<string, string | string[]>;
 }
 
+export const MiB = 1048576;
+
 const strings = (x: unknown): x is string[] => Array.isArray(x) && x.every((s) => typeof s === "string");
 const addresses = (x: unknown): string[] | undefined => (strings(x) ? x.filter((s) => URL.canParse(s, "https://x/")) : undefined);
 

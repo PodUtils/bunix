@@ -108,7 +108,7 @@ test("a head that lies about its size, or about the sections, is refused before 
 
 test("a file larger than a whole number can say is refused before it is read", async () => {
 	const f = forge({ head: good, body }), blob = new Blob([f]);
-	const huge = { size: 2 ** 53, slice: (a: number, b: number) => { assert.equal(b, 8, "a read after the first bytes"); return blob.slice(a, b); } } as unknown as Blob;
+	const huge = { size: 2 ** 53, slice: (a: number, b: number) => { assert.ok(b <= ALIGN, "a read after the first bytes"); return blob.slice(a, b); } } as unknown as Blob;
 	await assert.rejects(readEnvelope(huge), code("content-damaged"));
 	// Places after 4 GB are places as others: the file is mostly a hole.
 	const at = 5 * 2 ** 30, disk = randomBytes(5000), image = randomBytes(4096), [d, i] = places([disk, image]) as [ReturnType<typeof places>[0], ReturnType<typeof places>[0]];

@@ -8,6 +8,8 @@ import { newId } from "../../disk/src/machine.ts";
 import type { About, Head } from "./envelope.ts";
 import { lockName } from "./machines.ts";
 import type { App } from "./main.ts";
+import { freeSpace } from "./checks.ts";
+import { MiB } from "./site.ts";
 import { part, type Named } from "./release.ts";
 import { releaseFor, releaseWith, type Fit } from "./releases.ts";
 import { onFiles, saveFile } from "./store.ts";
@@ -40,7 +42,8 @@ function askWhole(data: number, image: number, offline: boolean, alone: boolean)
 	whole.disabled = !offline;
 	small.disabled = alone;
 	whole.checked = offline;
-	small.checked = !offline;
+	small.checked = !offline && !alone;
+	el<HTMLButtonElement>("save-ok").disabled = alone && !offline;
 	el("save-wait").hidden = offline;
 	return new Promise((r) => {
 		el("save-ok").onclick = () => d.close("yes");
@@ -54,7 +57,7 @@ async function save(app: App): Promise<void> {
 	const s = app.session, stats = s?.machine?.stats;
 	if (!s || !stats) return;
 	const { release, system, record } = s, image = part(release, system.image), about = { system: record.system, image: system.image };
-	const alone = !!app.newest && !(await releaseFor(about, app.newest, app.content).catch(() => true));
+	const alone = !!image.own && !(app.newest && await releaseFor(about, app.newest, app.content).catch(() => null));
 	const whole = await askWhole(stats.dataBytes, image.bytes, stats.offline, alone);
 	if (whole === null) return;
 	const bar = (e: Event) => {
@@ -80,6 +83,14 @@ const FAULTS: Partial<Record<Code, string>> = {
 	"disk-other": words.otherDisk, "disk-full": words.noRoomFile, "protocol": words.newerFile, "disk-unsupported": words.newerFile,
 	"release-old": words.olderFile, "content-missing": words.missingParts, "content-offline": words.offline, "disk-in-use": words.codes["disk-in-use"]!,
 };
+
+/** Space that an import leaves for the saves of the other machines. */
+const SPARE = 300 * MiB;
+/** A drive that gets full stops each machine of the browser, not only the new one. */
+async function askSpace({ sections: { disk, image } }: Head): Promise<void> {
+	const free = await freeSpace(), need = disk.bytes * 1.2 + (image?.bytes ?? 0) + SPARE;
+	if (free !== null && free < need) throw new CodedError("disk-full", `an import needs ${need} bytes, and ${free} are free`);
+}
 
 /** Memory that a machine from outside can ask for; all else is that of its system. */
 const memoryOf = (n: number | null): number | null => (n && n >= 256 && n <= 4096 && n % 64 === 0 ? n : null);
@@ -113,9 +124,10 @@ async function take(app: App, i: Import): Promise<boolean> {
 	const codec = await app.content.bytes(part(release, s.runtime), "codec.wasm");
 	// Without the image in the file, it is on this disk or on the site.
 	if (!sections.image && !(await onFiles(app.base, { t: "has", image, codec }, tell, stop)) && !(await app.content.reachable(image))) return false;
+	await askSpace(i.head);
 	const { machine, saved } = about;
-	const record = await app.machines.create({ id, release, system, memoryMiB: memoryOf(machine.memoryMiB), parent: { machine: machine.id, saved } });
 	try {
+		const record = await app.machines.create({ id, release, system, memoryMiB: memoryOf(machine.memoryMiB), parent: { machine: machine.id, saved } });
 		const { complete } = await onFiles(app.base, { t: "write", file, to: id, image, only: own, codec }, tell, stop);
 		if (sections.image && !complete && (own || !(await app.content.reachable(image)))) throw new CodedError("disk-in-use", "another machine writes this image, and the site does not have it");
 		await app.machines.made(record);
@@ -141,7 +153,7 @@ async function open(app: App, given?: File): Promise<void> {
 		if (!got) return say(words.missingParts);
 	} catch (e) {
 		// The machine that is here was not touched, and it still runs.
-		void app.clean().catch(() => {});
+		void cleanSoon(app);
 		const f = faultOf(e);
 		app.note(`open: ${f.code}: ${f.detail}`);
 		if (stop.signal.aborted) return dropNotice("open");
@@ -149,6 +161,11 @@ async function open(app: App, given?: File): Promise<void> {
 	}
 	dropNotice("open");
 	await go(app, id);
+}
+
+/** An image that nobody needs can have hundreds of MB. Another tab that imports now holds the lock for some time. */
+async function cleanSoon(app: App): Promise<void> {
+	for (let i = 0; i < 20 && !(await app.clean().catch(() => null)); i++) await new Promise((r) => setTimeout(r, 15_000));
 }
 
 /** Show the new machine in this tab. The programs of the one that is here must be saved first. */
@@ -161,7 +178,8 @@ async function go(app: App, id: string): Promise<void> {
 			app.note(`open: the machine here cannot sleep: ${faultOf(e).detail}`);
 			if (app.session) return notice("open", words.openBeside);
 		}
-		await old.leave();
+		// With no wait after the sleep: a click on the page would wake it.
+		old.end();
 	}
 	claim?.release();
 	const record = await app.machines.get(id);

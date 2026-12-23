@@ -73,13 +73,25 @@ export async function updatePage(build: string, script = import.meta.url): Promi
 	}
 }
 
-export function watchInstall(menu: Menu, done: () => unknown): void {
-	addEventListener("beforeinstallprompt", (e) => {
+// Chromium can offer installation before the site settings have arrived.
+let early: Menu["install"] | undefined;
+let installChanged = (offer: Menu["install"]) => { early = offer; };
+
+if (typeof window !== "undefined") {
+	window.addEventListener("beforeinstallprompt", (e) => {
 		e.preventDefault();
-		menu.setInstall(e as never);
+		installChanged(e as NonNullable<Menu["install"]>);
 	});
-	addEventListener("appinstalled", () => {
-		menu.setInstall(null);
-		void done();
-	});
+	window.addEventListener("appinstalled", () => installChanged(null));
+}
+
+export function watchInstall(menu: Pick<Menu, "setInstall">, done: () => unknown): void {
+	installChanged = (offer) => {
+		menu.setInstall(offer);
+		if (offer === null) void done();
+	};
+	if (early !== undefined) {
+		installChanged(early);
+		early = undefined;
+	}
 }

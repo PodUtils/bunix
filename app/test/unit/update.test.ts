@@ -183,3 +183,29 @@ test("a registration that stalls cannot hold startup or reload a machine later",
 	assert.equal(beforeRegistration, false);
 	assert.equal(page.reloads, 0);
 });
+
+test("the menu receives install events sent while the first screen loads", async () => {
+	try {
+		for (const installedEarly of [false, true]) {
+			const events = new EventTarget();
+			Object.defineProperty(globalThis, "window", { configurable: true, value: events });
+			const { watchInstall } = await import(`../../src/update.ts?early=${installedEarly}`);
+			const offer = new Event("beforeinstallprompt", { cancelable: true });
+			events.dispatchEvent(offer);
+			assert.ok(offer.defaultPrevented);
+			if (installedEarly) events.dispatchEvent(new Event("appinstalled"));
+			const seen: (Event | null)[] = [];
+			let installs = 0;
+			watchInstall({ setInstall: (e: Event | null) => seen.push(e) }, () => installs++);
+			assert.deepEqual(seen, [installedEarly ? null : offer]);
+			assert.equal(installs, installedEarly ? 1 : 0);
+			const later = new Event("beforeinstallprompt", { cancelable: true });
+			events.dispatchEvent(later);
+			events.dispatchEvent(new Event("appinstalled"));
+			assert.deepEqual(seen.slice(1), [later, null]);
+			assert.equal(installs, installedEarly ? 2 : 1);
+		}
+	} finally {
+		Reflect.deleteProperty(globalThis, "window");
+	}
+});

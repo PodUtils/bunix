@@ -11,7 +11,7 @@
 // and a whole part is compared with its digest when all of its files are
 // read. --some N asks for N random files only. --from r/ asks the second
 // source of the content (deploy/worker.ts). Also the page itself: the shell,
-// sw.js, relay.json.
+// sw.js, relay.json, and the page of each old version at v/BUILD/.
 // Exit codes: 0 all good, 1 not, 2 the check could not run, 64 usage.
 import { createHash } from "node:crypto";
 import { parseArgs } from "node:util";
@@ -60,6 +60,15 @@ async function round() {
 		const f = r.status === 200 ? JSON.parse(r.body) : null;
 		if (!f) note("relay.json", r);
 		else if (!(f.expires > Date.now() + 6 * 3.6e6)) note("relay.json", r, ", but the token ends in less than 6 hours");
+	}
+	// The page of each old version, and that the common files are there too.
+	for (const old of v.release || v.from ? [] : (known.status === 200 ? JSON.parse(known.body).versions ?? [] : []).slice(1)) {
+		const at = `v/${old.build}/`, [own] = await json(`${at}site.json`);
+		if (own.build !== old.build || own.release !== old.release) bad.push(`${at}site.json: another version`);
+		for (const f of [...own.shell, `r/c/${old.release}/release.json`, "relay.json"]) {
+			const r = await ask(at + f, f === "relay.json" || f === "./" ? "GET" : "HEAD");
+			if (r.status !== 200 || !r.length) note(at + f, r);
+		}
 	}
 	const files = new Map();
 	for (const d of releases) {

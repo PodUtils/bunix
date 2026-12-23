@@ -63,5 +63,5 @@ test("a part cannot name a file outside its directory", () => {
 
 test("the list names the newest release of each image", () => {
 	const r = (...images: string[]) => ({ systems: Object.fromEntries(images.map((image, i) => [`s${i}`, { image }])) });
-	assert.deepEqual(list([["r3", r("b")], ["r2", r("a", "b")], ["r1", r("a", "c")]], ["x"]), { format: 1, releases: ["r3", "r2", "r1"], builds: ["x"], images: { b: "r3", a: "r2", c: "r1" } });
+	assert.deepEqual(list([["r3", r("b")], ["r2", r("a", "b")], ["r1", r("a", "c")]], ["x"], []), { format: 1, releases: ["r3", "r2", "r1"], builds: ["x"], images: { b: "r3", a: "r2", c: "r1" }, versions: [] });
 });

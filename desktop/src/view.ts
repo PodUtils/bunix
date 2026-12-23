@@ -13,7 +13,7 @@ import { Speaker } from "./speaker.ts";
 /** One click of a wheel in pixels, as Chromium reports it on Windows. */
 const WHEEL_STEP = 100;
 /** Above this many pixels the guest draws at the size of CSS pixels, because its CPU is slow. */
-const SHARP_PIXELS = 1_600_000;
+const SHARP_PIXELS = 2_100_000;
 
 /** How large the guest draws: as the system of the user does, with more space, or larger. */
 export type Size = "auto" | "small" | "big";

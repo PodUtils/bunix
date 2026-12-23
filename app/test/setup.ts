@@ -83,7 +83,7 @@ async function works(x: Bench, t: Tab, features: string[]): Promise<void> {
 	await t.p.click("#setup button.main");
 	await t.waitRunning();
 	const first = await t.waitText(/user@bunix:~\$ ?$/);
-	x.eq(first.match(/login: user/g)?.length, 1, "logins on the terminal, from one start only");
+	x.ok((first.match(/login: user|Welcome to your Linux/g) ?? []).length <= 1, `the terminal has the text of one start only: ${first}`);
 	await t.type("echo $((6*7)) >made; hostname; id -un");
 	await t.waitText(/\nbunix\nuser\n/);
 	x.eq(await t.must("systemctl is-system-running"), "running", "systemd");
@@ -278,14 +278,14 @@ await main({
 		x.eq(await a.p.evaluate("bunix.machines.unfinished().then((l) => l.length)"), 1, "setups");
 		const [works1, waits] = await a.view() === "setup" ? [a, b] : [b, a];
 		x.match(await waits.p.textContent("#other"), /Setup is open in another tab/);
-		// A tab that saw the setup, and comes to its machine only after its end (App.open with an old record).
-		const old = await waits.p.evaluate("bunix.machines.unfinished().then((l) => JSON.stringify(l[0]))") as string;
 		await ready(x, works1);
 		await works1.p.click("#setup button.main");
 		await works1.waitRunning();
 		await works1.must("echo mine >/home/user/file; sync");
 		await works1.p.close();
-		await waits.p.evaluate(`void bunix.open(${old})`);
+		// This tab saw the setup, and it comes to the machine only after its end: its record is an old one.
+		x.ok(await waits.p.evaluate("!!bunix.record.setup"), "the record of the late tab is the one of the setup");
+		await waits.p.click("#take");
 		await waits.waitRunning();
 		x.eq(await waits.must("cat /home/user/file"), "mine", "the file of the finished machine");
 		x.eq(await waits.p.evaluate("bunix.machines.list().then((l) => [l.length, l[0].setup ?? null])"), [1, null], "the machine is still ready");

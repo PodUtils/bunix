@@ -52,12 +52,25 @@ const FAULTS: [string, string, string, string][] = [
 	["a switch goes over a slot whose other one is only in the cache", "home.ts", "		this.#file.flush();\n		this.#both = false;", "		this.#both = false;"],
 	["the length changes while the flush worker closes the file", "opfs.ts", "if (!this.#there) return this.#leaving;", "if (!this.#there) return null;"],
 	["a full host at the flush of the second slot stops a start", "slots.ts", "(slot.seq & 1) * SLOT);\n		f.flush();\n	} catch (e) {\n		if (!isFull(e)) throw e;\n		return found;\n	}", "(slot.seq & 1) * SLOT);\n	} catch (e) {\n		if (!isFull(e)) throw e;\n		return found;\n	}\n	f.flush();"],
-	["empty files that a full host does not take stop a start", "disk.ts", "if (!isFull(e)) throw e;\n					for", "throw e;\n					for"],
+	["a full host does not take the names, and the start fails", "disk.ts", "if (!isFull(e)) throw e;\n					// The disk opens", "throw e;\n					// The disk opens"],
+	["the guest waits for the name of a checkpoint file", "keeper.ts", "return !this.newFiles && this.store", "return this.store"],
+	["a checkpoint goes to a file whose name is not durable", "disk.ts", ".newFiles = newFiles;", ".newFiles = false;"],
+	["each start of an old disk makes the names durable again", "disk.ts", "						segs.confirmed = true;\n", ""],
+	["a save after one that stopped at its end", "layer.ts", "if (this.#unsure) throw", "if (false) throw"],
 	["the pool uses files that are not there", "segments.ts", " || this.absent.has(s))) s++;", ")) s++;"],
 	["a format with an error leaves a segment open", "disk.ts", "			segs.close();\n			throw e;\n		}\n		s.setHead(", "			throw e;\n		}\n		s.setHead("],
-	["a switch does not look at the disk that is already current", "home.ts", "waitMs, knows: LAYER });\n		try {\n			if (cur.dir === dir)", "waitMs, knows: LAYER }).catch((e) => { if (cur.dir !== dir) throw e; return { close() {} } as unknown as SegDisk; });\n		try {\n			if (cur.dir === dir)"],
+	["a switch does not look at the disk that is already current", "home.ts", "waitMs, knows: LAYER });\n		try {\n			if (d.super", "waitMs, knows: LAYER }).catch((e) => { if (cur.dir !== dir) throw e; return { super: {}, close() {} } as unknown as SegDisk; });\n		try {\n			if (d.super"],
 	["a start waits for the header of a layer on a full host", "layer.ts", "await Promise.race([d.#first, stalled]);", "await d.#first;"],
-	["a change does not wait for the header of a layer", "layer.ts", "if (this.#first) return this.#first.then(() => this.#change(first, end, run));", ""],
+	["a checkpoint forgets which names are perhaps not durable", "ckpt.ts", "segs.absent.has(i) ? UNSURE : 0", "0"],
+	["a start trusts the names of a checkpoint of the first program", "disk.ts", "newFiles || !h.names) {", "newFiles) {"],
+	["a checkpoint counts segments whose names are perhaps not durable", "ckpt.ts", "segs.absent.has(slots - 1)) slots--;", "false) slots--;"],
+	["a second save forgets which file is there", "layer.ts", "await this.#setHead({ base: this.#base.id, next: id });", "await this.#setHead({ next: id });"],
+	["a format goes over the only good slot of the superblock", "disk.ts", "found.state === \"ok\" ? found.slot.seq : 0", "0"],
+	["a switch does not look at the header of a layer", "home.ts", "			if (d.super.refuse & LAYER) await headOf(d);\n", ""],
+	["a small change of a layer does not wait for the changes before it", "layer.ts", "			await Promise.all(before);\n", ""],
+	["after a save with an error, the bits are only right for one of the files", "layer.ts", "this.#all = this.#head.next !== null;", "this.#all = false;"],
+	["a file does not come back while the header waits", "layer.ts", "if (base.id !== this.#base.id && !(", "if (base.id !== this.#head.base && !("],
+	["a change does not wait for the header of a layer", "layer.ts", "this.#alone ?? this.#first, wait", "this.#alone, wait"],
 	["a layer looks at its header after the cleaning", "layer.ts", "check: async (d) => { await headOf(d); }, ", ""],
 	["a start removes a directory that one slot can name", "home.ts", "if (!old.length || !this.#both) ", "if (!old.length) "],
 	["a full host waits for a checkpoint before it empties what is ready", "keeper.ts", "			if (!ready.length) await this.checkpoint();", "			if (ready.length < dead.length) await this.checkpoint();"],
@@ -84,7 +97,7 @@ const { values: v, positionals } = parseArgs({ allowPositionals: true, options: 
 const root = join(import.meta.dirname, "..");
 /** The names of the unit tests that fail. */
 function units(dir: string): string[] {
-	const r = spawnSync(process.execPath, ["--test", "--test-force-exit", `--test-concurrency=${v.jobs}`, "--test-timeout=600000", ...["recovery", "space", "version", "copy", "disk", "home", "order", "layer", "stops"].map((n) => join(dir, `test/${n}.test.ts`))], { encoding: "utf8" });
+	const r = spawnSync(process.execPath, ["--test", "--test-force-exit", `--test-concurrency=${v.jobs}`, "--test-timeout=600000", ...["recovery", "space", "version", "copy", "disk", "home", "order", "layer", "layer-order", "stops"].map((n) => join(dir, `test/${n}.test.ts`))], { encoding: "utf8" });
 	const names = new Set([...r.stdout.matchAll(/^✖ (.*) \(/gm)].map((m) => m[1]!));
 	return r.status && !names.size ? ["the tests stopped with an error"] : [...names];
 }

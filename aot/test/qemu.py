@@ -125,6 +125,9 @@ def table():
                         ("vector-logic-imm", (1, 3, 5, 7, 9, 11))):
         row(name, 0x0f000400, "d", 0x600703e0, bits(modes, 12))
     row("nop", NOP)
+    row("thread-read", 0xd53bd040, "d")
+    row("thread-write", 0xd51bd040, "d")
+    row("svc", 0xd4000001)
     # The twelve named barrier domains cover loads, stores and full barriers.
     for opcode in (0xd503309f, 0xd50330bf):
         row("barrier", opcode, options=bits((1, 2, 3, 5, 6, 7, 9, 10, 11, 13, 14, 15), 8))
@@ -216,6 +219,9 @@ def guest(cases, control=False):
             width = r.choice((16, 32, 64))
             q.append(sum(value(r, width) << b for b in range(0, 128, width)))
         flags, fp = r.randrange(16) << 28, r.randrange(16) << 22
+        if name == "svc":
+            # write(1, valid_buffer, 0) has a deterministic result and no output.
+            x[0], x[1], x[2], x[8] = 1, addr + SCRATCH, 0, 64
         if name in MEM:
             x[n] = addr + SCRATCH + 128
         if name == "reg-offset" and m != 31:
@@ -228,6 +234,8 @@ def guest(cases, control=False):
         a.bl("load")
         a.ldr(30, 0, 240)
         a.ldr(0, 0, 0)
+        if name in ("thread-read", "thread-write"):
+            a.w(0xd51bd045)  # Set TPIDR_EL0 from x5 before the test word.
         if name == "exclusive-store":
             # Retry a lost reservation. The status is dead once the store commits.
             retry = a.label()
@@ -238,6 +246,12 @@ def guest(cases, control=False):
         if name == "literal":
             w |= ((addr + SCRATCH - a.pc) // 4 & 0x7ffff) << 5
         a.w(NOP if control else w)
+        if name == "thread-write":
+            # Capture TPIDR_EL0 before the register dump reuses it.
+            a.str(0, 31, 0)
+            a.w(0xd53bd040)
+            a.str(0, 31, 8)
+            a.ldr(0, 31, 0)
         if name == "exclusive-store" and not control:
             a.cbz(m, retry, True, False)
         if name in BRANCH:

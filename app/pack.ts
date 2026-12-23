@@ -186,7 +186,7 @@ for (const f of scripts) cpSync(join(work, "page", f), join(out, base, f));
 writeFileSync(join(out, "index.html"), page.replaceAll("%BASE%", base));
 for (const f of statics) copyFileSync(place(f), join(out, f));
 // The login from another PC (net/README.md). The page itself does not use them.
-const share = ["share/ssh.sh", "share/ssh.ps1", "guest/bunix-share"];
+const share = ["share/ssh.sh", "share/ssh.ps1", "share/copy.py", "guest/bunix-share"];
 for (const f of share) copyFileSync(join(here, "../net", f), join(out, basename(f)));
 const shell = ["./", "site.json", "config.json", "releases.json", ...statics, ...scripts.map((f) => base + f), contentPath(name, "release.json")];
 const site: Site = { format: 1, build, shell, release: name };

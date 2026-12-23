@@ -9,7 +9,7 @@ holds until r changes, also across calls (if r has the same value after it).
 """
 
 from .dec import SP
-from .flow import CALLS
+from .region import RETURNS
 
 SPAN = 1024         # largest window
 KEEP = frozenset(range(19, 32))     # registers that a callee gives back
@@ -104,7 +104,7 @@ class Windows:
                 break
 
     def out_of(self, b):
-        if b.ret in self.f.blocks and b.kind in CALLS:
+        if b.ret in self.f.blocks and b.kind in RETURNS:
             a = self.ahead[b.ret]
             return {r: v for r, v in a.items() if r in KEEP}
         st = {}
@@ -183,7 +183,7 @@ class Windows:
         dead = {b.pc: set() for b in f.order}
         count = dict.fromkeys(inn, 0)
         for b in f.order:
-            if b.pc in f.want:
+            if b.pc in f.seeds:
                 inn[b.pc] = {}
         todo = list(f.order)
         while todo:
@@ -196,7 +196,7 @@ class Windows:
                 self.fwd(st, b, k, aheads[b.pc], self.plan)
             self.after[b.pc] = st
             nxt = [(s, st) for s in b.succ]
-            if b.ret in f.blocks and b.kind in CALLS:
+            if b.ret in f.blocks and b.kind in RETURNS:
                 a = self.ahead[b.ret]
                 nxt.append((f.blocks[b.ret], {r: v for r, v in st.items() if r in KEEP and r in a}))
             for s, v in nxt:

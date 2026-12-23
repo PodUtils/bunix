@@ -181,11 +181,12 @@ class Fn(Ints, Mem, Vec, Lift):
         self.emit_funnels()
         tail, self.o = self.o, []
         used = {r for b in f.order for i in b.ins for r in i.uses | i.defs if r != FLAGS}
-        head = [f"define hidden i64 @{self.m.sym(f)}(ptr noalias nonnull %k, ptr noalias nonnull %x, i64 %B, i32 %n0, i32 %e) #0 {{",
+        head = [f"define hidden i64 @{f.sym}(ptr noalias nonnull %k, ptr noalias nonnull %x, i64 %B, i32 %n0, i32 %e) #0 {{",
                 "start:", "  %n = alloca i32", "  %xc = alloca i32", "  %fk = alloca i32", "  %fa = alloca i64", "  %fb = alloca i64"]
         head += [f"  {self.slot(r)} = alloca {self.ty(r)}" for r in sorted(used)]
-        head += [f"  %h.{r} = alloca i32" for r in sorted(self.winregs | self.caches)]
+        head += [f"  %h.{r} = alloca i32" for r in sorted(self.winregs)]
         for c in sorted(self.caches):
+            head.append(f"  %ph.{c} = alloca i32")
             head += [f"  %{p}.{c} = alloca i64\n  store i64 {NOPAGE}, ptr %{p}.{c}" for p in ("pb", "pw")]
         head += ["  store i32 %n0, ptr %n"]
         return "\n".join(head + ents + body + tail + ["}", ""])
@@ -203,19 +204,22 @@ class Fn(Ints, Mem, Vec, Lift):
             self.cur = {}
             b = f.blocks[pc]
             facts = self.win.facts[pc]
-            if n == 0 and any(x.kind in ("bl", "blr") for x in f.order):
+            if pc == f.start and any(x.kind in ("bl", "blr") for x in f.order):
                 deep = self.t(f"icmp ugt i32 %e, {abi.DEPTH << 16}")
                 a, c = self.lab("deep"), self.lab("ok")
                 self.br(deep, a, c, UNLIKELY)
                 self.at(a)
                 self.leave(self.pcv(pc), 0)
                 self.at(c)
+            if not b.poll:
+                # Another region came here; its poll did not count these words.
+                self.poll(b, 0)
             mask = self.flow.live_in[pc]
             for r in facts:
                 mask |= 1 << r
             self.fetch(mask)
             for r, (lo, hi, w, _) in facts.items():
-                self.window(r, self.rx(r), lo, hi, w)
+                self.window_call(r, self.rx(r), lo, hi, w)
             self.go(f"b.{pc:x}")
 
     def block(self, b):
@@ -223,7 +227,7 @@ class Fn(Ints, Mem, Vec, Lift):
         self.at(f"b.{b.pc:x}")
         self.cur = {}
         dirty = self.flow.dirty(b)
-        if b.entry is not None:
+        if b.poll:
             self.poll(b, dirty[0])
         n = self.t("load i32, ptr %n")
         self.i(f"store i32 {self.t(f'add i32 {n}, -{len(b.ins)}')}, ptr %n")
@@ -232,8 +236,6 @@ class Fn(Ints, Mem, Vec, Lift):
             self.ins, self.k, self.d = i, k, dirty[k]
             self.back = len(b.ins) - k
             getattr(self, "op_" + i.op)(i)
-            if i.pc in self.flow.flagged and i.op not in ("gen", "genv"):
-                self.sync(1 << FLAGS)
             if i.pc in self.win.copy:
                 rd, rn = self.win.copy[i.pc]
                 self.keep_h(rd, rn)
@@ -263,6 +265,8 @@ class Fn(Ints, Mem, Vec, Lift):
         t = self.f.blocks.get(pc)
         if t is None:
             return self.jump(pc)
+        if self.d >> FLAGS & 1 and pc in self.flow.flags_out:
+            self.sync(1 << FLAGS)
         if t.page not in self.flow.pages_in[self.b.pc] and t.page != self.b.page:
             ok, bad = self.lab("pg"), self.lab("nopg")
             self.page_check(t.page, ok, bad)
@@ -279,10 +283,7 @@ class Fn(Ints, Mem, Vec, Lift):
 
     def known(self, pc):
         """(symbol, entry number) of a word that starts translated code."""
-        g = self.m.img.owner(pc)
-        if g is None or g.start not in self.m.chosen or pc not in g.blocks or g.blocks[pc].entry is None:
-            return None
-        return self.m.sym(g), g.blocks[pc].entry
+        return self.m.where.get(pc)
 
     def near(self, pc):
         """Whether pc is on a page that this block has checked."""
@@ -300,9 +301,11 @@ class Fn(Ints, Mem, Vec, Lift):
             self.leave(self.pcv(pc), self.d)
             self.at(ok)
         self.sync(self.d)
+        self.tail(g, self.t("load i32, ptr %n"))
+
+    def tail(self, g, n):
         e = self.t("and i32 %e, -65536")
         e = self.t(f"or disjoint i32 {e}, {g[1]}")
-        n = self.t("load i32, ptr %n")
         self.i(f"%r{self.nt} = musttail call i64 @{g[0]}(ptr %k, ptr %x, i64 %B, i32 {n}, i32 {e})")
         self.i(f"ret i64 %r{self.nt}")
 
@@ -390,14 +393,18 @@ class Fn(Ints, Mem, Vec, Lift):
         If not, the callee left to kwemu, or did a longjmp: leave too."""
         t = self.f.blocks.get(ret)
         ok, up = self.lab("ret"), self.lab("up")
-        if t is None:
+        g = self.known(ret)
+        if t is None and g is None:
             self.i(f"ret i64 {r}")
             return
         self.br(self.t(f"icmp eq i64 {r}, {self.pcv(ret)}"), ok, up, LIKELY)
         self.at(up)
         self.i(f"ret i64 {r}")
         self.at(ok)
-        self.i(f"store i32 {self.t('load i32, ptr %k, align 8, !tbaa !4')}, ptr %n")
+        n = self.t("load i32, ptr %k, align 8, !tbaa !4")
+        if t is None:
+            return self.tail(g, n)
+        self.i(f"store i32 {n}, ptr %n")
         facts = self.win.facts[ret]
         old = {q: self.rx(q) for q in facts}
         mask = self.flow.live_in[ret]
@@ -431,13 +438,8 @@ class Fn(Ints, Mem, Vec, Lift):
 
     def keep_h(self, rd, rn, same=None):
         """Copy the window of rn to rd, or none if `same` is false."""
-        h, p = self.get_h(rn), [None, None]
-        if str(rd) in self.caches and str(rn) in self.caches:
-            p = [self.t(f"load i64, ptr %{x}.{rn}") for x in ("pb", "pw")]
-        if same:
-            h = self.t(f"select i1 {same}, i32 {h}, i32 0")
-            p = [x and self.t(f"select i1 {same}, i64 {x}, i64 {NOPAGE}") for x in p]
-        self.set_h(rd, h, *p)
+        h = self.get_h(rn)
+        self.set_h(rd, self.t(f"select i1 {same}, i32 {h}, i32 0") if same else h)
 
     # ---- helpers of the emulator ---------------------------------------------------
 

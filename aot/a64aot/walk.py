@@ -6,7 +6,11 @@ last check (%pb, for writes %pw) and its host address distance (%h). The
 check `address - %pb <= 4096 - size` needs no load, so the data load does not
 wait for a load from the TLB. It pays where the next address is mostly on the
 same page: a pointer that moves by a step, or a pointer that a loop keeps.
+A page cache holds until the function ends, whatever the register does: no
+address translation changes while translated code is on the stack.
 """
+
+from .region import RETURNS
 
 
 def steps(i, r):
@@ -34,6 +38,9 @@ def choose(f, opt):
         defs = {}
         for p in body:
             b = f.blocks[p]
+            if b.kind in RETURNS:
+                for r in range(19):             # a callee can change these
+                    defs.setdefault(r, []).append(b.ins[-1])
             for i in b.ins:
                 for r in i.defs:
                     if r < 32:

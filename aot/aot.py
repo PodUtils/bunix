@@ -37,7 +37,7 @@ def main():
     img = Image(Elf(a.elf))
     m = Module(img, img.funcs.values(), o)
     n = m.build(a.out, a.llvm)
-    words = sum(len(b.ins) for f in m.funcs for b in f.order)
+    words = sum(len(b.ins) for f in m.funcs for b in f.blocks.values())
     print(f"{len(m.funcs)} functions, {words} words, {n} bytes, {n / words:.1f} bytes/word, {time.time() - t:.1f} s")
 
 

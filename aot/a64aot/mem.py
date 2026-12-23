@@ -55,18 +55,19 @@ class Mem:
             self.go(done)
             self.at(done)
 
+    def window_call(self, r, base, lo, hi, write):
+        """The same without a probe in place, for the way into a region."""
+        va = self.t(f"add i64 {base}, {lo}") if lo else base
+        self.set_h(r, self.t(f"call i32 @pk_win(ptr %k, i64 {va}, i32 {hi - lo | (0x10000 if write else 0)}, i64 0)"))
+
     def get_h(self, name):
         self.winregs.add(str(name))
         return self.t(f"load i32, ptr %h.{name}")
 
-    def set_h(self, name, h, page=None, write=None):
-        """Set a window: h is the host distance, page the guest page that a
-        page cache (walk.py) can use it for."""
+    def set_h(self, name, h):
+        """Set a window: h is the host distance."""
         self.winregs.add(str(name))
         self.i(f"store i32 {h}, ptr %h.{name}")
-        if str(name) in self.caches:
-            self.i(f"store i64 {page or NOPAGE}, ptr %pb.{name}")
-            self.i(f"store i64 {(write or NOPAGE) if page else NOPAGE}, ptr %pw.{name}")
 
     def cached(self, name, base, lo, hi, write, fast, slow):
         """The same check through the page cache `name`."""
@@ -92,7 +93,10 @@ class Mem:
             h = self.t(f"phi i32 [ {h1}, %{hit} ], [ {h}, %{far} ]")
         ok = self.t(f"icmp ne i32 {h}, 0")
         page = self.t(f"select i1 {ok}, i64 {page}, i64 {NOPAGE}")
-        self.set_h(name, h, page, page if write else None)
+        # One distance serves both: a write to the page is a read from it too.
+        self.i(f"store i32 {h}, ptr %ph.{name}")
+        self.i(f"store i64 {page}, ptr %pb.{name}")
+        self.i(f"store i64 {page if write else NOPAGE}, ptr %pw.{name}")
         self.br(ok, fast, slow, LIKELY)
 
     def reach(self, i):
@@ -124,7 +128,9 @@ class Mem:
                 lo, hi = off, off + n
             self.cached(name, base, lo, hi, w2, fast, slow)
             self.at(fast)
-            h = self.get_h(name)
+            h = self.t(f"load i32, ptr %ph.{name}")
+            if kind == "wide":
+                self.set_h(i.base, h)
         elif kind == "wide":
             self.window(i.base, base, lo, hi, w2, fast, slow)
             self.at(fast)

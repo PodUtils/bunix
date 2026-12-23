@@ -37,17 +37,12 @@ class Flow:
         self.f = f
         self.use = {}
         self.defs = {}
-        # The last word of each block that sets the flags. Its flags go to
-        # memory at once: for old flags in locals, each path that joins would
-        # have to load flags, and each loop would have to carry them.
-        self.flagged = set()
         for b in f.order:
-            last = [i.pc for i in b.ins if FLAGS in i.defs]
-            self.flagged |= set(last[-1:])
             for i in b.ins:
                 self.use[i.pc] = bits(i.uses)
                 self.defs[i.pc] = bits(i.defs)
         self._dirty()
+        self._flags()
         self._live()
         self._pages()
         self._cost()
@@ -57,8 +52,7 @@ class Flow:
         """Dirty registers after word i."""
         if i.op in ("gen", "genv"):
             return d & ~(self.use[i.pc] | self.defs[i.pc])
-        d |= self.defs[i.pc]
-        return d & ~(1 << FLAGS) if i.pc in self.flagged else d
+        return d | self.defs[i.pc]
 
     def _dirty(self):
         f = self.f
@@ -69,6 +63,7 @@ class Flow:
             d = self.dirty_in[b.pc]
             for i in b.ins:
                 d = self.step(d, i)
+            d &= ~(1 << FLAGS)          # see _flags
             for s in b.succ:
                 if d & ~self.dirty_in[s.pc]:
                     self.dirty_in[s.pc] |= d
@@ -83,6 +78,32 @@ class Flow:
             d = self.step(d, i)
             out.append(d)
         return out
+
+    def _flags(self):
+        """flags_out: the blocks that can come to an exit or a call before a
+        word that sets the flags. New flags go to memory on the edges to them,
+        so flags in locals are never newer than memory at the start of a
+        block. If they were, each path that joins would have to load flags,
+        and each loop would have to carry them."""
+        f, self.flags_out = self.f, set()
+        through = set()
+        for b in f.order:
+            out = b.poll
+            for i in b.ins:
+                if out or FLAGS in i.defs:
+                    break
+                out = self.may_exit(i)
+            else:
+                out = out or self.leaves(b)
+                through.add(b.pc)
+            if out:
+                self.flags_out.add(b.pc)
+        todo = [b for b in f.order if b.pc in self.flags_out]
+        while todo:
+            for p in todo.pop().pred:
+                if p.pc in through and p.pc not in self.flags_out:
+                    self.flags_out.add(p.pc)
+                    todo.append(p)
 
     def may_exit(self, i):
         return i.mem is not None or i.op in ("gen", "genv", "bad")
@@ -115,7 +136,7 @@ class Flow:
                 v = v & ~self.defs[i.pc] | self.use[i.pc]
                 if self.may_exit(i):
                     v |= d[k]
-            if b.entry is not None:
+            if b.poll:
                 v |= d[0]                       # the poll can exit
             if v & ~self.live_in[b.pc]:
                 self.live_in[b.pc] |= v
@@ -134,8 +155,9 @@ class Flow:
         while todo:
             b = todo.pop(0)
             p = self.pages_in[b.pc]
-            for s in b.succ:
-                q = self.pages_in[s.pc]
+            back = [f.blocks[b.ret]] if b.kind != "svc" and b.ret in f.blocks else []
+            for s in b.succ + back:
+                q = self.pages_in[s.pc]             # a callee changes no page
                 new = p | {s.page}
                 if q is not None:
                     new &= q
@@ -157,11 +179,11 @@ class Flow:
             if x.pc in self.cost:
                 stack.pop()
                 continue
-            need = [s for s in x.succ if s.entry is None and s.pc not in self.cost]
+            need = [s for s in x.succ if not s.poll and s.pc not in self.cost]
             if need:
                 stack += need
                 continue
-            self.cost[x.pc] = len(x.ins) + max([self.cost[s.pc] for s in x.succ if s.entry is None], default=0)
+            self.cost[x.pc] = len(x.ins) + max([self.cost[s.pc] for s in x.succ if not s.poll], default=0)
             stack.pop()
 
 

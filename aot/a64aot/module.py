@@ -10,14 +10,15 @@ from concurrent.futures import ThreadPoolExecutor
 
 from . import abi, hint, wasm
 from .fn import Fn
+from .region import split
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FEATURES = "+simd128,+tail-call,+bulk-memory,+sign-ext,+nontrapping-fptoint,+mutable-globals,+multivalue"
 PASSES = ("function(sroa,early-cse,simplifycfg,instcombine<no-verify-fixpoint>),"
           "{inline}"
           "function(sroa,early-cse<memssa>,simplifycfg,instcombine<no-verify-fixpoint>,jump-threading,correlated-propagation,"
-          "simplifycfg,instcombine<no-verify-fixpoint>,reassociate,loop-mssa(loop-instsimplify,licm),gvn,dse,"
-          "loop-mssa(licm),adce,simplifycfg,instcombine<no-verify-fixpoint>,sink)")
+          "simplifycfg,instcombine<no-verify-fixpoint>,reassociate,gvn,dse,"
+          "adce,simplifycfg,instcombine<no-verify-fixpoint>,sink)")
 
 HEAD = """target datalayout = "e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-i128:128-n32:64-S128-ni:1:10:20"
 target triple = "wasm32-unknown-unknown"
@@ -73,11 +74,7 @@ class Options:
 class Module:
     def __init__(self, img, funcs, opt):
         self.img, self.funcs, self.opt = img, sorted(funcs, key=lambda f: f.start), opt
-        self.chosen = {f.start for f in self.funcs}
         self.pages = {}
-
-    def sym(self, f):
-        return f"g_{f.start:x}"
 
     def page_id(self, page):
         if page not in self.pages:
@@ -88,12 +85,16 @@ class Module:
         """LLVM modules of about opt.part words each."""
         self.img.analyze(self.funcs)
         self.funcs = [f for f in self.funcs if f.blocks]
-        self.chosen = {f.start for f in self.funcs}
+        self.regions = [r for f in self.funcs for r in split(f)]
+        self.where = {}         # entry pc -> (symbol, entry number)
+        for r in self.regions:
+            for n, pc in enumerate(r.entries):
+                self.where[pc] = r.sym, n
         for f in self.funcs:
-            for b in f.order:
+            for b in f.blocks.values():
                 self.page_id(b.page)
         part, words = [], 0
-        for f in self.funcs:
+        for f in self.regions:
             part.append(f)
             words += sum(len(b.ins) for b in f.order)
             if words >= self.opt.part:
@@ -105,8 +106,8 @@ class Module:
     def text(self, funcs):
         body = "\n".join(Fn(self, f).emit() for f in funcs)
         names = sorted(set(re.findall(r"@(llvm\.[\w.]+)\(", body)))
-        here = {self.sym(f) for f in funcs}
-        other = sorted(set(re.findall(r"@(g_[0-9a-f]+)\(", body)) - here)
+        here = {f.sym for f in funcs}
+        other = sorted(set(re.findall(r"@(g_[0-9a-f_]+)\(", body)) - here)
         decl = [intrinsic(n) for n in names] + [f"declare hidden i64 @{n}(ptr, ptr, i64, i32, i32) #0" for n in other]
         return HEAD + "\n".join(decl) + "\n" + body + TAIL % FEATURES
 
@@ -127,7 +128,7 @@ class Module:
               "-z", "stack-size=0", t.path("rt.o"), t.path("inline.o"), *objs, "-o", t.path("linked.wasm"))
         with open(t.path("linked.wasm"), "rb") as fh:
             d = fh.read()
-        d = wasm.finish(d, [self.sym(f) for f in self.funcs], self.opt.table_base,
+        d = wasm.finish(d, [f.sym for f in self.regions], self.opt.table_base,
                         self.opt.shared, self.opt.max_pages, self.opt.debug,
                         hint.COLD if self.opt.hints else None)
         with open(t.path("pack.wasm"), "wb") as fh:
@@ -143,12 +144,12 @@ class Module:
         for page, pid in self.pages.items():
             for h in sorted({page_hash(c) for c in page_contents(elf, page << 12)}):
                 pages.append([f"{h[0]:x}", f"{h[1]:x}", pid, page])
-        for n, f in enumerate(self.funcs):
+        for n, f in enumerate(self.regions):
             for e, pc in enumerate(f.entries):
                 entries[self.pages[pc >> 12] * 4096 + (pc & 4095)] = [self.opt.table_base + n, e]
-        return dict(abi=abi.VERSION, table=self.opt.table_base + len(self.funcs), pages=pages,
+        return dict(abi=abi.VERSION, table=self.opt.table_base + len(self.regions), pages=pages,
                     entries=[[k, *v] for k, v in sorted(entries.items())],
-                    words=sum(len(b.ins) for f in self.funcs for b in f.order))
+                    words=sum(len(b.ins) for f in self.funcs for b in f.blocks.values()))
 
 
 class Tools:

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: 0BSD
-"""Find functions, their basic blocks, loops and entry points."""
+"""Find functions and their basic blocks."""
 
 import bisect
 
@@ -10,16 +10,16 @@ MAX_BLOCK = 128
 
 
 class Block:
-    __slots__ = ("pc", "ins", "succ", "pred", "header", "entry", "kind", "ret", "rpo", "loop")
+    __slots__ = ("pc", "ins", "succ", "pred", "poll", "entry", "kind", "ret", "rpo", "loop")
 
     def __init__(self, pc):
         self.pc, self.ins, self.succ, self.pred = pc, [], [], []
-        self.header = False
-        self.entry = None       # entry number
+        self.poll = False       # check for an interrupt and the budget here
+        self.entry = None       # entry number in the region
         self.kind = "fall"      # how the block ends
         self.ret = None         # pc after a call or SVC that ends the block
         self.rpo = 0
-        self.loop = None
+        self.loop = None        # header of the innermost loop
 
     @property
     def page(self):
@@ -34,8 +34,6 @@ class Func:
     def __init__(self, start, end, name):
         self.start, self.end, self.name = start, end, name
         self.blocks = {}
-        self.order = []
-        self.entries = []       # pc of entry number i
         self.tables = {}        # pc of a BR -> its targets
         self.want = {start}     # pcs that need an entry
 
@@ -187,10 +185,8 @@ def find_blocks(img, f):
 
 
 def finish(f):
-    """Edges, reverse postorder, loop headers and entry numbers."""
+    """The edges between blocks. region.py finds the loops and entries."""
     B = f.blocks
-    for b in B.values():
-        b.succ, b.pred, b.header, b.entry = [], [], False, None
     for b in B.values():
         last, k, nxt = b.ins[-1], b.kind, b.end
         if k == "b":
@@ -205,63 +201,6 @@ def finish(f):
             t = []
         b.succ = [B[x] for x in dict.fromkeys(t) if x in B]
         b.ret = nxt if k in ("bl", "blr", "svc") else None
-    roots = [B[p] for p in sorted(f.want) if p in B]
-    roots += [B[b.ret] for b in B.values() if b.ret in B]
-    done, active, post = set(), set(), []
-    # Depth-first search; an edge to an active block makes a loop header.
-    for r in roots:
-        if r.pc in done:
-            continue
-        stack = [(r, iter(r.succ))]
-        done.add(r.pc)
-        active.add(r.pc)
-        while stack:
-            b, it = stack[-1]
-            for s in it:
-                if s.pc in active:
-                    s.header = True
-                if s.pc not in done:
-                    done.add(s.pc)
-                    active.add(s.pc)
-                    stack.append((s, iter(s.succ)))
-                    break
-            else:
-                stack.pop()
-                active.discard(b.pc)
-                post.append(b)
-    f.order = post[::-1]
-    for n, b in enumerate(f.order):
-        b.rpo = n
-        for s in b.succ:
-            s.pred.append(b)
-    want = sorted(f.want, key=lambda p: (p != f.start, p))
-    ent = [p for p in want if p in B]
-    more = {b.ret for b in B.values() if b.ret in B} | {b.pc for b in f.order if b.header}
-    ent += sorted(more - set(ent))
-    f.entries = ent
-    for n, p in enumerate(ent):
-        B[p].entry = n
-    loops(f)
-
-
-def loops(f):
-    """b.loop: the innermost loop header of each block (natural loops)."""
-    body = {}
-    for b in f.order:
-        for s in b.succ:
-            if s.header and s.rpo <= b.rpo:
-                got = body.setdefault(s.pc, {s.pc})
-                todo = [b]
-                while todo:
-                    x = todo.pop()
-                    if x.pc in got or x.rpo < s.rpo:
-                        continue
-                    got.add(x.pc)
-                    todo += x.pred
-    f.loops = body
-    for h, got in sorted(body.items(), key=lambda x: -len(x[1])):
-        for p in got:
-            f.blocks[p].loop = h
 
 
 # ---- jump tables --------------------------------------------------------------------

@@ -1,0 +1,11 @@
+{
+	"format": 1,
+	"id": "ubuntu",
+	"title": "Ubuntu 26.04",
+	"version": "26.04",
+	"family": "linux",
+	"abilities": ["save", "save-stopped", "memory"],
+	"cpus": 1,
+	"memoryMiB": 384,
+	"diskGiB": 32
+}

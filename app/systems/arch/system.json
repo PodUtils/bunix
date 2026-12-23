@@ -1,0 +1,11 @@
+{
+	"format": 1,
+	"id": "arch",
+	"title": "Arch Linux ARM 2026.12.23",
+	"version": "2026.12.23",
+	"family": "linux",
+	"abilities": ["save", "save-stopped", "memory"],
+	"cpus": 1,
+	"memoryMiB": 384,
+	"diskGiB": 32
+}

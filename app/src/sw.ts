@@ -21,8 +21,7 @@ const sw = globalThis as unknown as {
 };
 
 const url = (path: string) => new URL(path, sw.registration.scope).href;
-// Cache Storage is shared by every registration on the origin. Released
-// workers can remove any bunix-page- or bunix-shell- cache except their own.
+// Registrations on the same origin share Cache Storage.
 const PREFIX = `bunix-site:${encodeURIComponent(sw.registration.scope)}:`, NAME = PREFIX + BUILD;
 const files = new Set(SHELL.map(url)), hashes = new Map(Object.entries(HASHES).map(([p, h]) => [url(p), h]));
 const stamp = url("installed-at"), root = url("./"), site = url("site.json");
@@ -83,8 +82,8 @@ async function install(): Promise<void> {
 		await c.put(stamp, new Response(String(Date.now())));
 	} catch (e) {
 		stop.abort();
-		// A repair of a previously installed build must leave its good entries alone.
-		if (!keys.has(stamp)) await caches.delete(NAME);
+		// A missing stamp does not mean the rest of the shell is gone.
+		if (!keys.size) await caches.delete(NAME);
 		throw e;
 	}
 }
@@ -99,16 +98,10 @@ async function dropOld(): Promise<void> {
 	for (const [k] of old.sort((a, b) => b[1] - a[1]).slice(2)) await caches.delete(k);
 }
 
-/** Versioned URLs can still belong to a released page. Never prune its cache. */
+/** A versioned URL can name an earlier build kept by this registration. */
 async function ofOldPage(r: Request, u: string, build: string): Promise<Response> {
-	const names = await caches.keys();
-	for (const prefix of [PREFIX, "bunix-shell-", "bunix-page-"]) {
-		const k = prefix + build;
-		if (!names.includes(k)) continue;
-		const hit = await (await caches.open(k)).match(u);
-		if (hit) return hit;
-	}
-	return isolated(await fetch(r));
+	const hit = await caches.match(u, { cacheName: PREFIX + build }).catch(() => undefined);
+	return hit ?? isolated(await fetch(r));
 }
 
 async function answer(u: string): Promise<Response> {

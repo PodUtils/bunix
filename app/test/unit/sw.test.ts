@@ -11,7 +11,12 @@ let serial = 0;
 
 /** A service worker of its own, with its events. */
 async function worker(o: { script?: string; build?: string; page?: string; html?: boolean; icon?: boolean; offline?: () => boolean } = {}) {
-	const on = new Map<string, (e: object) => void>(), store = new MemCaches(), caches = { open: (n: string) => store.open(n), keys: async () => [...store.all.keys()], delete: async (n: string) => store.all.delete(n) };
+	const on = new Map<string, (e: object) => void>(), store = new MemCaches(), caches = {
+		open: (n: string) => store.open(n),
+		match: async (u: string, o: { cacheName: string }) => store.all.get(o.cacheName)?.get(u)?.clone(),
+		keys: async () => [...store.all.keys()],
+		delete: async (n: string) => store.all.delete(n),
+	};
 	const site = { config: "{}", releases: "", asked: [] as string[], manifest: "", page: "", release: "{}", claims: 0, skips: 0 };
 	const reply = (text: string, type: string) => new Response(text, { headers: { "content-type": type } });
 	const releasePath = `c/${await digestOf(new TextEncoder().encode(site.release))}/release.json`;
@@ -56,7 +61,7 @@ async function worker(o: { script?: string; build?: string; page?: string; html?
 	return { life, ask, site, caches, on, current, releasePath };
 }
 
-test("a tab with the old page still gets its workers after the take-over, and older pages go", async () => {
+test("versioned requests find the retained builds and activation prunes the oldest", async () => {
 	const w = await worker(), path = `p/${OLD}/files-worker.js`;
 	await w.life("install");
 	const name = await w.current(), prefix = name.slice(0, -BUILD.length);
@@ -65,13 +70,10 @@ test("a tab with the old page still gets its workers after the take-over, and ol
 		await c.put(new URL(`p/${n}/files-worker.js`, ORIGIN).href, new Response("export {};"));
 		await c.put(new URL("installed-at", ORIGIN).href, new Response(String(at)));
 	}
-	// A page of the first public versions is open too.
-	const first = `p/333333333333/files-worker.js`;
-	await (await w.caches.open("bunix-page-333333333333")).put(new URL(first, ORIGIN).href, new Response("export {};"));
 	await w.life("activate");
-	assert.equal((await w.ask(path)).status, 200);
-	assert.equal((await w.ask(first)).status, 200);
-	await w.caches.delete("bunix-page-333333333333");
+	assert.equal(await (await w.ask(path)).text(), "export {};");
+	assert.equal(await (await w.ask("p/222222222222/files-worker.js")).text(), "export {};");
+	assert.equal((await w.ask("p/111111111111/files-worker.js")).status, 404);
 	assert.deepEqual((await w.caches.keys()).sort(), [prefix + "222222222222", prefix + OLD, name].sort());
 });
 
@@ -145,11 +147,37 @@ test("a message from a released page cannot replace the controller of another ta
 });
 
 test("a failed install releases its partial cache and preserves the previous build", async () => {
-	const w = await worker({ script: "wrong" }), old = await w.caches.open("bunix-shell-" + OLD);
+	const w = await worker({ script: "wrong" }), name = `bunix-site:${encodeURIComponent(ORIGIN)}:${OLD}`, old = await w.caches.open(name);
 	await old.put(new URL("./", ORIGIN).href, new Response("good"));
 	await assert.rejects(w.life("install"), /wrong bytes/);
-	assert.deepEqual(await w.caches.keys(), ["bunix-shell-" + OLD]);
+	assert.deepEqual(await w.caches.keys(), [name]);
 	assert.equal(await (await old.match(ORIGIN))!.text(), "good");
+});
+
+test("a repair that fails after the install stamp went missing keeps the readable files", async () => {
+	let offline = false;
+	const w = await worker({ offline: () => offline });
+	await w.life("install");
+	const name = await w.current(), c = await w.caches.open(name);
+	for (const entry of ["installed-at", "icon.svg"]) await c.delete({ url: new URL(entry, ORIGIN).href } as Request);
+	offline = true;
+	await assert.rejects(w.life("install"));
+	assert.ok((await w.caches.keys()).includes(name));
+	assert.equal(await (await w.ask(WORKER)).text(), "export {};");
+	offline = false;
+	await w.life("install");
+	offline = true;
+	assert.equal(await (await w.ask("icon.svg")).text(), "<svg/>");
+});
+
+test("a versioned request cannot take a script from an unscoped cache", async () => {
+	const w = await worker(), path = `p/${OLD}/files-worker.js`;
+	await w.life("install");
+	for (const prefix of ["bunix-page-", "bunix-shell-"]) {
+		const c = await w.caches.open(prefix + OLD);
+		await c.put(new URL(path, ORIGIN).href, new Response("from a different cache"));
+	}
+	assert.equal((await w.ask(path)).status, 404);
 });
 
 test("reinstalling a complete build during an outage preserves its offline shell", async () => {
@@ -210,7 +238,7 @@ test("the shell never serves an unchecked script after a cache miss", async () =
 
 test("activation leaves shell caches of other registrations on this origin alone", async () => {
 	const w = await worker();
-	const other = ["111111111111", "222222222222", OLD].map((id) => "bunix-shell-" + id);
+	const other = ["111111111111", "222222222222", OLD].map((id) => `bunix-site:${encodeURIComponent(ORIGIN + "archive/")}:${id}`);
 	for (const name of other) {
 		const c = await w.caches.open(name);
 		await c.put(new URL("archive/installed-at", ORIGIN).href, new Response("123"));

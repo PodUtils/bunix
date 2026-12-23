@@ -26,8 +26,8 @@ function hours(n: number, after: number, size = 26e6): { saves: number; bytes: n
 
 test("a quiet machine stands still soon, and first after a start", () => {
 	const p = new SavePlan(), at = asker(p);
-	assert.equal(at(11_000), null);
-	assert.equal(at(10_000 + SAVES.quietFirst), "park", "the first save comes early");
+	assert.equal(at(10_000 + SAVES.quietFirst - 1), null);
+	assert.equal(at(10_000 + SAVES.quietFirst, {}, { peakUsed: 300e6 }), "park", "the first save comes early, and before a new worker");
 	p.wrote(20e6);
 	assert.equal(at(12_000), null);
 	assert.equal(at(10_000 + SAVES.quietVisible), "park");
@@ -41,6 +41,8 @@ test("a quiet machine stands still soon, and first after a start", () => {
 
 test("after a new worker the next step is to stand still, whatever the numbers say", () => {
 	const p = new SavePlan(), at = asker(p), fat = { peakUsed: 300e6 };
+	assert.equal(at(15_000, {}, fat), "park");
+	p.wrote(30e6);
 	assert.equal(at(20_000, {}, fat), "renew");
 	p.wrote(30e6);
 	assert.equal(at(30_000, {}, fat), "park");

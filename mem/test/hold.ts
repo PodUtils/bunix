@@ -33,7 +33,7 @@ try {
 	console.log(`after ${seconds} s: uptime moved ${(up2 - up).toFixed(1)} s, the wall clock is ${(wall - Date.now() / 1000 + 100).toFixed(1)} s off`);
 	assert.equal(await exec(SERVICES), was, "each service is the same process");
 	assert.equal(await exec("systemctl --failed --no-legend --plain | wc -l"), faults);
-	assert.equal(await exec("journalctl -b --no-pager | grep -i -e 'watchdog timeout' -e 'stall' -e 'hung task' | head"), "");
+	assert.equal(await exec("journalctl -b --no-pager | grep -i -e 'watchdog timeout' -e 'rcu.*stall' -e 'blocked for more than' | head"), "");
 	assert.ok(up2 - up < 30 && Math.abs(wall - Date.now() / 1000 + 100) < 3);
 	console.log("PASS long stop");
 } catch (e) {

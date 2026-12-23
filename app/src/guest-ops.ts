@@ -68,7 +68,7 @@ export class GuestOps {
 		const r = await this.#run(this.#agent.path, ["--limit", String(limit), ...options, op], (limit + MORE_S) * 1000);
 		try {
 			const a = JSON.parse(r.stdout.trimEnd().split("\n").at(-1)!) as Answer;
-			if (a.op === op && typeof a.ok === "boolean") return a;
+			if (a.op === op && typeof a.ok === "boolean" && (!a.ok || r.exitCode === 0)) return a;
 		} catch {
 			// Said below.
 		}

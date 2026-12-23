@@ -17,6 +17,14 @@
 import { opening } from "./gate.ts";
 import { NetError, type Channel, type ChannelEvents, type Link, type LinkState, type Target, type Transport } from "./transport.ts";
 
+/**
+ * The version of the contract of the road that this client is written for, as
+ * podrelay gives it in /health. Its text is /llms-full.txt of each relay, and
+ * docs/wire.md (section 2) of podcrates. test/relay.test.ts runs against the
+ * relay of the release that inputs.lock.json pins.
+ */
+export const CONTRACT = "2026-12-08-r8";
+
 interface Pair {
 	readable: ReadableStream<ArrayBuffer | string>;
 	writable: WritableStream<BufferSource>;

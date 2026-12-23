@@ -11,7 +11,8 @@
 //        The user comes back: once with the old page or the new one, then with
 //        the new one for certain; turns the machine off and on (it can get a
 //        new kernel then); and comes back after a time of quiet.
-//        Each time all three things must be there.
+//        Each time all three things must be there. All this with two machines:
+//        one that the user left at once, and one that slept before.
 //
 // CHROME names the browser. It needs playwright-core.
 // Exit codes: 0 good, 1 work of the user is lost or the machine does not
@@ -60,47 +61,59 @@ async function visit(server, profile, what, then = async () => {}) {
 	});
 }
 
-const profile = newProfile();
-let server;
+/** The time that a machine must be quiet before the page saves it, and some more. */
+const QUIET_MS = 50_000;
+
+/** One user over the update. False: work is lost, or the machine does not start. */
+async function over(name, quiet) {
+	const profile = newProfile(), server = await serve(live), tell = (text) => say(`${name}: ${text}`);
+	try {
+		try {
+			await user(server, async (p) => {
+				for (const c of MAKE.slice(0, -1)) await type(p, `${c}; echo S$((6*7))S; clear`, "/[$#] ?$/");
+				await type(p, MAKE.at(-1), "/M42M/");
+				tell(`the public site: ${JSON.stringify(await about(p))}`);
+				await sleep(quiet);
+			}, profile, true);
+			await visit(server, profile, `${name}: a visit before the update`, () => sleep(quiet));
+		} catch (e) {
+			e.public = true;
+			throw e;
+		}
+		// A deployment has the content and the scripts of the old versions too.
+		server.change([resolve(newDir), live]);
+		await visit(server, profile, `${name}: the first visit after the update`, () => sleep(5000));
+		await visit(server, profile, `${name}: the second visit`);
+		await visit(server, profile, `${name}: off and on`, async (p) => {
+			await type(p, "sudo poweroff", "/poweroff/");
+			await p.waitForFunction("document.body.dataset.view === 'off'", null, { timeout: 120_000 });
+			await p.click("#on");
+			await prompt(p);
+			await type(p, LOOK, "/L42L/");
+			tell(`after a start: ${JSON.stringify(await about(p))}`);
+		});
+		await visit(server, profile, `${name}: the visit after that`, () => sleep(quiet));
+		const last = await visit(server, profile, `${name}: the last visit`);
+		const { build } = JSON.parse(await (await fetch(new URL("site.json", server.url))).text());
+		if (last.build !== build) throw new Error(`the page is still build ${last.build}, not ${build}`);
+		return true;
+	} catch (e) {
+		if (e.public) throw e;
+		say(`NOT GOOD: ${e.message}`);
+		return false;
+	} finally {
+		server.stop();
+		drop(profile);
+	}
+}
+
 try {
 	say(`copying ${url}`);
 	await mirror(url, live);
-	server = await serve(live);
-	await user(server, async (p) => {
-		for (const c of MAKE.slice(0, -1)) await type(p, `${c}; echo S$((6*7))S; clear`, "/[$#] ?$/");
-		await type(p, MAKE.at(-1), "/M42M/");
-		say(`the public site: ${JSON.stringify(await about(p))}`);
-		await sleep(3000);
-	}, profile, true);
-	await visit(server, profile, "a visit before the update");
+	const good = [await over("left at once", 3000), await over("slept", QUIET_MS)];
+	if (good.includes(false)) process.exit(1);
+	say("machines of the public site go on in the new one: 2 of 2");
 } catch (e) {
-	console.error(`update-site: the public site: ${e.stack}`);
+	console.error(`update-site: the check could not run: ${e.stack}`);
 	process.exit(2);
 }
-let code = 0;
-try {
-	// A deployment has the content and the scripts of the old versions too.
-	server.change([resolve(newDir), live]);
-	await visit(server, profile, "the first visit after the update", () => sleep(5000));
-	await visit(server, profile, "the second visit");
-	await visit(server, profile, "off and on", async (p) => {
-		await type(p, "sudo poweroff", "/poweroff/");
-		await p.waitForFunction("document.body.dataset.view === 'off'", null, { timeout: 120_000 });
-		await p.click("#on");
-		await prompt(p);
-		await type(p, LOOK, "/L42L/");
-		say(`after a start: ${JSON.stringify(await about(p))}`);
-	});
-	await visit(server, profile, "the visit after that", () => sleep(20_000));
-	const last = await visit(server, profile, "the last visit");
-	const { build } = JSON.parse(await (await fetch(new URL("site.json", server.url))).text());
-	if (last.build !== build) throw new Error(`the page is still build ${last.build}, not ${build}`);
-	say("a machine of the public site goes on in the new one");
-} catch (e) {
-	say(`NOT GOOD: ${e.message}`);
-	code = 1;
-} finally {
-	server.stop();
-	drop(profile);
-}
-process.exit(code);

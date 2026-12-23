@@ -80,7 +80,10 @@ export function serve(dir, perMs = 0, rtt = 0) {
 				if (wait > 1) await sleep(wait);
 			}
 			count.bytes += part.length;
-			if (!a.write(part)) await new Promise((r) => a.once("drain", r).once("close", r));
+			if (!a.write(part)) await new Promise((r) => {
+				const go = () => { a.off("drain", go).off("close", go); r(); };
+				a.on("drain", go).on("close", go);
+			});
 		}
 		a.end();
 	});

@@ -5,6 +5,7 @@
 
 import { clothOf, FEATURES, type ClothOf } from "./draft.ts";
 import { drawFlat, drawIcon } from "./flat.ts";
+import { LOGOS } from "./logos.ts";
 import { isDark } from "./theme.ts";
 
 function piece(className: string): HTMLCanvasElement {
@@ -12,6 +13,15 @@ function piece(className: string): HTMLCanvasElement {
 	c.className = className;
 	c.setAttribute("aria-hidden", "true");
 	return c;
+}
+
+/** The logo of a system in the colour of the text beside it. Null: this page has none. */
+export function logo(system: string): SVGElement | null {
+	if (!Object.hasOwn(LOGOS, system)) return null;
+	const make = (tag: string, props: Record<string, string>) => { const e = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const [k, v] of Object.entries(props)) e.setAttribute(k, v); return e as SVGElement; };
+	const s = make("svg", { viewBox: "0 0 24 24", class: "logo", "aria-hidden": "true" });
+	s.append(make("path", { d: LOGOS[system]! }));
+	return s;
 }
 
 /** A sample of the cloth of a system. */

@@ -5,8 +5,8 @@ import { makeMesh, SAMPLES } from "./geometry.ts";
 import { floorInk, material, shadowInk, vertex } from "./shaders.ts";
 
 const SHADOW = 1024;
-/** The units of the textures: the path and the state, the crossings, the shadow, the warp. */
-const UNITS = { pathMap: 0, draft: 1, heightMap: 2, endsMap: 3 };
+/** The units of the textures: the path and the state, the crossings, the shadow, the warp, the logo. */
+const UNITS = { pathMap: 0, draft: 1, heightMap: 2, endsMap: 3, logoMap: 4 };
 
 export class Loom {
 	readonly gl: WebGL2RenderingContext;
@@ -77,6 +77,8 @@ export class Loom {
 		gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, SAMPLES, 2, 0, gl.RGBA, gl.FLOAT, null);
 		this.#texture(UNITS.draft, gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR);
 		this.#texture(UNITS.endsMap, gl.LINEAR, gl.LINEAR);
+		this.#texture(UNITS.logoMap, gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR);
+		gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array(1));
 		const shadow = this.#texture(UNITS.heightMap, gl.LINEAR, gl.LINEAR), depth = this.#own(gl.createRenderbuffer(), (x) => gl.deleteRenderbuffer(x));
 		gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, SHADOW, SHADOW, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
 		this.#target = this.#own(gl.createFramebuffer(), (x) => gl.deleteFramebuffer(x));
@@ -98,6 +100,14 @@ export class Loom {
 		gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, ends, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, warp);
 		gl.activeTexture(gl.TEXTURE0 + UNITS.draft);
 		gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, ends, picks, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+		gl.generateMipmap(gl.TEXTURE_2D);
+	}
+
+	/** The picture on the label: white on black. */
+	label(picture: HTMLCanvasElement): void {
+		const { gl } = this;
+		gl.activeTexture(gl.TEXTURE0 + UNITS.logoMap);
+		gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, gl.RED, gl.UNSIGNED_BYTE, picture);
 		gl.generateMipmap(gl.TEXTURE_2D);
 	}
 

@@ -5,8 +5,9 @@
 
 import { DYES, ENDS, over, type Cloth, type Dye } from "../draft.ts";
 import { AWAKE, CAMERA, LENGTH, PICKS, projection, ROLLED, SAMPLES, WIDTH, wind, type Box, type Camera } from "./geometry.ts";
+import { LOGOS } from "../logos.ts";
 import { Loom } from "./gl.ts";
-import { ASLEEP, type Look } from "./look.ts";
+import { ASLEEP, LABEL, labelOf, type Look } from "./look.ts";
 
 export interface Options {
 	/** Where the cloth lies. Without it: the whole canvas. */
@@ -56,6 +57,14 @@ function thread(loom: Loom, c: Cloth, dark: boolean): void {
 		}
 	}
 	loom.thread(c.ends, c.picks, pixels, warp);
+	if (!LOGOS[c.system]) return;
+	const g = Object.assign(document.createElement("canvas"), { width: 256, height: 256 }).getContext("2d", { willReadFrequently: true })!;
+	// With a margin, because the edge of a texture goes on outside of it.
+	g.translate(28, 28);
+	g.scale(200 / 24, 200 / 24);
+	g.fillStyle = "#fff";
+	g.fill(new Path2D(LOGOS[c.system]!));
+	loom.label(g.canvas);
 }
 
 /** Where the cloth is when it rests. */
@@ -72,6 +81,7 @@ function fill(t: Float32Array, { cloth: c, pose, part, at }: Look, { out, above,
 		c.ends, c.picks, Number(pose === "making" || pose === "bare"), bad ? (bad.from + .55 * bad.picks) / c.picks : -1,
 		x, z, Number(!!o.dark), wave,
 	], m);
+	t.set([...labelOf(c), LABEL, LOGOS[c.system] && pose !== "making" && pose !== "bare" ? 1 : 0], m + 28);
 	projection(t, m + 12, box, place, o.camera ?? CAMERA, above, WIDTH * c.ends / ENDS, o.tight && pose === "asleep" ? ROLLED : undefined);
 }
 

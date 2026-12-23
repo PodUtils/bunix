@@ -5,15 +5,33 @@
 
 import { DYES, ENDS } from "./draft.ts";
 import { drawFlat } from "./flat.ts";
+import { LOGOS } from "./logos.ts";
 import { AWAKE, CAMERA, camera, CORE, dot, fit, frame, LENGTH, PICKS, REACH, SAMPLES, WIDTH, wind, type Box } from "./scene/geometry.ts";
-import { ASLEEP, type Look } from "./scene/look.ts";
+import { ASLEEP, LABEL, labelOf, type Look } from "./scene/look.ts";
 
 const CELL = 6;
 type Point = readonly [number, number];
 const smooth = (a: number, b: number, x: number) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
-/** Draw `look` on a canvas that lies over `box`, so that the cloth is in `place`. Both are in CSS pixels. */
-export function drawStill(canvas: HTMLCanvasElement, { cloth, pose, part, at }: Look, box: Box, place: Box, dark: boolean): void {
+/** How much of the cloth is pulled out when it rests. */
+export function restOf({ cloth, pose }: Look): number {
+	const field = cloth.picks / PICKS;
+	return pose === "asleep" ? ASLEEP : pose === "making" || pose === "bare" ? field : Math.min(field, AWAKE);
+}
+
+/** The window full of cloth, seen from straight above. */
+export function drawAbove(canvas: HTMLCanvasElement, look: Look, w: number, h: number, dark: boolean): void {
+	const cell = Math.ceil(w / look.cloth.ends);
+	drawFlat(canvas, look.cloth, { cell, dark, relief: .7, from: 8, picks: Math.min(look.cloth.picks - 8, Math.ceil(h / cell)) });
+}
+
+/**
+ * Draw `look` on a canvas that lies over `box`, so that the cloth is in
+ * `place`. Both are in CSS pixels. `out`: how much is pulled out now, on the
+ * way to another pose.
+ */
+export function drawStill(canvas: HTMLCanvasElement, look: Look, box: Box, place: Box, dark: boolean, out = restOf(look)): void {
+	const { cloth, pose, part, at } = look;
 	const px = Math.min(2, devicePixelRatio || 1), g = canvas.getContext("2d", { willReadFrequently: true });
 	if (!g || !box.width || !box.height) return;
 	Object.assign(canvas, { width: Math.round(box.width * px), height: Math.round(box.height * px) });
@@ -21,7 +39,7 @@ export function drawStill(canvas: HTMLCanvasElement, { cloth, pose, part, at }: 
 		const w = dot(rows[2]!, x, y, z);
 		return [(mx - box.left + scale * dot(rows[0]!, x, y, z) / w) * px, (my - box.top - scale * dot(rows[1]!, x, y, z) / w) * px];
 	};
-	const bare = pose === "making" || pose === "bare", field = cloth.picks / PICKS, out = pose === "asleep" ? ASLEEP : bare ? field : Math.min(field, AWAKE), stored = LENGTH - out;
+	const bare = pose === "making" || pose === "bare", field = cloth.picks / PICKS, stored = LENGTH - out;
 	const table = new Float32Array(SAMPLES * 8), roll = wind(table, out), half = WIDTH * cloth.ends / ENDS / 2, woven = pose === "making" ? part : pose === "bare" ? 0 : 1;
 	/** The place, the slope and the light of the cloth at `s` from its inner end: the folds are those of the shader. */
 	const path = (s: number, u: number) => {
@@ -80,6 +98,22 @@ export function drawStill(canvas: HTMLCanvasElement, { cloth, pose, part, at }: 
 		const shade = .42 * (.98 - Math.min(1.1, Math.max(0, up * .85 + front * .36 - near * 1.1))) + (s < stored ? 0 : .2 * Math.exp(-9 * (s - stored)));
 		g.fillStyle = `rgb(24 26 24 / ${Math.round(100 * Math.max(0, Math.min(.6, shade)))}%)`;
 		g.fillRect(0, 0, tile.width, high + 1);
+	}
+	// The label with the logo, 24 units wide.
+	const [le, lp] = labelOf(cloth), corner = (x: number, y: number) => at2(LENGTH - field + lp / PICKS + y * LABEL, le / cloth.ends + x * LABEL / 2 / half), [o, r, d] = [corner(-1, -1), corner(1, -1), corner(-1, 1)];
+	if (!bare && LOGOS[cloth.system] && LENGTH - field + lp / PICKS - LABEL > stored - roll) {
+		g.setTransform((r[0] - o[0]) / 24, (r[1] - o[1]) / 24, (d[0] - o[0]) / 24, (d[1] - o[1]) / 24, o[0], o[1]);
+		g.fillStyle = dark ? "#cfc5ae" : "#e2d8c1";
+		g.fillRect(0, 0, 24, 24);
+		g.strokeStyle = ink("madder");
+		g.lineWidth = .45;
+		g.setLineDash([1.3, 1.1]);
+		g.strokeRect(1.7, 1.7, 20.6, 20.6);
+		g.setLineDash([]);
+		g.translate(4.6, 4.6);
+		g.scale(14.8 / 24, 14.8 / 24);
+		g.fillStyle = "#2b4a57";
+		g.fill(new Path2D(LOGOS[cloth.system]!));
 	}
 	g.setTransform(1, 0, 0, 1, 0, 0);
 	if (!bad) return;

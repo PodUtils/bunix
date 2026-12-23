@@ -19,7 +19,7 @@ import type { Recipe } from "../../app/src/setup/recipe.ts";
 import { Wizard } from "../../app/src/setup/wizard.ts";
 import { dialog, el, show, type View } from "../../app/src/ui.ts";
 import { clothOf, type ClothOf } from "../src/draft.ts";
-import { barHem, tabIcon } from "../src/samples.ts";
+import { barHem, logo, tabIcon } from "../src/samples.ts";
 import type { Look } from "../src/scene/look.ts";
 import { pictures } from "../src/scene/scene.ts";
 import { Stage } from "../src/stage.ts";
@@ -70,13 +70,13 @@ function home(): void {
 	];
 	const rest = others.filter((o) => o.system !== machine.system);
 	el("home-what").textContent = `${names[machine.system]}${machine.features?.includes("desktop") ? " with a desktop" : ""}, ${scene.now.life === "awake" ? "awake" : "asleep"}`;
-	el("home-name").textContent = machine.name ?? "";
+	el("home-name").replaceChildren(logo(machine.system) ?? "", machine.name ?? "");
 	el("home-full").textContent = full(machine);
 	el("home-when").textContent = "Saved today at 14:20, 1.9 GB on this PC";
 	el("home-wake").textContent = scene.now.life === "awake" ? "Open Linux" : "Wake Linux";
 	el("home-list").replaceChildren(...rest.map((o) => {
 		const li = document.createElement("li"), t = document.createElement("h2"), p = document.createElement("p"), b = document.createElement("button");
-		t.append(o.name ?? "", Object.assign(document.createElement("span"), { className: "full-name", textContent: full(o) }));
+		t.append(logo(o.system) ?? "", o.name ?? "", Object.assign(document.createElement("span"), { className: "full-name", textContent: full(o) }));
 		p.textContent = o.line;
 		p.className = "quiet";
 		b.textContent = o.does;
@@ -106,7 +106,7 @@ function install(r: Release, recipe: Recipe, quick: boolean, stopAt: number | nu
 		if (step === "features") p.feature("browser", 1, 1);
 		p.total(part, 320 * (1 - part));
 		if (part < 1) return;
-		p.ready(`bunix-${recipe.system}-desktop`, recipe.features, [], () => void openLinux());
+		p.ready(`bunix-${recipe.system}-desktop`, recipe.features, [], [], () => void openLinux());
 		scene.tell({ life: "awake", title: machine.name ?? null });
 	};
 	if (stopAt !== null) return at(stopAt);

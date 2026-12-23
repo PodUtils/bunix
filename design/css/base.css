@@ -46,7 +46,7 @@ progress::-moz-progress-bar { background: var(--go); }
 /* --- the table and the cloth --- */
 #sheet { position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; }
 /* Only the part of the window where the cloth can be: each pixel costs memory on the graphics card. */
-#cloth { position: absolute; top: 0; right: 0; width: 62%; height: 100%; opacity: 0; transition: opacity var(--calm); }
+#cloth { position: absolute; top: 0; right: 0; width: 62%; height: 100%; object-fit: cover; object-position: top left; opacity: 0; transition: opacity var(--calm); }
 #cloth[data-drawn] { opacity: 1; }
 #place { position: absolute; left: 46%; right: .5%; top: 12%; height: 80%; }
 /* The still picture has the place as its frame. The scene fits the cloth in it in the same way. */

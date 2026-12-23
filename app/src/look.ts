@@ -59,7 +59,7 @@ export class Look {
 			const { Stage } = await import(`${this.#base}stage.js`) as { Stage: new (facts: typeof scene, o: StageOptions) => Stage };
 			if (!wanted() || this.#kind === kind) return;
 			this.#stage?.end();
-			this.#stage = new Stage(scene, { flat: kind === "still" });
+			this.#stage = new Stage(scene, { flat: kind === "still", steps: kind !== "still" });
 			this.#kind = kind;
 			if (back) await this.#stage.back();
 		} catch (e) {

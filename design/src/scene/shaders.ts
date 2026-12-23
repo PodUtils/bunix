@@ -2,7 +2,8 @@
 // The shaders. The first row of `pathMap` is the path of the cloth, the
 // second one the state: info(0) out, height of the roll, folds, woven part;
 // info(1) ends, picks, bare warp, place of the fault; info(2) the touch, dark
-// theme, time of the wave; info(3) to info(6) the camera. GLSL has no
+// theme, time of the wave; info(3) to info(6) the camera; info(7) the label:
+// its middle (end, pick), half of its size, and how much of it is there. GLSL has no
 // reserved words here as names: `cast`, `half` and `sample` are some.
 import { ENDS } from "../draft.ts";
 import { CORE, LENGTH, PICKS, PLY, SAMPLES, WIDTH } from "./geometry.ts";
@@ -176,6 +177,7 @@ void main() {
 export const material = head + shared + inputs + gaps + `
 uniform sampler2D draft;
 uniform sampler2D endsMap;
+uniform sampler2D logoMap;
 vec3 encode(vec3 c) {
 	c=c/(1.+.19*c);
 	return mix(12.92*c,1.055*pow(max(c,vec3(0.)),vec3(1./2.4))-.055,
@@ -226,6 +228,25 @@ void main() {
 		if(missingRow(uv.y,yarn)) {
 			if(abs(fract(uv.x*count.x)-.5)>.3) discard;
 			dye=texture(endsMap,vec2(uv.x,.5)).rgb; fibre=.9;
+		}
+		// A label of linen that is sewn on, with the logo of the system in petrol yarn.
+		vec4 patchAt=info(7);
+		vec2 q=(uv*count-patchAt.xy)/vec2(${(ENDS / WIDTH).toFixed(3)},${PICKS}.)/patchAt.z;
+		float rimQ=max(abs(q.x),abs(q.y));
+		if(kind==0 && patchAt.w>0. && rimQ<1.07) {
+			float px=max(fwidth(q.x),fwidth(q.y)), fineQ=1.-smoothstep(.012,.035,px);
+			float logo=textureGrad(logoMap,q*.63+.5,dFdx(q)*.63,dFdy(q)*.63).r;
+			// The yarn of the logo lies aslant, that of the label straight.
+			float satin=.5+.5*sin((q.x*.8+q.y)*95.), ground=.5+.5*sin(q.x*120.)*sin(q.y*120.);
+			vec3 linen=vec3(.80,.74,.61)*mix(1.,.93+.09*ground,fineQ);
+			vec3 yarn2=vec3(.026,.075,.095)*mix(1.,.8+.5*satin,fineQ);
+			float dash=step(.45,fract((abs(q.x)>abs(q.y) ? q.y : q.x)*9.+.25));
+			float seamQ=(1.-smoothstep(.018,.018+px,abs(rimQ-.86)))*dash;
+			vec3 label=mix(mix(linen,yarn2,smoothstep(.35,.65,logo)),vec3(.24,.075,.09),seamQ*.8);
+			float cover=1.-smoothstep(1.-px,1.,rimQ);
+			dye=mix(dye*mix(1.,.72,1.-smoothstep(1.,1.07,rimQ)),label,cover);
+			fibre=mix(fibre,1.,cover);
+			n=normalize(mix(n,normalize(mix(norm,macroN,.7)),cover));
 		}
 		if(kind!=0) {
 			dye*=kind==2 ? mix(.84,.72,rim) : .65+.17*sin(rim*9.);

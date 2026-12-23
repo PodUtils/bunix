@@ -79,9 +79,15 @@ export class Home {
 			const home = el("home");
 			if (home.inert) return;
 			home.inert = true;
+			const at = Date.now();
 			try {
 				history.replaceState(null, "", `?m=${r.id}`);
 				await this.app.open(r);
+				const s = this.app.session;
+				// Linux can take commands before its startup checks update the record.
+				if (s?.record.id === r.id && s.state === "running" && s.record.used < at) {
+					await s.set({ used: at }).catch((e) => this.app.note(`last used: ${faultOf(e).detail}`));
+				}
 			} catch (e) {
 				this.app.fail(faultOf(e));
 			} finally {

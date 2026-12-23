@@ -122,6 +122,14 @@ class Module:
         self.opt, self.npages = opt, 0
         self.units = [Unit(self, n, *u) for n, u in enumerate(units)]
 
+    def owner(self, sym):
+        """The unit and the function of a region's symbol."""
+        for u in self.units:
+            for f in u.funcs:
+                if sym.startswith(u.prefix) and sym[len(u.prefix):].split("_")[0] == f"{f.start:x}":
+                    return u, f
+        raise ValueError(f"{sym} is no guest function")
+
     @property
     def regions(self):
         return [r for u in self.units for r in u.regions]

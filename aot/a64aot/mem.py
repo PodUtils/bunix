@@ -69,8 +69,9 @@ class Mem:
         self.winregs.add(str(name))
         self.i(f"store i32 {h}, ptr %h.{name}")
 
-    def cached(self, name, base, lo, hi, write, fast, slow):
-        """The same check through the page cache `name`."""
+    def cached(self, name, base, lo, hi, write, fast, slow, wide=None):
+        """The same check through the page cache `name`; wide: the register
+        whose window this is."""
         va = self.t(f"add i64 {base}, {lo}") if lo else base
         n = hi - lo
         miss, self.tag = self.lab("page"), "0"
@@ -97,6 +98,8 @@ class Mem:
         self.i(f"store i32 {h}, ptr %ph.{name}")
         self.i(f"store i64 {page}, ptr %pb.{name}")
         self.i(f"store i64 {page if write else NOPAGE}, ptr %pw.{name}")
+        if wide is not None:
+            self.set_h(wide, h)         # 0 too: the old window is not valid
         self.br(ok, fast, slow, LIKELY)
 
     def reach(self, i):
@@ -126,7 +129,7 @@ class Mem:
         elif name:
             if kind == "one":
                 lo, hi = off, off + n
-            self.cached(name, base, lo, hi, w2, fast, slow)
+            self.cached(name, base, lo, hi, w2, fast, slow, i.base if kind == "wide" else None)
             self.at(fast)
             h = self.t(f"load i32, ptr %ph.{name}")
             if kind == "wide":

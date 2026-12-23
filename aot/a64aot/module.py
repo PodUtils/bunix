@@ -23,7 +23,7 @@ PASSES = ("function(sroa,early-cse,simplifycfg,instcombine<no-verify-fixpoint>),
 
 HEAD = """target datalayout = "e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-i128:128-n32:64-S128-ni:1:10:20"
 target triple = "wasm32-unknown-unknown"
-declare i32 @pk_poll(ptr, i32, i32, i32) #1
+declare i32 @pk_poll(ptr, i32, i32) #1
 declare i32 @pk_flags(ptr, ptr) #1
 declare i32 @pk_win(ptr, i64, i32, i64) #1
 declare i32 @pk_ld(ptr, i64, i32, i64) #1

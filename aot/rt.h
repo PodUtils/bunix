@@ -24,7 +24,8 @@ _Static_assert(__builtin_offsetof(struct pk, valid) == 128, "valid");
 _Static_assert(__builtin_offsetof(struct pk, r) == 0x40000, "r");
 enum { PC = 1, INTERP, SYSCALL, IRQ, BUDGET };
 // QUANTUM: words between two polls. After a call returns, up to DEBT words go
-// without a poll (region.py): n can go that far below 0 for each caller.
+// without a poll (region.py). The caller keeps them back: it calls with
+// n - DEBT and adds DEBT again after the call.
 enum { QUANTUM = 2000, DEBT = 64 };
 
 #define COLD __attribute__((noinline, cold))

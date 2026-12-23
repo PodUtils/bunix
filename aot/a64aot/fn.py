@@ -11,6 +11,7 @@ return and exit.
 
 from . import abi
 from .flow import Flow, bits, regs, FLAGS
+from .region import DEBT
 from .walk import choose
 from .win import Windows
 from .ints import Ints
@@ -259,7 +260,7 @@ class Fn(Ints, Mem, Vec, Lift):
         a, c, x = self.lab("poll"), self.lab("go"), self.lab("stop")
         self.br(low, a, c, UNLIKELY)
         self.at(a)
-        v = self.t(f"call i32 @pk_poll(ptr %k, i32 {n}, i32 {m}, i32 %e)")
+        v = self.t(f"call i32 @pk_poll(ptr %k, i32 {n}, i32 {m})")
         self.i(f"store i32 {v}, ptr %n")
         self.br(self.t(f"icmp slt i32 {v}, 0"), x, c, UNLIKELY)
         self.at(x)
@@ -382,7 +383,7 @@ class Fn(Ints, Mem, Vec, Lift):
         self.sync(d)
         e = self.t("and i32 %e, -65536")
         e = self.t(f"add i32 {e}, {(1 << 16) + (g[1] if g else 0)}")
-        n = self.t("load i32, ptr %n")
+        n = self.lend()
         if g:
             r = self.t(f"call {RET} @{g[0]}(ptr %k, ptr %x, i64 %B, i32 {n}, i32 {e})")
         else:
@@ -397,12 +398,16 @@ class Fn(Ints, Mem, Vec, Lift):
         self.sync(self.d | 1 << 30)
         e = self.t("and i32 %e, -65536")
         e = self.t(f"add i32 {e}, 65536")
-        n = self.t("load i32, ptr %n")
+        n = self.lend()
         self.after_call(self.t(f"call {RET} @pk_go(ptr %k, ptr %x, i64 {pc}, i32 {n}, i32 {e})"), ret)
 
     def before_call(self, ret):
         """after_call compares the registers that have windows."""
         self.fetch(bits(self.win.facts.get(ret, ())) & ~self.flow.out[self.b.pc][0])
+
+    def lend(self):
+        """The budget for a callee: without what after_call can need."""
+        return self.t(f"add i32 {self.t('load i32, ptr %n')}, -{DEBT}")
 
     def after_call(self, r, ret):
         """Go on after a call if the callee came back to its return address.
@@ -410,15 +415,14 @@ class Fn(Ints, Mem, Vec, Lift):
         t = self.f.blocks.get(ret)
         ok, up = self.lab("ret"), self.lab("up")
         g = self.known(ret)
-        if t is None and g is None:
-            self.i(f"ret {RET} {r}")
-            return
         to = self.t(f"extractvalue {RET} {r}, 0")
+        n = self.t(f"add i32 {self.t(f'extractvalue {RET} {r}, 1')}, {DEBT}")
+        if t is None and g is None:
+            return self.ret(to, n)
         self.br(self.t(f"icmp eq i64 {to}, {self.pcv(ret)}"), ok, up, LIKELY)
         self.at(up)
-        self.i(f"ret {RET} {r}")
+        self.ret(to, n)
         self.at(ok)
-        n = self.t(f"extractvalue {RET} {r}, 1")
         if t is None:
             return self.tail(g, n)
         self.i(f"store i32 {n}, ptr %n")

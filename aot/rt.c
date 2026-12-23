@@ -11,28 +11,27 @@ COLD u32 pk_flags(struct pk *k, u8 *x) {
   return *(u32 *)(x + 264);
 }
 
-// Take words for the next quantum; keep `slack` for the callers' debt.
-static inline i32 take(struct pk *k, i32 n, i32 need, u32 slack) {
-  u64 all = k->reserve + (u64)(i64)n;
+// Take words for the next quantum.
+static inline i32 take(struct pk *k, i32 n, i32 need) {
+  i64 all = (i64)k->reserve + n;
   i32 q = need > QUANTUM ? need : QUANTUM;
-  i32 got = all <= slack ? 0 : all - slack < (u64)q ? (i32)(all - slack) : q;
+  i32 got = all < q ? (i32)all : q;
   k->reserve = all - got;
   return got;
 }
 
 // n is too low for the way to the next check: poll for an interrupt and take
 // words from the budget. Returns the new n, or -1 to leave with n as it was.
-COLD i32 pk_poll(struct pk *k, i32 n, i32 need, u32 e) {
-  u32 slack = ((e >> 16) + 1) * DEBT;
+COLD i32 pk_poll(struct pk *k, i32 n, i32 need) {
   if (*(volatile u32 *)(u32)k->irqp) {
     k->code = IRQ;
     return -1;
   }
-  if (k->reserve + (u64)(i64)n < (u64)need + slack) {
+  if ((i64)k->reserve + n < need) {
     k->code = BUDGET;
     return -1;
   }
-  return take(k, n, need, slack);
+  return take(k, n, need);
 }
 
 static inline struct tlb *slot(struct pk *k, u64 va, int write) {
@@ -121,7 +120,7 @@ __attribute__((export_name("enter"), visibility("default"))) u64 pk_enter(u64 x_
   struct pk *k = (struct pk *)(u32)k_;
   u8 *x = (u8 *)(u32)x_;
   k->reserve = left;
-  i32 n = take(k, 0, 0, DEBT);
+  i32 n = take(k, 0, 0);
   u32 code;
   for (;;) {
     struct xfer *s = at(k, pc);

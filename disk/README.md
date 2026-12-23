@@ -132,7 +132,12 @@ both slots the newest content. The flush is necessary also if both slots are
 the same: two sessions can have ended before their flush, one after the other.
 A program that changes the format must do the same: first both slots, then
 the new content. This includes the header of a layer (`layer.ts`): a new
-version of it needs a bit in `refuse` of the superblock.
+version of it needs a bit in `refuse` of the superblock. It also includes a
+larger record and a larger location, because an old program takes a record
+with a length that it does not know for the end of the log. The bits of
+`refuse` in the superblock are 1 for a layer, and 2 for encrypted content,
+which no program writes yet. An old program does not keep the bytes 36 to 63
+of a slot, which are zeros now, so a use of them needs a bit too.
 
 **Identity.** Each disk has an id of its own, also a copy. `uid` is a
 different number: it is only the seed of the checksums. The write generation
@@ -142,6 +147,11 @@ the point that it came from as its `parent`. Until its first write, it still
 is that content, so a machine snapshot of the parent starts on it. After the
 write it has a point of its own, and two copies never have the same one. A
 growth is also a new generation, and a machine snapshot also names the size.
+A program that copies a disk and writes the copy must make it with a new id
+and the old point as `parent`, as an import does. Only a move keeps the id.
+If the files are copied without this program (a synchronized or a restored
+browser profile), the two disks have the same id. For this, a generation is a
+count with 26 random bits below it.
 
 **Order.** Changes of the same block at the same time get the order in which
 they came. A write of a part of a block reads the block first, so without this

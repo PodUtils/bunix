@@ -12,6 +12,22 @@ export interface Point {
 	gen: number;
 }
 
+/** The random part of a write generation. */
+const RANDOM = 2 ** 26;
+
+/**
+ * The write generation after `gen`: a count, and 26 random bits below it. If
+ * the files of a disk are on two computers (a synchronized or a restored
+ * browser profile), both go on from the same generation. The random bits keep
+ * a machine snapshot of one away from the other. The count is good for 2^27
+ * generations: 255 years with one in each minute.
+ */
+export function nextGen(gen: number): number {
+	const next = (Math.floor(gen / RANDOM) + 1) * RANDOM + crypto.getRandomValues(new Uint32Array(1))[0]! % RANDOM;
+	if (!Number.isSafeInteger(next)) throw new Error("the disk has no more write generations: export it, and import it as a new one");
+	return next;
+}
+
 /** The superblock changes only at a format, a growth, a switch to an import and a new write generation. */
 export interface Super extends Slot {
 	/** This disk: 32 hexadecimal digits, new for each format, import and copy. */
@@ -26,7 +42,7 @@ export interface Super extends Slot {
 	segment: number;
 	/** The format is complete. */
 	complete: boolean;
-	/** The write generation: 0 until the first write after the format or the import. */
+	/** The write generation: 0 until the first write after the format or the import, then from nextGen(). */
 	gen: number;
 	/** The point that this disk was copied from. */
 	parent: Point | null;

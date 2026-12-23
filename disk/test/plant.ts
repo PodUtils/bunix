@@ -34,7 +34,7 @@ const FAULTS: [string, string, string, string][] = [
 	["an export does not seal the disk", "moment.ts", "const point = d.seal(),", "const point = d.point,"],
 	["an export does not hold its segments", "moment.ts", "		k.holds++;\n", "		k.holds += 0;\n		queueMicrotask(() => { k.holds++; setTimeout(() => { k.holds--; k.holds = Math.max(0, k.holds); }, 0); });\n"],
 	["changes of the same block have no order", "disk.ts", "before ? Promise.allSettled(before).then(change) : change()", "change()"],
-	["a larger disk is the same as before", "disk.ts", "s.writeSuper({ size, gen: s.super.gen + 1,", "s.writeSuper({ size,"],
+	["a larger disk is the same as before", "disk.ts", "s.writeSuper({ size, gen: nextGen(s.super.gen),", "s.writeSuper({ size,"],
 	["an image can have bytes after its end", "pack.ts", "if ((await this.take(1)).length) throw", "if (false) throw"],
 	["the old disk goes before the new one is current", "home.ts", "				cur.set(dir);\n", "				if (cur.dir) await home.removeDir(cur.dir);\n				cur.set(dir);\n"],
 	["an import is current before it is complete", "home.ts", "			await importDisk(d, stream, {", "			await Current.open(home, name, { waitMs: 0 }).then((c) => { c.set(dir); c.close(); }, () => {});\n			await importDisk(d, stream, {"],
@@ -65,6 +65,7 @@ const FAULTS: [string, string, string, string][] = [
 	["a request behind the end of the disk", "disk.ts", "off + len <= this.size", "true"],
 	["records of all images have the same seed", "pack.ts", "new DataView(head.buffer, head.byteOffset).getUint32(8, true);", "head.length * 0;"],
 	["a full host copies before it empties", "keeper.ts", "!this.holds && this.collector.dead().length ? [] : this.collector.pick(ONE)", "this.collector.pick(ONE)"],
+	["two copies of the same files have the same generations", "super.ts", "crypto.getRandomValues(new Uint32Array(1))[0]! % RANDOM", "0"],
 	["a copy has the id of its parent", "disk.ts", "id: newId(), machine: f.machine", "id: f.parent?.id ?? newId(), machine: f.machine"],
 ];
 

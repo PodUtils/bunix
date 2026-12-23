@@ -9,7 +9,7 @@ import { SegDisk, type DiskOptions } from "../src/disk.ts";
 import { CLUSTER } from "../src/format.ts";
 import { exportDisk, importDisk } from "../src/image.ts";
 import { checkImage } from "../src/pack.ts";
-import type { Point } from "../src/super.ts";
+import { nextGen, type Point } from "../src/super.ts";
 import { BLOCK, dataOf } from "./history.ts";
 import { ModelDir } from "./model.ts";
 import { random } from "./random.ts";
@@ -98,7 +98,8 @@ test("each copy has its own identity, and a machine snapshot of the parent start
 	const a = await copy(image, "a"), b = await copy(image, "b");
 	assert.equal(new Set([d.super.id, a.d.super.id, b.d.super.id]).size, 3);
 	assert.equal(new Set([d.super.uid, a.d.super.uid, b.d.super.uid]).size, 3);
-	assert.deepEqual([a.d.super.parent, a.d.super.machine, b.d.super.machine], [{ id: d.super.id, gen: d.super.gen }, "a", "b"]);
+	const parent = { id: d.super.id, gen: d.super.gen };
+	assert.deepEqual([a.d.super.parent, a.d.super.machine, b.d.super.machine], [parent, "a", "b"]);
 	assert.deepEqual([id(a.d), id(b.d)], [saved, saved]);
 	// A guest knows the size of its disk: a larger disk is not the one of the snapshot.
 	const larger = await copy(image, "c", 2 * SIZE);
@@ -117,8 +118,37 @@ test("each copy has its own identity, and a machine snapshot of the parent start
 	await c.stop();
 	const e = await SegDisk.open(a.dir.mount(), OPTS);
 	assert.notEqual(id(e), saved);
-	assert.deepEqual(e.super.parent, { id: d.super.id, gen: d.super.gen - 1 }, "the parent stays known");
+	assert.deepEqual(e.super.parent, parent, "the parent stays known");
 	dir.kill();
+});
+
+test("the same files on two computers: a machine snapshot of one is not for the other", async () => {
+	const { dir, d } = await make(), points: Point[] = [];
+	await d.write(0, [dataOf(1, 0, 4)]);
+	await d.stop();
+	for (const op of [2, 3]) {
+		const other = new ModelDir();
+		other.load(dir.dump());
+		const x = await SegDisk.open(other.mount(), OPTS);
+		await x.write(0, [dataOf(op, 0, 1)]);
+		points.push(x.seal());
+	}
+	assert.equal(points[0]!.id, points[1]!.id);
+	assert.notEqual(points[0]!.gen, points[1]!.gen);
+});
+
+test("a disk without more numbers says so, and what it has stays readable", async () => {
+	const { dir, d } = await make();
+	await d.write(0, [dataOf(1, 0, 4)]);
+	await d.flush();
+	d.keeper.ckpt.id = 2 ** 31 - 3;
+	await d.keeper.checkpoint();
+	await assert.rejects(d.keeper.checkpoint(), /no more numbers/);
+	assert.throws(() => nextGen(2 ** 53 - 1), /no more write generations/);
+	d.close();
+	const again = await SegDisk.open(dir.mount(), OPTS);
+	assert.equal(again.recovery!.id, 2 ** 31 - 2);
+	assert.equal(Buffer.compare((await all(again)).subarray(0, 4 * BLOCK), dataOf(1, 0, 4)), 0);
 });
 
 test("an import never goes over a disk, and a newer or damaged image changes nothing", async () => {

@@ -11,7 +11,7 @@
 //   24 u32 seq low  the slot with the largest number is the current one
 //   28 u32 seq high
 //   32 u32 length   of the content, which is JSON in version 1
-//   36 zeros
+//   36 zeros        an old program writes zeros here again
 //
 // Two rules keep an old program away from a newer disk:
 //
@@ -32,8 +32,13 @@ import type { Codec } from "./codec.ts";
 export const VERSION = 1;
 /** The bits of `refuse` that each part of this program knows. */
 const KNOWN = 0;
-/** In `refuse` of a superblock: the disk has only the changes to a base in another place (layer.ts). */
-export const LAYER = 1;
+/**
+ * In `refuse` of a superblock: the disk has only the changes to a base in
+ * another place (layer.ts). The content is encrypted: no program does this
+ * yet, but the bit has its meaning now, so that each one can say why it
+ * refuses such a disk.
+ */
+export const LAYER = 1, ENCRYPTED = 2;
 
 export const SLOT = 4096;
 const HEAD = 64;
@@ -47,6 +52,7 @@ export interface Slot {
 
 /** An error if this program does not know the version or the features of a part of the disk. */
 export function mustKnow(what: string, version: number, refuse: number, known = KNOWN): void {
+	if (version === VERSION && refuse & ~known & ENCRYPTED) throw new UnsupportedDiskError(`${what} is encrypted and`, version, refuse);
 	if (version !== VERSION || refuse & ~known) throw new UnsupportedDiskError(what, version, refuse);
 }
 

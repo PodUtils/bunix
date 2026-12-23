@@ -17,7 +17,7 @@ import type { DiskOptions, FormatOptions } from "./options.ts";
 import { findCkpts, goOn, replay, type Recovery } from "./recover.ts";
 import { Segments, poolNames } from "./segments.ts";
 import { SLOT, mustKnow } from "./slots.ts";
-import { findSuper, settleSuper, writeSuper, type Point, type Super } from "./super.ts";
+import { findSuper, nextGen, settleSuper, writeSuper, type Point, type Super } from "./super.ts";
 
 export type { DiskOptions, FormatOptions } from "./options.ts";
 export type MaybePromise<T> = T | Promise<T>;
@@ -232,7 +232,7 @@ export class SegDisk {
 	grow(size: number, identity?: string): void {
 		const s = this.store;
 		if (size < s.super.size || size % BLOCK || size / BLOCK > 0xffffffff) throw new Error(`cannot change the size from ${s.super.size} to ${size}`);
-		s.writeSuper({ size, gen: s.super.gen + 1, ...(identity === undefined ? {} : { identity }) });
+		s.writeSuper({ size, gen: nextGen(s.super.gen), ...(identity === undefined ? {} : { identity }) });
 		s.map.grow(Math.ceil(size / CLUSTER));
 	}
 
@@ -370,7 +370,7 @@ export class SegDisk {
 		const { store } = this.keeper;
 		try {
 			if (touch && this.#sealed) {
-				store.writeSuper({ gen: store.super.gen + 1 });
+				store.writeSuper({ gen: nextGen(store.super.gen) });
 				this.#sealed = false;
 			}
 			return step(store);

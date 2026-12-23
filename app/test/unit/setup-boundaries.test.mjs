@@ -37,7 +37,7 @@ function run(record, overrides = {}, options = {}) {
     pause: async () => stop.signal.throwIfAborted(),
     work: {
       load: async on => on(100, 100), start: noop, settings: noop,
-      install: async () => [], check: noop, save: noop,
+      install: async () => [], check: noop, try: noop, save: noop,
       reopen: async () => true, keep: noop, ...overrides,
     },
     view: {

@@ -17,8 +17,10 @@ export interface Work {
 	settings(): Promise<void>;
 	/** Install one feature, or finish what a cut left. The result is the versions of its packages. */
 	install(id: string, on: (part: number) => void): Promise<string[]>;
-	/** What the user chose works: the home can be written, the packages are whole, these features start. */
-	check(features: string[]): Promise<void>;
+	/** Linux starts once more from its disk, its home can be written, and its packages are whole. */
+	check(): Promise<void>;
+	/** This feature works. */
+	try(id: string): Promise<void>;
 	/** Save Linux so that the next visit goes on from it, and close it. */
 	save(): Promise<void>;
 	/** Open it again as a next visit does. False: it started from its disk, not from the saved memory. */
@@ -189,7 +191,13 @@ export class Runner {
 				await this.#features();
 				return "checking";
 			case "checking":
-				await work.check(recipe.features.filter((id) => !this.record.left.includes(id)));
+				await work.check();
+				for (const id of recipe.features) {
+					// One that does not work is a question about that one, and not the end of the setup.
+					if (this.record.left.includes(id) || await this.#patient(async () => (await work.try(id), true), id)) continue;
+					const { [id]: _, ...done } = this.record.done;
+					await this.#keep({ done, left: [...this.record.left, id] });
+				}
 				return "saving";
 			case "saving":
 				await work.save();

@@ -51,7 +51,8 @@ class Pc {
 			},
 			settings: async () => { this.#do("settings"); assert.ok(this.runs); drive.set = true; },
 			install: async (id, on) => { this.#do(`install ${id}`); assert.ok(this.runs && drive.set); on(0.5); drive.installed.add(id); return [`${id}=1`]; },
-			check: async (ids) => { this.#do("check"); assert.ok(this.runs); for (const id of ids) assert.ok(drive.installed.has(id), `${id} is installed`); },
+			check: async () => { this.#do("check"); assert.ok(this.runs); },
+			try: async (id) => { this.#do(`try ${id}`); assert.ok(this.runs && drive.installed.has(id), `${id} is installed`); },
 			save: async () => { this.#do("save"); assert.ok(this.runs); drive.saved = true; this.runs = false; },
 			reopen: async () => { this.#do("reopen"); const good = drive.saved; this.runs = true; return good; },
 			keep: async (s) => { if (!this.#on) throw new Error("no power"); this.at(`keep ${s.state}`); if (!this.#on) throw new Error("no power"); drive.record = structuredClone(s); },
@@ -87,7 +88,7 @@ test("from the first state to the last, in order, each thing once", async () => 
 	await r.run();
 	whole(pc);
 	assert.ok(r.resumed);
-	assert.deepEqual(pc.log, [...Array.from({ length: 10 }, (_, i) => `load ${i}`), "start", "settings", "install a", "install b", "check", "save", "reopen"]);
+	assert.deepEqual(pc.log, [...Array.from({ length: 10 }, (_, i) => `load ${i}`), "start", "settings", "install a", "install b", "check", "try a", "try b", "save", "reopen"]);
 	assert.deepEqual([...s.parts].sort((a, b) => a - b), s.parts, "the bar never goes back");
 	assert.equal(s.parts.at(-1), 1);
 });
@@ -112,7 +113,7 @@ test("the power goes at each step, before and after the record", async () => {
 });
 
 test("a lost line is waited for at each step, and nobody is asked", async () => {
-	for (const what of ["load 4", "start", "settings", "install b", "check", "save"]) {
+	for (const what of ["load 4", "start", "settings", "install b", "check", "try a", "try b", "save"]) {
 		const pc = new Pc(), s = seen();
 		let left = 5;
 		pc.at = (w) => { if (w === what && left-- > 0) throw new CodedError("content-offline", "no line"); };
@@ -201,4 +202,12 @@ test("settings that Linux refuses: the user hears of it, and can go on", async (
 	await r.run();
 	assert.equal(pc.drive.record.state, "ready");
 	assert.deepEqual([s.asked, steps], [["guest-refused settings"], [["language"]]]);
+});
+
+test("a feature that is installed and does not work is a question about that feature", async () => {
+	const pc = new Pc(), s = seen();
+	pc.at = (w) => { if (w === "try a") throw new CodedError("guest-refused", "try exit 1"); };
+	await runner(pc, view(s, (_, id) => (id === "a" ? "skip" : "again"))).run();
+	assert.deepEqual([pc.drive.record.state, pc.drive.record.left, Object.keys(pc.drive.record.done), s.asked], ["ready", ["a"], ["b"], ["guest-refused a"]]);
+	assert.equal(pc.log.filter((l) => l === "check").length, 1, "Linux starts only once more");
 });

@@ -101,7 +101,13 @@ async function store<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDB
 	open.onupgradeneeded = () => open.result.createObjectStore(STORE);
 	const db = await done(open);
 	try {
-		return await done(fn(db.transaction(STORE, mode).objectStore(STORE)));
+		// The answer to a request says nothing yet: the transaction can still end with an error.
+		const t = db.transaction(STORE, mode), end = new Promise<void>((resolve, reject) => {
+			t.oncomplete = () => resolve();
+			t.onabort = () => reject(t.error);
+		}), r = fn(t.objectStore(STORE));
+		await end;
+		return r.result;
 	} finally {
 		db.close();
 	}
@@ -112,9 +118,9 @@ const key = (machine: string, name: HandleName): string => `${machine}/${name}`;
 export const keepHandle = (machine: string, name: HandleName, h: Handle): Promise<unknown> => store("readwrite", (s) => s.put(h, key(machine, name)));
 export const dropHandle = (machine: string, name: HandleName): Promise<unknown> => store("readwrite", (s) => s.delete(key(machine, name)));
 
-/** Null: the browser does not have it any more, for example after the user removed the data of the site. */
+/** Null: the browser does not have it any more. */
 export async function handleOf<T extends Handle>(machine: string, name: HandleName): Promise<T | null> {
-	return await store<T | undefined>("readonly", (s) => s.get(key(machine, name))).catch(() => undefined) ?? null;
+	return await store<T | undefined>("readonly", (s) => s.get(key(machine, name))) ?? null;
 }
 
 /** Forget all handles of a machine that was removed. */

@@ -78,7 +78,7 @@ export class StoragePage extends EventTarget {
 
 	async #save(change: Partial<StorageChoice>): Promise<void> {
 		const s = this.session!;
-		await this.#machines.save(s.record = { ...s.record, storage: { ...s.record.storage, ...change } });
+		await s.set({ storage: { ...s.record.storage, ...change } });
 		this.#changed();
 	}
 

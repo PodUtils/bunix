@@ -54,7 +54,8 @@ export class GuestSpace {
 	async #look(): Promise<void> {
 		const room = Math.min(NO_LIMIT, this.o.room()), told = this.#told;
 		// A full number, and a change that no program sees.
-		if (told !== null && (room === told || !this.#moved && Math.abs(room - told) < MiB || room > 4096 * MiB && told > 4096 * MiB && Math.abs(room - told) < room / 20)) return;
+		// From 0, or to 0, is always news.
+		if (told !== null && (room === told || !this.#moved && room && told && Math.abs(room - told) < MiB || room > 4096 * MiB && told > 4096 * MiB && Math.abs(room - told) < room / 20)) return;
 		const moved = this.#moved;
 		if (!await this.o.tell(room)) return;
 		this.#told = room;

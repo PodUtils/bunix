@@ -88,7 +88,7 @@ export class Vm {
 	#hold: ((d: "stop" | "continue") => void) | null = null;
 	#background = new AbortController();
 	#sessions = 0;
-	#parked: () => Promise<void> | undefined = () => undefined;
+	#parked: () => Promise<unknown> | undefined = () => undefined;
 	#fetching = false;
 	/** A snapshot of another release is still in the file: see settle(). */
 	#others: boolean;
@@ -183,7 +183,7 @@ export class Vm {
 				defaultKernel: () => cfg.module, spawnCpu, whyNoCpus,
 			}, {
 				// A guest that got fewer CPUs than it was asked for keeps that number.
-				...cfg.boot, ...hooks.options?.(cfg, restore !== undefined), cpus: restore?.cpus ?? cpus, kernel: cfg.module, distro, disks: [...(data ? [data] : []), ...more],
+				...cfg.boot, ...hooks.options?.(cfg, restore !== undefined, how === "resumed" && m.ok ? m.meta.hooks : undefined), cpus: restore?.cpus ?? cpus, kernel: cfg.module, distro, disks: [...(data ? [data] : []), ...more],
 				net: link as never, vsock: true, restore, log,
 				...(cfg.packs?.length ? { packs: { packs: cfg.packs } } : {}),
 			});
@@ -342,11 +342,11 @@ export class Vm {
 				inPlace: true, dropCaches: !keepCaches, commitTimeoutMs: 120_000,
 				commit: async (s, given) => {
 					const parkMs = performance.now() - t0;
-					await this.#parked();
+					const hooks = await this.#parked();
 					const { memory, freeMap, freeBytes: _, load: _l, input, ...host } = s;
 					const meta: SnapMeta = {
 						version: 2, kernelId: this.#cfg.kernelId, abi: this.#cfg.abi, cpus: this.#cfg.boot.cpus ?? 1, memoryBytes: memory.byteLength,
-						savedAt: Date.now(), disks: s.disks, host: { ...host, input: b64(input) }, page: page?.(),
+						savedAt: Date.now(), disks: s.disks, hooks, host: { ...host, input: b64(input) }, page: page?.(),
 					};
 					const stop = signal ? AbortSignal.any([given, signal]) : given;
 					const saved = await this.#snap.save(memory, freeMap, meta, { signal: stop, quick });

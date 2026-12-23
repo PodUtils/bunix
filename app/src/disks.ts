@@ -152,7 +152,7 @@ export function machineHooks(onForce: () => void = () => {}): VmHooks & { call: 
 
 	return {
 		openData: async (cfg) => (data = await openData(cfg)), source,
-		options: (cfg, restored) => storage?.options(cfg.boot.cmdline ?? "", restored) as Partial<CreateKernelOptions> ?? {},
+		options: (cfg, restored, saved) => storage?.options(cfg.boot.cmdline ?? "", restored, saved) as Partial<CreateKernelOptions> ?? {},
 		started: (vm, restored) => storage?.started(vm, restored),
 		parked: async () => storage?.parked(),
 		async call(vm, op, arg) {

@@ -260,6 +260,28 @@ const FOLDER: Record<string, (c: Ctx) => Promise<void>> = {
 		assert.equal(await c.t.must("mount | grep -c PC/Work || true"), "0");
 		assert.ok(existsSync(join(c.pc, "f")));
 	},
+	/** The PC changes files that a saved Linux has open. Linux goes on later, and must not write into the new files. */
+	async "folder-changed"(c) {
+		await add(c.t, c.b, c.pc);
+		for (const n of ["edited", "replaced", "same", "failed"]) writeFileSync(join(c.pc, n), `${n} by Linux\n`);
+		// Each has its file open, and writes a line when it gets a signal.
+		await c.t.must("cd /home/user/PC/Work; for n in edited replaced same; do nohup sh -c \"exec 5>>$n; trap 'echo more >&5; echo \\$? > /tmp/$n; sync' USR1; echo \\$\\$ > /tmp/$n.pid; while :; do sleep 0.2; done\" > /dev/null 2>&1 & done; sleep 1", "user");
+		await page(c.t, "bunix.session.sleep()");
+		await c.b.close();
+		writeFileSync(join(c.pc, "edited"), "the user worked on this for an hour\n");
+		renameSync(join(c.pc, "replaced"), join(c.pc, "older"));
+		writeFileSync(join(c.pc, "replaced"), "another file with this name\n");
+		await c.again();
+		assert.equal((await c.t.report()).how, "resumed");
+		await c.t.sh("kill -USR1 $(cat /tmp/*.pid); sleep 1.5; sync", "root");
+		await sleep(2600);
+		const now = Object.fromEntries(readdirSync(c.pc).map((n) => [n, readFileSync(join(c.pc, n), "utf8")]));
+		c.say(`${JSON.stringify(now)}; exit codes of echo: ${await c.t.must("cd /tmp; for n in edited replaced same; do echo $n=$(cat $n); done | xargs")}`);
+		assert.equal(now.edited, "the user worked on this for an hour\n");
+		assert.equal(now.replaced, "another file with this name\n");
+		assert.equal(now.same, "same by Linux\nmore\n");
+		assert.equal(now.older, "replaced by Linux\n");
+	},
 	/** The browser is killed while Linux writes. On the PC each file is the old one or the new one, never a part, and what Linux heard as done is there. */
 	async "folder-kill"(c) {
 		const sum = (b: Buffer) => createHash("sha256").update(b).digest("hex"), old = randomBytes(30 * MiB);

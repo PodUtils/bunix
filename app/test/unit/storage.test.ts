@@ -59,6 +59,11 @@ test("the guest hears of its room: at once after much work, never two messages a
 	works = true;
 	await g.look();
 	assert.equal(told.at(-1), 0);
+	for (const n of [500_000, 0, 1000]) {
+		room = n;
+		await g.look();
+		assert.equal(told.at(-1), n, "a small change from 0 or to 0");
+	}
 	room = Infinity;
 	await g.look();
 	assert.equal(told.at(-1), NO_LIMIT);
@@ -66,7 +71,7 @@ test("the guest hears of its room: at once after much work, never two messages a
 	g.again();
 	await g.look();
 	assert.equal(told.at(-1), NO_LIMIT);
-	assert.equal(told.length, 5, "a new guest hears it again");
+	assert.equal(told.length, 8, "a new guest hears it again");
 });
 
 test("the copy: after quiet time, in long work at times, and not soon after an error", async () => {

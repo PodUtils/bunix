@@ -20,12 +20,17 @@ import { BUCKET } from "./content.ts";
 import { CopyKeeper } from "./copy-keeper.ts";
 import { GuestSpace } from "./guest-space.ts";
 import { openBase, writeOver } from "./in-place.ts";
-import { PcFolder } from "./pc-fs.ts";
+import { PcFolder, type FolderState } from "./pc-fs.ts";
 import type { FolderOrder, StorageCalls, StorageNote, StorageOrder, StorageUse } from "./storage.ts";
 import { copyFolder, userDir } from "./user-files.ts";
 
 /** Between two looks for a file that is away. */
 const LOOK_MS = 2000;
+
+/** What a saved machine knows about its folders, by their ids. */
+interface Saved {
+	folders: Record<string, FolderState>;
+}
 
 type Note = StorageNote extends infer N ? N extends StorageNote ? Omit<N, "t"> : never : never;
 const plain = (e: unknown) => ({ name: (e as Error)?.name ?? "Error", message: (e as Error)?.message ?? String(e) });
@@ -176,8 +181,9 @@ export class MachineStorage {
 	// --- the kernel -----------------------------------------------------------------------
 
 	/** Options for the kernel. A saved machine needs its folders at the restore; a new boot gets them when it can answer. */
-	options(cmdline: string, restored: boolean): { cmdline: string; mounts?: Record<string, { fs: PcFolder; readOnly: boolean; inodes: "path"; requestTimeout: number }> } {
-		const room = this.#room();
+	options(cmdline: string, restored: boolean, saved?: unknown): { cmdline: string; mounts?: Record<string, { fs: PcFolder; readOnly: boolean; inodes: "path"; requestTimeout: number }> } {
+		const room = this.#room(), known = (saved as Saved | undefined)?.folders ?? {};
+		if (restored) for (const [id, f] of this.#folders) if (known[id]) f.fs.restore(known[id]);
 		return {
 			// The limit is there before the first program runs.
 			cmdline: room === Infinity ? cmdline : `${cmdline} bunix.free=${room}`,
@@ -188,6 +194,7 @@ export class MachineStorage {
 	started(vm: Vm, restored: boolean): void {
 		this.#vm = vm;
 		this.#space.again();
+		for (const f of this.#folders.values()) f.fs.started();
 		this.#timer = setInterval(() => {
 			void this.#space.look();
 			this.#copy?.look();
@@ -195,9 +202,16 @@ export class MachineStorage {
 		if (!restored) for (const { o } of this.#folders.values()) void this.#mountLater(o);
 	}
 
-	/** The guest stands still for a save, and this worker can end after it: the PC must have all that Linux wrote. */
-	async parked(): Promise<void> {
-		await Promise.all([...this.#folders.values()].map((f) => f.fs.sync()));
+	/**
+	 * The guest stands still for a save, and this worker can end after it: the
+	 * PC must have all that Linux wrote. What cannot be saved is marked, and
+	 * the page says it; that is no reason to lose the machine too. The result
+	 * goes into the saved machine (options()).
+	 */
+	async parked(): Promise<Saved> {
+		const all = [...this.#folders];
+		await Promise.allSettled(all.map(([, f]) => f.fs.sync()));
+		return { folders: Object.fromEntries(all.map(([id, f]) => [id, f.fs.state()])) };
 	}
 
 	// --- folders of the PC -------------------------------------------------------------------
@@ -235,6 +249,9 @@ export class MachineStorage {
 	/** Add a folder, or connect one that was not connected. */
 	async #addFolder(o: FolderOrder): Promise<void> {
 		if (!this.#o.place) throw new CodedError("guest-refused", "the system has no place for folders");
+		const old = this.#folders.get(o.id);
+		// Read-only is a property of the mount.
+		if (old && old.o.readOnly !== o.readOnly) await this.#dropFolder(o.id);
 		const have = this.#folders.get(o.id);
 		if (!have) {
 			this.#folder(o);
@@ -300,7 +317,7 @@ export class MachineStorage {
 			"storage-folder": (o) => this.#addFolder(o),
 			"storage-folder-off": (id) => this.#dropFolder(id),
 			"storage-sync": async () => {
-				await this.parked();
+				await Promise.all([...this.#folders.values()].map((f) => f.fs.sync()));
 				return [...this.#folders.values()].flatMap((f) => f.fs.waiting.map((p) => `${f.o.name}${p}`));
 			},
 		};

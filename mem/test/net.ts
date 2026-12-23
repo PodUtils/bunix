@@ -3,6 +3,7 @@
 // directions, and no line is lost or repeated.
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
+import { SavePlan, type Facts } from "../src/plan.ts";
 import { Browser, WORK } from "./browser.ts";
 import { serve } from "./serve.ts";
 
@@ -25,6 +26,36 @@ echo closed >>/run/got
 E
 setsid bash /run/n.sh </dev/null >/dev/null 2>/run/err &`);
 	await sleep(1500);
+	// Use the same facts and operations as the page uses for a scheduled keep.
+	const plan = new SavePlan();
+	let step;
+	for (let i = 0; i < 30; i++) {
+		const stats = await page.evaluate<Facts["stats"], void>("machine.refresh()");
+		step = plan.next({ now: Date.now(), hiddenSince: 0, typedAt: 0, stats });
+		if (step) break;
+		await sleep(250);
+	}
+	assert.equal(step, "keep");
+	const bytes = await page.evaluate<number, void>("machine.freeze().then(async r => { await machine.resume(); return r.bytes; })");
+	assert.ok(bytes > 0);
+	plan.wrote(bytes);
+
+	await page.waitForFunction("/[$#] $/.test(window.text.replace(/\\x1b[^a-zA-Z]*[a-zA-Z]|\\x1b\\][^\\x07]*\\x07/g, ''))", null, { timeout: 120_000 });
+	// With a frame already waiting, send a key just after the release request.
+	await page.evaluate("machine.freeze().then(() => 0)");
+	await sleep(100);
+	const code = await page.evaluate(`(async () => {
+		const post = Worker.prototype.postMessage;
+		Worker.prototype.postMessage = function (message, ...rest) {
+			post.call(this, message, ...rest);
+			if (message.op === "release") machine.write("echo key >> /tmp/release-key\\r");
+		};
+		try { return await machine.release().then(() => "released", e => e.code); }
+		finally { Worker.prototype.postMessage = post; }
+	})()`);
+	assert.equal(code, "save-cancelled");
+	assert.equal(await page.evaluate("machine.state"), "running");
+	assert.equal((await run("for i in $(seq 50); do test -f /tmp/release-key && break; sleep 0.1; done; cat /tmp/release-key")).stdout, "key\n");
 	const pauses = [];
 	for (let i = 0; i < 5; i++) {
 		const c = JSON.parse(await page.evaluate("machine.compact().then((c) => JSON.stringify(c))")) as { ms: number; freeze: { tries: number } };
@@ -40,6 +71,22 @@ setsid bash /run/n.sh </dev/null >/dev/null 2>/run/err &`);
 	const sum = Number(last!.split(" ")[2]);
 	assert.ok(Number(sent) - sum >= 0 && Number(sent) - sum < 10, `sent ${sent}, the host has ${sum}`);
 	console.log("PASS the connection survived 5 compactions");
+	await run("kill -CONT -$(cat /run/pid)");
+	const before = Number(sent);
+	let count = before;
+	for (let i = 0; i < 40 && count <= before; i++) {
+		await sleep(50);
+		count = Number((await run("cat /run/sent")).stdout);
+	}
+	assert.ok(count > before, "the sender runs before suspend");
+	await page.evaluate("machine.suspend().then(() => 0)");
+	assert.equal(await page.evaluate("machine.state"), "suspended");
+	const next = await b.ctx.newPage();
+	await next.goto(page.url());
+	await next.waitForFunction("window.failed || window.machine?.state === 'running'", null, { timeout: 60_000 });
+	assert.equal(await next.evaluate("machine.report.how"), "resumed");
+	assert.equal(await next.evaluate("machine.exec('cat /tmp/release-key').then(r => r.stdout)"), "key\n");
+	console.log("PASS keep, key during release, and suspend to another tab");
 } catch (e) {
 	console.log(e);
 	process.exitCode = 1;

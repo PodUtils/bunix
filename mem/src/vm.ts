@@ -60,6 +60,7 @@ export class Vm {
 	#peak = 0;
 	#busy = 1;
 	#quietSince: number | null = null;
+	#networkSince: number | null = null;
 	#tick: ReturnType<typeof setInterval>;
 	#last = { t: performance.now(), idle: 0, frames: 0 };
 	readonly #log: (m: string) => void;
@@ -257,6 +258,8 @@ export class Vm {
 			// A slow download must count too, and a program that waits for the user sends nothing.
 			const moved = frames - this.#last.frames > dt / 500;
 			this.#last = { t: now, idle, frames };
+			if (moved && this.#mem && !this.#sessions) this.#networkSince ??= wall();
+			else this.#networkSince = null;
 			if (this.#busy > 0.1 || moved || this.#sessions) this.#quietSince = null;
 			else this.#quietSince ??= wall();
 		}
@@ -307,7 +310,7 @@ export class Vm {
 			guest: g, peakUsed: this.#peak, needed: g ? this.#outside(g) + g.total - g.free - g.cached : this.#peak,
 			wasmBytes: this.kernel.kernel.memory.buffer.byteLength,
 			image: this.image?.stats() ?? null, dataBytes: this.#data?.storedBytes ?? 0,
-			busy: this.#busy, quietSince: this.#quietSince, sessions: this.#sessions,
+			busy: this.#busy, networkSince: this.#networkSince, quietSince: this.#quietSince, sessions: this.#sessions,
 			saved: this.#isSaved(), fresh: this.frozen, jobs: this.#jobs, offline: this.image?.store.complete ?? true, frames: this.#link?.frames ?? 0, jitBytes: (this.kernel.stats().jit as { bytes?: number }).bytes ?? 0,
 		};
 	}
@@ -347,8 +350,9 @@ export class Vm {
 
 	/** Something needs the guest. A parked one goes on, and one that is being parked is not stopped. */
 	#need(why: WakeReason): void {
-		if (this.#owner !== "park") this.#needed ??= why;
-		else if (this.frozen) {
+		if (this.#owner !== "park") {
+			if (!this.#needed || why === "event") this.#needed = why;
+		} else if (this.frozen) {
 			this.thaw();
 			this.onWake?.(why);
 		} else this.#parking?.abort(new CodedError("save-cancelled", why));
@@ -366,8 +370,7 @@ export class Vm {
 
 	async #freeze(signal: AbortSignal | undefined, o: FreezeOptions): Promise<FreezeReport> {
 		const t0 = performance.now();
-		// The kernel cannot park a stopped program: it would hold the whole
-		// guest for 2 s and then give up. So ask first, which costs 1 ms.
+		// Ask first because the kernel waits two seconds for a stopped program.
 		const stopped = this.#cfg.savesStopped ? [] : await Promise.race([this.#agent?.stopped().catch(() => []), new Promise<string[]>((r) => setTimeout(r, 1000, []))]);
 		if (stopped?.length) throw new CodedError("task-stopped", stopped.join(", "));
 		// Its program stays, because a question to it would be a request in flight. A guest that does not answer is stopped too.
@@ -424,10 +427,7 @@ export class Vm {
 		});
 	}
 
-	/**
-	 * Let a frozen machine run on. The snapshot stays valid until the guest's
-	 * first disk write, which makes the disk's generation number larger.
-	 */
+	/** Resume the guest. Its first disk write makes the save old. */
 	thaw(): void {
 		if (!this.frozen) throw new CodedError("state", "the machine is not frozen");
 		this.frozen = false;
@@ -475,8 +475,8 @@ export class Vm {
 		});
 		// The guest was let go meanwhile.
 		if (!this.frozen) throw new CodedError("state", "the machine is not frozen");
-		// Something came for it during the check, and the next worker would not know that.
-		if (this.#needed) {
+		// The host link holds frames for the next worker. Page input needs this guest.
+		if (this.#needed === "event") {
 			this.#owner = "park";
 			this.#need(this.#needed);
 			throw new CodedError("save-cancelled", "something needs the guest");

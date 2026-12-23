@@ -29,7 +29,7 @@
 //
 // The times are of the clock of this host, from the mouse event to the frame
 // that shows the answer. The browser is headless.
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -76,26 +76,25 @@ async function until(page, expression, what, timeoutMs) {
 	throw new Error(`${what}: not in ${timeoutMs / 1000} s. ${seen}`);
 }
 
-async function type(page, text) {
-	for (const c of text) {
-		const enter = c === "\n";
-		const key = enter ? { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" } : { key: c, text: c };
-		await page.send("Input.dispatchKeyEvent", { type: "keyDown", ...key });
-		await page.send("Input.dispatchKeyEvent", { type: "keyUp", ...key, text: undefined });
-	}
+export async function key(page, c) {
+	const event = c === "\n" ? { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" } : { key: c, text: c };
+	await page.send("Input.dispatchKeyEvent", { type: "keyDown", ...event });
+	await page.send("Input.dispatchKeyEvent", { type: "keyUp", ...event, text: undefined });
 }
 
 let marker = 0;
 /** Type one command and wait for its answer; the result has the time and the output. */
-async function command(page, cmd, timeoutMs = 120_000) {
+export async function command(page, cmd, timeoutMs = 120_000) {
 	const n = 1000 + ++marker;
 	// The typed line has another text than the answer.
-	await type(page, `echo; ${cmd}; echo Z$((${n}*7))Z\n`);
+	for (const c of `echo; ${cmd}; echo Z$((${n}*7))Z`) await key(page, c);
+	const sent = now();
+	await key(page, "\n");
 	const at = await until(page, `${SCREEN}.includes("Z${n * 7}Z")`, cmd, timeoutMs);
 	const screen = await page.evaluate(SCREEN);
 	const lines = screen.slice(0, screen.lastIndexOf(`Z${n * 7}Z`)).split("\n").map((l) => l.trimEnd());
 	const typed = lines.findLastIndex((l) => l.includes(`Z$((`) || l.includes(`*7))Z`));
-	return { at, output: lines.slice(typed + 1).filter(Boolean).join("\n") };
+	return { at, sent, output: lines.slice(typed + 1).filter(Boolean).join("\n") };
 }
 
 async function click(page, selector) {
@@ -108,7 +107,7 @@ async function click(page, selector) {
 }
 
 /** One visit. first: the page shows its button; later it starts by itself. */
-async function visit({ env, dataDir, url, line: options, first, work }) {
+export async function visit({ env, dataDir, url, line: options, first, work }) {
 	const line = await new Line(options).open();
 	const host = new URL(url).hostname;
 	const site = () => line.hosts.get(host)?.down ?? 0;
@@ -116,7 +115,7 @@ async function visit({ env, dataDir, url, line: options, first, work }) {
 	const faults = [];
 	let browser;
 	try {
-		browser = await launch({ ...env, dataDir, flags: [line.flag] });
+		browser = await launch({ ...env, dataDir, flags: [line.flag, "--proxy-bypass-list=<-loopback>"] });
 		const { page } = browser;
 		page.listeners.push((method, p) => {
 			if (method === "Runtime.exceptionThrown") faults.push(p.exceptionDetails.exception?.description?.slice(0, 300) ?? p.exceptionDetails.text);
@@ -138,10 +137,17 @@ async function visit({ env, dataDir, url, line: options, first, work }) {
 		let t0 = now();
 		await page.send("Page.navigate", { url });
 		if (first) {
-			mark("button", await until(page, 'document.body.dataset.view === "front" && document.querySelector("#start").getClientRects().length', "the start button", 120_000));
+			// The first page is one button, or a setup whose main button is all that a new user needs.
+			const shown = (at) => `[...document.querySelectorAll(${JSON.stringify(at)})].some((b) => b.getClientRects().length && !b.disabled)`, MAIN = "#setup button.main";
+			mark("button", await until(page, `document.body.dataset.view === "front" && ${shown("#start")} || document.body.dataset.view === "setup" && ${shown(MAIN)}`, "the first button", 120_000));
 			await sleep(500);
 			r.bytesBeforeClick = { site: site(), all: all() };
-			t0 = await click(page, "#start");
+			const setup = await page.evaluate("document.body.dataset.view") === "setup";
+			t0 = await click(page, setup ? MAIN : "#start");
+			if (setup) {
+				mark("setup", await until(page, `document.getElementById("setup").dataset.page === "ready" && ${shown(MAIN)}`, "the end of setup", 1_200_000));
+				await click(page, MAIN);
+			}
 		}
 		mark("prompt", await until(page, `document.body.dataset.view === "machine" && ${PROMPT}.test(${SCREEN})`, "the prompt", 600_000));
 		const answer = await command(page, "uname -srm", 300_000);
@@ -405,4 +411,4 @@ async function main() {
 	return records.some((r) => r.error) ? 2 : 0;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) process.exit(await main());
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) process.exit(await main());

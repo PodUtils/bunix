@@ -120,8 +120,13 @@ const posix = { skip: process.platform === "win32" };
 test("keep: all files go in, the manifest is last, and a second time changes nothing", posix, () => {
 	const r = keep("all", []);
 	assert.equal(r.code, 0, r.says);
-	assert.deepEqual(r.now.map((f) => f.name.replace(/[0-9a-f]{12,}/, "X")), ["part-X.tar", "page-X.tar", "site-7.tar", "config-a", "source-a.tar.gz", "SOURCES-X.md", "release-X.json"]);
+	assert.deepEqual(r.now.map((f) => f.name.replace(/[0-9a-f]{12,}/, "X")), ["part-X.tar", "page-X.tar", "site-7.tar", "source-a.tar.gz", "config-a-X", "SOURCES-X.md", "release-X.json"]);
 	assert.equal(r.again(), 0);
+});
+test("keep: another kernel has another configuration with the same name", posix, () => {
+	const r = keep("config", [asset("config-a"), asset("config-a-000000000000")]);
+	assert.equal(r.code, 0, r.says);
+	assert.equal(r.now.filter((f) => f.name.startsWith("config-a")).length, 3);
 });
 test("keep: a store with no space for all takes nothing", posix, () => {
 	const r = keep("full", Array.from({ length: 995 }, (_, i) => asset(`source-${i}`)));

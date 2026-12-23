@@ -87,7 +87,7 @@ test("the settings of the owner of the site are the newest ones, and the kept on
 });
 
 test("the page is kept only when its files are in the cache of its service worker", async () => {
-	const w = await worker(), page = new URL(ORIGIN), shell = (globalThis as unknown as { SHELL: string[] }).SHELL, kept = () => shellKept({ format: 1, build: BUILD, shell, release: null }, page);
+	const w = await worker(), page = new URL(ORIGIN), shell = (globalThis as unknown as { SHELL: string[] }).SHELL, kept = () => shellKept({ format: 1, build: BUILD, shell, release: "" }, page);
 	Object.assign(w.caches, { has: async (n: string) => (await w.caches.keys()).includes(n) });
 	let active: object | null = {};
 	Object.defineProperty(globalThis, "navigator", { configurable: true, value: { serviceWorker: { getRegistration: async () => ({ active }) } } });
@@ -95,7 +95,7 @@ test("the page is kept only when its files are in the cache of its service worke
 	assert.deepEqual(await w.caches.keys(), [], "the question makes no cache");
 	await w.life("install");
 	assert.equal(await kept(), true);
-	assert.equal(await shellKept({ format: 1, build: OLD, shell, release: null }, page), false);
+	assert.equal(await shellKept({ format: 1, build: OLD, shell, release: "" }, page), false);
 	active = null;
 	assert.equal(await kept(), false);
 	active = {};

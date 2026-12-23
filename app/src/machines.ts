@@ -4,16 +4,19 @@
 // memory, the screen, the settings, the network address and the release that
 // it was made with.
 //
-//   m/ID/machine.json    the record below
-//   m/ID/release.json    the release that it starts with
-//   m/ID/previous.json   the one before, until the new one has reached a prompt
-//   m/ID/disk/  m/ID/ram/  m/ID/screen
+//   machines/ID/machine.json    the record below
+//   machines/ID/release.json    the release that it starts with
+//   machines/ID/previous.json   the one before, until the new one has reached a prompt
+//   machines/ID/disks/          disk/
+//   machines/ID/ram/            the saved memory (mem/)
+//   machines/ID/screen
 //
-// The files are in the storage bucket of the disks. A machine is there when
+// The files are beside the disks, in their storage bucket (disk/, place.ts). A machine is there when
 // its record says "ready". A directory without such a record is work that was
 // cut, and it is removed.
 
-import { digestOf, parseRelease, type Digest, type Release } from "./release.ts";
+import { newId, type DiskRef } from "../../disk/src/machine.ts";
+import { digestOf, isDigest, parseRelease, type Digest, type Release } from "./release.ts";
 
 export type MachineId = string;
 
@@ -44,32 +47,25 @@ type Which = "release" | "previous";
 type Dir = FileSystemDirectoryHandle;
 type Listed = Dir & { keys(): AsyncIterable<string> };
 
-const TOP = "m";
-export const diskPath = (id: MachineId): string => `${TOP}/${id}/disk`;
+const TOP = "machines";
+export const diskRef = (id: MachineId): DiskRef => ({ machine: id });
 export const ramPath = (id: MachineId): string => `${TOP}/${id}/ram`;
 export const lockName = (id: MachineId): string => `${LOCKS}${id}`;
 /** Each machine that runs holds a lock with this start of the name. */
 export const LOCKS = "bunix-machine-";
 
 const hex = (n: number): string => Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => b.toString(16).padStart(2, "0")).join("");
-export const newId = (): MachineId => hex(8);
 /** Locally administered, and with the start that the SDK uses. */
 export const newMac = (): string => `52:54:00:${hex(3).match(/../g)!.join(":")}`;
-export const isId = (s: string | null): s is MachineId => !!s && /^[0-9a-f]{16}$/.test(s);
+export const isId = (s: string | null): s is MachineId => !!s && /^[0-9a-f]{32}$/.test(s);
 
-/** The text in the superblock of a disk: what it is, for the time when the record is lost. */
-export interface DiskOwner {
-	bunix: 1;
-	machine: MachineId;
-	/** The image that the changes on the disk lie on. */
-	image: Digest;
-}
-export const ownerText = (o: Omit<DiskOwner, "bunix">): string => JSON.stringify({ bunix: 1, machine: o.machine, image: o.image });
-/** Null: the disk is not one of a machine that this page knows. */
-export function ownerOf(text: string): DiskOwner | null {
+/** The text in the superblock of a disk: the image that the changes on it lie on. The disk itself says which machine owns it. */
+export const imageText = (image: Digest): string => JSON.stringify({ bunix: 1, image });
+/** Null: the disk is not one that this page knows. */
+export function imageOf(text: string): Digest | null {
 	try {
-		const o = JSON.parse(text) as DiskOwner;
-		return o.bunix === 1 && isId(o.machine) && /^[0-9a-f]{64}$/.test(o.image) ? o : null;
+		const o = JSON.parse(text) as { bunix: number; image: Digest };
+		return o.bunix === 1 && isDigest(o.image) ? o.image : null;
 	} catch {
 		return null;
 	}
@@ -120,18 +116,21 @@ export class Machines {
 		await this.#write(r.id, "machine.json", JSON.stringify(r));
 	}
 
+	async #ids(): Promise<MachineId[]> {
+		const ids: MachineId[] = [];
+		try {
+			for await (const id of (await (await this.#root()).getDirectoryHandle(TOP) as Listed).keys()) if (isId(id)) ids.push(id);
+		} catch (e) {
+			if (!missing(e)) throw e;
+		}
+		return ids;
+	}
+
 	/** The machines that are ready, the last used one first. */
 	async list(): Promise<MachineRecord[]> {
-		let top: Listed;
-		try {
-			top = await (await this.#root()).getDirectoryHandle(TOP) as Listed;
-		} catch (e) {
-			if (missing(e)) return [];
-			throw e;
-		}
 		const out: MachineRecord[] = [];
-		for await (const id of top.keys()) {
-			const r = isId(id) ? await this.get(id) : null;
+		for (const id of await this.#ids()) {
+			const r = await this.get(id);
 			if (r?.state === "ready") out.push(r);
 		}
 		return out.sort((a, b) => b.used - a.used);
@@ -201,20 +200,23 @@ export class Machines {
 		}
 	}
 
-	/** Remove what a cut creation or import left. `busy`: machines that another tab works on. */
-	async sweep(busy: ReadonlySet<MachineId>): Promise<void> {
-		const root = await this.#root();
-		const top = await root.getDirectoryHandle(TOP, { create: true }) as Listed;
-		for await (const id of top.keys()) if (isId(id) && !busy.has(id) && (await this.get(id))?.state !== "ready") await this.remove(id);
+	/** Remove what a cut creation or import left. `free` runs the work if no tab has the machine. */
+	async sweep(free: (id: MachineId, work: () => Promise<void>) => Promise<void>): Promise<void> {
+		for (const id of await this.#ids()) await free(id, async () => {
+			if ((await this.get(id))?.state !== "ready") await this.remove(id);
+		});
 	}
 
-	/** The names of all content that the machines need. */
+	/** The names of all content that the machines need, also those that another tab makes now. */
 	async needs(): Promise<Set<Digest>> {
 		const out = new Set<Digest>();
-		for (const r of await this.list()) for (const which of ["release", "previous"] as const) {
-			const m = await this.release(r.id, which);
-			for (const d of Object.keys(m?.parts ?? {})) out.add(d);
-			if (m) out.add(r[which]!);
+		for (const id of await this.#ids()) {
+			const r = await this.get(id);
+			for (const which of ["release", "previous"] as const) {
+				const m = await this.release(id, which);
+				for (const d of Object.keys(m?.parts ?? {})) out.add(d);
+				if (r?.[which]) out.add(r[which]);
+			}
 		}
 		return out;
 	}

@@ -5,14 +5,14 @@
 import { exportDisk } from "../../disk/src/image.ts";
 import { SegDisk } from "../../disk/src/disk.ts";
 import { opfsFiles } from "../../disk/src/opfs.ts";
-import { diskPath } from "../../disk/src/place.ts";
+import { diskDir } from "../../disk/src/place.ts";
 import { Codec } from "../../mem/src/codec.ts";
 import { opfsDir, openWait } from "../../mem/src/files.ts";
 import type { SnapMeta } from "../../mem/src/guard.ts";
 import { SnapFile } from "../../mem/src/snapfile.ts";
 import { PAGE, type GoldenHead } from "./golden.ts";
 import { BUCKET } from "./content.ts";
-import { diskPath as pathOf, ownerOf, ramPath, type MachineId } from "./machines.ts";
+import { diskRef, imageOf, ramPath, type MachineId } from "./machines.ts";
 
 const PIECE = 8 << 20;
 const scope = globalThis as unknown as { postMessage(m: unknown): void; onmessage: (e: MessageEvent<{ codec: ArrayBuffer; to: string; machine: MachineId }>) => void };
@@ -40,8 +40,8 @@ async function run(codec: ArrayBuffer, to: string, machine: MachineId): Promise<
 		if (runs.length && runs.at(-2)! + runs.at(-1)! === p) runs[runs.length - 1]!++;
 		else runs.push(p, 1);
 	}
-	const disk = await SegDisk.open(opfsFiles((await diskPath(pathOf(machine))).dir), { waitMs: 15000 }), s = disk.super;
-	const head: GoldenHead = { meta, image: ownerOf(s.identity)!.image, disk: { gen: s.gen, size: s.size, bytes: 0 }, memory: { runs: runs.length / 2, pages } };
+	const disk = await SegDisk.open(opfsFiles((await diskDir(diskRef(machine))).dir), { machine, waitMs: 15000 });
+	const head: GoldenHead = { meta, image: imageOf(disk.super.identity)!, disk: { bytes: 0 }, memory: { runs: runs.length / 2, pages } };
 	const reader = exportDisk(disk, { format: "pack" }).getReader();
 	for (;;) {
 		const { value, done } = await reader.read();

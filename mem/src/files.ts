@@ -40,12 +40,18 @@ interface DirHandle {
 	keys(): AsyncIterable<string>;
 }
 
-type Buckets = { storageBuckets?: { open(name: string): Promise<{ getDirectory(): Promise<unknown> }> } };
+interface Bucket {
+	getDirectory(): Promise<unknown>;
+}
+type Buckets = { storageBuckets?: { open(name: string): Promise<Bucket> } };
+/** They stay referenced: Chromium loses a getDirectory() call whose bucket was collected. */
+const buckets = new Map<string, Bucket>();
 
 /** The root of the origin's file system, or of a storage bucket of it. A browser without buckets has only the first. */
 export async function storageRoot(bucket?: string): Promise<DirHandle> {
-	const b = bucket && await (navigator as Buckets).storageBuckets?.open(bucket);
-	return await (b || navigator.storage).getDirectory() as DirHandle;
+	const api = (navigator as Buckets).storageBuckets;
+	if (bucket && api && !buckets.has(bucket)) buckets.set(bucket, await api.open(bucket));
+	return await (bucket && buckets.get(bucket) || navigator.storage).getDirectory() as DirHandle;
 }
 
 /** The directory `path` (parts divided by "/") under storageRoot(); made if it is not there. */

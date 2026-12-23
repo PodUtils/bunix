@@ -5,7 +5,7 @@
 // language is another table with the same names.
 
 import type { Code } from "../../mem/src/codes.ts";
-import type { NetReport } from "./net-worker.ts";
+import type { NetReport, Way } from "./net-worker.ts";
 import type { Step } from "./session.ts";
 
 export const size = (n: number): string => {
@@ -23,6 +23,9 @@ const EN = {
 		name: "Give this Linux its own name and keys",
 	} satisfies Record<Exclude<Step, "ready">, string>,
 	net: { none: "Internet: web names only", off: "Internet: off", on: "Internet: on", down: "Internet: the relay does not answer" },
+
+	ways: { own: "The relay from the settings", site: "The relays of this site" } satisfies Record<Way["name"], string>,
+	wayState: { ready: "not used yet.", works: "it works.", slow: "it works, but it is slow.", fails: "it does not answer." } satisfies Record<Way["state"], string>,
 
 	first: "Linux starts for the first time",
 	starts: "Linux starts",
@@ -43,6 +46,7 @@ const EN = {
 	cold: "The tab ended before Linux was saved. Linux started again from its disk, and the programs that ran have ended.",
 	asleep: "Linux is saved and uses no memory. Click here or press a key to go on.",
 	saving: "Saving Linux.",
+	opening: "Opening the file:",
 	notKept: "The browser can delete this Linux when the drive of this PC is almost full. Many browsers keep the files of a page that is installed as an app. A copy in a file is always safe.",
 	kept: "The browser keeps this Linux now, also when the drive of this PC is almost full.",
 	notPromised: "The app is installed, but the browser still does not promise to keep this Linux. Save it to a file from time to time.",
@@ -65,6 +69,7 @@ const EN = {
 	/** Why a start or an order failed. */
 	codes: {
 		"disk-in-use": "The files of Linux are in use by another tab. Close the other tabs of this site, and try again.",
+		"disk-none": "The disk of this Linux is not in this browser any more. You can erase what is left and start with a new Linux, or open a saved one.",
 		"disk-damaged": "The disk of this Linux is damaged and cannot be opened. You can erase it and start with a new Linux, or put a saved Linux in its place.",
 		"disk-other": "This page does not know what the disk in this browser belongs to, so it does not touch it. You can erase it and start with a new Linux.",
 		"disk-unsupported": "This Linux was made with a newer version of this site. Load the page again to get that version. Nothing was changed.",

@@ -25,13 +25,19 @@ export interface Road {
 	mirrors: Record<string, string | string[]>;
 }
 
+/** `own`: from the settings. `site`: the relays of this site. */
+export interface Way {
+	name: "own" | "site";
+	state: UplinkState["state"];
+}
+
 /** Sent when it changes, at most two times a second. */
 export interface NetReport {
 	t: "net";
 	/** `none`: there is no way out but names and some web sites. `down`: no relay answers now. */
 	relay: "none" | "on" | "down";
-	/** Each relay, with a sentence about it. */
-	ways: Pick<UplinkState, "name" | "title" | "words">[];
+	/** Each relay. The page has the sentences (words.ts). */
+	ways: Way[];
 	open: number;
 	received: number;
 	sent: number;
@@ -65,11 +71,11 @@ const resolve: Transport["resolve"] = async (name, family) => {
 /** The relays that this browser can use. */
 function relays({ relay, file }: Road): Uplink[] {
 	const list: Uplink[] = [];
-	if (relay.length) list.push({ name: "own", title: "The relay from the settings", transport: wisp({ client: (servers) => wispBackend(servers as string | string[]), servers: relay, resolve }) });
+	if (relay.length) list.push({ name: "own", transport: wisp({ client: (servers) => wispBackend(servers as string | string[]), servers: relay, resolve }) });
 	if (file && canForward()) {
 		const { hosts, token } = relayTokens(file);
 		// The relay of the user is asked first, and this one takes over when it does not answer.
-		list.push({ name: "site", title: "The relays of this site", tier: 1, transport: forward({ hosts, token, resolve }) });
+		list.push({ name: "site", tier: 1, transport: forward({ hosts, token, resolve }) });
 	}
 	return list;
 }
@@ -95,7 +101,7 @@ function report(): void {
 	if (!net) return;
 	const s = net.stats(), ways = state?.() ?? [];
 	const m: NetReport = {
-		t: "net", relay: !ways.length ? "none" : ways.every((w) => w.state === "fails") ? "down" : "on", ways: ways.map(({ name, title, words }) => ({ name, title, words })), open: s.open,
+		t: "net", relay: !ways.length ? "none" : ways.every((w) => w.state === "fails") ? "down" : "on", ways: ways.map(({ name, state }) => ({ name, state }) as Way), open: s.open,
 		received: received + s.received + (direct?.direct.bytes ?? 0), sent: sent + s.sent, refused, names,
 	};
 	const text = JSON.stringify(m);

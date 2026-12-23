@@ -8,12 +8,13 @@ import { CodedError, codeOf, faultOf, type Code, type Fault } from "../../mem/sr
 import type { Machine, MachineOptions, MachineStats } from "../../mem/src/machine.ts";
 import { PROTOCOL } from "../../mem/src/protocol.ts";
 import type { Differs } from "../../mem/src/guard.ts";
+import { labelOf } from "../../disk/src/machine.ts";
 import { BUCKET, imageDir, type Content } from "./content.ts";
 import type { Extra, Note } from "./disks.ts";
 import type { SaveOrder } from "./envelope.ts";
 import { GuestOps } from "./guest-ops.ts";
 import type { Host } from "./host.ts";
-import { diskPath, ramPath, type MachineRecord, type Machines } from "./machines.ts";
+import { diskRef, ramPath, type MachineRecord, type Machines } from "./machines.ts";
 import type { NetOrder, NetReport } from "./net-worker.ts";
 import { base64Bytes, contentPath, digestOf, onImage, part, type Ability, type Release, type System } from "./release.ts";
 import type { Config } from "./site.ts";
@@ -192,14 +193,14 @@ export class Session extends EventTarget {
 		const { o, record: r, release, system: p } = this, image = part(release, p.image);
 		const usual = this.memoryMiB === p.memoryMiB && !o.cold, can = (a: Ability) => p.abilities.includes(a);
 		const extra: Extra = {
-			machine: r.id, fresh: this.#fresh, disk: { path: diskPath(r.id), bytes: p.diskGiB * 2 ** 30 }, image,
+			machine: r.id, fresh: this.#fresh, diskBytes: p.diskGiB * 2 ** 30, image,
 			golden: usual && p.golden ? part(release, p.golden) : null, places: o.content.places, ...o.extra,
 		};
 		return {
 			module, codec, kernelId: p.kernel, abi: p.restoreAbi, dir: ramPath(r.id), bucket: BUCKET, mac: r.mac, extra, savesStopped: can("save-stopped"), agent: p.contract.agent,
 			base: new URL(contentPath(p.runtime, ""), o.page).href, netWorker: this.#net,
 			image: { sha256: image.digest, size: image.bytes, dir: imageDir(image.digest), hashes: image.chunks ? base64Bytes(image.chunks) : null },
-			data: { name: diskPath(r.id) },
+			data: { name: labelOf(diskRef(r.id)) },
 			boot: { memoryMiB: this.memoryMiB, cpus: p.cpus, codeCacheMiB: 9, cmdline: p.cmdline },
 			view: o.host.view, makeWorker: o.host.makeWorker,
 			// This class saves the machine, because the guest must hear of each save.

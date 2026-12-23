@@ -5,10 +5,10 @@
 import { exportDisk } from "../../disk/src/image.ts";
 import { SegDisk } from "../../disk/src/disk.ts";
 import { opfsFiles } from "../../disk/src/opfs.ts";
-import { diskPath } from "../../disk/src/place.ts";
+import { diskDir } from "../../disk/src/place.ts";
 import { opfsDir, openWait, storageRoot } from "../../mem/src/files.ts";
 import { BUCKET } from "../src/content.ts";
-import { diskPath as pathOf, Machines, ramPath } from "../src/machines.ts";
+import { diskRef, Machines, ramPath } from "../src/machines.ts";
 
 const scope = globalThis as unknown as { postMessage(m: unknown): void; onmessage: (e: MessageEvent<{ op: string; to: string }>) => void };
 
@@ -23,14 +23,14 @@ const root = async () => await storageRoot(BUCKET) as unknown as FileSystemDirec
 
 /** Remove all machines. */
 async function remove(): Promise<void> {
-	await (await root()).removeEntry("m", { recursive: true }).catch((e) => { if ((e as Error).name !== "NotFoundError") throw e; });
+	await (await root()).removeEntry("machines", { recursive: true }).catch((e) => { if ((e as Error).name !== "NotFoundError") throw e; });
 }
 
 /** Send the files of all machines. The server puts them together in this order. */
 async function dump(to: string): Promise<{ name: string; size: number }[]> {
 	const list = [];
 	for await (const [name, h] of files(await root())) {
-		if (!name.startsWith("m/")) continue;
+		if (!name.startsWith("machines/")) continue;
 		const f = await h.getFile();
 		list.push({ name, size: f.size });
 		for (let i = 0; i < f.size; i += 4 << 20) await fetch(to, { method: "POST", body: await f.slice(i, i + (4 << 20)).arrayBuffer() });
@@ -59,8 +59,7 @@ async function run(op: string, to: string): Promise<unknown> {
 	if (op === "disk") {
 		const m = await id();
 		if (!m) return null;
-		const d = await SegDisk.open(opfsFiles((await diskPath(pathOf(m))).dir), { waitMs: 15_000 });
-		if (!d.complete) return (d.close(), null);
+		const d = await SegDisk.open(opfsFiles((await diskDir(diskRef(m))).dir), { waitMs: 15_000 });
 		const s = { gen: d.super.gen, uid: d.super.uid, identity: d.super.identity, ...d.info() };
 		const reader = exportDisk(d, { format: "pack" }).getReader();
 		for (;;) {

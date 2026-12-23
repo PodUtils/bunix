@@ -3,6 +3,7 @@
 // starts it and shows it. A machine that is there starts without a question;
 // the first one waits for the button. `?m=ID` picks one of several.
 
+import { newId } from "../../disk/src/machine.ts";
 import { persistDisks } from "../../disk/src/place.ts";
 import { faultOf, type Code, type Fault } from "../../mem/src/codes.ts";
 import { storageRoot } from "../../mem/src/files.ts";
@@ -13,7 +14,7 @@ import { Claim } from "./claim.ts";
 import { BUCKET, Content } from "./content.ts";
 import { DesktopSlot } from "./desktop.ts";
 import { pageHost } from "./host.ts";
-import { isId, lockName, LOCKS, Machines, newId, type MachineRecord } from "./machines.ts";
+import { isId, lockName, Machines, type MachineRecord } from "./machines.ts";
 import { Menu } from "./menu.ts";
 import type { NetReport } from "./net-worker.ts";
 import { part, type Release } from "./release.ts";
@@ -108,9 +109,9 @@ export class App {
 
 	/** Remove what cut work of earlier visits left. Machines of other tabs hold their lock. */
 	async #tidy(): Promise<void> {
-		const held = (await navigator.locks.query()).held ?? [], busy = new Set(held.flatMap((l) => (l.name?.startsWith(LOCKS) ? [l.name.slice(LOCKS.length)] : [])));
-		if (this.record) busy.add(this.record.id);
-		await this.machines.sweep(busy).catch((e) => this.note(`sweep: ${faultOf(e).detail}`));
+		await this.machines.sweep(async (id, work) => {
+			await navigator.locks.request(lockName(id), { ifAvailable: true }, async (l) => { if (l) await work(); });
+		}).catch((e) => this.note(`sweep: ${faultOf(e).detail}`));
 		await dropStages().catch(() => {});
 	}
 
@@ -295,7 +296,7 @@ export class App {
 
 	fail(f: Fault): void {
 		this.note(`${f.code}: ${f.detail}`);
-		el("problem-erase").hidden = !["disk-damaged", "disk-other"].includes(f.code);
+		el("problem-erase").hidden = !["disk-damaged", "disk-other", "disk-none"].includes(f.code);
 		showProblems(words.failed, [{ id: f.code, stops: true, text: say(f.code, navigator.onLine), steps: [] }, ...this.#warnings.filter((w) => w.id === "low")], this.log.join("\n"));
 	}
 }

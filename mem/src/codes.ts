@@ -15,7 +15,7 @@ export const CODES = [
 	// The image and other content of the site.
 	"content-offline", "content-damaged", "content-missing",
 	// The disk.
-	"disk-in-use", "disk-damaged", "disk-unsupported", "disk-other", "disk-full", "disk-failed",
+	"disk-in-use", "disk-none", "disk-damaged", "disk-unsupported", "disk-other", "disk-full", "disk-failed",
 	// The machine.
 	"no-memory", "guest-ended", "guest-fault", "guest-refused", "guest-silent", "fewer-cpus", "worker-failed", "protocol", "state",
 	"unknown",
@@ -44,7 +44,8 @@ export class CodedError extends Error {
 export const SDK_STOPPED = "stopped after a snapshot";
 
 const NAMES: Record<string, Code> = {
-	DiskInUseError: "disk-in-use", CorruptDiskError: "disk-damaged", UnsupportedDiskError: "disk-unsupported",
+	DiskInUseError: "disk-in-use", NoDiskError: "disk-none", CorruptDiskError: "disk-damaged", UnsupportedDiskError: "disk-unsupported",
+	WrongMachineError: "disk-other", DiskExistsError: "state",
 	QuotaExceededError: "disk-full", AbortError: "save-cancelled",
 };
 /** Messages of the SDK (js/core/kernel.ts, instance.ts) and of V8, in the order of the test. */

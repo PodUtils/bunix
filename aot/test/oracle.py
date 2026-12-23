@@ -66,13 +66,17 @@ def reference(directory, cases, seed):
 	samples = bytearray()
 	data = rng.randbytes(MEM)
 	entries = []
-	words = iter(encode([s for _, lines in cases for s in lines]))
+	lines = [s for _, group in cases for s in group]
+	assembled = iter(encode([s for s in lines if not s.startswith(".inst ")]))
+	words = iter([int(s[6:], 16) if s.startswith(".inst ") else next(assembled) for s in lines])
 	for i, (name, lines) in enumerate(cases):
 		pc = code.pc
 		entries.append(pc)
 		driver.labels[name] = pc
 		for _ in lines:
 			code.w(next(words))
+		# Make lazy flags visible in the register file before comparing.
+		code.w(0xd53b421f)  # MRS XZR, NZCV
 		code.w(RET)
 		driver.const(26, INPUT + len(samples))
 		values = bytearray(rng.randbytes(768))

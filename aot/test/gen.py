@@ -495,4 +495,5 @@ def main():
         fh.write(kind(int(a[-2])).build())
 
 
-main()
+if __name__ == "__main__":
+    main()

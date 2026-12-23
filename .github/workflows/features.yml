@@ -1,0 +1,113 @@
+# The features of Debian as read-only layers, one small layer for each
+# selection that setup offers, and the image that they fit to. The tool is
+# images/systems/ci.sh of podos; the features of the desktop come from
+# desktop/feature. A selection that is not in the list is not offered.
+name: features
+
+on:
+  # A branch with this name starts the job: work on the desktop and on layers.
+  push:
+    branches: [layers]
+    paths: ["desktop/feature/**", "desktop/guest/**", "desktop/build.sh", ".github/workflows/features.yml", "inputs.lock.json"]
+  workflow_dispatch:
+    inputs:
+      selections:
+        description: Selections, space-separated, features joined with "+" (empty - all of ALL below)
+        type: string
+        default: ""
+      podos:
+        description: Another commit of podos (empty - that of inputs.lock.json)
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  ALL: >-
+    desktop desktop+firefox desktop+office desktop+firefox+office
+    desktop+graphics+media desktop+firefox+graphics+media
+    desktop+office+graphics+media desktop+firefox+office+graphics+media
+    code desktop+code desktop+firefox+code
+
+concurrency:
+  group: features-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Zig of the lock file is for x86-64, and it makes the program for arm64.
+  desktop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      podos: ${{ steps.pin.outputs.podos }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - id: pin
+        env:
+          OTHER: ${{ inputs.podos }}
+        run: |
+          set -eu
+          commit=${OTHER:-$(jq -r .git.podos.commit inputs.lock.json)}
+          case $commit in *[!0-9a-f]* | "") echo "not a commit: $commit" >&2; exit 64 ;; esac
+          [ "${#commit}" = 40 ] || { echo "not a full commit: $commit" >&2; exit 64; }
+          echo "podos=$commit" >>"$GITHUB_OUTPUT"
+      - name: The features of the desktop
+        run: |
+          set -eu
+          sh scripts/setup.sh npm zig
+          . ./scripts/cloud-env.sh
+          OUT="$RUNNER_TEMP/out" sh desktop/build.sh features
+          # A tar keeps the modes of the files, an artifact does not.
+          tar -C "$RUNNER_TEMP/out/features" -cf features.tar .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: feature-directories
+          path: features.tar
+          if-no-files-found: error
+          retention-days: 7
+
+  layers:
+    needs: desktop
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: PodUtils/podos
+          ref: ${{ needs.desktop.outputs.podos }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: feature-directories
+          path: ${{ runner.temp }}/dl
+      - name: Room for the roots
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends erofs-utils python3 xz-utils zstd
+          sudo modprobe erofs || true
+          df -h / "$RUNNER_TEMP"
+      - name: The image and its layers
+        env:
+          SELECTIONS: ${{ inputs.selections || env.ALL }}
+        run: |
+          set -eu
+          export PODOS_WORK="$RUNNER_TEMP/images" FEATURES="$RUNNER_TEMP/features"
+          mkdir -p "$FEATURES"
+          tar -xf "$RUNNER_TEMP/dl/features.tar" -C "$FEATURES"
+          read -ra list <<<"$(echo $SELECTIONS)"
+          images/systems/ci.sh debian-features "${list[@]}"
+          df -h "$RUNNER_TEMP"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: features-debian-arm64
+          path: ${{ runner.temp }}/images/out/debian-features-arm64
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

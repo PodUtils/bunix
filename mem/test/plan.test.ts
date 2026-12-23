@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: 0BSD
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { SaveActivity } from "../src/vm-activity.ts";
 import { SavePlan, SAVES, type Facts } from "../src/plan.ts";
 
 const stats = { sessions: 0, networkSince: null as number | null, quietSince: 0 as number | null, fresh: false, peakUsed: 100e6, needed: 100e6, jobs: [] as string[] | null | undefined };
@@ -111,4 +112,19 @@ test("sustained traffic gets periodic saves while the guest keeps running", () =
 	plan.wrote(1e6);
 	assert.equal(at(first + SAVES.keepEvery - 1, {}, stream), null);
 	assert.equal(at(first + SAVES.keepEvery, { hiddenSince: 1 }, stream), "keep");
+});
+
+test("gaps between batches of traffic cannot postpone every later keep", () => {
+	const plan = new SavePlan(), activity = new SaveActivity(), kept: number[] = [];
+	for (let now = 0; now <= SAVES.keepEvery + 2000; now += 500) {
+		activity.sample(now, now % 1000 === 0, false, 0, true);
+		const step = plan.next({ now, hiddenSince: 0, typedAt: 0, stats: { ...stats, jobs: undefined, ...activity } });
+		if (!step) continue;
+		assert.equal(step, "keep");
+		kept.push(now);
+		plan.wrote(1000);
+	}
+	assert.deepEqual(kept, [500, SAVES.keepEvery + 500]);
+	activity.sample(SAVES.keepEvery + 7000, false, false, 0, true);
+	assert.equal(activity.networkSince, null);
 });

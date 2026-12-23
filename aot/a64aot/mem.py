@@ -120,6 +120,14 @@ class Mem:
             if i.idx is not None:
                 base = self.t(f"add i64 {base}, {self.extended(i.idx, i.ext, i.amt)}")
         va = self.t(f"add i64 {base}, {off}") if off else base
+        if i.f.get("acq") and n > 1:
+            # A mapped page alone cannot authorize an unaligned LDAR or STLR.
+            aligned, replay = self.lab("aligned"), self.lab("replay")
+            low_bits = self.t(f"and i64 {va}, {n - 1}")
+            self.br(self.t(f"icmp eq i64 {low_bits}, 0"), aligned, replay, LIKELY)
+            self.at(replay)
+            self.exit(i.pc, self.back, self.d)
+            self.at(aligned)
         low = self.t(f"trunc i64 {va if off < 0 else base} to i32")
         name = self.caches_at.get(i.pc)
         if kind == "in":

@@ -67,7 +67,7 @@ assert.equal(initial.length, 8192);
 assert.equal(states.length, cases.length * row);
 assert.ok(cases.length > 0);
 let words = 0;
-for (const [i, { name, pc, count }] of cases.entries()) {
+for (const [i, { name, pc, count, exit = 1 }] of cases.entries()) {
 	const off = i * row, [fn, entry] = entries.get(pc) ?? [];
 	assert.ok(fn !== undefined, `missing pack entry for ${name}`);
 	const slot = state + 65664 + 32 * (((pc >>> 2) ^ (pc >>> 13)) & 2047);
@@ -78,7 +78,7 @@ for (const [i, { name, pc, count }] of cases.entries()) {
 	mem.writeUInt32LE(0, state + 16);
 	states.copy(mem, regs, off, off + size);
 	const result = pack.enter(BigInt(regs), BigInt(state), BigInt(pc), budget);
-	assert.equal(result & 255n, 1n, `${name} exit`);
+	assert.equal(Number(result & 255n), exit, `${name} exit`);
 	assert.equal(Number(budget - (result >> 8n)), count, `${name} instructions`);
 	same(mem.subarray(regs, regs + size), states.subarray(off + size, off + size * 2), `${name} registers`);
 	for (const [p, host] of frames.entries()) {

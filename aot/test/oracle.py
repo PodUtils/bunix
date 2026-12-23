@@ -120,3 +120,35 @@ def reference(directory, cases, seed):
 		raise ValueError(f"QEMU wrote {len(r.stdout)} bytes for {len(cases)} cases, expected {want}")
 	(d / "states.bin").write_bytes(r.stdout)
 	return entries
+
+
+def fault_reference(directory, name, prefix, insn, signal, address, seed):
+	"""Capture the committed prefix, then run the faulting word in the same guest."""
+	from a64aot.elf import Elf
+	import resource
+
+	d = Path(directory)
+	pc, = reference(d, [(name, prefix)], seed)
+	stop = pc + 4 * len(prefix)
+	word, = encode([insn])
+	for file in ("cases.elf", "reference.elf"):
+		path = d / file
+		at = Elf(path).off(stop)
+		raw = bytearray(path.read_bytes())
+		assert struct.unpack_from("<I", raw, at)[0] == 0xd53b421f
+		struct.pack_into("<I", raw, at, word)
+		path.write_bytes(raw)
+	# The failed access must produce the expected Linux signal at this address.
+	def no_core():
+		resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+	r = subprocess.run(["qemu-aarch64", "-cpu", "max", "-strace", "./reference.elf"],
+		cwd=d, capture_output=True, timeout=10, preexec_fn=no_core)
+	trace = r.stderr.decode("utf-8", errors="replace")
+	match = re.search(r"--- (SIGBUS|SIGSEGV) .*?si_addr=(0x[0-9a-fA-F]+)", trace)
+	if not match or match[1] != signal.name or int(match[2], 16) != address or r.returncode != -signal:
+		raise ValueError(f"{name}: QEMU exit {r.returncode}, expected {signal.name} at {address:#x}\n{trace}")
+	# The prefix-only run returned to the driver. A replay starts at the fault.
+	states = bytearray((d / "states.bin").read_bytes())
+	struct.pack_into("<Q", states, REGS + 256, stop)
+	(d / "states.bin").write_bytes(states)
+	return dict(name=name, pc=pc, count=len(prefix), exit=2)

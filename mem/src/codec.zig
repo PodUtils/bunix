@@ -164,6 +164,23 @@ export fn decompress(clen: u32) i32 {
         const token = frame_buf[i];
         i += 1;
         var lit: u32 = token >> 4;
+        // Short sequences have no extra length bytes. Fixed copies avoid a
+        // separate bounds check for each literal and match.
+        if (lit < 15 and (token & 15) < 15 and end - i >= 16 and RAW - d >= 14 + 24) {
+            const off = std.mem.readInt(u16, frame_buf[i + lit ..][0..2], .little);
+            const dst = d + lit;
+            if (off >= 8 and off <= dst) {
+                raw_buf[d..][0..16].* = frame_buf[i..][0..16].*;
+                const src = dst - off;
+                // An eight-byte step also works when the match overlaps.
+                inline for (0..3) |k| {
+                    raw_buf[dst + k * 8 ..][0..8].* = raw_buf[src + k * 8 ..][0..8].*;
+                }
+                d = dst + (token & 15) + 4;
+                i += lit + 2;
+                continue;
+            }
+        }
         if (lit == 15) {
             while (true) {
                 if (i >= end) return -1;

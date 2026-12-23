@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: 0BSD
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { directFetch } from "../src/direct.ts";
+import { directFetch, OPEN_HOSTS } from "../src/direct.ts";
 import { headEnd, parseHead } from "../src/http.ts";
 import type { NetBackend, NetConnectionEvents } from "../src/unkernel.ts";
 import { Guest, ticks } from "./memory.ts";
@@ -207,4 +207,41 @@ test("requests that wait for their answer count as not sent", async () => {
 	for (let i = 0; i < 100; i++) conn.write(one);
 	assert.ok(conn.buffered >= 90 * one.length, String(conn.buffered));
 	conn.destroy();
+});
+
+test("a body that is short, encoded or of another range has no good end", async () => {
+	const same = { etag: '"1"' };
+	for (const now of [{ ...same, "content-range": "bytes 30000-59999/70000" }, { ...same, "content-encoding": "gzip" }, { etag: 'W/"2"', "last-modified": "Wed, 01 Jan 2025 00:00:00 GMT" }] as Record<string, string>[]) {
+		const first = now.etag === '"1"' ? same : { etag: 'W/"1"', "last-modified": now["last-modified"]! };
+		const { guest } = await stopped(first, now);
+		assert.ok(guest.error, JSON.stringify(now));
+	}
+	const { backend } = inner(), net = directFetch(backend, sources, { fetch: async () => new Response("abc", { headers: { "content-length": "6" } }) });
+	const [ip] = await net.lookup("pkg.example"), guest = new Guest();
+	net.connect({ host: ip!, port: 80 }, guest).write(get("/x.deb"));
+	await ticks(5);
+	assert.ok(guest.error && !guest.text.endsWith("0\r\n\r\n"), guest.log.join(" "));
+	// The next request takes the real host, whose bytes come as they are.
+	assert.equal(net.connect({ host: ip!, port: 80 }, new Guest()).buffered, 0);
+});
+
+test("a request counts as not sent until its answer comes", async () => {
+	const { backend } = inner(), one = get("/a.deb");
+	let answer!: (r: Response) => void;
+	const net = directFetch(backend, sources, { fetch: () => new Promise((r) => { answer = r; }) });
+	const [ip] = await net.lookup("pkg.example"), guest = new Guest(), conn = net.connect({ host: ip!, port: 80 }, guest);
+	conn.write(one);
+	await ticks();
+	assert.deepEqual([conn.buffered, guest.drains], [one.length, 0]);
+	answer(new Response("ok"));
+	await ticks();
+	assert.deepEqual([conn.buffered, guest.drains], [0, 1]);
+});
+
+test("the hosts of the list have an address each, whatever their order", async () => {
+	const { backend } = inner(), names = Object.keys(OPEN_HOSTS), ips = async (list: string[]) => {
+		const net = directFetch(backend, Object.fromEntries(list.map((n) => [n, OPEN_HOSTS[n]!])));
+		return Object.fromEntries(await Promise.all(names.map(async (n) => [n, (await net.lookup(n))[0]!])));
+	};
+	assert.deepEqual(await ips(names), await ips([...names].reverse()));
 });

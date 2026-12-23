@@ -9,7 +9,7 @@
 // one side does not reach the server, and a refused connection shows as a
 // reset.
 
-import { fromBackend } from "./from-backend.ts";
+import { datagrams, fromBackend } from "./from-backend.ts";
 import { canPace, PacedSocket } from "./paced-socket.ts";
 import { NetError, type Channel, type ChannelEvents, type Link, type LinkState, type Target, type Transport } from "./transport.ts";
 import type { NetBackend, NetConnection } from "./unkernel.ts";
@@ -68,6 +68,9 @@ class Lane {
 	readonly #log: (line: string) => void;
 	#hold: ReturnType<typeof setTimeout> | undefined;
 	#doubt = false;
+	/** Sockets for datagrams on this lane. */
+	datagrams = 0;
+	readonly ready: Promise<void>;
 	up = false;
 	dead = false;
 	idleSince = Date.now();
@@ -77,11 +80,14 @@ class Lane {
 		this.backend = options.client(options.servers);
 		const sockets = this.#sockets;
 		let live = 0;
+		let ready!: () => void;
+		this.ready = new Promise((resolve) => { ready = resolve; });
 		const late = setTimeout(() => { for (const s of sockets) s.close(); }, SOCKET_MS);
 		const watch = {
 			opened: () => {
 				clearTimeout(late);
 				this.up = true;
+				ready();
 				changed(this);
 			},
 			closed: () => {
@@ -167,7 +173,7 @@ class Stream implements Channel {
 	readonly target: Target;
 	readonly events: ChannelEvents;
 	lane: Lane | null = null;
-	readonly deadline = Date.now() + OPEN_WAIT_MS;
+	readonly #late = setTimeout(() => this.fail(new NetError("EHOSTUNREACH", "no Wisp server answers", "relay-away")), OPEN_WAIT_MS);
 	readonly #detach: (stream: Stream) => void;
 	#conn: NetConnection | null = null;
 	#open = false;
@@ -198,6 +204,7 @@ class Stream implements Channel {
 		const conn = lane.connect({ host: this.target.host, port: this.target.port }, {
 			onConnect: () => {
 				this.#open = true;
+				clearTimeout(this.#late);
 				for (const bytes of this.#early.splice(0)) conn.write(bytes);
 				this.events.opened();
 			},
@@ -254,6 +261,7 @@ class Stream implements Channel {
 		this.#held = [];
 		this.#early = [];
 		clearTimeout(this.#linger);
+		clearTimeout(this.#late);
 		const { lane } = this;
 		lane?.go(this);
 		lane?.streams.delete(this);
@@ -330,11 +338,7 @@ export function wisp(options: WispOptions): Transport {
 	/** Open waiting connections on another lane, later and later while the server is away. */
 	function again(waiting: Stream[]): void {
 		setTimeout(() => {
-			for (const s of waiting) {
-				if (!s.waits || state === "closed") continue;
-				if (Date.now() > s.deadline) s.fail(new NetError("EHOSTUNREACH", "no Wisp server answers", "relay-away"));
-				else s.attach(pick());
-			}
+			for (const s of waiting) if (s.waits && state !== "closed") s.attach(pick());
 		}, retry);
 		retry = Math.min(retry * 2, RETRY_MOST_MS);
 	}
@@ -357,7 +361,7 @@ export function wisp(options: WispOptions): Transport {
 	}
 
 	function trim(): void {
-		const empty = [...lanes].filter((l) => !l.streams.size && Date.now() - l.idleSince > IDLE_MS);
+		const empty = [...lanes].filter((l) => !l.streams.size && !l.datagrams && Date.now() - l.idleSince > IDLE_MS);
 		for (const l of all.size ? empty.slice(1) : empty) l.close();
 	}
 
@@ -368,7 +372,19 @@ export function wisp(options: WispOptions): Transport {
 		headroom: 0,
 		bounded: true,
 		open(target, credit, events) {
-			if (target.proto === "udp") return datagrams(target, events);
+			if (target.proto === "udp") {
+				const l = pick();
+				l.datagrams++;
+				return datagrams(l.backend, target, events, {
+					ready: l.ready,
+					// A server without UDP closes the stream: the guest must hear it, and then no more is tried.
+					blocked: () => { udpWorks = false; },
+					gone() {
+						l.datagrams--;
+						l.idleSince = Date.now();
+					},
+				});
+			}
 			const stream = new Stream(target, credit, events, (s) => all.delete(s));
 			all.add(stream);
 			stream.attach(pick());
@@ -378,32 +394,17 @@ export function wisp(options: WispOptions): Transport {
 		resolve: options.resolve,
 		wake() {
 			for (const l of [...lanes]) {
-				if (l.streams.size) l.probe();
+				if (l.streams.size || l.datagrams) l.probe();
 				else l.close();
 			}
 		},
 		close() {
 			clearInterval(sweep);
 			say("closed");
+			for (const s of [...all]) if (s.waits) s.fail(new NetError("ECONNRESET", "the network is closed", "closed"));
 			for (const l of [...lanes]) l.close();
 		},
 	};
-
-	/** A server without UDP closes the stream: the guest must hear it, and then no more is tried. */
-	function datagrams(target: Target, events: ChannelEvents): Channel {
-		const l = pick();
-		let gone = false;
-		queueMicrotask(() => { if (!gone) events.opened(); });
-		const socket = l.backend.udp!({ host: target.host, port: target.port }, {
-			onMessage: (bytes) => events.data(bytes),
-			onClose: (error) => {
-				if (/blocked|invalid/.test(error?.message ?? "")) udpWorks = false;
-				gone = true;
-				events.closed(error && new NetError("ECONNREFUSED", error.message));
-			},
-		});
-		return { send: (bytes) => socket.send(bytes), credit() {}, end() {}, reset: () => { gone = true; socket.close(); } };
-	}
 
 	return transport;
 }

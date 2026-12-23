@@ -7,7 +7,9 @@
 //
 // A guest can keep a stand-in address longer than the page lives, in the
 // saved memory of its machine. So the address comes from a hash of what it
-// stands for, and one that this page did not give is refused.
+// stands for, and one that this page did not give is refused. What remains:
+// two names of one hash (1 of 65534 pairs) that come in another order after a
+// new start change their addresses.
 
 import { NetError, type Answer, type Transport } from "./transport.ts";
 
@@ -63,6 +65,8 @@ export class Names {
 	lookup(name: string): Promise<string[]> {
 		const key = name.toLowerCase().replace(/\.$/, "");
 		if (isIPv4(key)) return Promise.resolve([key]);
+		// The way of the rule finds the name itself: it can be one that only its network knows.
+		if (this.#transport.named?.(key)) return new Promise((resolve) => resolve([this.#standIn(key)]));
 		const entry = this.#cache.get(key);
 		if (entry && entry.until > Date.now()) return this.#give(key, entry);
 		const running = this.#asked.get(key);
@@ -95,11 +99,11 @@ export class Names {
 			else if (old && !old.missing && old.until + STALE_MS > Date.now()) return old.addresses;
 			else throw error;
 		}
-		if (answer.addresses.length && this.#transport.named?.(key)) answer = { addresses: [this.#standIn(key)], ttl: answer.ttl };
 		const ttl = Math.min(TTL_MOST, Math.max(TTL_LEAST, answer.ttl));
 		const entry = { addresses: answer.addresses, missing: !answer.addresses.length, until: Date.now() + ttl * 1000 };
 		keep(this.#cache, key, entry);
-		for (const a of entry.addresses) keep(this.#groups, a, entry.addresses);
+		// Two names can share an address: only what is in both answers can take its place.
+		for (const a of entry.addresses) keep(this.#groups, a, this.#groups.get(a)?.filter((b) => entry.addresses.includes(b)) ?? entry.addresses);
 		return this.#give(key, entry);
 	}
 

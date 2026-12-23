@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { afterEach, mock, test } from "node:test";
 import { fromBackend } from "../src/from-backend.ts";
 import { guestNet } from "../src/guest.ts";
-import { NetError } from "../src/transport.ts";
+import { NetError, type ChannelEvents, type Target } from "../src/transport.ts";
 import { uplinks, type Rule } from "../src/uplinks.ts";
 import { Guest, Memory } from "./memory.ts";
 
@@ -133,4 +133,38 @@ test("datagrams over a backend of unkernel leave the page", async () => {
 	await settle();
 	channel.send(Buffer.from("again"));
 	assert.deepEqual(sent, ["question", "again"]);
+});
+
+test("no event comes after the end, and none from a way that lost", async () => {
+	const log: string[] = [], inner: ChannelEvents[] = [];
+	const way = (sync: boolean) => ({ ...new Memory(), link: { state: "up" as const, rttMs: 0 }, onLink: null, open: (_t: Target, _c: number, ev: ChannelEvents) => {
+		inner.push(ev);
+		return { send() {}, credit() {}, end() { if (sync) ev.closed(null); }, reset() {} };
+	} });
+	const net = uplinks([{ name: "a", transport: way(true) as never }]);
+	const channel = net.open({ proto: "tcp", host: "192.0.2.1", port: 22 }, 1, { opened: () => log.push("open"), data: () => log.push("data"), sent() {}, ended: () => log.push("end"), closed: () => log.push("close") });
+	channel.end();
+	await settle();
+	inner[0]!.opened();
+	inner[0]!.ended();
+	assert.deepEqual(log, ["close"]);
+});
+
+test("after close() no way opens", async () => {
+	const way = new Memory(), net = uplinks([{ name: "a", transport: way }]), log: string[] = [];
+	const events = { opened() {}, data() {}, sent() {}, ended() {}, closed: (e: NetError | null) => log.push(e!.why!) };
+	net.open({ proto: "tcp", host: "192.0.2.1", port: 22 }, 1, events);
+	net.close();
+	net.open({ proto: "tcp", host: "192.0.2.1", port: 22 }, 1, events);
+	await settle();
+	assert.deepEqual([way.far.length, log], [0, ["closed", "closed"]]);
+});
+
+test("a backend that refuses a datagram socket at once: the refusal comes after open()", async () => {
+	const backend = { lookup: async () => [], connect() { throw new Error("no TCP here"); }, udp: (_a: unknown, ev: { onClose(e: Error | null): void }) => { ev.onClose(new Error("blocked")); return { send() {}, close() {} }; } };
+	const log: string[] = [], way = fromBackend(backend as never);
+	way.open({ proto: "udp", host: "192.0.2.1", port: 53 }, 0, { opened: () => log.push("open"), data() {}, sent() {}, ended() {}, closed: () => log.push("close") });
+	assert.deepEqual(log, []);
+	await settle();
+	assert.deepEqual([log, way.udp], [["close"], false]);
 });

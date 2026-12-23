@@ -5,6 +5,7 @@
 // guest about each end, reset and error.
 
 import { Names } from "./names.ts";
+import { refused } from "./refuse.ts";
 import { NetError, type Channel, type Transport } from "./transport.ts";
 import type { Address, NetBackend, NetConnection, NetConnectionEvents, NetDatagramEvents, NetDatagramSocket } from "./unkernel.ts";
 import { watchWake } from "./wake.ts";
@@ -71,6 +72,7 @@ class Stream implements NetConnection {
 	#farEnded = false;
 	#endTold = false;
 	#closing = false;
+	#error: NetError | null = null;
 	#done = false;
 
 	constructor(shared: Shared, addr: Address, others: readonly string[], eager: boolean, ev: NetConnectionEvents) {
@@ -91,8 +93,10 @@ class Stream implements NetConnection {
 			},
 			closed: (error) => {
 				if (this.#done) return;
-				if (error) return this.#finish(error);
+				// After the end of the far side, its last bytes still go to the guest first.
+				if (error && !this.#farEnded) return this.#finish(error);
 				this.#farEnded = this.#closing = true;
+				this.#error = error;
 				this.#settle();
 			},
 		});
@@ -133,7 +137,7 @@ class Stream implements NetConnection {
 			this.#endTold = true;
 			this.#ev.onEnd();
 		}
-		if (this.#closing && !this.#done) this.#finish(null);
+		if (this.#closing && !this.#done) this.#finish(this.#error);
 	}
 
 	#finish(error: Error | null): void {
@@ -216,24 +220,23 @@ export function guestNet(transport: Transport, options: GuestNetOptions = {}): G
 			try {
 				to = names.real(addr.host);
 			} catch (error) {
-				queueMicrotask(() => ev.onClose(error as Error));
-				return { write() {}, end() {}, destroy() {}, pause() {}, resume() {}, buffered: 0 };
+				return refused(ev, error as Error);
 			}
 			return new Stream(shared, { host: to.host, port: addr.port }, to.others, eager.has(addr.port), ev);
 		},
 		udp(addr, ev) {
 			let done = false;
-			const refuse = () => ev.onClose(new NetError("ECONNREFUSED", "this network path carries no UDP", "no-udp"));
-			if (!transport.udp) {
-				refuse();
+			// For datagrams the interface of unkernel takes the end during udp().
+			const refuse = (error: Error) => {
+				ev.onClose(error);
 				return { send() {}, close() {} };
-			}
+			};
+			if (!transport.udp) return refuse(new NetError("ECONNREFUSED", "this network path carries no UDP", "no-udp"));
 			let host: string;
 			try {
 				host = names.real(addr.host).host;
 			} catch (error) {
-				ev.onClose(error as Error);
-				return { send() {}, close() {} };
+				return refuse(error as Error);
 			}
 			const channel = transport.open({ proto: "udp", host, port: addr.port }, 0, {
 				opened() {},

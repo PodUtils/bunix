@@ -30,6 +30,7 @@ class Socket {
 	hosts = new Map<number, string>();
 	got = new Map<number, string>();
 	sent = 0;
+	done = false;
 	#over!: () => void;
 	#out: ReadableStreamDefaultController<ArrayBuffer> | null = null;
 	#pull: (() => void) | null = null;
@@ -85,6 +86,7 @@ class Socket {
 	}
 
 	close(): void {
+		this.done = true;
 		try { this.#out?.close(); } catch { /* It is closed. */ }
 		this.#over();
 	}
@@ -245,4 +247,39 @@ test("a server that takes the socket and says nothing: the connection ends in ti
 		for (let k = 0; k < 20; k++) await Promise.resolve();
 	}
 	assert.equal((guest.error as NetError | null)?.code, "EHOSTUNREACH");
+});
+
+test("the time for an opening holds over all sockets, and close() tells those that wait", async () => {
+	mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+	const step = async (s: number) => { for (let i = 0; i < s; i++) { mock.timers.tick(1000); for (let k = 0; k < 20; k++) await Promise.resolve(); } };
+	Socket.frozen = true;
+	const t = transport(), one = connect(t, "192.0.2.1", 1000);
+	await step(15);
+	assert.equal((one.guest.error as NetError | null)?.code, "EHOSTUNREACH");
+	const two = connect(t, "192.0.2.2", 1000);
+	await step(1);
+	t.close();
+	await step(1);
+	assert.deepEqual(two.guest.log, ["error"]);
+});
+
+test("a socket with datagrams alone stays open", async () => {
+	const client = (s: string | readonly string[]) => ({ ...wispBackend(s as string), udp: () => ({ send() {}, close() {} }) });
+	const own = wisp({ client: client as never, servers: "ws://wisp.example/", resolve: async () => ({ addresses: [], ttl: 1 }) }), log: string[] = [];
+	open.push(own);
+	Socket.frozen = true;
+	const events = { opened: () => log.push("open"), data() {}, sent() {}, ended() {}, closed: () => log.push("close") };
+	const early = own.open({ proto: "udp", host: "192.0.2.1", port: 53 }, 0, events);
+	await ticks(5);
+	assert.deepEqual(log, [], "a socket that is not open takes no datagrams");
+	early.reset();
+	own.close();
+	Socket.frozen = false;
+	const next = wisp({ client: client as never, servers: "ws://wisp.example/", resolve: async () => ({ addresses: [], ttl: 1 }) });
+	open.push(next);
+	next.open({ proto: "udp", host: "192.0.2.1", port: 53 }, 0, events);
+	await ticks(5);
+	next.wake!();
+	await ticks(5);
+	assert.deepEqual([log, Socket.all.some((s) => s.done)], [["open"], false]);
 });

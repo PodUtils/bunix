@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { afterEach, mock, test } from "node:test";
 import { forward } from "../src/forward.ts";
+import { opening } from "../src/gate.ts";
 import { guestNet } from "../src/guest.ts";
 import { relayTokens } from "../src/tokens.ts";
 import type { NetError, Transport } from "../src/transport.ts";
@@ -18,6 +19,9 @@ class Socket {
 	static pending = 0;
 	/** Relays that never answer a new socket. */
 	static frozen = false;
+	/** Targets for which a relay never answers, and the time that an opening takes. */
+	static silent = new Set<string>();
+	static takesMs = 2;
 	static tries = 0;
 	static most = 0;
 	readonly url: URL;
@@ -38,14 +42,14 @@ class Socket {
 		Socket.tries++;
 		this.closed = new Promise((r) => { this.#over = r; });
 		Socket.most = Math.max(Socket.most, ++Socket.pending);
-		if (Socket.frozen) {
+		if (Socket.frozen || Socket.silent.has(this.url.pathname.split("/")[2]!)) {
 			this.opened = new Promise((_, reject) => options?.signal?.addEventListener("abort", () => reject(new Error("AbortError"))));
 			this.opened.catch(() => {});
 			return;
 		}
 		const lazy = this.url.searchParams.get("dial") === "lazy";
 		const target = this.url.pathname.split("/")[2]!;
-		this.opened = ticks(2).then(() => {
+		this.opened = ticks(Socket.takesMs).then(() => {
 			Socket.pending--;
 			if (Socket.away.has(this.url.host) || this.url.searchParams.get("token") !== Socket.good || (!lazy && Socket.dead.has(target))) throw new Error("WebSocketError");
 			if (!lazy) Socket.all.push(this);
@@ -102,6 +106,8 @@ afterEach(() => {
 	Socket.dead.clear();
 	Socket.good = "t1";
 	Socket.frozen = false;
+	Socket.silent.clear();
+	Socket.takesMs = 2;
 	Socket.pending = 0;
 	Socket.most = Socket.tries = 0;
 	mock.timers.reset();
@@ -334,9 +340,140 @@ test("a token that every relay refuses is replaced, also when the site still giv
 	const tokens = relayTokens("relay.json", {
 		fetch: async () => Response.json(file), mint: async () => ({ token: `new${++minted}`, expires: Date.now() + 3 * 86_400_000 }),
 	});
-	assert.equal(await tokens.token(false), "old");
+	assert.equal(await tokens.token(null), "old");
 	mock.timers.enable({ apis: ["Date"], now: Date.now() + 120_000 });
-	await tokens.token(true);
+	await tokens.token("old");
 	for (let i = 0; i < 50; i++) await Promise.resolve();
-	assert.deepEqual([minted, await tokens.token(false)], [1, "new1"]);
+	assert.deepEqual([minted, await tokens.token(null)], [1, "new1"]);
+});
+
+test("a target that closes with bytes of the guest on their way: its last words, then a loss", async () => {
+	for (const [code, words] of [[1000, "target closed"], [1011, "target closed before sending anything"]] as const) {
+		Socket.all = [];
+		const { guest, conn } = net().connect("192.0.2.1");
+		await guest.until(() => guest.log.length === 1);
+		const relay = Socket.all[0]!;
+		relay.stuck = true;
+		conn.write(new Uint8Array(1000));
+		await ticks();
+		if (code === 1000) await relay.stream(2);
+		relay.end(code, words);
+		await guest.until(() => guest.log.includes("close") || guest.error !== null);
+		assert.deepEqual([guest.bytes, (guest.error as NetError | null)?.code], [code === 1000 ? 2000 : 0, "ECONNRESET"], words);
+	}
+});
+
+test("after the end of the guest, an answer that waits for its reader is not cut", async () => {
+	const got: number[] = [], log: string[] = [];
+	net();
+	const channel = open!.open({ proto: "tcp", host: "192.0.2.1", port: 22 }, 1000, {
+		opened: () => log.push("open"), data: (b) => got.push(b.length), sent() {}, ended: () => log.push("end"), closed: (e) => log.push(e ? "error" : "close"),
+	});
+	await ticks(20);
+	const relay = Socket.all[0]!;
+	void relay.stream(2).then(() => relay.end(1000, "target closed"));
+	await ticks(5);
+	mock.timers.enable({ apis: ["setTimeout"] });
+	channel.end();
+	mock.timers.tick(20_000);
+	assert.deepEqual([relay.left, log], [null, ["open"]]);
+	mock.timers.reset();
+	channel.credit(5000);
+	await ticks(5);
+	assert.deepEqual([got, log], [[1000, 1000], ["open", "end", "close"]]);
+});
+
+test("one connection that hangs ends in time, also while others open", async () => {
+	mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+	const { connect } = net(["a", "b", "c"]), step = async () => { mock.timers.tick(1000); for (let k = 0; k < 40; k++) await Promise.resolve(); };
+	Socket.silent.add("192.0.2.9");
+	const { guest } = connect("192.0.2.9");
+	for (let i = 0; i < 60; i++) {
+		if (i % 5 === 0) connect(`192.0.2.${100 + i}`);
+		await step();
+	}
+	assert.deepEqual([(guest.error as NetError | null)?.code, guest.log.length], ["ETIMEDOUT", 1]);
+});
+
+test("a long queue of openings does not fail while the relay answers", async () => {
+	mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+	Socket.takesMs = 1000;
+	const { connect } = net(["a"]), all = Array.from({ length: 300 }, (_, i) => connect(`192.0.2.${i}`));
+	for (let i = 0; i < 40; i++) {
+		mock.timers.tick(1000);
+		for (let k = 0; k < 60; k++) await Promise.resolve();
+	}
+	assert.equal(all.filter(({ guest }) => guest.log[0] === "connect").length, 300);
+});
+
+test("a token that does not come keeps no place of the page", async () => {
+	let hang = true, calls = 0;
+	// The hosts are known, and then the site is silent.
+	const { connect } = net(["a"], { token: () => (hang && ++calls > 12 ? new Promise<string>(() => {}) : Promise.resolve("t1")) });
+	for (let i = 0; i < 12; i++) connect(`192.0.2.${i}`);
+	await ticks(5);
+	hang = false;
+	const { guest } = connect("192.0.2.77");
+	await guest.until(() => guest.log.length === 1, 300);
+});
+
+test("a closed transport opens nothing", async () => {
+	const { guest } = net().connect("192.0.2.1");
+	open!.close();
+	const late = new Guest();
+	guestNet(open!, { eagerPorts: [] }).connect({ host: "192.0.2.2", port: 22 }, late);
+	await ticks(20);
+	assert.deepEqual([Socket.tries, guest.log, late.log], [0, ["error"], ["error"]]);
+});
+
+test("the doubt stays with the token that was refused", async () => {
+	const day = 86_400_000, file = { hosts: ["a.example"], token: "A", expires: Date.now() + 9 * day };
+	const tokens = relayTokens("relay.json", { fetch: async () => Response.json(file) });
+	assert.equal(await tokens.token(null), "A");
+	tokens.give("B", Date.now() + day);
+	await tokens.token("A");
+	for (let i = 0; i < 50; i++) await Promise.resolve();
+	assert.equal(await tokens.token(null), "B");
+	// The answer to a refusal of the only token does not wait for a minute.
+	let minted = 0;
+	const one = relayTokens("relay.json", { fetch: async () => Response.json(file), mint: async () => ({ token: `new${++minted}`, expires: Date.now() + day }) });
+	assert.equal(await one.token(null), "A");
+	await one.token("A");
+	for (let i = 0; i < 50; i++) await Promise.resolve();
+	assert.equal(await one.token(null), "new1");
+});
+
+test("an answer of the site that comes too late changes nothing", async () => {
+	mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+	const flush = async () => { for (let i = 0; i < 50; i++) await Promise.resolve(); };
+	const file = (host: string) => Response.json({ hosts: [host], token: `of-${host}`, expires: Date.now() + 9e8 });
+	let first!: (r: Response) => void, n = 0;
+	const tokens = relayTokens("relay.json", { fetch: () => (n++ ? Promise.resolve(file("new.example")) : new Promise((r) => { first = r; })) });
+	void tokens.token(null).catch(() => {});
+	await flush();
+	mock.timers.tick(61_000);
+	await flush();
+	await tokens.token(null);
+	first(file("old.example"));
+	await flush();
+	assert.deepEqual([...tokens.hosts(443)], ["new.example"]);
+});
+
+test("a place that gets free goes to the one that waits", async () => {
+	let most = 0, now = 0;
+	const ends: (() => void)[] = [];
+	const start = () => opening(() => { most = Math.max(most, ++now); return new Promise<void>((r) => ends.push(() => { now--; r(); })); });
+	const all = Array.from({ length: 11 }, start);
+	await ticks();
+	ends[0]!();
+	for (let i = 0; i < 6; i++) {
+		all.push(start());
+		await Promise.resolve();
+	}
+	for (let i = 0; i < 20; i++) {
+		await ticks();
+		for (const end of ends.splice(0)) end();
+	}
+	await Promise.all(all);
+	assert.equal(most, 10);
 });

@@ -49,3 +49,24 @@ test("an address that a restored machine still has never means another host", as
 	assert.deepEqual(await second.lookup("a.example"), [old]);
 	assert.equal(second.real(old!).host, "2001:db8::a");
 });
+
+test("a name of a rule goes to its way as it is, also when only that way knows it", async () => {
+	const memory = new Memory(), names = new Names(memory);
+	memory.names["x.example/4"] = { addresses: ["192.0.2.1"], ttl: 300 };
+	assert.deepEqual(await names.lookup("x.example"), ["192.0.2.1"]);
+	// The user makes a rule: the old answer does not hold for it.
+	Object.assign(memory, { named: (n: string) => n.endsWith("example") });
+	memory.broken = true;
+	for (const name of ["x.example", "inside.corp.example"]) assert.equal(names.real((await names.lookup(name))[0]!).host, name);
+	assert.deepEqual(memory.asked, ["x.example/4"], "no question leaves the page for such a name");
+});
+
+test("an address of two names offers no address of the other one", async () => {
+	const memory = new Memory(), names = new Names(memory);
+	memory.names["a.example/4"] = { addresses: ["192.0.2.1", "192.0.2.2"], ttl: 60 };
+	memory.names["b.example/4"] = { addresses: ["192.0.2.1", "192.0.2.3"], ttl: 60 };
+	await names.lookup("a.example");
+	await names.lookup("b.example");
+	assert.deepEqual(names.real("192.0.2.1").others, []);
+	assert.deepEqual(names.real("192.0.2.2").others, ["192.0.2.1"]);
+});

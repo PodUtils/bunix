@@ -9,17 +9,22 @@
 // devices. They cost nothing until a program opens them.
 
 import type { CreateKernelOptions, KernelInstance } from "unkernel-sdk/core/instance.ts";
-import type { SoundSink, SoundState } from "unkernel-sdk/core/sound.ts";
+import { SOUND_FORMAT_U8, type SoundFormat, type SoundSink } from "unkernel-sdk/core/sound.ts";
 import type { VsockConnection } from "unkernel-sdk/core/vsock.ts";
-import { AGENT_PORT, WINDOWS_PORT, DamageRing, type Rect, type ToGuest, type ToPage } from "./protocol.ts";
+import { AGENT_PORT, DamageRing, refuse, VERSION, WINDOWS_PORT, type Hello, type Pcm, type Rect, type ToGuest, type ToPage } from "./protocol.ts";
 
 const FIRST_SIZE = { width: 1280, height: 720, dpi: 96 };
+/** The guest has one display. */
+const DISPLAY = 0;
+
+const pcm = (f: SoundFormat): Pcm => ({ rate: f.rate, channels: f.channels, sample: f.format === SOUND_FORMAT_U8 ? "u8" : "s16" });
 
 export class DesktopDevices {
 	#port: MessagePort | null = null;
+	/** What the page can do. */
+	#can = new Set<string>();
 	#kernel: KernelInstance | null = null;
 	#ring: DamageRing | null = null;
-	#sound: SoundState = { open: false, playing: false, format: null };
 	#agent: VsockConnection | null = null;
 	#agentWriter: WritableStreamDefaultWriter<Uint8Array> | null = null;
 	#wantAgent = false;
@@ -30,13 +35,10 @@ export class DesktopDevices {
 	/** What createKernel() needs. */
 	options(): Pick<CreateKernelOptions, "gpu" | "display" | "sound" | "onInput"> {
 		const sink: SoundSink = {
-			onState: (state, event) => {
-				this.#sound = state;
-				this.#post({ t: "sound", state, event });
-			},
+			onState: ({ format }, event) => this.#post({ t: "sound", event: event === "prepare" ? "format" : event, pcm: format && pcm(format) }),
 			onChunk: ({ data, format }) => {
 				const copy = data.slice() as Uint8Array<ArrayBuffer>;
-				this.#post({ t: "chunk", data: copy, format, state: this.#sound }, [copy.buffer]);
+				this.#post({ t: "samples", pcm: pcm(format), data: copy }, [copy.buffer]);
 			},
 		};
 		return { gpu: true, display: FIRST_SIZE, sound: sink, onInput: () => this.#input() };
@@ -64,7 +66,7 @@ export class DesktopDevices {
 
 	#giveWindows(): void {
 		const c = this.#windows;
-		if (!c || !this.#port) return;
+		if (!c || !this.#can.has("windows")) return;
 		this.#windows = null;
 		const m: ToPage = { t: "windows", readable: c.readable, writable: c.writable as WritableStream<Uint8Array> };
 		this.#post(m, [m.readable, m.writable] as unknown as Transferable[]);
@@ -73,9 +75,17 @@ export class DesktopDevices {
 	/** The page shows the desktop on this port. Another port replaces it. */
 	connect(port: MessagePort): void {
 		this.#port?.close();
-		this.#port = port;
-		port.onmessage = ({ data }: MessageEvent<ToGuest>) => this.#take(data);
-		this.#all();
+		this.#port = null;
+		const shared = (globalThis as { crossOriginIsolated?: boolean }).crossOriginIsolated;
+		port.postMessage({ t: "hello", version: VERSION, can: ["screen", "cursor", "input", "sound", "agent", "windows", ...(shared ? ["shared"] : [])] } satisfies ToPage);
+		port.onmessage = ({ data }: MessageEvent<ToGuest>) => {
+			// The page has read the version and closes the port too.
+			if (refuse(data)) return port.close();
+			this.#port = port;
+			this.#can = new Set((data as Hello).can);
+			port.onmessage = ({ data }: MessageEvent<ToGuest>) => this.#take(data);
+			this.#all();
+		};
 	}
 
 	#post(m: ToPage, transfer: Transferable[] = []): void {
@@ -97,18 +107,18 @@ export class DesktopDevices {
 	#screen(): void {
 		if (!this.#port) return;
 		const s = this.#kernel?.kernel.gpu?.scanoutPixels();
-		if (!s) return this.#post({ t: "screen", screen: null });
+		if (!s) return this.#post({ t: "screen", display: DISPLAY, screen: null });
 		const { width, height, stride, offset, pixels } = s;
-		const shared = typeof SharedArrayBuffer !== "undefined" && pixels.buffer instanceof SharedArrayBuffer;
+		const shared = this.#can.has("shared") && typeof SharedArrayBuffer !== "undefined" && pixels.buffer instanceof SharedArrayBuffer;
 		this.#ring = shared ? new DamageRing() : null;
-		this.#post({ t: "screen", screen: { width, height, stride, offset, pixels: shared ? pixels : null, ring: this.#ring?.array ?? null } });
+		this.#post({ t: "screen", display: DISPLAY, screen: { width, height, stride, offset, pixels: shared ? pixels : null, ring: this.#ring?.array ?? null } });
 		if (!shared) this.#damage({ x: 0, y: 0, width, height });
 	}
 
 	#damage(r: Rect): void {
 		if (!this.#port) return;
 		if (this.#ring) {
-			if (this.#ring.push(r)) this.#post({ t: "wake" });
+			if (this.#ring.push(r)) this.#post({ t: "wake", display: DISPLAY });
 			return;
 		}
 		const s = this.#kernel?.kernel.gpu?.scanoutPixels();
@@ -118,7 +128,7 @@ export class DesktopDevices {
 			const at = s.offset + (r.y + y) * s.stride + r.x * 4;
 			data.set(s.pixels.subarray(at, at + r.width * 4), y * r.width * 4);
 		}
-		this.#post({ t: "pixels", ...r, data }, [data.buffer]);
+		this.#post({ t: "pixels", display: DISPLAY, ...r, data }, [data.buffer]);
 	}
 
 	#cursor(): void {

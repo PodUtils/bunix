@@ -7,7 +7,7 @@ import { domButtonToLinux } from "unkernel-sdk/core/input.ts";
 import { Agent } from "./agent.ts";
 import { Keyboard } from "./keys.ts";
 import { makePainter, type Painter } from "./painter.ts";
-import { DamageRing, type Rect, type Screen, type ToGuest, type ToPage } from "./protocol.ts";
+import { DamageRing, refuse, VERSION, type Rect, type Screen, type ToGuest, type ToPage } from "./protocol.ts";
 import { Speaker } from "./speaker.ts";
 
 /** One click of a wheel in pixels, as Chromium reports it on Windows. */
@@ -25,9 +25,13 @@ export class DesktopView extends EventTarget {
 	readonly box: HTMLElement;
 	readonly agent: Agent;
 	readonly speaker = new Speaker();
+	/** The display that this view shows. */
+	readonly display = 0;
 	painter: Painter;
 	/** The picture of the guest, or null. */
 	screen: Screen | null = null;
+	/** Why the other side of the port is not used: it speaks another version. */
+	refused: string | null = null;
 	/** The guest reads the keyboard and the pointer. */
 	input = { keyboard: false, pointer: false };
 	onDraw: ViewOptions["onDraw"];
@@ -81,9 +85,20 @@ export class DesktopView extends EventTarget {
 		this.#port = port;
 		this.#asked = "";
 		this.agent.reset();
-		port.onmessage = ({ data }: MessageEvent<ToPage>) => this.#take(data);
-		this.resize();
-		this.#post({ t: "agent", on: true });
+		this.refused = null;
+		this.#post({ t: "hello", version: VERSION, can: ["screen", "shared", "cursor", "input", "sound", "agent", ...(this.onWindows ? ["windows"] : [])] });
+		port.onmessage = ({ data }: MessageEvent<ToPage>) => {
+			// Nothing of an unknown version is read, above all no shared memory.
+			this.refused = refuse(data);
+			if (this.refused) {
+				port.close();
+				this.#port = null;
+				return void this.dispatchEvent(new CustomEvent("refused", { detail: this.refused }));
+			}
+			port.onmessage = ({ data }: MessageEvent<ToPage>) => this.#take(data);
+			this.resize();
+			this.#post({ t: "agent", on: true });
+		};
 	}
 
 	#post(m: ToGuest): void {
@@ -91,6 +106,8 @@ export class DesktopView extends EventTarget {
 	}
 
 	#take(m: ToPage): void {
+		// This view shows the first display.
+		if ("display" in m && m.display !== this.display) return;
 		switch (m.t) {
 			case "screen": return this.#setScreen(m.screen);
 			case "wake": return this.#wake();
@@ -98,8 +115,8 @@ export class DesktopView extends EventTarget {
 				if (this.screen) this.painter.draw(m, m.data, 0, m.width * 4);
 				return this.onDraw?.([m], performance.now());
 			case "cursor": return this.#cursor(m.cursor);
-			case "sound": return this.speaker.state(m.state, m.event);
-			case "chunk": return this.speaker.chunk(m.data, m.format, m.state);
+			case "sound": return this.speaker.event(m.event, m.pcm);
+			case "samples": return this.speaker.samples(m.data, m.pcm);
 			case "agent":
 				this.agent.reset(m.up);
 				return void this.dispatchEvent(new CustomEvent("agent", { detail: m.up }));
@@ -174,7 +191,7 @@ export class DesktopView extends EventTarget {
 		if (key === this.#asked) return;
 		this.#asked = key;
 		const dpi = Math.round(96 * s);
-		this.#post({ t: "size", width, height, dpi });
+		this.#post({ t: "size", display: this.display, width, height, dpi });
 		this.agent.size(width, height, dpi);
 	}
 
@@ -251,7 +268,7 @@ export class DesktopView extends EventTarget {
 		if (!s) return;
 		// The canvas fills the box, and the picture keeps its form in it, at the top left.
 		const r = this.box.getBoundingClientRect(), k = Math.min(r.width / s.width, r.height / s.height);
-		this.#post({ t: "move", x: (e.clientX - r.left) / (s.width * k), y: (e.clientY - r.top) / (s.height * k) });
+		this.#post({ t: "move", display: this.display, x: (e.clientX - r.left) / (s.width * k), y: (e.clientY - r.top) / (s.height * k) });
 	}
 
 	#button(e: MouseEvent, down: boolean): void {

@@ -2,8 +2,14 @@
 // The guest's sound on the page. The audio context is made at the first
 // sound: a silent guest costs nothing.
 
-import type { SoundEvent, SoundFormat, SoundState } from "unkernel-sdk/core/sound.ts";
+import { SOUND_FORMAT_S16_LE, SOUND_FORMAT_U8, type SoundFormat } from "unkernel-sdk/core/sound.ts";
 import { createAudioOut, type AudioOut, type AudioOutState } from "unkernel-sdk/web/audio.ts";
+import type { Pcm, ToPage } from "./protocol.ts";
+
+/** The form that the player of the SDK takes. */
+const format = (p: Pcm): SoundFormat => ({
+	rate: p.rate, channels: p.channels, format: p.sample === "u8" ? SOUND_FORMAT_U8 : SOUND_FORMAT_S16_LE, frameBytes: p.channels * (p.sample === "u8" ? 1 : 2),
+});
 
 export class Speaker {
 	#out: AudioOut | null = null;
@@ -33,12 +39,14 @@ export class Speaker {
 		return this.#out?.stats() ?? null;
 	}
 
-	state(state: SoundState, event: SoundEvent): void {
-		if (this.#out || state.playing) this.#audio().onState?.(state, event);
+	event(event: (ToPage & { t: "sound" })["event"], pcm: Pcm | null): void {
+		if (!this.#out && event !== "start") return;
+		this.#audio().onState?.({ open: event !== "close", playing: event === "start", format: pcm && format(pcm) }, event === "format" ? "prepare" : event);
 	}
 
-	chunk(data: Uint8Array, format: SoundFormat, _state: SoundState): void {
-		this.#audio().onChunk?.({ data, format, frames: data.length / format.frameBytes });
+	samples(data: Uint8Array, pcm: Pcm): void {
+		const f = format(pcm);
+		this.#audio().onChunk?.({ data, format: f, frames: data.length / f.frameBytes });
 	}
 
 	async close(): Promise<void> {

@@ -37,7 +37,10 @@ python3 aot/aot.py --profile boot.json:10 --profile jobs.json --words 50000 -o D
 Exit code 0 of `make.sh` means: the kernel takes the pack, the machine boots
 with it, the pack ran, each job gave the same output with and without it, and
 each translated file has a package. OUT has all that a release needs, also
-the list of the source packages. A new kernel with the same id (`abi.txt`)
+the list of the source packages. Read `omitted.jsonl` for exclusions.
+Each row names an image file and a reason. For a selected file, an omitted
+function has its start address and name. A stack exclusion also lists the
+affected regions. A new kernel with the same id (`abi.txt`)
 needs no new pack. An image with the same versions of its packages neither.
 
 A profile has the number of instructions of each basic block. A machine with

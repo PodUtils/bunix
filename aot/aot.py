@@ -10,6 +10,7 @@ import json
 import os
 import sys
 import time
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from a64aot import abi
@@ -26,6 +27,7 @@ def main():
     p.add_argument("--words", type=int, metavar="N", help="with a profile: only the N words that ran most often")
     p.add_argument("elf", nargs="*")
     p.add_argument("--root", help="find ELF files in this extracted image and explain omissions as JSON lines")
+    p.add_argument("--report-dir", type=Path, help="with --root: write files.txt, covered.txt and omitted.jsonl in this directory")
     p.add_argument("--min", type=float, default=0, help="with --root: minimum percent of profile per file")
     p.add_argument("-o", dest="out", required=True)
     p.add_argument("--llvm", default=os.environ.get("LLVM", ""))
@@ -47,10 +49,20 @@ def main():
         p.error("-j must be positive")
     if a.root and (a.elf or not a.profile):
         p.error("--root requires profiles and supplies the ELF files")
+    if a.report_dir and not a.root:
+        p.error("--report-dir requires --root")
     if not a.root and not a.elf:
         p.error("supply ELF files or --root")
     if not 0 <= a.min <= 100 or (a.min and not a.root):
         p.error("--min requires --root and a percentage in 0..100")
+    if a.report_dir:
+        with (a.report_dir / "omitted.jsonl").open("x", encoding="utf-8") as report:
+            build(a, report)
+    else:
+        build(a, sys.stdout)
+
+
+def build(a, report):
     o = Options()
     o.layout = abi.LAYOUTS[a.abi]
     o.windows, o.inline = not a.no_windows, a.inline
@@ -61,12 +73,18 @@ def main():
     t = time.time()
     prof = Profile(a.profile) if a.profile else None
     def skipped(path, reason, **details):
-        print(json.dumps(dict(file=os.path.relpath(path, a.root), reason=reason, **details)))
+        print(json.dumps(dict(file=os.path.relpath(path, a.root), reason=reason, **details)), file=report)
 
     if a.root:
-        from covered import discover
+        from covered import discover, write_table
         rows, total, left = discover(a.root, prof, a.min, skipped)
-        print(f"{100 * left / total:.2f}% of profiled instructions in no file")
+        summary = f"{total / 1e6:.0f} million instructions, {100 * left / total:.2f}% in no file"
+        if a.report_dir:
+            with (a.report_dir / "files.txt").open("x", encoding="utf-8") as table:
+                write_table(rows, table)
+            with (a.report_dir / "covered.txt").open("x", encoding="utf-8") as coverage:
+                print(summary, file=coverage)
+        print(summary)
         a.elf = [path for _, path in rows]
     images = [Image(Elf(e)) for e in a.elf]
     if prof:

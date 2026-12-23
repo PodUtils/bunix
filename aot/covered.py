@@ -60,6 +60,13 @@ def discover(root, prof, minimum, skipped):
     return chosen, total, sum(n for h, n in weights.items() if h not in seen)
 
 
+def write_table(rows, stream):
+    for n, path in rows:
+        if any(c in path for c in "\t\r\n"):
+            sys.exit(f"unsupported TSV path: {path!r}")
+        print(f"{n:.3f}\t{path}", file=stream)
+
+
 def main():
     p = argparse.ArgumentParser(usage=__doc__)
     p.add_argument("dir")
@@ -67,10 +74,7 @@ def main():
     p.add_argument("--min", type=float, default=0)
     a = p.parse_args()
     rows, total, left = discover(a.dir, Profile(a.profile), a.min, lambda *_: None)
-    for n, path in rows:
-        if any(c in path for c in "\t\r\n"):
-            sys.exit(f"unsupported TSV path: {path!r}")
-        print(f"{n:.3f}\t{path}")
+    write_table(rows, sys.stdout)
     print(f"{total / 1e6:.0f} million instructions, {100 * left / total:.2f}% in no file", file=sys.stderr)
 
 

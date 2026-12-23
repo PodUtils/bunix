@@ -24,7 +24,7 @@
 #
 # OUT gets NAME-HASH.wasm, packs.json (the facts and the check against the
 # kernel), abi.txt, SOURCES.tsv (package and version of each translated file),
-# check.json and check.txt (the boots with and without the pack), files.txt,
+# check.json and check.txt (the boots with and without the pack), files.txt, omitted.jsonl,
 # the profiles, SHA256SUMS. OUT must be new. Publish only after exit code 0; a
 # run that failed leaves its files for a look. The default jobs need Debian:
 # give another image its own --jobs, with outputs that are always the same.
@@ -69,16 +69,14 @@ if [ -z "$root" ]; then
 	root=$out/root
 	"${FSCK:-fsck.erofs}" --extract="$root" --no-preserve-owner --no-xattrs "$image" >"$out/unpack.txt" 2>&1 || { tail -5 "$out/unpack.txt" >&2; exit 1; }
 fi
-say "the files that the profile needs"
-python3 "$here/covered.py" --min "$min" "$root" "${profiles[@]}" 2>"$out/covered.txt" >"$out/files.txt"
-cat "$out/covered.txt" >&2
-[ -s "$out/files.txt" ] || { echo "no file of the image is in the profiles" >&2; exit 1; }
-mapfile -t files <"$out/files.txt"
-files=("${files[@]#*$'\t'}")
 args=()
 for p in "${profiles[@]}"; do args+=(--profile "$p"); done
-say "translate $words instructions of ${#files[@]} files"
-python3 "$here/aot.py" --abi "$interface" "${args[@]}" --words "$words" --workload "${workload:-$name}" -j "$cpus" -o "$out/build" "${files[@]}" | tee "$out/build.txt" | sed '/ functions$/d' >&2
+say "translate up to $words profiled instructions"
+python3 "$here/aot.py" --abi "$interface" "${args[@]}" --words "$words" --workload "${workload:-$name}" \
+	-j "$cpus" --root "$root" --min "$min" --report-dir "$out" -o "$out/build" |
+	tee "$out/build.txt" | sed '/ functions$/d' >&2
+mapfile -t files <"$out/files.txt"
+files=("${files[@]#*$'\t'}")
 file=$name-$(sha256sum "$out/build/pack.wasm" | cut -c1-12).wasm
 mv "$out/build/pack.wasm" "$out/$file"
 rmdir "$out/build"

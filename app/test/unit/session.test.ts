@@ -2,7 +2,7 @@
 // The controller of a machine without a browser: starts, new releases, and the end.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { PROVE, REST } from "../../src/session.ts";
+import { PROVE, REST } from "../../src/proof.ts";
 import { release, settle } from "./fakes.ts";
 import { FakeMachine, nameOn, world } from "./session-world.ts";
 

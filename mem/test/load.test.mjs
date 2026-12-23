@@ -14,8 +14,12 @@ import { CachedImage } from "../src/image.ts";
 import { fetchRest } from "../src/prefetch.ts";
 
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
-const N = 60, SIZE = N * CHUNK - 77, data = new Uint8Array(SIZE).map((_, i) => (i * 31 + (i >> 9)) & 255), PIECE = 4 * CHUNK;
+const N = 60, SIZE = N * CHUNK - 77, data = new Uint8Array(SIZE).map((_, i) => (i * 31 + (i >> 9) + 7 * Math.floor(i / CHUNK)) & 255), PIECE = 4 * CHUNK;
 const hashes = Buffer.concat(Array.from({ length: N }, (_, c) => createHash("sha256").update(data.subarray(c * CHUNK, (c + 1) * CHUNK)).digest().subarray(0, 16)));
+
+test("each chunk of the test image has bytes of its own", () => {
+	assert.equal(new Set(Array.from({ length: N }, (_, c) => hashes.subarray(c * 16, (c + 1) * 16).toString("hex"))).size, N);
+});
 
 /** Only what the image needs of the codec. */
 function codec() {
@@ -23,17 +27,20 @@ function codec() {
 	return { raw, hash, hashRaw: (n, seed) => hash(raw.subarray(0, n), seed) };
 }
 function directory() {
-	const files = new Map();
-	return { files, async open(name) {
+	const files = new Map(), held = new Set(), d = { files, full: "", async open(name) {
+		// One worker writes, and the others read.
+		if (name === "owner" && held.has(name)) throw Object.assign(new Error(name), { name: "DiskInUseError" });
+		held.add(name);
 		if (!files.has(name)) files.set(name, new Uint8Array(0));
 		const resize = (n) => { const b = new Uint8Array(n); b.set(files.get(name).subarray(0, n)); files.set(name, b); };
 		return {
 			getSize: () => files.get(name).length,
 			read(b, { at }) { const p = files.get(name).subarray(at, at + b.length); b.set(p); return p.length; },
 			write(b, { at }) { if (files.get(name).length < at + b.length) resize(at + b.length); files.get(name).set(b, at); return b.length; },
-			truncate: resize, flush() {}, close() {},
+			truncate: resize, flush() { if (d.full === name) throw Object.assign(new Error("full"), { name: "QuotaExceededError" }); }, close() { held.delete(name); },
 		};
 	} };
+	return d;
 }
 const body = (b) => new ReadableStream({ start(c) { c.enqueue(b); c.close(); } });
 
@@ -154,4 +161,114 @@ test("a request that ran out of time leaves no listener", async () => {
 		AbortSignal.any = original;
 		im.close();
 	}
+});
+
+test("a piece that hangs does not hold up the pieces after it", async () => {
+	const s = site(""), read = s.read.bind(s);
+	s.bad = -1;
+	let go;
+	s.read = async (from, to) => from === 0 && !go ? new Promise((r) => (go = () => r(read(from, to)))) : read(from, to);
+	const im = await open(directory(), s), rest = fetchRest(im, () => true, live(), () => false);
+	for (let i = 0; i < 600 && im.store.count < N - 4; i++) await delay(10);
+	assert.equal(im.store.count, N - 4);
+	go();
+	assert.equal(await Promise.race([rest, delay(5000).then(() => "not finished")]), true);
+	im.close();
+});
+
+test("a drive that is full at the last step is asked again, and only then the image is complete", async () => {
+	const d = directory(), s = site(""), im = await open(d, s);
+	s.bad = -1;
+	d.full = "chunks";
+	const rest = fetchRest(im, () => true, live(), () => false);
+	for (let i = 0; i < 400 && im.store.count < N; i++) await delay(10);
+	await delay(300);
+	assert.equal(im.store.complete, false);
+	const asked = s.asked.length;
+	d.full = "";
+	im.retry();
+	assert.equal(await Promise.race([rest, delay(3000).then(() => "not finished")]), true);
+	assert.equal(im.store.complete, true);
+	assert.equal(s.asked.length, asked, "nothing is loaded again");
+	im.close();
+});
+
+test("a complete image is not read again at each visit", async () => {
+	const d = directory(), s = site(""), one = await open(d, s);
+	s.bad = -1;
+	await fetchRest(one, () => true, live(), () => false);
+	one.close();
+	const two = await open(d, s);
+	assert.equal(await fetchRest(two, () => true, live(), () => false), true);
+	assert.equal(two.stats().diskBytes, 0);
+	assert.ok(!two.store.ready(0), "nobody read it");
+	two.close();
+	// The last bytes did not reach the drive before the power went off.
+	d.files.set("chunks", d.files.get("chunks").slice(0, -1));
+	const three = await open(d, s);
+	assert.equal(three.store.complete, false);
+	assert.equal(await fetchRest(three, () => true, live(), () => false), true);
+	const out = new Uint8Array(SIZE);
+	await three.read(0, [out]);
+	assert.ok(Buffer.from(out).equals(Buffer.from(data)));
+	three.close();
+});
+
+test("a machine that only reads the store finds what the other one brings", async () => {
+	const d = directory(), good = site(""), none = site("");
+	good.bad = -1;
+	none.read = async () => { throw Object.assign(new Error("no internet"), { code: "content-offline" }); };
+	const writer = await open(d, good), reader = await open(d, none), out = new Uint8Array(4096), read = reader.read(3 * CHUNK + 5, [out]), rest = fetchRest(reader, () => true, live(), () => false);
+	assert.equal(reader.store.writes, false);
+	await delay(100);
+	assert.equal(reader.waiting, 1);
+	await writer.fetchRange(0, 8);
+	reader.retry();
+	assert.equal(await Promise.race([read.then(() => "read"), delay(2000).then(() => "not finished")]), "read");
+	assert.ok(Buffer.from(out).equals(Buffer.from(data.subarray(3 * CHUNK + 5, 3 * CHUNK + 5 + 4096))));
+	await fetchRest(writer, () => true, live(), () => false);
+	reader.retry();
+	assert.equal(await Promise.race([rest, delay(4000).then(() => "not finished")]), true);
+	assert.equal(reader.store.complete, true);
+	writer.close();
+	reader.close();
+});
+
+test("after close() nothing is read, also when a hash is on its way", async () => {
+	const s = site(""), im = await open(directory(), s), digest = crypto.subtle.digest.bind(crypto.subtle);
+	s.bad = -1;
+	const entered = Promise.withResolvers(), gate = Promise.withResolvers();
+	crypto.subtle.digest = async (...a) => (entered.resolve(), await gate.promise, digest(...a));
+	try {
+		const out = new Uint8Array(64).fill(0xee), read = im.read(0, [out]);
+		await entered.promise;
+		im.close();
+		await assert.rejects(Promise.race([read, delay(500)]), { code: "state" });
+		gate.resolve();
+		await delay(50);
+		assert.ok(out.every((b) => b === 0xee));
+		assert.equal(im.store.count, 0);
+		await assert.rejects(im.read(0, [out]), { code: "state" });
+	} finally {
+		crypto.subtle.digest = digest;
+	}
+});
+
+test("a read outside the image is refused at once", async () => {
+	const s = site(""), im = await open(directory(), s), out = new Uint8Array(2).fill(9);
+	for (const at of [SIZE - 1, N * CHUNK, -1]) await assert.rejects(im.read(at, [out]), { code: "state" }, `${at}`);
+	assert.deepEqual([...out], [9, 9]);
+	assert.equal(s.asked.length, 0);
+	im.close();
+});
+
+test("a source with limits of its own is not cut by the image", async () => {
+	const s = site(""), read = s.read.bind(s);
+	s.bad = -1;
+	s.ends = true;
+	s.read = async (from, to) => (await delay(200), read(from, to));
+	const im = await open(directory(), s, { waitMs: 50 }), out = new Uint8Array(64);
+	await im.read(0, [out]);
+	assert.equal(s.asked.length, 1);
+	im.close();
 });

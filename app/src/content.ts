@@ -72,8 +72,8 @@ async function inTime<T>(p: Promise<T>, stop: AbortController): Promise<T> {
 	return waiting(Promise.race([p, silent])).finally(() => clearTimeout(late));
 }
 
-/** All bytes of an answer. */
-async function bodyOf({ r, stop }: Answer): Promise<ArrayBuffer> {
+/** All bytes of an answer. More than `most` of them are not the file. */
+async function bodyOf({ r, stop }: Answer, most = Infinity): Promise<ArrayBuffer> {
 	const parts: Uint8Array<ArrayBuffer>[] = [], from = r.body?.getReader();
 	let size = 0;
 	for (;;) {
@@ -82,6 +82,10 @@ async function bodyOf({ r, stop }: Answer): Promise<ArrayBuffer> {
 		heard();
 		parts.push(value!);
 		size += value!.length;
+		if (size > most) {
+			stop.abort();
+			throw new CodedError("content-damaged", `more than ${most} bytes`);
+		}
 	}
 	const all = new Uint8Array(size);
 	let at = 0;
@@ -226,7 +230,7 @@ export class Content {
 
 	async #checked(p: Named, { r, stop }: Answer): Promise<WebAssembly.Module> {
 		// V8 keeps compiled code only for a stream of the network.
-		const typed = /^application\/wasm\b/.test(r.headers.get("content-type") ?? ""), copy = bodyOf({ r: typed ? r.clone() : r, stop });
+		const typed = /^application\/wasm\b/.test(r.headers.get("content-type") ?? ""), copy = bodyOf({ r: typed ? r.clone() : r, stop }, p.bytes);
 		const module = typed ? WebAssembly.compileStreaming(r) : copy.then((b) => WebAssembly.compile(b));
 		module.catch(() => {});
 		if (await digestOf(await copy) !== p.digest) throw new CodedError("content-damaged", `${p.role} ${p.digest}`);
@@ -263,7 +267,7 @@ export class Content {
 	#load(p: Named): Promise<[string, ArrayBuffer][]> {
 		return this.#from(async (place, init) => {
 			const files: [string, ArrayBuffer][] = [];
-			for (const f of p.files) files.push([f, await bodyOf(await this.#get(place, p.digest, f, { cache: "force-cache", ...init }))]);
+			for (const f of p.files) files.push([f, await bodyOf(await this.#get(place, p.digest, f, { cache: "force-cache", ...init }), p.bytes)]);
 			if (await partDigest(files) !== p.digest) throw new CodedError("content-damaged", `${p.role} ${p.digest}`);
 			return files;
 		});

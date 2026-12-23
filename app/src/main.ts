@@ -26,7 +26,7 @@ import { Status } from "./status.ts";
 import { dropStages, getNote, setNote } from "./store.ts";
 import { Screen } from "./terminal.ts";
 import { cover, dropNotice, el, notice, show, showProblems, showWarnings, Steps } from "./ui.ts";
-import { updatePage, watchInstall } from "./update.ts";
+import { shellKept, updatePage, watchInstall } from "./update.ts";
 import { dropOldContent, oldMachines, runsHere, versionFor, type OldMachine } from "./versions.ts";
 import { noRelayText, refusedText, say, words } from "./words.ts";
 
@@ -59,7 +59,7 @@ export class App {
 	/** Work on the files of the machine without a session. Another tab gets the machine after it. */
 	busy: Promise<unknown> = Promise.resolve();
 	/** What a start without internet still needs. */
-	readonly offline = new Offline({ shell: async () => !!(await navigator.serviceWorker?.getRegistration())?.active, log: (l) => this.note(l) });
+	readonly offline = new Offline({ shell: () => shellKept(this.site.build, this.page), log: (l) => this.note(l) });
 	/** A machine of the browser that this page cannot open. */
 	broken: string | null = null;
 	claim: Claim | null = null;
@@ -206,6 +206,7 @@ export class App {
 	}
 
 	#gone(): void {
+		this.offline.end();
 		this.session = null;
 		this.claim = null;
 		cover("");
@@ -352,7 +353,7 @@ export class App {
 		this.status.machine(x, s.givenBack, this.offline.state);
 		// A program of Linux waits for a part of the system.
 		if ((x.image?.stuckMs ?? 0) > SILENT_MS) notice("silent", words.silent, [{ text: words.tryAgain, run: () => this.retry() }], "");
-		else if (!x.image?.stuckMs) dropNotice("silent");
+		else dropNotice("silent");
 	}
 
 	/** The steps of a start say it when the site sends nothing. */

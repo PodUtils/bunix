@@ -23,12 +23,26 @@ export interface Pieces {
 const AHEAD = 4;
 /** The longest time without a byte, before another place is asked. */
 const SILENT_MS = 20_000;
+/**
+ * A place that needs longer than this for one chunk is left for another one,
+ * also when it sends a byte now and then. Each time all get more time, because
+ * the line of the user can be the slow part.
+ */
+const CHUNK_MS = 60_000, LONGEST_MS = 16 * CHUNK_MS;
+class TooSlow extends CodedError {}
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /** The body of a piece from one place. Nobody has checked its bytes. */
 interface Answer {
-	place: string;
 	body: ReadableStream<Bytes>;
+	/** Ends the request. */
+	stop: AbortController;
+}
+
+/** A piece that was asked for before its turn, and the place that has to give it. */
+interface Early {
+	place: string;
+	answer: Promise<Answer>;
 }
 
 export class PartsFile {
@@ -40,11 +54,12 @@ export class PartsFile {
 	#fetch: Fetch;
 	#hashes: Bytes | null;
 	#silentMs: number;
+	#chunkMs: number;
 	/** Called with the count of bytes that arrived and are right. */
 	onBytes: (n: number) => void = () => {};
 
 	/** `places`: addresses of directories with c/. */
-	constructor(file: Pieces, places: readonly string[], doFetch: Fetch = (...a) => fetch(...a), silentMs = SILENT_MS) {
+	constructor(file: Pieces, places: readonly string[], doFetch: Fetch = (...a) => fetch(...a), silentMs = SILENT_MS, chunkMs = CHUNK_MS) {
 		this.file = file;
 		this.piece = file.piece ?? file.bytes;
 		this.count = Math.ceil(file.bytes / this.piece);
@@ -52,16 +67,18 @@ export class PartsFile {
 		this.#fetch = doFetch;
 		this.#hashes = file.chunks ? base64Bytes(file.chunks) : null;
 		this.#silentMs = silentMs;
+		this.#chunkMs = chunkMs;
 	}
 
 	/** Ask one place for piece `i`. */
 	async #ask(i: number, place: string, init: RequestInit): Promise<Answer> {
 		const path = contentPath(this.file.digest, pieceName(i, this.piece));
 		// No copy in the HTTP cache: what is of use later is in the store of the image.
-		const r = await inTime(this.#fetch(new URL(path, place).href, { cache: "no-store", ...init }), this.#silentMs);
+		const stop = new AbortController(), signal = init.signal ? AbortSignal.any([init.signal, stop.signal]) : stop.signal;
+		const r = await inTime(this.#fetch(new URL(path, place).href, { cache: "no-store", ...init, signal }), this.#silentMs, stop);
 		// Some hosts give a page of text for a file that is not there.
-		if (r.status === 200 && r.body && !/^text\/html/.test(r.headers.get("content-type") ?? "")) return { place, body: r.body };
-		void r.body?.cancel().catch(() => {});
+		if (r.status === 200 && r.body && !/^text\/html/.test(r.headers.get("content-type") ?? "")) return { stop, body: r.body };
+		stop.abort();
 		throw new CodedError("content-missing", `${path}: HTTP ${r.status}`);
 	}
 
@@ -71,31 +88,32 @@ export class PartsFile {
 	 * no bytes is left at once, and the next one goes on where it stopped. When
 	 * no place has the rest, this throws.
 	 */
-	async *#chunks(i: number, state: { got: number }, init: RequestInit, first?: Promise<Answer>): AsyncGenerator<Bytes, void> {
-		const at = i * this.piece / CHUNK, size = Math.min(this.piece, this.file.bytes - i * this.piece);
+	async *#chunks(i: number, state: { got: number }, init: RequestInit, early?: Early): AsyncGenerator<Bytes, void> {
+		const at = i * this.piece / CHUNK, size = Math.min(this.piece, this.file.bytes - i * this.piece), first = early?.place;
 		let last: unknown;
-		for (const place of [...this.#places]) {
-			let from = place;
+		for (const place of first === undefined ? [...this.#places] : [first, ...this.#places.filter((p) => p !== first)]) {
+			let a: Answer | null = null;
 			try {
-				const a = await (first ?? this.#ask(i, place, init));
-				from = a.place;
+				a = await (early && place === first ? early.answer : this.#ask(i, place, init));
 				let n = 0;
-				for await (const b of cut(a.body, size, this.#silentMs)) {
+				for await (const b of cut(a, size, this.#silentMs, this.#chunkMs)) {
 					if (n++ < state.got) continue;
 					if (this.#hashes && !(await chunkIsRight(this.#hashes, at + state.got, b))) throw new CodedError("content-damaged", `piece ${i} of ${this.file.digest}`);
 					state.got++;
 					this.onBytes(b.length);
 					yield b;
 				}
-				if (this.#places[0] !== from) this.#places = [from, ...this.#places.filter((p) => p !== from)];
+				if (this.#places[0] !== place) this.#places = [place, ...this.#places.filter((p) => p !== place)];
 				return;
 			} catch (e) {
 				if (init.signal?.aborted) throw e;
 				last = e;
+				if (e instanceof TooSlow) this.#chunkMs = Math.min(LONGEST_MS, this.#chunkMs * 2);
 				// This place is the last one from now on.
-				this.#places = [...this.#places.filter((p) => p !== from), from];
+				this.#places = [...this.#places.filter((p) => p !== place), place];
+			} finally {
+				a?.stop.abort();
 			}
-			first = undefined;
 		}
 		throw last;
 	}
@@ -133,7 +151,7 @@ export class PartsFile {
 	 * pause that grows; for a file that does not even start, one time.
 	 */
 	all(tries = 5): ReadableStream<Bytes> {
-		const stop = new AbortController(), chunks = this.#all(tries, stop.signal);
+		const stop = new AbortController(), chunks = this.#all(tries, stop);
 		return new ReadableStream({
 			async pull(ctl) {
 				const { value, done } = await chunks.next();
@@ -144,36 +162,48 @@ export class PartsFile {
 		});
 	}
 
-	async *#all(tries: number, signal: AbortSignal): AsyncGenerator<Bytes, void> {
-		const asked = new Map<number, Promise<Answer>>(), init: RequestInit = { signal };
-		for (let i = 0; i < this.count; i++) {
-			const state = { got: 0 };
-			for (let failed = 0; ;) {
-				for (let k = i; k < Math.min(this.count, i + AHEAD); k++) if (!asked.has(k)) {
-					const p = this.#ask(k, this.#places[0]!, init);
-					p.catch(() => {});
-					asked.set(k, p);
-				}
-				const before = state.got, first = asked.get(i);
-				asked.set(i, new Promise(() => {}));
-				try {
-					yield* this.#chunks(i, state, init, first);
+	async *#all(tries: number, stop: AbortController): AsyncGenerator<Bytes, void> {
+		const asked = new Map<number, Early>(), init: RequestInit = { signal: stop.signal };
+		try {
+			for (let i = 0; i < this.count; i++) {
+				const state = { got: 0 };
+				for (let failed = 0; ;) {
+					// Those after this one also start now.
+					for (let k = i + 1; k < Math.min(this.count, i + AHEAD); k++) if (!asked.has(k)) this.#early(asked, k, init);
+					const before = state.got, early = asked.get(i);
 					asked.delete(i);
-					break;
-				} catch (e) {
-					if (state.got > before) failed = 0;
-					if (signal.aborted || ++failed > (i || state.got ? tries : 1)) throw e;
-					asked.delete(i);
-					await wait(200 * 2 ** failed);
+					try {
+						yield* this.#chunks(i, state, init, early);
+						break;
+					} catch (e) {
+						if (state.got > before) failed = 0;
+						if (stop.signal.aborted || ++failed > (i || state.got ? tries : 1)) throw e;
+						await wait(200 * 2 ** failed);
+					}
 				}
 			}
+		} finally {
+			// Requests for pieces that nobody reads any more.
+			stop.abort();
 		}
+	}
+
+	#early(asked: Map<number, Early>, k: number, init: RequestInit): void {
+		const place = this.#places[0]!, answer = this.#ask(k, place, init);
+		answer.catch(() => {});
+		asked.set(k, { place, answer });
 	}
 }
 
-async function inTime<T>(p: Promise<T>, ms: number): Promise<T> {
+/** `p`, or an error after `ms`, and then the request ends too. */
+async function inTime<T>(p: Promise<T>, ms: number, stop: AbortController, error = () => new CodedError("content-offline", `no byte in ${ms} ms`)): Promise<T> {
 	let late: ReturnType<typeof setTimeout>;
-	const silent = new Promise<never>((_, no) => { late = setTimeout(() => no(new CodedError("content-offline", `no byte in ${ms} ms`)), ms); });
+	const silent = new Promise<never>((_, no) => {
+		late = setTimeout(() => {
+			no(error());
+			stop.abort();
+		}, ms);
+	});
 	return Promise.race([p, silent]).finally(() => clearTimeout(late));
 }
 
@@ -182,7 +212,7 @@ async function inTime<T>(p: Promise<T>, ms: number): Promise<T> {
  * be shorter). All of them are in one buffer: a worker that runs wasm collects
  * old buffers late, and an image left 200 MB of them behind.
  */
-async function* cut(s: ReadableStream<Bytes>, size: number, silentMs: number): AsyncGenerator<Bytes, void> {
+async function* cut({ body: s, stop }: Answer, size: number, silentMs: number, chunkMs: number): AsyncGenerator<Bytes, void> {
 	let own: ReadableStreamBYOBReader | null = null, any: ReadableStreamDefaultReader<Bytes> | null = null;
 	try {
 		own = s.getReader({ mode: "byob" });
@@ -191,10 +221,12 @@ async function* cut(s: ReadableStream<Bytes>, size: number, silentMs: number): A
 		any = s.getReader();
 	}
 	const chunk = new Uint8Array(Math.min(CHUNK, size));
-	let buf = new Uint8Array(65536), fill = 0, at = 0;
+	// The time that the reader of the chunks needs does not count.
+	let buf = new Uint8Array(65536), fill = 0, at = 0, end = performance.now() + chunkMs;
 	try {
 		for (;;) {
-			const { value, done } = await inTime<ReadableStreamReadResult<Bytes>>(own ? own.read(buf) as Promise<ReadableStreamReadResult<Bytes>> : any!.read(), silentMs);
+			const left = Math.max(0, end - performance.now()), slow = left < silentMs ? () => new TooSlow("content-offline", `a chunk needs more than ${chunkMs} ms`) : undefined;
+			const { value, done } = await inTime<ReadableStreamReadResult<Bytes>>(own ? own.read(buf) as Promise<ReadableStreamReadResult<Bytes>> : any!.read(), Math.min(left, silentMs), stop, slow);
 			if (done) break;
 			if (at + value.length > size) throw new CodedError("content-damaged", "a piece is longer than it must be");
 			at += value.length;
@@ -206,6 +238,7 @@ async function* cut(s: ReadableStream<Bytes>, size: number, silentMs: number): A
 				if (fill < chunk.length && at - value.length + o < size) continue;
 				yield chunk.subarray(0, fill);
 				fill = 0;
+				end = performance.now() + chunkMs;
 			}
 			if (own) buf = new Uint8Array(value.buffer);
 		}

@@ -9,6 +9,8 @@ import { CodedError } from "./codes.ts";
 export interface ImageSource {
 	/** The host gives only whole pieces of this many bytes: each read is for one of them. */
 	readonly piece?: number;
+	/** The source has more than one place, and ends a request itself that brings too little. Then nobody else sets a limit. */
+	readonly ends?: boolean;
 	/** The bytes [from, to), exactly. It rejects if they cannot come now. `signal`: nobody wants them any more. */
 	read(from: number, to: number, o: { priority: "auto" | "low"; signal: AbortSignal }): Promise<ReadableStream<Uint8Array>>;
 }

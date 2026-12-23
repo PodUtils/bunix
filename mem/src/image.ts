@@ -95,6 +95,7 @@ export class CachedImage implements BlockBase {
 	#log: (msg: string) => void;
 	#max: number;
 	#idleMs: number;
+	/** 0: the source has limits of its own. */
 	#waitMs: number;
 	/** Chunks of a piece, if the source gives only whole pieces. */
 	#unit: number;
@@ -109,6 +110,8 @@ export class CachedImage implements BlockBase {
 	#awake = new Set<() => void>();
 	/** Chunks that no place gave at the last try (prefetch.ts). */
 	failed = 0;
+	/** How often somebody asked for a try at once. */
+	retries = 0;
 	/** Requests that run, and those that wait for a place: the ones of the guest first. */
 	#running = 0;
 	#queue: { c0: number; c1: number; go: () => void }[] = [];
@@ -131,7 +134,7 @@ export class CachedImage implements BlockBase {
 		// A request must fit in the cache with room for the readers.
 		this.#max = Math.max(1, Math.min(Math.floor((o.maxRequest ?? 4 * 1048576) / CHUNK), Math.floor(this.ram.maxSlots / 2)));
 		this.#idleMs = o.idleMs ?? 5000;
-		this.#waitMs = o.waitMs ?? 60000;
+		this.#waitMs = o.source.ends ? 0 : o.waitMs ?? 60000;
 		this.#source = o.source;
 		this.#unit = (o.source.piece ?? 0) / CHUNK;
 		if (!Number.isInteger(this.#unit)) throw new CodedError("content-damaged", `pieces of ${o.source.piece} bytes`);
@@ -173,6 +176,8 @@ export class CachedImage implements BlockBase {
 
 	/** The user wants a try now. The time without an answer counts anew. */
 	retry(): void {
+		this.retries++;
+		this.store.retry();
 		for (const w of this.#waiting) w.since = performance.now();
 		for (const f of [...this.#awake]) f();
 	}
@@ -200,6 +205,8 @@ export class CachedImage implements BlockBase {
 
 	read(off: number, views: Uint8Array[]): void | Promise<void> {
 		const len = views.reduce((n, v) => n + v.length, 0);
+		if (this.#closed) return Promise.reject(new CodedError("state", "the image is closed"));
+		if (off < 0 || off + len > this.size) return Promise.reject(new CodedError("state", `the image has no bytes ${off} to ${off + len}`));
 		this.trace?.push([off, len]);
 		if (this.#idle === undefined) this.#idle = setTimeout(() => this.#onIdle(), this.#idleMs);
 		this.#lastRead = performance.now();
@@ -257,7 +264,7 @@ export class CachedImage implements BlockBase {
 				this.#error = undefined;
 				this.#request(Math.min(...missing), Math.max(...missing));
 				// A chunk that arrives goes into `views` at once (#run): in a small RAM cache the next one takes its place.
-				await Promise.all([...missing].map((c) => this.#pending.get(c)));
+				await this.#inTime(Promise.all([...missing].map((c) => this.#pending.get(c))), 0);
 				if (this.#closed) throw new CodedError("state", "the image is closed");
 				for (const c of [...missing]) if (this.#copy(c, off, views)) missing.delete(c);
 				if (!missing.size) return;
@@ -274,7 +281,7 @@ export class CachedImage implements BlockBase {
 	 * it now. False: chunk `c` is not here. True: it is right.
 	 */
 	async recheck(c: number): Promise<boolean> {
-		if (!this.store.has(c)) return false;
+		if (!this.store.has(c) && !this.store.refresh(c)) return false;
 		if (this.store.ready(c)) return true;
 		if (!this.store.load(c)) return false;
 		if (this.store.ready(c)) return true;
@@ -339,13 +346,13 @@ export class CachedImage implements BlockBase {
 		this.store.store(c);
 	}
 
-	/** `p`, or an error when it takes too long, or when the image is closed. */
-	async #inTime<T>(p: Promise<T>): Promise<T> {
+	/** `p`, or an error when it takes longer than `ms` (0: no limit), or when the image is closed. */
+	async #inTime<T>(p: Promise<T>, ms = this.#waitMs): Promise<T> {
 		const { signal } = this.#end;
 		let end!: () => void, t: ReturnType<typeof setTimeout> | undefined;
 		const stop = new Promise<never>((_, no) => {
 			end = () => no(new CodedError("state", "the image is closed"));
-			t = setTimeout(() => no(new CodedError("content-offline", `no byte in ${this.#waitMs} ms`)), this.#waitMs);
+			if (ms) t = setTimeout(() => no(new CodedError("content-offline", `no byte in ${ms} ms`)), ms);
 			signal.addEventListener("abort", end);
 			if (signal.aborted) end();
 		});

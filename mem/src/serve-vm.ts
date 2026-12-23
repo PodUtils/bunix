@@ -126,6 +126,7 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 			const { image } = vm;
 			if (!image || image.closed || (!image.waiting && performance.now() - image.lastMiss > LOADS_MS)) return post({ t: "user", error: faultOf(e) });
 			await image.pause(1000);
+			if (image.closed) return;
 		}
 	}
 

@@ -57,13 +57,17 @@ const say = (f: Fault): string => ({
 
 /** The questions of patiently(), on a page. */
 export function asking(show: (x: Trouble | null) => void, line: (s: string) => void, stop: AbortSignal): Pick<Asks, "waits" | "ask"> {
+	// A question stays until the user answers it, also when the line comes and goes in the meantime.
+	let open = false;
 	return {
-		waits: (f) => show(f && { code: f.code, text: say(f) }),
+		waits: (f) => { if (!open) show(f && { code: f.code, text: say(f) }); },
 		ask: (f, id, operation) => new Promise<Answer>((resolve, reject) => {
 			stop.throwIfAborted();
+			open = true;
 			const abort = () => reject(stop.reason as Error);
 			const end = (a: Answer) => () => {
 				stop.removeEventListener("abort", abort);
+				open = false;
 				show(null);
 				resolve(a);
 			};

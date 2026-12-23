@@ -16,18 +16,21 @@ export interface FillOptions {
 	piece: number;
 	/** Something was added or compared. */
 	on: () => void;
+	/** Get only the first bytes of the image. The machine gets the others. */
+	first?: number;
 	/** Why the last piece did not come, or null. */
 	why: () => unknown;
 }
 
-/** It resolves when the image is complete. */
-export async function fill(im: CachedImage, { piece, on, why }: FillOptions): Promise<void> {
+/** It resolves when the image is complete, or when its first bytes are here. */
+export async function fill(im: CachedImage, { piece, first, on, why }: FillOptions): Promise<void> {
 	const { store } = im, unit = piece / store.length(0);
 	// Another machine with the same image runs in another tab and fills the store itself. What is missing comes at its first use.
 	if (!store.writes) return;
+	const chunks = first === undefined ? store.chunks : Math.min(store.chunks, Math.ceil(first / store.length(0)));
 	let next = 0, bad: unknown = null;
 	const lane = async () => {
-		while (!bad && next < store.chunks) {
+		while (!bad && next < chunks) {
 			const from = next, to = Math.min(store.chunks, from + unit);
 			next = to;
 			// A chunk with wrong bytes leaves the store here, and comes again.
@@ -44,6 +47,7 @@ export async function fill(im: CachedImage, { piece, on, why }: FillOptions): Pr
 	};
 	await Promise.all(Array.from({ length: AHEAD }, lane));
 	if (bad) throw bad;
+	if (chunks < store.chunks) return void await store.finish();
 	// Also the names of its files must survive a power cut: only then it counts as complete.
 	await store.finish(true);
 }

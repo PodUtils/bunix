@@ -6,10 +6,10 @@
 import { CodedError, faultOf } from "../../../mem/src/codes.ts";
 import type { Estimate } from "./estimate.ts";
 import { patiently, type Asks } from "./patient.ts";
-import { before, type SetupRecord, type State } from "./state.ts";
+import { before, installs, type SetupRecord, type State } from "./state.ts";
 
 export interface Work {
-	/** Get all parts that are not here. `on`: bytes that are here, and all bytes. */
+	/** Get what the first start needs and is not here. `on`: bytes that are here, and all of these bytes. */
 	load(on: (done: number, all: number) => void, stop: AbortSignal): Promise<void>;
 	/** Start Linux if it does not run, and wait until it has answered. */
 	start(stop: AbortSignal): Promise<void>;
@@ -157,7 +157,7 @@ export class Runner {
 				return "features";
 			case "features":
 				await this.#features();
-				return recipe.packages?.length ? "packages" : "checking";
+				return recipe.packages?.length ? "packages" : installs(recipe) ? "checking" : recipe.commands?.length ? "commands" : "saving";
 			case "checking":
 				await work.check();
 				for (const id of recipe.features) {

@@ -8,6 +8,8 @@
 //   python    the same with a larger one
 //   kill      the browser is killed in each state, and the next visit goes on; kill-STATE: in this one only
 //   line      the site and the internet go away in the middle of the download
+//   late      the line goes away while Linux starts, and while it installs a program
+//   early     a slow line: Linux is ready before all of it is here, and later it starts without internet
 //   full      the browser has no more room, then it has
 //   tabs      a double click, two tabs that install, and a tab that comes late
 //   stop      the user deletes a setup, and one that has ended is not deleted
@@ -188,6 +190,9 @@ async function pictures(x: Bench): Promise<void> {
 	await shot("linux");
 	x.note(`${n * 2} pictures: ${[...taken].join(", ")}`);
 }
+
+/** A line on which the first download takes some seconds, so that a test can come into the middle of it: 80 Mbit/s. */
+const LINE = { rate: 10e6 };
 
 /** The browser is killed in each of these states, and the next visit goes on with the same machine. */
 async function kill(x: Bench, cuts: typeof CUTS): Promise<void> {
@@ -380,10 +385,10 @@ await main({
 	python: { run: (x) => choose(x, "python") },
 	kill: { run: (x) => kill(x, CUTS) },
 	...Object.fromEntries(CUTS.map((cut) => [`kill-${cut[0]}`, { run: (x: Bench) => kill(x, [cut]) }])),
-	line: { async run(x) {
+	line: { options: LINE, async run(x) {
 		const t = await open(x);
 		await t.p.click("#setup button.main");
-		await until(t, "a part of the download", "(bunix.record?.setup?.loaded.done ?? 0) > 30e6", 60_000);
+		await until(t, "a part of the download", "(bunix.record?.setup?.loaded.done ?? 0) > 10e6", 60_000);
 		const had = await loaded(t);
 		x.s.down = true;
 		await x.b.ctx.setOffline(true);
@@ -396,7 +401,47 @@ await main({
 		x.ok((await loaded(t)).least >= had.now, `the count went back from ${had.now}`);
 		await works(x, t, []);
 	} },
-	full: { async run(x) {
+	late: { options: LINE, async run(x) {
+		const t = await open(x);
+		await t.p.click("#setup-own");
+		await until(t, "the page of the programs", "document.getElementById('setup').dataset.page === 'features'", 5000);
+		await t.p.click("#feature-tools");
+		for (const p of ["features", "pc", "summary"]) {
+			x.eq(await page(t), p, "the page");
+			await t.p.click("#setup button.main");
+		}
+		for (const state of ["starting", "features"]) {
+			await reach(x, t, state, "true");
+			x.s.down = true;
+			await x.b.ctx.setOffline(true);
+			await sleep(20_000);
+			x.note(`20 s without a line in ${state}: at ${await step(t)}, "${await t.p.evaluate("document.querySelector('.trouble:not([hidden])')?.innerText ?? ''")}"`);
+			x.s.down = false;
+			await x.b.ctx.setOffline(false);
+		}
+		await ready(x, t);
+		await works(x, t, ["tools"]);
+	} },
+	early: { options: { rate: 20e6 / 8, rtt: 40, brotli: true }, async run(x) {
+		const t = await open(x), t0 = Date.now();
+		await t.p.click("#setup button.main");
+		await ready(x, t);
+		x.match(await t.p.textContent("#setup-rest"), /still downloads \d+ MB/);
+		await t.p.click("#setup button.main");
+		await t.waitRunning();
+		await t.must("echo early >/home/user/file; sync");
+		x.note(`20 Mbit/s, 40 ms: ${((Date.now() - t0) / 1000).toFixed(1)} s and ${(x.s.bytes / 1e6).toFixed(0)} MB from the click to the first command`);
+		await until(t, "all files", "document.body.dataset.offline === 'ready'", 5 * 60_000);
+		x.note(`all files are here after ${((Date.now() - t0) / 1000).toFixed(0)} s`);
+		await leave(x, t);
+		await x.browser();
+		x.s.down = true;
+		await x.b.ctx.setOffline(true);
+		const again = await open(x);
+		await again.waitRunning();
+		x.eq(await again.must("cat /home/user/file"), "early", "the file of the user, without internet");
+	} },
+	full: { options: LINE, async run(x) {
 		const t = await open(x), cdp = await x.b.ctx.newCDPSession(t.p), quota = (quotaSize?: number) => cdp.send("Storage.overrideQuotaForOrigin", { origin: new URL(x.s.url).origin, ...(quotaSize ? { quotaSize } : {}) });
 		// Not enough at the start: setup says so before it writes anything.
 		await quota(200e6);
@@ -406,7 +451,7 @@ await main({
 		x.eq(await t.p.evaluate("bunix.machines.unfinished().then((l) => l.length)"), 0, "machines after the refusal");
 		await quota();
 		await t.p.click("#setup button.main");
-		await until(t, "a part of the download", "(bunix.record?.setup?.loaded.done ?? 0) > 30e6", 60_000);
+		await until(t, "a part of the download", "(bunix.record?.setup?.loaded.done ?? 0) > 10e6", 60_000);
 		await quota(1e6);
 		await until(t, "the question", "document.querySelector('.trouble:not([hidden]) button')", 120_000).catch((e: Error) => { if (!/a problem before/.test(e.message)) throw e; });
 		x.match(await text(t), /couldn't save any more Linux files/);
@@ -438,10 +483,10 @@ await main({
 		x.eq(await waits.must("cat /home/user/file"), "mine", "the file of the finished machine");
 		x.eq(await waits.p.evaluate("bunix.machines.list().then((l) => [l.length, l[0].setup ?? null])"), [1, null], "the machine is still ready");
 	} },
-	stop: { async run(x) {
+	stop: { options: LINE, async run(x) {
 		const t = await open(x);
 		await t.p.click("#setup button.main");
-		await until(t, "a part of the download", "(bunix.record?.setup?.loaded.done ?? 0) > 30e6", 60_000);
+		await until(t, "a part of the download", "(bunix.record?.setup?.loaded.done ?? 0) > 10e6", 60_000);
 		// The question stands there until setup has ended: then the answer deletes nothing.
 		await t.p.click("#setup-stop");
 		await until(t, "the end of the setup", "document.getElementById('setup').dataset.page === 'ready'", 10 * 60_000);
@@ -456,7 +501,7 @@ await main({
 		await x.browser();
 		const u = await open(x);
 		await u.p.click("#setup button.main");
-		await until(u, "a part of the download", "(bunix.record?.setup?.loaded.done ?? 0) > 30e6", 60_000);
+		await until(u, "a part of the download", "(bunix.record?.setup?.loaded.done ?? 0) > 10e6", 60_000);
 		await u.p.click("#setup-stop");
 		await u.p.click("#ask-yes");
 		await u.waitFor("document.getElementById('setup')?.dataset.page === 'welcome'", 60_000);

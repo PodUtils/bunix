@@ -6,7 +6,7 @@
 
 import type { Feature, Release } from "../release.ts";
 import { costOf } from "./catalog.ts";
-import { before, type SetupRecord, type State } from "./state.ts";
+import { before, installs, type SetupRecord, type State } from "./state.ts";
 
 /** Seconds on the build PC. A setup file's packages and commands have no measured time. */
 export const SECONDS = { starting: 12, settings: 8, checking: 16, saving: 8, reopening: 6 };
@@ -30,7 +30,7 @@ export class Estimate {
 		this.rate = rate;
 		this.slow = slow;
 		this.#features = r.systems[recipe.system]!.features ?? {};
-		this.#all = costOf(r, recipe).parts;
+		this.#all = costOf(r, recipe).first;
 		this.#now = now;
 	}
 
@@ -67,7 +67,7 @@ export class Estimate {
 			done += is === "done" ? s : is === "now" ? s * Math.min(1, part) : 0;
 		};
 		add(this.#all / rate, before("loading", r.state) ? "done" : r.state === "loading" ? "now" : "next");
-		for (const s of Object.keys(SECONDS) as (keyof typeof SECONDS)[]) add(SECONDS[s] * this.slow, before(s, r.state) ? "done" : s === r.state ? "now" : "next");
+		for (const s of Object.keys(SECONDS) as (keyof typeof SECONDS)[]) if (s !== "checking" || installs(r.recipe)) add(SECONDS[s] * this.slow, before(s, r.state) ? "done" : s === r.state ? "now" : "next");
 		for (const id of r.recipe.features) {
 			const f = this.#features[id];
 			if (!f) continue;

@@ -8,6 +8,9 @@ and keep their licences.
 | Part | Where | Licence | Source |
 | --- | --- | --- | --- |
 | Patches for the JavaScript SDK of unkernel | sdk/patches/ | MIT, as the files that they change | <https://github.com/pithings/unkernel>, `js/`, at the commit of "Source of the binary files" |
+| Logos of Debian, Ubuntu, Arch Linux and Alpine Linux, in one colour | design/src/logos.ts | CC0-1.0 for the files. Each logo is a trademark of its project; bunix uses it only to name the system of a machine | <https://github.com/simple-icons/simple-icons>, commit 8bfa5320cbdd23ae5160ec5bb74e8464d1f48480 |
+| Familjen Grotesk, Latin, variable | design/fonts/familjen.woff2 | OFL-1.1, design/fonts/OFL.txt | npm `@fontsource-variable/familjen-grotesk` 5.3.1 |
+| Atkinson Hyperlegible Next, Latin, variable | design/fonts/atkinson.woff2 | OFL-1.1, design/fonts/OFL.txt | npm `@fontsource-variable/atkinson-hyperlegible-next` 5.3.1 |
 | Patch for the network script of the guest | net/patches/ | GPL-2.0-or-later, as the file that it changes | the same, `guest/base/` |
 
 ## In the page of a release

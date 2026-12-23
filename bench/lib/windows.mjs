@@ -103,11 +103,22 @@ const EXCLUSIVE = 0x10000000; // UV_FS_O_EXLOCK
  */
 export async function lockFile(path, { pauseMs = 0 } = {}) {
 	const t0 = now();
-	if (pauseMs) while (existsSync(`${path}.hold`)) await sleep(1000);
+	const hold = () => pauseMs > 0 && existsSync(`${path}.hold`);
+	let said = false;
 	await sleep(pauseMs);
 	for (;;) {
+		if (hold()) {
+			if (!said) console.error(`waiting: ${path}.hold exists`);
+			said = true;
+			await sleep(1000);
+			continue;
+		}
 		try {
 			const fd = openSync(path, constants.O_RDWR | constants.O_CREAT | EXCLUSIVE);
+			if (hold()) {
+				closeSync(fd);
+				continue;
+			}
 			return { waitedMs: now() - t0, release: async () => closeSync(fd) };
 		} catch (e) {
 			if (e.code !== "EBUSY" && e.code !== "EPERM" && e.code !== "EACCES") throw e;

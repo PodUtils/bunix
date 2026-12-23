@@ -178,6 +178,20 @@ async function unit() {
 			const first = (r) => JSON.parse(readFileSync(join(dir, r.dir, readdirSync(join(dir, r.dir)).find((f) => f.startsWith("000"))), "utf8")).target.distro;
 			assert.equal(rounds.filter((r) => r.exit === 0).map(first).join(""), "xyxyxy");
 			await assert.rejects(quiet("--targets", "fake-x", "--out", dir), /use --resume/);
+			await assert.rejects(quiet("--ours", "new", "--resume", dir), /Leave out: --ours/);
+			// The SDK was replaced: the new round does not count, and the old ones stay good.
+			for (const { dir: d } of rounds)
+				for (const f of readdirSync(join(dir, d)).filter((x) => /^\d+-/.test(x))) {
+					const r = JSON.parse(readFileSync(join(dir, d, f), "utf8"));
+					r.target.ids = { fake: "an older build" };
+					writeFileSync(join(dir, d, f), JSON.stringify(r));
+				}
+			const { error } = console;
+			let said = "";
+			console.error = (m) => (said += m);
+			assert.equal(await quiet("--rounds", "7", "--resume", dir).finally(() => (console.error = error)), 1);
+			assert.match(said, /another build than before/);
+			assert.match(readFileSync(join(dir, "report.md"), "utf8"), /6 of 7 rounds; 2 rounds were cut off/);
 		});
 		await test("a stub, an unknown check and a double name are refused", async () => {
 			await assert.rejects(go("fake-x", { checks: "durability" }), /is a stub/);

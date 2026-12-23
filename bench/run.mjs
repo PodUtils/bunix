@@ -157,7 +157,7 @@ async function measure(options, log = console.error) {
 		const result = await runOnce(target, checks, { profile, rest: o.rest, jobs: o.jobs?.split(","), stealMax: common.stealMax / 100, references, log });
 		const record = { ...common, target: { ...target.spec, ids: target.ids }, round, order: records.length, ...result, lockWaitMs, loadBefore, loadAfter: loads() };
 		const file = join(out, `${String(records.length).padStart(3, "0")}-${target.spec.name.replace(/[^a-z0-9.=-]+/gi, "_")}.json`);
-		writeFileSync(file, `${JSON.stringify(record, null, 1)}\n`);
+		writeFileSync(file, `${JSON.stringify(record, null, 1)}\n`, { flush: true });
 		records.push(record);
 	};
 

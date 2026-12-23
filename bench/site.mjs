@@ -249,7 +249,9 @@ async function returns(env, url, { n, offline }, visits) {
 async function interrupted(env, url, visits) {
 	const dataDir = join(env.runDir, "site");
 	await remove(dataDir);
-	const read = 'find / -xdev -type f -size +0 ! -path "/proc/*" ! -path "/sys/*" -print0 2>/dev/null | xargs -0 cat 2>/tmp/faults | wc -c; grep -v "Permission denied" /tmp/faults | head -n 3; echo "faults $(grep -vc "Permission denied" /tmp/faults)"';
+	// The messages of find and cat; the contents go away. A file that this user
+	// may not read is counted apart: it says nothing about its part of the image.
+	const read = 'find / -xdev -type f -size +0c -exec cat -- {} + 2>&1 >/dev/null | grep -v "Permission denied" | head -n 3; echo "read faults $(find / -xdev -type f -size +0c -exec cat -- {} + 2>&1 >/dev/null | grep -vc "Permission denied"), files $(find / -xdev -type f -size +0c 2>/dev/null | wc -l)"';
 	visits.push(await visit({ env, dataDir, url, line: { mbit: 20, rttMs: 40 }, first: true, work: async ({ line, host }) => {
 		await sleep(5000);
 		return { step: "broken off 5 s after the first answer, 20 Mbit/s", loaded: line.hosts.get(host).down };
@@ -261,7 +263,9 @@ async function interrupted(env, url, visits) {
 	} }));
 	visits.push(await visit({ env, dataDir, url, line: { offline: true }, first: false, work: async ({ page }) => {
 		const { output } = await command(page, read, 900_000);
-		return { step: "without a network: read each file of the image", loaded: 0, output };
+		const [, faults, files] = /read faults (\d+), files (\d+)/.exec(output) ?? [];
+		if (faults !== "0" || !(files > 1000)) throw new Error(`without a network, files could not be read: ${output.slice(-500)}`);
+		return { step: "without a network: each file of the guest that this user may read was read", loaded: 0, output };
 	} }));
 	await remove(dataDir);
 }

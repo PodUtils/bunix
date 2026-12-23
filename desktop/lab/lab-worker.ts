@@ -1,13 +1,24 @@
 // SPDX-License-Identifier: 0BSD
 // The kernel's worker of the test page: the real disk, the plain image.
 
-import { hooks } from "../../app/src/disks.ts";
+import { formatFromTemplate } from "../../app/src/template.ts";
+import { SegDevice } from "../../disk/src/device.ts";
+import { SegDisk } from "../../disk/src/disk.ts";
+import { opfsFiles } from "../../disk/src/opfs.ts";
+import { diskDir } from "../../disk/src/place.ts";
 import { serveVm } from "../../mem/src/serve-vm.ts";
 import { desktopHooks } from "../src/hooks.ts";
 
+const MACHINE = "lab", NAME = "root";
+
 serveVm({
-	openData: hooks.openData, ...desktopHooks,
+	...desktopHooks,
 	options: (cfg) => ({ ...desktopHooks.options(cfg), profile: (cfg.extra as { profile?: boolean }).profile }),
+	async openData(cfg) {
+		const { dir } = await diskDir({ machine: MACHINE, disk: NAME }, { create: true }), disk = await SegDisk.open(opfsFiles(dir), { name: NAME, machine: MACHINE, create: true });
+		if (!disk.complete) await formatFromTemplate(disk, cfg.module, { size: (cfg.extra as { diskBytes: number }).diskBytes, machine: MACHINE, identity: "lab" });
+		return new SegDevice(disk);
+	},
 	call: async (vm, op, arg) => {
 		if (op === "profile") return vm.kernel.profile();
 		if (op !== "idle") return desktopHooks.call(vm, op, arg);

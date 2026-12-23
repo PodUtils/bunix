@@ -3,7 +3,8 @@
 // and window.lab for the test program.
 //
 //   ?image=URL&sha=HEX   the image (sha: its identity, for snapshots)
-//   &mem=MiB &cpus=N &paint=auto|webgl2|2d &relay=ws://... &cmd=KERNEL ARGUMENTS
+//   &mem=MiB &cpus=N &paint=auto|webgl2|2d &cmd=KERNEL ARGUMENTS &packs=URL,URL
+//   &relay=ws://... &relays=FILE   the ways out (app/, config.json)
 //   &wl                  windows as elements of the page
 //   &profile             sample the guest's code (lab.machine.ask("profile"))
 
@@ -45,13 +46,16 @@ export class Lab {
 	}
 
 	async start(): Promise<void> {
-		const net = new Worker(new URL("net-worker.js", import.meta.url), { type: "module", name: "net" });
-		net.postMessage({ t: "road", relay: q.get("relay")?.split(",") ?? [], mirrors: {} });
+		const net = new Worker(new URL("net-worker.js", import.meta.url), { type: "module", name: "net" }), url = new URL(q.get("image")!, location.href);
+		// relays=FILE: the relays of a site, as app/ takes them.
+		net.postMessage({ t: "road", relay: q.get("relay")?.split(",") ?? [], file: q.has("relays") ? new URL(q.get("relays")!, location.href).href : null, mirrors: {} });
+		const size = Number((await fetch(url, { method: "HEAD" })).headers.get("content-length")), packs = q.get("packs")?.split(",") ?? [];
 		const o: MachineOptions = {
-			kernelId: q.get("kernel") ?? "lab", dir: "bunix", netWorker: net, base: import.meta.url, vmWorker: "lab-worker.js",
-			image: { url: q.get("image")!, sha256: q.get("sha") ?? undefined, ramMiB: num("ram", 16) }, data: { name: "bunix" },
+			kernelId: q.get("kernel") ?? "lab", abi: "lab", dir: "lab/machine", netWorker: net, base: import.meta.url, vmWorker: "lab-worker.js",
+			image: { url: url.href, sha256: q.get("sha") ?? "0".repeat(64), size, dir: "lab/image", ramMiB: num("ram", 16) }, data: { name: "lab" },
 			boot: { memoryMiB: num("mem", 1024), cpus: num("cpus", 1), codeCacheMiB: num("code", 24), cmdline: q.get("cmd") ?? "console=hvc0 rdinit=/init quiet kw.zram=50%" },
-			extra: { disk: { path: "bunix", bytes: num("disk", 16) * 2 ** 30 }, image: { sha256: q.get("sha") ?? "0".repeat(64), base: location.href }, golden: null, profile: q.has("profile") },
+			packs: await Promise.all(packs.map((p) => WebAssembly.compileStreaming(fetch(p)))),
+			extra: { diskBytes: num("disk", 16) * 2 ** 30, profile: q.has("profile") },
 			policy: false,
 			onCreate: (m) => this.#listen(m),
 		};

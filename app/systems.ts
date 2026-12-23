@@ -114,13 +114,24 @@ export function featuresOf(p: Pick<Package, "id" | "root" | "features" | "tried"
 	const { tried } = p, good = tried?.image === p.root.sha256 ? tried.features : {};
 	if (tried && tried.image !== p.root.sha256) console.log(`pack: the features of ${p.id} were tried with another image. They are left out: run make-features.ts.`);
 	const none = { bytes: 0, space: 0, seconds: 0 }, out: NonNullable<LayerSystem["features"]> = {};
+	const pending = new Map<string, (typeof out)[string]>();
 	for (const [id, f] of Object.entries(p.features)) {
 		const tested = good[id]?.of === sourceHash(f) ? good[id] : null;
 		const has = tested ?? (trial ? none : null);
 		const covered = selections.some((s) => s.features.includes(id));
-		if ((!has && !covered) || !f.needs.every((n) => out[n])) continue;
+		if (!has && !covered) continue;
 		const { parts: _, ...own } = f;
-		out[id] = { ...own, ...(covered && tested && !own.packages.length ? { onBase: true } : {}), packages: has ? own.packages : [], layer: null, packs: [], bytes: has?.bytes ?? 0, space: has?.space ?? 0, seconds: has?.seconds ?? 0 };
+		pending.set(id, { ...own, ...(covered && tested && !own.packages.length ? { onBase: true } : {}), packages: has ? own.packages : [], layer: null, packs: [], bytes: has?.bytes ?? 0, space: has?.space ?? 0, seconds: has?.seconds ?? 0 });
+	}
+	// A dependency can follow its feature in the source file.
+	while (pending.size) {
+		const before = pending.size;
+		for (const [id, feature] of pending) {
+			if (!feature.needs.every((need) => Object.hasOwn(out, need))) continue;
+			out[id] = feature;
+			pending.delete(id);
+		}
+		if (pending.size === before) break;
 	}
 	return out;
 }

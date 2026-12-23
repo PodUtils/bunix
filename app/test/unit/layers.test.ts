@@ -201,3 +201,20 @@ test("a feature tested on the base can run without a layer or a package", async 
 	const { requiredLayers } = await import("../../systems/layers.ts");
 	assert.deepEqual(requiredLayers(system, ["builtin", "extra"]), ["extra"]);
 });
+
+test("a tried selection keeps every feature when its dependency is listed last", async () => {
+	const { featuresOf } = await import("../../systems.ts");
+	const feature = { group: "daily" as const, needs: [], packages: [], check: ["/bin/true"] };
+	const features = {
+		office: { ...feature, needs: ["desktop"] },
+		missing: { ...feature, needs: ["absent"] },
+		cycle: { ...feature, needs: ["cycle"] },
+		desktop: feature,
+	};
+	const pkg = { id: "test", root: { sha256: digest(1), size: 1024, id: "test" }, tried: null, features };
+	const selection = { features: ["desktop", "office"], layers: [digest(2)], golden: null };
+	for (const trial of [false, true]) {
+		const published = featuresOf(pkg, [selection], trial);
+		assert.deepEqual(Object.keys(published).sort(), ["desktop", "office"]);
+	}
+});

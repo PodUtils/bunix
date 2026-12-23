@@ -84,8 +84,8 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 	let ending = false;
 	/** The guest stood not still before that. */
 	let forEnd = false;
-	/** All work of the last "save-now", and whether the page still wants it. */
-	let endSave: Promise<unknown> = Promise.resolve(), endWanted = {};
+	/** Identity of the current close or cancellation. */
+	let endWanted = {};
 	/** The check of the file and the end of the guest, when a release is on its way. */
 	let releasing: Promise<unknown> | null = null;
 	/** The save of the guest that stands still did not pass its check. */
@@ -161,7 +161,7 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 					Atomics.notify(m.done, 0);
 				};
 				const mine = endWanted = {};
-				return void (endSave = saving.then(async () => {
+				return void saving.then(async () => {
 					if (!vm || mine !== endWanted) return end(2);
 					// The guest ends, and its save is good. Or the save is damaged: then the page must not hear that it is there.
 					if (releasing) return await releasing.then(() => end(1), () => end(2));
@@ -171,17 +171,18 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 						await freeze({ page: m.page, quick: true });
 						forEnd = true;
 					} else if (refused) return end(2);
+					if (mine !== endWanted) return end(2);
 					// A parked guest does not wake while the page ends.
 					ending = vm.ending = true;
 					await vm.prove();
 					end(mine === endWanted && vm.frozen ? 1 : 2);
-				}).catch(() => end(2)));
+				}).catch(() => end(2));
 			}
 			// Only the stop for the end of the page: sleep and a hand-over have their own.
 			case "go-on": {
 				const mine = endWanted = {};
 				ending = false;
-				return void endSave.then(() => {
+				return void saving.then(() => {
 					// The page ends again, and the guest stands still for that.
 					if (mine !== endWanted) return;
 					ending = false;

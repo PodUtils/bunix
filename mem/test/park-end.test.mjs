@@ -79,6 +79,29 @@ for (const frozen of [false, true]) {
 	}
 }
 
+for (const held of [false, true]) {
+  test(`cancel while proof waits preserves the prior hold: ${held}`, async () => {
+    const vm = guest();
+    const proof = Promise.withResolvers();
+    vm.frozen = held;
+    vm.freeze = async () => { vm.frozen = true; };
+    vm.prove = () => proof.promise;
+    await withWorker(vm, async send => {
+      const done = doneWord();
+      send({ t: "save-now", done, page: { text: "", seen: 0 } });
+      await nextTurn();
+      assert.equal(vm.ending, true);
+      send({ t: "go-on" });
+      await nextTurn();
+      assert.equal(vm.ending, false);
+      assert.equal(vm.frozen, held);
+      proof.resolve();
+      await nextTurn();
+      assert.equal(Atomics.load(done, 0), 2);
+    });
+  });
+}
+
 test("a rejected held save cannot satisfy a late save-now", async () => {
   const vm = guest();
   vm.frozen = true;

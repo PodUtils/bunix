@@ -10,7 +10,7 @@ import { Claim } from "./claim.ts";
 import type { Head, SaveOrder } from "./envelope.ts";
 import { newId } from "../../disk/src/machine.ts";
 import { diskRef, lockName } from "./machines.ts";
-import { part, type Release } from "./release.ts";
+import { part } from "./release.ts";
 import { getNote, onFiles, saveFile, setNote } from "./store.ts";
 import { ask, dialog, dropNotice, el, notice, pickFile, show } from "./ui.ts";
 import { noRelayText, say, size, words } from "./words.ts";
@@ -42,32 +42,12 @@ export class Menu {
 		el("m-off").onclick = () => void this.do("off");
 		el("m-more").onclick = () => this.#more();
 		el("s-net").onclick = () => void this.do("relay");
-		el("open-saved").onclick = () => void this.do("open");
 		el("problem-save").onclick = () => void this.do("save");
 		el("problem-erase").onclick = () => void this.do("erase");
 		for (const b of document.querySelectorAll<HTMLElement>("[data-do]")) b.onclick = () => {
 			el<HTMLDialogElement>("d-more").close();
 			void this.do(b.dataset.do as Do);
 		};
-	}
-
-	/** The system that the user picked for a new machine. Null: the usual one. */
-	system: string | null = null;
-
-	/** Show the systems of a release, and what a first start of the picked one gets. One system needs no list. */
-	systems(r: Release): void {
-		const pick = el<HTMLSelectElement>("system"), all = Object.entries(r.systems);
-		pick.replaceChildren(...all.map(([id, s]) => new Option(s.title, id, false, id === r.system)));
-		el("systems").hidden = all.length < 2;
-		const tell = () => {
-			const s = r.systems[pick.value]!;
-			this.system = pick.value;
-			el("title").textContent = s.title;
-			el("need").textContent = size(s.firstBytes);
-			el("rest").textContent = size(part(r, s.image).bytes);
-		};
-		pick.onchange = tell;
-		tell();
 	}
 
 	setInstall(e: InstallPrompt | null): void {
@@ -159,7 +139,7 @@ export class Menu {
 		const { app } = this, file = await pickFile();
 		if (!file) return;
 		const { session: old, record: oldRecord, claim: oldClaim } = app;
-		const tell = (text: string, end = false) => (old ? notice("open", text, [], end ? undefined : "") : el("warnings").replaceChildren(document.createTextNode(text)));
+		const tell = (text: string, end = false) => notice("open", text, [], end ? undefined : "");
 		const failed = (e: unknown) => {
 			const f = faultOf(e);
 			app.note(`open: ${f.code}: ${f.detail}`);
@@ -194,7 +174,7 @@ export class Menu {
 		await old?.leave();
 		await app.show({ id, claim, title: words.opens, then: async () => {
 			oldClaim?.release();
-			if (oldRecord) await this.#remove(oldRecord.id);
+			if (oldRecord) await this.app.removeMachine(oldRecord.id);
 		} });
 	}
 
@@ -206,22 +186,10 @@ export class Menu {
 		app.screen?.clear();
 		dropNotice();
 		app.steps.begin(words.erased, "unknown");
-		await this.#remove(id);
+		await this.app.removeMachine(id);
 		app.claim?.release();
-		app.record = null;
-		await app.first();
-	}
-
-	/** A worker that just ended gives its files back some time later, and until then the browser does not delete them. */
-	async #remove(id: string): Promise<void> {
-		for (let i = 0; ; i++) {
-			try {
-				return await this.app.machines.remove(id);
-			} catch (e) {
-				if (i > 100) throw e;
-				await new Promise((r) => setTimeout(r, 100));
-			}
-		}
+		// Setup asks what the next one shall be.
+		location.reload();
 	}
 
 	async _relay(): Promise<void> {

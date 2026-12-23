@@ -18,7 +18,7 @@ import { execFileSync } from "node:child_process";
 import { PROTOCOL } from "../mem/src/protocol.ts";
 import { contentPath, parseRelease, pieceName, type Digest, type Need, type Part, type Release, type Role, type System } from "./src/release.ts";
 import type { Site } from "./src/site.ts";
-import { packages } from "./systems.ts";
+import { packages, type FeatureResults, type Package } from "./systems.ts";
 
 const env = (k: string) => process.env[k] ?? (() => { throw new Error(`set ${k}`); })();
 const here = import.meta.dirname, work = env("WORK"), out = env("OUT");
@@ -120,6 +120,22 @@ if (process.env.DESKTOP) {
 	desktop = { ...d, part: several("desktop", "demand", dir, readdirSync(dir).filter((f) => statSync(join(dir, f)).isFile()).sort()) };
 }
 
+/**
+ * What setup offers with a system: the features that the build has installed,
+ * started and checked with this very image (make-features.ts). FEATURES=all
+ * is for that build itself, which needs them before their numbers are there.
+ */
+function featuresOf(p: Package): System["features"] {
+	const file = join(work, "features", `${p.id}.json`), found = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) as FeatureResults : null, good = found?.image === p.root.sha256 ? found.features : {};
+	if (found && found.image !== p.root.sha256) console.log(`pack: the features of ${p.id} were checked with another image. They are left out.`);
+	const none = { bytes: 0, space: 0, seconds: 0 }, out: NonNullable<System["features"]> = {};
+	for (const [id, f] of Object.entries(p.features)) {
+		const has = good[id] && JSON.stringify(good[id].packages) === JSON.stringify(f.packages) ? good[id] : process.env.FEATURES === "all" ? none : null;
+		if (has && f.needs.every((n) => out[n])) out[id] = { ...f, layer: null, packs: [], bytes: has.bytes, space: has.space, seconds: has.seconds };
+	}
+	return out;
+}
+
 const systems: Release["systems"] = {}, all = packages();
 for (const p of all) {
 	const kernelBytes = readFileSync(p.kernel), kernel = one("kernel", "prompt", "unkernel.wasm", kernelBytes), about = kernelPackAbi(kernelBytes), packAbi = about ? packAbiId(about) : "none";
@@ -139,7 +155,7 @@ for (const p of all) {
 	}
 	const packs = about ? await packsOf(p.id, packAbi) : [];
 	systems[p.id] = {
-		...p.system, kernel, variant, image, golden, packs, runtime, protocol: PROTOCOL, restoreAbi, packAbi, desktop, memoryMiB, diskGiB,
+		...p.system, kernel, variant, image, golden, packs, runtime, protocol: PROTOCOL, restoreAbi, packAbi, desktop, memoryMiB, diskGiB, features: featuresOf(p),
 		firstBytes: scriptBytes + parts[kernel]!.bytes + parts[runtime]!.bytes + (golden ? parts[golden]!.bytes : 0) + needs,
 	};
 }

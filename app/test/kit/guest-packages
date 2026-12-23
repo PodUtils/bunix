@@ -1,0 +1,140 @@
+#!/bin/sh
+# SPDX-License-Identifier: 0BSD
+# The packages of a machine, for the host (systems with apt). The program
+# `guest` calls it, so the host knows one path only.
+#
+#   guest-packages install NAME...   install packages, or finish what a cut left
+#   guest-packages remove NAME...    remove them, and what only they needed
+#   guest-packages check             the home can be written, and all packages are whole
+#   guest-packages try COMMAND...    run a program as the user of the console: does it start?
+#
+# The output has lines of JSON. While it works: {"at":40,"of":100,"what":"python3"}.
+# The last line is the result:
+#   {"op":"install","ok":true,"ms":9120,"faults":[],"packages":["python3=3.13.5-1"]}
+# The code of a fault says what the host can do: "network" (try again later),
+# "full" (the disk has no room), "name" (there is no such package), "exit".
+# What apt and dpkg say goes to the error output, line by line.
+# Exit codes: 0 done, 1 a fault, 64 usage.
+set -u
+
+op=${1:-}
+[ $# = 0 ] || shift
+usage() {
+	echo "usage: guest-packages install NAME...|remove NAME...|check|try COMMAND..." >&2
+	exit 64
+}
+begin=$(date +%s%3N)
+mkdir -p /run/podos
+log=/run/podos/packages.log
+faults='' more=''
+export DEBIAN_FRONTEND=noninteractive DEBCONF_NONINTERACTIVE_SEEN=true LC_ALL=C APT_LISTCHANGES_FRONTEND=none
+
+fault() {
+	faults="$faults${faults:+,}{\"step\":\"$1\",\"code\":\"$2\",\"exit\":$3}"
+}
+result() {
+	ok=true rc=0
+	[ -z "$faults" ] || ok=false rc=1
+	printf '{"op":"%s","ok":%s,"ms":%d,"faults":[%s]%s}\n' "$op" $ok $(($(date +%s%3N) - begin)) "$faults" "$more"
+	exit $rc
+}
+names() {
+	[ $# -gt 0 ] || usage
+	for n; do case $n in '' | -* | *[!A-Za-z0-9.+:_@/-]*) usage ;; esac; done
+}
+
+# Run a package tool. Its words go to the error output and to $log. With
+# "apt" its progress becomes our lines: the download is the first 40 of 100.
+run() {
+	kind=$1
+	shift
+	: >$log
+	rm -f $log.fifo
+	mkfifo $log.fifo
+	tee $log <$log.fifo >&2 &
+	words=$!
+	if [ "$kind" = apt ]; then
+		{
+			"$@" -o APT::Status-Fd=3 -o Dpkg::Progress-Fancy=0 -o Dpkg::Use-Pty=0 -o DPkg::Lock::Timeout=300 3>&1 >$log.fifo 2>&1
+			echo "end:$?"
+		} | progress
+		rc=$?
+	else
+		"$@" >$log.fifo 2>&1
+		rc=$?
+	fi
+	# All words are in $log now, for why().
+	wait $words
+	return $rc
+}
+
+# The lines of apt (KIND:PACKAGE:PERCENT:TEXT) as ours. It ends with the exit code of apt.
+progress() {
+	last=
+	while IFS=: read -r what name part _; do
+		case $what in
+		end) return "$name" ;;
+		dlstatus) at=$((${part%%.*} * 40 / 100)) name= ;;
+		pmstatus) at=$((40 + ${part%%.*} * 60 / 100)) ;;
+		*) continue ;;
+		esac
+		case $name in *[!A-Za-z0-9.+:_@/-]*) name= ;; esac
+		[ "$at $name" = "$last" ] || printf '{"at":%d,"of":100,"what":"%s"}\n' $at "$name"
+		last="$at $name"
+	done
+	return 1
+}
+
+# What a failed run means for the host.
+why() {
+	if grep -qi 'no space left\|enough free space' $log; then echo full
+	elif grep -qi 'unable to locate package\|no installation candidate\|has no installation' $log; then echo name
+	elif grep -qi 'could not resolve\|temporary failure\|could not connect\|cannot initiate the connection\|connection timed out\|connection failed\|connection reset\|unable to connect\|unable to fetch\|failed to fetch\|error reading from server' $log; then echo network
+	else echo exit; fi
+}
+
+case $op in
+install)
+	names "$@"
+	# A cut can leave packages that are unpacked and not set up. Without a cut this does nothing.
+	if [ -n "$(dpkg --audit 2>/dev/null)" ] || [ -n "$(ls /var/lib/dpkg/updates 2>/dev/null)" ]; then
+		run plain dpkg --configure -a || run apt apt-get -y -f install || { rc=$?; fault repair "$(why)" $rc; result; }
+	fi
+	if ! run apt apt-get -y --no-install-recommends install "$@"; then
+		# The lists of the image can be older than the archive.
+		code=$(why)
+		case $code in
+		full) fault install full 1; result ;;
+		esac
+		if run plain apt-get update; then
+			run apt apt-get -y --no-install-recommends install "$@" || fault install "$(why)" 1
+		else
+			fault update "$(why)" 1
+		fi
+		[ -z "$faults" ] || result
+	fi
+	apt-get clean
+	list=
+	for p in $(dpkg-query -W -f '${Package}=${Version} ' "$@" 2>/dev/null); do list="$list${list:+,}\"$p\""; done
+	more=",\"packages\":[$list]"
+	sync
+	;;
+remove)
+	names "$@"
+	run apt apt-get -y --auto-remove purge "$@" || fault remove "$(why)" 1
+	sync
+	;;
+check)
+	[ -z "$(dpkg --audit 2>&1)" ] || fault audit exit 1
+	run plain apt-get check || fault depends exit $?
+	user=$(id -nu @UID@)
+	runuser -u "$user" -- sh -c 'cd && f=$(mktemp ./.setup-XXXXXX) && echo good >"$f" && [ "$(cat "$f")" = good ] && rm "$f"' || fault home exit $?
+	;;
+try)
+	[ $# -gt 0 ] || usage
+	user=$(id -nu @UID@)
+	timeout -k 5 120 runuser -u "$user" -- env HOME="$(getent passwd "$user" | cut -d: -f6)" XDG_RUNTIME_DIR=/run/user/@UID@ "$@" >&2 </dev/null || fault try exit $?
+	;;
+*) usage ;;
+esac
+result

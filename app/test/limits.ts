@@ -53,8 +53,8 @@ await main({
 
 		// The same page in a browser that is right has no problem: the check can fail and can pass.
 		t = await x.tab(EDGE);
-		await t.waitView("front");
-		await t.p.click("#start");
+		await t.waitView("setup");
+		await t.p.evaluate("void bunix.first()");
 		await t.waitRunning();
 		await t.must("echo mine >/home/user/m; sync");
 		await t.p.close();

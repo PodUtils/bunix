@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: 0BSD
+// The frame around each page of setup: the list of steps at the side, the
+// page, and its buttons at the bottom. Between them is one empty element, the
+// stage. The look of the page draws its scene there, and it stays the same
+// element from the first page to the last.
+
+import type { Release } from "../release.ts";
+import { scene } from "../scene.ts";
+import { h } from "./dom.ts";
+import { text } from "./words.ts";
+
+export const PAGES = ["welcome", "system", "use", "features", "pc", "summary", "progress", "ready"] as const;
+export type Page = (typeof PAGES)[number];
+
+export interface View {
+	title: string;
+	lead?: string;
+	body: Node[];
+	main?: { text: string; run: () => void };
+	/** Buttons at the other side. */
+	side?: Node[];
+}
+
+export const plain = (name: string, onclick: () => void, id?: string): HTMLButtonElement => h("button", { className: "plain", onclick, id }, name);
+
+/** The pages of this release: a question with one answer is not asked. */
+export function pagesOf(r: Release, system: string): Page[] {
+	const all = r.systems[system]!.features ?? {};
+	return PAGES.filter((p) => p !== "ready" && !(
+		p === "system" && Object.keys(r.systems).length < 2 || p === "use" && !all.desktop || p === "features" && !Object.keys(all).some((id) => id !== "desktop")
+	));
+}
+
+/** The three places of the frame, made once. */
+function slots(root: HTMLElement): { rail: HTMLElement; main: HTMLElement } {
+	if (!root.querySelector(":scope > .stage")) root.replaceChildren(
+		h("nav", { className: "setup-rail", "aria-label": text.railLabel }), h("div", { className: "stage", "aria-hidden": "true" }), h("div", { className: "setup-main" }),
+	);
+	return { rail: root.querySelector(":scope > .setup-rail")!, main: root.querySelector(":scope > .setup-main")! };
+}
+
+/** All steps, as in an installer: where the user is, and what comes. */
+function steps(all: Page[], at: number): Node[] {
+	return [
+		h("p", { className: "setup-brand" }, "bunix"),
+		h("ol", {}, all.map((p, i) => h("li", { "data-s": i < at ? "done" : i === at ? "now" : "next", "aria-current": i === at && "step" }, text.pages[p]))),
+	];
+}
+
+/** Put a page into `root`. The page "ready" is after the last step. */
+export function drawFrame(root: HTMLElement, all: Page[], page: Page, v: View): void {
+	const at = page === "ready" ? all.length : all.indexOf(page);
+	root.dataset.page = page;
+	scene.tell({ page });
+	const { rail, main } = slots(root);
+	rail.replaceChildren(...steps(all, at));
+	main.replaceChildren(
+		h("div", { className: "setup-page" },
+			at < all.length && h("p", { className: "setup-count" }, text.stepOf(at + 1, all.length)),
+			h("h1", { id: "setup-title", tabindex: -1 }, v.title),
+			v.lead && h("p", { className: "lead" }, v.lead),
+			...v.body,
+		),
+		(v.main || v.side) && h("div", { className: "setup-nav" }, v.side ?? [], h("span", { className: "space" }), v.main && h("button", { className: "main", id: "setup-next", onclick: v.main.run }, v.main.text)) || "",
+	);
+}

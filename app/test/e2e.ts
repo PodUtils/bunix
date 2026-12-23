@@ -252,8 +252,8 @@ await main({
 			await x.b.close();
 			await x.browser();
 			t = await x.tab();
-			await wait(async () => ["front", "machine", "problem"].includes(await t.view()), "the page after the cut", 90_000);
-			if (await t.view() === "front") await t.p.click("#start");
+			await wait(async () => ["setup", "machine", "problem"].includes(await t.view()), "the page after the cut", 90_000);
+			if (await t.view() === "setup") await t.p.evaluate("void bunix.first()");
 			r = await t.waitRunning();
 			await t.waitText(PROMPT);
 			x.eq(await t.must(RUNNING), "running", `systemd after a cut while ${what}`);
@@ -298,7 +298,7 @@ await main({
 		const all = readFileSync(small), big = readFileSync(file);
 		const open = async (tab: Tab, f: string) => {
 			const pick = tab.p.waitForEvent("filechooser", { timeout: 10_000 });
-			if (await tab.view() === "front") await tab.p.click("#open-saved");
+			if (await tab.view() === "setup") await tab.p.click("#setup-open");
 			else {
 				await tab.p.click("#m-more");
 				await tab.p.click("[data-do=open]");
@@ -335,7 +335,7 @@ await main({
 		(await import("node:fs")).rmSync(x.dir, { recursive: true, force: true });
 		await x.browser();
 		t = await x.tab(init);
-		await t.waitView("front");
+		await t.waitView("setup");
 		x.s.refuse = (path) => path.startsWith("/c/") && !path.endsWith("/release.json");
 		await open(t, small);
 		await wait(async () => /version of the system that this site does not have/.test(await t.p.textContent("#warnings") ?? ""), "the answer to a small file on a site without the system");

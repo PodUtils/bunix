@@ -1,0 +1,82 @@
+#!/bin/sh
+# SPDX-License-Identifier: 0BSD
+# The settings of a machine, for the host (systems with systemd). The program
+# `guest` calls it. Each option can be left out, and a second call changes
+# what it names. The result is one line of JSON, as that of `guest`.
+#
+#   guest-settings [--host NAME] [--name "FULL NAME"] [--zone Europe/Berlin]
+#                  [--language de_AT.UTF-8] [--keyboard LAYOUT[:VARIANT]]
+#
+# --host      the name in front of each command
+# --name      the full name of the user of the console, for display
+# --language  C.UTF-8 needs nothing. Another one is made here, which needs the
+#             package `locales`. Without it the language stays, and the fault
+#             has the step "language"
+# Exit codes: 0 done, 1 a fault, 64 usage.
+set -u
+begin=$(date +%s%3N)
+faults=
+fault() {
+	faults="$faults${faults:+,}{\"step\":\"$1\",\"code\":\"exit\",\"exit\":$2}"
+}
+usage() {
+	sed -n '/^#   guest-settings/,/^#  *\[--language/s/^# *//p' "$0" >&2
+	exit 64
+}
+user=$(id -nu @UID@)
+while [ $# -gt 0 ]; do
+	[ $# -ge 2 ] || usage
+	key=$1 value=$2
+	shift 2
+	case $key in
+	--host)
+		case $value in '' | -* | *- | *[!a-z0-9-]*) usage ;; esac
+		printf '%s\n' "$value" >/etc/hostname && printf '%s\n' "$value" >/proc/sys/kernel/hostname || fault host $?
+		# sudo and others look their own name up.
+		if grep -q '^127\.0\.1\.1' /etc/hosts; then
+			sed -i "s/^127\.0\.1\.1.*/127.0.1.1\t$value/" /etc/hosts
+		else
+			printf '127.0.1.1\t%s\n' "$value" >>/etc/hosts
+		fi || fault hosts $?
+		;;
+	--name)
+		case $value in *[:,]*) usage ;; esac
+		usermod -c "$value" "$user" || fault name $?
+		;;
+	--zone)
+		case $value in '' | /* | *..* | *[!A-Za-z0-9/_+-]*) usage ;; esac
+		if [ -f "/usr/share/zoneinfo/$value" ]; then
+			ln -sfn "/usr/share/zoneinfo/$value" /etc/localtime && printf '%s\n' "$value" >/etc/timezone || fault zone $?
+		else
+			fault zone 2
+		fi
+		;;
+	--keyboard)
+		case $value in '' | *[!a-z0-9:_-]*) usage ;; esac
+		variant=
+		case $value in *:*) variant=${value#*:} ;; esac
+		printf 'XKBMODEL="pc105"\nXKBLAYOUT="%s"\nXKBVARIANT="%s"\nXKBOPTIONS=""\nBACKSPACE="guess"\n' "${value%%:*}" "$variant" >/etc/default/keyboard || fault keyboard $?
+		;;
+	--language)
+		case $value in '' | *[!A-Za-z0-9_.@-]*) usage ;; esac
+		if [ "$value" != C.UTF-8 ] && ! locale -a 2>/dev/null | grep -qix "$(printf %s "$value" | sed 's/UTF-8/utf8/')"; then
+			# A language with no country of its own in the list: the first one of that language.
+			line=$(grep "^$value " /usr/share/i18n/SUPPORTED 2>/dev/null || grep "^${value%%_*}_.*\.UTF-8 " /usr/share/i18n/SUPPORTED 2>/dev/null | head -n 1)
+			if [ -z "$line" ] || ! command -v locale-gen >/dev/null; then
+				fault language 2
+				continue
+			fi
+			value=${line%% *}
+			printf '%s\n' "$line" >/etc/locale.gen && locale-gen >&2 || { fault language $?; continue; }
+		fi
+		printf 'LANG=%s\n' "$value" >/etc/default/locale || fault language $?
+		[ ! -e /etc/locale.conf ] || [ -L /etc/locale.conf ] || printf 'LANG=%s\n' "$value" >/etc/locale.conf
+		;;
+	*) usage ;;
+	esac
+done
+sync
+ok=true rc=0
+[ -z "$faults" ] || ok=false rc=1
+printf '{"op":"settings","ok":%s,"ms":%d,"faults":[%s]}\n' $ok $(($(date +%s%3N) - begin)) "$faults"
+exit $rc

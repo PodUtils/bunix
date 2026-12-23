@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<meta name="description" content="A complete Debian Linux that runs in this browser tab. No install, no account.">
+<meta name="description" content="A complete Linux computer that runs in this browser. Nothing is installed on the PC, and there is no account.">
 <title>bunix: Linux in this tab</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
@@ -14,19 +14,7 @@
 </head>
 <body data-view="wait">
 <main>
-	<section id="front" class="card">
-		<h1>Linux in this tab</h1>
-		<p class="lead"><span id="title">Debian</span>, complete. It runs in the browser and changes nothing else on this PC.</p>
-		<p class="test">This is a test version of bunix. A later version may not open the Linux that you make here. Save to a file what you want to keep.</p>
-		<ul class="facts">
-			<li>The first start gets about <b id="need">40 MB</b>, and <b id="rest">200 MB</b> more while you work. When all of it is here, Linux also starts without internet.</li>
-			<li>Your files stay on this PC, in this browser. Close the tab at any time and come back later.</li>
-			<li id="first-net"></li>
-		</ul>
-		<p id="systems" hidden><label for="system">System</label> <select id="system"></select></p>
-		<p class="row"><button id="start" class="main">Start Linux</button> <button id="open-saved" class="plain">Open a saved Linux</button></p>
-		<ul id="warnings" class="warnings"></ul>
-	</section>
+	<section id="setup" aria-label="Setup"></section>
 
 	<section id="steps" class="card" aria-live="polite">
 		<h1 id="steps-title">Linux starts</h1>

@@ -9,6 +9,7 @@ import type { NetReport, Way } from "./net-worker.ts";
 import type { Step } from "./session.ts";
 
 export const size = (n: number): string => {
+	if (n >= 10e9) return `${Math.round(n / 1e9)} GB`;
 	if (n >= 1e9) return `${(n / 1e9).toFixed(1)} GB`;
 	if (n >= 10e6 || n === 0) return `${Math.round(n / 1e6)} MB`;
 	return n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`;

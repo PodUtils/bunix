@@ -194,7 +194,7 @@ export class Session extends EventTarget {
 		const { o, record: r, release, system: p } = this, image = part(release, p.image);
 		const usual = this.memoryMiB === p.memoryMiB && !o.cold, can = (a: Ability) => p.abilities.includes(a);
 		const extra: Extra = {
-			machine: r.id, fresh: this.#fresh, diskBytes: p.diskGiB * 2 ** 30, image,
+			machine: r.id, fresh: this.#fresh, diskBytes: (r.diskGiB ?? p.diskGiB) * 2 ** 30, image,
 			golden: usual && p.golden ? part(release, p.golden) : null, places: o.content.places, ...o.extra,
 		};
 		return {
@@ -216,6 +216,7 @@ export class Session extends EventTarget {
 		// The first start of a copy has more important things to load.
 		const golden = this.#fresh && p.golden && !o.cold, now = golden ? null : this.#packs(p);
 		const [module, codec] = await Promise.all([o.content.wasm(part(release, p.kernel)), o.content.bytes(part(release, p.runtime), "codec.wasm")]);
+		if (this.state === "gone") throw new CodedError("state", "the session has ended");
 		this.#emit("step", "disk");
 		let mine: Machine | null = null;
 		this.#opening = true;

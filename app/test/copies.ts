@@ -14,10 +14,10 @@ for (let i = 1; i <= count; i++) {
 	const dir = profile("copies"), s = await new TestSite().start(), b = await Chrome.launch(dir);
 	try {
 		const t = await Tab.open(b, s);
-		await t.waitView("front");
+		await t.waitView("setup");
 		await t.p.evaluate(`(() => { const s = document.getElementById("system"); s.value = ${JSON.stringify(p.id)}; s.onchange(); })()`);
 		const t0 = Date.now();
-		await t.p.click("#start");
+		await t.p.evaluate("void bunix.first()");
 		const r = await t.waitRunning();
 		await t.waitText(/[$#%] ?$/);
 		ms.push(Date.now() - t0);

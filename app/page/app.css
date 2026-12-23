@@ -32,7 +32,7 @@ button.danger { color: var(--bad); }
 select { font: inherit; color: inherit; background: var(--ground); border: 1px solid var(--line); border-radius: 6px; padding: .4rem .5rem; }
 input[type=text] { width: 100%; font: inherit; font-family: var(--mono); color: inherit; background: var(--ground); border: 1px solid var(--line); border-radius: 6px; padding: .5rem .6rem; margin-top: .25rem; }
 
-body[data-view=front] #front, body[data-view=steps] #steps, body[data-view=problem] #problem, body[data-view=other] #other, body[data-view=off] #off { display: block; }
+body[data-view=steps] #steps, body[data-view=problem] #problem, body[data-view=other] #other, body[data-view=off] #off { display: block; }
 body[data-view=machine] #machine { display: grid; min-width: 0; min-height: 0; position: relative; }
 body:not([data-view=machine]) #bar { display: none; }
 

@@ -4,7 +4,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
-import type { DiskRole, GuestAgent, System } from "./src/release.ts";
+import type { DiskRole, Feature, GuestAgent, System } from "./src/release.ts";
 
 /** The description that the image build writes (podos-machine-1). */
 interface Description {
@@ -17,15 +17,25 @@ interface Description {
 	agent: GuestAgent;
 }
 
+/** features.json of a system: what a feature is. Its sizes and its time come from the build. */
+export type FeatureSource = Omit<Feature, "layer" | "packs" | "bytes" | "space" | "seconds">;
+/** What make-features.ts found, for one image: WORK/features/ID.json. */
+export interface FeatureResults {
+	image: string;
+	features: Record<string, Pick<Feature, "packages" | "bytes" | "space" | "seconds">>;
+}
+
 export interface Package {
 	id: string;
 	image: string;
 	kernel: string;
 	/** The SHA-256 and the size that the description names. */
 	root: Description["root"];
+	/** What setup can offer with it, before the build has tried it (make-features.ts). */
+	features: Record<string, FeatureSource>;
 	/** Scripts that only the build of the golden machine uses. */
 	build: { after?: string; copy?: string; cached?: string; warm?: string };
-	system: Pick<System, "title" | "family" | "guest" | "disks" | "abilities" | "cpus" | "memoryMiB" | "diskGiB" | "cmdline" | "agent">;
+	system: Pick<System, "title" | "version" | "family" | "guest" | "disks" | "abilities" | "cpus" | "memoryMiB" | "diskGiB" | "cmdline" | "agent">;
 }
 
 /** The page attaches these disks, in this order. */
@@ -45,7 +55,7 @@ export function packages(): Package[] {
 		for (const op of ["ready", "serve", "stop"]) if (!(op in d.agent.limits)) throw new Error(`${about}: the guest program has no operation ${op}`);
 		for (const r of DISKS) if (!d.disks[r]) throw new Error(`${about}: the image has no disk ${r}`);
 		return {
-			id, image: imageFile, kernel: kernelFile, root: d.root,
+			id, image: imageFile, kernel: kernelFile, root: d.root, features: JSON.parse(script("features.json") ?? "{}") as Package["features"],
 			system: { ...own, guest, disks: DISKS, cmdline: d.cmdline, agent: d.agent },
 			build: { after: script("build/after.sh"), copy: script("build/copy.sh"), cached: script("build/cached.sh"), warm: script("build/warm.sh") },
 		};

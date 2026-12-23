@@ -69,9 +69,8 @@ class Maker {
 		const b = await Chrome.launch(profile);
 		try {
 			const t = await Tab.open(b, this.s, `globalThis.bunixTest = ${JSON.stringify(hooks)}`);
-			await t.waitView("front");
-			await t.p.evaluate(`(() => { const s = document.getElementById("system"); s.value = ${JSON.stringify(this.p.id)}; s.onchange(); })()`);
-			await t.p.click("#start");
+			await t.waitView("setup");
+			await t.p.evaluate(`void bunix.first(${JSON.stringify(this.p.id)})`);
 			const r = await t.waitRunning(300_000).catch((e: Error) => {
 				// The guest could not make a copy its own.
 				throw /guest-refused|guest-silent/.test(e.message) ? new Refused(e.message) : e;

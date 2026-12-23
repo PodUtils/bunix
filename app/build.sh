@@ -57,8 +57,8 @@ step_page() {
 	rm -rf "$work/page"
 	mkdir -p "$work/page"
 	bundle "$work/page" "app=$here/src/main.ts" "vm-worker=$here/src/vm-worker.ts" "net-worker=$here/src/net-worker.ts" \
-		"files-worker=$here/src/files-worker.ts" "probe-worker=$here/src/probe.ts" "cpu-worker=$work/sdk/js/web/web-cpu-entry.ts"
-	cat "$NODE_PATH_DIR/@xterm/xterm/css/xterm.css" "$here/page/app.css" | "$esb" --loader=css --minify --legal-comments=inline >"$work/page/app.css"
+		"files-worker=$here/src/files-worker.ts" "load-worker=$here/src/setup/load-worker.ts" "probe-worker=$here/src/probe.ts" "cpu-worker=$work/sdk/js/web/web-cpu-entry.ts"
+	cat "$NODE_PATH_DIR/@xterm/xterm/css/xterm.css" "$here/page/app.css" "$here/page/setup.css" | "$esb" --loader=css --minify --legal-comments=inline >"$work/page/app.css"
 	cp "$work/codec.wasm" "$work/page/"
 	node "$here/pack.ts"
 }

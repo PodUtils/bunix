@@ -41,7 +41,7 @@ try {
 	await t.p.bringToFront();
 	await t.p.click("#again");
 	await t.p.waitForFunction("document.body?.dataset.view === 'front'", null, { timeout: 60_000 }).catch(() => {});
-	check(await t.view() === "front", "\"Try again\" goes on", await t.p.textContent("#problem"));
+	check(await t.view() === "setup", "\"Try again\" goes on", await t.p.textContent("#problem"));
 } finally {
 	await b.close();
 	await s.stop();

@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { afterEach, mock, test } from "node:test";
 import { wispBackend } from "unkernel";
-import { NetError, wisp, type Transport } from "../src/index.ts";
+import { NetError, uplinks, wisp, type Transport } from "../src/index.ts";
 import { Guest, ticks } from "./memory.ts";
 
 const CONNECT = 1, DATA = 2, CONTINUE = 3, CLOSE = 4;
@@ -23,6 +23,8 @@ class Socket {
 	/** Set it to refuse new sockets, or to leave the questions of a probe with no answer. */
 	static away = false;
 	static mute = false;
+	/** Set it for a server that never answers a new socket. */
+	static frozen = false;
 	opened: Promise<{ readable: ReadableStream; writable: WritableStream }>;
 	closed: Promise<unknown>;
 	hosts = new Map<number, string>();
@@ -32,8 +34,13 @@ class Socket {
 	#out: ReadableStreamDefaultController<ArrayBuffer> | null = null;
 	#pull: (() => void) | null = null;
 
-	constructor() {
+	constructor(_url?: string, options?: { signal?: AbortSignal }) {
 		this.closed = new Promise<void>((r) => { this.#over = r; });
+		if (Socket.frozen) {
+			this.opened = new Promise((_, reject) => options?.signal?.addEventListener("abort", () => reject(new Error("AbortError"))));
+			this.opened.catch(() => {});
+			return;
+		}
 		if (Socket.away) {
 			this.opened = Promise.reject(new Error("refused"));
 			this.opened.catch(() => {});
@@ -93,7 +100,7 @@ function transport(lanes?: number, lines: string[] = []): Transport {
 afterEach(() => {
 	for (const t of open.splice(0)) t.close();
 	Socket.all = [];
-	Socket.away = Socket.mute = false;
+	Socket.away = Socket.mute = Socket.frozen = false;
 	mock.timers.reset();
 });
 
@@ -216,4 +223,26 @@ test("after a sleep, a socket that gives no answer closes, and one that answers 
 	mock.timers.reset();
 	await guest.until(() => guest.log.length === 2);
 	assert.equal((guest.error as NetError).code, "ECONNRESET");
+});
+
+test("datagrams go out through the ways of the page", async () => {
+	const sent: string[] = [];
+	const client = (s: string | readonly string[]) => ({ ...wispBackend(s as string), udp: () => ({ send: (b: Uint8Array) => { sent.push(Buffer.from(b).toString()); }, close() {} }) });
+	const own = wisp({ client: client as never, servers: "ws://wisp.example/", resolve: async () => ({ addresses: [], ttl: 1 }) });
+	open.push(own);
+	const channel = uplinks([{ name: "own", transport: own }]).open({ proto: "udp", host: "192.0.2.1", port: 53 }, 0, { opened() {}, data() {}, sent() {}, ended() {}, closed() {} });
+	channel.send(Buffer.from("question"));
+	await ticks(5);
+	assert.deepEqual(sent, ["question"]);
+});
+
+test("a server that takes the socket and says nothing: the connection ends in time", async () => {
+	mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+	Socket.frozen = true;
+	const { guest } = connect(transport(), "192.0.2.1", 1000);
+	for (let i = 0; i < 40; i++) {
+		mock.timers.tick(1000);
+		for (let k = 0; k < 20; k++) await Promise.resolve();
+	}
+	assert.equal((guest.error as NetError | null)?.code, "EHOSTUNREACH");
 });

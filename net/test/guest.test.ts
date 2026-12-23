@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { guestNet } from "../src/guest.ts";
+import { uplinks } from "../src/uplinks.ts";
 import { Budget, LEAST, RecvWindow } from "../src/window.ts";
 import { NetError } from "../src/transport.ts";
 import { Guest, Memory, ticks } from "./memory.ts";
@@ -192,4 +193,25 @@ test("the state of the link goes to the log", () => {
 	memory.onLink!({ state: "up", rttMs: 0 });
 	assert.equal(lines.length, 2);
 	net.close();
+});
+
+test("a rule with a name and a port holds for the connections of the guest", async () => {
+	const ways = { a: new Memory(), b: new Memory() };
+	const rules = [{ host: "git.example", port: 443, via: "b" }, { host: "ads.example", port: 443, via: "reject" }];
+	for (const way of Object.values(ways)) for (const n of ["git.example", "www.example", "ads.example"]) way.names[`${n}/4`] = { addresses: ["192.0.2.80"], ttl: 60 };
+	const net = guestNet(uplinks([{ name: "a", transport: ways.a }, { name: "b", transport: ways.b }], { rules: () => rules }), { eagerPorts: [] });
+	const go = async (name: string, port: number) => {
+		const guest = new Guest(), [host] = await net.lookup(name);
+		net.connect({ host: host!, port }, guest);
+		await ticks();
+		return guest;
+	};
+	// The three names have one address, as on shared hosting.
+	await go("git.example", 443);
+	assert.deepEqual(ways.b.far.map((f) => f.target.host), ["git.example"]);
+	await go("www.example", 443);
+	assert.deepEqual([ways.a.far.map((f) => f.target.host), ways.b.far.length], [["192.0.2.80"], 1]);
+	assert.equal(((await go("ads.example", 443)).error as NetError).code, "EACCES");
+	await go("ads.example", 80);
+	assert.equal(ways.a.far.length + ways.b.far.length, 3);
 });

@@ -11,7 +11,7 @@
 // four times as much.
 
 import { execFileSync } from "node:child_process";
-import { appendFileSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { constants, gzipSync } from "node:zlib";
 import type { GoldenHead } from "./src/golden.ts";
@@ -20,7 +20,8 @@ import { faults, GuestOps } from "./src/guest-ops.ts";
 import { canBeGolden, packages, type Package } from "./systems.ts";
 import { Tab, TestSite, type Report } from "./test/site.ts";
 
-const work = need("WORK");
+/** A golden machine is in TRIAL until a copy of it was good. Then it goes to the place where pack.ts finds it in each later build. */
+const work = need("WORK"), TRIAL = join(work, "golden-trial");
 process.env.TEST_WORK ??= work;
 
 /** This run gave no golden machine that is good enough. */
@@ -31,7 +32,7 @@ class Maker {
 	readonly dir: string;
 	constructor(p: Package) {
 		this.p = p;
-		this.dir = join(work, "golden", p.id);
+		this.dir = join(TRIAL, p.id);
 	}
 
 	readonly s = new TestSite({
@@ -150,7 +151,8 @@ class Maker {
 	}
 }
 
-const site = () => execFileSync(process.execPath, [join(import.meta.dirname, "pack.ts")], { stdio: "inherit" }), mb = (n: number) => `${(n / 1e6).toFixed(1)} MB`;
+const site = (env: NodeJS.ProcessEnv = { GOLDEN_TRIAL: TRIAL }) => execFileSync(process.execPath, [join(import.meta.dirname, "pack.ts")], { stdio: "inherit", env: { ...process.env, ...env } }), mb = (n: number) => `${(n / 1e6).toFixed(1)} MB`;
+rmSync(TRIAL, { recursive: true, force: true });
 for (const p of packages()) {
 	// A system that cannot give a copy a new identity boots cold.
 	if (!canBeGolden(p)) continue;
@@ -160,7 +162,12 @@ for (const p of packages()) {
 		await golden(new Maker(p));
 		break;
 	} catch (e) {
-		if (!(e instanceof Refused) || i === 5) throw e;
+		if (!(e instanceof Refused) || i === 5) {
+			// No later build takes this one.
+			rmSync(TRIAL, { recursive: true, force: true });
+			site({});
+			throw e;
+		}
 		console.log(`make-golden: run ${i} is refused: ${e.message.replace(/\s+/g, " ")}`);
 	}
 }
@@ -177,4 +184,7 @@ async function golden(m: Maker): Promise<void> {
 	const after = await m.trial(), j = join(m.dir, "golden.json");
 	writeFileSync(j, JSON.stringify({ ...JSON.parse(readFileSync(j, "utf8")), needs: after.bytes }));
 	console.log(`make-golden: now a start reads ${mb(after.bytes)} of the image`);
+	mkdirSync(join(work, "golden"), { recursive: true });
+	rmSync(join(work, "golden", m.p.id), { recursive: true, force: true });
+	renameSync(m.dir, join(work, "golden", m.p.id));
 }

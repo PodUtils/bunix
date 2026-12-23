@@ -80,6 +80,10 @@ to a mirror that lets a page read it (CORS), with no relay.
 
 * The machine stays with its image. The disk has the hash of the image in its
   superblock. A new image is for new machines.
+* `build.sh all` starts the content directory (`c/`) again. Give the site of
+  users another directory (deploy/ does this): their machines need the files
+  of older releases. A system comes only with an image and a kernel, and the
+  build does not make these (`UNKERNEL_WASM`, `IMAGE`).
 * A golden machine is a source for the first start only. It goes through the
   same rule as a saved machine: kernel, memory, CPUs, image, disk and
   generation must agree.

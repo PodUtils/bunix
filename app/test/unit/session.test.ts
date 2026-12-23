@@ -7,7 +7,7 @@ import { CodedError, type Code } from "../../../mem/src/codes.ts";
 import type { Machine, MachineOptions } from "../../../mem/src/machine.ts";
 import { Content } from "../../src/content.ts";
 import { Machines, type MachineRecord } from "../../src/machines.ts";
-import type { Release } from "../../src/release.ts";
+import { digestOf, onImage, type Release } from "../../src/release.ts";
 import { PROVE, Session, type SessionOptions } from "../../src/session.ts";
 import { asRoot, FakeHost, MemCaches, MemDir, release, settle, site, wasm } from "./fakes.ts";
 
@@ -105,6 +105,9 @@ async function world(o: { how?: How[]; newest?: Release; setup?: (m: FakeMachine
 	} };
 }
 
+/** The name of a new release for the machine of this world. */
+const nameOn = (next: Release, w: World) => digestOf(new TextEncoder().encode(JSON.stringify(onImage(next, w.one.release, "test"))));
+
 test("a pack that never arrives does not hold up the start, and one that does comes to the running machine", async () => {
 	let give: () => void = () => {};
 	const w = await world({ fetch: (get) => async (u, i) => {
@@ -130,7 +133,7 @@ test("a pack for another kernel is not even fetched", async () => {
 });
 
 test("a new kernel comes only at a clean end, and stays when the guest has answered", async () => {
-	const { release: next, name } = await release({ kernel: "kernel 2" }), w = await world({ newest: next });
+	const { release: next } = await release({ kernel: "kernel 2" }), w = await world({ newest: next }), name = await nameOn(next, w);
 	await w.s.start();
 	await settle();
 	assert.equal((await w.record()).release, w.one.name, "the start uses the release of the machine");
@@ -153,7 +156,7 @@ for (const [what, setup, code] of [
 	["ends with a fault", (m) => { m.ready = new Promise(() => {}); setTimeout(() => m.end("panic", 1), 5); }, "guest-fault"],
 	["ends during its start", (m) => queueMicrotask(() => m.end("panic", 1)), "guest-fault"],
 ] as [string, (m: FakeMachine) => void, string][]) test(`a new kernel that ${what} goes away, and is not tried again`, async () => {
-	const { release: next, name } = await release({ kernel: "kernel 2" }), w = await world({ newest: next, setup: (m, n) => { if (n === 2) setup(m); } });
+	const { release: next } = await release({ kernel: "kernel 2" }), w = await world({ newest: next, setup: (m, n) => { if (n === 2) setup(m); } }), name = await nameOn(next, w);
 	await w.s.start();
 	await settle();
 	w.made[0]!.end("halt", 2);

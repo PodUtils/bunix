@@ -25,6 +25,10 @@ const sw = globalThis as unknown as {
 const PREFIX = "bunix-page-", NAME = PREFIX + BUILD;
 const url = (path: string) => new URL(path, sw.registration.scope).href;
 const files = new Set(SHELL.map(url));
+/** What the site changes without a new build of the page, and how long the kept copy waits for the network (ms). */
+const FRESH = new Map([[url("config.json"), 1000], [url("releases.json"), 10_000]]);
+/** The parts of releases, whose hashes the page compared (content.ts). */
+const PARTS = "bunix-parts";
 
 /** The same answer with the headers that give the page its isolation. */
 function isolated(r: Response): Response {
@@ -36,7 +40,7 @@ function isolated(r: Response): Response {
 }
 
 /** What a file must be. Some hosts give a page of text for a file that is not there. */
-const KIND: [RegExp, RegExp][] = [[/\.js$/, /javascript/], [/\.css$/, /css/], [/\.json$/, /json/], [/\.wasm$/, /wasm/]];
+const KIND: [RegExp, RegExp][] = [[/\/$/, /html/], [/\.js$/, /javascript/], [/\.css$/, /css/], [/\.json$/, /json/], [/\.wasm$/, /wasm/]];
 
 async function install(): Promise<void> {
 	const c = await caches.open(NAME);
@@ -45,20 +49,23 @@ async function install(): Promise<void> {
 		const r = await fetch(u, { cache: "no-cache" }), type = r.headers.get("content-type") ?? "";
 		if (!r.ok || r.redirected || KIND.some(([name, is]) => name.test(u) && !is.test(type))) throw new Error(`${u}: HTTP ${r.status} ${type}`);
 		// In the middle of a deployment, the site can already be another build than this worker.
-		if (u === url("site.json") && (await r.clone().json() as { build?: string }).build !== BUILD) throw new Error("the site is another build now");
+		if ([url("site.json"), url("./")].includes(u) && !(await r.clone().text()).includes(BUILD)) throw new Error("the site is another build now");
 		await c.put(u, isolated(r));
 	}));
 	await c.put(url("installed-at"), new Response(String(Date.now())));
 }
 
-/** This cache and the one of the build before it: a tab can still be open with the old page. */
+/** Keep the caches of the last builds: a tab can still be open with an old page. The host keeps as many (deploy/). */
+const OLD_BUILDS = 2;
 async function dropOld(): Promise<void> {
 	const old: [string, number][] = [];
 	for (const k of await caches.keys()) if (k.startsWith(PREFIX) && k !== NAME) {
 		const at = await (await caches.open(k)).match(url("installed-at"));
 		old.push([k, at ? Number(await at.text()) : 0]);
 	}
-	for (const [k] of old.sort((a, b) => b[1] - a[1]).slice(1)) await caches.delete(k);
+	for (const [k] of old.sort((a, b) => b[1] - a[1]).slice(OLD_BUILDS)) await caches.delete(k);
+	// The first test versions kept scripts from saved files in this one.
+	await caches.delete("bunix-content");
 }
 
 /** A script of the page of another build that is still open. */
@@ -74,15 +81,17 @@ async function answer(e: Event2): Promise<Response> {
 	const u = new URL(e.request.url);
 	u.search = u.hash = "";
 	const c = await caches.open(NAME), hit = await c.match(e.request.mode === "navigate" ? url("./") : u.href);
-	if (u.href === url("config.json")) {
-		// The owner of the site changes it without a new build. Without internet, or after a second, the kept one is good.
+	const ms = FRESH.get(u.href);
+	if (ms !== undefined) {
 		const now = fetch(u.href, { cache: "no-cache" }).then(async (r) => {
-			if (!r.ok || !/json/.test(r.headers.get("content-type") ?? "")) throw new Error("no config");
-			await c.put(u.href, isolated(r.clone()));
+			if (!r.ok) throw new Error(`${u.href}: HTTP ${r.status}`);
+			// A page of text, or half of the file, does not take the place of the good copy.
+			JSON.parse(await r.clone().text());
+			await c.put(u.href, isolated(r.clone())).catch(() => {});
 			return isolated(r);
 		});
 		if (!hit) return now;
-		return Promise.race([now, new Promise<Response>((r) => setTimeout(r, 1000, hit))]).catch(() => hit);
+		return Promise.race([now, new Promise<Response>((r) => setTimeout(r, ms, hit))]).catch(() => hit);
 	}
 	if (hit) return hit;
 	return isolated(await fetch(e.request));
@@ -98,7 +107,7 @@ sw.addEventListener("message", (e) => { if (e.data === "take-over") void sw.skip
 const PAGE = /\/p\/[0-9a-f]+\/[^/]+$/;
 const RUNTIME = /\/c\/[0-9a-f]{64}\/[^/]+\.js$/;
 async function runtime(r: Request): Promise<Response> {
-	const hit = await (await caches.open("bunix-parts")).match(r.url);
+	const hit = await (await caches.open(PARTS)).match(r.url);
 	return hit ?? isolated(await fetch(r));
 }
 

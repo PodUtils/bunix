@@ -31,7 +31,9 @@ On Linux or macOS, use `python3 ./copy.py` in place of `py -3 .\copy.py`. Choose
 py -3 .\copy.py resume 'C:\Work\.bunix-copy-abcd'
 ```
 
-The helper checks the saved bytes against the source before continuing. A damaged prefix starts again from byte zero. A changed source requires a new copy unless the receiver already has the complete file with the original digest. If the connection broke after the last write, the helper can verify and publish the staged file without another data transfer. Success prints `Verified SHA-256` and the digest.
+The helper checks the saved bytes against the source before continuing. A damaged prefix starts again from byte zero. A changed source requires a new copy unless the receiver already has the complete file with the original digest. If the connection broke after the last write, the helper can verify and publish the staged file without another data transfer.
+
+For an upload, the helper flushes the file in Linux, publishes its name and flushes the containing directory before reporting success. If a flush fails, keep the transfer directory and use `resume`. For a download interrupted during cleanup, `resume` checks the published file's identity and digest. It leaves a replacement file alone. Success prints `Verified SHA-256` and the digest.
 
 Allow space for one copy on the destination filesystem. A download keeps its partial file beside the requested destination, in the private `.bunix-copy-…` directory. An upload keeps its partial file in the guest beside the requested destination and its transfer record in the PC's working directory. Keep both until `resume` succeeds. The record contains file names and the expected digest. The code is requested again for each invocation.
 
@@ -58,7 +60,7 @@ python3 -m http.server 8000 --bind 127.0.0.1
 
 The guest's `127.0.0.1` belongs to Linux in the tab. Typing `localhost:8000` into a Windows browser contacts Windows. Today `bunix-share web 8000` offers a public tunnel URL. Anyone who receives that URL can reach the service. Close it with `bunix-share off`.
 
-**Browser-only trial.** The SDK's `KernelHandle.fetch()` reaches guest loopback through the guest agent. The Chromium trial boots Debian, starts Python's HTTP server, opens a second window on one click and renders the guest's heading. The guest has no Ethernet device in this trial. Its sandboxed frame displays a single static response. Relative asset requests, script execution, forms, WebSockets, streaming applications and the bunix product button are outside the trial. [Browser trial](../net/bench/localhost.ts)
+**Browser-only trial.** The SDK's `KernelHandle.fetch()` reaches guest loopback through the guest agent. Chromium on Linux rendered a guest Python HTTP response in a second window. On Windows, one click in Edge rendered the guest heading in a sandboxed frame on the trial page. Both trials used a Debian guest without an Ethernet device. Each preview displayed one static response. Relative asset requests, scripts, forms, WebSockets, streaming applications and the product button still need integration tests. [Browser trial](../net/bench/localhost.ts)
 
 For the product button, the machine worker must accept a request for a user-selected port and call `KernelHandle.fetch()` on its running instance. Bind the preview to that machine and revoke it on replacement or close. Guest HTML must run outside the trusted application's origin so it cannot access saved machines. A separate preview origin and a service worker can route navigation and HTTP subresources through a limited message port. A service worker cannot bind a Windows TCP port or proxy a WebSocket upgrade through its fetch handler.
 

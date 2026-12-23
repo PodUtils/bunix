@@ -3,6 +3,7 @@
 // each page is pressed.   node test/setup.ts [CASE...]
 //
 //   quick     the recommended setup, from the first page to a Linux that works, and the next visit
+//   systems   each system of the build through all pages (SYSTEMS_ONLY="ubuntu alpine": these only), and its next visit
 //   choose    each page with its main button, and one small feature
 //   python    the same with a larger one
 //   kill      the browser is killed in each state, and the next visit goes on; kill-STATE: in this one only
@@ -120,6 +121,46 @@ async function choose(x: Bench, feature: string): Promise<void> {
 	await t.p.click(`#feature-${feature}`);
 	await press(x, t, ["features", "pc", "summary"]);
 	await works(x, t, [feature]);
+}
+
+/** Each system that the wizard offers, one after the other in one browser, so that the later ones stand beside the earlier. */
+async function systems(x: Bench): Promise<void> {
+	const all = x.s.release.systems, ids = (process.env.SYSTEMS_ONLY ?? Object.keys(all).join(" ")).split(" ");
+	let first = true;
+	for (const id of ids) {
+		const { title, version } = all[id]!;
+		let t = await x.tab();
+		if (!first) await t.p.goto(`${x.s.url}?new`);
+		first = false;
+		await until(t, "the first page", "document.getElementById('setup').dataset.page === 'welcome'", 60_000);
+		await t.p.click("#setup-own");
+		if (Object.keys(all).length > 1) await t.p.click(`#system-${id}`);
+		for (let p = ""; (p = await page(t)) !== "progress";) {
+			await t.p.click("#setup button.main");
+			await until(t, `a page after ${p}`, `document.getElementById('setup').dataset.page !== ${JSON.stringify(p)}`, 10_000);
+		}
+		await ready(x, t);
+		x.ok((await text(t)).includes(`bunix-${id}-${version}-terminal`), `the full name of ${id}`);
+		await t.p.click("#setup button.main");
+		await t.waitRunning();
+		const machine = await t.p.evaluate("bunix.record.id") as string;
+		x.eq(await t.must(". /etc/os-release; echo $ID"), id === "arch" ? "archarm" : id, "the system");
+		await t.must(`echo ${id} >/home/user/mine; sync`);
+		await leave(x, t);
+		await x.browser();
+		t = await x.tab();
+		await t.p.goto(`${x.s.url}?m=${machine}`);
+		const t0 = Date.now(), seen = await t.waitRunning();
+		x.note(`${title}: the next visit ${seen.how}, ${Date.now() - t0} ms`);
+		x.eq(await t.must("cat /home/user/mine"), id, "the file of the user");
+		await leave(x, t);
+		await x.browser();
+	}
+	const t = await x.tab();
+	if (ids.length > 1) {
+		await t.waitView("home");
+		x.eq(await t.p.evaluate("document.querySelectorAll('#home h2').length"), ids.length, "machines on the start page");
+	}
 }
 
 /** Close the tab as a user does. The page saves Linux then, and can ask the browser to wait: the user says yes. */
@@ -413,6 +454,7 @@ await main({
 	"check-time": { run: checkTime },
 	programs: { run: programs },
 	second: { run: second },
+	systems: { run: systems },
 	pictures: { run: pictures },
 	visits: { run: visits },
 	"visits-ack": { run: visitsAck },

@@ -54,8 +54,13 @@ const WAIT_MS = 20_000;
 const AVOID_MS = 30_000;
 /** The largest frame that each host takes is 256 KiB. */
 const FRAME = 64 * 1024;
-/** The guest ended its side: close when the target says nothing for this long. */
-const LINGER_MS = 15_000;
+/**
+ * The guest ended its side, and the target cannot know: the page closes when it
+ * says nothing for 15 s, or for 2 minutes after a part of an answer. The bytes
+ * that the browser holds still go out then. But nobody knows whether the target
+ * took all, so the guest gets a reset and no good end.
+ */
+const LINGER_MS = 15_000, ANSWER_MS = 120_000;
 /** A relay that did not reach a target is not asked for it again for this time. */
 const MISS_MS = 10 * 60_000, TRIES = 3;
 const RETRY_FIRST_MS = 250, RETRY_MOST_MS = 4000;
@@ -100,6 +105,10 @@ class Stream implements Channel {
 	#room: number;
 	#more: (() => void) | null = null;
 	#ended = false;
+	/** The relay is gone, and bytes in front of that still wait for the guest. */
+	#lost: NetError | null = null;
+	/** The target spoke after the last byte of the guest. */
+	#answers = false;
 	/** A byte of the guest went to a relay, so the target can have it. */
 	#handed = false;
 	#linger: ReturnType<typeof setTimeout> | undefined;
@@ -154,23 +163,25 @@ class Stream implements Channel {
 	}
 
 	async #read(reader: ReadableStreamDefaultReader<ArrayBuffer | string>, socket: SocketStream, missed: (again: boolean) => void): Promise<void> {
-		let lost: NetError | null = null, heard = false, broken = false;
-		// A guest that does not read must hear of a lost link too.
-		socket.closed.catch(() => {
-			broken = true;
+		let lost: NetError | null = null, heard = false, closed = false;
+		// What came before the Close is in the page already: read it with no credit too, so that the end is seen.
+		const seen = () => {
+			closed = true;
 			this.#more?.();
-		});
+		};
+		socket.closed.then(seen, seen);
 		try {
 			while (!this.over) {
-				while (this.#room <= 0 && !this.over && !broken) await new Promise<void>((resolve) => { this.#more = resolve; });
+				while (this.#room <= 0 && !this.over && !closed) await new Promise<void>((resolve) => { this.#more = resolve; });
 				if (this.over) break;
-				if (broken) throw new Error("the link is lost");
 				const { value, done } = await reader.read();
 				if (done || this.over) break;
 				// An empty frame keeps the way open, and carries nothing.
 				if (typeof value === "string" || !value.byteLength) continue;
 				heard = true;
 				this.#held.push(new Uint8Array(value));
+				// Before the guest gets the bytes: it can send its last ones in answer to them.
+				this.#answers = true;
 				this.#give();
 				if (this.#ended) this.#wait();
 			}
@@ -189,10 +200,13 @@ class Stream implements Channel {
 			lost = new NetError("ECONNRESET", "the connection to the relay is lost", "relay-lost");
 		}
 		if (this.over) return;
-		if (lost) return this.fail(lost);
-		// The end comes after the bytes that wait for credit.
+		// The end comes after the bytes that wait for credit. But a guest whose own bytes wait,
+		// or that sends more, hears an error at once: it can be one that does not read.
+		if (lost && this.#unsent) return this.fail(lost);
+		this.#lost = lost;
 		while (this.#held.length && !this.over) await new Promise<void>((resolve) => { this.#more = resolve; });
 		if (this.over) return;
+		if (lost) return this.fail(lost);
 		// The target is gone, and it did not get each byte of the guest.
 		if (this.#unsent) return this.fail(new NetError("ECONNRESET", "the target closed before it took each byte", "relay-lost"));
 		this.#leave();
@@ -212,6 +226,7 @@ class Stream implements Channel {
 
 	#write(bytes: Uint8Array): void {
 		this.#handed = true;
+		this.#answers = false;
 		for (let at = 0; at < bytes.length; at += FRAME) {
 			const part = bytes.subarray(at, at + FRAME) as Uint8Array<ArrayBuffer>;
 			const writer = this.#writer!;
@@ -228,6 +243,7 @@ class Stream implements Channel {
 
 	send(bytes: Uint8Array): void {
 		if (this.over) return;
+		if (this.#lost) return this.fail(this.#lost);
 		if (this.#writer) this.#write(bytes);
 		else this.#early.push(bytes);
 	}
@@ -236,7 +252,7 @@ class Stream implements Channel {
 		this.#room += count;
 		this.#give();
 		if (this.#ended && this.#writer) this.#wait();
-		if (this.#room <= 0) return;
+		// Also when these bytes took all of it: the end can wait behind them.
 		this.#more?.();
 		this.#more = null;
 	}
@@ -257,11 +273,9 @@ class Stream implements Channel {
 		this.#linger = setTimeout(() => {
 			// While the guest does not read, more of the answer can wait. credit() starts the time again.
 			if (this.over || this.#unsent || this.#held.length || this.#room <= 0) return;
-			this.#leave();
-			this.#socket?.close({ closeCode: 1000 });
-			this.#events.ended();
-			this.#events.closed(null);
-		}, LINGER_MS);
+			// The page closes, and not the target: nobody knows whether it took all, or has more to say.
+			this.fail(new NetError("ECONNRESET", "the road cannot tell the target that the guest ended", "no-half-close"));
+		}, this.#answers ? ANSWER_MS : LINGER_MS);
 	}
 
 	#leave(): void {

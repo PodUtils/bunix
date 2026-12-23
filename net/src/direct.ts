@@ -58,6 +58,8 @@ const PACKED = /\.(apk|deb|udeb|gz|tgz|xz|zst|bz2|whl|crate|zip|jar|iso|img|cond
 function sameFile({ response: a, at }: Got, b: Response): boolean {
 	const tag = a.headers.get("etag"), other = b.headers.get("etag"), date = a.headers.get("last-modified");
 	// An encoding moves each offset. A page sees neither header of most hosts.
+	// Each file behind a redirect has tags of its own.
+	if (a.url !== b.url) return false;
 	if ([a, b].some((r) => !/^(identity)?$/.test(r.headers.get("content-encoding") ?? ""))) return false;
 	if (tag?.startsWith('"') || (tag && other && tag !== other)) return other === tag;
 	return !!date && b.headers.get("last-modified") === date && at - Date.parse(date) > 60_000;
@@ -106,6 +108,8 @@ interface Job {
 export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, options: DirectOptions = {}): NetBackend & { readonly direct: DirectStats } {
 	const doFetch = options.fetch ?? ((...a: Parameters<typeof fetch>) => fetch(...a));
 	const direct: DirectStats = { requests: 0, bytes: 0, fallbacks: 0 };
+	/** Ends each connection that this module serves. */
+	const open = new Set<() => void>();
 	const byName = new Map<string, Host>(), byIp = new Map<string, Host>();
 	for (const [name, bases] of Object.entries(sources)) {
 		const host = { name, ip: addressFor(name, BASE, (a) => byIp.has(a)), sources: [bases].flat().map((b) => new Source(b)) };
@@ -164,8 +168,11 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 		queueMicrotask(() => { if (!dead) ev.onConnect(); });
 
 		const emit = (bytes: Uint8Array) => { if (!dead) ev.onData(bytes); };
+		const cut = () => finish(new NetError("ECONNRESET", "the network is closed", "closed"));
+		open.add(cut);
 		const stop = () => {
 			dead = true;
+			open.delete(cut);
 			for (const job of [current, ...jobs]) job?.abort.abort();
 			wake?.();
 		};
@@ -177,6 +184,7 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 		};
 		const splice = (from: Uint8Array[]) => {
 			direct.fallbacks++;
+			open.delete(cut);
 			spliced = through(host.name, 80, ev, [...from, ...jobs.splice(0).map((j) => { j.abort.abort(); return j.raw; }), input]);
 			if (paused) spliced.pause();
 			if (guestEnded) spliced.end();
@@ -199,6 +207,11 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 			}
 		}
 
+		/** Fetch the next ones too, once an answer shows that they do not go to the real host again. */
+		function ahead(): void {
+			if (answered) for (const next of jobs.slice(0, AHEAD - 1)) next.got ??= get(host, next);
+		}
+
 		async function run(): Promise<void> {
 			if (running) return;
 			running = true;
@@ -206,7 +219,7 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 				const job = (current = jobs.shift()!);
 				asked = job.raw.length;
 				job.got ??= get(host, job);
-				for (const next of jobs.slice(0, AHEAD - 1)) next.got ??= get(host, next);
+				ahead();
 				const got = await job.got;
 				asked = 0;
 				if (dead) return;
@@ -216,6 +229,7 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 					return;
 				}
 				answered = true;
+				ahead();
 				direct.requests++;
 				ev.onDrain();
 				if (dead) return;
@@ -282,11 +296,13 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 					return new NetError("ECONNRESET", "the body has another length");
 				} catch (error) {
 					if (dead) return null;
+					// A stream can fail with no error at all, and null means that all is well.
+					const broken = (error as Error | undefined) ?? new NetError("ECONNRESET", "the body stopped");
 					const can = total > 0 && !request.range && packed(request.path) && tries < TRIES;
 					options.log?.(`[net] ${got.source.base}: a body stopped at ${done} bytes${can ? ", goes on" : ""}`);
-					if (!can) return error as Error;
+					if (!can) return broken;
 					const next = await again(job, got, done, total);
-					if (!next) return dead ? null : ((error as Error | undefined) ?? new NetError("ECONNRESET", "the body stopped"));
+					if (!next) return dead ? null : broken;
 					response = next;
 				} finally {
 					if (dead) void reader?.cancel().catch(() => {});
@@ -298,7 +314,8 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 			for (let wait = 500; !dead && wait <= 16_000; wait *= 2) {
 				await sleep(wait);
 				try {
-					const r = await doFetch(first.source.base + job.request.path, { signal: job.abort.signal, credentials: "omit", headers: { range: `bytes=${from}-` } });
+					// The last address behind a redirect: a new redirect could lead to another file.
+					const r = await doFetch(first.response.url || first.source.base + job.request.path, { signal: job.abort.signal, credentials: "omit", headers: { range: `bytes=${from}-` } });
 					const at = r.headers.get("content-range");
 					if (r.status === 206 && Number(r.headers.get("content-length")) === total - from && (!at || at === `bytes ${from}-${total - 1}/${total}`) && sameFile(first, r)) return r;
 					void r.body?.cancel().catch(() => {});
@@ -311,13 +328,14 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 		return {
 			write(bytes) {
 				if (spliced) return spliced.write(bytes);
-				if (dead || last) return;
+				// Until the first answer all bytes can still go to the real host, also those behind the last request that this serves.
+				if (dead || (last && answered)) return;
 				const joined = new Uint8Array(input.length + bytes.length);
 				joined.set(input);
 				joined.set(bytes, input.length);
 				input = joined;
 				read();
-				if (running) for (const next of jobs.slice(0, AHEAD - 1)) next.got ??= get(host, next);
+				if (running) ahead();
 				else if (jobs.length || last) void run();
 			},
 			end() {
@@ -368,6 +386,9 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 			},
 		}),
 		...(innerPing && { ping: (host: string, ms: number) => ours(host) ? Promise.resolve(byIp.has(host)) : innerPing(host, ms) }),
-		close: () => inner.close?.(),
+		close() {
+			for (const cut of [...open]) cut();
+			inner.close?.();
+		},
 	};
 }

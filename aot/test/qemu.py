@@ -122,7 +122,7 @@ def table():
         ("three-different", 0x0e200000, "dnm", 0x60000000, bits(range(15), 12)),
         ("two-misc", 0x0e200800, "dn", 0x60000000, bits(range(16), 12)),
         ("two-misc", 0x4ea00800, "dn", 0x20000000, bits(range(16, 32), 12)),
-        ("across", 0x0e303800, "dn", 0x60000000, bits((0, 7, 23, 24), 12)),
+        ("across", 0x0e300800, "dn", 0x60000000, bits((3, 10, 26, 27), 12)),
         ("copy", 0x0e010400, "dn", 0x401e0000, bits((0, 1, 7), 11)),
         ("copy", 0x4e011c00, "dn", 0x1e0000, [0]),
         ("copy", 0x6e010400, "dn", 0x1e7800, [0]),

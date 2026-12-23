@@ -40,7 +40,7 @@ export interface FilesAnswer {
 	hash: Described;
 	has: boolean;
 	/** Whether the whole image is on the disk now. */
-	write: { complete: boolean };
+	write: { complete: boolean; imageFault?: Fault };
 }
 export type FilesReport =
 	| { t: "progress"; done: number; all: number }
@@ -64,14 +64,14 @@ async function openStore(p: Named, codec: ArrayBuffer): Promise<ChunkStore> {
 	return ChunkStore.open(await opfsDir(placeOf(p), BUCKET), c, { waitMs: 1000, by: p.chunks ? listName(c, base64Bytes(p.chunks)) : "" });
 }
 
-async function write(o: FilesOrder & { t: "write" }): Promise<{ complete: boolean }> {
+async function write(o: FilesOrder & { t: "write" }): Promise<FilesAnswer["write"]> {
 	const { file, to, image } = o, { about, sections } = await readEnvelope(file), say = progress(file.size), ref = diskRef(to);
 	if (about.image !== image.digest || o.only && !sections.image) throw new CodedError("disk-other", "the file has another image now");
-	let done = 0, complete = false;
+	let done = 0, complete = false, imageFault: Fault | undefined;
 	if (sections.image) {
 		const store = await openStore(image, o.codec);
 		try {
-			complete = await keepImage(sectionOf(file, sections.image), image, store, o.only, say);
+			complete = await keepImage(sectionOf(file, sections.image), image, store, o.only, say, (f) => { imageFault = f; });
 		} finally {
 			store.close();
 		}
@@ -83,7 +83,7 @@ async function write(o: FilesOrder & { t: "write" }): Promise<{ complete: boolea
 		if (imageOf(d.super.identity) !== image.digest) throw new CodedError("disk-other", "the disk lies on another image than the file says");
 	} });
 	await disk.stop();
-	return { complete };
+	return { complete, imageFault };
 }
 
 async function hash(file: Blob): Promise<Described> {

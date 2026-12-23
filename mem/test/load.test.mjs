@@ -235,6 +235,29 @@ test("a machine that only reads the store finds what the other one brings", asyn
 	reader.close();
 });
 
+test("a reader uses the writer's chunk while its own network request is still silent", async () => {
+	const d = directory(), good = site(""), entered = Promise.withResolvers();
+	good.bad = -1;
+	const writer = await open(d, good), reader = await open(d, {
+		async read(_from, _to, { signal }) {
+			entered.resolve();
+			return new Promise((_, no) => signal.addEventListener("abort", () => no(signal.reason), { once: true }));
+		},
+	}, { waitMs: 30_000 });
+	const out = new Uint8Array(32).fill(91), read = Promise.resolve(reader.read(CHUNK + 11, [out]));
+	try {
+		await entered.promise;
+		await writer.fetchRange(0, 4);
+		assert.equal(await Promise.race([read.then(() => "read"), delay(2500).then(() => "still waiting")]), "read");
+		assert.deepEqual(out, data.slice(CHUNK + 11, CHUNK + 43));
+		assert.equal(reader.waiting, 0);
+	} finally {
+		reader.close();
+		writer.close();
+		await read.catch(() => {});
+	}
+});
+
 test("after close() nothing is read, also when a hash is on its way", async () => {
 	const s = site(""), im = await open(directory(), s), digest = crypto.subtle.digest.bind(crypto.subtle);
 	s.bad = -1;
@@ -255,12 +278,171 @@ test("after close() nothing is read, also when a hash is on its way", async () =
 	}
 });
 
+test("an empty guest read inside a missing chunk needs no image bytes", async () => {
+	const s = site(""), im = await open(directory(), s);
+	try {
+		await im.read(1, [new Uint8Array(0)]);
+		await im.read(SIZE, []);
+		assert.deepEqual(s.asked, []);
+		assert.equal(im.ram.bytes, 0);
+		assert.equal(im.waiting, 0);
+	} finally { im.close(); }
+});
+
+test("a guest read with a non-integer offset leaves the output alone", async () => {
+	const s = site(""), im = await open(directory(), s), out = Uint8Array.of(91);
+	try {
+		for (const off of [NaN, 0.5]) {
+			await assert.rejects(async () => im.read(off, [out]), { code: "state" });
+			assert.equal(out[0], 91);
+		}
+		assert.deepEqual(s.asked, []);
+	} finally { im.close(); }
+});
+
+test("stats keep the last guest miss after recovery and a background download", async () => {
+	const s = site(""), im = await open(directory(), s);
+	s.bad = -1;
+	try {
+		await im.read(0, [new Uint8Array(1)]);
+		const last = im.lastMiss;
+		assert.ok(last > 0);
+		await im.fetchRange(8, 12, "low");
+		assert.equal(im.stuckMs, 0);
+		assert.equal(im.stats().lastMiss, last);
+	} finally { im.close(); }
+});
+
 test("a read outside the image is refused at once", async () => {
 	const s = site(""), im = await open(directory(), s), out = new Uint8Array(2).fill(9);
 	for (const at of [SIZE - 1, N * CHUNK, -1]) await assert.rejects(im.read(at, [out]), { code: "state" }, `${at}`);
 	assert.deepEqual([...out], [9, 9]);
 	assert.equal(s.asked.length, 0);
 	im.close();
+});
+
+test("closing the image releases a guest waiting for a stored chunk to be checked", async () => {
+	const d = directory(), s = site("");
+	s.bad = -1;
+	const first = await open(d, s, { hashes: null });
+	await first.fetchRange(0, 1);
+	first.close();
+
+	const im = await open(d, s), digest = crypto.subtle.digest;
+	const entered = Promise.withResolvers(), finish = Promise.withResolvers();
+	crypto.subtle.digest = async (...args) => {
+		entered.resolve();
+		await finish.promise;
+		return digest.apply(crypto.subtle, args);
+	};
+	const out = new Uint8Array(8).fill(91);
+	const read = Promise.resolve(im.read(0, [out]));
+	try {
+		await entered.promise;
+		im.close();
+		await assert.rejects(Promise.race([read, delay(500)]), { code: "state" });
+		assert.equal(im.waiting, 0);
+	} finally {
+		finish.resolve();
+		await read.catch(() => {});
+		crypto.subtle.digest = digest;
+		im.close();
+	}
+	assert.deepEqual([...out], Array(8).fill(91));
+	assert.equal(im.store.ready(0), false);
+});
+
+test("a completed background load leaves no retry or request timers pending", async () => {
+	const s = site(""), im = await open(directory(), s);
+	s.bad = -1;
+	const pause = im.pause.bind(im);
+	let pending = 0;
+	im.pause = (...args) => {
+		pending++;
+		return pause(...args).finally(() => { pending--; });
+	};
+	try {
+		assert.equal(await fetchRest(im, () => true, live(), () => false, 0), true);
+		await delay(0);
+		assert.equal(pending, 0);
+	} finally { im.close(); }
+});
+
+test("a silent request releases idle cache slots and can use RAM again when bytes arrive", async () => {
+	const entered = Promise.withResolvers(), send = Promise.withResolvers();
+	const s = site(""), read = s.read.bind(s);
+	s.bad = -1;
+	s.read = async (from, to) => {
+		if (from === PIECE) {
+			entered.resolve();
+			await send.promise;
+		}
+		return read(from, to);
+	};
+	const im = await open(directory(), s, { idleMs: 25 });
+	let loading;
+	try {
+		await im.fetchRange(0, 4);
+		assert.ok(im.ram.bytes > 0);
+		loading = im.fetchRange(4, 8);
+		await entered.promise;
+		for (let i = 0; i < 50 && im.ram.bytes; i++) await delay(10);
+		assert.equal(im.ram.bytes, 0);
+		send.resolve();
+		await loading;
+		const out = new Uint8Array(19);
+		await im.read(PIECE + 33, [out]);
+		assert.deepEqual(out, data.slice(PIECE + 33, PIECE + 52));
+		for (let i = 0; i < 50 && im.ram.bytes; i++) await delay(10);
+		assert.equal(im.ram.bytes, 0);
+	} finally {
+		send.resolve();
+		im.close();
+		await loading;
+	}
+});
+
+test("a background load gives its RAM back even before the first guest read", async () => {
+	const s = site(""), im = await open(directory(), s, { idleMs: 20 });
+	s.bad = -1;
+	try {
+		await im.fetchRange(0, 4, "low");
+		for (let i = 0; i < 100 && im.ram.bytes; i++) await delay(10);
+		assert.equal(im.ram.bytes, 0);
+		const out = new Uint8Array(64);
+		await im.read(CHUNK + 5, [out]);
+		assert.deepEqual(out, data.slice(CHUNK + 5, CHUNK + 69));
+		assert.deepEqual(s.asked, [0]);
+	} finally {
+		im.close();
+	}
+});
+
+test("a reader waits for the writer to make all chunks durable", async () => {
+	const d = directory(), s = site("");
+	s.bad = -1;
+	const writer = await open(d, s), reader = await open(d, s);
+	const stop = new AbortController();
+	let rest;
+	try {
+		d.full = "chunks";
+		await writer.fetchRange(0, N);
+		assert.equal(writer.store.count, N);
+		assert.equal(writer.store.complete, false);
+		rest = fetchRest(reader, () => true, stop.signal, () => false, 0);
+		for (let i = 0; i < 200 && !reader.store.ready(N - 1); i++) await delay(10);
+		assert.equal(reader.store.ready(N - 1), true);
+		assert.equal(reader.store.complete, false);
+		d.full = "";
+		assert.equal(writer.store.flush(), true);
+		reader.retry();
+		assert.equal(await Promise.race([rest, delay(3000)]), true);
+	} finally {
+		stop.abort();
+		reader.close();
+		writer.close();
+		await rest;
+	}
 });
 
 test("a source with limits of its own is not cut by the image", async () => {

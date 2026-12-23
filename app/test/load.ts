@@ -147,24 +147,78 @@ await main({
 		x.eq(await t.p.evaluate("document.getElementById('notice').hidden"), true, "the sentence goes");
 	} },
 
+	/** An online restart repairs a damaged kept kernel before the next offline start. */
+	recovered: { async run(x) {
+		const { system } = readSite(x.s.dir), key = `/c/${system.kernel}/unkernel.wasm`;
+		let t = await x.first();
+		await t.waitRunning();
+		await t.must("echo kept >/home/user/recovered; sync");
+		await wait(async () => await offline(t) === "ready", "the complete first copy", 180_000);
+		await t.p.evaluate(async (key) => {
+			const cache = await caches.open("bunix-parts");
+			await cache.put(new URL(key, location.href), new Response(new Uint8Array(0), { headers: { "content-type": "application/wasm" } }));
+		}, key);
+		const reopen = async (disconnected: boolean) => {
+			await x.b.close();
+			await x.browser();
+			const p = await x.b.ctx.newPage(), cdp = await x.b.ctx.newCDPSession(p);
+			await cdp.send("Network.enable");
+			await cdp.send("Network.clearBrowserCache");
+			await x.b.ctx.setOffline(disconnected);
+			x.s.down = disconnected;
+			t = await x.tab();
+			await t.waitRunning();
+			await wait(async () => await offline(t) === "ready", "offline readiness after restart", 60_000);
+		};
+		await reopen(false);
+		await reopen(true);
+		x.eq(await t.must("cat /home/user/recovered"), "kept", "the machine runs with the repaired kernel");
+	} },
+
+	/** A later visit has the kernel in site storage even after the HTTP cache is cleared. */
+	kept: { async run(x) {
+		const { system } = readSite(x.s.dir), kernel = `/c/${system.kernel}/unkernel.wasm`;
+		const part = `({...bunix.newest.parts["${system.kernel}"], digest:"${system.kernel}"})`;
+		let t = await x.tab();
+		await t.waitView("front");
+		await t.p.evaluate(`bunix.content.keep(${part})`);
+		await x.b.close();
+		await x.browser();
+		t = await x.tab();
+		await t.waitView("front");
+		const cdp = await t.p.context().newCDPSession(t.p);
+		await cdp.send("Network.enable");
+		await cdp.send("Network.clearBrowserCache");
+		let asked = 0;
+		const first = x.s.options.first;
+		x.s.options.first = (req, res, path) => {
+			if (path !== kernel) return first?.(req, res, path) ?? false;
+			asked++;
+			return true;
+		};
+		const start = performance.now();
+		const compiled = await Promise.race([t.p.evaluate(`bunix.content.wasm(${part}).then(m => m instanceof WebAssembly.Module)`), sleep(2000).then(() => false)]);
+		x.eq(compiled, true, "the kept kernel compiles within two seconds");
+		x.eq(asked, 0, "the returning visit needs no kernel from the site");
+		x.note(`kept kernel ready in ${Math.round(performance.now() - start)} ms with an empty HTTP cache`);
+	} },
+
 	/** The site takes the request and sends nothing: after 20 s there is a sentence with a button, and it goes when the bytes come. */
 	silent: { async run(x) {
 		const { system } = readSite(x.s.dir), kernel = `/c/${system.kernel}/unkernel.wasm`;
-		const held: (() => void)[] = [], { readFileSync } = await import("node:fs");
 		let silent = true;
-		x.s.options.first = (_, res, path) => {
-			if (path !== kernel || !silent) return false;
-			held.push(() => void res.writeHead(200, { "content-type": "application/wasm", "cross-origin-resource-policy": "same-origin" }).end(readFileSync(`${x.s.dir}${kernel}`)));
-			return true;
-		};
+		x.s.options.first = (_, _res, path) => path === kernel && silent;
 		const t = await x.first(), t0 = Date.now(), hidden = () => t.p.evaluate("document.getElementById('step-silent').hidden") as Promise<boolean>;
 		await sleep(15_000);
 		x.eq(await hidden(), true, "no sentence before 20 s");
 		await wait(async () => !(await hidden()), "the sentence", 15_000);
 		x.match(await t.p.textContent("#step-silent"), /The site sends nothing now.*Try again/s);
 		x.note(`the sentence after ${Date.now() - t0} ms`);
+		// The current request stays silent. Only a new request can finish.
+		const before = x.s.asked.filter((path) => path === kernel).length;
 		silent = false;
-		for (const f of held) f();
+		await t.p.click("#step-silent button");
+		await wait(async () => x.s.asked.filter((path) => path === kernel).length > before, "Try again sends a new kernel request", 3000);
 		await t.waitRunning();
 	} },
 });

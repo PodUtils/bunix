@@ -302,3 +302,27 @@ test("a second request waits for the first answer, so none goes out twice", asyn
 	assert.deepEqual(asked, ["https://one.example/1"]);
 	assert.match(seen[0]!.text, /GET \/1 [^]*GET \/2 /);
 });
+
+test("the body of a request that comes while an earlier one waits reaches the real host", async () => {
+	const { backend, seen } = inner();
+	let fail!: (e: Error) => void;
+	const net = directFetch(backend, { "pkg.example": "https://one.example" }, { fetch: () => new Promise((_, no) => { fail = no; }) });
+	const [ip] = await net.lookup("pkg.example"), conn = net.connect({ host: ip!, port: 80 }, new Guest());
+	conn.write(get("/a"));
+	conn.write(enc.encode("POST /u HTTP/1.1\r\nHost: pkg.example\r\nContent-Length: 3\r\n\r\n"));
+	conn.write(enc.encode("abc"));
+	await ticks();
+	fail(new TypeError("Failed to fetch"));
+	await ticks(5);
+	assert.ok(seen[0]!.text.startsWith("GET /a ") && seen[0]!.text.endsWith("\r\n\r\nabc"), seen[0]!.text);
+});
+
+test("close() ends the fetches that go on", async () => {
+	const { backend } = inner(), signals: AbortSignal[] = [];
+	const net = directFetch(backend, sources, { fetch: (_u, init) => { signals.push(init!.signal!); return new Promise(() => {}); } });
+	const [ip] = await net.lookup("pkg.example"), guest = new Guest();
+	net.connect({ host: ip!, port: 80 }, guest).write(get("/x.deb"));
+	await ticks();
+	net.close!();
+	assert.deepEqual([signals.map((s) => s.aborted), guest.log], [[true], ["connect", "error"]]);
+});

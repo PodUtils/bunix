@@ -87,7 +87,7 @@ export function selectionInputs(p: Package, root?: string): { selection: Selecti
 	for (const file of readdirSync(dir).filter((name) => name.endsWith(".json")).sort()) {
 		const s = JSON.parse(readFileSync(join(dir, file), "utf8"));
 		if (s.schema !== "podos-selection-1") continue;
-		if (s.system !== p.id || !isDigest(s.base) || !p.root.id.endsWith("-" + s.base.slice(0, 16))) throw new Error(`${file}: layers for another base image`);
+		if (s.system !== p.id || !isDigest(s.base) || (s.base !== p.root.sha256 && !p.root.id.endsWith("-" + s.base.slice(0, 16)))) throw new Error(`${file}: layers for another base image`);
 		if (!Array.isArray(s.features) || !s.features.every(isFileName) || !Array.isArray(s.layers) || !s.layers.length) throw new Error(`${file}: invalid selection`);
 		const layers: string[] = [], files: string[] = [];
 		for (const part of s.layers) {

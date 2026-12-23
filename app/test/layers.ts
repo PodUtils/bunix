@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: 0BSD
 // Machines whose files lie on layers over the image, in a real Chromium. The
 // site must have a selection (LAYERS of build.sh), whatever is in it.
+//   node app/test/layers.ts --make DIR     Make two EROFS disks for the configured system.
+//   SYSTEMS=DIR/system LAYERS=DIR/layers FEATURES=all sh app/build.sh page
 //   node app/test/layers.ts [CASE...]
 //
 //   start    a machine on the layers of a selection: first start, a later visit from the memory, a start from the disk
@@ -8,12 +10,49 @@
 //   missing  a layer that the site does not have stops the start, and a later start works
 //   other    a disk never starts on other layers, or on none
 
-import { openAsBlob, rmSync, statSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { join } from "node:path";
+import { mkdirSync, mkdtempSync, openAsBlob, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { readEnvelope } from "../src/envelope.ts";
 import { words } from "../src/words.ts";
-import { selectionFor, withSelection, type Release, type System } from "../src/release.ts";
+import type { Release } from "../src/release.ts";
+import { selectionFor, withSelection, type LayerSystem as System } from "../systems/layers.ts";
+import { packages } from "../systems.ts";
 import { main, type Bench } from "./case.ts";
 import { sleep, type Tab } from "./site.ts";
+
+/** Make a private test package with two marker files and no guest packages. */
+function fixture(at: string): void {
+	const p = packages()[0]!, dir = join(at, "layers", p.id), system = join(at, "system");
+	mkdirSync(dir, { recursive: true });
+	mkdirSync(system);
+	const { guest: _guest, disks: _disks, cmdline: _cmdline, agent: _agent, ...own } = p.system;
+	const put = (file: string, value: unknown) => writeFileSync(file, JSON.stringify(value));
+	put(join(system, "system.json"), { format: 1, id: p.id, image: p.image, kernel: p.kernel, ...own });
+	const features: Record<string, object> = {}, layers = [];
+	for (const id of ["lower", "upper"]) {
+		const name = "kwlayer-" + id, file = join(dir, id + ".erofs"), tree = mkdtempSync(join(at, "tree-"));
+		const marker = "/usr/lib/kw-layer/id-" + id;
+		try {
+			mkdirSync(join(tree, "usr/lib/kw-layer"), { recursive: true });
+			writeFileSync(join(tree, marker), id + "\n");
+			execFileSync("mkfs.erofs", ["-T", "0", "-L", name, file, tree], { stdio: "ignore" });
+		} finally {
+			rmSync(tree, { recursive: true, force: true });
+		}
+		features[id] = { group: "daily", needs: [], packages: [], check: ["cat", marker] };
+		layers.push({ name: id, sha256: createHash("sha256").update(readFileSync(file)).digest("hex") });
+		put(join(dir, id + ".json"), { schema: "podos-selection-1", system: p.id, base: p.root.sha256, features: Object.keys(features), layers });
+	}
+	put(join(system, "features.json"), features);
+}
+
+if (process.argv[2] === "--make") {
+	if (!process.argv[3]) throw new Error("give an empty fixture directory");
+	fixture(process.argv[3]);
+	process.exit(0);
+}
 
 /** What the initramfs has mounted: the id of each layer, and its words about the safe mode, if there are any. */
 const IDS = "cat /usr/lib/kw-layer/id-* 2>/dev/null; grep -v '^kw-data: grew ' /run/kw-overlay.msg 2>/dev/null; true";
@@ -22,7 +61,8 @@ const NO_PICKER = "delete globalThis.showSaveFilePicker;";
 /** The release for a machine with the largest selection of the site. */
 function plan(x: Bench): { system: string; release: Release; p: System } {
 	const site = x.s.release;
-	for (const [system, p] of Object.entries(site.systems)) {
+	for (const [system, source] of Object.entries(site.systems)) {
+		const p: System = source;
 		const s = selectionFor(p, (p.selections ?? []).flatMap((y) => y.features));
 		if (!s) continue;
 		const release = withSelection(site, system, s);

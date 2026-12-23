@@ -148,13 +148,14 @@ async function load(u: string, signal?: AbortSignal): Promise<Response> {
 	return isolated(r);
 }
 
-async function install(): Promise<void> {
+async function install(deadline?: AbortSignal): Promise<void> {
 	const c = await caches.open(NAME), keys = new Set((await c.keys()).map((r) => r.url));
 	const missing = [...files].filter((u) => !keys.has(u));
 	if (!missing.length) return;
 	const stop = new AbortController();
 	try {
-		await Promise.all(missing.map(async (u) => c.put(u, await load(u, stop.signal))));
+		const signal = deadline ? AbortSignal.any([deadline, stop.signal]) : stop.signal;
+		await Promise.all(missing.map(async (u) => c.put(u, await load(u, signal))));
 	} catch (e) {
 		stop.abort();
 		// A missing stamp does not mean the rest of the shell is gone.
@@ -236,9 +237,13 @@ sw.addEventListener("message", (e) => {
 		let changed = false;
 		try {
 			// The host can roll back after this worker finished installing.
-			await load(site, AbortSignal.timeout(2500));
+			const deadline = AbortSignal.timeout(2500);
+			await load(site, deadline);
+			// Storage can lose a file while a finished install waits for a navigation.
+			await install(deadline);
 			const { held, pending } = await navigator.locks.query();
 			if (!held || [...held, ...pending ?? []].some((lock) => lock.name?.startsWith("bunix-machine-"))) return;
+			deadline.throwIfAborted();
 			await sw.skipWaiting();
 			changed = true;
 		} catch {

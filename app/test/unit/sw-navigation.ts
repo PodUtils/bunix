@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: 0BSD
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { OLD, ORIGIN, worker } from "./sw-world.ts";
+import { OLD, ORIGIN, WORKER, worker } from "./sw-world.ts";
 
 test("only the active worker can request takeover of the live build without a machine", async () => {
-	const w = await worker();
+	const options = { html: false };
+	const w = await worker(options);
+	await w.life("install");
 	let held: LockInfo[] = [], pending: LockInfo[] = [];
 	const locks = Object.getOwnPropertyDescriptor(navigator, "locks");
 	Object.defineProperty(navigator, "locks", { configurable: true, value: { query: async () => ({ held, pending }) } });
@@ -27,8 +29,15 @@ test("only the active worker can request takeover of the live build without a ma
 		assert.deepEqual(await request(w.registration.active), [false]);
 		assert.equal(w.site.skips, 0);
 		w.site.manifest = "";
+		const cache = await w.caches.open(await w.current());
+		await cache.delete(new Request(new URL(WORKER, ORIGIN)));
+		options.html = true;
+		assert.deepEqual(await request(w.registration.active), [false], "the new shell has lost a required script");
+		assert.equal(w.site.skips, 0);
+		options.html = false;
 		assert.deepEqual(await request(w.registration.active), [true]);
 		assert.equal(w.site.skips, 1);
+		assert.ok(await cache.match(new URL(WORKER, ORIGIN).href));
 	} finally {
 		if (locks) Object.defineProperty(navigator, "locks", locks);
 		else Reflect.deleteProperty(navigator, "locks");

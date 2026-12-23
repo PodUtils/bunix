@@ -100,15 +100,16 @@ export function watchInstall(menu: Pick<Menu, "setInstall">, done: () => unknown
 	}
 }
 
-/**
- * The page itself is in this browser, as its service worker keeps it (sw.ts,
- * NAME). A worker that is active proves nothing: its cache can be gone.
- */
+/** Check each file in the installed shell before reporting offline readiness. */
 export async function shellKept(build: string, page: URL): Promise<boolean> {
-	const name = `bunix-site:${encodeURIComponent(new URL("./", page).href)}:${build}`;
-	if (!(await navigator.serviceWorker?.getRegistration())?.active || !(await caches.has(name))) return false;
-	const c = await caches.open(name);
-	// The second one is written when all files are there.
-	for (const f of ["./", "installed-at"]) if (!(await c.match(new URL(f, page).href))) return false;
-	return true;
+	const base = new URL("./", page), name = `bunix-site:${encodeURIComponent(base.href)}:${build}`;
+	const reg = await navigator.serviceWorker?.getRegistration(base.href);
+	if (!reg?.active || reg.scope !== base.href || !(await caches.has(name))) return false;
+	const cache = await caches.open(name);
+	const descriptor = await cache.match(new URL("site.json", base).href);
+	const site = await descriptor?.json().catch(() => null);
+	if (site?.build !== build || !Array.isArray(site.shell) || !site.shell.includes("./")) return false;
+	const present = new Set((await cache.keys()).map((request) => request.url));
+	return present.has(new URL("installed-at", base).href) && site.shell.every((path: unknown) =>
+		typeof path === "string" && present.has(new URL(path, base).href));
 }

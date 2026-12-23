@@ -62,6 +62,9 @@ function sameFile(a: Response, b: Response): boolean {
 	return !!date && b.headers.get("last-modified") === date && Date.now() - Date.parse(date) > 60_000;
 }
 
+/** A package, whose length on the wire is its own: any other file can come compressed. */
+const packed = (path: string): boolean => PACKED.test(path.split("?", 1)[0]!);
+
 const text = new TextEncoder();
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -238,7 +241,7 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 				const from = Number(/\d+/.exec(request.range)![0]);
 				head += `Content-Range: ${response.headers.get("content-range") ?? `bytes ${from}-${from + Number(length) - 1}/*`}\r\n`;
 			}
-			if (empty && length && status !== 204 && PACKED.test(request.path)) head += `Content-Length: ${length}\r\n`;
+			if (empty && length && status !== 204 && packed(request.path)) head += `Content-Length: ${length}\r\n`;
 			if (chunked) head += "Transfer-Encoding: chunked\r\n";
 			emit(text.encode(`${head}Connection: ${close ? "close" : "keep-alive"}\r\n\r\n`));
 			if (empty) return null;
@@ -269,14 +272,14 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 						emit(value);
 						if (chunked) emit(text.encode("\r\n"));
 					}
-					if (dead || !total || done === total || !PACKED.test(request.path)) return null;
+					if (dead || !total || done === total || !got.response.ok || !packed(request.path)) return null;
 					// It is short, or the browser decoded it. The real host gives the bytes as they are.
 					got.source.rest();
 					options.log?.(`[net] ${got.source.base}: a body of ${done} bytes, not ${total}`);
 					return new NetError("ECONNRESET", "the body has another length");
 				} catch (error) {
 					if (dead) return null;
-					const can = total > 0 && !request.range && PACKED.test(request.path) && tries < TRIES;
+					const can = total > 0 && !request.range && packed(request.path) && tries < TRIES;
 					options.log?.(`[net] ${got.source.base}: a body stopped at ${done} bytes${can ? ", goes on" : ""}`);
 					if (!can) return error as Error;
 					const next = await again(job, got, done, total);
@@ -356,8 +359,8 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 		...(innerUdp && {
 			udp(addr: Address, ev: Parameters<NonNullable<NetBackend["udp"]>>[1]) {
 				if (!byIp.has(addr.host)) return innerUdp(addr, ev);
-				queueMicrotask(() => ev.onClose(Object.assign(new Error("no UDP to this host"), { code: "ECONNREFUSED" })));
-				return { send() {}, close() {} };
+				const refusal = refused(ev, new NetError("ECONNREFUSED", "no UDP to this host", "no-udp"));
+				return { send() {}, close: () => refusal.destroy() };
 			},
 		}),
 		...(innerPing && { ping: (host: string, ms: number) => byIp.has(host) ? Promise.resolve(true) : innerPing(host, ms) }),

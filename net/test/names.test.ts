@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: 0BSD
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import { Names } from "../src/names.ts";
 import { Memory } from "./memory.ts";
 
@@ -69,4 +69,15 @@ test("an address of two names offers no address of the other one", async () => {
 	await names.lookup("b.example");
 	assert.deepEqual(names.real("192.0.2.1").others, []);
 	assert.deepEqual(names.real("192.0.2.2").others, ["192.0.2.1"]);
+});
+
+test("a name whose addresses change keeps its new ones as others", async () => {
+	const memory = new Memory(), names = new Names(memory);
+	memory.names["a.example/4"] = { addresses: ["192.0.2.1", "192.0.2.2"], ttl: 5 };
+	await names.lookup("a.example");
+	memory.names["a.example/4"] = { addresses: ["192.0.2.1", "192.0.2.3"], ttl: 5 };
+	mock.timers.enable({ apis: ["Date"], now: Date.now() + 6000 });
+	await names.lookup("a.example");
+	mock.timers.reset();
+	assert.deepEqual(names.real("192.0.2.1").others, ["192.0.2.3"]);
 });

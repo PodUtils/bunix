@@ -62,7 +62,7 @@ The Tailscale client of unkernel needs no part of this directory. It is a `tunne
 | A target that does not answer | "refused" | a reset, or "refused" | a reset | "refused" |
 
 * On the forward road the page closes its side 15 s after the guest ended, each of its bytes is gone, and the target said nothing more. On Wisp the guest gets a reset after 120 s.
-* The guest hears a good end only when each of its bytes left the page. The browser can still hold some of them then: no road has a receipt of the target.
+* **The guest hears a good end only when each of its bytes left the page.** Else it gets a reset in place of the end, after the last bytes of the target, because a program that sees an end goes away with success. Bytes for a target that is gone are a reset too. The browser can still hold some bytes that left the page: no road has a receipt of the target.
 * A connection that no relay takes in 20 s fails. It does not matter why: a relay that is silent, a socket that never opens, or a token that does not come. The time in the queue of the page does not count while the relay answers others.
 * Chromium opens one WebSocket after the other to one address: about 20 new connections in a second to one relay.
 * Wisp has no flow control for one connection of a socket. So `wisp()` spreads the connections over sockets ("lanes", 16, and at most 64 with those that a stopped reader holds up). Two connections on one lane can hold each other up. After 15 s the reader that stopped gets a reset.

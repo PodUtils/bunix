@@ -215,3 +215,28 @@ test("a rule with a name and a port holds for the connections of the guest", asy
 	await go("ads.example", 80);
 	assert.equal(ways.a.far.length + ways.b.far.length, 3);
 });
+
+test("bytes for a target that is gone are a reset, and not silence", async () => {
+	for (const late of [true, false]) {
+		const memory = new Memory(), net = guestNet(memory), guest = new Guest(), conn = net.connect({ host: "192.0.2.1", port: 22 }, guest), far = memory.far[0]!;
+		far.events.opened();
+		far.events.ended();
+		far.events.closed(null);
+		assert.deepEqual(guest.log, ["connect", "end"]);
+		if (late) conn.write(new Uint8Array(10));
+		else conn.end();
+		assert.deepEqual([guest.log.at(-1), (guest.error as NetError | null)?.code], late ? ["error", "ECONNRESET"] : ["close", undefined]);
+		assert.equal(net.stats().open, 0);
+	}
+});
+
+test("the bytes in front of an error reach a guest that reads late", async () => {
+	const memory = new Memory(), net = guestNet(memory), guest = new Guest(), conn = net.connect({ host: "192.0.2.1", port: 22 }, guest), far = memory.far[0]!;
+	far.events.opened();
+	conn.pause();
+	far.write(new Uint8Array(1000));
+	far.events.closed(new NetError("ECONNRESET", "lost"));
+	assert.deepEqual([guest.bytes, guest.log], [0, ["connect"]]);
+	conn.resume();
+	assert.deepEqual([guest.bytes, guest.log], [1000, ["connect", "error"]]);
+});

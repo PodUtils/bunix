@@ -93,10 +93,9 @@ class Stream implements NetConnection {
 			},
 			closed: (error) => {
 				if (this.#done) return;
-				// After the end of the far side, its last bytes still go to the guest first.
-				if (error && !this.#farEnded) return this.#finish(error);
-				this.#farEnded = this.#closing = true;
+				this.#closing = true;
 				this.#error = error;
+				if (!error) this.#farEnded = true;
 				this.#settle();
 			},
 		});
@@ -130,14 +129,19 @@ class Stream implements NetConnection {
 		if (credit && !this.#farEnded) this.#channel.credit(credit);
 	}
 
-	/** Tell the guest about the end, after each byte in front of it. */
+	/**
+	 * Tell the guest about the end or the error, after each byte in front of it.
+	 * An error takes the place of the end: a program that sees an end first goes
+	 * away with success. While the guest still sends to a target that is gone,
+	 * nothing is final: its next bytes are a reset, as on each network.
+	 */
 	#settle(): void {
 		if (this.#done || this.held.length) return;
-		if (this.#farEnded && !this.#endTold) {
+		if (this.#farEnded && !this.#endTold && !this.#error) {
 			this.#endTold = true;
 			this.#ev.onEnd();
 		}
-		if (this.#closing && !this.#done) this.#finish(this.#error);
+		if (this.#closing && !this.#done && (this.#error || this.#guestEnded)) this.#finish(this.#error);
 	}
 
 	#finish(error: Error | null): void {
@@ -155,6 +159,10 @@ class Stream implements NetConnection {
 
 	write(data: Uint8Array): void {
 		if (this.#done || !data.length) return;
+		if (this.#closing) {
+			this.#error ??= new NetError("ECONNRESET", "the target is gone", "relay-lost");
+			return this.#settle();
+		}
 		this.buffered += data.length;
 		this.#shared.sent += data.length;
 		// `data` is a part of one frame that NetStack copied out of the guest and
@@ -165,7 +173,8 @@ class Stream implements NetConnection {
 	end(): void {
 		if (this.#done || this.#guestEnded) return;
 		this.#guestEnded = true;
-		this.#channel.end();
+		if (this.#closing) this.#settle();
+		else this.#channel.end();
 	}
 
 	destroy(): void {

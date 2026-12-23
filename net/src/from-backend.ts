@@ -12,7 +12,7 @@ function fail(error: Error): NetError {
 	return error instanceof NetError ? error : new NetError(refused ? "ECONNREFUSED" : "ECONNRESET", error.message);
 }
 
-/** `ready`: the way is open. `blocked`: the server has no UDP. `gone`: the socket ended, by either side. */
+/** `ready`: the way is open, or never opens. `blocked`: the server has no UDP. `gone`: the socket ended, by either side. */
 export function datagrams(backend: NetBackend, target: Target, ev: ChannelEvents, on: { ready?: Promise<unknown>; blocked: () => void; gone?: () => void }): Channel {
 	let over = false;
 	const leave = () => {
@@ -25,11 +25,12 @@ export function datagrams(backend: NetBackend, target: Target, ev: ChannelEvents
 		onMessage: (bytes) => { if (!over) ev.data(bytes); },
 		// Each failure must reach the guest, or its program waits for nothing. It can come before udp() returns.
 		onClose: (error) => queueMicrotask(() => {
+			if (!leave()) return;
 			if (/blocked|invalid/.test(error?.message ?? "")) on.blocked();
-			if (leave()) ev.closed(error && new NetError("ECONNREFUSED", error.message));
+			ev.closed(error && new NetError("ECONNREFUSED", error.message));
 		}),
 	});
-	void (on.ready ?? Promise.resolve()).then(() => queueMicrotask(() => { if (!over) ev.opened(); }));
+	(on.ready ?? Promise.resolve()).then(() => queueMicrotask(() => { if (!over) ev.opened(); }), (error: NetError) => { if (leave()) ev.closed(error); });
 	return {
 		send(bytes) { if (!over) socket.send(bytes); },
 		credit() {}, end() {},

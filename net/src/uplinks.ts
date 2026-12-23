@@ -204,6 +204,10 @@ export function uplinks(list: readonly Uplink[], options: UplinkOptions = {}): U
 					// The first datagram has no answer yet, so it says nothing about the way.
 					if (target.proto === "tcp") way.good(took);
 					if (winner || over) return channel.reset();
+					if (state === "closed") {
+						channel.reset();
+						return lose(new NetError("ECONNRESET", "the network is closed", "closed"));
+					}
 					winner = channel;
 					clearTimeout(timer);
 					for (const other of tried) {

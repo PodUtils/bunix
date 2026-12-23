@@ -245,3 +245,15 @@ test("the hosts of the list have an address each, whatever their order", async (
 	};
 	assert.deepEqual(await ips(names), await ips([...names].reverse()));
 });
+
+test("the length counts for the package alone, and a query does not hide one", async () => {
+	const { backend } = inner(), of = async (path: string, status: number) => {
+		const net = directFetch(backend, sources, { fetch: async () => new Response("abc", { status, headers: { "content-length": "6" } }) });
+		const [ip] = await net.lookup("pkg.example"), guest = new Guest();
+		net.connect({ host: ip!, port: 80 }, guest).write(get(path));
+		await ticks(5);
+		return guest.error === null;
+	};
+	// A page of an error can come compressed, with the length of what was sent.
+	assert.deepEqual([await of("/x.deb", 404), await of("/x.html", 200), await of("/x.deb?v=1", 200)], [true, true, false]);
+});

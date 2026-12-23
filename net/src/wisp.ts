@@ -80,8 +80,9 @@ class Lane {
 		this.backend = options.client(options.servers);
 		const sockets = this.#sockets;
 		let live = 0;
-		let ready!: () => void;
-		this.ready = new Promise((resolve) => { ready = resolve; });
+		let ready!: () => void, never!: (error: NetError) => void;
+		this.ready = new Promise((resolve, reject) => [ready, never] = [resolve, reject]);
+		this.ready.catch(() => {});
 		const late = setTimeout(() => { for (const s of sockets) s.close(); }, SOCKET_MS);
 		const watch = {
 			opened: () => {
@@ -93,6 +94,7 @@ class Lane {
 			closed: () => {
 				if (--live) return;
 				this.dead = true;
+				never(new NetError("EHOSTUNREACH", "no Wisp server answers", "relay-away"));
 				clearTimeout(late);
 				clearTimeout(this.#hold);
 				changed(this);
@@ -112,6 +114,8 @@ class Lane {
 
 	readonly connect: NetBackend["connect"];
 
+	/** Someone else than the readers that stopped is on this lane. */
+	get others(): boolean { return this.streams.size + this.datagrams > this.#stopped.size; }
 	/** A reader that stopped holds up this lane. */
 	get stopped(): boolean { return this.#stopped.size > 0; }
 
@@ -132,7 +136,7 @@ class Lane {
 
 	/** While others share the lane with a stopped reader, wait for the end of its time. */
 	watch(): void {
-		if (this.#hold || this.dead || !this.#stopped.size || this.streams.size === this.#stopped.size) return;
+		if (this.#hold || this.dead || !this.#stopped.size || !this.others) return;
 		const left = Math.min(...this.#stopped.values()) + HOLD_MS - Date.now();
 		this.#hold = setTimeout(() => this.#release(), Math.max(0, left));
 	}
@@ -140,7 +144,7 @@ class Lane {
 	/** End the readers that stopped too long ago, if they still hold up others. */
 	#release(): void {
 		this.#hold = undefined;
-		if (this.streams.size > this.#stopped.size) {
+		if (this.others) {
 			for (const [stream, since] of [...this.#stopped]) {
 				if (Date.now() - since < HOLD_MS) continue;
 				this.#log(`[net] ${stream.name}: the guest did not read for ${HOLD_MS / 1000} s and held up other connections; it ends`);
@@ -374,8 +378,8 @@ export function wisp(options: WispOptions): Transport {
 		open(target, credit, events) {
 			if (target.proto === "udp") {
 				const l = pick();
-				l.datagrams++;
-				return datagrams(l.backend, target, events, {
+				// Each event of it comes later than this call.
+				const channel = datagrams(l.backend, target, events, {
 					ready: l.ready,
 					// A server without UDP closes the stream: the guest must hear it, and then no more is tried.
 					blocked: () => { udpWorks = false; },
@@ -384,6 +388,9 @@ export function wisp(options: WispOptions): Transport {
 						l.idleSince = Date.now();
 					},
 				});
+				l.datagrams++;
+				l.watch();
+				return channel;
 			}
 			const stream = new Stream(target, credit, events, (s) => all.delete(s));
 			all.add(stream);

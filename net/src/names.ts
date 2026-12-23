@@ -52,8 +52,8 @@ export class Names {
 	readonly #transport: Transport;
 	readonly #cache = new Map<string, Entry>();
 	readonly #asked = new Map<string, Promise<string[]>>();
-	/** The addresses of the last answer that gave each address. */
-	readonly #groups = new Map<string, string[]>();
+	/** What can take the place of each address, and the name that it came with; no name: several did. */
+	readonly #groups = new Map<string, { name: string; all: string[] }>();
 	readonly #standIns = new Map<string, string>();
 	readonly #standInOf = new Map<string, string>();
 
@@ -83,7 +83,7 @@ export class Names {
 	real(host: string): { host: string; others: readonly string[] } {
 		if (host.startsWith("198.18.") && !this.#standIns.has(host)) throw new NetError("ECONNREFUSED", `${host} is not known; look the name up again`, "old-address");
 		const at = this.#standIns.get(host) ?? host;
-		return { host: at, others: (this.#groups.get(host) ?? []).filter((a) => a !== host).map((a) => this.#standIns.get(a) ?? a) };
+		return { host: at, others: (this.#groups.get(host)?.all ?? []).filter((a) => a !== host).map((a) => this.#standIns.get(a) ?? a) };
 	}
 
 	async #ask(key: string, old: Entry | undefined): Promise<string[]> {
@@ -103,7 +103,10 @@ export class Names {
 		const entry = { addresses: answer.addresses, missing: !answer.addresses.length, until: Date.now() + ttl * 1000 };
 		keep(this.#cache, key, entry);
 		// Two names can share an address: only what is in both answers can take its place.
-		for (const a of entry.addresses) keep(this.#groups, a, this.#groups.get(a)?.filter((b) => entry.addresses.includes(b)) ?? entry.addresses);
+		for (const a of entry.addresses) {
+			const old = this.#groups.get(a);
+			keep(this.#groups, a, !old || old.name === key ? { name: key, all: entry.addresses } : { name: "", all: old.all.filter((b) => entry.addresses.includes(b)) });
+		}
 		return this.#give(key, entry);
 	}
 

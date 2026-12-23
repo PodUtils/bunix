@@ -283,3 +283,23 @@ test("a socket with datagrams alone stays open", async () => {
 	await ticks(5);
 	assert.deepEqual([log, Socket.all.some((s) => s.done)], [["open"], false]);
 });
+
+test("datagrams on a socket that never opens hear of it, and they do not let a stopped reader hold them", async () => {
+	mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+	const step = async (s: number) => { for (let i = 0; i < s; i++) { mock.timers.tick(1000); for (let k = 0; k < 30; k++) await Promise.resolve(); } };
+	const client = (s: string | readonly string[]) => ({ ...wispBackend(s as string), udp: () => ({ send() {}, close() {} }) }), log: string[] = [];
+	const own = wisp({ client: client as never, servers: "ws://wisp.example/", lanes: 1, resolve: async () => ({ addresses: [], ttl: 1 }) });
+	open.push(own);
+	const events = { opened: () => log.push("open"), data() {}, sent() {}, ended() {}, closed: () => log.push("close") };
+	Socket.frozen = true;
+	own.open({ proto: "udp", host: "192.0.2.1", port: 53 }, 0, events);
+	await step(11);
+	assert.deepEqual(log, ["close"]);
+	Socket.frozen = false;
+	const slow = connect(own, "192.0.2.1", 1000);
+	await step(1);
+	own.open({ proto: "udp", host: "192.0.2.1", port: 53 }, 0, events);
+	void holder("192.0.2.1").stream("192.0.2.1", 5);
+	await step(17);
+	assert.equal((slow.guest.error as NetError | null)?.why, "slow-reader");
+});

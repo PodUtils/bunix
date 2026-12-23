@@ -168,3 +168,13 @@ test("a backend that refuses a datagram socket at once: the refusal comes after 
 	await settle();
 	assert.deepEqual([log, way.udp], [["close"], false]);
 });
+
+test("datagrams that start in the moment of close() do not open", async () => {
+	const backend = { lookup: async () => [], connect() { throw new Error("no TCP here"); }, udp: () => ({ send() {}, close() {} }) }, log: string[] = [];
+	const net = uplinks([{ name: "own", transport: fromBackend(backend as never) }]);
+	net.open({ proto: "udp", host: "192.0.2.1", port: 53 }, 0, { opened: () => log.push("open"), data() {}, sent() {}, ended() {}, closed: () => log.push("close") });
+	await Promise.resolve();
+	net.close();
+	await settle();
+	assert.deepEqual(log, ["close"]);
+});

@@ -48,7 +48,7 @@ export interface Tokens {
  */
 export function relayTokens(file: string | RelayFile, options: { mint?: () => Promise<{ token: string; expires: number }>; fetch?: typeof fetch } = {}): Tokens {
 	const doFetch = options.fetch ?? ((...a: Parameters<typeof fetch>) => fetch(...a));
-	let hosts: string[] = [], quiet: string[] = [], held: Held[] = [], readAt = -Infinity, reading: Promise<void> | null = null;
+	let hosts: string[] = [], quiet: string[] = [], held: Held[] = [], readAt = -Infinity, reading: Promise<void> | null = null, hurriedAt = -Infinity;
 	/** One that no relay refused comes first, then the one that lives longest. */
 	const rank = (t: Held) => t.expires - (t.doubt ? 1e13 : 0);
 	const best = () => held.reduce<Held | null>((a, b) => (a && rank(a) >= rank(b) ? a : b), null);
@@ -68,7 +68,7 @@ export function relayTokens(file: string | RelayFile, options: { mint?: () => Pr
 	/** What `ask` gives, or null after `READ_MS`: a late answer is an old one, and nobody waits for ever. */
 	const soon = <T>(ask: () => Promise<T | null>): Promise<T | null> => new Promise((resolve) => {
 		const timer = setTimeout(() => resolve(null), READ_MS);
-		ask().catch(() => null).then((answer) => {
+		Promise.resolve().then(ask).catch(() => null).then((answer) => {
 			clearTimeout(timer);
 			resolve(answer);
 		});
@@ -77,7 +77,7 @@ export function relayTokens(file: string | RelayFile, options: { mint?: () => Pr
 	async function read(): Promise<void> {
 		readAt = Date.now();
 		if (typeof file === "string") {
-			const now = await soon(async () => { const r = await doFetch(file, { cache: "no-cache" }); return r.ok ? await r.json() as RelayFile : null; });
+			const now = await soon(async () => { const r = await doFetch(file, { cache: "no-cache", signal: AbortSignal.timeout(READ_MS) }); return r.ok ? await r.json() as RelayFile : null; });
 			if (now) take(now);
 		}
 		const { mint } = options, token = best();
@@ -94,9 +94,14 @@ export function relayTokens(file: string | RelayFile, options: { mint?: () => Pr
 			const bad = held.find((t) => t.token === refused && !t.doubt), now = best();
 			if (bad) {
 				bad.doubt = true;
-				readAt = -Infinity;
+				// While the relays are away, each token looks refused, and the site has a new one each time.
+				if (Date.now() - hurriedAt > AGAIN_MS) {
+					hurriedAt = Date.now();
+					readAt = -Infinity;
+				}
 			}
-			if ((!now || now.doubt || now.expires - Date.now() < SHORT_MS) && Date.now() - readAt > AGAIN_MS) reading ??= read().finally(() => { reading = null; });
+			const bare = typeof file === "string" && !hosts.length;
+			if ((!now || now.doubt || bare || now.expires - Date.now() < SHORT_MS) && Date.now() - readAt > AGAIN_MS) reading ??= read().finally(() => { reading = null; });
 			if (!best() && reading) await reading;
 			const token = best();
 			if (!token) throw new Error("no token for the relay");

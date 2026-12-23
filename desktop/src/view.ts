@@ -65,7 +65,7 @@ export class DesktopView extends EventTarget {
 	#buttons = new Set<number>();
 	/** The last picture of the pointer, for another scale. */
 	#pointer: (ToPage & { t: "cursor" })["cursor"] = null;
-	#line = new InputLine((m) => this.#post(m), () => this.dispatchEvent(new CustomEvent("input-lost")), () => this.agent.sync());
+	#line = new InputLine((m) => this.#post(m), () => this.dispatchEvent(new CustomEvent("input-waiting")), (client) => this.agent.sync(client));
 	/** The screen comes from the worker that runs now. */
 	live = false;
 	#watch: ResizeObserver;
@@ -82,6 +82,7 @@ export class DesktopView extends EventTarget {
 		this.onDraw = o.onDraw;
 		this.agent = new Agent({
 			write: (data) => this.#post({ t: "agent-data", data }),
+			onInputWaiting: () => this.dispatchEvent(new CustomEvent("input-waiting")),
 			onSettings: () => this.dispatchEvent(new CustomEvent("settings")),
 			onVolume: (v) => (this.speaker.volume = v),
 			onFile: (f) => this.dispatchEvent(new CustomEvent("file", { detail: f })),
@@ -150,9 +151,9 @@ export class DesktopView extends EventTarget {
 	}
 
 	/** This port gets nothing more. No key stays down behind it. */
-	#leave(): void {
+	#leave(reconnect = true): void {
 		this.#keys.cancel();
-		this.#line.clear();
+		this.#line.clear(reconnect);
 		this.#post({ t: "release" });
 		this.#post({ t: "bye" });
 		this.#port?.close();
@@ -421,7 +422,12 @@ export class DesktopView extends EventTarget {
 				this.#key(KEY_V, false);
 				this.#key(KEY_CTRL, false);
 			}
-			return done(async () => this.#pasted(await this.agent.whenUp() && await install()));
+			return done(async (signal) => {
+				const up = await this.agent.whenUp();
+				if (signal.aborted) return false;
+				const taken = up && await install();
+				return !signal.aborted && this.#pasted(taken);
+			});
 		}
 		const files = [...d?.files ?? []];
 		for (const f of files) this.upload(f).catch(() => {});
@@ -455,7 +461,7 @@ export class DesktopView extends EventTarget {
 		this.#watch.disconnect();
 		cancelAnimationFrame(this.#frame);
 		this.#post({ t: "agent", on: false });
-		this.#leave();
+		this.#leave(false);
 		this.agent.reset();
 		this.#closed = true;
 		clearTimeout(this.#blank);

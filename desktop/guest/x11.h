@@ -10,7 +10,7 @@
 
 struct x11 {
 	int fd;
-	uint32_t root, id_base, next_id;
+	uint32_t root, id_base, id_mask, next_id;
 	uint16_t seq;
 	uint8_t xfixes_event, randr_event;
 	/* Bytes of the server that no one has read yet. */

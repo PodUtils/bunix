@@ -64,12 +64,15 @@ static void words(const char *verb, const uint8_t *d, size_t n)
 
 /* X has taken the input until now: it answers us, then its thread for the
  * input gets the CPU, and it answers again. Then the window manager. */
-static void sync_input(uint32_t id)
+static void sync_input(uint32_t id, int paste)
 {
 	x11_atom(&X, "CLIPBOARD");
 	usleep(2000);
 	x11_atom(&X, "CLIPBOARD");
-	if (!wm_ask(id)) frame('y', id, NULL, 0);
+	if (!wm_ask(id, paste)) {
+		if (paste) paste_wait(id);
+		else frame('y', id, NULL, 0);
+	}
 }
 
 void order(char type, uint32_t id, const uint8_t *d, size_t n)
@@ -83,15 +86,21 @@ void order(char type, uint32_t id, const uint8_t *d, size_t n)
 	case 'E': file_end(id); break;
 	case 'T': file_answer(id, 1); break;
 	case 'N': file_answer(id, 0); break;
-	case 'Y': sync_input(id); break;
+	case 'Y':
+		if (n == 3 && d[0] == 'P' && pointer_wait(id, d[1], d[2])) break;
+		sync_input(id, n && d[0] == 'P');
+		break;
 	}
 }
 
 static void x_events(void)
 {
 	uint8_t e[32];
-	while (x11_event(&X, e))
-		if (!clip_event(e) && X.randr_event && (e[0] & 0x7f) == X.randr_event + 1) helper((char *[]){ NULL, "hotplug", NULL });
+	uint32_t id;
+	while (x11_event(&X, e)) {
+		if (pointer_event(e, &id)) sync_input(id, 1);
+		else if (!clip_event(e) && X.randr_event && (e[0] & 0x7f) == X.randr_event + 1) helper((char *[]){ NULL, "hotplug", NULL });
+	}
 }
 
 static int serve(void)
@@ -100,6 +109,8 @@ static int serve(void)
 	signal(SIGCHLD, SIG_IGN);
 	if (x11_open(&X)) return 1;
 	clip_start(&X);
+	paste_start(&X);
+	pointer_start(&X);
 	X.randr_event = x11_extension(&X, "RANDR", &randr);
 	if (X.randr_event) {
 		uint8_t s[12] = { randr, 4 };

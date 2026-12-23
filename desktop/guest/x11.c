@@ -154,6 +154,7 @@ int x11_open(struct x11 *x)
 	uint8_t *s = x->buf;
 	if (s[0] != 1) return fprintf(stderr, "web-desktop-agent: X refused the connection\n"), -1;
 	x->id_base = g32(s + 12);
+	x->id_mask = g32(s + 16);
 	/* The first screen comes after the vendor's name and the pixmap formats. */
 	x->root = g32(s + 40 + ((g16(s + 24) + 3) & ~3) + 8 * s[29]);
 	cut(x, 0, 8 + 4 * (size_t)g16(s + 6));

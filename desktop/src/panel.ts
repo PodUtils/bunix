@@ -100,7 +100,7 @@ export class Panel {
 		});
 		view.addEventListener("file-refused", (e) => this.note(words.tooLarge((e as CustomEvent<string>).detail)));
 		view.addEventListener("not-copied", (e) => this.note((e as CustomEvent<string>).detail === "long" ? words.copyLong : words.copyOther));
-		view.addEventListener("input-lost", () => this.note(words.inputLost));
+		view.addEventListener("input-waiting", () => this.note(words.inputWaiting));
 		view.addEventListener("not-pasted", () => this.note(words.notPasted));
 		view.addEventListener("copied", (e) => {
 			this.#copied?.remove();
@@ -109,8 +109,9 @@ export class Panel {
 			this.#copiedTimer = setTimeout(() => card.remove(), 15_000);
 		});
 		view.addEventListener("upload", (e) => {
-			const { name, state } = (e as CustomEvent<{ name: string; state: "start" | "done" | "failed" }>).detail;
-			this.note(state === "start" ? words.upload(name) : state === "done" ? words.uploaded(name) : words.notUploaded(name));
+			const upload = (e as CustomEvent<{ name: string; state: "start" | "failed" } | { state: "done"; path: string }>).detail;
+			if (upload.state === "done") this.note(words.uploaded(upload.path.slice(upload.path.lastIndexOf("/") + 1)));
+			else this.note(upload.state === "start" ? words.upload(upload.name) : words.notUploaded(upload.name));
 		});
 	}
 

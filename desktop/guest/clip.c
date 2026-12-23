@@ -104,6 +104,7 @@ static void answer(const uint8_t *e)
 	memcpy(r + 16, e + 4, 4);
 	p32(r + 20, requestor), memcpy(r + 24, e + 16, 4), p32(r + 28, target), p32(r + 32, prop);
 	x11_send(X, r, 44);
+	paste_replied(requestor);
 }
 
 static void next_part(void)
@@ -113,7 +114,10 @@ static void next_part(void)
 	change_property(out.window, out.prop, out.target, 8, out.text + out.at, n);
 	out.at += n;
 	out.last = now();
-	if (!n) out_end();
+	if (!n) {
+		paste_replied(out.window);
+		out_end();
+	}
 }
 
 static void ask(void)
@@ -191,8 +195,8 @@ static int wm_answers(void)
  * one lets the keys run past meanwhile. It answers this question after all
  * that came before. Returns 0 when nobody will answer. */
 static uint32_t wm_id;
-static int wm_waits;
-int wm_ask(uint32_t id)
+static int wm_waits, wm_paste;
+int wm_ask(uint32_t id, int paste)
 {
 	uint8_t r[44] = { 25 };
 	if (!wm_answers()) return 0;
@@ -200,7 +204,7 @@ int wm_ask(uint32_t id)
 	r[12] = 33 /* ClientMessage */, r[13] = 32;
 	p32(r + 16, win), p32(r + 20, A_ASK);
 	x11_send(X, r, 44);
-	wm_id = id, wm_waits = 1;
+	wm_id = id, wm_waits = 1, wm_paste = paste;
 	return 1;
 }
 
@@ -208,8 +212,13 @@ int clip_event(const uint8_t e[32])
 {
 	int t = e[0] & 0x7f;
 	if (t == 28 && g32(e + 4) == win && g32(e + 8) == A_EXTENTS) {
-		if (wm_waits && !e[16]) wm_waits = 0, frame('y', wm_id, NULL, 0);
-	} else if (t == 29) holds = 0; /* Another program has the clipboard now. */
+		if (wm_waits && !e[16]) {
+			wm_waits = 0;
+			if (wm_paste) paste_wait(wm_id);
+			else frame('y', wm_id, NULL, 0);
+		}
+	} else if (paste_event(e, out.on ? out.window : 0)) return 1;
+	else if (t == 29) holds = 0; /* Another program has the clipboard now. */
 	else if (t == 30) answer(e);
 	else if (t == 31) {
 		uint32_t prop = g32(e + 20);

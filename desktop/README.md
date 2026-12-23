@@ -42,8 +42,21 @@ directory. Use a desktop image with its matching `.json` description. Set
 `MEMORY_MIB` to at least the value in `desktop/desktop.json`. Point `OUT`
 at the site, `CHROME` at Chromium or Edge, `NODE_PATH_DIR` at `node_modules`,
 and `TEST_WORK` at a directory on disk. Run `node app/test/desktop.ts`.
-Each case uses a fresh profile and checks the text saved by the editor.
+Each case uses a fresh profile. The paste cases select a word, paste while
+the old worker is gone, then type and save while the editor is stopped.
+After the editor continues, the first saved file must contain the full text
+in order. The long case uses an incremental X clipboard transfer. The drop
+case checks both the file on disk and the name shown to the user.
 The process-kill case covers work included in the completed save.
+
+Build the guest agent and page from the same revision. Agent protocol 2
+distinguishes a paste acknowledgement from an ordinary input acknowledgement.
+For the main three mouse buttons, the agent observes the press and release
+in XInput 2 when the X server offers raw events. After a click or paste
+it also asks the active X client for `_NET_WM_PING` when the client
+advertises that protocol. It waits for the last property of an incremental
+paste to that client. Clients without the ping protocol have the X server
+and window-manager acknowledgement only.
 
 For functional tests on Linux without a systemd user manager, set
 `DESK_NO_SCOPE=1` and set `NODE_PATH_DIR` to the directory that contains

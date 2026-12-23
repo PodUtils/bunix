@@ -40,9 +40,19 @@ const typed = new WeakMap<Bench, string>();
 /** Save with Ctrl+S. The file has all that the user typed: nothing lost, nothing two times. */
 async function saved(t: Tab, x: Bench): Promise<void> {
 	await t.p.keyboard.press("Control+s");
+	await contents(t, x);
+}
+
+async function contents(t: Tab, x: Bench): Promise<void> {
 	let got = "";
 	await until("the text in the file", async () => (got = (await t.sh(`cat ${FILE}`)).stdout) === typed.get(x), 20_000).catch(() => {});
-	x.eq(got, typed.get(x), "the file");
+	const want = typed.get(x)!;
+	if (want.length < 4096) return x.eq(got, want, "the file");
+	if (got !== want) {
+		let at = 0;
+		while (at < got.length && at < want.length && got[at] === want[at]) at++;
+		throw new Error(`the file differs at character ${at}. Read ${got.length}, expected ${want.length}`);
+	}
 }
 /** Type a line into the open editor. */
 async function write(t: Tab, x: Bench, line: string): Promise<void> {
@@ -95,10 +105,45 @@ async function goesOn(t: Tab, x: Bench, pid: string, line: string): Promise<void
 	await shot(t, line.replaceAll(" ", "-"));
 }
 
+/** The first save must include the paste and later typing, even if the editor was stopped. */
+async function replaceDuringSave(x: Bench, paragraph: string): Promise<void> {
+	const { t, pid } = await begin(x);
+	await t.p.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+	await t.p.keyboard.type("replace");
+	await t.p.keyboard.press("Control+Shift+ArrowLeft");
+	await t.p.keyboard.press("Control+c");
+	await until("the selected word", () => t.p.evaluate("navigator.clipboard.readText().then(s => s === 'replace')"));
+	await t.p.evaluate((s) => navigator.clipboard.writeText(s), paragraph);
+	await t.must("pkill -STOP -x l3afpad");
+	await t.p.evaluate(`(async () => {
+		const m = bunix.session.machine;
+		document.addEventListener("paste", () => { document.body.dataset.pasteState = m.state; }, { once: true, capture: true });
+		await m.suspend();
+	})()`);
+	await t.p.keyboard.press("Control+v");
+	x.eq(await t.p.evaluate("document.body.dataset.pasteState"), "suspended", "the browser delivered the paste between workers");
+	await t.p.evaluate("bunix.session.machine.resume()");
+	await t.p.keyboard.type(" tail");
+	typed.set(x, `${typed.get(x)}${paragraph} tail`);
+	await t.p.keyboard.press("Control+s");
+	try {
+		await until("input waits for the stopped editor", () => t.p.evaluate(
+			`document.querySelector("#desktop .dw-note")?.textContent === "Linux is busy. Your input is waiting."`));
+	} finally {
+		await t.must("pkill -CONT -x l3afpad");
+	}
+	await contents(t, x);
+	x.eq(await t.must("pgrep l3afpad"), pid, "the editor is the same process");
+}
+
 await main({
 	/** Start, work, terminal and back, reload, a new browser, a killed browser. */
 	desktop: { async run(x) {
 		let { t, pid } = await begin(x);
+		const width = await t.p.evaluate<number, void>(`${SCREEN}.width`);
+		await t.p.setViewportSize({ width: 1136, height: 740 });
+		await until("the guest changes its screen size", () => t.p.evaluate(`${SCREEN}.width !== ${width}`));
+		x.eq(await t.p.evaluate(`[...document.querySelectorAll("#desktop .dw-cover")].every(c => getComputedStyle(c).display === "none")`), true, "a resize leaves the desktop uncovered");
 		// The terminal, and the desktop again.
 		await t.p.click("#m-desktop");
 		x.eq(await t.p.evaluate("document.getElementById('term').hidden"), false, "the terminal");
@@ -153,6 +198,23 @@ await main({
 		await t.waitFor("bunix.session.machine.state === 'running'", 5000);
 		typed.set(x, `${typed.get(x)}a`);
 		await saved(t, x);
+	} },
+	paste: { run: (x) => replaceDuringSave(x, "This paragraph arrived during a save.\nIt belongs in the editor exactly once.") },
+	pasteIncr: { run: (x) => replaceDuringSave(x, "Each row must arrive before the tail.\n".repeat(6600)) },
+	/** Each drop names the file Linux actually created. */
+	drop: { async run(x) {
+		const { t } = await begin(x);
+		for (const [text, name] of [["first", "photo.bin"], ["second", "photo (2).bin"]] as const) {
+			await t.p.evaluate((s) => {
+				const data = new DataTransfer();
+				data.items.add(new File([s], "photo.bin"));
+				document.querySelector('#desktop [role="application"]')!.dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true }));
+			}, text);
+			await until("the completed drop", () => t.p.evaluate("document.querySelector('#desktop .dw-note')?.textContent.includes('is in Downloads in Linux.')"));
+			x.eq(await t.must(`cat "$HOME/Downloads/${name}"`, "user"), text, "the received file");
+			x.eq(await t.p.textContent("#desktop .dw-note"), `${name} is in Downloads in Linux.`, "the visible destination");
+		}
+		x.eq(await t.must('cat "$HOME/Downloads/photo.bin"', "user"), "first", "the first file stayed intact");
 	} },
 	/** The end of the X server is said, and one click brings the desktop back. */
 	crash: { async run(x) {

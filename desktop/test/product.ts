@@ -84,6 +84,58 @@ try {
 	console.log(`desktop start: ${await startDesktop()} ms`);
 	await d.eval("lab.calm(1000, 0.3)");
 
+	await check("clipboard-choice", async () => {
+		await d.eval(`navigator.clipboard.writeText("original PC text")`);
+		await d.page.mouse.click(350, 220);
+		const result = await d.eval<number>(`(() => {
+			const v = lab.view, data = new TextEncoder().encode("guest selection");
+			let offered = 0;
+			v.addEventListener("copied", e => { offered = e.detail; }, { once: true });
+			const f = new Uint8Array(9 + data.length);
+			new DataView(f.buffer).setUint32(0, 5 + data.length, true);
+			f[4] = "c".charCodeAt(0);
+			f.set(data, 9);
+			v.agent.receive(f);
+			return offered;
+		})()`);
+		assert.equal(result, "guest selection".length);
+		assert.equal(await d.eval("navigator.clipboard.readText()"), "original PC text");
+		await d.eval("(lab.view.agent.acceptCopy(), 0)");
+		await d.until("the accepted copy", () => d.eval(`navigator.clipboard.readText().then(s => s === "guest selection")`));
+	});
+	await check("release-port", async () => {
+		await d.eval(`(() => {
+			const box = document.createElement("div");
+			document.body.append(box);
+			const v = new lab.view.constructor(box, { painter: "2d" });
+			const attach = () => {
+				const c = new MessageChannel(), got = [];
+				c.port2.onmessage = ({data:m}) => {
+					got.push(m);
+					if (m.t === "hello") c.port2.postMessage({t:"hello",version:m.version,can:["input"]});
+					if (m.t === "bye") c.port2.close();
+				};
+				v.connect(c.port1);
+				return got;
+			};
+			window.ports = {box,v,attach,one:attach()};
+			box.focus();
+			return true;
+		})()`);
+		await d.until("first port joined", () => d.eval(`ports.one.some(m => m.t === "agent")`));
+		await d.page.keyboard.down("Shift");
+		await d.until("the held key reaches the first port", () => d.eval(`ports.one.some(m => m.t === "key" && m.code === 42 && m.down)`));
+		await d.eval("(ports.two = ports.attach(), 0)");
+		await d.until("first port closed", () => d.eval(`ports.one.at(-1)?.t === "bye"`));
+		await d.page.keyboard.up("Shift");
+		await d.until("second port joined", () => d.eval(`ports.two.some(m => m.t === "agent")`));
+		await d.page.keyboard.down("Control");
+		await d.eval("(ports.v.close(), 0)");
+		await d.until("second port closed", () => d.eval(`ports.two.at(-1)?.t === "bye"`));
+		await d.page.keyboard.up("Control");
+		for (const port of ["one", "two"]) assert.deepEqual(await d.eval(`ports.${port}.slice(-2).map(m => m.t)`), ["release", "bye"]);
+		await d.eval("(ports.box.remove(), delete window.ports, lab.view.box.focus(), 0)");
+	});
 	await check("units", async () => {
 		assert.equal((await d.sh(`${SCRIPT} status`)).trim(), "active");
 		assert.equal((await user("systemctl --user --failed --no-legend")).trim(), "");
@@ -129,10 +181,40 @@ try {
 			want.push(`button 1 ${y}`, `button up 1 ${y}`, `key ${code} ${y}`, `key up ${code} ${y}`, `key ${code} ${y}`, `key up ${code} ${y}`);
 		}
 		await d.until("the last event", async () => Number((await d.sh("grep -a -c . /tmp/events")).split("\n")[0]) >= want.length, 20_000).catch(() => {});
-		await d.sh("systemctl stop hog; pkill evshow; true");
+		await d.sh("systemctl stop hog");
 		const got = (await d.sh("cat /tmp/events")).replaceAll("\0", "").trim().split("\n").map((l) => l.replace(/^\d+ (.*) at \d+ (\d+)$/, "$1 $2"));
 		assert.deepEqual(got, want);
-		return `${want.length} events`;
+		// A stalled window manager can take longer than three seconds to acknowledge a click.
+		const later = () => d.sh(`tail -n +${want.length + 1} /tmp/events`);
+		await d.eval(`(() => {
+			const send = MessagePort.prototype.postMessage;
+			window.sentLetter = false;
+			MessagePort.prototype.postMessage = function (msg, ...rest) {
+				if (msg?.t === "key" && msg.code === 30 && msg.down) window.sentLetter = true;
+				return send.call(this, msg, ...rest);
+			};
+			window.stopWatchingKeys = () => { MessagePort.prototype.postMessage = send; };
+		})()`);
+		await d.sh("pkill -STOP -x icewm");
+		try {
+			await d.page.mouse.click(300, 120);
+			await d.page.keyboard.press("KeyA");
+			// A sign for the end of the preceding key batch can also be outstanding.
+			await sleep(6500);
+			assert.equal(await d.eval("window.sentLetter"), false, "the page must hold the letter until the window manager answers");
+			assert.doesNotMatch(await later(), / key (up )?38 at /);
+		} finally {
+			await d.eval("window.stopWatchingKeys()");
+			await d.sh("pkill -CONT -x icewm");
+		}
+		const events = await d.until("the delayed letter", async () => {
+			const s = await later();
+			return s.includes("key up 38") && s;
+		});
+		assert.deepEqual(events.trim().split("\n").map((l) => l.replace(/^\d+ (.*) at \d+ (\d+)$/, "$1 $2")),
+			["button 1 88", "button up 1 88", "key 38 88", "key up 38 88"]);
+		await d.sh("pkill evshow");
+		return `${want.length} events and a delayed acknowledgement`;
 	});
 	await check("click-then-type", async () => {
 		// The speed of a fast person, while a program takes the CPU: each letter is where the click was.

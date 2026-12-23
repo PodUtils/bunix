@@ -9,7 +9,9 @@
 // another version, and does nothing for it. In the greeting, "holds" is a state
 // and not an ability: the guest's clipboard has a text of an earlier page.
 
-export const AGENT_VERSION = 1;
+import type { InputCheck } from "./line.ts";
+
+export const AGENT_VERSION = 2;
 /** The longest frame that a side takes, without its length field. */
 export const MAX_FRAME = 16 << 20;
 const HEAD = 9;
@@ -25,7 +27,7 @@ export type Order =
 	| "K"
 	/** The name of a file that comes, then "D" frames (each answered with "a"), then "E". Answered with "p" PATH or "x" WHY. */
 	| "F" | "D" | "E"
-	/** Have X and the window manager taken all input until now? Answered with "y". */
+	/** Have X and the window manager taken all input? "P" also asks the active program after a click or paste. Answered with "y". */
 	| "Y"
 	/** The answer to a file of the guest after its "e": taken, or not. "N" can come before the end too. */
 	| "T" | "N";
@@ -35,7 +37,7 @@ const text = new TextDecoder(), bytes = new TextEncoder();
 const WINDOW = 8;
 const PART = 64 * 1024;
 const CLIP_MS = 2000;
-/** A desktop that takes no input for so long has another trouble than the order of the keys. */
+/** Tell the user when input has waited this long for X. Keep waiting for the acknowledgement. */
 const SYNC_MS = 3000;
 /** A copy of the guest that comes this soon after the user copied or clicked is a copy of the user. A slow guest needs its time. */
 const COPY_MS = 3000;
@@ -76,6 +78,8 @@ export interface AgentOptions {
 	onNoCopy?: (why: "long" | "other") => void;
 	/** Save a file. Default: the download list of the browser. */
 	save?: (name: string, data: Blob) => void;
+	/** The guest has not yet acknowledged earlier input. */
+	onInputWaiting?: () => void;
 	/** A program of the guest asks for the settings of the page. */
 	onSettings?: () => void;
 	/** A program of the guest sets the volume, 0 to 100. */
@@ -105,11 +109,13 @@ export class Agent {
 	/** The guest speaks another version, or sent a frame that cannot be: read nothing more of this connection. */
 	#refused = false;
 	#uploads = new Map<number, Upload>();
-	#syncs = new Map<number, () => void>();
+	#syncs = new Map<number, { payload: string | Uint8Array; done: (received: boolean) => void }>();
+	/** A reconnecting agent must greet before the next input barrier can be sent. */
+	#canSync = false;
 	/** Text that a program copied without the user. */
 	#copy: string | null = null;
 	/** For each copy of the user: the time until which a copy of the guest is this one. */
-	#copies: number[] = [];
+	#copies: { until: number; delivered?: string }[] = [];
 	/** An agent has greeted on some connection of this page, so there is one, and it comes again. */
 	known = false;
 	#waiting = new Set<() => void>();
@@ -151,7 +157,7 @@ export class Agent {
 		this.#copy = null;
 		this.#copies = [];
 		for (const done of [...this.#clips.values()]) done(false);
-		for (const go of [...this.#syncs.values()]) go();
+		for (const s of [...this.#syncs.values()]) s.done(false);
 		for (const [id, u] of [...this.#uploads]) this.#fail(id, u, "the desktop ended");
 	}
 
@@ -210,7 +216,7 @@ export class Agent {
 				const v = text.decode(d);
 				return /^(100|[1-9]?\d)$/.test(v) ? this.#o.onVolume?.(Number(v)) : undefined;
 			}
-			case "y": return this.#syncs.get(id)?.();
+			case "y": return this.#syncs.get(id)?.done(true);
 			case "k":
 				this.holds = true;
 				return this.#clips.get(id)?.(true);
@@ -218,7 +224,13 @@ export class Agent {
 				const wanted = this.#wanted();
 				this.holds = false;
 				this.#copy = text.decode(d);
-				if (wanted) return this.acceptCopy();
+				if (wanted) {
+					if (wanted.delivered === this.#copy) {
+						this.#copy = null;
+						return;
+					}
+					return this.acceptCopy();
+				}
 				return this.#copy ? this.#o.onCopy?.(this.#copy.length) : undefined;
 			}
 			case "o":
@@ -290,6 +302,8 @@ export class Agent {
 		this.can = new Set(can.filter((c) => c !== "holds"));
 		this.known = true;
 		this.#send("H", 0, String(AGENT_VERSION));
+		this.#canSync = this.can.has("sync");
+		if (this.#canSync) for (const [id, s] of this.#syncs) this.#send("Y", id, s.payload);
 		for (const go of [...this.#waiting]) go();
 		if (this.#size) this.#set("size", "S", this.#size);
 		if (this.#layout) this.#set("layout", "K", this.#layout);
@@ -312,19 +326,23 @@ export class Agent {
 	 * pastes somewhere else later.
 	 */
 	userCopies(): void {
-		this.#copies.push(performance.now() + (this.#o.copyMs ?? COPY_MS));
+		const now = performance.now();
+		this.#copies = this.#copies.filter((c) => now < c.until);
+		this.#copies.push({ until: now + (this.#o.copyMs ?? COPY_MS) });
 	}
 
-	#wanted(): boolean {
-		this.#copies = this.#copies.filter((until) => performance.now() < until);
-		return this.#copies.shift() !== undefined;
+	#wanted(): { until: number; delivered?: string } | undefined {
+		this.#copies = this.#copies.filter((c) => performance.now() < c.until);
+		return this.#copies.shift();
 	}
 
 	/** Put the text that a program copied into the clipboard of the PC. */
 	acceptCopy(): void {
-		const t = this.#copy;
+		const t = this.#copy, link = this.#link;
 		if (t === null) return;
 		(this.#o.copy ?? ((s) => navigator.clipboard.writeText(s)))(t).then(() => {
+			// A second copy already in flight can return the same text after the user changed the PC clipboard.
+			if (this.#link === link) for (const c of this.#copies) c.delivered = t;
 			if (this.#copy === t) this.#copy = null;
 		}, () => {
 			// The browser does not allow it now: the user can say so with a button.
@@ -361,17 +379,21 @@ export class Agent {
 	}
 
 	/** Resolves when the desktop has taken the input that was sent before this. null: this guest cannot say it. */
-	sync(): Promise<void> | null {
-		if (!this.can.has("sync")) return null;
+	sync(check: InputCheck = "input"): Promise<void> | null {
+		if (!this.#canSync) return null;
 		const id = ++this.#id;
-		return new Promise((resolve) => {
-			const done = () => {
+		return new Promise((resolve, reject) => {
+			const timer = setTimeout(() => this.#o.onInputWaiting?.(), SYNC_MS);
+			// Linux BTN_LEFT, BTN_RIGHT and BTN_MIDDLE are X buttons 1, 3 and 2.
+			const b = typeof check === "object" ? [1, 3, 2][check.code - 272] : 0;
+			const payload = b && typeof check === "object" ? Uint8Array.of(80, b, Number(check.down)) : check === "input" ? "" : "P";
+			this.#syncs.set(id, { payload, done: (received) => {
 				clearTimeout(timer);
 				this.#syncs.delete(id);
-				resolve();
-			}, timer = setTimeout(done, SYNC_MS);
-			this.#syncs.set(id, done);
-			this.#send("Y", id);
+				if (received) resolve();
+				else reject(new Error("the desktop connection ended before the input acknowledgement"));
+			} });
+			if (this.up) this.#send("Y", id, payload);
 		});
 	}
 

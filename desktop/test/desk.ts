@@ -7,7 +7,7 @@
 // (an erofs image with its .id beside it), FILES (see overlay()).
 
 import { execFileSync } from "node:child_process";
-import { readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { Chrome } from "../../app/test/chrome.ts";
 import { Browser, type Page } from "../../mem/test/browser.ts";
@@ -78,7 +78,13 @@ export class Desk {
 
 	async start(): Promise<void> {
 		const { name, image = process.env.IMAGE!, keep, limitMiB, args = [] } = this.o;
-		if (!keep) rmSync(`${process.env.WORK}/${name}`, { recursive: true, force: true });
+		const profile = `${process.env.WORK}/${name}`;
+		if (!keep) rmSync(profile, { recursive: true, force: true });
+		if (!this.server) {
+			// Register the profile once so a later test can remove it after an interruption.
+			const registry = new URL("../../mem/test/leftovers.ts", import.meta.url);
+			if (existsSync(registry)) await (await import(registry.href)).own(profile);
+		}
 		this.server ??= await serve(0, { "/": `${process.env.OUT}/lab`, "/img/": dirname(image) });
 		// Clipboard reads and writes as on a page that the user looks at.
 		const all = ["--autoplay-policy=no-user-gesture-required", ...args];

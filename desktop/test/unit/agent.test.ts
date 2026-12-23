@@ -67,7 +67,7 @@ test("nothing is sent before the greeting, and the size and the layout follow it
 	g.agent.layout("de");
 	assert.equal(g.got.length, 0);
 	g.say(frame("h", 0, `${AGENT_VERSION} clipboard files size layout`));
-	assert.deepEqual(g.got.map((x) => x.type + x.text), ["H1", "S1280 720 96", "Kde "]);
+	assert.deepEqual(g.got.map((x) => x.type + x.text), [`H${AGENT_VERSION}`, "S1280 720 96", "Kde "]);
 	const old = greeted("clipboard");
 	old.agent.size(1, 2, 3);
 	assert.deepEqual(old.of("S"), [], "a guest without this ability is not asked");
@@ -82,7 +82,7 @@ test("another version is refused, and nothing more is read", () => {
 	g.say(both, frame("h", 0, `${AGENT_VERSION} clipboard`), c);
 	assert.equal(g.got.length, 0);
 	assert.equal(g.agent.up, false);
-	assert.match(g.dropped[0]!, /version 2/);
+	assert.ok(g.dropped[0]!.includes(`version ${AGENT_VERSION + 1}`));
 	assert.deepEqual(g.copied, []);
 });
 
@@ -210,6 +210,21 @@ test("one copy soon after the keys for it goes into the clipboard by itself, and
 	g.agent.acceptCopy();
 	await turn();
 	assert.deepEqual(g.copied, ["second", "late"]);
+});
+
+test("duplicate answers to copies already requested cannot write the same PC text a second time", async () => {
+	const g = greeted("clipboard");
+	g.agent.userCopies();
+	g.agent.userCopies();
+	g.say(frame("c", 0, "editor"));
+	await turn();
+	g.say(frame("c", 0, "editor"));
+	await turn();
+	assert.deepEqual(g.copied, ["editor"]);
+	g.agent.userCopies();
+	g.say(frame("c", 0, "editor"));
+	await turn();
+	assert.deepEqual(g.copied, ["editor", "editor"], "a new request can copy the same text again");
 });
 
 test("the volume from the guest is a whole number from 0 to 100", () => {

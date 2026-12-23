@@ -10,12 +10,15 @@
 
 import type { ToGuest } from "./protocol.ts";
 
+type Button = Extract<ToGuest, { t: "button" }>;
+export type InputCheck = "input" | "client" | Button;
+
 /** No paste event after the keys: the clipboard is empty, or the browser does not send one here. */
 const EVENT_MS = 400;
 /** The answer for a paste event does not come: more than all waits behind it together. */
 const ANSWER_MS = 8000;
-/** More than this waits for nobody. */
-const MOST = 1000;
+/** Tell the user when this many input events are waiting. */
+const BACKLOG = 1000;
 /** So many keys and buttons go out before the line asks for a sign, and so many at most without one. */
 const ASK = 8, FULL = 16;
 /** Shift, Ctrl, Alt and AltGr, Super, on both sides. */
@@ -29,47 +32,76 @@ interface Paste {
 	go: boolean | null;
 	/** Its paste event came. */
 	event: boolean;
-	install?: () => Promise<boolean>;
+	install?: (signal: AbortSignal) => Promise<boolean>;
+	attempt?: AbortController;
+	/** The active client handled the copy keys that preceded this paste. */
+	ready?: boolean;
 	timer: ReturnType<typeof setTimeout>;
 }
 
 export class InputLine {
 	#post: (m: ToGuest) => void;
-	#lost: () => void;
+	#waiting: () => void;
 	#line: (ToGuest | Paste)[] = [];
 	#paused = false;
-	#sync: () => Promise<void> | null;
+	#sync: (check: InputCheck) => Promise<void> | null;
+	#button: Button | null = null;
 	/** Keys, or buttons, that X did not take yet as far as we know: never both. */
 	#open = 0;
 	#kind: ToGuest["t"] = "key";
 	#asking = false;
+	/** A paste shortcut went out. Later input waits until the guest has handled it. */
+	#pasting = false;
 	/** Counts the connections, for a sign that comes late. */
 	#link = 0;
 	/** Modifiers that the guest has down: those that were posted, not those that wait. */
 	#down = new Set<number>();
 
-	/** `lost`: too much waited, and it is gone. `sync` resolves when X has taken all that was posted; null: nobody can say it. */
-	constructor(post: (m: ToGuest) => void, lost: () => void = () => {}, sync: () => Promise<void> | null = () => null) {
+	/** `waiting` reports a long queue. `sync` resolves when X has taken the posted input. */
+	constructor(post: (m: ToGuest) => void, waiting: () => void = () => {}, sync: (check: InputCheck) => Promise<void> | null = () => null) {
 		this.#post = post;
-		this.#lost = lost;
+		this.#waiting = waiting;
 		this.#sync = sync;
 	}
 
-	#ask(): void {
+	#ask(before?: Paste): void {
 		if (this.#asking) return;
-		const n = this.#open, link = this.#link, p = this.#sync();
-		if (!p) return void (this.#open = 0);
+		const n = this.#open, link = this.#link, pasting = this.#pasting;
+		const button = this.#button, p = this.#sync(button ?? (before || pasting || this.#kind === "button" ? "client" : "input"));
+		if (!p) {
+			if (before) before.ready = true;
+			this.#open = 0;
+			this.#button = null;
+			this.#pasting = false;
+			return;
+		}
 		this.#asking = true;
 		void p.then(() => {
 			if (link !== this.#link) return;
 			this.#asking = false;
 			this.#open -= n;
+			if (before) before.ready = true;
+			if (button === this.#button) this.#button = null;
+			if (pasting) this.#pasting = false;
+			this.#go();
+		}, () => {
+			if (link !== this.#link) return;
+			// The agent disconnected. Its replacement must confirm the same outstanding input.
+			this.#asking = false;
 			this.#go();
 		});
 	}
 
 	/** This one must wait for X. */
 	#early(m: ToGuest | Paste): boolean {
+		if (this.#button) {
+			this.#ask();
+			if (this.#button) return true;
+		}
+		if (this.#pasting && m.t !== "release" && !(m.t === "key" && !m.down)) {
+			this.#ask();
+			if (this.#pasting) return true;
+		}
 		const kind = m.t === "paste" ? "key" : m.t;
 		// Leave room for the release. A short tap must not repeat while its release waits for an answer.
 		const limit = m.t === "paste" || ((m.t === "key" || m.t === "button") && m.down) ? FULL - 1 : FULL;
@@ -86,7 +118,8 @@ export class InputLine {
 			this.#open++;
 			this.#kind = m.t;
 			// Ask early, so that the sign is there before the user does the next thing.
-			if (this.#open >= ASK || (m.t === "button" && !m.down)) this.#ask();
+			if (m.t === "button") this.#button = m;
+			if (this.#open >= ASK || m.t === "button") this.#ask();
 		} else if (m.t === "move" && this.#open && this.#kind === "key") this.#ask();
 	}
 
@@ -94,11 +127,7 @@ export class InputLine {
 		if (!this.#paused && !this.#line.length && !this.#early(m)) return this.#out(m);
 		// Of a way of the pointer only the end counts.
 		if (m.t === "move" && this.#line.at(-1)?.t === "move") this.#line.pop();
-		if (this.#line.length >= MOST) {
-			this.#drop();
-			this.#line = [{ t: "release" }];
-			this.#lost();
-		}
+		if (this.#line.length === BACKLOG) this.#waiting();
 		this.#line.push(m);
 		this.#go();
 	}
@@ -113,7 +142,7 @@ export class InputLine {
 	}
 
 	/** Attach the browser event to its shortcut. Install new text when the earlier keys have reached the guest. */
-	pasteEvent(): ((answer: boolean | (() => Promise<boolean>)) => void) | null {
+	pasteEvent(): ((answer: boolean | ((signal: AbortSignal) => Promise<boolean>)) => void) | null {
 		const p = this.#line.find((x): x is Paste => x.t === "paste" && !x.event);
 		if (!p) return null;
 		p.event = true;
@@ -137,20 +166,24 @@ export class InputLine {
 		while (!this.#paused && this.#line.length) {
 			const m = this.#line[0]!;
 			if (m.t === "paste" && m.go === null) {
-				if (!m.install) return;
-				if (this.#open) this.#ask();
-				if (this.#open) return;
-				const install = m.install;
-				delete m.install;
-				m.timer = setTimeout(() => this.#answer(m, false), ANSWER_MS);
-				void install().then((go) => this.#answer(m, go), () => this.#answer(m, false));
+				if (!m.install || m.attempt) return;
+				if (!m.ready || this.#open || this.#pasting) this.#ask(m);
+				if (!m.ready || this.#open || this.#pasting) return;
+				const attempt = m.attempt = new AbortController();
+				const finish = (go: boolean) => {
+					if (!attempt.signal.aborted) this.#answer(m, go);
+				};
+				void m.install(attempt.signal).then(finish, () => finish(false));
 				return;
 			}
 			if (this.#early(m)) return;
 			this.#line.shift();
 			// Without its press, the release of the key says nothing to the guest.
 			if (m.t !== "paste") this.#out(m);
-			else if (m.go) this.#out({ t: "key", code: m.code, down: true });
+			else if (m.go) {
+				this.#pasting = !!m.install;
+				this.#out({ t: "key", code: m.code, down: true });
+			}
 		}
 	}
 
@@ -158,6 +191,12 @@ export class InputLine {
 	pause(): void {
 		if (this.#paused) return;
 		this.#paused = true;
+		// A clipboard write on the old worker may fail while the save is still in progress.
+		const first = this.#line[0];
+		if (first?.t === "paste" && first.attempt) {
+			first.attempt.abort();
+			delete first.attempt;
+		}
 		// The guest lets go of all keys when it comes back. What it had down goes down again first.
 		this.#line.unshift(...[...this.#down].map((code): ToGuest => ({ t: "key", code, down: true })));
 		this.#down.clear();
@@ -169,17 +208,32 @@ export class InputLine {
 		this.#go();
 	}
 
-	#drop(): void {
-		for (const m of this.#line) if (m.t === "paste") clearTimeout(m.timer);
-	}
-
-	/** A new connection. A paste without its text is over; all else that waits for the new worker stays. */
-	clear(): void {
-		this.#drop();
+	/** Keep input for the same machine across a worker change. Closing the view ends the queue. */
+	clear(reconnect = true): void {
+		const keep = reconnect && this.#paused;
 		this.#link++;
-		this.#open = 0;
+		// X's queues can be in the snapshot. The new agent must confirm their input.
+		if (!keep) this.#open = 0;
+		// Restoring the input device releases the old worker's held buttons.
+		if (!keep || this.#button?.down) this.#button = null;
 		this.#asking = false;
-		this.#line = this.#paused ? this.#line.flatMap((m) => (m.t !== "paste" ? [m] : m.go ? [{ t: "key", code: m.code, down: true }] : [])) : [];
-		if (!this.#paused) this.#down.clear();
+		this.#line = this.#line.filter((m) => {
+			if (m.t !== "paste") return keep;
+			if (keep && !m.event) return true;
+			clearTimeout(m.timer);
+			m.attempt?.abort();
+			delete m.attempt;
+			if (!keep || m.go === false) return false;
+			// A queued installer holds the browser's text. Installing it again is safe because the shortcut is still here.
+			if (m.install) {
+				m.go = null;
+				m.ready = false;
+			}
+			return !!m.install || m.go === true;
+		});
+		if (!keep) {
+			this.#down.clear();
+			this.#pasting = false;
+		}
 	}
 }

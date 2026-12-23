@@ -7,7 +7,7 @@
 
 #include "x11.h"
 
-#define VERSION "1"
+#define VERSION "2"
 /* The longest frame, without its length field. */
 #define MAX_FRAME (16 << 20)
 /* A frame after its length: type, number of the request, data. */
@@ -59,7 +59,16 @@ void clip_own(uint32_t id, const uint8_t *d, size_t n);
 int clip_holds(void);
 /* Ask the window manager for a sign; the answer goes to the page. 0: there is
  * none that can. */
-int wm_ask(uint32_t id);
+int wm_ask(uint32_t id, int paste);
+void pointer_start(struct x11 *x);
+void pointer_reset(void);
+int pointer_wait(uint32_t id, uint8_t button, uint8_t down);
+int pointer_event(const uint8_t e[32], uint32_t *id);
+void paste_start(struct x11 *x);
+void paste_reset(void);
+void paste_wait(uint32_t id);
+void paste_replied(uint32_t window);
+int paste_event(const uint8_t e[32], uint32_t streaming);
 /* Returns whether the event was for this file. */
 int clip_event(const uint8_t e[32]);
 

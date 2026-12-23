@@ -10,13 +10,15 @@ let open = 0;
 
 /** Run `start`, which opens one socket, when there is room. The place is free again when it settles. */
 export async function opening<T>(start: () => Promise<T>): Promise<T> {
-	if (open >= MOST) await new Promise<void>((resolve) => waiting.push(resolve));
-	open++;
+	if (open < MOST) open++;
+	// The place of one that ends goes to this one, and not to one that comes in between.
+	else await new Promise<void>((resolve) => waiting.push(resolve));
 	try {
 		return await start();
 	} finally {
-		open--;
-		waiting.shift()?.();
+		const next = waiting.shift();
+		if (next) next();
+		else open--;
 	}
 }
 

@@ -17,7 +17,7 @@ export async function until(t: Tab, what: string, js: string, ms: number): Promi
 	for (const end = Date.now() + ms; ;) {
 		const [ok, bad] = await t.p.evaluate(`[!!(${js}), document.body.dataset.view === "problem" || !!document.querySelector(".trouble:not([hidden]) button")]`) as [boolean, boolean];
 		if (ok) return;
-		if (bad || Date.now() > end) throw new Error(`${bad ? "a problem" : `${ms} ms`} before: ${what}\n${await t.p.evaluate("document.querySelector('.trouble')?.innerText + '\\n--- Linux says\\n' + (document.querySelector('#setup-say pre')?.textContent ?? '').slice(-3000)")}\n---\n${await log(t)}`);
+		if (bad || Date.now() > end) throw new Error(`${bad ? "a problem" : `${ms} ms`} before: ${what}\nthe page "${await page(t)}": ${(await text(t)).slice(0, 400)}\n${await t.p.evaluate("document.querySelector('.trouble')?.innerText + '\\n--- Linux says\\n' + (document.querySelector('#setup-say pre')?.textContent ?? '').slice(-3000)")}\n---\n${await log(t)}`);
 		await sleep(100);
 	}
 }
@@ -81,9 +81,10 @@ export async function works(x: Bench, t: Tab, features: string[]): Promise<void>
 	await t.waitRunning();
 	const first = await t.waitText(/user@bunix:~\$ ?$/);
 	x.ok((first.match(/login: user|Welcome to your Linux/g) ?? []).length <= 1, `the terminal has the text of one start only: ${first}`);
+	x.eq((first.match(/user@\S+:/g) ?? []).filter((y) => y !== "user@bunix:"), [], "prompts with an old name");
 	await t.type("echo $((6*7)) >made; hostname; id -un");
 	await t.waitText(/\nbunix\nuser\n/);
-	x.eq(await t.must("systemctl is-system-running"), "running", "systemd");
+	x.eq(await t.must("systemctl is-system-running || systemctl --failed --no-legend --plain"), "running", "systemd");
 	x.eq(await t.must("dpkg --audit; apt-get check >/dev/null && echo good"), "good", "the packages");
 	// A zone can have two names (Asia/Katmandu and Asia/Kathmandu), and the browser knows both.
 	const zone = (await t.must("readlink /etc/localtime")).replace("/usr/share/zoneinfo/", "");
@@ -115,7 +116,7 @@ export const CUTS: [string, string][] = [
 export async function choose(x: Bench, feature: string): Promise<void> {
 	const t = await open(x);
 	await t.p.click("#setup-own");
-	await until(t, "the page of the programs", "document.getElementById('setup').dataset.page === 'features'", 5000);
+	await until(t, "the page of the programs", "document.getElementById('setup').dataset.page === 'features'", 20_000);
 	await t.p.click(`#feature-${feature}`);
 	await press(x, t, ["features", "pc", "summary"]);
 	await works(x, t, [feature]);

@@ -6,7 +6,7 @@
 import { CodedError, faultOf } from "../../../mem/src/codes.ts";
 import type { Estimate } from "./estimate.ts";
 import { patiently, type Asks } from "./patient.ts";
-import { before, installs, type SetupRecord, type State } from "./state.ts";
+import { before, checks, type SetupRecord, type State } from "./state.ts";
 
 export interface Work {
 	/** Get what the first start needs and is not here. `on`: bytes that are here, and all of these bytes. */
@@ -157,7 +157,7 @@ export class Runner {
 				return "features";
 			case "features":
 				await this.#features();
-				return recipe.packages?.length ? "packages" : installs(recipe) ? "checking" : recipe.commands?.length ? "commands" : "saving";
+				return recipe.packages?.length ? "packages" : checks(recipe) ? "checking" : recipe.commands?.length ? "commands" : "saving";
 			case "checking":
 				await work.check();
 				for (const id of recipe.features) {

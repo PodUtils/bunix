@@ -15,7 +15,7 @@ import { loadParts } from "./load.ts";
 import { linuxLocale } from "./locale.ts";
 import { hostName } from "./recipe.ts";
 import type { Work } from "./run.ts";
-import { before, installs, type SetupRecord } from "./state.ts";
+import { before, checks, type SetupRecord } from "./state.ts";
 
 export interface WorkOptions {
 	machines: Machines;
@@ -46,6 +46,11 @@ export interface WorkOptions {
 const ANSWER_MS = 6 * 60_000;
 /** Linux waits for its image this long: then the user hears of it. A fault of Linux in this time after it is one of the line. */
 const STUCK_MS = 5000, AFTER_MS = 60_000;
+
+/** Only the shell gets the signal. The login above it runs as root, and closes the session as after an "exit". */
+const NEW_LOGIN = `t=/dev/$(cat /sys/class/tty/console/active) && printf '\\033c' >"$t" && for p in /proc/[0-9]*; do
+	[ "$(readlink "$p/fd/0")" != "$t" ] || [ "$(stat -c %u "$p")" = 0 ] || kill -HUP "\${p#/proc/}"
+done; :`;
 
 export class SetupWork implements Work {
 	readonly o: WorkOptions;
@@ -143,7 +148,7 @@ export class SetupWork implements Work {
 	/** The programs of the user come before the rest of the image: the user waits for them. */
 	get #idle(): boolean {
 		const { recipe, state } = this.#setup;
-		return !installs(recipe) || before("packages", state);
+		return !checks(recipe) || before("packages", state);
 	}
 
 	#stats(x: MachineStats): void {
@@ -189,6 +194,13 @@ export class SetupWork implements Work {
 			// The words of Linux are English without a language of its own, and that needs no more packages.
 			"--language", this.system.english || s.language.startsWith("en") ? "C.UTF-8" : linuxLocale(s.language),
 		]));
+		if (!checks(this.#setup.recipe)) await this.#lined(this.#newLogin());
+	}
+
+	/** The shell at the console can be older than the settings, and then it shows the old name for ever. It ends here, and the system logs the user in again on an empty screen. */
+	async #newLogin(): Promise<void> {
+		const { exitCode } = await this.#machine().exec({ file: "/bin/sh", args: ["-c", NEW_LOGIN], timeout: 30_000 });
+		if (exitCode !== 0) this.o.log(`setup: the console did not get a new login: ${exitCode}`);
 	}
 
 	async install(id: string, on: (part: number) => void): Promise<string[]> {

@@ -109,7 +109,7 @@ await main({
 		await sleep(300);
 		await a.p.click("#take");
 		await a.p.waitForFunction("!document.getElementById('take-lose').hidden", null, { timeout: 60_000, polling: 50 });
-		x.match(await a.p.textContent("#other-why"), /does not answer/);
+		x.ok((await a.p.textContent("#other-why"))?.includes(words.noAnswer), "the other tab does not answer");
 		await a.p.click("#take-lose");
 		const s = await a.waitRunning();
 		x.note(`from a tab that stands still: ${s.how} (${s.why?.code})`);
@@ -129,8 +129,8 @@ await main({
 		await c.waitView("other");
 		await c.p.click("#take");
 		await c.p.waitForFunction("!document.getElementById('take-lose').hidden", null, { timeout: 60_000, polling: 50 });
-		x.match(await c.p.textContent("#other-why"), /runs on there.*The drive of this PC is full/);
-		x.match(await a.p.textContent("#notice"), /stays here/);
+		x.ok((await c.p.textContent("#other-why"))?.includes(`${words.staysThere} ${words.codes["disk-full"]}`), "why the other tab keeps it");
+		x.ok((await a.p.textContent("#notice"))?.includes(words.staysHere), "the tab that keeps it says so");
 		x.eq(await state(a), "running", "the first tab goes on");
 		x.ok(await counter(a) > n, "the program of the first tab goes on");
 		await a.type("echo first tab");
@@ -272,12 +272,12 @@ await main({
 		x.eq(await t.must("cat /home/user/p; dmesg | grep -c 'recovery complete' || true"), "here\n0", "a clean disk after the power off");
 		await t.waitText(PROMPT);
 		await t.type("sudo reboot");
-		await wait(async () => /again: Linux starts again/.test(await notice(t)), "the notice of the restart");
+		await wait(async () => (await notice(t)).includes(`again: ${words.restart}`), "the notice of the restart");
 		await t.waitRunning();
 		await t.waitText(PROMPT);
 		x.eq(await t.must("cat /home/user/p"), "here", "the file after the restart");
 		void t.sh("echo c >/proc/sysrq-trigger").catch(() => {});
-		await wait(async () => /because of a fault/.test(await notice(t)), "the notice of the fault");
+		await wait(async () => (await notice(t)).includes(words.fault), "the notice of the fault");
 		await t.waitRunning();
 		x.eq(await t.must(`cat /home/user/p; ${RUNNING}`), "here\nrunning", "after a fault of the kernel");
 	} },

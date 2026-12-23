@@ -53,7 +53,7 @@ async function save(x: Bench, t: Tab, kind: "whole" | "small"): Promise<string> 
 	await t.p.click(`#save-${kind}`);
 	const [d] = await Promise.all([t.p.waitForEvent("download", { timeout: 120_000 }), t.p.click("#save-ok")]);
 	await d.saveAs(to);
-	await wait(async () => /^The browser saves the file now/.test(await said(t)), "the notice after the save");
+	await wait(async () => (await said(t)).startsWith(words.download), "the notice after the save");
 	x.note(`the file ${kind}: ${(statSync(to).size / 1e6).toFixed(1)} MB`);
 	return to;
 }
@@ -172,7 +172,7 @@ await main({
 		await show.to(other);
 		let t = await elsewhere(x);
 		await open(t, a.small);
-		await wait(async () => /version of the system that this site does not have/.test(await said(t)), "the answer to a small file on a site that never had the image");
+		await wait(async () => (await said(t)).includes(words.missingParts), "the answer to a small file on a site that never had the image");
 		x.eq(await places(t), 0, "machines after that");
 		await open(t, a.whole);
 		let r = await t.waitRunning();
@@ -211,7 +211,7 @@ await main({
 		await t.waitRunning();
 		const list = await t.p.evaluate("bunix.machines.list().then((l) => l.map((r) => [r.id, r.parent && 'machine' in r.parent]))") as [string, boolean][], first = list.find(([, file]) => !file)![0], now = await t.p.evaluate("bunix.record.id") as string;
 		x.note(`the tab shows the ${now === first ? "first machine" : "machine of the file"}: ${await said(t)}`);
-		if (now === first) await wait(async () => /Your saved copy is now in this browser/.test(await said(t)), "where the other machine is");
+		if (now === first) await wait(async () => (await said(t)).includes(words.openBeside), "where the other machine is");
 		await t.p.goto(`${x.s.url}?m=${list.find(([, file]) => file)![0]}`);
 		await t.waitRunning();
 		x.eq(await t.must("sha256sum </home/user/big"), a.sum, "the machine of the file");

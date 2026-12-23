@@ -52,6 +52,8 @@ export class StoragePage extends EventTarget {
 	 * new worker, so each change while Linux runs goes in here too.
 	 */
 	#order: StorageOrder | null = null;
+	/** The user says that the machine runs from this file now. It is kept only after the worker has compared it. */
+	#trial: FileHandle | null = null;
 
 	constructor(machines: Machines) {
 		super();
@@ -72,9 +74,17 @@ export class StoragePage extends EventTarget {
 		s.addEventListener("storage", (e) => {
 			if (this.session !== s) return;
 			const n = (e as CustomEvent<StorageNote>).detail;
+			// The user picked another folder since then.
+			if (n.what === "copy" && n.to !== this.choice.copy?.id) return;
 			this.notes.set("id" in n ? `${n.what}/${n.id}` : n.what, n);
 			if (n.what === "copy" && n.state === "done" && this.choice.copy) void this.#save({ copy: { ...this.choice.copy, saved: n.saved } });
 			this.dispatchEvent(new CustomEvent("note", { detail: n }));
+		});
+		s.addEventListener("state", (e) => {
+			const file = this.#trial, state = (e as CustomEvent<string>).detail;
+			if (this.session !== s || !file || !["running", "failed", "gone"].includes(state)) return;
+			this.#trial = null;
+			if (state === "running") void this.#accept(file).catch((x) => this.#log(`base: ${faultOf(x).detail}`));
 		});
 	}
 
@@ -109,7 +119,7 @@ export class StoragePage extends EventTarget {
 			waiting.push({ what, name, handle, write });
 			return null;
 		};
-		const base = c.base ? await get<FileHandle>("base", c.base.name, false) : null, copy = c.copy ? await get<DirHandle>("copy", c.copy.folder, true) : null;
+		const base = c.base ? this.#trial ?? await get<FileHandle>("base", c.base.name, false) : null, copy = c.copy ? await get<DirHandle>("copy", c.copy.folder, true) : null;
 		const folders = [];
 		for (const f of canFolders(release, r.system) ? c.folders ?? [] : []) folders.push({ ...f, dir: await get<DirHandle>(`folder/${f.id}`, f.name, !f.readOnly) });
 		this.waiting = waiting;
@@ -117,7 +127,7 @@ export class StoragePage extends EventTarget {
 		if (c.base && !base) throw new CodedError(waiting.some((w) => w.what === "base") ? "disk-ask" : "disk-away", c.base.name);
 		return this.#order = {
 			limit: c.driveMiB ? forChanges(c.driveMiB, { imageAll: part(release, p.image).bytes, memoryAll: (r.memoryMiB ?? p.memoryMiB) * MiB }) : null,
-			diskBytes: (c.diskGiB ?? 0) * 2 ** 30, base, copy: copy && { dir: copy, about: this.about(r, release) }, folders, place: p.folders ?? null,
+			diskBytes: (c.diskGiB ?? 0) * 2 ** 30, base, copy: copy && { id: c.copy!.id, dir: copy, about: this.about(r, release) }, folders, place: p.folders ?? null,
 		};
 	}
 
@@ -144,7 +154,7 @@ export class StoragePage extends EventTarget {
 
 	async #connect(w: Waiting): Promise<void> {
 		if (w.what === "base") return this.#ask("storage-base", w.handle as FileHandle);
-		if (w.what === "copy") return this.#copyTo(w.handle as DirHandle);
+		if (w.what === "copy") return this.#copyTo(this.choice.copy!.id, w.handle as DirHandle);
 		const f = this.choice.folders?.find((x) => `folder/${x.id}` === w.what);
 		if (f) await this.#folderTo({ ...f, dir: w.handle as DirHandle });
 	}
@@ -154,10 +164,11 @@ export class StoragePage extends EventTarget {
 		this.#order!.folders = [...this.#order!.folders.filter((x) => x.id !== f.id), f];
 	}
 
-	async #copyTo(dir: DirHandle | null, replace = false): Promise<void> {
-		const copy = dir && { dir, about: this.about(this.record!, this.session!.release) };
-		await this.#ask("storage-copy", copy && { ...copy, replace });
+	/** `replace`: a yes for one time. So it is not in the order for later workers. */
+	async #copyTo(id: string, dir: DirHandle | null, replace?: string): Promise<void> {
+		const copy = dir && { id, dir, about: this.about(this.record!, this.session!.release) };
 		this.#order!.copy = copy;
+		await this.#ask("storage-copy", copy && { ...copy, replace });
 	}
 
 	// --- limits ----------------------------------------------------------------------------
@@ -189,10 +200,29 @@ export class StoragePage extends EventTarget {
 
 	// --- the file that the machine runs from -----------------------------------------------------
 
-	/** The user picked the file at its new place. Its id is compared at the start, or now if Linux waits for it. */
-	async setBase(r: MachineRecord, file: FileHandle): Promise<void> {
-		await keepHandle(r.id, "base", file);
-		if (this.session?.machine) await this.#ask("storage-base", file);
+	/** The user picked the file at its new place. It is compared at the start, or now if Linux waits for it, and only then it counts. */
+	async setBase(file: FileHandle): Promise<void> {
+		if (!this.session?.machine) return void (this.#trial = file);
+		await this.#ask("storage-base", file);
+		await this.#accept(file);
+	}
+
+	/** The worker has compared the file: it is the one. */
+	async #accept(file: FileHandle): Promise<void> {
+		await keepHandle(this.record!.id, "base", file);
+		this.#order!.base = file;
+		await this.#save({ base: { ...this.choice.base!, name: file.name } });
+	}
+
+	/** Look at the file again: the user has put a good one there. */
+	async tryBase(): Promise<void> {
+		const file = await handleOf<FileHandle>(this.record!.id, "base");
+		if (file) await this.#ask("storage-base", file);
+	}
+
+	/** Go on, and programs get an error for the damaged parts. */
+	withoutDamaged(): Promise<void> {
+		return this.#ask("storage-base-without");
 	}
 
 	/** Put all of the machine into the file that it runs from. After it, the browser has no changes. */
@@ -224,15 +254,23 @@ export class StoragePage extends EventTarget {
 
 	// --- the copy -------------------------------------------------------------------------------
 
-	async setCopy(dir: DirHandle, replace = false): Promise<void> {
+	async setCopy(dir: DirHandle): Promise<void> {
+		const id = newId().slice(0, 12);
 		await keepHandle(this.record!.id, "copy", dir);
-		await this.#save({ copy: { folder: dir.name, saved: null } });
-		await this.#copyTo(dir, replace);
+		await this.#save({ copy: { id, folder: dir.name, saved: null } });
+		this.notes.delete("copy");
+		await this.#copyTo(id, dir);
+	}
+
+	/** The user says yes: the copy of this other disk in the folder can go. */
+	async replaceCopy(disk: string): Promise<void> {
+		const { copy } = this.#order!;
+		if (copy) await this.#copyTo(copy.id, copy.dir, disk);
 	}
 
 	/** Make no more copies. The one in the folder stays. */
 	async dropCopy(): Promise<void> {
-		await this.#copyTo(null);
+		await this.#copyTo("", null);
 		await this.#save({ copy: null });
 		await dropHandle(this.record!.id, "copy");
 		this.notes.delete("copy");

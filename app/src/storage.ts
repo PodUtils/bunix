@@ -23,7 +23,7 @@ export interface StorageChoice {
 	/** The machine runs from this file, and only its changes are in the browser. `whole`: the file also has the image. */
 	base?: { name: string; whole: boolean } | null;
 	/** The folder with an up-to-date copy, and the time of the newest one (ms since the epoch). */
-	copy?: { folder: string; saved: number | null } | null;
+	copy?: { id: string; folder: string; saved: number | null } | null;
 	folders?: FolderChoice[];
 }
 
@@ -38,13 +38,22 @@ export interface FolderOrder extends FolderChoice {
 	dir: FileSystemDirectoryHandle | null;
 }
 
+/** `id`: of this choice. A word about another one is old. */
+export interface CopyOrder {
+	id: string;
+	dir: FileSystemDirectoryHandle;
+	about: unknown;
+	/** The user said yes, one time, to take the place of the copy of this disk. */
+	replace?: string;
+}
+
 export interface StorageOrder {
 	/** Bytes for the files of the disk; null: no limit. */
 	limit: number | null;
 	/** Bytes of the disk that Linux sees; 0: as it is. */
 	diskBytes: number;
 	base: FileSystemFileHandle | null;
-	copy: { dir: FileSystemDirectoryHandle; about: unknown } | null;
+	copy: CopyOrder | null;
 	folders: FolderOrder[];
 	/** Where the folders are in Linux, and who owns them (release.ts). Null: the system cannot have them. */
 	place: { path: string; uid: number; gid: number } | null;
@@ -52,10 +61,10 @@ export interface StorageOrder {
 
 /** What the worker tells the page (disks.ts, Note). */
 export type StorageNote = { t: "storage" } & (
-	/** The file of the base cannot be read ("changed": another file is there), and Linux waits; or it can be read again. "damaged": a part of it is wrong, and Linux got an I/O error. */
+	/** The file of the base cannot be read ("changed": another file is there), and Linux waits; or it can be read again. "damaged": a part of it is wrong, and Linux waits for the user. */
 	| { what: "base"; state: "lost" | "changed" | "ok" | "damaged"; why?: string }
-	/** `saved`: the time of the state in the folder. */
-	| { what: "copy"; state: "works" | "done" | "failed"; saved: number | null; bytes?: number; ms?: number; error?: { name: string; message: string } }
+	/** `to`: CopyOrder.id. `saved`: the time of the state in the folder. `disk`: the folder has the copy of this other disk. */
+	| { what: "copy"; to: string; state: "works" | "done" | "failed"; saved: number | null; bytes?: number; ms?: number; error?: { name: string; message: string }; disk?: string }
 	| { what: "folder"; id: string; state: "on" | "off" | "lost" | "failed"; error?: { name: string; message: string } }
 	/** What Linux wrote to this file of a folder is not on the PC. */
 	| { what: "not-saved"; id: string; path: string; name: string }
@@ -75,11 +84,13 @@ export interface StorageUse {
 export interface StorageCalls {
 	"storage-use": { arg: undefined; result: StorageUse };
 	"storage-limit": { arg: number | null; result: void };
-	/** The file of the base has another place now. */
+	/** The file of the base has another place now, or a good one is there again. */
 	"storage-base": { arg: FileSystemFileHandle; result: void };
 	/** Put the complete machine in the place of the file that it runs from. */
 	"storage-save-over": { arg: { file: FileSystemFileHandle; about: About; whole: boolean }; result: void };
-	"storage-copy": { arg: { dir: FileSystemDirectoryHandle; about: unknown; replace?: boolean } | null; result: void };
+	/** Go on without the damaged parts of the base. */
+	"storage-base-without": { arg: undefined; result: void };
+	"storage-copy": { arg: CopyOrder | null; result: void };
 	"storage-copy-now": { arg: undefined; result: void };
 	"storage-folder": { arg: FolderOrder; result: void };
 	"storage-folder-off": { arg: string; result: void };

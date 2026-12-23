@@ -28,6 +28,7 @@ import type { Base } from "./pack-file.ts";
 import { BITS, FAR, TOP, encodeHead, headOf, type Head } from "./layer-head.ts";
 import { LAYER } from "./slots.ts";
 import type { Point } from "./super.ts";
+import { copyIn, sizeOf } from "./views.ts";
 
 export interface LayerOptions extends OpenOptions {
 	/** The file of the base cannot be read now: requests wait. */
@@ -61,6 +62,7 @@ export class LayerDisk implements Source {
 	/** Reads of the base wait for this. */
 	#gate: { wait: Promise<void>; open: () => void } | null = null;
 	#closed = false;
+	#without = false;
 	/** The first write of the header, and the clean-up after a stop, are on their way. The changes of the guest come after it. */
 	#first: Promise<void> | null = null;
 	#onLost: (e: Error) => void;
@@ -153,7 +155,7 @@ export class LayerDisk implements Source {
 			try {
 				return await base.load(c, (data) => use(data, mask));
 			} catch (e) {
-				if (errorName(e) === "CorruptDiskError") throw e;
+				if (errorName(e) === "CorruptDiskError" && this.#without) throw e;
 				// Another read found it first, or the file is already there again.
 				if (!this.#closed && !this.#gate && base === this.#base) this.#lose(e as Error);
 			}
@@ -163,6 +165,12 @@ export class LayerDisk implements Source {
 	#lose(e: Error): void {
 		this.#shut();
 		this.#onLost(e);
+	}
+
+	/** Parts of the file are damaged, and the user goes on without them: a read of them is an error from now on. */
+	goOn(): void {
+		this.#without = true;
+		this.#open();
 	}
 
 	/** The reads wait for the file. */
@@ -475,22 +483,5 @@ export class LayerDisk implements Source {
 	#end(): void {
 		this.#closed = true;
 		this.#open();
-	}
-}
-
-const sizeOf = (views: Uint8Array[]): number => views.reduce((n, v) => n + v.length, 0);
-
-/** Copy `data` to byte `at` of the views. */
-function copyIn(views: Uint8Array[], at: number, data: Uint8Array): void {
-	for (const v of views) {
-		if (!data.length) return;
-		if (at >= v.length) {
-			at -= v.length;
-			continue;
-		}
-		const n = Math.min(v.length - at, data.length);
-		v.set(data.subarray(0, n), at);
-		data = data.subarray(n);
-		at = 0;
 	}
 }

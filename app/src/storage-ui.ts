@@ -9,9 +9,9 @@ import type { App } from "./main.ts";
 import { canFolders } from "./storage-page.ts";
 import { hasPickers, type FolderChoice, type StorageNote } from "./storage.ts";
 import { ask, cover, dialog, dropNotice, el, notice } from "./ui.ts";
+import { pickFolder } from "./user-files.ts";
 import { size, words } from "./words.ts";
 
-type DirPicker = (o: object) => Promise<FileSystemDirectoryHandle>;
 const w = words.storage, OTHER = "other";
 /** GiB of memory of this PC, as far as the browser tells it. */
 const device = (): number | undefined => (navigator as { deviceMemory?: number }).deviceMemory;
@@ -38,8 +38,6 @@ export function ago(ms: number, now = Date.now()): string {
 
 export class StorageUi {
 	readonly #app: App;
-	/** A copy of another disk is in the folder that the user picked. */
-	#foreign: FileSystemDirectoryHandle | null = null;
 
 	constructor(app: App) {
 		this.#app = app;
@@ -154,10 +152,9 @@ export class StorageUi {
 	}
 
 	async #pick(then: (d: FileSystemDirectoryHandle) => Promise<unknown>): Promise<void> {
-		const picker = (globalThis as { showDirectoryPicker?: DirPicker }).showDirectoryPicker;
-		if (!picker) return this.#say(w.noPicker);
+		if (!hasPickers()) return this.#say(w.noPicker);
 		await this.#try(async () => {
-			const d = await picker({ mode: "readwrite" }).catch((e) => { if ((e as Error).name === "AbortError") return null; throw e; });
+			const d = await pickFolder(true);
 			if (d) await then(d);
 		});
 	}
@@ -167,10 +164,7 @@ export class StorageUi {
 	}
 
 	#copyTo(d: FileSystemDirectoryHandle): Promise<void> {
-		return this.#try(async () => {
-			this.#foreign = d;
-			await this.#app.storage.setCopy(d);
-		});
+		return this.#try(() => this.#app.storage.setCopy(d));
 	}
 
 	#folderRow(f: FolderChoice): HTMLElement {
@@ -211,8 +205,9 @@ export class StorageUi {
 	#note(n: StorageNote): void {
 		const { storage } = this.#app;
 		if (n.what === "base") {
-			if (n.state === "damaged") return notice("base", w.baseDamaged);
-			cover(n.state === "lost" ? w.baseLost : n.state === "changed" ? w.baseChanged : "");
+			cover(n.state === "lost" ? w.baseLost : n.state === "changed" ? w.baseChanged : n.state === "damaged" ? w.baseDamaged : "");
+			if (n.state === "damaged") notice("base", w.baseChoice, [{ text: words.tryAgain, run: () => this.#try(() => storage.tryBase()) }, { text: w.goOnWithout, run: () => this.#try(() => storage.withoutDamaged()) }], "");
+			else dropNotice("base");
 			this.#app.note(`base: ${n.state} ${n.why ?? ""}`);
 		} else if (n.what === "limit") {
 			if (n.state === "ok") dropNotice("limit");
@@ -224,10 +219,13 @@ export class StorageUi {
 			const f = storage.choice.folders?.find((x) => x.id === n.id);
 			notice(`folder-${n.id}`, w.folderLost(f?.name ?? ""));
 		} else if (n.what === "copy" && n.state === "failed") {
-			if (n.error?.name === "OtherCopyError" && this.#foreign) {
-				const d = this.#foreign;
-				void ask(w.replaceCopyTitle, w.replaceCopy, w.replace, true).then((yes) => (yes ? this.#try(() => storage.setCopy(d, true)) : storage.dropCopy()));
-			} else notice("copy", w.copyFailedWhy(storage.choice.copy?.folder ?? ""), [{ text: words.tryAgain, run: () => this.#try(() => storage.copyNow()) }]);
+			const { disk } = n, folder = storage.choice.copy?.folder ?? "";
+			if (disk) void ask(w.replaceCopyTitle, w.replaceCopy(folder), w.replace, true).then((yes) => {
+				// The user can have picked another folder while the question was open.
+				if (storage.choice.copy?.id === n.to) void this.#try(() => (yes ? storage.replaceCopy(disk) : storage.dropCopy()));
+			});
+			else if (n.error?.name === "ForeignFileError") notice("copy", w.copyForeign(folder));
+			else notice("copy", w.copyFailedWhy(storage.choice.copy?.folder ?? ""), [{ text: words.tryAgain, run: () => this.#try(() => storage.copyNow()) }]);
 		} else if (n.what === "copy" && n.state === "done") dropNotice("copy");
 		this.#draw();
 	}

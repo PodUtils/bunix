@@ -7,12 +7,13 @@
 
 import { SegDevice, type GuestDisk } from "../../disk/src/device.ts";
 import type { SegDisk } from "../../disk/src/disk.ts";
-import { updateCopy } from "../../disk/src/folder-copy.ts";
+import { OtherCopyError, updateCopy, type Known } from "../../disk/src/folder-copy.ts";
 import { openDisk, type DiskSpec, type OpenOptions } from "../../disk/src/home.ts";
 import type { Home } from "../../disk/src/backend.ts";
 import type { DiskEvent } from "../../disk/src/keeper.ts";
 import { LayerDisk } from "../../disk/src/layer.ts";
 import { Limit, roomOf } from "../../disk/src/limit.ts";
+import { sizeOf } from "../../disk/src/views.ts";
 import { codeOf, CodedError } from "../../mem/src/codes.ts";
 import { storageRoot } from "../../mem/src/files.ts";
 import type { HostDisk, Vm } from "../../mem/src/vm.ts";
@@ -21,7 +22,7 @@ import { CopyKeeper } from "./copy-keeper.ts";
 import { GuestSpace } from "./guest-space.ts";
 import { openBase, writeOver } from "./in-place.ts";
 import { PcFolder, type FolderState } from "./pc-fs.ts";
-import type { FolderOrder, StorageCalls, StorageNote, StorageOrder, StorageUse } from "./storage.ts";
+import type { CopyOrder, FolderOrder, StorageCalls, StorageNote, StorageOrder, StorageUse } from "./storage.ts";
 import { copyFolder, userDir } from "./user-files.ts";
 
 /** Between two looks for a file that is away. */
@@ -40,24 +41,14 @@ export class StoredDisk<D extends GuestDisk = GuestDisk> extends SegDevice<D> im
 	/** Writes and discards so far. */
 	changes = 0;
 	onMoved: (bytes: number) => void = () => {};
-	onDamaged: (e: Error) => void = () => {};
 
 	get storedBytes(): number {
 		return this.disk.info().storedBytes!;
 	}
 
-	override read(off: number, views: Uint8Array[]) {
-		const wait = super.read(off, views);
-		// Linux gets an I/O error, and the user must hear why.
-		return wait && wait.catch((e: Error) => {
-			if (e.name === "CorruptDiskError") this.onDamaged(e);
-			throw e;
-		});
-	}
-
 	override write(off: number, views: Uint8Array[]) {
 		this.changes++;
-		this.onMoved(views.reduce((n, v) => n + v.length, 0));
+		this.onMoved(sizeOf(views));
 		return super.write(off, views);
 	}
 
@@ -83,6 +74,7 @@ export class MachineStorage {
 	#hostFull = false;
 	#space = new GuestSpace({ room: () => this.#room(), tell: (n) => this.#tellGuest(n), onState: (state) => this.#say({ what: "limit", state }) });
 	#copy: CopyKeeper | null = null;
+	#copyEnds = new AbortController();
 	#timer: ReturnType<typeof setInterval> | null = null;
 	#ended = false;
 
@@ -111,10 +103,10 @@ export class MachineStorage {
 		const d = this.#device = new StoredDisk(this.#disk!, () => {
 			this.#ended = true;
 			if (this.#timer) clearInterval(this.#timer);
+			this.#copyEnds.abort();
 			onEnd();
 		});
 		d.onMoved = (n) => this.#space.moved(n);
-		if (this.#o.base) d.onDamaged = (e) => this.#say({ what: "base", state: "damaged", why: e.message });
 		if (this.#o.copy) this.#setCopy(this.#o.copy);
 		return d;
 	}
@@ -122,6 +114,8 @@ export class MachineStorage {
 	/** The reads of Linux wait now. Look for the file until it is there again: the user has nothing to click. */
 	#lost(e: Error): void {
 		let state = "";
+		// To look again does not help: the user puts a good file there, or goes on without the part.
+		if (e.name === "CorruptDiskError") return this.#say({ what: "base", state: "damaged", why: e.message });
 		const say = (s: "lost" | "changed", why: string) => { if (s !== state) this.#say({ what: "base", state: state = s, why }); };
 		say("lost", e.message);
 		const look = async () => {
@@ -276,16 +270,21 @@ export class MachineStorage {
 
 	// --- the copy in a folder ------------------------------------------------------------------
 
-	#setCopy(o: { dir: FileSystemDirectoryHandle; about: unknown; replace?: boolean } | null): void {
+	#setCopy(o: CopyOrder | null): void {
+		// The end of an update to the folder before is of no use, and says nothing about this one.
+		this.#copyEnds.abort(new CodedError("save-cancelled", "another folder"));
+		const { signal } = this.#copyEnds = new AbortController(), known: Known = new Map(), pause = () => new Promise<void>((f) => setTimeout(f, 5));
+		let yes = o?.replace;
 		this.#copy = o && new CopyKeeper(async () => {
-			const t0 = performance.now();
-			this.#say({ what: "copy", state: "works", saved: null });
+			const t0 = performance.now(), say = (n: Omit<Note & { what: "copy" }, "what" | "to">) => { if (!signal.aborted) this.#say({ what: "copy", to: o.id, ...n }); }, replace = yes;
+			yes = undefined;
+			say({ state: "works", saved: null });
 			try {
 				const dir = await o.dir.getDirectoryHandle(copyFolder(this.#machine), { create: true });
-				const r = await updateCopy(userDir(dir), this.#top, { about: o.about, replace: o.replace, pause: () => new Promise((f) => setTimeout(f, 5)) });
-				this.#say({ what: "copy", state: "done", saved: r.saved, bytes: r.bytes, ms: Math.round(performance.now() - t0) });
+				const r = await updateCopy(userDir(dir), this.#top, { about: o.about, replace, known, pause, signal });
+				say({ state: "done", saved: r.saved, bytes: r.bytes, ms: Math.round(performance.now() - t0) });
 			} catch (e) {
-				this.#say({ what: "copy", state: "failed", saved: null, error: plain(e) });
+				say({ state: "failed", saved: null, error: plain(e), ...(e instanceof OtherCopyError ? { disk: e.disk } : {}) });
 				throw e;
 			}
 		}, () => this.#device!.changes);
@@ -304,8 +303,14 @@ export class MachineStorage {
 				this.#o.base = file;
 				this.#say({ what: "base", state: "ok" });
 			},
+			"storage-base-without": async () => {
+				if (this.#disk instanceof LayerDisk) this.#disk.goOn();
+				this.#say({ what: "base", state: "ok" });
+			},
 			"storage-save-over": async ({ file, about, whole }) => {
 				if (!(this.#disk instanceof LayerDisk)) throw new CodedError("state", "the machine does not run from a file");
+				// The yes was for the file that Linux runs from.
+				if (!await file.isSameEntry(this.#o.base!)) throw new CodedError("disk-changed", "Linux runs from another file");
 				await writeOver(this.#disk, file, about, whole ? this.#vm!.image : null, this.onSaving);
 			},
 			"storage-copy": async (o) => {

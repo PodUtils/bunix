@@ -13,7 +13,9 @@ import { releaseFor, releaseWith, type Fit } from "./releases.ts";
 import { onFiles, saveFile } from "./store.ts";
 import { keepHandle } from "./storage.ts";
 import { ask, dialog, dropNotice, el, notice, pickFile } from "./ui.ts";
-import { pickSaved } from "./user-files.ts";
+import { ago } from "./storage-ui.ts";
+import { pickFolder, pickSaved } from "./user-files.ts";
+import type { FoundCopy } from "./files-worker.ts";
 import { size, words } from "./words.ts";
 
 /** One save or open at a time in this tab: they use the same questions, and each open changes what the tab shows. */
@@ -198,6 +200,58 @@ async function open(app: App, given?: File | FileSystemFileHandle): Promise<void
 	}
 	dropNotice("open");
 	await go(app, id);
+}
+
+/** Open the copy in a folder of the user as another machine. Its files in the folder stay as they are. */
+export const openCopy = (app: App, given?: FileSystemDirectoryHandle): Promise<void> => once(async () => {
+	const dir = given ?? await pickFolder();
+	if (!dir) return;
+	const stop = new AbortController(), id = newId(), say = (text: string, running = false) => notice("open", text, running ? [{ text: words.stop, run: () => stop.abort() }] : [], running ? "" : undefined);
+	let older = 0;
+	try {
+		const all = await onFiles(app.base, { t: "find", dir });
+		if (!all.length) return say(words.storage.noCopyThere);
+		const i = await askCopy(all);
+		if (i === null) return;
+		const { at, about } = all[i]!, tell = (done: number, n: number) => say(`${words.openingCopy} ${size(done)} of ${size(n)}.`, true);
+		const got = await navigator.locks.request(lockName(id), () => app.content.hold(async () => {
+			const newest = app.newest ??= await app.content.release(app.site.release), f = await releaseFor(about, newest, app.content);
+			if (!f) return false;
+			const image = part(f.release, f.release.systems[f.system]!.image), { machine, saved } = about;
+			const record = await app.machines.create({ id, ...f, memoryMiB: memoryOf(machine.memoryMiB), parent: { machine: machine.id, saved } });
+			try {
+				const s = await onFiles(app.base, { t: "unfold", dir, at, to: id, image }, tell, stop.signal);
+				if (s.older) older = s.saved;
+				await app.machines.made(record);
+				return true;
+			} catch (e) {
+				await app.machines.remove(id).catch(() => {});
+				throw e;
+			}
+		}));
+		if (!got) return say(words.missingParts);
+	} catch (e) {
+		void app.clean().catch(() => {});
+		const f = faultOf(e);
+		app.note(`open a copy: ${f.code}: ${f.detail}`);
+		if (stop.signal.aborted) return dropNotice("open");
+		return say(f.code === "disk-damaged" ? words.storage.copyDamaged : FAULTS[f.code] ?? words.storage.copyUnreadable);
+	}
+	dropNotice("open");
+	await go(app, id);
+	if (older) notice("open", words.storage.copyOlder(ago(older)));
+});
+
+/** Which copy, and whether to open it. Null: the user stopped. */
+function askCopy(all: FoundCopy[]): Promise<number | null> {
+	const d = dialog("d-copy"), which = el<HTMLSelectElement>("copy-which");
+	which.replaceChildren(...all.map((c, i) => new Option(words.storage.copyFrom(ago(c.saved), size(c.bytes)), String(i))));
+	return new Promise((r) => {
+		el("copy-ok").onclick = () => d.close("yes");
+		d.onclose = () => r(d.returnValue === "yes" ? Number(which.value) : null);
+		d.returnValue = "";
+		d.showModal();
+	});
 }
 
 /** Show the new machine in this tab. The programs of the one that is here must be saved first. */

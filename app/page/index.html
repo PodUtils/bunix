@@ -30,7 +30,7 @@
 			<li id="first-net"></li>
 		</ul>
 		<p id="systems" hidden><label for="system">System</label> <select id="system"></select></p>
-		<p class="row"><button id="start" class="main">Start Linux</button> <button id="open-saved" class="plain">Open a saved Linux</button></p>
+		<p class="row"><button id="start" class="main">Start Linux</button> <button id="open-saved" class="plain">Open a saved Linux</button> <button id="open-folder" class="plain" hidden>Open a copy in a folder</button></p>
 		<ul id="warnings" class="warnings"></ul>
 	</section>
 
@@ -90,6 +90,7 @@
 		<li><button data-do="relay">Internet settings</button><span>How Linux gets to the internet.</span></li>
 		<li><button data-do="memory">Memory and storage</button><span>How much of this PC Linux may use.</span></li>
 		<li><button data-do="folders">Folders of this PC</button><span>Let Linux use them.</span></li>
+		<li id="do-copy" hidden><button data-do="copy">Open a copy in a folder</button><span>As another Linux in this browser.</span></li>
 		<li><button data-do="restart">Restart Linux</button><span>Programs that run end. Files stay.</span></li>
 		<li><button data-do="install" hidden>Install as an app</button><span hidden>Linux gets a window of its own.</span></li>
 		<li><button data-do="erase" class="danger">Erase and start new</button><span>Deletes this Linux with all its files.</span></li>
@@ -168,6 +169,14 @@
 		<li><label><input type="radio" name="open" id="open-place"> Run it from the file</label><p class="quiet">It starts without a copy, and only what changes takes space in this browser. The file must stay where it is, and its drive must be connected while Linux runs.</p></li>
 	</ul>
 	<p class="row"><button id="open-ok" class="main">Open it</button> <button value="close" class="plain">Cancel</button></p>
+</dialog>
+
+<dialog id="d-copy">
+	<h2>Open a copy of a Linux?</h2>
+	<p><label for="copy-which">Copy</label> <select id="copy-which"></select></p>
+	<p>The page reads all of it into this browser and makes another Linux of it. The files in the folder stay as they are.</p>
+	<p class="quiet">Its programs run inside that Linux and can use its internet, but they cannot reach this PC or your other Linux machines. If the copy is from somebody else, type no password into that Linux.</p>
+	<p class="row"><button id="copy-ok" class="main">Open it</button> <button value="close" class="plain">Cancel</button></p>
 </dialog>
 
 <dialog id="d-ask">

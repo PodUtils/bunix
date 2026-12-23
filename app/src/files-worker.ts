@@ -5,7 +5,8 @@
 // known (machines.ts). So a bad file, a full drive or a closed tab never
 // harms a machine that is there.
 
-import { openDisk } from "../../disk/src/home.ts";
+import { copiesIn, stageCopy } from "../../disk/src/folder-copy.ts";
+import { openDisk, switchDisk } from "../../disk/src/home.ts";
 import { importDisk } from "../../disk/src/image.ts";
 import { LayerDisk } from "../../disk/src/layer.ts";
 import { diskHome } from "../../disk/src/place.ts";
@@ -15,13 +16,18 @@ import { CodedError, faultOf, type Fault } from "../../mem/src/codes.ts";
 import { opfsDir } from "../../mem/src/files.ts";
 import { chunkIsRight } from "../../mem/src/image.ts";
 import { BUCKET, placeOf } from "./content.ts";
-import { readEnvelope, sectionOf, type Head } from "./envelope.ts";
+import { readAbout, readEnvelope, sectionOf, type About, type Head } from "./envelope.ts";
 import { openBase } from "./in-place.ts";
+import { COPY, userDir } from "./user-files.ts";
 import { describe, type Described } from "./image-hash.ts";
 import { diskRef, imageOf, type MachineId } from "./machines.ts";
 import { base64Bytes, type Named } from "./release.ts";
 
 export type FilesOrder =
+	/** The copies in a folder of the user (disk/src/folder-copy.ts). */
+	| { t: "find"; dir: FileSystemDirectoryHandle }
+	/** Make the disk of the machine `to`, which the page has made, from a copy. */
+	| { t: "unfold"; dir: FileSystemDirectoryHandle; at: string; to: MachineId; image: Named }
 	/** Read only the head: what the file is, and what it needs. */
 	| { t: "look"; file: Blob }
 	/** Read the image in the file, and compute its hash and the hashes of its chunks. */
@@ -40,6 +46,15 @@ export type FilesOrder =
 	 */
 	| { t: "write"; file: Blob; to: MachineId; image: Named; only: boolean; codec: ArrayBuffer };
 
+/** A copy in a folder. `at`: the name of its directory in the folder that the user picked; "": that folder itself. */
+export interface FoundCopy {
+	at: string;
+	/** The time of its newest state. */
+	saved: number;
+	bytes: number;
+	about: About;
+}
+
 /** The answer to each order. */
 export interface FilesAnswer {
 	look: Head;
@@ -48,6 +63,9 @@ export interface FilesAnswer {
 	/** Whether the whole image is on the disk now. */
 	write: { complete: boolean };
 	place: { complete: boolean };
+	find: FoundCopy[];
+	/** The time of the state that was good. `older`: the newest one was not. */
+	unfold: { saved: number; older: boolean };
 }
 export type FilesReport =
 	| { t: "progress"; done: number; all: number }
@@ -117,6 +135,33 @@ async function place(o: FilesOrder & { t: "place" }): Promise<{ complete: boolea
 	return { complete };
 }
 
+const isDir = (h: FileSystemHandle): h is FileSystemDirectoryHandle => h.kind === "directory";
+
+/** Look in the folder, and in the directories that the page makes for copies. */
+async function find(dir: FileSystemDirectoryHandle): Promise<FoundCopy[]> {
+	const out: FoundCopy[] = [], look = async (d: FileSystemDirectoryHandle, at: string) => {
+		const [x] = await copiesIn(userDir(d));
+		if (x) out.push({ at, saved: x.saved, bytes: x.ckpt.bytes + x.segments.reduce((n, s) => n + s.pieces.at(-1)!.to, 0), about: readAbout(x.about) });
+	};
+	let bad: unknown = null;
+	const all: [FileSystemDirectoryHandle, string][] = [[dir, ""]];
+	for await (const [name, h] of (dir as FileSystemDirectoryHandle & { entries(): AsyncIterable<[string, FileSystemHandle]> }).entries()) if (isDir(h) && COPY.test(name)) all.push([h, name]);
+	// One that is not right does not hide the others.
+	for (const [d, at] of all) await look(d, at).catch((e) => { bad = e; });
+	if (!out.length && bad) throw bad;
+	return out.sort((a, b) => b.saved - a.saved);
+}
+
+async function unfold(o: FilesOrder & { t: "unfold" }): Promise<{ saved: number; older: boolean }> {
+	const { to, image, at } = o, ref = diskRef(to), dir = at ? await o.dir.getDirectoryHandle(at) : o.dir, home = await diskHome(ref, { create: true });
+	const s = await stageCopy(home, ref, userDir(dir), (done, all) => (say ??= progress(all))(done));
+	// Only the disk itself says which image it lies on.
+	if (imageOf(s.index.disk.identity) !== image.digest) throw new CodedError("disk-other", "the disk lies on another image than the copy says");
+	await switchDisk(home, ref, s.dir);
+	return { saved: s.index.saved, older: s.older };
+}
+let say: ((done: number) => void) | null = null;
+
 async function hash(file: Blob): Promise<Described> {
 	const { about, sections } = await readEnvelope(file);
 	if (!sections.image) throw new CodedError("content-missing", "the file has no image");
@@ -135,7 +180,7 @@ async function has(p: Named, codec: ArrayBuffer): Promise<boolean> {
 }
 
 const run = (o: FilesOrder): Promise<FilesAnswer[keyof FilesAnswer]> =>
-	o.t === "look" ? readEnvelope(o.file) : o.t === "hash" ? hash(o.file) : o.t === "has" ? has(o.image, o.codec) : o.t === "place" ? place(o) : write(o);
+	o.t === "look" ? readEnvelope(o.file) : o.t === "hash" ? hash(o.file) : o.t === "has" ? has(o.image, o.codec) : o.t === "place" ? place(o) : o.t === "find" ? find(o.dir) : o.t === "unfold" ? unfold(o) : write(o);
 
 scope.onmessage = ({ data }) => {
 	run(data).then((answer) => scope.postMessage({ t: "done", answer }), (e) => scope.postMessage({ t: "error", error: faultOf(e) }));

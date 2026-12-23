@@ -7,14 +7,15 @@ import { Claim } from "./claim.ts";
 import type { App } from "./main.ts";
 import type { Session } from "./session.ts";
 import { CodedError, faultOf } from "../../mem/src/codes.ts";
-import { openSaved, saveMachine } from "./files.ts";
+import { openCopy, openSaved, saveMachine } from "./files.ts";
+import { hasPickers } from "./storage.ts";
 import { diskRef, lockName, type MachineRecord } from "./machines.ts";
 import { part, type Release } from "./release.ts";
 import { getNote, setNote } from "./store.ts";
 import { ask, dialog, dropNotice, el, notice, show } from "./ui.ts";
 import { noRelayText, say, size, words } from "./words.ts";
 
-export type Do = "save" | "open" | "relay" | "memory" | "folders" | "restart" | "install" | "erase" | "off";
+export type Do = "save" | "open" | "relay" | "memory" | "folders" | "copy" | "restart" | "install" | "erase" | "off";
 
 /** The event of Chromium that lets the page offer the installation. */
 interface InstallPrompt extends Event {
@@ -42,6 +43,8 @@ export class Menu {
 		el("m-more").onclick = () => this.#more();
 		el("s-net").onclick = () => void this.do("relay");
 		el("open-saved").onclick = () => void this.do("open");
+		el("open-folder").onclick = () => void this.do("copy");
+		el("open-folder").hidden = el("do-copy").hidden = !hasPickers();
 		el("problem-save").onclick = () => void this.do("save");
 		el("problem-erase").onclick = () => void this.do("erase");
 		el("problem-open").onclick = () => void this.do("open");
@@ -203,6 +206,10 @@ export class Menu {
 	/** How much of the PC the machine may use. `atLeast`: memory in MiB that a part of the page asks for. */
 	memory(atLeast = 0): Promise<void> {
 		return this.app.storageUi.limits(atLeast);
+	}
+
+	_copy(): Promise<void> {
+		return openCopy(this.app);
 	}
 
 	async _folders(): Promise<void> {

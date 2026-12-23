@@ -322,18 +322,99 @@ const FOLDER: Record<string, (c: Ctx) => Promise<void>> = {
 		}
 		c.say(`big after each kill: ${seen.join(", ")}; files on the PC: ${readdirSync(c.pc).join(" ")}`);
 	},
+	/** A copy in a folder, and another browser that opens it. */
 	async copy(c) {
+		const list = () => readdirSync(join(c.disk, readdirSync(c.disk)[0]!)), sum = (t: Tab) => t.must("cd /home/user; sha256sum big small | sha256sum | cut -c1-16; cat /etc/machine-id", "root", 60_000);
+		await c.t.must("head -c 40000000 /dev/urandom > /home/user/big; echo one > /home/user/small; sync", "root");
 		await drop(c.b, c.t.p, c.disk);
-		await page(c.t, "bunix.storage.setCopy(dropped)");
-		await wait(c, "done", 0);
-		const list = () => readdirSync(join(c.disk, readdirSync(c.disk)[0]!)), n0 = await state(c);
+		await page(c.t, "bunix.offered.copy = true, bunix.storage.setCopy(dropped)");
+		const n0 = await wait(c, "done", 0);
 		c.say(`first copy: ${(n0.bytes / MiB).toFixed(1)} MiB in ${n0.ms} ms, files: ${list().length}; ${await c.t.p.textContent("#s-copy")}`);
-		await c.t.must("echo small > /home/user/small; sync", "user");
+		await c.t.must("echo two > /home/user/small && sync", "root");
 		await page(c.t, "bunix.storage.copyNow()");
-		const n1 = await state(c);
+		const n1 = await state(c), want = await sum(c.t);
 		c.say(`after a small change: ${(n1.bytes / 1024).toFixed(0)} KiB in ${n1.ms} ms, files: ${list().length}`);
 		assert.ok(n1.bytes < 2 * MiB && n1.saved > n0.saved);
+		assert.equal(await page(c.t, "bunix.session.record.storage.copy.saved"), n1.saved);
+
+		// Another folder while a copy runs: the end of the first one says nothing about the second one.
+		const second = join(c.disk, "../Second");
+		await c.t.must("head -c 30000000 /dev/urandom > /home/user/more; sync", "root");
+		await drop(c.b, c.t.p, second);
+		await page(c.t, `(async () => { const s = bunix.storage, a = s.copyNow().catch(() => {}); globalThis.seen = []; s.addEventListener("note", (e) => seen.push(e.detail)); await s.setCopy(dropped); await a; })()`);
+		const id = await page(c.t, "bunix.session.record.storage.copy.id"), n2 = await wait(c, "done", n1.saved);
+		assert.deepEqual(await page(c.t, `seen.filter((n) => n.what === "copy" && n.state !== "works" && n.to !== "${id}").length`), 0);
+		c.say(`another folder: ${(n2.bytes / MiB).toFixed(1)} MiB, ${readdirSync(second).length} directory`);
+		await page(c.t, "bunix.storage.dropCopy()");
+		await c.b.close();
+
+		// Another PC: a new browser that knows nothing, and the first folder.
+		const first = c.dir;
+		(c as { dir: string }).dir = `${c.dir}-pc2`;
+		mkdirSync(c.dir, { recursive: true });
+		allow(c.dir, c.s.url.replace(/\/$/, ""), [{ path: c.disk, directory: true }]);
+		const open = async () => {
+			await drop(c.b, c.t.p, c.disk);
+			await page(c.t, "globalThis.showDirectoryPicker = async () => dropped");
+			if (await c.t.view() === "front") await c.t.p.click("#open-folder");
+			else {
+				await c.t.p.click("#m-more");
+				await c.t.p.click("[data-do=copy]");
+			}
+			await c.t.p.waitForFunction("document.getElementById('d-copy').open || !document.getElementById('notice').hidden", null, { timeout: 20_000 });
+		}, running = async (old: string) => {
+			await c.t.p.waitForFunction(`bunix.session && bunix.session.record.id !== "${old}" && bunix.session.state === "running"`, null, { timeout: 90_000 });
+			await c.t.must("echo up");
+		};
+		try {
+			c.b = await Chrome.launch(c.dir);
+			c.t = await Tab.open(c.b, c.s);
+			await c.t.waitView("front");
+			let t0 = Date.now();
+			await open();
+			c.say(`the question: ${(await page<string>(c.t, "document.getElementById('d-copy').innerText")).split("\n")[2]}`);
+			await c.t.p.click("#copy-ok");
+			await running("");
+			c.say(`another browser: ${Date.now() - t0} ms from the folder to an answer of Linux`);
+			assert.equal(await sum(c.t), want);
+			await c.t.must("echo three > /home/user/small && sync", "root");
+
+			// This Linux is another one now. Its copy in the same folder needs a yes, and a no changes nothing.
+			const before = list().sort(), mine = await page<string>(c.t, "bunix.session.record.id");
+			c.say(`directory of the first Linux: ${readdirSync(c.disk)}, id of this one: ${mine.slice(0, 8)}`);
+			// The same directory for both, as if the first 8 digits were the same.
+			await page(c.t, "bunix.offered.copy = true");
+			await drop(c.b, c.t.p, c.disk);
+			renameSync(join(c.disk, readdirSync(c.disk).find((n) => n.startsWith("bunix-"))!), join(c.disk, `bunix-${mine.slice(0, 8)}`));
+			await page(c.t, "bunix.storage.setCopy(dropped)");
+			await c.t.p.waitForFunction("document.getElementById('d-ask').open", null, { timeout: 20_000 });
+			await c.t.p.click("#ask-no");
+			await sleep(300);
+			assert.deepEqual(readdirSync(join(c.disk, `bunix-${mine.slice(0, 8)}`)).sort(), before);
+			await page(c.t, "bunix.storage.setCopy(dropped)");
+			await c.t.p.waitForFunction("document.getElementById('d-ask').open", null, { timeout: 20_000 });
+			await c.t.p.click("#ask-yes");
+			await wait(c, "done", 0);
+			c.say("a no changed nothing, and after a yes the copy is this one");
+			// A state is lost: the one before it opens, and the user hears it.
+			await c.t.must("echo four > /home/user/small && sync", "root");
+			await page(c.t, "bunix.storage.copyNow()");
+			const at = join(c.disk, `bunix-${mine.slice(0, 8)}`), seq = (n: string) => Number(/-(\d+)-[0-9a-f]{8}\.bin$/.exec(n)?.[1] ?? 0), newest = readdirSync(at).filter((n) => n.startsWith("ckpt")).sort((a, b) => seq(b) - seq(a))[0]!;
+			writeFileSync(join(at, newest), Buffer.alloc(readFileSync(join(at, newest)).length));
+			await open();
+			await c.t.p.click("#copy-ok");
+			await running(mine);
+			const said = await c.t.p.textContent("#notice-text"), small = await c.t.must("cat /home/user/small");
+			c.say(`the newest state is damaged: small has "${small}"; ${said}`);
+			assert.equal(small, "three");
+			assert.match(said ?? "", /newest state of this copy was not complete/);
+		} finally {
+			await c.b.close();
+			rmSync(c.dir, { recursive: true, force: true });
+			(c as { dir: string }).dir = first;
+		}
 	},
+
 };
 /** End the browser with this profile as a crash does. */
 function killBrowser(dir: string): void {
@@ -344,7 +425,7 @@ const state = (c: Ctx) => page<CopyNote>(c.t, "bunix.storage.notes.get('copy')")
 async function wait(c: Ctx, want: string, after: number): Promise<CopyNote> {
 	for (const end = Date.now() + 60_000; Date.now() < end; await sleep(100)) {
 		const n = await state(c);
-		if (n?.state === "failed") throw new Error(n.error?.message);
+		if (n?.state === "failed" && !(n as { disk?: string }).disk) throw new Error(n.error?.message);
 		if (n?.state === want && n.saved > after) return n;
 	}
 	throw new Error(`the copy is ${JSON.stringify(await state(c))}`);
@@ -364,8 +445,9 @@ for (const [name, run] of Object.entries(CASES)) {
 	if (names.length && !names.includes(name)) continue;
 	const s = await new TestSite().start(), dir = profile(`storage-${name}`), pc = join(dir, "../", `pc-${name}-${process.pid}`), disk = join(dir, "../", `disk-${name}-${process.pid}`), t0 = Date.now();
 	for (const d of [pc, disk]) mkdirSync(join(d, "Work"), { recursive: true });
-	allow(dir, s.url.replace(/\/$/, ""), [pc, disk].map((d) => ({ path: join(d, "Work"), directory: true })));
-	const c = { s, dir, pc: join(pc, "Work"), disk: join(disk, "Work"), say: (l: string) => console.log(`  ${name}: ${l}`) } as Ctx;
+	mkdirSync(join(disk, "Second"));
+	allow(dir, s.url.replace(/\/$/, ""), [join(pc, "Work"), join(disk, "Work"), join(disk, "Second")].map((path) => ({ path, directory: true })));
+	const c = { s, dir, pc: join(pc, "Work"), disk: join(disk, "Work"), say: (l: string) => console.log(`  ${name}, ${((Date.now() - t0) / 1000).toFixed(0)} s: ${l}`) } as Ctx;
 	const open = async (first: boolean) => {
 		c.b = await Chrome.launch(dir);
 		c.t = await Tab.open(c.b, s);

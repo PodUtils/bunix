@@ -38,6 +38,12 @@ export async function writeOver(d: LayerDisk, to: FileSystemFileHandle, about: A
 			let of!: Moment;
 			const index = await writeEnvelope(out, about, { moment: async () => (of = await s.moment()) }, image, onProgress);
 			return { id: idOf(of.point, index), place: async () => {
+				// As late as possible: is it still the file that Linux runs from?
+				const now = await openBase(to);
+				if (now.id !== d.base.id) {
+					await out.abort();
+					throw new CodedError("disk-changed", `the file is ${now.id} now`);
+				}
 				await out.close();
 				return openBase(to);
 			} };

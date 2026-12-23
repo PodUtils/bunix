@@ -40,11 +40,15 @@ export function userDir(dir: FileSystemDirectoryHandle): UserDir {
 			}
 		},
 		remove: (name) => dir.removeEntry(name),
+		async time(name) {
+			return await dir.getFileHandle(name).then((h) => h.getFile()).then((f) => f.lastModified, () => null);
+		},
 	};
 }
 
 /** The folder of one machine in the folder that the user picked. So two machines never share one. */
 export const copyFolder = (machine: string): string => `bunix-${machine.slice(0, 8)}`;
+export const COPY = /^bunix-[0-9a-f]{8}$/;
 
 type OpenPicker = (o: object) => Promise<FileSystemFileHandle[]>;
 
@@ -58,4 +62,15 @@ export async function pickSaved(): Promise<FileSystemFileHandle | File | null> {
 		if ((e as Error).name === "AbortError") return null;
 		throw e;
 	}
+}
+
+type FolderPicker = (o: object) => Promise<FileSystemDirectoryHandle>;
+
+/** Let the user pick a folder. Null: the user stopped, or the browser has no picker. */
+export async function pickFolder(write = false): Promise<FileSystemDirectoryHandle | null> {
+	const picker = (globalThis as { showDirectoryPicker?: FolderPicker }).showDirectoryPicker;
+	return await picker?.({ mode: write ? "readwrite" : "read" }).catch((e: Error) => {
+		if (e.name === "AbortError") return null;
+		throw e;
+	}) ?? null;
 }

@@ -6,9 +6,10 @@
 //   node app/test/storage/in-place.ts [MIB]     MIB of data in the machine
 
 import assert from "node:assert/strict";
-import { copyFileSync, mkdirSync, renameSync, rmSync, statSync, truncateSync, utimesSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Chrome, profile, PROMPT, sleep, Tab, TestSite } from "../site.ts";
+import { readEnvelope } from "../../src/envelope.ts";
 import { allow, drop } from "./user-dir.ts";
 
 const MiB = 1048576, data = Number(process.argv[2] ?? 60), say = (l: string) => console.log(`  ${l}`);
@@ -98,6 +99,24 @@ try {
 	renameSync(`${file}-good`, file);
 	assert.equal(await again, now);
 	say("another file: Linux waited, and went on with the right one");
+
+	// A part of the file is damaged. Linux waits; with a good file it goes on, and without one the user decides.
+	await t.must("echo 3 > /proc/sys/vm/drop_caches");
+	copyFileSync(file, `${file}-good`);
+	const { sections: { disk } } = await readEnvelope(new Blob([readFileSync(file)])), bad = readFileSync(file);
+	bad.fill(0xff, disk.at + (disk.bytes >> 1), disk.at + (disk.bytes >> 1) + 300_000);
+	writeFileSync(file, bad);
+	done = false;
+	const third = sum().then((x) => { done = true; return x; });
+	await until(async () => /was changed|is damaged/.test(await text("cover")), "the page says what happened");
+	say(`damaged: ${await text("cover")}`);
+	if (/was changed/.test(await text("cover"))) await until(async () => /is damaged/.test(await text("cover")), "the damaged part is found after the file is open again", 15_000);
+	await sleep(2500);
+	assert.equal(done, false, "Linux waits");
+	renameSync(`${file}-good`, file);
+	await t.p.click("#notice button");
+	assert.equal(await third, now);
+	say("damaged: Linux waited, and went on with the good file");
 
 	// The same at a start: another file, no file, and then the file at a new place.
 	await t.must("sync");

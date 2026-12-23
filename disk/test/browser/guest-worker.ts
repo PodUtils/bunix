@@ -3,10 +3,10 @@
 // its data disk. The kernel runs in this worker, so the disk is given as an
 // object. guest.ts says what to do and keeps the record of it.
 
-import { SegDisk } from "../../src/disk.ts";
-import { exportDisk, importDisk } from "../../src/image.ts";
-import { opfsFiles } from "../../src/opfs.ts";
-import { diskDir } from "../../src/place.ts";
+import type { SegDisk } from "../../src/disk.ts";
+import { openDisk, stageImport, switchDisk } from "../../src/home.ts";
+import { exportDisk } from "../../src/image.ts";
+import { diskHome } from "../../src/place.ts";
 import { seglogDisk } from "../../src/unkernel.ts";
 
 /** What guest.ts asks for. */
@@ -26,7 +26,6 @@ export interface Task {
 
 const REF = { machine: "guest" }, query = location.search;
 const post = async (path: string, body: BodyInit = ""): Promise<any> => (await fetch(`/api/${path}${query}`, { method: "POST", body })).json();
-const files = async (create = false) => opfsFiles((await diskDir(REF, { create })).dir);
 
 /** Send the content of the disk to the server, without the parts that are empty. The result is the bytes that the guest wrote during this. */
 async function sendImage(d: SegDisk): Promise<number> {
@@ -43,11 +42,10 @@ async function sendImage(d: SegDisk): Promise<number> {
 async function main(): Promise<void> {
 	const task = await post("task") as Task;
 	if (task.make) {
-		const d = await SegDisk.open(await files(true), { create: true }), image = await fetch("/api/new");
-		await importDisk(d, image.body!, { size: task.size, identity: "guest", machine: REF.machine });
-		await d.stop();
+		const home = await diskHome(REF, { create: true }), image = await fetch("/api/new");
+		await switchDisk(home, REF, (await stageImport(home, REF, image.body!, { size: task.size, identity: "guest" })).dir);
 	} else {
-		const d = await SegDisk.open(await files());
+		const { disk: d } = await openDisk(await diskHome(REF), { ...REF, size: 0 });
 		await sendImage(d);
 		await d.stop();
 		await post("sent");

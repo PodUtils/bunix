@@ -14,12 +14,15 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { compare, detectable, median, quantile, random, rankTest, ratio, selfNoise } from "./lib/stats.mjs";
 import { now, run, sleep } from "./lib/host.mjs";
+import { Line } from "./lib/line.mjs";
 import { Group, cleanUp, dropCache, lockFile, watch } from "./lib/system.mjs";
+import { selfTimes } from "./profile.mjs";
 import { report } from "./report.mjs";
 import { WORK, session } from "./run.mjs";
 import { Fake } from "./targets/fake.mjs";
@@ -64,6 +67,13 @@ async function unit() {
 	await test("the smallest difference grows with the spread", () => {
 		assert.ok(detectable([100, 100.1, 99.9, 100, 100.2, 99.8, 100]) <= 0.02);
 		assert.ok(detectable([100, 130, 80, 100, 120, 70, 110]) >= 0.3);
+	});
+
+	await test("the profile gives each moment to the innermost program", () => {
+		const log = ["@make 0 0 0 0 -", "x86_64-linux-gnu-gcc-14 1 9 0 0 a.c", "cc1 2 6 0 0 a.c", "as 6 8 0 0 -", "@make test 10 10 0 0 -", "dash 11 12 0 0 -", "@end 13 13 0 0 -"];
+		const r = selfTimes(log.join("\n"));
+		assert.deepEqual(r.phases, { make: 10, "make test": 3 });
+		assert.deepEqual(r.programs, { "(the script)": { seconds: 4, runs: 0 }, gcc: { seconds: 2, runs: 1 }, cc1: { seconds: 4, runs: 1 }, as: { seconds: 2, runs: 1 }, sh: { seconds: 1, runs: 1 } });
 	});
 
 	const out = mkdtempSync(join(tmpdir(), "podos-bench-test-"));
@@ -184,7 +194,47 @@ print("MS", (time.monotonic() - t) * 20)' $BENCH_SLOW_DIR/f`;
 }
 
 /** What the numbers of a group mean, on the system of this host. */
+/** Through a line of 20 Mbit/s and 40 ms: ms for the CONNECT, for one byte and back, and for 5 MB. */
+async function throughLine(options) {
+	const size = 5_000_000;
+	const server = createServer((s) => s.on("data", (d) => s.write(d[0] === 1 ? d : Buffer.alloc(size))).on("error", () => {}));
+	await new Promise((done) => server.listen(0, "127.0.0.1", done));
+	const line = await new Line(options).open();
+	const s = connect({ host: "127.0.0.1", port: Number(line.flag.split(":").at(-1)), noDelay: true });
+	const get = (n) => new Promise((done) => {
+		let left = n;
+		const on = (d) => (left -= d.length) <= 0 && (s.off("data", on), done());
+		s.on("data", on);
+	});
+	const time = async (send, n) => {
+		const t0 = now();
+		const all = get(n);
+		s.write(send);
+		await all;
+		return now() - t0;
+	};
+	const connected = await time(`CONNECT 127.0.0.1:${server.address().port} HTTP/1.1\r\n\r\n`, 19);
+	const trips = [];
+	for (let i = 0; i < 9; i++) trips.push(await time(Buffer.from([1]), 1));
+	const load = await time(Buffer.from([2]), size);
+	const bytes = line.bytes()["127.0.0.1"];
+	s.destroy();
+	await line.close();
+	server.close();
+	return { connected, trip: median(trips), load, bytes: bytes - 9 - size };
+}
+
 async function host() {
+	await test("the network line: 40 ms for a round trip, 20 Mbit/s, and each byte is counted", async () => {
+		const r = await throughLine({ mbit: 20, rttMs: 40 });
+		assert.ok(r.connected >= 39 && r.connected < 60, `connected in ${r.connected} ms`);
+		assert.ok(r.trip >= 39 && r.trip < 58, `round trip ${r.trip} ms`);
+		assert.ok(r.load > 2000 && r.load < 2150, `5 MB in ${r.load} ms, not about 2040`);
+		assert.equal(r.bytes, 0);
+		const free = await throughLine({});
+		assert.ok(free.trip < 3 && free.load < 300, `no limit: ${free.trip} and ${free.load} ms`);
+		console.log(`      line: connect ${r.connected.toFixed(1)}, trip ${r.trip.toFixed(1)}, 5 MB ${r.load.toFixed(0)} ms; no limit: trip ${free.trip.toFixed(2)}, 5 MB ${free.load.toFixed(0)} ms`);
+	});
 	const start = async (code, profile = { cpus: null }) => {
 		const g = new Group(profile);
 		await g.start([process.execPath, "-e", code], { stdio: ["ignore", "ignore", "inherit"] });

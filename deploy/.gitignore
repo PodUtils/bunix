@@ -1,2 +1,4 @@
 site/
+kept/
 .wrangler/
+node_modules/

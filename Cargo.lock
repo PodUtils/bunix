@@ -11,5 +11,5 @@ dependencies = [
 
 [[package]]
 name = "pod-todo"
-version = "0.95.0"
-source = "git+https://github.com/PodUtils/podcrates?tag=v0.95.0#2528c0406beccbebde611a033a9c2f81626c0f09"
+version = "0.96.0"
+source = "git+https://github.com/PodUtils/podcrates?tag=v0.96.0#cc4a4220b32d3f3b16a064f84db79b04ced8a630"

@@ -1,9 +1,10 @@
 # disk/: a persistent disk in a browser
 
-A block device for a Linux guest in a browser tab. The data is in the
+A block device for a guest system in a browser tab. The data is in the
 origin private file system (OPFS) of the browser, or in a directory of plain
-files. TypeScript without dependencies; the codec is a small wasm module
-with its C source in this directory.
+files. The disk knows only blocks: the file system is the work of the guest.
+TypeScript without dependencies; the codec is a small wasm module with its C
+source in this directory.
 
 * The disk is thin. It takes space only for blocks with data, and it gives
   space back after a discard of the guest.
@@ -40,8 +41,24 @@ await disk.retry();                              // the user made space on the h
 A disk belongs to a machine. The id of the machine and the name of the disk
 (`main` if nothing else is given) are the directory, the lock and the name of
 the channel, so one site can have many machines. `listMachines()` and
-`removeMachine(id)` are in `src/place.ts`. The page gives `create: true` only
-for a new machine. An open never makes a disk without it.
+`removeMachine(id)` are in `src/place.ts`; a machine with an open disk is not
+removed. The page gives `create: true` only for a new machine. An open never makes a disk without it. `openDisk()` has the
+option `make` for the first content of a new disk.
+
+A backup takes the place of a disk in two steps, in a worker of the page:
+
+```ts
+const ref = { machine }, home = await diskHome(ref, { create: true });
+const { dir } = await stageImport(home, ref, file.stream());   // the machine can run
+// stop the machine, then:
+await switchDisk(home, ref, dir);
+```
+
+`stageImport()` writes a new disk beside the old one. A bad image or a host
+without space for both is an error, and the old disk is as before.
+`switchDisk()` is one durable write: a crash gives the old disk or the
+complete new one. `checkImage(stream)` reads an image and writes nothing. It
+has the same decoder as the import.
 
 The name of an error says what the page can do:
 
@@ -52,7 +69,8 @@ The name of an error says what the page can do:
 | `CorruptDiskError` | there is a disk, and it is damaged |
 | `UnsupportedDiskError` | a newer program made it; nothing was written |
 | `WrongMachineError` | the files belong to a different machine |
-| `DiskExistsError` | an import does not go over a complete disk |
+| `DiskExistsError` | `importDisk()` does not go over a complete disk |
+| `QuotaExceededError` | only from an import or an export: the host has no space for it |
 | `DiskInUseError` | a different tab or worker has it open |
 
 The disks are in a storage bucket with the name `web-disk` (`src/place.ts`). A
@@ -61,12 +79,13 @@ of the site when the host has little space.
 
 | File | Contents |
 |---|---|
-| `src/disk.ts` | `SegDisk`: open, format, read, write, discard, flush |
+| `src/disk.ts`, `src/options.ts` | `SegDisk`: open, format, read, write, discard, flush |
 | `src/device.ts` | `SegDevice`: the `BlockDevice` of unkernel, and when to do the housekeeping |
 | `src/unkernel.ts`, `src/control.ts` | the device kind, and the channel to the page |
-| `src/image.ts` | export and import as a stream |
-| `src/super.ts`, `src/machine.ts` | the superblock and the rules for versions; ids and names |
-| `src/backend.ts` | the interface of a host: seven calls for a file, six for a directory |
+| `src/home.ts` | open, make, replace and remove a disk |
+| `src/image.ts`, `src/pack.ts` | export and import as a stream; the format of an image and its decoder |
+| `src/slots.ts`, `src/super.ts`, `src/machine.ts` | the rules for versions; the superblock; ids and names |
+| `src/backend.ts` | the interface of a host: eight calls for a file, six for a directory of files, four for the directory of a disk |
 | `src/opfs.ts`, `src/node-files.ts` | the two hosts |
 | `src/place.ts` | where the disks are: a storage bucket, or the root of the origin |
 | `src/flush-worker.ts`, `src/flusher.ts` | a second thread that only flushes, for a slow medium |
@@ -78,7 +97,11 @@ of the site when the host has little space.
 
 ## Format
 
-A disk is one directory with these files:
+A disk has a directory. In it are the file `current` and one directory with a
+random name for each format or import. `current` has two slots like the
+superblock. It says which directory is the disk, and its handle is the lock.
+The other directories are an old disk or an import that did not end; the next
+start removes them. The directory of the disk has these files:
 
 | File | Contents |
 |---|---|
@@ -95,17 +118,29 @@ contain only zeros are not stored: a second mask says that they are empty.
 The other types are TRIM (a range of blocks becomes empty), LINK (the next
 segment of the log) and EPOCH (a new session).
 
-**Versions.** The first 64 bytes of a superblock slot, the first 7 words of a
-checkpoint and the header of a record are the same in each version of the
-format (`super.ts`, `ckpt.ts`, `format.ts`). A program selects the newest slot
+**Versions.** The first 64 bytes of a slot, the first 7 words of a checkpoint
+and the header of a record are the same in each version of the format
+(`slots.ts`, `ckpt.ts`, `format.ts`). A program selects the newest slot
 with a correct checksum, and only then reads its version. Two words have
 features: `refuse` for those that a program must know, `ignore` for the
-others. If a program does not know the version, a feature in `refuse`, or a
-record with a correct checksum, it reports `UnsupportedDiskError`. It reads
+others. If a program finds a version, a feature in `refuse` or a correct
+record that it does not know, it reports `UnsupportedDiskError`. It reads
 all parts, also the complete log, before its first write. So it leaves no
-trace on such a disk. Each change of the superblock is durable in both slots
-before anything depends on it. A program that changes the format must do the
-same: first both slots, then the new content.
+trace on such a disk. Each change of a slot file is durable in both slots
+before anything depends on it. A start first flushes the file, and then gives
+both slots the newest content. The flush is necessary also if both slots are
+the same: two sessions can have ended before their flush, one after the other.
+A write never goes over the only slot that is good, also not in the next try
+after an error between the two slots. So a power cut can tear it, and a slot
+can be larger than a sector of the medium.
+A program that changes the format must do the same: first both slots, then
+the new content. This includes the header of a layer (`layer.ts`): a new
+version of it needs a bit in `refuse` of the superblock. It also includes a
+larger record and a larger location, because an old program takes a record
+with a length that it does not know for the end of the log. The bits of
+`refuse` in the superblock are 1 for a layer, and 2 for encrypted content,
+which no program writes yet. An old program does not keep the bytes 36 to 63
+of a slot, which are zeros now, so a use of them needs a bit too.
 
 **Identity.** Each disk has an id of its own, also a copy. `uid` is a
 different number: it is only the seed of the checksums. The write generation
@@ -113,7 +148,17 @@ grows with the first write after each seal (a machine snapshot, an export, a
 start). The id and the generation together name one content. A copy records
 the point that it came from as its `parent`. Until its first write, it still
 is that content, so a machine snapshot of the parent starts on it. After the
-write it has a point of its own, and two copies never have the same one.
+write it has a point of its own, and two copies never have the same one. A
+growth is also a new generation, and a machine snapshot also names the size.
+A program that copies a disk and writes the copy must make it with a new id
+and the old point as `parent`, as an import does. Only a move keeps the id.
+If the files are copied without this program (a synchronized or a restored
+browser profile), the two disks have the same id. For this, a generation is a
+count with 26 random bits below it.
+
+**Order.** Changes of the same block at the same time get the order in which
+they came. A write of a part of a block reads the block first, so without this
+order a different change of the same block would be lost.
 
 **The log.** All records of the guest go to one segment, the head, until it
 is full. Then a LINK record names the next one. A guest flush thus writes one
@@ -135,13 +180,17 @@ also joins clusters whose data is in many small records.
 
 ## Why a crash loses nothing
 
-1. *A flush covers all writes before it.* It writes the buffer of the log to
-   the head and flushes each file with new log data. Only then it completes.
+1. *A flush covers all writes that were complete before it.* A write that
+   still runs has no promise, as on a real disk. The flush writes the buffer
+   of the log to the head and flushes each file with new log data. Only then
+   it completes.
 2. *Recovery finds these writes.* It loads the newest correct checkpoint, and
    replays the log from the place that the checkpoint names. A record counts
    only if its checksum, its sequence number and its epoch are correct. The
    first record that is not correct is the end of the log. All flushed
-   records are before it, because the log has no gaps.
+   records are before it, because the log has no gaps. After a kill, the end
+   of the log can be in the cache of the host only. So the disk flushes it
+   before the guest reads: what a guest finds at its start stays.
 3. *Old records never come back.* The content after the end of the log can be
    from a session that the crash made void. Each session has a random epoch,
    and its first record names the epoch before it. So a record of a void
@@ -153,13 +202,28 @@ also joins clusters whose data is in many small records.
    checksum of a checkpoint covers all of its parts.
 5. *A segment becomes empty only when nothing needs it.* Copies of the
    collector count only from the next checkpoint. The source is emptied when
-   neither of the two checkpoints refers to it.
+   neither of the two checkpoints refers to it, and only after the newer one
+   is durable. If a power cut took the newer one away, the checkpoint before
+   the older one would come back in its file, and that one can still refer to
+   the source.
 6. *Files keep their names.* Chromium writes the names of OPFS files to a
    database without a sync, so a power cut can remove a file whose data is
    durable. The disk makes its files in advance, in groups, and makes their
    names durable before it writes to them (`opfs.ts`). It never removes or
-   renames a file.
-7. *The directory keeps its owner.* Chromium also notes without a sync which
+   renames a file. A session can end between the two steps. So a start makes
+   the names durable again if there are files that the checkpoint does not
+   know. If a full host refuses that, the disk opens, and these files stay
+   unused; a checkpoint says which ones they are (`ckpt.ts`).
+7. *A disk is current only when it is complete.* A format and an import make
+   all files, the content and the names durable. Then one write to `current`
+   makes them the disk. The old directory goes only after the second slot is
+   durable. After an error between the two slots, both directories stay, and
+   the next start says which one is the disk. If the host then takes no write,
+   the disk opens, and both directories stay until a later start. A start and
+   a switch look at the superblock of the disk before they remove another
+   directory, and for a layer also at its header. An import has a mark until
+   a switch takes it, and only an import with this mark can be dropped.
+8. *The directory keeps its owner.* Chromium also notes without a sync which
    directory belongs to a new origin. If a power cut loses this note, the next
    start of the browser deletes the directory with all of its files. The
    record of a storage bucket is durable before the bucket is open, so the
@@ -167,7 +231,10 @@ also joins clusters whose data is in many small records.
 
 The disk promises more than a hard disk does: after a crash the content is
 the one after some point in the order of the writes, and that point is not
-before the last completed flush.
+before the last completed flush. A write of more than one cluster that no
+flush covers can be there in part, from its start. A read and a write of the
+same blocks at the same time have no order: each cluster is the old one or the
+new one.
 
 ## Export and import
 
@@ -185,12 +252,25 @@ no disk.
 
 ## A full host
 
-`reserve` takes space of 2.25 segments. When the host is full, the guest can
-use one part of it, and the page gets the report `low`. The rest is only for
+`reserve` takes space of two segments and the buffers of the log and the
+collector (2.25 segments of the usual size), and of two checkpoints. When the
+host is full, the guest can use one part of it, and the page gets the report
+`low`. The rest is only for
 the disk: it needs space to write the end of the log and a checkpoint before
 it can give garbage back. If nothing more can be given back, the page gets
 `stalled`, and the writes of the guest wait. The disk tries again each second,
-and at once after `retry()`. Reads continue to work.
+and at once after `retry()`. Reads continue to work, and so do an export and
+a machine snapshot: they get the space that is only for the disk.
+
+A start needs no space. What it would write waits: the second slot, a larger
+size, the files of empty segments, and the header of a layer after a save that
+was stopped. The guest reads, and its writes wait as above.
+
+On a full host the collector empties one segment at a time, and it copies the
+records as they are. It does not join the parts of a cluster then, because a
+joined cluster can be 16 times larger than the block that the segment had, and
+the reserve is not enough for that. New writes wait until the collector has
+finished, so that they do not take its space.
 
 ## Limits
 
@@ -213,7 +293,25 @@ and at once after `retry()`. Reads continue to work.
   stored data. On a file system with sparse files, most of the difference is
   not on the medium (the files took 255 MiB).
 * An error of the medium that is not a full host stops all writes. The data
-  that is already durable stays readable.
+  that is already durable stays readable. If a host accepts a write and has no
+  space at the flush, this is such an error: nobody knows then which bytes are
+  on the medium. The next start has the content of the last completed flush, or
+  a later one. The segments have their full length before the first write, so
+  this needs a host that gives a length without space.
+* If a checkpoint file is missing (only damage does that) and a full host
+  takes no new name, the disk opens and works, but no checkpoint is written.
+  So the collector cannot give space back until the host has space again.
+* On a full host, a segment with less than 3% garbage stays as it is. So up to
+  3% of the stored bytes can be garbage while the writes wait.
+* A flush in the second thread uses a second handle of the same file. A local
+  file system then flushes the writes of all handles, and it reports their
+  errors. A network file system can report an error only to the handle that
+  wrote.
+* `removeMachine()` looks for the disks of a machine once. A tab must not make
+  a new disk for this machine at the same time.
+* Numbers have ends: 2^31 checkpoints (68 years with one in each second) and
+  2^48 records.
+* A restore needs space for the old disk and the new one at the same time.
 * If both checkpoints are damaged, the disk does not open. There is no repair
   program.
 
@@ -228,11 +326,12 @@ writes the commands that remove them to `undo.sh` in its directory.
 
 | Command | What it does |
 |---|---|
-| `node --test test/*.test.ts` | unit tests, some seconds |
-| `node test/sim.ts --cases 3000` | the simulator: random work, with a kill or a power cut at a random call, also during recovery |
+| `node --test test/*.test.ts` | unit tests, some seconds. `home.test.ts` stops a restore and a removal at each call, `stops.test.ts` stops two sessions one after the other, `order.test.ts` has work that overlaps |
+| `node test/sim.ts --cases 3000` | the simulator: random work, with a kill or a power cut at a random call, also during recovery; then the same with small changes of one block at the same time (`small.ts`), and with up to 32 requests at the same time, exports and little space (`many.ts`). It also compares each read during the work |
 | `SEEDS=1000 node --test test/copy.test.ts` | more exports during writes, compared block by block |
-| `node test/plant.ts` | puts known faults into a copy of the sources; the tests must find each one |
-| `node test/sim-opfs-disk.ts --names real` | the same model with the `OpfsDisk` of unkernel |
+| `node test/versions.ts --old COMMIT` | the program of an older commit and this one open the same disk in turn, on hosts that also refuse new names: no sequence may be worse than to stay on the older one |
+| `node test/plant.ts` | puts known faults into a copy of the sources; the tests must find each one. `test/plant-storage.ts` is the same for layers and saved files |
+| `node test/sim-opfs-disk.ts --names real` | the same model with the `OpfsDisk` of unkernel; `--crash both` is a kill, a start and then a power cut |
 | `node test/browser/checks.ts --small` | the OPFS back end: many files, quota, export, a full file system |
 | `node test/browser/crash.ts --mode tab` or `browser` | kills the renderer or all of Chromium during a verified load |
 | `node test/browser/guest.ts` | a Debian guest on the disk: kills, `e2fsck`, and a restart after a clean stop |

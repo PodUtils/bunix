@@ -5,11 +5,10 @@
 
 import { ControlServer } from "../../disk/src/control.ts";
 import { SegDevice } from "../../disk/src/device.ts";
-import { SegDisk } from "../../disk/src/disk.ts";
+import type { SegDisk } from "../../disk/src/disk.ts";
+import { openDisk } from "../../disk/src/home.ts";
 import { importDisk } from "../../disk/src/image.ts";
-import { opfsFiles } from "../../disk/src/opfs.ts";
-import { labelOf } from "../../disk/src/machine.ts";
-import { diskDir } from "../../disk/src/place.ts";
+import { diskHome } from "../../disk/src/place.ts";
 import { CodedError, faultOf, type Fault } from "../../mem/src/codes.ts";
 import type { MachineSource } from "../../mem/src/guard.ts";
 import { note, type WorkerHooks } from "../../mem/src/serve-vm.ts";
@@ -105,15 +104,16 @@ export function machineHooks(onForce: () => void = () => {}): VmHooks & { call: 
 	}
 
 	async function openData(cfg: VmConfig): Promise<DataDisk> {
-		const x = cfg.extra as Extra, ref = diskRef(x.machine), name = labelOf(ref), control = new ControlServer(ref);
+		const x = cfg.extra as Extra, ref = diskRef(x.machine), control = new ControlServer(ref);
 		new BroadcastChannel(lockName(x.machine)).onmessage = ({ data }: MessageEvent<Word>) => { if (data.t === "force") onForce(); };
 		try {
 			// Without `fresh`, a disk that is not there is an error: a new one would hide that from the user.
-			const { dir } = await diskDir(ref, { create: x.fresh }), disk = await SegDisk.open(opfsFiles(dir), { name, machine: x.machine, create: x.fresh, onEvent: control.onEvent });
+			// The disk keeps its size: with another size, the saved memory does not fit.
+			const { disk } = await openDisk(await diskHome(ref, { create: x.fresh }), { ...ref, create: x.fresh, size: 0 }, { onEvent: control.onEvent, make: async (d) => {
+				if (await fromGolden(d, cfg, x)) return;
+				await formatFromTemplate(d, cfg.module, { size: x.diskBytes, machine: x.machine, identity: imageText(x.image.digest) });
+			} });
 			try {
-				if (!disk.complete && !(await fromGolden(disk, cfg, x))) {
-					await formatFromTemplate(disk, cfg.module, { size: x.diskBytes, machine: x.machine, identity: imageText(x.image.digest) });
-				}
 				const image = imageOf(disk.super.identity);
 				if (image !== x.image.digest) throw new CodedError("disk-other", image ? `the disk lies on the image ${image}` : "nobody knows what this disk lies on");
 				tell({ t: "disk", golden: golden !== null });

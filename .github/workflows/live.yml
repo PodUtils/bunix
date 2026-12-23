@@ -1,10 +1,15 @@
 # The public site in the browsers that a user has: Chrome and Edge on Windows.
 # Each day, and by hand after a deployment (deploy/README.md).
 name: live
+run-name: "live: ${{ inputs.url || 'https://bunix.ajam.dev/' }} ${{ inputs.mark }}"
 
 on:
   workflow_dispatch:
     inputs:
+      mark:
+        description: A text for the title of the run, so that its caller finds it
+        type: string
+        default: ""
       url:
         description: The address to test
         type: string
@@ -25,7 +30,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version-file: .node-version
       - name: A new user in Chrome and in Edge
         shell: bash
         env:

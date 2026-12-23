@@ -55,3 +55,61 @@ test("random writes, discards and reads agree with a flat array", async () => {
 	console.log(d.info());
 	await d.stop();
 });
+
+/** A guest with small blocks sends parts of one 4 KiB block at the same time. */
+test("changes of the same block at the same time are all there, in their order", async () => {
+	const size = 64 * B, part = (at: number, n: number, v: number) => ({ at, data: new Uint8Array(n).fill(v) });
+	for (let seed = 1; seed <= 150; seed++) {
+		const r = random(seed), dir = new ModelDir({ later: seed % 2 === 0 }), d = await SegDisk.open(dir.mount(), { batch: 4, maxOpen: 4, create: true }), flat = new Uint8Array(size).fill(1);
+		await d.format({ size, segment: 128 * K });
+		await d.write(0, [flat]);
+		for (let round = 0; round < 6; round++) {
+			const all: (void | Promise<void>)[] = [], hot = Math.floor(r() * 60) * B;
+			for (let i = 0; i < 12; i++) {
+				const at = hot + Math.floor(r() * 24) * 512, n = (1 + Math.floor(r() * 12)) * 512, k = r();
+				if (k < 0.6) {
+					const w = part(at, Math.min(n, size - at), 2 + (seed + round * 12 + i) % 250);
+					flat.set(w.data, w.at);
+					all.push(d.write(w.at, [w.data]));
+				} else if (k < 0.75) {
+					const from = Math.ceil(at / B) * B, to = Math.max(from, Math.floor((at + n) / B) * B);
+					flat.fill(0, from, to);
+					all.push(d.discard(at, n));
+				} else if (k < 0.9) {
+					flat.fill(0, at, Math.min(size, at + n));
+					all.push(d.writeZeroes(at, Math.min(n, size - at)));
+				} else {
+					const w = part(Math.floor(at / B) * B, B, 2 + (seed * 7 + i) % 250);
+					flat.set(w.data, w.at);
+					all.push(d.write(w.at, [w.data]));
+				}
+				if (r() < 0.2) await new Promise((f) => setImmediate(f));
+			}
+			await Promise.all(all);
+			const got = new Uint8Array(size);
+			await d.read(0, [got]);
+			const wrong = got.findIndex((x, i) => x !== flat[i]);
+			assert.equal(wrong, -1, `seed ${seed}, round ${round}: byte ${wrong} is ${got[wrong]}, not ${flat[wrong]}`);
+		}
+		await d.flush();
+		dir.kill();
+		const again = await SegDisk.open(dir.mount(), { batch: 4 }), got = new Uint8Array(size);
+		await again.read(0, [got]);
+		assert.ok(!Buffer.compare(got, flat), `seed ${seed}: after a restart`);
+	}
+});
+
+test("a request that is not on the disk is an error, and changes nothing", async () => {
+	const dir = new ModelDir(), d = await SegDisk.open(dir.mount(), { create: true, batch: 4, waitMs: 0 }), size = 16 * B, b = new Uint8Array(B).fill(1);
+	await d.format({ size, segment: 256 * 1024 });
+	await d.write(size - B, [b]);
+	for (const [off, len] of [[size, B], [size - B, 2 * B], [-B, B], [2 ** 53, B], [NaN, B]] as const) {
+		const v = [new Uint8Array(len)];
+		for (const f of [() => d.write(off, v), () => d.read(off, v), () => d.discard(off, len), () => d.writeZeroes(off, len)]) await assert.rejects(async () => f(), RangeError, `${off} ${len}`);
+	}
+	await d.flush();
+	dir.kill();
+	const again = await SegDisk.open(dir.mount(), { waitMs: 0 }), got = new Uint8Array(B);
+	await again.read(size - B, [got]);
+	assert.deepEqual(got, b);
+});

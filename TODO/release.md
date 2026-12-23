@@ -101,8 +101,8 @@ A new user must be able to open a page and have Linux.
 ## Premise
 
 * The address is `https://bunix.ajam.dev` (the owner, 2026-12-23).
-* Built: `deploy/deploy.mjs` publishes the site that `site.yml` built and
-  tested. `.github/workflows/live.yml` opens the public site in Chrome and in
+* Built: `scripts/publish-site.sh` publishes the site that `site.yml` built
+  and tested. `.github/workflows/live.yml` opens the public site in Chrome and in
   Edge on Windows.
 * Measured on 2026-12-23 with a test page on GitHub Pages: the isolation by
   the service worker, ranges and the relay work in Chrome and Edge 159 on
@@ -154,3 +154,126 @@ gh workflow run deploy.yml -R PodUtils/bunix --ref main
 ## Blocker
 
 The owner answers Q1 of `TODO/PROGRESS.md`.
+
+# T-046: A part of the site answered HTTP 500 for each new user
+
+**Source:** Measurement of the public site (2026-12-23)
+**Category:** defect
+**Milestone:** M1
+**Priority:** P0
+**Effort:** S
+**Status:** partial
+
+## Problem
+
+From 08:08 to 08:26 UTC on 2026-12-23, one piece of the image (1024k-0078 of
+2f9082ab7853) answered HTTP 500 in 10 of 10 first visits from one PC. A
+machine that reads this piece gets a fault of its root disk.
+
+## Premise
+
+* Measured at 08:36: the same piece was good from the same PC, the same place
+  of the host (PDX), and two other countries. At 08:50 all 218 files of all
+  releases were good from two places, read to the end.
+* The piece came with the first deployment of the day (07:46:39 UTC, 196 new
+  files). The next deployment (08:35:26) did not send it again, and seconds
+  after it the piece was good. So the fault was in the first deployment.
+* A browser that loaded build dff98d5dfae0 in this time can have an
+  incomplete copy of the image: the load in the background stopped at this
+  piece (measured: 120.8 MB of 200.7 MB). To test: a new build completes it.
+* The cause is not known. The logs of the Worker are off, and static files do
+  not run the Worker.
+
+## Approach
+
+1. The content of a new version goes up before its page, and each part must
+   arrive at several places (`scripts/publish-site.sh`).
+2. A second source of the content (`deploy/worker.ts`). The page asks there
+   after a fault, a wrong length or a wrong digest.
+3. `watch.yml` asks for all files each 15 minutes.
+
+## Prove
+
+```sh
+node scripts/check-live.mjs --all --full all
+node scripts/check-live.mjs --from r/ --full all
+gh run list -R PodUtils/bunix -w watch.yml -L 10
+```
+
+# T-047: A machine of an older version goes on after an update
+
+**Source:** Measurement of a new version against the public site (2026-12-23)
+**Category:** defect
+**Milestone:** M1
+**Priority:** P0
+**Effort:** M
+**Status:** partial
+
+## Problem
+
+A page with another protocol cannot start a machine that an older version
+made. The page then offered only to erase it: for the user, a loss of all work.
+
+## Premise
+
+* Measured on 2026-12-23 with a machine of build a4011bb80d7c (protocol 1) and a
+  page with protocol 2, before that page was public: the second visit shows a
+  problem page, and the files stay in the browser with no way to them.
+* The machine has its release, and the host keeps the content of each release
+  that was public.
+
+## Approach
+
+1. The host keeps the page of the newest version of each older protocol at
+   `v/BUILD/` (`deploy/content.mjs`), and names it in `releases.json`.
+2. The page sends a machine that it cannot start to that address.
+3. `scripts/update-site.mjs` is a job of `compare.yml`: machines of the public
+   site, one left at once and one that slept, must go on in the new version with
+   a file, a change in `/etc` and a package. A version that fails it does not go
+   public. To add: a machine with a desktop, and one that is half set up.
+4. "Erase" is never the only offer: beside it stand the version that made the
+   machine, and a save to a file.
+
+## Prove
+
+```sh
+node scripts/update-site.mjs app/dist
+node --test deploy/test/publish.test.ts
+```
+
+# T-048: Two users never get the same machine
+
+**Source:** Test of a new image in the site build (2026-12-23)
+**Category:** defect
+**Milestone:** M1
+**Priority:** P0
+**Effort:** S
+**Status:** partial
+
+## Problem
+
+A build made a started machine that still had its identity. Each new user would
+get the same `/etc/machine-id` and the same host name.
+
+## Premise
+
+* Measured on 2026-12-23, 6 of 6 copies, before that build was public. The random
+  numbers and the id of the boot were different in each copy, so no key was
+  shared.
+* The description of the image did not name the operation `template`, and the page
+  took an operation that is not there as done.
+
+## Approach
+
+1. The page refuses to make a started machine without `template` and `identity`.
+2. The image leaves a mark when its identity is gone, and gives no new identity
+   to a copy without this mark (podos).
+3. `site.yml` starts 4 copies, and `compare.yml` starts 20 before a publication:
+   each id must be different.
+
+## Prove
+
+```sh
+node app/test/copies.ts 20
+node scripts/compare-site.mjs copies app/dist
+```

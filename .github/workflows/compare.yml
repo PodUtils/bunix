@@ -1,0 +1,62 @@
+# Before a deployment: is the site of a green run as good for a new user as
+# the one that is up? scripts/publish-site.sh starts this and waits for it.
+name: compare
+
+on:
+  workflow_dispatch:
+    inputs:
+      mark:
+        description: A text for the title of the run, so that its caller finds it
+        type: string
+        default: ""
+      run:
+        description: The run of site.yml whose site is the new one
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+run-name: "compare: the site of run ${{ inputs.run }} ${{ inputs.mark }}"
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    # The first visit is for information.
+    continue-on-error: ${{ matrix.what == 'speed' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        what: [update, later, copies, speed]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - name: The run is a green site on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.run }}
+        run: sh scripts/check-run.sh "$RUN"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: site
+          path: dl
+          run-id: ${{ inputs.run }}
+          github-token: ${{ github.token }}
+      - name: The inputs
+        run: sh scripts/setup.sh npm chromium
+      - name: The new site, and the one that is up
+        env:
+          WHAT: ${{ matrix.what }}
+        run: |
+          . ./scripts/cloud-env.sh
+          mkdir -p .work/new && tar -xf dl/site.tar -C .work/new
+          # A machine of the public version must go on in the new one.
+          if [ "$WHAT" = update ]; then node scripts/update-site.mjs .work/new
+          else node scripts/compare-site.mjs "$WHAT" .work/new; fi

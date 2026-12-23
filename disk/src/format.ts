@@ -40,7 +40,8 @@ export const DATA = 1, TRIM = 2, LINK = 3, EPOCH = 4;
 export const RAW = 0, LZ4 = 1;
 const RECORD_MAGIC = 0x4c53;
 
-export const SUPER = "super", RESERVE = "reserve";
+/** The files of a disk, and the file beside its directory (home.ts). The handle of the first two is a lock. */
+export const SUPER = "super", CURRENT = "current", RESERVE = "reserve";
 export const CKPT = ["ckpt-a", "ckpt-b"] as const;
 export const segName = (n: number): string => `seg-${String(n).padStart(4, "0")}`;
 

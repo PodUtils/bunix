@@ -43,6 +43,18 @@ export interface Backend {
 	end?(): void;
 }
 
+/** The directory of one disk. Each format and each import has a directory of its own in it (home.ts). */
+export interface Home {
+	/** The files directly in it. */
+	top: Backend;
+	/** The names of the directories in it. */
+	dirs(): Promise<string[]>;
+	/** The files of a directory. */
+	dir(name: string, create: boolean): Promise<Backend>;
+	/** Remove a directory with all files in it. A DiskInUseError if one of them is open; then all of them stay. */
+	removeDir(name: string): Promise<void>;
+}
+
 /** A different tab, worker or process has the disk open. */
 export class DiskInUseError extends Error {
 	override name = "DiskInUseError";
@@ -95,6 +107,21 @@ export const errorName = (e: unknown): string => (e as Error)?.name ?? "";
 
 /** The host has no space for a write. */
 export const isFull = (e: unknown): boolean => errorName(e) === "QuotaExceededError";
+
+/** Open a file whose handle is the lock of a disk. If a different owner has it, wait. */
+export async function lock(be: Backend, file: string, disk: string, create: boolean, waitMs = 5000): Promise<SyncFile> {
+	const until = Date.now() + waitMs;
+	for (;;) {
+		try {
+			return await be.open(file, create);
+		} catch (e) {
+			if (errorName(e) === "NotFoundError") throw new NoDiskError(disk, "absent");
+			if (errorName(e) !== "DiskInUseError") throw e;
+			if (Date.now() >= until) throw new DiskInUseError(`${disk} is open in a different tab or worker`);
+			await new Promise((r) => setTimeout(r, 50));
+		}
+	}
+}
 
 /** Read until buf is full or the file ends; the result is the byte count. */
 export function readFully(f: SyncFile, buf: Uint8Array, at: number): number {

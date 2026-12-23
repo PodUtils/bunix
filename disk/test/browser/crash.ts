@@ -5,7 +5,7 @@
 // the other.
 //
 //   CHROME=/path/to/chrome node disk/test/browser/crash.ts --mode tab|browser
-//     [--kills 100] [--jobs 2] [--disk seglog|opfs] [--seed N] [--dir DIR]
+//     [--kills 100] [--jobs 2] [--disk seglog|opfs] [--seed N] [--dir DIR] [--verbose]
 //   --disk opfs is the OpfsDisk of unkernel (set UNKERNEL to its checkout).
 
 import { mkdtempSync, rmSync } from "node:fs";
@@ -91,7 +91,10 @@ export class Case {
 	}
 
 	handle(path: string, query: URLSearchParams, body: Buffer): unknown {
-		if (path === "setup") return { ...this.setup, create: !this.made } satisfies Setup;
+		if (path === "setup") {
+			this.started = true;
+			return { ...this.setup, create: !this.made } satisfies Setup;
+		}
 		if (path === "ack") {
 			this.acked = Number(query.get("op"));
 			this.flushes++;
@@ -109,8 +112,12 @@ export class Case {
 		return null;
 	}
 
+	/** The code of this session runs in the browser. */
+	started = false;
+
 	/** Resolves when the session writes. */
 	ready(ms = 60000): Promise<void> {
+		this.started = false;
 		return new Promise((done) => {
 			const t = setTimeout(() => this.fail(`no answer in ${ms} ms`), ms);
 			this.onReady = () => {
@@ -128,11 +135,13 @@ export const setupFor = (disk: string): Setup => ({ ...SETUP, disk: disk as Setu
 async function main(): Promise<void> {
 	const { values: v } = parseArgs({ options: {
 		mode: { type: "string", default: "browser" }, kills: { type: "string", default: "100" }, jobs: { type: "string", default: "2" },
-		disk: { type: "string", default: "seglog" }, seed: { type: "string", default: "1" }, dir: { type: "string" }, chain: { type: "string", default: "10" },
+		disk: { type: "string", default: "seglog" }, seed: { type: "string", default: "1" }, dir: { type: "string" }, chain: { type: "string", default: "10" }, verbose: { type: "boolean" },
 	} });
+	/** With --verbose, a line before and after each kill: it says what the last thing was if the host stops. */
+	const say = (text: string) => { if (v.verbose) console.log(`${new Date().toISOString()} ${text}`); };
 	const kills = Number(v.kills), chain = Number(v.chain), cases = new Map<string, Case>(), t = performance.now();
 	const { server, origin } = await serve((path, query, body) => cases.get(query.get("id")!)?.handle(path, query, body));
-	const root = v.dir ?? mkdtempSync(join(tmpdir(), "web-disk-")), all = { kills: 0, flushes: 0, tabs: 0, reclaimed: 0, checkpoints: 0, pool: 0 }, errors: string[] = [], openMs: number[] = [];
+	const root = v.dir ?? mkdtempSync(join(tmpdir(), "web-disk-")), all = { kills: 0, flushes: 0, tabs: 0, deadPages: 0, reclaimed: 0, checkpoints: 0, pool: 0 }, errors: string[] = [], openMs: number[] = [];
 	let next = 0;
 	await Promise.all(Array.from({ length: Number(v.jobs) }, async () => {
 		while (next * chain < kills) {
@@ -147,15 +156,26 @@ async function main(): Promise<void> {
 				await new Promise((done) => setTimeout(done, 20 + (r() < 0.5 ? 300 : 2500) * r()));
 				if (c.error) break;
 				all.kills++;
+				say(`kill ${all.kills} (${v.mode}, disk ${n}) begins; flushes until now: ${c.flushes}, the newest covers change ${c.acked}`);
 				if (v.mode === "tab") {
-					all.tabs += b.killTabs();
+					const n = await b.killTabs();
+					all.tabs += n;
 					wait = c.ready();
 					await b.open(url);
+					// The browser can put the new tab in a process that this test has ended just now. Then none of our code runs, and
+					// the page does not even answer the DevTools. It is not a result of the disk: count it, and open one more tab.
+					const late = setTimeout(() => {
+						if (c.started || c.error) return;
+						all.deadPages++;
+						b.open(url).catch((e) => c.fail(String(e)));
+					}, 10000);
+					wait = wait.finally(() => clearTimeout(late));
 				} else {
 					await b.kill();
 					wait = c.ready();
 					b = new Chrome(profile, url);
 				}
+				say(`kill ${all.kills} is done`);
 			}
 			if (c.error) errors.push(`seed ${seed}, session ${c.openMs.length}: ${c.error}\n${b.log.split("\n").slice(-4).join("\n")}`);
 			all.flushes += c.flushes;

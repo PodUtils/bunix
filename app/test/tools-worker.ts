@@ -2,10 +2,9 @@
 // For the tests: reads the disk of a machine that does not run and sends it
 // as a pack to the test server, or damages the saved machine on purpose.
 
+import { openDisk } from "../../disk/src/home.ts";
 import { exportDisk } from "../../disk/src/image.ts";
-import { SegDisk } from "../../disk/src/disk.ts";
-import { opfsFiles } from "../../disk/src/opfs.ts";
-import { diskDir } from "../../disk/src/place.ts";
+import { diskHome } from "../../disk/src/place.ts";
 import { opfsDir, openWait, storageRoot } from "../../mem/src/files.ts";
 import { BUCKET } from "../src/content.ts";
 import { diskRef, Machines, ramPath } from "../src/machines.ts";
@@ -59,7 +58,7 @@ async function run(op: string, to: string): Promise<unknown> {
 	if (op === "disk") {
 		const m = await id();
 		if (!m) return null;
-		const d = await SegDisk.open(opfsFiles((await diskDir(diskRef(m))).dir), { waitMs: 15_000 });
+		const ref = diskRef(m), { disk: d } = await openDisk(await diskHome(ref), { ...ref, size: 0, waitMs: 15_000 });
 		const s = { gen: d.super.gen, uid: d.super.uid, identity: d.super.identity, ...d.info() };
 		const reader = exportDisk(d, { format: "pack" }).getReader();
 		for (;;) {

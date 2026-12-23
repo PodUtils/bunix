@@ -36,7 +36,7 @@ There is no relay server here. The relays, their protocols and their servers bel
 | `src/node.ts` | The sockets of the host: Node, or a browser of our own |
 | `src/from-backend.ts` | Any other backend of unkernel, unchanged |
 | `src/wake.ts` | It sees that the machine slept, and examines the sockets |
-| `guest/` | Files for the image: `bunix-wan` with its unit (the ways by name in the guest, by the router of podnet; off by default) and a setting for ssh |
+| `guest/` | Files for the image: `bunix-wan` with its unit (the ways by name in the guest, by the router of podnet, and the switch for Cloudflare WARP, which gives UDP; both are off by default) and a setting for ssh |
 
 The Tailscale client of unkernel needs no part of this directory. It is a `tunnel` of `NetStack`, beside the backend.
 
@@ -45,6 +45,9 @@ The Tailscale client of unkernel needs no part of this directory. It is a `tunne
 * **Nothing is sent twice.** A relay can lose the answer of a target that did what the guest asked, and it says the same words when it did not reach the target. So a connection goes to another relay only while no byte of the guest was handed over. Else the guest gets a lost connection, and the next connection to that target takes another relay.
 * **Nothing keeps a silent connection open.** The relay ends one after 180 s, because it costs its owner money. The guest gets a normal end. `guest/20-bunix.conf` keeps an ssh session in use open.
 * **There is no probe by the clock.** A way shows its quality with the connections of the guest. Another way starts beside a silent one after three times its usual time, and at least 0.4 s. A way that failed gets one connection after 10 s, then later and later.
+* **A rule can name a host, a port or the two.** A name that a rule asks for gets an address of its own, so the rule holds for the connections of the guest too, also when other names share the real address. The page does not look such a name up: the way of the rule does, so it can be a name that only its network knows. A new rule holds for a name after its answer ended in the guest, 5 minutes at most. A host that `directFetch()` serves goes out with `fetch()` at port 80, before any rule.
+* **An address that stands for a name never changes its meaning.** The saved memory of a machine can hold one for days. It comes from a hash of the name, and one that this page did not give is refused, so the program looks the name up again. What remains: two such names with one hash, 1 of 65534 pairs, that come in another order after a new start.
+* A download by `fetch()` goes on after a stop only when the ETag or the date shows the same file. Else the guest gets an error. A package whose body has another length than the host said is an error too, and the next try takes the relay.
 * A connection stays on its way. Several ways add their speed for parallel connections, not for one.
 * Errors and states are codes (`code`, `why`, `state`). The page has the sentences.
 
@@ -58,11 +61,13 @@ The Tailscale client of unkernel needs no part of this directory. It is a `tunne
 | UDP | yes | **no** | if the server has it | yes |
 | A target that does not answer | "refused" | a reset, or "refused" | a reset | "refused" |
 
-* On the forward road and on Wisp the page closes its side 15 s after the guest ended and the target said nothing more.
+* No road but Tailscale can tell the target that the guest ended its side. So the page closes the forward road 15 s after the guest ended and the browser took each of its bytes, if the target says nothing, and 120 s after the last part of an answer. **The guest gets a reset then, and no good end**, because nobody knows whether the target took all. `echo hello | nc HOST PORT` so ends with an error after 15 s when the target does not close first, although the bytes went out. On Wisp the guest gets a reset after 120 s.
+* **The guest hears a good end only when each of its bytes left the page.** Else it gets a reset in place of the end, after the last bytes of the target, because a program that sees an end goes away with success. Bytes for a target that is gone are a reset too. No road has a receipt of the target. A target that closes too early can so look like one that took all, and bytes that the browser took are lost if the page closes before they are gone. A page that stays open sends them: measured with a close right after the last byte, 4 MiB on a line of 200 KB/s in Chromium 161 and Edge 159, and 2 MB at 20 KB/s with a guest.
+* A connection that no relay takes in 20 s fails. It does not matter why: a relay that is silent, a socket that never opens, or a token that does not come. The time in the queue of the page does not count while the relay answers others.
 * Chromium opens one WebSocket after the other to one address: about 20 new connections in a second to one relay.
 * Wisp has no flow control for one connection of a socket. So `wisp()` spreads the connections over sockets ("lanes", 16, and at most 64 with those that a stopped reader holds up). Two connections on one lane can hold each other up. After 15 s the reader that stopped gets a reset.
-* Without `WebSocketStream` (Firefox, Safari) a page cannot stop a WebSocket. `canForward()` is false there, and `wisp()` uses the plain client and ends a connection that has more than 32 MiB for a guest that does not read.
-* The guest kernel has no IPv6 (`CONFIG_IPV6` is not set). A name with only IPv6 addresses gets an address in 198.18.0.0/16, and the transport connects to the real one.
+* Without `WebSocketStream` (Firefox, Safari) a page cannot stop a WebSocket. `canForward()` is false there, and `wisp()` uses the plain client. When guests that do not read hold more than 32 MiB in all, the connection with the most of it ends.
+* The guest kernel has no IPv6 (`CONFIG_IPV6` is not set). A name with only IPv6 addresses gets a stand-in address in 198.18.0.0/16, and the transport connects to the real one.
 
 ## Patches
 

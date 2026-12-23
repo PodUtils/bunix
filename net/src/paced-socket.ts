@@ -39,12 +39,18 @@ export class PacedSocket {
 	#paused = false;
 	#more: (() => void) | null = null;
 	#closed = false;
+	/** The far side closed, or the link is lost: a pause holds nothing back any more. */
+	#gone = false;
 	readonly #watch: SocketWatch | undefined;
 
 	constructor(url: string, watch?: SocketWatch) {
 		this.#watch = watch;
 		this.#stream = new (streams()!)(url, { signal: this.#abort.signal });
-		this.#stream.closed.catch(() => {});
+		const gone = () => {
+			this.#gone = true;
+			this.#more?.();
+		};
+		this.#stream.closed.then(gone, gone);
 		void this.#run();
 	}
 
@@ -60,7 +66,7 @@ export class PacedSocket {
 			}
 			const reader = readable.getReader();
 			for (;;) {
-				while (this.#paused && !this.#closed) await new Promise<void>((resolve) => { this.#more = resolve; });
+				while (this.#paused && !this.#closed && !this.#gone) await new Promise<void>((resolve) => { this.#more = resolve; });
 				const { value, done } = await reader.read();
 				if (done || this.#closed) break;
 				this.onmessage?.({ data: value });

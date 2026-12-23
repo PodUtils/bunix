@@ -21,20 +21,13 @@
 		},
 		"podcrates": {
 			"url": "https://github.com/PodUtils/podcrates",
-			"tag": "v0.95.0",
-			"commit": "2528c0406beccbebde611a033a9c2f81626c0f09",
-			"use": "record checker, watchers, issue sync"
-		},
-		"podcrates-page-relay": {
-			"url": "https://github.com/PodUtils/podcrates",
-			"commit": "75111033d83a097ea53bedd22a9881f14b2478d2",
-			"branch": "wip/bunix-page-relay",
-			"pull": "https://github.com/PodUtils/podcrates/pull/351",
-			"use": "the relay for web pages; the build takes nothing from it"
+			"tag": "v0.96.0",
+			"commit": "cc4a4220b32d3f3b16a064f84db79b04ced8a630",
+			"use": "record checker, watchers, issue sync; the relay for web pages"
 		}
 	},
 	"tools": {
-		"node": "24",
+		"node": ".node-version has the exact version",
 		"chromium": "by the version of playwright-core in package-lock.json"
 	},
 	"files": {
@@ -42,10 +35,23 @@
 			"url": "https://ziglang.org/download/0.16.0/zig-x86_64-linux-0.16.0.tar.xz",
 			"sha256": "70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00",
 			"size": 55478392
+		},
+		"podrelay-x86_64-unknown-linux-musl": {
+			"url": "https://github.com/PodUtils/podcrates/releases/download/v0.96.0/podrelay-x86_64-unknown-linux-musl",
+			"sha256": "b7ac97e1b144591e570b2a1dce7b5946b5628125e6d881a7aea5522fa131ccc9",
+			"size": 16740440
 		}
 	},
 	"release": {
 		"url": "https://github.com/PodUtils/bunix/releases/download/testing",
+		"site": {
+			"kernel": "unkernel.wasm",
+			"image": "web-arm64.erofs",
+			"beside": [
+				"web-arm64.cmdline",
+				"web-arm64.id"
+			]
+		},
 		"files": {
 			"SOURCES.md": {
 				"sha256": "132d3f516bc16a184c6340a94b90f82524562ef7e6c82e60dd0bfb748f4ee84b",

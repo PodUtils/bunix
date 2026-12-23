@@ -52,7 +52,7 @@ function main(): void {
 		scope.postMessage({ id, absent, ms, error: e ? { name: (e as Error).name, message: (e as Error).message } : null });
 	};
 	scope.onmessage = async ({ data: { id, key, file, close } }) => {
-		if (close) return drop(key).then(() => say(id, null));
+		if (close) return drop(key).then(() => say(id, null), (e) => say(id, e));
 		const f = files.get(key) ?? { file: file!, access: open(file!) };
 		files.delete(key);
 		files.set(key, f);

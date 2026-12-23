@@ -88,7 +88,7 @@ export async function browser(distros: string, log: boolean, args: string[] = []
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 	const chrome = await chromium.launch({ channel: "chromium", headless: true, args });
 	const page = await chrome.newPage();
-	page.on("console", (m) => { if (log) console.error(`page: ${m.text()}`); });
+	page.on("console", (m) => { if (log) console.error(`page: ${m.text().replace(/token=[\w.-]+/g, "token=...")}`); });
 	page.on("pageerror", (e) => console.error(`page: ${e.message}`));
 	await page.goto(`http://localhost:${(server.address() as AddressInfo).port}/`);
 	await page.waitForFunction(() => "bench" in globalThis);

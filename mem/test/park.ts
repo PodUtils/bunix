@@ -157,9 +157,16 @@ try {
 		const how = i % 3 ? "kill" : "close";
 		if (how === "kill") b.kill("browser");
 		await b.close();
-		if (process.env.COLD) execFileSync(process.env.COLD, [`${WORK}/${profile}`, dirname(process.env.CHROME!)], { stdio: "inherit" });
+		if (process.env.COLD) {
+			const dirs = [`${WORK}/${profile}`, dirname(process.env.CHROME!)], ps = /\.ps1$/.test(process.env.COLD) ? ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"] : null;
+			execFileSync(ps ? "powershell" : process.env.COLD, ps ? [...ps, process.env.COLD] : dirs, { stdio: "inherit" });
+		}
 		const start = performance.now();
 		b = await launch();
+		// A browser that was killed can bring its old tab back, and that one has the machine then.
+		const old = b.ctx.pages().map((p) => p.url());
+		if (old.some((u) => u !== "about:blank")) console.log(`tabs that the browser brought back: ${old}`);
+		for (const p of b.ctx.pages().slice(1)) await p.close();
 		const t0 = performance.now(), rep = await open(b.ctx.pages()[0]!, `&plan=1${process.env.ASK_JOBS ? "" : "&nojobs=1"}`);
 		assert.equal(rep.how, "resumed", `visit ${i} after a ${how}: ${JSON.stringify(rep)}`);
 		await typed(`echo m$X$N,\r`, `m${secret}${n},`);

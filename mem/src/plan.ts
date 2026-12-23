@@ -13,7 +13,7 @@ export const SAVES = {
 	/** Hidden for this long: give the memory back too. */
 	sleepAfter: 10 * 60_000,
 	/** Quiet for this long before the guest stands still. The first save after a start is the most important one. */
-	quietFirst: 1500, quietHidden: 1000, quietVisible: 4000,
+	quietFirst: 500, quietHidden: 1000, quietVisible: 4000,
 	/** A guest with work of the user goes on after each save, and is saved this often. */
 	keepEvery: 2 * 60_000,
 	/** A new worker costs a whole load, so it comes this often at most. */
@@ -85,7 +85,8 @@ export class SavePlan {
 		if (quiet < (hiddenSince ? t.quietHidden : this.#saved ? t.quietVisible : t.quietFirst) || this.#left < 0 || now < this.#retryAt) return null;
 		if (works) return now - this.#savedAt >= t.keepEvery ? "keep" : null;
 		const gain = s.peakUsed - s.needed;
-		if (gain < 64 * MiB || gain < s.peakUsed * 0.25 || now - this.#renewAt < t.renewEvery) return "park";
+		// The first save after a start is the most important one, so nothing comes before it.
+		if (!this.#saved || gain < 64 * MiB || gain < s.peakUsed * 0.25 || now - this.#renewAt < t.renewEvery) return "park";
 		this.#renewAt = now;
 		return "renew";
 	}

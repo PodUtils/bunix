@@ -49,9 +49,9 @@ export class Saver {
 		this.#hiddenSince = s.host.view.hidden ? s.host.now() : 0;
 	}
 
-	/** Another worker, or another start of the guest. */
+	/** Another worker, or another start of the guest. The first save comes at the first quiet moment, and it writes what the guest has by itself. */
 	started(): void {
-		this.#checkedAt = -Infinity;
+		this.#checkedAt = this.#s.host.now();
 		this.#saved = false;
 	}
 	typed(): void {

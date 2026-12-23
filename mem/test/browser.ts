@@ -19,6 +19,7 @@ export interface Page {
 	evaluate<T, A>(fn: string | ((arg: A) => T | Promise<T>), arg?: A): Promise<T>;
 	waitForFunction(fn: string | (() => unknown), arg?: unknown, opts?: { timeout?: number; polling?: number }): Promise<unknown>;
 	close(): Promise<void>;
+	url(): string;
 	on(ev: string, fn: (x: never) => void): void;
 	bringToFront(): Promise<void>;
 }

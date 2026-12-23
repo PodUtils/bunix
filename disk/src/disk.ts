@@ -24,6 +24,8 @@ export interface DiskOptions extends KeeperOptions {
 	/** Handles to keep open, and files to add when the pool is empty. */
 	maxOpen?: number;
 	batch?: number;
+	/** Open damaged files too, as a disk that is not complete. Only for a caller that then calls format(). */
+	damaged?: boolean;
 }
 
 export interface FormatOptions {
@@ -66,7 +68,11 @@ export class SegDisk {
 		this.#superFile = superFile;
 	}
 
-	/** Open the disk. If `complete` is false after this, the files have no disk: call format(). */
+	/**
+	 * Open the disk. If `complete` is false after this, the files have no
+	 * disk: call format(). A damaged disk is an error, so that nobody formats
+	 * it without a decision.
+	 */
 	static async open(be: Backend, o: DiskOptions = {}): Promise<SegDisk> {
 		const until = Date.now() + (o.waitMs ?? 5000);
 		let f: SyncFile;
@@ -84,7 +90,9 @@ export class SegDisk {
 		try {
 			const bytes = new Uint8Array(2 * SUPER_SLOT);
 			const sup = decodeSuper(c, c.buffers[2]!, bytes.subarray(0, readFully(f, bytes, 0)));
-			if (sup?.complete) await d.#load(sup);
+			// A format writes a checkpoint only after the superblock and all names are durable.
+			if (!sup && !o.damaged && (await be.list()).includes(CKPT[0]) && await be.size(CKPT[0])) throw new CorruptDiskError(`${d.name}: the superblock is damaged`);
+			if (sup?.complete && !o.damaged) await d.#load(sup);
 			return d;
 		} catch (e) {
 			d.#release();
@@ -201,7 +209,7 @@ export class SegDisk {
 			}
 		}
 		k.checkpointNow();
-		k.takeReserve();
+		await k.takeReserve();
 		s.writeSuper({ complete: true });
 		this.#sealed = true;
 	}

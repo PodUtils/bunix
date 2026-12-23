@@ -2,16 +2,16 @@
 // Keeper: the work that the guest does not ask for. It writes checkpoints,
 // gives space back to the host, and finds space when the host is full.
 
-import { errorName, isFull, type Backend, type SyncFile } from "./backend.ts";
+import { errorName, isFull, writeFully, type Backend, type SyncFile } from "./backend.ts";
 import { writeCkpt } from "./ckpt.ts";
 import { Collector, type CollectLimits } from "./collect.ts";
-import { RESERVE } from "./format.ts";
-import type { Store } from "./log.ts";
+import { MAX_RECORD, RESERVE } from "./format.ts";
+import { LOG_BUF, type Store } from "./log.ts";
 import { Reader } from "./read.ts";
 
 /** What a disk tells its owner. */
 export type DiskEvent =
-	/** `ok`: normal. `low`: the host is full, and the disk uses its reserve. `stalled`: the writes of the guest wait. */
+	/** `ok`: normal. `low`: the host is full, and the guest uses the reserve. `stalled`: the writes of the guest wait. */
 	| { type: "space"; state: Space }
 	/** The disk is damaged or its files do not work. After a failed write or flush, all writes fail. */
 	| { type: "error"; error: Error };
@@ -56,7 +56,8 @@ export class Keeper {
 	holds = 0;
 	closed = false;
 	#o: KeeperOptions;
-	#reserved: boolean;
+	/** Parts of the reserve that are there: 0, 1 or 2. */
+	#reserve: number;
 	#work: Promise<boolean> | null = null;
 	#making: Promise<void> | null = null;
 	#wake: () => void = () => {};
@@ -67,7 +68,8 @@ export class Keeper {
 		this.files = files;
 		this.ckpt = ckpt;
 		this.#o = o;
-		this.#reserved = files.reserve.getSize() > 0;
+		const have = files.reserve.getSize();
+		this.#reserve = have >= store.segBytes * 2.25 ? 2 : have >= store.segBytes * 1.25 ? 1 : 0;
 		this.reader = new Reader(store);
 		this.collector = new Collector(store, this.reader);
 		store.segs.onReclaim = () => {
@@ -142,35 +144,75 @@ export class Keeper {
 		return this.#making ??= this.#findSpace().finally(() => { this.#making = null; });
 	}
 
+	/**
+	 * The reserve has two parts. The guest can use the first one, after a
+	 * report. The second one is only for this work: without it a full host
+	 * has no space for the end of the log and a checkpoint, and thus the disk
+	 * could not give back a segment, even if all of them hold garbage. So the
+	 * guest continues only after the second part is there again.
+	 */
 	async #findSpace(): Promise<void> {
-		const { stats } = this.store, before = stats.reclaimed, had = this.#reserved;
-		if (had) {
-			this.#reserved = false;
+		const { stats } = this.store;
+		if (this.#reserve === 2) {
 			this.#setSpace("low");
-			// The host gives the quota back only when the handle closes.
-			this.files.reserve.truncate(0);
-			this.files.reserve.close();
-			this.files.reserve = await this.be.open(RESERVE, true);
+			await this.#resize(1);
+			return;
 		}
-		try {
-			while (this.#work) await this.#work.catch(() => {});
-			await this.#empty(this.collector.pick({ garbageBytes: 0, garbagePart: 0, segmentPart: 0.03, victims: 1 }));
-		} catch (e) {
-			if (!isFull(e)) throw e;
+		while (!this.closed) {
+			const before = stats.reclaimed;
+			await this.#resize(0);
+			try {
+				while (this.#work) await this.#work.catch(() => {});
+				await this.#empty(this.collector.pick({ garbageBytes: 0, garbagePart: 0, segmentPart: 0.03, victims: 1 }));
+			} catch (e) {
+				if (this.closed) return;
+				if (!isFull(e)) throw e;
+			}
+			const ready = await this.#resize(1), more = stats.reclaimed > before;
+			if (ready && more || this.closed) return;
+			if (more) continue;
+			this.#setSpace("stalled");
+			await Promise.race([(this.#o.delay ?? sleep)(1000), new Promise<void>((r) => { this.#wake = r; })]);
+			if (ready) return;
 		}
-		if (this.closed || had || stats.reclaimed > before) return;
-		this.#setSpace("stalled");
-		await Promise.race([(this.#o.delay ?? sleep)(1000), new Promise<void>((r) => { this.#wake = r; })]);
 	}
 
-	/** Take the reserve again if the host has space for it. */
-	takeReserve(): void {
-		if (this.#reserved) return;
-		try {
-			this.files.reserve.truncate(Math.round(this.store.segBytes * 1.25));
-			this.#reserved = true;
-			this.#setSpace("ok");
-		} catch {}
+	/** Bytes of the reserve with 0, 1 or 2 of its parts. */
+	#reserveBytes(parts: number): number {
+		const seg = this.store.segBytes;
+		return parts ? Math.round(seg * (parts + 0.25)) + 2 * this.ckpt.size : 0;
+	}
+
+	/** Give the reserve this many parts. The result is false if the host has no space for them. */
+	async #resize(parts: number): Promise<boolean> {
+		const f = this.files.reserve, size = this.#reserveBytes(parts), have = f.getSize();
+		if (parts > this.#reserve) {
+			try {
+				// A host can give a length without space on the medium. The part for the end of the log and a checkpoint has real data.
+				const real = Math.min(size, LOG_BUF + MAX_RECORD + 2 * this.ckpt.size), zeros = new Uint8Array(65536);
+				for (let at = this.#reserve ? real : 0; at < real; at += zeros.length) writeFully(f, zeros.subarray(0, Math.min(zeros.length, real - at)), at);
+				f.truncate(size);
+				this.#reserve = parts;
+				return true;
+			} catch (e) {
+				if (!isFull(e)) throw e;
+				if (this.#reserve) return false;
+			}
+		} else if (parts === this.#reserve && (parts || !have)) return true;
+		this.#reserve = Math.min(this.#reserve, parts);
+		f.truncate(this.#reserveBytes(this.#reserve));
+		// The host gives the quota back only when the handle closes.
+		f.close();
+		this.files.reserve = await this.be.open(RESERVE, true);
+		return parts === this.#reserve;
+	}
+
+	/** Take the complete reserve if the host has space for it. */
+	async takeReserve(): Promise<void> {
+		if (this.#reserve === 2) return;
+		const all = await this.#resize(2);
+		if (!all && !this.#reserve) await this.#resize(1);
+		this.#setSpace(all ? "ok" : "low");
 	}
 
 	/** Copy the live data out of the victims, and give back all segments without live data. */
@@ -211,7 +253,7 @@ export class Keeper {
 			if (victims.length || dead > (idle ? 0 : 8)) await this.#empty(victims, pause);
 			else if (idle && s.sinceCkpt > this.#limit() / 8) await this.checkpoint();
 			if (!idle) return false;
-			this.takeReserve();
+			await this.takeReserve();
 			return !await s.segs.sweep(8) || victims.length > 0;
 		} catch (e) {
 			if (isFull(e) || this.closed) return false;

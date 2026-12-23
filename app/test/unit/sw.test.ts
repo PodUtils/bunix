@@ -10,34 +10,35 @@ const RELEASE = "a".repeat(64);
 let serial = 0;
 
 /** A service worker of its own, with its events. */
-async function worker(o: { script?: string; scriptType?: string; build?: string; page?: string; html?: boolean; icon?: boolean; offline?: () => boolean } = {}) {
-	const on = new Map<string, (e: object) => void>(), store = new MemCaches(), caches = {
+async function worker(o: { script?: string; scriptType?: string; build?: string; page?: string; html?: boolean; icon?: boolean; offline?: () => boolean } = {}, id = BUILD, store = new MemCaches()) {
+	const on = new Map<string, (e: object) => void>(), caches = {
 		open: (n: string) => store.open(n),
 		match: async (u: string, o: { cacheName: string }) => store.all.get(o.cacheName)?.get(u)?.clone(),
 		keys: async () => [...store.all.keys()],
 		delete: async (n: string) => store.all.delete(n),
 	};
+	const workerPath = `p/${id}/probe-worker.js`;
 	const site = { config: "{}", releases: "", asked: [] as string[], manifest: "", page: "", release: "{}", claims: 0, skips: 0 };
 	const reply = (text: string, type: string) => new Response(text, { headers: { "content-type": type } });
 	const releasePath = `c/${await digestOf(new TextEncoder().encode(site.release))}/release.json`;
 	const digest = releasePath.split("/")[1]!;
-	site.releases = JSON.stringify({ format: 1, releases: [digest], builds: [BUILD], images: { [RELEASE]: digest } });
-	const shell = ["./", "site.json", "config.json", "releases.json", "icon.svg", WORKER, releasePath];
+	site.releases = JSON.stringify({ format: 1, releases: [digest], builds: [id], images: { [RELEASE]: digest } });
+	const shell = ["./", "site.json", "config.json", "releases.json", "icon.svg", workerPath, releasePath];
 	Object.assign(globalThis, {
-		SHELL: shell, HASHES: { [WORKER]: await digestOf(new TextEncoder().encode("export {};")) }, BUILD, caches, registration: { scope: ORIGIN },
+		SHELL: shell, HASHES: { [workerPath]: await digestOf(new TextEncoder().encode("export {};")) }, BUILD: id, caches, registration: { scope: ORIGIN },
 		clients: { claim: async () => { site.claims++; } }, skipWaiting: async () => { site.skips++; },
 		addEventListener: (n: string, f: (e: object) => void) => on.set(n, f),
 		fetch: async (u: string | Request) => {
 			const path = new URL(typeof u === "string" ? u : u.url).pathname.slice(1);
 			site.asked.push(path);
 			if (o.offline?.()) throw new TypeError("Failed to fetch");
-			if (!path) return reply(site.page || `<!doctype html><script src="p/${o.page ?? BUILD}/app.js"></script>`, "text/html");
+			if (!path) return reply(site.page || `<!doctype html><script src="p/${o.page ?? id}/app.js"></script>`, "text/html");
 			if (path === "icon.svg") return reply("<svg/>", o.icon ? "text/html" : "image/svg+xml");
-			if (path === "site.json") return reply(site.manifest || JSON.stringify({ format: 1, build: o.build ?? BUILD, shell, release: releasePath.split("/")[1] }), "application/json");
+			if (path === "site.json") return reply(site.manifest || JSON.stringify({ format: 1, build: o.build ?? id, shell, release: releasePath.split("/")[1] }), "application/json");
 			if (path === "config.json") return reply(site.config, "application/json");
 			if (path === "releases.json") return reply(site.releases, "application/json");
 			if (path === releasePath) return reply(site.release, "application/json");
-			if (path === WORKER) return o.html ? reply("<!doctype html>", "text/html") : reply(o.script ?? "export {};", o.scriptType ?? "text/javascript");
+			if (path === workerPath) return o.html ? reply("<!doctype html>", "text/html") : reply(o.script ?? "export {};", o.scriptType ?? "text/javascript");
 			return new Response(null, { status: 404 });
 		},
 	});
@@ -55,7 +56,7 @@ async function worker(o: { script?: string; scriptType?: string; build?: string;
 		return await (r ?? fetch(request));
 	};
 	const current = async () => {
-		const names = (await caches.keys()).filter((k) => k.endsWith(BUILD));
+		const names = (await caches.keys()).filter((k) => k.endsWith(id));
 		assert.equal(names.length, 1);
 		return names[0]!;
 	};
@@ -76,6 +77,30 @@ test("versioned requests find the retained builds and activation prunes the olde
 	assert.equal(await (await w.ask("p/222222222222/files-worker.js")).text(), "export {};");
 	assert.equal((await w.ask("p/111111111111/files-worker.js")).status, 404);
 	assert.deepEqual((await w.caches.keys()).sort(), [prefix + "222222222222", prefix + OLD, name].sort());
+});
+
+test("a rollback keeps the build among the two most recently used shells", async (t) => {
+	let time = 0;
+	t.mock.method(Date, "now", () => time);
+	const [first, second, third, next] = [BUILD, OLD, "cccccccccccc", "dddddddddddd"] as const;
+	for (const tick of [1, 0, -1]) {
+		const store = new MemCaches();
+		time = 100;
+		for (const id of [first, second, third, first, next]) {
+			const w = await worker({}, id, store);
+			time += tick;
+			await w.life("install");
+			await w.life("activate");
+			if (id === next) {
+				w.site.asked = [];
+				for (const kept of [first, third]) {
+					assert.equal(await (await w.ask(`p/${kept}/probe-worker.js`)).text(), "export {};");
+				}
+				assert.deepEqual(w.site.asked, [], "both earlier builds are on disk");
+				assert.equal((await w.ask(`p/${second}/probe-worker.js`)).status, 404);
+			}
+		}
+	}
 });
 
 test("a site in the middle of a deployment is not installed", async () => {
@@ -171,6 +196,7 @@ test("a repair that fails after the install stamp went missing keeps the readabl
 	let offline = false;
 	const w = await worker({ offline: () => offline });
 	await w.life("install");
+	await w.life("activate");
 	const name = await w.current(), c = await w.caches.open(name);
 	for (const entry of ["installed-at", "icon.svg"]) await c.delete({ url: new URL(entry, ORIGIN).href } as Request);
 	offline = true;

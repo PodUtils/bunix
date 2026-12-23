@@ -81,11 +81,10 @@ async function load(u: string, signal?: AbortSignal): Promise<Response> {
 async function install(): Promise<void> {
 	const c = await caches.open(NAME), keys = new Set((await c.keys()).map((r) => r.url));
 	const missing = [...files].filter((u) => !keys.has(u));
-	if (keys.has(stamp) && !missing.length) return;
+	if (!missing.length) return;
 	const stop = new AbortController();
 	try {
 		await Promise.all(missing.map(async (u) => c.put(u, await load(u, stop.signal))));
-		await c.put(stamp, new Response(String(Date.now())));
 	} catch (e) {
 		stop.abort();
 		// A missing stamp does not mean the rest of the shell is gone.
@@ -101,7 +100,11 @@ async function dropOld(): Promise<void> {
 		const at = await (await caches.open(k)).match(stamp);
 		old.push([k, at ? Number(await at.text()) || 0 : 0]);
 	}
-	for (const [k] of old.sort((a, b) => b[1] - a[1]).slice(2)) await caches.delete(k);
+	old.sort((a, b) => b[1] - a[1]);
+	// A restored build becomes the newest one each time it takes control.
+	const order = (old[0]?.[1] ?? 0) + 1;
+	await (await caches.open(NAME)).put(stamp, new Response(String(order)));
+	for (const [k] of old.slice(2)) await caches.delete(k);
 }
 
 /** A versioned URL can name an earlier build kept by this registration. */

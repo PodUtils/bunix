@@ -51,6 +51,14 @@
 	},
 	"release": {
 		"url": "https://github.com/PodUtils/bunix/releases/download/testing",
+		"site": {
+			"kernel": "unkernel.wasm",
+			"image": "web-arm64.erofs",
+			"beside": [
+				"web-arm64.cmdline",
+				"web-arm64.id"
+			]
+		},
 		"files": {
 			"SOURCES.md": {
 				"sha256": "132d3f516bc16a184c6340a94b90f82524562ef7e6c82e60dd0bfb748f4ee84b",

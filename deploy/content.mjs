@@ -87,11 +87,15 @@ export function checkSite(dir) {
 	return { site, release };
 }
 
+/** The SHA-256 of each file in the store, as GitHub gives it. inventory() fills it. */
+const sums = new Map();
 /** All files in the store, the newest first. An upload that broke has another state than "uploaded". */
 export function inventory() {
 	const id = run("gh", ["api", `repos/${REPO}/releases/tags/${TAG}`, "--jq", ".id"]).trim();
 	const all = run("gh", ["api", "--paginate", `repos/${REPO}/releases/${id}/assets?per_page=100`, "--jq", '.[] | [.created_at, .name, .state, .id, .digest // "-"] | join(" ")']);
-	return all.split("\n").filter(Boolean).sort().reverse().map((l) => l.split(" ")).map(([, name, state, no, digest]) => ({ name, state, no, digest: digest.replace("sha256:", "") }));
+	const files = all.split("\n").filter(Boolean).sort().reverse().map((l) => l.split(" ")).map(([, name, state, no, digest]) => ({ name, state, no, digest: digest.replace("sha256:", "") }));
+	for (const f of files) if (isDigest(f.digest)) sums.set(f.name, f.digest);
+	return files;
 }
 /** The names of all complete files in the store, the newest first. */
 export const stored = () => inventory().filter((a) => a.state === "uploaded").map((a) => a.name);
@@ -116,8 +120,8 @@ export async function download(name) {
 	for (let n = 1; ; n++) {
 		// The body can break too, so it is in the same try as the answer.
 		const r = await fetch(URL_OF(name)).then(async (a) => ({ status: a.status, body: a.ok ? Buffer.from(await a.arrayBuffer()) : null })).catch(() => null);
-		if (r?.body) return r.body;
-		if (n === 5) throw new Fault(`the store has no ${name}, or GitHub does not answer (${r?.status ?? "no answer"})`);
+		if (r?.body && (sums.get(name) ?? sha256(r.body)) === sha256(r.body)) return r.body;
+		if (n === 5) throw new Fault(`the store has no ${name}, or GitHub does not give it as it is (${r?.status ?? "no answer"})`);
 		await new Promise((done) => setTimeout(done, n * 3000));
 	}
 }

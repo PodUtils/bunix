@@ -77,6 +77,7 @@ async function main() {
 	if (!v.check && !existsSync(join(here, "node_modules/wrangler"))) throw new Fault("no wrangler: run npm ci --ignore-scripts in deploy/");
 	rmSync(out, { recursive: true, force: true });
 	mkdirSync(kept, { recursive: true });
+	const names = stored();
 	if (v.run) await restoreSite(v.run, out, kept);
 	else unpack(readFileSync(resolve(positionals[0])), out);
 	const { site, release } = checkSite(out);
@@ -88,7 +89,7 @@ async function main() {
 	// --- the releases and builds that machines and open tabs still need -------------------
 
 	const up = await live("site.json"), before = await live("releases.json"), all = [[site.release, release]];
-	const { releases, builds } = wanted(stored(), site, up, before, OLD_BUILDS);
+	const { releases, builds } = wanted(names, site, up, before, OLD_BUILDS);
 	for (const d of releases) if (d !== site.release) all.push([d, await restore(d, join(out, "c"), kept)]);
 	for (const b of builds) await restorePage(b, out);
 	scan(join(out, "p"));

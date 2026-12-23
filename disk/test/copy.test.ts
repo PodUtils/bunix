@@ -159,10 +159,13 @@ test("the export works on a full host, while the writes of the guest wait", asyn
 		try {
 			for (let i = 0; i < 5000 && state !== "stalled"; i++) await new Promise((f) => setTimeout(f, 1));
 			assert.equal(state, "stalled", `seed ${seed}: ${asked} writes and no stall`);
-			const { d: e } = await copy(await collect(exportDisk(d)), "rescue"), got = await all(e), wait = open!;
+			let then: { flat: Uint8Array; wait: { at: number; data: Uint8Array } } | null = null;
+			// The collector can find space during the export, and then the guest goes on.
+			const image = await collect(exportDisk(d, { onPoint: () => { then = { flat: flat.slice(), wait: open! }; } }));
+			const { d: e } = await copy(image, "rescue"), got = await all(e), { flat: now, wait } = then!;
 			for (let b = 0; b < SIZE; b += BLOCK) {
 				const g = got.subarray(b, b + BLOCK), inside = b >= wait.at && b < wait.at + wait.data.length;
-				assert.ok(!Buffer.compare(g, flat.subarray(b, b + BLOCK)) || inside && !Buffer.compare(g, wait.data.subarray(b - wait.at, b - wait.at + BLOCK)), `seed ${seed}: block ${b / BLOCK} is wrong`);
+				assert.ok(!Buffer.compare(g, now.subarray(b, b + BLOCK)) || inside && !Buffer.compare(g, wait.data.subarray(b - wait.at, b - wait.at + BLOCK)), `seed ${seed}: block ${b / BLOCK} is wrong`);
 			}
 		} finally {
 			stop = true;

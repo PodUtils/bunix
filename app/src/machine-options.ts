@@ -37,7 +37,9 @@ export function machineOptions({ o, record: r, release, memoryMiB, fresh, net, m
 		boot: { memoryMiB, cpus: p.cpus, codeCacheMiB: 9, cmdline: p.cmdline },
 		view: o.host.view, makeWorker: o.host.makeWorker, pageState: o.pageState,
 		// The session saves the machine, because the guest must hear of each save.
-		policy: false, ...o.machine,
+		policy: false,
+		// Not only no golden machine, but also no save: it can be one of a Linux that was just turning off.
+		...(o.cold ? { fresh: true } : {}), ...o.machine,
 	};
 }
 

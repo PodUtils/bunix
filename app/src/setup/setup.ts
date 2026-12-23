@@ -177,19 +177,15 @@ export class Setup {
 		return this.#stop = new AbortController();
 	}
 
+	/** The plan is the release that this setup began with. A power cut can take its file: then the site has it under its hash. */
 	#run(run: AbortController, record: MachineRecord): Promise<void> {
-		return this.#ended = this.#plan(record).then((release) => {
+		const { machines, content } = this.app;
+		return this.#ended = machines.startWith(record, (d) => content.release(d)).then((has) => {
 			run.signal.throwIfAborted();
-			return this.#go(run, record, release);
+			return this.#go(run, has.record, has.release);
 		}).catch((e) => {
 			if (!run.signal.aborted) throw e;
 		});
-	}
-
-	/** The release that this setup began with. A power cut can take its file: then the site has it under its hash, or the setup waits for it. */
-	async #plan(record: MachineRecord): Promise<Release> {
-		const { app } = this, kept = await app.machines.release(record.id);
-		return kept ?? app.content.release(record.release);
 	}
 
 	async #go(stop: AbortController, record: MachineRecord, release: Release): Promise<void> {
@@ -222,7 +218,7 @@ export class Setup {
 				app.reveal();
 			});
 		} catch (e) {
-			work.end();
+			await work.end();
 			if (!stop.signal.aborted) throw e;
 		} finally {
 			this.#work = null;
@@ -251,13 +247,21 @@ export class Setup {
 		};
 	}
 
-	/** Another tab wants the machine, or this page ends the setup. What is written stays. */
-	async leave(): Promise<void> {
+	/** Another tab wants the machine, or this page ends the setup. What is written stays. `lose`: also when Linux cannot be saved. */
+	async leave(lose = false): Promise<void> {
+		const { session } = this.app, work = this.#work;
 		this.#stop?.abort(stopped());
-		if (this.#work) this.#work.end();
+		if (work) await work.end();
 		// Setup is at its end, and Linux waits for the last click.
-		else await this.app.session?.leave();
+		else await session?.leave(lose);
 		await this.#ended.catch(() => {});
+		this.busy = false;
+	}
+
+	/** Another tab took the machine by force. */
+	lost(): void {
+		this.#stop?.abort(stopped());
+		void this.#work?.end();
 		this.busy = false;
 	}
 
@@ -266,9 +270,11 @@ export class Setup {
 		const t = text.progress, { app } = this, { claim } = app;
 		if (!(await ask(t.stopTitle, t.stopText, t.stopYes, true))) return;
 		// While the question stood there, setup could end, or another tab could take the machine.
-		if (this.#stop !== run || run.signal.aborted || !claim || app.claim !== claim) return;
+		if (this.#stop !== run || run.signal.aborted || !claim?.held || app.claim !== claim || !this.#work) return;
+		const work = this.#work;
 		await this.leave();
-		if ((await app.machines.get(id))?.setup) await app.removeMachine(id);
+		// Another tab that asks for the machine now waits until its files are gone.
+		await (app.busy = claim.alone(() => app.removeMachine(id, work.record)));
 		claim.release();
 		app.claim = app.record = null;
 		location.reload();

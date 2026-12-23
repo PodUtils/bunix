@@ -267,12 +267,114 @@ test("the tab is asked for the machine in the middle of a save", async () => {
 	assert.equal(w.s.state, "gone");
 });
 
-test("a hand-over whose save does not work still ends the machine here", async () => {
-	const w = await world({ setup: (m) => { m.bad.suspend = "fault"; m.sync = async () => { throw new CodedError("state", "off"); }; } });
+test("a machine that cannot be saved for another tab stays and runs on, until the user allows the loss", async () => {
+	for (const setup of [(m: FakeMachine) => void (m.bad.suspend = "fault"), (m: FakeMachine) => void (m.fail.suspend = "disk-full")]) {
+		const w = await world({ setup: (m) => { setup(m); m.sync = async () => { throw new CodedError("state", "off"); }; } });
+		await w.s.start();
+		await settle();
+		const m = w.made[0]!;
+		await assert.rejects(w.s.leave());
+		await settle();
+		assert.deepEqual([w.s.state, w.s.machine === (m as unknown as Machine), m.did.includes("close")], ["running", true, false]);
+		// It is a machine as before: it can be saved, and it wakes.
+		m.bad = {};
+		m.fail = {};
+		await w.s.sleep();
+		w.s.write("x");
+		await settle();
+		assert.equal(w.s.state, "running");
+		m.fail.suspend = "disk-full";
+		await w.s.leave(true);
+		assert.deepEqual([m.did.at(-1), w.s.state], ["close", "gone"]);
+	}
+});
+
+test("a key during a hand-over does not wake the saved machine", async () => {
+	const w = await world();
 	await w.s.start();
 	await settle();
+	const m = w.made[0]!;
+	let go: () => void = () => {};
+	m.slow = new Promise((r) => (go = r));
+	const leave = w.s.leave();
+	await settle();
+	w.s.write("x");
+	go();
+	await leave;
+	await settle();
+	assert.deepEqual(m.did.slice(-2), ["suspend", "close"]);
+});
+
+test("a guest that ends in the middle of an operation does not block the next ones", async () => {
+	const w = await world({ setup: (m, n) => { if (n === 1) m.bad.checkpoint = "never"; } });
+	await w.s.start();
+	await settle();
+	const keep = assert.rejects(w.s.keep(), { code: "state" });
+	await settle();
+	w.made[0]!.end("panic", 1);
+	await keep;
+	await w.at(2);
 	await w.s.leave();
-	assert.deepEqual([w.made[0]!.did.at(-1), w.s.state], ["close", "gone"]);
+	assert.deepEqual([w.made[1]!.did.slice(-2), w.s.state], [["suspend", "close"], "gone"]);
+});
+
+test("the guest does one operation at a time: a power off waits for the end of the last one", async () => {
+	const w = await world({ how: ["resumed"] }), m = () => w.made[0]!;
+	let go: () => void = () => {}, running = 0, most = 0;
+	await w.s.start();
+	const exec = m().exec.bind(m());
+	m().exec = async (p) => {
+		most = Math.max(most, ++running);
+		if (p.args!.at(-1) === "checkpoint") await new Promise<void>((r) => (go = r));
+		return exec(p).finally(() => running--);
+	};
+	await settle();
+	const keep = w.s.keep();
+	await settle();
+	const off = w.s.powerOff();
+	await settle();
+	assert.notEqual(m().ran.at(-1), "stop");
+	go();
+	await Promise.all([keep, off]);
+	assert.deepEqual([m().ran.at(-1), most], ["stop", 1]);
+});
+
+test("a new release that waited while the machine was erased or moved is not written any more", async () => {
+	for (const erase of [true, false]) {
+		const { release: next } = await release({ kernel: "kernel 2" }), w = await world({ newest: next }), hold = w.s.o.content.hold.bind(w.s.o.content);
+		let go: () => void = () => {};
+		w.s.o.content.hold = async (fn) => {
+			await new Promise<void>((r) => (go = r));
+			return hold(fn);
+		};
+		await w.s.start();
+		await settle();
+		w.made[0]!.end("halt", 0);
+		await settle();
+		let ended = false;
+		const end = w.s.end().then(() => (ended = true));
+		await settle();
+		assert.equal(ended, false, "the end waits for the write");
+		const before = await w.record();
+		if (erase) await w.machines.remove(before.id);
+		go();
+		await end;
+		assert.deepEqual(await w.machines.get(before.id), erase ? null : before);
+		assert.equal((await w.machines.list()).length, erase ? 0 : 1);
+		await assert.rejects(w.s.set({ memoryMiB: 512 }), { code: "state" });
+	}
+});
+
+test("a new release that fails when the old one is gone ends with the fault, and not with start after start", async () => {
+	const { release: next } = await release({ kernel: "kernel 2" }), w = await world({ newest: next, setup: (m, n) => { if (n > 1) m.fail.open = "guest-fault"; } });
+	await w.s.start();
+	await settle();
+	const read = w.machines.release.bind(w.machines);
+	w.machines.release = async (id, which) => (which === "previous" ? null : read(id, which));
+	w.made[0]!.end("halt", 2);
+	await w.at(2, "failed");
+	await settle(60);
+	assert.deepEqual([w.made.length, w.s.state, w.events.filter((e) => e.startsWith("went-back"))], [2, "failed", []]);
 });
 
 test("the session ends while the kernel is on its way: no machine starts", async () => {

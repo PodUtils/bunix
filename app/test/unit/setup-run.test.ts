@@ -208,6 +208,15 @@ test("a feature that is installed and does not work is a question about that fea
 	const pc = new Pc(), s = seen();
 	pc.at = (w) => { if (w === "try a") throw new CodedError("guest-refused", "try exit 1"); };
 	await runner(pc, view(s, (_, id) => (id === "a" ? "skip" : "again"))).run();
-	assert.deepEqual([pc.drive.record.state, pc.drive.record.left, Object.keys(pc.drive.record.done), s.asked], ["ready", ["a"], ["b"], ["guest-refused a"]]);
+	assert.deepEqual([pc.drive.record.state, pc.drive.record.left, pc.drive.record.failed, Object.keys(pc.drive.record.done), s.asked], ["ready", [], ["a"], ["a", "b"], ["guest-refused a"]]);
 	assert.equal(pc.log.filter((l) => l === "check").length, 1, "Linux starts only once more");
+});
+
+test("a feature whose need was left out is left out too, with no question", async () => {
+	const pc = new Pc(), s = seen();
+	pc.at = (w) => { if (w === "install a") throw new CodedError("guest-refused", "no such package"); };
+	const r = runner(pc, view(s, (_, id) => (id ? "skip" : "again")));
+	r.o.needs = (id) => (id === "b" ? ["a"] : []);
+	await r.run();
+	assert.deepEqual([pc.drive.record.left, pc.drive.record.done, s.asked], [["a", "b"], {}, ["guest-refused a"]]);
 });

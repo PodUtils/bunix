@@ -60,13 +60,13 @@ export class SetupWork implements Work {
 		return this.record.setup!;
 	}
 
+	/** The last write makes the machine ready and takes the setup out of its record. A tab that has lost the machine writes nothing (machines.ts). */
 	async keep(setup: SetupRecord): Promise<void> {
-		// The session writes what it learns about the start into the same record.
-		const { machines } = this.o, now = this.session?.record ?? this.record;
-		const next = setup.state === "ready" ? await machines.finished(now) : { ...now, setup };
-		if (setup.state !== "ready") await machines.save(next);
-		this.record = next;
-		if (this.session) this.session.record = next;
+		const { machines } = this.o, s = this.session, last = { state: "ready", setup: undefined, used: Date.now() } as const;
+		if (s) {
+			await s.set(setup.state === "ready" ? last : { setup });
+			this.record = s.record;
+		} else this.record = await (setup.state === "ready" ? machines.finished(this.record) : machines.change(this.record, { setup }));
 	}
 
 	load(on: (done: number, all: number) => void, stop: AbortSignal): Promise<void> {
@@ -77,8 +77,8 @@ export class SetupWork implements Work {
 		});
 	}
 
-	#open(fresh: boolean, o: Partial<SessionOptions>): Session {
-		this.end();
+	async #open(fresh: boolean, o: Partial<SessionOptions>): Promise<Session> {
+		await this.end();
 		const s = this.session = this.o.begin(this.record, this.o.release, fresh, { newest: null, cold: true, ...o });
 		this.#answered = new Promise<void>((resolve, reject) => {
 			const late = setTimeout(() => no("guest-silent", `no answer in ${ANSWER_MS} ms`), ANSWER_MS);
@@ -88,7 +88,7 @@ export class SetupWork implements Work {
 			s.addEventListener("off", (e) => {
 				// A session starts Linux again after a fault. Here the runner decides that.
 				no((e as CustomEvent<Code>).detail, "Linux ended");
-				if (this.session === s) queueMicrotask(() => this.end());
+				if (this.session === s) queueMicrotask(() => void this.end());
 			}, { once: true });
 		});
 		this.#answered.catch(() => {});
@@ -96,7 +96,7 @@ export class SetupWork implements Work {
 	}
 
 	async #start(fresh: boolean, o: Partial<SessionOptions>): Promise<void> {
-		const s = this.#open(fresh, o);
+		const s = await this.#open(fresh, o);
 		await s.start();
 		await this.#answered;
 		this.record = s.record;
@@ -156,8 +156,7 @@ export class SetupWork implements Work {
 		const s = this.session!;
 		if (this.system.abilities.includes("save")) await s.sleep();
 		else await s.powerOff();
-		this.record = s.record;
-		this.end();
+		await this.end();
 	}
 
 	async reopen(): Promise<boolean> {
@@ -166,9 +165,12 @@ export class SetupWork implements Work {
 		return this.session!.how === "resumed";
 	}
 
-	end(): void {
+	/** It resolves when no write of the session is on its way. */
+	async end(): Promise<void> {
 		const s = this.session;
 		this.session = null;
-		s?.end();
+		if (!s) return;
+		await s.end();
+		this.record = s.record;
 	}
 }

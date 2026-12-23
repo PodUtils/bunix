@@ -113,12 +113,15 @@ async function ofOldPage(r: Request, u: string, build: string): Promise<Response
 	return hit ?? isolated(await fetch(r));
 }
 
-async function answer(u: string): Promise<Response> {
+async function answer(e: Event2, u: string): Promise<Response> {
 	const hit = await caches.match(u, { cacheName: NAME }).catch(() => undefined), ms = FRESH.get(u);
 	if (ms === undefined && hit) return hit;
 	const stop = new AbortController();
-	const now = load(u, stop.signal).then(async (r) => {
-		try { await (await caches.open(NAME)).put(u, r.clone()); } catch {}
+	const now = load(u, stop.signal).then((r) => {
+		stop.signal.throwIfAborted();
+		// The page can use the checked response while storage finishes the write.
+		const copy = r.clone();
+		e.waitUntil(caches.open(NAME).then((cache) => cache.put(u, copy)).catch(() => {}));
 		return r;
 	});
 	if (!hit || ms === undefined) return now;
@@ -158,6 +161,6 @@ sw.addEventListener("fetch", (e) => {
 	const old = PAGE.exec(path);
 	if (old && !files.has(u.href)) return e.respondWith(ofOldPage(r, u.href, old[1]!));
 	if (r.mode === "navigate") {
-		if (u.href === root || u.href === url("index.html")) e.respondWith(answer(root));
-	} else if (files.has(u.href)) e.respondWith(answer(u.href));
+		if (u.href === root || u.href === url("index.html")) e.respondWith(answer(e, root));
+	} else if (files.has(u.href)) e.respondWith(answer(e, u.href));
 });

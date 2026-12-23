@@ -48,11 +48,11 @@ async function worker(o: { script?: string; scriptType?: string; build?: string;
 		on.get(name)!({ waitUntil: (p: Promise<void>) => (done = p) });
 		return done;
 	};
-	const ask = async (path: string, destination: RequestDestination = ""): Promise<Response> => {
+	const ask = async (path: string, destination: RequestDestination = "", pending: Promise<unknown>[] = []): Promise<Response> => {
 		let r: Promise<Response> | null = null;
 		const request = new Request(new URL(path, ORIGIN));
 		Object.defineProperty(request, "destination", { value: destination });
-		on.get("fetch")!({ request, respondWith: (p: Promise<Response>) => (r = p) });
+		on.get("fetch")!({ request, waitUntil: (p: Promise<unknown>) => pending.push(p), respondWith: (p: Promise<Response>) => (r = p) });
 		return await (r ?? fetch(request));
 	};
 	const current = async () => {
@@ -138,6 +138,28 @@ test("the settings of the owner of the site are the newest ones, and the kept on
 	w.site.asked = [];
 	assert.equal((await w.ask(WORKER)).status, 200);
 	assert.deepEqual(w.site.asked, [], "all else comes from the kept copy");
+});
+
+test("a slow cache write cannot hide the new site settings", async () => {
+	const w = await worker();
+	await w.life("install");
+	const c = await w.caches.open(await w.current()), put = c.put.bind(c);
+	const gate = Promise.withResolvers<void>(), pending: Promise<unknown>[] = [];
+	c.put = async (key, response) => {
+		await gate.promise;
+		await put(key, response);
+	};
+	w.caches.open = async () => c;
+	w.site.config = '{"relayFile":"new.json"}';
+	try {
+		const response = await w.ask("config.json", "", pending);
+		assert.deepEqual(await response.json(), { relayFile: "new.json" });
+		assert.equal(pending.length, 1);
+	} finally {
+		gate.resolve();
+		await Promise.all(pending);
+	}
+	assert.deepEqual(await (await c.match(new URL("config.json", ORIGIN).href))!.json(), { relayFile: "new.json" });
 });
 
 test("an unusable release list leaves the last published list available offline", async () => {

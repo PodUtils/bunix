@@ -83,7 +83,7 @@ test("a machine gets the layers of one selection, and nothing of the others", as
 
 test("the layers under a machine never change: also when the same image has others now", async () => {
 	const site = withLayers((await release()).release), old = withSelection(site, "test", site.systems.test!.selections![0]!), o = old.systems.test!;
-	const desktop = (r: Release, d: Digest): Release => ({ ...r, systems: { test: { ...r.systems.test!, desktop: { part: d, module: "a", memoryMiB: 1 } } } });
+	const desktop = (r: Release, d: Digest): Release => ({ ...r, systems: { test: { ...r.systems.test!, desktop: { part: d, module: "a", worker: "b", memoryMiB: 1 } } } });
 	const fresh = (await release({ kernel: "kernel 2", pack: "pack 2", golden: "golden 2" })).release;
 	// The site has the same selection, another one for the same features, and none.
 	for (const [now, same] of [[withLayers(fresh), true], [withLayers(fresh, [[7, 8].map(L)]), false], [fresh, false]] as const) {

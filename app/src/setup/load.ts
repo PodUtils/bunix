@@ -51,7 +51,8 @@ function within<T>(stop: AbortSignal, ms: number, work: Promise<T>): Promise<T> 
 const isImage = (p: Named) => p.role === "image" || p.role === "layer";
 
 export async function loadParts(o: LoadOptions): Promise<void> {
-	const all = o.parts.map((d) => part(o.release, d)), sum = all.reduce((n, p) => n + p.bytes, 0), have = o.have ?? new Map<Digest, number>();
+	const all = [...new Set(o.parts)].map((d) => part(o.release, d)), sum = all.reduce((n, p) => n + p.bytes, 0), have = o.have ?? new Map<Digest, number>();
+	for (const d of have.keys()) if (!o.parts.includes(d)) have.delete(d);
 	const on = (p: Named, done: number, tell = true) => {
 		have.set(p.digest, done);
 		o.onPart?.(p, done);

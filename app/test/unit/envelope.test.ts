@@ -87,7 +87,7 @@ const body = [randomBytes(5000)], disks = [{ kind: "disk", ...places(body)[0]! }
 
 test("a newer file and an old one say so", async () => {
 	assert.ok(await look(forge({ head: good, body })));
-	for (const f of [{ magic: "BUNIX-3\n" }, { magic: "BUNIX-99" }, { version: 2 }, { refuse: 1 }]) {
+	for (const f of [{ magic: "BUNIX-3\n" }, { magic: "BUNIX-99" }, { version: 2 }, { refuse: 2 }]) {
 		await assert.rejects(look(forge({ head: good, body, ...f })), code(f.magic === "BUNIX-99" ? "content-damaged" : "protocol"), JSON.stringify(f));
 	}
 	await assert.rejects(look(forge({ head: good, body, magic: "BUNIX-1\n" })), code("release-old"));
@@ -159,4 +159,22 @@ test("a save is good only when the drive gives the same bytes back", async () =>
 	};
 	await saveTo({ to: to(() => {}), about, whole: false }, disk, null, () => {});
 	await assert.rejects(saveTo({ to: to((b) => { b[ALIGN + 30_000]! ^= 1; }), about, whole: false }, disk, null, () => {}), /damaged/);
+});
+
+test("each included layer has its own section and verified start", async () => {
+	const layers = ["3".repeat(64), "4".repeat(64)];
+	const body = [randomBytes(9000), randomBytes(9000), randomBytes(9000), randomBytes(9000)];
+	const kinds = ["disk", "image", "layer", "layer"];
+	const sections = places(body).map((s, i) => ({ ...s, kind: kinds[i] }));
+	const make = () => forge({ head: { about: { ...about, layers }, sections }, body, refuse: 1 });
+	const good = await look(make());
+	assert.deepEqual(good.sections.layers?.map((s) => s.start), sections.slice(2).map((s) => s.start));
+	for (const s of sections.slice(2)) {
+		const changed = make();
+		changed[s.at + 32]! ^= 1;
+		await assert.rejects(look(changed), code("content-damaged"));
+	}
+	const second = sections[3]!;
+	await assert.rejects(look(make().slice(0, second.at + 5000)), code("content-damaged"));
+	await assert.rejects(look(forge({ head: { about: { ...about, layers }, sections }, body })), code("content-damaged"));
 });

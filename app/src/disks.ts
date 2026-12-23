@@ -3,6 +3,7 @@
 // the writable disk is the log-structured disk of disk/. The disk of a new
 // machine is a copy of the golden machine's disk, or an empty file system.
 
+import { sameList } from "../systems/layers.ts";
 import { ControlServer } from "../../disk/src/control.ts";
 import { SegDevice } from "../../disk/src/device.ts";
 import type { SegDisk } from "../../disk/src/disk.ts";
@@ -112,7 +113,10 @@ export function machineHooks(onForce: () => void = () => {}): VmHooks & { call: 
 	}
 
 	async function openData(cfg: VmConfig): Promise<DataDisk> {
-		const x = cfg.extra as Extra, ref = diskRef(x.machine), control = new ControlServer(ref);
+		const x = cfg.extra as Extra, base = baseFor(x);
+		const disks = (cfg as VmConfig & { layers?: { sha256: string }[] }).layers ?? [];
+		if (base.layers.length && !sameList(base.layers, disks.map((d) => d.sha256))) throw new CodedError("disk-other", "the runtime did not attach the selected layers");
+		const ref = diskRef(x.machine), control = new ControlServer(ref);
 		new BroadcastChannel(lockName(x.machine)).onmessage = ({ data }: MessageEvent<Word>) => { if (data.t === "force") onForce(); };
 		try {
 			// Without `fresh`, a disk that is not there is an error: a new one would hide that from the user.
@@ -145,6 +149,7 @@ export function machineHooks(onForce: () => void = () => {}): VmHooks & { call: 
 
 	/** The open disk, for a save to a file. */
 	let data: DataDisk | null = null;
+	const arrived = meter((bytes) => tell({ t: "image", bytes }));
 
 	return {
 		openData: async (cfg) => (data = await openData(cfg)), source,
@@ -153,9 +158,9 @@ export function machineHooks(onForce: () => void = () => {}): VmHooks & { call: 
 			if (op !== "save-to" || !data) throw new CodedError("protocol", `unknown call ${op}`);
 			await saveTo(arg as SaveOrder, data.disk, vm.image, (done, all) => tell({ t: "saving", done, all }));
 		},
-		imageSource(cfg) {
-			const { image, places } = cfg.extra as Extra, file = new PartsFile(image, places);
-			file.onBytes = meter((bytes) => tell({ t: "image", bytes }));
+		imageSource(cfg, which = 0) {
+			const { image, layers = [], places } = cfg.extra as Extra, file = new PartsFile(which ? layers[which - 1]! : image, places);
+			file.onBytes = arrived;
 			return { piece: file.piece, ends: true, read: (from, to, o) => file.pieces(from, to, o) };
 		},
 	};

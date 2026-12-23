@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: 0BSD
 // What a machine of a release is, in the words of mem/ (MachineOptions).
 
+import { abiOf, type LayerSystem } from "../systems/layers.ts";
 import { labelOf } from "../../disk/src/machine.ts";
 import { faultOf } from "../../mem/src/codes.ts";
 import type { MachineOptions } from "../../mem/src/machine.ts";
 import { BUCKET, imageDir, type Content } from "./content.ts";
 import type { Extra } from "./disks.ts";
 import { diskRef, ramPath, type MachineRecord } from "./machines.ts";
-import { base64Bytes, contentPath, part, type Ability, type Release, type System } from "./release.ts";
+import { base64Bytes, contentPath, part, type Ability, type Named, type Release, type System } from "./release.ts";
 import type { SessionOptions } from "./session.ts";
 
 export interface MachineFacts {
@@ -23,16 +24,19 @@ export interface MachineFacts {
 }
 
 export function machineOptions({ o, record: r, release, memoryMiB, fresh, net, module, codec }: MachineFacts): MachineOptions {
-	const p = release.systems[r.system]!, image = part(release, p.image), usual = memoryMiB === p.memoryMiB && !o.cold, can = (a: Ability) => p.abilities.includes(a);
+	const p: LayerSystem = release.systems[r.system]!, image = part(release, p.image), usual = memoryMiB === p.memoryMiB && !o.cold, can = (a: Ability) => p.abilities.includes(a);
+	const layers = (p.layers ?? []).map((d) => part(release, d));
+	const imageConfig = (x: Named) => ({ sha256: x.digest, size: x.bytes, dir: imageDir(x.tree ?? x.digest), hashes: x.chunks ? base64Bytes(x.chunks) : null });
 	const extra: Extra = {
-		machine: r.id, fresh, diskBytes: (r.diskGiB ?? p.diskGiB) * 2 ** 30, image,
+		machine: r.id, fresh, diskBytes: (r.diskGiB ?? p.diskGiB) * 2 ** 30, image, ...(layers.length ? { layers } : {}),
 		golden: usual && p.golden ? part(release, p.golden) : null, places: o.content.places,
 		desktop: p.desktop ? new URL(contentPath(p.desktop.part, p.desktop.worker), o.page).href : null, ...o.extra,
 	};
 	return {
-		module, codec, kernelId: p.kernel, abi: p.restoreAbi, dir: ramPath(r.id), bucket: BUCKET, mac: r.mac, extra, savesStopped: can("save-stopped"), agent: { file: p.agent.path, args: ["serve"] },
+		module, codec, kernelId: p.kernel, abi: abiOf(p), dir: ramPath(r.id), bucket: BUCKET, mac: r.mac, extra, savesStopped: can("save-stopped"), agent: { file: p.agent.path, args: ["serve"] },
 		base: new URL(contentPath(p.runtime, ""), o.page).href, netWorker: net,
-		image: { sha256: image.digest, size: image.bytes, dir: imageDir(image.tree ?? image.digest), hashes: image.chunks ? base64Bytes(image.chunks) : null, trace: o.trace },
+		image: { ...imageConfig(image), trace: o.trace },
+		...(layers.length ? { layers: layers.map((l) => ({ ...imageConfig(l), ramMiB: 4 })) } : {}),
 		data: { name: labelOf(diskRef(r.id)) },
 		boot: { memoryMiB, cpus: p.cpus, codeCacheMiB: 9, cmdline: p.cmdline },
 		view: o.host.view, makeWorker: o.host.makeWorker, pageState: o.pageState,

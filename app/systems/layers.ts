@@ -53,3 +53,7 @@ export function withSelection(r: Release, system: string, s: Selection | null): 
 	const keep = new Set([...partsOf(chosen), ...chosen.layers ?? []]);
 	return { ...r, system, systems: { [system]: chosen }, parts: Object.fromEntries([...keep].map((d) => [d, r.parts[d]!])) };
 }
+
+/** A snapshot depends on the base and every read-only disk in device order. */
+export const abiOf = (p: LayerSystem): string =>
+	p.layers?.length ? [p.restoreAbi, p.image, ...p.layers].join("+") : p.restoreAbi;

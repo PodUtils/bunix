@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Home } from "../src/backend.ts";
+import { DiskInUseError, type Home } from "../src/backend.ts";
 import { Codec } from "../src/codec.ts";
 import type { DiskOptions, SegDisk } from "../src/disk.ts";
 import { dropImport, openDisk, removeDisks, stageImport, switchDisk, type DiskSpec } from "../src/home.ts";
@@ -252,6 +252,25 @@ test("a new disk with a first content: all of it, or no disk and no files", asyn
 	const { disk, fresh } = await openDisk(home, spec, { ...OPTS, make: (d) => make(image.slice(0, -64))(d).catch(() => make(image)(d)) });
 	assert.ok(fresh);
 	assert.equal(await contents(disk), content);
+});
+
+test("a switch and a removal wait for the last handle of an old disk", async () => {
+	const { image, content } = await backup(), dir = new ModelDir(), real = dir.home(), { disk } = await openDisk(real, { ...SPEC, create: true }, OPTS);
+	await disk.stop();
+	let busy = 3;
+	const home = { ...real, removeDir: async (d: string) => {
+		if (busy-- > 0) throw new DiskInUseError("a worker that ends now has it open");
+		return real.removeDir(d);
+	} };
+	const s = await stageImport(home, REF, stream(image), SMALL);
+	await switchDisk(home, REF, s.dir);
+	assert.deepEqual(await real.dirs(), [s.dir]);
+	assert.equal(await contents((await openDisk(real, SPEC, OPTS)).disk), content);
+	dir.kill();
+	busy = 3;
+	const after = dir.home();
+	await removeDisks([{ home: { ...after, removeDir: async (d) => { if (busy-- > 0) throw new DiskInUseError("in use"); return after.removeDir(d); } }, ref: REF }]);
+	assert.deepEqual(Object.keys(dir.dump()), []);
 });
 
 test("a machine with a disk in use keeps all of its disks", async () => {

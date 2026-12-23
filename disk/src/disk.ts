@@ -301,6 +301,7 @@ export class SegDisk {
 
 	#write(j: Job): MaybePromise<void> {
 		return this.#change((s) => {
+			if (this.#keeper!.making) return this.#keeper!.makeSpace();
 			if (this.#keeper!.due) {
 				const early = this.#keeper!.early();
 				if (early) return early;

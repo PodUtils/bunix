@@ -177,15 +177,15 @@ test("the export works on a full host, while the writes of the guest wait", asyn
 	}
 });
 
-test("a machine snapshot on a full host uses the reserve", async () => {
+// The host lost more space than the first part of the reserve gives back.
+for (const [what, less] of [["one part", 0], ["both parts", SEGMENT + BLOCK]] as const) test(`a machine snapshot on a full host uses the reserve: ${what}`, async () => {
 	const { dir, d } = await make(), v = new SegDevice(d);
 	for (let i = 0; i < 40; i++) await d.write(i * 4 * BLOCK, [dataOf(i + 1, i * 4, 4)]);
 	const want = await all(d);
-	dir.quota = dir.bytes;
 	// The head has its full length in the files. Without it, the end of the log needs space.
 	const head = d.store.log.file!;
 	head.truncate(d.store.log.base);
-	dir.quota = dir.bytes;
+	dir.quota = dir.bytes - less;
 	assert.throws(() => d.seal(), { name: "QuotaExceededError" });
 	const { state, done } = v.snapshotSeal();
 	await done;

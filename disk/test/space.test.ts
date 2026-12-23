@@ -4,7 +4,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { SegDisk, type DiskOptions } from "../src/disk.ts";
+import { UNIT, UNIT_BITS } from "../src/format.ts";
 import type { DiskEvent } from "../src/keeper.ts";
+import { newRefs } from "../src/map.ts";
 import { BLOCK, changesIn, dataOf } from "./history.ts";
 import { ModelDir } from "./model.ts";
 import { random } from "./random.ts";
@@ -78,6 +80,51 @@ test("a full host: the writes wait, the owner knows, and nothing is lost", async
 	const again = await SegDisk.open(dir.mount(), OPTS);
 	await again.read(0, [all]);
 	assert.ok(changesIn(all).every((x) => x === dense(7)));
+});
+
+for (const depth of [1, 8]) test(`a full host with much garbage, small writes in random order, ${depth} at a time: they never stop`, async () => {
+	const states: string[] = [], { dir, d } = await fresh({ batch: 4, onEvent: (e) => states.push(e.type === "space" ? e.state : String(e.error)), delay: async () => { throw new Error("stalled"); } }, 8192), r = random(depth);
+	dir.quota = 24 * K * K;
+	const used = 4000, now = new Uint32Array(used);
+	let n = 0;
+	const put = (at: number) => { now[at] = dense(++n); return d.write(at * 2 * BLOCK, [dataOf(now[at]!, at * 2, 1)]); };
+	for (let i = 0; i < used; i++) await put(i);
+	const before = dir.written;
+	for (let i = 0; i < 12000; i += depth) {
+		await Promise.all(Array.from({ length: depth }, () => put(Math.floor(r() * used))));
+		if (i % 64 === 0) await d.maintain(i % 256 === 0);
+	}
+	await d.flush();
+	assert.ok(states.includes("low"), "the host was never full");
+	const cost = (dir.written - before) / (12000 * BLOCK);
+	assert.ok(cost < 8, `${cost} bytes written for each byte of the guest`);
+	const b = new Uint8Array(BLOCK);
+	for (let at = 0; at < used; at++) {
+		await d.read(at * 2 * BLOCK, [b]);
+		assert.ok(changesIn(b, at * 2).every((x) => x === now[at]), `block ${at * 2}`);
+	}
+});
+
+test("a damaged segment on a full host: a report, and the other garbage gives the space", async () => {
+	const errors: string[] = [], { dir, d } = await fresh({ onEvent: (e) => { if (e.type === "error") errors.push(e.error.name); } }), { segs } = d.store;
+	// Each segment gets half garbage. Then some of them have wrong bytes in a live record.
+	for (let b = 0; b < 512; b += 16) await d.write(b * BLOCK, [dataOf(dense(1), b, 16)]);
+	for (let b = 0; b < 512; b += 32) await d.write(b * BLOCK, [dataOf(dense(2), b, 16)]);
+	await d.flush();
+	const refs = newRefs();
+	assert.equal(d.store.map.lookup(16 / 16, refs), 1);
+	const { loc } = refs[0]!, seg = loc >>> UNIT_BITS, f = await segs.hold(seg), at = (loc & (1 << UNIT_BITS) - 1) * UNIT + 100, x = new Uint8Array(1);
+	f.read(x, { at });
+	f.write(x.map((v) => v ^ 1), { at });
+	segs.release(seg);
+	dir.quota = dir.bytes + SEGMENT;
+	for (let i = 3; i < 30; i++) await d.write(512 * BLOCK, [dataOf(dense(i), 512, 16)]);
+	await d.flush();
+	assert.deepEqual(errors, ["CorruptDiskError"]);
+	assert.equal(d.failed, null);
+	const b = new Uint8Array(BLOCK);
+	await d.read(512 * BLOCK, [b]);
+	assert.equal(changesIn(b, 512)[0], dense(29));
 });
 
 test("a discard on a full disk makes space without the owner", async () => {

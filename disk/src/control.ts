@@ -51,8 +51,10 @@ export class ControlServer {
 		this.#say(e.type === "error" ? { type: "error", ...plain(e.error) } : e);
 	};
 
+	/** The page hears the state at once: it can still show the one of an older worker of the same machine. */
 	attach(d: SegDevice<GuestDisk>): void {
 		this.#device = d;
+		this.#say({ type: "space", state: this.#space });
 	}
 
 	#say(m: DiskReport | Answer | Gone): void {

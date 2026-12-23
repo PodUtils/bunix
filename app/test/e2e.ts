@@ -309,14 +309,13 @@ await main({
 			const [state, ms, slow] = moment.split(" ");
 			await t.type(`Z=${i + 1}; echo $Z >>~/leaves; echo is ${i + 1}`);
 			await t.waitText(new RegExp(`\\nis ${i + 1}\\n`));
-			const gone = t.p.waitForEvent("framenavigated", { timeout: 60_000 });
 			await t.p.evaluate(`(() => {
 				const m = bunix.session.machine;
 				const at = (e) => { if (m.state === ${JSON.stringify(state)}) { m.removeEventListener("state", at); setTimeout(() => location.assign("http://127.0.0.1:${x.s.port}/gone${slow}"), ${ms}); } };
 				m.addEventListener("state", at);
 				bunix.session.keep("renew").catch(() => {});
 			})()`);
-			await gone;
+			await wait(async () => await t.p.evaluate("document.readyState === 'complete' && location.pathname.startsWith('/gone')").catch(() => false), `the other address, ${moment}`);
 			await t.p.goto(x.s.url);
 			const r = await t.waitRunning();
 			how.push(`${moment}: ${r.how}${r.why?.code ? ` ${r.why.code}` : ""}`);

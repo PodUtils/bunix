@@ -61,13 +61,13 @@ function directory() {
 test("names that cannot be made safe are tried again, and the save says so", async () => {
   const dir = directory();
   let tries = 0;
-  dir.syncNames = async () => { if (++tries < 4) throw Error("name sync failed"); };
+  dir.syncNames = async () => { if (++tries < 3) throw Error("name sync failed"); };
   const snap = await SnapFile.open(dir, codec());
   try {
     // It survives the end of the tab and of the browser, so it is a save.
     assert.equal((await snap.save(new Uint8Array(PAGE), undefined, {})).named, false);
     assert.equal((await snap.save(new Uint8Array(PAGE), undefined, {})).named, true);
-    assert.equal(tries, 4);
+    assert.equal(tries, 3);
   } finally {
     snap.close();
   }

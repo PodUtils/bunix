@@ -59,7 +59,8 @@ test("a guest that something wakes all the time is saved within the limit for th
 	const calm = hours(1, 5 * 60_000), busy = hours(10, 3000);
 	assert.ok(calm.saves <= 13 && calm.saved > 0.95, JSON.stringify(calm));
 	assert.ok(busy.bytes <= SAVES.burst + 10 * SAVES.hour + 26e6 && busy.saves > 350, JSON.stringify(busy));
-	assert.ok(hours(1, 30_000).saved > 0.7, JSON.stringify(hours(1, 30_000)));
+	// A save of the changes has some MB, so the limit does not touch it.
+	assert.ok(hours(8, 30_000, 4e6).saved > 0.7, JSON.stringify(hours(8, 30_000, 4e6)));
 });
 
 test("a save larger than the limit does not switch the later ones off", () => {

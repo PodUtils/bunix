@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: 0BSD
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { CodedError } from "../../../mem/src/codes.ts";
+import type { Machine } from "../../../mem/src/machine.ts";
+import type { MachineRecord } from "../../src/machines.ts";
+import type { Feature, System } from "../../src/release.ts";
+import { packagesOnlyOf, planChange, runChange, type Change } from "../../src/setup/change.ts";
+import { PLAIN } from "../../src/setup/recipe.ts";
+
+const feature = (packages: string[], needs: string[] = []): Feature => ({ group: "code", needs, packages, layer: null, packs: [], bytes: 1, space: 1, seconds: 1, check: ["true"] });
+const all: Record<string, Feature> = { python: feature(["python3", "git"]), code: feature(["gcc", "git"]), web: feature(["django"], ["python"]) };
+
+test("a change removes first what needs another one, and adds what is needed first", () => {
+	assert.deepEqual(planChange(all, ["python", "web"], ["code"]), { add: ["code"], remove: ["web", "python"] });
+	assert.deepEqual(planChange(all, [], ["web"]), { add: ["python", "web"], remove: [] });
+	assert.deepEqual(planChange(all, ["python"], ["python"]), { add: [], remove: [] });
+	assert.deepEqual(packagesOnlyOf(all, "python", ["python", "code"]), ["python3"], "git stays for the other one");
+});
+
+function world(o: { change?: Change; has?: string[]; bad?: string; packages?: string[] } = {}) {
+	const did: string[] = [], writes: Partial<MachineRecord>[] = [], stop = new AbortController();
+	const machine = { sync: async () => true } as Machine;
+	let record = {
+		features: o.has ?? [], change: o.change,
+		recipe: { format: 1, system: "debian", settings: PLAIN, features: [], packages: o.packages ?? [] },
+	} as unknown as MachineRecord;
+	const system = { agent: { path: "/g", version: 2, limits: { install: 10, remove: 10, try: 10 } }, features: all } as unknown as System;
+	const w = {
+		did, writes, stop, get record() { return record; },
+		beforeWrite: (_x: Partial<MachineRecord>) => {},
+		beforeGuest: (_op: string) => {},
+		answer: (_code: string, _id: string | null): "again" | "skip" => "skip",
+		go: (change: Change) => runChange({
+			system, record: () => record, machine: () => machine, stop: stop.signal, pause: async () => {},
+			set: async (x: Partial<MachineRecord>) => {
+				w.beforeWrite(x);
+				writes.push(structuredClone(x));
+				record = JSON.parse(JSON.stringify({ ...record, ...x })) as MachineRecord;
+			},
+			view: {
+				waits() {}, log() {}, step() {}, part() {}, line() {},
+				ask: async (f, id) => w.answer(f.code, id),
+			},
+			ops: {
+				can: () => true,
+				run: async (op, args) => {
+					did.push(`${op} ${args.join(" ")}`);
+					w.beforeGuest(op);
+					if (o.bad && args.includes(o.bad)) throw new CodedError("guest-refused", "no");
+					return { op, ok: true, ms: 1, faults: [], packages: args };
+				},
+			},
+		}, change),
+	};
+	return w;
+}
+
+test("a change installs, tests and removes, and the record says each step", async () => {
+	const w = world({ has: ["python"] });
+	assert.deepEqual(await w.go({ add: ["code"], remove: ["python"] }), { left: [], failed: [] });
+	assert.deepEqual(w.did, ["remove python3 git", "install gcc git", "try true"]);
+	assert.deepEqual([w.record.features, w.record.change], [["code"], undefined]);
+});
+
+test("what cannot be installed is left out, with all that needs it", async () => {
+	const w = world({ bad: "python3" });
+	assert.deepEqual(await w.go({ add: ["python", "web", "code"], remove: [] }), { left: ["python", "web"], failed: [] });
+	assert.deepEqual(w.record.features, ["code"]);
+});
+
+test("a cut change goes on with what is missing", async () => {
+	const change = { add: ["python", "code"], remove: [] }, w = world({ change, has: ["python"] });
+	await w.go(change);
+	assert.deepEqual(w.did, ["install gcc git", "try true"]);
+});
+
+test("a later visit skips a removal already recorded before the tab closed", async () => {
+	const change = { remove: ["web", "python"], add: [] };
+	const w = world({ has: ["python"], change });
+	await w.go(change);
+	assert.deepEqual(w.did, ["remove python3 git"]);
+	assert.deepEqual(w.record.features, []);
+	assert.equal(w.record.change, undefined);
+});
+
+test("keeping a program after a failed removal also keeps what it needs", async () => {
+	const w = world({ has: ["python", "web"], bad: "django" });
+	const result = await w.go({ remove: ["web", "python"], add: [] });
+	assert.ok(w.did.includes("remove django"));
+	assert.ok(!w.did.includes("remove python3 git"));
+	assert.deepEqual(w.record.features, ["python", "web"]);
+	assert.deepEqual(result.kept, ["web", "python"], "the result names what stayed installed");
+});
+
+test("a tab that has lost the machine cannot begin a program change", async () => {
+	const w = world();
+	w.stop.abort(new Error("the machine moved"));
+	await assert.rejects(w.go({ add: ["code"], remove: [] }), /the machine moved/);
+	assert.deepEqual(w.writes, []);
+	assert.deepEqual(w.did, []);
+});
+
+test("a full drive retries the record write without repeating the guest operation", async () => {
+	const w = world(), questions: unknown[] = [];
+	let full = true;
+	w.beforeWrite = (x) => {
+		if (full && x.features?.includes("code")) throw new CodedError("disk-full", "the record did not fit");
+	};
+	w.answer = (code, id) => {
+		questions.push([code, id]);
+		full = false;
+		return "again";
+	};
+	await w.go({ add: ["code"], remove: [] });
+	assert.deepEqual(questions, [["disk-full", null]]);
+	assert.deepEqual(w.did, ["install gcc git", "try true"]);
+	assert.deepEqual([w.record.features, w.record.change], [["code"], undefined]);
+});
+
+test("a kill during a program test resumes the test with the installed program", async () => {
+	const first = world();
+	first.beforeGuest = (op) => {
+		if (op === "try") first.stop.abort(new Error("power cut"));
+	};
+	await assert.rejects(first.go({ add: ["code"], remove: [] }), /power cut/);
+	assert.ok(first.record.change);
+	const next = world({ has: first.record.features, change: first.record.change });
+	await next.go(next.record.change!);
+	assert.deepEqual(next.did, ["try true"]);
+	assert.deepEqual([next.record.features, next.record.change], [["code"], undefined]);
+});
+
+test("removing a program keeps packages chosen separately in the setup file", async () => {
+	const w = world({ has: ["python"], packages: ["git"] });
+	await w.go({ add: ["code"].slice(0, 0), remove: ["python"] });
+	assert.deepEqual(w.did, ["remove python3"]);
+	assert.deepEqual(w.record.features, []);
+});
+
+test("the release dependencies determine removal order for any recorded feature order", () => {
+	assert.deepEqual(planChange(all, ["web", "python"], []), { add: [], remove: ["web", "python"] });
+});

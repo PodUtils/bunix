@@ -10,6 +10,7 @@ import { setImmediate as nextTurn } from "node:timers/promises";
 import { test } from "node:test";
 
 import { Estimate } from "../../src/setup/estimate.ts";
+import { SetupOps } from "../../src/setup/guest.ts";
 import { fit, PLAIN } from "../../src/setup/recipe.ts";
 import { Runner } from "../../src/setup/run.ts";
 import { newSetup } from "../../src/setup/state.ts";
@@ -141,4 +142,44 @@ test("F. Only own entries belong to a release", () => {
   const catalogue = { ...release, systems };
   assert.deepEqual(fit({ ...recipe, features: ["retired"] }, catalogue).features, []);
   assert.equal(fit({ ...recipe, system: "legacy" }, catalogue).system, "linux");
+});
+
+test("an image without manual exports without asking the guest", async () => {
+	const ops = new SetupOps(system.agent, () => assert.fail("unexpected guest operation"));
+	assert.equal(await ops.manual(), null);
+});
+
+test("manual reads the complete JSON line, including a large package list", async () => {
+	const packages = Array.from({ length: 1400 }, (_, i) => `program-${i}`);
+	const orders = [];
+	const ops = new SetupOps({ path: "/agent", limits: { manual: 30 } }, () => ({
+		async exec(order) {
+			orders.push(order);
+			return { exitCode: 0, stdout: JSON.stringify({ ok: true, packages }) + "\n", stderr: "" };
+		},
+	}));
+	assert.deepEqual(await ops.manual(), packages);
+	assert.equal(orders.length, 1);
+	assert.equal(orders[0].file, "/agent");
+	assert.deepEqual(orders[0].args, ["--limit", "30", "manual"]);
+});
+
+test("a bad manual answer cannot quietly become an empty or partial export", async () => {
+	for (const [exitCode, stdout] of [
+		[1, '{"ok":true,"packages":[]}'], [0, '{"ok":false}'], [0, '{"ok":true}'],
+		[0, '{"ok":true,"packages":["git",12]}'], [0, '{"ok":true,"packages":["-y"]}'],
+	]) {
+		const ops = new SetupOps({ path: "/agent", limits: { manual: 10 } }, () => ({
+			async exec() { return { exitCode, stdout, stderr: "" }; },
+		}));
+		await assert.rejects(ops.manual());
+	}
+});
+
+test("custom package and shell work have no time estimate until their last checkpoint", () => {
+	const r = newSetup({ ...recipe, packages: ["make"], commands: ["date"] });
+	const e = new Estimate(release, r.recipe, 1e6, 1);
+	assert.equal(e.left(r, 0), null);
+	assert.equal(e.left({ ...r, state: "commands", nextPackage: 1 }, 0), null);
+	assert.equal(typeof e.left({ ...r, state: "saving", nextPackage: 1, nextCommand: 1 }, 0), "number");
 });

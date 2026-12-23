@@ -1,23 +1,17 @@
 // SPDX-License-Identifier: 0BSD
-// A recipe: what a person chose in setup. A machine can be made from it again
-// at any time, also from another release. It has no secret. It can come from a
-// link or a file, so this is the one place that checks it.
+// A recipe records the choices for one Linux machine. Setup files from
+// outside the browser go through setup-file.ts before becoming recipes.
 
 import type { Release, System } from "../release.ts";
 import { closure } from "./catalog.ts";
 
 export interface Settings {
-	/** The name of the person, as typed. It can be empty. */
 	name: string;
-	/** A name of the user for this machine, for display. It can be empty: then the name says what the machine is (catalog.ts). */
 	title: string;
-	/** A language tag of the web, for example de-AT. */
 	language: string;
-	/** A keyboard layout with the names of XKB: de, or ch:fr. */
 	keyboard: string;
-	/** For example Europe/Berlin. */
 	zone: string;
-	/** Null: the usual size. */
+	/** Null selects the usual size. */
 	memoryMiB: number | null;
 	diskGiB: number | null;
 }
@@ -25,26 +19,25 @@ export interface Settings {
 export interface Recipe {
 	format: 1;
 	system: string;
-	/** Ids of features. "desktop" is one of them. */
 	features: string[];
 	settings: Settings;
+	/** Additional work that the user reviewed in a setup file. */
+	packages?: string[];
+	commands?: string[];
 }
 
 const plainLetters = (s: string): string => s.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replaceAll("ß", "ss").replaceAll("ø", "o").replaceAll("ł", "l").replaceAll("æ", "ae").replaceAll("đ", "d");
 
-/** The name of the machine for its own network, which a prompt shows: made from the name of the user for it. */
 export const hostName = (title: string): string => {
 	const h = plainLetters(title).replace(/[^a-z0-9]+/g, "-").replace(/^-+/, "").slice(0, 40).replace(/-+$/, "");
 	return /[a-z]/.test(h) ? h : "bunix";
 };
-/** No control character, no ":" and no ",": they end a field of the account file. */
 export const goodName = (s: string): boolean => s.length <= 64 && !/[\p{Cc}:,]/u.test(s);
 const goodId = (s: unknown): s is string => typeof s === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(s);
 const goodLanguage = (s: string): boolean => /^[a-z]{2,3}(-[A-Z][a-z]{3})?(-([A-Z]{2}|\d{3}))?$/.test(s);
 const goodKeyboard = (s: string): boolean => /^[a-z]{2,8}(:[a-z0-9_-]{1,32})?$/.test(s);
 const goodZone = (s: string): boolean => /^[A-Za-z][A-Za-z0-9_+-]*(\/[A-Za-z0-9_+-]+){0,2}$/.test(s);
 
-/** The usual recipe for a new user of this PC. */
 export function recommended(r: Release, settings: Settings, memoryGiB: number | null): Recipe {
 	const system = r.system, all = r.systems[system]!.features ?? {};
 	const small = memoryGiB !== null && memoryGiB < 4;
@@ -52,7 +45,6 @@ export function recommended(r: Release, settings: Settings, memoryGiB: number | 
 	return { format: 1, system, features: closure(all, features), settings };
 }
 
-/** Take away what this release does not offer. What is left can be installed. */
 export function fit(x: Recipe, r: Release): Recipe {
 	const system = Object.hasOwn(r.systems, x.system) ? x.system : r.system, all = r.systems[system]!.features ?? {};
 	return { ...x, system, features: closure(all, x.features.filter((id) => Object.hasOwn(all, id))) };
@@ -60,15 +52,19 @@ export function fit(x: Recipe, r: Release): Recipe {
 
 const within = (n: number | null, low: number, high: number): number | null => (typeof n === "number" && Number.isFinite(n) ? Math.min(high, Math.max(low, Math.round(n))) : null);
 
-/** Settings that name no person and no place. */
 export const PLAIN: Settings = { name: "", title: "", language: "en-US", keyboard: "us", zone: "Etc/UTC", memoryMiB: null, diskGiB: null };
 
-/**
- * Check a recipe from outside: from a link, a saved file, or the notes of the
- * page. Null: it is not one. It can only name things: whoever uses it calls
- * fit(), so that a name that the release does not have goes away. `usual`
- * has the settings for those that are missing or wrong.
- */
+/** Setting order in a JSON object has no meaning. Order in the work lists does. */
+export function sameRecipe(a: Recipe, b: Recipe | undefined): boolean {
+	const same = (x: string[], y: string[]) => x.length === y.length && x.every((v, i) => v === y[i]);
+	return !!b && a.format === b.format && a.system === b.system
+		&& (Object.keys(PLAIN) as (keyof Settings)[]).every((key) => a.settings[key] === b.settings?.[key])
+		&& Array.isArray(b.features) && same(a.features, b.features)
+		&& same(a.packages ?? [], b.packages ?? []) && same(a.commands ?? [], b.commands ?? []);
+}
+
+/** Recover ordinary wizard choices from a local draft. Extra packages and
+ * shell lines enter the wizard only through the setup-file review. */
 export function parseRecipe(from: unknown, usual: Settings = PLAIN): Recipe | null {
 	const x = from as Partial<Recipe> | null;
 	if (typeof x !== "object" || !x || x.format !== 1 || !goodId(x.system) || !Array.isArray(x.features) || x.features.length > 64 || !x.features.every(goodId)) return null;
@@ -83,7 +79,6 @@ export function parseRecipe(from: unknown, usual: Settings = PLAIN): Recipe | nu
 	};
 }
 
-/** The most memory of the PC that Linux may take: half of it. The kernel has addresses for less than 4 GiB. */
 export function memorySizes(p: System, desktop: boolean, memoryGiB: number | null): { usual: number; all: number[] } {
 	const usual = Math.max(p.memoryMiB, desktop ? p.desktop?.memoryMiB ?? 0 : 0), most = Math.max(usual, Math.min(3584, (memoryGiB ?? 8) * 512));
 	return { usual, all: [...new Set([usual, 512, 768, 1024, 1536, 2048, 3072])].filter((n) => n >= Math.min(usual, 512) && n <= most).sort((a, b) => a - b) };

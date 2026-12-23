@@ -11,19 +11,18 @@ import type { App } from "./main.ts";
 import { fillOff, fillOthers } from "./others.ts";
 import { part } from "./release.ts";
 import type { Session } from "./session.ts";
+import { exportSetup } from "./setup/export.ts";
 import { hasPickers } from "./storage.ts";
 import { getNote, setNote } from "./store.ts";
 import { ask, dialog, dropNotice, el, notice, show } from "./ui.ts";
 import { noRelayText, say, size, words } from "./words.ts";
 
-export type Do = "save" | "open" | "relay" | "memory" | "folders" | "copy" | "restart" | "install" | "erase" | "off";
+export type Do = "save" | "open" | "relay" | "memory" | "folders" | "copy" | "restart" | "install" | "erase" | "off" | "home" | "programs" | "recipe";
 
-/** The event of Chromium that lets the page offer the installation. */
 interface InstallPrompt extends Event {
 	prompt(): Promise<{ outcome: string }>;
 }
 
-/** Work of the guest while the page is hidden that is worth a notification. */
 const LONG_JOB_MS = 60_000;
 
 export function relayAddresses(text: string): string[] | null {
@@ -66,26 +65,28 @@ export class Menu {
 			part(r, p.image).title, session?.memoryMiB ?? p.memoryMiB, s ? size(s.dataBytes) : null,
 			record?.started?.kernel, !!session && this.app.offline.state.ready,
 		);
-		void this.#others("others");
+		const programs = document.querySelector<HTMLElement>("[data-do=programs]")!.closest("li")!;
+		programs.hidden = !this.app.programs.can;
+		el("recipe-choice").hidden = session?.state !== "running";
+		el("recipe-manual").hidden = Object.hasOwn(p.agent.limits, "manual");
 		dialog("d-more").showModal();
 	}
 
-	/** The other machines of this browser, also one whose setup has not ended. */
-	async #others(id: "others" | "off-others"): Promise<void> {
-		const { machines, record } = this.app, [all, cut] = await Promise.all([machines.list().catch(() => []), machines.unfinished().catch(() => [])]);
-		fillOthers(id, [...all, ...cut].filter((r) => r.id !== record?.id));
+	/** On the page of a Linux that is off: the other machines of this browser, also one whose setup has not ended. */
+	async #others(): Promise<void> {
+		const { machines, record } = this.app, { ready, cut } = await machines.both().catch(() => ({ ready: [], cut: [] }));
+		fillOthers("off-others", [...ready, ...cut].filter((r) => r.id !== record?.id));
 	}
 
 	async do(what: Do): Promise<void> {
 		await this.#try(what, this[`_${what}`]());
 	}
 
-	/** Say it when an order of the user did not work. */
 	async #try(what: string, work: Promise<void>): Promise<void> {
 		await work.catch((e) => {
 			const f = faultOf(e);
 			this.app.note(`${what}: ${f.code}: ${f.detail}`);
-			notice(what, `${words.didNotWork} ${f.code === "unknown" ? "" : say(f.code, navigator.onLine)}`);
+			notice(what, `${words.didNotWork} ${what === "recipe" ? f.detail : f.code === "unknown" ? "" : say(f.code, navigator.onLine)}`);
 		});
 	}
 
@@ -93,7 +94,7 @@ export class Menu {
 		el("off-text").textContent = text;
 		fillOff(this.app.record);
 		show("off");
-		void this.#others("off-others");
+		void this.#others();
 	}
 
 	async _off(): Promise<void> {
@@ -108,6 +109,19 @@ export class Menu {
 		const e = this.install;
 		this.setInstall(null);
 		await e?.prompt();
+	}
+
+	async _programs(): Promise<void> {
+		this.app.programs.open();
+	}
+
+	_recipe(): Promise<void> {
+		return exportSetup(this.app);
+	}
+
+	async _home(): Promise<void> {
+		await this.app.session?.sleep();
+		location.assign("?home");
 	}
 
 	_save(): Promise<void> {
@@ -129,7 +143,6 @@ export class Menu {
 		dropNotice();
 		app.steps.begin(words.erased, "unknown");
 		try {
-			// The lock stays until the files are gone, also when another tab asks for it now.
 			await (app.busy = (async () => {
 				await last;
 				if (!await claim.alone(() => app.removeMachine(id, { broken: !app.record }))) throw new CodedError("disk-in-use", "another tab has the files of the machine open");
@@ -142,7 +155,6 @@ export class Menu {
 		app.broken = null;
 		claim.release();
 		if (app.claim !== claim) return;
-		// Another Linux of this browser, or setup. The address can still name the one that is gone.
 		location.assign(app.page);
 	}
 
@@ -180,7 +192,6 @@ export class Menu {
 		this.app.storageUi.folders();
 	}
 
-	/** Listen to the disk of a machine, and to its work while the page is hidden. */
 	watch(s: Session): void {
 		this.#disk?.close();
 		const disk = this.#disk = new DiskControl(diskRef(s.record.id));
@@ -211,7 +222,6 @@ export class Menu {
 		});
 	}
 
-	/** Only after Linux worked in the background: then the permission has a use, and the user sees which. */
 	#askNotify(): void {
 		const asked = getNote("asked");
 		if (typeof Notification !== "function" || Notification.permission !== "default" || asked.notify) return;

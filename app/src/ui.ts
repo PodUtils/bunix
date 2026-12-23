@@ -6,7 +6,7 @@ import type { Problem } from "./checks.ts";
 import type { Step } from "./session.ts";
 import { size, words } from "./words.ts";
 
-export type View = "wait" | "setup" | "steps" | "problem" | "other" | "off" | "machine";
+export type View = "wait" | "setup" | "steps" | "problem" | "other" | "off" | "machine" | "home";
 
 export const el = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
 

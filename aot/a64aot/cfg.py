@@ -45,6 +45,8 @@ class Image:
         self.elf = elf
         self.cache = {}
         self.funcs = {}
+        self.hot = None         # with a profile: the words that ran
+        self.used = None        # and the entries that kwemu used
         self._starts()
 
     def insn(self, pc):
@@ -118,6 +120,32 @@ class Image:
         f = self.funcs[self.keys[i]]
         return f if f.start <= pc < f.end else None
 
+    def select(self, prof):
+        """The functions that ran."""
+        ran = prof.pcs(self.elf, "blocks") or set()
+        self.used = prof.pcs(self.elf, "entries")
+        self.hot = set()
+        for pc in ran:
+            while pc not in self.hot and self.elf.is_exec(pc):
+                self.hot.add(pc)
+                if self.insn(pc).op in ENDS or not pc + 4 & 4095:
+                    break
+                pc += 4
+        out = {}
+        for pc in sorted(ran):
+            f = self.owner(pc)
+            if f:
+                out.setdefault(f.start, (f, []))[1].append(pc)
+        # A block that no other block of the function reaches needs an entry.
+        for f, pcs in out.values():
+            while True:
+                find_blocks(self, f)
+                miss = [p for p in pcs if not any(b.pc <= p < b.end for b in f.blocks.values())]
+                if not miss:
+                    break
+                f.want.add(miss[0])
+        return [f for f, _ in out.values()]
+
     def analyze(self, funcs):
         """Find the blocks of funcs. A jump into the middle of a function
         gives that function one more entry."""
@@ -146,7 +174,7 @@ def find_blocks(img, f):
     f.tables = {}
 
     def inside(t):
-        return f.start <= t < f.end
+        return f.start <= t < f.end and (img.hot is None or t in img.hot or t == f.start)
     while todo:
         pc = todo.pop()
         while inside(pc) and pc not in seen:

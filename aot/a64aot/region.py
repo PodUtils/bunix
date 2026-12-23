@@ -187,12 +187,14 @@ def debt(f, pc, polls):
     return cost[pc]
 
 
-def split(f):
-    """The regions of f; the main one is the first."""
+def split(f, used=None):
+    """The regions of f; the main one is the first. used: the entries that
+    kwemu needed in a profile run."""
     nest = Nest(f)
     polls = {l.head for l in nest.loops if nest.quiet(l)}
     rets = {b.ret for b in f.blocks.values() if b.ret in f.blocks}
-    want = [f.start] + sorted((f.want | polls | rets) & f.blocks.keys() - {f.start})
+    want = f.want | polls | (rets if used is None else used | {p for p in rets if not nest.place(p)})
+    want = [f.start] + sorted(want & f.blocks.keys() - {f.start})
     polls |= f.want
     polls |= {p for p in rets if debt(f, p, polls) > DEBT}
     regions, todo = {None: Region(f, None)}, []

@@ -16,10 +16,10 @@ test("what a machine or the page needs stays, and only the rest goes", async () 
 		await c.release(r.name);
 		for (const [d, p] of Object.entries(r.release.parts)) if (p.role !== "image") await c.keep({ ...p, digest: d });
 	}
-	const store = await root.getDirectoryHandle("c", { create: true });
+	const store = await root.getDirectoryHandle("images", { create: true });
 	for (const d of [old.release.systems.test!.image, "f".repeat(64)]) await store.getDirectoryHandle(d, { create: true });
 	const needed = new Set([now.name, ...Object.keys(now.release.parts)]), gone = await c.collect(async () => needed);
-	assert.deepEqual(gone.sort(), [old.name, old.release.systems.test!.kernel, "f".repeat(64)].sort());
+	assert.deepEqual(gone!.sort(), [old.name, old.release.systems.test!.kernel, "f".repeat(64)].sort());
 	// Both packs of the build are still here (the old page kept only the last one).
 	for (const d of now.release.systems.test!.packs) assert.ok(await c.has(part(now.release, d)));
 	assert.deepEqual([...store.dirs.keys()], [now.release.systems.test!.image]);
@@ -87,7 +87,7 @@ test("a clean-up removes nothing while an import looks for its parts", async () 
 	const r = await release(), c = content(r.files), p = part(r.release, r.release.systems.test!.kernel);
 	await c.keep(p);
 	await c.hold(async () => {
-		assert.deepEqual(await c.collect(async () => new Set()), []);
+		assert.equal(await c.collect(async () => new Set()), null);
 		assert.ok(await c.has(p));
 	});
 	assert.deepEqual(await c.collect(async () => new Set()), [p.digest]);
@@ -101,4 +101,12 @@ test("a mirror that never answers does not hold up a start", { timeout: 40_000 }
 	await settle();
 	t.mock.timers.tick(20_000);
 	assert.equal((await got).title, "kernel 1");
+});
+
+test("when the site has a fault for one part, the spare place has it", async () => {
+	const r = await release(), p = part(r.release, r.release.systems.test!.kernel), files = new Map([...r.files].map(([k, b]) => [`r/${k}`, b])), sent: string[] = [];
+	const c = new Content({ page: PAGE, spare: ["r/"], fetch: site(files, sent), caches: new MemCaches(), root: asRoot(new MemDir()) });
+	await c.keep(p);
+	assert.ok(await c.has(p));
+	assert.deepEqual(sent.map((u) => new URL(u).pathname), [`/c/${p.digest}/unkernel.wasm`, `/r/c/${p.digest}/unkernel.wasm`]);
 });

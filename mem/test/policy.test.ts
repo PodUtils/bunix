@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { GuestAgent } from "../src/agent.ts";
-import { GuestLink, HostLink } from "../src/netlink.ts";
+import { GuestLink, HostLink, wakes } from "../src/netlink.ts";
 import { decide, DEFAULT_POLICY, type PolicyInput } from "../src/policy.ts";
 
 const MiB = 1048576, T = 1e9;
@@ -88,4 +88,26 @@ test("the program of the guest: each question gets its own answer", async () => 
 	await assert.rejects(agent.ask("x"), { code: "guest-refused" });
 	assert.deepEqual(await agent.mem(), m, "it goes on after a refusal");
 	await assert.rejects(agent.ask("end"), { code: "guest-silent" });
+});
+
+test("only a frame that brings something wakes a parked guest", () => {
+	const tcp = (flags: number, data: number, pad = 0) => {
+		const f = new Uint8Array(54 + data + pad), dv = new DataView(f.buffer);
+		dv.setUint16(12, 0x0800);
+		f[14] = 0x45;
+		dv.setUint16(16, 40 + data);
+		f[23] = 6;
+		f[46] = 5 << 4;
+		f[47] = flags;
+		return f;
+	};
+	const udp = tcp(0, 8), arp = new Uint8Array(42), v6 = new Uint8Array(74);
+	udp[23] = 17;
+	arp[12] = 8;
+	arp[13] = 6;
+	v6[12] = 0x86;
+	v6[13] = 0xdd;
+	assert.deepEqual([tcp(0x18, 100), tcp(0x10, 1), tcp(2, 0), tcp(0x12, 0), udp, v6].map(wakes), [true, true, true, true, true, true]);
+	// An acknowledgement (also one with the padding of a short frame), the end of a connection, a reset, ARP.
+	assert.deepEqual([tcp(0x10, 0), tcp(0x10, 0, 6), tcp(0x11, 0), tcp(4, 0), arp].map(wakes), [false, false, false, false, false]);
 });

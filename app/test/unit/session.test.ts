@@ -1,109 +1,10 @@
 // SPDX-License-Identifier: 0BSD
-// The controller of a machine without a browser: the host, the storage and
-// the machine are stand-ins.
+// The controller of a machine without a browser: starts, new releases, and the end.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CodedError, type Code } from "../../../mem/src/codes.ts";
-import type { Machine, MachineOptions } from "../../../mem/src/machine.ts";
-import { Content } from "../../src/content.ts";
-import { Machines, type MachineRecord } from "../../src/machines.ts";
-import type { Release } from "../../src/release.ts";
-import { PROVE, Session, type SessionOptions } from "../../src/session.ts";
-import { asRoot, FakeHost, MemCaches, MemDir, release, settle, site, wasm } from "./fakes.ts";
-
-type How = "resumed" | "booted" | "source";
-
-/** A machine that does what the test says. */
-class FakeMachine extends EventTarget {
-	readonly o: MachineOptions;
-	report: { how: How } | null = null;
-	state = "running";
-	stats = { peakUsed: 100e6, needed: 100e6, sessions: 0, fresh: false, quietSince: 0 };
-	ready: Promise<void> = Promise.resolve();
-	readonly ran: string[] = [];
-	readonly did: string[] = [];
-	packs: unknown[] = [];
-	/** Operations of the guest that report a fault, or no answer. */
-	bad: Record<string, "fault" | "silent" | "never"> = {};
-	fail: Record<string, Code> = {};
-	constructor(o: MachineOptions) {
-		super();
-		this.o = o;
-	}
-	async exec(p: { args?: string[] }) {
-		const op = p.args!.at(-1)!, bad = this.bad[op];
-		this.ran.push(p.args!.slice(2).join(" "));
-		if (bad === "never") await new Promise(() => {});
-		return { stdout: bad === "silent" ? "" : JSON.stringify({ op, ok: !bad, ms: 1, faults: bad ? [{ step: "x", code: "exit", exit: 1 }] : [], cpus: 1, kernel: "7.3" }), stderr: "", exitCode: 0 };
-	}
-	slow: Promise<void> = Promise.resolve();
-	async #do(what: string, state?: string) {
-		await this.slow;
-		this.did.push(what);
-		if (what === "compact" || what === "freeze") this.stats.fresh = true;
-		if (this.fail[what]) throw new CodedError(this.fail[what], what);
-		if (state) this.state = state;
-		return { bytes: 1, freeze: { bytes: 1 } };
-	}
-	compact = () => this.#do("compact");
-	freeze = () => this.#do("freeze", "frozen");
-	resume = () => this.#do("resume", "running");
-	suspend = () => this.#do("suspend", "suspended");
-	refresh = async () => this.stats;
-	sync = async () => {};
-	ask = async (op: string) => void this.did.push(op);
-	fetchRest = async () => void this.did.push("fetch-rest");
-	addPacks = (m: unknown[]) => void this.packs.push(...m);
-	resize() {}
-	write = (d: string) => void this.did.push(`write ${d}`);
-	close = () => void this.did.push("close");
-	end(kind: string, code: number) {
-		this.dispatchEvent(new CustomEvent("exit", { detail: { kind, code, reason: "test" } }));
-	}
-}
-
-interface World {
-	host: FakeHost;
-	machines: Machines;
-	made: FakeMachine[];
-	events: string[];
-	s: Session;
-	one: Awaited<ReturnType<typeof release>>;
-	record(): Promise<MachineRecord>;
-	/** Wait until machine number `n` runs, or the session has this state. */
-	at(n: number, state?: string): Promise<void>;
-}
-
-async function world(o: { how?: How[]; newest?: Release; setup?: (m: FakeMachine, n: number) => void; words?: Parameters<typeof release>[0]; fetch?: (f: typeof fetch) => typeof fetch; fresh?: boolean; session?: Partial<SessionOptions> } = {}): Promise<World> {
-	const one = await release(o.words), files = new Map(one.files);
-	if (o.newest) for (const [d, p] of Object.entries(o.newest.parts)) if (p.role === "kernel") files.set(`c/${d}/${p.files[0]}`, wasm(o.newest.title));
-	const host = new FakeHost(), root = new MemDir(), machines = new Machines(asRoot(root), () => host.now()), get = site(files);
-	const content = new Content({ page: new URL("http://site/"), fetch: o.fetch?.(get) ?? get, caches: new MemCaches(), root: asRoot(root) });
-	let record = await machines.create({ release: one.release, system: "test" });
-	if (!o.fresh) record = await machines.proven(record, false, null);
-	const made: FakeMachine[] = [], events: string[] = [];
-	const s = new Session({
-		host, machines, content, record, release: one.release, newest: o.newest ?? null, fresh: !!o.fresh, config: {}, page: new URL("http://site/"), base: "http://site/p/", relay: [],
-		open: async (x) => {
-			const m = new FakeMachine(x);
-			made.push(m);
-			o.setup?.(m, made.length);
-			x.onCreate?.(m as unknown as Machine);
-			await new Promise((r) => setTimeout(r, 1));
-			if (m.fail.open) throw new CodedError(m.fail.open, "open");
-			m.report = { how: o.how?.[made.length - 1] ?? "booted" };
-			return m as unknown as Machine;
-		}, ...o.session,
-	});
-	for (const t of ["state", "step", "off", "went-back", "fail", "proven"]) s.addEventListener(t, (e) => {
-		const d = (e as CustomEvent).detail as { code?: string; release?: string } | string;
-		events.push(`${t} ${typeof d === "string" ? d : d?.code ?? d?.release?.slice(0, 4) ?? ""}`);
-	});
-	return { host, machines, made, events, s, one, record: async () => (await machines.get(record.id))!, async at(n, state = "running") {
-		for (const end = performance.now() + 5000; (made.length !== n || s.state !== state) && performance.now() < end;) await settle(5);
-		await settle();
-	} };
-}
+import { PROVE } from "../../src/session.ts";
+import { release, settle } from "./fakes.ts";
+import { FakeMachine, nameOn, world } from "./session-world.ts";
 
 test("a pack that never arrives does not hold up the start, and one that does comes to the running machine", async () => {
 	let give: () => void = () => {};
@@ -130,7 +31,7 @@ test("a pack for another kernel is not even fetched", async () => {
 });
 
 test("a new kernel comes only at a clean end, and stays when the guest has answered", async () => {
-	const { release: next, name } = await release({ kernel: "kernel 2" }), w = await world({ newest: next });
+	const { release: next } = await release({ kernel: "kernel 2" }), w = await world({ newest: next }), name = await nameOn(next, w);
 	await w.s.start();
 	await settle();
 	assert.equal((await w.record()).release, w.one.name, "the start uses the release of the machine");
@@ -153,7 +54,7 @@ for (const [what, setup, code] of [
 	["ends with a fault", (m) => { m.ready = new Promise(() => {}); setTimeout(() => m.end("panic", 1), 5); }, "guest-fault"],
 	["ends during its start", (m) => queueMicrotask(() => m.end("panic", 1)), "guest-fault"],
 ] as [string, (m: FakeMachine) => void, string][]) test(`a new kernel that ${what} goes away, and is not tried again`, async () => {
-	const { release: next, name } = await release({ kernel: "kernel 2" }), w = await world({ newest: next, setup: (m, n) => { if (n === 2) setup(m); } });
+	const { release: next } = await release({ kernel: "kernel 2" }), w = await world({ newest: next, setup: (m, n) => { if (n === 2) setup(m); } }), name = await nameOn(next, w);
 	await w.s.start();
 	await settle();
 	w.made[0]!.end("halt", 2);
@@ -199,42 +100,6 @@ test("a copy of the golden machine is used only when it has its own identity", a
 	assert.equal((await w.record()).state, "making", "and it is no machine");
 });
 
-test("a guest that is not ready for a save is not saved, and runs on", async () => {
-	const w = await world({ setup: (m) => { m.bad.checkpoint = m.bad.suspend = "fault"; } }), m = () => w.made[0]!;
-	await w.s.start();
-	await settle();
-	await assert.rejects(w.s.keep(), { code: "guest-refused" });
-	await assert.rejects(w.s.sleep(), { code: "guest-refused" });
-	assert.equal(w.s.state, "running");
-	assert.ok(!m().did.some((x) => ["compact", "freeze", "suspend"].includes(x)));
-	assert.ok(!m().ran.some((x) => x.endsWith("resume")), "the guest has undone it by itself");
-});
-
-test("a save that fails after the guest was ready is undone in the guest", async () => {
-	const w = await world({ setup: (m) => (m.fail.suspend = "task-stopped") });
-	await w.s.start();
-	await settle();
-	await assert.rejects(w.s.sleep(), { code: "task-stopped" });
-	assert.deepEqual([w.s.state, w.made[0]!.ran.at(-1)], ["running", "--same-network resume"]);
-});
-
-test("a hidden and quiet machine sleeps, and wakes when somebody looks", async () => {
-	const w = await world({ session: { times: { sleepAfter: 60_000 } } });
-	await w.s.start();
-	await settle();
-	w.made[0]!.stats.quietSince = w.host.now();
-	w.made[0]!.stats.fresh = true;
-	await w.host.pass(200_000);
-	assert.equal(w.s.state, "running", "it is visible");
-	w.host.show(false);
-	await w.host.pass(70_000);
-	assert.equal(w.s.state, "asleep");
-	w.host.show(true);
-	await settle();
-	assert.equal(w.s.state, "running");
-	assert.equal(w.made[0]!.ran.at(-1), "--same-network resume");
-});
-
 test("a restart of the page starts again, a power off does not", async () => {
 	const w = await world();
 	await w.s.start();
@@ -249,94 +114,6 @@ test("a restart of the page starts again, a power off does not", async () => {
 	w.made[1]!.end("halt", 0);
 	await w.at(2, "off");
 	assert.deepEqual([w.made.length, w.s.state], [2, "off"]);
-});
-
-test("the tab is asked for the machine in the middle of a save", async () => {
-	const w = await world();
-	await w.s.start();
-	await settle();
-	const m = w.made[0]!;
-	let go: () => void = () => {};
-	m.slow = new Promise((r) => (go = r));
-	const sleep = w.s.sleep(), leave = w.s.leave();
-	await settle();
-	assert.ok(!m.did.includes("close"), "it waits for the save");
-	go();
-	await Promise.all([sleep, leave]);
-	assert.deepEqual(m.did.slice(-2), ["suspend", "close"]);
-	assert.equal(w.s.state, "gone");
-});
-
-test("a machine that cannot be saved for another tab stays and runs on, until the user allows the loss", async () => {
-	for (const setup of [(m: FakeMachine) => void (m.bad.suspend = "fault"), (m: FakeMachine) => void (m.fail.suspend = "disk-full")]) {
-		const w = await world({ setup: (m) => { setup(m); m.sync = async () => { throw new CodedError("state", "off"); }; } });
-		await w.s.start();
-		await settle();
-		const m = w.made[0]!;
-		await assert.rejects(w.s.leave());
-		await settle();
-		assert.deepEqual([w.s.state, w.s.machine === (m as unknown as Machine), m.did.includes("close")], ["running", true, false]);
-		// It is a machine as before: it can be saved, and it wakes.
-		m.bad = {};
-		m.fail = {};
-		await w.s.sleep();
-		w.s.write("x");
-		await settle();
-		assert.equal(w.s.state, "running");
-		m.fail.suspend = "disk-full";
-		await w.s.leave(true);
-		assert.deepEqual([m.did.at(-1), w.s.state], ["close", "gone"]);
-	}
-});
-
-test("a key during a hand-over does not wake the saved machine", async () => {
-	const w = await world();
-	await w.s.start();
-	await settle();
-	const m = w.made[0]!;
-	let go: () => void = () => {};
-	m.slow = new Promise((r) => (go = r));
-	const leave = w.s.leave();
-	await settle();
-	w.s.write("x");
-	go();
-	await leave;
-	await settle();
-	assert.deepEqual(m.did.slice(-2), ["suspend", "close"]);
-});
-
-test("a guest that ends in the middle of an operation does not block the next ones", async () => {
-	const w = await world({ setup: (m, n) => { if (n === 1) m.bad.checkpoint = "never"; } });
-	await w.s.start();
-	await settle();
-	const keep = assert.rejects(w.s.keep(), { code: "state" });
-	await settle();
-	w.made[0]!.end("panic", 1);
-	await keep;
-	await w.at(2);
-	await w.s.leave();
-	assert.deepEqual([w.made[1]!.did.slice(-2), w.s.state], [["suspend", "close"], "gone"]);
-});
-
-test("the guest does one operation at a time: a power off waits for the end of the last one", async () => {
-	const w = await world({ how: ["resumed"] }), m = () => w.made[0]!;
-	let go: () => void = () => {}, running = 0, most = 0;
-	await w.s.start();
-	const exec = m().exec.bind(m());
-	m().exec = async (p) => {
-		most = Math.max(most, ++running);
-		if (p.args!.at(-1) === "checkpoint") await new Promise<void>((r) => (go = r));
-		return exec(p).finally(() => running--);
-	};
-	await settle();
-	const keep = w.s.keep();
-	await settle();
-	const off = w.s.powerOff();
-	await settle();
-	assert.notEqual(m().ran.at(-1), "stop");
-	go();
-	await Promise.all([keep, off]);
-	assert.deepEqual([m().ran.at(-1), most], ["stop", 1]);
 });
 
 test("a new release that waited while the machine was erased or moved is not written any more", async () => {
@@ -392,22 +169,6 @@ test("the session ends while the kernel is on its way: no machine starts", async
 	assert.deepEqual([w.made.length, w.s.state], [0, "gone"]);
 });
 
-test("what is only in the memory of the guest is saved too", async () => {
-	const w = await world();
-	await w.s.start();
-	await settle();
-	const m = w.made[0]!;
-	m.stats.quietSince = w.host.now();
-	await w.host.pass(30_000);
-	assert.deepEqual(m.did.filter((x) => x === "compact" || x === "freeze"), ["compact"]);
-	// The disks are as they were, but the user has typed in an editor.
-	m.stats.fresh = false;
-	w.s.write("a line");
-	m.stats.quietSince = w.host.now();
-	await w.host.pass(30_000);
-	assert.deepEqual(m.did.filter((x) => x === "compact" || x === "freeze"), ["compact", "freeze"]);
-});
-
 test("after the end nothing starts again: in a clean stop, in the first start, and in the way back from a new kernel", async () => {
 	// The user turned Linux off or restarted it, and another tab took the machine at the same moment.
 	const { release: next } = await release({ kernel: "kernel 2" }), w = await world({ newest: next });
@@ -439,17 +200,26 @@ test("after the end nothing starts again: in a clean stop, in the first start, a
 	assert.deepEqual([b.made.length, b.s.state], [2, "gone"]);
 });
 
-test("a hidden page writes the disk only when the last save is not good", async () => {
-	const w = await world(), synced: number[] = [];
+test("the rest of the image does not arrive after a trial: the machine runs on", async () => {
+	const { release: newest } = await release({ kernel: "kernel 2" }), w = await world({ newest, setup: (m) => (m.fail["fetch-rest"] = "content-missing") });
 	await w.s.start();
+	await w.at(1);
+	w.made[0]!.end("halt", 2);
+	await w.at(2);
 	await settle();
-	const m = w.made[0]! as FakeMachine & { sync: () => Promise<void> };
-	m.sync = async () => void synced.push(1);
-	Object.assign(m.stats, { saved: true });
-	w.host.show(false);
-	assert.equal(synced.length, 0);
-	w.host.show(true);
-	Object.assign(m.stats, { saved: false });
-	w.host.show(false);
-	assert.equal(synced.length, 1);
+	assert.ok(w.made[1]!.did.includes("fetch-rest"));
+	assert.equal(w.s.state, "running");
+	assert.equal(w.made.length, 2);
+	assert.ok(!w.events.some((e) => e.startsWith("went-back") || e.startsWith("fail")), w.events.join());
+	assert.equal((await w.record()).previous, null);
+});
+
+test("a trial fails and the old release is gone: one fault, and no start without an end", async () => {
+	const { release: newest } = await release({ kernel: "kernel 2" }), w = await world({ newest, setup: (m, n) => { if (n > 1) m.fail.open = "guest-fault"; } });
+	w.machines.goBack = async (r) => r;
+	await w.s.start();
+	await w.at(1);
+	w.made[0]!.end("halt", 2);
+	await w.at(2, "failed");
+	assert.deepEqual([w.made.length, w.events.filter((e) => e.startsWith("fail")), w.events.some((e) => e.startsWith("went-back"))], [2, ["fail guest-fault"], false]);
 });

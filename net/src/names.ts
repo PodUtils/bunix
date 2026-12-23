@@ -90,6 +90,8 @@ export class Names {
 		let answer: Answer;
 		try {
 			answer = await this.#transport.resolve(key, 4);
+			// A real address that looks like a stand-in would mean what that one stands for.
+			answer = { ttl: answer.ttl, addresses: answer.addresses.map((a) => (/^198\.1[89]\./.test(a) ? this.#standIn(a) : a)) };
 			if (!answer.addresses.length) {
 				const six = await this.#transport.resolve(key, 6);
 				answer = { addresses: six.addresses.map((a) => this.#standIn(a)), ttl: six.ttl };

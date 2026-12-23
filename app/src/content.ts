@@ -15,8 +15,10 @@ export const CACHE = "bunix-parts";
 /** An import holds it with others, and a clean-up alone: so nothing goes between the look for a part and its use. */
 const LOCK = "bunix-content";
 export const BUCKET = "web-disk";
+/** Not c/: that one belongs to the first public versions of the page, whose clean-up removes what it does not know (versions.ts). */
+const IMAGES = "images";
 /** The chunk stores of the images, in the bucket: under the hash of the list of the chunks (Part.tree). */
-export const imageDir = (tree: Digest): string => `c/${tree}`;
+export const imageDir = (tree: Digest): string => `${IMAGES}/${tree}`;
 /** The directory of the kept chunks of an image. */
 export const placeOf = (p: Named): string => imageDir(p.tree ?? p.digest);
 
@@ -25,14 +27,54 @@ export interface ContentOptions {
 	page: URL;
 	/** Other places, asked first. */
 	mirrors?: string[];
+	/** Other places, asked after the site. */
+	spare?: string[];
 	fetch?: typeof fetch;
 	caches?: Pick<CacheStorage, "open">;
 	/** The root of the storage bucket. */
 	root?: () => Promise<FileSystemDirectoryHandle>;
 }
 
-/** The time for the first byte of an answer. */
+/** The longest time without a byte. */
 const ANSWER_MS = 20_000;
+
+/** An answer, and the way to end it. */
+interface Answer {
+	r: Response;
+	stop: AbortController;
+}
+
+async function inTime<T>(p: Promise<T>, stop: AbortController): Promise<T> {
+	let late: ReturnType<typeof setTimeout>;
+	const silent = new Promise<never>((_, no) => {
+		late = setTimeout(() => {
+			const e = new CodedError("content-offline", `no byte in ${ANSWER_MS} ms`);
+			no(e);
+			stop.abort(e);
+		}, ANSWER_MS);
+	});
+	return Promise.race([p, silent]).finally(() => clearTimeout(late));
+}
+
+/** All bytes of an answer. */
+async function bodyOf({ r, stop }: Answer): Promise<ArrayBuffer> {
+	const parts: Uint8Array<ArrayBuffer>[] = [], from = r.body?.getReader();
+	let size = 0;
+	for (;;) {
+		const { value, done } = from ? await inTime(from.read(), stop) : { value: undefined, done: true };
+		if (done) break;
+		parts.push(value!);
+		size += value!.length;
+	}
+	const all = new Uint8Array(size);
+	let at = 0;
+	for (const p of parts) {
+		all.set(p, at);
+		at += p.length;
+	}
+	return all.buffer;
+}
+
 
 const digestIn = (url: string): Digest | null => /\/c\/([0-9a-f]{64})\/[^/]+$/.exec(url)?.[1] ?? null;
 
@@ -45,7 +87,8 @@ export class Content {
 
 	constructor(o: ContentOptions) {
 		this.page = o.page;
-		this.places = [...(o.mirrors ?? []).map((m) => new URL(m, o.page).href.replace(/\/*$/, "/")), o.page.href];
+		const place = (m: string) => new URL(m, o.page).href.replace(/\/*$/, "/");
+		this.places = [...(o.mirrors ?? []).map(place), o.page.href, ...(o.spare ?? []).map(place)];
 		this.#fetch = o.fetch ?? ((...a) => fetch(...a));
 		this.#caches = o.caches ?? caches;
 		this.#root = o.root ?? (async () => await storageRoot(BUCKET) as unknown as FileSystemDirectoryHandle);
@@ -65,26 +108,27 @@ export class Content {
 
 	/** A file at the top of the site. Mirrors do not have it: only the site says what it publishes. */
 	async top<T>(name: string): Promise<T> {
-		const r = await this.#ask(new URL(name, this.page), { cache: "no-cache" });
-		if (!r.ok) throw new CodedError("content-missing", `${name}: HTTP ${r.status}`);
-		return await r.json() as T;
+		const a = await this.#ask(new URL(name, this.page), { cache: "no-cache" });
+		if (!a.r.ok) throw new CodedError("content-missing", `${name}: HTTP ${a.r.status}`);
+		return JSON.parse(new TextDecoder().decode(await bodyOf(a))) as T;
 	}
 
-	/** A place that does not begin to answer is as one that is not there. */
-	async #ask(url: URL, init?: RequestInit): Promise<Response> {
-		const stop = new AbortController(), late = setTimeout(() => stop.abort(new CodedError("content-offline", `no answer from ${url.host}`)), ANSWER_MS);
-		try {
-			return await this.#fetch(url, { ...init, signal: stop.signal });
-		} finally {
-			clearTimeout(late);
-		}
+	/** Ask for a file. A place that sends nothing for some time, before or in its answer, is as one that is not there. */
+	async #ask(url: URL, init?: RequestInit): Promise<Answer> {
+		const stop = new AbortController();
+		return { stop, r: await inTime(this.#fetch(url, { ...init, signal: stop.signal }), stop) };
+	}
+
+	/** Whether the site has this address now. */
+	async there(path: string): Promise<boolean> {
+		return this.#ask(new URL(path, this.page), { method: "HEAD", cache: "no-store" }).then(({ r }) => r.ok, () => false);
 	}
 
 	/** A file from one place. Its bytes are not checked here. */
-	async #get(place: string, d: Digest, file: string, init?: RequestInit): Promise<Response> {
-		const path = contentPath(d, file), r = await this.#ask(new URL(path, place), init);
+	async #get(place: string, d: Digest, file: string, init?: RequestInit): Promise<Answer> {
+		const path = contentPath(d, file), a = await this.#ask(new URL(path, place), init), { r } = a;
 		// Some hosts give a page of text for a file that is not there.
-		if (r.ok && !/^text\/html/.test(r.headers.get("content-type") ?? "")) return r;
+		if (r.ok && !/^text\/html/.test(r.headers.get("content-type") ?? "")) return a;
 		void r.body?.cancel().catch(() => {});
 		throw new CodedError("content-missing", `${path}: HTTP ${r.status}`);
 	}
@@ -118,13 +162,12 @@ export class Content {
 	async release(d: Digest): Promise<Release> {
 		const have = await this.kept(d, "release.json");
 		if (have) return parseRelease(await have.text());
-		const text = await this.#from(async (place, init) => {
-			const b = await (await this.#get(place, d, "release.json", init)).arrayBuffer();
+		const b = await this.#from(async (place, init) => {
+			const b = await bodyOf(await this.#get(place, d, "release.json", init));
 			if (await digestOf(b) !== d) throw new CodedError("content-damaged", `release ${d}`);
-			return new TextDecoder().decode(b);
-		});
-		const r = parseRelease(text);
-		await this.#keep(d, "release.json", text, "application/json").catch(() => {});
+			return b;
+		}), r = parseRelease(new TextDecoder().decode(b));
+		await this.#keep(d, "release.json", b, "application/json").catch(() => {});
 		return r;
 	}
 
@@ -141,12 +184,13 @@ export class Content {
 		} catch (e) {
 			const r = await this.kept(p.digest, file);
 			if (!r) throw e;
-			return this.#checked(p, r);
+			return this.#checked(p, { r, stop: new AbortController() });
 		}
 	}
 
-	async #checked(p: Named, r: Response): Promise<WebAssembly.Module> {
-		const copy = r.clone().arrayBuffer(), typed = /^application\/wasm\b/.test(r.headers.get("content-type") ?? "");
+	async #checked(p: Named, { r, stop }: Answer): Promise<WebAssembly.Module> {
+		// V8 keeps compiled code only for a stream of the network.
+		const typed = /^application\/wasm\b/.test(r.headers.get("content-type") ?? ""), copy = bodyOf({ r: typed ? r.clone() : r, stop });
 		const module = typed ? WebAssembly.compileStreaming(r) : copy.then((b) => WebAssembly.compile(b));
 		module.catch(() => {});
 		if (await digestOf(await copy) !== p.digest) throw new CodedError("content-damaged", `${p.role} ${p.digest}`);
@@ -183,7 +227,7 @@ export class Content {
 	#load(p: Named): Promise<[string, ArrayBuffer][]> {
 		return this.#from(async (place, init) => {
 			const files: [string, ArrayBuffer][] = [];
-			for (const f of p.files) files.push([f, await (await this.#get(place, p.digest, f, { cache: "force-cache", ...init })).arrayBuffer()]);
+			for (const f of p.files) files.push([f, await bodyOf(await this.#get(place, p.digest, f, { cache: "force-cache", ...init }))]);
 			if (await partDigest(files) !== p.digest) throw new CodedError("content-damaged", `${p.role} ${p.digest}`);
 			return files;
 		});
@@ -201,10 +245,11 @@ export class Content {
 	/**
 	 * Remove each copy that nobody names. `names` gives the names of all
 	 * releases and parts of all machines and of the page. It is asked when no
-	 * other tab can take a part into use; while one does, nothing is removed.
+	 * other tab can take a part into use; while one does, nothing is
+	 * removed, and the result is null.
 	 */
-	async collect(names: () => Promise<ReadonlySet<Digest>>): Promise<Digest[]> {
-		return await navigator.locks.request(LOCK, { ifAvailable: true }, async (l) => (l ? this.#collect(await names()) : []));
+	async collect(names: () => Promise<ReadonlySet<Digest>>): Promise<Digest[] | null> {
+		return await navigator.locks.request(LOCK, { ifAvailable: true }, async (l) => (l ? this.#collect(await names()) : null));
 	}
 
 	async #collect(needed: ReadonlySet<Digest>): Promise<Digest[]> {
@@ -215,7 +260,7 @@ export class Content {
 			await c.delete(k);
 			if (d) gone.add(d);
 		}
-		const dir = await (await this.#root()).getDirectoryHandle("c", { create: true });
+		const dir = await (await this.#root()).getDirectoryHandle(IMAGES, { create: true });
 		for await (const d of (dir as unknown as { keys(): AsyncIterable<string> }).keys()) {
 			if (needed.has(d)) continue;
 			// A store that is open stays: its machine runs in another tab.

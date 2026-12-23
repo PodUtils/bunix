@@ -353,6 +353,8 @@ for (const at of [1, 2]) test(`an error at write ${at} of the reference: there i
 	await again.stop();
 	// The page asks again, because the answer did not arrive.
 	if (at === 2) await switchDisk(home, REF, s.dir);
+	// The removal goes on behind the start.
+	for (let i = 0; i < 100 && (await home.dirs()).length > 1; i++) await new Promise((r) => setTimeout(r, 1));
 	assert.equal((await home.dirs()).length, 1);
 });
 

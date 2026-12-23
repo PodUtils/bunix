@@ -10,25 +10,27 @@ import { storageRoot } from "../../mem/src/files.ts";
 import { Machine, type MachineOptions, type MachineStats } from "../../mem/src/machine.ts";
 import { whichBrowser } from "./browser.ts";
 import { freeSpace, judge, probe, type Problem } from "./checks.ts";
-import { alone, Claim, KeptError } from "./claim.ts";
+import { alone, Claim, holds, KeptError } from "./claim.ts";
 import { BUCKET, Content } from "./content.ts";
 import { DesktopSlot } from "./desktop.ts";
 import { pageHost } from "./host.ts";
-import { lockName, Machines, names, type MachineRecord } from "./machines.ts";
+import { isId, lockName, Machines, names, type MachineRecord } from "./machines.ts";
 import { Menu } from "./menu.ts";
 import type { NetReport } from "./net-worker.ts";
 import { base64Bytes, part, type Release } from "./release.ts";
-import { Session, type SessionOptions } from "./session.ts";
+import type { SessionOptions } from "./session-options.ts";
+import { Session } from "./session.ts";
 import { forgetHandles, hasPickers } from "./storage.ts";
 import { StoragePage } from "./storage-page.ts";
 import { StorageUi } from "./storage-ui.ts";
 import { pickSaved } from "./user-files.ts";
 import { loadSite, type Config, type Site } from "./site.ts";
 import { Status } from "./status.ts";
-import { dropStages, getNote } from "./store.ts";
+import { dropStages, getNote, setNote } from "./store.ts";
 import { Screen } from "./terminal.ts";
 import { cover, dropNotice, el, notice, show, showProblems, showWarnings, Steps } from "./ui.ts";
 import { updatePage, watchInstall } from "./update.ts";
+import { dropOldContent, oldMachines, runsHere, versionFor, type OldMachine } from "./versions.ts";
 import { noRelayText, refusedText, say, words } from "./words.ts";
 
 /** A test sets it before the page loads. */
@@ -38,12 +40,16 @@ interface TestHooks {
 	extra?: object;
 }
 
+const root = async () => await storageRoot(BUCKET) as unknown as FileSystemDirectoryHandle;
+
 export class App {
 	readonly page = new URL("./", location.href.split(/[?#]/)[0]);
 	readonly base = new URL("./", import.meta.url).href;
 	readonly browser = whichBrowser();
 	readonly hooks = (globalThis as { bunixTest?: TestHooks }).bunixTest ?? {};
-	readonly machines = new Machines(async () => await storageRoot(BUCKET) as unknown as FileSystemDirectoryHandle);
+	readonly machines = new Machines(root, Date.now, (id) => holds(lockName(id)));
+	/** Machines that start only with an older version of the page. */
+	older: OldMachine[] = [];
 	site!: Site;
 	config!: Config;
 	content!: Content;
@@ -96,28 +102,44 @@ export class App {
 		watchInstall(this.menu, () => this.installed());
 		this.machines.onRemove = forgetHandles;
 		this.storage.addEventListener("log", (e) => this.note((e as CustomEvent<string>).detail));
-		this.content = new Content({ page: this.page, mirrors: this.config.mirrors ?? [] });
+		this.content = new Content({ page: this.page, mirrors: this.config.mirrors, spare: this.config.spare });
 		// A failure here is a failure: a browser that cannot say what it has is not an empty browser.
 		// Before the look at the space: what cut work left can be what fills the drive.
 		await this.#tidy();
 		const [facts, all, space] = await Promise.all([probe(new URL("probe-worker.js", this.base)), "storage" in navigator ? this.machines.list((id, e) => this.note(`machine ${id} cannot be read: ${faultOf(e).detail}`)).catch((e) => ({ fault: faultOf(e), machine: (e as { machine?: string }).machine ?? null })) : [], freeSpace()]);
 		const list = Array.isArray(all) ? all : [];
+		const broken: string[] = [];
+		if ("storage" in navigator) this.older = await root().then((d) => oldMachines(d, (id) => broken.push(id))).catch((e) => (broken.push(faultOf(e).detail), []));
 		// Edge can take it from the page, from the worker, or from both.
 		const jspi = facts.jspi && typeof WebAssembly === "object" && "Suspending" in WebAssembly;
 		const look = (free: number | null) => judge({
-			...facts, jspi, browser: this.browser, secure: isSecureContext, isolated: crossOriginIsolated, free, hasDisk: list.length > 0, host: location.host,
+			...facts, jspi, browser: this.browser, secure: isSecureContext, isolated: crossOriginIsolated, free, hasDisk: list.length + this.older.length > 0, host: location.host,
 			basics: "locks" in navigator && typeof Worker === "function" && "storage" in navigator,
 		});
-		const release = this.content.release(this.site.release).then((r) => (this.newest = r), (e) => (this.note(`the release of the site: ${faultOf(e).detail}`), null));
+		const release = this.content.release(this.site.release).then((r) => {
+			// A machine that runs already gets it at its next clean end.
+			if (this.session) this.session.o.newest = r;
+			return this.newest = r;
+		}, (e) => (this.note(`the release of the site: ${faultOf(e).detail}`), null));
 		let problems = look(space);
 		// A cut import can leave a large image that no machine has.
 		if (problems.some((p) => p.id === "space") && await release) problems = look(await this.clean().then(freeSpace, () => space));
 		this.note(`${this.browser.name} ${this.browser.version}, ${Math.round(facts.speed / 1e6)} M turns, files ${facts.files ?? "ok"}, isolated ${crossOriginIsolated}, build ${this.site.build}, ${list.length} machines`);
 		if (problems.some((p) => p.stops)) return showProblems(words.cannotStart, problems.filter((p) => p.stops), this.log.join("\n"));
-		if (!Array.isArray(all)) return this.fail(all.fault, all.machine);
+		const wanted = new URLSearchParams(location.search).get("m"), last = this.older.find((m) => (wanted ? m.id === wanted : m.used > (list[0]?.used ?? 0)));
+		if (last) return this.#toVersion(last);
+		// The address can name one machine. Then the page says what is with that one, and with no other.
+		const cannot = wanted && isId(wanted) ? await this.machines.get(wanted).then(() => null, faultOf) : null;
+		if (cannot) return this.fail(cannot, wanted);
+		if (!Array.isArray(all) && !wanted) return this.fail(all.fault, all.machine);
+		// A new Linux can start beside it, but the user must know that the old one is not gone.
+		if (broken.length) {
+			this.note(`older machines that cannot be read: ${broken.join(", ")}`);
+			problems.push({ id: "older", stops: false, text: words.olderBroken, steps: [] });
+		}
 		this.#warnings = problems;
 		showWarnings(problems);
-		const wanted = new URLSearchParams(location.search).get("m"), record = wanted ? list.find((r) => r.id === wanted) : list[0];
+		const record = wanted ? list.find((r) => r.id === wanted) : list[0];
 		if (wanted && !record) return this.fail({ code: "machine-gone", detail: `no machine ${wanted.slice(0, 40)}` });
 		if (record) return this.open(record);
 		const r = await release;
@@ -137,20 +159,21 @@ export class App {
 		await dropStages().catch(() => {});
 	}
 
+	/** Go to the version of the page that made the machine. This tab must not hold it. */
+	async #toVersion(m: OldMachine): Promise<void> {
+		this.steps.begin(words.older, "unknown");
+		const path = await versionFor(m, this.content);
+		if (!path) return this.fail({ code: navigator.onLine ? "release-old" : "content-offline", detail: `no version of the page for machine ${m.id}: protocol ${m.protocol}, release ${m.release}` });
+		location.replace(new URL(`${path}?m=${m.id}`, this.page));
+	}
+
 	/** Take a machine for this tab, and start it. */
 	async open(record: MachineRecord): Promise<void> {
 		this.record = record;
-		await this.#mine(await Claim.take(lockName(record.id), this.leave, this.lost));
-	}
-
-	/** This tab has the machine now, or not. Another tab may have erased it in the meantime, or changed its record. */
-	async #mine(claim: Claim | null): Promise<void> {
-		if (!claim?.held) return this.#other();
-		this.claim = claim;
-		const now = await this.machines.enter(this.record!.id);
-		if (this.claim !== claim) return;
-		if (!now) return location.reload();
-		this.record = now;
+		this.claim = await Claim.take(lockName(record.id), this.leave, this.lost).catch((e) => {
+			if (e instanceof KeptError) return null;
+			throw e;
+		});
 		await this.start();
 	}
 
@@ -175,10 +198,11 @@ export class App {
 		this.#gone();
 	};
 
-	/** The machine is in another tab. `why`: that tab cannot save it. */
-	#other(why: Code | null = null): void {
-		el("other-why").textContent = why ? `${words.staysThere} ${words.codes[why] ?? ""} ${words.takeLoses}` : "";
-		el("take-lose").hidden = !why;
+	/** The machine is in another tab. `kept`: that tab keeps it, because it cannot save it or does not answer. */
+	#other(kept: KeptError | null = null): void {
+		const why = kept?.code ? `${words.staysThere} ${words.codes[kept.code] ?? ""}` : words.noAnswer;
+		el("other-why").textContent = kept ? `${why} ${words.takeLoses}` : "";
+		el("take-lose").hidden = !kept;
 		show("other");
 	}
 
@@ -194,14 +218,13 @@ export class App {
 	async takeOver(lose = false): Promise<void> {
 		if (!this.record) return location.reload();
 		this.steps.begin(words.moves, "unknown");
-		let claim: Claim | null;
 		try {
-			claim = await Claim.takeOver(lockName(this.record.id), this.leave, this.lost, lose);
+			this.claim = await Claim.takeOver(lockName(this.record.id), this.leave, this.lost, lose);
 		} catch (e) {
-			if (e instanceof KeptError) return this.#other(e.code);
+			if (e instanceof KeptError) return this.#other(e);
 			throw e;
 		}
-		await this.#mine(claim);
+		await this.start();
 	}
 
 	/** The address can name a machine that is not the one of this tab any more. */
@@ -226,14 +249,26 @@ export class App {
 	/** Start or go on. Only the tab that has the machine can do it. */
 	async start(fresh = false): Promise<void> {
 		await this.session?.end();
-		const { claim } = this;
-		if (!claim?.held) return this.#other();
+		const { claim } = this, { id } = this.record!;
+		if (!claim?.held) {
+			this.claim = null;
+			return this.#other();
+		}
 		if (!fresh) this.steps.begin(words.starts, "unknown");
-		const has = await this.machines.startWith(this.record!, (d) => this.content.release(d));
+		const has = await (async () => (fresh || await this.machines.enter(id)) && this.machines.startWith(id, (d) => this.content.release(d)))().catch((e) => {
+			if (this.claim === claim) throw e;
+		});
 		// Another tab took the machine in the meantime.
 		if (this.claim !== claim) return;
+		// It was erased before this tab got it.
+		if (!has) return location.reload();
 		const { record, release } = has;
 		this.record = record;
+		if (!runsHere(release, record.system)) {
+			claim.release();
+			this.claim = null;
+			return this.#toVersion({ id, used: record.used, protocol: release.systems[record.system]?.protocol ?? 0, release: record.release });
+		}
 		const s = this.session = new Session({
 			host: pageHost(), machines: this.machines, content: this.content, record, release, newest: this.newest, fresh, config: this.config,
 			page: this.page, base: this.base, relay: this.relay, open: (o) => Machine.open(o), storage: (r, x) => this.storage.order(r, x), pageState: () => this.screen?.save() ?? "", machine: this.hooks.machine, extra: this.hooks.extra, ...this.hooks.session,
@@ -262,20 +297,25 @@ export class App {
 		this.record = record;
 		const { release, system } = s;
 		try {
-			const kept = await Promise.allSettled([system.kernel, system.runtime, ...system.packs].map((d) => this.content.keep(part(release, d))));
+			// One after the other: each is a whole file in memory for some time.
+			const bad: string[] = [];
+			for (const d of [system.kernel, system.runtime, ...system.packs]) await this.content.keep(part(release, d)).catch((e) => {
+				bad.push(d);
+				this.note(`a part is not kept: ${faultOf(e).code}: ${faultOf(e).detail}`);
+			});
 			// Without a pack Linux is only slower.
-			this.kept = kept.slice(0, 2).every((k) => k.status === "fulfilled");
-			for (const k of kept) if (k.status === "rejected") this.note(`a part is not kept: ${faultOf(k.reason).code}: ${faultOf(k.reason).detail}`);
+			this.kept = ![system.kernel, system.runtime].some((d) => bad.includes(d));
 			const gone = await this.clean();
-			this.note(`the parts for a start without internet are ${this.kept ? "" : "not "}kept${gone.length ? `; ${gone.length} old ones are gone` : ""}`);
+			this.note(`the parts for a start without internet are ${this.kept ? "" : "not "}kept${gone?.length ? `; ${gone.length} old ones are gone` : ""}`);
 		} catch (e) {
 			this.note(`the parts are not kept: ${faultOf(e).code}: ${faultOf(e).detail}`);
 		}
 	}
 
-	/** Remove the content that no machine and no page needs. Without the release of the site nobody knows what that is. */
-	async clean(): Promise<string[]> {
-		return this.newest ? await this.content.collect(async () => new Set([...await this.machines.needs(), this.site.release, ...names(this.newest)])) : [];
+	/** Remove the content that no machine and no page needs, also that of older versions. Null: not now. Another tab uses the content, or nobody knows what the page needs, because the release of the site is not here. */
+	async clean(): Promise<string[] | null> {
+		setNote("oldGone", await dropOldContent(await root(), getNote("oldGone")));
+		return this.newest ? await this.content.collect(async () => new Set([...await this.machines.needs(), this.site.release, ...names(this.newest)])) : null;
 	}
 
 	#terminal(): Screen {
@@ -329,7 +369,7 @@ export class App {
 		this.note(`${v.resumed} of ${v.resumed + v.started} visits before went on from the saved memory`);
 		this.note(`${s.how}${s.why ? ` (${s.why.code} ${s.why.detail})` : ""} in ${Math.round(s.readyMs)} ms`);
 		// The saved machine did not match: say why its programs are gone.
-		if (s.how === "booted" && s.why && !["snapshot-none", "snapshot-unwanted"].includes(s.why.code)) notice("cold", words.cold);
+		if (s.how === "booted" && s.why && !["snapshot-none", "snapshot-unwanted"].includes(s.why.code)) notice("cold", ["snapshot-other-kernel", "snapshot-other-abi"].includes(s.why.code) ? words.newVersion : words.cold);
 	}
 
 	#state(s: Session, x: string): void {
@@ -372,8 +412,8 @@ export class App {
 		this.broken = broken;
 		this.note(`${f.code}: ${f.detail}`);
 		el("problem-file").hidden = !["disk-away", "disk-changed"].includes(f.code) || !hasPickers();
-		el("problem-open").hidden = !["content-missing", "content-offline", "machine-gone", "disk-none"].includes(f.code);
-		el("problem-erase").hidden = !["disk-damaged", "disk-other", "disk-none", "release-old"].includes(f.code);
+		el("problem-open").hidden = !["content-missing", "content-offline", "machine-gone", "disk-none", "release-old"].includes(f.code);
+		el("problem-erase").hidden = !["disk-damaged", "disk-other", "disk-none"].includes(f.code);
 		showProblems(words.failed, [{ id: f.code, stops: true, text: say(f.code, navigator.onLine), steps: [] }, ...this.#warnings.filter((w) => w.id === "low")], this.log.join("\n"));
 	}
 }

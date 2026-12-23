@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { GuestOps, type Ran } from "../../src/guest-ops.ts";
+import { canBeGolden, type Package } from "../../systems.ts";
 import { AGENT } from "./fakes.ts";
 
 const answer = (op: string, more: object = {}) => ({ stdout: `some text\n${JSON.stringify({ op, ok: true, ms: 1, faults: [], ...more })}\n`, stderr: "", exitCode: 0 });
@@ -33,4 +34,11 @@ test("a system without an operation goes on without it, but never without an ide
 	await ops.checkpoint();
 	await ops.resume();
 	await assert.rejects(ops.identity("x"), { code: "guest-refused" });
+	await assert.rejects(ops.template(), { code: "guest-refused" });
+});
+
+test("a golden machine needs a system that can remove its identity, get a new one, and be saved", () => {
+	const good = (limits: string[], abilities: string[]) => canBeGolden({ system: { abilities, agent: { ...AGENT, limits: Object.fromEntries(limits.map((l) => [l, 1])) } } } as unknown as Package);
+	assert.ok(good(["template", "identity"], ["save"]));
+	for (const [l, a] of [[["identity"], ["save"]], [["template"], ["save"]], [["template", "identity"], []]] as [string[], string[]][]) assert.ok(!good(l, a), `${l} ${a}`);
 });

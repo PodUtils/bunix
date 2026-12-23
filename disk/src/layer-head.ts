@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: 0BSD
-// Where a layer (layer.ts) keeps its header and its bits on the top, and what
-// the header says.
+// The header of a layer (layer.ts): the file that is its base, and the size
+// that the guest sees. It is a slot on the disk itself, behind all data.
 
 import { CorruptDiskError } from "./backend.ts";
 import { PAGE_CLUSTERS } from "./bits.ts";
@@ -8,10 +8,10 @@ import type { SegDisk } from "./disk.ts";
 import { BLOCK, CLUSTER } from "./format.ts";
 import { LAYER, SLOT, encodeSlot, findSlot, mustKnow, type Slot } from "./slots.ts";
 
-const MAGIC = "SEGLAYR\n";
 /** Behind this byte the top has the header and the bits. The guest sees less than this. */
 export const FAR = 2 ** 40, BITS = FAR + CLUSTER, PAGES = FAR / (PAGE_CLUSTERS * CLUSTER);
 export const TOP = BITS + PAGES * BLOCK;
+const MAGIC = "SEGLAYR\n";
 
 export interface Head extends Slot {
 	/** The id of the base. */
@@ -24,7 +24,7 @@ export interface Head extends Slot {
 
 export const encodeHead = (d: SegDisk, h: Head): Uint8Array => encodeSlot(d.codec, d.codec.buffers[2]!, MAGIC, h);
 
-/** The header on the top. */
+/** The header on the top. A disk without a good one is an error. */
 export async function headOf(top: SegDisk): Promise<Head> {
 	if (!(top.super.refuse & LAYER)) throw new CorruptDiskError(`${top.name}: this disk has no base`);
 	const bytes = new Uint8Array(SLOT);

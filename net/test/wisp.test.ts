@@ -5,7 +5,8 @@
 import assert from "node:assert/strict";
 import { afterEach, mock, test } from "node:test";
 import { wispBackend } from "unkernel";
-import { NetError, uplinks, wisp, type Transport } from "../src/index.ts";
+import { fromBackend, NetError, uplinks, wisp, type Transport } from "../src/index.ts";
+import type { NetConnectionEvents } from "../src/unkernel.ts";
 import { Guest, ticks } from "./memory.ts";
 
 const CONNECT = 1, DATA = 2, CONTINUE = 3, CLOSE = 4;
@@ -32,11 +33,13 @@ class Socket {
 	sent = 0;
 	done = false;
 	#over!: () => void;
+	#lost!: (error: Error) => void;
 	#out: ReadableStreamDefaultController<ArrayBuffer> | null = null;
 	#pull: (() => void) | null = null;
 
 	constructor(_url?: string, options?: { signal?: AbortSignal }) {
-		this.closed = new Promise<void>((r) => { this.#over = r; });
+		this.closed = new Promise<void>((resolve, reject) => [this.#over, this.#lost] = [resolve, reject]);
+		this.closed.catch(() => {});
 		if (Socket.frozen) {
 			this.opened = new Promise((_, reject) => options?.signal?.addEventListener("abort", () => reject(new Error("AbortError"))));
 			this.opened.catch(() => {});
@@ -71,6 +74,12 @@ class Socket {
 		return [...this.hosts].find(([, h]) => h === host)![0];
 	}
 
+	/** The link ends with no Close. */
+	lose(): void {
+		this.#lost(new Error("WebSocketError"));
+		this.#out!.error(new Error("WebSocketError"));
+	}
+
 	/** Send `count` packets of 1000 bytes, each when the socket has room. */
 	async stream(host: string, count: number): Promise<void> {
 		const id = this.id(host);
@@ -79,6 +88,11 @@ class Socket {
 			this.#out!.enqueue(packet(DATA, id, new Uint8Array(1000)).buffer);
 			this.sent++;
 		}
+	}
+
+	/** Room for 128 more packets. */
+	more(host: string): void {
+		this.#out!.enqueue(packet(CONTINUE, this.id(host), [128, 0, 0, 0]).buffer);
 	}
 
 	end(host: string, reason: number): void {
@@ -313,4 +327,91 @@ test("a target that closes while an upload waits for credit is a reset", async (
 	holder("192.0.2.1").end("192.0.2.1", 2);
 	await guest.until(() => guest.log.length > 1);
 	assert.deepEqual([guest.log, (guest.error as NetError | null)?.code], [["connect", "error"], "ECONNRESET"]);
+});
+
+test("a backend that closes well with bytes of the guest on their way is a loss", async () => {
+	let ev!: NetConnectionEvents;
+	const conn = { write() {}, end() {}, destroy() {}, pause() {}, resume() {}, buffered: 0 }, log: string[] = [];
+	const way = fromBackend({ lookup: async () => [], connect: (_a, e) => { ev = e; return conn; } });
+	for (const left of [5, 0]) {
+		conn.buffered = left;
+		way.open({ proto: "tcp", host: "192.0.2.1", port: 22 }, 1, { opened() {}, data() {}, sent() {}, ended() {}, closed: (e) => log.push(e?.code ?? "close") }).send(new Uint8Array(5));
+		ev.onClose(null);
+	}
+	assert.deepEqual(log, ["ECONNRESET", "close"]);
+});
+
+test("a lost socket is seen while its reader is stopped, and a finished answer waits for a slow reader", async () => {
+	const t = transport(1), { guest, channel } = connect(t, "192.0.2.1", 1000);
+	await guest.until(() => guest.log.length === 1);
+	void holder("192.0.2.1").stream("192.0.2.1", 5);
+	await ticks(5);
+	holder("192.0.2.1").lose();
+	await ticks(5);
+	assert.notEqual(t.link.state, "up");
+	channel.reset();
+	const two = connect(t, "192.0.2.2", 1000);
+	await two.guest.until(() => two.guest.log.length === 1);
+	mock.timers.enable({ apis: ["setTimeout"] });
+	two.channel.end();
+	void holder("192.0.2.2").stream("192.0.2.2", 3).then(() => holder("192.0.2.2").end("192.0.2.2", 2));
+	for (let k = 0; k < 200; k++) await Promise.resolve();
+	two.channel.credit(1500);
+	for (let k = 0; k < 200; k++) await Promise.resolve();
+	mock.timers.tick(130_000);
+	two.channel.credit(10_000);
+	mock.timers.reset();
+	await two.guest.until(() => two.guest.log.length > 1);
+	assert.deepEqual([two.guest.bytes, two.guest.log], [3000, ["connect", "end", "close"]]);
+});
+
+test("the time after the end of the guest does not count while its lane is stopped or its upload goes on", async () => {
+	const t = transport(1), slow = connect(t, "192.0.2.1", 1000);
+	await slow.guest.until(() => slow.guest.log.length === 1);
+	const flush = async () => { for (let k = 0; k < 300; k++) await Promise.resolve(); };
+	mock.timers.enable({ apis: ["setTimeout"] });
+	// An upload of 200 packets: the server gives credit for 128 at a time.
+	for (let i = 0; i < 200; i++) slow.channel.send(new Uint8Array(64 * 1024));
+	slow.channel.end();
+	await flush();
+	mock.timers.tick(100_000);
+	holder("192.0.2.1").more("192.0.2.1");
+	await flush();
+	mock.timers.tick(100_000);
+	assert.deepEqual(slow.guest.log, ["connect"]);
+	mock.timers.tick(30_000);
+	assert.equal((slow.guest.error as NetError | null)?.why, "no-half-close");
+});
+
+test("a backend that closes within connect() is a failure, and not a fault of the adapter", async () => {
+	const log: string[] = [], way = fromBackend({ lookup: async () => [], connect: (_a, e) => { e.onClose(null); return { write() {}, end() {}, destroy() {}, pause() {}, resume() {}, buffered: 0 }; } });
+	way.open({ proto: "tcp", host: "192.0.2.1", port: 22 }, 1, { opened() {}, data() {}, sent() {}, ended() {}, closed: (e) => log.push(e?.code ?? "close") });
+	await ticks();
+	assert.deepEqual(log, ["close"]);
+});
+
+test("a lost socket: a reader gets its bytes first, a writer the error at once, and nothing stays", async () => {
+	const lost = async (writes: boolean) => {
+		Socket.all = [];
+		const t = transport(1), { guest, channel } = connect(t, "192.0.2.1", 1500);
+		await guest.until(() => guest.log.length === 1);
+		void holder("192.0.2.1").stream("192.0.2.1", 5);
+		await ticks(5);
+		holder("192.0.2.1").lose();
+		await ticks(5);
+		assert.deepEqual([guest.bytes, guest.log], [1500, ["connect"]]);
+		if (writes) channel.send(new Uint8Array(1));
+		else channel.credit(1e6);
+		await ticks(5);
+		assert.equal((guest.error as NetError | null)?.code, "ECONNRESET");
+		return guest.bytes;
+	};
+	assert.ok(await lost(false) >= 2000);
+	assert.equal(await lost(true), 1500);
+	mock.timers.enable({ apis: ["setTimeout"] });
+	const { guest, channel } = connect(transport(1), "192.0.2.3", 1000);
+	channel.reset();
+	channel.end();
+	mock.timers.tick(130_000);
+	assert.deepEqual(guest.log, []);
 });

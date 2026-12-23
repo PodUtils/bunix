@@ -21,6 +21,8 @@ export interface Published {
 	builds: string[];
 	/** For each image: the newest release that has it. */
 	images: Record<Digest, Digest>;
+	/** Whole old pages, for the machines that they made (versions.ts). Only the host has them. */
+	versions?: { protocol: number; build: string; release: Digest }[];
 }
 
 /** What a machine from outside says that it needs. */
@@ -73,7 +75,7 @@ export function releaseWith(image: Pick<Named, "digest" | "bytes" | "chunks" | "
 	const { digest, bytes, chunks, tree } = image, { system } = about;
 	if (newest.parts[digest]) throw new CodedError("content-damaged", `${digest} is no image`);
 	if (!Object.hasOwn(newest.systems, system)) throw new CodedError("content-missing", `the site has no system ${system}`);
-	const files = Array.from({ length: Math.ceil(bytes / PIECE) }, (_, i) => pieceName(i, PIECE)), own: Part = { role: "image", need: "offline", bytes, files, piece: PIECE, chunks, tree };
+	const files = Array.from({ length: Math.ceil(bytes / PIECE) }, (_, i) => pieceName(i, PIECE)), own: Part = { role: "image", need: "offline", bytes, files, piece: PIECE, chunks, tree, own: true };
 	const s: System = { ...newest.systems[system]!, image: digest, golden: null, packs: [] };
 	const release: Release = { ...newest, system, systems: { [system]: s }, parts: Object.fromEntries(partsOf(s).map((d) => [d, d === digest ? own : newest.parts[d]!])) };
 	return usable(release, system);

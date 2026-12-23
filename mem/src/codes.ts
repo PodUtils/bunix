@@ -11,7 +11,7 @@ export const CODES = [
 	"snapshot-none", "snapshot-unwanted", "snapshot-damaged", "snapshot-old", "snapshot-other-disk",
 	"snapshot-other-kernel", "snapshot-other-abi", "snapshot-other-cpus", "snapshot-other-memory",
 	// Why a machine cannot be saved now.
-	"task-busy", "task-stopped", "device-busy", "save-cancelled",
+	"guest-works", "task-busy", "task-stopped", "device-busy", "save-cancelled",
 	// The image and other content of the site.
 	"content-offline", "content-damaged", "content-missing",
 	// The disk.

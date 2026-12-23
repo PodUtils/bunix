@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: 0BSD
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { SavePlan, SAVES, type Facts } from "../src/plan.ts";
+
+const stats = { sessions: 0, quietSince: 0 as number | null, fresh: false, peakUsed: 100e6, needed: 100e6, jobs: [] as string[] | null | undefined };
+type Stats = Partial<typeof stats>;
+const asker = (p: SavePlan, quietSince = 10_000) => (now: number, o: Partial<Facts> = {}, s: Stats = {}) => p.next({ now, hiddenSince: 0, typedAt: 0, ...o, stats: { ...stats, quietSince, ...s } });
+
+/** Ask each two seconds. Something wakes the guest `after` ms after each save, and it is quiet again at once. */
+function hours(n: number, after: number, size = 26e6): { saves: number; bytes: number; saved: number; gap: number } {
+	const p = new SavePlan();
+	let at = -Infinity, saves = 0, saved = 0, asked = 0, gap = 0;
+	for (let now = 1000; now < n * 3600_000; now += 2000) {
+		const parked = now - at < after;
+		asked++;
+		if (parked) saved++;
+		if (p.next({ now, hiddenSince: 0, typedAt: 0, stats: { ...stats, quietSince: parked ? 0 : Math.max(0, at + after), fresh: parked } }) !== "park") continue;
+		p.wrote(size);
+		if (saves) gap = Math.max(gap, now - at);
+		at = now;
+		saves++;
+	}
+	return { saves, bytes: saves * size, saved: saved / asked, gap };
+}
+
+test("a quiet machine stands still soon, and first after a start", () => {
+	const p = new SavePlan(), at = asker(p);
+	assert.equal(at(11_000), null);
+	assert.equal(at(10_000 + SAVES.quietFirst), "park", "the first save comes early");
+	p.wrote(20e6);
+	assert.equal(at(12_000), null);
+	assert.equal(at(10_000 + SAVES.quietVisible), "park");
+	assert.equal(at(10_000 + SAVES.quietVisible, { typedAt: 12_000 }), null, "the user has typed");
+	assert.equal(at(20_000, {}, { quietSince: null }), null, "the guest works");
+	assert.equal(at(20_000, {}, { sessions: 1 }), null, "a program of the page runs");
+	assert.equal(at(20_000, {}, { peakUsed: 300e6 }), "renew", "much memory can go back");
+	assert.equal(at(61_000, { hiddenSince: 59_500 }, { quietSince: 59_500 }), "park", "a hidden page is saved sooner");
+	assert.equal(at(90_000, {}, { fresh: true, peakUsed: 300e6 }), null, "it stands still");
+});
+
+test("after a new worker the next step is to stand still, whatever the numbers say", () => {
+	const p = new SavePlan(), at = asker(p), fat = { peakUsed: 300e6 };
+	assert.equal(at(20_000, {}, fat), "renew");
+	p.wrote(30e6);
+	assert.equal(at(30_000, {}, fat), "park");
+	p.wrote(1e6);
+	assert.equal(at(20_000 + SAVES.renewEvery - 1, {}, fat), "park");
+	assert.equal(at(20_000 + SAVES.renewEvery, {}, fat), "renew");
+});
+
+test("work of the user is never stopped, and still saved", () => {
+	const p = new SavePlan({ sleepAfter: 60_000 }), at = asker(p), jobs = ["make[7] running"];
+	assert.equal(at(20_000, {}, { jobs }), "keep");
+	p.wrote(20e6);
+	assert.equal(at(60_000, {}, { jobs }), null);
+	assert.equal(at(30 * 60_000, { hiddenSince: 1000 }, { jobs }), "keep", "a hidden page too, and it does not sleep");
+	assert.equal(at(30 * 60_000, {}, { jobs: [] }), "park");
+	assert.equal(at(30 * 60_000, {}, { jobs: undefined }), null, "the answer comes soon");
+});
+
+test("a guest that cannot name its jobs is saved, but does not stand still", () => {
+	const at = asker(new SavePlan());
+	assert.equal(at(20_000, {}, { jobs: null }), "keep");
+	assert.equal(at(20 * 60_000, { hiddenSince: 1000 }, { jobs: null }), "keep", "it does not sleep either");
+});
+
+test("a guest that something wakes all the time is saved within the limit for the drive", () => {
+	const calm = hours(1, 5 * 60_000), busy = hours(10, 3000);
+	assert.ok(calm.saves <= 13 && calm.saved > 0.95, JSON.stringify(calm));
+	assert.ok(busy.bytes <= SAVES.burst + 10 * SAVES.hour + 26e6 && busy.saves > 350, JSON.stringify(busy));
+	// A save of the changes has some MB, so the limit does not touch it.
+	assert.ok(hours(8, 30_000, 4e6).saved > 0.7, JSON.stringify(hours(8, 30_000, 4e6)));
+});
+
+test("a save larger than the limit does not switch the later ones off", () => {
+	for (const size of [299e6, 301e6, 700e6, 2e9]) {
+		const { saves, gap } = hours(12, 3000, size);
+		assert.ok(saves > 5 && gap < 1.1 * size / SAVES.hour * 3600_000 + 10_000, `${size}: ${saves} saves, ${gap} ms`);
+	}
+});
+
+test("a save that does not work is tried again, but not all the time", () => {
+	const p = new SavePlan();
+	let tries = 0;
+	for (let now = 1000; now < 3600_000; now += 2000) if (p.next({ now, hiddenSince: 0, typedAt: 0, stats })) {
+		tries++;
+		p.wrote(null);
+	}
+	assert.ok(tries > 150 && tries <= 240, `${tries} tries in an hour`);
+});
+
+test("hidden for long: sleep, also when it stands still already, and after a failure not at once again", () => {
+	for (const fresh of [false, true]) {
+		const p = new SavePlan({ sleepAfter: 60_000 }), at = (now: number) => p.next({ now, hiddenSince: 1000, typedAt: 0, stats: { ...stats, fresh, quietSince: fresh ? 0 : 1000 } });
+		assert.equal(at(30_000), fresh ? null : "park");
+		assert.deepEqual([at(61_000), at(122_000)], ["sleep", "sleep"]);
+		assert.notEqual(at(123_000), "sleep");
+	}
+});

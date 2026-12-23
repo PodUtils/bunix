@@ -157,7 +157,7 @@ export class MachineStorage {
 	}
 
 	async #tellGuest(bytes: number): Promise<boolean> {
-		return await this.#vm?.askGuest(`f ${Math.floor(bytes)}`).then((a) => a !== null, () => false) ?? false;
+		return this.#vm && !this.#vm.frozen && await this.#vm.agent?.ask(`f ${Math.floor(bytes)}`).then(() => true, () => false) || false;
 	}
 
 	#setLimit(bytes: number | null): void {
@@ -189,6 +189,7 @@ export class MachineStorage {
 
 	started(vm: Vm, restored: boolean): void {
 		this.#vm = vm;
+		vm.onParked = () => this.parked();
 		this.#space.again();
 		for (const f of this.#folders.values()) f.fs.started();
 		this.#timer = setInterval(() => {

@@ -9,8 +9,9 @@
 // before open() completes. So the disks are in a bucket of their own. A
 // browser without buckets gets a directory in the root of the origin.
 //
-// In both places, a machine has the directory machines/ID, and its disks are
-// in disks/NAME there. Other parts of the site can keep their files of the
+// In both places, a machine has the directory machines-2/ID, and its disks are
+// in disks/NAME there (machines/ belongs to the first public versions of the
+// page, whose clean-up would remove what it does not know). Other parts of the site can keep their files of the
 // machine beside it: removeMachine() takes all of them. home.ts has the
 // directory of one disk.
 
@@ -21,7 +22,7 @@ import { checkName, labelOf, type DiskRef } from "./machine.ts";
 import { opfsHome, type OpfsOptions } from "./opfs.ts";
 
 /** The name of the bucket, and of the directory in the root of the origin. */
-const BUCKET = "web-disk", MACHINES = "machines";
+const BUCKET = "web-disk", MACHINES = "machines-2";
 
 export type Place = "bucket" | "origin";
 
@@ -38,9 +39,13 @@ type WithBuckets = Navigator & { storageBuckets?: { open(name: string): Promise<
  * never settles the promise of getDirectory() if the garbage collector takes
  * the bucket during the call.
  */
-let opened: Bucket | null = null;
+let opened: Promise<Bucket | null> | null = null;
 
-const bucket = async (): Promise<Bucket | null> => opened ??= await (navigator as WithBuckets).storageBuckets?.open(BUCKET) ?? null;
+/** One call for all callers: a second bucket object would take the place of the first one here. */
+const bucket = (): Promise<Bucket | null> => opened ??= (async () => await (navigator as WithBuckets).storageBuckets?.open(BUCKET) ?? null)().catch((e) => {
+	opened = null;
+	throw e;
+});
 
 async function walk(root: FileSystemDirectoryHandle, path: string, create: boolean): Promise<FileSystemDirectoryHandle> {
 	let dir = root;

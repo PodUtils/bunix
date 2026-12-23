@@ -64,7 +64,7 @@ const { server, origin } = await serve(async (path, query, body) => {
 	if (path === "trace") return meta;
 	if (path === "data") return part(`${trace}.bin`, Number(query.get("at")), Number(query.get("n")));
 	if (path === "phase") {
-		const u = chrome!.usage();
+		const u = await chrome!.usage();
 		result.phases.push({ ...JSON.parse(body.toString()), written: u.written - before, memory: u.memory });
 		before = u.written;
 	} else if (path === "cold") {

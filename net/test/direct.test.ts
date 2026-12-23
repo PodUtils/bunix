@@ -153,7 +153,7 @@ test("the head of a request", () => {
 });
 
 /** A source whose first answer stops after 30000 bytes; `now` changes the file in between. */
-async function stopped(first: Record<string, string>, now: Record<string, string>, path = "/big.deb") {
+async function stopped(first: Record<string, string>, now: Record<string, string>, path = "/big.deb", urls = ["", ""]) {
 	const { backend } = inner(), lines: string[] = [];
 	const net = directFetch(backend, sources, {
 		log: (l) => lines.push(l),
@@ -168,7 +168,8 @@ async function stopped(first: Record<string, string>, now: Record<string, string
 					c.enqueue(new Uint8Array(10_000).fill(range ? 66 : 65));
 				},
 			});
-			return new Response(body, { status: range ? 206 : 200, headers: { "content-length": String(60_000 - from), ...(range ? now : first) } });
+			const response = new Response(body, { status: range ? 206 : 200, headers: { "content-length": String(60_000 - from), ...(range ? now : first) } });
+			return Object.defineProperty(response, "url", { value: urls[range ? 1 : 0] });
 		},
 	});
 	const [ip] = await net.lookup("pkg.example"), guest = new Guest();
@@ -275,4 +276,53 @@ test("a date proves nothing when the first answer came in the minute of the chan
 	const { guest } = await wait;
 	assert.ok(guest.error);
 	mock.timers.reset();
+});
+
+test("a stopped download does not go on at another URL behind a redirect", async () => {
+	for (const [to, good] of [["https://one.example/v1.deb", true], ["https://one.example/v2.deb", false]] as const) {
+		const { guest } = await stopped({ etag: '"1"' }, { etag: '"1"' }, "/latest.deb", ["https://one.example/v1.deb", to]);
+		assert.equal(guest.error === null, good, to);
+	}
+});
+
+test("a body that fails without a reason has no good end", async () => {
+	const { backend } = inner(), net = directFetch(backend, sources, { fetch: async () => new Response(new ReadableStream({ pull(c) { c.enqueue(new Uint8Array(3)); c.error(); } })) });
+	const [ip] = await net.lookup("pkg.example"), guest = new Guest();
+	net.connect({ host: ip!, port: 80 }, guest).write(get("/x.html"));
+	await ticks(5);
+	assert.ok(guest.error && !guest.text.endsWith("0\r\n\r\n"), guest.log.join(" "));
+});
+
+test("a second request waits for the first answer, so none goes out twice", async () => {
+	const { backend, seen } = inner(), asked: string[] = [];
+	const net = directFetch(backend, { "pkg.example": "https://one.example" }, { fetch: async (u) => { asked.push(String(u)); await ticks(2); throw new TypeError("Failed to fetch"); } });
+	const [ip] = await net.lookup("pkg.example");
+	net.connect({ host: ip!, port: 80 }, new Guest()).write(enc.encode("GET /1 HTTP/1.1\r\nHost: pkg.example\r\n\r\nGET /2 HTTP/1.1\r\nHost: pkg.example\r\n\r\n"));
+	await ticks(20);
+	assert.deepEqual(asked, ["https://one.example/1"]);
+	assert.match(seen[0]!.text, /GET \/1 [^]*GET \/2 /);
+});
+
+test("the body of a request that comes while an earlier one waits reaches the real host", async () => {
+	const { backend, seen } = inner();
+	let fail!: (e: Error) => void;
+	const net = directFetch(backend, { "pkg.example": "https://one.example" }, { fetch: () => new Promise((_, no) => { fail = no; }) });
+	const [ip] = await net.lookup("pkg.example"), conn = net.connect({ host: ip!, port: 80 }, new Guest());
+	conn.write(get("/a"));
+	conn.write(enc.encode("POST /u HTTP/1.1\r\nHost: pkg.example\r\nContent-Length: 3\r\n\r\n"));
+	conn.write(enc.encode("abc"));
+	await ticks();
+	fail(new TypeError("Failed to fetch"));
+	await ticks(5);
+	assert.ok(seen[0]!.text.startsWith("GET /a ") && seen[0]!.text.endsWith("\r\n\r\nabc"), seen[0]!.text);
+});
+
+test("close() ends the fetches that go on", async () => {
+	const { backend } = inner(), signals: AbortSignal[] = [];
+	const net = directFetch(backend, sources, { fetch: (_u, init) => { signals.push(init!.signal!); return new Promise(() => {}); } });
+	const [ip] = await net.lookup("pkg.example"), guest = new Guest();
+	net.connect({ host: ip!, port: 80 }, guest).write(get("/x.deb"));
+	await ticks();
+	net.close!();
+	assert.deepEqual([signals.map((s) => s.aborted), guest.log], [[true], ["connect", "error"]]);
 });

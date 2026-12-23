@@ -8,6 +8,8 @@
 //                   answer (no CORS header).
 //   /r/c/DIGEST/FILE  the same content as /c/DIGEST/FILE, from another store
 //                   (R2). The page asks here when the first one fails.
+//
+// The page of an old version at /v/BUILD/ asks for both below its own address.
 
 const RELAY = "https://tcp.ssh.relay.ajam.dev";
 /** Hosts beside the first one, for the time when it does not answer. */
@@ -59,6 +61,7 @@ async function spare(request: Request, env: Env, path: string): Promise<Response
 export default {
 	async fetch(request, env, ctx): Promise<Response> {
 		const url = new URL(request.url);
+		url.pathname = url.pathname.replace(/^\/v\/[0-9a-f]{12}(?=\/(?:relay\.json$|r\/))/, "");
 		if (url.pathname !== "/relay.json" && !url.pathname.startsWith("/r/")) return env.ASSETS.fetch(request);
 		if (request.method !== "GET" && request.method !== "HEAD") return new Response(null, { status: 405, headers: { allow: "GET, HEAD" } });
 		if (url.pathname !== "/relay.json") return spare(request, env, url.pathname);

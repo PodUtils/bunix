@@ -3,49 +3,55 @@
 // belongs to them. It is in two files, and a save never writes over the one
 // before it. So a cut at any moment leaves the old save or the new one.
 //
-// One file:
-// 0   head slot A   4096  head slot B   8192  parts, each with frames; then the meta block
+// A file (snaphead.ts, snapframes.ts):
+//   0 two slots for the head   8192 parts, each with frames; after each part
+//   the meta block of its save
 //
 // The first part has all pages. A later part has only what changed since the
 // part before it: new pages, and pages that are free or zero now. So most
 // saves write some MB. A save with all pages goes to the other file.
 //
-// save() writes in this order, and that order is the whole safety rule:
+// save() works in this order, and that order is the whole safety rule:
 //   1. the frames and the meta block, after all that the current head names
 //      or in the other file, then flush
-//   2. a head that names them, with a larger number, then flush
-//   3. at a later save, the file that is not current any more is emptied
-// Each frame carries an XXH64 that is seeded with the epoch of the file and
-// the frame's number. So a head can never accept frames of another save of
-// all pages, also when the system wrote the parts in another order. When the
-// write of a head fails, nobody knows if it is on the disk. Then the next
-// save has all pages, a new epoch and the other file.
+//   2. read them back, and compare them with what the guest had
+//   3. a head that names them, in a slot that does not count, then flush
+//   4. at the next save: the file that does not count any more is emptied
+// If step 3 fails, nobody knows if the new head is there. It is then a right
+// save or none, because the frames of another try have another id. The next
+// save goes to a place where no good save is.
 //
-// The first 32 bytes of a head slot are the same in each version:
-//   0 8 bytes magic   8 u32 version   12 u32 features that a reader must know
-//   16 u32 length of the JSON   20 zero   24 u64 hash of bytes 8 to 23 and the JSON
-// A file of a newer version, or with another magic, is not empty: only
-// clear(true) removes it.
+// Two things that a program sees can still be gone after a power cut, so the
+// save before them must stay until they are safe:
+//   * a head that another worker wrote and did not flush. The file is flushed
+//     before anything goes over the other one.
+//   * the name of a new file. The first save waits until both names are safe
+//     (FileDir.syncNames), and its head says so.
 //
-// Both directions stream: a save reads the guest's memory in place, a load
-// writes it in place, and neither holds more than one frame of 256 KiB.
+// The head has the hash of all page hashes, made from the guest's memory at
+// the save. A load makes it again from the pages that it wrote. So a mix of
+// two saves, or a page that another part of the program changed on its way,
+// is never a machine.
+//
+// Pages are compared by an XXH64, not byte for byte. The chance that a save
+// takes a changed page for an old one is about 1e-15.
 
 import type { Codec } from "./codec.ts";
-import { CodedError } from "./codes.ts";
 import { PAGE } from "./codec.ts";
-import { openWait, writeFull, type FileDir, type SyncFile } from "./files.ts";
-import { DATA, Frames, SnapPart, type Part } from "./snappart.ts";
+import { CodedError, codeOf } from "./codes.ts";
+import { openWait, readFull, writeFull, type FileDir, type SyncFile } from "./files.ts";
+import { FrameWriter, readFrames, type Run } from "./snapframes.ts";
+import { breathe } from "./breathe.ts";
+import { DATA, readSlot, wipeSlot, writeSlot, type Head, type Part } from "./snaphead.ts";
 
-/** Frames, and pages without a change, between two breaks for the event loop. */
-const BATCH = 16, SCAN = 8192;
 /** The names of the two files. */
 export const FILES = ["snapshot", "snapshot-2"] as const;
 /** With more parts than this, or with changes of more than half of the first part, all pages are saved again. */
 const MOST_PARTS = 24;
-/** The browser needs some time until the name of a new file survives a power cut. Until then the file before it stays. */
-const NAMES_MS = 60_000;
+/** The event loop gets a turn after this time (ms), or after this many pages without a look at the clock. */
+const TURN = 8, LOOK = 256;
 
-const enc = new TextEncoder();
+const enc = new TextEncoder(), dec = new TextDecoder();
 
 export interface SaveStats {
 	/** Pages written, and pages left out because they are free, zero, or as in the save before. */
@@ -53,15 +59,22 @@ export interface SaveStats {
 	freePages: number;
 	zeroPages: number;
 	samePages: number;
+	/** Pages that a load of this save brings back. */
+	live: number;
 	/** Bytes written. */
 	bytes: number;
 	/** Bytes of the whole save. */
 	size: number;
 	ms: number;
 	flushMs: number;
+	/** The time to read the new part back and compare it. */
+	verifyMs: number;
+	/** The save survives a power cut. False: the names of new files are not safe yet. */
+	named: boolean;
 }
 
 export interface LoadStats {
+	/** Pages of the machine that are not zero. */
 	pages: number;
 	bytes: number;
 	ms: number;
@@ -70,249 +83,408 @@ export interface LoadStats {
 export interface SaveOptions {
 	/** Stops the save. The one before it is as it was. */
 	signal?: AbortSignal;
-	/** There is little time: write only the changes if that is possible at all, and leave the cleaning for later. */
+	/** There is little time: write only the changes if that is possible at all, do not read them back, and leave the cleaning for later. A load checks all of it. */
 	quick?: boolean;
 }
 
-/** Let the event loop run: a macrotask without the 4 ms limit of setTimeout. */
-export function breathe(): Promise<void> {
-	return new Promise((resolve) => {
-		const c = new MessageChannel();
-		c.port1.onmessage = () => {
-			c.port1.close();
-			resolve();
-		};
-		c.port2.postMessage(0);
-	});
-}
+const randomId = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
 
-const randomId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+interface Save {
+	f: SyncFile;
+	slot: number;
+	head: Head;
+}
 
 export class SnapFile {
 	readonly codec: Codec;
-	#files: SnapPart[];
-	/** The file with the newest snapshot. */
-	#cur: SnapPart;
-	/** The hash of each page in the current snapshot, 0 for a page that it does not have. Null: not known, before load(). */
+	#files: SyncFile[];
+	/** Good heads, the newest first. The first one counts. */
+	#saves: Save[] = [];
+	/** Files with a save of another form (snaphead.ts). */
+	#foreign = new Set<SyncFile>();
+	/** The number of the last try of a save. */
+	#seq = 0;
+	/** The hash of each page in the current save, 0 for a page that is zero. Null: not known, before load(). */
 	#known: BigUint64Array | null = null;
-	/** The number of the last head that was written, or that a write tried. */
-	#seq: number;
-	/** Counts the saves, so that a load does not change what a later save knows. */
-	#saves = 0;
-	readonly #opened = performance.now();
+	/** The head of a save whose bytes this object has read again, all of them. */
+	#proved: Head | null = null;
+	/** The last head could not be written for sure. */
+	#unsure = false;
+	/** This object has made a save. */
+	#own = false;
+	/** Files whose content is on stable storage, as far as this object did not change it. */
+	#flushed = new Set<SyncFile>();
+	/** Makes the names of the files safe. */
+	#syncNames: () => Promise<void>;
+	/** Settles when that ended. True: they are safe. */
+	#names: Promise<boolean>;
+	#named = false;
+	#busy = 0;
+	#closed = false;
+	/** One operation at a time: two would use the same buffers, and the hashes of the wrong save. */
+	#queue: Promise<unknown> = Promise.resolve();
 
-	private constructor(files: SyncFile[], codec: Codec) {
+	private constructor(files: SyncFile[], codec: Codec, syncNames: () => Promise<void>) {
 		this.codec = codec;
-		this.#files = files.map((f) => new SnapPart(f, codec));
-		this.#cur = this.#newest();
-		this.#seq = Math.max(...this.#files.map((f) => f.seq));
+		this.#files = files;
+		this.#scan();
+		this.#named = this.#saves.some((s) => s.head.named);
+		this.#syncNames = syncNames;
+		this.#names = this.#named ? Promise.resolve(true) : this.#name();
 	}
 
-	/** Open the files of a machine, and wait for a worker that just ended. */
+	#name(): Promise<boolean> {
+		return this.#syncNames().then(() => (this.#named = true), () => false);
+	}
+
+	/** Read all heads. */
+	#scan(): void {
+		this.#saves = [];
+		this.#known = null;
+		this.#foreign.clear();
+		for (const f of this.#files) {
+			for (const slot of [0, 1]) {
+				const head = readSlot(f, this.codec, slot);
+				if (head === "foreign") this.#foreign.add(f);
+				if (!head || head === "foreign") continue;
+				this.#seq = Math.max(this.#seq, head.seq);
+				if (this.#metaOf(f, head) !== null) this.#saves.push({ f, slot, head });
+			}
+		}
+		this.#saves.sort((a, b) => b.head.seq - a.head.seq);
+	}
+
+	/** Open the files of a machine, and wait for a worker that just ended. `codec`: for this object alone. */
 	static async open(dir: FileDir, codec: Codec, waitMs?: number): Promise<SnapFile> {
 		const open: SyncFile[] = [];
 		try {
 			for (const n of FILES) open.push(await openWait(dir, n, waitMs));
-			return new SnapFile(open, codec);
+			return new SnapFile(open, codec, async () => dir.syncNames?.());
 		} catch (e) {
 			for (const f of open) f.close();
 			throw e;
 		}
 	}
 
-	/** The newest file whose meta block is correct, or the first one. */
-	#newest(): SnapPart {
-		return this.#files.filter((f) => f.present).sort((a, b) => b.head!.seq - a.head!.seq).find((f) => f.meta() !== null) ?? this.#files.find((f) => f.present) ?? this.#files.find((f) => !f.foreign) ?? this.#files[0]!;
+	#serial<T>(fn: () => T | Promise<T>): Promise<T> {
+		this.#busy++;
+		const p = this.#queue.then(() => {
+			if (this.#closed) throw new Error("the files of the saves are closed");
+			return fn();
+		});
+		this.#queue = p.catch(() => {}).then(() => void this.#busy--);
+		return p;
 	}
 
-	/** Whether there is a complete snapshot (load() checks its frames). */
+	get #cur(): Save | undefined {
+		return this.#saves[0];
+	}
+
+	/** Whether there is a complete save of this form (load() checks its frames). */
 	get present(): boolean {
-		return this.#cur.present;
+		return this.#saves.length > 0;
 	}
 
-	/** There is a snapshot that this program cannot read. A newer program made it, or a much older one. */
+	/** Whether there is a save of another form, which only another release can read. Only dropOthers() and clear() remove it. */
 	get foreign(): boolean {
-		return this.#files.some((f) => f.foreign);
+		return this.#foreign.size > 0;
 	}
 
-	/** The meta block, or null if there is no snapshot or the block is damaged. */
+	#metaHash(h: Pick<Head, "parts">, m: Uint8Array): string {
+		return this.codec.hash(m, this.codec.hash(enc.encode(h.parts.at(-1)!.id))).toString(16);
+	}
+
+	#metaOf(f: SyncFile, h: Head): string | null {
+		const b = new Uint8Array(h.metaBytes);
+		return readFull(f, b, h.meta) && this.#metaHash(h, b) === h.metaHash ? dec.decode(b) : null;
+	}
+
+	/** The meta block, or null if there is no save. */
 	meta<T>(): T | null {
-		const m = this.#cur.meta();
-		return m === null ? null : JSON.parse(m) as T;
+		const c = this.#cur, m = c && this.#metaOf(c.f, c.head);
+		return m ? JSON.parse(m) as T : null;
 	}
 
 	/**
 	 * Save `mem` without the pages that `free` marks (one bit for each page,
 	 * the lowest bit first). `mem` must not change until this resolves. If it
-	 * rejects, the snapshot before it is as it was.
+	 * rejects, the save before it is as it was.
 	 */
-	async save(mem: Uint8Array, free: Uint8Array | undefined, meta: unknown, { signal, quick = false }: SaveOptions = {}): Promise<SaveStats> {
+	save(mem: Uint8Array, free: Uint8Array | undefined, meta: unknown, o: SaveOptions = {}): Promise<SaveStats> {
+		return this.#serial(() => this.#save(mem, free, meta, o));
+	}
+
+	/** Where a save with all pages goes: never over the save that counts, and never over one of another release. */
+	async #otherFile(): Promise<SyncFile> {
+		for (;;) {
+			const cur = this.#cur, f = this.#files.find((x) => x !== cur?.f && !this.#foreign.has(x));
+			if (!f) throw new CodedError("snapshot-other-abi", "both files have a saved machine that this program cannot read");
+			// An older save goes only when the newer one is good. If it is not, the older one counts, and another file is free.
+			if (cur && cur.head !== this.#proved && this.#saves.some((s) => s.f === f)) {
+				const bad = await this.#replay(undefined, () => {}).then(() => false, (e) => {
+					if (codeOf(e) !== "snapshot-damaged") throw e;
+					return true;
+				});
+				if (bad) {
+					this.#reject(cur);
+					continue;
+				}
+			}
+			// The same for its name: after a power cut the older save can be the only one that is still there.
+			if (!this.#named && this.#saves.some((s) => s.f === f) && !await (this.#names = this.#name())) throw new CodedError("disk-failed", "the name of the newest save is not safe, so the older one stays");
+			this.#settle();
+			return f;
+		}
+	}
+
+	/** The save that counts must survive a power cut before anything goes over an older one. */
+	#settle(): void {
+		const f = this.#cur?.f;
+		if (!f || this.#flushed.has(f)) return;
+		f.flush();
+		this.#flushed.add(f);
+	}
+
+	async #save(mem: Uint8Array, free: Uint8Array | undefined, meta: unknown, { signal, quick = false }: SaveOptions): Promise<SaveStats> {
 		const t0 = performance.now(), { codec } = this, { raw } = codec, total = mem.byteLength / PAGE;
+		let cur = this.#cur;
 		if (mem.byteLength % PAGE) throw new Error("snapshot: the memory is not whole pages");
-		if (!quick) this.trim();
-		this.#saves++;
-		const old = this.#cur.head, known = this.#known?.length === total && old?.epoch ? this.#known : null;
-		const [first, ...later] = old?.parts ?? [], changes = later.reduce((n, p) => n + p.end - p.at, 0);
-		const base = known && first && later.length < MOST_PARTS && (quick || changes < (first.end - first.at) / 2) ? known : null;
-		const to = base ? this.#cur : [this.#files.find((f) => f !== this.#cur)!, this.#cur].find((f) => !f.foreign && (f !== this.#cur || !this.present));
-		if (!to) throw new CodedError("snapshot-other-abi", "there is a saved machine that this program cannot read");
-		const epoch = base ? old!.epoch : randomId(), start = base ? old!.meta + old!.metaBytes : DATA;
-		let frames = base ? old!.parts.reduce((n, p) => n + p.frames, 0) : 0, at = start;
-		const begun = frames, st: SaveStats = { pages: 0, freePages: 0, zeroPages: 0, samePages: 0, bytes: 0, size: 0, ms: 0, flushMs: 0 };
-		const now = base ? base.slice() : new BigUint64Array(total);
-		const out = new Frames((f) => void (at += to.put(at, epoch, frames++, f)));
-		const gone: number[] = [];
-		const absent = (p: number) => {
-			if (base?.[p]) gone.push(p);
-			now[p] = 0n;
-		};
-		for (let p = 0, last = 0; p < total; p++) {
-			if (free && free[p >> 3]! & (1 << (p & 7))) {
-				st.freePages++;
-				absent(p);
-				continue;
+		if (!quick) this.#trim();
+		const [first, ...later] = cur?.head.parts ?? [], changes = later.reduce((n, p) => n + p.end - p.at, 0);
+		const base = cur && this.#known?.length === total && !this.#unsure && later.length < MOST_PARTS && (quick || changes < (first!.end - first!.at) / 2) ? this.#known : null;
+		const f = base ? cur!.f : await this.#otherFile(), proved = !base || this.#proved === cur!.head;
+		cur = this.#cur;
+		const start = base ? cur!.head.meta + cur!.head.metaBytes : DATA;
+		const part: Part = { id: randomId(), at: start, frames: 0, end: start }, seq = ++this.#seq;
+		const st: SaveStats = { pages: 0, freePages: 0, zeroPages: 0, samePages: 0, live: 0, bytes: 0, size: 0, ms: 0, flushMs: 0, verifyMs: 0, named: false };
+		const now = new BigUint64Array(total), out = new FrameWriter(f, codec, part), gone = new FrameWriter(f, codec, part, true), zero: number[] = [];
+		let turn = t0;
+		for (let p = 0; p < total; p++) {
+			if (p % LOOK === 0 && performance.now() - turn > TURN) {
+				// Nothing of the guest waits in a buffer while others run.
+				out.flush();
+				await breathe();
+				signal?.throwIfAborted();
+				turn = performance.now();
 			}
-			raw.set(mem.subarray(p * PAGE, (p + 1) * PAGE), out.fill * PAGE);
-			if (codec.zeroPage(out.fill)) {
+			if (free && free[p >> 3]! & (1 << (p & 7))) st.freePages++;
+			else {
+				raw.set(mem.subarray(p * PAGE, (p + 1) * PAGE), out.fill * PAGE);
+				if (!codec.zeroPage(out.fill)) {
+					st.live++;
+					const h = now[p] = codec.hashPage(out.fill);
+					if (base?.[p] === h) st.samePages++;
+					else out.add(p);
+					continue;
+				}
 				st.zeroPages++;
-				absent(p);
-				continue;
 			}
-			const h = codec.hashPage(out.fill);
-			if (base?.[p] === h) {
-				st.samePages++;
-				if (p - last < SCAN) continue;
-			} else {
-				now[p] = h;
-				if (!out.add(p) || (frames - begun) % BATCH) continue;
-			}
-			last = p;
-			// Others use the same buffers in this gap, so no page can wait there.
-			out.flush();
-			await breathe();
-			signal?.throwIfAborted();
+			if (base?.[p]) zero.push(p);
 		}
 		out.flush();
+		for (const p of zero) gone.add(p);
+		gone.flush();
 		st.pages = out.pages;
-		const zero = new Frames((f) => void (at += to.put(at, epoch, frames++, f, true)));
-		for (const p of gone) zero.add(p);
-		zero.flush();
-		const m = enc.encode(JSON.stringify(meta)), part: Part = { at: start, frames: frames - begun, end: at };
-		writeFull(to.f, m, at);
+		const m = enc.encode(JSON.stringify(meta)), at = part.end, parts = base ? [...cur!.head.parts, part] : [part];
+		writeFull(f, m, at);
 		const t1 = performance.now();
-		to.f.flush();
-		signal?.throwIfAborted();
-		// From here until the head is durable, nobody knows which one is on the disk.
-		this.#known = null;
-		to.write({ seq: ++this.#seq, epoch, parts: base ? [...old!.parts, part] : [part], meta: at, metaBytes: m.length, metaHash: to.metaHash(epoch, m) });
+		f.flush();
 		st.flushMs = performance.now() - t1;
-		this.#cur = to;
+		signal?.throwIfAborted();
+		const head: Head = { seq, parts, meta: at, metaBytes: m.length, metaHash: this.#metaHash({ parts }, m), total, live: st.live, sum: this.#sum(now), named: this.#named };
+		if (!quick) {
+			const t2 = performance.now();
+			await this.#check(f, part, now, signal);
+			if (this.#metaOf(f, head) === null) throw new Error("snapshot: the meta block is damaged");
+			st.verifyMs = performance.now() - t2;
+			// Only the first save of a machine waits here. If it does not work, the save still survives all but a power cut, and
+			// the next save tries again.
+			if (!this.#named) head.named = await this.#names || await (this.#names = this.#name());
+			signal?.throwIfAborted();
+		}
+		// From here on the new save can be the one that counts, also if this throws.
+		const slot = cur?.f === f ? 1 - cur.slot : 0;
+		this.#unsure = true;
+		const t3 = performance.now();
+		writeSlot(f, codec, slot, head);
+		st.flushMs += performance.now() - t3;
+		this.#unsure = false;
+		this.#own = true;
+		this.#flushed.add(f);
+		// The older saves of this file are gone, if this was a save of all pages.
+		this.#saves = [{ f, slot, head }, ...this.#saves.filter((s) => s.f !== f || base && s.slot !== slot)];
 		this.#known = now;
+		this.#proved = proved && !quick ? head : null;
+		st.named = head.named;
 		st.bytes = at + m.length - start;
 		st.size = at + m.length;
 		st.ms = performance.now() - t0;
 		return st;
 	}
 
-	/**
-	 * Write the saved pages into `dst`, which is zero from `usedEnd` on, and
-	 * clear the pages below it that the snapshot does not have. Throws if a
-	 * frame is damaged: `dst` is then not usable.
-	 */
-	async load(dst: Uint8Array, usedEnd: number): Promise<LoadStats> {
-		const file = this.#cur, h = file.head, t0 = performance.now(), { codec } = this, saves = this.#saves;
-		if (!h?.epoch) throw new Error("snapshot: the file has none");
-		const st: LoadStats = { pages: 0, bytes: 0, ms: 0 }, total = dst.byteLength / PAGE, known = new BigUint64Array(total);
-		const dirty = Math.min(Math.ceil(usedEnd / PAGE), total);
-		const dv = new DataView(codec.frame.buffer, codec.frame.byteOffset, codec.frame.byteLength);
-		let i = 0;
-		for (const [n, part] of h.parts.entries()) {
-			// Pages below `next` are done. The runs are in the order of the pages, in each list of a part.
-			let next = 0, zeros = false;
-			const clearTo = (p: number) => {
-				const to = Math.min(p, dirty);
-				if (!n && next < to) dst.fill(0, next * PAGE, to * PAGE);
-			};
-			let at = part.at;
-			for (let k = 0; k < part.frames; k++, i++) {
-				const { size, nr, zero } = file.get(at, h, i, dv);
-				at += size;
-				if (zero && !zeros) next = 0;
-				zeros = zero;
-				for (let r = 0, from = 0; r < nr; r++) {
-					const p = dv.getUint32(32 + r * 8, true), c = dv.getUint32(36 + r * 8, true);
-					if (p < next || p + c > total) throw new Error("snapshot: a page is out of order");
-					if (zero) {
-						dst.fill(0, p * PAGE, (p + c) * PAGE);
-						known.fill(0n, p, p + c);
-					} else {
-						clearTo(p);
-						dst.set(codec.raw.subarray(from * PAGE, (from + c) * PAGE), p * PAGE);
-						for (let q = 0; q < c; q++) known[p + q] = codec.hashPage(from + q);
-						from += c;
-						st.pages += c;
-					}
-					next = p + c;
-				}
-				if (i % BATCH === BATCH - 1) await breathe();
-			}
-			clearTo(dirty);
-			if (at !== part.end) throw new Error("snapshot: a page is missing");
-			st.bytes += part.end - part.at;
-		}
-		if (saves === this.#saves) this.#known = known;
-		st.ms = performance.now() - t0;
-		return st;
+	#sum(known: BigUint64Array): string {
+		return this.codec.hash(new Uint8Array(known.buffer, known.byteOffset, known.byteLength)).toString(16);
 	}
 
-	/**
-	 * Read the last save as a load does, and compare each page with the memory
-	 * that it came from: with the hashes that save() took. `all`: also the
-	 * parts of earlier saves, for a machine that lives on only in the file.
-	 */
-	async verify(signal?: AbortSignal, all = true): Promise<void> {
-		const file = this.#cur, h = file.head, known = this.#known, { codec } = this;
-		if (!h?.epoch || file.meta() === null) throw new Error("snapshot: the meta block is damaged");
-		const dv = new DataView(codec.frame.buffer, codec.frame.byteOffset, codec.frame.byteLength), first = all ? 0 : h.parts.length - 1;
-		const got = known && new BigUint64Array(all ? known.length : 0), wrong = (p: number) => new Error(`snapshot: page ${p} is not the one of the memory`);
-		let i = h.parts.slice(0, first).reduce((n, p) => n + p.frames, 0);
-		for (const part of h.parts.slice(first)) {
-			let at = part.at;
-			for (let k = 0; k < part.frames; k++, i++) {
-				const { size, nr, zero } = file.get(at, h, i, dv);
-				at += size;
-				for (let r = 0, from = 0; r < nr && known; r++) {
-					const p = dv.getUint32(32 + r * 8, true), c = dv.getUint32(36 + r * 8, true);
-					if (p + c > known.length) throw new Error("snapshot: a page is out of order");
-					for (let q = 0; q < c; q++) {
-						const x = zero ? 0n : codec.hashPage(from + q);
-						if (all) got![p + q] = x;
-						else if (x !== known[p + q]) throw wrong(p + q);
-					}
-					from += c;
+	/** Compare the pages in the file with the hashes of the guest's pages. */
+	async #check(f: SyncFile, part: Part, now: BigUint64Array, signal?: AbortSignal): Promise<void> {
+		let turn = performance.now();
+		for (const runs of readFrames(f, this.codec, part, now.length)) {
+			for (const { page, count, from } of runs) {
+				for (let k = 0; k < count; k++) if (now[page + k] !== (from < 0 ? 0n : this.codec.hashPage(from + k))) throw new Error(`snapshot: a page (${page + k}) is damaged on its way to the file`);
+			}
+			if (performance.now() - turn < TURN) continue;
+			await breathe();
+			signal?.throwIfAborted();
+			turn = performance.now();
+		}
+	}
+
+	/** Read all of the current save. `take` gets each run while its pages are in raw. Throws if anything is not as it was saved. */
+	async #replay(signal: AbortSignal | undefined, take: (runs: Run[], first: boolean) => void): Promise<BigUint64Array> {
+		const cur = this.#cur;
+		if (!cur) throw new Error("snapshot: the file has none");
+		// All that the next worker will read, also the head and the meta block.
+		const disk = readSlot(cur.f, this.codec, cur.slot);
+		if (!disk || disk === "foreign" || disk.seq !== cur.head.seq || disk.sum !== cur.head.sum || this.#metaOf(cur.f, disk) === null) throw new Error("snapshot: the meta block or the head is damaged");
+		const { f, head: h } = cur, known = new BigUint64Array(h.total);
+		let turn = performance.now();
+		for (const part of h.parts) {
+			for (const runs of readFrames(f, this.codec, part, h.total)) {
+				for (const { page, count, from } of runs) {
+					if (from < 0) known.fill(0n, page, page + count);
+					else for (let k = 0; k < count; k++) known[page + k] = this.codec.hashPage(from + k);
 				}
-				if (i % BATCH !== BATCH - 1) continue;
+				take(runs, part === h.parts[0]);
+				if (performance.now() - turn < TURN) continue;
 				await breathe();
 				signal?.throwIfAborted();
+				turn = performance.now();
 			}
-			if (at !== part.end) throw new Error("snapshot: a page is missing");
 		}
-		if (all && known) for (let p = 0; p < known.length; p++) if (got![p] !== known[p]) throw wrong(p);
+		if (this.#sum(known) !== h.sum) throw new Error("snapshot: a page is not the one that was saved, the file is damaged");
+		this.#proved = h;
+		return known;
 	}
 
-	/** Forget the snapshot. It is durable when this returns. `foreign`: also one that this program cannot read. */
-	clear(foreign = false): void {
-		for (const f of this.#files) if (foreign || !f.foreign) f.empty(++this.#seq);
-		this.#known = null;
+	/**
+	 * Write the saved pages into `dst`, which is zero from `usedEnd` on, and
+	 * clear the pages below it that the save does not have. Throws if the save
+	 * is damaged: `dst` is then not usable, and reject() goes to the save
+	 * before it.
+	 */
+	load(dst: Uint8Array, usedEnd: number): Promise<LoadStats> {
+		return this.#serial(async () => {
+			const t0 = performance.now(), h = this.#cur?.head;
+			if (h && h.total * PAGE !== dst.byteLength) throw new Error("snapshot: the file has a memory of another size");
+			dst.fill(0, 0, Math.min(Math.ceil(usedEnd / PAGE) * PAGE, dst.byteLength));
+			this.#known = await this.#replay(undefined, (runs, first) => {
+				for (const { page, count, from } of runs) {
+					if (from >= 0) dst.set(this.codec.raw.subarray(from * PAGE, (from + count) * PAGE), page * PAGE);
+					else if (!first) dst.fill(0, page * PAGE, (page + count) * PAGE);
+				}
+			});
+			return { pages: h!.live, bytes: h!.parts.reduce((n, p) => n + p.end - p.at, 0), ms: performance.now() - t0 };
+		});
 	}
 
-	/** Give the space of an older snapshot back. */
-	trim(): void {
-		if (this.present && performance.now() - this.#opened < NAMES_MS) return;
-		for (const f of this.#files) if (!f.foreign && (f !== this.#cur || !f.present)) f.empty(++this.#seq);
+	/** Read all of the current save, as a load does. Throws if it is damaged. */
+	verify(signal?: AbortSignal): Promise<void> {
+		return this.#serial(async () => void await this.#replay(signal, () => {}));
 	}
 
+	/** The same for the save `which`, if it still counts, for a machine that will live only in this file. A save that is damaged is forgotten (reject). */
+	prove(which: object | undefined): Promise<void> {
+		return this.#serial(async () => {
+			const cur = this.#cur;
+			if (!cur || cur.head !== which) throw new Error("snapshot: the file has another save now");
+			await this.#replay(undefined, () => {}).catch((e) => {
+				// An error of the drive says nothing about the save.
+				if (codeOf(e) === "snapshot-damaged") this.#reject(cur);
+				throw e;
+			});
+		});
+	}
+
+	/** Names the save that counts now, for reject(). */
+	get current(): object | undefined {
+		return this.#cur?.head;
+	}
+
+	/** The save `which` is damaged: forget it, durably. The one before it counts now, if there is one. */
+	reject(which = this.current): Promise<void> {
+		return this.#serial(() => this.#reject(this.#saves.find((s) => s.head === which)));
+	}
+
+	#reject(bad: Save | undefined): void {
+		if (!bad) return;
+		try {
+			wipeSlot(bad.f, bad.slot);
+		} finally {
+			// What the files say now is what the next worker sees.
+			this.#scan();
+		}
+	}
+
+	/** Forget all saves, also those of another release. It is durable when this resolves. */
+	clear(): Promise<void> {
+		return this.#serial(() => this.#clear());
+	}
+
+	/** This release runs: forget the saves that it found and could not use, but not one that it made. */
+	dropOthers(): Promise<void> {
+		return this.#serial(() => {
+			if (!this.#own) return this.#clear();
+			for (const f of this.#foreign) {
+				if (f === this.#cur?.f) continue;
+				this.#settle();
+				this.#empty(f);
+				this.#foreign.delete(f);
+			}
+		});
+	}
+
+	#clear(): void {
+		try {
+			for (const f of this.#files) this.#empty(f);
+		} finally {
+			this.#scan();
+		}
+	}
+
+	/** Give the space of the older save back. */
+	trim(): Promise<void> {
+		return this.#serial(() => this.#trim());
+	}
+
+	/** Only when this object has read all of the current save, or made it: then nobody needs the one before it. */
+	#trim(): void {
+		const cur = this.#cur;
+		if (!cur || this.#proved !== cur.head || this.#unsure || !cur.head.named) return;
+		for (const f of this.#files) {
+			if (f === cur.f || this.#foreign.has(f)) continue;
+			try {
+				if (!f.getSize()) continue;
+				this.#settle();
+				this.#empty(f);
+				this.#saves = this.#saves.filter((s) => s.f !== f);
+			} catch {
+				// It is only space. The next save tries this again.
+			}
+		}
+	}
+
+	#empty(f: SyncFile): void {
+		for (const slot of [0, 1]) wipeSlot(f, slot);
+		f.truncate(0);
+	}
+
+	/** An operation that runs ends first, and no other one starts. */
 	close(): void {
-		for (const f of this.#files) f.f.close();
+		const end = () => { for (const f of this.#files) f.close(); };
+		if (this.#closed) return;
+		this.#closed = true;
+		if (this.#busy) void this.#queue.then(end);
+		else end();
 	}
 }

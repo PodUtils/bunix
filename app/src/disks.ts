@@ -154,7 +154,6 @@ export function machineHooks(onForce: () => void = () => {}): VmHooks & { call: 
 		openData: async (cfg) => (data = await openData(cfg)), source,
 		options: (cfg, restored, saved) => storage?.options(cfg.boot.cmdline ?? "", restored, saved) as Partial<CreateKernelOptions> ?? {},
 		started: (vm, restored) => storage?.started(vm, restored),
-		parked: async () => storage?.parked(),
 		async call(vm, op, arg) {
 			if (storage && op.startsWith("storage-")) return storage.call(op, arg);
 			if (op !== "save-to" || !data) throw new CodedError("protocol", `unknown call ${op}`);

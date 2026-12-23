@@ -17,13 +17,23 @@ test("a machine gets the new kernel, and keeps its image with all that belongs t
 	assert.deepEqual([s.image, s.agent, s.cmdline, s.golden, s.packs], [o.image, o.agent, "", null, o.packs]);
 	parseRelease(JSON.stringify(got));
 	assert.equal(Object.keys(got.parts).length, 4, "nothing of the new image");
-	// The same image: the new release as it is.
-	const { release: same } = await release({ kernel: "kernel 2" });
-	assert.equal(onImage(same, old, "test"), same);
+	// The next clean restart finds nothing new.
+	assert.equal(onImage(next, got, "test"), got);
+	assert.equal(onImage(old, old, "test"), old);
 	// What the kernel can do comes from the new one, in both directions. The rest needs both.
 	const can = (r: Release, a: Ability[]): Release => ({ ...r, systems: { test: { ...r.systems.test!, abilities: a } } });
 	assert.deepEqual(onImage(can(next, ["save", "memory", "close-errors"]), can(old, ["save"]), "test").systems.test!.abilities, ["save", "close-errors"]);
 	assert.deepEqual(onImage(can(next, ["save"]), can(old, ["save", "memory", "close-errors"]), "test").systems.test!.abilities, ["save"]);
+});
+
+test("the same image with another description: the machine keeps what it was made with, and gets the kernel and its packs", async () => {
+	const { release: old } = await release(), { release: next } = await release({ kernel: "kernel 2", pack: "pack 2" }, (s) => {
+		s.disks = ["base", "changes", "other"] as never;
+		s.agent = { path: "/new", version: 9, limits: {} };
+	});
+	const got = onImage(next, old, "test"), s = got.systems.test!, o = old.systems.test!, n = next.systems.test!;
+	assert.deepEqual([s.kernel, s.packs, s.disks, s.agent], [n.kernel, n.packs, o.disks, o.agent]);
+	assert.equal(onImage(next, got, "test"), got);
 });
 
 test("a release for another processor never goes under a machine", async () => {

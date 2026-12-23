@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: 0BSD
 // Reads the system packages of a build (systems/README.md). SYSTEMS is a list
-// of directories with ":" between them; the first one is what a new user gets.
+// of directories with ":" between them (Windows: ";"); the first one is what a new user gets.
 
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, isAbsolute, join } from "node:path";
+import { delimiter, dirname, isAbsolute, join } from "node:path";
 import type { Ability, DiskRole, GuestAgent, System } from "./src/release.ts";
 
 /** The description that the image build writes (podos-machine-1). */
@@ -42,7 +42,7 @@ function kernelCan(kernel: string): Ability[] {
 }
 
 export function packages(): Package[] {
-	const dirs = (process.env.SYSTEMS ?? join(import.meta.dirname, "systems/debian")).split(":").filter(Boolean);
+	const dirs = (process.env.SYSTEMS ?? join(import.meta.dirname, "systems/debian")).split(delimiter).filter(Boolean);
 	return dirs.map((dir) => {
 		const { format, id, image, kernel, ...own } = JSON.parse(readFileSync(join(dir, "system.json"), "utf8")) as Omit<Package["system"], "guest" | "disks" | "cmdline" | "agent"> & { format: number; id: string; image?: string; kernel?: string };
 		if (format !== 1 || !/^[a-z][a-z0-9-]*$/.test(id)) throw new Error(`${dir}: bad system.json`);
@@ -62,5 +62,5 @@ export function packages(): Package[] {
 	});
 }
 
-/** Whether the build can make a golden machine of it. */
-export const canBeGolden = ({ system: { agent, abilities } }: Package): boolean => "identity" in agent.limits && abilities.includes("save");
+/** Whether the build can make a golden machine of it. Without `template`, all users would get the keys and the journal of the build. */
+export const canBeGolden = ({ system: { agent, abilities } }: Package): boolean => ["template", "identity"].every((op) => op in agent.limits) && abilities.includes("save");

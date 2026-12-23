@@ -7,7 +7,7 @@
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { otherKernel, readSite, Switch } from "./builds.ts";
 import { main } from "./case.ts";
-import { PROMPT, sleep, type Tab } from "./site.ts";
+import { sleep, type Tab } from "./site.ts";
 
 async function wait(fn: () => Promise<unknown>, what: string, ms = 60_000): Promise<void> {
 	for (const end = Date.now() + ms; !(await fn());) {
@@ -49,7 +49,7 @@ await main({
 		await start1.p.click("#start");
 		await start1.waitRunning();
 		x.eq([await script(start1), await build(start1)], [old, old], "the old first page");
-		await start1.waitText(PROMPT);
+		await start1.must("true");
 		await start1.p.close();
 		await runs.p.close();
 
@@ -62,10 +62,40 @@ await main({
 		x.eq([await script(start2), await build(start2)], [old, old], "the old first page was not loaded again");
 		await start2.p.click("#start");
 		await start2.waitRunning();
-		await start2.waitText(PROMPT);
+		await start2.must("true");
 		x.eq(await t.p.evaluate("bunix.machines.list().then((l) => l.length)"), 3, "machines");
 		show.end();
 		rmSync(next, { recursive: true });
+	} },
+
+	/** A machine of an older version goes to the page that made it. Nothing of it changes, and "erase" is not offered when the site does not have that page. */
+	older: { async run(x) {
+		const id = "a".repeat(32), release = "1".repeat(64), record = JSON.stringify({ format: 1, id, state: "ready", used: Date.now(), release });
+		const put = `(async () => { const b = await navigator.storageBuckets?.open("web-disk"); let d = await (b ?? navigator.storage).getDirectory(); for (const n of ["machines", "${id}"]) d = await d.getDirectoryHandle(n, { create: true });
+			const w = await (await d.getFileHandle("machine.json", { create: true })).createWritable(); await w.write(${JSON.stringify(record)}); await w.close(); })()`;
+		const left = "(async () => { const b = await navigator.storageBuckets?.open('web-disk'); let d = await (b ?? navigator.storage).getDirectory(); d = await (await d.getDirectoryHandle('machines')).getDirectoryHandle('" + id + "'); return (await (await d.getFileHandle('machine.json')).getFile()).text(); })()";
+		let t = await x.tab();
+		await t.waitView("front");
+		await t.p.evaluate(put);
+		// The site does not have the old page.
+		await t.p.reload();
+		await wait(async () => await t.view().catch(() => "") === "problem", "the text");
+		x.match(await t.p.textContent("#problem"), /starts only with that version.*Nothing was changed/s);
+		x.eq(await t.p.evaluate("document.getElementById('problem-erase').hidden"), true, "no offer to erase it");
+		x.eq(await t.p.evaluate(left), record, "the machine");
+
+		const was = JSON.parse(readFileSync(`${x.s.dir}/releases.json`, "utf8")) as object, build = "0123456789ab";
+		x.s.options.first = (_, res, path) => {
+			if (path === "/releases.json") return !!res.writeHead(200, { "content-type": "application/json", "cache-control": "no-cache" }).end(JSON.stringify({ ...was, versions: [{ protocol: 1, build, release, run: 1 }] }));
+			return path === `/v/${build}/` && !!res.writeHead(200, { "content-type": "text/html", "cross-origin-embedder-policy": "require-corp", "cross-origin-opener-policy": "same-origin" }).end("<!doctype html><title>the old page</title>");
+		};
+		await t.p.reload();
+		await wait(async () => await t.p.evaluate("location.href").catch(() => "") === `${x.s.url}v/${build}/?m=${id}`, "the old page");
+		x.eq(await t.p.evaluate("document.title"), "the old page", "the old page");
+		x.eq(await t.p.evaluate("navigator.locks.query().then((q) => q.held.filter((l) => l.name.startsWith('bunix-machine-')).length)"), 0, "locks on machines");
+		await t.p.close();
+		t = await x.tab();
+		await wait(async () => (await t.p.evaluate("location.pathname").catch(() => "")) === `/v/${build}/`, "the last used machine opens at the usual address too");
 	} },
 
 	/** The deployment comes between the page and site.json: the page loads again, one time, and says it when that does not help. */
@@ -74,14 +104,14 @@ await main({
 		let wrong = 1;
 		x.s.options.first = (_, res, path) => path === "/site.json" && wrong-- > 0 && !!res.writeHead(200, { "content-type": "application/json", "cache-control": "no-cache" }).end(other);
 		let t = await x.tab();
-		await t.waitView("front");
+		await wait(async () => await t.view().catch(() => "") === "front", "the first page after one more load");
 		x.eq(await build(t), site.build, "the build after one wrong answer");
 		await x.b.close();
 		rmSync(x.dir, { recursive: true });
 		await x.browser();
 		wrong = 1000;
 		t = await x.tab();
-		await wait(async () => await t.view() === "problem", "the page says what is wrong", 20_000);
+		await wait(async () => await t.view().catch(() => "") === "problem", "the page says what is wrong", 20_000);
 		x.match(await t.p.textContent("#problem"), /Load the page again/);
 	} },
 
@@ -103,6 +133,10 @@ await main({
 		await wait(async () => ["problem", "front"].includes(await t.view()), "the page with a wrong file", 12_000);
 		x.eq(await worker(t, "active"), false, "a service worker with a page of text as a script");
 
+		// A new browser: the old one has the script in its HTTP cache.
+		await x.b.close();
+		rmSync(x.dir, { recursive: true });
+		await x.browser();
 		x.s.options.first = () => false;
 		x.s.refuse = (path) => path === `/p/${site.build}/app.js`;
 		t = await x.tab();
@@ -127,11 +161,11 @@ await main({
 		text = '{"relay":"wss://relay.example/"}';
 		await t.p.reload();
 		await t.waitView("front");
-		x.eq(await t.p.evaluate("bunix.config.relay"), "wss://relay.example/", "the new relay");
+		x.eq(await t.p.evaluate("bunix.relay"), ["wss://relay.example/"], "the new relay");
 		x.s.down = true;
 		await t.p.reload();
 		await wait(async () => ["problem", "front"].includes(await t.view()), "the page without a site");
-		x.eq(await t.p.evaluate("bunix.config.relay"), "wss://relay.example/", "the relay without internet");
+		x.eq(await t.p.evaluate("bunix.relay"), ["wss://relay.example/"], "the relay without internet");
 	} },
 
 	/** The page runs no script that is not a file of the site. The other tests turn this rule off, because their tool needs eval(). */

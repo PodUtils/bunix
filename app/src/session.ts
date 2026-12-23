@@ -5,17 +5,17 @@
 // has what it needs of its surroundings.
 
 import { CodedError, faultOf, type Code, type Fault } from "../../mem/src/codes.ts";
-import type { Machine, MachineStats } from "../../mem/src/machine.ts";
+import type { Machine } from "../../mem/src/machine.ts";
 import { PROTOCOL } from "../../mem/src/protocol.ts";
 import type { Differs } from "../../mem/src/guard.ts";
 import type { Note } from "./disks.ts";
 import type { SaveOrder } from "./envelope.ts";
-import { faults, GuestOps } from "./guest-ops.ts";
+import { faults, GuestOps, type Answer } from "./guest-ops.ts";
 import { loadPacks, machineOptions } from "./machine-options.ts";
 import type { MachineRecord } from "./machines.ts";
 import type { NetOrder, NetReport } from "./net-worker.ts";
 import { RecordKeeper } from "./record.ts";
-import { SavePlan } from "./saves.ts";
+import { Saver } from "./saver.ts";
 import type { SessionOptions, SessionState, Step } from "./session-options.ts";
 import { part, type Release, type System } from "./release.ts";
 
@@ -53,19 +53,15 @@ export class Session extends EventTarget {
 	readyMs = 0;
 	/** Bytes that this session gave back. */
 	givenBack = 0;
-	readonly #plan: SavePlan;
+	readonly #saver: Saver;
 	#ops: GuestOps;
 	readonly #net: Worker;
 	#fresh: boolean;
 	#faults: number[] = [];
-	#hiddenSince: number;
 	/** Counts the starts and the ends of the guest. */
 	#run = 0;
 	/** The first worker of a start is on its way. A compaction also starts a worker, but the user does not wait for it. */
 	#opening = false;
-	/** The worker of this start was replaced once. */
-	#lean = false;
-	#typedAt = 0;
 	/** The user asked for a restart: the machine starts after its power off. */
 	#again = false;
 	/** Another tab gets the machine: nothing wakes it here. */
@@ -82,16 +78,21 @@ export class Session extends EventTarget {
 		this.#record = new RecordKeeper(o.record);
 		this.release = o.release;
 		this.#fresh = o.fresh;
-		this.#plan = new SavePlan(o.times);
-		this.#hiddenSince = host.view.hidden ? host.now() : 0;
+		const me = this;
+		this.#saver = new Saver({
+			host, get machine() { return me.machine; }, get state() { return me.state; }, get ops() { return me.#ops; },
+			serial: (fn) => this.#serial(fn), log: (line) => this.#emit("log", line),
+		}, o.times);
 		this.#ops = this.#guest();
 		this.#net = host.makeWorker(new URL("net-worker.js", o.base), "net");
 		this.#net.onmessage = ({ data }: MessageEvent<NetReport>) => this.#emit("net", (this.net = data));
 		this.setRelay(o.relay);
-		this.#ends = [host.view.onChange(this.#onView), host.every(2000, () => void this.#watch())];
+		this.#ends = [host.view.onChange(this.#onView), host.every(500, () => void this.#watch())];
 	}
 
 	#emit(type: string, detail?: unknown): void {
+		// What an ended session still finishes is of no interest to anybody.
+		if (this.#gone() && type !== "state") return;
 		this.dispatchEvent(new CustomEvent(type, { detail }));
 	}
 
@@ -133,7 +134,7 @@ export class Session extends EventTarget {
 	}
 	/** The user typed in this session. */
 	get typed(): boolean {
-		return this.#typedAt > 0;
+		return this.#saver.used;
 	}
 
 	setRelay(relay: string[]): void {
@@ -207,7 +208,7 @@ export class Session extends EventTarget {
 			const { how, why } = m.report!;
 			this.how = how;
 			this.why = why ?? null;
-			this.#lean = how === "resumed";
+			this.#saver.started();
 			this.#fresh = false;
 			if (how === "booted") this.#emit("step", "boot");
 			else if (how === "source") {
@@ -226,29 +227,45 @@ export class Session extends EventTarget {
 
 	/** Wait until the guest answers. Then the release is good for this machine, and the old one can go. */
 	async #prove(m: Machine): Promise<void> {
-		const { host, machines } = this.o, trial = this.record.previous !== null;
-		let late: (() => void) | null = null;
+		const { host } = this.o, trial = this.record.previous !== null, here = () => this.machine === m;
+		let late: (() => void) | null = null, s: Answer;
 		try {
 			const silent = new Promise<never>((_, no) => { late = host.every(PROVE, () => no(new CodedError("guest-silent", `no answer in ${PROVE} ms`))); });
-			const s = await Promise.race([m.ready.then(async () => {
+			// Without a guest program nobody answers, and the prompt must do.
+			s = await Promise.race([(this.system.agent.path ? m.ready : Promise.resolve()).then(async () => {
 				if (this.how === "resumed") await this.#serial(() => this.#ops.resume()).catch((e) => this.#emit("log", (e as Error).message));
 				return this.#ops.ready();
 			}), silent]);
-			if (this.machine !== m) return;
-			// A service that failed is no fault of the release: the machine runs.
-			if (!s.ok) this.#emit("log", `the system is not complete: ${faults(s)}`);
-			if (s.cpus && s.cpus !== this.system.cpus) this.#emit("log", `fewer-cpus: ${s.cpus}, not ${this.system.cpus}`);
-			await this.#record.change((r) => machines.proven(r, this.how === "resumed", { at: host.now(), kernel: s.kernel ?? null, cpus: s.cpus ?? null, memoryMiB: s.memoryMiB ?? null }));
-			this.#emit("proven", this.record);
-			if (this.o.background !== false && this.machine === m) await m.fetchRest();
 		} catch (e) {
-			if (this.machine !== m) return;
+			if (!here()) return;
 			this.#emit("log", `the machine is not proven: ${faultOf(e).code}: ${faultOf(e).detail}`);
 			if (!trial) return;
 			this.#close();
-			await this.#failed(faultOf(e));
+			return this.#failed(faultOf(e));
 		} finally {
 			(late as (() => void) | null)?.();
+		}
+		if (!here()) return;
+		// A service that failed is no fault of the release: the machine runs.
+		if (!s.ok) this.#emit("log", `the system is not complete: ${faults(s)}`);
+		if (s.cpus && s.cpus !== this.system.cpus) this.#emit("log", `fewer-cpus: ${s.cpus}, not ${this.system.cpus}`);
+		await this.#proven(m, s);
+		if (this.o.background !== false && here()) await m.fetchRest().catch((e) => this.#emit("log", `the rest of the image: ${faultOf(e).detail}`));
+	}
+
+	/** Linux runs, and the user works. So a drive that is full now is no reason to go back: the note waits. */
+	async #proven(m: Machine, s: Answer): Promise<void> {
+		const { host, machines } = this.o, at = host.now();
+		try {
+			await this.#record.change((r) => machines.proven(r, this.how === "resumed", { at, kernel: s.kernel ?? null, cpus: s.cpus ?? null, memoryMiB: s.memoryMiB ?? null }));
+			this.#emit("proven", this.record);
+		} catch (e) {
+			if (this.machine !== m) return;
+			this.#emit("log", `the record waits: ${faultOf(e).code}: ${faultOf(e).detail}`);
+			const again = host.every(60_000, () => {
+				again();
+				if (this.machine === m) void this.#proven(m, s);
+			});
 		}
 	}
 
@@ -260,6 +277,7 @@ export class Session extends EventTarget {
 		on("log", (d: string) => this.#emit("log", d));
 		on("stats", (d) => this.#emit("stats", d));
 		on("note", (n: Note) => this.#note(n));
+		on("wake", (why: string) => this.#saver.woke(m, why));
 		on("exit", (x: { code: number; reason: string; kind: string }) => void this.#exit(x));
 		on("compaction", (c: { before: number; after: number }) => {
 			this.givenBack += Math.max(0, c.before - c.after);
@@ -318,66 +336,25 @@ export class Session extends EventTarget {
 	// --- saves -----------------------------------------------------------------------
 
 	#onView = () => {
-		const { host } = this.o;
-		if (host.view.hidden) {
-			this.#hiddenSince = host.now();
-			// The tab can end now without another word. A good save stays good only while nothing writes to the disk.
-			if (this.state === "running" && !this.machine?.stats?.saved) void this.machine?.sync().catch(() => {});
-		} else {
-			this.#hiddenSince = 0;
-			void this.wake();
-		}
+		const { hidden } = this.o.host.view;
+		this.#saver.look(hidden);
+		if (!hidden) void this.wake();
 	};
 
-	/** A quiet guest: put it to sleep if nobody saw it for long, or save it while it goes on. */
+	/** Save a quiet guest, and put it to sleep if nobody saw it for long. */
 	async #watch(): Promise<void> {
-		const m = this.machine;
-		// A guest that works is not stopped, and one operation at a time is enough.
-		if (!m || this.state !== "running" || m.state !== "running" || !this.system.abilities.includes("save")) return;
-		const s = await m.refresh().catch(() => null) as MachineStats | null, now = this.o.host.now();
-		if (!s || this.machine !== m || this.state !== "running") return;
-		const step = this.#plan.next({ now, hiddenSince: this.#hiddenSince, typedAt: this.#typedAt, stats: s });
-		if (step === "sleep") {
-			await this.sleep().catch((e) => this.#emit("log", `sleep: ${(e as Error).message}`));
-			if (!this.o.host.view.hidden) void this.wake();
-		} else if (step) {
-			this.#plan.wrote(await this.keep(step === "renew").catch((e) => (this.#emit("log", `keep: ${(e as Error).message}`), null)));
-		}
+		if (this.o.auto === false || !this.system.abilities.includes("save") || await this.#saver.watch() !== "sleep") return;
+		await this.sleep().catch((e) => this.#emit("log", `sleep: ${(e as Error).message}`));
+		if (!this.o.host.view.hidden) void this.wake();
 	}
 
-	/**
-	 * Save the machine and let it go on, so that a tab that ends without a word
-	 * comes back with its programs. The save is good until the guest writes to
-	 * its disk. `renew`: another worker goes on with it, and that gives back
-	 * all memory that the guest does not use. The first save after a start does
-	 * this too, for what the start left behind. The result is the bytes that it wrote.
-	 */
-	keep(renew = false): Promise<number> {
-		return this.#serial(async () => {
-			const m = this.#live(), t0 = this.o.host.now();
-			if (this.state !== "running") throw new CodedError("state", this.state);
-			renew ||= !this.#lean;
-			await this.#ops.checkpoint();
-			const { bytes } = renew ? (await m.compact()).freeze : await m.freeze();
-			if (!renew) await m.resume();
-			this.#lean ||= renew;
-			this.#emit("log", `kept${renew ? " with a new worker" : ""}: ${(bytes / 1e6).toFixed(0)} MB in ${this.o.host.now() - t0} ms`);
-			return bytes;
-		});
+	/** Save the machine; then it stands still until something needs it (saver.ts). */
+	keep(step?: Parameters<Saver["keep"]>[0]): Promise<number> {
+		return this.#saver.keep(step);
 	}
-
-	/**
-	 * Save the machine so that the next visit goes on from here. It resolves
-	 * when nothing has written to the disk for `calm` ms after the save. A guest
-	 * that writes all the time makes it reject after `tries` saves.
-	 */
-	async secure(calm = 1500, tries = 5): Promise<void> {
-		for (let i = 0; i < tries; i++) {
-			this.#plan.wrote(await this.keep());
-			await new Promise((r) => setTimeout(r, calm));
-			if ((await this.#live().refresh()).saved) return;
-		}
-		throw new CodedError("snapshot-old", `the guest wrote to its disk after each of ${tries} saves`);
+	/** Save the machine, and see that the save stays good (saver.ts). */
+	secure(calm?: number, tries?: number): Promise<void> {
+		return this.#saver.secure(calm, tries);
 	}
 
 	/** Save the machine and give its memory back. If it cannot be saved, it runs on and this rejects. */
@@ -389,8 +366,11 @@ export class Session extends EventTarget {
 			this.#set("saving");
 			let ready = false;
 			try {
-				await this.#ops.suspend();
-				ready = true;
+				// A parked machine is saved already, and the guest does not wake for this.
+				if (m.state !== "parked") {
+					await this.#ops.suspend();
+					ready = true;
+				}
 				await m.suspend();
 				this.#set("asleep");
 			} catch (e) {
@@ -430,11 +410,11 @@ export class Session extends EventTarget {
 		return !!this.machine && ["running", "saving"].includes(this.state) && this.system.abilities.includes("save") && this.machine.saveNow(ms);
 	}
 
-	/** Write the machine to a file, while it runs. */
-	async saveTo(o: SaveOrder): Promise<void> {
-		// A file without the newest work would not be what the page then calls saved.
-		await this.#live().sync();
+	/** Write the machine to a file, while it runs. False: the guest could not write its newest changes to its disk first. A user whose drive has a fault still needs the file. */
+	async saveTo(o: SaveOrder): Promise<boolean> {
+		const m = this.#live(), synced = await m.sync().then(() => true, (e) => (this.#emit("log", `sync: ${(e as Error).message}`), false));
 		await this.work("save-to", o);
+		return synced;
 	}
 
 	/** A long operation of the worker. No save of the machine comes between, because after it another worker can go on. */
@@ -442,8 +422,13 @@ export class Session extends EventTarget {
 
 	// --- orders of the user --------------------------------------------------------------
 
+	/** The user did something that does not go through write(), for example in a desktop. */
+	touched(): void {
+		this.#saver.typed();
+	}
+
 	write(data: string): void {
-		this.#typedAt = this.o.host.now();
+		this.touched();
 		void this.wake();
 		this.machine?.write(data);
 	}
@@ -476,6 +461,15 @@ export class Session extends EventTarget {
 		this.#leaving = true;
 		// A save that runs now.
 		await this.#queue;
+		// A start that is on its way: what it goes on from comes only when it runs.
+		if (this.state === "starting" && !lose) await new Promise<void>((go) => {
+			const on = () => {
+				if (this.state === "starting") return;
+				this.removeEventListener("state", on);
+				go();
+			};
+			this.addEventListener("state", on);
+		});
 		// Without a machine the guest has just ended, and there is nothing to save.
 		if (this.machine && this.state === "running") try {
 			await this.sleep();

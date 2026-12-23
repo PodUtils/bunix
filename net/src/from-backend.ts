@@ -5,7 +5,7 @@
 // the browser has WebSocketStream.
 
 import { NetError, type Channel, type ChannelEvents, type Target, type Transport } from "./transport.ts";
-import type { NetBackend } from "./unkernel.ts";
+import type { NetBackend, NetConnection } from "./unkernel.ts";
 
 function fail(error: Error): NetError {
 	const refused = (error as { code?: string }).code === "ECONNREFUSED";
@@ -50,11 +50,12 @@ export function fromBackend(backend: NetBackend, resolve?: Transport["resolve"])
 			if (target.proto === "udp") return datagrams(backend, target, ev, { blocked: () => { udpWorks = false; } });
 			let told = 0, total = 0, over = false;
 			const drained = () => {
-				const gone = total - conn.buffered - told;
+				const gone = total - (conn?.buffered ?? 0) - told;
 				told += gone;
 				if (gone > 0) ev.sent(gone);
 			};
-			const conn = backend.connect({ host: target.host, port: target.port }, {
+			let conn: NetConnection | undefined;
+			conn = backend.connect({ host: target.host, port: target.port }, {
 				onConnect: () => ev.opened(),
 				onData: (bytes) => ev.data(bytes),
 				onEnd: () => ev.ended(),
@@ -62,7 +63,8 @@ export function fromBackend(backend: NetBackend, resolve?: Transport["resolve"])
 				onClose: (error) => {
 					if (over) return;
 					over = true;
-					ev.closed(error && fail(error));
+					if (error) return ev.closed(fail(error));
+					ev.closed(conn?.buffered ? new NetError("ECONNRESET", "the target closed before it took each byte", "relay-lost") : null);
 				},
 			});
 			return {

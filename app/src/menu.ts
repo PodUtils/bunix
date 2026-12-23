@@ -9,7 +9,7 @@ import type { Session } from "./session.ts";
 import { CodedError, faultOf } from "../../mem/src/codes.ts";
 import { openCopy, openSaved, saveMachine } from "./files.ts";
 import { hasPickers } from "./storage.ts";
-import { diskRef, lockName, type MachineRecord } from "./machines.ts";
+import { diskRef, lockName } from "./machines.ts";
 import { part, type Release } from "./release.ts";
 import { getNote, setNote } from "./store.ts";
 import { ask, dialog, dropNotice, el, notice, show } from "./ui.ts";
@@ -93,7 +93,7 @@ export class Menu {
 
 	/** The other machines of this browser. The address of the page says which one it opens. */
 	async #others(): Promise<void> {
-		const { app } = this, all = (await app.machines.list().catch(() => [])).filter((r) => r.id !== app.record?.id);
+		const { app } = this, all = [...await app.machines.list().catch(() => []), ...app.older].filter((r) => r.id !== app.record?.id);
 		el("others").hidden = !all.length;
 		el("others-list").replaceChildren(...all.map((r) => {
 			const li = document.createElement("li"), a = document.createElement("a"), when = document.createElement("span");
@@ -106,13 +106,16 @@ export class Menu {
 	}
 
 	async do(what: Do): Promise<void> {
-		try {
-			await this[`_${what}`]();
-		} catch (e) {
+		await this.#try(what, this[`_${what}`]());
+	}
+
+	/** Say it when an order of the user did not work. */
+	async #try(what: string, work: Promise<void>): Promise<void> {
+		await work.catch((e) => {
 			const f = faultOf(e);
 			this.app.note(`${what}: ${f.code}: ${f.detail}`);
 			notice(what, `${words.didNotWork} ${f.code === "unknown" ? "" : say(f.code, navigator.onLine)}`);
-		}
+		});
 	}
 
 	off(text: string): void {
@@ -156,7 +159,7 @@ export class Menu {
 			// The lock stays until the files are gone, also when another tab asks for it now.
 			await (app.busy = (async () => {
 				await last;
-				if (!await claim.alone(() => this.#remove(id, app.record))) throw new CodedError("disk-in-use", "another tab has the files of the machine open");
+				if (!await claim.alone(() => this.#remove(id, !app.record))) throw new CodedError("disk-in-use", "another tab has the files of the machine open");
 			})());
 		} catch (e) {
 			if (app.claim === claim) app.fail(faultOf(e), app.record ? null : id);
@@ -170,10 +173,10 @@ export class Menu {
 	}
 
 	/** A worker that just ended gives its files back some time later, and until then the browser does not delete them. */
-	async #remove(id: string, r: MachineRecord | null): Promise<void> {
+	async #remove(id: string, broken: boolean): Promise<void> {
 		for (let i = 0; ; i++) {
 			try {
-				return await this.app.machines.remove(id, r);
+				return await this.app.machines.remove(id, { broken });
 			} catch (e) {
 				if (i > 100 || faultOf(e).code === "state") throw e;
 				await new Promise((r) => setTimeout(r, 100));

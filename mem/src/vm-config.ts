@@ -77,8 +77,6 @@ export interface VmHooks {
 	options?(cfg: VmConfig, restored: boolean, saved?: unknown): Partial<CreateKernelOptions>;
 	/** The kernel runs: it was booted or restored. */
 	started?(vm: Vm, restored: boolean): void;
-	/** The guest stands still for a save. Another worker can go on with it, so what is only in the memory of this one must go to its place now. An error stops the save. The result (plain data) is in the saved machine, and options() gets it. */
-	parked?(): Promise<unknown>;
 	/** Disks after the writable one. */
 	moreDisks?(cfg: VmConfig, log: (m: string) => void): Promise<HostDisk[]>;
 	/** Where the bytes of the image come from. Default: one file at VmConfig.image.url. */
@@ -101,7 +99,14 @@ export interface BootReport {
 	page?: PageState;
 }
 
+/** What a parked guest goes on for: input of the user or an order of the page, or a frame from the network. */
+export type WakeReason = "event" | "network";
+
 export interface FreezeOptions {
+	/** The guest goes on by itself when something needs it, also during the save (Vm.onWake). It is refused if the user has a job, or if nobody knows that. */
+	park?: boolean;
+	/** The caller knows that no job of the user runs. */
+	noJobs?: boolean;
 	/** Save the page cache of the guest too. */
 	keepCaches?: boolean;
 	page?: () => PageState;
@@ -112,8 +117,6 @@ export interface FreezeOptions {
 export interface FreezeReport extends SaveStats {
 	/** The time from the call to the moment the guest was parked. */
 	parkMs: number;
-	/** The time to read the file back and compare its checksums. */
-	verifyMs: number;
 	tries: number;
 }
 
@@ -123,7 +126,8 @@ export interface VmStats {
 	 * Bytes of guest memory that the renderer holds, and that a compacted
 	 * machine needs. Both are estimates from the guest's counters: the first
 	 * is the largest use since the boot or resume, because a page that was
-	 * used once stays; the second is the use now without the page cache.
+	 * used once stays; the second is the use now without the page cache. A
+	 * guest that does not answer has the same number in both.
 	 */
 	peakUsed: number;
 	needed: number;
@@ -140,8 +144,10 @@ export interface VmStats {
 	jitBytes: number;
 	/** The snapshot file still matches the disks: a new start would resume from it. */
 	saved: boolean;
-	/** The last save is also as new as the guest: it only waited since then. */
+	/** The guest stands still, and the last save has all of it. */
 	fresh: boolean;
+	/** Programs of the user that must not stop (GuestAgent.jobs). Null: this guest cannot say it. Undefined: ask a moment later. */
+	jobs: string[] | null | undefined;
 	/** The whole image is here, so Linux needs no server for it. */
 	offline: boolean;
 }

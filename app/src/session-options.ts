@@ -3,11 +3,11 @@
 
 import type { StorageOrder } from "./storage.ts";
 import type { Machine, MachineOptions } from "../../mem/src/machine.ts";
+import type { SaveTimes } from "../../mem/src/plan.ts";
 import type { Content } from "./content.ts";
 import type { Host } from "./host.ts";
 import type { MachineRecord, Machines } from "./machines.ts";
 import type { Release } from "./release.ts";
-import type { SaveTimes } from "./saves.ts";
 import type { Config } from "./site.ts";
 
 /** The steps of a start, in their order. */
@@ -35,6 +35,8 @@ export interface SessionOptions {
 	/** The text on the terminal, for each save. */
 	pageState?: () => string;
 	times?: Partial<SaveTimes>;
+	/** Save the machine by itself while it runs. Default true. For the tests and the build of the golden machine. */
+	auto?: boolean;
 	/** Take these in place of the usual ones. For the tests. */
 	machine?: Partial<MachineOptions>;
 	extra?: object;

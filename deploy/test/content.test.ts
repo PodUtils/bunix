@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 // @ts-expect-error: the module has no types.
-import { checkPart, checkSite, Fault, sha256 } from "../content.mjs";
+import { checkPart, checkSite, Fault, list, sha256 } from "../content.mjs";
 
 const root = mkdtempSync(join(tmpdir(), "content-test-"));
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -59,4 +59,9 @@ test("a part cannot name a file outside its directory", () => {
 	const s = site("outside");
 	cpSync(join(s.dir, "index.html"), join(s.dir, "c", "x"));
 	assert.throws(() => checkPart(join(s.dir, "c"), s.image, { role: "image", bytes: 1, files: ["../x"] }), Fault);
+});
+
+test("the list names the newest release of each image", () => {
+	const r = (...images: string[]) => ({ systems: Object.fromEntries(images.map((image, i) => [`s${i}`, { image }])) });
+	assert.deepEqual(list([["r3", r("b")], ["r2", r("a", "b")], ["r1", r("a", "c")]], ["x"]), { format: 1, releases: ["r3", "r2", "r1"], builds: ["x"], images: { b: "r3", a: "r2", c: "r1" } });
 });

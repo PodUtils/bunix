@@ -32,7 +32,8 @@ async function way(w: Way): Promise<void> {
 		backend = ours = guestNet(withDoors(net, doorPorts(["relay1", "relay2"]), (name) => ways[Number(name.slice(5)) - 1]), { log: say });
 	} else if (w.kind === "wisp") {
 		const transport = wisp({ client: (s) => uk.wispBackend(s), servers: w.url, ...(w.lanes && { lanes: w.lanes }), resolve: doh(), log: say });
-		backend = ours = guestNet(transport, { eagerPorts: [], log: say });
+		// As in the page of app/: a fault between the two showed in no run of the bench before.
+		backend = ours = guestNet(uplinks([{ name: "own", transport }], { log: say }), { eagerPorts: [], log: say });
 	} else backend = uk.wispBackend(w.url, { log: say });
 	if (w.tailscale) {
 		tail = await uk.createTailscaleClient({ hostname: "bench", ephemeral: true, log: say, ...w.tailscale });

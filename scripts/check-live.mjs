@@ -1,0 +1,100 @@
+#!/usr/bin/env node
+// SPDX-License-Identifier: 0BSD
+// Does the public site give each file that a machine can ask for?
+//
+//   node scripts/check-live.mjs [URL] [--release DIGEST]... [--all] [--from r/]
+//                               [--full N] [--some N] [--rounds N]
+//
+// It reads each file of the releases: those that are named, else the one of
+// site.json, with --all each one of releases.json. Each answer must be 200
+// with the right length; N files (default 3, or "all") are read to the end
+// and a whole part is compared with its digest when all of its files are
+// read. --some N asks for N random files only. --from r/ asks the second
+// source of the content (deploy/worker.ts). Also the page itself: the shell,
+// sw.js, relay.json.
+// Exit codes: 0 all good, 1 not, 2 the check could not run, 64 usage.
+import { createHash } from "node:crypto";
+import { parseArgs } from "node:util";
+
+const { values: v, positionals } = parseArgs({ args: process.argv.slice(2).filter((a) => a !== "-"), allowPositionals: true, options: { release: { type: "string", multiple: true }, all: { type: "boolean" }, from: { type: "string", default: "" }, full: { type: "string", default: "3" }, some: { type: "string" }, rounds: { type: "string", default: "1" } } });
+if (positionals.length > 1) process.exit(64);
+const base = positionals[0] ?? "https://bunix.ajam.dev/", sha256 = (b) => createHash("sha256").update(b).digest("hex");
+const bad = [], places = new Set();
+let asked = 0, bytes = 0;
+
+async function ask(path, method = "GET") {
+	asked++;
+	try {
+		const r = await fetch(new URL(path, base), { method, cache: "no-store", headers: { "accept-encoding": "identity" }, signal: AbortSignal.timeout(60_000) });
+		places.add(r.headers.get("cf-ray")?.split("-")[1] ?? "?");
+		const body = method === "HEAD" ? null : Buffer.from(await r.arrayBuffer());
+		if (body) bytes += body.length;
+		return { status: r.status, length: body ? body.length : Number(r.headers.get("content-length") ?? -1), body, type: r.headers.get("content-type") ?? "" };
+	} catch (e) {
+		return { status: 0, length: -1, body: null, type: "", why: e.cause?.code ?? e.name };
+	}
+}
+const note = (path, r, why = "") => bad.push(`${path}: ${r.status ? `HTTP ${r.status}` : `no answer (${r.why})`}${why}`);
+async function json(path) {
+	const r = await ask(path);
+	if (r.status !== 200) throw new Error(`${path}: HTTP ${r.status}${r.why ?? ""}`);
+	return [JSON.parse(r.body), r.body];
+}
+/** Run `work` for each item, 8 at a time. */
+async function each(items, work) {
+	const list = [...items];
+	await Promise.all(Array.from({ length: 8 }, async () => { for (let x; (x = list.shift()) !== undefined;) await work(x); }));
+}
+
+async function round() {
+	const [site] = await json("site.json"), known = await ask("releases.json");
+	const listed = known.status === 200 ? JSON.parse(known.body).releases ?? [] : [];
+	const releases = v.release ?? (v.all ? [...new Set([site.release, ...listed])] : [site.release]);
+	for (const f of v.release || v.from ? [] : ["sw.js", ...site.shell]) {
+		const r = await ask(f);
+		if (r.status !== 200 || !r.length) note(f, r);
+		else if (/\.js$/.test(f) && !/javascript/.test(r.type)) note(f, r, `, but the type is ${r.type}`);
+	}
+	if (!v.release && !v.from) {
+		const r = await ask("relay.json");
+		const f = r.status === 200 ? JSON.parse(r.body) : null;
+		if (!f) note("relay.json", r);
+		else if (!(f.expires > Date.now() + 6 * 3.6e6)) note("relay.json", r, ", but the token ends in less than 6 hours");
+	}
+	const files = new Map();
+	for (const d of releases) {
+		const [release, text] = await json(`${v.from}c/${d}/release.json`);
+		if (sha256(text) !== d) bad.push(`c/${d}/release.json: another content than its digest says`);
+		for (const [digest, p] of Object.entries(release.parts)) for (const [i, f] of p.files.entries()) files.set(`${v.from}c/${digest}/${f}`, { digest, p, i });
+	}
+	let names = [...files.keys()];
+	if (v.some) names = names.toSorted(() => Math.random() - 0.5).slice(0, Number(v.some));
+	const whole = v.full === "all" ? new Set(names) : new Set(Array.from({ length: Number(v.full) }, () => names[Math.floor(Math.random() * names.length)]));
+	const got = new Map();
+	await each(names, async (n) => {
+		const { digest, p, i } = files.get(n), r = await ask(n, whole.has(n) ? "GET" : "HEAD");
+		// A piece has the size that its name says, the last one what is left.
+		const piece = p.piece ? Math.min(p.piece, p.bytes - i * p.piece) : p.files.length === 1 ? p.bytes : null;
+		if (r.status !== 200) note(n, r);
+		else if (piece !== null && r.length !== piece && !(r.length === -1 && !r.body)) note(n, r, `, but ${r.length} bytes and not ${piece}`);
+		if (v.full === "all" && r.body) (got.get(digest) ?? got.set(digest, []).get(digest))[i] = r.body;
+	});
+	if (v.full === "all") for (const [digest, list] of got) {
+		const p = [...files.values()].find((x) => x.digest === digest).p, h = createHash("sha256");
+		for (const b of list) if (b) h.update(b);
+		const lines = p.files.map((f, i) => `${sha256(list[i] ?? "")}  ${f}\n`).sort().join("");
+		if (h.digest("hex") !== digest && sha256(lines) !== digest) bad.push(`c/${digest}: the ${p.role} is not the content of its digest`);
+	}
+	return names.length;
+}
+
+try {
+	let n = 0;
+	for (let i = 0; i < Number(v.rounds); i++) n = await round();
+	console.log(`check-live: ${base}: ${n} files of releases, ${asked} requests, ${(bytes / 1e6).toFixed(0)} MB, ${v.from ? `source ${v.from}, ` : ""}places ${[...places].join(" ")}: ${bad.length ? `${bad.length} NOT GOOD` : "all good"}`);
+	for (const b of [...new Set(bad)].slice(0, 30)) console.log(`check-live: ${b}`);
+	process.exit(bad.length ? 1 : 0);
+} catch (e) {
+	console.error(`check-live: ${e.message}`);
+	process.exit(2);
+}

@@ -18,6 +18,13 @@ export const LOG_BUF = 1048576, COLD_BUF = 262144, IO_BUF = 524288;
 /** Decompressed clusters to keep. Each has spare bytes, because a decompression can write past its end. */
 export const CACHE = 8, CACHE_STEP = CLUSTER + UNIT;
 
+/**
+ * The epoch is random. A counter is not sufficient: a session that lost its
+ * EPOCH record in a power cut leaves records, and the next session must not
+ * use the same number, or the two sets of records look like one log.
+ */
+export const newEpoch = (): number => crypto.getRandomValues(new Uint32Array(1))[0]! || 1;
+
 /** A place that takes records: a segment and a buffer in the codec memory. */
 export class Head {
 	readonly buf: number;
@@ -79,6 +86,12 @@ export class Store {
 	epoch = 1;
 	/** The epoch before this session, until the log has a record of this session; else -1. */
 	epochBefore = -1;
+	/**
+	 * A random number for a history without a step back. It stays as long as
+	 * both checkpoints are correct at each start. A copy of the files (folder-copy.ts)
+	 * compares it: after a step back, a segment can get other bytes.
+	 */
+	line = newEpoch();
 	/** Bytes in the log since the newest checkpoint. */
 	sinceCkpt = 0;
 	/** The newest flush on a different thread, until it is complete. */
@@ -355,8 +368,8 @@ export class Store {
 		return this.#lost ??= isFull(e) ? new Error("a flush failed: the host is full", { cause: e }) : e;
 	}
 
-	/** Change the superblock and make it durable. */
+	/** Change the superblock and make it durable. After an error, the change is there if one slot has it. */
 	writeSuper(change: Partial<Super>): void {
-		this.super = writeSuper(this.c, this.inBuf, this.superFile, { ...this.super, ...change });
+		writeSuper(this.c, this.inBuf, this.superFile, { ...this.super, ...change }, (s) => { this.super = s; });
 	}
 }

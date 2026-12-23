@@ -227,3 +227,25 @@ test("a guest that ended early does not lose the second opening to its old timer
 	await run(6);
 	assert.deepEqual([Socket.all.length, guest.log], [2, ["connect"]]);
 });
+
+test("after an upload the page waits as long as the browser can need for what it still holds", async () => {
+	const kib = 1024;
+	// Bytes, the time of a frame of 64 KiB, and the seconds after the last one before which the page must not close, and at which it must have.
+	for (const [bytes, frameMs, early, late] of [[1000, 0, 14, 16], [320 * kib, 0, 24, 27], [3072 * kib, 1000, 37, 41], [3072 * kib, 5, 14, 17]] as const) {
+		reset();
+		mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+		const { connect } = net(["a"]), { guest, conn } = connect("192.0.2.1"), run = async (ms: number, step = 1000) => { for (let i = 0; i < ms; i += step) { mock.timers.tick(step); for (let k = 0; k < 40; k++) await Promise.resolve(); } };
+		await run(10, 1);
+		Socket.frameMs = frameMs;
+		conn.write(new Uint8Array(bytes));
+		conn.end();
+		await run((bytes / 65536 + 1) * (frameMs || 1), frameMs || 1);
+		assert.equal(conn.buffered, 0);
+		await run(early * 1000);
+		assert.deepEqual([Socket.all[0]!.left, guest.log], [null, ["connect"]], `${bytes} bytes, ${frameMs} ms`);
+		await run((late - early) * 1000);
+		assert.deepEqual([Socket.all[0]!.left, guest.log], [1000, ["connect", "end", "close"]], `${bytes} bytes, ${frameMs} ms`);
+		open!.close();
+		mock.timers.reset();
+	}
+});

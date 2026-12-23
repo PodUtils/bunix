@@ -60,6 +60,14 @@ const FRAME = 64 * 1024;
  * have more to say, so that end is no good one.
  */
 const LINGER_MS = 15_000, ANSWER_MS = 120_000;
+/**
+ * A write settles when the browser has the bytes, and no event tells when they
+ * left it. Chromium drops what it still holds soon after a Close: at 20 KB/s an
+ * upload lost its last bytes. So the page waits for the time that `HOLDS` bytes
+ * need at the speed of this upload, or at `SLOW` bytes in a second when the
+ * upload is too short to show its speed.
+ */
+const HOLDS = 1 << 20, SLOW = 32_000;
 /** After the end of the target, a write that the socket has can take this long to settle. */
 const SETTLE_MS = 1000;
 /** A relay that did not reach a target is not asked for it again for this time. */
@@ -96,6 +104,10 @@ class Stream implements Channel {
 	/** Bytes of the guest that the socket did not take yet, and its last write. */
 	#unsent = 0;
 	#written: Promise<void> = Promise.resolve();
+	/** All bytes of the guest, the time of the first one, and of the last one that the socket took. */
+	#bytes = 0;
+	#firstAt = 0;
+	#lastAt = 0;
 	/** The relays that did not reach the target. */
 	readonly tried = new Set<string>();
 	readonly #events: ChannelEvents;
@@ -230,6 +242,7 @@ class Stream implements Channel {
 
 	#write(bytes: Uint8Array): void {
 		this.#handed = true;
+		this.#firstAt ||= Date.now();
 		for (let at = 0; at < bytes.length; at += FRAME) {
 			const part = bytes.subarray(at, at + FRAME) as Uint8Array<ArrayBuffer>;
 			const writer = this.#writer!;
@@ -237,6 +250,8 @@ class Stream implements Channel {
 			// After a failure the count stays, and the Close of the socket says what became of the connection.
 			this.#written = writer.write(part).then(() => {
 				this.#unsent -= part.length;
+				this.#bytes += part.length;
+				this.#lastAt = Date.now();
 				if (this.over || writer !== this.#writer) return;
 				this.#events.sent(part.length);
 				if (this.#ended) this.#wait();
@@ -264,6 +279,14 @@ class Stream implements Channel {
 		if (this.#writer) this.#wait();
 	}
 
+	/** The time that the browser can need for the bytes that it still holds. */
+	#drainMs(): number {
+		// Of all bytes, those above `HOLDS` left in the time so far, or more did.
+		const left = this.#bytes - HOLDS;
+		const ms = left > HOLDS / 4 ? HOLDS / left * (this.#lastAt - this.#firstAt) : Math.min(this.#bytes, HOLDS) / SLOW * 1000;
+		return Math.min(ms, ANSWER_MS);
+	}
+
 	/**
 	 * The road has no sign for the end of the guest's side but its Close, which
 	 * also ends the answer. The time starts when each byte of the guest is gone:
@@ -280,7 +303,7 @@ class Stream implements Channel {
 			this.#socket?.close({ closeCode: 1000 });
 			this.#events.ended();
 			this.#events.closed(null);
-		}, this.#answers ? ANSWER_MS : LINGER_MS);
+		}, this.#answers ? ANSWER_MS : LINGER_MS + this.#drainMs());
 	}
 
 	#leave(): void {

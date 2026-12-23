@@ -357,6 +357,22 @@ test("an answer that began before the end of the guest has 2 minutes for its nex
 	}
 });
 
+test("the end comes also when the last credit takes exactly the last byte", async () => {
+	for (const [code, words, want] of [[1011, "Network connection lost.", ["open", "relay-lost"]], [1000, "target closed", ["open", "end", "close"]]] as const) {
+		Socket.all = [];
+		const { log, got, channel, relay } = await raw(600);
+		channel.end();
+		void relay.stream(1);
+		await ticks(5);
+		relay.end(code, words);
+		await ticks(5);
+		assert.deepEqual([log, got], [["open"], [600]], words);
+		channel.credit(400);
+		await ticks(5);
+		assert.deepEqual([log, got], [want, [600, 400]], words);
+	}
+});
+
 test("an end is seen with no credit left, after the bytes in front of it, and a bad one at once by a guest that writes", async () => {
 	for (const [credit, code, words, first, then] of [
 		[1000, 1011, "Network connection lost.", ["open", "relay-lost"], ["open", "relay-lost"]],

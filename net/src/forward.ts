@@ -256,7 +256,7 @@ class Stream implements Channel {
 		this.#room += count;
 		this.#give();
 		if (this.#ended && this.#writer) this.#wait();
-		if (this.#room <= 0) return;
+		// Also when these bytes took all of it: the end can wait behind them.
 		this.#more?.();
 		this.#more = null;
 	}

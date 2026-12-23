@@ -91,7 +91,10 @@ export class Case {
 	}
 
 	handle(path: string, query: URLSearchParams, body: Buffer): unknown {
-		if (path === "setup") return { ...this.setup, create: !this.made } satisfies Setup;
+		if (path === "setup") {
+			this.started = true;
+			return { ...this.setup, create: !this.made } satisfies Setup;
+		}
 		if (path === "ack") {
 			this.acked = Number(query.get("op"));
 			this.flushes++;
@@ -109,8 +112,12 @@ export class Case {
 		return null;
 	}
 
+	/** The code of this session runs in the browser. */
+	started = false;
+
 	/** Resolves when the session writes. */
 	ready(ms = 60000): Promise<void> {
+		this.started = false;
 		return new Promise((done) => {
 			const t = setTimeout(() => this.fail(`no answer in ${ms} ms`), ms);
 			this.onReady = () => {
@@ -134,7 +141,7 @@ async function main(): Promise<void> {
 	const say = (text: string) => { if (v.verbose) console.log(`${new Date().toISOString()} ${text}`); };
 	const kills = Number(v.kills), chain = Number(v.chain), cases = new Map<string, Case>(), t = performance.now();
 	const { server, origin } = await serve((path, query, body) => cases.get(query.get("id")!)?.handle(path, query, body));
-	const root = v.dir ?? mkdtempSync(join(tmpdir(), "web-disk-")), all = { kills: 0, flushes: 0, tabs: 0, reclaimed: 0, checkpoints: 0, pool: 0 }, errors: string[] = [], openMs: number[] = [];
+	const root = v.dir ?? mkdtempSync(join(tmpdir(), "web-disk-")), all = { kills: 0, flushes: 0, tabs: 0, deadPages: 0, reclaimed: 0, checkpoints: 0, pool: 0 }, errors: string[] = [], openMs: number[] = [];
 	let next = 0;
 	await Promise.all(Array.from({ length: Number(v.jobs) }, async () => {
 		while (next * chain < kills) {
@@ -155,6 +162,14 @@ async function main(): Promise<void> {
 					all.tabs += n;
 					wait = c.ready();
 					await b.open(url);
+					// The browser can put the new tab in a process that this test has ended just now. Then none of our code runs, and
+					// the page does not even answer the DevTools. It is not a result of the disk: count it, and open one more tab.
+					const late = setTimeout(() => {
+						if (c.started || c.error) return;
+						all.deadPages++;
+						b.open(url).catch((e) => c.fail(String(e)));
+					}, 10000);
+					wait = wait.finally(() => clearTimeout(late));
 				} else {
 					await b.kill();
 					wait = c.ready();

@@ -4,10 +4,11 @@
 // static files (wrangler.jsonc). scripts/publish-site.sh calls this on a PC
 // that gh and wrangler know. No credential of Cloudflare is in GitHub.
 //
-//   node deploy/deploy.mjs SITE.tar [--commit SHA] [--check | --stage]
+//   node deploy/deploy.mjs SITE.tar --run RUN [--commit SHA] [--check | --stage]
 //   node deploy/deploy.mjs --run RUN [--check | --stage]
 //
-//   --run     the tested site of an earlier run, from the store
+//   --run     the run of site.yml that made the site. With no SITE.tar, its
+//             tested site comes from the store: the way back
 //   --check   make and check what would go up, and publish nothing
 //   --stage   publish the new content beside the page that is up, and fill the
 //             second source (R2). No user sees it, because nothing names it.
@@ -22,10 +23,10 @@
 // Exit codes: 0 done, 1 a step failed, 64 usage.
 
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { checkSite, Fault, list, restore, restorePage, restoreSite, run, stored, unpack, wanted } from "./content.mjs";
+import { checkSite, Fault, HEADERS, list, REDIRECTS, restore, restorePage, restoreSite, restoreVersion, run, stored, unpack, versionsOf, wanted } from "./content.mjs";
 
 /** What Cloudflare takes: 25 MiB for one file, 20,000 files on the free plan. */
 const MAX_BYTES = 25 * 1048576, MAX_FILES = 20_000;
@@ -70,14 +71,15 @@ async function fillSpare() {
 
 async function main() {
 	const { values: v, positionals } = parseArgs({ allowPositionals: true, options: { commit: { type: "string" }, check: { type: "boolean" }, stage: { type: "boolean" }, run: { type: "string" } } });
-	if (v.run ? positionals.length : positionals.length !== 1 || !existsSync(positionals[0])) {
-		console.error("usage: deploy.mjs SITE.tar | --run RUN [--commit SHA] [--check | --stage]");
+	if (!v.run || positionals.length > 1 || (positionals.length && !existsSync(positionals[0]))) {
+		console.error("usage: deploy.mjs [SITE.tar] --run RUN [--commit SHA] [--check | --stage]");
 		return 64;
 	}
 	if (!v.check && !existsSync(join(here, "node_modules/wrangler"))) throw new Fault("no wrangler: run npm ci --ignore-scripts in deploy/");
 	rmSync(out, { recursive: true, force: true });
 	mkdirSync(kept, { recursive: true });
-	if (v.run) await restoreSite(v.run, out, kept);
+	const names = stored();
+	if (!positionals.length) await restoreSite(v.run, out, kept);
 	else unpack(readFileSync(resolve(positionals[0])), out);
 	const { site, release } = checkSite(out);
 	if (existsSync(join(out, "relay.json"))) throw new Fault("the site has a relay.json: its token must not go public with the files");
@@ -88,16 +90,24 @@ async function main() {
 	// --- the releases and builds that machines and open tabs still need -------------------
 
 	const up = await live("site.json"), before = await live("releases.json"), all = [[site.release, release]];
-	const { releases, builds } = wanted(stored(), site, up, before, OLD_BUILDS);
+	const { releases, builds } = wanted(names, site, up, before, OLD_BUILDS);
 	for (const d of releases) if (d !== site.release) all.push([d, await restore(d, join(out, "c"), kept)]);
 	for (const b of builds) await restorePage(b, out);
+	const versions = versionsOf(site, release, v.run, before);
+	for (const x of versions.slice(1)) {
+		if (!releases.includes(x.release)) throw new Fault(`the version ${x.build} needs the release ${x.release.slice(0, 12)}, which does not go up`);
+		await restoreVersion(x, out);
+	}
+	if (versions.length > 1) scan(join(out, "v"));
+	writeFileSync(join(out, "_redirects"), REDIRECTS);
+	appendFileSync(join(out, "_headers"), HEADERS);
 	scan(join(out, "p"));
-	writeFileSync(join(out, "releases.json"), `${JSON.stringify(list(all, builds))}\n`);
+	writeFileSync(join(out, "releases.json"), `${JSON.stringify(list(all, builds, versions))}\n`);
 
 	const files = readdirSync(out, { recursive: true }).filter((f) => statSync(join(out, f)).isFile()), big = files.filter((f) => statSync(join(out, f)).size > MAX_BYTES);
 	if (big.length) throw new Fault(`more than 25 MiB: ${big.join(" ")}. Build with a smaller PIECE_KIB`);
 	if (files.length > MAX_FILES) throw new Fault(`${files.length} files, and the host takes ${MAX_FILES}. Which old releases can go is a decision of the owner`);
-	console.log(`deploy: ${v.commit ? `commit ${v.commit.slice(0, 12)}, ` : ""}build ${site.build}, release ${site.release.slice(0, 12)} (${release.title}); with ${releases.length} releases and ${builds.length} builds: ${files.length} files, ${(files.reduce((n, f) => n + statSync(join(out, f)).size, 0) / 1e6).toFixed(0)} MB`);
+	console.log(`deploy: ${v.commit ? `commit ${v.commit.slice(0, 12)}, ` : ""}build ${site.build}, release ${site.release.slice(0, 12)} (${release.title}); with ${releases.length} releases and ${builds.length} builds, ${versions.length - 1} old versions: ${files.length} files, ${(files.reduce((n, f) => n + statSync(join(out, f)).size, 0) / 1e6).toFixed(0)} MB`);
 	if (v.check) return 0;
 	if (v.stage) {
 		await fillSpare();

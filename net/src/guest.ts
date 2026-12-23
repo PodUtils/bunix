@@ -96,9 +96,9 @@ class Stream implements NetConnection {
 			},
 			closed: (error) => {
 				if (this.#done) return;
-				this.#closing = true;
-				this.#error = error;
-				if (!error) this.#farEnded = true;
+				// An error does not wait for a guest that does not read: it can be one that writes.
+				if (error) return this.#finish(error);
+				this.#farEnded = this.#closing = true;
 				this.#settle();
 			},
 		});
@@ -144,7 +144,7 @@ class Stream implements NetConnection {
 	}
 
 	/**
-	 * Tell the guest about the end or the error, after each byte in front of it.
+	 * Tell the guest about the end, after each byte in front of it.
 	 * An error takes the place of the end: a program that sees an end first goes
 	 * away with success. While the guest still sends to a target that is gone,
 	 * nothing is final: its next bytes are a reset, as on each network.

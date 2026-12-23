@@ -230,17 +230,6 @@ test("bytes for a target that is gone are a reset, and not silence", async () =>
 	}
 });
 
-test("the bytes in front of an error reach a guest that reads late", async () => {
-	const memory = new Memory(), net = guestNet(memory), guest = new Guest(), conn = net.connect({ host: "192.0.2.1", port: 22 }, guest), far = memory.far[0]!;
-	far.events.opened();
-	conn.pause();
-	far.write(new Uint8Array(1000));
-	far.events.closed(new NetError("ECONNRESET", "lost"));
-	assert.deepEqual([guest.bytes, guest.log], [0, ["connect"]]);
-	conn.resume();
-	assert.deepEqual([guest.bytes, guest.log], [1000, ["connect", "error"]]);
-});
-
 test("with no flow control, all stopped readers share one limit, and the fullest one goes", async () => {
 	const memory = new Memory(), net = guestNet(memory, { window: limits, excess: 4 << 20 }), all: Guest[] = [];
 	memory.bounded = false;
@@ -257,4 +246,13 @@ test("with no flow control, all stopped readers share one limit, and the fullest
 	const { held } = net.stats();
 	assert.ok(held <= (4 << 20) + 20 * limits.first + 64 * KIB, `${held >> 20} MiB held`);
 	net.close();
+});
+
+test("an error reaches a guest at once, also one that does not read", async () => {
+	const memory = new Memory(), net = guestNet(memory), guest = new Guest(), conn = net.connect({ host: "192.0.2.1", port: 22 }, guest), far = memory.far[0]!;
+	far.events.opened();
+	conn.pause();
+	far.write(new Uint8Array(1000));
+	far.events.closed(new NetError("ECONNRESET", "lost"));
+	assert.deepEqual([guest.log, net.stats().open, net.stats().held], [["connect", "error"], 0, 0]);
 });

@@ -9,16 +9,15 @@ import type { Machine, MachineOptions, MachineStats } from "../../mem/src/machin
 import { PROTOCOL } from "../../mem/src/protocol.ts";
 import type { Differs } from "../../mem/src/guard.ts";
 import { labelOf } from "../../disk/src/machine.ts";
-import { BUCKET, imageDir, type Content } from "./content.ts";
+import { BUCKET, imageDir } from "./content.ts";
 import type { Extra, Note } from "./disks.ts";
 import type { SaveOrder } from "./envelope.ts";
 import { faults, GuestOps } from "./guest-ops.ts";
-import type { Host } from "./host.ts";
-import { diskRef, ramPath, type MachineRecord, type Machines } from "./machines.ts";
+import { diskRef, ramPath, type MachineRecord } from "./machines.ts";
 import type { NetOrder, NetReport } from "./net-worker.ts";
-import { SavePlan, type SaveTimes } from "./saves.ts";
+import { SavePlan } from "./saves.ts";
 import { base64Bytes, contentPath, digestOf, onImage, part, type Ability, type Release, type System } from "./release.ts";
-import type { Config } from "./site.ts";
+import type { SessionOptions } from "./session-options.ts";
 
 /** The steps of a start, in their order. */
 export type Step = "kernel" | "disk" | "memory" | "boot" | "name" | "ready";
@@ -26,36 +25,6 @@ export type SessionState = "off" | "starting" | "running" | "saving" | "asleep" 
 
 /** A new release must answer in this time (ms), or the machine goes back to the old one. */
 export const PROVE = 5 * 60_000;
-
-export interface SessionOptions {
-	host: Host;
-	machines: Machines;
-	content: Content;
-	record: MachineRecord;
-	release: Release;
-	/** The release of the site now: the machine gets its kernel at a clean restart. */
-	newest?: Release | null;
-	/** The page made the machine now, and it has no disk yet. */
-	fresh: boolean;
-	config: Config;
-	page: URL;
-	/** The directory of the page's own scripts. */
-	base: string;
-	relay: string[];
-	open: (o: MachineOptions) => Promise<Machine>;
-	/** The text on the terminal, for each save. */
-	pageState?: () => string;
-	times?: Partial<SaveTimes>;
-	/** Take these in place of the usual ones. For the tests. */
-	machine?: Partial<MachineOptions>;
-	extra?: object;
-	/** Use no golden machine. */
-	cold?: boolean;
-	/** Fetch the rest of the image after the prompt. Default true. */
-	background?: boolean;
-	/** Keep a list of all reads of the image, for the build. */
-	trace?: boolean;
-}
 
 /** Faults in a row, each soon after a start, before the user must decide. */
 const FAULTS = 3, SOON_MS = 60_000;

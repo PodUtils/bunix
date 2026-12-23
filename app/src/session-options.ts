@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: 0BSD
+// What the controller of a machine (session.ts) gets from the page.
+
+import type { Machine, MachineOptions } from "../../mem/src/machine.ts";
+import type { Content } from "./content.ts";
+import type { Host } from "./host.ts";
+import type { MachineRecord, Machines } from "./machines.ts";
+import type { Release } from "./release.ts";
+import type { SaveTimes } from "./saves.ts";
+import type { Config } from "./site.ts";
+
+export interface SessionOptions {
+	host: Host;
+	machines: Machines;
+	content: Content;
+	record: MachineRecord;
+	release: Release;
+	/** The release of the site now: the machine gets its kernel at a clean restart. */
+	newest?: Release | null;
+	/** The page made the machine now, and it has no disk yet. */
+	fresh: boolean;
+	config: Config;
+	page: URL;
+	/** The directory of the page's own scripts. */
+	base: string;
+	relay: string[];
+	open: (o: MachineOptions) => Promise<Machine>;
+	/** The text on the terminal, for each save. */
+	pageState?: () => string;
+	times?: Partial<SaveTimes>;
+	/** Take these in place of the usual ones. For the tests. */
+	machine?: Partial<MachineOptions>;
+	extra?: object;
+	/** Use no golden machine. */
+	cold?: boolean;
+	/** Fetch the rest of the image after the prompt. Default true. */
+	background?: boolean;
+	/** Keep a list of all reads of the image, for the build. */
+	trace?: boolean;
+}

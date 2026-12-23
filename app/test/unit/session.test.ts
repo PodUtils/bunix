@@ -8,7 +8,8 @@ import type { Machine, MachineOptions } from "../../../mem/src/machine.ts";
 import { Content } from "../../src/content.ts";
 import { Machines, type MachineRecord } from "../../src/machines.ts";
 import type { Release } from "../../src/release.ts";
-import { PROVE, Session, type SessionOptions } from "../../src/session.ts";
+import type { SessionOptions } from "../../src/session-options.ts";
+import { PROVE, Session } from "../../src/session.ts";
 import { asRoot, FakeHost, MemCaches, MemDir, release, settle, site, wasm } from "./fakes.ts";
 
 type How = "resumed" | "booted" | "source";

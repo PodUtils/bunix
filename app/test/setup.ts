@@ -14,9 +14,11 @@
 //   second    a second Linux beside the first, the start page, and the deletion of one
 //   file      review, install and export a recipe with a package and shell commands
 //   file-kill the browser is killed in a shell command after its predecessor was recorded
+//   file-race two first-visit tabs approve different recipes
 //   check-time measure the package audit, dependency check and guest operation in Debian
 //   pictures  a real setup, with a picture of each page and state in PICTURES (a directory), light and dark
-//   visits    20 later visits: each must go on from the saved memory in 2 s or less
+//   visits    check every file append and resume, and report time from the address to Linux
+//   visits-ack close immediately after each guest acknowledgement and read the whole file on reopening
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -38,7 +40,6 @@ async function until(t: Tab, what: string, js: string, ms: number): Promise<void
 	}
 }
 
-/** The count of bytes on the page: now, and the least that it said since the last call with a watch. */
 const loaded = async (t: Tab): Promise<{ now: number; least: number }> => t.p.evaluate(`(() => {
 	const w = globalThis.watchBytes ??= (() => { const x = { now: 0, least: Infinity }; bunix.setup.onBytes = (n) => { x.now = n; x.least = Math.min(x.least, n); }; return x; })();
 	const out = { now: bunix.record?.setup?.loaded.done ?? w.now, least: w.least }; w.least = Infinity; return out; })()`) as Promise<{ now: number; least: number }>;
@@ -56,7 +57,6 @@ async function open(x: Bench): Promise<Tab> {
 	return t;
 }
 
-/** Press the main button until Linux is installed, and say how long each state took. */
 async function press(x: Bench, t: Tab, pages: string[]): Promise<void> {
 	for (const p of pages) {
 		x.eq(await page(t), p, "the page");
@@ -80,7 +80,6 @@ async function ready(x: Bench, t: Tab): Promise<void> {
 	for (const l of (await log(t)).split("\n")) if (/setup: check: /.test(l)) x.note(l);
 }
 
-/** What the user gets: the machine that setup made works, and the next visit goes on from it. */
 async function works(x: Bench, t: Tab, features: string[]): Promise<void> {
 	x.match(await text(t), /Linux is ready/);
 	x.match(await text(t), /bunix-debian-13\.8-(terminal|dev|desktop)/);
@@ -143,9 +142,38 @@ async function visits(x: Bench): Promise<void> {
 	}
 	const by = [...ms].sort((a, b) => a - b);
 	x.note(`${all} later visits: ${all - bad.length} from the saved memory; ${by[0]} to ${by.at(-1)} ms, median ${by[by.length >> 1]} ms, ${ms.filter((n) => n > 2000).length} over 2 s`);
+	x.note(`visit times in order (ms): ${ms.join(", ")}`);
 	for (const b of bad) x.note(b);
 	x.eq(await t.must("cat /home/user/visits"), Array.from({ length: all >> 1 }, (_, i) => String(2 * i + 1)).join("\n"), "what the user wrote in the visits");
 	x.eq(bad, [], "visits that started from the disk");
+}
+
+async function visitsAck(x: Bench): Promise<void> {
+	let t = await open(x);
+	await press(x, t, ["welcome"]);
+	await t.p.click("#setup-next");
+	await t.waitRunning();
+	const id = await t.p.evaluate("bunix.session.record.id"), all = Number(process.env.ACK_VISITS ?? 6), lines: string[] = [];
+	x.ok(Number.isSafeInteger(all) && all > 0, "ACK_VISITS is a positive integer");
+	for (let i = 1; i <= all; i++) {
+		await until(t, "a parked machine before typing", "bunix.session.machine.state === 'parked'", 90_000);
+		const seq = String(i).padStart(3, "0");
+		lines.push(seq);
+		await t.type(`printf '%s\\n' '${seq}' >> ~/ack-visits && printf 'written-%s\\n' '${seq}'`);
+		// Only guest output has this complete line. Close before polling for any save.
+		await t.waitText(new RegExp(`(?:^|\\n)written-${seq}(?:\\n|$)`));
+		await Promise.all([t.p.waitForEvent("close", { timeout: 30_000 }), t.p.close({ runBeforeUnload: true })]);
+		await x.b.close();
+		await x.browser();
+		const at = Date.now();
+		t = await open(x);
+		const report = await t.waitRunning();
+		x.note(`acknowledged ${seq}: ${report.how} in ${Date.now() - at} ms`);
+		x.eq(await t.p.evaluate("bunix.session.record.id"), id, "the same Linux");
+		const r = await t.exec("/bin/cat", ["/home/user/ack-visits"], "user");
+		x.eq(r.exitCode, 0, `read after acknowledgement ${seq}`);
+		x.eq(r.stdout, lines.join("\n") + "\n", `all acknowledged writes through ${seq}`);
+	}
 }
 
 async function pictures(x: Bench): Promise<void> {
@@ -295,15 +323,37 @@ async function second(x: Bench): Promise<void> {
 	x.eq(await t.must("cat /home/user/file"), "first", "one machine opens with no question");
 }
 
+async function pickRecipe(t: Tab, path: string): Promise<void> {
+	const [picker] = await Promise.all([t.p.waitForEvent("filechooser"), t.p.click("#setup-file")]);
+	await picker.setFiles(path);
+	await until(t, "the file review", "document.getElementById('setup').dataset.page === 'summary'", 5000);
+}
+
+async function fileRace(x: Bench): Promise<void> {
+	const a = await open(x), b = await open(x);
+	const first = join(x.dir, "first.bunix.json"), other = join(x.dir, "other.bunix.json");
+	writeFileSync(first, JSON.stringify({ bunix: 1, features: [], commands: ["date", "pwd"] }), "utf8");
+	writeFileSync(other, JSON.stringify({ bunix: 1, features: [], commands: ["pwd", "date"] }), "utf8");
+	await pickRecipe(a, first);
+	await pickRecipe(b, other);
+	await a.p.click("#setup-next");
+	await until(a, "the first installation record", "bunix.record?.id", 30_000);
+	await b.p.click("#setup-next");
+	await until(b, "a conflict on the review", "document.getElementById('setup-no')", 15_000);
+	x.eq([await b.view(), await page(b), await b.p.evaluate("bunix.record")], ["setup", "summary", null], "the second tab stays with its reviewed choices");
+	x.ok((await text(b)).includes("pwd"), "the reviewed command remains visible");
+	await b.p.click("#setup-no a");
+	await b.waitView("home");
+	x.eq(await b.p.evaluate("document.querySelectorAll('#home h2').length"), 1, "only the first machine exists");
+}
+
 async function file(x: Bench, cut = false): Promise<void> {
 	let t = await open(x);
 	const commands = ["id -un >> setup-proof", ...(cut ? ["if [ ! -e began ]; then touch began && sync && echo interrupt-here && sleep 120; fi"] : []), "pwd >> setup-proof", "printf '%s\\n' 'café' >> setup-proof"];
 	const recipe = { bunix: 1, system: "debian", features: [], settings: { title: "Lab" }, packages: ["dash"], commands };
 	const path = join(x.dir, "lab.bunix.json");
 	writeFileSync(path, JSON.stringify(recipe), "utf8");
-	const [picker] = await Promise.all([t.p.waitForEvent("filechooser"), t.p.click("#setup-file")]);
-	await picker.setFiles(path);
-	await until(t, "the file review", "document.getElementById('setup').dataset.page === 'summary'", 5000);
+	await pickRecipe(t, path);
 	const review = await text(t);
 	for (const line of commands) x.ok(review.includes(line), "the full command is visible");
 	x.match(review, /run twice/);
@@ -348,11 +398,13 @@ async function checkTime(x: Bench): Promise<void> {
 await main({
 	file: { run: (x) => file(x) },
 	"file-kill": { run: (x) => file(x, true) },
+	"file-race": { run: fileRace },
 	"check-time": { run: checkTime },
 	programs: { run: programs },
 	second: { run: second },
 	pictures: { run: pictures },
 	visits: { run: visits },
+	"visits-ack": { run: visitsAck },
 	quick: { async run(x) {
 		const t = await open(x);
 		await press(x, t, ["welcome"]);

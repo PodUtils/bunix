@@ -180,8 +180,10 @@ also joins clusters whose data is in many small records.
 
 ## Why a crash loses nothing
 
-1. *A flush covers all writes before it.* It writes the buffer of the log to
-   the head and flushes each file with new log data. Only then it completes.
+1. *A flush covers all writes that were complete before it.* A write that
+   still runs has no promise, as on a real disk. The flush writes the buffer
+   of the log to the head and flushes each file with new log data. Only then
+   it completes.
 2. *Recovery finds these writes.* It loads the newest correct checkpoint, and
    replays the log from the place that the checkpoint names. A record counts
    only if its checksum, its sequence number and its epoch are correct. The
@@ -208,7 +210,8 @@ also joins clusters whose data is in many small records.
    database without a sync, so a power cut can remove a file whose data is
    durable. The disk makes its files in advance, in groups, and makes their
    names durable before it writes to them (`opfs.ts`). It never removes or
-   renames a file.
+   renames a file. If a full host takes no names, the new files stay unused,
+   and the checkpoint says so for the next start (`ckpt.ts`).
 7. *A disk is current only when it is complete.* A format and an import make
    all files, the content and the names durable. Then one write to `current`
    makes them the disk. The old directory goes only after the second slot is

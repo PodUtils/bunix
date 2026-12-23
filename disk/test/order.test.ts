@@ -6,8 +6,9 @@ import { test } from "node:test";
 import type { Backend, SyncFile } from "../src/backend.ts";
 import { SegDisk, type DiskOptions } from "../src/disk.ts";
 import { Flusher } from "../src/flusher.ts";
-import { RESERVE } from "../src/format.ts";
+import { MAX_SLOTS, RESERVE } from "../src/format.ts";
 import { opfsFiles } from "../src/opfs.ts";
+import { Segments, poolNames } from "../src/segments.ts";
 import { BLOCK, changesIn, dataOf } from "./history.ts";
 import { ModelDir } from "./model.ts";
 
@@ -198,4 +199,33 @@ test("a format that cannot open all of its segments leaves none of them open", a
 	await assert.rejects(d.format({ size: BLOCKS * BLOCK, segment: SEGMENT }), { name: "DiskInUseError" });
 	d.close();
 	assert.deepEqual([...dir.files].filter(([, f]) => f.open).map(([n]) => n), []);
+});
+
+test("the pool: a segment that recovery found in use is not a new one, and a file with a different name is not ours", () => {
+	const segs = new Segments(new ModelDir().mount(), { batch: 2, maxOpen: 6 });
+	segs.count = 2;
+	segs.absent.add(1);
+	segs.adopt(1);
+	assert.equal(segs.absent.size, 0);
+	assert.deepEqual(poolNames(["seg-0000", "seg-0002", `seg-${MAX_SLOTS}`, "seg-99999999999999999999", "seg-3", "seg-00004", "super"]), { count: 3, missing: [1] });
+});
+
+test("a format that the host refuses before its first write leaves the disk as it was", async () => {
+	const dir = new ModelDir(), be = dir.mount();
+	let full = false;
+	const d = await SegDisk.open({ ...be, open: async (n, c) => {
+		const f = await be.open(n, c);
+		return n !== "super" ? f : { ...f, flush: () => {
+			if (full) throw Object.assign(new Error("full"), { name: "QuotaExceededError" });
+			f.flush();
+		} };
+	} }, { ...OPTS, create: true });
+	await d.format({ size: BLOCKS * BLOCK, segment: SEGMENT });
+	await d.write(0, [dataOf(1, 0, 4)]);
+	full = true;
+	await assert.rejects(d.format({ size: BLOCKS * BLOCK, segment: SEGMENT }), { name: "QuotaExceededError" });
+	const got = new Uint8Array(4 * BLOCK);
+	await d.read(0, [got]);
+	assert.deepEqual(got, dataOf(1, 0, 4));
+	d.close();
 });

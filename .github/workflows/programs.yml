@@ -6,6 +6,9 @@
 name: programs
 
 on:
+  # For a state that is not on main yet: push it to a branch programs/NAME.
+  push:
+    branches: ["programs/**"]
   workflow_dispatch:
     inputs:
       only:

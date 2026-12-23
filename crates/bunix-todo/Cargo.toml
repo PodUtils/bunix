@@ -9,4 +9,4 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-pod-todo = { git = "https://github.com/PodUtils/podcrates", tag = "v0.95.0" }
+pod-todo = { git = "https://github.com/PodUtils/podcrates", tag = "v0.96.0" }

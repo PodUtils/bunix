@@ -120,6 +120,8 @@ export interface System {
 	desktop?: { part: Digest; module: string; memoryMiB: number } | null;
 	disks: DiskRole[];
 	abilities: Ability[];
+	/** The system has English only: its C library knows no other language. */
+	english?: boolean;
 	/** What setup offers with this system, by id. */
 	features?: Record<string, Feature>;
 	agent: GuestAgent;

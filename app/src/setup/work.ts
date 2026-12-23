@@ -126,7 +126,7 @@ export class SetupWork implements Work {
 		await ops.run("settings", [
 			"--host", hostName(s.title), "--zone", s.zone, ...(s.name.trim() ? ["--name", s.name.trim()] : []), ...(features.includes("desktop") ? ["--keyboard", s.keyboard] : []),
 			// The words of Linux are English without a language of its own, and that needs no more packages.
-			"--language", s.language.startsWith("en") ? "C.UTF-8" : linuxLocale(s.language),
+			"--language", this.system.english || s.language.startsWith("en") ? "C.UTF-8" : linuxLocale(s.language),
 		]);
 	}
 

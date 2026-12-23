@@ -3,7 +3,7 @@
 
 import { SegDevice, type GuestDisk } from "../../disk/src/device.ts";
 import type { SegDisk } from "../../disk/src/disk.ts";
-import { OtherCopyError, updateCopy } from "../../disk/src/folder-copy.ts";
+import { OtherCopyError } from "../../disk/src/folder-copy.ts";
 import { openDisk, type DiskSpec, type OpenOptions } from "../../disk/src/home.ts";
 import type { Home } from "../../disk/src/backend.ts";
 import type { DiskEvent } from "../../disk/src/keeper.ts";
@@ -18,8 +18,9 @@ import { CopyKeeper } from "./copy-keeper.ts";
 import { GuestSpace } from "./guest-space.ts";
 import { openBase, writeOver } from "./in-place.ts";
 import { PcFolder, type FolderState } from "./pc-fs.ts";
+import { FolderWriter } from "./share/folder-writer.ts";
 import type { CopyOrder, FolderOrder, StorageCalls, StorageNote, StorageOrder, StorageUse } from "./storage.ts";
-import { copyFolder, userDir } from "./user-files.ts";
+import { copyFolder } from "./user-files.ts";
 
 const LOOK_MS = 2000;
 const BUSY_MS = 15 * 60_000;
@@ -65,6 +66,7 @@ export class MachineStorage {
 	#hostFull = false;
 	#space = new GuestSpace({ room: () => this.#room(), tell: (n) => this.#tellGuest(n), onState: (state) => this.#say({ what: "limit", state }) });
 	#copy: CopyKeeper | null = null;
+	#writer: FolderWriter | null = null;
 	#copyEnds = new AbortController();
 	#previousCopy: Promise<void> = Promise.resolve();
 	#timer: ReturnType<typeof setInterval> | null = null;
@@ -249,7 +251,14 @@ export class MachineStorage {
 
 	async #busy<T>(work: () => Promise<T>): Promise<T> {
 		const p = work();
-		void this.#vm?.session(() => Promise.race([p.then(() => {}, () => {}), new Promise<void>((f) => setTimeout(f, BUSY_MS))]));
+		void this.#vm?.session(async () => {
+			let timer: ReturnType<typeof setTimeout> | undefined;
+			try {
+				await Promise.race([p.catch(() => {}), new Promise<void>((done) => { timer = setTimeout(done, BUSY_MS); })]);
+			} finally {
+				clearTimeout(timer);
+			}
+		});
 		return p;
 	}
 
@@ -257,7 +266,7 @@ export class MachineStorage {
 		this.#copyEnds.abort(new CodedError("save-cancelled", "another folder"));
 		const { signal } = this.#copyEnds = new AbortController(), pause = () => new Promise<void>((f) => setTimeout(f, 5));
 		const previous = this.#previousCopy = this.#copy?.ended ?? this.#previousCopy;
-		let yes = o?.replace;
+		const writer = this.#writer = o && new FolderWriter(o, this.#writer);
 		this.#copy = o && new CopyKeeper(async () => {
 			await previous;
 			signal.throwIfAborted();
@@ -265,8 +274,7 @@ export class MachineStorage {
 			say({ state: "works", saved: null });
 			try {
 				const dir = await o.dir.getDirectoryHandle(copyFolder(this.#machine), { create: true });
-				const r = await this.#busy(() => updateCopy(userDir(dir), this.#top, { about: o.about, replace: yes, leave: true, pause, signal }));
-				if (!r.left) yes = undefined;
+				const r = await this.#busy(() => writer!.update(dir, this.#top, this.#vm?.image ?? null, signal, pause));
 				say({ state: "done", saved: r.saved, bytes: r.bytes, ms: Math.round(performance.now() - t0) });
 				return r.left;
 			} catch (e) {
@@ -295,7 +303,6 @@ export class MachineStorage {
 			"storage-save-over": async ({ file, about, whole }) => {
 				if (!(this.#disk instanceof LayerDisk)) throw new CodedError("state", "the machine does not run from a file");
 				if (!await file.isSameEntry(this.#o.base!)) throw new CodedError("disk-changed", "Linux runs from another file");
-				// An exclusive native stream still replaces an intervening PC edit.
 				const root = await globalThis.navigator?.storage?.getDirectory();
 				if (!root || !await root.resolve(file)) throw new CodedError("state", "Save to a new file. Another program can change the original.");
 				await writeOver(this.#disk, file, about, whole ? this.#vm!.image : null, this.onSaving);

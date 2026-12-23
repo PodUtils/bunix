@@ -7,6 +7,9 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { BLOCK, dataOf } from "../../../disk/test/history.ts";
 import { ModelDir } from "../../../disk/test/model.ts";
+import type { Vm } from "../../../mem/src/vm.ts";
+import { imageText } from "../../src/machines.ts";
+import { digestOf } from "../../src/release.ts";
 import type { StorageNote } from "../../src/storage.ts";
 import { userDir } from "../../src/user-files.ts";
 
@@ -59,9 +62,13 @@ export async function machine(base: FileSystemFileHandle | null = null) {
 		limit: null, diskBytes: 0, base, place: null, folders: [],
 		copy: base ? null : { id: "choice", dir: parent, about: {} },
 	}, (n) => notes.push(n));
-	const size = 256 * BLOCK;
-	await storage.open(new ModelDir().home(), { machine: "source", size, segment: 192 * 1024, create: true }, { batch: 4, ckptBytes: 96 * 1024, waitMs: 0 });
+	const size = 256 * BLOCK, data = new Uint8Array(BLOCK).fill(19), digest = await digestOf(data);
+	await storage.open(new ModelDir().home(), { machine: "source", size, identity: imageText(digest), segment: 192 * 1024, create: true }, { batch: 4, ckptBytes: 96 * 1024, waitMs: 0 });
 	const device = storage.device(() => {});
+	storage.started({
+		image: { size: data.length, store: { id: { sha256: digest } }, read: (at: number, [out]: Uint8Array[]) => { out!.set(data.subarray(at, at + out!.length)); } },
+		session: (fn: () => Promise<void>) => fn(),
+	} as unknown as Vm, false);
 	const expected = new Uint8Array(size);
 	const write = async (op: number, first: number, count: number) => {
 		const b = dataOf(op, first, count);

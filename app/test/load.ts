@@ -163,8 +163,11 @@ await main({
 		await wait(async () => !(await hidden()), "the sentence", 15_000);
 		x.match(await t.p.textContent("#step-silent"), /The site sends nothing now.*Try again/s);
 		x.note(`the sentence after ${Date.now() - t0} ms`);
+		// The current request stays silent. Only a new request can finish.
+		const before = x.s.asked.filter((path) => path === kernel).length;
 		silent = false;
-		for (const f of held) f();
+		await t.p.click("#step-silent button");
+		await wait(async () => x.s.asked.filter((path) => path === kernel).length > before, "Try again sends a new kernel request", 3000);
 		await t.waitRunning();
 	} },
 });

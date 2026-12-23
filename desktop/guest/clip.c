@@ -16,7 +16,7 @@
 
 static struct x11 *X;
 static uint8_t xfixes;
-static uint32_t win, A_CLIPBOARD, A_TARGETS, A_UTF8, A_PLAIN, A_PLAIN8, A_INCR, A_PROP[2];
+static uint32_t win, A_ASK, A_EXTENTS, A_SUPPORTED, A_CLIPBOARD, A_TARGETS, A_UTF8, A_PLAIN, A_PLAIN8, A_INCR, A_PROP[2];
 
 /* The text that we own as the clipboard. */
 static char *text;
@@ -172,10 +172,44 @@ static void take_property(void)
 	free(a);
 }
 
+/* The window manager can answer _NET_REQUEST_FRAME_EXTENTS. */
+static int wm_answers(void)
+{
+	static int yes;
+	uint8_t r[24] = { 20 }, *a;
+	if (yes) return 1;
+	p32(r + 4, X->root), p32(r + 8, A_SUPPORTED), p32(r + 12, 4 /* ATOM */), p32(r + 20, 1024);
+	x11_send(X, r, 24);
+	if (!x11_reply(X, &a)) return 0;
+	uint32_t n = a[1] == 32 ? g32(a + 16) : 0;
+	for (uint32_t i = 0; i < n; i++) yes |= g32(a + 32 + 4 * i) == A_ASK;
+	free(a);
+	return yes;
+}
+
+/* A window manager looks at each click before the program gets it, and a busy
+ * one lets the keys run past meanwhile. It answers this question after all
+ * that came before. Returns 0 when nobody will answer. */
+static uint32_t wm_id;
+static int wm_waits;
+int wm_ask(uint32_t id)
+{
+	uint8_t r[44] = { 25 };
+	if (!wm_answers()) return 0;
+	p32(r + 4, X->root), p32(r + 8, 0x180000 /* to the window manager */);
+	r[12] = 33 /* ClientMessage */, r[13] = 32;
+	p32(r + 16, win), p32(r + 20, A_ASK);
+	x11_send(X, r, 44);
+	wm_id = id, wm_waits = 1;
+	return 1;
+}
+
 int clip_event(const uint8_t e[32])
 {
 	int t = e[0] & 0x7f;
-	if (t == 29) holds = 0; /* Another program has the clipboard now. */
+	if (t == 28 && g32(e + 4) == win && g32(e + 8) == A_EXTENTS) {
+		if (wm_waits && !e[16]) wm_waits = 0, frame('y', wm_id, NULL, 0);
+	} else if (t == 29) holds = 0; /* Another program has the clipboard now. */
 	else if (t == 30) answer(e);
 	else if (t == 31) {
 		uint32_t prop = g32(e + 20);
@@ -205,6 +239,7 @@ void clip_start(struct x11 *x)
 	listen_to(win, PROPERTY_CHANGE);
 	A_CLIPBOARD = x11_atom(X, "CLIPBOARD"), A_TARGETS = x11_atom(X, "TARGETS"), A_UTF8 = x11_atom(X, "UTF8_STRING");
 	A_PLAIN = x11_atom(X, "text/plain"), A_PLAIN8 = x11_atom(X, "text/plain;charset=utf-8");
+	A_ASK = x11_atom(X, "_NET_REQUEST_FRAME_EXTENTS"), A_EXTENTS = x11_atom(X, "_NET_FRAME_EXTENTS"), A_SUPPORTED = x11_atom(X, "_NET_SUPPORTED");
 	A_INCR = x11_atom(X, "INCR"), A_PROP[0] = x11_atom(X, "PODOS_CLIP_0"), A_PROP[1] = x11_atom(X, "PODOS_CLIP_1");
 	X->xfixes_event = x11_extension(X, "XFIXES", &xfixes);
 	if (!X->xfixes_event) return;

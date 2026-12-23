@@ -306,11 +306,17 @@ await main({
 			const saved = m.saveNow(900);
 			await new Promise((go) => setTimeout(go, 1500));
 			const state = m.state;
+			// The user stays, types a command, and closes again before the next worker has it.
+			m.goOn();
+			bunix.session.write("Q=late\\n");
+			const again = m.saveNow(900);
 			m.goOn();
 			await renew;
-			return [saved, state, m.state];
+			return [saved, state, again, m.state];
 		})()`);
-		x.eq(between, [true, "suspended", "running"], "the end of the page between two workers");
+		x.eq(between, [true, "suspended", false, "running"], "the end of the page between two workers");
+		await t.type("echo q$Q");
+		await t.waitText(/\nqlate\n/);
 		// It writes to the disk all the time. So a guest that runs for a moment after the last save makes that save useless.
 		await t.type("(while :; do date >>~/beat; sync; done) & sleep 1; echo beats");
 		await t.waitText(/\nbeats\n/);

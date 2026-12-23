@@ -2,6 +2,7 @@
 // The dialogs and notices for storage choices.
 
 import { codeOf } from "../../mem/src/codes.ts";
+import { PROTOCOL } from "../../mem/src/protocol.ts";
 import { diskOf, driveOf, leastDrive, memoryAdvice, memoryChoices, memoryOf, usedOf, type DriveUse } from "./limits.ts";
 import type { App } from "./main.ts";
 import { releaseFor } from "./releases.ts";
@@ -50,7 +51,6 @@ export class StorageUi {
 		d.ondragover = (e) => e.preventDefault();
 		d.ondrop = (e) => {
 			e.preventDefault();
-			// The browser gives the handle only during the event.
 			const h = (e.dataTransfer?.items[0] as { getAsFileSystemHandle?(): Promise<FileSystemHandle | null> } | undefined)?.getAsFileSystemHandle?.(), copy = !!(e.target as HTMLElement).closest("#fo-copies");
 			void h?.then((x) => (x?.kind === "directory" ? copy ? this.#copyTo(x as FileSystemDirectoryHandle) : this.#add(x as FileSystemDirectoryHandle) : this.#say(w.notAFolder)));
 		};
@@ -155,9 +155,13 @@ export class StorageUi {
 
 	#copyTo(d: FileSystemDirectoryHandle): Promise<void> {
 		return this.#try(async () => {
-			const s = this.#app.session!, newest = this.#app.newest;
-			if (newest && !await releaseFor({ system: s.record.system, image: s.system.image }, newest, this.#app.content)) return this.#say(w.copyOnlyHere);
-			await this.#app.storage.setCopy(d);
+			const app = this.#app, s = app.session!;
+			const newest = app.newest ??= await app.content.release(app.site.release);
+			const system = s.record.system, image = s.system.image;
+			// The copy carries its image. The site still has to supply a compatible system.
+			const supplied = !newest.parts[image] && newest.systems[system]?.protocol === PROTOCOL;
+			if (!supplied && !await releaseFor({ system, image }, newest, app.content)) return this.#say(w.copyOnlyHere);
+			if (s === app.session) await app.storage.setCopy(d);
 		});
 	}
 

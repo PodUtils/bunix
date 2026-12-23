@@ -6,7 +6,7 @@
 
 import { CHUNK } from "../../mem/src/chunkstore.ts";
 import { CodedError } from "../../mem/src/codes.ts";
-import { chunkIsRight } from "../../mem/src/image.ts";
+import { chunkIsRight } from "../../mem/src/image-source.ts";
 import { base64Bytes, contentPath, pieceName, type Digest } from "./release.ts";
 
 type Fetch = typeof fetch;

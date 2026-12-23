@@ -16,7 +16,10 @@ import { ChunkStore, CHUNK, type ImageId } from "./chunkstore.ts";
 import { CodedError } from "./codes.ts";
 import type { Codec } from "./codec.ts";
 import type { FileDir } from "./files.ts";
+import { BodyReader, CHUNK_HASH, chunkIsRight, type ImageSource } from "./image-source.ts";
 import { RamCache } from "./ramcache.ts";
+
+export { CHUNK_HASH, chunkIsRight, httpSource, type ImageSource } from "./image-source.ts";
 
 /** A read-only source of blocks. The snapshot rule uses `identity`. */
 export interface BlockBase {
@@ -24,14 +27,6 @@ export interface BlockBase {
 	readonly identity: string;
 	/** Fill `views` from byte `off`, at once or later. */
 	read(off: number, views: Uint8Array[]): void | Promise<void>;
-}
-
-/** Where the bytes of an image come from. */
-export interface ImageSource {
-	/** The host gives only whole pieces of this many bytes: each read is for one of them. */
-	readonly piece?: number;
-	/** The bytes [from, to), exactly. It rejects if they cannot come now. `signal`: nobody wants them any more. */
-	read(from: number, to: number, o: { priority: "auto" | "low"; signal: AbortSignal }): Promise<ReadableStream<Uint8Array>>;
 }
 
 export interface ImageOptions {
@@ -55,33 +50,8 @@ export interface ImageOptions {
 /** Requests at the same time. More of them only fill the memory, on a slow line and on a fast one. */
 const MOST_REQUESTS = 6;
 
-/** Bytes of a hash that the publisher gives for a chunk. */
-export const CHUNK_HASH = 16;
-
-/** Whether `bytes` are chunk `c` of the publisher, who gave `hashes`. */
-export async function chunkIsRight(hashes: Uint8Array, c: number, bytes: Uint8Array): Promise<boolean> {
-	// The browser takes no view of a buffer that can grow (the RAM cache).
-	const fixed = (bytes.buffer as ArrayBuffer).resizable ? bytes.slice() : bytes;
-	const h = new Uint8Array(await crypto.subtle.digest("SHA-256", fixed as Uint8Array<ArrayBuffer>));
-	for (let i = 0; i < CHUNK_HASH; i++) if (h[i] !== hashes[c * CHUNK_HASH + i]) return false;
-	return true;
-}
-
 /** The name of a publisher's list, for ChunkStore.open. */
 export const listName = (codec: Codec, hashes: Uint8Array): string => codec.hash(hashes).toString(16);
-
-/** One file on a server that answers ranges. */
-export function httpSource(url: string, doFetch: typeof fetch = (...a) => fetch(...a)): ImageSource {
-	return {
-		async read(from, to, { priority, signal }) {
-			const r = await doFetch(url, { headers: { range: `bytes=${from}-${to - 1}` }, cache: "no-store", priority, signal } as RequestInit);
-			const m = /^bytes (\d+)-(\d+)\/\d+$/i.exec(r.headers.get("content-range") ?? "");
-			if (r.status === 206 && r.body && m && Number(m[1]) === from && Number(m[2]) === to - 1) return r.body;
-			void r.body?.cancel().catch(() => {});
-			throw new CodedError("content-missing", `${url}: HTTP ${r.status}`);
-		},
-	};
-}
 
 export interface ImageStats {
 	/** Requests to the server, and the bytes of the image that they brought. */
@@ -103,39 +73,6 @@ export interface ImageStats {
 	/** RAM that the cache holds now. */
 	ramBytes: number;
 	storeBytes: number;
-}
-
-/**
- * Reads the body of an answer into one buffer that it uses again and again.
- * The plain reader makes a new buffer for each piece, and a worker that runs
- * wasm collects them late: 215 MB of an image left 200 MB behind.
- */
-class BodyReader {
-	#own: ReadableStreamBYOBReader | null = null;
-	#any: ReadableStreamDefaultReader<Uint8Array> | null = null;
-	#buf = new Uint8Array(65536);
-
-	constructor(body: ReadableStream<Uint8Array>) {
-		try {
-			this.#own = body.getReader({ mode: "byob" });
-		} catch {
-			// Not a stream of bytes.
-			this.#any = body.getReader();
-		}
-	}
-
-	/** The next bytes, good until the next call, or null at the end. */
-	async read(): Promise<Uint8Array | null> {
-		if (this.#any) return (await this.#any.read()).value ?? null;
-		const { value, done } = await this.#own!.read(this.#buf);
-		if (done || !value) return null;
-		this.#buf = new Uint8Array(value.buffer as ArrayBuffer);
-		return value;
-	}
-
-	cancel(): void {
-		void (this.#own ?? this.#any)!.cancel().catch(() => {});
-	}
 }
 
 /** Pauses between two tries of a read, in ms: from the first one to the longest one. */

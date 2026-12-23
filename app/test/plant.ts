@@ -49,7 +49,7 @@ const FAULTS: Fault[] = [
 	{ what: "the removal of cut work needs space", file: "app/src/machines.ts", from: "if (now?.state !== \"ready\") return;", to: "if (!now) return;", test: unit("machines"), says: /✖ a full drive/ },
 	{ what: "a guest that ended blocks all later operations", file: "app/src/session.ts", from: "Promise.race([fn(), this.#closed.promise])", to: "fn()", test: unit("session"), says: /✖ a guest that ends/ },
 	{ what: "the way back to a release that is gone", file: "app/src/session.ts", from: "\t\t\tif (old) {", to: "\t\t\tif (old || !old) {", test: unit("session"), says: /✖ a new release that fails/ },
-	{ what: "wrong bytes of a piece go on to the machine", file: "mem/src/image.ts", from: "if (h[i] !== hashes[c * CHUNK_HASH + i]) return false;", to: "", test: unit("parts"), says: /not ok|✖/ },
+	{ what: "wrong bytes of a piece go on to the machine", file: "mem/src/image-source.ts", from: "if (h[i] !== hashes[c * CHUNK_HASH + i]) return false;", to: "", test: unit("parts"), says: /not ok|✖/ },
 ];
 
 const here = import.meta.dirname, repo = join(here, "../.."), work = need("WORK"), root = join(need("TEST_WORK"), "plant");

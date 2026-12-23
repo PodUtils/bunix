@@ -13,11 +13,13 @@ const PROMPT = /[$#%] ?$/;
 const rounds = Number(process.argv[2] ?? 3), median = (v: number[]) => v.sort((a, b) => a - b)[v.length >> 1]!;
 const LINES = { "no limit": {}, "20 Mbit/s, 40 ms": { rate: 20e6 / 8, rtt: 40 } };
 
-/** Type a command and wait for its answer: the machine is of use now. */
+let commandNumber = 0;
+/** Each answer has a new number. A saved terminal can still show the previous answer. */
 async function answer(t: Tab, from: number): Promise<number> {
 	await t.waitText(PROMPT, 240_000);
-	await t.type("echo r-$((40 + 2)) $(id -un)");
-	await t.waitText(/r-42 user/, 60_000);
+	const tag = `r-${++commandNumber}`;
+	await t.type(`echo ${tag}-$((40 + 2)) $(id -un)`);
+	await t.waitText(new RegExp(`${tag}-42 user`), 60_000);
 	return Date.now() - from;
 }
 

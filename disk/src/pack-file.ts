@@ -98,6 +98,8 @@ export class PackFile implements Base {
 	readonly id: string;
 	readonly head: PackHead;
 	#pack: Bytes;
+	/** Of its records. */
+	#seed: number;
 	#c = new Codec([MAX_RECORD, ...Array<number>(CLUSTERS).fill(CLUSTER)]);
 	#first: number;
 	/** For each record: the cluster, and its place after #first and its length in units. */
@@ -112,9 +114,10 @@ export class PackFile implements Base {
 	/** The end of the newest read: the next one there is longer. */
 	#last = -1;
 
-	private constructor(pack: Bytes, head: PackHead, index: Uint8Array) {
+	private constructor(pack: Bytes, head: PackHead, seed: number, index: Uint8Array) {
 		const dv = new DataView(index.buffer, index.byteOffset, index.length), n = dv.getUint32(24, true);
 		this.#pack = pack;
+		this.#seed = seed;
 		this.head = head;
 		this.id = `${head.point.id}.${head.point.gen}.${dv.getUint32(8, true).toString(16).padStart(8, "0")}`;
 		this.#first = dv.getUint32(28, true);
@@ -149,10 +152,10 @@ export class PackFile implements Base {
 		if ([...MAGIC].some((ch, i) => bytes[i] !== ch.charCodeAt(0)) || hashOf(new Codec([LONG + HEAD]), bytes) !== dv.getUint32(8, true)) throw damaged("the index");
 		mustKnow("the index of the file", dv.getUint32(12, true), dv.getUint32(16, true));
 		if (bytes.length !== HEAD + dv.getUint32(24, true) * ENTRY) throw damaged("the length of the index");
-		const f = new PackFile(pack, head, bytes), end = f.#c, p = end.buffers[0]!;
+		const f = new PackFile(pack, head, reader.seed, bytes), end = f.#c, p = end.buffers[0]!;
 		end.u8.set(await pack.read(pack.size - UNIT, UNIT), p);
 		const r = getHeader(end, p);
-		if (!r || r.type !== END || r.length || !checkRecord(end, p, r, PACK_SEED) || r.arg !== f.#where.length) throw damaged("it has no end");
+		if (!r || r.type !== END || r.length || !checkRecord(end, p, r, reader.seed) || r.arg !== f.#where.length) throw damaged("it has no end");
 		return f;
 	}
 
@@ -189,7 +192,7 @@ export class PackFile implements Base {
 		// No wait from here on: the buffers are for one record at a time.
 		k.u8.set(raw, p);
 		const r = getHeader(k, p);
-		if (!r || HEADER + r.length > raw.length || !checkRecord(k, p, r, PACK_SEED)) throw damaged(`the data of cluster ${c}`);
+		if (!r || HEADER + r.length > raw.length || !checkRecord(k, p, r, this.#seed)) throw damaged(`the data of cluster ${c}`);
 		if (r.type !== DATA || r.where !== c || r.mask !== this.#mask[i] || r.seq !== i) throw damaged(`another record is in the place of cluster ${c}`);
 		const slot = this.#ready.shift()!;
 		slot.i = -1;

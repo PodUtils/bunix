@@ -14,6 +14,9 @@ export interface RelayFile {
 	expires: number;
 }
 
+/** The token goes to this host, so a word that is no full name is left out. */
+const HOST = /^(localhost|([a-z0-9-]+\.)+[a-z0-9-]+)(:\d+)?$/i;
+
 interface Held {
 	token: string;
 	expires: number;
@@ -51,7 +54,8 @@ export function relayTokens(file: string | RelayFile, options: { mint?: () => Pr
 		if (token && expires > Date.now()) held.push({ token, expires });
 	};
 	const take = (f: RelayFile) => {
-		if (f.hosts?.length) [hosts, quiet] = [f.hosts, f.quiet ?? []];
+		const names = (list: string[] = []) => list.filter((h) => HOST.test(h));
+		if (names(f.hosts).length) [hosts, quiet] = [names(f.hosts), names(f.quiet)];
 		keep(f.token, f.expires);
 	};
 	if (typeof file !== "string") take(file);

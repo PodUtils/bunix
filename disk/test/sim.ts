@@ -9,6 +9,7 @@ import { fork } from "node:child_process";
 import { availableParallelism } from "node:os";
 import { parseArgs } from "node:util";
 import { SegDisk, type DiskOptions } from "../src/disk.ts";
+import { CKPT } from "../src/format.ts";
 import { BLOCK, History, changesIn, dataOf } from "./history.ts";
 import { ModelDir, PowerCut } from "./model.ts";
 import { random } from "./random.ts";
@@ -25,6 +26,8 @@ export interface CaseResult {
 	calls: number;
 	reclaimed: number;
 	stalls: number;
+	/** Starts with one of the two checkpoints damaged. */
+	back?: number;
 	/** Crashes in the part with small changes. */
 	small?: number;
 }
@@ -32,7 +35,7 @@ export interface CaseResult {
 /** One case: the result depends only on the seed. */
 export async function simCase(seed: number, say: (m: string) => void = () => {}): Promise<CaseResult> {
 	const r = random(seed), pick = (n: number) => Math.floor(r() * n);
-	const out: CaseResult = { error: null, crashes: 0, cuts: 0, recoveryCuts: 0, calls: 0, reclaimed: 0, stalls: 0 };
+	const out: CaseResult = { error: null, crashes: 0, cuts: 0, recoveryCuts: 0, calls: 0, reclaimed: 0, stalls: 0, back: 0 };
 	const segment = [192 * K, 256 * K, 512 * K][pick(3)]!, blocks = 64 + pick(448), size = blocks * BLOCK;
 	const dir = new ModelDir({ later: r() < 0.5 }), h = new History(blocks);
 	const tight = r() < 0.15;
@@ -48,6 +51,26 @@ export async function simCase(seed: number, say: (m: string) => void = () => {})
 	await d.format({ size, segment });
 	if (tight) dir.quota = dir.bytes + segment * 3;
 
+	/** If one of the two checkpoints is damaged now, the other one must be sufficient. A cut can already have damaged the other one: then this shows nothing. */
+	const other = random(seed ^ 0x3c6ef372);
+	const eachCheckpoint = async (): Promise<string | null> => {
+		for (const name of CKPT) {
+			const copy = new ModelDir();
+			copy.load(dir.dump());
+			if (!copy.files.has(name)) continue;
+			copy.damage(name, 40);
+			try {
+				const x = await SegDisk.open(copy.mount(), opts), all = new Uint8Array(size);
+				await x.read(0, [all]);
+				const bad = h.check(changesIn(all), true, true);
+				if (bad) return `without ${name}: ${bad}`;
+				out.back = out.back! + 1;
+			} catch (e) {
+				if (!String(e).includes("both checkpoints are damaged")) return `without ${name}: ${(e as Error).stack}`;
+			}
+		}
+		return null;
+	};
 	const isCut = (e: unknown) => e instanceof PowerCut || dir.off;
 	const rounds = 1 + pick(5);
 	for (let round = 0; round < rounds; round++) {
@@ -101,6 +124,13 @@ export async function simCase(seed: number, say: (m: string) => void = () => {})
 				dir.powerCut(r);
 				out.cuts++;
 			} else dir.kill();
+			if (other() < 0.25) {
+				const bad = await eachCheckpoint();
+				if (bad) {
+					out.error = `seed ${seed}, round ${round}, turn ${again}: ${bad}`;
+					return out;
+				}
+			}
 			dir.cutAt = again < 3 && r() < 0.4 ? dir.calls + 1 + pick(30) : Infinity;
 			try {
 				d = await SegDisk.open(dir.mount(), opts);

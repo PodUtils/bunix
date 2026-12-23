@@ -18,7 +18,8 @@
 
 import { CorruptDiskError, errorName, type Home } from "./backend.ts";
 import { Bits, PAGE_CLUSTERS, maskOf } from "./bits.ts";
-import type { DiskInfo, MaybePromise, SegDisk } from "./disk.ts";
+import type { MaybePromise, SegDisk } from "./disk.ts";
+import type { DiskInfo } from "./keeper.ts";
 import { BLOCK, CLUSTER, CLUSTER_BLOCKS, popcount } from "./format.ts";
 import { openDisk, type DiskSpec, type OpenOptions } from "./home.ts";
 import { fix, type Moment, type Source } from "./moment.ts";

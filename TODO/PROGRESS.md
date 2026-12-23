@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 41 entries: 10 open, 28 partial, 1 blocked, 2 done.
+`TODO/INDEX.md` holds 42 entries: 10 open, 27 partial, 1 blocked, 4 done.
 
 ## State
 
@@ -12,16 +12,17 @@
 
 ## Work order
 
-1. `T-015`, `T-022`, `T-037`, `T-038`: faults that can lose or repeat data.
+1. `T-015`, `T-037`, `T-038`: faults that can lose or repeat data.
 2. `T-017`: the release manifest. Then `T-016`, `T-018` to `T-021`, `T-023`,
-   `T-025` to `T-028`, and the rules for other systems, `T-031` to `T-036`.
+   `T-025` to `T-027`, and the rules for other systems, `T-031` to `T-036`.
 3. `T-039` to `T-041`: the other faults of the audit.
 4. `T-003`: the long tests each night.
-5. `T-008` to `T-011`: finish the page, the disk, the memory and the network.
-6. `T-005`: the first beta release.
-7. `T-012`, `T-014`: speed, numbers from a laptop.
-8. `T-013`, `T-024`, `T-029`, `T-030`: the desktop and other hosts.
-9. `T-007`: publish with no PC in between.
+5. `T-042`: the setup.
+6. `T-008` to `T-011`: finish the page, the disk, the memory and the network.
+7. `T-005`: the first beta release.
+8. `T-012`, `T-014`: speed, numbers from a laptop.
+9. `T-013`, `T-024`, `T-029`, `T-030`: the desktop and other hosts.
+10. `T-007`: publish with no PC in between.
 
 ## Questions for the owner
 

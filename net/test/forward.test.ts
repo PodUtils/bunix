@@ -16,6 +16,7 @@ class Socket {
 	static dead = new Set<string>();
 	static good = "t1";
 	static pending = 0;
+	static tries = 0;
 	static most = 0;
 	readonly url: URL;
 	opened: Promise<{ readable: ReadableStream; writable: WritableStream }>;
@@ -29,6 +30,7 @@ class Socket {
 
 	constructor(url: string) {
 		this.url = new URL(url);
+		Socket.tries++;
 		this.closed = new Promise((r) => { this.#over = r; });
 		Socket.most = Math.max(Socket.most, ++Socket.pending);
 		const lazy = this.url.searchParams.get("dial") === "lazy";
@@ -82,7 +84,7 @@ afterEach(() => {
 	Socket.away.clear();
 	Socket.dead.clear();
 	Socket.good = "t1";
-	Socket.most = 0;
+	Socket.most = Socket.tries = 0;
 	mock.timers.reset();
 });
 
@@ -206,7 +208,7 @@ test("a target that no host reaches is refused; a host that is away is not used"
 });
 
 test("connections wait while no relay answers, and a new token opens them", async () => {
-	const file = { hosts: ["a"], token: "old", expires: Date.now() + 3.6e6 };
+	const file = { hosts: ["a.example"], token: "old", expires: Date.now() + 3.6e6 };
 	const tokens = relayTokens(file, { mint: async () => ({ token: "t2", expires: Date.now() + 7.2e6 }) });
 	Socket.good = "t2";
 	const { connect, lines } = net(["a"], { token: tokens.token, hosts: tokens.hosts }), { guest } = connect("192.0.2.1");
@@ -216,14 +218,22 @@ test("connections wait while no relay answers, and a new token opens them", asyn
 });
 
 test("a network that was away for a while does not lose the token", async () => {
-	const tokens = relayTokens({ hosts: ["a", "b"], token: "t1", expires: Date.now() + 3.6e6 });
-	Socket.away = new Set(["a", "b"]);
+	const tokens = relayTokens({ hosts: ["a.example", "b.example"], token: "t1", expires: Date.now() + 3.6e6 });
+	Socket.away = new Set(["a.example", "b.example"]);
 	const { connect } = net(["a", "b"], { token: tokens.token, hosts: tokens.hosts }), { guest } = connect("192.0.2.1");
 	await ticks(400);
 	assert.deepEqual(guest.log, []);
 	Socket.away.clear();
 	await guest.until(() => guest.log.length === 1);
 	assert.ok(tokens.expires > Date.now());
+});
+
+test("with no relay host, no socket opens and no token leaves the page", async () => {
+	const { connect } = net([]), { guest } = connect("192.0.2.1");
+	await ticks(400);
+	assert.deepEqual([Socket.tries, guest.log], [0, []]);
+	const tokens = relayTokens({ hosts: ["", "connect", "relay.example", "a/b.example", "a@b.example"], token: "t1", expires: Date.now() + 3.6e6 });
+	assert.deepEqual(tokens.hosts(443), ["relay.example"]);
 });
 
 test("a burst opens at most 10 sockets at the same time", async () => {

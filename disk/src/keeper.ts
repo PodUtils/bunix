@@ -5,7 +5,7 @@
 import { errorName, isFull, writeFully, type Backend, type SyncFile } from "./backend.ts";
 import { writeCkpt } from "./ckpt.ts";
 import { Collector, type CollectLimits } from "./collect.ts";
-import { MAX_RECORD, RESERVE } from "./format.ts";
+import { BLOCK, MAX_RECORD, RESERVE } from "./format.ts";
 import { COLD_BUF, LOG_BUF, type Store } from "./log.ts";
 import { Reader } from "./read.ts";
 
@@ -17,6 +17,8 @@ export type DiskEvent =
 	| { type: "error"; error: Error };
 
 export type Space = "ok" | "low" | "stalled";
+
+export type DiskInfo = Record<string, number>;
 
 export interface KeeperOptions {
 	onEvent?: (e: DiskEvent) => void;
@@ -240,8 +242,8 @@ export class Keeper {
 			await this.#resize(0);
 			await this.#runUrgent(false);
 			try {
-				// Empty segments first: they need no copy, and a copy can take the space that is left.
-				await this.#empty(this.collector.dead().length ? [] : this.collector.pick(ONE), undefined, false);
+				// First what needs no copy: without its space, the copies can be too large for the host.
+				await this.#empty(!this.holds && this.collector.dead().length ? [] : this.collector.pick(ONE), undefined, false);
 			} catch (e) {
 				if (this.closed) return;
 				if (errorName(e) === "CorruptDiskError") {
@@ -315,6 +317,8 @@ export class Keeper {
 		if (!dead.length || this.holds) return;
 		// A segment becomes empty only when neither of the two checkpoints needs it.
 		while (dead.some((i) => !segs.deadAt[i] || segs.deadAt[i]! >= this.ckpt.id)) await this.checkpoint();
+		// If a power cut takes the newest checkpoint away, the one that it replaced comes back, and it can need them.
+		this.secure();
 		for (const i of dead) {
 			if (this.holds) return;
 			await segs.reclaim(i);
@@ -341,7 +345,7 @@ export class Keeper {
 			? { garbageBytes: seg, garbagePart: 0.1, segmentPart: 0.2, victims: 8, ...this.#o.idle }
 			: { garbageBytes: 16 * seg, garbagePart: 0.5, segmentPart: 0.5, victims: 4, ...this.#o.busy };
 		try {
-			const victims = full && dead ? [] : this.collector.pick(limits);
+			const victims = this.collector.pick(limits);
 			// Data in the files survives the end of the tab, data in the buffer does not.
 			if (idle) s.drain(s.log);
 			if (victims.length || dead > (idle || full ? 0 : 8)) await this.#empty(victims, pause, !full);
@@ -360,6 +364,16 @@ export class Keeper {
 	/** Wait for the housekeeping in progress. */
 	async settle(): Promise<void> {
 		while (this.#work) await this.#work.catch(() => {});
+	}
+
+	/** Numbers for the page, the tests and the benchmarks. */
+	info(): DiskInfo {
+		const { store: s, reader, collector, ckpt } = this, { segs, map } = s, inUse = segs.state.subarray(0, segs.count).reduce((n, x) => n + x, 0);
+		return {
+			size: s.super.size, liveBytes: map.blocks * BLOCK, storedBytes: segs.bytes + ckpt.size, garbage: collector.garbage(),
+			segments: inUse, pool: segs.count, openFiles: segs.openCount, mapBytes: map.bytes, refs: map.refs, checkpoint: ckpt.id, ckptSize: ckpt.size,
+			...s.stats, reads: reader.reads, readBytes: reader.bytes, cacheHits: reader.hits,
+		};
 	}
 
 	close(): void {

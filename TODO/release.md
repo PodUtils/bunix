@@ -101,8 +101,8 @@ A new user must be able to open a page and have Linux.
 ## Premise
 
 * The address is `https://bunix.ajam.dev` (the owner, 2026-12-23).
-* Built: `deploy/deploy.mjs` publishes the site that `site.yml` built and
-  tested. `.github/workflows/live.yml` opens the public site in Chrome and in
+* Built: `scripts/publish-site.sh` publishes the site that `site.yml` built
+  and tested. `.github/workflows/live.yml` opens the public site in Chrome and in
   Edge on Windows.
 * Measured on 2026-12-23 with a test page on GitHub Pages: the isolation by
   the service worker, ranges and the relay work in Chrome and Edge 159 on

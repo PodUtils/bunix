@@ -6,6 +6,8 @@
 #   bunix-wan up      start the router
 #   bunix-wan down    remove what it made
 #   bunix-wan show    the state of the router and its devices
+#   bunix-wan warp-on [--yes]   add Cloudflare WARP as a way, after a question
+#   bunix-wan warp-off          remove it, and its device at Cloudflare
 #
 # /etc/bunix/wans has a line for each way: NAME PORT SPEC [dev|udp]. PORT is
 # from 1081 to 1179 and stays with the name. SPEC is a network of podnet. The
@@ -21,11 +23,18 @@
 # costs 4 times the CPU time, as the router has its own TCP for it.
 # `udp`: a device that also takes the UDP of the guest; the relay carries none.
 #
+# WARP gives what the relay has not: UDP, and targets with IPv6 through its
+# proxy. It is off until somebody turns it on. It costs 4 times the CPU time of
+# the relay, so it takes the UDP and what asks for it, and nothing else. Each
+# machine registers its own device; an image or a copy of a machine must not
+# hold the directory of the state.
+#
 # There is no group in the file of the router, and so no probe that opens
 # connections by the clock.
 set -eu
 WANS=${BUNIX_WANS:-/etc/bunix/wans} RUN=/run/bunix-wan STATE=${STATE_DIRECTORY:-/var/lib/bunix-wan}
 PODNET=${PODNET:-podnet}
+WARP='warp 1179 warp udp' DEVICE=$STATE/warp/warp.json
 
 bad() {
     echo "bunix-wan: $WANS: $1" >&2
@@ -72,6 +81,17 @@ remove() {
     ip link del "wan-$2" 2>/dev/null || :
 }
 
+# Start the unit again, or stop it when no way is left; nothing without systemd.
+again() {
+    [ -d /run/systemd/system ] || return 0
+    if grep -q '^[a-z0-9]' "$WANS" 2>/dev/null; then
+        systemctl enable --quiet bunix-wan.service
+        systemctl restart bunix-wan.service
+    else
+        systemctl disable --quiet --now bunix-wan.service
+    fi
+}
+
 case ${1:-} in
 up)
     mkdir -p "$RUN" "$STATE"
@@ -89,9 +109,30 @@ up)
     PODNET_STATE_DIR=$STATE exec "$PODNET" route --config "$RUN/router.yml"
     ;;
 down) each remove ;;
+warp-on)
+    echo "This registers this machine as a device of Cloudflare WARP. The terms of Cloudflare hold, and Cloudflare sees the addresses that you reach through it."
+    if [ "${2:-}" != --yes ]; then
+        printf 'Register the device? [y/N] '
+        read -r answer || answer=
+        case $answer in y | Y | yes) ;; *) echo "Nothing changed."; exit 1 ;; esac
+    fi
+    mkdir -p "${WANS%/*}"
+    grep -q '^warp ' "$WANS" 2>/dev/null || echo "$WARP" >> "$WANS"
+    again
+    ;;
+warp-off)
+    [ ! -f "$WANS" ] || sed -i '/^warp /d' "$WANS"
+    again
+    # Keep the key when the network is away: the next call can still remove the device.
+    if [ -f "$DEVICE" ] && ! "$PODNET" warp --identity "$DEVICE" delete > /dev/null 2>&1; then
+        echo "bunix-wan: WARP is off here. Its device at Cloudflare is not removed: call this again with a network." >&2
+        exit 69
+    fi
+    rm -rf "$STATE/warp"
+    ;;
 show)
     "$PODNET" route --status "unix:$RUN/ctl"
     ip -br addr show | grep '^wan-' || :
     ;;
-*) sed -n '6,8p' "$0" >&2; exit 64 ;;
+*) sed -n '6,10p' "$0" >&2; exit 64 ;;
 esac

@@ -12,7 +12,7 @@ export interface Point {
 	gen: number;
 }
 
-/** The superblock changes only at a format, a growth and a new write generation. */
+/** The superblock changes only at a format, a growth, a switch to an import and a new write generation. */
 export interface Super extends Slot {
 	/** This disk: 32 hexadecimal digits, new for each format, import and copy. */
 	id: string;
@@ -30,6 +30,8 @@ export interface Super extends Slot {
 	gen: number;
 	/** The point that this disk was copied from. */
 	parent: Point | null;
+	/** An import that is not the disk of a machine yet (home.ts). */
+	staged?: boolean;
 	/** A free text for the caller: what the disk is. */
 	identity: string;
 	created: number;

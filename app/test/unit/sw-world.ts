@@ -26,7 +26,8 @@ export async function worker(o: { script?: string; scriptType?: string; build?: 
 	site.releases = JSON.stringify({ format: 1, releases: [digest], builds: [id], images: { [RELEASE]: digest } });
 	const shell = ["./", "site.json", "config.json", "releases.json", "icon.svg", workerPath, releasePath];
 	Object.assign(globalThis, {
-		SHELL: shell, HASHES: { [workerPath]: await digestOf(new TextEncoder().encode("export {};")) }, BUILD: id, caches, registration,
+		SHELL: { ...Object.fromEntries(shell.map((path) => [path, null])), [workerPath]: await digestOf(new TextEncoder().encode("export {};")) },
+		BUILD: id, caches, registration,
 		clients: { matchAll: async () => windows, claim: async () => { site.claims++; } }, skipWaiting: async () => { site.skips++; },
 		addEventListener: (n: string, f: (e: object) => void) => on.set(n, f),
 		fetch: async (u: string | Request) => {

@@ -25,7 +25,11 @@ runInContext(readFileSync(join(dir, "sw.js"), "utf8"), context, { timeout: 1000 
 assert.equal(tables.length, 1, "One shell digest table");
 const expected = new Map();
 for (const key of shell) {
-	if (key === "config.json" || key === "releases.json") continue;
+	if (key === "config.json" || key === "releases.json") {
+		assert.equal(tables[0].get(key), null);
+		tables[0].delete(key);
+		continue;
+	}
 	const bytes = readFileSync(join(dir, key === "./" ? "index.html" : key));
 	expected.set(key, createHash("sha256").update(bytes).digest("hex"));
 }

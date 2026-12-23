@@ -5,10 +5,9 @@
 import { isDigest } from "./release.ts";
 import type { Published } from "./releases.ts";
 
-declare const SHELL: string[];
 declare const BUILD: string;
-/** SHA-256 of the fixed files of this build. */
-declare const HASHES: Record<string, string>;
+/** Each path has a digest. Mutable files have a null entry. */
+declare const SHELL: Record<string, string | null>;
 
 interface Event2 extends Event {
 	waitUntil(p: Promise<unknown>): void;
@@ -25,7 +24,7 @@ const sw = globalThis as unknown as {
 const url = (path: string) => new URL(path, sw.registration.scope).href;
 // Registrations on the same origin share Cache Storage.
 const PREFIX = `bunix-site:${encodeURIComponent(sw.registration.scope)}:`, NAME = PREFIX + BUILD;
-const files = new Set(SHELL.map(url)), hashes = new Map(Object.entries(HASHES).map(([p, h]) => [url(p), h]));
+const files = new Map(Object.entries(SHELL).map(([path, digest]) => [url(path), digest]));
 const stamp = url("installed-at"), root = url("./"), site = url("site.json");
 async function put(u: string, copy: Response): Promise<void> {
 	try { await (await caches.open(NAME)).put(u, copy); } catch {}
@@ -143,14 +142,14 @@ async function load(u: string, signal?: AbortSignal): Promise<Response> {
 		if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error(`${u} has no settings`);
 		if (u === url("releases.json") && !published(value)) throw new Error("invalid list of published releases");
 	}
-	const want = hashes.get(u) ?? /\/c\/([0-9a-f]{64})\/release\.json$/.exec(u)?.[1];
+	const want = files.get(u) ?? /\/c\/([0-9a-f]{64})\/release\.json$/.exec(u)?.[1];
 	if (want && await hashOf(await r.clone().arrayBuffer()) !== want) throw new Error(`${u} has wrong bytes`);
 	return isolated(r);
 }
 
 async function install(deadline?: AbortSignal): Promise<void> {
 	const c = await caches.open(NAME), keys = new Set((await c.keys()).map((r) => r.url));
-	const missing = [...files].filter((u) => !keys.has(u));
+	const missing = [...files.keys()].filter((u) => !keys.has(u));
 	if (!missing.length) return;
 	const stop = new AbortController();
 	try {

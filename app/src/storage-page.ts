@@ -5,7 +5,8 @@
 // storage-ui.ts.
 
 import { newId } from "../../disk/src/machine.ts";
-import { faultOf } from "../../mem/src/codes.ts";
+import { CodedError, faultOf } from "../../mem/src/codes.ts";
+import type { About } from "./envelope.ts";
 import { forChanges, type DriveUse } from "./limits.ts";
 import type { MachineRecord, Machines } from "./machines.ts";
 import { part, type Release } from "./release.ts";
@@ -89,10 +90,10 @@ export class StoragePage extends EventTarget {
 
 	/**
 	 * The order for the worker at a start. A folder without its permission is
-	 * in it without its handle. Null: the file of the base cannot be used yet,
-	 * so there is nothing to start (`waiting` says it).
+	 * in it without its handle. Without the file of the base there is nothing
+	 * to start: "disk-ask" needs a click of the user, "disk-away" the file.
 	 */
-	async order(r: MachineRecord, release: Release): Promise<StorageOrder | null> {
+	async order(r: MachineRecord, release: Release): Promise<StorageOrder> {
 		const c = r.storage ?? {}, p = release.systems[r.system]!, waiting: Waiting[] = [];
 		const get = async <T extends FileHandle | DirHandle>(what: HandleName, name: string, write: boolean): Promise<T | null> => {
 			const handle = await handleOf<T>(r.id, what);
@@ -105,16 +106,16 @@ export class StoragePage extends EventTarget {
 		for (const f of p.folders ? c.folders ?? [] : []) folders.push({ ...f, dir: await get<DirHandle>(`folder/${f.id}`, f.name, !f.readOnly) });
 		this.waiting = waiting;
 		this.#changed();
-		if (c.base && !base) return null;
+		if (c.base && !base) throw new CodedError(waiting.some((w) => w.what === "base") ? "disk-ask" : "disk-away", c.base.name);
 		return this.#order = {
 			limit: c.driveMiB ? forChanges(c.driveMiB, { imageAll: part(release, p.image).bytes, memoryAll: (r.memoryMiB ?? p.memoryMiB) * MiB }) : null,
-			diskBytes: (c.diskGiB ?? 0) * 2 ** 30, base, copy: copy && { dir: copy, about: this.about(r) }, folders, place: p.folders ?? null,
+			diskBytes: (c.diskGiB ?? 0) * 2 ** 30, base, copy: copy && { dir: copy, about: this.about(r, release) }, folders, place: p.folders ?? null,
 		};
 	}
 
 	/** What a copy says about its machine. */
-	about(r: MachineRecord): unknown {
-		return { machine: { id: r.id, created: r.created, memoryMiB: r.memoryMiB }, system: r.system, release: r.release };
+	about(r: MachineRecord, release: Release): About {
+		return { saved: Date.now(), machine: { id: r.id, created: r.created, memoryMiB: r.memoryMiB }, system: r.system, image: release.systems[r.system]!.image, release: r.release };
 	}
 
 	/** After a click: ask for all that waits, and connect it. The result is what still waits. */
@@ -146,7 +147,7 @@ export class StoragePage extends EventTarget {
 	}
 
 	async #copyTo(dir: DirHandle | null, replace = false): Promise<void> {
-		const copy = dir && { dir, about: this.about(this.record!) };
+		const copy = dir && { dir, about: this.about(this.record!, this.session!.release) };
 		await this.#ask("storage-copy", copy && { ...copy, replace });
 		this.#order!.copy = copy;
 	}
@@ -176,6 +177,22 @@ export class StoragePage extends EventTarget {
 	/** The size of the disk that Linux sees. It counts from the next restart. */
 	setDisk(diskGiB: number): Promise<void> {
 		return this.#save({ diskGiB });
+	}
+
+	// --- the file that the machine runs from -----------------------------------------------------
+
+	/** The user picked the file at its new place. Its id is compared at the start, or now if Linux waits for it. */
+	async setBase(r: MachineRecord, file: FileHandle): Promise<void> {
+		await keepHandle(r.id, "base", file);
+		if (this.session?.machine) await this.#ask("storage-base", file);
+	}
+
+	/** Put all of the machine into the file that it runs from. After it, the browser has no changes. */
+	async saveOver(): Promise<boolean> {
+		const s = this.session!, { base } = this.choice, file = await handleOf<FileHandle>(s.record.id, "base");
+		if (!base || !file || !await askFor(file, true)) return false;
+		await this.#ask("storage-save-over", { file, about: this.about(s.record, s.release), whole: base.whole });
+		return true;
 	}
 
 	// --- folders ------------------------------------------------------------------------------

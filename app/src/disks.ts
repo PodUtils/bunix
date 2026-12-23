@@ -65,6 +65,16 @@ function meter(say: (n: number) => void): (n: number) => void {
 	};
 }
 
+/** Not more than some messages in a second. */
+function meterOf(say: (done: number, all: number) => void): (done: number, all: number) => void {
+	let last = 0;
+	return (done, all) => {
+		if (done < all && performance.now() - last < 200) return;
+		last = performance.now();
+		say(done, all);
+	};
+}
+
 /**
  * The hooks of one machine. The golden machine that it copies is known to
  * this machine only. `onForce`: another tab has taken the machine by force.
@@ -113,6 +123,7 @@ export function machineHooks(onForce: () => void = () => {}): VmHooks & { call: 
 				await formatFromTemplate(d, cfg.module, { size: x.diskBytes, machine: x.machine, identity: imageText(x.image.digest) });
 			} };
 			storage = x.storage ? new MachineStorage(x.machine, x.storage, tell) : null;
+			if (storage) storage.onSaving = meterOf((done, all) => tell({ t: "saving", done, all }));
 			const disk = storage ? await storage.open(home, spec, opts) : (await openDisk(home, spec, opts)).disk;
 			try {
 				const image = imageOf(("top" in disk ? disk.top : disk).super.identity);

@@ -57,7 +57,7 @@ const count = (x: unknown, max = Number.MAX_SAFE_INTEGER): x is number => Number
 
 function isHead(h: PackHead): boolean {
 	return typeof h === "object" && h !== null && count(h.size, 0xffffffff * BLOCK) && h.size > 0 && h.size % BLOCK === 0 && count(h.blocks, h.size / BLOCK)
-		&& typeof h.identity === "string" && /^[0-9a-f]{32}$/.test(h.point?.id) && count(h.point.gen);
+		&& typeof h.identity === "string" && typeof h.point?.id === "string" && /^[0-9a-f]{32}$/.test(h.point.id) && count(h.point.gen);
 }
 
 /** Reads an image from a stream. All that is not exactly right is a CorruptDiskError or an UnsupportedDiskError. */

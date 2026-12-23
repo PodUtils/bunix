@@ -5,7 +5,7 @@
 // its record (machines.ts). A handle of a file or a folder cannot be in a
 // record, so the handles have a small database of their own.
 
-import type { Fault } from "../../mem/src/codes.ts";
+import type { About } from "./envelope.ts";
 
 export interface FolderChoice {
 	id: string;
@@ -20,8 +20,8 @@ export interface StorageChoice {
 	driveMiB?: number | null;
 	/** GiB that Linux sees as the size of its disk. It only grows. */
 	diskGiB?: number | null;
-	/** The machine runs from this file, and only its changes are in the browser. `id`: PackFile.id. */
-	base?: { name: string; id: string } | null;
+	/** The machine runs from this file, and only its changes are in the browser. `whole`: the file also has the image. */
+	base?: { name: string; whole: boolean } | null;
 	/** The folder with an up-to-date copy, and the time of the newest one (ms since the epoch). */
 	copy?: { folder: string; saved: number | null } | null;
 	folders?: FolderChoice[];
@@ -43,7 +43,7 @@ export interface StorageOrder {
 	limit: number | null;
 	/** Bytes of the disk that Linux sees; 0: as it is. */
 	diskBytes: number;
-	base: FileSystemFileHandle | File | null;
+	base: FileSystemFileHandle | null;
 	copy: { dir: FileSystemDirectoryHandle; about: unknown } | null;
 	folders: FolderOrder[];
 	/** Where the folders are in Linux, and who owns them (release.ts). Null: the system cannot have them. */
@@ -52,8 +52,8 @@ export interface StorageOrder {
 
 /** What the worker tells the page (disks.ts, Note). */
 export type StorageNote = { t: "storage" } & (
-	/** The file of the base cannot be read, or it can be read again. Linux waits. */
-	| { what: "base"; state: "lost" | "ok"; why?: string }
+	/** The file of the base cannot be read ("changed": another file is there), and Linux waits; or it can be read again. "damaged": a part of it is wrong, and Linux got an I/O error. */
+	| { what: "base"; state: "lost" | "changed" | "ok" | "damaged"; why?: string }
 	/** `saved`: the time of the state in the folder. */
 	| { what: "copy"; state: "works" | "done" | "failed"; saved: number | null; bytes?: number; ms?: number; error?: { name: string; message: string } }
 	| { what: "folder"; id: string; state: "on" | "off" | "lost" | "failed"; error?: { name: string; message: string } }
@@ -75,10 +75,10 @@ export interface StorageUse {
 export interface StorageCalls {
 	"storage-use": { arg: undefined; result: StorageUse };
 	"storage-limit": { arg: number | null; result: void };
-	/** The file of the base is there again. */
-	"storage-base": { arg: FileSystemFileHandle | File; result: void };
+	/** The file of the base has another place now. */
+	"storage-base": { arg: FileSystemFileHandle; result: void };
 	/** Put the complete machine in the place of the file that it runs from. */
-	"storage-save-over": { arg: { file: FileSystemFileHandle; head: unknown }; result: { id: string } };
+	"storage-save-over": { arg: { file: FileSystemFileHandle; about: About; whole: boolean }; result: void };
 	"storage-copy": { arg: { dir: FileSystemDirectoryHandle; about: unknown; replace?: boolean } | null; result: void };
 	"storage-copy-now": { arg: undefined; result: void };
 	"storage-folder": { arg: FolderOrder; result: void };
@@ -86,8 +86,6 @@ export interface StorageCalls {
 	/** Before the machine is saved or ends: put all that Linux wrote on the PC. */
 	"storage-sync": { arg: undefined; result: string[] };
 }
-
-export type StorageFault = Fault;
 
 // --- the handles ----------------------------------------------------------------------------
 

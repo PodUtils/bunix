@@ -44,8 +44,8 @@ export interface SessionOptions {
 	base: string;
 	relay: string[];
 	open: (o: MachineOptions) => Promise<Machine>;
-	/** What the user chose for the storage (storage-page.ts), asked at each start. Null: something waits for the user. */
-	storage?: (r: MachineRecord, release: Release) => Promise<StorageOrder | null>;
+	/** What the user chose for the storage (storage-page.ts), asked at each start. */
+	storage?: (r: MachineRecord, release: Release) => Promise<StorageOrder>;
 	/** The text on the terminal, for each save. */
 	pageState?: () => string;
 	times?: Partial<SaveTimes>;
@@ -226,7 +226,6 @@ export class Session extends EventTarget {
 			o.content.wasm(part(release, p.kernel)), o.content.keep(own).catch(() => {}).then(() => o.content.bytes(own, "codec.wasm")), o.storage?.(this.record, release),
 		]);
 		if (run !== this.#run) return;
-		if (storage === null) throw new CodedError("disk-away", this.record.storage?.base?.name ?? "");
 		this.#emit("step", "disk");
 		let mine: Machine | null = null;
 		this.#opening = true;

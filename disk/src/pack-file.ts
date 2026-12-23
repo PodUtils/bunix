@@ -15,6 +15,7 @@
 // The hash of each record is checked at each read, so a file that changed in
 // place is an error and never wrong data.
 
+import type { Point } from "./super.ts";
 import { CorruptDiskError } from "./backend.ts";
 import { Codec } from "./codec.ts";
 import { BLOCK, CLUSTER, DATA, HEADER, LZ4, MAX_RECORD, RAW, UNIT, checkRecord, getHeader, popcount } from "./format.ts";
@@ -46,6 +47,10 @@ export interface Base {
 	/** Call `use` with the blocks of mask(c), without gaps. They are correct only during the call. */
 	load(c: number, use: (data: Uint8Array) => void): Promise<void>;
 }
+
+/** The id of the file with the content of `point` and this index: its hash has the place of each record in it. */
+export const idOf = (point: Point, index: Uint8Array): string =>
+	`${point.id}.${point.gen}.${new DataView(index.buffer, index.byteOffset).getUint32(8, true).toString(16).padStart(8, "0")}`;
 
 /** Collects the records of an export. */
 export class IndexWriter {
@@ -119,7 +124,7 @@ export class PackFile implements Base {
 		this.#pack = pack;
 		this.#seed = seed;
 		this.head = head;
-		this.id = `${head.point.id}.${head.point.gen}.${dv.getUint32(8, true).toString(16).padStart(8, "0")}`;
+		this.id = idOf(head.point, index);
 		this.#first = dv.getUint32(28, true);
 		this.#where = new Uint32Array(n);
 		this.#at = new Uint32Array(n);

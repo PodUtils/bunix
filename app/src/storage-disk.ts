@@ -13,7 +13,7 @@ import type { Home } from "../../disk/src/backend.ts";
 import type { DiskEvent } from "../../disk/src/keeper.ts";
 import { LayerDisk } from "../../disk/src/layer.ts";
 import { Limit, roomOf } from "../../disk/src/limit.ts";
-import { CodedError } from "../../mem/src/codes.ts";
+import { codeOf, CodedError } from "../../mem/src/codes.ts";
 import { storageRoot } from "../../mem/src/files.ts";
 import type { HostDisk, Vm } from "../../mem/src/vm.ts";
 import { BUCKET } from "./content.ts";
@@ -24,6 +24,9 @@ import { PcFolder } from "./pc-fs.ts";
 import type { FolderOrder, StorageCalls, StorageNote, StorageOrder, StorageUse } from "./storage.ts";
 import { copyFolder, userDir } from "./user-files.ts";
 
+/** Between two looks for a file that is away. */
+const LOOK_MS = 2000;
+
 type Note = StorageNote extends infer N ? N extends StorageNote ? Omit<N, "t"> : never : never;
 const plain = (e: unknown) => ({ name: (e as Error)?.name ?? "Error", message: (e as Error)?.message ?? String(e) });
 
@@ -32,9 +35,19 @@ export class StoredDisk<D extends GuestDisk = GuestDisk> extends SegDevice<D> im
 	/** Writes and discards so far. */
 	changes = 0;
 	onMoved: (bytes: number) => void = () => {};
+	onDamaged: (e: Error) => void = () => {};
 
 	get storedBytes(): number {
 		return this.disk.info().storedBytes!;
+	}
+
+	override read(off: number, views: Uint8Array[]) {
+		const wait = super.read(off, views);
+		// Linux gets an I/O error, and the user must hear why.
+		return wait && wait.catch((e: Error) => {
+			if (e.name === "CorruptDiskError") this.onDamaged(e);
+			throw e;
+		});
 	}
 
 	override write(off: number, views: Uint8Array[]) {
@@ -66,6 +79,7 @@ export class MachineStorage {
 	#space = new GuestSpace({ room: () => this.#room(), tell: (n) => this.#tellGuest(n), onState: (state) => this.#say({ what: "limit", state }) });
 	#copy: CopyKeeper | null = null;
 	#timer: ReturnType<typeof setInterval> | null = null;
+	#ended = false;
 
 	constructor(machine: string, o: StorageOrder, say: (n: StorageNote) => void) {
 		this.#machine = machine;
@@ -83,20 +97,41 @@ export class MachineStorage {
 		// The count of files that nobody opened takes a moment on a large disk. The start does not wait for it.
 		void this.#limit.count(home).catch(() => {});
 		if (!this.#o.base) return this.#disk = (await openDisk(files, { ...spec, size }, opts)).disk;
-		const { base } = await openBase(this.#o.base);
-		const { disk } = await LayerDisk.open(files, { ...spec, size }, base, { ...opts, onLost: (e) => this.#say({ what: "base", state: "lost", why: e.name }) });
+		const { disk } = await LayerDisk.open(files, { ...spec, size }, await openBase(this.#o.base), { ...opts, onLost: (e) => this.#lost(e) });
 		return this.#disk = disk;
 	}
 
 	/** The device for the kernel. `onEnd` runs when it closes. */
 	device(onEnd: () => void): StoredDisk {
 		const d = this.#device = new StoredDisk(this.#disk!, () => {
+			this.#ended = true;
 			if (this.#timer) clearInterval(this.#timer);
 			onEnd();
 		});
 		d.onMoved = (n) => this.#space.moved(n);
+		if (this.#o.base) d.onDamaged = (e) => this.#say({ what: "base", state: "damaged", why: e.message });
 		if (this.#o.copy) this.#setCopy(this.#o.copy);
 		return d;
+	}
+
+	/** The reads of Linux wait now. Look for the file until it is there again: the user has nothing to click. */
+	#lost(e: Error): void {
+		let state = "";
+		const say = (s: "lost" | "changed", why: string) => { if (s !== state) this.#say({ what: "base", state: state = s, why }); };
+		say("lost", e.message);
+		const look = async () => {
+			const d = this.#disk as LayerDisk;
+			// A save that replaces the file has its own end.
+			if (this.#ended || !d.lost) return;
+			try {
+				await d.attach(await openBase(this.#o.base!));
+				this.#say({ what: "base", state: "ok" });
+			} catch (x) {
+				say(codeOf(x) === "disk-changed" ? "changed" : "lost", (x as Error).message);
+				setTimeout(look, LOOK_MS);
+			}
+		};
+		setTimeout(look, LOOK_MS);
 	}
 
 	get #top(): SegDisk {
@@ -246,13 +281,13 @@ export class MachineStorage {
 			"storage-limit": async (n) => this.#setLimit(n),
 			"storage-base": async (file) => {
 				if (!(this.#disk instanceof LayerDisk)) throw new CodedError("state", "the machine does not run from a file");
-				await this.#disk.attach((await openBase(file)).base);
+				await this.#disk.attach(await openBase(file));
+				this.#o.base = file;
 				this.#say({ what: "base", state: "ok" });
 			},
-			"storage-save-over": async ({ file, head }) => {
+			"storage-save-over": async ({ file, about, whole }) => {
 				if (!(this.#disk instanceof LayerDisk)) throw new CodedError("state", "the machine does not run from a file");
-				await writeOver(this.#disk, file, head, this.onSaving);
-				return { id: this.#disk.base.id };
+				await writeOver(this.#disk, file, about, whole ? this.#vm!.image : null, this.onSaving);
 			},
 			"storage-copy": async (o) => {
 				if (o && this.#disk instanceof LayerDisk) throw new CodedError("state", "the machine runs from a file");

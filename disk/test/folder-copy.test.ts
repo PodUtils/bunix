@@ -446,3 +446,33 @@ test("a time that the browser does not tell counts as new", async (t) => {
 	for (const n of [...user.files.keys()]) if (!first.has(n)) user.files.set(n, new Uint8Array(user.files.get(n)!.length));
 	assert.ok(same(await all((await restore(user)).d), flat));
 });
+
+test("a power cut that loses all work after the update: the next update does not mix the two histories", async () => {
+	/** The collector copies what is left of two segments. Only a later checkpoint knows the copies. */
+	const collect = (d: SegDisk) => d.keeper.collector.run(d.keeper.collector.pick({ garbageBytes: 0, garbagePart: 0, segmentPart: 0.01, victims: 2 }), async () => {});
+	let stepsBack = 0;
+	for (let seed = 1; seed <= SEEDS; seed++) {
+		const r = random(seed), user = new MemoryDir(), g = guest(r), { dir, d: first } = await make({});
+		let d = first;
+		for (let i = 0; i < 3; i++) {
+			await g.work(d, 60);
+			await collect(d);
+			await d.keeper.checkpoint();
+			d.keeper.secure();
+			await g.work(d, 20);
+			await collect(d);
+			await updateCopy(user, d, { about: null });
+			const { id } = d.keeper.ckpt;
+			dir.powerCut(() => 0.99);
+			d = await open(dir);
+			if (d.recovery!.id < id) stepsBack++;
+			g.flat.set(await all(d));
+			await g.work(d, 30);
+			await collect(d);
+			await updateCopy(user, d, { about: null });
+			assert.ok(same(await all((await restore(user)).d), g.flat), `seed ${seed}, round ${i}`);
+		}
+	}
+	// The update itself makes its checkpoint durable.
+	assert.equal(stepsBack, 0);
+});

@@ -382,7 +382,17 @@ export class Machine extends EventTarget {
 
 	async #release(): Promise<void> {
 		if (this.state !== "frozen") throw new CodedError("state", this.state);
-		await this.#call("release");
+		try {
+			await this.#call("release");
+		} catch (e) {
+			// The file is damaged, and the guest is still here. It goes on, and the next save has all pages.
+			if (this.#worker) {
+				await this.#call("thaw").catch(() => {});
+				this.#set("running");
+				this.#flushInput();
+			}
+			throw e;
+		}
 		this.#drop();
 		this.#set("suspended");
 	}
@@ -420,7 +430,7 @@ export class Machine extends EventTarget {
 			if (boot.how !== "resumed") throw new CodedError("snapshot-damaged", "the machine did not resume and was booted again");
 			// Without its program the guest runs too, and it can be saved again.
 			await this.#user.catch((e) => this.#emit("log", `the program of the guest: ${(e as Error).message}`));
-			const c: Compaction = { at: Date.now(), ms: performance.now() - t0, freeze, boot, before: s.peakUsed, after: (freeze.pages + freeze.samePages) * 4096 };
+			const c: Compaction = { at: Date.now(), ms: performance.now() - t0, freeze, boot, before: s.peakUsed, after: freeze.live * 4096 };
 			this.lastCompaction = c;
 			this.compactions++;
 			this.#emit("compaction", c);

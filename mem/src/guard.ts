@@ -124,7 +124,7 @@ export function disksDiffer(saved: readonly DiskState[], disks: readonly Guarded
  * open and before anything writes to them.
  */
 export function snapshotMatches(file: SnapFile, now: MachineNow): Match {
-	if (!file.present) return { ok: false, code: "snapshot-none", detail: "" };
+	if (!file.present) return file.foreign ? { ok: false, code: "snapshot-other-abi", detail: "a file of another version" } : { ok: false, code: "snapshot-none", detail: "" };
 	return metaMatches(file.meta<SnapMeta>(), now);
 }
 

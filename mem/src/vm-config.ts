@@ -110,8 +110,6 @@ export interface FreezeOptions {
 export interface FreezeReport extends SaveStats {
 	/** The time from the call to the moment the guest was parked. */
 	parkMs: number;
-	/** The time to read the file back and compare its checksums. */
-	verifyMs: number;
 	tries: number;
 }
 

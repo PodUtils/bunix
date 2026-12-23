@@ -143,7 +143,7 @@ export class Vm {
 
 		let restore: KernelSnapshot | undefined, load: LoadStats | undefined, savedAt: number | undefined;
 		const now: MachineNow = { kernelId: cfg.kernelId, abi: cfg.abi, cpus, memoryBytes: (cfg.boot.memoryMiB ?? 512) * MiB, disks };
-		const m: Match = !snap.present && snap.foreign ? { ok: false, code: "snapshot-other-abi", detail: "a file of another version" } : cfg.fresh ? { ok: false, code: "snapshot-unwanted", detail: "" } : snapshotMatches(snap, now);
+		const m: Match = cfg.fresh ? { ok: false, code: "snapshot-unwanted", detail: "" } : snapshotMatches(snap, now);
 		const from = (meta: SnapMeta, read: MachineSource["load"]) => {
 			const h = meta.host as Omit<KernelSnapshot, "memory" | "input" | "load"> & { input: string };
 			savedAt = meta.savedAt;
@@ -160,10 +160,7 @@ export class Vm {
 			if (snap.present) log(`snapshot not used: ${m.code} ${m.detail}`);
 			// The release that made it can still go on with it, until this one has shown that it runs.
 			others = snap.foreign || snap.present && (goodElsewhere(m.code) || m.code === "snapshot-unwanted");
-			if (!others) {
-				snap.clear();
-				snap.trim();
-			}
+			if (!others) await snap.clear();
 			const src = cfg.noSource ? null : await hooks.source?.(cfg, now), ok = src && metaMatches(src.meta, now);
 			if (ok?.ok) {
 				from(ok.meta, (dst, usedEnd) => src!.load(dst, usedEnd));
@@ -197,8 +194,9 @@ export class Vm {
 			const f = faultOf(e);
 			// Without memory a boot does not work either, and the saved machine is good when the user has closed something.
 			if (!restore || f.code === "no-memory" && how === "resumed") throw e;
-			// Another fault can be one of this moment. The save goes when the boot after this has shown that it runs.
-			if (how === "resumed" && f.code === "snapshot-damaged") snap.clear();
+			// The next worker takes the save before this one, if there is one. Another fault can be one of this moment:
+			// the save goes when the boot after this has shown that it runs.
+			if (how === "resumed" && f.code === "snapshot-damaged") await snap.reject().catch((x) => log(`reject: ${(x as Error).message}`));
 			throw new ResumeError(f, { cause: e });
 		}
 	}
@@ -243,7 +241,7 @@ export class Vm {
 	settle(): void {
 		if (!this.#others) return;
 		this.#others = false;
-		this.#snap.clear(true);
+		void this.#snap.dropOthers().catch(() => {});
 	}
 
 	async #sample(): Promise<void> {
@@ -343,17 +341,7 @@ export class Vm {
 					const stop = signal ? AbortSignal.any([given, signal]) : given;
 					const saved = await this.#snap.save(memory, freeMap, meta, { signal: stop, quick });
 					this.#savedMeta = meta;
-					// It is this release's own save now.
-					this.#others = false;
-					// The machine lives on only in this file soon, so read it back first.
-					const t1 = performance.now();
-					// Without time for all of it, at least what this save wrote.
-					await this.#snap.verify(undefined, !quick).catch((e) => {
-						this.#snap.clear();
-						this.#savedMeta = null;
-						throw e;
-					});
-					report = { ...saved, verifyMs: performance.now() - t1, parkMs, tries };
+					report = { ...saved, parkMs, tries };
 				},
 				hold: () => new Promise<"stop" | "continue">((r) => {
 					this.#hold = r;
@@ -378,8 +366,19 @@ export class Vm {
 		void this.startAgent().catch(() => {});
 	}
 
-	/** End a frozen machine. The snapshot keeps it, and the worker can go. */
+	/**
+	 * End a frozen machine. The snapshot keeps it, and the worker can go. If
+	 * the file is damaged, this rejects and the machine is still here.
+	 */
 	async release(): Promise<void> {
+		if (!this.frozen) throw new CodedError("state", "the machine is not frozen");
+		// From here on the machine lives only in the file. save() has read its own part back, and this reads all parts.
+		await this.#snap.verify().catch(async (e) => {
+			this.#savedMeta = null;
+			await this.#snap.reject();
+			throw e;
+		});
+		// The guest was let go meanwhile.
 		if (!this.frozen) throw new CodedError("state", "the machine is not frozen");
 		this.#hold!("stop");
 		await this.kernel.exited;

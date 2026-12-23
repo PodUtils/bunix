@@ -92,8 +92,10 @@ are patches in podos (`bunix-kernel-packs`), under the licence of `kwemu`.
 
 ## Tests
 
-`HARNESS` is `kwemu-harness-jit.wasm` of a build with `-Dkwemu-pack`.
-All of them compare with the reference interpreter of `kwemu`.
+`scripts/aot-test.sh quick` makes all that the tests need and runs them; CI runs
+it on each change, and 600 new random programs each night. They compare with
+the reference interpreter of `kwemu`. `HARNESS` is `kwemu-harness-jit.wasm` of a
+build with `-Dkwemu-pack` and `test/harness.patch`.
 
 | Command | What it does |
 |---|---|

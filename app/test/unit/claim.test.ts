@@ -22,6 +22,7 @@ test("one tab has the machine, and another one gets it after the save", async ()
 	const b = await Claim.takeOver(name, async () => {}, () => {});
 	assert.deepEqual(did, ["a saves"]);
 	b.release();
+	await wait(20);
 	const c = await Claim.take(name, async () => {}, () => {});
 	assert.ok(c);
 	c.release();

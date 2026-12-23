@@ -113,11 +113,17 @@ export const settle = async (ms = 25): Promise<void> => {
 
 export const AGENT: GuestAgent = { path: "/guest", version: 2, limits: { serve: 0, ready: 10, checkpoint: 10, suspend: 10, resume: 10, identity: 10, stop: 10 } };
 
+/** An empty module with the word in a section that no engine reads. */
+export function wasm(word: string): Uint8Array<ArrayBuffer> {
+	const w = new TextEncoder().encode(word);
+	return new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, 0, w.length + 1, 0, ...w]);
+}
+
 /** A release whose parts have small real bytes. The result also has the files of the site. */
 export async function release(words: Partial<Record<Role | "pack2", string>> = {}, change: (s: System) => void = () => {}): Promise<{ release: Release; name: Digest; files: Map<string, Uint8Array<ArrayBuffer>> }> {
 	const files = new Map<string, Uint8Array<ArrayBuffer>>(), parts: Release["parts"] = {};
 	const add = async (role: Role, word: string, file: string, abi?: string) => {
-		const b = new TextEncoder().encode(word), d = await digestOf(b);
+		const b = file.endsWith(".wasm") ? wasm(word) : new TextEncoder().encode(word), d = await digestOf(b);
 		parts[d] = { role, need: "prompt", bytes: b.length, files: [file], ...(abi ? { abi } : {}) };
 		files.set(contentPath(d, file), b);
 		return d;

@@ -31,8 +31,6 @@ def main():
     p.add_argument("--profile", action="append", default=[])
     p.add_argument("--keep", action="store_true")
     p.add_argument("--workload", default="", help="a name for what the pack is for, such as boot,shell")
-    p.add_argument("--page-base", type=int, default=0, help="first page id; packs used together must not overlap")
-    p.add_argument("--table-base", type=int, default=16, help="first table slot, the same")
     p.add_argument("-j", dest="jobs", type=int, default=2)
     p.add_argument("--test", action="store_true", help="a runtime that polls often, for lockstep with --chaos")
     p.add_argument("-g", dest="debug", action="store_true")
@@ -43,7 +41,6 @@ def main():
     o.keep, o.jobs = a.keep, a.jobs
     o.debug, o.walk, o.chase = a.debug, not a.no_walk, not a.no_chase
     o.test, o.workload = a.test, a.workload
-    o.page_base, o.table_base = a.page_base, a.table_base
     t = time.time()
     prof = Profile(a.profile) if a.profile else None
     images = [Image(Elf(e)) for e in a.elf]

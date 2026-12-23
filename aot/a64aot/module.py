@@ -4,8 +4,10 @@
 import json
 import os
 import re
+import shutil
 import struct
 import subprocess
+import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 from . import abi, hint, wasm
@@ -24,6 +26,7 @@ PASSES = ("function(sroa,early-cse,simplifycfg,instcombine<no-verify-fixpoint>),
 
 HEAD = """target datalayout = "e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-i128:128-n32:64-S128-ni:1:10:20"
 target triple = "wasm32-unknown-unknown"
+@pk_pages = external hidden addrspace(1) global i32
 declare i32 @pk_poll(ptr, i32, i32) #1
 declare i32 @pk_flags(ptr, ptr) #1
 declare i32 @pk_win(ptr, i64, i32, i64) #1
@@ -47,6 +50,7 @@ attributes #3 = { nounwind willreturn memory(none) }
 !3 = !{!21, !21, i64 0}
 !4 = !{!22, !22, i64 0}
 !5 = !{!23, !23, i64 0}
+!6 = !{}
 !10 = !{!"branch_weights", i32 2000, i32 1}
 !11 = !{!"branch_weights", i32 1, i32 2000}
 !20 = !{!"guest", !1}
@@ -65,8 +69,6 @@ class Options:
     shared = False
     max_pages = 65536
     workload = ""       # what the pack is for: a name, not a rule
-    table_base = 16
-    page_base = 0
     debug = False       # keep function names
     keep = False        # keep the files between the tools
     part = 20000        # words of guest code in one LLVM module
@@ -110,7 +112,7 @@ class Module:
     """units: [(Image, functions)]"""
 
     def __init__(self, units, opt):
-        self.opt, self.npages = opt, opt.page_base
+        self.opt, self.npages = opt, 0
         self.units = [Unit(self, n, *u) for n, u in enumerate(units)]
 
     @property
@@ -143,9 +145,19 @@ class Module:
         return HEAD + "\n".join(decl) + "\n" + body + TAIL % FEATURES
 
     def build(self, out, tools):
+        """Make out/pack.wasm. The other files are in a directory of this
+        build; a build that fails leaves the old pack as it was."""
         os.makedirs(out, exist_ok=True)
-        for f in os.listdir(out):
-            os.remove(os.path.join(out, f))
+        tmp = tempfile.mkdtemp(prefix=".build-", dir=out)
+        try:
+            n = self.make(tmp, tools)
+            os.replace(os.path.join(tmp, "pack.wasm"), os.path.join(out, "pack.wasm"))
+            return n
+        finally:
+            if not self.opt.keep:
+                shutil.rmtree(tmp)
+
+    def make(self, out, tools):
         t = Tools(tools, out, self.opt)
         t.runtime()
         with ThreadPoolExecutor(self.opt.jobs) as pool:
@@ -156,10 +168,10 @@ class Module:
                 jobs.append(pool.submit(t.part, n))
             objs = [j.result() for j in jobs]
         t.run("wasm-ld", "--no-entry", "--import-memory", "--import-table", "--no-gc-sections",
-              "-z", "stack-size=0", t.path("rt.o"), t.path("inline.o"), *objs, "-o", t.path("linked.wasm"))
+              "-z", "stack-size=0", t.path("rt.o"), t.path("globals.o"), t.path("inline.o"), *objs, "-o", t.path("linked.wasm"))
         with open(t.path("linked.wasm"), "rb") as fh:
             d = fh.read()
-        d = wasm.finish(d, [f.sym for f in self.regions], self.opt.table_base,
+        d = wasm.finish(d, [f.sym for f in self.regions],
                         self.opt.shared, self.opt.max_pages, self.opt.debug,
                         hint.COLD if self.opt.hints else None)
         d += wasm.custom("kwemu.about", self.about()) + wasm.custom("kwemu.pack", self.index())
@@ -168,21 +180,25 @@ class Module:
         return len(d)
 
     def about(self):
-        """What the pack says of itself (JSON; PackAbout in kwemu's pack.ts)."""
+        """What the pack says of itself (JSON; PackAbout in kwemu's pack.ts).
+
+        Page ids and table slots start at 0 in the index. The host gives each
+        pack its own ranges when it connects it, with two imported constants:
+        `slots` is the first table slot, `pages` is 8 * the first page id. So
+        packs of different builds never ask for the same place.
+        """
         t = abi.text(self.opt.shared)
         return json.dumps({
             "abi": t, "id": abi.ident(t), "workload": self.opt.workload,
-            "pages": [self.opt.page_base, self.npages],
-            "slots": [self.opt.table_base, self.opt.table_base + len(self.regions)],
-            "words": self.words()}).encode()
+            "pages": self.npages, "slots": len(self.regions), "words": self.words()}).encode()
 
     def index(self):
         """The custom section of the pack. All numbers are little-endian.
-        u32: "KWPK", ABI version, table size, pages, entries, 0
+        u32: "KWPK", index version, slots, pages, entries, 0
         pages: u64 hash[2], u32 page id, u32 page number in the image
         entries, sorted: u32 page id << 12 | offset, u32 table slot, u32 entry
         """
-        pages, entries, slot = [], [], self.opt.table_base
+        pages, entries, slot = [], [], 0
         for u in self.units:
             for page, pid in u.pages.items():
                 for h in sorted({page_hash(c) for c in page_contents(u.img.elf, page << 12)}):
@@ -195,7 +211,9 @@ class Module:
                 slot += 1
         if slot > 65535 or any(e[2] > 65535 for e in entries):
             raise ValueError("kwemu keeps 16 bits of a table slot and of an entry number")
-        head = struct.pack("<4sIIIII", b"KWPK", abi.VERSION, slot, len(pages), len(entries), 0)
+        if self.npages > abi.MAX_PAGES:
+            raise ValueError("more pages than kwemu has ids")
+        head = struct.pack("<4sIIIII", b"KWPK", abi.INDEX, slot, len(pages), len(entries), 0)
         return head + b"".join(pages) + b"".join(struct.pack("<III", *e) for e in sorted(entries))
 
 
@@ -222,7 +240,11 @@ class Tools:
         s = re.sub(r"^define hidden ", "define linkonce_odr hidden ", s, flags=re.M)
         with open(self.path("inline.ll"), "w") as fh:
             fh.write(s)
-        self.run("llc", "-O2", *ABI, "-mattr=" + FEATURES, "-filetype=obj", self.path("inline.ll"), "-o", self.path("inline.o"))
+        with open(self.path("globals.ll"), "w") as fh:
+            # llc takes no global from a file without a function.
+            fh.write(HEAD.split("@")[0] + "@pk_pages = hidden addrspace(1) global i32 undef\ndefine hidden void @pk_none() { ret void }\n")
+        for f in ("inline", "globals"):
+            self.run("llc", "-O2", *ABI, "-mattr=" + FEATURES, "-filetype=obj", self.path(f + ".ll"), "-o", self.path(f + ".o"))
 
     def part(self, n):
         p = self.path

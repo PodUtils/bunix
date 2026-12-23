@@ -299,7 +299,10 @@ class Fn(Calls, Ints, Mem, Vec, Lift):
 
     def page_check(self, page, ok, bad):
         pid = self.m.page_id(page)
-        v = self.t(f"load i64, ptr {self.kp(abi.VALID + 8 * pid)}, align 8, !tbaa !4")
+        # The host gives the pack its first page id (module.py, about).
+        base = self.t("load i32, ptr addrspace(1) @pk_pages, align 4, !invariant.load !6")
+        p = self.t(f"getelementptr inbounds nuw i8, ptr {self.kp(abi.VALID + 8 * pid)}, i32 {base}")
+        v = self.t(f"load i64, ptr {p}, align 8, !tbaa !4")
         want = self.t("add i64 %B, 1")
         self.br(self.t(f"icmp eq i64 {v}, {want}"), ok, bad, LIKELY)
 

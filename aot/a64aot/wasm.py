@@ -2,6 +2,11 @@
 """Edit a linked wasm module: the type of the imported memory and table, and
 an element segment that puts the functions of the pack into the table."""
 
+# Globals of the linked module, in order, and the constants of the host that
+# take their place. A pack has no stack; code that sets __stack_pointer would
+# not compile with a constant.
+GLOBALS = {"__stack_pointer": "slots", "pk_pages": "pages"}
+
 
 def uleb(v):
     out = bytearray()
@@ -11,17 +16,6 @@ def uleb(v):
         out.append(b | (128 if v else 0))
         if not v:
             return bytes(out)
-
-
-def sleb(v):
-    out = bytearray()
-    while True:
-        b = v & 127
-        v >>= 7
-        if (v == 0 and not b & 64) or (v == -1 and b & 64):
-            out.append(b)
-            return bytes(out)
-        out.append(b | 128)
 
 
 class Reader:
@@ -52,7 +46,8 @@ def sections(d):
     return out
 
 
-def func_names(secs):
+def names(secs, what=1):
+    """The name section: name -> index, of functions (1) or globals (7)."""
     for i, s in secs:
         if i != 0:
             continue
@@ -63,7 +58,7 @@ def func_names(secs):
             k = s[r.p]
             r.p += 1
             end = r.u() + r.p
-            if k == 1:
+            if k == what:
                 return dict(_names(r))
             r.p = end
     return {}
@@ -79,7 +74,9 @@ def imports(sec, shared, max_pages):
     """The import section with its memory and table types set."""
     r, out, n = Reader(sec), bytearray(), 0
     n = r.u()
-    out += uleb(n)
+    out += uleb(n + len(GLOBALS))
+    for g in GLOBALS.values():
+        out += b"\3env" + uleb(len(g)) + g.encode() + b"\3\x7f\0"
     for _ in range(n):
         a = r.p
         r.bytes(r.u())
@@ -133,15 +130,22 @@ def custom(name, data):
     return b"\0" + uleb(len(data)) + data
 
 
-def finish(d, names, base, shared=False, max_pages=65536, debug=False, hints=None):
-    """names: functions for table slots base, base + 1, ...; hints: names of
-    the slow helpers for hint.py."""
+def finish(d, funcs, shared=False, max_pages=65536, debug=False, hints=None):
+    """funcs: names of functions for the table, from the imported constant `slots` on;
+    hints: names of the slow helpers for hint.py."""
     secs = sections(d)
-    idx = func_names(secs)
-    elem = uleb(1) + uleb(0) + b"\x41" + sleb(base) + b"\x0b" + uleb(len(names)) + b"".join(uleb(idx[n]) for n in names)
+    idx = names(secs)
+    elem = uleb(1) + uleb(0) + b"\x23" + uleb([*GLOBALS.values()].index("slots")) + b"\x0b" + uleb(len(funcs)) + b"".join(uleb(idx[n]) for n in funcs)
     out, put, first = bytearray(d[:8]), False, 0
     for i, s in secs:
         if i == 9 or i == 0 and not debug:
+            continue
+        if i == 6:
+            # The code reads the globals by number, so the imports that take
+            # their place must have the same order.
+            got = names(secs, 7)
+            if got != {g: n for n, g in enumerate(GLOBALS)}:
+                raise ValueError(f"globals {got}, expected {GLOBALS}")
             continue
         if i == 11 and len(s) > 1:
             raise ValueError("the pack has a data section")

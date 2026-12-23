@@ -4,6 +4,8 @@
 import re
 
 VERSION = 1
+# Of the index and the imports, between a pack and its host (pack.ts).
+INDEX = 2
 
 # kw_regs
 X = 0

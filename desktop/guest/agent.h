@@ -57,7 +57,10 @@ void clip_start(struct x11 *x);
 void clip_own(uint32_t id, const uint8_t *d, size_t n);
 /* The clipboard of X has a text of the page, of now or of an earlier one. */
 int clip_holds(void);
-/* Returns whether the event was for the clipboard. */
+/* Ask the window manager for a sign; the answer goes to the page. 0: there is
+ * none that can. */
+int wm_ask(uint32_t id);
+/* Returns whether the event was for this file. */
 int clip_event(const uint8_t e[32]);
 
 void *must(void *p);

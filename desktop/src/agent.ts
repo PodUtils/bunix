@@ -25,7 +25,7 @@ export type Order =
 	| "K"
 	/** The name of a file that comes, then "D" frames (each answered with "a"), then "E". Answered with "p" PATH or "x" WHY. */
 	| "F" | "D" | "E"
-	/** Has X taken all input until now? Answered with "y". */
+	/** Have X and the window manager taken all input until now? Answered with "y". */
 	| "Y"
 	/** The answer to a file of the guest after its "e": taken, or not. "N" can come before the end too. */
 	| "T" | "N";
@@ -35,8 +35,8 @@ const text = new TextDecoder(), bytes = new TextEncoder();
 const WINDOW = 8;
 const PART = 64 * 1024;
 const CLIP_MS = 2000;
-/** An X server that takes no input for so long has another trouble than the order of the keys. */
-const SYNC_MS = 5000;
+/** A desktop that takes no input for so long has another trouble than the order of the keys. */
+const SYNC_MS = 3000;
 /** A copy of the guest that comes this soon after the user copied or clicked is a copy of the user. A slow guest needs its time. */
 const COPY_MS = 3000;
 /** Bytes of one file of the guest, and of all that wait for the user together. */
@@ -350,7 +350,7 @@ export class Agent {
 		});
 	}
 
-	/** Resolves when the X server has taken the input that was sent before this. null: this guest cannot say it. */
+	/** Resolves when the desktop has taken the input that was sent before this. null: this guest cannot say it. */
 	sync(): Promise<void> | null {
 		if (!this.can.has("sync")) return null;
 		const id = ++this.#id;

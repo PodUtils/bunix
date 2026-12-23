@@ -63,13 +63,13 @@ static void words(const char *verb, const uint8_t *d, size_t n)
 }
 
 /* X has taken the input until now: it answers us, then its thread for the
- * input gets the CPU, and it answers again. */
+ * input gets the CPU, and it answers again. Then the window manager. */
 static void sync_input(uint32_t id)
 {
 	x11_atom(&X, "CLIPBOARD");
 	usleep(2000);
 	x11_atom(&X, "CLIPBOARD");
-	frame('y', id, NULL, 0);
+	if (!wm_ask(id)) frame('y', id, NULL, 0);
 }
 
 void order(char type, uint32_t id, const uint8_t *d, size_t n)

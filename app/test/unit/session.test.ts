@@ -52,6 +52,7 @@ class FakeMachine extends EventTarget {
 	refresh = async () => this.stats;
 	sync = async () => {};
 	ask = async (op: string) => void this.did.push(op);
+	fetchRest = async () => void this.did.push("fetch-rest");
 	addPacks = (m: unknown[]) => void this.packs.push(...m);
 	resize() {}
 	write = (d: string) => void this.did.push(`write ${d}`);

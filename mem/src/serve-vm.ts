@@ -78,9 +78,9 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 	const pageState = (n?: PageNote) => (n ? () => ({ text: n.text, tail: b64(tail.subarray(Math.max(0, tail.length - Math.max(0, sent - n.seen)))) }) : undefined);
 	/** The save that runs now. */
 	let saving: Promise<unknown> = Promise.resolve();
-	const freeze = (o: { keepCaches?: boolean; page?: PageNote } = {}) => {
+	const freeze = ({ page, ...o }: { keepCaches?: boolean; quick?: boolean; page?: PageNote } = {}) => {
 		cancel = new AbortController();
-		const p = vm!.freeze(cancel.signal, o.keepCaches, pageState(o.page));
+		const p = vm!.freeze(cancel.signal, { ...o, page: pageState(page) });
 		saving = p.catch(() => {});
 		return p;
 	};
@@ -144,7 +144,7 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 				// The save that runs now is as good, if it does not fail.
 				return void saving.then(async () => {
 					if (!vm) return end(2);
-					if (!vm.frozen && !vm.asSaved) await freeze({ page: m.page });
+					if (!vm.frozen && !vm.asSaved) await freeze({ page: m.page, quick: true });
 					end(1);
 				}).catch(() => end(2));
 			}

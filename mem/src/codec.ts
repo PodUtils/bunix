@@ -12,6 +12,7 @@ interface Exports {
 	raw_ptr(): number;
 	frame_ptr(): number;
 	hash_raw(len: number, seed: bigint): bigint;
+	hash_page(n: number): bigint;
 	hash_frame(from: number, to: number, seed: bigint): bigint;
 	zero_page(n: number): number;
 	compress(len: number): number;
@@ -52,6 +53,11 @@ export class Codec {
 
 	hashRaw(len: number, seed: bigint): bigint {
 		return BigInt.asUintN(64, this.#x.hash_raw(len, BigInt.asIntN(64, seed)));
+	}
+
+	/** The hash of page `n` of raw. It is never 0. */
+	hashPage(n: number): bigint {
+		return BigInt.asUintN(64, this.#x.hash_page(n));
 	}
 
 	hashFrame(from: number, to: number, seed: bigint): bigint {

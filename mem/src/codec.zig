@@ -33,6 +33,12 @@ export fn hash_raw(len: u32, seed: u64) u64 {
     return std.hash.XxHash64.hash(seed, raw_buf[0..@min(len, RAW)]);
 }
 
+/// XXH64 of page `n` of the raw buffer, and never 0.
+export fn hash_page(n: u32) u64 {
+    if (n >= RAW / PAGE) return 0;
+    return @max(1, std.hash.XxHash64.hash(0, raw_buf[n * PAGE ..][0..PAGE]));
+}
+
 /// XXH64 of the frame buffer from byte `from` to byte `to`.
 export fn hash_frame(from: u32, to: u32, seed: u64) u64 {
     const end = @min(to, HEAD + BOUND);

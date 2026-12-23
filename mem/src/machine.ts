@@ -310,6 +310,12 @@ export class Machine extends EventTarget {
 		return this.#call(op, arg, transfer);
 	}
 
+	/** Fetch the rest of the image while the guest is quiet, in this worker and in those after it. */
+	async fetchRest(): Promise<void> {
+		this.#cfg.rest = true;
+		await this.#call("fetch-rest");
+	}
+
 	/** Write everything that the guest has to its disks. */
 	sync(): Promise<boolean> {
 		return this.#call("sync");

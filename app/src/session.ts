@@ -259,7 +259,7 @@ export class Session extends EventTarget {
 		try {
 			const silent = new Promise<never>((_, no) => { late = host.every(PROVE, () => no(new CodedError("guest-silent", `no answer in ${PROVE} ms`))); });
 			const s = await Promise.race([m.ready.then(async () => {
-				if (this.how === "resumed") await this.#ops.resume(false).catch((e) => this.#emit("log", (e as Error).message));
+				if (this.how === "resumed") await this.#ops.resume().catch((e) => this.#emit("log", (e as Error).message));
 				return this.#ops.ready();
 			}), silent]);
 			if (this.machine !== m) return;
@@ -268,7 +268,7 @@ export class Session extends EventTarget {
 			if (s.cpus && s.cpus !== this.system.cpus) this.#emit("log", `fewer-cpus: ${s.cpus}, not ${this.system.cpus}`);
 			this.record = await machines.proven(this.record, this.how === "resumed", { at: host.now(), kernel: s.kernel ?? null, cpus: s.cpus ?? null, memoryMiB: s.memoryMiB ?? null });
 			this.#emit("proven", this.record);
-			if (this.o.background !== false && this.machine === m) await m.ask("fetch-rest");
+			if (this.o.background !== false && this.machine === m) await m.fetchRest();
 		} catch (e) {
 			if (this.machine !== m) return;
 			this.#emit("log", `the machine is not proven: ${faultOf(e).code}: ${faultOf(e).detail}`);
@@ -426,7 +426,7 @@ export class Session extends EventTarget {
 				this.#set("asleep");
 			} catch (e) {
 				if (this.machine === m) this.#set("running");
-				if (ready) await this.#ops.resume(true).catch((x) => this.#emit("log", (x as Error).message));
+				if (ready) await this.#ops.resume().catch((x) => this.#emit("log", (x as Error).message));
 				throw e;
 			}
 		});
@@ -443,7 +443,7 @@ export class Session extends EventTarget {
 				if (this.machine !== m) return;
 				this.#set("running");
 				await m.ready;
-				await this.#ops.resume(true).catch((e) => this.#emit("log", (e as Error).message));
+				await this.#ops.resume().catch((e) => this.#emit("log", (e as Error).message));
 			} catch (e) {
 				if (this.machine !== m) return;
 				this.#close();

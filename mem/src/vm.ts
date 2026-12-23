@@ -16,7 +16,7 @@ import { openDataDisk } from "unkernel-sdk/web/disk.ts";
 import { GuestAgent, type GuestMem } from "./agent.ts";
 import { CHUNK } from "./chunkstore.ts";
 import { Codec } from "./codec.ts";
-import { opfsDir, openWait } from "./files.ts";
+import { opfsDir } from "./files.ts";
 import { CodedError, faultOf, type Fault } from "./codes.ts";
 import { disksDiffer, goodElsewhere, metaMatches, snapshotMatches, type Differs, type GuardedDisk, type PageState, type Match, type MachineNow, type MachineSource, type SnapMeta } from "./guard.ts";
 import { CachedImage, httpSource, type ImageSource, type ImageStats } from "./image.ts";
@@ -64,6 +64,8 @@ export interface VmConfig {
 	fresh?: boolean;
 	/** Do not ask VmHooks.source: its machine could not be loaded. */
 	noSource?: boolean;
+	/** Fetch the rest of the image, also in this worker (Machine.fetchRest). */
+	rest?: boolean;
 	/** The program of the guest that stays and answers (agent.ts). */
 	agent: { file: string; args: string[] };
 	/** The kernel can save a stopped program (podos patch linux/0005): do not refuse it. */
@@ -109,6 +111,14 @@ export interface BootReport {
 	savedAt?: number;
 	/** After a resume: the page at the time of the save. */
 	page?: PageState;
+}
+
+export interface FreezeOptions {
+	/** Save the page cache of the guest too. */
+	keepCaches?: boolean;
+	page?: () => PageState;
+	/** There is little time (SnapFile, SaveOptions). */
+	quick?: boolean;
 }
 
 export interface FreezeReport extends SaveStats {
@@ -245,7 +255,7 @@ export class Vm {
 			backend: "opfs", template: bundledBoot(c.module).datadisk!, name: c.data!.name, size: (c.data!.sizeMiB ?? 0) * MiB || undefined, log,
 		}).then(withStamp));
 		const [snap, image, data, more] = await Promise.all([
-			openWait(snapDir, "snapshot").then((f) => new SnapFile(f, codec)),
+			SnapFile.open(snapDir, codec),
 			cfg.image ? CachedImage.open({
 				id: { sha256: cfg.image.sha256, size: cfg.image.size }, hashes: cfg.image.hashes, source: hooks.imageSource?.(cfg) ?? httpSource(cfg.image.url!), dir: imageDir!, codec,
 				ramBytes: (cfg.image.ramMiB ?? 16) * MiB, idleMs: cfg.image.idleMs, log,
@@ -310,6 +320,7 @@ export class Vm {
 			const report: BootReport = { how, why: m.ok ? undefined : { code: m.code, detail: m.detail }, ms: performance.now() - t0, openMs, load, savedAt, page: how === "resumed" && m.ok ? m.meta.page : undefined };
 			const vm = new Vm(cfg, kernel, report, { snap, image, data, more, link, disks, saved: how === "resumed" && m.ok ? m.meta : null, others });
 			void kernel.exited.then(() => (first = null));
+			if (cfg.rest) vm.fetchRest();
 			hooks.started?.(vm);
 			return vm;
 		} catch (e) {
@@ -419,7 +430,7 @@ export class Vm {
 	 * `keepCaches`: save the page cache of the guest too, for a machine that
 	 * others start.
 	 */
-	async freeze(signal?: AbortSignal, keepCaches = false, page?: () => PageState): Promise<FreezeReport> {
+	async freeze(signal?: AbortSignal, o: FreezeOptions = {}): Promise<FreezeReport> {
 		if (this.frozen) throw new CodedError("state", "the machine is frozen");
 		const t0 = performance.now();
 		// The kernel cannot park a stopped program: it would hold the whole
@@ -431,11 +442,10 @@ export class Vm {
 		for (let tries = 1; ; tries++) {
 			await this.#link?.pause();
 			try {
-				return await this.#freezeOnce(t0, tries, signal, keepCaches, page);
+				return await this.#freezeOnce(t0, tries, signal, o);
 			} catch (e) {
+				// The save before this one is as it was.
 				this.#link?.resume();
-				this.#snap.clear();
-				this.#savedMeta = null;
 				// A request was in flight, or a task did not park: the guest needs a moment.
 				// A task that did not park held the guest for 2 s, so that is tried only once more.
 				const { code, detail } = faultOf(e), most = { "task-busy": 2, "device-busy": 5 }[code as string] ?? 1;
@@ -449,7 +459,7 @@ export class Vm {
 		}
 	}
 
-	#freezeOnce(t0: number, tries: number, signal: AbortSignal | undefined, keepCaches: boolean, page?: () => PageState): Promise<FreezeReport> {
+	#freezeOnce(t0: number, tries: number, signal: AbortSignal | undefined, { keepCaches = false, page, quick }: FreezeOptions): Promise<FreezeReport> {
 		return new Promise((resolve, reject) => {
 			let report: FreezeReport;
 			this.kernel.snapshot({
@@ -462,11 +472,15 @@ export class Vm {
 						savedAt: Date.now(), disks: s.disks, host: { ...host, input: b64(input) }, page: page?.(),
 					};
 					const stop = signal ? AbortSignal.any([given, signal]) : given;
-					const saved = await this.#snap.save(memory, freeMap, meta, stop);
+					const saved = await this.#snap.save(memory, freeMap, meta, { signal: stop, quick });
+					this.#savedMeta = meta;
 					// The machine lives on only in this file soon, so read it back first.
 					const t1 = performance.now();
-					await this.#snap.verify(stop);
-					this.#savedMeta = meta;
+					await this.#snap.verify(undefined, false).catch((e) => {
+						this.#snap.clear();
+						this.#savedMeta = null;
+						throw e;
+					});
 					report = { ...saved, verifyMs: performance.now() - t1, parkMs, tries };
 				},
 				hold: () => new Promise<"stop" | "continue">((r) => {

@@ -108,11 +108,16 @@ export interface DiskSpec extends DiskRef, Pick<DiskOptions, "ckptBytes" | "maxO
 	segment?: number;
 }
 
+export interface OpenOptions extends DiskOptions {
+	/** Write the first content of a new disk, with a format or an import. Without it the disk is empty. The disk is there only when this is complete. */
+	make?: (d: SegDisk) => Promise<void>;
+}
+
 /** Open the disk of a spec; make it larger, or make a new one, as the spec says. */
-export async function openDisk(home: Home, spec: DiskSpec, o: DiskOptions = {}): Promise<{ disk: SegDisk; fresh: boolean }> {
+export async function openDisk(home: Home, spec: DiskSpec, { make, ...o }: OpenOptions = {}): Promise<{ disk: SegDisk; fresh: boolean }> {
 	const { machine, disk: _, name = labelOf(spec), size, identity, segment, create = false, ...rest } = spec;
 	const cur = await Current.open(home, name, { create, waitMs: o.waitMs ?? spec.waitMs }), fresh = create && !cur.dir, opts: DiskOptions = { ...rest, ...o, name, machine, create: fresh };
-	let disk: SegDisk | null = null, closed = false;
+	let disk: SegDisk | null = null, closed = false, made = "";
 	/** The lock ends with the disk. */
 	const end = (be: Backend): Backend => ({ ...be, end: () => {
 		be.end?.();
@@ -121,10 +126,11 @@ export async function openDisk(home: Home, spec: DiskSpec, o: DiskOptions = {}):
 	} });
 	try {
 		if (fresh) {
-			const dir = newId();
-			disk = await SegDisk.open(end(await home.dir(dir, true)), opts);
-			await disk.format({ size, identity, segment, machine });
-			cur.set(dir);
+			made = newId();
+			disk = await SegDisk.open(end(await home.dir(made, true)), opts);
+			await (make ? make(disk) : disk.format({ size, identity, segment, machine }));
+			if (!disk.complete) throw new Error(`${name}: the disk has no format`);
+			cur.set(made);
 		} else {
 			disk = await complete(end(await cur.files(name)), opts);
 			if (disk.size < size) disk.grow(size);
@@ -136,6 +142,7 @@ export async function openDisk(home: Home, spec: DiskSpec, o: DiskOptions = {}):
 		disk?.close();
 		if (!closed) cur.close();
 		closed = true;
+		if (made && cur.dir !== made) await home.removeDir(made).catch(() => {});
 		throw e;
 	}
 }

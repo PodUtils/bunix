@@ -8,7 +8,7 @@ import type { Home } from "../src/backend.ts";
 import { Codec } from "../src/codec.ts";
 import type { DiskOptions, SegDisk } from "../src/disk.ts";
 import { dropImport, openDisk, removeDisks, stageImport, switchDisk, type DiskSpec } from "../src/home.ts";
-import { exportDisk } from "../src/image.ts";
+import { exportDisk, importDisk } from "../src/image.ts";
 import { checkImage } from "../src/pack.ts";
 import { SLOT } from "../src/slots.ts";
 import { BLOCK, changesIn, dataOf } from "./history.ts";
@@ -240,6 +240,18 @@ test("only a page that wants a new disk gets one, and only its machine gets it",
 	assert.equal(dir.changes, 0);
 	assert.equal((await openDisk(home, { ...SPEC, create: true }, OPTS)).fresh, false);
 	for (const machine of ["", "A", "../a", "a/b", "a".repeat(65)]) await assert.rejects(openDisk(home, { ...SPEC, machine }, OPTS), TypeError);
+});
+
+test("a new disk with a first content: all of it, or no disk and no files", async () => {
+	const { image, content } = await backup(), dir = new ModelDir(), home = dir.home(), spec = { ...SPEC, create: true };
+	const make = (b: Uint8Array<ArrayBuffer>) => (d: SegDisk) => importDisk(d, stream(b), { ...SMALL, ...REF });
+	await assert.rejects(openDisk(home, spec, { ...OPTS, make: make(image.slice(0, -64)) }), { name: "CorruptDiskError" });
+	await assert.rejects(openDisk(home, spec, { ...OPTS, make: async () => {} }), /no format/);
+	assert.deepEqual(Object.keys(dir.dump()), ["current"]);
+	// A second try in the same call: the page has an empty disk if the copy does not arrive.
+	const { disk, fresh } = await openDisk(home, spec, { ...OPTS, make: (d) => make(image.slice(0, -64))(d).catch(() => make(image)(d)) });
+	assert.ok(fresh);
+	assert.equal(await contents(disk), content);
 });
 
 test("a machine with a disk in use keeps all of its disks", async () => {

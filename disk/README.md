@@ -42,7 +42,8 @@ A disk belongs to a machine. The id of the machine and the name of the disk
 the channel, so one site can have many machines. `listMachines()` and
 `removeMachine(id)` are in `src/place.ts`; a machine with an open disk is not
 removed. The page gives `create: true` only
-for a new machine. An open never makes a disk without it.
+for a new machine. An open never makes a disk without it. `openDisk()` has the
+option `make` for the first content of a new disk.
 
 A backup takes the place of a disk in two steps, in a worker of the page:
 

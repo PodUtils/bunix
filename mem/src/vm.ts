@@ -21,18 +21,12 @@ import { CachedImage, httpSource, type ImageSource, type ImageStats } from "./im
 import { fetchRest } from "./prefetch.ts";
 import { GuestLink } from "./netlink.ts";
 import { imageDisk, withStamp } from "./vm-disks.ts";
+import { ResumeError, unhex } from "./vm-error.ts";
 import { SnapFile, type LoadStats } from "./snapfile.ts";
 import type { BootReport, FreezeOptions, FreezeReport, HostDisk, VmConfig, VmHooks, VmStats, WakeReason } from "./vm-config.ts";
 
 export type * from "./vm-config.ts";
-
-/** Thrown by startVm when a snapshot matched but could not be loaded. The worker is of no more use. */
-export class ResumeError extends CodedError {
-	constructor(f: Fault, options?: ErrorOptions) {
-		super(f.code, f.detail, options);
-		this.name = "ResumeError";
-	}
-}
+export { ResumeError };
 
 const MiB = 1048576;
 /** After a longer stop (ms) the monotonic clock of the guest goes on as if no time had passed: its watchdogs have limits of minutes. */
@@ -502,5 +496,3 @@ export class Vm {
 		for (const d of this.#more) d.close?.();
 	}
 }
-
-const unhex = (mac: string) => Uint8Array.from(mac.split(":"), (x) => parseInt(x, 16));

@@ -11,6 +11,8 @@ export interface Way {
 	kind: "upstream" | "wisp" | "tailscale";
 	url: string;
 	lanes?: number;
+	/** The MTU of the guest for the downloads of `compare`. */
+	mtu?: number;
 	tailscale?: { controlURL: string; controlPublicKey: string; authKey: string; exitNode: string };
 }
 
@@ -39,7 +41,9 @@ async function way(w: Way): Promise<void> {
 }
 
 async function boot(o: { distro: string; memoryMiB: number }): Promise<string> {
-	stack = new uk.NetStack({ backend, hostLoopback: true, ...(tail && { tunnel: tail }), log: say });
+	// Each connection goes to the way of its moment, so a run can change it.
+	const now: NetBackend = { connect: (a, e) => backend.connect(a, e), udp: (a, e) => backend.udp!(a, e), lookup: (n) => backend.lookup(n) };
+	stack = new uk.NetStack({ backend: now, hostLoopback: true, ...(tail && { tunnel: tail }), log: say });
 	vm = await uk.createKernel({ distro: o.distro, memoryMiB: o.memoryMiB, net: stack, log: say });
 	return sh("uname -r; cat /sys/class/net/eth0/mtu");
 }

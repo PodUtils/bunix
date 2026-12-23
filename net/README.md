@@ -47,7 +47,7 @@ The Tailscale client of unkernel needs no part of this directory. It is a `tunne
 
 ## Patches
 
-`patches/unkernel-dhcp-mtu.patch` is for unkernel's own files (`guest/base/`, GPL-2.0-or-later as the file that it changes). The guest then applies the option `mtu` of `NetStack`, which it ignores today. Without the patch the option has no effect, and `ip link set eth0 mtu 9000` in the guest does the same. To see the fault: start a guest with `new NetStack({ backend, mtu: 9000 })`; `cat /sys/class/net/eth0/mtu` gives 1500. An MTU of 9000 halves the CPU time of a download. A larger one gives no more.
+`patches/unkernel-dhcp-mtu.patch` is for unkernel's own files (`guest/base/`, GPL-2.0-or-later as the file that it changes). The guest then applies the option `mtu` of `NetStack`, which it ignores today. Without the patch the option has no effect, and `ip link set eth0 mtu 9000` in the guest does the same. To see the fault: start a guest with `new NetStack({ backend, mtu: 9000 })`; `cat /sys/class/net/eth0/mtu` gives 1500. An MTU of 9000 saves half of the CPU time of a download with host sockets, and 9 % in Chromium. A larger one gives no more.
 
 ## Tests
 
@@ -62,7 +62,7 @@ UNKERNEL_DISTRO=/path/alpine.erofs npm test     # and with a real Linux guest
 
 `bench/run.ts CASE KIND` measures in headless Chromium, on Linux only (it reads `/proc`). It needs `node node_modules/esbuild/install.js` once, a Chromium of Playwright, and `DISTROS`, the directory of `alpine.erofs`.
 
-* `CASE`: `memory`, `download`, `slow`, `raw`, `latency`, `many`, `stalled`, `edges`, `packages`, `cut`, `lost`.
+* `CASE`: `memory`, `download`, `slow`, `raw`, `latency`, `many`, `stalled`, `edges`, `packages`, `cut`, `lost`, `compare`. On a machine with other work, only `compare` can show a small difference: it changes the way or the MTU between the downloads of one guest.
 * `KIND`: `upstream` (the Wisp client of unkernel alone), `wisp` (the same client behind `wisp()`), `tailscale` (`TAILSCALE` has its settings in JSON).
 * `SERVER=wisp` is wisp-js as it is. **It loses data**: when the target ends while the WebSocket is full, wisp-js 0.5.4 drops the bytes that still wait, and tells the page of a good end. `SERVER=whole` gives it another socket class without this fault.
 * Do not run `stalled` with `READERS=200` against `SERVER=wisp`: that server reads all from the target into its own memory.

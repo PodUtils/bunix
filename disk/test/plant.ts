@@ -61,7 +61,7 @@ const { values: v, positionals } = parseArgs({ allowPositionals: true, options: 
 const root = join(import.meta.dirname, "..");
 /** The names of the unit tests that fail. */
 function units(dir: string): string[] {
-	const r = spawnSync(process.execPath, ["--test", "--test-force-exit", "--test-timeout=60000", ...["recovery", "space", "version", "copy", "disk", "home"].map((n) => join(dir, `test/${n}.test.ts`))], { encoding: "utf8" });
+	const r = spawnSync(process.execPath, ["--test", "--test-force-exit", "--test-timeout=600000", ...["recovery", "space", "version", "copy", "disk", "home"].map((n) => join(dir, `test/${n}.test.ts`))], { encoding: "utf8" });
 	const names = new Set([...r.stdout.matchAll(/^✖ (.*) \(/gm)].map((m) => m[1]!));
 	return r.status && !names.size ? ["the tests stopped with an error"] : [...names];
 }

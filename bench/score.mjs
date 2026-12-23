@@ -35,6 +35,8 @@ export const COLUMNS = [
 	{ id: "first", title: "first visit: click to answer, s", better: "less", least: 1 },
 	{ id: "firstMb", title: "MB before it", better: "less", least: 1 },
 	{ id: "later", title: "later visit: page to answer, s", better: "less", least: 0.3 },
+	// It goes on from the saved memory in 1.1 s or starts from the disk in 4 s: which one is luck, 1 s after a write.
+	{ id: "again", title: "visit after a close 1 s after a write, s", better: "less", least: 3.2 },
 	{ id: "wentOn", title: "later visits that went on", better: "count" },
 	{ id: "restMib", title: "memory at rest, MiB", better: "less", least: 30 },
 	{ id: "keyMs", title: "key to screen, 95%, ms", better: "less", least: 10 },
@@ -105,7 +107,7 @@ async function round(env, url, number) {
 	await remove(dataDir);
 	return {
 		first: first.marks.answer / 1000, firstMb: first.bytes.answer.site / 1e6, restMib: first.usageEnd.footprint / 2 ** 20,
-		later: [later.marks.answer / 1000, third.marks.answer / 1000], wentOn: [later.wentOn], kept: [later.kept, third.kept], keys: later.keys, ...later.jobs, failed: later.failed,
+		later: [later.marks.answer / 1000], again: [third.marks.answer / 1000], wentOn: [later.wentOn], kept: [later.kept, third.kept], keys: later.keys, ...later.jobs, failed: later.failed,
 	};
 }
 

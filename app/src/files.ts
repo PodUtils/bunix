@@ -183,14 +183,14 @@ async function cleanSoon(app: App): Promise<void> {
 async function go(app: App, id: string): Promise<void> {
 	const record = await app.machines.get(id);
 	if (!record) throw new CodedError("machine-gone", id);
-	const { session: old, claim } = app;
-	// The first machine starts in this moment, and it has a notice of its own at its end.
+	// The user started a machine in the meantime, and wants that one. It has a notice of its own at its end.
 	const starts = () => document.body.dataset.view === "steps", rest = (ms: number) => new Promise((r) => setTimeout(r, ms));
-	if (!old && starts()) {
+	if (starts()) {
 		while (starts()) await rest(500);
 		await rest(2000);
 		return notice("open", words.openBeside);
 	}
+	const { session: old, claim } = app;
 	if (old) {
 		try {
 			if (["starting", "running", "saving"].includes(old.state)) await old.sleep();

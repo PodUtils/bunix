@@ -1,0 +1,2 @@
+node-start	for i in 1 2 3; do node -e 'const p = require("node:path"); console.log(p.posix.normalize("/a/b/../c"), JSON.stringify([1, 2, 3]))'; done
+node-buffer	node -e 'const a = Buffer.alloc(65536); for (let i = 0; i < a.length; i++) a[i] = (i * 13 + 7) & 255; const b = Buffer.from(a.toString("base64"), "base64"); console.log(b.equals(a), b.reduce((x, y) => x + y, 0))'

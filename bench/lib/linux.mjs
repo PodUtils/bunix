@@ -122,24 +122,45 @@ let serial = 0;
 export const UNIT = `${process.env.BENCH_UNIT ?? "podos-bench"}-${process.pid}`;
 export const stopAll = () => run("sudo", ["-n", "systemctl", "stop", `${UNIT}-*.scope`]).catch(() => {});
 
+/**
+ * The groups are in a slice of their own at the top of the tree. There the
+ * weight counts against all other programs. The weight of a group in
+ * system.slice counts only against the other groups in system.slice.
+ */
+const SLICE = "podosbench.slice";
+let weight = null;
+async function setWeight(value) {
+	if (weight === value) return;
+	await run("sudo", ["-n", "systemctl", "set-property", "--runtime", SLICE, `CPUWeight=${value}`]);
+	weight = value;
+}
+/** Remove the setting of the slice. systemd removes the empty slice. */
+export async function cleanUp() {
+	if (weight === null) return;
+	await run("sudo", ["-n", "systemctl", "revert", SLICE]);
+	await run("sudo", ["-n", "systemctl", "stop", SLICE]);
+	weight = null;
+}
+
 export class Group {
 	/** root: the first process runs as root, to make namespaces. */
 	constructor(profile, { root = false } = {}) {
 		this.unit = `${UNIT}-${++serial}`;
-		this.path = `/sys/fs/cgroup/system.slice/${this.unit}.scope`;
-		this.args = ["-n", "systemd-run", "--scope", "-q", "--collect", `--unit=${this.unit}`];
+		this.path = `/sys/fs/cgroup/${SLICE}/${this.unit}.scope`;
+		this.weight = profile.cpuWeight ?? 100;
+		this.args = ["-n", "systemd-run", "--scope", "-q", "--collect", `--slice=${SLICE}`, `--unit=${this.unit}`];
 		if (!root) this.args.push(`--uid=${process.getuid()}`, `--gid=${process.getgid()}`);
 		const set = (k, v) => v != null && this.args.push("-p", `${k}=${v}`);
 		set("CPUAccounting", "yes");
 		set("MemoryAccounting", "yes");
 		set("AllowedCPUs", profile.cpus?.join(","));
-		set("CPUWeight", profile.cpuWeight);
 		set("MemoryMax", profile.memoryMax);
 		set("MemorySwapMax", profile.swapMax);
 	}
 
 	/** sudo removes the environment, so this method sets it again. */
 	async start(command, { env = {}, stdio = ["ignore", "pipe", "pipe"] } = {}) {
+		await setWeight(this.weight);
 		const vars = Object.entries({ PATH: process.env.PATH, HOME: process.env.HOME, LANG: "C.UTF-8", ...env }).map(([k, v]) => `${k}=${v}`);
 		this.child = spawn("sudo", [...this.args, "env", "-i", ...vars, ...command], { stdio });
 		this.exited = new Promise((done) => this.child.once("exit", (code, signal) => done({ code, signal })));

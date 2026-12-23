@@ -66,9 +66,10 @@ fails.
 
 P1 and P2 imitate the cores, the memory and the disk latency of a weak laptop.
 They do not imitate an old core: report ratios, not absolute times. The group
-of a profile with 2 CPUs has a high CPU weight, so another program on these CPUs
-gets only the time that is left. It still shares the caches, and the second
-thread of each core.
+of a profile with 2 CPUs is in the slice `podosbench.slice`, which has 100 times
+the CPU weight of the other slices. Another program on these CPUs gets only the
+time that is left. It still shares the caches, and the second thread of each
+core. The end of the session removes the slice.
 
 `run.mjs` starts `slowdisk.sh run` for P1 and P2. That script removes its
 devices after an error or a signal. After `kill -9`, run `slowdisk.sh down`.

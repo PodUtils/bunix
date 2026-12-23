@@ -11,7 +11,7 @@ import { findChrome } from "./lib/browser.mjs";
 import { hostInfo, now, run } from "./lib/host.mjs";
 import { PROFILES } from "./lib/profiles.mjs";
 import { runOnce } from "./lib/runner.mjs";
-import { keepAway, loads, lockFile, stopAll, waitQuiet } from "./lib/system.mjs";
+import { cleanUp, keepAway, loads, lockFile, stopAll, waitQuiet } from "./lib/system.mjs";
 import { report } from "./report.mjs";
 import { makeTarget, parseSpec } from "./targets/index.mjs";
 
@@ -66,7 +66,15 @@ async function nativeOutputs(targets, names, env, log) {
 /** The samples that count: not false and not discarded. */
 const good = (s) => !s.failed && !s.discarded;
 
-export async function session(options, log = console.error) {
+export async function session(options, log) {
+	try {
+		return await measure(options, log);
+	} finally {
+		await cleanUp();
+	}
+}
+
+async function measure(options, log = console.error) {
 	const o = { ...Object.fromEntries(Object.entries(OPTIONS).map(([k, v]) => [k, v.default])), ...options };
 	const profile = PROFILES[o.profile];
 	if (!profile) throw new Error(`unknown profile ${o.profile}`);
@@ -176,6 +184,7 @@ async function main() {
 	for (const s of ["SIGINT", "SIGTERM", "SIGHUP"])
 		process.once(s, async () => {
 			await stopAll();
+			await cleanUp().catch(() => {});
 			process.exit(1);
 		});
 	const t0 = now();

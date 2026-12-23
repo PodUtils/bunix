@@ -15,10 +15,11 @@
 //   copyCold(from, to, options)    copy, and drop the copy from the file cache
 //   dropCache(dir, options)
 //   remove(dir, options)
+//   stopAll(), cleanUp()           end all groups; remove what a session set
 //
 // footprint is the memory, in bytes, that the host gets back when the group
 // ends: PSS and swap on Linux, private memory on Windows. It never counts a
 // shared page two times.
 const file = { linux: "./linux.mjs", win32: "./windows.mjs" }[process.platform];
 if (!file) throw new Error(`no module for ${process.platform}: write lib/${process.platform}.mjs with the functions in lib/system.mjs`);
-export const { Group, UNIT, watch, waitQuiet, lockFile, keepAway, copyCold, dropCache, remove, loads, stopAll } = await import(file);
+export const { Group, UNIT, watch, waitQuiet, lockFile, keepAway, copyCold, dropCache, remove, loads, stopAll, cleanUp } = await import(file);

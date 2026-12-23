@@ -30,4 +30,4 @@ export class Group {
 	}
 }
 export const UNIT = "podos-bench";
-export const [watch, waitQuiet, lockFile, keepAway, copyCold, dropCache, remove, loads, stopAll] = ["watch", "waitQuiet", "lockFile", "keepAway", "copyCold", "dropCache", "remove", "loads", "stopAll"].map(missing);
+export const [watch, waitQuiet, lockFile, keepAway, copyCold, dropCache, remove, loads, stopAll, cleanUp] = ["watch", "waitQuiet", "lockFile", "keepAway", "copyCold", "dropCache", "remove", "loads", "stopAll", "cleanUp"].map(missing);

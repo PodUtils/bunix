@@ -130,6 +130,9 @@ trace on such a disk. Each change of a slot file is durable in both slots
 before anything depends on it. A start first flushes the file, and then gives
 both slots the newest content. The flush is necessary also if both slots are
 the same: two sessions can have ended before their flush, one after the other.
+A write never goes over the only slot that is good, also not in the next try
+after an error between the two slots. So a power cut can tear it, and a slot
+can be larger than a sector of the medium.
 A program that changes the format must do the same: first both slots, then
 the new content. This includes the header of a layer (`layer.ts`): a new
 version of it needs a bit in `refuse` of the superblock. It also includes a
@@ -211,8 +214,10 @@ also joins clusters whose data is in many small records.
    makes them the disk. The old directory goes only after the second slot is
    durable. After an error between the two slots, both directories stay, and
    the next start says which one is the disk. If the host then takes no write,
-   the disk opens, and both directories stay until a later start. An import has a mark until a
-   switch takes it, and only an import with this mark can be dropped.
+   the disk opens, and both directories stay until a later start. A start and
+   a switch look at the superblock of the disk before they remove another
+   directory, and for a layer also at its header. An import has a mark until
+   a switch takes it, and only an import with this mark can be dropped.
 8. *The directory keeps its owner.* Chromium also notes without a sync which
    directory belongs to a new origin. If a power cut loses this note, the next
    start of the browser deletes the directory with all of its files. The
@@ -251,6 +256,10 @@ it can give garbage back. If nothing more can be given back, the page gets
 `stalled`, and the writes of the guest wait. The disk tries again each second,
 and at once after `retry()`. Reads continue to work, and so do an export and
 a machine snapshot: they get the space that is only for the disk.
+
+A start needs no space. What it would write waits: the second slot, a larger
+size, the files of empty segments, and the header of a layer after a save that
+was stopped. The guest reads, and its writes wait as above.
 
 On a full host the collector empties one segment at a time, and it copies the
 records as they are. It does not join the parts of a cluster then, because a

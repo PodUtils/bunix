@@ -54,6 +54,8 @@ export class ChunkStore {
 	#data: SyncFile;
 	#index: SyncFile;
 	#head: Head | null = null;
+	/** A completion record at or before this sequence cannot certify a repair. */
+	#revoked = 0;
 	/** Chunk -> slot + 1 (0: not here). */
 	#slot = new Uint32Array(0);
 	#hash = new BigUint64Array(0);
@@ -178,7 +180,7 @@ export class ChunkStore {
 	 * says it, after all chunks were compared or written, and were flushed.
 	 */
 	get complete(): boolean {
-		return this.chunks > 0 && this.count === this.chunks && this.#head!.complete === true && (!this.#dir.syncNames || this.#head!.names === true) && (this.trusted || !this.#owner && this.#sure === this.chunks);
+		return this.chunks > 0 && this.count === this.chunks && this.#head!.complete === true && this.#head!.seq > this.#revoked && (!this.#dir.syncNames || this.#head!.names === true) && (this.trusted || !this.#owner && this.#sure === this.chunks);
 	}
 
 	/** Names the list of hashes that the publisher gives for the image, or "" without one. */
@@ -224,8 +226,8 @@ export class ChunkStore {
 			short ||= slot * CHUNK + this.length(c) > size;
 		}
 		for (let s = 0; s < this.#next; s++) if (!used.has(s)) this.#free.push(s);
-		// After a power cut the data file can be shorter, or a new one.
-		if (short) this.#head = { ...best, complete: false, names: false };
+		// A missing entry or a short extent needs a new durable completion record.
+		if (short || this.count !== n) this.#revoked = Math.max(this.#revoked, best.seq);
 		this.#names = !this.#dir.syncNames || !short && best.names === true;
 	}
 
@@ -345,8 +347,10 @@ export class ChunkStore {
 		this.#slot[c] = 0;
 		if (this.#ok[c]) this.#sure--;
 		this.#ok[c] = 0;
-		// If that does not work, the next visit finds the same wrong chunk again.
-		if (this.#head!.complete && this.#owner && !this.#say({ complete: false })) this.#head = { ...this.#head!, complete: false };
+		if (this.#head!.complete) {
+			this.#revoked = this.#head!.seq;
+			if (this.#owner) this.#say({ complete: false });
+		}
 		this.count--;
 		// Only the same chunk uses this place again: a machine that reads the store can still know it by it.
 		if (!this.#slot.includes(slot)) this.#was.set(c, slot - 1);
@@ -364,6 +368,8 @@ export class ChunkStore {
 	store(c: number): boolean {
 		if (this.#slot[c]) return true;
 		if (!this.#owner || performance.now() < this.#full) return false;
+		// A new reader can see the replacement as soon as we write it.
+		if (this.#head!.complete && !this.#say({ complete: false, names: this.#names })) return false;
 		// Nobody has compared this chunk with the list that the others were compared with.
 		if (!this.by && this.#head!.by && !this.#say({ by: "", complete: false })) return false;
 		const len = this.length(c), hash = this.codec.hashRaw(len, 0n);

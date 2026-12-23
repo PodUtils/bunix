@@ -216,6 +216,73 @@ test("D: promotion after reopening flushes inherited data", async () => {
   } finally { third.close(); }
 });
 
+for (const name of ["index", "chunks"]) test(`repair of a cut ${name} must reach disk before either machine reports ready`, async t => {
+	const d = new Directory(), identity = id("release", CHUNK + 1);
+	const first = await store(d, identity);
+	first.codec.raw.fill(17);
+	assert.ok(first.store(0));
+	first.codec.raw[0] = 29;
+	assert.ok(first.store(1));
+	assert.ok(first.complete);
+	first.close();
+
+	const file = d.files.get(name);
+	file.disk = file.disk.subarray(0, -1);
+	d.cut();
+	const writer = await store(d, identity), reader = await store(d, identity);
+	t.after(() => { reader.close(); writer.close(); });
+	assert.equal(reader.writes, false);
+	assert.equal(writer.complete, false);
+	assert.equal(reader.complete, false);
+	assert.ok(writer.load(0));
+	assert.equal(writer.load(1), false);
+
+	d.failFlush = "chunks";
+	writer.codec.raw[0] = 29;
+	assert.ok(writer.store(1));
+	assert.equal(writer.complete, false, "the repair is still in the drive cache");
+	for (const c of [0, 1]) {
+		if (!reader.has(c)) reader.refresh(c);
+		assert.ok(reader.load(c));
+	}
+	assert.equal(await reader.finish(), false, "the old head cannot certify the repair");
+	const visitor = await store(d, identity);
+	try {
+		assert.equal(visitor.complete, false, "a new tab sees the repair in progress");
+	} finally { visitor.close(); }
+
+	delete d.failFlush;
+	assert.equal(await writer.finish(), true);
+	assert.equal(await reader.finish(), true);
+	reader.close();
+	writer.close();
+	d.cut();
+	const next = await store(d, identity);
+	try {
+		assert.ok(next.complete);
+		assert.ok(next.load(0));
+		assert.ok(next.codec.raw.every(b => b === 17));
+		assert.ok(next.load(1));
+		assert.equal(next.codec.raw[0], 29);
+	} finally { next.close(); }
+});
+
+test("rejecting an invalid piece size preserves the image on disk", async () => {
+	const d = new Directory(), identity = id("original", 1), first = await store(d, identity);
+	first.codec.raw[0] = 53;
+	assert.ok(first.store(0));
+	assert.ok(first.complete);
+	first.close();
+	const source = { piece: CHUNK + 1, read: async () => { throw new Error("offline"); } };
+	await assert.rejects(image(d, id("replacement", 1), source), { code: "content-damaged" });
+	const next = await store(d, identity);
+	try {
+		assert.ok(next.complete);
+		assert.ok(next.load(0));
+		assert.equal(next.codec.raw[0], 53);
+	} finally { next.close(); }
+});
+
 test("E: a request that never answers is ended and asked again, and the guest gets its bytes", async () => {
   let asked = 0;
   const im = await image(new Directory(), id("release", 1), {

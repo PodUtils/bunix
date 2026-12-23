@@ -107,11 +107,17 @@ function image(o: ImageOptions, p: Named, codec: ArrayBuffer, on: (done: number)
 			end();
 			reject(new CodedError("worker-failed", e.message || "load-worker"));
 		};
+		let present = 0;
 		w.onmessage = ({ data: m }: MessageEvent<LoadReport>) => {
-			if (m.t === "bytes") return alive(), on(m.done);
+			if (m.t === "bytes") {
+				present = m.done;
+				alive();
+				on(present);
+				return;
+			}
 			end();
 			if (m.t === "error") return reject(asError(m.error));
-			if (!look) on(p.bytes);
+			if (!look && present !== p.bytes) return reject(new CodedError("disk-in-use", `the shared ${p.role} has ${present} of ${p.bytes} bytes`));
 			resolve();
 		};
 		w.postMessage({ image: p, places: o.content.places, codec, look } satisfies LoadOrder);

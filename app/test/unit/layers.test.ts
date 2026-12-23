@@ -5,7 +5,7 @@ import { baseOf, baseText, imageOf, imageText, sameBase, Machines } from "../../
 
 import { abiOf, layeredIn, selectionFor, withSelection } from "../../systems/layers.ts";
 import { costOf, partsFor } from "../../src/setup/catalog.ts";
-import { asRoot, MemDir, release } from "./fakes.ts";
+import { asRoot, MemCaches, MemDir, release } from "./fakes.ts";
 import { newSetup } from "../../src/setup/state.ts";
 import { PLAIN } from "../../src/setup/recipe.ts";
 
@@ -125,7 +125,7 @@ test("incompatible layer-only choices fail before machine creation", async () =>
 test("offline size includes the active layers only", async () => {
 	const { Content } = await import("../../src/content.ts");
 	const { Offline } = await import("../../src/offline.ts");
-	const { MemCaches, site } = await import("./fakes.ts");
+	const { site } = await import("./fakes.ts");
 	const { release: r, files } = await release();
 	const layers = [digest(4), digest(5)], system = { ...r.systems.test!, layers };
 	const part = { role: "layer" as const, need: "offline" as const, bytes: 100, files: ["piece"] };
@@ -153,4 +153,33 @@ test("an interrupted plan write can recover from the published release", async (
 	const restored = await machines.startWith(record.id, async (d) => { assert.equal(d, published); return catalog; });
 	assert.deepEqual(layeredIn(restored.release.systems.test!, []).layers, [d]);
 	assert.deepEqual(await machines.release(record.id), restored.release);
+});
+
+test("setup keeps partial progress when a shared layer is still loading", async () => {
+	const { loadParts } = await import("../../src/setup/load.ts");
+	const { Content } = await import("../../src/content.ts");
+	const { release: r } = await release(), d = digest(31);
+	r.parts[d] = { role: "layer", need: "offline", bytes: 200, files: ["piece"] };
+	let have = 80;
+	const progress: number[] = [];
+	const run = () => loadParts({
+		content: new Content({ page: new URL("https://test.invalid/"), caches: new MemCaches(), root: asRoot(new MemDir()) }), release: r, parts: [d, d],
+		codec: async () => new ArrayBuffer(0), stop: new AbortController().signal,
+		on: (n, total) => { assert.equal(total, 200); progress.push(n); },
+		makeWorker: () => {
+			const w = {
+				onmessage: (_: { data: object }) => {}, terminate: () => {},
+				postMessage: () => queueMicrotask(() => {
+					w.onmessage({ data: { t: "bytes", done: have } });
+					w.onmessage({ data: { t: "done" } });
+				}),
+			};
+			return w as unknown as Worker;
+		},
+	});
+	await assert.rejects(run(), { code: "disk-in-use" });
+	assert.equal(progress.at(-1), 80);
+	have = 200;
+	await run();
+	assert.equal(progress.at(-1), 200);
 });

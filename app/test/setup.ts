@@ -254,7 +254,7 @@ async function kill(x: Bench, cuts: typeof CUTS): Promise<void> {
 		x.note(`killed in ${state}: goes on at ${await step(t)}`);
 	}
 	await ready(x, t);
-	x.eq(await t.p.evaluate("bunix.machines.list().then((l) => l.length)"), 1, "machines");
+	x.eq(await t.p.evaluate("bunix.machines.list().then((l) => l.length)"), 1, "setups");
 	await works(x, t, tools ? ["tools"] : []);
 }
 
@@ -488,7 +488,7 @@ await main({
 		await until(u, "a part of the download", "(bunix.record?.setup?.loaded.done ?? 0) > 30e6", 60_000);
 		await u.p.click("#setup-stop");
 		await u.p.click("#ask-yes");
-		await until(u, "the first page again", "document.getElementById('setup').dataset.page === 'welcome'", 60_000);
+		await u.waitFor("document.getElementById('setup')?.dataset.page === 'welcome'", 60_000);
 		x.eq(await u.p.evaluate("(async () => { const d = await (await bunix.machines.unfinished()); let n = 0; const r = await navigator.storageBuckets.open('web-disk').then((b) => b.getDirectory()); for await (const _ of (await r.getDirectoryHandle('machines-2')).keys()) n++; return [d.length, n]; })()"), [0, 0], "nothing is left of it");
 	} },
 });

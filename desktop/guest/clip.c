@@ -16,15 +16,18 @@
 
 static struct x11 *X;
 static uint8_t xfixes;
-static uint32_t win, A_CLIPBOARD, A_TARGETS, A_UTF8, A_PLAIN, A_PLAIN8, A_INCR, A_PROP;
+static uint32_t win, A_CLIPBOARD, A_TARGETS, A_UTF8, A_PLAIN, A_PLAIN8, A_INCR, A_PROP[2];
 
 /* The text that we own as the clipboard. */
 static char *text;
 static size_t text_len;
 /* A paste of a long text: the window that reads it part by part. */
 static struct { int on; uint32_t window, prop, target; size_t at, len; char *text; time_t last; } out;
-/* A copy of a program that comes part by part. */
-static struct { int on, spoiled; size_t len; char *text; } in;
+/* A copy of a program: asked for, then all at once or part by part (on). One
+ * at a time: a program that copies again meanwhile is asked again after it.
+ * Two properties take turns, so a part of a copy that we gave up is not taken
+ * for a part of the next one. */
+static struct { int asked, on, spoiled, again, prop; uint32_t owner, time; size_t len; char *text; } in;
 
 static time_t now(void)
 {
@@ -109,18 +112,46 @@ static void next_part(void)
 	if (!n) out_end();
 }
 
+static void ask(void)
+{
+	uint8_t r[24] = { 24 };
+	in.asked = 1, in.on = in.again = 0, in.prop ^= 1;
+	p32(r + 4, win), p32(r + 8, A_CLIPBOARD), p32(r + 12, A_UTF8), p32(r + 16, A_PROP[in.prop]), p32(r + 20, in.time);
+	x11_send(X, r, 24);
+}
+
+static void in_end(void)
+{
+	in.asked = in.on = 0;
+	if (in.again) ask();
+}
+
+/* A program owns the clipboard now, or nobody (0). */
+static void new_owner(uint32_t owner, uint32_t time)
+{
+	int busy = in.asked || in.on;
+	if (!owner || owner == win || page < 0) {
+		in.asked = in.on = in.again = 0;
+		return;
+	}
+	in.time = time;
+	if (busy && owner == in.owner) in.again = 1;
+	else in.owner = owner, ask();
+}
+
 static void take_property(void)
 {
 	uint8_t r[24] = { 20, 1 }, *a;
-	p32(r + 4, win), p32(r + 8, A_PROP), p32(r + 20, MAX_TEXT / 4 + 1);
+	p32(r + 4, win), p32(r + 8, A_PROP[in.prop]), p32(r + 20, MAX_TEXT / 4 + 1);
 	x11_send(X, r, 24);
-	if (!x11_reply(X, &a)) return;
+	if (!x11_reply(X, &a)) return in_end();
 	uint32_t type = g32(a + 8), more = g32(a + 12);
 	size_t len = (size_t)g32(a + 16) * (a[1] ? a[1] / 8 : 1);
 	if (type == A_INCR) in.on = 1, in.spoiled = 0, in.len = 0;
 	else if (!in.on) {
 		/* A text that is too long is not the text: the page keeps what it has. */
 		if (len && !more && len <= MAX_TEXT) frame('c', 0, a + 32, len);
+		in_end();
 	} else if (len) {
 		if (more || in.len + len > MAX_TEXT) in.spoiled = 1;
 		if (!in.spoiled) {
@@ -130,7 +161,7 @@ static void take_property(void)
 		}
 	} else {
 		if (!in.spoiled) frame('c', 0, in.text, in.len);
-		in.on = 0;
+		in_end();
 	}
 	free(a);
 }
@@ -140,18 +171,15 @@ int clip_event(const uint8_t e[32])
 	int t = e[0] & 0x7f;
 	if (t == 30) answer(e);
 	else if (t == 31) {
-		/* A new answer ends a copy that somebody left in the middle. */
-		in.on = 0;
-		if (g32(e + 20)) take_property();
-	} else if (t == 28 && g32(e + 4) == win && g32(e + 8) == A_PROP && !e[16] && in.on) take_property();
+		uint32_t prop = g32(e + 20);
+		if (!in.asked || (prop && prop != A_PROP[in.prop])) return 1;
+		in.asked = 0;
+		if (prop) take_property();
+		else in_end();
+	} else if (t == 28 && g32(e + 4) == win && g32(e + 8) == A_PROP[in.prop] && !e[16] && in.on) take_property();
 	else if (t == 28 && out.on && g32(e + 4) == out.window && g32(e + 8) == out.prop && e[16] == 1) next_part();
-	else if (X->xfixes_event && t == X->xfixes_event) {
-		if (g32(e + 8) == 0 || g32(e + 8) == win || page < 0) return 1;
-		uint8_t r[24] = { 24 };
-		p32(r + 4, win), p32(r + 8, A_CLIPBOARD), p32(r + 12, A_UTF8), p32(r + 16, A_PROP);
-		memcpy(r + 20, e + 16, 4);
-		x11_send(X, r, 24);
-	} else return 0;
+	else if (X->xfixes_event && t == X->xfixes_event) new_owner(g32(e + 8), g32(e + 16));
+	else return 0;
 	return 1;
 }
 
@@ -166,7 +194,7 @@ void clip_start(struct x11 *x)
 	listen_to(win, PROPERTY_CHANGE);
 	A_CLIPBOARD = x11_atom(X, "CLIPBOARD"), A_TARGETS = x11_atom(X, "TARGETS"), A_UTF8 = x11_atom(X, "UTF8_STRING");
 	A_PLAIN = x11_atom(X, "text/plain"), A_PLAIN8 = x11_atom(X, "text/plain;charset=utf-8");
-	A_INCR = x11_atom(X, "INCR"), A_PROP = x11_atom(X, "PODOS_CLIP");
+	A_INCR = x11_atom(X, "INCR"), A_PROP[0] = x11_atom(X, "PODOS_CLIP_0"), A_PROP[1] = x11_atom(X, "PODOS_CLIP_1");
 	X->xfixes_event = x11_extension(X, "XFIXES", &xfixes);
 	if (!X->xfixes_event) return;
 	uint8_t v[12] = { xfixes, 0 }, s[16] = { xfixes, 2 };

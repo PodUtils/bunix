@@ -26,6 +26,8 @@ export class DesktopDevices {
 	#can = new Set<string>();
 	#kernel: KernelInstance | null = null;
 	#ring: DamageRing | null = null;
+	/** The last place of the pointer, 0 to 1. */
+	#at: { x: number; y: number } | null = null;
 	/** The last change of the sound card, for a page that comes later. */
 	#sound = NO_SOUND;
 	#agent: VsockConnection | null = null;
@@ -143,14 +145,32 @@ export class DesktopDevices {
 		this.#post({ t: "cursor", cursor: c });
 	}
 
+	/**
+	 * Say again where the pointer is. A new X server has it in the middle until
+	 * it moves, and nobody in between passes on a position that did not change.
+	 * So go away by less than a pixel and back.
+	 */
+	#nudge(): void {
+		const e = this.#kernel?.evdev, { x, y } = this.#at ?? {};
+		if (!e || x === undefined || y === undefined) return;
+		e.moveTo(x < 0.5 ? x + 1 / 16384 : x - 1 / 16384, y);
+		e.moveTo(x, y);
+	}
+
 	#take(m: ToGuest): void {
 		const e = this.#kernel?.evdev;
 		switch (m.t) {
 			case "size": return this.#kernel?.updateDisplaySize({ width: m.width, height: m.height, dpi: m.dpi });
 			case "key": return void e?.key(m.code, m.down);
-			case "move": return void e?.moveTo(m.x, m.y);
-			case "button": return void e?.tabletButton(m.code, m.down);
-			case "wheel": return void e?.tabletWheel(m.clicks);
+			case "move":
+				this.#at = m;
+				return void e?.moveTo(m.x, m.y);
+			case "button":
+				if (m.down) this.#nudge();
+				return void e?.tabletButton(m.code, m.down);
+			case "wheel":
+				this.#nudge();
+				return void e?.tabletWheel(m.clicks);
 			case "all": return this.#screen();
 			case "release": return void e?.releaseAll();
 			case "agent":

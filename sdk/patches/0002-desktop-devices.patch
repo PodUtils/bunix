@@ -1,6 +1,6 @@
-diff -ruN '--exclude=unkernel.wasm' '--exclude=virgl.*' a/js/core/kernel.ts b/js/core/kernel.ts
---- a/js/core/kernel.ts	2026-12-23 04:40:14.865288422 +0000
-+++ b/js/core/kernel.ts	2026-12-23 04:41:37.122046673 +0000
+diff -ruN a/js/core/kernel.ts b/js/core/kernel.ts
+--- a/js/core/kernel.ts	2026-12-23 07:59:25.444735523 +0000
++++ b/js/core/kernel.ts	2026-12-23 07:59:25.555703279 +0000
 @@ -1089,7 +1089,7 @@
  		if (this.vsock.enabled) d.vsock = this.vsock.probed ? this.vsock.saveState() : null;
  		if (this.shm.enabled) d.shm = this.shm.probed ? this.shm.saveState() : null;
@@ -22,9 +22,9 @@ diff -ruN '--exclude=unkernel.wasm' '--exclude=virgl.*' a/js/core/kernel.ts b/js
  		// No port state: ports the guest had open come back hung up (with or without the option now).
  		if (d.serial) this.serial.restoreState(d.serial);
  		// No controller state: the restored kernel drops its hci0 and takes what this machine attaches, as a new id.
-diff -ruN '--exclude=unkernel.wasm' '--exclude=virgl.*' a/js/core/snapshot.ts b/js/core/snapshot.ts
---- a/js/core/snapshot.ts	2026-12-23 04:40:14.865601766 +0000
-+++ b/js/core/snapshot.ts	2026-12-23 04:41:37.122818513 +0000
+diff -ruN a/js/core/snapshot.ts b/js/core/snapshot.ts
+--- a/js/core/snapshot.ts	2026-12-23 07:59:25.445389092 +0000
++++ b/js/core/snapshot.ts	2026-12-23 07:59:25.559657462 +0000
 @@ -29,6 +29,7 @@
  import type { SoundSnapshot } from "./sound.ts";
  import type { TtySessionSnapshot } from "./tty.ts";
@@ -49,9 +49,9 @@ diff -ruN '--exclude=unkernel.wasm' '--exclude=virgl.*' a/js/core/snapshot.ts b/
  	/**
  	 * kwserial: the port count and the ports the guest had open, which a
  	 * restore hangs up. No port state. Not checked against the restoring
-diff -ruN '--exclude=unkernel.wasm' '--exclude=virgl.*' a/js/core/virtio-gpu.ts b/js/core/virtio-gpu.ts
---- a/js/core/virtio-gpu.ts	2026-12-23 04:40:14.859062758 +0000
-+++ b/js/core/virtio-gpu.ts	2026-12-23 04:41:37.121051601 +0000
+diff -ruN a/js/core/virtio-gpu.ts b/js/core/virtio-gpu.ts
+--- a/js/core/virtio-gpu.ts	2026-12-22 18:09:16.000000000 +0000
++++ b/js/core/virtio-gpu.ts	2026-12-23 07:59:25.700088057 +0000
 @@ -9,8 +9,8 @@
  // physical size of the display option, fitted by fitGpuSize(); a change on
  // a running machine is a display event, displayChanged()), RESOURCE_CREATE_2D, RESOURCE_UNREF,
@@ -63,7 +63,7 @@ diff -ruN '--exclude=unkernel.wasm' '--exclude=virgl.*' a/js/core/virtio-gpu.ts 
  // software rendering on dumb buffers.
  //
  // Resources: a guest resource's pixels live in its backing, guest pages the
-@@ -134,6 +134,21 @@
+@@ -134,6 +134,23 @@
  	height: number;
  }
  
@@ -71,6 +71,8 @@ diff -ruN '--exclude=unkernel.wasm' '--exclude=virgl.*' a/js/core/virtio-gpu.ts 
 +export interface VirtioGpuSnapshot {
 +	resources: { id: number; format: number; width: number; height: number; backing: [number, number][] | null }[];
 +	scanout: { id: number; rect: Rect } | null;
++	/** The pointer's picture; without it a restored page has no pointer until the guest sets another one. */
++	cursor?: { id: number; hotX: number; hotY: number } | null;
 +}
 +
 +/** The pointer's picture (UPDATE_CURSOR): BGRA with premultiplied alpha, and its hot spot; null hides it. */
@@ -85,16 +87,16 @@ diff -ruN '--exclude=unkernel.wasm' '--exclude=virgl.*' a/js/core/virtio-gpu.ts 
  /** What a backend is given besides a command. */
  export interface GpuBackendContext {
  	/** The kernel's memory (read at call time; a backend on another thread gets copies). */
-@@ -176,7 +191,7 @@
+@@ -176,7 +193,7 @@
  	memory: () => WebAssembly.Memory;
  	display: GpuDisplay;
  	backend?: GpuBackend;
 -	/** A RESOURCE_FLUSH of the scanout's resource (the rectangle). */
-+	/** A RESOURCE_FLUSH of the scanout's resource (the rectangle). It can be set later too. */
++	/** A RESOURCE_FLUSH of the scanout's resource: the changed part of the screen. It can be set later too. */
  	onFlush?: (rect: Rect) => void;
  	log?: (msg: string) => void;
  }
-@@ -210,7 +225,12 @@
+@@ -210,7 +227,13 @@
  	#memory: () => WebAssembly.Memory;
  	#display: GpuDisplay;
  	#backend: GpuBackend | undefined;
@@ -105,10 +107,11 @@ diff -ruN '--exclude=unkernel.wasm' '--exclude=virgl.*' a/js/core/virtio-gpu.ts 
 +	onCursor: ((c: CursorImage | null) => void) | undefined;
 +	/** The pointer's picture that the guest set last. */
 +	cursor: CursorImage | null = null;
++	#cursorAt: { id: number; hotX: number; hotY: number } | null = null;
  	#log: (msg: string) => void;
  	#resources = new Map<number, Resource>();
  	/** Scanout 0: the resource and the rectangle shown, or null. */
-@@ -233,7 +253,7 @@
+@@ -233,7 +256,7 @@
  		this.#memory = opts.memory;
  		this.#display = opts.display;
  		this.#backend = opts.backend;
@@ -117,7 +120,7 @@ diff -ruN '--exclude=unkernel.wasm' '--exclude=virgl.*' a/js/core/virtio-gpu.ts 
  		this.#log = opts.log ?? (() => {});
  	}
  
-@@ -310,7 +330,70 @@
+@@ -310,7 +333,78 @@
  	 */
  	held(): string {
  		const back = this.#backend?.blocker?.() ?? "";
@@ -134,6 +137,7 @@ diff -ruN '--exclude=unkernel.wasm' '--exclude=virgl.*' a/js/core/virtio-gpu.ts 
 +				id, format, width, height, backing: backing && backing.map((b): [number, number] => [b.addr, b.len]),
 +			})),
 +			scanout: s && { id: s.res.id, rect: { ...s.rect } },
++			cursor: this.#cursorAt && { ...this.#cursorAt },
 +		};
 +	}
 +
@@ -149,6 +153,7 @@ diff -ruN '--exclude=unkernel.wasm' '--exclude=virgl.*' a/js/core/virtio-gpu.ts 
 +			}
 +			this.#resources.set(id, { id, format, width, height, backing: backing && backing.map(([addr, len]) => ({ addr, len })), starts, host: null });
 +		}
++		this.#setCursor(s.cursor ?? null);
 +		const res = s.scanout && this.#resources.get(s.scanout.id);
 +		if (!res) return;
 +		this.#show(res);
@@ -176,20 +181,26 @@ diff -ruN '--exclude=unkernel.wasm' '--exclude=virgl.*' a/js/core/virtio-gpu.ts 
 +	#cursorCommand(req: Uint8Array): void {
 +		const dv = new DataView(req.buffer, req.byteOffset, req.byteLength);
 +		if (req.length < HDR + 28 || dv.getUint32(0, true) !== GPU_CMD.UPDATE_CURSOR) return;
-+		const id = dv.getUint32(HDR + 16, true), res = this.#resources.get(id);
-+		if (id && !res) return;
++		const id = dv.getUint32(HDR + 16, true);
++		if (id && !this.#resources.has(id)) return;
++		this.#setCursor(id ? { id, hotX: dv.getUint32(HDR + 20, true), hotY: dv.getUint32(HDR + 24, true) } : null);
++	}
++
++	#setCursor(at: { id: number; hotX: number; hotY: number } | null): void {
++		const res = at && this.#resources.get(at.id);
 +		let c: CursorImage | null = null;
 +		if (res?.backing) {
 +			const pixels = new Uint8Array(res.width * res.height * 4);
 +			this.#gather(res, new Uint8Array(this.#memory().buffer), 0, pixels, 0, pixels.length);
-+			c = { width: res.width, height: res.height, hotX: dv.getUint32(HDR + 20, true), hotY: dv.getUint32(HDR + 24, true), pixels };
++			c = { width: res.width, height: res.height, hotX: at!.hotX, hotY: at!.hotY, pixels };
 +		}
++		this.#cursorAt = c && at;
 +		this.cursor = c;
 +		try { this.onCursor?.(c); } catch {}
  	}
  
  	/** Resources the 2D model holds (for tests and stats). */
-@@ -330,6 +413,7 @@
+@@ -330,6 +424,7 @@
  			// Cursor commands: no answer but the buffer back.
  			for (let c = q.pop(); c; c = q.pop()) {
  				this.stats.cursor++;
@@ -197,7 +208,7 @@ diff -ruN '--exclude=unkernel.wasm' '--exclude=virgl.*' a/js/core/virtio-gpu.ts 
  				q.push(c, 0);
  			}
  			return;
-@@ -502,10 +586,7 @@
+@@ -502,10 +597,7 @@
  					return this.#toBackend(req, GPU_RESP.ERR_INVALID_RESOURCE_ID);
  				}
  				if (r.x + r.width > res.width || r.y + r.height > res.height) throw new GpuError(GPU_RESP.ERR_INVALID_PARAMETER, "set_scanout rect");
@@ -209,7 +220,7 @@ diff -ruN '--exclude=unkernel.wasm' '--exclude=virgl.*' a/js/core/virtio-gpu.ts 
  				this.#setScanout({ res, rect: r });
  				return resp(GPU_RESP.OK_NODATA);
  			}
-@@ -526,13 +607,13 @@
+@@ -526,13 +618,16 @@
  				if (!res) {
  					if (this.#scanout3d?.id === dv.getUint32(HDR + 16, true)) {
  						this.stats.flushes++;
@@ -221,11 +232,14 @@ diff -ruN '--exclude=unkernel.wasm' '--exclude=virgl.*' a/js/core/virtio-gpu.ts 
  				if (this.#scanout?.res === res) {
  					this.stats.flushes++;
 -					try { this.#onFlush?.(r); } catch {}
-+					try { this.onFlush?.(r); } catch {}
++					// The guest names a part of the resource; the screen can be a part of it too.
++					const s = this.#scanout.rect, x = Math.max(r.x, s.x), y = Math.max(r.y, s.y);
++					const width = Math.min(r.x + r.width, s.x + s.width) - x, height = Math.min(r.y + r.height, s.y + s.height) - y;
++					if (width > 0 && height > 0) try { this.onFlush?.({ x: x - s.x, y: y - s.y, width, height }); } catch {}
  				}
  				return resp(GPU_RESP.OK_NODATA);
  			}
-@@ -575,7 +656,10 @@
+@@ -575,7 +670,10 @@
  			if (!s) this.#display.setScanout(null);
  		}
  		if (!s) {
@@ -237,7 +251,7 @@ diff -ruN '--exclude=unkernel.wasm' '--exclude=virgl.*' a/js/core/virtio-gpu.ts 
  			return;
  		}
  		const { res, rect } = s;
-@@ -587,6 +671,7 @@
+@@ -587,6 +685,7 @@
  			mode: { width: rect.width, height: rect.height, stride, format: FOURCC_XRGB8888 },
  			pixels: () => res.host!.subarray(start),
  		});

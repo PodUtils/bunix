@@ -32,7 +32,7 @@ run_types() {
 
 run_unit() {
 	sdk || return
-	for p in disk/test mem/test net/test app/test/unit; do
+	for p in disk/test mem/test net/test app/test/unit desktop/test/unit; do
 		# shellcheck disable=SC2086
 		OUT=$root/app/.work node --test --test-reporter=dot $p/*.test.ts || bad "unit tests in $p/"
 	done

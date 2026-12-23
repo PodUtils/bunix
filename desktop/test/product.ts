@@ -1,0 +1,244 @@
+// SPDX-License-Identifier: 0BSD
+// The desktop of an image with the desktop feature, used as a person uses it:
+// start, menu, keyboard layouts, clipboard, files, sound, size, settings, a
+// crash of X, a lost GL context, stop. Each check can fail alone; the others
+// go on.
+//
+//   node desktop/test/product.ts [NAME...]      only these checks
+//
+// Environment: see desk.ts. FILES: a directory that is copied over the files of
+// the image first (features/desktop/files), to test a change without a new image. SHOT: a directory for a picture after each check.
+
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { Desk, sleep } from "./desk.ts";
+
+const SCRIPT = "/usr/lib/podos/web-desktop", AGENT = "/usr/lib/podos/web-desktop-agent";
+const only = new Set(process.argv.slice(2));
+const d = new Desk({ name: "product", memMiB: Number(process.env.MEM ?? 1024), query: process.env.QUERY, size: { width: 1280, height: 700 }, paint: "webgl2" });
+const sha = (s: string | Uint8Array) => createHash("sha256").update(s).digest("hex");
+const user = (cmd: string) => d.sh(`export XDG_RUNTIME_DIR=/run/user/1000 DISPLAY=:0; ${cmd}`, "user");
+const agentUp = () => d.until("the agent", () => d.eval("lab.view.agent.up"), 60_000);
+/** The part of the screen that has another colour than the desktop itself, 0 to 1. */
+const covered = (r: string) => d.eval<number>(`(() => { const p = lab.pixels(${r}), s = lab.view.screen, w = lab.pixels({ x: s.width - 4, y: 4, width: 1, height: 1 })[0]; return p.filter((c) => c !== w).length / p.length; })()`);
+const MENU = "{ x: 10, y: lab.view.screen.height - 330, width: 100, height: 200 }";
+
+let failed = 0, passed = 0;
+async function check(name: string, fn: () => Promise<unknown>): Promise<void> {
+	if (only.size && !only.has(name)) return;
+	const t = Date.now();
+	try {
+		const note = await fn();
+		passed++;
+		console.log(`ok   ${name} (${((Date.now() - t) / 1000).toFixed(1)} s)${note ? `: ${note}` : ""}`);
+	} catch (e) {
+		failed++;
+		console.log(`FAIL ${name}: ${(e as Error).message.slice(0, 1500)}`);
+	}
+	if (process.env.SHOT) await d.shot(`${process.env.SHOT}/${name}.png`).catch(() => {});
+}
+
+async function startDesktop(): Promise<number> {
+	const r = await d.eval<{ out: string; ms: number }>(`(async () => { const t = performance.now(), out = await lab.sh("${SCRIPT} start; echo rc=$?"); return { out, ms: performance.now() - t }; })()`);
+	assert.match(r.out, /rc=0/, r.out);
+	await agentUp();
+	// As part.ts does when the desktop is ready.
+	await d.eval("(lab.view.box.focus(), 0)");
+	return Math.round(r.ms);
+}
+
+async function clickStart(): Promise<void> {
+	const h = await d.eval<number>("lab.view.screen.height");
+	await d.page.mouse.click(35, h - 16);
+	await d.until("the start menu", async () => await covered(MENU) > 0.5, 15_000);
+	await d.page.keyboard.press("Escape");
+	await d.until("the menu goes", async () => await covered(MENU) < 0.05, 15_000);
+}
+
+/** The text of the editor, through the clipboard of the page. */
+async function copyAll(want: (s: string) => boolean): Promise<string> {
+	await d.eval("navigator.clipboard.writeText('nothing yet')");
+	let got = "";
+	for (let i = 0; i < 24; i++) {
+		await d.page.keyboard.press("Control+a");
+		await d.page.keyboard.press("Control+c");
+		await sleep(400);
+		if (want(got = await d.eval<string>("navigator.clipboard.readText()"))) return got;
+	}
+	return got;
+}
+
+async function freshEditor(): Promise<void> {
+	await user("pkill l3afpad; true");
+	await d.sh(`${SCRIPT} run -- l3afpad`);
+	await d.until("the window of the editor", async () => await covered("{ x: 200, y: 100, width: 300, height: 200 }") > 0.9 || await covered("{ x: 20, y: 20, width: 300, height: 200 }") > 0.9, 90_000);
+	await d.eval("lab.calm(700, 0.3)");
+}
+
+try {
+	await d.start();
+	await d.allowClipboard();
+	await d.boot();
+	await d.sh("systemctl is-system-running --wait");
+	if (process.env.FILES) {
+		const tar = execFileSync("tar", ["czf", "-", "--owner=0", "--group=0", "-C", process.env.FILES, "."], { maxBuffer: 1 << 26 }).toString("base64");
+		for (let i = 0; i < tar.length; i += 60_000) await d.sh(`echo ${tar.slice(i, i + 60_000)} | base64 -d >>/tmp/files.tgz`);
+		assert.equal(await d.sh("tar xzf /tmp/files.tgz -C / && systemctl daemon-reload && rm /tmp/files.tgz"), "");
+	}
+	console.log(`desktop start: ${await startDesktop()} ms`);
+	await d.eval("lab.calm(1000, 0.3)");
+
+	await check("units", async () => {
+		assert.equal((await d.sh(`${SCRIPT} status`)).trim(), "active");
+		assert.equal((await user("systemctl --user --failed --no-legend")).trim(), "");
+		assert.equal((await user("systemctl --user is-active web-desktop.target graphical-session.target web-desktop-x web-desktop-wm web-desktop-agent")).trim(), "active\n".repeat(5).trim());
+	});
+	await check("menu", clickStart);
+	await check("menu-after-restart", async () => {
+		// The pointer of the user does not move between the two starts.
+		const h = await d.eval<number>("lab.view.screen.height");
+		await d.page.mouse.move(35, h - 16);
+		assert.match(await d.sh(`${SCRIPT} stop; echo rc=$?`), /rc=0/);
+		await startDesktop();
+		await d.eval("lab.calm(1000, 0.3)");
+		await clickStart();
+	});
+	await check("typing", async () => {
+		await freshEditor();
+		// The driver types an H without Shift; a person cannot.
+		for (const c of "Hello, Linux 123") await d.page.keyboard.press(/[A-Z]/.test(c) ? `Shift+Key${c}` : c === " " ? "Space" : c);
+		assert.equal(await copyAll((s) => s === "Hello, Linux 123"), "Hello, Linux 123");
+	});
+	await check("german-layout", async () => {
+		await freshEditor();
+		await d.eval(`lab.view.agent.layout("de")`);
+		await d.until("the layout", async () => /layout:\s+de/.test(await user("setxkbmap -query")), 20_000);
+		for (const k of ["KeyY", "KeyZ", "Semicolon", "Quote", "BracketLeft", "Minus"]) await d.page.keyboard.press(k);
+		await d.page.keyboard.down("AltRight");
+		await d.page.keyboard.press("KeyQ");
+		await d.page.keyboard.press("KeyE");
+		await d.page.keyboard.up("AltRight");
+		const got = await copyAll((s) => s === "zyöäüß@€");
+		await d.eval(`lab.view.agent.layout("us")`);
+		assert.equal(got, "zyöäüß@€");
+	});
+	await check("paste", async () => {
+		await freshEditor();
+		const text = "Grüße aus Windows: ä € 漢字 😀\nsecond line\n";
+		await d.eval(`navigator.clipboard.writeText(${JSON.stringify(text)})`);
+		await d.page.keyboard.press("Control+v");
+		await sleep(800);
+		assert.equal(await copyAll((s) => s === text), text);
+	});
+	await check("paste-long", async () => {
+		// More than one X property holds: it goes in parts, both ways.
+		await freshEditor();
+		const text = Array.from({ length: 14_000 }, (_, i) => `line ${i} of a long text äöü`).join("\n");
+		await d.eval(`navigator.clipboard.writeText(${JSON.stringify(text)})`);
+		const t0 = Date.now();
+		await d.page.keyboard.press("Control+v");
+		await sleep(1000);
+		await d.eval("lab.calm(1500, 0.3)");
+		const pasted = Date.now() - t0;
+		const got = await copyAll((s) => s.length >= text.length);
+		assert.equal(got.length, text.length);
+		assert.equal(sha(got), sha(text));
+		return `${Buffer.byteLength(text)} bytes, the editor was busy for ${pasted - 2500} ms with the paste, copy after ${Date.now() - t0 - pasted} ms`;
+	});
+	await check("upload", async () => {
+		await user("rm -rf ~/Downloads; ln -sf /etc/hostname /tmp/other");
+		const send = (name: string, seed: number, n: number) => d.eval<{ path: string; sum: string }>(`(async () => {
+			const b = new Uint8Array(${n}); for (let i = 0, x = ${seed}; i < b.length; i++) { x = (x * 1103515245 + 12345) >>> 0; b[i] = x >>> 16; }
+			const path = await lab.view.agent.upload(new File([b], ${JSON.stringify(name)}));
+			return { path, sum: [...new Uint8Array(await crypto.subtle.digest("SHA-256", b))].map((v) => v.toString(16).padStart(2, "0")).join("") }; })()`);
+		const a = await send("photo ä.bin", 1, 3_000_000), b = await send("photo ä.bin", 2, 70_000), c = await send("../../etc/x", 3, 10);
+		assert.deepEqual([a.path, b.path], ["/home/user/Downloads/photo ä.bin", "/home/user/Downloads/photo ä (2).bin"]);
+		assert.ok(c.path.startsWith("/home/user/Downloads/"), c.path);
+		for (const f of [a, b, c]) assert.equal((await user(`sha256sum < "${f.path}"`)).slice(0, 64), f.sum, f.path);
+		assert.equal((await user("ls -A ~/Downloads | grep -c part")).trim().split("\n")[0], "0", "no part of a file stays");
+	});
+	await check("upload-refused", async () => {
+		await user("chmod 555 ~/Downloads");
+		const r = await d.eval<string>(`lab.view.agent.upload(new File(["x"], "no.txt")).then((p) => "made " + p, (e) => "refused: " + e.message)`);
+		await user("chmod 755 ~/Downloads");
+		assert.match(r, /^refused: .*denied/i);
+		return r;
+	});
+	await check("download", async () => {
+		await user("head -c 2000000 /dev/urandom > /tmp/out.bin");
+		type Download = { suggestedFilename(): string; path(): Promise<string> };
+		const page = d.page as unknown as { waitForEvent(e: "download", o: object): Promise<Download> }, came = page.waitForEvent("download", { timeout: 20_000 });
+		const [file, said] = await Promise.all([came, user(`${AGENT} send /tmp/out.bin; echo rc=$?`)]);
+		assert.match(said, /rc=0/);
+		assert.equal(file.suggestedFilename(), "out.bin");
+		assert.equal(sha(readFileSync(await file.path())), (await user("sha256sum < /tmp/out.bin")).slice(0, 64));
+		assert.match(await user(`${AGENT} send /etc; echo rc=$?`), /rc=1/, "a directory is not a file");
+	});
+	await check("agent-does-not-block", async () => {
+		// A program that opens the socket of the agent and says nothing, and one that sends rubbish.
+		await user(`cat > /tmp/peer.py <<'P'
+import socket, sys, time
+s = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET); s.connect("/run/user/1000/web-desktop.sock")
+if sys.argv[1] == "junk": s.send(b"x" * 900)
+time.sleep(25)
+P
+command -v python3 >/dev/null && { (python3 /tmp/peer.py quiet & python3 /tmp/peer.py junk &) >/dev/null 2>&1; }; true`);
+		await d.eval(`navigator.clipboard.writeText("still here")`);
+		const ok = await d.eval<boolean>(`Promise.race([lab.view.agent.setClipboard("still here"), new Promise((r) => setTimeout(() => r(false), 6000))])`);
+		assert.equal(ok, true, "the clipboard answers while a program holds the socket");
+	});
+	await check("sound", async () => {
+		const frames = () => d.eval<number>("lab.view.speaker.frames"), before = await frames();
+		assert.match(await user("aplay -q /usr/share/sounds/alsa/Front_Center.wav; echo rc=$?"), /rc=0/);
+		await d.until("the sound on the page", async () => await frames() > before + 20_000, 10_000);
+	});
+	await check("size", async () => {
+		for (const [w, h] of [[1000, 640], [1600, 900], [1280, 700]] as const) {
+			await d.page.setViewportSize({ width: w, height: h });
+			await d.until(`${w}x${h}`, async () => d.eval(`lab.view.screen?.width === ${w} && lab.view.screen?.height === ${h}`), 20_000);
+			// The panel is at the bottom again, over the full width.
+			await d.until("the panel", async () => await covered("{ x: lab.view.screen.width >> 1, y: lab.view.screen.height - 20, width: 200, height: 10 }") > 0.9, 20_000);
+		}
+	});
+	await check("settings", async () => {
+		await d.eval(`(window.asked = new Promise((ok) => lab.view.addEventListener("settings", () => ok(true), { once: true })), 0)`);
+		assert.match(await user(`${AGENT} settings; echo rc=$?`), /rc=0/);
+		assert.equal(await d.eval("Promise.race([window.asked, new Promise((r) => setTimeout(() => r(false), 5000))])"), true);
+	});
+	await check("lost-gl", async () => {
+		const grab = () => d.eval<string>(`(async () => { await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); const c = lab.view.painter.canvas, o = new OffscreenCanvas(c.width, c.height), x = o.getContext("2d"); x.drawImage(c, 0, 0); const p = x.getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < p.length; i += 4) if (p[i] || p[i + 1] || p[i + 2]) n++; return lab.view.painter.kind + " " + (n / (p.length / 4)).toFixed(2); })()`);
+		assert.equal(await d.eval("lab.view.painter.kind"), "webgl2");
+		await d.eval(`(lab.view.painter.canvas.getContext("webgl2").getExtension("WEBGL_lose_context").loseContext(), 0)`);
+		await sleep(500);
+		// Nothing moves in the guest: the picture must come from the page alone.
+		const png = Buffer.from(await d.page.screenshot({}));
+		assert.ok(png.length > 6000, `the page is empty after the loss: ${png.length} bytes`);
+		return `${await grab()}, ${png.length} bytes of picture`;
+	});
+	await check("crash-of-x", async () => {
+		await d.sh("pkill -KILL Xorg");
+		await d.until("the end of the session", async () => /inactive|failed/.test(await d.sh(`${SCRIPT} status`)), 20_000);
+		await sleep(1500);
+		assert.equal((await user("pgrep -c icewm")).trim().split("\n")[0], "0", "a window manager without a screen");
+		await startDesktop();
+		await d.eval("lab.calm(1000, 0.3)");
+		assert.equal((await user("pgrep -xc icewm")).trim(), "1");
+		await clickStart();
+	});
+	await check("stop", async () => {
+		assert.match(await d.sh(`${SCRIPT} stop; echo rc=$?`), /rc=0/);
+		await sleep(2000);
+		assert.equal((await d.sh("pgrep -a 'Xorg|icewm|l3afpad|web-desktop-age'")).replace(/\s*\[exit 1\]\s*/, ""), "", "programs stay after the stop");
+		assert.equal((await d.sh(`${SCRIPT} status`)).trim().split("\n")[0], "inactive");
+	});
+	console.log(`${passed} passed, ${failed} failed`);
+	process.exitCode = failed ? 1 : 0;
+} catch (e) {
+	console.log("FAIL:", e);
+	await d.shot(`${process.env.WORK}/product-fail.png`).catch(() => {});
+	process.exitCode = 1;
+} finally {
+	await d.close();
+}

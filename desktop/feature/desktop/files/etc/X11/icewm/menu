@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: 0BSD
+# IceWM leaves out a program that is not there (a feature that nobody chose).
 prog "Firefox" firefox-esr firefox-esr
-prog "Files" system-file-manager pcmanfm
-prog "Terminal" utilities-terminal lxterminal
-prog "Text editor" accessories-text-editor l3afpad
+prog "Files" web-files pcmanfm
+prog "Terminal" web-terminal lxterminal
+prog "Text editor" l3afpad l3afpad
 prog "Writer" libreoffice-writer libreoffice --writer
 prog "Calc" libreoffice-calc libreoffice --calc
 separator
-menuprogreload "All programs" applications-other 30 cat /var/lib/podos/web-menu
+menuprogreload "All programs" folder 30 cat /var/lib/podos/web-menu
 separator
-prog "Settings" preferences-system /usr/lib/podos/web-desktop-agent settings
-prog "Close the desktop" system-log-out systemctl --user stop web-desktop.target
+prog "Settings" web-settings /usr/lib/podos/web-desktop-agent settings
+prog "Close the desktop" web-close systemctl --user stop web-desktop.target

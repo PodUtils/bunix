@@ -26,7 +26,7 @@ start)
 	;;
 stop) as_user systemctl --user stop web-desktop.target graphical-session.target ;;
 status)
-	s=$(as_user systemctl --user is-active web-desktop-x.service) || true
+	s=$(as_user systemctl --user is-active web-desktop.target) || true
 	echo "$s"
 	[ "$s" = active ] || exit 3
 	;;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: 0BSD
 // Runs checks-worker.ts in a real Chromium, each check with its own profile.
 //
-//   CHROME=/path/to/chrome node disk/test/browser/checks.ts [--small] [NAME...]
+//   CHROME=/path/to/chrome node disk/test/browser/checks.ts [--small] [PART OF A NAME...]
 //
 // "a full host" runs with a limit from the browser; with --small it runs a
 // second time on a small file system that becomes full (Linux, sudo).
@@ -47,7 +47,7 @@ async function check(name: string, small: Recorder | null): Promise<void> {
 	console.log(`${r.startsWith("ok ") ? "ok" : "FAILED"} ${name}${small ? " (small file system)" : ""}, ${Math.round(performance.now() - t)} ms: ${r.replace(/^ok /, "")}`);
 }
 
-for (const name of positionals.length ? positionals : NAMES) await check(name, null);
+for (const name of NAMES) if (!positionals.length || positionals.some((p) => name.includes(p))) await check(name, null);
 if (v.small) {
 	const small = new Recorder(root, `small-${process.pid}`, 384 * 1048576);
 	try {

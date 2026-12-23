@@ -141,3 +141,19 @@ test("unrecorded input gets a save while a job keeps the guest busy", () => {
 	p.wrote(null);
 	assert.equal(at(26_000, { typedAt: 21_000 }, active), null);
 });
+
+test("a busy guest gets later checkpoints without another key or a quiet sample", () => {
+	const plan = new SavePlan(), at = asker(plan);
+	const active = { quietSince: null, jobs: undefined }, input = { typedAt: 10_000 };
+	assert.equal(at(14_000, input, active), "keep");
+	plan.wrote(2e6);
+	const due = 14_000 + SAVES.keepEvery;
+	assert.equal(at(due - 1, input, active), null);
+	assert.equal(at(due, input, { ...active, sessions: 1 }), null);
+	assert.equal(at(due, input, active), "keep");
+	plan.wrote(null);
+	assert.equal(at(due + SAVES.retry - 1, input, active), null);
+	assert.equal(at(due + SAVES.retry, input, active), "keep");
+	plan.wrote(2e6);
+	assert.equal(at(due + SAVES.retry + 1, input, active), null);
+});

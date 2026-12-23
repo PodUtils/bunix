@@ -84,13 +84,14 @@ export class Setup {
 	}
 
 	/** Show the wizard. */
-	async open(release: Release, warnings: Problem[], free: number | null): Promise<void> {
+	async open(release: Release, warnings: Problem[], free: number | null, another = false): Promise<void> {
 		const pc = await this.#pc(warnings, free), draft = parseRecipe(getNote("setup"), pc.settings), { content } = this.app;
 		pc.here = await partsHere(release, content, this.#loader);
+		pc.another = another;
 		// Without a way to the servers of the packages, only what is in the release can be offered.
 		const w = new Wizard(el("setup"), this.app.hasRelay || this.app.hasMirror ? release : withoutLine(release), pc, {
 			install: async (x, quick) => {
-				const no = await this.install(release, x, quick, () => w.close());
+				const no = await this.install(release, x, quick, () => w.close(), another);
 				if (no) w.refuse(no);
 			},
 			openSaved: () => void this.app.menu.do("open"),
@@ -129,6 +130,8 @@ export class Setup {
 				return made;
 			}
 			begins();
+			// The page can be loaded again while the setup runs, and then it shows the same one.
+			if (another) history.replaceState(null, "", `?m=${made.record.id}`);
 			setNote("setup", null);
 			if (made.mine) await this.#run(run, made.record);
 			else {

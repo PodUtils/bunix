@@ -26,6 +26,8 @@
 
 	<section id="setup" aria-label="Setup"></section>
 
+	<section id="home" aria-labelledby="home-title"></section>
+
 	<section id="steps" class="card" aria-live="polite">
 		<h1 id="steps-title">Starting your Linux</h1>
 		<ol id="step-list"></ol>
@@ -76,6 +78,7 @@
 	<h2>Your Linux</h2>
 	<p id="more-about" class="quiet"></p>
 	<ul class="menu">
+		<li><button data-do="programs">Add or remove programs</button><span>Your Linux keeps running, and your files stay as they are.</span></li>
 		<li><button data-do="save">Save to a file</button><span>Keep a copy of all your Linux files and programs in one file.</span></li>
 		<li><button data-do="open">Open a saved copy</button><span>You can use both copies in this browser. Your current Linux and its files stay here.</span></li>
 		<li><button data-do="relay">Change internet settings</button><span>Choose how your Linux connects to the internet.</span></li>
@@ -84,7 +87,9 @@
 		<li><button data-do="install" hidden>Install as an app</button><span hidden>Open your Linux in its own window.</span></li>
 		<li><button data-do="erase" class="danger">Delete and start over</button><span>This deletes your Linux and all its files.</span></li>
 	</ul>
-	<div id="others" hidden><h3>Your other Linux computers in this browser</h3><ul id="others-list" class="menu"></ul></div>
+	<ul class="menu">
+		<li><button data-do="home">Your Linux computers</button><span>Open, add or delete another Linux in this browser.</span></li>
+	</ul>
 	<p class="row"><button value="close" class="plain">Close</button></p>
 </dialog>
 

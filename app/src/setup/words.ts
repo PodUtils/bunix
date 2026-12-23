@@ -191,6 +191,51 @@ const EN = {
 		other: "Setup stopped. Choose \"Try again\" to pick up where you left off. If setup stops again, choose \"Show Linux messages\" below to see why.",
 	},
 
+	/** "Add or remove programs" in a Linux that runs. */
+	programs: {
+		title: "Add or remove programs",
+		lead: "Tick the programs you want. Your Linux keeps running, and your files stay as they are.",
+		nothing: "Nothing changes yet.",
+		adds: (what: string, bytes: string) => `Adds ${what} (about ${bytes}).`,
+		removes: (what: string) => `Removes ${what}. Files you made with these programs stay.`,
+		apply: "Apply",
+		back: "Back to Linux",
+		working: "Changing your programs",
+		workingLead: "You can go back to your Linux and keep working. This goes on in the background.",
+		behind: "Back to Linux, keep going",
+		step: {
+			add: (what: string, n: number, all: number) => `Installing ${what} (${n} of ${all})`,
+			remove: (what: string, n: number, all: number) => `Removing ${what} (${n} of ${all})`,
+			test: (what: string, n: number, all: number) => `Testing ${what} (${n} of ${all})`,
+		},
+		done: "Your programs are up to date",
+		doneLead: "You can use them right away.",
+		cut: "Setup was still changing your programs when this page closed.",
+		goOn: "Continue",
+	},
+
+	/** The start page with several machines, and the way to one more. */
+	home: {
+		title: "Your Linux computers",
+		open: "Open",
+		goOn: "Continue setup",
+		unfinished: "Setup isn't finished yet",
+		add: "Set up another Linux",
+		remove: "Delete",
+		today: (at: string) => `Last used today at ${at}`,
+		yesterday: (at: string) => `Last used yesterday at ${at}`,
+		date: (day: string) => `Last used ${day}`,
+		removeTitle: (name: string) => `Delete "${name}"?`,
+		removeText: "This deletes this Linux and all its files from this browser, and nobody can bring them back. Your other copies of Linux stay. To keep a copy, open it first and choose \"Save to a file\".",
+		removeYes: "Delete it",
+		cannotTitle: "It's still in use",
+		cannotText: "Another tab is using this Linux. Close that tab, then try again.",
+		ok: "OK",
+		back: "Back to your Linux computers",
+		addTitle: "Set up another Linux",
+		addLead: "It gets its own programs, files and settings. The Linux you already have stays as it is.",
+	},
+
 	ready: {
 		title: "Your Linux is ready",
 		lead: (name: string) => `Welcome${name ? `, ${name}` : ""}. From now on, this page opens your Linux right away.`,

@@ -10,6 +10,8 @@
 //   full      the browser has no more room, then it has
 //   tabs      a double click, two tabs that install, and a tab that comes late
 //   stop      the user deletes a setup, and one that has ended is not deleted
+//   programs  a Linux that is ready gets one more program and loses another one, also with a kill in the middle
+//   second    a second Linux beside the first, the start page, and the deletion of one
 //   pictures  a real setup, with a picture of each page and state in PICTURES (a directory), light and dark
 //   visits    20 later visits: each must go on from the saved memory in 2 s or less
 
@@ -220,7 +222,76 @@ async function kill(x: Bench, cuts: typeof CUTS): Promise<void> {
 	await works(x, t, ["tools"]);
 }
 
+/** "Add or remove programs" in a Linux that is ready. */
+async function programs(x: Bench): Promise<void> {
+	let t = await open(x);
+	await press(x, t, ["welcome"]);
+	await t.p.click("#setup button.main");
+	await t.waitRunning();
+	await t.must("echo mine >/home/user/file; sync");
+	const choose_ = async (id: string) => {
+		await t.p.click("#m-more");
+		await t.p.click("[data-do=programs]");
+		await t.p.click(`#feature-${id}`);
+		await t.p.click("#setup button.main");
+	}, done = () => until(t, "the end of the change", "document.getElementById('setup').dataset.page === 'ready'", 10 * 60_000), has = () => t.p.evaluate("[bunix.record.features, bunix.session.record.features, bunix.session.record.change ?? null]");
+	await choose_("tools");
+	await until(t, "the installation", "/Unpacking/.test(document.querySelector('#setup-say pre').textContent)", 10 * 60_000);
+	x.b.kill("browser");
+	await x.b.gone();
+	await x.browser();
+	t = await open(x);
+	await t.waitRunning();
+	await until(t, "the notice about the cut change", "!document.getElementById('notice').hidden", 30_000);
+	await t.p.click("#notice-buttons button");
+	await done();
+	await t.p.click("#setup button.main");
+	x.match(await t.must("TERM=xterm mc --version | head -1; cat /home/user/file"), /Midnight Commander[^]*mine/, "the program and the file");
+	x.note(`after a kill in the installation: ${JSON.stringify(await has())}`);
+	await choose_("tools");
+	await done();
+	await t.p.click("#setup button.main");
+	x.eq(await t.must("command -v mc || echo gone; cat /home/user/file"), "gone\nmine", "after the removal");
+	x.eq((await has() as unknown[])[1], [], "features after the removal");
+}
+
+/** A second Linux, and the page that says which one opens. */
+async function second(x: Bench): Promise<void> {
+	let t = await open(x);
+	await press(x, t, ["welcome"]);
+	await t.p.click("#setup button.main");
+	await t.waitRunning();
+	await t.must("echo first >/home/user/file; sync");
+	await t.p.click("#m-more");
+	await t.p.click("[data-do=home]");
+	await t.waitView("home");
+	await t.p.click("#home-new");
+	await until(t, "the first page of setup", "document.getElementById('setup').dataset.page === 'welcome'", 60_000);
+	await ready(x, (await t.p.click("#setup button.main"), t));
+	await t.p.click("#setup button.main");
+	await t.waitRunning();
+	x.eq(await t.must("ls /home/user/file 2>/dev/null || echo none"), "none", "the second one has its own files");
+	await x.b.close();
+	await x.browser();
+	t = await x.tab(kitHooks(x.s.release));
+	await t.waitView("home");
+	x.eq(await t.p.evaluate("document.querySelectorAll('#home h2').length"), 2, "machines on the start page");
+	await t.p.click("#home .machines button");
+	await t.waitRunning();
+	x.eq(await t.must("cat /home/user/file"), "first", "the file of the first one");
+	await t.p.goto(`${x.s.url}?home`);
+	await t.waitView("home");
+	await t.p.click("#home .machines li button:last-child");
+	await t.p.click("#ask-yes");
+	await until(t, "one machine", "document.querySelectorAll('#home h2').length === 1", 60_000);
+	await t.p.goto(x.s.url);
+	await t.waitRunning();
+	x.eq(await t.must("cat /home/user/file"), "first", "one machine opens with no question");
+}
+
 await main({
+	programs: { run: programs },
+	second: { run: second },
 	pictures: { run: pictures },
 	visits: { run: visits },
 	quick: { async run(x) {

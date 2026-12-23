@@ -64,22 +64,9 @@ export class Menu {
 			`${title}, ${session?.memoryMiB ?? p.memoryMiB} MB of memory at most`, ...(s ? [`${size(s.dataBytes)} of changes on the drive`] : []),
 			...(record?.started?.kernel ? [`Linux ${record.started.kernel}`] : []),
 		].join(", ") + (s?.offline && this.app.kept ? ". It also starts without internet." : ".");
-		void this.#others();
+		const programs = document.querySelector<HTMLElement>("[data-do=programs]")!.closest("li")!;
+		programs.hidden = !this.app.programs.can;
 		dialog("d-more").showModal();
-	}
-
-	/** The other machines of this browser. The address of the page says which one it opens. */
-	async #others(): Promise<void> {
-		const { app } = this, all = (await app.machines.list().catch(() => [])).filter((r) => r.id !== app.record?.id);
-		el("others").hidden = !all.length;
-		el("others-list").replaceChildren(...all.map((r) => {
-			const li = document.createElement("li"), a = document.createElement("a"), when = document.createElement("span");
-			a.href = `?m=${r.id}`;
-			a.textContent = `${words.openOther} ${r.id.slice(0, 6)}`;
-			when.textContent = `${words.lastUsed} ${new Date(r.used).toLocaleString()}`;
-			li.append(a, when);
-			return li;
-		}));
 	}
 
 	async do(what: Do): Promise<void> {
@@ -112,6 +99,16 @@ export class Menu {
 		const e = this.install;
 		this.setInstall(null);
 		await e?.prompt();
+	}
+
+	async _programs(): Promise<void> {
+		this.app.programs.open();
+	}
+
+	/** The machine of this tab is saved first, and then the page shows all of them. */
+	async _home(): Promise<void> {
+		await this.app.session?.sleep();
+		location.assign("?home");
 	}
 
 	_save(): Promise<void> {

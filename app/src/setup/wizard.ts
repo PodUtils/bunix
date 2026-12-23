@@ -21,6 +21,8 @@ export interface Pc {
 	memoryGiB: number | null;
 	/** Bytes that this site can still store. */
 	free: number | null;
+	/** This browser has a Linux already, and the user wants one more. */
+	another?: boolean;
 	/** What does not work, because the page has no relay. Empty: all works. */
 	net: string;
 	/** How much of the release is in this browser already. */

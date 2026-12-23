@@ -22,14 +22,22 @@ run-name: "compare: the site of run ${{ inputs.run }} ${{ inputs.mark }}"
 
 jobs:
   compare:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
-    # The first visit is for information.
-    continue-on-error: ${{ matrix.what == 'speed' }}
+    defaults:
+      run:
+        shell: bash
+    # The first visit is for information, and so is a machine of the version
+    # before: nobody has work in one yet (the owner, 2026-12-23).
+    continue-on-error: ${{ matrix.what == 'speed' || matrix.what == 'update' }}
     strategy:
       fail-fast: false
       matrix:
         what: [later, copies, speed]
+        runner: [ubuntu-24.04]
+        include:
+          - { what: score, runner: ubuntu-24.04 }
+          - { what: score, runner: windows-2025 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -50,11 +58,15 @@ jobs:
           run-id: ${{ inputs.run }}
           github-token: ${{ github.token }}
       - name: The inputs
-        run: sh scripts/setup.sh npm chromium
+        run: sh scripts/setup.sh npm ${{ runner.os == 'Linux' && 'chromium' || '' }}
       - name: The new site, and the one that is up
         env:
           WHAT: ${{ matrix.what }}
         run: |
           . ./scripts/cloud-env.sh
           mkdir -p .work/new && tar -xf dl/site.tar -C .work/new
-          node scripts/compare-site.mjs "$WHAT" .work/new
+          if [ "$WHAT" = score ]; then
+            [ "$RUNNER_OS" != Windows ] || CHROME="C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"
+            export CHROME
+            node scripts/score-site.mjs .work/new
+          else node scripts/compare-site.mjs "$WHAT" .work/new; fi

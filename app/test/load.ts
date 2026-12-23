@@ -16,6 +16,7 @@ async function wait(fn: () => Promise<unknown>, what: string, ms = 60_000): Prom
 		await sleep(100);
 	}
 }
+const state = (t: Tab): Promise<string> => t.p.evaluate("bunix.session?.state ?? 'no session'");
 const offline = (t: Tab): Promise<string> => t.p.evaluate("document.body.dataset.offline ?? ''");
 /** What the state line adds when the site did not give a part. */
 const WAITS = words.rest("", "", true).slice(words.rest("", "", false).length);
@@ -299,18 +300,21 @@ await main({
 			x.s.down = !site;
 			await x.b.ctx.setOffline(!site);
 			t = await x.tab();
-			await t.waitRunning();
-			x.eq(await t.must("cat /home/user/m"), "mine", "the machine goes on");
+			// Without the site a start can need one of the damaged pieces: then it waits, and it goes on when the site is back.
+			const up = t.waitRunning();
 			let sum: string | null = null;
-			const reads = t.must(ALL_FILES, "root").then((v) => (sum = v));
+			const reads = up.then(() => t.must(ALL_FILES, "root")).then((v) => (sum = v));
+			reads.catch(() => {});
 			if (!site) {
-				await sleep(15_000);
+				await sleep(25_000);
 				x.ok(sum === null || sum === want, "no wrong bytes without the site");
-				x.note(sum === null ? "without the site the reads wait" : "without the site the memory had them all");
+				x.note(`without the site: ${await state(t)}, ${sum === null ? "the reads wait" : "the memory had all files"}`);
 				x.s.down = false;
 				await x.b.ctx.setOffline(false);
 				await t.p.evaluate("bunix.retry()");
 			}
+			await up;
+			x.eq(await t.must("cat /home/user/m"), "mine", "the machine goes on");
 			await reads;
 			x.eq(sum, want, `all files of the system, ${site ? "with" : "without"} the site at first`);
 			x.eq(await t.must("dmesg | grep -ciE 'erofs.*(corrupt|error)|i/o error' || true"), "0", "errors in the kernel's log");

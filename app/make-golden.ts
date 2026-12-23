@@ -94,7 +94,7 @@ class Maker {
 	 */
 	trial(): Promise<{ list: string[]; bytes: number }> {
 		this.s.forget();
-		return this.#with({ session: { background: false, times: { quietVisible: 1e12 } } }, async (t, r) => {
+		return this.#with({ session: { background: false, auto: false } }, async (t, r) => {
 			if (r.how !== "source") throw new Error(`the golden machine is not used: ${r.log.join("\n")}`);
 			const state = await this.#guest(t).ready();
 			if (!state.ok) throw new Refused(`a copy: ${faults(state)}`);
@@ -111,7 +111,7 @@ class Maker {
 	async make(warm: string[]): Promise<void> {
 		rmSync(this.dir, { recursive: true, force: true });
 		mkdirSync(this.dir, { recursive: true });
-		await this.#with({ session: { cold: true, background: false, times: { quietVisible: 1e12 } } }, async (t) => {
+		await this.#with({ session: { cold: true, background: false, auto: false } }, async (t) => {
 			const g = this.#guest(t), whole = async (when: string) => {
 				const r = await g.ready();
 				if (!r.ok) throw new Refused(`${when}: ${faults(r)}`);

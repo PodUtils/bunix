@@ -18,7 +18,7 @@ class FakeMachine extends EventTarget {
 	readonly o: MachineOptions;
 	report: { how: How } | null = null;
 	state = "running";
-	stats = { peakUsed: 100e6, needed: 100e6, sessions: 0, fresh: false, quietSince: 0 };
+	stats = { peakUsed: 100e6, needed: 100e6, sessions: 0, fresh: false, quietSince: 0, jobs: null as string[] | null };
 	ready: Promise<void> = Promise.resolve();
 	readonly ran: string[] = [];
 	readonly did: string[] = [];
@@ -32,6 +32,7 @@ class FakeMachine extends EventTarget {
 	}
 	async exec(p: { args?: string[] }) {
 		const op = p.args!.at(-1)!, bad = this.bad[op];
+		this.wake("event");
 		this.ran.push(p.args!.slice(2).join(" "));
 		if (bad === "never") await new Promise(() => {});
 		return { stdout: bad === "silent" ? "" : JSON.stringify({ op, ok: !bad, ms: 1, faults: bad ? [{ step: "x", code: "exit", exit: 1 }] : [], cpus: 1, kernel: "7.3" }), stderr: "", exitCode: 0 };
@@ -40,11 +41,22 @@ class FakeMachine extends EventTarget {
 	async #do(what: string, state?: string) {
 		await this.slow;
 		this.did.push(what);
-		if (what === "compact" || what === "freeze") this.stats.fresh = true;
 		if (this.fail[what]) throw new CodedError(this.fail[what], what);
 		if (state) this.state = state;
 		return { bytes: 1, freeze: { bytes: 1 } };
 	}
+	/** A parked guest goes on. */
+	wake(why: string) {
+		if (this.state !== "parked") return;
+		this.state = "running";
+		this.stats.fresh = false;
+		this.dispatchEvent(new CustomEvent("wake", { detail: why }));
+	}
+	park = async () => {
+		const r = await this.#do("park", "parked");
+		this.stats.fresh = true;
+		return r;
+	};
 	compact = () => this.#do("compact");
 	freeze = () => this.#do("freeze", "frozen");
 	resume = () => this.#do("resume", "running");
@@ -55,7 +67,10 @@ class FakeMachine extends EventTarget {
 	fetchRest = async () => void this.did.push("fetch-rest");
 	addPacks = (m: unknown[]) => void this.packs.push(...m);
 	resize() {}
-	write = (d: string) => void this.did.push(`write ${d}`);
+	write = (d: string) => {
+		this.wake("event");
+		this.did.push(`write ${d}`);
+	};
 	close = () => void this.did.push("close");
 	end(kind: string, code: number) {
 		this.dispatchEvent(new CustomEvent("exit", { detail: { kind, code, reason: "test" } }));
@@ -226,12 +241,13 @@ test("a hidden and quiet machine sleeps, and wakes when somebody looks", async (
 	await w.s.start();
 	await settle();
 	w.made[0]!.stats.quietSince = w.host.now();
-	w.made[0]!.stats.fresh = true;
 	await w.host.pass(200_000);
-	assert.equal(w.s.state, "running", "it is visible");
+	assert.deepEqual([w.s.state, w.made[0]!.state], ["running", "parked"], "it is visible");
+	const ran = w.made[0]!.ran.length;
 	w.host.show(false);
 	await w.host.pass(70_000);
 	assert.equal(w.s.state, "asleep");
+	assert.equal(w.made[0]!.ran.length, ran, "a parked guest does not wake to go to sleep");
 	w.host.show(true);
 	await settle();
 	assert.equal(w.s.state, "running");
@@ -395,20 +411,79 @@ test("the session ends while the kernel is on its way: no machine starts", async
 	assert.deepEqual([w.made.length, w.s.state], [0, "gone"]);
 });
 
-test("what is only in the memory of the guest is saved too", async () => {
+/** What the page did with the machine, without the input. */
+const saves = (m: FakeMachine) => m.did.filter((x) => ["park", "compact", "freeze", "resume", "suspend"].includes(x));
+const calm = async (w: World, ms: number) => {
+	w.made.at(-1)!.stats.quietSince = w.host.now();
+	await w.host.pass(ms);
+};
+
+test("a quiet machine is saved and stands still until the user needs it, also when only its memory has changed", async () => {
+	const w = await world();
+	await w.s.start();
+	await settle();
+	const m = w.made[0]!, asked = () => m.ran.filter((x) => x === "checkpoint").length;
+	await calm(w, 30_000);
+	assert.deepEqual([saves(m), m.state, w.s.state, asked()], [["park"], "parked", "running", 1]);
+	// The user types in an editor: the disks are as they were.
+	w.s.write("a line");
+	assert.equal(m.state, "running");
+	await calm(w, 30_000);
+	assert.deepEqual([saves(m), asked()], [["park", "park"], 1], "the guest does not write all that it has before each save");
+	w.s.write("a line");
+	w.host.show(false);
+	await calm(w, 4000);
+	assert.deepEqual([saves(m).length, asked()], [3, 2], "but when the page gets hidden");
+});
+
+test("a machine with a job of the user goes on after each save", async () => {
 	const w = await world();
 	await w.s.start();
 	await settle();
 	const m = w.made[0]!;
-	m.stats.quietSince = w.host.now();
-	await w.host.pass(30_000);
-	assert.deepEqual(m.did.filter((x) => x === "compact" || x === "freeze"), ["compact"]);
-	// The disks are as they were, but the user has typed in an editor.
-	m.stats.fresh = false;
-	w.s.write("a line");
-	m.stats.quietSince = w.host.now();
-	await w.host.pass(30_000);
-	assert.deepEqual(m.did.filter((x) => x === "compact" || x === "freeze"), ["compact", "freeze"]);
+	m.stats.jobs = ["make running"];
+	await calm(w, 30_000);
+	assert.deepEqual([saves(m), m.state], [["freeze", "resume"], "running"]);
+});
+
+test("a save that something stopped is tried again soon, and one that failed after some time", async () => {
+	for (const [code, least, most] of [["save-cancelled", 4, 7], ["device-busy", 1, 2]] as const) {
+		const w = await world({ setup: (m) => (m.fail.park = code) });
+		await w.s.start();
+		await settle();
+		await calm(w, 14_000);
+		const n = saves(w.made[0]!).length;
+		assert.ok(n >= least && n <= most, `${code}: ${n} tries`);
+		assert.equal(w.s.state, "running");
+	}
+});
+
+test("a guest that stood still for long looks at its network again, and one time only", async () => {
+	const w = await world(), resumed = () => w.made[0]!.ran.filter((x) => x.endsWith("resume")).length;
+	await w.s.start();
+	await settle();
+	await calm(w, 60_000);
+	w.s.write("x");
+	await w.host.pass(3000);
+	assert.equal(resumed(), 0, "a short time is no reason");
+	await calm(w, 20 * 60_000);
+	assert.equal(w.made[0]!.state, "parked");
+	w.made[0]!.wake("network");
+	await w.host.pass(3500);
+	assert.equal(resumed(), 1);
+	await calm(w, 60_000);
+	assert.equal(resumed(), 1);
+});
+
+test("a parked machine goes to another tab as it is", async () => {
+	const w = await world();
+	await w.s.start();
+	await settle();
+	const m = w.made[0]!;
+	await calm(w, 10_000);
+	const ran = m.ran.length;
+	await w.s.leave();
+	assert.deepEqual([m.ran.length, saves(m).at(-1), m.did.at(-1), w.s.state], [ran, "suspend", "close", "gone"]);
 });
 
 test("after the end nothing starts again: in a clean stop, in the first start, and in the way back from a new kernel", async () => {

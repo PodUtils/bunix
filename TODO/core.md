@@ -195,6 +195,12 @@ Programs of the guest compute 4 to 9 times slower than native. The compiler of
 * A pack for all of BusyBox has 25 MB, and for the code that a profile saw
   0.7 MB. So a pack needs a profile.
 * The change of `kwemu` belongs to `PodUtils/podos`.
+* Built since then: `aot/make.sh` makes a pack from an image and a profile, names
+  its source packages, and checks it against the kernel. The pack of the web
+  image has 734 code pages and 4.3 MB.
+* Two faults of the translator were repaired. With one of them, a program of the
+  guest could reach the memory of its kernel. So no pack from before
+  2026-12-23 11:00 UTC may go public.
 
 ## Approach
 

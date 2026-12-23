@@ -5,6 +5,7 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:net";
+import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import type { RelayFile } from "../../net/src/tokens.ts";
 import { relayFile } from "../relay-file.ts";
@@ -80,6 +81,52 @@ await main({
 			await t.p.fill("#relay", "");
 			await t.p.click("#relay-ok");
 			x.eq((await t.sh("curl -sS https://example.com/")).exitCode, 7, "the relay is gone");
+		} finally {
+			wisp.kill();
+			far.close();
+		}
+	} },
+
+	/** A connection that brings data all the time stops no save: the machine sleeps, and it moves to another tab. */
+	busy: { async run(x) {
+		const at = Object.values(networkInterfaces()).flat().find((a) => a && a.family === "IPv4" && !a.internal)!.address, port = RELAY + 1001;
+		const wisp = spawn(process.execPath, [join(import.meta.dirname, "../../net/bench/hosts.ts"), "whole", String(RELAY + 1)], { stdio: ["pipe", "inherit", "inherit"] });
+		// 50 packets a second.
+		const far = createServer((c) => { c.on("error", () => {}); let n = 0; const i = setInterval(() => c.write(`${++n}\n`), 20); c.on("close", () => clearInterval(i)); });
+		far.listen(port, at);
+		await once(far, "listening");
+		await sleep(1000);
+		try {
+			const a = await x.first(), lines = async (t: Tab) => (await t.must("cat /run/count")).trim().split("\n").map(Number);
+			await a.waitRunning();
+			await a.waitText(PROMPT);
+			await a.p.click("#s-net");
+			await a.p.fill("#relay", `ws://127.0.0.1:${RELAY + 1}/`);
+			await a.p.click("#relay-ok");
+			await a.must(`systemd-run -q --unit=count bash -c 'exec 5<>/dev/tcp/${at}/${port}; cat <&5 >/run/count'; sleep 2`);
+			const n = (await lines(a)).length;
+			x.ok(n > 40, `the connection brings data: ${n} lines in 2 s`);
+			for (let i = 0; i < 5; i++) {
+				await a.p.evaluate("bunix.session.sleep()");
+				await sleep(300);
+				await a.p.evaluate("bunix.session.wake()");
+				await sleep(700);
+			}
+			const got = await lines(a);
+			x.ok(got.every((v, i) => v === i + 1) && got.length > n + 40, `after five sleeps the connection has a gap or stopped: ${n}, then ${got.length} lines`);
+
+			const c = await x.tab();
+			await c.waitView("other");
+			const t0 = Date.now();
+			await c.p.click("#take");
+			const s = await c.waitRunning();
+			x.eq([s.how, s.why?.code], ["resumed", undefined], "the machine with a busy connection, in the second tab");
+			x.note(`it moved in ${Date.now() - t0} ms`);
+			await a.waitView("other");
+			x.match(await c.must(`timeout 20 bash -c 'exec 5<>/dev/tcp/${at}/${port}; head -3 <&5'`), /^1\n2\n3/, "a new connection from the second tab");
+			const l1 = (await lines(c)).length;
+			await sleep(1500);
+			x.note(`the old connection in the second tab: ${(await c.sh("systemctl is-active count")).stdout.trim()}, ${l1} lines, then ${(await lines(c)).length}`);
 		} finally {
 			wisp.kill();
 			far.close();

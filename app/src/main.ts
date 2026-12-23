@@ -18,7 +18,7 @@ import { pageHost } from "./host.ts";
 import { Home } from "./home.ts";
 import { saveAtTheEnd } from "./leaving.ts";
 import { Look } from "./look.ts";
-import { isId, lockName, Machines, names, type MachineRecord } from "./machines.ts";
+import { isId, lockName, Machines, names, opens, type MachineRecord } from "./machines.ts";
 import { Menu } from "./menu.ts";
 import { NetNotices } from "./net-notices.ts";
 import type { NetReport } from "./net-worker.ts";
@@ -114,12 +114,12 @@ export class App {
 		// Before the look at the space: what cut work left can be what fills the drive.
 		await this.#tidy();
 		// A failure here is a failure: a browser that cannot say what it has is not an empty browser.
-		const files = "storage" in navigator, [facts, all, cut, space] = await Promise.all([
+		const files = "storage" in navigator, [facts, all, space] = await Promise.all([
 			probe(new URL("probe-worker.js", this.base)),
-			files ? this.machines.list((id, e) => this.note(`machine ${id} cannot be read: ${faultOf(e).detail}`)).catch((e) => ({ fault: faultOf(e), machine: (e as { machine?: string }).machine ?? null })) : [],
-			files ? this.machines.unfinished().catch(() => []) : [], freeSpace(),
+			files ? this.machines.both((id, e) => this.note(`machine ${id} cannot be read: ${faultOf(e).detail}`)).catch((e) => ({ fault: faultOf(e), machine: (e as { machine?: string }).machine ?? null })) : { ready: [], cut: [] },
+			freeSpace(),
 		]);
-		const list = Array.isArray(all) ? all : [];
+		const { ready: list, cut } = "ready" in all ? all : { ready: [], cut: [] };
 		// Edge can take it from the page, from the worker, or from both.
 		const jspi = facts.jspi && typeof WebAssembly === "object" && "Suspending" in WebAssembly;
 		const look = (free: number | null) => judge({
@@ -140,12 +140,12 @@ export class App {
 		// More than one, and the address names none: the user says which.
 		if (!wanted && !another && (count > 1 || count && asks.has("home"))) return new Home(this).open();
 		// The address can name one machine. Then the page says what is with that one, and with no other.
-		const cannot = wanted && isId(wanted) ? await this.machines.get(wanted).then(() => null, faultOf) : null;
-		if (cannot) return this.fail(cannot, wanted);
-		if (!Array.isArray(all) && !wanted) return this.fail(all.fault, all.machine);
+		const named = wanted && isId(wanted) ? await this.machines.get(wanted).then((r) => (r && opens(r) ? r : null), faultOf) : null;
+		if (named && "code" in named) return this.fail(named, wanted);
+		if ("fault" in all && !wanted) return this.fail(all.fault, all.machine);
 		this.#warnings = problems;
 		setInterval(() => this.#look(), 2000);
-		const record = wanted ? [...list, ...cut].find((r) => r.id === wanted) : list[0] ?? cut[0];
+		const record = wanted ? named : list[0] ?? cut[0];
 		if (wanted && !record) return this.fail({ code: "machine-gone", detail: `no machine ${wanted.slice(0, 40)}` });
 		if (record && !another) return this.open(record);
 		const r = await release;

@@ -145,6 +145,8 @@ await main({
 	park: { async run(x) {
 		const t = await x.first(HIDE);
 		await t.waitRunning();
+		// The site gives no more of the image until the machine stands still.
+		x.s.refuse = (path) => path.startsWith(`/c/${x.s.main.image}/`);
 		await t.waitText(PROMPT);
 		const parked = async (ms = 60_000) => {
 			const t0 = Date.now();
@@ -152,6 +154,12 @@ await main({
 			return Date.now() - t0;
 		};
 		x.note(`parked ${await parked()} ms after the prompt`);
+		const here = () => t.p.evaluate("(({ chunks, total }) => [bunix.session.machine.state, chunks === total])(bunix.session.machine.stats.image)") as Promise<[string, boolean]>;
+		x.eq((await here())[1], false, "the image is not complete yet");
+		x.s.refuse = () => false;
+		await t.p.evaluate("bunix.retry()");
+		await wait(async () => (await here())[1], "all of the image arrives while the machine stands still", 40_000);
+		x.eq(await here(), ["parked", true], "the load wakes nobody");
 		await sleep(8000);
 		x.eq(await t.p.evaluate("[bunix.session.machine.state, bunix.session.machine.stats.saved]"), ["parked", true], "nothing wakes it");
 		const times: number[] = [];
@@ -266,6 +274,46 @@ await main({
 		x.eq(await t.must("cat /home/user/d"), "on-disk", "the file");
 		n = await counter(t);
 		x.eq(n, -1, "the program is gone");
+	} },
+
+	/** The user closes the page and then stays, and closes it in each moment of a change to a new worker. */
+	leave: { async run(x) {
+		const t = await x.first();
+		await t.waitRunning();
+		await t.waitText(PROMPT);
+		await t.type("Z=0; echo stay");
+		await t.waitText(/\nstay\n/);
+		x.b.stays = true;
+		await t.p.evaluate("(() => { const m = bunix.session.machine, now = m.saveNow.bind(m); m.saveNow = (ms) => (now(0), m.saveNow = now, false); setTimeout(() => location.reload(), 0); })()");
+		for (const end = Date.now() + 10_000; !x.b.asked && Date.now() < end;) await sleep(20);
+		x.eq(x.b.asked, 1, "the question of the browser");
+		const t0 = Date.now();
+		await t.type("echo back $Z");
+		await t.waitText(/\nback 0\n/, 10_000);
+		x.note(`the user stays: Linux answers after ${Date.now() - t0} ms`);
+		x.ok(Date.now() - t0 < 4000, "Linux goes on soon when the user stays");
+		x.b.stays = false;
+
+		const how: string[] = [];
+		for (const [i, [state, ms]] of ([["freezing", 0], ["freezing", 150], ["frozen", 0], ["suspended", 0], ["suspended", 1], ["starting", 0], ["starting", 150], ["running", 0]] as [string, number][]).entries()) {
+			await t.type(`Z=${i + 1}; echo $Z >>~/leaves; echo is ${i + 1}`);
+			await t.waitText(new RegExp(`\\nis ${i + 1}\\n`));
+			const gone = t.p.waitForEvent("framenavigated", { timeout: 60_000 });
+			await t.p.evaluate(`(() => {
+				const m = bunix.session.machine;
+				const at = (e) => { if (m.state === ${JSON.stringify(state)}) { m.removeEventListener("state", at); setTimeout(() => location.reload(), ${ms}); } };
+				m.addEventListener("state", at);
+				bunix.session.keep("renew").catch(() => {});
+			})()`);
+			await gone;
+			const r = await t.waitRunning();
+			how.push(`${state}+${ms}: ${r.how}${r.why?.code ? ` ${r.why.code}` : ""}`);
+			await t.waitText(PROMPT);
+			await t.type(`echo now $Z $(tail -1 ~/leaves)`);
+			await t.waitText(new RegExp(`\\nnow ${r.how === "resumed" ? i + 1 : ""} ?${i + 1}\\n`), 15_000);
+		}
+		x.note(how.join(", "));
+		x.eq(how.filter((h) => !h.endsWith("resumed")), [], "a page that closes while the machine changes its worker");
 	} },
 
 	/** Turn off, start, restart, and a fault of the kernel. */

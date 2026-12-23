@@ -18,7 +18,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { checkSite, Fault, isDigest, restore, restorePage, run, stored, unpack } from "./content.mjs";
+import { checkSite, Fault, isDigest, list, restore, restorePage, run, stored, unpack } from "./content.mjs";
 
 /** What Cloudflare takes: 25 MiB for one file, 20,000 files on the free plan. */
 const MAX_BYTES = 25 * 1048576, MAX_FILES = 20_000;
@@ -57,13 +57,12 @@ async function main() {
 
 	const names = stored(), releases = names.map((n) => /^release-([0-9a-f]{64})\.json$/.exec(n)?.[1]).filter(Boolean);
 	if (!releases.includes(site.release)) throw new Fault(`the store does not have the release ${site.release.slice(0, 12)}: run keep.yml for this site first`);
-	const up = await live("site.json"), list = await live("releases.json");
-	for (const d of [up?.release, ...(list?.releases ?? [])]) if (isDigest(d) && !releases.includes(d)) throw new Fault(`the release ${d.slice(0, 12)} is up, and the store does not have it`);
-	for (const d of releases) if (d !== site.release) await restore(d, join(out, "c"), kept);
-	const builds = [...new Set([site.build, up?.build, ...(list?.builds ?? [])])].filter((b) => names.includes(`page-${b}.tar`)).slice(0, 1 + OLD_BUILDS);
+	const up = await live("site.json"), before = await live("releases.json"), all = [[site.release, release]];
+	for (const d of [up?.release, ...(before?.releases ?? [])]) if (isDigest(d) && !releases.includes(d)) throw new Fault(`the release ${d.slice(0, 12)} is up, and the store does not have it`);
+	for (const d of releases) if (d !== site.release) all.push([d, await restore(d, join(out, "c"), kept)]);
+	const builds = [...new Set([site.build, up?.build, ...(before?.builds ?? [])])].filter((b) => names.includes(`page-${b}.tar`)).slice(0, 1 + OLD_BUILDS);
 	for (const b of builds) await restorePage(b, out);
-	const order = [site.release, ...releases.filter((d) => d !== site.release)];
-	writeFileSync(join(out, "releases.json"), `${JSON.stringify({ format: 1, releases: order, builds })}\n`);
+	writeFileSync(join(out, "releases.json"), `${JSON.stringify(list(all, builds))}\n`);
 
 	const files = readdirSync(out, { recursive: true }).filter((f) => statSync(join(out, f)).isFile()), big = files.filter((f) => statSync(join(out, f)).size > MAX_BYTES);
 	if (big.length) throw new Fault(`more than 25 MiB: ${big.join(" ")}. Build with a smaller PIECE_KIB`);

@@ -203,7 +203,7 @@ async function later() {
 				await prompt(p);
 				await type(p, "echo V${KEEP}V; cat ~/note; echo Y$((7*6))Y", "/Y42Y/");
 				const s = Number(((performance.now() - t0) / 1000).toFixed(2)), text = await p.evaluate(TEXT);
-				return { s, wentOn: /VmemoryV/.test(text), kept: text.includes(`kept-${i + 100}`) };
+				return { s, how: await p.evaluate("bunix.session?.how + (bunix.session?.why ? `: ${typeof bunix.session.why === 'string' ? bunix.session.why : JSON.stringify(bunix.session.why)}` : '')"), wentOn: /VmemoryV/.test(text), kept: text.includes(`kept-${i + 100}`) };
 			});
 		} finally {
 			drop(profile);

@@ -34,8 +34,7 @@ export class Bench {
 	/** Open the page and start the golden machine, with no setup. */
 	async first(init = ""): Promise<Tab> {
 		const t = await this.tab(init);
-		await t.waitView("setup");
-		await t.p.evaluate("void bunix.first()");
+		await t.make();
 		return t;
 	}
 

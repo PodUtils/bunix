@@ -9,9 +9,9 @@ import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readdirSync, statfsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { Chrome, profile, PROMPT, sleep, Tab, TestSite } from "../site.ts";
-import { add, page, state, wait, type Ctx } from "./steps.ts";
-import { allow, drop } from "./user-dir.ts";
+import { Chrome, sleep, Tab } from "../site.ts";
+import { launchFolderBrowser, allow, drop } from "./user-dir.ts";
+import { page, runCases, type Ctx } from "./storage-run.ts";
 
 const MiB = 1048576;
 const use = (t: Tab) => page<{ drive: Record<string, number>; live: number; diskGiB: number }>(t, "bunix.storage.use()");
@@ -398,7 +398,7 @@ const FOLDER: Record<string, (c: Ctx) => Promise<void>> = {
 		const open = async () => {
 			await drop(c.b, c.t.p, c.disk);
 			await page(c.t, "globalThis.showDirectoryPicker = async () => dropped");
-			if (await c.t.view() === "front") await c.t.p.click("#open-folder");
+			if (await c.t.view() === "setup") await c.t.p.click("#setup-folder");
 			else {
 				await c.t.p.click("#m-more");
 				await c.t.p.click("[data-do=copy]");
@@ -409,9 +409,9 @@ const FOLDER: Record<string, (c: Ctx) => Promise<void>> = {
 			await c.t.must("echo up");
 		};
 		try {
-			c.b = await Chrome.launch(c.dir);
+			c.b = await launchFolderBrowser(c.dir);
 			c.t = await Tab.open(c.b, c.s);
-			await c.t.waitView("front");
+			await c.t.waitView("setup");
 			let t0 = Date.now();
 			await open();
 			c.say(`the question: ${(await page<string>(c.t, "document.getElementById('d-copy').innerText")).split("\n")[2]}`);
@@ -456,45 +456,25 @@ const FOLDER: Record<string, (c: Ctx) => Promise<void>> = {
 			(c as { dir: string }).dir = first;
 		}
 	},
+
 };
+type CopyNote = { state: string; saved: number; bytes: number; ms: number; error?: { message: string } };
+const state = (c: Ctx) => page<CopyNote>(c.t, "bunix.storage.notes.get('copy')");
+async function wait(c: Ctx, want: string, after: number): Promise<CopyNote> {
+	for (const end = Date.now() + 60_000; Date.now() < end; await sleep(100)) {
+		const n = await state(c);
+		if (n?.state === "failed" && !(n as { disk?: string }).disk) throw new Error(n.error?.message);
+		if (n?.state === want && n.saved > after) return n;
+	}
+	throw new Error(`the copy is ${JSON.stringify(await state(c))}`);
+}
+/** Give a folder to Linux, as the dialog does. */
+async function add(t: Tab, b: Chrome, path: string): Promise<void> {
+	await drop(b, t.p, path);
+	await page(t, "bunix.storage.addFolder(dropped, false)");
+	for (const end = Date.now() + 30_000; Date.now() < end; await sleep(100)) if (await t.must(`mount | grep -c 'PC/${path.split(/[\\/]/).at(-1)} ' || true`) !== "0") return;
+	throw new Error("the folder is not there");
+}
 Object.assign(CASES, FOLDER);
 
-const names = process.argv.slice(2);
-let failed = 0;
-for (const [name, run] of Object.entries(CASES)) {
-	if (names.length && !names.includes(name)) continue;
-	const s = await new TestSite().start(), dir = profile(`storage-${name}`), pc = join(dir, "../", `pc-${name}-${process.pid}`), disk = join(dir, "../", `disk-${name}-${process.pid}`), t0 = Date.now();
-	for (const d of [pc, disk]) mkdirSync(join(d, "Work"), { recursive: true });
-	mkdirSync(join(disk, "Second"));
-	allow(dir, s.url.replace(/\/$/, ""), [join(pc, "Work"), join(disk, "Work"), join(disk, "Second"), ...(process.env.SMALL_DRIVE ? [process.env.SMALL_DRIVE] : [])].map((path) => ({ path, directory: true })));
-	const c = { s, dir, pc: join(pc, "Work"), disk: join(disk, "Work"), say: (l: string) => console.log(`  ${name}, ${((Date.now() - t0) / 1000).toFixed(0)} s: ${l}`) } as Ctx;
-	const open = async (first: boolean) => {
-		c.b = await Chrome.launch(dir);
-		c.t = await Tab.open(c.b, s);
-		if (first) {
-			await c.t.waitView("setup");
-			await c.t.p.evaluate("void bunix.first()");
-		}
-		await c.t.waitRunning();
-		await c.t.waitText(PROMPT);
-	};
-	c.again = async () => {
-		await c.b.close().catch(() => {});
-		await open(false);
-	};
-	try {
-		await open(true);
-		await run(c);
-		console.log(`ok: ${name} (${Math.round((Date.now() - t0) / 1000)} s)`);
-	} catch (e) {
-		failed++;
-		console.log(`FAILED: ${name}: ${(e as Error).stack}`);
-		console.log(await c.t?.report().then((r) => r.log.slice(-25).join("\n"), String), c.b?.console.slice(-10).join("\n"));
-		await c.t?.p.screenshot({ path: `${dir}.png` }).catch(() => {});
-	} finally {
-		await c.b?.close();
-		await s.stop();
-		for (const d of [dir, pc, disk]) rmSync(d, { recursive: true, force: true });
-	}
-}
-process.exitCode = failed ? 1 : 0;
+await runCases(CASES);

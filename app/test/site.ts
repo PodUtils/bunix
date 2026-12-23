@@ -130,6 +130,12 @@ export class Tab {
 		}
 	}
 
+	/** Make the first machine of this browser, without the questions of setup. */
+	async make(): Promise<void> {
+		await this.waitView("setup");
+		await this.p.evaluate("void bunix.first()");
+	}
+
 	async waitView(v: string, timeout = 60_000): Promise<void> {
 		await this.waitFor(`[${JSON.stringify(v)}, 'problem'].includes(document.body.dataset.view)`, timeout);
 		const now = await this.view();

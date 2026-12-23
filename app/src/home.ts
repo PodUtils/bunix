@@ -31,8 +31,11 @@ export class Home {
 
 	/** Show the machines, and among them the setups that are not finished. */
 	async open(): Promise<void> {
-		const { machines } = this.app, [first, ...others] = [...await machines.list(), ...await machines.unfinished()].sort((a, b) => b.used - a.used), t = text.home;
-		// The last one is gone: the first page of setup.
+		const { machines } = this.app, records = new Map<string, MachineRecord>(), t = text.home;
+		// A setup can finish between the two reads. Its ready record wins.
+		for (const r of await machines.unfinished()) records.set(r.id, r);
+		for (const r of await machines.list()) records.set(r.id, r);
+		const [first, ...others] = [...records.values()].sort((a, b) => b.used - a.used);
 		if (!first) return location.assign(this.app.page);
 		el("home").replaceChildren(
 			h("h1", { id: "home-title", tabindex: -1 }, t.title),
@@ -42,7 +45,6 @@ export class Home {
 		);
 		scene.tell({ system: first.system, name: first.name ?? null, title: first.title ?? null, features: first.features ?? [], life: "asleep" });
 		show("home");
-		el("home").querySelector<HTMLElement>("button.main")?.focus({ preventScroll: true });
 	}
 
 	#machine(r: MachineRecord, id: string): (Node | false)[] {
@@ -52,8 +54,19 @@ export class Home {
 
 	#open(r: MachineRecord, className: string): HTMLElement {
 		const words = r.setup ? text.home.goOn : text.home.open;
-		// The address names the machine, so a page that is loaded again opens the same one.
-		return h("button", { className, "aria-label": `${words}: ${titleOf(r)}`, onclick: () => { history.replaceState(null, "", `?m=${r.id}`); void this.app.open(r).catch((e) => this.app.fail(faultOf(e))); } }, words);
+		return h("button", { className, "aria-label": `${words}: ${titleOf(r)}`, onclick: async () => {
+			const home = el("home");
+			if (home.inert) return;
+			home.inert = true;
+			try {
+				history.replaceState(null, "", `?m=${r.id}`);
+				await this.app.open(r);
+			} catch (e) {
+				this.app.fail(faultOf(e));
+			} finally {
+				home.inert = false;
+			}
+		} }, words);
 	}
 
 	#delete(r: MachineRecord): HTMLElement {

@@ -29,10 +29,16 @@ export class Programs {
 		return !!session && session.state === "running" && canChange(session.system);
 	}
 
-	/** Show the choice. */
+	/** Show the choice, or return to work that is already under way. */
 	open(): void {
 		const { session } = this.app, t = text.programs, root = el("setup");
-		if (!session) return;
+		if (!session || !this.can) return;
+		if (this.#stop) {
+			show("setup");
+			root.querySelector<HTMLElement>("h1")?.focus({ preventScroll: true });
+			return;
+		}
+		if (session.record.change) return void this.run(session.record.change);
 		const all = session.system.features ?? {}, has = (session.record.features ?? []).filter((id) => Object.hasOwn(all, id));
 		let wants = has;
 		const note = h("p", { className: "quiet", role: "status" }), apply = () => {
@@ -73,6 +79,7 @@ export class Programs {
 					step: (id, what, n, of) => (now.textContent = t.step[what](featureWords(id).title, n, of)),
 				},
 			}, change);
+			stop.signal.throwIfAborted();
 			app.look.machine(session.record);
 			const names = (ids: string[]) => list(ids.map((id) => featureWords(id).title));
 			drawFrame(root, PAGES, "ready", {
@@ -80,6 +87,7 @@ export class Programs {
 				body: [...(left.length ? [h("p", { className: "test" }, text.ready.missing(names(left)))] : []), ...(failed.length ? [h("p", { className: "test" }, text.ready.untested(names(failed)))] : [])],
 				main: { text: t.back, run: () => this.#back() },
 			});
+			if (document.body.dataset.view === "setup") root.querySelector<HTMLElement>("h1")?.focus({ preventScroll: true });
 		} catch (e) {
 			if (!stop.signal.aborted) throw e;
 		} finally {

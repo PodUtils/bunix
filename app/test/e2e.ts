@@ -145,9 +145,9 @@ await main({
 	park: { async run(x) {
 		const t = await x.first(HIDE);
 		await t.waitRunning();
-		// The site gives no more of the image until the machine stands still.
-		x.s.refuse = (path) => path.startsWith(`/c/${x.s.main.image}/`);
 		await t.waitText(PROMPT);
+		// From here on the site gives no more of the image, until the machine stands still.
+		x.s.refuse = (path) => path.startsWith(`/c/${x.s.main.image}/`);
 		const parked = async (ms = 60_000) => {
 			const t0 = Date.now();
 			await wait(async () => await t.p.evaluate("bunix.session.machine.state") === "parked", "the machine stands still", ms);

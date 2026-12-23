@@ -2,6 +2,19 @@
 // Keep one timeout while work is pending. A busy connection moves its deadline
 // without allocating a timer for each packet.
 
+export function delay(ms: number, signal: AbortSignal): Promise<void> {
+	return new Promise((resolve) => {
+		if (signal.aborted) return resolve();
+		const finish = () => {
+			clearTimeout(timer);
+			signal.removeEventListener("abort", finish);
+			resolve();
+		};
+		const timer = setTimeout(finish, ms);
+		signal.addEventListener("abort", finish);
+	});
+}
+
 export class Deadline {
 	readonly #ms: number;
 	readonly #expire: () => void;

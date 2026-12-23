@@ -14,7 +14,7 @@
 // connections in a second. The relay also ends a connection whose guest reads
 // nothing for a minute or more in the middle of a download.
 
-import { Deadline } from "./deadline.ts";
+import { Deadline, delay } from "./deadline.ts";
 import { END, closeError, endOf, takesEnd } from "./forward-wire.ts";
 import { opening } from "./gate.ts";
 export { endOf } from "./forward-wire.ts";
@@ -75,6 +75,7 @@ export const canForward = (): boolean => "WebSocketStream" in globalThis;
 
 class Stream implements Channel {
 	readonly target: Target;
+	readonly stop = new AbortController();
 	#late: ReturnType<typeof setTimeout> | undefined;
 	/** The time that its opening took so far, without that in the queue of the page. */
 	#spent = 0;
@@ -305,6 +306,7 @@ class Stream implements Channel {
 
 	#leave(): void {
 		this.over = true;
+		this.stop.abort();
 		this.#held = [];
 		this.#early = [];
 		clearTimeout(this.#linger);
@@ -331,6 +333,7 @@ class Stream implements Channel {
 export function forward(options: ForwardOptions): Transport {
 	const Socket = (globalThis as unknown as { WebSocketStream: SocketStreamClass }).WebSocketStream;
 	const live = new Set<Stream>(), avoid = new Map<string, number>(), missed = new Map<string, number>();
+	const stop = new AbortController();
 	/** When a relay last opened a socket. */
 	let state: LinkState = "idle", rttMs = 0, lastUp = 0;
 	let probing: { host: string; at: number; alive: Promise<{ works: boolean; token: string | null }> } | null = null;
@@ -364,19 +367,22 @@ export function forward(options: ForwardOptions): Transport {
 		// A token that does not come must not keep a place of the page.
 		const token = await options.token(null);
 		took?.(token);
+		const signal = stream?.stop.signal ?? stop.signal;
 		stream?.queue(true);
 		return opening(() => {
 			stream?.queue(false);
-			return dial(host, target, token, query, stream);
-		});
+			return dial(host, target, token, query, signal);
+		}, signal);
 	}
 
-	async function dial(host: string, target: string, token: string, query: string, stream?: Stream): Promise<{ socket: SocketStream; pair: Pair }> {
-		if (stream?.over || state === "closed") throw new Error("nobody waits for it");
+	async function dial(host: string, target: string, token: string, query: string, signal: AbortSignal): Promise<{ socket: SocketStream; pair: Pair }> {
+		signal.throwIfAborted();
 		const abort = new AbortController(), start = performance.now();
 		const socket = new Socket(`wss://${host}/connect/${target}?token=${encodeURIComponent(token)}&end=frame${query}`, { signal: abort.signal });
 		socket.closed.catch(() => {});
-		const timer = setTimeout(() => abort.abort(), OPEN_MS);
+		const cancel = () => abort.abort();
+		signal.addEventListener("abort", cancel, { once: true });
+		const timer = setTimeout(cancel, OPEN_MS);
 		try {
 			const pair = await socket.opened;
 			rttMs = performance.now() - start;
@@ -384,6 +390,7 @@ export function forward(options: ForwardOptions): Transport {
 			return { socket, pair };
 		} finally {
 			clearTimeout(timer);
+			signal.removeEventListener("abort", cancel);
 		}
 	}
 
@@ -404,6 +411,7 @@ export function forward(options: ForwardOptions): Transport {
 	}
 
 	async function open(stream: Stream): Promise<void> {
+		if (stream.over) return;
 		if (state === "idle") say("connecting");
 		stream.begin(() => lastUp);
 		// The hosts can come with the first token.
@@ -441,7 +449,7 @@ export function forward(options: ForwardOptions): Transport {
 			// No host takes this page: the network is away, or the token is bad.
 			say("down");
 			await options.token(probe.token).catch(() => {});
-			await new Promise((resolve) => setTimeout(resolve, wait));
+			await delay(wait, stream.stop.signal);
 			wait = Math.min(wait * 2, RETRY_MOST_MS);
 			avoid.clear();
 		}
@@ -467,6 +475,7 @@ export function forward(options: ForwardOptions): Transport {
 		resolve: options.resolve,
 		close() {
 			say("closed");
+			stop.abort();
 			for (const stream of [...live]) stream.fail(new NetError("ECONNRESET", "the network is closed", "closed"));
 		},
 	};

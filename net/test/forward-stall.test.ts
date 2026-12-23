@@ -41,6 +41,30 @@ test("a silent relay that holds the last write through a day of sleep gives one 
 	assert.deepEqual(n.log, ["open", "ECONNRESET"]);
 });
 
+test("a network change cancels 100 opening connections and the next network opens at once", async (t) => {
+	t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+	Socket.frozen = true;
+	const way = forward({ hosts: () => ["relay.invalid"], token: async () => Socket.good, resolve: async () => ({ addresses: [], ttl: 1 }) });
+	const errors: string[] = [];
+	for (let i = 0; i < 100; i++) way.open({ proto: "tcp", host: "192.0.2.1", port: 22 }, 1024, {
+		opened() {}, ended() {}, sent() {}, data() {}, closed: (e) => errors.push(e?.code ?? "close"),
+	});
+	await flush();
+	assert.equal(Socket.pending, 10);
+	way.close();
+	await flush();
+	assert.equal(errors.filter((e) => e === "ECONNRESET").length, 100);
+	assert.equal(Socket.pending, 0);
+	Socket.frozen = false;
+	const next = open(1024);
+	t.after(() => next.way.close());
+	await flush();
+	t.mock.timers.tick(2);
+	await flush();
+	assert.deepEqual(next.log, ["open"]);
+	assert.equal(Socket.most, 10);
+});
+
 test("closing a download keeps queued frames behind receive credit", async (t) => {
 	const n = open(1);
 	t.after(() => n.way.close());

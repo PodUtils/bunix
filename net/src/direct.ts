@@ -7,7 +7,7 @@
 // name (names.ts tells why). Port 80 of it is served here. When no source of the host answers, and for each other port,
 // the connection goes to the inner backend.
 
-import { Deadline } from "./deadline.ts";
+import { Deadline, delay } from "./deadline.ts";
 import { HEAD_MOST, headEnd, parseHead, type HttpRequest } from "./http.ts";
 import { addressFor } from "./names.ts";
 import { refused } from "./refuse.ts";
@@ -72,19 +72,6 @@ function sameFile({ response: a, at }: Got, b: Response): boolean {
 const packed = (path: string): boolean => PACKED.test(path.split("?", 1)[0]!);
 
 const text = new TextEncoder();
-function delay(ms: number, signal: AbortSignal): Promise<void> {
-	return new Promise((resolve) => {
-		if (signal.aborted) return resolve();
-		const finish = () => {
-			clearTimeout(timer);
-			signal.removeEventListener("abort", finish);
-			resolve();
-		};
-		const timer = setTimeout(finish, ms);
-		signal.addEventListener("abort", finish);
-	});
-}
-
 class Source {
 	readonly base: string;
 	#restUntil = 0;

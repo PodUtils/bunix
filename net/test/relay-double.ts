@@ -44,7 +44,10 @@ export class Socket {
 		this.closed.catch(() => {});
 		Socket.most = Math.max(Socket.most, ++Socket.pending);
 		if (Socket.frozen || Socket.silent.has(this.url.pathname.split("/")[2]!)) {
-			this.opened = new Promise((_, reject) => options?.signal?.addEventListener("abort", () => reject(new Error("AbortError"))));
+			this.opened = new Promise((_, reject) => options?.signal?.addEventListener("abort", () => {
+				Socket.pending--;
+				reject(new Error("AbortError"));
+			}, { once: true }));
 			this.opened.catch(() => {});
 			return;
 		}

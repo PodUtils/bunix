@@ -152,23 +152,27 @@ test("an unusable release list leaves the last published list available offline"
 	assert.deepEqual(await (await w.ask("releases.json")).json(), good);
 });
 
+test("reading a cached shell file needs one cache operation", async (t) => {
+	const w = await worker();
+	await w.life("install");
+	const open = t.mock.method(w.caches, "open"), match = t.mock.method(w.caches, "match");
+	w.site.asked = [];
+	assert.equal(await (await w.ask(WORKER)).text(), "export {};");
+	assert.equal(match.mock.callCount(), 1);
+	assert.equal(open.mock.callCount(), 0);
+	assert.deepEqual(w.site.asked, []);
+});
+
 test("a failed cache read can still serve the verified shell from the site", async () => {
 	const w = await worker();
 	await w.life("install");
-	const open = w.caches.open;
-	for (const failure of ["open", "match"]) {
-		w.caches.open = async (name) => {
-			if (failure === "open") throw new Error("cache unavailable");
-			const c = await open(name);
-			c.match = async () => { throw new Error("cache read failed"); };
-			return c;
-		};
-		w.site.asked = [];
-		const reply = await w.ask(WORKER);
-		assert.equal(await reply.text(), "export {};");
-		assert.equal(reply.headers.get("cross-origin-embedder-policy"), "require-corp");
-		assert.deepEqual(w.site.asked, [WORKER]);
-	}
+	w.caches.match = async () => { throw new Error("cache read failed"); };
+	w.caches.open = async () => { throw new Error("cache unavailable"); };
+	w.site.asked = [];
+	const reply = await w.ask(WORKER);
+	assert.equal(await reply.text(), "export {};");
+	assert.equal(reply.headers.get("cross-origin-embedder-policy"), "require-corp");
+	assert.deepEqual(w.site.asked, [WORKER]);
 });
 
 test("a message from a released page cannot replace the controller of another tab", async () => {

@@ -41,7 +41,7 @@ function isolated(r: Response, type?: string): Response {
 const hashOf = async (b: ArrayBuffer) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", b)), (x) => x.toString(16).padStart(2, "0")).join("");
 
 /** Some static hosts serve index.html for missing files. */
-const JS = /^(?:application\/(?:x-)?(?:ecmascript|javascript)|text\/(?:(?:x-)?(?:ecmascript|javascript)|javascript1\.[0-5]|jscript|livescript))$/;
+const JS = /^(?:(?:application|text)\/(?:x-)?(?:ecmascript|javascript)|text\/(?:javascript1\.[0-5]|jscript|livescript))$/;
 const KIND: [RegExp, RegExp][] = [
 	[/\/$/, /^text\/html$/], [/\.\w+$/, /^(?!text\/html$)/],
 	[/\.js$/, JS], [/\.css$/, /^text\/css$/], [/\.json$/, /^(?:application|text)\/(?:[\w.+-]+\+)?json$/], [/\.wasm$/, /^application\/wasm$/],
@@ -114,11 +114,11 @@ async function ofOldPage(r: Request, u: string, build: string): Promise<Response
 }
 
 async function answer(u: string): Promise<Response> {
-	const c = await caches.open(NAME).catch(() => null), hit = await c?.match(u).catch(() => undefined), ms = FRESH.get(u);
+	const hit = await caches.match(u, { cacheName: NAME }).catch(() => undefined), ms = FRESH.get(u);
 	if (ms === undefined && hit) return hit;
 	const stop = new AbortController();
 	const now = load(u, stop.signal).then(async (r) => {
-		await c?.put(u, r.clone()).catch(() => {});
+		try { await (await caches.open(NAME)).put(u, r.clone()); } catch {}
 		return r;
 	});
 	if (!hit || ms === undefined) return now;

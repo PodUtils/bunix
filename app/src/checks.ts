@@ -129,7 +129,8 @@ export async function freeSpace(most = MUCH): Promise<number | null> {
 				await w.abort().catch(() => {});
 			}
 		};
-		let low = 0, high = Math.round(Math.min(most, said ?? most));
+		// Up, never down: who asks for a part of a byte must not hear that there is less.
+		let low = 0, high = Math.ceil(Math.min(most, said ?? most));
 		if (await fits(high)) low = high;
 		else for (let i = 0; i < 8; i++) {
 			const middle = Math.round((low + high) / 2);

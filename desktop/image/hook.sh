@@ -30,7 +30,7 @@ in_root fc-cache -s -f
 for d in "$root"/usr/share/icons/*/; do
 	[ ! -f "$d/index.theme" ] || in_root gtk-update-icon-cache -q -f "${d#"$root"}"
 done
-in_root glib-compile-schemas /usr/share/glib-2.0/schemas
+in_root "/usr/lib/$lib/glib-2.0/glib-compile-schemas" /usr/share/glib-2.0/schemas
 in_root "/usr/lib/$lib/gdk-pixbuf-2.0/gdk-pixbuf-query-loaders" --update-cache
 in_root "/usr/lib/$lib/libgtk-3-0t64/gtk-query-immodules-3.0" --update-cache
 in_root update-mime-database /usr/share/mime

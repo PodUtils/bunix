@@ -120,6 +120,11 @@ export class Desk {
 		return n / 1048576;
 	}
 
+	/** The page reads and writes the clipboard without a question. */
+	async allowClipboard(): Promise<void> {
+		await (this.browser.ctx as unknown as { grantPermissions(p: string[]): Promise<void> }).grantPermissions(["clipboard-read", "clipboard-write"]);
+	}
+
 	eval<T>(js: string): Promise<T> {
 		return this.page.evaluate(js) as Promise<T>;
 	}

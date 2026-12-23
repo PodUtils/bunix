@@ -16,6 +16,8 @@ export class Speaker {
 	/** "waiting": the browser wants a click or a key before it plays. */
 	onChange: (s: AudioOutState) => void = () => {};
 	#muted = false;
+	/** Frames that came from the guest. */
+	frames = 0;
 
 	#audio(): AudioOut {
 		return (this.#out ??= createAudioOut({ muted: this.#muted, onChange: (s) => this.onChange(s) }));
@@ -45,8 +47,9 @@ export class Speaker {
 	}
 
 	samples(data: Uint8Array, pcm: Pcm): void {
-		const f = format(pcm);
-		this.#audio().onChunk?.({ data, format: f, frames: data.length / f.frameBytes });
+		const f = format(pcm), frames = data.length / f.frameBytes;
+		this.frames += frames;
+		this.#audio().onChunk?.({ data, format: f, frames });
 	}
 
 	async close(): Promise<void> {

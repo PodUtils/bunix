@@ -27,7 +27,7 @@ const FAULTS: [string, string, string, string, string][] = [
 	["layer", "changes during a save have bits only for the old file", "layer.ts", "			this.#all = true;\n", ""],
 	["layer", "the next file is not noted before it is in its place", "layer.ts", "			await this.#setHead({ next: id });\n", ""],
 	["layer", "the data goes before the bits after a save", "layer.ts", "		// The bits first: without a bit, nobody looks at the data.\n		await this.flush();\n", "		this.#cut.dirty.clear();\n"],
-	["layer", "any file is accepted", "layer.ts", "if (base.id !== this.#head.base) throw", "if (false) throw"],
+	["layer", "any file is accepted", "layer.ts", "if (base.id !== this.#base.id && !(", "if (false && !("],
 	["layer", "an open accepts any file", "layer.ts", "if (base.id !== d.#head.base && base.id !== d.#head.next) throw", "if (false) throw"],
 	["layer", "a record is not checked", "pack-file.ts", "|| !checkRecord(k, p, r, this.#seed)) throw damaged(`the data", ") throw damaged(`the data"],
 	["layer", "a read that failed is kept", "pack-file.ts", "piece.data.catch(() => { this.#pieces = this.#pieces.filter((p) => p !== piece); });", "piece.data.catch(() => {});"],

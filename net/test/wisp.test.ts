@@ -32,6 +32,7 @@ class Socket {
 	got = new Map<number, string>();
 	sent = 0;
 	done = false;
+	rejectWrites = false;
 	#over!: () => void;
 	#lost!: (error: Error) => void;
 	#out: ReadableStreamDefaultController<ArrayBuffer> | null = null;
@@ -55,7 +56,10 @@ class Socket {
 			start: (c) => { this.#out = c; },
 			pull: () => { this.#pull?.(); },
 		}, { highWaterMark: 1 });
-		const writable = new WritableStream<Uint8Array>({ write: (m) => this.#packet(new Uint8Array(m)) });
+		const writable = new WritableStream<Uint8Array>({ write: (m) => {
+			if (this.rejectWrites) throw new Error("write failed");
+			this.#packet(new Uint8Array(m));
+		} });
 		this.opened = Promise.resolve({ readable, writable });
 		this.#out!.enqueue(packet(CONTINUE, 0, [128, 0, 0, 0]).buffer);
 	}
@@ -248,6 +252,16 @@ test("a failed Wisp socket releases a reader even if its stream gives no further
 	await new Promise((r) => setImmediate(r));
 	assert.deepEqual(conn.guest.log, ["connect", "error"]);
 	assert.notEqual(t.link.state, "up");
+});
+
+test("a Wisp writer failure reaches the guest even if the relay sends no close", async () => {
+	const t = transport(1), conn = connect(t, "192.0.2.1", 4096);
+	await conn.guest.until(() => conn.guest.log.includes("connect"));
+	const relay = Socket.all[0]!;
+	relay.rejectWrites = true;
+	conn.channel.send(Uint8Array.of(1));
+	await ticks();
+	assert.deepEqual([...conn.guest.log], ["connect", "error"]);
 });
 
 test("datagrams go out through the ways of the page", async () => {

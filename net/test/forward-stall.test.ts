@@ -65,6 +65,26 @@ test("a network change cancels 100 opening connections and the next network open
 	assert.equal(Socket.most, 10);
 });
 
+for (const mode of ["rejected", "pending"]) {
+	test(`a ${mode} end write cannot give the guest a successful end`, async (t) => {
+		Socket.endFrame = true;
+		const n = open(1024);
+		t.after(() => n.way.close());
+		await ticks(20);
+		const relay = Socket.all[0]!;
+		n.channel.send(Uint8Array.of(1));
+		await flush();
+		relay.rejectWrites = mode === "rejected";
+		relay.stuck = mode === "pending";
+		n.channel.end();
+		await flush();
+		if (relay.left === null) relay.end(1000, "target closed");
+		await flush();
+		assert.deepEqual([...n.log], ["open", "ECONNRESET"]);
+		relay.go();
+	});
+}
+
 test("closing a download keeps queued frames behind receive credit", async (t) => {
 	const n = open(1);
 	t.after(() => n.way.close());

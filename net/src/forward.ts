@@ -99,6 +99,7 @@ class Stream implements Channel {
 	/** The relay takes the end of one side, and it went out. */
 	#takesEnd = false;
 	#endSent = false;
+	#endPending = false;
 	/** The target spoke after the last byte of the guest. */
 	#answers = false;
 	/** A byte of the guest went to a relay, so the target can have it. */
@@ -148,7 +149,7 @@ class Stream implements Channel {
 	start(socket: SocketStream, pair: Pair, missed: (again: boolean) => void): void {
 		clearTimeout(this.#late);
 		const again = this.#socket !== null;
-		this.#takesEnd = this.#endSent = false;
+		this.#takesEnd = this.#endSent = this.#endPending = false;
 		this.#socket = socket;
 		this.#idle.touch();
 		this.#writer = pair.writable.getWriter();
@@ -163,9 +164,9 @@ class Stream implements Channel {
 		let lost: NetError | null = null, heard = false, closed = false, first = true;
 		const seen = (error: NetError | null) => {
 			closed = true;
-			lost = error;
 			if (this.#socket !== socket || this.over) return;
-			if (heard || this.#handed) this.#lost = error ?? new NetError("ECONNRESET", "the target is gone", "relay-lost");
+			lost = error ?? (this.#unsent || this.#endPending ? new NetError("ECONNRESET", "the target closed with a write pending", "relay-lost") : null);
+			if (heard || this.#handed) this.#lost = lost ?? new NetError("ECONNRESET", "the target is gone", "relay-lost");
 			this.#more?.();
 		};
 		socket.closed.then(({ closeCode = 1005, reason = "" }) => seen(closeError(closeCode, reason, this.#ended)), () => {
@@ -212,7 +213,7 @@ class Stream implements Channel {
 				missed(!this.#handed);
 				if (!this.#handed) return void (this.#writer = null);
 			}
-			lost = closeError(closeCode, reason, this.#ended);
+			lost ??= closeError(closeCode, reason, this.#ended);
 		} catch {
 			lost = new NetError("ECONNRESET", "the connection to the relay is lost", "relay-lost");
 		}
@@ -225,7 +226,7 @@ class Stream implements Channel {
 		if (this.over) return;
 		if (lost) return this.fail(lost);
 		// The target is gone, and it did not get each byte of the guest.
-		if (this.#unsent) return this.fail(new NetError("ECONNRESET", "the target closed before it took each byte", "relay-lost"));
+		if (this.#unsent || this.#endPending) return this.fail(new NetError("ECONNRESET", "the target closed before it took the last write", "relay-lost"));
 		this.#leave();
 		this.#events.ended();
 		this.#events.closed(null);
@@ -291,9 +292,14 @@ class Stream implements Channel {
 		clearTimeout(this.#linger);
 		if (this.over || this.#endSent) return;
 		if (this.#takesEnd) {
-			this.#endSent = true;
+			this.#endSent = this.#endPending = true;
+			const writer = this.#writer!;
 			// It goes behind each byte that the writer still has.
-			return void this.#writer!.write(END).catch(() => {});
+			return void writer.write(END).then(() => {
+				if (writer === this.#writer) this.#endPending = false;
+			}, () => {
+				if (!this.over && writer === this.#writer) this.#socket?.close();
+			});
 		}
 		if (this.#unsent) return;
 		this.#linger = setTimeout(() => {

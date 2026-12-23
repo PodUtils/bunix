@@ -91,7 +91,7 @@ export class PacedSocket {
 		if (this.#closed || !this.#writer) return;
 		this.bufferedAmount += bytes.length;
 		const gone = () => { this.bufferedAmount -= bytes.length; };
-		this.#writer.write(bytes).then(gone, gone);
+		this.#writer.write(bytes).then(gone, () => { gone(); this.close(); });
 	}
 
 	pause(): void {

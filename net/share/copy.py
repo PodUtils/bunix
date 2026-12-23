@@ -1,0 +1,194 @@
+# SPDX-License-Identifier: 0BSD
+"""Copy a file over bunix-share. Run with get SOURCE DEST, put SOURCE DEST, or resume DIRECTORY."""
+
+import getpass
+import hashlib
+import json
+import os
+from pathlib import Path
+import posixpath
+import re
+from shlex import quote
+import subprocess
+import sys
+import tempfile
+import uuid
+
+
+def fail(message):
+	raise ValueError(message)
+
+
+def digest(path, count=None):
+	h = hashlib.sha256()
+	with open(path, "rb") as f:
+		while count is None or count > 0:
+			data = f.read(262144 if count is None else min(262144, count))
+			if not data:
+				break
+			h.update(data)
+			if count is not None:
+				count -= len(data)
+	return h.hexdigest()
+
+
+def login(code, command=None, batch=None):
+	base = Path(__file__).resolve().parent
+	env = os.environ.copy()
+	for key in ("BUNIX_RUN", "BUNIX_SFTP", "BUNIX_SFTP_BATCH", "BUNIX_DEBUG"):
+		env.pop(key, None)
+	env.update(BUNIX_CODE=code, BUNIX_STDIN="1")
+	if os.name == "nt":
+		env["BUNIX_CLIENT"] = str(base / "ssh.ps1")
+		if batch is None:
+			env["BUNIX_RUN"] = command
+		else:
+			env.update(BUNIX_SFTP="1", BUNIX_SFTP_BATCH=str(batch))
+		args = ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+			"$ErrorActionPreference='Stop'; & $env:BUNIX_CLIENT; exit $global:LASTEXITCODE"]
+	else:
+		args = ["sh", str(base / "ssh.sh")]
+		args += [command] if batch is None else ["--sftp", str(batch)]
+	result = subprocess.run(args, env=env, stdin=subprocess.DEVNULL,
+		stdout=subprocess.PIPE if batch is None else None)
+	if result.returncode:
+		fail("The shared connection or file operation failed.")
+	return (result.stdout or b"").decode("ascii").strip()
+
+
+def remote_sum(code, name, count=None):
+	path = quote(name)
+	read = f"sha256sum < {path}" if count is None else f"head -c {count} < {path} | sha256sum"
+	answer = login(code, f"test -f {path} && {read}")
+	if not re.fullmatch(r"[0-9a-f]{64}\s+-", answer):
+		fail("The guest did not return a SHA-256 sum.")
+	return answer[:64]
+
+
+def sftp_name(name):
+	if any(c in name for c in "\r\n\0"):
+		fail("SFTP batch commands need file names without line breaks.")
+	return '"' + name.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def start(code, kind, source, target):
+	get = kind == "get"
+	local = Path(os.path.abspath(target if get else source))
+	remote = source if get else target
+	if not remote or remote.endswith("/"):
+		fail("Give a file name on the guest.")
+	if not remote.startswith("/"):
+		remote = "./" + remote
+	sftp_name(remote)
+	sftp_name(local.as_posix())
+	if get:
+		if os.path.lexists(local):
+			fail("The destination already exists.")
+		check = remote_sum(code, remote)
+	else:
+		if not local.is_file():
+			fail("The source must be a regular file.")
+		dst = quote(remote)
+		login(code, f"test ! -e {dst} && test ! -L {dst}")
+		check = digest(local)
+	# Each attempt owns its files. Two hosts uploading to the same name never share a partial.
+	work = Path(tempfile.mkdtemp(prefix=".bunix-copy-", dir=local.parent if get else Path.cwd()))
+	record = dict(version=1, kind=kind, local=str(local), remote=remote, sha256=check, id=uuid.uuid4().hex)
+	with (work / "state.json").open("x", encoding="utf-8") as f:
+		json.dump(record, f)
+		f.flush()
+		os.fsync(f.fileno())
+	(work / "lock").write_bytes(b"1")
+	return work
+
+
+def copy(code, work, record):
+	if record["version"] != 1 or record["kind"] not in ("get", "put"):
+		fail("Unknown copy format.")
+	check, remote = record["sha256"], record["remote"]
+	if not re.fullmatch("[0-9a-f]{64}", check) or not re.fullmatch("[0-9a-f]{32}", record["id"]):
+		fail("Invalid copy state.")
+	local = Path(record["local"])
+	part = work / "part"
+	get = record["kind"] == "get"
+	box = posixpath.join(posixpath.dirname(remote), ".bunix-copy-" + record["id"])
+	temp = posixpath.join(box, "part")
+	d, p, dst = map(quote, (box, temp, remote))
+	if get:
+		if os.path.lexists(local):
+			if not local.is_symlink() and part.exists() and part.samefile(local) and digest(local) == check:
+				return
+			fail("The destination already exists.")
+		if remote_sum(code, remote) != check:
+			fail("The source changed. Start a new copy to use the new file.")
+		n = part.stat().st_size if part.exists() else 0
+		resume = n > 0 and digest(part) == remote_sum(code, remote, n)
+		op, src, out = ("reget" if resume else "get"), remote, part.as_posix()
+	else:
+		if digest(local) != check:
+			fail("The source changed. Start a new copy to use the new file.")
+		# A reply can be lost after the hard link succeeded. Never write that inode again.
+		status = login(code, f"if test -e {dst} || test -L {dst}; then "
+			f"test ! -L {dst} && test {dst} -ef {p} && echo published; else echo free; fi")
+		if status == "published":
+			if remote_sum(code, remote) != check:
+				fail("The published file changed.")
+			login(code, f"rm -- {p} && rmdir -- {d}")
+			return
+		if status != "free":
+			fail("The destination already exists.")
+		size = login(code, f"umask 077; (mkdir -- {d} 2>/dev/null || "
+			f"(test -d {d} && test ! -L {d})) && test ! -L {p} && "
+			f"(test -f {p} || (set -C; : > {p})) && wc -c < {p}")
+		n = int(size)
+		resume = 0 < n <= local.stat().st_size and digest(local, n) == remote_sum(code, temp)
+		op, src, out = ("reput" if resume else "put"), local.as_posix(), temp
+	batch = work / "batch"
+	batch.write_bytes((f"{op} {sftp_name(src)} {sftp_name(out)}\n").encode("utf-8"))
+	login(code, batch=batch)
+	if get:
+		if digest(part) != check:
+			fail("The downloaded file has a different SHA-256 sum.")
+		with part.open("rb+") as f:
+			os.fsync(f.fileno())
+		# Hard links publish a complete file and fail if another writer got there first.
+		os.link(part, local)
+	else:
+		if remote_sum(code, temp) != check:
+			fail("The uploaded file has a different SHA-256 sum.")
+		login(code, f"ln -T -- {p} {dst}")
+		login(code, f"rm -- {p} && rmdir -- {d}")
+
+
+def main(args):
+	if not (len(args) == 3 and args[0] in ("get", "put") or len(args) == 2 and args[0] == "resume"):
+		fail(__doc__)
+	code = os.environ.pop("BUNIX_CODE", "") or getpass.getpass("Share code: ")
+	work = Path(args[1]).absolute() if args[0] == "resume" else start(code, *args)
+	if work.is_symlink() or not work.name.startswith(".bunix-copy-"):
+		fail("Give the private transfer directory printed by the copy.")
+	if os.name != "nt" and (work.stat().st_uid != os.getuid() or work.stat().st_mode & 0o077):
+		fail("The transfer directory must be private to this user.")
+	print(f"To continue after a cut, use resume with this directory:\n{work}", file=sys.stderr, flush=True)
+	with (work / "lock").open("rb+") as lock:
+		if os.name == "nt":
+			import msvcrt
+			msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+		else:
+			import fcntl
+			fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+		record = json.loads((work / "state.json").read_text(encoding="utf-8"))
+		copy(code, work, record)
+		for name in ("part", "batch", "state.json"):
+			(work / name).unlink(missing_ok=True)
+	(work / "lock").unlink()
+	work.rmdir()
+	print(f"Verified SHA-256 {record['sha256']}")
+
+
+if __name__ == "__main__":
+	try:
+		main(sys.argv[1:])
+	except (OSError, ValueError, KeyError) as error:
+		print(f"bunix copy: {error}", file=sys.stderr)
+		sys.exit(1)

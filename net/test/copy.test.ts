@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: 0BSD
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+
+const helper = path.resolve(import.meta.dirname, "../share/copy.py");
+const sum = (data: Buffer) => createHash("sha256").update(data).digest("hex");
+
+for (const direction of ["get", "put"]) {
+	test(`a verified ${direction} resumes a cut and publishes the complete file once`, (t) => {
+		const dir = mkdtempSync(path.join(tmpdir(), "bunix-copy-"));
+		t.after(() => rmSync(dir, { recursive: true, force: true }));
+		const pc = path.join(dir, "pc"), guest = path.join(dir, "guest");
+		for (const d of [pc, guest]) mkdirSync(d);
+		const script = path.join(dir, "copy.py");
+		copyFileSync(helper, script);
+		// The login executes in the guest directory. The SFTP double cuts a real file write.
+		writeFileSync(path.join(dir, "ssh.sh"), `#!/bin/sh
+if [ "$1" = --sftp ]; then exec python3 "$DOUBLE" "$2"; fi
+cd "$GUEST" || exit 1
+exec sh -c "$1"
+`, { mode: 0o700 });
+		const double = path.join(dir, "transfer.py");
+		writeFileSync(double, `import os, pathlib, shlex, sys
+for line in pathlib.Path(sys.argv[1]).read_text(encoding="utf-8").splitlines():
+	cmd, src, dst = shlex.split(line)
+	get = cmd in ("get", "reget")
+	assert get or cmd in ("put", "reput")
+	remote = pathlib.Path(os.environ["GUEST"])
+	source = remote / src if get else pathlib.Path(src)
+	target = pathlib.Path(dst) if get else remote / dst
+	resume = cmd in ("reget", "reput") and target.exists()
+	offset = target.stat().st_size if resume else 0
+	with open(os.environ["TRACE"], "a", encoding="utf-8") as trace:
+		print(offset, file=trace)
+	with source.open("rb") as inp, target.open("ab" if resume else "wb") as out:
+		inp.seek(offset)
+		if os.environ["CUT"] == "1":
+			out.write(inp.read(98317))
+			sys.exit(69)
+		while chunk := inp.read(32768):
+			out.write(chunk)
+`);
+		const trace = path.join(dir, "offsets");
+		const run = (args: string[], cut = false) => spawnSync("python3", [script, ...args], {
+			cwd: pc, encoding: "utf8", timeout: 10_000,
+			env: { ...process.env, BUNIX_CODE: "test", GUEST: guest, DOUBLE: double, CUT: cut ? "1" : "0", TRACE: trace },
+		});
+		const src = "input set's bytes", dst = "finished copy";
+		const source = path.join(direction === "get" ? guest : pc, src);
+		const target = path.join(direction === "get" ? pc : guest, dst);
+		const data = randomBytes(2 * 1024 * 1024 + 1);
+		writeFileSync(source, data);
+		const cut = run([direction, src, dst], true);
+		assert.equal(cut.error, undefined);
+		assert.ok(cut.status !== null && cut.status !== 0);
+		assert.equal(existsSync(target), false);
+		const states = readdirSync(pc).filter((s) => s.startsWith(".bunix-copy-"));
+		assert.equal(states.length, 1, cut.stderr);
+		const resume = run(["resume", states[0]!]);
+		assert.equal(resume.status, 0, resume.stderr);
+		assert.equal(sum(readFileSync(target)), sum(data));
+		assert.deepEqual(readFileSync(trace, "utf8").trim().split("\n"), ["0", "98317"]);
+		assert.equal(existsSync(path.join(pc, states[0]!)), false);
+		writeFileSync(target, "work already here");
+		const occupied = run([direction, src, dst]);
+		assert.ok(occupied.status !== null && occupied.status !== 0);
+		assert.equal(readFileSync(target, "utf8"), "work already here");
+	});
+}

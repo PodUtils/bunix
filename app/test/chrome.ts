@@ -91,7 +91,7 @@ export class Chrome {
 
 	/** All processes of this browser, with their type ("" for the main one) and their own memory in MiB: anonymous pages on Linux, the private working set on Windows. */
 	processes(): { pid: number; type: string; own: number }[] {
-		const all: { pid: number; ppid: number; cmd: string; mib?: number }[] = process.platform === "win32" ? windowsProcesses() : [];
+		const all: { pid: number; ppid: number; cmd: string; mib?: number; at?: number }[] = process.platform === "win32" ? windowsProcesses() : [];
 		if (process.platform !== "win32") for (const d of readdirSync("/proc")) {
 			if (!/^\d+$/.test(d)) continue;
 			try {
@@ -100,9 +100,12 @@ export class Chrome {
 			} catch {}
 		}
 		const mine = new Set(all.filter((p) => p.cmd.includes(this.#mark)).map((p) => p.pid));
+		// Windows gives the number of a process that ended to another one. So a child must be younger than its parent: else it is a browser
+		// of the person at this PC, whose parent ended long ago.
+		const born = new Map(all.map((p) => [p.pid, p.at ?? 0]));
 		for (let more = true; more;) {
 			more = false;
-			for (const p of all) if (!mine.has(p.pid) && mine.has(p.ppid)) more = !!mine.add(p.pid);
+			for (const p of all) if (!mine.has(p.pid) && mine.has(p.ppid) && (p.at ?? 0) >= born.get(p.ppid)!) more = !!mine.add(p.pid);
 		}
 		return all.filter((p) => mine.has(p.pid)).map(({ pid, cmd, mib }) => {
 			let own = mib ?? 0;
@@ -135,11 +138,11 @@ export class Chrome {
 }
 
 /** The processes of Windows, with their private working set. */
-function windowsProcesses(): { pid: number; ppid: number; cmd: string; mib: number }[] {
+function windowsProcesses(): { pid: number; ppid: number; cmd: string; mib: number; at: number }[] {
 	const script = `$m = @{}; Get-CimInstance Win32_PerfRawData_PerfProc_Process | ForEach-Object { $m[[int]$_.IDProcess] = $_.WorkingSetPrivate };
-Get-CimInstance Win32_Process -Filter "Name like '%chrome%' or Name like '%edge%' or Name like '%brave%'" | ForEach-Object { [pscustomobject]@{ pid = $_.ProcessId; ppid = $_.ParentProcessId; cmd = [string]$_.CommandLine; mib = $m[[int]$_.ProcessId] / 1MB } } | ConvertTo-Json -Compress`;
+Get-CimInstance Win32_Process -Filter "Name like '%chrome%' or Name like '%edge%' or Name like '%brave%'" | ForEach-Object { [pscustomobject]@{ pid = $_.ProcessId; ppid = $_.ParentProcessId; cmd = [string]$_.CommandLine; at = $_.CreationDate.Ticks / 10000; mib = $m[[int]$_.ProcessId] / 1MB } } | ConvertTo-Json -Compress`;
 	const out = execFileSync("powershell", ["-NoProfile", "-Command", script], { encoding: "utf8", maxBuffer: 1 << 26 }).trim();
-	return out ? [JSON.parse(out)].flat() as { pid: number; ppid: number; cmd: string; mib: number }[] : [];
+	return out ? [JSON.parse(out)].flat() as { pid: number; ppid: number; cmd: string; mib: number; at: number }[] : [];
 }
 
 /** Free space and type of the file system under the profiles: a tmpfs counts as RAM. */

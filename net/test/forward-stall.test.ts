@@ -85,6 +85,19 @@ for (const mode of ["rejected", "pending"]) {
 	});
 }
 
+test("a rejected payload write reaches the guest while the relay is still open", async (t) => {
+	const n = open(1024);
+	t.after(() => n.way.close());
+	await ticks(20);
+	const relay = Socket.all[0]!;
+	relay.rejectWrites = true;
+	n.channel.send(Uint8Array.of(42));
+	await flush();
+	assert.deepEqual([...n.log], ["open", "ECONNRESET"]);
+	assert.notEqual(relay.left, null);
+	assert.equal(Socket.tries, 1);
+});
+
 test("wake expires a day-old connection before a throttled timer runs", async (t) => {
 	const now = Date.now();
 	t.mock.timers.enable({ apis: ["Date", "setTimeout"], now });

@@ -256,14 +256,16 @@ class Stream implements Channel {
 			const part = bytes.subarray(at, at + FRAME) as Uint8Array<ArrayBuffer>;
 			const writer = this.#writer!;
 			this.#unsent += part.length;
-			// After a failure the count stays, and the Close of the socket says what became of the connection.
 			writer.write(part).then(() => {
 				this.#unsent -= part.length;
 				if (this.over || writer !== this.#writer) return;
 				this.#idle.touch();
 				this.#events.sent(part.length);
 				if (this.#ended) this.#wait();
-			}, () => {});
+			}, () => {
+				// The read side can stay open after the writer fails.
+				if (writer === this.#writer) this.fail(new NetError("ECONNRESET", "the relay rejected a write", "relay-lost"));
+			});
 		}
 	}
 

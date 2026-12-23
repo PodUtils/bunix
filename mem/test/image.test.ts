@@ -108,9 +108,19 @@ test("an incomplete store works offline for what it has, and waits for the rest"
 	setTimeout(() => (net.down = false), 300);
 	await later;
 	net.down = true;
-	const im2 = new Uint8Array(512);
-	await assert.rejects(async () => im.read(20 * CHUNK, [im2]), (e: unknown) => codeOf(e) === "content-offline");
+	// The guest gets no error: it waits until the network is back, or until the image is closed.
+	const waits = check(im, net, 20 * CHUNK, 4096), last = Promise.resolve(im.read(30 * CHUNK, [new Uint8Array(512)]));
+	last.catch(() => {});
+	await new Promise((f) => setTimeout(f, 1500));
+	assert.equal(im.waiting, 2);
+	assert.ok(im.stuckMs > 1000 && im.stats().stuckMs > 1000, `${im.stuckMs}`);
+	net.down = false;
+	im.retry();
+	await waits;
 	im.close();
+	await last.catch((e: unknown) => assert.equal(codeOf(e), "state"));
+	assert.equal(im.waiting, 0);
+	assert.equal(im.stuckMs, 0);
 });
 
 test("Save-Data stops the background fetch, and reads go on", async () => {

@@ -25,7 +25,7 @@ const SLOWEST = 10_000;
  * It ends only when all is here, when the image closes, or when another
  * machine writes this store. `quiet` says if the guest leaves room now.
  */
-export async function fetchRest(im: CachedImage, quiet: () => boolean, signal: AbortSignal, blocked: () => boolean = saveData): Promise<boolean> {
+export async function fetchRest(im: CachedImage, quiet: () => boolean, signal: AbortSignal, blocked: () => boolean = saveData, slowest = SLOWEST): Promise<boolean> {
 	const { store } = im, steps = Math.ceil(store.chunks / STEP), now = () => performance.now();
 	/** Steps that failed: when to try again, and the pause before that. */
 	const aside = new Map<number, { at: number; wait: number }>();
@@ -43,7 +43,7 @@ export async function fetchRest(im: CachedImage, quiet: () => boolean, signal: A
 			if (!store.writes) return false;
 			// The reads of the guest go first, except when they wait for something that does not come.
 			const free = quiet() && now() - im.lastMiss >= 1000 && !(im.busy && im.stuckMs < 2000);
-			if (!free && now() - last < SLOWEST) {
+			if (!free && now() - last < slowest) {
 				await im.pause(250);
 				continue;
 			}

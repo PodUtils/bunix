@@ -40,7 +40,7 @@ far("target", target);
 const server = env.SERVER ?? "wisp";
 let wispServer = far(server, relay);
 await sleep(1000);
-const pool = ["tcp.ssh.relay.ajam.dev", ...(env.HOSTS?.split(",") ?? [])];
+const pool = ["tcp.ssh.relay.ajam.dev", ...(env.HOSTS?.split(",").filter(Boolean) ?? [])];
 /** For `failover`: the hosts of each way of the page go through a pipe of their own. */
 const pipes = what === "failover" ? [0, 1].map((n) => far("pipe", target + 20 + n, pool[0]!)) : [];
 const rules = pool.map((h, i) => `MAP ${h} 127.0.0.1:${target + 20 + (i % 2)}`).join(",");

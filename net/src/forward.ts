@@ -11,7 +11,8 @@
 // module sends nothing to prevent that: the guest gets a normal end, and its
 // program opens a new connection when it needs one. Chromium opens one
 // WebSocket at a time to one address, so a page gets about 20 new
-// connections in a second.
+// connections in a second. The relay also ends a connection whose guest reads
+// nothing for a minute or more in the middle of a download.
 
 import { opening } from "./gate.ts";
 import { NetError, type Channel, type ChannelEvents, type Link, type LinkState, type Target, type Transport } from "./transport.ts";
@@ -47,12 +48,6 @@ const AVOID_MS = 30_000;
 const FRAME = 64 * 1024;
 /** The guest ended its side: close when the target says nothing for this long. */
 const LINGER_MS = 15_000;
-/**
- * The relay ends a connection whose page reads nothing for 60 s. A program
- * that pauses in a download (a package that unpacks) gets a few minutes: the
- * page takes one message in each period, this many times.
- */
-const TRICKLE_MS = 40_000, TRICKLES = 6;
 /** A relay that did not reach a target is not asked for it again for this time. */
 const MISS_MS = 10 * 60_000, TRIES = 3;
 const RETRY_FIRST_MS = 250, RETRY_MOST_MS = 4000;
@@ -116,11 +111,11 @@ class Stream implements Channel {
 	}
 
 	async #read(reader: ReadableStreamDefaultReader<ArrayBuffer | string>, socket: SocketStream, missed: (again: boolean) => void): Promise<void> {
-		let lost: NetError | null = null, heard = false, trickles = 0;
+		let lost: NetError | null = null, heard = false;
 		try {
 			while (!this.over) {
-				if (this.#room > 0) trickles = 0;
-				else if (!await this.#credit(trickles++ < TRICKLES)) continue;
+				while (this.#room <= 0 && !this.over) await new Promise<void>((resolve) => { this.#more = resolve; });
+				if (this.over) break;
 				const { value, done } = await reader.read();
 				if (done || this.over) break;
 				// An empty frame keeps the way open, and carries nothing.
@@ -152,17 +147,6 @@ class Stream implements Channel {
 		this.#leave();
 		this.#events.ended();
 		this.#events.closed(null);
-	}
-
-	/** True when there is credit; with `trickle`, also when the relay would soon give up this page. */
-	#credit(trickle: boolean): Promise<boolean> {
-		return new Promise((resolve) => {
-			const timer = trickle ? setTimeout(() => resolve(true), TRICKLE_MS) : undefined;
-			this.#more = () => {
-				clearTimeout(timer);
-				resolve(this.#room > 0 || this.over);
-			};
-		});
 	}
 
 	#give(): void {
@@ -244,7 +228,7 @@ class Stream implements Channel {
 export function forward(options: ForwardOptions): Transport {
 	const Socket = (globalThis as unknown as { WebSocketStream: SocketStreamClass }).WebSocketStream;
 	const live = new Set<Stream>(), avoid = new Map<string, number>(), missed = new Map<string, number>();
-	let state: LinkState = "idle", rttMs = 0, refused = false;
+	let state: LinkState = "idle", rttMs = 0;
 	let probing: { host: string; at: number; alive: Promise<boolean> } | null = null;
 
 	function say(next: LinkState): void {
@@ -272,8 +256,10 @@ export function forward(options: ForwardOptions): Transport {
 	/** `wanted`: false when the guest gave up while this one waited for its turn. */
 	const connect = (host: string, target: string, query = "", wanted = () => true) => opening(async (): Promise<{ socket: SocketStream; pair: Pair }> => {
 		if (!wanted()) throw new Error("not wanted");
-		const token = await options.token(refused), abort = new AbortController(), start = performance.now();
-		refused = false;
+		// An empty name would make the browser take the next part of the URL as the
+		// host, and give the token to it.
+		if (!host) throw new Error("no relay is known");
+		const token = await options.token(false), abort = new AbortController(), start = performance.now();
 		const socket = new Socket(`wss://${host}/connect/${target}?token=${encodeURIComponent(token)}${query}`, { signal: abort.signal });
 		socket.closed.catch(() => {});
 		const timer = setTimeout(() => abort.abort(), OPEN_MS);
@@ -331,8 +317,8 @@ export function forward(options: ForwardOptions): Transport {
 			avoid.set(host, Date.now() + AVOID_MS);
 			if (stream.tried.size || options.hosts(port).some((h) => free(h, stream))) continue;
 			// No host takes this page: the network is away, or the token is bad.
-			refused = true;
 			say("down");
+			await options.token(true).catch(() => {});
 			if (Date.now() > stream.deadline) return stream.fail(new NetError("EHOSTUNREACH", "no relay answers", "relay-away"));
 			await new Promise((resolve) => setTimeout(resolve, wait));
 			wait = Math.min(wait * 2, RETRY_MOST_MS);

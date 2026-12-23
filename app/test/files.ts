@@ -15,7 +15,7 @@ import { sleep, type Tab } from "./site.ts";
 
 const ID = "cat /etc/hostname /etc/machine-id 2>/dev/null; true";
 /** This browser has no file picker, as Brave: the page then gives a download. */
-const NO_PICKER = "delete globalThis.showSaveFilePicker;";
+const NO_PICKER = "delete globalThis.showSaveFilePicker; delete globalThis.showOpenFilePicker;";
 /** A program that only the memory knows. */
 const COUNTER = "nohup sh -c 'i=0; while :; do i=$((i+1)); echo $i >/run/count; sleep 0.1; done' >/dev/null 2>&1 &";
 const counter = async (t: Tab) => Number(await t.must("cat /run/count 2>/dev/null || echo -1"));
@@ -42,8 +42,8 @@ async function open(t: Tab, file: string, yes = true): Promise<void> {
 	}
 	await (await pick).setFiles(file);
 	if (!yes) return;
-	await wait(() => t.p.evaluate("document.getElementById('d-ask').open"), "the question before a file is opened");
-	await t.p.click("#ask-yes");
+	await wait(() => t.p.evaluate("document.getElementById('d-open').open"), "the question before a file is opened");
+	await t.p.click("#open-ok");
 }
 
 async function save(x: Bench, t: Tab, kind: "whole" | "small"): Promise<string> {
@@ -100,9 +100,9 @@ await main({
 		await t.must(COUNTER);
 		const first = await t.p.evaluate("bunix.record.id") as string;
 		await open(t, a.small, false);
-		await wait(() => t.p.evaluate("document.getElementById('d-ask').open"), "the question");
-		x.match(await t.p.textContent("#d-ask"), /cannot reach this PC or your other Linux machines/);
-		await t.p.click("#d-ask button[value=close]");
+		await wait(() => t.p.evaluate("document.getElementById('d-open').open"), "the question");
+		x.match(await t.p.textContent("#d-open"), /cannot reach this PC or your other Linux machines/);
+		await t.p.click("#d-open button[value=close]");
 		x.eq(await places(t), 1, "machines after a No");
 		await open(t, a.small);
 		await wait(async () => await t.p.evaluate("bunix.record.id") !== first, "the other machine");

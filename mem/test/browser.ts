@@ -2,12 +2,16 @@
 // A real Chromium with a profile on disk, in a cgroup scope of its own, so
 // that its memory can be read and its peak is not mixed with other programs.
 //
+// On Windows there is no such scope: launch() and kill() work there, and the
+// numbers of the memory do not.
+//
 // Environment: CHROME (the browser), PLAYWRIGHT (the path of playwright-core),
 // WORK (a directory on a real disk for the profiles).
 
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { basename } from "node:path";
 
 /** The few parts of Playwright that the tests use. */
 export interface Page {
@@ -27,6 +31,7 @@ interface Context {
 
 const need = (k: string) => process.env[k] ?? (() => { throw new Error(`set ${k}`); })();
 export const WORK = need("WORK");
+const WINDOWS = process.platform === "win32";
 
 export interface Mem {
 	/** PSS of all processes of the browser, in MiB. */
@@ -44,14 +49,21 @@ const field = (s: string, name: string) => Number(new RegExp(`^${name}:?\\s+(\\d
 export class Browser {
 	readonly ctx: Context;
 	readonly cgroup: string;
-	private constructor(ctx: Context, cgroup: string) {
+	/** The name of its profile, which only this browser has in its command line. */
+	readonly #profile: string;
+	private constructor(ctx: Context, cgroup: string, profile = "") {
 		this.ctx = ctx;
 		this.cgroup = cgroup;
+		this.#profile = profile;
 	}
 
 	static async launch(profile: string, { limitMiB = 0, headless = true, args = [] as string[] } = {}): Promise<Browser> {
 		const { chromium } = createRequire(import.meta.url)(need("PLAYWRIGHT")) as { chromium: { launchPersistentContext(d: string, o: object): Promise<Context> } };
 		mkdirSync(`${WORK}/${profile}`, { recursive: true });
+		if (WINDOWS) {
+			const ctx = await chromium.launchPersistentContext(`${WORK}/${profile}`, { executablePath: need("CHROME"), headless, args, viewport: { width: 1000, height: 700 } });
+			return new Browser(ctx, "", profile);
+		}
 		const unit = `bxmem-${process.pid}-${Math.random().toString(36).slice(2, 8)}`, sh = `${WORK}/${unit}.sh`;
 		writeFileSync(sh, `#!/bin/sh\nexec systemd-run --user --scope -q --collect --unit=${unit} -p MemoryAccounting=yes ${limitMiB ? `-p MemoryMax=${limitMiB}M` : ""} env DBUS_SESSION_BUS_ADDRESS=disabled: '${need("CHROME")}' "$@"\n`);
 		chmodSync(sh, 0o755);
@@ -64,6 +76,10 @@ export class Browser {
 	}
 
 	pids(): number[] {
+		if (WINDOWS) {
+			const list = `Get-CimInstance Win32_Process -Filter "Name='${basename(need("CHROME"))}'" | Where-Object { $_.CommandLine -like '*${this.#profile}*' } | ForEach-Object { $_.ProcessId }`;
+			return execFileSync("powershell", ["-NoProfile", "-Command", list], { encoding: "utf8" }).split(/\s+/).filter(Boolean).map(Number);
+		}
 		try {
 			return readFileSync(`${this.cgroup}/cgroup.procs`, "utf8").split("\n").filter(Boolean).map(Number);
 		} catch {

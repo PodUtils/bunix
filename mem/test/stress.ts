@@ -73,7 +73,8 @@ try {
 		await new Promise((r) => setTimeout(r, 400 + (i * 373) % 900));
 		if (i % 3 === 0) {
 			// This kernel cannot save a stopped program: a clear and fast "no", and the guest runs on.
-			await run("kill -STOP $(cat /run/s/pid)");
+			const stopped = await run("p=$(cat /run/s/pid); kill -STOP $p || exit 1; for i in $(seq 50); do grep -q '^State:.*T (stopped)' /proc/$p/status && { echo stopped; break; }; sleep 0.02; done");
+			assert.equal(stopped, "stopped\n", "the guest confirmed the stop");
 			const held = (await run("sleep 0.1; cat /run/s/tick")).trim();
 			const t0 = performance.now();
 			const fault = await page.evaluate<{ code: string; detail: string } | null, void>("machine.compact().then(() => null, (e) => ({ code: e.code, detail: e.detail }))");

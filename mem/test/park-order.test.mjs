@@ -74,6 +74,26 @@ test("a key typed after stop is delivered to the replacement guest", async (t) =
   assert.deepEqual(delivered, ["K"]);
 });
 
+test("disposal ends a compact waiting for the close hold", async (t) => {
+  const old = Object.getOwnPropertyDescriptor(globalThis, "crossOriginIsolated");
+  Object.defineProperty(globalThis, "crossOriginIsolated", { value: true, configurable: true });
+  t.after(() => {
+    if (old) Object.defineProperty(globalThis, "crossOriginIsolated", old);
+    else delete globalThis.crossOriginIsolated;
+  });
+  const machine = await openPage(t, (worker, message) => {
+    if (message.op === "release") assert.equal(machine.saveNow(0), true);
+    if (message.t === "save-now") Atomics.store(message.done, 0, 1);
+    if (message.t === "call") worker.reply(message, {});
+  });
+  const compact = machine.compact();
+  await nextTurn();
+  assert.equal(machine.state, "suspended");
+  machine.close();
+  await assert.rejects(compact, /closed/);
+  assert.equal(machine.state, "off");
+});
+
 test("a generic call cannot leave page and guest in opposite states", async (t) => {
   let frozen = false;
   const machine = await openPage(t, (worker, message) => {

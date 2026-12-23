@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: 0BSD
-// What a user of a system waits for, and what it costs: from the click to the
-// first answered command, with no limit and on a line of 20 Mbit/s and 40 ms;
+// What a user of a system waits for, and what it costs: from the start of the
+// golden machine (with no setup) to the first answered command, with no limit and on a line of 20 Mbit/s and 40 ms;
 // a later visit; the memory of the guest at the prompt.
 //
 //   node app/test/visits.ts [ROUNDS]      OUT: the site of one system
@@ -28,9 +28,9 @@ for (const [name, line] of Object.entries(LINES)) {
 		let b = await Chrome.launch(dir);
 		try {
 			let t = await Tab.open(b, s, `globalThis.bunixTest = { session: { background: false } }`);
-			await t.waitView("front", 120_000);
+			await t.waitView("setup", 120_000);
 			let t0 = Date.now();
-			await t.p.click("#start");
+			await t.p.evaluate("void bunix.first()");
 			await t.waitRunning(300_000);
 			first.push(await answer(t, t0));
 			bytes.push(s.bytes);
@@ -51,6 +51,6 @@ for (const [name, line] of Object.entries(LINES)) {
 			rmSync(dir, { recursive: true, force: true });
 		}
 	}
-	console.log(`${name}: click to the first answer ${(median(first) / 1000).toFixed(1)} s (${first.map((x) => (x / 1000).toFixed(1)).join(" ")}), ${(median(bytes) / 1e6).toFixed(1)} MB; later visit ${(median(later) / 1000).toFixed(1)} s (${later.map((x) => (x / 1000).toFixed(1)).join(" ")}); ${memory}; ${[...how].join(", ")}`);
+	console.log(`${name}: start to the first answer ${(median(first) / 1000).toFixed(1)} s (${first.map((x) => (x / 1000).toFixed(1)).join(" ")}), ${(median(bytes) / 1e6).toFixed(1)} MB; later visit ${(median(later) / 1000).toFixed(1)} s (${later.map((x) => (x / 1000).toFixed(1)).join(" ")}); ${memory}; ${[...how].join(", ")}`);
 }
 process.exit(0);

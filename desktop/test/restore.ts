@@ -77,6 +77,7 @@ try {
 	await d.start();
 	await d.allowClipboard();
 	await d.boot();
+	await d.overlay();
 	const t0 = await now(), s = await d.sh(`${SCRIPT} start; echo rc=$?`);
 	assert.match(s, /rc=0/, s);
 	await d.until("the agent", () => d.eval("lab.view.agent.up"), 60_000);

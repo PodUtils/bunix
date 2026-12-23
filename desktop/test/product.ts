@@ -6,11 +6,9 @@
 //
 //   node desktop/test/product.ts [NAME...]      only these checks
 //
-// Environment: see desk.ts. FILES: a directory that is copied over the files of
-// the image first (features/desktop/files), to test a change without a new image. SHOT: a directory for a picture after each check.
+// Environment: see desk.ts. SHOT: a directory for a picture after each check.
 
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { Desk, sleep } from "./desk.ts";
@@ -82,11 +80,7 @@ try {
 	await d.allowClipboard();
 	await d.boot();
 	await d.sh("systemctl is-system-running --wait");
-	if (process.env.FILES) {
-		const tar = execFileSync("tar", ["czf", "-", "--owner=0", "--group=0", "-C", process.env.FILES, "."], { maxBuffer: 1 << 26 }).toString("base64");
-		for (let i = 0; i < tar.length; i += 60_000) await d.sh(`echo ${tar.slice(i, i + 60_000)} | base64 -d >>/tmp/files.tgz`);
-		assert.equal(await d.sh("tar xzf /tmp/files.tgz -C / && systemctl daemon-reload && rm /tmp/files.tgz"), "");
-	}
+	await d.overlay();
 	console.log(`desktop start: ${await startDesktop()} ms`);
 	await d.eval("lab.calm(1000, 0.3)");
 

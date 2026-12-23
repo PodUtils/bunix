@@ -4,8 +4,9 @@
 // own clock for all times.
 //
 // Environment: CHROME, PLAYWRIGHT, WORK (a real disk), OUT (build.sh), IMAGE
-// (an erofs image with its .id beside it).
+// (an erofs image with its .id beside it), FILES (see overlay()).
 
+import { execFileSync } from "node:child_process";
 import { readFileSync, rmSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { Browser, type Page } from "../../mem/test/browser.ts";
@@ -93,6 +94,20 @@ export class Desk {
 		const f = await this.eval<string | null>("lab.failed");
 		if (f) throw new Error(`the machine did not start: ${f}\n${(await this.eval<string[]>("lab.log")).join("\n")}`);
 		return this.eval("lab.times");
+	}
+
+	/**
+	 * Copy the directories of FILES (with ":" between them) over the files of
+	 * the image, to test a change without a new image. Call it before the
+	 * desktop starts.
+	 */
+	async overlay(dirs = process.env.FILES): Promise<void> {
+		for (const dir of dirs?.split(":").filter(Boolean) ?? []) {
+			const tar = execFileSync("tar", ["czf", "-", "--owner=0", "--group=0", "-C", dir, "."], { maxBuffer: 1 << 28 }).toString("base64");
+			for (let at = 0; at < tar.length; at += 90_000) await this.sh(`echo ${tar.slice(at, at + 90_000)} | base64 -d >>/var/tmp/files.tgz`);
+			const said = await this.sh("tar xzf /var/tmp/files.tgz --keep-directory-symlink -C / && rm /var/tmp/files.tgz && systemctl daemon-reload");
+			if (said.trim()) throw new Error(`FILES ${dir}: ${said}`);
+		}
 	}
 
 	/** Memory of the browser in MiB: `tab` is the process of the page, `all` is every process of this browser. Private and shared memory, no files. */

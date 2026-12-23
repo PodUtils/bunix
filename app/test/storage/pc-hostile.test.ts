@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: 0BSD
-// Run with Node 24: node --test app/test/storage/pc-hostile.test.ts
 import assert from "node:assert/strict";
 import test from "node:test";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { registerHooks } from "node:module";
-import { setImmediate as nextTurn } from "node:timers/promises";
+import { Disk, faults, type Image, type Plan } from "./pc-drive.ts";
 
-// The SDK that the build made (app/build.sh sdk).
 const sdk = pathToFileURL(join(process.env.WORK ?? join(import.meta.dirname, "../../.work"), "sdk/js/core/fs.ts"));
 registerHooks({ resolve(id, context, next) {
 	return id === "unkernel-sdk/core/fs.ts" ? { url: sdk.href, shortCircuit: true } : next(id, context);
@@ -15,196 +13,11 @@ registerHooks({ resolve(id, context, next) {
 const { PcFolder } = await import("../../src/pc-fs.ts");
 type Guest = InstanceType<typeof PcFolder>;
 type Open = Awaited<ReturnType<Guest["open"]>>;
-type Image = Record<string, string>;
 type Patch = Record<string, string | null>;
-const faults = ["NotFoundError", "NoModificationAllowedError", "NotAllowedError", "QuotaExceededError", "InvalidStateError"];
-function fail(name: string): never { throw new DOMException(name, name); }
 const flags = (truncate = false, append = false) => ({ read: true, write: true, truncate, append });
 const reader = { ...flags(), write: false };
 const old = "abcdef", fresh = "new contents", outside = "PC edit";
 const stop = Symbol("program stopped");
-
-class Entry {
-	name: string;
-	parent?: Entry;
-	kind: "file" | "directory";
-	children = new Map<string, Entry>();
-	data = Buffer.alloc(0);
-	mtime = 0;
-	locks = new Map<object, { generation: number; exclusive: boolean }>();
-	constructor(name: string, kind: Entry["kind"], parent?: Entry) {
-		this.name = name; this.kind = kind; this.parent = parent;
-	}
-}
-type Call = { op: string; api: string; target?: string };
-type Plan = { at: number; event: string };
-class Disk {
-	root = new Entry("", "directory");
-	own = new Entry("@", "directory");
-	generation = 1;
-	clock = 1;
-	fold: boolean;
-	calls: Call[] = [];
-	op = "";
-	target?: string;
-	plan?: Plan;
-	hit = false;
-	check = () => {};
-	edit = (_remove: boolean) => {};
-	constructor(fold: boolean) {
-		this.fold = fold;
-		this.put("a", old); this.put("guard", "leave me alone");
-	}
-	key(name: string) { return this.fold ? name.toLowerCase() : name; }
-	put(name: string, text: string) {
-		const key = this.key(name), e = this.root.children.get(key) ?? new Entry(name, "file", this.root);
-		e.data = Buffer.from(text, "latin1"); e.mtime = ++this.clock;
-		this.root.children.set(key, e);
-	}
-	image(): Image {
-		const out: Image = {};
-		function walk(d: Entry, prefix: string) {
-			for (const e of d.children.values()) {
-				const path = prefix + e.name;
-				if (e.kind === "file") out[path] = e.data.toString("latin1");
-				else { out[path + "/"] = ""; walk(e, path + "/"); }
-			}
-		}
-		walk(this.root, ""); walk(this.own, "@/");
-		return out;
-	}
-	live(e: Entry): boolean {
-		return !e.parent || (e.parent.children.get(this.key(e.name)) === e && this.live(e.parent));
-	}
-	handle(e: Entry, gen = this.generation): Handle { return new Handle(this, e, gen); }
-	async call<T>(h: Handle, api: string, body: () => T): Promise<T> {
-		if (h.gen !== this.generation) fail("InvalidStateError");
-		if (this.op) {
-			this.calls.push({ op: this.op, api, target: this.target });
-			if (this.plan?.at === this.calls.length) {
-				this.hit = true;
-				const event = this.plan.event;
-				if (faults.includes(event)) fail(event);
-				await nextTurn(); // The call has started but has made no change yet.
-				if (event === "kill") this.generation++;
-				if (event === "edit" || event === "remove") this.edit(event === "remove");
-			}
-		}
-		if (h.gen !== this.generation) fail("InvalidStateError");
-		if (!this.live(h.e)) fail(api === "snapshot.read" ? "NotReadableError" : "NotFoundError");
-		const value = body();
-		this.check();
-		return value;
-	}
-}
-
-class Handle {
-	d: Disk; e: Entry; gen: number;
-	constructor(d: Disk, e: Entry, gen: number) { this.d = d; this.e = e; this.gen = gen; }
-	get kind() { return this.e.kind; }
-	get name() { return this.e.name; }
-	call<T>(api: string, body: () => T) { return this.d.call(this, api, body); }
-	isSameEntry(h: Handle) { return this.call("isSameEntry", () => this.e === h.e); }
-	queryPermission() { return this.call("queryPermission", () => "granted"); }
-	child(name: string, kind: Entry["kind"], create = false) {
-		return this.call(`get ${kind} ${name}${create ? " create" : ""}`, () => {
-			const key = this.d.key(name);
-			let e = this.e.children.get(key);
-			if (!e && create) {
-				e = new Entry(name, kind, this.e); e.mtime = ++this.d.clock;
-				this.e.children.set(key, e);
-			}
-			if (!e) fail("NotFoundError");
-			if (e.kind !== kind) fail("TypeMismatchError");
-			return this.d.handle(e, this.gen);
-		});
-	}
-	getDirectoryHandle(n: string, o = { create: false }) { return this.child(n, "directory", o.create); }
-	getFileHandle(n: string, o = { create: false }) { return this.child(n, "file", o.create); }
-	locked(e: Entry) { return [...e.locks.values()].some(l => l.generation === this.gen); }
-	removeEntry(name: string, o = { recursive: false }) {
-		return this.call(`remove ${name}`, () => {
-			const key = this.d.key(name), e = this.e.children.get(key);
-			if (!e) fail("NotFoundError");
-			if (e.children.size && !o.recursive) fail("InvalidModificationError");
-			if (this.locked(e)) fail("NoModificationAllowedError");
-			this.e.children.delete(key);
-		});
-	}
-	async *entries() {
-		const it = this.e.children.values();
-		for (;;) {
-			const n = await this.call("entries.next", () => it.next());
-			if (n.done) return;
-			yield [n.value.name, this.d.handle(n.value, this.gen)] as const;
-		}
-	}
-	async *keys() { for await (const [name] of this.entries()) yield name; }
-	async *values() { for await (const [, h] of this.entries()) yield h; }
-	move(to: Handle | string, name?: string) {
-		return this.call("move", () => {
-			const dir = typeof to === "string" ? this.e.parent! : to.e;
-			if (!this.d.live(dir)) fail("NotFoundError");
-			const n = typeof to === "string" ? to : name!, k = this.d.key(n), dest = dir.children.get(k);
-			if (dest?.kind === "directory") fail("TypeMismatchError");
-			if (this.locked(this.e) || (dest && this.locked(dest))) fail("NoModificationAllowedError");
-			this.e.parent!.children.delete(this.d.key(this.name));
-			this.e.parent = dir; this.e.name = n; dir.children.set(k, this.e);
-		});
-	}
-	getFile() {
-		return this.call("getFile", () => {
-			const stamp = this.e.mtime, h = this;
-			function guard<T extends Blob>(blob: T): T {
-				const slice = blob.slice.bind(blob), read = blob.arrayBuffer.bind(blob);
-				const arrayBuffer = () => h.call("snapshot.read", () => {
-					if (h.e.mtime !== stamp) fail("NotReadableError");
-					return read();
-				});
-				return Object.assign(blob, {
-					slice: (...args: Parameters<Blob["slice"]>) => guard(slice(...args)),
-					arrayBuffer, bytes: async () => new Uint8Array(await arrayBuffer()),
-					text: async () => new TextDecoder().decode(await arrayBuffer()),
-					stream: () => new ReadableStream({ async start(c) {
-						c.enqueue(new Uint8Array(await arrayBuffer())); c.close();
-					} }),
-				});
-			}
-			return guard(new File([this.e.data], this.name, { lastModified: stamp }));
-		});
-	}
-	createWritable(o: { keepExistingData?: boolean; mode?: string } = {}) {
-		return this.call("createWritable", () => {
-			const e = this.e, token = {}, exclusive = o.mode === "exclusive";
-			for (const l of e.locks.values())
-				if (l.generation === this.gen && (exclusive || l.exclusive)) fail("NoModificationAllowedError");
-			e.locks.set(token, { generation: this.gen, exclusive });
-			let bytes = o.keepExistingData ? Buffer.from(e.data) : Buffer.alloc(0), pos = 0;
-			const call = (api: string, fn: () => void) => this.call(api, () => {
-				if (!e.locks.has(token)) fail("InvalidStateError");
-				fn();
-			});
-			function resize(size: number) {
-				const b = Buffer.alloc(size); bytes.copy(b); bytes = b; pos = Math.min(pos, size);
-			}
-			const seek = (n: number) => call("seek", () => { pos = n; });
-			const truncate = (n: number) => call("truncate", () => resize(n));
-			return { seek, truncate, async write(arg: any) {
-				if (arg?.type === "truncate") return truncate(arg.size);
-				if (arg?.type === "seek") return seek(arg.position);
-				const cmd = arg?.type === "write", data = cmd ? arg.data : arg;
-				const b = Buffer.from(data instanceof Blob ? await data.arrayBuffer() : data);
-				return call("write", () => {
-					const at = cmd ? arg.position ?? pos : pos;
-					if (at + b.length > bytes.length) resize(at + b.length);
-					b.copy(bytes, at); pos = at + b.length;
-				});
-			}, close: () => call("close", () => {
-				e.data = bytes; e.mtime = ++this.d.clock; e.locks.delete(token);
-			}), abort: () => call("abort", () => { e.locks.delete(token); }) };
-		});
-	}
-}
 
 function apply(base: Image, patch: Patch): Image {
 	const next = { ...base };
@@ -230,31 +43,40 @@ async function run(program: string, plan?: Plan, fold = false, context = "") {
 	};
 	let fs = await mount(), expected = d.image();
 	d.plan = plan;
-	// A guest call may publish one of these complete images. Inspect the tree
-	// after every browser call, even when a later guest error would hide it.
 	async function step<T>(op: string, action: () => T | PromiseLike<T>, patches: Patch[] = [], target?: string, errno?: string) {
 		const states = [expected];
 		for (const patch of patches) states.push(apply(states.at(-1)!, patch));
 		const end = states.at(-1)!, gen = d.generation, count = reports.length, start = d.calls.length;
-		let conflict = false, overlay: Patch = {}, violation = "";
+		let conflict = false, overlay: Patch = {}, violation = "", phase = 0;
+		const recovery: Image[] = [];
 		d.op = op; d.target = target;
 		d.check = () => {
 			const actual = d.image();
-			if (!states.some(s => same(apply(s, overlay), actual)))
+			if (recovery.length) {
+				const i = recovery.findIndex(s => same(s, actual));
+				if (i < phase || i > phase + 1) violation ||= `conflict save skipped or reversed a step: ${JSON.stringify(actual)}`;
+				else phase = i;
+			} else if (!states.some(s => same(apply(s, overlay), actual))) {
 				violation ||= `unexpected tree during ${op}: ${JSON.stringify(actual)}`;
+			}
 		};
 		d.edit = remove => {
 			assert.ok(target && !target.startsWith("@/"));
 			conflict = !same(d.image(), end);
 			overlay = { [target]: remove ? null : outside };
 			if (remove) d.root.children.delete(d.key(target)); else d.put(target, outside);
+			if (conflict && !remove && program === "truncate" && op === "guest close") {
+				assert.equal(target, "a");
+				const edited = apply(expected, overlay), backup = "a (from this PC)";
+				recovery.push(edited, apply(edited, { [backup]: "" }), apply(edited, { [backup]: outside }), apply(end, { [backup]: outside }));
+			}
 			d.check();
 		};
 		let value: T | undefined, error: any;
 		try { value = await action(); } catch (e) { error = e; }
 		d.check(); d.check = () => {};
 		assert.equal(violation, "");
-		if (gen !== d.generation) throw stop; // No guest return survived the kill.
+		if (gen !== d.generation) throw stop;
 		const injected = !!plan && start < plan.at && d.hit;
 		const reported = reports.length > count;
 		if (error || reported) {
@@ -264,16 +86,25 @@ async function run(program: string, plan?: Plan, fold = false, context = "") {
 			}
 			assert.ok(injected && plan!.event !== "slow", error?.stack ?? `unexpected report ${reports.slice(count)}`);
 			if (error) assert.ok(error.code || error instanceof DOMException, String(error));
-			// A rename first saves its source, and that can fail too.
 			if (reported && target) assert.ok(reports.slice(count).some(r => r === "/" + target || op === "guest rename" && r === "/a"), String(reports));
-			// A failed rename can have synced its source. Its old destination must survive.
-			const rollback = states.length > 1 ? states.slice(0, -1) : states;
-			assert.ok(rollback.some(s => same(apply(s, overlay), d.image())), `reported failure after publication in ${op}`);
+			if (recovery.length) {
+				assert.ok(d.afterHit, "a complete rewrite must preserve both files when the drive works");
+				assert.ok(phase < 3, "the guest heard of a failed publication after the Linux file replaced the PC edit");
+				assert.equal(d.image().a, outside);
+			} else {
+				const rollback = states.length > 1 ? states.slice(0, -1) : states;
+				assert.ok(rollback.some(s => same(apply(s, overlay), d.image())), `reported failure after publication in ${op}`);
+			}
 			throw stop;
 		}
 		assert.ok(!errno, `${op} succeeded, expected ${errno}`);
-		assert.ok(!conflict, `${op} silently accepted a conflicting PC change`);
-		expected = apply(end, overlay);
+		if (recovery.length) {
+			assert.equal(phase, 3, "success requires both complete files");
+			expected = recovery[3]!;
+		} else {
+			assert.ok(!conflict, `${op} silently accepted a conflicting PC change`);
+			expected = apply(end, overlay);
+		}
 		assert.deepEqual(d.image(), expected, `${op} returned success`);
 		if (Object.keys(overlay).length) throw stop;
 		return value as T;
@@ -285,7 +116,6 @@ async function run(program: string, plan?: Plan, fold = false, context = "") {
 	});
 	const close = (f: Open, patch?: Patch, target?: string) => step("guest close", () => f.close!(), patch ? [patch] : [], target);
 	const sync = (f: Open, patch: Patch, target: string) => step("guest fsync", () => f.fsync!(), [patch], target);
-	/** `physical`: the spelling of the name that the disk has. */
 	const rename = (a: string, b: string, s: string, before: Patch[] = [], physical = a) =>
 		step("guest rename", () => fs.rename("/" + a, "/" + b), [...before, { [physical]: null, [b]: s }], b);
 	const read = (f: Open, s: string) => step("guest read", async () => {
@@ -306,7 +136,6 @@ async function run(program: string, plan?: Plan, fold = false, context = "") {
 				await rename("tmp", "a", fresh);
 				if (other) { await read(other, old); await write(other, 1, "!"); await close(other); }
 			} else if (program === "backup") {
-				// The two stores give EXDEV. Follow the editor's copy-and-unlink path.
 				await step("backup rename", () => fs.rename("/a", "/a~"), [], undefined, "EXDEV");
 				const src = await step("backup reader", () => fs.open("/a", reader));
 				await read(src, old); await close(src);
@@ -346,7 +175,8 @@ async function run(program: string, plan?: Plan, fold = false, context = "") {
 			}
 		} catch (e) { if (e !== stop) throw e; }
 		if (plan) assert.ok(d.hit, "injection position was never reached");
-		if (plan?.event === "kill") {
+		if (plan?.after) assert.ok(d.afterHit, "the second injection position was never reached");
+		if (plan?.event === "kill" || plan?.after?.event === "kill") {
 			d.op = ""; const disk = d.image();
 			await fs.connect(null); fs = await mount();
 			const names = Object.keys(disk).map(n => n.replace(/^@\/=/, "")).sort();
@@ -366,9 +196,7 @@ async function run(program: string, plan?: Plan, fold = false, context = "") {
 	}
 }
 
-// The browser has no step that compares and replaces at once. So a change by
-// the PC between the last look and close() is not seen, and a rename replaces
-// what is there at that moment, as on each file system.
+// Native close and rename cannot conditionally replace an entry.
 const canSee = (c: { api: string; op: string }) => c.api !== "close" && c.op !== "guest rename";
 
 for (const program of programs) test(`every browser call: ${program}`, async () => {
@@ -377,7 +205,6 @@ for (const program of programs) test(`every browser call: ${program}`, async () 
 		try { await run(program, { at, event }); }
 		catch (e) { errors.push(String(e)); }
 	}
-	// A failed getFile after writer.close or move can report failure after replacing the old file.
 	assert.equal(errors.length, 0, errors.slice(0, 4).join("\n"));
 });
 
@@ -400,11 +227,20 @@ test("seeded editor programs", async () => {
 
 for (const program of ["truncate", "middle"]) test(`PC edit during ${program}`, async () => {
 	const trace = await run(program);
-	// At each call of the save up to the last look at the file.
 	const calls = trace.flatMap((c, i) => c.target && canSee(c) ? [i + 1] : []), last = trace.findIndex(c => c.api === "close");
 	assert.ok(calls.length > 3);
 	for (const at of calls.filter(i => i <= last)) await run(program, { at, event: "edit" });
 });
 test("rename through a second spelling flushes both writers", async () => {
 	await run("alias rename", undefined, true);
+});
+
+test("a fault or kill at each call while preserving a PC edit", async () => {
+	const clean = await run("truncate"), at = clean.findIndex(c => c.op === "guest close" && c.api === "getFile") + 1;
+	assert.ok(at > 0);
+	const edit = { at, event: "edit" }, trace = await run("truncate", edit);
+	assert.ok(trace.some(c => c.api === "get file a (from this PC) create"));
+	for (let pos = at + 1; pos <= trace.length; pos++) {
+		for (const event of [...faults, "kill"]) await run("truncate", { ...edit, after: { at: pos, event } });
+	}
 });

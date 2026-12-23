@@ -22,6 +22,9 @@ import { Tab, TestSite } from "./test/site.ts";
 const work = need("WORK");
 process.env.TEST_WORK ??= work;
 
+/** This run gave no golden machine that is good enough. */
+class Refused extends Error {}
+
 class Maker {
 	readonly p: Package;
 	readonly dir: string;
@@ -70,10 +73,18 @@ class Maker {
 		}
 	}
 
+	async #whole(t: Tab, when: string): Promise<void> {
+		const state = await t.must(this.p.build.settled ?? "echo ready", "root", 300_000);
+		if (state !== "ready") throw new Refused(`${when}: ${state}`);
+	}
+
 	/** The pages that a first visit reads from its click to the prompt, and the bytes of the image that they cost. */
 	trial(): Promise<{ list: string[]; bytes: number }> {
 		this.s.forget();
 		return this.#with({ session: { background: false, times: { quietVisible: 1e12 } } }, async (t) => {
+			const { how, log } = await t.report();
+			if (how !== "source") throw new Error(`the golden machine is not used: ${log.join("\n")}`);
+			await this.#whole(t, "a copy");
 			// The network and the services that a login starts.
 			await sleep(4000);
 			const bytes = [...this.s.sent].filter(([p]) => p.startsWith(`/c/${this.s.release.systems[this.p.id]!.image}/`)).reduce((n, [, b]) => n + b, 0);
@@ -87,9 +98,10 @@ class Maker {
 		rmSync(this.dir, { recursive: true, force: true });
 		mkdirSync(this.dir, { recursive: true });
 		await this.#with({ session: { cold: true, background: false, times: { quietVisible: 1e12 } } }, async (t) => {
-			const state = await t.must(this.p.build.settled ?? "echo ready", "root", 300_000);
-			if (state !== "ready") throw new Error(`the system is not ready: ${state}`);
+			await this.#whole(t, "after the start");
 			await t.must(this.p.build.strip!, "root", 300_000);
+			// Each new user gets the state of this moment: a unit that failed now is failed for all of them.
+			await this.#whole(t, "without its identity");
 			if (this.p.build.warm) await t.must(`sh /dev/fd/3 3<<'SCRIPT_' <<'LIST_'\n${this.p.build.warm}\nSCRIPT_\n${warm.join("\n")}\nLIST_`, "root", 600_000);
 			await t.p.evaluate("bunix.session.machine.freeze({ keepCaches: true }).then(() => bunix.session.machine.release()).then(() => bunix.session.end())");
 			const ok = await t.p.evaluate(async ([runtime, machine]) => {
@@ -124,8 +136,19 @@ const site = () => execFileSync(process.execPath, [join(import.meta.dirname, "pa
 for (const p of packages()) {
 	// A system that cannot give a copy a new identity boots cold.
 	if (!p.build.strip || !p.contract.ops.identity || !p.json.abilities.includes("save")) continue;
-	const m = new Maker(p);
 	console.log(`make-golden: ${p.id}`);
+	// A run whose system has a failed unit is thrown away. More than some of them is a fault of the image.
+	for (let i = 1; ; i++) try {
+		await golden(new Maker(p));
+		break;
+	} catch (e) {
+		if (!(e instanceof Refused) || i === 4) throw e;
+		console.log(`make-golden: run ${i} is refused: ${e.message}`);
+	}
+}
+
+async function golden(m: Maker): Promise<void> {
+	const { p } = m;
 	await m.make([]);
 	site();
 	if (p.build.cached && p.build.warm) {

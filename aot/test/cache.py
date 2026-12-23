@@ -17,7 +17,7 @@ class Cache(Fn):
 	def __init__(self, write, prime):
 		self.f = SimpleNamespace(order=[], sym="check")
 		self.opt = SimpleNamespace(chase=False)
-		self.caches = {"test"}
+		self.cache_n = {"test": {8}}
 		self.winregs = set()
 		self.funnels = {}
 		self.o = []

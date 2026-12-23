@@ -8,6 +8,7 @@ import shutil
 import struct
 import subprocess
 import tempfile
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
 from . import abi, hint, wasm
@@ -38,6 +39,7 @@ declare i32 @pk_genv(ptr, ptr, i32, i64) #2
 declare i64 @pk_pack(i32, i64, i64) #3
 declare i64 @pk_mulh(i64, i64) #3
 declare { i64, i32 } @pk_go(ptr, ptr, i64, i32, i32) #2
+declare { i64, i32 } @pk_cold(ptr, ptr, i64, i32, i32) #1
 """
 TAIL = """
 attributes #0 = { nounwind "target-features"="%s" }
@@ -88,6 +90,10 @@ class Unit:
         self.regions = []
         self.where = {}         # entry pc -> (symbol, entry number)
 
+    def callable(self, pc):
+        """The code at pc looks at the depth of the calls (Fn.emit)."""
+        return self.where.get(pc, (0, 1))[1] == 0 and pc in self.starts
+
     def page_id(self, page):
         if page not in self.pages:
             self.pages[page] = self.mod.npages
@@ -98,6 +104,7 @@ class Unit:
         self.img.analyze(self.funcs)
         self.funcs = [f for f in self.funcs if f.blocks]
         self.regions = [r for f in self.funcs for r in split(f, self.img.used)]
+        self.starts = {r.start for r in self.regions}
         for r in self.regions:
             r.sym = self.prefix + r.sym
             for n, pc in enumerate(r.entries):
@@ -114,6 +121,14 @@ class Module:
     def __init__(self, units, opt):
         self.opt, self.npages = opt, 0
         self.units = [Unit(self, n, *u) for n, u in enumerate(units)]
+
+    def owner(self, sym):
+        """The unit and the function of a region's symbol."""
+        for u in self.units:
+            for f in u.funcs:
+                if sym.startswith(u.prefix) and sym[len(u.prefix):].split("_")[0] == f"{f.start:x}":
+                    return u, f
+        raise ValueError(f"{sym} is no guest function")
 
     @property
     def regions(self):
@@ -192,7 +207,19 @@ class Module:
         t = abi.text(self.opt.shared)
         return json.dumps({
             "abi": t, "id": abi.ident(t), "workload": self.opt.workload,
-            "pages": self.npages, "slots": len(self.regions), "words": self.words()}).encode()
+            "pages": self.npages, "slots": len(self.regions), "words": self.words(),
+            "marks": self.marks()}).encode()
+
+    def marks(self, n=8):
+        """The pages that ran most: the host loads an offered pack when the
+        guest runs the first of them (PackOffer in kwemu's pack.ts)."""
+        ran = Counter()
+        for u in self.units:
+            for pc, times in getattr(u.img, "runs", {}).items():
+                if pc >> 12 in u.pages:
+                    ran[u, pc >> 12] += times
+        return ["%x-%x" % h for (u, page), _ in ran.most_common(n)
+                for h in sorted({page_hash(c) for c in page_contents(u.img.elf, page << 12)})]
 
     def index(self):
         """The custom section of the pack. All numbers are little-endian.

@@ -33,7 +33,10 @@ class Fn(Calls, Ints, Mem, Vec, Lift):
         self.cur = {}
         self.winregs = set()
         self.caches_at = choose(f, mod.opt)
-        self.caches = set(self.caches_at.values())
+        self.cache_n = {}                   # the sizes of the accesses of each page cache
+        for i in (i for b in f.order for i in b.ins if i.pc in self.caches_at):
+            kind, lo, hi, _ = self.win.plan[i.pc]
+            self.cache_n.setdefault(self.caches_at[i.pc], set()).add(i.mem[2] if kind == "one" else hi - lo)
 
     # ---- text ----------------------------------------------------------------------
 
@@ -187,10 +190,9 @@ class Fn(Calls, Ints, Mem, Vec, Lift):
                 "start:", "  %n = alloca i32", "  %xc = alloca i32", "  %fk = alloca i32", "  %fa = alloca i64", "  %fb = alloca i64", "  %hub = alloca i64"]
         head += [f"  {self.slot(r)} = alloca {self.ty(r)}" for r in sorted(used)]
         head += [f"  %h.{r} = alloca i32" for r in sorted(self.winregs)]
-        for c in sorted(self.caches):
-            head += [f"  %ph.{c} = alloca i32", f"  %pb.{c} = alloca i64",
-                     f"  store i64 0, ptr %pb.{c}", f"  %mode.{c} = alloca i32",
-                     f"  store i32 0, ptr %mode.{c}"]
+        for c in sorted(self.cache_n):
+            head.append(f"  %ph.{c} = alloca i32")
+            head += [f"  %{p}.{c} = alloca i64\n  store i64 0, ptr %{p}.{c}" for p in ("pb", "lr", "lw")]
         head += ["  store i32 %n0, ptr %n"]
         return "\n".join(head + ents + body + tail + ["}", ""])
 
@@ -294,7 +296,7 @@ class Fn(Calls, Ints, Mem, Vec, Lift):
             ok, bad = self.lab("pg"), self.lab("nopg")
             self.page_check(t.page, ok, bad)
             self.at(bad)
-            self.leave(self.pcv(pc), self.d)
+            self.go_slow("pk_go", self.pcv(pc), self.d)
             self.at(ok)
         self.go(f"b.{pc:x}")
 

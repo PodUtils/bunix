@@ -3,7 +3,7 @@
 
 import re
 
-VERSION = 1
+VERSION = 2
 # Of the index and the imports, between a pack and its host (pack.ts).
 INDEX = 2
 
@@ -27,10 +27,10 @@ FB = 32
 IRQP = 40
 CPU = 48
 VALID = 128
-MAX_PAGES = 8192
+MAX_PAGES = 16384
 XFER = VALID + 8 * MAX_PAGES
-XFER_N = 2048
-TLB_R = 0x40000
+XFER_N = 4096
+TLB_R = 0xa0000
 TLB_N = 16384
 TLB_W = TLB_R + 16 * TLB_N
 
@@ -49,7 +49,7 @@ DEPTH = 48
 
 # Raise these when the arguments or results of kwemu's helpers change, or the
 # rules for nested guest calls (pack.zig has the same numbers).
-FLAGS_V = HELPERS_V = CALLS_V = 1
+FLAGS_V, HELPERS_V, CALLS_V = 1, 2, 2
 
 
 def text(smp=False):

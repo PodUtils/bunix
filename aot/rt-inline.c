@@ -31,11 +31,13 @@ u64 pk_mulh(u64 a, u64 b) {
   return ah * bh + (m >> 32) + (l >> 32);
 }
 
-// Go to translated code at pc (BR, BLR, a call to code that is not in this
-// pack), or return pc for pk_enter.
+// Go to pc: BR, BLR, a page that was not valid, code that is not in this pack.
+// Translated code looks at the depth only at the start of a function, but a
+// call can go to any word.
 struct ret pk_go(struct pk *k, u8 *x, u64 pc, i32 n, u32 e) {
   struct xfer *s = at(k, pc);
-  if (UNLIKELY(s->pc != pc) && (pc >> 56 || !FIND(0, k->cpu, pc, 0))) return (struct ret){pc, n};
+  if (UNLIKELY(e >> 16 > ABI_DEPTH)) return (struct ret){pc, n};
+  if (UNLIKELY(s->pc != pc) && (pc >> 56 || !FIND(0, k->cpu, pc, 0))) __attribute__((musttail)) return pk_cold(k, x, pc, n, e);
   *(u64 *)(x + 256) = pc;       // the entry of a hub reads it
   __attribute__((musttail)) return ((fn)s->fnum)(k, x, s->base1 - 1, n, e | s->entry);
 }

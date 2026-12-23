@@ -53,12 +53,12 @@ const about = packAbout(pack), text = kernelPackAbi(kernel);
 if (text !== about.abi || packAbiId(text) !== about.id) { bad++; console.log(`BAD  the text in the file of the kernel: ${text}`); }
 check("a pack that fits", start(kernel, [pack]), 1);
 check("a pack that comes late", start(kernel, [pack], { late: true }), 1);
-check("a pack with other helpers", start(kernel, [other("helpers=1", "helpers=2")]), 0, "abi");
-check("a pack with another TLB", start(kernel, [other("dtlb=262144", "dtlb=262160")]), 0, "abi");
-check("a kernel with other helpers", start(change(kernel, "helpers=1", "helpers=2"), [pack]), 0, "abi");
+check("a pack with other helpers", start(kernel, [other("helpers=2", "helpers=9")]), 0, "abi");
+check("a pack with another TLB", start(kernel, [other("dtlb=655360", "dtlb=655376")]), 0, "abi");
+check("a kernel with other helpers", start(change(kernel, "helpers=2", "helpers=9"), [pack]), 0, "abi");
 check("a pack for more CPUs", start(kernel, [other("smp=0", "smp=1")]), 0, "abi");
 check("a kernel with 64-bit memory", start(wide, [pack], { mem32: false }), 0, "abi");
-check("one that fits after one that does not", start(kernel, [other("calls=1", "calls=2"), pack]), 1, "abi");
+check("one that fits after one that does not", start(kernel, [other("calls=2", "calls=9"), pack]), 1, "abi");
 check("the same pack two times", start(kernel, [pack, pack]), 2);
 check("after a pack of another program", start(kernel, [foreign, pack]), 2);
 check("only a pack of another program", start(kernel, [foreign]), 1);

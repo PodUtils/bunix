@@ -14,10 +14,10 @@ struct tlb { u64 tag, add; };
 struct pk {
   i32 spare; u32 code; u64 reserve;
   u32 fk, on; u64 fa, fb, irqp, cpu, count[4];
-  u32 exits[6]; u64 pad[2];
-  u64 valid[8192];
-  struct xfer xfer[2048];
-  u8 rest[0x40000 - 128 - 8 * 8192 - 32 * 2048];
+  u32 exits[6]; u64 cold[2];
+  u64 valid[ABI_MAX_PAGES];
+  struct xfer xfer[ABI_XFER_N];
+  u8 rest[ABI_TLB_R - ABI_XFER - 32 * ABI_XFER_N];
   struct tlb r[16384], w[16384];
 };
 enum { PC = 1, INTERP, SYSCALL, IRQ, BUDGET };
@@ -47,11 +47,11 @@ SAME(256, ABI_PC);
 SAME(264, ABI_NZCV);
 // QUANTUM: words between two polls. After a call returns, up to DEBT words go
 // without a poll (region.py). The caller keeps them back: it calls with
-// n - DEBT and adds DEBT again after the call.
+// n - DEBT and adds DEBT again after the call. BLOCK: the longest block of kwemu.
 #ifdef PK_TEST
-enum { QUANTUM = 1, DEBT = 64 };    // each poll takes words from the budget
+enum { QUANTUM = 1, DEBT = 64, BLOCK = 64 };    // each poll takes words from the budget
 #else
-enum { QUANTUM = 2000, DEBT = 64 };
+enum { QUANTUM = 2000, DEBT = 64, BLOCK = 64 };
 #endif
 
 #define COLD __attribute__((noinline, cold))
@@ -64,13 +64,15 @@ typedef u64 (*helper)(u64, u64, u64, u64);
 #define FIND ((helper)2)
 #define GENERIC ((helper)3)
 #define FP ((helper)4)
+#define RUN ((helper)5)
 // A translated function, see a64aot/fn.py.
 struct ret { u64 pc; i32 n; };
 typedef struct ret (*fn)(struct pk *, u8 *, u64, i32, u32);
 
 u64 pk_pack(u32 kind, u64 a, u64 b);
 struct ret pk_go(struct pk *k, u8 *x, u64 pc, i32 n, u32 e);
+struct ret pk_cold(struct pk *k, u8 *x, u64 pc, i32 n, u32 e);
 
 static inline u64 untag(u64 pc) { return pc >> 55 & 1 ? pc : pc & 0x00ffffffffffffffull; }
-static inline struct xfer *at(struct pk *k, u64 pc) { return &k->xfer[((u32)(pc >> 2) ^ (u32)(pc >> 13)) & 2047]; }
+static inline struct xfer *at(struct pk *k, u64 pc) { return &k->xfer[((u32)(pc >> 2) ^ (u32)(pc >> 13)) & (ABI_XFER_N - 1)]; }
 

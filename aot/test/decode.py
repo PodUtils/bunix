@@ -27,8 +27,8 @@ def main():
     text = "\n".join(" ".join(f"0x{b:02x}" for b in w.to_bytes(4, "little")) for w in words)
     p = subprocess.run([os.path.join(os.environ["LLVM"], "llvm-mc"), "-disassemble", "-triple=aarch64", "-mattr=+v8.4a,+fp16"],
                        input=text, capture_output=True, text=True)
-    if p.returncode:
-        sys.exit(f"llvm-mc exited {p.returncode}: {p.stderr[-1000:]}")
+    p.check_returncode()
+    got = sum(1 for x in p.stdout.splitlines() if x[:1].isspace() and x.strip()[:1].isalpha())
     bad = {}
     for l in p.stderr.splitlines():
         if "invalid instruction" in l:     # "potentially undefined": a field that the CPU ignores
@@ -36,10 +36,9 @@ def main():
             bad.setdefault((decode(0x10000, w).op, w >> 21 & 0x7f8), []).append((w, l.split("warning:")[-1].strip()))
     for k, v in sorted(bad.items(), key=str):
         print(k, len(v), [f"{w:08x} {m}" for w, m in v[:3]])
-    lines = [s for s in p.stdout.splitlines() if s.strip() and s.lstrip()[0].isalpha()]
-    if not bad and len(lines) != n:
-        sys.exit(f"llvm-mc printed {len(lines)} instructions for {n} words")
     print(f"{n} words, {sum(map(len, bad.values()))} not known to LLVM")
+    if got + sum(map(len, bad.values())) != n:
+        sys.exit(f"LLVM printed {got} instructions for {n} words")
     sys.exit(bool(bad))
 
 

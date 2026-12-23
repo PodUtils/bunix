@@ -70,16 +70,19 @@ class Mem:
 
     def cached(self, name, base, lo, hi, write, fast, slow, wide=None):
         """The same check through the page cache `name`; wide: the register
-        whose window this is."""
+        whose window this is. The cache has the page (pb), the host distance
+        (ph), and how far into the page an access can start: lr to read, lw
+        to write (all ones if the accesses have more than one size). 0 is an
+        empty cache. No address can stand for that: a guest can have each
+        64-bit value in a register."""
         va = self.t(f"add i64 {base}, {lo}") if lo else base
         n = hi - lo
         miss, self.tag = self.lab("page"), "0"
-        pb = self.t(f"load i64, ptr %pb.{name}")
-        d = self.t(f"sub i64 {va}, {pb}")
-        inside = self.t(f"icmp ule i64 {d}, {4096 - n}")
-        mode = self.t(f"load i32, ptr %mode.{name}")
-        allowed = self.t(f"icmp uge i32 {mode}, {2 if write else 1}")
-        self.br(self.t(f"and i1 {allowed}, {inside}"), fast, miss, LIKELY)
+        d = self.t(f"sub i64 {va}, {self.t(f'load i64, ptr %pb.{name}')}")
+        lim, one = self.t(f"load i64, ptr %{'lw' if write else 'lr'}.{name}"), len(self.cache_n[name]) == 1
+        if not one:
+            lim = self.t(f"and i64 {lim}, {4097 - n}")
+        self.br(self.t(f"icmp ult i64 {d}, {lim}"), fast, miss, LIKELY)
         self.at(miss)
         page = self.t(f"and i64 {va}, -4096")
         if self.opt.chase:
@@ -95,11 +98,12 @@ class Mem:
             self.at(some)
             h = self.t(f"phi i32 [ {h1}, %{hit} ], [ {h}, %{far} ]")
         ok = self.t(f"icmp ne i32 {h}, 0")
-        # A failed check revokes both permissions.
-        mode = self.t(f"select i1 {ok}, i32 {2 if write else 1}, i32 0")
-        self.i(f"store i32 {mode}, ptr %mode.{name}")
+        lim = self.t(f"select i1 {ok}, i64 {4097 - n if one else -1}, i64 0")
+        # One distance serves both: a write to the page is a read from it too.
         self.i(f"store i32 {h}, ptr %ph.{name}")
         self.i(f"store i64 {page}, ptr %pb.{name}")
+        self.i(f"store i64 {lim}, ptr %lr.{name}")
+        self.i(f"store i64 {lim if write else 0}, ptr %lw.{name}")
         if wide is not None:
             self.set_h(wide, h)         # 0 too: the old window is not valid
         self.br(ok, fast, slow, LIKELY)

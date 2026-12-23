@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: 0BSD
 import test from "node:test";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";

@@ -10,24 +10,10 @@ import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readdirSync, statfsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Chrome, profile, PROMPT, sleep, Tab, TestSite } from "../site.ts";
+import { add, page, state, wait, type Ctx } from "./steps.ts";
 import { allow, drop } from "./user-dir.ts";
 
 const MiB = 1048576;
-interface Ctx {
-	s: TestSite;
-	b: Chrome;
-	t: Tab;
-	dir: string;
-	/** A folder of the "PC". The page may read and write it. */
-	pc: string;
-	disk: string;
-	/** Start the browser again with the same profile. */
-	again(): Promise<void>;
-	say(line: string): void;
-}
-
-/** Call something of the page (globalThis.bunix). */
-const page = <T>(t: Tab, js: string): Promise<T> => t.p.evaluate(js);
 const use = (t: Tab) => page<{ drive: Record<string, number>; live: number; diskGiB: number }>(t, "bunix.storage.use()");
 /** Files of the disk of the machine in the storage of the browser. */
 const diskBytes = (t: Tab) => page<number>(t, "bunix.storage.use().then((u) => u.drive.changes)");
@@ -470,25 +456,7 @@ const FOLDER: Record<string, (c: Ctx) => Promise<void>> = {
 			(c as { dir: string }).dir = first;
 		}
 	},
-
 };
-type CopyNote = { state: string; saved: number; bytes: number; ms: number; error?: { message: string } };
-const state = (c: Ctx) => page<CopyNote>(c.t, "bunix.storage.notes.get('copy')");
-async function wait(c: Ctx, want: string, after: number): Promise<CopyNote> {
-	for (const end = Date.now() + 60_000; Date.now() < end; await sleep(100)) {
-		const n = await state(c);
-		if (n?.state === "failed" && !(n as { disk?: string }).disk) throw new Error(n.error?.message);
-		if (n?.state === want && n.saved > after) return n;
-	}
-	throw new Error(`the copy is ${JSON.stringify(await state(c))}`);
-}
-/** Give a folder to Linux, as the dialog does. */
-async function add(t: Tab, b: Chrome, path: string): Promise<void> {
-	await drop(b, t.p, path);
-	await page(t, "bunix.storage.addFolder(dropped, false)");
-	for (const end = Date.now() + 30_000; Date.now() < end; await sleep(100)) if (await t.must(`mount | grep -c 'PC/${path.split(/[\\/]/).at(-1)} ' || true`) !== "0") return;
-	throw new Error("the folder is not there");
-}
 Object.assign(CASES, FOLDER);
 
 const names = process.argv.slice(2);
@@ -504,8 +472,8 @@ for (const [name, run] of Object.entries(CASES)) {
 		c.b = await Chrome.launch(dir);
 		c.t = await Tab.open(c.b, s);
 		if (first) {
-			await c.t.waitView("front");
-			await c.t.p.click("#start");
+			await c.t.waitView("setup");
+			await c.t.p.evaluate("void bunix.first()");
 		}
 		await c.t.waitRunning();
 		await c.t.waitText(PROMPT);

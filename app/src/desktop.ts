@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: 0BSD
+// The place for a desktop beside the terminal. The desktop is a part of its
+// own: a release that has it names its module, and only then the
+// page shows the button "Start desktop". The page loads the module at the
+// first click.
+
+import type { App } from "./main.ts";
+import { contentPath } from "./release.ts";
+import type { Session } from "./session.ts";
+import { ask, el, notice } from "./ui.ts";
+import { words } from "./words.ts";
+
+/** What the module exports as its default. */
+export interface DesktopPart {
+	/** Show the desktop in `box`, and start in the guest what is not running yet. */
+	start(host: DesktopHost): Promise<void>;
+	/** The user sees the terminal, or the desktop again. */
+	show(visible: boolean): void;
+	/** The machine ended. The part drops all that belongs to it. */
+	stop(): void;
+}
+
+export interface DesktopHost {
+	/** An empty element with the size of the page. The part owns its content. */
+	box: HTMLElement;
+	/** The session, with the machine and its events. */
+	session: Session;
+}
+
+export class DesktopSlot {
+	readonly #app: App;
+	#part: DesktopPart | null = null;
+	#running = false;
+	#visible = false;
+
+	constructor(app: App) {
+		this.#app = app;
+		el("m-desktop").onclick = () => void this.toggle().catch((e: Error) => {
+			app.note(`desktop: ${e.message}`);
+			notice("desktop", words.desktopFailed);
+			this.#show(false);
+		});
+	}
+
+	/** A new machine: the desktop of the old one is gone. */
+	reset(): void {
+		if (this.#running) this.#part?.stop();
+		this.#running = false;
+		this.#show(false);
+		el("m-desktop").hidden = !this.#app.session?.system.desktop;
+	}
+
+	#show(v: boolean): void {
+		this.#visible = v;
+		el("desktop").hidden = !v;
+		el("term").hidden = v;
+		el("m-desktop").textContent = v ? "Terminal" : this.#running ? "Desktop" : "Start desktop";
+		if (this.#running) this.#part?.show(v);
+		if (!v) this.#app.screen?.focus();
+	}
+
+	async toggle(): Promise<void> {
+		const session = this.#app.session, d = session?.system.desktop;
+		if (!d || !session) return;
+		if (this.#visible || this.#running) return this.#show(!this.#visible);
+		if (session.memoryMiB < d.memoryMiB) {
+			if (await ask("The desktop needs more memory", `It needs ${d.memoryMiB} MB, and Linux has ${session.memoryMiB} MB. Linux must restart with more. Programs that run end. Your files stay.`, "Choose the memory")) await this.#app.menu.memory(d.memoryMiB);
+			return;
+		}
+		this.#part ??= (await import(new URL(contentPath(d.part, d.module), this.#app.page).href) as { default: DesktopPart }).default;
+		this.#running = true;
+		this.#show(true);
+		try {
+			await this.#part.start({ box: el("desktop"), session });
+		} catch (e) {
+			this.#running = false;
+			throw e;
+		}
+	}
+}

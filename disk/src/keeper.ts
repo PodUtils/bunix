@@ -1,0 +1,303 @@
+// SPDX-License-Identifier: 0BSD
+// Keeper: the work that the guest does not ask for. It writes checkpoints,
+// gives space back to the host, and finds space when the host is full.
+
+import { errorName, isFull, writeFully, type Backend, type SyncFile } from "./backend.ts";
+import { writeCkpt } from "./ckpt.ts";
+import { Collector, type CollectLimits } from "./collect.ts";
+import { MAX_RECORD, RESERVE } from "./format.ts";
+import { LOG_BUF, type Store } from "./log.ts";
+import { Reader } from "./read.ts";
+
+/** What a disk tells its owner. */
+export type DiskEvent =
+	/** `ok`: normal. `low`: the host is full, and the guest uses the reserve. `stalled`: the writes of the guest wait. */
+	| { type: "space"; state: Space }
+	/** The disk is damaged or its files do not work. After a failed write or flush, all writes fail. */
+	| { type: "error"; error: Error };
+
+export type Space = "ok" | "low" | "stalled";
+
+export interface KeeperOptions {
+	onEvent?: (e: DiskEvent) => void;
+	/** Bytes of log between checkpoints. A large map makes it larger. */
+	ckptBytes?: number;
+	/** When to collect: when the guest is idle, and when it is busy. */
+	idle?: Partial<CollectLimits>;
+	busy?: Partial<CollectLimits>;
+	/** A wait of some milliseconds, for tests without a clock. */
+	delay?: (ms: number) => Promise<void>;
+}
+
+/** The files of a disk that are not segments. */
+export interface Files {
+	ckpts: SyncFile[];
+	/** A file that only takes space. The disk gives this space to itself when the host is full. */
+	reserve: SyncFile;
+}
+
+/** The newest checkpoint: its number, its file, its size, and whether it is durable. */
+export interface CkptState {
+	id: number;
+	slot: number;
+	size: number;
+	safe: boolean;
+}
+
+export class Keeper {
+	readonly be: Backend;
+	readonly store: Store;
+	readonly reader: Reader;
+	readonly collector: Collector;
+	readonly files: Files;
+	readonly ckpt: CkptState;
+	space: Space = "ok";
+	/** Readers of old locations (an export): segments must keep their content. */
+	holds = 0;
+	closed = false;
+	#o: KeeperOptions;
+	/** Parts of the reserve that are there: 0, 1 or 2. */
+	#reserve: number;
+	/** The flush before a checkpoint: in progress, or complete. */
+	#early: Promise<unknown> | null = null;
+	#ready = false;
+	#work: Promise<boolean> | null = null;
+	#making: Promise<void> | null = null;
+	#wake: () => void = () => {};
+
+	constructor(be: Backend, store: Store, files: Files, ckpt: CkptState, o: KeeperOptions) {
+		this.be = be;
+		this.store = store;
+		this.files = files;
+		this.ckpt = ckpt;
+		this.#o = o;
+		const have = files.reserve.getSize();
+		this.#reserve = have >= store.segBytes * 2.25 ? 2 : have >= store.segBytes * 1.25 ? 1 : 0;
+		this.reader = new Reader(store);
+		this.collector = new Collector(store, this.reader);
+		store.segs.onReclaim = () => {
+			store.stats.reclaimed++;
+			this.reader.forget();
+		};
+		store.segs.suspectFree();
+		store.segs.prepare().catch(() => {});
+	}
+
+	emit(e: DiskEvent): void {
+		this.#o.onEvent?.(e);
+	}
+
+	// --- checkpoints -------------------------------------------------------------
+
+	#limit(): number {
+		return Math.max(this.#o.ckptBytes ?? 64 * 1048576, 16 * this.ckpt.size);
+	}
+
+	/** The log since the newest checkpoint is long. */
+	get due(): boolean {
+		return this.store.sinceCkpt >= this.#limit();
+	}
+
+	/** Write a checkpoint. The log head must not be between two segments: call reserveLog() before. */
+	checkpointNow(): void {
+		const s = this.store, { segs } = s, { ckpt, files } = this, id = ckpt.id + 1, slot = 1 - ckpt.slot;
+		s.flushLog();
+		s.flushCold();
+		// This destroys the older checkpoint, so the newer one must be durable. Its flush is only
+		// now, when the host has written it long ago: until then a cut costs a longer replay, no data.
+		this.secure();
+		for (const i of this.collector.dead()) segs.deadAt[i] ||= id;
+		this.reader.forgetWindow();
+		ckpt.size = writeCkpt(s, files.ckpts[slot]!, id);
+		ckpt.id = id;
+		ckpt.slot = slot;
+		ckpt.safe = false;
+		this.#ready = false;
+		s.sinceCkpt = 0;
+	}
+
+	/** Make the newest checkpoint durable. */
+	secure(): void {
+		if (this.ckpt.safe) return;
+		this.files.ckpts[this.ckpt.slot]!.flush();
+		this.store.stats.fileFlushes++;
+		this.ckpt.safe = true;
+	}
+
+	/**
+	 * Before checkpointNow(): flush the data on a different thread, so that
+	 * the guest can run during the most part of the work. Null: go on now.
+	 */
+	early(): Promise<unknown> | null {
+		if (this.#ready) return null;
+		return this.#early ??= this.store.flushAllLater()?.then(() => { this.#ready = true; }).finally(() => { this.#early = null; }) ?? null;
+	}
+
+	/** Write a checkpoint when the log permits it. A full host is an error here. */
+	async checkpoint(): Promise<void> {
+		await this.early();
+		for (;;) {
+			const room = this.store.reserveLog(0);
+			if (room === true) break;
+			await room;
+		}
+		this.checkpointNow();
+	}
+
+	// --- space ---------------------------------------------------------------------
+
+	#setSpace(state: Space): void {
+		if (this.space === state) return;
+		this.space = state;
+		this.emit({ type: "space", state });
+	}
+
+	/** The owner made space on the host: try again now. */
+	retry(): void {
+		this.#wake();
+	}
+
+	/** A write that waited is complete. */
+	moved(): void {
+		if (this.space === "stalled") this.#setSpace("low");
+	}
+
+	/** The host is full: use the reserve, collect, or wait. When this resolves, the caller tries again. */
+	makeSpace(): Promise<void> {
+		return this.#making ??= this.#findSpace().finally(() => { this.#making = null; });
+	}
+
+	/**
+	 * The reserve has two parts. The guest can use the first one, after a
+	 * report. The second one is only for this work: without it a full host
+	 * has no space for the end of the log and a checkpoint, and thus the disk
+	 * could not give back a segment, even if all of them hold garbage. So the
+	 * guest continues only after the second part is there again.
+	 */
+	async #findSpace(): Promise<void> {
+		const { stats } = this.store;
+		// The housekeeping also uses the reserve. It does not start again before this work is complete.
+		while (this.#work) await this.#work.catch(() => {});
+		if (this.closed) return;
+		if (this.#reserve === 2) {
+			this.#setSpace("low");
+			await this.#resize(1);
+			return;
+		}
+		while (!this.closed) {
+			const before = stats.reclaimed;
+			await this.#resize(0);
+			try {
+				await this.#empty(this.collector.pick({ garbageBytes: 0, garbagePart: 0, segmentPart: 0.03, victims: 1 }));
+			} catch (e) {
+				if (this.closed) return;
+				if (!isFull(e)) throw e;
+			}
+			const ready = await this.#resize(1), more = stats.reclaimed > before;
+			if (ready && more || this.closed) return;
+			if (more) continue;
+			this.#setSpace("stalled");
+			await Promise.race([(this.#o.delay ?? sleep)(1000), new Promise<void>((r) => { this.#wake = r; })]);
+			if (ready) return;
+		}
+	}
+
+	/** Bytes of the reserve with 0, 1 or 2 of its parts. */
+	#reserveBytes(parts: number): number {
+		const seg = this.store.segBytes;
+		return parts ? Math.round(seg * (parts + 0.25)) + 2 * this.ckpt.size : 0;
+	}
+
+	/** Give the reserve this many parts. The result is false if the host has no space for them. */
+	async #resize(parts: number): Promise<boolean> {
+		const f = this.files.reserve, size = this.#reserveBytes(parts), have = f.getSize();
+		if (parts > this.#reserve) {
+			try {
+				// A host can give a length without space on the medium. The part for the end of the log and a checkpoint has real data.
+				const real = Math.min(size, LOG_BUF + MAX_RECORD + 2 * this.ckpt.size), zeros = new Uint8Array(65536);
+				for (let at = this.#reserve ? real : 0; at < real; at += zeros.length) writeFully(f, zeros.subarray(0, Math.min(zeros.length, real - at)), at);
+				f.truncate(size);
+				this.#reserve = parts;
+				return true;
+			} catch (e) {
+				if (!isFull(e)) throw e;
+				if (this.#reserve) return false;
+			}
+		} else if (parts === this.#reserve && (parts || !have)) return true;
+		this.#reserve = Math.min(this.#reserve, parts);
+		f.truncate(this.#reserveBytes(this.#reserve));
+		// The host gives the quota back only when the handle closes.
+		f.close();
+		this.files.reserve = await this.be.open(RESERVE, true);
+		return parts === this.#reserve;
+	}
+
+	/** Take the complete reserve if the host has space for it. */
+	async takeReserve(): Promise<void> {
+		if (this.#reserve === 2) return;
+		const all = await this.#resize(2);
+		if (!all && !this.#reserve) await this.#resize(1);
+		this.#setSpace(all ? "ok" : "low");
+	}
+
+	/** Copy the live data out of the victims, and give back all segments without live data. */
+	async #empty(victims: number[], pause: () => Promise<void> = async () => {}): Promise<void> {
+		const { segs } = this.store;
+		if (victims.length) await this.collector.run(victims, pause);
+		const dead = this.collector.dead();
+		if (!dead.length || this.holds) return;
+		// A segment becomes empty only when neither of the two checkpoints needs it.
+		while (dead.some((i) => !segs.deadAt[i] || segs.deadAt[i]! >= this.ckpt.id)) await this.checkpoint();
+		for (const i of dead) {
+			if (this.holds) return;
+			await segs.reclaim(i);
+		}
+	}
+
+	// --- housekeeping ----------------------------------------------------------------
+
+	/**
+	 * Collect garbage, write a checkpoint after a long log, and empty old
+	 * files. `idle` means that the guest does nothing now. `pause` lets the
+	 * requests of the guest run. The result is true if there can be more to do.
+	 */
+	maintain(idle: boolean, pause?: () => Promise<void>): Promise<boolean> {
+		return this.#work ??= this.#maintain(idle, pause).finally(() => { this.#work = null; });
+	}
+
+	async #maintain(idle: boolean, pause?: () => Promise<void>): Promise<boolean> {
+		if (this.closed || this.#making) return false;
+		const s = this.store, seg = s.segBytes, dead = this.holds ? 0 : this.collector.dead().length;
+		const limits: CollectLimits = idle
+			? { garbageBytes: seg, garbagePart: 0.1, segmentPart: 0.2, victims: 8, ...this.#o.idle }
+			: { garbageBytes: 16 * seg, garbagePart: 0.5, segmentPart: 0.5, victims: 4, ...this.#o.busy };
+		try {
+			const victims = this.collector.pick(limits);
+			// Data in the files survives the end of the tab, data in the buffer does not.
+			if (idle) s.drain(s.log);
+			if (victims.length || dead > (idle ? 0 : 8)) await this.#empty(victims, pause);
+			else if (idle && s.sinceCkpt > this.#limit() / 8) await this.checkpoint();
+			if (!idle) return false;
+			await this.takeReserve();
+			return !await s.segs.sweep(8) || victims.length > 0;
+		} catch (e) {
+			if (isFull(e) || this.closed) return false;
+			if (errorName(e) !== "CorruptDiskError") throw e;
+			this.emit({ type: "error", error: e as Error });
+			return true;
+		}
+	}
+
+	/** Wait for the housekeeping in progress. */
+	async settle(): Promise<void> {
+		while (this.#work) await this.#work.catch(() => {});
+	}
+
+	close(): void {
+		this.closed = true;
+		this.store.segs.close();
+		this.#wake();
+	}
+}
+
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));

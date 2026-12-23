@@ -1,0 +1,150 @@
+// SPDX-License-Identifier: 0BSD
+// Copies: an export while the guest writes, the identity of a copy, and
+// what an import and an open refuse.
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { SegDevice, openDisk } from "../src/device.ts";
+import { SegDisk, type DiskOptions } from "../src/disk.ts";
+import { exportDisk, importDisk } from "../src/image.ts";
+import type { Point } from "../src/super.ts";
+import { BLOCK, dataOf } from "./history.ts";
+import { ModelDir } from "./model.ts";
+import { random } from "./random.ts";
+
+const K = 1024, BLOCKS = 512, SIZE = BLOCKS * BLOCK, SEGMENT = 192 * K;
+/** More of them: SEEDS=1000 node --test ... */
+const SEEDS = Number(process.env.SEEDS ?? 24);
+const OPTS: DiskOptions = { batch: 4, waitMs: 0, maxOpen: 6, ckptBytes: 96 * K };
+
+async function make(): Promise<{ dir: ModelDir; d: SegDisk }> {
+	const dir = new ModelDir(), d = await SegDisk.open(dir.mount(), { ...OPTS, create: true });
+	await d.format({ size: SIZE, segment: SEGMENT, machine: "first" });
+	return { dir, d };
+}
+
+async function all(d: SegDisk): Promise<Uint8Array> {
+	const b = new Uint8Array(d.size);
+	await d.read(0, [b]);
+	return b;
+}
+
+/** All of a stream. `slow` runs after each piece, as a slow receiver. */
+async function collect(s: ReadableStream<Uint8Array>, slow?: () => Promise<void>): Promise<Uint8Array<ArrayBuffer>> {
+	const parts: Uint8Array[] = [];
+	for await (const p of s as unknown as AsyncIterable<Uint8Array>) {
+		parts.push(p);
+		await slow?.();
+	}
+	return new Uint8Array(Buffer.concat(parts));
+}
+
+const stream = (b: Uint8Array<ArrayBuffer>) => new Blob([b]).stream() as ReadableStream<Uint8Array>;
+
+/** A new disk with the content of an image. */
+async function copy(image: Uint8Array<ArrayBuffer>, machine: string, size?: number): Promise<{ dir: ModelDir; d: SegDisk }> {
+	const dir = new ModelDir(), d = await SegDisk.open(dir.mount(), { ...OPTS, create: true });
+	await importDisk(d, stream(image), { machine, segment: SEGMENT, ...(size ? { size } : {}) });
+	return { dir, d };
+}
+
+test("an export has one point in time, while writes, discards and the collector run", async () => {
+	let during = 0;
+	for (let seed = 1; seed <= SEEDS; seed++) {
+		const r = random(seed), { d } = await make(), format = seed % 2 ? "pack" : "raw", tick = () => new Promise<void>((f) => setImmediate(f));
+		/** What the disk has, and the request in progress: the export can have a part of it. */
+		const flat = new Uint8Array(SIZE);
+		let open: { at: number; data: Uint8Array } | null = null, op = 0, stop = false, writes = 0;
+		const step = async () => {
+			const n = 1 + Math.floor(r() * 40), first = Math.floor(r() * (BLOCKS - n)), zero = r() < 0.2, data = zero ? new Uint8Array(n * BLOCK) : dataOf(++op, first, n);
+			open = { at: first * BLOCK, data };
+			await (zero ? d.discard(open.at, data.length) : d.write(open.at, [data]));
+			flat.set(data, open.at);
+			open = null;
+			writes++;
+			if (r() < 0.1) await d.flush();
+			if (r() < 0.1) await d.maintain(true, tick);
+			if (r() < 0.05) await d.keeper.checkpoint();
+		};
+		for (let i = 0; i < 60; i++) await step();
+		const guest = (async () => { while (!stop) { await step(); if (r() < 0.3) await tick(); } })();
+		await tick();
+		let then: { flat: Uint8Array; open: { at: number; data: Uint8Array } | null; point: Point; writes: number } | null = null;
+		const image = await collect(exportDisk(d, { format, onPoint: (point) => { then = { flat: flat.slice(), open, point, writes }; } }), async () => { for (let i = 0; i < 6; i++) await tick(); });
+		stop = true;
+		await guest;
+		const at = then!, { d: e } = await copy(image, "second", format === "raw" ? SIZE : undefined), got = await all(e);
+		during += writes - at.writes;
+		for (let b = 0; b < SIZE; b += BLOCK) {
+			const g = got.subarray(b, b + BLOCK), inside = at.open && b >= at.open.at && b < at.open.at + at.open.data.length;
+			if (!Buffer.compare(g, at.flat.subarray(b, b + BLOCK))) continue;
+			assert.ok(inside && !Buffer.compare(g, at.open!.data.subarray(b - at.open!.at, b - at.open!.at + BLOCK)), `seed ${seed}, ${format}: block ${b / BLOCK} is not from the point of the export`);
+		}
+		// The point names this content only: the next write got a new generation.
+		if (writes > at.writes + 1) assert.ok(d.super.gen > at.point.gen);
+		if (format === "pack") assert.deepEqual(e.super.parent, at.point);
+		assert.equal(d.failed, null);
+	}
+	assert.ok(during > SEEDS * 10, `only ${during} writes during the exports`);
+});
+
+test("each copy has its own identity, and a machine snapshot of the parent starts on it until its first write", async () => {
+	const { dir, d } = await make(), state = (x: SegDisk) => new SegDevice(x).snapshotState(), id = (x: SegDisk) => `${state(x).identity} ${state(x).gen}`;
+	await d.write(0, [dataOf(1, 0, 4)]);
+	const { state: snapshot } = new SegDevice(d).snapshotSeal(), saved = `${snapshot.identity} ${snapshot.gen}`, image = await collect(exportDisk(d));
+	assert.equal(id(d), saved, "an export of an idle disk changes nothing");
+	const a = await copy(image, "a"), b = await copy(image, "b");
+	assert.equal(new Set([d.super.id, a.d.super.id, b.d.super.id]).size, 3);
+	assert.equal(new Set([d.super.uid, a.d.super.uid, b.d.super.uid]).size, 3);
+	assert.deepEqual([a.d.super.parent, a.d.super.machine, b.d.super.machine], [{ id: d.super.id, gen: d.super.gen }, "a", "b"]);
+	assert.deepEqual([id(a.d), id(b.d)], [saved, saved]);
+	// Also after a restart without a write.
+	await a.d.stop();
+	const c = await SegDisk.open(a.dir.mount(), OPTS);
+	assert.equal(id(c), saved);
+	// The same count of generations in all three, with different content.
+	for (const [i, x] of [c, b.d, d].entries()) await x.write(0, [dataOf(10 + i, 0, 1)]);
+	assert.equal(new Set([id(c), id(b.d), id(d), saved]).size, 4);
+	await c.stop();
+	const e = await SegDisk.open(a.dir.mount(), OPTS);
+	assert.notEqual(id(e), saved);
+	assert.deepEqual(e.super.parent, { id: d.super.id, gen: d.super.gen - 1 }, "the parent stays known");
+	dir.kill();
+});
+
+test("an import never goes over a disk, and a newer or damaged image changes nothing", async () => {
+	const { d } = await make();
+	await d.write(0, [dataOf(1, 0, 4)]);
+	const image = await collect(exportDisk(d)), before = await all(d);
+	await assert.rejects(importDisk(d, stream(image)), { name: "DiskExistsError" });
+	assert.deepEqual(await all(d), before);
+	const words = (at: number, v: number): Uint8Array<ArrayBuffer> => {
+		const b = image.slice(), dv = new DataView(b.buffer), c = d.codec, n = 64 + dv.getUint32(24, true);
+		dv.setUint32(at, v, true);
+		c.u8.set(b.subarray(0, n), c.buffers[2]!);
+		dv.setUint32(8, c.hash(c.buffers[2]! + 12, n - 12, 0x7061636b), true);
+		return b;
+	};
+	for (const [bad, name] of [[words(12, 2), "UnsupportedDiskError"], [words(16, 1), "UnsupportedDiskError"], [image.map((x, i) => (i === 70 ? x ^ 1 : x)), "CorruptDiskError"], [image.slice(0, 66), "CorruptDiskError"]] as const) {
+		const dir = new ModelDir(), x = await SegDisk.open(dir.mount(), { ...OPTS, create: true });
+		dir.changes = 0;
+		await assert.rejects(importDisk(x, stream(bad)), { name });
+		assert.equal(dir.changes, 0);
+	}
+});
+
+test("openDisk makes a disk only when it must, and only its machine gets it", async () => {
+	const dir = new ModelDir(), spec = { machine: "a", size: SIZE, segment: SEGMENT };
+	await assert.rejects(openDisk(dir.mount(), spec, OPTS), { name: "NoDiskError", state: "absent" });
+	assert.equal(dir.changes, 0);
+	const { disk } = await openDisk(dir.mount(), { ...spec, create: true }, OPTS);
+	await disk.write(0, [dataOf(1, 0, 1)]);
+	await disk.stop();
+	dir.changes = 0;
+	await assert.rejects(openDisk(dir.mount(), { ...spec, machine: "b", create: true }, OPTS), { name: "WrongMachineError" });
+	assert.equal(dir.changes, 0);
+	const again = await openDisk(dir.mount(), { ...spec, create: true }, OPTS);
+	assert.equal(again.fresh, false);
+	assert.equal(again.disk.name, "a/main");
+	for (const machine of ["", "A", "../a", "a/b", "a".repeat(65)]) await assert.rejects(openDisk(dir.mount(), { ...spec, machine }, OPTS), TypeError);
+});

@@ -1,0 +1,208 @@
+--- a/js/core/instance.ts
++++ b/js/core/instance.ts
+@@ -1269,7 +1269,7 @@
+ 	codeCacheArg(opts.codeCacheMiB); // and so does a size the kernel does not take
+ 	const restoring = opts.restore;
+ 	// transferRestore hands a snapshot's memory to one restore: detached, or left empty when shared.
+-	if (restoring && !restoring.memory.byteLength && !restoring.memory.buffer.byteLength)
++	if (restoring && !restoring.load && !restoring.memory.byteLength && !restoring.memory.buffer.byteLength)
+ 		throw new BootError("boot", "snapshot: its memory is empty (transferRestore gave it to an earlier restore)");
+ 	if (restoring) {
+ 		// A snapshot of an SMP machine boots the SMP kernel with its CPUs, unless told otherwise.
+--- a/js/core/kernel.ts
++++ b/js/core/kernel.ts
+@@ -45,7 +45,7 @@
+ import { IRQ_SERIAL, SerialDevice, type SerialDown } from "./serial.ts";
+ import { BluetoothDevice, IRQ_BT, type BtDown } from "./bluetooth.ts";
+ import { IRQ_USB, UsbDevice } from "./usb.ts";
+-import { HOLD_CLOCK_LAG_MS, SNAPSHOT_COMMIT_TIMEOUT_MS, SnapshotCommitError, awakeTimeout, copySnapshotMemory, restoreSnapshotMemory, snapshotCpuMismatch, snapshotDeviceMismatch, snapshotDiskMismatch, type DeviceSnapshots, type KernelSnapshot, type SnapshotOptions } from "./snapshot.ts";
++import { HOLD_CLOCK_LAG_MS, SNAPSHOT_COMMIT_TIMEOUT_MS, SnapshotCommitError, awakeTimeout, copySnapshotMemory, restoreSnapshotMemory, snapshotMemoryBytes, snapshotCpuMismatch, snapshotDeviceMismatch, snapshotDiskMismatch, type DeviceSnapshots, type KernelSnapshot, type SnapshotOptions } from "./snapshot.ts";
+ import { SMP_PATCH_SECTION } from "./kpatch.ts";
+ import { VirtioHost } from "./virtio.ts";
+ import { VirtioGpu, type GpuBackend } from "./virtio-gpu.ts";
+@@ -87,6 +87,7 @@
+ 	commit?: SnapshotOptions["commit"];
+ 	commitTimeoutMs: number;
+ 	hold?: SnapshotOptions["hold"];
++	inPlace: boolean;
+ }
+ 
+ /**
+@@ -133,6 +134,10 @@
+ 	switches: number;
+ 	idles: number;
+ 	yields: number;
++	/** How long the kernel has waited in those idles, in ms (CPU 0). */
++	idleMs: number;
++	/** performance.now() at the start of the idle it is in, 0 while it runs. */
++	idleFrom: number;
+ }
+ 
+ export interface KernelConfig {
+@@ -522,7 +527,7 @@
+ 		const exit = new AbortController();
+ 		this.exitSignal = exit.signal;
+ 		void this.exited.then((res) => exit.abort(new Error(`the kernel has ended (${res.reason})`)));
+-		this.stats = { switches: 0, idles: 0, yields: 0 };
++		this.stats = { switches: 0, idles: 0, yields: 0, idleMs: 0, idleFrom: 0 };
+ 		this.block = new BlockHost(this, opts.disks ?? []);
+ 		const smp = WebAssembly.Module.imports(opts.module).some((i) => i.module === "unkernel" && i.name === "wasm_cpu_start");
+ 		const cpus = Math.max(1, Math.floor(opts.cpus ?? 1));
+@@ -1014,11 +1019,12 @@
+ 	 * waits on for the caller's decision); a failed commit lets it go on
+ 	 * (SnapshotCommitError).
+ 	 */
+-	snapshot({ stop = false, commit, commitTimeoutMs = SNAPSHOT_COMMIT_TIMEOUT_MS, hold, dropCaches = stop || !!commit, forkDisks = false }: SnapshotOptions = {}): Promise<KernelSnapshot> {
++	snapshot({ stop = false, commit, commitTimeoutMs = SNAPSHOT_COMMIT_TIMEOUT_MS, hold, dropCaches = stop || !!commit, forkDisks = false, inPlace = false }: SnapshotOptions = {}): Promise<KernelSnapshot> {
+ 		if (this.irqAddr === undefined || this.result) return Promise.reject(new Error("snapshot: the kernel is not running"));
+ 		if (this.snapshotWaiter || this.snapshotHeld) return Promise.reject(new Error("snapshot: one is in progress"));
+ 		if (commit !== undefined && typeof commit !== "function") return Promise.reject(new TypeError("snapshot: commit must be a function"));
+ 		if (hold !== undefined && (typeof hold !== "function" || !commit)) return Promise.reject(new TypeError("snapshot: hold must be a function, and needs commit"));
++		if (inPlace && !commit) return Promise.reject(new TypeError("snapshot: inPlace needs commit"));
+ 		if (!this.exports?.kw_resume) return Promise.reject(new Error("snapshot: this kernel cannot resume one (no kw_resume)"));
+ 		// State only a device's host holds (virtio-gpu resources and 3D contexts) while a guest program
+ 		// runs: refused at once, as the snapshot point would, instead of after parking the guest (whose
+@@ -1038,7 +1044,7 @@
+ 			if (why) return Promise.reject(new Error(`snapshot: disk wd${String.fromCharCode(97 + i)}: ${why}`));
+ 		}
+ 		const p = new Promise<KernelSnapshot>((resolve, reject) => (this.snapshotWaiter = {
+-			resolve, reject, stop: stop || !!commit, commit, commitTimeoutMs: Math.max(0, Number(commitTimeoutMs) || 0), hold, forkDisks,
++			resolve, reject, stop: stop || !!commit, commit, commitTimeoutMs: Math.max(0, Number(commitTimeoutMs) || 0), hold, forkDisks, inPlace,
+ 		}));
+ 		// Both bits at once: the kernel takes them together (one it does not know is ignored).
+ 		this.setIrqBits(1 << IRQ_SNAPSHOT | (dropCaches ? 1 << IRQ_DROP_CACHES : 0));
+@@ -1047,7 +1053,7 @@
+ 	}
+ 
+ 	/** Put a snapshot into the fresh instance's memory (boot(), KernelConfig.restore). */
+-	loadSnapshot(s: KernelSnapshot): void {
++	async loadSnapshot(s: KernelSnapshot): Promise<void> {
+ 		if (s.version !== 1) throw new Error(`snapshot: unsupported version ${s.version}`);
+ 		if (!this.exports?.kw_resume) throw new Error("snapshot: this kernel cannot resume one (no kw_resume)");
+ 		if (s.fingerprint !== this.fingerprint)
+@@ -1055,7 +1061,9 @@
+ 		// Overwrites the data segments that instantiation applied; the
+ 		// kernel then enters at kw_resume, never at _start.
+ 		const end = this.exports._end;
+-		restoreSnapshotMemory(this.u8(), s.memory, end instanceof WebAssembly.Global ? Number(end.value) : undefined);
++		const usedEnd = end instanceof WebAssembly.Global ? Number(end.value) : undefined;
++		if (s.load) await s.load(this.u8(), usedEnd ?? this.memory.buffer.byteLength);
++		else restoreSnapshotMemory(this.u8(), s.memory, usedEnd);
+ 		// Requests raised before the snapshot are gone; a console of another
+ 		// size makes hvc_wasm read the new one.
+ 		const resized = !!this.consoleSize && this.consoleSize !== s.consoleSize;
+@@ -1136,9 +1144,10 @@
+ 			return -EBUSY;
+ 		}
+ 		// The memory first: a copy that cannot be allocated refuses the snapshot before any disk is sealed.
+-		let copy: { memory: Uint8Array; freeBytes: number };
++		let copy: { memory: Uint8Array; freeBytes: number; freeMap?: Uint8Array };
+ 		try {
+-			copy = copySnapshotMemory(this.u8(), freeBits ? this.u8().subarray(Number(freeMap), Number(freeMap) + Math.ceil(Number(freeBits) / 8)) : null, Number(freeBits ?? 0));
++			const free = freeBits ? this.u8().subarray(Number(freeMap), Number(freeMap) + Math.ceil(Number(freeBits) / 8)) : null;
++			copy = w.inPlace ? { memory: this.u8(), freeBytes: 0, freeMap: free?.slice() } : copySnapshotMemory(this.u8(), free, Number(freeBits ?? 0));
+ 		} catch (e) {
+ 			w.reject(new Error(`snapshot: the memory could not be copied (${(e as Error)?.message ?? e})`));
+ 			return -EBUSY;
+@@ -1214,6 +1223,11 @@
+ 			return 0;
+ 		}
+ 		cancel();
++		if (w.inPlace) {
++			// The caller has stored it: its result must not keep the kernel's memory.
++			snap.memory = new Uint8Array(0);
++			snap.freeMap = undefined;
++		}
+ 		if (w.hold && !this.result) {
+ 			// Stored: no timeout from here on; the hold's own decision, or the kernel's end. A reaction on
+ 			// `exited` would keep this snapshot until the exit, and so would a listener the hold leaves on a
+@@ -1436,7 +1450,7 @@
+ 				} catch (e) { throw new Error(`snapshot: disk wd${String.fromCharCode(97 + i)}: ${(e as Error).message}`, { cause: e }); }
+ 			}
+ 		}
+-		const memoryMiB = restore ? restore.memory.byteLength / 1048576 : this.opts.memoryMiB ?? 2048;
++		const memoryMiB = restore ? snapshotMemoryBytes(restore) / 1048576 : this.opts.memoryMiB ?? 2048;
+ 		const bundled = bundledBoot(module);
+ 		const initrd = restore ? null : this.opts.initrd === undefined ? bundled.initrd : this.opts.initrd;
+ 		const cmdline = this.opts.cmdline ?? bundled.cmdline ?? "";
+@@ -1447,7 +1461,7 @@
+ 		this.sharedMemory = moduleIsSharedMemory(module);
+ 		if (restore) {
+ 			// No fallback sizes: the kernel sized RAM from this memory at boot.
+-			this.memory = Kernel.newMemory(restore.memory.byteLength / 65536, this.memory64, this.sharedMemory);
++			this.memory = Kernel.newMemory(snapshotMemoryBytes(restore) / 65536, this.memory64, this.sharedMemory);
+ 			this.onStage("memory", { mib: memoryMiB, requestedMiB: memoryMiB, failures: [], memory64: this.memory64 });
+ 		} else {
+ 			this.memory = this.allocateMemory(memoryMiB, initrd?.length ?? 0);
+@@ -1524,7 +1538,7 @@
+ 
+ 		this.retFromFork = WebAssembly.promising(ex.ret_from_fork as (...args: unknown[]) => unknown) as Kernel["retFromFork"];
+ 		if (restore) {
+-			this.loadSnapshot(restore);
++			await this.loadSnapshot(restore);
+ 			// The memory holds it now: the Kernel does not keep the snapshot (nor the caller's config changed).
+ 			this.restored = true;
+ 			this.opts = { ...this.opts, restore: undefined };
+--- a/js/core/snapshot.ts
++++ b/js/core/snapshot.ts
+@@ -100,6 +100,22 @@
+ 	memory: Uint8Array;
+ 	/** Bytes of free pages left out of `memory` (0 if the kernel reported none). */
+ 	freeBytes?: number;
++	/**
++	 * Only in the snapshot a commit gets with SnapshotOptions.inPlace: a
++	 * copy of the kernel's free page map (one bit per 4 KiB page, least
++	 * significant bit first). `memory` is the kernel's own then.
++	 */
++	freeMap?: Uint8Array;
++	/**
++	 * A restore that reads the memory from somewhere else (a file, in
++	 * parts), instead of from `memory`, which is empty then: it writes the
++	 * saved pages into `dst` (the new kernel's memory, `memoryBytes` long)
++	 * and clears what `dst` holds below `usedEnd` (the kernel image's data)
++	 * and the snapshot does not. The kernel starts when it resolves.
++	 */
++	load?: (dst: Uint8Array, usedEnd: number) => void | Promise<void>;
++	/** With `load`: the size of the machine's memory. */
++	memoryBytes?: number;
+ 	/** The guest's monotonic clock at the snapshot, in ms; a restore continues from it. */
+ 	monotonicMs: number;
+ 	/** rows << 16 | cols, 0 = unknown. */
+@@ -178,6 +194,18 @@
+ 	dropCaches?: boolean;
+ 	/** Capture writable in-memory CowDisk overlays so the snapshot can be restored more than once. */
+ 	forkDisks?: boolean;
++	/**
++	 * With `commit` (inline): do not copy the memory. The commit gets the
++	 * kernel's own memory as `snapshot.memory` and its free page map as
++	 * `snapshot.freeMap`, and must read, not write, them, until it settles.
++	 * So a snapshot can go to a file in parts, with no second copy in RAM.
++	 */
++	inPlace?: boolean;
++}
++
++/** The size of a snapshot's machine memory, with or without `load`. */
++export function snapshotMemoryBytes(s: KernelSnapshot): number {
++	return s.load ? s.memoryBytes ?? 0 : s.memory.byteLength;
+ }
+ 
+ /** How a snapshot({ commit, hold }) hold ends: the kernel goes on, or stops at the snapshot. */
+--- a/js/core/wasi.ts
++++ b/js/core/wasi.ts
+@@ -500,6 +500,7 @@
+ 					return ERRNO.SUCCESS;
+ 				}
+ 				k.stats.idles++;
++				k.stats.idleFrom = performance.now();
+ 				let wait = Infinity;
+ 				for (const s of subs)
+ 					if (s.tag === EVENTTYPE_CLOCK) wait = Math.min(wait, Number(s.deadline! - w.clockNs(s.clock!)) / 1e6);
+@@ -511,6 +512,8 @@
+ 						settled = true;
+ 						if (timer !== null) clearTimeout(timer);
+ 						k.idleWake = null;
++						k.stats.idleMs += performance.now() - k.stats.idleFrom;
++						k.stats.idleFrom = 0;
+ 						k.poller?.awake();
+ 						if (k.result) return reject(STACK_DROPPED); // stopped while idle: unwind, never run again
+ 						w.writeEvents(out, nevents, w.ready(subs));

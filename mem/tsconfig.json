@@ -1,0 +1,9 @@
+{
+	"compilerOptions": {
+		"target": "esnext", "module": "esnext", "moduleResolution": "bundler", "lib": ["esnext", "dom", "dom.iterable", "dom.asynciterable"],
+		"strict": true, "noUncheckedIndexedAccess": true, "noImplicitOverride": true, "allowImportingTsExtensions": true, "noEmit": true,
+		"skipLibCheck": true, "verbatimModuleSyntax": true, "types": ["node"],
+		"paths": { "unkernel-sdk/*": ["./dist/sdk/js/*"] }
+	},
+	"include": ["src", "test", "bench", "dist/sdk/js/jspi.d.ts"]
+}

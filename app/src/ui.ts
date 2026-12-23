@@ -1,0 +1,186 @@
+// SPDX-License-Identifier: 0BSD
+// Small helpers for the page: views, the list of steps, one notice at a
+// time, questions, and the problem page. No state of the machine is here.
+
+import type { Problem } from "./checks.ts";
+import type { Step } from "./session.ts";
+import { size, words } from "./words.ts";
+
+export type View = "wait" | "front" | "steps" | "problem" | "other" | "off" | "machine";
+
+export const el = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
+
+export function show(v: View): void {
+	document.body.dataset.view = v;
+	document.querySelector<HTMLElement>(`#${v} button.main`)?.focus({ preventScroll: true });
+}
+
+function make<K extends keyof HTMLElementTagNameMap>(tag: K, text = "", props: Partial<HTMLElementTagNameMap[K]> = {}): HTMLElementTagNameMap[K] {
+	const e = Object.assign(document.createElement(tag), props);
+	if (text) e.textContent = text;
+	return e;
+}
+
+// --- problems ------------------------------------------------------------------
+
+function problemNode(p: Problem): HTMLElement {
+	const box = make("div");
+	box.dataset.problem = p.id;
+	box.append(make("p", p.text));
+	if (p.steps.length) {
+		const ol = make("ol");
+		for (const s of p.steps) ol.append(make("li", s));
+		box.append(ol);
+	}
+	return box;
+}
+
+export function showProblems(title: string, list: Problem[], log = ""): void {
+	el("problem-title").textContent = title;
+	el("problem-list").replaceChildren(...list.map(problemNode));
+	el("problem-log").textContent = log;
+	el("problem-more").hidden = !log;
+	show("problem");
+}
+
+export function showWarnings(list: Problem[]): void {
+	el("warnings").replaceChildren(...list.map((p) => {
+		const li = make("li");
+		li.append(problemNode(p));
+		return li;
+	}));
+}
+
+// --- the steps of a start --------------------------------------------------------
+
+/** Which steps a start has. The disk tells it: a golden machine has no cold boot. */
+export type StartKind = "first" | "cold" | "unknown";
+const LISTS: Record<StartKind, Exclude<Step, "ready">[]> = {
+	unknown: ["kernel", "disk"],
+	first: ["kernel", "disk", "memory", "name"],
+	cold: ["kernel", "disk", "boot"],
+};
+
+export class Steps {
+	#kind: StartKind = "unknown";
+	#now: Step = "kernel";
+	#since = performance.now();
+
+	begin(title: string, kind: StartKind): void {
+		el("steps-title").textContent = title;
+		this.#kind = kind;
+		this.#now = "kernel";
+		this.#draw();
+		this.more("");
+		show("steps");
+	}
+
+	#draw(): void {
+		const list = LISTS[this.#kind], at = this.#now === "ready" ? list.length : list.indexOf(this.#now);
+		el("step-list").replaceChildren(...list.map((s, i) => {
+			const li = make("li");
+			li.dataset.step = s;
+			li.dataset.s = i < at ? "done" : i === at ? "now" : "next";
+			li.append(make("span", words.steps[s]), make("span"));
+			return li;
+		}));
+	}
+
+	at(s: Step): void {
+		if (s === "memory" || s === "name") this.#kind = "first";
+		if (s === "boot") this.#kind = "cold";
+		this.#now = s;
+		this.#since = performance.now();
+		this.#draw();
+	}
+
+	/** Bytes of the step that runs now. */
+	progress(done: number, all: number): void {
+		const li = document.querySelector<HTMLElement>("#step-list li[data-s=now]");
+		if (!li) return;
+		(li.lastElementChild!.tagName === "PROGRESS" ? li.children[1]! : li.lastElementChild!).textContent = all ? `${size(done)} of ${size(all)}` : size(done);
+		if (!all) return;
+		let bar = li.querySelector("progress");
+		if (!bar) li.append(bar = make("progress"));
+		bar.max = all;
+		bar.value = done;
+	}
+
+	/** Seconds in the step that runs now. */
+	get seconds(): number {
+		return (performance.now() - this.#since) / 1000;
+	}
+
+	more(text: string): void {
+		el("step-more").textContent = text;
+	}
+}
+
+// --- a notice over the status line -------------------------------------------------
+
+export interface Action {
+	text: string;
+	run: () => unknown;
+}
+
+let current = "";
+
+/** Show one notice. A new one takes the place of the old one. */
+export function notice(id: string, text: string, actions: Action[] = [], closeText = "Close"): void {
+	current = id;
+	el("notice").hidden = false;
+	el("notice").dataset.id = id;
+	el("notice-text").textContent = text;
+	const button = (a: Action) => make("button", a.text, { onclick: () => {
+		dropNotice(id);
+		void a.run();
+	} });
+	el("notice-buttons").replaceChildren(...actions.map(button), ...(closeText ? [button({ text: closeText, run: () => {} })] : []));
+}
+
+export function dropNotice(id?: string): void {
+	if (id !== undefined && id !== current) return;
+	current = "";
+	el("notice").hidden = true;
+}
+
+/** A sentence over the terminal while the machine cannot take keys; "" removes it. */
+export function cover(text: string): void {
+	el("cover").hidden = !text;
+	el("cover-text").textContent = text;
+}
+
+// --- questions -----------------------------------------------------------------------
+
+export function dialog(id: string): HTMLDialogElement {
+	const d = el<HTMLDialogElement>(id);
+	for (const b of d.querySelectorAll<HTMLButtonElement>("button[value=close]")) b.onclick = () => d.close("");
+	return d;
+}
+
+/** A question with one action. True: the user wants it. */
+export function ask(title: string, text: string, yes: string, danger = false): Promise<boolean> {
+	const d = dialog("d-ask");
+	el("ask-title").textContent = title;
+	el("ask-text").textContent = text;
+	const b = el<HTMLButtonElement>("ask-yes");
+	b.textContent = yes;
+	b.className = danger ? "danger" : "main";
+	return new Promise((resolve) => {
+		b.onclick = () => d.close("yes");
+		d.onclose = () => resolve(d.returnValue === "yes");
+		d.returnValue = "";
+		d.showModal();
+	});
+}
+
+/** A file that the user picks, or null. */
+export function pickFile(): Promise<File | null> {
+	const i = el<HTMLInputElement>("file");
+	i.value = "";
+	return new Promise((resolve) => {
+		i.onchange = () => resolve(i.files?.[0] ?? null);
+		i.oncancel = () => resolve(null);
+		i.click();
+	});
+}

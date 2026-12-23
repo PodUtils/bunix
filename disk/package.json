@@ -1,0 +1,7 @@
+{
+	"name": "@bunix/disk",
+	"private": true,
+	"type": "module",
+	"license": "0BSD",
+	"engines": { "node": ">=24" }
+}

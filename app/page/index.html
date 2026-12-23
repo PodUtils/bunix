@@ -1,0 +1,127 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: 0BSD -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="A complete Debian Linux that runs in this browser tab. No install, no account.">
+<title>bunix: Linux in this tab</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="%BASE%app.css">
+<script type="module" src="%BASE%app.js"></script>
+</head>
+<body data-view="wait">
+<main>
+	<section id="front" class="card">
+		<h1>Linux in this tab</h1>
+		<p class="lead"><span id="title">Debian</span>, complete. It runs in the browser and changes nothing else on this PC.</p>
+		<p class="test">This is a test version of bunix. A later version may not open the Linux that you make here. Save to a file what you want to keep.</p>
+		<ul class="facts">
+			<li>The first start gets about <b id="need">40 MB</b>, and <b id="rest">200 MB</b> more while you work. When all of it is here, Linux also starts without internet.</li>
+			<li>Your files stay on this PC, in this browser. Close the tab at any time and come back later.</li>
+			<li id="first-net"></li>
+		</ul>
+		<p id="systems" hidden><label for="system">System</label> <select id="system"></select></p>
+		<p class="row"><button id="start" class="main">Start Linux</button> <button id="open-saved" class="plain">Open a saved Linux</button></p>
+		<ul id="warnings" class="warnings"></ul>
+	</section>
+
+	<section id="steps" class="card" aria-live="polite">
+		<h1 id="steps-title">Linux starts</h1>
+		<ol id="step-list"></ol>
+		<p id="step-more" class="quiet"></p>
+	</section>
+
+	<section id="problem" class="card" role="alert">
+		<h1 id="problem-title">Linux cannot start here yet</h1>
+		<div id="problem-list"></div>
+		<p class="row"><button id="again" class="main">Try again</button> <button id="problem-save" class="plain" hidden>Save to a file</button> <button id="problem-erase" class="plain" hidden>Erase and start new</button></p>
+		<details id="problem-more"><summary>Details for a report</summary><pre id="problem-log"></pre></details>
+	</section>
+
+	<section id="other" class="card">
+		<h1>Linux runs in another tab</h1>
+		<p>Only one tab at a time can have it. You can move it to this tab. Programs that run go on.</p>
+		<p class="row"><button id="take" class="main">Use Linux in this tab</button></p>
+	</section>
+
+	<section id="off" class="card">
+		<h1 id="off-title">Linux is off</h1>
+		<p id="off-text"></p>
+		<p class="row"><button id="on" class="main">Start Linux</button></p>
+	</section>
+
+	<section id="machine" aria-label="Linux">
+		<div id="term"></div>
+		<div id="desktop" hidden></div>
+		<div id="cover" hidden><p id="cover-text"></p></div>
+	</section>
+</main>
+
+<div id="notice" role="status" hidden><p id="notice-text"></p><span id="notice-buttons"></span></div>
+
+<footer id="bar">
+	<span id="s-mem" title="Memory that Linux uses now, and memory that it gave back to this PC"></span>
+	<span id="s-disk" title="Space that Linux takes on the drive of this PC"></span>
+	<button id="s-net" class="link" title="Set the relay"></button>
+	<span class="space"></span>
+	<button id="m-desktop" class="link" hidden>Start desktop</button>
+	<button id="m-save" class="link">Save to a file</button>
+	<button id="m-off" class="link">Turn off</button>
+	<button id="m-more" class="link" aria-haspopup="dialog">More</button>
+</footer>
+
+<dialog id="d-more">
+	<h2>This Linux</h2>
+	<p id="more-about" class="quiet"></p>
+	<ul class="menu">
+		<li><button data-do="save">Save to a file</button><span>All files and programs, as one file.</span></li>
+		<li><button data-do="open">Open a saved Linux</button><span>It replaces the Linux of this browser.</span></li>
+		<li><button data-do="relay">Internet settings</button><span>How Linux gets to the internet.</span></li>
+		<li><button data-do="memory">Memory</button><span>More of it for large programs.</span></li>
+		<li><button data-do="restart">Restart Linux</button><span>Programs that run end. Files stay.</span></li>
+		<li><button data-do="install" hidden>Install as an app</button><span hidden>Linux gets a window of its own.</span></li>
+		<li><button data-do="erase" class="danger">Erase and start new</button><span>Deletes this Linux with all its files.</span></li>
+	</ul>
+	<p class="row"><button value="close" class="plain">Close</button></p>
+</dialog>
+
+<dialog id="d-relay">
+	<h2>Internet for Linux</h2>
+	<p>A browser cannot make connections of every kind by itself. A relay is a server that makes them for this page. It can see which servers Linux talks to, and all text that is not encrypted.</p>
+	<p id="relay-none" class="quiet"></p>
+	<label for="relay">A relay of your own (it speaks Wisp). It can stay empty.</label>
+	<input id="relay" type="text" placeholder="wss://relay.example/" autocomplete="off" spellcheck="false">
+	<p id="relay-bad" class="bad" hidden>An address starts with wss:// or, on this PC only, with ws://localhost.</p>
+	<p class="row"><button id="relay-ok" class="main">Use it</button> <button value="close" class="plain">Cancel</button></p>
+</dialog>
+
+<dialog id="d-memory">
+	<h2>Memory for Linux</h2>
+	<p id="memory-text"></p>
+	<label for="memory">Memory</label>
+	<select id="memory"></select>
+	<p class="quiet">Linux restarts now. Programs that run end. Your files stay.</p>
+	<p class="row"><button id="memory-ok" class="main">Restart Linux</button> <button value="close" class="plain">Cancel</button></p>
+</dialog>
+
+<dialog id="d-save">
+	<h2>Save Linux to a file</h2>
+	<ul class="choices">
+		<li><label><input type="radio" name="save" id="save-whole"> With the whole system, <span id="save-whole-size"></span></label><p class="quiet">The file opens on any site of this Linux, also in some years.</p><p class="quiet" id="save-wait">Not all of the system is in this browser yet. This choice comes when it is.</p></li>
+		<li><label><input type="radio" name="save" id="save-small"> Only my files and programs, <span id="save-small-size"></span></label><p class="quiet">The site that opens it must still have this version of the system.</p></li>
+	</ul>
+	<p class="row"><button id="save-ok" class="main">Save</button> <button value="close" class="plain">Cancel</button></p>
+</dialog>
+
+<dialog id="d-ask">
+	<h2 id="ask-title"></h2>
+	<p id="ask-text"></p>
+	<p class="row"><button id="ask-yes" class="main"></button> <button value="close" class="plain">Cancel</button></p>
+</dialog>
+<input id="file" type="file" accept=".bunix" hidden>
+<noscript><p class="card">Linux runs as a program of this page. Turn JavaScript on for this site, and load the page again.</p></noscript>
+</body>
+</html>

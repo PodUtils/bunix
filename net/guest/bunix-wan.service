@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: 0BSD
+# Off by default: the page chooses a way without it.
+[Unit]
+Description=The ways out of the guest by name (podnet)
+ConditionPathExists=/etc/bunix/wans
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/lib/bunix/bunix-wan up
+ExecStopPost=/usr/lib/bunix/bunix-wan down
+StateDirectory=bunix-wan
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: 0BSD
+// Put the site together from the parts that build.sh made.
+//
+//   index.html sw.js site.json config.json ...   ask the server each time
+//   p/BUILD/              the page's own scripts
+//   c/HASH/               content: each part of a release under its SHA-256
+//   c/HASH/release.json   the release: what the parts are, and what they are for
+//
+// c/ only grows. A machine stays with the release that it was made with, so
+// the owner of a site keeps the old directories there. What a browser needs
+// for a machine is also in the browser and in a file that was saved with the
+// whole system.
+
+import { createHash } from "node:crypto";
+import { closeSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { PROTOCOL } from "../mem/src/protocol.ts";
+import { contentPath, parseRelease, pieceName, type Digest, type Need, type Part, type Release, type Role, type System } from "./src/release.ts";
+import type { Site } from "./src/site.ts";
+import { packages } from "./systems.ts";
+
+const env = (k: string) => process.env[k] ?? (() => { throw new Error(`set ${k}`); })();
+const here = import.meta.dirname, work = env("WORK"), out = env("OUT");
+/** Free hosts take files of 25 MB (Cloudflare Pages) to 100 MB (GitHub Pages). */
+/** The page loads whole pieces (src/parts.ts). README.md has the numbers for other sizes. */
+const PIECE = Number(process.env.PIECE_KIB ?? 1024) * 1024;
+/** Chunks of the image cache (mem/, chunkstore.ts), and the bytes of each hash in the list (image.ts). */
+const CHUNK = 256 * 1024, CHUNK_HASH = 16;
+
+const sha256 = (b: Uint8Array | string): Digest => createHash("sha256").update(b).digest("hex");
+
+/** Call `each` with each block of a file. */
+function blocks(path: string, size: number, each: (b: Buffer, i: number) => void): void {
+	const fd = openSync(path, "r"), b = Buffer.alloc(size);
+	for (let i = 0; ; i++) {
+		let n = 0;
+		for (let k; n < size && (k = readSync(fd, b, n, size - n, null)) > 0;) n += k;
+		if (n) each(b.subarray(0, n), i);
+		if (n < size) break;
+	}
+	closeSync(fd);
+}
+
+const parts: Record<Digest, Part> = {};
+function put(d: Digest, name: string, bytes: Uint8Array): void {
+	mkdirSync(join(out, "c", d), { recursive: true });
+	const file = join(out, contentPath(d, name));
+	if (!existsSync(file) || statSync(file).size !== bytes.length) writeFileSync(file, bytes);
+}
+
+/** A part of one file. */
+function one(role: Role, need: Need, name: string, bytes: Uint8Array, more: Partial<Part> = {}): Digest {
+	const d = sha256(bytes);
+	put(d, name, bytes);
+	parts[d] = { role, need, bytes: bytes.length, files: [name], ...more };
+	return d;
+}
+
+/** A part of several files: its name is the hash of the list of their hashes (src/content.ts, partDigest). */
+function several(role: Role, need: Need, dir: string, names: string[], more: Partial<Part> = {}): Digest {
+	const files = names.map((n): [string, Buffer] => [n, readFileSync(join(dir, n))]), d = sha256(files.map(([n, b]) => `${sha256(b)}  ${n}\n`).sort().join(""));
+	for (const [n, b] of files) put(d, n, b);
+	parts[d] = { role, need, bytes: files.reduce((n, [, b]) => n + b.length, 0), files: names, ...more };
+	return d;
+}
+
+/** A large file, cut in pieces. */
+function large(role: Role, need: Need, path: string, more: Partial<Part>): Digest {
+	const h = createHash("sha256"), size = statSync(path).size, files: string[] = [], chunks: Buffer[] = [];
+	if (PIECE % CHUNK) throw new Error(`PIECE_KIB must be a multiple of ${CHUNK / 1024}`);
+	blocks(path, CHUNK, (b) => {
+		h.update(b);
+		chunks.push(createHash("sha256").update(b).digest().subarray(0, CHUNK_HASH));
+	});
+	const d = h.digest("hex");
+	blocks(path, PIECE, (b, i) => {
+		files.push(pieceName(i, PIECE));
+		put(d, pieceName(i, PIECE), b);
+	});
+	parts[d] = { role, need, bytes: size, files, piece: PIECE, chunks: Buffer.concat(chunks).toString("base64"), ...more };
+	return d;
+}
+
+/** The end of the part of the image that a boot reads, from the image's own header (web/image/build.sh). */
+function bootBytes(path: string): number {
+	const b = Buffer.alloc(136), fd = openSync(path, "r");
+	readSync(fd, b, 0, 136, 0);
+	closeSync(fd);
+	return b.toString("latin1", 0, 8) === "KWDISTRO" ? Number(b.readBigUInt64LE(24)) : 0;
+}
+
+// --- the release -----------------------------------------------------------------
+
+const RUNTIME = ["vm-worker.js", "cpu-worker.js", "codec.wasm"];
+const sdkId = readFileSync(join(work, "sdk/id"), "utf8").trim(), runtime = several("runtime", "prompt", join(work, "page"), RUNTIME);
+/** The kernel build says what a pack must fit (aot/). A kernel without packs says nothing, and then no pack fits. */
+const packAbi = process.env.PACK_ABI ?? "none";
+const scripts = readdirSync(join(work, "page")).filter((f) => !RUNTIME.includes(f)).sort(), scriptBytes = scripts.reduce((n, f) => n + statSync(join(work, "page", f)).size, 0);
+
+/** Translated code: a directory of wasm files (aot/), with the ABI in abi.txt. */
+function packsOf(id: string): Digest[] {
+	const dir = process.env.PACKS && join(process.env.PACKS, id);
+	if (!dir || !existsSync(dir)) return [];
+	const abi = readFileSync(join(dir, "abi.txt"), "utf8").trim();
+	return readdirSync(dir).filter((f) => f.endsWith(".wasm")).sort().map((f) => one("pack", "offline", f, readFileSync(join(dir, f)), { abi }));
+}
+
+/** The desktop: a directory with desktop.json ({ "module": "main.js", "memoryMiB": 1024 }) and its files. */
+let desktop: System["desktop"] = null;
+if (process.env.DESKTOP) {
+	const dir = process.env.DESKTOP, d = JSON.parse(readFileSync(join(dir, "desktop.json"), "utf8")) as { module: string; memoryMiB: number };
+	desktop = { ...d, part: several("desktop", "demand", dir, readdirSync(dir).filter((f) => statSync(join(dir, f)).isFile()).sort()) };
+}
+
+const systems: Release["systems"] = {}, all = packages();
+for (const p of all) {
+	const kernel = one("kernel", "prompt", "unkernel.wasm", readFileSync(p.kernel));
+	const image = large("image", "offline", p.image, { first: bootBytes(p.image), title: p.imageTitle });
+	const variant = { width: 32 as const, smp: false }, memoryMiB = Number(process.env.MEMORY_MIB ?? p.json.memoryMiB), diskGiB = Number(process.env.DISK_GIB ?? p.json.diskGiB);
+	// What a saved machine depends on beside its kernel: the SDK and its patches, the kernel variant, and the devices that src/session.ts gives it.
+	const restoreAbi = `r1-${sha256(JSON.stringify([sdkId, variant, ["net", "vsock", ...p.json.disks]])).slice(0, 16)}`;
+	let golden: Digest | null = null, needs = parts[image]!.first!;
+	const gfile = join(work, "golden", p.id, "golden.bin");
+	if (existsSync(gfile)) {
+		const g = JSON.parse(readFileSync(join(work, "golden", p.id, "golden.json"), "utf8")) as { kernel: Digest; abi: string; image: Digest; memoryMiB: number; disk: number; needs?: number };
+		if (g.kernel === kernel && g.abi === restoreAbi && g.image === image && g.memoryMiB === memoryMiB) {
+			golden = large("golden", "prompt", gfile, { first: g.disk });
+			needs = g.needs ?? needs;
+		} else console.log(`pack: the golden machine of ${p.id} is from another kernel, SDK, image or size of memory. It is left out.`);
+	}
+	const packs = packsOf(p.id);
+	systems[p.id] = {
+		...p.json, kernel, variant, image, golden, packs, runtime, protocol: PROTOCOL, restoreAbi, packAbi, desktop, contract: p.contract, cmdline: p.cmdline, memoryMiB, diskGiB,
+		firstBytes: scriptBytes + parts[kernel]!.bytes + parts[runtime]!.bytes + (golden ? parts[golden]!.bytes : 0) + needs,
+	};
+}
+const release: Release = { format: 1, title: all.map((p) => p.imageTitle).join(", "), system: all[0]!.id, systems, parts };
+const text = JSON.stringify(release), name = sha256(text);
+parseRelease(text);
+put(name, "release.json", Buffer.from(text));
+
+// --- the page ----------------------------------------------------------------------
+
+const statics = ["manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png"];
+const page = readFileSync(join(here, "page/index.html"), "utf8");
+
+const build = sha256([...scripts.map((f) => sha256(readFileSync(join(work, "page", f)))), page, name, ...statics.map((f) => sha256(readFileSync(join(here, "page", f)))), readFileSync(join(here, "src/sw.ts"), "utf8")].join("\n")).slice(0, 12);
+const base = `p/${build}/`;
+rmSync(join(out, "p"), { recursive: true, force: true });
+mkdirSync(join(out, base), { recursive: true });
+for (const f of scripts) cpSync(join(work, "page", f), join(out, base, f));
+writeFileSync(join(out, "index.html"), page.replaceAll("%BASE%", base));
+for (const f of statics) copyFileSync(join(here, "page", f), join(out, f));
+const shell = ["./", "site.json", "config.json", ...statics, ...scripts.map((f) => base + f), contentPath(name, "release.json")];
+const site: Site = { format: 1, build, shell, release: name };
+writeFileSync(join(out, "site.json"), `${JSON.stringify(site)}\n`);
+if (!existsSync(join(out, "config.json"))) writeFileSync(join(out, "config.json"), `${process.env.CONFIG ?? "{}"}\n`);
+execFileSync(join(env("NODE_PATH_DIR"), ".bin/esbuild"), [join(here, "src/sw.ts"), "--bundle", "--format=iife", "--minify", "--target=chrome137",
+	`--define:SHELL=${JSON.stringify(shell)}`, `--define:BUILD=${JSON.stringify(build)}`, `--outfile=${join(out, "sw.js")}`, "--log-level=warning"]);
+
+// Hosts that read this file (Cloudflare Pages, Netlify) send these headers. For the others, the service worker adds them.
+writeFileSync(join(out, "_headers"), `/*
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Embedder-Policy: require-corp
+  Cross-Origin-Resource-Policy: same-origin
+${["p", "c"].map((d) => `/${d}/*\n  Cache-Control: public, max-age=31536000, immutable\n`).join("")}`);
+console.log(`pack: build ${build}, release ${name.slice(0, 12)} (${release.title}), ${Object.entries(systems).map(([id, s]) => `${id}: golden ${s.golden ? `${(parts[s.golden]!.bytes / 1e6).toFixed(1)} MB` : "none"}, first start ${(s.firstBytes / 1e6).toFixed(1)} MB`).join("; ")}`);

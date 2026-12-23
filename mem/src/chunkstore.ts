@@ -1,0 +1,257 @@
+// SPDX-License-Identifier: 0BSD
+// Chunks of one read-only image in two files: `chunks` (the data, in the
+// order of arrival, so that the file grows only at its end) and `index`.
+//
+// Nothing here depends on the order in which the system writes the files:
+// * An index entry carries a hash of the chunk's bytes and a check word over
+//   the entry, the chunk number and the store's epoch.
+// * The first use of a chunk in a session reads all of it and compares the
+//   hash. A torn, lost or old chunk fails there and is fetched again.
+// So the store needs no flush, and a crash at any point is safe.
+//
+// index: a head slot of 4 KiB at 0 and at 4096 (JSON and its hash), then
+// one entry of 24 bytes for each chunk:
+//   0 u32 slot + 1 (0: no chunk)   4 u32 length
+//   8 u64 XXH64 of the bytes      16 u64 check word
+
+import type { Codec } from "./codec.ts";
+import { RAW_BYTES } from "./codec.ts";
+import { openWait, readFull, writeFull, type FileDir, type SyncFile } from "./files.ts";
+
+export const CHUNK = RAW_BYTES;
+const SLOT = 4096;
+const ENTRIES = 2 * SLOT;
+const ENTRY = 24;
+const MAGIC = "BXCHUNK2";
+
+/** What the chunks belong to. Another identity empties the store. */
+export interface ImageId {
+	sha256: string;
+	size: number;
+}
+
+interface Head extends ImageId {
+	seq: number;
+	epoch: string;
+}
+
+const enc = new TextEncoder(), dec = new TextDecoder();
+
+export class ChunkStore {
+	readonly codec: Codec;
+	#data: SyncFile;
+	#index: SyncFile;
+	#head: Head | null = null;
+	/** Chunk -> slot + 1 (0: not here). */
+	#slot = new Uint32Array(0);
+	#hash = new BigUint64Array(0);
+	/** Chunks whose hash was compared in this session. */
+	#ok = new Uint8Array(0);
+	#free: number[] = [];
+	#next = 0;
+	count = 0;
+	/** Chunks that failed the hash in this session. */
+	bad = 0;
+	#dirty = false;
+	#full = false;
+
+	private constructor(codec: Codec, data: SyncFile, index: SyncFile) {
+		this.codec = codec;
+		this.#data = data;
+		this.#index = index;
+	}
+
+	static async open(dir: FileDir, codec: Codec, waitMs?: number): Promise<ChunkStore> {
+		const index = await openWait(dir, "index", waitMs);
+		let data: SyncFile;
+		try {
+			data = await openWait(dir, "chunks", waitMs);
+		} catch (e) {
+			index.close();
+			throw e;
+		}
+		const s = new ChunkStore(codec, data, index);
+		s.#load();
+		return s;
+	}
+
+	/** The image that the chunks belong to, or null for an empty store. */
+	get id(): ImageId | null {
+		return this.#head;
+	}
+
+	get chunks(): number {
+		return this.#slot.length;
+	}
+
+	get complete(): boolean {
+		return this.chunks > 0 && this.count === this.chunks;
+	}
+
+	/** Bytes in the data file. */
+	get bytes(): number {
+		return this.#next * CHUNK;
+	}
+
+	#load(): void {
+		let best: Head | null = null;
+		const buf = new Uint8Array(SLOT);
+		for (const at of [0, SLOT]) {
+			if (!readFull(this.#index, buf, at)) continue;
+			const h = this.#decodeHead(buf);
+			if (h && (!best || h.seq > best.seq)) best = h;
+		}
+		this.#head = best;
+		if (!best) return;
+		const n = Math.ceil(best.size / CHUNK);
+		this.#alloc(n);
+		const all = new Uint8Array(n * ENTRY);
+		const have = Math.min(all.length, Math.max(0, this.#index.getSize() - ENTRIES));
+		if (have) readFull(this.#index, all.subarray(0, have), ENTRIES);
+		const dv = new DataView(all.buffer);
+		const used = new Set<number>();
+		for (let c = 0; c < n; c++) {
+			const at = c * ENTRY, slot = dv.getUint32(at, true);
+			if (!slot || dv.getUint32(at + 4, true) !== this.length(c)) continue;
+			if (dv.getBigUint64(at + 16, true) !== this.#check(c, all.subarray(at, at + 16))) continue;
+			// Two entries with one slot: at most one passes the hash later, so
+			// keep both, and never give the slot to a third chunk.
+			this.#slot[c] = slot;
+			this.#hash[c] = dv.getBigUint64(at + 8, true);
+			used.add(slot - 1);
+			this.count++;
+			this.#next = Math.max(this.#next, slot);
+		}
+		for (let s = 0; s < this.#next; s++) if (!used.has(s)) this.#free.push(s);
+	}
+
+	#alloc(n: number): void {
+		this.#slot = new Uint32Array(n);
+		this.#hash = new BigUint64Array(n);
+		this.#ok = new Uint8Array(n);
+		this.#free = [];
+		this.#next = 0;
+		this.count = 0;
+		this.#full = false;
+	}
+
+	#decodeHead(buf: Uint8Array): Head | null {
+		if (dec.decode(buf.subarray(0, 8)) !== MAGIC) return null;
+		const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+		const len = dv.getUint32(8, true);
+		if (len > SLOT - 24) return null;
+		if (this.codec.hash(buf.subarray(24, 24 + len)) !== dv.getBigUint64(16, true)) return null;
+		const h = JSON.parse(dec.decode(buf.subarray(24, 24 + len))) as Head;
+		return h.size > 0 && Number.isSafeInteger(h.seq) ? h : null;
+	}
+
+	/** The seed ties an entry to its chunk number and to this fill of the store. */
+	#check(c: number, entry: Uint8Array): bigint {
+		return this.codec.hash(entry, this.codec.hash(enc.encode(`${this.#head!.epoch} ${c}`)));
+	}
+
+	/** Empty the store and give it to image `id`. The files stay. */
+	reset(id: ImageId): void {
+		const seq = (this.#head?.seq ?? 0) + 1;
+		const epoch = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
+		const head: Head = { sha256: id.sha256, size: id.size, seq, epoch };
+		const json = enc.encode(JSON.stringify(head));
+		if (json.length > SLOT - 24) throw new Error("chunk store: the name of the image is too long");
+		const buf = new Uint8Array(SLOT), dv = new DataView(buf.buffer);
+		buf.set(enc.encode(MAGIC));
+		dv.setUint32(8, json.length, true);
+		buf.set(json, 24);
+		dv.setBigUint64(16, this.codec.hash(json), true);
+		// Old entries fail their check word under the new epoch.
+		writeFull(this.#index, buf, (seq & 1) * SLOT);
+		this.#head = head;
+		this.#alloc(Math.ceil(id.size / CHUNK));
+		this.#data.truncate(0);
+		this.#dirty = true;
+	}
+
+	/** The length of chunk `c` (the last one can be short). */
+	length(c: number): number {
+		return Math.min(CHUNK, this.#head!.size - c * CHUNK);
+	}
+
+	/** Whether chunk `c` is in the store. It can still fail its hash. */
+	has(c: number): boolean {
+		return this.#slot[c] !== 0;
+	}
+
+	/** Whether chunk `c` is in the store and passed its hash in this session. */
+	ready(c: number): boolean {
+		return this.#ok[c] === 1;
+	}
+
+	/**
+	 * Read all of chunk `c` into codec.raw and compare its hash. False if it
+	 * is not here or not correct; then the store has forgotten it.
+	 */
+	load(c: number): boolean {
+		const slot = this.#slot[c]!;
+		if (!slot) return false;
+		const len = this.length(c), buf = this.codec.raw.subarray(0, len);
+		if (readFull(this.#data, buf, (slot - 1) * CHUNK) && this.codec.hashRaw(len, 0n) === this.#hash[c]) {
+			this.#ok[c] = 1;
+			return true;
+		}
+		this.bad++;
+		this.#slot[c] = 0;
+		this.#ok[c] = 0;
+		this.count--;
+		if (!this.#slot.includes(slot)) this.#free.push(slot - 1);
+		return false;
+	}
+
+	/** Read a part of a chunk that is ready() straight into `view`. */
+	read(c: number, at: number, view: Uint8Array): void {
+		if (!readFull(this.#data, view, (this.#slot[c]! - 1) * CHUNK + at)) throw new Error(`chunk store: chunk ${c} is short`);
+	}
+
+	/**
+	 * Keep chunk `c`, whose bytes are in codec.raw. False if the disk has no
+	 * room: the chunk then stays out, and the machine goes on without it.
+	 */
+	store(c: number): boolean {
+		if (this.#slot[c]) return true;
+		if (this.#full) return false;
+		const len = this.length(c), hash = this.codec.hashRaw(len, 0n);
+		const reused = this.#free.pop(), slot = reused ?? this.#next;
+		try {
+			writeFull(this.#data, this.codec.raw.subarray(0, len), slot * CHUNK);
+			const e = new Uint8Array(ENTRY), dv = new DataView(e.buffer);
+			dv.setUint32(0, slot + 1, true);
+			dv.setUint32(4, len, true);
+			dv.setBigUint64(8, hash, true);
+			dv.setBigUint64(16, this.#check(c, e.subarray(0, 16)), true);
+			writeFull(this.#index, e, ENTRIES + c * ENTRY);
+		} catch {
+			// A full quota. Reads go to the network from now on.
+			if (reused !== undefined) this.#free.push(reused);
+			this.#full = true;
+			return false;
+		}
+		if (reused === undefined) this.#next++;
+		this.#slot[c] = slot + 1;
+		this.#hash[c] = hash;
+		this.#ok[c] = 1;
+		this.count++;
+		this.#dirty = true;
+		return true;
+	}
+
+	/** Make the store durable now (it is never necessary for correctness). */
+	flush(): void {
+		if (!this.#dirty) return;
+		this.#dirty = false;
+		this.#data.flush();
+		this.#index.flush();
+	}
+
+	close(): void {
+		this.#data.close();
+		this.#index.close();
+	}
+}

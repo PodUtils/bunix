@@ -17,6 +17,7 @@ export interface Way {
 	lean?: boolean;
 }
 
+const stopped: Uint8Array[][] = [];
 const say = (line: string) => console.log(line);
 let backend: NetBackend, ours: GuestNet | null = null, stack: uk.NetStack, vm: uk.KernelInstance, tail: Awaited<ReturnType<typeof uk.createTailscaleClient>> | undefined;
 
@@ -111,11 +112,17 @@ async function download(host: string, port: number, bytes: number): Promise<obje
 	return { bytes: r.bytes, MBps: round(r.bytes / r.last / 1000) };
 }
 
-/** Connections whose reader stops after its first bytes. */
+/** Connections whose reader stops after its first bytes. As NetStack does, it keeps what still comes. */
 function stall(host: string, port: number, n: number, bytes: number): void {
 	for (let i = 0; i < n; i++) {
+		const kept: Uint8Array[] = [];
+		stopped.push(kept);
 		const c = backend.connect({ host, port }, {
-			onConnect: () => c.write(text(get(bytes))), onData: () => c.pause(), onEnd() {}, onDrain() {}, onClose() {},
+			onConnect: () => c.write(text(get(bytes))),
+			onData(d) {
+				kept.push(d);
+				c.pause();
+			}, onEnd() {}, onDrain() {}, onClose() {},
 		});
 	}
 }

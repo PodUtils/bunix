@@ -131,7 +131,7 @@ test("on a shared socket, a reader that stops too long ends, and the other goes 
 	await fast.guest.until(() => fast.guest.log.length === 1);
 	await ticks();
 	assert.equal(Socket.all.length, 1);
-	mock.timers.enable({ apis: ["setTimeout"] });
+	mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
 	const server = Socket.all[0]!;
 	void server.stream("192.0.2.1", 100);
 	void server.stream("192.0.2.2", 1000);
@@ -141,6 +141,21 @@ test("on a shared socket, a reader that stops too long ends, and the other goes 
 	await fast.guest.until(() => fast.guest.bytes === 1e6);
 	assert.equal((slow.guest.error as NetError).code, "ECONNRESET");
 	assert.equal(lines.length, 1);
+});
+
+test("a new connection gets its own socket when stopped readers hold up all others", async () => {
+	const t = transport(1), slow = connect(t, "192.0.2.1", 1000);
+	await slow.guest.until(() => slow.guest.log.length === 1);
+	await ticks();
+	void Socket.all[0]!.stream("192.0.2.1", 100);
+	await slow.guest.until(() => slow.guest.bytes === 1000);
+	const late = connect(t, "192.0.2.2", 1e9);
+	await late.guest.until(() => late.guest.log.length === 1);
+	await ticks();
+	void holder("192.0.2.2").stream("192.0.2.2", 10);
+	await late.guest.until(() => late.guest.bytes === 10_000);
+	assert.equal(slow.guest.error, null);
+	assert.notEqual(holder("192.0.2.1"), holder("192.0.2.2"));
 });
 
 test("a connection waits while the server is away", async () => {

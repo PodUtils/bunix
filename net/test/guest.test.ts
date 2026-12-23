@@ -56,6 +56,34 @@ test("the end of one side leaves the other side open", async () => {
 	net.close();
 });
 
+test("the bytes keep their order when a credit brings the next ones at once", () => {
+	let seed = 7;
+	const random = (n: number) => (seed = seed * 48271 % 0x7fffffff) % n;
+	const transport = new Memory(), backend = guestNet(transport, { window: { first: 65536, total: 1 << 20 } }), guest = new Guest();
+	const conn = backend.connect({ host: "10.1.1.1", port: 5000 }, guest);
+	let next = 0, wrong = 0, paused = false;
+	guest.onData = (d) => {
+		for (const byte of d) if (byte !== next++ % 251) wrong++;
+		if (random(4)) return;
+		paused = true;
+		conn.pause();
+	};
+	const far = transport.far[0]!;
+	far.events.opened();
+	const all = Uint8Array.from({ length: 4 << 20 }, (_, i) => i % 251);
+	for (let at = 0; at < all.length;) {
+		const size = 1 + random(40_000);
+		far.write(all.subarray(at, at + size));
+		at += size;
+		if (paused && !random(3)) {
+			paused = false;
+			conn.resume();
+		}
+	}
+	for (let i = 0; i < 10_000 && next < all.length; i++) conn.resume();
+	assert.deepEqual({ bytes: next, wrong }, { bytes: all.length, wrong: 0 });
+});
+
 test("the end comes after the held bytes", () => {
 	const memory = new Memory(), net = guestNet(memory), guest = new Guest();
 	const conn = net.connect({ host: "192.0.2.1", port: 7 }, guest);

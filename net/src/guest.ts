@@ -109,7 +109,8 @@ class Stream implements NetConnection {
 	#data(bytes: Uint8Array): void {
 		this.#shared.received += bytes.length;
 		if (this.#done) return;
-		if (!this.#paused) return this.#deliver(bytes);
+		// A credit can bring bytes at once, while older ones still wait in resume().
+		if (!this.#paused && !this.held.length) return this.#deliver(bytes);
 		this.held.push(bytes);
 		this.heldBytes += bytes.length;
 		if (!this.#shared.transport.bounded && this.heldBytes > this.window.size + this.#shared.excess) {

@@ -74,12 +74,9 @@ export async function browser(distros: string, log: boolean): Promise<Browser> {
 		if (name === "/") return void r.writeHead(200, { ...HEADERS, "content-type": "text/html" }).end("<!doctype html><script type=module src=/page.js></script>");
 		if (name === "/page.js") return void r.writeHead(200, { ...HEADERS, "content-type": "text/javascript" }).end(outputFiles[0]!.contents);
 		const file = path.join(name.startsWith("/unkernel/") ? packed : distros, path.normalize(name.replace(/^\/[^/]+/, "")));
-		let size: number;
-		try {
-			size = statSync(file).size;
-		} catch {
-			return void r.writeHead(404, HEADERS).end();
-		}
+		const found = statSync(file, { throwIfNoEntry: false });
+		if (!found?.isFile()) return void r.writeHead(404, HEADERS).end();
+		const { size } = found;
 		const range = /^bytes=(\d+)-(\d*)$/.exec(q.headers.range ?? "");
 		const start = Number(range?.[1] ?? 0), end = Math.min(Number(range?.[2] || size - 1), size - 1);
 		r.writeHead(range ? 206 : 200, {

@@ -20,11 +20,13 @@ export interface WispOptions {
 	servers: string | readonly string[];
 	/** Real addresses, for example `doh()`. */
 	resolve: Transport["resolve"];
-	/** The most sockets at the same time. */
+	/** The most sockets at the same time, without those that a stopped reader holds up. */
 	lanes?: number;
 	log?: (line: string) => void;
 }
 
+/** The most sockets with those that a stopped reader holds up. */
+const LANES_ALL = 64;
 /** A connection waits this long for a socket before it fails. */
 const OPEN_WAIT_MS = 15_000;
 const RETRY_FIRST_MS = 250, RETRY_MOST_MS = 4000;
@@ -54,7 +56,8 @@ class Lane {
 	readonly backend: NetBackend;
 	readonly streams = new Set<Stream>();
 	readonly #sockets: PacedSocket[] = [];
-	readonly #stopped = new Set<Stream>();
+	/** The readers that stopped, and since when. */
+	readonly #stopped = new Map<Stream, number>();
 	readonly #log: (line: string) => void;
 	#hold: ReturnType<typeof setTimeout> | undefined;
 	#doubt = false;
@@ -98,9 +101,9 @@ class Lane {
 
 	/** `stream` used its credit: stop the whole lane. */
 	stop(stream: Stream): void {
-		this.#stopped.add(stream);
+		if (!this.#stopped.has(stream)) this.#stopped.set(stream, Date.now());
 		for (const s of this.#sockets) s.pause();
-		this.#hold ??= setTimeout(() => this.#release(), HOLD_MS);
+		this.watch();
 	}
 
 	go(stream: Stream): void {
@@ -111,16 +114,24 @@ class Lane {
 		if (this.#doubt) this.probe();
 	}
 
-	/** The neighbours of a stopped reader waited long enough: end the stopped ones. */
+	/** While others share the lane with a stopped reader, wait for the end of its time. */
+	watch(): void {
+		if (this.#hold || this.dead || !this.#stopped.size || this.streams.size === this.#stopped.size) return;
+		const left = Math.min(...this.#stopped.values()) + HOLD_MS - Date.now();
+		this.#hold = setTimeout(() => this.#release(), Math.max(0, left));
+	}
+
+	/** End the readers that stopped too long ago, if they still hold up others. */
 	#release(): void {
 		this.#hold = undefined;
-		if (this.dead || !this.#stopped.size) return;
 		if (this.streams.size > this.#stopped.size) {
-			for (const stream of [...this.#stopped]) {
+			for (const [stream, since] of [...this.#stopped]) {
+				if (Date.now() - since < HOLD_MS) continue;
 				this.#log(`[net] ${stream.name}: the guest did not read for ${HOLD_MS / 1000} s and held up other connections; it ends`);
 				stream.fail(new NetError("ECONNRESET", "the guest reads too slowly for a shared Wisp socket"));
 			}
-		} else this.#hold = setTimeout(() => this.#release(), HOLD_MS);
+		}
+		this.watch();
 	}
 
 	/** Ask for an answer of the server; without one the socket is dead. */
@@ -199,6 +210,7 @@ class Stream implements Channel {
 			},
 		});
 		this.#conn = conn;
+		lane.watch();
 	}
 
 	#give(): void {
@@ -320,12 +332,17 @@ export function wisp(options: WispOptions): Transport {
 	/** The best lane is open, reads, and has the fewest connections. While none is open, all wait for the first. */
 	function pick(): Lane {
 		const cost = (l: Lane) => (l.up ? 0 : 2e6) + (l.stopped ? 1e6 : 0) + l.streams.size;
-		return [...lanes].filter((l) => !l.dead).sort((a, b) => cost(a) - cost(b))[0] ?? lane();
+		const best = [...lanes].filter((l) => !l.dead).sort((a, b) => cost(a) - cost(b))[0];
+		return !best || (best.stopped && room()) ? lane() : best;
 	}
 
 	/** Keep one open lane without connections ready for the next one. */
 	function spare(): void {
-		if (lanes.size < most && ![...lanes].some((l) => !l.streams.size)) lane();
+		if (room() && ![...lanes].some((l) => !l.streams.size)) lane();
+	}
+
+	function room(): boolean {
+		return lanes.size < LANES_ALL && [...lanes].filter((l) => !l.stopped).length < most;
 	}
 
 	function trim(): void {

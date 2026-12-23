@@ -22,7 +22,7 @@ const round = (n: number) => Math.round(n * 10) / 10;
 const servers: ChildProcess[] = [];
 function far(...args: (string | number)[]): ChildProcess {
 	const [command, ...rest] = [...(env.FAR?.split(" ") ?? []), process.execPath, hosts, ...args.map(String)];
-	const child = spawn(command!, rest, { stdio: ["ignore", "ignore", "inherit"] });
+	const child = spawn(command!, rest, { stdio: ["pipe", "ignore", "inherit"] });
 	servers.push(child);
 	return child;
 }
@@ -36,7 +36,8 @@ function stop(child: ChildProcess): void {
 }
 
 far("target", target);
-let wispServer = far("wisp", relay);
+const server = env.SERVER ?? "wisp";
+let wispServer = far(server, relay);
 await sleep(1000);
 const b = await browser(env.DISTROS ?? ".", env.LOG === "1");
 const way: Way = {
@@ -46,7 +47,7 @@ const way: Way = {
 await b.page.evaluate((w) => bench.way(w), way);
 const boot = () => b.page.evaluate((o) => bench.boot(o), { distro: "/distros/alpine.erofs", memoryMiB: 256, lean: env.LEAN === "1" });
 const sh = (line: string) => b.page.evaluate((l) => bench.sh(l), line);
-const result: Record<string, unknown> = { case: what, kind };
+const result: Record<string, unknown> = { case: what, kind, server };
 
 /** The CPU seconds of `run` for each GiB, by process. */
 async function cost<T>(gib: number, run: () => Promise<T>): Promise<T> {
@@ -86,6 +87,15 @@ const cases: Record<string, () => Promise<void>> = {
 		result.sha256 = "correct";
 		result.MBps = runs;
 	},
+	/** A reader that sleeps 6 s in front of the bytes, and then takes them all. */
+	async slow() {
+		const bytes = mib * 2 ** 20, late = (then: string) => sh(`wget -qO- http://${seen}:${target}/bytes/${bytes} | (sleep 6; ${then})`);
+		await boot();
+		const good = await sh(`yes 0123456789abcdef | tr -d '\n' | head -c ${bytes} | sha256sum`), sum = late("sha256sum");
+		await sleep(5000);
+		result.asleep = await b.memory();
+		result.sha256 = await sum === good ? "correct" : `WRONG: ${await sum}`;
+	},
 	/** The transport alone, with no guest. */
 	async raw() {
 		result.download = await cost(mib / 1024, () => b.page.evaluate(([h, p, n]) => bench.download(h, p, n), [host, target, mib * 2 ** 20] as const));
@@ -105,6 +115,7 @@ const cases: Record<string, () => Promise<void>> = {
 		await b.page.evaluate(([h, p, n]) => bench.stall(h, p, n, 1e8), [host, target, Number(env.READERS ?? 200)] as const);
 		await sleep(8000);
 		result.memory = await b.memory();
+		result.relayMiB = Math.round(processes(wispServer.pid!).reduce((n, p) => n + p.rssMiB, 0));
 		result.stats = await b.page.evaluate(() => bench.stats());
 		result.other = await within(30_000, b.page.evaluate(([h, p]) => bench.download(h, p, 1e7), [host, target] as const));
 	},
@@ -121,7 +132,7 @@ const cases: Record<string, () => Promise<void>> = {
 		stop(wispServer);
 		result.serverGoneAtS = at();
 		await sleep(2000);
-		wispServer = far("wisp", relay);
+		wispServer = far(server, relay);
 		result.serverBackAtS = at();
 		const next = await sh(`for i in $(seq 20); do wget -T 5 -qO- http://${seen}:${target}/bytes/1000 | wc -c | grep -q 1000 && echo "try $i" && break; sleep 0.5; done`);
 		result.next = { worksAtS: at(), out: next };

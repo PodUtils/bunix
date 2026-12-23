@@ -126,6 +126,7 @@ test("a limit of the relay is a reset with its words", async () => {
 	await guest.until(() => guest.error !== null);
 	assert.equal((guest.error as NetError).code, "ECONNRESET");
 	assert.match(guest.error!.message, /1001 session time cap/);
+	assert.equal((guest.error as NetError).why, "relay-limit");
 });
 
 test("an idle connection ends as a server ends it", async () => {
@@ -136,36 +137,60 @@ test("an idle connection ends as a server ends it", async () => {
 	assert.deepEqual(guest.log, ["connect", "end", "close"]);
 });
 
-test("a relay that does not reach the target after all: the next one gets the same bytes", async () => {
-	const { connect } = net(), { guest, conn } = connect("192.0.2.1");
-	conn.write(Buffer.from("one "));
-	await guest.until(() => guest.log.length === 1);
-	conn.write(Buffer.from("two "));
-	await ticks();
-	Socket.all[0]!.end(1011, "write failed: Network connection lost.");
-	await ticks(20);
-	conn.write(Buffer.from("three"));
-	await ticks();
-	const [first, second] = Socket.all;
-	assert.deepEqual([first!.url.host, second!.url.host, second!.got], ["a", "b", "one two three"]);
-	assert.equal(conn.buffered, 0);
-	await second!.stream(3);
-	second!.end(1000, "target closed");
-	await guest.until(() => guest.log.includes("close"));
-	assert.deepEqual([guest.bytes, guest.log], [3000, ["connect", "end", "close"]]);
-	// The next connection to this target starts at the relay that reached it.
-	const later = connect("192.0.2.1");
-	await later.guest.until(() => later.guest.log.length === 1);
-	assert.equal(Socket.all[2]!.url.host, "b");
+test("a server that commits a request and loses its answer gets the request once", async () => {
+	const { connect } = net();
+	for (const words of ["write failed: Network connection lost.", "Network connection lost.", "client send failed: x"]) {
+		Socket.all = [];
+		const { guest, conn } = connect("192.0.2.1");
+		await guest.until(() => guest.log.length === 1);
+		conn.write(Buffer.from("pay"));
+		await ticks();
+		const requests = () => Socket.all.filter((s) => s.got === "pay").length;
+		assert.equal(requests(), 1);
+		Socket.all[0]!.end(1011, words);
+		await guest.until(() => guest.error !== null);
+		await ticks(50);
+		assert.deepEqual([requests(), Socket.all.length, (guest.error as NetError).code], [1, 1, "ECONNRESET"], words);
+	}
 });
 
-test("after the first answer nothing is sent twice", async () => {
+test("after such a loss the next connection to the target takes another relay", async () => {
+	const { connect } = net(), one = connect("192.0.2.1");
+	await one.guest.until(() => one.guest.log.length === 1);
+	one.conn.write(Buffer.from("x"));
+	await ticks();
+	Socket.all[0]!.end(1011, "write failed: Network connection lost.");
+	await one.guest.until(() => one.guest.error !== null);
+	const two = connect("192.0.2.1"), other = connect("192.0.2.2");
+	await two.guest.until(() => two.guest.log.length === 1);
+	await other.guest.until(() => other.guest.log.length === 1);
+	assert.deepEqual(Socket.all.map((s) => s.url.host), ["a", "b", "a"]);
+});
+
+test("a target that got no byte is asked again through another relay", async () => {
+	// The dial failed, or the guest waits for the first word of the server (ssh).
+	for (const words of ["connect failed: no answer within 10s", "target closed before sending anything", "Network connection lost."]) {
+		Socket.all = [];
+		const { guest, conn } = net().connect("192.0.2.1");
+		await guest.until(() => guest.log.length === 1);
+		Socket.all[0]!.end(1011, words);
+		await ticks(20);
+		conn.write(Buffer.from("hello"));
+		await ticks();
+		assert.deepEqual(Socket.all.map((s) => [s.url.host, s.got]), [["a", ""], ["b", "hello"]], words);
+		await Socket.all[1]!.stream(3);
+		Socket.all[1]!.end(1000, "target closed");
+		await guest.until(() => guest.log.includes("close"));
+		assert.deepEqual([guest.bytes, guest.log, conn.buffered], [3000, ["connect", "end", "close"], 0]);
+	}
+});
+
+test("a dial that failed after the guest wrote: the relay kept the bytes, and the guest hears of it", async () => {
 	const { guest, conn } = net().connect("192.0.2.1");
-	conn.write(Buffer.from("pay once"));
 	await guest.until(() => guest.log.length === 1);
-	await Socket.all[0]!.stream(1);
-	await guest.until(() => guest.bytes === 1000);
-	Socket.all[0]!.end(1011, "Network connection lost.");
+	conn.write(Buffer.from("x"));
+	await ticks();
+	Socket.all[0]!.end(1011, "connect failed: no answer within 10s");
 	await guest.until(() => guest.error !== null);
 	assert.equal(Socket.all.length, 1);
 });
@@ -188,6 +213,17 @@ test("connections wait while no relay answers, and a new token opens them", asyn
 	await guest.until(() => guest.log.length === 1);
 	assert.equal(Socket.all[0]!.url.searchParams.get("token"), "t2");
 	assert.equal(lines.length, 2);
+});
+
+test("a network that was away for a while does not lose the token", async () => {
+	const tokens = relayTokens({ hosts: ["a", "b"], token: "t1", expires: Date.now() + 3.6e6 });
+	Socket.away = new Set(["a", "b"]);
+	const { connect } = net(["a", "b"], { token: tokens.token, hosts: tokens.hosts }), { guest } = connect("192.0.2.1");
+	await ticks(400);
+	assert.deepEqual(guest.log, []);
+	Socket.away.clear();
+	await guest.until(() => guest.log.length === 1);
+	assert.ok(tokens.expires > Date.now());
 });
 
 test("a burst opens at most 10 sockets at the same time", async () => {

@@ -133,7 +133,7 @@ class Lane {
 			for (const [stream, since] of [...this.#stopped]) {
 				if (Date.now() - since < HOLD_MS) continue;
 				this.#log(`[net] ${stream.name}: the guest did not read for ${HOLD_MS / 1000} s and held up other connections; it ends`);
-				stream.fail(new NetError("ECONNRESET", "the guest reads too slowly for a shared Wisp socket"));
+				stream.fail(new NetError("ECONNRESET", "the guest reads too slowly for a shared Wisp socket", "slow-reader"));
 			}
 		}
 		this.watch();
@@ -276,7 +276,7 @@ class Stream implements Channel {
 
 	end(): void {
 		clearTimeout(this.#linger);
-		this.#linger = setTimeout(() => this.fail(new NetError("ECONNRESET", "Wisp cannot tell the server that the guest ended")), LINGER_MS);
+		this.#linger = setTimeout(() => this.fail(new NetError("ECONNRESET", "Wisp cannot tell the server that the guest ended", "no-half-close")), LINGER_MS);
 	}
 
 	reset(): void {
@@ -327,7 +327,7 @@ export function wisp(options: WispOptions): Transport {
 		setTimeout(() => {
 			for (const s of waiting) {
 				if (!s.waits || state === "closed") continue;
-				if (Date.now() > s.deadline) s.fail(new NetError("EHOSTUNREACH", "no Wisp server answers"));
+				if (Date.now() > s.deadline) s.fail(new NetError("EHOSTUNREACH", "no Wisp server answers", "relay-away"));
 				else s.attach(pick());
 			}
 		}, retry);

@@ -3,7 +3,7 @@
 // work without a guest.
 
 import * as uk from "unkernel/web";
-import { doh, forward, guestNet, relayTokens, wisp, type GuestNet, type RelayFile } from "../src/index.ts";
+import { doh, doorPorts, forward, guestNet, relayTokens, uplinks, wisp, withDoors, type GuestNet, type RelayFile } from "../src/index.ts";
 import type { NetBackend } from "../src/unkernel.ts";
 
 export interface Way {
@@ -24,7 +24,12 @@ let backend: NetBackend, ours: GuestNet | null = null, stack: uk.NetStack, vm: u
 async function way(w: Way): Promise<void> {
 	if (w.kind === "forward") {
 		const tokens = relayTokens(w.relay!);
-		backend = ours = guestNet(forward({ hosts: tokens.hosts, token: tokens.token, resolve: doh(), log: say }), { log: say });
+		// Two ways, each on its own half of the pool, and a door for each.
+		const half = (n: number) => (port: number) => { const all = tokens.hosts(port); return all.length > 1 ? all.filter((_, i) => i % 2 === n) : [...all]; };
+		const ways = [0, 1].map((n) => forward({ hosts: half(n), token: tokens.token, resolve: doh(), log: say }));
+		const net = uplinks(ways.map((transport, n) => ({ name: `relay${n + 1}`, transport })), { log: say });
+		Object.assign(globalThis, { net });
+		backend = ours = guestNet(withDoors(net, doorPorts(["relay1", "relay2"]), (name) => ways[Number(name.slice(5)) - 1]), { log: say });
 	} else if (w.kind === "wisp") {
 		const transport = wisp({ client: (s) => uk.wispBackend(s), servers: w.url, ...(w.lanes && { lanes: w.lanes }), resolve: doh(), log: say });
 		backend = ours = guestNet(transport, { eagerPorts: [], log: say });

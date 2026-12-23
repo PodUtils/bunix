@@ -63,7 +63,7 @@ const HEADERS = { "cross-origin-opener-policy": "same-origin", "cross-origin-emb
 const TYPES: Record<string, string> = { ".mjs": "text/javascript", ".wasm": "application/wasm" };
 
 /** The page of the bench on localhost, with the unkernel package and the images of `distros`. */
-export async function browser(distros: string, log: boolean): Promise<Browser> {
+export async function browser(distros: string, log: boolean, args: string[] = []): Promise<Browser> {
 	const packed = path.join(here, "../node_modules/unkernel/dist");
 	const { outputFiles } = await build({
 		entryPoints: [path.join(here, "page.ts")], bundle: true, format: "esm", write: false, target: "es2024",
@@ -86,7 +86,7 @@ export async function browser(distros: string, log: boolean): Promise<Browser> {
 		createReadStream(file, { start, end }).pipe(r);
 	});
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-	const chrome = await chromium.launch({ channel: "chromium", headless: true });
+	const chrome = await chromium.launch({ channel: "chromium", headless: true, args });
 	const page = await chrome.newPage();
 	page.on("console", (m) => { if (log) console.error(`page: ${m.text()}`); });
 	page.on("pageerror", (e) => console.error(`page: ${e.message}`));

@@ -115,7 +115,7 @@ class Stream implements NetConnection {
 		this.heldBytes += bytes.length;
 		if (!this.#shared.transport.bounded && this.heldBytes > this.window.size + this.#shared.excess) {
 			this.#channel.reset();
-			this.#finish(new NetError("ECONNRESET", "the transport has no flow control and the guest reads too slowly"));
+			this.#finish(new NetError("ECONNRESET", "the transport has no flow control and the guest reads too slowly", "slow-reader"));
 		}
 	}
 
@@ -217,7 +217,7 @@ export function guestNet(transport: Transport, options: GuestNetOptions = {}): G
 		},
 		udp(addr, ev) {
 			let done = false;
-			const refuse = () => ev.onClose(new NetError("ECONNREFUSED", "this network path carries no UDP"));
+			const refuse = () => ev.onClose(new NetError("ECONNREFUSED", "this network path carries no UDP", "no-udp"));
 			if (!transport.udp) {
 				refuse();
 				return { send() {}, close() {} };

@@ -18,12 +18,22 @@
 /** The words that the guest can tell apart. Each other failure is `EIO`. */
 export type FailCode = "ECONNREFUSED" | "ETIMEDOUT" | "EHOSTUNREACH" | "ECONNRESET" | "EACCES" | "ENOTFOUND" | "EAGAIN" | "EIO";
 
+/**
+ * Why, for the page and for tests. The message of an error is for a log: no
+ * code reads it, and the page has its own sentences.
+ */
+export type Why =
+	| "relay-lost" | "relay-limit" | "relay-away" | "target-unreached" | "no-half-close"
+	| "slow-reader" | "no-way" | "no-door" | "no-udp" | "closed";
+
 export class NetError extends Error {
 	readonly code: FailCode;
-	constructor(code: FailCode, message: string) {
+	readonly why: Why | undefined;
+	constructor(code: FailCode, message: string, why?: Why) {
 		super(message);
 		this.name = "NetError";
 		this.code = code;
+		this.why = why;
 	}
 }
 

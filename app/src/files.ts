@@ -14,7 +14,7 @@ import { part, type Named } from "./release.ts";
 import { releaseFor, releaseWith, type Fit } from "./releases.ts";
 import { onFiles, saveFile } from "./store.ts";
 import { keepHandle } from "./storage.ts";
-import { ask, dialog, dropNotice, el, notice, pickFile } from "./ui.ts";
+import { dialog, dropNotice, el, notice, pickFile } from "./ui.ts";
 import { ago } from "./storage-ui.ts";
 import { pickFolder, pickSaved } from "./user-files.ts";
 import type { FoundCopy } from "./files-worker.ts";
@@ -61,8 +61,6 @@ async function save(app: App): Promise<void> {
 	const s = app.session, stats = s?.machine?.stats;
 	if (!s || !stats) return;
 	const { release, system, record } = s, image = part(release, system.image), about = { system: record.system, image: system.image };
-	const { base } = record.storage ?? {};
-	if (base && await ask(words.storage.saveOverTitle(base.name), words.storage.saveOver, words.storage.saveOverYes, false, words.storage.saveOther)) return void await over(app);
 	const alone = !!image.own && !(app.newest && await releaseFor(about, app.newest, app.content).catch(() => null));
 	const whole = await askWhole(stats.dataBytes, image.bytes, stats.offline, alone);
 	if (whole === null) return;
@@ -80,24 +78,6 @@ async function save(app: App): Promise<void> {
 		dropNotice("save");
 	}
 	if (done) notice("save", [done === "saved" ? words.saved : words.download, ...(synced ? [] : [words.notSynced])].join(" "));
-}
-
-/** Save into the file that the machine runs from. */
-async function over(app: App): Promise<void> {
-	const s = app.session!, bar = (e: Event) => {
-		const { done, all } = (e as CustomEvent<{ done: number; all: number }>).detail;
-		notice("save", `${words.saving} ${size(done)} of ${size(all)}.`, [], "");
-	};
-	s.addEventListener("saving", bar);
-	try {
-		const done = await app.storage.saveOver();
-		notice("save", done ? words.storage.savedOver : words.storage.notAllowed);
-	} catch (e) {
-		dropNotice("save");
-		throw e;
-	} finally {
-		s.removeEventListener("saving", bar);
-	}
 }
 
 // --- open ------------------------------------------------------------------------
@@ -163,7 +143,7 @@ async function take(app: App, i: Import): Promise<boolean> {
 			const { complete } = await onFiles(app.base, { t: "place", file, to: id, image, only: own || !near, codec }, tell, stop);
 			if (!complete && !near) throw new CodedError("disk-in-use", "another machine writes this image, and the site does not have it");
 			await keepHandle(id, "base", i.place);
-			await app.machines.made({ ...record, storage: { base: { name: file.name, whole: !!sections.image } } });
+			await app.machines.made(record, { storage: { base: { name: file.name, whole: !!sections.image } } });
 			return true;
 		}
 		const { complete } = await onFiles(app.base, { t: "write", file, to: id, image, only: own, codec }, tell, stop);
@@ -231,17 +211,25 @@ export const openCopy = (app: App, given?: FileSystemDirectoryHandle): Promise<v
 		if (!all.length) return say(words.storage.noCopyThere);
 		const i = await askCopy(all);
 		if (i === null) return;
-		const { at, about } = all[i]!, tell = (done: number, n: number) => say(`${words.openingCopy} ${size(done)} of ${size(n)}.`, true);
+		const { at, choices } = all[i]!, tell = (done: number, n: number) => say(`${words.openingCopy} ${size(done)} of ${size(n)}.`, true);
 		const got = await navigator.locks.request(lockName(id), () => app.content.hold(async () => {
-			const newest = app.newest ??= await app.content.release(app.site.release), f = await releaseFor(about, newest, app.content);
-			if (!f) return false;
-			const image = part(f.release, f.release.systems[f.system]!.image), { machine } = about;
-			const record = await app.machines.create({ id, ...f, memoryMiB: memoryOf(machine.memoryMiB), parent: { machine: machine.id, saved: all[i]!.saved } });
+			const newest = app.newest ??= await app.content.release(app.site.release);
+			const key = (a: Pick<About, "image" | "system">) => `${a.image}/${a.system}`;
+			const known = new Map<string, Fit>(), allowed: Pick<About, "image" | "system">[] = [];
+			for (const a of choices) {
+				const fit = await releaseFor(a, newest, app.content);
+				if (fit) known.set(key(a), fit);
+				if (fit || Object.hasOwn(newest.systems, a.system) && !newest.parts[a.image]) allowed.push({ image: a.image, system: a.system });
+			}
+			if (!allowed.length) return false;
+			const codec = await app.content.bytes(part(newest, newest.systems[newest.system]!.runtime), "codec.wasm");
+			const record = await app.machines.create({ id, release: newest, system: newest.system });
 			try {
-				const s = await onFiles(app.base, { t: "unfold", dir, at, to: id, image }, tell, stop.signal);
+				const s = await onFiles(app.base, { t: "unfold", dir, at, to: id, codec, allowed }, tell, stop.signal);
+				const fit = known.get(key(s.about)) ?? releaseWith(s.image, s.about, newest);
+				if (!fit) throw new CodedError("content-missing", "the site cannot start the restored system");
 				if (s.older) older = s.saved;
-				// All that the record says is from the state that is here.
-				await app.machines.made({ ...record, memoryMiB: memoryOf(s.about.machine.memoryMiB), parent: { machine: s.about.machine.id, saved: s.saved } });
+				await app.machines.made(record, { memoryMiB: memoryOf(s.about.machine.memoryMiB), parent: { machine: s.about.machine.id, saved: s.saved } }, fit);
 				return true;
 			} catch (e) {
 				await app.machines.remove(id).catch(() => {});

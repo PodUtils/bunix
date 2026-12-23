@@ -296,8 +296,11 @@ export class Machines {
 	}
 
 	/** The user can work with the machine from now on, so it must be there at the next visit. Setup says it at its own end (finished). */
-	made(r: MachineRecord): Promise<MachineRecord> {
-		return this.change(r, { state: r.setup ? "making" : "ready", used: this.#now() });
+	async made(r: MachineRecord, fields: Partial<Pick<MachineRecord, "storage" | "memoryMiB" | "parent">> = {}, fit?: { release: Release; system: string }): Promise<MachineRecord> {
+		const ready = { ...fields, state: r.setup ? "making" as const : "ready" as const, used: this.#now() };
+		if (!fit) return this.change(r, ready);
+		const text = JSON.stringify(fit.release), release = await digestOf(new TextEncoder().encode(text));
+		return this.change(r, { ...ready, release, system: fit.system }, { name: releaseFile(release), text });
 	}
 
 	/** The guest has answered after a start. So its release is good for this machine. */

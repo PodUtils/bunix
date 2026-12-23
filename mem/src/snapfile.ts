@@ -27,7 +27,7 @@ import { PAGE } from "./codec.ts";
 import { CodedError, codeOf } from "./codes.ts";
 import { openWait, readFull, writeFull, type FileDir, type SyncFile } from "./files.ts";
 import type { LoadStats, SaveOptions, SaveStats } from "./snaptypes.ts";
-import { FrameWriter, readFrames, type Run } from "./snapframes.ts";
+import { FrameWriter, readFrames, type FrameTimes, type Run } from "./snapframes.ts";
 import { breathe } from "./breathe.ts";
 import { DATA, readSlot, wipeSlot, writeSlot, type Head, type Part } from "./snaphead.ts";
 
@@ -331,7 +331,7 @@ export class SnapFile {
 	}
 
 	/** Read all of the current save. `take` gets each run while its pages are in raw. Throws if anything is not as it was saved. */
-	async #replay(signal: AbortSignal | undefined, take: (runs: Run[], first: boolean) => void): Promise<BigUint64Array> {
+	async #replay(signal: AbortSignal | undefined, take: (runs: Run[], first: boolean) => void, times?: FrameTimes): Promise<BigUint64Array> {
 		const cur = this.#cur;
 		if (!cur) throw new Error("snapshot: the file has none");
 		// All that the next worker will read, also the head and the meta block.
@@ -340,7 +340,7 @@ export class SnapFile {
 		const { f, head: h } = cur, known = new BigUint64Array(h.total);
 		let turn = performance.now();
 		for (const part of h.parts) {
-			for (const runs of readFrames(f, this.codec, part, h.total)) {
+			for (const runs of readFrames(f, this.codec, part, h.total, times)) {
 				for (const { page, count, from } of runs) {
 					if (from < 0) known.fill(0n, page, page + count);
 					else for (let k = 0; k < count; k++) known[page + k] = this.codec.hashPage(from + k);
@@ -365,7 +365,7 @@ export class SnapFile {
 	 */
 	load(dst: Uint8Array, usedEnd: number): Promise<LoadStats> {
 		return this.#serial(async () => {
-			const t0 = performance.now(), h = this.#cur?.head;
+			const t0 = performance.now(), h = this.#cur?.head, times = { readMs: 0, unpackMs: 0 };
 			if (h && h.total * PAGE !== dst.byteLength) throw new Error("snapshot: the file has a memory of another size");
 			dst.fill(0, 0, Math.min(Math.ceil(usedEnd / PAGE) * PAGE, dst.byteLength));
 			this.#known = await this.#replay(undefined, (runs, first) => {
@@ -373,8 +373,8 @@ export class SnapFile {
 					if (from >= 0) dst.set(this.codec.raw.subarray(from * PAGE, (from + count) * PAGE), page * PAGE);
 					else if (!first) dst.fill(0, page * PAGE, (page + count) * PAGE);
 				}
-			});
-			return { pages: h!.live, bytes: h!.parts.reduce((n, p) => n + p.end - p.at, 0), ms: performance.now() - t0 };
+			}, times);
+			return { ...times, pages: h!.live, bytes: h!.parts.reduce((n, p) => n + p.end - p.at, 0), ms: performance.now() - t0 };
 		});
 	}
 

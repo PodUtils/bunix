@@ -36,6 +36,7 @@ const plain = (e: unknown) => ({ name: (e as Error)?.name ?? "Error", message: (
 
 export class StoredDisk<D extends GuestDisk = GuestDisk> extends SegDevice<D> implements HostDisk {
 	changes = 0;
+	driveFileBytes?: () => number;
 	onMoved: (bytes: number) => void = () => {};
 
 	get storedBytes(): number {
@@ -98,6 +99,7 @@ export class MachineStorage {
 			this.#copyEnds.abort();
 			onEnd();
 		});
+		d.driveFileBytes = () => this.#limit.used;
 		d.onMoved = (n) => this.#space.moved(n);
 		if (this.#o.copy) this.#setCopy(this.#o.copy);
 		return d;

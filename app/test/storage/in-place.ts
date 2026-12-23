@@ -8,7 +8,7 @@ import { copyFileSync, createReadStream, mkdirSync, readFileSync, renameSync, rm
 import { join } from "node:path";
 import { Chrome, profile, PROMPT, sleep, Tab, TestSite } from "../site.ts";
 import { readEnvelope } from "../../src/envelope.ts";
-import { allow, drop } from "./user-dir.ts";
+import { launchFolderBrowser, allow, drop } from "./user-dir.ts";
 
 const MiB = 1048576, data = Number(process.argv[2] ?? 60), say = (l: string) => console.log(`  ${l}`);
 const s = await new TestSite().start(), dir = profile("in-place"), drive = `${dir}-drive/Work`, file = join(drive, "linux.bunix"), restored = `${dir}-restore`;
@@ -17,7 +17,7 @@ for (const p of [dir, restored]) allow(p, s.url.replace(/\/$/, ""), [{ path: dri
 let b!: Chrome, t!: Tab;
 const page = <T>(js: string): Promise<T> => t.p.evaluate(js), text = (id: string) => page<string>(`document.getElementById("${id}").hidden ? "" : document.getElementById("${id}").innerText`);
 const start = async (p = dir) => {
-	b = await Chrome.launch(p);
+	b = await launchFolderBrowser(p);
 	t = await Tab.open(b, s);
 };
 const until = async (fn: () => Promise<unknown>, what: string, ms = 60_000) => {

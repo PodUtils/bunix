@@ -115,6 +115,7 @@ export class StorageUi {
 			li.dataset.part = id;
 			return li;
 		}));
+		el("s-disk").textContent = `Drive: ${size(usedOf(u))}`;
 		el("st-sum").textContent = driveMiB ? w.sumOf(size(usedOf(u)), size(all)) : w.sum(size(usedOf(u)));
 	}
 

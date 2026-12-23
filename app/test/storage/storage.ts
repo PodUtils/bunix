@@ -9,25 +9,11 @@ import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readdirSync, statfsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { Chrome, profile, PROMPT, sleep, Tab, TestSite } from "../site.ts";
-import { allow, drop } from "./user-dir.ts";
+import { Chrome, sleep, Tab } from "../site.ts";
+import { launchFolderBrowser, allow, drop } from "./user-dir.ts";
+import { page, runCases, type Ctx } from "./storage-run.ts";
 
 const MiB = 1048576;
-interface Ctx {
-	s: TestSite;
-	b: Chrome;
-	t: Tab;
-	dir: string;
-	/** A folder of the "PC". The page may read and write it. */
-	pc: string;
-	disk: string;
-	/** Start the browser again with the same profile. */
-	again(): Promise<void>;
-	say(line: string): void;
-}
-
-/** Call something of the page (globalThis.bunix). */
-const page = <T>(t: Tab, js: string): Promise<T> => t.p.evaluate(js);
 const use = (t: Tab) => page<{ drive: Record<string, number>; live: number; diskGiB: number }>(t, "bunix.storage.use()");
 /** Files of the disk of the machine in the storage of the browser. */
 const diskBytes = (t: Tab) => page<number>(t, "bunix.storage.use().then((u) => u.drive.changes)");
@@ -423,7 +409,7 @@ const FOLDER: Record<string, (c: Ctx) => Promise<void>> = {
 			await c.t.must("echo up");
 		};
 		try {
-			c.b = await Chrome.launch(c.dir);
+			c.b = await launchFolderBrowser(c.dir);
 			c.t = await Tab.open(c.b, c.s);
 			await c.t.waitView("front");
 			let t0 = Date.now();
@@ -491,42 +477,4 @@ async function add(t: Tab, b: Chrome, path: string): Promise<void> {
 }
 Object.assign(CASES, FOLDER);
 
-const names = process.argv.slice(2);
-let failed = 0;
-for (const [name, run] of Object.entries(CASES)) {
-	if (names.length && !names.includes(name)) continue;
-	const s = await new TestSite().start(), dir = profile(`storage-${name}`), pc = join(dir, "../", `pc-${name}-${process.pid}`), disk = join(dir, "../", `disk-${name}-${process.pid}`), t0 = Date.now();
-	for (const d of [pc, disk]) mkdirSync(join(d, "Work"), { recursive: true });
-	mkdirSync(join(disk, "Second"));
-	allow(dir, s.url.replace(/\/$/, ""), [join(pc, "Work"), join(disk, "Work"), join(disk, "Second"), ...(process.env.SMALL_DRIVE ? [process.env.SMALL_DRIVE] : [])].map((path) => ({ path, directory: true })));
-	const c = { s, dir, pc: join(pc, "Work"), disk: join(disk, "Work"), say: (l: string) => console.log(`  ${name}, ${((Date.now() - t0) / 1000).toFixed(0)} s: ${l}`) } as Ctx;
-	const open = async (first: boolean) => {
-		c.b = await Chrome.launch(dir);
-		c.t = await Tab.open(c.b, s);
-		if (first) {
-			await c.t.waitView("front");
-			await c.t.p.click("#start");
-		}
-		await c.t.waitRunning();
-		await c.t.waitText(PROMPT);
-	};
-	c.again = async () => {
-		await c.b.close().catch(() => {});
-		await open(false);
-	};
-	try {
-		await open(true);
-		await run(c);
-		console.log(`ok: ${name} (${Math.round((Date.now() - t0) / 1000)} s)`);
-	} catch (e) {
-		failed++;
-		console.log(`FAILED: ${name}: ${(e as Error).stack}`);
-		console.log(await c.t?.report().then((r) => r.log.slice(-25).join("\n"), String), c.b?.console.slice(-10).join("\n"));
-		await c.t?.p.screenshot({ path: `${dir}.png` }).catch(() => {});
-	} finally {
-		await c.b?.close();
-		await s.stop();
-		for (const d of [dir, pc, disk]) rmSync(d, { recursive: true, force: true });
-	}
-}
-process.exitCode = failed ? 1 : 0;
+await runCases(CASES);

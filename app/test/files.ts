@@ -23,7 +23,7 @@ const count = (t: Tab): Promise<number> => t.p.evaluate("bunix.machines.list().t
 /** The notice of the page. */
 const said = (t: Tab): Promise<string> => t.p.evaluate("document.getElementById('notice').hidden ? '' : document.getElementById('notice-text').textContent");
 /** All directories of machines, also of those that are not ready. */
-const places = (t: Tab): Promise<number> => t.p.evaluate(`(async () => { const b = await navigator.storageBuckets?.open("web-disk"), r = await (b ?? navigator.storage).getDirectory(), m = await r.getDirectoryHandle("machines", { create: true }); let n = 0; for await (const _ of m.keys()) n++; return n; })()`);
+const places = (t: Tab): Promise<number> => t.p.evaluate(`(async () => { const b = await navigator.storageBuckets?.open("web-disk"), r = await (b ?? navigator.storage).getDirectory(), m = await r.getDirectoryHandle("machines-2", { create: true }); let n = 0; for await (const _ of m.keys()) n++; return n; })()`);
 
 async function wait(fn: () => Promise<unknown>, what: string, ms = 60_000): Promise<void> {
 	for (const end = Date.now() + ms; !(await fn());) {

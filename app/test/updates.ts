@@ -68,6 +68,36 @@ await main({
 		rmSync(next, { recursive: true });
 	} },
 
+	/** A machine of an older version goes to the page that made it. Nothing of it changes, and "erase" is not offered when the site does not have that page. */
+	older: { async run(x) {
+		const id = "a".repeat(32), release = "1".repeat(64), record = JSON.stringify({ format: 1, id, state: "ready", used: Date.now(), release });
+		const put = `(async () => { const b = await navigator.storageBuckets?.open("web-disk"); let d = await (b ?? navigator.storage).getDirectory(); for (const n of ["machines", "${id}"]) d = await d.getDirectoryHandle(n, { create: true });
+			const w = await (await d.getFileHandle("machine.json", { create: true })).createWritable(); await w.write(${JSON.stringify(record)}); await w.close(); })()`;
+		const left = "(async () => { const b = await navigator.storageBuckets?.open('web-disk'); let d = await (b ?? navigator.storage).getDirectory(); d = await (await d.getDirectoryHandle('machines')).getDirectoryHandle('" + id + "'); return (await (await d.getFileHandle('machine.json')).getFile()).text(); })()";
+		let t = await x.tab();
+		await t.waitView("front");
+		await t.p.evaluate(put);
+		// The site does not have the old page.
+		await t.p.reload();
+		await wait(async () => await t.view().catch(() => "") === "problem", "the text");
+		x.match(await t.p.textContent("#problem"), /starts only with that version.*Nothing was changed/s);
+		x.eq(await t.p.evaluate("document.getElementById('problem-erase').hidden"), true, "no offer to erase it");
+		x.eq(await t.p.evaluate(left), record, "the machine");
+
+		const was = JSON.parse(readFileSync(`${x.s.dir}/releases.json`, "utf8")) as object, build = "0123456789ab";
+		x.s.options.first = (_, res, path) => {
+			if (path === "/releases.json") return !!res.writeHead(200, { "content-type": "application/json", "cache-control": "no-cache" }).end(JSON.stringify({ ...was, versions: [{ protocol: 1, build, release, run: 1 }] }));
+			return path === `/v/${build}/` && !!res.writeHead(200, { "content-type": "text/html", "cross-origin-embedder-policy": "require-corp", "cross-origin-opener-policy": "same-origin" }).end("<!doctype html><title>the old page</title>");
+		};
+		await t.p.reload();
+		await wait(async () => await t.p.evaluate("location.href").catch(() => "") === `${x.s.url}v/${build}/?m=${id}`, "the old page");
+		x.eq(await t.p.evaluate("document.title"), "the old page", "the old page");
+		x.eq(await t.p.evaluate("navigator.locks.query().then((q) => q.held.filter((l) => l.name.startsWith('bunix-machine-')).length)"), 0, "locks on machines");
+		await t.p.close();
+		t = await x.tab();
+		await wait(async () => (await t.p.evaluate("location.pathname").catch(() => "")) === `/v/${build}/`, "the last used machine opens at the usual address too");
+	} },
+
 	/** The deployment comes between the page and site.json: the page loads again, one time, and says it when that does not help. */
 	between: { async run(x) {
 		const { site } = readSite(x.s.dir), other = JSON.stringify({ ...site, build: "0123456789ab" });

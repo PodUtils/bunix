@@ -21,6 +21,8 @@ export interface Published {
 	builds: string[];
 	/** For each image: the newest release that has it. */
 	images: Record<Digest, Digest>;
+	/** Whole old pages, for the machines that they made (versions.ts). Only the host has them. */
+	versions?: { protocol: number; build: string; release: Digest }[];
 }
 
 /** What a machine from outside says that it needs. */

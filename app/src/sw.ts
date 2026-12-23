@@ -70,8 +70,6 @@ async function dropOld(): Promise<void> {
 		old.push([k, at ? Number(await at.text()) : 0]);
 	}
 	for (const [k] of old.sort((a, b) => b[1] - a[1]).slice(OLD_BUILDS)) await caches.delete(k);
-	// The first test versions kept scripts from saved files in this one.
-	await caches.delete("bunix-content");
 }
 
 /** A script of the page of another build that is still open. */

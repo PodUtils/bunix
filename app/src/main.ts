@@ -26,6 +26,7 @@ import { dropStages, getNote } from "./store.ts";
 import { Screen } from "./terminal.ts";
 import { cover, dropNotice, el, notice, show, showProblems, showWarnings, Steps } from "./ui.ts";
 import { updatePage, watchInstall } from "./update.ts";
+import { dropOldContent, oldMachines, runsHere, versionFor, type OldMachine } from "./versions.ts";
 import { noRelayText, refusedText, say, words } from "./words.ts";
 
 /** A test sets it before the page loads. */
@@ -35,12 +36,16 @@ interface TestHooks {
 	extra?: object;
 }
 
+const root = async () => await storageRoot(BUCKET) as unknown as FileSystemDirectoryHandle;
+
 export class App {
 	readonly page = new URL("./", location.href.split(/[?#]/)[0]);
 	readonly base = new URL("./", import.meta.url).href;
 	readonly browser = whichBrowser();
 	readonly hooks = (globalThis as { bunixTest?: TestHooks }).bunixTest ?? {};
-	readonly machines = new Machines(async () => await storageRoot(BUCKET) as unknown as FileSystemDirectoryHandle, Date.now, (id) => holds(lockName(id)));
+	readonly machines = new Machines(root, Date.now, (id) => holds(lockName(id)));
+	/** Machines that start only with an older version of the page. */
+	older: OldMachine[] = [];
 	site!: Site;
 	config!: Config;
 	content!: Content;
@@ -93,10 +98,11 @@ export class App {
 		await this.#tidy();
 		const [facts, all, space] = await Promise.all([probe(new URL("probe-worker.js", this.base)), "storage" in navigator ? this.machines.list((id, e) => this.note(`machine ${id} cannot be read: ${faultOf(e).detail}`)).catch((e) => ({ fault: faultOf(e), machine: (e as { machine?: string }).machine ?? null })) : [], freeSpace()]);
 		const list = Array.isArray(all) ? all : [];
+		if ("storage" in navigator) this.older = await root().then(oldMachines).catch((e) => (this.note(`older machines: ${faultOf(e).detail}`), []));
 		// Edge can take it from the page, from the worker, or from both.
 		const jspi = facts.jspi && typeof WebAssembly === "object" && "Suspending" in WebAssembly;
 		const look = (free: number | null) => judge({
-			...facts, jspi, browser: this.browser, secure: isSecureContext, isolated: crossOriginIsolated, free, hasDisk: list.length > 0, host: location.host,
+			...facts, jspi, browser: this.browser, secure: isSecureContext, isolated: crossOriginIsolated, free, hasDisk: list.length + this.older.length > 0, host: location.host,
 			basics: "locks" in navigator && typeof Worker === "function" && "storage" in navigator,
 		});
 		const release = this.content.release(this.site.release).then((r) => {
@@ -112,6 +118,8 @@ export class App {
 		// The address can name one machine. Then the page says what is with that one, and with no other.
 		const wanted = new URLSearchParams(location.search).get("m"), cannot = wanted && isId(wanted) ? await this.machines.get(wanted).then(() => null, faultOf) : null;
 		if (cannot) return this.fail(cannot, wanted);
+		const last = this.older.find((m) => (wanted ? m.id === wanted : m.used > (list[0]?.used ?? 0)));
+		if (last) return this.#toVersion(last);
 		if (!Array.isArray(all) && !wanted) return this.fail(all.fault, all.machine);
 		this.#warnings = problems;
 		showWarnings(problems);
@@ -133,6 +141,14 @@ export class App {
 			await navigator.locks.request(lockName(id), { ifAvailable: true }, async (l) => { if (l) await alone(lockName(id), work); });
 		}, (id, e) => this.note(`machine ${id} cannot be removed now: ${faultOf(e).detail}`)).catch((e) => this.note(`sweep: ${faultOf(e).detail}`));
 		await dropStages().catch(() => {});
+	}
+
+	/** Go to the version of the page that made the machine. This tab must not hold it. */
+	async #toVersion(m: OldMachine): Promise<void> {
+		this.steps.begin(words.older, "unknown");
+		const path = await versionFor(m, this.content);
+		if (!path) return this.fail({ code: navigator.onLine ? "release-old" : "content-offline", detail: `no version of the page for machine ${m.id}: protocol ${m.protocol}, release ${m.release}` });
+		location.replace(new URL(`${path}?m=${m.id}`, this.page));
 	}
 
 	/** Take a machine for this tab, and start it. */
@@ -232,6 +248,11 @@ export class App {
 		if (!has) return location.reload();
 		const { record, release } = has;
 		this.record = record;
+		if (!runsHere(release, record.system)) {
+			claim.release();
+			this.claim = null;
+			return this.#toVersion({ id, used: record.used, protocol: release.systems[record.system]?.protocol ?? 0, release: record.release });
+		}
 		const s = this.session = new Session({
 			host: pageHost(), machines: this.machines, content: this.content, record, release, newest: this.newest, fresh, config: this.config,
 			page: this.page, base: this.base, relay: this.relay, open: (o) => Machine.open(o), pageState: () => this.screen?.save() ?? "", machine: this.hooks.machine, extra: this.hooks.extra, ...this.hooks.session,
@@ -270,8 +291,9 @@ export class App {
 		}
 	}
 
-	/** Remove the content that no machine and no page needs. Null: not now. Another tab uses the content, or nobody knows what the page needs, because the release of the site is not here. */
+	/** Remove the content that no machine and no page needs, also that of older versions. Null: not now. Another tab uses the content, or nobody knows what the page needs, because the release of the site is not here. */
 	async clean(): Promise<string[] | null> {
+		await root().then((d) => dropOldContent(d));
 		return this.newest ? await this.content.collect(async () => new Set([...await this.machines.needs(), this.site.release, ...names(this.newest)])) : null;
 	}
 
@@ -353,8 +375,8 @@ export class App {
 	fail(f: Fault, broken: string | null = null): void {
 		this.broken = broken;
 		this.note(`${f.code}: ${f.detail}`);
-		el("problem-open").hidden = !["content-missing", "content-offline", "machine-gone", "disk-none"].includes(f.code);
-		el("problem-erase").hidden = !["disk-damaged", "disk-other", "disk-none", "release-old"].includes(f.code);
+		el("problem-open").hidden = !["content-missing", "content-offline", "machine-gone", "disk-none", "release-old"].includes(f.code);
+		el("problem-erase").hidden = !["disk-damaged", "disk-other", "disk-none"].includes(f.code);
 		showProblems(words.failed, [{ id: f.code, stops: true, text: say(f.code, navigator.onLine), steps: [] }, ...this.#warnings.filter((w) => w.id === "low")], this.log.join("\n"));
 	}
 }

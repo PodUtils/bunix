@@ -21,6 +21,7 @@ export interface SessionOptions {
 	/** The address of the scripts of this build. */
 	base: string;
 	relay: string[];
+	memoryMiB: number;
 	/** The image that the machine on the disk was made with, if the page knows it. */
 	image?: Site["image"] | null;
 	/** The machine has this image: keep it for the next start. */
@@ -31,6 +32,8 @@ export interface SessionOptions {
 	extra?: object;
 	/** Ask the user for nothing and use no golden machine. */
 	cold?: boolean;
+	/** Fetch the rest of the image while Linux is quiet, so that it works without internet. Default true. */
+	background?: boolean;
 	/** Hidden and quiet for this long: save the machine and give its memory back. Default 10 minutes. */
 	sleepAfterMs?: number;
 	/** Times for keep() (KEEP). */
@@ -66,6 +69,8 @@ export class Session extends EventTarget {
 	/** Why the saved machine was not used. */
 	why: string | null = null;
 	readyMs = 0;
+	/** The memory of the machine. A change needs a start. */
+	memoryMiB: number;
 	#net: Worker;
 	#module: Promise<WebAssembly.Module> | null = null;
 	#faults: number[] = [];
@@ -84,6 +89,7 @@ export class Session extends EventTarget {
 		super();
 		this.o = o;
 		this.#image = o.image ?? o.site.image;
+		this.memoryMiB = o.memoryMiB;
 		this.#net = new Worker(new URL("net-worker.js", o.base), { type: "module", name: "net" });
 		this.#net.onmessage = ({ data }: MessageEvent<NetReport>) => this.#emit("net", (this.net = data));
 		this.setRelay(o.relay);
@@ -115,8 +121,8 @@ export class Session extends EventTarget {
 
 	#options(module: WebAssembly.Module): MachineOptions {
 		const page = this.o.page.href, { site } = this.o, image = this.#image;
-		// The golden machine belongs to the image of the site.
-		const golden = image.sha256 === site.image.sha256 ? site.golden : null;
+		// The golden machine belongs to the image and the size of memory of the site.
+		const golden = image.sha256 === site.image.sha256 && this.memoryMiB === site.memoryMiB ? site.golden : null;
 		const extra: Extra = {
 			disk: { path: DISK_PATH, bytes: site.diskGiB * 2 ** 30 },
 			image: { ...image, base: page }, golden: golden && !this.o.cold ? { ...golden, base: page } : null,
@@ -124,9 +130,9 @@ export class Session extends EventTarget {
 		};
 		return {
 			module, kernelId: site.kernel.id, dir: DIR, base: this.o.base, netWorker: this.#net, extra,
-			image: { url: new URL(`${image.dir}/`, page).href, sha256: image.sha256, background: true },
+			image: { url: new URL(`${image.dir}/`, page).href, sha256: image.sha256, background: this.o.background ?? true },
 			data: { name: DISK_PATH },
-			boot: { memoryMiB: site.memoryMiB, cpus: 1, codeCacheMiB: 9, cmdline: site.cmdline },
+			boot: { memoryMiB: this.memoryMiB, cpus: 1, codeCacheMiB: 9, cmdline: site.cmdline },
 			// This class puts the machine to sleep itself, because the guest must hear of it first.
 			policy: { suspendAfterMs: Infinity },
 			...this.o.machine,
@@ -313,6 +319,11 @@ export class Session extends EventTarget {
 		}
 	}
 
+	/** The user typed in this session. */
+	get typed(): boolean {
+		return this.#typedAt > 0;
+	}
+
 	write(data: string): void {
 		this.#typedAt = Date.now();
 		if (this.state === "asleep") void this.wake();
@@ -324,7 +335,9 @@ export class Session extends EventTarget {
 		await this.machine?.exec("systemctl poweroff --no-block");
 	}
 
-	async restart(): Promise<void> {
+	/** Start again as a real PC does, with another size of memory if it is given. */
+	async restart(memoryMiB = this.memoryMiB): Promise<void> {
+		this.memoryMiB = memoryMiB;
 		await this.machine?.exec("systemctl reboot --no-block");
 	}
 

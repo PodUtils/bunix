@@ -27,6 +27,8 @@ export interface Site {
 	image: Parts & { id: string; /** Bytes that a boot reads first. */ boot: number };
 	/** A started machine that each new user gets a copy of. */
 	golden: Golden | null;
+	/** The desktop part, if this build has it (desktop.ts): its module, and the least memory in MiB. */
+	desktop?: { module: string; memoryMiB: number } | null;
 	cmdline: string;
 	/** Bytes that a first start gets from the site, for the text on the first page. */
 	firstBytes: number;

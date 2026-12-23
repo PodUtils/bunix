@@ -285,9 +285,13 @@ await main({
 		// Bad files change nothing.
 		const bad = `${x.dir}-bad.bunix`, all = readFileSync(file);
 		const open = async (tab: Tab, f: string) => {
-			await tab.p.evaluate("document.getElementById('file').value = ''");
-			await tab.p.evaluate("void bunix.menu.do('open')");
-			await tab.p.setInputFiles("#file", f);
+			const pick = tab.p.waitForEvent("filechooser", { timeout: 10_000 });
+			if (await tab.view() === "front") await tab.p.click("#open-saved");
+			else {
+				await tab.p.click("#m-more");
+				await tab.p.click("[data-do=open]");
+			}
+			await (await pick).setFiles(f);
 		};
 		for (const [what, bytes] of [["half of the file", all.subarray(0, all.length >> 1)], ["one changed byte", Buffer.from(all).fill(all[1000]! ^ 1, 1000, 1001)], ["another file", Buffer.from("hello, this is a text")]] as const) {
 			writeFileSync(bad, bytes);

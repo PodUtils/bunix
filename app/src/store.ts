@@ -16,12 +16,14 @@ export interface Notes {
 	relay: string[] | null;
 	/** The image of the machine on the disk. */
 	image: Site["image"] | null;
+	/** Memory of the machine in MiB; null: the size of the site. */
+	memory: number | null;
 	/** Questions that the user answered. */
 	asked: Record<string, true>;
 }
 
 const KEY = "bunix.";
-const DEFAULTS: Notes = { relay: null, image: null, asked: {} };
+const DEFAULTS: Notes = { relay: null, image: null, memory: null, asked: {} };
 
 export function getNote<K extends keyof Notes>(k: K): Notes[K] {
 	try {

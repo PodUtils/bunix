@@ -51,8 +51,9 @@
 		<p class="row"><button id="on" class="main">Start Linux</button></p>
 	</section>
 
-	<section id="machine" aria-label="Linux terminal">
+	<section id="machine" aria-label="Linux">
 		<div id="term"></div>
+		<div id="desktop" hidden></div>
 		<div id="cover" hidden><p id="cover-text"></p></div>
 	</section>
 </main>
@@ -64,6 +65,7 @@
 	<span id="s-disk" title="Space that Linux takes on the drive of this PC"></span>
 	<button id="s-net" class="link" title="Set the relay"></button>
 	<span class="space"></span>
+	<button id="m-desktop" class="link" hidden>Start desktop</button>
 	<button id="m-save" class="link">Save to a file</button>
 	<button id="m-off" class="link">Turn off</button>
 	<button id="m-more" class="link" aria-haspopup="dialog">More</button>
@@ -76,6 +78,7 @@
 		<li><button data-do="save">Save to a file</button><span>All files and programs, as one file.</span></li>
 		<li><button data-do="open">Open a saved Linux</button><span>It replaces the Linux of this browser.</span></li>
 		<li><button data-do="relay">Internet settings</button><span>Set a relay, so that all programs can use the internet.</span></li>
+		<li><button data-do="memory">Memory</button><span>More of it for large programs.</span></li>
 		<li><button data-do="restart">Restart Linux</button><span>Programs that run end. Files stay.</span></li>
 		<li><button data-do="install" hidden>Install as an app</button><span hidden>A window of its own, and the browser keeps your files.</span></li>
 		<li><button data-do="erase" class="danger">Erase and start new</button><span>Deletes this Linux with all its files.</span></li>
@@ -91,6 +94,15 @@
 	<p id="relay-bad" class="bad" hidden>An address starts with wss:// or, on this PC only, with ws://localhost.</p>
 	<p id="relay-none" class="quiet"></p>
 	<p class="row"><button id="relay-ok" class="main">Use it</button> <button value="close" class="plain">Cancel</button></p>
+</dialog>
+
+<dialog id="d-memory">
+	<h2>Memory for Linux</h2>
+	<p id="memory-text"></p>
+	<label for="memory">Memory</label>
+	<select id="memory"></select>
+	<p class="quiet">Linux restarts now. Programs that run end. Your files stay.</p>
+	<p class="row"><button id="memory-ok" class="main">Restart Linux</button> <button value="close" class="plain">Cancel</button></p>
 </dialog>
 
 <dialog id="d-ask">

@@ -22,7 +22,7 @@ export interface Page {
 	fill(sel: string, text: string): Promise<void>;
 	textContent(sel: string): Promise<string | null>;
 	setInputFiles(sel: string, file: string): Promise<void>;
-	waitForEvent(e: string, o?: object): Promise<{ saveAs(p: string): Promise<void> }>;
+	waitForEvent(e: string, o?: object): Promise<{ saveAs(p: string): Promise<void>; setFiles(p: string): Promise<void> }>;
 	screenshot(o: object): Promise<unknown>;
 	close(o?: object): Promise<void>;
 	on(ev: string, fn: (x: never) => void): void;

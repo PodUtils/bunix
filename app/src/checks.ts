@@ -4,7 +4,7 @@
 // repairs it. A problem that stops the start comes first.
 
 import type { Browser } from "./browser.ts";
-import type { Probe } from "./probe.ts";
+import { SPEED_INTERPRETER, type Probe } from "./probe.ts";
 
 export interface Facts extends Probe {
 	browser: Browser;
@@ -31,8 +31,6 @@ const GiB = 2 ** 30, MB = 1e6;
 /** The system, its first changes, and a stopped machine. */
 export const NEEDS = 700 * MB;
 const LOW = 3 * GiB;
-/** Turns of the test loop in a second. Below it, the browser interprets wasm and does not compile it. */
-export const SPEED_INTERPRETER = 60e6;
 
 const gb = (n: number) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.round(n / MB)} MB`);
 
@@ -40,7 +38,8 @@ const EDGE_STEPS = [
 	"Click the lock at the left of the address.",
 	"Click \"Enhanced security is active for this site\".",
 	"Turn off \"Use enhanced security for this site\". This changes only this site.",
-	"Load this page again.",
+	"If the lock does not show this: open edge://settings/privacy/security, and add this site under \"Enhance your security on the web\" to the sites that never use it.",
+	"Click \"Try again\" below. Nothing is lost.",
 ];
 const updateSteps = (b: Browser) => [
 	`Open ${b.name === "Edge" ? "edge://settings/help" : b.name === "Brave" ? "brave://settings/help" : "chrome://settings/help"}. The browser then gets its update.`,

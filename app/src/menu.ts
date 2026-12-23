@@ -8,9 +8,9 @@ import type { Session } from "./session.ts";
 import { DISK_PATH, imageRecord } from "./site.ts";
 import { getNote, keepScreen, onFiles, saveMachine, setNote } from "./store.ts";
 import { ask, dialog, dropNotice, el, notice, pickFile, show } from "./ui.ts";
-import { MSG, NO_RELAY, size } from "./words.ts";
+import { MSG, noRelayText, size } from "./words.ts";
 
-export type Do = "save" | "open" | "relay" | "restart" | "install" | "erase" | "off";
+export type Do = "save" | "open" | "relay" | "memory" | "restart" | "install" | "erase" | "off";
 
 /** The event of Chromium that lets the page offer the installation. */
 interface InstallPrompt extends Event {
@@ -54,7 +54,7 @@ export class Menu {
 
 	#more(): void {
 		const s = this.app.session?.machine?.stats, i = getNote("image") ?? this.app.site.image;
-		el("more-about").textContent = `${i.id}, ${this.app.site.memoryMiB} MB of memory at most${s ? `, ${size(s.dataBytes)} of changes on the drive` : ""}.`;
+		el("more-about").textContent = `${i.id}, ${this.app.session?.memoryMiB ?? this.app.site.memoryMiB} MB of memory at most${s ? `, ${size(s.dataBytes)} of changes on the drive` : ""}.`;
 		dialog("d-more").showModal();
 	}
 
@@ -139,7 +139,7 @@ export class Menu {
 		const d = dialog("d-relay"), input = el<HTMLInputElement>("relay");
 		input.value = this.app.relay.join(" ");
 		el("relay-bad").hidden = true;
-		el("relay-none").textContent = this.app.relay.length ? "Leave it empty to use no relay." : NO_RELAY;
+		el("relay-none").textContent = this.app.relay.length ? "Leave it empty to use no relay." : noRelayText(this.app.hasMirror);
 		el("relay-ok").onclick = () => {
 			const list = relayAddresses(input.value);
 			el("relay-bad").hidden = list !== null;
@@ -148,6 +148,27 @@ export class Menu {
 			this.app.session?.setRelay(list);
 			dropNotice("relay");
 			d.close();
+		};
+		d.showModal();
+	}
+
+	_memory(): Promise<void> {
+		return this.memory();
+	}
+
+	/** How much memory the machine has from its next start on. `atLeast` is what a part of the page asks for. */
+	async memory(atLeast = 0): Promise<void> {
+		const d = dialog("d-memory"), pick = el<HTMLSelectElement>("memory"), now = this.app.session?.memoryMiB ?? getNote("memory") ?? this.app.site.memoryMiB;
+		const sizes = [...new Set([this.app.site.memoryMiB, 768, 1024, 1536, 2048, 3072])].sort((a, b) => a - b);
+		pick.replaceChildren(...sizes.map((n) => new Option(n === this.app.site.memoryMiB ? `${n} MB (normal)` : `${n} MB`, String(n), false, n === now)));
+		if (atLeast > now) pick.value = String(sizes.find((n) => n >= atLeast) ?? sizes.at(-1));
+		el("memory-text").textContent = MSG.memory;
+		el("memory-ok").onclick = () => {
+			d.close();
+			const n = Number(pick.value);
+			if (n === now) return;
+			setNote("memory", n === this.app.site.memoryMiB ? null : n);
+			void this.app.session?.restart(n);
 		};
 		d.showModal();
 	}

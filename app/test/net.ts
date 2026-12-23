@@ -19,10 +19,13 @@ await main({
 		await t.waitText(PROMPT);
 		x.match(await t.p.evaluate("document.getElementById('first-net').textContent"), /apt, git and ssh, do not work until you set a relay/);
 		x.match((await t.report()).bar, /Internet: web names only/);
-		x.match(await t.must("getent ahostsv4 deb.debian.org | head -1"), /^\d+\.\d+\.\d+\.\d+/, "a name");
+		const n0 = Date.now();
+		x.match(await t.must("for i in $(seq 100); do getent ahostsv4 deb.debian.org && break; sleep 0.1; done | head -1"), /^\d+\.\d+\.\d+\.\d+/, "a name");
+		x.note(`names work ${Date.now() - n0} ms after the prompt of a new machine`);
 		x.ok((await t.sh("getent ahostsv4 no-such-name.invalid")).exitCode !== 0, "a name that does not exist fails");
 		x.match(await t.must("curl -sS http://pypi.org/simple/six/ | head -c 2000"), /Links for six/, "plain HTTP to a site that allows it");
-		x.eq(await notice(t), await notice(t), "no notice yet");
+		x.ok(!/relay/.test(await notice(t)), "no notice for the services of the system");
+		await t.type("echo typed");
 		const t0 = Date.now(), c = await t.sh("curl -sS https://example.com/");
 		x.eq(c.exitCode, 7, "a raw connection fails");
 		x.ok(Date.now() - t0 < 3000, "and it fails at once");

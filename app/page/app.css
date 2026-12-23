@@ -28,6 +28,7 @@ button.link { border: 0; padding: .1rem .5rem; border-radius: 4px; }
 button.link:hover, .menu button:hover { background: var(--line); }
 button.danger { color: var(--bad); }
 :focus-visible { outline: 2px solid var(--go); outline-offset: 2px; }
+select { font: inherit; color: inherit; background: var(--ground); border: 1px solid var(--line); border-radius: 6px; padding: .4rem .5rem; }
 input[type=text] { width: 100%; font: inherit; font-family: var(--mono); color: inherit; background: var(--ground); border: 1px solid var(--line); border-radius: 6px; padding: .5rem .6rem; margin-top: .25rem; }
 
 body[data-view=front] #front, body[data-view=steps] #steps, body[data-view=problem] #problem, body[data-view=other] #other, body[data-view=off] #off { display: block; }
@@ -51,6 +52,8 @@ pre { font: 12px/1.4 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere
 
 #term { min-width: 0; min-height: 0; padding: .5rem 0 0 .75rem; overflow: hidden; }
 #term .xterm { height: 100%; }
+#desktop { min-width: 0; min-height: 0; overflow: hidden; }
+#machine > * { grid-area: 1 / 1; }
 #cover { position: absolute; inset: 0; display: grid; place-items: center; background: color-mix(in srgb, var(--ground) 75%, transparent); }
 #cover p { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 1rem 1.25rem; margin: 1rem; max-width: 30rem; }
 

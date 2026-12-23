@@ -8,6 +8,7 @@ import { Machine, type MachineOptions, type MachineStats } from "../../mem/src/m
 import { whichBrowser } from "./browser.ts";
 import { freeSpace, judge, probe, type Problem } from "./checks.ts";
 import { Claim } from "./claim.ts";
+import { DesktopSlot } from "./desktop.ts";
 import { Menu } from "./menu.ts";
 import type { NetReport } from "./net-worker.ts";
 import { Session, type SessionOptions } from "./session.ts";
@@ -17,7 +18,7 @@ import { dropExport, getNote, keepScreen, keptScreen, setNote } from "./store.ts
 import { Screen } from "./terminal.ts";
 import { cover, el, notice, dropNotice, show, showProblems, showWarnings, Steps } from "./ui.ts";
 import { updatePage, watchInstall } from "./update.ts";
-import { MSG, NO_RELAY, refusedText, size, whyFailed } from "./words.ts";
+import { MSG, noRelayText, refusedText, size, whyFailed } from "./words.ts";
 
 /** A test sets it before the page loads. */
 interface TestHooks {
@@ -40,12 +41,19 @@ export class App {
 	readonly steps = new Steps();
 	readonly status = new Status();
 	readonly menu = new Menu(this);
+	readonly desktop = new DesktopSlot(this);
 	/** The last lines of the logs, for a report. */
 	log: string[] = [];
 	#warnings: Problem[] = [];
+	#toldRelay = false;
 
 	get relay(): string[] {
 		return getNote("relay") ?? [this.config.relay ?? []].flat();
+	}
+
+	/** The site has a mirror of the Debian archive that a page can read. */
+	get hasMirror(): boolean {
+		return "deb.debian.org" in (this.config.mirrors ?? {});
 	}
 
 	note(line: string): void {
@@ -58,8 +66,10 @@ export class App {
 		if (await updatePage(this.site.build)) return;
 		watchInstall(this.menu);
 		const [facts, disk, free] = await Promise.all([probe(new URL("probe-worker.js", this.base)), findDisk(DISK_PATH).catch(() => null), freeSpace()]);
+		// Edge can take it from the page, from the worker, or from both.
+		const jspi = facts.jspi && typeof WebAssembly === "object" && "Suspending" in WebAssembly;
 		const problems = judge({
-			...facts, browser: this.browser, secure: isSecureContext, isolated: crossOriginIsolated, free, hasDisk: disk !== null, host: location.host,
+			...facts, jspi, browser: this.browser, secure: isSecureContext, isolated: crossOriginIsolated, free, hasDisk: disk !== null, host: location.host,
 			basics: "locks" in navigator && typeof Worker === "function" && "storage" in navigator,
 		});
 		this.note(`${this.browser.name} ${this.browser.version}, ${Math.round(facts.speed / 1e6)} M turns, files ${facts.files ?? "ok"}, isolated ${crossOriginIsolated}, build ${this.site.build}`);
@@ -71,7 +81,7 @@ export class App {
 		if (!this.claim) return show("other");
 		if (disk) return this.start();
 		el("need").textContent = size(this.site.firstBytes);
-		el("first-net").textContent = this.relay.length ? "" : NO_RELAY;
+		el("first-net").textContent = this.relay.length ? "" : noRelayText(this.hasMirror);
 		show("front");
 	}
 
@@ -110,7 +120,7 @@ export class App {
 		this.steps.begin(first ? "Linux starts for the first time" : "Linux starts", "unknown");
 		if (first) await keepScreen("");
 		const s = this.session = new Session({
-			site: this.site, config: this.config, page: this.page, base: this.base, relay: this.relay, open: (o) => Machine.open(o),
+			site: this.site, config: this.config, page: this.page, base: this.base, relay: this.relay, open: (o) => Machine.open(o), memoryMiB: getNote("memory") ?? this.site.memoryMiB,
 			image: first ? null : getNote("image"), onImage: (i) => setNote("image", i), machine: this.hooks.machine, extra: this.hooks.extra, ...how, ...this.hooks.session,
 		});
 		this.#listen(s);
@@ -162,6 +172,7 @@ export class App {
 
 	async #ready(s: Session): Promise<void> {
 		const t = this.#terminal();
+		this.desktop.reset();
 		show("machine");
 		t.fit();
 		if (s.how === "resumed") t.write(await keptScreen());
@@ -184,9 +195,11 @@ export class App {
 
 	#net(r: NetReport): void {
 		this.status.net(r);
-		const x = r.refused;
-		// One notice for each visit is enough; the status line stays.
-		if (x && x.count === 1 && this.session?.state === "running") notice("relay", refusedText(x.host, x.port), [{ text: "Set a relay", run: () => this.menu.do("relay") }]);
+		const x = r.refused, s = this.session;
+		if (!x || !s?.typed || this.#toldRelay) return;
+		// Only for what the user started, not for a service of the system. One notice for each visit is enough: the status line stays.
+		this.#toldRelay = true;
+		notice("relay", refusedText(x.host, x.port), [{ text: "Set a relay", run: () => this.menu.do("relay") }]);
 	}
 
 	fail(e: Error): void {

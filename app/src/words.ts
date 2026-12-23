@@ -33,7 +33,10 @@ export function netWord(r: NetReport | null, online: boolean): string {
 	return NET[r?.relay ?? "idle"];
 }
 
-export const NO_RELAY = "This page has no relay. Linux can look up names and read a few web sites that allow it. Other connections, for example those of apt, git and ssh, do not work until you set a relay.";
+/** What works without a relay. `mirror`: the site has a package mirror that a page can read. */
+export const noRelayText = (mirror: boolean): string => mirror
+	? "This page has no relay. Linux can install programs with apt and read a few web sites that allow it. Other connections, for example those of git and ssh, do not work until you set a relay."
+	: "This page has no relay. Linux can look up names and read a few web sites that allow it. Other connections, for example those of apt, git and ssh, do not work until you set a relay.";
 export const refusedText = (host: string, port: number): string => `A program in Linux tried to reach ${host}, port ${port}. This page has no relay, so it cannot make that connection.`;
 
 export const MSG = {
@@ -58,6 +61,7 @@ export const MSG = {
 	saved: "Saved. The file has all files and programs of this Linux. It does not have the programs that run now.",
 	badFile: "This file is not a complete saved Linux. Nothing was changed.",
 	otherDisk: "This file is a disk, but not of this Linux. Nothing was changed.",
+	memory: "Linux gets this much memory at its next start. It takes only what its programs use. More memory is for large programs.",
 	otherVersion: "This saved Linux needs a version of the system that this site does not have. Nothing was changed.",
 };
 

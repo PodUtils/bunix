@@ -2,6 +2,9 @@
 // Questions about the browser that only a worker can answer: can it write a
 // file at once (OPFS with synchronous access), and how fast is its wasm.
 
+/** Turns of the test loop in a second. Below it, the browser interprets wasm and does not compile it. */
+export const SPEED_INTERPRETER = 60e6;
+
 export interface Probe {
 	/** Null: files work. Else the name of the error. */
 	files: string | null;
@@ -68,6 +71,8 @@ if (typeof scope.document === "undefined" && "WorkerGlobalScope" in globalThis) 
 	let speed = 0;
 	try {
 		speed = wasmSpeed();
+		// A PC that is busy with something else also gives a small number. Look again, longer.
+		for (let i = 0; i < 3 && speed < SPEED_INTERPRETER; i++) speed = Math.max(speed, wasmSpeed(300));
 	} catch {}
 	scope.postMessage({ files: await files(), speed, jspi });
 };

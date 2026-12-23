@@ -4,13 +4,16 @@
 // for isolation, ranges, the right types, and long cache times for files
 // whose name comes from their content.
 //
-//   node app/serve.ts [DIR] [--port 8080] [--host 127.0.0.1]
+//   node app/serve.ts [DIR] [--port 8080] [--host 127.0.0.1] [--mbit N]
+//
+// --mbit N shows how the site feels on a line of N Mbit/s.
 //
 // A browser gives Linux what it needs only on https, or on localhost.
 
 import { createReadStream, existsSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { extname, join, normalize, sep } from "node:path";
+import { Transform } from "node:stream";
 
 const TYPES: Record<string, string> = {
 	".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json",
@@ -24,6 +27,8 @@ export interface Options {
 	ranges?: boolean;
 	/** Sees each request first; true: it gave the answer itself. */
 	first?: (req: IncomingMessage, res: ServerResponse, path: string) => boolean;
+	/** Bytes a second for all answers together: a slow line. */
+	rate?: number;
 	/** Called with the bytes of each answer. */
 	onSent?: (path: string, bytes: number) => void;
 }
@@ -42,7 +47,7 @@ export function siteServer(root: string, o: Options = {}): Server {
 		if (!existsSync(file) || !statSync(file).isFile()) return void res.writeHead(404, head).end();
 		const st = statSync(file), etag = `"${st.size.toString(36)}-${Math.floor(st.mtimeMs).toString(36)}"`;
 		head["content-type"] = TYPES[extname(file)] ?? "application/octet-stream";
-		head["cache-control"] = /^\/[pkig]\/[0-9a-f]+\//.test(path) ? "public, max-age=31536000, immutable" : "no-cache";
+		head["cache-control"] = /^\/[pkigd]\/[0-9a-f]+\//.test(path) ? "public, max-age=31536000, immutable" : "no-cache";
 		head.etag = etag;
 		if (req.headers["if-none-match"] === etag) return void res.writeHead(304, head).end();
 		let from = 0, to = st.size - 1, status = 200;
@@ -60,8 +65,22 @@ export function siteServer(root: string, o: Options = {}): Server {
 		head["content-length"] = to - from + 1;
 		res.writeHead(status, head);
 		if (req.method === "HEAD" || !st.size) return void res.end();
-		createReadStream(file, { start: from, end: to }).on("data", (b) => o.onSent?.(path, b.length)).on("error", () => res.destroy()).pipe(res);
+		const data = createReadStream(file, { start: from, end: to, highWaterMark: o.rate ? 16384 : 65536 }).on("data", (b) => o.onSent?.(path, b.length)).on("error", () => res.destroy());
+		if (o.rate) data.pipe(line(o.rate)).pipe(res);
+		else data.pipe(res);
 	});
+}
+
+/** When the line is free again: all answers share it. */
+let free = 0;
+
+/** A slow line of `rate` bytes a second. */
+function line(rate: number): Transform {
+	return new Transform({ transform(b: Buffer, _, done) {
+		const now = performance.now();
+		free = Math.max(free, now) + b.length / rate * 1000;
+		setTimeout(() => done(null, b), free - now);
+	} });
 }
 
 export function listen(s: Server, port = 0, host = "127.0.0.1"): Promise<number> {
@@ -76,11 +95,11 @@ if (process.argv[1] === import.meta.filename) {
 		const i = a.indexOf(`--${name}`);
 		return i < 0 ? d : a.splice(i, 2)[1]!;
 	};
-	const port = Number(opt("port", "8080")), host = opt("host", "127.0.0.1"), dir = a[0] ?? join(import.meta.dirname, "dist");
+	const port = Number(opt("port", "8080")), host = opt("host", "127.0.0.1"), mbit = Number(opt("mbit", "0")), dir = a[0] ?? join(import.meta.dirname, "dist");
 	if (!existsSync(join(dir, "site.json"))) {
 		console.error(`serve: ${dir} has no site.json. Build the site first (app/build.sh).`);
 		process.exit(1);
 	}
-	const got = await listen(siteServer(dir), port, host);
+	const got = await listen(siteServer(dir, mbit ? { rate: mbit * 125_000 } : {}), port, host);
 	console.log(`http://${host === "127.0.0.1" ? "localhost" : host}:${got}/`);
 }

@@ -83,7 +83,7 @@ export class PartsFile {
 		return [r.body!.getReader(), from];
 	}
 
-	/** The whole file. A break of the connection is tried again at the byte where it stopped. */
+	/** The whole file. A break of the connection is tried again at the byte where it stopped; a file that does not even start, once. */
 	all(tries = 5): ReadableStream<Uint8Array<ArrayBuffer>> {
 		let at = 0, inner = this.read(0, this.parts.size).getReader(), failed = 0;
 		return new ReadableStream({
@@ -96,7 +96,7 @@ export class PartsFile {
 						failed = 0;
 						return void ctl.enqueue(value);
 					} catch (e) {
-						if (++failed > tries) throw e;
+						if (++failed > (at ? tries : 1)) throw e;
 						await wait(200 * 2 ** failed);
 						inner = this.read(at, this.parts.size).getReader();
 					}

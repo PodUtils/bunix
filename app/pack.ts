@@ -8,6 +8,7 @@
 //   k/HASH/    the kernel
 //   i/HASH/    the image in parts, and image.json
 //   g/HASH/    the golden machine in parts
+//   d/HASH/    the desktop, if the build has it
 
 import { createHash } from "node:crypto";
 import { closeSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -81,13 +82,23 @@ if (existsSync(gfile)) {
 	else console.log("pack: the golden machine is from another kernel, image or size of memory. It is left out.");
 }
 
+/** The desktop part: a directory with desktop.json ({ "module": "main.js", "memoryMiB": 1024 }) and its files. */
+let desktop: Site["desktop"] = null;
+if (process.env.DESKTOP) {
+	const from = process.env.DESKTOP, d = JSON.parse(readFileSync(join(from, "desktop.json"), "utf8")) as { module: string; memoryMiB: number };
+	const hash = sha256((readdirSync(from, { recursive: true }) as string[]).sort().filter((f) => statSync(join(from, f)).isFile()).map((f) => f + sha256File(join(from, f))).join()).slice(0, 16);
+	rmSync(join(out, "d"), { recursive: true, force: true });
+	cpSync(from, join(out, `d/${hash}`), { recursive: true });
+	desktop = { module: `d/${hash}/${d.module}`, memoryMiB: d.memoryMiB };
+}
+
 // --- the page --------------------------------------------------------------------
 
 const scripts = readdirSync(join(work, "page")).sort();
 const page = readFileSync(join(here, "page/index.html"), "utf8");
 const cmdline = side(".cmdline");
 const statics = ["manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png"];
-const build = sha256(scripts.map((f) => sha256(readFileSync(join(work, "page", f)))).join() + page + kernelId + image.sha256 + golden?.sha256 + cmdline
+const build = sha256(scripts.map((f) => sha256(readFileSync(join(work, "page", f)))).join() + page + kernelId + image.sha256 + golden?.sha256 + desktop?.module + cmdline
 	+ statics.map((f) => sha256(readFileSync(join(here, "page", f)))).join() + readFileSync(join(here, "src/sw.ts"), "utf8")).slice(0, 12);
 const base = `p/${build}/`;
 rmSync(join(out, "p"), { recursive: true, force: true });
@@ -99,7 +110,7 @@ const shell = ["./", "site.json", "config.json", ...statics, ...scripts.map((f) 
 const scriptBytes = scripts.reduce((n, f) => n + statSync(join(work, "page", f)).size, 0);
 const site: Site = {
 	version: 1, build, shell, kernel: { url: `${kernelDir}/unkernel.wasm`, bytes: kernel.length, id: kernelId },
-	image, golden, cmdline, memoryMiB: MEMORY, diskGiB: DISK_GIB,
+	image, golden, desktop, cmdline, memoryMiB: MEMORY, diskGiB: DISK_GIB,
 	firstBytes: scriptBytes + kernel.length + (golden ? golden.size : 0) + image.boot,
 };
 writeFileSync(join(out, "site.json"), `${JSON.stringify(site)}\n`);
@@ -112,5 +123,5 @@ writeFileSync(join(out, "_headers"), `/*
   Cross-Origin-Opener-Policy: same-origin
   Cross-Origin-Embedder-Policy: require-corp
   Cross-Origin-Resource-Policy: same-origin
-${["p", "k", "i", "g"].map((d) => `/${d}/*\n  Cache-Control: public, max-age=31536000, immutable\n`).join("")}`);
+${["p", "k", "i", "g", "d"].map((d) => `/${d}/*\n  Cache-Control: public, max-age=31536000, immutable\n`).join("")}`);
 console.log(`pack: build ${build}, kernel ${kernelId}, image ${image.id}, golden ${golden ? `${(golden.size / 1e6).toFixed(1)} MB` : "none"}`);

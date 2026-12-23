@@ -21,7 +21,10 @@ export interface GuestNetOptions {
 	 * and 443; an empty list gives each port the exact answer.
 	 */
 	eagerPorts?: readonly number[];
-	/** Held bytes past the credit before a transport with no flow control is cut. */
+	/**
+	 * Held bytes past the credit, of all connections together, over a transport
+	 * with no flow control. Then the one that holds the most is cut.
+	 */
 	excess?: number;
 }
 
@@ -116,10 +119,21 @@ class Stream implements NetConnection {
 		if (!this.#paused && !this.held.length) return this.#deliver(bytes);
 		this.held.push(bytes);
 		this.heldBytes += bytes.length;
-		if (!this.#shared.transport.bounded && this.heldBytes > this.window.size + this.#shared.excess) {
-			this.#channel.reset();
-			this.#finish(new NetError("ECONNRESET", "the transport has no flow control and the guest reads too slowly", "slow-reader"));
+		if (this.#shared.transport.bounded || this.past <= 0) return;
+		let sum = 0, most: Stream = this;
+		for (const s of this.#shared.streams) {
+			sum += Math.max(0, s.past);
+			if (s.past > most.past) most = s;
 		}
+		if (sum > this.#shared.excess) most.cut();
+	}
+
+	/** Held bytes past the credit. */
+	get past(): number { return this.heldBytes - this.window.size; }
+
+	cut(): void {
+		this.#channel.reset();
+		this.#finish(new NetError("ECONNRESET", "the transport has no flow control and the guest reads too slowly", "slow-reader"));
 	}
 
 	#deliver(bytes: Uint8Array): void {

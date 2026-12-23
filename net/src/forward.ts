@@ -154,11 +154,17 @@ class Stream implements Channel {
 	}
 
 	async #read(reader: ReadableStreamDefaultReader<ArrayBuffer | string>, socket: SocketStream, missed: (again: boolean) => void): Promise<void> {
-		let lost: NetError | null = null, heard = false;
+		let lost: NetError | null = null, heard = false, broken = false;
+		// A guest that does not read must hear of a lost link too.
+		socket.closed.catch(() => {
+			broken = true;
+			this.#more?.();
+		});
 		try {
 			while (!this.over) {
-				while (this.#room <= 0 && !this.over) await new Promise<void>((resolve) => { this.#more = resolve; });
+				while (this.#room <= 0 && !this.over && !broken) await new Promise<void>((resolve) => { this.#more = resolve; });
 				if (this.over) break;
+				if (broken) throw new Error("the link is lost");
 				const { value, done } = await reader.read();
 				if (done || this.over) break;
 				// An empty frame keeps the way open, and carries nothing.

@@ -51,15 +51,16 @@ const PACKED = /\.(apk|deb|udeb|gz|tgz|xz|zst|bz2|whl|crate|zip|jar|iso|img|cond
 
 /**
  * Whether two answers are parts of one file. A strong ETag says so, or a
- * Last-Modified that is a minute old (RFC 9110, section 8.8.2.2). Without one
+ * Last-Modified that was a minute old when the first answer came (RFC 9110,
+ * section 8.8.2.2). Without one
  * of them nothing does.
  */
-function sameFile(a: Response, b: Response): boolean {
+function sameFile({ response: a, at }: Got, b: Response): boolean {
 	const tag = a.headers.get("etag"), other = b.headers.get("etag"), date = a.headers.get("last-modified");
 	// An encoding moves each offset. A page sees neither header of most hosts.
 	if ([a, b].some((r) => !/^(identity)?$/.test(r.headers.get("content-encoding") ?? ""))) return false;
 	if (tag?.startsWith('"') || (tag && other && tag !== other)) return other === tag;
-	return !!date && b.headers.get("last-modified") === date && Date.now() - Date.parse(date) > 60_000;
+	return !!date && b.headers.get("last-modified") === date && at - Date.parse(date) > 60_000;
 }
 
 /** A package, whose length on the wire is its own: any other file can come compressed. */
@@ -91,6 +92,8 @@ interface Host {
 interface Got {
 	response: Response;
 	source: Source;
+	/** When it came, by the server if a page can see its Date. */
+	at: number;
 }
 
 interface Job {
@@ -139,7 +142,7 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 					method, signal: job.abort.signal, credentials: "omit", referrerPolicy: "no-referrer",
 					cache: LIST.test(path) ? "no-cache" : "default", ...(range && { headers: { range } }),
 				});
-				if (response.status < 500 && response.status !== 403 && response.status !== 429) return { response, source };
+				if (response.status < 500 && response.status !== 403 && response.status !== 429) return { response, source, at: Date.parse(response.headers.get("date") ?? "") || Date.now() };
 				void response.body?.cancel().catch(() => {});
 				options.log?.(`[net] ${source.base}: status ${response.status}`);
 			} catch (error) {
@@ -291,13 +294,13 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 			}
 		}
 
-		async function again(job: Job, { source, response }: Got, from: number, total: number): Promise<Response | null> {
+		async function again(job: Job, first: Got, from: number, total: number): Promise<Response | null> {
 			for (let wait = 500; !dead && wait <= 16_000; wait *= 2) {
 				await sleep(wait);
 				try {
-					const r = await doFetch(source.base + job.request.path, { signal: job.abort.signal, credentials: "omit", headers: { range: `bytes=${from}-` } });
+					const r = await doFetch(first.source.base + job.request.path, { signal: job.abort.signal, credentials: "omit", headers: { range: `bytes=${from}-` } });
 					const at = r.headers.get("content-range");
-					if (r.status === 206 && Number(r.headers.get("content-length")) === total - from && (!at || at === `bytes ${from}-${total - 1}/${total}`) && sameFile(response, r)) return r;
+					if (r.status === 206 && Number(r.headers.get("content-length")) === total - from && (!at || at === `bytes ${from}-${total - 1}/${total}`) && sameFile(first, r)) return r;
 					void r.body?.cancel().catch(() => {});
 					return null;
 				} catch { /* The network is still away. */ }
@@ -341,6 +344,9 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 		};
 	}
 
+	/** An address of this module, of now or of an earlier page. */
+	const ours = (host: string) => host.startsWith("198.19.");
+	const unknown = (host: string) => new NetError("ECONNREFUSED", `${host} is not known; look the name up again`, "old-address");
 	const innerUdp = inner.udp?.bind(inner), innerPing = inner.ping?.bind(inner);
 	return {
 		direct,
@@ -350,20 +356,18 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 		},
 		connect(addr, ev) {
 			const host = byIp.get(addr.host);
-			if (!host && addr.host.startsWith("198.19.")) {
-				return refused(ev, new NetError("ECONNREFUSED", `${addr.host} is not known; look the name up again`, "old-address"));
-			}
+			if (!host && ours(addr.host)) return refused(ev, unknown(addr.host));
 			if (!host) return inner.connect(addr, ev);
 			return addr.port === 80 && host.sources.some((s) => !s.rests) ? serve(host, ev) : through(host.name, addr.port, ev);
 		},
 		...(innerUdp && {
 			udp(addr: Address, ev: Parameters<NonNullable<NetBackend["udp"]>>[1]) {
-				if (!byIp.has(addr.host)) return innerUdp(addr, ev);
-				const refusal = refused(ev, new NetError("ECONNREFUSED", "no UDP to this host", "no-udp"));
+				if (!ours(addr.host)) return innerUdp(addr, ev);
+				const refusal = refused(ev, byIp.has(addr.host) ? new NetError("ECONNREFUSED", "no UDP to this host", "no-udp") : unknown(addr.host));
 				return { send() {}, close: () => refusal.destroy() };
 			},
 		}),
-		...(innerPing && { ping: (host: string, ms: number) => byIp.has(host) ? Promise.resolve(true) : innerPing(host, ms) }),
+		...(innerPing && { ping: (host: string, ms: number) => ours(host) ? Promise.resolve(byIp.has(host)) : innerPing(host, ms) }),
 		close: () => inner.close?.(),
 	};
 }

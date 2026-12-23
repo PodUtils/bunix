@@ -51,6 +51,23 @@ async function expect(d: SegDisk, op: number, from: number, to: number): Promise
 	}
 }
 
+/** Milliseconds until the browser accepts data in a different file, and its last error before that. */
+async function hostHasSpace(): Promise<{ ms: number; error: string }> {
+	const t = performance.now(), h = await opfsFiles(await opfsPath("probe")).open("probe", true);
+	let error = "";
+	for (;; await sleep(250)) {
+		try {
+			if (h.write(new Uint8Array(MIB).fill(1), { at: 0 }) === MIB) break;
+			error = "a short write";
+		} catch (e) {
+			error = String(e);
+		}
+	}
+	h.truncate(0);
+	h.close();
+	return { ms: Math.round(performance.now() - t), error };
+}
+
 const settle = async (d: SegDisk) => { while (await d.maintain(true)); };
 
 const checks: Record<string, () => Promise<unknown>> = {
@@ -179,7 +196,10 @@ const checks: Record<string, () => Promise<unknown>> = {
 		end = true;
 		await post("free");
 		d.retry();
-		await within(20000, "the write after the stall", work);
+		// The browser can need time to see the space. The disk must continue when a different file can grow.
+		const host = await within(100000, "the browser does not see the space", hostHasSpace()), t = performance.now();
+		await within(5000, `the write after the stall (the host had space after ${JSON.stringify(host)}, usage ${await usage()})`, work);
+		const afterHostMs = Math.round(performance.now() - t);
 		must(!error, `after the stall: ${error}`);
 		await expect(d, op, 0, b);
 		await d.flush();
@@ -189,7 +209,7 @@ const checks: Record<string, () => Promise<unknown>> = {
 		for (let i = 0; i < 100 && events.at(-1) !== "ok"; i++) await sleep(100);
 		must(events.at(-1) === "ok", `the last events: ${events}`);
 		await dev.stop();
-		return { stalledAtMiB: at * BLOCK / MIB, events };
+		return { stalledAtMiB: at * BLOCK / MIB, host, afterHostMs, events };
 	},
 };
 

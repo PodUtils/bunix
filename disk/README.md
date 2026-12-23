@@ -46,9 +46,11 @@ can remove the data of the site when the host has little space.
 | `src/image.ts` | export and import as a stream |
 | `src/backend.ts` | the interface of a host: seven calls for a file, six for a directory |
 | `src/opfs.ts`, `src/node-files.ts` | the two hosts |
+| `src/flush-worker.ts`, `src/flusher.ts` | a second thread that only flushes, so that the kernel does not wait for the medium |
 | `src/log.ts`, `src/map.ts`, `src/read.ts`, `src/io.ts` | the log, the map, the readers, the requests |
 | `src/ckpt.ts`, `src/recover.ts` | checkpoints and recovery |
 | `src/segments.ts`, `src/collect.ts`, `src/keeper.ts` | the files, the collector, the housekeeping |
+| `src/codec.ts` | the calls to the wasm module |
 | `codec/` | LZ4 and XXH32 in C; `sh codec/build.sh` makes `src/codec-wasm.ts` |
 
 ## Format
@@ -132,3 +134,31 @@ and at once after `retry()`. Reads continue to work.
   that is already durable stays readable.
 * If both checkpoints are damaged, the disk does not open. There is no repair
   program.
+
+## Tests
+
+Node 24 runs the TypeScript files directly. The browser tests need
+`CHROME=/path/to/chrome`, the comparisons need `UNKERNEL=/path/to/checkout`
+(for its `OpfsDisk`), and the guest test also needs
+`UNKERNEL_DIST=/path/to/package/dist`. The tests in `test/power` use sudo,
+device-mapper and loop devices with names that start with `bunix-`. Each run
+writes the commands that remove them to `undo.sh` in its directory.
+
+| Command | What it does |
+|---|---|
+| `node --test test/*.test.ts` | unit tests, some seconds |
+| `node test/sim.ts --cases 3000` | the simulator: random work, with a kill or a power cut at a random call, also during recovery |
+| `node test/plant.ts` | puts known faults into a copy of the sources; the tests must find each one |
+| `node test/sim-opfs-disk.ts --names real` | the same model with the `OpfsDisk` of unkernel |
+| `node test/browser/checks.ts --small` | the OPFS back end: many files, quota, export, a full file system |
+| `node test/browser/crash.ts --mode tab` or `browser` | kills the renderer or all of Chromium during a verified load |
+| `node test/browser/guest.ts` | a Debian guest on the disk: kills, `e2fsck`, and a restart after a clean stop |
+| `node test/power/cut.ts --host chrome` or `node` | records each write to the medium, then makes the medium as it was at a power cut and checks it |
+| `node test/power/names.ts` | how long a new OPFS file needs until its name survives a power cut |
+| `node bench/record-trace.ts OUT DIR` | records the block requests of a package install |
+| `node bench/replay.ts TRACE --disk seglog,opfs` | runs the record against the two disks |
+| `node bench/codec.ts FILES` | the speed of the codec |
+
+`test/model.ts` is the model of a host with a cache. At a power cut it keeps
+any subset of the sectors that no flush covers, and any subset of the new
+names that no `syncNames()` covers.

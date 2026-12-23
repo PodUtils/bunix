@@ -29,7 +29,7 @@ async function check(name: string, small: Recorder | null): Promise<void> {
 	const profile = join(small?.mountPoint ?? root, "profile"), url = `${origin}/page?worker=test/browser/checks-worker.ts&check=${encodeURIComponent(name)}`;
 	const t = performance.now(), b = new Chrome(profile, url, ["--js-flags=--expose-gc"]), filler = join(small?.mountPoint ?? root, "filler");
 	const r = await new Promise<string>((done) => {
-		const late = setTimeout(() => done("no answer in 90 s"), 90000);
+		const late = setTimeout(() => done("no answer in 150 s"), 150000);
 		on = async (path, body) => {
 			// The limit of the browser needs a connection that stays open; the second command of "free" removes it.
 			if (path === "limit" && !small) await b.command(url, "Storage.overrideQuotaForOrigin", { origin, quotaSize: Number(body) });

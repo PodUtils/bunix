@@ -4,6 +4,7 @@
 const B = "/root/bench";
 
 export async function sqlite(c) {
+	await c.exec(`cat ${B}/speedtest1 >/dev/null`);
 	// The program prints its own times from the guest clock: keep the hash only.
 	await c.timed("sqlite", `cd ${B} && rm -f t.db && ./speedtest1 --size 10 --verify t.db >/tmp/st.out`, {
 		verify: "grep -c . /tmp/st.out; grep -i 'verification hash' /tmp/st.out",
@@ -15,6 +16,7 @@ export async function sqlite(c) {
 export async function files(c) {
 	const per = (n) => ({ unit: "us", value: (ms) => (ms * 1000) / n });
 	const flushes = c.diskFlushes();
+	await c.exec(`${B}/fbench write /tmp/warm.dat 1 && rm /tmp/warm.dat`);
 	await c.timed("file-write", `${B}/fbench write ${B}/new.dat 64`);
 	await c.timed("file-read", `${B}/fbench read ${B}/seq.dat 0`);
 	await c.timed("file-random-read", `${B}/fbench rand ${B}/rand.dat 1000`, per(1000));

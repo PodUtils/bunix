@@ -6,6 +6,8 @@
 #   alpinecc   the same, with a C compiler, zlib and OpenSSL, for the check "cc"
 #   debian     the Debian image, with python3
 
+: "${here:?}" "${W:?}"
+
 packages() {
 	case $1 in
 	alpine) echo python3 python3-pyc ;;

@@ -48,6 +48,8 @@ options() {
 	done
 }
 
+delay_threads() { ps -eo pid=,comm= | awk '$2 ~ /^dm-delay/ { print $1 }'; }
+
 loops_of() { sudo losetup -n -O NAME -j "$1" 2>/dev/null | awk '{ print $1 }'; }
 
 # Make a loop device and a dm-delay device on it: device KIND SIZE
@@ -66,11 +68,11 @@ device() {
 	sectors=$(sudo blockdev --getsz "$loop")
 	note "dm $name"
 	local before
-	before=$(pgrep -f '^\[dm-delay' || true)
+	before=$(delay_threads)
 	sudo dmsetup create "$name" --table "0 $sectors delay $loop 0 $delay"
 	# Linux 6.7 and later: for a delay below 50 ms, a kernel thread polls while
 	# a request waits. Keep the thread of this device away from the measured CPUs.
-	for t in $(pgrep -f '^\[dm-delay' || true); do
+	for t in $(delay_threads); do
 		case " $(echo $before) " in *" $t "*) ;; *) sudo taskset -c -p "$away" "$t" >/dev/null ;; esac
 	done
 	step

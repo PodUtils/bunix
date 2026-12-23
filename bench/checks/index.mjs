@@ -41,6 +41,7 @@ const CRC = { list: "0xe714", matrix: "0x1fd7", state: "0x8e3a" };
 
 async function coremark(c) {
 	const n = count(c, 12_000);
+	await c.exec(`cat ${B}/coremark >/dev/null`);
 	await c.timed("coremark", `${B}/coremark 0x0 0x0 0x66 ${n} 7 1 2000`, {
 		// The program also prints times from the guest clock. They are not used.
 		out: (s) => s.split("\n").filter((l) => /^\[0\]crc|^seedcrc|^Iterations  /.test(l)).join("\n"),
@@ -49,9 +50,13 @@ async function coremark(c) {
 	});
 }
 
-/** The programs of the distribution, on inputs with a known hash. */
+/**
+ * The programs of the distribution, on inputs with a known hash. The inputs are
+ * in the page cache of the guest: the check "files" measures the disk.
+ */
 async function shell(c) {
 	const n = count(c, 300_000);
+	await c.exec(`cat ${B}/lines.txt ${B}/data.txt ${B}/zip.txt >/dev/null; find ${B}/tree | wc -l; sha256sum </dev/null; sort </dev/null; gzip </dev/null | wc -c`);
 	await c.timed("shell-loop", `i=0; while [ $i -lt ${n} ]; do i=$((i+1)); done; echo $i`, { check: (s) => s === `${n}\n` });
 	await c.timed("sort", `sort ${B}/lines.txt >/tmp/sorted`, { verify: "sha256sum </tmp/sorted; rm /tmp/sorted" });
 	await c.timed("sha256sum", `sha256sum <${B}/data.txt`);
@@ -72,7 +77,7 @@ async function storm(c) {
 async function cc(c) {
 	if (c.target.distro !== "alpinecc") throw new Error("the check cc needs the system alpinecc (tools/setup.sh alpinecc)");
 	const src = `cd ${B}/build17`;
-	await c.exec(`${src} && make -s clean`);
+	await c.exec(`${src} && make -s clean && gcc -O2 -c test.c -o /tmp/warm.o`);
 	await c.timed("cc3", `${src} && for i in 1 2 3; do gcc -O2 -c m$i.c -o /tmp/c3-$i.o || exit 9; done; echo compiled`);
 	await c.timed("build17", `${src} && make -s -j4 >/dev/null && ./t && ./app`, { check: (s) => s.startsWith("test ok\n"), timeoutMs: 600_000 });
 }

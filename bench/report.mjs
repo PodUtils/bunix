@@ -62,7 +62,8 @@ function table(records, targets, base, noise) {
 		const a = c.by[base]?.values ?? [];
 		for (const t of others) {
 			const b = c.by[t]?.values ?? [];
-			if (!a.length || !b.length || !(median(a) > 0)) {
+			// A ratio of memory above a blank browser says nothing.
+			if (!a.length || !b.length || !(median(a) > 0) || /MiB|%/.test(c.unit)) {
 				cells.push("-");
 				continue;
 			}

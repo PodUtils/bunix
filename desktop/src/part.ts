@@ -48,7 +48,8 @@ class Shown {
 		this.view.addEventListener("screen", (e) => this.#screen(!!(e as CustomEvent).detail), { signal });
 		// A new worker of the kernel: after a give-back of memory, or after sleep.
 		m.addEventListener("state", (e) => {
-			if ((e as CustomEvent<string>).detail === "running") return void this.#join().catch((e) => this.#failed(e));
+			// Before the desktop is up, run() joins and tells its faults.
+			if ((e as CustomEvent<string>).detail === "running") return void this.#join().catch((e) => this.#up && this.#failed(e));
 			this.#joined = null;
 			this.#worker++;
 			this.view.pause();
@@ -72,41 +73,74 @@ class Shown {
 		})(this.#worker);
 	}
 
-	/** Start the units, or find them running (a machine that came back from its file). */
+	/** Start the desktop. A new worker of the machine in the middle of it is no fault: then once more. */
 	async run(): Promise<void> {
+		for (;;) {
+			await this.#running();
+			const worker = this.#worker;
+			try {
+				if (await this.#start()) return;
+			} catch (e) {
+				if (this.#off.signal.aborted || worker === this.#worker) throw e;
+			}
+		}
+	}
+
+	/** Resolves when the machine runs, and rejects when it is off or the part ends. */
+	#running(): Promise<void> {
+		const m = this.#m, signal = this.#off.signal;
+		return new Promise((done, no) => {
+			const off = new AbortController(), look = () => {
+				if (m.state !== "running" && m.state !== "off" && !signal.aborted) return;
+				off.abort();
+				if (signal.aborted) no(signal.reason as Error);
+				else if (m.state === "off") no(new Error("the machine is off"));
+				else done();
+			};
+			m.addEventListener("state", look, { signal: off.signal });
+			signal.addEventListener("abort", look, { signal: off.signal });
+			look();
+		});
+	}
+
+	/** Start the units, or find them running (a machine that came back from its file). False: the picture went away again. */
+	async #start(): Promise<boolean> {
 		const { view, panel } = this, m = this.#m, signal = this.#off.signal, before = m.stats?.image?.netBytes ?? 0;
 		this.#up = false;
 		await this.#join();
 		signal.throwIfAborted();
 		const runs = (await m.exec({ file: SCRIPT, args: ["status"] })).exitCode === 0;
 		signal.throwIfAborted();
-		let count: ReturnType<typeof setInterval> | undefined;
-		try {
-			if (!runs) {
-				panel.steps("screen");
-				count = setInterval(() => panel.fetched(Math.round(((m.stats?.image?.netBytes ?? before) - before) / 1e6)), 500);
+		if (!runs) {
+			panel.steps("screen");
+			const count = setInterval(() => signal.aborted ? clearInterval(count) : panel.fetched(Math.round(((m.stats?.image?.netBytes ?? before) - before) / 1e6)), 500);
+			try {
 				const r = await m.exec({ file: SCRIPT, args: ["start"] });
 				if (r.exitCode !== 0) throw new Error(`${SCRIPT} start: exit ${r.exitCode}: ${r.stderr.trim().slice(-300)}`);
+			} finally {
+				clearInterval(count);
 			}
-			await this.#picture();
-			if (!runs) {
-				panel.steps("windows");
-				await quiet(view, QUIET_MS, signal);
-			}
-		} finally {
-			clearInterval(count);
+			signal.throwIfAborted();
 		}
-		signal.throwIfAborted();
+		await this.#picture();
+		if (!runs) {
+			panel.steps("windows");
+			await quiet(view, QUIET_MS, signal);
+			signal.throwIfAborted();
+		}
+		if (!view.live) return false;
 		this.#up = true;
 		panel.ready();
 		if (!this.#host.box.hidden && !panel.asks) view.box.focus();
+		return true;
 	}
 
 	/** Resolves when there is a picture. A change of the size later is not a start. */
 	#picture(): Promise<void> {
 		const { view } = this, signal = this.#off.signal;
 		return new Promise((done, no) => {
-			if (view.screen) return done();
+			if (signal.aborted) return no(signal.reason as Error);
+			if (view.live) return done();
 			if (view.refused) return no(new Error(words.otherVersion));
 			const off = new AbortController(), end = (then: () => void) => () => {
 				clearTimeout(timer);
@@ -142,6 +176,8 @@ class Shown {
 	}
 
 	close(): void {
+		// A start that fails late must not take the place of the next desktop.
+		if (this.#off.signal.aborted) return;
 		clearTimeout(this.#gone);
 		this.#off.abort(new Error("the desktop was closed"));
 		this.panel.close();

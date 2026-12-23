@@ -100,6 +100,7 @@ export class Panel {
 		});
 		view.addEventListener("file-refused", (e) => this.note(words.tooLarge((e as CustomEvent<string>).detail)));
 		view.addEventListener("not-copied", (e) => this.note((e as CustomEvent<string>).detail === "long" ? words.copyLong : words.copyOther));
+		view.addEventListener("input-lost", () => this.note(words.inputLost));
 		view.addEventListener("not-pasted", () => this.note(words.notPasted));
 		view.addEventListener("copied", (e) => {
 			this.#copied?.remove();

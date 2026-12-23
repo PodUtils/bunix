@@ -25,8 +25,11 @@ import { loadKernelModule } from "unkernel-sdk/core/load.ts";
 import { decide, DEFAULT_POLICY, type PolicyOptions } from "./policy.ts";
 import { asError, CodedError, type Fault } from "./codes.ts";
 import { PROTOCOL } from "./protocol.ts";
+import { documentView, type View } from "./view.ts";
 import type { FromVm, PageNote, Program, ToVm } from "./serve-vm.ts";
 import type { BootReport, FreezeReport, VmConfig, VmStats } from "./vm.ts";
+
+export { documentView, type View };
 
 export type State = "off" | "starting" | "running" | "freezing" | "frozen" | "parked" | "suspended";
 
@@ -61,24 +64,6 @@ export interface MachineOptions extends Omit<VmConfig, "module" | "codec"> {
 	everyMs?: number;
 }
 
-/** The eyes of the user on the machine. A page, a native window and a test each have their own. */
-export interface View {
-	readonly hidden: boolean;
-	/** Call `fn` after each change. The result ends that. */
-	onChange(fn: () => void): () => void;
-}
-
-export function documentView(): View {
-	if (typeof document === "undefined") return { hidden: false, onChange: () => () => {} };
-	return {
-		get hidden() { return document.visibilityState === "hidden"; },
-		onChange(fn) {
-			document.addEventListener("visibilitychange", fn);
-			return () => document.removeEventListener("visibilitychange", fn);
-		},
-	};
-}
-
 export interface Compaction {
 	at: number;
 	/** The guest's pause, from the freeze to the resumed guest's first answer. */
@@ -98,7 +83,7 @@ export interface MachineStats extends VmStats {
 	compactions: number;
 }
 
-/** Events: state (State), output (Uint8Array), stats (MachineStats), compaction (Compaction), log (string), note (from a hook of the worker), exit. */
+/** Events: state (State), output (Uint8Array), stats (MachineStats), compaction (Compaction), wake (WakeReason, a parked machine goes on by itself), log (string), note (from a hook of the worker), exit. */
 export class Machine extends EventTarget {
 	state: State = "off";
 	/** The last boot or resume. */
@@ -263,8 +248,8 @@ export class Machine extends EventTarget {
 			case "woke":
 				if (w !== this.#worker || this.state !== "parked") return;
 				this.#lastAt = Date.now();
-				this.#emit("log", `the machine goes on: ${m.why}`);
-				return this.#set("running");
+				this.#set("running");
+				return this.#emit("wake", m.why);
 			case "exit":
 				if (m.saved) return;
 				this.#emit("exit", m);

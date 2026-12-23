@@ -14,7 +14,10 @@
 // connections in a second. The relay also ends a connection whose guest reads
 // nothing for a minute or more in the middle of a download.
 
+import { Deadline } from "./deadline.ts";
+import { END, closeError, endOf, takesEnd } from "./forward-wire.ts";
 import { opening } from "./gate.ts";
+export { endOf } from "./forward-wire.ts";
 import { NetError, type Channel, type ChannelEvents, type Link, type LinkState, type Target, type Transport } from "./transport.ts";
 
 /**
@@ -24,21 +27,6 @@ import { NetError, type Channel, type ChannelEvents, type Link, type LinkState, 
  * relay of the release that inputs.lock.json pins.
  */
 export const CONTRACT = "2026-12-08-r8";
-
-/**
- * The end of one side, for a relay that takes `?end=frame` (podcrates,
- * docs/wire.md, section 2): it says hello in its first frame. A page reads
- * nothing after its own Close, so the Close cannot say it.
- */
-const END = '{"type":"end"}';
-function takesEnd(text: string): boolean {
-	try {
-		const hello = JSON.parse(text) as { type?: unknown; end?: unknown } | null;
-		return hello?.type === "hello" && hello.end === "frame";
-	} catch {
-		return false;
-	}
-}
 
 interface Pair {
 	readable: ReadableStream<ArrayBuffer | string>;
@@ -85,21 +73,6 @@ const PROBE = "example.com/443", PROBE_KEPT_MS = 2000;
 /** Whether this browser can use the road with a bounded memory. */
 export const canForward = (): boolean => "WebSocketStream" in globalThis;
 
-/**
- * What the Close of a relay says. The words are those of the contract of the
- * road ("Forward close codes"); no other module reads them.
- *
- * `ended`: the target ended, or nobody used the connection. `silent`: the
- * target ended and sent nothing. `lost`: the relay did not reach the target,
- * or lost it. `limit`: a cap of the relay.
- */
-type End = "ended" | "silent" | "lost" | "limit";
-export function endOf(code: number, reason: string): End {
-	if (code === 1011 && reason === "target closed before sending anything") return "silent";
-	if ((code === 1000 && reason === "target closed") || (code === 1001 && reason === "idle timeout")) return "ended";
-	return code === 1001 || code === 1009 || code === 1013 ? "limit" : "lost";
-}
-
 class Stream implements Channel {
 	readonly target: Target;
 	#late: ReturnType<typeof setTimeout> | undefined;
@@ -130,6 +103,8 @@ class Stream implements Channel {
 	/** A byte of the guest went to a relay, so the target can have it. */
 	#handed = false;
 	#linger: ReturnType<typeof setTimeout> | undefined;
+	// The relay normally closes at 180 s. A lost Close or a stuck writer still needs an end.
+	readonly #idle = new Deadline(240_000, () => this.fail(new NetError("ECONNRESET", "the relay stopped making progress", "relay-lost")));
 	over = false;
 
 	constructor(target: Target, room: number, events: ChannelEvents, gone: (stream: Stream) => void) {
@@ -151,6 +126,7 @@ class Stream implements Channel {
 		this.#spent = 0;
 		this.#since = Date.now();
 		this.#queued = false;
+		this.#idle.clear();
 		clearTimeout(this.#linger);
 		this.wait(last);
 	}
@@ -173,6 +149,7 @@ class Stream implements Channel {
 		const again = this.#socket !== null;
 		this.#takesEnd = this.#endSent = false;
 		this.#socket = socket;
+		this.#idle.touch();
 		this.#writer = pair.writable.getWriter();
 		this.#writer.closed.catch(() => {});
 		for (const bytes of this.#early.splice(0)) this.#write(bytes);
@@ -182,25 +159,33 @@ class Stream implements Channel {
 	}
 
 	async #read(reader: ReadableStreamDefaultReader<ArrayBuffer | string>, socket: SocketStream, missed: (again: boolean) => void): Promise<void> {
-		let lost: NetError | null = null, heard = false, closed = false;
-		// What came before the Close is in the page already: read it with no credit too, so that the end is seen.
-		const seen = () => {
+		let lost: NetError | null = null, heard = false, closed = false, first = true;
+		const seen = (error: NetError | null) => {
 			closed = true;
+			lost = error;
+			if (this.#socket !== socket || this.over) return;
+			if (heard || this.#handed) this.#lost = error ?? new NetError("ECONNRESET", "the target is gone", "relay-lost");
 			this.#more?.();
 		};
-		socket.closed.then(seen, () => {
-			seen();
+		socket.closed.then(({ closeCode = 1005, reason = "" }) => seen(closeError(closeCode, reason, this.#ended)), () => {
+			seen(new NetError("ECONNRESET", "the connection to the relay is lost", "relay-lost"));
 			// A read that waits must end too, whatever the readable side says.
 			reader.cancel().catch(() => {});
 		});
 		try {
 			while (!this.over) {
-				while (this.#room <= 0 && !this.over && !closed) await new Promise<void>((resolve) => { this.#more = resolve; });
+				// After Close, look ahead one frame to see an end at exactly zero credit.
+				while (!first && this.#room <= 0 && !this.over && (!closed || this.#held.length)) {
+					if (closed && this.#held.length && lost && this.#unsent) return this.fail(lost);
+					await new Promise<void>((resolve) => { this.#more = resolve; });
+				}
 				if (this.over) break;
 				const { value, done } = await reader.read();
 				if (done || this.over) break;
+				const hello = first && typeof value === "string" && takesEnd(value);
+				first = false;
 				if (typeof value === "string") {
-					if (!this.#takesEnd && takesEnd(value)) {
+					if (hello) {
 						this.#takesEnd = true;
 						if (this.#ended) this.#wait();
 					}
@@ -209,6 +194,7 @@ class Stream implements Channel {
 				// An empty frame keeps the way open, and carries nothing.
 				if (!value.byteLength) continue;
 				heard = true;
+				if (closed && lost) this.#lost = lost;
 				this.#held.push(new Uint8Array(value));
 				// Before the guest gets the bytes: it can send its last ones in answer to them.
 				this.#answers = true;
@@ -225,9 +211,7 @@ class Stream implements Channel {
 				missed(!this.#handed);
 				if (!this.#handed) return void (this.#writer = null);
 			}
-			// The target heard the end of the guest and did not close: nobody knows what it took.
-			if (this.#ended && closeCode === 1001 && reason === "idle timeout") lost = new NetError("ECONNRESET", "the target does not end its side", "relay-limit");
-			if (end !== "ended") lost = new NetError("ECONNRESET", `the relay ended the connection: ${closeCode} ${reason}`, end === "limit" ? "relay-limit" : "relay-lost");
+			lost = closeError(closeCode, reason, this.#ended);
 		} catch {
 			lost = new NetError("ECONNRESET", "the connection to the relay is lost", "relay-lost");
 		}
@@ -252,6 +236,7 @@ class Stream implements Channel {
 			if (now.length < bytes.length) this.#held[0] = bytes.subarray(now.length);
 			else this.#held.shift();
 			this.#room -= now.length;
+			this.#idle.touch();
 			this.#events.data(now);
 		}
 	}
@@ -267,6 +252,7 @@ class Stream implements Channel {
 			writer.write(part).then(() => {
 				this.#unsent -= part.length;
 				if (this.over || writer !== this.#writer) return;
+				this.#idle.touch();
 				this.#events.sent(part.length);
 				if (this.#ended) this.#wait();
 			}, () => {});
@@ -323,6 +309,7 @@ class Stream implements Channel {
 		this.#early = [];
 		clearTimeout(this.#linger);
 		clearTimeout(this.#late);
+		this.#idle.clear();
 		this.#more?.();
 		this.#gone(this);
 	}

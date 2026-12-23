@@ -79,6 +79,10 @@ export class Socket {
 			this.#out.enqueue(new Uint8Array(1000).fill(i).buffer);
 		}
 	}
+	/** Frames already at the browser when the relay closes. */
+	frame(data: ArrayBuffer | string): void { this.#out.enqueue(data); }
+	get queuedFrames(): number { return Math.max(0, -(this.#out.desiredSize ?? 0)); }
+
 	/** The link ends with no Close. `half`: the readable side does not say so. */
 	lose(half = false): void {
 		this.#lost(new Error("WebSocketError"));

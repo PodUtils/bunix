@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: 0BSD
+import assert from "node:assert/strict";
+import { afterEach, test } from "node:test";
+import { forward } from "../src/forward.ts";
+import { ticks } from "./memory.ts";
+import { reset, Socket } from "./relay-double.ts";
+
+afterEach(reset);
+const flush = async () => { for (let i = 0; i < 100; i++) await Promise.resolve(); };
+
+function open(credit: number) {
+	const way = forward({ hosts: () => ["relay.invalid"], token: async () => Socket.good, resolve: async () => ({ addresses: [], ttl: 1 }) });
+	const log: string[] = [];
+	let got = 0;
+	const channel = way.open({ proto: "tcp", host: "192.0.2.1", port: 22 }, credit, {
+		opened() { log.push("open"); }, data(bytes) { got += bytes.length; }, sent() {},
+		ended() { log.push("end"); }, closed(error) { log.push(error?.code ?? "close"); },
+	});
+	return { way, channel, log, get got() { return got; } };
+}
+
+test("a silent relay that holds the last write through a day of sleep gives one reset", async (t) => {
+	t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+	const n = open(1024);
+	t.after(() => n.way.close());
+	await flush();
+	t.mock.timers.tick(2);
+	await flush();
+	assert.deepEqual(n.log, ["open"]);
+	const socket = Socket.all[0]!;
+	socket.stuck = true;
+	n.channel.send(Uint8Array.of(1));
+	n.channel.end();
+	await flush();
+	t.mock.timers.tick(24 * 60 * 60 * 1000);
+	await flush();
+	assert.deepEqual(n.log, ["open", "ECONNRESET"]);
+	socket.go();
+	await flush();
+	assert.equal(Socket.all.length, 1);
+	assert.deepEqual(n.log, ["open", "ECONNRESET"]);
+});
+
+test("closing a download keeps queued frames behind receive credit", async (t) => {
+	const n = open(1);
+	t.after(() => n.way.close());
+	await ticks(20);
+	const socket = Socket.all[0]!;
+	for (let i = 0; i < 64; i++) socket.frame(new Uint8Array(4096).buffer);
+	socket.end(1000, "target closed");
+	await flush();
+	assert.equal(n.got, 1);
+	assert.ok(socket.queuedFrames >= 62, `${socket.queuedFrames} of 64 still queued`);
+	assert.deepEqual(n.log, ["open"]);
+	n.channel.credit(64 * 4096);
+	await flush();
+	assert.equal(n.got, 64 * 4096);
+	assert.deepEqual(n.log, ["open", "end", "close"]);
+});
+
+test("end-frame negotiation reads the first message at zero credit", async (t) => {
+	Socket.endFrame = true;
+	const n = open(0);
+	t.after(() => n.way.close());
+	n.channel.end();
+	await ticks(20);
+	assert.deepEqual(Socket.all[0]!.texts, ['{"type":"end"}']);
+});
+
+test("payload fixes the protocol even if a later message looks like a hello", async (t) => {
+	const n = open(1024);
+	t.after(() => n.way.close());
+	await ticks(20);
+	const socket = Socket.all[0]!;
+	socket.frame(Uint8Array.of(1).buffer);
+	socket.frame('{"type":"hello","end":"frame"}');
+	await flush();
+	n.channel.end();
+	await flush();
+	assert.equal(n.got, 1);
+	assert.deepEqual(socket.texts, []);
+});

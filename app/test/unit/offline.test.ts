@@ -4,9 +4,27 @@ import { test } from "node:test";
 import type { MachineStats } from "../../../mem/src/machine.ts";
 import { Content } from "../../src/content.ts";
 import { Offline } from "../../src/offline.ts";
+import { proofOf } from "../../src/proof.ts";
+import type { Host } from "../../src/host.ts";
+import type { Machine } from "../../../mem/src/machine.ts";
 import { asRoot, MemCaches, MemDir, release, settle, site, until } from "./fakes.ts";
 
 const stats = (offline: boolean, chunks: number, total: number, failed = 0) => ({ offline, image: { chunks, total, failed } }) as unknown as MachineStats;
+
+test("a guest gets time to answer after a network wait entirely between proof samples", async () => {
+	let tick = () => {}, stopped = 0;
+	const host = { every(_ms: number, fn: () => void) { tick = fn; return () => { stopped++; }; } } as unknown as Host;
+	const image = { stuckMs: 0, lastMiss: 0 };
+	const machine = { stats: { image } } as unknown as Machine;
+	const answer = Promise.withResolvers<string>(), proof = proofOf(host, machine, answer.promise);
+	for (let i = 0; i < 4; i++) tick();
+	// The network stopped and came back during the last minute of the trial.
+	image.lastMiss = 250_000;
+	tick();
+	answer.resolve("ready");
+	assert.equal(await proof, "ready");
+	assert.equal(stopped, 1);
+});
 
 test("the page says that Linux starts without internet only when each part is here, and gets what is missing", async () => {
 	const { release: r, files } = await release(), s = r.systems.test!, bad = new Set([`c/${s.runtime}/codec.wasm`, `c/${s.packs[0]}/a.wasm`]), good = site(files), log: string[] = [], pauses: number[] = [];

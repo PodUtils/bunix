@@ -277,6 +277,19 @@ test("a guest read with a non-integer offset leaves the output alone", async () 
 	} finally { im.close(); }
 });
 
+test("stats keep the last guest miss after recovery and a background download", async () => {
+	const s = site(""), im = await open(directory(), s);
+	s.bad = -1;
+	try {
+		await im.read(0, [new Uint8Array(1)]);
+		const last = im.lastMiss;
+		assert.ok(last > 0);
+		await im.fetchRange(8, 12, "low");
+		assert.equal(im.stuckMs, 0);
+		assert.equal(im.stats().lastMiss, last);
+	} finally { im.close(); }
+});
+
 test("a read outside the image is refused at once", async () => {
 	const s = site(""), im = await open(directory(), s), out = new Uint8Array(2).fill(9);
 	for (const at of [SIZE - 1, N * CHUNK, -1]) await assert.rejects(im.read(at, [out]), { code: "state" }, `${at}`);

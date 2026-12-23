@@ -67,6 +67,8 @@ export interface ImageStats {
 	failed: number;
 	/** The guest waits for the network, and nothing arrived for this time (ms). 0: it does not wait. */
 	stuckMs: number;
+	/** Worker clock at the last guest read that had to wait. Background requests do not change it. */
+	lastMiss: number;
 	bad: number;
 	/** Chunks that came with wrong bytes. */
 	refused: number;
@@ -198,7 +200,7 @@ export class CachedImage implements BlockBase {
 	}
 
 	stats(): ImageStats {
-		return { ...this.#n, failed: this.failed, stuckMs: this.stuckMs, chunks: this.store.count, total: this.store.chunks, bad: this.store.bad, ramBytes: this.ram.bytes, storeBytes: this.store.bytes };
+		return { ...this.#n, failed: this.failed, stuckMs: this.stuckMs, lastMiss: this.lastMiss, chunks: this.store.count, total: this.store.chunks, bad: this.store.bad, ramBytes: this.ram.bytes, storeBytes: this.store.bytes };
 	}
 
 	read(off: number, views: Uint8Array[]): void | Promise<void> {

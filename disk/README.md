@@ -310,7 +310,7 @@ writes the commands that remove them to `undo.sh` in its directory.
 | Command | What it does |
 |---|---|
 | `node --test test/*.test.ts` | unit tests, some seconds. `home.test.ts` stops a restore and a removal at each call, `stops.test.ts` stops two sessions one after the other, `order.test.ts` has work that overlaps |
-| `node test/sim.ts --cases 3000` | the simulator: random work, with a kill or a power cut at a random call, also during recovery; then the same with small changes of one block at the same time. It also compares each read during the work |
+| `node test/sim.ts --cases 3000` | the simulator: random work, with a kill or a power cut at a random call, also during recovery; then the same with small changes of one block at the same time (`small.ts`), and with up to 32 requests at the same time, exports and little space (`many.ts`). It also compares each read during the work |
 | `SEEDS=1000 node --test test/copy.test.ts` | more exports during writes, compared block by block |
 | `node test/plant.ts` | puts known faults into a copy of the sources; the tests must find each one. `test/plant-storage.ts` is the same for layers and saved files |
 | `node test/sim-opfs-disk.ts --names real` | the same model with the `OpfsDisk` of unkernel; `--crash both` is a kill, a start and then a power cut |

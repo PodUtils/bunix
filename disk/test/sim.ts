@@ -2,7 +2,8 @@
 // T0: random work on the model, with a power cut or a kill at a random call
 // of the host interface, also while the disk recovers. Each case has some
 // crashes one after the other on the same files. Then it does the same with
-// small changes of one block at the same time (small.ts).
+// small changes of one block at the same time (small.ts), and with many
+// requests at the same time (many.ts).
 //
 //   node disk/test/sim.ts [--cases N] [--first SEED] [--jobs N] [--seed SEED -v]
 import { fork } from "node:child_process";
@@ -11,6 +12,7 @@ import { parseArgs } from "node:util";
 import { SegDisk, type DiskOptions } from "../src/disk.ts";
 import { CKPT } from "../src/format.ts";
 import { BLOCK, History, changesIn, dataOf } from "./history.ts";
+import { manyCase } from "./many.ts";
 import { ModelDir, PowerCut } from "./model.ts";
 import { random } from "./random.ts";
 import { smallCase } from "./small.ts";
@@ -28,8 +30,9 @@ export interface CaseResult {
 	stalls: number;
 	/** Starts with one of the two checkpoints damaged. */
 	back?: number;
-	/** Crashes in the part with small changes. */
+	/** Crashes in the part with small changes, and in the one with many requests. */
 	small?: number;
+	many?: number;
 }
 
 /** One case: the result depends only on the seed. */
@@ -183,12 +186,12 @@ export async function simCase(seed: number, say: (m: string) => void = () => {})
 	return out;
 }
 
-/** The case of simCase(), and the one of small.ts. */
-async function bothCases(seed: number, say?: (m: string) => void): Promise<CaseResult> {
+/** The case of simCase(), and those of small.ts and many.ts. */
+async function allCases(seed: number, say?: (m: string) => void): Promise<CaseResult> {
 	const out = await simCase(seed, say);
 	if (out.error) return out;
-	const { error, crashes } = await smallCase(seed);
-	return { ...out, error, small: crashes };
+	const small = await smallCase(seed), many = small.error ? small : await manyCase(seed);
+	return { ...out, error: small.error ?? many.error, small: small.crashes, many: many.crashes };
 }
 
 /** Run seeds first .. first + count - 1 in `jobs` processes; the result is the exit code. */
@@ -235,8 +238,8 @@ if (import.meta.main) {
 		cases: { type: "string", default: "20000" }, first: { type: "string", default: "1" }, jobs: { type: "string", default: String(availableParallelism()) },
 		seed: { type: "string" }, verbose: { type: "boolean", short: "v" }, worker: { type: "boolean" },
 	} });
-	if (v.worker) serveCases(bothCases);
-	else if (v.seed) console.log(await bothCases(Number(v.seed), v.verbose ? console.log : undefined));
+	if (v.worker) serveCases(allCases);
+	else if (v.seed) console.log(await allCases(Number(v.seed), v.verbose ? console.log : undefined));
 	else {
 		const t = performance.now(), { total, errors } = await runMany(import.meta.filename, [], Number(v.first), Number(v.cases), Number(v.jobs));
 		for (const e of errors.slice(0, 5)) console.log(e);

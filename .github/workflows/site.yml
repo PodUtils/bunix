@@ -4,7 +4,8 @@ name: site
 
 on:
   push:
-    branches: [main]
+    # `next` is the next version. The same commit goes to main when all is green.
+    branches: [main, next]
     paths: ["app/**", "disk/**", "mem/**", "net/**", "sdk/**", "scripts/**", "inputs.lock.json", "package-lock.json", ".github/workflows/site.yml"]
   pull_request:
   workflow_dispatch:

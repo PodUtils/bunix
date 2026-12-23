@@ -26,6 +26,7 @@ import { Group, cleanUp, dropCache, keepAway, lockFile, stopDead, watch } from "
 import { selfTimes } from "./profile.mjs";
 import { collect, pairs, report } from "./report.mjs";
 import { WORK, session } from "./run.mjs";
+import { add } from "./score.mjs";
 import { main as series } from "./series.mjs";
 import { Fake } from "./targets/fake.mjs";
 
@@ -155,14 +156,10 @@ async function unit() {
 		});
 		await test("a series joins its rounds, turns the order round, and goes on after a round that was cut off", async () => {
 			const dir = join(out, "series");
-			const quiet = async (...args) => {
+			const quiet = (...args) => {
 				const { log } = console;
 				console.log = () => {};
-				try {
-					return await series(["compare", ...args, "--lock", join(out, "lock2")]);
-				} finally {
-					console.log = log;
-				}
+				return series(["compare", ...args, "--lock", join(out, "lock2")]).finally(() => (console.log = log));
 			};
 			assert.equal(await quiet("--targets", "fake-x,fake-y", "--checks", "fake", "--profile", "P0", "--rounds", "2", "--out", dir), 0);
 			assert.match(readFileSync(join(dir, "report.md"), "utf8"), /2 of 2 rounds. \*\*No verdict: that needs 6 rounds/);
@@ -192,6 +189,16 @@ async function unit() {
 			assert.equal(await quiet("--rounds", "7", "--resume", dir).finally(() => (console.error = error)), 1);
 			assert.match(said, /another build than before/);
 			assert.match(readFileSync(join(dir, "report.md"), "utf8"), /6 of 7 rounds; 2 rounds were cut off/);
+		});
+		await test("the scoreboard names what got worse, for each system apart, and a lost file always", () => {
+			const file = join(out, "SCORE.md");
+			const score = (build, more = {}, system = "Edge, Windows") => ({ date: "2026-01-01 00:00", build, system, rounds: 3, values: { first: 18, firstMb: 40, later: 6, wentOn: "3/6", restMib: 400, keyMs: 20, loop: 8, python: 1, write: 0.1, kept: "6/6", failed: 0, ...more } });
+			assert.deepEqual(add(score("a"), file), []);
+			assert.deepEqual(add(score("b", { first: 19.7, later: 3 }), file), []);
+			assert.deepEqual(add(score("c", { first: 25 }, "Chromium, Linux"), file), []);
+			assert.deepEqual(add(score("d", { first: 21.8, wentOn: "2/6" }), file).map((w) => w.split(":")[0]), ["first visit", "later visit", "later visits that went on"]);
+			assert.deepEqual(add(score("e", { first: 21, kept: "5/6", failed: 1 }), file), ["files kept: 5/6", "failed units: 1"]);
+			assert.equal(readFileSync(file, "utf8").split("\n").filter((l) => /^\| 2026/.test(l)).length, 5);
 		});
 		await test("a stub, an unknown check and a double name are refused", async () => {
 			await assert.rejects(go("fake-x", { checks: "durability" }), /is a stub/);

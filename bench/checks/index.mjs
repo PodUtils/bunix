@@ -8,10 +8,12 @@
 //
 // The sizes are fixed. A size change makes old results useless, so change the
 // name of the check with it.
+import { now } from "../lib/host.mjs";
 import { files, sqlite } from "./disk.mjs";
 import { fake } from "./fake.mjs";
 import { idle, memoryPrompt, memoryUsed, release } from "./resources.mjs";
 import { STUBS } from "./stubs.mjs";
+import { unseen } from "./unseen.mjs";
 import { work } from "./work.mjs";
 
 const B = "/root/bench";
@@ -26,6 +28,17 @@ async function python(c) {
 	await c.timed("python-first", cmd, known);
 	await c.exec(cmd);
 	await c.timed("python-later", cmd, known);
+}
+
+/**
+ * From the start of the visit until a person has the answer of a first real
+ * command, given at once at the prompt. The browser is there already. A build
+ * that starts fast, but loads or compiles more behind the prompt, pays here.
+ */
+async function firstJob(c, start) {
+	const r = await c.exec("python3 -c 'import json, random; print(json.dumps(sorted(x * x % 97 for x in range(97))[:5]))'");
+	const value = now() - start;
+	await c.record("first-job", { unit: "ms", value, job: r.ms, failed: r.stdout === "[0, 1, 1, 2, 2]\n" ? undefined : `false output: ${r.stdout.slice(0, 200)}` });
 }
 
 /** The cost of one operation. The start cost of the program is subtracted. */
@@ -97,10 +110,12 @@ export const CHECKS = {
 	shell: { title: "programs of the distribution", run: shell, reference: true },
 	sqlite: { title: "SQLite", run: sqlite, reference: true },
 	files: { title: "file I/O", run: files, reference: true },
-	used: { title: "memory after the other checks", run: memoryUsed, browserOnly: true },
 	release: { title: "memory that comes back", run: release, browserOnly: true, ownBoot: true },
 	cc: { title: "C builds (podvm); long, needs alpinecc", run: cc, reference: true, optional: true },
 	work: { title: "jobs at a terminal; long, needs debianwork", run: work, reference: true, optional: true },
+	unseen: { title: "jobs that no pack was made from; needs debianwork", run: unseen, optional: true },
+	used: { title: "memory after the other checks", run: memoryUsed, browserOnly: true },
+	firstjob: { title: "start and a first real command", run: firstJob, browserOnly: true, ownBoot: true },
 	fake: { title: "self-test", run: fake, reference: true, hidden: true },
 	...STUBS,
 };

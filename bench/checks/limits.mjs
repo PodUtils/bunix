@@ -22,3 +22,11 @@ export const LIMITS = {
 };
 
 export const verdict = (job, value) => (value <= LIMITS[job].good ? "good" : value <= LIMITS[job].usable ? "usable" : "too slow");
+
+/** The set "unseen" (checks/unseen.mjs) compares two builds, so it has no limits. */
+export const UNSEEN = {
+	c: { title: "C: configure-free make and test of a library" },
+	python: { title: "python3: graph, text and numbers" },
+	git: { title: "git: new repository, 40 commits, blame, gc" },
+	node: { title: "node: parse, sort, hash, regular expressions" },
+};

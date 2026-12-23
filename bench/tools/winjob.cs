@@ -2,17 +2,25 @@
 // The Windows helper of lib/windows.mjs. The C# compiler of .NET Framework 4,
 // which each Windows has, builds it (tools/setup-windows.sh). Two modes:
 //
-//   winjob run PIPE MASK COMMIT -- COMMAND LINE
+//   winjob run PIPE MASK COMMIT RATE -- COMMAND LINE
 //       Start the command in a new job object. MASK: the CPUs, as a hexadecimal
 //       mask, 0 for all. COMMIT: the limit of committed memory in bytes, 0 for
-//       none. The command gets the standard handles of this program. The named
+//       none. RATE: the hard limit of CPU time, in 1/10000 of all CPUs of the
+//       host, 0 for none. The command gets the standard handles of this program. The named
 //       pipe PIPE takes one command for each line and gives one line back:
 //         cpu        CPU time of all processes of the job in us, ended ones too
 //         usage      JSON: memory of each process, peak, CPU time
+//         limits     JSON: the limits that Windows says the job has
 //         stop MS    wait up to MS for the end of all processes, then end them;
 //                    gives the number of processes that stayed
 //       When the pipe closes, or when this program ends in any way, Windows ends
 //       all processes of the job. So a harness that dies leaves nothing.
+//
+//   winjob slow MASK PERCENT
+//       Take the first PERCENT of each 8 ms of all CPUs in MASK at the same
+//       time, with a high priority. So a program there sees slower CPUs, and a
+//       thread cannot escape to the other CPU. It ends when its standard input
+//       ends.
 //
 //   winjob meter
 //       Commands on standard input:
@@ -45,6 +53,8 @@ static class WinJob {
 		public UIntPtr ProcessMemory, JobMemory, PeakProcessMemory, PeakJobMemory;
 	}
 	[StructLayout(LayoutKind.Sequential)]
+	struct CpuRate { public uint Flags, Rate; }
+	[StructLayout(LayoutKind.Sequential)]
 	struct Accounting {
 		public long User, Kernel, PeriodUser, PeriodKernel;
 		public uint PageFaults, Total, Active, Terminated;
@@ -72,6 +82,10 @@ static class WinJob {
 	const string K = "kernel32.dll", N = "ntdll.dll";
 	[DllImport(K, SetLastError = true, CharSet = CharSet.Unicode)] static extern IntPtr CreateJobObjectW(IntPtr security, string name);
 	[DllImport(K, SetLastError = true)] static extern bool SetInformationJobObject(IntPtr job, int kind, ref ExtendedLimits info, int size);
+	[DllImport(K, SetLastError = true)] static extern bool SetInformationJobObject(IntPtr job, int kind, ref CpuRate info, int size);
+	[DllImport(K, SetLastError = true)] static extern IntPtr CreateWaitableTimerExW(IntPtr security, IntPtr name, uint flags, uint access);
+	[DllImport(K, SetLastError = true)] static extern bool SetWaitableTimer(IntPtr timer, ref long due, int period, IntPtr routine, IntPtr arg, bool resume);
+	[DllImport(K)] static extern uint WaitForSingleObject(IntPtr handle, uint ms);
 	[DllImport(K, SetLastError = true)] static extern bool QueryInformationJobObject(IntPtr job, int kind, IntPtr info, int size, IntPtr got);
 	[DllImport(K, SetLastError = true)] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
 	[DllImport(K, SetLastError = true)] static extern bool TerminateJobObject(IntPtr job, uint code);
@@ -176,6 +190,12 @@ static class WinJob {
 			priv, commit, full, n, CpuUs(), limits.PeakJobMemory.ToUInt64(), s.CommitTotal.ToUInt64() * page, s.PhysicalAvailable.ToUInt64() * page, list);
 	}
 
+	static string Limits(bool rate) {
+		var l = Query<ExtendedLimits>(9);
+		var r = rate ? Query<CpuRate>(15) : new CpuRate();
+		return string.Format("{{\"flags\":{0},\"affinity\":{1},\"commitMax\":{2},\"cpuRate\":{3},\"cpuRateFlags\":{4}}}", l.Basic.Flags, l.Basic.Affinity.ToUInt64(), l.JobMemory.ToUInt64(), r.Rate, r.Flags);
+	}
+
 	static uint Stop(int ms) {
 		var t = Stopwatch.StartNew();
 		while (Active() > 0 && t.ElapsedMilliseconds < ms) Thread.Sleep(20);
@@ -185,7 +205,7 @@ static class WinJob {
 		return left;
 	}
 
-	static int Run(string pipeName, string mask, string commit) {
+	static int Run(string pipeName, string mask, string commit, string rate) {
 		var limits = new ExtendedLimits();
 		limits.Basic.Flags = 0x2000; // end the processes when the last handle closes
 		ulong cpus = Convert.ToUInt64(mask, 16), bytes = ulong.Parse(commit);
@@ -194,6 +214,11 @@ static class WinJob {
 		job = CreateJobObjectW(IntPtr.Zero, null);
 		Check(job != IntPtr.Zero, "CreateJobObject");
 		Check(SetInformationJobObject(job, 9, ref limits, Marshal.SizeOf(typeof(ExtendedLimits))), "SetInformationJobObject");
+
+		var cpu = new CpuRate();
+		cpu.Flags = 1 | 4; // on, hard limit
+		cpu.Rate = uint.Parse(rate);
+		if (cpu.Rate != 0) Check(SetInformationJobObject(job, 15, ref cpu, 8), "the limit of CPU time");
 
 		var pipe = new NamedPipeServerStream(pipeName, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
 		// The raw command line after " -- ", so no argument is quoted again.
@@ -223,6 +248,7 @@ static class WinJob {
 				var w = s.Split(' ');
 				if (w[0] == "cpu") output.WriteLine(CpuUs());
 				else if (w[0] == "usage") output.WriteLine(Usage());
+				else if (w[0] == "limits") output.WriteLine(Limits(cpu.Rate != 0));
 				else if (w[0] == "stop") {
 					uint left = Stop(int.Parse(w[1])), code;
 					GetExitCodeProcess(pi.Process, out code);
@@ -243,6 +269,35 @@ static class WinJob {
 		for (int i = 0; i < 4000000; i++) { x ^= x << 13; x ^= x >> 7; x ^= x << 17; }
 		us = t.Elapsed.TotalMilliseconds * 1000;
 		return x;
+	}
+
+	static int Slow(string mask, int percent) {
+		ulong cpus = Convert.ToUInt64(mask, 16);
+		long whole = Stopwatch.Frequency * 8 / 1000, busy = whole * percent / 100;
+		long early = Stopwatch.Frequency / 2500; // the timer is about 0.4 ms late
+		Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.High;
+		for (int c = 0; c < 64; c++) {
+			if ((cpus >> c & 1) == 0) continue;
+			var one = new UIntPtr(1UL << c);
+			var t = new Thread(() => {
+				Thread.BeginThreadAffinity();
+				SetThreadAffinityMask(GetCurrentThread(), one);
+				// 2: a timer with a high resolution, Windows 10 1803 and later.
+				IntPtr timer = CreateWaitableTimerExW(IntPtr.Zero, IntPtr.Zero, 2, 0x1F0003);
+				for (;;) {
+					long at;
+					while ((at = Stopwatch.GetTimestamp() % whole) < busy || at > whole - early) { }
+					long due = -((whole - early - at) * 10000000 / Stopwatch.Frequency);
+					if (!SetWaitableTimer(timer, ref due, 0, IntPtr.Zero, IntPtr.Zero, false)) Environment.Exit(1);
+					WaitForSingleObject(timer, 100);
+				}
+			});
+			t.IsBackground = true;
+			t.Priority = ThreadPriority.Highest;
+			t.Start();
+		}
+		while (Console.In.ReadLine() != null) { }
+		return 0;
 	}
 
 	static int Meter() {
@@ -274,8 +329,9 @@ static class WinJob {
 	static int Main(string[] a) {
 		try {
 			if (a.Length == 1 && a[0] == "meter") return Meter();
-			if (a.Length > 5 && a[0] == "run" && a[4] == "--") return Run(a[1], a[2], a[3]);
-			Console.Error.WriteLine("usage: winjob run PIPE MASK COMMIT -- COMMAND | winjob meter");
+			if (a.Length == 3 && a[0] == "slow") return Slow(a[1], int.Parse(a[2]));
+			if (a.Length > 6 && a[0] == "run" && a[5] == "--") return Run(a[1], a[2], a[3], a[4]);
+			Console.Error.WriteLine("usage: winjob run PIPE MASK COMMIT RATE -- COMMAND | winjob slow MASK PERCENT | winjob meter");
 			return 64;
 		} catch (Exception e) {
 			Console.Error.WriteLine("winjob: " + e.Message);

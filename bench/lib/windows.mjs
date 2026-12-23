@@ -123,16 +123,24 @@ export async function cleanUp() {
 const BYTES = { M: 2 ** 20, G: 2 ** 30 };
 
 export class Group {
-	/** memoryMax limits the commit. Windows cannot limit the RAM of a job. */
+	/**
+	 * commitMax limits the private commit of the job: an allocation above it
+	 * fails. Windows cannot limit the RAM of a job. cpuRate is the hard limit of
+	 * the job for its CPU time, in CPUs. slow is the part of each CPU of the
+	 * list that a helper with a high priority takes away.
+	 */
 	constructor(profile) {
 		this.mask = maskOf(profile.cpus);
+		this.rate = profile.cpuRate ? Math.round((profile.cpuRate / osCpus().length) * 10_000) : 0;
+		this.slow = profile.slow;
+		if (this.slow && !profile.cpus) throw new Error("slow needs a list of CPUs");
 		this.commit = profile.commitMax ? parseInt(profile.commitMax) * BYTES[profile.commitMax.at(-1)] : 0;
 		if (profile.memoryMax || profile.slowDisk) throw new Error("this profile needs Linux: Windows has no limit of the RAM of a job and no slow disk");
 	}
 
 	async start(command, { env = {}, stdio = ["ignore", "pipe", "pipe"] } = {}) {
 		const pipe = `${UNIT}-${++serial}`;
-		this.child = spawn(HELPER(), ["run", pipe, this.mask, String(this.commit), "--", ...command], { stdio, windowsHide: true, env: { ...process.env, ...env } });
+		this.child = spawn(HELPER(), ["run", pipe, this.mask, String(this.commit), String(this.rate), "--", ...command], { stdio, windowsHide: true, env: { ...process.env, ...env } });
 		this.exited = new Promise((done) => this.child.once("exit", (code, signal) => done({ code, signal })));
 		for (let i = 0; ; i++) {
 			const socket = await new Promise((ok) => {
@@ -147,11 +155,12 @@ export class Group {
 			await sleep(20);
 		}
 		groups.add(this);
+		if (this.slow) this.brake = spawn(HELPER(), ["slow", this.mask, String(Math.round(this.slow * 100))], { stdio: ["pipe", "ignore", "inherit"], windowsHide: true });
 		return this;
 	}
 
 	cpuUs = async () => Number(await this.ask("cpu"));
-	limits = async () => null;
+	limits = async () => JSON.parse(await this.ask("limits"));
 
 	async usage() {
 		const u = JSON.parse(await this.ask("usage"));
@@ -164,6 +173,7 @@ export class Group {
 		groups.delete(this);
 		const left = await this.ask(`stop ${graceMs}`).then(Number, () => 0);
 		await this.exited;
+		this.brake?.stdin.end(); // it ends when its input ends, also when this program dies
 		return left;
 	}
 }

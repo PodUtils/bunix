@@ -14,6 +14,13 @@
 //                  Open the page again, with a cold file cache
 //   third visit    the browser was closed one second after a write
 //
+//   node site.mjs --returns 20 [--offline] [--quiet 40]
+//
+// One first visit, then 20 later ones, each with a new process of the browser
+// and a cold file cache, with or without a network. The value is the time from
+// the page load to an answered command. The table splits it: the page until the
+// machine starts, the kernel, systemd, and the rest until the prompt.
+//
 // The times are of the clock of this host, from the mouse event to the frame
 // that shows the answer. The browser is headless.
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -30,7 +37,7 @@ import { cleanUp, dropCache, keepAway, lockFile, programVersion, remove, watch }
 const PROMPT = "/[$#] ?$/";
 /** The text of the terminal, without empty lines at its end. */
 const SCREEN = '(document.querySelector("#term .xterm-rows")?.innerText ?? "").replace(/\\u00a0/g, " ").trimEnd()';
-const QUIET_MS = 40_000;
+let QUIET_MS = 40_000;
 
 /**
  * The page tells its parts with events what it does. This copy of the events
@@ -127,7 +134,7 @@ async function visit({ env, dataDir, url, line: options, first, work }) {
 		if (first) {
 			mark("button", await until(page, 'document.body.dataset.view === "front" && document.querySelector("#start").getClientRects().length', "the start button", 120_000));
 			await sleep(500);
-			r.bytesBeforeClick = r.bytes.button;
+			r.bytesBeforeClick = { site: site(), all: all() };
 			t0 = await click(page, "#start");
 		}
 		mark("prompt", await until(page, `document.body.dataset.view === "machine" && ${PROMPT}.test(${SCREEN})`, "the prompt", 600_000));
@@ -167,7 +174,8 @@ async function loaded(line, host, t0) {
 	return { allMs: null, allBytes: line.hosts.get(host)?.down };
 }
 
-async function round(env, url, options, number) {
+/** The visits go to the list as they end, so a fault of a later one keeps the earlier ones. */
+async function round(env, url, options, number, visits) {
 	const dataDir = join(env.runDir, "site");
 	await remove(dataDir);
 	const one = (first, work) => visit({ env, dataDir, url, line: options, first, work });
@@ -177,7 +185,6 @@ async function round(env, url, options, number) {
 		how: (await command(page, "echo V${KEEP}V")).output.includes("VmemoryV") ? "went on" : "booted",
 		fileKept: (await command(page, "cat ~/note")).output.trim() === file,
 	});
-	const visits = [];
 	visits.push(await one(true, async ({ page, line, host, t0 }) => {
 		await command(page, `KEEP=memory; echo ${kept[0]} >~/note; sync`);
 		const all = await loaded(line, host, t0);
@@ -194,36 +201,85 @@ async function round(env, url, options, number) {
 	await dropCache(dataDir);
 	visits.push(await one(false, ({ page }) => again(page, kept[1])));
 	await remove(dataDir);
-	return visits;
+}
+
+/** One first visit, then n later visits of the same profile. */
+async function returns(env, url, { n, offline }, visits) {
+	const dataDir = join(env.runDir, "site");
+	await remove(dataDir);
+	const one = (first, work, line = {}) => visit({ env, dataDir, url, line, first, work });
+	visits.push(await one(true, async ({ page, line, host, t0 }) => {
+		await command(page, "KEEP=memory; echo kept >~/note; sync");
+		const all = await loaded(line, host, t0);
+		await sleep(QUIET_MS);
+		return all;
+	}));
+	for (let i = 0; i < n; i++) {
+		await dropCache(dataDir);
+		visits.push(await one(false, async ({ page }) => {
+			const how = (await command(page, "echo V${KEEP}V")).output.includes("VmemoryV") ? "went on" : "booted";
+			const fileKept = (await command(page, "cat ~/note")).output.trim() === "kept";
+			// The guest tells how its own boot divides: kernel, systemd.
+			const text = (await command(page, "systemd-analyze time | head -n 1")).output;
+			const part = (name) => {
+				const m = new RegExp(`(?:(\\d+)min )?([\\d.]+)(ms|s) \\(${name}\\)`).exec(text.replaceAll("\n", " "));
+				return m ? Number(m[1] ?? 0) * 60_000 + Number(m[2]) * (m[3] === "s" ? 1000 : 1) : null;
+			};
+			if (how === "booted") await command(page, "KEEP=memory");
+			await sleep(QUIET_MS);
+			return { how, fileKept, guest: { text, kernel: part("kernel"), userspace: part("userspace") } };
+		}, { offline }));
+	}
+	await remove(dataDir);
+}
+
+function returnsReport({ url, site, visits, error, offline }) {
+	const later = visits.slice(1);
+	const readyAt = (v) => Number(/^(\d+) ready: /m.exec(v.log.join("\n"))?.[1] ?? NaN);
+	let md = `## ${url}, build ${site?.build}: ${later.length} later visits${offline ? " without a network" : ""}\n\n| | visits | page load to answer, s | page until the machine starts, s | kernel, s | systemd, s | prompt after the machine started, s |\n| --- | --- | --- | --- | --- | --- | --- |\n`;
+	for (const how of ["went on", "booted"]) {
+		const v = later.filter((x) => x.how === how);
+		const c = (f) => cell(v.map(f).filter(Number.isFinite), s);
+		md += `| ${how === "booted" ? "booted" : "went on from the saved memory"} | ${v.length} | ${c((x) => x.marks.answer)} | ${c(readyAt)} | ${how === "booted" ? c((x) => x.guest.kernel ?? NaN) : "-"} | ${how === "booted" ? c((x) => x.guest.userspace ?? NaN) : "-"} | ${c((x) => x.marks.prompt - readyAt(x))} |\n`;
+	}
+	md += `\nFile kept: ${later.filter((v) => v.fileKept).length} of ${later.length}.${error ? ` ERROR: ${error}` : ""}\n`;
+	for (const l of new Set(later.flatMap((v) => v.log).filter((x) => / ready: /.test(x)).map((x) => x.replace(/^\d+ ready: /, "").replace(/, \d+ ms$/, "").replace(/generation \d+, not \d+/, "another generation")))) md += `* ${l}\n`;
+	return md;
 }
 
 const s = (ms) => (ms / 1000).toFixed(ms < 9950 ? 2 : 1);
 const mb = (b) => (b / 1e6).toFixed(1);
 const cell = (values, f) => (values.length ? `${f(median(values))} [${f(quantile(values, 0.25))}, ${f(quantile(values, 0.75))}] ${values.length}` : "-");
 
-export function siteReport(records) {
+/** One table for each build of the site. */
+export function siteReport(all) {
+	const builds = [...new Set(all.map((r) => r.site?.build))];
+	return builds.map((b) => buildReport(all.filter((r) => r.site?.build === b))).join("\n");
+}
+
+function buildReport(records) {
 	const lines = [...new Set(records.map((r) => r.name))];
 	const [r0] = records;
-	let md = `## ${r0.url}, build ${r0.site?.build}, ${r0.chrome}\n\n${r0.host.cpu}, ${r0.host.os} ${r0.host.kernel}, profile ${r0.profile}. Median [quartiles] n. Bytes are on the line, with TLS and compression.\n\n| | ${lines.join(" | ")} |\n| --- |${" --- |".repeat(lines.length)}\n`;
+	let md = `## ${r0.url}, build ${r0.site?.build}, ${r0.chrome}\n\n${r0.host.cpu}, ${r0.host.os} ${r0.host.kernel}, profile ${r0.profile}. Median [quartiles] n. Bytes are on the line, with TLS and compression. The delay of the line is added to the real way to the site: ${cell(records.flatMap((r) => r.visits ?? []).flatMap((v) => v.hosts?.[new URL(r0.url).hostname]?.realMs ?? []), (v) => v.toFixed(1))} ms for a connection.\n\n| | ${lines.join(" | ")} |\n| --- |${" --- |".repeat(lines.length)}\n`;
 	const row = (title, get, f) => {
-		md += `| ${title} | ${lines.map((l) => cell(records.filter((r) => r.name === l && !r.error).map(get).filter(Number.isFinite), f)).join(" | ")} |\n`;
+		md += `| ${title} | ${lines.map((l) => cell(records.filter((r) => r.name === l).map((r) => get(r)).filter(Number.isFinite), f)).join(" | ")} |\n`;
 	};
-	const visit = (i) => (r) => r.visits[i];
+	const visit = (i) => (r) => r.visits?.[i];
 	const [a, b, c] = [0, 1, 2].map(visit);
-	row("first: page opened to button, s", (r) => a(r).marks.button, s);
-	row("**first: click to prompt, s**", (r) => a(r).marks.prompt, s);
-	row("**first: click to answered command, s**", (r) => a(r).marks.answer, s);
-	row("bytes of the site before the click, MB", (r) => a(r).bytesBeforeClick.site, mb);
-	row("**bytes of the site at the answer, MB**", (r) => a(r).bytes.answer.site, mb);
-	row("bytes of the site when all is here, MB", (r) => a(r).allBytes, mb);
-	row("click until all is here, s", (r) => a(r).allMs, s);
-	row("memory at the answer, MiB", (r) => a(r).usage.footprint / 1.048576, mb);
+	row("first: page opened to button, s", (r) => a(r)?.marks.button, s);
+	row("**first: click to prompt, s**", (r) => a(r)?.marks.prompt, s);
+	row("**first: click to answered command, s**", (r) => a(r)?.marks.answer, s);
+	row("bytes of the site before the click, MB", (r) => a(r)?.bytesBeforeClick?.site, mb);
+	row("**bytes of the site at the answer, MB**", (r) => a(r)?.bytes.answer.site, mb);
+	row("bytes of the site when all is here, MB", (r) => a(r)?.allBytes, mb);
+	row("click until all is here, s", (r) => a(r)?.allMs, s);
+	row("memory at the answer, MiB", (r) => (a(r)?.usage.footprint ?? NaN) / 1.048576, mb);
 	for (const [title, v] of [["second, after a quiet time", b], ["third, closed 1 s after a write", c]]) {
-		row(`**${title}: page opened to answered command, s**`, (r) => v(r).marks.answer, s);
-		row(`${title}: to prompt, s`, (r) => v(r).marks.prompt, s);
-		row(`${title}: bytes of the site, MB`, (r) => v(r).bytes.answer.site, mb);
+		row(`**${title}: page opened to answered command, s**`, (r) => v(r)?.marks.answer, s);
+		row(`${title}: to prompt, s`, (r) => v(r)?.marks.prompt, s);
+		row(`${title}: bytes of the site, MB`, (r) => v(r)?.bytes.answer.site, mb);
 		md += `| ${title}: went on / booted / file kept | ${lines.map((l) => {
-			const good = records.filter((r) => r.name === l && !r.error).map(v);
+			const good = records.filter((r) => r.name === l).map(v).filter(Boolean);
 			return `${good.filter((x) => x.how === "went on").length} / ${good.filter((x) => x.how === "booted").length} / ${good.filter((x) => x.fileKept).length} of ${good.length}`;
 		}).join(" | ")} |\n`;
 	}
@@ -243,7 +299,9 @@ async function main() {
 	const { values: o, positionals } = parseArgs({ allowPositionals: true, options: {
 		url: { type: "string", default: "https://bunix.ajam.dev/" }, rounds: { type: "string", default: "5" }, lines: { type: "string", default: "0/0,20/40" },
 		profile: { type: "string", default: "L4" }, chrome: { type: "string" }, lock: { type: "string" },
+		returns: { type: "string" }, offline: { type: "boolean" }, quiet: { type: "string", default: "40" },
 	} });
+	QUIET_MS = Number(o.quiet) * 1000;
 	if (positionals[0] === "report") {
 		console.log(siteReport(positionals.slice(1).flatMap((d) => readdirSync(d).filter((f) => /^\d+\.json$/.test(f)).map((f) => JSON.parse(readFileSync(join(d, f), "utf8"))))));
 		return 0;
@@ -258,6 +316,24 @@ async function main() {
 	const env = { chrome, profile, out, runDir: join(work, "run") };
 	const common = { schema: 1, session: started, url: o.url, profile: o.profile, host: hostInfo(), chrome: await programVersion(chrome) };
 	if (profile.cpus) await keepAway(profile.cpus);
+	if (o.returns) {
+		const lock = await lockFile(o.lock ?? process.env.BENCH_LOCK ?? join(work, "bench.lock"));
+		const record = { ...common, offline: Boolean(o.offline), quietMs: QUIET_MS, visits: [] };
+		try {
+			record.site = await (await fetch(new URL("site.json", o.url))).json();
+			await returns(env, o.url, { n: Number(o.returns), offline: Boolean(o.offline) }, record.visits);
+		} catch (e) {
+			record.error = e.message;
+		} finally {
+			await lock.release();
+			await cleanUp();
+		}
+		writeFileSync(join(out, "returns.json"), `${JSON.stringify(record, null, 1)}\n`);
+		const md = returnsReport(record);
+		writeFileSync(join(out, "report.md"), md);
+		console.log(`${md}\nresults: ${out}`);
+		return record.error ? 2 : 0;
+	}
 	const lines = o.lines.split(",").map((l) => l.split("/").map(Number)).map(([mbit, rttMs]) => ({ name: mbit ? `${mbit} Mbit/s, ${rttMs} ms` : "no limit", mbit, rttMs }));
 	const records = [];
 	for (let i = 0; i < Number(o.rounds); i++)
@@ -267,7 +343,8 @@ async function main() {
 			try {
 				// The build can change between two rounds: each record names it.
 				record.site = await (await fetch(new URL("site.json", o.url))).json();
-				record.visits = await round(env, o.url, line, i);
+				record.visits = [];
+				await round(env, o.url, line, i, record.visits);
 			} catch (e) {
 				record.error = e.message;
 			} finally {

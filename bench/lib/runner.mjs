@@ -17,6 +17,15 @@ class Context {
 		Object.assign(this, { target, options, work: target.spec.work, samples: [], log: options.log });
 	}
 	diskFlushes = diskFlushes;
+	/** --jobs can name a part of the jobs of a long check. */
+	wants = (job) => !this.options.jobs || this.options.jobs.includes(job);
+
+	/** Copy a file of the harness into the target. The SDK takes a command of 64 KiB at most. */
+	async put(file, path) {
+		const text = readFileSync(file).toString("base64");
+		await this.exec(`: >${path}`);
+		for (let i = 0; i < text.length; i += 48_000) await this.exec(`printf %s '${text.slice(i, i + 48_000)}' | base64 -d >>${path}`);
+	}
 
 	async exec(cmd) {
 		const r = await this.target.exec(cmd);
@@ -40,15 +49,19 @@ class Context {
 		const sample = { id, group: this.group, unit, value: value(r.ms), ms: r.ms, hostMs: r.hostMs, exit: r.exit, noise };
 		if (extra) Object.assign(sample, extra(r.ms));
 		let text = out(r.stdout);
+		let unread;
 		if (r.exit === 0 && verify) {
-			// A result that cannot be read is a false output, not a fault of the harness.
+			// A result that cannot be read is a false output, not a fault of the
+			// harness. On the native system it must not become the reference.
 			const v = await this.target.exec(verify, timeoutMs);
-			text += v.exit === 0 ? v.stdout : `exit ${v.exit}: ${v.stderr.slice(-300)}`;
+			text += v.stdout;
+			if (v.exit !== 0) unread = `the result is false: exit ${v.exit}: ${v.stdout.slice(-200)}${v.stderr.slice(-300)}`;
 		}
 		sample.output = sha256(text);
 		const key = `${this.target.distro}/${id}/${this.work}`;
 		const { reference, references } = this.options;
 		if (r.exit !== 0) sample.failed = `exit ${r.exit}: ${r.stderr.slice(-300)}`;
+		else if (unread) sample.failed = unread;
 		else if (check && !check(text)) sample.failed = `false output: ${text.slice(0, 300)}`;
 		// self: the check itself knows the answer.
 		else if (self) sample.self = text.slice(0, 300);
@@ -78,7 +91,10 @@ async function visits(target, c, name) {
 		await sleep(1000);
 		const stop = await watch(c.options.profile.cpus, () => target.cpuUs?.() ?? 0);
 		const b = await target.boot();
-		await c.record(id, { unit: "ms", value: b.ms, hostMs: b.hostMs, marks: b.marks, downloadBytes: b.downloadBytes, noise: await stop(), limits: await target.limits?.() });
+		const noise = await stop();
+		// A build can load more after the prompt, for example packs.
+		await sleep(5000);
+		await c.record(id, { unit: "ms", value: b.ms, hostMs: b.hostMs, marks: b.marks, downloadBytes: b.downloadBytes, downloadAll: target.sentBytes?.(), noise, limits: await target.limits?.() });
 		await target.shutdown();
 	}
 }
@@ -107,6 +123,7 @@ export async function runOnce(target, names, options) {
 				await CHECKS[n].run(c);
 			}
 			result.guest = await target.guestStats?.().catch(() => null);
+			target.checkGuest?.(result.guest);
 			result.end = await target.stats();
 			await target.shutdown?.();
 			if (target.left) result.leftProcesses = target.left;
@@ -114,8 +131,9 @@ export async function runOnce(target, names, options) {
 		for (const n of useful.filter((x) => CHECKS[x].ownBoot)) {
 			c.group = n;
 			await target.openPrepared?.();
+			const start = now();
 			await target.boot();
-			await CHECKS[n].run(c);
+			await CHECKS[n].run(c, start);
 			await target.shutdown?.();
 		}
 	} catch (e) {

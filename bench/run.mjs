@@ -19,8 +19,10 @@ const HERE = fileURLToPath(new URL(".", import.meta.url));
 export const WORK = process.env.BENCH_WORK ?? join(HERE, "../../.work/web-bench");
 
 const USAGE = `usage: node run.mjs --targets A,B[,...] [options]
-  --profile P0|P0C|L4|P1|P2  limits of the measured group (default P0; lib/profiles.mjs)
+  --profile NAME         limits of the measured group: ${Object.keys(PROFILES).join(", ")} (default P0)
   --checks a,b           a part of: ${Object.keys(CHECKS).filter((k) => !CHECKS[k].hidden && !CHECKS[k].stub).join(", ")}
+  --jobs a,b             only these jobs of the checks work and unseen
+  --rest                 also measure the memory after 40 s without input
   --repeats N            good samples for each check and target (default 7)
   --max-extra N          more runs to replace discarded samples (default: as --repeats)
   --steal-max PERCENT    discard a sample above this steal time (default 1)
@@ -34,7 +36,7 @@ const USAGE = `usage: node run.mjs --targets A,B[,...] [options]
 Exit codes: 0 good, 1 fault of the harness, 2 a false output or a failed run, 64 usage.`;
 
 const OPTIONS = {
-	targets: { type: "string" }, profile: { type: "string", default: "P0" }, checks: { type: "string" },
+	targets: { type: "string" }, profile: { type: "string", default: "P0" }, checks: { type: "string" }, jobs: { type: "string" }, rest: { type: "boolean" },
 	repeats: { type: "string", default: "7" }, "max-extra": { type: "string" }, "steal-max": { type: "string", default: "1" },
 	"wait-quiet": { type: "string" }, "load-limit": { type: "string", default: "1.5" },
 	references: { type: "string" }, chrome: { type: "string" }, lock: { type: "string" }, out: { type: "string" }, help: { type: "boolean" },
@@ -61,7 +63,7 @@ async function nativeOutputs(targets, names, env, log) {
 		log(`the outputs of ${system}-${key}`);
 		const target = makeTarget(`${system}-${key}`, env);
 		await target.identify?.();
-		const r = await runOnce(target, wanted, { profile: env.profile, stealMax: Infinity, reference: true, references, log: () => {} });
+		const r = await runOnce(target, wanted, { profile: env.profile, jobs: env.jobs, stealMax: Infinity, reference: true, references, log: () => {} });
 		const bad = r.error ?? r.samples.find((s) => s.failed)?.failed;
 		if (bad) throw new Error(`the native outputs: ${bad}`);
 	}
@@ -96,6 +98,7 @@ async function measure(options, log = console.error) {
 	const names = selectChecks(o.checks);
 	const stub = names.find((n) => CHECKS[n].stub);
 	if (stub) throw new Error(`the check ${stub} is a stub. Method: ${CHECKS[stub].method}`);
+	if ((profile.slow || profile.cpuRate || profile.commitMax) && process.platform !== "win32") throw new Error(`the profile ${o.profile} needs Windows`);
 	const repeats = Number(o.repeats);
 	const maxExtra = Number(o["max-extra"] ?? repeats);
 	const texts = o.targets.split(",");
@@ -109,7 +112,7 @@ async function measure(options, log = console.error) {
 	mkdirSync(out, { recursive: true });
 	const chrome = systems.has("unkernel") || systems.has("own") ? findChrome(o.chrome) : null;
 	const env = {
-		work: WORK, profile, chrome, log,
+		work: WORK, profile, chrome, log, jobs: o.jobs?.split(","),
 		chromeVersion: chrome && (await programVersion(chrome)),
 		runDir: join(profile.slowDisk && real ? process.env.BENCH_SLOW_DIR : WORK, "run"),
 	};
@@ -149,7 +152,7 @@ async function measure(options, log = console.error) {
 	const one = async (target, checks, round, lockWaitMs) => {
 		log(`round ${round + 1}, ${target.spec.name}`);
 		const loadBefore = loads();
-		const result = await runOnce(target, checks, { profile, stealMax: common.stealMax / 100, references, log });
+		const result = await runOnce(target, checks, { profile, rest: o.rest, jobs: o.jobs?.split(","), stealMax: common.stealMax / 100, references, log });
 		const record = { ...common, target: { ...target.spec, ids: target.ids }, round, order: records.length, ...result, lockWaitMs, loadBefore, loadAfter: loads() };
 		const file = join(out, `${String(records.length).padStart(3, "0")}-${target.spec.name.replace(/[^a-z0-9.=-]+/gi, "_")}.json`);
 		writeFileSync(file, `${JSON.stringify(record, null, 1)}\n`);

@@ -1,5 +1,6 @@
 /target
 /.work
+.wrangler
 /.claude/worktrees
 node_modules
 dist

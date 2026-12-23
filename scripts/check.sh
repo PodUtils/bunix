@@ -3,7 +3,7 @@
 # The gate of bunix: the checks that CI runs on each push (ci.yml), and that
 # a session runs before a push. Each check prints one line per fault.
 #
-#   scripts/check.sh [all|lines|shell|actions|licence|names|commits|record] [REV...]
+#   scripts/check.sh [all|lines|shell|actions|licence|names|commits|record|inputs] [REV...]
 #
 #   lines    a source file has at most 500 lines (AGENTS.md, section 1), and
 #            each text file has LF line ends and a last line end
@@ -15,6 +15,8 @@
 #   commits  .githooks/commit-msg --self-test, and --range REV... when REV is
 #            given (CI gives the pushed range)
 #   record   cargo todo check (TODO/RULES.md)
+#   inputs   each file that names an outside input agrees with
+#            inputs.lock.json (scripts/inputs.mjs)
 #
 # Exit codes: 0 every check passed, 1 a check failed, 64 usage.
 set -u
@@ -22,6 +24,7 @@ set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root" || exit 1
 fail=0
+SNIPPETS='^app/systems/[^/]+/(ops|build)/'
 bad() { echo "check: $*" >&2; fail=1; }
 
 # The source files: what git tracks, without patches, generated files and
@@ -52,9 +55,15 @@ check_shell() {
 		*) head -n 1 "$f" 2>/dev/null | grep -a -q '^#!.*sh$' && echo "$f" ;;
 		esac
 	done)
+	# The page sends the scripts of app/systems to the guest as text, so they
+	# have no first line with a shell and no licence line.
+	snippets=$(echo "$files" | grep -E "$SNIPPETS")
+	files=$(echo "$files" | grep -v -E "$SNIPPETS")
 	# SC1090/SC1091: the sourced files are found at run time.
 	# shellcheck disable=SC2086
 	shellcheck -S warning -e SC1090,SC1091 $files || bad "shellcheck found faults"
+	# shellcheck disable=SC2086
+	[ -z "$snippets" ] || shellcheck -s bash -S warning $snippets || bad "shellcheck found faults in the scripts of app/systems"
 }
 
 check_actions() {
@@ -73,7 +82,7 @@ check_actions() {
 }
 
 check_licence() {
-	for f in $(sources | grep -v -E '\.(yml|yaml|toml|css)$'); do
+	for f in $(sources | grep -v -E '\.(yml|yaml|toml|css)$' | grep -v -E "$SNIPPETS"); do
 		head -n 5 "$f" | grep -q 'SPDX-License-Identifier: ' || bad "$f: no SPDX-License-Identifier in its first 5 lines"
 	done
 }
@@ -100,10 +109,15 @@ check_record() {
 	cargo todo check || bad "the record disagrees (cargo todo check)"
 }
 
+check_inputs() {
+	command -v node >/dev/null || { bad "node is not installed"; return; }
+	node scripts/inputs.mjs check || bad "an input has two versions"
+}
+
 what="${1:-all}"
 [ "$#" -gt 0 ] && shift
 case "$what" in
-all) check_lines; check_shell; check_actions; check_licence; check_names "$@"; check_commits "$@"; check_record ;;
+all) check_lines; check_shell; check_actions; check_licence; check_names "$@"; check_commits "$@"; check_record; check_inputs ;;
 lines) check_lines ;;
 shell) check_shell ;;
 actions) check_actions ;;
@@ -111,7 +125,8 @@ licence) check_licence ;;
 names) check_names "$@" ;;
 commits) check_commits "$@" ;;
 record) check_record ;;
-*) echo "usage: $0 [all|lines|shell|actions|licence|names|commits|record] [REV...]" >&2; exit 64 ;;
+inputs) check_inputs ;;
+*) echo "usage: $0 [all|lines|shell|actions|licence|names|commits|record|inputs] [REV...]" >&2; exit 64 ;;
 esac
 [ "$fail" = 0 ] && echo "check: $what: pass"
 exit "$fail"

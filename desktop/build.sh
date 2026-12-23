@@ -10,7 +10,7 @@
 #   lab    the test page in $OUT/lab: a machine and its desktop, nothing else
 #
 #   UNKERNEL_SRC   a checkout of upstream unkernel at the pin (not changed)
-#   UNKERNEL_WASM  the kernel bundle of web/kernel/build.sh
+#   UNKERNEL_WASM  the kernel bundle of podos, web/kernel/build.sh
 #   NODE_PATH_DIR  a node_modules directory with esbuild
 #   WORK           default: desktop/.work
 #   OUT            default: desktop/dist

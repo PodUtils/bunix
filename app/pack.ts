@@ -82,7 +82,7 @@ function large(role: Role, need: Need, path: string, more: Partial<Part>): Diges
 	return d;
 }
 
-/** The end of the part of the image that a boot reads, from the image's own header (web/image/build.sh). */
+/** The end of the part of the image that a boot reads, from the image's own header (podos, web/image/build.sh). */
 function bootBytes(path: string): number {
 	const b = Buffer.alloc(136), fd = openSync(path, "r");
 	readSync(fd, b, 0, 136, 0);

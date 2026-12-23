@@ -3,17 +3,17 @@
 	"private": true,
 	"license": "0BSD",
 	"type": "module",
-	"exports": { ".": "./src/index.ts", "./node": "./src/node.ts" },
+	"exports": {
+		".": "./src/index.ts",
+		"./node": "./src/node.ts"
+	},
 	"scripts": {
 		"typecheck": "tsc -p .",
 		"test": "node --test test/*.test.ts"
 	},
 	"devDependencies": {
 		"@mercuryworkshop/wisp-js": "0.5.4",
-		"@types/node": "24.13.6",
-		"esbuild": "0.28.2",
 		"playwright": "1.66.1",
-		"typescript": "7.1.2",
 		"unkernel": "0.3.0-261211-8c60aa6"
 	}
 }

@@ -64,7 +64,7 @@ const TYPES: Record<string, string> = { ".mjs": "text/javascript", ".wasm": "app
 
 /** The page of the bench on localhost, with the unkernel package and the images of `distros`. */
 export async function browser(distros: string, log: boolean, args: string[] = []): Promise<Browser> {
-	const packed = path.join(here, "../node_modules/unkernel/dist");
+	const packed = path.join(here, "../../node_modules/unkernel/dist");
 	const { outputFiles } = await build({
 		entryPoints: [path.join(here, "page.ts")], bundle: true, format: "esm", write: false, target: "es2024",
 		plugins: [{ name: "unkernel", setup: (b) => b.onResolve({ filter: /^unkernel/ }, () => ({ path: "/unkernel/web.mjs", external: true })) }],

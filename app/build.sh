@@ -12,8 +12,8 @@
 #   all     sdk, page, golden, and page again with the golden machine
 #
 #   UNKERNEL_SRC   a git checkout of upstream unkernel at the pin (not changed)
-#   UNKERNEL_WASM  the kernel bundle of web/kernel/build.sh (unkernel.wasm)
-#   IMAGE          the image of web/image/build.sh (web-arm64.erofs, with its
+#   UNKERNEL_WASM  the kernel bundle of podos, web/kernel/build.sh (unkernel.wasm)
+#   IMAGE          the image of podos, web/image/build.sh (web-arm64.erofs, with its
 #                  .cmdline and .id next to it)
 #   NODE_PATH_DIR  a node_modules directory with esbuild, @xterm/xterm,
 #                  @xterm/addon-fit and @xterm/addon-serialize; for `golden`
@@ -24,14 +24,15 @@
 # It needs node 24, zig 0.16 and patch.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
-: "${UNKERNEL_SRC:?set UNKERNEL_SRC}" "${UNKERNEL_WASM:?set UNKERNEL_WASM}" "${IMAGE:?set IMAGE}" "${NODE_PATH_DIR:?set NODE_PATH_DIR}"
 work=${WORK:-$here/.work} out=${OUT:-$here/dist}
 mkdir -p "$work" "$out"
 work=$(cd "$work" && pwd) out=$(cd "$out" && pwd)
-export UNKERNEL_WASM IMAGE NODE_PATH_DIR WORK="$work" OUT="$out"
-esb="$NODE_PATH_DIR/.bin/esbuild"
+export WORK="$work" OUT="$out"
+esb="${NODE_PATH_DIR:=$here/../node_modules}/.bin/esbuild"
+export NODE_PATH_DIR
 
 step_sdk() {
+	: "${UNKERNEL_SRC:?set UNKERNEL_SRC}"
 	rm -rf "$work/sdk"
 	mkdir -p "$work/sdk"
 	git -C "$UNKERNEL_SRC" archive "${UNKERNEL_REV:-HEAD}" js package.json | tar -x -C "$work/sdk"
@@ -51,6 +52,8 @@ bundle() {
 }
 
 step_page() {
+	: "${UNKERNEL_WASM:?set UNKERNEL_WASM}" "${IMAGE:?set IMAGE}"
+	export UNKERNEL_WASM IMAGE
 	rm -rf "$work/page"
 	mkdir -p "$work/page"
 	bundle "$work/page" "app=$here/src/main.ts" "vm-worker=$here/src/vm-worker.ts" "net-worker=$here/src/net-worker.ts" \

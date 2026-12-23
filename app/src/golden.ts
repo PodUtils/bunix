@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: 0BSD
 // The golden machine: a machine that the build started once, before it had an
-// identity (web/image, `web-snapshot golden`). Each new user gets a copy of
+// identity (podos, web/image, `web-snapshot golden`). Each new user gets a copy of
 // its disk and its memory, and makes a new identity in it.
 //
 //   8 bytes  "BXGOLD2\n"

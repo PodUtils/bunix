@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: 0BSD
 // Make the golden machine: start the machine of the site once in a real
-// browser, remove its identity (web/image, `web-snapshot golden`), save it,
-// and put its memory and its disk into one file. build.sh calls this.
+// browser, remove its identity (podos, web/image, `web-snapshot
+// golden`), save it, and put its memory and its disk into one file. build.sh
+// calls this.
 //
 // It does this two times. The first golden machine starts as a user starts
 // it, and the guest then says which pages of which files that needed. The

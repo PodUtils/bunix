@@ -32,17 +32,17 @@ const FAULTS: Fault[] = [
 	{ what: "a full drive is not reported", file: "app/src/menu.ts", from: "else if (r.type === \"space\") {", to: "else if (r.type === \"space\" && r.state === \"ok\") {", test: ["limits.ts", "full"], says: /almost full/ },
 ];
 
-const here = import.meta.dirname, web = join(here, "../.."), work = need("WORK"), root = join(need("TEST_WORK"), "plant");
+const here = import.meta.dirname, repo = join(here, "../.."), work = need("WORK"), root = join(need("TEST_WORK"), "plant");
 const want = process.argv.slice(2).map(Number);
 let bad = 0;
 for (const [i, f] of FAULTS.entries()) {
 	if (want.length && !want.includes(i + 1)) continue;
 	rmSync(root, { recursive: true, force: true });
 	mkdirSync(join(root, "work"), { recursive: true });
-	cpSync(web, join(root, "web"), { recursive: true, filter: (p) => !/\/(node_modules|\.work|dist)$/.test(p) });
-	symlinkSync(need("NODE_PATH_DIR"), join(root, "app/node_modules"));
+	for (const part of ["app", "desktop", "disk", "mem", "net", "sdk"]) cpSync(join(repo, part), join(root, part), { recursive: true, filter: (p) => !/\/(node_modules|\.work|dist)$/.test(p) });
+	symlinkSync(need("NODE_PATH_DIR"), join(root, "node_modules"));
 	for (const n of ["sdk", "codec.wasm", "golden"]) symlinkSync(join(work, n), join(root, "work", n));
-	const file = join(root, "web", f.file), text = readFileSync(file, "utf8");
+	const file = join(root, f.file), text = readFileSync(file, "utf8");
 	if (text.split(f.from).length !== 2) throw new Error(`fault ${i + 1}: the text is not once in ${f.file}`);
 	writeFileSync(file, text.replace(f.from, () => f.to));
 	const env = { ...process.env, WORK: join(root, "work"), OUT: join(root, "site") };

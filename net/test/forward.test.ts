@@ -271,3 +271,18 @@ test("a place that gets free goes to the one that waits", async () => {
 	await Promise.all(all);
 	assert.equal(most, 10);
 });
+
+test("a link that is lost while the guest does not read is an error, and no good end", async () => {
+	const log: string[] = [];
+	net();
+	const channel = open!.open({ proto: "tcp", host: "192.0.2.1", port: 22 }, 1000, {
+		opened: () => log.push("open"), data: () => log.push("data"), sent() {}, ended: () => log.push("end"), closed: (e) => log.push(e?.code ?? "close"),
+	});
+	await ticks(20);
+	void Socket.all[0]!.stream(1);
+	await ticks(5);
+	channel.end();
+	Socket.all[0]!.lose();
+	await ticks(5);
+	assert.deepEqual(log, ["open", "data", "ECONNRESET"]);
+});

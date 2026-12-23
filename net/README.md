@@ -66,7 +66,7 @@ The Tailscale client of unkernel needs no part of this directory. It is a `tunne
 * A connection that no relay takes in 20 s fails. It does not matter why: a relay that is silent, a socket that never opens, or a token that does not come. The time in the queue of the page does not count while the relay answers others.
 * Chromium opens one WebSocket after the other to one address: about 20 new connections in a second to one relay.
 * Wisp has no flow control for one connection of a socket. So `wisp()` spreads the connections over sockets ("lanes", 16, and at most 64 with those that a stopped reader holds up). Two connections on one lane can hold each other up. After 15 s the reader that stopped gets a reset.
-* Without `WebSocketStream` (Firefox, Safari) a page cannot stop a WebSocket. `canForward()` is false there, and `wisp()` uses the plain client and ends a connection that has more than 32 MiB for a guest that does not read.
+* Without `WebSocketStream` (Firefox, Safari) a page cannot stop a WebSocket. `canForward()` is false there, and `wisp()` uses the plain client. When guests that do not read hold more than 32 MiB in all, the connection with the most of it ends.
 * The guest kernel has no IPv6 (`CONFIG_IPV6` is not set). A name with only IPv6 addresses gets a stand-in address in 198.18.0.0/16, and the transport connects to the real one.
 
 ## Patches

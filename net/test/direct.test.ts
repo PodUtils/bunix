@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: 0BSD
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import { directFetch, OPEN_HOSTS } from "../src/direct.ts";
 import { headEnd, parseHead } from "../src/http.ts";
 import type { NetBackend, NetConnectionEvents } from "../src/unkernel.ts";
@@ -256,4 +256,23 @@ test("the length counts for the package alone, and a query does not hide one", a
 	};
 	// A page of an error can come compressed, with the length of what was sent.
 	assert.deepEqual([await of("/x.deb", 404), await of("/x.html", 200), await of("/x.deb?v=1", 200)], [true, true, false]);
+});
+
+test("no datagram and no ping goes to an address that this page did not give", async () => {
+	const calls: string[] = [], { backend } = inner();
+	const net = directFetch({ ...backend, udp: () => { calls.push("udp"); return { send() {}, close() {} }; }, ping: async () => { calls.push("ping"); return true; } }, sources);
+	let refusal = "";
+	net.udp!({ host: "198.19.1.1", port: 53 }, { onMessage() {}, onClose: (e) => { refusal = (e as { why?: string }).why!; } });
+	const answer = await net.ping!("198.19.1.1", 100);
+	assert.deepEqual([calls, answer, refusal], [[], false, "old-address"]);
+});
+
+test("a date proves nothing when the first answer came in the minute of the change", async () => {
+	mock.timers.enable({ apis: ["Date"], now: Date.parse("Wed, 01 Jan 2025 00:00:30 GMT") });
+	const same = { "last-modified": "Wed, 01 Jan 2025 00:00:00 GMT" }, wait = stopped(same, same);
+	await ticks(100);
+	mock.timers.tick(120_000);
+	const { guest } = await wait;
+	assert.ok(guest.error);
+	mock.timers.reset();
 });

@@ -31,11 +31,13 @@ export class Socket {
 	#out!: ReadableStreamDefaultController<ArrayBuffer>;
 	#pull: (() => void) | null = null;
 	#over!: (info: { closeCode: number; reason: string }) => void;
+	#lost!: (error: Error) => void;
 
 	constructor(url: string, options?: { signal?: AbortSignal }) {
 		this.url = new URL(url);
 		Socket.tries++;
-		this.closed = new Promise((r) => { this.#over = r; });
+		this.closed = new Promise((resolve, reject) => [this.#over, this.#lost] = [resolve, reject]);
+		this.closed.catch(() => {});
 		Socket.most = Math.max(Socket.most, ++Socket.pending);
 		if (Socket.frozen || Socket.silent.has(this.url.pathname.split("/")[2]!)) {
 			this.opened = new Promise((_, reject) => options?.signal?.addEventListener("abort", () => reject(new Error("AbortError"))));
@@ -70,6 +72,11 @@ export class Socket {
 			this.taken = 0;
 			this.#out.enqueue(new Uint8Array(1000).fill(i).buffer);
 		}
+	}
+	/** The link ends with no Close. */
+	lose(): void {
+		this.#lost(new Error("WebSocketError"));
+		this.#out.error(new Error("WebSocketError"));
 	}
 	/** The relay's Close. */
 	end(closeCode: number, reason: string): void {

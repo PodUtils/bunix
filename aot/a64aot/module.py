@@ -14,6 +14,7 @@ from .region import split
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FEATURES = "+simd128,+tail-call,+bulk-memory,+sign-ext,+nontrapping-fptoint,+mutable-globals,+multivalue"
+ABI = ("--target-abi=experimental-mv",)       # two results in registers
 PASSES = ("function(sroa,early-cse,simplifycfg,instcombine<no-verify-fixpoint>),"
           "{inline}"
           "function(sroa,early-cse<memssa>,simplifycfg,instcombine<no-verify-fixpoint>,jump-threading,correlated-propagation,"
@@ -22,7 +23,7 @@ PASSES = ("function(sroa,early-cse,simplifycfg,instcombine<no-verify-fixpoint>),
 
 HEAD = """target datalayout = "e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-i128:128-n32:64-S128-ni:1:10:20"
 target triple = "wasm32-unknown-unknown"
-declare i32 @pk_poll(ptr, i32, i32) #1
+declare i32 @pk_poll(ptr, i32, i32, i32) #1
 declare i32 @pk_flags(ptr, ptr) #1
 declare i32 @pk_win(ptr, i64, i32, i64) #1
 declare i32 @pk_ld(ptr, i64, i32, i64) #1
@@ -32,7 +33,7 @@ declare i32 @pk_gen(ptr, ptr, i32, i64) #2
 declare i32 @pk_genv(ptr, ptr, i32, i64) #2
 declare i64 @pk_pack(i32, i64, i64) #3
 declare i64 @pk_mulh(i64, i64) #3
-declare i64 @pk_go(ptr, ptr, i64, i32, i32) #2
+declare { i64, i32 } @pk_go(ptr, ptr, i64, i32, i32) #2
 """
 TAIL = """
 attributes #0 = { nounwind "target-features"="%s" }
@@ -108,7 +109,7 @@ class Module:
         names = sorted(set(re.findall(r"@(llvm\.[\w.]+)\(", body)))
         here = {f.sym for f in funcs}
         other = sorted(set(re.findall(r"@(g_[0-9a-f_]+)\(", body)) - here)
-        decl = [intrinsic(n) for n in names] + [f"declare hidden i64 @{n}(ptr, ptr, i64, i32, i32) #0" for n in other]
+        decl = [intrinsic(n) for n in names] + [f"declare hidden {{ i64, i32 }} @{n}(ptr, ptr, i64, i32, i32) #0" for n in other]
         return HEAD + "\n".join(decl) + "\n" + body + TAIL % FEATURES
 
     def build(self, out, tools):
@@ -165,7 +166,8 @@ class Tools:
         subprocess.run([os.path.join(self.bin, a[0]), *a[1:]], check=True)
 
     def runtime(self):
-        flags = ("--target=wasm32-unknown-unknown", "-O2", "-fvisibility=hidden", "-ffreestanding", "-fno-builtin", "-Wall",
+        flags = ("-Xclang", "-target-abi", "-Xclang", "experimental-mv",
+                 "--target=wasm32-unknown-unknown", "-O2", "-fvisibility=hidden", "-ffreestanding", "-fno-builtin", "-Wall",
                  *("-m" + x[1:] for x in FEATURES.split(",")))
         self.run("clang", *flags, "-c", os.path.join(HERE, "../rt.c"), "-o", self.path("rt.o"))
         self.run("clang", *flags, "-emit-llvm", "-S", os.path.join(HERE, "../rt-inline.c"), "-o", self.path("inline.ll"))
@@ -174,14 +176,14 @@ class Tools:
         s = re.sub(r"^define hidden ", "define linkonce_odr hidden ", s, flags=re.M)
         with open(self.path("inline.ll"), "w") as fh:
             fh.write(s)
-        self.run("llc", "-O2", "-mattr=" + FEATURES, "-filetype=obj", self.path("inline.ll"), "-o", self.path("inline.o"))
+        self.run("llc", "-O2", *ABI, "-mattr=" + FEATURES, "-filetype=obj", self.path("inline.ll"), "-o", self.path("inline.o"))
 
     def part(self, n):
         p = self.path
         self.run("llvm-link", p(f"p{n}.ll"), p("inline.ll"), "-o", p(f"p{n}.bc"))
         inline = "cgscc(inline)," if self.opt.inline else ""
         self.run("opt", "-passes=" + PASSES.format(inline=inline), p(f"p{n}.bc"), "-o", p(f"p{n}.opt.bc"))
-        self.run("llc", "-O2", "-mattr=" + FEATURES, "-filetype=obj", p(f"p{n}.opt.bc"), "-o", p(f"p{n}.o"))
+        self.run("llc", "-O2", *ABI, "-mattr=" + FEATURES, "-filetype=obj", p(f"p{n}.opt.bc"), "-o", p(f"p{n}.o"))
         if not self.opt.keep:
             for f in (f"p{n}.ll", f"p{n}.bc", f"p{n}.opt.bc"):
                 os.remove(p(f))

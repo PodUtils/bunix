@@ -33,11 +33,8 @@ u64 pk_mulh(u64 a, u64 b) {
 
 // Go to translated code at pc (BR, BLR, a call to code that is not in this
 // pack), or return pc for pk_enter.
-u64 pk_go(struct pk *k, u8 *x, u64 pc, i32 n, u32 e) {
+struct ret pk_go(struct pk *k, u8 *x, u64 pc, i32 n, u32 e) {
   struct xfer *s = at(k, pc);
-  if (UNLIKELY(s->pc != pc)) {
-    k->n = n;
-    if (pc >> 56 || !FIND(0, k->cpu, pc, 0)) return pc;
-  }
+  if (UNLIKELY(s->pc != pc) && (pc >> 56 || !FIND(0, k->cpu, pc, 0))) return (struct ret){pc, n};
   __attribute__((musttail)) return ((fn)s->fnum)(k, x, s->base1 - 1, n, e | s->entry);
 }

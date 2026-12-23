@@ -11,26 +11,28 @@ COLD u32 pk_flags(struct pk *k, u8 *x) {
   return *(u32 *)(x + 264);
 }
 
-static inline int take(struct pk *k, i32 n, i32 need) {
-  u64 all = k->reserve + (u64)(n > 0 ? n : 0);
+// Take words for the next quantum; keep `slack` for the callers' debt.
+static inline i32 take(struct pk *k, i32 n, i32 need, u32 slack) {
+  u64 all = k->reserve + (u64)(i64)n;
   i32 q = need > QUANTUM ? need : QUANTUM;
-  i32 got = all < (u64)q ? (i32)all : q;
+  i32 got = all <= slack ? 0 : all - slack < (u64)q ? (i32)(all - slack) : q;
   k->reserve = all - got;
   return got;
 }
 
 // n is too low for the way to the next check: poll for an interrupt and take
 // words from the budget. Returns the new n, or -1 to leave with n as it was.
-COLD i32 pk_poll(struct pk *k, i32 n, i32 need) {
+COLD i32 pk_poll(struct pk *k, i32 n, i32 need, u32 e) {
+  u32 slack = ((e >> 16) + 1) * DEBT;
   if (*(volatile u32 *)(u32)k->irqp) {
     k->code = IRQ;
     return -1;
   }
-  if (k->reserve + (u64)n < (u64)need) {
+  if (k->reserve + (u64)(i64)n < (u64)need + slack) {
     k->code = BUDGET;
     return -1;
   }
-  return take(k, n, need);
+  return take(k, n, need, slack);
 }
 
 static inline struct tlb *slot(struct pk *k, u64 va, int write) {
@@ -119,7 +121,7 @@ __attribute__((export_name("enter"), visibility("default"))) u64 pk_enter(u64 x_
   struct pk *k = (struct pk *)(u32)k_;
   u8 *x = (u8 *)(u32)x_;
   k->reserve = left;
-  i32 n = take(k, 0, 0);
+  i32 n = take(k, 0, 0, DEBT);
   u32 code;
   for (;;) {
     struct xfer *s = at(k, pc);
@@ -127,15 +129,15 @@ __attribute__((export_name("enter"), visibility("default"))) u64 pk_enter(u64 x_
       code = PC;
       break;
     }
-    u64 r = ((fn)s->fnum)(k, x, s->base1 - 1, n, s->entry);
-    n = k->n;
+    struct ret r = ((fn)s->fnum)(k, x, s->base1 - 1, n, s->entry);
+    n = r.n;
     code = k->code;
     if (code) {
       k->code = 0;
-      return (k->reserve + (u64)n) << 8 | code;
+      return (k->reserve + (u64)(i64)n) << 8 | code;
     }
-    pc = untag(r);
+    pc = untag(r.pc);
   }
   *(u64 *)(x + 256) = pc;
-  return (k->reserve + (u64)n) << 8 | code;
+  return (k->reserve + (u64)(i64)n) << 8 | code;
 }

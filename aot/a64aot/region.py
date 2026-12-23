@@ -20,6 +20,7 @@ as it comes to the header.
 from .cfg import Block
 
 RETURNS = ("bl", "blr")
+DEBT = 64               # as in rt.h
 
 
 class Loop:
@@ -169,13 +170,31 @@ class Region:
         return {s for p in self.blocks for s in nest.next[p] if s not in self.blocks}
 
 
+def debt(f, pc, polls):
+    """Longest way in words from pc to the next poll or call: words that go
+    without a poll of their own after a call."""
+    cost, stack = {}, [pc]
+    while stack:
+        p = stack[-1]
+        b = f.blocks[p]
+        nxt = [s.pc for s in b.succ if s.pc not in polls]
+        need = [s for s in nxt if s not in cost]
+        if need and p not in cost:
+            stack += need
+            continue
+        stack.pop()
+        cost[p] = len(b.ins) + max([cost[s] for s in nxt], default=0)
+    return cost[pc]
+
+
 def split(f):
     """The regions of f; the main one is the first."""
     nest = Nest(f)
     polls = {l.head for l in nest.loops if nest.quiet(l)}
     rets = {b.ret for b in f.blocks.values() if b.ret in f.blocks}
     want = [f.start] + sorted((f.want | polls | rets) & f.blocks.keys() - {f.start})
-    polls |= rets | f.want
+    polls |= f.want
+    polls |= {p for p in rets if debt(f, p, polls) > DEBT}
     regions, todo = {None: Region(f, None)}, []
 
     def enter(pc):

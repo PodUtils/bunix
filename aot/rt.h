@@ -3,6 +3,7 @@
 typedef unsigned int u32;
 typedef int i32;
 typedef unsigned long long u64;
+typedef long long i64;
 typedef unsigned char u8;
 typedef unsigned short __attribute__((aligned(1))) ua16;
 typedef u32 __attribute__((aligned(1))) ua32;
@@ -11,7 +12,7 @@ typedef u64 __attribute__((aligned(1))) ua64;
 struct xfer { u64 pc, base1; u32 fnum, entry; u64 pad; };
 struct tlb { u64 tag, add; };
 struct pk {
-  i32 n; u32 code; u64 reserve;
+  i32 spare; u32 code; u64 reserve;
   u32 fk, on; u64 fa, fb, irqp, cpu, count[4];
   u32 exits[6]; u64 pad[2];
   u64 valid[8192];
@@ -22,7 +23,9 @@ struct pk {
 _Static_assert(__builtin_offsetof(struct pk, valid) == 128, "valid");
 _Static_assert(__builtin_offsetof(struct pk, r) == 0x40000, "r");
 enum { PC = 1, INTERP, SYSCALL, IRQ, BUDGET };
-enum { QUANTUM = 2000 };
+// QUANTUM: words between two polls. After a call returns, up to DEBT words go
+// without a poll (region.py): n can go that far below 0 for each caller.
+enum { QUANTUM = 2000, DEBT = 64 };
 
 #define COLD __attribute__((noinline, cold))
 #define PURE __attribute__((const))
@@ -34,10 +37,12 @@ typedef u64 (*helper)(u64, u64, u64, u64);
 #define FIND ((helper)2)
 #define GENERIC ((helper)3)
 #define FP ((helper)4)
-typedef u64 (*fn)(struct pk *, u8 *, u64, i32, u32);
+// A translated function, see a64aot/fn.py.
+struct ret { u64 pc; i32 n; };
+typedef struct ret (*fn)(struct pk *, u8 *, u64, i32, u32);
 
 u64 pk_pack(u32 kind, u64 a, u64 b);
-u64 pk_go(struct pk *k, u8 *x, u64 pc, i32 n, u32 e);
+struct ret pk_go(struct pk *k, u8 *x, u64 pc, i32 n, u32 e);
 
 static inline u64 untag(u64 pc) { return pc >> 55 & 1 ? pc : pc & 0x00ffffffffffffffull; }
 static inline struct xfer *at(struct pk *k, u64 pc) { return &k->xfer[((u32)(pc >> 2) ^ (u32)(pc >> 13)) & 2047]; }

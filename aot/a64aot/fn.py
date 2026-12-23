@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: 0BSD
 """Translate one guest function to one LLVM function.
 
-i64 f(ptr k, ptr x, i64 B, i32 n, i32 e)
+{ i64, i32 } f(ptr k, ptr x, i64 B, i32 n, i32 e)
   k  pack.State; x kw_regs; B address of the image; n words until the next
   poll; e nesting depth << 16 | entry number. Returns the pc to go on at,
-  with the rest of n in k.n; or 1 with k.code set for an exit to kwemu.
+  or 1 with k.code set for an exit to kwemu; and the rest of n.
 Registers live in locals. Memory has their exact values at each call,
 return and exit.
 """
@@ -20,6 +20,7 @@ from .vlift import Lift
 
 LIKELY = ", !prof !10"
 UNLIKELY = ", !prof !11"
+RET = "{ i64, i32 }"
 
 
 class Fn(Ints, Mem, Vec, Lift):
@@ -156,18 +157,20 @@ class Fn(Ints, Mem, Vec, Lift):
             n = self.t(f"add i32 {self.t('load i32, ptr %n')}, {back}")
             p = self.t(f"getelementptr inbounds nuw i8, ptr %x, i32 {abi.PC}")
             self.i(f"store i64 {pc}, ptr {p}, align 8, !tbaa !3")
-            self.i(f"store i32 {n}, ptr %k, align 8, !tbaa !4")
             if not coded:
                 self.i(f"store i32 {abi.EXIT_INTERP}, ptr {self.kp(abi.CODE)}, align 4, !tbaa !4")
-            self.i("ret i64 1")
+            self.ret("1", n)
 
     def leave(self, pc, mask):
         """Return pc to the caller."""
         cur = dict(self.cur)
         self.sync(mask)
-        self.i(f"store i32 {self.t('load i32, ptr %n')}, ptr %k, align 8, !tbaa !4")
-        self.i(f"ret i64 {pc}")
+        self.ret(pc, self.t("load i32, ptr %n"))
         self.cur = cur          # what this side path loaded stays in it
+
+    def ret(self, pc, n):
+        v = self.t(f"insertvalue {RET} poison, i64 {pc}, 0")
+        self.i(f"ret {RET} {self.t(f'insertvalue {RET} {v}, i32 {n}, 1')}")
 
     # ---- function ------------------------------------------------------------------
 
@@ -181,7 +184,7 @@ class Fn(Ints, Mem, Vec, Lift):
         self.emit_funnels()
         tail, self.o = self.o, []
         used = {r for b in f.order for i in b.ins for r in i.uses | i.defs if r != FLAGS}
-        head = [f"define hidden i64 @{f.sym}(ptr noalias nonnull %k, ptr noalias nonnull %x, i64 %B, i32 %n0, i32 %e) #0 {{",
+        head = [f"define hidden {RET} @{f.sym}(ptr noalias nonnull %k, ptr noalias nonnull %x, i64 %B, i32 %n0, i32 %e) #0 {{",
                 "start:", "  %n = alloca i32", "  %xc = alloca i32", "  %fk = alloca i32", "  %fa = alloca i64", "  %fb = alloca i64"]
         head += [f"  {self.slot(r)} = alloca {self.ty(r)}" for r in sorted(used)]
         head += [f"  %h.{r} = alloca i32" for r in sorted(self.winregs)]
@@ -195,6 +198,9 @@ class Fn(Ints, Mem, Vec, Lift):
         f = self.f
         if len(f.entries) > 1:
             self.i("%en = and i32 %e, 65535")
+            rest = self.lab("ent")
+            self.br(self.t("icmp eq i32 %en, 0"), "ent.0", rest, LIKELY)
+            self.at(rest)
             self.i("switch i32 %en, label %ent.0 [" +
                    " ".join(f"i32 {n}, label %ent.{n}" for n in range(1, len(f.entries))) + "]")
         else:
@@ -250,7 +256,7 @@ class Fn(Ints, Mem, Vec, Lift):
         a, c, x = self.lab("poll"), self.lab("go"), self.lab("stop")
         self.br(low, a, c, UNLIKELY)
         self.at(a)
-        v = self.t(f"call i32 @pk_poll(ptr %k, i32 {n}, i32 {m})")
+        v = self.t(f"call i32 @pk_poll(ptr %k, i32 {n}, i32 {m}, i32 %e)")
         self.i(f"store i32 {v}, ptr %n")
         self.br(self.t(f"icmp slt i32 {v}, 0"), x, c, UNLIKELY)
         self.at(x)
@@ -306,8 +312,8 @@ class Fn(Ints, Mem, Vec, Lift):
     def tail(self, g, n):
         e = self.t("and i32 %e, -65536")
         e = self.t(f"or disjoint i32 {e}, {g[1]}")
-        self.i(f"%r{self.nt} = musttail call i64 @{g[0]}(ptr %k, ptr %x, i64 %B, i32 {n}, i32 {e})")
-        self.i(f"ret i64 %r{self.nt}")
+        self.i(f"%r{self.nt} = musttail call {RET} @{g[0]}(ptr %k, ptr %x, i64 %B, i32 {n}, i32 {e})")
+        self.i(f"ret {RET} %r{self.nt}")
 
     def cond_goto(self, c, i):
         a, z = self.lab("tk"), self.lab("nt")
@@ -354,8 +360,8 @@ class Fn(Ints, Mem, Vec, Lift):
         self.sync(self.d)
         e = self.t("and i32 %e, -65536")
         n = self.t("load i32, ptr %n")
-        self.i(f"%r{self.nt} = musttail call i64 @pk_go(ptr %k, ptr %x, i64 {pc}, i32 {n}, i32 {e})")
-        self.i(f"ret i64 %r{self.nt}")
+        self.i(f"%r{self.nt} = musttail call {RET} @pk_go(ptr %k, ptr %x, i64 {pc}, i32 {n}, i32 {e})")
+        self.i(f"ret {RET} %r{self.nt}")
 
     def op_bl(self, i):
         g = self.known(i.target)
@@ -373,9 +379,9 @@ class Fn(Ints, Mem, Vec, Lift):
         e = self.t(f"add i32 {e}, {(1 << 16) + (g[1] if g else 0)}")
         n = self.t("load i32, ptr %n")
         if g:
-            r = self.t(f"call i64 @{g[0]}(ptr %k, ptr %x, i64 %B, i32 {n}, i32 {e})")
+            r = self.t(f"call {RET} @{g[0]}(ptr %k, ptr %x, i64 %B, i32 {n}, i32 {e})")
         else:
-            r = self.t(f"call i64 @pk_go(ptr %k, ptr %x, i64 {self.pcv(i.target)}, i32 {n}, i32 {e})")
+            r = self.t(f"call {RET} @pk_go(ptr %k, ptr %x, i64 {self.pcv(i.target)}, i32 {n}, i32 {e})")
         self.after_call(r, ret)
 
     def op_blr(self, i):
@@ -386,7 +392,7 @@ class Fn(Ints, Mem, Vec, Lift):
         e = self.t("and i32 %e, -65536")
         e = self.t(f"add i32 {e}, 65536")
         n = self.t("load i32, ptr %n")
-        self.after_call(self.t(f"call i64 @pk_go(ptr %k, ptr %x, i64 {pc}, i32 {n}, i32 {e})"), ret)
+        self.after_call(self.t(f"call {RET} @pk_go(ptr %k, ptr %x, i64 {pc}, i32 {n}, i32 {e})"), ret)
 
     def after_call(self, r, ret):
         """Go on after a call if the callee came back to its return address.
@@ -395,13 +401,14 @@ class Fn(Ints, Mem, Vec, Lift):
         ok, up = self.lab("ret"), self.lab("up")
         g = self.known(ret)
         if t is None and g is None:
-            self.i(f"ret i64 {r}")
+            self.i(f"ret {RET} {r}")
             return
-        self.br(self.t(f"icmp eq i64 {r}, {self.pcv(ret)}"), ok, up, LIKELY)
+        to = self.t(f"extractvalue {RET} {r}, 0")
+        self.br(self.t(f"icmp eq i64 {to}, {self.pcv(ret)}"), ok, up, LIKELY)
         self.at(up)
-        self.i(f"ret i64 {r}")
+        self.i(f"ret {RET} {r}")
         self.at(ok)
-        n = self.t("load i32, ptr %k, align 8, !tbaa !4")
+        n = self.t(f"extractvalue {RET} {r}, 1")
         if t is None:
             return self.tail(g, n)
         self.i(f"store i32 {n}, ptr %n")
@@ -426,9 +433,8 @@ class Fn(Ints, Mem, Vec, Lift):
     def op_svc(self, i):
         self.sync(self.d)
         self.i(f"store i64 {self.pcv(i.pc + 4)}, ptr {self.reg_pc()}, align 8, !tbaa !3")
-        self.i(f"store i32 {self.t('load i32, ptr %n')}, ptr %k, align 8, !tbaa !4")
         self.i(f"store i32 {abi.EXIT_SYSCALL}, ptr {self.kp(abi.CODE)}, align 4, !tbaa !4")
-        self.i("ret i64 1")
+        self.ret("1", self.t("load i32, ptr %n"))
 
     def reg_pc(self):
         return self.t(f"getelementptr inbounds nuw i8, ptr %x, i32 {abi.PC}")

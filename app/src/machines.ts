@@ -236,6 +236,8 @@ export class Machines {
 			const r = await this.get(id);
 			for (const which of ["release", "previous"] as const) {
 				const m = await this.release(id, which);
+				// Without its release nobody knows what the machine needs, and then nothing may go.
+				if (r?.[which] && !m) throw new Error(`the ${which} of machine ${id} is missing`);
 				for (const d of names(m)) out.add(d);
 				if (r?.[which]) out.add(r[which]);
 			}

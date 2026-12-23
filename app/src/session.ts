@@ -430,10 +430,11 @@ export class Session extends EventTarget {
 		return !!this.machine && ["running", "saving"].includes(this.state) && this.system.abilities.includes("save") && this.machine.saveNow(ms);
 	}
 
-	/** Write the machine to a file, while it runs. */
-	async saveTo(o: SaveOrder): Promise<void> {
-		await this.#live().sync().catch(() => {});
-		await this.#live().ask("save-to", o);
+	/** Write the machine to a file, while it runs. False: the guest could not write its newest changes to its disk first. A user whose drive has a fault still needs the file. */
+	async saveTo(o: SaveOrder): Promise<boolean> {
+		const m = this.#live(), synced = await m.sync().then(() => true, (e) => (this.#emit("log", `sync: ${(e as Error).message}`), false));
+		await m.ask("save-to", o);
+		return synced;
 	}
 
 	// --- orders of the user --------------------------------------------------------------

@@ -199,6 +199,26 @@ await main({
 		drop(a.small, a.whole);
 	} },
 
+	/** The user starts the first machine while a file opens: both are there at the end, and no program ends. */
+	both: { async run(x) {
+		const a = await saved(x), t = await elsewhere(x);
+		await open(t, a.whole);
+		await wait(async () => /^Opening the file/.test(await said(t)), "the import");
+		await t.p.click("#start");
+		await wait(async () => await count(t) === 2, "both machines", 120_000);
+		await t.waitRunning();
+		const list = await t.p.evaluate("bunix.machines.list().then((l) => l.map((r) => [r.id, r.parent && 'machine' in r.parent]))") as [string, boolean][], first = list.find(([, file]) => !file)![0], now = await t.p.evaluate("bunix.record.id") as string;
+		x.note(`the tab shows the ${now === first ? "first machine" : "machine of the file"}: ${await said(t)}`);
+		if (now === first) x.match(await said(t), /The Linux from the file is in this browser now/);
+		await t.p.goto(`${x.s.url}?m=${list.find(([, file]) => file)![0]}`);
+		await t.waitRunning();
+		x.eq(await t.must("sha256sum </home/user/big"), a.sum, "the machine of the file");
+		await t.p.goto(`${x.s.url}?m=${first}`);
+		await t.waitRunning();
+		x.eq(await t.must("ls /home/user"), "", "the first machine");
+		drop(a.small, a.whole);
+	} },
+
 	/** The browser is killed while it opens a file: the next visit has the old machine, and nothing of the new one. */
 	cut: { async run(x) {
 		const a = await saved(x);

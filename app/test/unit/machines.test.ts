@@ -57,6 +57,10 @@ test("a browser that cannot read its files is not an empty browser", async () =>
 	const m = new Machines(async () => { throw Object.assign(new Error("the storage is broken"), { name: "UnknownError" }); });
 	await assert.rejects(m.list(), /broken/);
 	await assert.rejects(m.needs(), /broken/);
+	// A record whose release is gone: nobody knows what it needs, so nothing may be removed.
+	const dir = new MemDir(), lost = new Machines(asRoot(dir)), rec = await lost.create({ release: (await release()).release, system: "test" });
+	dir.dirs.get("machines")!.dirs.get(rec.id)!.files.delete(`release-${rec.release}.json`);
+	await assert.rejects(lost.needs(), /missing/);
 	assert.deepEqual(await new Machines(asRoot(new MemDir())).list(), []);
 });
 

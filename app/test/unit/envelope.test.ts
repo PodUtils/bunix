@@ -10,7 +10,7 @@ import { importDisk } from "../../../disk/src/image.ts";
 import { nodeFiles } from "../../../disk/src/node-files.ts";
 import { PackFile, partOfFile } from "../../../disk/src/pack-file.ts";
 import type { CachedImage } from "../../../mem/src/image.ts";
-import { ALIGN, readEnvelope, sectionOf, writeEnvelope, type About } from "../../src/envelope.ts";
+import { ALIGN, readEnvelope, saveTo, sectionOf, writeEnvelope, type About } from "../../src/envelope.ts";
 import { describe } from "../../src/image-hash.ts";
 import { imageText } from "../../src/machines.ts";
 import { forge, places } from "../forge.ts";
@@ -144,4 +144,19 @@ test("the page computes the same facts of an image as the build", async () => {
 	for (let at = 0; at < picture.length; at += 262144) list.push(sha(picture.subarray(at, at + 262144)).subarray(0, 16));
 	const d = await describe(new Blob([new Uint8Array(picture)]));
 	assert.deepEqual(d, { digest: sha(picture).toString("hex"), bytes: picture.length, chunks: Buffer.concat(list).toString("base64"), tree: sha(Buffer.concat(list)).toString("hex") });
+});
+
+test("a save is good only when the drive gives the same bytes back", async () => {
+	const to = (change: (b: Uint8Array<ArrayBuffer>) => void) => {
+		let bytes = new Uint8Array(0);
+		return { getFile: async () => new Blob([bytes]), createWritable: async () => {
+			const parts: Uint8Array[] = [];
+			return { write: async (b: Uint8Array) => void parts.push(b.slice()), abort: async () => {}, close: async () => {
+				bytes = new Uint8Array(Buffer.concat(parts));
+				change(bytes);
+			} };
+		} } as unknown as FileSystemFileHandle;
+	};
+	await saveTo({ to: to(() => {}), about, whole: false }, disk, null, () => {});
+	await assert.rejects(saveTo({ to: to((b) => { b[ALIGN + 30_000]! ^= 1; }), about, whole: false }, disk, null, () => {}), /damaged/);
 });

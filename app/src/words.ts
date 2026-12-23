@@ -58,6 +58,7 @@ const EN = {
 	saved: "Saved. The file has all files and programs of this Linux, also its passwords and keys. It does not have the programs that run now.",
 	download: "The browser saves the file now. It has all files and programs of this Linux, also its passwords and keys. Look at the download before you erase this Linux: the page cannot see how it ends.",
 	stop: "Stop",
+	notSynced: "Linux could not write its newest changes to its disk before, so they can be missing in the file.",
 	openBeside: "The Linux from the file is in this browser now. The one here could not be saved, so it stays open. Use \"More\" to go to the other one.",
 	badFile: "This file is not a complete saved Linux. Nothing was changed.",
 	newerFile: "This file is from a newer version of this site. Nothing was changed.",

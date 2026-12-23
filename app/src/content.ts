@@ -57,11 +57,20 @@ async function inTime<T>(p: Promise<T>, stop: AbortController): Promise<T> {
 /** All bytes of an answer. */
 async function bodyOf({ r, stop }: Answer): Promise<ArrayBuffer> {
 	const parts: Uint8Array<ArrayBuffer>[] = [], from = r.body?.getReader();
+	let size = 0;
 	for (;;) {
 		const { value, done } = from ? await inTime(from.read(), stop) : { value: undefined, done: true };
-		if (done) return new Blob(parts).arrayBuffer();
+		if (done) break;
 		parts.push(value!);
+		size += value!.length;
 	}
+	const all = new Uint8Array(size);
+	let at = 0;
+	for (const p of parts) {
+		all.set(p, at);
+		at += p.length;
+	}
+	return all.buffer;
 }
 
 
@@ -173,7 +182,8 @@ export class Content {
 	}
 
 	async #checked(p: Named, { r, stop }: Answer): Promise<WebAssembly.Module> {
-		const copy = bodyOf({ r: r.clone(), stop }), typed = /^application\/wasm\b/.test(r.headers.get("content-type") ?? "");
+		// V8 keeps compiled code only for a stream of the network.
+		const typed = /^application\/wasm\b/.test(r.headers.get("content-type") ?? ""), copy = bodyOf({ r: typed ? r.clone() : r, stop });
 		const module = typed ? WebAssembly.compileStreaming(r) : copy.then((b) => WebAssembly.compile(b));
 		module.catch(() => {});
 		if (await digestOf(await copy) !== p.digest) throw new CodedError("content-damaged", `${p.role} ${p.digest}`);

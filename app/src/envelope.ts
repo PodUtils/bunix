@@ -49,6 +49,7 @@
 import { exportDisk } from "../../disk/src/image.ts";
 import type { SegDisk } from "../../disk/src/disk.ts";
 import type { Source } from "../../disk/src/moment.ts";
+import { checkImage } from "../../disk/src/pack.ts";
 import { IndexWriter } from "../../disk/src/pack-file.ts";
 import { CodedError } from "../../mem/src/codes.ts";
 import type { CachedImage } from "../../mem/src/image.ts";
@@ -177,8 +178,9 @@ export async function saveTo(o: SaveOrder, disk: SegDisk | Source, image: Cached
 		await out.abort().catch(() => {});
 		throw e;
 	}
-	// The length and the head, from the drive.
-	await readEnvelope(await o.to.getFile());
+	// Read it again: the head, and each record of the disk with its hash. The image is not the work of the user, and an import compares it.
+	const file = await o.to.getFile(), { sections } = await readEnvelope(file);
+	await checkImage(sectionOf(file, sections.disk).stream());
 }
 
 // --- read ------------------------------------------------------------------------

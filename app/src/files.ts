@@ -65,15 +65,15 @@ async function save(app: App): Promise<void> {
 		notice("save", `${words.saving} ${size(done)} of ${size(all)}.`, [], "");
 	};
 	s.addEventListener("saving", bar);
-	let done: Awaited<ReturnType<typeof saveFile>> = null;
+	let done: Awaited<ReturnType<typeof saveFile>> = null, synced = true;
 	try {
 		const now = Date.now(), { id, created, memoryMiB } = record, all: About = { saved: now, machine: { id, created, memoryMiB }, ...about, release: record.release };
-		done = await saveFile(`linux-${new Date(now).toISOString().slice(0, 10)}.bunix`, (to) => s.saveTo({ to, about: all, whole }), stats.dataBytes + (whole ? image.bytes : 0));
+		done = await saveFile(`linux-${new Date(now).toISOString().slice(0, 10)}.bunix`, async (to) => { synced = await s.saveTo({ to, about: all, whole }); }, stats.dataBytes + (whole ? image.bytes : 0));
 	} finally {
 		s.removeEventListener("saving", bar);
 		dropNotice("save");
 	}
-	if (done) notice("save", done === "saved" ? words.saved : words.download);
+	if (done) notice("save", [done === "saved" ? words.saved : words.download, ...(synced ? [] : [words.notSynced])].join(" "));
 }
 
 // --- open ------------------------------------------------------------------------
@@ -84,11 +84,14 @@ const FAULTS: Partial<Record<Code, string>> = {
 	"release-old": words.olderFile, "content-missing": words.missingParts, "content-offline": words.offline, "disk-in-use": words.codes["disk-in-use"]!,
 };
 
+const IMPORT = "bunix-import";
 /** Space that an import leaves for the saves of the other machines. */
 const SPARE = 300 * MiB;
-/** A drive that gets full stops each machine of the browser, not only the new one. */
-async function askSpace({ sections: { disk, image } }: Head): Promise<void> {
-	const free = await freeSpace(), need = disk.bytes * 1.2 + (image?.bytes ?? 0) + SPARE;
+/** A drive that gets full stops each machine of the browser, not only the new one. `here`: the image is on the disk. */
+async function askSpace({ sections: { disk, image } }: Head, here: () => Promise<boolean>): Promise<void> {
+	const free = await freeSpace();
+	let need = disk.bytes * 1.2 + SPARE;
+	if (image && free !== null && free < need + image.bytes && !(await here())) need += image.bytes;
 	if (free !== null && free < need) throw new CodedError("disk-full", `an import needs ${need} bytes, and ${free} are free`);
 }
 
@@ -122,9 +125,10 @@ async function take(app: App, i: Import): Promise<boolean> {
 	if (!f) return false;
 	const { release, system, own } = f, { file, id, head: { about, sections }, tell, stop } = i, s = release.systems[system]!, image: Named = part(release, s.image);
 	const codec = await app.content.bytes(part(release, s.runtime), "codec.wasm");
+	const here = () => onFiles(app.base, { t: "has", image, codec }, tell, stop);
 	// Without the image in the file, it is on this disk or on the site.
-	if (!sections.image && !(await onFiles(app.base, { t: "has", image, codec }, tell, stop)) && !(await app.content.reachable(image))) return false;
-	await askSpace(i.head);
+	if (!sections.image && !(await here()) && !(await app.content.reachable(image))) return false;
+	await askSpace(i.head, here);
 	const { machine, saved } = about;
 	try {
 		const record = await app.machines.create({ id, release, system, memoryMiB: memoryOf(machine.memoryMiB), parent: { machine: machine.id, saved } });
@@ -147,9 +151,11 @@ async function open(app: App, given?: File): Promise<void> {
 		const head = await onFiles(app.base, { t: "look", file });
 		// A relay of the user can be on this PC or in its network.
 		if (!(await ask(words.openTitle, [words.openWarning, ...(app.relay.length ? [words.openRelay] : [])].join(" "), words.openYes))) return;
+		say(words.opening, true);
 		const i: Import = { file, head, id, stop: stop.signal, tell: (done, all) => say(`${words.opening} ${size(done)} of ${size(all)}.`, true) };
 		// The lock says to other tabs that the machine is not cut work. Nobody asks for it: it is in no list yet.
-		const got = await navigator.locks.request(lockName(id), () => app.content.hold(() => take(app, i)));
+		// One import at a time in this browser: two of them would count the same free space.
+		const got = await navigator.locks.request(IMPORT, { signal: stop.signal }, () => navigator.locks.request(lockName(id), () => app.content.hold(() => take(app, i))));
 		if (!got) return say(words.missingParts);
 	} catch (e) {
 		// The machine that is here was not touched, and it still runs.
@@ -168,22 +174,31 @@ async function cleanSoon(app: App): Promise<void> {
 	for (let i = 0; i < 20 && !(await app.clean().catch(() => null)); i++) await new Promise((r) => setTimeout(r, 15_000));
 }
 
-/** Show the new machine in this tab. The programs of the one that is here must be saved first. */
+/**
+ * Show the new machine in this tab. The programs of the one that is here must
+ * be saved first. From the look at the session to app.open() nothing waits,
+ * except for that save, and after it the look is repeated: the user can start
+ * another machine at any moment.
+ */
 async function go(app: App, id: string): Promise<void> {
+	const record = await app.machines.get(id);
+	if (!record) throw new CodedError("machine-gone", id);
 	const { session: old, claim } = app;
+	// The first machine starts in this moment.
+	if (!old && document.body.dataset.view === "steps") return notice("open", words.openBeside);
 	if (old) {
 		try {
 			if (["starting", "running", "saving"].includes(old.state)) await old.sleep();
 		} catch (e) {
 			app.note(`open: the machine here cannot sleep: ${faultOf(e).detail}`);
-			if (app.session) return notice("open", words.openBeside);
+			// Another save was faster.
+			if (app.session === old && old.state !== "asleep") return notice("open", words.openBeside);
 		}
+		if (app.session && app.session !== old) return notice("open", words.openBeside);
 		// With no wait after the sleep: a click on the page would wake it.
 		old.end();
 	}
 	claim?.release();
-	const record = await app.machines.get(id);
-	if (!record) throw new CodedError("machine-gone", id);
 	// A page with the address of one machine must come back to the one that it shows.
 	if (new URLSearchParams(location.search).has("m")) history.replaceState(null, "", `?m=${id}`);
 	app.screen?.clear();

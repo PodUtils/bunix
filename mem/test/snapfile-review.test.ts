@@ -20,7 +20,7 @@ const used = (d: MemDir) => FILES.map((f) => d.bytes(f)).find((b) => b.length > 
 /** The JSON of the head in a slot, if there is one. */
 const head = (b: Uint8Array, slot: number) => {
 	const at = slot * 4096, n = b.length > at ? new DataView(b.buffer, b.byteOffset + at).getUint32(16, true) : 0;
-	return n ? JSON.parse(new TextDecoder().decode(b.subarray(at + 32, at + 32 + n))) as { seq: number; meta: number; parts: { at: number }[] } : null;
+	return n ? JSON.parse(new TextDecoder().decode(b.subarray(at + 32, at + 32 + n))) as { seq: number; meta: number; named: boolean; parts: { at: number }[] } : null;
 };
 
 test("after a head that perhaps came to the disk, no other save uses its frames", async () => {
@@ -239,33 +239,71 @@ class NameDir extends MemDir {
 	}
 }
 
-test("the first save counts only when the names of its files survive a power cut", async () => {
+/** Wait until `fn` is true, some turns of the event loop later. */
+const soon = async (fn: () => boolean) => {
+	for (let i = 0; i < 200 && !fn(); i++) await new Promise((r) => setTimeout(r, 5));
+	assert.ok(fn());
+};
+/** Whether the newest head in the files says that the names are safe. */
+const signed = (d: MemDir) => FILES.flatMap((f) => [0, 1].map((n) => head(d.bytes(f), n))).filter((h) => h).sort((x, y) => y!.seq - x!.seq)[0]!.named;
+
+test("the first save counts at once, and says when the names of its files survive a power cut", async () => {
 	const d = new NameDir(), go = Promise.withResolvers<void>();
 	d.wait = go.promise;
-	let s = await open(d), done = false;
-	const first = s.save(memory(3), undefined, "A").then(() => (done = true));
-	await new Promise((r) => setTimeout(r, 50));
-	assert.equal(done, false);
-	go.resolve();
-	await first;
-	d.cut();
+	let s = await open(d);
+	assert.equal((await s.save(memory(3), undefined, "A")).named, false);
+	// The browser ends now, without a power cut.
+	s.close();
+	d.crash(true);
+	d.wait = Promise.resolve();
 	s = await open(d);
 	assert.equal(s.meta(), "A");
 	assert.deepEqual(await back(s, 3 * PAGE), memory(3));
-	assert.equal(d.syncs, 1, "a later visit does not do it again");
-	// A tab that ends too soon: the names are seen, but nobody made them safe.
-	const e = new NameDir();
-	e.wait = new Promise(() => {});
-	s = await open(e);
-	await s.save(memory(3), undefined, "quick", { quick: true });
 	s.close();
-	e.wait = Promise.resolve();
+	// The names are safe later, and the save gets a head that says so.
+	const e = new NameDir(), later = Promise.withResolvers<void>();
+	e.wait = later.promise;
 	s = await open(e);
-	assert.equal(e.syncs, 2);
-	await s.save(memory(3, 2), undefined, "B");
+	await s.save(memory(3), undefined, "A");
+	const which = s.current;
+	assert.equal(signed(e), false);
+	let gone = false;
+	const leave = s.prove(which).then(() => (gone = true));
+	await new Promise((r) => setTimeout(r, 30));
+	assert.equal(gone, false, "the memory stays until then");
+	later.resolve();
+	await leave;
+	await soon(() => signed(e));
+	assert.equal(s.current, which, "it is the same save");
+	s.close();
 	e.cut();
 	s = await open(e);
-	assert.equal(s.meta(), "B");
+	assert.equal(s.meta(), "A");
+	assert.deepEqual(await back(s, 3 * PAGE), memory(3));
+	assert.equal(e.syncs, 1, "a later visit does not do it again");
+	// A damaged save goes with both of its heads.
+	await s.reject();
+	assert.equal(s.present, false);
+	s.close();
+	s = await open(e);
+	assert.equal(s.present, false);
+	s.close();
+});
+
+test("a save of the changes, and a power cut at each moment, after a save with two heads", async () => {
+	for (let fuse = 0; fuse < 12; fuse++) {
+		const d = new NameDir(rng(fuse)), s = await open(d), a = memory(40), b = memory(40);
+		b[5 * PAGE] = 9;
+		await s.save(a, undefined, "A");
+		await soon(() => signed(d));
+		d.fuse = fuse;
+		const done = await s.save(b, undefined, "B").then(() => true, () => false);
+		d.cut();
+		const t = await open(d), tag = t.meta();
+		assert.ok(tag === "B" || !done && tag === "A", `${fuse}: ${tag}`);
+		assert.deepEqual(await back(t, a.length), tag === "A" ? a : b);
+		t.close();
+	}
 });
 
 test("a head that is only in the cache of the system does not replace a save on the disk", async () => {

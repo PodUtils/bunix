@@ -32,7 +32,9 @@ const MiB = 1048576;
 /** After a longer stop (ms) the monotonic clock of the guest goes on as if no time had passed: its watchdogs have limits of minutes. */
 const STILL = 30_000;
 /** Ask for the jobs of the user when the guest has been quiet for this long, and then this often (ms). */
-const JOBS_AFTER = 1000, JOBS_EVERY = 5000;
+const JOBS_AFTER = 300, JOBS_EVERY = 5000;
+/** Look at the guest this often (ms). */
+const LOOK = 500;
 /** An agent that has not answered after this time counts as one that cannot, and one that ended is started again after this time (ms). */
 const AGENT_LATE = 10_000, AGENT_AGAIN = 30_000;
 const wall = () => performance.timeOrigin + performance.now();
@@ -73,7 +75,7 @@ export class Vm {
 	/** Something came for the guest while it could not go on by itself. */
 	#needed: WakeReason | null = null;
 	/** The save of the guest that stands still now (SnapFile.current). */
-	#frozenAs: object | undefined;
+	#frozenAs: string | undefined;
 	/** Ends the save of a guest that is on its way to be parked. */
 	#parking: AbortController | null = null;
 	#heldAt = 0;
@@ -101,7 +103,7 @@ export class Vm {
 		if (this.#link) this.#link.onWant = () => this.#need("network");
 		kernel.kernel.onHeldIrq = () => this.#need("event");
 		this.#peak = (report.load?.pages ?? 0) * 4096;
-		this.#tick = setInterval(() => void this.#sample(), 1000);
+		this.#tick = setInterval(() => void this.#sample(), LOOK);
 	}
 
 	/** Fetch the rest of the image while the guest is quiet. The page asks for it when the user has a prompt. */

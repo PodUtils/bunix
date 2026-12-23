@@ -1,6 +1,6 @@
 diff -ruN a/js/core/kernel.ts b/js/core/kernel.ts
---- a/js/core/kernel.ts	2026-12-23 12:38:27.819770336 +0000
-+++ b/js/core/kernel.ts	2026-12-23 12:38:27.828770298 +0000
+--- a/js/core/kernel.ts	2026-12-23 16:18:02.932530119 +0000
++++ b/js/core/kernel.ts	2026-12-23 16:18:03.100529374 +0000
 @@ -1089,7 +1089,7 @@
  		if (this.vsock.enabled) d.vsock = this.vsock.probed ? this.vsock.saveState() : null;
  		if (this.shm.enabled) d.shm = this.shm.probed ? this.shm.saveState() : null;
@@ -10,7 +10,7 @@ diff -ruN a/js/core/kernel.ts b/js/core/kernel.ts
  		if (this.serial.enabled) d.serial = this.serial.probed ? this.serial.saveState() : null;
  		if (this.bluetooth.enabled) d.bluetooth = this.bluetooth.probed ? this.bluetooth.saveState() : null;
  		if (this.usb.enabled) d.usb = this.usb.probed ? this.usb.saveState() : null;
-@@ -1109,7 +1109,10 @@
+@@ -1109,7 +1109,12 @@
  		if (d.camera) this.camera.restoreState(d.camera);
  		if (d.vsock) this.vsock.restoreState(d.vsock);
  		if (d.shm) this.shm.restoreState(d.shm);
@@ -18,13 +18,15 @@ diff -ruN a/js/core/kernel.ts b/js/core/kernel.ts
 +		if (d.gpu) {
 +			this.virtio.restoreState(d.gpu.transport);
 +			if (d.gpu.model) this.gpu?.restoreState(d.gpu.model);
++			// The guest keeps its size until the host says another one: else it would take the first size of a new machine for a moment.
++			if (d.gpu.model?.size) this.display.setSize(d.gpu.model.size);
 +		}
  		// No port state: ports the guest had open come back hung up (with or without the option now).
  		if (d.serial) this.serial.restoreState(d.serial);
  		// No controller state: the restored kernel drops its hci0 and takes what this machine attaches, as a new id.
 diff -ruN a/js/core/snapshot.ts b/js/core/snapshot.ts
---- a/js/core/snapshot.ts	2026-12-23 12:38:27.819770336 +0000
-+++ b/js/core/snapshot.ts	2026-12-23 12:38:27.828770298 +0000
+--- a/js/core/snapshot.ts	2026-12-23 16:18:03.071529503 +0000
++++ b/js/core/snapshot.ts	2026-12-23 16:18:03.095529396 +0000
 @@ -29,6 +29,7 @@
  import type { SoundSnapshot } from "./sound.ts";
  import type { TtySessionSnapshot } from "./tty.ts";
@@ -51,7 +53,7 @@ diff -ruN a/js/core/snapshot.ts b/js/core/snapshot.ts
  	 * restore hangs up. No port state. Not checked against the restoring
 diff -ruN a/js/core/virtio-gpu.ts b/js/core/virtio-gpu.ts
 --- a/js/core/virtio-gpu.ts	2026-12-22 18:09:16.000000000 +0000
-+++ b/js/core/virtio-gpu.ts	2026-12-23 12:38:27.829770294 +0000
++++ b/js/core/virtio-gpu.ts	2026-12-23 16:18:03.100529374 +0000
 @@ -9,8 +9,8 @@
  // physical size of the display option, fitted by fitGpuSize(); a change on
  // a running machine is a display event, displayChanged()), RESOURCE_CREATE_2D, RESOURCE_UNREF,
@@ -63,7 +65,7 @@ diff -ruN a/js/core/virtio-gpu.ts b/js/core/virtio-gpu.ts
  // software rendering on dumb buffers.
  //
  // Resources: a guest resource's pixels live in its backing, guest pages the
-@@ -134,6 +134,28 @@
+@@ -134,6 +134,30 @@
  	height: number;
  }
  
@@ -73,6 +75,8 @@ diff -ruN a/js/core/virtio-gpu.ts b/js/core/virtio-gpu.ts
 +	scanout: { id: number; rect: Rect } | null;
 +	/** The pointer's picture; without it a restored page has no pointer until the guest sets another one. */
 +	cursor?: { id: number; hotX: number; hotY: number } | null;
++	/** The size of the display that the guest knows. */
++	size?: DisplaySize | null;
 +}
 +
 +/** Host copies of all shown resources together: two pictures of 7680x4320, or many small ones. */
@@ -92,7 +96,7 @@ diff -ruN a/js/core/virtio-gpu.ts b/js/core/virtio-gpu.ts
  /** What a backend is given besides a command. */
  export interface GpuBackendContext {
  	/** The kernel's memory (read at call time; a backend on another thread gets copies). */
-@@ -176,7 +198,7 @@
+@@ -176,7 +200,7 @@
  	memory: () => WebAssembly.Memory;
  	display: GpuDisplay;
  	backend?: GpuBackend;
@@ -101,7 +105,7 @@ diff -ruN a/js/core/virtio-gpu.ts b/js/core/virtio-gpu.ts
  	onFlush?: (rect: Rect) => void;
  	log?: (msg: string) => void;
  }
-@@ -210,7 +232,13 @@
+@@ -210,7 +234,13 @@
  	#memory: () => WebAssembly.Memory;
  	#display: GpuDisplay;
  	#backend: GpuBackend | undefined;
@@ -116,7 +120,16 @@ diff -ruN a/js/core/virtio-gpu.ts b/js/core/virtio-gpu.ts
  	#log: (msg: string) => void;
  	#resources = new Map<number, Resource>();
  	/** Scanout 0: the resource and the rectangle shown, or null. */
-@@ -233,7 +261,7 @@
+@@ -220,6 +250,8 @@
+ 	#eventsRead = 0;
+ 	/** The size last answered to GET_DISPLAY_INFO, or null before the first (displayChanged()). */
+ 	#told: DisplaySize | null = null;
++	/** The same for GET_EDID, where Linux takes its modes from. */
++	#edid: DisplaySize | null = null;
+ 	/** An unfenced backend command is pending: later ones wait. */
+ 	#stalled = false;
+ 	/** The last fenced answer still to go back (later fenced answers go after it). */
+@@ -233,7 +265,7 @@
  		this.#memory = opts.memory;
  		this.#display = opts.display;
  		this.#backend = opts.backend;
@@ -125,7 +138,31 @@ diff -ruN a/js/core/virtio-gpu.ts b/js/core/virtio-gpu.ts
  		this.#log = opts.log ?? (() => {});
  	}
  
-@@ -310,7 +338,83 @@
+@@ -253,7 +285,11 @@
+ 
+ 	configWrite(offset: number, data: Uint8Array): void {
+ 		// events_clear (offset 4): write 1 to clear.
+-		if (offset === 4 && data.length >= 4) this.#eventsRead &= ~new DataView(data.buffer, data.byteOffset).getUint32(0, true);
++		if (offset !== 4 || data.length < 4) return;
++		const clear = new DataView(data.buffer, data.byteOffset).getUint32(0, true);
++		this.#eventsRead &= ~clear;
++		// Linux reads the size and clears the event after that. A change in between is told again, or it would be lost.
++		if (clear & EVENT_DISPLAY) this.displayChanged();
+ 	}
+ 
+ 	/** Set by the owner (Kernel): tells the transport that the config changed. */
+@@ -274,8 +310,8 @@
+ 	 * True when raised.
+ 	 */
+ 	displayChanged(force = false): boolean {
+-		const s = this.#size(), t = this.#told;
+-		if (!force && (!t || (t.width === s.width && t.height === s.height && t.dpi === s.dpi))) return false;
++		const s = this.#size(), old = (t: DisplaySize | null) => t !== null && (t.width !== s.width || t.height !== s.height || t.dpi !== s.dpi);
++		if (!force && !old(this.#told) && !old(this.#edid)) return false;
+ 		this.#eventsRead |= EVENT_DISPLAY;
+ 		this.#notifyFn?.();
+ 		return true;
+@@ -310,7 +346,84 @@
  	 */
  	held(): string {
  		const back = this.#backend?.blocker?.() ?? "";
@@ -143,6 +180,7 @@ diff -ruN a/js/core/virtio-gpu.ts b/js/core/virtio-gpu.ts
 +			})),
 +			scanout: s && { id: s.res.id, rect: { ...s.rect } },
 +			cursor: this.#cursorAt && { ...this.#cursorAt },
++			size: this.displaySize,
 +		};
 +	}
 +
@@ -210,7 +248,7 @@ diff -ruN a/js/core/virtio-gpu.ts b/js/core/virtio-gpu.ts
  	}
  
  	/** Resources the 2D model holds (for tests and stats). */
-@@ -330,6 +434,7 @@
+@@ -330,6 +443,7 @@
  			// Cursor commands: no answer but the buffer back.
  			for (let c = q.pop(); c; c = q.pop()) {
  				this.stats.cursor++;
@@ -218,7 +256,16 @@ diff -ruN a/js/core/virtio-gpu.ts b/js/core/virtio-gpu.ts
  				q.push(c, 0);
  			}
  			return;
-@@ -502,10 +607,7 @@
+@@ -425,7 +539,7 @@
+ 				need(HDR + 8);
+ 				if (dv.getUint32(HDR, true) !== 0) throw new GpuError(GPU_RESP.ERR_INVALID_SCANOUT_ID, "edid");
+ 				const out = resp(GPU_RESP.OK_EDID, HDR + 8 + 1024);
+-				const edid = makeEdid(this.#size());
++				const edid = makeEdid(this.#edid = this.#size());
+ 				new DataView(out.buffer).setUint32(HDR, edid.length, true);
+ 				out.set(edid, HDR + 8);
+ 				return out;
+@@ -502,10 +616,7 @@
  					return this.#toBackend(req, GPU_RESP.ERR_INVALID_RESOURCE_ID);
  				}
  				if (r.x + r.width > res.width || r.y + r.height > res.height) throw new GpuError(GPU_RESP.ERR_INVALID_PARAMETER, "set_scanout rect");
@@ -230,7 +277,7 @@ diff -ruN a/js/core/virtio-gpu.ts b/js/core/virtio-gpu.ts
  				this.#setScanout({ res, rect: r });
  				return resp(GPU_RESP.OK_NODATA);
  			}
-@@ -526,13 +628,16 @@
+@@ -526,13 +637,16 @@
  				if (!res) {
  					if (this.#scanout3d?.id === dv.getUint32(HDR + 16, true)) {
  						this.stats.flushes++;
@@ -249,7 +296,7 @@ diff -ruN a/js/core/virtio-gpu.ts b/js/core/virtio-gpu.ts
  				}
  				return resp(GPU_RESP.OK_NODATA);
  			}
-@@ -575,7 +680,10 @@
+@@ -575,7 +689,10 @@
  			if (!s) this.#display.setScanout(null);
  		}
  		if (!s) {
@@ -261,7 +308,7 @@ diff -ruN a/js/core/virtio-gpu.ts b/js/core/virtio-gpu.ts
  			return;
  		}
  		const { res, rect } = s;
-@@ -587,6 +695,7 @@
+@@ -587,6 +704,7 @@
  			mode: { width: rect.width, height: rect.height, stride, format: FOURCC_XRGB8888 },
  			pixels: () => res.host!.subarray(start),
  		});
@@ -271,7 +318,7 @@ diff -ruN a/js/core/virtio-gpu.ts b/js/core/virtio-gpu.ts
  	/** A backend's resource on the scanout: the display gets its mode and no pixels (the renderer presents it). */
 diff -ruN a/js/web/audio.ts b/js/web/audio.ts
 --- a/js/web/audio.ts	2026-12-22 18:09:16.000000000 +0000
-+++ b/js/web/audio.ts	2026-12-23 12:38:27.829770294 +0000
++++ b/js/web/audio.ts	2026-12-23 16:18:03.099529378 +0000
 @@ -195,6 +195,8 @@
  	readonly playing: boolean;
  	/** Silences the output; the guest's stream goes on. */

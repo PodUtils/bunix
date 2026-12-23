@@ -7,9 +7,8 @@
 //
 // Environment: see desk.ts. TREE: a directory with the files of the image
 // (the tree of feature/merged.sh), for the names of functions. JSON_OUT: a
-// line for each round. TAG: its name. FILES: as in product.ts.
+// line for each round. TAG: its name.
 
-import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { Desk, median, sleep } from "./desk.ts";
 import { shares } from "./profile.ts";
@@ -25,11 +24,7 @@ async function round(i: number): Promise<Record<string, unknown>> {
 		await d.start();
 		r.boot = s1((await d.boot()).user!);
 		await d.sh("systemctl is-system-running --wait");
-		if (process.env.FILES) {
-			const tar = execFileSync("tar", ["czf", "-", "--owner=0", "--group=0", "-C", process.env.FILES, "."], { maxBuffer: 1 << 26 }).toString("base64");
-			for (let at = 0; at < tar.length; at += 60_000) await d.sh(`echo ${tar.slice(at, at + 60_000)} | base64 -d >>/tmp/files.tgz`);
-			await d.sh("tar xzf /tmp/files.tgz -C / && systemctl daemon-reload && rm /tmp/files.tgz");
-		}
+		await d.overlay();
 		await d.eval("lab.calm(1000)");
 		r.textMiB = Math.round(await d.guestUsed());
 		let before = await profile();

@@ -46,6 +46,7 @@ try {
 	assert.equal(await d.eval("lab.failed"), null);
 	await d.sh("systemctl is-system-running --wait");
 	await say("up");
+	await d.overlay();
 	if (what !== "boot") {
 		assert.match(await d.sh(`${SCRIPT} start; echo rc=$?`), /rc=0/);
 		await d.eval("(lab.view.box.focus(), 0)");

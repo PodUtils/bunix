@@ -95,8 +95,14 @@ export async function waitQuiet(limit, minutes) {
 
 /** Open the file without sharing. Windows closes it when this process ends. */
 const EXCLUSIVE = 0x10000000; // UV_FS_O_EXLOCK
-export async function lockFile(path) {
+/**
+ * The lock is not fair: a program that takes it again at once keeps all others
+ * out. pauseMs: wait this long before the first try. A session uses it before
+ * each round, so the programs that wait already come first.
+ */
+export async function lockFile(path, { pauseMs = 0 } = {}) {
 	const t0 = now();
+	await sleep(pauseMs);
 	for (;;) {
 		try {
 			const fd = openSync(path, constants.O_RDWR | constants.O_CREAT | EXCLUSIVE);

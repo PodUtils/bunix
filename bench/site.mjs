@@ -14,6 +14,11 @@
 //                  Open the page again, with a cold file cache
 //   third visit    the browser was closed one second after a write
 //
+//   node site.mjs --interrupted
+//
+// A first visit that ends while the page still loads, a second one that can
+// load the rest, and a third one without a network that reads each file.
+//
 //   node site.mjs --returns 20 [--offline] [--quiet 40]
 //
 // One first visit, then 20 later ones, each with a new process of the browser
@@ -235,6 +240,34 @@ async function returns(env, url, { n, offline }, visits) {
 	await remove(dataDir);
 }
 
+/**
+ * Is the copy of the image complete? The first visit ends while the page still
+ * loads the image. The second one has time to load the rest. The third one has
+ * no network, and its guest reads each file of the image: a part that is
+ * missing gives a read error.
+ */
+async function interrupted(env, url, visits) {
+	const dataDir = join(env.runDir, "site");
+	await remove(dataDir);
+	const read = 'find / -xdev -type f -size +0 ! -path "/proc/*" ! -path "/sys/*" -print0 2>/dev/null | xargs -0 cat 2>/tmp/faults | wc -c; grep -v "Permission denied" /tmp/faults | head -n 3; echo "faults $(grep -vc "Permission denied" /tmp/faults)"';
+	visits.push(await visit({ env, dataDir, url, line: { mbit: 20, rttMs: 40 }, first: true, work: async ({ line, host }) => {
+		await sleep(5000);
+		return { step: "broken off 5 s after the first answer, 20 Mbit/s", loaded: line.hosts.get(host).down };
+	} }));
+	visits.push(await visit({ env, dataDir, url, line: {}, first: false, work: async ({ line, host, t0 }) => {
+		const all = await loaded(line, host, t0);
+		await sleep(QUIET_MS);
+		return { step: "with the network, until the site sent nothing for 10 s and more", loaded: line.hosts.get(host)?.down ?? 0, ...all };
+	} }));
+	visits.push(await visit({ env, dataDir, url, line: { offline: true }, first: false, work: async ({ page }) => {
+		const { output } = await command(page, read, 900_000);
+		return { step: "without a network: read each file of the image", loaded: 0, output };
+	} }));
+	await remove(dataDir);
+}
+
+const interruptedReport = ({ url, site, visits, error }) => `## ${url}, build ${site?.build}: a load that was broken off\n\n${visits.map((v, i) => `${i + 1}. ${v.step}: ${mb(v.loaded)} MB of the site, ${v.marks.answer.toFixed(0)} ms to the first answer.${v.output ? ` Output: ${v.output.replaceAll("\n", "; ")}.` : ""}${v.log.filter((l) => !/ (ready|kept)/.test(l)).slice(0, 4).map((l) => `\n   * ${l}`).join("")}`).join("\n")}\n${error ? `\nERROR: ${error}\n` : ""}`;
+
 function returnsReport({ url, site, visits, error, offline }) {
 	const tried = visits.slice(1);
 	const later = tried.filter((v) => !v.error);
@@ -303,7 +336,7 @@ async function main() {
 	const { values: o, positionals } = parseArgs({ allowPositionals: true, options: {
 		url: { type: "string", default: "https://bunix.ajam.dev/" }, rounds: { type: "string", default: "5" }, lines: { type: "string", default: "0/0,20/40" },
 		profile: { type: "string", default: "L4" }, chrome: { type: "string" }, lock: { type: "string" },
-		returns: { type: "string" }, offline: { type: "boolean" }, quiet: { type: "string", default: "40" },
+		returns: { type: "string" }, offline: { type: "boolean" }, quiet: { type: "string", default: "40" }, interrupted: { type: "boolean" },
 	} });
 	QUIET_MS = Number(o.quiet) * 1000;
 	if (positionals[0] === "report") {
@@ -321,12 +354,13 @@ async function main() {
 	const common = { schema: 1, session: started, url: o.url, profile: o.profile, host: hostInfo(), chrome: await programVersion(chrome) };
 	await guard();
 	if (profile.cpus) await keepAway(profile.cpus);
-	if (o.returns) {
-		const lock = await lockFile(o.lock ?? process.env.BENCH_LOCK ?? join(work, "bench.lock"));
+	if (o.returns || o.interrupted) {
+		const lock = await lockFile(o.lock ?? process.env.BENCH_LOCK ?? join(work, "bench.lock"), { pauseMs: 10_000 });
 		const record = { ...common, offline: Boolean(o.offline), quietMs: QUIET_MS, visits: [] };
 		try {
 			record.site = await (await fetch(new URL("site.json", o.url))).json();
-			await returns(env, o.url, { n: Number(o.returns), offline: Boolean(o.offline) }, record.visits);
+			if (o.interrupted) await interrupted(env, o.url, record.visits);
+			else await returns(env, o.url, { n: Number(o.returns), offline: Boolean(o.offline) }, record.visits);
 		} catch (e) {
 			record.error = e.message;
 		} finally {
@@ -334,7 +368,7 @@ async function main() {
 			await cleanUp();
 		}
 		writeFileSync(join(out, "returns.json"), `${JSON.stringify(record, null, 1)}\n`);
-		const md = returnsReport(record);
+		const md = (o.interrupted ? interruptedReport : returnsReport)(record);
 		writeFileSync(join(out, "report.md"), md);
 		console.log(`${md}\nresults: ${out}`);
 		return record.error ? 2 : 0;
@@ -343,7 +377,7 @@ async function main() {
 	const records = [];
 	for (let i = 0; i < Number(o.rounds); i++)
 		for (const { name, ...line } of i % 2 ? lines.toReversed() : lines) {
-			const lock = await lockFile(o.lock ?? process.env.BENCH_LOCK ?? join(work, "bench.lock"));
+			const lock = await lockFile(o.lock ?? process.env.BENCH_LOCK ?? join(work, "bench.lock"), { pauseMs: 10_000 });
 			const record = { ...common, name, line, round: i, started: new Date().toISOString() };
 			try {
 				// The build can change between two rounds: each record names it.

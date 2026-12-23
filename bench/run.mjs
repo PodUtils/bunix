@@ -121,7 +121,7 @@ async function measure(options, log = console.error) {
 	const targets = texts.map((t) => makeTarget(t, env));
 	const lock = o.lock ?? process.env.BENCH_LOCK ?? join(WORK, "bench.lock");
 	const locked = async (f) => {
-		const held = await lockFile(lock);
+		const held = await lockFile(lock, { pauseMs: 10_000 });
 		try {
 			return await f(held.waitedMs);
 		} finally {

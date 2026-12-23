@@ -1,21 +1,24 @@
 // SPDX-License-Identifier: 0BSD
 // One tab has the machine. A Web Lock says which one: the browser frees it
 // when the tab ends, also after a crash. Another tab can ask for the machine;
-// the first one then saves it and lets go. If it cannot save it, it says so
-// and keeps it: only the user can decide to lose the programs that run. A tab
-// that does not answer (the browser froze it) loses the lock.
+// the first one then saves it and lets go. It keeps the machine if it cannot
+// save it, or if it does not answer (the browser froze it, or its drive is
+// slow). Only the user can decide to end the programs that run there: then the
+// other tab takes the lock by force.
 //
 // A second lock is for the files. Each tab that has the machine shares it,
-// and who deletes the files has it alone. Nobody takes this one by force, so
-// a tab that was frozen while it deleted a machine cannot go on later in the
-// files of the next owner.
+// and who deletes the files has it alone. Nobody takes this one by force. A
+// tab that stood still learns of its loss later than it goes on, so before it
+// deletes or writes something it asks who has the lock of the machine.
 
-import { CodedError, faultOf, type Code } from "../../mem/src/codes.ts";
+import { faultOf, type Code } from "../../mem/src/codes.ts";
 
 /** A tab that works answers at once. */
 const ANSWER_MS = 1500;
 /** Saving can take long on a slow disk. */
 const SAVE_MS = 90_000;
+/** The wait for a tab that changes or deletes the files at this moment. Longer: it stands still. */
+export const FILES_MS = 20_000;
 
 /**
  * `ask`: `n` is the number of the question, and `lose` allows the end of the
@@ -25,19 +28,40 @@ const SAVE_MS = 90_000;
  */
 export type Word = { t: "ask"; n: number; lose: boolean } | { t: "wait" } | { t: "no"; n: number; why: Code } | { t: "force" };
 
-/** The other tab keeps the machine, because it could not save it. */
-export class KeptError extends CodedError {}
+/** The other tab keeps the machine: it could not save it, or (`code` is null) it does not answer. */
+export class KeptError extends Error {
+	readonly code: Code | null;
+	constructor(code: Code | null) {
+		super(code ?? "the other tab does not answer");
+		this.name = "KeptError";
+		this.code = code;
+	}
+}
 
 /** `lose`: the machine goes to the other tab also when it cannot be saved. If this rejects, the machine stays here. */
 export type OnAsk = (lose: boolean) => Promise<void>;
 
 const filesOf = (name: string): string => `files ${name}`;
 
-/** Run `work` if no tab has the files of the machine open, and let no tab open them until it is done. False: a tab has them. */
+/** The name of this tab in the list of all locks. */
+let me: Promise<string> | null = null;
+const client = (): Promise<string> => me ??= (async () => {
+	const name = `tab ${Math.random()}`;
+	return await navigator.locks.request(name, async () => (await navigator.locks.query()).held!.find((l) => l.name === name)!.clientId!) as string;
+})();
+
+/** This tab has the lock at this moment, and no other tab took it by force. */
+export async function holds(name: string): Promise<boolean> {
+	const id = await client();
+	return (await navigator.locks.query()).held!.some((l) => l.name === name && l.clientId === id);
+}
+
+/** Run `work` if no tab has the files of the machine open, and let no tab open them until it is done. The caller has the lock of the machine. False: another tab has the files, or it took the lock. */
 export function alone(name: string, work: () => Promise<void>): Promise<boolean> {
 	return navigator.locks.request(filesOf(name), { ifAvailable: true }, async (l) => {
-		if (l) await work();
-		return l !== null;
+		if (!l || !(await holds(name))) return false;
+		await work();
+		return true;
 	}) as Promise<boolean>;
 }
 
@@ -88,7 +112,10 @@ export class Claim {
 					// The worker of a tab that stands still closes its files.
 					if (o.steal) c.#channel.postMessage({ t: "force" } satisfies Word);
 					// A tab that deletes the files of this machine now ends that first.
-					c.#open().then(() => resolve(c.held ? c : null), reject);
+					c.#open().then(() => resolve(c.held ? c : null), (e) => {
+						c.release();
+						reject(e);
+					});
 				});
 			}).catch((e) => {
 				// Another tab took the lock by force.
@@ -100,14 +127,15 @@ export class Claim {
 
 	#open(): Promise<void> {
 		return new Promise((resolve, reject) => {
-			const all = navigator.locks.request(filesOf(this.#name), { mode: "shared", signal: this.#over.signal }, () => new Promise<void>((free) => {
+			const late = AbortSignal.timeout(FILES_MS), signal = AbortSignal.any([this.#over.signal, late]);
+			const all = navigator.locks.request(filesOf(this.#name), { mode: "shared", signal }, () => new Promise<void>((free) => {
 				this.#close = async () => {
 					free();
 					await all;
 				};
 				resolve();
 			})) as Promise<void>;
-			all.catch((e) => (this.held ? reject(e) : resolve()));
+			all.catch((e) => (this.held ? reject(late.aborted ? new KeptError(null) : e) : resolve()));
 		});
 	}
 
@@ -127,22 +155,32 @@ export class Claim {
 
 	/**
 	 * Ask the other tab to save the machine, and wait for it. It is a KeptError
-	 * if that tab cannot save it, and `lose` is not set. A tab that does not
-	 * answer, or that needs too long after its answer, loses the machine.
+	 * if that tab cannot save it or does not answer. `lose`: the user knows that
+	 * its programs end, and then the machine comes in any case.
 	 * Several tabs can want it: they take turns, so each of them asks the tab
 	 * that has the machine then, and never one that had it before. Null: the
 	 * next one has it already. The caller also looks at `held`.
 	 */
-	static takeOver(name: string, onAsk: OnAsk, onLost: () => void, lose = false): Promise<Claim | null> {
-		return navigator.locks.request(`turn ${name}`, () => Claim.#ask(name, onAsk, onLost, lose)) as Promise<Claim | null>;
+	static async takeOver(name: string, onAsk: OnAsk, onLost: () => void, lose = false): Promise<Claim | null> {
+		let mine: Promise<Claim | null> | null = null;
+		const turn = `turn ${name}`, work = async () => { await (mine = Claim.#ask(name, onAsk, onLost, lose)); }, late = AbortSignal.timeout(lose ? ANSWER_MS : SAVE_MS + ANSWER_MS);
+		// Another tab can take the turn by force. What this one has begun goes on.
+		await navigator.locks.request(turn, { signal: late }, work).catch(async (e) => {
+			if (mine) return;
+			if (!late.aborted) throw e;
+			// The tab whose turn it is stands still.
+			if (!lose) throw new KeptError(null);
+			await navigator.locks.request(turn, { steal: true }, work).catch((x) => { if (!mine) throw x; });
+		});
+		return mine;
 	}
 
 	static async #ask(name: string, onAsk: OnAsk, onLost: () => void, lose: boolean): Promise<Claim | null> {
 		const c = new BroadcastChannel(name), stop = new AbortController(), n = Math.random();
-		let late = setTimeout(() => stop.abort(), ANSWER_MS), answered = false, kept: KeptError | null = null;
+		let kept = new KeptError(null), late = setTimeout(() => stop.abort(), ANSWER_MS), answered = false;
 		c.onmessage = ({ data }: MessageEvent<Word>) => {
 			if (data.t === "no" && data.n === n) {
-				kept = new KeptError(data.why, "the other tab keeps the machine");
+				kept = new KeptError(data.why);
 				stop.abort();
 			}
 			if (data.t !== "wait" || answered) return;
@@ -154,8 +192,9 @@ export class Claim {
 		c.postMessage({ t: "ask", n, lose } satisfies Word);
 		try {
 			return await got;
-		} catch {
-			if (kept) throw kept;
+		} catch (e) {
+			if (!stop.signal.aborted) throw e;
+			if (!lose) throw kept;
 			return await Claim.#hold(name, { steal: true }, onAsk, onLost);
 		} finally {
 			clearTimeout(late);
@@ -166,9 +205,13 @@ export class Claim {
 	/** Delete files of the machine, whose session has ended. False: another tab, which had the machine before or has it now, still has them open. */
 	async alone(work: () => Promise<void>): Promise<boolean> {
 		await this.#close();
-		const did = await alone(this.#name, work);
-		if (!did && this.held) await this.#open();
-		return did;
+		let did = false;
+		try {
+			return did = await alone(this.#name, work);
+		} finally {
+			// This tab still has the machine, so nobody else deletes it.
+			if (!did && this.held) await this.#open();
+		}
 	}
 
 	/** Let another tab have the machine. The files of the machine must be closed. */

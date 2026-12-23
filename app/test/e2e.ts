@@ -100,13 +100,16 @@ await main({
 		await c.type("echo second tab");
 		await c.waitText(/\nsecond tab\n/);
 
-		// A tab whose scripts stand still: it cannot answer, and it loses the machine.
+		// A tab whose scripts stand still: it cannot answer, and it loses the machine only if the user says so.
 		const cdp = await x.b.ctx.newCDPSession(c.p);
 		await cdp.send("Debugger.enable");
 		await cdp.send("Debugger.pause");
 		void c.p.evaluate("1").catch(() => {});
 		await sleep(300);
 		await a.p.click("#take");
+		await a.p.waitForFunction("!document.getElementById('take-lose').hidden", null, { timeout: 60_000, polling: 50 });
+		x.match(await a.p.textContent("#other-why"), /does not answer/);
+		await a.p.click("#take-lose");
 		const s = await a.waitRunning();
 		x.note(`from a tab that stands still: ${s.how} (${s.why?.code})`);
 		x.eq(await a.must("cat /home/user/.bash_history >/dev/null 2>&1; systemctl is-system-running --wait"), "running", "systemd");

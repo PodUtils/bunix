@@ -10,7 +10,7 @@ import { storageRoot } from "../../mem/src/files.ts";
 import { Machine, type MachineOptions, type MachineStats } from "../../mem/src/machine.ts";
 import { whichBrowser } from "./browser.ts";
 import { freeSpace, judge, probe, type Problem } from "./checks.ts";
-import { alone, Claim, KeptError } from "./claim.ts";
+import { alone, Claim, holds, KeptError } from "./claim.ts";
 import { BUCKET, Content } from "./content.ts";
 import { DesktopSlot } from "./desktop.ts";
 import { pageHost } from "./host.ts";
@@ -39,7 +39,7 @@ export class App {
 	readonly base = new URL("./", import.meta.url).href;
 	readonly browser = whichBrowser();
 	readonly hooks = (globalThis as { bunixTest?: TestHooks }).bunixTest ?? {};
-	readonly machines = new Machines(async () => await storageRoot(BUCKET) as unknown as FileSystemDirectoryHandle);
+	readonly machines = new Machines(async () => await storageRoot(BUCKET) as unknown as FileSystemDirectoryHandle, Date.now, (id) => holds(lockName(id)));
 	site!: Site;
 	config!: Config;
 	content!: Content;
@@ -130,17 +130,10 @@ export class App {
 	/** Take a machine for this tab, and start it. */
 	async open(record: MachineRecord): Promise<void> {
 		this.record = record;
-		await this.#mine(await Claim.take(lockName(record.id), this.leave, this.lost));
-	}
-
-	/** This tab has the machine now, or not. Another tab may have erased it in the meantime, or changed its record. */
-	async #mine(claim: Claim | null): Promise<void> {
-		if (!claim?.held) return this.#other();
-		this.claim = claim;
-		const now = await this.machines.enter(this.record!.id);
-		if (this.claim !== claim) return;
-		if (!now) return location.reload();
-		this.record = now;
+		this.claim = await Claim.take(lockName(record.id), this.leave, this.lost).catch((e) => {
+			if (e instanceof KeptError) return null;
+			throw e;
+		});
 		await this.start();
 	}
 
@@ -165,10 +158,11 @@ export class App {
 		this.#gone();
 	};
 
-	/** The machine is in another tab. `why`: that tab cannot save it. */
-	#other(why: Code | null = null): void {
-		el("other-why").textContent = why ? `${words.staysThere} ${words.codes[why] ?? ""} ${words.takeLoses}` : "";
-		el("take-lose").hidden = !why;
+	/** The machine is in another tab. `kept`: that tab keeps it, because it cannot save it or does not answer. */
+	#other(kept: KeptError | null = null): void {
+		const why = kept?.code ? `${words.staysThere} ${words.codes[kept.code] ?? ""}` : words.noAnswer;
+		el("other-why").textContent = kept ? `${why} ${words.takeLoses}` : "";
+		el("take-lose").hidden = !kept;
 		show("other");
 	}
 
@@ -184,14 +178,13 @@ export class App {
 	async takeOver(lose = false): Promise<void> {
 		if (!this.record) return location.reload();
 		this.steps.begin(words.moves, "unknown");
-		let claim: Claim | null;
 		try {
-			claim = await Claim.takeOver(lockName(this.record.id), this.leave, this.lost, lose);
+			this.claim = await Claim.takeOver(lockName(this.record.id), this.leave, this.lost, lose);
 		} catch (e) {
-			if (e instanceof KeptError) return this.#other(e.code);
+			if (e instanceof KeptError) return this.#other(e);
 			throw e;
 		}
-		await this.#mine(claim);
+		await this.start();
 	}
 
 	/** The address can name a machine that is not the one of this tab any more. */
@@ -216,12 +209,19 @@ export class App {
 	/** Start or go on. Only the tab that has the machine can do it. */
 	async start(fresh = false): Promise<void> {
 		await this.session?.end();
-		const { claim } = this;
-		if (!claim?.held) return this.#other();
+		const { claim } = this, { id } = this.record!;
+		if (!claim?.held) {
+			this.claim = null;
+			return this.#other();
+		}
 		if (!fresh) this.steps.begin(words.starts, "unknown");
-		const has = await this.machines.startWith(this.record!, (d) => this.content.release(d));
+		const has = await (async () => (fresh || await this.machines.enter(id)) && this.machines.startWith(id, (d) => this.content.release(d)))().catch((e) => {
+			if (this.claim === claim) throw e;
+		});
 		// Another tab took the machine in the meantime.
 		if (this.claim !== claim) return;
+		// It was erased before this tab got it.
+		if (!has) return location.reload();
 		const { record, release } = has;
 		this.record = record;
 		const s = this.session = new Session({

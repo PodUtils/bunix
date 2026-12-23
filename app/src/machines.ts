@@ -14,7 +14,7 @@
 // cut, and it is removed.
 
 import { newId, type DiskRef } from "../../disk/src/machine.ts";
-import { CodedError, faultOf, type Code } from "../../mem/src/codes.ts";
+import { CodedError, type Code } from "../../mem/src/codes.ts";
 import { digestOf, isDigest, parseRelease, type Digest, type Release } from "./release.ts";
 
 export type MachineId = string;
@@ -24,8 +24,6 @@ export interface MachineRecord {
 	id: MachineId;
 	/** `making`: no user worked with it yet. `gone`: the user erased it, and its files are on their way out. */
 	state: "making" | "ready" | "gone";
-	/** The tab that has the machine writes a new number here. A tab that stood still and lost the machine has the old one, and its late writes do not count. */
-	owner?: string;
 	/** ms since the epoch. */
 	created: number;
 	used: number;
@@ -53,6 +51,8 @@ type Dir = FileSystemDirectoryHandle;
 type Listed = Dir & { keys(): AsyncIterable<string> };
 
 const TOP = "machines", RECORD = "machine.json", FORMAT = 2;
+/** The wait for a change by another tab. Longer: that tab stands still. */
+const CHANGE_MS = 20_000;
 export const diskRef = (id: MachineId): DiskRef => ({ machine: id });
 export const ramPath = (id: MachineId): string => `${TOP}/${id}/ram`;
 export const lockName = (id: MachineId): string => `${LOCKS}${id}`;
@@ -86,11 +86,13 @@ export class Machines {
 	onRemove: (id: MachineId) => Promise<void> = async () => {};
 	#root: () => Promise<Dir>;
 	#now: () => number;
+	#mine: (id: MachineId) => Promise<boolean>;
 
-	/** `root`: the directory of the storage bucket. */
-	constructor(root: () => Promise<Dir>, now: () => number = Date.now) {
+	/** `root`: the directory of the storage bucket. `mine`: this tab has the lock of the machine at this moment. */
+	constructor(root: () => Promise<Dir>, now: () => number = Date.now, mine: (id: MachineId) => Promise<boolean> = async () => true) {
 		this.#root = root;
 		this.#now = now;
+		this.#mine = mine;
 	}
 
 	async #dir(id: MachineId, create = false): Promise<Dir> {
@@ -129,26 +131,35 @@ export class Machines {
 		await this.#write(r.id, RECORD, JSON.stringify(r));
 	}
 
-	/** One change of a record at a time, in all tabs. Nobody takes this lock by force. */
-	#locked<T>(id: MachineId, work: () => Promise<T>): Promise<T> {
-		return navigator.locks.request(`record ${id}`, work) as Promise<T>;
+	/**
+	 * One change of a record at a time, in all tabs, and only by the tab that has
+	 * the machine. A tab that stood still while another one took the machine
+	 * finds that out here. Nobody takes this lock by force, so a change that
+	 * began goes to its end before the next owner reads the record.
+	 */
+	async #locked<T>(id: MachineId, work: () => Promise<T>): Promise<T> {
+		const late = AbortSignal.timeout(CHANGE_MS);
+		return navigator.locks.request(`record ${id}`, { signal: late }, async () => {
+			if (!(await this.#mine(id))) throw new CodedError("state", "another tab has this machine");
+			return work();
+		}).catch((e) => {
+			throw e === late.reason ? new CodedError("disk-in-use", "another tab stands still in the middle of a change") : e;
+		}) as Promise<T>;
 	}
 
-	/** This tab has the lock of the machine, and from now on only its writes count. Null: the machine is not there any more. */
+	/** This tab has the lock of the machine: the record as it is now. Null: the machine is not there any more. */
 	enter(id: MachineId): Promise<MachineRecord | null> {
 		return this.#locked(id, async () => {
 			const r = await this.get(id);
-			if (r?.state !== "ready") return null;
-			const mine = { ...r, owner: hex(8) };
-			// On a full drive the machine starts all the same.
-			return this.save(mine).then(() => mine, (e) => { if (faultOf(e).code !== "disk-full") throw e; return r; });
+			return r?.state === "ready" ? r : null;
 		});
 	}
 
 	/** Change the record `r` that this tab has, and first write `file` beside it. Releases that the new record does not name go away. */
 	change(r: MachineRecord, change: Partial<MachineRecord>, file?: { name: string; text: string }): Promise<MachineRecord> {
 		return this.#locked(r.id, async () => {
-			this.#check(await this.get(r.id), r.owner);
+			const now = await this.get(r.id);
+			if (!now || now.state === "gone") throw new CodedError("state", "this machine is erased");
 			if (file) await this.#write(r.id, file.name, file.text);
 			const next = { ...r, ...change };
 			await this.save(next);
@@ -156,10 +167,6 @@ export class Machines {
 			for await (const n of (dir as Listed).keys()) if (n.startsWith("release-") && !keep.includes(n)) await dir.removeEntry(n).catch(() => {});
 			return next;
 		});
-	}
-
-	#check(now: MachineRecord | null, owner: string | undefined): void {
-		if (!now || now.state === "gone" || now.owner !== owner) throw new CodedError("state", "another tab has this machine, or it is erased");
 	}
 
 	async #ids(): Promise<MachineId[]> {
@@ -197,7 +204,7 @@ export class Machines {
 	async create(o: { id?: MachineId; release: Release; system: string; parent?: MachineRecord["parent"]; memoryMiB?: number | null }): Promise<MachineRecord> {
 		const id = o.id ?? newId(), text = JSON.stringify(o.release), now = this.#now();
 		const r: MachineRecord = {
-			format: FORMAT, id, state: "making", owner: hex(8), created: now, used: now, mac: newMac(), parent: o.parent ?? null, system: o.system,
+			format: FORMAT, id, state: "making", created: now, used: now, mac: newMac(), parent: o.parent ?? null, system: o.system,
 			release: await digestOf(new TextEncoder().encode(text)), previous: null, refused: null, memoryMiB: o.memoryMiB ?? null, visits: { resumed: 0, started: 0 }, started: null,
 		};
 		// The record first: a directory without one belongs to nobody that this page knows.
@@ -217,8 +224,9 @@ export class Machines {
 	 * one: then the older one that worked comes back, and the new one can be
 	 * tried again. `site` gets a release by its hash, if both are gone.
 	 */
-	async startWith(r: MachineRecord, site: (d: Digest) => Promise<Release>): Promise<{ record: MachineRecord; release: Release }> {
-		const now = await this.release(r.id);
+	async startWith(id: MachineId, site: (d: Digest) => Promise<Release>): Promise<{ record: MachineRecord; release: Release }> {
+		const r = await this.get(id), now = await this.release(id);
+		if (!r) throw new CodedError("machine-gone", id);
 		if (now) return { record: r, release: now };
 		const old = await this.release(r.id, "previous");
 		if (old) return { record: (await this.goBack(r, null))!, release: old };
@@ -258,18 +266,17 @@ export class Machines {
 	/**
 	 * Delete a machine. First its record says that it is gone, and it goes as
 	 * the last one: a cut between them leaves work for sweep(). The caller has
-	 * the lock of the machine. `r`: the record that the caller has. If another
-	 * tab had the machine after that, it stays.
+	 * the lock of the machine. `broken`: the user knows that nobody can read the
+	 * record. Else such a machine stays.
 	 */
-	async remove(id: MachineId, r: MachineRecord | null = null): Promise<void> {
+	async remove(id: MachineId, { broken = false }: { broken?: boolean } = {}): Promise<void> {
 		const top = await (await this.#root()).getDirectoryHandle(TOP, { create: true });
 		try {
 			const dir = await top.getDirectoryHandle(id) as Listed;
 			await this.#locked(id, async () => {
-				const now = await this.get(id).catch(() => null);
+				const now = await this.get(id).catch((e) => { if (!broken) throw e; return null; });
 				// Only a machine that the user has needs the mark. The others are cut work already, and a full drive takes no mark.
 				if (now?.state !== "ready") return;
-				if (r) this.#check(now, r.owner);
 				await this.save({ ...now, state: "gone" }).catch(async (e) => {
 					// The saved memory makes the space: a machine can lose it and still start.
 					await dir.removeEntry("ram", { recursive: true }).catch(() => { throw e; });

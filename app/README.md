@@ -97,13 +97,13 @@ host can serve it on https:
   a clean end of the guest, and the old release comes back if the new one does
   not reach a prompt.
 * One tab has a machine. There are three locks (`src/claim.ts`,
-  `src/machines.ts`): the machine, which another tab can take by force from a
-  tab that stands still; its files, which nobody takes by force, so nobody
-  opens a machine that is being deleted; and its record, for one short change
-  at a time. The record has the number of its owner, and a late write of a tab
-  that lost the machine does not count.
-* No tab gives a machine away that it could not save. The user decides if its
-  programs can end.
+  `src/machines.ts`): the machine, which another tab takes by force only when
+  the user says so; its files, which nobody takes by force, so nobody opens a
+  machine that is being deleted; and its record, for one short change at a
+  time. A tab that stood still learns of its loss later than it goes on, so it
+  asks who has the lock before each change and each deletion.
+* No tab gives a machine away that it could not save, or takes one from a tab
+  that does not answer. The user decides if the programs there can end.
 * A golden machine is a source for the first start only. It goes through the
   same rule as a saved machine: kernel, memory, CPUs, image, disk and
   generation must agree.

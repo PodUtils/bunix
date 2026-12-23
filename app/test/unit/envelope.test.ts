@@ -13,6 +13,7 @@ import type { CachedImage } from "../../../mem/src/image.ts";
 import { ALIGN, readEnvelope, saveTo, sectionOf, writeEnvelope, type About } from "../../src/envelope.ts";
 import { describe } from "../../src/image-hash.ts";
 import { imageText } from "../../src/machines.ts";
+import { saveFile } from "../../src/store.ts";
 import { forge, places } from "../forge.ts";
 
 const root = mkdtempSync(join(tmpdir(), "envelope-"));
@@ -175,6 +176,32 @@ test("a whole save with damaged source bytes keeps the destination uncommitted",
 	const destination = to(() => { closed = true; });
 	await assert.rejects(saveTo({ to: destination, about, whole: true }, disk, source, () => {}), code("content-damaged"));
 	assert.equal(closed, false);
+});
+
+test("the file picker offers a fresh name when the selected file contains a backup", async () => {
+	const old = to(() => {}), fresh = to(() => {});
+	await saveTo({ to: old, about, whole: false }, disk, null, () => {});
+	const before = Buffer.from(await (await old.getFile()).arrayBuffer());
+	const names: string[] = [], writes: FileSystemFileHandle[] = [];
+	const native = Object.getOwnPropertyDescriptor(globalThis, "showSaveFilePicker");
+	Object.defineProperty(globalThis, "showSaveFilePicker", { configurable: true, value: async (o: { suggestedName: string }) => {
+		names.push(o.suggestedName);
+		assert.ok(names.length <= 2);
+		return names.length === 1 ? old : fresh;
+	} });
+	try {
+		assert.equal(await saveFile("linux.bunix", async (file) => {
+			writes.push(file);
+			await saveTo({ to: file, about: { ...about, saved: 6 }, whole: false }, disk, null, () => {});
+		}, before.length), "saved");
+		assert.deepEqual(writes, [fresh]);
+		assert.equal(new Set(names).size, 2);
+		assert.equal((await readEnvelope(await fresh.getFile())).about.saved, 6);
+		assert.ok(before.equals(Buffer.from(await (await old.getFile()).arrayBuffer())));
+	} finally {
+		if (native) Object.defineProperty(globalThis, "showSaveFilePicker", native);
+		else Reflect.deleteProperty(globalThis, "showSaveFilePicker");
+	}
 });
 
 test("a failed second save preserves every byte of the preceding backup", async () => {

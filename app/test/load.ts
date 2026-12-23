@@ -147,6 +147,34 @@ await main({
 		x.eq(await t.p.evaluate("document.getElementById('notice').hidden"), true, "the sentence goes");
 	} },
 
+	/** An online restart repairs a damaged kept kernel before the next offline start. */
+	recovered: { async run(x) {
+		const { system } = readSite(x.s.dir), key = `/c/${system.kernel}/unkernel.wasm`;
+		let t = await x.first();
+		await t.waitRunning();
+		await t.must("echo kept >/home/user/recovered; sync");
+		await wait(async () => await offline(t) === "ready", "the complete first copy", 180_000);
+		await t.p.evaluate(async (key) => {
+			const cache = await caches.open("bunix-parts");
+			await cache.put(new URL(key, location.href), new Response(new Uint8Array(0), { headers: { "content-type": "application/wasm" } }));
+		}, key);
+		const reopen = async (disconnected: boolean) => {
+			await x.b.close();
+			await x.browser();
+			const p = await x.b.ctx.newPage(), cdp = await x.b.ctx.newCDPSession(p);
+			await cdp.send("Network.enable");
+			await cdp.send("Network.clearBrowserCache");
+			await x.b.ctx.setOffline(disconnected);
+			x.s.down = disconnected;
+			t = await x.tab();
+			await t.waitRunning();
+			await wait(async () => await offline(t) === "ready", "offline readiness after restart", 60_000);
+		};
+		await reopen(false);
+		await reopen(true);
+		x.eq(await t.must("cat /home/user/recovered"), "kept", "the machine runs with the repaired kernel");
+	} },
+
 	/** A later visit has the kernel in site storage even after the HTTP cache is cleared. */
 	kept: { async run(x) {
 		const { system } = readSite(x.s.dir), kernel = `/c/${system.kernel}/unkernel.wasm`;

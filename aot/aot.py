@@ -19,6 +19,7 @@ from a64aot.profile import Profile      # noqa: E402
 
 def main():
     p = argparse.ArgumentParser()
+    p.add_argument("--words", type=int, metavar="N", help="with a profile: only the N words that ran most often")
     p.add_argument("elf", nargs="+")
     p.add_argument("-o", dest="out", required=True)
     p.add_argument("--llvm", default=os.environ.get("LLVM", ""))
@@ -41,10 +42,17 @@ def main():
     o.test = a.test
     t = time.time()
     prof = Profile(a.profile) if a.profile else None
+    images = [Image(Elf(e)) for e in a.elf]
+    least = 0
+    if prof:
+        runs = sorted((n for i in images for n in i.weigh(prof).values()), reverse=True)
+        if a.words and len(runs) > a.words:
+            least = runs[a.words]
+        hot = [n for n in runs if n > least]
+        print(f"{len(runs)} words ran, {len(hot)} ran more than {least:.0f} times: {100 * sum(hot) / sum(runs):.2f}% of the time")
     units = []
-    for e in a.elf:
-        img = Image(Elf(e))
-        funcs = img.select(prof) if prof else list(img.funcs.values())
+    for img, e in zip(images, a.elf):
+        funcs = img.select(least) if prof else list(img.funcs.values())
         if len(a.elf) > 1:
             print(f"{e}: {len(funcs)} of {len(img.funcs)} functions", flush=True)
         if funcs:

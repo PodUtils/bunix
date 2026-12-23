@@ -122,19 +122,27 @@ class Image:
         f = self.funcs[self.keys[i]]
         return f if f.start <= pc < f.end else None
 
-    def select(self, prof):
-        """The functions that ran."""
-        ran = prof.pcs(self.elf, "blocks") or set()
-        self.used = prof.pcs(self.elf, "entries")
-        self.hot = set()
-        for pc in ran:
-            while pc not in self.hot and self.elf.is_exec(pc):
-                self.hot.add(pc)
+    def weigh(self, prof):
+        """How often each word ran."""
+        self.used = prof.used(self.elf)
+        self.runs = {}
+        for start, n in prof.ran(self.elf).items():
+            words, pc = [], start
+            while self.elf.is_exec(pc):
+                words.append(pc)
                 if self.insn(pc).op in ENDS or not pc + 4 & 4095:
                     break
                 pc += 4
+            for pc in words:
+                self.runs[pc] = self.runs.get(pc, 0) + n / len(words)
+        return self.runs
+
+    def select(self, least=0):
+        """The functions with words that ran more often than `least`."""
+        self.hot = {pc for pc, n in self.runs.items() if n > least}
+        heads = [pc for pc in sorted(self.hot) if pc - 4 not in self.hot or self.insn(pc - 4).op in ENDS]
         out = {}
-        for pc in sorted(ran):
+        for pc in heads:
             f = self.owner(pc)
             if f:
                 out.setdefault(f.start, (f, []))[1].append(pc)

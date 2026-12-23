@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: 0BSD
-"""What ran: files that pack-host.mjs recorded.
+"""What ran: files that the host side of packs recorded (js/core/pack.ts).
 
-blocks   page hash -> offsets of basic blocks that ran
+counts   page hash -> offset of a basic block, instructions that ran from
+         there, and so on
 entries  page hash -> offsets where kwemu went into a pack. Without them, a
          region gets an entry after each call.
 """
@@ -13,22 +14,39 @@ from .hashes import page_contents, page_hash
 
 class Profile:
     def __init__(self, files):
-        self.blocks, self.entries = {}, {}
+        self.counts, self.entries = {}, {}
         for f in files:
             with open(f) as fh:
                 d = json.load(fh)
-            for k in ("blocks", "entries"):
-                for h, v in d.get(k, {}).items():
-                    getattr(self, k).setdefault(h, set()).update(v)
+            for h, v in d.get("counts", {}).items():
+                t = self.counts.setdefault(h, {})
+                for off, n in zip(v[::2], v[1::2]):
+                    t[off] = t.get(off, 0) + n
+            for h, v in d.get("entries", {}).items():
+                self.entries.setdefault(h, set()).update(v)
 
-    def pcs(self, elf, what):
-        """Addresses in one ELF file."""
-        table, out = getattr(self, what), set()
-        if not table:
-            return None
-        for lo, hi in elf.exec_:
-            for page in range(lo >> 12, (hi + 4095 >> 12)):
-                for c in set(page_contents(elf, page << 12)):
-                    h = "%x-%x" % page_hash(c)
-                    out |= {(page << 12) + o for o in table.get(h, ())}
+    @staticmethod
+    def pages(elf):
+        """(page number, hashes) of each code page of one ELF file."""
+        if not hasattr(elf, "hashes"):
+            elf.hashes = {}
+            for lo, hi in elf.exec_:
+                for page in range(lo >> 12, hi + 4095 >> 12):
+                    if page not in elf.hashes:
+                        elf.hashes[page] = {"%x-%x" % page_hash(c) for c in set(page_contents(elf, page << 12))}
+        return elf.hashes.items()
+
+    def ran(self, elf):
+        """Address of a basic block -> instructions that ran from there."""
+        out = {}
+        for page, keys in self.pages(elf):
+            for h in keys:
+                for off, n in self.counts.get(h, {}).items():
+                    out[(page << 12) + off] = n
         return out
+
+    def used(self, elf):
+        """Addresses of entries, or None."""
+        if not self.entries:
+            return None
+        return {(page << 12) + off for page, keys in self.pages(elf) for h in keys for off in self.entries.get(h, ())}

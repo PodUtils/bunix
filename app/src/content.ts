@@ -39,6 +39,8 @@ export interface ContentOptions {
 
 /** The longest time without a byte. */
 const ANSWER_MS = 20_000;
+/** A returning machine has another local copy if the HTTP cache is slow. */
+const CACHE_MS = 150;
 
 /** The pauses before all places are asked again (ms). A site can have a fault for a part of a minute. */
 const PAUSES = [500, 1000, 2000, 4000, 8000];
@@ -73,14 +75,14 @@ export function waitForRetry(ms: number, signal: AbortSignal): Promise<void> {
 	});
 }
 
-async function inTime<T>(p: Promise<T>, stop: AbortController): Promise<T> {
+async function inTime<T>(p: Promise<T>, stop: AbortController, ms = ANSWER_MS): Promise<T> {
 	let late: ReturnType<typeof setTimeout>;
 	const silent = new Promise<never>((_, no) => {
 		late = setTimeout(() => {
-			const e = new CodedError("content-offline", `no byte in ${ANSWER_MS} ms`);
+			const e = new CodedError("content-offline", `the response took more than ${ms} ms`);
 			no(e);
 			stop.abort(e);
-		}, ANSWER_MS);
+		}, ms);
 	});
 	return waiting(Promise.race([p, silent])).finally(() => clearTimeout(late));
 }
@@ -158,9 +160,9 @@ export class Content {
 	}
 
 	/** Ask for a file. A place that sends nothing for some time, before or in its answer, is as one that is not there. */
-	async #ask(url: URL, init?: RequestInit): Promise<Answer> {
+	async #ask(url: URL, init?: RequestInit, ms = ANSWER_MS): Promise<Answer> {
 		const stop = new AbortController(), signal = init?.signal ? AbortSignal.any([init.signal, stop.signal]) : stop.signal;
-		return { stop, r: await inTime(this.#fetch(url, { ...init, signal }), stop) };
+		return { stop, r: await inTime(this.#fetch(url, { ...init, signal }), stop, ms) };
 	}
 
 	/** Whether the site has this address now. */
@@ -169,8 +171,8 @@ export class Content {
 	}
 
 	/** A file from one place. Its bytes are not checked here. */
-	async #get(place: string, d: Digest, file: string, init?: RequestInit): Promise<Answer> {
-		const path = contentPath(d, file), a = await this.#ask(new URL(path, place), init), { r } = a;
+	async #get(place: string, d: Digest, file: string, init?: RequestInit, ms = ANSWER_MS): Promise<Answer> {
+		const path = contentPath(d, file), a = await this.#ask(new URL(path, place), init, ms), { r } = a;
 		// Some hosts give a page of text for a file that is not there.
 		if (r.ok && !/^text\/html/.test(r.headers.get("content-type") ?? "")) return a;
 		void r.body?.cancel().catch(() => {});
@@ -239,27 +241,34 @@ export class Content {
 	}
 
 	/**
-	 * Compile a wasm file. It comes from the network or the HTTP cache if it
-	 * can, because V8 keeps compiled code only for such a file. The kept copy
-	 * is for a start without internet after the HTTP cache dropped the file.
-	 * The module is used only when the bytes have the hash of the part.
+	 * The HTTP cache can reuse compiled code. When the part is kept, ask that
+	 * cache without sending a network request. If it is empty or slow, use
+	 * the kept bytes. Compare the digest before returning a module.
 	 */
 	async wasm(p: Named): Promise<WebAssembly.Module> {
 		const [file] = p.files as [string], r = await this.kept(p.digest, file);
-		try {
-			return await this.#from(async (place, init) => this.#checked(p, await this.#get(place, p.digest, file, { mode: "cors", credentials: "omit", ...init })), !!r);
-		} catch (e) {
-			if (!r) throw e;
-			return this.#checked(p, { r, stop: new AbortController() });
+		if (r) {
+			try {
+				const hit = await this.#get(this.page.href, p.digest, file, { cache: "only-if-cached", mode: "same-origin", credentials: "omit" }, CACHE_MS);
+				return await this.#checked(p, hit, CACHE_MS);
+			} catch {
+				try {
+					return await this.#checked(p, { r, stop: new AbortController() });
+				} catch {
+					// Neither local copy is usable. Try the published places.
+				}
+			}
 		}
+		return this.#from(async (place, init) => this.#checked(p, await this.#get(place, p.digest, file, { mode: "cors", credentials: "omit", ...init })));
 	}
 
-	async #checked(p: Named, { r, stop }: Answer): Promise<WebAssembly.Module> {
+	async #checked(p: Named, { r, stop }: Answer, ms?: number): Promise<WebAssembly.Module> {
 		// V8 keeps compiled code only for a stream of the network.
 		const typed = /^application\/wasm\b/.test(r.headers.get("content-type") ?? ""), copy = bodyOf({ r: typed ? r.clone() : r, stop }, p.bytes);
 		const module = typed ? WebAssembly.compileStreaming(r) : copy.then((b) => WebAssembly.compile(b));
 		module.catch(() => {});
-		if (await digestOf(await copy) !== p.digest) throw new CodedError("content-damaged", `${p.role} ${p.digest}`);
+		const bytes = await (ms === undefined ? copy : inTime(copy, stop, ms));
+		if (await digestOf(bytes) !== p.digest) throw new CodedError("content-damaged", `${p.role} ${p.digest}`);
 		return module;
 	}
 

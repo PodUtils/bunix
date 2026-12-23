@@ -91,6 +91,28 @@ test("a kept kernel starts while the site stays silent", async () => {
 	}
 });
 
+test("a stalled HTTP cache body gives way to the kept kernel", async () => {
+	const r = await release(), p = part(r.release, r.release.systems.test!.kernel), caches = new MemCaches();
+	await content(r.files, { caches }).keep(p);
+	let ended = false, asked = 0;
+	const c = new Content({ page: PAGE, caches, fetch: async (_u, init) => {
+		assert.equal(init?.cache, "only-if-cached");
+		assert.equal(init.mode, "same-origin");
+		asked++;
+		return new Response(new ReadableStream({ start(controller) {
+			controller.enqueue(Uint8Array.of(0));
+			init.signal!.addEventListener("abort", () => {
+				ended = true;
+				controller.error(init.signal!.reason);
+			}, { once: true });
+		} }), { headers: { "content-type": "application/wasm" } });
+	} });
+	const module = await c.wasm(p);
+	assert.ok(new WebAssembly.Instance(module) instanceof WebAssembly.Instance);
+	assert.equal(asked, 1);
+	assert.equal(ended, true);
+});
+
 test("a part is used only with its hash, also a single file of it", async () => {
 	const r = await release(), p = part(r.release, r.release.systems.test!.runtime), sent: string[] = [], wrong = new Map([...r.files].map(([k, b]) => [k, new Uint8Array(b.length)]));
 	await assert.rejects(content(wrong, { sent }).bytes(p, "codec.wasm"), { code: "content-damaged" });

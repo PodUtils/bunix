@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: 0BSD
+# The clipboard, files, the size of the screen and the keyboard layout.
+[Unit]
+Description=Agent of the page in the desktop
+PartOf=web-desktop.target graphical-session.target
+Requires=web-desktop-x.service
+After=web-desktop-x.service
+
+[Service]
+Environment=DISPLAY=:0
+ExecStart=/usr/lib/podos/web-desktop-agent serve /usr/lib/podos/web-desktop-set
+Restart=always
+RestartSec=1
+Slice=session.slice

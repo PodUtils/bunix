@@ -11,7 +11,7 @@
 import { CorruptDiskError, DiskInUseError, NoDiskError, errorName, isFull, lock, readFully, type Backend, type Home, type SyncFile } from "./backend.ts";
 import { Codec } from "./codec.ts";
 import { SegDisk, type DiskOptions } from "./disk.ts";
-import { CURRENT } from "./format.ts";
+import { CURRENT, SUPER } from "./format.ts";
 import { importDisk, type ImportOptions } from "./image.ts";
 import { labelOf, newId, type DiskRef } from "./machine.ts";
 import { headOf } from "./layer-head.ts";
@@ -97,7 +97,14 @@ class Current {
 		this.#both = false;
 		// Before the writes: after an error, one of the slots can have it.
 		this.#ref = { ...this.#ref, dir };
-		writeSlots(this.#c, this.#c.buffers[0]!, MAGIC, this.#file, this.#ref, (r) => { this.#ref = r; });
+		const { seq } = this.#ref;
+		try {
+			writeSlots(this.#c, this.#c.buffers[0]!, MAGIC, this.#file, this.#ref, (r) => { this.#ref = r; });
+		} catch (e) {
+			// After the first slot it is done. Without space for the second one, the next start writes it.
+			if (this.#ref.seq === seq || !isFull(e)) throw e;
+			return;
+		}
 		this.#both = true;
 	}
 
@@ -111,11 +118,11 @@ class Current {
 		return (await this.#home.dirs()).filter((d) => ID.test(d) && d !== this.dir);
 	}
 
-	/** Remove these directories. The error of each that stays goes to `failed`. While one slot can name one of them, all stay. */
+	/** Remove these directories, but not one that somebody has open. The error of each that stays goes to `failed`. While one slot can name one of them, all stay. */
 	clean(old: string[], failed: (e: unknown) => void = () => {}): Promise<void> {
 		if (!old.length || !this.#both) return Promise.resolve();
 		const all = async (): Promise<void> => {
-			for (const d of old) if (!this.#ended) await removeDir(this.#home, d, () => this.#ended).catch(failed);
+			for (const d of old) if (!this.#ended) await notOpen(this.#home, d).then(() => removeDir(this.#home, d, () => this.#ended)).catch(failed);
 		};
 		return this.#cleaning = all().finally(() => { this.#cleaning = null; });
 	}
@@ -125,6 +132,16 @@ class Current {
 		this.#ended = true;
 		if (this.#cleaning) this.#cleaning.finally(() => this.#file.close());
 		else this.#file.close();
+	}
+}
+
+/** A directory whose superblock is open has a user: an import that still runs. */
+async function notOpen(home: Home, dir: string): Promise<void> {
+	const be = await home.dir(dir, false);
+	try {
+		await be.open(SUPER, false).then((f) => f.close(), (e) => { if (errorName(e) !== "NotFoundError") throw e; });
+	} finally {
+		be.end?.();
 	}
 }
 
@@ -269,7 +286,8 @@ export async function switchDisk(home: Home, r: DiskRef, dir: string, waitMs?: n
 		} finally {
 			d.close();
 		}
-		await cur.clean(await cur.others());
+		// The switch is done. The next start removes what stays.
+		await cur.others().then((old) => cur.clean(old)).catch(() => {});
 	} finally {
 		cur.close();
 	}

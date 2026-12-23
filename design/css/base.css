@@ -1,0 +1,120 @@
+/* SPDX-License-Identifier: 0BSD */
+/* Text, controls, and the place of the scene (#sheet) beside the text. */
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+/* The whole page grows with a large window: 16 px on a phone, 16.7 px at 1366, 24 px at 2560. */
+html { font-size: clamp(100%, .52rem + .61vw, 150%); scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+body { min-height: 100dvh; margin: 0; display: flex; flex-direction: column; background: var(--ground); color: var(--ink); font: var(--text)/1.5 var(--sans); }
+main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); position: relative; z-index: 1; }
+main > section { display: none; min-width: 0; min-height: 0; }
+
+h1, h2, h3, legend { font-family: var(--title); font-weight: 600; text-wrap: balance; }
+h1 { font-size: var(--mid); line-height: 1.12; margin: 0 0 .75rem; }
+h1:focus { outline: none; }
+h2 { font-size: 1.35rem; line-height: 1.2; margin: 0 0 .5rem; }
+h3 { font-size: 1.1rem; margin: 1.25rem 0 .35rem; }
+p { text-wrap: pretty; }
+.lead { margin: 0 0 1.25rem; max-width: 33rem; }
+.quiet { color: var(--soft); }
+.bad { color: var(--bad); }
+.test { color: var(--soft); font-size: var(--small); }
+.for-reader { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1.5rem; margin: 1.5rem 0 0; }
+pre { font: .8rem/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12rem; overflow: auto; }
+
+/* --- controls --- */
+button { font: 600 var(--text)/1.2 var(--sans); color: inherit; cursor: pointer; border: 0; border-radius: var(--round); background: none; padding: .7rem 0; min-height: 2.75rem; }
+button.main { background: var(--go); color: var(--go-ink); padding: .7rem 1.6rem; transition: background var(--quick); }
+button.main:hover { background: var(--go-over); }
+button.main:active { translate: 0 1px; }
+button.plain, button.link, a { color: var(--go); font-weight: 500; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .22em; }
+button.plain:hover, button.link:hover, a:hover { text-decoration-thickness: 2px; }
+button.danger { color: var(--bad); }
+button:disabled { opacity: .55; cursor: default; }
+:focus-visible { outline: 2px solid var(--go); outline-offset: 3px; border-radius: var(--round); }
+select, input[type=text] { width: 100%; min-height: 2.75rem; font: inherit; color: inherit; background: var(--field); border: 0; border-bottom: 1px solid var(--soft); border-radius: var(--round) var(--round) 0 0; padding: .5rem .7rem; }
+select:hover, input[type=text]:hover { background: var(--raised); }
+[aria-invalid=true] { border-bottom: 2px solid var(--bad) !important; }
+input[type=radio], input[type=checkbox] { width: 1.2rem; height: 1.2rem; margin: .18rem 0 0; accent-color: var(--go); }
+label { font-weight: 600; }
+summary { cursor: pointer; color: var(--go); padding: .35rem 0; width: fit-content; }
+progress { appearance: none; display: block; width: 100%; height: .5rem; border: 0; background: var(--line); border-radius: 0; }
+progress::-webkit-progress-bar { background: var(--line); }
+progress::-webkit-progress-value { background: var(--go); }
+progress::-moz-progress-bar { background: var(--go); }
+
+/* --- the scene --- */
+#sheet { position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; }
+/* Only the part of the window where the scene can be: each pixel costs memory on the graphics card. */
+#scene { position: absolute; top: 0; right: 0; width: 62%; height: 100%; object-fit: cover; object-position: top left; opacity: 0; transition: opacity var(--calm); }
+#scene[data-drawn] { opacity: 1; }
+#place { position: absolute; left: 46%; right: .5%; top: 12%; height: 80%; }
+/* The still picture has the place as its frame. The scene uses it in the same way. */
+#still { position: absolute; inset: -12%; width: 124%; height: 124%; object-fit: contain; transition: opacity var(--calm); }
+#scene[data-drawn] ~ #place #still, body[data-view=machine] #still { opacity: 0; }
+/* The way into Linux: the scene goes over the text, and the text goes away. */
+body[data-cover] #sheet { z-index: 5; }
+body[data-cover] #scene { width: 100%; }
+body[data-cover] main > section:not(#machine), body[data-cover] #top { opacity: 0; transition: opacity var(--calm); }
+body[data-cover=away] #scene { opacity: 0; }
+
+#top { position: relative; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 1.5rem; padding: clamp(1rem, 4.2vh, 2.4rem) var(--edge) 0; min-height: 3.5rem; }
+.brand { display: block; height: 1.95rem; width: auto; fill: var(--ink); }
+.brand .warp { fill: var(--warp); } .brand .weft { fill: var(--weft); }
+
+/* One column of text at the left. */
+.card { align-self: center; padding: 1rem var(--edge) 12vh; width: min(100%, 41vw + 2rem); }
+.card h1 { font-size: var(--big); }
+.card ol { padding-left: 1.4rem; } .card li { padding: .2rem 0; }
+#problem-list p { margin: 0; }
+#problem details { margin-top: 1.5rem; color: var(--soft); }
+
+#step-list { list-style: none; padding: 0; margin: 0; }
+#step-list li { display: grid; grid-template-columns: 1.7rem 1fr auto; padding: .4rem 0; color: var(--soft); }
+#step-list li progress { grid-column: 2 / 4; margin-top: .35rem; height: .3rem; }
+#step-list li span:last-child { font-variant-numeric: tabular-nums; }
+
+/* The marks of a step, in both lists: done, now, and to come. */
+#step-list li::before, .setup-steps li::before { content: ""; align-self: start; margin-top: .62em; width: .85rem; height: .25rem; background: var(--line); }
+#step-list li[data-s=now], .setup-steps li[data-s=now] { color: var(--ink); font-weight: 600; }
+#step-list li[data-s=now]::before, .setup-steps li[data-s=now]::before { background: var(--weft); }
+#step-list li[data-s=done]::before, .setup-steps li[data-s=done]::before { width: .95rem; height: .5rem; margin-top: .38em; background: none; border: solid var(--go); border-width: 0 0 2px 2px; rotate: -45deg; scale: .85; }
+
+@media (max-width: 59.99rem) {
+	#place { left: 4%; right: -6%; top: 3.6rem; height: 23svh; }
+	#top { padding-top: 1rem; min-height: 0; }
+	.brand { height: 1.6rem; }
+	/* The scene goes up with the page. */
+	#scene { width: 100%; }
+	#sheet { position: absolute; bottom: auto; height: calc(3.6rem + 25svh); }
+	body[data-cover] #sheet { position: fixed; height: auto; bottom: 0; }
+	.card { align-self: start; width: 100%; padding: calc(25svh + 1.5rem) var(--edge) 2rem; }
+}
+
+/* --- questions and lists that lie above the page --- */
+dialog { width: min(36rem, 100% - 2rem); color: inherit; background: var(--raised); border: 0; border-radius: var(--round); padding: 1.6rem 1.9rem; box-shadow: var(--shade); }
+dialog::backdrop { background: rgb(20 18 16 / 45%); }
+dialog input[type=text], dialog select { margin-top: .35rem; }
+.choices { list-style: none; padding: 0; margin: 0; }
+.choices li { padding: .5rem 0; }
+.choices label { display: flex; gap: .6rem; }
+.choices p { margin: 0 0 0 1.8rem; font-size: var(--small); }
+.menu { list-style: none; padding: 0; margin: 1rem 0 0; }
+.menu li { display: grid; grid-template-columns: 12.5rem 1fr; align-items: center; gap: 0 1rem; }
+.menu button, .menu a { text-align: left; }
+.menu span { color: var(--soft); font-size: var(--small); }
+@media (max-width: 34rem) { .menu li { grid-template-columns: 1fr; padding-bottom: .5rem; } .menu button { min-height: 2.2rem; padding-bottom: 0; } }
+
+/* --- a page without a scene: one column in the middle, and the head of the page has its width --- */
+body:not([data-stage]) { --edge: max(1.15rem, 50vw - 28rem); }
+body:not([data-stage]) :is(.card, .setup-main, #setup[data-page=welcome] .setup-main) { width: auto; padding-right: var(--edge); }
+body:not([data-stage]) :is(#step-list, #problem-more) { max-width: 40rem; }
+@media (min-width: 60rem) {
+	/* Wide enough for two choices beside each other. */
+	body:not([data-stage]) :is(.cards, .features) { display: grid; grid-template-columns: 1fr 1fr; gap: .8rem 2.4rem; }
+	body:not([data-stage]) .features legend { grid-column: 1 / -1; }
+	body:not([data-stage]) .cards:not(:has(> .card-choice + .card-choice)) { grid-template-columns: 1fr; }
+}
+body:not([data-stage]) #home { padding-top: 1.5rem; } body:not([data-stage]) .machine-first { min-height: 0; margin-bottom: 2rem; }
+body:not([data-stage]) #home .machines li { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.4fr) auto; }
+@media (max-width: 59.99rem) { body:not([data-stage]) .card { padding-top: 2rem; } body:not([data-stage]) #home .machines li { grid-template-columns: 1fr; } }

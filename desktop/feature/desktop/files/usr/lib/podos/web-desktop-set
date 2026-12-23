@@ -1,0 +1,55 @@
+#!/bin/sh
+# SPDX-License-Identifier: 0BSD
+# What the agent of the desktop asks for:
+#
+#   web-desktop-set size WIDTH HEIGHT DPI   the page has this size now
+#   web-desktop-set hotplug                 the display has another best mode
+#   web-desktop-set layout LAYOUT [VARIANT] the keyboard of the user
+#   web-desktop-set again                   the user changed look.conf
+#
+# The user has the last word, in ~/.config/bunix/look.conf: "size 125" makes
+# all larger (in percent, times the scale of the page), and "keyboard de" or
+# "keyboard ch fr" is used in place of what the page tells ("auto": the page).
+set -eu
+# Two calls at the same time (the page and the display ask) must not mix: the
+# one with the older list of modes would win.
+exec 9>"$XDG_RUNTIME_DIR/web-desktop.lock"
+flock 9
+# The mode can change again while xrandr reads the list.
+fit() { xrandr --output Virtual-1 --auto || { sleep 0.2; xrandr --output Virtual-1 --auto; }; }
+state=$XDG_RUNTIME_DIR/web-desktop conf=${XDG_CONFIG_HOME:-$HOME/.config}/bunix/look.conf
+# word KEY: the words after KEY in the file of the user
+word() { sed -n "s/^$1[[:space:]]\{1,\}\([a-z0-9 ]*\)$/\1/p" "$conf" 2>/dev/null | tail -n 1; }
+dpi() {
+	size=$(word size) page=$(cat "$state.page-dpi" 2>/dev/null || echo 96)
+	case $size in '' | *[!0-9]*) size=100 ;; esac
+	[ "$size" -ge 50 ] && [ "$size" -le 300 ] || size=100
+	new=$((page * size / 100))
+	[ "$new" != "$(cat "$state.dpi" 2>/dev/null || echo 96)" ] || return 0
+	echo "$new" >"$state.dpi"
+	printf 'Xft.dpi: %s\n' "$new" | xrdb -nocpp -merge
+}
+layout() {
+	own=$(word keyboard)
+	case $own in '' | auto) own=$(cat "$state.layout" 2>/dev/null || echo us) ;; esac
+	# shellcheck disable=SC2086 # LAYOUT and VARIANT
+	set -- $own
+	setxkbmap -layout "${1:-us}" -variant "${2:-}"
+}
+case "${1:-}" in
+size)
+	echo "${4:-96}" >"$state.page-dpi"
+	dpi
+	fit
+	;;
+hotplug) fit ;;
+layout)
+	echo "${2:-us} ${3:-}" >"$state.layout"
+	layout
+	;;
+again)
+	dpi
+	layout
+	;;
+*) echo "usage: web-desktop-set size|hotplug|layout|again" >&2; exit 64 ;;
+esac

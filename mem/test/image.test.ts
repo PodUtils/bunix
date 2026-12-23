@@ -108,9 +108,19 @@ test("an incomplete store works offline for what it has, and waits for the rest"
 	setTimeout(() => (net.down = false), 300);
 	await later;
 	net.down = true;
-	const im2 = new Uint8Array(512);
-	await assert.rejects(async () => im.read(20 * CHUNK, [im2]), (e: unknown) => codeOf(e) === "content-offline");
+	// The guest gets no error: it waits until the network is back, or until the image is closed.
+	const waits = check(im, net, 20 * CHUNK, 4096), last = Promise.resolve(im.read(30 * CHUNK, [new Uint8Array(512)]));
+	last.catch(() => {});
+	await new Promise((f) => setTimeout(f, 1500));
+	assert.equal(im.waiting, 2);
+	assert.ok(im.stuckMs > 1000 && im.stats().stuckMs > 1000, `${im.stuckMs}`);
+	net.down = false;
+	im.retry();
+	await waits;
 	im.close();
+	await last.catch((e: unknown) => assert.equal(codeOf(e), "state"));
+	assert.equal(im.waiting, 0);
+	assert.equal(im.stuckMs, 0);
 });
 
 test("Save-Data stops the background fetch, and reads go on", async () => {
@@ -153,6 +163,128 @@ test("another address of the same image keeps the store", async () => {
 	im.close();
 });
 
+test("two machines with one image: the first one writes, and the second one reads what is there", async () => {
+	const d = new MemDir(rng(21)), net = new Net(), one = await open(d, net);
+	await check(one, net, 0, 4096);
+	const two = await open(d, net), before = net.requests;
+	assert.deepEqual([one.store.writes, two.store.writes], [true, false]);
+	await check(two, net, 0, 4096);
+	assert.equal(net.requests, before, "the chunk of the first machine");
+	await check(two, net, 20 * CHUNK, 4096);
+	assert.equal(two.store.count, 1, "the second one keeps nothing");
+	await check(one, net, 40 * CHUNK, 4096);
+	one.close();
+	two.close();
+	const three = await open(d, net);
+	assert.deepEqual([three.store.writes, three.store.count >= 2], [true, true]);
+	three.close();
+});
+
+test("not more than six requests at a time, and those that the guest waits for come first", async () => {
+	const d = new MemDir(rng(31)), net = new Net(), order: number[] = [];
+	let now = 0, most = 0;
+	const slow = httpSource("http://x/i", net.fetch), im = await open(d, net, { source: { piece: 2 * CHUNK, read: async (a: number, b: number, o: never) => {
+		order.push(a / CHUNK);
+		most = Math.max(most, ++now);
+		await new Promise((r) => setTimeout(r, 20));
+		return (now--, slow.read(a, b, o));
+	} } });
+	void im.fetchRange(0, 50);
+	await check(im, net, 40 * CHUNK, 4096);
+	assert.ok(most <= 6, `${most} at a time`);
+	assert.ok(order.indexOf(40) <= 7, `the guest waited for ${order.indexOf(40)} others`);
+	im.close();
+});
+
+test("a slow answer that breaks is tried again, and a closed image loads nothing more", async () => {
+	const d = new MemDir(rng(32)), net = new Net();
+	let tries = 0;
+	const source = { read: async (a: number, b: number, { signal }: { signal: AbortSignal }) => {
+		tries++;
+		let at = a;
+		const cut = tries === 1 ? a + 200_000 : b;
+		return new ReadableStream<Uint8Array>({ async pull(c) {
+			signal.throwIfAborted();
+			await new Promise((r) => setTimeout(r, 40));
+			if (at >= cut) return tries === 1 ? c.error(new TypeError("Failed to fetch")) : c.close();
+			c.enqueue(net.data.slice(at, Math.min(cut, at += 20_000)));
+		} });
+	} }, im = await open(d, net, { source, waitMs: 300 });
+	await check(im, net, 0, 4096);
+	assert.equal(tries, 2);
+	const left = im.fetchRange(20, 30);
+	im.close();
+	await left;
+	assert.equal(im.store.has(29), false);
+});
+
+test("the image is complete only when each chunk was compared, also after a power cut", async () => {
+	for (let seed = 0; seed < 6; seed++) {
+		const d = new MemDir(rng(40 + seed)), net = new Net(), go = (im: CachedImage) => fetchRest(im, () => true, new AbortController().signal, () => false);
+		let im = await open(d, net);
+		assert.equal(im.store.complete, false);
+		assert.equal(await go(im), true);
+		im.close();
+		d.crash(false);
+		im = await open(d, net);
+		assert.equal(im.store.complete, true, "it was durable");
+		im.close();
+		// The index has all entries, and the bytes of some chunks never came to the drive.
+		d.bytes("chunks").fill(0, 3 * CHUNK, 5 * CHUNK);
+		im = await open(d, net);
+		await assert.doesNotReject(check(im, net, 0, SIZE - (SIZE % 512)));
+		im.close();
+		im = await open(d, net);
+		assert.equal(im.store.complete, true, "the bad chunks came again");
+		im.close();
+	}
+});
+
+test("a full drive is asked again later", async () => {
+	const d = new MemDir(rng(50)), net = new Net(), im = await open(d, net), real = performance.now.bind(performance);
+	d.full = true;
+	await check(im, net, 0, 4096);
+	assert.equal(im.store.count, 0);
+	d.full = false;
+	performance.now = () => real() + 61_000;
+	try {
+		await check(im, net, 10 * CHUNK, 4096);
+		assert.ok(im.store.count > 0);
+	} finally {
+		performance.now = real;
+		im.close();
+	}
+});
+
+test("a reader never gets the bytes of another chunk, whatever the writer does", async () => {
+	const d = new MemDir(rng(60)), codec = () => new Codec(wasm), id = { sha256: "a".repeat(64), size: 20 * CHUNK }, put = (s: ChunkStore, c: number, v = c + 1) => (s.codec.raw.fill(v), s.store(c));
+	const w = await ChunkStore.open(d, codec(), { id });
+	for (let c = 0; c < 10; c++) put(w, c);
+	const r = await ChunkStore.open(d, codec(), { id }), see = new Uint8Array(512);
+	assert.equal(r.writes, false);
+	assert.ok(r.load(3) && r.load(4));
+	// Chunk 3 is damaged, and the writer sees it. New chunks come before the old one is there again.
+	d.bytes("chunks").fill(0xff, 3 * CHUNK, 4 * CHUNK);
+	assert.equal(w.load(3), false);
+	for (let c = 10; c < 14; c++) put(w, c);
+	put(w, 3);
+	for (const c of [3, 4]) {
+		r.read(c, 0, see);
+		assert.ok(see.every((x) => x === c + 1), `chunk ${c} is ${see[0]}`);
+	}
+	w.close();
+	// A writer for another image does not empty the store under the reader.
+	const other = await ChunkStore.open(d, codec(), { id: { ...id, sha256: "b".repeat(64) } });
+	assert.deepEqual([other.writes, other.count, put(other, 0, 99)], [false, 0, false]);
+	r.read(4, 0, see);
+	assert.ok(see.every((x) => x === 5));
+	other.close();
+	r.close();
+	const later = await ChunkStore.open(d, codec(), { id: { ...id, sha256: "b".repeat(64) } });
+	assert.deepEqual([later.writes, later.count], [true, 0]);
+	later.close();
+});
+
 test("a source of whole pieces is asked for each piece once, also when a part of it is here", async () => {
 	const d = new MemDir(rng(11)), net = new Net(), piece = 4 * CHUNK, asked: number[] = [];
 	const from = (n: Net): ImageSource => {
@@ -190,8 +322,22 @@ test("wrong bytes of a server never reach the guest, and right ones do later", a
 	assert.ok(im.stats().refused > 0);
 	net.data = good.slice();
 	net.data[40 * CHUNK]! ^= 1;
-	await assert.rejects((await open(new MemDir(rng(9)), { ...net, fetch: net.fetch } as Net, { ...published(good), waitMs: 300 })).read(40 * CHUNK, [new Uint8Array(512)]) as Promise<void>, { code: "content-damaged" });
 	im.close();
+	// While all bytes are wrong the guest waits: nothing of them is in its memory or in the store.
+	const two = await open(new MemDir(rng(9)), net, { ...published(good), waitMs: 300 }), out = new Uint8Array(512).fill(0xee), read = two.read(40 * CHUNK, [out]) as Promise<void>;
+	await new Promise((f) => setTimeout(f, 1200));
+	assert.equal(two.waiting, 1);
+	assert.ok(two.stats().refused > 1, "asked again");
+	assert.ok(out.every((b) => b === 0xee));
+	assert.equal(two.store.has(40), false);
+	assert.ok(two.stuckMs > 1000);
+	two.retry();
+	assert.ok(two.stuckMs < 500, "a sentence of the page does not come back at once");
+	net.data = good;
+	two.retry();
+	await read;
+	assert.deepEqual(Buffer.from(out), Buffer.from(good.subarray(40 * CHUNK, 40 * CHUNK + 512)));
+	two.close();
 });
 
 test("a crash at any point never gives a wrong chunk", async () => {
@@ -231,4 +377,31 @@ test("a crash at any point never gives a wrong chunk", async () => {
 	}
 	console.log(`# ${kept} chunks were good after a crash, ${bad} were found bad`);
 	assert.ok(kept > 500 && bad > 20);
+});
+
+test("a full drive never makes the store throw, also when it writes its head", async () => {
+	const codec = new Codec(codecWasm()), id = { sha256: "f".repeat(64), size: 3 * CHUNK };
+	for (const by of ["", "list"]) {
+		const d = new MemDir(), fill = await ChunkStore.open(d, codec, { id, by: "list" });
+		codec.raw.fill(1);
+		assert.ok(fill.store(0) && fill.store(1));
+		fill.close();
+		const s = await ChunkStore.open(d, codec, { id, by });
+		assert.ok(s.load(0) && s.load(1));
+		// The last chunk: the data, the entry, two flushes, and then the head.
+		const steps: boolean[] = [];
+		for (let fuse = 0; fuse < 9; fuse++) {
+			d.fuse = fuse;
+			codec.raw.fill(1);
+			steps.push(s.store(2));
+			d.fuse = Infinity;
+			if (steps.at(-1)) break;
+			// The drive counts as full for some time.
+			s.retry();
+		}
+		assert.ok(steps.at(-1), JSON.stringify(steps));
+		s.flush();
+		assert.equal(s.complete, true);
+		s.close();
+	}
 });

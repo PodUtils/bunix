@@ -49,6 +49,10 @@ export class Chrome {
 	readonly ctx: Context;
 	readonly profile: string;
 	readonly console: string[] = [];
+	/** How often the browser asked if a page can go. */
+	asked = 0;
+	/** The answer of the user to that: stay. */
+	stays = false;
 	#mark: string;
 
 	private constructor(ctx: Context, profile: string, mark: string) {
@@ -57,7 +61,7 @@ export class Chrome {
 		this.#mark = mark;
 	}
 
-	static async launch(profile: string, o: { headless?: boolean; args?: string[]; exe?: string; ignore?: string[] } = {}): Promise<Chrome> {
+	static async launch(profile: string, o: { headless?: boolean; args?: string[]; exe?: string; ignore?: string[]; csp?: boolean } = {}): Promise<Chrome> {
 		const { chromium } = createRequire(import.meta.url)(join(need("NODE_PATH_DIR"), "playwright-core")) as { chromium: { launchPersistentContext(d: string, o: object): Promise<Context> } };
 		mkdirSync(profile, { recursive: true });
 		for (const n of ["SingletonLock", "SingletonCookie", "SingletonSocket"]) rmSync(join(profile, n), { force: true });
@@ -65,12 +69,19 @@ export class Chrome {
 		const mark = `--bunix-test=${process.pid}-${Math.random().toString(36).slice(2, 10)}`;
 		const ctx = await chromium.launchPersistentContext(profile, {
 			executablePath: o.exe ?? need("CHROME"), headless: o.headless ?? true, args: [...(process.platform === "linux" ? ["--no-sandbox"] : []), mark, ...(o.args ?? [])], viewport: { width: 1000, height: 700 },
+			// waitForFunction() of playwright needs eval(), and the page forbids it. `csp`: a test that wants the page as it is.
+			bypassCSP: !o.csp,
 			// Playwright turns these off for tests, but the page depends on them.
 			ignoreDefaultArgs: ["--disable-back-forward-cache", "--disable-renderer-backgrounding", ...(o.ignore ?? [])], env: { ...process.env, DBUS_SESSION_BUS_ADDRESS: "disabled:" },
 		});
 		const c = new Chrome(ctx, profile, mark);
 		const watch = (p: Page) => {
 			p.on("console", (m: { type(): string; text(): string }) => c.console.push(`${m.type()}: ${m.text()}`));
+			// "Leave the site?"
+			p.on("dialog", (d: { accept(): Promise<void>; dismiss(): Promise<void> }) => {
+				c.asked++;
+				void (c.stays ? d.dismiss() : d.accept()).catch(() => {});
+			});
 			p.on("pageerror", (e: Error) => c.console.push(`error: ${e.stack ?? e}`));
 		};
 		ctx.pages().forEach(watch);

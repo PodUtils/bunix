@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: 0BSD
+// What comes after a start: the guest shows that its release is good, and
+// the rest of the image loads. A site with a fault for some minutes must not
+// spoil either of them.
+
+import { CodedError, faultOf } from "../../mem/src/codes.ts";
+import type { Machine } from "../../mem/src/machine.ts";
+import type { Host } from "./host.ts";
+
+/** The time that a guest has for its first answer (ms). */
+export const PROVE = 5 * 60_000;
+/** The rest of the image loads after this time at the latest (ms). */
+export const REST = 15_000;
+const TURNS = 5;
+
+/**
+ * The first answer of the guest. It rejects when none came in PROVE ms. The
+ * time that the guest waits for the network does not count, and after it the
+ * guest has all of its time again.
+ */
+export async function proofOf<T>(host: Host, m: Machine, answer: Promise<T>): Promise<T> {
+	let left = TURNS, stop = () => {};
+	const silent = new Promise<never>((_, no) => {
+		stop = host.every(PROVE / TURNS, () => {
+			if (m.stats?.image?.stuckMs) left = TURNS;
+			else if (!--left) no(new CodedError("guest-silent", `no answer in ${PROVE} ms`));
+		});
+	});
+	try {
+		return await Promise.race([answer, silent]);
+	} finally {
+		stop();
+	}
+}
+
+/**
+ * The result loads the rest of the image, once. The caller does it after the
+ * start. If that takes longer than REST, it begins all the same: a guest that
+ * waits for one bad part must not hold up all others. `here`: the machine is
+ * still that of the session.
+ */
+export function restOf(host: Host, m: Machine, here: () => boolean, log: (line: string) => void): () => Promise<void> {
+	let on = false;
+	const go = async () => {
+		if (on || !here()) return;
+		on = true;
+		await m.fetchRest().catch((e) => {
+			on = false;
+			log(`the rest of the image: ${faultOf(e).detail}`);
+		});
+	};
+	const stop = host.every(REST, () => (on || !here() ? stop() : void go()));
+	return go;
+}
+
+/** It resolves when the session does not start any more. */
+export const afterStart = (s: EventTarget & { readonly state: string }): Promise<void> => new Promise((go) => {
+	const look = () => {
+		if (s.state === "starting") return;
+		s.removeEventListener("state", look);
+		go();
+	};
+	s.addEventListener("state", look);
+	look();
+});

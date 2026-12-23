@@ -16,6 +16,8 @@ export type Role =
 	| "kernel" | "image" | "golden"
 	/** Code of the image, translated ahead of time. Linux runs without it, only slower. */
 	| "pack"
+	/** The files of a feature: a read-only disk between the image and the changes. */
+	| "layer"
 	| "desktop";
 
 /** `prompt`: Linux does not start without it. `offline`: a later start without internet needs it. `demand`: only when it is used. */
@@ -36,6 +38,10 @@ export interface Part {
 	first?: number;
 	/** For a large file: 16 bytes of the SHA-256 of each chunk of 256 KiB, in base64. */
 	chunks?: string;
+	/** The hash of that list. The kept chunks of an image are under this name, so nobody can put other bytes there. */
+	tree?: Digest;
+	/** This image came in a saved file, and no site had it: only this browser has its bytes. */
+	own?: true;
 	/** A word for people, for example web-13.8-0de49e9f. */
 	title?: string;
 }
@@ -53,36 +59,49 @@ export type Ability =
 	| "memory";
 
 /**
- * What the page asks of a guest. The page knows no path, no unit, no user and
- * no device of a guest: the system gives a script for each operation, and
- * the page runs it with `shell` as the administrator. Exit 0: done.
+ * The one program of the guest that the page calls (guest-ops.ts). The page
+ * knows no other path, no unit, no user and no device of a guest. It comes
+ * from the description of the image (NAME.kwroot.json, `agent`).
  */
-export interface Contract {
-	version: 1;
-	/** The program that runs a script, which is its last argument. */
-	shell: string[];
-	ops: {
-		/** Prints three lines: the kernel, the count of processors, the memory in MiB. */
-		about: string;
-		/** Before each save. If it fails, the machine is not saved. */
-		before?: string;
-		/** After a save that the machine goes on from. It must not write to the disk. */
-		after?: string;
-		/** After a start from a saved machine in another page: the network is new. */
-		restored?: string;
-		/** Once in a copy of the golden machine: a new name and new keys. MAC has the new network address. */
-		identity?: string;
-		/** End as a real PC does. They return at once. */
-		off: string;
-		restart: string;
-	};
-	/** A script that stays and answers the lines m (memory), d (drop clean caches) and s (stopped programs): mem/, agent.ts. */
-	agent?: string;
+export interface GuestAgent {
+	path: string;
+	version: number;
+	/** The time limit of each operation in seconds. An operation that is not here is not there. */
+	limits: Record<string, number>;
+}
+
+/** The headings of the list of features in setup. */
+export type FeatureGroup = "daily" | "code" | "server";
+
+/**
+ * Programs that a user can pick in setup. It is here only when the build has
+ * installed it, started it and checked it with this system. The page has the
+ * words for its id (setup/words.ts).
+ */
+export interface Feature {
+	group: FeatureGroup;
+	/** A part of the recommended setup. */
+	recommended?: boolean;
+	/** Ids of features that it needs. */
+	needs: string[];
+	/** Names for the package manager of the system. */
+	packages: string[];
+	/** The same packages as a layer: files that lie between the image and the changes. Null: the guest installs the packages. */
+	layer: Digest | null;
+	packs: Digest[];
+	/** A program with its arguments that ends with 0 when the feature works. Setup runs it as the user before it says "ready". */
+	check?: string[];
+	/** Bytes that the package manager gets, bytes on the drive after it, and seconds that it took on the PC of the build. */
+	bytes: number;
+	space: number;
+	seconds: number;
 }
 
 /** What to start: a kernel, a base image, and what belongs to them. The user picks one by its title. */
 export interface System {
 	title: string;
+	/** The version of the system, for the names of machines: 13.8. */
+	version?: string;
 	/** For a report, and for tools. The page decides nothing by it. */
 	family: string;
 	guest: { cpu: string; page: number };
@@ -99,11 +118,15 @@ export interface System {
 	restoreAbi: string;
 	/** What a pack must fit. */
 	packAbi: string;
-	/** The desktop part, if the release has it (desktop.ts): its module, and the least memory in MiB. */
-	desktop?: { part: Digest; module: string; memoryMiB: number } | null;
+	/** The desktop part, if the release has it (desktop.ts): its module for the page, its module for the kernel's worker, and the least memory in MiB. */
+	desktop?: { part: Digest; module: string; worker: string; memoryMiB: number } | null;
 	disks: DiskRole[];
 	abilities: Ability[];
-	contract: Contract;
+	/** The system has English only: its C library knows no other language. */
+	english?: boolean;
+	/** What setup offers with this system, by id. */
+	features?: Record<string, Feature>;
+	agent: GuestAgent;
 	cmdline: string;
 	cpus: number;
 	memoryMiB: number;
@@ -125,6 +148,10 @@ export interface Release {
 export const FORMAT = 1;
 const HEX = /^[0-9a-f]{64}$/;
 export const isDigest = (x: unknown): x is Digest => typeof x === "string" && HEX.test(x);
+/** The name of a system. It goes into saved files, so it never gets another meaning. */
+export const isSystemId = (x: unknown): x is string => typeof x === "string" && /^[a-z0-9][a-z0-9.-]{0,63}$/.test(x);
+/** The name of a file in a part. It has no directory in it, in any spelling. */
+export const isFileName = (x: unknown): x is string => typeof x === "string" && /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/.test(x);
 export const contentPath = (d: Digest, file: string): string => `c/${d}/${file}`;
 /** The size is in the name: the same content in other pieces has other addresses. */
 export const pieceName = (i: number, piece: number): string => `${piece / 1024}k-${String(i).padStart(4, "0")}`;
@@ -139,16 +166,23 @@ export function parseRelease(text: string): Release {
 	const r = JSON.parse(text) as Release;
 	const bad = (why: string) => Object.assign(new Error(`the release is not usable: ${why}`), { code: "content-damaged", detail: why });
 	if (r.format !== FORMAT) throw Object.assign(bad(`format ${r.format}`), { code: "protocol" });
-	for (const [d, p] of Object.entries(r.parts)) if (!isDigest(d) || !p.files.length || !(p.bytes > 0)) throw bad(`part ${d}`);
+	for (const [d, p] of Object.entries(r.parts)) if (!isDigest(d) || !p.files.length || !p.files.every(isFileName) || !(p.bytes > 0)) throw bad(`part ${d}`);
 	for (const [name, p] of Object.entries(r.systems)) {
-		for (const d of [p.kernel, p.image, p.runtime, ...(p.golden ? [p.golden] : []), ...(p.desktop ? [p.desktop.part] : []), ...p.packs]) if (!r.parts[d]) throw bad(`${name} names ${d}, which is no part`);
+		if (!isSystemId(name)) throw bad(`the name ${name}`);
+		if (!p.agent?.path) throw bad(`${name} has no guest program`);
+		for (const d of [p.kernel, p.image, p.runtime, ...(p.golden ? [p.golden] : []), ...(p.desktop ? [p.desktop.part] : []), ...p.packs, ...featureParts(p)]) if (!r.parts[d]) throw bad(`${name} names ${d}, which is no part`);
 	}
+	for (const { desktop: d } of Object.values(r.systems)) if (d && !r.parts[d.part]!.files.includes(d.module)) throw bad(`no module ${d.module}`);
 	if (!r.systems[r.system]) throw bad(`no system ${r.system}`);
 	return r;
 }
 
 /** All parts that a machine of this system uses. */
-export const partsOf = (p: System): Digest[] => [p.kernel, p.image, p.runtime, ...p.packs, ...(p.golden ? [p.golden] : []), ...(p.desktop ? [p.desktop.part] : [])];
+export const partsOf = (p: System): Digest[] => [p.kernel, p.image, p.runtime, ...p.packs, ...(p.golden ? [p.golden] : []), ...(p.desktop ? [p.desktop.part] : []), ...featureParts(p)];
+const featureParts = (p: System): Digest[] => Object.values(p.features ?? {}).flatMap((f) => [...(f.layer ? [f.layer] : []), ...f.packs]);
+
+/** The name of the place where the chunks of an image are kept. */
+export const treeOf = (chunks: string): Promise<Digest> => digestOf(base64Bytes(chunks));
 
 /** A part of a release with its name. */
 export interface Named extends Part {
@@ -161,14 +195,22 @@ export function part(r: Release, d: Digest): Named {
 /**
  * The next release of a machine: the new kernel and runtime with the image
  * that the machine has. The image under a machine never changes, because the
- * changes of the machine lie on it.
+ * changes of the machine lie on it. So all that belongs to the image stays
+ * too: the guest program, the command line, the disks, the desktop.
  */
 export function onImage(next: Release, old: Release, system: string): Release {
-	const n = next.systems[system], o = old.systems[system];
-	if (!n || !o || n.guest.cpu !== o.guest.cpu) return old;
-	if (n.image === o.image) return next;
-	const merged: System = { ...n, image: o.image, golden: null, packs: n.packs.filter((d) => o.packs.includes(d)), memoryMiB: n.memoryMiB };
-	return { ...next, title: `${next.title} on ${old.title}`, system, systems: { [system]: merged }, parts: { ...next.parts, [o.image]: old.parts[o.image]!, ...Object.fromEntries(merged.packs.map((d) => [d, next.parts[d]!])) } };
+	const o = old.systems[system], n = next.systems[system] ?? Object.values(next.systems).find((s) => s.guest.cpu === o?.guest.cpu && s.guest.page === o.guest.page);
+	if (!n || !o || n.guest.cpu !== o.guest.cpu || n.guest.page !== o.guest.page) return old;
+	const same = n.image === o.image && next.systems[system] !== undefined;
+	const merged: System = {
+		...o, kernel: n.kernel, variant: n.variant, runtime: n.runtime, protocol: n.protocol, restoreAbi: n.restoreAbi, packAbi: n.packAbi, golden: null,
+		// These are made for one image. The page leaves out the packs that the new kernel cannot use.
+		packs: same ? n.packs : o.packs, desktop: same ? n.desktop : o.desktop, abilities: o.abilities.filter((a) => n.abilities.includes(a)), memoryMiB: n.memoryMiB,
+	};
+	// The machine has all of it already.
+	if (JSON.stringify(merged) === JSON.stringify({ ...o, golden: null })) return old;
+	const parts = Object.fromEntries(partsOf(merged).map((d) => [d, next.parts[d] ?? old.parts[d]!]));
+	return { format: FORMAT, title: same ? next.title : `${next.title} on ${old.parts[o.image]?.title ?? old.title}`, system, systems: { [system]: merged }, parts };
 }
 
 export const base64Bytes = (s: string): Uint8Array<ArrayBuffer> => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));

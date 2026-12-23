@@ -69,6 +69,7 @@ async function checkDisk(b: Browser, i: number): Promise<void> {
 	await page.close();
 	if (!n) return void tally("no disk yet");
 	const replay = spawnSync(process.env.E2FSCK ?? "e2fsck", ["-p", "-E", "journal_only", img], { encoding: "utf8" });
+	if (replay.status !== 0 && replay.status !== 1) throw new Error(`kill ${i}: journal replay ${replay.status}: ${replay.error ?? replay.stderr}\n${replay.stdout}`);
 	const r = spawnSync(process.env.E2FSCK ?? "e2fsck", ["-fn", img], { encoding: "utf8" });
 	if (r.status !== 0) {
 		execFileSync("cp", ["--sparse=always", img, `${WORK}/kill-bad-${i}.img`]);
@@ -85,7 +86,7 @@ try {
 		if (i) await checkDisk(b, i);
 		const chunks = r() < 0.35;
 		if (chunks) version++;
-		await page.goto(`http://127.0.0.1:${s.port}/index.html?mem=256&disk=2048&${process.env.QUERY ?? ""}&image=img/debian.erofs%3Fv=${version}`);
+		await page.goto(`http://127.0.0.1:${s.port}/index.html?mem=384&disk=2048&${process.env.QUERY ?? ""}&image=img/${process.env.IMAGE ?? "web-arm64.erofs"}%3Fv=${version}`);
 		const killAt = async (ms: number, what: string) => {
 			await sleep(ms);
 			const text = String(await Promise.race([page.evaluate("window.text"), sleep(300)]).catch(() => ""));
@@ -111,9 +112,9 @@ try {
 			continue;
 		}
 		await page.waitForFunction("window.failed || (window.machine && window.machine.state === 'running')", null, { timeout: 60_000, polling: 20 });
-		const rep = await page.evaluate("[window.failed, window.machine && window.machine.report]") as [string?, { how: string; why?: string }?];
+		const rep = await page.evaluate("[window.failed, window.machine && window.machine.report]") as [string?, { how: string; why?: { code: string } }?];
 		assert.equal(rep[0] ?? undefined, undefined);
-		tally(`${rep[1]!.how}${rep[1]!.why ? `: ${rep[1]!.why.replace(/\d+/g, "N").replace(/\(img.*?\)|http\S+/g, "")}` : ""}`);
+		tally(`${rep[1]!.how}${rep[1]!.why ? `: ${rep[1]!.why.code}` : ""}`);
 		const c = await exec(page, CHECK);
 		assert.equal(c.exitCode, 0, `kill ${i}: ${c.stdout} ${c.stderr}`);
 		const [, ram, disk] = /^ram (\S+) disk ?(\d*)/.exec(c.stdout)!, last = Number(disk || 0);

@@ -27,6 +27,7 @@ import { fix, type Moment, type Source } from "./moment.ts";
 import type { Base } from "./pack-file.ts";
 import { LAYER } from "./slots.ts";
 import type { Point } from "./super.ts";
+import { copyIn, sizeOf } from "./views.ts";
 
 export interface LayerOptions extends OpenOptions {
 	/** The file of the base cannot be read now: requests wait. */
@@ -50,18 +51,23 @@ export class LayerDisk implements Source {
 	#all = false;
 	/** Changes that wait for something. */
 	#running = new Set<{ first: number; end: number }>();
+	/** Reads that are not complete. */
+	#reading = new Set<Promise<unknown>>();
 	/** Writes of bits that are not complete. */
 	#busy = new Set<Promise<unknown>>();
 	/** Reads of the base wait for this. */
 	#gate: { wait: Promise<void>; open: () => void } | null = null;
 	#closed = false;
+	/** The user goes on without the damaged parts of the file. */
+	#without = false;
+	/** From the start of a save to its end. */
+	#saving = false;
 	/** A save stopped while it put its file in place, so either of two files can be there. */
 	#unsure = false;
 	/** The first write of the header is on its way. The changes of the guest come after it. */
 	#first: Promise<void> | null = null;
-	/** Changes that are not complete, and the newest of them that is not in complete blocks. */
-	#pending = new Set<Promise<void>>();
-	#alone: Promise<void> | null = null;
+	/** Changes that are not complete. `done` has no error. */
+	#pending = new Set<{ first: number; end: number; done: Promise<void> }>();
 	#onLost: (e: Error) => void;
 
 	private constructor(top: SegDisk, base: Base, head: Head, onLost: (e: Error) => void) {
@@ -140,23 +146,30 @@ export class LayerDisk implements Source {
 		this.#gate = null;
 	}
 
-	/** The blocks of cluster c in the base, also after its file was away for some time. */
-	async #load(c: number, use: (data: Uint8Array, mask: number) => void): Promise<void> {
+	/** The blocks of cluster c in the base, also after its file was away for some time. `of`: the base of an export; after a save it is not the one of the disk. */
+	async #load(c: number, use: (data: Uint8Array, mask: number) => void, of?: Base): Promise<void> {
 		for (;;) {
 			await this.#gate?.wait;
 			if (this.#closed) throw new Error(`${this.name}: closed`);
+			if (of && of.id !== this.#base.id) return of.load(c, (data) => use(data, of.mask(c)));
 			const base = this.#base, mask = base.mask(c);
 			if (!mask) return use(new Uint8Array(0), 0);
 			try {
 				return await base.load(c, (data) => use(data, mask));
 			} catch (e) {
-				if (errorName(e) === "CorruptDiskError") throw e;
+				if (errorName(e) === "CorruptDiskError" && this.#without) throw e;
 				// Another read found it first, or the file is already there again.
 				if (this.#closed || this.#gate || base !== this.#base) continue;
 				this.#shut();
 				this.#onLost(e as Error);
 			}
 		}
+	}
+
+	/** Parts of the file are damaged, and the user goes on without them: a read of them is an error from now on. */
+	goOn(): void {
+		this.#without = true;
+		this.#open();
 	}
 
 	/** The reads wait for the file. */
@@ -168,9 +181,9 @@ export class LayerDisk implements Source {
 	attach(base: Base): void {
 		// After a save with an error, one of two files can be there, and the bits are right for both.
 		const { base: old, next } = this.#head;
-		if (base.id !== this.#base.id && !(this.#all && (base.id === old || base.id === next))) throw new OtherBaseError(`${this.name}: the file is ${base.id}, not ${this.#base.id}`);
+		if (base.id !== this.#base.id && !(this.#all && !this.#saving && (base.id === old || base.id === next))) throw new OtherBaseError(`${this.name}: the file is ${base.id}, not ${this.#base.id}`);
 		this.#base = base;
-		this.#unsure = false;
+		this.#unsure = this.#without = false;
 		this.#open();
 	}
 
@@ -181,14 +194,23 @@ export class LayerDisk implements Source {
 
 	// --- requests of the guest ---------------------------------------------------------
 
+	/** The top is much larger than what the guest sees. */
+	#inside(off: number, len: number): void {
+		if (!(Number.isSafeInteger(off) && Number.isSafeInteger(len) && off >= 0 && len >= 0 && off + len <= this.size)) throw new RangeError(`${this.name}: no bytes ${off} to ${off + len}`);
+	}
+
 	read(off: number, views: Uint8Array[]): MaybePromise<void> {
+		this.#inside(off, sizeOf(views));
 		const end = off + sizeOf(views), first = Math.floor(off / BLOCK), last = Math.ceil(end / BLOCK), need: [number, number][] = [];
 		for (let c = this.#base.next(Math.floor(first / CLUSTER_BLOCKS)); c >= 0 && c * CLUSTER_BLOCKS < last; c = this.#base.next(c + 1)) {
 			const m = this.#old(c) & maskOf(c, first, last);
 			if (m) need.push([c, m]);
 		}
-		const top = this.top.read(off, views);
-		return need.length ? this.#over(off, end, views, need, top) : top;
+		const top = this.top.read(off, views), wait = need.length ? this.#over(off, end, views, need, top) : top;
+		if (!wait) return;
+		const on: Promise<unknown> = wait.catch(() => {}).finally(() => this.#reading.delete(on));
+		this.#reading.add(on);
+		return wait;
 	}
 
 	/** Put the blocks of the base over what the top gave. */
@@ -206,16 +228,15 @@ export class LayerDisk implements Source {
 
 	write(off: number, views: Uint8Array[]): MaybePromise<void> {
 		const len = sizeOf(views);
+		this.#inside(off, len);
 		if (off % BLOCK || len % BLOCK) return this.#unaligned(off, len, views);
 		return this.#change(off / BLOCK, (off + len) / BLOCK, () => this.top.write(off, views));
 	}
 
-	/** It reads, and then it writes complete blocks. So it waits for each change before it, and each change after it waits for it. */
-	#unaligned(off: number, len: number, views: Uint8Array[]): Promise<void> {
-		const lo = Math.floor(off / BLOCK) * BLOCK, hi = Math.ceil((off + len) / BLOCK) * BLOCK, data = new Uint8Array(hi - lo), before = [...this.#pending], first = this.#first;
-		const run = async () => {
-			await first;
-			await Promise.all(before);
+	/** It reads, and then it writes complete blocks. */
+	#unaligned(off: number, len: number, views: Uint8Array[]): MaybePromise<void> {
+		const lo = Math.floor(off / BLOCK) * BLOCK, hi = Math.ceil((off + len) / BLOCK) * BLOCK, data = new Uint8Array(hi - lo);
+		return this.#inOrder(lo / BLOCK, hi / BLOCK, async () => {
 			await this.read(lo, [data]);
 			let at = off - lo;
 			for (const v of views) {
@@ -223,20 +244,22 @@ export class LayerDisk implements Source {
 				at += v.length;
 			}
 			await this.#changeNow(lo / BLOCK, hi / BLOCK, () => this.top.write(lo, [data]));
-		}, p = run(), mine = this.#track(p);
-		this.#alone = mine;
-		mine.then(() => { if (this.#alone === mine) this.#alone = null; });
-		return p;
+		});
 	}
 
-	/** Keep `p` until it ends, for the changes after it. The result ends then, without its error. */
-	#track(p: Promise<void>): Promise<void> {
-		const end: Promise<void> = p.then(() => {}, () => {}).then(() => { this.#pending.delete(end); });
-		this.#pending.add(end);
-		return end;
+	/** Start a change after the first write of the header, and after each change of the same blocks before it. */
+	#inOrder(first: number, end: number, run: () => MaybePromise<void>): MaybePromise<void> {
+		const before = [...this.#pending].filter((x) => x.first < end && first < x.end).map((x) => x.done);
+		if (this.#first) before.push(this.#first);
+		const wait = before.length ? Promise.all(before).then(run) : run();
+		if (!wait) return;
+		const me = { first, end, done: wait.then(() => {}, () => {}).then(() => { this.#pending.delete(me); }) };
+		this.#pending.add(me);
+		return wait;
 	}
 
 	discard(off: number, len: number): MaybePromise<void> {
+		this.#inside(off, len);
 		const first = Math.ceil(off / BLOCK), end = Math.floor((off + len) / BLOCK);
 		// Without data in the top this can still hide blocks of the base. So it is always a change, with a new generation after a seal.
 		if (end > first) return this.#change(first, end, () => this.top.discard(off, len, true));
@@ -248,9 +271,7 @@ export class LayerDisk implements Source {
 	}
 
 	#change(first: number, end: number, run: () => MaybePromise<void>): MaybePromise<void> {
-		const before = this.#alone ?? this.#first, wait = before ? before.then(() => this.#changeNow(first, end, run)) : this.#changeNow(first, end, run);
-		if (wait) this.#track(wait);
-		return wait;
+		return this.#inOrder(first, end, () => this.#changeNow(first, end, run));
 	}
 
 	/** Change the top, and then set the bits of the blocks. */
@@ -302,15 +323,17 @@ export class LayerDisk implements Source {
 	}
 
 	async #moment(track: boolean): Promise<Moment> {
-		let cut!: Bits;
+		let cut!: Bits, base!: Base, size = 0;
 		const f = await fix(this.top, () => {
 			cut = this.#cut.copy();
+			base = this.#base;
+			size = this.size;
 			if (!track) return;
 			this.#since = new Bits();
 			this.#all = true;
 			// A part of them can come after this moment.
 			for (const { first, end } of this.#running) this.#since.range(first, end);
-		}), base = this.#base, { size } = this, far = FAR / CLUSTER;
+		}), far = FAR / CLUSTER;
 		/** Each cluster with data: the blocks that come from the base, and the parts in the top. */
 		function* clusters() {
 			let b = base.next(0);
@@ -334,13 +357,13 @@ export class LayerDisk implements Source {
 			}
 		};
 		return {
-			point: f.point, size, identity: this.top.super.identity, blocks, end: f.end,
+			point: f.point, size, identity: f.identity, blocks, end: f.end,
 			async *clusters() {
 				for (const x of clusters()) {
 					const mask = x.old | x.top;
 					if (!mask) continue;
 					if (x.top) take(mask, x.top, one, await f.read(x.c, x.parts, one));
-					if (x.old) await self.#load(x.c, (b, has) => take(mask, x.old, b, has));
+					if (x.old) await self.#load(x.c, (b, has) => take(mask, x.old, b, has), base);
 					yield { c: x.c, mask, data: data.subarray(0, popcount(mask) * BLOCK) };
 				}
 			},
@@ -357,10 +380,11 @@ export class LayerDisk implements Source {
 	 * attach(): before that, a next save is refused.
 	 */
 	async replaceBase(write: (s: Source) => Promise<{ id: string; place: () => Promise<Base> }>): Promise<void> {
-		if (this.#since) throw new Error(`${this.name}: a save is on its way`);
+		if (this.#saving) throw new Error(`${this.name}: a save is on its way`);
 		if (this.#unsure) throw new Error(`${this.name}: the last save stopped at its end: attach the file that is there`);
-		await this.#first;
+		this.#saving = true;
 		try {
+			await this.#first;
 			const { id, place } = await write({ moment: () => this.#moment(true) });
 			// The bits have each change since the moment, so they are right for both files.
 			await this.flush();
@@ -381,6 +405,7 @@ export class LayerDisk implements Source {
 			this.#all = this.#head.next !== null;
 			this.#open();
 			this.#since = null;
+			this.#saving = false;
 		}
 	}
 
@@ -390,6 +415,8 @@ export class LayerDisk implements Source {
 		for (const c of [...this.#cut.clusters()]) this.#cut.keep(c, since.get(c));
 		// The bits first: without a bit, nobody looks at the data.
 		await this.flush();
+		// A read that began before the bits changed can still look for its data in the top.
+		await Promise.all(this.#reading);
 		for (let c = map.next(0); c >= 0 && c < far; c = map.next(c + 1)) {
 			// `since` has a write from its start, so this never meets one that is on its way.
 			for (let b = 0, gone = ~since.get(c) & 0xffff; b < CLUSTER_BLOCKS; b++) {
@@ -434,22 +461,5 @@ export class LayerDisk implements Source {
 	#end(): void {
 		this.#closed = true;
 		this.#open();
-	}
-}
-
-const sizeOf = (views: Uint8Array[]): number => views.reduce((n, v) => n + v.length, 0);
-
-/** Copy `data` to byte `at` of the views. */
-function copyIn(views: Uint8Array[], at: number, data: Uint8Array): void {
-	for (const v of views) {
-		if (!data.length) return;
-		if (at >= v.length) {
-			at -= v.length;
-			continue;
-		}
-		const n = Math.min(v.length - at, data.length);
-		v.set(data.subarray(0, n), at);
-		data = data.subarray(n);
-		at = 0;
 	}
 }

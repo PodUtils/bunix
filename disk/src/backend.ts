@@ -108,6 +108,10 @@ export const errorName = (e: unknown): string => (e as Error)?.name ?? "";
 /** The host has no space for a write. */
 export const isFull = (e: unknown): boolean => errorName(e) === "QuotaExceededError";
 
+const full = (): never => { throw Object.assign(new Error("the host does not take this file"), { name: "QuotaExceededError" }); };
+/** In the place of a file that a full host did not take. It is empty, and each write says that the host is full. */
+export const NO_FILE: SyncFile = { read: () => 0, write: full, truncate: (n) => { if (n) full(); }, getSize: () => 0, flush() {}, close() {} };
+
 /** Open a file whose handle is the lock of a disk. If a different owner has it, wait. */
 export async function lock(be: Backend, file: string, disk: string, create: boolean, waitMs = 5000): Promise<SyncFile> {
 	const until = Date.now() + waitMs;

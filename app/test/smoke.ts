@@ -7,9 +7,9 @@ const s = await new TestSite().start(), dir = profile("smoke");
 let b = await Chrome.launch(dir);
 try {
 	let t = await Tab.open(b, s);
-	await t.waitView("front");
+	await t.waitView("setup");
 	const t0 = Date.now();
-	await t.p.click("#start");
+	await t.p.evaluate("void bunix.first()");
 	let r = await t.waitRunning();
 	await t.waitText(PROMPT);
 	console.log(`first visit: ${r.how}, ${Math.round(r.readyMs)} ms to the machine, ${Date.now() - t0} ms from the click to the prompt, ${(s.bytes / 1e6).toFixed(1)} MB; ${r.bar.replace(/\s+/g, " ")}`);
@@ -24,7 +24,7 @@ try {
 	const t1 = Date.now();
 	r = await t.waitRunning();
 	await t.waitText(PROMPT);
-	console.log(`second visit: ${r.how} (${r.why}), ${Math.round(r.readyMs)} ms to the machine, ${Date.now() - t1} ms to the prompt, ${(s.bytes / 1e6).toFixed(1)} MB`);
+	console.log(`second visit: ${r.how} (${r.why?.code}), ${Math.round(r.readyMs)} ms to the machine, ${Date.now() - t1} ms to the prompt, ${(s.bytes / 1e6).toFixed(1)} MB`);
 	console.log((await t.report()).log.join("\n"));
 } catch (e) {
 	console.log(e);

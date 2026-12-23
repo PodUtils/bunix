@@ -1,1 +1,0 @@
-systemctl reboot --no-block

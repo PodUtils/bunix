@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { whichBrowser, type Browser } from "../../src/browser.ts";
-import { judge, NEEDS, type Facts } from "../../src/checks.ts";
+import { freeSpace, judge, MUCH, NEEDS, type Facts } from "../../src/checks.ts";
 import { loopModule, wasmSpeed } from "../../src/probe.ts";
 
 const chrome: Browser = { name: "Chrome", version: 161, chromium: true, desktop: true };
@@ -65,4 +65,26 @@ test("the module of the speed test is correct and gives a speed", () => {
 	for (let i = 0; i < 1000; i++) x = Math.imul(x, 1103515245) + 12345 | 0;
 	assert.equal(f(1000), x);
 	assert.ok(wasmSpeed(100) > 1e6);
+});
+
+test("the free space is what a file can get, and not what the browser says", async (t) => {
+	const had = Object.getOwnPropertyDescriptor(navigator, "storage");
+	t.after(() => (had ? Object.defineProperty(navigator, "storage", had) : Reflect.deleteProperty(navigator, "storage")));
+	let room = 0, aborted = 0, written = 0;
+	const file = { createWritable: async () => ({
+		truncate: async (n: number) => { assert.ok(Number.isInteger(n)); if (n > room) throw Object.assign(new Error("full"), { name: "QuotaExceededError" }); },
+		abort: async () => void aborted++, close: async () => void written++,
+	}) };
+	Object.defineProperty(navigator, "storage", { configurable: true, value: { estimate: async () => ({ quota: 10e9, usage: 0 }), getDirectory: async () => ({ getFileHandle: async () => file, removeEntry: async () => {} }) } });
+	room = 80e9;
+	assert.equal(await freeSpace(), MUCH, "enough is enough");
+	// A part of a byte: "it needs 526.4, and there are only 526" stopped each setup.
+	assert.ok((await freeSpace(526_000_000.4))! >= 526_000_000.4);
+	room = 200e6;
+	const free = (await freeSpace(530e6))!;
+	assert.ok(free <= room && free > room - 5e6, `${free}`);
+	assert.equal(written, 0, "nothing is written");
+	assert.ok(aborted > 5);
+	room = -1;
+	assert.equal(await freeSpace(), 0);
 });

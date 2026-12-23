@@ -4,8 +4,9 @@
 
 import type { MachineStats } from "../../mem/src/machine.ts";
 import type { NetReport } from "./net-worker.ts";
+import type { OfflineState } from "./offline.ts";
 import { el } from "./ui.ts";
-import { netWord, size } from "./words.ts";
+import { netWord, size, words } from "./words.ts";
 
 /** What the page says about the memory. `back` is the sum of all compactions of this visit. */
 export function memoryText(used: number, back: number): string {
@@ -19,10 +20,12 @@ export class Status {
 		for (const t of ["online", "offline"]) addEventListener(t, () => this.net(this.#net));
 	}
 
-	machine(x: MachineStats, back: number): void {
+	machine(x: MachineStats, back: number, offline: OfflineState): void {
 		if (x.guest) el("s-mem").textContent = memoryText(x.peakUsed + x.hostCacheBytes, back);
 		el("s-disk").textContent = `Drive: ${size(x.dataBytes + (x.image?.storeBytes ?? 0))}`;
-		document.body.dataset.offline = x.offline ? "ready" : "not-yet";
+		document.body.dataset.offline = offline.ready ? "ready" : "not-yet";
+		el("s-rest").hidden = offline.ready || !offline.all;
+		if (!offline.ready) el("s-rest").textContent = words.rest(size(offline.have), size(offline.all), offline.waits);
 	}
 
 	net(r: NetReport | null): void {

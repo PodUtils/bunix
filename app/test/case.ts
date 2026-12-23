@@ -3,7 +3,7 @@
 // its own profile, and the runner says what failed with the logs of the page.
 
 import assert from "node:assert/strict";
-import { rmSync } from "node:fs";
+import { drop } from "../../mem/test/leftovers.ts";
 import type { Options } from "../serve.ts";
 import { Tools } from "./fsck.ts";
 import { Chrome, profile, Tab, TestSite } from "./site.ts";
@@ -31,11 +31,11 @@ export class Bench {
 		return Tab.open(this.b, this.s, init);
 	}
 
-	/** Open the page and click "Start Linux". */
+	/** Open the page and start the golden machine, with no setup. */
 	async first(init = ""): Promise<Tab> {
 		const t = await this.tab(init);
-		await t.waitView("front");
-		await t.p.click("#start");
+		await t.waitView("setup");
+		await t.p.evaluate("void bunix.first()");
 		return t;
 	}
 
@@ -61,6 +61,7 @@ export type Case = { options?: Options; run: (x: Bench) => Promise<void> };
 /** Run the cases that the command line names, or all. */
 export async function main(cases: Record<string, Case>): Promise<void> {
 	const want = process.argv.slice(2).filter((a) => !a.startsWith("-")), names = want.length ? want : Object.keys(cases);
+	const bad: string[] = [];
 	let failed = 0;
 	for (const n of names) {
 		const c = cases[n];
@@ -75,7 +76,7 @@ export async function main(cases: Record<string, Case>): Promise<void> {
 			await c.run(x);
 			console.log(`PASS ${n} (${((Date.now() - t0) / 1000).toFixed(0)} s)${x.notes.map((l) => `\n     ${l}`).join("")}`);
 			await x.b.close();
-			rmSync(x.dir, { recursive: true, force: true });
+			drop(x.dir);
 		} catch (e) {
 			failed++;
 			console.log(`FAIL ${n} (${((Date.now() - t0) / 1000).toFixed(0)} s): ${(e as Error).stack}${x.notes.map((l) => `\n     ${l}`).join("")}`);
@@ -85,6 +86,9 @@ export async function main(cases: Record<string, Case>): Promise<void> {
 			}
 			console.log(x.b?.console.slice(-20).join("\n"));
 			await x.b?.close().catch(() => {});
+			// The newest three stay for a look.
+			bad.push(x.dir);
+			if (bad.length > 3) drop(bad.shift()!);
 		} finally {
 			await x.s.stop();
 		}

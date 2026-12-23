@@ -17,8 +17,8 @@ const SCRIPT = `<script type="module">
 const say = (x) => fetch("/test/say", { method: "POST", body: JSON.stringify(x) });
 const until = async (f) => { for (;;) { try { const v = f(); if (v) return v; } catch {} await new Promise((r) => setTimeout(r, 50)); } };
 const text = () => { const b = bunix.screen.term.buffer.active; let t = ""; for (let i = 0; i < b.length; i++) t += b.getLine(i).translateToString(true) + "\\n"; return t; };
-await until(() => ["front", "machine"].includes(document.body.dataset.view));
-const clicked = document.body.dataset.view === "front";
+await until(() => ["setup", "machine"].includes(document.body.dataset.view));
+const clicked = document.body.dataset.view === "setup";
 if (clicked) document.getElementById("start").click();
 await until(() => document.body.dataset.view === "machine" && bunix.session.state === "running");
 await until(() => /\\$ *\\n*$/.test(text().trimEnd() + " "));

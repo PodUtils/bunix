@@ -47,7 +47,9 @@ async function main() {
 	});
 	await put(`page-${site.build}.tar`, (to) => pack(join(dir, "p"), site.build, to));
 	await put(`site-${no}.tar`, (to) => pack(dir, ".", to, "--exclude=./c"));
-	for (const f of readdirSync(sources).filter((n) => /^(source|config)-/.test(n))) await put(f, (to) => copyFileSync(join(sources, f), to));
+	for (const f of readdirSync(sources).filter((n) => /^source-/.test(n))) await put(f, (to) => copyFileSync(join(sources, f), to));
+	// Each kernel has a configuration with the same name, so its hash is in the name here.
+	for (const f of readdirSync(sources).filter((n) => /^config-/.test(n))) await put(`${f}-${sha256(readFileSync(join(sources, f))).slice(0, 12)}`, (to) => copyFileSync(join(sources, f), to));
 	await put(`SOURCES-${site.release.slice(0, 12)}.md`, (to) => copyFileSync(join(sources, "SOURCES.md"), to));
 	// The manifest is last: a release that the store lists is complete.
 	await put(`release-${site.release}.json`, (to) => copyFileSync(join(dir, "c", site.release, "release.json"), to));

@@ -12,13 +12,15 @@
 // whole system.
 
 import { createHash } from "node:crypto";
-import { closeSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { closeSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { execFileSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
 import { PROTOCOL } from "../mem/src/protocol.ts";
 import { contentPath, parseRelease, pieceName, type Digest, type Need, type Part, type Release, type Role, type System } from "./src/release.ts";
+import type { Published } from "./src/releases.ts";
 import type { Site } from "./src/site.ts";
-import { packages } from "./systems.ts";
+import { canBeGolden, packages, sourceHash, type Package } from "./systems.ts";
 
 const env = (k: string) => process.env[k] ?? (() => { throw new Error(`set ${k}`); })();
 const here = import.meta.dirname, work = env("WORK"), out = env("OUT");
@@ -46,7 +48,7 @@ const parts: Record<Digest, Part> = {};
 function put(d: Digest, name: string, bytes: Uint8Array): void {
 	mkdirSync(join(out, "c", d), { recursive: true });
 	const file = join(out, contentPath(d, name));
-	if (!existsSync(file) || statSync(file).size !== bytes.length) writeFileSync(file, bytes);
+	if (!existsSync(file) || !readFileSync(file).equals(bytes)) writeFileSync(file, bytes);
 }
 
 /** A part of one file. */
@@ -65,20 +67,25 @@ function several(role: Role, need: Need, dir: string, names: string[], more: Par
 	return d;
 }
 
-/** A large file, cut in pieces. */
+/** A large file, cut in pieces. One read of it gives the hashes and the pieces: the file can change under a build. */
 function large(role: Role, need: Need, path: string, more: Partial<Part>): Digest {
-	const h = createHash("sha256"), size = statSync(path).size, files: string[] = [], chunks: Buffer[] = [];
+	const h = createHash("sha256"), files: string[] = [], chunks: Buffer[] = [], next = join(out, "c", `.new-${process.pid}`);
+	let size = 0;
 	if (PIECE % CHUNK) throw new Error(`PIECE_KIB must be a multiple of ${CHUNK / 1024}`);
-	blocks(path, CHUNK, (b) => {
-		h.update(b);
-		chunks.push(createHash("sha256").update(b).digest().subarray(0, CHUNK_HASH));
-	});
-	const d = h.digest("hex");
+	rmSync(next, { recursive: true, force: true });
+	mkdirSync(next, { recursive: true });
 	blocks(path, PIECE, (b, i) => {
+		h.update(b);
+		size += b.length;
+		for (let at = 0; at < b.length; at += CHUNK) chunks.push(createHash("sha256").update(b.subarray(at, at + CHUNK)).digest().subarray(0, CHUNK_HASH));
 		files.push(pieceName(i, PIECE));
-		put(d, pieceName(i, PIECE), b);
+		writeFileSync(join(next, pieceName(i, PIECE)), b);
 	});
-	parts[d] = { role, need, bytes: size, files, piece: PIECE, chunks: Buffer.concat(chunks).toString("base64"), ...more };
+	const d = h.digest("hex"), to = join(out, "c", d);
+	mkdirSync(to, { recursive: true });
+	for (const f of files) renameSync(join(next, f), join(to, f));
+	rmSync(next, { recursive: true });
+	parts[d] = { role, need, bytes: size, files, piece: PIECE, chunks: Buffer.concat(chunks).toString("base64"), tree: sha256(Buffer.concat(chunks)), ...more };
 	return d;
 }
 
@@ -94,73 +101,106 @@ function bootBytes(path: string): number {
 
 const RUNTIME = ["vm-worker.js", "cpu-worker.js", "codec.wasm"];
 const sdkId = readFileSync(join(work, "sdk/id"), "utf8").trim(), runtime = several("runtime", "prompt", join(work, "page"), RUNTIME);
-/** The kernel build says what a pack must fit (aot/). A kernel without packs says nothing, and then no pack fits. */
-const packAbi = process.env.PACK_ABI ?? "none";
 const scripts = readdirSync(join(work, "page")).filter((f) => !RUNTIME.includes(f)).sort(), scriptBytes = scripts.reduce((n, f) => n + statSync(join(work, "page", f)).size, 0);
 
-/** Translated code: a directory of wasm files (aot/), with the ABI in abi.txt. */
-function packsOf(id: string): Digest[] {
-	const dir = process.env.PACKS && join(process.env.PACKS, id);
-	if (!dir || !existsSync(dir)) return [];
-	const abi = readFileSync(join(dir, "abi.txt"), "utf8").trim();
-	return readdirSync(dir).filter((f) => f.endsWith(".wasm")).sort().map((f) => one("pack", "offline", f, readFileSync(join(dir, f)), { abi }));
+/** The SDK says what a kernel and a pack expect of each other (js/core/pack.ts). */
+const { kernelPackAbi, packAbiId, packAbout } = await import(pathToFileURL(join(work, "sdk/js/core/pack.ts")).href) as {
+	kernelPackAbi(b: Uint8Array): string | null; packAbiId(abi: string): string; packAbout(m: WebAssembly.Module): { id: string } | null;
+};
+
+/** Translated code for a system: the wasm files in PACKS/ID/, or in PACKS/ itself. One that does not fit the kernel ends the build. */
+async function packsOf(id: string, abi: string): Promise<Digest[]> {
+	const top = process.env.PACKS, dir = top && (existsSync(join(top, id)) ? join(top, id) : top), out: Digest[] = [];
+	if (!dir) return out;
+	for (const f of readdirSync(dir).filter((f) => f.endsWith(".wasm")).sort()) {
+		const b = readFileSync(join(dir, f)), has = packAbout(await WebAssembly.compile(b))?.id;
+		if (has !== abi) throw new Error(`${f}: the pack is for ${has}, and the kernel of ${id} is ${abi}`);
+		out.push(one("pack", "offline", f, b, { abi: has }));
+	}
+	return out;
 }
 
-/** The desktop: a directory with desktop.json ({ "module": "main.js", "memoryMiB": 1024 }) and its files. */
+/** The desktop: a directory with desktop.json ({ "module": "main.js", "worker": "worker.js", "memoryMiB": 1024 }) and its files. */
 let desktop: System["desktop"] = null;
 if (process.env.DESKTOP) {
-	const dir = process.env.DESKTOP, d = JSON.parse(readFileSync(join(dir, "desktop.json"), "utf8")) as { module: string; memoryMiB: number };
-	desktop = { ...d, part: several("desktop", "demand", dir, readdirSync(dir).filter((f) => statSync(join(dir, f)).isFile()).sort()) };
+	const dir = process.env.DESKTOP, d = JSON.parse(readFileSync(join(dir, "desktop.json"), "utf8")) as { module: string; worker: string; memoryMiB: number };
+	// No start of a system with a desktop goes without its devices, so its part is there from the first start.
+	desktop = { ...d, part: several("desktop", "prompt", dir, readdirSync(dir).filter((f) => statSync(join(dir, f)).isFile()).sort()) };
+}
+
+/**
+ * What setup offers with a system: the features that the build has installed,
+ * started and checked with this very image (make-features.ts). FEATURES=all
+ * is for that build itself, which needs them before their numbers are there.
+ */
+function featuresOf(p: Package): System["features"] {
+	const { tried } = p, good = tried?.image === p.root.sha256 ? tried.features : {};
+	if (tried && tried.image !== p.root.sha256) console.log(`pack: the features of ${p.id} were tried with another image. They are left out: run make-features.ts.`);
+	const none = { bytes: 0, space: 0, seconds: 0 }, out: NonNullable<System["features"]> = {};
+	for (const [id, f] of Object.entries(p.features)) {
+		const has = good[id]?.of === sourceHash(f) ? good[id] : process.env.FEATURES === "all" ? none : null;
+		if (has && f.needs.every((n) => out[n])) out[id] = { ...f, layer: null, packs: [], bytes: has.bytes, space: has.space, seconds: has.seconds };
+	}
+	return out;
 }
 
 const systems: Release["systems"] = {}, all = packages();
 for (const p of all) {
-	const kernel = one("kernel", "prompt", "unkernel.wasm", readFileSync(p.kernel));
-	const image = large("image", "offline", p.image, { first: bootBytes(p.image), title: p.imageTitle });
-	const variant = { width: 32 as const, smp: false }, memoryMiB = Number(process.env.MEMORY_MIB ?? p.json.memoryMiB), diskGiB = Number(process.env.DISK_GIB ?? p.json.diskGiB);
+	const kernelBytes = readFileSync(p.kernel), kernel = one("kernel", "prompt", "unkernel.wasm", kernelBytes), about = kernelPackAbi(kernelBytes), packAbi = about ? packAbiId(about) : "none";
+	const image = large("image", "offline", p.image, { first: bootBytes(p.image), title: p.root.id });
+	if (image !== p.root.sha256) throw new Error(`${p.id}: the image is not the one of its description`);
+	const variant = { width: 32 as const, smp: false }, memoryMiB = Number(process.env.MEMORY_MIB ?? p.system.memoryMiB), diskGiB = Number(process.env.DISK_GIB ?? p.system.diskGiB);
 	// What a saved machine depends on beside its kernel: the SDK and its patches, the kernel variant, and the devices that src/session.ts gives it.
-	const restoreAbi = `r1-${sha256(JSON.stringify([sdkId, variant, ["net", "vsock", ...p.json.disks]])).slice(0, 16)}`;
+	const restoreAbi = `r1-${sha256(JSON.stringify([sdkId, variant, ["net", "vsock", ...(desktop ? ["screen", "input", "sound"] : []), ...p.system.disks]])).slice(0, 16)}`;
 	let golden: Digest | null = null, needs = parts[image]!.first!;
-	const gfile = join(work, "golden", p.id, "golden.bin");
-	if (existsSync(gfile)) {
-		const g = JSON.parse(readFileSync(join(work, "golden", p.id, "golden.json"), "utf8")) as { kernel: Digest; abi: string; image: Digest; memoryMiB: number; disk: number; needs?: number };
+	// While make-golden.ts looks if a new one is good, it is not in the usual place.
+	const trial = process.env.GOLDEN_TRIAL && join(process.env.GOLDEN_TRIAL, p.id), gdir = trial && existsSync(trial) ? trial : join(work, "golden", p.id), gfile = join(gdir, "golden.bin");
+	if (existsSync(gfile) && canBeGolden(p)) {
+		const g = JSON.parse(readFileSync(join(gdir, "golden.json"), "utf8")) as { kernel: Digest; abi: string; image: Digest; memoryMiB: number; disk: number; needs?: number };
 		if (g.kernel === kernel && g.abi === restoreAbi && g.image === image && g.memoryMiB === memoryMiB) {
 			golden = large("golden", "prompt", gfile, { first: g.disk });
 			needs = g.needs ?? needs;
 		} else console.log(`pack: the golden machine of ${p.id} is from another kernel, SDK, image or size of memory. It is left out.`);
 	}
-	const packs = packsOf(p.id);
+	const packs = about ? await packsOf(p.id, packAbi) : [];
 	systems[p.id] = {
-		...p.json, kernel, variant, image, golden, packs, runtime, protocol: PROTOCOL, restoreAbi, packAbi, desktop, contract: p.contract, cmdline: p.cmdline, memoryMiB, diskGiB,
+		...p.system, kernel, variant, image, golden, packs, runtime, protocol: PROTOCOL, restoreAbi, packAbi, desktop, memoryMiB, diskGiB, features: featuresOf(p),
 		firstBytes: scriptBytes + parts[kernel]!.bytes + parts[runtime]!.bytes + (golden ? parts[golden]!.bytes : 0) + needs,
 	};
 }
-const release: Release = { format: 1, title: all.map((p) => p.imageTitle).join(", "), system: all[0]!.id, systems, parts };
+const release: Release = { format: 1, title: all.map((p) => p.root.id).join(", "), system: all[0]!.id, systems, parts };
 const text = JSON.stringify(release), name = sha256(text);
 parseRelease(text);
 put(name, "release.json", Buffer.from(text));
 
 // --- the page ----------------------------------------------------------------------
 
-const statics = ["manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png"];
+const statics = ["manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png"], place = (f: string) => join(here, f.endsWith("t") ? "page" : "../design/mark", f);
 const page = readFileSync(join(here, "page/index.html"), "utf8");
 
-const build = sha256([...scripts.map((f) => sha256(readFileSync(join(work, "page", f)))), page, name, ...statics.map((f) => sha256(readFileSync(join(here, "page", f)))), readFileSync(join(here, "src/sw.ts"), "utf8")].join("\n")).slice(0, 12);
+const build = sha256([...scripts.map((f) => `${f} ${sha256(readFileSync(join(work, "page", f)))}`), page, name, ...statics.map((f) => sha256(readFileSync(place(f)))), readFileSync(join(here, "src/sw.ts"), "utf8")].join("\n")).slice(0, 12);
 const base = `p/${build}/`;
 rmSync(join(out, "p"), { recursive: true, force: true });
 mkdirSync(join(out, base), { recursive: true });
 for (const f of scripts) cpSync(join(work, "page", f), join(out, base, f));
 writeFileSync(join(out, "index.html"), page.replaceAll("%BASE%", base));
-for (const f of statics) copyFileSync(join(here, "page", f), join(out, f));
+for (const f of statics) copyFileSync(place(f), join(out, f));
 // The login from another PC (net/README.md). The page itself does not use them.
 const share = ["share/ssh.sh", "share/ssh.ps1", "guest/bunix-share"];
 for (const f of share) copyFileSync(join(here, "../net", f), join(out, basename(f)));
-const shell = ["./", "site.json", "config.json", ...statics, ...scripts.map((f) => base + f), contentPath(name, "release.json")];
+const shell = ["./", "site.json", "config.json", "releases.json", ...statics, ...scripts.map((f) => base + f), contentPath(name, "release.json")];
 const site: Site = { format: 1, build, shell, release: name };
 writeFileSync(join(out, "site.json"), `${JSON.stringify(site)}\n`);
+// Each publishing puts the earlier releases in here too (deploy/): the page takes the release of a saved file from this list only.
+const published: Published = { format: 1, releases: [name], builds: [build], images: Object.fromEntries(Object.values(systems).map((s) => [s.image, name])) };
+writeFileSync(join(out, "releases.json"), `${JSON.stringify(published)}\n`);
 if (!existsSync(join(out, "config.json"))) writeFileSync(join(out, "config.json"), `${process.env.CONFIG ?? "{}"}\n`);
-execFileSync(join(env("NODE_PATH_DIR"), ".bin/esbuild"), [join(here, "src/sw.ts"), "--bundle", "--format=iife", "--minify", "--target=chrome137",
-	`--define:SHELL=${JSON.stringify(shell)}`, `--define:BUILD=${JSON.stringify(build)}`, `--outfile=${join(out, "sw.js")}`, "--log-level=warning"]);
+const { buildSync } = createRequire(import.meta.url)(join(env("NODE_PATH_DIR"), "esbuild")) as { buildSync(o: object): void };
+const hashes = Object.fromEntries(scripts.map((f) => [base + f, sha256(readFileSync(join(work, "page", f)))]));
+buildSync({
+	entryPoints: [join(here, "src/sw.ts")], bundle: true, format: "iife", minify: true, target: "chrome137", logLevel: "warning",
+	define: { SHELL: JSON.stringify(shell), BUILD: JSON.stringify(build), HASHES: JSON.stringify(hashes) }, outfile: join(out, "sw.js"),
+});
 
 // Hosts that read this file (Cloudflare Pages, Netlify) send these headers. For the others, the service worker adds them.
 writeFileSync(join(out, "_headers"), `/*

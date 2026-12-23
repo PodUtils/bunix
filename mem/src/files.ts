@@ -6,6 +6,8 @@
 // flush. So the code here makes a small set of files once and never deletes
 // or renames them while a machine runs.
 
+import { opfsFiles } from "../../disk/src/opfs.ts";
+
 /** The part of FileSystemSyncAccessHandle that this project uses. */
 export interface SyncFile {
 	read(buf: Uint8Array, opts: { at: number }): number;
@@ -19,10 +21,16 @@ export interface SyncFile {
 /** A directory of such files. */
 export interface FileDir {
 	list(): Promise<string[]>;
-	/** Rejects with an error whose name is DiskInUseError while another worker has the file. */
-	open(name: string, create: boolean): Promise<SyncFile>;
+	/**
+	 * Rejects with an error whose name is DiskInUseError while another worker
+	 * has the file. `shared`: several workers can have it at the same time, if
+	 * each of them asks for it so.
+	 */
+	open(name: string, create: boolean, shared?: boolean): Promise<SyncFile>;
 	remove(name: string): Promise<void>;
 	size(name: string): Promise<number>;
+	/** Resolves when the names of all files that are here now survive a power cut. A flush does that for the content only. */
+	syncNames?(): Promise<void>;
 }
 
 export class DiskInUseError extends Error {
@@ -31,7 +39,7 @@ export class DiskInUseError extends Error {
 
 interface FileHandle {
 	getFile(): Promise<File>;
-	createSyncAccessHandle(): Promise<SyncFile>;
+	createSyncAccessHandle(o?: { mode: "readwrite" | "readwrite-unsafe" }): Promise<SyncFile>;
 }
 interface DirHandle {
 	getDirectoryHandle(name: string, o?: { create?: boolean }): Promise<DirHandle>;
@@ -72,10 +80,10 @@ export async function opfsDir(path: string, bucket?: string): Promise<FileDir> {
 			for await (const n of h.keys()) out.push(n);
 			return out;
 		},
-		async open(name, create) {
+		async open(name, create, shared = false) {
 			const f = await get(name, create);
 			try {
-				return await f.createSyncAccessHandle();
+				return await (shared ? f.createSyncAccessHandle({ mode: "readwrite-unsafe" }) : f.createSyncAccessHandle());
 			} catch (e) {
 				if ((e as Error)?.name === "NotFoundError") handles.delete(name);
 				if ((e as Error)?.name === "NoModificationAllowedError") throw new DiskInUseError(`${path}/${name} is open in another worker`, { cause: e });
@@ -91,6 +99,8 @@ export async function opfsDir(path: string, bucket?: string): Promise<FileDir> {
 		async size(name) {
 			return (await (await get(name, false)).getFile()).size;
 		},
+		// disk/ has the way to do this, and the reasons.
+		syncNames: () => opfsFiles(h as unknown as FileSystemDirectoryHandle, { flushWorker: false }).syncNames!(),
 	};
 }
 
@@ -98,10 +108,10 @@ export async function opfsDir(path: string, bucket?: string): Promise<FileDir> {
  * Open `name`, and wait while another worker still has it: a worker that
  * ended gives its files back some time later.
  */
-export async function openWait(dir: FileDir, name: string, waitMs = 5000): Promise<SyncFile> {
+export async function openWait(dir: FileDir, name: string, waitMs = 5000, shared = false): Promise<SyncFile> {
 	for (const end = performance.now() + waitMs; ;) {
 		try {
-			return await dir.open(name, true);
+			return await dir.open(name, true, shared);
 		} catch (e) {
 			if ((e as Error)?.name !== "DiskInUseError" || performance.now() > end) throw e;
 			await new Promise((r) => setTimeout(r, 20));

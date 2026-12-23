@@ -5,7 +5,7 @@
 # below $BENCH_WORK of the Windows host:
 #
 #   dist/unkernel  images/*.erofs  images/tools-*.ext4  images/tools-*.sha256
-#   inputs/*.txt   inputs/SHA256   bin/windows
+#   inputs/*.txt   inputs/SHA256   bin/windows   unseen (for debianwork)
 #
 # and references.json of a session with the native targets. This script checks
 # the files and builds winjob.exe. It changes nothing in Windows.

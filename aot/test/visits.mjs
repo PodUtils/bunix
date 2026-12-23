@@ -10,11 +10,8 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { loadavg, tmpdir } from "node:os";
 import path from "node:path";
-
-// The hosts are those of web/test/system, with system.patch.
-const lib = process.env.SYSTEM ? `${process.env.SYSTEM}/lib` : new URL("../../test/system/lib", import.meta.url).pathname;
-const { Machine } = await import(`${lib}/machine.mjs`);
-const { chromiumHost } = await import(`${lib}/chromium.mjs`);
+import { chromiumHost } from "./host/chromium.mjs";
+import { Machine } from "./host/machine.mjs";
 
 const opt = { visits: "4", rest: "15", mem: "512" };
 for (const a = process.argv.slice(2); a.length;) opt[a.shift().replace(/^--/, "")] = a.shift();

@@ -3,6 +3,7 @@
 // what a user does. The tests read the machine through globalThis.bunix, but
 // they start, stop and type as a user does.
 
+import { own } from "../../mem/test/leftovers.ts";
 import { readFileSync, rmSync } from "node:fs";
 import type { Server } from "node:http";
 import { join } from "node:path";
@@ -96,15 +97,20 @@ export class TestSite {
 }
 
 /** One page of the site in a browser. */
+/** A site that a tab opens: one of a test, or one that is public. */
+export interface Address {
+	readonly url: string;
+}
+
 export class Tab {
 	readonly p: Page;
-	readonly s: TestSite;
-	constructor(p: Page, s: TestSite) {
+	readonly s: Address;
+	constructor(p: Page, s: Address) {
 		this.p = p;
 		this.s = s;
 	}
 
-	static async open(b: Chrome, s: TestSite, init = ""): Promise<Tab> {
+	static async open(b: Chrome, s: Address, init = ""): Promise<Tab> {
 		const p = b.ctx.pages().find((x) => (x as unknown as { url(): string }).url() === "about:blank") ?? await b.ctx.newPage();
 		if (init) await p.addInitScript(init);
 		const t = new Tab(p, s);
@@ -116,15 +122,24 @@ export class Tab {
 		return this.p.evaluate("document.body.dataset.view");
 	}
 
+	/** Wait until this is true in the page. Not with waitForFunction(): that needs eval(), and a tab that the browser itself brings back has the rules of the page. */
+	async waitFor(expr: string, timeout = 60_000): Promise<void> {
+		for (const end = Date.now() + timeout; ; await sleep(50)) {
+			// The page can load again in the middle.
+			if (await this.p.evaluate(`!!(${expr})`).catch(() => false)) return;
+			if (Date.now() > end) throw new Error(`waited ${timeout} ms for: ${expr}`);
+		}
+	}
+
 	async waitView(v: string, timeout = 60_000): Promise<void> {
-		await this.p.waitForFunction(`[${JSON.stringify(v)}, 'problem'].includes(document.body.dataset.view)`, null, { timeout, polling: 50 });
+		await this.waitFor(`[${JSON.stringify(v)}, 'problem'].includes(document.body.dataset.view)`, timeout);
 		const now = await this.view();
 		if (now !== v) throw new Error(`the page shows "${now}", not "${v}": ${await this.p.textContent("#problem")}`);
 	}
 
 	async waitRunning(timeout = 120_000): Promise<Report> {
 		try {
-			await this.p.waitForFunction("document.body.dataset.view === 'problem' || document.body.dataset.view === 'machine' && bunix.session?.state === 'running'", null, { timeout, polling: 50 });
+			await this.waitFor("document.body.dataset.view === 'problem' || document.body.dataset.view === 'machine' && bunix.session?.state === 'running'", timeout);
 		} catch (e) {
 			throw new Error(`${(e as Error).message}\n${JSON.stringify(await this.report(), null, 1)}`);
 		}
@@ -139,12 +154,17 @@ export class Tab {
 	}
 
 	/** Run a script as root in the guest, by the host's own way. */
-	async sh(script: string, user = "root", timeout = 120_000): Promise<Ran> {
-		return this.p.evaluate(async ([script, user, timeout]) => {
+	sh(script: string, user = "root", timeout = 120_000): Promise<Ran> {
+		// Not each system has bash.
+		return this.exec("/bin/sh", ["-c", 'exec "$(command -v bash || echo sh)" -c "$1"', "sh", script], user, timeout);
+	}
+
+	exec(file: string, args: string[], user = "root", timeout = 120_000): Promise<Ran> {
+		return this.p.evaluate(async ([file, args, user, timeout]) => {
 			const m = (globalThis as never as { bunix: { session: { machine: { ready: Promise<void>; exec(x: object): Promise<Ran> } } } }).bunix.session.machine;
 			await m.ready;
-			return m.exec({ file: "/bin/bash", args: ["-c", script], user, timeout });
-		}, [script, user, timeout] as const);
+			return m.exec({ file, args: [...args], user, timeout });
+		}, [file, args, user, timeout] as const);
 	}
 
 	async must(script: string, user?: string, timeout?: number): Promise<string> {
@@ -183,6 +203,7 @@ export const PROMPT = /user@[\w-]+:~\$ ?$/;
 export function profile(name: string, fresh = true): string {
 	// Two runs of one test must not share a profile.
 	const dir = workDir(`${name}-${process.pid}`);
+	own(dir);
 	if (fresh) rmSync(dir, { recursive: true, force: true });
 	return dir;
 }

@@ -169,3 +169,42 @@ test("a save that put its file in place and then failed: the changes after it ar
 	await again.read(100 * BLOCK, [got]);
 	assert.equal(Buffer.compare(got, b), 0);
 });
+
+test("a small write that waits for the file of the user holds back only the changes of its own block", async () => {
+	const file = await makeBase(), d = await fresh(new ModelDir(), file), want = dataOf(1000, 0, 32).slice(5 * BLOCK, 6 * BLOCK);
+	file.state.away = true;
+	let small = false, same = false;
+	const a = Promise.resolve(d.write(5 * BLOCK + 512, [new Uint8Array(512).fill(1)])).then(() => { small = true; });
+	const b = Promise.resolve(d.write(5 * BLOCK + 1024, [new Uint8Array(512).fill(2)])).then(() => { same = true; });
+	await d.write(100 * BLOCK, [dataOf(7, 100, 1)]);
+	await turns(20);
+	assert.deepEqual([small, same], [false, false]);
+	file.state.away = false;
+	d.attach(await file.open());
+	await Promise.all([a, b]);
+	want.fill(1, 512, 1024).fill(2, 1024, 1536);
+	const got = new Uint8Array(BLOCK);
+	await d.read(5 * BLOCK, [got]);
+	assert.equal(Buffer.compare(got, want), 0);
+});
+
+test("no change of the guest goes to the top before the first write of the header is complete", async () => {
+	const file = await makeBase(), dir = new ModelDir(), s = { full: false };
+	await (await fresh(dir, file)).stop();
+	dir.kill();
+	s.full = true;
+	const { disk } = await LayerDisk.open(slow(dir, s), { ...REF, create: false, size: SIZE + 64 * K, segment: SEGMENT }, await file.open(), { ...OPTS, delay: async () => { await turns(1); } });
+	const write = disk.top.write.bind(disk.top), seen: unknown[] = [];
+	disk.top.write = (off, views) => {
+		seen.push(off);
+		return write(off, views);
+	};
+	const wait = Promise.all([disk.write(3 * BLOCK, [dataOf(5, 3, 1)]), disk.discard(9 * BLOCK, BLOCK)]);
+	await turns(30);
+	assert.equal(seen.length, 0);
+	s.full = false;
+	await wait;
+	assert.ok(seen.includes(3 * BLOCK));
+	assert.equal(disk.size, SIZE + 64 * K);
+	await disk.stop();
+});

@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: 0BSD
 // Browsers and hosts that lack something, a full drive, and a new version of
 // the site.   node test/limits.ts [CASE...]
-//   SITE_OLD=directory   for `update`: a build of the site with another image
+//   `update` also needs UNKERNEL_WASM and the variables of build.sh
 
-import { cpSync, existsSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { Release } from "../src/release.ts";
+import type { Site } from "../src/site.ts";
+import { words } from "../src/words.ts";
 import { main, type Bench } from "./case.ts";
+import { need } from "./chrome.ts";
 import { fsck } from "./fsck.ts";
 import { PROMPT, sleep, type Tab } from "./site.ts";
 
@@ -20,6 +25,9 @@ const wait = async (fn: () => Promise<unknown>, what: string, ms = 60_000): Prom
 		await sleep(100);
 	}
 };
+
+/** A correct wasm file that is no kernel. */
+const NO_KERNEL = Buffer.from([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]);
 
 /** Another name than localhost, which browsers trust more. */
 async function named(x: Bench, js = ""): Promise<void> {
@@ -36,8 +44,8 @@ await main({
 		let t = await x.tab(EDGE + NO_JSPI);
 		await t.waitView("problem");
 		let text = await problem(t);
-		x.match(text, /^jspi: Edge has its enhanced security on for this site/);
-		x.match(text, /Click the lock at the left of the address/);
+		x.match(text, /^jspi: Edge is using enhanced security for this site/);
+		x.match(text, /Click the lock to the left of the address/);
 		x.match(text, /Turn off "Use enhanced security for this site"/);
 		x.match(text, /edge:\/\/settings\/privacy\/security/);
 		x.eq(await t.p.evaluate("bunix.session"), null, "no machine starts");
@@ -46,8 +54,8 @@ await main({
 
 		// The same page in a browser that is right has no problem: the check can fail and can pass.
 		t = await x.tab(EDGE);
-		await t.waitView("front");
-		await t.p.click("#start");
+		await t.waitView("setup");
+		await t.p.evaluate("void bunix.first()");
 		await t.waitRunning();
 		await t.must("echo mine >/home/user/m; sync");
 		await t.p.close();
@@ -64,7 +72,7 @@ await main({
 		t = await x.tab();
 		await t.waitView("problem");
 		text = await problem(t);
-		x.match(text, /^jspi: This browser has turned off a part of WebAssembly/);
+		x.match(text, /^jspi: This browser has turned off a feature that Linux needs/);
 	} },
 
 	/** A host that cannot send the two headers. */
@@ -76,16 +84,16 @@ await main({
 		x.eq(await t.must("systemctl is-system-running --wait"), "running", "systemd");
 	} },
 
-	/** A host that ignores ranges: whole parts, each one time. */
-	ranges: { options: { ranges: false }, async run(x) {
+	/** A host that ignores ranges, as most free ones do: each piece is loaded one time. */
+	pieces: { options: { ranges: false }, async run(x) {
 		const t = await x.first();
 		await t.waitRunning();
 		await t.waitText(PROMPT);
 		x.eq(await t.must("cd /usr/lib/aarch64-linux-gnu; md5sum libc.so.6 >/dev/null; dpkg -V libc6 bash coreutils perl-base && echo same", "root", 240_000), "same", "files of the image");
-		await wait(() => t.p.evaluate("(({ chunks, total }) => chunks === total)(bunix.session.machine.stats?.image ?? { chunks: 0, total: 1 })"), "the whole image", 120_000);
+		await wait(() => t.p.evaluate("bunix.session.machine.stats?.offline"), "the whole image", 120_000);
 		const digest = x.s.main.image, image = x.s.sentOf(digest), { bytes } = x.s.release.parts[digest]!;
-		x.note(`the image has ${(bytes / 1e6).toFixed(0)} MB, the host sent ${(image / 1e6).toFixed(0)} MB`);
-		x.ok(image < 2.2 * bytes, "parts are fetched again and again");
+		x.note(`the image has ${(bytes / 1e6).toFixed(1)} MB, the host sent ${(image / 1e6).toFixed(1)} MB`);
+		x.ok(image < 1.02 * bytes, "pieces are loaded again");
 	} },
 
 	/** The drive is full: writes wait and lose nothing. */
@@ -93,7 +101,7 @@ await main({
 		const t = await x.first();
 		await t.waitRunning();
 		await t.waitText(PROMPT);
-		await wait(() => t.p.evaluate("(({ chunks, total }) => chunks === total)(bunix.session.machine.stats?.image ?? { chunks: 0, total: 1 })"), "the whole image", 120_000);
+		await wait(() => t.p.evaluate("bunix.session.machine.stats?.offline"), "the whole image", 120_000);
 		const cdp = await x.b.ctx.newCDPSession(t.p), origin = new URL(x.s.url).origin;
 		const limit = async (more: number | null) => {
 			const used = await t.p.evaluate("navigator.storage.estimate().then((e) => e.usage)") as number;
@@ -103,8 +111,8 @@ await main({
 		const all = t.sh("cd /home/user; for i in $(seq 1 12); do head -c 20000000 /dev/urandom >f$i; sync; sha256sum f$i; done | tee /run/sums; echo end", "root", 400_000);
 		await wait(async () => /^space: /.test(await notice(t)), "the notice that the drive is almost full", 90_000);
 		x.note(`first: ${await notice(t)}`);
-		await wait(async () => /^space: The drive of this PC is full/.test(await notice(t)), "the notice that the drive is full", 90_000).catch(async (e) => {
-			const info = await t.p.evaluate(`(async () => { const c = new BroadcastChannel("web-disk:bunix/main"), a = new Promise((r) => (c.onmessage = (e) => { if (e.data.answer === 7) r(e.data.value ?? e.data.error); })); c.postMessage({ ask: 7, what: "info" });
+		await wait(async () => (await notice(t)).startsWith(`space: ${words.stalled}`), "the notice that the drive is full", 90_000).catch(async (e) => {
+			const info = await t.p.evaluate(`(async () => { const c = new BroadcastChannel("web-disk:" + bunix.record.id + "/main"), a = new Promise((r) => (c.onmessage = (e) => { if (e.data.answer === 7) r(e.data.value ?? e.data.error); })); c.postMessage({ ask: 7, what: "info" });
 				return JSON.stringify([await Promise.race([a, new Promise((r) => setTimeout(r, 3000, "no answer"))]), await navigator.storage.estimate(), bunix.session.state, bunix.session.machine?.state]); })()`);
 			throw new Error(`${(e as Error).message}\n${await notice(t)}\n${info}`);
 		});
@@ -151,40 +159,81 @@ await main({
 		x.note(`${small} MiB, then ${await mib(t)} MiB`);
 	} },
 
-	/** A new version of the site: the page changes, the machine keeps its image and its files. */
+	/**
+	 * New versions of the site. The machine stays with its release, also when
+	 * the site has it no more. A new kernel comes at a clean restart, and one
+	 * that does not start goes away again.
+	 */
 	update: { async run(x) {
-		const old = process.env.SITE_OLD ?? "", now = process.env.OUT!, link = `${x.dir}-site`, both = `${x.dir}-new`;
-		if (!existsSync(join(old, "site.json"))) throw new Error("set SITE_OLD");
-		// The new site keeps the image of the old one next to its own.
-		rmSync(both, { recursive: true, force: true });
-		cpSync(now, both, { recursive: true });
-		cpSync(join(old, "i"), join(both, "i"), { recursive: true });
+		const now = process.env.OUT!, link = `${x.dir}-site`, file = need("UNKERNEL_WASM"), bytes = readFileSync(file);
+		/** A build of the site with another kernel, and with nothing of the old release. */
+		const build = (name: string, kernel: Buffer) => {
+			const out = `${x.dir}-${name}`, wasm = `${out}.wasm`;
+			rmSync(out, { recursive: true, force: true });
+			mkdirSync(out);
+			writeFileSync(wasm, kernel);
+			execFileSync(process.execPath, [join(import.meta.dirname, "../pack.ts")], { env: { ...process.env, OUT: out, UNKERNEL_WASM: wasm, PACKS: "" }, stdio: "pipe" });
+			rmSync(wasm);
+			return out;
+		};
+		// A section that no engine reads gives another file and the same program.
+		const good = build("good", Buffer.concat([bytes, Buffer.from([0, 5, 4]), Buffer.from("test")])), broken = build("broken", NO_KERNEL);
 		const show = (dir: string) => {
 			rmSync(link, { force: true });
 			symlinkSync(dir, link);
 		};
-		show(old);
+		show(now);
 		await x.s.stop();
 		(x.s as { dir: string }).dir = link;
 		await x.s.start(x.s.port);
-		const build = (dir: string) => (JSON.parse(readFileSync(join(dir, "site.json"), "utf8")) as { build: string }).build;
+		const site = (dir: string) => JSON.parse(readFileSync(join(dir, "site.json"), "utf8")) as Site;
+		const visit = async (dir: string): Promise<Tab> => {
+			show(dir);
+			let t = await x.tab();
+			await t.waitRunning();
+			await wait(() => t.p.evaluate("navigator.serviceWorker.getRegistration().then((r) => !!r.waiting)"), "the new version waits");
+			await t.p.close();
+			t = await x.tab();
+			await wait(async () => await t.p.evaluate("globalThis.bunix?.site?.build").catch(() => "") === site(dir).build, "the new page");
+			await t.waitRunning();
+			await wait(() => t.p.evaluate("bunix.record.state === 'ready' && !bunix.record.previous"), "the machine answers");
+			return t;
+		};
+		const kernel = (t: Tab) => t.p.evaluate("bunix.session.system.kernel"), files = "cat /home/user/o; systemctl is-system-running --wait";
+		const main = (dir: string) => { const { release } = site(dir), r = JSON.parse(readFileSync(join(dir, `c/${release}/release.json`), "utf8")) as Release; return r.systems[r.system]!; };
+
 		let t = await x.first();
 		await t.waitRunning();
 		await t.waitText(PROMPT);
-		const image = await t.must("cat /usr/lib/kw-image; echo old >/home/user/o; sync");
+		await t.must("echo old >/home/user/o; sync");
+		await wait(() => t.p.evaluate("bunix.session.machine.stats?.offline"), "the whole image", 120_000);
+		await wait(async () => /the parts for a start without internet are kept/.test((await t.report()).log.join("\n")), "the kept parts");
 		await t.p.close();
-		show(both);
-		t = await x.tab();
+
+		t = await visit(good);
+		x.eq(await kernel(t), main(now).kernel, "after an update of the site, the machine has its old kernel");
+		x.eq(await t.must(files), "old\nrunning", "the files");
+		await t.waitText(PROMPT);
+		await t.type("sudo reboot");
+		await wait(async () => await kernel(t).catch(() => "") === main(good).kernel, "the new kernel at a clean restart");
 		await t.waitRunning();
-		x.eq(await t.p.evaluate("bunix.site.build"), build(old), "the first visit after the change still has the old page");
-		await wait(() => t.p.evaluate("navigator.serviceWorker.getRegistration().then((r) => !!r.waiting)"), "the new version waits");
+		await wait(() => t.p.evaluate("!bunix.record.previous"), "the new kernel is proven");
+		x.eq(await t.must(files), "old\nrunning", "the files with the new kernel");
+		await wait(async () => !(await t.p.evaluate("caches.open('bunix-content').then((c) => c.keys()).then((k) => k.map((r) => r.url).join())") as string).includes(main(now).kernel), "the old kernel is deleted");
 		await t.p.close();
-		// The notes of the page are lost too: the disk itself says which image it needs.
-		t = await x.tab("localStorage.removeItem('bunix.image')");
-		await wait(async () => await t.p.evaluate("globalThis.bunix?.site?.build").catch(() => "") === build(both), "the new page");
+
+		t = await visit(broken);
+		await t.waitText(PROMPT);
+		await t.type("sudo reboot");
+		await wait(async () => (await notice(t)).startsWith(`back: ${words.wentBack}`), "the notice after a kernel that does not start");
 		await t.waitRunning();
-		x.eq(await t.must("cat /usr/lib/kw-image; cat /home/user/o"), `${image}\nold`, "the machine has its old image and its files");
-		x.eq(await t.must("systemctl is-system-running --wait"), "running", "systemd");
-		for (const d of [link, both]) rmSync(d, { recursive: true, force: true });
+		x.eq(await kernel(t), main(good).kernel, "the kernel that worked is back");
+		x.eq(await t.must(files), "old\nrunning", "the files after the broken kernel");
+		await t.waitText(PROMPT);
+		await t.type("sudo reboot");
+		await wait(async () => (await notice(t)).startsWith(`again: ${words.restart}`), "the notice of the restart");
+		await t.waitRunning();
+		x.eq(await kernel(t), main(good).kernel, "the broken kernel is not tried again");
+		for (const d of [link, good, broken]) rmSync(d, { recursive: true, force: true });
 	} },
 });

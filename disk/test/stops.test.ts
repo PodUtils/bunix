@@ -411,3 +411,67 @@ for (const old of [false, true]) test(`names that a full host did not make durab
 	}
 	assert.deepEqual(bad.slice(0, 4), [], `${bad.length} of 40`);
 });
+
+test("a new checkpoint file: when the pool has made the names durable, a checkpoint is due for the guest again", async () => {
+	const { dir, disk } = await machine(1), at = [...dir.files.keys()].find((n) => n.endsWith("/ckpt-a"))!.slice(0, -7);
+	await disk.keeper.checkpoint();
+	disk.keeper.secure();
+	const other = `${at}/${CKPT[1 - disk.keeper.ckpt.slot]!}`;
+	disk.close();
+	dir.files.delete(other);
+	let refuse = true;
+	const home = dir.home(), { disk: d } = await openDisk({ ...home, dir: async (n, c) => {
+		const be = await home.dir(n, c);
+		return { ...be, syncNames: async () => {
+			if (refuse) throw full();
+			await be.syncNames();
+		} };
+	} }, SPEC, { ...OPTS, ckptBytes: 64 * K });
+	assert.ok(d.keeper.newFiles);
+	refuse = false;
+	const { id } = d.keeper.ckpt;
+	// Nobody calls maintain(). The log needs more files than the pool has.
+	for (let i = 0; i < 400; i++) await d.write(i % 100 * BLOCK, [crypto.getRandomValues(new Uint8Array(BLOCK))]);
+	assert.ok(!d.keeper.newFiles && d.keeper.ckpt.id > id + 5, `${d.keeper.ckpt.id - id} checkpoints`);
+});
+
+test("a slot that is larger than a sector: a growth that was stopped, a start that was stopped, and a power cut", async () => {
+	const identity = Array.from({ length: 200 }, (_, i) => i.toString(36)).join("");
+	for (let seed = 1; seed <= 48; seed++) {
+		const dir = new ModelDir(), first = (await openDisk(dir.home(), { ...SPEC, identity, create: true }, OPTS)).disk;
+		await first.write(0, [dataOf(1, 0, 1)]);
+		await first.stop();
+		dir.kill();
+		// Each of the two sessions ends between its first write of a slot and the flush after it.
+		for (const size of [2 * SPEC.size, 0]) {
+			let writes = 0;
+			const home = wrapFile(dir.home(), "super", (f) => ({ ...f, write: (b, o) => {
+				if (++writes === 1) dir.cutAt = dir.calls + 2;
+				return f.write(b, o);
+			} }));
+			await openDisk(home, { ...SPEC, size }, OPTS).then(({ disk }) => { if (!dir.off) disk.close(); }, notCut);
+			assert.ok(writes, `no write for size ${size}`);
+			dir.off = true;
+			await turns(2);
+			if (size) dir.kill();
+		}
+		dir.powerCut(random(seed));
+		assert.ok((await openDisk(dir.home(), { ...SPEC, size: 0 }, OPTS)).disk.complete, `seed ${seed}`);
+	}
+});
+
+test("a checkpoint notes a segment in the middle whose name is perhaps not durable", async () => {
+	const { dir, home, disk } = await machine(1), { segs } = disk.store;
+	await segs.extend(4);
+	const s = segs.count - 3;
+	assert.equal(segs.state[s], 0);
+	segs.absent.add(s);
+	await disk.keeper.checkpoint();
+	disk.keeper.secure();
+	disk.close();
+	dir.kill();
+	void home;
+	const names = dir.home(), { disk: d } = await openDisk({ ...names, dir: async (n, c) => ({ ...await names.dir(n, c), syncNames: async () => { throw full(); } }) }, SPEC, OPTS);
+	assert.deepEqual([...d.store.segs.absent], [s]);
+	d.close();
+});

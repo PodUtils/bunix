@@ -21,6 +21,9 @@
 //   browsers()                     paths where a browser can be
 //   programVersion(path)
 //   stopAll(), cleanUp()           end all groups; remove what a session set
+//   stopDead()                     end the groups of sessions that were killed
+//   guard()                        for each program that starts groups: a signal
+//                                  ends them too, and stopDead() runs first
 //
 // footprint is the memory, in bytes, that belongs to the group alone and that
 // is in RAM or in swap: anonymous and shared memory on Linux (PSS, so a shared
@@ -28,4 +31,15 @@
 // such as the program of the browser, are not in it.
 const file = { linux: "./linux.mjs", win32: "./windows.mjs" }[process.platform];
 if (!file) throw new Error(`no module for ${process.platform}: write lib/${process.platform}.mjs with the functions in lib/system.mjs`);
-export const { Group, UNIT, watch, waitQuiet, lockFile, keepAway, copyCold, dropCache, remove, loads, stopAll, cleanUp, programVersion, browsers } = await import(file);
+export const { Group, UNIT, watch, waitQuiet, lockFile, keepAway, copyCold, dropCache, remove, loads, stopAll, stopDead, cleanUp, programVersion, browsers } = await import(file);
+
+export async function guard() {
+	for (const s of ["SIGINT", "SIGTERM", "SIGHUP"])
+		process.once(s, async () => {
+			await stopAll();
+			await cleanUp().catch(() => {});
+			process.exit(1);
+		});
+	const dead = await stopDead();
+	if (dead.length) console.error(`stopped what a killed session left: ${dead.join(" ")}`);
+}

@@ -1,0 +1,104 @@
+/* SPDX-License-Identifier: 0BSD */
+/* Setup: where the user is (at the top right), one page of text, its buttons, and the scene beside it. */
+body[data-view=setup] #setup { display: grid; }
+.setup-rail { position: absolute; top: calc(-1 * var(--rail)); right: var(--edge); height: var(--rail); display: flex; align-items: center; --rail: 1.95rem; }
+.setup-brand { display: none; }
+.setup-rail ol { display: flex; gap: 1.35rem; list-style: none; margin: 0; padding: 0; font-size: .92rem; color: var(--soft); }
+.setup-rail li { padding: .1rem 0 .2rem; }
+.setup-rail li[data-s=now] { color: var(--ink); font-weight: 600; box-shadow: 0 2px 0 var(--weft); }
+.stage { display: none; }
+
+.setup-main { min-width: 0; width: 45vw; padding: clamp(.5rem, 3.4vh, 3.25rem) 1.25rem 0 var(--edge); }
+.setup-count { color: var(--soft); font-size: .92rem; margin: 0 0 .5rem; }
+.setup-page .lead { margin-bottom: 1.1rem; }
+/* The buttons stay in view while a long page scrolls. */
+.setup-nav { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; align-items: center; gap: .25rem 1.6rem; margin-top: .6rem; padding: .7rem 0 1.2rem; background: var(--ground); container-type: scroll-state; }
+/* Text that scrolls below the row fades. It is there only then: a shade of the same colour would show as a box. */
+@container scroll-state(stuck: bottom) { .setup-nav::before { content: ""; position: absolute; inset: auto 0 100%; height: 1.1rem; background: linear-gradient(transparent, var(--ground)); pointer-events: none; } }
+.setup-after { padding: .6rem 0 0; }
+#setup .test, .changed { color: var(--soft); font-size: var(--small); margin: .8rem 0 0; }
+.changed:empty { display: none; }
+
+/* --- the first page --- */
+#setup[data-page=welcome] .setup-main { align-self: center; padding-bottom: 5vh; }
+#setup[data-page=welcome] .setup-nav { position: static; }
+#setup[data-page=welcome] .setup-count { display: none; }
+#setup[data-page=welcome] h1 { font-size: var(--big); }
+#setup[data-page=welcome] .lead { font-size: 1.15rem; }
+.offer { margin: 0 0 .7rem; color: var(--soft); max-width: 33rem; }
+.checks { list-style: none; margin: .25rem 0 0; padding: 0; }
+.checks li { display: grid; grid-template-columns: 9.5rem 1fr; gap: 0 1rem; padding: .3rem 0; }
+.checks ol { margin: .3rem 0 0; padding-left: 1.2rem; }
+.check-name { color: var(--soft); }
+.checks li[data-is=look] { color: var(--warn); } .checks li[data-is=look] ol { color: var(--ink); }
+summary[data-is=look] { color: var(--warn); font-weight: 600; }
+
+/* --- one of several: what it looks like, and what it is for --- */
+#setup fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+.cards { display: grid; gap: .1rem; }
+.card-choice { display: grid; grid-template-columns: auto auto 1fr; gap: 0 1rem; align-items: start; padding: .42rem .25rem; cursor: pointer; font-weight: 400; }
+/* A real picture of the system. */
+.shot { display: block; width: 9.6rem; margin-top: .2rem; border: 1px solid var(--line); border-radius: var(--round); overflow: hidden; }
+.shot img { display: block; width: 100%; height: auto; }
+.card-choice:has(input:checked) .shot { border-color: var(--go); box-shadow: 0 0 0 1px var(--go); }
+.card-text { display: grid; gap: .1rem; min-width: 0; }
+.card-title { font: 600 1.1rem/1.3 var(--sans); display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .7rem; }
+/* The logo of a system stands before its name, in the ink of the text. */
+.logo { width: 1.25em; height: 1.25em; fill: currentColor; vertical-align: -.28em; margin-right: .45em; flex: none; }
+.card-title .logo { align-self: center; margin-right: -.15rem; }
+.tag { font: 500 .92rem var(--sans); color: var(--go); }
+.card-line { font-size: var(--small); line-height: 1.35; }
+.card-foot { color: var(--soft); font-size: .9rem; line-height: 1.35; }
+.card-foot:empty { display: none; }
+.picture { display: block; width: 9rem; height: auto; margin-top: .3rem; outline: 2px dashed transparent; outline-offset: 3px; }
+.card-choice:has(input:checked) .picture { outline-color: var(--weft); }
+.p-back { fill: var(--warp); } .p-window { fill: var(--raised); } .p-title, .p-soft { fill: var(--line); } .p-go { fill: var(--weft); } .p-go-soft { fill: color-mix(in srgb, var(--weft) 45%, var(--raised)); }
+.p-bar { fill: var(--field); } .p-screen { fill: #1d2324; } .p-light { fill: #ece6da; } .p-dim { fill: #7d8783; } .p-screen ~ .p-go { fill: #9fc4bf; }
+
+/* --- programs --- */
+.features { margin: 0 0 1.1rem !important; }
+.features legend { font-size: 1.3rem; padding: 0; margin-bottom: .25rem; }
+.feature { display: grid; grid-template-columns: auto 1fr auto; gap: 0 1rem; align-items: start; padding: .45rem .25rem; cursor: pointer; font-weight: 400; }
+.feature .card-title { font: 600 var(--text)/1.4 var(--sans); }
+.feature .card-line { color: var(--soft); font-size: var(--small); }
+.feature-size { display: grid; justify-items: end; gap: .2rem; color: var(--soft); font-size: var(--small); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* --- this PC, and the summary --- */
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(14.5rem, 1fr)); gap: 1.1rem 1.5rem; }
+.field { display: grid; align-content: start; gap: .3rem; min-width: 0; }
+.field p { margin: 0; font-size: .92rem; line-height: 1.4; }
+#setup details { margin-top: 1rem; }
+#setup details[open] summary { margin-bottom: .4rem; }
+.summary { margin: 0 0 1.1rem; }
+.summary > div { display: grid; grid-template-columns: 9.5rem 1fr; gap: 0 1rem; padding: .28rem 0; }
+.summary dt { color: var(--soft); }
+.summary dd { margin: 0; display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; }
+.summary button { padding: 0 .1rem; min-height: 1.6rem; font-size: var(--small); }
+.summary.numbers dd { font-weight: 600; }
+/* The full name of a machine, under the one that the user gave. */
+.full-name { display: block; font: 400 .85rem/1.4 var(--sans); color: var(--soft); overflow-wrap: anywhere; }
+
+/* --- while it is made --- */
+.setup-total { margin: .4rem 0 1rem; max-width: 33rem; }
+.setup-left { margin: .5rem 0 0; font-weight: 600; }
+.setup-steps { list-style: none; margin: 0; padding: 0; }
+.setup-steps li { display: grid; grid-template-columns: 1.45rem 1fr; padding: .34rem 0; color: var(--soft); }
+.setup-steps .step-more { grid-column: 2; font-weight: 400; font-size: var(--small); color: var(--soft); font-variant-numeric: tabular-nums; }
+.setup-steps .step-more:empty { display: none; }
+.trouble { border-left: 4px solid var(--bad); padding: .2rem 0 .2rem 1.1rem; margin: 0 0 1.4rem; max-width: 33rem; }
+.trouble p { margin: 0; } .trouble .row { margin-top: .75rem; }
+#setup-say pre { background: var(--field); padding: .75rem; height: 14rem; max-height: 45vh; margin: 0 0 1rem; }
+#setup-say { scroll-margin-bottom: 5.5rem; }
+.ready-picture { display: none; }
+
+@media (max-width: 74rem) { .setup-rail ol { display: none; } }
+@media (max-width: 59.99rem) {
+	.setup-rail { display: none; }
+	body[data-stage] .stage { display: block; height: 24svh; }
+	.setup-main, #setup[data-page=welcome] .setup-main { align-self: start; width: auto; padding: 1.1rem var(--edge) 0; background: var(--ground); }
+	.setup-nav { padding: .7rem 0; } .setup-nav .main { flex: 1 1 auto; }
+	.summary > div, .checks li { grid-template-columns: 1fr; padding: .4rem 0; }
+	#setup:is([data-page=features], [data-page=pc], [data-page=summary]) .stage { height: 15svh; }
+	body:is([data-scene-page=features], [data-scene-page=pc], [data-scene-page=summary]) #place { height: 14svh; }
+	body:is([data-scene-page=features], [data-scene-page=pc], [data-scene-page=summary]) #sheet { height: calc(3.6rem + 16svh); }
+}

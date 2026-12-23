@@ -53,8 +53,8 @@ try {
 	for (let i = 0; i <= rounds; i++) {
 		const t = await Tab.open(b, s);
 		if (i === 0) {
-			await t.waitView("front");
-			await t.p.click("#start");
+			await t.waitView("setup");
+			await t.p.evaluate("void bunix.first()");
 		}
 		const rep = await t.waitRunning();
 		tally(`${rep.how}`);

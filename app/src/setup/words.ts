@@ -245,6 +245,8 @@ const EN = {
 		missing: (what: string) => `Left out: ${what}. Your Linux works without it.`,
 		hintDesktop: "Open the desktop menu to see your programs. Your files are in the \"Home\" folder.",
 		hintText: "You can type commands now. Try typing date and pressing Enter to see the date and time.",
+		rest: (left: string) => `You can start now. This page still downloads ${left} of system files. When it's done, your Linux also starts without internet.`,
+		all: "All system files are in this browser now.",
 		/** How a program is installed, by system. */
 		install: { debian: "sudo apt install", ubuntu: "sudo apt install", arch: "sudo pacman -S", alpine: "sudo apk add" } as Record<string, string>,
 		installHint: (command: string) => `To install a program, type ${command} followed by a space and the program's name.`,

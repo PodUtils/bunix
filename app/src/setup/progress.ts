@@ -9,7 +9,7 @@ import { Messages, TroubleBox, type Trouble } from "./asking.ts";
 import { h } from "./dom.ts";
 import { drawFrame, pagesOf, plain, type Page } from "./frame.ts";
 import { desktopPicture, terminalPicture } from "./pictures.ts";
-import { STATES, type SetupRecord, type State } from "./state.ts";
+import { installs, STATES, type SetupRecord, type State } from "./state.ts";
 import { featureWords, list, text, time, upper } from "./words.ts";
 
 type Shown = keyof typeof text.states;
@@ -33,6 +33,8 @@ export class Progress {
 	#said = h("p", { className: "for-reader", role: "status" });
 	#trouble = new TroubleBox();
 	#says = new Messages();
+	/** On the last page: what of the system files is still on its way. */
+	#rest = h("p", { className: "quiet", id: "setup-rest" });
 
 	constructor(root: HTMLElement, release: Release, { recipe, quick }: Pick<SetupRecord, "recipe" | "quick">, onStop: () => void) {
 		this.root = root;
@@ -46,6 +48,7 @@ export class Progress {
 	show(before: { done: number; all: number } | null = null): void {
 		const t = text.progress, list = SHOWN.filter((s) => {
 			if (s === "settings") return this.#sets;
+			if (s === "checking") return installs(this.recipe);
 			if (s === "features" || s === "packages" || s === "commands") return !!this.recipe[s]?.length;
 			return true;
 		});
@@ -105,6 +108,12 @@ export class Progress {
 		document.title = `${Math.floor(part * 100)}% - bunix`;
 	}
 
+	/** Bytes of the system files that still come while Linux works already. */
+	rest(left: number): void {
+		const words = left ? text.ready.rest(size(left)) : text.ready.all;
+		if (this.#rest.textContent !== words) this.#rest.textContent = words;
+	}
+
 	/** A line that Linux wrote. */
 	line(l: string): void {
 		this.#says.line(l);
@@ -129,6 +138,7 @@ export class Progress {
 				...(failed.length ? [h("p", { className: "test" }, t.untested(upper(list(failed.map((id) => featureWords(id).title)))))] : []),
 				h("div", { className: "ready-picture" }, desktop ? desktopPicture() : terminalPicture()), h("p", {}, title.trim(), h("span", { className: "full-name" }, name)),
 				h("p", {}, desktop ? t.hintDesktop : t.hintText, !desktop && command ? ` ${t.installHint(command)}` : ""),
+				this.#rest,
 			],
 			main: { text: t.main, run: open },
 		});

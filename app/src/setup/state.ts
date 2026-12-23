@@ -11,7 +11,9 @@
 //   features   one feature after the other. `done` has those that are in
 //   packages   those that a setup file names, one after the other
 //   checking   Linux started once more, so that all settings hold, and what the
-//              user chose works: a file in the home, the packages, each feature
+//              user chose works: a file in the home, the packages, each feature.
+//              With nothing installed there is no such state: then the disk has
+//              only the image, which was compared, and the settings
 //   commands   the shell lines of a setup file, one after the other
 //   saving     Linux is saved so that the next visit goes on from it
 //   reopening  the machine was closed, and it opens again as at a next visit.
@@ -49,5 +51,7 @@ export interface SetupRecord {
 }
 
 export const newSetup = (recipe: SetupRecord["recipe"], quick = false): SetupRecord => ({ format: 1, recipe, quick, state: "chosen", done: {}, left: [], loaded: { done: 0, all: 0 } });
+/** Whether setup installs something that must be checked. */
+export const installs = ({ features, packages }: SetupRecord["recipe"]): boolean => features.length > 0 || !!packages?.length;
 /** Whether state `a` comes before `b`. */
 export const before = (a: State, b: State): boolean => STATES.indexOf(a) < STATES.indexOf(b);

@@ -105,7 +105,7 @@ export async function works(x: Bench, t: Tab, features: string[]): Promise<void>
 
 /** The states and what is done in each before the kill: the first moment, and one in the middle of the work. */
 export const CUTS: [string, string][] = [
-	["loading", "(bunix.record?.setup?.loaded.done ?? 0) > 30e6"], ["starting", "true"], ["settings", "true"],
+	["loading", "(bunix.record?.setup?.loaded.done ?? 0) > 10e6"], ["starting", "true"], ["settings", "true"],
 	["features", "/Unpacking|Setting up/.test(document.querySelector('#setup-say pre').textContent)"], ["features", "/Setting up/.test(document.querySelector('#setup-say pre').textContent)"], ["checking", "true"], ["saving", "true"], ["reopening", "true"],
 ];
 

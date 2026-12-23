@@ -217,13 +217,14 @@ export class Setup {
 		const share: Record<string, number> = {};
 		for (const d of partsFor(release.systems[record.system]!, recipe.features)) share[part(release, d).role] = (share[part(release, d).role] ?? 0) + part(release, d).bytes;
 		scene.tell({ share, parts: {} });
+		const view = this.#view(page, stop.signal);
 		const work = this.#work = new SetupWork({
 			machines: app.machines, content: app.content, release, record,
 			begin: (r, rel, fresh, o) => app.begin(r, rel, fresh, o),
 			makeLoader: this.#loader,
-			line: (l) => (this.onLine(l), page.line(l)), log: (l) => app.note(l), kept: (now) => { if (this.#stop === stop) app.record = now; }, tested: (f) => void this.tested.add(f), onPart: (role, p) => scene.tell({ parts: { ...scene.now.parts, [role]: Math.round(p * 100) / 100 } }),
+			line: (l) => (this.onLine(l), page.line(l)), log: (l) => app.note(l), rest: (left) => page.rest(left), waits: (f) => view.waits(f), kept: (now) => { if (this.#stop === stop) app.record = now; }, tested: (f) => void this.tested.add(f), onPart: (role, p) => scene.tell({ parts: { ...scene.now.parts, [role]: Math.round(p * 100) / 100 } }),
 		});
-		const runner = new Runner({ work, record: setup, stop: stop.signal, pause, estimate: new Estimate(release, recipe, this.#rate, 1), view: this.#view(page, stop.signal),
+		const runner = new Runner({ work, record: setup, stop: stop.signal, pause, estimate: new Estimate(release, recipe, this.#rate, 1), view,
 			needs: (id) => release.systems[record.system]!.features?.[id]?.needs ?? [],
 		});
 		const awake = nav.wakeLock?.request("screen").catch(() => null);

@@ -40,6 +40,47 @@ test("failed name barrier", async () => {
   }
 });
 
+test("proof flushes a named head inherited after a failed flush", async () => {
+	const d = new MemDir();
+	const original = d.open.bind(d);
+	let fail = false;
+	d.open = async (...args) => {
+		const f = await original(...args);
+		const write = f.write.bind(f), flush = f.flush.bind(f);
+		let head = false;
+		f.write = (buf, opts) => {
+			head = opts.at < 2 * SLOT;
+			return write(buf, opts);
+		};
+		f.flush = () => {
+			if (head && fail) throw new Error("head flush failed");
+			flush();
+		};
+		return f;
+	};
+	let s = await open(d);
+	try {
+		await s.save(page(), undefined, "A");
+		await s.prove(s.current);
+		fail = true;
+		await assert.rejects(s.save(page(), undefined, "B"), /head flush failed/);
+		fail = false;
+		s.close();
+		s = await open(d);
+		assert.equal(s.meta(), "B");
+		await s.prove(s.current);
+		s.close();
+		// Power fails. All writes since the last flush disappear.
+		d.rand = () => 0;
+		d.crash();
+		s = await open(d);
+		assert.equal(s.meta(), "B", "proof acknowledged a head held only in cache");
+		assert.deepEqual(await contents(s), page());
+	} finally {
+		s.close();
+	}
+});
+
 test("missing name barrier", async () => {
   const d = new MemDir();
   d.syncNames = undefined;

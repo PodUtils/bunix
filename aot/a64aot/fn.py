@@ -16,12 +16,13 @@ from .win import Windows
 from .ints import Ints
 from .mem import Mem, NOPAGE
 from .vec import Vec
+from .vlift import Lift
 
 LIKELY = ", !prof !10"
 UNLIKELY = ", !prof !11"
 
 
-class Fn(Ints, Mem, Vec):
+class Fn(Ints, Mem, Vec, Lift):
     def __init__(self, mod, f):
         self.m, self.f, self.opt = mod, f, mod.opt
         self.flow = Flow(f)

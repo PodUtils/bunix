@@ -23,12 +23,14 @@ def main():
     p.add_argument("--no-walk", action="store_true")
     p.add_argument("--chase", action="store_true")
     p.add_argument("--inline", action="store_true")
+    p.add_argument("--no-hints", action="store_true")
     p.add_argument("--keep", action="store_true")
     p.add_argument("-j", dest="jobs", type=int, default=2)
     p.add_argument("-g", dest="debug", action="store_true")
     a = p.parse_args()
     o = Options()
     o.windows, o.inline = not a.no_windows, a.inline
+    o.hints = not a.no_hints
     o.keep, o.jobs = a.keep, a.jobs
     o.debug, o.walk, o.chase = a.debug, not a.no_walk, a.chase
     t = time.time()

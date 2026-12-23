@@ -8,7 +8,7 @@ import struct
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 
-from . import abi, wasm
+from . import abi, hint, wasm
 from .fn import Fn
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -67,6 +67,7 @@ class Options:
     keep = False        # keep the files between the tools
     part = 20000        # words of guest code in one LLVM module
     jobs = 2
+    hints = True        # branch hints for V8 (hint.py)
 
 
 class Module:
@@ -127,7 +128,8 @@ class Module:
         with open(t.path("linked.wasm"), "rb") as fh:
             d = fh.read()
         d = wasm.finish(d, [self.sym(f) for f in self.funcs], self.opt.table_base,
-                        self.opt.shared, self.opt.max_pages, self.opt.debug)
+                        self.opt.shared, self.opt.max_pages, self.opt.debug,
+                        hint.COLD if self.opt.hints else None)
         with open(t.path("pack.wasm"), "wb") as fh:
             fh.write(d)
         with open(t.path("pack.json"), "w") as fh:
@@ -187,9 +189,16 @@ class Tools:
 
 def intrinsic(name):
     """The declaration of an integer intrinsic, from its name."""
-    kind, ty = name.split(".")[1:3]
-    n = {"fshl": 3, "fshr": 3}.get(kind, 1)
-    args = ", ".join([ty] * n) + (", i1" if kind in ("ctlz", "cttz") else "")
+    if name == "llvm.wasm.swizzle":
+        return "declare <16 x i8> @llvm.wasm.swizzle(<16 x i8>, <16 x i8>)"
+    *_, kind, ty = name.split(".")
+    v = re.fullmatch(r"v(\d+)(i\d+)", ty)
+    if v:
+        ty = f"<{v[1]} x {v[2]}>"
+    if ".reduce." in name:
+        return f"declare {v[2]} @{name}({ty})"
+    n = {"fshl": 3, "fshr": 3, "smax": 2, "umax": 2, "smin": 2, "umin": 2}.get(kind, 1)
+    args = ", ".join([ty] * n) + (", i1" if kind in ("ctlz", "cttz", "abs") else "")
     return f"declare {ty} @{name}({args})"
 
 

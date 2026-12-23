@@ -6,6 +6,7 @@ reads and writes registers in memory. The destination is one V register, or
 one X register for the moves and conversions to general registers.
 """
 
+from . import vint
 from .dec import Insn, V0, FLAGS, z
 
 
@@ -36,7 +37,7 @@ def simd(pc, w):
         i5 = rm
         if i5 & 15 and not (i5 & 7 == 0 and not q):
             return Insn(pc, w, "dupx", (z(rn),), (vd,), q=q, lg=(i5 & -i5).bit_length() - 1, rd=vd, rn=z(rn))
-    return other(pc, w, rd, rn, vd)
+    return vint.decode(pc, w) or other(pc, w, rd, rn, vd)
 
 
 def movimm(pc, w, q, vd):

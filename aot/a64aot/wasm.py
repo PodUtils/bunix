@@ -108,12 +108,33 @@ def limits(r):
         r.u()
 
 
-def finish(d, names, base, shared=False, max_pages=65536, debug=False):
-    """names: functions for table slots base, base + 1, ..."""
+def imported(sec):
+    """Number of imported functions."""
+    r, k = Reader(sec), 0
+    for _ in range(r.u()):
+        r.bytes(r.u())
+        r.bytes(r.u())
+        kind = r.bytes(1)[0]
+        if kind == 0:
+            r.u()
+            k += 1
+        elif kind == 1:
+            r.bytes(1)
+            limits(r)
+        elif kind == 2:
+            limits(r)
+        else:
+            r.bytes(2)
+    return k
+
+
+def finish(d, names, base, shared=False, max_pages=65536, debug=False, hints=None):
+    """names: functions for table slots base, base + 1, ...; hints: names of
+    the slow helpers for hint.py."""
     secs = sections(d)
     idx = func_names(secs)
     elem = uleb(1) + uleb(0) + b"\x41" + sleb(base) + b"\x0b" + uleb(len(names)) + b"".join(uleb(idx[n]) for n in names)
-    out, put = bytearray(d[:8]), False
+    out, put, first = bytearray(d[:8]), False, 0
     for i, s in secs:
         if i == 9 or i == 0 and not debug:
             continue
@@ -122,7 +143,11 @@ def finish(d, names, base, shared=False, max_pages=65536, debug=False):
         if i in (10, 12, 11) and not put:
             out += b"\x09" + uleb(len(elem)) + elem
             put = True
+        if i == 10 and hints:
+            from . import hint
+            out += hint.section(s, first, {idx[n] for n in hints if n in idx})
         if i == 2:
+            first = imported(s)
             s = imports(s, shared, max_pages)
         out += bytes((i,)) + uleb(len(s)) + s
     return bytes(out)

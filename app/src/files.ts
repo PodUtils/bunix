@@ -12,7 +12,7 @@ import { part, type Named } from "./release.ts";
 import { releaseFor, releaseWith, type Fit } from "./releases.ts";
 import { onFiles, saveFile } from "./store.ts";
 import { keepHandle } from "./storage.ts";
-import { ask, dialog, dropNotice, el, notice } from "./ui.ts";
+import { ask, dialog, dropNotice, el, notice, pickFile } from "./ui.ts";
 import { pickSaved } from "./user-files.ts";
 import { size, words } from "./words.ts";
 
@@ -174,7 +174,7 @@ function askOpen(text: string, bytes: number): Promise<"copy" | "place" | null> 
 }
 
 async function open(app: App, given?: File | FileSystemFileHandle): Promise<void> {
-	const picked = given ?? await pickSaved() ?? null;
+	const picked = given ?? await (app.offered.place ? pickSaved() : pickFile()) ?? null;
 	if (!picked) return;
 	const handle = "getFile" in picked ? picked : null, file = handle ? await handle.getFile() : picked as File;
 	const stop = new AbortController(), id = newId();
@@ -182,7 +182,7 @@ async function open(app: App, given?: File | FileSystemFileHandle): Promise<void
 	try {
 		const head = await onFiles(app.base, { t: "look", file });
 		// A relay of the user can be on this PC or in its network.
-		const how = await askOpen([words.openWarning, ...(app.relay.length ? [words.openRelay] : [])].join(" "), handle && head.sections.index ? file.size : 0);
+		const how = await askOpen([words.openWarning, ...(app.relay.length ? [words.openRelay] : [])].join(" "), app.offered.place && handle && head.sections.index ? file.size : 0);
 		if (!how) return;
 		const i: Import = { file, head, id, place: how === "place" ? handle : null, stop: stop.signal, tell: (done, all) => say(`${words.opening} ${size(done)} of ${size(all)}.`, true) };
 		// The lock says to other tabs that the machine is not cut work. Nobody asks for it: it is in no list yet.

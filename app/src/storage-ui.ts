@@ -184,6 +184,7 @@ export class StorageUi {
 		el("fo-list").replaceChildren(...(c.folders ?? []).map((f) => this.#folderRow(f)));
 		el("fo-none").textContent = !can ? w.noPicker : !system ? w.noFolders : c.folders?.length ? "" : w.noneYet;
 		el("fo-add").hidden = el("fo-read-row").hidden = !can || !system;
+		el("fo-copies").hidden = !this.#app.offered.copy;
 		el("fo-copy").hidden = !can || !!c.base;
 		el("fo-allow").hidden = !storage.waiting.length;
 		el("fo-copy-now").hidden = el("fo-copy-stop").hidden = !c.copy;

@@ -31,6 +31,7 @@ const other = async (before: string) => {
 };
 const pick = async (name: string) => {
 	await drop(b, t.p, drive);
+	await page("bunix.offered.place = true");
 	await page(`dropped.getFileHandle("${name}").then((h) => { globalThis.showOpenFilePicker = async () => [h]; })`);
 };
 const sum = () => t.must("cd /home/user && sha256sum big small new 2>/dev/null | sha256sum | cut -c1-16; cat /sys/fs/ext4/*/errors_count | sort -u", "root", 170_000);

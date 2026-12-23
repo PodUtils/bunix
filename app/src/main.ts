@@ -60,6 +60,8 @@ export class App {
 	claim: Claim | null = null;
 	screen: Screen | null = null;
 	readonly storage = new StoragePage(this.machines);
+	/** Not complete yet, so the page does not offer them: a copy in a folder (its restore is missing), and to run from a file. A test turns them on. */
+	readonly offered = { copy: false, place: false };
 	readonly steps = new Steps();
 	readonly status = new Status();
 	readonly menu = new Menu(this);

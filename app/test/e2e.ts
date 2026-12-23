@@ -43,7 +43,7 @@ await main({
 		await t.waitText(/\nuser\n0\n/);
 		const [id, host] = (await t.must(ID)).split("\n");
 		x.match(id!, /^[0-9a-f]{32}$/);
-		x.match(host!, /^web-[0-9a-f]{6}$/);
+		x.match(host!, /^[a-z]+-[0-9a-f]{6}$/);
 		x.eq(await t.must("ls /var/log/journal"), id, "the journal has the identity of this machine");
 		await whole(x, t);
 		await x.b.close();
@@ -321,7 +321,7 @@ await main({
 			x.eq(await t.must(RUNNING), "running", `systemd after a cut while ${what}`);
 			const [id, name] = (await t.must(ID)).split("\n");
 			x.match(id!, /^[0-9a-f]{32}$/, `a machine id after a cut while ${what}`);
-			x.match(name!, /^web-[0-9a-f]{6}$/, `a name of its own after a cut while ${what}: ${name}`);
+			x.match(name!, /^[a-z]+-[0-9a-f]{6}$/, `a name of its own after a cut while ${what}: ${name}`);
 			x.note(`a cut while ${what}: then ${r.how}`);
 			await x.b.close();
 		}

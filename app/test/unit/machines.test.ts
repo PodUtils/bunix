@@ -231,6 +231,7 @@ test("a setup is private until its end: it goes on, it is in no list, and one wr
 	const a = (await m.enter(made.id))!, b = await m.proven(await m.made(a), false, started);
 	assert.equal(b.state, "making", "a prompt does not make it ready");
 	const end = await m.finished(b);
+	assert.deepEqual((await m.get(made.id))?.recipe, recipe, "what the user wanted stays");
 	assert.deepEqual([end.state, (await m.get(made.id))?.setup, (await m.list())[0]?.name, (await m.unfinished()).length], ["ready", undefined, "bunix-test-1-dev", 0]);
 });
 

@@ -95,6 +95,14 @@ places() {
 	done
 }
 
+# BUNIX_GO names a file: all checks run, and nothing goes up before that file
+# is there. "no" in it ends the script. For a set whose last test still runs.
+if [ -n "${BUNIX_GO:-}" ]; then
+	echo "publish-site: all checks before the deployment are good. It waits for $BUNIX_GO"
+	until [ -s "$BUNIX_GO" ]; do sleep 10; done
+	case "$(cat "$BUNIX_GO")" in no*) echo "publish-site: the answer is no. Nothing is published" >&2; exit 1 ;; esac
+fi
+
 # First the content alone. Nothing names it, so a part that a place of the
 # host does not give harms no user.
 node deploy/deploy.mjs "$@" --stage

@@ -223,7 +223,6 @@ const EN = {
 		unfinished: "Setup isn't finished yet",
 		add: "Set up another Linux",
 		remove: "Delete",
-		old: "Your Linux from an older version of this page",
 		today: (at: string) => `Last used today at ${at}`,
 		yesterday: (at: string) => `Last used yesterday at ${at}`,
 		date: (day: string) => `Last used ${day}`,

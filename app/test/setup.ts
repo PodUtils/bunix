@@ -210,15 +210,17 @@ async function reach(x: Bench, t: Tab, state: string, when: string): Promise<voi
 
 /** The browser is killed in each of these states, and the next visit goes on with the same machine. */
 async function kill(x: Bench, cuts: typeof CUTS): Promise<void> {
+	// An image without programs to choose, or without settings, has no such state.
+	const { features, agent } = x.s.main, tools = !!features?.tools, there = cuts.filter(([state]) => state === "features" ? tools : state !== "settings" || "settings" in agent.limits);
 	let t = await open(x);
 	await t.p.click("#setup-own");
-	await t.p.click("#feature-tools");
-	for (const p of ["features", "pc", "summary"]) {
+	if (tools) await t.p.click("#feature-tools");
+	for (const p of [...(tools ? ["features"] : []), "pc", "summary"]) {
 		x.eq(await page(t), p, "the page");
 		await t.p.click("#setup button.main");
 	}
 	const id = await (async () => { await until(t, "the record", "bunix.record?.id", 10_000); return t.p.evaluate("bunix.record.id"); })();
-	for (const [state, when] of cuts) {
+	for (const [state, when] of there) {
 		await reach(x, t, state, when);
 		x.b.kill("browser");
 		await x.b.gone();
@@ -230,7 +232,7 @@ async function kill(x: Bench, cuts: typeof CUTS): Promise<void> {
 	}
 	await ready(x, t);
 	x.eq(await t.p.evaluate("bunix.machines.list().then((l) => l.length)"), 1, "machines");
-	await works(x, t, ["tools"]);
+	await works(x, t, tools ? ["tools"] : []);
 }
 
 /** "Add or remove programs" in a Linux that is ready. */

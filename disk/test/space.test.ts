@@ -148,23 +148,25 @@ test("a damaged segment on a full host: a report, and the other garbage gives th
 });
 
 test("a full host without a reserve: segments without data give their space before the collector copies", async () => {
-	const { dir, d: first } = await fresh();
-	for (let b = 0; b < BLOCKS; b += 16) await first.write(b * BLOCK, [dataOf(dense(1), b, 16)]);
+	// Large segments: the copies of one of them do not fit into the buffer, so they need space on the host.
+	const dir = new ModelDir(), blocks = 8192, first = await SegDisk.open(dir.mount(), { ...OPTS, create: true });
+	await first.format({ size: blocks * BLOCK, segment: 2048 * K });
+	for (let b = 0; b < blocks; b += 16) await first.write(b * BLOCK, [dataOf(dense(1), b, 16)]);
 	await first.stop();
 	dir.kill();
 	dir.load({ reserve: new Uint8Array(0) });
 	const d = await SegDisk.open(dir.mount(), { ...OPTS, delay: async () => { throw new Error("stalled"); } });
 	// The first segments have no data, and the others have garbage.
-	await d.discard(0, 512 * BLOCK);
-	for (let b = 512; b < BLOCKS; b += 64) await d.discard(b * BLOCK, 16 * BLOCK);
+	await d.discard(0, blocks / 2 * BLOCK);
+	for (let b = blocks / 2; b < blocks; b += 64) await d.discard(b * BLOCK, 16 * BLOCK);
 	// No checkpoint needs the first ones now, but nobody emptied them.
 	for (let i = 0; i < 2; i++) await d.keeper.checkpoint();
-	assert.ok(d.keeper.collector.dead().length > 7);
+	assert.ok(d.keeper.collector.dead().length > 3, String(d.keeper.collector.dead().length));
 	dir.quota = dir.bytes;
-	for (let b = 0; b < 64; b += 16) await d.write(b * BLOCK, [dataOf(dense(2), b, 16)]);
+	for (let b = 0; b < 1024; b += 16) await d.write(b * BLOCK, [dataOf(dense(2), b, 16)]);
 	await d.flush();
 	const b = new Uint8Array(BLOCK);
-	for (const [at, op] of [[0, 2], [63, 2], [540, 1]] as const) {
+	for (const [at, op] of [[0, 2], [63, 2], [blocks / 2 + 28, 1]] as const) {
 		await d.read(at * BLOCK, [b]);
 		assert.equal(changesIn(b, at)[0], dense(op));
 	}

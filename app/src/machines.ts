@@ -9,8 +9,6 @@
 //   machines-2/ID/disks/          disk/
 //   machines-2/ID/ram/            the saved memory, with the text of the terminal (mem/)
 //
-// Machines of the first public versions are in machines/ (versions.ts).
-//
 // The files are beside the disks, in their storage bucket (disk/, place.ts). A machine is there when
 // its record says "ready". One that setup makes has `setup` in its record: it is not there for the
 // user yet, but nothing of it is lost (setup/state.ts). Any other directory is work that was cut, and
@@ -18,6 +16,7 @@
 
 import { newId, type DiskRef } from "../../disk/src/machine.ts";
 import { CodedError, type Code } from "../../mem/src/codes.ts";
+import type { Recipe } from "./setup/recipe.ts";
 import type { SetupRecord } from "./setup/state.ts";
 import { digestOf, isDigest, parseRelease, type Digest, type Release } from "./release.ts";
 
@@ -52,6 +51,8 @@ export interface MachineRecord {
 	features?: string[];
 	/** A change of its programs that has begun and not ended (setup/change.ts). */
 	change?: { add: string[]; remove: string[] };
+	/** What the user chose in setup: the same machine can be made again from it. */
+	recipe?: Recipe;
 	/** Where setup is. Not there: the machine is complete. */
 	setup?: SetupRecord | null;
 	/** How many visits went on from the saved memory, and how many started from the disk. */
@@ -65,7 +66,7 @@ const releaseFile = (d: Digest): string => `release-${d}.json`;
 type Dir = FileSystemDirectoryHandle;
 type Listed = Dir & { keys(): AsyncIterable<string> };
 
-/** Also in disk/src/place.ts. Older versions of the page have another place (versions.ts). */
+/** Also in disk/src/place.ts. */
 const TOP = "machines-2", RECORD = "machine.json", FORMAT = 1;
 /** The wait for a change by another tab. Longer: that tab stands still. */
 const CHANGE_MS = 20_000;
@@ -92,8 +93,8 @@ export function imageOf(text: string): Digest | null {
 	}
 }
 
-/** The last change of a setup: the machine is ready, it keeps the names of its features, and the setup leaves the record. All at once. */
-export const setupEnd = (r: MachineRecord, now: number): Partial<MachineRecord> => ({ state: "ready", setup: undefined, used: now, visits: { resumed: 0, started: 0 }, features: r.setup ? Object.keys(r.setup.done) : r.features });
+/** The last change of a setup: the machine is ready, it keeps the names of its features and what the user wanted, and the setup leaves the record. All at once. */
+export const setupEnd = (r: MachineRecord, now: number): Partial<MachineRecord> => ({ state: "ready", setup: undefined, used: now, visits: { resumed: 0, started: 0 }, ...(r.setup ? { features: Object.keys(r.setup.done), recipe: r.setup.recipe } : {}) });
 
 /** The names of all parts of a release, and of the places of their chunks. */
 export const names = (r: Release | null): Digest[] => Object.entries(r?.parts ?? {}).flatMap(([d, p]) => (p.tree ? [d, p.tree] : [d]));

@@ -54,7 +54,7 @@ bundle() {
 step_part() {
 	rm -rf "$out/part"
 	mkdir -p "$out/part"
-	MINIFY=--minify bundle "$out/part" "main=$here/src/part.ts"
+	MINIFY=--minify bundle "$out/part" "main=$here/src/part.ts" "worker=$here/src/hooks.ts"
 	cp "$here/desktop.json" "$out/part/"
 }
 

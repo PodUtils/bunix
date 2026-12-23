@@ -1,1 +1,1 @@
-{ "module": "main.js", "memoryMiB": 768 }
+{ "module": "main.js", "worker": "worker.js", "memoryMiB": 768 }

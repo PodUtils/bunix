@@ -106,11 +106,12 @@ function packsOf(id: string): Digest[] {
 	return readdirSync(dir).filter((f) => f.endsWith(".wasm")).sort().map((f) => one("pack", "offline", f, readFileSync(join(dir, f)), { abi }));
 }
 
-/** The desktop: a directory with desktop.json ({ "module": "main.js", "memoryMiB": 1024 }) and its files. */
+/** The desktop: a directory with desktop.json ({ "module": "main.js", "worker": "worker.js", "memoryMiB": 1024 }) and its files. */
 let desktop: System["desktop"] = null;
 if (process.env.DESKTOP) {
-	const dir = process.env.DESKTOP, d = JSON.parse(readFileSync(join(dir, "desktop.json"), "utf8")) as { module: string; memoryMiB: number };
-	desktop = { ...d, part: several("desktop", "demand", dir, readdirSync(dir).filter((f) => statSync(join(dir, f)).isFile()).sort()) };
+	const dir = process.env.DESKTOP, d = JSON.parse(readFileSync(join(dir, "desktop.json"), "utf8")) as { module: string; worker: string; memoryMiB: number };
+	// No start of a system with a desktop goes without its devices, so its part is there from the first start.
+	desktop = { ...d, part: several("desktop", "prompt", dir, readdirSync(dir).filter((f) => statSync(join(dir, f)).isFile()).sort()) };
 }
 
 const systems: Release["systems"] = {}, all = packages();
@@ -119,7 +120,7 @@ for (const p of all) {
 	const image = large("image", "offline", p.image, { first: bootBytes(p.image), title: p.imageTitle });
 	const variant = { width: 32 as const, smp: false }, memoryMiB = Number(process.env.MEMORY_MIB ?? p.json.memoryMiB), diskGiB = Number(process.env.DISK_GIB ?? p.json.diskGiB);
 	// What a saved machine depends on beside its kernel: the SDK and its patches, the kernel variant, and the devices that src/session.ts gives it.
-	const restoreAbi = `r1-${sha256(JSON.stringify([sdkId, variant, ["net", "vsock", ...p.json.disks]])).slice(0, 16)}`;
+	const restoreAbi = `r1-${sha256(JSON.stringify([sdkId, variant, ["net", "vsock", ...(desktop ? ["screen", "input", "sound"] : []), ...p.json.disks]])).slice(0, 16)}`;
 	let golden: Digest | null = null, needs = parts[image]!.first!;
 	const gfile = join(work, "golden", p.id, "golden.bin");
 	if (existsSync(gfile)) {

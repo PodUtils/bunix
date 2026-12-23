@@ -32,6 +32,8 @@ export interface Extra {
 	golden: Named | null;
 	/** Addresses of directories with c/, in their order. */
 	places: string[];
+	/** The module with the devices of the desktop (vm-worker.ts), for a system that has one. */
+	desktop?: string | null;
 }
 
 /** What the worker tells the page (the event "note" of Machine). */

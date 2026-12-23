@@ -99,8 +99,8 @@ export interface System {
 	restoreAbi: string;
 	/** What a pack must fit. */
 	packAbi: string;
-	/** The desktop part, if the release has it (desktop.ts): its module, and the least memory in MiB. */
-	desktop?: { part: Digest; module: string; memoryMiB: number } | null;
+	/** The desktop part, if the release has it (desktop.ts): its module for the page, its module for the kernel's worker, and the least memory in MiB. */
+	desktop?: { part: Digest; module: string; worker: string; memoryMiB: number } | null;
 	disks: DiskRole[];
 	abilities: Ability[];
 	contract: Contract;

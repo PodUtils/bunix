@@ -1,10 +1,27 @@
 // SPDX-License-Identifier: 0BSD
 // The entry of the kernel's worker.
 
-import { serveVm } from "../../mem/src/serve-vm.ts";
-import { machineHooks } from "./disks.ts";
+import { serveVm, type WorkerHooks } from "../../mem/src/serve-vm.ts";
+import { machineHooks, type Extra } from "./disks.ts";
+
+/** What the worker module of a desktop part exports (desktop/src/hooks.ts). */
+type Devices = Required<Pick<WorkerHooks, "options" | "started" | "call">>;
 
 // Another tab took the machine, because the page of this worker did not
 // answer. Such a page also cannot end its worker, so the worker ends itself
 // and gives the files back. For the guest this is a power cut.
-serveVm(machineHooks(() => close()));
+const machine = machineHooks(() => close());
+/** The screen, the input and the sound: only for a system with a desktop, so nobody else loads them. */
+let devices: Devices | null = null;
+
+serveVm({
+	...machine,
+	async openData(cfg, log) {
+		const { desktop } = cfg.extra as Extra;
+		if (desktop) devices = (await import(desktop) as { desktopHooks: Devices }).desktopHooks;
+		return machine.openData!(cfg, log);
+	},
+	options: (cfg) => devices?.options(cfg) ?? {},
+	started: (vm) => devices?.started(vm),
+	call: (vm, op, arg) => (op === "desktop" && devices ? devices.call(vm, op, arg) : machine.call(vm, op, arg)),
+});

@@ -3,6 +3,7 @@
 // what a user does. The tests read the machine through globalThis.bunix, but
 // they start, stop and type as a user does.
 
+import { own } from "../../mem/test/leftovers.ts";
 import { readFileSync, rmSync } from "node:fs";
 import type { Server } from "node:http";
 import { join } from "node:path";
@@ -202,6 +203,7 @@ export const PROMPT = /user@[\w-]+:~\$ ?$/;
 export function profile(name: string, fresh = true): string {
 	// Two runs of one test must not share a profile.
 	const dir = workDir(`${name}-${process.pid}`);
+	own(dir);
 	if (fresh) rmSync(dir, { recursive: true, force: true });
 	return dir;
 }

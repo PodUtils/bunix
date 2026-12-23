@@ -75,7 +75,7 @@ for (const [i, f] of FAULTS.entries()) {
 	const file = join(root, f.file), text = readFileSync(file, "utf8");
 	if (text.split(f.from).length !== 2) throw new Error(`fault ${i + 1}: the text is not once in ${f.file}`);
 	writeFileSync(file, text.replace(f.from, () => f.to));
-	const env = { ...process.env, WORK: join(root, "work"), OUT: join(root, "site") };
+	const env = { ...process.env, WORK: join(root, "work"), OUT: join(root, "site"), TEST_WORK: join(root, "test") };
 	// A unit test needs no build.
 	const alone = f.test[0]!.startsWith("unit/");
 	for (const step of alone ? [] : ["page", "tests"]) {

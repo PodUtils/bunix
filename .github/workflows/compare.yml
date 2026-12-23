@@ -24,13 +24,12 @@ jobs:
   compare:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    # The first visit is for information, and so is a machine of the version
-    # before: nobody has work in one yet (the owner, 2026-12-23).
-    continue-on-error: ${{ matrix.what == 'speed' || matrix.what == 'update' }}
+    # The first visit is for information.
+    continue-on-error: ${{ matrix.what == 'speed' }}
     strategy:
       fail-fast: false
       matrix:
-        what: [update, later, copies, speed]
+        what: [later, copies, speed]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -58,6 +57,4 @@ jobs:
         run: |
           . ./scripts/cloud-env.sh
           mkdir -p .work/new && tar -xf dl/site.tar -C .work/new
-          # A machine of the public version must go on in the new one.
-          if [ "$WHAT" = update ]; then node scripts/update-site.mjs .work/new
-          else node scripts/compare-site.mjs "$WHAT" .work/new; fi
+          node scripts/compare-site.mjs "$WHAT" .work/new

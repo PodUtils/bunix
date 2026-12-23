@@ -40,14 +40,6 @@ The script runs on a PC that `gh` and `wrangler` know, and does this in order:
   meantime, nothing is published. `releases.json` on the host lists the
   releases that were ever public and the last 30 builds of the page. A release
   that is only in the store did not pass its last check, and stays there.
-* **Old versions stay.** `v/BUILD/` has the whole page of the newest version
-  of each older protocol (page and runtime), and `versions` in `releases.json`
-  names them. A machine that the page of today cannot start goes on there. The
-  content below that address is the common one (`_redirects`, `worker.ts`). It
-  has no service worker, runs only scripts of the site, and has no button to
-  open a saved file, because the first versions ran the scripts of such a file.
-* No version goes up that cannot open a machine of the version before it:
-  `scripts/update-site.mjs`, a job of `compare.yml`.
 * Go back: the store has the tested page of each public version
   (`site-RUN.tar`), so the way back does not end with the 7 days of an
   artifact. The Worker itself is always the one of `main`.

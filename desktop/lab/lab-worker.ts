@@ -13,7 +13,11 @@ const MACHINE = "lab", NAME = "root";
 
 serveVm({
 	...desktopHooks,
-	options: (cfg) => ({ ...desktopHooks.options(cfg), profile: (cfg.extra as { profile?: boolean }).profile }),
+	options(cfg) {
+		const { profile, record } = cfg.extra as { profile?: boolean; record?: boolean };
+		// To record the code for a pack (web/aot), only the interpreter runs.
+		return { ...desktopHooks.options(cfg), profile, ...(record ? { jit: false, packs: { record: true } } : {}) };
+	},
 	async openData(cfg) {
 		const { dir } = await diskDir({ machine: MACHINE, disk: NAME }, { create: true }), disk = await SegDisk.open(opfsFiles(dir), { name: NAME, machine: MACHINE, create: true });
 		if (!disk.complete) await formatFromTemplate(disk, cfg.module, { size: (cfg.extra as { diskBytes: number }).diskBytes, machine: MACHINE, identity: "lab" });
@@ -21,6 +25,7 @@ serveVm({
 	},
 	call: async (vm, op, arg) => {
 		if (op === "profile") return vm.kernel.profile();
+		if (op === "packs") return JSON.stringify((vm.kernel.stats() as { packs?: unknown }).packs ?? null);
 		if (op !== "idle") return desktopHooks.call(vm, op, arg);
 		// The time in which the guest had nothing to do, and the time now.
 		const s = vm.kernel.kernel.stats, now = performance.now();

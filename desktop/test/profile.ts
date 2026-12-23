@@ -2,7 +2,7 @@
 // Where the guest's instructions go, between two reports of the kernel's
 // profiler: by file, by function and by command.
 import { readFileSync, realpathSync } from "node:fs";
-import { symbolizeProfile, type ProfileReport } from "../.work/sdk/js/core/profile.ts";
+import { symbolizeProfile, type ProfileReport } from "../../app/.work/sdk/js/core/profile.ts";
 
 type Row = [name: string, share: number];
 export interface Shares {

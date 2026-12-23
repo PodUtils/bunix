@@ -2,35 +2,25 @@
 # SPDX-License-Identifier: 0BSD
 # Build the desktop part of the web system.
 #
-#   desktop/build.sh [sdk|agent|part|lab|all]   (default: all)
+#   desktop/build.sh [agent|part|lab|all]   (default: all)
 #
-#   sdk    the patched copy of the SDK's source, and codec.wasm, in $WORK
 #   agent  the programs of the guest: $OUT/guest/web-desktop-agent.ARCH
 #   part   the module for the page (app/, DESKTOP=$OUT/part)
 #   lab    the test page in $OUT/lab: a machine and its desktop, nothing else
 #
-#   UNKERNEL_SRC   a checkout of upstream unkernel at the pin (not changed)
-#   UNKERNEL_WASM  the kernel bundle of podos, web/kernel/build.sh
-#   NODE_PATH_DIR  a node_modules directory with esbuild
-#   WORK           default: desktop/.work
+#   SDK            the directory with sdk/ and codec.wasm that app/build.sh sdk
+#                  makes. Default: app/.work
+#   UNKERNEL_WASM  for lab: the kernel bundle of podos
+#   NODE_PATH_DIR  a node_modules directory with esbuild. Default: that of the
+#                  repository
 #   OUT            default: desktop/dist
-# It needs node 24, zig 0.16 and patch. image.sh builds the image.
+# It needs node 24 and zig 0.16.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
-: "${UNKERNEL_SRC:?set UNKERNEL_SRC}" "${UNKERNEL_WASM:?set UNKERNEL_WASM}" "${NODE_PATH_DIR:?set NODE_PATH_DIR}"
-work=${WORK:-$here/.work} out=${OUT:-$here/dist}
-mkdir -p "$work" "$out"
-work=$(cd "$work" && pwd) out=$(cd "$out" && pwd)
-sdk=$work/sdk
-
-step_sdk() {
-	rm -rf "$sdk"
-	mkdir -p "$sdk"
-	if [ -d "$UNKERNEL_SRC/.git" ]; then git -C "$UNKERNEL_SRC" archive HEAD js package.json; else tar -C "$UNKERNEL_SRC" -c js package.json; fi | tar -x -C "$sdk"
-	for p in "$here"/../sdk/patches/*.patch; do patch -s -p1 -d "$sdk" <"$p"; done
-	zig build-exe "$here/../mem/src/codec.zig" -target wasm32-freestanding -mcpu=generic+simd128+bulk_memory \
-		-O ReleaseFast -fno-entry -rdynamic -fstrip --cache-dir "$work/.zig" -femit-bin="$work/codec.wasm"
-}
+: "${NODE_PATH_DIR:=$here/../node_modules}"
+work=${SDK:-$here/../app/.work} out=${OUT:-$here/dist}
+mkdir -p "$out"
+out=$(cd "$out" && pwd) sdk=$work/sdk
 
 step_agent() {
 	mkdir -p "$out/guest"
@@ -54,6 +44,7 @@ step_part() {
 }
 
 step_lab() {
+	: "${UNKERNEL_WASM:?set UNKERNEL_WASM}"
 	mkdir -p "$out/lab"
 	bundle "$out/lab" "lab=$here/lab/lab.ts" "lab-worker=$here/lab/lab-worker.ts" "net-worker=$here/../app/src/net-worker.ts" "cpu-worker=$sdk/js/web/web-cpu-entry.ts"
 	cp "$here/lab/index.html" "$work/codec.wasm" "$NODE_PATH_DIR/wland/dist/wland.wasm" "$out/lab/"
@@ -61,7 +52,7 @@ step_lab() {
 }
 
 case "${1:-all}" in
-sdk | agent | part | lab) "step_$1" ;;
-all) step_sdk; step_agent; step_part; step_lab ;;
+agent | part | lab) "step_$1" ;;
+all) step_agent; step_part; step_lab ;;
 *) sed -n '3,20s/^# \{0,1\}//p' "$0" >&2; exit 64 ;;
 esac

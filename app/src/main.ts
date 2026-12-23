@@ -25,7 +25,7 @@ import { dropStages, getNote } from "./store.ts";
 import { Screen } from "./terminal.ts";
 import { cover, dropNotice, el, notice, show, showProblems, showWarnings, Steps } from "./ui.ts";
 import { updatePage, watchInstall } from "./update.ts";
-import { noRelayText, refusedText, say, size, words } from "./words.ts";
+import { noRelayText, refusedText, say, words } from "./words.ts";
 
 /** A test sets it before the page loads. */
 interface TestHooks {

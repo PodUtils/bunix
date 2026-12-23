@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: 0BSD
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { imageOf, imageText, lockName, Machines, ramPath } from "../../src/machines.ts";
+import { asRoot, MemDir, release } from "./fakes.ts";
+
+const started = { at: 1, kernel: "7.3", cpus: 1, memoryMiB: 384 };
+const free = async (_: string, work: () => Promise<void>) => work();
+
+test("two machines share no place, no lock and no network address", async () => {
+	const m = new Machines(asRoot(new MemDir())), { release: r } = await release();
+	const a = await m.create({ release: r, system: "test" }), b = await m.create({ release: r, system: "test" });
+	for (const get of [(x: typeof a) => x.id, (x) => x.mac, (x) => ramPath(x.id), (x) => lockName(x.id)] as ((x: typeof a) => string)[]) assert.notEqual(get(a), get(b));
+	await m.keepScreen(a.id, "one");
+	assert.deepEqual([await m.screen(a.id), await m.screen(b.id)], ["one", ""]);
+	await m.proven(a, started);
+	await m.proven(b, started);
+	await m.remove(a.id);
+	assert.deepEqual((await m.list()).map((x) => x.id), [b.id]);
+});
+
+test("a machine is there only when it was ready once, and a cut creation is removed", async () => {
+	const m = new Machines(asRoot(new MemDir())), { release: r } = await release(), gone: string[] = [];
+	m.onRemove = async (id) => void gone.push(id);
+	const a = await m.create({ release: r, system: "test" }), b = await m.create({ release: r, system: "test" }), busy = await m.create({ release: r, system: "test" });
+	assert.deepEqual(await m.list(), []);
+	await m.proven(a, started);
+	// Another tab makes `busy` now.
+	await m.sweep(async (id, work) => { if (id !== busy.id) await work(); });
+	assert.deepEqual(gone, [b.id]);
+	assert.equal((await m.get(busy.id))?.state, "making");
+	assert.deepEqual((await m.list()).map((x) => x.id), [a.id]);
+});
+
+test("a new release is proven, or the old one comes back and the new one is not tried again", async () => {
+	const m = new Machines(asRoot(new MemDir())), one = await release(), two = await release({ kernel: "kernel 2" });
+	const a = await m.proven(await m.create({ release: one.release, system: "test" }), started);
+	let t = await m.tryRelease(a, two.release);
+	assert.deepEqual([t.release, t.previous], [two.name, one.name]);
+	assert.deepEqual([...await m.needs()].sort(), [...new Set([one.name, two.name, ...Object.keys(one.release.parts), ...Object.keys(two.release.parts)])].sort(), "both releases are kept during the trial");
+	// The tab ends here: a new page finds both.
+	assert.deepEqual((await m.release(a.id, "previous"))?.title, "kernel 1");
+	t = await m.goBack((await m.get(a.id))!);
+	assert.deepEqual([t.release, t.previous, t.refused], [one.name, null, two.name]);
+	assert.equal((await m.release(a.id))?.title, "kernel 1");
+	t = await m.proven(await m.tryRelease(t, two.release), started);
+	assert.deepEqual([t.release, t.previous], [two.name, null]);
+	assert.equal(await m.release(a.id, "previous"), null);
+});
+
+test("two trials in a row keep the release that worked", async () => {
+	const m = new Machines(asRoot(new MemDir())), one = await release(), two = await release({ kernel: "2" }), three = await release({ kernel: "3" });
+	const a = await m.proven(await m.create({ release: one.release, system: "test" }), started);
+	await m.tryRelease(await m.tryRelease(a, two.release), three.release);
+	assert.equal((await m.goBack((await m.get(a.id))!)).release, one.name);
+});
+
+test("a browser that cannot read its files is not an empty browser", async () => {
+	const m = new Machines(async () => { throw Object.assign(new Error("the storage is broken"), { name: "UnknownError" }); });
+	await assert.rejects(m.list(), /broken/);
+	await assert.rejects(m.needs(), /broken/);
+	assert.deepEqual(await new Machines(asRoot(new MemDir())).list(), []);
+});
+
+test("a record of a newer page is not read as an old one", async () => {
+	const d = new MemDir(), m = new Machines(asRoot(d)), a = await m.create({ release: (await release()).release, system: "test" });
+	await m.save({ ...a, format: 2 as 1 });
+	await assert.rejects(m.list(), { code: "disk-unsupported" });
+	await m.sweep(free).catch(() => {});
+	assert.equal(d.dirs.get("machines")!.dirs.size, 1, "and it is not removed");
+});
+
+test("a disk says which image it lies on, or that it is not ours", () => {
+	assert.equal(imageOf(imageText("a".repeat(64))), "a".repeat(64));
+	for (const s of ["", "bunix image=x", "{}", '{"bunix":1,"image":"x"}']) assert.equal(imageOf(s), null);
+});

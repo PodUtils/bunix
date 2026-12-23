@@ -17,8 +17,8 @@ import { BLOCK, CLUSTER, CLUSTER_BLOCKS, DATA, HEADER, LZ4, MAX_RECORD, RAW, che
 import { VERSION, mustKnow } from "./slots.ts";
 import type { Point } from "./super.ts";
 
-const MAGIC = "SEGPACK\n", HEAD = 64;
-export const END = 5;
+const MAGIC = "SEGPACK\n";
+export const HEAD = 64, END = 5;
 /** Records of a pack have their own seed, because the disk that gets them has a different uid. */
 export const PACK_SEED = 0x7061636b;
 

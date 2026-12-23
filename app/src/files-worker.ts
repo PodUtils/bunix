@@ -16,7 +16,7 @@ import { chunkIsRight } from "../../mem/src/image.ts";
 import { BUCKET, imageDir, partDigest } from "./content.ts";
 import { openEnvelope, WHOLE, type Head } from "./envelope.ts";
 import type { Taker } from "./golden.ts";
-import { diskRef, imageOf, imageText, type MachineId } from "./machines.ts";
+import { diskRef, imageOf, type MachineId } from "./machines.ts";
 import { base64Bytes, part, type Digest } from "./release.ts";
 
 export type FilesOrder =

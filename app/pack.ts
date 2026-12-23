@@ -94,16 +94,23 @@ function bootBytes(path: string): number {
 
 const RUNTIME = ["vm-worker.js", "cpu-worker.js", "codec.wasm"];
 const sdkId = readFileSync(join(work, "sdk/id"), "utf8").trim(), runtime = several("runtime", "prompt", join(work, "page"), RUNTIME);
-/** The kernel build says what a pack must fit (aot/). A kernel without packs says nothing, and then no pack fits. */
-const packAbi = process.env.PACK_ABI ?? "none";
 const scripts = readdirSync(join(work, "page")).filter((f) => !RUNTIME.includes(f)).sort(), scriptBytes = scripts.reduce((n, f) => n + statSync(join(work, "page", f)).size, 0);
 
-/** Translated code: a directory of wasm files (aot/), with the ABI in abi.txt. */
-function packsOf(id: string): Digest[] {
-	const dir = process.env.PACKS && join(process.env.PACKS, id);
-	if (!dir || !existsSync(dir)) return [];
-	const abi = readFileSync(join(dir, "abi.txt"), "utf8").trim();
-	return readdirSync(dir).filter((f) => f.endsWith(".wasm")).sort().map((f) => one("pack", "offline", f, readFileSync(join(dir, f)), { abi }));
+/** The SDK says what a kernel and a pack expect of each other (js/core/pack.ts). */
+const { kernelPackAbi, packAbiId, packAbout } = await import(join(work, "sdk/js/core/pack.ts")) as {
+	kernelPackAbi(b: Uint8Array): string | null; packAbiId(abi: string): string; packAbout(m: WebAssembly.Module): { id: string } | null;
+};
+
+/** Translated code for a system: the wasm files in PACKS/ID/, or in PACKS/ itself. One that does not fit the kernel ends the build. */
+async function packsOf(id: string, abi: string): Promise<Digest[]> {
+	const top = process.env.PACKS, dir = top && (existsSync(join(top, id)) ? join(top, id) : top), out: Digest[] = [];
+	if (!dir) return out;
+	for (const f of readdirSync(dir).filter((f) => f.endsWith(".wasm")).sort()) {
+		const b = readFileSync(join(dir, f)), has = packAbout(await WebAssembly.compile(b))?.id;
+		if (has !== abi) throw new Error(`${f}: the pack is for ${has}, and the kernel of ${id} is ${abi}`);
+		out.push(one("pack", "offline", f, b, { abi: has }));
+	}
+	return out;
 }
 
 /** The desktop: a directory with desktop.json ({ "module": "main.js", "memoryMiB": 1024 }) and its files. */
@@ -115,11 +122,12 @@ if (process.env.DESKTOP) {
 
 const systems: Release["systems"] = {}, all = packages();
 for (const p of all) {
-	const kernel = one("kernel", "prompt", "unkernel.wasm", readFileSync(p.kernel));
-	const image = large("image", "offline", p.image, { first: bootBytes(p.image), title: p.imageTitle });
-	const variant = { width: 32 as const, smp: false }, memoryMiB = Number(process.env.MEMORY_MIB ?? p.json.memoryMiB), diskGiB = Number(process.env.DISK_GIB ?? p.json.diskGiB);
+	const kernelBytes = readFileSync(p.kernel), kernel = one("kernel", "prompt", "unkernel.wasm", kernelBytes), about = kernelPackAbi(kernelBytes), packAbi = about ? packAbiId(about) : "none";
+	const image = large("image", "offline", p.image, { first: bootBytes(p.image), title: p.root.id });
+	if (image !== p.root.sha256) throw new Error(`${p.id}: the image is not the one of its description`);
+	const variant = { width: 32 as const, smp: false }, memoryMiB = Number(process.env.MEMORY_MIB ?? p.system.memoryMiB), diskGiB = Number(process.env.DISK_GIB ?? p.system.diskGiB);
 	// What a saved machine depends on beside its kernel: the SDK and its patches, the kernel variant, and the devices that src/session.ts gives it.
-	const restoreAbi = `r1-${sha256(JSON.stringify([sdkId, variant, ["net", "vsock", ...p.json.disks]])).slice(0, 16)}`;
+	const restoreAbi = `r1-${sha256(JSON.stringify([sdkId, variant, ["net", "vsock", ...p.system.disks]])).slice(0, 16)}`;
 	let golden: Digest | null = null, needs = parts[image]!.first!;
 	const gfile = join(work, "golden", p.id, "golden.bin");
 	if (existsSync(gfile)) {
@@ -129,13 +137,13 @@ for (const p of all) {
 			needs = g.needs ?? needs;
 		} else console.log(`pack: the golden machine of ${p.id} is from another kernel, SDK, image or size of memory. It is left out.`);
 	}
-	const packs = packsOf(p.id);
+	const packs = about ? await packsOf(p.id, packAbi) : [];
 	systems[p.id] = {
-		...p.json, kernel, variant, image, golden, packs, runtime, protocol: PROTOCOL, restoreAbi, packAbi, desktop, contract: p.contract, cmdline: p.cmdline, memoryMiB, diskGiB,
+		...p.system, kernel, variant, image, golden, packs, runtime, protocol: PROTOCOL, restoreAbi, packAbi, desktop, memoryMiB, diskGiB,
 		firstBytes: scriptBytes + parts[kernel]!.bytes + parts[runtime]!.bytes + (golden ? parts[golden]!.bytes : 0) + needs,
 	};
 }
-const release: Release = { format: 1, title: all.map((p) => p.imageTitle).join(", "), system: all[0]!.id, systems, parts };
+const release: Release = { format: 1, title: all.map((p) => p.root.id).join(", "), system: all[0]!.id, systems, parts };
 const text = JSON.stringify(release), name = sha256(text);
 parseRelease(text);
 put(name, "release.json", Buffer.from(text));

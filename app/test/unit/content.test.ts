@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: 0BSD
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { Content, partDigest } from "../../src/content.ts";
+import { digestOf, part, pieceName } from "../../src/release.ts";
+import { asRoot, MemCaches, MemDir, release, site } from "./fakes.ts";
+
+const PAGE = new URL("http://site/");
+function content(files: Map<string, Uint8Array<ArrayBuffer>>, o: { mirrors?: string[]; root?: MemDir; caches?: MemCaches; sent?: string[] } = {}) {
+	return new Content({ page: PAGE, mirrors: o.mirrors, fetch: site(files, o.sent), caches: o.caches ?? new MemCaches(), root: asRoot(o.root ?? new MemDir()) });
+}
+
+test("what a machine or the page needs stays, and only the rest goes", async () => {
+	const old = await release({ pack2: "pack one b" }), now = await release({ kernel: "kernel 2", pack2: "pack one b" }), root = new MemDir(), c = content(new Map([...old.files, ...now.files]), { root });
+	for (const r of [old, now]) {
+		await c.release(r.name);
+		for (const [d, p] of Object.entries(r.release.parts)) if (p.role !== "image") await c.keep({ ...p, digest: d });
+	}
+	const store = await root.getDirectoryHandle("c", { create: true });
+	for (const d of [old.release.systems.test!.image, "f".repeat(64)]) await store.getDirectoryHandle(d, { create: true });
+	const needed = new Set([now.name, ...Object.keys(now.release.parts)]), gone = await c.collect(needed);
+	assert.deepEqual(gone.sort(), [old.name, old.release.systems.test!.kernel, "f".repeat(64)].sort());
+	// Both packs of the build are still here (the old page kept only the last one).
+	for (const d of now.release.systems.test!.packs) assert.ok(await c.has(part(now.release, d)));
+	assert.deepEqual([...store.dirs.keys()], [now.release.systems.test!.image]);
+});
+
+test("a kept part is good whatever its address was", async () => {
+	const r = await release(), caches = new MemCaches(), files = new Map([...r.files].map(([p, b]) => [`mirror/${p}`, b]));
+	const p = part(r.release, r.release.systems.test!.packs[0]!);
+	await content(files, { mirrors: ["http://site/mirror"], caches }).keep(p);
+	const sent: string[] = [], here = content(new Map(), { caches, sent });
+	assert.ok(await here.has(p));
+	assert.equal(new TextDecoder().decode(await here.bytes(p, p.files[0]!)), "pack 1");
+	assert.deepEqual(sent, []);
+});
+
+test("wrong bytes are not kept", async () => {
+	const r = await release(), p = part(r.release, r.release.systems.test!.kernel), c = content(new Map([...r.files].map(([k, b]) => [k, new Uint8Array(b.length)])));
+	await assert.rejects(c.keep(p), { code: "content-damaged" });
+	assert.equal(await c.has(p), false);
+	await assert.rejects(c.release(r.name), { code: "content-damaged" });
+});
+
+test("a mirror without the file, or with a page of text, is passed over", async () => {
+	const r = await release(), sent: string[] = [], c = content(r.files, { mirrors: ["http://other/x/"], sent });
+	assert.equal((await c.release(r.name)).title, "kernel 1");
+	assert.deepEqual(sent.map((u) => new URL(u).host), ["other", "site"]);
+	await assert.rejects(content(new Map()).release(r.name), { code: "content-missing" });
+});
+
+test("a part has one name, also in pieces", async () => {
+	const b = new TextEncoder().encode("0123456789"), cut = (from: number, to: number) => b.slice(from, to).buffer;
+	assert.equal(await partDigest([[pieceName(0, 1 << 20), cut(0, 6)], [pieceName(1, 1 << 20), cut(6, 10)]]), await digestOf(b));
+	assert.equal(await partDigest([["a", cut(0, 5)], ["b", cut(5, 10)]]), await partDigest([["b", cut(5, 10)], ["a", cut(0, 5)]]));
+	assert.notEqual(await partDigest([["a", cut(0, 5)], ["b", cut(5, 10)]]), await partDigest([["b", cut(0, 5)], ["a", cut(5, 10)]]));
+});

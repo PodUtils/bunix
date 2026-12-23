@@ -4,7 +4,7 @@
 // fault. It has no text for the user, and it does not know the page: host.ts
 // has what it needs of its surroundings.
 
-import { CodedError, codeOf, faultOf, type Code, type Fault } from "../../mem/src/codes.ts";
+import { CodedError, faultOf, type Code, type Fault } from "../../mem/src/codes.ts";
 import type { Machine, MachineOptions, MachineStats } from "../../mem/src/machine.ts";
 import { PROTOCOL } from "../../mem/src/protocol.ts";
 import type { Differs } from "../../mem/src/guard.ts";
@@ -12,7 +12,7 @@ import { labelOf } from "../../disk/src/machine.ts";
 import { BUCKET, imageDir, type Content } from "./content.ts";
 import type { Extra, Note } from "./disks.ts";
 import type { SaveOrder } from "./envelope.ts";
-import { GuestOps } from "./guest-ops.ts";
+import { faults, GuestOps } from "./guest-ops.ts";
 import type { Host } from "./host.ts";
 import { diskRef, ramPath, type MachineRecord, type Machines } from "./machines.ts";
 import type { NetOrder, NetReport } from "./net-worker.ts";
@@ -87,12 +87,16 @@ export class Session extends EventTarget {
 	#faults: number[] = [];
 	#hiddenSince: number;
 	#sleepTry = 0;
+	/** Counts the starts and the ends of the guest. */
+	#run = 0;
 	/** The first worker of a start is on its way. A compaction also starts a worker, but the user does not wait for it. */
 	#opening = false;
 	#keptAt = 0;
 	/** The worker of this start was replaced once. */
 	#lean = false;
 	#typedAt = 0;
+	/** The user asked for a restart: the machine starts after its power off. */
+	#again = false;
 	/** One operation on the machine at a time. */
 	#queue: Promise<unknown> = Promise.resolve();
 	#ends: (() => void)[];
@@ -130,7 +134,7 @@ export class Session extends EventTarget {
 
 	/** The operations of the system of this release. */
 	#guest(): GuestOps {
-		return new GuestOps(this.system.contract, (file, args) => this.#live().exec({ file, args }), (l) => this.#emit("log", l));
+		return new GuestOps(this.system.agent, (file, args, timeout) => this.#live().exec({ file, args, timeout }));
 	}
 
 	#serial<T>(fn: () => Promise<T>): Promise<T> {
@@ -159,16 +163,19 @@ export class Session extends EventTarget {
 
 	/** Start the machine, in the way that its files allow. */
 	async start(): Promise<void> {
-		const t0 = this.o.host.now();
+		const t0 = this.o.host.now(), run = ++this.#run;
 		this.#set("starting");
 		this.#emit("step", "kernel");
 		try {
 			await this.#open();
+			if (this.record.state !== "ready") this.record = await this.o.machines.made(this.record);
 			this.readyMs = this.o.host.now() - t0;
 			this.#emit("step", "ready");
 			this.#set("running");
 			void this.#prove(this.machine!);
 		} catch (e) {
+			// The guest ended during this start, and that was handled.
+			if (run !== this.#run) return;
 			this.#close();
 			if ((this.state as SessionState) === "gone") return;
 			await this.#failed(faultOf(e));
@@ -197,7 +204,7 @@ export class Session extends EventTarget {
 			golden: usual && p.golden ? part(release, p.golden) : null, places: o.content.places, ...o.extra,
 		};
 		return {
-			module, codec, kernelId: p.kernel, abi: p.restoreAbi, dir: ramPath(r.id), bucket: BUCKET, mac: r.mac, extra, savesStopped: can("save-stopped"), agent: p.contract.agent,
+			module, codec, kernelId: p.kernel, abi: p.restoreAbi, dir: ramPath(r.id), bucket: BUCKET, mac: r.mac, extra, savesStopped: can("save-stopped"), agent: { file: p.agent.path, args: ["serve"] },
 			base: new URL(contentPath(p.runtime, ""), o.page).href, netWorker: this.#net,
 			image: { sha256: image.digest, size: image.bytes, dir: imageDir(image.digest), hashes: image.chunks ? base64Bytes(image.chunks) : null },
 			data: { name: labelOf(diskRef(r.id)) },
@@ -212,6 +219,8 @@ export class Session extends EventTarget {
 		this.#ops = this.#guest();
 		const { o, system: p, release } = this;
 		if (p.protocol !== PROTOCOL) throw new CodedError("protocol", `the release speaks ${p.protocol}, the page ${PROTOCOL}`);
+		// The first start of a copy has more important things to load.
+		const golden = this.#fresh && p.golden && !o.cold, now = golden ? null : this.#packs(p);
 		const [module, codec] = await Promise.all([o.content.wasm(part(release, p.kernel)), o.content.bytes(part(release, p.runtime), "codec.wasm")]);
 		this.#emit("step", "disk");
 		let mine: Machine | null = null;
@@ -219,7 +228,7 @@ export class Session extends EventTarget {
 		try {
 			const m = await o.open({ ...this.#options(module, codec), onCreate: (x) => this.#listen(mine = this.machine = x) });
 			if (mine !== this.machine) throw new CodedError("state", "the machine was closed during its start");
-			void this.#packs(m, p);
+			void (now ?? this.#packs(p)).then((all) => { if (this.machine === m && all.length) m.addPacks(all); });
 			const { how, why } = m.report!;
 			this.how = how;
 			this.why = why ?? null;
@@ -236,16 +245,12 @@ export class Session extends EventTarget {
 		}
 	}
 
-	/** Translated code never holds up a start. What arrives later is for the next worker of the machine. */
-	async #packs(m: Machine, p: System): Promise<void> {
-		for (const d of p.packs) {
-			const x = part(this.release, d);
-			if (x.abi !== p.packAbi) {
-				this.#emit("log", `the pack ${d.slice(0, 16)} is for another kernel: ${x.abi}, not ${p.packAbi}`);
-				continue;
-			}
-			await this.o.content.wasm(x).then((w) => { if (this.machine === m) m.addPacks([w]); }, (e) => this.#emit("log", `a pack is left out: ${faultOf(e).detail}`));
-		}
+	/** Translated code never holds up a start: the machine uses it from the moment when it is here. */
+	async #packs(p: System): Promise<WebAssembly.Module[]> {
+		const fits = p.packs.map((d) => part(this.release, d)).filter((x) => x.abi === p.packAbi);
+		if (fits.length < p.packs.length) this.#emit("log", `packs for another kernel are left out: ${p.packs.length - fits.length}`);
+		const all = await Promise.allSettled(fits.map((x) => this.o.content.wasm(x)));
+		return all.flatMap((r) => (r.status === "fulfilled" ? [r.value] : (this.#emit("log", `a pack is left out: ${faultOf(r.reason).detail}`), [])));
 	}
 
 	/** Wait until the guest answers. Then the release is good for this machine, and the old one can go. */
@@ -254,12 +259,16 @@ export class Session extends EventTarget {
 		let late: (() => void) | null = null;
 		try {
 			const silent = new Promise<never>((_, no) => { late = host.every(this.times.prove, () => no(new CodedError("guest-silent", `no answer in ${this.times.prove} ms`))); });
-			const s = await Promise.race([m.ready.then(() => this.#ops.about()), silent]);
+			const s = await Promise.race([m.ready.then(async () => {
+				if (this.how === "resumed") await this.#ops.resume(false).catch((e) => this.#emit("log", (e as Error).message));
+				return this.#ops.ready();
+			}), silent]);
 			if (this.machine !== m) return;
-			if (s.cpus !== this.system.cpus) this.#emit("log", `fewer-cpus: ${s.cpus}, not ${this.system.cpus}`);
-			this.record = await machines.proven(this.record, { at: host.now(), ...s });
+			// A service that failed is no fault of the release: the machine runs.
+			if (!s.ok) this.#emit("log", `the system is not complete: ${faults(s)}`);
+			if (s.cpus && s.cpus !== this.system.cpus) this.#emit("log", `fewer-cpus: ${s.cpus}, not ${this.system.cpus}`);
+			this.record = await machines.proven(this.record, { at: host.now(), kernel: s.kernel ?? null, cpus: s.cpus ?? null, memoryMiB: s.memoryMiB ?? null });
 			this.#emit("proven", this.record);
-			if (this.how === "resumed") await this.#ops.restored();
 			if (this.o.background !== false && this.machine === m) await m.ask("fetch-rest");
 		} catch (e) {
 			if (this.machine !== m) return;
@@ -298,11 +307,14 @@ export class Session extends EventTarget {
 	/** The guest ended by itself: turned off (0, 1), a restart (2), or a fault. */
 	async #exit(x: { code: number; reason: string; kind: string }): Promise<void> {
 		this.#emit("log", `the guest ended: ${x.kind} ${x.code} ${x.reason}`);
+		this.#run++;
 		this.#close();
 		const now = this.o.host.now(), clean = x.kind === "halt";
 		if (clean) await this.#renew();
 		else if (this.record.previous) return this.#failed({ code: "guest-fault", detail: x.reason });
-		if (clean && x.code !== 2) {
+		const again = this.#again || x.code === 2;
+		this.#again = false;
+		if (clean && !again) {
 			this.#set("off");
 			return this.#emit("off", "guest-ended" satisfies Code);
 		}
@@ -339,9 +351,9 @@ export class Session extends EventTarget {
 	// --- saves -----------------------------------------------------------------------
 
 	#onView = () => {
-		const { view, now } = this.o.host;
-		if (view.hidden) {
-			this.#hiddenSince = now();
+		const { host } = this.o;
+		if (host.view.hidden) {
+			this.#hiddenSince = host.now();
 			// The tab can end now without another word.
 			if (this.state === "running") void this.machine?.sync().catch(() => {});
 		} else {
@@ -370,12 +382,11 @@ export class Session extends EventTarget {
 		await this.keep(fat).catch((e) => this.#emit("log", `keep: ${(e as Error).message}`));
 	}
 
-	/** The page stores the screen with the machine, and the guest gets ready. */
-	async #beforeSave(): Promise<void> {
+	/** The page stores the screen with the machine. */
+	async #storeScreen(): Promise<void> {
 		const work: Promise<unknown>[] = [];
 		this.#emit("save", (p: Promise<unknown>) => work.push(p));
 		await Promise.allSettled(work);
-		await this.#ops.before();
 	}
 
 	/**
@@ -389,15 +400,12 @@ export class Session extends EventTarget {
 		return this.#serial(async () => {
 			const m = this.#live(), t0 = this.o.host.now();
 			if (this.state !== "running") throw new CodedError("state", this.state);
-			await this.#beforeSave();
-			try {
-				const { bytes } = renew ? (await m.compact()).freeze : await m.freeze();
-				if (!renew) await m.resume();
-				this.#lean ||= renew;
-				this.#emit("log", `kept${renew ? " with a new worker" : ""}: ${(bytes / 1e6).toFixed(0)} MB in ${this.o.host.now() - t0} ms`);
-			} finally {
-				await this.#ops.after();
-			}
+			await this.#storeScreen();
+			await this.#ops.checkpoint();
+			const { bytes } = renew ? (await m.compact()).freeze : await m.freeze();
+			if (!renew) await m.resume();
+			this.#lean ||= renew;
+			this.#emit("log", `kept${renew ? " with a new worker" : ""}: ${(bytes / 1e6).toFixed(0)} MB in ${this.o.host.now() - t0} ms`);
 		});
 	}
 
@@ -407,13 +415,16 @@ export class Session extends EventTarget {
 			const m = this.#live();
 			if (this.state !== "running") throw new CodedError("state", this.state);
 			this.#set("saving");
+			let ready = false;
 			try {
-				await this.#beforeSave();
+				await this.#storeScreen();
+				await this.#ops.suspend();
+				ready = true;
 				await m.suspend();
 				this.#set("asleep");
 			} catch (e) {
 				if (this.machine === m) this.#set("running");
-				if (codeOf(e) !== "guest-refused") await this.#ops.after();
+				if (ready) await this.#ops.resume(true).catch((x) => this.#emit("log", (x as Error).message));
 				throw e;
 			}
 		});
@@ -430,7 +441,7 @@ export class Session extends EventTarget {
 				if (this.machine !== m) return;
 				this.#set("running");
 				await m.ready;
-				await this.#ops.after();
+				await this.#ops.resume(true).catch((e) => this.#emit("log", (e as Error).message));
 			} catch (e) {
 				if (this.machine !== m) return;
 				this.#close();
@@ -455,13 +466,17 @@ export class Session extends EventTarget {
 
 	/** Stop as a real PC does: the programs end, and the disk is clean. */
 	async powerOff(): Promise<void> {
-		await this.#ops.off();
+		await this.#ops.stop();
 	}
 
 	/** Start again as a real PC does, with another size of memory if it is given. */
 	async restart(memoryMiB?: number | null): Promise<void> {
 		if (memoryMiB !== undefined) await this.o.machines.save(this.record = { ...this.record, memoryMiB });
-		await this.#ops.restart();
+		this.#again = true;
+		await this.#ops.stop().catch((e) => {
+			this.#again = false;
+			throw e;
+		});
 	}
 
 	/** Save the machine for another tab, and end this session. */

@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: 0BSD
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { onImage, parseRelease } from "../../src/release.ts";
+import { release } from "./fakes.ts";
+
+test("a machine gets the new kernel, and keeps its image with all that belongs to it", async () => {
+	const { release: old } = await release();
+	const { release: next } = await release({ kernel: "kernel 2", image: "image 2", runtime: "runtime 2", pack: "pack 2", golden: "golden 2" }, (s) => {
+		s.agent = { path: "/new/path", version: 9, limits: { other: 1 } };
+		s.cmdline = "new";
+		s.restoreAbi = "r2";
+		s.packAbi = "abi2";
+	});
+	const got = onImage(next, old, "test"), s = got.systems.test!, o = old.systems.test!, n = next.systems.test!;
+	assert.deepEqual([s.kernel, s.runtime, s.restoreAbi, s.packAbi], [n.kernel, n.runtime, "r2", "abi2"]);
+	assert.deepEqual([s.image, s.agent, s.cmdline, s.golden, s.packs], [o.image, o.agent, "", null, o.packs]);
+	parseRelease(JSON.stringify(got));
+	assert.equal(Object.keys(got.parts).length, 4, "nothing of the new image");
+	// The same image: the new release as it is.
+	const { release: same } = await release({ kernel: "kernel 2" });
+	assert.equal(onImage(same, old, "test"), same);
+});
+
+test("a release for another processor never goes under a machine", async () => {
+	const { release: old } = await release(), { release: next } = await release({ kernel: "k" }, (s) => { s.guest = { cpu: "x86_64", page: 4096 }; });
+	assert.equal(onImage(next, old, "test"), old);
+	assert.equal(onImage(next, old, "no such system"), old);
+});
+
+test("a damaged or a newer release is refused with a code", async () => {
+	const { release: r } = await release();
+	assert.throws(() => parseRelease(JSON.stringify({ ...r, format: 2 })), { code: "protocol" });
+	assert.throws(() => parseRelease(JSON.stringify({ ...r, system: "none" })), { code: "content-damaged" });
+	const parts = Object.fromEntries(Object.entries(r.parts).slice(1));
+	assert.throws(() => parseRelease(JSON.stringify({ ...r, parts })), { code: "content-damaged" });
+});

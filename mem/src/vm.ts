@@ -62,8 +62,8 @@ export interface VmConfig {
 	fresh?: boolean;
 	/** Do not ask VmHooks.source: its machine could not be loaded. */
 	noSource?: boolean;
-	/** The script of the guest agent (agent.ts). Default: the one for Linux. */
-	agent?: string;
+	/** The program of the guest that stays and answers (agent.ts). */
+	agent: { file: string; args: string[] };
 	/** The kernel can save a stopped program (podos patch linux/0005): do not refuse it. */
 	savesStopped?: boolean;
 	/** Code of the guest that was translated ahead of time (aot/), for a kernel and an SDK that take it. */
@@ -280,6 +280,9 @@ export class Vm {
 			if (ok?.ok) {
 				from(ok.meta, (dst, usedEnd) => src!.load(dst, usedEnd));
 				how = "source";
+				// The saved card has the address of the machine that was saved, and this one has its own.
+				const { devices } = restore!;
+				if (devices.network && cfg.mac) devices.network = { mac: [...unhex(cfg.mac)] };
 			} else if (ok) log(`the machine of the source is not used: ${ok.code} ${ok.detail}`);
 		}
 		// The image names the part that a boot reads. Fetch it at once, not read by read.
@@ -322,7 +325,8 @@ export class Vm {
 
 	/** Start the guest agent. Its first answer means that user space runs. */
 	async startAgent(): Promise<void> {
-		this.#agent = await GuestAgent.start((f, a, o) => this.kernel.spawn(f, a, o) as never, this.#cfg.agent);
+		const { file, args } = this.#cfg.agent;
+		this.#agent = new GuestAgent(await this.kernel.spawn(file, args, { pty: false, user: "root" }) as never);
 		await this.#sample();
 		this.settle();
 	}

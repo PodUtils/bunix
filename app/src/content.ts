@@ -22,6 +22,8 @@ export interface ContentOptions {
 	mirrors?: string[];
 	fetch?: typeof fetch;
 	caches?: Pick<CacheStorage, "open">;
+	/** The root of the storage bucket. */
+	root?: () => Promise<FileSystemDirectoryHandle>;
 }
 
 const digestIn = (url: string): Digest | null => /\/c\/([0-9a-f]{64})\/[^/]+$/.exec(url)?.[1] ?? null;
@@ -31,12 +33,14 @@ export class Content {
 	readonly places: string[];
 	#fetch: typeof fetch;
 	#caches: Pick<CacheStorage, "open">;
+	#root: () => Promise<FileSystemDirectoryHandle>;
 
 	constructor(o: ContentOptions) {
 		this.page = o.page;
 		this.places = [...(o.mirrors ?? []).map((m) => new URL(m, o.page).href.replace(/\/*$/, "/")), o.page.href];
 		this.#fetch = o.fetch ?? ((...a) => fetch(...a));
 		this.#caches = o.caches ?? caches;
+		this.#root = o.root ?? (async () => await storageRoot(BUCKET) as unknown as FileSystemDirectoryHandle);
 	}
 
 	/** The name of a file in the cache. It does not depend on the place. */
@@ -147,7 +151,7 @@ export class Content {
 			await c.delete(k);
 			if (d) gone.add(d);
 		}
-		const dir = await (await storageRoot(BUCKET) as unknown as FileSystemDirectoryHandle).getDirectoryHandle("c", { create: true });
+		const dir = await (await this.#root()).getDirectoryHandle("c", { create: true });
 		for await (const d of (dir as unknown as { keys(): AsyncIterable<string> }).keys()) {
 			if (needed.has(d)) continue;
 			// A store that is open stays: its machine runs in another tab.

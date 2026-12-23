@@ -19,17 +19,27 @@ interface Fault {
 	says: RegExp;
 }
 
+const e2e = (c: string) => ["e2e.ts", c], limits = (c: string) => ["limits.ts", c], unit = (c: string) => [`unit/${c}.test.ts`];
 const FAULTS: Fault[] = [
-	{ what: "the copy of the golden machine keeps its empty identity", file: "app/src/session.ts", from: "await m.exec(`${SNAPSHOT} new`)", to: "await m.exec('systemctl start serial-getty@hvc0')", test: ["e2e.ts", "first"], says: /FAIL first/ },
-	{ what: "the disk of the golden machine gets another generation", file: "app/src/disks.ts", from: "gen: disk.gen, size", to: "gen: disk.gen + 1, size", test: ["e2e.ts", "first"], says: /uses the golden machine/ },
-	{ what: "the check does not look for JSPI", file: "app/src/checks.ts", from: "else if (!f.jspi) {", to: "else if (!f.jspi && f.hasDisk && !f.hasDisk) {", test: ["limits.ts", "edge"], says: /FAIL edge/ },
-	{ what: "a second tab does not look at the lock", file: "app/src/claim.ts", from: "return Claim.#hold({ ifAvailable: true }", to: "return Claim.#hold({ mode: \"shared\" }", test: ["e2e.ts", "tabs"], says: /FAIL tabs/ },
-	{ what: "the check of a saved machine does not compare the hashes", file: "app/src/pack-check.ts", from: "!checkRecord(c, io, r, PACK_SEED) || ", to: "", test: ["e2e.ts", "files"], says: /notice for one changed byte|FAIL files/ },
-	{ what: "the service worker does not add the headers", file: "app/src/sw.ts", from: "headers.set(\"cross-origin-embedder-policy\", \"require-corp\");", to: "", test: ["limits.ts", "headers"], says: /adds the headers/ },
-	{ what: "a machine that works is put to sleep", file: "app/src/session.ts", from: "|| s.sessions || s.quietSince === null) return;", to: ") return;\n\t\ts.quietSince = 0;", test: ["e2e.ts", "job"], says: /does not sleep|FAIL job/ },
-	{ what: "the disk loses one write in 700", file: "app/src/disks.ts", from: "class DataDisk extends SegDevice implements HostDisk {", to: "let writes = 0;\nclass DataDisk extends SegDevice implements HostDisk {\n\toverride write(off: number, views: Uint8Array[]) { if (++writes % 700 === 0) return; return super.write(off, views); }", test: ["survive.ts", "tab", "6"], says: /FAIL survive/ },
-	{ what: "the snapshot is used without a look at the disks", file: "mem/src/guard.ts", from: "const why = disksDiffer(meta.disks, now.disks);", to: "const why = null;", test: ["survive.ts", "tab", "8"], says: /FAIL survive/ },
-	{ what: "a full drive is not reported", file: "app/src/menu.ts", from: "else if (r.type === \"space\") {", to: "else if (r.type === \"space\" && r.state === \"ok\") {", test: ["limits.ts", "full"], says: /almost full/ },
+	{ what: "the copy of the golden machine keeps its empty identity", file: "app/src/session.ts", from: "await this.#ops.identity(this.record.mac);", to: "", test: e2e("first"), says: /FAIL first/ },
+	{ what: "the disk of the golden machine is written before its memory is used", file: "app/src/disks.ts", from: "await importDisk(d, r.disk(), { machine: x.machine });", to: "await importDisk(d, r.disk(), { machine: x.machine });\n\t\t\tawait d.write(1 << 30, [new Uint8Array(4096).fill(1)]);", test: e2e("first"), says: /uses the golden machine/ },
+	{ what: "the check does not look for JSPI", file: "app/src/checks.ts", from: "else if (!f.jspi) {", to: "else if (!f.jspi && f.hasDisk && !f.hasDisk) {", test: limits("edge"), says: /FAIL edge/ },
+	{ what: "a second tab does not look at the lock", file: "app/src/claim.ts", from: "return Claim.#hold(name, { ifAvailable: true }", to: "return Claim.#hold(name, { mode: \"shared\" }", test: e2e("tabs"), says: /FAIL tabs/ },
+	{ what: "the reader of a saved machine does not compare the hashes", file: "disk/src/image.ts", from: "!checkRecord(c, io, r, PACK_SEED) || ", to: "", test: e2e("files"), says: /FAIL files/ },
+	{ what: "the service worker does not add the headers", file: "app/src/sw.ts", from: "headers.set(\"cross-origin-embedder-policy\", \"require-corp\");", to: "", test: limits("headers"), says: /adds the headers/ },
+	{ what: "a machine that works is put to sleep", file: "app/src/session.ts", from: "if (!s || s.sessions || s.quietSince === null ||", to: "if (s) s.quietSince = 0;\n\t\tif (!s || s.quietSince === null ||", test: e2e("job"), says: /does not sleep|FAIL job/ },
+	{ what: "the disk loses one write in 97", file: "app/src/disks.ts", from: "class DataDisk extends SegDevice implements HostDisk {", to: "let writes = 0;\nclass DataDisk extends SegDevice implements HostDisk {\n\toverride write(off: number, views: Uint8Array[]) { if (++writes % 97 === 0) return; return super.write(off, views); }", test: ["survive.ts", "tab", "6"], says: /FAIL survive/ },
+	{ what: "a full drive is not reported", file: "app/src/menu.ts", from: "else if (r.type === \"space\") {", to: "else if (r.type === \"space\" && r.state === \"ok\") {", test: limits("full"), says: /almost full/ },
+	{ what: "a new kernel is used at once, not at a clean restart", file: "app/src/session.ts", from: "\t\tthis.#emit(\"step\", \"kernel\");\n", to: "\t\tthis.#emit(\"step\", \"kernel\");\n\t\tawait this.#renew();\n", test: limits("update"), says: /has its old kernel/ },
+	{ what: "the old kernel is forgotten before the new one is proven", file: "app/src/machines.ts", from: "previous: r.previous ?? r.release,", to: "previous: null,", test: unit("machines"), says: /not ok|✖/ },
+	{ what: "kept content is removed by the role of a part", file: "app/src/content.ts", from: "if (d && needed.has(d)) continue;", to: "if (d && needed.has(d) && !k.url.endsWith(\"a.wasm\")) continue;", test: unit("content"), says: /not ok|✖/ },
+	{ what: "wrong bytes of the site are kept", file: "app/src/content.ts", from: "!== p.digest) throw", to: "=== \"\") throw", test: unit("content"), says: /not ok|✖/ },
+	{ what: "a pack holds up the start", file: "app/src/session.ts", from: "void (now ?? this.#packs(p)).then(", to: "await (now ?? this.#packs(p)).then(", test: unit("session"), says: /not ok|✖/ },
+	{ what: "a pack of another kernel is used", file: "app/src/session.ts", from: ".filter((x) => x.abi === p.packAbi)", to: "", test: unit("session"), says: /not ok|✖/ },
+	{ what: "a machine that was never ready is shown", file: "app/src/machines.ts", from: "if (r?.state === \"ready\") out.push(r);", to: "if (r) out.push(r);", test: unit("machines"), says: /not ok|✖/ },
+	{ what: "a new release brings its guest program to an old image", file: "app/src/release.ts", from: "\t\t...o, kernel: n.kernel,", to: "\t\t...o, agent: n.agent, kernel: n.kernel,", test: unit("release"), says: /not ok|✖/ },
+	{ what: "a guest that is not ready is saved", file: "app/src/session.ts", from: "await this.#ops.suspend();", to: "await this.#ops.suspend().catch(() => {});", test: unit("session"), says: /not ok|✖/ },
+	{ what: "wrong bytes of a piece go on to the machine", file: "mem/src/image.ts", from: "if (h[i] !== hashes[c * CHUNK_HASH + i]) return false;", to: "", test: unit("parts"), says: /not ok|✖/ },
 ];
 
 const here = import.meta.dirname, repo = join(here, "../.."), work = need("WORK"), root = join(need("TEST_WORK"), "plant");
@@ -46,15 +56,17 @@ for (const [i, f] of FAULTS.entries()) {
 	if (text.split(f.from).length !== 2) throw new Error(`fault ${i + 1}: the text is not once in ${f.file}`);
 	writeFileSync(file, text.replace(f.from, () => f.to));
 	const env = { ...process.env, WORK: join(root, "work"), OUT: join(root, "site") };
-	for (const step of ["page", "tests"]) {
+	// A unit test needs no build.
+	const alone = f.test[0]!.startsWith("unit/");
+	for (const step of alone ? [] : ["page", "tests"]) {
 		const b = spawnSync("sh", [join(root, "app/build.sh"), step], { env, encoding: "utf8" });
 		if (b.status) throw new Error(`fault ${i + 1}: the build failed\n${b.stdout}${b.stderr}`);
 	}
-	const t = spawnSync(process.execPath, [join(root, "app/test", f.test[0]!), ...f.test.slice(1)], { env, encoding: "utf8", timeout: 900_000, maxBuffer: 1 << 28 });
+	const t = spawnSync(process.execPath, [...(alone ? ["--test", "--test-timeout=60000"] : []), join(root, "app/test", f.test[0]!), ...f.test.slice(1)], { env, encoding: "utf8", timeout: 900_000, maxBuffer: 1 << 28 });
 	const found = t.status === 1 && f.says.test(t.stdout);
 	if (!found) bad++;
 	const why = t.stdout.split("\n").find((l) => l.startsWith("FAIL"))?.slice(0, 160) ?? `exit ${t.status}`;
-	console.log(`${found ? "found" : "NOT FOUND"} ${i + 1}. ${f.what}: ${f.test.slice(1).join(" ")}: ${why}`);
+	console.log(`${found ? "found" : "NOT FOUND"} ${i + 1}. ${f.what}: ${f.test.join(" ")}: ${why}`);
 }
 rmSync(root, { recursive: true, force: true });
 process.exit(bad ? 1 : 0);

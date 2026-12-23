@@ -94,7 +94,7 @@ sh scripts/verify-release.sh TAG
 **Milestone:** M1
 **Priority:** P1
 **Effort:** S
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -107,7 +107,11 @@ A new user must be able to open a page and have Linux. No page exists.
 * The service worker of the page adds these headers. The first visit loads
   the page two times.
 * Limits: 1 GB for the site, 100 GB of transfer a month (`docs/hosting.md`).
-* Not measured: the page on GitHub Pages in Chrome and in Edge.
+* Built: a test page (`scripts/host-test/index.html`) and its workflow
+  (`.github/workflows/pages.yml`). It checks isolation, JSPI, a worker with
+  files, ranges, a part of 16 MiB and the relay, in Chrome and in Edge on
+  Windows.
+* Not measured: the page of the product on GitHub Pages.
 
 ## Approach
 

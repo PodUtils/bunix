@@ -27,15 +27,15 @@ entries.
 
 ## Entries
 
-**14 entries: 3 open, 9 partial, 2 blocked, 0 done.**
+**14 entries: 2 open, 10 partial, 2 blocked, 0 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 1 | 0 | 0 | 1 |
-| P1 | 3 | 7 | 1 | 0 | 11 |
+| P1 | 2 | 8 | 1 | 0 | 11 |
 | P2 | 0 | 1 | 1 | 0 | 2 |
 | P3 | 0 | 0 | 0 | 0 | 0 |
-| **All** | 3 | 9 | 2 | 0 | 14 |
+| **All** | 2 | 10 | 2 | 0 | 14 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -44,7 +44,7 @@ entries.
 | [T-003](bootstrap.md) | P1 | M | M0 | chore | open | CI for the parts: types, unit tests, the disk simulator, tests in Chromium |
 | [T-004](release.md) | P1 | M | M1 | release | blocked | Kernel and image from podos at a pinned commit |
 | [T-005](release.md) | P1 | M | M1 | release | open | Release workflow: the site as an archive, signed, with a check of the published files |
-| [T-006](release.md) | P1 | S | M1 | feature | open | A public demo site on GitHub Pages |
+| [T-006](release.md) | P1 | S | M1 | feature | partial | A public demo site on GitHub Pages |
 | [T-007](release.md) | P2 | S | M2 | feature | blocked | A host with real headers and a domain of its own |
 | [T-008](core.md) | P1 | M | M1 | feature | partial | The page: from the first visit to a saved machine |
 | [T-009](core.md) | P0 | M | M1 | feature | partial | The disk: no flushed write is lost, and the space goes back |

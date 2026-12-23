@@ -76,7 +76,7 @@ python3 "$here/aot.py" --abi "$interface" "${args[@]}" --words "$words" --worklo
 	-j "$cpus" --root "$root" --min "$min" --report-dir "$out" -o "$out/build" |
 	tee "$out/build.txt" | sed '/ functions$/d' >&2
 mapfile -t files <"$out/files.txt"
-files=("${files[@]#*$'\t'}")
+for i in "${!files[@]}"; do files[i]="$root/${files[i]#*$'\t'}"; done
 file=$name-$(sha256sum "$out/build/pack.wasm" | cut -c1-12).wasm
 mv "$out/build/pack.wasm" "$out/$file"
 rmdir "$out/build"

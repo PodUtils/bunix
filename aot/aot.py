@@ -72,16 +72,17 @@ def build(a, report):
     o.test, o.workload = a.test, a.workload
     t = time.time()
     prof = Profile(a.profile) if a.profile else None
+    def image_path(path):
+        return os.path.relpath(path, a.root) if a.root else path
+
     def skipped(path, reason, **details):
-        print(json.dumps(dict(file=os.path.relpath(path, a.root), reason=reason, **details)), file=report)
+        print(json.dumps(dict(file=image_path(path), reason=reason, **details)), file=report)
 
     if a.root:
         from covered import discover, write_table
         rows, total, left = discover(a.root, prof, a.min, skipped)
         summary = f"{total / 1e6:.0f} million instructions, {100 * left / total:.2f}% in no file"
         if a.report_dir:
-            with (a.report_dir / "files.txt").open("x", encoding="utf-8") as table:
-                write_table(rows, table)
             with (a.report_dir / "covered.txt").open("x", encoding="utf-8") as coverage:
                 print(summary, file=coverage)
         print(summary)
@@ -103,7 +104,7 @@ def build(a, report):
     for unit, (img, e) in enumerate(zip(images, a.elf)):
         funcs = img.select(selected[unit]) if prof else list(img.funcs.values())
         if len(a.elf) > 1:
-            print(f"{e}: {len(funcs)} of {len(img.funcs)} functions", flush=True)
+            print(f"{image_path(e)}: {len(funcs)} of {len(img.funcs)} functions", flush=True)
         if a.root:
             chosen = {f.start for f in funcs}
             ran = {f.start for pc in img.runs if (f := img.owner(pc))}
@@ -135,9 +136,13 @@ def build(a, report):
             for (u, f), regions in rejected.items():
                 if a.root:
                     skipped(u.img.elf.path, "needs a stack", pc=f.start, name=f.name, regions=regions)
-                print(f"left out: the function at {f.start:#x} of {u.img.elf.path} needs a stack; built again without it", flush=True)
+                print(f"left out: the function at {f.start:#x} of {image_path(u.img.elf.path)} needs a stack; built again without it", flush=True)
                 units = [(img, [g for g in funcs if img is not u.img or g.start != f.start]) for img, funcs in units]
             units = [(img, funcs) for img, funcs in units if funcs]
+    if a.report_dir:
+        emitted = {unit.img.elf.path for unit in m.units if unit.regions}
+        with (a.report_dir / "files.txt").open("x", encoding="utf-8") as table:
+            write_table(((share, image_path(path)) for share, path in rows if path in emitted), table)
     words, funcs = m.words(), sum(len(u.funcs) for u in m.units)
     print(f"{funcs} functions, {words} words, {n} bytes, {n / words:.1f} bytes/word, {time.time() - t:.1f} s")
 

@@ -97,4 +97,21 @@ with tempfile.TemporaryDirectory() as scratch:
 		outputs.append(((out / "pack.wasm").read_bytes(), rows))
 	assert outputs[0] == outputs[1], "build or explanation depends on job count or hash seed"
 
+	# A profiled file can lose every word to the budget.
+	code.w(0xd503201f)
+	weak = tree / "low count"
+	weak.write_bytes(elf(code.base, [(code.base, code.bytes(), 5, 0)]))
+	_, weak_hashes = next(iter(Profile.pages(Elf(weak))))
+	profile.write_text(json.dumps({"counts": {min(hashes): [0, 10], min(weak_hashes): [0, 1]}}))
+	report = root / "report"
+	report.mkdir()
+	r = subprocess.run([sys.executable, AOT, "--root", tree, "--profile", profile,
+		"--words", "1", "--report-dir", report, "-o", root / "packed"],
+		capture_output=True, text=True)
+	assert r.returncode == 0, r.stdout + r.stderr
+	assert str(tree) not in r.stdout, r.stdout
+	assert (report / "files.txt").read_text().splitlines() == ["90.909\ta guest"]
+	assert any(row["file"] == weak.name and row["reason"] == "word budget"
+		for row in map(json.loads, (report / "omitted.jsonl").read_text().splitlines()))
+
 print("all right")

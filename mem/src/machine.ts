@@ -139,6 +139,8 @@ export class Machine extends EventTarget {
 	}
 
 	async #start(): Promise<BootReport> {
+		while (this.#end) await this.#end.over.promise;
+		if (this.#closed) throw new CodedError("state", "the machine is closed");
 		this.#asleep = false;
 		this.#set("starting");
 		for (let tries = 1, damaged = 0; ;) {
@@ -355,6 +357,11 @@ export class Machine extends EventTarget {
 		const { done } = this.#end;
 		for (const end = performance.now() + ms; !Atomics.load(done, 0) && performance.now() < end;);
 		return Atomics.load(done, 0) === 1;
+	}
+
+	/** The page ends now: saveNow() was called, and goOn() was not. */
+	get ending(): boolean {
+		return this.#end !== null;
 	}
 
 	/** The page did not end after all. */

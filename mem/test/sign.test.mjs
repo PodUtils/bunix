@@ -242,3 +242,36 @@ test("planner admits startup-shaped quiet inputs", () => {
     }), expected);
   }
 });
+
+for (const mode of ["checked", "quick", "drive full"]) {
+  test(`a third save can load after an unchecked delta: ${mode}`, async () => {
+    const d = new MemDir(), c = codec(), a = new Uint8Array(64 * PAGE);
+    // Keep the first part large enough to allow another delta.
+    for (let i = 0; i < a.length; i++) a[i] = (i / PAGE + i % 251) & 255;
+    let s = await open(d, c);
+    try {
+      await s.save(a, undefined, "A");
+      const b = a.slice();
+      b[0]++;
+      const compress = c.compress.bind(c);
+      c.compress = n => { c.raw[5] ^= 1; return compress(n); };
+      await s.save(b, undefined, "B", { quick: true });
+      c.compress = compress;
+      b[PAGE]++;
+      if (mode === "drive full") {
+        d.full = true;
+        await assert.rejects(s.save(b, undefined, "C"));
+        d.full = false;
+      } else await s.save(b, undefined, "C", { quick: mode === "quick" });
+      s.close();
+      s = await open(d);
+      if (mode === "drive full" && s.meta() === "B") await assert.rejects(s.prove(s.current));
+      assert.equal(s.meta(), mode === "drive full" ? "A" : "C");
+      const out = new Uint8Array(b.length);
+      await s.load(out, 0);
+      assert.deepEqual(out, mode === "drive full" ? a : b);
+    } finally {
+      s.close();
+    }
+  });
+}

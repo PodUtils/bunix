@@ -36,6 +36,8 @@ export class Saver {
 	readonly #plan: SavePlan;
 	#hiddenSince: number;
 	#typedAt = 0;
+	#input = 0;
+	#savedInput = 0;
 	#checkedAt = -Infinity;
 	#parkedAt = 0;
 	/** The last look, and whether there is a save since the start. Until then a short quiet moment counts. */
@@ -55,7 +57,12 @@ export class Saver {
 		this.#saved = false;
 	}
 	typed(): void {
+		this.#input++;
 		this.#typedAt = this.#s.host.now();
+	}
+	/** Input since the last completed save that covered it. */
+	get unsavedInput(): boolean {
+		return this.#input !== this.#savedInput;
 	}
 	/** The user typed in this session. */
 	get used(): boolean {
@@ -66,20 +73,20 @@ export class Saver {
 		const { host, machine: m, state } = this.#s;
 		this.#hiddenSince = hidden ? host.now() : 0;
 		// The tab can end now without another word. A good save stays good only while nothing writes to the disk.
-		if (hidden && m && state === "running" && m.state !== "parked" && !m.stats?.saved) void m.sync().catch(() => {});
+		if (hidden && m && state === "running" && m.state !== "parked" && (this.unsavedInput || !m.stats?.saved)) void m.sync().catch(() => {});
 	}
 
 	/** What to do now. It saves the machine; the session puts it to sleep, if that is the result. */
 	async watch(): Promise<"sleep" | null> {
 		const { machine: m, state, host } = this.#s;
 		// One look at a time, with the save that comes of it.
-		if (!m || this.#looking || state !== "running" || !["running", "parked"].includes(m.state)) return null;
+		if (!m || this.#looking || state !== "running" || !["running", "parked"].includes(m.state) || m.ending) return null;
 		if (this.#saved && host.now() - this.#lookedAt < LOOK_MS) return null;
 		this.#lookedAt = host.now();
 		this.#looking = true;
 		try {
-			const s = await m.refresh().catch(() => null) as MachineStats | null, now = host.now();
-			if (!s || this.#s.machine !== m || this.#s.state !== "running") return null;
+			const input = this.#input, s = await m.refresh().catch(() => null) as MachineStats | null, now = host.now();
+			if (!s || input !== this.#input || this.#s.machine !== m || this.#s.state !== "running") return null;
 			const step = this.#plan.next({ now, hiddenSince: this.#hiddenSince, typedAt: this.#typedAt, stats: s });
 			if (step === "sleep") return step;
 			if (step) await this.keep(step).catch((e) => this.#s.log(`${step}: ${(e as Error).message}`));
@@ -101,9 +108,13 @@ export class Saver {
 					await ops.checkpoint();
 					this.#checkedAt = host.now();
 				}
+				// The page ends: that save is the last one. A new worker now would write to the disk after it.
+				if (m.ending) throw new CodedError("save-cancelled", "the page ends");
+				const input = this.#input;
 				const { bytes } = step === "renew" ? (await m.compact()).freeze : step === "park" ? await m.park() : await m.freeze();
 				if (step === "park") this.#parkedAt = host.now();
 				if (step === "keep") await m.resume();
+				if (this.#s.machine === m) this.#savedInput = input;
 				this.#plan.wrote(bytes);
 				this.#saved = true;
 				this.#s.log(`saved (${step}): ${(bytes / 1e6).toFixed(0)} MB in ${host.now() - t0} ms`);
@@ -139,8 +150,8 @@ export class Saver {
 			await new Promise((r) => setTimeout(r, calm));
 			const { machine: m, state } = this.#s;
 			if (!m) throw new CodedError("state", state);
-			if ((await m.refresh()).saved) return;
+			if ((await m.refresh()).saved && this.#s.machine === m && !this.unsavedInput) return;
 		}
-		throw new CodedError("snapshot-old", `the guest wrote to its disk after each of ${tries} saves`);
+		throw new CodedError("snapshot-old", `the input or disk changed during ${tries} saves`);
 	}
 }

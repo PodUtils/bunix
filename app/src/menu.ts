@@ -70,7 +70,7 @@ export class Menu {
 
 	/** The other machines of this browser. The address of the page says which one it opens. */
 	async #others(): Promise<void> {
-		const { app } = this, all = [...await app.machines.list().catch(() => []), ...app.older].filter((r) => r.id !== app.record?.id);
+		const { app } = this, all = (await app.machines.list().catch(() => [])).filter((r) => r.id !== app.record?.id);
 		el("others").hidden = !all.length;
 		el("others-list").replaceChildren(...all.map((r) => {
 			const li = document.createElement("li"), a = document.createElement("a"), when = document.createElement("span");

@@ -9,8 +9,6 @@
 //   machines-2/ID/disks/          disk/
 //   machines-2/ID/ram/            the saved memory, with the text of the terminal (mem/)
 //
-// Machines of the first public versions are in machines/ (versions.ts).
-//
 // The files are beside the disks, in their storage bucket (disk/, place.ts). A machine is there when
 // its record says "ready". One that setup makes has `setup` in its record: it is not there for the
 // user yet, but nothing of it is lost (setup/state.ts). Any other directory is work that was cut, and
@@ -66,7 +64,7 @@ const releaseFile = (d: Digest): string => `release-${d}.json`;
 type Dir = FileSystemDirectoryHandle;
 type Listed = Dir & { keys(): AsyncIterable<string> };
 
-/** Also in disk/src/place.ts. Older versions of the page have another place (versions.ts). */
+/** Also in disk/src/place.ts. */
 const TOP = "machines-2", RECORD = "machine.json", FORMAT = 1;
 /** The wait for a change by another tab. Longer: that tab stands still. */
 const CHANGE_MS = 20_000;

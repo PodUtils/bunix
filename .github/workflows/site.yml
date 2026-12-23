@@ -49,7 +49,7 @@ jobs:
           . ./scripts/cloud-env.sh
           node app/test/copies.ts 4
           node app/test/files.ts bad open
-          node app/test/updates.ts between missing policy older
+          node app/test/updates.ts between missing policy
       # The site as a person gets it: these files go public with no change. The
       # token is in the unpacked copy only.
       - name: The packed site

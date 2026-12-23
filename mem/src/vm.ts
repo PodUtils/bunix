@@ -7,9 +7,7 @@
 import { createKernelOn } from "unkernel-sdk/core/create-kernel.ts";
 import { bundledBoot } from "unkernel-sdk/core/kernel.ts";
 import type { CreateKernelOptions, KernelInstance } from "unkernel-sdk/core/instance.ts";
-import type { BlockDevice, DiskSnapshotState } from "unkernel-sdk/core/block.ts";
 import type { KernelSnapshot } from "unkernel-sdk/core/snapshot.ts";
-import type { OpfsDisk } from "unkernel-sdk/core/opfs-disk.ts";
 import { DistroDisk } from "unkernel-sdk/core/distro.ts";
 import { spawnCpu, whyNoCpus } from "./cpus.ts";
 import { openDataDisk } from "unkernel-sdk/web/disk.ts";
@@ -22,6 +20,7 @@ import { disksDiffer, goodElsewhere, metaMatches, snapshotMatches, type Differs,
 import { CachedImage, httpSource, type ImageSource, type ImageStats } from "./image.ts";
 import { fetchRest } from "./prefetch.ts";
 import { GuestLink } from "./netlink.ts";
+import { imageDisk, withStamp } from "./vm-disks.ts";
 import { SnapFile, type LoadStats } from "./snapfile.ts";
 import type { BootReport, FreezeOptions, FreezeReport, HostDisk, VmConfig, VmHooks, VmStats, WakeReason } from "./vm-config.ts";
 
@@ -40,33 +39,11 @@ const MiB = 1048576;
 const STILL = 30_000;
 /** Ask for the jobs of the user when the guest has been quiet for this long, and then this often (ms). */
 const JOBS_AFTER = 1000, JOBS_EVERY = 5000;
+/** An agent that has not answered after this time counts as one that cannot, and one that ended is started again after this time (ms). */
+const AGENT_LATE = 10_000, AGENT_AGAIN = 30_000;
 const wall = () => performance.timeOrigin + performance.now();
 export const b64 = (u: Uint8Array) => btoa(String.fromCharCode(...u));
 export const unb64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
-
-/** The cached image as a disk of the SDK. */
-function imageDisk(im: CachedImage): BlockDevice {
-	const state = (): DiskSnapshotState => ({ name: "image", identity: im.identity, gen: 0 });
-	return {
-		size: Math.floor(im.size / 512) * 512,
-		readOnly: true,
-		read: (off, views) => im.read(off, views),
-		write: () => { throw new Error("the image is read-only"); },
-		snapshotState: state,
-		snapshotSeal: () => ({ state: state(), done: Promise.resolve() }),
-	};
-}
-
-/**
- * The names of an OpfsDisk's files are not crash-durable, so a power loss can
- * lose a whole file that the header does not miss. The stored size is in the
- * stamp, so that such a disk does not match its snapshot.
- */
-function withStamp(d: OpfsDisk): OpfsDisk {
-	const state = d.snapshotState.bind(d);
-	d.snapshotState = () => ({ ...state(), stamp: `bytes=${d.storedBytes}` });
-	return d;
-}
 
 export class Vm {
 	readonly report: BootReport;
@@ -233,6 +210,8 @@ export class Vm {
 	/** Run `fn` as a session: a program of the host in the guest, which a freeze would cut off. */
 	async session<T>(fn: () => Promise<T>): Promise<T> {
 		this.#sessions++;
+		// A stop that has begun must not catch it, and a guest that stands still goes on.
+		if (this.#freezing || this.frozen) this.#need("event");
 		try {
 			return await fn();
 		} finally {
@@ -245,13 +224,24 @@ export class Vm {
 	/** Start the guest agent. Its first answer means that user space runs. */
 	async startAgent(): Promise<void> {
 		const { file, args } = this.#cfg.agent;
-		const agent = new GuestAgent(await this.kernel.spawn(file, args, { pty: false, user: "root" }) as never);
-		// Only an answer shows that this release runs, and only then can an older save go.
-		await agent.mem();
-		this.#agent = agent;
+		this.#agentAt = performance.now();
+		try {
+			const agent = new GuestAgent(await this.kernel.spawn(file, args, { pty: false, user: "root" }) as never);
+			// Only an answer shows that this release runs, and only then can an older save go.
+			await agent.mem();
+			this.#agent = agent;
+		} catch (e) {
+			// Nobody can say what the user runs.
+			this.#jobs = null;
+			throw e;
+		}
 		await this.#sample();
 		this.settle();
 	}
+
+	/** The time of the last start of the agent, and of a question that has no answer yet. */
+	#agentAt = 0;
+	#askedAt: number | null = null;
 
 	/** This release runs: a snapshot that only another release could use has no more use. */
 	settle(): void {
@@ -275,7 +265,17 @@ export class Vm {
 			else this.#quietSince ??= wall();
 		}
 		const agent = this.#agent;
-		if (this.frozen || this.#freezing || !agent) return;
+		if (this.frozen || this.#freezing) return;
+		if (!agent) {
+			// It ended, perhaps for want of memory.
+			if (this.#jobs === null && now - this.#agentAt > AGENT_AGAIN) await this.startAgent().catch(() => {});
+			return;
+		}
+		if (this.#askedAt !== null) {
+			if (now - this.#askedAt > AGENT_LATE) this.#jobs = null;
+			return;
+		}
+		this.#askedAt = now;
 		try {
 			const g = this.#mem = await agent.mem();
 			this.#peak = Math.max(this.#peak, this.#outside(g) + g.total - g.free);
@@ -286,8 +286,11 @@ export class Vm {
 			this.#jobsAt = now;
 			this.#jobs = await agent.jobs();
 		} catch {
-			// A freeze or an exit ended its session. A newer agent stays.
-			if (this.#agent === agent) this.#agent = null;
+			// It ended, or the guest did.
+			this.#agent = null;
+			this.#jobs = null;
+		} finally {
+			this.#askedAt = null;
 		}
 	}
 
@@ -346,6 +349,11 @@ export class Vm {
 		if (this.#sessions) throw new CodedError("guest-works", "a program of the page runs");
 		if (!jobs) throw new CodedError("guest-works", "the guest does not say if the user has a job");
 		if (jobs.length) throw new CodedError("guest-works", jobs.join(", "));
+	}
+
+	/** The page has something for the guest, and keeps it for now. */
+	need(): void {
+		this.#need("event");
 	}
 
 	/** Something needs the guest. A parked one goes on, and one that is being parked is not stopped. */
@@ -465,6 +473,8 @@ export class Vm {
 		// From here on the machine lives only in the file. save() has read its own part back, and this reads all parts.
 		await this.#snap.prove(this.#frozenAs).catch((e) => {
 			this.#savedMeta = null;
+			// The guest is the only good copy now, so it goes on, and a save after this is a new one.
+			if (this.frozen) this.thaw();
 			throw e;
 		});
 		// The guest was let go meanwhile.

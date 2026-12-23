@@ -157,7 +157,7 @@ try {
 		await typed(`echo m$X$N,\r`, `m${secret}${n},`);
 		times.push(performance.now() - t0);
 	}
-	const files = (await exec("tail -n1 /root/visits 2>/dev/null; dmesg | grep -i -e 'EXT4-fs error' -e 'BUG' -e 'corrupt'")).trim();
+	const files = (await exec("tail -n1 /root/visits 2>/dev/null; dmesg | grep -e 'EXT4-fs error' -e 'BUG:' -e '[Cc]orrupt' -e 'did not park'")).trim();
 	assert.match(files, /^\d*$/);
 	console.log(`${visits} of ${visits} later visits went on with the same shell; from the address to its answer: median ${median(times).toFixed(0)} ms, most ${times.at(-1)!.toFixed(0)} ms`);
 	console.log("PASS parked machine");

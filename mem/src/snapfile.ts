@@ -41,6 +41,7 @@ import { PAGE } from "./codec.ts";
 import { CodedError, codeOf } from "./codes.ts";
 import { openWait, readFull, writeFull, type FileDir, type SyncFile } from "./files.ts";
 import { FrameWriter, readFrames, type Run } from "./snapframes.ts";
+import { breathe } from "./breathe.ts";
 import { DATA, readSlot, wipeSlot, writeSlot, type Head, type Part } from "./snaphead.ts";
 
 /** The names of the two files. */
@@ -84,18 +85,6 @@ export interface SaveOptions {
 	signal?: AbortSignal;
 	/** There is little time: write only the changes if that is possible at all, do not read them back, and leave the cleaning for later. A load checks all of it. */
 	quick?: boolean;
-}
-
-/** Let the event loop run: a macrotask without the 4 ms limit of setTimeout. */
-export function breathe(): Promise<void> {
-	return new Promise((resolve) => {
-		const c = new MessageChannel();
-		c.port1.onmessage = () => {
-			c.port1.close();
-			resolve();
-		};
-		c.port2.postMessage(0);
-	});
 }
 
 const randomId = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
@@ -241,6 +230,8 @@ export class SnapFile {
 					continue;
 				}
 			}
+			// The same for its name: after a power cut the older save can be the only one that is still there.
+			if (!this.#named && this.#saves.some((s) => s.f === f) && !await (this.#names = this.#name())) throw new CodedError("disk-failed", "the name of the newest save is not safe, so the older one stays");
 			this.#settle();
 			return f;
 		}

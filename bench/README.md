@@ -95,6 +95,7 @@ fails.
 | L4-slow, L4-rate, L4-memory, laptop-4gb | Stress tests on Windows, see below |
 | P1 | 2 CPUs, 2 GiB, swap 4 GiB, disk and swap with 8 ms for each request |
 | P2 | 2 CPUs, 1 GiB, no swap, the same disk |
+| P3 | 2 CPUs, 640 MiB for the complete browser: it must page to the swap of the host |
 
 The stress profiles add one control each to L4, and `laptop-4gb` has two of
 them. A helper takes the first 60% of each 8 ms of both CPUs, so each CPU is 2.5

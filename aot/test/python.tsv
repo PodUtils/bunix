@@ -1,0 +1,2 @@
+pystart	for i in 1 2 3 4 5; do python3 -c 'import json, re, os; print(json.dumps({"a": [1, 2, 3]}), bool(re.match("a+b", "aaab")))'; done
+pyloop	python3 -c '\nd = {}\nfor i in range(150000):\n    d[i % 1000] = d.get(i % 1000, 0) + i * i % 7\nprint(sum(d.values()), "-".join(str(d[k]) for k in range(20)))'

@@ -34,7 +34,7 @@ aot/make.sh --name firefox --use --image IMAGE.erofs --kernel unkernel.wasm \
 python3 aot/aot.py --profile boot.json:10 --profile jobs.json --words 50000 -o DIR ELF...
 ```
 
-Exit code 0 of `make.sh` means: the kernel takes the pack, the machine boots
+With boot checks enabled, exit code 0 of `make.sh` means: the kernel takes the pack, the machine boots
 with it, the pack ran, each job gave the same output with and without it, and
 each translated file has a package. OUT has all that a release needs, also
 the list of the source packages. Read `omitted.jsonl` for exclusions.
@@ -53,6 +53,26 @@ The size decides the memory: 50,000 guest instructions are 4.3 MB of wasm,
 gain nothing for a shell. A pack for one large program (a compiler, a
 browser) is an **offer**: the page gives its `marks`, and the pack loads when the
 guest runs one of these pages.
+
+## Check a Python pack
+
+Use the Python executable and its package records from the image under test.
+Set `PYROOT` to a directory with just that executable at its image path and
+the matching package database. This keeps boot libraries out of the pack.
+The workload starts five interpreters, then checks a dictionary calculation.
+
+```sh
+node aot/test/boot.mjs --src "$UNKERNEL" --bundle "$KERNEL" --image "$IMAGE" \
+    --variants interp --jobs aot/test/python.tsv --record python.json
+aot/make.sh --name python --use --root "$PYROOT" --kernel "$KERNEL" \
+    --image "$IMAGE" --profile python.json --words 10000 --with "$BASE_PACK" \
+    --jobs aot/test/python.tsv python-pack
+(cd python-pack && sha256sum -c SHA256SUMS)
+```
+
+Read the `new` row in `check.json` for the instructions executed by the
+Python pack alone. The combined row counts both packs. The boot check loads
+the module at startup. It does not measure when a browser accepts an offer.
 
 ## Load a pack
 

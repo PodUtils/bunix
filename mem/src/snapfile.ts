@@ -8,11 +8,9 @@
 //   2. read them back, and compare them with what the guest had
 //   3. a head that names them, in a slot that does not count, then flush
 //   4. at the next save: the file that does not count any more is emptied
-// If step 3 fails, nobody knows if the new head is there. It is then a right
-// save or none, because the frames of another try have another id. The next
-// save goes to a place where no good save is.
-// Two things that a program sees can still be gone after a power cut, so the
-// save before them must stay until they are safe:
+// If step 3 fails, nobody knows if the new head is there. It is then a right save or none, because the frames of another try have another id.
+// The next save goes to a place where no good save is.
+// Two things that a program sees can still be gone after a power cut, so the save before them must stay until they are safe:
 //   * a head that another worker wrote and did not flush. The file is flushed
 //     before anything goes over the other one.
 //   * the name of a new file. The first save counts at once, because it

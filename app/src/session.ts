@@ -14,7 +14,7 @@ import { faults, GuestOps, type Answer } from "./guest-ops.ts";
 import { loadPacks, machineOptions } from "./machine-options.ts";
 import type { MachineRecord } from "./machines.ts";
 import type { NetOrder, NetReport } from "./net-worker.ts";
-import { closing, NOT_THE_RELEASE, proofOf, restOf } from "./proof.ts";
+import { afterStart, closing, NOT_THE_RELEASE, proofOf, restOf } from "./proof.ts";
 import { RecordKeeper } from "./record.ts";
 import { Saver } from "./saver.ts";
 import type { SessionOptions, SessionState } from "./session-options.ts";
@@ -300,7 +300,7 @@ export class Session extends EventTarget {
 		this.#run++;
 		this.#close();
 		const now = this.o.host.now(), clean = x.kind === "halt";
-		if (clean) await this.#renew();
+		if (clean) await this.o.machines.dropMemory(this.record.id).catch((e) => this.#emit("log", `the saved memory stays: ${faultOf(e).detail}`)).then(() => this.#renew());
 		if (this.#gone()) return;
 		if (!clean && this.record.previous) return this.#failed({ code: "guest-fault", detail: x.reason });
 		const again = this.#again || x.code === 2;
@@ -358,7 +358,15 @@ export class Session extends EventTarget {
 	}
 
 	/** Save the machine and give its memory back. If it cannot be saved, it runs on and this rejects. */
-	sleep(): Promise<void> {
+	sleep(tries = 5): Promise<void> {
+		return this.#sleep().catch(async (e) => {
+			// Something needed Linux in this moment. The next one is as good.
+			if (faultOf(e).code !== "save-cancelled" || tries < 2) throw e;
+			await new Promise((next) => setTimeout(next, 200));
+			return this.sleep(tries - 1);
+		});
+	}
+	#sleep(): Promise<void> {
 		return this.#serial(async () => {
 			const m = this.#live();
 			if (this.state !== "running") throw new CodedError("state", this.state);
@@ -401,12 +409,10 @@ export class Session extends EventTarget {
 		}).catch(() => {});
 	}
 
-	/**
-	 * The page ends. If the last save is not as new as the guest, one is made
-	 * now, in the time that a browser gives a page for its end. If that is too
-	 * short, the next visit is a start from the disk.
-	 */
+	/** The page ends: a save is made now, in the time that a browser gives a page for its end. If that is too short, the next visit is a start from the disk. */
 	saveNow(ms: number): boolean {
+		// Its owner saves it, or it is not worth a save: nobody has to wait.
+		if (this.o.auto === false) return true;
 		return !!this.machine && ["running", "saving"].includes(this.state) && this.system.abilities.includes("save") && this.machine.saveNow(ms);
 	}
 
@@ -461,14 +467,7 @@ export class Session extends EventTarget {
 		// A save that runs now.
 		await this.#queue;
 		// A start that is on its way: what it goes on from comes only when it runs.
-		if (this.state === "starting" && !lose) await new Promise<void>((go) => {
-			const on = () => {
-				if (this.state === "starting") return;
-				this.removeEventListener("state", on);
-				go();
-			};
-			this.addEventListener("state", on);
-		});
+		if (!lose) await afterStart(this);
 		// Without a machine the guest has just ended, and there is nothing to save.
 		if (this.machine && this.state === "running") try {
 			await this.sleep();

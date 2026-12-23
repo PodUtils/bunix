@@ -58,6 +58,8 @@ const FAULTS: Fault[] = [
 	{ what: "a new worker begins while the page ends", file: "app/src/saver.ts", from: "if (m.ending) throw new CodedError(\"save-cancelled\", \"the page ends\");", to: "", test: unit("saver-input"), says: /✖ while the page ends/ },
 	{ what: "the session thinks that a machine with new input is saved", file: "app/src/saver.ts", from: "return this.#input !== this.#savedInput;", to: "return false;", test: unit("saver-input"), says: /✖ a save only covers/ },
 	{ what: "a new worker does not wait for the end of the page", file: "mem/src/machine.ts", from: "while (this.#end) await this.#end.over.promise;", to: "", test: e2e("leave"), says: /FAIL leave/ },
+	{ what: "the saved memory of a Linux that turned off stays", file: "app/src/session.ts", from: "if (clean) await this.o.machines.dropMemory(this.record.id)", to: "if (clean) await Promise.resolve()", test: unit("session"), says: /✖ a restart of the page starts again/ },
+	{ what: "a record that another tab writes now is not there", file: "app/src/machines.ts", from: "if (tries > 20 || !missing(e) &&", to: "if (missing(e)) return null; if (tries > 0 || !missing(e) &&", test: e2e("tabs"), says: /FAIL tabs.*is written now is there/ },
 ];
 
 const here = import.meta.dirname, repo = join(here, "../.."), work = need("WORK"), root = join(need("TEST_WORK"), "plant");
@@ -73,7 +75,7 @@ for (const [i, f] of FAULTS.entries()) {
 	const file = join(root, f.file), text = readFileSync(file, "utf8");
 	if (text.split(f.from).length !== 2) throw new Error(`fault ${i + 1}: the text is not once in ${f.file}`);
 	writeFileSync(file, text.replace(f.from, () => f.to));
-	const env = { ...process.env, WORK: join(root, "work"), OUT: join(root, "site") };
+	const env = { ...process.env, WORK: join(root, "work"), OUT: join(root, "site"), TEST_WORK: join(root, "test") };
 	// A unit test needs no build.
 	const alone = f.test[0]!.startsWith("unit/");
 	for (const step of alone ? [] : ["page", "tests"]) {

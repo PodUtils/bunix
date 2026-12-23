@@ -89,6 +89,11 @@ await main({
 		await c.waitView("other");
 		x.ok((await c.p.textContent("#other"))?.includes(words.elsewhere.title), "the words about the other tab");
 		x.eq(await state(a), "running", "the first tab goes on");
+		// One tab writes the record of its machine again and again, and the other one always sees the machine.
+		const writes = a.p.evaluate("(async () => { let n = 0; for (const end = Date.now() + 4000; Date.now() < end; n++) await bunix.machines.change(bunix.record, { used: Date.now() }); return n; })()") as Promise<number>;
+		const looks = await c.p.evaluate("(async () => { const seen = {}; for (const end = Date.now() + 3500; Date.now() < end;) { const k = await bunix.machines.list().then((l) => l.length, (e) => e.name + ' ' + (e.code ?? '')); seen[k] = (seen[k] ?? 0) + 1; } return seen; })()") as Record<string, number>;
+		x.note(`${await writes} writes of the record, and what the other tab saw: ${JSON.stringify(looks)}`);
+		x.eq(Object.keys(looks), ["1"], "a machine whose record is written now is there for the other tab");
 		const n = await counter(a), t0 = Date.now();
 		await c.p.click("#take");
 		const r = await c.waitRunning();
@@ -157,9 +162,9 @@ await main({
 		const here = () => t.p.evaluate("(({ chunks, total }) => [bunix.session.machine.state, chunks === total])(bunix.session.machine.stats.image)") as Promise<[string, boolean]>;
 		x.eq((await here())[1], false, "the image is not complete yet");
 		x.s.refuse = () => false;
-		await t.p.evaluate("bunix.retry()");
 		await wait(async () => (await here())[1], "all of the image arrives while the machine stands still", 40_000);
-		x.eq(await here(), ["parked", true], "the load wakes nobody");
+		// A read of Linux itself can have waited for one of these pieces. Then Linux goes on with it, and stands still again.
+		await parked();
 		await sleep(8000);
 		x.eq(await t.p.evaluate("[bunix.session.machine.state, bunix.session.machine.stats.saved]"), ["parked", true], "nothing wakes it");
 		const times: number[] = [];
@@ -293,26 +298,32 @@ await main({
 		x.note(`the user stays: Linux answers after ${Date.now() - t0} ms`);
 		x.ok(Date.now() - t0 < 4000, "Linux goes on soon when the user stays");
 		x.b.stays = false;
+		// It writes to the disk all the time. So a guest that runs for a moment after the last save makes that save useless.
+		await t.type("(while :; do date >>~/beat; sync; done) & sleep 1; echo beats");
+		await t.waitText(/\nbeats\n/);
 
-		const how: string[] = [];
-		for (const [i, [state, ms]] of ([["freezing", 0], ["freezing", 150], ["frozen", 0], ["suspended", 0], ["suspended", 1], ["starting", 0], ["starting", 150], ["running", 0]] as [string, number][]).entries()) {
+		// The next address answers slowly, and until then the page is still there: shorter and longer than the page waits for its own end.
+		x.s.options.first = (_, res, path) => path.startsWith("/gone") && !!setTimeout(() => res.writeHead(200, { "content-type": "text/html" }).end("gone"), Number(path.slice(5)));
+		const how: string[] = [], moments = ["freezing 0", "freezing 150", "frozen 0", "suspended 0", "suspended 1", "starting 0", "starting 150", "running 0"].flatMap((m) => [`${m} 0`, `${m} 1200`, `${m} 2500`]);
+		for (const [i, moment] of moments.entries()) {
+			const [state, ms, slow] = moment.split(" ");
 			await t.type(`Z=${i + 1}; echo $Z >>~/leaves; echo is ${i + 1}`);
 			await t.waitText(new RegExp(`\\nis ${i + 1}\\n`));
-			const gone = t.p.waitForEvent("framenavigated", { timeout: 60_000 });
 			await t.p.evaluate(`(() => {
 				const m = bunix.session.machine;
-				const at = (e) => { if (m.state === ${JSON.stringify(state)}) { m.removeEventListener("state", at); setTimeout(() => location.reload(), ${ms}); } };
+				const at = (e) => { if (m.state === ${JSON.stringify(state)}) { m.removeEventListener("state", at); setTimeout(() => location.assign("http://127.0.0.1:${x.s.port}/gone${slow}"), ${ms}); } };
 				m.addEventListener("state", at);
 				bunix.session.keep("renew").catch(() => {});
 			})()`);
-			await gone;
+			await wait(async () => await t.p.evaluate("document.readyState === 'complete' && location.pathname.startsWith('/gone')").catch(() => false), `the other address, ${moment}`);
+			await t.p.goto(x.s.url);
 			const r = await t.waitRunning();
-			how.push(`${state}+${ms}: ${r.how}${r.why?.code ? ` ${r.why.code}` : ""}`);
+			how.push(`${moment}: ${r.how}${r.why?.code ? ` ${r.why.code}` : ""}`);
 			await t.waitText(PROMPT);
 			await t.type(`echo now $Z $(tail -1 ~/leaves)`);
 			await t.waitText(new RegExp(`\\nnow ${r.how === "resumed" ? i + 1 : ""} ?${i + 1}\\n`), 15_000);
 		}
-		x.note(how.join(", "));
+		x.note(`${how.length} closes, not resumed: ${how.filter((h) => !h.endsWith("resumed")).join(", ") || "none"}`);
 		x.eq(how.filter((h) => !h.endsWith("resumed")), [], "a page that closes while the machine changes its worker");
 	} },
 
@@ -327,7 +338,8 @@ await main({
 		await t.waitView("off", 60_000);
 		x.eq(await t.p.textContent("#off-text"), words.off, "the words after the end");
 		await t.p.click("#on");
-		await t.waitRunning();
+		const on = await t.waitRunning();
+		x.eq([on.how, on.why?.code], ["booted", "snapshot-none"], "the saved memory went with the end of Linux");
 		x.eq(await t.must("cat /home/user/p; dmesg | grep -c 'recovery complete' || true"), "here\n0", "a clean disk after the power off");
 		await t.waitText(PROMPT);
 		await t.type("sudo reboot");

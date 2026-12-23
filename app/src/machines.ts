@@ -373,6 +373,21 @@ export class Machines {
 		}).catch((e) => bad(id, e));
 	}
 
+	/** Linux ended, and its saved memory goes: a save of its last moments would end again at the next start. The worker that just ended gives its files back some time later. */
+	dropMemory(id: MachineId): Promise<void> {
+		return this.#locked(id, async () => {
+			for (let tries = 1; ; tries++) {
+				try {
+					return await (await this.#dir(id)).removeEntry("ram", { recursive: true });
+				} catch (e) {
+					if (missing(e)) return;
+					if (tries > 100) throw e;
+					await new Promise((next) => setTimeout(next, 20));
+				}
+			}
+		});
+	}
+
 	/** The names of all content that the machines need, also those that another tab makes now. An error: nobody knows, so nothing can go. */
 	async needs(): Promise<Set<Digest>> {
 		const out = new Set<Digest>();

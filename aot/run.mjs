@@ -2,7 +2,7 @@
 // Run a static aarch64 ELF in the kwemu test harness, with or without packs.
 // UNKERNEL: directory of the unkernel sources.
 // usage: node run.mjs [--jit|--interp|--eager] [--mem64] [--pack DIR]... [--ref] [--scatter] [--chaos] [--go-on]
-//        [--lockstep SEED] [--profile OUT] HARNESS ELF [ARG...]
+//        [--lockstep SEED] [--require-pack] [--profile OUT] HARNESS ELF [ARG...]
 import { readFileSync, writeFileSync } from "node:fs";
 import { basename } from "node:path";
 import { prepare } from "./harness.mjs";
@@ -16,6 +16,7 @@ while (argv[0]?.startsWith("--")) {
   else if (a === "--mem64") opt.mem32 = false;
   else if (a === "--pack") opt.packs.push(argv.shift());
   else if (a === "--profile") opt.profile = argv.shift();
+  else if (a === "--require-pack") opt.requirePack = true;
   else if (a === "--ref") opt.ref = true;
   else if (a === "--scatter") opt.scatter = true;
   else if (a === "--chaos") opt.chaos = true;
@@ -46,6 +47,9 @@ const status = run();
 const { user, system } = process.threadCpuUsage(t0);
 for (const e of jit.stats.errors) console.error(`jit host: ${e}`);
 const { profile, ...stats } = pack.snapshot();
+if (opt.requirePack && (!opt.packs.length || stats.active !== opt.packs.length || !(stats.insns > 0))) {
+  throw new Error("Expected an active pack with retired instructions");
+}
 // A fixed slice can be too short for one translated block.
 if (opt.lockstep !== null && opt.packs.length &&
     (stats.active !== opt.packs.length || ((opt.lockstep >>> 20) === 0 && !stats.insns))) {

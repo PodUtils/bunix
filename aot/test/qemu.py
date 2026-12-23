@@ -17,6 +17,10 @@ from pathlib import Path
 from asm import Asm, elf
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from a64aot.dec import decode
+from a64aot.fn import Fn
+
 TEXT, DATA, PRINT = 0x400000, 0x440000, 0x480000
 NZ, FP, FS, PATH, SCRATCH, SIZE = 768, 776, 784, 792, 800, 1056
 SYS = (0xd51b4200, 0xd51b4400, 0xd51b4420)
@@ -116,13 +120,18 @@ def table():
                 1 << 16 | ((32 << sf) - 1) << 10, bits((2, 24), 16))
     row("fp-format", 0x1ee24000, "dn", 1 << 15)
     row("fp-move", 0x9eae0000, "dn", 1 << 16)
+    # Integer reductions accept 8B, 16B, 4H, 8H and 4S.
+    for size, wide in ((0, 0), (0, 1), (1, 0), (1, 1), (2, 1)):
+        base = 0x0e300800 | size << 22 | wide << 30
+        row("across", base, "dn", 1 << 29, bits((3, 10, 26), 12))
+        row("across", base | 27 << 12, "dn")  # ADDV has no unsigned form.
+    row("across", 0x6e300800, "dn", 1 << 23, bits((12, 15), 12))
     for name, base, regs, free, opts in (
         ("three-same", 0x0e200400, "dnm", 0x60000000, bits(range(24), 11)),
         ("three-same", 0x4e20c400, "dnm", 0x20c00000, bits(range(8), 11)),
         ("three-different", 0x0e200000, "dnm", 0x60000000, bits(range(15), 12)),
         ("two-misc", 0x0e200800, "dn", 0x60000000, bits(range(16), 12)),
         ("two-misc", 0x4ea00800, "dn", 0x20000000, bits(range(16, 32), 12)),
-        ("across", 0x0e300800, "dn", 0x60000000, bits((3, 10, 26, 27), 12)),
         ("copy", 0x0e010400, "dn", 0x401e0000, bits((0, 1, 7), 11)),
         ("copy", 0x4e011c00, "dn", 0x1e0000, [0]),
         ("copy", 0x6e010400, "dn", 0x1e7800, [0]),
@@ -315,7 +324,7 @@ def batch(args, cases, directory):
     g, pack = directory / "guest", directory / "pack"
     node = ["node", "--experimental-wasm-branch-hinting", ROOT / "run.mjs"]
     qemu = ["qemu-aarch64", "-cpu", "cortex-a57", g]
-    found, illegal = [], Counter()
+    found, illegal, matched = [], Counter(), Counter()
 
     def check(group):
         image, info = guest(group)
@@ -334,16 +343,23 @@ def batch(args, cases, directory):
         if not rc:
             results["interp"] = run(node + ["--interp", args.harness, g])
             if not args.no_pack:
-                build = run([sys.executable, ROOT / "aot.py", "--test", "-j1", "-o", pack, g])
-                results["pack"] = build if build[0] else run(node + ["--pack", pack, args.harness, g])
+                build = run([sys.executable, ROOT / "aot.py", "--abi", args.abi, "--test", "-j1", "-o", pack, g])
+                results["pack"] = build if build[0] else run(node + ["--require-pack", "--pack", pack, args.harness, g])
         def valid(result):
             code, out, _ = result
             return code == 0 and len(out) == 2 * SIZE * len(group) and not out.strip(b"ABCDEFGHIJKLMNOP")
-        if len(group) > 1 and not all(map(valid, results.values())):
+        if len(group) > 1 and rc in (-signal.SIGILL, 128 + signal.SIGILL):
+            # Only split a batch to identify unsupported encodings. Splitting
+            # other failures could hide a defect that requires both halves.
             mid = len(group) // 2
             check(group[:mid])
             check(group[mid:])
             return
+        if len(group) > 1:
+            for engine, result in results.items():
+                if not valid(result):
+                    raise RuntimeError(f"{engine} failed batch starting with {group[0]}: "
+                                       f"status={result[0]} bytes={len(result[1])} {result[2]}")
         for i, (name, w, inputs) in enumerate(info):
             frames, errors = {}, []
             for engine, result in results.items():
@@ -353,14 +369,16 @@ def batch(args, cases, directory):
                 else:
                     errors.append(f"{engine} status={result[0]} bytes={len(result[1])} {result[2]}")
             offsets = [k for k in range(SIZE) if len({v[k] for v in frames.values()}) > 1]
-            if offsets or errors:
+            if not offsets and not errors:
+                matched[decode(TEXT, w).op] += 1
+            else:
                 regs = [f"{'sp' if j == 31 else 'x'+str(j)}={v:x}" for j, v in enumerate(struct.unpack_from("<32Q", inputs))]
                 regs += [f"q{j}={int.from_bytes(inputs[256+j*16:272+j*16], 'little'):x}" for j in range(32)]
                 regs += [f"{f}={struct.unpack_from('<Q', inputs, k)[0]:x}" for f, k in zip(("nzcv","fpcr","fpsr"), (NZ,FP,FS))]
                 details = [f"{k}: " + " ".join(f"{e}={v[k]:02x}" for e, v in frames.items()) for k in offsets]
                 found.append((name, f"{w:08x} {disasm(w)} seed={group[i][2]}\n  " + "\n  ".join([" ".join(regs), *errors, *details])))
     check(cases)
-    return found, illegal
+    return found, illegal, matched
 
 
 def main():
@@ -376,23 +394,33 @@ def main():
     names = args.classes.split(",") if args.classes else list(ROWS)
     if set(names) - ROWS.keys() or args.count < 1 or args.jobs < 1 or len(set(names)) != len(names):
         p.error("check class names, count and jobs")
+    if not args.no_pack:
+        args.abi = subprocess.check_output([
+            "node", ROOT / "about.mjs", "--kernel", args.harness, "--interface",
+        ], text=True).strip()
     args.outdir.mkdir(parents=True, exist_ok=True)
     r = random.Random(args.seed)
     cases = [(n, word(r, n), r.getrandbits(64)) for n in names for _ in range(args.count)]
     def work(start):
         with tempfile.TemporaryDirectory(dir=args.outdir) as tmp:
             return batch(args, cases[start:start + 200], Path(tmp))
-    findings, illegal = defaultdict(list), Counter()
+    findings, illegal, matched = defaultdict(list), Counter(), Counter()
     with ThreadPoolExecutor(args.jobs) as pool:
-        for rows, counts in pool.map(work, range(0, len(cases), 200)):
+        for rows, counts, ops in pool.map(work, range(0, len(cases), 200)):
             illegal.update(counts)
+            matched.update(ops)
             for name, detail in rows:
                 findings[name].append(detail)
     for n in names:
         flag = " CHECK TABLE" if illegal[n] * 2 > args.count else ""
-        print(f"{n}: {illegal[n]}/{args.count} illegal{flag}")
+        different = len(findings.get(n, ()))
+        same = args.count - illegal[n] - different
+        print(f"{n}: {same} same, {different} different, {illegal[n]}/{args.count} illegal{flag}")
         for detail in findings.get(n, ()):
             print(detail)
+    handlers = {method[3:] for method in dir(Fn) if method.startswith("op_")}
+    print("Decoder operations in matching test words:", dict(sorted(matched.items())))
+    print("Decoder operations absent from matching test words:", ", ".join(sorted(handlers - matched.keys())) or "none")
     return bool(findings or any(v * 2 > args.count for v in illegal.values()))
 
 

@@ -54,9 +54,10 @@ guest runs one of these pages.
 ## Load a pack
 
 ```js
-const pack = WebAssembly.compileStreaming(fetch(url)); // type application/wasm, for V8's code cache
-const vm = await createKernel({ ... });
-pack.then((m) => vm.addPacks([m]), () => {});
+const vm = await createKernel(options);
+WebAssembly.compileStreaming(fetch(url))
+  .then((pack) => vm.addPacks([pack]))
+  .catch((error) => options.log?.(String(error)));
 ```
 
 `stats().packs` has `active`, `insns` and `errors`. A pack for another kernel is
@@ -102,9 +103,14 @@ build with `-Dkwemu-pack` and `test/harness.patch`.
 | `test/fuzz.py -j 4 --runs 3 HARNESS DIR 1 100` | Random programs in lockstep: slices of any length, interrupts, pages that move, vanish or change, packs that a random profile cut |
 | `test/cases.py HARNESS DIR` | Small programs for faults of the past |
 | `test/points.sh` | Stops and interrupts at each point of a program |
-| `test/qemu.py HARNESS DIR` | Single words against qemu, the interpreter and a pack |
+| `test/qemu.py HARNESS DIR` | Single words against QEMU, the interpreter and a pack built for the harness ABI |
 | `node test/abi.mjs` | Packs that do not fit, that come late, two packs |
 | `test/decode.py` | The decoder against LLVM's disassembler |
+
+The QEMU check requires retired pack instructions in each batch. It reports
+matching cases, differences and illegal words for each instruction class.
+It lists decoder operations in the matching test words and those absent
+from that sample. A batch can run some words through emulator helpers.
 
 ## Licence
 

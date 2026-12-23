@@ -121,12 +121,19 @@ def cold(ins, to, n, slow):
     return False
 
 
+class NeedsStack(ValueError):
+    """LLVM made code that needs memory for a stack, which a pack has not.
+    args[0]: the indexes, later the names, of these functions."""
+
+
 def function(body, slow):
     r = Reader(body)
     for _ in range(r.u()):
         r.u()
         r.u()
     ins = decode(body, r.p, len(body))
+    if any(op == 0x24 for op, _, _ in ins):         # global.set: only the stack pointer
+        return None
     to = targets(ins)
     out = []
     for n, (op, at, _) in enumerate(ins):
@@ -140,11 +147,15 @@ def function(body, slow):
 def section(code, first, slow):
     """The custom section for the code section `code`; `first`: index of its
     first function; `slow`: indexes of the slow helpers."""
-    r, funcs = Reader(code), []
+    r, funcs, bad = Reader(code), [], []
     for n in range(r.u()):
         h = function(r.bytes(r.u()), slow)
-        if h:
+        if h is None:
+            bad.append(first + n)
+        elif h:
             funcs.append(uleb(first + n) + uleb(len(h)) + b"".join(uleb(at) + b"\1" + bytes((v,)) for at, v in h))
+    if bad:
+        raise NeedsStack(bad)
     name = b"metadata.code.branch_hint"
     s = uleb(len(name)) + name + uleb(len(funcs)) + b"".join(funcs)
     return b"\0" + uleb(len(s)) + s

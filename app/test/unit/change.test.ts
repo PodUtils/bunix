@@ -20,19 +20,19 @@ test("a change removes first what needs another one, and adds what is needed fir
 
 function world(o: { change?: Change; has?: string[]; bad?: string; packages?: string[] } = {}) {
 	const did: string[] = [], writes: Partial<MachineRecord>[] = [], stop = new AbortController();
-	const machine = { sync: async () => true } as Machine;
+	const machine = { sync: async () => true };
 	let record = {
 		features: o.has ?? [], change: o.change,
 		recipe: { format: 1, system: "debian", settings: PLAIN, features: [], packages: o.packages ?? [] },
 	} as unknown as MachineRecord;
 	const system = { agent: { path: "/g", version: 2, limits: { install: 10, remove: 10, try: 10 } }, features: all } as unknown as System;
 	const w = {
-		did, writes, stop, get record() { return record; },
+		did, writes, stop, machine, get record() { return record; },
 		beforeWrite: (_x: Partial<MachineRecord>) => {},
 		beforeGuest: (_op: string) => {},
 		answer: (_code: string, _id: string | null): "again" | "skip" => "skip",
 		go: (change: Change) => runChange({
-			system, record: () => record, machine: () => machine, stop: stop.signal, pause: async () => {},
+			system, record: () => record, machine: () => machine as Machine, stop: stop.signal, pause: async () => {},
 			set: async (x: Partial<MachineRecord>) => {
 				w.beforeWrite(x);
 				writes.push(structuredClone(x));
@@ -101,6 +101,15 @@ test("a tab that has lost the machine cannot begin a program change", async () =
 	assert.deepEqual(w.did, []);
 });
 
+test("handover during the guest flush leaves the plan with the next owner", async () => {
+	const w = world(), plan = { add: ["code"], remove: [] };
+	w.machine.sync = async () => { w.stop.abort(new Error("the machine moved")); return true; };
+	await assert.rejects(w.go(plan), /the machine moved/);
+	assert.deepEqual(w.did, ["install gcc git"]);
+	assert.deepEqual(w.writes, [{ change: plan }]);
+	assert.deepEqual(w.record.features, []);
+});
+
 test("a full drive retries the record write without repeating the guest operation", async () => {
 	const w = world(), questions: unknown[] = [];
 	let full = true;
@@ -133,7 +142,7 @@ test("a kill during a program test resumes the test with the installed program",
 
 test("removing a program keeps packages chosen separately in the setup file", async () => {
 	const w = world({ has: ["python"], packages: ["git"] });
-	await w.go({ add: ["code"].slice(0, 0), remove: ["python"] });
+	await w.go({ add: [], remove: ["python"] });
 	assert.deepEqual(w.did, ["remove python3"]);
 	assert.deepEqual(w.record.features, []);
 });

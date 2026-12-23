@@ -11,7 +11,7 @@ function visit() {
 	const reg = { installing: installing as typeof installing | null, waiting: null as { postMessage(data: unknown): void } | null, active: null as object | null };
 	const serviceWorker = Object.assign(new EventTarget(), {
 		controller: null as object | null,
-		register: async () => reg,
+		register: async (_url: string) => reg,
 		ready: new Promise<unknown>(() => {}),
 	});
 	const storage = new Map<string, string>(), page = { reloads: 0 };
@@ -98,6 +98,18 @@ test("an isolated page controlled by the parent site acquires its own worker", a
 	serviceWorker.controller = reg.active;
 	assert.equal(await updatePage("build"), false);
 	assert.equal(page.reloads, 1);
+});
+
+test("a nested launcher registers the worker for the site that supplied its entry script", async () => {
+	const { serviceWorker, reg, page } = visit();
+	location.href = "https://site.example/bunix/w/" + "a".repeat(32) + "/editor/";
+	let registered = "";
+	serviceWorker.register = async (url) => { registered = url; return reg; };
+	Object.assign(globalThis, { crossOriginIsolated: true });
+	serviceWorker.controller = reg.active = { state: "activated", scriptURL: workerURL };
+	assert.equal(await updatePage("bbbbbbbbbbbb", "https://site.example/bunix/p/bbbbbbbbbbbb/app.js"), false);
+	assert.equal(registered, workerURL);
+	assert.equal(page.reloads, 0);
 });
 
 test("an install still pending at eight seconds cannot reload a page that went on", async (t) => {

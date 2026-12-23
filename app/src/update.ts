@@ -52,7 +52,9 @@ export async function updatePage(build: string, script = import.meta.url): Promi
 	try { sessionStorage.removeItem(OTHER); } catch {}
 	if (!("serviceWorker" in navigator) || !isSecureContext) return false;
 	try {
-		const sw = navigator.serviceWorker, worker = new URL("sw.js", location.href).href;
+		const sw = navigator.serviceWorker;
+		// Launcher documents can be several directories below the site.
+		const worker = own ? new URL("../../sw.js", script).href : new URL("sw.js", location.href).href;
 		const reg = sw.register(worker, { updateViaCache: "none" });
 		void reg.catch(() => {});
 		// A parent site's worker can control the first visit to this directory.

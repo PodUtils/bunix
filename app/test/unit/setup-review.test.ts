@@ -8,6 +8,9 @@ import { setImmediate as nextTurn } from "node:timers/promises";
 import { Runner, stopped } from "../../src/setup/run.ts";
 import { newSetup } from "../../src/setup/state.ts";
 import { loadParts } from "../../src/setup/load.ts";
+import { SetupWork } from "../../src/setup/work.ts";
+import { parseSetupFile } from "../../src/setup/setup-file.ts";
+import { PLAIN } from "../../src/setup/recipe.ts";
 
 function record(state, features = []) {
   return {
@@ -138,4 +141,35 @@ test("a passing replay clears the prior failure for that program", async () => {
 	assert.equal(checks, 1);
 	assert.equal(runner.record.state, "ready");
 	assert.deepEqual(runner.record.failed ?? [], []);
+});
+
+test("a setup file cannot request apt's removal spelling as a package to install", () => {
+	const release = { system: "debian", systems: { debian: { agent: { limits: { install: 60 } } } } };
+	assert.throws(() => parseSetupFile('{"bunix":1,"packages":["editor-"]}', release, PLAIN, 8), /\$\.packages\[0\]/);
+});
+
+test("the guest disk must flush before the host records a completed command", async () => {
+	const initial = record("commands");
+	initial.recipe.commands = ["date"];
+	const machine = new EventTarget(), events = [];
+	machine.ask = async () => { events.push("command"); return { code: 0, silent: false }; };
+	machine.sync = async () => { events.push("sync"); return events.filter(x => x === "sync").length > 1; };
+	const session = {
+		machine, record: { system: "debian", setup: initial },
+		async set(next) {
+			if (next.setup?.nextCommand === 1 && !this.record.setup?.nextCommand) events.push("record");
+			this.record = { ...this.record, ...next };
+		},
+	};
+	const work = new SetupWork({
+		release: { systems: { debian: { agent: { limits: {} } } } },
+		record: session.record, kept() {}, line() {},
+	});
+	work.session = session;
+	const f = fixture(initial, {
+		command: line => work.command(line),
+		keep: next => work.keep(next),
+	});
+	await f.runner.run();
+	assert.deepEqual(events, ["command", "sync", "sync", "record"]);
 });

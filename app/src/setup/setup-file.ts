@@ -50,9 +50,9 @@ function list(value: unknown, path: string, check: (s: string) => boolean, reaso
 	return value.map((v: unknown, i: number) => typeof v === "string" && check(v) ? v : bad(`${path}[${i}]`, reason));
 }
 
-/** Ordinary package names, including architecture-qualified names. */
+/** A trailing minus asks apt to remove a package. The guest refuses it too. */
 export function packageName(s: string): boolean {
-	return /^[a-zA-Z0-9][a-zA-Z0-9@+._-]*(?::[a-z0-9][a-z0-9-]*)?$/.test(s);
+	return !s.endsWith("-") && /^[a-zA-Z0-9][a-zA-Z0-9@+._-]*(?::[a-z0-9][a-z0-9-]*)?$/.test(s);
 }
 
 /** These characters can change the visible order of a line or conceal part of it. */

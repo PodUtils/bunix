@@ -19,10 +19,13 @@ const count = (c, n) => Math.round(n * c.work);
 
 /** Cold code: the first run in a new boot, then later runs. */
 async function python(c) {
-	const cmd = `python3 -c 'import json, ssl, asyncio; print(json.dumps([ssl.OPENSSL_VERSION, asyncio.run(asyncio.sleep(0, 42))]))'`;
-	await c.timed("python-first", cmd);
+	const cmd = `python3 -c 'import json, ssl, asyncio; print(json.dumps([ssl.OPENSSL_VERSION[:9], asyncio.run(asyncio.sleep(0, 42))]))'`;
+	// The answer is known, so no native output is necessary. Two images can have
+	// different builds of OpenSSL 3, and that is not a fault.
+	const known = { self: true, check: (s) => s === '["OpenSSL 3", 42]\n' };
+	await c.timed("python-first", cmd, known);
 	await c.exec(cmd);
-	await c.timed("python-later", cmd);
+	await c.timed("python-later", cmd, known);
 }
 
 /** The cost of one operation. The start cost of the program is subtracted. */

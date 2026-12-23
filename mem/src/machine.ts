@@ -359,6 +359,11 @@ export class Machine extends EventTarget {
 		return Atomics.load(done, 0) === 1;
 	}
 
+	/** The page ends now: saveNow() was called, and goOn() was not. */
+	get ending(): boolean {
+		return this.#end !== null;
+	}
+
 	/** The page did not end after all. */
 	goOn(): void {
 		const end = this.#end;

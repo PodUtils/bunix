@@ -99,6 +99,9 @@ export const names = (r: Release | null): Digest[] => Object.entries(r?.parts ??
 
 const missing = (e: unknown) => (e as Error)?.name === "NotFoundError";
 
+/** The user can open it: it is ready, or its setup can go on. The others are cut work. */
+export const opens = (r: MachineRecord): boolean => r.state === "ready" || r.state === "making" && !!r.setup;
+
 export class Machines {
 	/** Called for each machine that goes away, before its files do. */
 	onRemove: (id: MachineId) => Promise<void> = async () => {};
@@ -175,7 +178,7 @@ export class Machines {
 	enter(id: MachineId): Promise<MachineRecord | null> {
 		return this.#locked(id, async () => {
 			const r = await this.get(id);
-			return r?.state === "ready" || r?.state === "making" && r.setup ? r : null;
+			return r && opens(r) ? r : null;
 		});
 	}
 
@@ -226,13 +229,16 @@ export class Machines {
 		return out.sort((a, b) => b.used - a.used);
 	}
 
-	/** The machines that are ready. */
-	async list(bad: (id: MachineId, e: unknown) => void = () => {}): Promise<MachineRecord[]> {
-		return (await this.#all(bad)).filter((r) => r.state === "ready");
+	/** The machines that are ready, and those whose setup can go on, from one look: a setup that ends meanwhile is in one of them. */
+	async both(bad: (id: MachineId, e: unknown) => void = () => {}): Promise<{ ready: MachineRecord[]; cut: MachineRecord[] }> {
+		const all = await this.#all(bad);
+		return { ready: all.filter((r) => r.state === "ready"), cut: all.filter((r) => r.state !== "ready" && opens(r)) };
 	}
-	/** The machines whose setup can go on. */
+	async list(bad?: (id: MachineId, e: unknown) => void): Promise<MachineRecord[]> {
+		return (await this.both(bad)).ready;
+	}
 	async unfinished(): Promise<MachineRecord[]> {
-		return (await this.#all(() => {})).filter((r) => r.state === "making" && r.setup);
+		return (await this.both()).cut;
 	}
 
 	/** A new machine, which is there for the user only after made(). */

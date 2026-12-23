@@ -4,6 +4,7 @@
 // start without internet, and a spare place helps at once.
 //   node app/test/load.ts [CASE...]     `newer` also needs the variables of build.sh
 
+import { words } from "../src/words.ts";
 import { rmSync } from "node:fs";
 import { otherKernel, readSite, Switch } from "./builds.ts";
 import { main, type Bench } from "./case.ts";
@@ -68,7 +69,7 @@ async function complete(x: Bench): Promise<void> {
 	await t.waitRunning();
 	await wait(async () => await offline(t) === "ready", "the rest arrives", 90_000);
 	x.eq(await line(t), "", "the state line goes");
-	x.match(await about(t), /It also starts without internet/);
+	x.ok((await about(t)).includes(words.offlineReady), "the page says that it starts without internet");
 	await x.b.close();
 	x.s.down = true;
 	await x.browser();
@@ -137,7 +138,7 @@ await main({
 		await wait(async () => /The site does not send the rest now/.test(await line(t)), "all others load");
 		const [have, all] = await chunks(t);
 		x.ok(have! >= all! - 4, `${have} of ${all} chunks`);
-		await wait(async () => /The site sends nothing now/.test(await t.p.textContent("body") ?? ""), "the sentence", 40_000);
+		await wait(async () => (await t.p.textContent("body") ?? "").includes(words.silent), "the sentence", 40_000);
 		await sleep(15_000);
 		x.eq(await t.view(), "machine", "it still waits");
 		x.s.refuse = () => false;
@@ -212,7 +213,7 @@ await main({
 		await sleep(15_000);
 		x.eq(await hidden(), true, "no sentence before 20 s");
 		await wait(async () => !(await hidden()), "the sentence", 15_000);
-		x.match(await t.p.textContent("#step-silent"), /The site sends nothing now.*Try again/s);
+		x.eq(await t.p.evaluate("['step-silent-text', 'step-again'].map((i) => document.getElementById(i).textContent)"), [words.silent, words.tryAgain], "the sentence and the button");
 		x.note(`the sentence after ${Date.now() - t0} ms`);
 		// The current request stays silent. Only a new request can finish.
 		const before = x.s.asked.filter((path) => path === kernel).length;

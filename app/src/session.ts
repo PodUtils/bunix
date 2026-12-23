@@ -14,7 +14,7 @@ import { faults, GuestOps, type Answer } from "./guest-ops.ts";
 import { loadPacks, machineOptions } from "./machine-options.ts";
 import type { MachineRecord } from "./machines.ts";
 import type { NetOrder, NetReport } from "./net-worker.ts";
-import { proofOf, restOf } from "./proof.ts";
+import { afterStart, proofOf, restOf } from "./proof.ts";
 import { RecordKeeper } from "./record.ts";
 import { Saver } from "./saver.ts";
 import type { SessionOptions, SessionState } from "./session-options.ts";
@@ -365,7 +365,15 @@ export class Session extends EventTarget {
 	}
 
 	/** Save the machine and give its memory back. If it cannot be saved, it runs on and this rejects. */
-	sleep(): Promise<void> {
+	sleep(tries = 5): Promise<void> {
+		return this.#sleep().catch(async (e) => {
+			// Something needed Linux in this moment. The next one is as good.
+			if (faultOf(e).code !== "save-cancelled" || tries < 2) throw e;
+			await new Promise((next) => setTimeout(next, 200));
+			return this.sleep(tries - 1);
+		});
+	}
+	#sleep(): Promise<void> {
 		return this.#serial(async () => {
 			const m = this.#live();
 			if (this.state !== "running") throw new CodedError("state", this.state);
@@ -464,14 +472,7 @@ export class Session extends EventTarget {
 		// A save that runs now.
 		await this.#queue;
 		// A start that is on its way: what it goes on from comes only when it runs.
-		if (this.state === "starting" && !lose) await new Promise<void>((go) => {
-			const on = () => {
-				if (this.state === "starting") return;
-				this.removeEventListener("state", on);
-				go();
-			};
-			this.addEventListener("state", on);
-		});
+		if (!lose) await afterStart(this);
 		// Without a machine the guest has just ended, and there is nothing to save.
 		if (this.machine && this.state === "running") try {
 			await this.sleep();

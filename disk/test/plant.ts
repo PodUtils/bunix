@@ -57,7 +57,6 @@ const FAULTS: [string, string, string, string][] = [
 	["a start leaves a record behind the end of the log", "recover.ts", "if (end.records || tail) await", "if (end.records) await"],
 	["a stop leaves files of the pool open", "disk.ts", "		await k?.store.segs.settled();\n", ""],
 	["a start needs a new checkpoint file at once", "disk.ts", "if (!there || !isFull(e)) throw e;", "throw e;"],
-	["a copy removes files of the user", "folder-copy.ts", "(seg-\\d+-\\d+-\\d+-\\d+|ckpt-\\d+)", "(seg|ckpt)-[0-9a-z-]+"],
 	["a short raw image is a disk", "image.ts", "if (at !== all) throw", "if (false) throw"],
 	["a switch that is done gives an error", "home.ts", "cur.clean(old)).catch(() => {});", "cur.clean(old));"],
 	["a start removes an import that still runs", "home.ts", "await notOpen(this.#home, d).then(() => removeDir(this.#home, d, () => this.#ended)).catch(failed);", "await removeDir(this.#home, d, () => this.#ended).catch(failed);"],

@@ -6,80 +6,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { SegDevice } from "../src/device.ts";
-import { SegDisk, type DiskOptions } from "../src/disk.ts";
-import { exportDisk, importDisk } from "../src/image.ts";
+import { SegDisk } from "../src/disk.ts";
+import { importDisk } from "../src/image.ts";
 import type { DiskEvent } from "../src/keeper.ts";
 import { LayerDisk } from "../src/layer.ts";
-import type { Source } from "../src/moment.ts";
-import { IndexWriter, PackFile, type Bytes } from "../src/pack-file.ts";
 import { BLOCK, changesIn, dataOf } from "./history.ts";
+import { K, BLOCKS, SIZE, SEGMENT, REF, SEEDS, OPTS, MemoryFile, save, makeBase, openLayer, all, same } from "./layer-tools.ts";
 import { ModelDir, PowerCut } from "./model.ts";
 import { random } from "./random.ts";
-
-const K = 1024, BLOCKS = 1024, SIZE = BLOCKS * BLOCK, SEGMENT = 192 * K, REF = { machine: "layered" };
-/** More of them: SEEDS=1000 node --test ... */
-const SEEDS = Number(process.env.SEEDS ?? 24);
-const OPTS: DiskOptions = { batch: 4, waitMs: 0, maxOpen: 6, ckptBytes: 96 * K };
-
-interface Saved {
-	pack: Uint8Array;
-	index: Uint8Array;
-}
-
-/** A file in memory. `away`: each read fails, as with a drive that is unplugged. */
-class MemoryFile {
-	saved: Saved;
-	away = false;
-	reads = 0;
-	constructor(s: Saved) {
-		this.saved = s;
-	}
-	#bytes(b: Uint8Array): Bytes {
-		return { size: b.length, read: async (at, n) => {
-			await new Promise((r) => setImmediate(r));
-			this.reads++;
-			if (this.away || b !== this.saved.pack && b !== this.saved.index) throw Object.assign(new Error("the file is gone or changed"), { name: "NotReadableError" });
-			return b.slice(at, at + n);
-		} };
-	}
-	open(): Promise<PackFile> {
-		return PackFile.open(this.#bytes(this.saved.pack), this.#bytes(this.saved.index));
-	}
-}
-
-async function save(d: SegDisk | Source, onPiece?: () => Promise<void>): Promise<Saved> {
-	const index = new IndexWriter(), parts: Uint8Array[] = [];
-	for await (const p of exportDisk(d, { onRecord: index.add }) as unknown as AsyncIterable<Uint8Array>) {
-		parts.push(p);
-		await onPiece?.();
-	}
-	return { pack: new Uint8Array(Buffer.concat(parts)), index: index.bytes() };
-}
-
-/** A disk with content, as a file; and that content. */
-async function makeBase(r: () => number): Promise<{ file: MemoryFile; flat: Uint8Array }> {
-	const dir = new ModelDir(), d = await SegDisk.open(dir.mount(), { ...OPTS, create: true }), flat = new Uint8Array(SIZE);
-	await d.format({ size: SIZE, segment: SEGMENT, identity: "the image" });
-	for (let i = 0; i < 40; i++) {
-		const n = 1 + Math.floor(r() * 40), first = Math.floor(r() * (BLOCKS - n)), data = dataOf(1000 + i, first, n);
-		await d.write(first * BLOCK, [data]);
-		flat.set(data, first * BLOCK);
-	}
-	return { file: new MemoryFile(await save(d)), flat };
-}
-
-const openLayer = async (dir: ModelDir, file: MemoryFile, o: { create?: boolean; size?: number; onLost?: () => void } = {}) =>
-	(await LayerDisk.open(dir.home(), { ...REF, create: o.create ?? false, size: o.size ?? 0, segment: SEGMENT }, await file.open(), { ...OPTS, onLost: o.onLost })).disk;
-
-async function all(d: LayerDisk | SegDisk): Promise<Uint8Array> {
-	const b = new Uint8Array(d.size);
-	await d.read(0, [b]);
-	return b;
-}
-
-const same = (a: Uint8Array, b: Uint8Array, what: string) => {
-	for (let at = 0; at < b.length; at += BLOCK) assert.ok(!Buffer.compare(a.subarray(at, at + BLOCK), b.subarray(at, at + BLOCK)), `${what}: block ${at / BLOCK}`);
-};
 
 test("reads, writes, discards of each size over a base", async () => {
 	for (let seed = 1; seed <= SEEDS / 4; seed++) {
@@ -181,7 +115,7 @@ test("a file that is away: the requests wait, and go on with the same file only"
 	assert.throws(() => d.attach(wrong), { name: "OtherBaseError" });
 	assert.equal(done, 0);
 	file.away = false;
-	d.attach(await file.open());
+	await d.attach(await file.open());
 	for (const [i, x] of (await Promise.all(reads)).entries()) same(x, flat.slice(i * SIZE / 4, (i + 1) * SIZE / 4), "after the wait");
 	same(await all(d), flat, "all");
 	await assert.rejects(openLayer(dir, other), { name: "DiskInUseError" });
@@ -257,6 +191,108 @@ test("a save over the file while the guest writes, with a crash at any call", as
 	assert.ok(done > SEEDS / 2 && crashed > SEEDS / 2, `${done} saves, ${crashed} crashes`);
 });
 
+/** Save a layer over its file. `fail`: the file is replaced, and then something goes wrong. */
+const replace = (d: LayerDisk, file: MemoryFile, o: { fail?: boolean; before?: () => Promise<void> } = {}) => d.replaceBase(async (s) => {
+	const next = await save(s), id = (await new MemoryFile(next).open()).id;
+	return { id, place: async () => {
+		await o.before?.();
+		file.saved = next;
+		if (o.fail) throw Object.assign(new Error("the drive is away"), { name: "NotFoundError" });
+		return file.open();
+	} };
+});
+
+test("parts of one block, written at the same time", async () => {
+	for (let seed = 1; seed <= SEEDS; seed++) {
+		const r = random(seed), { file, flat } = await makeBase(r), dir = new ModelDir(), d = await openLayer(dir, file, { create: true });
+		await Promise.all(Array.from({ length: 40 }, async (_, i) => {
+			// Each writes its own sectors. Some writes cover whole blocks of others that came before.
+			const at = 512 * i, b = new Uint8Array(512).fill(i + 1);
+			flat.set(b, at);
+			await d.write(at, [b]);
+		}));
+		same(await all(d), flat, "sectors");
+		const big = new Uint8Array(4 * BLOCK).fill(200), small = new Uint8Array(100).fill(7);
+		await Promise.all([d.write(BLOCK + 50, [small]), d.write(BLOCK, [big]), d.write(2 * BLOCK + 9, [small]), d.writeZeroes(3 * BLOCK, BLOCK), d.write(3 * BLOCK + 1, [small])]);
+		flat.set(big, BLOCK);
+		flat.set(small, 2 * BLOCK + 9);
+		flat.fill(0, 3 * BLOCK, 4 * BLOCK);
+		flat.set(small, 3 * BLOCK + 1);
+		same(await all(d), flat, "in the order of the calls");
+	}
+});
+
+test("the file is replaced, and then the drive is away: both files stay right until one is there again", async () => {
+	for (const kill of [false, true]) {
+		const { file, flat } = await makeBase(random(21)), dir = new ModelDir(), hole = flat.findIndex((_, i) => i % BLOCK === 0 && flat.subarray(i, i + BLOCK).every((x) => !x)) / BLOCK;
+		let lost = 0, d = await openLayer(dir, file, { create: true, onLost: () => { lost++; } });
+		// The old file has nothing here, and the new one has data.
+		await d.write(hole * BLOCK, [dataOf(5, hole, 1)]);
+		await assert.rejects(replace(d, file, { fail: true }), { name: "NotFoundError" });
+		// Nobody knows which file is there. The next read of the old one finds that it is gone.
+		assert.ok(lost <= 1);
+		await d.discard(hole * BLOCK, BLOCK);
+		await d.flush();
+		if (kill) {
+			dir.powerCut(random(3));
+			d = await openLayer(dir, file);
+		} else await d.attach(await file.open());
+		same(await all(d), flat, kill ? "after a crash" : "after attach()");
+		await replace(d, file);
+		same(await all(d), flat, "after another save");
+	}
+});
+
+test("during a save: another save, an export, and the old file", async () => {
+	const { file, flat } = await makeBase(random(22)), old = new MemoryFile(file.saved), dir = new ModelDir(), d = await openLayer(dir, file, { create: true }), data = dataOf(6, 0, 16);
+	await d.write(0, [data]);
+	flat.set(data);
+	const first = replace(d, file, { before: async () => {
+		const x = await old.open();
+		// Until the step that replaces the file, it is the right one.
+		if (x.id !== d.base.id) assert.throws(() => d.attach(x), { name: "OtherBaseError" });
+		await assert.rejects(replace(d, file), /a save is on its way/);
+	} });
+	await first;
+	same(await all(d), flat, "after the save");
+	// An export that began before a save gives its own moment, also after the file was replaced.
+	const m = await d.moment(), then = flat.slice(), more = dataOf(7, 8, 16);
+	await d.write(8 * BLOCK, [more]);
+	flat.set(more, 8 * BLOCK);
+	await replace(d, file);
+	const copy = await openLayer(new ModelDir(), new MemoryFile(await save({ moment: async () => m })), { create: true });
+	same(await all(copy), then, "the export");
+	same(await all(d), flat, "the disk");
+	await d.stop();
+	dir.kill();
+	same(await all(await openLayer(dir, file)), flat, "after a start");
+});
+
+test("a read that waits while a save gives the space back", async () => {
+	const { file, flat } = await makeBase(random(23)), dir = new ModelDir(), d = await openLayer(dir, file, { create: true });
+	for (let b = 0; b < 640; b += 16) await d.write(b * BLOCK, [dataOf(8, b, 16)]);
+	for (let b = 0; b < 640; b += 16) flat.set(dataOf(8, b, 16), b * BLOCK);
+	const { segs } = d.top.store, hold = segs.hold.bind(segs);
+	let go = () => {};
+	const gate = new Promise<void>((f) => { go = f; });
+	// The segment of the first blocks is not open, and its open takes long.
+	segs.hold = async (s) => { const f = hold(s); await gate; return f; };
+	const got = new Uint8Array(16 * BLOCK), read = d.read(0, [got]);
+	assert.ok(read, "the read waits");
+	segs.hold = hold;
+	const done = replace(d, file);
+	for (let i = 0; i < 400; i++) await new Promise((f) => setImmediate(f));
+	go();
+	await Promise.all([read, done]);
+	same(got, flat.slice(0, 16 * BLOCK), "the read");
+	same(await all(d), flat, "all");
+});
+
+test("requests behind the end of the disk", async () => {
+	const { file } = await makeBase(random(24)), d = await openLayer(new ModelDir(), file, { create: true }), b = new Uint8Array(BLOCK);
+	for (const f of [() => d.read(SIZE - 1, [b]), () => d.write(SIZE, [b]), () => d.discard(SIZE - BLOCK, 2 * BLOCK), () => d.writeZeroes(-1, 1)]) await assert.rejects(async () => f(), { name: "RangeError" });
+});
+
 test("after a save over the file, the browser has only the later changes", async () => {
 	const { file } = await makeBase(random(3)), dir = new ModelDir(), d = await openLayer(dir, file, { create: true });
 	for (let b = 0; b < 800; b += 16) await d.write(b * BLOCK, [dataOf(9, b, 16)]);
@@ -278,7 +314,11 @@ test("a damaged file is refused, or gives an error; it never gives wrong data", 
 		file.saved = { ...good, [hit]: k < 0.2 ? bytes.slice(0, Math.floor(r() * bytes.length)) : bytes };
 		if (k >= 0.2) file.saved[hit]![Math.floor(r() * bytes.length)]! ^= 1 << Math.floor(r() * 8);
 		try {
-			const d = await openLayer(new ModelDir(), file, { create: true });
+			// Linux waits, and the user goes on without the damaged part.
+			const d: LayerDisk = await openLayer(new ModelDir(), file, { create: true, onLost: (e) => {
+				assert.equal(e.name, "CorruptDiskError");
+				d.goOn();
+			} });
 			try {
 				same(await all(d), flat, `damage ${i}`);
 			} catch (e) {
@@ -291,6 +331,24 @@ test("a damaged file is refused, or gives an error; it never gives wrong data", 
 		}
 	}
 	assert.ok(refused > 100 && failed > 50, `${refused} refused, ${failed} failed`);
+});
+
+test("a damaged part: the reads wait, and go on when a good file is there", async () => {
+	const { file, flat } = await makeBase(random(18)), good = file.saved, bad = good.pack.slice();
+	bad.fill(0xff, bad.length >> 1, (bad.length >> 1) + 500);
+	file.saved = { ...good, pack: bad };
+	const lost: string[] = [], d = await openLayer(new ModelDir(), file, { create: true, onLost: (e) => { lost.push(e.name); } });
+	let done = false;
+	const read = all(d).then((x) => { done = true; return x; });
+	for (let i = 0; i < 300; i++) await new Promise((f) => setImmediate(f));
+	assert.deepEqual([done, d.lost, lost], [false, true, ["CorruptDiskError"]]);
+	// The same damaged file again changes nothing.
+	await d.attach(await file.open());
+	for (let i = 0; i < 300; i++) await new Promise((f) => setImmediate(f));
+	assert.deepEqual([done, lost.length], [false, 2]);
+	file.saved = good;
+	await d.attach(await file.open());
+	same(await read, flat, "with the good file");
 });
 
 test("a larger size for the guest, and the identity of a saved machine", async () => {

@@ -5,6 +5,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setImmediate as immediate } from "node:timers/promises";
+import { ControlServer, DiskControl } from "../src/control.ts";
+import { SegDevice } from "../src/device.ts";
 import { SegDisk } from "../src/disk.ts";
 import { Flusher } from "../src/flusher.ts";
 import { updateCopy, type UserDir } from "../src/folder-copy.ts";
@@ -297,4 +299,30 @@ test("an indexed export of an all-zero disk opens", async () => {
 		assert.equal(file.head.size, size);
 		assert.equal(file.next(0), -1);
 	} finally { disk.close(); }
+});
+
+test("the page hears the state of the disk from a new worker, and its questions end with the old one", async () => {
+	const page = new DiskControl(ref), heard: unknown[] = [], device = new SegDevice((await machine()).disk), old = new ControlServer(ref);
+	const next = () => new Promise<void>((r) => { page.onReport = (x) => { heard.push(x); r(); }; });
+	try {
+		let wait = next();
+		old.attach(device);
+		await wait;
+		wait = next();
+		old.onEvent({ type: "space", state: "stalled" });
+		await wait;
+		assert.equal((await page.info()).space, "stalled");
+		old.close();
+		// Nobody answers this one: the server closed before it came. The next close of a server ends it.
+		const lost = assert.rejects(page.info(), /closed/), fresh = new ControlServer(ref);
+		wait = next();
+		fresh.attach(device);
+		await wait;
+		assert.deepEqual(heard, ["ok", "stalled", "ok"].map((state) => ({ type: "space", state })));
+		fresh.close();
+		await lost;
+	} finally {
+		page.close();
+		await device.stop();
+	}
 });

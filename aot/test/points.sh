@@ -9,12 +9,13 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 harness=$1 dir=$2 seed=$3 n=$4
 mkdir -p "$dir"
 python3 "$here/test/gen.py" "$seed" "$dir/guest"
-python3 "$here/aot.py" --test -j2 -o "$dir/pack" "$dir/guest" | tail -1
+python3 "$here/aot.py" --test -j2 -o "$dir/pack" "$dir/guest"
 bad=0 k=1
 while [ "$k" -le "$n" ]; do
   for s in $((1048576 + k)) $((2097152 + k)); do
     timeout 100 node --experimental-wasm-branch-hinting "$here/run.mjs" --pack "$dir/pack" --scatter --chaos --lockstep $s \
-      "$harness" "$dir/guest" > "$dir/log" 2>&1 || { bad=$((bad + 1)); echo "seed $s: exit $?"; grep lockstep "$dir/log" | head -4; }
+      "$harness" "$dir/guest" > "$dir/log" 2>&1 || echo "exit $?" >> "$dir/log"
+    grep -q ' instructions, identical' "$dir/log" || { bad=$((bad + 1)); echo "seed $s:"; tail -8 "$dir/log"; }
   done
   k=$((k + 1))
 done

@@ -180,7 +180,7 @@ def main():
                 raise RuntimeError(r.stdout[-2000:])
             for seed in ("1", "2", "3"):
                 r = sh("timeout", "60", *node, "--pack", p, "--lockstep", seed, harness, g)
-                same = "identical" in r.stdout
+                same = " instructions, identical" in r.stdout
                 bad += not same
                 print(f"{name} {kind or 'normal'} {seed}: {'same' if same else 'DIFFERENT'}")
                 if not same or os.environ.get("SHOW"):

@@ -9,16 +9,28 @@ import { patiently, type Asks } from "./patient.ts";
 import { before, type SetupRecord, type State } from "./state.ts";
 
 export interface Work {
+	/** Get all parts that are not here. `on`: bytes that are here, and all bytes. */
 	load(on: (done: number, all: number) => void, stop: AbortSignal): Promise<void>;
+	/** Start Linux if it does not run, and wait until it has answered. */
 	start(stop: AbortSignal): Promise<void>;
+	/** A setting that Linux refuses makes it reject. */
 	settings(): Promise<void>;
+	/** Install one feature, or finish what a cut left. The result is the versions of its packages. */
 	install(id: string, on: (part: number) => void): Promise<string[]>;
 	installPackage?(name: string): Promise<void>;
 	command?(line: string): Promise<void>;
+	/** Linux starts once more from its disk, its home can be written, and its packages are whole. */
 	check(): Promise<void>;
+	/** This feature works. */
 	try(id: string): Promise<void>;
+	/** Save Linux so that the next visit goes on from it, and close it. */
 	save(): Promise<void>;
+	/** Open it again as a next visit does. False: it started from its disk, not from the saved memory. */
 	reopen(): Promise<boolean>;
+	/**
+	 * Write the record. It is on the drive when this resolves. The state "ready"
+	 * is the last write: it makes the machine ready and takes the setup away, both at once.
+	 */
 	keep(s: SetupRecord): Promise<void>;
 }
 
@@ -30,6 +42,7 @@ export interface View extends Asks {
 	total(part: number, left: number | null): void;
 }
 
+/** Saves until the next visit goes on from the saved memory. After them, a start from the disk is good enough. */
 const SAVES = 3;
 
 export interface RunnerOptions {
@@ -38,14 +51,18 @@ export interface RunnerOptions {
 	estimate: Estimate;
 	record: SetupRecord;
 	stop: AbortSignal;
+	/** The features that a feature needs. */
 	needs?: (id: string) => string[];
+	/** Resolves when the line may be back: after the event "online", or after `ms`. */
 	pause: (ms: number, stop: AbortSignal) => Promise<void>;
 }
 
 export class Runner {
 	readonly o: RunnerOptions;
 	record: SetupRecord;
+	/** Whether the last start went on from the saved memory. */
 	resumed = false;
+	/** How much of the present state is done, and the most that the bar has shown. */
 	#part = 0;
 	#shown = 0;
 	/** Later writes wait for the last byte count, so that it cannot overwrite a newer state. */
@@ -58,12 +75,14 @@ export class Runner {
 
 	async #keep(x: Partial<SetupRecord>): Promise<void> {
 		await this.#counting;
+		// Whoever stopped this setup can have given the machine to another tab.
 		this.o.stop.throwIfAborted();
 		const next = { ...this.record, ...x };
 		await this.o.work.keep(next);
 		this.record = next;
 	}
 
+	/** Write how much is here. A write that is still on its way is enough, and one that fails does no harm. */
 	#count(): void {
 		if (this.o.stop.aborted) return;
 		const write = async () => this.o.work.keep(this.record);
@@ -73,10 +92,12 @@ export class Runner {
 	#show(part = this.#part): void {
 		this.#part = part;
 		const { estimate: e, view } = this.o;
+		// A better guess of the time must not pull the bar back.
 		this.#shown = Math.max(this.#shown, e.part(this.record, part));
 		view.total(this.#shown, e.left(this.record, part));
 	}
 
+	/** The state is "ready" when this resolves. It rejects only when `stop` is aborted. */
 	async run(): Promise<void> {
 		const { view, stop } = this.o;
 		try {
@@ -85,6 +106,7 @@ export class Runner {
 				const { state } = this.record;
 				view.state(state);
 				const { done, all } = this.record.loaded;
+				// What an earlier visit has loaded is there from the first picture on.
 				this.#show(state === "loading" && all ? done / all : 0);
 				const next = state === "packages" || state === "commands" ? await this.#items(state)
 					: await this.#patient(() => this.#step(state), state === "settings" ? "settings" : null);
@@ -102,8 +124,10 @@ export class Runner {
 		return patiently({ ...this.o, what: state, tested: state === "checking" }, fn, without);
 	}
 
+	/** The work of one state. The result is the next one. */
 	async #step(state: Exclude<State, "packages" | "commands">): Promise<State> {
 		const { work, view, estimate, stop } = this.o, { recipe } = this.record;
+		// After a closed tab, a later state first needs Linux itself.
 		if (!before(state, "settings") && state !== "reopening") await work.start(stop);
 		switch (state) {
 			case "chosen":
@@ -115,6 +139,7 @@ export class Runner {
 					this.record = { ...this.record, loaded: { done, all } };
 					view.bytes(done, all, estimate.rate);
 					this.#show(all ? done / all : 1);
+					// The number of the page "Setup is paused": now and then is enough.
 					const p = Math.floor(20 * done / (all || 1));
 					if (p !== shown) this.#count();
 					shown = p;
@@ -136,8 +161,10 @@ export class Runner {
 			case "checking":
 				await work.check();
 				for (const id of recipe.features) {
+					// One that does not work is a question about that one, and not the end of the setup. It stays installed.
 					if (this.record.left.includes(id)) continue;
 					const good = await this.#patient(async () => (await work.try(id), true), id), failed = (this.record.failed ?? []).filter((x) => x !== id);
+					// The last test counts, also over one of an earlier visit.
 					if (!good) await this.#keep({ failed: [...failed, id] });
 					else if (failed.length !== (this.record.failed ?? []).length) await this.#keep({ failed });
 				}
@@ -198,6 +225,7 @@ export class Runner {
 		const { work, view, estimate } = this.o, all = this.record.recipe.features;
 		for (const [i, id] of all.entries()) {
 			if (Object.hasOwn(this.record.done, id) || this.record.left.includes(id)) continue;
+			// What it needs was left out, so it cannot work.
 			if (this.o.needs?.(id).some((n) => this.record.left.includes(n))) {
 				await this.#keep({ left: [...this.record.left, id] });
 				continue;

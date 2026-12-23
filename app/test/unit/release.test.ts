@@ -35,3 +35,11 @@ test("a damaged or a newer release is refused with a code", async () => {
 	const parts = Object.fromEntries(Object.entries(r.parts).slice(1));
 	assert.throws(() => parseRelease(JSON.stringify({ ...r, parts })), { code: "content-damaged" });
 });
+
+test("a name in a release is never a path", async () => {
+	const { release: r } = await release(), d = r.systems.test!.runtime, p = r.parts[d]!;
+	for (const f of ["../x.js", "a/b.js", "..%2fx.js", "", "%2e%2e", "x.js?y", "x\\y", "//evil/x.js", 7]) assert.throws(() => parseRelease(JSON.stringify({ ...r, parts: { ...r.parts, [d]: { ...p, files: [f] } } })), { code: "content-damaged" }, String(f));
+	const desktop = { part: d, module: "../../p/x/app.js", memoryMiB: 1 };
+	assert.throws(() => parseRelease(JSON.stringify({ ...r, systems: { test: { ...r.systems.test, desktop } } })), { code: "content-damaged" });
+	parseRelease(JSON.stringify({ ...r, systems: { test: { ...r.systems.test, desktop: { ...desktop, module: p.files[0] } } } }));
+});

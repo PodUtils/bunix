@@ -12,7 +12,7 @@ export interface Point {
 	gen: number;
 }
 
-/** The superblock changes only at a format, a growth and a new write generation. */
+/** The superblock changes only at a format, a growth, a switch to an import and a new write generation. */
 export interface Super extends Slot {
 	/** This disk: 32 hexadecimal digits, new for each format, import and copy. */
 	id: string;
@@ -30,6 +30,8 @@ export interface Super extends Slot {
 	gen: number;
 	/** The point that this disk was copied from. */
 	parent: Point | null;
+	/** An import that is not the disk of a machine yet (home.ts). */
+	staged?: boolean;
 	/** A free text for the caller: what the disk is. */
 	identity: string;
 	created: number;
@@ -40,5 +42,5 @@ const MAGIC = "SEGLOG\r\n";
 export const seedOf = (uid: string): number => parseInt(uid.slice(0, 8), 16) >>> 0;
 
 export const encodeSuper = (c: Codec, scratch: number, s: Super): Uint8Array => encodeSlot(c, scratch, MAGIC, s);
-export const findSuper = (c: Codec, scratch: number, bytes: Uint8Array): Found<Super> => findSlot(c, scratch, MAGIC, bytes);
+export const findSuper = (c: Codec, scratch: number, bytes: Uint8Array, known?: number): Found<Super> => findSlot(c, scratch, MAGIC, bytes, known);
 export const writeSuper = (c: Codec, scratch: number, f: SyncFile, s: Super): Super => writeSlots(c, scratch, MAGIC, f, s);

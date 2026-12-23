@@ -120,7 +120,7 @@ const AT_PROMPT = `document.body.dataset.view === "problem" || document.body.dat
 
 /** A browser with the profile in `profile`, on the page of `site`. */
 async function browser(site, profile, then) {
-	const ctx = await chromium.launchPersistentContext(profile, { headless: true, viewport: { width: 1000, height: 700 }, executablePath: process.env.CHROME, args: ["--no-sandbox"] });
+	const ctx = await chromium.launchPersistentContext(profile, { headless: true, bypassCSP: true, viewport: { width: 1000, height: 700 }, executablePath: process.env.CHROME, args: ["--no-sandbox"] });
 	try {
 		const p = ctx.pages()[0] ?? await ctx.newPage(), t0 = performance.now();
 		await p.goto(site.url, { timeout: 120_000 });

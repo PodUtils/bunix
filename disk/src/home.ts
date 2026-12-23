@@ -8,13 +8,13 @@
 // The file is made before the first directory. So its name is durable when
 // the names in a directory are.
 
-import { CorruptDiskError, NoDiskError, errorName, lock, readFully, type Backend, type Home, type SyncFile } from "./backend.ts";
+import { CorruptDiskError, DiskInUseError, NoDiskError, errorName, lock, readFully, type Backend, type Home, type SyncFile } from "./backend.ts";
 import { Codec } from "./codec.ts";
 import { SegDisk, type DiskOptions } from "./disk.ts";
 import { CURRENT } from "./format.ts";
 import { importDisk, type ImportOptions } from "./image.ts";
 import { labelOf, newId, type DiskRef } from "./machine.ts";
-import { SLOT, findSlot, mustKnow, writeSlots, type Slot } from "./slots.ts";
+import { LAYER, SLOT, findSlot, mustKnow, writeSlots, type Slot } from "./slots.ts";
 import type { Point } from "./super.ts";
 
 const MAGIC = "SEGHOME\n", ID = /^[0-9a-f]{32}$/;
@@ -39,6 +39,10 @@ class Current {
 	#ref: Ref = { seq: 0, refuse: 0, ignore: 0, dir: null };
 	/** The file has a part of a reference. */
 	#begun = false;
+	/** Both slots have this reference. */
+	#both = false;
+	#cleaning: Promise<void> | null = null;
+	#ended = false;
 
 	private constructor(home: Home, file: SyncFile) {
 		this.#home = home;
@@ -60,7 +64,10 @@ class Current {
 		const bytes = new Uint8Array(2 * SLOT), c = this.#c, found = findSlot<Ref>(c, c.buffers[0]!, MAGIC, bytes.subarray(0, readFully(this.#file, bytes, 0)));
 		this.#begun = bytes.some((x) => x);
 		if (found.state === "unsupported" && over !== "all") mustKnow(name, found.version, found.refuse);
-		if (found.state === "ok" && (found.slot.dir === null || ID.test(found.slot.dir))) this.#ref = found.slot;
+		if (found.state === "ok" && (found.slot.dir === null || ID.test(found.slot.dir))) {
+			this.#ref = found.slot;
+			this.#both = found.both;
+		}
 		// The first reference is in one slot before it is in the other one. So damage to both is not a first write that a cut stopped.
 		else if (found.state !== "unsupported" && !over && (found.state === "ok" || [0, SLOT].every((at) => bytes.subarray(at, at + SLOT).some((x) => x)))) {
 			throw new CorruptDiskError(`${name}: the file that says where the disk is is damaged`);
@@ -84,28 +91,48 @@ class Current {
 
 	/** The first of the two writes is the step that replaces the disk. After the second one, damage to one slot does not bring the old disk back, so its files can go. */
 	set(dir: string | null): void {
-		this.#ref = writeSlots(this.#c, this.#c.buffers[0]!, MAGIC, this.#file, { ...this.#ref, dir });
+		// Before the writes: after an error, one of the slots can have it.
+		this.#ref = { ...this.#ref, dir };
+		this.#ref = writeSlots(this.#c, this.#c.buffers[0]!, MAGIC, this.#file, this.#ref);
+		this.#both = true;
 	}
 
-	/** Remove the directories that are not the disk: an old disk, or an import that nobody used. The error of each that stays goes to `failed`. */
-	async clean(failed: (e: unknown) => void = () => {}): Promise<void> {
-		for (const d of await this.#home.dirs()) if (ID.test(d) && d !== this.dir) await this.#remove(d).catch(failed);
+	/** The program before this one can have stopped between the two writes, and the first one can be in the cache of the host only. */
+	secure(): void {
+		if (!this.#both) this.set(this.dir);
 	}
 
-	/** The worker that flushed a disk ends some milliseconds after the disk is closed, and until then its files are in use. */
-	async #remove(dir: string): Promise<void> {
-		for (let i = 0; ; i++) {
-			try {
-				return await this.#home.removeDir(dir);
-			} catch (e) {
-				if (errorName(e) !== "DiskInUseError" || i === 40) throw e;
-				await new Promise((r) => setTimeout(r, 25));
-			}
-		}
+	/** The directories that are not the disk: an old disk, or an import that nobody used. */
+	async others(): Promise<string[]> {
+		return (await this.#home.dirs()).filter((d) => ID.test(d) && d !== this.dir);
 	}
 
+	/** Remove these directories. The error of each that stays goes to `failed`. */
+	clean(old: string[], failed: (e: unknown) => void = () => {}): Promise<void> {
+		if (!old.length) return Promise.resolve();
+		const all = async (): Promise<void> => {
+			for (const d of old) if (!this.#ended) await removeDir(this.#home, d, () => this.#ended).catch(failed);
+		};
+		return this.#cleaning = all().finally(() => { this.#cleaning = null; });
+	}
+
+	/** The lock stays until the removal in progress ends: the next owner can make one of these directories the disk. */
 	close(): void {
-		this.#file.close();
+		this.#ended = true;
+		if (this.#cleaning) this.#cleaning.finally(() => this.#file.close());
+		else this.#file.close();
+	}
+}
+
+/** The worker that flushed a disk ends some milliseconds after the disk is closed, and until then its files are in use. */
+async function removeDir(home: Home, dir: string, ended: () => boolean = () => false): Promise<void> {
+	for (let i = 0; ; i++) {
+		try {
+			return await home.removeDir(dir);
+		} catch (e) {
+			if (errorName(e) !== "DiskInUseError" || i === 40 || ended()) throw e;
+			await new Promise((r) => setTimeout(r, 25));
+		}
 	}
 }
 
@@ -145,10 +172,12 @@ export async function openDisk(home: Home, spec: DiskSpec, { make, ...o }: OpenO
 			cur.set(made);
 		} else {
 			disk = await complete(end(await cur.files(name)), opts);
+			cur.secure();
 			if (disk.size < size) disk.grow(size);
 		}
-		// In the background: the machine does not wait for it, and the next start does what is left.
-		cur.clean().catch(() => {});
+		// In the background: the machine does not wait for it, and the next start does what is left. The list is from
+		// now, so an import that starts later is not in it.
+		void cur.clean(await cur.others().catch(() => []));
 		return { disk, fresh };
 	} catch (e) {
 		disk?.close();
@@ -193,6 +222,7 @@ export async function stageImport(home: Home, r: DiskRef, stream: ReadableStream
 		const d = await SegDisk.open(await home.dir(dir, true), { name, machine: r.machine, create: true, batch, maxOpen, ckptBytes });
 		try {
 			await importDisk(d, stream, { ...image, machine: r.machine });
+			d.store.writeSuper({ staged: true });
 			return { dir, size: d.size, parent: d.super.parent };
 		} finally {
 			d.close();
@@ -212,31 +242,53 @@ export async function stageImport(home: Home, r: DiskRef, stream: ReadableStream
 export async function switchDisk(home: Home, r: DiskRef, dir: string, waitMs?: number): Promise<void> {
 	const name = labelOf(r), cur = await Current.open(home, name, { waitMs, over: "damaged" });
 	try {
-		const be = await home.dir(dir, false).catch((e) => {
-			throw errorName(e) === "NotFoundError" ? new NoDiskError(name, "absent") : e;
-		});
-		(await SegDisk.open(be, { name, machine: r.machine, waitMs })).close();
-		if (cur.dir) await newerDisk(await cur.files(name).catch(() => null), name);
-		cur.set(dir);
-		await cur.clean();
+		if (cur.dir === dir) cur.secure();
+		else {
+			const be = await home.dir(dir, false).catch((e) => {
+				throw errorName(e) === "NotFoundError" ? new NoDiskError(name, "absent") : e;
+			}), d = await SegDisk.open(be, { name, machine: r.machine, waitMs, knows: LAYER });
+			try {
+				if (cur.dir) await notNewer(cur, name);
+				// From here on dropImport() does not remove it, also if the next step fails.
+				d.store.writeSuper({ staged: false });
+				cur.set(dir);
+			} finally {
+				d.close();
+			}
+		}
+		await cur.clean(await cur.others());
 	} finally {
 		cur.close();
 	}
 }
 
-/** An UnsupportedDiskError if a newer program made the disk that a switch would remove. */
-async function newerDisk(be: Backend | null, name: string): Promise<void> {
-	if (!be) return;
+/** An error if a newer program made the disk that a switch would remove, or if nobody can say that now. */
+async function notNewer(cur: Current, name: string): Promise<void> {
 	try {
-		(await SegDisk.open(be, { name })).close();
+		(await SegDisk.open(await cur.files(name), { name, knows: LAYER })).close();
 	} catch (e) {
-		if (errorName(e) === "UnsupportedDiskError") throw e;
+		if (!["CorruptDiskError", "NoDiskError"].includes(errorName(e))) throw e;
 	}
 }
 
-/** Remove an import that is not the disk. */
+/** Remove an import that is not the disk. After a switch to it, also one that ended with an error, this is a DiskInUseError. */
 export async function dropImport(home: Home, dir: string): Promise<void> {
-	await home.removeDir(dir);
+	let d: SegDisk | null = null;
+	try {
+		d = await SegDisk.open(await home.dir(dir, false), { waitMs: 0, knows: LAYER });
+	} catch (e) {
+		if (errorName(e) === "NotFoundError") return;
+		// An import that did not end was never the disk.
+		if (errorName(e) !== "NoDiskError") throw e;
+	}
+	try {
+		if (d && !d.super.staged) throw new DiskInUseError("this import is the disk of its machine now");
+		// From here on switchDisk() does not take it.
+		d?.store.writeSuper({ complete: false });
+	} finally {
+		d?.close();
+	}
+	await removeDir(home, dir);
 }
 
 /**
@@ -249,7 +301,7 @@ export async function removeDisks(all: { home: Home; ref: DiskRef }[], waitMs?: 
 	try {
 		for (const { home, ref } of all) open.push(await Current.open(home, labelOf(ref), { waitMs, over: "all" }));
 		for (const cur of open) cur.set(null);
-		for (const cur of open) await cur.clean((e) => { throw e; });
+		for (const cur of open) await cur.clean(await cur.others(), (e) => { throw e; });
 	} finally {
 		for (const cur of open) cur.close();
 	}

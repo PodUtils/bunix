@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: 0BSD
-// The start page, as the boot menu of a PC with several systems. It is there
-// only when this browser has more than one Linux, or when the user asks for
-// it. The one that was used last stands first, and Enter opens it.
+// The start page for several Linux computers. The one used last stands first,
+// and Enter opens it.
 
 import { logo } from "../../design/src/samples.ts";
 import { CodedError, faultOf } from "../../mem/src/codes.ts";
@@ -23,6 +22,28 @@ export function lastUsed(t: number, now = Date.now(), locale?: string): string {
 	return days === 0 ? text.home.today(at) : days === 1 ? text.home.yesterday(at) : text.home.date(new Date(t).toLocaleDateString(locale, { dateStyle: "medium" }));
 }
 
+/** Number identical names in creation order, even when the last-used order changes. */
+function labels(records: MachineRecord[]): Map<string, string> {
+	const counts = new Map<string, number>(), names = new Map<string, string>();
+	for (const r of records) {
+		const name = titleOf(r);
+		counts.set(name, (counts.get(name) ?? 0) + 1);
+	}
+	const used = new Set(counts.keys()), numbers = new Map<string, number>();
+	for (const r of [...records].sort((a, b) => a.created - b.created || a.id.localeCompare(b.id))) {
+		const base = titleOf(r);
+		let name = base;
+		if (counts.get(base)! > 1) {
+			let n = numbers.get(base) ?? 0;
+			do { name = `${base} (${++n})`; } while (used.has(name));
+			numbers.set(base, n);
+			used.add(name);
+		}
+		names.set(r.id, name);
+	}
+	return names;
+}
+
 export class Home {
 	readonly app: App;
 	constructor(app: App) {
@@ -34,26 +55,27 @@ export class Home {
 		// A setup can finish between the two reads. Its ready record wins.
 		for (const r of await machines.unfinished()) records.set(r.id, r);
 		for (const r of await machines.list()) records.set(r.id, r);
-		const [first, ...others] = [...records.values()].sort((a, b) => b.used - a.used);
+		const all = [...records.values()].sort((a, b) => b.used - a.used), [first, ...others] = all, names = labels(all);
 		if (!first) return location.assign(this.app.page);
+		const actions = (r: MachineRecord, first: boolean) => h("p", { className: "row" },
+			this.#open(r, names.get(r.id)!, first ? "main" : "plain"),
+			first && plain(t.add, () => location.assign("?new"), "home-new"), this.#delete(r, names.get(r.id)!));
 		el("home").replaceChildren(
 			h("h1", { id: "home-title", tabindex: -1 }, t.title),
-			h("div", { className: "machine-first" }, ...this.#machine(first, "home-first"),
-				h("p", { className: "row" }, this.#open(first, "main"), plain(t.add, () => location.assign("?new"), "home-new"), this.#delete(first))),
-			others.length ? h("ul", { className: "machines" }, others.map((r) => h("li", {}, h("div", {}, ...this.#machine(r, `home-${r.id}`)), h("p", { className: "row" }, this.#open(r, "plain"), this.#delete(r))))) : "",
+			h("div", { className: "machine-first" }, ...this.#machine(first, "home-first", names.get(first.id)!), actions(first, true)),
+			others.length ? h("ul", { className: "machines" }, others.map((r) => h("li", {}, h("div", {}, ...this.#machine(r, `home-${r.id}`, names.get(r.id)!)), actions(r, false)))) : "",
 		);
 		scene.tell({ system: first.system, name: first.name ?? null, title: first.title ?? null, features: first.features ?? [], life: "asleep" });
 		show("home");
 	}
 
-	#machine(r: MachineRecord, id: string): (Node | false)[] {
-		const name = titleOf(r);
-		return [h("h2", { id: `${id}-name` }, logo(r.system), name), name !== r.name && !!r.name && h("p", { className: "full-name" }, r.name), h("p", { className: "quiet" }, r.setup ? text.home.unfinished : lastUsed(r.used))];
+	#machine(r: MachineRecord, id: string, name: string): (Node | false)[] {
+		return [h("h2", { id: `${id}-name`, style: "overflow-wrap:anywhere" }, logo(r.system), name), !!r.title && !!r.name && r.title !== r.name && h("p", { className: "full-name" }, r.name), h("p", { className: "quiet" }, r.setup ? text.home.unfinished : lastUsed(r.used))];
 	}
 
-	#open(r: MachineRecord, className: string): HTMLElement {
+	#open(r: MachineRecord, name: string, className: string): HTMLElement {
 		const words = r.setup ? text.home.goOn : text.home.open;
-		return h("button", { className, "aria-label": `${words}: ${titleOf(r)}`, onclick: async () => {
+		return h("button", { className, "aria-label": `${words}: ${name}`, onclick: async () => {
 			const home = el("home");
 			if (home.inert) return;
 			home.inert = true;
@@ -70,17 +92,16 @@ export class Home {
 
 	async #remove(r: MachineRecord): Promise<void> {
 		const name = lockName(r.id);
-		// The list has no open disk to hand over. Hold both locks only while deleting.
 		const did = await navigator.locks.request(name, { ifAvailable: true }, async (lock) =>
 			!!lock && await alone(name, () => this.app.removeMachine(r.id, { setup: !!r.setup })));
 		if (!did) throw new CodedError("disk-in-use", "another tab has the files open");
 	}
 
-	#delete(r: MachineRecord): HTMLElement {
+	#delete(r: MachineRecord, name: string): HTMLElement {
 		const t = text.home;
-		return h("button", { className: "plain", "aria-label": `${t.remove}: ${titleOf(r)}`, onclick: async () => {
+		return h("button", { className: "plain", "aria-label": `${t.remove}: ${name}`, onclick: async () => {
 			const home = el("home");
-			if (home.inert || !(await ask(t.removeTitle(titleOf(r)), r.setup ? text.progress.stopText : t.removeText, t.removeYes, true))) return;
+			if (home.inert || !(await ask(t.removeTitle(name), r.setup ? text.progress.stopText : t.removeText, t.removeYes, true))) return;
 			home.inert = true;
 			try {
 				await this.#remove(r);

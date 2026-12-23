@@ -89,6 +89,26 @@ const cases: Record<string, () => Promise<void>> = {
 		});
 		result.MBps = runs;
 	},
+	/** The ways of WAYS (a JSON list) in turn, with one guest: the machine's other load is the same for all. */
+	async compare() {
+		await boot();
+		const ways = (JSON.parse(env.WAYS ?? '[{"kind":"upstream"},{"kind":"wisp"}]') as Partial<Way>[]).map((w) => ({ w, MBps: [] as number[], cpu: [] as number[] }));
+		const rounds = Number(env.ROUNDS ?? 7), url = `http://${seen}:${target}/bytes/${mib * 2 ** 20}`;
+		for (let turn = -1; turn < rounds; turn++) {
+			for (let i = 0; i < ways.length; i++) {
+				const row = ways[(i + turn + ways.length) % ways.length]!;
+				await b.page.evaluate((w) => bench.way(w), { ...way, ...row.w });
+				await sh(`ip link set eth0 mtu ${row.w.mtu ?? 1500}`);
+				const cpu = Object.values(b.cpu()).reduce((n, v) => n + v, 0), start = performance.now(), out = await sh(`wget -qO /dev/null ${url} && echo ok`);
+				if (out !== "ok") throw new Error(out);
+				if (turn < 0) continue; // The first round warms up.
+				row.MBps.push(round(mib * 1.048576 / (performance.now() - start) * 1000));
+				row.cpu.push(round((Object.values(b.cpu()).reduce((n, v) => n + v, 0) - cpu) / (mib / 1024)));
+			}
+		}
+		const mid = (l: number[]) => [...l].sort((x, y) => x - y)[l.length >> 1];
+		result.rows = ways.map((r) => ({ way: r.w, MBps: mid(r.MBps), cpuPerGiB: mid(r.cpu), all: r.MBps, allCpu: r.cpu }));
+	},
 	/** A reader that sleeps 6 s in front of the bytes, and then takes them all. */
 	async slow() {
 		const bytes = mib * 2 ** 20, late = (then: string) => sh(`wget -qO- http://${seen}:${target}/bytes/${bytes} | (sleep 6; ${then})`);

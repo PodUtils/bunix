@@ -67,4 +67,4 @@ UNKERNEL_DISTRO=/path/alpine.erofs npm test     # and with a real Linux guest
 * `SERVER=wisp` is wisp-js as it is. **It loses data**: when the target ends while the WebSocket is full, wisp-js 0.5.4 drops the bytes that still wait, and tells the page of a good end. `SERVER=whole` gives it another socket class without this fault.
 * Do not run `stalled` with `READERS=200` against `SERVER=wisp`: that server reads all from the target into its own memory.
 
-`bench/device.ts down|up` measures the card of the guest in Node, each variant in turn in each round.
+`bench/mtu.ts down|up` measures the MTU of the guest in Node, on host sockets, each MTU in turn in each round.

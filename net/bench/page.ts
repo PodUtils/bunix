@@ -4,7 +4,6 @@
 
 import * as uk from "unkernel/web";
 import { doh, guestNet, wisp, type GuestNet } from "../src/index.ts";
-import { leanStack } from "../src/device.ts";
 import type { NetBackend } from "../src/unkernel.ts";
 
 export interface Way {
@@ -13,8 +12,6 @@ export interface Way {
 	url: string;
 	lanes?: number;
 	tailscale?: { controlURL: string; controlPublicKey: string; authKey: string; exitNode: string };
-	/** Leave out the sums of TCP. */
-	lean?: boolean;
 }
 
 const stopped: Uint8Array[][] = [];
@@ -41,9 +38,8 @@ async function way(w: Way): Promise<void> {
 	}
 }
 
-async function boot(o: { distro: string; memoryMiB: number; lean?: boolean }): Promise<string> {
-	const Stack = o.lean ? leanStack(uk.NetStack) : uk.NetStack;
-	stack = new Stack({ backend, hostLoopback: true, ...(tail && { tunnel: tail }), log: say });
+async function boot(o: { distro: string; memoryMiB: number }): Promise<string> {
+	stack = new uk.NetStack({ backend, hostLoopback: true, ...(tail && { tunnel: tail }), log: say });
 	vm = await uk.createKernel({ distro: o.distro, memoryMiB: o.memoryMiB, net: stack, log: say });
 	return sh("uname -r; cat /sys/class/net/eth0/mtu");
 }

@@ -45,7 +45,7 @@ const way: Way = {
 	...(env.LANES && { lanes: Number(env.LANES) }), ...(env.TAILSCALE && { tailscale: JSON.parse(env.TAILSCALE) }),
 };
 await b.page.evaluate((w) => bench.way(w), way);
-const boot = () => b.page.evaluate((o) => bench.boot(o), { distro: `/distros/${env.DISTRO ?? "alpine"}.erofs`, memoryMiB: Number(env.GUEST_MIB ?? 256), lean: env.LEAN === "1" });
+const boot = () => b.page.evaluate((o) => bench.boot(o), { distro: `/distros/${env.DISTRO ?? "alpine"}.erofs`, memoryMiB: Number(env.GUEST_MIB ?? 256) });
 const sh = (line: string) => b.page.evaluate((l) => bench.sh(l), line);
 const result: Record<string, unknown> = { case: what, kind, server };
 

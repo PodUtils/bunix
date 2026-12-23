@@ -8,6 +8,13 @@ const MiB = 1048576;
 export interface PolicyOptions {
 	/** What a machine on a hidden page does: go on, compacted, or stay on disk until it is needed. */
 	whenHidden: "compact" | "suspend" | "nothing";
+	/**
+	 * Suspend a quiet machine when its page was hidden for this long. A
+	 * browser discards hidden pages, and only a suspended machine is then
+	 * still there: the snapshot of a machine that runs on is soon stale.
+	 * Infinity: never, for a guest that must answer in the background.
+	 */
+	suspendAfterMs: number;
 	/** Also compact while the page is visible and the guest is idle. */
 	whenVisible: boolean;
 	/** Compact only for at least this many bytes, and this part of what the renderer holds. */
@@ -25,6 +32,7 @@ export interface PolicyOptions {
 
 export const DEFAULT_POLICY: PolicyOptions = {
 	whenHidden: "compact",
+	suspendAfterMs: 10 * 60_000,
 	whenVisible: true,
 	minGain: 64 * MiB,
 	minPart: 0.25,
@@ -38,6 +46,8 @@ export const DEFAULT_POLICY: PolicyOptions = {
 export interface PolicyInput {
 	now: number;
 	hidden: boolean;
+	/** Since when the page has been hidden. */
+	hiddenSince: number;
 	/** Since when the guest has been quiet (Infinity: it is busy now). */
 	quietSince: number;
 	/** The end of the last compaction or boot. */
@@ -56,7 +66,7 @@ export function decide(i: PolicyInput, o: PolicyOptions = DEFAULT_POLICY): Actio
 	if (i.sessions > 0) return "none";
 	const quiet = i.now - i.quietSince >= (i.hidden ? o.quietHiddenMs : o.quietMs);
 	if (!quiet) return "none";
-	if (i.hidden && o.whenHidden === "suspend") return "suspend";
+	if (i.hidden && (o.whenHidden === "suspend" || i.now - i.hiddenSince >= o.suspendAfterMs)) return "suspend";
 	if (i.hidden ? o.whenHidden === "nothing" : !o.whenVisible) return "none";
 	const gain = i.held - i.needed;
 	if (gain < o.minGain || gain < i.held * o.minPart) return "none";

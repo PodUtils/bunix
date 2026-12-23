@@ -6,7 +6,7 @@ import { GuestLink, HostLink } from "../src/netlink.ts";
 import { decide, DEFAULT_POLICY, type PolicyInput } from "../src/policy.ts";
 
 const MiB = 1048576, T = 1e9;
-const base: PolicyInput = { now: T, hidden: false, quietSince: T - 60_000, lastAt: T - 3_600_000, held: 400 * MiB, needed: 60 * MiB, sessions: 0 };
+const base: PolicyInput = { now: T, hidden: false, hiddenSince: T - 60_000, quietSince: T - 60_000, lastAt: T - 3_600_000, held: 400 * MiB, needed: 60 * MiB, sessions: 0 };
 
 test("the policy", () => {
 	const d = (o: Partial<PolicyInput>, p = {}) => decide({ ...base, ...o }, { ...DEFAULT_POLICY, ...p });
@@ -23,6 +23,10 @@ test("the policy", () => {
 	assert.equal(d({}, { whenVisible: false }), "none");
 	assert.equal(d({ hidden: true, held: 0 }, { whenHidden: "suspend" }), "suspend");
 	assert.equal(d({ hidden: true }, { whenHidden: "nothing" }), "none");
+	assert.equal(d({ hidden: true, held: 0, hiddenSince: T - 700_000 }), "suspend", "hidden for a long time");
+	assert.equal(d({ hidden: false, held: 0, hiddenSince: T - 700_000 }), "none");
+	assert.equal(d({ hidden: true, held: 0, hiddenSince: T - 700_000, quietSince: Infinity }), "none");
+	assert.equal(d({ hidden: true, held: 0, hiddenSince: T - 700_000 }, { suspendAfterMs: Infinity }), "none");
 });
 
 test("meminfo", () => {

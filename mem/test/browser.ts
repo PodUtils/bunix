@@ -64,7 +64,11 @@ export class Browser {
 	}
 
 	pids(): number[] {
-		return existsSync(this.cgroup) ? readFileSync(`${this.cgroup}/cgroup.procs`, "utf8").split("\n").filter(Boolean).map(Number) : [];
+		try {
+			return readFileSync(`${this.cgroup}/cgroup.procs`, "utf8").split("\n").filter(Boolean).map(Number);
+		} catch {
+			return []; // The scope ends with its last process.
+		}
 	}
 
 	/** The renderer with the most memory: the one with the machine. */
@@ -126,6 +130,8 @@ export class PeakSampler {
 				this.max = Math.max(this.max, (field(st, "anon") + field(st, "shmem")) / 1048576);
 			} catch {}
 		}, everyMs);
+		// A failed test must not wait for the sampler.
+		this.#t.unref();
 	}
 	stop(): number {
 		clearInterval(this.#t);

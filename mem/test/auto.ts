@@ -38,7 +38,16 @@ try {
 	assert.equal(await n(), 1, "without a gain there is no second compaction");
 	assert.equal(await run("echo $((6*7))"), "42\n");
 
+	// Hidden for long: the machine leaves RAM, and it is back when the page is.
+	await page.evaluate("machine.policy.suspendAfterMs = 3000; 0");
+	for (let i = 0; i < 60 && (await page.evaluate("machine.state")) !== "suspended"; i++) await sleep(250);
+	assert.equal(await page.evaluate("machine.state"), "suspended");
+	await sleep(1000);
+	assert.equal(await page.evaluate("machine.state"), "suspended");
 	await hide("visible");
+	await page.waitForFunction("machine.state === 'running'", null, { timeout: 15_000 });
+	assert.equal(await run("echo $((6*7))"), "42\n");
+
 	await page.evaluate("machine.suspend().then(() => 0)");
 	assert.equal(await page.evaluate("machine.state"), "suspended");
 	await page.evaluate("machine.write('echo woke-$((40+2))\\n')");

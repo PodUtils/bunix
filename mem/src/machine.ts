@@ -78,7 +78,14 @@ export class Machine extends EventTarget {
 	/** One change of state at a time. */
 	#queue: Promise<unknown> = Promise.resolve();
 	#user: Promise<void> = Promise.resolve();
-	#onHide = () => void this.#policyTick();
+	#hiddenSince = Date.now();
+	/** The policy suspended the machine, so it wakes up when the page is visible again. */
+	#asleep = false;
+	#onVisibility = () => {
+		if (document.visibilityState === "hidden") this.#hiddenSince = Date.now();
+		else if (this.#asleep) void this.resume().catch((e) => this.#emit("log", String(e)));
+		void this.#policyTick();
+	};
 
 	private constructor(opts: MachineOptions, cfg: VmConfig) {
 		super();
@@ -90,7 +97,7 @@ export class Machine extends EventTarget {
 			this.#net.postMessage({ t: "open", wisp: opts.wisp, mac: cfg.mac ?? "52:54:00:12:34:56" });
 		}
 		this.#timer = setInterval(() => void this.#policyTick(), opts.everyMs ?? 2000);
-		document.addEventListener("visibilitychange", this.#onHide);
+		document.addEventListener("visibilitychange", this.#onVisibility);
 	}
 
 	/** Load the kernel and start the machine: from its snapshot if that matches, else with a cold boot. */
@@ -130,6 +137,7 @@ export class Machine extends EventTarget {
 	}
 
 	async #start(): Promise<BootReport> {
+		this.#asleep = false;
 		this.#set("starting");
 		for (;;) {
 			const w = new Worker(this.#url("vm-worker.js"), { type: "module", name: "kernel" });
@@ -280,6 +288,7 @@ export class Machine extends EventTarget {
 		return this.#serial(async () => {
 			if (this.state === "frozen") {
 				await this.#call("thaw");
+				this.#asleep = false;
 				this.#set("running");
 				this.#flushInput();
 			} else if (this.state === "suspended") await this.#start();
@@ -328,17 +337,25 @@ export class Machine extends EventTarget {
 		const s = await this.refresh().catch(() => null);
 		if (!s || !this.policy || this.state !== "running") return;
 		const action = decide({
-			now: Date.now(), hidden: document.visibilityState === "hidden", quietSince: s.quietSince ?? Infinity,
+			now: Date.now(), hidden: document.visibilityState === "hidden", hiddenSince: this.#hiddenSince, quietSince: s.quietSince ?? Infinity,
 			lastAt: this.#lastAt, held: s.peakUsed, needed: s.needed, sessions: s.sessions,
 		}, this.policy);
 		if (action === "none") return;
-		await (action === "compact" ? this.compact() : this.suspend()).catch((e) => this.#emit("log", `${action}: ${(e as Error).message}`));
+		try {
+			if (action === "compact") return void await this.compact();
+			this.#asleep = true;
+			await this.suspend();
+			// The page came back during the save.
+			if (document.visibilityState !== "hidden") await this.resume();
+		} catch (e) {
+			this.#emit("log", `${action}: ${(e as Error).message}`);
+		}
 	}
 
 	/** End the machine without a word to the guest, as if its power went off. */
 	close(): void {
 		clearInterval(this.#timer);
-		document.removeEventListener("visibilitychange", this.#onHide);
+		document.removeEventListener("visibilitychange", this.#onVisibility);
 		this.#drop();
 		this.#net?.terminate();
 		this.#set("off");

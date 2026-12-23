@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: 0BSD
 // The saved machine: the pages in use, compressed, and the host state that
 // belongs to them. It is in two files, and a save never writes over the one
-// before it. So a cut at any moment leaves the old save or the new one.
-//
+// before it. A cut leaves the old save or the new one.
 // Two head slots point to a full save and its later changes (snaphead.ts).
 // Each part contains page frames followed by its metadata (snapframes.ts).
 // A new full save goes to the other file.
-//
-// save() works in this order, and that order is the whole safety rule:
+// Save order:
 //   1. the frames and the meta block, after all that the current head names
 //      or in the other file, then flush
 //   2. read them back, and compare them with what the guest had
@@ -16,7 +14,6 @@
 // If step 3 fails, nobody knows if the new head is there. It is then a right
 // save or none, because the frames of another try have another id. The next
 // save goes to a place where no good save is.
-//
 // Two things that a program sees can still be gone after a power cut, so the
 // save before them must stay until they are safe:
 //   * a head that another worker wrote and did not flush. The file is flushed
@@ -200,7 +197,6 @@ export class SnapFile {
 
 	/** Check the base before a new save can depend on it or spend its fallback. */
 	async #checkBase(cur: Save, signal?: AbortSignal): Promise<boolean> {
-		if (this.#proved === cur.head) return true;
 		try {
 			await this.#replay(signal, () => {});
 			return true;
@@ -223,10 +219,10 @@ export class SnapFile {
 		const t0 = performance.now(), { codec } = this, { raw } = codec, total = mem.byteLength / PAGE;
 		let cur = this.#cur;
 		if (mem.byteLength % PAGE) throw new Error("snapshot: the memory is not whole pages");
-		if (!quick) this.#trim();
 		const [first, ...later] = cur?.head.parts ?? [], changes = later.reduce((n, p) => n + p.end - p.at, 0);
 		let base = cur && this.#known?.length === total && !this.#unsure && later.length < MOST_PARTS && (quick || changes < (first!.end - first!.at) / 2) ? this.#known : null;
-		if (base && this.#proved !== cur!.head && !await this.#checkBase(cur!, signal)) base = null;
+		if (base && (this.#proved !== cur!.head || this.#saves.length > 1) && !await this.#checkBase(cur!, signal)) base = null;
+		if (!quick && base) this.#trim();
 		const f = base ? cur!.f : await this.#otherFile();
 		cur = this.#cur;
 		const start = base ? cur!.head.meta + cur!.head.metaBytes : DATA;
@@ -306,7 +302,7 @@ export class SnapFile {
 		const cur = this.#cur;
 		if (!cur || cur.head.named || !this.#named) return;
 		// The new head takes the place of an older save, so the current one must be good. If it is not, a load finds that out.
-		if (this.#proved !== cur.head && this.#saves.some((s) => s !== cur && s.f === cur.f)) await this.#replay(undefined, () => {});
+		if (this.#saves.some((s) => s !== cur && s.f === cur.f)) await this.#replay(undefined, () => {});
 		this.#settle();
 		const head: Head = { ...cur.head, seq: ++this.#seq, named: true }, slot = 1 - cur.slot;
 		this.#flushed.delete(cur.f);
@@ -464,7 +460,11 @@ export class SnapFile {
 
 	/** Give the space of the older save back. */
 	trim(): Promise<void> {
-		return this.#serial(() => this.#trim());
+		return this.#serial(async () => {
+			const cur = this.#cur;
+			if (cur && this.#proved === cur.head && this.#saves.some((s) => s.f !== cur.f) && !await this.#checkBase(cur)) return;
+			this.#trim();
+		});
 	}
 
 	/** Only when this object has read all of the current save, or made it: then nobody needs the one before it. */

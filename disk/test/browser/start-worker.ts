@@ -4,7 +4,7 @@
 
 import { openDisk } from "../../src/device.ts";
 import { opfsFiles } from "../../src/opfs.ts";
-import { diskPath } from "../../src/place.ts";
+import { diskDir } from "../../src/place.ts";
 import { dataOf } from "../history.ts";
 
 const gc = (globalThis as unknown as { gc: () => void }).gc;
@@ -20,9 +20,9 @@ async function collect(): Promise<void> {
 
 async function main(): Promise<void> {
 	void collect();
-	const { dir } = await diskPath("disks/start", "bucket");
+	const ref = { machine: "start" }, { dir } = await diskDir(ref, { create: true, place: "bucket" });
 	at = "the disk";
-	const { disk } = await openDisk(opfsFiles(dir, { flushWorker: "always", syncNames: false }), { path: "start", size: 16777216, segment: 1048576, batch: 8 }, {});
+	const { disk } = await openDisk(opfsFiles(dir, { flushWorker: "always", syncNames: false }), { ...ref, create: true, size: 16777216, segment: 1048576, batch: 8 }, {});
 	at = "a flush";
 	for (let i = 0; i < 4; i++) {
 		await disk.write(0, [dataOf(1, 0, 16)]);

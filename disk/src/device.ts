@@ -5,6 +5,7 @@
 
 import { SegDisk, type DiskOptions, type MaybePromise } from "./disk.ts";
 import { BLOCK } from "./format.ts";
+import { labelOf, type DiskRef } from "./machine.ts";
 
 /** Flags of a block device (js/core/block.ts). */
 const F_FLUSH = 2, F_DISCARD = 4, F_WRITE_ZEROES = 8;
@@ -91,9 +92,10 @@ export class SegDevice {
 
 	// --- machine snapshots -------------------------------------------------------
 
+	/** The SDK starts a snapshot only on a disk with the same identity and generation (see SegDisk.point). */
 	snapshotState(): DeviceState {
-		const s = this.disk.super;
-		return { name: this.disk.name, identity: `store ${this.disk.name} ${s.identity} uid=${s.uid}`, gen: s.gen };
+		const { id, gen } = this.disk.point;
+		return { name: this.disk.name, identity: `seglog ${id}`, gen };
 	}
 
 	snapshotSeal(): { state: DeviceState; done: Promise<void> } {
@@ -163,23 +165,23 @@ export class SegDevice {
 }
 
 /** What a page asks for. It is a plain object, so that it can go to a worker. */
-export interface DiskSpec extends Pick<DiskOptions, "ckptBytes" | "maxOpen" | "batch" | "waitMs"> {
-	/** Directory of the disk, from the root of the origin private file system. */
-	path: string;
+export interface DiskSpec extends DiskRef, Pick<DiskOptions, "ckptBytes" | "maxOpen" | "batch" | "waitMs"> {
 	name?: string;
+	/** Make the disk if there is none. Only for a new machine: a machine that lost its disk must not start with an empty one. */
+	create?: boolean;
 	/** Size for a new disk. A disk that is smaller becomes larger; a disk that is larger stays as it is. */
 	size: number;
 	identity?: string;
 	segment?: number;
 }
 
-/** Open the disk of a spec; make it or make it larger as necessary. */
+/** Open the disk of a spec; make it larger, or make a new one, as the spec says. */
 export async function openDisk(be: SegDisk["be"], spec: DiskSpec, o: DiskOptions = {}): Promise<{ disk: SegDisk; fresh: boolean }> {
-	const { path, name = path, size, identity, segment, ...rest } = spec;
-	const disk = await SegDisk.open(be, { ...rest, ...o, name });
+	const { machine, disk: _, name = labelOf(spec), size, identity, segment, ...rest } = spec;
+	const disk = await SegDisk.open(be, { ...rest, ...o, name, machine });
 	try {
 		const fresh = !disk.complete;
-		if (fresh) await disk.format({ size, identity, segment });
+		if (fresh) await disk.format({ size, identity, segment, machine });
 		else if (disk.size < size) disk.grow(size);
 		return { disk, fresh };
 	} catch (e) {

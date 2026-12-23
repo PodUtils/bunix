@@ -13,7 +13,7 @@ const K = 1024, SEGMENT = 256 * K, BLOCKS = 1024;
 const OPTS: DiskOptions = { batch: 4, waitMs: 0, maxOpen: 16 };
 
 async function fresh(o: DiskOptions = {}, blocks = BLOCKS): Promise<{ dir: ModelDir; d: SegDisk }> {
-	const dir = new ModelDir(), d = await SegDisk.open(dir.mount(), { ...OPTS, ...o });
+	const dir = new ModelDir(), d = await SegDisk.open(dir.mount(), { ...OPTS, ...o, create: true });
 	await d.format({ size: blocks * BLOCK, segment: SEGMENT });
 	return { dir, d };
 }

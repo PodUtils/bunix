@@ -123,6 +123,8 @@ async function churn(dir: FileSystemDirectoryHandle): Promise<void> {
 	// A record has the name in UTF-8. The database has it in the entry of the file and in the key of its parent.
 	const count = Math.ceil(CHURN_BYTES / (2 * CHURN_NAME));
 	let next = 0;
+	// A session that ended here left some of them.
+	for await (const [name] of dir as unknown as AsyncIterable<[string]>) if (name.startsWith(CHURN)) await dir.removeEntry(name).catch(() => {});
 	await Promise.all(Array.from({ length: 8 }, async () => {
 		while (next < count) {
 			const name = `${CHURN}${id}-${next++}-${tail}`;
@@ -145,11 +147,7 @@ export function opfsFiles(dir: FileSystemDirectoryHandle, o: OpfsOptions = {}): 
 	return {
 		async list() {
 			const names: string[] = [];
-			for await (const [name, h] of dir as unknown as AsyncIterable<[string, FileSystemHandle]>) {
-				if (h.kind === "file") names.push(name);
-				// A session that ended in churn() left it.
-				else if (name.startsWith(CHURN)) await dir.removeEntry(name).catch(() => {});
-			}
+			for await (const [name, h] of dir as unknown as AsyncIterable<[string, FileSystemHandle]>) if (h.kind === "file") names.push(name);
 			return names;
 		},
 		async open(name, create) {

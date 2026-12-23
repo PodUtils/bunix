@@ -6,7 +6,7 @@
 import { SegDevice, openDisk } from "../../src/device.ts";
 import type { SegDisk } from "../../src/disk.ts";
 import { opfsFiles } from "../../src/opfs.ts";
-import { diskPath } from "../../src/place.ts";
+import { diskDir } from "../../src/place.ts";
 import { BLOCK, changesIn, dataOf } from "../history.ts";
 import { load } from "../load.ts";
 import type { Setup } from "./crash.ts";
@@ -32,9 +32,9 @@ function ack(op: number): void {
 }
 
 async function open(s: Setup): Promise<Disk> {
-	const { dir } = await diskPath(`disks/${s.disk}`, s.place);
+	const ref = { machine: "test", disk: s.disk }, { dir } = await diskDir(ref, { create: s.create || s.disk === "opfs", place: s.place });
 	if (s.disk === "seglog") {
-		const { disk } = await openDisk(opfsFiles(dir, { syncNames: s.syncNames, flushWorker: s.flushWorker }), { path: "test", size: s.size, segment: s.segment, batch: s.batch, ckptBytes: s.ckptBytes }, {
+		const { disk } = await openDisk(opfsFiles(dir, { syncNames: s.syncNames, flushWorker: s.flushWorker }), { ...ref, create: s.create, size: s.size, segment: s.segment, batch: s.batch, ckptBytes: s.ckptBytes }, {
 			busy: { garbageBytes: 4 * s.segment, garbagePart: 0.2, segmentPart: 0.3, victims: 2 },
 			onEvent: (e) => { if (e.type === "error") post("error", String(e.error)); },
 		});

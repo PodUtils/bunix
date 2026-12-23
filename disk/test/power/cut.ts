@@ -73,6 +73,7 @@ async function recordChrome(rec: Recorder, id: string, seed: number): Promise<vo
 
 async function checkChrome(mnt: string, id: string, c: Case): Promise<string | null> {
 	cases.set(id, c);
+	c.made = true;
 	const wait = c.ready(), b = new Chrome(join(mnt, "profile"), page(id));
 	await wait;
 	await b.kill();
@@ -80,7 +81,7 @@ async function checkChrome(mnt: string, id: string, c: Case): Promise<string | n
 	return c.error;
 }
 
-const openNode = async (mnt: string) => {
+const openNode = async (mnt: string, create: boolean) => {
 	const dir = join(mnt, "disk");
 	mkdirSync(dir, { recursive: true });
 	const be = nodeFiles(dir);
@@ -89,14 +90,14 @@ const openNode = async (mnt: string) => {
 		const real = be.open;
 		be.open = async (name, create) => Object.assign(await real(name, create), { flush: () => {} });
 	}
-	return openDisk(be, { path: "test", size: setup.size, segment: setup.segment, batch: setup.batch, ckptBytes: setup.ckptBytes }, {
+	return openDisk(be, { machine: "test", create, size: setup.size, segment: setup.segment, batch: setup.batch, ckptBytes: setup.ckptBytes }, {
 		busy: { garbageBytes: 4 * setup.segment, garbagePart: 0.2, segmentPart: 0.3, victims: 2 },
 	});
 };
 
 /** Record a session on plain files, in this process. */
 async function recordNode(rec: Recorder, _id: string, seed: number): Promise<void> {
-	const { disk } = await openNode(rec.mountPoint), d = new SegDevice(disk), until = Date.now() + Number(v.seconds) * 1000;
+	const { disk } = await openNode(rec.mountPoint, true), d = new SegDevice(disk), until = Date.now() + Number(v.seconds) * 1000;
 	let op = new Case(setup, seed).next().op, n = 0;
 	// The name of the directory itself is not the work of the disk.
 	await nodeFiles(rec.mountPoint).syncNames();
@@ -118,7 +119,7 @@ async function recordNode(rec: Recorder, _id: string, seed: number): Promise<voi
 }
 
 async function checkNode(mnt: string, _id: string, c: Case): Promise<string | null> {
-	const { disk } = await openNode(mnt), all = new Uint8Array(setup.size);
+	const { disk } = await openNode(mnt, false), all = new Uint8Array(setup.size);
 	await disk.read(0, [all]);
 	disk.close();
 	return c.check(changesIn(all));

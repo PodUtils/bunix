@@ -28,13 +28,32 @@ The page then asks for the disk with a plain object, and it controls the
 disk through a channel:
 
 ```ts
-createKernel({ worker: true, disks: [{ kind: "seglog", path: "podos/main", size: 64 * 2 ** 30 }] });
+const machine = newId();                         // the page keeps this id
+createKernel({ worker: true, disks: [{ kind: "seglog", machine, create: true, size: 64 * 2 ** 30 }] });
 
-const disk = new DiskControl("podos/main");
+const disk = new DiskControl({ machine });
 disk.onReport = (r) => { /* space: ok, low, stalled; error; progress of an export */ };
 await disk.export(await showSaveFilePicker());   // while the guest runs
 await disk.retry();                              // the user made space on the host
 ```
+
+A disk belongs to a machine. The id of the machine and the name of the disk
+(`main` if nothing else is given) are the directory, the lock and the name of
+the channel, so one site can have many machines. `listMachines()` and
+`removeMachine(id)` are in `src/place.ts`. The page gives `create: true` only
+for a new machine. An open never makes a disk without it.
+
+The name of an error says what the page can do:
+
+| Error | Meaning |
+|---|---|
+| `NoDiskError`, `state: "absent"` | nothing was ever made here |
+| `NoDiskError`, `state: "partial"` | a format, an import or a removal did not end; a new disk can take the place |
+| `CorruptDiskError` | there is a disk, and it is damaged |
+| `UnsupportedDiskError` | a newer program made it; nothing was written |
+| `WrongMachineError` | the files belong to a different machine |
+| `DiskExistsError` | an import does not go over a complete disk |
+| `DiskInUseError` | a different tab or worker has it open |
 
 The disks are in a storage bucket with the name `web-disk` (`src/place.ts`). A
 page must call `persistDisks()`. Without it, the browser can remove the data
@@ -46,6 +65,7 @@ of the site when the host has little space.
 | `src/device.ts` | `SegDevice`: the `BlockDevice` of unkernel, and when to do the housekeeping |
 | `src/unkernel.ts`, `src/control.ts` | the device kind, and the channel to the page |
 | `src/image.ts` | export and import as a stream |
+| `src/super.ts`, `src/machine.ts` | the superblock and the rules for versions; ids and names |
 | `src/backend.ts` | the interface of a host: seven calls for a file, six for a directory |
 | `src/opfs.ts`, `src/node-files.ts` | the two hosts |
 | `src/place.ts` | where the disks are: a storage bucket, or the root of the origin |
@@ -62,7 +82,7 @@ A disk is one directory with these files:
 
 | File | Contents |
 |---|---|
-| `super` | two slots of 4096 bytes with JSON and a checksum: size, segment size, uid, write generation |
+| `super` | two slots of 4096 bytes: 64 fixed bytes, then JSON with the size, the segment size, the ids and the write generation |
 | `ckpt-a`, `ckpt-b` | the newest two checkpoints |
 | `reserve` | space for a full host (see below) |
 | `seg-0000` ... | segments of up to 32 MiB with records; at most 8192 |
@@ -74,6 +94,26 @@ checksum, type, epoch, sequence number, and a mask of the blocks. Blocks that
 contain only zeros are not stored: a second mask says that they are empty.
 The other types are TRIM (a range of blocks becomes empty), LINK (the next
 segment of the log) and EPOCH (a new session).
+
+**Versions.** The first 64 bytes of a superblock slot, the first 7 words of a
+checkpoint and the header of a record are the same in each version of the
+format (`super.ts`, `ckpt.ts`, `format.ts`). A program selects the newest slot
+with a correct checksum, and only then reads its version. Two words have
+features: `refuse` for those that a program must know, `ignore` for the
+others. If a program does not know the version, a feature in `refuse`, or a
+record with a correct checksum, it reports `UnsupportedDiskError`. It reads
+all parts, also the complete log, before its first write. So it leaves no
+trace on such a disk. Each change of the superblock is durable in both slots
+before anything depends on it. A program that changes the format must do the
+same: first both slots, then the new content.
+
+**Identity.** Each disk has an id of its own, also a copy. `uid` is a
+different number: it is only the seed of the checksums. The write generation
+grows with the first write after each seal (a machine snapshot, an export, a
+start). The id and the generation together name one content. A copy records
+the point that it came from as its `parent`. Until its first write, it still
+is that content, so a machine snapshot of the parent starts on it. After the
+write it has a point of its own, and two copies never have the same one.
 
 **The log.** All records of the guest go to one segment, the head, until it
 is full. Then a LINK record names the next one. A guest flush thus writes one
@@ -129,6 +169,20 @@ The disk promises more than a hard disk does: after a crash the content is
 the one after some point in the order of the writes, and that point is not
 before the last completed flush.
 
+## Export and import
+
+An export seals the disk and takes its map in one step. Then the guest
+continues, and the collector empties no segment until the export ends. The
+image has all writes that were complete at the seal, and no later one. For
+the file system of the guest, this is the state after a power cut at that
+time; its journal repairs it. The page gets the point of the image.
+
+A `pack` has the clusters with data, compressed, and the size, the text and
+the point of the disk. Its header follows the same rules for versions. A `raw`
+image has all bytes and no names. An import always makes a new disk. The disk
+is complete only after the last record was checked, so a damaged image gives
+no disk.
+
 ## A full host
 
 `reserve` takes space of 2.25 segments. When the host is full, the guest can
@@ -176,6 +230,7 @@ writes the commands that remove them to `undo.sh` in its directory.
 |---|---|
 | `node --test test/*.test.ts` | unit tests, some seconds |
 | `node test/sim.ts --cases 3000` | the simulator: random work, with a kill or a power cut at a random call, also during recovery |
+| `SEEDS=1000 node --test test/copy.test.ts` | more exports during writes, compared block by block |
 | `node test/plant.ts` | puts known faults into a copy of the sources; the tests must find each one |
 | `node test/sim-opfs-disk.ts --names real` | the same model with the `OpfsDisk` of unkernel |
 | `node test/browser/checks.ts --small` | the OPFS back end: many files, quota, export, a full file system |
@@ -186,6 +241,10 @@ writes the commands that remove them to `undo.sh` in its directory.
 | `node bench/record-trace.ts OUT DIR` | records the block requests of a package install |
 | `node bench/replay.ts TRACE --disk seglog,opfs` | runs the record against the two disks |
 | `node bench/codec.ts FILES` | the speed of the codec |
+
+`test/fixtures/v1.json` has the bytes of a disk of version 1, and of 30
+variants: damage, and parts of a newer program. This file never changes. A
+new version of the format gets a new file, and both must pass.
 
 `test/model.ts` is the model of a host with a cache. At a power cut it keeps
 any subset of the sectors that no flush covers, and any subset of the new

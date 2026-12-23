@@ -58,7 +58,7 @@ const pieces = (b: Uint8Array, n: number) => new ReadableStream<Uint8Array>({
 test("plain files: content, a second opener, a restart, and space after a discard", async () => {
 	const dir = mkdtempSync(join(tmpdir(), "web-disk-")), r = random(7), flat = new Uint8Array(SIZE);
 	try {
-		const o = { waitMs: 0, batch: 8 }, d = await SegDisk.open(nodeFiles(dir), o);
+		const o = { waitMs: 0, batch: 8 }, d = await SegDisk.open(nodeFiles(dir), { ...o, create: true });
 		await d.format({ size: SIZE, segment: 1048576 });
 		await work(d, flat, r, 400);
 		await same(d, flat);
@@ -81,7 +81,7 @@ test("plain files: content, a second opener, a restart, and space after a discar
 for (const format of ["raw", "pack"] as const) {
 	test(`image: export (${format}) during writes, and import`, async () => {
 		const r = random(11), flat = new Uint8Array(SIZE), dir = new ModelDir();
-		const d = await SegDisk.open(dir.mount(), { batch: 4 });
+		const d = await SegDisk.open(dir.mount(), { batch: 4, create: true });
 		await d.format({ size: SIZE, segment: 1048576, identity: "a disk" });
 		await work(d, flat, r, 300);
 		const at = flat.slice(), reader = exportDisk(d, { format }).getReader(), parts: Uint8Array[] = [];
@@ -96,7 +96,7 @@ for (const format of ["raw", "pack"] as const) {
 		const image = new Uint8Array(Buffer.concat(parts));
 		if (format === "raw") assert.equal(Buffer.compare(image, at), 0, "the image is different");
 		else assert.ok(image.length < SIZE * 0.6, `${image.length} bytes`);
-		const e = await SegDisk.open(new ModelDir().mount(), {});
+		const e = await SegDisk.open(new ModelDir().mount(), { create: true });
 		await importDisk(e, pieces(image, 10007), { segment: 1048576, ...(format === "raw" ? { size: SIZE } : {}) });
 		assert.equal(e.size, SIZE);
 		if (format === "pack") assert.equal(e.super.identity, "a disk");
@@ -104,16 +104,16 @@ for (const format of ["raw", "pack"] as const) {
 		// An image with an error gives no disk.
 		for (const bad of [image.slice(0, image.length - 5000), image.map((b, i) => (i === image.length >> 1 ? b ^ 1 : b))]) {
 			if (format === "raw") break;
-			const m = new ModelDir(), x = await SegDisk.open(m.mount(), {});
+			const m = new ModelDir(), x = await SegDisk.open(m.mount(), { create: true });
 			await assert.rejects(importDisk(x, pieces(bad, 65536)), { name: "CorruptDiskError" });
 			x.close();
-			assert.equal((await SegDisk.open(m.mount(), {})).complete, false);
+			await assert.rejects(SegDisk.open(m.mount(), {}), { name: "NoDiskError", state: "partial" });
 		}
 	});
 }
 
 test("an export that stops early lets the segments go", async () => {
-	const d = await SegDisk.open(new ModelDir().mount(), {});
+	const d = await SegDisk.open(new ModelDir().mount(), { create: true });
 	await d.format({ size: SIZE, segment: 1048576 });
 	await work(d, new Uint8Array(SIZE), random(3), 100);
 	const reader = exportDisk(d).getReader();
@@ -123,8 +123,8 @@ test("an export that stops early lets the segments go", async () => {
 });
 
 test("device: flush numbers, a snapshot state, and growth", async () => {
-	const dir = new ModelDir(), spec = { path: "x", size: SIZE, identity: "id", segment: 1048576 };
-	const { disk, fresh } = await openDisk(dir.mount(), spec), v = new SegDevice(disk);
+	const dir = new ModelDir(), spec = { machine: "x", size: SIZE, identity: "id", segment: 1048576 };
+	const { disk, fresh } = await openDisk(dir.mount(), { ...spec, create: true }), v = new SegDevice(disk);
 	assert.ok(fresh);
 	let seen = false;
 	v.whenFlushed(0).then(() => { seen = true; });

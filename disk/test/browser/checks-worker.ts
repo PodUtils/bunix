@@ -9,7 +9,7 @@ import { SegDisk } from "../../src/disk.ts";
 import { segName } from "../../src/format.ts";
 import { importDisk } from "../../src/image.ts";
 import { openFiles, opfsFiles } from "../../src/opfs.ts";
-import { diskPath, opfsPath } from "../../src/place.ts";
+import { diskDir, listMachines, removeMachine } from "../../src/place.ts";
 import { seglogDisk } from "../../src/unkernel.ts";
 import { BLOCK, changesIn, dataOf } from "../history.ts";
 
@@ -17,6 +17,8 @@ const MIB = 1048576;
 const post = async (path: string, body: BodyInit = ""): Promise<any> => (await fetch(`/api/${path}${location.search}`, { method: "POST", body })).json();
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const usage = async () => (await navigator.storage.estimate()).usage!;
+/** A directory in the root of the origin. */
+const opfsPath = async (name: string) => (await navigator.storage.getDirectory()).getDirectoryHandle(name, { create: true });
 const gc = (globalThis as unknown as { gc?: () => void }).gc;
 
 function must(ok: unknown, why: string): asserts ok {
@@ -35,7 +37,7 @@ function dense(n: number): number {
 }
 
 async function fresh(name: string, size: number, segment = MIB, o: object = {}): Promise<SegDisk> {
-	const d = await SegDisk.open(opfsFiles(await opfsPath(name), { flushWorker: "always" }), { batch: 16, ...o });
+	const d = await SegDisk.open(opfsFiles(await opfsPath(name), { flushWorker: "always" }), { batch: 16, ...o, create: true });
 	await d.format({ size, segment });
 	return d;
 }
@@ -204,7 +206,7 @@ const checks: Record<string, () => Promise<unknown>> = {
 	},
 
 	async "export and import through the page's channel"() {
-		const path = "podos/export", d = await seglogDisk({ kind: "seglog", path, size: 32 * MIB, segment: MIB }, { index: 0 }), page = new DiskControl(path);
+		const ref = { machine: "export" }, d = await seglogDisk({ kind: "seglog", ...ref, create: true, size: 32 * MIB, segment: MIB }, { index: 0 }), page = new DiskControl(ref);
 		const blocks = 8 * MIB / BLOCK, op = dense(3), reports: DiskReport[] = [];
 		page.onReport = (r) => reports.push(r);
 		await fill(d.disk, op, 0, blocks);
@@ -215,10 +217,11 @@ const checks: Record<string, () => Promise<unknown>> = {
 			const file = await root.getFileHandle(`image.${format}`, { create: true });
 			const done = page.export(file, format);
 			await fill(d.disk, op, 0, 64);
-			await done;
-			const image = await file.getFile(), e = await SegDisk.open(opfsFiles(await opfsPath("import")));
+			const point = await done, image = await file.getFile(), e = await SegDisk.open(opfsFiles(await opfsPath(`import-${format}`)), { create: true });
+			must(point.id === d.disk.super.id && point.gen === d.disk.super.gen - 1, `the export has the point ${JSON.stringify(point)}`);
 			out[format] = image.size;
 			await importDisk(e, image.stream(), format === "raw" ? { size: image.size, segment: MIB } : { segment: MIB });
+			must(e.super.id !== d.disk.super.id && (format === "raw" || e.super.parent!.gen === point.gen), "the copy has a wrong id or parent");
 			await expect(e, op, 0, blocks);
 			await expect(e, 0, blocks, 32 * MIB / BLOCK);
 			await e.stop();
@@ -232,22 +235,43 @@ const checks: Record<string, () => Promise<unknown>> = {
 	},
 
 	/** A new disk goes to the bucket. A disk that is in the root of the origin is found there, and it is not hidden by a new one. */
-	async "a disk is found where it is"() {
-		const made = await diskPath("place/new"), old = await diskPath("place/old", "origin"), d = await SegDisk.open(opfsFiles(old.dir), { batch: 4 });
-		must(made.place === "bucket", `a new disk is in the ${made.place}`);
-		await d.format({ size: 4 * MIB, segment: MIB });
-		await fill(d, 7, 0, 64);
-		await d.stop();
-		const again = await diskPath("place/old");
+	async "machines have their own disks"() {
+		const make = async (machine: string, op: number, place?: "origin") => {
+			const at = await diskDir({ machine }, { create: true, place });
+			must(at.place === (place ?? "bucket"), `a new disk is in the ${at.place}`);
+			const d = await SegDisk.open(opfsFiles(at.dir), { batch: 4, create: true });
+			await d.format({ size: 4 * MIB, segment: MIB, machine });
+			await fill(d, op, 0, 64);
+			return d;
+		};
+		const lost = async (machine: string) => must(await diskDir({ machine }).then(() => null, (e) => e.name) === "NoDiskError", `${machine} is there`);
+		await lost("a");
+		must((await listMachines()).length === 0, "a search made a machine");
+		const a = await make("a", 7, "origin"), b = await make("b", 8), c = await make("c", 9);
+		await a.stop();
+		must((await listMachines()).join() === "a,b,c", `machines: ${await listMachines()}`);
+		const again = await diskDir({ machine: "a" });
 		must(again.place === "origin", `the old disk is in the ${again.place}`);
-		const e = await SegDisk.open(opfsFiles(again.dir), { batch: 4 });
+		const e = await SegDisk.open(opfsFiles(again.dir), { batch: 4, machine: "a" });
 		await expect(e, 7, 0, 64);
 		await e.stop();
+		// A machine that runs is not removed, and its disk goes on.
+		must(await removeMachine("b").then(() => null, (x) => x.name) === "DiskInUseError", "removed a disk in use");
+		await expect(b, 8, 0, 64);
+		await b.stop();
+		await removeMachine("b");
+		await removeMachine("a");
+		await lost("a");
+		await lost("b");
+		must((await listMachines()).join() === "c", `machines: ${await listMachines()}`);
+		await expect(c, 9, 0, 64);
+		await c.stop();
 	},
 
 	/** The runner limits the quota of the origin, or the profile is on a small file system. */
 	async "a full host"() {
-		const events: string[] = [], server = new ControlServer("full"), w = watched(opfsFiles(await opfsPath("full"))), d = await SegDisk.open(w.be, {
+		const events: string[] = [], server = new ControlServer({ machine: "full" }), w = watched(opfsFiles(await opfsPath("full"))), d = await SegDisk.open(w.be, {
+			create: true,
 			batch: 16, onEvent: (e) => { events.push(e.type === "space" ? e.state : `${e.error}`); },
 		});
 		await d.format({ size: 1024 * MIB, segment: 4 * MIB });

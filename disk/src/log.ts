@@ -6,11 +6,12 @@
 import { isFull, writeFully, type SyncFile } from "./backend.ts";
 import { Codec } from "./codec.ts";
 import {
-	BLOCK, CLUSTER, CLUSTER_BLOCKS, DATA, EPOCH, HEADER, LINK, LZ4, MAX_RECORD, RAW, SUPER_SLOT, TRIM, UNIT, UNIT_BITS,
-	encodeSuper, padded, popcount, putRecord, seedOf, type Super,
+	BLOCK, CLUSTER, CLUSTER_BLOCKS, DATA, EPOCH, HEADER, LINK, LZ4, MAX_RECORD, RAW, TRIM, UNIT, UNIT_BITS,
+	padded, popcount, putRecord,
 } from "./format.ts";
 import { BlockMap } from "./map.ts";
 import type { Segments } from "./segments.ts";
+import { seedOf, writeSuper, type Super } from "./super.ts";
 
 /** Bytes in the buffer of the log, of the collector, and of file reads. */
 export const LOG_BUF = 1048576, COLD_BUF = 262144, IO_BUF = 524288;
@@ -354,15 +355,8 @@ export class Store {
 		return this.#lost ??= isFull(e) ? new Error("a flush failed: the host is full", { cause: e }) : e;
 	}
 
-	/** Write the next superblock and make it durable. */
+	/** Change the superblock and make it durable. */
 	writeSuper(change: Partial<Super>): void {
-		const next = { ...this.super, ...change, seq: this.super.seq + 1 };
-		writeSuper(this.c, this.inBuf, this.superFile, next);
-		this.super = next;
+		this.super = writeSuper(this.c, this.inBuf, this.superFile, { ...this.super, ...change });
 	}
-}
-
-export function writeSuper(c: Codec, scratch: number, f: SyncFile, s: Super): void {
-	writeFully(f, encodeSuper(c, scratch, s), (s.seq & 1) * SUPER_SLOT);
-	f.flush();
 }

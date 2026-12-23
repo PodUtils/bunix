@@ -13,7 +13,7 @@ const K = 1024, MiB = K * K, B = 4096;
 
 test("random writes, discards and reads agree with a flat array", async () => {
 	const r = random(3), size = 8 * MiB, flat = new Uint8Array(size), dir = new ModelDir();
-	let d = await SegDisk.open(dir.mount(), { batch: 8 });
+	let d = await SegDisk.open(dir.mount(), { batch: 8, create: true });
 	assert.equal(d.complete, false);
 	await d.format({ size, segment: 256 * K });
 	for (let i = 0; i < 3000; i++) {

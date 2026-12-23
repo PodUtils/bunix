@@ -4,7 +4,9 @@
 // sync; somebody kills the browser, at some times during the boot. Then
 // e2fsck checks an export of the disk, and a new guest checks each file that
 // a completed sync covers. At the end a guest stops cleanly, and one more
-// guest must start from that disk (Linux, with e2fsprogs).
+// guest must start from that disk. The first of these two is also exported
+// while it writes: that image must have each synced file (Linux, with
+// e2fsprogs).
 //
 //   CHROME=... UNKERNEL=/path/to/checkout UNKERNEL_DIST=/path/to/package/dist
 //     node disk/test/browser/guest.ts [--kills 5] [--seed N] [--verbose]
@@ -54,9 +56,19 @@ function fsck(stopped: boolean): string {
 	return "";
 }
 
+/** The files of all syncs before the export must be in its image. */
+function liveFiles(): string {
+	for (let i = Math.max(1, synced - KEEP + 1); i <= synced; i++) {
+		const got = sh("debugfs", "-R", `cat /files/f${i}`, image).stdout, want = Array.from({ length: 20001 }, (_, k) => `${i + k}\n`).join("");
+		if (got !== want) return `the export of a running guest has a wrong file ${i} (${got.length} bytes)`;
+		liveChecked++;
+	}
+	return "";
+}
+
 let on: (path: string, body: Buffer, at: number) => unknown = () => null;
 const { server, origin } = await serve((path, q, body) => on(path, body, Number(q.get("at"))));
-let synced = 0, checked = 0, failed = "", log = "", info: unknown = null, recovered = 0, clean = 0, boots = 0, early = 0, afterStop = "";
+let synced = 0, checked = 0, failed = "", log = "", info: unknown = null, recovered = 0, clean = 0, boots = 0, early = 0, afterStop = "", liveChecked = 0, liveBytes = 0;
 const t = performance.now(), ready: number[] = [], bootMs: number[] = [];
 
 // Sessions: `kills` that a kill ends, one that stops cleanly, and one more that also stops cleanly.
@@ -82,7 +94,7 @@ for (let k = 0; k < kills + 2 && !failed; k++) {
 					if (m.status) end(m.stderr);
 				}
 				fd = openSync(image, "r+");
-				return { size: SIZE, make: k === 0, check: check(synced), first: stop ? 0 : synced + 1, write: WRITE, last: LAST } satisfies Task;
+				return { size: SIZE, make: k === 0, check: check(synced), first: stop ? 0 : synced + 1, write: WRITE, last: LAST, live: k === kills } satisfies Task;
 			}
 			if (path === "new") return readFileSync(image);
 			if (path === "image") writeSync(fd, body, 0, body.length, at);
@@ -91,6 +103,16 @@ for (let k = 0; k < kills + 2 && !failed; k++) {
 				const why = fsck(k > kills);
 				if (k > kills) afterStop = why || "clean";
 				if (why) end(why);
+			} else if (path === "live") {
+				rmSync(image, { force: true });
+				closeSync(openSync(image, "w"));
+				truncateSync(image, SIZE);
+				fd = openSync(image, "r+");
+			} else if (path === "livesent") {
+				closeSync(fd);
+				liveBytes = Number(text());
+				const why = liveBytes ? fsck(true) || liveFiles() : "the guest wrote nothing during the export";
+				if (why) end(`export of a running guest: ${why}`);
 			} else if (path === "boot") {
 				booted = performance.now();
 				boots++;
@@ -124,5 +146,5 @@ server.closeAllConnections();
 rmSync(root, { recursive: true, force: true, maxRetries: 5 });
 if (failed) console.log(`FAILED ${failed}`);
 const median = (a: number[]) => Math.round(a.sort((x, y) => x - y)[a.length >> 1] ?? 0);
-console.log(JSON.stringify({ kills, duringBoot: early, boots, synced, checked, journalReplays: recovered, noReplay: clean, afterStop, failed: failed ? 1 : 0, readyMs: median(ready), bootMs: median(bootMs), seconds: Math.round((performance.now() - t) / 1000) }), JSON.stringify(info));
+console.log(JSON.stringify({ kills, duringBoot: early, boots, synced, checked, journalReplays: recovered, noReplay: clean, afterStop, liveChecked, liveBytes, failed: failed ? 1 : 0, readyMs: median(ready), bootMs: median(bootMs), seconds: Math.round((performance.now() - t) / 1000) }), JSON.stringify(info));
 process.exitCode = failed ? 1 : 0;

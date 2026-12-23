@@ -28,6 +28,8 @@ export interface Setup {
 	syncNames: boolean;
 	/** Flushes run in a different worker: on a slow medium, never, or always. */
 	flushWorker: boolean | "always";
+	/** Make the disk; without it, a disk that is not there is an error. */
+	create?: boolean;
 	/** Where the disk is (place.ts). The disk of unkernel is always in the root of the origin. */
 	place: Place;
 }
@@ -48,6 +50,8 @@ export class Case {
 	readonly work = { reclaimed: 0, checkpoints: 0, pool: 0 };
 	#now = { reclaimed: 0, checkpoints: 0 };
 	error: string | null = null;
+	/** The disk was there one time. From then on it must be there: no session makes a new one. */
+	made = false;
 	openMs: number[] = [];
 	/** Called when the session writes, or when it failed. */
 	onReady: () => void = () => {};
@@ -87,7 +91,7 @@ export class Case {
 	}
 
 	handle(path: string, query: URLSearchParams, body: Buffer): unknown {
-		if (path === "setup") return this.setup;
+		if (path === "setup") return { ...this.setup, create: !this.made } satisfies Setup;
 		if (path === "ack") {
 			this.acked = Number(query.get("op"));
 			this.flushes++;
@@ -99,6 +103,7 @@ export class Case {
 			return bad ? null : this.next();
 		} else if (path === "ready") {
 			this.openMs.push(Number(body.toString()));
+			this.made = true;
 			this.onReady();
 		} else this.fail(`${path}: ${body.toString().slice(0, 1500)}`);
 		return null;

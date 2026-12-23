@@ -8,6 +8,8 @@ import type { SegDevice } from "./device.ts";
 import type { DiskInfo } from "./disk.ts";
 import { exportDisk } from "./image.ts";
 import type { DiskEvent, Space } from "./keeper.ts";
+import { labelOf, type DiskRef } from "./machine.ts";
+import type { Point } from "./super.ts";
 
 /** What the page sees of an event: an error object does not go through a channel on each browser. */
 export type DiskReport =
@@ -19,7 +21,7 @@ export type DiskReport =
 type Ask = { ask: number; what: "info" } | { ask: number; what: "retry" } | { ask: number; what: "export"; file: FileSystemFileHandle; format: "raw" | "pack" };
 type Answer = { answer: number; value?: unknown; error?: { name: string; message: string } };
 
-const channelName = (path: string): string => `web-disk:${path}`;
+const channelName = (r: DiskRef): string => `web-disk:${labelOf(r)}`;
 const plain = (e: unknown) => ({ name: (e as Error)?.name ?? "Error", message: (e as Error)?.message ?? String(e) });
 
 /** The side of the disk. */
@@ -29,8 +31,8 @@ export class ControlServer {
 	/** The newest space state, for a page that comes later. */
 	#space: Space = "ok";
 
-	constructor(path: string) {
-		this.#c = new BroadcastChannel(channelName(path));
+	constructor(r: DiskRef) {
+		this.#c = new BroadcastChannel(channelName(r));
 		this.#c.onmessage = ({ data }: MessageEvent<Ask | Answer | DiskReport>) => {
 			if (!("ask" in data)) return;
 			this.#do(data).then((value) => this.#say({ answer: data.ask, value }), (e) => this.#say({ answer: data.ask, error: plain(e) }));
@@ -56,16 +58,18 @@ export class ControlServer {
 		if (!d) throw new Error("the disk is not open");
 		if (a.what === "info") return { ...d.disk.info(), space: this.#space };
 		if (a.what === "retry") return d.disk.retry();
-		let last = 0;
+		let last = 0, point: Point | null = null;
 		const out = await a.file.createWritable();
 		await exportDisk(d.disk, {
 			format: a.format,
+			onPoint: (p) => { point = p; },
 			onProgress: (done, all) => {
 				if (done < all && performance.now() - last < 200) return;
 				last = performance.now();
 				this.#say({ type: "export", done, all });
 			},
 		}).pipeTo(out);
+		return point;
 	}
 
 	close(): void {
@@ -80,8 +84,8 @@ export class DiskControl {
 	#wait = new Map<number, { done: (v: unknown) => void; fail: (e: Error) => void }>();
 	onReport: (r: DiskReport) => void = () => {};
 
-	constructor(path: string) {
-		this.#c = new BroadcastChannel(channelName(path));
+	constructor(r: DiskRef) {
+		this.#c = new BroadcastChannel(channelName(r));
 		this.#c.onmessage = ({ data }: MessageEvent<Ask | Answer | DiskReport>) => {
 			if ("type" in data) this.onReport(data);
 			if (!("answer" in data)) return;
@@ -109,9 +113,9 @@ export class DiskControl {
 		await this.#ask({ what: "retry" });
 	}
 
-	/** Write the disk to a file that the user selected, while the guest runs. */
-	async export(file: FileSystemFileHandle, format: "raw" | "pack" = "pack"): Promise<void> {
-		await this.#ask({ what: "export", file, format });
+	/** Write the disk to a file that the user selected, while the guest runs. The result says which state the file has. */
+	async export(file: FileSystemFileHandle, format: "raw" | "pack" = "pack"): Promise<Point> {
+		return await this.#ask({ what: "export", file, format }) as Point;
 	}
 
 	close(): void {

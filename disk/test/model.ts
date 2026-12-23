@@ -82,8 +82,10 @@ export class ModelDir {
 	quota: number;
 	/** The handles of this session. */
 	#session: object = {};
-	/** Called for each write, for the statistics of a test. */
+	/** Bytes that all writes had. */
 	written = 0;
+	/** Calls that change the host, or that make a change durable. */
+	changes = 0;
 
 	constructor(o: ModelOptions = {}) {
 		this.o = o;
@@ -103,6 +105,7 @@ export class ModelDir {
 			remove: async (name) => { live(); this.#remove(name); },
 			syncNames: async () => {
 				live();
+				this.changes++;
 				this.#durableNames = new Map(this.files);
 				this.#nameChanges = [];
 			},
@@ -133,6 +136,7 @@ export class ModelDir {
 		let f = this.files.get(name);
 		if (!f) {
 			if (!create) throw named("NotFoundError", `${name}: not found`);
+			this.changes++;
 			f = new ModelFile();
 			this.files.set(name, f);
 			this.#name({ name, file: f });
@@ -160,6 +164,7 @@ export class ModelDir {
 			if (closed) throw named("InvalidStateError", "the handle is closed");
 		};
 		const change = (c: Change) => {
+			this.changes++;
 			f.apply(c);
 			f.pending.push(c);
 		};
@@ -189,10 +194,12 @@ export class ModelDir {
 			},
 			flush: () => {
 				live();
+				this.changes++;
 				f.sync();
 			},
 			...(this.o.later ? { flushLater: () => {
 				live();
+				this.changes++;
 				const same = f.size === f.flushedSize;
 				f.flushedSize = f.size;
 				if (!same) return f.sync(), null;
@@ -213,6 +220,7 @@ export class ModelDir {
 		const f = this.files.get(name);
 		if (!f) return;
 		if (f.open === this.#session) throw new DiskInUseError(`${name}: open`);
+		this.changes++;
 		this.files.delete(name);
 		this.#name({ name, file: null });
 	}
@@ -255,6 +263,23 @@ export class ModelDir {
 		this.#durableNames = new Map(names);
 		this.#nameChanges = [];
 		this.kill();
+	}
+
+	/** Put files on the medium, as another program would. */
+	load(files: Record<string, Uint8Array>): void {
+		for (const [name, data] of Object.entries(files)) {
+			const f = new ModelFile();
+			f.data = data.slice();
+			f.durable = data.slice();
+			f.size = data.length;
+			this.files.set(name, f);
+			this.#durableNames.set(name, f);
+		}
+	}
+
+	/** The content of all files now. */
+	dump(): Record<string, Uint8Array> {
+		return Object.fromEntries([...this.files].map(([name, f]) => [name, f.data.slice(0, f.size)]));
 	}
 
 	/** Damage: change bytes of the durable image of a file. */

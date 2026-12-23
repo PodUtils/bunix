@@ -41,6 +41,7 @@ const EN = {
 		memoryUnknown: "This browser doesn't say how much memory this PC has. You can still start Linux.",
 		space: "Space on the drive",
 		spaceOk: (free: string) => `This site can use ${free} on the drive.`,
+		spaceMuch: "There's enough space on the drive.",
 		spaceUnknown: "This browser doesn't say how much space is free. You can still start Linux.",
 		test: "This is a test version of bunix. A later version might not open the Linux you set up now. If you clear this site's data, you delete your Linux and its files too. To keep a copy, open your Linux and choose \"Save to a file\".",
 	},

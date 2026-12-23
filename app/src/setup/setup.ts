@@ -119,7 +119,7 @@ export class Setup {
 			const made = await navigator.locks.request(MAKING, async (): Promise<{ record: MachineRecord; mine: boolean } | string> => {
 				const there = (await app.machines.unfinished())[0] ?? (another ? undefined : (await app.machines.list())[0]);
 				if (there) return { record: there, mine: false };
-				const free = await freeSpace(), { needs } = costOf(release, recipe, await partsHere(release, app.content, this.#loader));
+				const { needs } = costOf(release, recipe, await partsHere(release, app.content, this.#loader)), free = await freeSpace(needs);
 				if (free !== null && free < needs) return text.summary.noRoom(size(needs), size(free));
 				return { record: await this.#make(release, recipe, quick), mine: true };
 			});

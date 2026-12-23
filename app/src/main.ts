@@ -128,7 +128,7 @@ export class App {
 		}, (e) => (this.note(`the release of the site: ${faultOf(e).detail}`), null));
 		let problems = look(space);
 		// A cut import can leave a large image that no machine has.
-		if (problems.some((p) => p.id === "space") && await release) problems = look(await this.clean().then(freeSpace, () => space));
+		if (problems.some((p) => p.id === "space") && await release) problems = look(await this.clean().then(() => freeSpace(), () => space));
 		this.note(`${this.browser.name} ${this.browser.version}, ${Math.round(facts.speed / 1e6)} M turns, files ${facts.files ?? "ok"}, isolated ${crossOriginIsolated}, build ${this.site.build}, ${list.length} machines`);
 		if (problems.some((p) => p.stops)) return showProblems(words.cannotStart, problems.filter((p) => p.stops), this.log.join("\n"));
 		const wanted = new URLSearchParams(location.search).get("m"), last = this.older.find((m) => (wanted ? m.id === wanted : m.used > (list[0]?.used ?? 0)));
@@ -147,7 +147,7 @@ export class App {
 		if (wanted && !record) return this.fail({ code: "machine-gone", detail: `no machine ${wanted.slice(0, 40)}` });
 		if (record) return this.open(record);
 		const r = await release;
-		const free = await this.clean().then(freeSpace, () => space);
+		const free = await this.clean().then(() => freeSpace(), () => space);
 		if (!r) return this.fail({ code: navigator.onLine ? "content-missing" : "content-offline", detail: "no release" });
 		await this.setup.open(r, problems, free);
 	}

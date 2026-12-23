@@ -5,6 +5,7 @@
 
 import { logo, shots } from "../../../design/src/samples.ts";
 import type { Feature } from "../release.ts";
+import { MUCH } from "../checks.ts";
 import { size } from "../words.ts";
 import { addedBytes, closure, GROUPS } from "./catalog.ts";
 import { h, select } from "./dom.ts";
@@ -44,7 +45,7 @@ function welcome(w: Wizard): View {
 			h("details", { className: "pc-check", id: "setup-check", open: !good }, h("summary", { "data-is": good ? "ok" : "look" }, good ? t.allGood : t.check), h("ul", { className: "checks" },
 				check(t.browser, "ok", t.browserOk(pc.browser)),
 				check(t.memory, warn("memory") ? "look" : pc.memoryGiB === null ? "unknown" : "ok", warn("memory")?.text ?? (pc.memoryGiB === null ? t.memoryUnknown : (pc.memoryGiB >= 8 ? t.memoryMore : t.memoryOk)(`${pc.memoryGiB} GB`)), steps("memory")),
-				check(t.space, space ? "look" : pc.free === null ? "unknown" : "ok", space?.text ?? (pc.free === null ? t.spaceUnknown : t.spaceOk(size(pc.free))), space ? steps(space.id) : []),
+				check(t.space, space ? "look" : pc.free === null ? "unknown" : "ok", space?.text ?? (pc.free === null ? t.spaceUnknown : pc.free >= MUCH ? t.spaceMuch : t.spaceOk(size(pc.free))), space ? steps(space.id) : []),
 				others.map((p) => check(t.is.look, "look", p.text, steps(p.id))),
 			)),
 			h("p", { className: "test", id: "setup-net", hidden: !pc.net }, pc.net),

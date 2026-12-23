@@ -1,20 +1,18 @@
 // SPDX-License-Identifier: 0BSD
-// The dialogs "Memory and storage" and "Folders and copies", the state line
-// of the copy, and the notices about the storage. storage-page.ts does the
-// work. All text is in words.ts.
+// The dialogs and notices for storage choices.
 
 import { codeOf } from "../../mem/src/codes.ts";
 import { diskOf, driveOf, leastDrive, memoryAdvice, memoryChoices, memoryOf, usedOf, type DriveUse } from "./limits.ts";
 import type { App } from "./main.ts";
 import { releaseFor } from "./releases.ts";
+import { showBase } from "./share/base-recovery.ts";
 import { canFolders } from "./storage-page.ts";
 import { hasPickers, type FolderChoice, type StorageNote } from "./storage.ts";
-import { ask, cover, dialog, dropNotice, el, notice } from "./ui.ts";
+import { ask, dialog, dropNotice, el, notice } from "./ui.ts";
 import { pickFolder } from "./user-files.ts";
 import { size, words } from "./words.ts";
 
 const w = words.storage, OTHER = "other";
-/** GiB of memory of this PC, as far as the browser tells it. */
 const device = (): number | undefined => (navigator as { deviceMemory?: number }).deviceMemory;
 
 function row(...parts: (Node | string)[]): HTMLElement {
@@ -29,7 +27,6 @@ function line(text: string, quiet = false): HTMLElement {
 	return Object.assign(document.createElement("span"), { textContent: text, className: quiet ? "quiet" : "" });
 }
 
-/** "2 minutes ago". */
 export function ago(ms: number, now = Date.now()): string {
 	const s = Math.max(0, now - ms) / 1000;
 	if (s < 45) return w.justNow;
@@ -49,7 +46,6 @@ export class StorageUi {
 		el("fo-copy").onclick = () => void this.#pick((d) => this.#copyTo(d));
 		el("fo-allow").onclick = () => void app.storage.allow();
 		setInterval(() => this.#state(), 20_000);
-		// A folder can also be dropped on the dialog.
 		const d = el("d-folders");
 		d.ondragover = (e) => e.preventDefault();
 		d.ondrop = (e) => {
@@ -60,9 +56,6 @@ export class StorageUi {
 		};
 	}
 
-	// --- memory and storage -----------------------------------------------------------------
-
-	/** `atLeast`: MiB of memory that a part of the page asks for. */
 	async limits(atLeast = 0): Promise<void> {
 		const { storage } = this.#app, s = this.#app.session;
 		if (!s) return;
@@ -109,7 +102,6 @@ export class StorageUi {
 		d.showModal();
 	}
 
-	/** What takes the space now. With a limit, the bar is as long as the limit. */
 	#bar(u: DriveUse, driveMiB: number | null): void {
 		const all = driveMiB ? driveMiB * 1048576 : usedOf(u) || 1, parts: [string, string, number][] = [["changes", w.changes, u.changes], ["image", w.image, u.image], ["memory", w.savedMemory, u.memory]];
 		el("st-bar").replaceChildren(...parts.map(([id, , n]) => {
@@ -126,8 +118,6 @@ export class StorageUi {
 		el("st-sum").textContent = driveMiB ? w.sumOf(size(usedOf(u)), size(all)) : w.sum(size(usedOf(u)));
 	}
 
-	// --- folders and copies --------------------------------------------------------------------
-
 	folders(): void {
 		if (!this.#app.session) return;
 		this.#say("");
@@ -139,7 +129,6 @@ export class StorageUi {
 		el("fo-say").textContent = text;
 	}
 
-	/** Run something, and say in the dialog or in a notice why it did not work. */
 	async #try(fn: () => Promise<unknown>): Promise<void> {
 		try {
 			this.#say("");
@@ -167,7 +156,6 @@ export class StorageUi {
 	#copyTo(d: FileSystemDirectoryHandle): Promise<void> {
 		return this.#try(async () => {
 			const s = this.#app.session!, newest = this.#app.newest;
-			// The copy has no system in it. On another PC the site must have it.
 			if (newest && !await releaseFor({ system: s.record.system, image: s.system.image }, newest, this.#app.content)) return this.#say(w.copyOnlyHere);
 			await this.#app.storage.setCopy(d);
 		});
@@ -197,7 +185,6 @@ export class StorageUi {
 		else dropNotice("allow");
 	}
 
-	/** The state line of the copy, in the dialog and at the bottom of the page. */
 	#state(): void {
 		const { storage } = this.#app, { copy } = storage.choice, n = storage.notes.get("copy"), waits = storage.waiting.some((x) => x.what === "copy");
 		const text = !copy ? "" : waits ? w.copyWaits(copy.folder) : n?.what === "copy" && n.state === "failed" ? w.copyFailed(copy.folder) : n?.what === "copy" && n.state === "works" && !copy.saved ? w.copyWorks(copy.folder) : copy.saved ? w.copyAt(copy.folder, ago(copy.saved)) : n?.what === "copy" ? w.copyWorks(copy.folder) : w.copyNotYet(copy.folder);
@@ -206,15 +193,13 @@ export class StorageUi {
 		el("fo-copy-state").textContent = text ? `${text}.` : w.noCopy;
 	}
 
-	// --- notes of the worker -----------------------------------------------------------------------
-
 	#note(n: StorageNote): void {
 		const { storage } = this.#app;
 		if (n.what === "base") {
-			cover(n.state === "lost" ? w.baseLost : n.state === "changed" ? w.baseChanged : n.state === "damaged" ? w.baseDamaged : "");
-			if (n.state === "damaged") notice("base", w.baseChoice, [{ text: words.tryAgain, run: () => this.#try(() => storage.tryBase()) }, { text: w.goOnWithout, run: () => this.#try(() => storage.withoutDamaged()) }], "");
-			else dropNotice("base");
+			this.#draw();
+			showBase(storage, n);
 			this.#app.note(`base: ${n.state} ${n.why ?? ""}`);
+			return;
 		} else if (n.what === "limit") {
 			if (n.state === "refused") return this.#app.note("limit: this Linux does not take the number");
 			if (n.state === "ok") dropNotice("limit");
@@ -228,7 +213,6 @@ export class StorageUi {
 		} else if (n.what === "copy" && n.state === "failed") {
 			const { disk } = n, folder = storage.choice.copy?.folder ?? "";
 			if (disk) void ask(w.replaceCopyTitle, w.replaceCopy(folder), w.replace, true).then((yes) => {
-				// The user can have picked another folder while the question was open.
 				if (storage.choice.copy?.id === n.to) void this.#try(() => (yes ? storage.replaceCopy(disk) : storage.dropCopy()));
 			});
 			else if (n.error?.name === "ForeignFileError") notice("copy", w.copyForeign(folder));

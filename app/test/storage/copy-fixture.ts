@@ -51,13 +51,13 @@ class Folder {
 	}
 }
 
-export async function machine() {
+export async function machine(base: FileSystemFileHandle | null = null) {
 	const folder = new Folder(), dir = folder as unknown as FileSystemDirectoryHandle;
 	const parent = { getDirectoryHandle: async () => dir } as unknown as FileSystemDirectoryHandle;
 	const notes: StorageNote[] = [];
 	const storage = new MachineStorage("0011223344556677", {
-		limit: null, diskBytes: 0, base: null, place: null, folders: [],
-		copy: { id: "choice", dir: parent, about: {} },
+		limit: null, diskBytes: 0, base, place: null, folders: [],
+		copy: base ? null : { id: "choice", dir: parent, about: {} },
 	}, (n) => notes.push(n));
 	const size = 256 * BLOCK;
 	await storage.open(new ModelDir().home(), { machine: "source", size, segment: 192 * 1024, create: true }, { batch: 4, ckptBytes: 96 * 1024, waitMs: 0 });

@@ -1,9 +1,5 @@
 // SPDX-License-Identifier: 0BSD
-// The storage choices of the user in the worker of the kernel (storage.ts):
-// the limit for the disk, the file that the machine runs from, the copy in a
-// folder, and the folders of the PC. disks.ts makes one of these for a
-// machine that has choices, and gives it the calls of the page that start
-// with "storage-".
+// Storage choices in the kernel worker.
 
 import { SegDevice, type GuestDisk } from "../../disk/src/device.ts";
 import type { SegDisk } from "../../disk/src/disk.ts";
@@ -35,7 +31,6 @@ interface Saved {
 type Note = StorageNote extends infer N ? N extends StorageNote ? Omit<N, "t"> : never : never;
 const plain = (e: unknown) => ({ name: (e as Error)?.name ?? "Error", message: (e as Error)?.message ?? String(e) });
 
-/** The disk of the machine, and what it tells about the work of the guest. */
 export class StoredDisk<D extends GuestDisk = GuestDisk> extends SegDevice<D> implements HostDisk {
 	changes = 0;
 	onMoved: (bytes: number) => void = () => {};
@@ -83,17 +78,15 @@ export class MachineStorage {
 		for (const f of o.folders) this.#folder(f);
 	}
 
-	/** Open the disk of the machine, with its limit, and on its file if it runs from one. */
 	async open(home: Home, spec: DiskSpec, { onEvent, ...o }: OpenOptions): Promise<SegDisk | LayerDisk> {
 		const files = this.#limit.home(home), opts: OpenOptions = { ...o, onEvent: (e) => { if (!this.#ownEvent(e)) onEvent?.(e); } }, size = Math.max(spec.size, this.#o.diskBytes);
-		// The count of files that nobody opened takes a moment on a large disk. The start does not wait for it.
+		// Counting unopened files can take time on a large disk.
 		void this.#limit.count(home).catch(() => {});
 		if (!this.#o.base) return this.#disk = (await openDisk(files, { ...spec, size }, opts)).disk;
 		const { disk } = await LayerDisk.open(files, { ...spec, size }, await openBase(this.#o.base), { ...opts, onLost: (e) => this.#lost(e) });
 		return this.#disk = disk;
 	}
 
-	/** The device for the kernel. `onEnd` runs when it closes. */
 	device(onEnd: () => void): StoredDisk {
 		const d = this.#device = new StoredDisk(this.#disk!, () => {
 			this.#ended = true;
@@ -106,7 +99,6 @@ export class MachineStorage {
 		return d;
 	}
 
-	/** Look for the file until it is there again. */
 	#lost(e: Error): void {
 		let state = "";
 		if (e.name === "CorruptDiskError") return this.#say({ what: "base", state: "damaged", why: e.message });
@@ -173,7 +165,6 @@ export class MachineStorage {
 		return { used: this.#limit.used, live, room: room === Infinity ? null : room, diskBytes: this.#disk!.size };
 	}
 
-	/** A saved machine needs its folders at restore. A new boot gets them when it can answer. */
 	options(cmdline: string, restored: boolean, saved?: unknown): { cmdline: string; mounts?: Record<string, { fs: PcFolder; readOnly: boolean; inodes: "path"; requestTimeout: number }> } {
 		const room = this.#room(), known = (saved as Saved | undefined)?.folders ?? {};
 		if (restored) for (const [id, f] of this.#folders) if (known[id]) f.fs.restore(known[id]);
@@ -265,7 +256,6 @@ export class MachineStorage {
 	#setCopy(o: CopyOrder | null): Promise<void> {
 		this.#copyEnds.abort(new CodedError("save-cancelled", "another folder"));
 		const { signal } = this.#copyEnds = new AbortController(), pause = () => new Promise<void>((f) => setTimeout(f, 5));
-		// A disconnect can arrive after the browser has started to close the index.
 		const previous = this.#previousCopy = this.#copy?.ended ?? this.#previousCopy;
 		let yes = o?.replace;
 		this.#copy = o && new CopyKeeper(async () => {
@@ -298,12 +288,16 @@ export class MachineStorage {
 				this.#say({ what: "base", state: "ok" });
 			},
 			"storage-base-without": async () => {
-				if (this.#disk instanceof LayerDisk) this.#disk.goOn();
-				this.#say({ what: "base", state: "ok" });
+				if (!(this.#disk instanceof LayerDisk)) throw new CodedError("state", "the machine does not run from a file");
+				this.#disk.goOn();
+				this.#say({ what: "base", state: "degraded" });
 			},
 			"storage-save-over": async ({ file, about, whole }) => {
 				if (!(this.#disk instanceof LayerDisk)) throw new CodedError("state", "the machine does not run from a file");
 				if (!await file.isSameEntry(this.#o.base!)) throw new CodedError("disk-changed", "Linux runs from another file");
+				// An exclusive native stream still replaces an intervening PC edit.
+				const root = await globalThis.navigator?.storage?.getDirectory();
+				if (!root || !await root.resolve(file)) throw new CodedError("state", "Save to a new file. Another program can change the original.");
 				await writeOver(this.#disk, file, about, whole ? this.#vm!.image : null, this.onSaving);
 			},
 			"storage-copy": async (o) => {

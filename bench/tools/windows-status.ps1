@@ -11,10 +11,11 @@ function Get-Ours {
 	# too. So these are ours: the parent of a winjob.exe of this work directory,
 	# a program with the path of this directory, and series.mjs.
 	$jobs = @($all | Where-Object { $_.Name -eq 'winjob.exe' -and $_.CommandLine -match $work })
+	# PowerShell gives -and and -or the same rank, so each part has brackets.
 	$all | Where-Object {
-		$jobs.ProcessId -contains $_.ProcessId -or
-		$_.Name -eq 'node.exe' -and ($jobs.ParentProcessId -contains $_.ProcessId -or $_.CommandLine -match "$bench|\sseries\.mjs\s") -or
-		$_.Name -eq 'msedge.exe' -and $_.CommandLine -match $work
+		($jobs.ProcessId -contains $_.ProcessId) -or
+		(($_.Name -eq 'node.exe') -and (($jobs.ParentProcessId -contains $_.ProcessId) -or ($_.CommandLine -match "$bench|\sseries\.mjs\s"))) -or
+		(($_.Name -eq 'msedge.exe') -and ($_.CommandLine -match $work))
 	}
 }
 $ours = @(Get-Ours)
@@ -33,7 +34,7 @@ Start-Sleep -Seconds 3
 Get-CimInstance Win32_Process | ForEach-Object {
 	$cpu = if ($before.ContainsKey($_.ProcessId)) { ($_.KernelModeTime + $_.UserModeTime - $before[$_.ProcessId]) / 3e7 } else { 0 }
 	$mine = $ours.ProcessId -contains $_.ProcessId
-	if ($_.ProcessId -gt 4 -and $_.ProcessId -ne $PID -and ($cpu -gt 0.05 -or $mine -and $_.Name -ne 'msedge.exe')) {
+	if ($_.ProcessId -gt 4 -and $_.ProcessId -ne $PID -and ($cpu -gt 0.05 -or ($mine -and $_.Name -ne 'msedge.exe'))) {
 		$line = "$($_.CommandLine)"
 		"$(if ($mine) { 'ours ' } else { 'other' }) $($_.ProcessId) $($_.Name) CPU $([Math]::Round($cpu, 2)) since $($_.CreationDate.ToUniversalTime().ToString('HH:mm')) $($line.Substring([Math]::Max(0, $line.Length - 110)))"
 	}

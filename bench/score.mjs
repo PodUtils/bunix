@@ -1,0 +1,201 @@
+#!/usr/bin/env node
+// SPDX-License-Identifier: 0BSD
+// The scoreboard: what a user sees of one version of the page, in 10 minutes,
+// and one line for it in a table.
+//
+//   node score.mjs [--url URL] [--rounds 3]       measure; writes score.json
+//   node score.mjs --url NEW --against OLD        both in turns on this machine;
+//                                                 exit 3 when NEW is worse
+//   node score.mjs add score.json --file SCORE.md   add the line; exit 3 when a
+//                                                 number is more than 10% worse
+//                                                 than the version before
+//
+// One round is a new profile and three visits: the first one over a line of
+// 20 Mbit/s and 40 ms, with 40 s of rest; a later one with some work; and one
+// after the browser was closed 1 s after a write. It says when a version got
+// clearly worse. It is not a comparison with a verdict: that is series.mjs.
+// "Worse" is more than 10% and more than `least`: what two runs of the same
+// version differ by on a busy machine.
+//
+// Not in it yet: the systems beside Debian, desktop programs, a build with make
+// (the public image has no compiler), the network of the guest.
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { now, sleep } from "./lib/host.mjs";
+import { PROFILES } from "./lib/profiles.mjs";
+import { median, quantile } from "./lib/stats.mjs";
+import { cleanUp, dropCache, guard, keepAway, lockFile, programVersion, remove } from "./lib/system.mjs";
+import { findChrome } from "./lib/browser.mjs";
+import { command, key, visit } from "./site.mjs";
+
+/** better: which direction is good. A "count" must reach its full number. */
+export const COLUMNS = [
+	{ id: "first", title: "first visit: click to answer, s", better: "less", least: 1 },
+	{ id: "firstMb", title: "MB before it", better: "less", least: 1 },
+	{ id: "later", title: "later visit: page to answer, s", better: "less", least: 0.3 },
+	{ id: "wentOn", title: "later visits that went on", better: "count" },
+	{ id: "restMib", title: "memory at rest, MiB", better: "less", least: 30 },
+	{ id: "keyMs", title: "key to screen, 95%, ms", better: "less", least: 10 },
+	{ id: "loop", title: "shell loop, s", better: "less", least: 0.3 },
+	{ id: "python", title: "python3, s", better: "less", least: 0.3 },
+	{ id: "write", title: "write 20 MB + sync, s", better: "less", least: 0.3 },
+	{ id: "kept", title: "files kept", better: "count" },
+	{ id: "failed", title: "failed units", better: "zero" },
+];
+const JOBS = {
+	loop: ["i=0; while [ $i -lt 100000 ]; do i=$((i+1)); done; echo $i", "100000"],
+	python: ['python3 -c "import json; print(json.dumps(sum(x * x for x in range(200000))))"', "2666646666700000"],
+	write: ["dd if=/dev/zero of=big bs=1M count=20 conv=fsync 2>/dev/null && stat -c %s big; rm -f big", "20971520"],
+};
+
+/** From the key event in the page to its letter in the text of the terminal. */
+async function keyDelay(page) {
+	const text = "# the time of each key of this line";
+	await page.evaluate(`(() => {
+		const rows = document.querySelector("#term .xterm-rows");
+		const k = (globalThis.keys = { times: [], want: null, t: 0 });
+		addEventListener("keydown", () => { k.t = performance.now(); }, true);
+		new MutationObserver(() => {
+			if (!k.t || !k.want || !rows.innerText.replace(/\\u00a0/g, " ").includes(k.want)) return;
+			k.times.push(performance.now() - k.t);
+			k.t = 0;
+		}).observe(rows, { childList: true, subtree: true, characterData: true });
+	})()`);
+	for (let i = 0; i < text.length; i++) {
+		// A blank at the end of a line is not in the text of the screen.
+		await page.evaluate(`keys.want = ${text[i] === " " ? "null" : JSON.stringify(text.slice(0, i + 1))}`);
+		await key(page, text[i]);
+		await sleep(80);
+	}
+	await key(page, "\n");
+	const times = await page.evaluate("keys.times");
+	if (times.length < 20) throw new Error(`key delay: only ${times.length} keys came to the screen`);
+	return times;
+}
+
+async function round(env, url, number) {
+	const dataDir = join(env.runDir, "score");
+	await remove(dataDir);
+	const one = (first, line, work) => visit({ env, dataDir, url, line, first, work });
+	const last = async (page, cmd) => (await command(page, cmd)).output.trim().split("\n").at(-1);
+	const read = (page) => last(page, "cat ~/note");
+	const first = await one(true, { mbit: 20, rttMs: 40 }, async ({ page }) => {
+		await command(page, `KEEP=memory; echo a${number} >~/note; sync`);
+		await sleep(40_000);
+	});
+	await dropCache(dataDir);
+	const later = await one(false, {}, async ({ page }) => {
+		const out = { wentOn: (await command(page, "echo V${KEEP}V")).output.includes("VmemoryV"), kept: (await read(page)) === `a${number}`, jobs: {} };
+		out.keys = await keyDelay(page);
+		for (const [name, [cmd, answer]] of Object.entries(JOBS)) {
+			const r = await command(page, cmd, 600_000);
+			// A long command goes over more than one line of the screen, so only the last line is the answer.
+			if (r.output.trim().split("\n").at(-1) !== answer) throw new Error(`${name}: false output ${r.output.slice(0, 200)}`);
+			out.jobs[name] = (r.at - r.sent) / 1000;
+		}
+		out.failed = Number(await last(page, "systemctl --failed --no-legend --plain | wc -l"));
+		await command(page, `echo b${number} >~/note; sync`);
+		await sleep(1000);
+		return out;
+	});
+	await dropCache(dataDir);
+	const third = await one(false, {}, async ({ page }) => ({ kept: (await read(page)) === `b${number}` }));
+	await remove(dataDir);
+	return {
+		first: first.marks.answer / 1000, firstMb: first.bytes.answer.site / 1e6, restMib: first.usageEnd.footprint / 2 ** 20,
+		later: [later.marks.answer / 1000, third.marks.answer / 1000], wentOn: [later.wentOn], kept: [later.kept, third.kept], keys: later.keys, ...later.jobs, failed: later.failed,
+	};
+}
+
+/** The rounds to one value for each column. */
+export function summary(rounds) {
+	const all = (id) => rounds.flatMap((r) => r[id]);
+	const count = (id) => `${all(id).filter(Boolean).length}/${all(id).length}`;
+	return Object.fromEntries(COLUMNS.map(({ id }) => [id, id === "wentOn" || id === "kept" ? count(id) : id === "keyMs" ? quantile(all("keys"), 0.95) : id === "failed" ? Math.max(...all(id)) : median(all(id))]));
+}
+
+const show = (v) => (typeof v === "number" ? String(Number(v.toPrecision(3))) : v);
+const DATA = /<!-- score (\{.*\}) -->/;
+
+/** One line, and what is worse than in the last line of the same system. */
+export function line(score, before) {
+	const worse = [];
+	const cells = COLUMNS.map(({ id, title, better, least = 0 }) => {
+		const v = score.values[id], old = before?.values[id];
+		if (better === "zero" && v > 0) worse.push(`${title}: ${v}`);
+		if (better === "count") {
+			const [a, b] = v.split("/").map(Number);
+			// Work must never get lost. Fewer visits that went on is a step back.
+			if (id === "kept" ? a < b : old && a / b < old.split("/")[0] / old.split("/")[1]) worse.push(`${title}: ${v}`);
+		}
+		if (better !== "less" || !(old > 0)) return show(v);
+		const change = v / old - 1;
+		if (change > 0.1 && v - old > least) worse.push(`${title}: ${show(old)} to ${show(v)}`);
+		return `${show(v)} (${change < 0 ? "" : "+"}${(change * 100).toFixed(0)}%)`;
+	});
+	return { worse, text: `| ${score.date} | ${score.build} | ${score.system} | ${score.rounds} | ${cells.join(" | ")} | ${worse.length ? `**WORSE:** ${worse.join("; ")}` : before ? "ok" : "first line"} | <!-- score ${JSON.stringify({ system: score.system, build: score.build, values: score.values })} -->` };
+}
+
+export function add(score, file) {
+	const cells = ["date (UTC)", "build", "system", "rounds", ...COLUMNS.map((c) => c.title), "against the version before"];
+	const text = existsSync(file) ? readFileSync(file, "utf8") : `# Scoreboard\n\nOne line for each version, by \`bench/score.mjs\`; medians. In brackets: the change to the version before on the same system. More than 10% worse stops a publication.\n\n| ${cells.join(" | ")} |\n|${" --- |".repeat(cells.length)}\n`;
+	const before = text.split("\n").map((l) => DATA.exec(l)?.[1]).filter(Boolean).map((j) => JSON.parse(j)).findLast((s) => s.system === score.system);
+	const { worse, text: row } = line(score, before);
+	writeFileSync(file, `${text.trimEnd()}\n${row}\n`);
+	return worse;
+}
+
+async function main() {
+	const { values: o, positionals } = parseArgs({ allowPositionals: true, options: {
+		url: { type: "string", default: "https://bunix.ajam.dev/" }, against: { type: "string" }, rounds: { type: "string", default: "3" }, profile: { type: "string", default: "L4" }, chrome: { type: "string" }, lock: { type: "string" }, file: { type: "string" },
+	} });
+	if (positionals[0] === "add") {
+		if (!positionals[1] || !o.file) throw new Error("usage: node score.mjs add score.json --file SCORE.md");
+		const worse = add(JSON.parse(readFileSync(positionals[1], "utf8")), o.file);
+		console.log(worse.length ? `WORSE:\n${worse.map((w) => `  ${w}`).join("\n")}` : "nothing is more than 10% worse");
+		return worse.length ? 3 : 0;
+	}
+	const work = process.env.BENCH_WORK;
+	if (!work) throw new Error("set BENCH_WORK");
+	const chrome = findChrome(o.chrome);
+	const started = new Date().toISOString();
+	const out = join(work, "results", `${started.replace(/[:.]/g, "-")}-score`);
+	mkdirSync(out, { recursive: true });
+	const profile = PROFILES[o.profile];
+	await guard();
+	if (profile.cpus) await keepAway(profile.cpus);
+	const rounds = [], others = [];
+	const t0 = now();
+	const buildOf = async (url) => (await (await fetch(new URL("site.json", url))).json()).build;
+	const build = await buildOf(o.url), other = o.against && await buildOf(o.against);
+	try {
+		for (let i = 0; i < Number(o.rounds); i++) {
+			// In turns, and the first one changes: a machine that gets slower harms both.
+			const both = [[o.url, rounds, "this"], ...(other ? [[o.against, others, "the other"]] : [])];
+			for (const [url, list, name] of i % 2 ? both : both.reverse()) {
+				const lock = await lockFile(o.lock ?? process.env.BENCH_LOCK ?? join(work, "bench.lock"), { pauseMs: 10_000 });
+				try {
+					list.push(await round({ chrome, profile, out, runDir: join(work, "run") }, url, i));
+				} finally {
+					await lock.release();
+				}
+				console.log(`round ${i + 1}, ${name}: ${JSON.stringify(summary(list.slice(-1)))}`);
+			}
+		}
+	} finally {
+		await cleanUp();
+	}
+	if (await buildOf(o.url) !== build || (other && await buildOf(o.against) !== other)) throw new Error("a new version was published during the test: start again");
+	const score = { date: started.slice(0, 16).replace("T", " "), build, system: `${(await programVersion(chrome)).replace(/^Microsoft |^Google /, "").replace(/(\d+)\.[\d.]+/, "$1")}, ${process.platform === "win32" ? "Windows" : "Linux"}, ${o.profile}`, rounds: rounds.length, values: summary(rounds), raw: rounds };
+	const before = other ? { build: other, system: score.system, values: summary(others) } : undefined, { text, worse } = line(score, before);
+	if (before) Object.assign(score, { against: { ...before, raw: others }, worse });
+	writeFileSync(join(out, "score.json"), `${JSON.stringify(score, null, 1)}\n`, { flush: true });
+	if (before) for (const { id, title } of COLUMNS) console.log(`score: ${title}: ${show(before.values[id])} to ${show(score.values[id])}`);
+	console.log(`${text.replace(/ <!--.*/, "")}\n${((now() - t0) / 60_000).toFixed(1)} min; results: ${out}`);
+	if (worse.length && before) console.log(`score: WORSE than ${other}: ${worse.join("; ")}`);
+	return worse.length && before ? 3 : 0;
+}
+
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = await main();

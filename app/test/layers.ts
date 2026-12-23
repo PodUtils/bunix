@@ -14,8 +14,8 @@ import { selectionFor, withSelection, type Release, type System } from "../src/r
 import { main, type Bench } from "./case.ts";
 import { sleep, type Tab } from "./site.ts";
 
-/** What the initramfs has mounted: the id of each layer, and no reason for the safe mode. */
-const IDS = "cat /usr/lib/kw-layer/id-* 2>/dev/null; cat /run/kw-overlay.msg 2>/dev/null; true";
+/** What the initramfs has mounted: the id of each layer, and its words about the safe mode, if there are any. */
+const IDS = "cat /usr/lib/kw-layer/id-* 2>/dev/null; grep -v '^kw-data: grew ' /run/kw-overlay.msg 2>/dev/null; true";
 const NO_PICKER = "delete globalThis.showSaveFilePicker;";
 
 /** The release for a machine with the largest selection of the site. */

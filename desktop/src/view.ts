@@ -1,0 +1,332 @@
+// SPDX-License-Identifier: 0BSD
+// The guest's screen in an element of the page: it draws what changes, and
+// takes the keyboard, the pointer and the wheel. The browser draws the
+// pointer itself, with the guest's picture for it, so it moves at once.
+
+import { domButtonToLinux } from "unkernel-sdk/core/input.ts";
+import { Agent } from "./agent.ts";
+import { Keyboard } from "./keys.ts";
+import { makePainter, type Painter } from "./painter.ts";
+import { DamageRing, type Rect, type Screen, type ToGuest, type ToPage } from "./protocol.ts";
+import { Speaker } from "./speaker.ts";
+
+/** One click of a wheel in pixels, as Chromium reports it on Windows. */
+const WHEEL_STEP = 100;
+/** Above this many pixels the guest draws at the size of CSS pixels, because its CPU is slow. */
+const SHARP_PIXELS = 1_600_000;
+
+export interface ViewOptions {
+	painter?: "auto" | "webgl2" | "2d";
+	/** Called after each drawing, with the parts that changed. For the tests. */
+	onDraw?: (rects: readonly Rect[], at: number) => void;
+}
+
+export class DesktopView extends EventTarget {
+	readonly box: HTMLElement;
+	readonly agent: Agent;
+	readonly speaker = new Speaker();
+	painter: Painter;
+	/** The picture of the guest, or null. */
+	screen: Screen | null = null;
+	/** The guest reads the keyboard and the pointer. */
+	input = { keyboard: false, pointer: false };
+	onDraw: ViewOptions["onDraw"];
+	#o: ViewOptions;
+	#port: MessagePort | null = null;
+	#ring: DamageRing | null = null;
+	#frame = 0;
+	#losses = 0;
+	#wheel = 0;
+	#keys = new Keyboard((code, down) => this.#key(code, down));
+	/** A paste holds the keys back until the guest has the text. */
+	#held: ToGuest[] | null = null;
+	#watch: ResizeObserver;
+	#asked = "";
+	#stop = new AbortController();
+
+	constructor(box: HTMLElement, o: ViewOptions = {}) {
+		super();
+		this.box = box;
+		this.#o = o;
+		this.onDraw = o.onDraw;
+		this.agent = new Agent((data) => this.#post({ t: "agent-data", data }));
+		this.painter = this.#place(makePainter(o.painter ?? "auto", () => this.#lost()));
+		box.tabIndex = 0;
+		box.style.outline = "none";
+		this.#listen();
+		this.#watch = new ResizeObserver(() => this.resize());
+		this.#watch.observe(box);
+	}
+
+	// --- the picture ---------------------------------------------------------
+
+	#place(p: Painter): Painter {
+		Object.assign(p.canvas.style, { display: "block", width: "100%", height: "100%", objectFit: "contain", objectPosition: "0 0", background: "#000", touchAction: "none" });
+		this.box.replaceChildren(p.canvas);
+		return p;
+	}
+
+	/** The GPU took the context away. Take another one, and after two losses do without. */
+	#lost(): void {
+		this.#losses++;
+		this.painter = this.#place(makePainter(this.#losses > 2 ? "2d" : this.#o.painter ?? "auto", () => this.#lost()));
+		this.dispatchEvent(new CustomEvent("log", { detail: `the browser took the GL context away (${this.#losses}); now ${this.painter.kind}` }));
+		if (this.screen) this.#setScreen(this.screen);
+	}
+
+	/** Take the picture and the devices from this port. Call it again after each start of the kernel's worker. */
+	connect(port: MessagePort): void {
+		this.#port?.close();
+		this.#port = port;
+		this.#asked = "";
+		this.agent.reset();
+		port.onmessage = ({ data }: MessageEvent<ToPage>) => this.#take(data);
+		this.resize();
+		this.#post({ t: "agent", on: true });
+	}
+
+	#post(m: ToGuest): void {
+		this.#port?.postMessage(m);
+	}
+
+	#take(m: ToPage): void {
+		switch (m.t) {
+			case "screen": return this.#setScreen(m.screen);
+			case "wake": return this.#wake();
+			case "pixels":
+				if (this.screen) this.painter.draw(m, m.data, 0, m.width * 4);
+				return this.onDraw?.([m], performance.now());
+			case "cursor": return this.#cursor(m.cursor);
+			case "sound": return this.speaker.state(m.state, m.event);
+			case "chunk": return this.speaker.chunk(m.data, m.format, m.state);
+			case "agent":
+				this.agent.reset(m.up);
+				return void this.dispatchEvent(new CustomEvent("agent", { detail: m.up }));
+			case "agent-data": return this.agent.receive(m.data);
+			case "input":
+				this.input = { keyboard: m.keyboard, pointer: m.pointer };
+				return void this.dispatchEvent(new CustomEvent("input-ready", { detail: this.input }));
+		}
+	}
+
+	#setScreen(s: Screen | null): void {
+		this.screen = s;
+		this.#ring = s?.ring ? new DamageRing(s.ring) : null;
+		if (s) {
+			this.painter.screen(s);
+			if (s.pixels) this.#draw([{ x: 0, y: 0, width: s.width, height: s.height }]);
+			this.#wake();
+		}
+		this.dispatchEvent(new CustomEvent("screen", { detail: s && { width: s.width, height: s.height } }));
+	}
+
+	#wake(): void {
+		this.#frame ||= requestAnimationFrame(() => {
+			this.#frame = 0;
+			const ring = this.#ring, s = this.screen;
+			if (!ring || !s) return;
+			const got = ring.take();
+			this.#draw(got === "all" ? [{ x: 0, y: 0, width: s.width, height: s.height }] : merge(got));
+			if (!ring.empty) this.#wake();
+		});
+	}
+
+	#draw(rects: Rect[]): void {
+		const s = this.screen!;
+		for (const r of rects) if (r.width > 0 && r.height > 0) this.painter.draw(r, s.pixels!, s.offset + r.y * s.stride + r.x * 4, s.stride);
+		if (rects.length) this.onDraw?.(rects, performance.now());
+	}
+
+	#cursor(c: (ToPage & { t: "cursor" })["cursor"]): void {
+		if (!c) return void (this.box.style.cursor = "default");
+		const px = document.createElement("canvas");
+		px.width = c.width;
+		px.height = c.height;
+		const image = new ImageData(c.width, c.height), d = image.data;
+		let any = false;
+		for (let i = 0; i < d.length; i += 4) {
+			const a = c.pixels[i + 3]!;
+			if (!a) continue;
+			any = true;
+			// Straight alpha, as ImageData has it.
+			for (let k = 0; k < 3; k++) d[i + k] = Math.min(255, (c.pixels[i + 2 - k]! * 255) / a);
+			d[i + 3] = a;
+		}
+		if (!any) return void (this.box.style.cursor = "none");
+		px.getContext("2d")!.putImageData(image, 0, 0);
+		const dpr = this.#scale(), url = px.toDataURL();
+		this.box.style.cursor = `image-set(url(${url}) ${dpr}x) ${Math.round(c.hotX / dpr)} ${Math.round(c.hotY / dpr)}, default`;
+	}
+
+	/** Pixels of the guest for each CSS pixel. */
+	#scale(): number {
+		const dpr = window.devicePixelRatio || 1;
+		return this.box.clientWidth * this.box.clientHeight * dpr * dpr > SHARP_PIXELS ? 1 : dpr;
+	}
+
+	/** Ask the guest for the size of the element. */
+	resize(): void {
+		const s = this.#scale(), width = Math.floor(this.box.clientWidth * s) & ~1, height = Math.floor(this.box.clientHeight * s);
+		if (width < 320 || height < 200 || !this.#port) return;
+		const key = `${width}x${height}@${s}`;
+		if (key === this.#asked) return;
+		this.#asked = key;
+		const dpi = Math.round(96 * s);
+		this.#post({ t: "size", width, height, dpi });
+		this.agent.size(width, height, dpi);
+	}
+
+	// --- the input -----------------------------------------------------------
+
+	#key(code: number, down: boolean): void {
+		this.#send({ t: "key", code, down });
+	}
+
+	#send(m: ToGuest): void {
+		if (this.#held) this.#held.push(m);
+		else this.#post(m);
+	}
+
+	#listen(): void {
+		const b = this.box, signal = this.#stop.signal;
+		const on = <K extends keyof HTMLElementEventMap>(type: K, fn: (e: HTMLElementEventMap[K]) => void, passive = false) => b.addEventListener(type, fn, { signal, passive });
+		on("keydown", (e) => {
+			if (e.code === "F11") return; // Full screen, of the browser.
+			const paste = !e.repeat && !e.altKey && ((e.code === "KeyV" && (e.ctrlKey || e.metaKey)) || (e.code === "Insert" && e.shiftKey));
+			if (paste && this.agent.up) this.#hold();
+			// The browser sends its paste event only when the key keeps its default.
+			if (this.#keys.event(e, true) && !paste) e.preventDefault();
+			e.stopPropagation();
+		});
+		on("keyup", (e) => {
+			if (this.#keys.event(e, false)) e.preventDefault();
+			this.agent.gesture();
+			e.stopPropagation();
+		});
+		b.ownerDocument.addEventListener("paste", (e) => {
+			if (b.ownerDocument.activeElement !== b) return;
+			e.preventDefault();
+			void this.#paste(e.clipboardData);
+		}, { signal });
+		on("blur", () => {
+			this.#keys.flush();
+			this.#release();
+			this.#post({ t: "release" });
+		});
+		on("pointermove", (e) => this.#move(e));
+		on("pointerdown", (e) => {
+			b.focus({ preventScroll: true });
+			b.setPointerCapture(e.pointerId);
+			e.preventDefault();
+		});
+		// Buttons that change while another one is down come as pointermove, but always as mousedown and mouseup.
+		on("mousedown", (e) => this.#button(e, true));
+		on("mouseup", (e) => {
+			this.#button(e, false);
+			this.agent.gesture();
+		});
+		on("contextmenu", (e) => e.preventDefault());
+		on("wheel", (e) => {
+			e.preventDefault();
+			this.#wheel -= e.deltaMode === 1 ? e.deltaY * 33 : e.deltaMode === 2 ? e.deltaY * 800 : e.deltaY;
+			const clicks = Math.trunc(this.#wheel / WHEEL_STEP);
+			if (!clicks) return;
+			this.#wheel -= clicks * WHEEL_STEP;
+			this.#post({ t: "wheel", clicks });
+		});
+		on("dragover", (e) => {
+			e.preventDefault();
+			if (e.dataTransfer) e.dataTransfer.dropEffect = this.agent.up ? "copy" : "none";
+		});
+		on("drop", (e) => {
+			e.preventDefault();
+			for (const f of e.dataTransfer?.files ?? []) void this.upload(f);
+		});
+	}
+
+	#move(e: MouseEvent): void {
+		const s = this.screen;
+		if (!s) return;
+		// The canvas fills the box, and the picture keeps its form in it, at the top left.
+		const r = this.box.getBoundingClientRect(), k = Math.min(r.width / s.width, r.height / s.height);
+		this.#post({ t: "move", x: (e.clientX - r.left) / (s.width * k), y: (e.clientY - r.top) / (s.height * k) });
+	}
+
+	#button(e: MouseEvent, down: boolean): void {
+		const code = domButtonToLinux(e.button);
+		if (code === undefined) return;
+		e.preventDefault();
+		this.#move(e);
+		this.#post({ t: "button", code, down });
+	}
+
+	/** Hold the keys until the text of the page's clipboard is in the guest. */
+	#hold(): void {
+		if (this.#held) return;
+		this.#held = [];
+		// No paste event: an empty clipboard, or a browser that does not send one here.
+		setTimeout(() => this.#release(), 400);
+	}
+
+	#release(): void {
+		const held = this.#held;
+		this.#held = null;
+		for (const m of held ?? []) this.#post(m);
+	}
+
+	async #paste(d: DataTransfer | null): Promise<void> {
+		for (const f of d?.files ?? []) void this.upload(f);
+		const text = d?.getData("text/plain");
+		if (text) await this.agent.setClipboard(text);
+		this.#release();
+	}
+
+	/** Put a file of this PC into the guest. */
+	async upload(f: File): Promise<string> {
+		this.dispatchEvent(new CustomEvent("upload", { detail: { name: f.name, state: "start" } }));
+		try {
+			const path = await this.agent.upload(f);
+			this.dispatchEvent(new CustomEvent("upload", { detail: { name: f.name, state: "done", path } }));
+			return path;
+		} catch (e) {
+			this.dispatchEvent(new CustomEvent("upload", { detail: { name: f.name, state: "failed", why: (e as Error).message } }));
+			throw e;
+		}
+	}
+
+	/** Full screen, with the keys that a browser keeps for itself in a window. */
+	async fullScreen(): Promise<void> {
+		await this.box.requestFullscreen();
+		await (navigator as { keyboard?: { lock?(): Promise<void> } }).keyboard?.lock?.().catch(() => {});
+		this.box.focus();
+	}
+
+	close(): void {
+		this.#stop.abort();
+		this.#watch.disconnect();
+		cancelAnimationFrame(this.#frame);
+		this.#post({ t: "agent", on: false });
+		this.#port?.close();
+		this.#port = null;
+		this.painter.close();
+		void this.speaker.close();
+		this.box.replaceChildren();
+	}
+}
+
+/** Fewer drawing calls: parts that touch become one, when that adds little. */
+function merge(rects: Rect[]): Rect[] {
+	const out: Rect[] = [];
+	for (const r of rects) {
+		const l = out.at(-1);
+		if (l) {
+			const x = Math.min(l.x, r.x), y = Math.min(l.y, r.y), w = Math.max(l.x + l.width, r.x + r.width) - x, h = Math.max(l.y + l.height, r.y + r.height) - y;
+			if (w * h <= 1.3 * (l.width * l.height + r.width * r.height)) {
+				out[out.length - 1] = { x, y, width: w, height: h };
+				continue;
+			}
+		}
+		out.push(r);
+	}
+	return out;
+}

@@ -232,13 +232,13 @@ export class Machine extends EventTarget {
 		this.#worker = null;
 	}
 
-	#call<T>(op: (ToVm & { t: "call" })["op"], arg?: unknown): Promise<T> {
+	#call<T>(op: (ToVm & { t: "call" })["op"], arg?: unknown, transfer: Transferable[] = []): Promise<T> {
 		const w = this.#worker;
 		if (!w) return Promise.reject(new Error(`the machine is ${this.state}`));
 		return new Promise<T>((resolve, reject) => {
 			const id = ++this.#id;
 			this.#calls.set(id, { resolve: resolve as (v: never) => void, reject });
-			w.postMessage({ t: "call", id, op, arg } satisfies ToVm);
+			w.postMessage({ t: "call", id, op, arg } satisfies ToVm, transfer);
 		});
 	}
 
@@ -263,9 +263,9 @@ export class Machine extends EventTarget {
 		return this.#call("exec", what);
 	}
 
-	/** An operation of the worker's own hooks. */
-	ask<T>(op: string, arg?: unknown): Promise<T> {
-		return this.#call(op, arg);
+	/** An operation of the worker's own hooks. `transfer`: objects that go to the worker, for example a MessagePort. */
+	ask<T>(op: string, arg?: unknown, transfer?: Transferable[]): Promise<T> {
+		return this.#call(op, arg, transfer);
 	}
 
 	/** Write everything that the guest has to its disks. */

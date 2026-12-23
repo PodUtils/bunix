@@ -65,6 +65,10 @@ export interface HostDisk extends BlockDevice {
 export interface VmHooks {
 	/** Open the writable disk. Default: the OpfsDisk of the SDK. The disk must obey GuardedDisk. */
 	openData?(cfg: VmConfig, log: (m: string) => void): Promise<HostDisk>;
+	/** More devices and other options of createKernel. They must be the same at each start, because a snapshot fits only the same devices. */
+	options?(cfg: VmConfig): Partial<CreateKernelOptions>;
+	/** The kernel runs: it was booted or restored. */
+	started?(vm: Vm): void;
 	/** Disks after the writable one. */
 	moreDisks?(cfg: VmConfig, log: (m: string) => void): Promise<HostDisk[]>;
 	/** The fetch() of the image cache, for a server that has the image in another form. */
@@ -247,13 +251,14 @@ export class Vm {
 				defaultKernel: () => cfg.module, spawnCpu, whyNoCpus,
 			}, {
 				// A guest that got fewer CPUs than it was asked for keeps that number.
-				...cfg.boot, cpus: restore?.cpus ?? cpus, kernel: cfg.module, distro, disks: [...(data ? [data] : []), ...more],
+				...cfg.boot, ...hooks.options?.(cfg), cpus: restore?.cpus ?? cpus, kernel: cfg.module, distro, disks: [...(data ? [data] : []), ...more],
 				net: link as never, vsock: true, restore, log,
 			});
 			kernel.onOutput((b) => first?.(b));
 			const report: BootReport = { how, why: m.ok ? undefined : m.why, ms: performance.now() - t0, openMs, load, savedAt };
 			const vm = new Vm(cfg, kernel, report, { snap, image, data, more, link, disks, saved: how === "resumed" && m.ok ? m.meta : null });
 			void kernel.exited.then(() => (first = null));
+			hooks.started?.(vm);
 			return vm;
 		} catch (e) {
 			if (!restore) throw e;

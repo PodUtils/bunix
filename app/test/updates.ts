@@ -7,7 +7,7 @@
 import { rmSync } from "node:fs";
 import { otherKernel, readSite, Switch } from "./builds.ts";
 import { main } from "./case.ts";
-import { sleep, Tab } from "./site.ts";
+import { PROMPT, sleep, Tab } from "./site.ts";
 
 async function wait(fn: () => Promise<unknown>, what: string, ms = 60_000): Promise<void> {
 	for (const end = Date.now() + ms; !(await fn());) {
@@ -34,6 +34,7 @@ await main({
 		await wait(() => worker(runs, "active"), "the first service worker");
 		await runs.p.evaluate("void bunix.first()");
 		await runs.waitRunning();
+		await runs.waitText(PROMPT);
 		await runs.must("echo mine >/home/user/m; sync");
 
 		await show.to(next);
@@ -48,6 +49,7 @@ await main({
 		// The old first page starts a machine with its own scripts, while the new version waits.
 		await start1.p.evaluate("void bunix.first()");
 		await start1.waitRunning();
+		await start1.waitText(PROMPT);
 		x.eq([await script(start1), await build(start1)], [old, old], "the old first page");
 		await start1.must("true");
 		await start1.p.close();
@@ -58,10 +60,12 @@ await main({
 		t = await x.tab();
 		await wait(async () => await build(t) === young, "the new build");
 		await t.waitRunning();
+		await t.waitText(PROMPT);
 		x.eq(await t.must("uname -s"), "Linux", "a machine with the new page");
 		x.eq([await script(start2), await build(start2)], [old, old], "the old first page was not loaded again");
 		await start2.p.evaluate("void bunix.first()");
 		await start2.waitRunning();
+		await start2.waitText(PROMPT);
 		await start2.must("true");
 		x.eq(await t.p.evaluate("bunix.machines.list().then((l) => l.length)"), 3, "machines");
 		show.end();

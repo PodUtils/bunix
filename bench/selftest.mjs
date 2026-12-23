@@ -413,6 +413,18 @@ async function host() {
 			if (signal === "SIGKILL" && process.platform === "linux") assert.equal((await stopDead()).length, 1);
 			assert.throws(() => process.kill(pid, 0));
 		});
+	if (process.platform === "linux")
+		await test("a harness that ends while it waits for the lock leaves the queue", async () => {
+			const lock = join(dir, "queue");
+			const held = await lockFile(lock);
+			const code = `import { guard, lockFile } from "./lib/system.mjs"; await guard(); setTimeout(() => process.kill(process.pid, "SIGTERM"), 500); await lockFile(${JSON.stringify(lock)});`;
+			const child = spawn(process.execPath, ["--input-type=module", "-e", code], { cwd: fileURLToPath(new URL(".", import.meta.url)), stdio: "inherit" });
+			await new Promise((done) => child.once("exit", done));
+			await sleep(300);
+			const { stdout } = await run("sh", ["-c", 'pgrep -fc "^flock $1 " || true', "sh", lock]);
+			await held.release();
+			assert.equal(stdout.trim(), "1"); // only the holder of this test
+		});
 	rmSync(dir, { recursive: true, force: true });
 	await cleanUp();
 }

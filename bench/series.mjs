@@ -24,7 +24,7 @@ const HERE = fileURLToPath(new URL(".", import.meta.url));
 export const SERIES = {
 	compare: { title: "our runtime against the npm unkernel: work, and jobs that no pack was made from", profile: "L4", checks: "boot,memory,work,unseen,used,firstjob", rounds: 7 },
 	stress: { title: "a server under stress, not a laptop: slow CPUs and little commit", profile: "laptop-4gb", checks: "boot,memory,shell,work,used", jobs: "apt", rest: true, rounds: 6 },
-	compiler: { title: "cc1 as a real program, and its memory", profile: "L4", checks: "memory,compiler,unseen,used", jobs: "c", rest: true, rounds: 6 },
+	compiler: { title: "cc1 as a real program, and its memory", profile: "L4", checks: "boot,memory,compiler,unseen,used", jobs: "c", rounds: 6 },
 };
 
 /** The rounds that ended; a round that was cut off has no exit code. */

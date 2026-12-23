@@ -1,0 +1,19 @@
+{
+	"name": "@bunix/net",
+	"private": true,
+	"license": "0BSD",
+	"type": "module",
+	"exports": {
+		".": "./src/index.ts",
+		"./node": "./src/node.ts"
+	},
+	"scripts": {
+		"typecheck": "tsc -p .",
+		"test": "node --test test/*.test.ts"
+	},
+	"devDependencies": {
+		"@mercuryworkshop/wisp-js": "0.5.4",
+		"playwright": "1.66.1",
+		"unkernel": "0.3.0-261211-8c60aa6"
+	}
+}

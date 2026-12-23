@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: 0BSD
+// Runtime of a pack: entry from kwemu, dispatch, and the slow ways of
+// translated code. Linked into each pack. The layout of the state is that of
+// kwemu's src/emu/pack.zig; a64aot/abi.py has the same numbers.
+#include "rt.h"
+
+// Make regs.nzcv current and return it.
+COLD u32 pk_flags(struct pk *k, u8 *x) {
+  if (k->fk) *(u32 *)(x + 264) = pk_pack(k->fk, k->fa, k->fb);
+  k->fk = 0;
+  return *(u32 *)(x + 264);
+}
+
+// Take words for the next quantum.
+static inline i32 take(struct pk *k, i32 n, i32 need) {
+  i64 all = (i64)k->reserve + n;
+  i32 q = need > QUANTUM ? need : QUANTUM;
+  i32 got = all < q ? (i32)all : q;
+  k->reserve = all - got;
+  return got;
+}
+
+// n is too low for the way to the next check: poll for an interrupt and take
+// words from the budget. Returns the new n, or -1 to leave with n as it was.
+COLD i32 pk_poll(struct pk *k, i32 n, i32 need) {
+#ifdef PK_TEST
+  // The harness wants an interrupt at the poll with this number.
+  volatile u32 *q = (u32 *)(u32)k->irqp;
+  if (q[1] && !--q[1]) q[0] = 1;
+#endif
+  if (*(volatile u32 *)(u32)k->irqp) {
+    k->code = IRQ;
+    return -1;
+  }
+  if ((i64)k->reserve + n < need) {
+    k->code = BUDGET;
+    return -1;
+  }
+  return take(k, n, need);
+}
+
+static inline struct tlb *slot(struct pk *k, u64 va, int write) {
+  return &(write ? k->w : k->r)[va >> 12 & 16383];
+}
+static int filled(struct pk *k, u64 va, int write) {
+  struct tlb *t = slot(k, va, write);
+  return t->tag == va >> 12 || FILL(0, k->cpu, va, write ? 0x10000 : 0);
+}
+
+// The parameter tag of the slow ways has no use here; see mem.py, probe.
+
+// Host - guest address for (req & 0xffff) bytes at va, or 0. Pages that
+// follow each other in guest and host memory count as one.
+COLD u32 pk_win(struct pk *k, u64 va, u32 req, u64 tag) {
+  int write = req >> 16;
+  u64 last = va + (req & 0xffff) - 1;
+  if (!filled(k, va, write)) return 0;
+  u32 h = (u32)slot(k, va, write)->add;
+  if (va >> 12 == last >> 12) return h;
+  if (last < va || !filled(k, last, write) || (u32)slot(k, last, write)->add != h) return 0;
+  return h;
+}
+
+// Host address of n readable bytes that are the guest's at va, or 0.
+COLD u32 pk_ld(struct pk *k, u64 va, u32 n, u64 tag) {
+  u64 last = va + n - 1;
+  if (!filled(k, va, 0)) return 0;
+  u32 h = (u32)va + (u32)slot(k, va, 0)->add;
+  if (va >> 12 == last >> 12) return h;
+  if (last < va || !filled(k, last, 0)) return 0;
+  u32 h2 = (u32)last + (u32)slot(k, last, 0)->add - (n - 1);
+  if (h == h2) return h;
+  // Join the two parts in the state (its unused end).
+  u8 *out = k->rest + sizeof k->rest - 32;
+  u32 first = 4096 - ((u32)va & 4095);
+  for (u32 i = 0; i < n; i++) ((volatile u8 *)out)[i] = *(u8 *)((i < first ? h : h2) + i);
+  return (u32)out;
+}
+
+COLD static int put(struct pk *k, u64 va, u32 n, const u64 *v) {
+  u64 last = va + n - 1;
+  if (last < va || !filled(k, va, 1) || !filled(k, last, 1)) return 0;
+  u32 h = (u32)va + (u32)slot(k, va, 1)->add;
+  u32 h2 = (u32)last + (u32)slot(k, last, 1)->add - (n - 1);
+  u32 first = 4096 - ((u32)va & 4095);
+  for (u32 i = 0; i < n; i++) *(volatile u8 *)((i < first ? h : h2) + i) = (u8)(v[i >> 3] >> (i & 7) * 8);
+  return 1;
+}
+COLD int pk_st(struct pk *k, u64 va, u32 n, u64 a, u64 b, u64 tag) {
+  u64 last = va + n - 1;
+  if (va >> 12 == last >> 12) {
+    if (!filled(k, va, 1)) return 0;
+    u8 *p = (u8 *)((u32)va + (u32)slot(k, va, 1)->add);
+    if (n == 1) *p = a;
+    else if (n == 2) *(ua16 *)p = a;
+    else if (n == 4) *(ua32 *)p = a;
+    else *(ua64 *)p = a;
+    if (n == 16) *(ua64 *)(p + 8) = b;
+    return 1;
+  }
+  u64 *v = (u64 *)(k->rest + sizeof k->rest - 32);
+  v[0] = a;
+  v[1] = b;
+  return put(k, va, n, v);
+}
+COLD int pk_st32(struct pk *k, u64 va, u64 a, u64 b, u64 c, u64 d, u64 tag) {
+  u64 *v = (u64 *)(k->rest + sizeof k->rest - 32);
+  v[0] = a;
+  v[1] = b;
+  v[2] = c;
+  v[3] = d;
+  return put(k, va, 32, v);
+}
+
+// Run one word in the emulator: 0 done, 1 not executed, 2 done and leave.
+__attribute__((noinline)) int pk_gen(struct pk *k, u8 *x, u32 raw, u64 pc) {
+  return (int)GENERIC((u32)x, k->cpu, raw, pc);
+}
+__attribute__((noinline)) int pk_genv(struct pk *k, u8 *x, u32 raw, u64 pc) {
+  return (int)FP((u32)x, k->cpu, raw, pc);
+}
+
+// kwemu's entry: up to `left` words from pc on. Returns left << 8 | exit code.
+__attribute__((export_name("enter"), visibility("default"))) u64 pk_enter(u64 x_, u64 k_, u64 pc, u64 left) {
+  struct pk *k = (struct pk *)(u32)k_;
+  u8 *x = (u8 *)(u32)x_;
+  k->reserve = left;
+  i32 n = take(k, 0, 0);
+  u32 code;
+  for (;;) {
+    struct xfer *s = at(k, pc);
+    if (s->pc != pc && !FIND(0, k->cpu, pc, 0)) {
+      code = PC;
+      break;
+    }
+    *(u64 *)(x + 256) = pc;     // the entry of a hub reads it
+    struct ret r = ((fn)s->fnum)(k, x, s->base1 - 1, n, s->entry);
+    n = r.n;
+    code = k->code;
+    if (code) {
+      k->code = 0;
+      return (k->reserve + (u64)(i64)n) << 8 | code;
+    }
+    pc = untag(r.pc);
+  }
+  *(u64 *)(x + 256) = pc;
+  return (k->reserve + (u64)(i64)n) << 8 | code;
+}

@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: 0BSD
+// Make the golden machine: start the machine of the site once in a real
+// browser, remove its identity (podos, web/image, `web-snapshot
+// golden`), save it, and put its memory and its disk into one file. build.sh
+// calls this.
+//
+// It does this two times. The first golden machine starts as a user starts
+// it, and the guest then says which pages of which files that needed. The
+// second one has these pages in its memory. So a first visit gets them in the
+// one download, compressed, and not in many reads of the image, which bring
+// four times as much.
+
+import { execFileSync } from "node:child_process";
+import { appendFileSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { constants, gzipSync } from "node:zlib";
+import type { GoldenHead } from "./src/golden.ts";
+import { Chrome, need, sleep } from "./test/chrome.ts";
+import { packages, type Package } from "./systems.ts";
+import { Tab, TestSite } from "./test/site.ts";
+
+const work = need("WORK");
+process.env.TEST_WORK ??= work;
+
+class Maker {
+	readonly p: Package;
+	readonly dir: string;
+	constructor(p: Package) {
+		this.p = p;
+		this.dir = join(work, "golden", p.id);
+	}
+
+	readonly s = new TestSite({
+		first: (req, res, path) => {
+			if (path === "/tools/golden-worker.js") {
+				res.writeHead(200, { "content-type": "text/javascript", "cross-origin-embedder-policy": "require-corp", "cross-origin-resource-policy": "same-origin" });
+				return !!res.end(readFileSync(join(work, "tools/golden-worker.js")));
+			}
+			const m = /^\/put\/(disk|memory|head)$/.exec(path);
+			if (!m || req.method !== "POST") return false;
+			const parts: Buffer[] = [];
+			req.on("data", (b: Buffer) => parts.push(b)).on("end", () => {
+				appendFileSync(join(this.dir, m[1]!), Buffer.concat(parts));
+				res.writeHead(200).end();
+			});
+			return true;
+		},
+	});
+
+	/** Start the machine in a new browser, and do something with it. */
+	async #with<T>(hooks: object, fn: (t: Tab) => Promise<T>): Promise<T> {
+		const profile = join(work, "golden-profile");
+		rmSync(profile, { recursive: true, force: true });
+		await this.s.start();
+		const b = await Chrome.launch(profile);
+		try {
+			const t = await Tab.open(b, this.s, `globalThis.bunixTest = ${JSON.stringify(hooks)}`);
+			await t.waitView("front");
+			await t.p.evaluate(`(() => { const s = document.getElementById("system"); s.value = ${JSON.stringify(this.p.id)}; s.onchange(); })()`);
+			await t.p.click("#start");
+			await t.waitRunning(300_000);
+			await t.waitText(/[$#%] ?$/, 300_000);
+			return await fn(t);
+		} catch (e) {
+			console.error(b.console.slice(-20).join("\n"));
+			throw e;
+		} finally {
+			await b.close();
+			await this.s.stop();
+		}
+	}
+
+	/** The pages that a first visit reads from its click to the prompt, and the bytes of the image that they cost. */
+	trial(): Promise<{ list: string[]; bytes: number }> {
+		this.s.forget();
+		return this.#with({ session: { background: false, times: { quietVisible: 1e12 } } }, async (t) => {
+			// The network and the services that a login starts.
+			await sleep(4000);
+			const bytes = [...this.s.sent].filter(([p]) => p.startsWith(`/c/${this.s.release.systems[this.p.id]!.image}/`)).reduce((n, [, b]) => n + b, 0);
+			const list = this.p.build.cached ? (await t.must(this.p.build.cached, "root", 600_000)).split("\n").filter(Boolean) : [];
+			return { list, bytes };
+		});
+	}
+
+	/** Make golden.bin. `warm` are the pages to have in memory. */
+	async make(warm: string[]): Promise<void> {
+		rmSync(this.dir, { recursive: true, force: true });
+		mkdirSync(this.dir, { recursive: true });
+		await this.#with({ session: { cold: true, background: false, times: { quietVisible: 1e12 } } }, async (t) => {
+			const state = await t.must(this.p.build.settled ?? "echo ready", "root", 300_000);
+			if (state !== "ready") throw new Error(`the system is not ready: ${state}`);
+			await t.must(this.p.build.strip!, "root", 300_000);
+			if (this.p.build.warm) await t.must(`sh /dev/fd/3 3<<'SCRIPT_' <<'LIST_'\n${this.p.build.warm}\nSCRIPT_\n${warm.join("\n")}\nLIST_`, "root", 600_000);
+			await t.p.evaluate("bunix.session.machine.freeze({ keepCaches: true }).then(() => bunix.session.machine.release()).then(() => bunix.session.end())");
+			const ok = await t.p.evaluate(async ([runtime, machine]) => {
+				const codec = await (await fetch(`c/${runtime}/codec.wasm`)).arrayBuffer(), w = new Worker("/tools/golden-worker.js", { type: "module" });
+				return new Promise<string>((resolve) => {
+					w.onmessage = (e) => resolve(e.data as string);
+					w.onerror = (e) => resolve(e.message);
+					w.postMessage({ codec, to: `${location.origin}/put`, machine });
+				});
+			}, [this.s.release.systems[this.p.id]!.runtime, await t.p.evaluate("bunix.record.id") as string]);
+			if (ok !== "ok") throw new Error(ok);
+		});
+		this.#join();
+	}
+
+	#join(): void {
+		const head = JSON.parse(readFileSync(join(this.dir, "head"), "utf8")) as GoldenHead;
+		if (statSync(join(this.dir, "disk")).size !== head.disk.bytes) throw new Error("the disk is not complete");
+		const raw = readFileSync(join(this.dir, "memory")), packed = gzipSync(raw, { level: constants.Z_BEST_COMPRESSION });
+		const json = Buffer.from(JSON.stringify(head)), first = Buffer.alloc(12);
+		first.write("BXGOLD2\n", "latin1");
+		first.writeUInt32LE(json.length, 8);
+		writeFileSync(join(this.dir, "golden.bin"), Buffer.concat([first, json, readFileSync(join(this.dir, "disk")), packed]));
+		writeFileSync(join(this.dir, "golden.json"), JSON.stringify({ kernel: head.meta.kernelId, abi: head.meta.abi, image: head.image, memoryMiB: head.meta.memoryBytes / 1048576, disk: head.disk.bytes }));
+		for (const f of ["disk", "memory", "head"]) rmSync(join(this.dir, f));
+		const mb = (n: number) => `${(n / 1e6).toFixed(1)} MB`;
+		console.log(`make-golden: memory ${mb(raw.length)}, packed ${mb(packed.length)}, disk ${mb(head.disk.bytes)}`);
+	}
+}
+
+const site = () => execFileSync(process.execPath, [join(import.meta.dirname, "pack.ts")], { stdio: "inherit" }), mb = (n: number) => `${(n / 1e6).toFixed(1)} MB`;
+for (const p of packages()) {
+	// A system that cannot give a copy a new identity boots cold.
+	if (!p.build.strip || !p.contract.ops.identity || !p.json.abilities.includes("save")) continue;
+	const m = new Maker(p);
+	console.log(`make-golden: ${p.id}`);
+	await m.make([]);
+	site();
+	if (p.build.cached && p.build.warm) {
+		const { list, bytes } = await m.trial();
+		console.log(`make-golden: a start reads ${mb(bytes)} of the image, for ${mb(list.reduce((n, l) => n + Number(l.split(" ")[2]), 0) * 4096)} in ${new Set(list.map((l) => l.split(" ")[0])).size} files`);
+		await m.make(list);
+		site();
+	}
+	const after = await m.trial(), j = join(m.dir, "golden.json");
+	writeFileSync(j, JSON.stringify({ ...JSON.parse(readFileSync(j, "utf8")), needs: after.bytes }));
+	console.log(`make-golden: now a start reads ${mb(after.bytes)} of the image`);
+}

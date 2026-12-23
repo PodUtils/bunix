@@ -1,0 +1,6 @@
+# The toolchain of bunix: the stable Rust of podcrates (AGENTS.md, section
+# 2). Raise it together with rust-version in Cargo.toml.
+[toolchain]
+channel = "1.99"
+components = ["rustfmt"]
+profile = "minimal"

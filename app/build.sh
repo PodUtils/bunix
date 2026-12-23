@@ -1,0 +1,85 @@
+#!/bin/sh
+# SPDX-License-Identifier: 0BSD
+# Build the site: a directory that any static host can serve.
+#
+#   app/build.sh [sdk|page|golden|tests|all]   (default: all)
+#
+#   sdk     the patched copy of the SDK's source, and codec.wasm
+#   page    the scripts and the page, then the site without a golden machine
+#           or with the one that is in $WORK/golden
+#   golden  start the machine once in a browser, and keep it as the golden one
+#   tests   the scripts that only the tests need
+#   all     sdk, page, golden, and page again with the golden machine
+#
+#   UNKERNEL_SRC   a git checkout of upstream unkernel at the pin (not changed)
+#   UNKERNEL_WASM  the kernel bundle of podos, web/kernel/build.sh (unkernel.wasm)
+#   IMAGE          the image of podos, web/image/build.sh (web-arm64.erofs, with its
+#                  .cmdline and .id next to it)
+#   NODE_PATH_DIR  a node_modules directory with esbuild, @xterm/xterm,
+#                  @xterm/addon-fit and @xterm/addon-serialize; for `golden`
+#                  also playwright-core
+#   CHROME         for `golden`: the browser
+#   WORK           default: app/.work
+#   OUT            the site. Default: app/dist
+# It needs node 24, zig 0.16 and patch.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+work=${WORK:-$here/.work} out=${OUT:-$here/dist}
+mkdir -p "$work" "$out"
+work=$(cd "$work" && pwd) out=$(cd "$out" && pwd)
+export WORK="$work" OUT="$out"
+esb="${NODE_PATH_DIR:=$here/../node_modules}/.bin/esbuild"
+export NODE_PATH_DIR
+
+step_sdk() {
+	: "${UNKERNEL_SRC:?set UNKERNEL_SRC}"
+	rm -rf "$work/sdk"
+	mkdir -p "$work/sdk"
+	git -C "$UNKERNEL_SRC" archive "${UNKERNEL_REV:-HEAD}" js package.json | tar -x -C "$work/sdk"
+	for p in "$here"/../sdk/patches/*.patch; do patch -s -p1 -d "$work/sdk" <"$p"; done
+	# A saved machine is of no use for another SDK or kernel: both are in its name.
+	{ git -C "$UNKERNEL_SRC" rev-parse "${UNKERNEL_REV:-HEAD}^{tree}"; cat "$here"/../sdk/patches/*.patch; } | sha256sum | cut -c1-16 >"$work/sdk/id"
+	zig build-exe "$here/../mem/src/codec.zig" -target wasm32-freestanding -mcpu=generic+simd128+bulk_memory \
+		-O ReleaseFast -fno-entry -rdynamic -fstrip --cache-dir "$work/.zig" -femit-bin="$work/codec.wasm"
+}
+
+# bundle OUTDIR ENTRY=NAME...: the scripts, minified, with their licenses
+bundle() {
+	dir=$1
+	shift
+	NODE_PATH="$NODE_PATH_DIR" "$esb" "$@" --bundle --format=esm --target=chrome137 --platform=browser --minify --legal-comments=eof \
+		"--external:node:*" "--alias:unkernel-sdk=$work/sdk/js" --outdir="$dir" --entry-names='[name]' --log-level=warning
+}
+
+step_page() {
+	: "${UNKERNEL_WASM:?set UNKERNEL_WASM}" "${IMAGE:?set IMAGE}"
+	export UNKERNEL_WASM IMAGE
+	rm -rf "$work/page"
+	mkdir -p "$work/page"
+	bundle "$work/page" "app=$here/src/main.ts" "vm-worker=$here/src/vm-worker.ts" "net-worker=$here/src/net-worker.ts" \
+		"files-worker=$here/src/files-worker.ts" "probe-worker=$here/src/probe.ts" "cpu-worker=$work/sdk/js/web/web-cpu-entry.ts"
+	cat "$NODE_PATH_DIR/@xterm/xterm/css/xterm.css" "$here/page/app.css" | "$esb" --loader=css --minify --legal-comments=inline >"$work/page/app.css"
+	cp "$work/codec.wasm" "$work/page/"
+	node "$here/pack.ts"
+}
+
+# For the tests: the scripts that the site itself does not have.
+step_tests() {
+	bundle "$work/tools" "tools-worker=$here/test/tools-worker.ts" "system-worker=$here/test/system-worker.ts"
+}
+
+step_golden() {
+	: "${CHROME:?set CHROME}"
+	rm -rf "$work/golden"
+	bundle "$work/tools" "golden-worker=$here/src/golden-worker.ts"
+	node "$here/make-golden.ts"
+}
+
+case "${1:-all}" in
+sdk) step_sdk ;;
+page) step_page ;;
+golden) step_golden ;;
+tests) step_tests ;;
+all) step_sdk; rm -rf "$work/golden"; step_page; step_golden; step_page ;;
+*) sed -n '3,14s/^# \{0,1\}//p' "$0" >&2; exit 64 ;;
+esac

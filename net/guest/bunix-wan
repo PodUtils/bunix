@@ -1,0 +1,97 @@
+#!/bin/sh
+# SPDX-License-Identifier: 0BSD
+# The ways out of the guest by name, by the router of podnet. It is an option:
+# the page chooses a way for each connection without it.
+#
+#   bunix-wan up      start the router
+#   bunix-wan down    remove what it made
+#   bunix-wan show    the state of the router and its devices
+#
+# /etc/bunix/wans has a line for each way: NAME PORT SPEC [dev|udp]. PORT is
+# from 1081 to 1179 and stays with the name. SPEC is a network of podnet. The
+# page writes the lines of its own ways.
+#   relay 1081 socks5h://10.0.2.2:1081
+#   office 1090 wg:/etc/wireguard/office.conf dev
+#
+# Each way is a SOCKS5 and HTTP proxy at 127.0.0.1:PORT, for example
+# `curl -x socks5h://127.0.0.1:1090`. That is the cheap form: 1.5 times the
+# CPU time of the plain way.
+# `dev`: also a network device wan-NAME, for `curl --interface wan-office` and
+# for `ip rule add to 192.0.2.0/24 lookup 110` (the table is PORT - 980). It
+# costs 4 times the CPU time, as the router has its own TCP for it.
+# `udp`: a device that also takes the UDP of the guest; the relay carries none.
+#
+# There is no group in the file of the router, and so no probe that opens
+# connections by the clock.
+set -eu
+WANS=${BUNIX_WANS:-/etc/bunix/wans} RUN=/run/bunix-wan STATE=${STATE_DIRECTORY:-/var/lib/bunix-wan}
+PODNET=${PODNET:-podnet}
+
+bad() {
+    echo "bunix-wan: $WANS: $1" >&2
+    exit 78
+}
+# Call "$@" NUMBER NAME PORT SPEC KIND for each way.
+each() {
+    while read -r name port spec kind || [ -n "${name:-}" ]; do
+        case $name in '' | '#'*) continue ;; *[!a-z0-9]*) bad "a name has a-z and 0-9 only: $name" ;; esac
+        [ "${#name}" -le 11 ] || bad "a name has 11 characters at most: $name"
+        case $port in '' | *[!0-9]*) bad "$name: no port: $port" ;; esac
+        [ "$port" -ge 1081 ] && [ "$port" -le 1179 ] || bad "$name: a port from 1081 to 1179: $port"
+        case ${kind:=door} in door | dev | udp) ;; *) bad "$name: dev or udp: $kind" ;; esac
+        "$@" "$((port - 1080))" "$name" "$port" "$spec" "$kind"
+    done < "$WANS"
+}
+network() { echo "  $2: $4"; }
+door() { printf '  - listen: tcp://127.0.0.1:%s\n    via: %s\n' "$3" "$2"; }
+wire() {
+    [ "$5" != door ] || return 0
+    printf '  - wire: tun:wan-%s\n    name: %s\n    net: 10.66.%s.0/24\n    via: %s\n    mtu: 9000\n    default_blocks: false\n' "$2" "$2" "$1" "$2"
+}
+add() {
+    [ "$5" != door ] || return 0
+    table=$((100 + $1))
+    ip tuntap add dev "wan-$2" mode tun
+    ip addr add "10.66.$1.2/24" dev "wan-$2"
+    ip link set "wan-$2" mtu 9000 up
+    ip route add default via "10.66.$1.1" dev "wan-$2" table "$table"
+    ip rule add oif "wan-$2" lookup "$table" priority 1000
+    ip rule add from "10.66.$1.2" lookup "$table" priority 1000
+    [ "$5" = udp ] || return 0
+    # The names of the guest come from the page, at 10.0.2.3. (17 is UDP: a
+    # small system has no /etc/protocols.)
+    ip rule add to 10.0.2.0/24 lookup main priority 1900 2>/dev/null || :
+    ip rule add ipproto 17 lookup "$table" priority 2000
+}
+remove() {
+    for rule in "oif wan-$2" "from 10.66.$1.2" "ipproto 17"; do
+        # shellcheck disable=SC2086 # The words of the rule.
+        ip rule del $rule lookup $((100 + $1)) 2>/dev/null || :
+    done
+    ip rule del to 10.0.2.0/24 lookup main 2>/dev/null || :
+    ip link del "wan-$2" 2>/dev/null || :
+}
+
+case ${1:-} in
+up)
+    mkdir -p "$RUN" "$STATE"
+    wires=$(each wire)
+    {
+        echo networks:
+        each network
+        printf 'control: unix:%s/ctl\nstate_dir: %s\ndoors:\n' "$RUN" "$STATE"
+        each door
+        [ -z "$wires" ] || printf 'guests:\n%s\n' "$wires"
+    } > "$RUN/router.yml"
+    "$PODNET" route --config "$RUN/router.yml" --check > /dev/null
+    each remove
+    each add
+    PODNET_STATE_DIR=$STATE exec "$PODNET" route --config "$RUN/router.yml"
+    ;;
+down) each remove ;;
+show)
+    "$PODNET" route --status "unix:$RUN/ctl"
+    ip -br addr show | grep '^wan-' || :
+    ;;
+*) sed -n '6,8p' "$0" >&2; exit 64 ;;
+esac

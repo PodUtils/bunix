@@ -1,0 +1,108 @@
+{
+	"about": "Each input of a build that comes from outside, in one place (scripts/inputs.mjs). npm packages: package-lock.json. Actions: their commits in the workflows.",
+	"git": {
+		"unkernel": {
+			"url": "https://github.com/pithings/unkernel",
+			"commit": "0f20c0710b13033d052ebf693d8bf69aa5c400b8",
+			"use": "the SDK of the page; the kernel must come from the same commit"
+		},
+		"linux": {
+			"url": "https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git",
+			"commit": "5c986616994475d0e5f56f22dfddd2fadcd2c07b",
+			"use": "the base of the kernel, as unkernel pins it (LINUX_BASE); a release attaches its source"
+		},
+		"podos": {
+			"url": "https://github.com/PodUtils/podos",
+			"commit": "34c2412163f48a497b2d74be2afa957365c54462",
+			"note": "the files of the release testing come from 64c2e3d, whose source archive is in that release",
+			"use": "the kernel, the image, the tests of the system",
+			"branch": "bunix-kernel-image",
+			"pull": "https://github.com/PodUtils/podos/pull/70"
+		},
+		"podcrates": {
+			"url": "https://github.com/PodUtils/podcrates",
+			"tag": "v0.95.0",
+			"commit": "2528c0406beccbebde611a033a9c2f81626c0f09",
+			"use": "record checker, watchers, issue sync"
+		},
+		"podcrates-page-relay": {
+			"url": "https://github.com/PodUtils/podcrates",
+			"commit": "75111033d83a097ea53bedd22a9881f14b2478d2",
+			"branch": "wip/bunix-page-relay",
+			"pull": "https://github.com/PodUtils/podcrates/pull/351",
+			"use": "the relay for web pages; the build takes nothing from it"
+		}
+	},
+	"tools": {
+		"node": "24",
+		"chromium": "by the version of playwright-core in package-lock.json"
+	},
+	"files": {
+		"zig-linux-x86_64.tar.xz": {
+			"url": "https://ziglang.org/download/0.16.0/zig-x86_64-linux-0.16.0.tar.xz",
+			"sha256": "70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00",
+			"size": 55478392
+		}
+	},
+	"release": {
+		"url": "https://github.com/PodUtils/bunix/releases/download/testing",
+		"files": {
+			"SOURCES.md": {
+				"sha256": "132d3f516bc16a184c6340a94b90f82524562ef7e6c82e60dd0bfb748f4ee84b",
+				"size": 1173
+			},
+			"config-smp": {
+				"sha256": "d2942ca664259ef1103b1cb4507cb672582d0a3c791be706203cbcce9deb74d7",
+				"size": 62029
+			},
+			"config-up": {
+				"sha256": "e385805f35027918a10f94d99efd99168bc0dffdabde9e066d9dcff62a119a66",
+				"size": 61191
+			},
+			"golden.disk.gz": {
+				"sha256": "7d032c595c7009ceadfd935e4f333947331c4490c605e96a983d000d8a932ad3",
+				"size": 98824
+			},
+			"golden.json": {
+				"sha256": "5005fb015a2469d571918f1db7befb38edb84cdcf1fa75a66605a84e1a5495ce",
+				"size": 1200
+			},
+			"golden.snap.gz": {
+				"sha256": "ce9c6335bc44a3f9b7b7a96273e7772f6dcd544de41a755416ceca258b99f543",
+				"size": 15384182
+			},
+			"source-podos-64c2e3d.tar.gz": {
+				"sha256": "75f9aeeb8fe6db25dfbe5b851775cdc65a811c608756465ef2d5377c1ba672df",
+				"size": 81896
+			},
+			"unkernel.wasm": {
+				"sha256": "c71f0c74fe17e228f3ef792294b10ee25839028f8d8d0df18be2d3ab78f8ae71",
+				"size": 15595597
+			},
+			"unkernel64.wasm": {
+				"sha256": "24f884c9e935e280133e14e3fb4fb525b033c0d6e5355c03cf0f1a8556ad6c16",
+				"size": 18796536
+			},
+			"web-arm64.cmdline": {
+				"sha256": "97eeef4df40ec41f151598562ab686fc94d1af9415d6780d8228b1fca722eb85",
+				"size": 44
+			},
+			"web-arm64.erofs": {
+				"sha256": "2f9082ab78537b713b13315947d269d20a67bd86597b71a2db60d2e8094811bc",
+				"size": 163487744
+			},
+			"web-arm64.id": {
+				"sha256": "6173b0866b3f7025432dfb9c15eb51f5693adee6e7ec231e958514644a02ec93",
+				"size": 26
+			},
+			"web-arm64.packages.txt": {
+				"sha256": "1a96ab2b2868cbb1bb1542edba1cf16a67784e7ec0b69dc9541c08c1fceca518",
+				"size": 5223
+			},
+			"webpkgs-arm64.ext4": {
+				"sha256": "ad88da08b2082bbf272b20bebf1310f29236769e87729804a1e32243b706eb39",
+				"size": 48234496
+			}
+		}
+	}
+}

@@ -338,7 +338,10 @@ export class Session extends EventTarget {
 	#onView = () => {
 		const { hidden } = this.o.host.view;
 		this.#saver.look(hidden);
-		if (!hidden) void this.wake();
+		if (hidden) return;
+		// The PC can have slept: old connections to a relay are looked at now.
+		this.#net.postMessage({ t: "wake" } satisfies NetOrder);
+		void this.wake();
 	};
 
 	/** Save a quiet guest, and put it to sleep if nobody saw it for long. */

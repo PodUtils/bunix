@@ -6,6 +6,7 @@ import type { Machine } from "../../../mem/src/machine.ts";
 import type { MachineRecord } from "../../src/machines.ts";
 import type { Feature, System } from "../../src/release.ts";
 import { packagesOnlyOf, planChange, runChange, type Change } from "../../src/setup/change.ts";
+import { PLAIN } from "../../src/setup/recipe.ts";
 
 const feature = (packages: string[], needs: string[] = []): Feature => ({ group: "code", needs, packages, layer: null, packs: [], bytes: 1, space: 1, seconds: 1, check: ["true"] });
 const all: Record<string, Feature> = { python: feature(["python3", "git"]), code: feature(["gcc", "git"]), web: feature(["django"], ["python"]) };
@@ -17,10 +18,12 @@ test("a change removes first what needs another one, and adds what is needed fir
 	assert.deepEqual(packagesOnlyOf(all, "python", ["python", "code"]), ["python3"], "git stays for the other one");
 });
 
-/** A running Linux and the record that survives the tab. */
-function world(o: { change?: Change; has?: string[]; bad?: string } = {}) {
+function world(o: { change?: Change; has?: string[]; bad?: string; packages?: string[] } = {}) {
 	const did: string[] = [], writes: Partial<MachineRecord>[] = [], stop = new AbortController();
-	let record = { features: o.has ?? [], ...(o.change ? { change: o.change } : {}) } as unknown as MachineRecord;
+	let record = {
+		features: o.has ?? [], change: o.change,
+		recipe: { format: 1, system: "debian", settings: PLAIN, features: [], packages: o.packages ?? [] },
+	} as unknown as MachineRecord;
 	const system = { agent: { path: "/g", version: 2, limits: { install: 10, remove: 10, try: 10 } }, features: all } as unknown as System;
 	const w = {
 		did, writes, stop, get record() { return record; },
@@ -82,10 +85,11 @@ test("a later visit skips a removal already recorded before the tab closed", asy
 
 test("keeping a program after a failed removal also keeps what it needs", async () => {
 	const w = world({ has: ["python", "web"], bad: "django" });
-	await w.go({ remove: ["web", "python"], add: [] });
+	const result = await w.go({ remove: ["web", "python"], add: [] });
 	assert.ok(w.did.includes("remove django"));
 	assert.ok(!w.did.includes("remove python3 git"));
 	assert.deepEqual(w.record.features, ["python", "web"]);
+	assert.deepEqual(result.kept, ["web", "python"], "the result names what stayed installed");
 });
 
 test("a tab that has lost the machine cannot begin a program change", async () => {
@@ -124,4 +128,15 @@ test("a kill during a program test resumes the test with the installed program",
 	await next.go(next.record.change!);
 	assert.deepEqual(next.did, ["try true"]);
 	assert.deepEqual([next.record.features, next.record.change], [["code"], undefined]);
+});
+
+test("removing a program keeps packages chosen separately in the setup file", async () => {
+	const w = world({ has: ["python"], packages: ["git"] });
+	await w.go({ add: [], remove: ["python"] });
+	assert.deepEqual(w.did, ["remove python3"]);
+	assert.deepEqual(w.record.features, []);
+});
+
+test("the release dependencies determine removal order for any recorded feature order", () => {
+	assert.deepEqual(planChange(all, ["web", "python"], []), { add: [], remove: ["web", "python"] });
 });

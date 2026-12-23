@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: 0BSD
-// The two pages of "Add or remove programs": the choice, and the work. Linux
-// goes on behind them, and all that runs in it stays.
+// Program changes continue when the user switches back to Linux.
 
 import type { App } from "../main.ts";
 import { size } from "../words.ts";
@@ -12,7 +11,7 @@ import { asking, Messages, pause, TroubleBox } from "./asking.ts";
 import { closure, without } from "./catalog.ts";
 import { featureList } from "./pages.ts";
 import { featureWords, list, text } from "./words.ts";
-import { el, show } from "../ui.ts";
+import { dropNotice, el, notice, show } from "../ui.ts";
 
 const PAGES: Page[] = ["features", "progress"];
 
@@ -29,7 +28,6 @@ export class Programs {
 		return !!session && session.state === "running" && canChange(session.system);
 	}
 
-	/** Show the choice, or return to work that is already under way. */
 	open(): void {
 		const { session } = this.app, t = text.programs, root = el("setup");
 		if (!session || !this.can) return;
@@ -60,10 +58,10 @@ export class Programs {
 		root.querySelector<HTMLElement>("h1")?.focus({ preventScroll: true });
 	}
 
-	/** Do a change, or go on with one that was cut. */
 	async run(change: Change): Promise<void> {
 		const { app } = this, { session } = app, t = text.programs, root = el("setup");
-		if (!session || this.#stop) return;
+		if (!session || this.#stop || !change) return;
+		dropNotice("programs");
 		const stop = this.#stop = new AbortController(), says = new Messages(), trouble = new TroubleBox(), bar = h("progress", { id: "setup-bar", max: 1000, value: 0, "aria-labelledby": "setup-title" }), now = h("p", { className: "setup-left", role: "status" });
 		drawFrame(root, PAGES, "progress", {
 			title: t.working, lead: t.workingLead,
@@ -72,7 +70,7 @@ export class Programs {
 		show("setup");
 		root.querySelector<HTMLElement>("h1")?.focus({ preventScroll: true });
 		try {
-			const { left, failed } = await runChange({
+			const { left, failed, kept } = await runChange({
 				system: session.system, record: () => session.record, machine: () => session.machine, set: (x) => session.set(x), stop: stop.signal, pause,
 				view: {
 					...asking((x) => trouble.show(x), (l) => says.line(l), stop.signal), log: (l) => app.note(l), line: (l) => says.line(l), part: (p) => (bar.value = Math.round(p * 1000)),
@@ -80,14 +78,19 @@ export class Programs {
 				},
 			}, change);
 			stop.signal.throwIfAborted();
-			app.look.machine(session.record);
+			app.look.machine(app.record = session.record);
 			const names = (ids: string[]) => list(ids.map((id) => featureWords(id).title));
+			const notes = [
+				...(kept?.length ? [`Still installed: ${names(kept)}.`] : []),
+				...(left.length ? [text.ready.missing(names(left))] : []),
+				...(failed.length ? [text.ready.untested(names(failed))] : []),
+			];
 			drawFrame(root, PAGES, "ready", {
-				title: t.done, lead: t.doneLead,
-				body: [...(left.length ? [h("p", { className: "test" }, text.ready.missing(names(left)))] : []), ...(failed.length ? [h("p", { className: "test" }, text.ready.untested(names(failed)))] : [])],
+				title: t.done, lead: t.doneLead, body: notes.map((s) => h("p", { className: "test" }, s)),
 				main: { text: t.back, run: () => this.#back() },
 			});
 			if (document.body.dataset.view === "setup") root.querySelector<HTMLElement>("h1")?.focus({ preventScroll: true });
+			else if (document.body.dataset.view === "machine") notice("programs", [t.done, ...notes].join(" "));
 		} catch (e) {
 			if (!stop.signal.aborted) throw e;
 		} finally {
@@ -95,13 +98,11 @@ export class Programs {
 		}
 	}
 
-	/** Back to Linux. Work that runs goes on behind it. */
 	#back(): void {
 		show("machine");
 		this.app.screen?.focus();
 	}
 
-	/** Another tab gets the machine, or it ends: the rest of the work waits in the record. */
 	end(): void {
 		this.#stop?.abort(new Error("the machine is not in this tab any more"));
 	}

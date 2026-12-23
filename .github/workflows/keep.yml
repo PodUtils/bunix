@@ -69,6 +69,7 @@ jobs:
             gh release create content -R "$GITHUB_REPOSITORY" --prerelease --title "The content of the public site" --notes-file deploy/CONTENT.md
           mkdir "$RUNNER_TEMP/site"
           tar -xf "$RUNNER_TEMP/site.tar" -C "$RUNNER_TEMP/site"
-          # What goes in here is public at once.
-          python3 -I scripts/private-names.py --files "$RUNNER_TEMP/site" "$RUNNER_TEMP/sources"
+          # What goes in here is public at once. The sources are public already:
+          # inputs.mjs compared them with the hashes of the lock file.
+          python3 -I scripts/private-names.py --files "$RUNNER_TEMP/site"
           node deploy/keep.mjs "$RUNNER_TEMP/site" "$RUNNER_TEMP/sources" "$RUN"

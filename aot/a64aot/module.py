@@ -8,6 +8,7 @@ import shutil
 import struct
 import subprocess
 import tempfile
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
 from . import abi, hint, wasm
@@ -115,6 +116,14 @@ class Module:
         self.opt, self.npages = opt, 0
         self.units = [Unit(self, n, *u) for n, u in enumerate(units)]
 
+    def owner(self, sym):
+        """The unit and the function of a region's symbol."""
+        for u in self.units:
+            for f in u.funcs:
+                if sym.startswith(u.prefix) and sym[len(u.prefix):].split("_")[0] == f"{f.start:x}":
+                    return u, f
+        raise ValueError(f"{sym} is no guest function")
+
     @property
     def regions(self):
         return [r for u in self.units for r in u.regions]
@@ -190,7 +199,19 @@ class Module:
         t = abi.text(self.opt.shared)
         return json.dumps({
             "abi": t, "id": abi.ident(t), "workload": self.opt.workload,
-            "pages": self.npages, "slots": len(self.regions), "words": self.words()}).encode()
+            "pages": self.npages, "slots": len(self.regions), "words": self.words(),
+            "marks": self.marks()}).encode()
+
+    def marks(self, n=8):
+        """The pages that ran most: the host loads an offered pack when the
+        guest runs the first of them (PackOffer in kwemu's pack.ts)."""
+        ran = Counter()
+        for u in self.units:
+            for pc, times in getattr(u.img, "runs", {}).items():
+                if pc >> 12 in u.pages:
+                    ran[u, pc >> 12] += times
+        return ["%x-%x" % h for (u, page), _ in ran.most_common(n)
+                for h in sorted({page_hash(c) for c in page_contents(u.img.elf, page << 12)})]
 
     def index(self):
         """The custom section of the pack. All numbers are little-endian.

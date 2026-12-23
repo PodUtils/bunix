@@ -26,7 +26,7 @@ import { Group, cleanUp, dropCache, keepAway, lockFile, stopDead, watch } from "
 import { selfTimes } from "./profile.mjs";
 import { collect, pairs, report } from "./report.mjs";
 import { WORK, session } from "./run.mjs";
-import { add } from "./score.mjs";
+import { scoreTests } from "./score.test.mjs";
 import { main as series } from "./series.mjs";
 import { Fake } from "./targets/fake.mjs";
 
@@ -190,16 +190,7 @@ async function unit() {
 			assert.match(said, /another build than before/);
 			assert.match(readFileSync(join(dir, "report.md"), "utf8"), /6 of 7 rounds; 2 rounds were cut off/);
 		});
-		await test("the scoreboard names what got worse, for each system apart, and a lost file always", () => {
-			const file = join(out, "SCORE.md");
-			const score = (build, more = {}, system = "Edge, Windows") => ({ date: "2026-01-01 00:00", build, system, rounds: 3, values: { first: 18, firstMb: 40, later: 6, wentOn: "3/6", restMib: 400, keyMs: 20, loop: 8, python: 1, write: 0.1, kept: "6/6", failed: 0, ...more } });
-			assert.deepEqual(add(score("a"), file), []);
-			assert.deepEqual(add(score("b", { first: 19.7, later: 3 }), file), []);
-			assert.deepEqual(add(score("c", { first: 25 }, "Chromium, Linux"), file), []);
-			assert.deepEqual(add(score("d", { first: 21.8, wentOn: "2/6" }), file).map((w) => w.split(":")[0]), ["first visit", "later visit", "later visits that went on"]);
-			assert.deepEqual(add(score("e", { first: 21, kept: "5/6", failed: 1 }), file), ["files kept: 5/6", "failed units: 1"]);
-			assert.equal(readFileSync(file, "utf8").split("\n").filter((l) => /^\| 2026/.test(l)).length, 5);
-		});
+		await scoreTests(test, out);
 		await test("a stub, an unknown check and a double name are refused", async () => {
 			await assert.rejects(go("fake-x", { checks: "durability" }), /is a stub/);
 			await assert.rejects(go("fake-x", { checks: "nothing" }), /unknown check/);

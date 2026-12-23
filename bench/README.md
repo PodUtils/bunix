@@ -84,6 +84,11 @@ exits with 3 when a number is more than 10% worse than in the version before on
 the same system, when a file was lost, or when a unit failed. Then do not
 publish. It is a warning and not a verdict: 3 rounds cannot prove a small change.
 
+`accepted.json` names the numbers that may get worse, each with a limit and the
+reason, for a decision that is worth it (a longer first visit, because setup
+now loads the whole system). It counts only against the build in `against`, so
+it ends with the next version.
+
 ## After each release: four commands
 
 ```sh

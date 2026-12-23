@@ -10,45 +10,17 @@ import { loadCkpt } from "./ckpt.ts";
 import type { Codec } from "./codec.ts";
 import { BLOCK, CKPT, CLUSTER, CLUSTER_BLOCKS, MAX_SEGMENT, RESERVE, SUPER, UNIT, segName } from "./format.ts";
 import { Job, letGo, readStep, writeStep } from "./io.ts";
-import { Keeper, type CkptState, type DiskInfo, type Files, type KeeperOptions, type Space } from "./keeper.ts";
+import { Keeper, type CkptState, type DiskInfo, type Files, type Space } from "./keeper.ts";
 import { Store } from "./log.ts";
 import { newId } from "./machine.ts";
+import type { DiskOptions, FormatOptions } from "./options.ts";
 import { findCkpts, goOn, replay, type Recovery } from "./recover.ts";
 import { Segments, poolNames } from "./segments.ts";
 import { SLOT, mustKnow } from "./slots.ts";
-import { findSuper, writeSuper, type Point, type Super } from "./super.ts";
+import { findSuper, settleSuper, writeSuper, type Point, type Super } from "./super.ts";
 
+export type { DiskOptions, FormatOptions } from "./options.ts";
 export type MaybePromise<T> = T | Promise<T>;
-
-export interface DiskOptions extends KeeperOptions {
-	name?: string;
-	/** Also open a place without a disk, for a format() or an import. Without it, that is a NoDiskError. */
-	create?: boolean;
-	/** The id of the machine. A disk of a different machine is an error. */
-	machine?: string;
-	/** Time to wait for a different owner of the files to close them. */
-	waitMs?: number;
-	/** Handles to keep open, files to add when the pool is empty, and features that the caller knows (slots.ts). */
-	maxOpen?: number;
-	batch?: number;
-	knows?: number;
-}
-
-export interface FormatOptions {
-	/** Bytes that the guest sees. */
-	size: number;
-	/** A free text: what the disk is. */
-	identity?: string;
-	/** Bytes in a segment (default 32 MiB, which is the maximum). */
-	segment?: number;
-	/** The machine that owns the disk. */
-	machine?: string;
-	/** The point that the first content is a copy of, and the features that a program must know (slots.ts). */
-	parent?: Point;
-	refuse?: number;
-	/** Writes the first content. A cut before its end gives no disk, not a part of one. */
-	fill?: () => Promise<void>;
-}
 
 /** A step of a request that writes: null when it is complete, or a promise to wait for before the next try. */
 type Step = (s: Store) => Promise<unknown> | null;
@@ -95,7 +67,7 @@ export class SegDisk {
 				const { machine } = found.slot;
 				if (o.machine && machine && machine !== o.machine) throw new WrongMachineError(`${name}: the disk belongs to the machine ${machine}`);
 				await d.#load(found.slot);
-				if (!found.both) d.store.writeSuper({});
+				d.store.super = settleSuper(c, c.buffers[2]!, d.#superFile, found);
 				return d;
 			}
 			if (found.state === "none") {
@@ -156,8 +128,13 @@ export class SegDisk {
 	async #openFiles(have: (SyncFile | null)[] = []): Promise<void> {
 		if (this.#files) return;
 		const ckpts: SyncFile[] = [];
-		for (const [i, n] of CKPT.entries()) ckpts.push(have[i] ??= await this.be.open(n, true));
-		this.#files = { ckpts, reserve: await this.be.open(RESERVE, true) };
+		try {
+			for (const [i, n] of CKPT.entries()) ckpts.push(have[i] ??= await this.be.open(n, true));
+			this.#files = { ckpts, reserve: await this.be.open(RESERVE, true) };
+		} catch (e) {
+			for (const f of ckpts) f.close();
+			throw e;
+		}
 	}
 
 	#keep(s: Store, ckpt: CkptState): Keeper {
@@ -332,16 +309,16 @@ export class SegDisk {
 		await this.#write(new Job(lo, [data]));
 	}
 
-	/** The blocks that are completely in the range become empty. */
-	discard(off: number, len: number): MaybePromise<void> {
-		return this.#inOrder(off, len, () => this.#discard(off, len));
+	/** The blocks that are completely in the range become empty. `always`: this is a change of the content, also if this disk has no data there (for layer.ts). */
+	discard(off: number, len: number, always = false): MaybePromise<void> {
+		return this.#inOrder(off, len, () => this.#discard(off, len, always));
 	}
 
-	#discard(off: number, len: number): MaybePromise<void> {
+	#discard(off: number, len: number, always = false): MaybePromise<void> {
 		const first = Math.ceil(off / BLOCK), end = Math.floor((off + len) / BLOCK);
 		if (end <= first) return;
 		const c = this.store.map.next(Math.floor(first / CLUSTER_BLOCKS));
-		if (c < 0 || c * CLUSTER_BLOCKS >= end) return;
+		if (!always && (c < 0 || c * CLUSTER_BLOCKS >= end)) return;
 		return this.#change((s) => {
 			const room = s.reserveLog(UNIT);
 			if (room !== true) return room;

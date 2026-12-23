@@ -8,13 +8,13 @@
 // The file is made before the first directory. So its name is durable when
 // the names in a directory are.
 
-import { CorruptDiskError, DiskInUseError, NoDiskError, errorName, lock, readFully, type Backend, type Home, type SyncFile } from "./backend.ts";
+import { CorruptDiskError, DiskInUseError, NoDiskError, errorName, isFull, lock, readFully, type Backend, type Home, type SyncFile } from "./backend.ts";
 import { Codec } from "./codec.ts";
 import { SegDisk, type DiskOptions } from "./disk.ts";
 import { CURRENT } from "./format.ts";
 import { importDisk, type ImportOptions } from "./image.ts";
 import { labelOf, newId, type DiskRef } from "./machine.ts";
-import { LAYER, SLOT, findSlot, mustKnow, writeSlots, type Slot } from "./slots.ts";
+import { LAYER, SLOT, findSlot, mustKnow, settleSlots, writeSlots, type Slot } from "./slots.ts";
 import type { Point } from "./super.ts";
 
 const MAGIC = "SEGHOME\n", ID = /^[0-9a-f]{32}$/;
@@ -97,9 +97,9 @@ class Current {
 		this.#both = true;
 	}
 
-	/** The program before this one can have stopped between the two writes, and the first one can be in the cache of the host only. */
+	/** For a start: the program before this one can have stopped between the two writes, or before a flush. */
 	secure(): void {
-		if (!this.#both) this.set(this.dir);
+		({ slot: this.#ref, both: this.#both } = settleSlots(this.#c, this.#c.buffers[0]!, MAGIC, this.#file, { slot: this.#ref, both: this.#both }));
 	}
 
 	/** The directories that are not the disk: an old disk, or an import that nobody used. */
@@ -107,9 +107,9 @@ class Current {
 		return (await this.#home.dirs()).filter((d) => ID.test(d) && d !== this.dir);
 	}
 
-	/** Remove these directories. The error of each that stays goes to `failed`. */
+	/** Remove these directories. The error of each that stays goes to `failed`. While one slot can name one of them, all stay. */
 	clean(old: string[], failed: (e: unknown) => void = () => {}): Promise<void> {
-		if (!old.length) return Promise.resolve();
+		if (!old.length || !this.#both) return Promise.resolve();
 		const all = async (): Promise<void> => {
 			for (const d of old) if (!this.#ended) await removeDir(this.#home, d, () => this.#ended).catch(failed);
 		};
@@ -173,7 +173,12 @@ export async function openDisk(home: Home, spec: DiskSpec, { make, ...o }: OpenO
 		} else {
 			disk = await complete(end(await cur.files(name)), opts);
 			cur.secure();
-			if (disk.size < size) disk.grow(size);
+			try {
+				if (disk.size < size) disk.grow(size);
+			} catch (e) {
+				// The machine starts with the size that it had. The next start tries again.
+				if (!isFull(e)) throw e;
+			}
 		}
 		// In the background: the machine does not wait for it, and the next start does what is left. The list is from
 		// now, so an import that starts later is not in it.
@@ -271,22 +276,26 @@ async function notNewer(cur: Current, name: string): Promise<void> {
 	}
 }
 
-/** Remove an import that is not the disk. After a switch to it, also one that ended with an error, this is a DiskInUseError. */
+/**
+ * Remove an import that is not the disk. After a switch to it, also one that
+ * ended with an error, this is a DiskInUseError. An import that is not
+ * complete stays: it can be one that goes on now. The next start of the
+ * machine removes it if nobody completed it.
+ */
 export async function dropImport(home: Home, dir: string): Promise<void> {
-	let d: SegDisk | null = null;
+	let d: SegDisk;
 	try {
 		d = await SegDisk.open(await home.dir(dir, false), { waitMs: 0, knows: LAYER });
 	} catch (e) {
-		if (errorName(e) === "NotFoundError") return;
-		// An import that did not end was never the disk.
-		if (errorName(e) !== "NoDiskError") throw e;
+		if (["NotFoundError", "NoDiskError"].includes(errorName(e))) return;
+		throw e;
 	}
 	try {
-		if (d && !d.super.staged) throw new DiskInUseError("this import is the disk of its machine now");
+		if (!d.super.staged) throw new DiskInUseError("this import is the disk of its machine now");
 		// From here on switchDisk() does not take it.
-		d?.store.writeSuper({ complete: false });
+		d.store.writeSuper({ complete: false });
 	} finally {
-		d?.close();
+		d.close();
 	}
 	await removeDir(home, dir);
 }

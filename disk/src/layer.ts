@@ -24,7 +24,7 @@ import { BLOCK, CLUSTER, CLUSTER_BLOCKS, popcount } from "./format.ts";
 import { openDisk, type DiskSpec, type OpenOptions } from "./home.ts";
 import { fix, type Moment, type Source } from "./moment.ts";
 import type { Base } from "./pack-file.ts";
-import { LAYER, SLOT, encodeSlot, findSlot, type Slot } from "./slots.ts";
+import { LAYER, SLOT, encodeSlot, findSlot, mustKnow, type Slot } from "./slots.ts";
 import type { Point } from "./super.ts";
 
 /** Behind this byte the top has the header and the bits. The guest sees less than this. */
@@ -89,6 +89,7 @@ export class LayerDisk implements Source {
 			const bytes = new Uint8Array(SLOT);
 			await top.read(FAR, [bytes]);
 			const found = findSlot<Head>(top.codec, top.codec.buffers[2]!, MAGIC, bytes);
+			if (found.state === "unsupported") mustKnow(`the header of the changes of ${top.name}`, found.version, found.refuse);
 			if (found.state !== "ok") throw new CorruptDiskError(`${top.name}: the header of the changes is damaged`);
 			const d = new LayerDisk(top, base, found.slot, onLost);
 			if (base.id !== d.#head.base && base.id !== d.#head.next) throw new OtherBaseError(`${top.name}: the changes belong to the file ${d.#head.base}, not to ${base.id}`);
@@ -221,7 +222,8 @@ export class LayerDisk implements Source {
 
 	discard(off: number, len: number): MaybePromise<void> {
 		const first = Math.ceil(off / BLOCK), end = Math.floor((off + len) / BLOCK);
-		if (end > first) return this.#change(first, end, () => this.top.discard(off, len));
+		// Without data in the top this can still hide blocks of the base. So it is always a change, with a new generation after a seal.
+		if (end > first) return this.#change(first, end, () => this.top.discard(off, len, true));
 	}
 
 	writeZeroes(off: number, len: number): MaybePromise<void> {
@@ -264,7 +266,7 @@ export class LayerDisk implements Source {
 
 	/** For a machine snapshot. The guest stands still until `done`. */
 	sealLater(): { point: Point; done: Promise<void> } {
-		// New bits come only with new data, so the top has a new generation already, and the bits do not change it.
+		// New bits come only after a change of the top, so it has a new generation already, and the bits do not change it.
 		const wait = this.#writeBits();
 		if (!wait) return this.top.sealLater();
 		return { point: this.point, done: wait.then(() => this.top.sealLater().done) };

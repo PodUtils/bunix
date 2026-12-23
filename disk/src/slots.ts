@@ -20,10 +20,13 @@
 //      in `refuse`, it writes nothing.
 //   2. A change is durable in both slots before anything on the disk depends
 //      on it. So one damaged slot never brings an old state back, and a
-//      program that changes the format changes both slots first. A start
-//      that finds two slots with different content writes both again.
+//      program that changes the format changes both slots first. This is also
+//      the rule for a part that is not in this file, as the header of a
+//      layer: its new version needs a bit in `refuse` of the superblock.
+//   3. A start makes the newest slot durable before it shows the content or
+//      writes the other slot (settleSlots()).
 
-import { UnsupportedDiskError, writeFully, type SyncFile } from "./backend.ts";
+import { UnsupportedDiskError, isFull, writeFully, type SyncFile } from "./backend.ts";
 import type { Codec } from "./codec.ts";
 
 export const VERSION = 1;
@@ -62,9 +65,8 @@ export function encodeSlot(c: Codec, scratch: number, magic: string, s: Slot): U
 
 /**
  * The newest correct slot. `none`: no slot is correct. Without `both`, the
- * other slot says something else: a write stopped between the two, and the
- * host can have the newest one in its cache only. The caller must write it
- * again before anything depends on it.
+ * other slot says something else: a write stopped between the two. In each
+ * case the host can have the newest one in its cache only: see settleSlots().
  */
 export type Found<S extends Slot> = { state: "ok"; slot: S; both: boolean } | { state: "unsupported"; version: number; refuse: number } | { state: "none" };
 
@@ -101,4 +103,26 @@ export function writeSlots<S extends Slot>(c: Codec, scratch: number, magic: str
 		f.flush();
 	}
 	return next;
+}
+
+/**
+ * For a start, before anything depends on the content: make the newest slot
+ * durable, then give the other one the same content. The flush comes first,
+ * also when both slots are the same: two sessions can have ended between a
+ * write and its flush, one after the other, and then the medium has neither
+ * slot. If the host takes no write, the other slot stays as it is (`both` is
+ * false), because the disk must open. The next start tries again.
+ */
+export function settleSlots<S extends Slot>(c: Codec, scratch: number, magic: string, f: SyncFile, found: { slot: S; both: boolean }): { slot: S; both: boolean } {
+	f.flush();
+	if (found.both) return found;
+	const slot = { ...found.slot, seq: found.slot.seq + 1 };
+	try {
+		writeFully(f, encodeSlot(c, scratch, magic, slot), (slot.seq & 1) * SLOT);
+	} catch (e) {
+		if (!isFull(e)) throw e;
+		return found;
+	}
+	f.flush();
+	return { slot, both: true };
 }

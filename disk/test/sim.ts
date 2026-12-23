@@ -72,6 +72,9 @@ export async function simCase(seed: number, say: (m: string) => void = () => {})
 		return null;
 	};
 	const isCut = (e: unknown) => e instanceof PowerCut || dir.off;
+	/** As a program that writes a file and reads it back: some writes go on where the newest one ended, and half of the reads are there too. */
+	const file = random(seed ^ 0x510e527f);
+	let end = 0;
 	const rounds = 1 + pick(5);
 	for (let round = 0; round < rounds; round++) {
 		// The cut comes at a random call. Most sessions have 100 to 600 calls.
@@ -79,8 +82,10 @@ export async function simCase(seed: number, say: (m: string) => void = () => {})
 		let work: Promise<unknown> = Promise.resolve();
 		try {
 			for (let i = 40 + pick(400); i > 0; i--) {
-				const k = r(), count = 1 + pick(k < 0.05 ? Math.min(blocks, 128) : Math.min(blocks, 20)), first = pick(blocks - count + 1);
+				const k = r(), count = 1 + pick(k < 0.05 ? Math.min(blocks, 128) : Math.min(blocks, 20)), any = pick(blocks - count + 1);
+				const first = k < 0.6 && file() < 0.3 && end + count <= blocks ? end : any;
 				if (k < 0.6) {
+					end = first + count;
 					const data = dataOf(h.change(first, count, false), first, count), cut = pick(count) * BLOCK;
 					await d.write(first * BLOCK, cut ? [data.subarray(0, cut), data.subarray(cut)] : [data]);
 				} else if (k < 0.7) {
@@ -104,7 +109,15 @@ export async function simCase(seed: number, say: (m: string) => void = () => {})
 					await work;
 					await d.stop();
 					d = await SegDisk.open(dir.mount(), opts);
-				} else await d.read(first * BLOCK, [new Uint8Array(count * BLOCK)]);
+				} else {
+					const near = file() < 0.5, at = near ? Math.max(0, (end & ~15) - 32) : first, got = new Uint8Array((near ? Math.min(blocks - at, 48) : count) * BLOCK);
+					await d.read(at * BLOCK, [got]);
+					const bad = h.wrong(changesIn(got, at), at);
+					if (bad) {
+						out.error = `seed ${seed}, round ${round}: ${bad}`;
+						return out;
+					}
+				}
 			}
 			await work;
 		} catch (e) {

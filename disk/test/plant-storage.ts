@@ -21,7 +21,7 @@ const FAULTS: [string, string, string, string, string][] = [
 	["layer", "a bit is set before its data", "layer.ts", "}, wait = run();", "}, wait = (this.#cut.range(first, end), this.#writeBits(), run());"],
 	["layer", "a flush leaves the bits out", "layer.ts", "const wait = this.#writeBits();\n		return wait ? wait.then(() => this.top.flush()) : this.top.flush();", "return this.top.flush();"],
 	["layer", "a flush does not wait for older bits", "layer.ts", "this.#busy.size ? Promise.all(this.#busy) : null", "null"],
-	["layer", "a discard sets no bit", "layer.ts", "return this.#change(first, end, () => this.top.discard(off, len));", "return this.top.discard(off, len);"],
+	["layer", "a discard sets no bit", "layer.ts", "return this.#change(first, end, () => this.top.discard(off, len, true));", "return this.top.discard(off, len, true);"],
 	["layer", "a save forgets the changes that are on their way", "layer.ts", "for (const { first, end } of this.#running) this.#since.range(first, end);", ""],
 	["layer", "a change during a save is noted at its end", "layer.ts", "		this.#since?.range(first, end);\n		const done = () => {\n", "		const done = () => {\n			this.#since?.range(first, end);\n"],
 	["layer", "changes during a save have bits only for the old file", "layer.ts", "			this.#all = true;\n", ""],

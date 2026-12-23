@@ -4,7 +4,7 @@
 
 import type { SyncFile } from "./backend.ts";
 import type { Codec } from "./codec.ts";
-import { encodeSlot, findSlot, writeSlots, type Found, type Slot } from "./slots.ts";
+import { encodeSlot, findSlot, settleSlots, writeSlots, type Found, type Slot } from "./slots.ts";
 
 /** One state of the content: a disk and its write generation. */
 export interface Point {
@@ -44,3 +44,4 @@ export const seedOf = (uid: string): number => parseInt(uid.slice(0, 8), 16) >>>
 export const encodeSuper = (c: Codec, scratch: number, s: Super): Uint8Array => encodeSlot(c, scratch, MAGIC, s);
 export const findSuper = (c: Codec, scratch: number, bytes: Uint8Array, known?: number): Found<Super> => findSlot(c, scratch, MAGIC, bytes, known);
 export const writeSuper = (c: Codec, scratch: number, f: SyncFile, s: Super): Super => writeSlots(c, scratch, MAGIC, f, s);
+export const settleSuper = (c: Codec, scratch: number, f: SyncFile, found: { slot: Super; both: boolean }): Super => settleSlots(c, scratch, MAGIC, f, found).slot;

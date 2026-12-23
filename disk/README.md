@@ -79,7 +79,7 @@ of the site when the host has little space.
 
 | File | Contents |
 |---|---|
-| `src/disk.ts` | `SegDisk`: open, format, read, write, discard, flush |
+| `src/disk.ts`, `src/options.ts` | `SegDisk`: open, format, read, write, discard, flush |
 | `src/device.ts` | `SegDevice`: the `BlockDevice` of unkernel, and when to do the housekeeping |
 | `src/unkernel.ts`, `src/control.ts` | the device kind, and the channel to the page |
 | `src/home.ts` | open, make, replace and remove a disk |
@@ -127,9 +127,12 @@ others. If a program finds a version, a feature in `refuse` or a correct
 record that it does not know, it reports `UnsupportedDiskError`. It reads
 all parts, also the complete log, before its first write. So it leaves no
 trace on such a disk. Each change of a slot file is durable in both slots
-before anything depends on it. A start that finds two different slots writes
-both again. A program that changes the format must do the same: first both
-slots, then the new content.
+before anything depends on it. A start first flushes the file, and then gives
+both slots the newest content. The flush is necessary also if both slots are
+the same: two sessions can have ended before their flush, one after the other.
+A program that changes the format must do the same: first both slots, then
+the new content. This includes the header of a layer (`layer.ts`): a new
+version of it needs a bit in `refuse` of the superblock.
 
 **Identity.** Each disk has an id of its own, also a copy. `uid` is a
 different number: it is only the seed of the checksums. The write generation
@@ -197,7 +200,8 @@ also joins clusters whose data is in many small records.
    all files, the content and the names durable. Then one write to `current`
    makes them the disk. The old directory goes only after the second slot is
    durable. After an error between the two slots, both directories stay, and
-   the next start says which one is the disk. An import has a mark until a
+   the next start says which one is the disk. If the host then takes no write,
+   the disk opens, and both directories stay until a later start. An import has a mark until a
    switch takes it, and only an import with this mark can be dropped.
 8. *The directory keeps its owner.* Chromium also notes without a sync which
    directory belongs to a new origin. If a power cut loses this note, the next
@@ -207,7 +211,10 @@ also joins clusters whose data is in many small records.
 
 The disk promises more than a hard disk does: after a crash the content is
 the one after some point in the order of the writes, and that point is not
-before the last completed flush.
+before the last completed flush. A write of more than one cluster that no
+flush covers can be there in part, from its start. A read and a write of the
+same blocks at the same time have no order: each cluster is the old one or the
+new one.
 
 ## Export and import
 
@@ -262,7 +269,21 @@ finished, so that they do not take its space.
   stored data. On a file system with sparse files, most of the difference is
   not on the medium (the files took 255 MiB).
 * An error of the medium that is not a full host stops all writes. The data
-  that is already durable stays readable.
+  that is already durable stays readable. If a host accepts a write and has no
+  space at the flush, this is such an error: nobody knows then which bytes are
+  on the medium. The next start has the content of the last completed flush, or
+  a later one. The segments have their full length before the first write, so
+  this needs a host that gives a length without space.
+* On a full host, a segment with less than 3% garbage stays as it is. So up to
+  3% of the stored bytes can be garbage while the writes wait.
+* A flush in the second thread uses a second handle of the same file. A local
+  file system then flushes the writes of all handles, and it reports their
+  errors. A network file system can report an error only to the handle that
+  wrote.
+* `removeMachine()` looks for the disks of a machine once. A tab must not make
+  a new disk for this machine at the same time.
+* Numbers have ends: 2^31 checkpoints (68 years with one in each second) and
+  2^48 records.
 * A restore needs space for the old disk and the new one at the same time.
 * If both checkpoints are damaged, the disk does not open. There is no repair
   program.
@@ -278,10 +299,10 @@ writes the commands that remove them to `undo.sh` in its directory.
 
 | Command | What it does |
 |---|---|
-| `node --test test/*.test.ts` | unit tests, some seconds. `home.test.ts` stops a restore and a removal at each call |
-| `node test/sim.ts --cases 3000` | the simulator: random work, with a kill or a power cut at a random call, also during recovery; then the same with small changes of one block at the same time |
+| `node --test test/*.test.ts` | unit tests, some seconds. `home.test.ts` stops a restore and a removal at each call, `stops.test.ts` stops two sessions one after the other, `order.test.ts` has work that overlaps |
+| `node test/sim.ts --cases 3000` | the simulator: random work, with a kill or a power cut at a random call, also during recovery; then the same with small changes of one block at the same time. It also compares each read during the work |
 | `SEEDS=1000 node --test test/copy.test.ts` | more exports during writes, compared block by block |
-| `node test/plant.ts` | puts known faults into a copy of the sources; the tests must find each one |
+| `node test/plant.ts` | puts known faults into a copy of the sources; the tests must find each one. `test/plant-storage.ts` is the same for layers and saved files |
 | `node test/sim-opfs-disk.ts --names real` | the same model with the `OpfsDisk` of unkernel; `--crash both` is a kill, a start and then a power cut |
 | `node test/browser/checks.ts --small` | the OPFS back end: many files, quota, export, a full file system |
 | `node test/browser/crash.ts --mode tab` or `browser` | kills the renderer or all of Chromium during a verified load |
@@ -292,7 +313,7 @@ writes the commands that remove them to `undo.sh` in its directory.
 | `node bench/replay.ts TRACE --disk seglog,opfs` | runs the record against the two disks |
 | `node bench/codec.ts FILES` | the speed of the codec |
 
-`test/fixtures/v1.json` has the bytes of a disk of version 1, and of 29
+`test/fixtures/v1.json` has the bytes of a disk of version 1, and of 30
 variants: damage, and parts of a newer program. This file never changes. A
 new version of the format gets a new file, and both must pass.
 

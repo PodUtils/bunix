@@ -19,7 +19,7 @@ const FAULTS: [string, string, string, string][] = [
 	["a flush on the other thread completes too early", "log.ts", "			waits.push(wait);", ""],
 	["a flush does not write the buffer", "log.ts", "	flushLogLater(): Promise<unknown> | null {\n		this.drain(this.log);", "	flushLogLater(): Promise<unknown> | null {"],
 	["the older checkpoint goes before the newer one is durable", "keeper.ts", "		this.files.ckpts[this.ckpt.slot]!.flush();\n", ""],
-	["a segment is emptied although the older checkpoint needs it", "keeper.ts", "segs.deadAt[i]! >= this.ckpt.id", "false"],
+	["a segment is emptied although the older checkpoint needs it", "keeper.ts", "segs.deadAt[i] && segs.deadAt[i]! < this.ckpt.id", "segs.deadAt[i]"],
 	["the copies are not durable before the checkpoint", "keeper.ts", "		s.flushCold();\n", "		s.drain(s.cold);\n"],
 	["names are not made durable", "segments.ts", "		await this.be.syncNames();\n", ""],
 	["recovery accepts each epoch", "recover.ts", "if (r.epoch !== epoch && ", "if (false && "],
@@ -36,7 +36,7 @@ const FAULTS: [string, string, string, string][] = [
 	["changes of the same block have no order", "disk.ts", "before ? Promise.allSettled(before).then(change) : change()", "change()"],
 	["a larger disk is the same as before", "disk.ts", "s.writeSuper({ size, gen: s.super.gen + 1,", "s.writeSuper({ size,"],
 	["an image can have bytes after its end", "pack.ts", "if ((await this.take(1)).length) throw", "if (false) throw"],
-	["the old disk goes before the new one is current", "home.ts", "		cur.set(dir);\n		await cur.clean();", "		if (cur.dir) await home.removeDir(cur.dir);\n		cur.set(dir);\n		await cur.clean();"],
+	["the old disk goes before the new one is current", "home.ts", "				cur.set(dir);\n", "				if (cur.dir) await home.removeDir(cur.dir);\n				cur.set(dir);\n"],
 	["an import is current before it is complete", "home.ts", "			await importDisk(d, stream, {", "			await Current.open(home, name, { waitMs: 0 }).then((c) => { c.set(dir); c.close(); }, () => {});\n			await importDisk(d, stream, {"],
 	["an import waits for space", "disk.ts", "if (isFull(e) && !this.#filling)", "if (isFull(e))"],
 	["an export on a full host gives up at once", "keeper.ts", "				if (isFull(e) && !last) return false;\n", ""],
@@ -44,9 +44,20 @@ const FAULTS: [string, string, string, string][] = [
 	["a write takes the space of the collector", "disk.ts", "			if (this.#keeper!.making) return this.#keeper!.makeSpace();\n", ""],
 	["a damaged segment stops the writes on a full host", "keeper.ts", "				if (errorName(e) === \"CorruptDiskError\") {\n					// The", "				if (false) {\n					// The"],
 	["an old disk stays because a worker ends now", "home.ts", "errorName(e) !== \"DiskInUseError\" || i === 40", "true"],
-	["an old state stays because the newest checkpoint is not durable", "keeper.ts", "		this.secure();\n		for (const i of dead)", "		for (const i of dead)"],
-	["a start does not repair the slots of the superblock", "disk.ts", "if (!found.both) ", "if (false) "],
-	["a start does not repair the slots of the reference", "home.ts", "			cur.secure();\n			if (disk.size", "			if (disk.size"],
+	["an old state stays because the newest checkpoint is not durable", "keeper.ts", "			else this.secure();\n", ""],
+	["a start does not repair the slots", "slots.ts", "	if (found.both) return found;\n", "	if (found.slot) return found;\n"],
+	["a start does not flush the slots of the superblock", "disk.ts", "settleSuper(c, c.buffers[2]!, d.#superFile, found)", "(found.both ? found.slot : settleSuper(c, c.buffers[2]!, d.#superFile, found))"],
+	["a start does not flush the slots before it repairs them", "slots.ts", "	f.flush();\n	if (found.both) return found;\n", "	if (found.both) return f.flush(), found;\n"],
+	["a start removes a directory that one slot can name", "home.ts", "if (!old.length || !this.#both) ", "if (!old.length) "],
+	["a full host waits for a checkpoint before it empties what is ready", "keeper.ts", "			if (!ready.length) await this.checkpoint();", "			if (ready.length < dead.length) await this.checkpoint();"],
+	["a checkpoint does not know that the log goes on", "keeper.ts", "			if (room === true) return step();", "			if (room === true) return null, await null, step();"],
+	["a file read has bytes that only the buffer has", "read.ts", "if (h.seg === seg) n = Math.min(n, h.base - at);", "if (false) n = 0;"],
+	["a close leaves the reserve open", "keeper.ts", "			again.close();\n", ""],
+	["the housekeeping waits for a flush worker that is gone", "flusher.ts", "		if (this.#dead) return Promise.resolve();\n", ""],
+	["a file opens before the flush worker closed it", "opfs.ts", "			await closing.get(name);\n", ""],
+	["a discard of a layer is not a change", "layer.ts", "this.top.discard(off, len, true)", "this.top.discard(off, len)"],
+	["a drop takes an import that goes on", "home.ts", "		if ([\"NotFoundError\", \"NoDiskError\"].includes(errorName(e))) return;\n", "		if (errorName(e) === \"NoDiskError\") await removeDir(home, dir);\n		if ([\"NotFoundError\", \"NoDiskError\"].includes(errorName(e))) return;\n"],
+	["a start does not repair the slots of the reference", "home.ts", "			cur.secure();\n			try {", "			try {"],
 	["the new disk goes away after an error of the reference", "home.ts", "		this.#ref = { ...this.#ref, dir };\n		this.#ref = writeSlots(this.#c, this.#c.buffers[0]!, MAGIC, this.#file, this.#ref);", "		this.#ref = writeSlots(this.#c, this.#c.buffers[0]!, MAGIC, this.#file, { ...this.#ref, dir });"],
 	["a switch leaves the mark of an import", "home.ts", "				d.store.writeSuper({ staged: false });\n", ""],
 	["the lock ends before the removal", "home.ts", "if (this.#cleaning) this.#cleaning.finally(() => this.#file.close());\n		else this.#file.close();", "this.#file.close();"],
@@ -61,7 +72,7 @@ const { values: v, positionals } = parseArgs({ allowPositionals: true, options: 
 const root = join(import.meta.dirname, "..");
 /** The names of the unit tests that fail. */
 function units(dir: string): string[] {
-	const r = spawnSync(process.execPath, ["--test", "--test-force-exit", `--test-concurrency=${v.jobs}`, "--test-timeout=600000", ...["recovery", "space", "version", "copy", "disk", "home"].map((n) => join(dir, `test/${n}.test.ts`))], { encoding: "utf8" });
+	const r = spawnSync(process.execPath, ["--test", "--test-force-exit", `--test-concurrency=${v.jobs}`, "--test-timeout=600000", ...["recovery", "space", "version", "copy", "disk", "home", "order", "layer", "stops"].map((n) => join(dir, `test/${n}.test.ts`))], { encoding: "utf8" });
 	const names = new Set([...r.stdout.matchAll(/^✖ (.*) \(/gm)].map((m) => m[1]!));
 	return r.status && !names.size ? ["the tests stopped with an error"] : [...names];
 }

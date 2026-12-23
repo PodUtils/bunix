@@ -105,9 +105,11 @@ export class Keeper {
 		return this.store.sinceCkpt >= this.#limit();
 	}
 
-	/** Write a checkpoint. The log head must not be between two segments: call reserveLog() before. */
+	/** Write a checkpoint. The log head must not be between two segments: call reserveLog() before, in the same step. */
 	checkpointNow(): void {
 		const s = this.store, { segs } = s, { ckpt, files } = this, id = ckpt.id + 1, slot = 1 - ckpt.slot;
+		// The checkpoint has the place behind the LINK, so a start would not find the next segment.
+		if (s.log.next >= 0) throw new Error("a checkpoint between two segments");
 		s.flushLog();
 		s.flushCold();
 		// This destroys the older checkpoint, so the newer one must be durable. Its flush is only
@@ -144,16 +146,15 @@ export class Keeper {
 	/** Write a checkpoint when the log permits it. A full host is an error here. */
 	async checkpoint(): Promise<void> {
 		await this.early();
-		await this.#room();
-		this.checkpointNow();
+		await this.#withRoom(() => this.checkpointNow());
 	}
 
-	/** Wait until the log head is not between two segments. */
-	async #room(): Promise<void> {
+	/** Run a step when the log head is not between two segments. No other work can run between the look at the head and the step. */
+	async #withRoom<T>(step: () => T): Promise<T> {
 		for (;;) {
 			if (this.closed) throw new Error("the disk is closed");
 			const room = this.store.reserveLog(0);
-			if (room === true) return;
+			if (room === true) return step();
 			await room;
 		}
 	}
@@ -183,10 +184,7 @@ export class Keeper {
 	 * Only if nothing more can become empty, the full host is an error.
 	 */
 	async urgent<T>(step: () => T): Promise<T> {
-		const run = async (): Promise<T> => {
-			await this.#room();
-			return step();
-		};
+		const run = (): Promise<T> => this.#withRoom(step);
 		try {
 			return await run();
 		} catch (e) {
@@ -277,8 +275,9 @@ export class Keeper {
 		return parts && this.#parts(parts) + 2 * this.ckpt.size;
 	}
 
-	/** Give the reserve this many parts. The result is false if the host has no space for them. */
+	/** Give the reserve this many parts. The result is false if the host has no space for them, or if the disk closed. */
 	async #resize(parts: number): Promise<boolean> {
+		if (this.closed) return false;
 		const f = this.files.reserve, size = this.#reserveBytes(parts), have = f.getSize();
 		if (parts > this.#reserve) {
 			try {
@@ -297,7 +296,12 @@ export class Keeper {
 		f.truncate(this.#reserveBytes(this.#reserve));
 		// The host gives the quota back only when the handle closes.
 		f.close();
-		this.files.reserve = await this.be.open(RESERVE, true);
+		const again = await this.be.open(RESERVE, true);
+		if (this.closed) {
+			again.close();
+			return false;
+		}
+		this.files.reserve = again;
 		return parts === this.#reserve;
 	}
 
@@ -306,22 +310,25 @@ export class Keeper {
 		if (this.#reserve === 2) return;
 		const all = await this.#resize(2);
 		if (!all && !this.#reserve) await this.#resize(1);
-		this.#setSpace(all ? "ok" : "low");
+		if (!this.closed) this.#setSpace(all ? "ok" : "low");
 	}
 
 	/** Copy the live data out of the victims, and give back all segments without live data. */
 	async #empty(victims: number[], pause: () => Promise<void> = async () => {}, join = true): Promise<void> {
 		const { segs } = this.store;
 		if (victims.length) await this.collector.run(victims, pause, join);
-		const dead = this.collector.dead();
-		if (!dead.length || this.holds) return;
-		// A segment becomes empty only when neither of the two checkpoints needs it.
-		while (dead.some((i) => !segs.deadAt[i] || segs.deadAt[i]! >= this.ckpt.id)) await this.checkpoint();
-		// If a power cut takes the newest checkpoint away, the one that it replaced comes back, and it can need them.
-		this.secure();
-		for (const i of dead) {
-			if (this.holds) return;
-			await segs.reclaim(i);
+		for (let dead = this.collector.dead(); dead.length && !this.holds;) {
+			// A segment becomes empty only when neither of the two checkpoints needs it.
+			const ready = dead.filter((i) => segs.deadAt[i] && segs.deadAt[i]! < this.ckpt.id);
+			// The ones that are ready go first: a full host can need their space for the next checkpoint.
+			if (!ready.length) await this.checkpoint();
+			// If a power cut takes the newest checkpoint away, the one that it replaced comes back, and it can need them.
+			else this.secure();
+			for (const i of ready) {
+				if (this.holds) return;
+				await segs.reclaim(i);
+			}
+			dead = dead.filter((i) => !ready.includes(i));
 		}
 	}
 

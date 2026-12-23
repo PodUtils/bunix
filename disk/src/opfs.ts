@@ -23,8 +23,12 @@ type WithAccess = FileSystemFileHandle & { createSyncAccessHandle(o?: { mode: st
 
 let keys = 0;
 
+/** Files that this thread closed, and that the flusher closes now. */
+type Closing = Map<string, Promise<void>>;
+
 class OpfsFile implements SyncFile {
 	readonly file: FileSystemFileHandle;
+	#closing: Closing;
 	readonly key = ++keys;
 	#h: SyncFile | null = null;
 	#flusher: Flusher | null;
@@ -34,8 +38,9 @@ class OpfsFile implements SyncFile {
 	#size = -1;
 	flushLater?: () => Promise<void> | null;
 
-	constructor(file: FileSystemFileHandle, flusher: Flusher | null) {
+	constructor(file: FileSystemFileHandle, flusher: Flusher | null, closing: Closing) {
 		this.file = file;
+		this.#closing = closing;
 		this.#flusher = flusher;
 		if (flusher?.works) this.flushLater = () => this.#later(flusher);
 		inUse.add(this);
@@ -97,8 +102,9 @@ class OpfsFile implements SyncFile {
 
 	close(): void {
 		this.#h?.close();
-		void this.settle();
 		inUse.delete(this);
+		const { name } = this.file, all = this.#closing, end = this.settle()?.then(() => { if (all.get(name) === end) all.delete(name); });
+		if (end) all.set(name, end);
 	}
 }
 
@@ -143,7 +149,7 @@ export interface OpfsOptions {
 
 /** A Backend on a directory of the origin private file system. */
 export function opfsFiles(dir: FileSystemDirectoryHandle, o: OpfsOptions = {}): Backend {
-	const flusher = o.flushWorker !== false ? new Flusher(flushWorker(), o.flushWorker === "always") : null;
+	const flusher = o.flushWorker !== false ? new Flusher(flushWorker(), o.flushWorker === "always") : null, closing: Closing = new Map();
 	return {
 		async list() {
 			const names: string[] = [];
@@ -152,9 +158,11 @@ export function opfsFiles(dir: FileSystemDirectoryHandle, o: OpfsOptions = {}): 
 		},
 		async open(name, create) {
 			const file = await dir.getFileHandle(name, { create });
+			// The length of the file can change after this, and then no handle of the flusher can be there.
+			await closing.get(name);
 			try {
 				// The handle of these files is the lock of the disk: it is always exclusive.
-				return await new OpfsFile(file, name === SUPER || name === CURRENT ? null : flusher).start();
+				return await new OpfsFile(file, name === SUPER || name === CURRENT ? null : flusher, closing).start();
 			} catch (e) {
 				if (errorName(e) === "NoModificationAllowedError") throw new DiskInUseError(`${name}: a different tab or worker has it open`, { cause: e });
 				throw e;

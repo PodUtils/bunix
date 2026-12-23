@@ -213,3 +213,15 @@ test("a record of a different image, or of a later state, is damage", async () =
 	a.set(b.subarray(first + len, first + 2 * len), first + len);
 	await assert.rejects(checkImage(stream(a)), { name: "CorruptDiskError" });
 });
+
+test("a part of an image is never taken for a raw image", async () => {
+	const { d } = await make();
+	await d.write(0, [dataOf(1, 0, 4)]);
+	const image = await collect(exportDisk(d));
+	for (const n of [1, 7, 8, 63, 64, 100, image.length - 1]) {
+		const to = await SegDisk.open(new ModelDir().mount(), { batch: 4, waitMs: 0, create: true });
+		await assert.rejects(importDisk(to, stream(image.slice(0, n)), { size: d.size }), { name: "CorruptDiskError" }, `${n} bytes`);
+		assert.ok(!to.complete);
+		to.close();
+	}
+});

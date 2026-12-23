@@ -317,3 +317,35 @@ test("a larger size for the guest, and the identity of a saved machine", async (
 	assert.ok(got.subarray(SIZE, 4 * SIZE - 2 * BLOCK).every((x) => !x));
 	d.close();
 });
+
+test("a discard that only hides blocks of the base is a new state: two layers never have the same point then", async () => {
+	const { file } = await makeBase(random(5)), base = await file.open(), points: string[] = [];
+	const c = base.next(0), b = Math.log2(base.mask(c) & -base.mask(c));
+	for (const twice of [false, true]) {
+		const d = await openLayer(new ModelDir(), file, { create: true }), before = d.point;
+		assert.deepEqual(before, base.head.point);
+		await d.discard((c * 16 + b) * BLOCK, BLOCK);
+		if (twice) await d.flush();
+		assert.notDeepEqual(d.point, before);
+		const m = await d.moment();
+		points.push(JSON.stringify(m.point));
+		m.end();
+		// After a seal, the next discard is a new state again.
+		const sealed = d.point;
+		await d.discard(0, SIZE);
+		assert.notDeepEqual(d.point, sealed);
+	}
+	assert.notEqual(points[0], points[1]);
+});
+
+test("a layer with a header of a newer program is refused as that, and nothing changes", async () => {
+	const { file } = await makeBase(random(6)), dir = new ModelDir(), d = await openLayer(dir, file, { create: true }), { top } = d;
+	const bytes = new Uint8Array(4096), far = 2 ** 40, c = top.codec, at = c.buffers[2]!;
+	await top.read(far, [bytes]);
+	new DataView(bytes.buffer).setUint32(12, 2, true);
+	c.u8.set(bytes, at);
+	new DataView(bytes.buffer).setUint32(8, c.hash(at + 12, 4096 - 12, 0), true);
+	await top.write(far, [bytes]);
+	await d.stop();
+	await assert.rejects(openLayer(dir, file), { name: "UnsupportedDiskError" });
+});

@@ -102,6 +102,7 @@ export class Wizard {
 	set(change: Partial<Recipe>): void {
 		this.recipe = fit({ ...this.recipe, ...change }, this.release);
 		this.owner.remember(this.recipe);
+		this.#tell();
 	}
 	setting(change: Partial<Settings>): void {
 		this.set({ settings: { ...this.recipe.settings, ...change } });
@@ -174,10 +175,16 @@ export class Wizard {
 		if (p) this.go(this.pages.includes(p) && p !== "progress" ? p : "welcome", true);
 	};
 
+	/** The look of the page follows each choice. */
+	#tell(): void {
+		const { system, features, settings } = this.recipe;
+		scene.tell({ system, name: this.name, title: settings.title.trim() || null, features });
+	}
+
 	/** Draw the page again, for example when the line was measured. What has the focus keeps it. */
 	draw(): void {
 		const at = document.activeElement?.id, open = [...this.root.querySelectorAll<HTMLDetailsElement>("details[open]")].map((d) => d.id);
-		scene.tell({ system: this.recipe.system, name: this.name, features: this.recipe.features });
+		this.#tell();
 		const v = VIEWS[this.page](this);
 		drawFrame(this.root, this.pages, this.page, this.no ? { ...v, body: [...v.body, h("p", { className: "trouble", id: "setup-no", role: "alert", tabindex: -1 }, this.no)] } : v);
 		for (const id of open) (document.getElementById(id) as HTMLDetailsElement | null)?.setAttribute("open", "");

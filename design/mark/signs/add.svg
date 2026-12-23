@@ -1,0 +1,6 @@
+<!-- SPDX-License-Identifier: 0BSD -->
+<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20">
+  <title>Add</title>
+  <path d="M10 3v14 M3 10h4.25 M12.75 10H17"
+        fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="square"/>
+</svg>

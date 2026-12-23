@@ -1,0 +1,44 @@
+/* SPDX-License-Identifier: 0BSD */
+/* Linux runs: it has the whole window. The bar below is the hem of its cloth. */
+body[data-view=wait] #wait, body[data-view=steps] #steps, body[data-view=problem] #problem, body[data-view=other] #other, body[data-view=off] #off, body[data-view=home] #home { display: block; }
+#wait { visibility: hidden; animation: late 0s 8s forwards; }
+@keyframes late { to { visibility: visible; } }
+body[data-view=machine] #machine { display: grid; position: relative; background: var(--ground); }
+body[data-view=machine] #top, body:not([data-view=machine]) #bar { display: none; }
+#term { min-width: 0; min-height: 0; padding: .6rem 0 0 .9rem; overflow: hidden; }
+#term .xterm { height: 100%; }
+#term .xterm-viewport { background: transparent !important; }
+.xterm { --vscode-scrollbar-shadow: transparent; }
+#desktop { min-width: 0; min-height: 0; overflow: hidden; }
+#machine > * { grid-area: 1 / 1; }
+#cover { position: absolute; inset: 0; display: grid; place-items: center; background: color-mix(in srgb, var(--ground) 82%, transparent); }
+#cover p { background: var(--raised); box-shadow: var(--shade); border-radius: var(--round); padding: 1rem 1.4rem; margin: 1rem; max-width: 30rem; }
+
+#notice { position: relative; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: .25rem 1.4rem; padding: .55rem 1rem .55rem 1.2rem; background: var(--raised); border-left: 4px solid var(--weft); }
+#notice p { flex: 1 1 20rem; margin: 0; }
+#notice button { min-height: 2.2rem; padding: .25rem 0; margin-left: 1.2rem; color: var(--go); text-decoration: underline; text-underline-offset: .22em; }
+
+#bar { position: relative; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 0 1.3rem; min-height: 2.1rem; padding: 6px 1rem 0; background: var(--field); font-size: .9rem; color: var(--soft); font-variant-numeric: tabular-nums; }
+/* `--hem` is a small picture of the threads of this machine (flat.ts). Without it there is a plain thread. */
+#bar::before { content: ""; position: absolute; inset: 0 0 auto; height: 6px; background: var(--hem, none) 0 0 / auto 6px repeat-x, var(--warp); image-rendering: pixelated; }
+#bar .space { flex: 1; }
+#bar button { font-size: inherit; font-weight: 500; min-height: 1.9rem; padding: .2rem 0; color: var(--ink); text-decoration: none; }
+#bar button:hover { text-decoration: underline; text-decoration-color: var(--weft); text-decoration-thickness: 2px; }
+
+/* --- several machines: each is known by its cloth --- */
+#home { align-self: start; padding: clamp(1rem, 4vh, 3rem) var(--edge); }
+#home h1 { font-size: var(--big); }
+.machine-first { width: min(100%, 36vw); margin: 1rem 0 0; min-height: 34vh; }
+.machine-first h2 { font-size: 1.8rem; margin: .1rem 0 .2rem; }
+.machine-first p, .machines p { margin: 0; }
+.machines { list-style: none; margin: 0; padding: .4rem 1.3rem; background: var(--field); border-radius: var(--round); position: relative; }
+.machines li { display: grid; grid-template-columns: 8.5rem minmax(0, 1fr) minmax(0, 1.2fr) auto; gap: 0 1.6rem; align-items: center; padding: .45rem 0; }
+.machines h2 { font-size: 1.18rem; margin: 0; }
+.machines img, .machines canvas { width: 8.5rem; height: 4.2rem; object-fit: contain; }
+@media (max-width: 59.99rem) {
+	#bar { gap: 0 1rem; } #bar .space { display: none; }
+	body[data-view=home] main { overflow-y: auto; }
+	#home { padding-top: calc(33vh + 1rem); }
+	.machine-first { width: 100%; min-height: 0; margin-bottom: 1.5rem; }
+	.machines li { grid-template-columns: 6rem 1fr; } .machines li > p { grid-column: 2; } .machines img, .machines canvas { width: 6rem; height: 3rem; grid-row: span 2; }
+}

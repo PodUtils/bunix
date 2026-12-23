@@ -17,8 +17,10 @@ export interface View {
 	lead?: string;
 	body: Node[];
 	main?: { text: string; run: () => void };
-	/** Buttons at the other side. */
+	/** The quieter buttons after it. */
 	side?: Node[];
+	/** What stands below the buttons. */
+	after?: Node[];
 }
 
 export const plain = (name: string, onclick: () => void, id?: string): HTMLButtonElement => h("button", { className: "plain", onclick, id }, name);

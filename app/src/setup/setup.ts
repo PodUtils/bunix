@@ -176,7 +176,7 @@ export class Setup {
 		const page = new Progress(el("setup"), release, setup, () => void this.#drop(stop, record.id));
 		show("setup");
 		page.show(setup.loaded.done ? { done: setup.loaded.done, all: setup.loaded.all } : null);
-		scene.tell({ system: record.system, name: record.name ?? null, features: recipe.features, done: Object.keys(setup.done), life: "making" });
+		scene.tell({ system: record.system, name: record.name ?? null, title: record.title ?? null, features: recipe.features, done: Object.keys(setup.done), life: "making" });
 		const share = Object.fromEntries(partsFor(release.systems[record.system]!, recipe.features).map((d) => [part(release, d).role, part(release, d).bytes]));
 		scene.tell({ share, parts: {} });
 		const work = this.#work = new SetupWork({

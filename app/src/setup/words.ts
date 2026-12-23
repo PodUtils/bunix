@@ -103,6 +103,7 @@ const EN = {
 		badName: "Please use at most 64 characters, and no \":\" or \",\".",
 		own: "A name for this Linux (you can leave it empty)",
 		ownHelp: (name: string, host: string) => `Its full name is ${name}. In front of each command Linux shows "${host}".`,
+		hem: "The hem of your cloth carries this name in ones and zeros.",
 		language: "Language of the programs in Linux",
 		languageHelp: "Many programs in Linux have texts in English only.",
 		keyboard: "Keyboard",

@@ -14,6 +14,8 @@ export interface SceneState {
 	/** The id of the system, for example "debian", and its name, bunix-debian-13.8-desktop. */
 	system: string | null;
 	name: string | null;
+	/** The name that the user gave to it, or null. */
+	title: string | null;
 	/** The ids of the features that the user picked, and of those that are in. */
 	features: string[];
 	done: string[];
@@ -27,7 +29,7 @@ export interface SceneState {
 	life: Life;
 }
 
-const EMPTY: SceneState = { page: null, step: null, system: null, name: null, features: [], done: [], part: 0, parts: {}, share: {}, trouble: null, life: "none" };
+const EMPTY: SceneState = { page: null, step: null, system: null, name: null, title: null, features: [], done: [], part: 0, parts: {}, share: {}, trouble: null, life: "none" };
 
 /** Event "change": something in `now` is new. */
 export class Scene extends EventTarget {

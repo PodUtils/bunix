@@ -16,6 +16,8 @@ export const SAVES = {
 	quietFirst: 1500, quietHidden: 1000, quietVisible: 4000,
 	/** A guest with work of the user goes on after each save, and is saved this often. */
 	keepEvery: 2 * 60_000,
+	/** A new worker costs a whole load, so it comes this often at most. */
+	renewEvery: 10 * 60_000,
 	/** After a save that did not work. */
 	retry: 15_000,
 	/** Bytes that saves can write at once, and in each hour after that. */
@@ -54,6 +56,7 @@ export class SavePlan {
 	#savedAt = -Infinity;
 	#retryAt = -Infinity;
 	#sleepTry = -Infinity;
+	#renewAt = -Infinity;
 
 	constructor(times: Partial<SaveTimes> = {}) {
 		this.t = { ...SAVES, ...times };
@@ -82,7 +85,9 @@ export class SavePlan {
 		if (quiet < (hiddenSince ? t.quietHidden : this.#saved ? t.quietVisible : t.quietFirst) || this.#left < 0 || now < this.#retryAt) return null;
 		if (works) return now - this.#savedAt >= t.keepEvery ? "keep" : null;
 		const gain = s.peakUsed - s.needed;
-		return gain >= 64 * MiB && gain >= s.peakUsed * 0.25 ? "renew" : "park";
+		if (gain < 64 * MiB || gain < s.peakUsed * 0.25 || now - this.#renewAt < t.renewEvery) return "park";
+		this.#renewAt = now;
+		return "renew";
 	}
 
 	/** A save has written `bytes`. Null: it did not work, so wait before the next try. */

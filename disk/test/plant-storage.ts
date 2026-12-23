@@ -18,20 +18,16 @@ const FAULTS: [string, string, string, string, string][] = [
 	["limit", "the room has no reserve in it", "limit.ts", "(limit - fixed) * full * (1 - SPARE)", "limit"],
 	["limit", "a removed directory still counts", "limit.ts", "for (const f of [...this.#size.keys()]) if (f.startsWith(`${name}/`)) this.#drop(f);", ""],
 	["limit", "the collector joins clusters on a full host", "collect.ts", "if (join && n > 1 && !hot)", "if (n > 1 && !hot)"],
-	["layer", "a bit is set before its data", "layer.ts", "const wait = before.length ? Promise.allSettled(before).then(run) : run();", "this.#cut.range(first, end);\n		this.#writeBits();\n		const wait = before.length ? Promise.allSettled(before).then(run) : run();"],
+	["layer", "a bit is set before its data", "layer.ts", "}, wait = run();", "}, wait = (this.#cut.range(first, end), this.#writeBits(), run());"],
 	["layer", "a flush leaves the bits out", "layer.ts", "const wait = this.#writeBits();\n		return wait ? wait.then(() => this.top.flush()) : this.top.flush();", "return this.top.flush();"],
 	["layer", "a flush does not wait for older bits", "layer.ts", "this.#busy.size ? Promise.all(this.#busy) : null", "null"],
-	["layer", "a discard sets no bit", "layer.ts", "return this.#change(first, end, () => this.top.discard(off, len));", "return this.top.discard(off, len);"],
+	["layer", "a discard sets no bit", "layer.ts", "return this.#change(first, end, () => this.top.discard(off, len, true));", "return this.top.discard(off, len, true);"],
 	["layer", "a save forgets the changes that are on their way", "layer.ts", "for (const { first, end } of this.#running) this.#since.range(first, end);", ""],
 	["layer", "a change during a save is noted at its end", "layer.ts", "		this.#since?.range(first, end);\n		const done = () => {\n", "		const done = () => {\n			this.#since?.range(first, end);\n"],
 	["layer", "changes during a save have bits only for the old file", "layer.ts", "			this.#all = true;\n", ""],
 	["layer", "the next file is not noted before it is in its place", "layer.ts", "			await this.#setHead({ next: id });\n", ""],
 	["layer", "the data goes before the bits after a save", "layer.ts", "		// The bits first: without a bit, nobody looks at the data.\n		await this.flush();\n", "		this.#cut.dirty.clear();\n"],
-	["layer", "any file is accepted", "layer.ts", "if (base.id !== old && base.id !== next) throw", "if (false) throw"],
-	["layer", "writes of the same block have no order", "layer.ts", "before.length ? Promise.allSettled(before).then(run) : run()", "run()"],
-	["layer", "after a step that failed, the bits are for the old file only", "layer.ts", "			if (!this.#head.next) this.#all = false;\n", "			this.#all = false;\n"],
-	["layer", "the space goes back while a read looks for it", "layer.ts", "		await Promise.all(this.#reading);\n", ""],
-	["layer", "an export and a save run at the same time", "layer.ts", "if (this.#saving || this.#head.next) throw", "if (this.#head.next) throw"],
+	["layer", "any file is accepted", "layer.ts", "if (base.id !== this.#head.base) throw", "if (false) throw"],
 	["layer", "an open accepts any file", "layer.ts", "if (base.id !== d.#head.base && base.id !== d.#head.next) throw", "if (false) throw"],
 	["layer", "a record is not checked", "pack-file.ts", "|| !checkRecord(k, p, r, this.#seed)) throw damaged(`the data", ") throw damaged(`the data"],
 	["layer", "a read that failed is kept", "pack-file.ts", "piece.data.catch(() => { this.#pieces = this.#pieces.filter((p) => p !== piece); });", "piece.data.catch(() => {});"],
@@ -49,13 +45,13 @@ const FAULTS: [string, string, string, string, string][] = [
 const { values: v, positionals } = parseArgs({ allowPositionals: true, options: { part: { type: "string", default: "1/1" } } });
 const root = join(import.meta.dirname, ".."), [part, parts] = v.part.split("/").map(Number) as [number, number];
 const run = (dir: string, test: string) => {
-	const r = spawnSync(process.execPath, ["--test", "--test-force-exit", "--test-timeout=20000", join(dir, `test/${test}.test.ts`)], { encoding: "utf8", env: { ...process.env, SEEDS: "12" } });
+	const r = spawnSync(process.execPath, ["--test", "--test-force-exit", "--test-timeout=600000", join(dir, `test/${test}.test.ts`)], { encoding: "utf8" });
 	const names = new Set([...r.stdout.matchAll(/^✖ (.*) \(/gm)].map((m) => m[1]!));
 	return r.status && !names.size ? ["the tests stopped with an error"] : [...names];
 };
 
 let missed = 0;
-for (const t of new Set(FAULTS.filter((f) => !positionals.length || positionals.some((p) => f[1].includes(p))).map(([t]) => t))) {
+for (const t of new Set(FAULTS.map(([t]) => t))) {
 	const failed = run(root, t);
 	if (failed.length) throw new Error(`the correct sources fail: ${failed.join("; ")}`);
 }

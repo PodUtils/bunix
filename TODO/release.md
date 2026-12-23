@@ -154,3 +154,44 @@ gh workflow run deploy.yml -R PodUtils/bunix --ref main
 ## Blocker
 
 The owner answers Q1 of `TODO/PROGRESS.md`.
+
+# T-046: A part of the site answered HTTP 500 for each new user
+
+**Source:** Measurement of the public site (2026-12-23)
+**Category:** defect
+**Milestone:** M1
+**Priority:** P0
+**Effort:** S
+**Status:** partial
+
+## Problem
+
+From 08:08 to 08:26 UTC on 2026-12-23, one piece of the image (1024k-0078 of
+2f9082ab7853) answered HTTP 500 in 10 of 10 first visits from one PC. A
+machine that reads this piece gets a fault of its root disk.
+
+## Premise
+
+* Measured at 08:36: the same piece was good from the same PC, the same place
+  of the host (PDX), and two other countries. At 08:50 all 218 files of all
+  releases were good from two places, read to the end.
+* The piece came with the first deployment of the day at about 07:50, which sent 196
+  files. A later deployment did not send it again.
+* The cause is not known. The logs of the Worker are off, and static files do
+  not run the Worker.
+
+## Approach
+
+1. The content of a new version goes up before its page, and each part must
+   arrive at several places (`scripts/publish-site.sh`).
+2. A second source of the content (`deploy/worker.ts`). The page asks there
+   after a fault, a wrong length or a wrong digest.
+3. `watch.yml` asks for all files each 15 minutes.
+
+## Prove
+
+```sh
+node scripts/check-live.mjs --all --full all
+node scripts/check-live.mjs --from r/ --full all
+gh run list -R PodUtils/bunix -w watch.yml -L 10
+```

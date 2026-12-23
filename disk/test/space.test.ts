@@ -105,6 +105,25 @@ for (const depth of [1, 8]) test(`a full host with much garbage, small writes in
 	}
 });
 
+for (const used of [230, 260, 275]) test(`a full host with ${used} clusters and many large writes at the same time: none of them takes the space of the collector`, async () => {
+	const { dir, d } = await fresh({ delay: async () => { throw new Error("stalled"); } }, 8192), r = random(512), n = 16;
+	dir.quota = 24 * K * K;
+	let op = 0, low = 0;
+	const now = new Uint32Array(used), put = (at: number) => { now[at] = dense(++op); return d.write(at * n * BLOCK, [dataOf(now[at]!, at * n, n)]); };
+	for (let i = 0; i < used; i++) await put(i);
+	for (let i = 0; i < 12; i++) {
+		await Promise.all(Array.from({ length: 32 }, () => put(Math.floor(r() * used))));
+		if (d.space !== "ok") low++;
+		if (i % 8 === 0) await d.maintain(i === 0);
+	}
+	assert.ok(low, "the host was never full");
+	const b = new Uint8Array(BLOCK);
+	for (let at = 0; at < used; at++) {
+		await d.read(at * n * BLOCK, [b]);
+		assert.equal(changesIn(b, at * n)[0], now[at]);
+	}
+});
+
 test("a damaged segment on a full host: a report, and the other garbage gives the space", async () => {
 	const errors: string[] = [], { dir, d } = await fresh({ onEvent: (e) => { if (e.type === "error") errors.push(e.error.name); } }), { segs } = d.store;
 	// Each segment gets half garbage. Then some of them have wrong bytes in a live record.
@@ -260,4 +279,43 @@ test("a larger disk keeps its content; a smaller one is refused", async () => {
 	assert.equal(changesIn(b, 4 * BLOCKS - 1)[0], 6);
 	await again.read(0, [b]);
 	assert.equal(changesIn(b)[0], 5);
+});
+
+test("a host that takes no new file: a disk without some of its empty files opens, and makes them later", async () => {
+	const { dir, d } = await fresh();
+	await d.write(0, [dataOf(1, 0, 64)]);
+	await d.stop();
+	// The names of two empty segments were not durable at a power cut.
+	const empty = [...dir.files].filter(([n, f]) => n.startsWith("seg-") && !f.size).map(([n]) => n).slice(-2);
+	assert.equal(empty.length, 2);
+	for (const n of empty) dir.files.delete(n);
+	const be = dir.mount(), full = () => Object.assign(new Error("full"), { name: "QuotaExceededError" });
+	let takes = false;
+	const e = await SegDisk.open({
+		...be,
+		open: async (n, c) => {
+			if (c && !takes && !dir.files.has(n)) throw full();
+			return be.open(n, c);
+		},
+		syncNames: async () => {
+			if (!takes) throw full();
+			await be.syncNames();
+		},
+	}, { ...OPTS, delay: async () => { await new Promise((r) => setImmediate(r)); } });
+	const got = new Uint8Array(64 * BLOCK);
+	await e.read(0, [got]);
+	assert.deepEqual(got, dataOf(1, 0, 64));
+	assert.ok(empty.every((n) => !dir.files.has(n)));
+	const all = Promise.all(Array.from({ length: 48 }, async (_, i) => { await e.write((64 + i * 16) * BLOCK, [dataOf(2 + i, 64 + i * 16, 16)]); }));
+	await new Promise((r) => setTimeout(r, 50));
+	takes = true;
+	await all;
+	await e.flush();
+	assert.ok(empty.every((n) => dir.files.has(n)));
+	dir.powerCut(random(5));
+	const again = await SegDisk.open(dir.mount(), OPTS), data = new Uint8Array(16 * BLOCK);
+	for (let i = 0; i < 48; i++) {
+		await again.read((64 + i * 16) * BLOCK, [data]);
+		assert.deepEqual(data, dataOf(2 + i, 64 + i * 16, 16), `write ${i}`);
+	}
 });

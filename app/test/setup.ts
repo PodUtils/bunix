@@ -143,7 +143,8 @@ async function visits(x: Bench): Promise<void> {
 	}
 	const by = [...ms].sort((a, b) => a - b);
 	x.note(`${all} later visits: ${all - bad.length} from the saved memory; ${by[0]} to ${by.at(-1)} ms, median ${by[by.length >> 1]} ms, ${ms.filter((n) => n > 2000).length} over 2 s`);
-	x.eq(await t.must("cat visits"), Array.from({ length: all >> 1 }, (_, i) => String(2 * i + 1)).join("\n"), "what the user wrote in the visits");
+	for (const b of bad) x.note(b);
+	x.eq(await t.must("cat /home/user/visits"), Array.from({ length: all >> 1 }, (_, i) => String(2 * i + 1)).join("\n"), "what the user wrote in the visits");
 	x.eq(bad, [], "visits that started from the disk");
 }
 

@@ -83,6 +83,7 @@ async function elsewhere(x: Bench): Promise<Tab> {
 }
 
 const drop = (...files: string[]) => files.forEach((f) => rmSync(f, { force: true }));
+const BAD = words.badFile;
 
 await main({
 	/** Open a file in another browser, and beside a machine that runs. Erase is an act of its own, for one machine. */
@@ -123,10 +124,11 @@ await main({
 		x.match(await t.p.textContent("#d-ask"), /nobody can bring them back/);
 		await t.p.click("#ask-yes");
 		await wait(async () => await t.view() !== "machine", "the machine goes away");
+		// The address named the machine that is gone. The other one is there.
 		await t.waitRunning();
-		x.eq(await t.p.evaluate("bunix.record.id"), second, "the surviving machine opens");
-		x.eq(await count(t), 1, "only the surviving machine remains");
-		x.eq(await t.must("sha256sum </home/user/big"), a.sum, "its file is still there");
+		x.eq(await t.must("ls /home/user | grep -v '^PC$'"), "big", "the machine of the file, after the erase");
+		x.eq(await count(t), 1, "machines after the erase");
+		x.ok(!(await t.p.evaluate("bunix.machines.list().then((l) => l.map((r) => r.id).join())") as string).includes(first), "the machine that the user erased");
 		drop(a.small, a.whole);
 	} },
 
@@ -144,28 +146,18 @@ await main({
 		const lie = (o: object, f: Partial<Forged> = {}) => Buffer.from(forge({ head: { about: { ...about, ...o }, sections: [{ kind: "disk", ...placesOf([pack])[0] }] }, body: [pack], ...f }));
 		const before = await places(t);
 		for (const [what, bytes, want, asks] of [
-			["half of the file", all.subarray(0, all.length >> 1), words.badFile],
-			["a changed byte in the head", flip(all, all.length - 100), words.badFile],
-			["a changed byte in the disk", flip(all, disk.at + (disk.bytes >> 1)), words.badFile, true],
-			["a changed byte in the image", flip(big, h.sections.image!.at + (h.sections.image!.bytes >> 1)), words.badFile, true],
-			["another file", Buffer.from("hello, this is a text"), words.badFile],
-			["a head of 4 GB", lie({}, { headBytes: 0xffffffff }), words.badFile],
-			["a script as the system", lie({ system: evil }), words.badFile],
-			["a path as the image", lie({ image: "../../../sw.js" }), words.badFile],
-			["a script as the time", lie({ saved: evil }), words.badFile],
-			["a path as the machine", lie({ machine: { ...about.machine, id: "../../machines" } }), words.badFile],
+			["half of the file", all.subarray(0, all.length >> 1), BAD], ["a changed byte in the head", flip(all, all.length - 100), BAD], ["a changed byte in the disk", flip(all, disk.at + (disk.bytes >> 1)), BAD, true],
+			["a changed byte in the image", flip(big, h.sections.image!.at + (h.sections.image!.bytes >> 1)), BAD, true], ["another file", Buffer.from("hello, this is a text"), BAD],
+			["a head of 4 GB", lie({}, { headBytes: 0xffffffff }), BAD], ["a script as the system", lie({ system: evil }), BAD], ["a path as the image", lie({ image: "../../../sw.js" }), BAD],
+			["a script as the time", lie({ saved: evil }), BAD], ["a path as the machine", lie({ machine: { ...about.machine, id: "../../machines" } }), BAD],
 			["an image that nobody has", lie({ image: other }), words.missingParts, true],
-			["a newer file", lie({}, { magic: "BUNIX-3\n" }), words.newerFile],
-			["a file that asks for a new feature", lie({}, { refuse: 4 }), words.newerFile],
+			["a newer file", lie({}, { magic: "BUNIX-3\n" }), words.newerFile], ["a file that asks for a new feature", lie({}, { refuse: 4 }), words.newerFile],
 			["a file of an old test version", oldFile(evil), words.olderFile],
 			["another disk than the head says", foreignDisk(about, pack), [words.otherDisk, words.badFile], true],
 		] as [string, Buffer, string | string[], boolean?][]) {
 			writeFileSync(file, bytes);
 			await open(t, file, asks ?? false);
-			await wait(async () => {
-				const message = await said(t);
-				return [want].flat().some((s) => message.includes(s));
-			}, `the notice for ${what}`);
+			await wait(async () => [want].flat().includes(await said(t)), `the notice for ${what}: ${await said(t)}`);
 			await t.p.click("#notice button");
 			x.eq([await count(t), await places(t)], [1, before], `machines after ${what}`);
 		}

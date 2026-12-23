@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: 0BSD
-// One kernel in one worker: opens the disks, decides between a resume and a
-// cold boot, and freezes the machine into its snapshot file. A worker runs at
-// most one Vm in its life, because only the end of the worker gives the
-// guest's memory back.
+// One kernel in one worker: opens the disks, decides between a resume and a cold boot, and freezes the machine into its snapshot file.
+// A worker runs at most one Vm in its life, because only the end of the worker gives the guest's memory back.
 
 import { createKernelOn } from "unkernel-sdk/core/create-kernel.ts";
 import { bundledBoot } from "unkernel-sdk/core/kernel.ts";
@@ -27,7 +25,6 @@ import type { BootReport, FreezeOptions, FreezeReport, HostDisk, VmConfig, VmHoo
 
 export type * from "./vm-config.ts";
 export { ResumeError };
-
 const MiB = 1048576;
 /** After a longer stop (ms) the monotonic clock of the guest goes on as if no time had passed: its watchdogs have limits of minutes. */
 const STILL = 30_000;
@@ -60,6 +57,7 @@ export class Vm {
 	#peak = 0;
 	#busy = 1;
 	#quietSince: number | null = null;
+	#networkSince: number | null = null;
 	#tick: ReturnType<typeof setInterval>;
 	#last = { t: performance.now(), idle: 0, frames: 0 };
 	readonly #log: (m: string) => void;
@@ -260,6 +258,8 @@ export class Vm {
 			// A slow download must count too, and a program that waits for the user sends nothing.
 			const moved = frames - this.#last.frames > dt / 500;
 			this.#last = { t: now, idle, frames };
+			if (moved && this.#mem && !this.#sessions) this.#networkSince ??= wall();
+			else this.#networkSince = null;
 			if (this.#busy > 0.1 || moved || this.#sessions) this.#quietSince = null;
 			else this.#quietSince ??= wall();
 		}
@@ -310,19 +310,12 @@ export class Vm {
 			guest: g, peakUsed: this.#peak, needed: g ? this.#outside(g) + g.total - g.free - g.cached : this.#peak,
 			wasmBytes: this.kernel.kernel.memory.buffer.byteLength,
 			image: this.image?.stats() ?? null, dataBytes: this.#data?.storedBytes ?? 0,
-			busy: this.#busy, quietSince: this.#quietSince, sessions: this.#sessions,
+			busy: this.#busy, networkSince: this.#networkSince, quietSince: this.#quietSince, sessions: this.#sessions,
 			saved: this.#isSaved(), fresh: this.frozen, jobs: this.#jobs, offline: this.image?.store.complete ?? true, frames: this.#link?.frames ?? 0, jitBytes: (this.kernel.stats().jit as { bytes?: number }).bytes ?? 0,
 		};
 	}
 
-	/**
-	 * Save the machine and hold it still. When this resolves, the machine is
-	 * frozen: its snapshot is on disk, matches the disks, and stays so until
-	 * thaw(), because no guest code runs. If it rejects, the guest runs on
-	 * and there is no snapshot.
-	 * `keepCaches`: save the page cache of the guest too, for a machine that
-	 * others start.
-	 */
+	/** Save the guest and hold it still. No disk changes until thaw(). */
 	async freeze(signal?: AbortSignal, o: FreezeOptions = {}): Promise<FreezeReport> {
 		if (this.frozen || this.#freezing) throw new CodedError("state", "the machine is frozen");
 		if (o.park && !o.noJobs) await this.#mayPark();
@@ -357,8 +350,9 @@ export class Vm {
 
 	/** Something needs the guest. A parked one goes on, and one that is being parked is not stopped. */
 	#need(why: WakeReason): void {
-		if (this.#owner !== "park") this.#needed ??= why;
-		else if (this.frozen) {
+		if (this.#owner !== "park") {
+			if (!this.#needed || why === "event") this.#needed = why;
+		} else if (this.frozen) {
 			this.thaw();
 			this.onWake?.(why);
 		} else this.#parking?.abort(new CodedError("save-cancelled", why));
@@ -376,8 +370,7 @@ export class Vm {
 
 	async #freeze(signal: AbortSignal | undefined, o: FreezeOptions): Promise<FreezeReport> {
 		const t0 = performance.now();
-		// The kernel cannot park a stopped program: it would hold the whole
-		// guest for 2 s and then give up. So ask first, which costs 1 ms.
+		// Ask first because the kernel waits two seconds for a stopped program.
 		const stopped = this.#cfg.savesStopped ? [] : await Promise.race([this.agent?.stopped().catch(() => []), new Promise<string[]>((r) => setTimeout(r, 1000, []))]);
 		if (stopped?.length) throw new CodedError("task-stopped", stopped.join(", "));
 		// Its program stays, because a question to it would be a request in flight. A guest that does not answer is stopped too.
@@ -434,10 +427,7 @@ export class Vm {
 		});
 	}
 
-	/**
-	 * Let a frozen machine run on. The snapshot stays valid until the guest's
-	 * first disk write, which makes the disk's generation number larger.
-	 */
+	/** Resume the guest. Its first disk write makes the save old. */
 	thaw(): void {
 		if (!this.frozen) throw new CodedError("state", "the machine is not frozen");
 		this.frozen = false;
@@ -461,25 +451,32 @@ export class Vm {
 		await this.kernel.exec("/bin/date", ["-u", "-s", `@${(Date.now() / 1000).toFixed(3)}`], { user: "root", timeout: 5000 });
 	}
 
-	/**
-	 * End a frozen machine. The snapshot keeps it, and the worker can go. If
-	 * the file is damaged, this rejects and the machine is still here.
-	 */
+	/** Check the copy that will remain after the worker ends. */
+	async prove(): Promise<void> {
+		if (!this.frozen) throw new CodedError("state", "the machine is not frozen");
+		try {
+			await this.#snap.prove(this.#frozenAs);
+		} catch (e) {
+			this.#savedMeta = null;
+			if (this.#owner === "end") this.#needed ??= "event";
+			throw e;
+		}
+	}
+
+	/** End a frozen machine once its save is durable. */
 	async release(): Promise<void> {
 		if (!this.frozen) throw new CodedError("state", "the machine is not frozen");
 		// Nothing wakes it from now on.
 		this.#owner = "call";
-		// From here on the machine lives only in the file. save() has read its own part back, and this reads all parts.
-		await this.#snap.prove(this.#frozenAs).catch((e) => {
-			this.#savedMeta = null;
+		await this.prove().catch((e) => {
 			// The guest is the only good copy now, so it goes on, and a save after this is a new one.
 			if (this.frozen) this.thaw();
 			throw e;
 		});
 		// The guest was let go meanwhile.
 		if (!this.frozen) throw new CodedError("state", "the machine is not frozen");
-		// Something came for it during the check, and the next worker would not know that.
-		if (this.#needed) {
+		// The host link holds frames for the next worker. Page input needs this guest.
+		if (this.#needed === "event") {
 			this.#owner = "park";
 			this.#need(this.#needed);
 			throw new CodedError("save-cancelled", "something needs the guest");

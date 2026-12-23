@@ -147,6 +147,7 @@ export class Menu {
 		app.broken = null;
 		claim.release();
 		if (app.claim !== claim) return;
+		// Another Linux of this browser, or setup. The address can still name the one that is gone.
 		location.assign(app.page);
 	}
 

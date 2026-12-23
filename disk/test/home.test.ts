@@ -83,17 +83,17 @@ test("a new disk is there completely or not at all", async () => {
 	assert.equal(Object.keys(seen).length, 3, JSON.stringify(seen));
 });
 
-test("a restore: the old disk, or the complete new disk, after a stop at each call", async () => {
+for (const runs of [true, false]) test(`a restore, the machine ${runs ? "runs" : "is stopped"} during the import: the old disk, or the complete new disk, after a stop at each call`, async () => {
 	const { image, content } = await backup(), seen = { old: 0, new: 0 };
 	let old = "";
 	const calls = await atEachCall(async () => {
 		const m = await machine(1);
 		old = await contents(m.disk);
+		if (!runs) await m.disk.stop();
 		return m;
 	}, async ({ home, disk }) => {
-		// The machine runs during the import.
 		const s = await stageImport(home, REF, stream(image), SMALL);
-		await disk.stop();
+		if (runs) await disk.stop();
 		await switchDisk(home, REF, s.dir, 0);
 	}, async (dir, done, cut) => {
 		const home = dir.home(), { disk } = await openDisk(home, SPEC, OPTS), got = await contents(disk);

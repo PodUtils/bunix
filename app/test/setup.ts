@@ -73,6 +73,7 @@ async function ready(x: Bench, t: Tab): Promise<void> {
 		await until(t, "the end of the setup", `document.getElementById("setup").dataset.page === "ready" || document.body.dataset.sceneStep !== ${JSON.stringify(s)}`, end - Date.now());
 	}
 	x.note(`${times.join(", ")}; ${(x.s.bytes / 1e6).toFixed(0)} MB from the site`);
+	for (const l of (await log(t)).split("\n")) if (/setup: check: /.test(l)) x.note(l);
 }
 
 /** What the user gets: the machine that setup made works, and the next visit goes on from it. */

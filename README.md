@@ -26,7 +26,8 @@ if a line does not say more.
 | Part | State |
 | --- | --- |
 | systemd | It boots with no failed unit. 13 groups of checks (sockets, timers, control groups, sandbox options, sessions, journal, containers, `apt`): 12 pass. `IOWeight=` does not work, because the kernel has no scheduler with weights. |
-| Start | A new user gets a started machine with a new identity: 2.4 to 3.2 s to the prompt, from a local server. The time of the download comes on top. A cold boot takes about 5 s (measured in Node). |
+| First visit | A setup installs Linux: the user picks a system, programs and settings, or takes the recommended ones with one click. From this click to the first answered command: 28 s and 43 MB with 20 Mbit/s and 40 ms (one run). The other files, 130 MB, come while the user works. After that, Linux starts without internet. |
+| Later visits | Linux goes on from its saved memory: 1.3 to 1.7 s from the address to the prompt (medians of three series of 20 visits). |
 | Disk | A compressed log in the storage of the browser. A simulator, kills of the browser and replayed power cuts test it. |
 | Memory | After a job of 300 MB in the guest, the tab goes from 661 MiB back to 103 MiB within 60 s, with a pause of 0.4 s. |
 | Snapshots | 270 random kills of the tab or the browser gave no damaged file system and no wrong state. |
@@ -77,8 +78,8 @@ of 7 runs, the kernel of upstream without our translator):
 ## Try it
 
 The test site is <https://bunix.ajam.dev>. Do not keep anything in it that
-you need: an update can make a machine unusable. The first start gets about
-40 MB before the first answer, and 200 MB until all of it is in the browser.
+you need: an update can make a machine unusable. The setup gets about
+40 MB before the first start, and 170 MB until all of it is in the browser.
 
 A release will be an archive of static files with a small server script:
 unpack, run, open `http://localhost:8080/` (`T-005`).

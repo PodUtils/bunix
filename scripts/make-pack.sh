@@ -14,7 +14,7 @@
 # names the commit, the image, the kernel, the tools and the machine.
 # Needs Linux on x86-64, Node 24, Python 3, git, curl, and for erofs-utils:
 # autoconf automake libtool pkg-config make gcc and the headers of zstd and
-# uuid; or FSCK=/path/fsck.erofs of version 1.9.
+# uuid; or FSCK=/path/fsck.erofs of version 1.9.4.
 # Exit codes: 0 done, 1 a step failed, 2 a checksum is wrong, 64 usage.
 set -euo pipefail
 case $# in 1 | 2) ;; *) sed -n '3,20s/^# \{0,1\}//p' "$0" >&2; exit 64 ;; esac
@@ -22,8 +22,8 @@ cd "$(dirname "$0")/.."
 [ ! -e "$1" ] || { echo "make-pack: $1 is there" >&2; exit 64; }
 mkdir -p "$(dirname "$1")"
 out=$(cd "$(dirname "$1")" && pwd)/$(basename "$1") from=${2:+$(cd "$2" && pwd)}
-EROFS_URL=https://github.com/erofs/erofs-utils/archive/refs/tags/v1.9.tar.gz
-EROFS_SHA256=d1bc84b5d60bcae121a7f57ea97d4155189087e178f8127f30846d9f537c9d73
+EROFS_URL=https://github.com/erofs/erofs-utils/archive/refs/tags/v1.9.4.tar.gz
+EROFS_SHA256=7d135aa2550326a5acf20f53c518aea5a8900015ce50700044e40f818c31dd80
 
 sh scripts/setup.sh npm unkernel zig site
 . ./scripts/cloud-env.sh

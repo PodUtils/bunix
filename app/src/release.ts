@@ -8,7 +8,7 @@
 // The address of a part comes from its hash: c/HASH/NAME, under the page or
 // under a mirror (config.json). So a part can move, and a kept copy stays good.
 
-import { sameList, validLayers } from "../systems/layers.ts";
+import { sameList, screenFor, validLayers } from "../systems/layers.ts";
 
 export type Digest = string;
 
@@ -238,7 +238,7 @@ export function onImage(next: Release, old: Release, system: string): Release {
 	const merged: System = {
 		...o, kernel: n.kernel, variant: n.variant, runtime: n.runtime, protocol: n.protocol, restoreAbi: n.restoreAbi, packAbi: n.packAbi, golden: null,
 		// These are made for one image. The page leaves out the packs that the new kernel cannot use.
-		packs: same ? n.packs : o.packs, desktop: same ? n.desktop : o.desktop, abilities: o.abilities.filter((a) => n.abilities.includes(a)), memoryMiB: n.memoryMiB,
+		packs: same ? n.packs : o.packs, desktop: same ? screenFor(n, o.layered ?? []) : o.desktop, abilities: o.abilities.filter((a) => n.abilities.includes(a)), memoryMiB: n.memoryMiB,
 	};
 	// The machine has all of it already.
 	if (JSON.stringify(merged) === JSON.stringify({ ...o, golden: null })) return old;

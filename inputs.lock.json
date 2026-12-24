@@ -95,7 +95,12 @@
 			"unkernel.wasm": {
 				"sha256": "e0690b94b83dfd684c6237c1a3f0926f829192bebbac755d3c97451e0b2af2ee",
 				"size": 16751045,
-				"asset": "e0690b94b83d-unkernel.wasm"
+				"asset": "e0690b94b83d-unkernel.wasm",
+				"origin": {
+					"repo": "PodUtils/podos",
+					"run": 51441383375,
+					"artifact": "unkernel"
+				}
 			},
 			"unkernel64.wasm": {
 				"sha256": "0a369f9cffc5a0aba3970f2bc00a69ca1733b2edcf74a47aa784fc41df21b253",
@@ -120,7 +125,12 @@
 			"web-arm64.kwroot.erofs": {
 				"sha256": "cfd0145720f069c25448443f391533279b2783a9f7cd8959b336ff0795a86525",
 				"size": 163885056,
-				"asset": "cfd0145720f0-web-arm64.kwroot.erofs"
+				"asset": "cfd0145720f0-web-arm64.kwroot.erofs",
+				"origin": {
+					"repo": "PodUtils/podos",
+					"run": 51491070009,
+					"artifact": "kwroot-web-arm64"
+				}
 			},
 			"web-arm64.kwroot.json": {
 				"sha256": "801d03d8e30f4a0e8cbb597c2a894c310a43fddb0e1752a241c59038fa357ed1",

@@ -1,0 +1,76 @@
+# Inputs of the build that a run at GitHub made, into the release `testing`
+# and into the lock file: from GitHub to GitHub, with the scan for private
+# names inside each disk image. The new lock file is the artifact `lock`; a
+# person commits it. Lines of `do`:
+#
+#   put REPO RUN ARTIFACT NAME...     these files of the artifact
+#   layers SYSTEM RUN ARTIFACT        a run of features.yml
+#
+# A push to the branch `inputs` takes the lines from the file inputs.run.
+name: inputs
+
+on:
+  push:
+    branches: [inputs]
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: The branch whose lock file it is
+        type: string
+        default: main
+      do:
+        description: The lines
+        type: string
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: inputs
+
+jobs:
+  inputs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.branch || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - name: fsck.erofs
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends autoconf automake libtool pkg-config libzstd-dev uuid-dev
+          bash scripts/erofs-utils.sh "$RUNNER_TEMP/erofs"
+      - name: The files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DO: ${{ inputs.do }}
+        run: |
+          export FSCK_EROFS="$RUNNER_TEMP/erofs/fsck/fsck.erofs"
+          [ -n "$DO" ] || DO=$(cat inputs.run)
+          printf '%s\n' "$DO" | tr -d '\r' | while read -r what a run artifact names; do
+            [ -n "$what" ] || continue
+            echo "== $what $a $run $artifact $names"
+            case "$what" in
+            layers) node scripts/inputs.mjs layers "$a" "$run" "$artifact" </dev/null ;;
+            put)
+              d=$(mktemp -d) p=$(mktemp -d)
+              gh run download "$run" -R "$a" -n "$artifact" -D "$d" </dev/null
+              for n in $names; do cp "$d/$n" "$p/"; done
+              node scripts/inputs.mjs put "$p" </dev/null
+              for n in $names; do case "$n" in *.erofs | *.wasm) node scripts/origin.mjs set "$n" --repo "${a#*/}" --run "$run" --artifact "$artifact" </dev/null ;; esac; done
+              rm -rf "$d" "$p" ;;
+            *) echo "no such line: $what"; exit 64 ;;
+            esac
+          done
+          git diff --stat
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lock
+          path: inputs.lock.json
+          if-no-files-found: error
+          retention-days: 14

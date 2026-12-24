@@ -17,10 +17,10 @@ import { Codec } from "./codec.ts";
 import { opfsDir } from "./files.ts";
 import { CodedError, faultOf, type Fault } from "./codes.ts";
 import { disksDiffer, goodElsewhere, metaMatches, snapshotMatches, type Differs, type GuardedDisk, type PageState, type Match, type MachineNow, type MachineSource, type SnapMeta } from "./guard.ts";
-import { CachedImage, httpSource, type ImageSource, type ImageStats } from "./image.ts";
+import type { CachedImage } from "./image.ts";
 import { fetchRest } from "./prefetch.ts";
 import { GuestLink } from "./netlink.ts";
-import { imageDisk, sumOf, withStamp } from "./vm-disks.ts";
+import { imageDisk, openImages, sumOf, withStamp } from "./vm-disks.ts";
 import { ResumeError, unhex } from "./vm-error.ts";
 import { SnapFile, type LoadStats } from "./snapfile.ts";
 import type { BootReport, FreezeOptions, FreezeReport, HostDisk, VmConfig, VmHooks, VmStats, WakeReason } from "./vm-config.ts";
@@ -44,7 +44,7 @@ export const unb64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt
 export class Vm {
 	readonly report: BootReport;
 	readonly kernel: KernelInstance;
-	/** The root image with its chunks, and the layers over it. */
+	/** The root image (`image`) with its chunks, and the layers over it. */
 	readonly images: readonly CachedImage[];
 	#cfg: VmConfig;
 	#snap: SnapFile;
@@ -107,41 +107,30 @@ export class Vm {
 		this.#tick = setInterval(() => void this.#sample(), LOOK);
 	}
 
-	/** The root image. */
-	get image(): CachedImage | null {
-		return this.images[0] ?? null;
-	}
+	get image(): CachedImage | null { return this.images[0] ?? null; }
 
 	/** Fetch the rest of the images, one after the other, while the guest is quiet. One that stands still leaves all room, and its last load says nothing. The page asks for it when the user has a prompt. */
 	fetchRest(): void {
-		if (!this.#fetching) void (async () => {
-			for (const im of this.images) await fetchRest(im, () => this.frozen || this.#busy < 0.5, this.#background.signal);
-		})();
+		const all = async () => { for (const im of this.images) await fetchRest(im, () => this.frozen || this.#busy < 0.5, this.#background.signal); };
+		if (!this.#fetching) void all();
 		this.#fetching = true;
 	}
 
 	static async start(cfg: VmConfig, port: MessagePort | null, log: (m: string) => void, onOutput: (b: Uint8Array) => void, hooks: VmHooks = {}): Promise<Vm> {
 		const t0 = performance.now();
 		const codec = new Codec(cfg.codec);
-		const wanted = cfg.image ? [cfg.image, ...cfg.layers ?? []] : [];
-		const [snapDir, ...imageDirs] = await Promise.all([cfg, ...wanted].map((x) => opfsDir(x.dir, cfg.bucket)));
+		const snapDir = await opfsDir(cfg.dir, cfg.bucket);
 		const openData = hooks.openData ?? ((c: VmConfig) => openDataDisk({
 			backend: "opfs", template: bundledBoot(c.module).datadisk!, name: c.data!.name, size: (c.data!.sizeMiB ?? 0) * MiB || undefined, log,
 		}).then(withStamp));
 		const [snap, images, data, more] = await Promise.all([
 			// Its own buffers: the image cache works while a save goes on.
-			SnapFile.open(snapDir!, new Codec(cfg.codec)),
-			Promise.all(wanted.map((x, i) => CachedImage.open({
-				id: { sha256: x.sha256, size: x.size }, hashes: x.hashes, source: hooks.imageSource?.(cfg, i) ?? httpSource(x.url!), dir: imageDirs[i]!, codec,
-				ramBytes: (x.ramMiB ?? 16) * MiB, idleMs: x.idleMs, log,
-			}))),
+			SnapFile.open(snapDir, new Codec(cfg.codec)),
+			openImages(cfg, hooks, codec, log),
 			cfg.data ? openData(cfg, log) : null,
 			hooks.moreDisks?.(cfg, log) ?? [],
 		]);
-		// A layer that is not there would be a disk that fails later: the guest would start without it, and without the programs of the user.
-		await Promise.all(images.slice(1).map((im) => im.read(0, [new Uint8Array(4096)])));
 		const [image] = images, layers = images.slice(1).map((im, i) => imageDisk(im, `layer ${i + 1}`));
-		for (const [i, im] of images.entries()) if (wanted[i]!.trace) im.trace = [];
 		const link = port ? new GuestLink(port, unhex(cfg.mac ?? "52:54:00:12:34:56")) : null;
 		const distro = image ? await DistroDisk.open(imageDisk(image), { name: "image", sha256: /^[0-9a-f]{64}$/.test(cfg.image!.sha256) ? cfg.image!.sha256 : undefined, log }) : undefined;
 		const cpus = cfg.boot.cpus ?? 1;

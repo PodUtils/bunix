@@ -44,7 +44,7 @@ export async function exercise(browser: Browser, at: string): Promise<void> {
 		await other.route(bad, r => r.fulfill({ status: 404, body: "" }));
 		await other.goto(`${at}?view=ready&motion=0&features=desktop,browser`);
 		await other.waitForSelector("[data-id=files] .rr-face");
-		await other.waitForSelector("[data-id=firefox]", { state: "detached" });
+		await other.waitForSelector(".rr-bed[data-id=firefox]", { state: "detached" });
 		console.log("An installed program without its photograph is left out, and is no relief");
 		await other.close();
 		await p.bringToFront();

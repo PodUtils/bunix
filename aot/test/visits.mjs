@@ -7,7 +7,7 @@
 //
 //   visits.mjs --src DIR --bundle FILE --image FILE [--pack FILE] [--visits N] [--rest SECONDS]
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { loadavg, tmpdir } from "node:os";
 import path from "node:path";
 import { chromiumHost } from "./host/chromium.mjs";
@@ -15,10 +15,15 @@ import { Machine } from "./host/machine.mjs";
 
 const opt = { visits: "4", rest: "15", mem: "512" };
 for (const a = process.argv.slice(2); a.length;) opt[a.shift().replace(/^--/, "")] = a.shift();
+const visits = Number(opt.visits);
+if (!Number.isSafeInteger(visits) || visits < 1) throw Error("--visits must be a positive integer");
+const stem = opt.image.replace(/\.erofs$/, "");
+const cmdline = existsSync(stem + ".cmdline") ? readFileSync(stem + ".cmdline", "utf8").trim()
+	: JSON.parse(readFileSync(stem + ".json", "utf8")).cmdline;
 const cfg = {
 	src: path.resolve(opt.src), bundle: path.resolve(opt.bundle), image: path.resolve(opt.image),
 	workdir: mkdtempSync(path.join(process.env.TMPDIR ?? tmpdir(), "aot-visit-")),
-	cmdline: readFileSync(opt.image.replace(/\.erofs$/, ".cmdline"), "utf8").trim(), cpus: 1, mem: Number(opt.mem),
+	cmdline, cpus: 1, mem: Number(opt.mem),
 	packs: opt.pack ? [path.resolve(opt.pack)] : [],
 	imageSha256: createHash("sha256").update(readFileSync(opt.image)).digest("hex"),
 	// The cache of machine code belongs to one address.
@@ -36,17 +41,26 @@ function codeCache(dir = cfg.workdir) {
 	return n;
 }
 const loop = "i=0; while [ $i -lt 100000 ]; do i=$((i+1)); done; echo $i";
-for (let v = 0; v <= Number(opt.visits); v++) {
+for (let v = 0; v <= visits; v++) {
 	const host = await chromiumHost(cfg);
 	const m = await Machine.start(host, { disk: "bench", late: true, packs: v ? undefined : [] });
 	const row = { visit: v || "(makes the disk)", load: loadavg()[0].toFixed(1), state: await m.booted(), running: m.ready_ms };
+	for (let k = 0; k < 100 && (await m.port.marks()).prompt === null; k++) await sleep(100);
 	Object.assign(row, await m.port.marks());
+	const faults = [];
+	if (row.state !== "running") faults.push(`guest state: ${row.state}`);
 	for (const k of ["loop1", "loop2"]) {
 		const t = performance.now(), r = await m.sh(loop);
-		row[k] = r.out === "100000" ? Math.round(performance.now() - t) : `wrong: ${r.out} ${r.err}`;
+		if (r.ok && !r.signal && r.out === "100000" && !r.err) row[k] = Math.round(performance.now() - t);
+		else faults.push(`${k}: exit ${r.code ?? r.signal}, stdout ${r.out}, stderr ${r.err}`);
 	}
 	const s = await m.port.stats();
-	Object.assign(row, { packMs: Math.round(s.packMs), minsns: Math.round(s.packs.insns / 1e6), errors: s.packs.errors, pssMiB: host.pss() });
+	const expected = Boolean(v && opt.pack);
+	if (s.packs.errors.length || s.packs.active !== Number(expected) || (s.packs.insns > 0) !== expected)
+		faults.push("unexpected pack state or instruction count");
+	if (!expected && host.stats.packRequests) faults.push("the unpacked visit requested a pack");
+	if (faults.length) { row.faults = faults; process.exitCode = 1; }
+	Object.assign(row, { packRequests: host.stats.packRequests, packBytes: host.stats.packBytes, packMs: Math.round(s.packMs), minsns: Math.round(s.packs.insns / 1e6), errors: s.packs.errors, pssMiB: host.pss() });
 	await sleep(v ? 1000 * Number(opt.rest) : 0);
 	row.pssRestMiB = host.pss();
 	await m.powerOff();

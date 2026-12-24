@@ -8,6 +8,7 @@
 #   web-desktop run [USER] -- COMMAND...   a program in the desktop
 #   web-desktop menu            write the start menu from the programs that are there
 #   web-desktop look simple|full   the plain panel, or the taskbar with its look; from the next start
+#   web-desktop reader on|off      a screen reader (Orca) speaks what is in the windows; from the next start
 #
 # Exit codes: 0 done (status: active), 1 a step failed, 3 not active, 64 usage.
 set -eu
@@ -15,7 +16,7 @@ verb=${1:-}
 [ $# -eq 0 ] || shift
 user=user
 case "${1:-}" in '' | --) ;; *) user=$1; shift ;; esac
-case $verb in menu | look) ;; *) uid=$(id -u "$user") || exit 1 ;; esac
+case $verb in menu | look | reader) ;; *) uid=$(id -u "$user") || exit 1 ;; esac
 LOOK=/usr/share/bunix/look
 # One line for each program that is installed: id, name, about, words, command, icon, group and class of its windows, with tabs between.
 # LOOK/programs.txt has good words for known ones. Another one says it itself.
@@ -99,8 +100,28 @@ look)
 	*) exit 64 ;;
 	esac
 	;;
+reader)
+	# Without a screen reader the programs do not describe their windows: that costs the first one of them a third more time.
+	d=/etc/systemd/user firefox=/usr/share/firefox-esr/browser/defaults/preferences/web-desktop.js speech=/etc/speech-dispatcher/speechd.conf
+	case ${user:-} in
+	on)
+		[ -x /usr/bin/orca ] || { echo "web-desktop: orca is not installed" >&2; exit 1; }
+		mkdir -p $d/web-desktop-x.service.d $d/web-desktop.target.d
+		printf '[Service]\nExecStartPost=/usr/bin/systemctl --user unset-environment GTK_A11Y NO_AT_BRIDGE\n' >$d/web-desktop-x.service.d/reader.conf
+		printf '[Unit]\nWants=web-desktop-reader.service\n' >$d/web-desktop.target.d/reader.conf
+		[ ! -e $firefox ] || sed -i 's/"accessibility.force_disabled", 1)/"accessibility.force_disabled", 0)/' $firefox
+		# There is no sound server here.
+		[ ! -e $speech ] || sed -i 's/^#* *AudioOutputMethod .*/AudioOutputMethod "alsa"/' $speech
+		;;
+	off)
+		rm -f $d/web-desktop-x.service.d/reader.conf $d/web-desktop.target.d/reader.conf
+		[ ! -e $firefox ] || sed -i 's/"accessibility.force_disabled", 0)/"accessibility.force_disabled", 1)/' $firefox
+		;;
+	*) exit 64 ;;
+	esac
+	;;
 *)
-	sed -n '3,14s/^# \{0,1\}//p' "$0" >&2
+	sed -n '3,15s/^# \{0,1\}//p' "$0" >&2
 	exit 64
 	;;
 esac

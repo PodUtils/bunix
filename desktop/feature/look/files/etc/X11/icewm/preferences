@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: 0BSD
+# IceWM as a user of Windows knows a desktop. ~/.config/icewm/prefoverride
+# has the last word.
+ModSuperIsCtrlAlt=0
+ClickToFocus=1
+RaiseOnClickClient=1
+FocusOnMap=1
+OpaqueMove=1
+OpaqueResize=0
+MinimizeToDesktop=0
+SmartPlacement=1
+CenterTransientsOnOwner=1
+EdgeSwitch=0
+WorkspaceNames=" 1 "
+ShowThemesMenu=0
+ShowHelp=0
+ShowSettingsMenu=0
+ShowLogoutMenu=0
+ShowLogoutSubMenu=0
+ShowRun=0
+ShowAbout=0
+ShowProgramsMenu=0
+ShowFocusModeMenu=0
+ShowWindowList=0
+LogoutCommand="/usr/bin/systemctl --user stop web-desktop.target"
+TerminalCommand="lxterminal"
+KeySysExitApp=""
+ShowSuspend=0
+PointerColors=""
+# The taskbar, the start menu and the Windows key are in web-desktop-shell.
+ShowTaskBar=0
+Win95Keys=0
+IconThemes="bunix-light:hicolor"
+# Alt+Tab: large icons beside each other.
+QuickSwitch=1
+QuickSwitchVertical=0
+QuickSwitchHugeIcon=1
+QuickSwitchFillSelection=1
+QuickSwitchToAllWorkspaces=0
+# A window that fills the screen has no border: the screen's edge is the edge.
+HideBordersMaximized=1
+SnapMove=0

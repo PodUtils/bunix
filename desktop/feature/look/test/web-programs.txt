@@ -1,0 +1,16 @@
+bunix-software|Add programs|Get more programs|store install app software uninstall|true|bunix-software|System|bunix-software
+libreoffice-calc|Calc|Spreadsheets|excel xlsx tables sums office|libreoffice --calc|libreoffice-calc|Office|libreoffice-calc
+galculator|Calculator|Do the maths|calc numbers sums|galculator|galculator|Tools|Galculator
+libreoffice-draw|Draw|Diagrams and drawings|visio plans office|libreoffice --draw|libreoffice-draw|Office|libreoffice-draw
+file-roller|Archives|Open and make ZIP files|zip 7z rar unpack|file-roller|file-roller|Tools|File-roller
+evince|Documents|Read PDF files|pdf acrobat reader|evince|evince|Office|Evince
+pcmanfm|Files|Your folders and files|explorer folder documents downloads|pcmanfm|pcmanfm|System|Pcmanfm Thunar
+firefox-esr|Firefox|Browse the web|internet www browser chrome edge|firefox-esr|firefox-esr|Internet|firefox-esr
+gimp|GIMP|Edit photos|photoshop paint image pictures|gimp|gimp|Pictures|Gimp
+libreoffice-impress|Impress|Presentations|powerpoint pptx slides talk office|libreoffice --impress|libreoffice-impress|Office|libreoffice-impress
+bunix-settings|Settings|Change how things look|control panel options wallpaper dark mode size|web-desktop-shell settings|bunix-settings|System|bunix-settings
+lxtask|Task manager|See what is running|process cpu memory|lxtask|lxtask|System|Lxtask
+lxterminal|Terminal|Type commands|cmd command prompt powershell shell bash console|lxterminal|lxterminal|System|Lxterminal
+l3afpad|Text editor|Notes and plain text|notepad txt|mousepad|l3afpad|Tools|Mousepad L3afpad
+vlc|VLC|Videos and music|movie media player mp4|vlc|vlc|Media|vlc
+libreoffice-writer|Writer|Documents|word docx letter office|libreoffice --writer|libreoffice-writer|Office|libreoffice-writer

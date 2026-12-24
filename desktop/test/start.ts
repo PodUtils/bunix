@@ -7,7 +7,8 @@
 //
 // Environment: see desk.ts. TREE: a directory with the files of the image
 // (the tree of feature/merged.sh), for the names of functions. JSON_OUT: a
-// line for each round. TAG: its name.
+// line for each round. TAG: its name. PREP: a command in the guest after the
+// files, for example a cache that they need.
 
 import { appendFileSync } from "node:fs";
 import { Desk, median, sleep } from "./desk.ts";
@@ -25,6 +26,7 @@ async function round(i: number): Promise<Record<string, unknown>> {
 		r.boot = s1((await d.boot()).user!);
 		await d.sh("systemctl is-system-running --wait");
 		await d.overlay();
+		if (process.env.PREP) { const out = await d.sh(`${process.env.PREP}; echo rc=$?`); if (!/rc=0/.test(out)) throw new Error(`PREP: ${out}`); }
 		await d.eval("lab.calm(1000)");
 		r.textMiB = Math.round(await d.guestUsed());
 		let before = await profile();

@@ -1,0 +1,91 @@
+/* SPDX-License-Identifier: 0BSD */
+/* bunix for GTK 3. One flat colour for each part, no pictures and no
+ * shadows: GTK reads and matches each rule at each start of a program, so a
+ * short file starts faster. make.py puts the colours in. */
+@define-color theme_bg_color $field;
+@define-color theme_fg_color $ink;
+@define-color theme_base_color $raised;
+@define-color theme_text_color $ink;
+@define-color theme_selected_bg_color $select;
+@define-color theme_selected_fg_color $ink;
+@define-color insensitive_fg_color $soft;
+@define-color borders $line;
+@define-color link_color $go;
+@define-color error_color $bad;
+@define-color warning_color $warn;
+
+* { outline: 0 solid transparent; padding: 0; background-clip: padding-box; -gtk-icon-style: requested; }
+window, dialog, .background { background-color: $field; color: $ink; }
+*:disabled { color: alpha($soft, .7); }
+*:link { color: $go; }
+.view, iconview, treeview, textview text { background-color: $raised; color: $ink; }
+.view:selected, iconview:selected, treeview:selected, textview text selection, entry selection, label selection, row:selected { background-color: $select; color: $ink; }
+iconview:selected { border-radius: 3px; }
+treeview { min-height: 28px; }
+treeview:hover { background-color: $hover; }
+treeview.separator { color: $line; min-height: 9px; }
+treeview header button { padding: 6px 10px; border-width: 0 0 1px; border-radius: 0; background-color: $field; color: $soft; }
+.sidebar, .sidebar .view, .sidebar treeview, placessidebar list { background-color: $field; }
+.rubberband, rubberband { background-color: alpha($go, .16); border: 1px solid $go; }
+
+menubar { background-color: $field; padding: 0 6px; }
+menubar > menuitem { padding: 6px 9px; border-radius: 3px; }
+menubar > menuitem:hover { background-color: $hover; }
+menu, .menu, .context-menu, popover.background { background-color: $raised; border: 1px solid $line; padding: 5px; }
+menu menuitem { padding: 7px 10px; border-radius: 3px; min-height: 18px; }
+menu menuitem:hover, modelbutton:hover { background-color: $hover; }
+menu separator { background-color: $line; margin: 4px 6px; min-height: 1px; }
+modelbutton { padding: 7px 10px; border-radius: 3px; }
+accelerator { color: $soft; margin-left: 24px; }
+
+toolbar { background-color: $field; padding: 5px 8px; border-bottom: 1px solid $line; }
+headerbar { background-color: $raised; padding: 6px 8px; min-height: 36px; border-bottom: 1px solid $line; }
+button { padding: 6px 12px; min-height: 20px; min-width: 18px; border: 1px solid $line; border-radius: 3px; background-color: $raised; color: $ink; }
+button:hover { background-color: $hover; }
+button:active, button:checked { background-color: $press; }
+button:focus, entry:focus, check:focus, radio:focus, spinbutton:focus { border-color: $go; }
+toolbar button, button.flat, button.image-button.flat, .titlebutton { border-color: transparent; background-color: transparent; padding: 6px; }
+toolbar button:hover, button.flat:hover { background-color: $hover; }
+toolbar button:checked, toolbar button:active { background-color: $press; }
+button.suggested-action, button.default { background-color: $go; color: $go-ink; border-color: $go; }
+button.destructive-action { background-color: $close; color: $close-ink; border-color: $close; }
+.linked > button:not(:last-child) { border-right-width: 0; }
+
+entry, spinbutton { padding: 5px 9px; min-height: 22px; border: 1px solid $line; border-radius: 3px; background-color: $raised; color: $ink; caret-color: $ink; }
+entry image { color: $soft; }
+spinbutton button { border-width: 0 0 0 1px; border-radius: 0; }
+switch { background-color: $press; border-radius: 12px; min-width: 40px; min-height: 22px; }
+switch:checked { background-color: $go; }
+switch slider { background-color: $raised; border-radius: 9px; min-width: 18px; min-height: 18px; margin: 2px; }
+check, radio { min-width: 16px; min-height: 16px; margin-right: 8px; border: 1px solid $soft; border-radius: 3px; background-color: $raised; color: $go-ink; }
+radio { border-radius: 50%; }
+check:checked, check:indeterminate, radio:checked { background-color: $go; border-color: $go; }
+check:checked { -gtk-icon-source: -gtk-icontheme("object-select-symbolic"); }
+check:indeterminate { -gtk-icon-source: -gtk-icontheme("list-remove-symbolic"); }
+radio:checked { -gtk-icon-source: -gtk-icontheme("media-record-symbolic"); }
+scale { min-height: 20px; min-width: 80px; padding: 8px; }
+scale trough, progressbar trough, levelbar trough { min-height: 4px; min-width: 4px; border-radius: 2px; background-color: $press; }
+scale highlight, progressbar progress, levelbar block.filled { min-height: 4px; min-width: 4px; border-radius: 2px; background-color: $go; }
+scale slider { min-width: 18px; min-height: 18px; margin: -7px; border-radius: 50%; background-color: $go; }
+
+notebook > header { background-color: $field; border-bottom: 1px solid $line; padding: 4px 6px 0; }
+notebook > header tab { padding: 7px 14px; border-radius: 3px 3px 0 0; color: $soft; }
+notebook > header tab:checked { background-color: $raised; color: $ink; box-shadow: inset 0 -3px $weft; }
+statusbar { padding: 2px 12px; color: $soft; font-size: 92%; }
+statusbar, statusbar > frame { margin: 0; }
+statusbar frame > border, scrolledwindow > border { border: 0; }
+frame > border { border: 1px solid $line; border-radius: 3px; }
+separator, paned > separator { background-color: $line; min-width: 1px; min-height: 1px; }
+scrollbar { background-color: transparent; -GtkScrollbar-has-backward-stepper: 0; -GtkScrollbar-has-forward-stepper: 0; }
+scrollbar button { min-width: 0; min-height: 0; padding: 0; border: 0; }
+scrollbar slider { min-width: 8px; min-height: 40px; margin: 3px; border-radius: 4px; background-color: alpha($ink, .26); }
+scrollbar.horizontal slider { min-width: 40px; min-height: 8px; }
+scrollbar slider:hover, scrollbar slider:active { background-color: alpha($ink, .5); }
+tooltip { background-color: $ink; border-radius: 3px; padding: 4px 8px; }
+tooltip * { color: $raised; background-color: transparent; }
+expander arrow { min-width: 16px; min-height: 16px; -gtk-icon-source: -gtk-icontheme("pan-end-symbolic"); }
+expander arrow:checked { -gtk-icon-source: -gtk-icontheme("pan-down-symbolic"); }
+combobox arrow { -gtk-icon-source: -gtk-icontheme("pan-down-symbolic"); min-width: 16px; min-height: 16px; }
+spinner:checked { -gtk-icon-source: -gtk-icontheme("process-working-symbolic"); }
+infobar { background-color: $hover; border-bottom: 1px solid $line; padding: 8px 12px; }
+

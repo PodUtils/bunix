@@ -384,7 +384,6 @@ export class App {
 			notice("again", code === "guest-fault" ? words.fault : words.restart);
 		});
 		on<Code>("went-back", () => notice("back", words.wentBack));
-		on<string[]>("without", (ids) => (this.desktop.reset(), notice("without", text.trouble.without(ids), [{ text: words.tryAgain, run: () => void s.restart() }])));
 		on<Fault>("fail", (f) => { if (!this.setup.busy) this.fail(f); });
 	}
 
@@ -441,8 +440,9 @@ export class App {
 		this.menu.watch(s);
 		const { visits: v } = s.record;
 		this.note(`${v.resumed} of ${v.resumed + v.started} visits before went on from the saved memory`);
-		// The saved machine did not match: say why its programs are gone.
-		if (s.how === "booted" && s.why && !["snapshot-none", "snapshot-unwanted"].includes(s.why.code)) notice("cold", ["snapshot-other-kernel", "snapshot-other-abi"].includes(s.why.code) ? words.newVersion : words.cold);
+		// The programs whose files are not whole. Or the saved machine did not match: say why its programs are gone.
+		if (s.without.length) notice("without", text.trouble.without(s.without), [{ text: words.tryAgain, run: () => void s.restart() }]);
+		else if (s.how === "booted" && s.why && !["snapshot-none", "snapshot-unwanted", "snapshot-other-disk"].includes(s.why.code)) notice("cold", ["snapshot-other-kernel", "snapshot-other-abi"].includes(s.why.code) ? words.newVersion : words.cold);
 	}
 
 	#state(s: Session, x: string): void {
@@ -464,13 +464,6 @@ export class App {
 				await new Promise((next) => setTimeout(next, 100));
 			}
 		}
-	}
-
-	/** Delete a machine that is not the one of this tab. If another tab has it, this rejects. */
-	async removeOther({ id }: MachineRecord): Promise<void> {
-		const claim = await Claim.take(lockName(id), async () => { throw new CodedError("disk-in-use", "the files are being deleted"); }, () => {});
-		if (!claim || !await claim.alone(() => this.removeMachine(id))) throw new CodedError("disk-in-use", "another tab has it");
-		claim.release();
 	}
 
 	/** `broken`: the machine that cannot be opened, if it is not the one of this tab. */

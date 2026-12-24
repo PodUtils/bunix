@@ -123,8 +123,14 @@ await main(async () => {
 		const h = await d.eval<number>("lab.view.screen.height");
 		await d.page.mouse.move(35, h - 16);
 		assert.match(await d.sh(`${SCRIPT} stop; echo rc=$?`), /rc=0/);
+		// A file with the number of another device, as after a change of the kernel: the start finds the pointer by its name.
+		const conf = "/etc/X11/web-desktop.conf.d/10-page.conf", number = async () => (await d.sh(`grep -o '/dev/input/event[0-9]*' ${conf}`)).trim().split(/\s+/);
+		const right = await number();
+		await d.sh(`sed -i 's#/dev/input/event[0-9]*#/dev/input/event0#' ${conf}`);
+		assert.notDeepEqual(await number(), right);
 		await startDesktop();
 		await d.eval("lab.calm(1000, 0.3)");
+		assert.deepEqual(await number(), right);
 		await clickStart();
 	});
 	await check("typing", async () => {

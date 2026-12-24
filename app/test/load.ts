@@ -172,8 +172,12 @@ await main({
 		await wait(async () => (await t.p.textContent("#notice") ?? "").includes(words.silent), "the sentence", 40_000);
 		await sleep(15_000);
 		x.eq(await t.view(), "machine", "it still waits");
-		x.s.refuse = () => false;
+		const silence = () => t.p.evaluate<number, never>("bunix.session.machine.ask('stats').then(s => s.image.stuckMs)");
+		x.ok(await silence() >= 20_000, "the guest is still waiting for the refused piece");
+		// Keep the piece unavailable through the click. Automatic recovery would remove the button.
 		await t.p.click("#notice-buttons button");
+		await wait(async () => await silence() < 5000, "the retry reaches the waiting image", 5000);
+		x.s.refuse = () => false;
 		await t.must("true");
 		await wait(async () => await offline(t) === "ready", "all is here", 90_000);
 		x.eq(await t.p.evaluate("document.getElementById('notice').hidden"), true, "the sentence goes");

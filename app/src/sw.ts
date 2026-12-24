@@ -203,15 +203,21 @@ async function hasFiles(name: string, current: boolean): Promise<boolean> {
 		info.shell.includes("./") && info.shell.includes("site.json") && info.shell.every((f: unknown) => typeof f === "string" && keys.has(url(f)));
 }
 
-async function previousShell(): Promise<string | undefined> {
+async function earlier(): Promise<[string, number][]> {
 	const old: [string, number][] = [];
 	for (const name of await caches.keys()) if (name.startsWith(PREFIX) && name !== NAME) {
 		const at = await caches.match(stamp, { cacheName: name });
-		if (at) old.push([name, Number(await at.text()) || 0]);
+		old.push([name, at ? Number(await at.text()) || 0 : 0]);
 	}
-	for (const [name] of old.sort((a, b) => b[1] - a[1])) {
-		if (await hasFiles(name, false).catch(() => false)) return name;
-	}
+	return old.sort((a, b) => b[1] - a[1]);
+}
+
+async function previousShell(): Promise<string | undefined> {
+	for (const [name] of await earlier()) if (await hasFiles(name, false).catch(() => false)) return name;
+}
+
+function mark(old: [string, number][]): Promise<void> {
+	return put(stamp, new Response(String((old[0]?.[1] ?? 0) + 1)));
 }
 
 const routes = new Map<string, string>();
@@ -235,7 +241,9 @@ async function fallbackPage(e: Event2, name: string): Promise<Response | undefin
 		const c = await caches.open(NAME);
 		if (id) await c.put(routeKey(id), new Response(name));
 		// The open document keeps its route while the next visit can use the repair.
-		e.waitUntil(install(AbortSignal.timeout(2500)).catch(() => {}));
+		e.waitUntil(install(AbortSignal.timeout(2500)).then(async () => {
+			if (!await cached(stamp)) await mark(await earlier());
+		}).catch(() => {}));
 	} catch {}
 	return page;
 }
@@ -244,15 +252,9 @@ async function fallbackPage(e: Event2, name: string): Promise<Response | undefin
 async function dropOld(): Promise<void> {
 	// Closing the last tab can activate this worker without a takeover check.
 	if (!(await hasFiles(NAME, true))) return;
-	const old: [string, number][] = [];
-	for (const k of await caches.keys()) if (k.startsWith(PREFIX) && k !== NAME) {
-		const at = await (await caches.open(k)).match(stamp);
-		old.push([k, at ? Number(await at.text()) || 0 : 0]);
-	}
-	old.sort((a, b) => b[1] - a[1]);
+	const old = await earlier();
 	// A restored build becomes the newest one each time it takes control.
-	const order = (old[0]?.[1] ?? 0) + 1;
-	await (await caches.open(NAME)).put(stamp, new Response(String(order)));
+	await mark(old);
 	const extra = [...old.slice(2).map(([k]) => k), ...BEFORE ? (await caches.keys()).filter((k) => k.startsWith(BEFORE)) : []];
 	if (!extra.length) return;
 	const windows = (await sw.clients.matchAll({ type: "window", includeUncontrolled: true })).filter((w) => w.url.startsWith(root));

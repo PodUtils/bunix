@@ -89,6 +89,13 @@ await main({
 		}, 500)`);
 		x.eq(await t.p.evaluate("before"), true, "the keys come before the program");
 		await t.waitView("setup", 15_000);
+		const drop = (what: string) => t.p.evaluate(`(() => {
+			const d = new DataTransfer(), e = new DragEvent("drop", { dataTransfer: d, bubbles: true, cancelable: true });
+			${what};
+			document.getElementById("top").dispatchEvent(e);
+			return e.defaultPrevented;
+		})()`);
+		x.eq([await drop('d.items.add(new File(["x"], "a.txt"))'), await drop('d.setData("text/plain", "x")')], [true, false], "a dropped file does not replace the page, and a text is no file");
 	} },
 
 	/** The same with a Linux that starts from its disk: the login throws nothing away. */

@@ -111,3 +111,48 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
+
+  # What setup shows must be what opens: photographs of these layers, with
+  # their own shell, window manager and programs, and the pictures of the scene
+  # beside setup from them (design/scene). scripts/check.sh compares the layers
+  # in design/scene/photos/made.json with those of inputs.lock.json.
+  photos:
+    needs: layers
+    if: ${{ !inputs.selections || contains(inputs.selections, 'desktop+firefox+office') }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: features-debian-arm64
+          path: ${{ runner.temp }}/layers
+      - name: The look with twice the pixels, only for the pictures
+        run: DOUBLE=1 bash desktop/feature/look/make.sh "$RUNNER_TEMP/double"
+      - name: Photographs of the layers
+        run: |
+          set -eu
+          sudo modprobe erofs || true
+          ln -s "$RUNNER_TEMP/double" desktop/feature/look/out-2x
+          sudo bash desktop/feature/look/test/layers.sh "$RUNNER_TEMP/layers" desktop/feature/look "$RUNNER_TEMP/photos"
+          sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/photos"
+      - name: The pictures of the scene
+        run: |
+          set -eu
+          sudo apt-get install -y -q --no-install-recommends python3-numpy python3-scipy python3-pil
+          python3 design/scene/take.py "$RUNNER_TEMP/photos"
+          rm -rf design/shots/relief
+          python3 design/scene/prepare.py design/scene/photos design/shots/relief
+          python3 design/origin.py
+          tar -cf scene.tar design/scene/photos design/shots/relief design/ORIGIN.md
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: scene
+          path: |
+            scene.tar
+            ${{ runner.temp }}/photos
+          if-no-files-found: warn
+          retention-days: 14

@@ -9,6 +9,8 @@ import { delimiter, join } from "node:path";
 import { after, afterEach, mock, test } from "node:test";
 // @ts-expect-error: the module has no types.
 import { checkPart, Fault, pack, restore, restorePage, restoreSite, sha256, wanted } from "../content.mjs";
+// @ts-expect-error: the module has no types.
+import { testSettings } from "../host.mjs";
 
 const root = mkdtempSync(join(tmpdir(), "publish-test-"));
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -145,4 +147,15 @@ test("keep: a file with the right name and other bytes stops all", posix, () => 
 	assert.equal(r.code, 1);
 	assert.match(r.says, /other bytes/);
 	assert.equal(r.now.length, 1);
+});
+
+// --- the host --------------------------------------------------------------
+
+test("a test address never has the name or the route of the public site", () => {
+	const text = readFileSync(join(import.meta.dirname, "../wrangler.jsonc"), "utf8"), s = testSettings(text, "https://bunix-test-back.someone.workers.dev/");
+	assert.equal(s.name, "bunix-test-back");
+	assert.equal(s.workers_dev, true);
+	assert.ok(!("routes" in s) && !JSON.stringify(s).includes("bunix.ajam.dev"));
+	assert.deepEqual(s.assets.run_worker_first, ["/relay.json", "/r/*"]);
+	for (const a of ["https://bunix.ajam.dev/", "https://bunix.someone.workers.dev/", "https://bunix-test.example.com/", "https://x.workers.dev/bunix-test"]) assert.throws(() => testSettings(text, a), fault(/not a test address/));
 });

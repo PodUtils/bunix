@@ -27,7 +27,7 @@
 #
 # On a day when GitHub has no free machine, steps 1 to 4 do without it:
 #   BUNIX_OWN=gate.json    the record of tools/own-gate, for the very same bytes
-#   BUNIX_EDGE=RUN         the run of edge.yml with the scoreboard in Edge
+#   BUNIX_EDGE="RUN..."    the runs of edge.yml, one of them with the scoreboard
 # RUN is then the run whose job "site" built it. The store, and the look from
 # GitHub's places, wait 5 minutes for a machine; then this PC fills the store,
 # and the hosts of BUNIX_CHECK_VIA are the other places.
@@ -92,9 +92,11 @@ if [ "$back" = 0 ]; then
 	if [ -n "$own" ]; then
 		gh run download "$run" -R $repo -n site -D "$dir"
 		mkdir "$dir/site" "$dir/edge" && tar -xf - -C "$dir/site" <"$dir/site.tar"
-		gh run view "$BUNIX_EDGE" -R $repo --json status --jq .status | grep -q completed || echo "publish-site: waits for https://github.com/$repo/actions/runs/$BUNIX_EDGE"
-		gh run watch "$BUNIX_EDGE" -R $repo --exit-status >/dev/null || { echo "publish-site: the run in Edge is not good. Nothing is published" >&2; exit 1; }
-		gh run download "$BUNIX_EDGE" -R $repo -p 'edge-*' -D "$dir/edge"
+		for e in $BUNIX_EDGE; do
+			echo "publish-site: Edge https://github.com/$repo/actions/runs/$e"
+			gh run watch "$e" -R $repo --exit-status >/dev/null || { echo "publish-site: the run in Edge is not good. Nothing is published" >&2; exit 1; }
+			gh run download "$e" -R $repo -p 'edge-*' -D "$dir/edge/$e"
+		done
 		node scripts/own-record.mjs "$own" "$dir/site" "$dir/edge" "$commit" || { echo "publish-site: the record is not good for this site. Nothing is published" >&2; exit 1; }
 	else
 		# BUNIX_COMPARED: a comparison of this run that passed already, against the site that is still up.

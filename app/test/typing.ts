@@ -118,10 +118,14 @@ await main({
 		await same("a right click");
 		await mouse.click(...at, { button: "middle" });
 		await same("a middle click");
+		await t.p.keyboard.press("Control+c");
+		await t.type("sleep 1000");
+		await sleep(500);
 		await mouse.click(...at, { clickCount: 2 });
 		await same("a double click");
 		await t.p.keyboard.press("Control+c");
 		await same("Ctrl+C with nothing selected");
+		await t.waitText(/\n(user@\S+ )?\S*\^C\n/);
 		await t.type("echo wordtocopy");
 		await t.waitText(/\nwordtocopy\n/);
 		await t.p.evaluate("bunix.screen.term.selectAll()");

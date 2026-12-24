@@ -44,7 +44,8 @@ export class Screen {
 	#key(e: KeyboardEvent): boolean {
 		if (e.type !== "keydown" || !e.ctrlKey || e.altKey || e.metaKey) return true;
 		const k = e.key.toLowerCase();
-		if (k === "c" && (e.shiftKey || this.term.hasSelection())) {
+		// A double click on an empty place selects nothing that can be copied: then it is the key that stops a program.
+		if (k === "c" && (e.shiftKey || this.term.getSelection())) {
 			e.preventDefault();
 			void this.copy();
 			return false;

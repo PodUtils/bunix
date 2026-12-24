@@ -15,7 +15,8 @@
 #    first visit on a slow line.
 #    The scoreboard measures both sites in turns, on Linux and in Edge on
 #    Windows: a number that is more than 10% worse stops the publication.
-# 2. The artifact of the run: only a site that the run built and tested.
+# 2. The artifact of the run: only a site that the run built and tested, and
+#    each binary in it from a run on GitHub's own machines (scripts/origin.mjs).
 # 3. The workflow keep.yml: the content goes into the release `content`, where
 #    it stays for the machines that are made with it.
 # 4. deploy/deploy.mjs: each file against the hashes of the release, the scan
@@ -28,7 +29,10 @@
 # On a day when GitHub has no free machine, steps 1 to 4 do without it:
 #   BUNIX_OWN=gate.json    the record of tools/own-gate, for the very same bytes
 #   BUNIX_EDGE="RUN..."    the runs of edge.yml, one of them with the scoreboard
-# RUN is then the run whose job "site" built it. The store, and the look from
+#   BUNIX_SITE=DIR         what tools/own-build made (site.tar, build.json), when
+#                          GitHub did not even build it. RUN is then a number of
+#                          your own for the store, for example the date and time
+# Without BUNIX_SITE, RUN is the run whose job "site" built it. The store, and the look from
 # GitHub's places, wait 5 minutes for a machine; then this PC fills the store,
 # and the hosts of BUNIX_CHECK_VIA are the other places.
 # Exit codes: 0 the public site passed, 1 a step failed, 64 usage.
@@ -38,12 +42,18 @@ cd "$(dirname "$0")/.."
 repo=PodUtils/bunix
 back=0
 [ "${1:-}" != --back ] || { back=1; shift; }
-case "$back$#" in 00 | 01 | 11) ;; *) sed -n '3,33s/^# \{0,1\}//p' "$0" >&2; exit 64 ;; esac
+case "$back$#" in 00 | 01 | 11) ;; *) sed -n '3,38s/^# \{0,1\}//p' "$0" >&2; exit 64 ;; esac
 run=${1:-$(gh run list -R $repo -w site.yml -b main -s success -L 1 --json databaseId --jq '.[0].databaseId')}
 [ -n "$run" ] || { echo "publish-site: site.yml has no green run on main" >&2; exit 1; }
 own=${BUNIX_OWN:-}
 [ -z "$own" ] || [ -n "${BUNIX_EDGE:-}" ] || { echo "publish-site: BUNIX_OWN needs BUNIX_EDGE: the scoreboard in Edge" >&2; exit 64; }
-commit=$(sh scripts/check-run.sh ${own:+--built} "$run")
+built=${BUNIX_SITE:-}
+if [ -n "$built" ]; then
+	[ -n "$own" ] && [ -s "$built/site.tar" ] || { echo "publish-site: BUNIX_SITE needs site.tar in it, and BUNIX_OWN" >&2; exit 64; }
+	git fetch -q origin main
+	commit=$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).commit' "$built/build.json")
+	git merge-base --is-ancestor "$commit" origin/main || { echo "publish-site: the commit of this site is not in main" >&2; exit 1; }
+else commit=$(sh scripts/check-run.sh ${own:+--built} "$run"); fi
 # The Worker and its settings come from this checkout: it must be main, with no change.
 git fetch -q origin main
 [ -z "$(git status --porcelain)" ] && [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || { echo "publish-site: this checkout is not a clean main" >&2; exit 1; }
@@ -75,13 +85,13 @@ machine() {
 
 # The number and the hash of the artifact of the run: a new attempt of the run
 # makes another one, and that one did not pass the comparison.
-artifact() { gh api "repos/$repo/actions/runs/$run/artifacts?name=site" --jq '.artifacts[] | select(.expired | not) | [.id, .digest] | join(" ")'; }
+artifact() { [ -z "$built" ] || { sha256sum <"$built/site.tar"; return; }; gh api "repos/$repo/actions/runs/$run/artifacts?name=site" --jq '.artifacts[] | select(.expired | not) | [.id, .digest] | join(" ")'; }
 
 if [ "$back" = 0 ]; then
 	tested=$(artifact)
 	[ -n "$tested" ] || { echo "publish-site: run $run has no site any more. If it was public: publish-site.sh --back $run" >&2; exit 1; }
 	if [ -n "$own" ]; then
-		gh run download "$run" -R $repo -n site -D "$dir"
+		if [ -n "$built" ]; then cp "$built/site.tar" "$dir/"; else gh run download "$run" -R $repo -n site -D "$dir"; fi
 		mkdir "$dir/site" "$dir/edge" && tar -xf - -C "$dir/site" <"$dir/site.tar"
 		for e in $BUNIX_EDGE; do
 			echo "publish-site: Edge https://github.com/$repo/actions/runs/$e"
@@ -102,11 +112,11 @@ if [ "$back" = 0 ]; then
 		[ "$good" = 1 ] || { echo "publish-site: the new site is not as good as the one that is up. Nothing is published" >&2; exit 1; }
 	fi
 
-	if id=$(machine keep.yml -f "run=$run" ${own:+-f own=true}); then
+	if [ -z "$built" ] && id=$(machine keep.yml -f "run=$run" ${own:+-f own=true}); then
 		echo "publish-site: the store https://github.com/$repo/actions/runs/$id"
 		run_wait "$id" || { echo "publish-site: the content is not in the store. Nothing is published" >&2; exit 1; }
 	else
-		echo "publish-site: GitHub has no machine for the store: this PC fills it"
+		echo "publish-site: this PC fills the store"
 		sh scripts/keep-site.sh "$dir/site" "$run" "$commit" || { echo "publish-site: the content is not in the store. Nothing is published" >&2; exit 1; }
 	fi
 
@@ -114,6 +124,9 @@ if [ "$back" = 0 ]; then
 	[ "$(artifact)" = "$tested" ] || { echo "publish-site: the site of run $run is not the one that was compared. Nothing is published" >&2; exit 1; }
 	set -- "$dir/site.tar" --run "$run" --commit "$commit"
 	release=$(tar -xOf - ./site.json <"$dir/site.tar" | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).release')
+	# Each binary comes from a machine of GitHub, and the release says from which run.
+	tar -xOf - "./c/$release/release.json" <"$dir/site.tar" >"$dir/release.json"
+	node scripts/origin.mjs check "$dir/release.json" ${built:+--built "$built/build.json"} || { echo "publish-site: a binary has no proven origin. Nothing is published" >&2; exit 1; }
 else
 	set -- --run "$run" --commit "$commit"
 	release=$(curl -qfsSL "https://github.com/$repo/releases/download/content/site-$run.tar" | tar -xOf - ./site.json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).release')

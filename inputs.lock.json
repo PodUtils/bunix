@@ -57,15 +57,15 @@
 				"unkernel-artifact.json"
 			],
 			"packs": [
-				"web-arm64-base-00942fb728ff.wasm"
+				"web-arm64-base-92aaa1fe04cc.wasm"
 			],
 			"packAbi": "f0026c4965ce17da"
 		},
 		"files": {
 			"SOURCES.md": {
-				"sha256": "1e5b2a2d40b72feffb132e782102fb330bf160c7f95437183f4ad8a8c9823fd5",
-				"size": 1782,
-				"asset": "1e5b2a2d40b7-SOURCES.md"
+				"sha256": "594d8bf4bc47d2716b730ab727e1f67b58e57f2152203d93a98fa69ae5868743",
+				"size": 1961,
+				"asset": "594d8bf4bc47-SOURCES.md"
 			},
 			"config-smp": {
 				"sha256": "ee8218e2fd0235505253cc7b9a18b6ef52184486f0666113aa707ae019cb2da3",
@@ -77,10 +77,10 @@
 				"size": 64717,
 				"asset": "9f77f6ed984d-config-up"
 			},
-			"source-aot-6efe02d.tar.gz": {
-				"sha256": "8cf55eea2b2c691542ccac9022ab23c895c2f17077ac30379e4872156f3a753e",
-				"size": 84185,
-				"asset": "8cf55eea2b2c-source-aot-6efe02d.tar.gz"
+			"source-aot-eb554e2.tar.gz": {
+				"sha256": "e7af7ca6b41f8be898f5394ce670f0864ec323b1f4038167bd3b2bcdbcfc5314",
+				"size": 124929,
+				"asset": "e7af7ca6b41f-source-aot-eb554e2.tar.gz"
 			},
 			"source-podos-b9c8a38.tar.gz": {
 				"sha256": "fbc73dc2200379d689f5bd6867a2f9acdf06b17beca748a54e0bff11b01e8205",
@@ -95,32 +95,62 @@
 			"unkernel.wasm": {
 				"sha256": "e0690b94b83dfd684c6237c1a3f0926f829192bebbac755d3c97451e0b2af2ee",
 				"size": 16751045,
-				"asset": "e0690b94b83d-unkernel.wasm"
+				"asset": "e0690b94b83d-unkernel.wasm",
+				"origin": {
+					"repo": "PodUtils/podos",
+					"run": 51441383375,
+					"artifact": "unkernel"
+				}
 			},
 			"unkernel64.wasm": {
 				"sha256": "0a369f9cffc5a0aba3970f2bc00a69ca1733b2edcf74a47aa784fc41df21b253",
 				"size": 20232946,
 				"asset": "0a369f9cffc5-unkernel64.wasm"
 			},
-			"web-arm64-base-00942fb728ff.wasm": {
-				"sha256": "00942fb728ffe59112345187cf6da9cda4bfd45e304674342d254872d5280666",
-				"size": 4297458,
-				"asset": "00942fb728ff-web-arm64-base-00942fb728ff.wasm"
+			"web-arm64-base-92aaa1fe04cc.boot.json": {
+				"sha256": "a9217b7833a5d3f283ac49b926d47aa9a9bf2dc4f0c27625fd07e17c9d4586ac",
+				"size": 1329282,
+				"asset": "a9217b7833a5-web-arm64-base-92aaa1fe04cc.boot.json"
+			},
+			"web-arm64-base-92aaa1fe04cc.jobs.json": {
+				"sha256": "dad91139c6a27b123f9b9410d968787b03bbab708d50e9fa1b023cda36f2ad42",
+				"size": 2083555,
+				"asset": "dad91139c6a2-web-arm64-base-92aaa1fe04cc.jobs.json"
+			},
+			"web-arm64-base-92aaa1fe04cc.origin.json": {
+				"sha256": "db5a77dad103f1cd10877c3de77166d4f22dc87ae349644f2a33e7a1e1091580",
+				"size": 805,
+				"asset": "db5a77dad103-web-arm64-base-92aaa1fe04cc.origin.json"
+			},
+			"web-arm64-base-92aaa1fe04cc.wasm": {
+				"sha256": "92aaa1fe04cc3837c71a395f5834cb6a7d5364cad231297b7215c006bcf2ed37",
+				"size": 4359519,
+				"asset": "92aaa1fe04cc-web-arm64-base-92aaa1fe04cc.wasm",
+				"origin": {
+					"repo": "PodUtils/bunix",
+					"run": 51553359417,
+					"artifact": "pack-first"
+				}
 			},
 			"web-arm64-base.packs.json": {
-				"sha256": "9cc4f461dde4e2e9ed7a9eec5df30f9049a4f29366adf48fd4b2166b969c185c",
-				"size": 684,
-				"asset": "9cc4f461dde4-web-arm64-base.packs.json"
+				"sha256": "e2d31a3309bdd763ad0bd116dca487ea0a147ab4cded97eb078dc8de134d3d11",
+				"size": 1051,
+				"asset": "e2d31a3309bd-web-arm64-base.packs.json"
 			},
 			"web-arm64-base.sources.tsv": {
-				"sha256": "161c6c218104ef2ed1762ec8a3c26db1ac8dfa6da056d7e78eb218a2fc49caab",
-				"size": 6951,
-				"asset": "161c6c218104-web-arm64-base.sources.tsv"
+				"sha256": "fa71da0778fb542deb322fff856c14cba898972f30b84dd792e9a5154efef730",
+				"size": 3637,
+				"asset": "fa71da0778fb-web-arm64-base.sources.tsv"
 			},
 			"web-arm64.kwroot.erofs": {
 				"sha256": "cfd0145720f069c25448443f391533279b2783a9f7cd8959b336ff0795a86525",
 				"size": 163885056,
-				"asset": "cfd0145720f0-web-arm64.kwroot.erofs"
+				"asset": "cfd0145720f0-web-arm64.kwroot.erofs",
+				"origin": {
+					"repo": "PodUtils/podos",
+					"run": 51491070009,
+					"artifact": "kwroot-web-arm64"
+				}
 			},
 			"web-arm64.kwroot.json": {
 				"sha256": "801d03d8e30f4a0e8cbb597c2a894c310a43fddb0e1752a241c59038fa357ed1",

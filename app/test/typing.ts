@@ -114,7 +114,6 @@ await main({
 		await mouse.click(...at);
 		await same("the first click");
 		await mouse.click(...at, { button: "right" });
-		await t.p.keyboard.press("Escape");
 		await same("a right click");
 		await mouse.click(...at, { button: "middle" });
 		await same("a middle click");

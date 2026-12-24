@@ -5,7 +5,7 @@ import { CodedError } from "../../../mem/src/codes.ts";
 import type { Machine } from "../../../mem/src/machine.ts";
 import type { MachineRecord } from "../machines.ts";
 import type { Feature, System } from "../release.ts";
-import { closure } from "./catalog.ts";
+import { closure } from "./choices.ts";
 import { SetupOps } from "./guest.ts";
 import { patiently, type Asks } from "./patient.ts";
 
@@ -44,7 +44,7 @@ export interface ChangeOptions {
 	};
 	stop: AbortSignal;
 	pause: (ms: number, stop: AbortSignal) => Promise<void>;
-	ops?: Pick<SetupOps, "can" | "run">;
+	ops?: Pick<SetupOps, "can" | "run" | "order">;
 }
 
 export const canChange = (p: System): boolean => ["install", "remove"].every((op) => Object.hasOwn(p.agent.limits, op)) && Object.keys(p.features ?? {}).length > 0;
@@ -82,14 +82,16 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<{ lef
 		}, null);
 		return true;
 	};
+	const order = async (program: string[] | undefined, id: string): Promise<boolean> => !program || !!await patient("switch a program", async () => (await ops.order(program), true), id);
 	for (const id of change.remove) {
 		n++;
 		const installed = has();
 		let features = installed;
 		if (installed.includes(id) && all[id] && !installed.some((other) => other !== id && closure(all, [other]).includes(id))) {
 			show(id, "remove");
-			const names = packagesOnlyOf(all, id, installed, o.record().recipe?.packages);
-			if (await packages("remove", names, id)) features = installed.filter((x) => x !== id);
+			// What comes next can need the same packages: a single program of a bundle that goes.
+			const names = packagesOnlyOf(all, id, [...installed, ...pending.add], o.record().recipe?.packages);
+			if (await order(all[id]!.off, id) && await packages("remove", names, id)) features = installed.filter((x) => x !== id);
 		}
 		if (features.includes(id)) kept.push(id);
 		pending = { ...pending, remove: pending.remove.slice(1), kept: [...kept] };
@@ -102,7 +104,7 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<{ lef
 			if (!f || f.needs.some((x) => !has().includes(x))) left.push(id);
 			else {
 				show(id, "add");
-				if (await packages("install", f.packages, id)) {
+				if (await packages("install", f.packages, id) && await order(f.on, id)) {
 					pending = { ...pending, testing: id };
 					await keep({ features: [...has(), id], change: pending });
 				} else left.push(id);

@@ -4,10 +4,11 @@
 // work without more code.
 
 import { logo, shots } from "../../../design/src/samples.ts";
-import type { Feature } from "../release.ts";
 import { MUCH } from "../checks.ts";
 import { size } from "../words.ts";
-import { addedBytes, closure, GROUPS, without } from "./catalog.ts";
+import { addedBytes } from "./catalog.ts";
+import { chooser } from "./choose.ts";
+import { choose, singles } from "./choices.ts";
 import { h, select } from "./dom.ts";
 import { plain, type Page, type View } from "./frame.ts";
 import { KEYBOARDS, languageName, languages, zones, zoneWords } from "./locale.ts";
@@ -93,7 +94,7 @@ function system(w: Wizard): View {
 }
 
 function use(w: Wizard): View {
-	const t = text.use, p = w.system, gib = w.pc.memoryGiB, sizes = (d: boolean) => memory(w.recipe.settings.memoryMiB ?? memorySizes(p, d ? [...w.recipe.features, "desktop"] : without(p.features ?? {}, w.recipe.features, "desktop"), gib).usual), desktop = p.features?.desktop;
+	const t = text.use, p = w.system, gib = w.pc.memoryGiB, sizes = (d: boolean) => memory(w.recipe.settings.memoryMiB ?? memorySizes(p, d ? [...w.recipe.features, "desktop"] : choose(p.features ?? {}, w.recipe.features, "desktop", false), gib).usual), desktop = p.features?.desktop;
 	const all: Card[] = [
 		{ id: "desktop", ...t.desktop, foot: t.more(size(addedBytes(w.release, w.recipe, "desktop", w.pc.here)), sizes(true)), picture: desktopPicture(), recommended: !!desktop?.recommended },
 		{ id: "terminal", ...t.terminal, foot: t.less(sizes(false)), picture: terminalPicture() },
@@ -103,55 +104,18 @@ function use(w: Wizard): View {
 
 // --- features ------------------------------------------------------------------------
 
-export interface FeatureChoice {
-	all: Record<string, Feature>;
-	/** The features that are ticked now. */
-	chosen: () => string[];
-	/** The user ticks one, or takes the tick away. chosen() has the result, with all that it needs or that needs it. */
-	pick: (id: string, on: boolean) => void;
-	/** What one of them adds to the choice, in bytes. */
-	bytes: (id: string) => number;
-}
-
-/** The programs to tick, in their groups. `update`: after each change. */
-export function featureList({ all, chosen, pick, bytes }: FeatureChoice, update: () => void = () => {}): HTMLElement[] {
-	const t = text.features, ids = Object.keys(all).filter((id) => id !== "desktop"), names = (x: string[]) => list(x.map((id) => featureWords(id).title));
-	const said = h("p", { className: "changed", role: "status" }), rows: Record<string, { box: HTMLInputElement; size: HTMLElement; needs: HTMLElement }> = {};
-	/** Only what is different changes, so a screen reader keeps its place and hears one sentence. */
-	const draw = () => {
-		for (const [id, r] of Object.entries(rows)) {
-			const more = closure(all, [id]).filter((n) => n !== id && !chosen().includes(n));
-			r.box.checked = chosen().includes(id);
-			r.size.textContent = size(bytes(id));
-			r.needs.textContent = more.length ? t.needs(names(more)) : "";
-		}
-		update();
-	};
-	const row = (id: string) => {
-		const f = featureWords(id), at = `feature-${id}`;
-		const box = h("input", { type: "checkbox", id: at, "aria-labelledby": `${at}-name`, "aria-describedby": `${at}-line ${at}-needs ${at}-size`, onchange: () => {
-			const before = chosen();
-			pick(id, box.checked);
-			const after = chosen(), added = after.filter((x) => x !== id && !before.includes(x)), gone = before.filter((x) => x !== id && !after.includes(x));
-			draw();
-			said.textContent = added.length ? t.added(names(added)) : gone.length ? t.gone(names(gone)) : "";
-		} });
-		const r = rows[id] = { box, size: h("span", { id: `${at}-size` }), needs: h("span", { className: "card-foot", id: `${at}-needs` }) };
-		return h("label", { className: "feature" }, box,
-			h("span", { className: "card-text" }, h("span", { className: "card-title", id: `${at}-name` }, f.title), h("span", { className: "card-line", id: `${at}-line` }, f.line), r.needs), h("span", { className: "feature-size" }, r.size));
-	};
-	const groups = GROUPS.map((g) => ({ g, ids: ids.filter((id) => all[id]!.group === g) })).filter((x) => x.ids.length).map(({ g, ids: mine }) => h("fieldset", { className: "features" }, h("legend", {}, text.groups[g]), mine.map(row)));
-	draw();
-	return groups.length ? [...groups, said] : [];
-}
-
 function features(w: Wizard): View {
-	const t = text.features, total = h("p", { className: "quiet" }), sum = (features: string[]) => { const c = w.cost({ system: w.recipe.system, features }); return c.parts + c.packages; };
-	const boxes = featureList({ all: w.system.features ?? {}, chosen: () => w.recipe.features, pick: (id, on) => w.feature(id, on), bytes: (id) => addedBytes(w.release, w.recipe, id, w.pc.here) }, () => {
-		const { features: now } = w.recipe;
-		total.textContent = t.chosen(now.filter((id) => id !== "desktop").length, size(sum(now) - sum(now.includes("desktop") ? ["desktop"] : [])));
+	const t = text.features, total = h("p", { className: "quiet" }), { system, recipe, look } = w, all = system.features ?? {};
+	const sum = (ids: string[]) => { const c = w.cost({ system: recipe.system, features: ids }); return c.parts + c.packages; };
+	const boxes = chooser({
+		all, chosen: () => w.recipe.features, pick: (id, on) => w.feature(id, on), bytes: (id) => addedBytes(w.release, w.recipe, id, w.pc.here), look, again: () => w.draw(),
+		...("install" in system.agent.limits && !w.pc.net ? { named: { all: () => w.recipe.packages ?? [], set: (packages) => w.set({ packages }) } } : {}),
+		why: w.pc.net ? t.noLine : t.notWith(systemWords(recipe.system, system.title).title), system: systemWords(recipe.system, system.title).title,
+	}, () => {
+		const { features: now, packages = [] } = w.recipe;
+		total.textContent = t.chosen(singles(all, now).filter((id) => id !== "desktop").length + packages.length, size(sum(now) - sum(now.includes("desktop") ? ["desktop"] : [])));
 	});
-	return { title: t.title, lead: boxes.length ? t.lead : t.none, body: [...boxes, total], main: next(w), side: back(w) };
+	return { title: t.title, lead: !boxes.length ? t.none : look.everything ? t.allLead : t.lead, body: [...boxes, total], main: next(w), side: back(w) };
 }
 
 // --- this PC -------------------------------------------------------------------------
@@ -201,7 +165,7 @@ function pc(w: Wizard): View {
 // --- summary -------------------------------------------------------------------------
 
 function summary(w: Wizard): View {
-	const t = text.summary, { recipe: x, pages } = w, s = x.settings, cost = w.cost(), secs = w.seconds(), programs = x.features.filter((id) => id !== "desktop").map((id) => featureWords(id).title);
+	const t = text.summary, { recipe: x, pages } = w, s = x.settings, cost = w.cost(), secs = w.seconds(), programs = [...x.features.filter((id) => id !== "desktop").map((id) => featureWords(id).title), ...x.packages ?? []];
 	const row = (name: string, words: string, page?: Page, id?: string, full = "", sign: Node | null = null) => h("div", {}, h("dt", {}, name), h("dd", {}, h("span", { id }, sign, words, full && h("span", { className: "full-name" }, full)), page && pages.includes(page) && h("button", { className: "link", onclick: () => w.change(page), "aria-label": `${text.change}: ${name}` }, text.change)));
 	return {
 		title: t.title, lead: t.lead,

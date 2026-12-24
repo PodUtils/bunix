@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: 0BSD
 // Try each feature of each system, as a user gets it: the wizard installs it
-// in a real browser, Linux starts again, and its check must pass. Setup
-// offers only what is in the result, tried.json beside the features.json of
-// the system (pack.ts). It belongs into the repository, so that each build of
-// the site has it; it counts only for this very image and these very features.
+// in a real browser, Linux starts again, and its check must pass. Then it is
+// taken away, and the check must fail. Setup offers only what is in the
+// result, tried.json beside the features.json of the system (pack.ts). It
+// belongs into the repository, so that each build of the site has it; it
+// counts only for this very image and these very features.
 // The site must be built with FEATURES=all before, and once more after.
 //
 //   node make-features.ts [SYSTEM[:FEATURE[+FEATURE...]]...]
@@ -19,7 +20,7 @@ import { found, type Found } from "./features-found.ts";
 import { Chrome, need, sleep } from "./test/chrome.ts";
 import { profile, Tab, TestSite } from "./test/site.ts";
 import { requiredLayers, sameList, selectionFor } from "./systems/layers.ts";
-import { closure } from "./src/setup/catalog.ts";
+import { bundled, closure } from "./src/setup/choices.ts";
 import type { Feature, Selection, System } from "./src/release.ts";
 import { packages, selectionHash, sourceHash, type FeatureResults, type Package } from "./systems.ts";
 
@@ -28,6 +29,20 @@ process.env.TEST_WORK ??= work;
 
 /** The hash of a feature of a release, as if it stood in features.json (sourceHash). */
 const sourceOf = ({ onBase: _onBase, layer: _l, packs: _p, bytes: _b, space: _s, seconds: _t, ...f }: Feature & { onBase?: true }): string => sourceHash(f);
+
+/** What was switched on can be taken away again: then its test must fail, and Linux is well without it. */
+async function off(t: Tab, p: Package, features: string[]): Promise<void> {
+	if (!features.length) return;
+	await t.p.click("#setup button.main");
+	await t.waitRunning();
+	await t.p.evaluate(`bunix.programs.run(${JSON.stringify({ add: [], remove: [...features].reverse() })})`);
+	const left = (await t.p.evaluate("bunix.record.features") as string[]).filter((id) => features.includes(id));
+	if (left.length) throw new Error(`${p.id}: ${left.join(", ")} did not go away`);
+	for (const id of features) {
+		const [file, ...args] = p.features[id]!.check ?? [];
+		if (file && (await t.p.evaluate(([file, args]) => (globalThis as never as { bunix: { session: { machine: { exec(o: object): Promise<{ exitCode: number }> } } } }).bunix.session.machine.exec({ file: "/usr/bin/env", args: [file, ...args as string[]], user: "user", timeout: 120_000 }), [file, args] as [string, string[]])).exitCode === 0) throw new Error(`${p.id}: ${id} still works after it was taken away`);
+	}
+}
 
 /** Set a machine up with these features. The result is what each one cost. */
 async function set(s: TestSite, p: Package, features: string[], selection: Selection | null): Promise<Record<string, Found>> {
@@ -70,6 +85,7 @@ async function set(s: TestSite, p: Package, features: string[], selection: Selec
 				if (!sameList(disks, selection?.layers ?? [])) throw new Error("setup completed on different layers");
 				const no = features.filter((id) => !x.tested.includes(id) || !selection?.features.includes(id) && !out[id]);
 				if (no.length) throw new Error(`${p.id}: no test or no numbers of ${no.join(", ")}`);
+				await off(t, p, features.filter((id) => !selection?.features.includes(id)));
 				return out;
 			}
 			await sleep(200);
@@ -95,7 +111,9 @@ for (const p of packages()) {
 	const selections = system.selections ?? [];
 	const jobs: { ids: string[]; selection: Selection | null }[] = selections.filter((s) => chosen(s.features)).map((selection) => ({ ids: selection.features, selection }));
 	const packageIds = all.filter((id) => !requiredLayers(system, closure(system.features!, [id])).length);
-	const sets = picked.length ? picked : [...packageIds.map((id) => [id]), ...(all.length > 1 ? [all] : [])];
+	const sets = picked.length ? picked : [...packageIds.map((id) => [id]), ...(packageIds.length > 1 ? [bundled(system.features!, packageIds)] : []),
+		// A program on a layer of another feature, for example one for the desktop.
+		...all.filter((id) => !packageIds.includes(id) && !selections.some((s) => s.features.includes(id))).map((id) => closure(system.features!, [id]))];
 	for (const ids of sets) {
 		if (ids.every((id) => packageIds.includes(id))) jobs.push({ ids, selection: null });
 		else if (!selections.some((s) => key(s.features) === key(ids))) {
@@ -109,7 +127,8 @@ for (const p of packages()) {
 		try {
 			const got = await set(s, p, closure(system.features!, ids), selection);
 			if (exact) (result.selections ??= {})[key(ids)] = selectionHash(p, selection);
-			if (!selection && ids.length === 1) result.features[ids[0]!] = { of: sourceHash(p.features[ids[0]!]!), ...got[ids[0]!]! };
+			const own = ids.filter((id) => !selection?.features.includes(id));
+			if (own.length === 1) result.features[own[0]!] = { of: sourceHash(p.features[own[0]!]!), ...got[own[0]!]! };
 			console.log(`features: ${p.id} with ${ids.join(" + ")}: good, ${((Date.now() - t0) / 1000).toFixed(0)} s, ${JSON.stringify(got)}`);
 		} catch (e) {
 			process.exitCode = 1;

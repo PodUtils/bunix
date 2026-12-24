@@ -5,7 +5,8 @@
 // Setup files from outside the browser go through setup-file.ts first.
 
 import type { Release, System } from "../release.ts";
-import { closure, memoryFor } from "./catalog.ts";
+import { memoryFor } from "./catalog.ts";
+import { bundled, closure } from "./choices.ts";
 
 export interface Settings {
 	/** The name of the person, as typed. It can be empty. */
@@ -59,13 +60,13 @@ export function recommended(r: Release, settings: Settings, memoryGiB: number | 
 	const system = r.system, all = r.systems[system]!.features ?? {};
 	const small = memoryGiB !== null && memoryGiB < 4;
 	const features = Object.keys(all).filter((id) => all[id]!.recommended && !(small && closure(all, [id]).includes("desktop")));
-	return { format: 1, system, features: closure(all, features), settings };
+	return { format: 1, system, features: bundled(all, features), settings };
 }
 
 /** Take away what this release does not offer. What is left can be installed. */
 export function fit(x: Recipe, r: Release): Recipe {
 	const system = Object.hasOwn(r.systems, x.system) ? x.system : r.system, all = r.systems[system]!.features ?? {};
-	return { ...x, system, features: closure(all, x.features.filter((id) => Object.hasOwn(all, id))) };
+	return { ...x, system, features: bundled(all, x.features) };
 }
 
 const within = (n: number | null, low: number, high: number): number | null => (typeof n === "number" && Number.isFinite(n) ? Math.min(high, Math.max(low, Math.round(n))) : null);

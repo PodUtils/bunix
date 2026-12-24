@@ -18,6 +18,7 @@
 //   tabs      a double click, two tabs that install, and a tab that comes late
 //   stop      the user deletes a setup, and one that has ended is not deleted
 //   programs  a Linux that is ready gets one more program and loses another one, also with a kill in the middle
+//   everything  each single thing, one of several and a program by its name, and the way back later
 //   second    a second Linux beside the first, the start page, and the deletion of one
 //   file      review, install and export a recipe with a package and shell commands
 //   file-kill the browser is killed in a shell command after its predecessor was recorded
@@ -32,6 +33,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { main, type Bench } from "./case.ts";
 import { NEW_LOGIN } from "../src/setup/work.ts";
+import { choices } from "./setup-choices.ts";
 import { file, fileRace } from "./setup-files.ts";
 import { LINE, rest } from "./setup-rest.ts";
 import { choose, CUTS, leave, loaded, open, page, picture, press, reach, ready, step, text, until, works } from "./setup-steps.ts";
@@ -332,6 +334,7 @@ await main({
 	"check-time": { run: checkTime },
 	login: { run: login },
 	programs: { run: programs },
+	...choices,
 	second: { run: second },
 	systems: { run: systems },
 	pictures: { run: pictures },

@@ -8,6 +8,7 @@ import { delimiter, isAbsolute, join } from "node:path";
 import { isDigest, isFileName } from "./src/release.ts";
 import { validLayers } from "./systems/layers.ts";
 import type { DiskRole, Feature, GuestAgent, Selection, System } from "./src/release.ts";
+import { entry } from "./src/setup/choices.ts";
 
 /** The description that the image build writes (podos-machine-1). */
 interface Description {
@@ -20,7 +21,7 @@ interface Description {
 	agent: GuestAgent;
 }
 
-/** features.json of a system: what a feature is. Its sizes and its time come from the build. */
+/** features.json of a system says how it does a feature, and features/catalog.json what it is for a person. Its sizes and its time come from the build. */
 export type FeatureSource = Omit<Feature, "layer" | "packs" | "bytes" | "space" | "seconds"> & { parts?: string[] };
 /** What make-features.ts found, for one image: tried.json beside features.json. With another image nothing in it counts. */
 export interface FeatureResults {
@@ -47,6 +48,15 @@ export interface Package {
 	system: Pick<System, "title" | "version" | "english" | "family" | "guest" | "disks" | "abilities" | "cpus" | "memoryMiB" | "diskGiB" | "cmdline" | "agent">;
 }
 
+/** Each feature needs its words. */
+function withCatalog(dir: string, how: Record<string, Omit<FeatureSource, "group" | "needs">>): Package["features"] {
+	return Object.fromEntries(Object.entries(how).map(([id, f]) => {
+		const e = entry(id);
+		if (!e) throw new Error(`${dir}/features.json: features/catalog.json has no "${id}"`);
+		return [id, { group: e.group, needs: e.needs ?? [], ...(e.usual ? { recommended: true } : {}), ...f }];
+	}));
+}
+
 /** The page attaches these disks, in this order. */
 const DISKS: DiskRole[] = ["base", "changes"], GUESTS: Record<string, System["guest"]> = { arm64: { cpu: "aarch64", page: 4096 }, amd64: { cpu: "x86_64", page: 4096 } };
 
@@ -64,7 +74,7 @@ export function packages(): Package[] {
 		for (const op of ["ready", "serve", "stop"]) if (!(op in d.agent.limits)) throw new Error(`${about}: the guest program has no operation ${op}`);
 		for (const r of DISKS) if (!d.disks[r]) throw new Error(`${about}: the image has no disk ${r}`);
 		return {
-			id, image: imageFile, kernel: kernelFile, root: d.root, features: JSON.parse(script("features.json") ?? "{}") as Package["features"], triedFile: join(dir, "tried.json"), tried: JSON.parse(script("tried.json") ?? "null") as FeatureResults | null,
+			id, image: imageFile, kernel: kernelFile, root: d.root, features: withCatalog(dir, JSON.parse(script("features.json") ?? "{}") as Record<string, Omit<FeatureSource, "group" | "needs">>), triedFile: join(dir, "tried.json"), tried: JSON.parse(script("tried.json") ?? "null") as FeatureResults | null,
 			system: { ...own, guest, disks: DISKS, cmdline: d.cmdline, agent: d.agent },
 			build: { after: script("build/after.sh"), copy: script("build/copy.sh"), cached: script("build/cached.sh"), warm: script("build/warm.sh") },
 		};

@@ -32,7 +32,9 @@ export type ToVm =
 	/** The page ends: save now, and put 1 (saved) or 2 (not saved) in `done`. No answer comes, and the guest stands still. */
 	| { t: "save-now"; done: Int32Array; page: PageNote }
 	/** The page did not end: the guest goes on. */
-	| { t: "go-on" };
+	| { t: "go-on" }
+	/** The user uses the machine now (Vm.use). */
+	| { t: "use" };
 
 /** What a save keeps for the page: its text, and how many bytes of the console it had then. */
 export interface PageNote {
@@ -63,6 +65,8 @@ const scope = globalThis as unknown as {
 const TAIL = 65536;
 /** A guest that read from the network in this time still loads (ms). */
 const LOADS_MS = 30_000;
+/** The first writes of a guest that came back wait at most so long (ms). The first save after a return comes before that, if nobody types. */
+const HOLD_MS = 5000;
 const post = (m: FromVm, transfer: Transferable[] = []) => scope.postMessage(m, transfer);
 
 /** Tell the page something that is not in FromVm. */
@@ -90,6 +94,8 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 	let endWanted = {};
 	/** The check of the file and the end of the guest, when a release is on its way. */
 	let releasing: Promise<unknown> | null = null;
+	/** The program of the guest that answers the page. */
+	let own = "";
 	/** The save of the guest that stands still did not pass its check. */
 	let refused = false;
 	/** The save that runs now, or the start: a page can end in that moment too. */
@@ -102,6 +108,7 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 	};
 
 	async function boot(cfg: VmConfig, port: MessagePort | null): Promise<void> {
+		own = cfg.agent.file;
 		const started = Promise.withResolvers<void>();
 		saving = started.promise;
 		try {
@@ -117,6 +124,7 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 		}
 		vm.onWake = (why) => post({ t: "woke", why });
 		post({ t: "boot", ok: true, report: vm.report });
+		if (cfg.hold) setTimeout(() => vm?.use(), HOLD_MS);
 		void vm.kernel.exited.then((x) => {
 			const saved = x.reason === SDK_STOPPED;
 			if (!saved) vm!.close();
@@ -148,13 +156,17 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 					refused = vm!.frozen;
 					throw e;
 				}).finally(() => (releasing = null));
-			case "sync": return vm.kernel.sync();
+			case "sync":
+				vm.use();
+				return vm.kernel.sync();
 			case "fetch-rest": return vm.fetchRest();
 			case "retry": return void vm.image?.retry();
 			case "trace": return vm.image?.trace;
 			case "packs": return vm.kernel.addPacks(arg as WebAssembly.Module[]);
 			case "exec": {
 				const { kernel } = vm, p: Program = typeof arg === "string" ? { file: "/bin/sh", args: ["-c", arg] } : arg as Program;
+				// The guest's own program asks only how it is. All others are work of the user.
+				if (p.file !== own) vm.use();
 				return vm.session(() => kernel.exec(p.file, p.args ?? [], { user: p.user ?? "root", timeout: p.timeout }));
 			}
 		}
@@ -167,7 +179,10 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 			case "boot":
 				if (m.protocol !== PROTOCOL) return post({ t: "boot", ok: false, resume: false, error: { code: "protocol", detail: `the page speaks ${m.protocol}, this release ${PROTOCOL}` } });
 				return void boot(m.cfg, m.port);
-			case "write": return vm?.kernel.write(m.data);
+			case "write":
+				vm?.use();
+				return vm?.kernel.write(m.data);
+			case "use": return vm?.use();
 			case "resize": return vm?.kernel.resize(m.cols, m.rows);
 			case "need": return vm?.need();
 			case "cancel": return cancel.abort(new CodedError("save-cancelled", "the page asked for the machine"));
@@ -181,6 +196,11 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 					if (!vm || mine !== endWanted) return end(2);
 					// The guest ends, and its save is good. Or the save is damaged: then the page must not hear that it is there.
 					if (releasing) return await releasing.then(() => end(1), () => end(2));
+					// The guest came back a moment ago, and nobody has used it. The save that it came from is still good, and needs no time.
+					if (!vm.frozen && vm.untouched) {
+						ending = vm.ending = true;
+						return end(1);
+					}
 					// Always a new save, and the guest stands still after it: what it did after an older one would be lost.
 					if (!vm.frozen) {
 						refused = false;

@@ -375,6 +375,45 @@ await main({
 		for (const l of load) l.stdin!.end();
 	} },
 
+	/** The page ends in the first moments after a return, and nobody has typed: no question can come, and the programs of the visits before stay. */
+	soon: { async run(x) {
+		let t = await x.first();
+		await t.waitRunning();
+		await t.waitText(PROMPT);
+		// It writes to the disk by itself, as the log of a system does.
+		await t.must("systemd-run -q --unit=beat sh -c 'while :; do date >>/home/user/beat; sync; sleep 0.3; done'");
+		await t.type("P=stays; echo $P >~/p; echo set");
+		await t.waitText(/\nset\n/);
+		await t.p.evaluate("bunix.session.sleep()");
+		await wait(() => t.p.evaluate("bunix.session.machine.stats?.saved"), "a save");
+		const how: string[] = [];
+		for (const end of ["reload", "tab", "kill"]) for (const ms of [0, 50, 200, 500, 1000, 1800]) {
+			if (end === "kill") {
+				x.b.kill("browser");
+				await x.browser();
+			} else if (end === "tab") {
+				await x.b.ctx.newPage();
+				await t.p.close({ runBeforeUnload: true });
+				await wait(async () => !x.b.ctx.pages().includes(t.p), "the end of the tab");
+			}
+			const before = x.b.asked;
+			if (end === "reload") await t.p.reload();
+			else t = await x.tab();
+			await t.p.waitForFunction("globalThis.bunix?.session?.state === 'running'", null, { timeout: 60_000, polling: 10 });
+			const r = await t.report();
+			how.push(`${end} ${ms}: ${r.how}${r.why?.code ? ` ${r.why.code}` : ""}${x.b.asked > before ? ", asked" : ""}`);
+			await sleep(ms);
+		}
+		x.note(`${how.length} ends in the first 2 s of a visit, not resumed: ${how.filter((h) => !h.endsWith("resumed")).join(", ") || "none"}`);
+		x.eq(how.filter((h) => !h.endsWith("resumed")), [], "a page that ends soon after its return");
+		await t.type("echo it $P");
+		await t.waitText(/\nit stays\n/);
+		// With a user the writes go on at once.
+		const lines = async () => Number(await t.must("wc -l </home/user/beat")), n = await lines();
+		await sleep(2000);
+		x.ok(await lines() > n + 2, "the program writes again");
+	} },
+
 	/** Turn off, start, restart, and a fault of the kernel. */
 	power: { async run(x) {
 		const t = await x.first();

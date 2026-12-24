@@ -42,33 +42,28 @@ export class Machine extends EventTarget {
 	/** The last boot or resume. */
 	report: BootReport | null = null;
 	stats: MachineStats | null = null;
-	lastCompaction: Compaction | null = null;
-	compactions = 0;
+	lastCompaction: Compaction | null = null; compactions = 0;
 	policy: PolicyOptions | null;
-	#cfg: VmConfig;
-	#opts: MachineOptions;
+	#cfg: VmConfig; #opts: MachineOptions;
 	#worker: Worker | null = null;
 	/** Bytes of the console that came from this worker. */
 	#seen = 0;
-	#net: Worker | null = null;
+	#net: Worker | null = null; #id = 0;
 	#calls = new Map<number, { resolve: (v: never) => void; reject: (e: Error) => void }>();
-	#id = 0;
 	/** Ends what waits for the first messages of the worker. */
 	#giveUp: ((why: Fault) => void) | null = null;
-	#closed = false;
+	#closed = false; #used = false;
 	#timer: ReturnType<typeof setInterval>;
 	/** The time of the last boot, resume or failed freeze. */
 	#lastAt = 0;
 	/** Input that came while no guest could take it. */
 	#input: Uint8Array[] = [];
 	/** One change of state at a time. */
-	#queue: Promise<unknown> = Promise.resolve();
-	#user: Promise<void> = Promise.resolve();
+	#queue: Promise<unknown> = Promise.resolve(); #user: Promise<void> = Promise.resolve();
 	#hiddenSince = Date.now();
 	/** The policy suspended the machine, so it wakes up when the page is visible again. */
 	#asleep = false;
-	readonly #view: View;
-	#unwatch: () => void;
+	readonly #view: View; #unwatch: () => void;
 	#onVisibility = () => {
 		if (this.#view.hidden) this.#hiddenSince = Date.now();
 		else if (this.#asleep) void this.resume().catch((e) => this.#emit("log", String(e)));
@@ -169,7 +164,8 @@ export class Machine extends EventTarget {
 				e.preventDefault();
 				this.#ended(w, { code: "worker-failed", detail: e.message || "" });
 			};
-			w.postMessage({ t: "boot", protocol: PROTOCOL, cfg: this.#cfg, port } satisfies ToVm, port ? [port] : []);
+			// A later worker of this page goes on with a guest that somebody uses.
+			w.postMessage({ t: "boot", protocol: PROTOCOL, cfg: { ...this.#cfg, hold: !this.#used && !this.compactions }, port } satisfies ToVm, port ? [port] : []);
 			const b = await booted.promise;
 			this.#cfg.fresh = false;
 			if (this.#closed) throw new CodedError("state", "the machine is closed");
@@ -256,6 +252,12 @@ export class Machine extends EventTarget {
 		// A repeated close must see input that came after the first request.
 		if (this.#end) return;
 		for (const data of this.#input.splice(0)) this.#worker?.postMessage({ t: "write", data } satisfies ToVm);
+	}
+
+	/** Somebody uses this machine now (Vm.use). */
+	use(): void {
+		if (!this.#used) this.#worker?.postMessage({ t: "use" } satisfies ToVm);
+		this.#used = true;
 	}
 
 	/** The worker of a machine that stands still is about to end. */
@@ -488,11 +490,9 @@ export class Machine extends EventTarget {
 	/** End the machine without a word to the guest, as if its power went off. */
 	close(): void {
 		this.#closed = true;
-		clearInterval(this.#timer);
+		clearInterval(this.#timer); clearTimeout(this.#end?.timer);
 		this.#unwatch();
-		clearTimeout(this.#end?.timer);
-		this.#end?.over.resolve();
-		this.#end = null;
+		this.#end?.over.resolve(); this.#end = null;
 		this.#drop({ code: "state", detail: "the machine is closed" });
 		if (typeof this.#opts.netWorker !== "object") this.#net?.terminate();
 		this.#set("off");

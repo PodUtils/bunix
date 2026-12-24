@@ -50,6 +50,8 @@ export interface VmConfig {
 	fresh?: boolean;
 	/** Do not ask VmHooks.source: its machine could not be loaded. */
 	noSource?: boolean;
+	/** The first start of a page: what the guest writes by itself then waits for its first use (Vm.use). */
+	hold?: boolean;
 	/** Fetch the rest of the image, also in this worker (Machine.fetchRest). */
 	rest?: boolean;
 	/** The program of the guest that stays and answers (agent.ts). */
@@ -68,6 +70,8 @@ export interface HostDisk extends BlockDevice {
 	readonly storedBytes?: number;
 	/** File lengths, including reserved space. */
 	driveFileBytes?(): number;
+	/** Changes can wait, so that the save that the guest came from stays good (disk/src/hold.ts). */
+	readonly hold?: { readonly on: boolean; begin(): void; end(): void; locked: boolean };
 	close?(): void;
 }
 

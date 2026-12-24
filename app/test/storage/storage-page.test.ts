@@ -71,6 +71,25 @@ test("a file accepted by an earlier session cannot replace the base handle of th
 	assert.equal((await p.order(current.record, release)).base, second);
 });
 
+test("a saved mount keeps its name while its native folder is unavailable", async () => {
+	const f = { id: "work", name: "Work", readOnly: false };
+	const v = new Visit("saved-mount", { folders: [f] }), p = page();
+	const handle = {
+		name: "Work", kind: "directory", queryPermission: async () => "prompt",
+	} as unknown as FileSystemDirectoryHandle;
+	await keepHandle(v.record.id, "folder/work", handle);
+	watch(p, v);
+	const place = { path: "/home/user/PC", uid: 1000, gid: 1000 };
+	for (const abilities of [["close-errors"], []]) {
+		const system = { ...release.systems.debian!, folders: place, abilities };
+		const r = { ...release, systems: { debian: system } } as Release;
+		const order = await p.order(v.record, r);
+		assert.deepEqual(order.folders, [{ ...f, dir: null }], "the saved kernel still needs the mount");
+		assert.deepEqual(order.place, place);
+		assert.equal(p.waiting.length, abilities.length, "offer Connect only when the kernel supports it");
+	}
+});
+
 test("a late completion during a folder switch cannot restore the previous choice", async () => {
 	const p = page(), v = new Visit("switch", { copy: { id: "old", folder: "First", saved: 1 } });
 	await keepHandle("switch", "copy/old", folder("First"));
@@ -129,6 +148,52 @@ test("a delayed permission grant cannot pair the old handle with the new choice"
 	assert.deepEqual(sent.map((o) => [o.id, o.dir]), [[v.record.storage!.copy!.id, second]]);
 	assert.equal(p.waiting.length, 0);
 	assert.equal(v.record.storage?.copy?.saved, null);
+});
+
+test("a failed folder switch leaves Connect available for the current copy", async () => {
+	const first = {
+		name: "First", kind: "directory", queryPermission: async () => "prompt",
+		requestPermission: async () => "granted",
+	} as unknown as FileSystemDirectoryHandle;
+	const p = page(), v = new Visit("failed-switch", { copy: { id: "old", folder: "First", saved: 23 } });
+	await keepHandle(v.record.id, "copy/old", first);
+	watch(p, v);
+	const order = await p.order(v.record, release), destination = () => order.copy?.dir ?? null;
+	assert.equal(destination(), null);
+	assert.equal(p.waiting.length, 1);
+
+	v.beforeSet = async () => { throw new Error("record write failed"); };
+	await assert.rejects(p.setCopy(folder("Second")), /record write failed/);
+	assert.deepEqual(v.record.storage?.copy, { id: "old", folder: "First", saved: 23 });
+	assert.equal(p.waiting.length, 1);
+	const connected: CopyOrder[] = [];
+	v.machine.ask = async (op, arg) => { if (op === "storage-copy") connected.push(arg as CopyOrder); };
+	await p.allow();
+	assert.deepEqual(connected.map((o) => [o.id, o.dir]), [["old", first]]);
+	assert.equal(destination(), first);
+});
+
+test("Connect can retry when the worker is busy after permission is granted", async () => {
+	let permission: PermissionState = "prompt";
+	const first = {
+		name: "First", kind: "directory", queryPermission: async () => permission,
+		requestPermission: async () => { permission = "granted"; return permission; },
+	} as unknown as FileSystemDirectoryHandle;
+	const p = page(), v = new Visit("busy-connect", { copy: { id: "old", folder: "First", saved: 23 } });
+	await keepHandle(v.record.id, "copy/old", first);
+	watch(p, v);
+	await p.order(v.record, release);
+	const calls: CopyOrder[] = [];
+	v.machine.ask = async (op, arg) => {
+		assert.equal(op, "storage-copy");
+		calls.push(arg as CopyOrder);
+		if (calls.length === 1) throw new Error("the machine is saving");
+	};
+	await p.allow();
+	assert.equal(p.waiting.length, 1, "the running worker still needs the folder");
+	await p.allow();
+	assert.equal(p.waiting.length, 0);
+	assert.deepEqual(calls.map((o) => [o.id, o.dir]), [["old", first], ["old", first]]);
 });
 
 test("an interrupted first copy with a missing handle cannot report working or saved", async () => {

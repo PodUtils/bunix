@@ -163,7 +163,10 @@ export class MachineStorage {
 		this.#vm = vm;
 		vm.onParked = () => this.parked();
 		this.#space.again();
-		for (const f of this.#folders.values()) f.fs.started();
+		for (const { o, fs } of this.#folders.values()) {
+			fs.started();
+			if (restored) this.#say({ what: "folder", id: o.id, state: fs.connected ? "on" : "off" });
+		}
 		this.#timer = setInterval(() => {
 			if (this.#parking || vm.frozen) return;
 			void this.#space.look();

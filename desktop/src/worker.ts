@@ -184,9 +184,9 @@ export class DesktopDevices {
 			case "button":
 				if (m.down) this.#nudge();
 				return void e?.tabletButton(m.code, m.down);
-			case "wheel":
+			case "scroll":
 				this.#nudge();
-				return void e?.tabletWheel(m.clicks);
+				return void this.#kernel?.kernel.evdev.tabletScroll(m.up, m.right);
 			case "all": return this.#screen();
 			case "release": return void e?.releaseAll();
 			case "agent":

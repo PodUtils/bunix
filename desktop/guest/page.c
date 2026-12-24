@@ -48,6 +48,7 @@ void page_drop(void)
 	paste_reset();
 	pointer_reset();
 	files_reset();
+	hid_reset();
 }
 
 void page_set(int fd)

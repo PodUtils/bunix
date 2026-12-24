@@ -9,9 +9,10 @@
 // another version, and does nothing for it. In the greeting, "holds" is a state
 // and not an ability: the guest's clipboard has a text of an earlier page.
 
+import { HID_KINDS, hidFrame, type Hid } from "./hid.ts";
 import type { InputCheck } from "./line.ts";
 
-export const AGENT_VERSION = 2;
+export const AGENT_VERSION = 3;
 /** The longest frame that a side takes, without its length field. */
 export const MAX_FRAME = 16 << 20;
 const HEAD = 9;
@@ -27,6 +28,8 @@ export type Order =
 	| "K"
 	/** The name of a file that comes, then "D" frames (each answered with "a"), then "E". Answered with "p" PATH or "x" WHY. */
 	| "F" | "D" | "E"
+	/** Touch and pen (Hid), or "d" and the kinds of devices that the page needs. */
+	| "I"
 	/** Have X and the window manager taken all input? "P" also asks the active program after a click or paste. Answered with "y". */
 	| "Y"
 	/** The answer to a file of the guest after its "e": taken, or not. "N" can come before the end too. */
@@ -116,6 +119,9 @@ export class Agent {
 	#copy: string | null = null;
 	/** For each copy of the user: the time until which a copy of the guest is this one. */
 	#copies: { until: number; delivered?: string }[] = [];
+	/** The devices of the agent that X reads now. */
+	#devices = 0;
+	#wantedDevices = 0;
 	/** An agent has greeted on some connection of this page, so there is one, and it comes again. */
 	known = false;
 	#waiting = new Set<() => void>();
@@ -216,6 +222,9 @@ export class Agent {
 				const v = text.decode(d);
 				return /^(100|[1-9]?\d)$/.test(v) ? this.#o.onVolume?.(Number(v)) : undefined;
 			}
+			case "i":
+				this.#devices = d[0] ?? 0;
+				return;
 			case "y": return this.#syncs.get(id)?.done(true);
 			case "k":
 				this.holds = true;
@@ -302,6 +311,7 @@ export class Agent {
 		this.can = new Set(can.filter((c) => c !== "holds"));
 		this.known = true;
 		this.#send("H", 0, String(AGENT_VERSION));
+		if (this.#wantedDevices) this.#send("I", 0, Uint8Array.of(100, this.#wantedDevices));
 		this.#canSync = this.can.has("sync");
 		if (this.#canSync) for (const [id, s] of this.#syncs) this.#send("Y", id, s.payload);
 		for (const go of [...this.#waiting]) go();
@@ -376,6 +386,24 @@ export class Agent {
 			this.#clips.set(id, done);
 			this.#send("C", id, data);
 		});
+	}
+
+	/**
+	 * Whether programs get touch, or the pen, now. The first
+	 * question makes the device, which X finds in some tenths of a second.
+	 */
+	takes(kind: Hid["t"]): boolean {
+		const bit = 1 << HID_KINDS.indexOf(kind);
+		if (!(this.#wantedDevices & bit)) {
+			this.#wantedDevices |= bit;
+			if (this.up && this.can.has("hid")) this.#send("I", 0, Uint8Array.of(100, bit));
+		}
+		return !!(this.#devices & bit);
+	}
+
+	/** Give this to the devices of the agent. */
+	hid(m: Hid): void {
+		if (this.up) this.#send("I", 0, hidFrame(m));
 	}
 
 	/** Resolves when the desktop has taken the input that was sent before this. null: this guest cannot say it. */

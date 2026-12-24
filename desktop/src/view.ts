@@ -1,19 +1,18 @@
 // SPDX-License-Identifier: 0BSD
 // The guest's screen in an element of the page: it draws what changes, and
-// takes the keyboard, the pointer and the wheel. The browser draws the
+// takes the keyboard, the pointer, touch, a pen and the wheel. The browser draws the
 // pointer itself, with the guest's picture for it, so it moves at once.
 
 import { domButtonToLinux, domCodeToLinux } from "unkernel-sdk/core/input.ts";
 import { Agent } from "./agent.ts";
-import { InputLine } from "./line.ts";
+import { InputLine, type Input } from "./line.ts";
 import { words } from "./words.ts";
 import { Keyboard } from "./keys.ts";
 import { makePainter, type Painter } from "./painter.ts";
 import { DamageRing, refuse, VERSION, type Rect, type Screen, type ToGuest, type ToPage } from "./protocol.ts";
 import { Speaker } from "./speaker.ts";
+import { Touch } from "./touch.ts";
 
-/** One click of a wheel in pixels, as Chromium reports it on Windows. */
-const WHEEL_STEP = 100;
 /** The guest has no picture for this long: then the page shows none either. */
 const BLANK_MS = 500;
 /** Ctrl+Alt+End opens the settings of the page. */
@@ -59,13 +58,14 @@ export class DesktopView extends EventTarget {
 	#losses = 0;
 	#blank: ReturnType<typeof setTimeout> | undefined;
 	#closed = false;
-	#wheel = 0;
+
 	#keys = new Keyboard((code, down) => this.#key(code, down), domCodeToLinux);
 	/** Buttons that the user holds. */
 	#buttons = new Set<number>();
 	/** The last picture of the pointer, for another scale. */
 	#pointer: (ToPage & { t: "cursor" })["cursor"] = null;
-	#line = new InputLine((m) => this.#post(m), () => this.dispatchEvent(new CustomEvent("input-waiting")), (client) => this.agent.sync(client));
+	#touch: Touch;
+	#line = new InputLine((m) => (m.t === "touch" || m.t === "pen" ? this.agent.hid(m) : this.#post(m)), () => this.dispatchEvent(new CustomEvent("input-waiting")), (client) => this.agent.sync(client));
 	/** The screen comes from the worker that runs now. */
 	live = false;
 	#watch: ResizeObserver;
@@ -94,6 +94,7 @@ export class DesktopView extends EventTarget {
 				this.#post({ t: "agent", on: false });
 			},
 		});
+		this.#touch = new Touch(this.agent, (e) => this.#spot(e), (m, use) => (use ? this.#send(m) : this.#line.send(m)));
 		this.painter = this.#place(makePainter(o.painter ?? "auto", () => this.#lost()));
 		box.tabIndex = 0;
 		box.style.outline = "none";
@@ -296,7 +297,7 @@ export class DesktopView extends EventTarget {
 		this.#send({ t: "key", code, down });
 	}
 
-	#send(m: ToGuest): void {
+	#send(m: Input): void {
 		this.#line.send(m);
 		this.onUse?.();
 	}
@@ -338,7 +339,9 @@ export class DesktopView extends EventTarget {
 			void this.#paste(e.clipboardData);
 		}, { signal });
 		on("blur", () => this.#letGo());
-		on("pointermove", (e) => this.#move(e));
+		on("pointermove", (e) => {
+			if (!this.#touch.event(e, true)) this.#move(e);
+		});
 		// A button that went down here can come up anywhere: without a capture, when another button was down first.
 		b.ownerDocument.defaultView?.addEventListener("mouseup", (e) => {
 			if (e.target !== b && !b.contains(e.target as Node)) this.#button(e, false);
@@ -346,26 +349,26 @@ export class DesktopView extends EventTarget {
 		on("pointerdown", (e) => {
 			b.focus({ preventScroll: true });
 			b.setPointerCapture(e.pointerId);
-			// No preventDefault(): the browser would then send no mousedown and no mouseup.
+			// For the mouse no preventDefault(): the browser would then send no mousedown and no mouseup.
+			if (this.#touch.event(e, true)) e.preventDefault();
 		});
+		on("pointerup", (e) => void this.#touch.event(e, e.pointerType === "pen"));
+		on("pointerleave", (e) => void this.#touch.event(e, false));
 		// Buttons that change while another one is down come as pointermove, but always as mousedown and mouseup.
 		on("mousedown", (e) => this.#button(e, true));
 		on("mouseup", (e) => {
 			this.#button(e, false);
 		});
 		// The browser took the pointer: no "mouseup" comes.
-		for (const t of ["pointercancel", "lostpointercapture"] as const) on(t, () => {
+		for (const t of ["pointercancel", "lostpointercapture"] as const) on(t, (e) => {
+			if (this.#touch.event(e, false)) return;
 			for (const code of this.#buttons) this.#line.send({ t: "button", code, down: false });
 			this.#buttons.clear();
 		});
 		on("contextmenu", (e) => e.preventDefault());
 		on("wheel", (e) => {
 			e.preventDefault();
-			this.#wheel -= e.deltaMode === 1 ? e.deltaY * 33 : e.deltaMode === 2 ? e.deltaY * 800 : e.deltaY;
-			const clicks = Math.trunc(this.#wheel / WHEEL_STEP);
-			if (!clicks) return;
-			this.#wheel -= clicks * WHEEL_STEP;
-			this.#send({ t: "wheel", clicks });
+			this.#touch.wheel(e);
 		});
 		on("dragover", (e) => {
 			e.preventDefault();
@@ -377,13 +380,18 @@ export class DesktopView extends EventTarget {
 		});
 	}
 
-	#move(e: MouseEvent): void {
+	/** Where on the picture this is, 0 to 1. */
+	#spot(e: MouseEvent): { x: number; y: number } | null {
 		const s = this.screen;
-		if (!s) return;
+		if (!s) return null;
 		// The canvas fills the box, and the picture keeps its form in it, at the top left.
 		const r = this.box.getBoundingClientRect(), k = Math.min(r.width / s.width, r.height / s.height);
-		if (!k) return;
-		this.#line.send({ t: "move", display: this.display, x: (e.clientX - r.left) / (s.width * k), y: (e.clientY - r.top) / (s.height * k) });
+		return k ? { x: (e.clientX - r.left) / (s.width * k), y: (e.clientY - r.top) / (s.height * k) } : null;
+	}
+
+	#move(e: MouseEvent): void {
+		const at = this.#spot(e);
+		if (at) this.#line.send({ t: "move", display: this.display, ...at });
 	}
 
 	#button(e: MouseEvent, down: boolean): void {
@@ -401,6 +409,7 @@ export class DesktopView extends EventTarget {
 	#letGo(): void {
 		this.#keys.flush();
 		this.#line.send({ t: "release" });
+		this.#touch.letGo();
 	}
 
 	/** The answer for a paste whose text did not come: the guest gets the key, or not. */

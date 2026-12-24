@@ -3,11 +3,10 @@
 // machine that is away for a moment.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { InputLine } from "../../src/line.ts";
-import type { ToGuest } from "../../src/protocol.ts";
+import { InputLine, type Input } from "../../src/line.ts";
 
 const V = 47, CTRL = 29, SHIFT = 42, A = 30;
-const key = (code: number, down: boolean): ToGuest => ({ t: "key", code, down });
+const key = (code: number, down: boolean): Input => ({ t: "key", code, down });
 function line() {
 	const got: string[] = [], l = new InputLine((m) => got.push(m.t === "key" ? `${m.down ? "+" : "-"}${m.code}` : m.t));
 	return { got, l, press: (c: number) => (l.send(key(c, true)), l.send(key(c, false))) };
@@ -134,7 +133,7 @@ test("a new connection of a machine that was not away gets no old keys", async (
 });
 
 test("the pointer keeps its order, and only the end of a way waits", () => {
-	const got: ToGuest[] = [], l = new InputLine((m) => got.push(m)), at = (x: number): ToGuest => ({ t: "move", display: 0, x, y: 0 });
+	const got: Input[] = [], l = new InputLine((m) => got.push(m)), at = (x: number): Input => ({ t: "move", display: 0, x, y: 0 });
 	pasteKeys(l);
 	const done = l.pasteEvent()!;
 	l.send(at(0.1));

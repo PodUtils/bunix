@@ -14,7 +14,8 @@
  *
  * It needs DISPLAY, HOME and XDG_RUNTIME_DIR, and no init system, no D-Bus
  * and no other program of a distribution. It does: the clipboard (text, both
- * ways) and files into ~/Downloads and out. With a HELPER it runs that
+ * ways), files into ~/Downloads and out, and touch and pen (it writes to
+ * /dev/uhid for them). With a HELPER it runs that
  * program for a new size of the screen ("size W H DPI"), a keyboard layout
  * ("layout NAME VARIANT") and a change of the display ("hotplug").
  * src/agent.ts has the frames, and test/agent.ts tests both sides together.
@@ -84,6 +85,7 @@ void order(char type, uint32_t id, const uint8_t *d, size_t n)
 	case 'F': file_begin(id, d, n); break;
 	case 'D': file_data(id, d, n); break;
 	case 'E': file_end(id); break;
+	case 'I': hid_order(d, n); break;
 	case 'T': file_answer(id, 1); break;
 	case 'N': file_answer(id, 0); break;
 	case 'Y':
@@ -129,13 +131,15 @@ static int serve(void)
 		struct pollfd p[] = {
 			{ X.fd, POLLIN, 0 }, { v, POLLIN, 0 }, { page, POLLIN | (page_waiting() ? POLLOUT : 0), 0 },
 			{ file_active() || file_waits() || seat ? -1 : u, POLLIN, 0 }, { file_active() || file_waits() ? -1 : local_client(), POLLIN, 0 },
+			{ hid_fd(0), POLLIN, 0 }, { hid_fd(1), POLLIN, 0 },
 		};
 		x_events();
-		if (poll(p, 5, more ? 0 : seat ? seat : page_waiting() ? 5000 : -1) < 0) {
+		if (poll(p, 7, more ? 0 : seat ? seat : page_waiting() ? 5000 : -1) < 0) {
 			if (errno == EINTR) continue;
 			return perror("web-desktop-agent: poll"), 1;
 		}
 		if (p[0].revents && x11_read(&X)) return 0; /* The session ended. */
+		for (int i = 0; i < 2; i++) if (p[5 + i].revents) hid_read(i);
 		if (page_stuck()) page_drop();
 		if (page >= 0 && p[2].revents & POLLOUT) page_write();
 		if (page >= 0 && p[2].revents & (POLLIN | POLLHUP | POLLERR)) page_read();
@@ -145,11 +149,12 @@ static int serve(void)
 			int c = accept4(v, (void *)&who, &n, SOCK_CLOEXEC);
 			if (c >= 0 && who.svm_cid != VMADDR_CID_HOST) close(c);
 			else if (c >= 0) {
-				char hi[80];
+				char hi[96];
 				/* "small": Firefox runs without a process for each web site (web-desktop start). */
-				snprintf(hi, sizeof hi, "%s clipboard files settings sync%s%s%s", VERSION, helper_path ? " size layout" : "", clip_holds() ? " holds" : "", getenv("MOZ_FORCE_DISABLE_FISSION") ? " small" : "");
+				snprintf(hi, sizeof hi, "%s clipboard files settings sync%s%s%s%s", VERSION, helper_path ? " size layout" : "", clip_holds() ? " holds" : "", getenv("MOZ_FORCE_DISABLE_FISSION") ? " small" : "", hid_can() ? " hid" : "");
 				page_set(c);
 				frame('h', 0, hi, strlen(hi));
+				hid_tell();
 				volume_send();
 			}
 		}

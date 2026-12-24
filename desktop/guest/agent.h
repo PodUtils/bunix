@@ -7,7 +7,7 @@
 
 #include "x11.h"
 
-#define VERSION "2"
+#define VERSION "3"
 /* The longest frame, without its length field. */
 #define MAX_FRAME (16 << 20)
 /* A frame after its length: type, number of the request, data. */
@@ -51,6 +51,15 @@ void file_more(void);
 int client(int argc, char **argv);
 /* Tell a new page the volume. */
 void volume_send(void);
+
+/* hid.c: touch and pen. */
+int hid_can(void);
+/* The devices that are there, 0 and 1, or -1. */
+int hid_fd(int i);
+void hid_read(int i);
+void hid_order(const uint8_t *d, size_t n);
+void hid_tell(void);
+void hid_reset(void);
 
 /* clip.c: the clipboard of X. */
 void clip_start(struct x11 *x);

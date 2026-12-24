@@ -2,10 +2,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Agent, AGENT_VERSION } from "../src/agent.ts";
-import { InputLine } from "../src/line.ts";
-import type { ToGuest } from "../src/protocol.ts";
+import { InputLine, type Input } from "../src/line.ts";
 
-const key = (code: number, down: boolean): ToGuest => ({ t: "key", code, down });
+const key = (code: number, down: boolean): Input => ({ t: "key", code, down });
 const tick = () => new Promise<void>((done) => queueMicrotask(done));
 
 function frame(type: string, request: number, data = ""): Uint8Array {
@@ -19,7 +18,7 @@ function frame(type: string, request: number, data = ""): Uint8Array {
 
 for (const reconnect of [false, true]) {
 	test(`a paste received while paused reaches the editor once, reconnect=${reconnect}`, async () => {
-		const sent: ToGuest[] = [], line = new InputLine((m) => sent.push(m));
+		const sent: Input[] = [], line = new InputLine((m) => sent.push(m));
 		let installed = 0;
 		line.pause();
 		line.send(key(29, true));
@@ -39,7 +38,7 @@ for (const reconnect of [false, true]) {
 }
 
 test("an installer interrupted by replacement cannot release the shortcut on the new worker", async () => {
-	const sent: ToGuest[] = [], line = new InputLine((m) => sent.push(m));
+	const sent: Input[] = [], line = new InputLine((m) => sent.push(m));
 	const old = Promise.withResolvers<boolean>(), next = Promise.withResolvers<boolean>();
 	let calls = 0;
 	line.paste(47, () => false);
@@ -64,7 +63,7 @@ test("an installer interrupted by replacement cannot release the shortcut on the
 });
 
 test("an old installer can fail during the save before the replacement connects", async () => {
-	const sent: ToGuest[] = [], line = new InputLine((m) => sent.push(m));
+	const sent: Input[] = [], line = new InputLine((m) => sent.push(m));
 	const first = Promise.withResolvers<boolean>();
 	let calls = 0;
 	line.paste(47, () => false);
@@ -81,7 +80,7 @@ test("an old installer can fail during the save before the replacement connects"
 });
 
 test("a browser paste event can follow its key across reconnect", async () => {
-	const sent: ToGuest[] = [], line = new InputLine((m) => sent.push(m));
+	const sent: Input[] = [], line = new InputLine((m) => sent.push(m));
 	line.pause();
 	line.paste(47, () => false);
 	line.clear();
@@ -106,7 +105,7 @@ test("the button release check names the client and the X button on the wire", a
 });
 
 test("the pointer press reaches X before its release, and the release reaches X before a key", async () => {
-	const sent: ToGuest[] = [], requests: unknown[] = [], signs: (() => void)[] = [];
+	const sent: Input[] = [], requests: unknown[] = [], signs: (() => void)[] = [];
 	const line = new InputLine((m) => sent.push(m), undefined, (...args) => {
 		requests.push(args[0]);
 		return new Promise<void>((go) => signs.push(go));
@@ -128,7 +127,7 @@ test("the pointer press reaches X before its release, and the release reaches X 
 });
 
 test("a click in the saved worker still needs an acknowledgement before the next letter", async () => {
-	const sent: ToGuest[] = [], signs: (() => void)[] = [];
+	const sent: Input[] = [], signs: (() => void)[] = [];
 	const line = new InputLine((m) => sent.push(m), undefined, () => new Promise<void>((r) => signs.push(r)));
 	line.send({ t: "button", code: 272, down: true });
 	line.send({ t: "button", code: 272, down: false });
@@ -163,7 +162,7 @@ test("clipboard installation asks the active client to finish even previously ac
 });
 
 test("a queued save and more typing cannot overtake the paste shortcut", async () => {
-	const sent: ToGuest[] = [], signs: (() => void)[] = [];
+	const sent: Input[] = [], signs: (() => void)[] = [];
 	const line = new InputLine((m) => sent.push(m), undefined, () => new Promise<void>((ok) => signs.push(ok)));
 	line.pause();
 	line.send(key(29, true));
@@ -191,14 +190,14 @@ test("a queued save and more typing cannot overtake the paste shortcut", async (
 
 test("a letter after a click waits for the actual acknowledgement", async (t) => {
 	t.mock.timers.enable({ apis: ["setTimeout"] });
-	const sent: ToGuest[] = [];
+	const sent: Input[] = [];
 	let id = 0;
 	const agent = new Agent({ write: (f) => {
 		if (f[4] === 89) id = new DataView(f.buffer, f.byteOffset).getUint32(5, true);
 	} });
 	agent.receive(frame("h", 0, `${AGENT_VERSION} sync`));
 	const line = new InputLine((m) => sent.push(m), undefined, () => agent.sync());
-	const click: ToGuest[] = [{ t: "button", code: 272, down: true }, { t: "button", code: 272, down: false }];
+	const click: Input[] = [{ t: "button", code: 272, down: true }, { t: "button", code: 272, down: false }];
 	click.forEach((m) => line.send(m));
 	line.send(key(30, true));
 	assert.ok(id > 0);
@@ -214,7 +213,7 @@ test("a letter after a click waits for the actual acknowledgement", async (t) =>
 });
 
 test("a replacement agent must acknowledge input sent before its connection", async () => {
-	const sent: ToGuest[] = [], requests: number[] = [];
+	const sent: Input[] = [], requests: number[] = [];
 	const agent = new Agent({ write: (b) => {
 		if (b[4] === 89) requests.push(new DataView(b.buffer, b.byteOffset).getUint32(5, true));
 	} });
@@ -241,7 +240,7 @@ test("a replacement agent must acknowledge input sent before its connection", as
 });
 
 test("all 501 taps survive a pause in their original order", () => {
-	const sent: ToGuest[] = [], want: ToGuest[] = [], line = new InputLine((m) => sent.push(m));
+	const sent: Input[] = [], want: Input[] = [], line = new InputLine((m) => sent.push(m));
 	line.pause();
 	for (let i = 0; i < 501; i++) {
 		const code = 30 + i % 3;

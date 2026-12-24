@@ -3,12 +3,18 @@
 // order. It waits in three cases:
 // - a paste needs its text in the guest first;
 // - a machine that gets a new worker takes nothing for a second or two;
-// - Linux has a queue for the mouse and another one for the keyboard. A busy X
+// - Linux has queues for the mouse, for the keyboard, and for touch and pen.
+//   A busy X
 //   server reads one before the other, and then a letter lands where the user
 //   was before the click. And a queue has room for some 15 keys only. So the
 //   line asks for a sign that X has taken what was sent (`sync`).
 
+import type { Hid } from "./hid.ts";
 import type { ToGuest } from "./protocol.ts";
+
+export type Input = ToGuest | Hid;
+/** The queues of Linux: X can read one before another. */
+const lane = (t: Input["t"] | "paste") => (t === "key" || t === "paste" ? "key" : t === "button" ? "button" : t === "touch" || t === "pen" ? "hid" : null);
 
 type Button = Extract<ToGuest, { t: "button" }>;
 export type InputCheck = "input" | "client" | Button;
@@ -40,15 +46,17 @@ interface Paste {
 }
 
 export class InputLine {
-	#post: (m: ToGuest) => void;
+	#post: (m: Input) => void;
 	#waiting: () => void;
-	#line: (ToGuest | Paste)[] = [];
+	#line: (Input | Paste)[] = [];
 	#paused = false;
 	#sync: (check: InputCheck) => Promise<void> | null;
 	#button: Button | null = null;
-	/** Keys, or buttons, that X did not take yet as far as we know: never both. */
+	/** Input of one lane that X did not take yet as far as we know: never of two. */
 	#open = 0;
-	#kind: ToGuest["t"] = "key";
+	#kind: ReturnType<typeof lane> = "key";
+	/** A finger or a pen can have moved the place where a letter goes. */
+	#touched = false;
 	#asking = false;
 	/** A paste shortcut went out. Later input waits until the guest has handled it. */
 	#pasting = false;
@@ -58,7 +66,7 @@ export class InputLine {
 	#down = new Set<number>();
 
 	/** `waiting` reports a long queue. `sync` resolves when X has taken the posted input. */
-	constructor(post: (m: ToGuest) => void, waiting: () => void = () => {}, sync: (check: InputCheck) => Promise<void> | null = () => null) {
+	constructor(post: (m: Input) => void, waiting: () => void = () => {}, sync: (check: InputCheck) => Promise<void> | null = () => null) {
 		this.#post = post;
 		this.#waiting = waiting;
 		this.#sync = sync;
@@ -67,7 +75,8 @@ export class InputLine {
 	#ask(before?: Paste): void {
 		if (this.#asking) return;
 		const n = this.#open, link = this.#link, pasting = this.#pasting;
-		const button = this.#button, p = this.#sync(button ?? (before || pasting || this.#kind === "button" ? "client" : "input"));
+		const touched = this.#touched, button = this.#button, p = this.#sync(button ?? (before || pasting || touched || this.#kind === "button" ? "client" : "input"));
+		this.#touched = false;
 		if (!p) {
 			if (before) before.ready = true;
 			this.#open = 0;
@@ -86,6 +95,7 @@ export class InputLine {
 			this.#go();
 		}, () => {
 			if (link !== this.#link) return;
+			if (touched) this.#touched = true;
 			// The agent disconnected. Its replacement must confirm the same outstanding input.
 			this.#asking = false;
 			this.#go();
@@ -93,7 +103,7 @@ export class InputLine {
 	}
 
 	/** This one must wait for X. */
-	#early(m: ToGuest | Paste): boolean {
+	#early(m: Input | Paste): boolean {
 		if (this.#button) {
 			this.#ask();
 			if (this.#button) return true;
@@ -102,31 +112,38 @@ export class InputLine {
 			this.#ask();
 			if (this.#pasting) return true;
 		}
-		const kind = m.t === "paste" ? "key" : m.t;
+		const kind = lane(m.t);
 		// Leave room for the release. A short tap must not repeat while its release waits for an answer.
 		const limit = m.t === "paste" || ((m.t === "key" || m.t === "button") && m.down) ? FULL - 1 : FULL;
-		if (!this.#open || (kind !== "key" && kind !== "button") || (kind === this.#kind && this.#open < limit)) return false;
+		if (!this.#open || !kind || (kind === this.#kind && this.#open < limit)) return false;
 		this.#ask();
 		return this.#open > 0;
 	}
 
-	#out(m: ToGuest): void {
+	#out(m: Input): void {
 		if (m.t === "key" && MODIFIERS.has(m.code)) this.#down[m.down ? "add" : "delete"](m.code);
 		if (m.t === "release") this.#down.clear();
 		this.#post(m);
-		if (m.t === "key" || m.t === "button") {
+		const kind = lane(m.t);
+		if (kind) {
 			this.#open++;
-			this.#kind = m.t;
+			this.#kind = kind;
 			// Ask early, so that the sign is there before the user does the next thing.
 			if (m.t === "button") this.#button = m;
-			if (this.#open >= ASK || m.t === "button") this.#ask();
+			if (m.t === "touch" || m.t === "pen") this.#touched = true;
+			if (this.#open >= ASK || m.t === "button" || (m.t === "touch" && !m.points.length) || (m.t === "pen" && !m.tip)) this.#ask();
 		} else if (m.t === "move" && this.#open && this.#kind === "key") this.#ask();
 	}
 
-	send(m: ToGuest): void {
+	send(m: Input): void {
 		if (!this.#paused && !this.#line.length && !this.#early(m)) return this.#out(m);
 		// Of a way of the pointer only the end counts.
-		if (m.t === "move" && this.#line.at(-1)?.t === "move") this.#line.pop();
+		const last = this.#line.at(-1);
+		if (m.t === "move" && last?.t === "move") this.#line.pop();
+		else if (m.t === "scroll" && last?.t === "scroll") {
+			this.#line.pop();
+			m = { t: "scroll", up: last.up + m.up, right: last.right + m.right };
+		} else if (m.t === "touch" && last?.t === "touch" && m.points.length === last.points.length && m.points.every((p, i) => p.id === last.points[i]!.id)) this.#line.pop();
 		if (this.#line.length === BACKLOG) this.#waiting();
 		this.#line.push(m);
 		this.#go();

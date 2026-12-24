@@ -35,9 +35,13 @@ static void news(void)
 	frame('i', 0, &told, 1);
 }
 
+/* X has met the pen itself, which is a device of its own beside ours. */
+static int met;
+
 void fingers_enabled(uint8_t kinds)
 {
-	enabled = kinds;
+	met = kinds & PEN_TOOL;
+	enabled = kinds & ~PEN_TOOL;
 	news();
 }
 
@@ -60,6 +64,29 @@ static int take(void)
 
 void fingers_read(void) { take(); }
 
+/* 0: the kernel has it. */
+static int give(const uint8_t *d, size_t n)
+{
+	if (send(s, d, n, MSG_NOSIGNAL) < 0) return end(), -1;
+	/* The kernel must have it before X is asked about the next key. */
+	int r;
+	while (!(r = take()));
+	return r < 0 ? -1 : 0;
+}
+
+/* X makes a device for the pen when it comes near for the first time, and loses
+ * a press that comes together with that. A pen that never hovers does so: then
+ * X hears first that it is near, and has some time for its device. */
+static int meet(const uint8_t *d)
+{
+	uint8_t near[10];
+	memcpy(near, d, sizeof near);
+	near[1] = d[1] & (1 | 8), near[6] = near[7] = 0;
+	if (give(near, sizeof near)) return -1;
+	for (int i = 0; i < 50 && !met; i++) usleep(4000), pointer_devices();
+	return 0;
+}
+
 void fingers_order(const uint8_t *d, size_t n)
 {
 	if (s < 0) {
@@ -77,7 +104,6 @@ void fingers_order(const uint8_t *d, size_t n)
 			return;
 		}
 	}
-	if (send(s, d, n, MSG_NOSIGNAL) < 0) return end();
-	/* The kernel must have it before X is asked about the next key. */
-	while (!take());
+	if (n == 10 && d[0] == 'p' && d[1] & (2 | 16) && enabled != 0xff && !met && meet(d)) return;
+	give(d, n);
 }

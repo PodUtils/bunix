@@ -105,7 +105,7 @@ static void x_events(void)
 	uint8_t e[32];
 	uint32_t id;
 	while (x11_event(&X, e)) {
-		if (pointer_event(&X, e, &id)) sync_input(id, AFTER_CLICK);
+		if (pointer_event(e, &id)) sync_input(id, AFTER_CLICK);
 		else if (!clip_event(e) && X.randr_event && (e[0] & 0x7f) == X.randr_event + 1) helper((char *[]){ NULL, "hotplug", NULL });
 	}
 }

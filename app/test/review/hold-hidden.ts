@@ -18,17 +18,22 @@ const init = `(() => {
 			const mode = sessionStorage.getItem("hold-visibility");
 			sessionStorage.removeItem("hold-visibility");
 			globalThis.holdVisit = { stats: !!s.machine.stats, start: performance.now() };
-			if (mode === "hidden") {
+			const hide = () => {
 				hidden = true;
 				document.dispatchEvent(new Event("visibilitychange"));
-			}
+			};
+			if (mode === "hidden") hide();
+			if (mode === "sampled") void s.machine.refresh().then(stats => {
+				holdVisit.sampledSaved = stats.saved;
+				hide();
+			});
 		};
 		s.addEventListener("state", ready);
 		ready();
 	}, 5);
 })()`;
 
-async function visit(x: Bench, hidden: boolean) {
+async function visit(x: Bench, mode: "visible" | "hidden" | "sampled") {
 	let t = await x.first(init);
 	await t.waitRunning();
 	await t.waitText(PROMPT);
@@ -36,7 +41,7 @@ async function visit(x: Bench, hidden: boolean) {
 	await t.type("KEEP=alreadyhere; echo set-$((4*7))");
 	await t.waitText(/\nset-28\n/);
 	await t.p.evaluate("bunix.session.sleep()");
-	await t.p.evaluate(`sessionStorage.setItem("hold-visibility", "${hidden ? "hidden" : "visible"}")`);
+	await t.p.evaluate(`sessionStorage.setItem("hold-visibility", "${mode}")`);
 	await t.p.reload();
 	await t.waitFor("globalThis.holdVisit && performance.now() - holdVisit.start >= 650");
 	const sample = await t.p.evaluate(`(async () => {
@@ -44,6 +49,7 @@ async function visit(x: Bench, hidden: boolean) {
 		return { hadStats: holdVisit.stats, saved, typed: s.typed, ms: Math.round(performance.now() - holdVisit.start) };
 	})()`) as { hadStats: boolean; saved: boolean; typed: boolean; ms: number };
 	x.note(JSON.stringify(sample));
+	if (mode === "sampled") x.eq(await t.p.evaluate("holdVisit.sampledSaved && document.hidden"), true, "hid after a fresh matching sample");
 	x.eq([sample.hadStats, sample.typed], [false, false], "no prior stats sample or user input");
 	x.ok(sample.ms < 5000, "the cut must be before the hold timer");
 	x.b.kill("browser");
@@ -59,6 +65,7 @@ async function visit(x: Bench, hidden: boolean) {
 }
 
 await main({
-	visible: { run: x => visit(x, false) },
-	hidden: { run: x => visit(x, true) },
+	visible: { run: x => visit(x, "visible") },
+	hidden: { run: x => visit(x, "hidden") },
+	sampled: { run: x => visit(x, "sampled") },
 });

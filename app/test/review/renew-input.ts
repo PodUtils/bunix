@@ -28,12 +28,21 @@ await main({
 	input: {
 		options: { first: (_req, res, file) => {
 			if (file !== path) return false;
-			res.writeHead(200, { "content-type": "text/javascript", "cross-origin-resource-policy": "same-origin" }).end(js);
+			res.writeHead(200, {
+				"content-type": "text/javascript", "cross-origin-resource-policy": "same-origin",
+				"cross-origin-embedder-policy": "require-corp", "cross-origin-opener-policy": "same-origin",
+			}).end(js);
 			return true;
 		} },
 		async run(x) {
 			const t = await x.first(init);
-			await t.waitRunning();
+			try {
+				await t.waitRunning();
+			} catch (e) {
+				const served = await t.p.evaluate(`fetch("${path}").then(async r => ({ status: r.status, headers: Object.fromEntries(r.headers), bytes: (await r.arrayBuffer()).byteLength }))`).catch(String);
+				x.note(`observer script response ${JSON.stringify(served)}, server requests ${x.s.asked.filter(p => p === path).length}`);
+				throw e;
+			}
 			await t.waitText(PROMPT);
 			const mismatches: string[] = [];
 			for (const [i, mode] of ["none", "running-use", "suspended-key", "starting-key", "boot-key", "running-key", "starting-use", "boot-use", "boot-use-again"].entries()) {

@@ -10,6 +10,8 @@
 //   line      the site and the internet go away in the middle of the download
 //   late      the line goes away while Linux starts, and while it installs a program
 //   early     a slow line: Linux is ready before all of it is here, and later it starts without internet
+//   hole      two pieces of the image do not come: setup waits for the one that it needs, and nobody is asked; without the other one
+//             Linux is ready, and the page does not promise a start without internet until it is there
 //   full      the browser has no more room, then it has
 //   tabs      a double click, two tabs that install, and a tab that comes late
 //   stop      the user deletes a setup, and one that has ended is not deleted
@@ -393,6 +395,33 @@ await main({
 		const again = await open(x);
 		await again.waitRunning();
 		x.eq(await again.must("cat /home/user/file"), "early", "the file of the user, without internet");
+	} },
+	hole: { options: { rate: 20e6 / 8, rtt: 40, brotli: true }, async run(x) {
+		// The site has lost two pieces of the image. The settings need the first one, and nothing before the end needs the other one.
+		const { image } = x.s.main, { files } = x.s.release.parts[image]!, piece = (at: number) => `/c/${image}/${files[Math.floor(files.length * at)]}`;
+		let lost = [piece(.6), piece(.85)], asked = 0;
+		x.s.refuse = (path) => lost.includes(path) && (path !== piece(.85) || ++asked > 0);
+		const t = await open(x);
+		await t.p.click("#setup button.main");
+		await until(t, "the words about the site", "/The site isn't responding/.test(document.querySelector('.trouble:not([hidden])')?.innerText)", 120_000);
+		await sleep(10_000);
+		lost = lost.slice(1);
+		await ready(x, t);
+		x.match(await t.p.textContent("#setup-rest"), /still downloads \d+ MB/);
+		await t.p.click("#setup button.main");
+		await t.waitRunning();
+		await t.must("echo hole >/home/user/file; sync");
+		for (const end = Date.now() + 150_000; !asked && Date.now() < end;) await sleep(100);
+		x.ok(asked, "the page asked for the lost piece");
+		x.b.kill("browser");
+		await x.b.gone();
+		await x.browser();
+		const next = await open(x, "kill");
+		await next.waitRunning();
+		x.eq(await next.must("cat /home/user/file"), "hole", "the file after a kill with a hole in the image");
+		x.ok(await next.p.evaluate("document.body.dataset.offline !== 'ready'"), "the page does not promise a start without internet");
+		x.s.refuse = () => false;
+		await next.waitFor("document.body.dataset.offline === 'ready'", 300_000);
 	} },
 	full: { options: LINE, async run(x) {
 		const t = await open(x), cdp = await x.b.ctx.newCDPSession(t.p), quota = (quotaSize?: number) => cdp.send("Storage.overrideQuotaForOrigin", { origin: new URL(x.s.url).origin, ...(quotaSize ? { quotaSize } : {}) });

@@ -384,8 +384,7 @@ await main({
 		await t.must("systemd-run -q --unit=beat sh -c 'while :; do date >>/home/user/beat; sync; sleep 0.3; done'");
 		await t.type("P=stays; echo $P >~/p; echo set");
 		await t.waitText(/\nset\n/);
-		await t.p.evaluate("bunix.session.sleep()");
-		await wait(() => t.p.evaluate("bunix.session.machine.stats?.saved"), "a save");
+		await wait(() => t.p.evaluate("bunix.session.sleep().then(() => bunix.session.state === 'asleep')"), "a save, and Linux sleeps");
 		const how: string[] = [];
 		for (const end of ["reload", "tab", "kill"]) for (const ms of [0, 50, 200, 500, 1000, 1800]) {
 			if (end === "kill") {

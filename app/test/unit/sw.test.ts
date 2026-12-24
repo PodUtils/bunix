@@ -393,47 +393,36 @@ test("a late desktop import uses the kept module even when its name has no .js s
 	assert.deepEqual(w.site.asked, []);
 });
 
-test("a runtime worker can load from its versioned site URL when its cache cannot be read", async () => {
+test("a runtime worker can load from its versioned site URL when its cache cannot be read", async (t) => {
 	const digest = await digestOf(new TextEncoder().encode("export {};"));
-	const w = await worker(), path = `c/${digest}/vm-worker.js`, original = globalThis.fetch;
-	const unavailable = async () => { throw new Error("cache read failed"); };
-	w.caches.open = unavailable;
-	w.caches.match = unavailable;
+	const w = await worker(), path = `c/${digest}/vm-worker.js`;
+	w.caches.open = w.caches.match = async () => { throw new Error("cache read failed"); };
 	let requests = 0;
-	globalThis.fetch = async (input) => {
-		assert.equal((input as Request).url, new URL(path, ORIGIN).href);
+	t.mock.method(globalThis, "fetch", async (input: Request) => {
+		assert.equal(input.url, new URL(path, ORIGIN).href);
 		requests++;
 		return new Response("export {};", { headers: { "content-type": "text/javascript" } });
-	};
-	try {
-		const r = await w.ask(path, "worker");
-		assert.equal(await r.text(), "export {};");
-		assert.equal(r.headers.get("cross-origin-embedder-policy"), "require-corp");
-		assert.equal(requests, 1);
-	} finally {
-		globalThis.fetch = original;
-	}
+	});
+	const r = await w.ask(path, "worker");
+	assert.equal(await r.text(), "export {};");
+	assert.equal(r.headers.get("cross-origin-embedder-policy"), "require-corp");
+	assert.equal(requests, 1);
 });
 
-test("the shell never serves an unchecked script after a cache miss", async () => {
+test("the shell never serves an unchecked script after a cache miss", async (t) => {
 	const w = await worker(), key = new URL(WORKER, ORIGIN).href;
 	await w.life("install");
 	const c = await w.caches.open(await w.current());
 	await c.delete({ url: key } as Request);
-	const original = globalThis.fetch;
-	globalThis.fetch = async () => new Response("different build", { headers: { "content-type": "text/javascript" } });
-	try {
-		const r = await w.ask(WORKER).catch(() => null);
-		assert.ok(!r?.ok);
-	} finally {
-		globalThis.fetch = original;
-	}
+	t.mock.method(globalThis, "fetch", async () => new Response("different build", { headers: { "content-type": "text/javascript" } }));
+	assert.ok(!(await w.ask(WORKER).catch(() => null))?.ok);
 });
 
 test("activation leaves shell caches of other registrations on this origin alone", async () => {
 	const w = await worker();
 	const other = ["111111111111", "222222222222", OLD].map((id) => `bunix-site:${encodeURIComponent(ORIGIN + "archive/")}:${id}`);
-	other.push("bunix-shell-preview-assets");
+	const prefix = `bunix-site:${encodeURIComponent(ORIGIN)}:`;
+	other.push("bunix-shell-preview-assets", ...["preview", "notes", "settings"].map((name) => prefix + name));
 	for (const name of other) {
 		const c = await w.caches.open(name);
 		await c.put(new URL("archive/installed-at", ORIGIN).href, new Response("123"));
@@ -443,6 +432,19 @@ test("activation leaves shell caches of other registrations on this origin alone
 	for (const name of other) {
 		assert.equal(await (await (await w.caches.open(name)).match(new URL("archive/installed-at", ORIGIN).href))?.text(), "123");
 	}
+});
+
+test("two incomplete recent shells cannot displace the last complete fallback", async () => {
+	const store = new MemCaches();
+	for (const id of [OLD, "111111111111", "222222222222", BUILD]) {
+		const w = await worker({}, id, store);
+		await w.life("install");
+		await w.life("activate");
+		if (id !== OLD) assert.equal(await (await w.caches.open(await w.current())).delete(new Request(ORIGIN)), true);
+	}
+	const cold = await worker({ offline: () => true }, BUILD, store);
+	assert.ok((await (await cold.ask("?m=saved", "document")).text()).includes(`p/${OLD}/app.js`));
+	assert.equal((await (await cold.ask("site.json")).json()).build, OLD);
 });
 
 test("the page is kept only when its files are in the cache of its service worker", async () => {

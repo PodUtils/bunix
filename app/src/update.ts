@@ -6,8 +6,20 @@ import { CodedError } from "../../mem/src/codes.ts";
 import type { EarlyKeys } from "./keys-early.ts";
 import type { Menu } from "./menu.ts";
 
-/** The bundled entry script lives in p/BUILD/. */
-const ENTRY = /\/p\/([0-9a-f]{12})\/[^/]+$/;
+/** The build of a script of the page: it lives in p/BUILD/. */
+export const entryBuild = (script = import.meta.url) => /\/p\/([0-9a-f]{12})\/[^/]+$/.exec(new URL(script).pathname)?.[1];
+
+// Startup asks for site.json before it can register the worker.
+const entry = entryBuild(import.meta.url);
+if (entry) try {
+	const sw = navigator.serviceWorker;
+	sw?.addEventListener("message", ({ data, ports }) => {
+		if (data === "shell-build") ports[0]?.postMessage(entry);
+	});
+	sw?.startMessages();
+} catch {
+	// Storage restrictions can block access to the registration.
+}
 
 /** Reloading would discard input collected by the first script on the page. */
 const hasInput = () => !!(globalThis as { bunixKeys?: EarlyKeys }).bunixKeys?.list.length;
@@ -40,7 +52,7 @@ function installed(registration: Promise<ServiceWorkerRegistration>): Promise<bo
 
 /** True if startup should stop for a reload. `build` comes from site.json. */
 export async function updatePage(build: string, script = import.meta.url): Promise<boolean> {
-	const own = ENTRY.exec(new URL(script).pathname)?.[1];
+	const own = entryBuild(script);
 	// Launcher documents can be several directories below the site.
 	const worker = own ? new URL("../../sw.js", script).href : new URL("sw.js", location.href).href;
 	// Sites in different directories share session storage in this tab.
@@ -60,9 +72,6 @@ export async function updatePage(build: string, script = import.meta.url): Promi
 	if (!("serviceWorker" in navigator) || !isSecureContext) return false;
 	try {
 		const sw = navigator.serviceWorker;
-		if (own) sw.addEventListener("message", ({ data, ports }) => {
-			if (data === "shell-build") ports[0]?.postMessage(own);
-		});
 		const reg = sw.register(worker, { updateViaCache: "none" });
 		void reg.catch(() => {});
 		// A host with isolation headers needs another load only to leave a parent worker.

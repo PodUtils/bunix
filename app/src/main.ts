@@ -39,7 +39,7 @@ import { dropStages, getNote } from "./store.ts";
 import { Screen } from "./terminal.ts";
 import { cover, dropNotice, el, notice, onView, show, showProblems, Steps } from "./ui.ts";
 import { typedOf } from "./typed-page.ts";
-import { shellKept, updatePage, watchInstall } from "./update.ts";
+import { entryBuild, shellKept, updatePage, watchInstall } from "./update.ts";
 import { say, words } from "./words.ts";
 
 /** A test sets it before the page loads. */
@@ -108,7 +108,7 @@ export class App {
 
 	async load(): Promise<void> {
 		onView((v) => (this.look.view(v), this.typed.view(v)));
-		({ site: this.site, config: this.config } = await loadSite(this.page));
+		({ site: this.site, config: this.config } = await loadSite(this.page, entryBuild()));
 		if (await updatePage(this.site.build)) return;
 		watchInstall(this.menu, () => afterInstall(this));
 		this.machines.onRemove = forgetHandles;

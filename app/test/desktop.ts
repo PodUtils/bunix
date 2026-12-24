@@ -4,11 +4,14 @@
 //
 //   node app/test/desktop.ts [CASE...]
 //
-// OUT is a site whose system has the desktop: app/build.sh page with
-// DESKTOP=(desktop/build.sh part), an IMAGE with the desktop feature, and
+// OUT is a site that offers a desktop in setup, as app/build.sh makes it with
+// LAYERS: then the Linux of each case comes out of setup, where the user
+// chose the desktop. Or it is a site whose image has the desktop: app/build.sh
+// page with DESKTOP=(desktop/build.sh part), such an IMAGE, and
 // MEMORY_MIB=1024. SHOT: a directory for pictures.
 
 import { main, type Bench } from "./case.ts";
+import { open, page, ready as installed, until as setupUntil } from "./setup-steps.ts";
 import { PROMPT, sleep, type Tab } from "./site.ts";
 
 const until = async (what: string, fn: () => Promise<unknown>, ms = 60_000): Promise<void> => {
@@ -69,8 +72,53 @@ async function park(t: Tab, x: Bench): Promise<void> {
 	x.eq(await t.p.evaluate("bunix.session.machine.state"), "parked", "the machine");
 }
 
+/** A new Linux: the ready one of the site, or one that the user sets up with a desktop, on the layers that the page puts over the image. */
+async function linux(x: Bench): Promise<Tab> {
+	if (!x.s.main.selections?.some((s) => s.features.includes("desktop"))) return x.first();
+	const t = await open(x);
+	await t.p.click("#setup-own");
+	for (let was = "welcome"; ;) {
+		await setupUntil(t, `a page after ${was}`, `document.getElementById("setup").dataset.page !== ${JSON.stringify(was)}`, 20_000);
+		if ((was = await page(t)) === "progress") break;
+		if (was === "use") await t.p.click("#use-desktop");
+		await t.p.click("#setup button.main");
+	}
+	await installed(x, t);
+	await t.p.click("#setup button.main");
+	await t.waitRunning();
+	const features = await t.p.evaluate("bunix.record.features") as string[];
+	x.ok(features.includes("desktop"), `setup gave no desktop, but: ${features}`);
+	x.note(`from setup: ${features.join(", ")}; layers: ${(await t.must("cat /usr/lib/kw-layer/id-*")).trim().split("\n").join(", ")}`);
+	return t;
+}
+
+const title = async (t: Tab): Promise<string> => (await t.sh("DISPLAY=:0 timeout 3 icesh -f getWindowTitle", "user", 5000)).stdout.trim();
+/** With the mouse: the start button, then the first program of its menu. The user closes it again, and has the editor back. */
+async function fromTheMenu(t: Tab, x: Bench): Promise<void> {
+	const was = await title(t), at = await t.p.evaluate(`(({ left, bottom }) => ({ x: left + 35, y: bottom - 16 }))(${SCREEN}.getBoundingClientRect())`) as { x: number; y: number }, t0 = Date.now();
+	await (t.p as unknown as { mouse: { click(x: number, y: number): Promise<void> } }).mouse.click(at.x, at.y);
+	await sleep(1500);
+	await shot(t, "menu");
+	await t.p.keyboard.press("Enter");
+	let now = "";
+	await until("a program from the start menu", async () => (now = await title(t)) !== "" && now !== was, 120_000);
+	// A window has its title before anything is in it.
+	const place = /(\d+)x(\d+)\+(\d+)\+(\d+)/.exec((await t.sh("DISPLAY=:0 timeout 3 icesh -f getGeometry", "user", 5000)).stdout)?.slice(1).map(Number);
+	x.ok(place, "the window has no place");
+	await until("the program draws its window", () => t.p.evaluate(`((w, h, left, top) => {
+		const ctx = new OffscreenCanvas(256, 128).getContext("2d");
+		ctx.drawImage(${SCREEN}, left, top, w, h, 0, 0, 256, 128);
+		return new Set(new Uint32Array(ctx.getImageData(0, 0, 256, 128).data.buffer)).size > 30;
+	})(${place})`), 120_000);
+	x.note(`from the start menu: "${now}" after ${Date.now() - t0} ms`);
+	await shot(t, "from-the-menu");
+	await sleep(2000);
+	await t.p.keyboard.press("Alt+F4");
+	await until("the editor again", async () => (await title(t)) === was, 30_000);
+}
+
 async function begin(x: Bench, parked = false): Promise<{ t: Tab; pid: string }> {
-	const t = await x.first();
+	const t = await linux(x);
 	await t.waitRunning();
 	await t.waitText(PROMPT);
 	x.eq(await t.p.evaluate("document.getElementById('m-desktop').hidden"), false, "the button is hidden");
@@ -160,9 +208,10 @@ async function replaceDuringSave(x: Bench, paragraph: string): Promise<void> {
 }
 
 await main({
-	/** Start, work, terminal and back, reload, a new browser, a killed browser. */
+	/** Start, a program from the menu, work, terminal and back, reload, a new browser, a killed browser. */
 	desktop: { async run(x) {
 		let { t, pid } = await begin(x);
+		await fromTheMenu(t, x);
 		const width = await t.p.evaluate<number, void>(`${SCREEN}.width`);
 		await t.p.setViewportSize({ width: 1136, height: 740 });
 		await until("the guest changes its screen size", () => t.p.evaluate(`${SCREEN}.width !== ${width}`));

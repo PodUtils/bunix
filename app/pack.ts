@@ -191,6 +191,7 @@ for (const p of all) {
 		}
 		const golden = goldenFor(join(gdir, selection.features.join("+")), selection.layers).golden;
 		selections.push({ ...selection, golden });
+		if (!desktop && selection.features.includes("desktop")) throw new Error(`${p.id}: setup offers a desktop, and the page has no part to open it. Set DESKTOP`);
 	}
 	systems[p.id] = {
 		...p.system, kernel, variant, image, golden, packs, runtime, protocol: PROTOCOL, restoreAbi, packAbi, desktop, memoryMiB, diskGiB, features: featuresOf(p, selections, process.env.FEATURES === "all"), ...(selections.length ? { selections } : {}),

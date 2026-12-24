@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: 0BSD
-// node mem/test/return-close.ts close|reload|kill PHASE [ROUNDS]
+// node mem/test/return-close.ts close|reload|kill PHASE [ROUNDS] [--confirmed-write]
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { randomUUID } from "node:crypto";
@@ -7,6 +7,8 @@ import { Chrome, profile, Tab, TestSite } from "../../app/test/site.ts";
 import { workerSite } from "./review/checkpoint-site.ts";
 
 const [way, phase, count = "1"] = process.argv.slice(2), rounds = Number(count);
+const confirmed = process.argv[5] === "--confirmed-write";
+if (process.argv.length > (confirmed ? 6 : 5)) throw new Error("unknown return-close option");
 if (!["close", "reload", "kill"].includes(way!) ||
 	!["sealed", "body-write", "body-flush", "head-write", "head-flush", "published"].includes(phase!) ||
 	!Number.isSafeInteger(rounds) || rounds < 1) throw new Error("use close, reload or kill, a save phase and a positive round count");
@@ -35,7 +37,7 @@ try {
 	await tab.p.evaluate("void bunix.first()");
 	await tab.waitRunning();
 	for (let i = 0; i < rounds; i++) {
-		const marker = randomUUID();
+		let marker = randomUUID();
 		await tab.must(`echo ${marker} > /home/user/pair-file && echo ${marker} > /dev/shm/pair-ram && sync`);
 		await tab.p.evaluate("bunix.session.sleep()");
 		await tab.p.close();
@@ -44,9 +46,18 @@ try {
 		const script = `if (!sessionStorage.pairTried) {
 			sessionStorage.pairTried = "1";
 			globalThis.bunixTest ??= {};
+			${confirmed ? "bunixTest.session = { ...bunixTest.session, auto: false };" : ""}
 			bunixTest.machine = { ...bunixTest.machine, vmWorker: "${worker}?phase=${phase}${process.env.PAIR_TRACE === "1" ? "&writes" : ""}" };
 		}`;
 		tab = await Tab.open(browser, site, script);
+		if (confirmed) {
+			const resumed = await tab.waitRunning();
+			assert.equal(resumed.how, "resumed");
+			marker = randomUUID();
+			await tab.must(`echo ${marker} > /home/user/pair-file && echo ${marker} > /dev/shm/pair-ram && sync`);
+			// The first pair predates this acknowledged write. Stop the next publication.
+			await tab.p.evaluate("void bunix.session.keep('keep').catch(() => {})");
+		}
 		const stop = AbortSignal.timeout(45_000);
 		const evidence = await Promise.race([gate.promise, new Promise<never>((_, reject) =>
 			stop.addEventListener("abort", () => reject(new Error("first save did not reach " + phase)), { once: true }))]);
@@ -60,7 +71,9 @@ try {
 			expression: "({ active: navigator.userActivation.hasBeenActive, how: bunix.session.how })",
 			userGesture: false, returnByValue: true,
 		});
-		assert.deepEqual(inspected.result.value, { active: false, how: "resumed" });
+		assert.equal(inspected.result.value.how, "resumed");
+		if (!confirmed) assert.equal(inspected.result.value.active, false);
+		if (confirmed) assert.notDeepEqual(generations.previous, generations.sealed);
 		const asked = browser.asked;
 		if (way === "reload") await tab.p.reload();
 		else if (way === "kill") {
@@ -88,8 +101,12 @@ try {
 		};
 		const file = await readMarker("/home/user/pair-file");
 		const ram = await readMarker("/dev/shm/pair-ram");
-		console.log(JSON.stringify({ way, phase, round: i + 1, generations, how: result.how, why: result.why?.code, file, ram, dialogs }));
-		assert.deepEqual({ file, ram, how: result.how, dialogs }, { file: true, ram: true, how: "resumed", dialogs: 0 });
+		console.log(JSON.stringify({ way, phase, confirmed, round: i + 1, generations, how: result.how, why: result.why?.code, file, ram, dialogs }));
+		if (confirmed && result.how === "booted" && phase !== "published") {
+			assert.ok(file, "the disk lost a confirmed write");
+			assert.equal(result.why?.code, "snapshot-old");
+			assert.equal(ram, false);
+		} else assert.deepEqual({ file, ram, how: result.how, dialogs }, { file: true, ram: true, how: "resumed", dialogs: 0 });
 	}
 } finally {
 	release?.();

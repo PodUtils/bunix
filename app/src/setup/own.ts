@@ -109,7 +109,7 @@ export async function makeOwn({ app, release, source, settings, view, stop, work
 				await prepare?.(w);
 				view.step("tools");
 				const m = w.session!.machine!;
-				if ((await m.exec({ file: "/bin/sh", args: ["-c", "command -v python3 mkfs.erofs xz zstd bzip2 >/dev/null"] })).exitCode !== 0) await w.installPackage(...TOOLS);
+				if ((await m.exec({ file: "/bin/sh", args: ["-c", "for t in python3 mkfs.erofs xz zstd bzip2; do command -v $t >/dev/null || exit 1; done"] })).exitCode !== 0) await w.installPackage(...TOOLS);
 				view.step("read");
 				const listen = (e: Event) => {
 					const n = (e as CustomEvent<{ t: string; bytes?: number; line?: string }>).detail;

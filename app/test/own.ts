@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: 0BSD
 // "Use my own Linux" in a real browser. OWN is a directory with
-//   guest-import/   the maker of podos, for an image that does not have it
+//   guest-import/, guest-plain   the maker of podos, for an image that does not have it
 //   alpine.tar.gz   the root of an Alpine for arm64, and alpine-x86.tar.gz one for x86-64
 //
 //   OWN=DIR node app/test/own.ts [CASE...]
@@ -13,20 +13,20 @@
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { main, type Bench } from "./case.ts";
-import { leave, open, page, ready } from "./setup-steps.ts";
+import { leave, open, page } from "./setup-steps.ts";
 import { sleep, type Tab } from "./site.ts";
 
-const own = process.env.OWN ?? "", MAKER = "/usr/lib/podos/guest-import";
+const own = process.env.OWN ?? "", PODOS = "/usr/lib/podos";
 
 /** The page "Use my own Linux", with a release and an image that can do it. */
 async function bring(x: Bench, after: "kill" | "" = ""): Promise<Tab> {
 	const t = await open(x, after), dir = join(own, "guest-import");
 	if (!await t.p.evaluate("Object.values(bunix.newest.systems).some((s) => s.agent.limits.import)")) {
-		const files = readdirSync(dir).filter((f) => f.endsWith(".py")).map((f) => [f, readFileSync(join(dir, f)).toString("base64")]);
+		const files = [...readdirSync(dir).filter((f) => f.endsWith(".py")).map((f) => `guest-import/${f}`), "guest-plain"].map((f) => [f, readFileSync(join(own, f)).toString("base64")]);
 		await t.p.evaluate(`(async () => {
 			for (const s of Object.values(bunix.newest.systems)) s.agent.limits.import = 600;
 			bunix.setup.prepare = async (w) => { for (const [f, b] of ${JSON.stringify(files)}) {
-				const r = await w.session.machine.exec({ file: "/bin/sh", args: ["-c", 'mkdir -p ${MAKER} && printf %s "$1" | base64 -d >${MAKER}/' + f, "sh", b] });
+				const r = await w.session.machine.exec({ file: "/bin/sh", args: ["-c", 'mkdir -p ${PODOS}/guest-import && printf %s "$1" | base64 -d >${PODOS}/' + f, "sh", b] });
 				if (r.exitCode) throw new Error(r.stderr);
 			} };
 			await bunix.setup.open(bunix.newest, [], null);
@@ -45,14 +45,17 @@ async function choose(t: Tab, file: string): Promise<void> {
 
 async function made(x: Bench, t: Tab): Promise<void> {
 	const t0 = Date.now(), steps: string[] = [];
-	for (let now = ""; await page(t) !== "ready"; await sleep(200)) {
+	for (let now = "", told = t0; await page(t) !== "ready"; await sleep(200)) {
 		const s = await t.p.evaluate("document.querySelector('#setup [data-s=now]')?.dataset.step ?? ''") as string, no = await said(t);
 		if (s && s !== now) steps.push(`${now = s} at ${((Date.now() - t0) / 1000).toFixed(1)} s`);
 		if (no || Date.now() - t0 > 15 * 60_000) throw new Error(`${no || "15 minutes"}\n${await t.p.evaluate("(document.querySelector('#setup-say pre')?.textContent ?? '').slice(-2500) + '\\n' + bunix.log.slice(-25).join('\\n')")}`);
-		if (now === "saving") break;
+		// An unknown Linux can stand still anywhere, so the log says at once how far it is.
+		if (Date.now() - told > 20_000) {
+			told = Date.now();
+			console.log(`${((told - t0) / 1000).toFixed(0)} s: ${steps.at(-1)}; ${await t.p.evaluate("bunix.log.at(-1) + ' | ' + (document.querySelector('#setup-say pre')?.textContent ?? '').trim().split('\\n').at(-1) + ' | ' + (document.querySelector('.trouble:not([hidden])')?.innerText ?? '')")}\n   ${(await t.text().catch(String)).trim().split("\n").slice(-4).join(" / ")}`);
+		}
 	}
-	await ready(x, t);
-	x.note(`${steps.join(", ")}, ready at ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+	x.note(`${steps.join(", ")}; ready at ${((Date.now() - t0) / 1000).toFixed(1)} s`);
 	const r = await t.p.evaluate("bunix.record") as { name: string; own: string; title: string };
 	x.note(`${r.name}: ${r.title}`);
 	x.eq(await t.p.evaluate("Promise.all([bunix.machines.list(), bunix.machines.unfinished()]).then((l) => l.flat().length)"), 1, "machines: the helper is gone");
@@ -62,12 +65,20 @@ async function made(x: Bench, t: Tab): Promise<void> {
 
 async function alpine(x: Bench, t: Tab): Promise<void> {
 	x.match(await t.must("cat /etc/os-release"), /ID=alpine/);
-	x.eq(await t.must("id -u; echo mine >~/file; sync; cat ~/file"), "1000\nmine", "the user and a file");
+	// The person at the console is the user of this Linux, and not root.
+	await t.type("id -u; echo mine >~/file; sync; echo w$((40+2))");
+	x.match(await t.waitText(/\nw42\s/), /\n1000\n/, "the account at the console");
 	await leave(x, t);
 	await x.browser();
 	const next = await open(x), seen = await next.waitRunning();
 	x.note(`the next visit: ${seen.how}${seen.why ? ` (${seen.why.code} ${seen.why.detail})` : ""}`);
-	x.eq(await next.must("cat ~/file"), "mine", "the file at the next visit");
+	x.eq(await next.must("cat /home/user/file"), "mine", "the file at the next visit");
+	// And from the disk, after a power off.
+	await next.p.evaluate("bunix.session.powerOff()");
+	for (const end = Date.now() + 60_000; !await next.p.evaluate("['off', 'gone'].includes(bunix.session?.state)"); await sleep(200)) if (Date.now() > end) throw new Error("Linux did not turn off in 60 s");
+	await next.p.reload();
+	const cold = await next.waitRunning(120_000);
+	x.eq([cold.how, await next.must("cat /home/user/file")], ["booted", "mine"], "a start from the disk");
 }
 
 await main({

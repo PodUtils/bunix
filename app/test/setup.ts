@@ -12,6 +12,8 @@
 //   early     a slow line: Linux is ready before all of it is here, and later it starts without internet
 //   hole      two pieces of the image do not come: setup waits for the one that it needs, and nobody is asked; without the other one
 //             Linux is ready, and the page does not promise a start without internet until it is there
+//   room      the drive gets full while the rest comes: the page says that it is the drive
+//   pair      a second Linux with the same image, while the first one still loads
 //   full      the browser has no more room, then it has
 //   tabs      a double click, two tabs that install, and a tab that comes late
 //   stop      the user deletes a setup, and one that has ended is not deleted
@@ -29,6 +31,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { main, type Bench } from "./case.ts";
 import { file, fileRace } from "./setup-files.ts";
+import { LINE, rest } from "./setup-rest.ts";
 import { choose, CUTS, leave, loaded, open, page, picture, press, reach, ready, step, text, until, works } from "./setup-steps.ts";
 import { sleep, type Tab } from "./site.ts";
 
@@ -179,9 +182,6 @@ async function pictures(x: Bench): Promise<void> {
 	await shot("linux");
 	x.note(`${n * 2} pictures: ${[...taken].join(", ")}`);
 }
-
-/** A line on which the first download takes some seconds, so that a test can come into the middle of it: 80 Mbit/s. */
-const LINE = { rate: 10e6 };
 
 /** The browser is killed in each of these states, and the next visit goes on with the same machine. */
 async function kill(x: Bench, cuts: typeof CUTS): Promise<void> {
@@ -342,73 +342,7 @@ await main({
 		x.ok((await loaded(t)).least >= had.now, `the count went back from ${had.now}`);
 		await works(x, t, []);
 	} },
-	late: { options: LINE, async run(x) {
-		const t = await open(x);
-		await t.p.click("#setup-own");
-		await until(t, "the page of the programs", "document.getElementById('setup').dataset.page === 'features'", 20_000);
-		await t.p.click("#feature-tools");
-		for (const p of ["features", "pc", "summary"]) {
-			x.eq(await page(t), p, "the page");
-			await t.p.click("#setup button.main");
-		}
-		for (const state of ["starting", "features"]) {
-			await reach(x, t, state, "true");
-			x.s.down = true;
-			await x.b.ctx.setOffline(true);
-			await sleep(20_000);
-			x.note(`20 s without a line in ${state}: at ${await step(t)}, "${await t.p.evaluate("document.querySelector('.trouble:not([hidden])')?.innerText ?? ''")}"`);
-			x.s.down = false;
-			await x.b.ctx.setOffline(false);
-		}
-		await ready(x, t);
-		await works(x, t, ["tools"]);
-	} },
-	early: { options: { rate: 20e6 / 8, rtt: 40, brotli: true }, async run(x) {
-		const t = await open(x), t0 = Date.now();
-		await t.p.click("#setup button.main");
-		await ready(x, t);
-		x.match(await t.p.textContent("#setup-rest"), /still downloads \d+ MB/);
-		await t.p.click("#setup button.main");
-		await t.waitRunning();
-		await t.must("echo early >/home/user/file; sync");
-		x.note(`20 Mbit/s, 40 ms: ${((Date.now() - t0) / 1000).toFixed(1)} s and ${(x.s.bytes / 1e6).toFixed(0)} MB from the click to the first command`);
-		await until(t, "all files", "document.body.dataset.offline === 'ready'", 5 * 60_000);
-		x.note(`all files are here after ${((Date.now() - t0) / 1000).toFixed(0)} s`);
-		await leave(x, t);
-		await x.browser();
-		x.s.down = true;
-		await x.b.ctx.setOffline(true);
-		const again = await open(x);
-		await again.waitRunning();
-		x.eq(await again.must("cat /home/user/file"), "early", "the file of the user, without internet");
-	} },
-	hole: { options: { rate: 20e6 / 8, rtt: 40, brotli: true }, async run(x) {
-		// The site has lost two pieces of the image. The settings need the first one, and nothing before the end needs the other one.
-		const { image } = x.s.main, { files } = x.s.release.parts[image]!, piece = (at: number) => `/c/${image}/${files[Math.floor(files.length * at)]}`;
-		let lost = [piece(.6), piece(.85)], asked = 0;
-		x.s.refuse = (path) => lost.includes(path) && (path !== piece(.85) || ++asked > 0);
-		const t = await open(x);
-		await t.p.click("#setup button.main");
-		await until(t, "the words about the site", "/The site isn't responding/.test(document.querySelector('.trouble:not([hidden])')?.innerText)", 120_000);
-		await sleep(10_000);
-		lost = lost.slice(1);
-		await ready(x, t);
-		x.match(await t.p.textContent("#setup-rest"), /still downloads \d+ MB/);
-		await t.p.click("#setup button.main");
-		await t.waitRunning();
-		await t.must("echo hole >/home/user/file; sync");
-		for (const end = Date.now() + 150_000; !asked && Date.now() < end;) await sleep(100);
-		x.ok(asked, "the page asked for the lost piece");
-		x.b.kill("browser");
-		await x.b.gone();
-		await x.browser();
-		const next = await open(x, "kill");
-		await next.waitRunning();
-		x.eq(await next.must("cat /home/user/file"), "hole", "the file after a kill with a hole in the image");
-		x.ok(await next.p.evaluate("document.body.dataset.offline !== 'ready'"), "the page does not promise a start without internet");
-		x.s.refuse = () => false;
-		await next.waitFor("document.body.dataset.offline === 'ready'", 300_000);
-	} },
+	...rest,
 	full: { options: LINE, async run(x) {
 		const t = await open(x), cdp = await x.b.ctx.newCDPSession(t.p), quota = (quotaSize?: number) => cdp.send("Storage.overrideQuotaForOrigin", { origin: new URL(x.s.url).origin, ...(quotaSize ? { quotaSize } : {}) });
 		// Not enough at the start: setup says so before it writes anything.

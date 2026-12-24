@@ -70,6 +70,8 @@ export class ChunkStore {
 	#dirty = false;
 	/** performance.now() until which the drive counts as full. */
 	#full = 0;
+	/** The drive did not take the last chunk or the last change of the head. */
+	noRoom = false;
 	/** Chunks that are in #ok. */
 	#sure = 0;
 
@@ -380,8 +382,10 @@ export class ChunkStore {
 			// The drive is full. Reads go to the network, and later there can be room again.
 			if (reused !== undefined && own === undefined) this.#free.push(reused);
 			this.#full = performance.now() + FULL_MS;
+			this.noRoom = true;
 			return false;
 		}
+		this.noRoom = false;
 		this.#was.delete(c);
 		if (reused === undefined) this.#next++;
 		this.#slot[c] = slot + 1;
@@ -455,9 +459,11 @@ export class ChunkStore {
 	#say(change: Partial<Head>): boolean {
 		try {
 			this.#writeHead({ ...this.#head!, ...change });
+			this.noRoom = false;
 			return true;
 		} catch {
 			this.#full = performance.now() + FULL_MS;
+			this.noRoom = true;
 			return false;
 		}
 	}

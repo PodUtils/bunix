@@ -1,5 +1,19 @@
 # Saved memory and later visits
 
+## First save after a return
+
+Clean main interrupted the first save after resume in a tab with no user input.
+Each run used one fresh profile and checked a synced file on the next visit.
+
+| Revision | Command | Result |
+| --- | --- | --- |
+| 6317a2c33bd7 | `node mem/test/return-close.ts close head-write` | The guest resumed. The synced file and the tmpfs marker matched. Zero dialogs. Exit 0. |
+| 8d18cbafb23b | `node mem/test/return-close.ts reload sealed` | The guest cold-started with `snapshot-old`. The synced file matched. Zero dialogs. Exit 1. |
+
+In the reload case the disk had generation 188520213. The saved RAM required
+128402563. The test stopped at the resume assertion before reading tmpfs.
+The two trials used different revisions and save steps. R7 remains open.
+
 ## Recovery under traffic
 
 `mem/ANSWER-1.md` records the historical reproductions. Continuous TCP traffic could prevent a scheduled checkpoint on both b492b89 and 6657dea. It could also cancel release after a successful freeze. The integrated repair passed the TCP test, including five compactions, input during release, and suspend followed by resume in a second tab. The integrated stress test passed all nine rounds.

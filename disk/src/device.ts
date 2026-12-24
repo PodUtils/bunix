@@ -77,11 +77,13 @@ export class SegDevice<D extends GuestDisk = SegDisk> {
 
 	flush(): MaybePromise<void> {
 		this.#touch();
-		return this.hold.pass(0, () => this.#flush());
+		// Its number is the one of the request, and not of the moment when it goes on.
+		const seq = ++this.flushSeq;
+		return this.hold.pass(0, () => this.#flush(seq));
 	}
 
-	#flush(): MaybePromise<void> {
-		const seq = ++this.flushSeq, wait = this.disk.flush();
+	#flush(seq: number): MaybePromise<void> {
+		const wait = this.disk.flush();
 		if (wait) return wait.then(() => this.#done(seq));
 		this.#done(seq);
 	}

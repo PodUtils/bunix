@@ -156,12 +156,18 @@ def vector_mask():
         a.const(0, RW)
         a.const(1, RW + 32)
         a.const(2, RW + 64)
-        for pattern in (0, 0x55aa, 0x8101, 0xffff):
+        for byte in range(16):
+            a.movz(3, 1 << (byte % 8))
+            a.w(0x39000043 | byte << 10)  # STRB w3, [x2, #byte]
+        for pattern in (0, 0xff, 0xff00, 0x55aa, 0x8101, 0xffff):
             # Change one bit per byte in the second input.
             for byte in range(16):
                 a.movz(3, byte ^ (pattern >> byte & 1))
                 a.w(0x39000023 | byte << 10)  # STRB w3, [x1, #byte]
             a.bl("f")
+            a.movz(6, 0xffff ^ pattern)  # CMEQ sets the bits for unchanged bytes.
+            cmp(a, 4, 6)
+            a.bc(EQ ^ 1, "wrong-mask")
             a.movz(8, 172)
             a.w(SVC)
             a.const(0, RW)                    # SVC returns in x0
@@ -175,9 +181,18 @@ def vector_mask():
             0x6e044085,  # EXT v5.16b, v4.16b, v4.16b, #8
             0x4e053886,  # ZIP1 v6.16b, v4.16b, v5.16b
             0x4e31b8c7,  # ADDV b7, v6.16b
+            0x0e31b890,  # ADDV b16, v4.8b
+            0x0e31b8b1,  # ADDV b17, v5.8b
+            0x0e013e04,  # UMOV w4, v16.b[0]
+            0x0e013e25,  # UMOV w5, v17.b[0]
+            0x2a052084,  # ORR w4, w4, w5, LSL #8
             RET,
         ):
             a.w(word)
+        a.at("wrong-mask")
+        a.movz(0, 1)
+        a.movz(8, 93)
+        a.w(SVC)
     return program(main, body)
 
 

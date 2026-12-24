@@ -10,6 +10,8 @@
 //   line      the site and the internet go away in the middle of the download
 //   late      the line goes away while Linux starts, and while it installs a program
 //   early     a slow line: Linux is ready before all of it is here, and later it starts without internet
+//   hole      two pieces of the image do not come: setup waits for the one that it needs, and nobody is asked; without the other one
+//             Linux is ready, and the page does not promise a start without internet until it is there
 //   full      the browser has no more room, then it has
 //   tabs      a double click, two tabs that install, and a tab that comes late
 //   stop      the user deletes a setup, and one that has ended is not deleted
@@ -23,10 +25,11 @@
 //   visits    check every file append and resume, and report time from the address to Linux
 //   visits-ack close immediately after each guest acknowledgement and read the whole file on reopening
 
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { main, type Bench } from "./case.ts";
-import { choose, CUTS, leave, loaded, log, open, page, picture, press, reach, ready, step, text, until, works } from "./setup-steps.ts";
+import { file, fileRace } from "./setup-files.ts";
+import { choose, CUTS, leave, loaded, open, page, picture, press, reach, ready, step, text, until, works } from "./setup-steps.ts";
 import { sleep, type Tab } from "./site.ts";
 
 /** Each system that the wizard offers, one after the other in one browser, so that the later ones stand beside the earlier. */
@@ -239,6 +242,15 @@ async function programs(x: Bench): Promise<void> {
 	await t.p.click("#setup button.main");
 	x.match(await t.must("TERM=xterm mc --version | head -1; cat /home/user/file"), /Midnight Commander[^]*mine/, "the program and the file");
 	x.note(`after a kill in the installation: ${JSON.stringify(await has())}`);
+	// A program of the user that needs one of them: nothing goes, and the page says why.
+	await t.must("cd /tmp && mkdir -p own/DEBIAN && printf 'Package: my-tool\\nVersion: 1\\nArchitecture: all\\nMaintainer: x <x@x>\\nDepends: mc\\nDescription: x\\n' >own/DEBIAN/control && dpkg-deb -b own own.deb >/dev/null && sudo dpkg -i own.deb >/dev/null && echo there");
+	await choose_("tools");
+	await until(t, "the question", "document.querySelector('.trouble:not([hidden]) button')", 120_000).catch((e: Error) => { if (!/a problem before/.test(e.message)) throw e; });
+	x.match(await t.p.evaluate("document.querySelector('.trouble:not([hidden])').innerText"), /You installed my-tool yourself, and it needs/);
+	await t.p.evaluate("document.querySelectorAll('.trouble:not([hidden]) button')[1].click()");
+	await done();
+	await t.p.click("#setup button.main");
+	x.eq(await t.must("command -v mc; sudo dpkg -r my-tool >/dev/null && echo gone"), "/usr/bin/mc\ngone", "both are still there");
 	await choose_("tools");
 	await done();
 	await t.p.click("#setup button.main");
@@ -277,63 +289,6 @@ async function second(x: Bench): Promise<void> {
 	await t.p.goto(x.s.url);
 	await t.waitRunning();
 	x.eq(await t.must("cat /home/user/file"), "first", "one machine opens with no question");
-}
-
-async function pickRecipe(t: Tab, path: string): Promise<void> {
-	const [picker] = await Promise.all([t.p.waitForEvent("filechooser"), t.p.click("#setup-file")]);
-	await picker.setFiles(path);
-	await until(t, "the file review", "document.getElementById('setup').dataset.page === 'summary'", 5000);
-}
-
-async function fileRace(x: Bench): Promise<void> {
-	const a = await open(x), b = await open(x);
-	const first = join(x.dir, "first.bunix.json"), other = join(x.dir, "other.bunix.json");
-	writeFileSync(first, JSON.stringify({ bunix: 1, features: [], commands: ["date", "pwd"] }), "utf8");
-	writeFileSync(other, JSON.stringify({ bunix: 1, features: [], commands: ["pwd", "date"] }), "utf8");
-	await pickRecipe(a, first);
-	await pickRecipe(b, other);
-	await a.p.click("#setup-next");
-	await until(a, "the first installation record", "bunix.record?.id", 30_000);
-	await b.p.click("#setup-next");
-	await until(b, "a conflict on the review", "document.getElementById('setup-no')", 15_000);
-	x.eq([await b.view(), await page(b), await b.p.evaluate("bunix.record")], ["setup", "summary", null], "the second tab stays with its reviewed choices");
-	x.ok((await text(b)).includes("pwd"), "the reviewed command remains visible");
-	await b.p.click("#setup-no a");
-	await b.waitView("home");
-	x.eq(await b.p.evaluate("document.querySelectorAll('#home h2').length"), 1, "only the first machine exists");
-}
-
-async function file(x: Bench, cut = false): Promise<void> {
-	let t = await open(x);
-	const commands = ["id -un >> setup-proof", ...(cut ? ["if [ ! -e began ]; then touch began && sync && echo interrupt-here && sleep 120; fi"] : []), "pwd >> setup-proof", "printf '%s\\n' 'café' >> setup-proof"];
-	const recipe = { bunix: 1, system: "debian", features: [], settings: { title: "Lab" }, packages: ["dash"], commands };
-	const path = join(x.dir, "lab.bunix.json");
-	writeFileSync(path, JSON.stringify(recipe), "utf8");
-	await pickRecipe(t, path);
-	const review = await text(t);
-	for (const line of commands) x.ok(review.includes(line), "the full command is visible");
-	x.match(review, /run twice/);
-	x.eq(await t.p.evaluate("bunix.machines.unfinished().then(xs => xs.length)"), 0, "nothing installed before consent");
-	await t.p.click("#setup-next");
-	if (cut) {
-		await reach(x, t, "commands", "bunix.record.setup.nextCommand === 1 && document.querySelector('#setup-say pre').textContent.split('\\n').includes('interrupt-here')");
-		x.b.kill("browser");
-		await x.b.gone();
-		await x.browser();
-		t = await open(x, "kill");
-	}
-	await ready(x, t);
-	await t.p.click("#setup-next");
-	await t.waitRunning();
-	x.eq(await t.must("cat /home/user/setup-proof"), "user\n/home/user\ncafé", "each completed command ran once in the user's home");
-	x.eq(await t.must("dpkg-query -W -f='${Status}' dash"), "install ok installed", "the named package");
-	await t.p.click("#m-more");
-	const [download] = await Promise.all([t.p.waitForEvent("download"), t.p.click("[data-do=recipe]")]);
-	const saved = join(x.dir, "saved.bunix.json");
-	await download.saveAs(saved);
-	const doc = JSON.parse(readFileSync(saved, "utf8"));
-	x.eq([doc.bunix, doc.system, doc.features, doc.settings.title, doc.commands], [1, "debian", [], "Lab", commands], "exported recipe");
-	x.ok(doc.packages.includes("dash"), "the saved package choice");
 }
 
 async function checkTime(x: Bench): Promise<void> {
@@ -426,6 +381,33 @@ await main({
 		const again = await open(x);
 		await again.waitRunning();
 		x.eq(await again.must("cat /home/user/file"), "early", "the file of the user, without internet");
+	} },
+	hole: { options: { rate: 20e6 / 8, rtt: 40, brotli: true }, async run(x) {
+		// The site has lost two pieces of the image. The settings need the first one, and nothing before the end needs the other one.
+		const { image } = x.s.main, { files } = x.s.release.parts[image]!, piece = (at: number) => `/c/${image}/${files[Math.floor(files.length * at)]}`;
+		let lost = [piece(.6), piece(.85)], asked = 0;
+		x.s.refuse = (path) => lost.includes(path) && (path !== piece(.85) || ++asked > 0);
+		const t = await open(x);
+		await t.p.click("#setup button.main");
+		await until(t, "the words about the site", "/The site isn't responding/.test(document.querySelector('.trouble:not([hidden])')?.innerText)", 120_000);
+		await sleep(10_000);
+		lost = lost.slice(1);
+		await ready(x, t);
+		x.match(await t.p.textContent("#setup-rest"), /still downloads \d+ MB/);
+		await t.p.click("#setup button.main");
+		await t.waitRunning();
+		await t.must("echo hole >/home/user/file; sync");
+		for (const end = Date.now() + 150_000; !asked && Date.now() < end;) await sleep(100);
+		x.ok(asked, "the page asked for the lost piece");
+		x.b.kill("browser");
+		await x.b.gone();
+		await x.browser();
+		const next = await open(x, "kill");
+		await next.waitRunning();
+		x.eq(await next.must("cat /home/user/file"), "hole", "the file after a kill with a hole in the image");
+		x.ok(await next.p.evaluate("document.body.dataset.offline !== 'ready'"), "the page does not promise a start without internet");
+		x.s.refuse = () => false;
+		await next.waitFor("document.body.dataset.offline === 'ready'", 300_000);
 	} },
 	full: { options: LINE, async run(x) {
 		const t = await open(x), cdp = await x.b.ctx.newCDPSession(t.p), quota = (quotaSize?: number) => cdp.send("Storage.overrideQuotaForOrigin", { origin: new URL(x.s.url).origin, ...(quotaSize ? { quotaSize } : {}) });

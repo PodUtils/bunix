@@ -179,10 +179,11 @@ PY`);
 			x.eq(await t.p.evaluate("bunix.session.machine.compact().then(c => c.boot.how)"), "resumed", "worker renewal");
 			await t.waitText(new RegExp("\\bpressure done " + n + "(?:\\s|$)"));
 			const sample = await t.p.evaluate("bunix.session.machine.ask('review-requests')") as {
-				writes: number; peakBytes: number; requests: number; bytes: number; oneBuffer: boolean;
+				writes: number; heldWrites: number; peakBytes: number; requests: number; bytes: number; oneBuffer: boolean;
 			};
 			x.note(`${n} guest writers: ${JSON.stringify(sample)}`);
-			x.ok(sample.writes > 0 && sample.peakBytes > 0, "the new worker observed a held write");
+			x.ok(sample.writes > 0, "the replacement received guest writes");
+			x.eq([sample.heldWrites, sample.peakBytes], [0, 0], "a normal renewal did not hold any write");
 			x.eq([sample.requests, sample.bytes, sample.oneBuffer], [0, 0, true], "all guest buffers released");
 		}
 	} },

@@ -124,7 +124,7 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 		}
 		vm.onWake = (why) => post({ t: "woke", why });
 		post({ t: "boot", ok: true, report: vm.report });
-		if (cfg.hold) setTimeout(() => vm?.use(), HOLD_MS);
+		setTimeout(() => vm?.use(), HOLD_MS);
 		void vm.kernel.exited.then((x) => {
 			const saved = x.reason === SDK_STOPPED;
 			if (!saved) vm!.close();

@@ -1,35 +1,40 @@
-# design: the look of bunix
+# The look of bunix
 
-Colours, type, words in a calm column, and the mark: two threads over two
-threads, a woven "#", the prompt of root.
+The picture beside setup uses photographs of the Linux desktop and terminal. It can show the selected system before installation, the arrival of its parts, a sleeping machine and the passage into Linux. Setup, keyboard navigation and Linux startup also work when every scene request fails.
 
-## Files
+## From the page to the picture
 
-| Path | What it has |
-| --- | --- |
-| css/ | `tokens.css` (all colours, sizes and times), `base.css`, `setup.css`, `machine.css` |
-| tokens.json | The same colours for programs that are not web pages: the desktop in Linux, the terminal |
-| src/samples.ts, src/logos.ts | The logo of a system, and a real picture of it |
-| src/stage.ts | What the page asks of the scene beside the text |
-| shots/ | Real pictures of the systems, light and dark, cut from a run |
-| mark/, fonts/ | The mark, the name, the signs, the icons; two fonts with their licence |
-| demo/ | A page to click through, with a made-up release. No Linux runs in it |
+`app/src/scene.ts` holds the facts that setup publishes. `design/src/composition.ts` chooses a photograph set and positions its layers on an 800 × 500 screen. Files sits behind up to two selected program windows. The icons, dock and clock have their own space. Where a system has only terminal photographs, selecting it shows its terminal.
 
-## Rules
+During the download the system layers share the fraction of bytes received. Each part contributes its byte share multiplied by its received fraction. A later installation step also confirms that the download finished. Firefox, Writer and the editor take colour when their feature appears in `done`. The ready picture uses the features setup actually installed. `programs.ts` also supplies the window choices for preload.
 
-* The page is complete without a scene. `app/src/look.ts` is the only place
-  that loads one, when the browser is idle. A start of Linux never waits for it.
-* Now there is no scene: it is being made new. `SCENE` in `app/src/look.ts` is
-  false, `app/build.sh` makes no `stage.js`, and the body has no `data-stage`,
-  so the text stands in one column in the middle.
-* A picture of a system is real. No drawing takes its place. A list shows
-  pictures for all its systems, or for none.
-* A colour or a size is a custom property of `tokens.css`. Code has none.
+`app/src/look.ts` waits for idle time before importing `scene/stage.js`. On a saved start it waits 2.5 s, longer than a saved Linux needs to come back, and cancels the import if Linux already has the window. The first paint uses an embedded relief. The selected theme, resolution and windows determine which colour plates get a preload. All pictures have a low priority, and after the click on Install no colour is asked for until a fifth of Linux is here. Pictures with twice the pixels are only for sharp screens with the picture beside the text. `scene/build.ts` includes only photograph sets belonging to systems in the release. The service worker caches selected scene files on request. A missing colour plate falls back to its relief. A failed request can be retried when the browser comes online.
 
-## Commands
+`design/src/stage.ts` follows the facts and the page theme. The renderer responds to layout changes and image decodes. The browser runs the animations. At rest there is no render loop. Once Linux takes the window the page releases images, nodes, observers and animations.
+
+## Photograph a system
+
+Use an ordinary account on a disposable test machine. Record a real session. Close notifications and remove any private paths, accounts or documents from the scene before capture. Keep the same window geometry at both densities and in both themes.
+
+1. Put the separate wallpaper, icons, dock, clock and windows in `scene/photos/`. Use lossless WebP and name each file `SYSTEM-THEME-DENSITYx-PART.webp`. A set-specific prefix such as `debian-terminal` can distinguish two recordings of the same system. `DENSITY` is 1 or 2.
+2. Add the logical bounds and a short description of each part to `scene/photos/parts.json`. Keep the wallpaper first. A terminal recording has a background and horizontal groups of lines. Window accessibility bounds can be saved as `PART.shapes.json` beside the photograph.
+3. Keep illustrated content registered with its photograph. The balcony artwork in `scene/garden.svg` belongs inside the Firefox content area. The relief uses the visible crop.
+4. Run `python3 design/scene/prepare.py design/scene/photos design/shots/relief` from the repository root. This preparation uses Pillow with WebP support, NumPy and SciPy. The site build uses the committed result. Commit the source photographs, metadata and generated files together.
+5. Compare both themes at 100%, then replay an arrival and the final handoff. Inspect narrow screens, fractional device scaling, a missing plate, resize during motion and reduced motion.
+
+## Verify
 
 ```sh
-design/demo/build.sh OUT              # the page to click through
-node --test design/test/*.test.ts     # colours, contrast
-CHROME=... node design/test/budget.ts # size, layout, widths, in a browser
+sh design/demo/build.sh /tmp/bunix-design
+node --test design/test/*.test.ts app/test/unit/{look,relief}.test.ts
+node design/test/budget.ts --shots /tmp/bunix-layout
+PICTURES=/tmp/bunix-install node app/test/relief.ts
 ```
+
+The demo uses the setup pages with an example release. The installation test uses the built product, a real kernel and the selected image. Set `CHROME`, `NODE_PATH_DIR`, `TEST_WORK`, `WORK` and `OUT` as for `app/test/setup.ts`. `RELIEF_QUOTA` can set a test profile's quota in bytes. `TERMINAL_PHOTOS` also records a Debian shell at both densities for new source pictures.
+
+The browser budget covers 13 views at eight widths in light and dark. The limits are 20 KB of compressed scene code, 45 KB of inline relief, 400 KB of pictures for one choice at 1× and 1.2 MB at 2×. At 150 ms latency and 20 Mbit/s the colour must appear within 900 ms of first contentful paint. Layout shift must stay at or below 0.02.
+
+## Other design files
+
+`css/tokens.css` and `tokens.json` contain the shared colours. The page styles live in `css/`. `src/logos.ts` and `src/samples.ts` provide the system logos and chooser photographs. `mark/` contains the project mark and signs. `fonts/` contains the two page fonts and their licence.

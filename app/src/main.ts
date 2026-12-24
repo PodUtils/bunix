@@ -74,8 +74,7 @@ export class App {
 	screen: Screen | null = null;
 	readonly steps = new Steps(); readonly typed = typedOf(this);
 	readonly status = new Status(); readonly look = new Look(this.base); readonly programs = new Programs(this); readonly upgrade = new Upgrade(this);
-	readonly menu = new Menu(this);
-	readonly desktop = new DesktopSlot(this);
+	readonly menu = new Menu(this); readonly desktop = new DesktopSlot(this);
 	readonly setup = new Setup(this);
 	/** The release of the machine that setup makes. */
 	release: Release | null = null;

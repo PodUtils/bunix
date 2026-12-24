@@ -9,17 +9,20 @@
 //   ?only=debian        a release with one system
 //   ?p=0.42             the installation stands still here; 1 is its end
 
+import { Look } from "../../app/src/look.ts";
 import type { Release } from "../../app/src/release.ts";
 import { scene, type Life } from "../../app/src/scene.ts";
 import { PAGES, type Page } from "../../app/src/setup/frame.ts";
 import { Progress } from "../../app/src/setup/progress.ts";
 import type { Recipe } from "../../app/src/setup/recipe.ts";
 import { Wizard } from "../../app/src/setup/wizard.ts";
-import { dialog, el, show, type View } from "../../app/src/ui.ts";
+import { dialog, el, onView, show, type View } from "../../app/src/ui.ts";
 import { logo } from "../src/samples.ts";
 import { isDark } from "../src/theme.ts";
 import { pc, release, showTerminal } from "./made-up.ts";
 
+const appearance = new Look(new URL("./", import.meta.url).href);
+onView(v => appearance.view(v));
 const q = new URLSearchParams(location.search), root = document.documentElement;
 if (q.has("theme")) root.dataset.theme = q.get("theme")!;
 if (q.has("motion")) root.dataset.motion = q.get("motion")!;
@@ -41,7 +44,10 @@ function look(): void {
 	el("s-net").textContent = "Internet: on";
 	showTerminal(el("term"), machine);
 }
-function openLinux(): void {
+async function openLinux(): Promise<void> {
+	const from = document.body.dataset.view;
+	await appearance.cover();
+	if (document.body.dataset.view !== from) return;
 	tell("awake");
 	look();
 	show("machine");
@@ -86,10 +92,13 @@ const STEPS = [["loading", .62], ["starting", .74], ["settings", .8], ["features
 function install(r: Release, recipe: Recipe, quick: boolean, stopAt: number | null): void {
 	const p = new Progress(el("setup"), r, { recipe, quick }, () => location.assign(location.pathname)), all = 2.78e8;
 	machine = { system: recipe.system, features: recipe.features, name: recipe.settings.title.trim() || names[recipe.system] };
+	scene.tell({ system: recipe.system, features: recipe.features, done: [], share: { image: all }, parts: {}, part: 0, life: "making" });
 	p.show();
 	const at = (part: number) => {
 		const i = Math.max(0, STEPS.findIndex(([, end]) => part < end)), [step] = STEPS[part >= 1 ? 5 : i]!;
 		p.state(step);
+		const n = Math.floor(Math.max(0, Math.min(1, (part - .8) / .12)) * recipe.features.length);
+		scene.tell({ parts: { image: Math.min(1, part / .62) }, done: recipe.features.slice(0, n) });
 		if (step === "loading") p.bytes(all * part / .62, all, 3.1e6 * (1 + .25 * Math.sin(part * 60)));
 		if (step === "features") p.feature("browser", 1, 1);
 		p.total(part, 320 * (1 - part));
@@ -137,6 +146,10 @@ else if (view === "problem") {
 	el("problem-list").innerHTML = "<p>This browser is too old. Linux needs Chrome, Edge or Brave of 2025 or later.</p><ol><li>Open the settings of the browser and look for an update.</li><li>Start the browser again, and open this page.</li></ol>";
 	el("problem-log").textContent = "Chrome 121.0, no JSPI";
 	show("problem");
+} else if (view === "off" || view === "other") {
+	tell("off");
+	show(view);
 } else setup((PAGES as readonly string[]).includes(view) ? view as Page : "welcome");
 
 Object.assign(globalThis, { ready: true });
+export { scene, show };

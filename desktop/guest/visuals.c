@@ -20,10 +20,11 @@ static uint32_t pair(const uint8_t *v, uint32_t n, uint32_t tag, uint32_t other)
 }
 
 /* As GTK looks first: double buffer, alpha only for the visual with 32 bits, and nothing else. */
-static int fits(const uint8_t *v, uint32_t n, int alpha)
+static int fits(struct x11 *x, const uint8_t *v, uint32_t n, int alpha)
 {
 #define V(i) g32(v + 4 * (i))
-	return V(CLASS) == 4 /* TrueColor */ && V(RGBA) && V(RED) == 8 && V(GREEN) == 8 && V(BLUE) == 8 && V(BITS) == (alpha ? 32 : 24) &&
+	/* GLX gives formats with alpha to visuals of depth 24 too. */
+	return x11_depth(x, V(ID)) == (alpha ? 32 : 24) && V(CLASS) == 4 /* TrueColor */ && V(RGBA) && V(RED) == 8 && V(GREEN) == 8 && V(BLUE) == 8 && V(BITS) == (alpha ? 32 : 24) &&
 	       !V(ALPHA) == !alpha && V(TWICE) && !V(STEREO) && !V(DEPTH) && !V(STENCIL) &&
 	       !pair(v, n, 100000 /* GLX_SAMPLE_BUFFERS */, 0) && pair(v, n, 0x20 /* GLX_VISUAL_CAVEAT_EXT */, 0x8000 /* GLX_NONE_EXT */) == 0x8000;
 #undef V
@@ -43,7 +44,7 @@ void visuals_tell(struct x11 *x)
 		for (uint32_t i = 0; i < count; i++) {
 			const uint8_t *v = a + 32 + 4 * (size_t)n * i;
 			for (int alpha = 0; alpha < 2; alpha++)
-				if (!g32(found + 4 * alpha) && fits(v, n, alpha)) memcpy(found + 4 * alpha, v, 4);
+				if (!g32(found + 4 * alpha) && fits(x, v, n, alpha)) memcpy(found + 4 * alpha, v, 4);
 		}
 	free(a);
 	if (!g32(found)) return;

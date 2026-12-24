@@ -191,6 +191,18 @@ print(x.XGetSelectionOwner(x.XOpenDisplay(None), 1))'`)).trim();
 		assert.equal((await maps("Xorg")).trim(), "0", "X announces GLX without the renderer");
 		await freshEditor();
 		assert.equal((await maps("l3afpad")).trim(), "0", "the editor does not load it to look for its visuals");
+		// What the agent told GTK is what GTK finds by itself.
+		const visuals = () => user(`python3 -c '
+import gi
+gi.require_version("Gtk", "3.0")
+gi.require_version("GdkX11", "3.0")
+from gi.repository import Gdk, GdkX11
+s = Gdk.Screen.get_default()
+print([(v.get_depth(), v.get_red_pixel_details()[0], v.get_visual_type().value_nick) for v in (s.get_system_visual(), s.get_rgba_visual())])' 2>/dev/null`);
+		const told = await visuals();
+		assert.match(told, /^\[\(24, .*\), \(32, /);
+		await user("python3 -c 'import ctypes; x = ctypes.CDLL(\"libX11.so.6\"); x.XOpenDisplay.restype = ctypes.c_void_p; x.XDefaultRootWindow.restype = x.XInternAtom.restype = ctypes.c_ulong; D = ctypes.c_void_p(x.XOpenDisplay(None)); x.XDeleteProperty(D, ctypes.c_ulong(x.XDefaultRootWindow(D)), ctypes.c_ulong(x.XInternAtom(D, b\"GDK_VISUALS\", 0))); x.XSync(D, 0)'");
+		assert.equal(await visuals(), told);
 		await program("gl.py");
 		await d.sh(`${SCRIPT} run -- sh -c 'exec python3 /tmp/gl.py >/tmp/gl 2>&1'`);
 		try {

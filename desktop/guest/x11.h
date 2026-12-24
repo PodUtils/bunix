@@ -13,6 +13,9 @@ struct x11 {
 	uint32_t root, id_base, id_mask, next_id;
 	uint16_t seq;
 	uint8_t xfixes_event, randr_event;
+	/* The first screen as the server described it at the start. */
+	uint8_t *screen;
+	size_t screen_len;
 	/* Bytes of the server that no one has read yet. */
 	uint8_t *buf;
 	size_t len, cap;
@@ -32,6 +35,8 @@ void x11_send2(struct x11 *x, void *req, size_t n, const void *data, size_t len)
  * more). Events that come first stay for x11_event. Returns its size, or 0
  * for an error. */
 size_t x11_reply(struct x11 *x, uint8_t **reply);
+/* The depth of a visual of that screen, or 0. */
+int x11_depth(struct x11 *x, uint32_t visual);
 uint32_t x11_atom(struct x11 *x, const char *name);
 /* The first event of an extension, or 0. */
 uint8_t x11_extension(struct x11 *x, const char *name, uint8_t *major);

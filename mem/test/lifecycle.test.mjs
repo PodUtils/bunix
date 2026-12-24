@@ -439,6 +439,28 @@ test("offline readiness waits for the names of the image files to survive a powe
 	} finally { next.close(); }
 });
 
+test("background loading repairs a chunk lost during the final directory sync", async t => {
+	const d = new Directory(), entered = Promise.withResolvers(), resume = Promise.withResolvers();
+	d.syncNames = async () => { entered.resolve(); await resume.promise; };
+	let requests = 0;
+	const im = await image(d, id("release", 1), {
+		read: async () => { requests++; return body(Uint8Array.of(37)); },
+	});
+	const stop = new AbortController();
+	const { fetchRest } = await import("../src/prefetch.ts");
+	const rest = fetchRest(im, () => true, stop.signal, () => false, 0);
+	t.after(async () => { resume.resolve(); stop.abort(); im.close(); await rest; });
+	await entered.promise;
+	im.ram.shrink();
+	d.files.get("chunks").live[0] ^= 1;
+	assert.equal(im.store.load(0), false);
+	resume.resolve();
+	assert.equal(await Promise.race([rest, delay(4000).then(() => "still incomplete")]), true);
+	assert.equal(requests, 2);
+	assert.ok(im.store.load(0));
+	assert.equal(im.codec.raw[0], 37);
+});
+
 test("I: close rejects calls and unexpected exit rejects readiness", async () => {
   const first = await machine();
   const call = first.m.ask("pending").then(() => "reply", () => "error");

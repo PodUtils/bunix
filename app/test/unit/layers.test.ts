@@ -219,3 +219,21 @@ test("a tried selection keeps every feature when its dependency is listed last",
 		assert.deepEqual(Object.keys(published).sort(), ["desktop", "office"]);
 	}
 });
+
+test("a selection of the producer with a part that nobody can choose is refused", async () => {
+	const { selectionInputs } = await import("../../systems.ts"), { mkdtempSync, mkdirSync, rmSync, writeFileSync } = await import("node:fs"), { tmpdir } = await import("node:os"), { join } = await import("node:path");
+	const root = mkdtempSync(join(tmpdir(), "layers-")), image = digest(4), f = (parts?: string[]) => ({ group: "daily", needs: [], packages: [], ...(parts ? { parts } : {}) });
+	const pkg = { id: "test", root: { sha256: image, size: 1, id: "test" }, features: { desktop: f(), browser: f(["firefox"]) } } as unknown as Parameters<typeof selectionInputs>[0];
+	const read = (features: string[]) => {
+		writeFileSync(join(root, "test", "a.json"), JSON.stringify({ schema: "podos-selection-1", system: "test", base: image, features, layers: [{ name: "desktop", sha256: digest(5) }] }));
+		return selectionInputs(pkg, root).map((x) => x.selection.features);
+	};
+	try {
+		mkdirSync(join(root, "test"));
+		assert.deepEqual(read(["desktop"]), [["desktop"]]);
+		assert.deepEqual(read(["desktop", "firefox"]), [["browser", "desktop"]]);
+		assert.throws(() => read(["desktop", "office"]), /no feature of test has office/);
+	} finally {
+		rmSync(root, { recursive: true });
+	}
+});

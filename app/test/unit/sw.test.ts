@@ -441,9 +441,10 @@ test("activation leaves shell caches of other registrations on this origin alone
 });
 
 test("the page is kept only when its files are in the cache of its service worker", async () => {
-	const w = await worker(), page = new URL(ORIGIN), shell = (globalThis as unknown as { SHELL: string[] }).SHELL, kept = () => shellKept(BUILD, page);
+	const w = await worker(), page = new URL(ORIGIN), kept = () => shellKept(BUILD, page);
 	Object.assign(w.caches, { has: async (n: string) => (await w.caches.keys()).includes(n) });
-	let active: object | null = {};
+	const responder = { postMessage(data: string, ports: MessagePort[]) { w.on.get("message")!({ data, ports }); } };
+	let active: object | null = responder;
 	Object.defineProperty(globalThis, "navigator", { configurable: true, value: { serviceWorker: { getRegistration: async () => ({ active, scope: page.href }) } } });
 	assert.equal(await kept(), false);
 	assert.deepEqual(await w.caches.keys(), [], "the question makes no cache");
@@ -460,7 +461,7 @@ test("the page is kept only when its files are in the cache of its service worke
 	assert.equal(await kept(), true);
 	active = null;
 	assert.equal(await kept(), false);
-	active = {};
+	active = responder;
 	await (await w.caches.open(await w.current())).delete({ url: page.href } as Request);
 	assert.equal(await kept(), false, "the worker is active, but the page is gone");
 });

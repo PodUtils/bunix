@@ -17,17 +17,17 @@ interface Event2 extends Event {
 const sw = globalThis as unknown as {
 	addEventListener(t: string, f: (e: Event2) => void): void;
 	registration: ServiceWorkerRegistration;
-	clients: { matchAll(options: { type: "window"; includeUncontrolled: boolean }): Promise<(Peer & { url: string })[]> };
+	clients: { matchAll(options: { type: "window"; includeUncontrolled: boolean }): Promise<(Peer & { id: string; url: string })[]> };
 	skipWaiting(): Promise<void>;
 };
 
 const url = (path: string) => new URL(path, sw.registration.scope).href;
 // Registrations on the same origin share Cache Storage.
 const PREFIX = `bunix-site:${encodeURIComponent(sw.registration.scope)}:`, NAME = PREFIX + BUILD;
-/** The version of 24 December (build 7035c94f249f) names its cache so, and its page asks with "take-over". It has only the root of a site. This goes away with the version after the next one. */
+// Only the root registration served the previous public shell.
 const BEFORE = new URL(sw.registration.scope).pathname === "/" ? "bunix-shell-" : null;
 const files = new Map(Object.entries(SHELL).map(([path, digest]) => [url(path), digest]));
-const stamp = url("installed-at"), root = url("./"), site = url("site.json");
+const digests = url("shell-digests"), stamp = url("installed-at"), root = url("./"), site = url("site.json");
 async function put(u: string, copy: Response): Promise<void> {
 	try { await (await caches.open(NAME)).put(u, copy); } catch {}
 }
@@ -129,7 +129,7 @@ function published(value: object): boolean {
 }
 
 /** Check a shell file both at install and when recovering a missing entry. */
-async function load(u: string, signal?: AbortSignal): Promise<Response> {
+async function load(u: string, signal?: AbortSignal, digest = files.get(u)): Promise<Response> {
 	const r = await fetch(u, { cache: "no-cache", signal }), type = r.headers.get("content-type") ?? "";
 	const mime = type.split(";", 1)[0]!.trim().toLowerCase();
 	if (r.status !== 200 || r.redirected || KIND.some(([name, is]) => name.test(u) && !is.test(mime))) throw new Error(`${u}: HTTP ${r.status} ${type}`);
@@ -145,7 +145,7 @@ async function load(u: string, signal?: AbortSignal): Promise<Response> {
 		if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error(`${u} has no settings`);
 		if (u === url("releases.json") && !published(value)) throw new Error("invalid list of published releases");
 	}
-	const want = files.get(u) ?? /\/c\/([0-9a-f]{64})\/release\.json$/.exec(u)?.[1];
+	const want = digest ?? /\/c\/([0-9a-f]{64})\/release\.json$/.exec(u)?.[1];
 	if (want && await hashOf(await r.clone().arrayBuffer()) !== want) throw new Error(`${u} has wrong bytes`);
 	return isolated(r);
 }
@@ -153,11 +153,13 @@ async function load(u: string, signal?: AbortSignal): Promise<Response> {
 async function install(repairDeadline?: AbortSignal): Promise<void> {
 	const c = await caches.open(NAME), keys = new Set((await c.keys()).map((r) => r.url));
 	const missing = [...files.keys()].filter((u) => !keys.has(u));
-	if (!missing.length) return;
+	if (!missing.length && keys.has(digests)) return;
 	const stop = new AbortController();
 	try {
 		const signal = repairDeadline ? AbortSignal.any([repairDeadline, stop.signal]) : stop.signal;
 		await Promise.all(missing.map(async (u) => c.put(u, await load(u, signal))));
+		// A later worker needs the digest even if the browser loses the script.
+		if (!keys.has(digests)) await c.put(digests, new Response(JSON.stringify(SHELL)));
 	} catch (e) {
 		stop.abort();
 		// A second navigation can finish a repair while the first one waits.
@@ -201,17 +203,46 @@ async function dropOld(): Promise<void> {
 	await (await caches.open(NAME)).put(stamp, new Response(String(order)));
 	const extra = [...old.slice(2).map(([k]) => k), ...BEFORE ? (await caches.keys()).filter((k) => k.startsWith(BEFORE)) : []];
 	if (!extra.length) return;
-	const windows = await sw.clients.matchAll({ type: "window", includeUncontrolled: true });
-	const builds = await Promise.all(windows.filter((w) => w.url.startsWith(root)).map((w) => ask(w, "shell-build", 500)));
-	// A page can be loading or frozen. Keep its files until it can answer.
-	if (builds.some((b) => typeof b !== "string" || !/^[0-9a-f]{12}$/.test(b))) return;
-	for (const k of extra) if (!builds.includes(k.slice(-12))) await caches.delete(k);
+	const windows = (await sw.clients.matchAll({ type: "window", includeUncontrolled: true })).filter((w) => w.url.startsWith(root));
+	const key = url("open-pages"), last = old[0] && await caches.match(key, { cacheName: old[0][0] });
+	const snapshot = await last?.json().catch(() => null);
+	const previous = new Map<string, string[]>(snapshot?.format === 1 ? snapshot.pages : []);
+	const all = [...new Set([BUILD, ...old.map(([k]) => k.slice(PREFIX.length)), ...extra.map((k) => k.slice(-12))])];
+	const keep = new Set<string>();
+	const pages = await Promise.all(windows.map(async (w) => {
+		const build = await ask(w, "shell-build", 500);
+		// A document keeps its client ID until navigation. A frozen page can
+		// use any build it could have opened when we first saw that ID.
+		const possible = typeof build === "string" && /^[0-9a-f]{12}$/.test(build) ? [build] : previous.get(w.id) ?? all;
+		for (const name of possible) keep.add(name);
+		return [w.id, possible] as const;
+	}));
+	await (await caches.open(NAME)).put(key, new Response(JSON.stringify({ format: 1, pages: pages.filter(([id]) => id) })));
+	for (const k of extra) if (!keep.has(k.slice(-12))) await caches.delete(k);
 }
 
 /** A versioned URL can name an earlier build kept by this registration. */
-async function ofOldPage(r: Request, u: string, build: string): Promise<Response> {
-	const of = (cacheName: string) => caches.match(u, { cacheName }).catch(() => undefined), hit = await of(PREFIX + build) ?? (BEFORE ? await of(BEFORE + build) : undefined);
-	return hit ?? isolated(await fetch(r));
+async function ofOldPage(e: Event2, u: string, build: string): Promise<Response> {
+	const name = PREFIX + build, hit = await caches.match(u, { cacheName: name }).catch(() => undefined);
+	if (hit) return hit;
+	const index = await caches.match(digests, { cacheName: name });
+	const want: unknown = (await index?.json())?.[u.slice(root.length)];
+	if (!isDigest(want)) {
+		const previous = BEFORE && await caches.match(u, { cacheName: BEFORE + build }).catch(() => undefined);
+		return previous || new Response(null, { status: 404 });
+	}
+	const cache = await caches.open(name), r = await load(u, undefined, want);
+	e.waitUntil(cache.put(u, r.clone()).catch(() => {}));
+	return r;
+}
+
+/** Several shells can contain the same release. Its URL includes its digest. */
+async function keptRelease(u: string): Promise<Response | undefined> {
+	for (const name of await caches.keys()) {
+		if (name === NAME || !name.startsWith(PREFIX)) continue;
+		const hit = await caches.match(u, { cacheName: name });
+		if (hit) return hit;
+	}
 }
 
 const cached = (u: string) => caches.match(u, { cacheName: NAME }).catch(() => undefined);
@@ -221,8 +252,10 @@ async function answer(e: Event2, u: string): Promise<Response> {
 	if (refresh) return refresh.read(e, u);
 	const hit = await cached(u);
 	if (hit) return hit;
-	const r = await load(u);
-	e.waitUntil(put(u, r.clone()));
+	const release = /^c\/[0-9a-f]{64}\/release\.json$/.test(u.slice(root.length));
+	const kept = release && await keptRelease(u).catch(() => undefined);
+	const r = kept || await load(u);
+	if (files.has(u)) e.waitUntil(put(u, r.clone()));
 	return r;
 }
 
@@ -230,41 +263,53 @@ sw.addEventListener("install", (e) => e.waitUntil(install()));
 // Keep earlier versioned scripts for pages that stay open across activation.
 sw.addEventListener("activate", (e) => e.waitUntil(dropOld().catch(() => {})));
 
-/** Replace the active build now, if that takes nothing from anybody: no tab has a machine or waits for one, the host has this build, and all its files are here. */
-async function takeOver(): Promise<boolean> {
+/** Check machine locks after the host and the installed files. */
+async function takeOver(port?: MessagePort): Promise<void> {
+	let activation: Promise<void> | undefined;
 	try {
-		// The host can roll back after this worker finished installing.
 		const deadline = AbortSignal.timeout(2500);
 		await load(site, deadline);
-		// Storage can lose a file while a finished install waits for a navigation.
 		await install(deadline);
 		const { held, pending } = await navigator.locks.query();
-		if (!held || [...held, ...pending ?? []].some((lock) => lock.name?.startsWith("bunix-machine-"))) return false;
+		if (!held || [...held, ...pending ?? []].some((lock) => lock.name?.startsWith("bunix-machine-"))) return;
 		deadline.throwIfAborted();
-		await sw.skipWaiting();
-		return true;
+		activation = sw.skipWaiting();
 	} catch {
 		// The installed build remains usable offline.
-		return false;
+	} finally {
+		// Activation can wait for the old worker to answer this navigation.
+		port?.postMessage(!!activation);
+		port?.close();
 	}
+	await activation;
 }
 
-// A navigation handled by the active worker requests this change, or a page of the version before.
 sw.addEventListener("message", (e) => {
 	const { data, source, ports } = e as unknown as MessageEvent;
-	if (BEFORE && data === "take-over") return e.waitUntil(takeOver());
-	if (data !== "check-navigation" || !source || source !== sw.registration.active || !ports[0]) return;
-	const port = ports[0];
-	e.waitUntil(takeOver().then((changed) => {
-		port.postMessage(changed);
-		port.close();
-	}));
+	if (data === "shell-build" && ports[0]) {
+		ports[0].postMessage(BUILD);
+		ports[0].close();
+	} else if (BEFORE && data === "take-over") {
+		e.waitUntil(takeOver());
+	} else if (data === "check-navigation" && source && source === sw.registration.active && ports[0]) {
+		e.waitUntil(takeOver(ports[0]));
+	}
 });
 
 async function navigate(e: Event2): Promise<Response> {
 	const waiting = sw.registration.waiting;
-	if (waiting && await ask(waiting, "check-navigation", 3500) === true) {
-		return Response.redirect(e.request.url, 307);
+	if (waiting) {
+		const [build, changing] = await Promise.all([
+			ask(waiting, "shell-build", 3500), ask(waiting, "check-navigation", 3500),
+		]);
+		if (changing === true) {
+			if (typeof build === "string" && /^[0-9a-f]{12}$/.test(build)) {
+				const page = await caches.match(root, { cacheName: PREFIX + build }).catch(() => undefined);
+				if (page) return page;
+			}
+			// Storage can disappear after the waiting worker checks it.
+			return Response.redirect(e.request.url, 307);
+		}
 	}
 	return answer(e, root);
 }
@@ -291,8 +336,8 @@ sw.addEventListener("fetch", (e) => {
 	const path = u.href.slice(sw.registration.scope.length);
 	if (PART.test(path) && (path.endsWith(".js") || scriptRequest(r))) return e.respondWith(runtime(r, u.href));
 	const old = PAGE.exec(path);
-	if (old && !files.has(u.href)) return e.respondWith(ofOldPage(r, u.href, old[1]!));
+	if (old && !files.has(u.href)) return e.respondWith(ofOldPage(e, u.href, old[1]!));
 	if (r.mode === "navigate") {
 		if (u.href === root || u.href === url("index.html")) e.respondWith(navigate(e));
-	} else if (files.has(u.href)) e.respondWith(answer(e, u.href));
+	} else if (files.has(u.href) || PART.test(path) && path.endsWith("/release.json")) e.respondWith(answer(e, u.href));
 });

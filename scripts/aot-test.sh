@@ -9,7 +9,7 @@
 #            of podos (aot/test/inputs.env) and harness.patch, into
 #            .work/aot-cache
 #   quick    the programs for faults of the past, the decoder against LLVM,
-#            40 random programs, two programs with a stop at each point
+#            private and shared memory, 40 random programs, two stop sweeps
 #   night    the random programs FIRST to LAST, and the seeds AOT_POINTS
 #
 # Needs Linux on x86-64, Node 24, Python 3, git and curl. It writes only below
@@ -145,7 +145,7 @@ import sys
 import tarfile
 
 archive, dest = sys.argv[1], pathlib.Path(sys.argv[2])
-wanted = {"bin/" + s for s in ("clang", "llc", "opt", "llvm-link", "wasm-ld", "llvm-mc")}
+wanted = {"bin/" + s for s in ("clang", "llc", "opt", "llvm-link", "wasm-ld", "llvm-mc", "llvm-objdump")}
 headers = "lib/clang/22/include/"
 done = set()
 first = True
@@ -248,7 +248,7 @@ build_inputs() {
 
 setup() {
 	if [ -z "${AOT_HARNESS:-}" ] && [ ! -d "$cache" ]; then build_inputs; fi
-	for tool in clang llc opt llvm-link wasm-ld llvm-mc; do
+	for tool in clang llc opt llvm-link wasm-ld llvm-mc llvm-objdump; do
 		"$LLVM/$tool" --version >/dev/null
 	done
 	[ -s "$LLVM/../lib/clang/22/include/stddef.h" ] || die "missing clang headers"
@@ -332,6 +332,7 @@ while [ "$#" -gt 0 ]; do
 		python3 "$tests/verification.py"
 		node "$tests/node-packs.mjs"
 		python3 "$tests/bitmask.py"
+		python3 "$tests/smp.py"
 		cases
 		data=$run/decode
 		mkdir "$data"

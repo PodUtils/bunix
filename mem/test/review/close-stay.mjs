@@ -39,7 +39,7 @@ test("a staying page automatically releases queued orders once", { timeout: 1000
 		},
 		terminate() {},
 	};
-	globalThis.postMessage = msg => { original(msg); queueMicrotask(() => port.onmessage({ data: msg })); };
+	globalThis.postMessage = msg => { original(msg); queueMicrotask(() => port.onmessage?.({ data: msg })); };
 	const m = await Machine.open({ module: new WebAssembly.Module(Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0)),
 		codec: new ArrayBuffer(0), dir: "test", kernelId: "test", abi: "test", boot: { memoryMiB: 1 }, agent: { file: "guest", args: [] },
 		policy: false, everyMs: 60000, view: { hidden: false, onChange: () => () => {} }, makeWorker: () => port });

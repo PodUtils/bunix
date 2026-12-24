@@ -30,3 +30,9 @@ set5 and the product Chromium launcher. The TCP test received 771 ordered
 lines across five compactions. The scheduled keep, key during release,
 and suspend to another tab passed. All nine stress rounds passed. The last
 sample recorded 14 fork rounds and 171 files. Both commands exited 0.
+
+On hosted Linux at `c386bb12`, the joined TCP test received 1,781
+ordered lines on the connection across five compactions. The scheduled
+keep, key during release, and suspend to another tab passed. All nine
+stress rounds passed. The final sample had 12 fork rounds and 125 files.
+Both commands exited 0 with set5 and the product Chromium launcher.

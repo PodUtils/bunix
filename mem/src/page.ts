@@ -67,7 +67,7 @@ async function follow(m: Machine): Promise<void> {
 			keep: () => m.freeze().then(async (r) => (await m.resume(), r)),
 		};
 		await act[step]()
-			.then((r) => plan.wrote(r?.bytes ?? 0), (e: Error) => (plan.wrote(null), w.events.push(["plan", Math.round(performance.now()), `${step}: ${e.message}`])));
+			.then((r) => plan.wrote(r?.bytes ?? 0, step), (e: Error) => (plan.wrote(null), w.events.push(["plan", Math.round(performance.now()), `${step}: ${e.message}`])));
 	}
 }
 w.start = async (o = {}) => {

@@ -99,6 +99,8 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 	let ending = false;
 	/** The guest stood not still before that. */
 	let forEnd = false;
+	/** The page goes on, but its save still runs. `late`: input came after that, so the save does not have it. */
+	let staying = false, late = false;
 	/** Identity of the current close or cancellation. */
 	let endWanted = {};
 	/** The check of the file and the end of the guest, when a release is on its way. */
@@ -209,6 +211,7 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 				return void boot(m);
 			case "write":
 				vm?.use();
+				late ||= staying;
 				return vm?.kernel.write(m.data);
 			case "use":
 				used = true;
@@ -232,6 +235,8 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 					if (releasing) return await releasing.then(() => end(SAVED), () => end(FAILED));
 					await Promise.all(changing);
 					if (mine !== endWanted) return end(FAILED);
+					if (late && forEnd && vm.frozen) vm.thaw();
+					late = false;
 					// The guest came back a moment ago, and nobody has used it. Its changes go on waiting, so the save that it came from stays good
 					// whatever happens to the new one: a page that ends in the middle of this loses only what programs did by themselves since then.
 					const old = !vm.frozen && vm.untouched;
@@ -263,8 +268,14 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 			// Only the stop for the end of the page: sleep and a hand-over have their own.
 			case "go-on": {
 				const mine = endWanted = {};
-				ending = false;
+				ending = false; staying = true;
+				// The save of this close can wait for a program that waits for the disk. So the changes stop waiting now, and not after the save.
+				if (vm && !vm.frozen) {
+					vm.ending = false;
+					if (going) vm.use();
+				}
 				return void saving.then(() => {
+					staying = false;
 					// The page ends again, and the guest stands still for that.
 					if (mine !== endWanted) return;
 					ending = false;

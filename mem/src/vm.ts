@@ -318,7 +318,7 @@ export class Vm {
 	/** Save the guest and hold it still. No disk changes until thaw(). */
 	async freeze(signal?: AbortSignal, o: FreezeOptions = {}): Promise<FreezeReport> {
 		if (this.frozen || this.#freezing) throw new CodedError("state", "the machine is frozen");
-		if (!o.held) this.use();
+		if (!o.held) this.use(); else if (this.#data?.hold?.waits) throw new CodedError("device-busy", "a change of the disk waits");
 		if (o.park && !o.noJobs) await this.#mayPark();
 		if (this.frozen || this.#freezing) throw new CodedError("state", "the machine is frozen");
 		this.#freezing = true;
@@ -389,7 +389,7 @@ export class Vm {
 				// A program that did not park held the guest for 2 s, so that is tried only once more. A worker of the kernel is
 				// ready some moments later.
 				const { code, detail } = faultOf(e), worker = code === "task-busy" && /\bkworker\//.test(detail);
-				const most = worker ? 4 : { "task-busy": 2, "device-busy": 5 }[code as string] ?? 1;
+				const most = o.held && this.#data?.hold?.waits ? 1 : worker ? 4 : { "task-busy": 2, "device-busy": 5 }[code as string] ?? 1;
 				if (tries < most && !signal?.aborted) {
 					await new Promise((r) => setTimeout(r, o.quick ? 20 : worker ? 200 : 50 * tries));
 					continue;
@@ -399,7 +399,7 @@ export class Vm {
 		}
 	}
 
-	#freezeOnce(t0: number, tries: number, signal: AbortSignal | undefined, { keepCaches = false, page, quick }: FreezeOptions): Promise<FreezeReport> {
+	#freezeOnce(t0: number, tries: number, signal: AbortSignal | undefined, { held = false, keepCaches = held, page, quick }: FreezeOptions): Promise<FreezeReport> {
 		return new Promise((resolve, reject) => {
 			let report: FreezeReport;
 			this.kernel.snapshot({

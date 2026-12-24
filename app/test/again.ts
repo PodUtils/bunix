@@ -103,6 +103,8 @@ for (const way of ways) {
 			await t.type(`X=${i * 7}; echo $X >f${i}; echo ok${i}`);
 			await t.waitText(new RegExp(`\\nok${i}\\n`));
 			const n = values.job ? Number(await t.must("cat /run/count")) : 0, parked = await wait(t, quiet * 1000);
+			// The end comes in the middle of something, so this visit can lose its memory. The reason is of interest.
+			if (quiet && parked === null) console.log(`${way} ${i}: not still after ${quiet} s: ${await t.p.evaluate("JSON.stringify([bunix.session.machine.state, bunix.session.machine.stats, bunix.log.slice(-7)])")}`);
 			if (way === "reload") await t.p.reload();
 			else if (way === "tab") {
 				// The browser itself stays.

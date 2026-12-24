@@ -17,6 +17,7 @@ import type { Codec } from "./codec.ts";
 import { CLUSTER, MAX_SLOTS, UNIT_BITS } from "./format.ts";
 import { IO_BUF, type Store } from "./log.ts";
 import { newRefs } from "./map.ts";
+import { MAX_MAPS, RetainedMap } from "./retained.ts";
 import { VERSION } from "./slots.ts";
 
 const HEAD = 4096, CHUNK_HEAD = 16;
@@ -40,6 +41,7 @@ export interface CkptHead {
 	coldAt: number;
 	slots: number;
 	refs: number;
+	retained: { gen: number; refs: number }[];
 	chunks: number;
 	chain: number;
 	/** Length of the file content. */
@@ -128,13 +130,22 @@ export function writeCkpt(s: Store, f: SyncFile, id: number): number {
 			dv.setUint16(p + 10, r.mask, true);
 		}
 	}
+	// Each retained map follows the live references. The header gives its length.
+	if (s.retained.size > MAX_MAPS) throw new Error("too many retained disk points");
+	for (const { words } of s.retained.values()) {
+		for (let i = 0; i < words.length; i += 3) {
+			const q = w.next(REF_BYTES);
+			for (let j = 0; j < 3; j++) dv.setUint32(q + 4 * j, words[i + j]!, true);
+		}
+	}
 	w.chunk();
 	w.drain();
 	const p = s.io;
 	c.u8.fill(0, p, p + HEAD);
 	const words = [
 		0, MAGIC, VERSION, 0, 0, id, parseInt(s.super.uid.slice(8, 16), 16), s.epoch, s.seq >>> 0, Math.floor(s.seq / 0x100000000),
-		s.log.seg, s.log.pos, s.cold.seg, s.cold.pos, slots, map.refs, w.chunks, w.chain, w.at, s.line, 1,
+		s.log.seg, s.log.pos, s.cold.seg, s.cold.pos, slots, map.refs, w.chunks, w.chain, w.at, s.line, 1, s.retained.size,
+		...Array.from(s.retained, ([gen, map]) => [gen >>> 0, Math.floor(gen / 2 ** 32), map.words.length / 3]).flat(),
 	];
 	words.forEach((v, i) => dv.setUint32(p + 4 * i, v, true));
 	dv.setUint32(p, c.hash(p + 4, HEAD - 4, s.seed), true);
@@ -152,8 +163,12 @@ export function readCkptHead(c: Codec, io: number, f: SyncFile, seed: number, ui
 	if (readFully(f, c.u8.subarray(io, io + HEAD), 0) !== HEAD) return null;
 	if (w(1) !== MAGIC || w(6) !== parseInt(uid.slice(8, 16), 16)) return null;
 	if (w(0) !== c.hash(io + 4, HEAD - 4, seed)) return null;
+	if (w(21) > MAX_MAPS) return null;
+	const retained = Array.from({ length: w(21) }, (_, i) => ({
+		gen: w(22 + i * 3) + w(23 + i * 3) * 2 ** 32, refs: w(24 + i * 3),
+	}));
 	return {
-		version: w(2), refuse: w(3), id: w(5), epoch: w(7), seq: w(8) + w(9) * 0x100000000, headSeg: w(10) | 0, headAt: w(11), coldSeg: w(12) | 0, coldAt: w(13),
+		retained, version: w(2), refuse: w(3), id: w(5), epoch: w(7), seq: w(8) + w(9) * 0x100000000, headSeg: w(10) | 0, headAt: w(11), coldSeg: w(12) | 0, coldAt: w(13),
 		slots: w(14), refs: w(15), chunks: w(16), chain: w(17), bytes: w(18), line: w(19), names: w(20) === 1,
 	};
 }
@@ -174,7 +189,7 @@ export class CkptRefs {
 
 	*refs(): Generator<{ c: number; loc: number; len: number; mask: number }> {
 		const { c, out, inBuf } = this.s, bytes = this.#bytes, dv = new DataView(bytes.buffer);
-		let skip = this.#head.slots * SLOT_BYTES;
+		let skip = this.#head.slots * SLOT_BYTES, left = this.#head.refs;
 		for (let at = HEAD; at < bytes.length;) {
 			const n = dv.getUint32(at + 4, true), length = dv.getUint32(at + 8, true), body = at + CHUNK_HEAD;
 			let raw = bytes.subarray(body, body + length);
@@ -186,7 +201,7 @@ export class CkptRefs {
 			const v = new DataView(raw.buffer, raw.byteOffset, n);
 			let q = Math.min(skip, n);
 			skip -= q;
-			for (; q < n; q += REF_BYTES) yield { c: v.getUint32(q, true), loc: v.getUint32(q + 4, true), len: v.getUint16(q + 8, true), mask: v.getUint16(q + 10, true) };
+			for (; q < n && left > 0; q += REF_BYTES, left--) yield { c: v.getUint32(q, true), loc: v.getUint32(q + 4, true), len: v.getUint16(q + 8, true), mask: v.getUint16(q + 10, true) };
 			at = body + length;
 		}
 	}
@@ -200,6 +215,15 @@ export class CkptRefs {
 export function loadCkpt(s: Store, f: SyncFile, h: CkptHead): boolean {
 	const { c, segs, map, io, inBuf } = s, dv = c.dv, seed = (s.seed ^ h.id) >>> 0;
 	let at = HEAD, have = 0, pos = 0, chain = 0, slot = 0, refs = 0;
+	let total = h.refs;
+	for (const { gen, refs: count } of h.retained) {
+		if (!Number.isSafeInteger(gen) || s.retained.has(gen) || count > map.clusters * 16) return false;
+		total += count;
+		if (total * REF_BYTES + h.slots * SLOT_BYTES > h.chunks * CHUNK) return false;
+		s.retained.set(gen, new RetainedMap(count));
+	}
+	const maps = Array.from(s.retained.values());
+	let index = 0, endRefs = h.refs;
 	segs.count = Math.max(segs.count, h.slots);
 	segs.nextCkpt = h.id + 1;
 	for (let i = 0; i < h.chunks; i++) {
@@ -232,9 +256,14 @@ export function loadCkpt(s: Store, f: SyncFile, h: CkptHead): boolean {
 		}
 		for (; q < end; q += REF_BYTES, refs++) {
 			const k = dv.getUint32(q, true), loc = dv.getUint32(q + 4, true);
-			if (k >= map.clusters || loc >>> UNIT_BITS >= h.slots) return false;
-			map.set(k, dv.getUint16(q + 10, true), loc, dv.getUint16(q + 8, true));
+			if (q + REF_BYTES > end || k >= map.clusters || loc >>> UNIT_BITS >= h.slots || refs >= total) return false;
+			if (refs < h.refs) map.set(k, dv.getUint16(q + 10, true), loc, dv.getUint16(q + 8, true));
+			else {
+				while (refs >= endRefs) endRefs += h.retained[index++]!.refs;
+				if (!segs.state[loc >>> UNIT_BITS]) return false;
+				maps[index - 1]!.add(k, loc, dv.getUint32(q + 8, true));
+			}
 		}
 	}
-	return chain === h.chain && slot === h.slots && refs === h.refs;
+	return chain === h.chain && slot === h.slots && refs === total;
 }

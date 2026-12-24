@@ -35,7 +35,7 @@ export class Collector {
 
 	#sealed(i: number): boolean {
 		const { segs, log, cold } = this.s;
-		return segs.state[i] === 1 && i !== log.seg && i !== cold.seg && i !== log.next && i !== cold.next;
+		return segs.state[i] === 1 && i !== log.seg && i !== cold.seg && i !== log.next && i !== cold.next && !this.s.retains(i);
 	}
 
 	/** Bytes without live data in the segments that are complete. */

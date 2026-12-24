@@ -192,3 +192,43 @@ for guest in guest foreign; do
 done
 node aot/test/abi-boot.mjs "$SDK" "$KERNEL" "$IMAGE" "$IMAGE_JSON" "$FIXTURES"
 ```
+
+## Repeat a release build
+
+Use a clean checkout at the same commit on both builders. Install the
+LLVM tools from the checked archive. Build fsck.erofs from the checked
+erofs-utils source. Set `LLVM` to the bin directory, `FSCK` to the
+extractor and `UNKERNEL` to the patched SDK. Set `CPUS` to the job limit.
+
+Run `python3 aot/release.py tool-id` on the trusted tool installation.
+Keep that SHA-256 outside the build artifact as `TOOLS_SHA256`. Both
+builds need the same five LLVM executables and the same extractor bytes.
+A version string or a hash calculated from the cache under test does
+not establish their origin. The runner supplies Python, Node, shared
+libraries and the SDK. The tool digest does not cover these inputs.
+
+```sh
+python3 aot/release.py build "$INPUTS" "$FIRST" --tools-sha256 "$TOOLS_SHA256"
+sha256sum "$FIRST/origin.json"
+```
+
+Send the origin digest as a separate job output. Give the second job
+that value as `ORIGIN_SHA256`. Transfer the first build directory.
+
+```sh
+python3 aot/release.py build "$INPUTS" "$SECOND" --tools-sha256 "$TOOLS_SHA256" \
+  --replay "$FIRST" --origin-sha256 "$ORIGIN_SHA256"
+```
+
+The first command records one boot and the jobs. To use published
+recordings, add `--published DIR` to the first build. Give the files
+their release names from `inputs.lock.json`. A missing or changed
+recording stops that build. Replay copies both checked recordings and
+uses weights 10 and 1. It checks the image, kernel and command line
+against the release lock. It checks both pack files and the source,
+ABI, selection and omission tables. The two origin files can differ
+in date and runner details. Publish only after both commands succeed.
+
+Run `python3 aot/test/release.py` for the input refusal tests. These
+tests use a small substitute builder. A full byte comparison requires
+the release image and two runs of the translator.

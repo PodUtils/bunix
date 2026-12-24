@@ -54,19 +54,10 @@ trap 'rm -rf "$dir"; rmdir .work/publish.lock' EXIT
 dir=$(mktemp -d)
 echo "publish-site: run $run, commit $commit"
 
-# start WORKFLOW [ARGS]: dispatch it, and print the id of exactly that run:
-# the mark is in its title.
-start() {
-	mark="$(date +%s)-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')"
-	gh workflow run -R $repo --ref main "$@" -f "mark=$mark" >/dev/null || return 1
-	for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-		sleep 5
-		found=$(gh run list -R $repo -w "$1" -e workflow_dispatch -L 20 --json databaseId,displayTitle --jq ".[] | select(.displayTitle | endswith(\"$mark\")) | .databaseId") || return 1
-		[ -z "$found" ] || { echo "$found"; return 0; }
-	done
-	echo "publish-site: the run of $1 did not start" >&2
-	return 1
-}
+. scripts/gh-runs.sh
+
+# start WORKFLOW [ARGS]: dispatch it on main, with a mark in its title, and print the number of the run.
+start() { run_start "$@" --ref main -f "mark=$(date +%s)"; }
 
 # machine WORKFLOW [ARGS]: start it, and wait until a machine does it. With our
 # own record (BUNIX_OWN) that is 5 minutes at most: then the run is cancelled,
@@ -74,9 +65,9 @@ start() {
 machine() {
 	started=$(start "$@") || return 1
 	[ -n "$own" ] || { echo "$started"; return 0; }
-	for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-		[ "$(gh run view "$started" -R $repo --json jobs --jq '(.jobs | length) > 0 and all(.jobs[]; .status != "queued")')" != true ] || { echo "$started"; return 0; }
-		sleep 15
+	for _ in 1 2 3 4 5; do
+		sleep 60
+		case "$(run_state "$started")" in "" | queued) ;; *) echo "$started"; return 0 ;; esac
 	done
 	gh run cancel "$started" -R $repo >/dev/null 2>&1 || :
 	return 1
@@ -94,7 +85,7 @@ if [ "$back" = 0 ]; then
 		mkdir "$dir/site" "$dir/edge" && tar -xf - -C "$dir/site" <"$dir/site.tar"
 		for e in $BUNIX_EDGE; do
 			echo "publish-site: Edge https://github.com/$repo/actions/runs/$e"
-			gh run watch "$e" -R $repo -i 30 --exit-status >/dev/null || { echo "publish-site: the run in Edge is not good. Nothing is published" >&2; exit 1; }
+			run_wait "$e" || { echo "publish-site: the run in Edge is not good. Nothing is published" >&2; exit 1; }
 			gh run download "$e" -R $repo -p 'edge-*' -D "$dir/edge/$e"
 		done
 		node scripts/own-record.mjs "$own" "$dir/site" "$dir/edge" "$commit" || { echo "publish-site: the record is not good for this site. Nothing is published" >&2; exit 1; }
@@ -106,14 +97,14 @@ if [ "$back" = 0 ]; then
 			[ "$got" = ".github/workflows/compare.yml main success true" ] || { echo "publish-site: run $id is no good comparison of run $run: $got" >&2; exit 1; }
 		else id=$(start compare.yml -f "run=$run"); fi
 		echo "publish-site: comparison https://github.com/$repo/actions/runs/$id"
-		gh run watch "$id" -R $repo -i 30 --exit-status >/dev/null && good=1 || good=0
+		run_wait "$id" && good=1 || good=0
 		gh run view "$id" -R $repo --log | grep -o -E '([a-z]*-site|score): .*' | grep -E 'next visit|first visit at|new machines|NOT GOOD|^score:' || true
 		[ "$good" = 1 ] || { echo "publish-site: the new site is not as good as the one that is up. Nothing is published" >&2; exit 1; }
 	fi
 
 	if id=$(machine keep.yml -f "run=$run" ${own:+-f own=true}); then
 		echo "publish-site: the store https://github.com/$repo/actions/runs/$id"
-		gh run watch "$id" -R $repo -i 30 --exit-status >/dev/null || { echo "publish-site: the content is not in the store. Nothing is published" >&2; exit 1; }
+		run_wait "$id" || { echo "publish-site: the content is not in the store. Nothing is published" >&2; exit 1; }
 	else
 		echo "publish-site: GitHub has no machine for the store: this PC fills it"
 		sh scripts/keep-site.sh "$dir/site" "$run" "$commit" || { echo "publish-site: the content is not in the store. Nothing is published" >&2; exit 1; }
@@ -161,7 +152,7 @@ else
 	echo "publish-site: GitHub has no machine for the look from its places: only this PC and our hosts looked"
 	id=
 fi
-[ -z "$id" ] || gh run watch "$id" -R $repo -i 30 --exit-status >/dev/null || { echo "publish-site: a part does not arrive at GitHub's places. The page of the old version stays up" >&2; exit 1; }
+[ -z "$id" ] || run_wait "$id" || { echo "publish-site: a part does not arrive at GitHub's places. The page of the old version stays up" >&2; exit 1; }
 
 # Then the page.
 node deploy/deploy.mjs "$@"
@@ -170,5 +161,5 @@ places --rounds 2 || { echo "publish-site: THE PUBLIC SITE DOES NOT GIVE ALL FIL
 
 live=$(start live.yml)
 echo "publish-site: live test https://github.com/$repo/actions/runs/$live"
-gh run watch "$live" -R $repo -i 30 --exit-status >/dev/null || { echo "publish-site: THE PUBLIC SITE FAILED its test. Go back to the last good run: scripts/publish-site.sh --back RUN" >&2; exit 1; }
+run_wait "$live" || { echo "publish-site: THE PUBLIC SITE FAILED its test. Go back to the last good run: scripts/publish-site.sh --back RUN" >&2; exit 1; }
 echo "publish-site: https://bunix.ajam.dev passed in Chrome and Edge on Windows"

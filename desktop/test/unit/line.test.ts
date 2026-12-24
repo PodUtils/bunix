@@ -322,9 +322,9 @@ test("a letter waits for a program that hangs, until the user presses a button o
 	assert.equal(out.length, 2);
 	await answer();
 	// The letter goes to the program for which it was, and then the press elsewhere.
-	assert.deepEqual(sent.slice(3), ["key30+"]);
+	assert.deepEqual(sent.slice(3), ["key30+", "move"]);
 	await answer();
-	assert.deepEqual(sent.slice(4), ["move", "button272+"]);
+	assert.deepEqual(sent.slice(5), ["button272+"]);
 	l.send(key(56, true));
 	l.send(key(15, true));
 	t.mock.timers.tick(200);

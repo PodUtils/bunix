@@ -72,8 +72,9 @@ export class App {
 	broken: string | null = null;
 	claim: Claim | null = null;
 	screen: Screen | null = null;
-	readonly steps = new Steps(); readonly typed = typedOf(this);
-	readonly status = new Status(); readonly look = new Look(this.base); readonly programs = new Programs(this); readonly upgrade = new Upgrade(this);
+	/** `look` before `typed`: keys that came before this script go through `typed` at once, and `look` hears of them. */
+	readonly steps = new Steps(); readonly look = new Look(this.base); readonly typed = typedOf(this);
+	readonly status = new Status(); readonly programs = new Programs(this); readonly upgrade = new Upgrade(this);
 	readonly menu = new Menu(this); readonly desktop = new DesktopSlot(this);
 	readonly setup = new Setup(this);
 	/** The release of the machine that setup makes. */

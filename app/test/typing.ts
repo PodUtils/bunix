@@ -2,8 +2,9 @@
 // What a person does in the first seconds of a page, and what a test easily
 // forgets: typing at once, a click, a look at the status line.
 //
-//   node test/typing.ts [early] [boot] [clipboard] [marked] [rest]
+//   node test/typing.ts [early] [before] [boot] [clipboard] [marked] [rest]
 
+import { readFileSync } from "node:fs";
 import { words } from "../src/words.ts";
 import { main, type Bench } from "./case.ts";
 import { PROMPT, sleep, type Tab } from "./site.ts";
@@ -76,6 +77,18 @@ await main({
 		await t.p.keyboard.press("Enter");
 		await t.waitRunning();
 		await wait(async () => /pasted\s*$/.test((await t.sh("cat /home/user/typed")).stdout), "the pasted command", 20_000);
+	} },
+
+	/** On a slow connection the page is there long before its program, and the user types already. */
+	before: { async run(x) {
+		x.s.options.first = (_, res, path) => /\/p\/\w+\/app\.js$/.test(path) &&
+			!!setTimeout(() => res.writeHead(200, { "content-type": "text/javascript", "cross-origin-resource-policy": "same-origin" }).end(readFileSync(`${x.s.dir}${path}`)), 1500);
+		const t = await x.tab(`setTimeout(() => {
+			globalThis.before = !globalThis.bunix;
+			for (const key of "echo") document.body.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+		}, 500)`);
+		x.eq(await t.p.evaluate("before"), true, "the keys come before the program");
+		await t.waitView("setup", 15_000);
 	} },
 
 	/** The same with a Linux that starts from its disk: the login throws nothing away. */

@@ -12,7 +12,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 
 /** What must have passed on our own machine, and in Edge. */
-const STEPS = ["parts", "setup", "later", "silent", "copies", "speed", "score"], EDGE = "scripts/score-site.mjs app/dist";
+const STEPS = ["parts", "setup", "typing", "later", "silent", "copies", "speed", "score"], EDGE = { "the scoreboard": "scripts/score-site.mjs app/dist", "the keys from the first moment": "app/test/typing.ts", "setup": "app/test/setup.ts" };
 /** The files that make the site. */
 const SITE = ["app", "design", ":(exclude)design/demo", ":(exclude)design/test", "desktop", "disk", "mem", "net", "sdk", "scripts/label-testing.mjs", "inputs.lock.json", "package-lock.json"];
 const [record, site, edge, built] = process.argv.slice(2);
@@ -40,7 +40,7 @@ for (const r of runs) {
 	if (r.site && r.site !== hash) bad.push(`Edge: it had the site ${r.site}`);
 	for (const s of r.steps) if (s.code !== 0) bad.push(`Edge: exit ${s.code}: ${s.step}`);
 }
-if (!runs.some((r) => r.steps.some((s) => s.step.includes(EDGE)))) bad.push("Edge: the scoreboard was not done");
+for (const [name, step] of Object.entries(EDGE)) if (!runs.some((r) => r.steps.some((s) => s.step.includes(step)))) bad.push(`Edge: ${name} was not done`);
 for (const b of bad) console.error(`own-record: ${b}`);
 if (!bad.length) console.log(`own-record: good: ${gate.steps.map((s) => s.step).join(", ")} on ${gate.machine} (${gate.began} to ${gate.ended}); Edge ${runs[0].edge}: ${runs.flatMap((r) => r.steps).length} steps`);
 process.exit(bad.length ? 1 : 0);

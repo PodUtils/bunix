@@ -5,7 +5,7 @@
 import type { Release } from "../release.ts";
 import { bundled, conflict, featureOf } from "./choices.ts";
 import { KEYBOARDS, realZone } from "./locale.ts";
-import { goodName, hidden, recommended, type Recipe, type Settings } from "./recipe.ts";
+import { goodName, hidden, packageName, recommended, type Recipe, type Settings } from "./recipe.ts";
 
 export interface FileRecipe extends Recipe {
 	packages: string[];
@@ -48,11 +48,6 @@ function uniqueKeys(source: string): void {
 function list(value: unknown, path: string, check: (s: string) => boolean, reason: string): string[] {
 	if (!Array.isArray(value)) return bad(path, "expected an array");
 	return value.map((v: unknown, i: number) => typeof v === "string" && check(v) ? v : bad(`${path}[${i}]`, reason));
-}
-
-/** A trailing minus asks apt to remove a package. The guest refuses it too. */
-export function packageName(s: string): boolean {
-	return !s.endsWith("-") && /^[a-zA-Z0-9][a-zA-Z0-9@+._-]*(?::[a-z0-9][a-z0-9-]*)?$/.test(s);
 }
 
 const zone = (s: string): boolean => /^[A-Za-z][A-Za-z0-9_+-]*(\/[A-Za-z0-9_+-]+){0,2}$/.test(s) && realZone(s) !== null;

@@ -83,12 +83,18 @@ export function sameRecipe(a: Recipe, b: Recipe | undefined): boolean {
 		&& same(a.packages ?? [], b.packages ?? []) && same(a.commands ?? [], b.commands ?? []);
 }
 
-/** Recover ordinary wizard choices from a local draft. Extra packages and
- * shell lines enter the wizard only through the setup-file review. */
+/** A trailing minus asks apt to remove a package. The guest refuses it too. */
+export function packageName(s: string): boolean {
+	return !s.endsWith("-") && /^[a-zA-Z0-9][a-zA-Z0-9@+._-]*(?::[a-z0-9][a-z0-9-]*)?$/.test(s);
+}
+
+/** Recover the choices of the wizard from a local draft, also the names that the user typed. Shell lines enter
+ * the wizard only through the setup-file review. */
 export function parseRecipe(from: unknown, usual: Settings = PLAIN): Recipe | null {
 	const x = from as Partial<Recipe> | null;
 	if (typeof x !== "object" || !x || x.format !== 1 || !goodId(x.system) || !Array.isArray(x.features) || x.features.length > 64 || !x.features.every(goodId)) return null;
 	const s = (typeof x.settings === "object" && x.settings ? x.settings : {}) as Partial<Settings>;
+	const packages = Array.isArray(x.packages) ? [...new Set(x.packages.filter((n): n is string => typeof n === "string" && packageName(n)))].slice(0, 200) : [];
 	const take = (k: "name" | "title" | "language" | "keyboard" | "zone", good: (v: string) => boolean): string => (typeof s[k] === "string" && good(s[k]) ? s[k] : usual[k]);
 	return {
 		format: 1, system: x.system, features: [...new Set(x.features)],
@@ -96,6 +102,7 @@ export function parseRecipe(from: unknown, usual: Settings = PLAIN): Recipe | nu
 			name: take("name", goodName).trim(), title: take("title", goodName).trim(), language: take("language", goodLanguage), keyboard: take("keyboard", goodKeyboard), zone: take("zone", goodZone),
 			memoryMiB: within(s.memoryMiB ?? null, 256, 3584), diskGiB: within(s.diskGiB ?? null, 4, 1024),
 		},
+		...(packages.length ? { packages } : {}),
 	};
 }
 

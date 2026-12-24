@@ -249,16 +249,25 @@ await main({
 		await raw.evaluate(`(async () => { const b = await navigator.storageBuckets.open("web-disk"); await (await (await b.getDirectory()).getDirectoryHandle("images")).removeEntry(${JSON.stringify(part.tree)}, { recursive: true }); })()`);
 		await raw.close();
 		x.s.refuse = (path) => part.files.slice(2).some((f) => path === `/c/${top}/${f}`);
-		const t0 = Date.now(), o = await x.tab();
+		const t0 = Date.now();
+		let o = await x.tab();
 		await o.waitRunning(120_000);
 		x.eq(await o.p.evaluate("bunix.record.id"), id, "the same machine");
 		x.note(`Linux runs without it after ${((Date.now() - t0) / 1000).toFixed(1)} s`);
 		x.eq(await o.p.evaluate("bunix.session.without"), [name], "what the start leaves out");
-		x.match(await o.p.evaluate("document.getElementById('notice-text').textContent"), /Linux started without .*Your own files are all here/);
+		x.match(await o.p.evaluate("document.getElementById('notice-text').textContent"), /Linux started without .*Your home folder is here.*All other changes that you make now are gone/);
 		await until(() => o.must("mountpoint -q /home && echo yes || true").then((y) => y === "yes"), "the homes");
 		x.eq(await o.must(`cat /home/user/f; ls /usr/lib/kw-layer/id-* | wc -l; [ -e /usr/lib/kw-layer/padding ] && echo half || echo none; echo later >/home/user/g; chown user: /home/user/g; echo lost >/etc/lost; sync`), `mine\n${p.layers!.length - 1}\nnone`, "the files of the user, and nothing of the program");
 		await o.type("pwd; cat f; echo w$((40+2))");
 		x.match(await o.waitText(/\nw42\s/), /\/home\/user\nmine\n/, "the console is in the home of the user");
+		// The next visit, still without it: it goes on from the saved memory, with the same words.
+		await until(() => o.p.evaluate("bunix.session.machine.stats?.saved"), "a save");
+		await leave(x, o);
+		await x.browser();
+		o = await x.tab();
+		const again = await o.waitRunning(120_000);
+		x.eq([again.how, await o.p.evaluate("bunix.session.without"), await o.must("cat /home/user/g /etc/lost")], ["resumed", [name], "later\nlost"], "the next visit");
+		x.match(await o.p.evaluate("document.getElementById('notice-text').textContent"), /Linux started without/);
 		// The site has it again.
 		x.s.refuse = () => false;
 		await o.p.click("#notice-buttons button");

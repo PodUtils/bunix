@@ -107,7 +107,7 @@ export async function install(x: Bench, pick?: Pick): Promise<void> {
 	x.ok(asked.length >= 3, "both themes and the stage were requested");
 	x.note(`${asked.length} selected scene files are kept for a visit without a line`);
 	// The user presses Enter and types at once. Not one key is lost, and the movement ends for them.
-	await t.p.focus("#setup button.main");
+	await t.p.evaluate("document.querySelector('#setup button.main').focus()");
 	await t.p.keyboard.press("Enter");
 	await t.p.keyboard.type("echo relief-$((4");
 	await t.waitRunning();

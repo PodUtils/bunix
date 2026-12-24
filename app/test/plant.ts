@@ -82,6 +82,8 @@ for (const [i, f] of FAULTS.entries()) {
 	rmSync(root, { recursive: true, force: true });
 	mkdirSync(join(root, "work"), { recursive: true });
 	for (const part of ["app", "design", "desktop", "disk", "mem", "net", "sdk"]) cpSync(join(repo, part), join(root, part), { recursive: true, filter: (p) => !/\/(node_modules|\.work|dist)$/.test(p) });
+	// The build looks up there where its inputs were made.
+	cpSync(join(repo, "inputs.lock.json"), join(root, "inputs.lock.json"));
 	symlinkSync(need("NODE_PATH_DIR"), join(root, "node_modules"));
 	for (const n of ["sdk", "codec.wasm", "golden"]) symlinkSync(join(work, n), join(root, "work", n));
 	const file = join(root, f.file), text = readFileSync(file, "utf8");

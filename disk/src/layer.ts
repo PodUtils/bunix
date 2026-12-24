@@ -66,7 +66,7 @@ export class LayerDisk implements Source {
 	#unsure = false;
 	/** The first write of the header is on its way. The changes of the guest come after it. */
 	#first: Promise<void> | null = null;
-	/** Changes that are not complete. `done` has no error. */
+	/** Changes that are not complete. A flush must see their errors. */
 	#pending = new Set<{ first: number; end: number; done: Promise<void> }>();
 	#onLost: (e: Error) => void;
 
@@ -249,11 +249,13 @@ export class LayerDisk implements Source {
 
 	/** Start a change after the first write of the header, and after each change of the same blocks before it. */
 	#inOrder(first: number, end: number, run: () => MaybePromise<void>): MaybePromise<void> {
-		const before = [...this.#pending].filter((x) => x.first < end && first < x.end).map((x) => x.done);
+		const before = [...this.#pending].filter((x) => x.first < end && first < x.end).map((x) => x.done.catch(() => {}));
 		if (this.#first) before.push(this.#first);
 		const wait = before.length ? Promise.all(before).then(run) : run();
 		if (!wait) return;
-		const me = { first, end, done: wait.then(() => {}, () => {}).then(() => { this.#pending.delete(me); }) };
+		const me = { first, end, done: wait };
+		const remove = () => { this.#pending.delete(me); };
+		wait.then(remove, remove);
 		this.#pending.add(me);
 		return wait;
 	}
@@ -303,6 +305,15 @@ export class LayerDisk implements Source {
 	}
 
 	flush(): MaybePromise<void> {
+		if (this.#pending.size || this.#first) {
+			const writes = Array.from(this.#pending, change => change.done);
+			if (this.#first) writes.push(this.#first);
+			return Promise.all(writes).then(() => this.#flushBits());
+		}
+		return this.#flushBits();
+	}
+
+	#flushBits(): MaybePromise<void> {
 		const wait = this.#writeBits();
 		return wait ? wait.then(() => this.top.flush()) : this.top.flush();
 	}

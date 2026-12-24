@@ -337,7 +337,6 @@ await main({
 				m.addEventListener("log", (e) => say("log", e.detail));
 				m.saveNow = (ms) => { const a = performance.now(), ok = now(ms); say("saveNow", ms, ok, "written", m.written, "after", Math.round(performance.now() - a)); return ok; };
 				m.goOn = () => { say("goOn", m.ending); on(); };
-				setInterval(() => m.refresh().then((s) => say("saved", s.saved, "fresh", s.fresh), (e) => say("stats", e.message)), 150);
 				const at = (e) => { if (m.state === ${JSON.stringify(state)}) { m.removeEventListener("state", at); setTimeout(() => location.assign("http://127.0.0.1:${x.s.port}/gone${slow}"), ${ms}); } };
 				m.addEventListener("state", at);
 				bunix.session.keep("renew").catch(() => {});

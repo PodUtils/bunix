@@ -8,6 +8,7 @@ import { copyFileSync, createReadStream, mkdirSync, readFileSync, renameSync, rm
 import { join } from "node:path";
 import { Chrome, profile, PROMPT, sleep, Tab, TestSite } from "../site.ts";
 import { readEnvelope } from "../../src/envelope.ts";
+import { words } from "../../src/words.ts";
 import { launchFolderBrowser, allow, drop } from "./user-dir.ts";
 
 const MiB = 1048576, data = Number(process.argv[2] ?? 60), say = (l: string) => console.log(`  ${l}`);
@@ -83,7 +84,7 @@ try {
 	let done = false;
 	const read = sum().then((x) => { done = true; return x; });
 	void read.catch(() => {});
-	await until(async () => /Linux waits/.test(await text("cover")), "the page says that Linux waits");
+	await until(async () => (await page<string>("document.body.innerText")).includes(words.storage.baseLost), "the page says that Linux waits");
 	await sleep(3000);
 	assert.equal(done, false);
 	renameSync(`${file}-away`, file);
@@ -125,7 +126,7 @@ try {
 	renameSync(file, moved);
 	await start();
 	await t.waitView("problem");
-	assert.match(await text("problem-list"), /cannot read this file now/);
+	assert.ok((await text("problem-list")).includes(words.codes["disk-away"]!), "the page says what to do about the file");
 	copyFileSync(moved, file);
 	truncateSync(file, statSync(file).size - 5000);
 	await t.p.click("#again");
@@ -143,7 +144,7 @@ try {
 	renameSync(moved, live);
 	const waiting = sum();
 	void waiting.catch(() => {});
-	await until(async () => /Linux waits/.test(await text("cover")), "live relocation");
+	await until(async () => (await page<string>("document.body.innerText")).includes(words.storage.baseLost), "live relocation");
 	await pick("original-at-new-place.bunix");
 	await t.p.click('#notice-buttons button:text-is("Pick the file")');
 	assert.equal(await waiting, last);

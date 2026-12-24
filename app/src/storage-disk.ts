@@ -24,6 +24,8 @@ import type { CopyOrder, FolderOrder, StorageCalls, StorageNote, StorageOrder, S
 import { copyFolder } from "./user-files.ts";
 
 const BUSY_MS = 15 * 60_000;
+/** Look this often (ms) if the drive of the PC has room again. */
+const ROOM_MS = 3000;
 
 interface Saved {
 	folders: Record<string, FolderState>;
@@ -75,6 +77,7 @@ export class MachineStorage {
 	#copyEnds = new AbortController();
 	#previousCopy: Promise<void> = Promise.resolve();
 	#timer: ReturnType<typeof setInterval> | null = null;
+	#roomAt = 0;
 	/** The number that the Linux of this start has already. */
 	#told: number | null = null;
 	#parking = false;
@@ -171,6 +174,11 @@ export class MachineStorage {
 		for (const f of this.#folders.values()) f.fs.started();
 		this.#timer = setInterval(() => {
 			if (this.#parking || vm.frozen) return;
+			// The disk looks for room on the PC only after a request of Linux. A Linux that was told of a full drive writes nothing, and would hear that for ever.
+			if (this.#hostFull && Date.now() - this.#roomAt > ROOM_MS) {
+				this.#roomAt = Date.now();
+				void this.#disk?.maintain(true).catch(() => {});
+			}
 			void this.#space.look();
 			this.#copy?.look();
 		}, 1000);

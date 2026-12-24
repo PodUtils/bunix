@@ -119,19 +119,22 @@ await main({
 		const before = await t.p.evaluate("bunix.session.machine.stats.dataBytes") as number;
 		await sleep(3000);
 		x.eq(await t.p.evaluate("bunix.session.state"), "running", "the machine lives");
-		await limit(null);
-		await t.p.click("#notice button");
 		const r = await all;
+		await limit(null);
+		// Nothing runs in Linux now, so the page itself must find the room.
+		await wait(async () => !/^space: /.test(await notice(t)), "the notice goes away by itself", 20_000);
 		x.match(r.stdout, /\nend\n$/, "no program hangs on a full drive");
 		x.match(r.stderr, /No space left on device/, "the program hears of it");
 		x.eq(r.stdout.trim().split("\n").length, 13, "all files");
 		x.eq(await t.must("cd /home/user; sync; echo 3 >/proc/sys/vm/drop_caches; sha256sum f*| sort"), await t.must("grep -v end /run/sums | sort"), "the sums from the disk");
 		x.eq(await t.must("dmesg | grep -ciE 'i/o error|remounting|ext4-fs error' || true"), "0", "errors in the kernel's log");
 		x.note(`the disk had ${(before / 1e6).toFixed(0)} MB when the drive was full`);
-		await wait(async () => !/^space: /.test(await notice(t)), "the notice goes away");
 		// The page tells Linux of the new room, and that takes a moment.
 		const t1 = Date.now();
-		await wait(async () => (await t.sh("cd /home/user; head -c 20000000 /dev/urandom >more && sync && stat -c %s more", "root")).stdout.trim() === "20000000", "Linux writes again when the drive has space", 20_000);
+		await wait(async () => (await t.sh("cd /home/user; head -c 20000000 /dev/urandom >more && sync && stat -c %s more", "root")).stdout.trim() === "20000000", "Linux writes again when the drive has space", 20_000).catch(async (e) => {
+			const page = await t.p.evaluate("bunix.storage?.use().then((u) => JSON.stringify([u, bunix.session.machine.stats, bunix.log.slice(-6)]))"), linux = await t.sh("cat /run/podos/guest.log /run/podos/space /sys/fs/ext4/*/reserved_clusters; ps -eo pid,etimes,args | grep podos | grep -v grep; df -B1 / /home/user | tail -n +2; ls /run/podos /sys/fs/ext4 2>/dev/null; head -c 1000000 /dev/zero >/home/user/more; echo exit $?; journalctl -b -n 12 --no-pager -o cat", "root");
+			throw new Error(`${(e as Error).message}\npage: ${page}\nLinux: ${linux.stdout}${linux.stderr}`);
+		});
 		x.note(`Linux writes again ${Date.now() - t1} ms after the notice went away`);
 		const [first, second] = (await t.must("cd /home/user; sha256sum <more; echo 3 >/proc/sys/vm/drop_caches; sha256sum <more", "root")).split("\n");
 		x.eq(first === second, true, "what it writes is on the disk");

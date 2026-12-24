@@ -1,7 +1,4 @@
 {
-	"against": "5e67770abcc3",
-	"numbers": {
-		"first": { "atMost": 95, "why": "setup saves the whole system before Linux starts; the next version has the goal of 40 s" },
-		"firstMb": { "atMost": 180, "why": "setup saves the whole system before Linux starts" }
-	}
+	"against": "",
+	"numbers": {}
 }

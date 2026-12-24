@@ -90,6 +90,12 @@ for (const [width, height, scale] of sizes) for (const theme of ["light", "dark"
 			const root = document.documentElement;
 			if (root.scrollWidth > innerWidth) errors.push(`overflow ${root.scrollWidth - innerWidth}px`);
 			const header = document.querySelector(".brand")!.getBoundingClientRect();
+			// No text lies on another one at the top of the page, and the mark keeps its size.
+			const top = [...document.querySelectorAll("#testing, .brand, .setup-rail li, .setup-count, section h1")].filter(e => e.getClientRects().length)
+				.map(e => ({ name: e.id || e.getAttribute("class") || e.tagName, r: e.getBoundingClientRect() }));
+			for (const [i, a] of top.entries()) for (const b of top.slice(i + 1))
+				if (Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left) > 1 && Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top) > 1) errors.push(`${a.name} lies on ${b.name}`);
+			if (header.width && Math.abs(header.width / header.height - 99 / 24) > .1) errors.push(`the mark has ${header.width} x ${header.height}`);
 			const title = [...document.querySelectorAll("section h1")].find(h => h.getClientRects().length)?.getBoundingClientRect();
 			const frame = document.querySelector(".rr-desk")?.getBoundingClientRect();
 			if (frame && title) {

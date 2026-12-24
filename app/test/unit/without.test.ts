@@ -25,24 +25,29 @@ test("a program goes with what needs it, and nothing else goes", () => {
 	assert.equal(leftOut(old, system, [L(3)]).layers.length, 5, "a release that does not say whose layer it is");
 });
 
-test("each start tries the layers again, and goes on with those that are whole", async () => {
-	const tries: string[] = [], said: string[][] = [], ran: string[] = [], n = (d: Digest) => d[0]!;
-	const log = (l: string) => void said.push([l]), machine = { ready: Promise.resolve(), exec: async ({ args }: { args: string[] }) => (ran.push(args[1]!), { exitCode: 0 }) } as unknown as Machine;
+test("nothing starts without a layer before the user says so", async () => {
+	const did: string[] = [], n = (d: Digest) => d[0]!;
+	let homes = 0;
+	const machine = { ready: Promise.resolve(), close: () => void did.push("close"), exec: async ({ args }: { args: string[] }) => (assert.match(args[1]!, /upperdir=\$u\/home/), did.push("homes"), { exitCode: homes, stderr: "no" }) } as unknown as Machine;
 	const open = (missing: Digest[]) => async (without: Digest[]) => {
-		tries.push(without.map(n).join(""));
-		const lost = missing.filter((d) => !without.includes(d));
+		did.push(`open ${without.map(n).join("")}`);
 		// One after the other, as a line that breaks later.
-		if (lost.length) throw new CodedError("layer-missing", lost[0]!);
+		const lost = missing.filter((d) => !without.includes(d))[0];
+		if (lost) throw new CodedError("layer-missing", lost);
 		return machine;
 	};
-	assert.equal(await openWithout(release, system, open([]), (x) => said.push(x), log), machine);
-	assert.deepEqual([tries.splice(0), said, ran], [[""], [], []], "a whole machine has nothing of this");
-	await openWithout(release, system, open([L(3), L(2)]), (x) => said.push(x), log);
-	await new Promise((r) => setTimeout(r));
-	assert.deepEqual([tries.splice(0), said.splice(0)], [["", "3", "23"], [["office"], ["browser", "office"]]]);
-	assert.match(ran.join(), /upperdir=\$u\/home/, "the homes of the user are there");
-	await assert.rejects(openWithout(release, system, async () => { throw new CodedError("disk-in-use", "x"); }, () => {}, log), { code: "disk-in-use" });
-	await assert.rejects(openWithout(release, system, async () => { throw new CodedError("layer-missing", L(5)); }, () => {}, log), { code: "layer-missing" }, "it ends");
+	const go = (missing: Digest[], answers?: boolean[]) => openWithout(release, system, open(missing), answers && (async (ids) => (did.push(`ask ${ids}`), answers.shift()!)), () => {});
+	assert.deepEqual([await go([], []), did.splice(0)], [{ m: machine, without: [] }, ["open "]], "a whole machine has nothing of this");
+	const two = await go([L(3), L(2)], [false, true, true]);
+	assert.deepEqual(two.without, ["browser", "office"]);
+	assert.deepEqual(did.splice(0), ["open ", "ask office", "open ", "ask office", "open 3", "ask browser,office", "open 23", "homes"], "each try begins with all layers");
+	await assert.rejects(go([L(3)]), { code: "layer-missing" }, "nobody is there to ask");
+	assert.deepEqual(did.splice(0), ["open "]);
+	homes = 1;
+	await assert.rejects(go([L(3)], [true]), { code: "guest-refused" }, "the home of the user is not there");
+	assert.deepEqual(did.splice(0).at(-1), "close");
+	await assert.rejects(openWithout(release, system, async () => { throw new CodedError("disk-in-use", "x"); }, async () => true, () => {}), { code: "disk-in-use" });
+	await assert.rejects(openWithout(release, system, async () => { throw new CodedError("layer-missing", L(5)); }, async () => true, () => {}), { code: "layer-missing" }, "it ends");
 });
 
 test("the clean-up keeps a layer only for a machine that has it", () => {

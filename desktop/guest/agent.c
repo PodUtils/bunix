@@ -11,10 +11,12 @@
  *                                       it; the page makes it louder or not
  *   web-desktop-agent ready DISPLAY     wait until the X server answers, at
  *                                       most 60 seconds
+ *   web-desktop-agent hid               web-desktop-hid.service: the devices
+ *                                       for touch and pen
  *
  * It needs DISPLAY, HOME and XDG_RUNTIME_DIR, and no init system, no D-Bus
  * and no other program of a distribution. It does: the clipboard (text, both
- * ways) and files into ~/Downloads and out. With a HELPER it runs that
+ * ways), files into ~/Downloads and out, and touch and pen. With a HELPER it runs that
  * program for a new size of the screen ("size W H DPI"), a keyboard layout
  * ("layout NAME VARIANT") and a change of the display ("hotplug").
  * src/agent.ts has the frames, and test/agent.ts tests both sides together.
@@ -64,12 +66,15 @@ static void words(const char *verb, const uint8_t *d, size_t n)
 
 /* X has taken the input until now: it answers us, then its thread for the
  * input gets the CPU, and it answers again. Then the window manager. */
-static void sync_input(uint32_t id)
+static void sync_input(uint32_t id, enum client client)
 {
 	x11_atom(&X, "CLIPBOARD");
 	usleep(2000);
 	x11_atom(&X, "CLIPBOARD");
-	if (!wm_ask(id)) frame('y', id, NULL, 0);
+	if (!wm_ask(id, client)) {
+		if (client) paste_wait(id, client == AFTER_CLICK);
+		else frame('y', id, NULL, 0);
+	}
 }
 
 void order(char type, uint32_t id, const uint8_t *d, size_t n)
@@ -81,17 +86,28 @@ void order(char type, uint32_t id, const uint8_t *d, size_t n)
 	case 'F': file_begin(id, d, n); break;
 	case 'D': file_data(id, d, n); break;
 	case 'E': file_end(id); break;
+	case 'I': fingers_order(d, n); break;
 	case 'T': file_answer(id, 1); break;
 	case 'N': file_answer(id, 0); break;
-	case 'Y': sync_input(id); break;
+	case 'Y':
+		if (n && d[0] == 'E') {
+			paste_escape(d + 1, n - 1);
+			break;
+		}
+		if (n == 3 && d[0] == 'P' && pointer_wait(id, d[1], d[2])) break;
+		sync_input(id, !n || d[0] != 'P' ? NO_CLIENT : n == 3 ? AFTER_CLICK : AFTER_PASTE);
+		break;
 	}
 }
 
 static void x_events(void)
 {
 	uint8_t e[32];
-	while (x11_event(&X, e))
-		if (!clip_event(e) && X.randr_event && (e[0] & 0x7f) == X.randr_event + 1) helper((char *[]){ NULL, "hotplug", NULL });
+	uint32_t id;
+	while (x11_event(&X, e)) {
+		if (pointer_event(e, &id)) sync_input(id, AFTER_CLICK);
+		else if (!clip_event(e) && X.randr_event && (e[0] & 0x7f) == X.randr_event + 1) helper((char *[]){ NULL, "hotplug", NULL });
+	}
 }
 
 static int serve(void)
@@ -100,6 +116,8 @@ static int serve(void)
 	signal(SIGCHLD, SIG_IGN);
 	if (x11_open(&X)) return 1;
 	clip_start(&X);
+	paste_start(&X);
+	pointer_start(&X);
 	X.randr_event = x11_extension(&X, "RANDR", &randr);
 	if (X.randr_event) {
 		uint8_t s[12] = { randr, 4 };
@@ -118,13 +136,15 @@ static int serve(void)
 		struct pollfd p[] = {
 			{ X.fd, POLLIN, 0 }, { v, POLLIN, 0 }, { page, POLLIN | (page_waiting() ? POLLOUT : 0), 0 },
 			{ file_active() || file_waits() || seat ? -1 : u, POLLIN, 0 }, { file_active() || file_waits() ? -1 : local_client(), POLLIN, 0 },
+			{ fingers_fd(), POLLIN, 0 },
 		};
 		x_events();
-		if (poll(p, 5, more ? 0 : seat ? seat : page_waiting() ? 5000 : -1) < 0) {
+		if (poll(p, 6, more ? 0 : seat ? seat : page_waiting() ? 5000 : -1) < 0) {
 			if (errno == EINTR) continue;
 			return perror("web-desktop-agent: poll"), 1;
 		}
 		if (p[0].revents && x11_read(&X)) return 0; /* The session ended. */
+		if (p[5].revents) fingers_read();
 		if (page_stuck()) page_drop();
 		if (page >= 0 && p[2].revents & POLLOUT) page_write();
 		if (page >= 0 && p[2].revents & (POLLIN | POLLHUP | POLLERR)) page_read();
@@ -134,10 +154,12 @@ static int serve(void)
 			int c = accept4(v, (void *)&who, &n, SOCK_CLOEXEC);
 			if (c >= 0 && who.svm_cid != VMADDR_CID_HOST) close(c);
 			else if (c >= 0) {
-				char hi[80];
-				snprintf(hi, sizeof hi, "%s clipboard files settings sync%s%s", VERSION, helper_path ? " size layout" : "", clip_holds() ? " holds" : "");
+				char hi[96];
+				/* "small": Firefox runs without a process for each web site (web-desktop start). */
+				snprintf(hi, sizeof hi, "%s clipboard files settings sync%s%s%s%s", VERSION, helper_path ? " size layout" : "", clip_holds() ? " holds" : "", getenv("MOZ_FORCE_DISABLE_FISSION") ? " small" : "", fingers_can() ? " hid" : "");
 				page_set(c);
 				frame('h', 0, hi, strlen(hi));
+				fingers_tell();
 				volume_send();
 			}
 		}
@@ -145,6 +167,12 @@ static int serve(void)
 		seat = p[3].revents & POLLIN ? local_accept(u) : 0;
 		if (more && file_active()) file_more();
 	}
+}
+
+static void enough(int sig)
+{
+	(void)sig;
+	_exit(0);
 }
 
 static int ready(const char *display)
@@ -158,7 +186,12 @@ static int ready(const char *display)
 		if (no) continue;
 		setenv("DISPLAY", display, 1);
 		/* The first answer: the server has its screen now. */
-		return x11_open(&X) ? 1 : 0;
+		if (x11_open(&X)) return 1;
+		/* X answers, and that was the question. The rest only saves time. */
+		signal(SIGALRM, enough);
+		alarm(5);
+		visuals_tell(&X);
+		return 0;
 	}
 	return fprintf(stderr, "web-desktop-agent: the X server does not answer\n"), 1;
 }
@@ -170,7 +203,8 @@ int main(int argc, char **argv)
 	if (argc == 2 && !strcmp(verb, "settings")) return client(1, argv + 1);
 	if ((argc == 2 || argc == 3) && !strcmp(verb, "volume")) return client(argc - 1, argv + 1);
 	if (argc == 3 && !strcmp(verb, "ready")) return ready(argv[2]);
-	if (argc > 3 || strcmp(verb, "serve")) return fprintf(stderr, "usage: web-desktop-agent [serve [HELPER] | send FILE... | settings | volume [N] | ready DISPLAY]\n"), 64;
+	if (argc == 2 && !strcmp(verb, "hid")) return hid_serve();
+	if (argc > 3 || strcmp(verb, "serve")) return fprintf(stderr, "usage: web-desktop-agent [serve [HELPER] | send FILE... | settings | volume [N] | ready DISPLAY | hid]\n"), 64;
 	if (argc == 3) helper_path = argv[2];
 	return serve();
 }

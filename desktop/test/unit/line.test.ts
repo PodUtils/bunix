@@ -2,14 +2,22 @@
 // The keys of the user on their way: a paste that waits for its text, and a
 // machine that is away for a moment.
 import assert from "node:assert/strict";
-import { test } from "node:test";
-import { InputLine } from "../../src/line.ts";
-import type { ToGuest } from "../../src/protocol.ts";
+import { afterEach, test } from "node:test";
+import { InputLine, type Input } from "../../src/line.ts";
 
 const V = 47, CTRL = 29, SHIFT = 42, A = 30;
-const key = (code: number, down: boolean): ToGuest => ({ t: "key", code, down });
+const key = (code: number, down: boolean): Input => ({ t: "key", code, down });
+/** A line that ends with its test. One that waits for an answer asks again and again, and node would never end. */
+const open: InputLine[] = [];
+class Line extends InputLine {
+	constructor(...a: ConstructorParameters<typeof InputLine>) {
+		super(...a);
+		open.push(this);
+	}
+}
+afterEach(() => open.splice(0).forEach((l) => l.clear(false)));
 function line() {
-	const got: string[] = [], l = new InputLine((m) => got.push(m.t === "key" ? `${m.down ? "+" : "-"}${m.code}` : m.t));
+	const got: string[] = [], l = new Line((m) => got.push(m.t === "key" ? `${m.down ? "+" : "-"}${m.code}` : m.t));
 	return { got, l, press: (c: number) => (l.send(key(c, true)), l.send(key(c, false))) };
 }
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -134,7 +142,7 @@ test("a new connection of a machine that was not away gets no old keys", async (
 });
 
 test("the pointer keeps its order, and only the end of a way waits", () => {
-	const got: ToGuest[] = [], l = new InputLine((m) => got.push(m)), at = (x: number): ToGuest => ({ t: "move", display: 0, x, y: 0 });
+	const got: Input[] = [], l = new Line((m) => got.push(m)), at = (x: number): Input => ({ t: "move", display: 0, x, y: 0 });
 	pasteKeys(l);
 	const done = l.pasteEvent()!;
 	l.send(at(0.1));
@@ -149,7 +157,7 @@ test("the pointer keeps its order, and only the end of a way waits", () => {
 test("when too much waits, nothing stays down in the guest, and the user hears it", () => {
 	const down = new Set<number>();
 	let lost = 0;
-	const l = new InputLine((m) => {
+	const l = new Line((m) => {
 		if (m.t === "release") down.clear();
 		if (m.t === "key") down[m.down ? "add" : "delete"](m.code);
 	}, () => lost++);
@@ -164,7 +172,7 @@ test("when too much waits, nothing stays down in the guest, and the user hears i
 /** A line to an X server that says when it has taken something: give() lets it. */
 function slow() {
 	const got: string[] = [], signs: (() => void)[] = [];
-	const l = new InputLine((m) => got.push(m.t === "key" ? `${m.down ? "+" : "-"}${m.code}` : m.t === "button" ? `${m.down ? "down" : "up"}` : m.t), () => {}, () => new Promise<void>((r) => signs.push(r)));
+	const l = new Line((m) => got.push(m.t === "key" ? `${m.down ? "+" : "-"}${m.code}` : m.t === "button" ? `${m.down ? "down" : "up"}` : m.t), () => {}, () => new Promise<void>((r) => signs.push(r)));
 	const click = () => (l.send({ t: "button", code: 272, down: true }), l.send({ t: "button", code: 272, down: false }));
 	const give = async () => {
 		signs.splice(0).forEach((r) => r());
@@ -178,9 +186,13 @@ test("a letter after a click waits until X has the click, and a click after a le
 	click();
 	press(A);
 	click();
+	assert.deepEqual(got, ["down"]);
+	await give();
 	assert.deepEqual(got, ["down", "up"]);
 	await give();
 	assert.deepEqual(got, ["down", "up", "+30", "-30"]);
+	await give();
+	assert.deepEqual(got.slice(4), ["down"]);
 	await give();
 	assert.deepEqual(got.slice(4), ["down", "up"]);
 	await give();
@@ -188,6 +200,27 @@ test("a letter after a click waits until X has the click, and a click after a le
 	press(A);
 	press(A);
 	assert.equal(got.length, 10, "typing alone does not wait");
+});
+
+test("a paste installs its text after earlier keys, then sends the shortcut after the guest takes the text", async () => {
+	const { l, got, press, give } = slow(), installed = Promise.withResolvers<boolean>();
+	let writes = 0;
+	l.send(key(CTRL, true));
+	press(46);
+	pasteKeys(l);
+	l.pasteEvent()!(() => {
+		writes++;
+		return installed.promise;
+	});
+	l.send(key(CTRL, false));
+	assert.equal(writes, 0, "the earlier copy is still in the input queue");
+	assert.deepEqual(got, ["+29", "+46", "-46"]);
+	await give();
+	assert.equal(writes, 1, "install the text after the guest takes the copy keys");
+	assert.deepEqual(got, ["+29", "+46", "-46"], "the paste waits for the clipboard answer");
+	installed.resolve(true);
+	await wait(0);
+	assert.deepEqual(got, ["+29", "+46", "-46", "+47", "-47", "-29"]);
 });
 
 test("a queue of the guest never gets more than it holds", async () => {
@@ -202,19 +235,132 @@ test("a queue of the guest never gets more than it holds", async () => {
 	assert.equal(got.join(""), "+30-30".repeat(40));
 });
 
+test("a short key press does not wait for a queue slot between down and up", async () => {
+	const { got, l, press, give } = slow();
+	l.send(key(CTRL, true));
+	for (let i = 0; i < 7; i++) press(A);
+	press(48);
+	assert.equal(got.length, 15, "leave the last slot free until the whole press fits");
+	await give();
+	assert.deepEqual(got.slice(15), ["+48", "-48"]);
+});
+
 test("the sign of an old connection does not count for the new one", async () => {
 	const { got, l, press, click, signs, give } = slow();
 	click();
+	await give();
 	press(A);
 	const old = signs.splice(0);
 	l.pause();
 	l.clear();
 	l.resume();
-	assert.deepEqual(got, ["down", "up", "+30", "-30"], "the new worker took all of the old one");
-	click();
+	assert.deepEqual(got, ["down", "up"], "the restored guest still needs to confirm the click");
 	old.forEach((r) => r());
 	await wait(0);
+	assert.equal(got.length, 2, "the old answer cannot release the letter");
+	await give();
+	assert.deepEqual(got, ["down", "up", "+30", "-30"]);
+	click();
 	assert.equal(got.length, 4);
 	await give();
-	assert.equal(got.length, 6);
+	assert.deepEqual(got.slice(4), ["down"]);
+	await give();
+	assert.deepEqual(got.slice(4), ["down", "up"]);
+});
+
+test("a call after a key waits as long as the key does", () => {
+	const got: string[] = [], l = new Line((m) => got.push(m.t));
+	l.send(key(29, true));
+	l.then(() => got.push("first"));
+	l.pause();
+	l.send(key(46, true));
+	l.then(() => got.push("second"));
+	assert.deepEqual(got, ["key", "first"]);
+	l.resume();
+	// Ctrl goes down again first.
+	assert.deepEqual(got, ["key", "first", "key", "key", "second"]);
+});
+
+/** A line whose questions the test answers. */
+function asked() {
+	const sent: string[] = [], checks: unknown[] = [], answers: (() => void)[] = [], out: unknown[] = [];
+	const l = new Line((m) => sent.push(m.t === "key" || m.t === "button" ? `${m.t}${m.code}${m.down ? "+" : "-"}` : m.t), () => {}, (check) => {
+		checks.push(check);
+		return new Promise<void>((ok) => answers.push(ok));
+	}, (at) => out.push(at));
+	const answer = async () => {
+		answers.pop()!();
+		await Promise.resolve();
+	};
+	return { l, sent, checks, out, answer };
+}
+const button = (down: boolean): Input => ({ t: "button", code: 272, down }), move = (x: number): Input => ({ t: "move", display: 0, x, y: 0.5 });
+
+for (const replace of [false, true]) test(`a program must take a touch before the next letter, new worker: ${replace}`, async () => {
+	const { l, sent, checks, answer } = asked();
+	l.send({ t: "touch", points: [{ id: 0, x: 0.4, y: 0.5 }] });
+	l.send({ t: "touch", points: [] });
+	if (replace) l.pause();
+	l.send(key(30, true));
+	if (replace) {
+		l.clear();
+		l.resume();
+	}
+	assert.deepEqual(checks, replace ? ["client", "client"] : ["client"]);
+	assert.deepEqual(sent, ["touch", "touch"]);
+	await answer();
+	assert.deepEqual(sent, ["touch", "touch", "key30+"]);
+});
+
+test("a letter waits for a program that hangs, until the user presses a button or a key for the window manager", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+	const { l, sent, out, answer } = asked();
+	l.send(move(0.2));
+	l.send(button(true));
+	l.send(button(false));
+	l.send(key(30, true));
+	t.mock.timers.tick(60_000);
+	assert.deepEqual([sent, out], [["move", "button272+"], []], "no time alone lets a letter go");
+	l.send(move(0.8));
+	l.send(button(true));
+	assert.deepEqual(out, [{ x: 0.8, y: 0.5 }], "the guest looks which window that is");
+	await answer();
+	assert.deepEqual(sent, ["move", "button272+", "button272-"]);
+	// It hangs still: the way out is the same press, and the wait is short.
+	t.mock.timers.tick(200);
+	assert.equal(out.length, 2);
+	await answer();
+	// The letter goes to the program for which it was, and then the press elsewhere.
+	assert.deepEqual(sent.slice(3), ["key30+", "move"]);
+	await answer();
+	assert.deepEqual(sent.slice(5), ["button272+"]);
+	l.send(key(56, true));
+	l.send(key(15, true));
+	t.mock.timers.tick(200);
+	assert.equal(out.at(-1), null, "Alt+Tab");
+	l.clear(false);
+});
+
+test("a click elsewhere waits for nobody when no letter stands before it", async () => {
+	const { l, sent, out, answer } = asked();
+	l.send(button(true));
+	await answer();
+	l.send(button(false));
+	l.send(move(0.8));
+	assert.deepEqual(out, []);
+	l.send(button(true));
+	assert.deepEqual(out, [{ x: 0.8, y: 0.5 }]);
+	await answer();
+	assert.deepEqual(sent, ["button272+", "button272-", "move", "button272+"]);
+	l.clear(false);
+});
+
+test("a line that ended leaves no timer", () => {
+	const timers = () => process.getActiveResourcesInfo().filter((r) => r === "Timeout").length, before = timers();
+	const { l } = asked();
+	l.send(button(true));
+	pasteKeys(l);
+	assert.equal(timers(), before + 2, "the question and the paste");
+	l.clear(false);
+	assert.equal(timers(), before);
 });

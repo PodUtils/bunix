@@ -4,6 +4,7 @@
 
 import type { BlockDevice, DiskSnapshotState } from "unkernel-sdk/core/block.ts";
 import type { OpfsDisk } from "unkernel-sdk/core/opfs-disk.ts";
+import { CHUNK } from "./chunkstore.ts";
 import { CodedError } from "./codes.ts";
 import type { Codec } from "./codec.ts";
 import { opfsDir } from "./files.ts";
@@ -32,15 +33,17 @@ const LAYER_MS = 20_000, OFFLINE_MS = 3000;
  * compared with its hash. The programs of a layer would fail one by one if a
  * part of it did not come, so a start waits here, and not in the guest.
  */
-async function whole(im: CachedImage, ms: number): Promise<boolean> {
+async function whole(im: CachedImage, ms: number, on: (done: number) => void): Promise<boolean> {
 	if (im.store.complete) return true;
 	const stop = new AbortController();
 	let had = -1, at = performance.now();
 	const limit = () => (ms !== Infinity && navigator.onLine === false ? Math.min(ms, OFFLINE_MS) : ms);
 	const look = setInterval(() => {
 		const n = im.store.count, now = performance.now();
-		if (n !== had) [had, at] = [n, now];
-		else if (now - at > limit()) stop.abort();
+		if (n !== had) {
+			[had, at] = [n, now];
+			on(Math.min(im.size, n * CHUNK));
+		} else if (now - at > limit()) stop.abort();
 	}, Math.min(250, ms / 4));
 	try {
 		return await fetchRest(im, () => true, stop.signal, () => false, 0);
@@ -62,7 +65,7 @@ export async function openImages(cfg: VmConfig, hooks: VmHooks, codec: Codec, lo
 	const images = opened.flatMap((x) => (x.status === "fulfilled" ? [x.value] : []));
 	try {
 		for (const x of opened) if (x.status === "rejected") throw x.reason;
-		const layers = images.slice(1), good = await Promise.all(layers.map((im) => whole(im, cfg.layerMs ?? LAYER_MS))), lost = layers.filter((_, i) => !good[i]);
+		const layers = images.slice(1), good = await Promise.all(layers.map((im) => whole(im, cfg.layerMs ?? LAYER_MS, (done) => hooks.layer?.(im.store.id!.sha256, done, im.size)))), lost = layers.filter((_, i) => !good[i]);
 		if (lost.length) throw new CodedError("layer-missing", lost.map((im) => im.store.id!.sha256).join(" "));
 		return images;
 	} catch (e) {

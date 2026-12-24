@@ -30,6 +30,7 @@ export class DesktopDevices {
 	#next: MessagePort | null = null;
 	/** The last place of the pointer, 0 to 1. */
 	#at: { x: number; y: number } | null = null;
+	#scrolled = 0;
 	/** The last change of the sound card, for a page that comes later. */
 	#sound = NO_SOUND;
 	#agent: VsockConnection | null = null;
@@ -184,9 +185,11 @@ export class DesktopDevices {
 			case "button":
 				if (m.down) this.#nudge();
 				return void e?.tabletButton(m.code, m.down);
-			case "wheel":
-				this.#nudge();
-				return void e?.tabletWheel(m.clicks);
+			case "scroll":
+				// Once for a turn: each step of it would be two more events for the programs.
+				if (performance.now() - this.#scrolled > 500) this.#nudge();
+				this.#scrolled = performance.now();
+				return void this.#kernel?.kernel.evdev.tabletScroll(m.up, m.right);
 			case "all": return this.#screen();
 			case "release": return void e?.releaseAll();
 			case "agent":

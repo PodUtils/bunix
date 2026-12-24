@@ -15,18 +15,24 @@
 //        has read). It needs gh. In the release a file has
 //        its hash in its name (`asset` in the lock file), so nothing is
 //        replaced, and older commits still build.
+//   node scripts/inputs.mjs layers SYSTEM RUN ARTIFACT
+//        the programs of a system as layers, from this run of features.yml: it
+//        gets the artifact and puts each selection and its disks into the
+//        release and into the lock file, with their origin
 //
 // `release.site` of the lock file says which files the site is made of: the
 // kernel, the image, the files `beside` it, and the translated code (`packs`,
 // `packAbi`). `systems` has the others beside Debian: { "alpine": "FILE.erofs" },
 // with FILE.json next to it; each has a directory in app/systems/, and setup
-// shows them in this order. scripts/cloud-env.sh gives all to app/build.sh.
+// shows them in this order. `layers` has for a system each file of its layers
+// and its name in the release: { "debian": { "desktop.erofs": "debian-desktop.erofs" } }.
+// scripts/cloud-env.sh gives all to app/build.sh.
 // Another system is a change of the lock file only.
 // Exit codes: 0 done, 1 a step failed, 2 a checksum is wrong, 64 usage.
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, copyFileSync, createReadStream, createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, createReadStream, createWriteStream, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Readable } from "node:stream";
@@ -116,6 +122,12 @@ const STEPS = {
 			writeFileSync(join(at, "abi.txt"), `${packAbi}\n`);
 			set.PACKS = "packs";
 		}
+		rmSync(join(dir, "layers"), { recursive: true, force: true });
+		for (const [id, files] of layered()) {
+			mkdirSync(join(dir, "layers", id), { recursive: true });
+			for (const [n, name] of Object.entries(files)) linkSync(join(dir, name), join(dir, "layers", id, n));
+			set.LAYERS = "layers";
+		}
 		// For scripts/cloud-env.sh. A value that is set already stays.
 		const systems = more.length ? `: "\${SYSTEMS:=${["debian", ...more.map(([id]) => id)].map((id) => `$_bunix_root/app/systems/${id}`).join(":")}}"\nexport SYSTEMS\n` : "";
 		writeFileSync(join(dir, "site.sh"), systems + Object.entries(set).map(([k, n]) => `: "\${${k}:=$_bunix_in/${n}}"\nexport ${k}\n`).join("") + (packs.length ? `: "\${PACK_ABI:=${packAbi}}"\nexport PACK_ABI\n` : ""));
@@ -123,10 +135,12 @@ const STEPS = {
 };
 /** The systems beside Debian: [id, image]. */
 const others = () => Object.entries(lock.release.site.systems ?? {});
+/** The systems with layers: [id, { file: its name in the release }]. */
+const layered = () => Object.entries(lock.release.site.layers ?? {});
 /** All files that the site is made of. */
 function siteFiles() {
 	const { kernel, image, beside = [], packs = [] } = lock.release.site;
-	return [kernel, image, ...beside, ...packs, ...others().flatMap(([, n]) => [n, n.replace(/\.erofs$/, ".json")])];
+	return [kernel, image, ...beside, ...packs, ...others().flatMap(([, n]) => [n, n.replace(/\.erofs$/, ".json")]), ...layered().flatMap(([, files]) => Object.values(files))];
 }
 async function release(name) {
 	const f = lock.release.files[name];
@@ -152,7 +166,31 @@ function check() {
 	if (bad.length) fail(`inputs.lock.json names podcrates ${tag} (${commit}), and these files do not: ${bad.join(", ")}`);
 }
 
-async function put(from) {
+/** The files of a run of features.yml that the site needs: each selection, and the disks that it names. */
+async function layers(system, id, artifact) {
+	const dir = mkdtempSync(join(tmpdir(), "layers-")), out = mkdtempSync(join(tmpdir(), "layers-"));
+	process.on("exit", () => { for (const d of [dir, out]) rmSync(d, { recursive: true, force: true }); });
+	run("gh", ["run", "download", id, "--repo", REPO, "--name", artifact, "--dir", dir]);
+	const need = {}, name = (n) => `${system}-${n.replaceAll("+", "_")}`;
+	for (const n of readdirSync(dir).filter((n) => n.endsWith(".json"))) {
+		const s = JSON.parse(readFileSync(join(dir, n), "utf8"));
+		if (s.schema !== "podos-selection-1" || s.system !== system) continue;
+		need[n] = name(n);
+		for (const l of s.layers) {
+			if (await sha256(join(dir, `${l.name}.erofs`)) !== l.sha256) fail(`${l.name}.erofs is not the one of ${n}`, 2);
+			need[`${l.name}.erofs`] = name(`${l.name}.erofs`);
+		}
+	}
+	if (!Object.keys(need).length) fail(`the artifact ${artifact} of run ${id} has no selection for ${system}`);
+	for (const [n, as] of Object.entries(need)) linkSync(join(dir, n), join(out, as));
+	const { site, files } = lock.release, old = Object.values(site.layers?.[system] ?? {});
+	(site.layers ??= {})[system] = Object.fromEntries(Object.entries(need).sort(([a], [b]) => (a < b ? -1 : 1)));
+	await put(out, { repo: REPO, run: Number(id), artifact });
+	for (const n of old) if (!siteFiles().includes(n)) delete files[n];
+	writeFileSync(LOCK, `${JSON.stringify(lock, null, "\t")}\n`);
+}
+
+async function put(from, origin = null) {
 	if (!lock.release.url.endsWith("/testing")) fail("the inputs are not in the release testing: its files never change");
 	const names = readdirSync(from).filter((n) => n !== "SHA256SUMS" && statSync(join(from, n)).isFile()).sort();
 	if (!names.length || names.some((n) => !NAME.test(n))) fail(`no files, or a bad name, in ${from}`);
@@ -165,9 +203,12 @@ async function put(from) {
 	const files = lock.release.files, there = new Set(spawnSync("gh", ["release", "view", "testing", "--repo", REPO, "--json", "assets", "--jq", ".assets[].name"], { encoding: "utf8" }).stdout.split("\n"));
 	for (const n of names) {
 		const sum = await sha256(join(from, n)), size = statSync(join(from, n)).size;
-		if (files[n]?.sha256 === sum) continue;
+		if (files[n]?.sha256 === sum) {
+			if (origin && n.endsWith(".erofs")) files[n].origin = origin;
+			continue;
+		}
 		const asset = `${sum.slice(0, 12)}-${n}`;
-		files[n] = { sha256: sum, size, asset };
+		files[n] = { sha256: sum, size, asset, ...(origin && n.endsWith(".erofs") ? { origin } : {}) };
 		if (there.has(asset)) continue;
 		copyFileSync(join(from, n), join(tmp, asset));
 		run("gh", ["release", "upload", "testing", "--repo", REPO, join(tmp, asset)]);
@@ -183,7 +224,8 @@ if (what === "get") {
 	for (const a of args.length ? args : Object.keys(STEPS)) await (STEPS[a] ? STEPS[a]() : release(a));
 } else if (what === "check") check();
 else if (what === "put" && args.length === 1) await put(resolve(args[0]));
+else if (what === "layers" && args.length === 3 && /^[a-z][a-z0-9-]*$/.test(args[0]) && /^\d+$/.test(args[1])) await layers(...args);
 else {
-	console.error(readFileSync(import.meta.filename, "utf8").split("\n").slice(2, 26).map((l) => l.replace(/^\/\/ ?/, "")).join("\n"));
+	console.error(readFileSync(import.meta.filename, "utf8").split("\n").slice(2, 31).map((l) => l.replace(/^\/\/ ?/, "")).join("\n"));
 	process.exit(64);
 }

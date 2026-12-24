@@ -1,3 +1,65 @@
+diff -ruN a/js/core/input.ts b/js/core/input.ts
+--- a/js/core/input.ts	2026-12-24 02:31:36.965664375 +0000
++++ b/js/core/input.ts	2026-12-24 02:31:36.965664375 +0000
+@@ -28,7 +28,10 @@
+ export const SYN_REPORT = 0;
+ export const REL_X = 0;
+ export const REL_Y = 1;
++export const REL_HWHEEL = 6;
+ export const REL_WHEEL = 8;
++export const REL_WHEEL_HI_RES = 11;
++export const REL_HWHEEL_HI_RES = 12;
+ export const ABS_X = 0;
+ export const ABS_Y = 1;
+ /** The tablet's ABS_X/ABS_Y range is 0..ABS_MAX. */
+@@ -40,6 +43,10 @@
+ export const INPUT_KEYBOARD = 0;
+ export const INPUT_MOUSE = 1;
+ export const INPUT_TABLET = 2;
++/** In the open mask: the absolute pointer has the two wheels with small steps. Not each kernel does. */
++export const INPUT_SMALL_STEPS = 1 << 8;
++/** Small steps of one click of a wheel, as Linux counts them. */
++const CLICK = 120;
+ 
+ const ENODEV = 19;
+ /** Queued events at most (each 4 numbers); further motion is dropped. */
+@@ -121,6 +128,8 @@
+ 	#tabletButtons = new Set<number>();
+ 	/** Last absolute position sent (device units), to skip repeats. */
+ 	#abs: [number, number] = [-1, -1];
++	/** Small steps that are not a whole click yet: of the wheel, and of the one to the side. */
++	#steps: [number, number] = [0, 0];
+ 	#memory: () => WebAssembly.Memory;
+ 	#raise: () => void;
+ 	#onChange: ((state: InputState) => void) | undefined;
+@@ -228,6 +237,27 @@
+ 		return clicks ? this.#send(INPUT_TABLET, [EV_REL, REL_WHEEL, clicks]) : true;
+ 	}
+ 
++	/**
++	 * Small steps of the wheels of the absolute pointer, CLICK to a click: up
++	 * and right are positive. A program gets the clicks too. A kernel without
++	 * small steps gets the clicks of the first wheel only.
++	 */
++	tabletScroll(up: number, right: number): boolean {
++		if (!this.tabletOpen) return this.#drop();
++		const small = !!(this.mask & INPUT_SMALL_STEPS), ev: number[] = [];
++		for (const [i, steps, code, click] of [[0, up, REL_WHEEL_HI_RES, REL_WHEEL], [1, right, REL_HWHEEL_HI_RES, REL_HWHEEL]] as const) {
++			const n = Math.round(steps);
++			if (!n || (i && !small)) continue;
++			// A turn back begins a new click.
++			if (this.#steps[i] * n < 0) this.#steps[i] = 0;
++			const clicks = Math.trunc((this.#steps[i] + n) / CLICK);
++			this.#steps[i] += n - clicks * CLICK;
++			if (small) ev.push(EV_REL, code, n);
++			if (clicks) ev.push(EV_REL, click, clicks);
++		}
++		return ev.length ? this.#send(INPUT_TABLET, ev) : true;
++	}
++
+ 	/** Release every key and button the guest saw pressed (e.g. when the page loses focus). */
+ 	releaseAll(): void {
+ 		for (const c of [...this.#keys]) this.key(c, false);
 diff -ruN a/js/core/kernel.ts b/js/core/kernel.ts
 --- a/js/core/kernel.ts	2026-12-23 16:18:02.932530119 +0000
 +++ b/js/core/kernel.ts	2026-12-23 16:18:03.100529374 +0000

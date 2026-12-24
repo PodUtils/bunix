@@ -146,7 +146,7 @@ export class Wizard {
 		this.tried = true;
 		if (this.#file || this.#events.signal.aborted || !["welcome", "summary"].includes(this.page)) return;
 		const now = drawView(VIEWS[this.page](this));
-		for (const id of ["setup-offer", "setup-time"]) {
+		for (const id of ["setup-offer", "setup-text", "setup-time"]) {
 			const old = this.root.querySelector(`#${id}`), next = now.querySelector(`#${id}`);
 			if (old && next) old.replaceChildren(...next.childNodes);
 		}

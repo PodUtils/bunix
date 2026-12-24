@@ -414,7 +414,7 @@ export class SegDisk {
 
 	/** For a machine snapshot and an export: make all writes durable now. The next write changes `gen` first, so the result names this content only. */
 	seal(): Point {
-		this.store.flushLog();
+		this.#flushSeal();
 		this.#sealed = true;
 		return this.point;
 	}
@@ -424,10 +424,15 @@ export class SegDisk {
 		try {
 			return { point: this.seal(), done: Promise.resolve() };
 		} catch (e) {
-			if (!isFull(e)) throw e;
+			if (this.failed || !isFull(e)) throw e;
 		}
 		this.#sealed = true;
-		return { point: this.point, done: this.keeper.urgent(() => this.store.flushLog(), false) };
+		return { point: this.point, done: this.keeper.urgent(() => this.#flushSeal(), false) };
+	}
+
+	#flushSeal(): void {
+		if (this.failed) throw this.failed;
+		this.store.flushLog();
 	}
 
 	// --- housekeeping and the end ----------------------------------------------------

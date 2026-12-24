@@ -36,3 +36,11 @@ ordered lines on the connection across five compactions. The scheduled
 keep, key during release, and suspend to another tab passed. All nine
 stress rounds passed. The final sample had 12 fork rounds and 125 files.
 Both commands exited 0 with set5 and the product Chromium launcher.
+
+On clean main at bb7a1a4d, mem/test/net.ts received 1162 ordered
+response lines on the same TCP connection through five compactions.
+It passed keep, key delivery during release, and transfer to another
+tab. The run of mem/test/stress.ts 9 passed all nine rounds. The final
+sample had 12 fork rounds and 139 files. The job exited 0. An earlier
+clean run at 09678f04 missed the 1500 ms refusal limit in round zero.
+The limit and the refusal checks were identical in both runs.

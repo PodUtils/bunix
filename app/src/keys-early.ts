@@ -31,8 +31,16 @@ function take(e: Event, t: Taken): void {
 	early.onTake?.();
 }
 
+/** The browser has its own use for this key now. */
+function browsers(e: KeyboardEvent): boolean {
+	// The user marked text on the page, and copies it. For Linux it would be the end of the program that runs.
+	if (e.ctrlKey && e.key.toLowerCase() === "c") return !!getSelection()?.toString();
+	// Without a mouse, Tab is the way to the buttons. In a line that was begun it completes a name.
+	return e.key === "Tab" && !early.list.length && document.body?.dataset.view !== "machine";
+}
+
 addEventListener("keydown", (e) => {
-	const keys = e.isComposing || !nobody() ? null : bytesOf(e);
+	const keys = e.isComposing || !nobody() || browsers(e) ? null : bytesOf(e);
 	if (keys !== null) take(e, { keys });
 }, true);
 addEventListener("paste", (e) => {

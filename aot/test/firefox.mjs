@@ -32,15 +32,23 @@ async function exec(program, args, user = "root", timeout = 240000) {
 	return r.stdout;
 }
 
+async function newFile(out, write) {
+	const tmp = mkdtempSync(path.join(path.dirname(path.resolve(out)), ".firefox-"));
+	const file = path.join(tmp, "output");
+	try {
+		await write(file);
+		linkSync(file, out);
+	} finally { rmSync(tmp, {recursive: true, force: true}); }
+}
+
 // Check each chunk and the whole file before publishing the extracted ELF.
 async function copyLibrary(out) {
 	const lib = "/usr/lib/firefox-esr/libxul.so";
 	const digest = (await exec("sha256sum", [lib])).split(" ")[0];
 	const size = Number((await exec("stat", ["-Lc", "%s", lib])).trim());
 	assert.ok(Number.isSafeInteger(size) && size > 0);
-	const tmp = mkdtempSync(path.join(path.dirname(path.resolve(out)), ".firefox-"));
-	const file = path.join(tmp, "libxul.so"), sum = createHash("sha256");
-	try {
+	await newFile(out, async file => {
+		const sum = createHash("sha256");
 		const fd = openSync(file, "wx");
 		try {
 			const block = 192 * 1024;
@@ -53,9 +61,8 @@ async function copyLibrary(out) {
 			}
 		} finally { closeSync(fd); }
 		assert.equal(sum.digest("hex"), digest);
-		linkSync(file, out);
-		console.log(`libxul.so ${size} bytes sha256 ${digest}`);
-	} finally { rmSync(tmp, {recursive: true, force: true}); }
+	});
+	console.log(`libxul.so ${size} bytes sha256 ${digest}`);
 }
 
 try {
@@ -72,7 +79,7 @@ try {
 	assert.equal(stats.insns > before, Boolean(opt.pack));
 	if (opt.record) {
 		assert.ok(Object.keys(stats.profile?.counts ?? {}).length > 0, "empty Firefox profile");
-		writeFileSync(opt.record, JSON.stringify(stats.profile), {flag: "wx"});
+		await newFile(opt.record, file => writeFileSync(file, JSON.stringify(stats.profile)));
 	}
 	console.log(JSON.stringify({output: output.trim(), ms, active: stats.active, instructions: stats.insns - before}));
 	if (opt.elf) await copyLibrary(opt.elf);

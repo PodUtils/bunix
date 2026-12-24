@@ -122,3 +122,43 @@ prompt, time of each search, pack entries per job and process memory.
 The SDK uses the first matching pack for a shared page. Keep the pack
 order when repeating a measurement. Process memory includes the whole
 browser. The server and browser stay open across variants.
+
+## Build and check a Firefox pack
+
+Use a desktop image that contains Firefox ESR and Python 3. Set `SDK`,
+`KERNEL`, `IMAGE` and `CMDLINE` to the matching SDK source directory,
+kernel, desktop EROFS file and text file with the guest command line.
+Set `LLVM` to the LLVM 22 binary directory.
+
+The fixture opens a local page in a fresh Firefox profile. It checks
+the screenshot dimensions and page colour. Each run starts a disposable
+guest with 1536 MiB and one CPU. The sparse data disk keeps its written
+blocks in memory. Use a fresh output directory.
+
+```sh
+mkdir -p firefox-test/root/usr/lib/firefox-esr
+firefox_trial() {
+  node aot/test/firefox.mjs --src "$SDK" --bundle "$KERNEL" --image "$IMAGE" \
+    --cmdline "$CMDLINE" "$@"
+}
+firefox_trial --elf firefox-test/root/usr/lib/firefox-esr/libxul.so
+firefox_trial --record firefox-test/first.json
+firefox_trial --record firefox-test/second.json
+for words in 10000 25000 50000; do
+  out="firefox-test/pack-$words"
+  mkdir "$out"
+  python3 aot/aot.py --root firefox-test/root --report-dir "$out" \
+    --profile firefox-test/first.json --profile firefox-test/second.json \
+    --words "$words" --workload firefox -j2 -o "$out"
+  firefox_trial --pack "$out/pack.wasm"
+done
+```
+
+The first run verifies the library digest against its guest file. Each
+recording must render the page and contain instruction counts. Each pack
+must render the same page and retire instructions during the job. The
+result includes elapsed time and the instruction count for this workload.
+Read `omitted.jsonl` in each output directory for the exclusion reason
+and address of each omitted function. This test explicitly loads the
+pack at startup. The desktop interaction and on-demand load checks
+require their own workloads.

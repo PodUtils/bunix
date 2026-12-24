@@ -35,7 +35,8 @@ def check_png(data):
     pixels = zlib.decompress(compressed)
     channels = 3 if header[3] == 2 else 4
     # All five PNG filters use zero neighbours for the first pixel.
-    if len(pixels) != 200 * (1 + 320 * channels) or pixels[0] > 4 or pixels[1:4] != bytes.fromhex("176639"):
+    expected = bytes.fromhex("176639ff" if channels == 4 else "176639")
+    if len(pixels) != 200 * (1 + 320 * channels) or pixels[0] > 4 or pixels[1:1 + channels] != expected:
         raise ValueError("The screenshot does not contain the test page")
 
 

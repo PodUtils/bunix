@@ -19,7 +19,7 @@ import { dropImports } from "./import-files.ts";
 import { afterInstall, keepFiles } from "./keep.ts";
 import { saveAtTheEnd } from "./leaving.ts";
 import { Look } from "./look.ts";
-import { isId, lockName, Machines, names, opens, type MachineRecord } from "./machines.ts";
+import { isId, lockName, Machines, opens, usual, type MachineRecord } from "./machines.ts";
 import { Menu } from "./menu.ts";
 import { NetNotices } from "./net-notices.ts";
 import type { NetReport } from "./net-worker.ts";
@@ -338,7 +338,8 @@ export class App {
 
 	/** Remove the content that no machine and no page needs. Null: not now. Another tab uses the content, or nobody knows what the page needs, because the release of the site is not here. */
 	async clean(): Promise<string[] | null> {
-		return this.newest ? await this.content.collect(async () => new Set([...await this.machines.needs(), this.site.release, ...names(this.newest)])) : null;
+		const { newest } = this;
+		return newest && await this.content.collect(async () => new Set([...await this.machines.needs(), this.site.release, ...usual(newest)]));
 	}
 
 	#terminal(): Screen {
@@ -383,6 +384,7 @@ export class App {
 			notice("again", code === "guest-fault" ? words.fault : words.restart);
 		});
 		on<Code>("went-back", () => notice("back", words.wentBack));
+		on<string[]>("without", (ids) => (this.desktop.reset(), notice("without", text.trouble.without(ids), [{ text: words.tryAgain, run: () => void s.restart() }])));
 		on<Fault>("fail", (f) => { if (!this.setup.busy) this.fail(f); });
 	}
 

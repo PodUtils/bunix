@@ -389,17 +389,17 @@ async function guestDialog(t: Tab, parent: Win, name: RegExp): Promise<Win> {
 	});
 }
 
-/** Use the Firefox file chooser inside Linux. */
+/** Paste a local URL in Firefox and wait for the guest page title. */
 export async function firefoxFile(t: Tab, f: Win, path: string, title: string): Promise<void> {
 	await f.bringToFront();
-	await f.setViewportSize({ width: 1200, height: 840 });
-	await ready(f);
-	await f.keyboard.press("Control+o");
-	const open = await guestDialog(t, f, /open/i);
-	await open.keyboard.press("Control+l");
-	await open.keyboard.type(path);
-	await open.keyboard.press("Enter");
-	await until("Firefox shows " + title, async () => (await f.evaluate<string, void>("document.title")).includes(title));
+	await calm(t);
+	await f.mouse.click(480, 64);
+	await f.keyboard.press("Control+l");
+	await f.evaluate((url) => navigator.clipboard.writeText(url), "file://" + path);
+	await f.keyboard.press("Control+v");
+	await calm(t, 15_000);
+	await f.keyboard.press("Enter");
+	await until("Firefox shows " + title, async () => (await f.evaluate<string, void>("document.title")).includes(title), 180_000);
 }
 
 /** Download in Firefox, edit the download in Writer, and print the saved file in Firefox. */
@@ -407,13 +407,13 @@ export async function fileBetweenPrograms(x: Bench): Promise<void> {
 	const t = await begin(x), dir = "/home/user", name = "window-letter.txt";
 	const file = dir + "/Downloads/" + name, pdf = dir + "/window-proof.pdf";
 	const initial = "from firefox", addition = " and saved in writer", expected = initial + addition;
-	const page = '<title>Window download</title><a autofocus download="' + name +
+	const page = '<title>Window download</title><a style="position:fixed;inset:0" download="' + name +
 		'" href="data:text/plain,from%20firefox">Download the letter</a>';
 	await t.must(`test ! -e ${file} && test ! -e ${pdf} && cat >${dir}/download.html <<'HTML'\n${page}\nHTML`, "user");
 	await chooser(t);
 	const f = await choose(t, "Firefox ESR", 300_000);
 	await firefoxFile(t, f, dir + "/download.html", "Window download");
-	await f.keyboard.press("Enter");
+	await f.mouse.click(300, 300);
 	await until("the Firefox download", async () => {
 		const result = await t.sh("cat " + file);
 		return result.exitCode === 0 && result.stdout === initial;
@@ -453,7 +453,8 @@ export async function fileBetweenPrograms(x: Bench): Promise<void> {
 	await f.keyboard.press("Enter");
 	const save = await guestDialog(t, f, /save|file name/i);
 	await save.keyboard.press("Control+a");
-	await save.keyboard.type(pdf);
+	await save.evaluate((path) => navigator.clipboard.writeText(path), pdf);
+	await save.keyboard.press("Control+v");
 	await save.keyboard.press("Enter");
 	await until("the complete PDF", async () => (await t.sh(`test "$(head -c 5 ${pdf})" = '%PDF-' && tail -c 1024 ${pdf} | grep -aq '%%EOF'`)).exitCode === 0);
 	const printed = await t.must("pdftotext " + pdf + " -");

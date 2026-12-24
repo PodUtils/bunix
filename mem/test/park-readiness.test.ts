@@ -40,3 +40,28 @@ test("a cold guest can checkpoint before login and park after login", async () =
 	await saver.watch(allows);
 	assert.deepEqual(calls, ["freeze", "resume", "freeze", "resume", "park"]);
 });
+
+test("a queued automatic park checks readiness again before it stops the guest", async () => {
+	const entered = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>();
+	let parks = 0, ready = true;
+	const machine = {
+		state: "running", refresh: async () => ({
+			sessions: 0, frames: 0, networkSince: null, quietSince: 0,
+			jobs: [], fresh: false, peakUsed: 100, needed: 100,
+		}),
+		park: async () => { parks++; return { bytes: 10 }; },
+	};
+	const saver = new Saver({
+		state: "running", machine, host: { now: () => 10_000, view: { hidden: false } },
+		ops: { checkpoint: async () => { entered.resolve(); await resume.promise; } },
+		serial: (fn: () => Promise<unknown>) => fn(), log() {},
+	} as unknown as Saved);
+	const automatic = saver.watch(() => ready);
+	await entered.promise;
+	ready = false;
+	resume.resolve();
+	await automatic;
+	assert.equal(parks, 0);
+	await saver.keep("park");
+	assert.equal(parks, 1, "the explicit park remains available");
+});

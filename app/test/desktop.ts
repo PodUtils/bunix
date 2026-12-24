@@ -25,6 +25,13 @@ const shot = async (t: Tab, name: string) => void (process.env.SHOT && await t.p
 async function picture(t: Tab, x: Bench, what: string): Promise<void> {
 	const png = await t.p.screenshot({}) as Buffer;
 	x.ok(png.length > 9000, `${what}: the picture has only ${png.length} bytes`);
+	// The terminal bar alone can make a large screenshot even when the guest has drawn only its background.
+	await until(`colours on the desktop ${what}`, () => t.p.evaluate(`(() => {
+		const c = document.querySelector("#desktop canvas");
+		const ctx = new OffscreenCanvas(256, 128).getContext("2d");
+		ctx.drawImage(c, 0, 0, 256, 128);
+		return new Set(new Uint32Array(ctx.getImageData(0, 0, 256, 128).data.buffer)).size > 30;
+	})()`));
 }
 
 const FILE = "/home/user/letter.txt", RUN = "/usr/lib/podos/web-desktop run --";
@@ -33,9 +40,19 @@ const typed = new WeakMap<Bench, string>();
 /** Save with Ctrl+S. The file has all that the user typed: nothing lost, nothing two times. */
 async function saved(t: Tab, x: Bench): Promise<void> {
 	await t.p.keyboard.press("Control+s");
+	await contents(t, x);
+}
+
+async function contents(t: Tab, x: Bench): Promise<void> {
 	let got = "";
 	await until("the text in the file", async () => (got = (await t.sh(`cat ${FILE}`)).stdout) === typed.get(x), 20_000).catch(() => {});
-	x.eq(got, typed.get(x), "the file");
+	const want = typed.get(x)!;
+	if (want.length < 4096) return x.eq(got, want, "the file");
+	if (got !== want) {
+		let at = 0;
+		while (at < got.length && at < want.length && got[at] === want[at]) at++;
+		throw new Error(`the file differs at character ${at}. Read ${got.length}, expected ${want.length}`);
+	}
 }
 /** Type a line into the open editor. */
 async function write(t: Tab, x: Bench, line: string): Promise<void> {
@@ -46,20 +63,33 @@ async function write(t: Tab, x: Bench, line: string): Promise<void> {
 	await saved(t, x);
 }
 
-async function begin(x: Bench): Promise<{ t: Tab; pid: string }> {
+/** Give the memory of the idle machine back. An event of the guest can cancel it, and then the page does it a little later. */
+async function park(t: Tab, x: Bench): Promise<void> {
+	await until("the machine is parked", () => t.p.evaluate("bunix.session.machine.park({noJobs:true}).then(() => true, (e) => { if (e.code !== 'save-cancelled') throw e; return false; })"), 20_000);
+	x.eq(await t.p.evaluate("bunix.session.machine.state"), "parked", "the machine");
+}
+
+async function begin(x: Bench, parked = false): Promise<{ t: Tab; pid: string }> {
 	const t = await x.first();
 	await t.waitRunning();
 	await t.waitText(PROMPT);
 	x.eq(await t.p.evaluate("document.getElementById('m-desktop').hidden"), false, "the button is hidden");
+	if (parked) await park(t, x);
 	const t0 = Date.now();
 	await t.p.click("#m-desktop");
 	await ready(t);
 	x.note(`click on "Start desktop" to the desktop: ${Date.now() - t0} ms`);
 	await shot(t, "start");
 	await picture(t, x, "after the start");
-	await t.must(`touch ${FILE}; ${RUN} l3afpad ${FILE}`);
-	await until("the editor", async () => /letter/.test(await t.must("DISPLAY=:0 icesh list", "user")));
-	await sleep(2500);
+	await t.must(`touch ${FILE} && test -w ${FILE}`, "user");
+	await t.must(`${RUN} l3afpad ${FILE}`);
+	// Without a target icesh can wait for a click. The active editor has the name of our file.
+	let title = "";
+	await until("the editor has focus", async () => {
+		const r = await t.sh("DISPLAY=:0 icesh -f getWindowTitle", "user", 3000);
+		title = r.stdout.trim() || r.stderr.trim();
+		return r.exitCode === 0 && title.includes("letter.txt");
+	}).catch((e: Error) => { throw new Error(`${e.message}. Active window: ${title}`); });
 	await write(t, x, "written in the first session");
 	return { t, pid: await t.must("pgrep l3afpad") };
 }
@@ -78,30 +108,102 @@ async function goesOn(t: Tab, x: Bench, pid: string, line: string): Promise<void
 	await shot(t, line.replaceAll(" ", "-"));
 }
 
+/**
+ * Reload or close the tab as a careful user does. A slow PC does not always
+ * finish its save in the moment that a browser gives a page (app/src/leaving.ts).
+ * Then the browser asks, the user stays, and goes a little later.
+ */
+async function leave(t: Tab, x: Bench, go: () => Promise<unknown>, left: () => Promise<boolean>): Promise<void> {
+	x.b.stays = true;
+	try {
+		for (let i = 0; i < 8; i++) {
+			const asked = x.b.asked;
+			await go();
+			for (const end = Date.now() + 15_000; x.b.asked === asked && Date.now() < end; await sleep(50)) if (await left()) return void (i && x.note(`the browser asked ${i} times before the tab could go`));
+			await sleep(3000);
+		}
+	} finally {
+		x.b.stays = false;
+	}
+	throw new Error("the page asked to stay each time");
+}
+
+/** The first save must include the paste and later typing, even if the editor was stopped. */
+async function replaceDuringSave(x: Bench, paragraph: string): Promise<void> {
+	const { t, pid } = await begin(x);
+	await t.p.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+	await t.p.keyboard.type("replace");
+	await t.p.keyboard.press("Control+Shift+ArrowLeft");
+	await t.p.keyboard.press("Control+c");
+	await until("the selected word", () => t.p.evaluate("navigator.clipboard.readText().then(s => s === 'replace')"));
+	await t.p.evaluate((s) => navigator.clipboard.writeText(s), paragraph);
+	await t.must("pkill -STOP -x l3afpad");
+	await t.p.evaluate(`(async () => {
+		const m = bunix.session.machine;
+		document.addEventListener("paste", () => { document.body.dataset.pasteState = m.state; }, { once: true, capture: true });
+		await m.suspend();
+	})()`);
+	await t.p.keyboard.press("Control+v");
+	x.eq(await t.p.evaluate("document.body.dataset.pasteState"), "suspended", "the browser delivered the paste between workers");
+	await t.p.evaluate("bunix.session.machine.resume()");
+	await t.p.keyboard.type(" tail");
+	typed.set(x, `${typed.get(x)}${paragraph} tail`);
+	await t.p.keyboard.press("Control+s");
+	try {
+		await until("input waits for the stopped editor", () => t.p.evaluate(
+			`document.querySelector("#desktop .dw-note")?.textContent === "Linux is busy. Your input is waiting."`));
+	} finally {
+		await t.must("pkill -CONT -x l3afpad");
+	}
+	await contents(t, x);
+	x.eq(await t.must("pgrep l3afpad"), pid, "the editor is the same process");
+}
+
 await main({
 	/** Start, work, terminal and back, reload, a new browser, a killed browser. */
 	desktop: { async run(x) {
 		let { t, pid } = await begin(x);
+		const width = await t.p.evaluate<number, void>(`${SCREEN}.width`);
+		await t.p.setViewportSize({ width: 1136, height: 740 });
+		await until("the guest changes its screen size", () => t.p.evaluate(`${SCREEN}.width !== ${width}`));
+		x.eq(await t.p.evaluate(`[...document.querySelectorAll("#desktop .dw-cover")].every(c => getComputedStyle(c).display === "none")`), true, "a resize leaves the desktop uncovered");
 		// The terminal, and the desktop again.
 		await t.p.click("#m-desktop");
 		x.eq(await t.p.evaluate("document.getElementById('term').hidden"), false, "the terminal");
 		await t.p.click("#m-desktop");
 		await write(t, x, "after a look at the terminal");
 
-		await t.p.reload();
+		const born = () => t.p.evaluate<number, void>("performance.timeOrigin"), first = await born();
+		await leave(t, x, () => t.p.evaluate("(setTimeout(() => location.reload(), 0), 0)"), async () => await born().catch(() => first) !== first);
 		await goesOn(t, x, pid, "after a reload");
 
+		// Let Chromium close the tab as a user does. Closing the automation context skips the page's unload events.
+		await leave(t, x, () => t.p.close({ runBeforeUnload: true }), async () => !x.b.ctx.pages().includes(t.p));
 		await x.b.close();
 		await x.browser();
 		t = await x.tab();
 		await goesOn(t, x, pid, "in a new browser");
+
+		// A process kill has no unload event. Recover the last completed save in a new browser.
+		await t.p.evaluate("bunix.session.sleep()");
+		x.b.kill("browser");
+		await x.b.gone();
+		await x.b.close();
+		await x.browser();
+		t = await x.tab();
+		await goesOn(t, x, pid, "after a browser kill");
 	} },
 	/** The user types while the page saves the machine and gives its memory back, ten times. */
 	busy: { async run(x) {
 		const { t } = await begin(x), text = "the quick brown fox jumps over the lazy dog 0123456789 ";
 		const worst: number[] = [];
 		for (let i = 0; i < 10; i++) {
-			const save = t.p.evaluate(`(async () => { const t0 = performance.now(); await bunix.session.keep(true); return performance.now() - t0; })()`);
+			const save = t.p.evaluate(`(async () => {
+				const m = bunix.session.machine, count = m.compactions, t0 = performance.now();
+				await bunix.session.keep("renew");
+				if (m.compactions !== count + 1) throw new Error("the save did not replace the worker");
+				return performance.now() - t0;
+			})()`);
 			for (const c of text) {
 				await t.p.keyboard.press(c === " " ? "Space" : c);
 				await sleep(50);
@@ -112,10 +214,66 @@ await main({
 			await saved(t, x);
 		}
 		x.note(`ten saves with a new worker, ${Math.round(Math.max(...worst))} ms at most, while the user typed`);
+		// This guest has only our idle editor. The desktop's first key must wake it without a terminal command.
+		// Ctrl+S comes while the new worker connects: on Windows its Ctrl waits for an AltGr then.
+		for (const c of "abcdefgh") {
+			await park(t, x);
+			await t.p.keyboard.press(c);
+			await t.waitFor("bunix.session.machine.state === 'running'", 5000);
+			typed.set(x, `${typed.get(x)}${c}`);
+			await saved(t, x);
+		}
+	} },
+	paste: { run: (x) => replaceDuringSave(x, "This paragraph arrived during a save.\nIt belongs in the editor exactly once.") },
+	"paste-long": { run: (x) => replaceDuringSave(x, "Each row must arrive before the tail.\n".repeat(6600)) },
+	/** Each drop names the file Linux actually created. */
+	drop: { async run(x) {
+		const { t } = await begin(x);
+		for (const [text, name] of [["first", "photo.bin"], ["second", "photo (2).bin"]] as const) {
+			await t.p.evaluate((s) => {
+				const data = new DataTransfer();
+				data.items.add(new File([s], "photo.bin"));
+				document.querySelector('#desktop [role="application"]')!.dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true }));
+			}, text);
+			await until("the completed drop", () => t.p.evaluate("document.querySelector('#desktop .dw-note')?.textContent.includes('is in Downloads in Linux.')"));
+			x.eq(await t.must(`cat "$HOME/Downloads/${name}"`, "user"), text, "the received file");
+			x.eq(await t.p.textContent("#desktop .dw-note"), `${name} is in Downloads in Linux.`, "the visible destination");
+		}
+		x.eq(await t.must('cat "$HOME/Downloads/photo.bin"', "user"), "first", "the first file stayed intact");
+	} },
+	/** A finger and a pen come to the programs as what they are. The first touch is still a click: it makes the device. */
+	touch: { async run(x) {
+		const { t } = await begin(x), cdp = await t.p.context().newCDPSession(t.p);
+		const finger = async (...ways: [number, number][][]) => {
+			const at = (i: number) => ways.map((w, id) => ({ x: w[i]![0], y: w[i]![1], id }));
+			await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: at(0) });
+			for (let i = 1; i < ways[0]!.length; i++) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: at(i) });
+			await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+		};
+		const pen = (type: string, px: number, force: number) => cdp.send("Input.dispatchMouseEvent", { type, x: px, y: 300, force, buttons: force ? 1 : 0, button: type === "mouseMoved" ? "none" : "left", pointerType: "pen", clickCount: 1 });
+		const device = (name: string) => until(name, async () => (await t.sh("DISPLAY=:0 xinput list --name-only", "user")).stdout.includes(name), 20_000);
+		const events = async (name: string) => (await t.sh(`grep -c '(${name})' /tmp/xi`, "user")).stdout.trim();
+		await finger([[300, 300]]);
+		await device("web touch screen");
+		await pen("mouseMoved", 300, 0);
+		await device("web pen");
+		await t.must(`${RUN} sh -c 'exec stdbuf -oL xinput test-xi2 --root >/tmp/xi'`);
+		await until("the listener", async () => (await t.sh("test -e /tmp/xi && pgrep -x xinput", "user")).exitCode === 0, 10_000);
+		await sleep(1000);
+		await finger([[300, 300], [300, 320], [300, 340]]);
+		await until("the end of the touch", async () => await events("RawTouchEnd") === "1", 10_000);
+		x.eq(await events("RawTouchBegin"), "1", "one finger");
+		await pen("mouseMoved", 310, 0);
+		await pen("mousePressed", 320, 0.4);
+		await pen("mouseMoved", 330, 0.6);
+		await pen("mouseReleased", 330, 0);
+		await device("web pen Pen");
+		// The keyboard still belongs to the editor.
+		await write(t, x, "after a finger and a pen");
 	} },
 	/** The end of the X server is said, and one click brings the desktop back. */
 	crash: { async run(x) {
-		const { t } = await begin(x);
+		const { t } = await begin(x, true);
 		await t.must("pkill -KILL Xorg");
 		await until("the message", () => t.p.evaluate(`[...document.querySelectorAll("#desktop .dw-cover button")].some((b) => b.offsetParent)`), 30_000);
 		await shot(t, "ended");

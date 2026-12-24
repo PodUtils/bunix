@@ -9,7 +9,7 @@
 // Exit codes: 0 good, 1 not, 64 usage.
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 /** What must have passed on our own machine, and in Edge. */
 const STEPS = ["parts", "setup", "later", "silent", "copies", "speed", "score"], EDGE = "scripts/score-site.mjs app/dist";
@@ -33,7 +33,7 @@ for (const s of STEPS) {
 	const r = gate.steps.find((x) => x.step === s);
 	if (r?.code !== 0) bad.push(`our own machine: ${s}: ${r ? `exit ${r.code}` : "was not done"}`);
 }
-const runs = readdirSync(edge).filter((d) => existsSync(join(edge, d, "result.json"))).map((d) => JSON.parse(readFileSync(join(edge, d, "result.json"), "utf8")));
+const runs = readdirSync(edge, { recursive: true }).map((f) => join(edge, String(f))).filter((f) => basename(f) === "result.json").map((f) => JSON.parse(readFileSync(f, "utf8")));
 if (!runs.length) bad.push("Edge: there is no result");
 for (const r of runs) {
 	same(r.commit, "Edge");

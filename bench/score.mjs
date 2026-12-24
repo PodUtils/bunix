@@ -17,7 +17,7 @@
 // compared only with one of the same machine.
 //
 // One round is a new profile and three visits: the first one over a line of
-// 20 Mbit/s and 40 ms, until all of the system is here and 40 s of rest; a
+// 20 Mbit/s and 40 ms, until all of the system is here and 120 s of rest; a
 // later one with some work; and one after the browser was closed 1 s after a
 // write. It says when a version got clearly worse. It is not a comparison with a verdict: that is series.mjs.
 // "Worse" is more than 10% and more than `least`: what two runs of the same
@@ -83,6 +83,13 @@ async function keyDelay(page) {
 	return times;
 }
 
+/**
+ * At rest. After a load the browser gives memory back for one to two minutes
+ * (Edge 159, seen with --memory: 350 MiB after 30 s, 200 MiB after 120 s, for
+ * the same page), so an earlier look measures the cleaning and not the page.
+ */
+const REST_MS = 120_000;
+
 /** The rest of the system can still come: at rest is after that. A page that never says it gets no wait. */
 async function allHere(page) {
 	for (const end = now() + 300_000; await page.evaluate("document.body.dataset.offline") === "not-yet"; await sleep(1000)) if (now() > end) throw new Error("the rest of the system did not come in 5 minutes");
@@ -97,7 +104,7 @@ async function round(env, url, number) {
 	const first = await one(true, { mbit: 20, rttMs: 40 }, async ({ page }) => {
 		await command(page, `KEEP=memory; echo a${number} >~/note; sync`);
 		await allHere(page);
-		await sleep(40_000);
+		await sleep(REST_MS);
 	});
 	await dropCache(dataDir);
 	const later = await one(false, {}, async ({ page }) => {

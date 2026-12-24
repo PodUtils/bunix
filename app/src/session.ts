@@ -36,7 +36,7 @@ function closing(): PromiseWithResolvers<never> {
 
 /**
  * Events: step (Step), progress ({done, all}), state (SessionState), output (Uint8Array), stats, net (NetReport), log (string),
- * proven (MachineRecord), without (string[]), off (Code), went-back (Code), saving ({done, all}), fail (Fault).
+ * proven (MachineRecord), off (Code), went-back (Code), saving ({done, all}), fail (Fault).
  */
 export class Session extends EventTarget {
 	readonly o: SessionOptions;
@@ -213,7 +213,7 @@ export class Session extends EventTarget {
 			const m = await openMachine({ o, record: this.record, release, memoryMiB: this.memoryMiB, fresh: this.#fresh, net: this.#net, module, codec }, (x) => {
 				this.#listen(mine = this.machine = x);
 				if (o.background !== false) this.#rest = restOf(o.host, x, () => this.machine === x, (l) => this.#emit("log", l));
-			}, (lost) => (same(), this.#emit("without", this.without = lost)), (l) => this.#emit("log", l));
+			}, (lost) => (same(), this.without = lost), (l) => this.#emit("log", l));
 			same();
 			void (now ?? packs()).then((all) => { if (this.machine === m && all.length) m.addPacks(all); });
 			const { how, why } = m.report!;

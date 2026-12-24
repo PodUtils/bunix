@@ -285,13 +285,13 @@ await main({
 	} },
 
 	clean: { async run(x) {
-		const { t, p, system } = await first(x), small = x.s.release.systems[system]!.selections!.find((s) => s.layers.length === 1)!, id = await t.p.evaluate("bunix.record.id");
+		const { t, p, system } = await first(x), site = x.s.release, small = site.systems[system]!.selections!.find((s) => s.layers.length === 1)!, id = await t.p.evaluate("bunix.record.id");
 		await leave(x, t);
 		await x.browser();
 		const o = await x.tab();
 		await o.p.goto(`${x.s.url}?new`);
 		await o.waitFor("!!globalThis.bunix?.newest");
-		await make(o, { release: withSelection(x.s.release, system, small), system });
+		await make(o, { release: withSelection(site, system, small), system });
 		await o.waitRunning(240_000);
 		x.eq(await o.p.evaluate(`navigator.locks.request("bunix-machine-" + ${JSON.stringify(id)}, () => bunix.removeMachine(${JSON.stringify(id)})).then(() => bunix.machines.list()).then((l) => l.length)`), 1, "one machine is left");
 		await o.p.evaluate(`bunix.newest = ${JSON.stringify(x.s.release)}; void 0`);
@@ -317,7 +317,7 @@ await main({
 		await t.p.goto(`${x.s.url}?m=${id}`);
 		await t.p.waitForFunction("document.body.dataset.view === 'problem' || bunix.session?.state === 'running'", null, { timeout: 240_000 });
 		// Refused, or back on the release that worked: never an empty Linux.
-		if (await t.view() !== "problem") x.eq(await t.must("cat /home/user/f; ls /usr/lib/kw-layer | wc -l"), `mine\n${plan(x).p.layers!.length}`, "the machine is on its own layers");
+		if (await t.view() !== "problem") x.eq(await t.must("cat /home/user/f; ls /usr/lib/kw-layer/id-* | wc -l"), `mine\n${plan(x).p.layers!.length}`, "the machine is on its own layers");
 		else x.match(await problem(t), /disk-other/, "the disk is refused");
 	} },
 });

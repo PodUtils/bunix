@@ -366,12 +366,39 @@ export async function copiedText(w: Win, want: RegExp): Promise<void> {
 	}, 60_000);
 }
 
-/** An absolute Linux path also works on keyboards with a different colon key. */
-export async function firefoxFile(f: Win, path: string, title: string): Promise<void> {
+/** Return the viewer that contains the named guest dialog. */
+async function guestDialog(t: Tab, parent: Win, name: RegExp): Promise<Win> {
+	const parentMark = new URLSearchParams(new URL(parent.url()).hash.slice(1)).get("i");
+	return until("the dialog " + name, async () => {
+		const list = await t.p.evaluate<{ id: number; parent: number; mark: string; dialog: boolean; title: string; display: number }[], void>(
+			"bunix.desktop.running.programs.windows.map(({id,parent,mark,dialog,title,display}) => ({id,parent,mark,dialog,title,display}))");
+		const owner = list.find(w => w.mark === parentMark);
+		const child = owner && list.find(w => w.parent === owner.id && name.test(w.title));
+		if (!child) return null;
+		const viewer = t.p.context().pages().find(page => new URLSearchParams(new URL((page as Win).url()).hash.slice(1)).get("i") === child.mark) as Win | undefined;
+		if (viewer) {
+			await ready(viewer, 20_000, false);
+			return viewer;
+		}
+		const offer = '.toast [data-id="dialog-' + child.mark + '"] button';
+		if (await parent.evaluate<boolean, string>(selector => !!document.querySelector(selector), offer)) {
+			await parent.click(offer);
+			return null;
+		}
+		return child.display === 0 || child.display === owner.display ? parent : null;
+	});
+}
+
+/** Use the Firefox file chooser inside Linux. */
+export async function firefoxFile(t: Tab, f: Win, path: string, title: string): Promise<void> {
 	await f.bringToFront();
-	await f.keyboard.press("Control+l");
-	await f.keyboard.type(path);
-	await f.keyboard.press("Enter");
+	await f.setViewportSize({ width: 1200, height: 840 });
+	await ready(f);
+	await f.keyboard.press("Control+o");
+	const open = await guestDialog(t, f, /open/i);
+	await open.keyboard.press("Control+l");
+	await open.keyboard.type(path);
+	await open.keyboard.press("Enter");
 	await until("Firefox shows " + title, async () => (await f.evaluate<string, void>("document.title")).includes(title));
 }
 
@@ -385,7 +412,7 @@ export async function fileBetweenPrograms(x: Bench): Promise<void> {
 	await t.must(`test ! -e ${file} && test ! -e ${pdf} && cat >${dir}/download.html <<'HTML'\n${page}\nHTML`, "user");
 	await chooser(t);
 	const f = await choose(t, "Firefox ESR", 300_000);
-	await firefoxFile(f, dir + "/download.html", "Window download");
+	await firefoxFile(t, f, dir + "/download.html", "Window download");
 	await f.keyboard.press("Enter");
 	await until("the Firefox download", async () => {
 		const result = await t.sh("cat " + file);
@@ -415,7 +442,7 @@ export async function fileBetweenPrograms(x: Bench): Promise<void> {
 
 	await f.setViewportSize({ width: 1200, height: 840 });
 	await ready(f);
-	await firefoxFile(f, file, name);
+	await firefoxFile(t, f, file, name);
 	await f.mouse.click(300, 300);
 	await f.keyboard.press("Control+a");
 	await f.keyboard.press("Control+c");
@@ -424,17 +451,12 @@ export async function fileBetweenPrograms(x: Bench): Promise<void> {
 	await calm(t);
 	await shot(f, "two-file-print");
 	await f.keyboard.press("Enter");
-	await until("the PDF file chooser", async () => (await dialog()).some(title => /save|file name/i.test(title)));
-	await f.keyboard.press("Control+a");
-	await f.keyboard.type(pdf);
-	await f.keyboard.press("Enter");
+	const save = await guestDialog(t, f, /save|file name/i);
+	await save.keyboard.press("Control+a");
+	await save.keyboard.type(pdf);
+	await save.keyboard.press("Enter");
 	await until("the complete PDF", async () => (await t.sh(`test "$(head -c 5 ${pdf})" = '%PDF-' && tail -c 1024 ${pdf} | grep -aq '%%EOF'`)).exitCode === 0);
-	await firefoxFile(f, pdf, "window-proof");
-	await f.mouse.click(450, 350);
-	await f.evaluate("navigator.clipboard.writeText('waiting for the printed page')");
-	await f.keyboard.press("Control+a");
-	await f.keyboard.press("Control+c");
-	await copiedText(f, /from firefox and saved in writer/);
-	await shot(f, "two-file-pdf");
+	const printed = await t.must("pdftotext " + pdf + " -");
+	x.ok(printed.includes(expected), "the PDF contains the edit from Writer");
 	x.eq(await w.evaluate("program.view.ready"), true, "Writer still has its own window");
 }

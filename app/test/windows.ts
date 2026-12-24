@@ -283,7 +283,7 @@ const cases: Parameters<typeof main>[0] = {
 		await chooser(t);
 		const t0 = Date.now(), f = await choose(t, "Firefox ESR", 300_000);
 		x.note(`click to Firefox in its window: ${Date.now() - t0} ms`);
-		await firefoxFile(f, "/home/user/form.html", "empty");
+		await firefoxFile(t, f, "/home/user/form.html", "empty");
 		await chooser(t);
 		const t1 = Date.now(), w = await choose(t, "LibreOffice Writer", 300_000);
 		x.note(`click to Writer in its window: ${Date.now() - t1} ms`);

@@ -78,6 +78,8 @@ In Chromium, a systemd job ran `apt-mark manual`, `apt-mark auto` and a filesyst
 
 ## Browser coverage
 
+Windows Edge 159.0.4402.55 on four CPUs and 16 GiB failed the stock `e2e.ts soon` case on the e17e25f tree. Twelve reload/tab visits resumed. The first browser kill cold-booted with `snapshot-old`. The next five cold-booted with `snapshot-none`. These six labels share a history: only the first establishes loss of the original shell. The “kill 0” followed the preceding iteration's 1,800 ms delay and the Windows process lookup. Its exact cutoff was not measured. [Windows run](https://github.com/PodUtils/bunix/actions/runs/51527427641)
+
 Chromium 161 on Linux passed `app/test/e2e.ts soon` in 97 seconds. All 18 reported visits resumed. The shell variable survived and the background writer continued after input. The site used the set5 kernel and Debian image. The host limits individual files to 2 GiB. The page's initial 4 GB free-space probe killed the first browser with `SIGXFSZ`. The successful run returned a quota error for page truncate requests above 2 GiB. Guest writes, worker flushes and OPFS recovery ran normally.
 
 The existing test sleeps after recording each return. Each delay therefore applies to the following close. The first close starts from sleep, and the last delay has no following close. Its result does not establish all 18 labeled combinations of delay and close method.

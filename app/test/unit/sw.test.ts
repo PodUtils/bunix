@@ -9,18 +9,20 @@ import { MemCaches } from "./fakes.ts";
 const ORIGIN = "https://site.example/", BUILD = "bbbbbbbbbbbb", OLD = "aaaaaaaaaaaa", WORKER = `p/${BUILD}/probe-worker.js`;
 let serial = 0;
 
-/** A service worker of its own, with its events. */
-async function worker(o: { script?: string; build?: string; page?: string; html?: boolean; icon?: boolean; offline?: () => boolean } = {}) {
+const pageOf = (build = BUILD) => `<!doctype html><script src="p/${build}/app.js"></script>`;
+
+/** A service worker of its own, with its events. `injected`: the browser has a copy of the page into which the host put a script. */
+async function worker(o: { script?: string; build?: string; page?: string; html?: boolean; icon?: boolean; offline?: () => boolean; injected?: boolean } = {}) {
 	const on = new Map<string, (e: object) => void>(), store = new MemCaches(), caches = { open: (n: string) => store.open(n), keys: async () => [...store.all.keys()], delete: async (n: string) => store.all.delete(n) };
 	const site = { config: "{}", asked: [] as string[] };
 	const reply = (text: string, type: string) => new Response(text, { headers: { "content-type": type } });
 	Object.assign(globalThis, {
-		SHELL: ["./", "site.json", "config.json", "icon.svg", WORKER], HASHES: { [WORKER]: await digestOf(new TextEncoder().encode("export {};")) }, BUILD, caches, registration: { scope: ORIGIN }, clients: { claim: async () => {} }, addEventListener: (n: string, f: (e: object) => void) => on.set(n, f),
-		fetch: async (u: string | Request) => {
+		SHELL: ["./", "site.json", "config.json", "icon.svg", WORKER], HASHES: { ...(o.injected ? { "./": await digestOf(new TextEncoder().encode(pageOf())) } : {}), [WORKER]: await digestOf(new TextEncoder().encode("export {};")) }, BUILD, caches, registration: { scope: ORIGIN }, clients: { claim: async () => {} }, addEventListener: (n: string, f: (e: object) => void) => on.set(n, f),
+		fetch: async (u: string | Request, init?: RequestInit) => {
 			const path = new URL(typeof u === "string" ? u : u.url).pathname.slice(1);
 			site.asked.push(path);
 			if (o.offline?.()) throw new TypeError("Failed to fetch");
-			if (!path) return reply(`<!doctype html><script src="p/${o.page ?? BUILD}/app.js"></script>`, "text/html");
+			if (!path) return reply(pageOf(o.page) + (o.injected && init?.cache !== "reload" ? "<script>of the host</script>" : ""), "text/html");
 			if (path === "icon.svg") return reply("<svg/>", o.icon ? "text/html" : "image/svg+xml");
 			if (path === "site.json") return reply(JSON.stringify({ build: o.build ?? BUILD }), "application/json");
 			if (path === "config.json") return reply(site.config, "application/json");
@@ -68,6 +70,12 @@ test("a site in the middle of a deployment is not installed", async () => {
 	await assert.rejects((await worker({ script: "export { };" })).life("install"), /wrong bytes/);
 	await assert.rejects((await worker({ icon: true })).life("install"), /text\/html/);
 	await (await worker()).life("install");
+});
+
+test("the kept page is the one of the build, also when the host put a script into the copy of the browser", async () => {
+	const w = await worker({ injected: true });
+	await w.life("install");
+	assert.equal(await (await w.ask("")).text(), pageOf());
 });
 
 test("the settings of the owner of the site are the newest ones, and the kept ones without internet", async () => {

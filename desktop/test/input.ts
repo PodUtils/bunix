@@ -185,8 +185,8 @@ print(x.XGetSelectionOwner(x.XOpenDisplay(None), 1))'`)).trim();
 	// A program that does not answer holds back its own input only.
 	await check("hung-program", async () => {
 		await freshEditor();
-		// The editor can lie where the menu opens: look for a change.
-		const look = () => d.eval<string>("lab.pixels({ x: 10, y: lab.view.screen.height - 330, width: 100, height: 200 }).join()");
+		// Below the editor, which does not draw again what the menu covered.
+		const look = () => d.eval<string>("lab.pixels({ x: 10, y: lab.view.screen.height - 160, width: 100, height: 100 }).join()");
 		const menu = async () => {
 			const before = await look(), t = Date.now(), h = await d.eval<number>("lab.view.screen.height");
 			await d.page.mouse.click(35, h - 16);

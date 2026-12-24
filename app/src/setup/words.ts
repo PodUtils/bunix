@@ -248,6 +248,7 @@ const EN = {
 		hintDesktop: "Open the desktop menu to see your programs. Your files are in the \"Home\" folder.",
 		hintText: "You can type commands now. Try typing date and pressing Enter to see the date and time.",
 		rest: (left: string) => `You can start now. This page still downloads ${left} of system files. When it's done, your Linux also starts without internet.`,
+		noRoom: (left: string) => `You can start now. There's no room on the drive for the last ${left} of system files. Free up some space, and this page goes on by itself. Until then, Linux needs internet to start.`,
 		all: "All system files are in this browser now.",
 		/** How a program is installed, by system. */
 		install: { debian: "sudo apt install", ubuntu: "sudo apt install", arch: "sudo pacman -S", alpine: "sudo apk add" } as Record<string, string>,

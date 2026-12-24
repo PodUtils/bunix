@@ -1,0 +1,26 @@
+# Busy TCP connections and saved memory
+
+Continuous traffic could prevent the page from scheduling a save. On b492b89 and 6657dea, traffic kept `quietSince` at `null`. The planner returned before it could request a `keep`. In ten simulated minutes with one sample every 500 ms, it requested zero saves. An explicit `keep` could still freeze, save and resume the guest in the same worker.
+
+Commit `3942efa0` introduced a separate failure in `release()`. A frame that arrived while the guest was frozen could cancel both `compact()` and `suspend()`. The original `mem/test/net.ts` failed at `machine.compact()` on **both b492b89 and 6657dea** with `save-cancelled: something needs the guest`. The two revisions have identical VM, planner, saver and network test files.
+
+Commit `e1299d95` repairs both network paths. Sustained traffic can trigger a running checkpoint. A network frame permits release. A page event takes priority over a pending frame, cancels release and lets the guest receive the queued input. Compaction within one tab retains the host network queue. A second tab restores the saved guest and opens a new host link.
+
+## Verification
+
+The historical runs and the repaired checkout used Linux, Chrome for Testing 161.0.8219.4, the same set5 kernel and root image, and fresh persistent browser profiles. The launcher started Chrome directly because the host has no user service manager. The test assertions were unchanged. The binary files from the historical release pin were unavailable.
+
+| Checkout | Busy TCP test | Stopped-task stress test |
+| --- | --- | --- |
+| b492b89 | First compaction refused | |
+| 6657dea | First compaction refused | |
+| e1299d95 | Five compactions, 1,380 ordered response lines, key delivered once, second tab resumed | Failed in round 1. Compaction succeeded when the test expected `task-stopped`. This test sent `SIGSTOP` without confirming the stopped state. |
+| 7927fd8 | Five compactions, 1,071 ordered response lines, key delivered once, second tab resumed | All nine rounds passed. The test confirmed the stopped state before each expected refusal. The last sample recorded 13 fork rounds and 127 file iterations. |
+
+On 7927fd8 the ten-minute simulation requested five checkpoints. The first came at 0.5 seconds and subsequent checkpoints came every 120 seconds. In the browser, the scheduled checkpoint wrote a nonempty save during the transfer. The stopped-task test checked the error code, the shell name and PID pattern, and progress after `SIGCONT`.
+
+All 14 planner tests passed on 7927fd8. `bash /kit/test.sh types mem app` exited 0, including 143 memory tests. `mem/REPORT.md` records the subsequent product park, browser recovery and performance tests, including the Linux kill during an unfinished freeze.
+
+## Repeat on clean main
+
+On clean main at `d868f56d`, `mem/test/net.ts` received 1,008 ordered response lines on one TCP connection across five compactions. It passed the scheduled keep, key delivery during release, and suspend and resume in a second tab. `mem/test/stress.ts 9` passed all nine rounds. The last sample recorded 12 fork rounds and 155 files. Both tests used set5 and the product Chromium launcher. The job exited 0.

@@ -192,7 +192,7 @@ async function jobs(env, urls, visits) {
 			for (let n = 0; n < 3; n++) for (const [job, [cmd, answer]] of Object.entries(JOBS)) {
 				const r = await command(page, cmd, 600_000);
 				if (r.output.trim().split("\n").at(-1) !== answer) throw new Error(`${job}: false output`);
-				((all[job] ??= {})[name] ??= []).push((r.at - r.sent) / 1000);
+				((all[`${job}, ${["first", "second", "third"][n]}`] ??= {})[name] ??= []).push((r.at - r.sent) / 1000);
 			}
 			return {};
 		} });

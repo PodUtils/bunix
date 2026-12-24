@@ -16,7 +16,7 @@
 	"zip": {"packages": ["zip", "unzip"], "check": ["sh", "-c", "d=$(mktemp -d) && cd $d && echo a >a && zip -q b a && rm a && unzip -q b && [ $(cat a) = a ] && rm -r $d"]},
 	"go": {"packages": ["golang-go"], "check": ["sh", "-c", "d=$(mktemp -d) && cd $d && printf 'package main\\nfunc main() { println(6 * 7) }\\n' >a.go && [ $(go run a.go 2>&1) = 42 ] && rm -r $d"]},
 	"rust": {"packages": ["rustc", "cargo"], "check": ["sh", "-c", "d=$(mktemp -d) && cd $d && echo 'fn main() { assert!(6 * 7 == 42) }' >a.rs && rustc a.rs && ./a && cargo --version && rm -r $d"]},
-	"php": {"packages": ["php-cli"], "check": ["php", "-r", "exit(6 * 7 - 42);"]},
+	"php": {"packages": ["php-cli"], "check": ["sh", "-c", "$(command -v php php84 | head -n 1) -r 'exit(6 * 7 - 42);'"]},
 	"ruby": {"packages": ["ruby"], "check": ["sh", "-c", "ruby -e 'exit 6 * 7 == 42' && gem --version"]},
 	"sqlite": {"packages": ["sqlite3"], "check": ["sh", "-c", "[ $(sqlite3 :memory: 'select 6 * 7') = 42 ]"]},
 	"vim": {"packages": ["vim"], "check": ["vim", "--version"]},

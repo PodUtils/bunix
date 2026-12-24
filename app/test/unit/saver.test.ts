@@ -151,6 +151,7 @@ test("a guest that ends in the middle of an operation does not block the next on
 	await settle();
 	w.made[0]!.end("panic", 1);
 	await keep;
+	await settle();
 	await w.at(2);
 	await w.s.leave();
 	assert.deepEqual([w.made[1]!.did.slice(-2), w.s.state], [["suspend", "close"], "gone"]);
@@ -203,6 +204,28 @@ test("a quiet machine is saved and stands still until the user needs it, also wh
 	assert.deepEqual([saves(m).length, asked()], [3, 1], "but when the page gets hidden");
 });
 
+test("the automation switch controls idle and close-time saves while an explicit save remains available", async () => {
+	for (const auto of [false, true]) {
+		const w = await world({ session: { auto } });
+		await w.s.start();
+		await settle();
+		const m = w.made[0]!;
+		let closeSaves = 0;
+		Object.assign(m, { saveNow: () => { closeSaves++; return true; } });
+		w.s.write("echo kept");
+		await calm(w, 6000);
+		assert.deepEqual(saves(m), auto ? ["park"] : []);
+		assert.equal(w.s.saveNow(100), true);
+		assert.equal(closeSaves, auto ? 1 : 0);
+		if (!auto) {
+			await w.s.keep("keep");
+			assert.deepEqual(saves(m), ["freeze", "resume"]);
+			assert.equal(m.state, "running");
+		}
+		await w.s.end();
+	}
+});
+
 test("no save of the memory begins while a file of the machine is written", async () => {
 	const w = await world();
 	await w.s.start();
@@ -227,6 +250,183 @@ test("a machine with a job of the user goes on after each save", async () => {
 	m.stats.jobs = ["make running"];
 	await calm(w, 30_000);
 	assert.deepEqual([saves(m), m.state], [["freeze", "resume"], "running"]);
+});
+
+test("a resumed machine with a busy guest gets a checkpoint before the user types", async () => {
+	const w = await world({ how: ["resumed"], session: { times: { keepEvery: 10_000 } }, setup: m => {
+		Object.assign(m.stats, { quietSince: null, networkSince: null, jobs: undefined });
+	} });
+	await w.s.start();
+	await settle();
+	assert.equal(w.s.typed, false);
+	await w.host.pass(11_000);
+	await settle();
+	const m = w.made[0]!;
+	assert.deepEqual(saves(m), ["freeze", "resume"]);
+	assert.equal(m.state, "running");
+});
+
+test("a disk write after a running checkpoint gives the saved input one new park check", async () => {
+	for (const job of [false, true]) {
+		const w = await world();
+		await w.s.start();
+		await settle();
+		const m = w.made[0]!;
+		Object.assign(m.stats, { quietSince: null, networkSince: w.host.now(), jobs: ["download"] });
+		w.s.write("echo kept");
+		await w.host.pass(4000);
+		await settle();
+		assert.deepEqual(saves(m), ["freeze", "resume"]);
+		Object.assign(m.stats, { saved: true, networkSince: null, jobs: undefined });
+		await w.host.pass(1000);
+		assert.deepEqual(saves(m), ["freeze", "resume"], "the existing checkpoint still matches");
+		if (job) m.fail.park = "guest-works";
+		Object.assign(m.stats, { saved: false });
+		await w.host.pass(500);
+		await settle();
+		assert.deepEqual(saves(m), ["freeze", "resume", "park"]);
+		assert.equal(m.state, job ? "running" : "parked");
+		if (job) {
+			await w.host.pass(2500);
+			assert.deepEqual(saves(m), ["freeze", "resume", "park"], "one live job check for the stale save");
+		}
+	}
+});
+
+test("a checkpoint after typing checks for a job when the first quiet sample has no answer yet", async () => {
+	for (const job of [false, true]) {
+		const w = await world();
+		await w.s.start();
+		await settle();
+		const m = w.made[0]!;
+		if (job) m.fail.park = "guest-works";
+		w.s.write("echo saved");
+		Object.assign(m.stats, { quietSince: null, jobs: undefined, networkSince: null });
+		await w.host.pass(3500);
+		assert.deepEqual(saves(m), []);
+		m.stats.quietSince = w.host.now();
+		await w.host.pass(500);
+		await settle();
+		assert.deepEqual(saves(m), job ? ["park", "freeze", "resume"] : ["park"]);
+		assert.equal(m.state, job ? "running" : "parked");
+	}
+});
+
+test("the first idle sample after input can start a save before the job list arrives", async () => {
+	for (const job of [false, true]) {
+		const w = await world();
+		await w.s.start();
+		await settle();
+		const m = w.made[0]!;
+		Object.assign(m.stats, { sessions: 0, quietSince: null, networkSince: null, jobs: undefined });
+		if (job) m.fail.park = "guest-works";
+		w.s.write("echo kept");
+		await w.host.pass(1000);
+		assert.deepEqual(saves(m), []);
+		m.stats.quietSince = w.host.now() + 500;
+		await w.host.pass(500);
+		await settle();
+		assert.deepEqual(saves(m), ["park"]);
+		assert.equal(m.state, job ? "running" : "parked");
+		if (job) {
+			await w.host.pass(2000);
+			assert.deepEqual(saves(m), ["park"], "one early check for this input");
+			m.stats.jobs = ["make running"];
+			await w.host.pass(500);
+			await settle();
+			assert.deepEqual(saves(m), ["park", "freeze", "resume"]);
+		}
+	}
+});
+
+test("input during a page program gets a chance to park as soon as that program ends", async () => {
+	for (const job of [false, true]) {
+		const w = await world();
+		await w.s.start();
+		await settle();
+		const m = w.made[0]!;
+		Object.assign(m.stats, { sessions: 1, quietSince: null, networkSince: null, jobs: undefined });
+		if (job) m.fail.park = "guest-works";
+		w.s.write("echo kept");
+		await w.host.pass(1500);
+		assert.deepEqual(saves(m), [], "the page program still owns its pipes");
+		m.stats.sessions = 0;
+		await w.host.pass(500);
+		await settle();
+		assert.deepEqual(saves(m), ["park"], "ask the guest before the next periodic job sample");
+		assert.equal(m.state, job ? "running" : "parked");
+		if (job) {
+			m.stats.jobs = ["make running"];
+			await w.host.pass(1500);
+			assert.deepEqual(saves(m), ["park"], "a busy guest waits for its running checkpoint");
+			await w.host.pass(500);
+			await settle();
+			assert.deepEqual(saves(m), ["park", "freeze", "resume"]);
+		}
+	}
+});
+
+test("when a page program ends after the checkpoint is due, check jobs before resuming the guest", async () => {
+	for (const frame of [false, true]) {
+		const w = await world();
+		await w.s.start();
+		await settle();
+		const m = w.made[0]!;
+		w.s.write("echo saved");
+		Object.assign(m.stats, { sessions: 1, quietSince: null, jobs: undefined, networkSince: null });
+		await w.host.pass(6500);
+		assert.deepEqual(saves(m), []);
+		m.stats.sessions = 0;
+		if (frame) m.park = async () => {
+			m.did.push("park");
+			throw new CodedError("save-cancelled", "network");
+		};
+		await w.host.pass(500);
+		await settle();
+		assert.deepEqual(saves(m), frame ? ["park", "freeze", "resume"] : ["park"]);
+		assert.equal(m.state, frame ? "running" : "parked");
+	}
+});
+
+test("a completed traffic burst does not force a running save after the page releases the guest", async () => {
+	for (const moving of [false, true]) {
+		const w = await world();
+		await w.s.start();
+		await settle();
+		const m = w.made[0]!, start = w.host.now();
+		Object.assign(m.stats, { sessions: 1, quietSince: null, networkSince: start, frames: 10, jobs: undefined });
+		w.s.write("echo kept");
+		await w.host.pass(2500);
+		assert.deepEqual(saves(m), []);
+		Object.assign(m.stats, { sessions: 0, quietSince: w.host.now(), frames: moving ? 12 : 10 });
+		await w.host.pass(500);
+		await settle();
+		assert.deepEqual(saves(m), moving ? ["freeze", "resume"] : ["park"]);
+		assert.equal(m.state, moving ? "running" : "parked");
+	}
+});
+
+test("traffic keeps running and a new page session takes priority over a checkpoint", async () => {
+	for (const traffic of [true, false]) {
+		const w = await world();
+		await w.s.start();
+		await settle();
+		const m = w.made[0]!;
+		const park = m.park;
+		m.fail.park = "guest-works";
+		m.park = async () => {
+			m.stats.sessions = 1;
+			return park();
+		};
+		w.s.write("echo saved");
+		Object.assign(m.stats, { quietSince: null, jobs: undefined, networkSince: traffic ? w.host.now() : null });
+		await w.host.pass(3500);
+		m.stats.quietSince = w.host.now();
+		await w.host.pass(500);
+		await settle();
+		assert.deepEqual(saves(m), traffic ? ["freeze", "resume"] : ["park"]);
+		assert.equal(m.state, "running");
+	}
 });
 
 test("a save that something stopped is tried again soon, and one that failed after some time", async () => {
@@ -266,7 +466,7 @@ test("a parked machine goes to another tab as it is", async () => {
 	await calm(w, 10_000);
 	const ran = m.ran.length;
 	await w.s.leave();
-	assert.deepEqual([m.ran.length, saves(m).at(-1), m.did.at(-1), w.s.state], [ran, "suspend", "close", "gone"]);
+	assert.deepEqual([ran, m.ran.length, saves(m).at(-1), m.did.at(-1), w.s.state], [ran, ran, "suspend", "close", "gone"]);
 });
 
 test("a hidden page writes the disk only when the last save is not good", async () => {

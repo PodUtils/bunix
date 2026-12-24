@@ -2,13 +2,22 @@
 // The keys of the user on their way: a paste that waits for its text, and a
 // machine that is away for a moment.
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { afterEach, test } from "node:test";
 import { InputLine, type Input } from "../../src/line.ts";
 
 const V = 47, CTRL = 29, SHIFT = 42, A = 30;
 const key = (code: number, down: boolean): Input => ({ t: "key", code, down });
+/** A line that ends with its test. One that waits for an answer asks again and again, and node would never end. */
+const open: InputLine[] = [];
+class Line extends InputLine {
+	constructor(...a: ConstructorParameters<typeof InputLine>) {
+		super(...a);
+		open.push(this);
+	}
+}
+afterEach(() => open.splice(0).forEach((l) => l.clear(false)));
 function line() {
-	const got: string[] = [], l = new InputLine((m) => got.push(m.t === "key" ? `${m.down ? "+" : "-"}${m.code}` : m.t));
+	const got: string[] = [], l = new Line((m) => got.push(m.t === "key" ? `${m.down ? "+" : "-"}${m.code}` : m.t));
 	return { got, l, press: (c: number) => (l.send(key(c, true)), l.send(key(c, false))) };
 }
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -133,7 +142,7 @@ test("a new connection of a machine that was not away gets no old keys", async (
 });
 
 test("the pointer keeps its order, and only the end of a way waits", () => {
-	const got: Input[] = [], l = new InputLine((m) => got.push(m)), at = (x: number): Input => ({ t: "move", display: 0, x, y: 0 });
+	const got: Input[] = [], l = new Line((m) => got.push(m)), at = (x: number): Input => ({ t: "move", display: 0, x, y: 0 });
 	pasteKeys(l);
 	const done = l.pasteEvent()!;
 	l.send(at(0.1));
@@ -148,7 +157,7 @@ test("the pointer keeps its order, and only the end of a way waits", () => {
 test("when too much waits, nothing stays down in the guest, and the user hears it", () => {
 	const down = new Set<number>();
 	let lost = 0;
-	const l = new InputLine((m) => {
+	const l = new Line((m) => {
 		if (m.t === "release") down.clear();
 		if (m.t === "key") down[m.down ? "add" : "delete"](m.code);
 	}, () => lost++);
@@ -163,7 +172,7 @@ test("when too much waits, nothing stays down in the guest, and the user hears i
 /** A line to an X server that says when it has taken something: give() lets it. */
 function slow() {
 	const got: string[] = [], signs: (() => void)[] = [];
-	const l = new InputLine((m) => got.push(m.t === "key" ? `${m.down ? "+" : "-"}${m.code}` : m.t === "button" ? `${m.down ? "down" : "up"}` : m.t), () => {}, () => new Promise<void>((r) => signs.push(r)));
+	const l = new Line((m) => got.push(m.t === "key" ? `${m.down ? "+" : "-"}${m.code}` : m.t === "button" ? `${m.down ? "down" : "up"}` : m.t), () => {}, () => new Promise<void>((r) => signs.push(r)));
 	const click = () => (l.send({ t: "button", code: 272, down: true }), l.send({ t: "button", code: 272, down: false }));
 	const give = async () => {
 		signs.splice(0).forEach((r) => r());
@@ -260,7 +269,7 @@ test("the sign of an old connection does not count for the new one", async () =>
 });
 
 test("a call after a key waits as long as the key does", () => {
-	const got: string[] = [], l = new InputLine((m) => got.push(m.t));
+	const got: string[] = [], l = new Line((m) => got.push(m.t));
 	l.send(key(29, true));
 	l.then(() => got.push("first"));
 	l.pause();
@@ -275,7 +284,7 @@ test("a call after a key waits as long as the key does", () => {
 /** A line whose questions the test answers. */
 function asked() {
 	const sent: string[] = [], checks: unknown[] = [], answers: (() => void)[] = [], out: unknown[] = [];
-	const l = new InputLine((m) => sent.push(m.t === "key" || m.t === "button" ? `${m.t}${m.code}${m.down ? "+" : "-"}` : m.t), () => {}, (check) => {
+	const l = new Line((m) => sent.push(m.t === "key" || m.t === "button" ? `${m.t}${m.code}${m.down ? "+" : "-"}` : m.t), () => {}, (check) => {
 		checks.push(check);
 		return new Promise<void>((ok) => answers.push(ok));
 	}, (at) => out.push(at));
@@ -344,4 +353,14 @@ test("a click elsewhere waits for nobody when no letter stands before it", async
 	await answer();
 	assert.deepEqual(sent, ["button272+", "button272-", "move", "button272+"]);
 	l.clear(false);
+});
+
+test("a line that ended leaves no timer", () => {
+	const timers = () => process.getActiveResourcesInfo().filter((r) => r === "Timeout").length, before = timers();
+	const { l } = asked();
+	l.send(button(true));
+	pasteKeys(l);
+	assert.equal(timers(), before + 2, "the question and the paste");
+	l.clear(false);
+	assert.equal(timers(), before);
 });

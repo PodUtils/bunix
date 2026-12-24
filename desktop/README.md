@@ -23,7 +23,7 @@ PODOS=... FEATURES=DIR/features desktop/feature/merged.sh BASE.erofs OUT.erofs d
 
 ## Tests
 
-Run `node --test --test-force-exit desktop/test/*.test.ts` from the repository
+Run `node --test desktop/test/*.test.ts` from the repository
 root after `app/build.sh sdk`. The browser tests need a kernel and an image
 with the desktop installed. `test/desk.ts` lists the lab settings.
 

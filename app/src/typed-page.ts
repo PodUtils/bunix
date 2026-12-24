@@ -11,8 +11,9 @@ export function typedOf(app: App): Typed {
 	addEventListener("pagehide", () => setNote("secret", app.screen && asksForSecret(app.screen.line) || null));
 	return new Typed({
 		early: (globalThis as { bunixKeys?: EarlyKeys }).bunixKeys ?? { list: [], onTake: null },
-		keys: (d) => app.session?.write(d), pasted: (t) => app.screen?.pasted(t) ?? t, focus: () => app.screen?.focus(), secret: () => getNote("secret") === true,
+		keys: (d) => app.session?.write(d), pasted: (t) => app.screen?.pasted(t) ?? t, focus: () => (app.look.hurry(), app.screen?.focus()), secret: () => getNote("secret") === true,
 		show: (text) => {
+			if (text) app.look.hurry();
 			el("typed").hidden = !text;
 			el("typed").textContent = text;
 		},

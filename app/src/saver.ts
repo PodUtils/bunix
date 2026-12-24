@@ -6,7 +6,7 @@
 
 import { CodedError, faultOf, type Code } from "../../mem/src/codes.ts";
 import type { Machine, MachineStats } from "../../mem/src/machine.ts";
-import { SavePlan, type SaveTimes, type Step } from "../../mem/src/plan.ts";
+import { SavePlan, type AllowsSave, type SaveTimes, type Step } from "../../mem/src/plan.ts";
 import type { GuestOps } from "./guest-ops.ts";
 import type { Host } from "./host.ts";
 import type { SessionState } from "./session-options.ts";
@@ -93,7 +93,7 @@ export class Saver {
 	}
 
 	/** What to do now. It saves the machine; the session puts it to sleep, if that is the result. */
-	async watch(): Promise<"sleep" | null> {
+	async watch(allows?: AllowsSave): Promise<"sleep" | null> {
 		const { machine: m, state, host } = this.#s;
 		// One look at a time, with the save that comes of it.
 		if (!m || this.#looking || this.#held || state !== "running" || !["running", "parked"].includes(m.state) || m.ending) return null;
@@ -110,14 +110,14 @@ export class Saver {
 			const linkQuiet = Number.isFinite(s.frames) && s.quietSince != null &&
 				now - Math.max(this.#framesAt, s.quietSince) >= this.#plan.t.quietFirst;
 			const staleInput = input > 0 && input === this.#savedInput && s.saved === false;
-			const step = this.#plan.next({ now, hiddenSince: this.#hiddenSince, typedAt: this.#typedAt, staleInput, linkQuiet, stats: s });
+			const step = this.#plan.next({ now, hiddenSince: this.#hiddenSince, typedAt: this.#typedAt, staleInput, linkQuiet, stats: s }, allows);
 			if (step === "sleep") return step;
 			if (!step) return null;
 			try {
 				// After a page program ends, input can be due for a save before the next job sample.
-				if (step === "keep" && this.unsavedInput && (s.networkSince == null || linkQuiet) && s.jobs === undefined) {
+				if (step === "keep" && (allows?.("park") ?? true) && this.unsavedInput && (s.networkSince == null || linkQuiet) && s.jobs === undefined) {
 					try {
-						await this.keep("park");
+						await this.keep("park", allows);
 						return null;
 					} catch (e) {
 						const { code, detail } = faultOf(e);
@@ -125,7 +125,7 @@ export class Saver {
 					}
 					if ((await m.refresh()).sessions || this.#held || input !== this.#input || this.#s.machine !== m) return null;
 				}
-				await this.keep(step);
+				await this.keep(step, allows);
 			} catch (e) {
 				this.#s.log(`${step}: ${(e as Error).message}`);
 			}
@@ -136,7 +136,7 @@ export class Saver {
 	}
 
 	/** Save the machine. With "park" it then stands still until something needs it. The result is the bytes that it wrote. */
-	keep(step: Exclude<Step, "sleep" | null> = "park"): Promise<number> {
+	keep(step: Exclude<Step, "sleep" | null> = "park", allows?: AllowsSave): Promise<number> {
 		return this.#s.serial(async () => {
 			const { machine: m, state, host, ops } = this.#s, t0 = host.now();
 			if (!m || state !== "running") throw new CodedError("state", state);
@@ -149,6 +149,7 @@ export class Saver {
 				}
 				// The page ends: that save is the last one. A new worker now would write to the disk after it.
 				if (m.ending) throw new CodedError("save-cancelled", "the page ends");
+				if (allows && !allows(step)) throw new CodedError("save-cancelled", "the operation is disabled");
 				const input = this.#input;
 				const { bytes } = step === "renew" ? (await m.compact()).freeze : step === "park" ? await m.park() : await m.freeze();
 				if (step === "park") this.#parkedAt = host.now();

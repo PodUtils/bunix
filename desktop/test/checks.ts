@@ -13,7 +13,8 @@ export const user = (cmd: string) => d.sh(`export XDG_RUNTIME_DIR=/run/user/1000
 export const agentUp = () => d.until("the agent", () => d.eval("lab.view.agent.up"), 60_000);
 /** The part of the screen that has another colour than the desktop itself, 0 to 1. */
 export const covered = (r: string) => d.eval<number>(`(() => { if (!lab.view.screen) return 0; const p = lab.pixels(${r}), s = lab.view.screen, w = lab.pixels({ x: s.width - 4, y: 4, width: 1, height: 1 })[0]; return p.filter((c) => c !== w).length / p.length; })()`);
-export const MENU = "{ x: 10, y: lab.view.screen.height - 330, width: 100, height: 200 }";
+/** A part of the start menu that it covers with few programs too. */
+export const MENU = "{ x: 10, y: lab.view.screen.height - 200, width: 100, height: 150 }";
 
 let failed = 0, passed = 0;
 export async function check(name: string, fn: () => Promise<unknown>): Promise<void> {

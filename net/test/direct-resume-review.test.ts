@@ -12,6 +12,8 @@ const cases = [
 	{ name: "old modification time at the origin", date: "Wed, 01 Jan 2025 00:05:00 GMT", first: null, next: null, resume: true },
 	{ name: "unchanged strong tag", date: null, first: '"v1"', next: '"v1"', resume: true },
 	{ name: "changed strong tag", date: null, first: '"v1"', next: '"v2"', resume: false },
+	{ name: "unterminated tag", date: null, first: '"v1', next: '"v1', resume: false },
+	{ name: "two tags in the response field", date: null, first: '"v1", "v2"', next: '"v1", "v2"', resume: false },
 ];
 
 for (const c of cases) {

@@ -72,6 +72,15 @@ def sftp_name(name):
 	return '"' + name.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+def sync_directory(path):
+	if os.name == "posix":
+		fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+		try:
+			os.fsync(fd)
+		finally:
+			os.close(fd)
+
+
 def save_record(work, record):
 	temp = work / "state.new"
 	with temp.open("w", encoding="utf-8") as f:
@@ -79,11 +88,18 @@ def save_record(work, record):
 		f.flush()
 		os.fsync(f.fileno())
 	os.replace(temp, work / "state.json")
+	sync_directory(work)
 
 
 def start(code, kind, source, target):
 	get = kind == "get"
-	local = Path(os.path.abspath(target if get else source))
+	parent, name = os.path.split(target if get else source)
+	if name in ("", ".", ".."):
+		fail("Give a file name on the PC.")
+	if not os.path.isdir(parent or "."):
+		fail("The local parent directory does not exist or is not a directory.")
+	# Follow links in the parent before interpreting .. and keep the final name for publication.
+	local = Path(parent or ".").resolve(strict=True) / name
 	remote = source if get else target
 	if not remote or remote.endswith("/"):
 		fail("Give a file name on the guest.")
@@ -104,8 +120,9 @@ def start(code, kind, source, target):
 	# Each attempt owns its files. Two hosts uploading to the same name never share a partial.
 	work = Path(tempfile.mkdtemp(prefix=".bunix-copy-", dir=local.parent if get else Path.cwd()))
 	record = dict(version=1, kind=kind, local=str(local), remote=remote, sha256=check, id=uuid.uuid4().hex)
-	save_record(work, record)
 	(work / "lock").write_bytes(b"1")
+	save_record(work, record)
+	sync_directory(work.parent)
 	return work
 
 
@@ -193,6 +210,23 @@ def copy(code, work, record, retry):
 		login(code, f"rm -- {p} && rmdir -- {d} && sync -- {parent}")
 
 
+def retire(work):
+	# Remove the advertised name while its lock and record are still together.
+	parent = Path(tempfile.mkdtemp(prefix=".bunix-finished-", dir=work.parent))
+	receipt = parent / "receipt"
+	try:
+		work.rename(receipt)
+	except OSError:
+		parent.rmdir()
+		raise
+	sync_directory(parent)
+	sync_directory(work.parent)
+	(receipt / "state.json").unlink()
+	(receipt / "lock").unlink()
+	receipt.rmdir()
+	parent.rmdir()
+
+
 def main(args):
 	if not (len(args) == 3 and args[0] in ("get", "put") or len(args) == 2 and args[0] == "resume"):
 		fail(__doc__)
@@ -212,11 +246,14 @@ def main(args):
 			fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
 		record = json.loads((work / "state.json").read_text(encoding="utf-8"))
 		copy(code, work, record, args[0] == "resume")
-		for name in ("part", "batch", "state.json"):
+		if record["kind"] == "get":
+			# Keep the staging link until the destination name is durable, also on retry.
+			sync_directory(Path(record["local"]).parent)
+		for name in ("part", "batch"):
 			(work / name).unlink(missing_ok=True)
-	(work / "lock").unlink()
-	work.rmdir()
-	print(f"Verified SHA-256 {record['sha256']}")
+		print(f"Verified SHA-256 {record['sha256']}", flush=True)
+	# Windows needs the lock handle closed before the directory can move.
+	retire(work)
 
 
 if __name__ == "__main__":

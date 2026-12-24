@@ -54,7 +54,7 @@ for m in ${THEMES:-light dark}; do for s in ${SCALES:-$scales}; do again=$names;
 	again=$(bad "$m" "$s" | sed 's/^\(icons\|dock\|clock\)$/desktop/' | sort -u); [ -z "$again" ] && break; echo "layers: $m ${s}x again:" $again
 done; [ -z "$again" ] || { echo "layers: no good picture of" $again >&2; exit 1; }; done; done
 # The simple look of setup, one picture for both themes.
-case " $names " in *" files "*) inside bash /look/src/test/parts2.sh debian light 1 simple | tail -3; [ -s "$r/look/parts2/debian-simple-2x.png" ] || { echo "layers: no picture of the simple look" >&2; exit 1; } ;; esac
+case " $names " in *" files "*) inside bash /look/src/test/parts2.sh debian light 1 simple | tail -3; [ -s "$r/look/parts2/debian-simple-1x.png" ] || { echo "layers: no picture of the simple look" >&2; exit 1; } ;; esac
 cp "$r"/look/parts2/*.png "$r"/look/parts2/*.json "$r"/look/parts2/*.log "$out/"
 { printf '{\n\t"about": "What these photographs show: the image and the layers by their SHA-256. scripts/check.sh compares them with inputs.lock.json.",\n\t"files": {\n'
 	printf '\t\t"%s": "%s"' "$(basename "$image")" "$(sha256sum <"$image" | cut -c1-64)"

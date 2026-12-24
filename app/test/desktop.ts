@@ -247,14 +247,15 @@ interface Part { id: string; x: number; y: number; w: number; h: number }
 async function asInSetup(t: Tab, x: Bench): Promise<void> {
 	const parts = (JSON.parse(readFileSync(join(PHOTOS, "parts.json"), "utf8")) as Record<string, Part[]>)["debian-desktop"]!;
 	const size = () => t.p.evaluate(`(({ width, height }) => [innerWidth, innerHeight, Math.round(width), Math.round(height)])(document.querySelector("#desktop [role=application]").getBoundingClientRect())`) as Promise<[number, number, number, number]>;
-	for (let i = 0; i < 4; i++) {
+	// The bar of the page can still get another height: what it says about the memory and the line becomes shorter. So the size must hold for a while.
+	const is = () => t.p.evaluate(`${SCREEN}.width === 800 && ${SCREEN}.height === 500`);
+	for (let held = 0, i = 0; held < 8; i++) {
+		if (i > 60) throw new Error(`the desktop does not get 800 x 500, but ${await size()}`);
 		const [w, h, bw, bh] = await size();
-		if (bw === 800 && bh === 500) break;
-		await t.p.setViewportSize({ width: w + 800 - bw, height: h + 500 - bh });
-		await sleep(300);
+		if (bw !== 800 || bh !== 500) await t.p.setViewportSize({ width: w + 800 - bw, height: h + 500 - bh });
+		held = bw === 800 && bh === 500 && await is() ? held + 1 : 0;
+		await sleep(500);
 	}
-	await until("a screen of 800 x 500", () => t.p.evaluate(`${SCREEN}.width === 800 && ${SCREEN}.height === 500`), 20_000);
-	await sleep(3000);
 	await shot(t, "as-in-setup");
 	const bad: string[] = [];
 	for (const id of ["wall", "icons", "dock"]) {
@@ -278,6 +279,7 @@ async function asInSetup(t: Tab, x: Bench): Promise<void> {
 		x.note(`${id}: ${(100 * other).toFixed(1)} % of the points differ from the photograph in setup`);
 		if (other > 0.03) bad.push(`${id} (${(100 * other).toFixed(0)} %)`);
 	}
+	x.eq(await is(), true, "the size changed during the comparison");
 	x.eq(bad, [], "what opens is not what setup shows");
 }
 

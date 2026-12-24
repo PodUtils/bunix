@@ -22,8 +22,6 @@ cd "$(dirname "$0")/.."
 [ ! -e "$1" ] || { echo "make-pack: $1 is there" >&2; exit 64; }
 mkdir -p "$(dirname "$1")"
 out=$(cd "$(dirname "$1")" && pwd)/$(basename "$1") from=${2:+$(cd "$2" && pwd)}
-EROFS_URL=https://github.com/erofs/erofs-utils/archive/refs/tags/v1.9.4.tar.gz
-EROFS_SHA256=7d135aa2550326a5acf20f53c518aea5a8900015ce50700044e40f818c31dd80
 
 sh scripts/setup.sh npm unkernel zig site
 . ./scripts/cloud-env.sh
@@ -39,13 +37,7 @@ fi
 "$LLVM/clang" --version | head -n 1
 if [ -z "${FSCK:-}" ]; then
 	d=$PWD/.work/erofs-utils
-	if [ ! -x "$d/fsck/fsck.erofs" ]; then
-		rm -rf "$d" && mkdir -p "$d"
-		curl -fsSL --retry 3 -o "$d.tar.gz" "$EROFS_URL"
-		echo "$EROFS_SHA256  $d.tar.gz" | sha256sum -c --quiet || exit 2
-		tar -xzf "$d.tar.gz" -C "$d" --strip-components=1
-		(cd "$d" && ./autogen.sh && ./configure --with-libzstd --disable-fuse && make -j"$(nproc)") >"$d.log" 2>&1 || { tail -20 "$d.log" >&2; exit 1; }
-	fi
+	bash scripts/erofs-utils.sh "$d"
 	export FSCK=$d/fsck/fsck.erofs
 fi
 in=$PWD/.work/inputs image=$(node -p 'JSON.parse(require("fs").readFileSync("inputs.lock.json", "utf8")).release.site.image') kernel=$(node -p 'JSON.parse(require("fs").readFileSync("inputs.lock.json", "utf8")).release.site.kernel')

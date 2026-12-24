@@ -36,7 +36,12 @@ function running(session: Session): Promise<void> {
 
 export { heldByWindow } from "./owner.ts";
 
-export function programWindows(app: App, session: Session): WindowOwner {
+export function programWindows(app: App, session: Session): WindowOwner | null {
+	if (!session.system.desktop) return null;
+	const choice = session.system.features?.["program-windows"];
+	const selected = session.record.features;
+	if (selected && !selected.includes("desktop")) return null;
+	if (choice && !(selected?.includes("program-windows") ?? choice.recommended)) return null;
 	const { claim } = app, view = session.o.host.view;
 	const owner: WindowOwner = new WindowOwner({
 		base: app.page, machine: session.record.id,

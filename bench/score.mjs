@@ -180,6 +180,9 @@ async function memory(env, url, minutes, name) {
 	await remove(dataDir);
 }
 
+/** The columns of the small jobs: three rounds on a machine with other work can say something false of them (score-site.mjs measures them again with --jobs). */
+export const SMALL = COLUMNS.filter((c) => c.id in JOBS).map((c) => c.title);
+
 /** Many later visits in turns, each with the small jobs three times: for a difference that three rounds cannot decide. */
 async function jobs(env, urls, visits) {
 	const at = (name) => join(env.runDir, `jobs-${name.replaceAll(" ", "-")}`), all = {};
@@ -198,7 +201,10 @@ async function jobs(env, urls, visits) {
 		} });
 	}
 	for (const [job, of] of Object.entries(all)) for (const [name, t] of Object.entries(of)) console.log(`jobs: ${job}: ${name}: median ${median(t).toFixed(3)} s, 25% ${quantile(t, 0.25).toFixed(3)}, 75% ${quantile(t, 0.75).toFixed(3)}, ${t.length} times`);
+	const slower = Object.entries(all).filter(([, of]) => median(of.this) > 1.1 * median(of["the other"]) && median(of.this) - median(of["the other"]) > 0.05).map(([job]) => job);
+	console.log(slower.length ? `jobs: SLOWER by more than 10%: ${slower.join("; ")}` : `jobs: no job is more than 10% slower, ${visits} visits of each in turns`);
 	for (const [, , name] of urls) await remove(at(name));
+	return slower.length ? 3 : 0;
 }
 
 /** One line, and what is worse than in the last line of the same system. */
@@ -255,8 +261,7 @@ async function main() {
 	const build = await buildOf(o.url), other = o.against && await buildOf(o.against);
 	try {
 		if (o.jobs) {
-			await jobs({ chrome, profile, out, runDir: join(work, "run") }, [[o.url, null, "this"], [o.against, null, "the other"]], Number(o.jobs));
-			return 0;
+			return await jobs({ chrome, profile, out, runDir: join(work, "run") }, [[o.url, null, "this"], [o.against, null, "the other"]], Number(o.jobs));
 		}
 		for (let i = 0; i < Number(o.rounds); i++) {
 			// In turns, and the first one changes: a machine that gets slower harms both.

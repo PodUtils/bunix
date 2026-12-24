@@ -26,4 +26,10 @@ Run `WORK=app/.work node --test mem/test/review/hold-disks.mjs` after building t
 
 ## Browser coverage
 
-The first Chromium run of `e2e.ts soon` timed out before setup. It exercised no resumed guest. Browser results and the remaining failure cases are still open.
+Chromium 161 on Linux passed `app/test/e2e.ts soon` in 97 seconds. All 18 reported visits resumed. The shell variable survived and the background writer continued after input. The site used the set5 kernel and Debian image. The host limits individual files to 2 GiB. The page's initial 4 GB free-space probe killed the first browser with `SIGXFSZ`. The successful run returned a quota error for page truncate requests above 2 GiB. Guest writes, worker flushes and OPFS recovery ran normally.
+
+The existing test sleeps after recording each return. Each delay therefore applies to the following close. The first close starts from sleep, and the last delay has no following close. Its result does not establish all 18 labeled combinations of delay and close method.
+
+## Memory cost
+
+On Node 24.24.0, 512 held 4 KiB requests referred to 2 MiB of a preallocated wasm memory. After GC, their JS heap cost was 314,960 bytes. With the close lock held, 4,096 requests referred to 16 MiB and added 2,421,384 heap bytes. Both trials added zero ArrayBuffer bytes and delivered the original backing buffer to the disk. These are synthetic queue sizes. The measurement does not establish the maximum queue depth of Linux.

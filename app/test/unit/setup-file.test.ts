@@ -57,6 +57,16 @@ test("the file names each bad field or array position without substituting a def
 	}
 });
 
+test("a visible emoji in a machine or user name survives exporting and reading the recipe", () => {
+	for (const value of ["Café", "Study ☕️", "Work 👩‍💻"]) {
+		const recipe = { ...read({ bunix: 1 }), settings: { ...local, title: value, name: value } };
+		assert.deepEqual(read(setupFile(recipe, [])).settings, recipe.settings);
+	}
+	for (const key of ["name", "title"]) {
+		assert.throws(() => read({ bunix: 1, settings: { [key]: "a\u200bb" } }), new RegExp(`settings\\.${key}`));
+	}
+});
+
 test("repeated field names are errors, including escaped spellings of the same key", () => {
 	for (const [input, path] of [
 		['{"bunix":1,"commands":[],"comm\\u0061nds":["date"]}', "$.commands"],

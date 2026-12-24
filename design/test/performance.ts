@@ -50,7 +50,8 @@ export async function firstPaint(browser: Browser, at: string): Promise<void> {
 				obs.observe(document, { subtree: true, attributes: true, childList: true });
 			});
 			await page.goto(`${at}?view=system&features=desktop,browser`);
-			await page.waitForFunction(() => "sceneColour" in window);
+			// The browser writes the time of the first paint down a moment after it.
+			await page.waitForFunction(() => "sceneColour" in window && performance.getEntriesByName("first-contentful-paint").length > 0);
 			const times = await page.evaluate(() => ({
 				first: performance.getEntriesByName("first-contentful-paint")[0]?.startTime,
 				colour: (window as Window & { sceneColour?: number }).sceneColour,
@@ -58,7 +59,7 @@ export async function firstPaint(browser: Browser, at: string): Promise<void> {
 			}));
 			assert.ok(times.first && times.colour);
 			const delay = Math.round(times.colour - times.first);
-			console.log(`${theme} ${scale}x: colour ${delay} ms after first paint, 150 ms latency at 20 Mbit/s`);
+			console.log(`${theme} ${scale}x: first paint after ${Math.round(times.first)} ms, colour ${delay} ms later, 150 ms latency at 20 Mbit/s`);
 			assert.ok(times.pictures.length >= 2);
 			assert.ok(times.pictures.every(url => url.endsWith(`/${theme}/core.${scale}.webp`) || url.endsWith(`/${theme}/firefox.${scale}.webp`)));
 			assert.ok(delay <= 900);

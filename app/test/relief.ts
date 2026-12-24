@@ -106,9 +106,19 @@ export async function install(x: Bench, pick?: Pick): Promise<void> {
 	const asked = await kept(t);
 	x.ok(asked.length >= 3, "both themes and the stage were requested");
 	x.note(`${asked.length} selected scene files are kept for a visit without a line`);
-	await t.p.click("#setup button.main");
+	// The user presses Enter and types at once. Not one key is lost, and the movement ends for them.
+	await t.p.focus("#setup button.main");
+	await t.p.keyboard.press("Enter");
+	await t.p.keyboard.type("echo relief-$((4");
 	await t.waitRunning();
+	await t.p.keyboard.type("0 + 2))");
+	await t.p.keyboard.press("Enter");
+	await t.waitText(/\nrelief-42\r?\n/);
 	await t.waitText(PROMPT);
+	for (const width of [390, 1366]) {
+		await t.p.setViewportSize({ width, height: 768 });
+		x.eq(await t.p.evaluate("getComputedStyle(document.querySelector('#sheet')).display"), "none", `nothing of the scene over Linux at ${width} px`);
+	}
 	x.eq(await t.p.evaluate("document.querySelectorAll('.rr-desk').length"), 0, "scenes after handoff");
 	await shot("linux");
 	if (process.env.TERMINAL_PHOTOS) {

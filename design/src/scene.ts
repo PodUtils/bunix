@@ -26,6 +26,7 @@ interface Asset {
 
 /** Everything else is a program that can be missing. */
 const standard = (id: string) => /^(wall|icons|dock|clock|files|terminal|text)/.test(id);
+const launcher = (id: string) => /^(dock|icons)/.exec(id)?.[0];
 /** ms: a picture that is not true any more goes after this time, also when the next one is not here. */
 const STALE = 150, WAIT = 600;
 
@@ -155,7 +156,16 @@ export function mount(sheet: HTMLElement, options: { base: string; reduced: bool
 			return;
 		}
 		for (const [i, tile] of current.tiles.entries()) {
-			const path = paths[i]!;
+			const path = paths[i]!, layer = layers[i]!;
+			if (tile.layer.id !== layer.id) {
+				tile.motion?.cancel();
+				Object.assign(tile, { layer, path });
+				tile.bed.dataset.id = layer.id;
+				tile.body.replaceChildren(face(path));
+				if (animate && !movingStack) tile.bed.animate([{ opacity: .4 }, { opacity: 1 }], { duration: 220, easing: "ease-out" });
+				position(current);
+				continue;
+			}
 			if (tile.path === path) continue;
 			tile.motion?.cancel();
 			if (tile.path === path) continue;
@@ -173,7 +183,8 @@ export function mount(sheet: HTMLElement, options: { base: string; reduced: bool
 		}
 	}
 
-	const place = (l: Layer) => [l.id, l.x, l.y, l.w, l.h];
+	/** The dock gets a sign more when a program is there. It is the same dock, so the windows keep their own movement. */
+	const place = (l: Layer) => launcher(l.id) ? [launcher(l.id)] : [l.id, l.x, l.y, l.w, l.h];
 
 	/** Back to the relief in the page itself. It needs no file. */
 	function clear() {

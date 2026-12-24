@@ -21,7 +21,7 @@ mapfile -t parts < <(python3 -c 'import json,sys; print(*(l["name"] for l in jso
 lower= n=0
 for f in "$image" "${parts[@]/%/.erofs}"; do
 	case $f in /*) ;; *) f=$layers/$f ;; esac
-	mkdir "$w/l$n"; mount -t erofs -o ro,loop "$f" "$w/l$n"; lower=$w/l$n${lower:+:$lower}; n=$((n + 1))
+	mkdir "$w/l$n"; { mount -t erofs -o ro,loop "$f" "$w/l$n" 2>/dev/null || fsck.erofs --extract="$w/l$n" --overwrite "$f" >/dev/null; }; lower=$w/l$n${lower:+:$lower}; n=$((n + 1))
 done
 mount -t overlay overlay -o "lowerdir=$lower,upperdir=$w/up,workdir=$w/work" "$r"
 [ -z "${TRY_OVER:-}" ] || cp -a "$TRY_OVER/." "$r/"

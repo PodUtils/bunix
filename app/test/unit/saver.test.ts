@@ -256,8 +256,8 @@ test("a hidden page writes the disk only when the last save is not good", async 
 	const w = await world(), synced: number[] = [];
 	await w.s.start();
 	await settle();
-	const m = w.made[0]! as FakeMachine & { sync: () => Promise<void> };
-	m.sync = async () => void synced.push(1);
+	const m = w.made[0]!;
+	m.sync = async () => synced.push(1) > 0;
 	Object.assign(m.stats, { saved: true });
 	w.host.show(false);
 	assert.equal(synced.length, 0);

@@ -22,6 +22,10 @@ on:
         description: "build: make the site of the branch. none: no site. A number: the site of this run of site.yml"
         type: string
         default: build
+      key:
+        description: A name for the test. A newer run with the same branch and key ends the older one
+        type: string
+        default: ""
       mark:
         description: A text for the title of the run, so that its caller finds it
         type: string
@@ -31,7 +35,14 @@ permissions:
   contents: read
   actions: read
 
-run-name: "edge: ${{ inputs.branch }} ${{ inputs.mark }}"
+run-name: "edge: ${{ inputs.branch }} ${{ inputs.key }} ${{ inputs.mark }}"
+
+# A newer run of the same test of a branch takes the place of the older one.
+# The machines are few: tools/edge-run also waits until not more than one other
+# run goes.
+concurrency:
+  group: edge-${{ inputs.branch }}-${{ inputs.key || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   site:

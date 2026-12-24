@@ -285,6 +285,69 @@ test("a reader never gets the bytes of another chunk, whatever the writer does",
 	later.close();
 });
 
+test("a reset cannot replace an image under a guest that has already read it", async () => {
+	const d = new MemDir(), net = new Net(), writer = await open(d, net);
+	await check(writer, net, 0, 512);
+	const reader = await open(d, net, { ramBytes: CHUNK });
+	try {
+		await check(reader, net, 0, 512);
+		reader.ram.shrink();
+		assert.equal(reader.store.ready(0), true);
+		const id = writer.identity;
+		await assert.rejects(async () => writer.store.reset({ sha256: "b".repeat(64), size: SIZE }), { code: "disk-in-use" });
+		assert.equal(writer.identity, id);
+		net.down = true;
+		await check(reader, net, 0, 512);
+		await check(writer, net, 0, 512);
+	} finally {
+		reader.close();
+		writer.close();
+	}
+});
+
+test("two surviving readers finish the image with one writer after the first writer leaves", async () => {
+	const d = new MemDir(), net = new Net(), writer = await open(d, net);
+	const a = await open(d, net), b = await open(d, net);
+	const stop = new AbortController(), jobs: Promise<boolean>[] = [];
+	try {
+		assert.deepEqual([a.store.writes, b.store.writes], [false, false]);
+		await check(writer, net, 20 * CHUNK, 512);
+		jobs.push(...[a, b].map((im) => fetchRest(im, () => true, stop.signal, () => false, 0)));
+		writer.close();
+		a.retry();
+		b.retry();
+		const until = performance.now() + 5000;
+		while ((!a.store.complete || !b.store.complete) && performance.now() < until) await new Promise((r) => setTimeout(r, 20));
+		assert.deepEqual([a.store.complete, b.store.complete], [true, true]);
+		assert.equal(Number(a.store.writes) + Number(b.store.writes), 1);
+		assert.equal(net.asked.get(20), 1, "the new writer found the first writer's chunk");
+		net.down = true;
+		await check(a, net, 0, SIZE);
+		await check(b, net, 0, SIZE);
+	} finally {
+		stop.abort();
+		writer.close();
+		a.close();
+		b.close();
+		await Promise.all(jobs);
+	}
+});
+
+test("a rejected list of chunk hashes leaves the previous image available offline", async () => {
+	const d = new MemDir(), net = new Net(), first = await open(d, net);
+	await check(first, net, 0, 512);
+	first.close();
+	await assert.rejects(open(d, net, { id: { sha256: "b".repeat(64), size: SIZE }, hashes: new Uint8Array(1) }), { code: "content-damaged" });
+	const again = await open(d, net);
+	try {
+		assert.ok(again.store.has(0), "opening the invalid image kept the stored chunk");
+		net.down = true;
+		await check(again, net, 0, 512);
+	} finally {
+		again.close();
+	}
+});
+
 test("a source of whole pieces is asked for each piece once, also when a part of it is here", async () => {
 	const d = new MemDir(rng(11)), net = new Net(), piece = 4 * CHUNK, asked: number[] = [];
 	const from = (n: Net): ImageSource => {
@@ -305,7 +368,7 @@ test("a source of whole pieces is asked for each piece once, also when a part of
 	assert.deepEqual([...new Set(first)].sort(), [...first].sort(), "a piece was fetched two times");
 	for (let off = 0; off < SIZE; off += 512 * 1024) await check(im, net, off, Math.min(512 * 1024, SIZE - off));
 	assert.equal(new Set(asked).size, asked.length);
-	assert.equal(im.store.complete, true);
+	assert.equal(await im.store.finish(), true);
 	im.close();
 	await assert.rejects(open(d, net, { source: { piece: CHUNK + 1, read: from(net).read } }), { code: "content-damaged" });
 });
@@ -358,7 +421,7 @@ test("a crash at any point never gives a wrong chunk", async () => {
 		bad += s.bad;
 		d.fuse = Math.floor(r() * 50);
 		try {
-			if (!s.id || r() < 0.1) s.reset({ size, sha256: String(++version) });
+			if (!s.id || r() < 0.1) await s.reset({ size, sha256: String(++version) });
 			for (;;) {
 				const c = Math.floor(r() * s.chunks);
 				if (s.has(c)) {
@@ -400,8 +463,7 @@ test("a full drive never makes the store throw, also when it writes its head", a
 			s.retry();
 		}
 		assert.ok(steps.at(-1), JSON.stringify(steps));
-		s.flush();
-		assert.equal(s.complete, true);
+		assert.equal(await s.finish(), true);
 		s.close();
 	}
 });

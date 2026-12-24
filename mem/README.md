@@ -46,6 +46,9 @@ A page that closes can wait for a save with `saveNow(ms)`. A true result
 means the guest stands still, the worker has checked the saved memory, and
 both the selected head and its file name are durable. The deadline bounds
 the wait on the page. A false result gives no assurance about this save.
+`written` is weaker: the save is in its file, and nobody has read it back.
+It stays after a closed tab. After a power cut within about a second, or with
+wrong bytes on the drive, the next visit starts from the disk.
 If the page stays open, `goOn()` ends the close hold as soon as its freeze
 finishes. Storage checks can finish later. A compaction that has released
 the old worker waits for the close hold before it starts the next worker.

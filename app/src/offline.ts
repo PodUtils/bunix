@@ -7,7 +7,7 @@
 
 import type { MachineStats } from "../../mem/src/machine.ts";
 import { faultOf } from "../../mem/src/codes.ts";
-import type { Content } from "./content.ts";
+import { waitForRetry, type Content } from "./content.ts";
 import { part, type Digest, type Named, type Release, type System } from "./release.ts";
 
 export interface OfflineState {
@@ -16,6 +16,8 @@ export interface OfflineState {
 	/** Bytes of the system that are here, and all of them. */
 	have: number;
 	all: number;
+	/** Something is really missing, and the page has looked. Before that it knows nothing, and says nothing. */
+	missing: boolean;
 	/** The last try for a part failed. The next one comes by itself. */
 	waits: boolean;
 }
@@ -27,14 +29,10 @@ export interface OfflineOptions {
 	/** The page itself is in this browser: its service worker is active. */
 	shell: () => Promise<boolean>;
 	log: (line: string) => void;
+	/** Wait until the start is over. */
+	settle?: () => Promise<void>;
 	pause?: (ms: number, stop: AbortSignal) => Promise<void>;
 }
-
-const rest = (ms: number, stop: AbortSignal) => new Promise<void>((r) => {
-	const end = () => (clearTimeout(t), stop.removeEventListener("abort", end), r()), t = setTimeout(end, ms);
-	stop.addEventListener("abort", end);
-	if (stop.aborted) end();
-});
 
 export class Offline {
 	#o: OfflineOptions;
@@ -45,6 +43,9 @@ export class Offline {
 	#imageBytes = 0;
 	#image: { ready: boolean; have: number; waits: boolean } = { ready: false, have: 0, waits: false };
 	#waits = false;
+	/** All parts were looked at one time. And the most that was here: the number never goes back while a machine runs. */
+	#looked = false;
+	#most = 0;
 	#stop = new AbortController();
 	#early = new AbortController();
 
@@ -54,9 +55,11 @@ export class Offline {
 
 	get state(): OfflineState {
 		const kept = this.#needed.filter((p) => this.#kept.has(p.digest)), sum = (l: Named[]) => l.reduce((n, p) => n + p.bytes, 0);
+		const parts = this.#needed.length > 0 && kept.length === this.#needed.length;
+		if (this.#looked) this.#most = Math.max(this.#most, this.#image.have + sum(kept));
 		return {
-			ready: this.#image.ready && this.#shell && this.#needed.length > 0 && kept.length === this.#needed.length,
-			have: this.#image.have + sum(kept), all: this.#imageBytes + sum(this.#needed), waits: this.#waits || this.#image.waits,
+			ready: this.#image.ready && this.#shell && parts, missing: this.#looked && !(this.#image.ready && parts),
+			have: this.#most, all: this.#imageBytes + sum(this.#needed), waits: this.#waits || this.#image.waits,
 		};
 	}
 
@@ -78,30 +81,39 @@ export class Offline {
 		this.#needed = all.slice(0, 2);
 		this.#kept.clear();
 		// Nothing that another machine said counts for this one.
-		this.#shell = false;
+		this.#shell = this.#looked = false;
+		this.#most = 0;
 		this.#image = { ready: false, have: 0, waits: false };
 		this.#imageBytes = release.parts[system.image]?.bytes ?? 0;
-		for (let wait = FIRST; mine(); wait = Math.min(LONGEST, wait * 2)) {
-			let missing = false;
-			// One after the other: each is a whole file in memory for some time.
-			for (const p of all) if (!this.#kept.has(p.digest)) {
+		// The start and the first command of the user come first: this reads the whole kernel.
+		await this.#o.settle?.();
+		const keep = async (parts: Named[]) => {
+			for (const p of parts) {
+				if (!mine()) return;
+				if (this.#kept.has(p.digest)) continue;
 				try {
-					await content.keep(p);
-					if (!mine()) return false;
-					this.#kept.add(p.digest);
+					// The page promises a start without internet because of the needed ones. A usable entry of the HTTP cache can hide a damaged copy.
+					await content.keep(p, this.#needed.includes(p));
+					if (mine()) this.#kept.add(p.digest);
 				} catch (e) {
-					if (!mine()) return false;
-					this.#o.log(`a part is not kept: ${faultOf(e).code}: ${faultOf(e).detail}`);
-					if (this.#needed.includes(p)) missing = true;
+					if (mine()) this.#o.log(`a part is not kept: ${faultOf(e).code}: ${faultOf(e).detail}`);
 				}
-				this.#waits = missing;
 			}
+		};
+		let packs: Promise<void> | undefined;
+		for (let wait = FIRST; mine(); wait = Math.min(LONGEST, wait * 2)) {
+			await keep(this.#needed);
+			if (!mine()) return false;
+			this.#waits = this.#needed.some((p) => !this.#kept.has(p.digest));
+			this.#looked = true;
 			const shell = await this.#o.shell().catch(() => false);
 			if (!mine()) return false;
 			this.#shell = shell;
-			if (!missing && shell) return true;
+			// A slow pack must leave the page free to retry the parts needed to start.
+			packs ??= keep(all.slice(2)).finally(() => { packs = undefined; });
+			if (!this.#waits && shell) return true;
 			this.#early = new AbortController();
-			await (this.#o.pause ?? rest)(wait, AbortSignal.any([stop.signal, this.#early.signal]));
+			await (this.#o.pause ?? waitForRetry)(wait, AbortSignal.any([stop.signal, this.#early.signal]));
 		}
 		return false;
 	}

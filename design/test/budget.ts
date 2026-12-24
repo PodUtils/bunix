@@ -8,6 +8,9 @@
 //
 //   --shots DIR   also a picture of each page
 
+import { movement } from "./movement.ts";
+import { exercise } from "./lifecycle.ts";
+import { firstPaint, sizes as pictureSizes } from "./performance.ts";
 import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
@@ -27,6 +30,7 @@ const say = (ok: boolean, what: string) => { console.log(`${ok ? "ok  " : "FAIL"
 
 const dir = mkdtempSync(join(tmpdir(), "bunix-design-")), esbuild = join(root, "node_modules/.bin/esbuild"), run = (cmd: string, a: string[]) => execFileSync(cmd, a, { cwd: root, stdio: ["ignore", "pipe", "inherit"], env: { ...process.env, ESBUILD: esbuild } });
 run("sh", ["design/demo/build.sh", dir]);
+pictureSizes(dir);
 const packed = (f: string | Buffer) => brotliCompressSync(typeof f === "string" ? readFileSync(join(dir, f)) : f).length;
 say(packed("bunix.css") <= STYLE, `the style sheet: ${packed("bunix.css")} bytes compressed (at most ${STYLE})`);
 const fonts = readdirSync(dir).filter((f) => f.endsWith(".woff2")).reduce((n, f) => n + readFileSync(join(dir, f)).length, 0);
@@ -46,6 +50,9 @@ const server = createServer(async (q, r) => {
 await new Promise((r) => server.once("listening", r));
 const at = `http://127.0.0.1:${(server.address() as { port: number }).port}/`;
 const browser = await chromium.launch({ executablePath: process.env.CHROME! });
+await firstPaint(browser, at);
+await exercise(browser, at);
+await movement(browser, at);
 async function open(query: string, size = { width: 1366, height: 768 }): Promise<Page> {
 	const p = await browser.newPage({ viewport: size });
 	p.on("pageerror", (e) => say(false, `${query}: ${e}`));
@@ -63,15 +70,59 @@ for (const q of ["view=welcome", "view=system", "view=features", "view=progress&
 	say(shift <= SHIFT, `${q}: the layout moves by ${shift.toFixed(3)} (at most ${SHIFT})`);
 	await p.close();
 }
-// Nothing is wider than the window, and each button can be hit.
-for (const [w, h] of [[360, 740], [1366, 768], [2560, 1440]] as const) for (const view of ["welcome", "system", "use", "features", "pc", "summary", "progress&p=0.4", "ready", "home&life=asleep", "problem&life=failed", "machine"]) {
-	const q = `motion=0&view=${view}`, p = await open(q, { width: w, height: h });
-	const bad = await p.evaluate(() => ({ wide: document.documentElement.scrollWidth - innerWidth, small: [...document.querySelectorAll<HTMLElement>("button.main")].filter((b) => b.offsetWidth && b.offsetHeight < 43).map((b) => b.textContent) }));
-	if (bad.wide > 0 || bad.small.length) say(false, `${view} at ${w}: ${JSON.stringify(bad)}`);
-	if (shots) { mkdirSync(shots, { recursive: true }); await p.screenshot({ path: join(shots, `${view.replace(/\W+/g, "-")}-${w}.jpg`), type: "jpeg", quality: 85 }); }
-	await p.close();
+const sizes = [[360, 740, 1], [390, 844, 1], [768, 1024, 1], [1024, 768, 1.25],
+	[1366, 768, 1], [1536, 864, 1.25], [1920, 1080, 1], [2560, 1440, 1]] as const;
+const views = ["welcome", "system", "use", "features", "pc", "summary", "progress&p=.4", "ready", "home&life=asleep", "other", "off", "problem", "machine"];
+for (const [width, height, scale] of sizes) for (const theme of ["light", "dark"] as const) {
+	const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: scale, colorScheme: theme });
+	const p = await ctx.newPage();
+	p.on("pageerror", e => say(false, `${width} ${theme}: ${e.message}`));
+	for (const view of views) {
+		await p.goto(`${at}?view=${view}&theme=${theme}&motion=0&features=desktop,browser,office`);
+		await p.waitForFunction(() => "ready" in globalThis);
+		if (view !== "machine") await p.waitForSelector(".rr-loaded", { timeout: 5000 });
+		await p.evaluate(async () => {
+			await document.fonts.ready;
+			await new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+		});
+		const faults = await p.evaluate(() => {
+			const errors: string[] = [];
+			const root = document.documentElement;
+			if (root.scrollWidth > innerWidth) errors.push(`overflow ${root.scrollWidth - innerWidth}px`);
+			const header = document.querySelector(".brand")!.getBoundingClientRect();
+			const title = [...document.querySelectorAll("section h1")].find(h => h.getClientRects().length)?.getBoundingClientRect();
+			const frame = document.querySelector(".rr-desk")?.getBoundingClientRect();
+			if (frame && title) {
+				if (frame.left < -1 || frame.right > innerWidth + 1 || frame.bottom > innerHeight + 1)
+					errors.push(`screen outside viewport (${frame.left},${frame.top},${frame.right},${frame.bottom})`);
+				if (Math.abs(header.left - title.left) > 2) errors.push("title and header have different left edges");
+				if (matchMedia("(min-width: 60rem)").matches) {
+					if (Math.abs(frame.top - title.top) > 2 || title.right > frame.left + 1) errors.push("preview and title alignment");
+				} else {
+					if (frame.top < title.bottom - 1) errors.push("title must come before preview");
+					const next = [...document.querySelectorAll<HTMLElement>(".setup-page > *, .card > *, #home > *")]
+						.find(e => e.offsetHeight && e.getBoundingClientRect().top >= title.bottom && !e.matches("h1"));
+					if (next && next.getBoundingClientRect().top < frame.bottom - 1) errors.push("text overlaps preview");
+				}
+				for (const bed of document.querySelectorAll(".rr-bed")) {
+					const r = bed.getBoundingClientRect();
+					if (r.top < frame.top - 1 || r.bottom > frame.bottom + 1 || r.left < frame.left - 1 || r.right > frame.right + 1)
+						errors.push(`cropped ${bed.getAttribute("data-id")}`);
+				}
+			}
+			for (const b of document.querySelectorAll<HTMLElement>("button.main")) if (b.offsetWidth && b.offsetHeight < 43)
+				errors.push(`short button ${b.textContent}`);
+			return errors;
+		});
+		if (faults.length) say(false, `${width}@${scale} ${theme} ${view}: ${faults.join(", ")}`);
+		if (shots) {
+			mkdirSync(shots, { recursive: true });
+			await p.screenshot({ path: join(shots, `${view.split("&")[0]}-${width}-${theme}.png`) });
+		}
+	}
+	await ctx.close();
 }
-say(true, "11 pages at 360, 1366 and 2560 pixels");
+console.log(`${views.length} views at ${sizes.length} widths in both themes`);
 await browser.close();
 server.close();
 rmSync(dir, { recursive: true, force: true });

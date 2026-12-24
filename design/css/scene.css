@@ -1,0 +1,135 @@
+/* SPDX-License-Identifier: 0BSD */
+#sheet #scene, #sheet #still { display: none; }
+
+#sheet #place {
+	left: auto;
+	right: 2vw;
+	top: clamp(5rem, 13.5svh, 10rem);
+	width: min(58.6vw, 1440px);
+	height: min(74svh, 42vw);
+	background: var(--rr-first, none) center top / contain no-repeat;
+}
+#sheet.rr-mounted #place { background-image: none; }
+/* Linux has the window. Nothing of the scene may stay above it. */
+body[data-view="machine"]:not([data-cover]) #sheet { display: none; }
+
+.rr-desk {
+	position: absolute;
+	transform-origin: 0 0;
+	background: var(--rr-first, none) center / 100% 100% no-repeat;
+	box-shadow: 0 2px 4px rgb(33 34 30 / .10), 2px 14px 34px -11px rgb(33 34 30 / .22);
+}
+.rr-desk.rr-loaded, #sheet.rr-empty .rr-desk { background-image: none; }
+#sheet.rr-empty .rr-desk { box-shadow: none; }
+#sheet[data-rr-theme="dark"] .rr-desk {
+	outline: 1px solid rgb(214 225 211 / .19);
+	box-shadow: 0 9px 28px -9px rgb(0 0 0 / .55);
+}
+body[data-cover] #sheet .rr-desk { outline: 0; box-shadow: none; }
+.rr-stage, .rr-stack, .rr-body, .rr-face { position: absolute; inset: 0; }
+.rr-stack { overflow: hidden; isolation: isolate; }
+.rr-bed { position: absolute; }
+.rr-body { transform-origin: left top; }
+.rr-face {
+	background-position: var(--rr-pos, center);
+	background-size: var(--rr-size, 100% 100%);
+	background-repeat: no-repeat;
+}
+
+.rr-shadow {
+	position: absolute;
+	inset: calc(-46 * var(--rr-unit));
+	border: solid transparent;
+	border-width: calc(96 * var(--rr-unit));
+	border-image-source: var(--rr-near);
+	border-image-slice: 96 fill;
+	border-image-width: 1;
+	pointer-events: none;
+}
+.rr-far { border-image-source: var(--rr-far); opacity: 0; }
+.rr-bed:is([data-shape="sparse"], [data-shape="flat"]) .rr-shadow { display: none; }
+.rr-bed[data-shape="round"] .rr-shadow {
+	inset: 0;
+	border: 0;
+	border-radius: 999px;
+	box-shadow: 1px 2px 3px rgb(32 31 28 / .15), 3px 5px 9px rgb(32 31 28 / .18);
+}
+.rr-bed[data-shape="round"] .rr-far { box-shadow: 6px 11px 13px rgb(32 31 28 / .28); }
+/* Measure the real bar, including its wrapped rows, before Linux appears. */
+body[data-cover]:not([data-view="machine"]) #bar {
+	display: flex;
+	position: fixed;
+	inset: auto 0 0;
+	visibility: hidden;
+}
+body[data-cover] > :is(footer, aside, p, #notice, [role="note"]) {
+	opacity: 0;
+	transition: opacity var(--calm);
+}
+
+body[data-stage] #home .machines li {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) max-content;
+	grid-auto-flow: row;
+	align-items: start;
+	gap: .16rem .8rem;
+	padding-block: .85rem;
+}
+body[data-stage] #home .machines li > * { grid-column: 1; min-width: 0; }
+body[data-stage] #home .machines li > :is(button, a, .row) {
+	grid-column: 2;
+	grid-row: 1 / span 4;
+	align-self: center;
+	justify-self: end;
+	margin: 0;
+}
+body[data-stage] #home .machines :is(h2, p, .full-name) {
+	margin: 0;
+	word-break: normal;
+	overflow-wrap: normal;
+}
+body[data-stage] #home .machines img {
+	width: 4.6rem;
+	height: auto;
+	grid-row: auto;
+}
+
+@media (min-width: 60rem) {
+	body[data-stage] :is(.setup-main, .card) {
+		width: 39vw;
+		padding-left: var(--edge);
+		padding-right: clamp(1rem, 1.9vw, 2.2rem);
+	}
+	body[data-stage] :is(.card, #setup .setup-main, #home) {
+		align-self: start;
+		padding-top: clamp(1rem, 4vh, 3rem);
+	}
+	body[data-stage] #home { width: 39vw; padding-right: 1.2rem; }
+	body[data-stage] .machine-first { width: auto; min-height: 0; margin-bottom: 2rem; }
+}
+@media (min-width: 60rem) and (max-width: 75rem) {
+	body[data-stage] .shot { width: 5.8rem; }
+	body[data-stage] .card-choice { column-gap: .6rem; }
+	body[data-stage] :is(.checks li, .summary > div) { grid-template-columns: 1fr; }
+	#sheet #place { top: max(4.7rem, 11svh); height: min(62svh, 41vw); }
+}
+@media (max-width: 59.99rem) {
+	body[data-stage] { --relief-band: min(19svh, 11rem, calc((100vw - 2 * var(--edge)) * .625)); }
+	body[data-stage] main section h1 {
+		anchor-name: --rr-heading;
+		margin-bottom: calc(var(--relief-band) + 1.6rem);
+	}
+	body[data-stage] #sheet { height: 100svh; top: 0; }
+	/* The poster and heading share a containing block before the scene mounts. */
+	body[data-stage] #sheet:not(.rr-mounted) { position: static; }
+	body[data-stage] #sheet #place {
+		left: var(--edge);
+		right: var(--edge);
+		top: calc(anchor(--rr-heading bottom, 3rem) + .6rem);
+		width: auto;
+		height: var(--relief-band);
+	}
+	body[data-stage] #setup .stage { display: none; }
+	body[data-stage] #setup .setup-main { background: transparent; }
+	body[data-stage] :is(.card, #home) { padding-top: 1.1rem; }
+}

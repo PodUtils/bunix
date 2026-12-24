@@ -3,7 +3,7 @@
 // tests in windows.ts.
 
 import { execFileSync } from "node:child_process";
-import type { Bench } from "./case.ts";
+import type { Bench, Case } from "./case.ts";
 import type { Page } from "./chrome.ts";
 import { PROMPT, sleep, type Tab } from "./site.ts";
 
@@ -211,4 +211,104 @@ export async function fullDisplays(x: Bench): Promise<void> {
 	x.eq(new URL(extra.url()).hash, hash, "retry kept the editor");
 	x.ok(Number(await display()) > 0, "the same editor has its own display");
 	x.eq((await windows(t)).length, count.length, "retry did not launch a second editor");
+}
+
+export function handoffCase(change: "close" | "reload" | "crash" | "freeze", reverse = false, giveBack = false): Case {
+	return { async run(x) {
+		const owner = await begin(x);
+		await chooser(owner);
+		await owner.p.keyboard.press("Escape");
+		const viewers: Win[] = [];
+		for (const name of reverse ? ["second", "first"] : ["first", "second"]) {
+			const path = "/home/user/" + name + ".txt";
+			await owner.must("touch " + path, "user");
+			await edit(owner, path);
+			await chooser(owner);
+			const title = (await names(owner)).find((entry) => entry.includes(name + ".txt"));
+			x.ok(title, "the named document exists");
+			viewers.push(await choose(owner, title!));
+		}
+		const [first, second] = reverse ? viewers.reverse() : viewers;
+		await first!.bringToFront();
+		await first!.mouse.click(200, 200);
+		await first!.keyboard.type("before");
+		await until("modified editor title", () => first!.evaluate<boolean, void>("document.title.includes('*')"));
+		await until("owner checkpoint", () => owner.p.evaluate<boolean, void>("bunix.session.keep('keep').then(() => true)"));
+		const monitor = await x.b.ctx.newPage();
+		await monitor.goto(x.s.url + "site.json");
+		await first!.bringToFront();
+		await monitor.evaluate(`{
+			window.samples = [];
+			const start = performance.now();
+			window.sampler = setInterval(async () => {
+				const locks = (await navigator.locks.query()).held.filter(l => l.name?.startsWith('bunix-machine-'));
+				const owners = locks.map(l => l.clientId).sort().join(',');
+				if (samples.at(-1)?.owners !== owners) samples.push({ms: Math.round(performance.now()-start), owners, count:locks.length});
+			}, 25);
+		}`);
+		const session = await x.b.ctx.newCDPSession(owner.p);
+		if (change === "freeze") {
+			await session.send("Page.setWebLifecycleState", { state: "frozen" });
+			if (!giveBack) await first!.keyboard.type("middle");
+			await session.send("Page.setWebLifecycleState", { state: "active" });
+		} else {
+			if (change === "close") await owner.p.close({ runBeforeUnload: true });
+			if (change === "reload") void owner.p.reload().catch(() => {});
+			if (change === "crash") void session.send("Page.crash").catch(() => {});
+			await until("first viewer reconnecting", () => first!.evaluate<boolean, void>("!program.view.ready"), 20_000);
+			if (!giveBack) await first!.keyboard.type("middle");
+		}
+		const report = async () => {
+			console.log("machine lock samples", await monitor.evaluate("samples.map(({ms,count}) => [ms,count])"));
+			for (const page of viewers) console.log("viewer", await page.evaluate(`({
+				ready: program.view.ready, hidden:document.hidden, message:document.querySelector('.card')?.innerText,
+				owner: !!document.querySelector('iframe#machine')?.contentWindow.bunix?.claim?.held,
+				state: document.querySelector('iframe#machine')?.contentWindow.bunix?.session?.state
+			})`).catch(() => "unavailable"));
+		};
+		try {
+			for (const page of [first!, second!]) {
+				await page.bringToFront();
+				await ready(page, 45_000);
+			}
+		} catch (err) {
+			await report();
+			console.log("automatic reconnect failed", (err as Error).message.split(". It says:")[0]);
+			for (const page of [first!, second!]) {
+				await page.bringToFront();
+				await page.evaluate("[...document.querySelectorAll('.card button')].find(b => b.textContent === 'Try again')?.click()");
+				await ready(page, 30_000);
+			}
+		}
+		await report();
+		await first!.bringToFront();
+		await first!.mouse.click(180, 180);
+		await first!.keyboard.press("Control+End");
+		await first!.keyboard.type("after");
+		await first!.keyboard.press("Control+s");
+		const pages = [...viewers, ...(change === "reload" || change === "freeze" ? [owner.p] : [])];
+		const holders = await Promise.all(pages.map((w) => w.evaluate<boolean, void>("!!(window.bunix ?? document.querySelector('iframe#machine')?.contentWindow.bunix)?.claim?.held").catch(() => false)));
+		x.eq(holders.filter(Boolean).length, 1, "one owner after the handoff");
+		const holder = pages[holders.indexOf(true)]!;
+		const read = (name: string) => holder.evaluate<string, string>(async (file) => {
+			type MachinePage = Window & { bunix?: { session: { machine: { exec(o: object): Promise<{ stdout: string }> } } } };
+			const app = (window as MachinePage).bunix ?? (document.querySelector<HTMLIFrameElement>("iframe#machine")?.contentWindow as MachinePage)?.bunix;
+			return (await app!.session.machine.exec({ file: "/bin/cat", args: ["/home/user/" + file + ".txt"], user: "root" })).stdout;
+		}, name);
+		await until("file contains final input", async () => (await read("first")).includes("after"));
+		const expected = giveBack ? "beforeafter" : "beforemiddleafter";
+		x.eq([await read("first"), await read("second")], [expected, ""], "keys before, during and after the handoff");
+		if (giveBack) {
+			const tab = await x.tab();
+			await tab.waitRunning();
+			x.eq(await tab.p.evaluate("bunix.claim.held"), true, "ordinary page retakes the machine");
+			for (const viewer of viewers) {
+				await viewer.bringToFront();
+				await ready(viewer, 60_000);
+				x.eq(await viewer.evaluate("!!document.querySelector('iframe#machine')?.contentWindow.bunix?.claim?.held"), false, "viewer releases ownership");
+			}
+			x.eq(await tab.must("cat /home/user/first.txt"), expected, "file after the usual page returns");
+			console.log("ordinary page owns the machine again, both viewers ready, document intact");
+		}
+	} };
 }

@@ -11,7 +11,7 @@
 
 import { main } from "./case.ts";
 import { sleep, Tab } from "./site.ts";
-import { EDITOR, begin, calm, choose, chooser, edit, exitWithEdit, fullDisplays, names, noWindow, picture, ready, running, saves, says, seen, shared, shot, startMenu, until, windows, windowsShot, type Win } from "./window-kit.ts";
+import { EDITOR, begin, calm, choose, chooser, edit, exitWithEdit, fullDisplays, handoffCase, names, noWindow, picture, ready, running, saves, says, seen, shared, shot, startMenu, until, windows, windowsShot, type Win } from "./window-kit.ts";
 
 const cases: Parameters<typeof main>[0] = {
 	/** A window of the desktop goes into a browser window: size, title, icon, typing, the clipboard, and its end from the side of Linux. */
@@ -423,6 +423,28 @@ const cases: Parameters<typeof main>[0] = {
 		x.eq([await shared(apart), id.length], [false, 32], "no shared memory");
 		x.note(`against the desktop: window ${(100 * (b / a - 1)).toFixed(0)}%, in another process ${(100 * (c / a - 1)).toFixed(0)}%`);
 	} },
+	"slow-reload": { async run(x) {
+		const owner = await begin(x);
+		await chooser(owner);
+		const viewer = await choose(owner, "L3afpad");
+		const before = await running(owner, "l3afpad");
+		x.ok(before, "the editor is running");
+		// Delay the new document's greeting. The original document can depart normally.
+		await viewer.addInitScript(`{
+			const request = navigator.locks.request.bind(navigator.locks);
+			navigator.locks.request = async (name, ...args) => {
+				if (name.startsWith("bunix-window-lifetime ")) await new Promise((done) => setTimeout(done, 6000));
+				return request(name, ...args);
+			};
+		}`);
+		await viewer.reload().catch(() => {});
+		await sleep(9000);
+		const after = await running(owner, "l3afpad");
+		x.eq(after, before, "the same editor still runs after a slow reload");
+		await until("the restored editor", () => viewer.evaluate<boolean, void>("program.view.ready"));
+	} },
+	handoff: handoffCase("close"),
+	reverse: handoffCase("close", true),
 	full: { run: fullDisplays },
 	"exit-window": { run: (x) => exitWithEdit(x, true) },
 	"exit-desktop": { run: (x) => exitWithEdit(x, false) },

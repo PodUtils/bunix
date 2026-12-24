@@ -12,17 +12,19 @@
 # and each step with its result. scripts/publish-site.sh takes that record
 # (BUNIX_OWN) in the place of the runs at GitHub.
 #
-# Steps: parts setup typing later silent copies speed score. With names of steps, only
-# these are done again and the others stay in the record. The first six run side by
-# side, each in a checkout of its own; speed and score measure, so they run
-# after them. OWN_SLOT is a command in front of each step ("slot 1").
+# Steps: parts setup typing look later silent copies speed score. With names
+# of steps, only these are done again and the others stay in the record. The
+# first seven run side by side, each in a checkout of its own; speed and score
+# measure, so they run after them. `look` puts pictures of the first page and
+# the steps of setup into OUT/look: somebody must look at them, and say so in
+# OUT/look/SEEN, before scripts/own-record.mjs takes the record. OWN_SLOT is a command in front of each step ("slot 1").
 # CHROME names the browser. Exit codes: 0 all steps are good, 1 one is not, 64
 # usage.
 set -uo pipefail
-[ "$#" -ge 2 ] && [ -s "$1/site.json" ] || { sed -n '3,23s/^# \{0,1\}//p' "$0" >&2; exit 64; }
+[ "$#" -ge 2 ] && [ -s "$1/site.json" ] || { sed -n '3,25s/^# \{0,1\}//p' "$0" >&2; exit 64; }
 root=$(cd "$(dirname "$0")/.." && pwd) site=$(cd "$1" && pwd)
 mkdir -p "$2"; out=$(cd "$2" && pwd); shift 2
-[ "$#" -gt 0 ] || set -- parts setup typing later silent copies speed score
+[ "$#" -gt 0 ] || set -- parts setup typing look later silent copies speed score
 cd "$root" || exit 1
 [ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "own-gate: this checkout has changes" >&2; exit 64; }
 commit=$(git rev-parse HEAD) hash=$(node tools/site-hash.mjs "$site") began=$(date -u +%Y-%m-%dT%H:%MZ)
@@ -42,6 +44,7 @@ work() {
 		cp -r "$site" "$OUT" && node app/relay-file.ts "$OUT/relay.json" || return 1
 		# shellcheck disable=SC2086
 		node app/test/setup.ts $cases ;;
+	look) cp -r "$site" "$OUT" && node app/relay-file.ts "$OUT/relay.json" && PICTURES=$out/look node app/test/look.ts ;;
 	typing) cp -r "$site" "$OUT" && node app/relay-file.ts "$OUT/relay.json" && node app/test/typing.ts ;;
 	score) node scripts/score-site.mjs "$site" ;;
 	*) node scripts/compare-site.mjs "$1" "$site" ;;
@@ -53,7 +56,7 @@ one() {
 	git worktree remove --force "$dir" 2>/dev/null; rm -rf "$dir"
 	git worktree add -q --detach "$dir" "$commit" && ln -s "$root/node_modules" "$dir/node_modules" || { echo 99 >"$out/$s.code"; return; }
 	t0=$(date +%s)
-	(cd "$dir" && export -f work && export site cases && "${slot[@]}" bash -c "work $s") >"$out/$s.log" 2>&1 </dev/null
+	(cd "$dir" && export -f work && export site cases out && "${slot[@]}" bash -c "work $s") >"$out/$s.log" 2>&1 </dev/null
 	code=$?
 	[ "$s" != score ] || cp "$dir/.work/score.json" "$out/" 2>/dev/null
 	echo "$code $(($(date +%s) - t0))" >"$out/$s.code"
@@ -72,4 +75,4 @@ node -e '
 const { readFileSync, writeFileSync } = require("fs"), [out, commit, site, began, ...steps] = process.argv.slice(1), os = require("os");
 const list = steps.map((step) => { const [code, seconds] = readFileSync(`${out}/${step}.code`, "utf8").trim().split(" ").map(Number); return { step, code, seconds: seconds ?? 0 }; });
 writeFileSync(`${out}/gate.json`, JSON.stringify({ commit, site, began, ended: new Date().toISOString().slice(0, 16) + "Z", machine: `Linux ${os.release()}, ${os.cpus()[0].model}, ${os.cpus().length} CPUs`, steps: list }, null, "\t") + "\n");
-process.exit(list.every((s) => s.code === 0) ? 0 : 1);' "$out" "$commit" "$hash" "$began" $(for s in parts setup typing later silent copies speed score; do [ ! -s "$out/$s.code" ] || echo "$s"; done)
+process.exit(list.every((s) => s.code === 0) ? 0 : 1);' "$out" "$commit" "$hash" "$began" $(for s in parts setup typing look later silent copies speed score; do [ ! -s "$out/$s.code" ] || echo "$s"; done)

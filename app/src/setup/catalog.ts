@@ -45,7 +45,10 @@ export function partsFor(p: System, features: string[]): Digest[] {
 }
 
 /** The bytes of a part that must be here before Linux starts for the first time. The machine gets the rest of its image by itself. */
-export const early = (p: Named): number => (p.role === "image" && p.first ? Math.min(p.first + (p.piece ?? 0), p.bytes) : p.bytes);
+export function early({ role, first, bytes, piece = bytes }: Named): number {
+	const last = bytes - Math.floor((bytes - 1) / piece) * piece;
+	return role === "image" && first ? Math.min(first + last, bytes) : bytes;
+}
 
 /** The memory in MiB that a machine with these programs gets when the user does not choose. */
 export const memoryFor = (p: System, features: string[]): number =>

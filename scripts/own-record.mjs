@@ -14,7 +14,7 @@ import { join } from "node:path";
 /** What must have passed on our own machine, and in Edge. */
 const STEPS = ["parts", "setup", "later", "silent", "copies", "speed", "score"], EDGE = "scripts/score-site.mjs app/dist";
 /** The files that make the site. */
-const SITE = ["app", "disk", "mem", "net", "sdk", "aot", "inputs.lock.json", "package-lock.json"];
+const SITE = ["app", "design", ":(exclude)design/demo", ":(exclude)design/test", "desktop", "disk", "mem", "net", "sdk", "scripts/label-testing.mjs", "inputs.lock.json", "package-lock.json"];
 const [record, site, edge, built] = process.argv.slice(2);
 if (!built || !existsSync(record)) {
 	console.error("usage: own-record.mjs gate.json SITE_DIR EDGE_DIR COMMIT");

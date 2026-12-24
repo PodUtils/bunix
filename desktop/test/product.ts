@@ -298,10 +298,7 @@ print(x.XGetSelectionOwner(x.XOpenDisplay(None), 1))'`)).trim();
 			await takes("pen");
 			// X makes a device for the tip when it first comes near.
 			let x = 200;
-			await d.until("the tip", async () => {
-				await pen("mouseMoved", x++, 0);
-				return (await user("xinput list --name-only")).includes("web pen Pen");
-			}, 20_000, 200);
+			await d.until("the tip", async () => (await pen("mouseMoved", x++, 0), (await user("xinput list --name-only")).includes("web pen Pen")), 20_000, 200);
 			await sleep(500);
 			await pen("mousePressed", 310, 0.25);
 			await pen("mouseMoved", 320, 0.5);

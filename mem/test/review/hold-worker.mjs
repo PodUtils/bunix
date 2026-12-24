@@ -36,7 +36,7 @@ export async function savedDisk(name) {
 }
 
 export async function bootWorker(t, main, {
-	more = [], drive = new Drive(rng(51)), prepare, power = true, kernel = {}, root = {},
+	more = [], drive = new Drive(rng(51)), prepare, power = true, kernel = {}, root = {}, duringLoad,
 } = {}) {
 	const disks = [main, ...more], states = disks.map(d => d.snapshotState());
 	const memory = new Uint8Array(1048576), codec = codecWasm();
@@ -63,6 +63,7 @@ export async function bootWorker(t, main, {
 	Object.defineProperty(navigator, "storage", { configurable: true, value: { getDirectory: async () => directory } });
 	globalThis.makeReviewKernel = async (_host, cfg) => {
 		const loaded = new Uint8Array(memory.length);
+		if (duringLoad) await duringLoad(data => globalThis.onmessage({ data }));
 		await cfg.restore.load(loaded, loaded.length);
 		assert.deepEqual(loaded, memory);
 		return {

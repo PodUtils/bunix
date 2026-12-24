@@ -11,7 +11,8 @@ async function check(x: Bench, mode: "stream" | "exec" | "after") {
 	await t.waitRunning();
 	await t.waitText(PROMPT);
 	await t.must("test ! -e /run/hold-command");
-	await t.p.evaluate("bunix.session.sleep()");
+	x.note("preparing the checkpoint");
+	await t.p.evaluate("Promise.race([bunix.session.sleep(), new Promise((_, reject) => setTimeout(() => reject(new Error('initial sleep did not finish')), 30000))])");
 	await t.p.reload();
 	const first = await t.waitRunning();
 	x.eq(first.how, "resumed", "initial return");
@@ -22,12 +23,21 @@ async function check(x: Bench, mode: "stream" | "exec" | "after") {
 			saveNow(ms: number): boolean;
 			readonly ending: boolean;
 		} } } }).bunix.session;
+		const tracked = m as typeof m & { goOn(): void };
+		const go = tracked.goOn.bind(tracked);
+		let cancellations = 0;
+		tracked.goOn = () => { cancellations++; go(); };
 		const first = mode === "after" ? m.saveNow(2000) : null;
 		const t0 = performance.now();
 		const args = ["-c", "printf accepted >/run/hold-command && test \"$(cat /run/hold-command)\" = accepted"];
 		const cmd = { file: "/bin/sh", args };
-		const exit = mode === "stream" ? (await m.ask("run", { ...cmd, id: 73, silence: 10000 })).code
-			: (await m.exec(cmd)).exitCode;
+		const request = mode === "stream" ? m.ask("run", { ...cmd, id: 73, silence: 10000 }).then(r => r.code)
+			: m.exec(cmd).then(r => r.exitCode);
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const late = new Promise<never>((_, reject) => {
+			timer = setTimeout(() => reject(new Error(`order still pending after 15 s, first ${first}, ending ${m.ending}, goOn calls ${cancellations}`)), 15000);
+		});
+		const exit = await Promise.race([request, late]).finally(() => { clearTimeout(timer); });
 		const ranAt = performance.now(), ending = m.ending;
 		const saved = m.saveNow(2000);
 		return { first, exit, ending, saved, runMs: Math.round(ranAt - t0), closeMs: Math.round(performance.now() - ranAt) };

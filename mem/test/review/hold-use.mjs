@@ -25,7 +25,7 @@ for (const op of ["sync", "freeze", "exec", "resume", "stop"]) {
 		assert.deepEqual(d.snapshotState(), before);
 		const own = op === "resume" || op === "stop";
 		const start = performance.now();
-		const request = w.ask(own ? "exec" : op, own ? { file: "guest", args: ["--limit", "20", op] } : op === "exec" ? "/bin/true" : {});
+		const request = w.ask(own ? "exec" : op, own ? { file: "guest", args: ["--limit", "20", op], look: op === "resume" } : op === "exec" ? "/bin/true" : {});
 		const reply = await request;
 		const ms = Math.round(performance.now() - start);
 		assert.equal(entries.length, 1);

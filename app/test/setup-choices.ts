@@ -4,7 +4,7 @@
 // runs them.
 
 import type { Bench, Case } from "./case.ts";
-import { open, page, picture, ready, text, until } from "./setup-steps.ts";
+import { open, own, page, picture, ready, text, until } from "./setup-steps.ts";
 import type { Tab } from "./site.ts";
 
 const on = (page: string) => `document.getElementById('setup').dataset.page === '${page}'`;
@@ -14,8 +14,7 @@ const installed = "PATH=$PATH:/usr/games; for p in mc jq zsh sl; do command -v $
 
 async function everything(x: Bench): Promise<void> {
 	const t = await open(x);
-	await t.p.click("#setup-own");
-	await until(t, "the page of the programs", on("features"), 20_000);
+	await own(t, "features", "terminal");
 	const few = await rows(t);
 	await picture(t, "choose");
 	await t.p.click("#features-all");

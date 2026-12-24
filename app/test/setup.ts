@@ -4,8 +4,8 @@
 //
 //   quick     the recommended setup, from the first page to a Linux that works, and the next visit
 //   systems   each system of the build through all pages (SYSTEMS_ONLY="ubuntu alpine": these only), and its next visit
-//   choose    each page with its main button, and one small feature
-//   python    the same with a larger one
+//   choose    each page with its main button, and one small feature beside what is recommended
+//   python    a Linux with text only, and a larger feature
 //   kill      the browser is killed in each state, and the next visit goes on; kill-STATE: in this one only
 //   line      the site and the internet go away in the middle of the download
 //   late      the line goes away while Linux starts, and while it installs a program
@@ -37,7 +37,7 @@ import { choices } from "./setup-choices.ts";
 import { fourSystems } from "./setup-four.ts";
 import { file, fileRace } from "./setup-files.ts";
 import { LINE, rest } from "./setup-rest.ts";
-import { choose, CUTS, leave, loaded, open, page, picture, press, reach, ready, step, text, until, works } from "./setup-steps.ts";
+import { choose, CUTS, leave, loaded, open, own, page, picture, press, reach, ready, step, text, until, usual, works } from "./setup-steps.ts";
 import { sleep, type Tab } from "./site.ts";
 
 /** Each system that the wizard offers, one after the other in one browser, so that the later ones stand beside the earlier. */
@@ -58,7 +58,8 @@ async function systems(x: Bench): Promise<void> {
 			await until(t, `a page after ${p}`, `document.getElementById('setup').dataset.page !== ${JSON.stringify(p)}`, 10_000);
 		}
 		await ready(x, t);
-		x.ok((await text(t)).includes(`bunix-${id}-${version}-terminal`), `the full name of ${id}`);
+		const kind = await t.p.evaluate("bunix.record.features?.includes('desktop')") ? "desktop" : "terminal";
+		x.ok((await text(t)).includes(`bunix-${id}-${version}-${kind}`), `the full name of ${id}`);
 		await t.p.click("#setup button.main");
 		await t.waitRunning();
 		const machine = await t.p.evaluate("bunix.record.id") as string;
@@ -193,7 +194,7 @@ async function kill(x: Bench, cuts: typeof CUTS): Promise<void> {
 	// An image without programs to choose, or without settings, has no such state, and with no program nothing is checked.
 	const { features, agent } = x.s.main, tools = !!features?.tools, there = cuts.filter(([state]) => ["features", "checking"].includes(state) ? tools : state !== "settings" || "settings" in agent.limits);
 	let t = await open(x);
-	await t.p.click("#setup-own");
+	await own(t, tools ? "features" : "pc");
 	if (tools) await t.p.click("#feature-tools");
 	for (const p of [...(tools ? ["features"] : []), "pc", "summary"]) {
 		x.eq(await page(t), p, "the page");
@@ -220,7 +221,7 @@ async function kill(x: Bench, cuts: typeof CUTS): Promise<void> {
 	}
 	await ready(x, t);
 	x.eq(await t.p.evaluate("bunix.machines.list().then((l) => l.length)"), 1, "setups");
-	await works(x, t, tools ? ["tools"] : []);
+	await works(x, t, [...await usual(x, t), ...tools ? ["tools"] : []]);
 }
 
 async function programs(x: Bench): Promise<void> {
@@ -229,6 +230,7 @@ async function programs(x: Bench): Promise<void> {
 	await t.p.click("#setup button.main");
 	await t.waitRunning();
 	await t.must("echo mine >/home/user/file; sync");
+	const first = await t.p.evaluate("bunix.record.features ?? []");
 	const choose_ = async (id: string) => {
 		await t.p.click("#m-more");
 		await t.p.click("[data-do=programs]");
@@ -261,7 +263,7 @@ async function programs(x: Bench): Promise<void> {
 	await done();
 	await t.p.click("#setup button.main");
 	x.eq(await t.must("command -v mc || echo gone; cat /home/user/file"), "gone\nmine", "after the removal");
-	x.eq((await has() as unknown[])[1], [], "features after the removal");
+	x.eq((await has() as unknown[])[1], first, "features after the removal");
 }
 
 async function second(x: Bench): Promise<void> {
@@ -345,10 +347,10 @@ await main({
 	quick: { async run(x) {
 		const t = await open(x);
 		await press(x, t, ["welcome"]);
-		await works(x, t, x.s.main.features ? Object.keys(x.s.main.features).filter((f) => x.s.main.features![f]!.recommended) : []);
+		await works(x, t, await usual(x, t));
 	} },
-	choose: { run: (x) => choose(x, "tools") },
-	python: { run: (x) => choose(x, "python") },
+	choose: { run: (x) => choose(x, "tools", "as it is") },
+	python: { run: (x) => choose(x, "python", "terminal") },
 	kill: { run: (x) => kill(x, CUTS) },
 	...Object.fromEntries(CUTS.map((cut) => [`kill-${cut[0]}`, { run: (x: Bench) => kill(x, [cut]) }])),
 	line: { options: LINE, async run(x) {
@@ -365,7 +367,7 @@ await main({
 		await x.b.ctx.setOffline(false);
 		await ready(x, t);
 		x.ok((await loaded(t)).least >= had.now, `the count went back from ${had.now}`);
-		await works(x, t, []);
+		await works(x, t, await usual(x, t));
 	} },
 	...rest,
 	full: { options: LINE, async run(x) {
@@ -385,7 +387,7 @@ await main({
 		await quota();
 		await t.p.click(".trouble button");
 		await ready(x, t);
-		await works(x, t, []);
+		await works(x, t, await usual(x, t));
 	} },
 	tabs: { async run(x) {
 		const a = await open(x), b = await open(x);

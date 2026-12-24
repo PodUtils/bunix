@@ -37,6 +37,7 @@ import { cover, dropNotice, el, notice, onView, show, showProblems, Steps } from
 import { typedOf } from "./typed-page.ts";
 import { shellKept, updatePage, watchInstall } from "./update.ts";
 import { say, words } from "./words.ts";
+import { heldByWindow, programWindows } from "./windows/product.ts";
 
 /** A test sets it before the page loads. */
 interface TestHooks {
@@ -74,6 +75,7 @@ export class App {
 	readonly status = new Status(); readonly look = new Look(this.base); readonly programs = new Programs(this);
 	readonly menu = new Menu(this);
 	readonly desktop = new DesktopSlot(this);
+	windows: ReturnType<typeof programWindows> | null = null;
 	readonly setup = new Setup(this);
 	/** The release of the machine that setup makes. */
 	release: Release | null = null;
@@ -169,6 +171,7 @@ export class App {
 			if (e instanceof KeptError) return null;
 			throw e;
 		});
+		if (!this.claim?.held && await heldByWindow(record.id)) return this.takeOver();
 		await this.#go();
 	}
 
@@ -215,8 +218,7 @@ export class App {
 		const t = this.record?.setup ? words.setupElsewhere : words.elsewhere, why = kept?.code ? `${words.staysThere} ${words.codes[kept.code] ?? ""}` : words.noAnswer;
 		el("other-title").textContent = t.title;
 		el("other-text").textContent = t.text;
-		el("take").textContent = t.take;
-		el("take-lose").textContent = t.lose;
+		el("take").textContent = t.take, el("take-lose").textContent = t.lose;
 		el("other-why").textContent = kept ? `${why} ${words.takeLoses}` : "";
 		el("take-lose").hidden = !kept;
 		show("other");
@@ -300,6 +302,7 @@ export class App {
 			host: pageHost(), machines: this.machines, content: this.content, record, release, newest: this.newest, fresh, config: this.config,
 			page: this.page, base: this.base, relay: this.relay, open: (x) => Machine.open(x), pageState: () => this.screen?.save() ?? "", machine: this.hooks.machine, extra: this.hooks.extra, ...o,
 		});
+		this.windows = programWindows(this, s);
 		this.#listen(s);
 		this.look.machine(record);
 		return s;

@@ -11,11 +11,12 @@
 import type { CreateKernelOptions, KernelInstance } from "unkernel-sdk/core/instance.ts";
 import { SOUND_FORMAT_U8, type SoundFormat, type SoundSink } from "unkernel-sdk/core/sound.ts";
 import type { VsockConnection } from "unkernel-sdk/core/vsock.ts";
-import { AGENT_PORT, DamageRing, refuse, VERSION, WINDOWS_PORT, type Hello, type Pcm, type Rect, type ToGuest, type ToPage } from "./protocol.ts";
+import { Outlet } from "./outlet.ts";
+import { AGENT_PORT, refuse, VERSION, type DisplayId, type Hello, type Pcm, type ToGuest, type ToOutlet, type ToPage } from "./protocol.ts";
 
 const FIRST_SIZE = { width: 1280, height: 720, dpi: 96 };
-/** The guest has one display. */
-const DISPLAY = 0;
+/** The display of the whole desktop, and one for each program that has a browser window of its own. */
+const DESKTOP = 0, DISPLAYS = 9;
 
 const NO_SOUND: ToPage & { t: "sound" } = { t: "sound", event: "close", pcm: null };
 const pcm = (f: SoundFormat): Pcm => ({ rate: f.rate, channels: f.channels, sample: f.format === SOUND_FORMAT_U8 ? "u8" : "s16" });
@@ -25,19 +26,19 @@ export class DesktopDevices {
 	/** What the page can do. */
 	#can = new Set<string>();
 	#kernel: KernelInstance | null = null;
-	#ring: DamageRing | null = null;
+	/** The pictures of the desktop, and those for other windows. */
+	#outlets = new Map<DisplayId, Outlet>();
+	#windows = new Map<DisplayId, MessagePort>();
 	/** A port that has not greeted yet. */
 	#next: MessagePort | null = null;
 	/** The last place of the pointer, 0 to 1. */
-	#at: { x: number; y: number } | null = null;
+	#at: (ToGuest & { t: "move" }) | null = null;
 	#scrolled = 0;
 	/** The last change of the sound card, for a page that comes later. */
 	#sound = NO_SOUND;
 	#agent: VsockConnection | null = null;
 	#agentWriter: WritableStreamDefaultWriter<Uint8Array> | null = null;
 	#wantAgent = false;
-	/** The relay called before the page was there. */
-	#windows: VsockConnection | null = null;
 
 	/** What createKernel() needs. */
 	options(): Pick<CreateKernelOptions, "gpu" | "display" | "sound" | "onInput"> {
@@ -52,7 +53,7 @@ export class DesktopDevices {
 				this.#post({ t: "samples", pcm: pcm(format), data: copy }, [copy.buffer]);
 			},
 		};
-		return { gpu: true, display: FIRST_SIZE, sound: sink, onInput: () => this.#input() };
+		return { gpu: { displays: DISPLAYS }, display: FIRST_SIZE, sound: sink, onInput: () => this.#input() };
 	}
 
 	/** The kernel runs, or runs again. */
@@ -60,27 +61,37 @@ export class DesktopDevices {
 		this.#kernel = kernel;
 		const gpu = kernel.kernel.gpu;
 		if (!gpu) return;
-		gpu.onScanout = () => this.#screen();
-		gpu.onFlush = (r) => this.#damage(r);
+		gpu.onScanout = (n) => this.#outlets.get(n)?.screen();
+		gpu.onFlush = (r, n) => this.#outlets.get(n)?.damage(r);
 		gpu.onCursor = () => this.#cursor();
-		void this.#listen(kernel);
 		if (this.#port) this.#all();
 	}
 
-	async #listen(kernel: KernelInstance): Promise<void> {
-		for await (const c of kernel.vsock!.listen(WINDOWS_PORT)) {
-			this.#windows?.close();
-			this.#windows = c;
-			this.#giveWindows();
-		}
+	/** The pictures of a display go to another window. It may be in another process, and then it cannot read shared memory. */
+	#show(display: DisplayId, port: MessagePort): void {
+		if (display <= DESKTOP || display >= DISPLAYS) return port.close();
+		this.#leave(display);
+		this.#windows.set(display, port);
+		port.postMessage({ t: "hello", version: VERSION, can: ["screen", "cursor", "displays"], probe: globalThis.crossOriginIsolated ? new SharedArrayBuffer(4) : null } satisfies ToPage);
+		port.onmessage = ({ data }: MessageEvent<ToOutlet>) => {
+			if (refuse(data)) return this.#leave(display);
+			const post = (m: ToPage, transfer: Transferable[] = []) => port.postMessage(m, transfer);
+			const o = new Outlet(display, () => this.#kernel?.kernel.gpu, (data as Hello).can.includes("shared"), post);
+			this.#outlets.set(display, o);
+			port.onmessage = ({ data }: MessageEvent<ToOutlet>) => {
+				if (data.t === "all") o.screen();
+				else if (data.t === "drawn") o.drawn();
+				else if (data.t === "look") o.look(data.on);
+			};
+			o.screen();
+			post({ t: "cursor", cursor: this.#kernel?.kernel.gpu?.cursor ?? null });
+		};
 	}
 
-	#giveWindows(): void {
-		const c = this.#windows;
-		if (!c || !this.#can.has("windows")) return;
-		this.#windows = null;
-		const m: ToPage = { t: "windows", readable: c.readable, writable: c.writable as WritableStream<Uint8Array> };
-		this.#post(m, [m.readable, m.writable] as unknown as Transferable[]);
+	#leave(display: DisplayId): void {
+		this.#windows.get(display)?.close();
+		this.#windows.delete(display);
+		this.#outlets.delete(display);
 	}
 
 	/** The page shows the desktop on this port. Another port replaces it. */
@@ -90,7 +101,7 @@ export class DesktopDevices {
 		this.#next = port;
 		this.#detach();
 		const shared = (globalThis as { crossOriginIsolated?: boolean }).crossOriginIsolated;
-		port.postMessage({ t: "hello", version: VERSION, can: ["screen", "cursor", "input", "sound", "agent", "windows", ...(shared ? ["shared"] : [])] } satisfies ToPage);
+		port.postMessage({ t: "hello", version: VERSION, can: ["screen", "cursor", "input", "sound", "agent", "displays", ...(shared ? ["shared"] : [])] } satisfies ToPage);
 		port.onmessage = ({ data }: MessageEvent<ToGuest>) => {
 			if (this.#next !== port) return;
 			this.#next = null;
@@ -108,8 +119,10 @@ export class DesktopDevices {
 	/** Nobody looks: no pixels and no sound are copied. */
 	#detach(): void {
 		this.#hangUp();
+		for (const n of [...this.#windows.keys()]) this.#leave(n);
+		this.#outlets.clear();
 		this.#port?.close();
-		this.#port = this.#ring = null;
+		this.#port = null;
 		this.#can = new Set();
 	}
 
@@ -118,11 +131,12 @@ export class DesktopDevices {
 	}
 
 	#all(): void {
-		this.#screen();
+		const o = new Outlet(DESKTOP, () => this.#kernel?.kernel.gpu, this.#can.has("shared"), (m, transfer) => this.#post(m, transfer));
+		this.#outlets.set(DESKTOP, o);
+		o.screen();
 		this.#cursor();
 		this.#input();
 		if (this.#sound !== NO_SOUND) this.#post(this.#sound);
-		this.#giveWindows();
 	}
 
 	#input(): void {
@@ -130,36 +144,16 @@ export class DesktopDevices {
 		this.#post({ t: "input", keyboard: !!e?.keyboardOpen, pointer: !!e?.tabletOpen });
 	}
 
-	#screen(): void {
-		if (!this.#port) return;
-		const s = this.#kernel?.kernel.gpu?.scanoutPixels();
-		if (!s) return this.#post({ t: "screen", display: DISPLAY, screen: null });
-		const { width, height, stride, offset, pixels } = s;
-		const shared = this.#can.has("shared") && typeof SharedArrayBuffer !== "undefined" && pixels.buffer instanceof SharedArrayBuffer;
-		this.#ring = shared ? new DamageRing() : null;
-		this.#post({ t: "screen", display: DISPLAY, screen: { width, height, stride, offset, pixels: shared ? pixels : null, ring: this.#ring?.array ?? null } });
-		if (!shared) this.#damage({ x: 0, y: 0, width, height });
-	}
-
-	#damage(r: Rect): void {
-		if (!this.#port) return;
-		if (this.#ring) {
-			if (this.#ring.push(r)) this.#post({ t: "wake", display: DISPLAY });
-			return;
-		}
-		const s = this.#kernel?.kernel.gpu?.scanoutPixels();
-		if (!s) return;
-		const data = new Uint8Array(r.width * r.height * 4);
-		for (let y = 0; y < r.height; y++) {
-			const at = s.offset + (r.y + y) * s.stride + r.x * 4;
-			data.set(s.pixels.subarray(at, at + r.width * 4), y * r.width * 4);
-		}
-		this.#post({ t: "pixels", display: DISPLAY, ...r, data }, [data.buffer]);
-	}
-
 	#cursor(): void {
 		const c = this.#kernel?.kernel.gpu?.cursor ?? null;
 		this.#post({ t: "cursor", cursor: c });
+		for (const port of this.#windows.values()) port.postMessage({ t: "cursor", cursor: c } satisfies ToPage);
+	}
+
+	/** The pointer of Linux goes over all displays: where this place of one of them is there, 0 to 1. */
+	#place({ display, x, y }: ToGuest & { t: "move" }): { x: number; y: number } | null {
+		const r = this.#kernel?.kernel.gpu?.scanoutPixels(display)?.root, s = r && this.#kernel!.kernel.gpu!.scanoutPixels(display)!;
+		return s ? { x: (r.x + x * s.width) / r.width, y: (r.y + y * s.height) / r.height } : null;
 	}
 
 	/**
@@ -168,8 +162,9 @@ export class DesktopDevices {
 	 * So go away by less than a pixel and back.
 	 */
 	#nudge(): void {
-		const e = this.#kernel?.evdev, { x, y } = this.#at ?? {};
-		if (!e || x === undefined || y === undefined) return;
+		const e = this.#kernel?.evdev, at = this.#at && this.#place(this.#at);
+		if (!e || !at) return;
+		const { x, y } = at;
 		e.moveTo(x < 0.5 ? x + 1 / 16384 : x - 1 / 16384, y);
 		e.moveTo(x, y);
 	}
@@ -177,11 +172,16 @@ export class DesktopDevices {
 	#take(m: ToGuest): void {
 		const e = this.#kernel?.evdev;
 		switch (m.t) {
-			case "size": return this.#kernel?.updateDisplaySize({ width: m.width, height: m.height, dpi: m.dpi });
+			case "size":
+				if (m.display !== DESKTOP) return void this.#kernel?.kernel.gpu?.setDisplay(m.display, m);
+				return this.#kernel?.updateDisplaySize({ width: m.width, height: m.height, dpi: m.dpi });
+			case "off": return void this.#kernel?.kernel.gpu?.setDisplay(m.display, null);
+			case "show": return this.#show(m.display, m.port);
 			case "key": return void e?.key(m.code, m.down);
-			case "move":
-				this.#at = m;
-				return void e?.moveTo(m.x, m.y);
+			case "move": {
+				const at = this.#place(this.#at = m);
+				return at ? void e?.moveTo(at.x, at.y) : undefined;
+			}
 			case "button":
 				if (m.down) this.#nudge();
 				return void e?.tabletButton(m.code, m.down);
@@ -190,7 +190,8 @@ export class DesktopDevices {
 				if (performance.now() - this.#scrolled > 500) this.#nudge();
 				this.#scrolled = performance.now();
 				return void this.#kernel?.kernel.evdev.tabletScroll(m.up, m.right);
-			case "all": return this.#screen();
+			case "all": return this.#outlets.get(DESKTOP)?.screen();
+			case "drawn": return this.#outlets.get(DESKTOP)?.drawn();
 			case "release": return void e?.releaseAll();
 			case "agent":
 				if (!m.on) return this.#hangUp();

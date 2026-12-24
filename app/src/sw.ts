@@ -6,6 +6,10 @@
 //   network stack, not from a service worker.
 // * The kernel's worker keeps the image itself, with a hash for each chunk.
 
+import { LauncherCatalog } from "./windows/catalog.ts";
+import { lockHolder, relayRequest, type RelayOptions } from "./windows/relay.ts";
+import { windowResource } from "./windows/resources.ts";
+
 declare const SHELL: string[];
 declare const BUILD: string;
 /** The SHA-256 of each script of the build, by its path. */
@@ -16,14 +20,17 @@ interface Event2 extends Event {
 	respondWith(r: Promise<Response>): void;
 	request: Request;
 	data: unknown;
+	source: { type?: string; url?: string } | null;
+	ports: readonly MessagePort[];
 }
 const sw = globalThis as unknown as {
 	addEventListener(t: string, f: (e: Event2) => void): void;
 	registration: { scope: string };
-	clients: { claim(): Promise<void> };
+	clients: { claim(): Promise<void>; matchAll(o: { type: "window" }): ReturnType<RelayOptions["windows"]> };
 	skipWaiting(): Promise<void>;
 };
 
+const base = new URL(sw.registration.scope);
 export const PREFIX = "bunix-shell-", NAME = PREFIX + BUILD;
 const OLDEST = "bunix-page-";
 const url = (path: string) => new URL(path, sw.registration.scope).href;
@@ -108,7 +115,20 @@ sw.addEventListener("activate", (e) => e.waitUntil((async () => {
 	await dropOld();
 	await sw.clients.claim();
 })()));
-sw.addEventListener("message", (e) => { if (e.data === "take-over") void sw.skipWaiting(); });
+sw.addEventListener("message", (e) => {
+	if (e.data === "take-over") return void sw.skipWaiting();
+	// A browser window with a program looks for the page that has its machine.
+	const work = relayRequest({ base, windows: () => sw.clients.matchAll({ type: "window" }), holder: lockHolder }, e);
+	if (work) e.waitUntil(work);
+});
+
+/** The document of the browser windows with programs. Their addresses and shortcuts are made here, so no host needs a file for them. Only a program with a record for the Start menu has a manifest. */
+const viewer = (known: boolean) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="script-src 'self' blob: 'wasm-unsafe-eval'; object-src 'none'; base-uri 'none'"><title>bunix</title>${known ? '<link rel="manifest" href="manifest.webmanifest">' : ""}</head><body><script type="module" src="${new URL(`p/${BUILD}/viewer.js`, sw.registration.scope).pathname}"></script></body></html>`;
+const programs = {
+	base, catalog: new LauncherCatalog(),
+	shell: (_: unknown, known: boolean) => Promise.resolve(new Response(viewer(known), { headers: { "content-type": "text/html; charset=utf-8" } })),
+	defaultIcon: async (n: number) => await (await caches.open(NAME)).match(url(`icon-${n}.png`)) ?? fetch(url(`icon-${n}.png`)),
+};
 /** The scripts of the runtime of a release: the kept copy (content.ts), so that a machine starts without internet. */
 const PAGE = /\/p\/[0-9a-f]+\/[^/]+$/;
 const RUNTIME = /\/c\/[0-9a-f]{64}\/[^/]+\.js$/;
@@ -120,6 +140,8 @@ async function runtime(r: Request): Promise<Response> {
 sw.addEventListener("fetch", (e) => {
 	const r = e.request, u = new URL(r.url);
 	if (r.method !== "GET" || !u.href.startsWith(sw.registration.scope)) return;
+	const program = windowResource(programs, r);
+	if (program) return e.respondWith(program);
 	u.search = u.hash = "";
 	if (RUNTIME.test(u.pathname)) return e.respondWith(runtime(r));
 	if (PAGE.test(u.pathname) && !files.has(u.href)) return e.respondWith(ofOldPage(r));

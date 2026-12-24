@@ -226,7 +226,7 @@ void volume_send(void)
 }
 
 /* A record: a name with one open descriptor, or the words "settings",
- * "volume" and "volume N". */
+ * "window N", "volume" and "volume N". */
 void local_read(void)
 {
 	static uint32_t id;
@@ -247,6 +247,7 @@ void local_read(void)
 		frame('s', 0, NULL, 0);
 		return say(page >= 0 ? 'y' : 'n');
 	}
+	if (good && n == 0 && !strncmp(name, "window", 6)) return say(page >= 0 && windows_wish(strtoul(name + 6, NULL, 10)) ? 'y' : 'n');
 	if (good && n == 0 && !strncmp(name, "volume", 6)) {
 		char s[8], *end;
 		long v = strtol(name + 6, &end, 10);
@@ -293,6 +294,11 @@ int client(int argc, char **argv)
 		if (send(s, word, strlen(word), MSG_NOSIGNAL) < 0 || recv(s, r, sizeof r - 1, 0) <= 0) return fprintf(stderr, "web-desktop-agent: no answer\n"), 1;
 		puts(r);
 		return argc > 1 && strcmp(r, argv[1]);
+	}
+	if (!strcmp(argv[0], "window")) {
+		char word[32];
+		snprintf(word, sizeof word, "window %s", argc > 1 ? argv[1] : "0");
+		return ask(s, word, -1) ? 0 : (fprintf(stderr, "web-desktop-agent: no page can show it\n"), 1);
 	}
 	if (argc == 1) return ask(s, argv[0], -1) ? 0 : (fprintf(stderr, "web-desktop-agent: no page shows this desktop\n"), 1);
 	for (int i = 1; i < argc; i++) {

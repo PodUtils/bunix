@@ -10,11 +10,13 @@
 //   line asks for a sign that X has taken what was sent (`sync`).
 
 import type { Hid } from "./hid.ts";
-import type { ToGuest } from "./protocol.ts";
+import type { DisplayId, ToGuest } from "./protocol.ts";
 
-export type Input = ToGuest | Hid;
+export type Input = ToGuest | Hid
+	/** Another window of the browser has the user: the program on this display gets the keys. */
+	| { t: "front"; display: DisplayId; click: boolean };
 /** The queues of Linux: X can read one before another. */
-const lane = (t: Input["t"] | "paste" | "then") => (t === "key" || t === "paste" ? "key" : t === "button" ? "button" : t === "touch" || t === "pen" ? "hid" : null);
+const lane = (t: Input["t"] | "paste" | "then") => (t === "key" || t === "paste" ? "key" : t === "button" ? "button" : t === "touch" || t === "pen" || t === "front" ? "hid" : null);
 
 type Button = Extract<ToGuest, { t: "button" }>;
 export type InputCheck = "input" | "client" | Button;
@@ -71,7 +73,7 @@ export class InputLine {
 	/** Input of one lane that X did not take yet as far as we know: never of two. */
 	#open = 0;
 	#kind: ReturnType<typeof lane> = "key";
-	/** A finger or a pen can have moved the place where a letter goes. */
+	/** A finger, a pen or another window can have moved the place where a letter goes. */
 	#touched = false;
 	/** The same, and the question for it is on its way. */
 	#asksTouched = false;
@@ -83,7 +85,7 @@ export class InputLine {
 	#left = false;
 	/** The last way out that was tried in this question. */
 	#tried: Input | Paste | Then | null = null;
-	/** The last place of the pointer that was posted. */
+	/** The last place of the pointer that was posted, in pixels of the screen. */
 	#at = { x: 0, y: 0 };
 	#asking = false;
 	/** A paste shortcut went out. Later input waits until the guest has handled it. */
@@ -116,7 +118,7 @@ export class InputLine {
 		if (!this.#asking || this.#paused) return;
 		let letters = false, at = this.#at, forWm = [...FOR_WM].some((c) => this.#down.has(c)), out: { at: typeof at | null; m: Input; letters: boolean } | null = null;
 		for (const m of this.#line) {
-			if (m.t === "move") at = { x: m.x, y: m.y };
+			if (m.t === "move") at = m.pixel ?? at;
 			else if (m.t === "key" && FOR_WM.has(m.code)) forWm = m.down;
 			else if (m.t === "button" && m.down) out = { at, m, letters };
 			else if (m.t === "key" && m.down && forWm) out = { at: null, m, letters };
@@ -188,7 +190,7 @@ export class InputLine {
 	#out(m: Input): void {
 		if (m.t === "key" && MODIFIERS.has(m.code)) this.#down[m.down ? "add" : "delete"](m.code);
 		if (m.t === "release") this.#down.clear();
-		if (m.t === "move") this.#at = { x: m.x, y: m.y };
+		if (m.t === "move") this.#at = m.pixel ?? this.#at;
 		this.#post(m);
 		const kind = lane(m.t);
 		if (kind) {
@@ -196,8 +198,8 @@ export class InputLine {
 			this.#kind = kind;
 			// Ask early, so that the sign is there before the user does the next thing.
 			if (m.t === "button") this.#button = m;
-			if (m.t === "touch" || m.t === "pen") this.#touched = true;
-			if (this.#open >= ASK || m.t === "button" || (m.t === "touch" && !m.points.length) || (m.t === "pen" && !m.tip)) this.#ask();
+			if (m.t === "touch" || m.t === "pen" || m.t === "front") this.#touched = true;
+			if (this.#open >= ASK || m.t === "button" || m.t === "front" || (m.t === "touch" && !m.points.length) || (m.t === "pen" && !m.tip)) this.#ask();
 		} else if (m.t === "move" && this.#open && this.#kind === "key") this.#ask();
 	}
 

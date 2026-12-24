@@ -9,5 +9,7 @@ prog "Calc" libreoffice-calc libreoffice --calc
 separator
 menuprogreload "All programs" folder 30 cat /var/lib/podos/web-menu
 separator
+# Each window of the desktop, for a browser window of its own. The list is a new one each time.
+menuprogreload "Open in its own window" - 0 /usr/lib/podos/web-desktop-agent windows
 prog "Settings" web-settings /usr/lib/podos/web-desktop-agent settings
 prog "Close the desktop" web-close systemctl --user stop web-desktop.target

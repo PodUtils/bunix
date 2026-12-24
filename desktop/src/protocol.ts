@@ -17,8 +17,8 @@ export type Ability =
 	/** The pictures are in shared memory. */
 	| "shared"
 	| "cursor" | "input" | "sound" | "agent"
-	/** Windows as streams of their own (wland). */
-	| "windows";
+	/** Displays after the first one, each for the window of one program. */
+	| "displays";
 
 export interface Hello {
 	t: "hello";
@@ -47,22 +47,26 @@ export interface Pcm {
 
 /** The vsock port of the guest's desktop agent (guest/agent.c). */
 export const AGENT_PORT = 1030;
-/** The vsock port of the page that the relay of the windows calls (wlandr --link vsock:2:1023). */
-export const WINDOWS_PORT = 1023;
 
 export type ToGuest =
 	| Hello
-	/** The size of the picture in pixels, and pixels for each inch. */
+	/** The size of the picture in pixels, and pixels for each inch. A display after the first one is on with it. */
 	| { t: "size"; display: DisplayId; width: number; height: number; dpi: number }
+	/** A display after the first one is off. */
+	| { t: "off"; display: DisplayId }
+	/** Another window shows this display: its pictures go to this port (ToOutlet comes back on it). A new port replaces the last. */
+	| { t: "show"; display: DisplayId; port: MessagePort }
 	/** A Linux key code. */
 	| { t: "key"; code: number; down: boolean }
-	/** The pointer, 0 to 1 across the picture. */
-	| { t: "move"; display: DisplayId; x: number; y: number }
+	/** The pointer, 0 to 1 across the picture of this display. `pixel`: the same place on the screen of X, which has all displays. */
+	| { t: "move"; display: DisplayId; x: number; y: number; pixel?: { x: number; y: number } }
 	| { t: "button"; code: number; down: boolean }
 	/** The wheel, or two fingers on a touchpad, in 1/120 of a click. Up and right are positive. */
 	| { t: "scroll"; up: number; right: number }
 	/** Send the whole picture again (without shared memory). */
 	| { t: "all" }
+	/** The last "pixels" are drawn. */
+	| { t: "drawn" }
 	/** The page shows the desktop no more. The devices and the programs of the guest stay. */
 	| { t: "bye" }
 	/** Let go of all keys and buttons: the page lost the focus. */
@@ -71,13 +75,23 @@ export type ToGuest =
 	| { t: "agent"; on: boolean }
 	| { t: "agent-data"; data: Uint8Array };
 
-export type ToPage =
+/** From a window that shows one display, on the port of "show". */
+export type ToOutlet =
 	| Hello
+	| { t: "all" }
+	| { t: "drawn" }
+	/** Whether somebody can see the window. */
+	| { t: "look"; on: boolean };
+
+export type ToPage =
+	/** `probe`: shared memory, for a window that does not know whether it can have some. It gets "messageerror" if not. */
+	| (Hello & { probe?: SharedArrayBuffer | null })
 	/** The picture is another one, or there is none. `pixels` is BGRX. Without shared memory it is null, and "pixels" brings each part. */
 	| { t: "screen"; display: DisplayId; screen: Screen | null }
 	/** The ring is not empty any more. */
 	| { t: "wake"; display: DisplayId }
-	| { t: "pixels"; display: DisplayId; x: number; y: number; width: number; height: number; data: Uint8Array<ArrayBuffer> }
+	/** Answer with "drawn": the next ones wait for it. */
+	| { t: "pixels"; display: DisplayId; parts: (Rect & { data: Uint8Array<ArrayBuffer> })[] }
 	/** BGRA with premultiplied alpha; null hides the pointer. */
 	| { t: "cursor"; cursor: { width: number; height: number; hotX: number; hotY: number; pixels: Uint8Array<ArrayBuffer> } | null }
 	/** A program opened the sound card, chose a format, started, stopped, or closed it. `pcm` is null before it chose one. */
@@ -85,8 +99,6 @@ export type ToPage =
 	| { t: "samples"; pcm: Pcm; data: Uint8Array<ArrayBuffer> }
 	| { t: "agent"; up: boolean }
 	| { t: "agent-data"; data: Uint8Array }
-	/** The relay of the windows called: its stream. A new one replaces the last. */
-	| { t: "windows"; readable: ReadableStream<Uint8Array>; writable: WritableStream<Uint8Array> }
 	/** The guest reads the keyboard and the pointer. */
 	| { t: "input"; keyboard: boolean; pointer: boolean };
 
@@ -98,6 +110,8 @@ export interface Screen {
 	offset: number;
 	pixels: Uint8Array | null;
 	ring: Int32Array | null;
+	/** Where the display is in the whole picture of the guest, and how large that is. */
+	root: Rect;
 }
 
 export interface Rect {

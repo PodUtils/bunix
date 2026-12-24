@@ -1,0 +1,343 @@
+diff -ruN a/js/core/instance.ts b/js/core/instance.ts
+--- a/js/core/instance.ts
++++ b/js/core/instance.ts
+@@ -332,9 +332,11 @@
+ 	 * is presented from its texture (`gl.gpu.drawFrame()`; gl-gpu.ts).
+ 	 * Otherwise it is 2D: KMS with dumb buffers. Implies `display` (whose
+ 	 * size the scanout offers) when that is not given. Default false: no
+-	 * virtio device.
++	 * virtio device. `displays`: how many the guest has (1 to 16, default 1).
++	 * The first one is `display`; the others are off until
++	 * kernel.gpu.setDisplay() gives them a size.
+ 	 */
+-	gpu?: boolean;
++	gpu?: boolean | { displays: number };
+ 	/** @internal The virtio-gpu device's 3D side in the kernel's worker (worker-serve.ts); createKernel makes its own from `gl`. */
+ 	gpuBackend?: GpuBackend;
+ 	/**
+@@ -1432,7 +1434,7 @@
+ 			soundIn: opts.soundIn,
+ 			camera: opts.camera,
+ 			cameraStore: graphics?.cameraStore,
+-			gpu: !!opts.gpu,
++			gpu: opts.gpu,
+ 			gpuBackend: opts.gpuBackend ?? graphics?.createGpuBackend?.(),
+ 			vsock: !!vopt,
+ 			onVsockPacket: raw ? raw.onPacket : vsock && ((pkt) => vsock.receive(pkt)),
+diff -ruN a/js/core/kernel.ts b/js/core/kernel.ts
+--- a/js/core/kernel.ts
++++ b/js/core/kernel.ts
+@@ -214,9 +214,10 @@
+ 	 * Offer a virtio-gpu device (kwvirtio, virtio-gpu.ts): the guest's
+ 	 * /dev/dri/card0 (driver virtio_gpu, 2D KMS), whose scanout the display
+ 	 * shows instead of kwfb's pixels while one is set. Its size is the
+-	 * display option's. Default false: no virtio device.
++	 * display option's. `displays`: more of them, each with a scanout, off
++	 * until VirtioGpu.setDisplay(). Default false: no virtio device.
+ 	 */
+-	gpu?: boolean;
++	gpu?: boolean | { displays: number };
+ 	/** The device's 3D side (gl-gpu.ts VirglGpuBackend), with `gpu`; without one it is 2D. */
+ 	gpuBackend?: GpuBackend;
+ 	/**
+@@ -587,7 +588,7 @@
+ 		this.bluetooth = new BluetoothDevice({ enabled: opts.bluetooth, memory: () => this.memory, raise: () => this.raiseIrq(IRQ_BT), send: opts.onBluetooth });
+ 		this.usb = new UsbDevice({ ports: opts.usbPorts, memory: () => this.memory, raise: () => this.raiseIrq(IRQ_USB) });
+ 		if (opts.gpu) {
+-			const gpu = new VirtioGpu({ memory: () => this.memory, display: this.display, backend: opts.gpuBackend, log: this.log });
++			const gpu = new VirtioGpu({ memory: () => this.memory, display: this.display, backend: opts.gpuBackend, log: this.log, displays: typeof opts.gpu === "object" ? opts.gpu.displays : 1 });
+ 			this.virtio.add(gpu);
+ 			gpu.configNotifier = () => this.virtio.configChanged(gpu);
+ 			this.gpu = gpu;
+diff -ruN a/js/core/virtio-gpu.ts b/js/core/virtio-gpu.ts
+--- a/js/core/virtio-gpu.ts
++++ b/js/core/virtio-gpu.ts
+@@ -142,6 +142,8 @@
+ 	cursor?: { id: number; hotX: number; hotY: number } | null;
+ 	/** The size of the display that the guest knows. */
+ 	size?: DisplaySize | null;
++	/** The displays after the first one: what the host asked for, and what the guest shows on them. */
++	more?: { size: DisplaySize | null; scanout: { id: number; rect: Rect } | null }[];
+ }
+ 
+ /** Host copies of all shown resources together: two pictures of 7680x4320, or many small ones. */
+@@ -201,7 +203,9 @@
+ 	display: GpuDisplay;
+ 	backend?: GpuBackend;
+ 	/** A RESOURCE_FLUSH of the scanout's resource: the changed part of the screen. It can be set later too. */
+-	onFlush?: (rect: Rect) => void;
++	onFlush?: (rect: Rect, display: number) => void;
++	/** Displays that the guest has: 1 to 16. */
++	displays?: number;
+ 	log?: (msg: string) => void;
+ }
+ 
+@@ -226,6 +230,15 @@
+ 	}
+ }
+ 
++/** A display after the first one: the size that the host wants (null: there is none), what the guest read, and what it shows. */
++interface Extra {
++	size: DisplaySize | null;
++	told: DisplaySize | null;
++	edid: DisplaySize | null;
++	scanout: { res: Resource; rect: Rect } | null;
++}
++const same = (a: DisplaySize | null, b: DisplaySize | null) => a === b || (!!a && !!b && a.width === b.width && a.height === b.height && a.dpi === b.dpi);
++
+ export class VirtioGpu implements VirtioDeviceModel {
+ 	readonly deviceId = VIRTIO_ID_GPU;
+ 	/** controlq, cursorq. */
+@@ -234,13 +247,15 @@
+ 	#memory: () => WebAssembly.Memory;
+ 	#display: GpuDisplay;
+ 	#backend: GpuBackend | undefined;
+-	onFlush: ((rect: Rect) => void) | undefined;
++	onFlush: ((rect: Rect, display: number) => void) | undefined;
+ 	/** The scanout shows another picture (scanoutPixels()), or none. */
+-	onScanout: (() => void) | undefined;
++	onScanout: ((display: number) => void) | undefined;
+ 	onCursor: ((c: CursorImage | null) => void) | undefined;
++	/** The displays after the first one, which `display` is. They have 2D pictures only. */
++	readonly #more: Extra[];
+ 	/** The pointer's picture that the guest set last. */
+ 	cursor: CursorImage | null = null;
+-	#cursorAt: { id: number; hotX: number; hotY: number } | null = null;
++	#cursorAt: { id: number; hotX: number; hotY: number; display?: number } | null = null;
+ 	#log: (msg: string) => void;
+ 	#resources = new Map<number, Resource>();
+ 	/** Scanout 0: the resource and the rectangle shown, or null. */
+@@ -266,6 +281,7 @@
+ 		this.#display = opts.display;
+ 		this.#backend = opts.backend;
+ 		this.onFlush = opts.onFlush;
++		this.#more = Array.from({ length: Math.min(MAX_SCANOUTS, Math.max(1, opts.displays ?? 1)) - 1 }, () => ({ size: null, told: null, edid: null, scanout: null }));
+ 		this.#log = opts.log ?? (() => {});
+ 	}
+ 
+@@ -278,7 +294,7 @@
+ 		const dv = new DataView(b.buffer);
+ 		dv.setUint32(0, this.#eventsRead, true);
+ 		dv.setUint32(4, 0, true); // events_clear
+-		dv.setUint32(8, 1, true); // num_scanouts
++		dv.setUint32(8, 1 + this.#more.length, true); // num_scanouts
+ 		dv.setUint32(12, this.#backend?.capsetCount ?? 0, true);
+ 		return b;
+ 	}
+@@ -310,13 +326,26 @@
+ 	 * True when raised.
+ 	 */
+ 	displayChanged(force = false): boolean {
+-		const s = this.#size(), old = (t: DisplaySize | null) => t !== null && (t.width !== s.width || t.height !== s.height || t.dpi !== s.dpi);
+-		if (!force && !old(this.#told) && !old(this.#edid)) return false;
++		const s = this.#size(), old = (t: DisplaySize | null) => t !== null && !same(t, s);
++		if (!force && !old(this.#told) && !old(this.#edid) && !(this.#told && this.#more.some((m) => !same(m.told, m.size) || (m.size && m.edid && !same(m.edid, m.size))))) return false;
+ 		this.#eventsRead |= EVENT_DISPLAY;
+ 		this.#notifyFn?.();
+ 		return true;
+ 	}
+ 
++	/** Give a display after the first one a size, or take it away (null). The guest hears of it as of displayChanged(). */
++	setDisplay(display: number, size: DisplaySize | null): boolean {
++		const m = this.#more[display - 1];
++		if (!m) return false;
++		m.size = size && fitGpuSize(size);
++		return this.displayChanged();
++	}
++
++	/** How many displays the guest has. */
++	get displays(): number {
++		return 1 + this.#more.length;
++	}
++
+ 	/** The display size the driver last read (GET_DISPLAY_INFO), or null before it has. */
+ 	get displaySize(): DisplaySize | null {
+ 		return this.#told && { ...this.#told };
+@@ -327,6 +356,10 @@
+ 		this.#resources.clear();
+ 		this.#setScanout(null);
+ 		this.#scanout3d = null;
++		for (const [i, m] of this.#more.entries()) {
++			m.told = m.edid = null;
++			this.#setMore(i + 1, null);
++		}
+ 		this.#eventsRead = 0;
+ 		this.#stalled = false;
+ 		this.#fenceTail = null;
+@@ -360,6 +393,7 @@
+ 			scanout: s && { id: s.res.id, rect: { ...s.rect } },
+ 			cursor: this.#cursorAt && { ...this.#cursorAt },
+ 			size: this.displaySize,
++			more: this.#more.map(({ size, scanout }) => ({ size, scanout: scanout && { id: scanout.res.id, rect: { ...scanout.rect } } })),
+ 		};
+ 	}
+ 
+@@ -376,12 +410,19 @@
+ 			this.#resources.set(id, { id, format, width, height, backing: backing && backing.map(([addr, len]) => ({ addr, len })), starts, host: null });
+ 		}
+ 		this.#setCursor(s.cursor ?? null);
+-		const res = s.scanout && this.#resources.get(s.scanout.id);
+-		if (!res) return;
+-		const { rect } = s.scanout!;
+-		if (rect.x + rect.width > res.width || rect.y + rect.height > res.height) return;
+-		this.#show(res);
+-		this.#setScanout({ res, rect });
++		const show = (o: { id: number; rect: Rect } | null | undefined): { res: Resource; rect: Rect } | null => {
++			const res = o && this.#resources.get(o.id);
++			if (!res || o.rect.x + o.rect.width > res.width || o.rect.y + o.rect.height > res.height) return null;
++			this.#show(res);
++			return { res, rect: o.rect };
++		};
++		for (const [i, m] of this.#more.entries()) {
++			const was = s.more?.[i];
++			m.size = m.told = m.edid = was?.size ?? null;
++			this.#setMore(i + 1, show(was?.scanout));
++		}
++		const first = show(s.scanout);
++		if (first) this.#setScanout(first);
+ 	}
+ 
+ 	/** The host copy of a resource, made at its first scanout. The guest names the size, so all copies together have a limit. */
+@@ -397,23 +438,37 @@
+ 	}
+ 
+ 	/** The host copy of the shown resource (XRGB8888) with its first pixel and its stride, or null. */
+-	scanoutPixels(): { pixels: Uint8Array; offset: number; stride: number; width: number; height: number } | null {
+-		const s = this.#scanout;
++	scanoutPixels(display = 0): { pixels: Uint8Array; offset: number; stride: number; width: number; height: number; root: Rect } | null {
++		const s = this.#shown(display);
+ 		if (!s) return null;
+ 		const stride = s.res.width * 4;
+-		return { pixels: s.res.host!, offset: s.rect.y * stride + s.rect.x * 4, stride, width: s.rect.width, height: s.rect.height };
++		// `root`: where the display is in the whole picture of the guest, and how large that is.
++		return { pixels: s.res.host!, offset: s.rect.y * stride + s.rect.x * 4, stride, width: s.rect.width, height: s.rect.height, root: { x: s.rect.x, y: s.rect.y, width: s.res.width, height: s.res.height } };
++	}
++
++	#shown(display: number): { res: Resource; rect: Rect } | null {
++		return display ? this.#more[display - 1]?.scanout ?? null : this.#scanout;
++	}
++
++	#setMore(display: number, s: { res: Resource; rect: Rect } | null): void {
++		const m = this.#more[display - 1]!, was = m.scanout;
++		m.scanout = s;
++		if (was ? s && was.res === s.res && was.rect.x === s.rect.x && was.rect.y === s.rect.y && was.rect.width === s.rect.width && was.rect.height === s.rect.height : !s) return;
++		try { this.onScanout?.(display); } catch {}
+ 	}
+ 
+ 	/** struct virtio_gpu_update_cursor: the position (16 bytes), then the resource and the hot spot. */
+ 	#cursorCommand(req: Uint8Array): void {
+ 		const dv = new DataView(req.buffer, req.byteOffset, req.byteLength);
+ 		if (req.length < HDR + 28 || dv.getUint32(0, true) !== GPU_CMD.UPDATE_CURSOR) return;
+-		const id = dv.getUint32(HDR + 16, true);
++		const id = dv.getUint32(HDR + 16, true), display = dv.getUint32(HDR, true);
+ 		if (id && !this.#resources.has(id)) return;
+-		this.#setCursor(id ? { id, hotX: dv.getUint32(HDR + 20, true), hotY: dv.getUint32(HDR + 24, true) } : null);
++		// Each display has a pointer of its own for Linux. It hides that of the display which the pointer left, before or after it shows the next one.
++		if (!id && (this.#cursorAt?.display ?? 0) !== display) return;
++		this.#setCursor(id ? { id, hotX: dv.getUint32(HDR + 20, true), hotY: dv.getUint32(HDR + 24, true), display } : null);
+ 	}
+ 
+-	#setCursor(at: { id: number; hotX: number; hotY: number } | null): void {
++	#setCursor(at: { id: number; hotX: number; hotY: number; display?: number } | null): void {
+ 		const res = at && this.#resources.get(at.id);
+ 		let c: CursorImage | null = null;
+ 		if (res?.backing && res.width <= MAX_CURSOR && res.height <= MAX_CURSOR) {
+@@ -537,9 +592,11 @@
+ 				return this.#displayInfo();
+ 			case GPU_CMD.GET_EDID: {
+ 				need(HDR + 8);
+-				if (dv.getUint32(HDR, true) !== 0) throw new GpuError(GPU_RESP.ERR_INVALID_SCANOUT_ID, "edid");
++				const n = dv.getUint32(HDR, true), more = this.#more[n - 1];
++				if (n && !more) throw new GpuError(GPU_RESP.ERR_INVALID_SCANOUT_ID, "edid");
+ 				const out = resp(GPU_RESP.OK_EDID, HDR + 8 + 1024);
+-				const edid = makeEdid(this.#edid = this.#size());
++				if (more && !(more.edid = more.size)) return out;
++				const edid = makeEdid(more ? more.size! : this.#edid = this.#size());
+ 				new DataView(out.buffer).setUint32(HDR, edid.length, true);
+ 				out.set(edid, HDR + 8);
+ 				return out;
+@@ -566,6 +623,7 @@
+ 					return this.#toBackend(req, GPU_RESP.ERR_INVALID_RESOURCE_ID);
+ 				}
+ 				if (this.#scanout?.res === res) this.#setScanout(null);
++				for (const [i, m] of this.#more.entries()) if (m.scanout?.res === res) this.#setMore(i + 1, null);
+ 				this.#resources.delete(res.id);
+ 				return resp(GPU_RESP.OK_NODATA);
+ 			}
+@@ -601,7 +659,18 @@
+ 			case GPU_CMD.SET_SCANOUT: {
+ 				need(HDR + 24);
+ 				const r = rect(HDR), scanout = dv.getUint32(HDR + 16, true), id = dv.getUint32(HDR + 20, true);
+-				if (scanout !== 0) throw new GpuError(GPU_RESP.ERR_INVALID_SCANOUT_ID, "set_scanout");
++				if (scanout > this.#more.length) throw new GpuError(GPU_RESP.ERR_INVALID_SCANOUT_ID, "set_scanout");
++				if (scanout) {
++					if (!id || !r.width || !r.height) this.#setMore(scanout, null);
++					else {
++						const res = this.#resources.get(id);
++						if (!res) throw new GpuError(GPU_RESP.ERR_INVALID_RESOURCE_ID, "set_scanout");
++						if (r.x + r.width > res.width || r.y + r.height > res.height) throw new GpuError(GPU_RESP.ERR_INVALID_PARAMETER, "set_scanout rect");
++						this.#show(res);
++						this.#setMore(scanout, { res, rect: r });
++					}
++					return resp(GPU_RESP.OK_NODATA);
++				}
+ 				if (!id || !r.width || !r.height) {
+ 					this.#setScanout(null);
+ 					// The backend presents its resources: it hears that nothing is shown now.
+@@ -637,16 +706,18 @@
+ 				if (!res) {
+ 					if (this.#scanout3d?.id === dv.getUint32(HDR + 16, true)) {
+ 						this.stats.flushes++;
+-						try { this.onFlush?.(r); } catch {}
++						try { this.onFlush?.(r, 0); } catch {}
+ 					}
+ 					return this.#toBackend(req, GPU_RESP.ERR_INVALID_RESOURCE_ID);
+ 				}
+-				if (this.#scanout?.res === res) {
+-					this.stats.flushes++;
++				if (res.host) this.stats.flushes++;
++				for (let n = 0; n <= this.#more.length; n++) {
++					const shown = this.#shown(n);
++					if (shown?.res !== res) continue;
+ 					// The guest names a part of the resource; the screen can be a part of it too.
+-					const s = this.#scanout.rect, x = Math.max(r.x, s.x), y = Math.max(r.y, s.y);
++					const s = shown.rect, x = Math.max(r.x, s.x), y = Math.max(r.y, s.y);
+ 					const width = Math.min(r.x + r.width, s.x + s.width) - x, height = Math.min(r.y + r.height, s.y + s.height) - y;
+-					if (width > 0 && height > 0) try { this.onFlush?.({ x: x - s.x, y: y - s.y, width, height }); } catch {}
++					if (width > 0 && height > 0) try { this.onFlush?.({ x: x - s.x, y: y - s.y, width, height }, n); } catch {}
+ 				}
+ 				return resp(GPU_RESP.OK_NODATA);
+ 			}
+@@ -678,6 +749,14 @@
+ 		dv.setUint32(HDR + 8, s.width, true);
+ 		dv.setUint32(HDR + 12, s.height, true);
+ 		dv.setUint32(HDR + 16, 1, true); // enabled
++		for (const [i, m] of this.#more.entries()) {
++			m.told = m.size;
++			if (!m.size) continue;
++			const at = HDR + 24 * (i + 1);
++			dv.setUint32(at + 8, m.size.width, true);
++			dv.setUint32(at + 12, m.size.height, true);
++			dv.setUint32(at + 16, 1, true);
++		}
+ 		return out;
+ 	}
+ 
+@@ -691,7 +770,7 @@
+ 		if (!s) {
+ 			if (was) {
+ 				this.#display.setScanout(null);
+-				try { this.onScanout?.(); } catch {}
++				try { this.onScanout?.(0); } catch {}
+ 			}
+ 			return;
+ 		}
+@@ -704,7 +783,7 @@
+ 			mode: { width: rect.width, height: rect.height, stride, format: FOURCC_XRGB8888 },
+ 			pixels: () => res.host!.subarray(start),
+ 		});
+-		try { this.onScanout?.(); } catch {}
++		try { this.onScanout?.(0); } catch {}
+ 	}
+ 
+ 	/** A backend's resource on the scanout: the display gets its mode and no pixels (the renderer presents it). */

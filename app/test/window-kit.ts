@@ -1,0 +1,132 @@
+// SPDX-License-Identifier: 0BSD
+// What a user does with programs in browser windows of their own, for the
+// tests in windows.ts.
+
+import { execFileSync } from "node:child_process";
+import type { Bench } from "./case.ts";
+import type { Page } from "./chrome.ts";
+import { PROMPT, sleep, type Tab } from "./site.ts";
+
+export type Mouse = { click(x: number, y: number, o?: object): Promise<void>; move(x: number, y: number): Promise<void>; wheel(x: number, y: number): Promise<void> };
+export type Win = Page & { mouse: Mouse; url(): string; isClosed(): boolean };
+
+export const until = async <T>(what: string, fn: () => Promise<T>, ms = 60_000): Promise<T> => {
+	for (const end = Date.now() + ms; ;) {
+		const v = await fn().catch(() => false as never);
+		if (v) return v;
+		if (Date.now() > end) throw new Error(`waited ${ms} ms for: ${what}`);
+		await sleep(100);
+	}
+};
+export const shot = async (p: Page, name: string) => void (process.env.SHOT && await p.screenshot({ path: `${process.env.SHOT}/app-${name}.png` }).catch(() => {}));
+export const RUN = "/usr/lib/podos/web-desktop run --", EDITOR = "l3afpad";
+
+/** Put FILES over the image, as in desktop/test/desk.ts. */
+export async function overlay(t: Tab): Promise<void> {
+	for (const dir of process.env.FILES?.split(":").filter(Boolean) ?? []) {
+		const tar = execFileSync("tar", ["czf", "-", "--owner=0", "--group=0", "-C", dir, "."], { maxBuffer: 1 << 28 }).toString("base64");
+		for (let at = 0; at < tar.length; at += 60_000) await t.must(`echo ${tar.slice(at, at + 60_000)} | base64 -d >>/var/tmp/files.tgz`);
+		await t.must("tar xzf /var/tmp/files.tgz --keep-directory-symlink -C / && rm /var/tmp/files.tgz && systemctl daemon-reload && udevadm control --reload && udevadm trigger -c change -s input -s misc && udevadm settle");
+		await t.must("XDG_RUNTIME_DIR=/run/user/1000 systemctl --user daemon-reload", "user");
+	}
+}
+
+export async function begin(x: Bench): Promise<Tab> {
+	const t = await x.first();
+	await t.waitRunning();
+	await t.waitText(PROMPT);
+	await t.p.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+	await overlay(t);
+	return t;
+}
+
+/** "More", then "Open a program in its own window". It starts the desktop if it must. */
+export async function chooser(t: Tab): Promise<void> {
+	await t.p.click("#m-more");
+	await t.p.click("#m-windows");
+	await until("the list of programs", () => t.p.evaluate("[...document.querySelectorAll('#d-windows button')].length > 4"), 180_000);
+}
+
+export const names = (t: Tab) => t.p.evaluate("[...document.querySelectorAll('#d-windows button:not([aria-label])')].map((b) => b.textContent)") as Promise<string[]>;
+
+/** A click on this name in the chooser opens a browser window, and the program is in it. */
+export async function choose(t: Tab, name: string, ms = 120_000): Promise<Win> {
+	const [w] = await Promise.all([t.p.waitForEvent("popup") as unknown as Promise<Win>, t.p.evaluate(`[...document.querySelectorAll('#d-windows button')].find((b) => b.textContent === ${JSON.stringify(name)}).click()`)]);
+	await ready(w, ms);
+	return w;
+}
+
+/** The program is in its window, and its picture has the size of the window. */
+export async function ready(w: Win, ms = 60_000, whole = true): Promise<void> {
+	await until("the program in its window", () => w.evaluate("!!program?.view.ready && !document.querySelector('.screen').classList.contains('old')"), ms).catch(async (e: Error) => {
+		throw new Error(`${e.message}. It says: ${await w.evaluate("document.body.innerText").catch(String)}, at ${w.url()}`);
+	});
+	if (whole) await until("the picture fills the window", () => w.evaluate("(() => { const c = document.querySelector('.screen canvas'); return Math.abs(c.width - innerWidth * devicePixelRatio) < 2 && Math.abs(c.height - innerHeight * devicePixelRatio) < 2; })()"), 15_000).catch(async (e: Error) => {
+		throw new Error(`${e.message}: ${await w.evaluate("(() => { const c = document.querySelector('.screen canvas'); return [c.width, c.height, innerWidth, innerHeight].join(' '); })()")}`);
+	});
+}
+/** The window shows the program, and not only the desktop behind it. A program window begins at the first pixel, and the desktop has one colour there. */
+export async function picture(t: Tab, w: Win, what: string): Promise<void> {
+	await until(`a picture ${what}`, () => w.evaluate(`(() => {
+		const c = document.querySelector(".screen canvas"), ctx = new OffscreenCanvas(c.width, 60).getContext("2d");
+		ctx.drawImage(c, 0, 0);
+		return new Set(new Uint32Array(ctx.getImageData(0, 0, c.width, 60).data.buffer)).size > 4;
+	})()`), 8000).catch(async (e: Error) => {
+		throw new Error(`${e.message}\n${(await t.sh("export DISPLAY=:0; xrandr | grep '+'; w-clients --popups | cut -c1-300; journalctl -b --no-pager -o cat -n 12", "user")).stdout}`);
+	});
+}
+export const says = (w: Win) => w.evaluate("document.querySelector('.card').hidden ? '' : document.querySelector('.card').innerText") as Promise<string>;
+export const shared = (w: Win) => w.evaluate("program.view.shared");
+export const windows = async (t: Tab) => (await t.sh(`DISPLAY=:0 /usr/lib/podos/web-desktop-agent windows`, "user")).stdout.trim().split("\n").filter(Boolean);
+export const running = async (t: Tab, name: string) => (await t.sh(`pgrep -x ${name}`)).stdout.trim();
+
+/** Linux has little to do for some seconds: a large program has ended its start. On a busy test machine that can take for ever, so not longer than this. */
+export const calm = (t: Tab, ms = 90_000) => until("a quiet Linux", async () => (await t.sh("a=$(awk 'NR==1{print $5, $2+$3+$4+$5}' /proc/stat); sleep 3; b=$(awk 'NR==1{print $5, $2+$3+$4+$5}' /proc/stat); echo $a $b | awk '{exit !(($3-$1) > 0.7*($4-$2))}'")).exitCode === 0, ms).catch(() => {});
+
+/** Open this file in the editor on the desktop. */
+export async function edit(t: Tab, file: string): Promise<void> {
+	await t.must(`${RUN} ${EDITOR} ${file}`);
+	await until(`the editor with ${file}`, async () => (await windows(t)).some((l) => l.includes(file.split("/").at(-1)!)), 60_000);
+}
+
+export async function saves(t: Tab, w: Win, x: Bench, file: string, want: string): Promise<void> {
+	await w.keyboard.press("Control+s");
+	let got = "";
+	await until("the text in the file", async () => (got = (await t.sh(`cat ${file}`)).stdout) === want, 20_000).catch(() => {});
+	x.eq(got, want, file);
+}
+
+/** How many entries the Start menu of Windows has under this name. `start`: start the first one, as a click there does. */
+export async function startMenu(name: string, start = false): Promise<string | null> {
+	if (process.platform !== "win32") return null;
+	const script = `$a = @(Get-StartApps | Where-Object { $_.Name -like '${name}*' }); "$($a.Count) entries"${start ? "; Start-Process \"shell:AppsFolder\\$($a[0].AppID)\"" : ""}`;
+	for (let i = 0; ; i++) {
+		const said = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8" }).trim();
+		// Windows reads new shortcuts a little later.
+		if (!said.startsWith("0 entries") || i > 10) return said;
+		await sleep(2000);
+	}
+}
+
+export const noWindow = (w: Win) => until("the window closes itself", async () => w.isClosed(), 15_000);
+
+/** On a fault, a picture of each window. */
+export const seen = (run: (x: Bench) => Promise<void>) => async (x: Bench): Promise<void> => {
+	try {
+		await run(x);
+	} catch (e) {
+		for (const [i, p] of x.b.ctx.pages().entries()) await shot(p, `${x.name}-fault-${i}`);
+		throw e;
+	}
+};
+
+/** The whole screen of Windows, with the taskbar. */
+export async function windowsShot(name: string): Promise<void> {
+	if (process.platform !== "win32" || !process.env.SHOT) return;
+	const script = `Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $b = [System.Windows.Forms.SystemInformation]::VirtualScreen; $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height; [System.Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size); $i.Save($env:SHOT_FILE)`;
+	try {
+		execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { env: { ...process.env, SHOT_FILE: `${process.env.SHOT}/app-${name}.png` } });
+	} catch {
+		// A session without a screen.
+	}
+}

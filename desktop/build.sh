@@ -58,15 +58,15 @@ bundle() {
 step_part() {
 	rm -rf "$out/part"
 	mkdir -p "$out/part"
-	MINIFY=--minify bundle "$out/part" "main=$here/src/part.ts" "worker=$here/src/hooks.ts"
+	MINIFY=--minify bundle "$out/part" "main=$here/src/part.ts" "worker=$here/src/hooks.ts" "pane=$here/src/mount.ts"
 	cp "$here/desktop.json" "$out/part/"
 }
 
 step_lab() {
 	: "${UNKERNEL_WASM:?set UNKERNEL_WASM}"
 	mkdir -p "$out/lab"
-	bundle "$out/lab" "lab=$here/lab/lab.ts" "lab-worker=$here/lab/lab-worker.ts" "net-worker=$here/../app/src/net-worker.ts" "cpu-worker=$sdk/js/web/web-cpu-entry.ts"
-	cp "$here/lab/index.html" "$work/codec.wasm" "$NODE_PATH_DIR/wland/dist/wland.wasm" "$out/lab/"
+	bundle "$out/lab" "lab=$here/lab/lab.ts" "viewer=$here/lab/viewer.ts" "lab-worker=$here/lab/lab-worker.ts" "net-worker=$here/../app/src/net-worker.ts" "cpu-worker=$sdk/js/web/web-cpu-entry.ts"
+	cp "$here/lab/index.html" "$here/lab/viewer.html" "$work/codec.wasm" "$out/lab/"
 	cp "$UNKERNEL_WASM" "$out/lab/unkernel.wasm"
 	zig cc -target aarch64-linux-musl -Os -static -s -Wno-unused -o "$out/primary" "$here/test/primary.c" "$here/guest/x11.c"
 	is_program "$out/evshow" || zig cc -target aarch64-linux-musl -Os -static -s -o "$out/evshow" "$here/test/evshow.c" "$here/guest/x11.c"

@@ -50,6 +50,14 @@ const make = <K extends keyof HTMLElementTagNameMap>(tag: K, set: Partial<HTMLEl
 
 const sizeOf = (n: number) => (n < 1000 ? `${n} B` : n < 1e6 ? `${Math.round(n / 1e3)} KB` : `${(n / 1e6).toFixed(1)} MB`);
 
+/** Something that the user must read, or a question with its two answers. */
+export interface Note {
+	text: string;
+	yes?: string;
+	no?: string;
+	answer?: (yes: boolean) => void;
+}
+
 export class Panel {
 	#view: DesktopView;
 	#root = make("div", { className: "dw" });
@@ -60,7 +68,7 @@ export class Panel {
 	#noteTimer: ReturnType<typeof setTimeout> | undefined;
 	/** Questions that wait for the user: files, and a text for the clipboard. */
 	#offers = make("div", { className: "dw-offers", role: "status" });
-	#copied: HTMLElement | null = null;
+	#copied: { remove(): void } | null = null;
 	#copiedTimer: ReturnType<typeof setTimeout> | undefined;
 	/** Files that wait: they hold memory. */
 	#waiting = new Set<Offered>();
@@ -145,12 +153,16 @@ export class Panel {
 		this.#root.append(this.#problem = make("div", { className: "dw-cover" }, card));
 	}
 
+	/** The user is in the window of a program (surfaces.ts): what this panel says goes there. null: no, it is said here. */
+	elsewhere: ((n: Note) => { remove(): void } | null) | null = null;
+
 	/** A question or the settings are open: the keyboard belongs to them. */
 	get asks(): boolean {
 		return this.#dialog.open;
 	}
 
 	note(text: string): void {
+		if (this.elsewhere?.({ text })) return void (this.#note.hidden = true);
 		this.#note.textContent = text;
 		this.#note.hidden = false;
 		clearTimeout(this.#noteTimer);
@@ -158,7 +170,9 @@ export class Panel {
 		this.#note.onclick = () => (this.#note.hidden = true);
 	}
 
-	#ask(text: string, yes: string, take: () => void, leave?: () => void): HTMLElement {
+	#ask(text: string, yes: string, take: () => void, leave?: () => void): { remove(): void } {
+		const there = this.elsewhere?.({ text, yes, no: words.no, answer: (y) => (y ? take() : leave?.()) });
+		if (there) return there;
 		const end = (then?: () => void) => () => {
 			card.remove();
 			then?.();

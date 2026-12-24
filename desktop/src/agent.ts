@@ -11,29 +11,13 @@
 
 import { escapeFrame, HID_KINDS, hidFrame, type Hid } from "./hid.ts";
 import type { InputCheck } from "./line.ts";
+import type { Order } from "./orders.ts";
+import { cleanName, saveFile } from "./save.ts";
 
 export const AGENT_VERSION = 3;
 /** The longest frame that a side takes, without its length field. */
 export const MAX_FRAME = 16 << 20;
 const HEAD = 9;
-
-export type Order =
-	/** The version of the page. */
-	| "H"
-	/** Text for the clipboard of the guest; answered with "k". */
-	| "C"
-	/** "WIDTH HEIGHT DPI" */
-	| "S"
-	/** "LAYOUT VARIANT" of xkeyboard-config */
-	| "K"
-	/** The name of a file that comes, then "D" frames (each answered with "a"), then "E". Answered with "p" PATH or "x" WHY. */
-	| "F" | "D" | "E"
-	/** Touch and pen (Hid), or "d" and the kinds of devices that the page needs. */
-	| "I"
-	/** Have X and the window manager taken all input? "P" also asks the program that got a click or a paste. Answered with "y", and "p" in it if a program answered. "E": the user goes on elsewhere (escape()). */
-	| "Y"
-	/** The answer to a file of the guest after its "e": taken, or not. "N" can come before the end too. */
-	| "T" | "N";
 
 const text = new TextDecoder(), bytes = new TextEncoder();
 /** Data of a file on its way without an answer, in frames. */
@@ -91,6 +75,10 @@ export interface AgentOptions {
 	onVolume?: (v: number) => void;
 	/** Write the clipboard of the browser. */
 	copy?: (text: string) => Promise<void>;
+	/** `known`, `up` or `devices` is another one. */
+	onChange?: () => void;
+	/** The guest says something of its windows. */
+	onWindows?: (d: Uint8Array<ArrayBuffer>) => void;
 	clipMs?: number;
 	copyMs?: number;
 }
@@ -121,8 +109,8 @@ export class Agent {
 	#copy: string | null = null;
 	/** For each copy of the user: the time until which a copy of the guest is this one. */
 	#copies: { until: number; begun?: boolean; delivered?: string }[] = [];
-	/** The devices of the agent that X reads now. */
-	#devices = 0;
+	/** The devices of the agent that X reads now: a bit for each of HID_KINDS. */
+	devices = 0;
 	#wantedDevices = 0;
 	/** An agent has greeted on some connection of this page, so there is one, and it comes again. */
 	known = false;
@@ -167,6 +155,7 @@ export class Agent {
 		for (const done of [...this.#clips.values()]) done(false);
 		for (const s of [...this.#syncs.values()]) s.done(false);
 		for (const [id, u] of [...this.#uploads]) this.#fail(id, u, "the desktop ended");
+		this.#o.onChange?.();
 	}
 
 	#send(type: Order, id: number, data: Uint8Array | string = ""): void {
@@ -225,8 +214,9 @@ export class Agent {
 				return /^(100|[1-9]?\d)$/.test(v) ? this.#o.onVolume?.(Number(v)) : undefined;
 			}
 			case "i":
-				this.#devices = d[0] ?? 0;
-				return;
+				this.devices = d[0] ?? 0;
+				return this.#o.onChange?.();
+			case "w": return this.#o.onWindows?.(d);
 			case "y": return this.#syncs.get(id)?.done(true, d.length > 0);
 			case "k":
 				this.holds = true;
@@ -319,13 +309,14 @@ export class Agent {
 		this.known = true;
 		this.#send("H", 0, String(AGENT_VERSION));
 		// An agent that started again has no devices yet. One that went on tells which X reads.
-		this.#devices = 0;
+		this.devices = 0;
 		if (this.#wantedDevices) this.#send("I", 0, Uint8Array.of(100, this.#wantedDevices));
 		this.#canSync = this.can.has("sync");
 		if (this.#canSync) for (const [id, s] of this.#syncs) this.#send("Y", id, s.payload);
 		for (const go of [...this.#waiting]) go();
 		if (this.#size) this.#set("size", "S", this.#size);
 		if (this.#layout) this.#set("layout", "K", this.#layout);
+		this.#o.onChange?.();
 	}
 
 	#set(what: string, type: Order, value: string): void {
@@ -408,7 +399,19 @@ export class Agent {
 			this.#wantedDevices |= bit;
 			if (this.up && this.can.has("hid")) this.#send("I", 0, Uint8Array.of(100, bit));
 		}
-		return this.up && !!(this.#devices & bit);
+		return this.up && !!(this.devices & bit);
+	}
+
+	/** An order for the windows of the guest, in words (guest/windows.c). False: the agent does not answer now, or has no windows. */
+	windows(order: string): boolean {
+		const can = this.can.has("displays");
+		if (can) this.#send("W", 0, order);
+		return can;
+	}
+
+	/** The program on this display gets the keys. `click`: a click of the user follows, and does it. */
+	front(display: number, click: boolean): void {
+		this.windows(`${click ? "look" : "front"} ${display}`);
 	}
 
 	/** Give this to the devices of the agent. */
@@ -480,19 +483,4 @@ export class Agent {
 		if (on()) this.#send("E", id);
 		return w.promise;
 	}
-}
-
-/** A name that shows what it is: no marks that turn the text around, no control characters, no parts of a path. */
-export function cleanName(s: string): string {
-	const name = s.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "").replace(/[\\/:*?"<>|]/g, "_").replace(/^[. ]+|[. ]+$/g, "");
-	return [...name].slice(-120).join("") || "file";
-}
-
-/** Give a file to the download list of the browser. */
-export function saveFile(name: string, data: Blob): void {
-	const a = document.createElement("a");
-	a.href = URL.createObjectURL(data);
-	a.download = name;
-	a.click();
-	setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
 }

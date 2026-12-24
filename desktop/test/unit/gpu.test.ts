@@ -132,3 +132,60 @@ test("a snapshot keeps the size that the guest knows", () => {
 	d.ctrl(GPU_CMD.GET_DISPLAY_INFO);
 	assert.equal(d.gpu.saveState().size.width, 1500);
 });
+
+test("a display for each program: its size, its part of the picture, its pointer, and all of it after a restore", () => {
+	const memory = new WebAssembly.Memory({ initial: 1 }), flushes: [number, Rect][] = [], shown: number[] = [];
+	const make = () => new VirtioGpu({ memory: () => memory, displays: 3, display: { wantedSize: () => ({ width: 1280, height: 720 }), setScanout() {} }, onFlush: (r: Rect, n: number) => flushes.push([n, r]) });
+	const gpu = make();
+	gpu.onScanout = (n: number) => shown.push(n);
+	let answer = new Uint8Array();
+	const send = (index: number, type: number, ...words: number[]) => {
+		const b = new Uint8Array(HDR + words.length * 4), dv = new DataView(b.buffer);
+		dv.setUint32(0, type, true);
+		words.forEach((w, i) => dv.setUint32(HDR + i * 4, w, true));
+		let left = true;
+		gpu.notify({ index, pop: () => (left ? ((left = false), { readable: [], writable: [], inLen: 4096, outLen: b.length }) : null), read: () => b, write: (_: unknown, out: Uint8Array) => ((answer = out.slice()), out.length), push() {} });
+		return new DataView(answer.buffer);
+	};
+	const info = () => {
+		const dv = send(0, GPU_CMD.GET_DISPLAY_INFO);
+		return [0, 1, 2, 3].map((n) => [dv.getUint32(HDR + 24 * n + 8, true), dv.getUint32(HDR + 24 * n + 12, true), dv.getUint32(HDR + 24 * n + 16, true)]);
+	};
+	assert.equal(new DataView(gpu.config().buffer).getUint32(8, true), 3, "the guest makes an output for each");
+	assert.deepEqual(info(), [[1280, 720, 1], [0, 0, 0], [0, 0, 0], [0, 0, 0]]);
+	assert.equal(gpu.setDisplay(2, { width: 900, height: 600, dpi: 96 }), true, "the guest hears of it");
+	assert.deepEqual(info()[2], [900, 600, 1]);
+	assert.equal(gpu.setDisplay(2, { width: 900, height: 600, dpi: 96 }), false);
+	assert.equal(gpu.setDisplay(3, { width: 900, height: 600, dpi: 96 }), false, "there is no such display");
+	// One picture for all: the desktop has its left half, and the program its right one.
+	new Uint32Array(memory.buffer, SCREEN, W * H).forEach((_, i, a) => (a[i] = i));
+	fill(memory, POINTER, 0x80ff0000);
+	for (const [id, at] of [[1, SCREEN], [2, POINTER]] as const) {
+		send(0, GPU_CMD.RESOURCE_CREATE_2D, id, 1, W, H);
+		send(0, GPU_CMD.RESOURCE_ATTACH_BACKING, id, 1, at, 0, W * H * 4, 0);
+	}
+	send(0, GPU_CMD.SET_SCANOUT, 0, 0, 4, 4, 0, 1);
+	send(0, GPU_CMD.SET_SCANOUT, 4, 1, 4, 2, 2, 1);
+	send(0, GPU_CMD.SET_SCANOUT, 0, 0, 4, 4, 3, 1);
+	assert.equal(gpu.stats.errors, 1, "a display that is not there");
+	assert.deepEqual(shown, [0, 2]);
+	assert.deepEqual(gpu.scanoutPixels(2).root, { x: 4, y: 1, width: W, height: H });
+	assert.equal(new Uint32Array(gpu.scanoutPixels(2).pixels.buffer)[gpu.scanoutPixels(2).offset / 4], W + 4, "its first pixel");
+	send(0, GPU_CMD.RESOURCE_FLUSH, 3, 1, 2, 1, 1, 0);
+	assert.deepEqual(flushes, [[0, { x: 3, y: 1, width: 1, height: 1 }], [2, { x: 0, y: 0, width: 1, height: 1 }]]);
+	// The pointer goes from one display to the other. Linux hides the old one before or after it shows the new one.
+	const pointer = (display: number, id: number) => send(1, GPU_CMD.UPDATE_CURSOR, display, 0, 0, 0, id, 0, 0, 0);
+	pointer(0, 2);
+	pointer(2, 2);
+	pointer(0, 0);
+	assert.ok(gpu.cursor, "the pointer of the other display is still there");
+	pointer(2, 0);
+	assert.equal(gpu.cursor, null);
+	const state = JSON.parse(JSON.stringify(gpu.saveState())), again = make();
+	again.restoreState(state);
+	assert.deepEqual([again.scanoutPixels(2).width, again.scanoutPixels(2).height, again.scanoutPixels(1)], [4, 2, null]);
+	assert.deepEqual([...again.scanoutPixels(2).pixels], [...gpu.scanoutPixels(2).pixels]);
+	send(0, GPU_CMD.RESOURCE_UNREF, 1, 0);
+	assert.equal(gpu.scanoutPixels(2), null);
+	assert.deepEqual(shown, [0, 2, 0, 2]);
+});

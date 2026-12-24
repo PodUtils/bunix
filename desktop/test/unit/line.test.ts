@@ -142,7 +142,7 @@ test("a new connection of a machine that was not away gets no old keys", async (
 });
 
 test("the pointer keeps its order, and only the end of a way waits", () => {
-	const got: Input[] = [], l = new Line((m) => got.push(m)), at = (x: number): Input => ({ t: "move", display: 0, x, y: 0 });
+	const got: Input[] = [], l = new Line((m) => got.push(m)), at = (x: number): Input => ({ t: "move", display: 0, x, y: 0, pixel: { x: 0, y: 0 } });
 	pasteKeys(l);
 	const done = l.pasteEvent()!;
 	l.send(at(0.1));
@@ -294,7 +294,7 @@ function asked() {
 	};
 	return { l, sent, checks, out, answer };
 }
-const button = (down: boolean): Input => ({ t: "button", code: 272, down }), move = (x: number): Input => ({ t: "move", display: 0, x, y: 0.5 });
+const button = (down: boolean): Input => ({ t: "button", code: 272, down }), move = (x: number): Input => ({ t: "move", display: 0, x, y: 0.5, pixel: { x: x * 100, y: 50 } });
 
 for (const replace of [false, true]) test(`a program must take a touch before the next letter, new worker: ${replace}`, async () => {
 	const { l, sent, checks, answer } = asked();
@@ -323,7 +323,7 @@ test("a letter waits for a program that hangs, until the user presses a button o
 	assert.deepEqual([sent, out], [["move", "button272+"], []], "no time alone lets a letter go");
 	l.send(move(0.8));
 	l.send(button(true));
-	assert.deepEqual(out, [{ x: 0.8, y: 0.5 }], "the guest looks which window that is");
+	assert.deepEqual(out, [{ x: 80, y: 50 }], "the guest looks which window that is");
 	await answer();
 	assert.deepEqual(sent, ["move", "button272+", "button272-"]);
 	// It hangs still: the way out is the same press, and the wait is short.
@@ -349,7 +349,7 @@ test("a click elsewhere waits for nobody when no letter stands before it", async
 	l.send(move(0.8));
 	assert.deepEqual(out, []);
 	l.send(button(true));
-	assert.deepEqual(out, [{ x: 0.8, y: 0.5 }]);
+	assert.deepEqual(out, [{ x: 80, y: 50 }]);
 	await answer();
 	assert.deepEqual(sent, ["button272+", "button272-", "move", "button272+"]);
 	l.clear(false);

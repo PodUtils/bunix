@@ -11,8 +11,29 @@ import { desktopHooks } from "../src/hooks.ts";
 
 const MACHINE = "lab", NAME = "root";
 
+/** Times on the way of a key: when the worker gave it to the guest, and each flush of a display. */
+const trace: [at: number, what: string][] = [], now = () => performance.timeOrigin + performance.now();
+
 serveVm({
 	...desktopHooks,
+	started(vm) {
+		desktopHooks.started(vm);
+		const { gpu, evdev } = vm.kernel.kernel, flush = gpu?.onFlush, key = evdev.key.bind(evdev);
+		if (gpu) gpu.onFlush = (r, n) => {
+			if (trace.length < 5000) trace.push([now(), `flush ${n} ${r.x},${r.y} ${r.width}x${r.height}`]);
+			flush?.(r, n);
+		};
+		const scroll = evdev.tabletScroll.bind(evdev);
+		evdev.tabletScroll = (up, right) => {
+			const taken = scroll(up, right);
+			if (trace.length < 5000) trace.push([now(), `scroll ${up} ${right}${taken ? "" : " dropped"}`]);
+			return taken;
+		};
+		evdev.key = (code, down) => {
+			if (trace.length < 5000) trace.push([now(), `key ${code} ${down ? "down" : "up"}`]);
+			return key(code, down);
+		};
+	},
 	options(cfg) {
 		const { profile, record } = cfg.extra as { profile?: boolean; record?: boolean };
 		// To record the code for a pack (web/aot), only the interpreter runs.
@@ -24,6 +45,7 @@ serveVm({
 		return new SegDevice(disk);
 	},
 	call: async (vm, op, arg) => {
+		if (op === "keytrace") return trace.splice(0);
 		if (op === "profile") return vm.kernel.profile();
 		if (op === "packs") return JSON.stringify((vm.kernel.stats() as { packs?: unknown }).packs ?? null);
 		if (op !== "idle") return desktopHooks.call(vm, op, arg);

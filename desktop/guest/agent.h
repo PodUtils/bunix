@@ -61,6 +61,19 @@ void fingers_read(void);
 void fingers_order(const uint8_t *d, size_t n);
 void fingers_tell(void);
 
+/* windows.c: programs with a browser window of their own. Returns whether X has displays for them. */
+int windows_start(void);
+int windows_fd(void);
+void windows_read(void);
+/* Events that came while it waited for an answer of X. */
+void windows_events(void);
+void windows_order(const uint8_t *d, size_t n);
+/* The menu of the desktop asks for a browser window for this window, 0: the active one. */
+int windows_wish(uint32_t id);
+int windows_menu(void);
+/* apps.c: the programs that can be started. Returns whether the order was for it. */
+int apps_order(char *s);
+
 /* Whether a program must have taken the input too: the one that got the click, or the active one. */
 enum client { NO_CLIENT, AFTER_CLICK, AFTER_PASTE };
 

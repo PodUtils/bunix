@@ -5,8 +5,8 @@ files and sound. And the features that an image needs for it.
 
 | Directory | What |
 | --- | --- |
-| `src/` | The page side (`part.ts`, `view.ts`, `panel.ts`, `agent.ts`) and the side in the kernel's worker (`hooks.ts`, `worker.ts`). `protocol.ts` has the messages between the two |
-| `guest/` | The agent in the guest, one static C program without a library: clipboard, files, size, keyboard layout |
+| `src/` | The page side (`part.ts`, `view.ts`, `pane.ts`, `panel.ts`, `agent.ts`) and the side in the kernel's worker (`hooks.ts`, `worker.ts`). `protocol.ts` has the messages between the two |
+| `guest/` | The agent in the guest, one static C program without a library: clipboard, files, size, keyboard layout, and the windows of programs with their displays |
 | `feature/` | The features for the setup: packages, files, and the hook that makes the caches |
 | `lab/` | A test page: one machine and its desktop, nothing else |
 | `test/` | The tests, and `desk.ts`, which drives the page as a person does |
@@ -88,6 +88,14 @@ For functional tests on Linux without a systemd user manager, set
 `DESK_NO_SCOPE=1` and set `NODE_PATH_DIR` to the directory that contains
 `playwright-core`. The browser still uses a profile on disk and supports
 a forced stop. Memory measurements and memory limits need a systemd scope.
+
+## Programs in browser windows of their own
+
+The guest has nine displays: the desktop, and one for each program that has a browser window of its own. X uses seven of them. They are off until
+the page needs them. A `Pane` is one display in one element of a page. `DesktopView` has the agent and the one line of input for all panes, and
+speaks with them in plain messages (`pane-messages.ts`), because a pane can be in another process of the browser. `mount.ts` is the module for such
+a window. The rest is in `../app/src/windows/README.md`. `node desktop/test/displays.ts [CASE...]` tries it in the lab, and
+`node ../app/test/windows.ts` on the page.
 
 ## Rules
 

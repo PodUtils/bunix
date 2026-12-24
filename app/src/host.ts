@@ -4,6 +4,7 @@
 // others, and the controller is the same.
 
 import { documentView, type View } from "../../mem/src/machine.ts";
+import { ProgramVisibility } from "./windows/visibility.ts";
 
 export interface Host {
 	view: View;
@@ -14,7 +15,8 @@ export interface Host {
 }
 
 export const pageHost = (): Host => ({
-	view: documentView(),
+	// A program in a browser window of its own is as good as this page: Linux does not go to sleep behind it.
+	view: new ProgramVisibility(documentView()),
 	makeWorker: (url, name) => new Worker(url, { type: "module", name }),
 	now: () => Date.now(),
 	every(ms, fn) {

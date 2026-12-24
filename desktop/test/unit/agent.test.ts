@@ -2,7 +2,8 @@
 // The page's side of the agent against a guest that this file plays.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Agent, AGENT_VERSION, cleanName, MAX_FRAME, type Offered } from "../../src/agent.ts";
+import { Agent, AGENT_VERSION, MAX_FRAME, type Offered } from "../../src/agent.ts";
+import { cleanName } from "../../src/save.ts";
 
 const enc = new TextEncoder(), dec = new TextDecoder();
 const frame = (type: string, id: number, d: Uint8Array | string = "") => {

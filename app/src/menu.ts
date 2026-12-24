@@ -13,9 +13,10 @@ import { part, type Release } from "./release.ts";
 import { exportSetup } from "./setup/export.ts";
 import { getNote, setNote } from "./store.ts";
 import { ask, dialog, dropNotice, el, notice, show } from "./ui.ts";
+import { chooseProgram } from "./windows/chooser.ts";
 import { noRelayText, say, size, words } from "./words.ts";
 
-export type Do = "save" | "open" | "relay" | "memory" | "restart" | "install" | "erase" | "off" | "home" | "programs" | "recipe";
+export type Do = "save" | "open" | "relay" | "memory" | "restart" | "install" | "erase" | "off" | "home" | "programs" | "recipe" | "windows";
 
 interface InstallPrompt extends Event {
 	prompt(): Promise<{ outcome: string }>;
@@ -67,6 +68,8 @@ export class Menu {
 		programs.hidden = !this.app.programs.can;
 		el("recipe-choice").hidden = session?.state !== "running";
 		el("recipe-manual").hidden = Object.hasOwn(p.agent.limits, "manual");
+		// Only a system with a desktop has programs with windows.
+		el("m-windows").parentElement!.hidden = !session?.system.desktop;
 		dialog("d-more").showModal();
 	}
 
@@ -85,6 +88,10 @@ export class Menu {
 	off(text: string): void {
 		el("off-text").textContent = text;
 		show("off");
+	}
+
+	_windows(): Promise<void> {
+		return chooseProgram(this.app);
 	}
 
 	async _off(): Promise<void> {

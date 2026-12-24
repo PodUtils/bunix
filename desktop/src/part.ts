@@ -8,6 +8,8 @@ import type { DesktopHost, DesktopPart } from "../../app/src/desktop.ts";
 import type { Machine } from "../../mem/src/machine.ts";
 import { guessLayout } from "./keys.ts";
 import { Panel } from "./panel.ts";
+import { Programs } from "./programs.ts";
+import { Surfaces } from "./surfaces.ts";
 import { DesktopView } from "./view.ts";
 import { words } from "./words.ts";
 
@@ -24,6 +26,8 @@ const GONE_MS = 5000;
 class Shown {
 	readonly view: DesktopView;
 	readonly panel: Panel;
+	readonly surfaces: Surfaces;
+	#programs: Programs;
 	#host: DesktopHost;
 	#m: Machine;
 	#off = new AbortController();
@@ -43,6 +47,9 @@ class Shown {
 		host.box.replaceChildren(box);
 		this.view = new DesktopView(screen, { frame: box });
 		this.panel = new Panel(box, this.view);
+		this.#programs = new Programs(this.view);
+		this.surfaces = new Surfaces(this.#programs);
+		this.panel.elsewhere = (n) => this.surfaces.note(n);
 		let inputWaiting = false;
 		const wake = () => {
 			if (host.session.state === "asleep" || host.session.state === "saving") void host.session.wake();
@@ -177,12 +184,19 @@ class Shown {
 
 	/** After the start: the X server ended, by a fault or by the menu of the desktop, or it is back. */
 	#screen(there: boolean): void {
-		clearTimeout(this.#gone);
-		if (!this.#up) return;
-		if (there) return this.panel.ready();
-		this.#gone = setTimeout(() => {
+		if (there || !this.#up) {
+			clearTimeout(this.#gone);
+			this.#gone = undefined;
+			return this.#up ? this.panel.ready() : undefined;
+		}
+		// A machine that is saved again and again says each time that there is no picture.
+		this.#gone ??= setTimeout(() => {
+			this.#gone = undefined;
 			// While the machine is away the picture says nothing.
-			if (this.#m.state === "running" && !this.view.screen) this.panel.problem(words.ended, () => this.#again());
+			if (this.view.screen) return;
+			if (this.#m.state !== "running") return this.#screen(false);
+			this.#programs.ended();
+			this.panel.problem(words.ended, () => this.#again());
 		}, GONE_MS);
 	}
 
@@ -201,6 +215,8 @@ class Shown {
 		if (this.#off.signal.aborted) return;
 		clearTimeout(this.#gone);
 		this.#off.abort(new Error("the desktop was closed"));
+		this.surfaces.close();
+		this.#programs.end();
 		this.panel.close();
 		this.view.close();
 		this.#host.box.replaceChildren();
@@ -221,6 +237,10 @@ async function quiet(view: DesktopView, ms: number, signal: AbortSignal): Promis
 
 class Part implements DesktopPart {
 	#shown: Shown | null = null;
+
+	get programs(): Surfaces | null {
+		return this.#shown?.surfaces ?? null;
+	}
 
 	async start(host: DesktopHost): Promise<void> {
 		this.stop();

@@ -5,13 +5,15 @@
 //   ?image=URL&sha=HEX   the image (sha: its identity, for snapshots)
 //   &mem=MiB &cpus=N &paint=auto|webgl2|2d &cmd=KERNEL ARGUMENTS &packs=URL,URL
 //   &relay=ws://... &relays=FILE   the ways out (web/app, config.json)
-//   &wl                  windows as elements of the page
 //   &record              count the guest's code for a pack (lab.machine.ask("packs"))
 //   &profile             sample the guest's code (lab.machine.ask("profile"))
 
 import { Machine, type MachineOptions } from "../../mem/src/machine.ts";
+import type { FromPane } from "../src/pane-messages.ts";
+import { Programs, type Shown } from "../src/programs.ts";
 import type { Rect } from "../src/protocol.ts";
 import { DesktopView } from "../src/view.ts";
+import type { ToViewer } from "./viewer.ts";
 
 const q = new URLSearchParams(location.search), dec = new TextDecoder();
 const num = (k: string, d: number) => Number(q.get(k) ?? d);
@@ -20,6 +22,8 @@ const t0 = performance.now();
 export class Lab {
 	machine: Machine | null = null;
 	view = new DesktopView(document.getElementById("desk")!, { painter: (q.get("paint") ?? "auto") as "auto", onDraw: (r, at) => this.drawn(r, at) });
+	programs = new Programs(this.view);
+	shown = new Map<number, Shown>();
 	console = "";
 	log: string[] = [];
 	failed: string | null = null;
@@ -85,6 +89,22 @@ export class Lab {
 		this.view.connect(c.port1);
 	}
 
+	/** Give a window of a program a browser window of its own. Call it in a click, or with popups allowed. */
+	open(id: number, width: number, height: number): void {
+		const n = [1, 2, 3, 4, 5, 6, 7, 8].find((d) => !this.shown.has(d))!, win = window.open(`viewer.html?window=${id}&display=${n}&${q}`, "_blank", `popup,width=${width},height=${height}`);
+		addEventListener("message", ({ data, ports: [port], source }) => {
+			if (data?.t !== "viewer" || source !== win || !port) return;
+			const post = (m: ToViewer, t: Transferable[] = []) => port.postMessage(m, t);
+			const s = this.programs.show(id, { take: (m) => post({ t: "pane", m }), pictures: (p) => post({ t: "pictures", port: p }, [p]), placed: () => {}, gone: (why) => post({ t: "gone", why }) }, n);
+			if (!s) return post({ t: "gone", why: "no display" });
+			this.shown.set(n, s);
+			port.onmessage = ({ data }) => s.out(data as FromPane);
+			const title = () => post({ t: "title", title: this.programs.find(id)?.title ?? "" });
+			title();
+			this.programs.addEventListener("change", title);
+		});
+	}
+
 	/** Run a shell command as root, or as the user of the desktop. */
 	async sh(cmd: string, user = "root"): Promise<string> {
 		const r = await this.machine!.exec({ file: "/bin/sh", args: ["-c", cmd], user });
@@ -126,6 +146,5 @@ export class Lab {
 const touches = (a: Rect, b: Rect) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 
 const lab = new Lab();
-if (q.has("wl")) void import("./wl.ts").then((m) => m.start(lab));
 (window as unknown as { lab: Lab }).lab = lab;
 lab.start().catch((e: Error) => (lab.failed = `${e.name}: ${e.message}`));

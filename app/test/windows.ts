@@ -11,7 +11,7 @@
 
 import { main } from "./case.ts";
 import { sleep, Tab } from "./site.ts";
-import { EDITOR, begin, calm, choose, chooser, edit, names, noWindow, picture, ready, running, saves, says, seen, shared, shot, startMenu, until, windows, windowsShot, type Win } from "./window-kit.ts";
+import { EDITOR, begin, calm, choose, chooser, edit, exitWithEdit, names, noWindow, picture, ready, running, saves, says, seen, shared, shot, startMenu, until, windows, windowsShot, type Win } from "./window-kit.ts";
 
 const cases: Parameters<typeof main>[0] = {
 	/** A window of the desktop goes into a browser window: size, title, icon, typing, the clipboard, and its end from the side of Linux. */
@@ -423,6 +423,8 @@ const cases: Parameters<typeof main>[0] = {
 		x.eq([await shared(apart), id.length], [false, 32], "no shared memory");
 		x.note(`against the desktop: window ${(100 * (b / a - 1)).toFixed(0)}%, in another process ${(100 * (c / a - 1)).toFixed(0)}%`);
 	} },
+	"exit-window": { run: (x) => exitWithEdit(x, true) },
+	"exit-desktop": { run: (x) => exitWithEdit(x, false) },
 	/** Kill the browser with a program in a window. The next visit has it on the desktop, with its text. */
 	kill: { async run(x) {
 		let t = await begin(x);

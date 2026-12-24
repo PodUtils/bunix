@@ -137,3 +137,45 @@ export async function windowsShot(name: string): Promise<void> {
 		// A session without a screen.
 	}
 }
+
+/** A normal browser exit must keep both the saved file and the newer editor buffer. */
+export async function exitWithEdit(x: Bench, popup: boolean): Promise<void> {
+	let t = await begin(x);
+	const file = "/home/user/exit-edit.txt", saved = "saved before exit", added = " and still editing";
+	await t.must(`touch ${file}`, "user");
+	await t.p.click("#m-desktop");
+	await until("the desktop", () => t.p.evaluate("!!bunix.desktop.running?.programs.ready"), 180_000);
+	await edit(t, file);
+	let editor = t.p as Win;
+	if (popup) {
+		await chooser(t);
+		editor = await choose(t, (await names(t)).find((n) => n.includes("exit-edit.txt"))!);
+	}
+	await editor.keyboard.type(saved);
+	await saves(t, editor, x, file, saved);
+	await editor.keyboard.type(added);
+	await editor.keyboard.press("Control+a");
+	await editor.keyboard.press("Control+c");
+	await until("the guest copied the last edit", async () => await editor.evaluate("navigator.clipboard.readText()") === saved + added);
+	const pid = await running(t, EDITOR);
+	x.ok(pid, "the editor runs before exit");
+	await x.b.ctx.close();
+	await x.b.gone();
+	x.eq(x.b.processes().length, 0, "the browser exited normally");
+	await x.browser();
+	t = await x.tab();
+	x.eq((await t.waitRunning()).how, "resumed", "the same guest resumed");
+	x.eq(await t.must(`cat ${file}`), saved, "the saved file");
+	x.eq(await running(t, EDITOR), pid, "the same editor");
+	if (popup) {
+		await chooser(t);
+		const title = (await names(t)).find((n) => n.includes("exit-edit.txt"));
+		x.ok(title, "the editor still has the document");
+		editor = await choose(t, title!);
+	} else {
+		await t.p.click("#m-desktop");
+		await until("the desktop after restart", () => t.p.evaluate("!!bunix.desktop.running?.programs.ready"), 180_000);
+		editor = t.p as Win;
+	}
+	await saves(t, editor, x, file, saved + added);
+}

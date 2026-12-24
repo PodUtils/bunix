@@ -14,6 +14,24 @@ In the reload case the disk had generation 188520213. The saved RAM required
 128402563. The test stopped at the resume assertion before reading tmpfs.
 The two trials used different revisions and save steps. R7 remains open.
 
+## Retained disk points
+
+Commit 7b8b8ec1 checks the other retained RAM heads after a disk point
+refusal. Commit 235dba6d records the generations in the previous RAM
+head and the new seal before the interruption. It checks both the synced
+file and tmpfs on the next visit, including when the kernel cold-starts.
+
+| Machine | Command | Result |
+| --- | --- | --- |
+| Hosted Linux | `OUT="$PWD/.own/tmp/mem" node --test mem/test/disk-points.test.ts mem/test/pair-cuts.test.ts` | 13 passed. The two-disk model checked 30 reopens. Three power cuts exposed premature publication. All three recovered the older complete pair. |
+| Hosted Linux, 7b8b8ec1 | `bash /kit/test.sh types mem app` | 198 memory tests passed. The full gate exited 0. |
+| Hosted Linux, test fixture in 235dba6d | `node mem/test/return-close.ts reload sealed` | Previous generations [0, 94995838]. Sealed generations [0, 164207746]. The result was booted, snapshot-old, file true, ram false, dialogs 0. Exit 1. |
+
+The production disk has no durable point to open after this write.
+The hosted run used the joined page and set5, without storage or CPU
+throttling. The 200 interrupted saves, the slow profile, and 40 Edge
+closes remain open. Retained disk space and runtime costs are unmeasured.
+
 ## Recovery under traffic
 
 `mem/ANSWER-1.md` records the historical reproductions. Continuous TCP traffic could prevent a scheduled checkpoint on both b492b89 and 6657dea. It could also cancel release after a successful freeze. The integrated repair passed the TCP test, including five compactions, input during release, and suspend followed by resume in a second tab. The integrated stress test passed all nine rounds.

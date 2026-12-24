@@ -265,13 +265,14 @@ export function guestNet(transport: Transport, options: GuestNetOptions = {}): G
 		if (link.state === "up" && state === "down") options.log?.("[net] the link is up again");
 		state = link.state;
 	};
+	const datagrams = new Map<Deadline, (error?: NetError) => void>();
 	const wake = () => {
 		if (closed) return;
 		for (const stream of shared.streams) stream.wake();
+		for (const deadline of datagrams.keys()) deadline.check();
 		transport.wake?.();
 	};
 	const stopWatch = watchWake(wake);
-	const datagrams = new Set<() => void>();
 
 	return {
 		names, wake,
@@ -301,34 +302,41 @@ export function guestNet(transport: Transport, options: GuestNetOptions = {}): G
 			} catch (error) {
 				return refuse(error as Error);
 			}
-			const cut = () => {
-				if (done) return;
+			const idle: Deadline = new Deadline(DRAIN_MS, () => cut(new NetError("ETIMEDOUT", "the UDP flow was idle")));
+			const leave = () => {
+				if (done) return false;
 				done = true;
-				datagrams.delete(cut);
+				idle.clear();
+				datagrams.delete(idle);
+				return true;
+			};
+			const cut = (error?: NetError) => {
+				if (!leave()) return;
 				channel.reset();
-				ev.onClose(gone());
+				if (error) ev.onClose(error);
 			};
 			const channel = transport.open({ proto: "udp", host, port: addr.port }, 0, {
 				opened() {},
-				data: (bytes) => { if (!done) ev.onMessage(bytes); },
+				data: (bytes) => {
+					if (done) return;
+					idle.touch();
+					ev.onMessage(bytes);
+				},
 				sent() {},
 				ended() {},
-				closed: (error) => {
-					if (done) return;
-					done = true;
-					datagrams.delete(cut);
-					ev.onClose(error);
-				},
+				closed: (error) => { if (leave()) ev.onClose(error); },
 			});
-			if (!done) datagrams.add(cut);
+			if (!done) {
+				datagrams.set(idle, cut);
+				idle.touch();
+			}
 			return {
-				send: (data) => { if (!done) channel.send(data); },
-				close: () => {
+				send(data) {
 					if (done) return;
-					done = true;
-					datagrams.delete(cut);
-					channel.reset();
+					idle.touch();
+					channel.send(data);
 				},
+				close: () => cut(),
 			};
 		},
 		lookup: (name) => names.lookup(name),
@@ -346,7 +354,7 @@ export function guestNet(transport: Transport, options: GuestNetOptions = {}): G
 			closed = true;
 			stopWatch();
 			for (const stream of shared.streams) stream.cut(gone());
-			for (const cut of datagrams) cut();
+			for (const cut of datagrams.values()) cut(gone());
 			transport.close();
 		},
 	};

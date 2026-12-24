@@ -64,11 +64,26 @@ function sameFile({ response: a }: Got, b: Response): boolean {
 	// Each file behind a redirect has tags of its own.
 	if (a.url !== b.url) return false;
 	if ([a, b].some((r) => !/^(identity)?$/.test(r.headers.get("content-encoding") ?? ""))) return false;
-	if (tag?.startsWith('"') || (tag && other && tag !== other)) return other === tag;
+	if (tag && other && tag !== other) return false;
+	// An opaque tag is one quoted value. Its content excludes quotes, spaces and controls.
+	if (tag?.startsWith('"')) return other === tag && /^"[\x21\x23-\x7e\x80-\xff]*"$/.test(tag);
 	const origin = a.headers.get("date");
 	if (!origin || !date || b.headers.get("last-modified") !== date) return false;
 	const at = new Date(origin), modified = new Date(date);
-	return at.toUTCString() === origin && modified.toUTCString() === date && +at - +modified >= 60_000;
+	return at.toUTCString() === origin && modified.toUTCString() === date && at.getTime() - modified.getTime() >= 60_000;
+}
+
+/** The size of a partial response whose visible byte positions fit the guest's request. */
+function partialSize(range: string | null, response: Response): number | null {
+	const asked = /^bytes=(\d+)-(\d*)$/.exec(range ?? "");
+	const given = /^bytes (\d+)-(\d+)\/(\d+|\*)$/i.exec(response.headers.get("content-range") ?? "");
+	if (!asked || !given || !/^(identity)?$/i.test(response.headers.get("content-encoding") ?? "")) return null;
+	const first = Number(given[1]), last = Number(given[2]), size = last - first + 1;
+	if (![first, last, size].every(Number.isSafeInteger) || size <= 0 || first !== Number(asked[1])) return null;
+	if (asked[2] && last > Number(asked[2])) return null;
+	if (given[3] !== "*" && (!Number.isSafeInteger(Number(given[3])) || last >= Number(given[3]))) return null;
+	const length = response.headers.get("content-length");
+	return length === null || (/^\d+$/.test(length) && Number(length) === size) ? size : null;
 }
 
 /** A package, whose length on the wire is its own: any other file can come compressed. */
@@ -276,6 +291,12 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 		async function answer(job: Job, got: Got): Promise<Error | null> {
 			const { request } = job, { response } = got, { status } = response;
 			const length = response.headers.get("content-length");
+			const size = status === 206 ? partialSize(request.range, response) : Number(length);
+			if (size === null) {
+				void response.body?.cancel().catch(() => {});
+				got.source.rest();
+				return new NetError("ECONNRESET", "the source did not confirm the requested byte range");
+			}
 			const empty = request.method === "HEAD" || status === 204 || status === 304;
 			// A page does not see Content-Encoding of another site, and the length
 			// can be that of the compressed body. Chunks need no length.
@@ -286,15 +307,12 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 				const v = response.headers.get(h);
 				if (v) head += `${h}: ${v}\r\n`;
 			}
-			if (status === 206 && request.range && length) {
-				const from = Number(/\d+/.exec(request.range)![0]);
-				head += `Content-Range: ${response.headers.get("content-range") ?? `bytes ${from}-${from + Number(length) - 1}/*`}\r\n`;
-			}
+			if (status === 206) head += `Content-Range: ${response.headers.get("content-range")}\r\n`;
 			if (empty && length && status !== 204 && packed(request.path)) head += `Content-Length: ${length}\r\n`;
 			if (chunked) head += "Transfer-Encoding: chunked\r\n";
 			emit(text.encode(`${head}Connection: ${close ? "close" : "keep-alive"}\r\n\r\n`));
 			if (empty) return null;
-			const error = await body(job, got, chunked, length === null ? 0 : Number(length));
+			const error = await body(job, got, chunked, size);
 			if (error) return error;
 			if (chunked) emit(text.encode("0\r\n\r\n"));
 			if (close) last = true;
@@ -315,6 +333,10 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 						if (dead || part.done) break;
 						const { value } = part;
 						if (!value.length) continue;
+						if (response.status === 206 && value.length > total - done) {
+							got.source.rest();
+							return new NetError("ECONNRESET", "the body exceeds its byte range");
+						}
 						done += value.length;
 						direct.bytes += value.length;
 						options.changed?.();
@@ -322,7 +344,8 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 						emit(value);
 						if (chunked) emit(text.encode("\r\n"));
 					}
-					if (dead || !total || done === total || !got.response.ok || !packed(request.path)) return null;
+					if (dead || done === total) return null;
+					if (response.status !== 206 && (!total || !got.response.ok || !packed(request.path))) return null;
 					// It is short, or the browser decoded it. The real host gives the bytes as they are.
 					got.source.rest();
 					options.log?.(`[net] ${got.source.base}: a body of ${done} bytes, not ${total}`);
@@ -331,7 +354,7 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 					if (dead) return null;
 					// A stream can fail with no error at all, and null means that all is well.
 					const broken = error instanceof Error ? error : new NetError("ECONNRESET", "the body stopped");
-					const can = total > 0 && !request.range && packed(request.path) && tries < TRIES;
+					const can = total > done && !request.range && packed(request.path) && tries < TRIES;
 					options.log?.(`[net] ${got.source.base}: a body stopped at ${done} bytes${can ? ", goes on" : ""}`);
 					if (!can) return broken;
 					const next = await again(job, got, done, total);
@@ -352,7 +375,7 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 					// The last address behind a redirect: a new redirect could lead to another file.
 					const r = await doFetch(first.response.url || first.source.base + job.request.path, { signal: job.abort.signal, credentials: "omit", headers: { range: `bytes=${from}-` } });
 					const at = r.headers.get("content-range");
-					if (r.status === 206 && Number(r.headers.get("content-length")) === total - from && (!at || at === `bytes ${from}-${total - 1}/${total}`) && sameFile(first, r)) return r;
+					if (r.status === 206 && at === `bytes ${from}-${total - 1}/${total}` && Number(r.headers.get("content-length")) === total - from && sameFile(first, r)) return r;
 					void r.body?.cancel().catch(() => {});
 					return null;
 				} catch { /* The network is still away. */ }

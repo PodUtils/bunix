@@ -102,7 +102,7 @@ class Stream implements Channel {
 	#endPending = false;
 	/** The target spoke after the last byte of the guest. */
 	#answers = false;
-	/** A byte of the guest went to a relay, so the target can have it. */
+	/** A payload or END went to a relay, so the target may already have acted. */
 	#handed = false;
 	readonly #linger = new Deadline(LINGER_MS, () => {
 		// With no credit, more of the answer can still be waiting.
@@ -306,6 +306,8 @@ class Stream implements Channel {
 		if (this.over || this.#endSent) return;
 		if (this.#takesEnd) {
 			this.#endSent = this.#endPending = true;
+			// EOF alone can complete a request. Delivery is uncertain as soon as the write starts.
+			this.#handed = true;
 			const writer = this.#writer!;
 			// It goes behind each byte that the writer still has.
 			return void writer.write(END).then(() => {

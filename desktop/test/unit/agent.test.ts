@@ -67,7 +67,7 @@ test("nothing is sent before the greeting, and the size and the layout follow it
 	g.agent.layout("de");
 	assert.equal(g.got.length, 0);
 	g.say(frame("h", 0, `${AGENT_VERSION} clipboard files size layout`));
-	assert.deepEqual(g.got.map((x) => x.type + x.text), ["H1", "S1280 720 96", "Kde "]);
+	assert.deepEqual(g.got.map((x) => x.type + x.text), [`H${AGENT_VERSION}`, "S1280 720 96", "Kde "]);
 	const old = greeted("clipboard");
 	old.agent.size(1, 2, 3);
 	assert.deepEqual(old.of("S"), [], "a guest without this ability is not asked");
@@ -82,7 +82,7 @@ test("another version is refused, and nothing more is read", () => {
 	g.say(both, frame("h", 0, `${AGENT_VERSION} clipboard`), c);
 	assert.equal(g.got.length, 0);
 	assert.equal(g.agent.up, false);
-	assert.match(g.dropped[0]!, /version 2/);
+	assert.ok(g.dropped[0]!.includes(`version ${AGENT_VERSION + 1}`));
 	assert.deepEqual(g.copied, []);
 });
 
@@ -212,6 +212,21 @@ test("one copy soon after the keys for it goes into the clipboard by itself, and
 	assert.deepEqual(g.copied, ["second", "late"]);
 });
 
+test("duplicate answers to copies already requested cannot write the same PC text a second time", async () => {
+	const g = greeted("clipboard");
+	g.agent.userCopies();
+	g.agent.userCopies();
+	g.say(frame("c", 0, "editor"));
+	await turn();
+	g.say(frame("c", 0, "editor"));
+	await turn();
+	assert.deepEqual(g.copied, ["editor"]);
+	g.agent.userCopies();
+	g.say(frame("c", 0, "editor"));
+	await turn();
+	assert.deepEqual(g.copied, ["editor", "editor"], "a new request can copy the same text again");
+});
+
 test("the volume from the guest is a whole number from 0 to 100", () => {
 	const set: number[] = [], agent = new Agent({ write() {}, onVolume: (v) => set.push(v) });
 	agent.receive(frame("h", 0, `${AGENT_VERSION} files`));
@@ -226,6 +241,18 @@ test("a paste right after a return waits for the agent", async () => {
 	assert.equal(await up, true);
 	g.agent.reset();
 	assert.deepEqual([g.agent.up, g.agent.known], [false, true]);
+});
+
+test("a new PC paste retires pending copies of the previous guest selection", async () => {
+	const g = greeted("clipboard");
+	g.agent.userCopies();
+	g.agent.userCopies();
+	g.say(frame("c", 0, "editor"));
+	const taken = g.agent.setClipboard("new PC text");
+	g.say(frame("k", g.of("C")[0]!.id), frame("c", 0, "editor"));
+	assert.equal(await taken, true);
+	assert.deepEqual(g.copied, ["editor"], "the late copy must not overwrite the new PC clipboard");
+	assert.deepEqual(g.asked, [6], "the late text can still be accepted explicitly");
 });
 
 test("the page knows whether the guest still has the text of the PC", async () => {
@@ -277,4 +304,36 @@ test("many small parts of a file do not become many objects", async () => {
 	} finally {
 		globalThis.Blob = Real;
 	}
+});
+
+test("a device is asked for once, used when X reads it, and made again by an agent that started again", () => {
+	const g = greeted("sync hid"), hello = frame("h", 0, `${AGENT_VERSION} sync hid`), wanted = () => g.of("I").map((f) => [...f.text].map((c) => c.charCodeAt(0)));
+	assert.equal(g.agent.takes("touch"), false);
+	assert.equal(g.agent.takes("touch"), false);
+	assert.deepEqual(wanted(), [[100, 1]]);
+	g.say(frame("i", 0, Uint8Array.of(1)));
+	assert.equal(g.agent.takes("touch"), true);
+	assert.equal(g.agent.takes("pen"), false);
+	// A return of the machine: the agent went on, and tells it again.
+	g.agent.reset();
+	g.say(hello, frame("i", 0, Uint8Array.of(1)));
+	assert.equal(g.agent.takes("touch"), true);
+	// A new agent has none.
+	g.agent.reset();
+	assert.equal(g.agent.takes("touch"), false, "without an agent there is no device");
+	g.say(hello);
+	assert.equal(g.agent.takes("touch"), false);
+	assert.deepEqual(wanted().at(-1), [100, 3]);
+});
+
+test("a copy that began in time is one of the user, however long its text takes", async () => {
+	const g = greeted("clipboard");
+	g.agent.userCopies();
+	g.agent.userCopies();
+	g.say(frame("n", 0));
+	await new Promise((r) => setTimeout(r, 80));
+	// The second one never began: its time is over. And who began without the user stays a question.
+	g.say(frame("c", 0, "long"), frame("n", 0), frame("c", 0, "a program"));
+	await turn();
+	assert.deepEqual([g.copied, g.asked], [["long"], [9]]);
 });

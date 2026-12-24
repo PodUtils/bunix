@@ -48,6 +48,8 @@ export type Note =
 	/** Bytes of the golden machine, or of the image, that arrived. */
 	| { t: "golden"; done: number; all: number }
 	| { t: "image"; bytes: number }
+	/** Bytes of a layer that was not whole. */
+	| { t: "layer"; digest: Digest; done: number; all: number }
 	/** Bytes of a file that a save has written, and all bytes. */
 	| { t: "saving"; done: number; all: number }
 	/** The disk is open. */
@@ -172,6 +174,7 @@ export function machineHooks(onForce: () => void = () => {}): VmHooks & { call: 
 			if (op !== "save-to" || !data) throw new CodedError("protocol", `unknown call ${op}`);
 			await saveTo(arg as SaveOrder, data.disk, vm.images, (done, all) => tell({ t: "saving", done, all }));
 		},
+		layer: (digest, done, all) => tell({ t: "layer", digest, done, all }),
 		imageSource(cfg, which = 0) {
 			const x = cfg.extra as Extra, file = new PartsFile(which ? attached(x)[which - 1]! : x.image, x.places);
 			file.onBytes = arrived;

@@ -207,17 +207,17 @@ export class Session extends EventTarget {
 		if (run !== this.#run) return;
 		this.#emit("step", "disk");
 		let mine: Machine | null = null;
-		[this.#opening, this.without] = [true, []];
+		this.#opening = true;
 		try {
-			const same = () => { if (run !== this.#run || mine !== this.machine) throw new CodedError("state", "the machine was closed during its start"); };
-			const m = await openMachine({ o, record: this.record, release, memoryMiB: this.memoryMiB, fresh: this.#fresh, net: this.#net, module, codec }, (x) => {
+			const { m, without } = await openMachine({ o, record: this.record, release, memoryMiB: this.memoryMiB, fresh: this.#fresh, net: this.#net, module, codec }, (x) => {
+				if (run !== this.#run) throw new CodedError("state", "the session ended during its start");
 				this.#listen(mine = this.machine = x);
 				if (o.background !== false) this.#rest = restOf(o.host, x, () => this.machine === x, (l) => this.#emit("log", l));
-			}, (lost) => (same(), this.without = lost), (l) => this.#emit("log", l));
-			same();
+			}, (l) => this.#emit("log", l));
+			if (mine !== this.machine) throw new CodedError("state", "the machine was closed during its start");
 			void (now ?? packs()).then((all) => { if (this.machine === m && all.length) m.addPacks(all); });
-			const { how, why } = m.report!;
-			[this.how, this.why] = [how, why ?? null];
+			const { how, why = null } = m.report!;
+			Object.assign(this, { how, why, without });
 			this.#saver.started();
 			this.#fresh = false;
 			if (how === "booted") this.#emit("step", "boot");
@@ -294,6 +294,7 @@ export class Session extends EventTarget {
 	#note(n: Note): void {
 		if (n.t === "disk" && this.#opening) this.#emit("step", n.golden ? "memory" : "boot");
 		else if (n.t === "golden") this.#emit("progress", { done: n.done, all: n.all });
+		else if (n.t === "layer") this.#emit("layer", n);
 		else if (n.t === "image" && this.#opening) this.#emit("progress", { done: n.bytes, all: 0 });
 		else if (n.t === "saving") this.#emit("saving", { done: n.done, all: n.all });
 		else if (n.t === "no-golden") this.#emit("log", `the ready machine of the site is not used: ${n.why.code}: ${n.why.detail}`);

@@ -146,7 +146,8 @@ static int serve(void)
 			if (c >= 0 && who.svm_cid != VMADDR_CID_HOST) close(c);
 			else if (c >= 0) {
 				char hi[80];
-				snprintf(hi, sizeof hi, "%s clipboard files settings sync%s%s", VERSION, helper_path ? " size layout" : "", clip_holds() ? " holds" : "");
+				/* "small": Firefox runs without a process for each web site (web-desktop start). */
+				snprintf(hi, sizeof hi, "%s clipboard files settings sync%s%s%s", VERSION, helper_path ? " size layout" : "", clip_holds() ? " holds" : "", getenv("MOZ_FORCE_DISABLE_FISSION") ? " small" : "");
 				page_set(c);
 				frame('h', 0, hi, strlen(hi));
 				volume_send();

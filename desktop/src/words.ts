@@ -26,6 +26,7 @@ export const words = {
 	sound: "Click here to hear the sound of Linux.",
 	screen: "Desktop of Linux. Ctrl+Alt+End opens its settings on the page.",
 	settings: "Settings of the desktop",
+	small: "Linux has less than 1 GB of memory here. To save memory, Firefox does not run each web site in a process of its own. That gives less protection between web sites. With 1 GB or more it does.",
 	settingsKeys: "Ctrl+Alt+End opens this window. F11 is full screen, where Linux gets more keys of the keyboard.",
 	noFull: "The browser did not allow full screen.",
 	keyboard: "Keyboard",

@@ -67,6 +67,7 @@ export class Panel {
 	#problem: HTMLElement | null = null;
 	#dialog = make("dialog", {});
 	#keyboard = make("select", {});
+	#small = make("p", { textContent: words.small, hidden: true });
 	#guess: Layout | null = null;
 	#kept = kept();
 
@@ -87,7 +88,10 @@ export class Panel {
 		view.speaker.onChange = (s) => {
 			if (s === "waiting") this.note(words.sound);
 		};
-		view.addEventListener("settings", () => this.#dialog.open || this.#dialog.showModal());
+		view.addEventListener("settings", () => {
+			this.#small.hidden = !view.agent.can.has("small");
+			if (!this.#dialog.open) this.#dialog.showModal();
+		});
 		this.#dialog.addEventListener("close", () => view.box.focus());
 		view.addEventListener("file", (e) => {
 			const f = (e as CustomEvent<Offered>).detail;
@@ -213,6 +217,7 @@ export class Panel {
 			make("label", {}, words.keyboard, this.#keyboard),
 			make("label", {}, words.size, size),
 			make("label", { className: "row" }, mute, words.mute),
+			this.#small,
 			make("p", { textContent: words.settingsKeys }),
 			make("button", { textContent: words.full, onclick: () => {
 				done();

@@ -45,6 +45,19 @@ test("a guest gets time to answer after a network wait entirely between proof sa
 	assert.equal(stopped, 1);
 });
 
+test("a trial gets time after a recovered read in a replacement worker", async () => {
+	let tick = () => {};
+	const host = { every(_ms: number, fn: () => void) { tick = fn; return () => {}; } } as unknown as Host;
+	const image = { stuckMs: 0, lastMiss: 240_000 }, machine = { stats: { image } } as unknown as Machine;
+	const answer = Promise.withResolvers<string>(), proof = proofOf(host, machine, answer.promise);
+	for (let i = 0; i < 4; i++) tick();
+	// A compacted guest has a new worker clock. Its first network wait already ended.
+	image.lastMiss = 750;
+	tick();
+	answer.resolve("ready");
+	assert.equal(await proof, "ready");
+});
+
 test("the page says that Linux starts without internet only when each part is here, and gets what is missing", async () => {
 	const { release: r, files } = await release(), s = r.systems.test!, bad = new Set([`c/${s.runtime}/codec.wasm`, `c/${s.packs[0]}/a.wasm`]), good = site(files), log: string[] = [], pauses: number[] = [];
 	const content = new Content({ page: new URL("http://site/"), pauses: [], caches: new MemCaches(), root: asRoot(new MemDir()), fetch: async (u, i) => (bad.has(new URL(String(u)).pathname.slice(1)) ? new Response("", { status: 500 }) : good(u, i)) });

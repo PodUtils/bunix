@@ -251,6 +251,23 @@ gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk
 print(*sorted({d.get_source().value_nick for d in Gdk.Display.get_default().get_default_seat().get_slaves(Gdk.SeatCapabilities.ALL_POINTING)}))'`)).trim(), "mouse");
 	});
+	// The editor asks for the text of the middle button in each click. The agent must hear it, or a letter can overtake the click (guest/clip.c).
+	await check("empty-selection", async () => {
+		const ask = `python3 -c '
+import gi
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gdk, Gtk
+print(repr(Gtk.Clipboard.get(Gdk.SELECTION_PRIMARY).wait_for_text()))'`;
+		await d.sh("pkill l3afpad; true");
+		await sleep(500);
+		assert.equal((await user(ask)).trim(), "''", "the agent has the empty selection");
+		await freshEditor();
+		await d.page.keyboard.type("middle");
+		await d.page.keyboard.press("Shift+Home");
+		await d.until("the selection of the editor", async () => (await user(ask)).trim() === "'middle'", 20_000);
+		await d.sh("pkill l3afpad; true");
+		await d.until("the empty selection after its end", async () => (await user(ask)).trim() === "''", 20_000);
+	});
 	// A GTK program tells what it gets from a finger, a pen and the wheel.
 	await check("touch-pen-wheel", async () => {
 		await d.sh("pkill l3afpad; true"); // The window must be at the top left.

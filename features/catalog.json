@@ -8,6 +8,9 @@
 		"shell": "Terminal",
 		"linux": "Your Linux"
 	},
+	"ways": {
+		"own-linux": false
+	},
 	"entries": {
 		"desktop": {"group": "desktop", "title": "Desktop", "line": "Use a menu and a mouse pointer to work with programs in windows.", "short": "a desktop", "usual": true},
 		"browser": {"group": "daily", "title": "Web browser", "line": "Browse the web with Firefox inside your Linux.", "short": "a web browser", "usual": true, "needs": ["desktop"], "words": "firefox internet"},

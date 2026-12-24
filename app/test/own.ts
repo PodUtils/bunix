@@ -5,6 +5,7 @@
 //
 //   OWN=DIR node app/test/own.ts [CASE...]
 //
+//   offer    the way is on the first page only when the release has it on. This case needs no OWN
 //   file     a tar becomes a machine: its first start, a later visit, a start from the disk
 //   image    the same from a registry, by its name
 //   docker   the same from a file of `docker save` (docker-save.tar)
@@ -14,15 +15,20 @@
 
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { CATALOG } from "../src/setup/choices.ts";
 import { main, type Bench } from "./case.ts";
 import { leave, open, page, picture } from "./setup-steps.ts";
 import { sleep, type Tab } from "./site.ts";
 
 const own = process.env.OWN ?? "", PODOS = "/usr/lib/podos";
 
+/** A release can leave this way out (features/catalog.json). The tests of it switch it on. */
+const offer = (t: Tab) => t.p.evaluate("bunix.setup.ways['own-linux'] = true, bunix.setup.open(bunix.newest, [], null)");
+
 /** The page "Use my own Linux", with a release and an image that can do it. */
 async function bring(x: Bench, after: "kill" | "" = ""): Promise<Tab> {
 	const t = await open(x, after), dir = join(own, "guest-import");
+	await offer(t);
 	if (!await t.p.evaluate("Object.values(bunix.newest.systems).some((s) => s.agent.limits.import)")) {
 		const files = [...readdirSync(dir).filter((f) => f.endsWith(".py")).map((f) => `guest-import/${f}`), "guest-plain", "guest-jobs"].map((f) => [f, readFileSync(join(own, f)).toString("base64")]);
 		await t.p.evaluate(`(async () => {
@@ -105,6 +111,18 @@ async function works(x: Bench, t: Tab, id: string): Promise<void> {
 }
 
 await main({
+	offer: { async run(x) {
+		const t = await open(x), there = () => t.p.evaluate("!!document.getElementById('setup-bring')"), machines = () => t.p.evaluate("bunix.machines.unfinished().then((l) => l.length)");
+		x.eq(await there(), CATALOG.ways["own-linux"], "the first page is as the catalogue says");
+		const asked = x.s.asked.length;
+		await offer(t);
+		x.ok(await there(), "switched on");
+		await t.p.click("#setup-bring");
+		x.ok(await t.p.evaluate("!!document.getElementById('own-choose')"), "its page");
+		await t.p.evaluate("bunix.setup.ways['own-linux'] = false, bunix.setup.open(bunix.newest, [], null)");
+		x.eq([await there(), await page(t), await machines()], [false, "welcome", 0], "switched off again");
+		x.note(`${x.s.asked.length - asked} requests for it: ${x.s.asked.slice(asked).join(" ")}`);
+	} },
 	file: { async run(x) {
 		const t = await bring(x);
 		await choose(t, join(own, "alpine.tar.gz"));

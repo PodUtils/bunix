@@ -35,6 +35,8 @@ export interface Catalog {
 	format: 1;
 	/** The groups with their titles, in the order of the page. */
 	groups: Record<string, string>;
+	/** Other ways to a Linux than the programs below. False: this release does not show it, and loads nothing for it. */
+	ways: Record<"own-linux", boolean>;
 	entries: Record<string, Entry>;
 }
 

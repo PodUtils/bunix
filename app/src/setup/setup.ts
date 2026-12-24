@@ -21,6 +21,7 @@ import { Estimate } from "./estimate.ts";
 import { guessKeyboard, fullTag, zones, type Keys } from "./locale.ts";
 import { imageHere } from "./load.ts";
 import { lineSpeed } from "./measure.ts";
+import { CATALOG } from "./choices.ts";
 import { helperOf, makeOwn, NoLinux } from "./own.ts";
 import { drawChoice, OwnProgress, type OwnChoice } from "./own-page.ts";
 import { Progress } from "./progress.ts";
@@ -66,6 +67,8 @@ export class Setup {
 	onLine: (line: string) => void = () => {};
 	/** Tests put the maker of own.ts into an image that does not have it. */
 	prepare: ((w: SetupWork) => Promise<void>) | null = null;
+	/** The ways of the catalogue. Tests switch on what a release leaves out. */
+	readonly ways = { ...CATALOG.ways };
 	/** Setup has the page and the machine: the page shows neither. */
 	busy = false;
 	/** The features whose test has run and passed in this visit. The build looks at it (make-features.ts). */
@@ -103,7 +106,7 @@ export class Setup {
 			},
 			openSaved: () => void this.app.menu.do("open"),
 			// The helper gets its tools and the images over the line.
-			own: helperOf(release) && (this.app.hasRelay || this.app.hasMirror) ? () => {
+			own: this.ways["own-linux"] && helperOf(release) && (this.app.hasRelay || this.app.hasMirror) ? () => {
 				w.close();
 				this.#bring(release, pc.settings, { name: "", no: "" });
 			} : null,

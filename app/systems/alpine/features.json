@@ -1,7 +1,7 @@
 {
 	"tools": {"packages": ["mc"], "check": ["sh", "-c", "export TERM=xterm; mc --version"]},
 	"python": {"packages": ["python3", "py3-pip"], "check": ["python3", "-c", "import venv, pip, ssl, sqlite3; assert 6 * 7 == 42"]},
-	"node": {"packages": ["nodejs", "npm"], "check": ["node", "-e", "if (6 * 7 !== 42) process.exit(1)"]},
+	"node": {"packages": ["nodejs", "npm"], "check": ["sh", "-c", "npm --version && node -e 'process.exit(6 * 7 - 42)'"]},
 	"code": {"packages": ["build-base"], "check": ["sh", "-c", "d=$(mktemp -d) && cd $d && echo 'int main(){return 42-6*7;}' >a.c && gcc a.c && ./a.out && make --version && rm -r $d"]},
 	"containers": {"packages": ["podman", "crun", "netavark", "passt", "shadow-subids"], "check": ["podman", "info"]},
 	"zip": {"packages": ["zip", "unzip"], "check": ["sh", "-c", "d=$(mktemp -d) && cd $d && echo a >a && zip -q b a && rm a && unzip -q b && [ $(cat a) = a ] && rm -r $d"]},

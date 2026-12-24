@@ -185,6 +185,14 @@ export class Wizard {
 		this.#detour = true;
 	}
 
+	/** From the page with everything to one field of the settings. */
+	field(id: string): void {
+		this.go("pc");
+		const field = document.getElementById(id);
+		field?.closest("details")?.setAttribute("open", "");
+		field?.focus();
+	}
+
 	/** Show a page. `keep`: the browser went there itself. */
 	go(p: Page, keep = false): void {
 		this.#reading++;

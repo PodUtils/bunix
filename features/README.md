@@ -15,6 +15,7 @@ without an entry here is not in a release: the build stops.
 | `more` | Only "Show everything" has it. Use it for each thing that a new user does not know |
 | `of` | A bundle. The usual page shows the bundle, "Show everything" shows its single things |
 | `one` | One of several, as a list to pick from. The key `""` is what Linux has by itself |
+| `at` | A setting: the id of its field on the page "Settings". "Show everything" has its value and the way there |
 | `usual` | A part of the recommended setup |
 
 ## How a system does it

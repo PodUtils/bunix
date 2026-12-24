@@ -104,12 +104,26 @@ function use(w: Wizard): View {
 
 // --- features ------------------------------------------------------------------------
 
+/** The value of a setting, for the page with everything. Null: this Linux does not have it. */
+function settingWords(w: Wizard, id: string): string | null {
+	const s = w.recipe.settings, p = w.system;
+	if (id === "pc-title") return s.title.trim() || w.name;
+	if (id === "pc-memory") return memory(s.memoryMiB ?? memorySizes(p, w.recipe.features, w.pc.memoryGiB).usual);
+	if (id === "pc-disk") return `${s.diskGiB ?? p.diskGiB} GB`;
+	if (!w.sets) return null;
+	if (id === "pc-name") return s.name.trim() || text.features.notSet;
+	if (id === "pc-zone") return zoneWords(s.zone);
+	if (id === "pc-language") return p.english ? null : languageName(s.language);
+	return id === "pc-keyboard" && w.desktop ? KEYBOARDS[s.keyboard as keyof typeof KEYBOARDS] ?? s.keyboard : null;
+}
+
 function features(w: Wizard): View {
 	const t = text.features, total = h("p", { className: "quiet" }), { system, recipe, look } = w, all = system.features ?? {};
 	const sum = (ids: string[]) => { const c = w.cost({ system: recipe.system, features: ids }); return c.parts + c.packages; };
 	const boxes = chooser({
 		all, chosen: () => w.recipe.features, pick: (id, on) => w.feature(id, on), bytes: (id) => addedBytes(w.release, w.recipe, id, w.pc.here), look, again: () => w.draw(),
 		...("install" in system.agent.limits && !w.pc.net ? { named: { all: () => w.recipe.packages ?? [], set: (packages) => w.set({ packages }) } } : {}),
+		setting: { value: (id) => settingWords(w, id), go: (id) => w.field(id) },
 		why: w.pc.net ? t.noLine : t.notWith(systemWords(recipe.system, system.title).title), system: systemWords(recipe.system, system.title).title,
 	}, () => {
 		const { features: now, packages = [] } = w.recipe;

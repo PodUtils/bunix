@@ -81,6 +81,7 @@ const EN = {
 		added: (what: string) => `Setup also added ${what} to your selection.`,
 		gone: (what: string) => `Setup also removed ${what} from your selection.`,
 		chosen: (n: number, bytes: string) => (n ? `${n} selected, ${bytes} to download` : "Just the basic programs, which are always included."),
+		notSet: "Not set",
 		everything: "Show everything",
 		everythingHelp: "Pick each program by itself, search, or add any program by its name.",
 		less: "Show only the usual choices",

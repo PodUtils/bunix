@@ -1,0 +1,244 @@
+{
+ "debian-desktop": [
+  {
+   "id": "wall",
+   "what": "the wallpaper alone",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 500
+  },
+  {
+   "id": "icons",
+   "what": "the icons of the desktop",
+   "x": 25.5,
+   "y": 28,
+   "w": 69.5,
+   "h": 257
+  },
+  {
+   "id": "dock",
+   "what": "the dock",
+   "x": 270,
+   "y": 442,
+   "w": 260,
+   "h": 52
+  },
+  {
+   "id": "clock",
+   "what": "the small island with sound and clock",
+   "x": 647,
+   "y": 442,
+   "w": 137,
+   "h": 52
+  },
+  {
+   "id": "files",
+   "what": "the file manager",
+   "x": 96,
+   "y": 28,
+   "w": 500,
+   "h": 290
+  },
+  {
+   "id": "terminal",
+   "what": "the terminal with a true session",
+   "x": 40,
+   "y": 262,
+   "w": 380,
+   "h": 232
+  },
+  {
+   "id": "firefox",
+   "what": "Firefox with a page of our own",
+   "x": 284,
+   "y": 104,
+   "w": 508,
+   "h": 326
+  },
+  {
+   "id": "editor",
+   "what": "the text editor with a Python program",
+   "x": 376,
+   "y": 140,
+   "w": 400,
+   "h": 280
+  },
+  {
+   "id": "writer",
+   "what": "LibreOffice Writer with a letter",
+   "x": 180,
+   "y": 182,
+   "w": 612,
+   "h": 252
+  }
+ ],
+ "alpine-terminal": [
+  {
+   "id": "wall",
+   "what": "the ground of the terminal",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 500
+  },
+  {
+   "id": "text0",
+   "what": "lines of the terminal",
+   "x": 0,
+   "y": 32,
+   "w": 442,
+   "h": 51
+  },
+  {
+   "id": "text1",
+   "what": "lines of the terminal",
+   "x": 0,
+   "y": 83,
+   "w": 474,
+   "h": 51
+  },
+  {
+   "id": "text2",
+   "what": "lines of the terminal",
+   "x": 0,
+   "y": 134,
+   "w": 474,
+   "h": 51
+  },
+  {
+   "id": "text3",
+   "what": "lines of the terminal",
+   "x": 0,
+   "y": 185,
+   "w": 296,
+   "h": 50
+  }
+ ],
+ "arch-terminal": [
+  {
+   "id": "wall",
+   "what": "the ground of the terminal",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 500
+  },
+  {
+   "id": "text0",
+   "what": "lines of the terminal",
+   "x": 0,
+   "y": 15,
+   "w": 790,
+   "h": 119
+  },
+  {
+   "id": "text1",
+   "what": "lines of the terminal",
+   "x": 0,
+   "y": 134,
+   "w": 790,
+   "h": 119
+  },
+  {
+   "id": "text2",
+   "what": "lines of the terminal",
+   "x": 0,
+   "y": 253,
+   "w": 790,
+   "h": 119
+  },
+  {
+   "id": "text3",
+   "what": "lines of the terminal",
+   "x": 0,
+   "y": 372,
+   "w": 790,
+   "h": 115
+  }
+ ],
+ "ubuntu-terminal": [
+  {
+   "id": "wall",
+   "what": "the ground of the terminal",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 500
+  },
+  {
+   "id": "text0",
+   "what": "lines of the terminal",
+   "x": 0,
+   "y": 47,
+   "w": 442,
+   "h": 35
+  },
+  {
+   "id": "text1",
+   "what": "lines of the terminal",
+   "x": 0,
+   "y": 82,
+   "w": 264,
+   "h": 35
+  },
+  {
+   "id": "text2",
+   "what": "lines of the terminal",
+   "x": 0,
+   "y": 117,
+   "w": 444,
+   "h": 35
+  },
+  {
+   "id": "text3",
+   "what": "lines of the terminal",
+   "x": 0,
+   "y": 152,
+   "w": 442,
+   "h": 34
+  }
+ ],
+ "debian-terminal": [
+  {
+   "id": "wall",
+   "what": "the terminal background",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 500
+  },
+  {
+   "id": "text0",
+   "what": "lines of the Debian shell",
+   "x": 8,
+   "y": 12,
+   "w": 786,
+   "h": 38
+  },
+  {
+   "id": "text1",
+   "what": "lines of the Debian shell",
+   "x": 8,
+   "y": 50,
+   "w": 786,
+   "h": 54
+  },
+  {
+   "id": "text2",
+   "what": "lines of the Debian shell",
+   "x": 8,
+   "y": 104,
+   "w": 786,
+   "h": 71
+  },
+  {
+   "id": "text3",
+   "what": "lines of the Debian shell",
+   "x": 8,
+   "y": 175,
+   "w": 786,
+   "h": 54
+  }
+ ]
+}

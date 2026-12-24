@@ -16,6 +16,7 @@ import { createRequire } from "node:module";
 import { closeSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { scenePage } from "../design/scene/build.ts";
 import { PROTOCOL } from "../mem/src/protocol.ts";
 import { contentPath, parseRelease, pieceName, type Digest, type Need, type Part, type Release, type Role, type System } from "./src/release.ts";
 import type { Published } from "./src/releases.ts";
@@ -101,7 +102,7 @@ function bootBytes(path: string): number {
 
 const RUNTIME = ["vm-worker.js", "cpu-worker.js", "codec.wasm"];
 const sdkId = readFileSync(join(work, "sdk/id"), "utf8").trim(), runtime = several("runtime", "prompt", join(work, "page"), RUNTIME);
-const scripts = readdirSync(join(work, "page")).filter((f) => !RUNTIME.includes(f)).sort(), scriptBytes = scripts.reduce((n, f) => n + statSync(join(work, "page", f)).size, 0);
+const scripts = readdirSync(join(work, "page")).filter((f) => !RUNTIME.includes(f) && f !== "stage.js").sort(), scriptBytes = scripts.reduce((n, f) => n + statSync(join(work, "page", f)).size, 0);
 
 /** The SDK says what a kernel and a pack expect of each other (js/core/pack.ts). */
 const { kernelPackAbi, packAbiId, packAbout } = await import(pathToFileURL(join(work, "sdk/js/core/pack.ts")).href) as {
@@ -176,13 +177,18 @@ put(name, "release.json", Buffer.from(text));
 // --- the page ----------------------------------------------------------------------
 
 const statics = ["manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png"], place = (f: string) => join(here, f.endsWith("t") ? "page" : "../design/mark", f);
-const page = readFileSync(join(here, "page/index.html"), "utf8");
+const first = systems[release.system]!.features?.desktop?.recommended ? "desktop" : "terminal";
+const { files: pictures, page } = scenePage(readFileSync(join(here, "page/index.html"), "utf8"), Object.keys(systems), `${release.system}-${first}`);
+pictures.push({ name: "scene/stage.js", path: join(work, "page/stage.js") });
+const sceneHashes = Object.fromEntries(pictures.map(f => [f.name, sha256(readFileSync(f.path))]));
+const worker = readFileSync(join(here, "../design/src/offline.ts"), "utf8");
 
-const build = sha256([...scripts.map((f) => `${f} ${sha256(readFileSync(join(work, "page", f)))}`), page, name, ...statics.map((f) => sha256(readFileSync(place(f)))), readFileSync(join(here, "src/sw.ts"), "utf8")].join("\n")).slice(0, 12);
+const build = sha256([...scripts.map((f) => `${f} ${sha256(readFileSync(join(work, "page", f)))}`), page, name, worker, JSON.stringify(sceneHashes), ...statics.map((f) => sha256(readFileSync(place(f)))), readFileSync(join(here, "src/sw.ts"), "utf8")].join("\n")).slice(0, 12);
 const base = `p/${build}/`;
 rmSync(join(out, "p"), { recursive: true, force: true });
 mkdirSync(join(out, base), { recursive: true });
 for (const f of scripts) cpSync(join(work, "page", f), join(out, base, f));
+for (const f of pictures) cpSync(f.path, join(out, base, f.name));
 writeFileSync(join(out, "index.html"), page.replaceAll("%BASE%", base));
 for (const f of statics) copyFileSync(place(f), join(out, f));
 // The login from another PC (net/README.md). The page itself does not use them.
@@ -198,8 +204,8 @@ if (!existsSync(join(out, "config.json"))) writeFileSync(join(out, "config.json"
 const { buildSync } = createRequire(import.meta.url)(join(env("NODE_PATH_DIR"), "esbuild")) as { buildSync(o: object): void };
 const hashes = Object.fromEntries(scripts.map((f) => [base + f, sha256(readFileSync(join(work, "page", f)))]));
 buildSync({
-	entryPoints: [join(here, "src/sw.ts")], bundle: true, format: "iife", minify: true, target: "chrome137", logLevel: "warning",
-	define: { SHELL: JSON.stringify(shell), BUILD: JSON.stringify(build), HASHES: JSON.stringify(hashes) }, outfile: join(out, "sw.js"),
+	stdin: { contents: 'import "./src/sw.ts"; import "../design/src/offline.ts";', resolveDir: here }, bundle: true, format: "iife", minify: true, target: "chrome137", logLevel: "warning",
+	define: { SCENE_HASHES: JSON.stringify(sceneHashes), SHELL: JSON.stringify(shell), BUILD: JSON.stringify(build), HASHES: JSON.stringify(hashes) }, outfile: join(out, "sw.js"),
 });
 
 // Hosts that read this file (Cloudflare Pages, Netlify) send these headers. For the others, the service worker adds them.

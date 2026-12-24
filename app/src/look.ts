@@ -1,66 +1,99 @@
 // SPDX-License-Identifier: 0BSD
-// Between the page and its look (design/). The scene with the machine is not
-// needed for anything: it comes when the browser has nothing else to do, it
-// never delays Linux, and nothing of it stays while Linux has the window.
-
+import { keepEarly } from "../../design/src/keep.ts";
+import { windows } from "../../design/src/programs.ts";
 import type { Stage, StageOptions } from "../../design/src/stage.ts";
 import type { MachineRecord } from "./machines.ts";
 import { scene, type Life } from "./scene.ts";
 import type { View } from "./ui.ts";
 
 const LIFE: Partial<Record<View, Life>> = { steps: "starting", problem: "failed", off: "off", other: "asleep", machine: "awake" };
-/** A saved machine is there after 1 to 2 s, and then nobody misses the scene. A start that takes longer gets a still picture. */
+const SCENE = true;
 const LATE = 700;
-type Kind = "scene" | "still";
-/** The scene is being made new. Until then the page has text only: build.sh leaves stage.js out, and the body has no data-stage. */
-const SCENE = false;
+type Kind = "still" | "scene";
+type Mounted = Pick<Stage, "cover" | "away" | "back" | "end">;
 
 export class Look {
 	readonly #base: string;
-	#stage: Stage | null = null;
+	#stage: Mounted | null = null;
 	#kind: Kind | null = null;
 	#timer: ReturnType<typeof setTimeout> | undefined;
-	#was: View = "wait";
+	#idle: number | undefined;
+	#view: View = "wait";
+	#visit = 0;
 
 	constructor(base: string) {
 		this.#base = base;
 	}
 
-	/** The page shows another view. */
 	view(v: View): void {
-		const was = this.#was, life = LIFE[v];
-		this.#was = v;
+		const was = this.#view, life = LIFE[v], visit = ++this.#visit;
+		this.#view = v;
 		clearTimeout(this.#timer);
+		if (this.#idle !== undefined) cancelIdleCallback(this.#idle);
+		this.#idle = undefined;
+		const interrupted = typeof document !== "undefined" && document.body.hasAttribute("data-cover") && was !== v;
+		if (v === "machine" || v === "wait" || interrupted) {
+			if (v === "machine") this.#stage?.away();
+			else this.#stage?.end();
+			this.#stage = this.#kind = null;
+		}
 		if (life) scene.tell({ life, page: null, step: null });
-		if (v === "machine") {
-			this.#stage?.away();
-			this.#kind = null;
-		} else if (!SCENE) return;
-		else if (v === "steps") this.#timer = setTimeout(() => void this.#come("still"), LATE);
-		else if (v !== "wait") requestIdleCallback(() => void this.#come("scene", was === "machine" && v === "off"), { timeout: 1000 });
+		if (!SCENE || v === "machine" || v === "wait") return;
+		if (v === "steps") {
+			this.#stage?.end();
+			this.#stage = this.#kind = null;
+			this.#timer = setTimeout(() => void this.#come("still", visit, false), LATE);
+			return;
+		}
+		if (this.#kind === "scene") return;
+		if (v === "setup") queueMicrotask(() => {
+			if (this.#visit === visit) this.#preload();
+		});
+		this.#idle = requestIdleCallback(() => void this.#come("scene", visit, was === "machine" && v === "off"), { timeout: 1000 });
 	}
 
-	/** The facts of the machine that the page has now. */
+	#preload(): void {
+		if (typeof document === "undefined") return;
+		const choices = document.querySelector<HTMLTemplateElement>("#scene-preloads");
+		if (!choices) return;
+		const { system, features } = scene.now;
+		const id = system ?? "debian", desktop = !system || features.includes("desktop");
+		const links = Array.from(choices.content.querySelectorAll("link"));
+		const set = desktop && links.some(l => l.dataset.set === `${id}-desktop`) ? `${id}-desktop` : `${id}-terminal`;
+		const theme = document.documentElement.dataset.theme ??
+			(matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+		const scale = matchMedia("(min-resolution: 1.1dppx)").matches ? "2" : "1";
+		const available = links.filter(l => l.dataset.set === set && l.dataset.theme === theme && l.dataset.scale === scale);
+		if (!available.length) return;
+		const ids = new Set(["core", ...windows(features, id => available.some(l => l.dataset.id === id)).map(([id]) => id)]);
+		for (const link of available) if (ids.has(link.dataset.id!)) {
+			document.head.append(link.cloneNode(true));
+			keepEarly(new URL(link.getAttribute("href")!, document.baseURI).href);
+		}
+		const sheet = document.getElementById("sheet");
+		if (sheet) sheet.dataset.preview = set;
+		choices.remove();
+	}
+
 	machine(r: MachineRecord): void {
-		// The full name of a machine says if it has a desktop.
-		scene.tell({ system: r.system, name: r.name ?? null, title: r.title ?? null, features: r.features ?? (r.name?.endsWith("-desktop") ? ["desktop"] : []) });
+		const features = r.setup?.recipe.features ?? r.features ?? (r.name?.endsWith("-desktop") ? ["desktop"] : []);
+		scene.tell({ system: r.system, name: r.name ?? null, title: r.title ?? null, features,
+			done: r.setup ? Object.keys(r.setup.done) : features });
 	}
 
-	/** The user opens Linux for the first time: the scene goes over into the window. It ends in any case. */
 	async cover(): Promise<void> {
 		if (this.#kind === "scene") await this.#stage?.cover().catch(() => {});
 	}
 
-	/** `back`: the scene comes back from the window. */
-	async #come(kind: Kind, back = false): Promise<void> {
-		// While the file came, the page can have gone on.
-		const wanted = () => (this.#was === "steps" ? "still" : this.#was === "machine" ? null : "scene") === kind;
-		if (!wanted() || this.#kind === kind) return;
+	async #come(kind: Kind, visit: number, back: boolean): Promise<void> {
+		if (this.#visit !== visit) return;
 		try {
-			const { Stage } = await import(`${this.#base}stage.js`) as { Stage: new (facts: typeof scene, o: StageOptions) => Stage };
-			if (!wanted() || this.#kind === kind) return;
+			const url = `${this.#base}scene/stage.js`;
+			keepEarly(url);
+			const { Stage } = await import(url) as { Stage: new (facts: typeof scene, options: StageOptions) => Mounted };
+			if (this.#visit !== visit) return;
 			this.#stage?.end();
-			this.#stage = new Stage(scene, { flat: kind === "still", steps: kind !== "still" });
+			this.#stage = new Stage(scene, { steps: kind !== "still" });
 			this.#kind = kind;
 			if (back) await this.#stage.back();
 		} catch (e) {

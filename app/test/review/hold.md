@@ -2,7 +2,13 @@
 
 ## Landing decision
 
-**No.** Three worker schedules show that a successful close can lose or roll back the running machine.
+**No.** A completed guest command lost its result in Chromium. Three worker schedules also show that a successful close can lose or roll back the running machine.
+
+### A completed command lost its result
+
+`app/test/review/hold-command.ts stream exec` ran the same shell command through two public worker requests. It wrote `accepted` to `/run/hold-command`, read it back and exited 0. The streamed `run` request took 102 ms. The page answered “saved” in 6 ms. Chromium was killed and the machine resumed, but the file was missing. Ordinary `exec` took 112 ms. That close took 791 ms and the file survived.
+
+`app/src/run-lines.ts` starts the streamed program through `vm.session()`. Neither entry ends the hold. End the hold before spawning a user command in `runLines`. Cover other user operations that execute the configured guest helper. The ordinary `exec` handler currently exempts every invocation at the helper's path.
 
 | Condition when the worker answers “saved” | Observation | Product change needed |
 | --- | --- | --- |

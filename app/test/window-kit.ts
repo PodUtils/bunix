@@ -10,7 +10,7 @@ import { PROMPT, sleep, type Tab } from "./site.ts";
 export type Mouse = { click(x: number, y: number, o?: object): Promise<void>; move(x: number, y: number): Promise<void>; wheel(x: number, y: number): Promise<void> };
 export type Win = Page & { mouse: Mouse; url(): string; isClosed(): boolean };
 
-export const until = async <T>(what: string, fn: () => Promise<T>, ms = 60_000): Promise<T> => {
+export const until = async <T>(what: string, fn: () => Promise<T>, ms = 60_000): Promise<NonNullable<T>> => {
 	for (const end = Date.now() + ms; ;) {
 		const v = await fn().catch(() => false as never);
 		if (v) return v;

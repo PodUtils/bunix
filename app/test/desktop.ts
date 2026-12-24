@@ -63,15 +63,18 @@ async function write(t: Tab, x: Bench, line: string): Promise<void> {
 	await saved(t, x);
 }
 
+/** Give the memory of the idle machine back. An event of the guest can cancel it, and then the page does it a little later. */
+async function park(t: Tab, x: Bench): Promise<void> {
+	await until("the machine is parked", () => t.p.evaluate("bunix.session.machine.park({noJobs:true}).then(() => true, (e) => { if (e.code !== 'save-cancelled') throw e; return false; })"), 20_000);
+	x.eq(await t.p.evaluate("bunix.session.machine.state"), "parked", "the machine");
+}
+
 async function begin(x: Bench, parked = false): Promise<{ t: Tab; pid: string }> {
 	const t = await x.first();
 	await t.waitRunning();
 	await t.waitText(PROMPT);
 	x.eq(await t.p.evaluate("document.getElementById('m-desktop').hidden"), false, "the button is hidden");
-	if (parked) {
-		await t.p.evaluate("bunix.session.machine.park({noJobs:true})");
-		x.eq(await t.p.evaluate("bunix.session.machine.state"), "parked", "before starting the desktop");
-	}
+	if (parked) await park(t, x);
 	const t0 = Date.now();
 	await t.p.click("#m-desktop");
 	await ready(t);
@@ -212,12 +215,14 @@ await main({
 		}
 		x.note(`ten saves with a new worker, ${Math.round(Math.max(...worst))} ms at most, while the user typed`);
 		// This guest has only our idle editor. The desktop's first key must wake it without a terminal command.
-		await t.p.evaluate("bunix.session.machine.park({noJobs:true})");
-		x.eq(await t.p.evaluate("bunix.session.machine.state"), "parked", "before the key");
-		await t.p.keyboard.press("a");
-		await t.waitFor("bunix.session.machine.state === 'running'", 5000);
-		typed.set(x, `${typed.get(x)}a`);
-		await saved(t, x);
+		// Ctrl+S comes while the new worker connects: on Windows its Ctrl waits for an AltGr then.
+		for (const c of "abcdefgh") {
+			await park(t, x);
+			await t.p.keyboard.press(c);
+			await t.waitFor("bunix.session.machine.state === 'running'", 5000);
+			typed.set(x, `${typed.get(x)}${c}`);
+			await saved(t, x);
+		}
 	} },
 	paste: { run: (x) => replaceDuringSave(x, "This paragraph arrived during a save.\nIt belongs in the editor exactly once.") },
 	"paste-long": { run: (x) => replaceDuringSave(x, "Each row must arrive before the tail.\n".repeat(6600)) },

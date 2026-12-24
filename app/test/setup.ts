@@ -90,7 +90,7 @@ async function visits(x: Bench): Promise<void> {
 	await press(x, t, ["welcome"]);
 	await t.p.click("#setup button.main");
 	await t.waitRunning();
-	const all = Number(process.env.VISITS ?? 20), ms: number[] = [], bad: string[] = [];
+	const all = Number(process.env.VISITS ?? 20), ms: number[] = [], bad: string[] = [], questions: number[] = [];
 	for (let i = 0; i < all; i++) {
 		await t.waitText(/user@bunix:~\$ ?$/);
 		if (i % 2) await t.type(`echo ${i} >>visits`);
@@ -98,7 +98,9 @@ async function visits(x: Bench): Promise<void> {
 		// A user who typed sees the answer before the window closes.
 		else if (i % 2) await t.waitText(new RegExp(`echo ${i} >>visits\\n(?:.*\\n)*user@bunix:~\\$ ?$`));
 		const was = await t.p.evaluate("bunix.session.machine.state + ', saved ' + bunix.session.machine.stats?.saved + '; ' + bunix.log.slice(-3).join(' | ')");
+		const asked = x.b.asked;
 		await (process.env.VISITS_KILL ? x.b.close() : leave(x, t));
+		if (x.b.asked > asked) questions.push(i + 1);
 		await x.browser();
 		const t0 = Date.now();
 		t = await open(x);
@@ -110,6 +112,7 @@ async function visits(x: Bench): Promise<void> {
 	const by = [...ms].sort((a, b) => a - b);
 	x.note(`${all} later visits: ${all - bad.length} from the saved memory; ${by[0]} to ${by.at(-1)} ms, median ${by[by.length >> 1]} ms, ${ms.filter((n) => n > 2000).length} over 2 s`);
 	x.note(`visit times in order (ms): ${ms.join(", ")}`);
+	x.note(`the browser asked before ${questions.length ? `visit ${questions.join(", ")}` : "none"}`);
 	for (const b of bad) x.note(b);
 	x.eq(await t.must("cat /home/user/visits"), Array.from({ length: all >> 1 }, (_, i) => String(2 * i + 1)).join("\n"), "what the user wrote in the visits");
 	x.eq(bad, [], "visits that started from the disk");

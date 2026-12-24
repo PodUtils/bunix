@@ -8,8 +8,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { label } from "../../../scripts/label-testing.mjs";
 
+const { label } = await import(new URL("../../../scripts/label-testing.mjs", import.meta.url).href) as { label(file: string): void };
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 
 test("the list of the service worker has the hash of the labelled page", () => {

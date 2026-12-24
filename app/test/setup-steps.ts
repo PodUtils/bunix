@@ -146,9 +146,8 @@ export async function choose(x: Bench, feature: string, use: "as it is" | "termi
 	await works(x, t, [...use === "terminal" ? [] : await usual(x, t), feature]);
 }
 
-/** Close the tab as a user does. The page saves Linux then, and can ask the browser to wait: the user says yes. */
+/** Close the tab as a user does. The page saves Linux then, and can ask the browser to wait: the user says yes (chrome.ts). */
 export async function leave(x: Bench, t: Tab): Promise<void> {
-	(t.p as unknown as { on(e: "dialog", f: (d: { accept(): Promise<void> }) => void): void }).on("dialog", (d) => void d.accept().catch(() => {}));
 	await Promise.all([t.p.waitForEvent("close", { timeout: 30_000 }), t.p.close({ runBeforeUnload: true })]);
 	await x.b.close();
 }

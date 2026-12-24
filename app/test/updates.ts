@@ -89,16 +89,19 @@ await main({
 			await b.waitView("setup");
 			await b.p.evaluate("bunix.clean()");
 			x.eq(await has(a), true, "a setup of the newer build leaves it");
-			if (await build(b) === readSite(next).site.build) break;
-			await wait(() => worker(b, "waiting"), "the new version waits");
+			const young = await build(b) === readSite(next).site.build;
+			if (!young) await wait(() => worker(b, "waiting"), "the new version waits");
 			await b.p.close();
+			if (young) break;
 			x.ok(i < 2, "the newer build comes");
 		}
 		await a.p.close();
+		// The browser needs a moment to end the page and what it holds.
+		await sleep(1000);
 		const c = await x.tab();
 		await c.waitView("setup");
 		x.eq(await build(c), readSite(next).site.build, "the newer build");
-		await wait(async () => (await c.p.evaluate("bunix.clean()"), !(await has(c))), "without the first setup nobody needs it", 10_000);
+		x.eq(await has(c), false, "without the first setup nobody needs it");
 		show.end();
 		rmSync(next, { recursive: true });
 	} },

@@ -19,7 +19,7 @@ async function wait(fn: () => Promise<unknown>, what: string, ms = 60_000): Prom
 const state = (t: Tab): Promise<string> => t.p.evaluate("bunix.session?.state ?? 'no session'");
 const offline = (t: Tab): Promise<string> => t.p.evaluate("document.body.dataset.offline ?? ''");
 /** What the state line adds when the site did not give a part. */
-const WAITS = words.rest("", "", true).slice(words.rest("", "", false).length);
+const WAITS = words.rest("1", "2", true).slice(words.rest("1", "2", false).length);
 const line = (t: Tab): Promise<string> => t.p.evaluate("(({ hidden, textContent }) => hidden ? '' : textContent)(document.getElementById('s-rest'))");
 const chunks = (t: Tab): Promise<number[]> => t.p.evaluate("(({ chunks, total }) => [chunks, total])(bunix.session?.machine?.stats?.image ?? { chunks: 0, total: 1 })");
 const about = async (t: Tab): Promise<string> => {

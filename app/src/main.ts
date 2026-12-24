@@ -11,7 +11,7 @@ import { PROTOCOL } from "../../mem/src/protocol.ts";
 import { again, newPlace } from "./again.ts";
 import { whichBrowser } from "./browser.ts";
 import { freeSpace, judge, probe, type Problem } from "./checks.ts";
-import { alone, Claim, holds, KeptError } from "./claim.ts";
+import { alone, Claim, holds, keepForTab, KeptError, lastOfTab } from "./claim.ts";
 import { BUCKET, Content, silentMs } from "./content.ts";
 import { DesktopSlot } from "./desktop.ts";
 import { pageHost } from "./host.ts";
@@ -139,15 +139,15 @@ export class App {
 		if (problems.some((p) => p.id === "space") && await release) problems = look(await this.clean().then(() => freeSpace(), () => space));
 		this.note(`${this.browser.name} ${this.browser.version}, ${Math.round(facts.speed / 1e6)} M turns, files ${facts.files ?? "ok"}, isolated ${crossOriginIsolated}, build ${this.site.build}, ${list.length} machines`);
 		if (problems.some((p) => p.stops)) return showProblems(words.cannotStart, problems.filter((p) => p.stops), this.log.join("\n"));
-		const wanted = new URLSearchParams(location.search).get("m"), asks = new URLSearchParams(location.search), count = list.length + cut.length, another = asks.has("new") && count > 0;
+		const asks = new URLSearchParams(location.search), mine = asks.size ? null : lastOfTab(), count = list.length + cut.length, another = asks.has("new") && count > 0;
+		const wanted = asks.get("m") ?? [...list, ...cut].find((r) => r.id === mine)?.id ?? null;
 		// More than one, and the address names none: the user says which.
 		if (!wanted && !another && (count > 1 || count && asks.has("home"))) return new Home(this).open();
 		// The address can name one machine. Then the page says what is with that one, and with no other.
 		const named = wanted && isId(wanted) ? await this.machines.get(wanted).then((r) => (r && opens(r) ? r : null), faultOf) : null;
 		if (named && "code" in named) return this.fail(named, wanted);
 		if ("fault" in all && !wanted) return this.fail(all.fault, all.machine);
-		this.#warnings = problems;
-		setInterval(() => this.#look(), 2000);
+		this.#warnings = problems; setInterval(() => this.#look(), 2000);
 		const record = wanted ? named : list[0] ?? cut[0];
 		if (wanted && !record) return this.fail({ code: "machine-gone", detail: `no machine ${wanted.slice(0, 40)}` });
 		if (record && !another) return this.open(record);
@@ -307,7 +307,7 @@ export class App {
 		});
 		this.#listen(s);
 		this.storage.watch(s);
-		this.look.machine(record);
+		keepForTab(record.id); this.look.machine(record);
 		return s;
 	}
 

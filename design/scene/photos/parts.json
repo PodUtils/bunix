@@ -272,5 +272,15 @@
    "w": 786,
    "h": 108
   }
+ ],
+ "debian-simple": [
+  {
+   "id": "wall",
+   "what": "the simple look with the file manager, one picture",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 500
+  }
  ]
 }

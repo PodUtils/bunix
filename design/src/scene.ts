@@ -60,7 +60,7 @@ export function mount(sheet: HTMLElement, options: { base: string; reduced: bool
 	let dirtyFrame = 0;
 
 	function address(l: Layer, colour: boolean) {
-		const shared = key.endsWith("-terminal") || standard(l.id) && l.id !== "wall";
+		const shared = /-(terminal|simple)$/.test(key) || standard(l.id) && l.id !== "wall";
 		const name = shared ? "core" : encodeURIComponent(l.id);
 		const density = sharp.matches ? 2 : 1;
 		return `${options.base}${encodeURIComponent(key)}/${state!.theme}/${name}.${colour ? density : density === 2 ? "r2" : "r"}.webp`;

@@ -43,4 +43,4 @@ P
 done
 printf 'P6 1 1 255\n\377\377\377' > /tmp/w.ppm; printf 'P6 1 1 255\n\0\0\0' > /tmp/b.ppm; for g in white:w black:b; do python3 /look/src/build/wall.py /tmp/${g#*:}.ppm /tmp/${g%:*}.bwa $mode; done
 python3 /look/src/build/wall.py /usr/share/bunix/look/wall-$mode-${scale}x.png /usr/share/bunix/look/wall/$sys-$mode.bwa $mode $((800*scale))x$((500*scale))
-chown -R user:user $H /tmp/run-user; chmod 700 /tmp/run-user; chmod 777 $O; chmod a+r /tmp/*.bwa; cd /; HOME=$H setpriv --reuid=user --regid=user --init-groups python3 $T/parts2.py $sys $mode $scale $O "$@"; sync
+chown -R user:user $H /tmp/run-user; chmod 700 /tmp/run-user; chmod 777 $O; chmod a+r /tmp/*.bwa; cd /; HOME=$H setpriv --reuid=user --regid=user --init-groups python3 $([ "$*" = simple ] && echo "$T/simple.py $O" || echo "$T/parts2.py $sys $mode $scale $O $*"); sync

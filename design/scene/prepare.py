@@ -19,6 +19,8 @@ CORE = ("wall", "icons", "dock", "clock", "files", "terminal", *SMALLER)
 # The first paint is a desktop on which nothing is installed yet.
 POSTER = ("wall", "icons-plain", "dock-plain", "clock", "files", "terminal")
 PAD = 46
+# One plate for the whole screen: a terminal, or the simple look.
+FLAT = "terminal", "simple"
 LICENCE = "/* SPDX-License-Identifier: 0BSD */"
 FILTER = Image.Resampling.LANCZOS
 
@@ -113,7 +115,7 @@ def bake(job):
     folder = out / key / theme
     folder.mkdir(parents=True, exist_ok=True)
     # The wallpaper is a file of its own: soft dunes need no lossless picture, which would be three quarters of all bytes.
-    core = [p for p in parts if mode == "terminal" or p["id"] in CORE and p["id"] != "wall"]
+    core = [p for p in parts if mode in FLAT or p["id"] in CORE and p["id"] != "wall"]
     positions, size = pack(core)
     clay = Image.new("RGBA", tuple(2*n for n in size))
     dry, large = {}, {}
@@ -139,7 +141,7 @@ def bake(job):
                 continue
             file = next((p for pre in (f"{key}-{theme}-{name}", f"{key}-{name}", f"{system}-{name}", name)
                          for ext in (".shapes.json", "-shapes.json") if (p := root/(pre+ext)).is_file()), None)
-            if mode == "terminal":
+            if mode in FLAT:
                 relief = terminal(im, name, theme, 2)
             elif name in SMALLER:
                 relief = smaller(name, large)
@@ -166,7 +168,7 @@ def bake(job):
         (folder / f"core.{suffix}.webp").write_bytes(data)
         inventory.append((density, len(data)))
     poster = None
-    if key == "debian-desktop" or mode == "terminal":
+    if key == "debian-desktop" or mode in FLAT:
         poster = Image.new("RGBA", (800, 500))
         order = sorted((p for p in parts if p["id"] in POSTER), key=lambda p: POSTER.index(p["id"])) if mode == "desktop" else core
         for p in order:
@@ -186,7 +188,7 @@ def first_paint(out, styles, posters):
                                 (640, 256, 57), (480, 192, 50), (320, 128, 43)):
         css = [common]
         for (key, theme), cover in posters.items():
-            w = tty if key.endswith("-terminal") else width
+            w = tty if key.rsplit("-", 1)[1] in FLAT else width
             data = encode(cover.convert("RGB").resize((w, w*5//8), FILTER), quality=quality)
             selector = "#sheet" if key == "debian-desktop" else f'#sheet[data-preview="{key}"]'
             css.append(f"{selector}{{--rr-{theme}:{uri(data)}}}")

@@ -20,12 +20,12 @@ const system = (title: string, version: string, mb: number, features: Record<str
 });
 const all = {
 	desktop: feature("daily", 48, [], true), browser: feature("daily", 62, ["desktop"], true), office: feature("daily", 148, ["desktop"]), media: feature("daily", 71, ["desktop"]),
-	python: feature("code", 12), node: feature("code", 21), code: feature("code", 64), containers: feature("server", 38), ssh: feature("server", 2),
+	python: feature("code", 12), node: feature("code", 21), code: feature("code", 64), containers: feature("server", 38),
 };
-const { python, node, code, ssh } = all;
+const { python, node, code } = all;
 export const release: Release = {
 	format: 1, title: "design", system: "debian", parts,
-	systems: { debian: system("Debian 13", "13.8", 216, all), ubuntu: system("Ubuntu 26.04", "26.04", 245, { python, node, code, ssh }), arch: system("Arch Linux ARM", "2026.12", 234, { python, node, code, ssh }), alpine: system("Alpine 3.25", "3.25", 17, { python, node, ssh }) },
+	systems: { debian: system("Debian 13", "13.8", 216, all), ubuntu: system("Ubuntu 26.04", "26.04", 245, { python, node, code }), arch: system("Arch Linux ARM", "2026.12", 234, { python, node, code }), alpine: system("Alpine 3.25", "3.25", 17, { python, node }) },
 };
 const tag = fullTag(navigator.language);
 export const pc: Pc = {

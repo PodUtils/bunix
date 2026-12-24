@@ -67,11 +67,10 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<{ lef
 	const of = change.add.length + change.remove.length;
 	let n = 0;
 	const show = (id: string, what: "add" | "remove" | "test") => view.step(id, what, n, of), part = (p: number) => view.part((n - 1 + p) / of);
-	const packages = async (op: "install" | "remove", names: string[], id: string): Promise<boolean> => {
-		if (!names.length) return true;
-		const changed = await patient(op, async () => {
+	const changeGuest = async (what: string, id: string, apply: () => Promise<unknown>): Promise<boolean> => {
+		const changed = await patient(what, async () => {
 			const m = machine();
-			await ops.run(op, names, part);
+			await apply();
 			return m;
 		}, id);
 		if (!changed) return false;
@@ -82,7 +81,10 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<{ lef
 		}, null);
 		return true;
 	};
-	const order = async (program: string[] | undefined, id: string): Promise<boolean> => !program || !!await patient("switch a program", async () => (await ops.order(program), true), id);
+	const packages = async (op: "install" | "remove", names: string[], id: string): Promise<boolean> =>
+		!names.length || changeGuest(op, id, () => ops.run(op, names, part));
+	const order = async (program: string[] | undefined, id: string): Promise<boolean> =>
+		!program || changeGuest("switch a program", id, () => ops.order(program));
 	for (const id of change.remove) {
 		n++;
 		const installed = has();

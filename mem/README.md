@@ -101,3 +101,65 @@ node bench/memory.ts ours 'index.html?mem=512'   # the memory table
 
 `WORK` must be on a real disk: Chromium keeps an incognito profile's files in
 RAM, and a `tmpfs` counts as RAM too.
+
+## Recovery of memory with its disks (R7 design)
+
+One recovery point contains RAM, device state and an ordered list of disk
+points. Each writable disk point names the disk identity, size, generation
+and immutable block map. The image keeps its checked identity. The last
+part ID in the memory head identifies the pair. The head sequence orders
+publications. Signing a head does not change the pair ID.
+
+Two designs can keep an older disk. A redo list in the memory file can
+cover the small writes held during return. Before use, the reader must
+apply that list exactly once by checking its start and end generations.
+The current two MiB hold ends under load. A list taken at freeze also
+cannot undo writes made earlier in the session. Use durable disk points
+for the general case. A point holds the sealed block map and all segments
+it needs. The current export moment keeps references in process memory.
+A recovery point needs those references on disk before collection can run.
+
+1. Hold the machine and its exclusive disk locks. Drain pending requests.
+   Seal every writable disk, including additional drives. Persist and
+   verify each point, its segment references and its directory names.
+2. Write the new RAM frames and metadata to unused space. Check both,
+   including delta dependencies. Keep every object needed by the previous
+   complete pair. A failure to allocate space leaves that pair available.
+3. Flush the alternate memory head. This is the single publication step
+   for the entire list. A torn head fails its checksum. Never publish a
+   current pointer on each drive in turn. A reader must validate the
+   complete list before it opens any member for writes.
+4. After a restart, take the same locks. Inspect both head slots in both
+   files. Check the RAM and disk points for a candidate before resuming.
+   Start a writable branch from the chosen maps. A kill during this step
+   must allow the same selection on retry. Collect orphan stages only
+   after checking every retained head. Refuse collection on a read error.
+   A second tab or a replacement worker must acquire the locks first.
+
+Guest flush completion promises durable disk contents. Keep the newest
+live disk branch independently of the pair. Record possible completion
+durably before acknowledging it. A crash before delivery can therefore
+give a conservative cold start. A seal used by the snapshot writer must
+not count as a guest flush. Treat ordinary completed writes as protected
+too unless the device contract and user-visible recovery policy explicitly
+permit their loss. If the live disks contain a protected newer write, boot
+those disks together and explain that the open programs could not resume.
+Keep the old pair for explicit recovery. Never mix its RAM with newer
+blocks. A missing disk or an unreadable marker prevents automatic rollback.
+
+An editor save or database commit survives on the live disks. If apt
+flushed its journal mid-upgrade, Linux recovers that journal on boot.
+A server response can already have reached another machine even without
+a disk write. Restoring RAM cannot retract it. Exactly-once external work
+needs a durable application transaction or a peer that rejects duplicates.
+
+A kill while staging a save with no later protected effects should always
+resume a complete pair. Count this case separately from the required cold
+start after a newer confirmed write. Zero cold starts in both groups would
+require delaying acknowledgement until the matching RAM is durable, or
+recording enough guest execution to replay it. Neither guarantee follows
+from retaining old blocks alone.
+
+Measure retained segment and map bytes, peak staging space, flush latency,
+save time and reopen time on the clean host. Include full storage, two
+writable disks, two tabs and worker renewal. All costs are unmeasured.

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: 0BSD
 import { codeOf, CodedError } from "./codes.ts";
-import { disksDiffer, profileMatches, type DiskPointView, type MachineNow, type Match, type SnapMeta } from "./guard.ts";
+import { disksDiffer, profileMatches, type DiskPointView, type GuardedDisk, type MachineNow, type Match, type SnapMeta } from "./guard.ts";
 import type { SnapFile } from "./snapfile.ts";
 import { checkSnapshot } from "./vm-snapshot.ts";
 

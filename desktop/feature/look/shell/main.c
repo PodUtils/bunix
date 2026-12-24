@@ -24,7 +24,10 @@ static void on_signal(int s) { asked = s; }
 
 /* The place is a property of the root window, so each program can ask for it. */
 static void tell_place(void) {
+	static Rect told;
 	Rect r = bar_start();
+	if (!memcmp(&r, &told, sizeof r)) return;
+	told = r;
 	long at[5] = { r.x, r.y, r.w, r.h, getpid() };
 	XChangeProperty(dpy, root, XInternAtom(dpy, "_BUNIX_START", False), XA_CARDINAL, 32, PropModeReplace, (unsigned char *)at, 5);
 }
@@ -84,6 +87,8 @@ int main(int argc, char **argv) {
 			else if (e.type == PropertyNotify && tasks_changed(&e.xproperty)) bar_draw();
 		}
 		if (asked) continue;
+		/* The dock grows with each program, and its start button moves. */
+		tell_place();
 		struct pollfd p = { ConnectionNumber(dpy), POLLIN, 0 };
 		struct timespec t = { bar_minute(), 0 };
 		keys_look();

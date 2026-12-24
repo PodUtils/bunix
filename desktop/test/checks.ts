@@ -87,6 +87,16 @@ export async function freshEditor(): Promise<void> {
 	await d.eval("lab.calm(700, 0.3)");
 }
 
+/** The middle of the first line of the editor, where the text cursor is, in pixels from the top: each look has other bars over it. The lines are 19 apart. */
+export async function firstLine(): Promise<number> {
+	const rows = () => d.eval<string[]>("Array.from({ length: 120 }, (_, y) => lab.pixels({ x: 14, y: 30 + y, width: 20, height: 1 }).join())"), before = await rows();
+	await d.page.keyboard.type("MMMM");
+	const changed = await d.until("letters in the editor", async () => { const now = await rows(), n = now.flatMap((r, y) => r === before[y] ? [] : [y]); return n.length > 4 && n; }, 10_000);
+	for (let i = 0; i < 4; i++) await d.page.keyboard.press("Backspace");
+	await d.eval("lab.calm(500, 0.3)");
+	return 30 + Math.round((changed[0]! + changed.at(-1)!) / 2);
+}
+
 /** Start the desktop, do the checks, and say how many passed. */
 export async function main(checks: () => Promise<void>): Promise<void> {
 	try {

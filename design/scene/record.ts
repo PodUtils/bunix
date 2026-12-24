@@ -13,7 +13,10 @@ const site = await new TestSite({ brotli: true }).start(), home = profile(`recor
 try {
 	const t = await Tab.open(browser, site, "globalThis.bunixTest = { session: { background: false } }");
 	await t.waitView("setup", 120_000);
-	await t.p.evaluate("void bunix.first()");
+	// The way of a user, so that the Linux has the name that setup gives it.
+	await t.p.click("#setup button.main");
+	await t.waitFor("document.querySelector('#setup').dataset.page === 'ready'", 400_000);
+	await t.p.click("#setup button.main");
 	await t.waitRunning(300_000);
 	await t.waitText(ANY_PROMPT, 240_000);
 	await recordTerminal(t, dir, system);

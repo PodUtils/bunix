@@ -58,6 +58,9 @@ step_features() {
 	cp -R "$out/look/." "$out/features/desktop/files/"
 	mkdir -p "$out/features/desktop/files/usr/lib/podos/glx"
 	cp "$out/guest/swrast_dri.$ARCH.so" "$out/features/desktop/files/usr/lib/podos/glx/swrast_dri.so"
+	# The layer build of podos installs plain files only, and says nothing about the rest (features-in.sh).
+	links=$(find "$out"/features/*/files -type l 2>/dev/null)
+	[ -z "$links" ] || { echo "build: a layer cannot have these links: $links" >&2; exit 1; }
 }
 
 bundle() {

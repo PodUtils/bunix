@@ -319,7 +319,7 @@ await main({
 		x.ok(!await o.p.evaluate(asked), "it tries again");
 		await until(() => o.p.evaluate(asked), "the same question");
 		await o.p.click("#without-start");
-		await o.waitRunning(120_000);
+		await o.mayStartAnew("the user chose the plain system");
 		x.eq(await o.p.evaluate("bunix.session.without"), p.layered, "what the start leaves out: all layers, because they share files");
 		const bar = () => o.p.evaluate("document.getElementById('without').checkVisibility() && document.getElementById('without-now').textContent");
 		x.match(String(await bar()), /^Started without .*Only your home folder is saved\.$/);
@@ -347,7 +347,7 @@ await main({
 		x.s.refuse = () => false;
 		await x.browser();
 		const back = await x.tab();
-		await back.waitRunning(120_000);
+		await back.mayStartAnew("the start before it was the plain system");
 		x.eq(await back.p.evaluate("[bunix.session.without, document.getElementById('without').hidden]"), [[], true], "Linux with all");
 		x.eq(await back.must(IDS), ids, "all layers, and no safe mode");
 		x.eq(await back.must(list), all, "the list of the packages is the one of before");
@@ -375,7 +375,7 @@ await main({
 		x.match(title!, /^Web browser: some files are missing/);
 		x.match(text!, /without Web browser and Desktop\./);
 		await o.p.click("#without-start");
-		await o.waitRunning(120_000);
+		await o.mayStartAnew("the user chose the plain system");
 		x.eq(await o.must(`cat /home/user/f; ${about}; ls /usr/lib/kw-layer 2>/dev/null | wc -l`), "mine\ngood\n0", "the home, and a plain Linux whose packages are whole");
 		x.eq(await o.p.evaluate("[bunix.session.without, document.getElementById('m-desktop').hidden]"), [chosen.features, true], "the page offers no desktop");
 		x.match(await o.p.evaluate("document.getElementById('without-now').textContent"), /^Started without Web browser and Desktop\. Only your home folder is saved\.$/);

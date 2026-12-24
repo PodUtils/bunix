@@ -3,12 +3,13 @@
 # The tests of aot/: guest programs as packs against the reference interpreter
 # of kwemu. CI runs them (.github/workflows/aot.yml).
 #
-#   scripts/aot-test.sh [setup|quick|night FIRST LAST]...   (default: quick)
+#   scripts/aot-test.sh [setup|abi|quick|night FIRST LAST]...   (default: quick)
 #
 #   setup    LLVM, and the test harness from the pinned kwemu with the patches
 #            of podos (aot/test/inputs.env) and harness.patch, into
 #            .work/aot-cache
-#   quick    the programs for faults of the past, the decoder against LLVM,
+#   abi      pack selection and late loading on a generated guest
+#   quick    the ABI checks, the programs for faults of the past, the decoder against LLVM,
 #            private and shared memory, 40 random programs, two stop sweeps
 #   night    the random programs FIRST to LAST, and the seeds AOT_POINTS
 #
@@ -114,6 +115,7 @@ trap 'exit 1' HUP INT TERM
 # The manifest also separates local caches when a pin or build step changes.
 if [ -n "${AOT_HARNESS:-}" ]; then
 	harness=$AOT_HARNESS
+	wide=${AOT_HARNESS64:--}
 	: "${LLVM:?supply the LLVM bin directory}" "${UNKERNEL:?supply the matching SDK}"
 else
 	. ./aot/test/inputs.env
@@ -124,6 +126,7 @@ else
 	LLVM=$cache/llvm/bin
 	UNKERNEL=$cache/unkernel
 	harness=$cache/harness.wasm
+	wide=$cache/harness64.wasm
 	export LLVM UNKERNEL
 fi
 
@@ -231,6 +234,7 @@ build_inputs() {
 	(
 		cd "$tree"
 		"$base/.work/zig/zig" build pack-harness -j3 -Dkwemu-jit=true -Dkwemu-pack=true
+		cp zig-out/bin/kwemu-harness-jit.wasm "$stage/harness64.wasm"
 		LD_LIBRARY_PATH="$tmp/binaryen/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
 			"$tmp/binaryen/bin/wasm-opt" -g zig-out/bin/kwemu-harness-jit.wasm \
 			--enable-memory64 --enable-bulk-memory --enable-sign-ext \
@@ -271,6 +275,22 @@ logged() {
 passed() {
 	rm -rf "$data"
 	data=
+}
+
+abi() {
+	data=$run/abi
+	mkdir "$data"
+	python3 "$tests/abi_guests.py" "$data"
+	version=$(node "$root/aot/about.mjs" --kernel "$harness" --interface)
+	for guest in guest foreign; do
+		logged python3 "$root/aot/aot.py" --abi "$version" -j1 -o "$data/$guest.pack" "$data/$guest"
+	done
+	if [ "$wide" = - ]; then
+		echo "aot: supply AOT_HARNESS64 with the prebuilt inputs for the memory64 refusal check"
+	fi
+	logged node "$tests/abi.mjs" "$harness" "$wide" "$data/guest" \
+		"$data/guest.pack/pack.wasm" "$data/foreign.pack/pack.wasm"
+	passed
 }
 
 cases() {
@@ -327,7 +347,9 @@ while [ "$#" -gt 0 ]; do
 	shift
 	case "$mode" in
 	setup) ;;
+	abi) abi ;;
 	quick)
+		abi
 		python3 "$tests/analysis.py"
 		python3 "$tests/verification.py"
 		node "$tests/node-packs.mjs"

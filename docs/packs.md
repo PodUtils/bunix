@@ -6,6 +6,19 @@ application pack. A pack identifies guest code by its page contents.
 Verify it against the executable from the image or tools disk that will
 use it.
 
+## Check pack selection
+
+Run `sh scripts/aot-test.sh abi`. The quick suite also runs this check.
+It builds two guest programs with different code pages. The first writes
+to the console before it enters a loop. The host loads its pack at that
+write and checks that translated instructions run. With the foreign pack
+alone, the same guest must finish with zero translated instructions.
+
+The normal setup builds both memory widths of the harness. With prebuilt
+inputs, set `LLVM`, `UNKERNEL`, `AOT_HARNESS` (32-bit memory) and
+`AOT_HARNESS64` (the Zig output before memory lowering). Without the
+last file the test covers only the 32-bit kernel.
+
 ## Check Node on a tools disk
 
 The Node check uses the upstream Linux arm64 build of Node 24.24.0. The

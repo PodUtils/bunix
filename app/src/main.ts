@@ -70,8 +70,7 @@ export class App {
 	broken: string | null = null;
 	claim: Claim | null = null;
 	screen: Screen | null = null;
-	readonly steps = new Steps();
-	readonly typed = typedOf(this);
+	readonly steps = new Steps(); readonly typed = typedOf(this);
 	readonly status = new Status(); readonly look = new Look(this.base); readonly programs = new Programs(this);
 	readonly menu = new Menu(this);
 	readonly desktop = new DesktopSlot(this);

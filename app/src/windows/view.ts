@@ -64,6 +64,9 @@ export class WindowView {
 	#port: MessagePort | null = null;
 	#target: Target | null = null;
 	#info: SurfaceInfo | null = null;
+	#document: Target | null = null;
+	#keys: KeyboardEvent[] = [];
+	#overflow = false;
 	#mounted: ReturnType<ViewModule["mount"]> | null = null;
 	#timer: ReturnType<typeof setTimeout> | undefined;
 	/** The program is on the screen and takes input. */
@@ -83,6 +86,29 @@ export class WindowView {
 		style.textContent = STYLE;
 		this.screen = document.createElement("div");
 		this.screen.className = "screen";
+		const hold = (e: KeyboardEvent) => {
+			if (this.ready || !this.#document || e.code === "F11") return;
+			e.preventDefault();
+			e.stopImmediatePropagation();
+			if (e.repeat || this.#overflow) return;
+			if (this.#keys.length >= 256) {
+				this.#overflow = true;
+				this.#keys.length = 0;
+				this.#tell(-2, words.keysFull, []);
+				return;
+			}
+			this.#keys.push(new KeyboardEvent(e.type, e));
+		};
+		this.screen.addEventListener("keydown", hold, { capture: true, signal });
+		this.screen.addEventListener("keyup", hold, { capture: true, signal });
+		window.addEventListener("blur", () => {
+			const down = new Map<string, KeyboardEvent>();
+			for (const e of this.#keys) {
+				if (e.type === "keydown") down.set(e.code, e);
+				else down.delete(e.code);
+			}
+			for (const e of down.values()) this.#keys.push(new KeyboardEvent("keyup", e));
+		}, { signal });
 		this.#card.className = "card";
 		this.#toast.className = "toast";
 		this.#toast.setAttribute("role", "status");
@@ -145,6 +171,7 @@ export class WindowView {
 
 	wait(target: Target): void {
 		this.disconnect();
+		if (this.#document && !sameTarget(this.#document, target)) this.#discardKeys();
 		this.#target = target;
 		this.#say(words.connecting, []);
 	}
@@ -153,7 +180,17 @@ export class WindowView {
 		this.#drop();
 		const gone = why === "unavailable" || why === "target";
 		this.#say(words.errors[why], gone ? ["again"] : ["retry"]);
-		if (gone) this.#o.ended();
+		if (gone) {
+			this.#discardKeys();
+			this.#o.ended();
+		}
+	}
+
+	#discardKeys(): void {
+		if (this.#keys.length) this.#tell(-2, words.keysChanged, []);
+		this.#keys.length = 0;
+		this.#overflow = false;
+		this.#document = null;
 	}
 
 	/** No page has the machine: this window starts it, and that takes longer. */
@@ -195,11 +232,13 @@ export class WindowView {
 			case "on-desktop":
 				if (!target(m.target) || m.target.t !== "surface" || (this.#target?.t === "surface" && !sameTarget(this.#target, m.target))) return this.problem("target");
 				this.#drop();
+				this.#discardKeys();
 				this.#o.confirmed(m.target);
 				this.#say(words.noDisplay, ["retry"]);
 				this.#o.ended();
 				return;
 			case "ended":
+				this.#discardKeys();
 				this.#drop();
 				this.#say(words.ended, ["again"]);
 				this.#o.ended();
@@ -264,7 +303,11 @@ export class WindowView {
 		this.#mounted = module.mount(this.screen, port, {
 			label: words.screen,
 			onPicture: () => {
+				if (this.#port !== connection) return;
+				this.#document = target;
 				this.ready = true;
+				this.#overflow = false;
+				for (const event of this.#keys.splice(0)) this.screen.dispatchEvent(event);
 				this.#say(null, []);
 			},
 			onControls: () => this.#controls(true),

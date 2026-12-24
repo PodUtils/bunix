@@ -12,6 +12,8 @@ export const words = {
 	machine: "Your Linux starts",
 	starting: "The program starts",
 	slow: "The first start of a program takes the longest.",
+	keysFull: "Too many keys arrived while reconnecting. Type the pending text again.",
+	keysChanged: "The document changed before the pending keys could be sent.",
 	paused: "Your Linux is not open in this browser now.",
 	ended: "The program has closed.",
 	noDisplay: "All program displays are in use, so this program is on your Linux desktop.",

@@ -51,7 +51,7 @@ export class DesktopSlot {
 		if (this.#running) this.#part?.stop();
 		this.#running = false;
 		this.#show(false);
-		el("m-desktop").hidden = !this.#app.session?.system.desktop;
+		el("m-desktop").hidden = !this.#app.session?.system.desktop || this.#app.session.without.includes("desktop");
 	}
 
 	#show(v: boolean): void {

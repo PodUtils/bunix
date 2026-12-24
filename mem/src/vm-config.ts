@@ -44,7 +44,7 @@ export interface VmConfig {
 	image?: ImageConfig;
 	/** More disks that are only read, after the writable one. The guest finds each one by its label. */
 	layers?: ImageConfig[];
-	/** A layer that is not whole gets no new byte for this time (ms): then the start ends with "layer-missing". */
+	/** A layer that is not whole gets no new byte for this time (ms): then the start ends with "layer-missing". Infinity: it waits. */
 	layerMs?: number;
 	/** The writable disk. */
 	data?: { name: string; sizeMiB?: number };

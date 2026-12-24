@@ -36,10 +36,11 @@ async function whole(im: CachedImage, ms: number): Promise<boolean> {
 	if (im.store.complete) return true;
 	const stop = new AbortController();
 	let had = -1, at = performance.now();
+	const limit = () => (ms !== Infinity && navigator.onLine === false ? Math.min(ms, OFFLINE_MS) : ms);
 	const look = setInterval(() => {
 		const n = im.store.count, now = performance.now();
 		if (n !== had) [had, at] = [n, now];
-		else if (now - at > (navigator.onLine === false ? Math.min(ms, OFFLINE_MS) : ms)) stop.abort();
+		else if (now - at > limit()) stop.abort();
 	}, Math.min(250, ms / 4));
 	try {
 		return await fetchRest(im, () => true, stop.signal, () => false, 0);

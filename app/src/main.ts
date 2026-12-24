@@ -261,13 +261,14 @@ export class App {
 
 	/** Start or go on. Only the tab that has the machine can do it. */
 	async start(fresh = false): Promise<void> {
+		// At once: what the user types from now on is for this Linux.
+		if (!fresh && this.claim?.held) this.steps.begin(words.starts, "unknown");
 		await this.session?.end();
 		const { claim } = this, { id } = this.record!;
 		if (!claim?.held) {
 			this.claim = null;
 			return this.#other();
 		}
-		if (!fresh) this.steps.begin(words.starts, "unknown");
 		const has = await (async () => (fresh || await this.machines.enter(id)) && this.machines.startWith(id, (d) => this.content.release(d)))().catch((e) => {
 			if (this.claim === claim) throw e;
 		});

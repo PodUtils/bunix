@@ -20,7 +20,8 @@ const early: EarlyKeys = { list: [], onTake: null };
 /** Nothing on the page has the focus, and the page shows or starts a Linux. */
 function nobody(): boolean {
 	const a = document.activeElement, view = document.body?.dataset.view;
-	return (!a || a === document.body || a === document.documentElement) && !document.querySelector("dialog[open]") && (!view || ["wait", "steps", "machine"].includes(view));
+	// A button that is gone from the page keeps the focus for a moment.
+	return (!a || a === document.body || a === document.documentElement || !a.checkVisibility()) && !document.querySelector("dialog[open]") && (!view || ["wait", "steps", "machine"].includes(view));
 }
 
 function take(e: Event, t: Taken): void {

@@ -78,3 +78,9 @@ test("the keys of a terminal, and none that means something for the browser", ()
 	assert.equal(k("@", { ctrlKey: true, altKey: true, getModifierState: (m: string) => m === "AltGraph" }), "@", "AltGr");
 	for (const [key, o] of [["r", { ctrlKey: true }], ["v", { ctrlKey: true }], ["F5", {}], ["Shift", {}], ["c", { metaKey: true }], ["ArrowLeft", { altKey: true }], ["Dead", {}]] as const) assert.equal(k(key, o), null, key);
 });
+
+test("the line about the rest of the system never says that all is here and something is missing", () => {
+	assert.equal(words.rest("31 MB", "180 MB", false), "31 MB of 180 MB of the system is here");
+	assert.equal(words.rest("180 MB", "180 MB", false), "");
+	assert.match(words.rest("180 MB", "180 MB", true), /^Almost all of 180 MB of the system is here\. The site isn't sending/);
+});

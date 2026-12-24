@@ -18,7 +18,8 @@ import { fetchRest } from "./prefetch.ts";
 import { GuestLink } from "./netlink.ts";
 import { imageDisk, sdkDisk } from "./vm-disks.ts";
 import { ResumeError, unhex } from "./vm-error.ts";
-import { checkSnapshot, prepareColdBoot, restoreMemory, withBootHandles } from "./vm-snapshot.ts";
+import { openRecoveryPoint } from "./disk-points.ts";
+import { prepareColdBoot, restoreMemory, withBootHandles } from "./vm-snapshot.ts";
 import { SnapFile, type LoadStats } from "./snapfile.ts";
 import type { BootReport, FreezeOptions, FreezeReport, HostDisk, VmConfig, VmHooks, VmStats, WakeReason } from "./vm-config.ts";
 
@@ -134,7 +135,7 @@ export class Vm {
 
 			let restore: KernelSnapshot | undefined, load: LoadStats | undefined, savedAt: number | undefined;
 			const now: MachineNow = { kernelId: cfg.kernelId, abi: cfg.abi, cpus, memoryBytes: (cfg.boot.memoryMiB ?? 512) * MiB, disks };
-			const m: Match = checkSnapshot(snap, now, cfg.fresh);
+			const m: Match = await openRecoveryPoint(snap, now, cfg.fresh);
 			const from = (meta: SnapMeta, read: MachineSource["load"]) => {
 				savedAt = meta.savedAt;
 				restore = restoreMemory(meta, async (dst, usedEnd) => void (load = await read(dst, usedEnd)));
@@ -411,7 +412,8 @@ export class Vm {
 						savedAt: Date.now(), disks: s.disks, hooks: await this.onParked?.(), host: { ...host, input: b64(input) }, page: page?.(),
 					};
 					const stop = signal ? AbortSignal.any([given, signal]) : given;
-					const saved = await this.#snap.save(memory, freeMap, meta, { signal: stop, quick });
+					const checked = meta.disks.some(d => d.point !== undefined);
+					const saved = await this.#snap.save(memory, freeMap, meta, { signal: stop, quick: !checked && quick });
 					this.#savedMeta = meta;
 					this.#frozenAs = this.#snap.current;
 					report = { ...saved, parkMs, tries };

@@ -2,31 +2,54 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setImmediate as turn } from "node:timers/promises";
+import { SegDevice } from "../../../disk/src/device.ts";
+import { SegDisk } from "../../../disk/src/disk.ts";
+import { ModelDir } from "../../../disk/test/model.ts";
 import { disksDiffer } from "../../src/guard.ts";
 import { Drive, flushError } from "../saves-disk.ts";
 import { bootWorker, savedDisk } from "./hold-worker.mjs";
 
 for (const mode of ["main only", "extra before close", "extra after close"]) {
 	test(mode, { timeout: 10000 }, async t => {
-		const main = await savedDisk("main"), extra = mode.startsWith("extra") ? await savedDisk("extra") : null;
+		const extraFiles = new ModelDir();
+		const main = await savedDisk("main"), extra = mode.startsWith("extra") ? await savedDisk("extra", extraFiles) : null;
 		const w = await bootWorker(t, main, { more: extra ? [extra] : [] });
 		const data = new Uint8Array(4096).fill(37);
-		if (mode === "extra before close" && !extra.hold.on) await extra.write(0, [data]);
-		const answer = await w.closeAnswer();
-		if (mode === "main only") assert.equal(answer, 1);
-		if (answer === 2) return;
-		assert.equal(answer, 1);
-		const written = Promise.resolve((extra ?? main).write(0, [data]));
-		// A timer or input can ask to release the writes after the answer.
-		w.vm.use();
-		await turn();
+		let early, durable, flushed = false;
+		if (mode === "extra before close") {
+			early = extra.write(0, [data]);
+			if (!extra.hold.on) await early;
+		}
 		try {
-			assert.equal(disksDiffer(w.states, w.disks), null, "a disk changed after the saved answer");
+			const answer = await w.closeAnswer();
+			if (mode === "main only") assert.equal(answer, 1);
+			if (answer === 2) return;
+			assert.equal(answer, 1);
+			const device = extra ?? main;
+			durable = Promise.resolve(device.write(0, [data])).then(() => device.flush()).then(() => { flushed = true; });
+			// A timer or input can ask to release the writes after the answer.
+			w.vm.use();
+			await turn();
+			let mismatch = disksDiffer(w.states, w.disks);
+			if (extra && flushed) {
+				extraFiles.powerCut(() => 0.999);
+				const again = new SegDevice(await SegDisk.open(extraFiles.mount(), { name: "extra", batch: 4, waitMs: 0 }));
+				try {
+					const read = new Uint8Array(data.length);
+					await again.read(0, [read]);
+					assert.deepEqual(read, data, "the secondary write reached the medium");
+					mismatch = disksDiffer(w.states, [main, again]);
+					t.diagnostic("secondary flush acknowledged and its bytes recovered before go-on");
+				} finally {
+					again.close();
+				}
+			}
+			assert.equal(mismatch, null, "a disk changed after the saved answer");
 		} finally {
 			w.send({ t: "go-on" });
 			await turn();
 			w.vm.use();
-			await written;
+			await Promise.all([early, durable]);
 		}
 	});
 }

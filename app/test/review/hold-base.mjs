@@ -47,11 +47,12 @@ test("an in-progress save over an OPFS base cannot invalidate a confirmed close"
 	const closing = w.closeAnswer();
 	await turn();
 	release.resolve();
+	let mismatch = null;
 	try {
 		if (await closing === 1) {
 			// A writer that respects the lock can stay pending until go-on.
 			await Promise.race([replace, pause(250)]);
-			assert.equal(disksDiffer(w.states, w.disks), null, "the base replacement invalidated the saved answer");
+			mismatch = disksDiffer(w.states, w.disks);
 		}
 	} finally {
 		w.send({ t: "go-on" });
@@ -60,4 +61,5 @@ test("an in-progress save over an OPFS base cannot invalidate a confirmed close"
 	const block = new Uint8Array(4096);
 	await main.read(0, [block]);
 	assert.ok(block.every(b => b === 43));
+	assert.equal(mismatch, null, "the base replacement invalidated the saved answer");
 });

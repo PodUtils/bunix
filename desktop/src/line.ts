@@ -129,7 +129,7 @@ export class InputLine {
 	#ask(before?: Paste): void {
 		if (this.#asking) return;
 		const n = this.#open, link = this.#link, pasting = this.#pasting;
-		const touched = this.#touched, button = this.#button, p = this.#sync(button ?? (before || pasting || touched || this.#kind === "button" ? "client" : "input"));
+		const touched = this.#touched, button = this.#button, check = button ?? (before || pasting || touched || this.#kind === "button" ? "client" : "input"), p = this.#sync(check);
 		this.#touched = false;
 		this.#asksTouched = touched;
 		if (!p) {
@@ -148,8 +148,8 @@ export class InputLine {
 		void p.then(() => {
 			if (link !== this.#link) return;
 			this.#answered();
-			// It answered by itself.
-			if (!this.#tried) this.#left = false;
+			// A program answered by itself.
+			if (!this.#tried && check !== "input") this.#left = false;
 			this.#open -= n;
 			if (before) before.ready = true;
 			if (button === this.#button) this.#button = null;

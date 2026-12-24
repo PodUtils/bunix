@@ -68,6 +68,9 @@ async function round() {
 		else if (/\.js$/.test(f) && !/javascript/.test(r.type)) note(f, r, `, but the type is ${r.type}`);
 	}
 	if (!v.release && !v.from) {
+		// A browser must get the page as we built it: a host can put something into it, for example a script that counts visitors.
+		const plain = await ask("./"), seen = await fetch(base, { cache: "no-store", signal: AbortSignal.timeout(60_000), headers: { accept: "text/html,application/xhtml+xml,*/*;q=0.8", "accept-encoding": "gzip, deflate, br", "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/160.0.0.0 Safari/537.36" } }).then(async (r) => Buffer.from(await r.arrayBuffer()), () => null);
+		if (seen && plain.body && !seen.equals(plain.body)) bad.push(`./: a browser gets another page than the one that we built, ${seen.length} and ${plain.body.length} bytes: ${[...seen.toString().matchAll(/<script[^>]*src="?([^" >]+)/g)].map((m) => m[1]).find((u) => !plain.body.includes(u)) ?? "something is put into it"}`);
 		const r = await ask("relay.json");
 		const f = r.status === 200 ? JSON.parse(r.body) : null;
 		if (!f) note("relay.json", r);

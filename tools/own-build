@@ -32,6 +32,7 @@ done
 node scripts/label-testing.mjs app/dist/index.html
 echo '{ "relayFile": "relay.json", "spare": ["r/"] }' >app/dist/config.json
 python3 -I scripts/private-names.py --files app/dist
+node scripts/check-list.mjs app/dist
 rm -f app/dist/relay.json
 tar -cf "$out/site.tar" -C app/dist .
 node -e '

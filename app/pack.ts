@@ -240,9 +240,12 @@ buildSync({
 });
 
 // Hosts that read this file (Cloudflare Pages, Netlify) send these headers. For the others, the service worker adds them.
+// "no-transform": Cloudflare puts a script of its own analytics into a page for a browser, and then the page is not ours any more.
 writeFileSync(join(out, "_headers"), `/*
   Cross-Origin-Opener-Policy: same-origin
   Cross-Origin-Embedder-Policy: require-corp
   Cross-Origin-Resource-Policy: same-origin
+/
+  Cache-Control: public, max-age=0, must-revalidate, no-transform
 ${share.map((f) => `/${basename(f)}\n  Content-Type: text/plain; charset=utf-8\n`).join("")}${["p", "c"].map((d) => `/${d}/*\n  Cache-Control: public, max-age=31536000, immutable\n`).join("")}`);
 console.log(`pack: build ${build}, release ${name.slice(0, 12)} (${release.title}), ${Object.entries(systems).map(([id, s]) => `${id}: golden ${s.golden ? `${(parts[s.golden]!.bytes / 1e6).toFixed(1)} MB` : "none"}, first start ${(s.firstBytes / 1e6).toFixed(1)} MB`).join("; ")}`);

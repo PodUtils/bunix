@@ -92,7 +92,7 @@ export async function bootWorker(t, main, {
 	serveVm({ openData: async () => main, moreDisks: async () => more, started: running => { vm = running; } });
 	const send = data => globalThis.onmessage({ data });
 	send({ t: "boot", protocol: PROTOCOL, port: null, cfg: {
-		dir: "test", hold: true, kernelId: "test", abi: "test", codec, boot: { memoryMiB: 1 },
+		dir: "test", kernelId: "test", abi: "test", codec, boot: { memoryMiB: 1 },
 		agent: { file: "guest", args: [] }, data: { name: "main" },
 	} });
 	const reply = await boot.promise;

@@ -232,7 +232,7 @@ await main({
 		await device("web touch screen");
 		await pen("mouseMoved", 300, 0);
 		await device("web pen");
-		await t.must("DISPLAY=:0 systemd-run --user --quiet sh -c 'exec stdbuf -oL xinput test-xi2 --root >/tmp/xi'", "user");
+		await t.must(`${RUN} sh -c 'exec stdbuf -oL xinput test-xi2 --root >/tmp/xi'`);
 		await until("the listener", async () => (await t.sh("test -e /tmp/xi && pgrep -x xinput", "user")).exitCode === 0, 10_000);
 		await sleep(1000);
 		await finger([[300, 300], [300, 320], [300, 340]]);

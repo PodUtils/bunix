@@ -26,8 +26,8 @@ if a line does not say more.
 | Part | State |
 | --- | --- |
 | systemd | It boots with no failed unit. 13 groups of checks (sockets, timers, control groups, sandbox options, sessions, journal, containers, `apt`): 12 pass. `IOWeight=` does not work, because the kernel has no scheduler with weights. |
-| First visit | A setup installs Linux: the user picks a system, programs and settings, or takes the recommended ones with one click. From this click to the first answered command: 28 s and 43 MB with 20 Mbit/s and 40 ms (one run). The other files, 130 MB, come while the user works. After that, Linux starts without internet. |
-| Later visits | Linux goes on from its saved memory: 1.3 to 1.7 s from the address to the prompt (medians of three series of 20 visits). |
+| Setup | Like the installer of a Linux on a PC, but with one button: it loads Debian, starts it, makes the settings, checks it, saves it, and opens it again. Or choose the programs, the language, the time zone and the memory. Setup goes on after a closed tab or a lost line. From the click to the first answered command: about 30 s on a line of 20 Mbit/s, with 43 MB of 173; the rest comes while the user works. One browser can have several Linuxes, with a start page, and programs can be added and removed later. |
+| Start | A later visit goes on where the user was: 1.1 s from the page to the first answer of the shell (Edge 159 on Windows and Chromium, median of 3 rounds). 20 of 20 visits after a killed browser and 20 of 20 after a closed window went on (Edge). |
 | Disk | A compressed log in the storage of the browser. A simulator, kills of the browser and replayed power cuts test it. |
 | Memory | After a job of 300 MB in the guest, the tab goes from 661 MiB back to 103 MiB within 60 s, with a pause of 0.4 s. |
 | Snapshots | 270 random kills of the tab or the browser gave no damaged file system and no wrong state. |
@@ -61,9 +61,9 @@ of 7 runs, the kernel of upstream without our translator):
 
 ## Limits
 
-* While Linux loads something from the internet, the machine cannot move to
-  another tab, and "sleep" is refused. The regular save works, so no work is
-  lost. The repair is in test.
+* When your Linux moves to another tab, or when you open it again later,
+  downloads and other connections that were running stop. Start them again.
+  "Sleep" in the same tab does not cut them.
 * The browser must have JSPI. Chrome and Edge 137 or later have it. Only
   Chromium and Edge are tested. Brave, Firefox and Safari are not tested.
 * Edge with "enhanced security" blocks the kernel: in the strict mode on each
@@ -78,8 +78,10 @@ of 7 runs, the kernel of upstream without our translator):
 ## Try it
 
 The test site is <https://bunix.ajam.dev>. Do not keep anything in it that
-you need: an update can make a machine unusable. The setup gets about
-40 MB before the first start, and 170 MB until all of it is in the browser.
+you need: an update can make a machine unusable. Setup loads about
+45 MB before Linux is ready: about 30 s on a line of 20 Mbit/s. The other
+130 MB come while you use it, and then it starts without internet. Later
+visits start from what the browser has saved.
 
 A release will be an archive of static files with a small server script:
 unpack, run, open `http://localhost:8080/` (`T-005`).
@@ -113,7 +115,6 @@ read [SECURITY.md](SECURITY.md).
 
 * [AGENTS.md](AGENTS.md)
 * [docs/design.md](docs/design.md)
-* [docs/setup-file.md](docs/setup-file.md)
 * [docs/before-beta.md](docs/before-beta.md)
 * [docs/hosting.md](docs/hosting.md)
 * [docs/HANDOFF.md](docs/HANDOFF.md)

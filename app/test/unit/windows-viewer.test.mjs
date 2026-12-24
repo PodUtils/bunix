@@ -71,6 +71,7 @@ async function fixture(t) {
 		}
 		window.trial = { view, received, attempts, connect,
 			pause() { host.postMessage({ t: "paused" }); seat.close(); },
+			endDialog(id) { host.postMessage({ t: "dialog-ended", instance: id }); },
 			dialog(id) {
 				host.postMessage({ t: "another", info: { ...info, title: id, id }, target: { ...target, id, instance: id } });
 			},
@@ -128,4 +129,14 @@ test("keep a pending dialog available after the user reads its message", async t
 	await button.waitFor();
 	await page.clock.fastForward(31_000);
 	assert.equal(await button.count(), 1, "an unanswered dialog still has its Open button");
+});
+
+test("a refused retry keeps the offer until the guest dialog closes", async t => {
+	const page = await fixture(t);
+	await page.evaluate(() => trial.dialog("first"));
+	const button = page.locator(".toast button");
+	await button.click();
+	assert.equal(await button.count(), 1);
+	await page.evaluate(() => trial.endDialog("first"));
+	await button.waitFor({ state: "detached" });
 });

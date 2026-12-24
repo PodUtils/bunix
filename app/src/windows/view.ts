@@ -250,16 +250,21 @@ export class WindowView {
 				if (info && info.id === this.#info?.id) this.#metadata(info);
 				return;
 			}
+			case "dialog-ended":
+				if (key(m.instance)) this.#tell(`dialog-${m.instance}`, "", []);
+				return;
 			case "another": {
 				const info = surfaceInfo(m.info);
-				if (!info || this.#o.another(info, m.target)) return;
-				this.#tell(-1, words.another(info.title.slice(0, 80)), [[words.open, () => void this.#o.another(info, m.target)]]);
+				if (!info || !target(m.target) || m.target.t !== "surface" || m.target.id !== info.id) return;
+				const id = `dialog-${m.target.instance}`;
+				if (this.#o.another(info, m.target)) return this.#tell(id, "", []);
+				this.#tell(id, words.another(info.title.slice(0, 80)), [[words.open, () => this.#o.another(info, m.target)]], true);
 			}
 		}
 	}
 
 	/** A note over the program, with its buttons. Without buttons it goes by itself. */
-	#tell(id: number, text: string, buttons: readonly (readonly [string, () => void])[]): void {
+	#tell(id: number | string, text: string, buttons: readonly (readonly [string, () => void | boolean])[], keep = false): void {
 		for (const old of this.#toast.children) if ((old as HTMLElement).dataset.id === String(id)) old.remove();
 		if (text) {
 			const note = document.createElement("div");
@@ -270,14 +275,14 @@ export class WindowView {
 				b.type = "button";
 				b.textContent = name;
 				b.onclick = () => {
+					if (fn() === false) return;
 					note.remove();
-					fn();
 					this.#mounted?.focus();
 				};
 				note.append(b);
 			}
 			this.#toast.append(note);
-			setTimeout(() => note.remove(), buttons.length ? 30_000 : 6000);
+			if (!keep) setTimeout(() => note.remove(), buttons.length ? 30_000 : 6000);
 		}
 	}
 

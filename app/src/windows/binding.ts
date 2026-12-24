@@ -19,6 +19,7 @@ export class Binding {
 	#surface: Surface | null = null;
 	#unwatch: (() => void) | null = null;
 	#shown = true;
+	#dialogs = new Map<string, () => void>();
 
 	readonly windowClosed?: () => boolean;
 
@@ -45,6 +46,8 @@ export class Binding {
 		this.#off.abort();
 		clearTimeout(this.#timer);
 		this.#unwatch?.();
+		for (const off of this.#dialogs.values()) off();
+		this.#dialogs.clear();
 		if (final) this.#post(final);
 		this.#port.onmessage = this.#port.onmessageerror = null;
 		this.#port.close();
@@ -85,7 +88,16 @@ export class Binding {
 			const now = surfaceInfo((event === "another" && other ? other : surface).info());
 			if (!now) return;
 			if (event === "metadata") return this.#post({ t: "metadata", info: now });
-			if (other) this.#post({ t: "another", info: now, target: { t: "surface", id: now.id, instance: other.instance } });
+			if (other) {
+				const id = other.instance;
+				if (!this.#dialogs.has(id)) this.#dialogs.set(id, other.watch((change) => {
+					if (change !== "ended") return;
+					this.#dialogs.get(id)?.();
+					this.#dialogs.delete(id);
+					this.#post({ t: "dialog-ended", instance: id });
+				}));
+				this.#post({ t: "another", info: now, target: { t: "surface", id: now.id, instance: id } });
+			}
 		});
 		const { o } = this.#host;
 		this.#post({ t: "surface", version: VERSION, info, instance: surface.instance, module: o.address(o.current()!.module), lifetime }, [port]);

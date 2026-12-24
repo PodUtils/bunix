@@ -28,6 +28,7 @@ export type ToView =
 	| { t: "metadata"; info: SurfaceInfo }
 	/** The program opened one more window. */
 	| { t: "another"; info: SurfaceInfo; target: Target }
+	| { t: "dialog-ended"; instance: string }
 	| { t: "paused" | "ended" }
 	| { t: "error"; why: Reason };
 

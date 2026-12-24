@@ -105,6 +105,9 @@ test("a viewer gets its window, and news of it", async () => {
 	s.tell("another", other);
 	assert.deepEqual(p.last("another")!.target, w.of(other));
 	assert.equal(p.last("another")!.info.width, 640);
+	other.tell("ended");
+	assert.equal(p.last("dialog-ended")?.instance, other.instance);
+	assert.equal(other.watchers.size, 0);
 	s.tell("ended");
 	assert.ok(p.last("ended") && p.closed);
 	assert.equal(s.watchers.size, 0);

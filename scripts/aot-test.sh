@@ -330,6 +330,7 @@ while [ "$#" -gt 0 ]; do
 	quick)
 		python3 "$tests/analysis.py"
 		python3 "$tests/verification.py"
+		node "$tests/node-packs.mjs"
 		python3 "$tests/bitmask.py"
 		cases
 		data=$run/decode

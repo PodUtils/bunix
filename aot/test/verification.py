@@ -59,9 +59,9 @@ export class Machine extends Guest {
 				err: packed && process.env.ERR_SPACE ? ' ' : '',
 			}),
 			marks: async () => ({prompt: 0}),
-			stats: async () => ({jit: {compiled: 0}, packs: {active: packed, errors: [],
+			stats: async () => ({jit: {compiled: 0}, packs: {active: packed || Number(process.env.EXTRA_ACTIVE ?? 0), errors: [],
 				loads: process.env.NO_LOAD ? [] : loads,
-				hits: 0, pages: 1, insns: process.env.IDLE ? 0 : packed * 10}}),
+				hits: 0, pages: 1, insns: process.env.IDLE ? 0 : (packed || Number(process.env.EXTRA_RAN ?? 0)) * 10}}),
 		});
 	}
 	async booted() { return 'running'; }
@@ -86,6 +86,8 @@ export class Machine extends Guest {
 				("failed on both", "job\texit 7", "1", {"FAIL": "1"}, False),
 				("stdout space", "job\techo same", "1", {"OUT_SPACE": "1"}, False),
 				("stderr space", "job\techo same", "1", {"ERR_SPACE": "1"}, False),
+				("active in control", "job\techo same", "1", {"EXTRA_ACTIVE": "1"}, False),
+				("ran in control", "job\techo same", "1", {"EXTRA_RAN": "1"}, False),
 				("idle pack", "job\techo same", "1", {"IDLE": "1"}, False),
 			):
 				with self.subTest(name=name):

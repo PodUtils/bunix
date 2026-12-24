@@ -116,7 +116,7 @@ for (let i = 0; i < Number(opt.runs); i++) for (const v of i % 2 ? [...variants]
 	row.packpages = `${s.packs.hits}/${s.packs.pages}`;
 	row.pack = { ...s.packs, profile: undefined, errors: undefined, minsns: Math.round(s.packs.insns / 1e6) };
 	if (s.packMs) row.packMs = Math.round(s.packMs);
-	const codes = [...new Set(s.packs.errors.map((e) => e.code))].join(), want = options(v).packs?.length ? opt.expect ?? "" : "";
+	const codes = [...new Set(s.packs.errors.map((e) => e.code))].join(), want = selected.packs.length ? opt.expect ?? "" : "";
 	for (const offer of offers) {
 		if (!want && !s.packs.loads.some((load) => new URL(load.url).pathname === offer.url && Number.isFinite(load.ms))) {
 			bad++;
@@ -124,9 +124,10 @@ for (let i = 0; i < Number(opt.runs); i++) for (const v of i % 2 ? [...variants]
 		}
 	}
 	if (codes !== want) { bad++; console.log(s.packs.errors); }
-	if (options(v).packs?.length && s.packs.active !== (want ? 0 : options(v).packs.length)) { bad++; console.log(`${s.packs.active} packs in use`); }
+	if (s.packs.active !== (want ? 0 : selected.packs.length)) { bad++; console.log(`${s.packs.active} packs in use`); }
 	// A pack that is there but never ran proves nothing.
-	if (!want && options(v).packs?.length && !(s.packs.insns > 0)) { bad++; console.log(`${v}: the pack did not run`); }
+	if (!selected.packs.length && s.packs.insns > 0) { bad++; console.log(`${v}: a pack ran in the unpacked control`); }
+	if (!want && selected.packs.length && !(s.packs.insns > 0)) { bad++; console.log(`${v}: the pack did not run`); }
 	if (opt.record) writeFileSync(opt.record, JSON.stringify(s.packs.profile));
 	rows.push(row);
 	console.log(JSON.stringify(row));

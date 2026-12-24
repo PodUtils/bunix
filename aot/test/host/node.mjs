@@ -3,6 +3,7 @@
 // through the SDK of the upstream checkout. The host of Chromium
 // (chromium.mjs) has the same functions.
 import { existsSync, readFileSync, rmSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { gunzipSync } from "node:zlib";
@@ -18,7 +19,7 @@ export async function nodeHost(cfg) {
 	const bytes = readFileSync(cfg.bundle);
 	const template = sdk.bundledBoot(await WebAssembly.compile(bytes)).datadisk;
 	const files = cfg.packs ?? [];
-	const packs = files.map((f, i) => cfg.offers?.[i] ? null : new WebAssembly.Module(readFileSync(f)));
+	const startup = files.map((_, i) => i).filter((i) => !cfg.offers?.[i]);
 	const offerFiles = Object.entries(cfg.offers ?? {}).map(([i, offer]) => [offer.url, files[i]]);
 	const server = offerFiles.length ? await serve(cfg.src, Object.fromEntries(offerFiles)) : null;
 	const snapshots = new Map();
@@ -45,14 +46,15 @@ export async function nodeHost(cfg) {
 		const dec = new TextDecoder();
 		const log = [];
 		const clock = promptClock(performance.now(), (s) => vm.write(s));
-		const mine = (o.packs ?? packs.map((_, i) => i)).map((i) => packs[i]);
+		const selected = o.packs ?? startup;
+		const load = () => Promise.all(selected.map(async (i) => WebAssembly.compile(await readFile(files[i]))));
 		const vm = await sdk.createKernel({
 			worker: true,
 			kernel: o.bundle ? readFileSync(o.bundle) : bytes,
 			distro: { kind: "file", path: cfg.image, readOnly: true, sha256: cfg.imageSha256 },
 			disks: [...(o.disk ? [{ kind: "file", path: diskFile(o.disk) }] : []), ...(o.packages ? [{ kind: "file", path: cfg.packages, readOnly: true }] : [])],
 			jit: o.jit,
-			packs: { packs: o.late ? [] : mine, record: o.record,
+			packs: { packs: o.late ? [] : await load(), record: o.record,
 				offers: (o.offers ?? []).map((offer) => ({ ...offer, url: new URL(offer.url, server.url).href })) },
 			memoryMiB: o.mem ?? cfg.mem,
 			cpus: o.cpus ?? cfg.cpus,
@@ -64,12 +66,12 @@ export async function nodeHost(cfg) {
 			log: (...a) => log.push(a.join(" ")),
 			onOutput: (b) => { const s = dec.decode(b, { stream: true }); text += s; clock.see(s); },
 		});
-		if (o.late) setTimeout(() => vm.addPacks(mine), o.late);
+		let loadError, timer;
 		const port = {
 			console: async () => text,
 			marks: async () => clock.at,
 			log: () => log,
-			stats: async () => vm.stats(),
+			stats: async () => { if (loadError) throw loadError; return vm.stats(); },
 			write: async (s) => vm.write(s),
 			async exec(cmd, args, e) {
 				const r = await vm.exec(cmd, args, { user: e.user, timeout: e.timeout });
@@ -77,20 +79,29 @@ export async function nodeHost(cfg) {
 			},
 			exited: (ms) => Promise.race([vm.exited.then((x) => x.kind ?? "exit"), new Promise((r) => setTimeout(() => r(null), ms))]),
 			/** End the machine with no word to the guest: a killed tab. */
-			async kill() { vm.stop({ reason: "test: kill" }); await vm.exited; live.delete(port); },
+			async kill() { vm.stop({ reason: "test: kill" }); await vm.exited; },
 			async snapshot(name, s = {}) {
 				const t = performance.now();
 				const snap = await vm.snapshot({ stop: s.stop ?? true, dropCaches: true });
 				const ms = performance.now() - t;
 				const enc = sdk.encodeSnapshot(snap);
 				snapshots.set(name, enc);
-				if (s.stop ?? true) { await vm.exited; live.delete(port); }
+				if (s.stop ?? true) await vm.exited;
 				return { ms: Math.round(ms), bytes: enc.length };
 			},
 			async usbPlug() { port.slot = await vm.usb.attach(new sdk.FakeUsbBackend()); },
 			async usbUnplug() { await vm.usb.detach(port.slot); },
 		};
 		live.add(port);
+		if (o.late && selected.length) {
+			timer = setTimeout(async () => {
+				try {
+					const modules = await load();
+					if (live.has(port)) await vm.addPacks(modules);
+				} catch (error) { loadError = error; }
+			}, o.late);
+		}
+		vm.exited.then(() => { clearTimeout(timer); live.delete(port); });
 		return port;
 	}
 

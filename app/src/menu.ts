@@ -15,7 +15,7 @@ import { getNote, setNote } from "./store.ts";
 import { ask, dialog, dropNotice, el, notice, show } from "./ui.ts";
 import { noRelayText, say, size, words } from "./words.ts";
 
-export type Do = "save" | "open" | "relay" | "memory" | "restart" | "install" | "erase" | "off" | "home" | "programs" | "recipe";
+export type Do = "save" | "open" | "relay" | "memory" | "restart" | "install" | "erase" | "off" | "home" | "programs" | "upgrade" | "recipe";
 
 interface InstallPrompt extends Event {
 	prompt(): Promise<{ outcome: string }>;
@@ -65,6 +65,7 @@ export class Menu {
 		].join(", ") + (session && this.app.offline.state.ready ? `. ${words.offlineReady}` : ".");
 		const programs = document.querySelector<HTMLElement>("[data-do=programs]")!.closest("li")!;
 		programs.hidden = !this.app.programs.can;
+		el("upgrade-choice").hidden = !this.app.upgrade.to;
 		el("recipe-choice").hidden = session?.state !== "running";
 		el("recipe-manual").hidden = Object.hasOwn(p.agent.limits, "manual");
 		dialog("d-more").showModal();
@@ -99,6 +100,10 @@ export class Menu {
 		const e = this.install;
 		this.setInstall(null);
 		await e?.prompt();
+	}
+
+	async _upgrade(): Promise<void> {
+		this.app.upgrade.open();
 	}
 
 	async _programs(): Promise<void> {

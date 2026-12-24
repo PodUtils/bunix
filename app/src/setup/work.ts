@@ -6,13 +6,16 @@
 import { asError, CodedError, faultOf, type Code, type Fault } from "../../../mem/src/codes.ts";
 import type { MachineStats } from "../../../mem/src/machine.ts";
 import type { Content } from "../content.ts";
+import type { Extra } from "../disks.ts";
 import { setupEnd, type MachineRecord, type Machines } from "../machines.ts";
 import { part, type Release, type System } from "../release.ts";
+import type { Claim } from "../claim.ts";
 import type { Session, SessionOptions } from "../session.ts";
 import { partsFor } from "./catalog.ts";
 import { Refusal, SetupOps } from "./guest.ts";
 import { loadParts } from "./load.ts";
 import { linuxLocale } from "./locale.ts";
+import { takeFiles } from "./move.ts";
 import { untilStop } from "./patient.ts";
 import { hostName } from "./recipe.ts";
 import type { Work } from "./run.ts";
@@ -27,6 +30,8 @@ export interface WorkOptions {
 	/** The page makes a session, and shows its terminal later. */
 	begin: (record: MachineRecord, release: Release, fresh: boolean, o: Partial<SessionOptions>) => Session;
 	makeLoader: () => Worker;
+	/** Take the old Linux of an upgrade for this tab. Null: another tab has it. */
+	claim?: (id: string) => Promise<Claim | null>;
 	stop?: AbortSignal;
 	/** A line for the user who wants to see what Linux says, and one for a report. */
 	line: (s: string) => void;
@@ -78,6 +83,8 @@ export class SetupWork implements Work {
 	/** The time for the answer begins again. */
 	#again = () => {};
 	#cancelAnswer: (() => void) | null = null;
+	/** The old Linux of an upgrade, while its disk is open here. */
+	#claim: Claim | null = null;
 
 	constructor(o: WorkOptions) {
 		this.o = o;
@@ -94,7 +101,7 @@ export class SetupWork implements Work {
 	/** The last write makes the machine ready and takes the setup out of its record. A tab that has lost the machine writes nothing (machines.ts). */
 	async keep(setup: SetupRecord): Promise<void> {
 		const s = this.session, was = this.#setup;
-		const advanced = was.state === "settings" && setup.state !== was.state
+		const advanced = ["settings", "files"].includes(was.state) && setup.state !== was.state
 			|| was.state === "features" && Object.keys(setup.done).some((id) => !Object.hasOwn(was.done, id))
 			|| (setup.nextPackage ?? 0) > (was.nextPackage ?? 0)
 			|| (setup.nextCommand ?? 0) > (was.nextCommand ?? 0);
@@ -130,8 +137,9 @@ export class SetupWork implements Work {
 	}
 
 	async #open(fresh: boolean, o: Partial<SessionOptions>, stop: AbortSignal | undefined): Promise<Session> {
-		await this.end();
+		await this.#close();
 		stop?.throwIfAborted();
+		if (!(o.extra as Extra | undefined)?.old) this.#free();
 		const s = this.session = this.o.begin(this.record, this.o.release, fresh, { newest: null, cold: true, auto: false, background: this.#idle, ...o });
 		s.addEventListener("stats", (e) => { if (this.session === s) this.#stats((e as CustomEvent<MachineStats>).detail); });
 		this.#answered = new Promise<void>((resolve, reject) => {
@@ -174,17 +182,31 @@ export class SetupWork implements Work {
 		this.record = s.record;
 	}
 
+	/** Until its files are here, the disk of the old Linux is there too, and no other tab may have that one. */
+	async #old(): Promise<Partial<SessionOptions>> {
+		const { from, state } = this.#setup;
+		if (!from || !before(state, "features")) return {};
+		if (!this.#claim?.held) this.#claim = await this.o.claim!(from);
+		if (!this.#claim) throw new CodedError("disk-in-use", "the old Linux is open in another tab");
+		return { extra: { old: from } };
+	}
+
+	async files(on: (part: number) => void): Promise<string[]> {
+		const names = await this.#lined(takeFiles(this.#machine(), on, this.o.line)), known = new Set(Object.values(this.system.features ?? {}).flatMap((f) => f.packages));
+		return names.filter((n) => !known.has(n));
+	}
+
 	async start(stop: AbortSignal): Promise<void> {
 		stop.throwIfAborted();
 		if (this.session?.state === "running") return this.#lined(this.#answered);
 		// A disk that is there is opened; only this state may make one.
-		await this.#start(before(this.#setup.state, "settings"), {}, stop);
+		await this.#start(before(this.#setup.state, "settings"), await this.#old(), stop);
 	}
 
 	/** The programs of the user come before the rest of the image: the user waits for them. */
 	get #idle(): boolean {
-		const { recipe, state } = this.#setup;
-		return !checks(recipe) || before("packages", state);
+		const { state } = this.#setup;
+		return !checks(this.#setup) || before("packages", state);
 	}
 
 	#stats(x: MachineStats): void {
@@ -228,7 +250,7 @@ export class SetupWork implements Work {
 			// The words of Linux are English without a language of its own, and that needs no more packages.
 			"--language", this.system.english || s.language.startsWith("en") ? "C.UTF-8" : linuxLocale(s.language),
 		]));
-		if (!checks(this.#setup.recipe)) await this.#lined(this.#newLogin());
+		if (!checks(this.#setup)) await this.#lined(this.#newLogin());
 	}
 
 	/** The shell at the console can be older than the settings, and then it shows the old name for ever. It ends here, and the system logs the user in again on an empty screen. */
@@ -292,8 +314,19 @@ export class SetupWork implements Work {
 		return this.session!.how === "resumed";
 	}
 
+	/** The old Linux is free for other tabs. */
+	#free(): void {
+		if (this.#claim?.held) this.#claim.release();
+		this.#claim = null;
+	}
+
 	/** It resolves when no write of the session is on its way. */
 	async end(): Promise<void> {
+		await this.#close();
+		this.#free();
+	}
+
+	async #close(): Promise<void> {
 		const s = this.session;
 		this.session = null;
 		if (this.#stuck) this.o.waits(null);

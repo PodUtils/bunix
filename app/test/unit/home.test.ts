@@ -49,7 +49,7 @@ const fixture = `
 		document.body.dataset.view = "setup";
 		w.go("welcome");
 	};
-	Object.assign(window, { first, second, machines, opened, saved, session, home: new Home(app), programs: new Programs(app), app, cut, release, recipe, setup: new Setup(app), installs, drafts, welcome, Menu });
+	Object.assign(window, { first, second, machines, opened, saved, session, home: new Home(app), programs: new Programs(app), app: Object.assign(app, { upgrade: { to: null } }), cut, release, recipe, setup: new Setup(app), installs, drafts, welcome, Menu });
 `;
 
 describe("machine choices in the browser", { skip: !process.env.CHROME }, () => {

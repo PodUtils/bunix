@@ -22,6 +22,7 @@ import { PartsFile } from "./parts.ts";
 import type { Named } from "./release.ts";
 import { volumeSink } from "./import-files.ts";
 import { runImport, type ImportOrder } from "./import-run.ts";
+import { OldDisk } from "./old-disk.ts";
 import { runLines, type RunOrder } from "./run-lines.ts";
 import { formatFromTemplate } from "./template.ts";
 
@@ -35,6 +36,8 @@ export interface Extra {
 	image: Named;
 	layers?: Named[];
 	golden: Named | null;
+	/** The machine that this one takes the files of the user from: its disk is there to be read (old-disk.ts). */
+	old?: MachineId;
 	/** Addresses of directories with c/, in their order. */
 	places: string[];
 	/** The module with the devices of the desktop (vm-worker.ts), for a system that has one. */
@@ -153,13 +156,21 @@ export function machineHooks(onForce: () => void = () => {}): VmHooks & { call: 
 	}
 
 	/** The open disk, for a save to a file. */
-	let data: DataDisk | null = null;
+	let data: DataDisk | null = null, old: OldDisk | null = null;
 	const arrived = meter((bytes) => tell({ t: "image", bytes }));
 
 	return {
 		openData: async (cfg) => (data = await openData(cfg)), source,
+		async moreDisks(cfg) {
+			const id = (cfg.extra as Extra).old;
+			return id ? [old = await OldDisk.of(id)] : [];
+		},
 		async call(vm, op, arg) {
 			if (op === "run") return runLines(vm, arg as RunOrder, (id, fd, line) => tell({ t: "line", id, fd, line }));
+			if (op === "old-disk") {
+				if (!old) throw new CodedError("state", "this machine has no old disk");
+				return void (old.open = arg === true);
+			}
 			if (op === "import") {
 				const o = arg as ImportOrder;
 				return runImport(vm, o, (n) => volumeSink(o.place, n), (line) => tell({ t: "import", line }), meter((bytes) => tell({ t: "import", bytes })));

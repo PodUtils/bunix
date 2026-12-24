@@ -17,6 +17,8 @@ export interface Work {
 	settings(): Promise<void>;
 	/** Install one feature, or finish what a cut left. The result is the versions of its packages. */
 	install(id: string, on: (part: number) => void): Promise<string[]>;
+	/** An upgrade: take the files of the user from the old Linux. The result: the programs that the user installed there by hand. */
+	files?(on: (part: number) => void): Promise<string[]>;
 	installPackage?(name: string): Promise<void>;
 	command?(line: string): Promise<void>;
 	/** Linux starts once more from its disk, its home can be written, and its packages are whole. */
@@ -154,10 +156,17 @@ export class Runner {
 			}
 			case "settings":
 				await work.settings();
+				return this.record.from ? "files" : "features";
+			case "files": {
+				if (!work.files) throw new Error("setup cannot take files from another machine");
+				const names = await work.files((p) => this.#show(p));
+				// The programs that the user installed by hand in the old Linux.
+				this.record = { ...this.record, recipe: { ...recipe, packages: [...new Set([...recipe.packages ?? [], ...names])] } };
 				return "features";
+			}
 			case "features":
 				await this.#features();
-				return recipe.packages?.length ? "packages" : checks(recipe) ? "checking" : recipe.commands?.length ? "commands" : "saving";
+				return this.record.recipe.packages?.length ? "packages" : checks(this.record) ? "checking" : recipe.commands?.length ? "commands" : "saving";
 			case "checking":
 				await work.check();
 				for (const id of recipe.features) {

@@ -61,6 +61,8 @@ export interface MachineRecord {
 	change?: { add: string[]; remove: string[] };
 	/** What the user chose in setup: the same machine can be made again from it. */
 	recipe?: Recipe;
+	/** The image of a newer system that the user does not want. The page does not ask for it again. */
+	noUpgrade?: Digest;
 	/** Where setup is. Not there: the machine is complete. */
 	setup?: SetupRecord | null;
 	/** How many visits went on from the saved memory, and how many started from the disk. */

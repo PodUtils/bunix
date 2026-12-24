@@ -121,6 +121,31 @@ test("the power goes at each step, before and after the record", async () => {
 	}
 });
 
+test("an upgrade takes the files before the programs, also after a cut at each step", async () => {
+	const plain = { ...recipe, features: [], packages: undefined }, order = ["start", "settings", "files", "package neovim", "check", "save", "reopen"];
+	const go = (pc: Pc, stop = new AbortController()) => {
+		const did = (what: string) => (pc.log.push(what), pc.at(what));
+		const work = { ...pc.work(), files: async () => (did("files"), ["neovim"]), installPackage: async (name: string) => did(`package ${name}`) };
+		return new Runner({ ...runner(pc, view(seen()), stop).o, work }).run();
+	};
+	const fresh = () => { const pc = new Pc(); pc.drive.record = newSetup(plain, false, "old"); return pc; };
+	const first = fresh(), steps: string[] = [];
+	first.at = (w) => void steps.push(w);
+	await go(first);
+	assert.deepEqual(first.log.filter((l) => !l.startsWith("load")), order);
+	for (let i = 0; i < steps.length; i++) {
+		const pc = fresh(), stop = new AbortController();
+		let n = 0;
+		pc.at = () => { if (n++ === i) { pc.cut(); stop.abort(new Error("the tab is gone")); } };
+		await assert.rejects(go(pc, stop), /tab is gone|no power/, `cut ${i}, ${steps[i]}`);
+		const next = pc.again(), { state } = next.drive.record;
+		await go(next);
+		assert.deepEqual([next.drive.record.state, next.drive.record.recipe.packages], ["ready", ["neovim"]], `cut ${i}, ${steps[i]}`);
+		const files = next.log.includes("files");
+		assert.equal(files, ["chosen", "loading", "starting", "settings", "files"].includes(state), `cut ${i}: the files, in the state ${state}`);
+	}
+});
+
 test("a lost line is waited for at each step, and nobody is asked", async () => {
 	for (const what of ["load 4", "start", "settings", "install b", "check", "try a", "try b", "save"]) {
 		const pc = new Pc(), s = seen();

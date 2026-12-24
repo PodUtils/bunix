@@ -9,6 +9,7 @@ import { CodedError, faultOf } from "../../../mem/src/codes.ts";
 import { freeSpace, type Problem } from "../checks.ts";
 import { Claim } from "../claim.ts";
 import type { Content } from "../content.ts";
+import { titleOf } from "../home.ts";
 import type { App } from "../main.ts";
 import { lockName, type MachineRecord } from "../machines.ts";
 import { part, type Digest, type Named, type Release } from "../release.ts";
@@ -29,6 +30,7 @@ import { asking, pause } from "./asking.ts";
 import { untilStop } from "./patient.ts";
 import { Runner, stopped, type View } from "./run.ts";
 import { newSetup } from "./state.ts";
+import { takeUpgrade } from "./upgrade.ts";
 import { text } from "./words.ts";
 import { Wizard, type Pc } from "./wizard.ts";
 import { SetupWork } from "./work.ts";
@@ -92,13 +94,13 @@ export class Setup {
 
 	/** Show the wizard. */
 	async open(release: Release, warnings: Problem[], free: number | null, another = false): Promise<void> {
-		const pc = await this.#pc(warnings, free), draft = parseRecipe(getNote("setup"), pc.settings), { content } = this.app;
+		const pc = await this.#pc(warnings, free), up = another ? await takeUpgrade(this.app, release) : null, draft = up?.recipe ?? parseRecipe(getNote("setup"), pc.settings), { content } = this.app;
 		pc.here = await partsHere(release, content, this.#loader);
 		pc.another = another;
 		// Without a way to the servers of the packages, only what is in the release can be offered.
 		const w = new Wizard(el("setup"), this.#offered(release), pc, {
 			install: async (x, quick) => {
-				const no = await this.install(release, x, quick, () => w.close(), another);
+				const no = await this.install(release, x, quick, () => w.close(), another, up?.from);
 				if (no) w.refuse(no);
 			},
 			openSaved: () => void this.app.menu.do("open"),
@@ -110,6 +112,11 @@ export class Setup {
 			remember: (x) => setNote("setup", x),
 		}, draft);
 		show("setup");
+		if (up) {
+			// The user has decided on the page before. If there is no room, the summary says so.
+			w.go("summary");
+			return w.next();
+		}
 		w.go("welcome");
 		if (pc.saver) return w.measured(null);
 		this.#rate ??= await lineSpeed(part(release, w.system.image), content.places).catch(() => null);
@@ -122,7 +129,7 @@ export class Setup {
 	 * it cannot begin, and then nothing was written. `begins`: it begins now.
 	 * `another`: the user wants one more machine beside those that are there.
 	 */
-	async install(release: Release, recipe: Recipe, quick = false, begins: () => void = () => {}, another = false): Promise<string | { home: string } | null> {
+	async install(release: Release, recipe: Recipe, quick = false, begins: () => void = () => {}, another = false, from?: string): Promise<string | { home: string } | null> {
 		const { app } = this;
 		// A second click, while the first one is at work.
 		if (this.busy) return null;
@@ -140,7 +147,7 @@ export class Setup {
 				const { needs } = costOf(release, recipe, await partsHere(release, app.content, this.#loader)), free = await freeSpace(needs);
 				run.signal.throwIfAborted();
 				if (free !== null && free < needs) return text.summary.noRoom(size(needs), size(free));
-				return { record: await this.#make(release, recipe, quick, run.signal), mine: true };
+				return { record: await this.#make(release, recipe, quick, run.signal, from), mine: true };
 			});
 			run.signal.throwIfAborted();
 			if (typeof made === "string" || "home" in made) {
@@ -163,7 +170,7 @@ export class Setup {
 	}
 
 	/** The first writes: the record with the recipe, and the plan beside it. The page has the claim before that. */
-	async #make(release: Release, recipe: Recipe, quick: boolean, stop: AbortSignal): Promise<MachineRecord> {
+	async #make(release: Release, recipe: Recipe, quick: boolean, stop: AbortSignal, from?: string): Promise<MachineRecord> {
 		const { app } = this, id = newId(), p = release.systems[recipe.system]!, { settings: s } = recipe, usual = memoryFor(p, recipe.features);
 		// The user has just decided to have a Linux here: the best moment to ask the browser to keep its files.
 		void persistDisks().catch(() => {});
@@ -176,7 +183,7 @@ export class Setup {
 				stop.throwIfAborted();
 				return app.machines.create({
 					id, release, system: recipe.system, memoryMiB: s.memoryMiB ?? (usual === p.memoryMiB ? null : usual), diskGiB: s.diskGiB,
-					name: machineName(release, recipe), title: s.title.trim(), setup: newSetup(recipe, quick),
+					name: machineName(release, recipe), title: s.title.trim(), setup: newSetup(recipe, quick, from),
 				});
 			});
 			app.busy = writing;
@@ -267,7 +274,7 @@ export class Setup {
 		const work = this.#work = new SetupWork({
 			machines: app.machines, content: app.content, release, record,
 			begin: (r, rel, fresh, o) => app.begin(r, rel, fresh, o),
-			makeLoader: this.#loader, stop: stop.signal,
+			makeLoader: this.#loader, stop: stop.signal, claim: (id) => this.#claimOld(id),
 			line: (l) => (this.onLine(l), page.line(l)), log: (l) => app.note(l), rest: (left, noRoom) => page.rest(left, noRoom), waits: (f) => view.waits(f), kept: (now) => { if (this.#stop === stop) app.record = now; }, tested: (f) => void this.tested.add(f), onPart: (role, p) => scene.tell({ parts: { ...scene.now.parts, [role]: Math.round(p * 100) / 100 } }),
 		});
 		const runner = new Runner({ work, record: setup, stop: stop.signal, pause, estimate: new Estimate(release, recipe, this.#rate, 1), view,
@@ -277,17 +284,39 @@ export class Setup {
 		try {
 			await runner.run();
 			stop.signal.throwIfAborted();
+			const old = setup.from ? await this.#outdated(setup.from) : "";
 			app.note(`setup: ready, ${runner.resumed ? "it went on from the saved memory" : "it started from its disk"}`);
 			page.ready(record.name ?? "", Object.keys(runner.record.done), runner.record.left, runner.record.failed ?? [], () => {
 				this.busy = false;
 				void app.reveal();
-			});
+			}, old ? text.upgrade.done(old) : "");
 		} catch (e) {
 			await work.end();
 			if (!stop.signal.aborted) throw e;
 		} finally {
 			this.#work = null;
 			void awake?.then((x) => x?.release()).catch(() => {});
+		}
+	}
+
+	/** The Linux whose files come along: no other tab may have it for this time. */
+	#claimOld(id: string): Promise<Claim | null> {
+		return Claim.take(lockName(id), () => Promise.reject(new CodedError("disk-in-use", "an upgrade reads this Linux")), () => void this.#work?.end());
+	}
+
+	/** After an upgrade the old Linux says in its name what it is. The result is that name, or "": it is not there any more. */
+	async #outdated(id: string): Promise<string> {
+		const { machines } = this.app, claim = await this.#claimOld(id).catch(() => null);
+		try {
+			const r = (await machines.list()).find((x) => x.id === id);
+			if (!r || !claim) return r ? titleOf(r) : "";
+			const now = text.upgrade.oldName(titleOf(r));
+			return titleOf(await machines.change(r, { title: now }));
+		} catch (e) {
+			this.app.note(`upgrade: the old name stays: ${faultOf(e).detail}`);
+			return "";
+		} finally {
+			if (claim?.held) claim.release();
 		}
 	}
 

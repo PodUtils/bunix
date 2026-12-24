@@ -8,6 +8,7 @@
 //   starting   the disk is made, Linux starts for the first time, and it gets
 //              its own identity
 //   settings   names, language, keyboard, time zone
+//   files      an upgrade only: the files of the user come from the old Linux
 //   features   one feature after the other. `done` has those that are in
 //   packages   those that a setup file names, one after the other
 //   checking   Linux started once more, so that all settings hold, and what the
@@ -28,12 +29,14 @@
 
 import type { Recipe } from "./recipe.ts";
 
-export const STATES = ["chosen", "loading", "starting", "settings", "features", "packages", "checking", "commands", "saving", "reopening", "ready"] as const;
+export const STATES = ["chosen", "loading", "starting", "settings", "files", "features", "packages", "checking", "commands", "saving", "reopening", "ready"] as const;
 export type State = (typeof STATES)[number];
 
 export interface SetupRecord {
 	format: 1;
 	recipe: Recipe & { packages?: string[]; commands?: string[] };
+	/** An upgrade: the machine whose files come along. It stays as it is. */
+	from?: string;
 	/** The user took the recommended setup: the pages between were never shown. */
 	quick?: boolean;
 	state: State;
@@ -50,8 +53,8 @@ export interface SetupRecord {
 	loaded: { done: number; all: number };
 }
 
-export const newSetup = (recipe: SetupRecord["recipe"], quick = false): SetupRecord => ({ format: 1, recipe, quick, state: "chosen", done: {}, left: [], loaded: { done: 0, all: 0 } });
-/** Whether Linux starts once more: it installs something, or all its programs get another language. */
-export const checks = ({ features, packages, settings }: SetupRecord["recipe"]): boolean => features.length > 0 || !!packages?.length || !(settings.language ?? "en").startsWith("en");
+export const newSetup = (recipe: SetupRecord["recipe"], quick = false, from?: string): SetupRecord => ({ format: 1, recipe, quick, ...(from ? { from } : {}), state: "chosen", done: {}, left: [], loaded: { done: 0, all: 0 } });
+/** Whether Linux starts once more: it installs something, it has the files of an old one, or all its programs get another language. */
+export const checks = ({ from, recipe: { features, packages, settings } }: Pick<SetupRecord, "recipe" | "from">): boolean => !!from || features.length > 0 || !!packages?.length || !(settings.language ?? "en").startsWith("en");
 /** Whether state `a` comes before `b`. */
 export const before = (a: State, b: State): boolean => STATES.indexOf(a) < STATES.indexOf(b);

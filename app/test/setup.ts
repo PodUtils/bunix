@@ -19,6 +19,7 @@
 //   stop      the user deletes a setup, and one that has ended is not deleted
 //   programs  a Linux that is ready gets one more program and loses another one, also with a kill in the middle
 //   everything  each single thing, one of several and a program by its name, and the way back later
+//   upgrade   a new Linux gets the files of the old one, also after a kill in the copy, and the old one stays
 //   second    a second Linux beside the first, the start page, and the deletion of one
 //   file      review, install and export a recipe with a package and shell commands
 //   file-kill the browser is killed in a shell command after its predecessor was recorded
@@ -37,6 +38,7 @@ import { choices } from "./setup-choices.ts";
 import { file, fileRace } from "./setup-files.ts";
 import { LINE, rest } from "./setup-rest.ts";
 import { choose, CUTS, leave, loaded, open, page, picture, press, reach, ready, step, text, until, works } from "./setup-steps.ts";
+import { upgrades } from "./setup-upgrade.ts";
 import { sleep, type Tab } from "./site.ts";
 
 /** Each system that the wizard offers, one after the other in one browser, so that the later ones stand beside the earlier. */
@@ -335,6 +337,7 @@ await main({
 	login: { run: login },
 	programs: { run: programs },
 	...choices,
+	...upgrades,
 	second: { run: second },
 	systems: { run: systems },
 	pictures: { run: pictures },

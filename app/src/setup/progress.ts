@@ -24,6 +24,8 @@ export class Progress {
 	readonly pages: Page[];
 	readonly recipe: SetupRecord["recipe"];
 	#onStop: () => void;
+	/** An upgrade: the old Linux. */
+	readonly #from: string | undefined;
 	/** Which kind of Linux it is, for the way to install a program. */
 	#family: string;
 	/** This Linux has settings that setup can change. */
@@ -38,10 +40,11 @@ export class Progress {
 	/** On the last page: what of the system files is still on its way. */
 	#rest = h("p", { className: "quiet", id: "setup-rest" });
 
-	constructor(root: HTMLElement, release: Release, { recipe, quick }: Pick<SetupRecord, "recipe" | "quick">, onStop: () => void) {
+	constructor(root: HTMLElement, release: Release, { recipe, quick, from }: Pick<SetupRecord, "recipe" | "quick" | "from">, onStop: () => void) {
 		this.root = root;
 		this.recipe = recipe;
-		this.pages = quick ? ["welcome", "progress"] : recipe.commands || recipe.packages ? ["welcome", "summary", "progress"] : pagesOf(release, recipe.system);
+		this.#from = from;
+		this.pages = quick || from ? ["welcome", "progress"] : recipe.commands || recipe.packages ? ["welcome", "summary", "progress"] : pagesOf(release, recipe.system);
 		this.#onStop = onStop;
 		const { family } = release.systems[recipe.system]!;
 		this.#family = family === "linux" ? recipe.system : family;
@@ -52,12 +55,13 @@ export class Progress {
 	show(before: { done: number; all: number } | null = null): void {
 		const t = text.progress, list = SHOWN.filter((s) => {
 			if (s === "settings") return this.#sets;
-			if (s === "checking") return checks(this.recipe);
+			if (s === "checking") return checks({ from: this.#from, recipe: this.recipe });
+			if (s === "files" || s === "packages" && this.#from) return !!this.#from;
 			if (s === "features" || s === "packages" || s === "commands") return !!this.recipe[s]?.length;
 			return true;
 		});
 		const rows = list.map((s) => {
-			const more = h("span", { className: "step-more", style: "overflow-wrap:anywhere" }), word = h("span", { className: "for-reader" }, t.later), li = h("li", { "data-step": s, "data-s": "next" }, h("span", {}, text.states[s]), word, more);
+			const more = h("span", { className: "step-more", style: "overflow-wrap:anywhere" }), word = h("span", { className: "for-reader" }, t.later), li = h("li", { "data-step": s, "data-s": "next" }, h("span", {}, (this.#from && text.statesOfUpgrade[s]) || text.states[s]), word, more);
 			this.#rows[s] = { li, more, word };
 			return li;
 		});
@@ -131,7 +135,7 @@ export class Progress {
 	}
 
 	/** The end. `name`: bunix-debian-13.8-desktop; `done`: features that are in; `missing`: features that the user goes on without; `failed`: those that are in, and failed their test. */
-	ready(name: string, done: string[], missing: string[], failed: string[], open: () => void): void {
+	ready(name: string, done: string[], missing: string[], failed: string[], open: () => void, more = ""): void {
 		const t = text.ready, { system, settings: { title, name: person } } = this.recipe, desktop = done.includes("desktop"), command = t.install[this.#family];
 		document.title = "bunix";
 		scene.tell({ step: null, part: 1, trouble: null, done });
@@ -142,6 +146,7 @@ export class Progress {
 				...(failed.length ? [h("p", { className: "test" }, t.untested(upper(list(failed.map((id) => featureWords(id).title)))))] : []),
 				h("div", { className: "ready-picture" }, desktop ? desktopPicture() : terminalPicture()), h("p", {}, title.trim(), h("span", { className: "full-name" }, name)),
 				h("p", {}, desktop ? t.hintDesktop : t.hintText, !desktop && command ? ` ${t.installHint(command)}` : ""),
+				...(more ? [h("p", {}, more)] : []),
 				this.#rest,
 			],
 			main: { text: t.main, run: open },

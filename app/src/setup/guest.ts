@@ -57,7 +57,7 @@ LC_ALL=C comm -12 "$d/plan" "$d/manual" | LC_ALL=C comm -23 - "$d/asked"`;
 
 let count = 0;
 
-async function stream(m: Machine, order: Omit<RunOrder, "id">, line: (fd: 1 | 2, value: string) => void): Promise<RunEnd> {
+export async function stream(m: Machine, order: Omit<RunOrder, "id">, line: (fd: 1 | 2, value: string) => void): Promise<RunEnd> {
 	const id = ++count;
 	const listen = (e: Event) => {
 		const n = (e as CustomEvent<Note>).detail;

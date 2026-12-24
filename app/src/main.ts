@@ -29,6 +29,7 @@ import type { SessionOptions } from "./session-options.ts";
 import { Session } from "./session.ts";
 import { Programs } from "./setup/programs.ts";
 import { Setup } from "./setup/setup.ts";
+import { Upgrade } from "./setup/upgrade.ts";
 import { text } from "./setup/words.ts";
 import { loadSite, type Config, type Site } from "./site.ts";
 import { Status } from "./status.ts";
@@ -72,7 +73,7 @@ export class App {
 	claim: Claim | null = null;
 	screen: Screen | null = null;
 	readonly steps = new Steps(); readonly typed = typedOf(this);
-	readonly status = new Status(); readonly look = new Look(this.base); readonly programs = new Programs(this);
+	readonly status = new Status(); readonly look = new Look(this.base); readonly programs = new Programs(this); readonly upgrade = new Upgrade(this);
 	readonly menu = new Menu(this);
 	readonly desktop = new DesktopSlot(this);
 	readonly setup = new Setup(this);
@@ -292,6 +293,7 @@ export class App {
 		if (s.state !== "running") return;
 		void keepFiles(this);
 		if (s.record.change) notice("programs", text.programs.cut, [{ text: text.programs.goOn, run: () => void this.programs.run(s.record.change!) }]);
+		else this.upgrade.offer();
 	}
 
 	/** Make a session. Its terminal and its events belong to the page from now on. */

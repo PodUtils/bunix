@@ -45,7 +45,7 @@ await main({
 					renewMessages.length = 0;
 					const inject = () => {
 						sent++;
-						if (key) s.write("echo received-$((100+${i}))\\\\r".replace("\\\\r", "\\r"));
+						if (key) s.write("echo received-$((100+${i}))" + String.fromCharCode(13));
 						else s.touched();
 					};
 					const watch = () => {
@@ -56,14 +56,14 @@ await main({
 							queueMicrotask(() => m.ask("review-hold").then(observed.resolve, observed.reject));
 						}
 					};
-					atRenewBoot = stage === "boot" ? inject : null;
+					globalThis.atRenewBoot = stage === "boot" ? inject : null;
 					m.addEventListener("state", watch);
 					try {
 						const c = await m.compact();
 						return { held: await observed.promise, sent, how: c.boot.how, messages: renewMessages.slice() };
 					} finally {
 						m.removeEventListener("state", watch);
-						atRenewBoot = null;
+						globalThis.atRenewBoot = null;
 					}
 				})()`) as { held: boolean; sent: number; how: string; messages: string[] };
 				x.note(`${mode}: ${JSON.stringify(result)}`);

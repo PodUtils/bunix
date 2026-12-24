@@ -409,3 +409,41 @@ test("an error of the drive says nothing about a save", async () => {
 	s.close();
 	await assert.rejects(s.save(memory(2), undefined, "B"), /closed/);
 });
+
+for (const durable of [false, true]) {
+	test("a recreated file needs its own name barrier, completed: " + durable, async () => {
+		const dir = new NameDir(rng(72));
+		let snap = await open(dir);
+		await snap.save(memory(4), undefined, "A");
+		await snap.prove(snap.current);
+		snap.close();
+
+		const spare = FILES.find(name => dir.bytes(name).length === 0)!;
+		assert.ok(spare);
+		await dir.remove(spare);
+		dir.safe.delete(spare);
+		const gate = Promise.withResolvers<void>();
+		dir.wait = gate.promise;
+		// Another worker can inherit the new file before its name is durable.
+		snap = await open(dir);
+		snap.close();
+		snap = await open(dir);
+		try {
+			await snap.save(memory(4, 2), undefined, "B");
+			if (durable) {
+				gate.resolve();
+				await snap.prove(snap.current);
+			}
+			await snap.trim();
+		} finally { snap.close(); }
+		dir.cut();
+		snap = await open(dir);
+		try {
+			assert.equal(snap.meta(), durable ? "B" : "A");
+			assert.deepEqual(await back(snap, 4 * PAGE), memory(4, durable ? 2 : 1));
+		} finally {
+			snap.close();
+			gate.resolve();
+		}
+	});
+}

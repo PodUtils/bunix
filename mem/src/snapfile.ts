@@ -64,9 +64,9 @@ export class SnapFile {
 		this.codec = codec;
 		this.#files = files;
 		this.#scan();
-		this.#named = this.#saves.some((s) => s.head.named);
 		this.#syncNames = syncNames;
-		this.#names = this.#named ? Promise.resolve(true) : this.#name();
+		// A signed head proves its own name. The other file can have been created again.
+		this.#names = this.#saves.some(s => s.head.named) ? Promise.resolve(false) : this.#name();
 	}
 
 	#name(): Promise<boolean> {
@@ -189,7 +189,7 @@ export class SnapFile {
 			// An older save goes only when the newer one is good. If it is not, the older one counts, and another file is free.
 			if (cur && this.#saves.some((s) => s.f === f) && !await this.#checkBase(cur)) continue;
 			// The same for its name: after a power cut the older save can be the only one that is still there.
-			if (!this.#named && this.#saves.some((s) => s.f === f) && !await this.#safeNames()) throw new CodedError("disk-failed", "the name of the newest save is not safe, so the older one stays");
+			if (!cur?.head.named && !this.#named && this.#saves.some((s) => s.f === f) && !await this.#safeNames()) throw new CodedError("disk-failed", "the name of the newest save is not safe, so the older one stays");
 			this.#settle();
 			return f;
 		}
@@ -262,7 +262,7 @@ export class SnapFile {
 		f.flush();
 		st.flushMs = performance.now() - t1;
 		signal?.throwIfAborted();
-		const head: Head = { seq, parts, meta: at, metaBytes: m.length, metaHash: this.#metaHash({ parts }, m), total, live: st.live, sum: this.#sum(now), named: this.#named };
+		const head: Head = { seq, parts, meta: at, metaBytes: m.length, metaHash: this.#metaHash({ parts }, m), total, live: st.live, sum: this.#sum(now), named: this.#named || this.#saves.some(s => s.f === f && s.head.named) };
 		if (!quick) {
 			const t2 = performance.now();
 			await this.#check(f, part, now, signal);

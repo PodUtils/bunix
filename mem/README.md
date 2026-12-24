@@ -125,6 +125,8 @@ A recovery point needs those references on disk before collection can run.
 2. Write the new RAM frames and metadata to unused space. Check both,
    including delta dependencies. Keep every object needed by the previous
    complete pair. A failure to allocate space leaves that pair available.
+   A signed head proves the name of its own file. A recreated alternate
+   file needs a new directory sync before its head can replace the fallback.
 3. Flush the alternate memory head. This is the single publication step
    for the entire list. A torn head fails its checksum. Never publish a
    current pointer on each drive in turn. A reader must validate the

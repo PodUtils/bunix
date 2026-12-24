@@ -238,3 +238,33 @@ f9b76176 builds tools/pair-worker.js with the test archive. c0e0bfe2
 serves it when the runner has no SDK source. On hosted Linux the close
 test reached the seal using the archive alone. It kept the synced file,
 lost the tmpfs marker and exited 1.
+
+## Clean main park result
+
+On clean main at bb7a1a4d, with one CPU and a Chromium origin quota
+of 1.5 GB, app/build.sh built set5 and its golden guest. The packer
+omitted feature metadata that identified a different image. The full
+park case passed in 101 s. The run of again.ts with --require-park,
+--rounds 20, --quiet 8 and --timings returned EXIT 0. All 20 guests
+parked within 6229 ms. All 20 resumed with the same file, terminal text
+and live shell variable. Zero dialogs appeared.
+
+The following medians use the 20 visits. The document, lock, text paint
+and shell times start at navigation. The other times are durations.
+Compilation uses the longest streaming compile call on each visit.
+Some operations overlap. The clean-main shell took 2348 to 3181 ms.
+
+| Measurement | Median ms |
+| --- | ---: |
+| Document ready | 492.9 |
+| Machine lock granted | 813.1 |
+| Streaming compile | 593.6 |
+| Worker start | 504.3 |
+| Open | 182.6 |
+| Load RAM | 288.7 |
+| Read frames | 10.7 |
+| Unpack frames | 95.9 |
+| Paint the saved marker | 2356.7 |
+| Answer from the restored shell | 2500.5 |
+
+The separate two-second shell target remains open on clean main.

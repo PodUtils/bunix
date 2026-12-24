@@ -242,7 +242,7 @@ export class Session extends EventTarget {
 		try {
 			s = await proofOf(host, m, m.ready.then(async () => {
 				if (this.how === "resumed") await this.#serial(() => this.#ops.resume()).catch((e) => this.#emit("log", (e as Error).message));
-				return this.#ops.ready();
+				return this.#saver.ready(this.#ops.ready());
 			}));
 		} catch (e) {
 			if (!here()) return;

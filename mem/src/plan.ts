@@ -14,6 +14,8 @@ export const SAVES = {
 	sleepAfter: 10 * 60_000,
 	/** Quiet for this long before the guest stands still. The first save after a start is the most important one. */
 	quietFirst: 500, quietHidden: 1000, quietVisible: 4000,
+	/** A guest that works all the time after its boot gets its first save after this time. */
+	firstBusy: 5000,
 	/** A guest with work of the user goes on after each save, and is saved this often. */
 	keepEvery: 2 * 60_000,
 	/** A new worker costs a whole load, so it comes this often at most. */
@@ -41,6 +43,8 @@ export interface Facts {
 	hiddenSince: number;
 	/** The last input of the user. */
 	typedAt: number;
+	/** The boot has ended, and the guest has answered. Without it: not yet. */
+	readyAt?: number;
 	/** `fresh`: the machine stands still already. */
 	stats: Pick<VmStats, "sessions" | "networkSince" | "quietSince" | "fresh" | "peakUsed" | "needed" | "jobs">;
 }
@@ -52,7 +56,9 @@ export class SavePlan {
 	/** Bytes that can be written now. Below 0 after a large save: then the next one waits, but it is never refused for its size. */
 	#left: number;
 	#at = 0;
+	/** Since the start: there is a save, and the guest stood still after one. A guest that goes on makes its save old with its next write, so only the second ends the hurry. */
 	#saved = false;
+	#stood = false;
 	#savedAt = -Infinity;
 	#retryAt = -Infinity;
 	#sleepTry = -Infinity;
@@ -63,7 +69,12 @@ export class SavePlan {
 		this.#left = this.t.burst;
 	}
 
-	next({ now, hiddenSince, typedAt, stats: s }: Facts): Step {
+	/** The guest starts (again). */
+	started(): void {
+		this.#saved = this.#stood = false;
+	}
+
+	next({ now, hiddenSince, typedAt, readyAt, stats: s }: Facts): Step {
 		const { t } = this;
 		if (this.#at) this.#left = Math.min(t.burst, this.#left + (now - this.#at) / 3600_000 * t.hour);
 		this.#at = now;
@@ -78,28 +89,31 @@ export class SavePlan {
 		}
 		// A guest that works is not stopped, and the answer about its jobs comes soon.
 		const since = s.networkSince ?? s.quietSince;
+		// Work keeps it awake, but puts off no first save.
+		if (since === null && !s.sessions && !this.#saved && readyAt && now - readyAt >= t.firstBusy && now - typedAt >= t.quietFirst && this.#left >= 0 && now >= this.#retryAt) return "keep";
 		if (s.sessions || since === null || (!network && s.jobs === undefined)) return null;
 		const quiet = now - Math.max(since, typedAt);
 		if (long && quiet >= Math.min(t.sleepAfter, 5000)) {
 			this.#sleepTry = now;
 			return "sleep";
 		}
-		if (quiet < (hiddenSince ? t.quietHidden : this.#saved ? t.quietVisible : t.quietFirst) || this.#left < 0 || now < this.#retryAt) return null;
+		if (quiet < (hiddenSince ? t.quietHidden : this.#stood ? t.quietVisible : t.quietFirst) || this.#left < 0 || now < this.#retryAt) return null;
 		if (works) return now - this.#savedAt >= t.keepEvery ? "keep" : null;
 		const gain = s.peakUsed - s.needed;
 		// The first save after a start is the most important one, so nothing comes before it.
-		if (!this.#saved || gain < 64 * MiB || gain < s.peakUsed * 0.25 || now - this.#renewAt < t.renewEvery) return "park";
+		if (!this.#stood || gain < 64 * MiB || gain < s.peakUsed * 0.25 || now - this.#renewAt < t.renewEvery) return "park";
 		this.#renewAt = now;
 		return "renew";
 	}
 
-	/** A save has written `bytes`. Null: it did not work, so wait before the next try. */
-	wrote(bytes: number | null): void {
+	/** The save of this step has written `bytes`. Null: it did not work, so wait before the next try. */
+	wrote(bytes: number | null, step: Exclude<Step, null> = "park"): void {
 		if (bytes === null) {
 			this.#retryAt = this.#at + this.t.retry;
 			return;
 		}
 		this.#saved = true;
+		this.#stood ||= step === "park";
 		this.#savedAt = this.#at;
 		this.#left -= bytes;
 	}

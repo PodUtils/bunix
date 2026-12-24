@@ -112,3 +112,29 @@ test("sustained traffic gets periodic saves while the guest keeps running", () =
 	assert.equal(at(first + SAVES.keepEvery - 1, {}, stream), null);
 	assert.equal(at(first + SAVES.keepEvery, { hiddenSince: 1 }, stream), "keep");
 });
+
+test("a save after which the guest goes on ends no hurry: it stands still at the next quiet moment", () => {
+	const plan = new SavePlan(), at = asker(plan), fat = { peakUsed: 300e6 };
+	// The network of a guest that has just started moves for a moment.
+	assert.equal(at(10_500, {}, { quietSince: null, networkSince: 10_000, jobs: undefined }), "keep");
+	plan.wrote(26e6, "keep");
+	assert.equal(at(12_000 + SAVES.quietFirst, {}, { ...fat, quietSince: 12_000 }), "park", "not after a longer wait, and before a new worker");
+	plan.wrote(5e6, "park");
+	assert.equal(at(20_000 + SAVES.quietFirst, {}, { quietSince: 20_000 }), null, "from now on it waits longer");
+	plan.started();
+	assert.equal(at(30_000 + SAVES.quietFirst, {}, { quietSince: 30_000 }), "park", "after a new start the first save is due again");
+});
+
+test("a guest that works all the time after its boot gets its first save all the same", () => {
+	const busy = { quietSince: null, jobs: undefined };
+	for (const [step, readyAt, o, s] of [
+		["keep", 10_000, {}, {}], [null, 0, {}, {}], [null, 11_000, {}, {}], [null, 10_000, { typedAt: 14_900 }, {}], ["keep", 10_000, { typedAt: 14_000 }, {}], [null, 10_000, {}, { sessions: 1 }],
+	] as const) assert.equal(asker(new SavePlan())(10_000 + SAVES.firstBusy, { readyAt, ...o }, { ...busy, ...s }), step, JSON.stringify([readyAt, o, s]));
+	const plan = new SavePlan(), at = asker(plan);
+	assert.equal(at(15_000, { readyAt: 10_000 }, busy), "keep");
+	plan.wrote(null);
+	assert.equal(at(16_000, { readyAt: 10_000 }, busy), null, "not at once again");
+	assert.equal(at(15_000 + SAVES.retry, { readyAt: 10_000 }, busy), "keep");
+	plan.wrote(26e6, "keep");
+	assert.equal(at(60_000, { readyAt: 10_000 }, busy), null, "only the first");
+});

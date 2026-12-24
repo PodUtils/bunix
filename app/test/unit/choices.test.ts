@@ -36,18 +36,17 @@ test("what a system does has a test, and what it switches on it can switch off",
 });
 
 test("a bundle and its single things are the same choice", () => {
-	assert.deepEqual(choose(all, [], "tools", true), ["tools"]);
-	assert.deepEqual(choose(all, ["tools"], "mc", false), ["htop"]);
-	assert.deepEqual(choose(all, ["htop"], "mc", true), ["tools"]);
 	assert.deepEqual(choose(all, [], "writer", true), ["desktop", "writer"]);
 	assert.deepEqual(choose(all, ["desktop", "writer"], "calc", true), ["desktop", "office"]);
 	assert.deepEqual(choose(all, ["desktop", "office"], "desktop", false), []);
 	assert.deepEqual(singles(all, ["desktop", "office"]), ["desktop", "writer", "calc"]);
-	assert.deepEqual(bundled(all, ["mc", "python", "htop"]), ["tools", "python"]);
+	assert.deepEqual(choose(all, ["desktop", "office"], "writer", false), ["desktop", "calc"]);
+	assert.deepEqual(bundled(all, ["writer", "python", "calc"]), ["desktop", "office", "python"]);
 	// A system that has only the bundle.
-	const arch = offered("arch");
-	assert.deepEqual(choose(arch, [], "tools", true), ["tools"]);
-	assert.deepEqual(choose(arch, ["tools"], "tools", false), []);
+	const { writer: _, calc: _c, ...some } = all;
+	assert.deepEqual(choose(some, [], "office", true), ["desktop", "office"]);
+	assert.deepEqual(choose(some, ["desktop", "office"], "office", false), ["desktop"]);
+	assert.ok(rowsOf(some, true).some((g) => g.rows.some((r) => r.id === "office")));
 });
 
 test("one of several: a second one takes the place of the first", () => {
@@ -65,14 +64,13 @@ test("the rows: the usual choices are few, and everything has each thing one tim
 	assert.deepEqual(ids(false), ["desktop", "browser", "office", "media", "tools", "python", "node", "code", "containers"]);
 	const full = ids(true);
 	assert.equal(new Set(full).size, full.length);
-	assert.ok(["writer", "mc", "shell", "vim"].every((x) => full.includes(x)) && !["office", "tools", "shell-zsh"].some((x) => full.includes(x)), full.join());
+	assert.ok(["writer", "tools", "shell", "vim"].every((x) => full.includes(x)) && !["office", "media", "shell-zsh"].some((x) => full.includes(x)), full.join());
 	const reached = new Set([...full, ...full.flatMap((x) => Object.keys(entry(x)?.one ?? {})), ...Object.keys(entries).filter((x) => entries[x]!.of)]);
 	for (const id of Object.keys(all)) assert.ok(reached.has(id), `nobody can choose ${id}`);
-	assert.ok(ids(true, offered("arch")).includes("tools"));
 	assert.ok(!ids(true, { zsh: { needs: [] } }).includes("shell"), "no choice with only one way");
 	assert.ok(ids(true, { strange: { needs: [] } }).includes("strange"), "a feature without words is shown too");
 	assert.deepEqual(notHere(all), []);
-	assert.ok(notHere(offered("alpine")).includes("desktop") && !notHere(offered("alpine")).includes("htop"));
+	assert.ok(notHere(offered("alpine")).includes("desktop") && !notHere(offered("alpine")).includes("zsh"));
 });
 
 test("the search finds a program by what people call it", () => {

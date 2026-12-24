@@ -12,10 +12,13 @@ import { simCase } from "../sim.ts";
 test("reopened disks hold guest requests in the crash and deep queue simulators", async t => {
 	const first = Number(process.env.HOLD_FIRST ?? 913), count = Number(process.env.HOLD_SEEDS ?? 24);
 	assert.ok(Number.isSafeInteger(first) && first >= 0 && Number.isSafeInteger(count) && count > 0);
-	const open = SegDisk.open.bind(SegDisk);
+	const original = SegDisk.open;
+	const open = original.bind(SegDisk);
+	t.after(() => { SegDisk.open = original; });
 	const totals = { seeds: count, crashes: 0, deepCrashes: 0, holdsWithIO: 0, writes: 0, flushes: 0, trims: 0, limits: 0 };
 	let schedule = random(first), devices = [];
-	t.mock.method(SegDisk, "open", async (be, opts) => {
+	// A recording mock would keep every old disk and its complete host model.
+	SegDisk.open = async (be, opts) => {
 		const disk = await open(be, opts);
 		if (opts?.create) return disk;
 		const v = new SegDevice(disk);
@@ -51,7 +54,7 @@ test("reopened disks hold guest requests in the crash and deep queue simulators"
 			const value = Reflect.get(target, key, target);
 			return typeof value === "function" ? value.bind(target) : value;
 		} });
-	});
+	};
 	for (let seed = first; seed < first + count; seed++) {
 		schedule = random(seed ^ 0x69a97);
 		devices = [];

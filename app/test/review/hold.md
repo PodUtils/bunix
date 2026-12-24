@@ -8,7 +8,7 @@ The candidate is `e17e25f`. It enables the same disk hold on every restored work
 
 ### A completed command lost its result
 
-`app/test/review/hold-command.ts stream exec` ran the same shell command through two public worker requests. It wrote `accepted` to `/run/hold-command`, read it back and exited 0. The streamed `run` request took 102 ms. The page answered “saved” in 6 ms. Chromium was killed and the machine resumed, but the file was missing. Ordinary `exec` took 112 ms. That close took 791 ms and the file survived.
+`app/test/review/hold-command.ts stream exec` ran the same shell command through two public worker requests. It wrote `accepted` to `/run/hold-command`, read it back and exited 0. On e17e25f the streamed `run` request took 118 ms. The page answered “saved” in 3 ms. Chromium was killed and the machine resumed, but the file was missing. Ordinary `exec` took 107 ms. That close took 884 ms and the file survived.
 
 `app/src/run-lines.ts` starts the streamed program through `vm.session()`. Neither entry ends the hold. End the hold before spawning a user command in `runLines`. Cover other user operations that execute the configured guest helper. The ordinary `exec` handler currently exempts every invocation at the helper's path.
 
@@ -29,6 +29,8 @@ Run `WORK=app/.work node --test mem/test/review/hold-disks.mjs` after building t
 A systemd service printed a counter to the guest console. No key, program request or sync came from the page after the return. The page received count 16 and reported “saved” in 99 ms. After a browser kill, a fresh kernel worker delivered count 11. This experiment listens to live worker messages, independently of the saved terminal text. See `app/test/review/hold-work.ts progress`.
 
 The close lock also permits new program calls. In `hold-command.ts after`, the first close reported success. Ordinary `exec` then wrote and read its result in 105 ms. The page was still closing. A second close returned the cached success in 0 ms and the result was absent after resume. Queue mutating calls until `goOn`, or invalidate the close and capture the work before acknowledging it again.
+
+The regression also occurs after renewal in an already-used page. With a 4.2 s close budget on each build, the immediate parent confirmed in 1,612 ms. Its last visible count was 12, next was 13, and the guest read 14 from `/run`. e17e25f confirmed in 16 ms. Its last visible count was also 12, but the next count was 4 and the guest read 5 from `/run`. Both machines resumed. This control rules out restored terminal text as the sole explanation.
 
 A disk hold can keep an older checkpoint usable during a silent kill. A successful close that promises the current running machine must also account for RAM, guest output and other devices. For an observed workload, hold the guest at a current save before confirming the close.
 
@@ -64,7 +66,9 @@ The durations start at the guest's live “begin” message in the replacement w
 
 `mem/test/review/hold-use.mjs` passed five worker cases. Sync and freeze released the write before entering the kernel, as did ordinary exec. A failed freeze reported `disk-full`. The worker remained live and a subsequent write and flush succeeded. The simulated guest helper issued a real held disk flush. Resume finished after 4,998 ms and stop after 5,002 ms. Both entered the kernel with the hold active and the worker timer released them. Exempting stop by executable path adds a full hold interval to this schedule.
 
-In Chromium, a systemd job ran `apt-mark manual`, `apt-mark auto` and a filesystem sync over four returns. Each job checked the resulting package state. The two natural-release trials took 8,011 and 8,405 ms. The immediate-use controls took 7,620 and 7,901 ms. These four wall-clock samples include package-manager work and host load.
+In Chromium, a systemd job ran `apt-mark manual`, `apt-mark auto` and a filesystem sync over four e17e25f renewals. Each job ran in the new worker and checked package state. Natural release took 10,611 and 8,512 ms. Immediate use took 8,764 and 14,716 ms. All four passed. The overlap and small sample do not establish an apt slowdown.
+
+Four returned SQLite WAL/FULL transactions took 3,199 and 3,308 ms on natural release and 8 and 16 ms on immediate use. After killing the browser, the disk boot contained all four acknowledged rows and passed `integrity_check`.
 
 `hold-save-failure.mjs` failed three real snapshot-file operations after the hold drained: a frame write, a payload flush and a slot flush. Each failed close refused success. The guest continued, wrote a second block, saved again, then lost power. All three recoveries loaded the new memory and both blocks with matching disk metadata.
 
@@ -94,8 +98,12 @@ A hidden return still has an early-loss window. `hold-hidden.ts` hid a page with
 
 On e17e25f, the native-file case passed on Chromium. It exported a real host file and opened it in place. Two returns, including a browser kill after a successful close, preserved the shell, a base-file marker and an overlay-only marker. Reading the entire native file again gave the original hash.
 
-The ordinary-command control passed on Windows Edge. The command that started between two successful close calls finished in 73 ms and was missing after resume. Edge restored the streamed-command case in another tab. That trial observed the “other tab” page and did not read the marker from its owner. [Windows run](https://github.com/PodUtils/bunix/actions/runs/51527444553)
+The ordinary-command control passed on Windows Edge. The command that started between two successful close calls finished in 73 ms and was missing after resume. Edge restored the streamed-command case in another tab; its first trial did not read the marker from that owner. [Windows run](https://github.com/PodUtils/bunix/actions/runs/51527444553)
+
+A second Windows run checked the owner and reproduced the missing streamed result. The command exited 0, close returned true in 15 ms, and the resumed guest lacked the file. Seven independent kills using browser-reported PIDs all resumed at actual worker ages of 32–1,811 ms. The system PID lookup took 4,096 ms on its first call. Its nominal 1,800 ms trial actually killed at 5,904 ms, after a freeze and thaw and with `saved=false`; that trial cold-booted. Its other six trials resumed. This explains how the cutoff can move past the protected interval. It does not identify the precise moment of the earlier uninstrumented kill. The command wrapper's final `exit` returned 2 because each line had its own shell. These outcomes come from the individual test assertions. [Independent Windows trials](https://github.com/PodUtils/bunix/actions/runs/51529749829)
 
 ## Memory cost
+
+`renew-input.ts pressure` measured actual requests on set5. One direct-writing guest thread and a second trial with 32 threads each produced one held 4,096-byte request with one view. Neither trial crossed 2 MiB in the held queue. Both completed their 128 KiB writes and file checks. The observed pending request and byte counts returned to zero. These two workloads do not bound other guests.
 
 On Node 24.24.0, 512 held 4 KiB requests referred to 2 MiB of a preallocated wasm memory. After GC, their JS heap cost was 314,960 bytes. With the close lock held, 4,096 requests referred to 16 MiB and added 2,421,384 heap bytes. Both trials added zero ArrayBuffer bytes and delivered the original backing buffer to the disk. These are synthetic queue sizes. The measurement does not establish the maximum queue depth of Linux.

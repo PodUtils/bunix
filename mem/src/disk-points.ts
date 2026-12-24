@@ -57,3 +57,13 @@ export async function collectDiskPoints(snap: SnapFile, disks: readonly GuardedD
 		log(`disk point cleanup: ${(error as Error).message}`);
 	}
 }
+
+/** Drop orphans of interrupted saves before asking for room for the next point. */
+export async function retainDiskPoints(snap: SnapFile, disks: readonly GuardedDisk[], meta: SnapMeta, log: (m: string) => void): Promise<void> {
+	if (!disks.some(d => d.retainSnapshotPoint)) return;
+	await collectDiskPoints(snap, disks, log);
+	for (const [i, disk] of disks.entries()) {
+		const state = meta.disks[i]!;
+		if (disk.retainSnapshotPoint) state.point = await disk.retainSnapshotPoint(state);
+	}
+}

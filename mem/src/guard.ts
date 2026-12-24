@@ -53,6 +53,8 @@ export interface GuardedDisk {
 	/** Under the exclusive disk lock, check the map, ancestry and completion record.
 	 * Return null if a newer protected write could be lost. Never change the live disk here. */
 	openSnapshotPoint?(point: Readonly<DiskState>): Promise<DiskPointView | null>;
+	/** Save the sealed map before the RAM writer publishes its head. */
+	retainSnapshotPoint?(state: DiskState): Promise<string>;
 	/** Retire only this machine's unreferenced points. Keep points with a live view. */
 	collectSnapshotPoints?(roots: ReadonlySet<string>): Promise<void>;
 	/** Start to make the contents durable, and end the generation: duty 2. */

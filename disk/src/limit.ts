@@ -132,7 +132,10 @@ export function roomOf(d: SegDisk, limit: number): number {
 	if (limit === Infinity) return Infinity;
 	const { store: s, ckpt } = d.keeper, { segs } = s, seg = s.segBytes;
 	let live = 0;
-	for (let i = 0; i < segs.count; i++) if (segs.live[i]) live += segs.used[i]! - segs.garbage(i);
+	for (let i = 0; i < segs.count; i++) {
+		if (s.retains(i)) live += segs.used[i]!;
+		else if (segs.live[i]) live += segs.used[i]! - segs.garbage(i);
+	}
 	// The reserve (keeper.ts), two heads and two segments that are open in advance, and the checkpoints.
 	const fixed = 2 * seg + Math.max(seg / 4, LOG_BUF + COLD_BUF + 2 * MAX_RECORD) + 4 * seg + 4 * ckpt.size;
 	// A segment has no record in its last bytes if the next one can be longer than they are.

@@ -4,6 +4,7 @@
 // It also decides when the disk does its housekeeping.
 
 import type { MaybePromise, SegDisk } from "./disk.ts";
+import { retain, retire, sameContents } from "./points.ts";
 import { Hold } from "./hold.ts";
 import { sizeOf } from "./views.ts";
 import { BLOCK } from "./format.ts";
@@ -24,10 +25,12 @@ export interface DeviceState {
 	name: string;
 	identity: string;
 	gen: number;
+	point?: string;
 }
 
 export class SegDevice<D extends GuestDisk = SegDisk> {
 	readonly disk: D;
+	#equal?: { live: number; saved: number };
 	readonly flags = F_FLUSH | F_DISCARD | F_WRITE_ZEROES;
 	readonly blockSize = BLOCK;
 	readonly persistent = true;
@@ -108,12 +111,43 @@ export class SegDevice<D extends GuestDisk = SegDisk> {
 	/** The SDK starts a snapshot only on a disk with the same identity and generation (see SegDisk.point). A guest knows the size of its disk, so the size is a part of the identity. */
 	snapshotState(): DeviceState {
 		const { id, gen } = this.disk.point;
-		return { name: this.disk.name, identity: `seglog ${id} ${this.disk.size}`, gen };
+		const equal = this.#equal;
+		return { name: this.disk.name, identity: `seglog ${id} ${this.disk.size}`, gen: equal?.live === gen ? equal.saved : gen };
 	}
 
 	snapshotSeal(): { state: DeviceState; done: Promise<void> } {
 		const { done } = this.disk.sealLater();
+		this.#equal = undefined;
 		return { state: this.snapshotState(), done };
+	}
+
+	get #top(): SegDisk {
+		return ("top" in this.disk ? this.disk.top : this.disk) as SegDisk;
+	}
+
+	async retainSnapshotPoint(state: DeviceState): Promise<string> {
+		const key = await retain(this.#top);
+		const now = this.snapshotState();
+		if (now.gen !== state.gen || now.identity !== state.identity) throw new Error("the sealed disk changed");
+		return key;
+	}
+
+	async collectSnapshotPoints(roots: ReadonlySet<string>): Promise<void> {
+		retire(this.#top, roots);
+	}
+
+	async openSnapshotPoint(saved: Readonly<DeviceState>) {
+		const live = this.snapshotState();
+		if (!saved.point || saved.identity !== live.identity || saved.gen >= live.gen) return null;
+		if (!await sameContents(this.#top, saved.gen, saved.point)) return null;
+		// Only this handle reports the equivalent generation. A write changes it at once.
+		return {
+			activate: () => {
+				if (this.disk.point.gen !== live.gen) throw new Error("the disk changed during recovery");
+				this.#equal = { live: live.gen, saved: saved.gen };
+			},
+			close() {},
+		};
 	}
 
 	// --- housekeeping --------------------------------------------------------------

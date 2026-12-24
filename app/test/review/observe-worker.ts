@@ -7,6 +7,7 @@ import { machineHooks } from "../../src/disks.ts";
 
 const hooks = machineHooks(() => close());
 let disk: HostDisk | null = null;
+let closeGate: Int32Array | undefined;
 const load = { writes: 0, peakRequests: 0, peakBytes: 0, peakViews: 0, bytesAtRelease: 0, oneBuffer: true };
 let requests = 0, bytes = 0, views = 0, buffer: ArrayBufferLike | undefined;
 
@@ -38,7 +39,20 @@ function count(d: HostDisk) {
 }
 serveVm({
 	...hooks,
+	looks: [...hooks.looks ?? [], "review-hold", "review-requests", "review-close-state"],
+	started(vm, restored) {
+		hooks.started?.(vm, restored);
+		const parked = vm.onParked;
+		vm.onParked = async () => {
+			const value = await parked?.();
+			if (closeGate && Atomics.compareExchange(closeGate, 0, 1, 2) === 1) {
+				while (Atomics.load(closeGate, 0) === 2) await new Promise(r => setTimeout(r, 5));
+			}
+			return value;
+		};
+	},
 	async openData(cfg, log) {
+		closeGate = (cfg.extra as { reviewCloseGate?: Int32Array })?.reviewCloseGate;
 		disk = await hooks.openData!(cfg, log);
 		if ((cfg.extra as { reviewRequests?: boolean })?.reviewRequests) count(disk);
 		return disk;
@@ -46,6 +60,11 @@ serveVm({
 	async call(vm, op, arg) {
 		if (op === "review-hold") return disk?.hold?.on;
 		if (op === "review-requests") return { ...load, requests, bytes };
+		if (op === "review-close-state") {
+			const k = vm.kernel.kernel;
+			return { frozen: vm.frozen, held: disk?.hold?.on, inflight: k.block.inflight, completed: k.block.done.length,
+				inputBytes: k.input.reduce((n, b) => n + b.length, 0) - k.inputOffset, waitingSnapshot: !!k.snapshotWaiter };
+		}
 		return hooks.call(vm, op, arg);
 	},
 });

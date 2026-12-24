@@ -13,10 +13,14 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
 /** What must have passed on our own machine, and in Edge. */
-const STEPS = ["parts", "setup", "typing", "look", "later", "silent", "copies", "speed", "score"], EDGE = { "the scoreboard": "scripts/score-site.mjs app/dist", "the keys from the first moment": "app/test/typing.ts", "setup": "app/test/setup.ts" };
+const STEPS = ["parts", "setup", "typing", "look", "desktop", "later", "silent", "copies", "speed", "score"], EDGE = { "the scoreboard": "scripts/score-site.mjs app/dist", "the keys from the first moment": "app/test/typing.ts", "setup": "app/test/setup.ts" };
 /** The files that make the site. */
 const SITE = ["app", "design", ":(exclude)design/demo", ":(exclude)design/test", "desktop", "disk", "mem", "net", "sdk", "scripts/label-testing.mjs", "inputs.lock.json", "package-lock.json"];
 const [record, site, edge, built] = process.argv.slice(2);
+if (existsSync(join(site ?? "", "site.json"))) {
+	const { release } = JSON.parse(readFileSync(join(site, "site.json"), "utf8")), { parts } = JSON.parse(readFileSync(join(site, "c", release, "release.json"), "utf8"));
+	if (Object.values(parts).some((p) => p.role === "layer")) EDGE["the desktop"] = "app/test/desktop.ts";
+}
 if (!built || !existsSync(record)) {
 	console.error("usage: own-record.mjs gate.json SITE_DIR EDGE_DIR COMMIT");
 	process.exit(64);

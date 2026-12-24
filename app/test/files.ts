@@ -159,7 +159,8 @@ await main({
 		await t.p.waitForFunction("document.getElementById('d-ask').open", null, { timeout: 60_000 });
 		x.match(await t.p.textContent("#d-ask"), /nobody can bring them back/);
 		await t.p.click("#ask-yes");
-		await wait(async () => await t.view() !== "machine", "the machine goes away");
+		// The page loads again then, and cannot answer in that moment.
+		await wait(async () => await t.view().catch(() => "machine") !== "machine", "the machine goes away");
 		// The address named the machine that is gone. The other one is there.
 		await t.waitRunning();
 		x.eq(await t.must("ls /home/user | grep -v '^PC$'"), "big", "the machine of the file, after the erase");

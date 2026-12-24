@@ -59,10 +59,10 @@ async function clickStart(): Promise<void> {
 const program = (name: string) => d.sh(`echo ${readFileSync(new URL(name, import.meta.url)).toString("base64")} | base64 -d >/tmp/${name}; chmod 644 /tmp/${name}`);
 
 /** The text of the editor, through the clipboard of the page. */
-async function copyAll(want: (s: string) => boolean): Promise<string> {
+async function copyAll(want: (s: string) => boolean, times = 24): Promise<string> {
 	await d.eval("navigator.clipboard.writeText('nothing yet')");
 	let got = "";
-	for (let i = 0; i < 24; i++) {
+	for (let i = 0; i < times; i++) {
 		await d.page.keyboard.press("Control+a");
 		await d.page.keyboard.press("Control+c");
 		await sleep(400);
@@ -253,20 +253,20 @@ print(*sorted({d.get_source().value_nick for d in Gdk.Display.get_default().get_
 	});
 	// The editor asks for the text of the middle button in each click. The agent must hear it, or a letter can overtake the click (guest/clip.c).
 	await check("empty-selection", async () => {
-		const ask = `python3 -c '
-import gi
-gi.require_version("Gtk", "3.0")
-from gi.repository import Gdk, Gtk
-print(repr(Gtk.Clipboard.get(Gdk.SELECTION_PRIMARY).wait_for_text()))'`;
+		const owner = async () => (await user(`python3 -c '
+import ctypes
+x = ctypes.CDLL("libX11.so.6")
+x.XOpenDisplay.restype = ctypes.c_void_p
+x.XGetSelectionOwner.argtypes, x.XGetSelectionOwner.restype = [ctypes.c_void_p, ctypes.c_ulong], ctypes.c_ulong
+print(x.XGetSelectionOwner(x.XOpenDisplay(None), 1))'`)).trim();
 		await d.sh("pkill l3afpad; true");
-		await sleep(500);
-		assert.equal((await user(ask)).trim(), "''", "the agent has the empty selection");
+		const agent = await d.until("an owner", async () => { const o = await owner(); return o !== "0" && o; }, 20_000);
 		await freshEditor();
 		await d.page.keyboard.type("middle");
 		await d.page.keyboard.press("Shift+Home");
-		await d.until("the selection of the editor", async () => (await user(ask)).trim() === "'middle'", 20_000);
+		await d.until("the selection of the editor", async () => ![agent, "0"].includes(await owner()), 20_000);
 		await d.sh("pkill l3afpad; true");
-		await d.until("the empty selection after its end", async () => (await user(ask)).trim() === "''", 20_000);
+		await d.until("the agent has it again", async () => await owner() === agent, 20_000);
 	});
 	// A GTK program tells what it gets from a finger, a pen and the wheel.
 	await check("touch-pen-wheel", async () => {
@@ -357,7 +357,7 @@ print(repr(Gtk.Clipboard.get(Gdk.SELECTION_PRIMARY).wait_for_text()))'`;
 		assert.equal(await copyAll((s) => s === text), text);
 	});
 	await check("paste-long", async () => {
-		// More than one X property holds: it goes in parts, both ways.
+		// More than one X property holds: it goes in parts, both ways. A slow PC has the editor busy with it for half a minute.
 		await freshEditor();
 		const text = Array.from({ length: 14_000 }, (_, i) => `line ${i} of a long text äöü`).join("\n");
 		await d.eval(`navigator.clipboard.writeText(${JSON.stringify(text)})`);
@@ -366,7 +366,7 @@ print(repr(Gtk.Clipboard.get(Gdk.SELECTION_PRIMARY).wait_for_text()))'`;
 		await sleep(1000);
 		await d.eval("lab.calm(1500, 0.3)");
 		const pasted = Date.now() - t0;
-		const got = await copyAll((s) => s.length >= text.length);
+		const got = await copyAll((s) => s.length >= text.length, 200);
 		assert.equal(got.length, text.length);
 		assert.equal(sha(got), sha(text));
 		return `${Buffer.byteLength(text)} bytes, the editor was busy for ${pasted - 2500} ms with the paste, copy after ${Date.now() - t0 - pasted} ms`;

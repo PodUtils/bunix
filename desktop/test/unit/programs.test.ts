@@ -131,6 +131,24 @@ test("the page finds the window of the program that it started", async () => {
 	all.close();
 });
 
+test("two launches of one program get their own windows in reverse order", async () => {
+	const { programs, say, window, orders } = world(), all = new Surfaces(programs);
+	const list = all.apps();
+	say("app editor", "Editor\nEditor\neditor\n");
+	say("apps");
+	await list;
+	orders();
+	const first = all.openApp("editor"), second = all.openApp("editor");
+	const units = orders().map((order) => `bunix-app-${order.split(" ")[2]}.service`);
+	try {
+		window(12, { kind: "Editor", unit: units[1]! });
+		window(11, { kind: "Editor", unit: units[0]! });
+		assert.deepEqual((await Promise.all([first, second])).map((s) => s?.info().id), ["xb", "xc"]);
+	} finally {
+		all.close();
+	}
+});
+
 test("one more window of a program goes to its first window, and an ID that X gives again is another surface", () => {
 	const { programs, window, told, say } = world(), all = new Surfaces(programs), heard: string[] = [];
 	window(5, { pid: 77 });

@@ -110,24 +110,27 @@ await main({
 		const all = t.sh("cd /home/user; for i in $(seq 1 12); do head -c 20000000 /dev/urandom >f$i; sync; sha256sum f$i; done | tee /run/sums; echo end", "root", 400_000);
 		await wait(async () => /^space: /.test(await notice(t)), "the notice that the drive is almost full", 90_000);
 		x.note(`first: ${await notice(t)}`);
-		await wait(async () => (await notice(t)).startsWith(`space: ${words.stalled}`), "the notice that the drive is full", 90_000).catch(async (e) => {
+		await wait(async () => (await notice(t)).startsWith(`space: ${words.storage.pcFull}`), "the notice that the drive is full", 90_000).catch(async (e) => {
 			const info = await t.p.evaluate(`(async () => { const c = new BroadcastChannel("web-disk:" + bunix.record.id + "/main"), a = new Promise((r) => (c.onmessage = (e) => { if (e.data.answer === 7) r(e.data.value ?? e.data.error); })); c.postMessage({ ask: 7, what: "info" });
 				return JSON.stringify([await Promise.race([a, new Promise((r) => setTimeout(r, 3000, "no answer"))]), await navigator.storage.estimate(), bunix.session.state, bunix.session.machine?.state]); })()`);
 			throw new Error(`${(e as Error).message}\n${await notice(t)}\n${info}`);
 		});
-		// The guest waits, and it still answers for what is in its memory.
+		// Linux knows how much it can still write: a program hears "no space left", and nobody waits.
 		const before = await t.p.evaluate("bunix.session.machine.stats.dataBytes") as number;
 		await sleep(3000);
 		x.eq(await t.p.evaluate("bunix.session.state"), "running", "the machine lives");
 		await limit(null);
 		await t.p.click("#notice button");
 		const r = await all;
-		x.match(r.stdout, /\nend\n$/, "the writes go on after the drive has space");
+		x.match(r.stdout, /\nend\n$/, "no program hangs on a full drive");
+		x.match(r.stderr, /No space left on device/, "the program hears of it");
 		x.eq(r.stdout.trim().split("\n").length, 13, "all files");
 		x.eq(await t.must("cd /home/user; sync; echo 3 >/proc/sys/vm/drop_caches; sha256sum f*| sort"), await t.must("grep -v end /run/sums | sort"), "the sums from the disk");
 		x.eq(await t.must("dmesg | grep -ciE 'i/o error|remounting|ext4-fs error' || true"), "0", "errors in the kernel's log");
 		x.note(`the disk had ${(before / 1e6).toFixed(0)} MB when the drive was full`);
 		await wait(async () => !/^space: /.test(await notice(t)), "the notice goes away");
+		const more = await t.must("cd /home/user; head -c 20000000 /dev/urandom >more; sync; sha256sum <more; echo 3 >/proc/sys/vm/drop_caches; sha256sum <more; stat -c %s more", "root"), [first, second, size] = more.split("\n");
+		x.eq([first === second, size], [true, "20000000"], "Linux writes again when the drive has space");
 		await t.p.close();
 		x.ok(await fsck(x.b, x.s, x.tools, `${x.dir}.img`), "a clean file system");
 		rmSync(`${x.dir}.img`);
@@ -143,8 +146,8 @@ await main({
 		const small = await mib(t);
 		await t.p.click("#m-more");
 		await t.p.click("[data-do=memory]");
-		await t.p.evaluate("document.getElementById('memory').value = '1024'");
-		await t.p.click("#memory-ok");
+		await t.p.evaluate("(() => { const m = document.getElementById('st-memory'); m.value = '1024'; m.dispatchEvent(new Event('change', { bubbles: true })); m.dispatchEvent(new Event('input', { bubbles: true })); })()");
+		await t.p.click("#st-ok");
 		await wait(async () => await t.view() !== "machine", "the restart");
 		await t.waitRunning();
 		x.ok(await mib(t) > 950, "Linux has 1024 MB");

@@ -11,6 +11,9 @@ import { before, checks, type SetupRecord, type State } from "./state.ts";
 export interface Work {
 	/** Get what the first start needs and is not here. `on`: bytes that are here, and all of these bytes. */
 	load(on: (done: number, all: number) => void, stop: AbortSignal): Promise<void>;
+	/** The features that setup can go on without after this fault of load(). leave() makes a new plan without them, and ends this run: it rejects with Replanned. */
+	optional?(e: unknown): string[];
+	leave?(features: string[]): Promise<never>;
 	/** Start Linux if it does not run, and wait until it has answered. */
 	start(stop: AbortSignal): Promise<void>;
 	/** A setting that Linux refuses makes it reject. */
@@ -105,13 +108,16 @@ export class Runner {
 		try {
 			while (this.record.state !== "ready") {
 				stop.throwIfAborted();
+				let gone: string[] = [];
 				const { state } = this.record;
 				view.state(state);
 				const { done, all } = this.record.loaded;
 				// What an earlier visit has loaded is there from the first picture on.
 				this.#show(state === "loading" && all ? done / all : 0);
 				const next = state === "packages" || state === "commands" ? await this.#items(state)
-					: await this.#patient(() => this.#step(state), state === "settings" ? "settings" : null);
+					: await this.#patient(() => this.#step(state), state === "settings" ? "settings" : state === "loading" ? (e) => (gone = this.o.work.optional?.(e) ?? []).join("+") || null : null);
+				// The programs whose files do not come. The disk is not made yet, so the plan can change.
+				if (!next && state === "loading") return await this.o.work.leave!(gone);
 				await this.#patient(() => this.#keep({ state: next ?? "features" }), null);
 			}
 		} finally {
@@ -121,7 +127,7 @@ export class Runner {
 		view.total(1, 0);
 	}
 
-	#patient<T>(fn: () => Promise<T>, without: string | null): Promise<T | null> {
+	#patient<T>(fn: () => Promise<T>, without: Parameters<typeof patiently>[2]): Promise<T | null> {
 		const { state } = this.record;
 		return patiently({ ...this.o, what: state, tested: state === "checking" }, fn, without);
 	}
@@ -253,5 +259,8 @@ export class Runner {
 		}
 	}
 }
+
+/** The setup has another plan now, and begins again with it. */
+export class Replanned extends Error {}
 
 export const stopped = (): CodedError => new CodedError("save-cancelled", "the user stopped the setup");

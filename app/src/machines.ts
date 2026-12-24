@@ -127,6 +127,8 @@ export const setupEnd = (r: MachineRecord, now: number): Partial<MachineRecord> 
 
 /** The names of all parts of a release, and of the places of their chunks. */
 export const names = (r: Release | null): Digest[] => Object.entries(r?.parts ?? {}).flatMap(([d, p]) => (p.tree ? [d, p.tree] : [d]));
+/** What the page needs of a release for the next machine. A layer stays only while a machine has it: nobody knows which one the user picks next. */
+export const usual = (r: Release): Digest[] => names({ ...r, parts: Object.fromEntries(Object.entries(r.parts).filter(([, p]) => p.role !== "layer")) });
 
 const missing = (e: unknown) => (e as Error)?.name === "NotFoundError";
 
@@ -303,6 +305,14 @@ export class Machines {
 		await this.save(r, true);
 		await this.#write(id, releaseFile(r.release), text);
 		return r;
+	}
+
+	/** Another plan for a machine whose disk is not made yet. One write of the record changes both. */
+	async replan(r: MachineRecord, source: Release, features: string[], x: Pick<Partial<MachineRecord>, "name" | "memoryMiB" | "setup">): Promise<MachineRecord> {
+		const p = source.systems[r.system]!, selected = selectionFor(p, features);
+		if (r.state !== "making" || !selected && requiredLayers(p, features).length) throw new CodedError("state", "this machine keeps its plan");
+		const text = JSON.stringify(withSelection(source, r.system, selected)), hash = (t: string) => digestOf(new TextEncoder().encode(t)), release = await hash(text);
+		return this.change(r, { ...x, release, plan: { digest: release, source: await hash(JSON.stringify(source)), features: [...features] } }, { name: releaseFile(release), text });
 	}
 
 	/** Null: the file is not there, or a power cut damaged it. */

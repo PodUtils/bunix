@@ -28,7 +28,7 @@ import { Progress } from "./progress.ts";
 import { parseRecipe, PLAIN, sameRecipe, type Recipe, type Settings } from "./recipe.ts";
 import { asking, pause } from "./asking.ts";
 import { untilStop } from "./patient.ts";
-import { Runner, stopped, type View } from "./run.ts";
+import { Replanned, Runner, stopped, type View } from "./run.ts";
 import { newSetup } from "./state.ts";
 import { takeUpgrade } from "./upgrade.ts";
 import { text } from "./words.ts";
@@ -274,7 +274,7 @@ export class Setup {
 		const work = this.#work = new SetupWork({
 			machines: app.machines, content: app.content, release, record,
 			begin: (r, rel, fresh, o) => app.begin(r, rel, fresh, o),
-			makeLoader: this.#loader, stop: stop.signal, claim: (id) => this.#claimOld(id),
+			makeLoader: this.#loader, stop: stop.signal, replan: (r, gone) => this.#replan(r, gone), claim: (id) => this.#claimOld(id),
 			line: (l) => (this.onLine(l), page.line(l)), log: (l) => app.note(l), rest: (left, noRoom) => page.rest(left, noRoom), waits: (f) => view.waits(f), kept: (now) => { if (this.#stop === stop) { app.record = now; scene.tell({ done: Object.keys(now.setup?.done ?? {}) }); } }, tested: (f) => void this.tested.add(f), onPart: (role, p) => scene.tell({ parts: { ...scene.now.parts, [role]: Math.round(p * 100) / 100 } }),
 		});
 		const runner = new Runner({ work, record: setup, stop: stop.signal, pause, estimate: new Estimate(release, recipe, this.#rate, 1), view,
@@ -292,6 +292,7 @@ export class Setup {
 			}, old ? text.upgrade.done(old) : "");
 		} catch (e) {
 			await work.end();
+			if (e instanceof Replanned && !stop.signal.aborted) return this.#go(stop, work.record, (await app.machines.startWith(work.record.id, (d) => app.content.release(d))).release);
 			if (!stop.signal.aborted) throw e;
 		} finally {
 			this.#work = null;
@@ -318,6 +319,16 @@ export class Setup {
 		} finally {
 			if (claim?.held) claim.release();
 		}
+	}
+
+	/** The files of some programs do not come, and the user goes on without them. */
+	async #replan(r: MachineRecord, gone: string[]): Promise<MachineRecord> {
+		const { content, machines } = this.app, source = await content.release(r.plan!.source), p = source.systems[r.system]!, setup = r.setup!, { settings: s } = setup.recipe;
+		const features = setup.recipe.features.filter((id) => !gone.includes(id) && !p.features?.[id]?.needs.some((x) => gone.includes(x))), recipe = { ...setup.recipe, features }, usual = memoryFor(p, features);
+		return machines.replan(r, source, features, {
+			name: machineName(source, recipe), memoryMiB: s.memoryMiB ?? (usual === p.memoryMiB ? null : usual),
+			setup: { ...setup, recipe, state: "loading", left: [...new Set([...setup.left, ...gone])], loaded: { done: 0, all: 0 } },
+		});
 	}
 
 	#view(page: Progress, stop: AbortSignal): View {

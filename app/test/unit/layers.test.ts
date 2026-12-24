@@ -237,3 +237,18 @@ test("a selection of the producer with a part that nobody can choose is refused"
 		rmSync(root, { recursive: true });
 	}
 });
+
+test("a machine without a disk gets another plan, and one with a disk keeps its own", async () => {
+	const site = (await release()).release, p = site.systems.test!, a = digest(1), b = digest(2), f = { group: "daily" as const, needs: [], packages: [], layer: null, packs: [], bytes: 0, space: 0, seconds: 0 };
+	const part = { ...site.parts[p.image]!, role: "layer" as const }, source = { ...site, parts: { ...site.parts, [a]: part, [b]: part }, systems: { test: { ...p, features: { one: f, two: f }, selections: [{ features: ["one"], layers: [a], golden: null }, { features: ["one", "two"], layers: [a, b], golden: null }] } } };
+	const m = new Machines(asRoot(new MemDir())), setup = newSetup({ format: 1, system: "test", features: ["one", "two"], settings: PLAIN });
+	const r = await m.create({ release: source, system: "test", setup, name: "both" });
+	assert.deepEqual((await m.release(r.id))!.systems.test!.layers, [a, b]);
+	const next = await m.replan(r, source, ["one"], { name: "one", setup: { ...setup, left: ["two"] } });
+	assert.deepEqual([(await m.release(r.id))!.systems.test!.layers, next.name, next.setup!.left, next.plan!.features], [[a], "one", ["two"], ["one"]]);
+	assert.ok(!(await m.needs()).has(b), "the clean-up can take the other layer");
+	// After a power cut the plan comes back from the release of the site.
+	assert.deepEqual((await m.startWith(r.id, async () => source)).release.systems.test!.layers, [a]);
+	await assert.rejects(m.replan({ ...next, state: "ready" }, source, [], {}), { code: "state" });
+	await assert.rejects(m.replan(next, source, ["two"], {}), { code: "state" }, "no layers for this choice");
+});

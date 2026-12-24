@@ -8,17 +8,19 @@ import type { MachineStats } from "../../../mem/src/machine.ts";
 import type { Content } from "../content.ts";
 import type { Extra } from "../disks.ts";
 import { setupEnd, type MachineRecord, type Machines } from "../machines.ts";
+import { NEW_LOGIN } from "../new-login.ts";
 import { part, type Release, type System } from "../release.ts";
 import type { Claim } from "../claim.ts";
 import type { Session, SessionOptions } from "../session.ts";
+import { leftOut } from "../without.ts";
 import { partsFor } from "./catalog.ts";
 import { Refusal, SetupOps } from "./guest.ts";
-import { loadParts } from "./load.ts";
+import { LayerFault, loadParts } from "./load.ts";
 import { linuxLocale } from "./locale.ts";
 import { takeFiles } from "./move.ts";
 import { untilStop } from "./patient.ts";
 import { hostName } from "./recipe.ts";
-import type { Work } from "./run.ts";
+import { Replanned, type Work } from "./run.ts";
 import { before, checks, type SetupRecord } from "./state.ts";
 
 export interface WorkOptions {
@@ -32,6 +34,8 @@ export interface WorkOptions {
 	makeLoader: () => Worker;
 	/** Take the old Linux of an upgrade for this tab. Null: another tab has it. */
 	claim?: (id: string) => Promise<Claim | null>;
+	/** The same machine without these features: its disk is not made yet. */
+	replan?: (r: MachineRecord, without: string[]) => Promise<MachineRecord>;
 	stop?: AbortSignal;
 	/** A line for the user who wants to see what Linux says, and one for a report. */
 	line: (s: string) => void;
@@ -53,21 +57,6 @@ export interface WorkOptions {
 const ANSWER_MS = 6 * 60_000;
 /** Linux waits for its image this long: then a fault of Linux is one of the line, also for some time after it, and then the user hears of it. */
 const LATE_MS = 1000, STUCK_MS = 5000, AFTER_MS = 60_000;
-
-/**
- * Only the shell gets the signal. The login above it runs as root, and closes
- * the session as after an "exit". The screen is cleared when the old shell is
- * gone: it can still be at its greeting. The next one needs some time until it
- * writes. With no shell yet, the first login is on its way, and has the settings.
- */
-export const NEW_LOGIN = `t=/dev/$(cat /sys/class/tty/console/active) old=
-for p in /proc/[0-9]*; do
-	[ "$(readlink "$p/fd/0")" != "$t" ] || [ "$(stat -c %u "$p")" = 0 ] || old="$old \${p#/proc/}"
-done
-[ -n "$old" ] || exit 0
-kill -HUP $old
-for i in $(seq 250); do kill -0 $old 2>/dev/null || break; sleep 0.02; done
-printf '\\033c' >"$t"`;
 
 export class SetupWork implements Work {
 	readonly o: WorkOptions;
@@ -134,6 +123,15 @@ export class SetupWork implements Work {
 				onPart(x.role, done / bytes, bytes);
 			},
 		});
+	}
+
+	optional(e: unknown): string[] {
+		return e instanceof LayerFault ? leftOut(this.o.release, this.system, [e.layer]).features : [];
+	}
+
+	async leave(features: string[]): Promise<never> {
+		this.record = await this.o.replan!(this.record, features);
+		throw new Replanned();
 	}
 
 	async #open(fresh: boolean, o: Partial<SessionOptions>, stop: AbortSignal | undefined): Promise<Session> {

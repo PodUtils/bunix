@@ -11,7 +11,7 @@ import type { Differs } from "../../mem/src/guard.ts";
 import type { Note } from "./disks.ts";
 import type { SaveOrder } from "./envelope.ts";
 import { faults, GuestOps, type Answer } from "./guest-ops.ts";
-import { loadPacks, machineOptions } from "./machine-options.ts";
+import { loadPacks, openMachine } from "./machine-options.ts";
 import type { MachineRecord } from "./machines.ts";
 import type { NetOrder, NetReport } from "./net-worker.ts";
 import { afterStart, proofOf, restOf } from "./proof.ts";
@@ -36,7 +36,7 @@ function closing(): PromiseWithResolvers<never> {
 
 /**
  * Events: step (Step), progress ({done, all}), state (SessionState), output (Uint8Array), stats, net (NetReport), log (string),
- * proven (MachineRecord), off (Code), went-back (Code), saving ({done, all}), fail (Fault).
+ * proven (MachineRecord), without (string[]), off (Code), went-back (Code), saving ({done, all}), fail (Fault).
  */
 export class Session extends EventTarget {
 	readonly o: SessionOptions;
@@ -45,9 +45,10 @@ export class Session extends EventTarget {
 	state: SessionState = "off";
 	machine: Machine | null = null;
 	net: NetReport | null = null;
-	/** How the last start went, and why the saved machine was not used. */
+	/** How the last start went, why the saved machine was not used, and which features it goes without (without.ts). */
 	how: "resumed" | "booted" | "source" | null = null;
 	why: Differs | null = null;
+	without: string[] = [];
 	readyMs = 0;
 	/** Bytes that this session gave back. */
 	givenBack = 0;
@@ -116,9 +117,7 @@ export class Session extends EventTarget {
 		return p;
 	}
 
-	get record(): MachineRecord {
-		return this.#record.now;
-	}
+	get record(): MachineRecord { return this.#record.now; }
 	/** Change settings of the machine. An ended session refuses it. */
 	async set(change: Partial<MachineRecord>): Promise<void> {
 		await this.#record.change((r) => this.o.machines.change(r, change));
@@ -208,17 +207,17 @@ export class Session extends EventTarget {
 		if (run !== this.#run) return;
 		this.#emit("step", "disk");
 		let mine: Machine | null = null;
-		this.#opening = true;
+		[this.#opening, this.without] = [true, []];
 		try {
-			const m = await o.open({ ...machineOptions({ o, record: this.record, release, memoryMiB: this.memoryMiB, fresh: this.#fresh, net: this.#net, module, codec }), onCreate: (x) => {
+			const same = () => { if (run !== this.#run || mine !== this.machine) throw new CodedError("state", "the machine was closed during its start"); };
+			const m = await openMachine({ o, record: this.record, release, memoryMiB: this.memoryMiB, fresh: this.#fresh, net: this.#net, module, codec }, (x) => {
 				this.#listen(mine = this.machine = x);
 				if (o.background !== false) this.#rest = restOf(o.host, x, () => this.machine === x, (l) => this.#emit("log", l));
-			} });
-			if (mine !== this.machine) throw new CodedError("state", "the machine was closed during its start");
+			}, (lost) => (same(), this.#emit("without", this.without = lost)), (l) => this.#emit("log", l));
+			same();
 			void (now ?? packs()).then((all) => { if (this.machine === m && all.length) m.addPacks(all); });
 			const { how, why } = m.report!;
-			this.how = how;
-			this.why = why ?? null;
+			[this.how, this.why] = [how, why ?? null];
 			this.#saver.started();
 			this.#fresh = false;
 			if (how === "booted") this.#emit("step", "boot");

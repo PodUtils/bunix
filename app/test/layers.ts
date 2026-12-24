@@ -9,7 +9,10 @@
 //   start    a machine on the layers of a selection: first start, a later visit from the memory, a start from the disk
 //   setup    the wizard with the programs of a selection and one from the package manager
 //   file     both kinds of saved files, opened in another browser
-//   missing  without one of its layers Linux does not start, the page says why, and it goes on when the layer comes
+//   missing  a new machine without one of its layers waits, the page says why, and it goes on when the layer comes
+//   part     a part of a layer is gone from the drive and does not come: Linux starts without its program and with the files of the user, and later with all
+//   skip     the site does not give a layer to setup: the user goes on without its program (5 minutes)
+//   clean    the layer of a deleted machine goes from the drive, and the one that another machine has stays
 //   other    a disk never starts on other layers, or on none
 
 import { execFileSync } from "node:child_process";
@@ -40,6 +43,8 @@ function fixture(at: string): void {
 		try {
 			mkdirSync(join(tree, "usr/lib/kw-layer"), { recursive: true });
 			writeFileSync(join(tree, marker), id + "\n");
+			// More than one piece, so that a part of it can be missing.
+			if (id === "upper") writeFileSync(join(tree, "usr/lib/kw-layer/padding"), Buffer.alloc(5 * 2 ** 20, 19));
 			execFileSync("mkfs.erofs", ["-T", "0", "-L", name, file, tree], { stdio: "ignore" });
 		} finally {
 			rmSync(tree, { recursive: true, force: true });
@@ -230,6 +235,73 @@ await main({
 		x.s.refuse = () => false;
 		await t.waitRunning(240_000);
 		x.eq((await t.must(IDS)).split("\n").length, p.layers!.length, "the layers when the site has them again");
+	} },
+
+	part: { async run(x) {
+		const { t, ids, id, p } = await first(x), top = p.layers!.at(-1)!, part = x.s.release.parts[top]!, name = p.layered!.at(-1)!;
+		x.ok(part.files.length > 3 && part.of?.length, "a layer of one program with more than three pieces");
+		await t.must("echo mine >/home/user/f; echo sys >/etc/sys; chown user: /home/user/f; sync");
+		await leave(x, t);
+		await x.browser();
+		// The browser has lost it, and the site gives only its first pieces.
+		const raw = await x.b.ctx.newPage();
+		await raw.goto(`${x.s.url}icon.svg`);
+		await raw.evaluate(`(async () => { const b = await navigator.storageBuckets.open("web-disk"); await (await (await b.getDirectory()).getDirectoryHandle("images")).removeEntry(${JSON.stringify(part.tree)}, { recursive: true }); })()`);
+		await raw.close();
+		x.s.refuse = (path) => part.files.slice(2).some((f) => path === `/c/${top}/${f}`);
+		const t0 = Date.now(), o = await x.tab();
+		await o.waitRunning(120_000);
+		x.eq(await o.p.evaluate("bunix.record.id"), id, "the same machine");
+		x.note(`Linux runs without it after ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+		x.eq(await o.p.evaluate("bunix.session.without"), [name], "what the start leaves out");
+		x.match(await o.p.evaluate("document.getElementById('notice-text').textContent"), /Linux started without .*Your own files are all here/);
+		await until(() => o.must("mountpoint -q /home && echo yes || true").then((y) => y === "yes"), "the homes");
+		x.eq(await o.must(`cat /home/user/f; ls /usr/lib/kw-layer/id-* | wc -l; [ -e /usr/lib/kw-layer/padding ] && echo half || echo none; echo later >/home/user/g; chown user: /home/user/g; echo lost >/etc/lost; sync`), `mine\n${p.layers!.length - 1}\nnone`, "the files of the user, and nothing of the program");
+		await o.type("pwd; cat f; echo w$((40+2))");
+		x.match(await o.waitText(/\nw42\s/), /\/home\/user\nmine\n/, "the console is in the home of the user");
+		// The site has it again.
+		x.s.refuse = () => false;
+		await o.p.click("#notice-buttons button");
+		await until(() => o.p.evaluate("bunix.session.state === 'running' && !bunix.session.without.length && bunix.session.machine?.stats"), "Linux with all");
+		await o.waitRunning(120_000);
+		x.eq(await o.must(IDS), ids, "all layers, and no safe mode");
+		x.eq(await o.must("cat /home/user/f /home/user/g /etc/sys; ls /etc/lost 2>/dev/null || echo none"), "mine\nlater\nsys\nnone", "all files of the user, and the system as it was");
+	} },
+
+	skip: { async run(x) {
+		const { p } = plan(x), top = p.layers!.at(-1)!, name = p.layered!.at(-1)!, all = [...p.layered!], t = await x.tab();
+		await t.waitView("setup");
+		x.s.refuse = (path) => path.startsWith(`/c/${top}/`);
+		await t.p.evaluate(`void bunix.setup.install(bunix.newest, { format: 1, system: ${JSON.stringify(plan(x).system)}, features: ${JSON.stringify(all)}, settings: { name: "", title: "", language: "en-US", keyboard: "us", zone: "Etc/UTC", memoryMiB: null, diskGiB: null } })`);
+		await until(() => t.p.evaluate("document.querySelectorAll('.trouble:not([hidden]) button').length === 2"), "the question", 400_000);
+		x.match(await t.p.evaluate("document.querySelector('.trouble:not([hidden])').innerText"), new RegExp(`Continue without "?${name}`, "i"));
+		await t.p.evaluate("document.querySelectorAll('.trouble:not([hidden]) button')[1].click()");
+		await ready(x, t);
+		x.match(await t.p.evaluate("document.getElementById('setup').innerText"), new RegExp(`Left out: ${name}`, "i"));
+		await t.p.click("#setup button.main");
+		await t.waitRunning();
+		x.eq(await t.p.evaluate("[bunix.record.features, bunix.session.system.layered]"), [all.slice(0, -1), all.slice(0, -1)], "the record, and the plan");
+		x.ok(!(await t.must(IDS)).includes(name), "nothing of it");
+	} },
+
+	clean: { async run(x) {
+		const { t, p, system } = await first(x), small = x.s.release.systems[system]!.selections!.find((s) => s.layers.length === 1)!, id = await t.p.evaluate("bunix.record.id");
+		await leave(x, t);
+		await x.browser();
+		const o = await x.tab();
+		await o.p.goto(`${x.s.url}?new`);
+		await o.waitFor("!!globalThis.bunix?.newest");
+		await make(o, { release: withSelection(x.s.release, system, small), system });
+		await o.waitRunning(240_000);
+		x.eq(await o.p.evaluate(`navigator.locks.request("bunix-machine-" + ${JSON.stringify(id)}, () => bunix.removeMachine(${JSON.stringify(id)})).then(() => bunix.machines.list()).then((l) => l.length)`), 1, "one machine is left");
+		await o.p.evaluate(`bunix.newest = ${JSON.stringify(x.s.release)}; void 0`);
+		const stores = () => o.p.evaluate("(async () => { const b = await navigator.storageBuckets.open('web-disk'); return Array.fromAsync((await (await b.getDirectory()).getDirectoryHandle('images')).keys()); })()") as Promise<string[]>;
+		const [keep, drop] = [small.layers[0]!, p.layers!.at(-1)!].map((d) => x.s.release.parts[d]!.tree!);
+		x.ok((await stores()).includes(drop!), "it was on the drive");
+		await until(() => o.p.evaluate("bunix.clean().then((x) => !!x)"), "the clean-up");
+		const left = await stores();
+		x.eq([left.includes(keep!), left.includes(drop!)], [true, false], "the layers after the clean-up");
+		x.eq(await o.must("cat /usr/lib/kw-layer/id-10"), "lower", "the machine that is left");
 	} },
 
 	other: { async run(x) {

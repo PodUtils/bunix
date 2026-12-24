@@ -25,7 +25,7 @@ export class Programs {
 
 	get can(): boolean {
 		const { session } = this.app;
-		return !!session && session.state === "running" && canChange(session.system);
+		return !!session && session.state === "running" && !session.without.length && canChange(session.system);
 	}
 
 	open(): void {

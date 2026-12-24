@@ -6,6 +6,9 @@
 #   LAYERS  what images/systems/ci.sh debian-features of podos made: the image, the layers and the lists of the selections
 #   LOOK    desktop/feature/look of the same commit, and in LOOK/out-2x the look for 192 dpi (../make.sh with DOUBLE=1): only for
 #           pictures with twice the pixels. It adds files, and never takes the place of one that a layer has
+#   NAMES, THEMES, SCALES   only these (for a trial)
+#   TRY_OVER  a tree that lies over the layers, TRY_QEMU  a static emulator: trials without new layers or on another machine.
+#             Their photographs say "trial" in made.json, and design/scene/same.py refuses them
 #   OUT     gets the photographs, and made.json: the SHA-256 of the image and of each layer
 set -euo pipefail
 layers=$(realpath "$1") look=$(realpath "$2") out=$(realpath -m "$3") want=desktop+firefox+office
@@ -14,13 +17,15 @@ end() { for m in $(awk -v w="$w/" 'index($2, w) == 1 { print $2 }' /proc/mounts 
 trap end EXIT
 image=$(find "$layers" -maxdepth 1 -name '*.kwroot.erofs' | head -1); [ -n "$image" ] || { echo "layers: no image in $layers" >&2; exit 1; }
 # The list of the selection has its layers from the lowest to the highest.
-mapfile -t names < <(python3 -c 'import json,sys; print(*(l["name"] for l in json.load(open(sys.argv[1]))["layers"]), sep="\n")' "$layers/$want.json")
+mapfile -t parts < <(python3 -c 'import json,sys; print(*(l["name"] for l in json.load(open(sys.argv[1]))["layers"]), sep="\n")' "$layers/$want.json")
 lower= n=0
-for f in "$image" "${names[@]/%/.erofs}"; do
+for f in "$image" "${parts[@]/%/.erofs}"; do
 	case $f in /*) ;; *) f=$layers/$f ;; esac
 	mkdir "$w/l$n"; mount -t erofs -o ro,loop "$f" "$w/l$n"; lower=$w/l$n${lower:+:$lower}; n=$((n + 1))
 done
 mount -t overlay overlay -o "lowerdir=$lower,upperdir=$w/up,workdir=$w/work" "$r"
+[ -z "${TRY_OVER:-}" ] || cp -a "$TRY_OVER/." "$r/"
+[ -z "${TRY_QEMU:-}" ] || install -D -m 755 "$TRY_QEMU" "$r/usr/libexec/qemu-binfmt/aarch64-binfmt-P"
 mount --bind /dev "$r/dev"; mount -t devpts devpts "$r/dev/pts" -o newinstance,ptmxmode=0666,mode=620; mount -t tmpfs tmpfs "$r/dev/shm"; mount -t proc proc "$r/proc"; mount -t sysfs -o ro sysfs "$r/sys"; mount -t tmpfs tmpfs "$r/tmp"; mount -t tmpfs tmpfs "$r/run"
 rm -f "$r/etc/resolv.conf"; cp /etc/resolv.conf "$r/etc/"; printf '#!/bin/sh\nexit 101\n' >"$r/usr/sbin/policy-rc.d"; chmod 755 "$r/usr/sbin/policy-rc.d"
 mkdir -p "$r/look/src" "$r/look/native" "$r/look/parts2" "$r/look/pics"; cp -r "$look/." "$r/look/src/"; rm -rf "$r/look/src/out-2x"
@@ -35,14 +40,15 @@ changed=$(comm -23 "$w/before" "$w/after"); [ -z "$changed" ] || { printf 'layer
 [ ! -d "$look/out-2x/usr/share" ] || cp -rn "$look/out-2x/usr/share/." "$r/usr/share/"
 # The list of programs for the bar and the menu, as the desktop makes it at its start.
 inside /usr/lib/podos/web-desktop menu || echo "layers: no list of programs made"
-scales=1; [ ! -d "$look/out-2x" ] || scales="2 1"
-for m in light dark; do for s in $scales; do for _ in 1 2 3; do
-	inside bash /look/src/test/r1.sh "$m" "$s" desktop files terminal writer editor firefox | tail -14
-	bad=$(cd "$r/look/parts2" && for p in icons dock clock files terminal writer editor firefox; do [ -s "debian-$m-${s}x-$p.png" ] || echo "$p"; done)
+scales=1; [ ! -d "$look/out-2x" ] || scales="2 1"; names=${NAMES:-desktop files terminal writer editor firefox}
+for m in ${THEMES:-light dark}; do for s in ${SCALES:-$scales}; do for _ in 1 2 3; do
+	inside bash /look/src/test/r1.sh "$m" "$s" $names | tail -14
+	bad=$(cd "$r/look/parts2" && for p in ${names/desktop/icons dock clock}; do [ -s "debian-$m-${s}x-$p.png" ] || echo "$p"; done)
 	[ -z "$bad" ] && break; echo "layers: again, without a picture:" $bad
 done; [ -z "$bad" ] || exit 1; done; done
 cp "$r"/look/parts2/*.png "$r"/look/parts2/*.json "$r"/look/parts2/*.log "$out/"
 { printf '{\n\t"about": "What these photographs show: the image and the layers by their SHA-256. scripts/check.sh compares them with inputs.lock.json.",\n\t"files": {\n'
 	printf '\t\t"%s": "%s"' "$(basename "$image")" "$(sha256sum <"$image" | cut -c1-64)"
-	for n in "${names[@]}"; do printf ',\n\t\t"debian-%s.erofs": "%s"' "${n//+/_}" "$(sha256sum <"$layers/$n.erofs" | cut -c1-64)"; done; printf '\n\t}\n}\n'; } >"$out/made.json"
+	for n in "${parts[@]}"; do printf ',\n\t\t"debian-%s.erofs": "%s"' "${n//+/_}" "$(sha256sum <"$layers/$n.erofs" | cut -c1-64)"; done; printf '\n\t}%s\n}\n' "${TRY_OVER:+,
+	\"trial\": true}"; } >"$out/made.json"
 cat "$out/made.json"

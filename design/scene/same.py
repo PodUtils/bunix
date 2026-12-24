@@ -15,7 +15,8 @@ if "debian-desktop.erofs" not in lock:
     print("scene: this release has no desktop")
     sys.exit(0)
 made = here/"photos/made.json"
-files = json.loads(made.read_text(encoding="utf-8"))["files"] if made.exists() else {}
+record = json.loads(made.read_text(encoding="utf-8")) if made.exists() else {}
+files = {} if record.get("trial") else record.get("files", {})
 bad = [name for name in ("web-arm64.kwroot.erofs", "debian-desktop.erofs", "debian-firefox.erofs", "debian-office.erofs", "debian-desktop_firefox_office.select.erofs")
        if files.get(name) != lock.get(name, {}).get("sha256")]
 for name in bad:

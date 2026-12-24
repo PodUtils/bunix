@@ -48,6 +48,18 @@ Chromium 161 passed the full `e2e.ts leave` case on the set5 build in 443 second
 
 Reset use for the new worker before announcing startup. Remember use until that worker can consume it, then forward it once. A buffered console write already releases the hold independently.
 
+### Repeated transactions
+
+`renew-work.ts` restored a live Python process three times on a page that had already been used. In each new worker it committed a row with SQLite `synchronous=EXTRA`, appended four log records and called `fsync` after each record. A separate guest process started a one-second reply deadline when the transaction began. All three rows and all twelve records survived a browser kill in every run below.
+
+| Set5 build and action | Guest transaction and log times (ms) | Total (ms) | Deadlines expired |
+| --- | --- | ---: | ---: |
+| Immediate parent, natural return | 25, 72, 109 | 206 | 0/3 |
+| e17e25f, natural return | 3410, 2629, 2610 | 8649 | 3/3 |
+| e17e25f, use on boot reply | 1004, 401, 586 | 1991 | 0/3 |
+
+The durations start at the guest's live “begin” message in the replacement worker. They exclude the earlier freeze and worker creation. The totals describe these three transactions on a shared Linux host. A client can time out and then have its transaction commit. Scope the extension to a pending page close or use the active-job information to avoid imposing a new wait at every routine renewal.
+
 ## Release and workload results
 
 `mem/test/review/hold-use.mjs` passed five worker cases. Sync and freeze released the write before entering the kernel, as did ordinary exec. A failed freeze reported `disk-full`. The worker remained live and a subsequent write and flush succeeded. The simulated guest helper issued a real held disk flush. Resume finished after 4,998 ms and stop after 5,002 ms. Both entered the kernel with the hold active and the worker timer released them. Exempting stop by executable path adds a full hold interval to this schedule.

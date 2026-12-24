@@ -1,31 +1,32 @@
 // SPDX-License-Identifier: 0BSD
 // Measure a package-state change in a job that survives a return. Observe the
 // guest console without sending input or running another guest program.
-import { main } from "../case.ts";
+import { main, type Bench } from "../case.ts";
 import { PROMPT } from "../site.ts";
 
 const init = `globalThis.bunixTest = { session: { times: { quietFirst: 60000, quietHidden: 60000 } } };
 globalThis.workLines = [];
+globalThis.workWorkers = 0;
 const NativeWorker = Worker;
 globalThis.Worker = class extends NativeWorker {
 	constructor(url, options) {
 		super(url, options);
 		if (options?.name !== "kernel") return;
 		let partial = "";
-		const decoder = new TextDecoder();
+		const worker = ++globalThis.workWorkers, decoder = new TextDecoder();
 		this.addEventListener("message", e => {
 			if (e.data.t !== "out") return;
 			const parts = (partial + decoder.decode(e.data.data, { stream: true })).split("\\n");
 			partial = parts.pop();
 			for (const part of parts) {
 				const m = /hold-job ([a-z]+) ([0-9]+)/.exec(part);
-				if (m) workLines.push({ what: m[1], n: Number(m[2]), ms: performance.now() });
+				if (m) workLines.push({ what: m[1], n: Number(m[2]), ms: performance.now(), worker });
 			}
 		});
 	}
 };`;
 
-const counter = async (x: import("../case.ts").Bench, full: boolean, renew = false) => {
+const counter = async (x: Bench, full: boolean, renew = false) => {
 	const t = await x.first(init);
 	await t.waitRunning();
 	await t.waitText(PROMPT);
@@ -70,7 +71,7 @@ const counter = async (x: import("../case.ts").Bench, full: boolean, renew = fal
 	x.ok(ram >= result.last, "the counter in guest RAM went backward");
 };
 
-async function syncFile(x: import("../case.ts").Bench, use: boolean) {
+async function syncFile(x: Bench, use: boolean) {
 	let t = await x.first(init);
 	await t.waitRunning();
 	await t.waitText(PROMPT);
@@ -118,6 +119,7 @@ await main({
 	fsync: { run: x => syncFile(x, false) },
 	used: { run: x => syncFile(x, true) },
 	transactions: { async run(x) {
+		const renew = process.env.HOLD_APT_RENEW === "1";
 		const t = await x.first(init);
 		await t.waitRunning();
 		await t.waitText(PROMPT);
@@ -134,16 +136,22 @@ sync -f ${marks}
 grep -qx "Package: bash" ${marks}
 echo "hold-job done ${n}" >/dev/hvc0`;
 			await t.must(`systemd-run -q --unit=hold-apt-${n} /bin/sh -c '${job}'`);
-			await t.p.evaluate("bunix.session.sleep()");
-			const old = await t.p.evaluate<number, undefined>(`workLines.filter(x => x.n === ${n}).length`);
-			x.eq(old, 0, "the job starts after the saved moment");
-			await t.p.reload();
-			const r = await t.waitRunning();
-			x.eq(r.how, "resumed", "the job returned from its save");
+			const previous = await t.p.evaluate<number, undefined>("workWorkers");
+			if (renew) {
+				await t.p.evaluate("bunix.session.touched()");
+				x.eq(await t.p.evaluate("bunix.session.machine.compact().then(c => c.boot.how)"), "resumed", "package-manager worker renewal");
+			} else {
+				await t.p.evaluate("bunix.session.sleep()");
+				const old = await t.p.evaluate<number, undefined>(`workLines.filter(x => x.n === ${n}).length`);
+				x.eq(old, 0, "the job starts after the saved moment");
+				await t.p.reload();
+				x.eq((await t.waitRunning()).how, "resumed", "the job returned from its save");
+			}
 			if (release) await t.p.evaluate("bunix.session.machine.use()");
 			await t.waitFor(`workLines.some(x => x.what === "done" && x.n === ${n})`, 30000);
-			const lines = await t.p.evaluate<{ what: string; ms: number }[], undefined>(`workLines.filter(x => x.n === ${n})`);
+			const lines = await t.p.evaluate<{ what: string; ms: number; worker: number }[], undefined>(`workLines.filter(x => x.n === ${n})`);
 			x.eq(lines.map(l => l.what), ["begin", "done"], "guest reports the completed transaction");
+			if (renew) x.ok(lines.every(l => l.worker > previous), "the package change ran in the replacement worker");
 			x.note(`apt-mark and sync, ${release ? "immediate use" : "natural release"}, trial ${n}: ${Math.round(lines[1]!.ms - lines[0]!.ms)} ms`);
 		}
 	} },

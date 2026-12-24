@@ -59,8 +59,8 @@ export type ToGuest =
 	/** The pointer, 0 to 1 across the picture. */
 	| { t: "move"; display: DisplayId; x: number; y: number }
 	| { t: "button"; code: number; down: boolean }
-	/** Clicks of the wheel, up is positive. */
-	| { t: "wheel"; clicks: number }
+	/** The wheel, or two fingers on a touchpad, in 1/120 of a click. Up and right are positive. */
+	| { t: "scroll"; up: number; right: number }
 	/** Send the whole picture again (without shared memory). */
 	| { t: "all" }
 	/** The page shows the desktop no more. The devices and the programs of the guest stay. */

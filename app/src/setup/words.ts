@@ -207,9 +207,20 @@ const EN = {
 		oldName: (name: string) => `${name} (before the upgrade)`,
 		done: (name: string) => `Your old Linux is still there. On the start page its name is "${name}". Delete it there when you don't need it any more.`,
 	},
+	/** A program of an installed Linux whose files are not whole. */
+	incomplete: {
+		fetching: (ids: string[], done: string, all: string) => `Some files of ${titles(ids)} are missing in this browser. Getting them again: ${done} of ${all}.`,
+		title: (ids: string[]) => `${titles(ids)}: some files are missing, and the site doesn't send them`,
+		text: "Try again, or start without saving. Then you have your home folder, and changes in it are kept. Everything else is like in a new Linux: programs and settings that you added are back when nothing is missing any more, and those that you add now are gone then. Programs that were still open are closed.",
+		again: "Try again",
+		start: "Start without saving",
+		now: (ids: string[]) => `Started without ${titles(ids)}. Only your home folder is saved.`,
+		back: "Start with everything",
+		backText: "Linux restarts. What is open now is closed, and only your home folder stays. If the files are still missing, you're asked again.",
+		backYes: "Restart",
+	},
 
 	trouble: {
-		without: (ids: string[]) => `Linux started without ${list(ids.map((id) => featureWords(id).title))}, because the files are incomplete and the rest didn't arrive. Your own files are all here. Until everything is back, programs that you install are gone after the next start.`,
 		again: "Try again",
 		offline: "You're offline. Setup has kept your files and progress. It will continue when you're back online.",
 		slow: "The site isn't responding. Setup has kept your files and progress. It will try again on its own.",
@@ -341,6 +352,7 @@ export const upper = (s: string): string => s.charAt(0).toUpperCase() + s.slice(
 export const list = (all: string[]): string => (all.length < 2 ? all.join("") : `${all.slice(0, -1).join(", ")} and ${all.at(-1)}`);
 
 export const systemWords = (id: string, title: string): CardWords & { project: string } => Object.hasOwn(text.systems, id) ? text.systems[id]! : { title, line: "", project: title };
+const titles = (ids: string[]): string => list(ids.map((id) => featureWords(id).title));
 /** `id` can be several ones: "desktop+browser". */
 export const featureWords = (id: string): CardWords & { short: string } => {
 	if (id.includes("+")) return { title: list(id.split("+").map((x) => featureWords(x).title)), short: id, line: "" };

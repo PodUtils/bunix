@@ -66,6 +66,7 @@
 <div id="sheet" aria-hidden="true" data-preview="%PREVIEW%"><div id="place"></div></div>
 
 <p id="typed" role="status" hidden></p>
+<div id="without" role="status" hidden><p id="without-now"></p><span><button id="without-back"></button></span></div>
 <div id="notice" role="status" hidden><p id="notice-text"></p><span id="notice-buttons"></span></div>
 
 <footer id="bar">
@@ -129,6 +130,11 @@
 	<p class="row"><button id="save-ok" class="main">Save to a file</button> <button value="close" class="plain">Cancel</button></p>
 </dialog>
 
+<dialog id="d-without" aria-labelledby="without-title" aria-describedby="without-text">
+	<h2 id="without-title"></h2>
+	<p id="without-text"></p>
+	<p class="row"><button id="without-again" class="main" autofocus></button> <button id="without-start" class="plain"></button></p>
+</dialog>
 <dialog id="d-ask" aria-labelledby="ask-title" aria-describedby="ask-text">
 	<h2 id="ask-title" style="overflow-wrap:anywhere"></h2>
 	<p id="ask-text"></p>

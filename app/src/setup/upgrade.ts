@@ -44,7 +44,7 @@ export class Upgrade {
 	/** The newer release, if there is one for the Linux that runs here. */
 	get to(): Release | null {
 		const { session, newest } = this.app;
-		if (!session || !newest || session.record.own) return null;
+		if (!session || !newest || session.record.own || session.without.length) return null;
 		const now = session.system, next = Object.hasOwn(newest.systems, session.record.system) ? newest.systems[session.record.system]! : null;
 		return next && (this.same || next.image !== now.image) ? newest : null;
 	}

@@ -86,6 +86,8 @@ export interface VmHooks {
 	started?(vm: Vm): void;
 	/** Disks after the writable one. */
 	moreDisks?(cfg: VmConfig, log: (m: string) => void): Promise<HostDisk[]>;
+	/** A layer lacks something, and this much of it is here: in bytes, at each change. */
+	layer?(sha256: string, done: number, all: number): void;
 	/** Where the bytes of the image (0) and of each layer (1 and more) come from. Default: one file at ImageConfig.url. */
 	imageSource?(cfg: VmConfig, which: number): ImageSource;
 	/** Asked when the snapshot file does not match. The answer goes through the same rule. */

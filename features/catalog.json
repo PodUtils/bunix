@@ -9,8 +9,8 @@
 		"linux": "Your Linux"
 	},
 	"entries": {
-		"desktop": {"group": "desktop", "title": "Desktop", "line": "Use a menu and a mouse pointer to work with programs in windows.", "short": "a desktop"},
-		"browser": {"group": "daily", "title": "Web browser", "line": "Browse the web with Firefox inside your Linux.", "short": "a web browser", "needs": ["desktop"], "words": "firefox internet"},
+		"desktop": {"group": "desktop", "title": "Desktop", "line": "Use a menu and a mouse pointer to work with programs in windows.", "short": "a desktop", "usual": true},
+		"browser": {"group": "daily", "title": "Web browser", "line": "Browse the web with Firefox inside your Linux.", "short": "a web browser", "usual": true, "needs": ["desktop"], "words": "firefox internet"},
 		"office": {"group": "daily", "title": "Office programs", "line": "Write documents and work with spreadsheets in LibreOffice. You can open Word and Excel files.", "short": "office programs", "needs": ["desktop"], "of": ["writer", "calc"], "words": "libreoffice word excel"},
 		"writer": {"group": "daily", "title": "Writer", "line": "Write letters and documents. It opens Word files.", "short": "Writer", "needs": ["desktop"], "words": "libreoffice word docx text"},
 		"calc": {"group": "daily", "title": "Calc", "line": "Work with tables and charts. It opens Excel files.", "short": "Calc", "needs": ["desktop"], "words": "libreoffice excel xlsx spreadsheet"},

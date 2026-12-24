@@ -62,7 +62,7 @@ body[data-cover]:not([data-view="machine"]) #bar {
 	inset: auto 0 0;
 	visibility: hidden;
 }
-body[data-cover] > :is(footer, aside, p, #notice, [role="note"]) {
+body[data-cover] > :is(footer, aside, p, #notice, #without, [role="note"]) {
 	opacity: 0;
 	transition: opacity var(--calm);
 }

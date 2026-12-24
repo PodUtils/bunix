@@ -37,6 +37,8 @@ export interface SessionOptions {
 	/** Take these in place of the usual ones. For the tests. */
 	machine?: Partial<MachineOptions>;
 	extra?: object;
+	/** Files of these features are missing, and do not come. True: start without them. False: try again. Not there: the start fails. */
+	without?: (features: string[]) => Promise<boolean>;
 	/** Start from the disk: use no golden machine and no saved memory. */
 	cold?: boolean;
 	/** Fetch the rest of the image after the prompt. Default true. */

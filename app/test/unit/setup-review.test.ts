@@ -175,16 +175,17 @@ test("the guest disk must flush before the host records a completed command", as
 	assert.deepEqual(events, ["command", "sync", "sync", "record"]);
 });
 
-for (const adding of [true, false]) {
-	test(`a completed program ${adding ? "addition" : "removal"} survives loss of guest memory`, async () => {
+for (const adding of [true, false]) for (const command of [false, true]) {
+	test(`${command ? "a program switch" : "a package"} ${adding ? "addition" : "removal"} survives loss of guest memory`, async () => {
 		let ram = !adding, disk = ram, flushes = 0, runs = 0;
 		let host = { features: ram ? ["editor"] : [] };
 		const commits = [];
+		const write = async () => { runs++; ram = adding; return { ok: true }; };
 		const m = { async sync() { if (++flushes === 1) return false; disk = ram; return true; } };
 		await runChange({
-			system: { features: { editor: { packages: ["editor"], needs: [] } } },
+			system: { features: { editor: { packages: command ? [] : ["editor"], needs: [], ...(command ? { on: ["enable"], off: ["disable"] } : {}) } } },
 			record: () => host, machine: () => m, stop: new AbortController().signal, pause: async () => {},
-			ops: { can: () => false, run: async () => { runs++; ram = adding; return { ok: true }; } },
+			ops: { can: () => false, run: write, order: write },
 			set: async x => {
 				host = structuredClone({ ...host, ...x });
 				commits.push([host.features.includes("editor"), disk]);
@@ -193,7 +194,7 @@ for (const adding of [true, false]) {
 		}, { add: adding ? ["editor"] : [], remove: adding ? [] : ["editor"] });
 		assert.deepEqual([host.features.includes("editor"), disk, host.change], [adding, adding, undefined]);
 		for (const [membership, durable] of commits) assert.equal(membership, durable, "record and disk agree at each host write");
-		assert.equal(runs, 1, "a flush retry does not repeat package work");
+		assert.equal(runs, 1, "a flush retry does not repeat guest work");
 	});
 }
 

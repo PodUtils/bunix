@@ -311,7 +311,7 @@ await main({
 		await x.b.gone();
 		await x.browser();
 		t = await x.tab(NO_PICKER);
-		await t.waitRunning();
+		await t.mayStartAnew("the browser died while Linux worked and a file was opened");
 		x.eq(await count(t), 1, "machines after a kill");
 		x.eq(await t.must("sha256sum </home/user/big"), a.sum, "the machine that was there");
 		await wait(async () => await places(t) === 1, "the rest of the import goes away");

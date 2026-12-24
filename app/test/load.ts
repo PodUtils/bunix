@@ -182,6 +182,7 @@ await main({
 			await cache.put(new URL(key, location.href), new Response(new Uint8Array(0), { headers: { "content-type": "application/wasm" } }));
 		}, key);
 		const reopen = async (disconnected: boolean) => {
+			await t.parked();
 			await x.b.close();
 			await x.browser();
 			const p = await x.b.ctx.newPage(), cdp = await x.b.ctx.newCDPSession(p);
@@ -263,7 +264,7 @@ await main({
 			await x.browser();
 			await x.b.ctx.setOffline(true);
 			t = await x.tab();
-			const how = await Promise.race([t.waitRunning(30_000).then((r) => r.how, () => "waits"), wait(async () => await t.view().catch(() => "") === "problem", "", 30_000).then(() => "a problem", () => "waits")]);
+			const how = await Promise.race([t.mayStartAnew("the browser died before the first save", 30_000).then((r) => r.how, () => "waits"), wait(async () => await t.view().catch(() => "") === "problem", "", 30_000).then(() => "a problem", () => "waits")]);
 			// A program can be missing: then its answer comes later, but never a wrong one.
 			const file = how === "resumed" || how === "booted" ? await Promise.race([t.must("cat /home/user/m").catch(() => "no answer"), sleep(20_000).then(() => "no answer")]) : "no answer";
 			x.ok(["mine", "no answer"].includes(file), `the file without internet: ${file}`);
@@ -274,7 +275,7 @@ await main({
 			await x.b.ctx.setOffline(false);
 			await t.p.close();
 			t = await x.tab();
-			await t.waitRunning();
+			await t.mayStartAnew("the start before it lacked pieces and could not save");
 			await wait(async () => await offline(t) === "ready", "the rest arrives", 90_000);
 			const sum = await t.must(ALL_FILES, "root");
 			want ||= await pure(x, sum);

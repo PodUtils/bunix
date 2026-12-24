@@ -147,7 +147,7 @@ await main({
 		await t.p.evaluate("document.getElementById('memory').value = '1024'");
 		await t.p.click("#memory-ok");
 		await wait(async () => await t.view() !== "machine", "the restart");
-		await t.waitRunning();
+		await t.mayStartAnew("a new size of memory needs a restart");
 		x.ok(await mib(t) > 950, "Linux has 1024 MB");
 		await t.p.evaluate("bunix.session.sleep()");
 		await t.p.close();
@@ -216,7 +216,7 @@ await main({
 		await t.waitText(PROMPT);
 		await t.type("sudo reboot");
 		await wait(async () => await kernel(t).catch(() => "") === main(good).kernel, "the new kernel at a clean restart");
-		await t.waitRunning();
+		await t.mayStartAnew("the user restarted it");
 		await wait(() => t.p.evaluate("!bunix.record.previous"), "the new kernel is proven");
 		x.eq(await t.must(files), "old\nrunning", "the files with the new kernel");
 		await wait(async () => !(await t.p.evaluate("caches.open('bunix-content').then((c) => c.keys()).then((k) => k.map((r) => r.url).join())") as string).includes(main(now).kernel), "the old kernel is deleted");
@@ -226,13 +226,13 @@ await main({
 		await t.waitText(PROMPT);
 		await t.type("sudo reboot");
 		await wait(async () => (await notice(t)).startsWith(`back: ${words.wentBack}`), "the notice after a kernel that does not start");
-		await t.waitRunning();
+		await t.mayStartAnew("the user restarted it, and the new kernel did not start");
 		x.eq(await kernel(t), main(good).kernel, "the kernel that worked is back");
 		x.eq(await t.must(files), "old\nrunning", "the files after the broken kernel");
 		await t.waitText(PROMPT);
 		await t.type("sudo reboot");
 		await wait(async () => (await notice(t)).startsWith(`again: ${words.restart}`), "the notice of the restart");
-		await t.waitRunning();
+		await t.mayStartAnew("the user restarted it");
 		x.eq(await kernel(t), main(good).kernel, "the broken kernel is not tried again");
 		for (const d of [link, good, broken]) rmSync(d, { recursive: true, force: true });
 	} },

@@ -103,7 +103,7 @@ async function visits(x: Bench): Promise<void> {
 		const t0 = Date.now();
 		t = await open(x);
 		// This case counts them all and is red at its end.
-		const r = await t.waitRunning(120_000, "all visits are counted first");
+		const r = await t.mayStartAnew("all visits are counted first");
 		ms.push(Date.now() - t0);
 		if (r.how !== "resumed") bad.push(`visit ${i + 1}: ${r.why?.code} ${r.why?.detail}; before the end: ${was}`);
 	}
@@ -245,7 +245,7 @@ async function programs(x: Bench): Promise<void> {
 	await x.b.gone();
 	await x.browser();
 	t = await open(x, "kill");
-	await t.waitRunning();
+	await t.mayStartAnew("the browser died while a program was installed");
 	await until(t, "the notice about the cut change", "!document.getElementById('notice').hidden", 30_000);
 	await t.p.click("#notice-buttons button");
 	await done();

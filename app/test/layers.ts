@@ -189,7 +189,7 @@ await main({
 		await until(() => t.p.evaluate("['off', 'gone'].includes(bunix.session?.state)"), "Linux is off");
 		x.s.down = true;
 		await t.p.goto(`${x.s.url}?m=${id}`);
-		r = await t.waitRunning(240_000);
+		r = await t.mayStartAnew("it was turned off before", 240_000);
 		x.eq(r.how, "booted", "a start after a power off, with no site");
 		x.eq(await t.must(`cat /home/user/f /usr/share/mine/x; ${IDS}`), `mine\nx\n${ids}`, "the files and the layers after a cold start");
 	} },

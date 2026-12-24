@@ -147,10 +147,20 @@ export class Tab {
 		if (now !== v) throw new Error(`the page shows "${now}", not "${v}": ${await this.p.textContent("#problem")}`);
 	}
 
+	/** Wait until Linux runs, in a case where it may start anew. `why` is one sentence for the reader. */
+	mayStartAnew(why: string, timeout?: number): Promise<Report> {
+		return this.waitRunning(timeout, why);
+	}
+
+	/** Wait until Linux stands still and its save has all of it. Who ends the browser hard before that is not a user who comes back later. */
+	parked(): Promise<void> {
+		return this.waitFor("bunix.session?.machine?.state === 'parked'", 90_000);
+	}
+
 	/**
 	 * Wait until Linux runs. One that this test has seen before must have gone
 	 * on from its saved memory: a user who comes back finds the programs open.
-	 * `anew` says in one sentence why this start may be a new one.
+	 * `anew`: see mayStartAnew().
 	 */
 	async waitRunning(timeout = 120_000, anew = ""): Promise<Report> {
 		try {

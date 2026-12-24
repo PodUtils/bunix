@@ -41,7 +41,7 @@ export function partsFor(p: System, features: string[]): Digest[] {
 }
 
 /** The bytes of a part that must be here before Linux starts for the first time. The machine gets the rest of its image by itself. */
-export const early = (p: Named): number => (p.role === "image" && p.first ? Math.min(p.first, p.bytes) : p.bytes);
+export const early = (p: Named): number => (p.role === "image" && p.first ? Math.min(p.first + (p.piece ?? 0), p.bytes) : p.bytes);
 
 /** The last part of the name of a machine: what it is good for. */
 export function edition(all: Record<string, Feature>, features: string[]): string {

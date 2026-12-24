@@ -50,8 +50,8 @@ test("wrong bytes of the site are said as such", async () => {
 	assert.deepEqual([(x.error as { code?: string }).code, x.complete], ["content-damaged", false]);
 });
 
-test("the first bytes come alone, and a later load gets only the others", async () => {
+test("the first bytes and the last piece come alone, and a later load gets only the others", async () => {
 	const dir = new MemDir(), one = await visit(dir, Infinity, false, 3 * PIECE - 5), two = await visit(dir);
-	assert.deepEqual([one.error, one.complete, one.asked], [null, false, [0, 1, 2]]);
-	assert.deepEqual([two.error, two.complete, two.asked.length], [null, true, 7]);
+	assert.deepEqual([one.error, one.complete, one.asked.sort()], [null, false, [0, 1, 2, 9]]);
+	assert.deepEqual([two.error, two.complete, two.asked.length], [null, true, 6]);
 });

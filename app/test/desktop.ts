@@ -93,12 +93,36 @@ async function linux(x: Bench): Promise<Tab> {
 }
 
 const title = async (t: Tab): Promise<string> => (await t.sh("DISPLAY=:0 timeout 3 icesh -f getWindowTitle", "user", 5000)).stdout.trim();
-/** With the mouse: the start button, then the first program of its menu. The user closes it again, and has the editor back. */
+interface Mouse { click(x: number, y: number): Promise<void> }
+/** The start button on the page. The taskbar says where it is; the simple look has it at the left end. */
+async function startButton(t: Tab): Promise<{ x: number; y: number; look: boolean }> {
+	const [x, y, w, h] = (await t.sh("DISPLAY=:0 web-desktop-shell where", "user", 5000)).stdout.trim().split(/\s+/).map(Number);
+	const at = await t.p.evaluate(`(({ left, bottom, top, width }, w) => ({ left, bottom, top, k: width / w }))(${SCREEN}.getBoundingClientRect(), ${SCREEN}.width)`) as { left: number; bottom: number; top: number; k: number };
+	return h ? { x: at.left + (x! + w! / 2) * at.k, y: at.top + (y! + h / 2) * at.k, look: true } : { x: at.left + 35, y: at.bottom - 16, look: false };
+}
+/** At the first start the desktop shows a note. The user reads it, and it never comes again. */
+async function readNote(t: Tab, x: Bench): Promise<void> {
+	const b = await startButton(t), told = "cat ~/.config/bunix/look.conf 2>/dev/null";
+	if (!b.look || /^welcome 0/m.test((await t.sh(told, "user")).stdout)) return;
+	await shot(t, "note");
+	// "Got it" is at the lower right of the note, and that is in the middle over the bar (feature/look/shell/note.c).
+	const [, y] = (await t.sh("DISPLAY=:0 web-desktop-shell where", "user", 5000)).stdout.trim().split(/\s+/).map(Number), at = await t.p.evaluate(`(({ left, top, width }, w) => ({ left, top, k: width / w, w }))(${SCREEN}.getBoundingClientRect(), ${SCREEN}.width)`) as { left: number; top: number; k: number; w: number };
+	await (t.p as unknown as { mouse: Mouse }).mouse.click(at.left + (at.w / 2 + 184) * at.k, at.top + ((y! - 386) / 2 + 317) * at.k);
+	await until("the note is gone", async () => /^welcome 0/m.test((await t.sh(told, "user")).stdout), 5000);
+	x.note("the note of the first start: read");
+}
+/** With the mouse: the start button, then a program of its menu. The user closes it again, and has the editor back. */
 async function fromTheMenu(t: Tab, x: Bench): Promise<void> {
-	const was = await title(t), at = await t.p.evaluate(`(({ left, bottom }) => ({ x: left + 35, y: bottom - 16 }))(${SCREEN}.getBoundingClientRect())`) as { x: number; y: number }, t0 = Date.now();
-	await (t.p as unknown as { mouse: { click(x: number, y: number): Promise<void> } }).mouse.click(at.x, at.y);
+	const was = await title(t), b = await startButton(t), t0 = Date.now();
+	await (t.p as unknown as { mouse: Mouse }).mouse.click(b.x, b.y);
 	await sleep(1500);
 	await shot(t, "menu");
+	// The menu of the look finds a program by its name. The simple one has its first program marked.
+	if (b.look) {
+		const there = (await t.must("cut -f1 /var/lib/podos/web-programs")).split("\n");
+		await t.p.keyboard.type(there.includes("firefox-esr") ? "firefox" : "files");
+		await sleep(500);
+	}
 	await t.p.keyboard.press("Enter");
 	let now = "";
 	await until("a program from the start menu", async () => (now = await title(t)) !== "" && now !== was, 120_000);
@@ -129,6 +153,8 @@ async function begin(x: Bench, parked = false): Promise<{ t: Tab; pid: string }>
 	x.note(`click on "Start desktop" to the desktop: ${Date.now() - t0} ms`);
 	await shot(t, "start");
 	await picture(t, x, "after the start");
+	await readNote(t, x);
+	await shot(t, "desktop");
 	await t.must(`touch ${FILE} && test -w ${FILE}`, "user");
 	await t.must(`${RUN} l3afpad ${FILE}`);
 	// Without a target icesh can wait for a click. The active editor has the name of our file.

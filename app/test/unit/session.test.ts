@@ -161,7 +161,9 @@ test("a page that ends while the machine opens or wakes saves it too, and asks f
 	});
 	assert.deepEqual([each(() => w.s.saveNow(7)), asked], [[true, true, true, true], [7, 7, 7, 7]]);
 	assert.deepEqual(each(() => w.s.unsaved), [false, false, false, false], "nobody typed");
+	assert.equal(w.made[0]!.used, 0, "nobody has used it: its first own writes wait");
 	w.s.touched();
+	assert.equal(w.made[0]!.used, 1);
 	m.state = "suspended";
 	assert.deepEqual(each(() => w.s.unsaved), [true, true, true, false], "a machine that is asleep is saved");
 });

@@ -119,8 +119,10 @@ print(x.XGetSelectionOwner(x.XOpenDisplay(None), 1))'`)).trim();
 		await program("in.py");
 		await d.sh(`${SCRIPT} run -- python3 /tmp/in.py`);
 		const cdp = await (d.page as unknown as { context(): { newCDPSession(p: unknown): Promise<{ send(m: string, a: object): Promise<void> }> } }).context().newCDPSession(d.page);
-		const finger = async (...ys: number[]) => {
-			for (const [i, y] of ys.entries()) await cdp.send("Input.dispatchTouchEvent", { type: i ? "touchMove" : "touchStart", touchPoints: [{ x: 200, y, id: 0 }] });
+		/** Fingers side by side, each one down its own way. */
+		const fingers = async (n: number, ...ys: number[]) => {
+			const at = (y: number) => Array.from({ length: n }, (_, id) => ({ x: 200 + 100 * id, y, id }));
+			for (const [i, y] of ys.entries()) await cdp.send("Input.dispatchTouchEvent", { type: i ? "touchMove" : "touchStart", touchPoints: at(y) });
 			await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
 		};
 		const pen = async (type: string, x: number, force: number) => {
@@ -133,12 +135,19 @@ print(x.XGetSelectionOwner(x.XOpenDisplay(None), 1))'`)).trim();
 			await d.until("the program", async () => /in.py/.test(await d.sh("pgrep -af in.py; ls /tmp/in")), 20_000);
 			await sleep(2000);
 			await d.eval("lab.calm(1000, 0.3)");
-			await finger(200);
+			await fingers(1, 200);
 			await takes("touch");
 			await sleep(700);
-			await finger(200, 210, 220, 230);
+			await fingers(1, 200, 210, 220, 230);
 			await d.until("the end of the touch", async () => (await lines(/^touch-end/)).length === 1, 10_000);
 			assert.deepEqual([(await lines(/^touch-begin touchscreen/)).length, (await lines(/^touch-update touchscreen/)).length], [1, 3]);
+			// Two at once need hid-multitouch. A kernel without it has the first finger only.
+			const many = (await d.sh("ls /sys/bus/hid/drivers")).includes("hid-multitouch") ? 2 : 1;
+			await d.sh(": >/tmp/in");
+			await fingers(2, 200, 210, 220);
+			await d.until("the end of each touch", async () => (await lines(/^touch-end/)).length === many, 10_000);
+			const order = (await lines(/^touch-(begin|end)/)).map((l) => l[0]);
+			assert.deepEqual(order, [...Array(many).fill("touch-begin"), ...Array(many).fill("touch-end")], "both fingers are down together");
 			await pen("mouseMoved", 200, 0);
 			await takes("pen");
 			// X makes a device for the tip when it first comes near.
@@ -163,7 +172,7 @@ print(x.XGetSelectionOwner(x.XOpenDisplay(None), 1))'`)).trim();
 			const turns = (await lines(/^scroll/)).map((l) => Number(l[3])), sum = turns.reduce((a, b) => a + b, 0);
 			assert.ok(sum > 3.3 && sum < 4.1, `400 pixels are 4 clicks, and not ${sum}: ${turns}`);
 			assert.equal(turns.some((v) => v > 0 && v < 0.9), small, `small steps: ${turns}`);
-			return `pressure ${pressed.filter((p) => p).join(" ")}, ${small ? "small steps" : "whole clicks"} of the wheel`;
+			return `${many} finger${many > 1 ? "s" : ""} at once, pressure ${pressed.filter((p) => p).join(" ")}, ${small ? "small steps" : "whole clicks"} of the wheel`;
 		} finally {
 			await d.sh("pkill -f /tmp/in.py; true");
 		}

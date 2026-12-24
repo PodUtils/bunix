@@ -405,8 +405,9 @@ await main({
 			how.push(`${end} ${ms}: ${r.how}${r.why?.code ? ` ${r.why.code}` : ""}${x.b.asked > before ? ", asked" : ""}`);
 			await sleep(ms);
 		}
-		x.note(`${how.length} ends in the first 2 s of a visit, not resumed: ${how.filter((h) => !h.endsWith("resumed")).join(", ") || "none"}`);
-		x.eq(how.filter((h) => !h.endsWith("resumed")), [], "a page that ends soon after its return");
+		x.note(`${how.length} ends in the first 2 s of a visit, with a question: ${how.filter((h) => h.endsWith("asked")).length}`);
+		// The program works all the time, so the browser can ask. But the programs are there again after each end.
+		x.eq(how.filter((h) => !/: resumed(, asked)?$/.test(h)), [], "a page that ends soon after its return");
 		await t.type("echo it $P");
 		await t.waitText(/\nit stays\n/);
 		// With a user the writes go on at once.

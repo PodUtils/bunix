@@ -114,8 +114,8 @@ P`, "user", 280_000);
 			await limit(t, null);
 			await sleep(2000);
 			// No restart: the same system goes on.
-			// What Debian tells a user to do after an install that was cut off.
-			await run("after the limit went up", "DEBIAN_FRONTEND=noninteractive apt-get --fix-broken install -y 2>&1 | tail -2; exit ${PIPESTATUS[0]}");
+			// What Debian tells a user to do after an install that was cut off. If the space ended in the notes of dpkg itself, that comes first.
+			await run("after the limit went up", "export DEBIAN_FRONTEND=noninteractive; apt-get check 2>&1 | grep -q 'dpkg --configure -a' && dpkg --configure -a >/dev/null 2>&1; DEBIAN_FRONTEND=noninteractive apt-get --fix-broken install -y 2>&1 | tail -2; exit ${PIPESTATUS[0]}");
 			assert.equal((await run("the same install again", `${big} 2>&1 | tail -1; exit \${PIPESTATUS[0]}`)).code, 0);
 			assert.equal(await t.must("dpkg --configure -a; dpkg --audit | wc -l"), "0");
 			assert.equal(await t.must("echo 'int main(){return 42;}' > /tmp/a.c && gcc /tmp/a.c -o /tmp/a; /tmp/a; echo $?"), "42");

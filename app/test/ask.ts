@@ -2,7 +2,7 @@
 // "Leave site?" Nothing is lost in silence: the browser asks when something
 // here is not saved, and it does not ask when all is. The tab really closes.
 //
-//   node test/ask.ts [counter] [paste] [saved]
+//   node test/ask.ts [counter] [idle] [paste] [saved]
 
 import { main, type Bench } from "./case.ts";
 import { PROMPT, sleep, type Tab } from "./site.ts";
@@ -38,42 +38,75 @@ const LATE = `(() => {
 	};
 })()`;
 
+/** With `slow` set, the worker does not hear that the browser can ask. So it keeps the save of before, as a slow PC does. */
+const SLOW = `(() => {
+	const post = Worker.prototype.postMessage;
+	Worker.prototype.postMessage = function (m, ...more) { return post.call(this, m?.t === "save-now" && globalThis.slow ? { ...m, asks: false } : m, ...more); };
+})()`;
+
 await main({
-	/** A program goes on by itself after the return, and its writes wait. The save from before is still good, and it is not all that is there. */
+	/**
+	 * A program goes on by itself after the return, and its writes wait. A
+	 * close without a question must have all of it. In every second round the
+	 * worker keeps the save of before, as on a slow PC: then the browser asks.
+	 */
 	counter: { async run(x) {
-		let t = await x.first();
+		let t = await x.first(SLOW);
 		await x.b.ctx.newPage();
 		await t.waitRunning();
 		await t.waitText(PROMPT);
-		await t.must("systemd-run -q --unit=count sh -c 'n=0; while :; do n=$((n+1)); echo $n >/run/n; echo $n >>/home/user/n; sync; sleep 0.1; done'");
+		await t.must("systemd-run -q --unit=count sh -c 'n=0; while :; do n=$((n+1)); echo $n >/run/n; echo count $n >/dev/hvc0; echo $n >>/home/user/n; sync; sleep 0.1; done'");
 		await sleep(1000);
-		let asked = 0, older = 0;
-		for (let i = 0; i < 6; i++) {
+		const seen = async () => Number(((await t.text()).match(/count \d+/g) ?? ["count 0"]).at(-1)!.slice(6));
+		let asked = 0, whole = 0;
+		for (let i = 0; i < 8; i++) {
 			await back(t, x);
 			await click(t);
-			await sleep(200 + 200 * i);
-			await t.p.evaluate(`(() => {
-				const m = bunix.session.machine, now = m.saveNow.bind(m);
-				m.saveNow = (ms) => { const saved = now(ms); globalThis.said = [saved, m.written, bunix.session.typed]; return saved; };
-			})()`);
-			const did = await close(x, t, true);
-			if (!did) {
-				// All of it was saved in time. Then the next visit has it.
-				t = await x.tab();
+			await sleep(200 + 100 * i);
+			await t.p.evaluate(`globalThis.slow = ${i % 2 > 0}`);
+			const last = await seen();
+			if (!await close(x, t, true)) {
+				x.eq(i % 2, 0, "a slow PC has only the save of before, so the browser asks");
+				t = await x.tab(SLOW);
 				x.eq((await t.waitRunning()).how, "resumed", "a close without a question");
+				const n = await count(t);
+				x.ok(n >= last, `nothing was lost in silence: ${last} before, ${n} after`);
+				whole++;
 				continue;
 			}
-			const [saved, written, typed] = await t.p.evaluate("said") as boolean[];
-			x.eq([saved, written, typed], [false, false, false], "the browser asks only for what is not saved, also when nobody typed");
 			asked++;
 			// The user stays, and Linux goes on.
 			await click(t);
 			const n = await count(t);
 			await wait(async () => await count(t) > n + 3, "the program goes on when the user stays", 10_000);
-			older++;
 		}
-		x.note(`6 closes after a return: the browser asked ${asked} times, and Linux went on ${older} times`);
-		x.ok(asked > 0, "at least one close came before a save");
+		x.note(`8 closes after a return: ${whole} with a whole save and no question, ${asked} with a question`);
+		x.ok(asked >= 4, "each close on a slow PC has its question");
+	} },
+
+	/** Nobody uses Linux after the return, and nothing runs. The user looks, clicks and closes. A quick PC has nothing to ask. */
+	idle: { async run(x) {
+		let t = await x.first();
+		await x.b.ctx.newPage();
+		await t.waitRunning();
+		await t.waitText(PROMPT);
+		await t.type("P=kept; echo set");
+		await t.waitText(/\nset\n/);
+		const all: string[] = [];
+		for (let i = 0; i < 8; i++) {
+			await back(t, x);
+			await click(t);
+			await sleep(100 + 300 * i);
+			const { ms } = await t.p.evaluate("bunix.session.machine.report") as { ms: number }, asked = await close(x, t, false);
+			all.push(`${100 + 300 * i} ms${asked ? " asked" : ""}`);
+			t = await x.tab();
+			x.eq((await t.waitRunning()).how, "resumed", "the next visit");
+			if (ms > 700) all.push(`(a slow start, ${Math.round(ms)} ms)`);
+		}
+		await t.type("echo it $P");
+		await t.waitText(/\nit kept\n/);
+		x.note(`closes after a return: ${all.join(", ")}`);
+		x.ok(all.filter((l) => l.endsWith("asked")).length <= (all.some((l) => l.startsWith("(")) ? 8 : 1), "a quick PC asks nobody who has nothing to lose");
 	} },
 
 	/** Somebody pastes a line before Linux can take it. It is in no save. */

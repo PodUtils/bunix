@@ -108,9 +108,9 @@ export async function bootWorker(t, main, {
 		send({ t: "call", id, op, arg });
 		return wait.promise;
 	};
-	const closeAnswer = async () => {
+	const closeAnswer = async (more = {}) => {
 		const done = new Int32Array(new SharedArrayBuffer(4));
-		send({ t: "save-now", done, page: { text: "", seen: 0 } });
+		send({ t: "save-now", done, page: { text: "", seen: 0 }, ...more });
 		const deadline = performance.now() + 8000;
 		while ([0, 3].includes(Atomics.load(done, 0))) {
 			assert.ok(performance.now() < deadline, "no final close answer");

@@ -30,7 +30,13 @@ sh scripts/setup.sh npm unkernel zig site
 export WORK=$PWD/app/.work
 sh app/build.sh sdk
 # LLVM, with its checksum.
-[ -n "${LLVM:-}" ] || { sh scripts/aot-test.sh setup; export LLVM=$PWD/.work/aot-cache/llvm/bin; }
+if [ -z "${LLVM:-}" ]; then
+	sh scripts/aot-test.sh setup
+	# The directory has the hash of all pins in its name; the newest one is that of this commit.
+	LLVM=$(find "$PWD/.work/aot-cache" -maxdepth 3 -path '*/llvm/bin' -type d -printf '%T@ %p\n' | sort -rn | head -n 1 | cut -d' ' -f2-)
+	export LLVM
+fi
+"$LLVM/clang" --version | head -n 1
 if [ -z "${FSCK:-}" ]; then
 	d=$PWD/.work/erofs-utils
 	if [ ! -x "$d/fsck/fsck.erofs" ]; then

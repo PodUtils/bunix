@@ -328,6 +328,24 @@ for (const name of ["index", "chunks"]) test(`repair of a cut ${name} must reach
 	} finally { next.close(); }
 });
 
+for (const op of ["open", "reset"]) test(`an invalid image length preserves the only stored copy during ${op}`, async t => {
+	const d = new Directory(), original = id("original", 1), first = await store(d, original);
+	t.after(() => first.close());
+	first.codec.raw[0] = 53;
+	assert.ok(first.store(0));
+	if (op === "open") first.close();
+	for (const size of [0, 0.5, -1, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+		const other = id("replacement", size);
+		await assert.rejects(op === "reset" ? first.reset(other) : store(d, other).then(s => s.close()), { code: "content-damaged" });
+	}
+	first.close();
+	const kept = await store(d, original);
+	t.after(() => kept.close());
+	assert.equal(kept.complete, true);
+	assert.ok(kept.load(0));
+	assert.equal(kept.codec.raw[0], 53);
+});
+
 test("rejecting an invalid piece size preserves the image on disk", async () => {
 	const d = new Directory(), identity = id("original", 1), first = await store(d, identity);
 	first.codec.raw[0] = 53;

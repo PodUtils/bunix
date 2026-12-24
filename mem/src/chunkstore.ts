@@ -27,6 +27,7 @@ const MAGIC = "BXCHUNK2";
 const LAYOUT = `${CHUNK}/${ENTRY}`;
 /** A full drive is asked again after this time. */
 const FULL_MS = 60_000;
+const imageSize = (n: number): boolean => Number.isSafeInteger(n) && n > 0;
 
 /** What the chunks belong to. Another identity empties the store. */
 export interface ImageId {
@@ -266,7 +267,7 @@ export class ChunkStore {
 		if (len > SLOT - 24) return null;
 		if (this.codec.hash(buf.subarray(24, 24 + len)) !== dv.getBigUint64(16, true)) return null;
 		const h = JSON.parse(dec.decode(buf.subarray(24, 24 + len))) as Head;
-		return h.size > 0 && Number.isSafeInteger(h.seq) && h.layout === LAYOUT ? h : null;
+		return imageSize(h.size) && Number.isSafeInteger(h.seq) && h.layout === LAYOUT ? h : null;
 	}
 
 	/** The seed ties an entry to its chunk number and to this fill of the store. */
@@ -296,6 +297,7 @@ export class ChunkStore {
 	}
 
 	#reset(id: ImageId, write = this.writes, seq = this.#head?.seq ?? 0): void {
+		if (!imageSize(id.size)) throw new CodedError("content-damaged", `invalid image length ${id.size}`);
 		const epoch = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
 		const head: Head = { sha256: id.sha256, size: id.size, seq, epoch, layout: LAYOUT, by: this.by };
 		this.#alloc(Math.ceil(id.size / CHUNK));

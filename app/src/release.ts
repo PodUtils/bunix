@@ -166,7 +166,7 @@ export function parseRelease(text: string): Release {
 	const r = JSON.parse(text) as Release;
 	const bad = (why: string) => Object.assign(new Error(`the release is not usable: ${why}`), { code: "content-damaged", detail: why });
 	if (r.format !== FORMAT) throw Object.assign(bad(`format ${r.format}`), { code: "protocol" });
-	for (const [d, p] of Object.entries(r.parts)) if (!isDigest(d) || !p.files.length || !p.files.every(isFileName) || !(p.bytes > 0)) throw bad(`part ${d}`);
+	for (const [d, p] of Object.entries(r.parts)) if (!isDigest(d) || !p.files.length || !p.files.every(isFileName) || !Number.isSafeInteger(p.bytes) || p.bytes <= 0) throw bad(`part ${d}`);
 	for (const [name, p] of Object.entries(r.systems)) {
 		if (!isSystemId(name)) throw bad(`the name ${name}`);
 		if (!p.agent?.path) throw bad(`${name} has no guest program`);

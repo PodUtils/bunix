@@ -46,6 +46,14 @@ test("a damaged or a newer release is refused with a code", async () => {
 	assert.throws(() => parseRelease(JSON.stringify({ ...r, parts })), { code: "content-damaged" });
 });
 
+test("a release gives the image length in whole, representable bytes", async () => {
+	const { release: r } = await release(), d = r.systems.test!.image;
+	for (const bytes of [0, 1.5, Number.MAX_SAFE_INTEGER + 1, "1024"]) {
+		const text = JSON.stringify({ ...r, parts: { ...r.parts, [d]: { ...r.parts[d], bytes } } });
+		assert.throws(() => parseRelease(text), { code: "content-damaged" });
+	}
+});
+
 test("a name in a release is never a path", async () => {
 	const { release: r } = await release(), d = r.systems.test!.runtime, p = r.parts[d]!;
 	for (const f of ["../x.js", "a/b.js", "..%2fx.js", "", "%2e%2e", "x.js?y", "x\\y", "//evil/x.js", 7]) assert.throws(() => parseRelease(JSON.stringify({ ...r, parts: { ...r.parts, [d]: { ...p, files: [f] } } })), { code: "content-damaged" }, String(f));

@@ -253,6 +253,7 @@ test("Linux stays awake as long as one window is on the screen", async () => {
 	assert.deepEqual(seen, [true, false]);
 	off();
 	assert.equal(page.all.size, 0);
+	w.host.close();
 });
 
 test("what the guest names has its limits", () => {

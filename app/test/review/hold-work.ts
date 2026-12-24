@@ -25,15 +25,25 @@ globalThis.Worker = class extends NativeWorker {
 	}
 };`;
 
-const counter = async (x: import("../case.ts").Bench, full: boolean) => {
+const counter = async (x: import("../case.ts").Bench, full: boolean, renew = false) => {
 	const t = await x.first(init);
 	await t.waitRunning();
 	await t.waitText(PROMPT);
 	await t.must(`systemd-run -q --unit=hold-counter /bin/sh -c 'n=0; while :; do n=$((n+1)); echo "$n" >/run/hold-count; echo "hold-job count $n" >/dev/hvc0; sleep .2; done'`);
 	await t.waitFor("workLines.length >= 3");
-	await t.p.evaluate("bunix.session.sleep()");
-	await t.p.reload();
-	x.eq((await t.waitRunning()).how, "resumed", "the counter resumed");
+	if (renew) {
+		const how = await t.p.evaluate(`(async () => {
+			bunix.session.touched();
+			const c = await bunix.session.machine.compact();
+			workLines.length = 0;
+			return c.boot.how;
+		})()`);
+		x.eq(how, "resumed", "the active counter changed worker");
+	} else {
+		await t.p.evaluate("bunix.session.sleep()");
+		await t.p.reload();
+		x.eq((await t.waitRunning()).how, "resumed", "the counter resumed");
+	}
 	await t.waitFor("workLines.length >= 8");
 	const result = await t.p.evaluate((full: boolean) => {
 		const page = globalThis as unknown as {
@@ -139,6 +149,7 @@ echo "hold-job done ${n}" >/dev/hvc0`;
 	} },
 
 	progress: { run: x => counter(x, false) },
+	renew: { run: x => counter(x, false, true) },
 	full: { run: x => counter(x, true) },
 
 	sqlite: { async run(x) {
@@ -147,10 +158,15 @@ echo "hold-job done ${n}" >/dev/hvc0`;
 		x.ok(cases.includes(control), `unknown SQLite case ${control}`);
 		const direct = control.endsWith("direct"), journal = control.startsWith("wal") ? "WAL" : "DELETE";
 		const synchronous = control.startsWith("extra") ? "EXTRA" : "FULL";
-		const before = direct ? `const post = Worker.prototype.postMessage;
-			Worker.prototype.postMessage = function(m, ...rest) {
-				if (m?.t === "boot" && m.cfg) m = { ...m, cfg: { ...m.cfg, hold: false } };
-				return post.call(this, m, ...rest);
+		const before = direct ? `const Parent = Worker;
+			globalThis.Worker = class extends Parent {
+				constructor(url, options) {
+					super(url, options);
+					if (options?.name === "kernel") this.addEventListener("message", e => {
+						if (e.data.t === "boot" && e.data.ok && e.data.report.how === "resumed")
+							globalThis.bunix.session.machine.use();
+					});
+				}
 			};` : "";
 		let t = await x.first(init + before);
 		await t.waitRunning();
@@ -190,7 +206,7 @@ PY`);
 			if (release) await t.p.evaluate("bunix.session.machine.use()");
 			await t.waitFor(`workLines.some(x => x.what === "done" && x.n === ${n})`, 30000);
 			const ms = await t.p.evaluate(`workLines.find(x => x.what === "done" && x.n === ${n}).ms - workLines.find(x => x.what === "begin" && x.n === ${n}).ms`) as number;
-			x.note(`SQLite ${journal}/${synchronous}, ${direct ? "hold disabled" : release ? "immediate use" : "natural release"}, trial ${n}: ${Math.round(ms)} ms`);
+			x.note(`SQLite ${journal}/${synchronous}, ${direct ? "use on boot reply" : release ? "immediate use" : "natural release"}, trial ${n}: ${Math.round(ms)} ms`);
 		}
 		x.b.kill("browser");
 		await x.b.gone();
@@ -199,12 +215,11 @@ PY`);
 		t = await x.tab(init + before);
 		const boot = await t.waitRunning();
 		x.note(`after kill: ${boot.how}, ${boot.why?.code ?? "matched"}`);
-		const check = await t.must(`python3 - <<'PY'
-import sqlite3
-db = sqlite3.connect("${db}")
-print(db.execute("PRAGMA integrity_check").fetchone()[0])
-print(*[row[0] for row in db.execute("SELECT n FROM result ORDER BY n")])
-PY`);
-		x.eq(check, "ok\n1 2 3 4", "acknowledged SQLite rows after the kill");
+		await t.waitText(PROMPT);
+		const query = `import sqlite3; d=sqlite3.connect("${db}"); print("sql-check", d.execute("PRAGMA integrity_check").fetchone()[0], *[r[0] for r in d.execute("SELECT n FROM result ORDER BY n")], "end")`;
+		await t.type(`sudo python3 -c '${query}'`);
+		const pattern = /\nsql-check ([^\n]+) end\n/;
+		const text = await t.waitText(pattern);
+		x.eq(pattern.exec(text)![1], "ok 1 2 3 4", "acknowledged SQLite rows after the kill");
 	} },
 });

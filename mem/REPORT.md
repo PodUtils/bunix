@@ -268,3 +268,22 @@ Some operations overlap. The clean-main shell took 2348 to 3181 ms.
 | Answer from the restored shell | 2500.5 |
 
 The separate two-second shell target remains open on clean main.
+
+## Windows park qualification
+
+On Windows with Edge 159.0.4402.55, the e1c726a9 tree passed the full
+park case in 74 s. The strict eight-second kill test parked and recovered
+all 20 visits. The slowest park took 4107 ms. The restored shell answered
+in 614 to 682 ms, median 656.5 ms. There were zero dialogs. The job
+returned EXIT 0. [Windows park run](https://github.com/PodUtils/bunix/actions/runs/51635000272)
+
+On clean main at 2f9e42bc, the two planner tests failed against the
+6de1560 source and passed against the joined source. The full command
+bash /kit/test.sh types mem app returned EXIT 0 with 205 memory tests.
+The clean clone at e1c726a9 passed git fsck --full and git diff --check.
+
+In the separate Windows trial on the same tree, an untouched tab closed
+after the first replacement disk seal. The guest cold-booted, kept the
+synced file and lost the tmpfs marker. The browser showed no dialog.
+The close test returned EXIT 1. The R7 recovery goal remains open.
+[Windows close run](https://github.com/PodUtils/bunix/actions/runs/51636398358)

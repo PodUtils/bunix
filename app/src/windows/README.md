@@ -76,3 +76,11 @@ Set `COPY` to the absolute guest path of the Composite sampler to include the co
 Build the sampler from `desktop/test/unit/fixtures/composite/capture.c` and `desktop/guest/x11.c` with the guest headers.
 The test starts an empty editor. Each route takes three samples of 40 keys.
 A clean-machine comparison for these sources is pending.
+
+## Firefox and Writer
+
+Run `node app/test/windows.ts two two-file` on a desktop image with Firefox ESR and the office feature.
+Each case starts a fresh Linux machine. Firefox and Writer share the files in its home directory.
+
+- `two` copies text in each direction and checks the saved Writer document. It closes Firefox and checks that Writer can still edit.
+- `two-file` downloads a letter in Firefox, edits it in Writer and prints the saved letter to a PDF in Firefox. It reads the PDF with `pdftotext` from the office feature.

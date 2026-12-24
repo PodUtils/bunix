@@ -79,6 +79,9 @@ export function selectionHash(p: Package, s: Selection): string {
 	return createHash("sha256").update(JSON.stringify([p.root.sha256, s.layers, s.features.map((id) => [id, sourceHash(p.features[id]!)])])).digest("hex");
 }
 
+/** The last layer of a selection has the names of all its parts: desktop+code.select. */
+const isLayerName = (x: unknown): x is string => typeof x === "string" && /^[A-Za-z0-9_][A-Za-z0-9._+-]{0,199}$/.test(x);
+
 /** Read the selection manifests before copying their disks. */
 export function selectionInputs(p: Package, root?: string): { selection: Selection; files: string[] }[] {
 	if (!root || !existsSync(join(root, p.id))) return [];
@@ -91,7 +94,7 @@ export function selectionInputs(p: Package, root?: string): { selection: Selecti
 		if (!Array.isArray(s.features) || !s.features.every(isFileName) || !Array.isArray(s.layers) || !s.layers.length) throw new Error(`${file}: invalid selection`);
 		const layers: string[] = [], files: string[] = [];
 		for (const part of s.layers) {
-			if (!part || !isFileName(part.name) || !isDigest(part.sha256)) throw new Error(`${file}: invalid layer`);
+			if (!part || !isLayerName(part.name) || !isDigest(part.sha256)) throw new Error(`${file}: invalid layer`);
 			layers.push(part.sha256);
 			files.push(join(dir, part.name + ".erofs"));
 		}

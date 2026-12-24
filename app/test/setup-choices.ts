@@ -10,7 +10,7 @@ import type { Tab } from "./site.ts";
 const on = (page: string) => `document.getElementById('setup').dataset.page === '${page}'`;
 /** The rows that the user sees. */
 const rows = (t: Tab) => t.p.evaluate("[...document.querySelectorAll('.feature')].filter((x) => x.offsetParent).map((x) => x.querySelector('input, select').id.replace('feature-', ''))") as Promise<string[]>;
-const installed = "for p in mc htop zsh sl; do command -v $p >/dev/null && echo $p; done; sed -n 's/^user:.*://p' /etc/passwd";
+const installed = "for p in mc jq zsh sl; do command -v $p >/dev/null && echo $p; done; sed -n 's/^user:.*://p' /etc/passwd";
 
 async function everything(x: Bench): Promise<void> {
 	const t = await open(x);
@@ -21,12 +21,12 @@ async function everything(x: Bench): Promise<void> {
 	await t.p.click("#features-all");
 	const all = await rows(t);
 	x.note(`${few.length} usual choices, ${all.length} with everything`);
-	x.ok(few.includes("tools") && !all.includes("tools") && all.includes("mc") && all.includes("shell"), `rows: ${few} / ${all}`);
+	x.ok(few.includes("tools") && !few.includes("jq") && all.includes("jq") && all.includes("shell"), `rows: ${few} / ${all}`);
 	await picture(t, "everything");
 	await t.p.fill("#features-find", "file manager");
-	x.eq(await rows(t), ["mc"], "the search");
+	x.eq(await rows(t), ["tools"], "the search");
 	await picture(t, "everything-find");
-	await t.p.click("#feature-mc");
+	await t.p.click("#feature-tools");
 	await t.p.fill("#features-find", "nothing like this");
 	x.match(await text(t), /Nothing found here/);
 	await t.p.fill("#features-find", "");
@@ -57,13 +57,13 @@ async function everything(x: Bench): Promise<void> {
 	await t.p.click("#features-all");
 	await t.p.selectOption("#feature-shell", "");
 	await t.p.click("#feature-zsh");
-	await t.p.click("#feature-htop");
+	await t.p.click("#feature-jq");
 	await picture(t, "everything-later");
 	await t.p.click("#setup button.main");
 	await until(t, "the end of the change", on("ready"), 10 * 60_000);
 	await t.p.click("#setup button.main");
-	x.eq(await t.must(installed), "mc\nhtop\nsl\n/usr/bin/bash", "after the change");
-	x.eq(await t.p.evaluate("bunix.record.features"), ["tools"], "both together are the bundle");
+	x.eq(await t.must(installed), "mc\njq\nsl\n/usr/bin/bash", "after the change");
+	x.eq(await t.p.evaluate("bunix.record.features"), ["tools", "jq"], "the record");
 }
 
 export const choices: Record<string, Case> = { everything: { run: everything } };

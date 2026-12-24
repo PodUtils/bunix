@@ -373,12 +373,12 @@ await main({
 		await until(() => o.p.evaluate("document.getElementById('d-without').open"), "the question");
 		const [title, text] = await o.p.evaluate("['without-title', 'without-text'].map((id) => document.getElementById(id).textContent)") as string[];
 		x.match(title!, /^Web browser: some files are missing/);
-		x.match(text!, /without Desktop and Web browser\./);
+		x.match(text!, /without Web browser and Desktop\./);
 		await o.p.click("#without-start");
 		await o.waitRunning(120_000);
 		x.eq(await o.must(`cat /home/user/f; ${about}; ls /usr/lib/kw-layer 2>/dev/null | wc -l`), "mine\ngood\n0", "the home, and a plain Linux whose packages are whole");
 		x.eq(await o.p.evaluate("[bunix.session.without, document.getElementById('m-desktop').hidden]"), [chosen.features, true], "the page offers no desktop");
-		x.match(await o.p.evaluate("document.getElementById('without-now').textContent"), /^Started without Desktop and Web browser\. Only your home folder is saved\.$/);
+		x.match(await o.p.evaluate("document.getElementById('without-now').textContent"), /^Started without Web browser and Desktop\. Only your home folder is saved\.$/);
 		await o.must("echo later >/home/user/g; chown user: /home/user/g; sync");
 		await Promise.all([o.p.waitForEvent("close", { timeout: 30_000 }), o.p.close({ runBeforeUnload: true })]);
 		await x.b.close();

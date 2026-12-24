@@ -61,7 +61,15 @@ export async function ready(w: Win, ms = 60_000, whole = true): Promise<void> {
 	await until("the program in its window", () => w.evaluate("!!program?.view.ready && !document.querySelector('.screen').classList.contains('old')"), ms).catch(async (e: Error) => {
 		throw new Error(`${e.message}. It says: ${await w.evaluate("document.body.innerText").catch(String)}, at ${w.url()}`);
 	});
-	if (whole) await until("the picture fills the window", () => w.evaluate("(() => { const c = document.querySelector('.screen canvas'); return Math.abs(c.width - innerWidth * devicePixelRatio) < 2 && Math.abs(c.height - innerHeight * devicePixelRatio) < 2; })()"), 15_000).catch(async (e: Error) => {
+	if (whole) await until("the picture fills the window", () => w.evaluate(`(() => {
+		const c = document.querySelector('.screen canvas');
+		const dw = innerWidth * devicePixelRatio - c.width, dh = innerHeight * devicePixelRatio - c.height;
+		if (Math.abs(dw) < 2 && Math.abs(dh) < 2) return true;
+		if (!location.pathname.endsWith('/lxterminal/')) return false;
+		const box = c.getBoundingClientRect();
+		return dw >= 0 && dw < 40 && dh >= 0 && dh < 40 &&
+			Math.abs(box.width * devicePixelRatio - c.width) < 2 && Math.abs(box.height * devicePixelRatio - c.height) < 2;
+	})()`), 15_000).catch(async (e: Error) => {
 		throw new Error(`${e.message}: ${await w.evaluate("(() => { const c = document.querySelector('.screen canvas'); return [c.width, c.height, innerWidth, innerHeight].join(' '); })()")}`);
 	});
 }

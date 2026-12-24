@@ -34,6 +34,8 @@ try {
 	await t.p.click("[data-do=open]");
 	await t.waitFor("document.getElementById('d-open').open");
 	await t.p.click("#open-place");
+	// The file test owns the new machine. Finish saving the source separately.
+	await t.p.evaluate("bunix.session.sleep()");
 	await t.p.click("#open-ok");
 	await t.waitFor(`bunix.session?.record.id !== ${JSON.stringify(id)} && bunix.session?.state === "running"`, 120000);
 	assert.equal(await t.must("cat /home/user/base-marker"), "base");

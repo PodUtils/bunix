@@ -175,3 +175,17 @@ test("after a wake, short CPU bursts do not hide an idle guest indefinitely", ()
 	assert.equal(at(20_000, {}, { ...sample, jobs: ["build"] }), null);
 	assert.equal(at(20_000, {}, sample), "park");
 });
+
+test("save new input without a worker restart before the next park", () => {
+	const p = new SavePlan(), at = asker(p);
+	const fat = { peakUsed: 300e6 };
+	assert.equal(at(12_000), "park");
+	p.wrote(1e6);
+	// The preview ended. The user typed another command.
+	const input = { typedAt: 14_000 };
+	assert.equal(at(18_000, input, fat), "park");
+	p.wrote(1e6);
+	assert.equal(at(24_000, input, { ...fat, fresh: true }), null);
+	// A later wake with no new input can still release memory.
+	assert.equal(at(30_000, input, fat), "renew");
+});

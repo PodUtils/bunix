@@ -126,7 +126,8 @@ export class SavePlan {
 		const keep = (inputDue || now - this.#savedAt >= t.keepEvery) && allows("keep") ? "keep" : null;
 		if (works) return keep;
 		const park = allows("park");
-		if (this.#parkSoon && park) return "park";
+		// A new worker can write to disk before the next park. Keep the input save current.
+		if ((this.#parkSoon || pending) && park) return "park";
 		const gain = s.peakUsed - s.needed;
 		if (gain >= 64 * MiB && gain >= s.peakUsed * 0.25 && now - this.#renewAt >= t.renewEvery && allows("renew")) {
 			this.#renewAt = now;

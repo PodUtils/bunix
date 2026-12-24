@@ -15,6 +15,8 @@ const HOME = `	<section id="home" aria-label="Your computers"><h1>Your computers
 `;
 let page = readFileSync(join(import.meta.dirname, "../../app/page/index.html"), "utf8");
 for (const [from, to] of [
+	// The keys that wait for Linux: there is none here.
+	['<script src="%BASE%keys-early.js"></script>\n', ""],
 	['<script type="module" src="%BASE%app.js"></script>', '<meta name="robots" content="noindex">\n<script type="module" src="demo.js"></script>'],
 	["%BASE%atkinson.woff2", "atkinson.woff2"], ["%BASE%familjen.woff2", "familjen.woff2"], ["%BASE%app.css", "bunix.css"], ['<link rel="manifest" href="manifest.webmanifest">\n', ""],
 	['	<section id="steps"', `${HOME}	<section id="steps"`], ['<footer id="bar">', `${NOTE}<footer id="bar">`],
@@ -22,4 +24,5 @@ for (const [from, to] of [
 	if (!page.includes(from)) throw new Error(`the page has no ${from.slice(0, 40)}`);
 	page = page.replace(from, to);
 }
+if (page.includes("%BASE%")) throw new Error(`the page needs a file that the demo does not have: ${/%BASE%[^"]*/.exec(page)![0]}`);
 writeFileSync(join(process.argv[2]!, "index.html"), page);

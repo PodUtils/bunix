@@ -58,6 +58,9 @@ test("the machine of an own Linux has its own base, the kernel of the site, and 
 	s.agent = { ...s.agent, limits: { ready: 60, suspend: 60, settings: 60, install: 60, import: 600 } };
 	s.features = { x: { group: "code", needs: [], packages: ["x"], layer: null, packs: [], bytes: 1, space: 1, seconds: 1 } };
 	assert.equal(helperOf(r), "test");
+	// Another system can have the maker too. Nobody has tested it there, so it is not taken.
+	const without = { ...s, agent: { ...s.agent, limits: { ready: 60 } } };
+	assert.equal(helperOf({ ...r, systems: { other: s, test: without } }), null);
 	const own = ownRelease([v(1), v(2), v(3)], { id: "fedora", version: "43", title: "Fedora Linux 43" }, "test", r), o = own.systems.test!;
 	parseRelease(JSON.stringify(own));
 	assert.deepEqual([o.image, o.layers, o.title, o.version, o.family, o.features, o.golden], [d(1), [d(2), d(3)], "Fedora Linux 43", "43", "fedora", undefined, null]);

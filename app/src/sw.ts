@@ -24,6 +24,8 @@ const sw = globalThis as unknown as {
 const url = (path: string) => new URL(path, sw.registration.scope).href;
 // Registrations on the same origin share Cache Storage.
 const PREFIX = `bunix-site:${encodeURIComponent(sw.registration.scope)}:`, NAME = PREFIX + BUILD;
+/** The version of 24 December (build 7035c94f249f) names its cache so, and its page asks with "take-over". It has only the root of a site. This goes away with the version after the next one. */
+const BEFORE = new URL(sw.registration.scope).pathname === "/" ? "bunix-shell-" : null;
 const files = new Map(Object.entries(SHELL).map(([path, digest]) => [url(path), digest]));
 const stamp = url("installed-at"), root = url("./"), site = url("site.json");
 async function put(u: string, copy: Response): Promise<void> {
@@ -197,18 +199,18 @@ async function dropOld(): Promise<void> {
 	// A restored build becomes the newest one each time it takes control.
 	const order = (old[0]?.[1] ?? 0) + 1;
 	await (await caches.open(NAME)).put(stamp, new Response(String(order)));
-	const extra = old.slice(2);
+	const extra = [...old.slice(2).map(([k]) => k), ...BEFORE ? (await caches.keys()).filter((k) => k.startsWith(BEFORE)) : []];
 	if (!extra.length) return;
 	const windows = await sw.clients.matchAll({ type: "window", includeUncontrolled: true });
 	const builds = await Promise.all(windows.filter((w) => w.url.startsWith(root)).map((w) => ask(w, "shell-build", 500)));
 	// A page can be loading or frozen. Keep its files until it can answer.
 	if (builds.some((b) => typeof b !== "string" || !/^[0-9a-f]{12}$/.test(b))) return;
-	for (const [k] of extra) if (!builds.includes(k.slice(PREFIX.length))) await caches.delete(k);
+	for (const k of extra) if (!builds.includes(k.slice(-12))) await caches.delete(k);
 }
 
 /** A versioned URL can name an earlier build kept by this registration. */
 async function ofOldPage(r: Request, u: string, build: string): Promise<Response> {
-	const hit = await caches.match(u, { cacheName: PREFIX + build }).catch(() => undefined);
+	const of = (cacheName: string) => caches.match(u, { cacheName }).catch(() => undefined), hit = await of(PREFIX + build) ?? (BEFORE ? await of(BEFORE + build) : undefined);
 	return hit ?? isolated(await fetch(r));
 }
 
@@ -228,31 +230,35 @@ sw.addEventListener("install", (e) => e.waitUntil(install()));
 // Keep earlier versioned scripts for pages that stay open across activation.
 sw.addEventListener("activate", (e) => e.waitUntil(dropOld().catch(() => {})));
 
-// Only a navigation handled by the active worker can request this change.
+/** Replace the active build now, if that takes nothing from anybody: no tab has a machine or waits for one, the host has this build, and all its files are here. */
+async function takeOver(): Promise<boolean> {
+	try {
+		// The host can roll back after this worker finished installing.
+		const deadline = AbortSignal.timeout(2500);
+		await load(site, deadline);
+		// Storage can lose a file while a finished install waits for a navigation.
+		await install(deadline);
+		const { held, pending } = await navigator.locks.query();
+		if (!held || [...held, ...pending ?? []].some((lock) => lock.name?.startsWith("bunix-machine-"))) return false;
+		deadline.throwIfAborted();
+		await sw.skipWaiting();
+		return true;
+	} catch {
+		// The installed build remains usable offline.
+		return false;
+	}
+}
+
+// A navigation handled by the active worker requests this change, or a page of the version before.
 sw.addEventListener("message", (e) => {
 	const { data, source, ports } = e as unknown as MessageEvent;
+	if (BEFORE && data === "take-over") return e.waitUntil(takeOver());
 	if (data !== "check-navigation" || !source || source !== sw.registration.active || !ports[0]) return;
 	const port = ports[0];
-	e.waitUntil((async () => {
-		let changed = false;
-		try {
-			// The host can roll back after this worker finished installing.
-			const deadline = AbortSignal.timeout(2500);
-			await load(site, deadline);
-			// Storage can lose a file while a finished install waits for a navigation.
-			await install(deadline);
-			const { held, pending } = await navigator.locks.query();
-			if (!held || [...held, ...pending ?? []].some((lock) => lock.name?.startsWith("bunix-machine-"))) return;
-			deadline.throwIfAborted();
-			await sw.skipWaiting();
-			changed = true;
-		} catch {
-			// The installed build remains usable offline.
-		} finally {
-			port.postMessage(changed);
-			port.close();
-		}
-	})());
+	e.waitUntil(takeOver().then((changed) => {
+		port.postMessage(changed);
+		port.close();
+	}));
 });
 
 async function navigate(e: Event2): Promise<Response> {

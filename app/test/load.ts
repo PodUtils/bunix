@@ -8,7 +8,7 @@ import { words } from "../src/words.ts";
 import { rmSync } from "node:fs";
 import { otherKernel, readSite, Switch } from "./builds.ts";
 import { main, type Bench } from "./case.ts";
-import { sleep, type Tab } from "./site.ts";
+import { Chrome, profile, sleep, Tab, TestSite } from "./site.ts";
 
 async function wait(fn: () => Promise<unknown>, what: string, ms = 60_000): Promise<void> {
 	for (const end = Date.now() + ms; !(await fn());) {
@@ -16,9 +16,10 @@ async function wait(fn: () => Promise<unknown>, what: string, ms = 60_000): Prom
 		await sleep(100);
 	}
 }
+const state = (t: Tab): Promise<string> => t.p.evaluate("bunix.session?.state ?? 'no session'");
 const offline = (t: Tab): Promise<string> => t.p.evaluate("document.body.dataset.offline ?? ''");
 /** What the state line adds when the site did not give a part. */
-const WAITS = words.rest("", "", true).slice(words.rest("", "", false).length);
+const WAITS = words.rest("1", "2", true).slice(words.rest("1", "2", false).length);
 const line = (t: Tab): Promise<string> => t.p.evaluate("(({ hidden, textContent }) => hidden ? '' : textContent)(document.getElementById('s-rest'))");
 const chunks = (t: Tab): Promise<number[]> => t.p.evaluate("(({ chunks, total }) => [chunks, total])(bunix.session?.machine?.stats?.image ?? { chunks: 0, total: 1 })");
 const about = async (t: Tab): Promise<string> => {
@@ -80,6 +81,25 @@ async function complete(x: Bench): Promise<void> {
 	await t.waitRunning();
 	x.eq(await t.must("cat /home/user/m"), "mine", "the machine without internet");
 	await wait(async () => await offline(t) === "ready", "the state without internet", 20_000);
+}
+
+/** One sum over all files of the system, read from the image and not from the memory of Linux. */
+const ALL_FILES = "sync; echo 3 >/proc/sys/vm/drop_caches; find /usr -xdev -type f ! -path '*/__pycache__/*' -print0 | LC_ALL=C sort -z | xargs -0 cat | sha256sum | cut -d' ' -f1";
+/** The same sum of a new machine in a browser of its own, on a site without a fault. A case that has its own sum gives it for the message. */
+async function pure(x: Bench, seen: string): Promise<string> {
+	const s = await new TestSite().start(), dir = profile("load-pure"), b = await Chrome.launch(dir);
+	try {
+		const t = await Tab.open(b, s);
+		await t.waitView("setup");
+		await t.p.evaluate("void bunix.first()");
+		await t.waitRunning();
+		const sum = await t.must(ALL_FILES, "root");
+		x.note(`all files of the system: ${sum.slice(0, 12)}${sum === seen ? "" : `, and the other machine has ${seen.slice(0, 12)}`}`);
+		return sum;
+	} finally {
+		await b.close();
+		await s.stop();
+	}
 }
 
 await main({
@@ -223,5 +243,115 @@ await main({
 		await t.p.click("#step-silent button");
 		await wait(async () => x.s.asked.filter((path) => path === kernel).length > before, "Try again sends a new kernel request", 3000);
 		await t.waitRunning();
+	} },
+
+	/** The browser dies in the middle of the load, and the next visit has no internet. It never says that all is here, and nothing is wrong later. */
+	killed: { async run(x) {
+		const image = `/c/${readSite(x.s.dir).system.image}/`, { readFileSync } = await import("node:fs"), head = { "content-type": "application/octet-stream", "cross-origin-resource-policy": "same-origin", "cross-origin-embedder-policy": "require-corp" };
+		let want = "";
+		for (const part of [0.3, 0.6, 0.95]) {
+			x.s.options.first = (_, res, path) => path.startsWith(image) && !!setTimeout(() => res.writeHead(200, head).end(readFileSync(`${x.s.dir}${path}`)), 250);
+			let t = await x.first();
+			await t.waitRunning();
+			await t.must("echo mine >/home/user/m; sync");
+			await wait(async () => (([have, all]) => have! >= all! * part)(await chunks(t)), `${part} of the image`, 120_000);
+			const there = await chunks(t);
+			x.b.kill("browser");
+			await x.b.gone();
+			await x.b.close();
+			x.s.down = true;
+			await x.browser();
+			await x.b.ctx.setOffline(true);
+			t = await x.tab();
+			const how = await Promise.race([t.waitRunning(30_000).then((r) => r.how, () => "waits"), wait(async () => await t.view().catch(() => "") === "problem", "", 30_000).then(() => "a problem", () => "waits")]);
+			// A program can be missing: then its answer comes later, but never a wrong one.
+			const file = how === "resumed" || how === "booted" ? await Promise.race([t.must("cat /home/user/m").catch(() => "no answer"), sleep(20_000).then(() => "no answer")]) : "no answer";
+			x.ok(["mine", "no answer"].includes(file), `the file without internet: ${file}`);
+			await sleep(4000);
+			x.ok(await offline(t) !== "ready", "no promise while pieces are missing");
+			x.s.down = false;
+			x.s.options.first = undefined;
+			await x.b.ctx.setOffline(false);
+			await t.p.close();
+			t = await x.tab();
+			await t.waitRunning();
+			await wait(async () => await offline(t) === "ready", "the rest arrives", 90_000);
+			const sum = await t.must(ALL_FILES, "root");
+			want ||= await pure(x, sum);
+			x.eq([sum, await t.must("cat /home/user/m")], [want, "mine"], `all files of the system after a kill at ${part}`);
+			x.note(`killed at ${there.join(" of ")}, without internet: ${how}, the file: ${file}`);
+			await x.b.close();
+			rmSync(x.dir, { recursive: true, force: true });
+			await x.browser();
+			x.s.forget();
+		}
+	} },
+
+	/** Wrong bytes in the kept image: Linux never gets them. The page gets the pieces again, and without the site it waits for them. */
+	damaged: { async run(x) {
+		let t = await x.first();
+		await t.waitRunning();
+		await t.must("echo mine >/home/user/m; sync");
+		await wait(async () => await offline(t) === "ready", "all of the image", 90_000);
+		const want = await t.must(ALL_FILES, "root");
+		for (const site of [true, false]) {
+			await t.p.evaluate("bunix.session.sleep()");
+			await t.p.close();
+			const hit = await x.tools.run<[string, number][]>(x.b, x.s, "damage-image");
+			x.ok(hit.length === 1 && hit[0]![1] > 1e8, `one image is damaged: ${JSON.stringify(hit)}`);
+			x.s.down = !site;
+			await x.b.ctx.setOffline(!site);
+			t = await x.tab();
+			// Without the site a start can need one of the damaged pieces: then it waits, and it goes on when the site is back.
+			const up = t.waitRunning();
+			let sum: string | null = null;
+			const reads = up.then(() => t.must(ALL_FILES, "root")).then((v) => (sum = v));
+			reads.catch(() => {});
+			if (!site) {
+				await sleep(25_000);
+				x.ok(sum === null || sum === want, "no wrong bytes without the site");
+				x.note(`without the site: ${await state(t)}, ${sum === null ? "the reads wait" : "the memory had all files"}`);
+				x.s.down = false;
+				await x.b.ctx.setOffline(false);
+				await t.p.evaluate("bunix.retry()");
+			}
+			await up;
+			x.eq(await t.must("cat /home/user/m"), "mine", "the machine goes on");
+			await reads;
+			x.eq(sum, want, `all files of the system, ${site ? "with" : "without"} the site at first`);
+			x.eq(await t.must("dmesg | grep -ciE 'erofs.*(corrupt|error)|i/o error' || true"), "0", "errors in the kernel's log");
+		}
+	} },
+
+	/** Two machines in two tabs use one kept image. The one that loads it goes away, the drive gets full, and both have the right files. */
+	two: { async run(x) {
+		const image = `/c/${readSite(x.s.dir).system.image}/`, { readFileSync } = await import("node:fs"), head = { "content-type": "application/octet-stream", "cross-origin-resource-policy": "same-origin", "cross-origin-embedder-policy": "require-corp" };
+		x.s.options.first = (_, res, path) => path.startsWith(image) && !!setTimeout(() => res.writeHead(200, head).end(readFileSync(`${x.s.dir}${path}`)), 250);
+		const a = await x.tab(), b = await x.tab();
+		for (const t of [a, b]) await t.waitView("setup");
+		await a.p.evaluate("void bunix.first()");
+		await a.waitRunning();
+		await b.p.evaluate("void bunix.first()");
+		await b.waitRunning();
+		x.ok(await a.p.evaluate("bunix.record.id") !== await b.p.evaluate("bunix.record.id"), "two machines");
+		await a.must("echo a >/home/user/m; sync");
+		await b.must("echo b >/home/user/m; sync");
+		// The drive has no room for the rest.
+		const cdp = await x.b.ctx.newCDPSession(b.p), origin = new URL(x.s.url).origin, used = await b.p.evaluate("navigator.storage.estimate().then((e) => e.usage)") as number;
+		await cdp.send("Storage.overrideQuotaForOrigin", { origin, quotaSize: used + 5e6 });
+		await sleep(5000);
+		x.eq([await a.must("cat /home/user/m"), await b.must("cat /home/user/m")], ["a", "b"], "both machines answer on a full drive");
+		x.eq([await offline(a), await offline(b)], ["not-yet", "not-yet"], "no promise on a full drive");
+		await cdp.send("Storage.overrideQuotaForOrigin", { origin });
+		x.s.options.first = undefined;
+		// The tab that loads the image goes away.
+		await a.p.close();
+		await wait(async () => await offline(b) === "ready", "the other tab loads the rest", 120_000);
+		const sum = await b.must(ALL_FILES, "root"), id = await b.p.evaluate("bunix.record.id");
+		const other = await b.p.evaluate("bunix.machines.list().then((l) => l.map((r) => r.id))") as string[], c = await x.tab();
+		await c.p.goto(`${x.s.url}?m=${other.find((i) => i !== id)}`);
+		await c.waitRunning();
+		x.eq([await c.must("cat /home/user/m"), await c.must(ALL_FILES, "root")], ["a", sum], "the first machine again, and all its files");
+		x.eq(sum, await pure(x, sum), "the files of a machine without a fault");
 	} },
 });

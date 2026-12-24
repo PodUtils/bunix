@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Feature, Release, System } from "../../src/release.ts";
-import { addedBytes, closure, costOf, machineName, partsFor, seconds, without, withoutLine } from "../../src/setup/catalog.ts";
+import { early, addedBytes, closure, costOf, machineName, partsFor, seconds, without, withoutLine } from "../../src/setup/catalog.ts";
 import { fullTag, guessKeyboard, linuxLocale, zoneName } from "../../src/setup/locale.ts";
 import { fit, goodName, hostName, memorySizes, parseRecipe, PLAIN, recommended, type Settings } from "../../src/setup/recipe.ts";
 import { list, recipeWords, time } from "../../src/setup/words.ts";
@@ -110,4 +110,9 @@ test("the last use of a machine in words", async () => {
 	const r = { id: "ab".repeat(16), system: "debian" } as never;
 	assert.equal(titleOf(r), "debian ababab");
 	assert.equal(titleOf({ ...(r as object), name: "bunix-debian-13.8-dev", title: "School" } as never), "School");
+});
+
+test("before the first start come the first bytes of the image and its last piece, and of all else everything", () => {
+	const image = { role: "image" as const, need: "offline" as const, files: ["a"], digest: d(1), bytes: 10_300, piece: 1000 };
+	assert.deepEqual([early({ ...image, first: 2500 }), early({ ...image, first: 10_200 }), early(image), early({ ...image, role: "layer", first: 2500 })], [2800, 10_300, 10_300, 10_300]);
 });

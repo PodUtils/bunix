@@ -59,6 +59,9 @@ await main({
 		await wait(async () => !(await start2.p.evaluate("navigator.locks.query().then((q) => q.held.length)")), "the locks");
 		t = await x.tab();
 		await wait(async () => await build(t) === young, "the new build");
+		// This browser has two machines, so the user chooses one.
+		await t.waitView("home");
+		await t.p.click("#home .machines button");
 		await t.waitRunning();
 		await t.waitText(PROMPT);
 		x.eq(await t.must("uname -s"), "Linux", "a machine with the new page");

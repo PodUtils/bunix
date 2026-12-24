@@ -215,14 +215,14 @@ export class SnapFile {
 		this.#flushed.add(f);
 	}
 
-	async #save(mem: Uint8Array, free: Uint8Array | undefined, meta: unknown, { signal, quick = false }: SaveOptions): Promise<SaveStats> {
+	async #save(mem: Uint8Array, free: Uint8Array | undefined, meta: unknown, { signal, quick = false, closing = quick }: SaveOptions): Promise<SaveStats> {
 		const t0 = performance.now(), { codec } = this, { raw } = codec, total = mem.byteLength / PAGE;
 		let cur = this.#cur;
 		if (mem.byteLength % PAGE) throw new Error("snapshot: the memory is not whole pages");
-		let base = cur && this.#known?.length === total && !this.#unsure && canAppend(cur.head, quick) ? this.#known : null;
+		let base = cur && this.#known?.length === total && !this.#unsure && canAppend(cur.head, closing) ? this.#known : null;
 		// A frame can change on disk after the last proof. Check it before a delta depends on it.
 		if (base && !await this.#checkBase(cur!, signal)) base = null;
-		if (!quick && base) this.#trim();
+		if (!closing && base) this.#trim();
 		const f = base ? cur!.f : await this.#otherFile();
 		cur = this.#cur;
 		const start = base ? cur!.head.meta + cur!.head.metaBytes : DATA;

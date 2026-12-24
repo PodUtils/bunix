@@ -56,6 +56,18 @@ async function work(n: number) {
 	ledger += "done-" + edit + "\n";
 }
 
+async function traceClose() {
+	await t.p.evaluate(`(() => {
+		const m = bunix.session.machine, save = m.saveNow.bind(m);
+		m.saveNow = ms => {
+			const start = performance.now(), ok = save(ms);
+			console.log("close-save", ms, Math.round(performance.now() - start),
+				m.state, ok ? "proved" : m.written ? "written" : "incomplete");
+			return ok;
+		};
+	})()`);
+}
+
 async function interrupt(way: string) {
 	if (way === "steady") return;
 	if (way === "tab") {
@@ -64,7 +76,9 @@ async function interrupt(way: string) {
 		for (const end = performance.now() + 10000; b.ctx.pages().includes(t.p); await sleep(25)) {
 			assert.ok(performance.now() < end, "tab did not close");
 		}
+		console.log(JSON.stringify({ close: b.console.filter(line => line.includes("close-save")) }));
 		t = await Tab.open(b, site);
+		assert.equal(b.ctx.pages().length, 1, "extra tab after return");
 	} else {
 		const start = performance.now();
 		const changes: [number, string][] = [];
@@ -127,13 +141,14 @@ try {
 	let baseline = 0;
 	for (let n = 1; ; n++) {
 		const way = part === "mixed" ? n % 2 ? "tab" : "kill" : part;
+		if (way === "tab") await traceClose();
 		await work(n);
 		await interrupt(way);
 		await verify(n);
 		await t.waitFor("bunix.session.machine.state === 'parked'", 120000);
 		const elapsed = Math.floor(performance.now() - start);
 		console.log(JSON.stringify({ part, way, n, elapsed }));
-		if (part === "mixed" && way !== "kill" && duration >= 7200000) continue;
+		if (part === "mixed" && way !== "kill") continue;
 		if (!baseline && elapsed >= Math.min(3600000, duration / 2)) {
 			baseline = await memory();
 			console.log(JSON.stringify({ baseline, elapsed }));

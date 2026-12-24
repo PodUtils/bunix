@@ -412,7 +412,7 @@ export class Vm {
 					const stop = signal ? AbortSignal.any([given, signal]) : given;
 					await retainDiskPoints(this.#snap, this.#disks, meta, this.#log);
 					const checked = meta.disks.some(d => d.point !== undefined);
-					const saved = await this.#snap.save(memory, freeMap, meta, { signal: stop, quick: !checked && quick });
+					const saved = await this.#snap.save(memory, freeMap, meta, { signal: stop, closing: quick, quick: !checked && quick });
 					this.#savedMeta = meta;
 					this.#savedId = this.#snap.current;
 					report = { ...saved, parkMs, tries };

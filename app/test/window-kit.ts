@@ -419,8 +419,9 @@ export async function fileBetweenPrograms(x: Bench): Promise<void> {
 	const t = await begin(x), dir = "/home/user", name = "window-letter.txt";
 	const file = dir + "/Downloads/" + name, pdf = dir + "/window-proof.pdf";
 	const initial = "from firefox", prefix = "edited in writer: ", expected = prefix + initial;
-	const page = '<title>Window download</title><a style="position:fixed;inset:0" download="' + name +
-		'" href="data:text/plain,from%20firefox">Download the letter</a>';
+	const page = '<title>Window download</title><style>body{margin:0;display:flex}a{width:50vw;height:100vh}</style>' +
+		'<a download="' + name + '" href="data:text/plain,from%20firefox">Download the letter</a>' +
+		'<a href="Downloads/' + name + '">Read the saved letter</a>';
 	await t.must(`test ! -e ${file} && test ! -e ${pdf} && cat >${dir}/download.html <<'HTML'\n${page}\nHTML`, "user");
 	await chooser(t);
 	const f = await choose(t, "Firefox ESR", 300_000);
@@ -476,7 +477,11 @@ export async function fileBetweenPrograms(x: Bench): Promise<void> {
 
 	await f.setViewportSize({ width: 1200, height: 840 });
 	await ready(f);
-	await firefoxFile(t, f, file, name);
+	await f.bringToFront();
+	await f.mouse.click(900, 300);
+	await calm(t);
+	// Writer last copied the same text. Require a new copy from Firefox.
+	await f.evaluate(() => navigator.clipboard.writeText(""));
 	await f.mouse.click(300, 300);
 	await f.keyboard.press("Control+a");
 	await f.keyboard.press("Control+c");

@@ -72,3 +72,38 @@ The set5 JIT control completed with two CPUs and 512 MiB. It printed
 LDAR, STLR, LDXR and STXR. Repeat the same workload with a matching SMP
 pack when its code invalidation interface is available. A pass with the
 JIT establishes the reference result only.
+
+## Check the effect of grep on repeated searches
+
+Use the executable from the image under test. Set `GREP_ELF` to that
+file. Set `BASE_PACK` to the matching base pack. Run the two search jobs
+from the standard workload. Record both jobs in a single guest so the
+second search uses the guest file cache.
+
+```sh
+mkdir search-test
+awk -F '\t' '$1 == "search-first" || $1 == "search-later"' \
+  aot/test/jobs.tsv >search-test/jobs.tsv
+test "$(wc -l <search-test/jobs.tsv)" = 2
+run_search() {
+  node aot/test/boot.mjs --src "$SDK" --bundle "$KERNEL" --image "$IMAGE" \
+    --jobs search-test/jobs.tsv "$@"
+}
+run_search --variants interp --record search-test/profile.json
+interface=$(UNKERNEL="$SDK" node aot/about.mjs --kernel "$KERNEL" --interface)
+python3 aot/aot.py --abi "$interface" --profile search-test/profile.json \
+  --words 10000 --workload grep -j2 -o search-test/grep "$GREP_ELF"
+mkdir search-test/base
+ln -s "$(realpath "$BASE_PACK")" search-test/base/pack.wasm
+run_search --host chromium --pss --pack-counts --runs 2 --show \
+  --packs search-test/grep/pack.wasm,search-test/base/pack.wasm \
+  --variants 'jit,base+late,grep&base+late,grep+late' --json search-test/check.json
+```
+
+Set `CHROMIUM` to the Linux browser executable for the last command.
+Each round uses a fresh copy of the same guest disk. The second round
+runs the variants in reverse order. Compare the raw job output, time to
+prompt, time of each search, pack entries per job and process memory.
+The SDK uses the first matching pack for a shared page. Keep the pack
+order when repeating a measurement. Process memory includes the whole
+browser. The server and browser stay open across variants.

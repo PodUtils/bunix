@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: 0BSD
 // Run each guest storage case in its own browser profile and native folders.
 
-import { mkdirSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { Chrome, profile, PROMPT, Tab, TestSite } from "../site.ts";
 import { launchFolderBrowser, allow } from "./user-dir.ts";
 
@@ -15,7 +15,7 @@ export interface Ctx {
 	pc: string;
 	disk: string;
 	/** Start the browser again with the same profile. */
-	again(): Promise<void>;
+	again(init?: string): Promise<void>;
 	say(line: string): void;
 }
 
@@ -26,13 +26,16 @@ export async function runCases(cases: Record<string, (c: Ctx) => Promise<void>>)
 	let failed = 0;
 	for (const [name, run] of Object.entries(cases)) {
 		if (names.length && !names.includes(name)) continue;
-		const s = await new TestSite().start(), dir = profile(`storage-${name}`), pc = join(dir, "../", `pc-${name}-${process.pid}`), disk = join(dir, "../", `disk-${name}-${process.pid}`), t0 = Date.now();
+		const s = await new TestSite().start(), dir = profile(`storage-${name}`), t0 = Date.now();
+		mkdirSync(dirname(dir), { recursive: true });
+		const native = mkdtempSync(join(dirname(dir), `folders-${name}-`)), pc = join(native, "PC"), disk = join(native, "Disk");
 		for (const d of [pc, disk]) mkdirSync(join(d, "Work"), { recursive: true });
 		mkdirSync(join(disk, "Second"));
 		allow(dir, s.url.replace(/\/$/, ""), [join(pc, "Work"), join(disk, "Work"), join(disk, "Second"), ...(process.env.SMALL_DRIVE ? [process.env.SMALL_DRIVE] : [])].map((path) => ({ path, directory: true })));
 		const c = { s, dir, pc: join(pc, "Work"), disk: join(disk, "Work"), say: (l: string) => console.log(`  ${name}, ${((Date.now() - t0) / 1000).toFixed(0)} s: ${l}`) } as Ctx;
-		const open = async (first: boolean) => {
+		const open = async (first: boolean, init?: string) => {
 			c.b = await launchFolderBrowser(dir);
+			if (init) await c.b.ctx.addInitScript(init);
 			c.t = await Tab.open(c.b, s);
 			if (first) {
 				await c.t.make();
@@ -40,9 +43,9 @@ export async function runCases(cases: Record<string, (c: Ctx) => Promise<void>>)
 			await c.t.waitRunning();
 			await c.t.waitText(PROMPT);
 		};
-		c.again = async () => {
+		c.again = async (init) => {
 			await c.b.close().catch(() => {});
-			await open(false);
+			await open(false, init);
 		};
 		try {
 			await open(true);
@@ -56,7 +59,7 @@ export async function runCases(cases: Record<string, (c: Ctx) => Promise<void>>)
 		} finally {
 			await c.b?.close();
 			await s.stop();
-			for (const d of [dir, pc, disk]) rmSync(d, { recursive: true, force: true });
+			for (const d of [dir, native]) rmSync(d, { recursive: true, force: true });
 		}
 	}
 	process.exitCode = failed ? 1 : 0;

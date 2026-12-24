@@ -8,6 +8,7 @@ import { Sha256 } from "../sha256.ts";
 
 const ROW = 40, PAGE = 1024 * ROW, CACHE = "base-checks-1";
 const ID_BYTES = "content-1-".length + 64;
+const READY = 8;
 type Header = Pick<Moment, "point" | "size" | "identity" | "blocks">;
 
 export interface BaseProof {
@@ -107,6 +108,8 @@ export class ContentBase implements Base {
 	readonly proof: BaseProof;
 	readonly #rows: DataView;
 	readonly id: string;
+	readonly #ready = new Map<number, Uint8Array<ArrayBuffer>>();
+	readonly #pending = new Map<number, Promise<Uint8Array<ArrayBuffer>>>();
 
 	private constructor(pack: Base, proof: BaseProof) {
 		this.#pack = pack;
@@ -139,7 +142,7 @@ export class ContentBase implements Base {
 	next(c: number): number { return this.#pack.next(c); }
 	mask(c: number): number { return this.#pack.mask(c); }
 
-	async load(c: number, use: (data: Uint8Array) => void): Promise<void> {
+	async #verify(c: number): Promise<Uint8Array<ArrayBuffer>> {
 		let lo = 0, hi = this.#rows.byteLength / ROW;
 		while (lo < hi) {
 			const mid = Math.floor((lo + hi) / 2);
@@ -152,6 +155,25 @@ export class ContentBase implements Base {
 		await this.#pack.load(c, (data) => { bytes = new Uint8Array(data); });
 		const digest = await hash(bytes);
 		if (!digest.every((b, i) => b === this.proof.rows[at + 8 + i])) throw new CorruptDiskError(`the base contents changed at cluster ${c}`);
-		use(bytes);
+		if (this.#ready.size === READY) this.#ready.delete(this.#ready.keys().next().value!);
+		this.#ready.set(c, bytes);
+		return bytes;
+	}
+
+	async load(c: number, use: (data: Uint8Array) => void): Promise<void> {
+		let bytes = this.#ready.get(c);
+		if (bytes) {
+			this.#ready.delete(c);
+			this.#ready.set(c, bytes);
+		} else {
+			let work = this.#pending.get(c);
+			if (!work) {
+				work = this.#verify(c).finally(() => { this.#pending.delete(c); });
+				this.#pending.set(c, work);
+			}
+			bytes = await work;
+		}
+		// A consumer can modify its view. Keep the verified bytes private.
+		use(bytes.slice());
 	}
 }

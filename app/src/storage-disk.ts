@@ -171,7 +171,10 @@ export class MachineStorage {
 		this.#vm = vm;
 		vm.onParked = () => this.parked();
 		this.#space.again(this.#told);
-		for (const f of this.#folders.values()) f.fs.started();
+		for (const { o, fs } of this.#folders.values()) {
+			fs.started();
+			if (restored) this.#say({ what: "folder", id: o.id, state: fs.connected ? "on" : "off" });
+		}
 		this.#timer = setInterval(() => {
 			if (this.#parking || vm.frozen) return;
 			// The disk looks for room on the PC only after a request of Linux. A Linux that was told of a full drive writes nothing, and would hear that for ever.

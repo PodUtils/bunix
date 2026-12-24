@@ -121,8 +121,12 @@ export class StoragePage extends EventTarget {
 			return null;
 		};
 		const trial = this.#trial?.id === r.id ? this.#trial.file : null, base = c.base ? trial ?? await get<FileHandle>("base", c.base.name, false) : null, copy = c.copy ? await get<DirHandle>("copy", c.copy.folder, true, `copy/${c.copy.id}`) : null;
-		const folders = [];
-		for (const f of canFolders(release, r.system) ? c.folders ?? [] : []) folders.push({ ...f, dir: await get<DirHandle>(`folder/${f.id}`, f.name, !f.readOnly) });
+		const folders: FolderOrder[] = [], supported = canFolders(release, r.system);
+		// Saved memory needs the mount even when the worker cannot use its native folder.
+		for (const f of p.folders ? c.folders ?? [] : []) {
+			const dir = supported ? await get<DirHandle>(`folder/${f.id}`, f.name, !f.readOnly) : null;
+			folders.push({ ...f, dir });
+		}
 		if (this.session !== session) throw new CodedError("state", "the session ended");
 		this.waiting = waiting;
 		if (c.copy && !copy && !waiting.some((w) => w.what === "copy")) this.notes.set("copy", { t: "storage", what: "copy", to: c.copy.id, state: "failed", saved: null, error: { name: "NotFoundError", message: "no handle" } });
@@ -143,8 +147,12 @@ export class StoragePage extends EventTarget {
 		for (const w of [...this.waiting]) {
 			if (this.session !== s || !this.waiting.includes(w)) continue;
 			if (!await askFor(w.handle, w.write) || this.session !== s || !this.waiting.includes(w)) continue;
-			this.waiting = this.waiting.filter((x) => x !== w);
-			if (s?.machine) await this.#connect(w).catch((e) => this.#log(`${w.what}: ${faultOf(e).detail}`));
+			try {
+				if (s?.machine) await this.#connect(w);
+				this.waiting = this.waiting.filter((x) => x !== w);
+			} catch (e) {
+				this.#log(`${w.what}: ${faultOf(e).detail}`);
+			}
 		}
 		this.#changed();
 		return this.waiting;
@@ -248,13 +256,15 @@ export class StoragePage extends EventTarget {
 
 	async setCopy(dir: DirHandle): Promise<void> {
 		const s = this.session!, id = newId().slice(0, 12), old = this.choice.copy;
-		this.waiting = this.waiting.filter((w) => w.what !== "copy");
 		await keepHandle(s.record.id, `copy/${id}`, dir);
 		await this.#save({ copy: { id, folder: dir.name, saved: null } }, s);
+		if (s === this.session && this.choice.copy?.id === id) {
+			this.waiting = this.waiting.filter((w) => w.what !== "copy" || w.id === id);
+			this.notes.delete("copy");
+			this.#changed();
+			await this.#copyTo(id, dir);
+		}
 		if (old) await dropHandle(s.record.id, `copy/${old.id}`);
-		if (s !== this.session || this.choice.copy?.id !== id) return;
-		this.notes.delete("copy");
-		await this.#copyTo(id, dir);
 	}
 
 	async replaceCopy(approval: CopyApproval): Promise<void> {

@@ -102,11 +102,11 @@ function bootBytes(path: string): number {
 /** Where the bytes of a part were made: the lock file says it for the inputs, and this build says it for its own (scripts/origin.mjs). */
 function origins(): void {
 	const files = Object.values((JSON.parse(readFileSync(join(import.meta.dirname, "../inputs.lock.json"), "utf8")) as { release: { files: Record<string, { sha256: string; origin?: { repo: string; run: number } }> } }).release.files);
-	const { GITHUB_REPOSITORY: repo, GITHUB_RUN_ID: run } = process.env;
+	const { GITHUB_REPOSITORY: repo, GITHUB_RUN_ID: run, OWN_BUILD: own } = process.env;
 	for (const [d, p] of Object.entries(parts)) {
 		const from = files.find((f) => f.sha256 === d)?.origin;
 		if (from) p.origin = `${from.repo} run ${from.run}`;
-		else if (repo && run && (p.role === "golden" || p.role === "runtime")) p.origin = `${repo} run ${run}`;
+		else if ((repo && run || own) && (p.role === "golden" || p.role === "runtime")) p.origin = own ?? `${repo} run ${run}`;
 	}
 }
 

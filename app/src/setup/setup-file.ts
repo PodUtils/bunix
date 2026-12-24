@@ -5,7 +5,7 @@
 import type { Release } from "../release.ts";
 import { closure } from "./catalog.ts";
 import { KEYBOARDS } from "./locale.ts";
-import { goodName, recommended, type Recipe, type Settings } from "./recipe.ts";
+import { goodName, hidden, recommended, type Recipe, type Settings } from "./recipe.ts";
 
 export interface FileRecipe extends Recipe {
 	packages: string[];
@@ -55,9 +55,6 @@ export function packageName(s: string): boolean {
 	return !s.endsWith("-") && /^[a-zA-Z0-9][a-zA-Z0-9@+._-]*(?::[a-z0-9][a-z0-9-]*)?$/.test(s);
 }
 
-/** These characters can change the visible order of a line or conceal part of it. */
-const hidden = /[\p{Cc}\p{Cs}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}]/u;
-
 function zone(s: string): boolean {
 	if (!/^[A-Za-z][A-Za-z0-9_+-]*(\/[A-Za-z0-9_+-]+){0,2}$/.test(s)) return false;
 	try {
@@ -73,7 +70,7 @@ function settings(value: unknown, usual: Settings): Settings {
 	const text = (key: "name" | "title" | "language" | "keyboard" | "zone", good: (v: string) => boolean) => {
 		if (!Object.hasOwn(s, key)) return usual[key];
 		const v = s[key];
-		return typeof v === "string" && !hidden.test(v) && good(v) ? v : bad(field(path, key), `invalid ${key}`);
+		return typeof v === "string" && good(v) ? v : bad(field(path, key), `invalid ${key}`);
 	};
 	const size = (key: "diskGiB" | "memoryMiB", min: number, max: number) => {
 		if (!Object.hasOwn(s, key)) return usual[key];

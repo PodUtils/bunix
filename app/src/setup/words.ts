@@ -43,7 +43,7 @@ const EN = {
 		spaceOk: (free: string) => `This site can use ${free} on the drive.`,
 		spaceMuch: "There's enough space on the drive.",
 		spaceUnknown: "This browser doesn't say how much space is free. You can still start Linux.",
-		test: "This is a test version of bunix. A later version might not open the Linux you set up now. If you clear this site's data, you delete your Linux and its files too. To keep a copy, open your Linux and choose \"Save to a file\".",
+		test: "This is a test version of bunix. A later version might not open the Linux you set up now. Clearing this site's data deletes your Linux and its files. The browser can also clear them if the drive fills up. To keep a copy, open your Linux and choose \"Save to a file\".",
 	},
 
 	system: {
@@ -103,7 +103,7 @@ const EN = {
 		lead: "Check the settings below. Setup uses this browser's settings where your Linux supports them.",
 		name: "Your name (optional)",
 		nameHelp: "Linux programs can show your name in places like documents you write.",
-		badName: "Use 64 characters or fewer. Leave out control characters, colons and commas.",
+		badName: "Use 64 characters or fewer. Leave out hidden characters, colons and commas.",
 		own: "Name your Linux (optional)",
 		ownOnly: (full: string) => `Its full name is ${full}. This name helps you find it.`,
 		ownHelp: (name: string, host: string) => `Its full name is ${name}. You'll see "${host}" where you type commands.`,
@@ -201,7 +201,7 @@ const EN = {
 		lead: "Tick the programs you want. Your Linux keeps running while its package manager makes the changes.",
 		nothing: "Nothing changes yet.",
 		adds: (what: string, bytes: string) => `Adds ${what} (about ${bytes}).`,
-		removes: (what: string) => `Removes ${what}. Files you made with these programs stay.`,
+		removes: (what: string) => `Removes ${what}. Linux may also remove programs that need these packages and dependencies it no longer uses.`,
 		apply: "Apply",
 		back: "Back to Linux",
 		working: "Changing your programs",

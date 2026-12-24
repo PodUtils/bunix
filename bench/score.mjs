@@ -12,6 +12,9 @@
 //   node score.mjs --url NEW --against OLD --memory 5
 //                                                 only the memory after a first
 //                                                 visit, for 5 minutes
+//   node score.mjs --url NEW --against OLD --jobs 10
+//                                                 only the small jobs, in 10
+//                                                 later visits of each, in turns
 //
 // BENCH_MACHINE is a name for the machine. It stands in the line, and a line is
 // compared only with one of the same machine.
@@ -177,6 +180,33 @@ async function memory(env, url, minutes, name) {
 	await remove(dataDir);
 }
 
+/** The columns of the small jobs: three rounds on a machine with other work can say something false of them (score-site.mjs measures them again with --jobs). */
+export const SMALL = COLUMNS.filter((c) => c.id in JOBS).map((c) => c.title);
+
+/** Many later visits in turns, each with the small jobs three times: for a difference that three rounds cannot decide. */
+async function jobs(env, urls, visits) {
+	const at = (name) => join(env.runDir, `jobs-${name.replaceAll(" ", "-")}`), all = {};
+	for (const [url, , name] of urls) {
+		await remove(at(name));
+		await visit({ env, dataDir: at(name), url, line: {}, first: true, work: async ({ page }) => { await allHere(page); await sleep(5000); return {}; } });
+	}
+	for (let i = 0; i < visits; i++) for (const [url, , name] of i % 2 ? urls : urls.toReversed()) {
+		await visit({ env, dataDir: at(name), url, line: {}, first: false, work: async ({ page }) => {
+			for (let n = 0; n < 3; n++) for (const [job, [cmd, answer]] of Object.entries(JOBS)) {
+				const r = await command(page, cmd, 600_000);
+				if (r.output.trim().split("\n").at(-1) !== answer) throw new Error(`${job}: false output`);
+				((all[`${job}, ${["first", "second", "third"][n]}`] ??= {})[name] ??= []).push((r.at - r.sent) / 1000);
+			}
+			return {};
+		} });
+	}
+	for (const [job, of] of Object.entries(all)) for (const [name, t] of Object.entries(of)) console.log(`jobs: ${job}: ${name}: median ${median(t).toFixed(3)} s, 25% ${quantile(t, 0.25).toFixed(3)}, 75% ${quantile(t, 0.75).toFixed(3)}, ${t.length} times`);
+	const slower = Object.entries(all).filter(([, of]) => median(of.this) > 1.1 * median(of["the other"]) && median(of.this) - median(of["the other"]) > 0.05).map(([job]) => job);
+	console.log(slower.length ? `jobs: SLOWER by more than 10%: ${slower.join("; ")}` : `jobs: no job is more than 10% slower, ${visits} visits of each in turns`);
+	for (const [, , name] of urls) await remove(at(name));
+	return slower.length ? 3 : 0;
+}
+
 /** One line, and what is worse than in the last line of the same system. */
 export function line(score, before) {
 	const worse = [];
@@ -208,7 +238,7 @@ export function add(score, file) {
 
 async function main() {
 	const { values: o, positionals } = parseArgs({ allowPositionals: true, options: {
-		url: { type: "string", default: "https://bunix.ajam.dev/" }, against: { type: "string" }, rounds: { type: "string", default: "3" }, profile: { type: "string", default: "L4" }, chrome: { type: "string" }, lock: { type: "string" }, file: { type: "string" }, memory: { type: "string" },
+		url: { type: "string", default: "https://bunix.ajam.dev/" }, against: { type: "string" }, rounds: { type: "string", default: "3" }, profile: { type: "string", default: "L4" }, chrome: { type: "string" }, lock: { type: "string" }, file: { type: "string" }, memory: { type: "string" }, jobs: { type: "string" },
 	} });
 	if (positionals[0] === "add") {
 		if (!positionals[1] || !o.file) throw new Error("usage: node score.mjs add score.json --file SCORE.md");
@@ -230,6 +260,9 @@ async function main() {
 	const buildOf = async (url) => (await (await fetch(new URL("site.json", url))).json()).build;
 	const build = await buildOf(o.url), other = o.against && await buildOf(o.against);
 	try {
+		if (o.jobs) {
+			return await jobs({ chrome, profile, out, runDir: join(work, "run") }, [[o.url, null, "this"], [o.against, null, "the other"]], Number(o.jobs));
+		}
 		for (let i = 0; i < Number(o.rounds); i++) {
 			// In turns, and the first one changes: a machine that gets slower harms both.
 			const both = [[o.url, rounds, "this"], ...(other ? [[o.against, others, "the other"]] : [])];

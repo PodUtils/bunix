@@ -92,14 +92,14 @@ test("release submits each change once with its flush in place", async () => {
 		const barrier = Promise.resolve(v.flush()).then(() => { answered = true; });
 		const second = v.write(0, [dataOf(3, 0, 1)]);
 		await turn();
-		assert.deepEqual(calls, []);
-		assert.equal(answered, false);
+		assert.deepEqual(calls, [], "a write reached the disk during the hold");
+		assert.equal(answered, false, "a flush answered during the hold");
 		v.hold.end();
 		v.hold.end();
 		const late = v.write(0, [dataOf(4, 0, 1)]);
 		await Promise.all([first, second, late]);
 		await turn();
-		assert.deepEqual(calls, ["write 2", "flush", "write 3", "write 4"]);
+		assert.deepEqual(calls, ["write 2", "flush", "write 3", "write 4"], "release changed submission order");
 		assert.deepEqual([v.flushSeq, answered, notified], [1, false, false]);
 		gate.resolve();
 		await Promise.all([barrier, waiter]);

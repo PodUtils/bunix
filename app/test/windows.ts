@@ -11,7 +11,7 @@
 
 import { main } from "./case.ts";
 import { sleep, Tab } from "./site.ts";
-import { EDITOR, begin, calm, copiedText, firefoxFile, fileBetweenPrograms, choose, chooser, edit, exitWithEdit, fullDisplays, handoffCase, names, noWindow, picture, ready, running, saves, says, seen, shared, shot, startMenu, until, windowChoice, windows, windowsShot, type Win } from "./window-kit.ts";
+import { EDITOR, begin, calm, copiedText, firefoxFile, fileBetweenPrograms, choose, chooser, edit, exitWithEdit, fullDisplays, handoffCase, names, noWindow, picture, ready, running, saveDocument, saves, says, seen, shared, shot, startMenu, until, windowChoice, windows, windowsShot, type Win } from "./window-kit.ts";
 
 const cases: Parameters<typeof main>[0] = {
 	/** A window of the desktop goes into a browser window: size, title, icon, typing, the clipboard, and its end from the side of Linux. */
@@ -314,16 +314,17 @@ const cases: Parameters<typeof main>[0] = {
 		await w.bringToFront();
 		await w.mouse.click(480, 420);
 		await w.keyboard.press("Control+End");
-		await w.keyboard.press("Control+v");
-		await w.keyboard.press("Control+s");
-		await until("the dialog to save", async () => await dialogs() > 0, 60_000);
-		await sleep(1500);
-		await shot(w, "two-save");
-		await w.keyboard.press("Control+a");
-		await w.keyboard.type("/home/user/both.odt");
 		await w.keyboard.press("Enter");
-		const read = "python3 -I -c \"import zipfile,re;print(re.sub('<[^>]+>','|',zipfile.ZipFile('/home/user/both.odt').read('content.xml').decode()))\"";
-		await until("both texts in the document", async () => /words of writer.*words of writer.*and firefox/i.test((await t.sh(read)).stdout), 60_000);
+		await w.keyboard.press("Control+v");
+		await calm(t, 30_000);
+		await w.keyboard.press("Control+a");
+		await w.keyboard.press("Control+c");
+		await copiedText(w, /^words of writer\s+words of writer\s+and firefox\s*$/i);
+		x.note("Writer received the text edited in Firefox");
+		await w.keyboard.press("Control+s");
+		await saveDocument(t, w, "/home/user/both.odt");
+		const read = `python3 -I -c "import zipfile,xml.etree.ElementTree as E; r=E.fromstring(zipfile.ZipFile('/home/user/both.odt').read('content.xml')); print(' '.join(''.join(p.itertext()) for p in r.iter('{urn:oasis:names:tc:opendocument:xmlns:text:1.0}p')))"`;
+		await until("both texts in the document", async () => /words of writer\s+words of writer\s+and firefox/i.test((await t.sh(read)).stdout), 60_000);
 		await shot(w, "two-writer");
 		x.ok(await running(t, "firefox-esr"), "Firefox runs before its window closes");
 		await f.close();

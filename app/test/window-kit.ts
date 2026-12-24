@@ -389,6 +389,18 @@ async function guestDialog(t: Tab, parent: Win, name: RegExp): Promise<Win> {
 	});
 }
 
+/** Fill the Save dialog in its own viewer or in the program's display. */
+export async function saveDocument(t: Tab, w: Win, file: string): Promise<void> {
+	const save = await guestDialog(t, w, /save|file name/i);
+	await save.bringToFront();
+	await calm(t, 30_000);
+	await save.keyboard.press("Control+a");
+	await save.evaluate(path => navigator.clipboard.writeText(path), file);
+	await save.keyboard.press("Control+v");
+	await calm(t, 15_000);
+	await save.keyboard.press("Enter");
+}
+
 /** Paste a local URL in Firefox and wait for the guest page title. */
 export async function firefoxFile(t: Tab, f: Win, path: string, title: string): Promise<void> {
 	await f.bringToFront();
@@ -473,11 +485,7 @@ export async function fileBetweenPrograms(x: Bench): Promise<void> {
 	await calm(t);
 	await shot(f, "two-file-print");
 	await f.keyboard.press("Enter");
-	const save = await guestDialog(t, f, /save|file name/i);
-	await save.keyboard.press("Control+a");
-	await save.evaluate((path) => navigator.clipboard.writeText(path), pdf);
-	await save.keyboard.press("Control+v");
-	await save.keyboard.press("Enter");
+	await saveDocument(t, f, pdf);
 	await until("the complete PDF", async () => (await t.sh(`test "$(head -c 5 ${pdf})" = '%PDF-' && tail -c 1024 ${pdf} | grep -aq '%%EOF'`)).exitCode === 0);
 	const printed = await t.must("pdftotext " + pdf + " -");
 	x.ok(printed.includes(expected), "the PDF contains the edit from Writer");

@@ -3,9 +3,12 @@
 import type { SnapMeta } from "../../src/guard.ts";
 import { SnapFile } from "../../src/snapfile.ts";
 import { DATA } from "../../src/snaphead.ts";
+import { traceReturnWrites } from "./return-writes.ts";
 import "../../../app/src/vm-worker.ts";
 
-const phase = new URL(location.href).searchParams.get("phase");
+const query = new URL(location.href).searchParams;
+const phase = query.get("phase");
+const writes = query.has("writes") ? traceReturnWrites() : undefined;
 let first = true, saving = false, reached = false;
 let generations: string;
 function stop(step: string) {
@@ -50,7 +53,7 @@ SnapFile.prototype.save = async function (...args) {
 		if (saving) {
 			const previous = this.meta<SnapMeta>();
 			const next = args[2] as SnapMeta;
-			generations = JSON.stringify({ previous: previous?.disks.map(d => d.gen), sealed: next.disks.map(d => d.gen) });
+			generations = JSON.stringify({ previous: previous?.disks.map(d => d.gen), sealed: next.disks.map(d => d.gen), writes: writes?.() });
 		}
 		stop("sealed");
 		return await save.apply(this, args);

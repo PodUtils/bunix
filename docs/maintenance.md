@@ -156,6 +156,16 @@ owner, 2026-12-23). To replace some of them:
   `tools/edge-run BRANCH 'node app/test/again.ts kill window'`. The command
   waits, and gets the result, the log and the pictures.
 
+## When GitHub has no free machine
+
+`tools/own-gate SITE_DIR OUT` does on a Linux machine of our own what `ci.yml`,
+`site.yml` (setup) and `compare.yml` do there: the same scripts, from the same
+commit, on the same bytes. What needs Windows is one run of `edge.yml`, with the
+scoreboard in Edge (`node scripts/score-site.mjs app/dist`). Then
+`BUNIX_OWN=OUT/gate.json BUNIX_EDGE=RUN scripts/publish-site.sh RUN` publishes:
+`scripts/own-record.mjs` compares the hash of the site, the commits and each
+result first. Such a machine never gets a login of GitHub.
+
 ## A release
 
 A release needs the build workflow of `T-005`. The rules that it follows:

@@ -22,8 +22,8 @@ const sw = globalThis as unknown as {
 };
 
 const url = (path: string) => new URL(path, sw.registration.scope).href;
-// Registrations on the same origin share Cache Storage.
-const PREFIX = `bunix-site:${encodeURIComponent(sw.registration.scope)}:`, NAME = PREFIX + BUILD;
+// Registrations on the same origin share Cache Storage. The scene (design/src/offline.ts) keeps its pictures in the same cache.
+export const PREFIX = `bunix-site:${encodeURIComponent(sw.registration.scope)}:`, NAME = PREFIX + BUILD;
 /** The version of 24 December (build 7035c94f249f) names its cache so, and its page asks with "take-over". It has only the root of a site. This goes away with the version after the next one. */
 const BEFORE = new URL(sw.registration.scope).pathname === "/" ? "bunix-shell-" : null;
 const files = new Map(Object.entries(SHELL).map(([path, digest]) => [url(path), digest]));

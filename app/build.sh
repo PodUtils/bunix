@@ -61,7 +61,8 @@ step_page() {
 		"files-worker=$here/src/files-worker.ts" "load-worker=$here/src/setup/load-worker.ts" "probe-worker=$here/src/probe.ts" "cpu-worker=$work/sdk/js/web/web-cpu-entry.ts"
 	# The look (design/): its style sheets, its fonts, and real pictures of the systems. The CSS and the code name them beside themselves.
 	look=$here/../design
-	cat "$NODE_PATH_DIR/@xterm/xterm/css/xterm.css" "$look/css/tokens.css" "$look/css/base.css" "$look/css/setup.css" "$look/css/machine.css" "$here/page/storage.css" |
+	bundle "$work/page" "stage=$look/src/stage.ts"
+	cat "$NODE_PATH_DIR/@xterm/xterm/css/xterm.css" "$look/css/tokens.css" "$look/css/base.css" "$look/css/setup.css" "$look/css/machine.css" "$look/css/scene.css" "$here/page/storage.css" |
 		"$esb" --loader=css --minify --legal-comments=inline >"$work/page/app.css"
 	cp "$look"/fonts/*.woff2 "$look/fonts/OFL.txt" "$look"/shots/*.webp "$work/page/"
 	cp "$work/codec.wasm" "$work/page/"

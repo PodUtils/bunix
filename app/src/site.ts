@@ -14,21 +14,6 @@ export interface Site {
 	release: Digest;
 }
 
-/** Check the build's own cached manifest and each response it names, without using the network. */
-export async function shellFilesKept(cache: Cache, build: string, page: URL): Promise<boolean> {
-	const get = (path: string) => cache.match(new URL(path, page).href);
-	try {
-		const manifest = await get("site.json");
-		if (!manifest?.ok || !(await get("installed-at"))?.ok) return false;
-		const site: Partial<Site> = await manifest.json();
-		if (site?.build !== build || !strings(site.shell) || !site.shell.includes("./") || !site.shell.includes(`p/${build}/app.js`)) return false;
-		for (const path of site.shell) if (path !== "site.json" && !(await get(path))?.ok) return false;
-		return true;
-	} catch {
-		return false;
-	}
-}
-
 export interface Config {
 	/** Other places of the content, asked before this site: addresses of directories with c/. */
 	mirrors?: string[];

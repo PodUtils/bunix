@@ -329,10 +329,13 @@ const cases: Parameters<typeof main>[0] = {
 		x.ok(await running(t, "firefox-esr"), "Firefox runs before its window closes");
 		await f.close();
 		await until("Firefox has ended", async () => !(await running(t, "firefox-esr")), 60_000);
+		await w.bringToFront();
+		await w.mouse.click(480, 420);
 		await w.keyboard.press("Control+End");
 		await w.keyboard.type(" still here");
 		await w.keyboard.press("Control+s");
-		await until("the last words in the document", async () => /still here/.test((await t.sh(read)).stdout), 60_000);
+		await until("the saved document keeps both paragraphs and the last edit", async () =>
+			/^words of writer\s+words of writer\s+and firefox\s+still here$/i.test((await t.sh(read)).stdout.trim()), 60_000);
 	} },
 	"two-file": { run: fileBetweenPrograms },
 	/** The Start menu: the page with the shortcut, the installation by the browser, a start from the shortcut with no other page of the site, and the end. */

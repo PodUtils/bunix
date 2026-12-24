@@ -7,9 +7,7 @@ import { checkSnapshot } from "./vm-snapshot.ts";
 /** Before guest I/O, choose one RAM image and the exact disk views it names. */
 export async function openRecoveryPoint(snap: SnapFile, now: MachineNow, fresh?: boolean): Promise<Match> {
 	const match = checkSnapshot(snap, now, fresh);
-	if (match.ok || match.code !== "snapshot-old") return match;
-	const first = snap.meta<SnapMeta>();
-	if (!first || first.version !== 2 || !first.disks.some(d => d.point) || !profileMatches(first, now).ok) return match;
+	if (match.ok || (match.code !== "snapshot-old" && match.code !== "snapshot-other-disk")) return match;
 	const found = await snap.findRecovery(async () => {
 		const meta = snap.meta<SnapMeta>();
 		if (!meta || meta.version !== 2 || !profileMatches(meta, now).ok || meta.disks.length !== now.disks.length) return null;

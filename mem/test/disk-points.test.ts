@@ -82,3 +82,33 @@ for (const cause of ["protected write", "read error", "external change", "differ
 		}
 	});
 }
+
+test("a restored disk set selects its matching retained RAM without disk points", async t => {
+	const dir = new MemDir();
+	const live = ["system", "data"].map(name => ({ name, identity: name, gen: 2 }));
+	const disks = live.map(state => ({ snapshotState: () => state }));
+	const bytes = (generation: number) => new Uint8Array(PAGE).fill(generation);
+	for (const gen of [2, 3]) {
+		const snap = await SnapFile.open(dir, new Codec(wasm));
+		try {
+			const meta: SnapMeta = { ...profile, version: 2, savedAt: gen, host: {}, disks: live.map(s => ({ ...s, gen })) };
+			await snap.save(bytes(gen), undefined, meta);
+			await snap.prove(snap.current);
+		} finally { snap.close(); }
+	}
+	const snap = await SnapFile.open(dir, new Codec(wasm));
+	t.after(() => snap.close());
+	assert.equal(snap.meta<SnapMeta>()!.savedAt, 3);
+	live[1]!.gen = 4;
+	assert.equal((await openRecoveryPoint(snap, { ...profile, disks })).ok, false);
+	assert.equal(snap.meta<SnapMeta>()!.savedAt, 3);
+	live[1]!.gen = 2;
+	live[0]!.identity = "replacement";
+	assert.equal((await openRecoveryPoint(snap, { ...profile, disks })).ok, false);
+	assert.equal(snap.meta<SnapMeta>()!.savedAt, 3);
+	live[0]!.identity = "system";
+	assert.ok((await openRecoveryPoint(snap, { ...profile, disks })).ok);
+	const restored = new Uint8Array(PAGE);
+	await snap.load(restored, 0);
+	assert.deepEqual(restored, bytes(2));
+});

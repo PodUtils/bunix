@@ -173,8 +173,9 @@ the RAM before it selects any view and checks all disk states again before
 starting Linux. The disk backend must persist the map and its blocks
 across restart for this interface to provide recovery.
 
-If the newest pinned save has a disk generation mismatch, the reader
-tries the retained heads in sequence order. It checks each candidate
+If the newest save has a different disk or generation, the reader tries
+the retained heads in sequence order. A head that matches all live disks
+needs no stored disk map. It checks each candidate
 against all live disks, including the rule for protected writes.
 It loads RAM from the head whose disk views passed. If every candidate
 is refused, the newest head stays selected and the live disks stay open.

@@ -72,6 +72,8 @@ export class Setup {
 	/** The end of the present run, also of one that was stopped. */
 	#ended: Promise<void> = Promise.resolve();
 	#rate: number | null = null;
+	/** An open wizard uses the parts of its release, and no machine names them yet. The clean-up of another tab, perhaps of a newer build, leaves them. */
+	#held: Promise<() => void> | null = null;
 	readonly #loader = () => new Worker(new URL("load-worker.js", this.app.base), { type: "module", name: "load" });
 
 	constructor(app: App) {
@@ -89,6 +91,7 @@ export class Setup {
 
 	/** Show the wizard. */
 	async open(release: Release, warnings: Problem[], free: number | null, another = false): Promise<void> {
+		await (this.#held ??= this.app.content.holdOpen()).catch(() => (this.#held = null));
 		const pc = await this.#pc(warnings, free), draft = parseRecipe(getNote("setup"), pc.settings), { content } = this.app;
 		pc.here = await partsHere(release, content, this.#loader);
 		pc.another = another;
@@ -173,7 +176,11 @@ export class Setup {
 				});
 			});
 			app.busy = writing;
-			return await writing;
+			const made = await writing;
+			// The machine names them now.
+			void this.#held?.then((end) => end());
+			this.#held = null;
+			return made;
 		} catch (e) {
 			if (claim.held) claim.release();
 			if (app.claim === claim) app.claim = null;

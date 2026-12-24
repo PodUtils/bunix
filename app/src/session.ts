@@ -126,9 +126,9 @@ export class Session extends EventTarget {
 	get typed(): boolean {
 		return this.#saver.used;
 	}
-	/** The user has work here that only the memory of the guest has. */
+	/** Something here is only in the memory of the guest: what the user typed, or a program that goes on by itself. */
 	get unsaved(): boolean {
-		return this.typed && !!this.machine && this.state !== "asleep" && this.system.abilities.includes("save") && (this.#saver.unsavedInput || this.machine.state !== "parked");
+		return !!this.machine && !(this.state === "starting" && this.#fresh) && this.state !== "asleep" && this.system.abilities.includes("save") && (this.#saver.unsavedInput || this.machine.state !== "parked");
 	}
 
 	setRelay(relay: string[]): void {

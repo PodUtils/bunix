@@ -69,14 +69,10 @@ windows go on with it.
 `node desktop/test/displays.ts CASE`: the lab, with `work` (instructions of Linux for a key) and `delay`.
 `node app/test/windows.ts [CASE...]`: the real page with the real Linux. The site must have a desktop (`desktop/README.md`).
 
-## Numbers
+## Measurements
 
-Editor with a window of 600 x 400, headless Chromium 161 on Linux, a shared host, 2026-12-24:
-
-| | Whole desktop | Display of its own | A copy by the Composite extension |
-| --- | --- | --- | --- |
-| Instructions of Linux for a key | 1.70 M | 1.70 M | 12.10 M |
-| Key to canvas, median of 160 keys | 35.7 ms | 32.6 ms | not measured in the same run |
-
-The copy was the first way that worked. It is in the history of this directory (`windows/guest`), and each window with Wayland (`wland`) cost
-about 20 times the work of X for a full picture.
+Use `node desktop/test/displays.ts work` to count guest instructions for each key.
+Set `COPY` to the absolute guest path of the Composite sampler to include the copy in the same run.
+Build the sampler from `desktop/test/unit/fixtures/composite/capture.c` and `desktop/guest/x11.c` with the guest headers.
+The test starts an empty editor. Each route takes three samples of 40 keys.
+A clean-machine comparison for these sources is pending.

@@ -120,10 +120,19 @@ const cases: Record<string, () => Promise<void>> = {
 		await d.page.mouse.click(400, 300);
 		await cost("desktop", d.page.keyboard);
 		if (process.env.COPY) {
-			await d.sh(`export DISPLAY=:0; ${process.env.COPY} ${id} >/dev/null & echo $! >/tmp/copy`, "user");
+			const copy = process.env.COPY;
+			assert.match(copy, /^\/[a-zA-Z0-9_./-]+$/);
+			const pid = (await d.sh(`export DISPLAY=:0; ${copy} ${id} </dev/null >/dev/null 2>/tmp/composite.log & echo $!`, "user")).trim();
+			assert.match(pid, /^\d+$/);
+			const active = async () => assert.equal((await d.sh(`readlink /proc/${pid}/exe`, "user")).trim(), copy, "the Composite sampler must run throughout the measurement");
 			await sleep(1000);
-			await cost("desktop with a copy by Composite", d.page.keyboard);
-			await d.sh("kill $(cat /tmp/copy)", "user");
+			await active();
+			try {
+				await cost("desktop with a copy by Composite", d.page.keyboard);
+				await active();
+			} finally {
+				await d.sh(`test "$(readlink /proc/${pid}/exe)" != "${copy}" || kill ${pid}`, "user");
+			}
 			await sleep(500);
 		}
 		const p = await open(id, 600, 400);

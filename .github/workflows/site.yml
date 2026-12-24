@@ -41,10 +41,11 @@ jobs:
           . ./scripts/cloud-env.sh
           sh app/build.sh all
           sh app/build.sh tests
-      - name: A new user, tabs, a reload
+      - name: A new user, tabs, a reload, keys from the first moment
         run: |
           . ./scripts/cloud-env.sh
           node app/test/e2e.ts first tabs resume
+          node app/test/typing.ts
       - name: Copies are different machines, saved files, updates
         run: |
           . ./scripts/cloud-env.sh

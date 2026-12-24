@@ -2,7 +2,10 @@
 // Startup and updates with a service worker registration.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { updatePage } from "../../src/update.ts";
+import { digestOf } from "../../src/release.ts";
+import { MemCaches } from "./fakes.ts";
+import { BUILD, OLD, ORIGIN, worker } from "./sw-world.ts";
+import { shellKept, updatePage } from "../../src/update.ts";
 
 const workerURL = "https://site.example/bunix/sw.js";
 
@@ -225,4 +228,167 @@ test("two sites in one tab get independent reload attempts", async () => {
 		await assert.rejects(updatePage("bbbbbbbbbbbb", script), { code: "protocol" });
 	}
 	assert.equal(page.reloads, 4);
+});
+
+test("keys typed while the worker installs survive activation", async () => {
+	const { installing, page } = visit(), list: { keys: string }[] = [];
+	Object.assign(globalThis, { bunixKeys: { list } });
+	try {
+		const start = updatePage("build");
+		await new Promise((resolve) => setImmediate(resolve));
+		list.push({ keys: "pwd" });
+		installing.state = "activated";
+		installing.dispatchEvent(new Event("statechange"));
+		assert.equal(await start, false);
+		assert.equal(page.reloads, 0);
+		assert.deepEqual(list, [{ keys: "pwd" }]);
+	} finally {
+		Reflect.deleteProperty(globalThis, "bunixKeys");
+	}
+});
+
+test("a build mismatch reports the error in place when a paste is waiting", async () => {
+	const { page } = visit(), list = [{ paste: "pwd" }];
+	Object.assign(globalThis, { bunixKeys: { list } });
+	try {
+		await assert.rejects(updatePage("bbbbbbbbbbbb", "https://site.example/p/aaaaaaaaaaaa/app.js"), { code: "protocol" });
+		assert.equal(page.reloads, 0);
+		assert.deepEqual(list, [{ paste: "pwd" }]);
+	} finally {
+		Reflect.deleteProperty(globalThis, "bunixKeys");
+	}
+});
+
+test("an old page repairs its missing script only with bytes from its own build", async (t) => {
+	const store = new MemCaches(), first = await worker({}, OLD, store);
+	await first.life("install");
+	await first.life("activate");
+	const path = `p/${OLD}/probe-worker.js`, key = new URL(path, ORIGIN).href;
+	const old = await first.caches.open(await first.current());
+	await old.delete(new Request(key));
+	const next = await worker({}, BUILD, store);
+	await next.life("install");
+	await next.life("activate");
+	let body = "/* another build */", reads = 0;
+	t.mock.method(globalThis, "fetch", async () => {
+		reads++;
+		return new Response(body, { headers: { "content-type": "text/javascript" } });
+	});
+	const wrong = await next.ask(path, "worker").catch(() => undefined);
+	assert.ok(!wrong?.ok, "a replacement from a different build must fail");
+	assert.equal(await old.match(key), undefined);
+	body = "export {};";
+	const writes: Promise<unknown>[] = [];
+	assert.equal(await (await next.ask(path, "worker", writes)).text(), body);
+	await Promise.all(writes);
+	assert.equal(await (await old.match(key))?.text(), body);
+	const before = reads;
+	assert.equal(await (await next.ask(path, "worker")).text(), body);
+	assert.equal(reads, before);
+});
+
+test("a saved machine finds its release in a retained shell of this registration", async () => {
+	const w = await worker({ offline: () => true });
+	const text = '{"title":"saved machine"}', digest = await digestOf(new TextEncoder().encode(text));
+	const path = `c/${digest}/release.json`, key = new URL(path, ORIGIN).href;
+	const cacheName = (scope: string) => `bunix-site:${encodeURIComponent(scope)}:${OLD}`;
+	const sibling = await w.caches.open(cacheName(new URL("sibling/", ORIGIN).href));
+	await sibling.put(key, new Response(text));
+	assert.ok(!(await w.ask(path).catch(() => undefined))?.ok, "the sibling registration cannot supply this release");
+	const old = await w.caches.open(cacheName(ORIGIN));
+	await old.put(key, new Response(text, { headers: { "content-type": "application/json" } }));
+	w.site.asked.length = 0;
+	assert.equal(await (await w.ask(path)).text(), text);
+	assert.deepEqual(w.site.asked, []);
+});
+
+test("offline readiness follows the active worker as well as the open page", async () => {
+	const store = new MemCaches(), page = new URL(ORIGIN);
+	const first = await worker({}, OLD, store);
+	await first.life("install");
+	await first.life("activate");
+	const site = await (await fetch(new URL("site.json", page).href)).json();
+	const next = await worker({}, BUILD, store);
+	await next.life("install");
+	await next.life("activate");
+	Object.assign(next.caches, { has: async (name: string) => store.all.has(name) });
+	const active = { postMessage(data: string, ports: MessagePort[]) {
+		next.on.get("message")!({ data, ports, source: { url: ORIGIN }, waitUntil() {} });
+	} };
+	const reg = { active, scope: ORIGIN };
+	Object.defineProperty(globalThis, "navigator", { configurable: true, value: { serviceWorker: { getRegistration: async () => reg } } });
+	assert.equal(await shellKept(site.build, page), true);
+	const current = await next.caches.open(await next.current()), root = await current.match(ORIGIN);
+	await current.delete(new Request(ORIGIN));
+	assert.equal(await shellKept(site.build, page), false, "a reload would need the missing root from the active build");
+	await current.put(ORIGIN, root!);
+	assert.equal(await shellKept(site.build, page), true);
+	const previous = await first.caches.open(await first.current());
+	await previous.delete(new Request(new URL(`p/${OLD}/probe-worker.js`, page)));
+	assert.equal(await shellKept(site.build, page), false, "the open page still needs its own scripts");
+});
+
+test("takeover replies before activation waits for the navigation to finish", async (t) => {
+	const w = await worker();
+	await w.life("install");
+	Object.defineProperty(navigator, "locks", { configurable: true, value: { query: async () => ({ held: [], pending: [] }) } });
+	const started = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+	t.mock.method(globalThis as unknown as { skipWaiting(): Promise<void> }, "skipWaiting", () => {
+		started.resolve();
+		return finish.promise;
+	});
+	const replies: unknown[] = [];
+	let done: Promise<void> | undefined;
+	w.on.get("message")!({ data: "check-navigation", source: w.registration.active,
+		ports: [{ postMessage: (value: unknown) => replies.push(value), close() {} }],
+		waitUntil: (p: Promise<void>) => { done = p; } });
+	try {
+		await started.promise;
+		assert.deepEqual([...replies], [true], "the old fetch can finish while activation waits");
+	} finally {
+		finish.resolve();
+		await done;
+	}
+	assert.deepEqual(replies, [true]);
+});
+
+test("a takeover serves the new checked document on the original navigation", async () => {
+	const store = new MemCaches(), target = await worker({}, BUILD, store);
+	await target.life("install");
+	const before = await worker({}, OLD, store);
+	await before.life("install");
+	before.registration.waiting = { postMessage(data, [port]) {
+		port!.postMessage(data === "shell-build" ? BUILD : data === "check-navigation");
+		port!.close();
+	} };
+	const reply = await before.ask("index.html?m=4", "document");
+	assert.equal(reply.status, 200);
+	assert.equal(reply.headers.get("cross-origin-embedder-policy"), "require-corp");
+	assert.ok((await reply.text()).includes(`src="p/${BUILD}/app.js"`));
+});
+
+test("a silent FAQ keeps the shells it could have opened and releases later builds", async () => {
+	const store = new MemCaches(), builds = [OLD, ...Array.from({ length: 9 }, (_, i) => (i + 1).toString(16).padStart(12, "0"))];
+	const faq = { id: "faq", url: new URL("faq/", ORIGIN).href, postMessage(_: string, [port]: MessagePort[]) {
+		port!.postMessage(null);
+		port!.close();
+	} };
+	const wizard = { id: "wizard", url: ORIGIN, postMessage(_: string, [port]: MessagePort[]) {
+		port!.postMessage(OLD);
+		port!.close();
+	} };
+	for (const build of builds) {
+		const w = await worker({}, build, store);
+		w.windows.push(faq, wizard);
+		await w.life("install");
+		await w.life("activate");
+		if (build === builds.at(-1)) {
+			const names = await w.caches.keys();
+			assert.ok(!names.some((name) => name.endsWith(builds[5]!)), "deployment six happened after the FAQ opened");
+			assert.ok(names.some((name) => name.endsWith(OLD)));
+			w.site.asked.length = 0;
+			assert.equal(await (await w.ask(`p/${OLD}/probe-worker.js`)).text(), "export {};");
+			assert.deepEqual(w.site.asked, []);
+		}
+	}
 });

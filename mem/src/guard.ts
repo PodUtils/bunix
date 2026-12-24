@@ -34,12 +34,25 @@ export interface DiskState {
 	gen: number;
 	/** Changes when something else than this machine wrote the disk, if the disk can tell. */
 	stamp?: string;
+	/** Opaque reference to an immutable disk point. The seal makes it durable. */
+	point?: string;
+}
+
+/** A checked, private disk view. Closing it discards any unused resources. */
+export interface DiskPointView {
+	/** Select the map on this open handle only. The live disk on storage stays intact. */
+	activate(): void;
+	/** After activation the disk handle owns the selected map. */
+	close(): void;
 }
 
 /** What a disk must have to be in a machine that can freeze. The SDK's BlockDevice has it. */
 export interface GuardedDisk {
 	/** The state now. It throws if the disk cannot be part of a snapshot. */
 	snapshotState?(): DiskState;
+	/** Under the exclusive disk lock, check the map, ancestry and completion record.
+	 * Return null if a newer protected write could be lost. Never change the live disk here. */
+	openSnapshotPoint?(point: Readonly<DiskState>): Promise<DiskPointView | null>;
 	/** Start to make the contents durable, and end the generation: duty 2. */
 	snapshotSeal?(): { state: DiskState; done: Promise<void> };
 }
@@ -140,6 +153,12 @@ export function metaMatches(meta: SnapMeta | null, now: MachineNow): Match {
 	// The disks first: if they moved on, no release can use the snapshot.
 	const disks = disksDiffer(meta.disks, now.disks);
 	if (disks) return { ok: false, ...disks };
+	return profileMatches(meta, now);
+}
+
+/** Check the part of a complete recovery point that does not depend on disk selection. */
+export function profileMatches(meta: SnapMeta, now: MachineNow): Match {
+	const no = (code: Code, detail: string): Match => ({ ok: false, code, detail });
 	if (meta.kernelId !== now.kernelId) return no("snapshot-other-kernel", `${meta.kernelId}, not ${now.kernelId}`);
 	if (meta.abi !== now.abi) return no("snapshot-other-abi", `${meta.abi}, not ${now.abi}`);
 	if (meta.cpus !== now.cpus) return no("snapshot-other-cpus", `${meta.cpus}, not ${now.cpus}`);

@@ -163,3 +163,12 @@ from retaining old blocks alone.
 Measure retained segment and map bytes, peak staging space, flush latency,
 save time and reopen time on the clean host. Include full storage, two
 writable disks, two tabs and worker renewal. All costs are unmeasured.
+
+The memory reader accepts an optional opaque `point` on a sealed disk
+state. The SDK waits for every seal before the RAM writer runs. A save
+with a point checks its new RAM frames before publishing the head.
+`openSnapshotPoint` prepares a private disk view under the open disk
+lock. A disk with a protected newer write refuses. The reader verifies
+the RAM before it selects any view and checks all disk states again before
+starting Linux. The disk backend must persist the map and its blocks
+across restart for this interface to provide recovery.

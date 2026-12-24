@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: 0BSD
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { Codec, PAGE } from "../src/codec.ts";
+import { openRecoveryPoint } from "../src/disk-points.ts";
+import { type DiskState, type GuardedDisk, type SnapMeta } from "../src/guard.ts";
+import { SnapFile } from "../src/snapfile.ts";
+import { codecWasm, MemDir } from "./util.ts";
+
+const wasm = codecWasm();
+const profile = { kernelId: "kernel", abi: "devices", cpus: 1, memoryBytes: PAGE };
+
+function drive(name: string) {
+	const saved: DiskState = { name, identity: name, gen: 2, point: "map-2" };
+	const live = { name, identity: name, gen: 3 };
+	const events: string[] = [];
+	let active = live;
+	const disk: GuardedDisk = {
+		snapshotState: () => active,
+		async openSnapshotPoint(state) {
+			events.push("open");
+			assert.deepEqual(state, saved);
+			return {
+				activate() { events.push("activate"); active = { ...saved }; },
+				close() { events.push("close"); },
+			};
+		},
+	};
+	return { disk, saved, live, events };
+}
+
+async function fixture() {
+	const dir = new MemDir(), a = drive("system"), b = drive("data");
+	const meta: SnapMeta = { ...profile, version: 2, savedAt: 0, host: {}, disks: [a.saved, b.saved] };
+	const bytes = new Uint8Array(PAGE).fill(17);
+	const writer = await SnapFile.open(dir, new Codec(wasm));
+	await writer.save(bytes, undefined, meta);
+	await writer.prove(writer.current);
+	writer.close();
+	const snap = await SnapFile.open(dir, new Codec(wasm));
+	return { dir, a, b, snap, bytes, now: { ...profile, disks: [a.disk, b.disk] } };
+}
+
+test("the return opens both saved disk views before selecting either", async t => {
+	const { a, b, snap, bytes, now } = await fixture();
+	t.after(() => snap.close());
+	const open = b.disk.openSnapshotPoint!;
+	b.disk.openSnapshotPoint = state => {
+		assert.deepEqual(a.events, ["open"]);
+		assert.equal(a.disk.snapshotState!().gen, 3);
+		return open(state);
+	};
+	assert.equal((await openRecoveryPoint(snap, now)).ok, true);
+	for (const d of [a, b]) {
+		assert.deepEqual(d.events, ["open", "activate", "close"]);
+		assert.equal(d.live.gen, 3);
+		assert.deepEqual(d.disk.snapshotState!(), d.saved);
+	}
+	const restored = new Uint8Array(PAGE);
+	await snap.load(restored, 0);
+	assert.deepEqual(restored, bytes);
+});
+
+for (const cause of ["protected write", "read error", "external change", "different disk", "no adapter", "older disk", "bad RAM", "new kernel", "fresh boot"]) {
+	test("both live disks stay selected after " + cause, async t => {
+		const { a, b, snap, dir, now } = await fixture();
+		t.after(() => snap.close());
+		if (cause === "protected write") b.disk.openSnapshotPoint = async () => null;
+		if (cause === "read error") b.disk.openSnapshotPoint = async () => { throw new Error("map read failed"); };
+		if (cause === "external change") b.disk.snapshotState = () => ({ ...b.live, stamp: "another writer" });
+		if (cause === "different disk") b.disk.snapshotState = () => ({ ...b.live, identity: "another disk" });
+		if (cause === "no adapter") delete b.disk.openSnapshotPoint;
+		if (cause === "older disk") b.live.gen = 1;
+		if (cause === "bad RAM") dir.bytes("snapshot")[8192]! ^= 1;
+		if (cause === "new kernel") now.kernelId = "another kernel";
+		const tried = openRecoveryPoint(snap, now, cause === "fresh boot");
+		if (cause === "read error") await assert.rejects(tried, /map read failed/);
+		else assert.equal((await tried).ok, false);
+		for (const d of [a, b]) {
+			assert.equal(d.disk.snapshotState!().gen, d.live.gen);
+			assert.deepEqual(d.events, d.events.length ? ["open", "close"] : []);
+		}
+	});
+}

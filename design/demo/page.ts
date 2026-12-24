@@ -2,8 +2,10 @@
 // The page of the demo: the page of the product with one more view (several
 // machines) and a line that says what it is.   node design/demo/page.ts OUT
 
-import { readFileSync, writeFileSync } from "node:fs";
+import { cpSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+
+import { scenePage } from "../scene/build.ts";
 
 const HOME = `	<section id="home" aria-label="Your computers"><h1>Your computers</h1>
 		<div class="machine-first"><p class="quiet" id="home-what"></p><h2 id="home-name"></h2><p class="full-name" id="home-full"></p><p id="home-when"></p><p class="row"><button id="home-wake" class="main">Wake Linux</button> <button id="home-new" class="plain">Set up another Linux</button></p></div>
@@ -25,4 +27,7 @@ for (const [from, to] of [
 	page = page.replace(from, to);
 }
 if (page.includes("%BASE%")) throw new Error(`the page needs a file that the demo does not have: ${/%BASE%[^"]*/.exec(page)![0]}`);
-writeFileSync(join(process.argv[2]!, "index.html"), page);
+const out = process.argv[2]!;
+const scene = scenePage(page, ["debian-desktop", "debian-terminal", "alpine-terminal", "arch-terminal", "ubuntu-terminal"], "debian-desktop");
+for (const f of scene.files) cpSync(f.path, join(out, f.name));
+writeFileSync(join(out, "index.html"), scene.page.replaceAll("%BASE%", ""));

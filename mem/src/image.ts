@@ -65,6 +65,8 @@ export interface ImageStats {
 	total: number;
 	/** Chunks that no place gave at the last try. They are asked for again. */
 	failed: number;
+	/** 1: the drive did not take the last chunk. What is missing then came from the site, and it is only in RAM. */
+	noRoom: number;
 	/** The guest waits for the network, and nothing arrived for this time (ms). 0: it does not wait. */
 	stuckMs: number;
 	/** Worker clock at the last guest read that had to wait. Background requests do not change it. */
@@ -209,7 +211,7 @@ export class CachedImage implements BlockBase {
 	}
 
 	stats(): ImageStats {
-		return { ...this.#n, failed: this.failed, stuckMs: this.stuckMs, lastMiss: this.lastMiss, chunks: this.store.count, total: this.store.chunks, bad: this.store.bad, ramBytes: this.ram.bytes, storeBytes: this.store.bytes };
+		return { ...this.#n, failed: this.failed, noRoom: Number(this.store.noRoom), stuckMs: this.stuckMs, lastMiss: this.lastMiss, chunks: this.store.count, total: this.store.chunks, bad: this.store.bad, ramBytes: this.ram.bytes, storeBytes: this.store.bytes };
 	}
 
 	read(off: number, views: Uint8Array[]): void | Promise<void> {

@@ -27,6 +27,8 @@
 // BENCH_MACHINE is a name for the machine. It stands in the line, and a line is
 // compared only with one of the same machine.
 //
+// Both versions install the same: a Linux for text (bench/site.mjs). With
+// BENCH_SETUP=recommended it is what the main button installs.
 // One round is a new profile and three visits: the first one over a line of
 // 20 Mbit/s and 40 ms, until all of the system is here and 120 s of rest; a
 // later one with some work; and one after the browser was closed 1 s after a

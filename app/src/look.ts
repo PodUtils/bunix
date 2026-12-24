@@ -8,7 +8,8 @@ import type { View } from "./ui.ts";
 
 const LIFE: Partial<Record<View, Life>> = { steps: "starting", problem: "failed", off: "off", other: "asleep", machine: "awake" };
 const SCENE = true;
-const LATE = 700;
+// A saved Linux is back after about 1.5 s. The scene is only for a start that takes longer, so it never works beside a quick one.
+const LATE = 2500;
 type Kind = "still" | "scene";
 type Mounted = Pick<Stage, "cover" | "away" | "back" | "end">;
 

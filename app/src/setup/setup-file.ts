@@ -4,7 +4,7 @@
 
 import type { Release } from "../release.ts";
 import { closure } from "./catalog.ts";
-import { KEYBOARDS } from "./locale.ts";
+import { KEYBOARDS, realZone } from "./locale.ts";
 import { goodName, hidden, recommended, type Recipe, type Settings } from "./recipe.ts";
 
 export interface FileRecipe extends Recipe {
@@ -55,15 +55,7 @@ export function packageName(s: string): boolean {
 	return !s.endsWith("-") && /^[a-zA-Z0-9][a-zA-Z0-9@+._-]*(?::[a-z0-9][a-z0-9-]*)?$/.test(s);
 }
 
-function zone(s: string): boolean {
-	if (!/^[A-Za-z][A-Za-z0-9_+-]*(\/[A-Za-z0-9_+-]+){0,2}$/.test(s)) return false;
-	try {
-		new Intl.DateTimeFormat("en", { timeZone: s });
-		return true;
-	} catch {
-		return false;
-	}
-}
+const zone = (s: string): boolean => /^[A-Za-z][A-Za-z0-9_+-]*(\/[A-Za-z0-9_+-]+){0,2}$/.test(s) && realZone(s) !== null;
 
 function settings(value: unknown, usual: Settings): Settings {
 	const path = "$.settings", s = object(value, path, Object.keys(usual));
@@ -81,7 +73,7 @@ function settings(value: unknown, usual: Settings): Settings {
 	return {
 		name: text("name", goodName), title: text("title", goodName),
 		language: text("language", (v) => /^[a-z]{2,3}(-[A-Z][a-z]{3})?(-([A-Z]{2}|\d{3}))?$/.test(v)),
-		keyboard: text("keyboard", (v) => Object.hasOwn(KEYBOARDS, v)), zone: text("zone", zone),
+		keyboard: text("keyboard", (v) => Object.hasOwn(KEYBOARDS, v)), zone: realZone(text("zone", zone)) ?? usual.zone,
 		memoryMiB: size("memoryMiB", 256, 3584), diskGiB: size("diskGiB", 4, 1024),
 	};
 }

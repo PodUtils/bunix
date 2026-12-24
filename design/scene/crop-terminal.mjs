@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: 0BSD
-// node design/scene/crop-terminal.mjs RECORDING PHOTOS
+// node design/scene/crop-terminal.mjs RECORDING PHOTOS [SYSTEM]
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 
-const [input, out] = process.argv.slice(2);
+const [input, out, system = "debian"] = process.argv.slice(2);
 if (!input || !out) throw new Error("Expected a recording directory and a photograph directory");
 const b = await chromium.launch({ executablePath: process.env.CHROME });
 try {
@@ -13,7 +13,7 @@ try {
 	const parts = [{ id: "wall", what: "the terminal background", x: 0, y: 0, w: 800, h: 500 }];
 	mkdirSync(out, { recursive: true });
 	for (const scale of [1, 2]) for (const theme of ["light", "dark"]) {
-		const data = readFileSync(join(input, `debian-${theme}-${scale}x.png`));
+		const data = readFileSync(join(input, `${system}-${theme}-${scale}x.png`));
 		const made = await p.evaluate(async ({ png, scale, parts }) => {
 			const im = new Image();
 			im.src = `data:image/png;base64,${png}`;
@@ -43,7 +43,7 @@ try {
 				for (let i = 0; i < 4; i++) {
 					const top = i ? groups[Math.floor(groups.length * i / 4)][0] : 0;
 					const end = i < 3 ? groups[Math.floor(groups.length * (i + 1) / 4)][0] : rows.at(-1) + 2;
-					parts.push({ id: `text${i}`, what: "lines of the Debian shell", x: 8, y: 12 + top, w: im.width, h: end - top });
+					parts.push({ id: `text${i}`, what: "lines of the real shell", x: 8, y: 12 + top, w: im.width, h: end - top });
 				}
 			}
 			const files = [];
@@ -61,12 +61,12 @@ try {
 		for (const [name, encoded] of made.files) {
 			const image = Buffer.from(encoded, "base64");
 			assert.ok(image.includes(Buffer.from("VP8L")), "lossless WebP");
-			writeFileSync(join(out, `debian-terminal-${theme}-${scale}x-${name}.webp`), image);
+			writeFileSync(join(out, `${system}-terminal-${theme}-${scale}x-${name}.webp`), image);
 		}
 	}
 	const inventory = join(out, "parts.json");
 	const all = JSON.parse(readFileSync(inventory, "utf8"));
-	all["debian-terminal"] = parts;
+	all[`${system}-terminal`] = parts;
 	writeFileSync(inventory, JSON.stringify(all, null, 1) + "\n", "utf8");
 	console.log(parts);
 } finally { await b.close(); }

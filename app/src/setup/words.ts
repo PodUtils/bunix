@@ -28,6 +28,7 @@ const EN = {
 		title: "Set up Linux in this browser",
 		lead: (os: string) => `${os || "Your operating system"} stays as it is. Linux runs in this browser. Your Linux files stay here when you close the tab. You can delete your Linux and its files at any time. You don't need an account.`,
 		main: "Install the recommended Linux",
+		text: (bytes: string, time: string | null) => `Install text only instead: ${bytes}${time ? `, ${time}` : ""}`,
 		own: "Choose my own setup",
 		open: "Open a saved copy (.bunix file)",
 		what: (what: string, bytes: string, space: string, time: string | null) => `We recommend ${what} for this PC. Setup downloads about ${bytes}. You'll need about ${space} on the drive.${time ? ` Setup takes ${time} on your connection.` : ""}`,
@@ -70,7 +71,7 @@ const EN = {
 		desktop: { title: "Desktop", line: "Use a menu and a mouse pointer. Programs open in windows." } satisfies CardWords,
 		terminal: { title: "Text only", line: "Type commands in a window called a terminal. This setup needs fewer files." } satisfies CardWords,
 		more: (bytes: string, memory: string) => `Adds ${bytes} to the download. Uses up to ${memory} of memory.`,
-		less: (memory: string) => `Uses up to ${memory} of memory.`,
+		less: (bytes: string, memory: string) => `Downloads ${bytes} in all. Uses up to ${memory} of memory.`,
 	},
 
 	features: {

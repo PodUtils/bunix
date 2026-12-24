@@ -11,6 +11,8 @@
 //   line      the site and the internet go away in the middle of the download
 //   late      the line goes away while Linux starts, and while it installs a program
 //   early     a slow line: Linux is ready before all of it is here, and later it starts without internet
+//   away      the long download on a slow line: the progress goes on, and a closed or killed tab goes on where it was
+//   light     "text only" on the first page: its size beside the button, and a Linux without a desktop
 //   hole      two pieces of the image do not come: setup waits for the one that it needs, and nobody is asked; without the other one
 //             Linux is ready, and the page does not promise a start without internet until it is there
 //   room      the drive gets full while the rest comes: the page says that it is the drive
@@ -401,6 +403,18 @@ await main({
 		await works(x, t, await usual(x, t));
 	} },
 	dark: { run: dark },
+	light: { async run(x) {
+		const t = await open(x), words = (id: string) => t.p.evaluate(`document.getElementById(${JSON.stringify(id)}).textContent`) as Promise<string>;
+		const full = Number(/about (\d+) MB/.exec(await words("setup-offer"))?.[1]), less = Number(/instead: (\d+) MB/.exec(await words("setup-text"))?.[1]);
+		x.ok(less > 0 && less < full, `text only is smaller: ${less} of ${full} MB`);
+		await own(t, "use");
+		x.match(await t.p.evaluate("document.getElementById('setup').innerText") as string, new RegExp(`Downloads ${less} MB in all\\.`), "the same size on the page of the desktop");
+		await t.p.goto(x.s.url);
+		await until(t, "the first page", "document.getElementById('setup').dataset.page === 'welcome'", 60_000);
+		await t.p.click("#setup-text");
+		await ready(x, t);
+		await works(x, t, []);
+	} },
 	choose: { run: (x) => choose(x, "tools", "as it is") },
 	python: { run: (x) => choose(x, "python", "terminal") },
 	kill: { run: (x) => kill(x, CUTS) },

@@ -19,6 +19,9 @@ Run `WORK=app/.work node --test mem/test/review/hold-disks.mjs` after building t
 - `disk/test/review/hold-history.test.ts` passed 456 cuts and kills at host calls across 12 histories. Each case recovered twice. The oracle checked every sector, the flush boundary and the disk generation.
 - `disk/test/review/hold-boundary.test.ts` passed two orders of kill and power cut across repeated returns. It also checked submission order and delayed a backend flush reply. Both the guest flush and its notification waited.
 - `node disk/test/review/plant-hold.mjs` detected three separate changes by assertion. One admitted a held write, one answered a held flush, and one reversed dispatch.
+- `hold-errors.test.ts` injected 20 drive errors before and after host writes and flushes. Later guest writes and flushes reported the first fatal error. Recovery kept each earlier acknowledged flush.
+- `hold-full.test.ts` filled the modeled host during a 4 MiB write. A separate block remained readable. One case cut power during the stall. The other restored space and checked the entire write after a flush and a cut.
+- `hold-layer.test.ts` disconnected a packed base file, then released a partial write, partial zero, discard, full-block zero and flush. The partial write waited for the same file. After reattachment, a second flush and a cut, every block matched and the base file and index were unchanged.
 - A read submitted while a write is pending can see the previous bytes. The SDK pins the request pages and reports the write as pending. An aligned or partial write followed by an acknowledged flush *issued after write completion* survived the modeled cut. An overlapping flush missed a pending partial write on both the direct and held paths.
 
 ## Browser coverage

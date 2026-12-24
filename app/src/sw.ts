@@ -300,6 +300,13 @@ async function dropOld(): Promise<void> {
 		return [w.id, possible] as const;
 	}));
 	await (await caches.open(NAME)).put(key, new Response(JSON.stringify({ format: 1, pages: pages.filter(([id]) => id) })));
+	// Eviction can leave both recent shells unable to open a document.
+	if (old.length > 2) for (const [name] of old) {
+		if (await hasFiles(name, false)) {
+			keep.add(name.slice(PREFIX.length));
+			break;
+		}
+	}
 	for (const k of extra) if (!keep.has(k.slice(-12))) await caches.delete(k);
 }
 

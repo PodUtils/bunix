@@ -3,7 +3,8 @@
 // goes away in one of several ways. The next visit must go on where the user
 // was: the same programs, the same text, the file of the last command.
 //
-//   node test/again.ts [WAY...] [--rounds 20] [--quiet SECONDS] [--limit MS] [--thinks MS] [--timings] [--cold-files] [--save-delay MS] [--job] [--site URL]
+//   node test/again.ts [WAY...] [--rounds 20] [--quiet SECONDS] [--limit MS] [--thinks MS] [--timings] [--require-park] [--cold-files] [--save-delay MS] [--job] [--site URL]
+// `--require-park` checks that the guest stood still before each kill at the specified quiet deadline.
 // `--save-delay` holds the frozen guest before its RAM write during a local kill test. The kill deadline stays fixed.
 //
 //   reload   the page loads again
@@ -27,11 +28,16 @@ import { killAfter } from "../../mem/test/kill-deadline.ts";
 import { checkpointSite, checkpointWorker } from "../../mem/test/review/checkpoint-site.ts";
 import { Chrome, profile, PROMPT, sleep, Tab, TestSite, visit, type Address } from "./site.ts";
 
-const { values, positionals } = parseArgs({ allowPositionals: true, options: { "cold-files": { type: "boolean" }, "save-delay": { type: "string" }, thinks: { type: "string", default: "0" }, timings: { type: "boolean" }, rounds: { type: "string", default: "20" }, quiet: { type: "string" }, limit: { type: "string" }, site: { type: "string" }, job: { type: "boolean", default: false } } });
+const { values, positionals } = parseArgs({ allowPositionals: true, options: { "require-park": { type: "boolean" }, "cold-files": { type: "boolean" }, "save-delay": { type: "string" }, thinks: { type: "string", default: "0" }, timings: { type: "boolean" }, rounds: { type: "string", default: "20" }, quiet: { type: "string" }, limit: { type: "string" }, site: { type: "string" }, job: { type: "boolean", default: false } } });
 const ways = positionals.length ? positionals : ["reload", "tab", "kill"], rounds = Number(values.rounds), COUNTER = "systemd-run -q --unit=counter sh -c 'i=0; while :; do i=$((i+1)); echo $i >/run/count; sleep 1; done'";
 const saveDelay = Number(values["save-delay"] ?? 0);
 if (!Number.isSafeInteger(saveDelay) || saveDelay < 0) throw new Error("--save-delay requires nonnegative milliseconds");
 if (saveDelay && (values.site || ways.some(way => way !== "kill"))) throw new Error("--save-delay requires a local kill test");
+const requirePark = values["require-park"];
+if (requirePark && (ways.some(way => way !== "kill") || values.job || !(Number(values.quiet ?? 8) > 0)
+	|| !Number.isFinite(Number(values.quiet ?? 8)) || !Number.isSafeInteger(rounds) || rounds < 1)) {
+	throw new Error("--require-park needs kill, a positive quiet interval and rounds, and no running job");
+}
 const siteOptions = saveDelay ? checkpointSite(saveDelay) : {};
 let bad = 0;
 
@@ -233,7 +239,7 @@ for (const way of ways) {
 			b.thinks = Number(values.thinks);
 			// An abrupt kill has no page-end acknowledgement. Start its timer at the reply.
 			if (way !== "kill") await t.p.evaluate(ENDS);
-			const delay = quiet && i === 1 && !values.timings && !saveDelay ? Math.max(quiet, 15) : quiet;
+			const delay = quiet && i === 1 && !values.timings && !saveDelay && !requirePark ? Math.max(quiet, 15) : quiet;
 			const parked = way === "kill" ? await killVisit(t, b, delay * 1000) : await wait(t, delay * 1000);
 			if (way === "sleep") await t.p.evaluate("bunix.session.sleep()");
 			const closing = performance.now();
@@ -302,6 +308,10 @@ for (const way of ways) {
 	times.sort((x, y) => x - y);
 	prompts.sort((x, y) => x - y);
 	stood.sort((x, y) => x - y);
+	if (requirePark && stood.length !== rounds) {
+		console.log(`FAIL park: ${stood.length}/${rounds} visits parked before the kill`);
+		bad++;
+	}
 	if (good < rounds) bad++;
 	const middle = Math.floor(times.length / 2);
 	const median = times.length ? (times[middle]! + times[Math.floor((times.length - 1) / 2)]!) / 2 : null;

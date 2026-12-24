@@ -20,6 +20,10 @@ import { hostName } from "./recipe.ts";
 import { Replanned, type Work } from "./run.ts";
 import { before, checks, type SetupRecord } from "./state.ts";
 
+/** The first look of the desktop (desktop/feature/look). What the user has chosen there already stays: this step can run again after a cut. */
+const DARK = `f=$(echo ~user)/.config/bunix/look.conf
+mkdir -p "\${f%/*}" && { grep -qs '^dark ' "$f" || echo 'dark 1' >>"$f"; }`;
+
 export interface WorkOptions {
 	machines: Machines;
 	content: Content;
@@ -32,6 +36,8 @@ export interface WorkOptions {
 	/** The same machine without these features: its disk is not made yet. */
 	replan?: (r: MachineRecord, without: string[]) => Promise<MachineRecord>;
 	stop?: AbortSignal;
+	/** The page is dark, so it has shown the dark desktop: this one opens dark too. */
+	dark?: boolean;
 	/** A line for the user who wants to see what Linux says, and one for a report. */
 	line: (s: string) => void;
 	/** How much of one part is here, 0 to 1, by its role. */
@@ -239,6 +245,10 @@ export class SetupWork implements Work {
 		const f = this.system.features![id]!, there = this.system.layered?.includes(id) || f.layer || !f.packages.length;
 		const got = there ? [] : (await this.#lined(this.#ops().run("install", f.packages, on))).packages ?? [];
 		if (f.on) await this.#lined(this.#ops().order(f.on));
+		if (id === "desktop" && this.o.dark) {
+			const { exitCode, stderr } = await this.#machine().exec({ file: "/bin/sh", args: ["-c", DARK], user: "user", timeout: 30_000 });
+			if (exitCode !== 0) this.o.log(`setup: the desktop stays light: ${exitCode} ${stderr}`);
+		}
 		return got;
 	}
 

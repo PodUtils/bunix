@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: 0BSD
 // Stop one storage operation of the first save in this worker.
+import type { SnapMeta } from "../../src/guard.ts";
 import { SnapFile } from "../../src/snapfile.ts";
 import { DATA } from "../../src/snaphead.ts";
 import "../../../app/src/vm-worker.ts";
 
 const phase = new URL(location.href).searchParams.get("phase");
 let first = true, saving = false, reached = false;
+let generations: string;
 function stop(step: string) {
 	if (!saving || reached || step !== phase) return;
 	reached = true;
 	const request = new XMLHttpRequest();
 	request.open("GET", "/tools/pair-stop/" + step, false);
+	request.setRequestHeader("X-Pair-Generations", generations);
 	request.send();
 }
 
@@ -44,6 +47,11 @@ SnapFile.prototype.save = async function (...args) {
 	saving = first;
 	first = false;
 	try {
+		if (saving) {
+			const previous = this.meta<SnapMeta>();
+			const next = args[2] as SnapMeta;
+			generations = JSON.stringify({ previous: previous?.disks.map(d => d.gen), sealed: next.disks.map(d => d.gen) });
+		}
 		stop("sealed");
 		return await save.apply(this, args);
 	} finally {

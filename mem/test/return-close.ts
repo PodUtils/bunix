@@ -13,13 +13,13 @@ if (!["close", "reload", "kill"].includes(way!) ||
 
 const worker = "/tools/pair-worker.js";
 const options = workerSite("pair-worker.ts", worker);
-let gate: ReturnType<typeof Promise.withResolvers<void>> | undefined;
+let gate: ReturnType<typeof Promise.withResolvers<string>> | undefined;
 let release: (() => void) | undefined;
 const site = await new TestSite({ first(req, res, path) {
 	if (path !== "/tools/pair-stop/" + phase) return options.first!(req, res, path);
 	if (!gate) { res.writeHead(409).end(); return true; }
 	release = () => res.writeHead(200, { "cache-control": "no-store" }).end();
-	gate.resolve();
+	gate.resolve(String(req.headers["x-pair-generations"]));
 	return true;
 } }).start();
 const dir = profile("pair-" + randomUUID());
@@ -39,7 +39,7 @@ try {
 		await tab.must(`echo ${marker} > /home/user/pair-file && echo ${marker} > /dev/shm/pair-ram && sync`);
 		await tab.p.evaluate("bunix.session.sleep()");
 		await tab.p.close();
-		gate = Promise.withResolvers<void>();
+		gate = Promise.withResolvers<string>();
 		// Only the first document in this tab uses the worker with the stop.
 		const script = `if (!sessionStorage.pairTried) {
 			sessionStorage.pairTried = "1";
@@ -48,8 +48,12 @@ try {
 		}`;
 		tab = await Tab.open(browser, site, script);
 		const stop = AbortSignal.timeout(45_000);
-		await Promise.race([gate.promise, new Promise<never>((_, reject) =>
+		const evidence = await Promise.race([gate.promise, new Promise<never>((_, reject) =>
 			stop.addEventListener("abort", () => reject(new Error("first save did not reach " + phase)), { once: true }))]);
+		const generations = JSON.parse(evidence);
+		assert.ok(Array.isArray(generations.previous) && generations.previous.length > 0);
+		assert.equal(generations.previous.length, generations.sealed.length);
+		assert.ok([...generations.previous, ...generations.sealed].every(Number.isSafeInteger));
 		// Playwright evaluate grants user activation. Inspect this document without it.
 		const observer = await browser.ctx.newCDPSession(tab.p);
 		const inspected: { result: { value: { active: boolean; how: string } } } = await observer.send("Runtime.evaluate", {
@@ -68,6 +72,7 @@ try {
 			await tab.p.close({ runBeforeUnload: true });
 			await closed;
 		}
+		const dialogs: number = browser.asked - asked;
 		release?.();
 		release = undefined;
 		gate = undefined;
@@ -77,11 +82,14 @@ try {
 		}
 		if (way !== "reload") tab = await Tab.open(browser, site);
 		const result = await tab.waitRunning();
-		const file = await tab.must("cat /home/user/pair-file");
-		console.log(JSON.stringify({ way, phase, round: i + 1, how: result.how, why: result.why, file: file === marker, dialogs: browser.asked - asked }));
-		assert.equal(file, marker);
-		assert.equal(result.how, "resumed");
-		assert.equal(await tab.must("cat /dev/shm/pair-ram"), marker);
+		const readMarker = async (path: string) => {
+			const r = await tab.sh(`cat ${path}`);
+			return r.exitCode === 0 && r.stdout.trim() === marker;
+		};
+		const file = await readMarker("/home/user/pair-file");
+		const ram = await readMarker("/dev/shm/pair-ram");
+		console.log(JSON.stringify({ way, phase, round: i + 1, generations, how: result.how, why: result.why?.code, file, ram, dialogs }));
+		assert.deepEqual({ file, ram, how: result.how, dialogs }, { file: true, ram: true, how: "resumed", dialogs: 0 });
 	}
 } finally {
 	release?.();

@@ -233,6 +233,29 @@ for (const claim of [false, true]) test(`a guest read verifies the replacement c
 	assert.deepEqual([...out], [17, 29]);
 });
 
+test("a follower checks new entries after a writer stops using the published hashes", async t => {
+	const d = new Directory(), identity = id("release", CHUNK + 1);
+	const bytes = new Uint8Array(identity.size).fill(17);
+	bytes[CHUNK] = 29;
+	const hashes = Buffer.concat([bytes.subarray(0, CHUNK), bytes.subarray(CHUNK)]
+		.map(b => createHash("sha256").update(b).digest().subarray(0, 16)));
+	const source = { read: async (from, to) => body(bytes.slice(from, to)) };
+	const seed = await image(d, identity, source, { hashes });
+	await seed.fetchRange(0, 1);
+	seed.close();
+
+	const writer = await store(d, identity);
+	t.after(() => writer.close());
+	const reader = await image(d, identity, source, { hashes });
+	t.after(() => reader.close());
+	assert.equal(reader.store.writes, false);
+	writer.codec.raw[0] = 61;
+	assert.ok(writer.store(1));
+	const out = new Uint8Array(1);
+	await reader.read(CHUNK, [out]);
+	assert.equal(out[0], 29);
+});
+
 test("D: promotion after reopening flushes inherited data", async () => {
   const d = new Directory(), identity = id("release", 1);
   const first = await store(d, identity);

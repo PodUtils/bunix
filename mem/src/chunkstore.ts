@@ -326,7 +326,8 @@ export class ChunkStore {
 		if (!slot) return false;
 		const len = this.length(c), buf = this.codec.raw.subarray(0, len);
 		if (readFull(this.#data, buf, (slot - 1) * CHUNK) && this.codec.hashRaw(len, 0n) === this.#hash[c]) {
-			if (this.trusted) this.confirm(c);
+			// A reader can see entries written after the writer stopped using this list.
+			if (this.trusted && (this.writes || !this.by)) this.confirm(c);
 			return true;
 		}
 		this.forget(c);

@@ -20,7 +20,7 @@ const original = Worker.prototype.postMessage;
 Worker.prototype.postMessage = function(m, ...rest) {
 	const result = original.call(this, m, ...rest);
 	if (["boot", "use", "write"].includes(m?.t)) renewMessages.push(m.t);
-	if (m?.t === "boot" && globalThis.atRenewBoot) atRenewBoot();
+	if (m?.t === "boot" && globalThis.atRenewBoot) atRenewBoot(m);
 	return result;
 };`;
 
@@ -34,6 +34,46 @@ const options: import("../../serve.ts").Options = { first: (_req, res, file) => 
 } };
 
 await main({
+	flag: { options, async run(x) {
+		const t = await x.first(init);
+		await t.waitRunning();
+		await t.waitText(PROMPT);
+		for (const twice of [false, true]) {
+			const r = await t.p.evaluate(`(async () => {
+				const m = bunix.session.machine, seq = [], cells = [];
+				const orig = Worker.prototype.postMessage;
+				Worker.prototype.postMessage = function(msg, ...rest) {
+					if (msg.t === "save-now") cells.push(msg.done);
+					return orig.call(this, msg, ...rest);
+				};
+				globalThis.atRenewBoot = msg => {
+					if (!msg.renews) throw new Error("expected a renewal");
+					const f = msg.closing;
+					seq.push(Atomics.load(f, 0));
+					m.saveNow(0); seq.push(Atomics.load(f, 0));
+					m.goOn(); seq.push(Atomics.load(f, 0));
+					if (${twice}) {
+						m.saveNow(0); seq.push(Atomics.load(f, 0));
+						setTimeout(() => { m.goOn(); seq.push(Atomics.load(f, 0)); }, 100);
+					}
+				};
+				try {
+					const c = await m.compact();
+					await new Promise(r => setTimeout(r, 150));
+					return { seq, answers: cells.map(c => Atomics.load(c, 0)), how: c.boot.how,
+						ending: m.ending, held: await m.ask("review-hold") };
+				} finally {
+					Worker.prototype.postMessage = orig;
+					globalThis.atRenewBoot = null;
+				}
+			})()`) as { seq: number[]; answers: number[]; how: string; ending: boolean; held: boolean };
+			x.note(JSON.stringify(r));
+			x.eq(r.seq, twice ? [0, 1, 0, 1, 0] : [0, 1, 0], "the shared flag followed the actual close calls");
+			x.eq([r.how, r.ending, r.held], ["resumed", false, false], "the renewed worker runs after cancellation");
+			await t.type(`echo flag-$((7*${twice ? 9 : 8}))`);
+			await t.waitText(new RegExp("\\nflag-" + (twice ? "63" : "56") + "\\n"));
+		}
+	} },
 	stay: { options, async run(x) {
 		const t = await x.first(init);
 		await t.waitRunning();
@@ -193,7 +233,7 @@ PY`);
 				x.eq(result.how, "resumed", mode);
 				x.eq(result.sent, mode === "none" ? 0 : mode.endsWith("-again") ? 2 : 1, "test input count");
 				if (mode.endsWith("-key")) await t.waitText(new RegExp(`\\nreceived-${100 + i}\\n`));
-				if (result.held !== (mode === "none")) mismatches.push(mode);
+				if (result.held) mismatches.push(mode);
 			}
 			x.eq(mismatches, [], "each user action must release the replacement worker's hold");
 		},

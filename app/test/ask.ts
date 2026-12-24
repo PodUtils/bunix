@@ -20,7 +20,7 @@ async function close(x: Bench, t: Tab, stays: boolean): Promise<boolean> {
 	return x.b.asked > before;
 }
 /** A browser asks only somebody who has done something on the page. This does nothing in Linux. */
-const click = (t: Tab) => t.p.click("#bar .space");
+const click = (t: Tab) => t.p.click("#s-disk");
 const count = async (t: Tab) => Number(await t.must("cat /run/n"));
 /** The page has a save that all of Linux is in, and goes on from it. */
 async function back(t: Tab, x: Bench): Promise<void> {

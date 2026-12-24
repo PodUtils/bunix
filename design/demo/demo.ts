@@ -118,7 +118,7 @@ function install(r: Release, recipe: Recipe, quick: boolean, stopAt: number | nu
 	setTimeout(tick, 400);
 }
 function setup(page: Page): void {
-	const w = new Wizard(el("setup"), release, pc, { openSaved: () => home(), remember() {}, async install(recipe, quick) { w.close(); install(release, recipe, quick, null); } });
+	const w = new Wizard(el("setup"), release, pc, { openSaved: () => home(), own: null, remember() {}, async install(recipe, quick) { w.close(); install(release, recipe, quick, null); } });
 	scene.tell({ life: "none" });
 	if (q.has("system")) w.set({ system: machine.system });
 	if (q.has("features")) w.set({ features: [...machine.features ?? []] });

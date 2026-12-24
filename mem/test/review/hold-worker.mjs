@@ -90,7 +90,10 @@ export async function bootWorker(t, main, {
 		delete globalThis.postMessage;
 		delete globalThis.onmessage;
 	});
-	serveVm({ openData: async () => main, moreDisks: async () => more, started: running => { vm = running; }, ...hooks });
+	serveVm({ openData: async () => main, moreDisks: async () => more, ...hooks, started: (running, restored) => {
+		vm = running;
+		hooks.started?.(running, restored);
+	} });
 	const send = data => globalThis.onmessage({ data });
 	send({ t: "boot", protocol: PROTOCOL, port: null, ...message, cfg: {
 		dir: "test", kernelId: "test", abi: "test", codec, boot: { memoryMiB: 1 },

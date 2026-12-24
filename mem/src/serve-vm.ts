@@ -133,10 +133,11 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 				const data = b.slice();
 				keepTail(data);
 				post({ t: "out", data }, [data.buffer]);
-			// After a return, what the guest writes by itself waits for its first use. A page that only renews its worker has users who wait for
-			// their programs, so there it waits only when the page ends in this moment: then the thread that starts this worker stood still.
-			}, { ...hooks, holds: () => !renews || !!closing && Atomics.load(closing, 0) === 1 });
-			if (used) vm.use();
+			// After a return, what the guest writes by itself waits for its first use.
+			}, { ...hooks, holds: () => true });
+			// A page that only renews its worker has users who wait for their programs. So there it goes on waiting only when the page ends in this
+			// moment. The order for that can still be on its way, because the thread that sends it stands still.
+			if (used || renews && !(closing && Atomics.load(closing, 0) === 1)) vm.use();
 		} catch (e) {
 			return post({ t: "boot", ok: false, resume: e instanceof ResumeError, error: faultOf(e) });
 		} finally {
@@ -225,10 +226,9 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 					Atomics.notify(m.done, 0);
 				};
 				const mine = endWanted = {};
-				const stop = () => {
-					ending = vm!.ending = true;
-					going ??= Promise.withResolvers<void>();
-				};
+				// From here on no new order begins, also while this waits for a save or for an order that runs.
+				going ??= Promise.withResolvers<void>();
+				const stop = () => (ending = vm!.ending = true);
 				return void saving.then(async () => {
 					if (!vm || mine !== endWanted) return end(FAILED);
 					// The guest ends, and its save is good. Or the save is damaged: then the page must not hear that it is there.
@@ -240,10 +240,7 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 					// The guest came back a moment ago, and nobody has used it. Its changes go on waiting, so the save that it came from stays good
 					// whatever happens to the new one: a page that ends in the middle of this loses only what programs did by themselves since then.
 					const old = !vm.frozen && vm.untouched;
-					if (old) {
-						stop();
-						Atomics.store(m.done, 0, WRITTEN);
-					}
+					if (old) stop();
 					// Always a new save, and the guest stands still after it: what it did after an older one would be lost.
 					if (!vm.frozen) {
 						refused = false;

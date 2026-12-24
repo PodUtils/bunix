@@ -20,7 +20,7 @@ const original = Worker.prototype.postMessage;
 Worker.prototype.postMessage = function(m, ...rest) {
 	const result = original.call(this, m, ...rest);
 	if (["boot", "use", "write"].includes(m?.t)) renewMessages.push(m.t);
-	if (m?.t === "boot" && globalThis.atRenewBoot) atRenewBoot();
+	if (m?.t === "boot" && globalThis.atRenewBoot) atRenewBoot(m);
 	return result;
 };`;
 
@@ -34,6 +34,104 @@ const options: import("../../serve.ts").Options = { first: (_req, res, file) => 
 } };
 
 await main({
+	flag: { options, async run(x) {
+		const t = await x.first(init);
+		await t.waitRunning();
+		await t.waitText(PROMPT);
+		for (const twice of [false, true]) {
+			const r = await t.p.evaluate(`(async () => {
+				const m = bunix.session.machine, seq = [], cells = [];
+				const orig = Worker.prototype.postMessage;
+				Worker.prototype.postMessage = function(msg, ...rest) {
+					if (msg.t === "save-now") cells.push(msg.done);
+					return orig.call(this, msg, ...rest);
+				};
+				globalThis.atRenewBoot = msg => {
+					if (!msg.renews) throw new Error("expected a renewal");
+					const f = msg.closing;
+					seq.push(Atomics.load(f, 0));
+					m.saveNow(0); seq.push(Atomics.load(f, 0));
+					m.goOn(); seq.push(Atomics.load(f, 0));
+					if (${twice}) {
+						m.saveNow(0); seq.push(Atomics.load(f, 0));
+						setTimeout(() => { m.goOn(); seq.push(Atomics.load(f, 0)); }, 100);
+					}
+				};
+				try {
+					const c = await m.compact();
+					await new Promise(r => setTimeout(r, 150));
+					return { seq, answers: cells.map(c => Atomics.load(c, 0)), how: c.boot.how,
+						ending: m.ending, held: await m.ask("review-hold") };
+				} finally {
+					Worker.prototype.postMessage = orig;
+					globalThis.atRenewBoot = null;
+				}
+			})()`) as { seq: number[]; answers: number[]; how: string; ending: boolean; held: boolean };
+			x.note(JSON.stringify(r));
+			x.eq(r.seq, twice ? [0, 1, 0, 1, 0] : [0, 1, 0], "the shared flag followed the actual close calls");
+			x.eq([r.how, r.ending, r.held], ["resumed", false, false], "the renewed worker runs after cancellation");
+			await t.type(`echo flag-$((7*${twice ? 9 : 8}))`);
+			await t.waitText(new RegExp("\\nflag-" + (twice ? "63" : "56") + "\\n"));
+		}
+	} },
+	stay: { options, async run(x) {
+		const t = await x.first(init);
+		await t.waitRunning();
+		await t.waitText(PROMPT);
+		await t.p.evaluate("bunix.session.sleep()");
+		await t.p.reload();
+		x.eq((await t.waitRunning()).how, "resumed", "start from the sleeping guest");
+		const result = await t.p.evaluate(`(async () => {
+			const m = bunix.session.machine, go = m.goOn.bind(m), log = [], cells = [];
+			let went = 0, answer = null, error = null;
+			m.goOn = () => { went++; go(); };
+			const send = Worker.prototype.postMessage;
+			Worker.prototype.postMessage = function(msg, ...rest) {
+				if (msg.t === "save-now") cells.push(msg.done);
+				return send.call(this, msg, ...rest);
+			};
+			const first = m.saveNow(2000);
+			const start = performance.now();
+			m.exec("printf acknowledged").then(r => { answer = r.stdout; }, e => { error = String(e); });
+			for (let i = 0; i < 14 && answer === null && error === null; i++) {
+				await new Promise(r => setTimeout(r, 750));
+				const state = await Promise.race([m.ask("review-close-state"), new Promise(r => setTimeout(r, 600, "no reply"))]);
+				log.push({ ms: Math.round(performance.now()-start), went, ending:m.ending, code:cells[0]?.[0], state });
+			}
+			return {first, answer, error, log};
+		})()`) as { first: boolean; answer: string | null; error: string | null; log: unknown[] };
+		x.note(JSON.stringify(result));
+		x.eq(result.answer, "acknowledged", "the command returned after the automatic go-on");
+	} },
+	reclose: { options, async run(x) {
+		let t = await x.first(init + "\nglobalThis.closeGate = new Int32Array(new SharedArrayBuffer(4)); bunixTest.extra = {reviewCloseGate:closeGate};");
+		await t.waitRunning();
+		await t.waitText(PROMPT);
+		await t.type("KEEP=old; echo init-$((9*9))");
+		await t.waitText(/\ninit-81\n/);
+		await t.p.evaluate("Atomics.store(closeGate, 0, 1); bunix.session.machine.saveNow(0)");
+		await t.waitFor("Atomics.load(closeGate,0) === 2", 15000);
+		const r = await t.p.evaluate(`(async () => {
+			const s = bunix.session, m = s.machine;
+			s.write("KEEP=sent" + String.fromCharCode(13));
+			m.goOn();
+			m.saveNow(0);
+			const state = await m.ask("review-close-state");
+			Atomics.store(closeGate, 0, 0);
+			return { state, saved: m.saveNow(3500) };
+		})()`) as { state: { inputBytes: number }; saved: boolean };
+		x.note(JSON.stringify(r));
+		x.ok(r.saved, "this recovery check requires a confirmed second close");
+		x.b.kill("browser");
+		await x.b.gone();
+		await x.b.close();
+		await x.browser();
+		t = await x.tab(init);
+		x.eq((await t.waitRunning()).how, "resumed", "confirmed second close");
+		await t.type("echo value-$KEEP");
+		const text = await t.waitText(/\nvalue-(old|sent)\n/);
+		x.eq(/\nvalue-(old|sent)\n/.exec(text)![1], "sent", "the confirmed save retained the queued console command");
+	} },
 	pressure: { options, async run(x) {
 		// A renewed worker holds nothing. So this looks at the changes of a guest under load, and none may stay behind.
 		const t = await x.first(init + "\nbunixTest.extra = {reviewRequests:true};");
@@ -136,7 +234,6 @@ PY`);
 				x.eq(result.how, "resumed", mode);
 				x.eq(result.sent, mode === "none" ? 0 : mode.endsWith("-again") ? 2 : 1, "test input count");
 				if (mode.endsWith("-key")) await t.waitText(new RegExp(`\\nreceived-${100 + i}\\n`));
-				// A renewed worker lets the guest write at once, unless the page is closing (mem/test/review/hold-close.mjs).
 				if (result.held) mismatches.push(mode);
 			}
 			x.eq(mismatches, [], "each user action must release the replacement worker's hold");

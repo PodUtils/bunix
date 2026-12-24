@@ -20,7 +20,7 @@ const system = (title: string, version: string, mb: number, features: Record<str
 });
 const all = {
 	desktop: feature("daily", 48, [], true), browser: feature("daily", 62, ["desktop"], true), office: feature("daily", 148, ["desktop"]), media: feature("daily", 71, ["desktop"]),
-	python: feature("code", 12), node: feature("code", 21), code: feature("code", 64), containers: feature("server", 38),
+	python: feature("code", 12), node: feature("code", 21), code: feature("code", 64), containers: feature("server", 38), "simple-look": feature("desktop", 0, ["desktop"]),
 };
 const { python, node, code } = all;
 export const release: Release = {

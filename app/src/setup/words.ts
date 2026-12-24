@@ -185,7 +185,7 @@ const EN = {
 	incomplete: {
 		fetching: (ids: string[], done: string, all: string) => `Some files of ${titles(ids)} are missing in this browser. Getting them again: ${done} of ${all}.`,
 		title: (ids: string[]) => `${titles(ids)}: some files are missing, and the site doesn't send them`,
-		text: "Try again, or start without saving. Then you have your home folder, and changes in it are kept. Everything else is like in a new Linux: programs and settings that you added are back when nothing is missing any more, and those that you add now are gone then. Programs that were still open are closed.",
+		text: (all: string[]) => `Try again, or start without saving. Then you have your home folder, and changes in it are kept. Everything else is like in a new Linux with only the basic programs, so without ${titles(all)}. Programs and settings that you added are back when nothing is missing any more, and those that you add now are gone then. Programs that were still open are closed.`,
 		again: "Try again",
 		start: "Start without saving",
 		now: (ids: string[]) => `Started without ${titles(ids)}. Only your home folder is saved.`,

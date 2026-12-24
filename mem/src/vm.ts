@@ -12,12 +12,13 @@ import { CHUNK } from "./chunkstore.ts";
 import { Codec } from "./codec.ts";
 import { opfsDir } from "./files.ts";
 import { CodedError, faultOf, type Fault } from "./codes.ts";
-import { disksDiffer, goodElsewhere, metaMatches, snapshotMatches, type Differs, type GuardedDisk, type PageState, type Match, type MachineNow, type MachineSource, type SnapMeta } from "./guard.ts";
+import { disksDiffer, metaMatches, type Differs, type GuardedDisk, type PageState, type Match, type MachineNow, type MachineSource, type SnapMeta } from "./guard.ts";
 import { CachedImage, httpSource, type ImageSource, type ImageStats } from "./image.ts";
 import { fetchRest } from "./prefetch.ts";
 import { GuestLink } from "./netlink.ts";
 import { imageDisk, sdkDisk } from "./vm-disks.ts";
 import { ResumeError, unhex } from "./vm-error.ts";
+import { checkSnapshot, prepareColdBoot, restoreMemory, withBootHandles } from "./vm-snapshot.ts";
 import { SnapFile, type LoadStats } from "./snapfile.ts";
 import type { BootReport, FreezeOptions, FreezeReport, HostDisk, VmConfig, VmHooks, VmStats, WakeReason } from "./vm-config.ts";
 
@@ -34,7 +35,7 @@ const LOOK = 500;
 const AGENT_LATE = 10_000, AGENT_AGAIN = 30_000;
 const wall = () => performance.timeOrigin + performance.now();
 export const b64 = (u: Uint8Array) => btoa(String.fromCharCode(...u));
-export const unb64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+export { unb64 } from "./vm-snapshot.ts";
 
 export class Vm {
 	readonly report: BootReport;
@@ -108,89 +109,85 @@ export class Vm {
 	}
 
 	static async start(cfg: VmConfig, port: MessagePort | null, log: (m: string) => void, onOutput: (b: Uint8Array) => void, hooks: VmHooks = {}): Promise<Vm> {
-		const t0 = performance.now();
-		const codec = new Codec(cfg.codec);
-		const [snapDir, imageDir] = await Promise.all([opfsDir(cfg.dir, cfg.bucket), cfg.image ? opfsDir(cfg.image.dir, cfg.bucket) : null]);
-		const openData = hooks.openData ?? sdkDisk;
-		const [snap, image, data, more] = await Promise.all([
-			// Its own buffers: the image cache works while a save goes on.
-			SnapFile.open(snapDir, new Codec(cfg.codec)),
-			cfg.image ? CachedImage.open({
-				id: { sha256: cfg.image.sha256, size: cfg.image.size }, hashes: cfg.image.hashes, source: hooks.imageSource?.(cfg) ?? httpSource(cfg.image.url!), dir: imageDir!, codec,
-				ramBytes: (cfg.image.ramMiB ?? 16) * MiB, idleMs: cfg.image.idleMs, log,
-			}) : null,
-			cfg.data ? openData(cfg, log) : null,
-			hooks.moreDisks?.(cfg, log) ?? [],
-		]);
-		if (image && cfg.image!.trace) image.trace = [];
-		const link = port ? new GuestLink(port, unhex(cfg.mac ?? "52:54:00:12:34:56")) : null;
-		const distro = image ? await DistroDisk.open(imageDisk(image), { name: "image", sha256: /^[0-9a-f]{64}$/.test(cfg.image!.sha256) ? cfg.image!.sha256 : undefined, log }) : undefined;
-		const cpus = cfg.boot.cpus ?? 1;
-		// The order of the disks is the order in which createKernel attaches them.
-		const disks = [...(distro ? [distro] : []), ...(data ? [data] : []), ...more];
-		const openMs = performance.now() - t0;
+		return withBootHandles(async keep => {
+			const t0 = performance.now();
+			const codec = new Codec(cfg.codec);
+			const [snapDir, imageDir] = await Promise.all([opfsDir(cfg.dir, cfg.bucket), cfg.image ? opfsDir(cfg.image.dir, cfg.bucket) : null]);
+			const openData = hooks.openData ?? sdkDisk;
+			const [snap, image, data, more] = await Promise.all([
+				// Its own buffers: the image cache works while a save goes on.
+				SnapFile.open(snapDir, new Codec(cfg.codec)).then(keep),
+				cfg.image ? CachedImage.open({
+					id: { sha256: cfg.image.sha256, size: cfg.image.size }, hashes: cfg.image.hashes, source: hooks.imageSource?.(cfg) ?? httpSource(cfg.image.url!), dir: imageDir!, codec,
+					ramBytes: (cfg.image.ramMiB ?? 16) * MiB, idleMs: cfg.image.idleMs, log,
+				}).then(keep) : null,
+				cfg.data ? openData(cfg, log).then(keep) : null,
+				hooks.moreDisks?.(cfg, log).then(list => list.map(keep)) ?? [],
+			]);
+			if (image && cfg.image!.trace) image.trace = [];
+			const link = port ? keep(new GuestLink(port, unhex(cfg.mac ?? "52:54:00:12:34:56"))) : null;
+			const distro = image ? await DistroDisk.open(imageDisk(image), { name: "image", sha256: /^[0-9a-f]{64}$/.test(cfg.image!.sha256) ? cfg.image!.sha256 : undefined, log }) : undefined;
+			const cpus = cfg.boot.cpus ?? 1;
+			// The order of the disks is the order in which createKernel attaches them.
+			const disks = [...(distro ? [distro] : []), ...(data ? [data] : []), ...more];
+			const openMs = performance.now() - t0;
 
-		let restore: KernelSnapshot | undefined, load: LoadStats | undefined, savedAt: number | undefined;
-		const now: MachineNow = { kernelId: cfg.kernelId, abi: cfg.abi, cpus, memoryBytes: (cfg.boot.memoryMiB ?? 512) * MiB, disks };
-		const m: Match = cfg.fresh ? { ok: false, code: "snapshot-unwanted", detail: "" } : snapshotMatches(snap, now);
-		const from = (meta: SnapMeta, read: MachineSource["load"]) => {
-			const h = meta.host as Omit<KernelSnapshot, "memory" | "input" | "load"> & { input: string };
-			savedAt = meta.savedAt;
-			restore = {
-				...h, input: unb64(h.input), memory: new Uint8Array(0), memoryBytes: meta.memoryBytes,
-				load: async (dst, usedEnd) => void (load = await read(dst, usedEnd)),
+			let restore: KernelSnapshot | undefined, load: LoadStats | undefined, savedAt: number | undefined;
+			const now: MachineNow = { kernelId: cfg.kernelId, abi: cfg.abi, cpus, memoryBytes: (cfg.boot.memoryMiB ?? 512) * MiB, disks };
+			const m: Match = checkSnapshot(snap, now, cfg.fresh);
+			const from = (meta: SnapMeta, read: MachineSource["load"]) => {
+				savedAt = meta.savedAt;
+				restore = restoreMemory(meta, async (dst, usedEnd) => void (load = await read(dst, usedEnd)));
 			};
-		};
-		let how: BootReport["how"] = "booted", others = false;
-		const loaded = snap.current;
-		if (m.ok) {
-			from(m.meta, (dst, usedEnd) => snap.load(dst, usedEnd));
-			how = "resumed";
-		} else {
-			if (snap.present) log(`snapshot not used: ${m.code} ${m.detail}`);
-			// The release that made it can still go on with it, until this one has shown that it runs.
-			others = snap.foreign || snap.present && (goodElsewhere(m.code) || m.code === "snapshot-unwanted");
-			if (!others) await snap.clear();
-			const src = cfg.noSource ? null : await hooks.source?.(cfg, now), ok = src && metaMatches(src.meta, now);
-			if (ok?.ok) {
-				from(ok.meta, (dst, usedEnd) => src!.load(dst, usedEnd));
-				how = "source";
-				// The saved card has the address of the machine that was saved, and this one has its own.
-				const { devices } = restore!;
-				if (devices.network && cfg.mac) devices.network = { mac: [...unhex(cfg.mac)] };
-			} else if (ok) log(`the machine of the source is not used: ${ok.code} ${ok.detail}`);
-		}
-		// The image names the part that a boot reads. Fetch it at once, not read by read.
-		if (!restore && image && distro?.info.prefetch) void image.fetchRange(0, Math.min(image.store.chunks, Math.ceil(distro.info.prefetch / CHUNK)));
+			let how: BootReport["how"] = "booted", others = false;
+			const loaded = snap.current;
+			if (m.ok) {
+				from(m.meta, (dst, usedEnd) => snap.load(dst, usedEnd));
+				how = "resumed";
+			} else {
+				if (snap.present) log(`snapshot not used: ${m.code} ${m.detail}`);
+				others = await prepareColdBoot(snap, m);
+				const src = cfg.noSource ? null : await hooks.source?.(cfg, now), ok = src && metaMatches(src.meta, now);
+				if (ok?.ok) {
+					from(ok.meta, (dst, usedEnd) => src!.load(dst, usedEnd));
+					how = "source";
+					// The saved card has the address of the machine that was saved, and this one has its own.
+					const { devices } = restore!;
+					if (devices.network && cfg.mac) devices.network = { mac: [...unhex(cfg.mac)] };
+				} else if (ok) log(`the machine of the source is not used: ${ok.code} ${ok.detail}`);
+			}
+			// The image names the part that a boot reads. Fetch it at once, not read by read.
+			if (!restore && image && distro?.info.prefetch) void image.fetchRange(0, Math.min(image.store.chunks, Math.ceil(distro.info.prefetch / CHUNK)));
 
-		// Before the guest runs: its first write can come at once.
-		if (how === "resumed" && hooks.holds?.()) data?.hold?.begin();
-		let first: ((b: Uint8Array) => void) | null = onOutput;
-		try {
-			const kernel = await createKernelOn({
-				defaultKernel: () => cfg.module, spawnCpu, whyNoCpus,
-			}, {
-				// A guest that got fewer CPUs than it was asked for keeps that number.
-				...cfg.boot, ...hooks.options?.(cfg, restore !== undefined, how === "resumed" && m.ok ? m.meta.hooks : undefined), cpus: restore?.cpus ?? cpus, kernel: cfg.module, distro, disks: [...(data ? [data] : []), ...more],
-				net: link as never, vsock: true, restore, log,
-				...(cfg.packs?.length ? { packs: { packs: cfg.packs } } : {}),
-			});
-			kernel.onOutput((b) => first?.(b));
-			const report: BootReport = { how, why: m.ok ? undefined : { code: m.code, detail: m.detail }, ms: performance.now() - t0, openMs, load, savedAt, page: how === "resumed" && m.ok ? m.meta.page : undefined };
-			const vm = new Vm(cfg, kernel, report, log, { snap, image, data, more, link, disks, saved: how === "resumed" && m.ok ? m.meta : null, others });
-			void kernel.exited.then(() => (first = null));
-			if (cfg.rest) vm.fetchRest();
-			hooks.started?.(vm, restore !== undefined);
-			return vm;
-		} catch (e) {
-			const f = faultOf(e);
-			// Without memory a boot does not work either, and the saved machine is good when the user has closed something.
-			if (!restore || f.code === "no-memory" && how === "resumed") throw e;
-			// The next worker takes the save before this one, if there is one. Another fault can be one of this moment:
-			// the save goes when the boot after this has shown that it runs.
-			if (how === "resumed" && f.code === "snapshot-damaged") await snap.reject(loaded).catch((x) => log(`reject: ${(x as Error).message}`));
-			throw new ResumeError(f, { cause: e });
-		}
+			// Before the guest runs: its first write can come at once.
+			if (how === "resumed" && hooks.holds?.()) data?.hold?.begin();
+			let first: ((b: Uint8Array) => void) | null = onOutput;
+			try {
+				const kernel = await createKernelOn({
+					defaultKernel: () => cfg.module, spawnCpu, whyNoCpus,
+				}, {
+					// A guest that got fewer CPUs than it was asked for keeps that number.
+					...cfg.boot, ...hooks.options?.(cfg, restore !== undefined, how === "resumed" && m.ok ? m.meta.hooks : undefined), cpus: restore?.cpus ?? cpus, kernel: cfg.module, distro, disks: [...(data ? [data] : []), ...more],
+					net: link as never, vsock: true, restore, log,
+					...(cfg.packs?.length ? { packs: { packs: cfg.packs } } : {}),
+				});
+				kernel.onOutput((b) => first?.(b));
+				const report: BootReport = { how, why: m.ok ? undefined : { code: m.code, detail: m.detail }, ms: performance.now() - t0, openMs, load, savedAt, page: how === "resumed" && m.ok ? m.meta.page : undefined };
+				const vm = new Vm(cfg, kernel, report, log, { snap, image, data, more, link, disks, saved: how === "resumed" && m.ok ? m.meta : null, others });
+				void kernel.exited.then(() => (first = null));
+				if (cfg.rest) vm.fetchRest();
+				hooks.started?.(vm, restore !== undefined);
+				return vm;
+			} catch (e) {
+				const f = faultOf(e);
+				// Without memory a boot does not work either, and the saved machine is good when the user has closed something.
+				if (!restore || f.code === "no-memory" && how === "resumed") throw e;
+				// The next worker takes the save before this one, if there is one. Another fault can be one of this moment:
+				// the save goes when the boot after this has shown that it runs.
+				if (how === "resumed" && f.code === "snapshot-damaged") await snap.reject(loaded).catch((x) => log(`reject: ${(x as Error).message}`));
+				throw new ResumeError(f, { cause: e });
+			}
+		});
 	}
 
 	/** Somebody uses the machine: what the guest wrote since its return goes to the disk now. */

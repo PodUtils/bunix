@@ -154,3 +154,52 @@ test("each part of the machine's identity counts", async () => {
 	const both = snapshotMatches(snap, { ...ok, kernelId: "k2", disks: [disk({ gen: 5 })] });
 	assert.ok(!both.ok && both.code === "snapshot-old", "the disk decides before the kernel");
 });
+
+test("a failed disk open releases a late handle", async () => {
+	const { withBootHandles } = await import("../src/vm-snapshot.ts");
+	const late = Promise.withResolvers<{ close(): void }>();
+	let count = 0;
+	await assert.rejects(withBootHandles(async keep => {
+		await Promise.all([late.promise.then(keep), Promise.reject(new Error("open failed"))]);
+	}), /open failed/);
+	late.resolve({ close() { count++; } });
+	await late.promise;
+	assert.equal(count, 1);
+});
+
+test("a failed first save on newer disks leaves RAM available for its original disk points", async () => {
+	const { checkSnapshot, prepareColdBoot } = await import("../src/vm-snapshot.ts");
+	const dir = new MemDir(), original = [disk(), disk({ name: "extra", identity: "b" })];
+	const now = { cpus: 1, kernelId: "k", abi: "a", memoryBytes: PAGE, disks: original };
+	const meta = { ...now, version: 2, disks: original.map(d => d.snapshotState!()) };
+	const ram = new Uint8Array(PAGE).fill(73);
+	let snap = await SnapFile.open(dir, new Codec(wasm));
+	await snap.save(ram, undefined, meta);
+	await snap.prove(snap.current);
+	snap.close();
+
+	for (const change of [{ gen: 5 }, { identity: "replacement" }]) {
+		snap = await SnapFile.open(dir, new Codec(wasm));
+		const live = [original[0]!, disk({ name: "extra", identity: "b", ...change })];
+		const match = checkSnapshot(snap, { ...now, disks: live }, false);
+		assert.ok(!match.ok);
+		assert.equal(match.code, "gen" in change ? "snapshot-old" : "snapshot-other-disk");
+		assert.equal(await prepareColdBoot(snap, match), false);
+		dir.full = true;
+		try {
+			await assert.rejects(snap.save(new Uint8Array(PAGE), undefined, {
+				...meta, disks: live.map(d => d.snapshotState!()),
+			}), { name: "QuotaExceededError" });
+		} finally {
+			dir.full = false;
+			snap.close();
+		}
+	}
+	snap = await SnapFile.open(dir, new Codec(wasm));
+	try {
+		assert.ok(checkSnapshot(snap, now, false).ok);
+		const restored = new Uint8Array(PAGE);
+		await snap.load(restored, 0);
+		assert.deepEqual(restored, ram);
+	} finally { snap.close(); }
+});

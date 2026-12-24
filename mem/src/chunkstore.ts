@@ -62,7 +62,6 @@ export class ChunkStore {
 	#hash = new BigUint64Array(0);
 	/** Chunks whose hash was compared in this session. */
 	#ok = new Uint8Array(0);
-	/** Places that no entry of the index names: a cut lost their entries. */
 	#free: number[] = [];
 	/** The places of chunks that failed their hash. */
 	#was = new Map<number, number>();
@@ -363,9 +362,11 @@ export class ChunkStore {
 		if (!this.#slot.includes(slot)) this.#was.set(c, slot - 1);
 	}
 
-	/** Read a part of a chunk that is ready() straight into `view`. */
-	read(c: number, at: number, view: Uint8Array): void {
-		if (!readFull(this.#data, view, (this.#slot[c]! - 1) * CHUNK + at)) throw new Error(`chunk store: chunk ${c} is short`);
+	/** Read from a checked chunk. A short slot needs a fresh copy. */
+	read(c: number, at: number, view: Uint8Array): boolean {
+		if (readFull(this.#data, view, (this.#slot[c]! - 1) * CHUNK + at)) return true;
+		this.forget(c);
+		return false;
 	}
 
 	/**

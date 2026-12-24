@@ -245,23 +245,23 @@ export class CachedImage implements BlockBase {
 			slot = this.codec.raw;
 			if (!pending) this.ram.put(c)?.set(slot);
 		}
-		this.#give(c, off, views, slot);
-		return true;
+		return this.#give(c, off, views, slot);
 	}
 
 	/** Copy the part of a read that is in chunk `c`, from `slot` or from the file. */
-	#give(c: number, off: number, views: Uint8Array[], slot?: Uint8Array): void {
+	#give(c: number, off: number, views: Uint8Array[], slot?: Uint8Array): boolean {
 		const from = c * CHUNK, to = from + CHUNK;
 		for (const v of views) {
 			const a = Math.max(off, from), b = Math.min(off + v.length, to);
 			if (a < b) {
 				const part = v.subarray(a - off, b - off);
 				if (slot) part.set(slot.subarray(a - from, b - from));
-				else this.store.read(c, a - from, part);
+				else if (!this.store.read(c, a - from, part)) return false;
 				this.#n[slot ? "ramHits" : "diskBytes"] += b - a;
 			}
 			off += v.length;
 		}
+		return true;
 	}
 
 	/**

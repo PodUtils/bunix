@@ -55,6 +55,9 @@ async function clickStart(): Promise<void> {
 	await d.until("the menu goes", async () => await covered(MENU) < 0.05, 15_000);
 }
 
+/** Put a program of this directory into /tmp of the guest. */
+const program = (name: string) => d.sh(`echo ${readFileSync(new URL(name, import.meta.url)).toString("base64")} | base64 -d >/tmp/${name}; chmod 644 /tmp/${name}`);
+
 /** The text of the editor, through the clipboard of the page. */
 async function copyAll(want: (s: string) => boolean): Promise<string> {
 	await d.eval("navigator.clipboard.writeText('nothing yet')");
@@ -248,27 +251,63 @@ gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk
 print(*sorted({d.get_source().value_nick for d in Gdk.Display.get_default().get_default_seat().get_slaves(Gdk.SeatCapabilities.ALL_POINTING)}))'`)).trim(), "mouse");
 	});
+	// A GTK program tells what it gets from a finger, a pen and the wheel.
+	await check("touch-pen-wheel", async () => {
+		await d.sh("pkill l3afpad; true"); // The window must be at the top left.
+		await program("in.py");
+		await d.sh(`${SCRIPT} run -- python3 /tmp/in.py`);
+		const cdp = await (d.page as unknown as { context(): { newCDPSession(p: unknown): Promise<{ send(m: string, a: object): Promise<void> }> } }).context().newCDPSession(d.page);
+		const finger = async (...ys: number[]) => {
+			for (const [i, y] of ys.entries()) await cdp.send("Input.dispatchTouchEvent", { type: i ? "touchMove" : "touchStart", touchPoints: [{ x: 200, y, id: 0 }] });
+			await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+		};
+		const pen = async (type: string, x: number, force: number) => {
+			await cdp.send("Input.dispatchMouseEvent", { type, x, y: 200, force, buttons: force ? 1 : 0, button: type === "mouseMoved" ? "none" : "left", pointerType: "pen", clickCount: 1 });
+			await sleep(30);
+		};
+		const takes = (kind: string) => d.until(`a device for ${kind}`, () => d.eval(`lab.view.agent.takes("${kind}")`), 10_000);
+		const lines = async (what: RegExp) => (await d.sh("cat /tmp/in")).split("\n").filter((l) => what.test(l)).map((l) => l.split(" "));
+		try {
+			await d.until("the program", async () => /in.py/.test(await d.sh("pgrep -af in.py; ls /tmp/in")), 20_000);
+			await sleep(2000);
+			await d.eval("lab.calm(1000, 0.3)");
+			await finger(200);
+			await takes("touch");
+			await sleep(700);
+			await finger(200, 210, 220, 230);
+			await d.until("the end of the touch", async () => (await lines(/^touch-end/)).length === 1, 10_000);
+			assert.deepEqual([(await lines(/^touch-begin touchscreen/)).length, (await lines(/^touch-update touchscreen/)).length], [1, 3]);
+			await pen("mouseMoved", 200, 0);
+			await takes("pen");
+			await sleep(1500);
+			for (let i = 0; i < 5; i++) await pen("mouseMoved", 200 + i, 0);
+			await pen("mousePressed", 210, 0.25);
+			await pen("mouseMoved", 220, 0.5);
+			await pen("mouseMoved", 230, 0.75);
+			await pen("mouseReleased", 230, 0);
+			await d.until("the end of the line", async () => (await lines(/^button-release pen/)).length === 1, 10_000);
+			const pressed = (await lines(/^motion-notify pen/)).map((l) => Number(l[4]));
+			for (const v of [0.5, 0.75]) assert.ok(pressed.some((p) => Math.abs(p - v) < 0.02), `the pressure ${v} is not in ${pressed}`);
+			// The bits 11 and 12 of the wheels of the tablet: this kernel has small steps.
+			const small = (Number.parseInt((await d.sh("grep -A9 'kwinput tablet' /proc/bus/input/devices | sed -n 's/^B: REL=//p'")).trim(), 16) & 0x1800) !== 0;
+			await d.page.mouse.move(300, 200);
+			await d.page.mouse.wheel(0, 100);
+			await sleep(300);
+			await d.sh(": >/tmp/in");
+			for (let i = 0; i < 40; i++) await d.page.mouse.wheel(0, 10);
+			await sleep(700);
+			const turns = (await lines(/^scroll/)).map((l) => Number(l[3])), sum = turns.reduce((a, b) => a + b, 0);
+			assert.ok(sum > 3.3 && sum < 4.1, `400 pixels are 4 clicks, and not ${sum}: ${turns}`);
+			assert.equal(turns.some((v) => v > 0 && v < 0.9), small, `small steps: ${turns}`);
+			return `pressure ${pressed.filter((p) => p).join(" ")}, ${small ? "small steps" : "whole clicks"} of the wheel`;
+		} finally {
+			await d.sh("pkill -f /tmp/in.py; true");
+		}
+	});
 	// A program with OpenGL finds GLX, and the page shows what it drew.
 	await check("opengl", async () => {
-		await d.sh(`cat >/tmp/gl.py <<'X'
-import ctypes, gi
-gi.require_version("Gtk", "3.0")
-from gi.repository import Gtk
-gl, w, a = ctypes.CDLL("libGL.so.1"), Gtk.Window(), Gtk.GLArea()
-gl.glClearColor.argtypes = [ctypes.c_float] * 4
-gl.glGetString.restype = ctypes.c_char_p
-def draw(area, context):
-    print(area.get_error() or context.get_version(), gl.glGetString(0x1F01).decode(), flush=True)
-    gl.glClearColor(1, 0, 0, 1)
-    gl.glClear(0x4000)
-    return True
-a.connect("render", draw)
-w.add(a)
-w.set_default_size(300, 300)
-w.show_all()
-Gtk.main()
-X
-chmod 644 /tmp/gl.py; ${SCRIPT} run -- sh -c 'exec python3 /tmp/gl.py >/tmp/gl 2>&1'`);
+		await program("gl.py");
+		await d.sh(`${SCRIPT} run -- sh -c 'exec python3 /tmp/gl.py >/tmp/gl 2>&1'`);
 		try {
 			const said = await d.until("the OpenGL program", () => d.sh("cat /tmp/gl"), 60_000);
 			assert.match(said, /major=[34]/, said);

@@ -216,6 +216,36 @@ await main({
 		}
 		x.eq(await t.must('cat "$HOME/Downloads/photo.bin"', "user"), "first", "the first file stayed intact");
 	} },
+	/** A finger and a pen come to the programs as what they are. The first touch is still a click: it makes the device. */
+	touch: { async run(x) {
+		const { t } = await begin(x), cdp = await t.p.context().newCDPSession(t.p);
+		const finger = async (...ways: [number, number][][]) => {
+			const at = (i: number) => ways.map((w, id) => ({ x: w[i]![0], y: w[i]![1], id }));
+			await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: at(0) });
+			for (let i = 1; i < ways[0]!.length; i++) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: at(i) });
+			await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+		};
+		const pen = (type: string, px: number, force: number) => cdp.send("Input.dispatchMouseEvent", { type, x: px, y: 300, force, buttons: force ? 1 : 0, button: type === "mouseMoved" ? "none" : "left", pointerType: "pen", clickCount: 1 });
+		const device = (name: string) => until(name, async () => (await t.sh("DISPLAY=:0 xinput list --name-only", "user")).stdout.includes(name), 20_000);
+		const events = async (name: string) => (await t.sh(`grep -c '(${name})' /tmp/xi`, "user")).stdout.trim();
+		await finger([[300, 300]]);
+		await device("web touch screen");
+		await pen("mouseMoved", 300, 0);
+		await device("web pen");
+		await t.must("DISPLAY=:0 systemd-run --user --quiet sh -c 'exec stdbuf -oL xinput test-xi2 --root >/tmp/xi'", "user");
+		await until("the listener", async () => (await t.sh("test -e /tmp/xi && pgrep -x xinput", "user")).exitCode === 0, 10_000);
+		await sleep(1000);
+		await finger([[300, 300], [300, 320], [300, 340]]);
+		await until("the end of the touch", async () => await events("RawTouchEnd") === "1", 10_000);
+		x.eq(await events("RawTouchBegin"), "1", "one finger");
+		await pen("mouseMoved", 310, 0);
+		await pen("mousePressed", 320, 0.4);
+		await pen("mouseMoved", 330, 0.6);
+		await pen("mouseReleased", 330, 0);
+		await device("web pen Pen");
+		// The keyboard still belongs to the editor.
+		await write(t, x, "after a finger and a pen");
+	} },
 	/** The end of the X server is said, and one click brings the desktop back. */
 	crash: { async run(x) {
 		const { t } = await begin(x, true);

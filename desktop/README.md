@@ -33,9 +33,10 @@ with the desktop installed. `test/desk.ts` lists the lab settings.
 | `restore.ts 20` | Open the same editor in a new browser 20 times. Check its text, picture, size, clipboard and sound after each return |
 | `restore.ts 20 kill` | Kill the browser process after each completed save and repeat the same checks |
 | `start.ts 5` | What each start costs: time, instructions of the guest, memory |
+| `sites.ts` | Firefox has a process for each web site, and what that costs. Below 1 GB it has not, and the page knows |
 | `firefox.ts 5` | Firefox with pages of the internet |
 | `record.ts` | Counts the code that runs, for a pack (`aot/`) |
-| `../app/test/desktop.ts` | Start, reload, reopen, kill after a save, type during ten worker replacements, wake with a key and recover from an X crash |
+| `../app/test/desktop.ts` | Start, reload, reopen, kill after a save, type during ten worker replacements, touch it with a finger and a pen, wake with a key and recover from an X crash |
 
 For the product test, build the site with `DESKTOP` set to the built `part`
 directory. Use a desktop image with its matching `.json` description. Set
@@ -49,14 +50,29 @@ in order. The long case uses an incremental X clipboard transfer. The drop
 case checks both the file on disk and the name shown to the user.
 The process-kill case covers work included in the completed save.
 
-Build the guest agent and page from the same revision. Agent protocol 2
-distinguishes a paste acknowledgement from an ordinary input acknowledgement.
-For the main three mouse buttons, the agent observes the press and release
-in XInput 2 when the X server offers raw events. After a click or paste
-it also asks the active X client for `_NET_WM_PING` when the client
-advertises that protocol. It waits for the last property of an incremental
+Build the guest agent and page from the same revision: both speak agent
+protocol 3, and refuse another one. Protocol 2 and later distinguish a paste
+acknowledgement from an ordinary input acknowledgement. For the main three
+mouse buttons, the agent observes the press and release in XInput 2 when the X
+server offers raw events. After a click, a touch or a paste it also asks the
+active X client for `_NET_WM_PING` when the client advertises that protocol.
+It waits for the last property of an incremental
 paste to that client. Clients without the ping protocol have the X server
 and window-manager acknowledgement only.
+
+Programs use XInput 2. X names the pointer `web pointer`: GTK takes a pointer
+with absolute places for a touch screen if its name does not say what it is,
+and then a click waits, and a letter after it goes to the old place
+(`pointer-is-a-mouse` and `click-then-type` in `product.ts`).
+
+A finger and a pen are HID devices that the agent makes with `/dev/uhid`
+(`guest/hid.c`), each one when the user first has it. Until X reads it, the
+browser makes clicks of the first touch. More than one finger needs a kernel
+with `CONFIG_HID_MULTITOUCH`. The wheel goes in steps of 1/120 click; a kernel
+without the podos patch for `kwinput` gets whole clicks, and none to the side.
+
+GLX and DRI are on. Without a GPU of the page Mesa draws in software. The start
+of the desktop pays about 100 million instructions of the guest for them.
 
 For functional tests on Linux without a systemd user manager, set
 `DESK_NO_SCOPE=1` and set `NODE_PATH_DIR` to the directory that contains

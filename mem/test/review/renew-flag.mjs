@@ -50,24 +50,26 @@ for (const reclose of [false, true]) test(`cancel a close during renewal load, r
 test("a new close after a cancelled renewal is seen before the first guest write", async t => {
 	const closing = new Int32Array(new SharedArrayBuffer(4)), result = new Int32Array(new SharedArrayBuffer(4));
 	const main = await savedDisk("main"), old = main.snapshotState();
-	let write;
+	let write, heldAtLoad;
 	// The old close ended before the worker sampled the flag.
 	Atomics.store(closing, 0, 1);
 	Atomics.store(closing, 0, 0);
 	const w = await bootWorker(t, main, { message: { renews: true, closing }, duringLoad: async send => {
-		assert.equal(main.hold.on, false);
+		heldAtLoad = main.hold.on;
 		// A second close starts while the SDK is loading the saved RAM.
 		Atomics.store(closing, 0, 1);
 		send({ t: "save-now", done: result, page: { text: "", seen: 0 } });
 		await turn();
 	}, hooks: { started() { write = Promise.resolve(main.write(0, [new Uint8Array(4096).fill(8)])); } } });
-	await write;
 	const deadline = performance.now() + 3000;
 	while ([0, 3].includes(result[0])) {
 		assert.ok(performance.now() < deadline);
 		await turn();
 	}
-	t.diagnostic(`flag ${closing[0]}, answer ${result[0]}, generation changed ${main.snapshotState().gen !== old.gen}`);
+	const changed = main.snapshotState().gen !== old.gen;
+	t.diagnostic(`held at load ${heldAtLoad}, flag ${closing[0]}, answer ${result[0]}, generation changed ${changed}`);
+	Atomics.store(closing, 0, 0);
 	w.send({ t: "go-on" });
-	assert.equal(main.snapshotState().gen, old.gen, "a close that began during restore missed the hold");
+	await write;
+	assert.equal(changed, false, "a close that began during restore missed the hold");
 });

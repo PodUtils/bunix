@@ -112,7 +112,7 @@ for (const p of packages()) {
 	const key = (ids: string[]) => [...ids].sort().join("+");
 	const chosen = (ids: string[]) => !picked.length || picked.some((x) => key(x) === key(ids));
 	const selections = system.selections ?? [];
-	const jobs: { ids: string[]; selection: Selection | null }[] = selections.filter((s) => chosen(s.features)).map((selection) => ({ ids: selection.features, selection }));
+	const jobs: { ids: string[]; selection: Selection | null; all?: boolean }[] = selections.filter((s) => chosen(s.features)).map((selection) => ({ ids: selection.features, selection }));
 	const packageIds = all.filter((id) => !requiredLayers(system, closure(system.features!, [id])).length);
 	const sets = picked.length ? picked : [...packageIds.map((id) => [id]), ...(packageIds.length > 1 ? [together(system.features!, packageIds)] : []),
 		// A program on a layer of another feature, for example one for the desktop.
@@ -120,7 +120,7 @@ for (const p of packages()) {
 	for (const asked of sets) {
 		// What a program needs comes with it, also from another layer.
 		const ids = asked.every((id) => packageIds.includes(id)) ? asked : closure(system.features!, asked);
-		if (ids.every((id) => packageIds.includes(id))) jobs.push({ ids, selection: null });
+		if (ids.every((id) => packageIds.includes(id))) jobs.push({ ids, selection: null, all: !picked.length && ids.length > 1 });
 		else if (!jobs.some((j) => key(j.ids) === key(ids))) {
 			const selection = selections.find((s) => key(s.features) === key(ids)) ?? selectionFor(system, ids), no = requiredLayers(system, ids).filter((id) => !selection?.features.includes(id));
 			if (selection && !no.length) jobs.push({ ids, selection });
@@ -129,7 +129,10 @@ for (const p of packages()) {
 			else throw new Error(`no complete installation for ${asked.join("+")}`);
 		}
 	}
-	for (const { ids, selection } of jobs) {
+	for (const { ids: planned, selection, all: together } of jobs) {
+		// One that is not good by itself says nothing about the others.
+		const ids = together ? planned.filter((id) => result.features[id]) : planned;
+		if (!ids.length) continue;
 		const t0 = Date.now(), exact = selection && key(ids) === key(selection.features);
 		try {
 			const got = await set(s, p, closure(system.features!, ids), selection);

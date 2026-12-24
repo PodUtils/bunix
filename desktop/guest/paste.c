@@ -124,10 +124,11 @@ void paste_reset(void)
 	target = 0;
 }
 
-static void done(void)
+/* With "p": the program has answered. */
+static void done(int answered)
 {
 	paste_reset();
-	frame('y', request, NULL, 0);
+	frame('y', request, "p", answered);
 }
 
 void paste_wait(uint32_t id, int click)
@@ -160,7 +161,7 @@ void paste_escape(const uint8_t *d, size_t n)
 		free(a);
 		if (at && (at == frame_of(target) || same(at, target))) return;
 	}
-	done();
+	done(0);
 }
 
 /* Clipboard targets can use a hidden window from the client. */
@@ -181,11 +182,11 @@ int paste_event(const uint8_t e[32], uint32_t streaming)
 	if (type == 33 && e[1] == 32 && g32(e + 4) == x->root && g32(e + 8) == protocols &&
 	    g32(e + 12) == ping && g32(e + 16) == stamp && g32(e + 20) == target) {
 		/* INCR ends with an empty property. That write starts the final ping. */
-		if (!same_client(streaming)) done();
+		if (!same_client(streaming)) done(1);
 		return 1;
 	}
-	if (type == 28 && g32(e + 4) == x->root && g32(e + 8) == active && focused() != target) done();
+	if (type == 28 && g32(e + 4) == x->root && g32(e + 8) == active && focused() != target) done(0);
 	/* A window went away. Ours? */
-	else if ((type == 17 || type == 18) && g32(e + 4) == x->root && !managed(target)) done();
+	else if ((type == 17 || type == 18) && g32(e + 4) == x->root && !managed(target)) done(0);
 	return 0;
 }

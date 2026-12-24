@@ -65,7 +65,7 @@ export class InputLine {
 	#waiting: () => void;
 	#line: (Input | Paste | Then)[] = [];
 	#paused = false;
-	#sync: (check: InputCheck) => Promise<void> | null;
+	#sync: (check: InputCheck) => Promise<boolean | void> | null;
 	#button: Button | null = null;
 	/** Input of one lane that X did not take yet as far as we know: never of two. */
 	#open = 0;
@@ -78,7 +78,7 @@ export class InputLine {
 	#hang: ReturnType<typeof setTimeout> | undefined;
 	/** The question waits for longer than HANG_MS. */
 	#late = false;
-	/** The user went on without the program that we waited for. */
+	/** The user went on without a program, and none has answered since. */
 	#left = false;
 	/** The last way out that was tried in this question. */
 	#tried: Input | Paste | Then | null = null;
@@ -94,11 +94,11 @@ export class InputLine {
 
 	/**
 	 * `waiting` reports a long queue. `sync` resolves when X has taken the posted
-	 * input. `escape`: the user presses a button at this place, or (null) a key
+	 * input: true if a program said so too. `escape`: the user presses a button at this place, or (null) a key
 	 * for the window manager. If that is not for the program that `sync` waits
 	 * for, `sync` resolves now.
 	 */
-	constructor(post: (m: Input) => void, waiting: () => void = () => {}, sync: (check: InputCheck) => Promise<void> | null = () => null, escape: (at: { x: number; y: number } | null) => void = () => {}) {
+	constructor(post: (m: Input) => void, waiting: () => void = () => {}, sync: (check: InputCheck) => Promise<boolean | void> | null = () => null, escape: (at: { x: number; y: number } | null) => void = () => {}) {
 		this.#post = post;
 		this.#waiting = waiting;
 		this.#sync = sync;
@@ -129,7 +129,7 @@ export class InputLine {
 	#ask(before?: Paste): void {
 		if (this.#asking) return;
 		const n = this.#open, link = this.#link, pasting = this.#pasting;
-		const touched = this.#touched, button = this.#button, check = button ?? (before || pasting || touched || this.#kind === "button" ? "client" : "input"), p = this.#sync(check);
+		const touched = this.#touched, button = this.#button, p = this.#sync(button ?? (before || pasting || touched || this.#kind === "button" ? "client" : "input"));
 		this.#touched = false;
 		this.#asksTouched = touched;
 		if (!p) {
@@ -145,11 +145,10 @@ export class InputLine {
 			this.#wayOut();
 		}, this.#left ? HANG_AGAIN_MS : HANG_MS);
 		this.#tried = null;
-		void p.then(() => {
+		void p.then((program) => {
 			if (link !== this.#link) return;
 			this.#answered();
-			// A program answered by itself.
-			if (!this.#tried && check !== "input") this.#left = false;
+			if (program) this.#left = false;
 			this.#open -= n;
 			if (before) before.ready = true;
 			if (button === this.#button) this.#button = null;

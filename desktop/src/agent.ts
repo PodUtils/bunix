@@ -30,7 +30,7 @@ export type Order =
 	| "F" | "D" | "E"
 	/** Touch and pen (Hid), or "d" and the kinds of devices that the page needs. */
 	| "I"
-	/** Have X and the window manager taken all input? "P" also asks the program that got a click or a paste. Answered with "y". "E": the user goes on elsewhere (escape()). */
+	/** Have X and the window manager taken all input? "P" also asks the program that got a click or a paste. Answered with "y", and "p" in it if a program answered. "E": the user goes on elsewhere (escape()). */
 	| "Y"
 	/** The answer to a file of the guest after its "e": taken, or not. "N" can come before the end too. */
 	| "T" | "N";
@@ -114,7 +114,7 @@ export class Agent {
 	/** The guest speaks another version, or sent a frame that cannot be: read nothing more of this connection. */
 	#refused = false;
 	#uploads = new Map<number, Upload>();
-	#syncs = new Map<number, { payload: string | Uint8Array; done: (received: boolean) => void }>();
+	#syncs = new Map<number, { payload: string | Uint8Array; done: (received: boolean, program?: boolean) => void }>();
 	/** A reconnecting agent must greet before the next input barrier can be sent. */
 	#canSync = false;
 	/** Text that a program copied without the user. */
@@ -227,7 +227,7 @@ export class Agent {
 			case "i":
 				this.#devices = d[0] ?? 0;
 				return;
-			case "y": return this.#syncs.get(id)?.done(true);
+			case "y": return this.#syncs.get(id)?.done(true, d.length > 0);
 			case "k":
 				this.holds = true;
 				return this.#clips.get(id)?.(true);
@@ -425,8 +425,8 @@ export class Agent {
 		if (this.up) this.#send("Y", 0, escapeFrame(at));
 	}
 
-	/** Resolves when the desktop has taken the input that was sent before this. null: this guest cannot say it. */
-	sync(check: InputCheck = "input"): Promise<void> | null {
+	/** Resolves when the desktop has taken the input that was sent before this: true if a program said so too. null: this guest cannot say it. */
+	sync(check: InputCheck = "input"): Promise<boolean> | null {
 		if (!this.#canSync) return null;
 		const id = ++this.#id;
 		return new Promise((resolve, reject) => {
@@ -434,10 +434,10 @@ export class Agent {
 			// Linux BTN_LEFT, BTN_RIGHT and BTN_MIDDLE are X buttons 1, 3 and 2.
 			const b = typeof check === "object" ? [1, 3, 2][check.code - 272] : 0;
 			const payload = b && typeof check === "object" ? Uint8Array.of(80, b, Number(check.down)) : check === "input" ? "" : "P";
-			this.#syncs.set(id, { payload, done: (received) => {
+			this.#syncs.set(id, { payload, done: (received, program = false) => {
 				clearTimeout(timer);
 				this.#syncs.delete(id);
-				if (received) resolve();
+				if (received) resolve(program);
 				else reject(new Error("the desktop connection ended before the input acknowledgement"));
 			} });
 			if (this.up) this.#send("Y", id, payload);

@@ -100,6 +100,7 @@ export async function works(x: Bench, t: Tab, features: string[]): Promise<void>
 	await t.p.click("#setup button.main");
 	await t.waitRunning();
 	const first = await t.waitText(/user@bunix:~\$ ?$/);
+	x.eq(await t.p.evaluate("document.getElementById('m-desktop').checkVisibility()"), features.includes("desktop"), "the button that opens the desktop is there for a Linux with one, and only for that");
 	x.ok((first.match(/login: user|Welcome to your Linux/g) ?? []).length <= 1, `the terminal has the text of one start only: ${first}`);
 	x.eq((first.match(/user@\S+:/g) ?? []).filter((y) => y !== "user@bunix:"), [], "prompts with an old name");
 	await t.type("echo $((6*7)) >made; hostname; id -un");

@@ -87,6 +87,8 @@ for (const way of ways) {
 		await t.waitRunning();
 		await t.waitText(PROMPT);
 		await t.waitFor("bunix.record.state === 'ready' && bunix.record.visits.started > 0");
+		// A new Linux has some work of its own at first, and a sudden end in that time costs the running programs. The rounds are about the time after it.
+		if (quiet && !values.job) await t.waitFor("bunix.session.machine?.state === 'parked'");
 		// A program that only RAM knows.
 		if (values.job) await t.must(COUNTER);
 		for (let i = 1; i <= rounds; i++) {

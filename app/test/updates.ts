@@ -152,10 +152,17 @@ await main({
 		const seen = () => t.p.evaluate("getComputedStyle(document.getElementById('wait')).visibility + ' ' + document.getElementById('wait').offsetHeight") as Promise<string>;
 		x.match(await seen(), /^hidden/);
 		await wait(async () => /^visible [1-9]/.test(await seen()), "a text when the script of the page is missing", 10_000);
+		const tries = () => x.s.asked.filter((p) => p === `/p/${site.build}/app.js`).length;
+		x.eq(tries(), 3, "the page loads again twice by itself, and then it waits for the user");
 
-		x.s.refuse = () => false;
+		// The script and the style sheet are missing for a moment only.
+		const once = new Set([`/p/${site.build}/app.js`, `/p/${site.build}/app.css`]);
+		x.s.refuse = (path) => once.delete(path);
+		x.s.asked.length = 0;
 		t = await x.tab();
 		await t.waitView("setup");
+		x.eq([once.size, tries()], [0, 2], "the page is there without any help of the user");
+		x.eq(await t.p.evaluate("getComputedStyle(document.body).fontFamily.includes('Atkinson')"), true, "with its look");
 		x.eq(await t.p.evaluate("crossOriginIsolated"), true, "with all files, the service worker adds the headers");
 	} },
 

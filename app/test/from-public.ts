@@ -71,7 +71,7 @@ async function go(x: Bench, ready: boolean, end: (t: Tab) => Promise<unknown>): 
 			await t.type(`echo $W$PWD ${i}`);
 			await t.waitText(new RegExp(`\\npublic/tmp ${i}\\n`));
 			if (await build(t) === is.site.build) {
-				x.note(`the new page at visit ${i + 1}; ${here} pieces of the image were here`);
+				x.note(`the new page at visit ${i + 1}; ${here} pieces of the image were here${was.system.kernel === is.system.kernel ? "; both sites have the same kernel" : ""}`);
 				break;
 			}
 			x.ok(i < 3, "the new page comes");
@@ -81,8 +81,10 @@ async function go(x: Bench, ready: boolean, end: (t: Tab) => Promise<unknown>): 
 		x.eq(await kernel(t), was.system.kernel, "the machine keeps its kernel while it runs");
 		x.eq(await t.must(FILES), files, "the files");
 		await wait(() => t.p.evaluate("bunix.session.machine.stats?.offline"), "the rest of its own image from the new site", 180_000);
+		const started = async () => (await t.sh("cat /proc/sys/kernel/random/boot_id").catch(() => null))?.stdout.trim() || "", before = await started();
 		await t.type("sudo reboot");
-		await wait(async () => await kernel(t) === is.system.kernel, "the new kernel at a clean restart");
+		await wait(async () => ![before, ""].includes(await started()), "Linux has started again");
+		x.eq(await kernel(t), is.system.kernel, "the new kernel at a clean restart");
 		await t.waitRunning();
 		await wait(() => t.p.evaluate("!bunix.record.previous"), "the new kernel is proven");
 		x.eq(await t.must(FILES), files, "the files with the new kernel");

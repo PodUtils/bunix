@@ -2,7 +2,7 @@
 // What a person does in the first seconds of a page, and what a test easily
 // forgets: typing at once, a click, a look at the status line.
 //
-//   node test/typing.ts [early] [boot] [clipboard] [rest]
+//   node test/typing.ts [early] [boot] [clipboard] [marked] [rest]
 
 import { words } from "../src/words.ts";
 import { main, type Bench } from "./case.ts";
@@ -131,6 +131,28 @@ await main({
 		await t.p.evaluate("bunix.screen.term.selectAll()");
 		await t.p.keyboard.press("Control+c");
 		await wait(async () => (await t.p.evaluate("navigator.clipboard.readText()") as string).includes("wordtocopy"), "a copy of a selection", 5000);
+	} },
+
+	/** Text that is marked on the page is copied with Ctrl+C, and the program in Linux goes on. */
+	marked: { async run(x) {
+		await clipboard(x);
+		const t = await x.first();
+		await t.waitRunning();
+		await t.waitText(PROMPT);
+		await t.type("sleep 600; echo ended");
+		const sleeps = async () => (await t.sh("pgrep -c -x sleep")).stdout.trim();
+		await wait(async () => await sleeps() === "1", "the program");
+		await t.p.evaluate("navigator.clipboard.writeText('old')");
+		const text = await t.p.evaluate("(() => { document.activeElement.blur(); const e = document.getElementById('s-disk'); getSelection().selectAllChildren(e); return getSelection().toString(); })()") as string;
+		x.match(text, /^Drive: /);
+		await t.p.keyboard.press("Control+c");
+		await wait(async () => await t.p.evaluate("navigator.clipboard.readText()") === text, "the marked text in the clipboard", 5000);
+		await sleep(1000);
+		x.eq(await sleeps(), "1", "the program goes on");
+		// With nothing marked it is the key for the program.
+		await t.p.evaluate("(() => { getSelection().removeAllRanges(); document.activeElement.blur(); })()");
+		await t.p.keyboard.press("Control+c");
+		await wait(async () => await sleeps() === "0", "Ctrl+C ends the program", 10_000);
 	} },
 
 	/** The status line says that something is missing only when it is so, and never counts back. */

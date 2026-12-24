@@ -71,7 +71,8 @@ await main({
 		for (let i = 1; i <= Number(process.env.ROUNDS ?? 1); i++) for (const [n, e] of ENDS.entries()) {
 			if (i > 1 || n) {
 				await x.b.close();
-				rmSync(x.dir, { recursive: true, force: true });
+				// Windows lets go of the files of an ended browser a moment later.
+				rmSync(x.dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
 				(x as { dir: string }).dir = `${dir}-${i}-${n}`;
 				await x.browser();
 			}

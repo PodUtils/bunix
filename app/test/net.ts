@@ -124,9 +124,12 @@ await main({
 			x.note(`it moved in ${Date.now() - t0} ms`);
 			await a.waitView("other");
 			x.match(await c.must(`timeout 20 bash -c 'exec 5<>/dev/tcp/${at}/${port}; head -3 <&5'`), /^1\n2\n3/, "a new connection from the second tab");
-			const l1 = (await lines(c)).length;
-			await sleep(1500);
-			x.note(`the old connection in the second tab: ${(await c.sh("systemctl is-active count")).stdout.trim()}, ${l1} lines, then ${(await lines(c)).length}`);
+			// The far end went with the first tab. A program hears of it at once, if the image can say it.
+			if (await c.p.evaluate("bunix.session.system.agent.abilities?.includes('new-link') ?? false")) {
+				const state = async () => (await c.sh("systemctl is-active count")).stdout.trim();
+				for (const end = Date.now() + 5000; await state() === "active" && Date.now() < end;) await sleep(200);
+				x.ok(await state() !== "active", "the program with the old connection hears of its end");
+			} else x.note(`this image cannot end the old connection: ${(await c.sh("systemctl is-active count")).stdout.trim()}`);
 		} finally {
 			wisp.kill();
 			far.close();

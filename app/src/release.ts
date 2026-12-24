@@ -72,6 +72,8 @@ export interface GuestAgent {
 	version: number;
 	/** The time limit of each operation in seconds. An operation that is not here is not there. */
 	limits: Record<string, number>;
+	/** What it can do more. `new-link`: end the connections that went through the page before. */
+	abilities?: string[];
 }
 
 /** The headings of the list of features in setup. */

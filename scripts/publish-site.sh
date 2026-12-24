@@ -94,7 +94,7 @@ if [ "$back" = 0 ]; then
 		mkdir "$dir/site" "$dir/edge" && tar -xf - -C "$dir/site" <"$dir/site.tar"
 		for e in $BUNIX_EDGE; do
 			echo "publish-site: Edge https://github.com/$repo/actions/runs/$e"
-			gh run watch "$e" -R $repo --exit-status >/dev/null || { echo "publish-site: the run in Edge is not good. Nothing is published" >&2; exit 1; }
+			gh run watch "$e" -R $repo -i 30 --exit-status >/dev/null || { echo "publish-site: the run in Edge is not good. Nothing is published" >&2; exit 1; }
 			gh run download "$e" -R $repo -p 'edge-*' -D "$dir/edge/$e"
 		done
 		node scripts/own-record.mjs "$own" "$dir/site" "$dir/edge" "$commit" || { echo "publish-site: the record is not good for this site. Nothing is published" >&2; exit 1; }
@@ -106,14 +106,14 @@ if [ "$back" = 0 ]; then
 			[ "$got" = ".github/workflows/compare.yml main success true" ] || { echo "publish-site: run $id is no good comparison of run $run: $got" >&2; exit 1; }
 		else id=$(start compare.yml -f "run=$run"); fi
 		echo "publish-site: comparison https://github.com/$repo/actions/runs/$id"
-		gh run watch "$id" -R $repo --exit-status >/dev/null && good=1 || good=0
+		gh run watch "$id" -R $repo -i 30 --exit-status >/dev/null && good=1 || good=0
 		gh run view "$id" -R $repo --log | grep -o -E '([a-z]*-site|score): .*' | grep -E 'next visit|first visit at|new machines|NOT GOOD|^score:' || true
 		[ "$good" = 1 ] || { echo "publish-site: the new site is not as good as the one that is up. Nothing is published" >&2; exit 1; }
 	fi
 
 	if id=$(machine keep.yml -f "run=$run" ${own:+-f own=true}); then
 		echo "publish-site: the store https://github.com/$repo/actions/runs/$id"
-		gh run watch "$id" -R $repo --exit-status >/dev/null || { echo "publish-site: the content is not in the store. Nothing is published" >&2; exit 1; }
+		gh run watch "$id" -R $repo -i 30 --exit-status >/dev/null || { echo "publish-site: the content is not in the store. Nothing is published" >&2; exit 1; }
 	else
 		echo "publish-site: GitHub has no machine for the store: this PC fills it"
 		sh scripts/keep-site.sh "$dir/site" "$run" "$commit" || { echo "publish-site: the content is not in the store. Nothing is published" >&2; exit 1; }
@@ -161,7 +161,7 @@ else
 	echo "publish-site: GitHub has no machine for the look from its places: only this PC and our hosts looked"
 	id=
 fi
-[ -z "$id" ] || gh run watch "$id" -R $repo --exit-status >/dev/null || { echo "publish-site: a part does not arrive at GitHub's places. The page of the old version stays up" >&2; exit 1; }
+[ -z "$id" ] || gh run watch "$id" -R $repo -i 30 --exit-status >/dev/null || { echo "publish-site: a part does not arrive at GitHub's places. The page of the old version stays up" >&2; exit 1; }
 
 # Then the page.
 node deploy/deploy.mjs "$@"
@@ -170,5 +170,5 @@ places --rounds 2 || { echo "publish-site: THE PUBLIC SITE DOES NOT GIVE ALL FIL
 
 live=$(start live.yml)
 echo "publish-site: live test https://github.com/$repo/actions/runs/$live"
-gh run watch "$live" -R $repo --exit-status >/dev/null || { echo "publish-site: THE PUBLIC SITE FAILED its test. Go back to the last good run: scripts/publish-site.sh --back RUN" >&2; exit 1; }
+gh run watch "$live" -R $repo -i 30 --exit-status >/dev/null || { echo "publish-site: THE PUBLIC SITE FAILED its test. Go back to the last good run: scripts/publish-site.sh --back RUN" >&2; exit 1; }
 echo "publish-site: https://bunix.ajam.dev passed in Chrome and Edge on Windows"

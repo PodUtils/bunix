@@ -340,7 +340,8 @@ await main({
 		await x.b.gone();
 		await x.b.close();
 		await x.browser();
-		t = await x.tab();
+		// Edge brings the old tab back by itself after a kill, and Linux goes on in that one.
+		t = await open(x, "kill");
 		await goesOn(t, x, pid, "after a browser kill");
 	} },
 	/** The user types while the page saves the machine and gives its memory back, ten times. */

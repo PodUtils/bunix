@@ -62,7 +62,7 @@ work() {
 	programs)
 		[ "$layers" = yes ] || { echo "programs: inputs.lock.json names no layers"; return 0; }
 		cp -r "$site" "$OUT" && node app/relay-file.ts "$OUT/relay.json" && node app/test/own.ts offer && node app/test/setup.ts everything login-slow dark && node app/test/layers.ts real &&
-			SHOT=$out/look node app/test/desktop.ts picture ;;
+			SHOT=$out/look node app/test/desktop.ts picture picture-dark ;;
 	typing) cp -r "$site" "$OUT" && node app/relay-file.ts "$OUT/relay.json" && node app/test/typing.ts ;;
 	close) cp -r "$site" "$OUT" && node app/relay-file.ts "$OUT/relay.json" && node app/test/cold-close.ts start setup ;;
 	score) node scripts/score-site.mjs "$site" ;;

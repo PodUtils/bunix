@@ -14,9 +14,9 @@
 // compared only with one of the same machine.
 //
 // One round is a new profile and three visits: the first one over a line of
-// 20 Mbit/s and 40 ms, with 40 s of rest; a later one with some work; and one
-// after the browser was closed 1 s after a write. It says when a version got
-// clearly worse. It is not a comparison with a verdict: that is series.mjs.
+// 20 Mbit/s and 40 ms, until all of the system is here and 40 s of rest; a
+// later one with some work; and one after the browser was closed 1 s after a
+// write. It says when a version got clearly worse. It is not a comparison with a verdict: that is series.mjs.
 // "Worse" is more than 10% and more than `least`: what two runs of the same
 // version differ by on a busy machine.
 //
@@ -88,6 +88,8 @@ async function round(env, url, number) {
 	const read = (page) => last(page, "cat ~/note");
 	const first = await one(true, { mbit: 20, rttMs: 40 }, async ({ page }) => {
 		await command(page, `KEEP=memory; echo a${number} >~/note; sync`);
+		// The rest of the system can still come: at rest is after that. A page that never says it gets no wait.
+		for (const end = now() + 300_000; await page.evaluate("document.body.dataset.offline") === "not-yet"; await sleep(1000)) if (now() > end) throw new Error("the rest of the system did not come in 5 minutes");
 		await sleep(40_000);
 	});
 	await dropCache(dataDir);

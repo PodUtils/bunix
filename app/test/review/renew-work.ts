@@ -102,7 +102,7 @@ async function run(x: import("../case.ts").Bench, immediate: boolean) {
 	await again.waitText(PROMPT);
 	// Use the console so this check does not depend on the host exec service.
 	const query = `import sqlite3; d=sqlite3.connect("/home/user/renew.db"); print(d.execute("PRAGMA integrity_check").fetchone()[0], *[r[0] for r in d.execute("SELECT n FROM commits ORDER BY n")])`;
-	await again.type(`python3 -c '${query}'; cat /home/user/renew-log; echo check-$((9*8))`);
+	await again.type(`sudo python3 -c '${query}'; sudo cat /home/user/renew-log; echo check-$((9*8))`);
 	await again.waitText(/\nok 1 2 3\n1\.0\n1\.1\n1\.2\n1\.3\n2\.0\n2\.1\n2\.2\n2\.3\n3\.0\n3\.1\n3\.2\n3\.3\ncheck-72\n/, 60000);
 }
 

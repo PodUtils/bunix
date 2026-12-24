@@ -121,6 +121,14 @@ await main({
 		t = await x.tab();
 		await wait(async () => await t.view().catch(() => "") === "problem", "the page says what is wrong", 20_000);
 		x.match(await t.p.textContent("#problem"), /Reload the page/);
+		await x.b.close();
+		rmSync(x.dir, { recursive: true });
+		await x.browser();
+		x.s.options.first = undefined;
+		x.s.refuse = (path) => path === "/site.json";
+		t = await x.tab();
+		await wait(async () => await t.view().catch(() => "") === "problem", "the page without site.json", 40_000);
+		x.eq(await t.p.evaluate("document.getElementById('problem-open').hidden"), true, "no button that needs the site");
 	} },
 
 	/** A file of the site is missing at the first visit, on hosts with and without the headers. */

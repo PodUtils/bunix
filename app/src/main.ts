@@ -475,7 +475,7 @@ export class App {
 		this.broken = broken;
 		this.note(`${f.code}: ${f.detail}`);
 		el("problem-file").hidden = !["disk-away", "disk-changed"].includes(f.code) || !hasPickers();
-		el("problem-open").hidden = !["content-missing", "content-offline", "machine-gone", "disk-none", "release-old"].includes(f.code);
+		el("problem-open").hidden = !this.content || !["content-missing", "content-offline", "machine-gone", "disk-none", "release-old"].includes(f.code);
 		el("problem-erase").hidden = !["disk-damaged", "disk-other", "disk-none", "release-old"].includes(f.code);
 		showProblems(words.failed, [{ id: f.code, stops: true, text: say(f.code, navigator.onLine), steps: [] }, ...this.#warnings.filter((w) => w.id === "low")], this.log.join("\n"));
 	}

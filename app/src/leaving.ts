@@ -30,6 +30,12 @@ export function saveAtTheEnd(session: () => Session | null): void {
 		for (const t of ["keydown", "pointerdown"]) addEventListener(t, goOn, true);
 	});
 	addEventListener("pagehide", () => void session()?.saveNow(HIDE_MS));
+	// The browser opens a file that is dropped where nobody takes it, and this page with its Linux would be gone.
+	for (const t of ["dragover", "drop"] as const) addEventListener(t, (e) => {
+		if (e.defaultPrevented || !e.dataTransfer?.types.includes("Files") || e.target instanceof HTMLInputElement) return;
+		e.preventDefault();
+		e.dataTransfer.dropEffect = "none";
+	});
 	// The browser kept the page, and the user comes back to it.
 	addEventListener("pageshow", (e) => { if (e.persisted) goOn(); });
 }

@@ -38,10 +38,10 @@ export function drawChoice(root: HTMLElement, x: OwnChoice, start: (source: File
 	drawFrame(root, ["welcome", "progress"], "welcome", {
 		title: t.title, lead: t.lead,
 		body: [
+			h("p", { className: "quiet" }, t.arm), h("p", { className: "quiet" }, t.time), why,
 			h("h2", {}, t.fileTitle), h("p", {}, t.file), h("p", { className: "row" }, h("button", { className: "main", id: "own-choose", onclick: () => file.click() }, t.choose), file),
 			h("h2", {}, t.imageTitle), h("div", { className: "field" }, h("label", { htmlFor: "own-name" }, t.image), name, h("p", { className: "quiet", id: "own-name-help" }, t.imageHelp)),
 			h("p", { className: "row" }, h("button", { className: "plain", id: "own-get", onclick: get }, t.get)),
-			h("p", { className: "quiet" }, t.arm), h("p", { className: "quiet" }, t.time), why,
 		],
 		side: [plain(text.back, back, "setup-back")],
 	});
@@ -80,6 +80,10 @@ export class OwnProgress implements OwnView {
 	}
 	bytes(n: number): void {
 		this.#rows.read.more.textContent = text.own.bytes(size(n));
+	}
+	far(what: string, percent: number | null): void {
+		const words = text.own.parts[what];
+		if (words) this.#rows.read.more.textContent = percent === null ? words : `${words}: ${percent}%`;
 	}
 	line(s: string): void {
 		this.#says.line(s);

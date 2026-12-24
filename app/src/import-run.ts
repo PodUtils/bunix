@@ -78,6 +78,12 @@ export async function volumes(from: ReadableStream<Uint8Array>, open: (n: number
 	return out;
 }
 
+/** What the maker does now, and how much of it is done in percent, when it knows. Null: another line. */
+export function farOf(line: string): { what: string; percent: number | null } | null {
+	const m = /^@ ([a-z]+)(?: (\d{1,2}))?$/.exec(line);
+	return m && { what: m[1]!, percent: m[2] ? Number(m[2]) : null };
+}
+
 /** The last line of the maker. Null: it is no result. */
 export function resultOf(line: string): ({ ok: true; layers: Volume[] } & ImportInfo) | { ok: false; code: string; detail: string } | null {
 	try {

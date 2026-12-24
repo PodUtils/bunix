@@ -258,7 +258,9 @@ const EN = {
 		working: "Making a computer from your Linux",
 		workingLead: "You can use other tabs and programs meanwhile. Keep this tab open: if you close it, you'll need to start this step again.",
 		steps: { helper: "Start a helper Linux", tools: "Prepare the tools", read: "Read your Linux and check it", keep: "Save it in this browser" },
-		bytes: (n: string) => `${n} so far`,
+		/** What happens in the step "read". */
+		parts: { get: "Loading it", unpack: "Unpacking it", look: "Looking at its files", sort: "Putting its files in order", pack: "Packing it for this browser" } as Record<string, string>,
+		bytes: (n: string) => `Checking it: ${n} so far`,
 		stop: "Cancel",
 		faults: {
 			architecture: "This Linux is made for another kind of processor. It needs to be one for 64-bit ARM (arm64 or aarch64).",

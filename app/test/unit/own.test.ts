@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { test } from "node:test";
-import { resultOf, volumes } from "../../src/import-run.ts";
+import { farOf, resultOf, volumes } from "../../src/import-run.ts";
 import { parseRelease } from "../../src/release.ts";
 import { helperOf, imageName, ownRelease } from "../../src/setup/own.ts";
 import { release } from "./fakes.ts";
@@ -46,6 +46,10 @@ test("names of images as people write them", () => {
 	const same = { fedora: "docker.io/library/fedora:latest", "alpine:3": "docker.io/library/alpine:3", "me/tool": "docker.io/me/tool:latest", "quay.io/fedora/fedora:43": "quay.io/fedora/fedora:43", " ghcr.io/a/b ": "ghcr.io/a/b:latest", "localhost:5000/x": "localhost:5000/x:latest" };
 	for (const [from, to] of Object.entries(same)) assert.equal(imageName(from), to);
 	for (const bad of ["", "https://x.org/a", "Fedora", "a b", "-x", "a:", "--help", "a/../b"]) assert.equal(imageName(bad), null, bad);
+});
+
+test("the maker says how far it is, and other lines stay lines", () => {
+	assert.deepEqual([farOf("@ unpack 45"), farOf("@ pack"), farOf("Read layer 1 of 1."), farOf("@ x 100")], [{ what: "unpack", percent: 45 }, { what: "pack", percent: null }, null, null]);
 });
 
 test("the machine of an own Linux has its own base, the kernel of the site, and nothing of the site's programs", async () => {

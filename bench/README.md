@@ -97,6 +97,8 @@ is more than 10% behind the best. Such a product also collects the noise of each
 line. So measure the two versions in turns (`--against`, for the starts also
 `--starts 12`), and then repair it, or write the reason into the file:
 `* BUILD COLUMN: reason`. For that column the count begins again at that build.
+`* BUILD COLUMN up to 15%: reason` allows it for this one build only, and the next
+version is compared with the best one again.
 
 `accepted.json` names the numbers that may get worse, each with a limit and the
 reason, for a decision that is worth it (a longer first visit, because setup

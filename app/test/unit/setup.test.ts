@@ -73,10 +73,12 @@ test("names", () => {
 });
 
 test("memory: at most half of the PC, and the usual size always", () => {
-	assert.deepEqual(memorySizes(debian, true, 4), { usual: 1024, all: [512, 768, 1024, 1536, 2048] });
-	assert.equal(memorySizes(debian, false, 8).usual, 384);
-	assert.deepEqual(memorySizes(debian, true, 1).all, [512, 768, 1024]);
-	assert.equal(Math.max(...memorySizes(debian, true, 64).all), 3072);
+	assert.deepEqual(memorySizes(debian, ["desktop"], 4), { usual: 1024, all: [512, 768, 1024, 1536, 2048] });
+	assert.equal(memorySizes(debian, [], 8).usual, 384);
+	const heavy = { ...debian, features: { ...debian.features, big: { ...Object.values(debian.features!)[0]!, memoryMiB: 1536 } } };
+	assert.equal(memorySizes(heavy, ["desktop", "big"], 8).usual, 1536, "a program can need more");
+	assert.deepEqual(memorySizes(debian, ["desktop"], 1).all, [512, 768, 1024]);
+	assert.equal(Math.max(...memorySizes(debian, ["desktop"], 64).all), 3072);
 });
 
 test("language, keyboard, time zone", () => {

@@ -16,13 +16,13 @@ import { scene } from "../scene.ts";
 import { getNote, setNote } from "../store.ts";
 import { ask, el, show } from "../ui.ts";
 import { noRelayText, size } from "../words.ts";
-import { costOf, machineName, partsFor, withoutLine } from "./catalog.ts";
+import { costOf, machineName, memoryFor, partsFor, withoutLine } from "./catalog.ts";
 import { Estimate } from "./estimate.ts";
 import { guessKeyboard, fullTag, zones, type Keys } from "./locale.ts";
 import { imageHere } from "./load.ts";
 import { lineSpeed } from "./measure.ts";
 import { Progress } from "./progress.ts";
-import { memorySizes, parseRecipe, PLAIN, sameRecipe, type Recipe, type Settings } from "./recipe.ts";
+import { parseRecipe, PLAIN, sameRecipe, type Recipe, type Settings } from "./recipe.ts";
 import { asking, pause } from "./asking.ts";
 import { untilStop } from "./patient.ts";
 import { Runner, stopped, type View } from "./run.ts";
@@ -155,7 +155,7 @@ export class Setup {
 
 	/** The first writes: the record with the recipe, and the plan beside it. The page has the claim before that. */
 	async #make(release: Release, recipe: Recipe, quick: boolean, stop: AbortSignal): Promise<MachineRecord> {
-		const { app } = this, id = newId(), p = release.systems[recipe.system]!, { settings: s } = recipe, usual = memorySizes(p, recipe.features.includes("desktop"), null).usual;
+		const { app } = this, id = newId(), p = release.systems[recipe.system]!, { settings: s } = recipe, usual = memoryFor(p, recipe.features);
 		// The user has just decided to have a Linux here: the best moment to ask the browser to keep its files.
 		void persistDisks().catch(() => {});
 		const claim = await Claim.take(lockName(id), app.leave, app.lost);

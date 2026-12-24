@@ -5,7 +5,7 @@
 // Setup files from outside the browser go through setup-file.ts first.
 
 import type { Release, System } from "../release.ts";
-import { closure } from "./catalog.ts";
+import { closure, memoryFor } from "./catalog.ts";
 
 export interface Settings {
 	/** The name of the person, as typed. It can be empty. */
@@ -99,7 +99,7 @@ export function parseRecipe(from: unknown, usual: Settings = PLAIN): Recipe | nu
 }
 
 /** The most memory of the PC that Linux may take: half of it. The kernel has addresses for less than 4 GiB. */
-export function memorySizes(p: System, desktop: boolean, memoryGiB: number | null): { usual: number; all: number[] } {
-	const usual = Math.max(p.memoryMiB, desktop ? p.desktop?.memoryMiB ?? 0 : 0), most = Math.max(usual, Math.min(3584, (memoryGiB ?? 8) * 512));
+export function memorySizes(p: System, features: string[], memoryGiB: number | null): { usual: number; all: number[] } {
+	const usual = memoryFor(p, features), most = Math.max(usual, Math.min(3584, (memoryGiB ?? 8) * 512));
 	return { usual, all: [...new Set([usual, 512, 768, 1024, 1536, 2048, 3072])].filter((n) => n >= Math.min(usual, 512) && n <= most).sort((a, b) => a - b) };
 }

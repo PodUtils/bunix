@@ -7,7 +7,7 @@ import { logo, shots } from "../../../design/src/samples.ts";
 import type { Feature } from "../release.ts";
 import { MUCH } from "../checks.ts";
 import { size } from "../words.ts";
-import { addedBytes, closure, GROUPS } from "./catalog.ts";
+import { addedBytes, closure, GROUPS, without } from "./catalog.ts";
 import { h, select } from "./dom.ts";
 import { plain, type Page, type View } from "./frame.ts";
 import { KEYBOARDS, languageName, languages, zones, zoneWords } from "./locale.ts";
@@ -93,7 +93,7 @@ function system(w: Wizard): View {
 }
 
 function use(w: Wizard): View {
-	const t = text.use, p = w.system, gib = w.pc.memoryGiB, sizes = (d: boolean) => memory(w.recipe.settings.memoryMiB ?? memorySizes(p, d, gib).usual), desktop = p.features?.desktop;
+	const t = text.use, p = w.system, gib = w.pc.memoryGiB, sizes = (d: boolean) => memory(w.recipe.settings.memoryMiB ?? memorySizes(p, d ? [...w.recipe.features, "desktop"] : without(p.features ?? {}, w.recipe.features, "desktop"), gib).usual), desktop = p.features?.desktop;
 	const all: Card[] = [
 		{ id: "desktop", ...t.desktop, foot: t.more(size(addedBytes(w.release, w.recipe, "desktop", w.pc.here)), sizes(true)), picture: desktopPicture(), recommended: !!desktop?.recommended },
 		{ id: "terminal", ...t.terminal, foot: t.less(sizes(false)), picture: terminalPicture() },
@@ -162,7 +162,7 @@ function field(id: string, label: string, control: HTMLElement, help?: string): 
 }
 
 function pc(w: Wizard): View {
-	const t = text.pc, s = w.recipe.settings, sizes = memorySizes(w.system, w.desktop, w.pc.memoryGiB), z = zones();
+	const t = text.pc, s = w.recipe.settings, sizes = memorySizes(w.system, w.recipe.features, w.pc.memoryGiB), z = zones();
 	const typed = (id: "name" | "title", help: (v: string) => string) => {
 		const i = h("input", { type: "text", id: `pc-${id}`, value: s[id], maxlength: 64, autocomplete: "off", spellcheck: "false", "aria-invalid": !goodName(s[id]) && "true" });
 		i.oninput = () => {

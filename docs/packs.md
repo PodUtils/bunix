@@ -175,3 +175,20 @@ Read `omitted.jsonl` in each output directory for the exclusion reason
 and address of each omitted function. This test explicitly loads the
 pack at startup. The desktop interaction and on-demand load checks
 require their own workloads.
+
+## Check a late pack on the release kernel
+
+Set `SDK`, `KERNEL`, `IMAGE` and `IMAGE_JSON` to the matching release
+inputs. Use a fresh directory in `FIXTURES`. Set `LLVM` to its bin
+directory. The guest runs three times on one CPU and a disposable disk.
+Only the third run must retire translated instructions.
+
+```sh
+mkdir "$FIXTURES"
+python3 aot/test/abi_guests.py "$FIXTURES"
+version=$(UNKERNEL="$SDK" node aot/about.mjs --kernel "$KERNEL" --interface)
+for guest in guest foreign; do
+  python3 aot/aot.py --abi "$version" -j1 -o "$FIXTURES/$guest.pack" "$FIXTURES/$guest"
+done
+node aot/test/abi-boot.mjs "$SDK" "$KERNEL" "$IMAGE" "$IMAGE_JSON" "$FIXTURES"
+```

@@ -22,7 +22,6 @@ import { part, type Release, type System } from "./release.ts";
 
 export type { SessionOptions, SessionState, Step } from "./session-options.ts";
 
-
 /** Faults in a row, each soon after a start, before the user must decide. */
 const FAULTS = 3, SOON_MS = 60_000;
 /** These say nothing about the release that the machine tries. */
@@ -424,11 +423,12 @@ export class Session extends EventTarget {
 		return !!this.machine && !(this.#fresh && this.state === "starting") && this.system.abilities.includes("save") && this.machine.saveNow(ms);
 	}
 
-	/** Write the machine to a file, while it runs. False: the guest could not write its newest changes to its disk first. A user whose drive has a fault still needs the file. */
-	async saveTo(o: SaveOrder): Promise<boolean> {
-		const m = this.#live(), synced = await m.sync().catch((e) => (this.#emit("log", `sync: ${(e as Error).message}`), false));
-		await m.ask("save-to", o);
-		return synced;
+	/** Write the machine to a file, while it runs. False: the guest could not write its newest changes to its disk first. A drive with a fault needs the file most. */
+	saveTo(o: SaveOrder): Promise<boolean> {
+		return this.#saver.during(async () => {
+			const m = this.#live(), synced = await m.sync().catch((e) => (this.#emit("log", `sync: ${(e as Error).message}`), false));
+			return m.ask("save-to", o).then(() => synced);
+		});
 	}
 
 	// --- orders of the user --------------------------------------------------------------

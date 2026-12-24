@@ -34,7 +34,7 @@ async function end(x: Bench, t: Tab, [rest, way]: (typeof ENDS)[number], name: s
 	if (way === "kill") await x.b.gone();
 	await x.b.close();
 	await x.browser();
-	const next = await x.tab(), r = await next.waitRunning();
+	const next = await x.tab(), r = await next.mayStartAnew("each lost program is counted, and a loss without a question is the fault");
 	await next.waitText(PROMPT);
 	await next.type("echo it-$P-");
 	const there = new RegExp(`\\nit-${name}-\\n`).test(await next.waitText(/\nit-.*-\n/)), what = `${name}: ${way} ${rest} s after the prompt`;
@@ -60,7 +60,7 @@ await main({
 				await x.browser();
 				t = await x.tab();
 			}
-			x.eq((await t.waitRunning()).how, "booted", "a start from the disk");
+			x.eq((await t.mayStartAnew("the user turned it off")).how, "booted", "a start from the disk");
 			t = await end(x, t, e, `${i % 2 ? "same" : "new"}${i}`, lost);
 		}
 		x.eq(lost, [], "programs that were lost without a question");

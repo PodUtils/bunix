@@ -24,7 +24,7 @@
 # one that a person gets; it is only for a site with layers. `close` ends the
 # page soon after a start from the disk: the next visit has the program again.
 # `programs`, also only with layers: each program of setup, a start without the
-# layer of the web browser, the look of the desktop point by point, and that a
+# layer of the web browser, a saved copy of another site, a slow login, the look of the desktop point by point, and that a
 # way which is switched off is offered to nobody.
 # OWN_SLOT is a command in front of each step ("slot 1").
 # CHROME names the browser. Exit codes: 0 all steps are good, 1 one is not, 64
@@ -61,7 +61,7 @@ work() {
 		cp -r "$site" "$OUT" && node app/relay-file.ts "$OUT/relay.json" && SHOT=$out/look node app/test/desktop.ts desktop && PICTURES=$out/look node app/test/look.ts desktop ;;
 	programs)
 		[ "$layers" = yes ] || { echo "programs: inputs.lock.json names no layers"; return 0; }
-		cp -r "$site" "$OUT" && node app/relay-file.ts "$OUT/relay.json" && node app/test/own.ts offer && node app/test/setup.ts everything && node app/test/layers.ts real &&
+		cp -r "$site" "$OUT" && node app/relay-file.ts "$OUT/relay.json" && node app/test/own.ts offer && node app/test/setup.ts everything login-slow && node app/test/files.ts foreign && node app/test/layers.ts real &&
 			SHOT=$out/look node app/test/desktop.ts picture ;;
 	typing) cp -r "$site" "$OUT" && node app/relay-file.ts "$OUT/relay.json" && node app/test/typing.ts ;;
 	close) cp -r "$site" "$OUT" && node app/relay-file.ts "$OUT/relay.json" && node app/test/cold-close.ts start setup ;;

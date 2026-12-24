@@ -46,7 +46,8 @@ async function fixture(t) {
 		});
 		const received = [];
 		let host, seat;
-		async function connect() {
+		async function connect(instance = target.instance) {
+			const documentTarget = { ...target, instance };
 			const life = new PageLifetime();
 			const lifetime = await life.ready;
 			const control = new MessageChannel(), input = new MessageChannel();
@@ -59,7 +60,7 @@ async function fixture(t) {
 			};
 			host.onmessage = ({ data }) => {
 				if (data.t !== "hello") return;
-				host.postMessage({ t: "surface", info, instance: target.instance, module: location.href, lifetime, version: VERSION }, [input.port2]);
+				host.postMessage({ t: "surface", info, instance, module: location.href, lifetime, version: VERSION }, [input.port2]);
 				seat.postMessage({ t: "start", display: 1 });
 				const root = { x: 0, y: 0, width: 640, height: 480 };
 				seat.postMessage({ t: "pane", m: { t: "screen", screen: {
@@ -67,7 +68,7 @@ async function fixture(t) {
 				} } });
 				seat.postMessage({ t: "placed" });
 			};
-			view.connect(control.port2, "review", target);
+			view.connect(control.port2, "review", documentTarget);
 		}
 		window.trial = { view, received, attempts, connect,
 			pause() { host.postMessage({ t: "paused" }); seat.close(); },
@@ -139,4 +140,18 @@ test("a refused retry keeps the offer until the guest dialog closes", async t =>
 	assert.equal(await button.count(), 1);
 	await page.evaluate(() => trial.endDialog("first"));
 	await button.waitFor({ state: "detached" });
+});
+
+test("pending keys do not reach another document with the same X window ID", async t => {
+	const page = await fixture(t);
+	await page.locator(".screen").focus();
+	await page.evaluate(() => trial.pause());
+	await page.waitForFunction(() => !trial.view.connected);
+	await page.keyboard.press("b");
+	await page.evaluate(() => trial.connect("other-document"));
+	await page.waitForFunction(() => trial.view.ready);
+	await page.locator(".toast").getByText(/document changed/).waitFor();
+	await page.keyboard.press("c");
+	await page.waitForFunction(() => trial.received[1].includes(46));
+	assert.deepEqual(await page.evaluate(() => trial.received), [[], [46]]);
 });

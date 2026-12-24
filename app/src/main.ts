@@ -151,8 +151,8 @@ export class App {
 		const record = wanted ? named : list[0] ?? cut[0];
 		if (wanted && !record) return this.fail({ code: "machine-gone", detail: `no machine ${wanted.slice(0, 40)}` });
 		if (record && !another) return this.open(record);
-		const r = await release;
-		const free = await this.clean().then(() => freeSpace(), () => space);
+		// The look takes seconds on a slow drive, so only a clean-up that removed something is a reason for a second one.
+		const r = await release, gone = await this.clean().catch(() => null), free = gone?.length ? await freeSpace() : space;
 		if (!r) return this.fail({ code: navigator.onLine ? "content-missing" : "content-offline", detail: "no release" });
 		await this.setup.open(r, problems, free, another);
 	}
@@ -257,10 +257,10 @@ export class App {
 	async first(system?: string): Promise<void> {
 		this.steps.begin(words.first, "unknown");
 		try {
-			const release = this.newest ??= await this.content.release(this.site.release), id = newId();
+			const id = newId();
 			this.claim = await Claim.take(lockName(id), this.leave, this.lost);
 			this.#address();
-			this.record = await this.content.hold(() => this.machines.create({ id, release, system: system ?? release.system }));
+			this.record = await this.content.hold(async () => this.machines.create({ id, release: this.newest ??= await this.content.release(this.site.release), system: system ?? this.newest.system }));
 			await this.start(true);
 		} catch (e) {
 			this.fail(faultOf(e));

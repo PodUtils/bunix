@@ -7,6 +7,7 @@ import { SegDisk } from "../../../disk/src/disk.ts";
 import { ModelDir } from "../../../disk/test/model.ts";
 import { disksDiffer } from "../../src/guard.ts";
 import { Drive, flushError } from "../saves-disk.ts";
+import { FAILED, OLDER } from "../../src/protocol.ts";
 import { bootWorker, savedDisk } from "./hold-worker.mjs";
 
 for (const mode of ["main only", "extra before close", "extra after close"]) {
@@ -22,9 +23,10 @@ for (const mode of ["main only", "extra before close", "extra after close"]) {
 		}
 		try {
 			const answer = await w.closeAnswer();
-			if (mode === "main only") assert.equal(answer, 1);
-			if (answer === 2) return;
-			assert.equal(answer, 1);
+			// This kernel cannot make a new save, so the one that the guest came from is all there is.
+			if (mode === "main only") assert.equal(answer, OLDER);
+			if (answer === FAILED) return;
+			assert.equal(answer, OLDER);
 			const device = extra ?? main;
 			durable = Promise.resolve(device.write(0, [data])).then(() => device.flush()).then(() => { flushed = true; });
 			// A timer or input can ask to release the writes after the answer.
@@ -78,8 +80,8 @@ for (const mode of ["unflushed names", "unflushed head"]) {
 			},
 		});
 		const answer = await w.closeAnswer();
-		if (answer === 2) return;
-		assert.equal(answer, 1);
+		if (answer === FAILED) return;
+		assert.equal(answer, OLDER);
 		drive.restart(true, true);
 		const recovered = await w.reopen();
 		try {

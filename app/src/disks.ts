@@ -81,7 +81,7 @@ function meterOf(say: (done: number, all: number) => void): (done: number, all: 
  * The hooks of one machine. The golden machine that it copies is known to
  * this machine only. `onForce`: another tab has taken the machine by force.
  */
-export function machineHooks(onForce: () => void = () => {}): VmHooks & { call: NonNullable<WorkerHooks["call"]> } {
+export function machineHooks(onForce: () => void = () => {}): VmHooks & Pick<WorkerHooks, "looks" | "changes"> & { call: NonNullable<WorkerHooks["call"]> } {
 	/** The golden machine whose disk was just copied. Its memory comes next in the stream. */
 	let golden: GoldenReader | null = null;
 	let data: StoredDisk | null = null, storage: MachineStorage | null = null, activeOrder: StorageOrder | undefined;
@@ -154,6 +154,8 @@ export function machineHooks(onForce: () => void = () => {}): VmHooks & { call: 
 		openData: async (cfg) => (data = await openData(cfg)), source,
 		options: (cfg, restored, saved) => storage?.options(cfg.boot.cmdline ?? "", restored, saved) as Partial<CreateKernelOptions> ?? {},
 		started: (vm, restored) => storage?.started(vm, restored),
+		looks: ["storage-use"],
+		changes: ["storage-save-over"],
 		async call(vm, op, arg) {
 			if (op === "run") return runLines(vm, arg as RunOrder, (id, fd, line) => tell({ t: "line", id, fd, line }));
 			if (storage && op.startsWith("storage-")) return storage.call(op, arg);

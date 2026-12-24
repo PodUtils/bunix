@@ -162,7 +162,7 @@ try {
 	await t.p.waitForFunction("document.getElementById('d-save').open");
 	await t.p.click("#save-small");
 	await t.p.click("#save-ok");
-	await until(async () => (await text("notice-text")).includes(words.saved), "the separate export was verified", 120_000);
+	await until(async () => (await text("notice-text")).includes(words.saved), "the separate export was verified", 120_000).catch(async (e) => { throw new Error(`${(e as Error).message}: ${await page("JSON.stringify([document.body.dataset.view, document.getElementById(\x27notice-text\x27).textContent, [...document.querySelectorAll(\x27dialog[open]\x27)].map((d) => d.innerText), bunix.log.slice(-4)])")}`); });
 	assert.equal(await fileHash(live), before);
 	say(`separate export: ${statSync(join(drive, "separate.bunix")).size} bytes in ${Date.now() - t0} ms; native base unchanged`);
 	await b.close();

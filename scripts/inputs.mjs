@@ -196,6 +196,7 @@ async function put(from, origin = null) {
 	if (!names.length || names.some((n) => !NAME.test(n))) fail(`no files, or a bad name, in ${from}`);
 	const tmp = mkdtempSync(join(tmpdir(), "inputs-"));
 	process.on("exit", () => { spawnSync("chmod", ["-R", "u+w", tmp]); rmSync(tmp, { recursive: true, force: true }); });
+	mkdirSync(join(tmp, "x"));
 	for (const n of names) if (n.endsWith(".erofs")) run(process.env.FSCK_EROFS ?? "fsck.erofs", [`--extract=${join(tmp, "x", n)}`, join(from, n)], { stdio: ["ignore", "ignore", "inherit"] });
 	// An archive of a public commit has nothing new in it: name it in SCANNED after you read its hits.
 	const read = (process.env.SCANNED ?? "").split(" ");

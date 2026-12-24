@@ -13,9 +13,9 @@
 		},
 		"podos": {
 			"url": "https://github.com/PodUtils/podos",
-			"commit": "b9c8a38e1ee3e6fb9555597a67f1fd929da41568",
+			"commit": "013a5c61ffda5d4ba801a4e7088d1be8eb5a6b8c",
 			"use": "the kernel, the image, the tests of the system",
-			"branch": "bunix-kernel-build",
+			"branch": "bunix-kernel-packs",
 			"pull": "https://github.com/PodUtils/podos/pull/70"
 		},
 		"podcrates": {
@@ -59,53 +59,315 @@
 			"packs": [
 				"web-arm64-base-92aaa1fe04cc.wasm"
 			],
-			"packAbi": "f0026c4965ce17da"
+			"packAbi": "f0026c4965ce17da",
+			"layers": {
+				"debian": {
+					"code.erofs": "debian-code.erofs",
+					"code.json": "debian-code.json",
+					"code.select.erofs": "debian-code.select.erofs",
+					"desktop+code.json": "debian-desktop_code.json",
+					"desktop+code.select.erofs": "debian-desktop_code.select.erofs",
+					"desktop+firefox+code.json": "debian-desktop_firefox_code.json",
+					"desktop+firefox+code.select.erofs": "debian-desktop_firefox_code.select.erofs",
+					"desktop+firefox+graphics+media.json": "debian-desktop_firefox_graphics_media.json",
+					"desktop+firefox+graphics+media.select.erofs": "debian-desktop_firefox_graphics_media.select.erofs",
+					"desktop+firefox+office+graphics+media.json": "debian-desktop_firefox_office_graphics_media.json",
+					"desktop+firefox+office+graphics+media.select.erofs": "debian-desktop_firefox_office_graphics_media.select.erofs",
+					"desktop+firefox+office.json": "debian-desktop_firefox_office.json",
+					"desktop+firefox+office.select.erofs": "debian-desktop_firefox_office.select.erofs",
+					"desktop+firefox.json": "debian-desktop_firefox.json",
+					"desktop+firefox.select.erofs": "debian-desktop_firefox.select.erofs",
+					"desktop+graphics+media.json": "debian-desktop_graphics_media.json",
+					"desktop+graphics+media.select.erofs": "debian-desktop_graphics_media.select.erofs",
+					"desktop+office+graphics+media.json": "debian-desktop_office_graphics_media.json",
+					"desktop+office+graphics+media.select.erofs": "debian-desktop_office_graphics_media.select.erofs",
+					"desktop+office.json": "debian-desktop_office.json",
+					"desktop+office.select.erofs": "debian-desktop_office.select.erofs",
+					"desktop.erofs": "debian-desktop.erofs",
+					"desktop.json": "debian-desktop.json",
+					"desktop.select.erofs": "debian-desktop.select.erofs",
+					"firefox.erofs": "debian-firefox.erofs",
+					"graphics.erofs": "debian-graphics.erofs",
+					"media.erofs": "debian-media.erofs",
+					"office.erofs": "debian-office.erofs"
+				}
+			}
 		},
 		"files": {
 			"SOURCES.md": {
-				"sha256": "594d8bf4bc47d2716b730ab727e1f67b58e57f2152203d93a98fa69ae5868743",
-				"size": 1961,
-				"asset": "594d8bf4bc47-SOURCES.md"
+				"sha256": "faa85c6c547eb098bed8c82940cf92ff2487a0c2db4098c134688f6c13ff776a",
+				"size": 2515,
+				"asset": "faa85c6c547e-SOURCES.md"
 			},
 			"config-smp": {
-				"sha256": "ee8218e2fd0235505253cc7b9a18b6ef52184486f0666113aa707ae019cb2da3",
-				"size": 65492,
-				"asset": "ee8218e2fd02-config-smp"
+				"sha256": "f9841f47dfbc8b3724579611265775529635776a5d48724afb602d9a0cff7536",
+				"size": 65411,
+				"asset": "f9841f47dfbc-config-smp"
 			},
 			"config-up": {
-				"sha256": "9f77f6ed984d5bc468ec708d9a7423f47c757cbd0aee5c157056f24ae678e6e5",
-				"size": 64717,
-				"asset": "9f77f6ed984d-config-up"
+				"sha256": "d6d3f783c9517951ce8b603e71a17c279879230fdf11d41171c4f1a22cc08776",
+				"size": 64636,
+				"asset": "d6d3f783c951-config-up"
+			},
+			"debian-code.erofs": {
+				"sha256": "810792af4c2a5bd44c03cc6dfbfd091a9772b6dd78bb66a922f35892dd2f3cbc",
+				"size": 96935936,
+				"asset": "810792af4c2a-debian-code.erofs",
+				"origin": {
+					"repo": "PodUtils/bunix",
+					"run": 51584716419,
+					"artifact": "features-debian-arm64"
+				}
+			},
+			"debian-code.json": {
+				"sha256": "528aa52d2e0bc525ac2a4e232c11216e04ba23e3772fbf87d3f4c3ddb22c2681",
+				"size": 439,
+				"asset": "528aa52d2e0b-debian-code.json"
+			},
+			"debian-code.select.erofs": {
+				"sha256": "9a14b4001996027dcdda5611d55a091baf8e9ec47bddeca08d333f6c5899debd",
+				"size": 286720,
+				"asset": "9a14b4001996-debian-code.select.erofs",
+				"origin": {
+					"repo": "PodUtils/bunix",
+					"run": 51584716419,
+					"artifact": "features-debian-arm64"
+				}
+			},
+			"debian-desktop.erofs": {
+				"sha256": "dc0e478343e3ffc6f3b946961f8e0a66b96d41828f63b6f5a44904c6dcdfb856",
+				"size": 170594304,
+				"asset": "dc0e478343e3-debian-desktop.erofs",
+				"origin": {
+					"repo": "PodUtils/bunix",
+					"run": 51584716419,
+					"artifact": "features-debian-arm64"
+				}
+			},
+			"debian-desktop.json": {
+				"sha256": "a64bd075fd1e2859f4f477f2365acee5b7f3e8bdfd25b19e892d861ed66e0b27",
+				"size": 450,
+				"asset": "a64bd075fd1e-debian-desktop.json"
+			},
+			"debian-desktop.select.erofs": {
+				"sha256": "70ce7b6255439b39966f422b9f500e084c843db2fec12c4b9de4cb61e5286d07",
+				"size": 2625536,
+				"asset": "70ce7b625543-debian-desktop.select.erofs",
+				"origin": {
+					"repo": "PodUtils/bunix",
+					"run": 51584716419,
+					"artifact": "features-debian-arm64"
+				}
+			},
+			"debian-desktop_code.json": {
+				"sha256": "c01114e32cebce6299faf0255c202dc4c4cba6be1b9a22a769447fd4bbc8cc8b",
+				"size": 594,
+				"asset": "c01114e32ceb-debian-desktop_code.json"
+			},
+			"debian-desktop_code.select.erofs": {
+				"sha256": "3e064e3452bc5b70b23603b1117134a63e4875abb41af686a3986a8d542d3519",
+				"size": 2637824,
+				"asset": "3e064e3452bc-debian-desktop_code.select.erofs",
+				"origin": {
+					"repo": "PodUtils/bunix",
+					"run": 51584716419,
+					"artifact": "features-debian-arm64"
+				}
+			},
+			"debian-desktop_firefox.json": {
+				"sha256": "663d5acb922bff400e51fe65f71994808e310a3a3ec0eac868b9b39f65274289",
+				"size": 603,
+				"asset": "663d5acb922b-debian-desktop_firefox.json"
+			},
+			"debian-desktop_firefox.select.erofs": {
+				"sha256": "3b9033066df0917c57e94acfe925abcfd43b95727462a4aeeea147d90369dfd5",
+				"size": 2633728,
+				"asset": "3b9033066df0-debian-desktop_firefox.select.erofs",
+				"origin": {
+					"repo": "PodUtils/bunix",
+					"run": 51584716419,
+					"artifact": "features-debian-arm64"
+				}
+			},
+			"debian-desktop_firefox_code.json": {
+				"sha256": "77d7875ad2ff603fdffb379ab8362e7b7fb869d18518ecdf011351bfae2a3a13",
+				"size": 747,
+				"asset": "77d7875ad2ff-debian-desktop_firefox_code.json"
+			},
+			"debian-desktop_firefox_code.select.erofs": {
+				"sha256": "c0ab57b761f44d59f48c1fbd8bb67aa7c34437319286b0e9880eceba22bd1aed",
+				"size": 2646016,
+				"asset": "c0ab57b761f4-debian-desktop_firefox_code.select.erofs",
+				"origin": {
+					"repo": "PodUtils/bunix",
+					"run": 51584716419,
+					"artifact": "features-debian-arm64"
+				}
+			},
+			"debian-desktop_firefox_graphics_media.json": {
+				"sha256": "6b8d8c1cd557085bc8949e6f8efde3429a1273e09452b9cc1e8a10ca718a3561",
+				"size": 907,
+				"asset": "6b8d8c1cd557-debian-desktop_firefox_graphics_media.json"
+			},
+			"debian-desktop_firefox_graphics_media.select.erofs": {
+				"sha256": "33d5aceaa4b7a1ada436c26c906d0767a5be01e10603374fa80ef3ed0c32b69c",
+				"size": 2678784,
+				"asset": "33d5aceaa4b7-debian-desktop_firefox_graphics_media.select.erofs",
+				"origin": {
+					"repo": "PodUtils/bunix",
+					"run": 51584716419,
+					"artifact": "features-debian-arm64"
+				}
+			},
+			"debian-desktop_firefox_office.json": {
+				"sha256": "18283b84f5b9625c72605514e260f8f337d7d121d9e9ae960cc090bdbe554f5c",
+				"size": 754,
+				"asset": "18283b84f5b9-debian-desktop_firefox_office.json"
+			},
+			"debian-desktop_firefox_office.select.erofs": {
+				"sha256": "784bf5013f2aedb6411d481fd49dd360f0682d99db61bcfc744265233a8ec188",
+				"size": 2772992,
+				"asset": "784bf5013f2a-debian-desktop_firefox_office.select.erofs",
+				"origin": {
+					"repo": "PodUtils/bunix",
+					"run": 51584716419,
+					"artifact": "features-debian-arm64"
+				}
+			},
+			"debian-desktop_firefox_office_graphics_media.json": {
+				"sha256": "093ea7b5b01e76fa6c7aeda6c4371a1d4ca8378b21e368f6f52f84990d86c3a2",
+				"size": 1058,
+				"asset": "093ea7b5b01e-debian-desktop_firefox_office_graphics_media.json"
+			},
+			"debian-desktop_firefox_office_graphics_media.select.erofs": {
+				"sha256": "b3d75ef7b3281b59958fd82c07ab0ec41d21041138514e27e27425b92dc17a51",
+				"size": 2809856,
+				"asset": "b3d75ef7b328-debian-desktop_firefox_office_graphics_media.select.erofs",
+				"origin": {
+					"repo": "PodUtils/bunix",
+					"run": 51584716419,
+					"artifact": "features-debian-arm64"
+				}
+			},
+			"debian-desktop_graphics_media.json": {
+				"sha256": "32a0f5f63318808fc8b45024cd26708cd515b6b1ae763ba47c093cf056701ed2",
+				"size": 754,
+				"asset": "32a0f5f63318-debian-desktop_graphics_media.json"
+			},
+			"debian-desktop_graphics_media.select.erofs": {
+				"sha256": "20879ab744a19e075ded26cc582d1b97af550cab884a8a4858ee667a9012fd19",
+				"size": 2674688,
+				"asset": "20879ab744a1-debian-desktop_graphics_media.select.erofs",
+				"origin": {
+					"repo": "PodUtils/bunix",
+					"run": 51584716419,
+					"artifact": "features-debian-arm64"
+				}
+			},
+			"debian-desktop_office.json": {
+				"sha256": "96666dff09418f9b58dc14734782c7bc1f07b6e1bed184053fef6715beec70ea",
+				"size": 601,
+				"asset": "96666dff0941-debian-desktop_office.json"
+			},
+			"debian-desktop_office.select.erofs": {
+				"sha256": "ab8013ae3300b3e22f99c907f4049ba8820362c31e1bb182b33727f93c95aafb",
+				"size": 2768896,
+				"asset": "ab8013ae3300-debian-desktop_office.select.erofs",
+				"origin": {
+					"repo": "PodUtils/bunix",
+					"run": 51584716419,
+					"artifact": "features-debian-arm64"
+				}
+			},
+			"debian-desktop_office_graphics_media.json": {
+				"sha256": "b5128655922de8297136218320c2c8bcdff44ff1cd093d7f5a300c1e134e4248",
+				"size": 905,
+				"asset": "b5128655922d-debian-desktop_office_graphics_media.json"
+			},
+			"debian-desktop_office_graphics_media.select.erofs": {
+				"sha256": "4b829d49ab8f57e6a745419bfa7392d2c308553b65c41bad83aa7f3169443f19",
+				"size": 2809856,
+				"asset": "4b829d49ab8f-debian-desktop_office_graphics_media.select.erofs",
+				"origin": {
+					"repo": "PodUtils/bunix",
+					"run": 51584716419,
+					"artifact": "features-debian-arm64"
+				}
+			},
+			"debian-firefox.erofs": {
+				"sha256": "9875cb178568f8caae07c13d23222998df5e4c5dfa66322a32c2e00b7333d3bc",
+				"size": 98844672,
+				"asset": "9875cb178568-debian-firefox.erofs",
+				"origin": {
+					"repo": "PodUtils/bunix",
+					"run": 51584716419,
+					"artifact": "features-debian-arm64"
+				}
+			},
+			"debian-graphics.erofs": {
+				"sha256": "0f7ce50e823b0f0d79a6d32a33db7241eee8ffaf78289b4a09509884d78255cf",
+				"size": 74862592,
+				"asset": "0f7ce50e823b-debian-graphics.erofs",
+				"origin": {
+					"repo": "PodUtils/bunix",
+					"run": 51584716419,
+					"artifact": "features-debian-arm64"
+				}
+			},
+			"debian-media.erofs": {
+				"sha256": "aa9fa115d2f12d713fb82d5cfb5bae08a5e4ce3d3490119db6581c287a8bad1b",
+				"size": 127492096,
+				"asset": "aa9fa115d2f1-debian-media.erofs",
+				"origin": {
+					"repo": "PodUtils/bunix",
+					"run": 51584716419,
+					"artifact": "features-debian-arm64"
+				}
+			},
+			"debian-office.erofs": {
+				"sha256": "edac1dfafd6a8f9eb3142dba39882d0fa2e62c45ff7c0576c1d7939257ab9285",
+				"size": 148275200,
+				"asset": "edac1dfafd6a-debian-office.erofs",
+				"origin": {
+					"repo": "PodUtils/bunix",
+					"run": 51584716419,
+					"artifact": "features-debian-arm64"
+				}
 			},
 			"source-aot-eb554e2.tar.gz": {
 				"sha256": "e7af7ca6b41f8be898f5394ce670f0864ec323b1f4038167bd3b2bcdbcfc5314",
 				"size": 124929,
 				"asset": "e7af7ca6b41f-source-aot-eb554e2.tar.gz"
 			},
-			"source-podos-b9c8a38.tar.gz": {
-				"sha256": "fbc73dc2200379d689f5bd6867a2f9acdf06b17beca748a54e0bff11b01e8205",
-				"size": 1050493,
-				"asset": "fbc73dc22003-source-podos-b9c8a38.tar.gz"
+			"source-podos-013a5c6.tar.gz": {
+				"sha256": "8aed7661a74c790e1dea0a107b53d66fdf5a8e12f8c21727c59ec6ce783fa37c",
+				"size": 1087302,
+				"asset": "8aed7661a74c-source-podos-013a5c6.tar.gz"
 			},
 			"unkernel-artifact.json": {
-				"sha256": "e921ef4fbf7273944e849a1abd1edbb110badeda00a9c6d124069a03615b9e69",
+				"sha256": "134b5ce34fcfde10fd9b38a9051391d8016692698075e608ac9c1ce1828576dd",
 				"size": 2242,
-				"asset": "e921ef4fbf72-unkernel-artifact.json"
+				"asset": "134b5ce34fcf-unkernel-artifact.json"
 			},
 			"unkernel.wasm": {
-				"sha256": "e0690b94b83dfd684c6237c1a3f0926f829192bebbac755d3c97451e0b2af2ee",
-				"size": 16751045,
-				"asset": "e0690b94b83d-unkernel.wasm",
+				"sha256": "caf6aaa7551c50630d39a15ff43f2c5d0326a7fc7fcbbf3db28400c92147d053",
+				"size": 16707725,
+				"asset": "caf6aaa7551c-unkernel.wasm",
 				"origin": {
 					"repo": "PodUtils/podos",
-					"run": 51441383375,
+					"run": 51533567940,
 					"artifact": "unkernel"
 				}
 			},
 			"unkernel64.wasm": {
-				"sha256": "0a369f9cffc5a0aba3970f2bc00a69ca1733b2edcf74a47aa784fc41df21b253",
-				"size": 20232946,
-				"asset": "0a369f9cffc5-unkernel64.wasm"
+				"sha256": "a9fbdf096c8a5a0fe2dd0683a36566e3fec4db29903584351371a2f646d24071",
+				"size": 20174180,
+				"asset": "a9fbdf096c8a-unkernel64.wasm",
+				"origin": {
+					"repo": "PodUtils/podos",
+					"run": 51533567940,
+					"artifact": "unkernel"
+				}
 			},
 			"web-arm64-base-92aaa1fe04cc.boot.json": {
 				"sha256": "a9217b7833a5d3f283ac49b926d47aa9a9bf2dc4f0c27625fd07e17c9d4586ac",
@@ -143,19 +405,19 @@
 				"asset": "fa71da0778fb-web-arm64-base.sources.tsv"
 			},
 			"web-arm64.kwroot.erofs": {
-				"sha256": "cfd0145720f069c25448443f391533279b2783a9f7cd8959b336ff0795a86525",
-				"size": 163885056,
-				"asset": "cfd0145720f0-web-arm64.kwroot.erofs",
+				"sha256": "8802abaf6290bfead2d5d497293b08c939e00a35741b7eec36be1dfb7186a419",
+				"size": 163799040,
+				"asset": "8802abaf6290-web-arm64.kwroot.erofs",
 				"origin": {
 					"repo": "PodUtils/podos",
-					"run": 51491070009,
+					"run": 51578587615,
 					"artifact": "kwroot-web-arm64"
 				}
 			},
 			"web-arm64.kwroot.json": {
-				"sha256": "801d03d8e30f4a0e8cbb597c2a894c310a43fddb0e1752a241c59038fa357ed1",
-				"size": 1172,
-				"asset": "801d03d8e30f-web-arm64.kwroot.json"
+				"sha256": "5dbe5f37c287aa6aaccb319134993c665a950d56ca706a6db47659c1c1d48aa9",
+				"size": 1201,
+				"asset": "5dbe5f37c287-web-arm64.kwroot.json"
 			},
 			"web-arm64.packages.txt": {
 				"sha256": "1a96ab2b2868cbb1bb1542edba1cf16a67784e7ec0b69dc9541c08c1fceca518",

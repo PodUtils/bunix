@@ -26,7 +26,8 @@ import sys
 # The owner, and GitHub as the committer of an edit on its site.
 IDENTITIES = {"ajamx101@gmail.com", "noreply@github.com"}
 KINDS = {
-    "tailnet-address": r"\b100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}\b",
+    # Not the address where a cloud asks for the data of its machines: LibreOffice names it, to refuse it.
+    "tailnet-address": r"\b(?!100\.100\.100\.200\b)100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}\b",
     "private-address": r"\b(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})\b",
     "tailnet-name": r"\b[a-z0-9-]+\.ts\.net\b",
     "windows-user-path": r"(?i)\b[a-z]:[\\/]+users[\\/]+\w",
@@ -134,7 +135,7 @@ def self_test():
         "windows-user-path": "C:\\Us" + "ers\\me\\x", "home-path": "cd /home" + "/someone/x", "e-mail": "a.b@mail" + ".test.dev",
         "private-key": "-----BEGIN OPENSSH PRIV" + "ATE KEY-----", "token": "gh" + "p_" + "a1" * 18, "public-ssh-key": "ssh-ed25519 " + "AAAA" + "C3" * 20,
     }
-    good = ["/home/user/file", "10.0.2.15", "100.10.1.1", "user@1000.service", "a@example.invalid", "x@y.example.com", "the 100.63.1.1", "/home and /homes/x", "@xterm/addon-fit"]
+    good = ["/home/user/file", "10.0.2.15", "100.10.1.1", "100.100." + "100.200", "user@1000.service", "a@example.invalid", "x@y.example.com", "the 100.63.1.1", "/home and /homes/x", "@xterm/addon-fit"]
     faults = [f"not found: {k}" for k, t in bad.items() if k not in hits(t)] + [f"found in: {t}" for t in good if list(hits(t))]
     for f in faults:
         print(f"private-names: self-test: {f}", file=sys.stderr)

@@ -25,6 +25,41 @@ globalThis.Worker = class extends NativeWorker {
 	}
 };`;
 
+const counter = async (x: import("../case.ts").Bench, full: boolean) => {
+	const t = await x.first(init);
+	await t.waitRunning();
+	await t.waitText(PROMPT);
+	await t.must(`systemd-run -q --unit=hold-counter /bin/sh -c 'n=0; while :; do n=$((n+1)); echo "$n" >/run/hold-count; echo "hold-job count $n" >/dev/hvc0; sleep .2; done'`);
+	await t.waitFor("workLines.length >= 3");
+	await t.p.evaluate("bunix.session.sleep()");
+	await t.p.reload();
+	x.eq((await t.waitRunning()).how, "resumed", "the counter resumed");
+	await t.waitFor("workLines.length >= 8");
+	const result = await t.p.evaluate((full: boolean) => {
+		const page = globalThis as unknown as {
+			workLines: { n: number }[];
+			bunix: { session: { machine: { use(): void; saveNow(ms: number): boolean } } };
+		};
+		const m = page.bunix.session.machine;
+		if (full) m.use();
+		const last = page.workLines.at(-1)!.n, begin = performance.now();
+		return { last, saved: m.saveNow(2000), ms: Math.round(performance.now() - begin) };
+	}, full);
+	x.ok(result.saved, "the trial needs a confirmed close");
+	x.b.kill("browser");
+	await x.b.gone();
+	await x.b.close();
+	await x.browser();
+	const again = await x.tab(init);
+	x.eq((await again.waitRunning()).how, "resumed", "return after the confirmed close");
+	await again.waitFor("workLines.length > 0");
+	const next = await again.p.evaluate<number, undefined>("workLines[0].n");
+	const ram = Number(await again.must("cat /run/hold-count"));
+	x.note(`last visible count ${result.last}, close ${result.ms} ms, first new count ${next}, guest RAM ${ram}`);
+	x.ok(next > result.last, "the returned process repeated output it had already delivered");
+	x.ok(ram >= result.last, "the counter in guest RAM went backward");
+};
+
 await main({
 	transactions: { async run(x) {
 		const t = await x.first(init);
@@ -57,31 +92,54 @@ echo "hold-job done ${n}" >/dev/hvc0`;
 		}
 	} },
 
-	progress: { async run(x) {
-		const t = await x.first(init);
+	progress: { run: x => counter(x, false) },
+	full: { run: x => counter(x, true) },
+
+	sqlite: { async run(x) {
+		let t = await x.first(init);
 		await t.waitRunning();
 		await t.waitText(PROMPT);
-		await t.must(`systemd-run -q --unit=hold-counter /bin/sh -c 'n=0; while :; do n=$((n+1)); echo "hold-job count $n" >/dev/hvc0; sleep .2; done'`);
-		await t.waitFor("workLines.length >= 3");
-		await t.p.evaluate("bunix.session.sleep()");
-		await t.p.reload();
-		x.eq((await t.waitRunning()).how, "resumed", "the counter resumed");
-		await t.waitFor("workLines.length >= 6");
-		const result = await t.p.evaluate<{ last: number; saved: boolean; ms: number }, undefined>(`(() => {
-			const last = workLines.at(-1).n, begin = performance.now();
-			const saved = bunix.session.machine.saveNow(2000);
-			return { last, saved, ms: Math.round(performance.now() - begin) };
-		})()`);
-		x.ok(result.saved, "the trial needs a confirmed close");
+		const db = "/home/user/hold.sqlite";
+		await t.must(`cat >/run/hold-sql.py <<'PY'
+import sqlite3, sys, time
+n = int(sys.argv[1])
+db = sqlite3.connect("${db}")
+db.execute("PRAGMA synchronous=FULL")
+db.execute("CREATE TABLE IF NOT EXISTS result(n INTEGER PRIMARY KEY)")
+db.commit()
+with open("/dev/hvc0", "w", buffering=1) as out:
+    print("hold-job armed", n, file=out)
+    time.sleep(2.5)
+    print("hold-job begin", n, file=out)
+    db.execute("INSERT INTO result VALUES (?)", (n,))
+    db.commit()
+    print("hold-job done", n, file=out)
+PY`);
+		for (const [i, release] of [false, true, true, false].entries()) {
+			const n = i + 1;
+			await t.must(`systemd-run -q --unit=hold-sql-${n} /usr/bin/python3 /run/hold-sql.py ${n}`);
+			await t.waitFor(`workLines.some(x => x.what === "armed" && x.n === ${n})`);
+			await t.p.evaluate("bunix.session.sleep()");
+			x.eq(await t.p.evaluate(`workLines.some(x => x.what === "begin" && x.n === ${n})`), false, "SQL starts after the save");
+			await t.p.reload();
+			x.eq((await t.waitRunning()).how, "resumed", "return to the open connection");
+			if (release) await t.p.evaluate("bunix.session.machine.use()");
+			await t.waitFor(`workLines.some(x => x.what === "done" && x.n === ${n})`, 30000);
+			const ms = await t.p.evaluate(`workLines.find(x => x.what === "done" && x.n === ${n}).ms - workLines.find(x => x.what === "begin" && x.n === ${n}).ms`) as number;
+			x.note(`SQLite FULL commit, ${release ? "immediate use" : "natural release"}, trial ${n}: ${Math.round(ms)} ms`);
+		}
 		x.b.kill("browser");
 		await x.b.gone();
 		await x.b.close();
 		await x.browser();
-		const again = await x.tab(init);
-		x.eq((await again.waitRunning()).how, "resumed", "return after the confirmed close");
-		await again.waitFor("workLines.length > 0");
-		const next = await again.p.evaluate<number, undefined>("workLines[0].n");
-		x.note(`last visible count ${result.last}, close ${result.ms} ms, first new count ${next}`);
-		x.ok(next > result.last, "the returned process repeated output it had already delivered");
+		t = await x.tab(init);
+		await t.waitRunning();
+		const check = await t.must(`python3 - <<'PY'
+import sqlite3
+db = sqlite3.connect("${db}")
+print(db.execute("PRAGMA integrity_check").fetchone()[0])
+print(*[row[0] for row in db.execute("SELECT n FROM result ORDER BY n")])
+PY`);
+		x.eq(check, "ok\\n1 2 3 4".replace("\\n", "\n"), "acknowledged SQLite rows after the kill");
 	} },
 });

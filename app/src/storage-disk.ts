@@ -14,7 +14,7 @@ import { storageRoot } from "../../mem/src/files.ts";
 import type { HostDisk, Vm } from "../../mem/src/vm.ts";
 import { BUCKET } from "./content.ts";
 import { CopyKeeper } from "./copy-keeper.ts";
-import { GuestSpace } from "./guest-space.ts";
+import { GuestSpace, NO_LIMIT } from "./guest-space.ts";
 import { openFileLayer, writeOver } from "./in-place.ts";
 import { PcFolder, type FolderState } from "./pc-fs.ts";
 import { FolderSync } from "./share/folder-sync.ts";
@@ -27,6 +27,8 @@ const BUSY_MS = 15 * 60_000;
 
 interface Saved {
 	folders: Record<string, FolderState>;
+	/** What Linux was told about its room (guest-space.ts). */
+	told: number | null;
 }
 
 type Mount = { o: FolderOrder; fs: PcFolder };
@@ -73,6 +75,8 @@ export class MachineStorage {
 	#copyEnds = new AbortController();
 	#previousCopy: Promise<void> = Promise.resolve();
 	#timer: ReturnType<typeof setInterval> | null = null;
+	/** The number that the Linux of this start has already. */
+	#told: number | null = null;
 	#parking = false;
 
 	constructor(machine: string, o: StorageOrder, say: (n: StorageNote) => void) {
@@ -152,6 +156,7 @@ export class MachineStorage {
 
 	options(cmdline: string, restored: boolean, saved?: unknown): { cmdline: string; mounts?: Record<string, { fs: PcFolder; readOnly: boolean; inodes: "path"; requestTimeout: number }> } {
 		const room = this.#room(), known = (saved as Saved | undefined)?.folders ?? {};
+		this.#told = restored ? (saved as Saved | undefined)?.told ?? null : Math.min(NO_LIMIT, room);
 		if (restored) for (const [id, f] of this.#folders) if (known[id]) f.fs.restore(known[id]);
 		return {
 			cmdline: room === Infinity ? cmdline : `${cmdline} bunix.free=${room}`,
@@ -162,7 +167,7 @@ export class MachineStorage {
 	started(vm: Vm, restored: boolean): void {
 		this.#vm = vm;
 		vm.onParked = () => this.parked();
-		this.#space.again();
+		this.#space.again(this.#told);
 		for (const f of this.#folders.values()) f.fs.started();
 		this.#timer = setInterval(() => {
 			if (this.#parking || vm.frozen) return;
@@ -181,7 +186,7 @@ export class MachineStorage {
 		this.#parking = true;
 		try {
 			await Promise.all([this.#sync.copy(this.#copy?.ended ?? this.#previousCopy), ...all.map(([, f]) => this.#flush(f, true))]);
-			return { folders: Object.fromEntries(all.map(([id, f]) => [id, f.fs.state()])) };
+			return { folders: Object.fromEntries(all.map(([id, f]) => [id, f.fs.state()])), told: this.#space.told };
 		} finally {
 			this.#parking = false;
 		}

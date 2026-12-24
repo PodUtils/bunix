@@ -13,7 +13,7 @@ import { h, select } from "./dom.ts";
 import { plain, type Page, type View } from "./frame.ts";
 import { KEYBOARDS, languageName, languages, zones, zoneWords } from "./locale.ts";
 import { desktopPicture, terminalPicture } from "./pictures.ts";
-import { goodName, hostName, memorySizes } from "./recipe.ts";
+import { goodName, hostName, memorySizes, recommended } from "./recipe.ts";
 import { featureWords, list, recipeWords, systemWords, text, time, type CardWords } from "./words.ts";
 import type { Wizard } from "./wizard.ts";
 
@@ -94,10 +94,11 @@ function system(w: Wizard): View {
 }
 
 function use(w: Wizard): View {
-	const t = text.use, p = w.system, gib = w.pc.memoryGiB, sizes = (d: boolean) => memory(w.recipe.settings.memoryMiB ?? memorySizes(p, d ? [...w.recipe.features, "desktop"] : choose(p.features ?? {}, w.recipe.features, "desktop", false), gib).usual), desktop = p.features?.desktop;
+	const t = text.use, p = w.system, gib = w.pc.memoryGiB, sizes = (d: boolean) => memory(w.recipe.settings.memoryMiB ?? memorySizes(p, d ? [...w.recipe.features, "desktop"] : choose(p.features ?? {}, w.recipe.features, "desktop", false), gib).usual);
+	const suggestDesktop = recommended({ ...w.release, system: w.recipe.system }, w.pc.settings, gib).features.includes("desktop");
 	const all: Card[] = [
-		{ id: "desktop", ...t.desktop, foot: t.more(size(addedBytes(w.release, w.recipe, "desktop", w.pc.here)), sizes(true)), picture: desktopPicture(), recommended: !!desktop?.recommended },
-		{ id: "terminal", ...t.terminal, foot: t.less(sizes(false)), picture: terminalPicture() },
+		{ id: "desktop", ...t.desktop, foot: t.more(size(addedBytes(w.release, w.recipe, "desktop", w.pc.here)), sizes(true)), picture: desktopPicture(), recommended: suggestDesktop },
+		{ id: "terminal", ...t.terminal, foot: t.less(sizes(false)), picture: terminalPicture(), recommended: !suggestDesktop },
 	];
 	return { title: t.title, lead: t.lead, body: [cards("use", t.title, all, w.desktop ? "desktop" : "terminal", (id) => w.feature("desktop", id === "desktop"))], main: next(w), side: back(w) };
 }

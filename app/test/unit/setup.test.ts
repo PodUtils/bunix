@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Feature, Release, System } from "../../src/release.ts";
 import { early, addedBytes, costOf, machineName, partsFor, seconds, withoutLine } from "../../src/setup/catalog.ts";
-import { closure, without } from "../../src/setup/choices.ts";
+import { choose, closure, without } from "../../src/setup/choices.ts";
 import { fullTag, guessKeyboard, linuxLocale, zoneName } from "../../src/setup/locale.ts";
 import { fit, goodName, hostName, memorySizes, parseRecipe, PLAIN, recommended, type Settings } from "../../src/setup/recipe.ts";
 import { list, recipeWords, time } from "../../src/setup/words.ts";
@@ -52,7 +52,10 @@ test("the name of a machine says what it is", () => {
 test("the recommended recipe", () => {
 	assert.deepEqual(recommended(release, usual, 8).features, ["desktop", "browser"]);
 	assert.deepEqual(recommended(release, usual, null).features, ["desktop", "browser"]);
-	assert.deepEqual(recommended(release, usual, 2).features, [], "a small PC gets no desktop");
+	for (const gib of [2, 4]) {
+		assert.deepEqual(recommended(release, usual, gib).features, [], "a small PC gets the terminal");
+		assert.deepEqual(choose(all, [], "desktop", true), ["desktop"], "the desktop is still available");
+	}
 	assert.deepEqual(recommended({ ...release, system: "bare" }, usual, 8).features, []);
 });
 

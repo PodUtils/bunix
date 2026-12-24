@@ -43,16 +43,32 @@ class Shown {
 		host.box.replaceChildren(box);
 		this.view = new DesktopView(screen, { frame: box });
 		this.panel = new Panel(box, this.view);
-		this.view.onUse = () => host.session.touched();
+		let inputWaiting = false;
+		const wake = () => {
+			if (host.session.state === "asleep" || host.session.state === "saving") void host.session.wake();
+			else if (m.state === "parked") void m.resume().catch((e) => this.#failed(e));
+		};
+		this.view.onUse = () => {
+			host.session.touched();
+			if (!inputWaiting && m.state !== "running") {
+				inputWaiting = true;
+				wake();
+			}
+		};
 		this.view.addEventListener("refused", () => this.panel.problem(words.otherVersion), { signal });
 		this.view.addEventListener("screen", (e) => this.#screen(!!(e as CustomEvent).detail), { signal });
 		// A new worker of the kernel: after a give-back of memory, or after sleep.
 		m.addEventListener("state", (e) => {
 			// Before the desktop is up, run() joins and tells its faults.
-			if ((e as CustomEvent<string>).detail === "running") return void this.#join().catch((e) => this.#up && this.#failed(e));
+			if ((e as CustomEvent<string>).detail === "running") {
+				inputWaiting = false;
+				return void this.#join().catch((e) => this.#up && this.#failed(e));
+			}
 			this.#joined = null;
 			this.#worker++;
 			this.view.pause();
+			// The first key can arrive while the worker is still making its park snapshot.
+			if (inputWaiting && m.state === "parked") wake();
 		}, { signal });
 		void guessLayout().then((l) => !signal.aborted && this.panel.layout(l));
 	}
@@ -91,6 +107,11 @@ class Shown {
 		const m = this.#m, signal = this.#off.signal;
 		return new Promise((done, no) => {
 			const off = new AbortController(), look = () => {
+				if (m.state === "parked" && !signal.aborted) {
+					off.abort();
+					void m.resume().then(done, no);
+					return;
+				}
 				if (m.state !== "running" && m.state !== "off" && !signal.aborted) return;
 				off.abort();
 				if (signal.aborted) no(signal.reason as Error);

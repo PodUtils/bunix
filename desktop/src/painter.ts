@@ -130,3 +130,20 @@ export function makePainter(want: "auto" | "webgl2" | "2d", lost: () => void): P
 	}
 	return new PlainPainter(want === "2d" ? canvas : document.createElement("canvas"));
 }
+
+/** Fewer drawing calls: parts that touch become one, when that adds little. */
+export function merge(rects: Rect[]): Rect[] {
+	const out: Rect[] = [];
+	for (const r of rects) {
+		const l = out.at(-1);
+		if (l) {
+			const x = Math.min(l.x, r.x), y = Math.min(l.y, r.y), w = Math.max(l.x + l.width, r.x + r.width) - x, h = Math.max(l.y + l.height, r.y + r.height) - y;
+			if (w * h <= 1.3 * (l.width * l.height + r.width * r.height)) {
+				out[out.length - 1] = { x, y, width: w, height: h };
+				continue;
+			}
+		}
+		out.push(r);
+	}
+	return out;
+}

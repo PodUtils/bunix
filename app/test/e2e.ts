@@ -326,12 +326,18 @@ await main({
 		// The next address answers slowly, and until then the page is still there: shorter and longer than the page waits for its own end.
 		x.s.options.first = (_, res, path) => path.startsWith("/gone") && !!setTimeout(() => res.writeHead(200, { "content-type": "text/html" }).end("gone"), Number(path.slice(5)));
 		const how: string[] = [], moments = ["freezing 0", "freezing 150", "frozen 0", "suspended 0", "suspended 1", "starting 0", "starting 150", "running 0"].flatMap((m) => [`${m} 0`, `${m} 1200`, `${m} 2500`]);
-		for (const [i, moment] of moments.entries()) {
+		// LEAVE=N: only the first N moments, for a search.
+		for (const [i, moment] of moments.slice(0, Number(process.env.LEAVE ?? moments.length)).entries()) {
 			const [state, ms, slow] = moment.split(" "), before = x.b.asked;
 			await t.type(`Z=${i + 1}; echo $Z >>~/leaves; echo is ${i + 1}`);
 			await t.waitText(new RegExp(`\\nis ${i + 1}\\n`));
 			await t.p.evaluate(`(() => {
-				const m = bunix.session.machine;
+				const m = bunix.session.machine, t0 = performance.now(), say = (...a) => console.log("leave " + Math.round(performance.now() - t0) + " " + a.join(" ")), now = m.saveNow.bind(m), on = m.goOn.bind(m);
+				m.addEventListener("state", () => say("state", m.state));
+				m.addEventListener("log", (e) => say("log", e.detail));
+				m.saveNow = (ms) => { const a = performance.now(), ok = now(ms); say("saveNow", ms, ok, "written", m.written, "after", Math.round(performance.now() - a)); return ok; };
+				m.goOn = () => { say("goOn", m.ending); on(); };
+				setInterval(() => m.refresh().then((s) => say("saved", s.saved, "fresh", s.fresh), (e) => say("stats", e.message)), 150);
 				const at = (e) => { if (m.state === ${JSON.stringify(state)}) { m.removeEventListener("state", at); setTimeout(() => location.assign("http://127.0.0.1:${x.s.port}/gone${slow}"), ${ms}); } };
 				m.addEventListener("state", at);
 				bunix.session.keep("renew").catch(() => {});
@@ -340,7 +346,11 @@ await main({
 			await t.p.goto(x.s.url);
 			const r = await t.waitRunning();
 			how.push(`${moment}: ${r.how}${r.why?.code ? ` ${r.why.code}` : ""}${x.b.asked > before ? ", asked" : ""}`);
-			if (r.how !== "resumed") await t.waitText(PROMPT);
+			if (r.how !== "resumed") {
+				await t.waitText(PROMPT);
+				x.note(`${moment}: ${x.b.console.filter((l) => l.startsWith("log: leave ")).slice(-60).map((l) => l.slice(11)).join(" | ")}`);
+			}
+			x.b.console.length = 0;
 			// Not the bare prompt in the other case: the kernel can write a line after it.
 			await t.type(`echo now $Z $(tail -1 ~/leaves)`);
 			await t.waitText(new RegExp(`\\nnow ${r.how === "resumed" ? i + 1 : ""} ?${i + 1}\\n`), 15_000);

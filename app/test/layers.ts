@@ -50,7 +50,8 @@ async function packageList(): Promise<string> {
 /**
  * Make a private test package as a real selection is: a disk for each of two
  * programs, with a marker file and the names of the files of its package, and
- * a last disk that has the list of all packages.
+ * a last disk that has the list of all packages. The names are two programs of
+ * the catalogue, because the build takes no others.
  */
 async function fixture(at: string): Promise<void> {
 	const p = packages()[0]!, dir = join(at, "layers", p.id), system = join(at, "system");
@@ -73,21 +74,21 @@ async function fixture(at: string): Promise<void> {
 		}
 		layers.push({ name: id, sha256: createHash("sha256").update(readFileSync(file)).digest("hex") });
 	};
-	for (const [id, number] of [["lower", "10"], ["upper", "20"]] as const) {
+	for (const [id, number] of [["jq", "10"], ["vim", "20"]] as const) {
 		const marker = "/usr/lib/kw-layer/id-" + number;
 		disk(id, number, {
 			[marker]: id + "\n", [`/var/lib/dpkg/info/kw-${id}.list`]: marker + "\n",
 			[`/var/lib/dpkg/info/kw-${id}.md5sums`]: `${createHash("md5").update(id + "\n").digest("hex")}  ${marker.slice(1)}\n`,
 			// More than one piece, so that a part of it can be missing.
-			...(id === "upper" ? { "/usr/lib/kw-layer/padding": Buffer.alloc(5 * 2 ** 20, 19) } : {}),
+			...(id === "vim" ? { "/usr/lib/kw-layer/padding": Buffer.alloc(5 * 2 ** 20, 19) } : {}),
 		});
-		features[id] = { group: "daily", needs: id === "upper" ? ["lower"] : [], packages: [], check: ["cat", marker] };
-		if (id === "upper") {
-			const more = ["lower", "upper"].map((x) => `Package: kw-${x}\nStatus: install ok installed\nArchitecture: all\nVersion: 1\nMaintainer: test <test@example.org>\nDescription: ${x}\n`);
+		features[id] = { group: "daily", needs: id === "vim" ? ["jq"] : [], packages: [], check: ["cat", marker] };
+		if (id === "vim") {
+			const more = ["jq", "vim"].map((x) => `Package: kw-${x}\nStatus: install ok installed\nArchitecture: all\nVersion: 1\nMaintainer: test <test@example.org>\nDescription: ${x}\n`);
 			// It also has a package of the image in a newer version, and says what the list of the image is without all that.
-			const plain = await packageList(), newer = plain.replace(/(\nPackage: base-files\n(?:.+\n)*?Version: .+)/, "$1+upper");
+			const plain = await packageList(), newer = plain.replace(/(\nPackage: base-files\n(?:.+\n)*?Version: .+)/, "$1+vim");
 			if (newer === plain) throw new Error("the image has no package base-files");
-			disk("lower+upper.select", "30", {
+			disk("jq+vim.select", "30", {
 				"/usr/lib/kw-layer/id-30": "list\n", "/usr/lib/kw-layer/plain": createHash("sha256").update(plain).digest("hex") + "\n",
 				"/var/lib/dpkg/status": [newer.trimEnd() + "\n", ...more].join("\n"),
 			});
@@ -111,7 +112,7 @@ if (process.argv[2] === "--guest") {
 	const options = {
 		worker: true, kernel: readFileSync(p.kernel), memoryMiB: p.system.memoryMiB, cpus: 1, cmdline: p.system.cmdline,
 		distro: { kind: "file", path: p.image, sha256: p.root.sha256, readOnly: true },
-		disks: ["lower", "upper"].map((id) => ({ kind: "file", path: join(at, "layers", p.id, id + ".erofs"), readOnly: true })),
+		disks: ["jq", "vim"].map((id) => ({ kind: "file", path: join(at, "layers", p.id, id + ".erofs"), readOnly: true })),
 	};
 	let vm = await sdk.createKernel(options);
 	try {
@@ -121,7 +122,7 @@ if (process.argv[2] === "--guest") {
 		await vm.exited;
 		vm = await sdk.createKernel({ ...options, restore });
 		const result = await vm.exec("/bin/cat", ["/tmp/layer-check", "/usr/lib/kw-layer/id-10", "/usr/lib/kw-layer/id-20"], { timeout: 60_000 });
-		if (result.exitCode !== 0 || result.stdout.trim() !== "saved\nlower\nupper") throw new Error("the guest did not restore all three marker files");
+		if (result.exitCode !== 0 || result.stdout.trim() !== "saved\njq\nvim") throw new Error("the guest did not restore all three marker files");
 		console.log("The restored guest read its saved file and both layers.");
 	} finally {
 		vm.stop({ reason: "fixture complete" });
@@ -294,10 +295,10 @@ await main({
 		x.ok(part.files.length > 3 && part.of?.length, "a layer of one program with more than three pieces");
 		// What a person changes in a system: a file in the home, a setting, a program, and a database.
 		const deb = (n: string) => `rm -rf /tmp/${n} && mkdir -p /tmp/${n}/DEBIAN /tmp/${n}/usr/bin && printf 'Package: ${n}\\nVersion: 1\\nArchitecture: all\\nMaintainer: x <x@x>\\nDescription: x\\n' >/tmp/${n}/DEBIAN/control && echo ${n} >/tmp/${n}/usr/bin/${n} && dpkg-deb -b /tmp/${n} /tmp/${n}.deb >/dev/null && dpkg -i /tmp/${n}.deb >/dev/null && sync`;
-		const state = "cat /home/user/f /home/user/g /etc/sys /etc/lost /var/lib/mine/db 2>/dev/null; for p in kw-lower kw-upper tool-old tool-new; do dpkg-query -W -f '${Package} ${Status}\\n' $p 2>/dev/null; done; dpkg --audit; stat -c %Y /var/lib/dpkg/status";
+		const state = "cat /home/user/f /home/user/g /etc/sys /etc/lost /var/lib/mine/db 2>/dev/null; for p in kw-jq kw-vim tool-old tool-new; do dpkg-query -W -f '${Package} ${Status}\\n' $p 2>/dev/null; done; dpkg --audit; stat -c %Y /var/lib/dpkg/status";
 		await t.must(`echo mine >/home/user/f; echo sys >/etc/sys; mkdir -p /var/lib/mine; echo 'db 1' >/var/lib/mine/db; chown user: /home/user/f; ${deb("tool-old")}`);
 		const before = await t.must(state);
-		x.match(before, /^mine\nsys\ndb 1\nkw-lower install ok installed\nkw-upper install ok installed\ntool-old install ok installed\n\d+$/);
+		x.match(before, /^mine\nsys\ndb 1\nkw-jq install ok installed\nkw-vim install ok installed\ntool-old install ok installed\n\d+$/);
 		const list = "sha256sum </var/lib/dpkg/status | cut -d' ' -f1", all = await t.must(list), plain = await t.must("cat /usr/lib/kw-layer/plain");
 		await until(() => t.p.evaluate("bunix.session.machine.stats?.saved"), "a save");
 		await leave(x, t);
@@ -357,7 +358,7 @@ await main({
 	real: { async run(x) {
 		const site = x.s.release, system = site.system, chosen = site.systems[system]!.selections!.filter((s) => s.features.includes("browser")).sort((a, b) => a.features.length - b.features.length)[0]!;
 		const release = withSelection(site, system, chosen), p = release.systems[system]!, lost = p.layers!.find((d) => release.parts[d]!.of?.includes("browser"))!, part = release.parts[lost]!;
-		const t = await x.tab(NO_PICKER), about = "dpkg-query -W -f '${Package} ${Status}\\n' firefox-esr icewm 2>/dev/null; ls /usr/bin/firefox-esr 2>/dev/null; dpkg --audit; apt-get check >/dev/null && echo good";
+		const t = await x.tab(NO_PICKER), about = "dpkg-query -W -f '${Package} ${Status}\\n' firefox-esr icewm 2>/dev/null | grep ' installed$'; ls /usr/bin/firefox-esr 2>/dev/null; dpkg --audit; apt-get check >/dev/null && echo good";
 		await t.waitView("setup");
 		await make(t, { release, system });
 		await t.waitRunning(240_000);
@@ -422,7 +423,7 @@ await main({
 		await until(() => o.p.evaluate("bunix.clean().then((x) => !!x)"), "the clean-up");
 		const left = await stores();
 		x.eq([left.includes(keep!), left.includes(drop!)], [true, false], "the layers after the clean-up");
-		x.eq(await o.must("cat /usr/lib/kw-layer/id-10"), "lower", "the machine that is left");
+		x.eq(await o.must("cat /usr/lib/kw-layer/id-10"), "jq", "the machine that is left");
 	} },
 
 	other: { async run(x) {

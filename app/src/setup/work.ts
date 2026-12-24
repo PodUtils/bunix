@@ -10,7 +10,7 @@ import { setupEnd, type MachineRecord, type Machines } from "../machines.ts";
 import { NEW_LOGIN } from "../new-login.ts";
 import { part, type Release, type System } from "../release.ts";
 import type { Session, SessionOptions } from "../session.ts";
-import { leftOut } from "../without.ts";
+import { goneWith } from "../without.ts";
 import { partsFor } from "./catalog.ts";
 import { Refusal, SetupOps } from "./guest.ts";
 import { LayerFault, loadParts } from "./load.ts";
@@ -119,7 +119,7 @@ export class SetupWork implements Work {
 	}
 
 	optional(e: unknown): string[] {
-		return e instanceof LayerFault ? leftOut(this.o.release, this.system, [e.layer]).features : [];
+		return e instanceof LayerFault ? goneWith(this.o.release, this.system, [e.layer]) : [];
 	}
 
 	async leave(features: string[]): Promise<never> {

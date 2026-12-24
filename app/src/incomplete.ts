@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: 0BSD
 // Files of a program are missing, and they do not come (without.ts). The user
-// decides before Linux starts: try again, or start without that program. Then
-// only the home folder is saved, and the page says so all the time.
+// decides before Linux starts: try again, or start without all programs of
+// setup. Then only the home folder is saved, and the page says so all the time.
 
 import { CodedError } from "../../mem/src/codes.ts";
 import { text } from "./setup/words.ts";
@@ -9,11 +9,11 @@ import { ask, dialog, el } from "./ui.ts";
 
 let drop: ((why: Error) => void) | null = null;
 
-/** True: start without these features. False: try again. It rejects when the machine goes to another tab. */
-export function askWithout(ids: string[]): Promise<boolean> {
+/** The files of `missing` do not come. True: start without `all`. False: try again. It rejects when the machine goes to another tab. */
+export function askWithout(missing: string[], all: string[]): Promise<boolean> {
 	const t = text.incomplete, d = dialog("d-without");
-	el("without-title").textContent = t.title(ids);
-	el("without-text").textContent = t.text;
+	el("without-title").textContent = t.title(missing);
+	el("without-text").textContent = t.text(all);
 	el("without-again").textContent = t.again;
 	el("without-start").textContent = t.start;
 	// Escape is no answer: one of the two loses something.

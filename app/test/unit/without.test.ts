@@ -8,7 +8,7 @@ import { CodedError } from "../../../mem/src/codes.ts";
 import type { Machine } from "../../../mem/src/machine.ts";
 import { names, usual } from "../../src/machines.ts";
 import type { Digest, Release, System } from "../../src/release.ts";
-import { leftOut, openWithout } from "../../src/without.ts";
+import { goneWith, openWithout } from "../../src/without.ts";
 
 const L = (n: number): Digest => String(n).repeat(64), f = (...needs: string[]) => ({ needs });
 /** desktop 1, browser 2, office 3, code 4, and 5 with the list of all packages. */
@@ -17,15 +17,14 @@ const of: Record<number, string[]> = { 1: ["desktop"], 2: ["browser"], 3: ["offi
 const release = { parts: Object.fromEntries([...[1, 2, 3, 4, 5].map((n) => [L(n), { role: "layer", tree: L(n).replace(/./, "a"), ...(of[n] ? { of: of[n] } : {}) }]), [L(6), { role: "image" }]]) } as unknown as Release;
 
 test("a program goes with what needs it, and nothing else goes", () => {
-	assert.deepEqual(leftOut(release, system, [L(3)]), { layers: [L(3)], features: ["office"] });
-	assert.deepEqual(leftOut(release, system, [L(1)]), { layers: [L(1), L(2), L(3)], features: ["desktop", "browser", "office"] });
-	assert.deepEqual(leftOut(release, system, [L(1), L(4)]), { layers: system.layers, features: system.layered }, "the last layer alone is of no use");
-	assert.deepEqual(leftOut(release, system, [L(5)]), { layers: system.layers, features: system.layered }, "without the list of the packages none is whole");
+	assert.deepEqual(goneWith(release, system, [L(3)]), ["office"]);
+	assert.deepEqual(goneWith(release, system, [L(1)]), ["desktop", "browser", "office"]);
+	assert.deepEqual(goneWith(release, system, [L(5)]), system.layered, "without the list of the packages none is whole");
 	const old = { parts: { ...release.parts, [L(3)]: { ...release.parts[L(3)]!, of: undefined } } } as unknown as Release;
-	assert.equal(leftOut(old, system, [L(3)]).layers.length, 5, "a release that does not say whose layer it is");
+	assert.deepEqual(goneWith(old, system, [L(3)]), system.layered, "a release that does not say whose layer it is");
 });
 
-test("nothing starts without a layer before the user says so", async () => {
+test("a start without a layer has none of them, and only when the user says so", async () => {
 	const did: string[] = [], n = (d: Digest) => d[0]!;
 	let homes = 0;
 	const machine = { ready: Promise.resolve(), close: () => void did.push("close"), exec: async ({ args }: { args: string[] }) => (assert.match(args[1]!, /upperdir=\$u\/home/), did.push("homes"), { exitCode: homes, stderr: "no" }) } as unknown as Machine;
@@ -36,11 +35,13 @@ test("nothing starts without a layer before the user says so", async () => {
 		if (lost) throw new CodedError("layer-missing", lost);
 		return machine;
 	};
-	const go = (missing: Digest[], answers?: boolean[]) => openWithout(release, system, open(missing), answers && (async (ids) => (did.push(`ask ${ids}`), answers.shift()!)), () => {});
+	const go = (missing: Digest[], answers?: boolean[]) => openWithout(release, system, open(missing), answers && (async (ids, all) => (did.push(`ask ${ids} of ${all.length}`), answers.shift()!)), () => {});
 	assert.deepEqual([await go([], []), did.splice(0)], [{ m: machine, without: [] }, ["open "]], "a whole machine has nothing of this");
-	const two = await go([L(3), L(2)], [false, true, true]);
-	assert.deepEqual(two.without, ["browser", "office"]);
-	assert.deepEqual(did.splice(0), ["open ", "ask office", "open ", "ask office", "open 3", "ask browser,office", "open 23", "homes"], "each try begins with all layers");
+	const two = await go([L(3), L(2)], [false, true]);
+	assert.deepEqual(two.without, system.layered);
+	assert.deepEqual(did.splice(0), ["open ", "ask office of 4", "open ", "ask office of 4", "open 12345", "homes"], "all layers, or none");
+	assert.deepEqual((await go([L(5)], [true])).without, system.layered);
+	assert.deepEqual(did.splice(0), ["open ", "ask desktop,browser,office,code of 4", "open 12345", "homes"], "the last layer belongs to all programs");
 	await assert.rejects(go([L(3)]), { code: "layer-missing" }, "nobody is there to ask");
 	assert.deepEqual(did.splice(0), ["open "]);
 	homes = 1;

@@ -10,7 +10,8 @@
 //   setup    the wizard with the programs of a selection and one from the package manager
 //   file     both kinds of saved files, opened in another browser
 //   missing  a new machine without one of its layers waits, the page says why, and it goes on when the layer comes
-//   part     a part of a layer is gone from the drive and does not come: Linux starts without its program and with the files of the user, and later with all
+//   part     a part of a layer is gone from the drive and does not come: the page gets it again, asks, and starts Linux without its program and with the home of the
+//            user; a setting, a program and a database of that time are gone when the layer is back, and those of before are there
 //   skip     the site does not give a layer to setup: the user goes on without its program (5 minutes)
 //   clean    the layer of a deleted machine goes from the drive, and the one that another machine has stays
 //   other    a disk never starts on other layers, or on none
@@ -240,7 +241,13 @@ await main({
 	part: { async run(x) {
 		const { t, ids, id, p } = await first(x), top = p.layers!.at(-1)!, part = x.s.release.parts[top]!, name = p.layered!.at(-1)!;
 		x.ok(part.files.length > 3 && part.of?.length, "a layer of one program with more than three pieces");
-		await t.must("echo mine >/home/user/f; echo sys >/etc/sys; chown user: /home/user/f; sync");
+		// What a person changes in a system: a file in the home, a setting, a program, and a database.
+		const deb = (n: string) => `rm -rf /tmp/${n} && mkdir -p /tmp/${n}/DEBIAN /tmp/${n}/usr/bin && printf 'Package: ${n}\\nVersion: 1\\nArchitecture: all\\nMaintainer: x <x@x>\\nDescription: x\\n' >/tmp/${n}/DEBIAN/control && echo ${n} >/tmp/${n}/usr/bin/${n} && dpkg-deb -b /tmp/${n} /tmp/${n}.deb >/dev/null && dpkg -i /tmp/${n}.deb >/dev/null && sync`;
+		const state = "cat /home/user/f /home/user/g /etc/sys /etc/lost /var/lib/mine/db 2>/dev/null; for p in tool-old tool-new; do dpkg-query -W -f '${Package} ${Status}\\n' $p 2>/dev/null; done; dpkg --audit; stat -c %Y /var/lib/dpkg/status";
+		await t.must(`echo mine >/home/user/f; echo sys >/etc/sys; mkdir -p /var/lib/mine; echo 'db 1' >/var/lib/mine/db; chown user: /home/user/f; ${deb("tool-old")}`);
+		const before = await t.must(state);
+		x.match(before, /^mine\nsys\ndb 1\ntool-old install ok installed\n\d+$/);
+		await until(() => t.p.evaluate("bunix.session.machine.stats?.saved"), "a save");
 		await leave(x, t);
 		await x.browser();
 		// The browser has lost it, and the site gives only its first pieces.
@@ -249,32 +256,43 @@ await main({
 		await raw.evaluate(`(async () => { const b = await navigator.storageBuckets.open("web-disk"); await (await (await b.getDirectory()).getDirectoryHandle("images")).removeEntry(${JSON.stringify(part.tree)}, { recursive: true }); })()`);
 		await raw.close();
 		x.s.refuse = (path) => part.files.slice(2).some((f) => path === `/c/${top}/${f}`);
-		const t0 = Date.now();
-		let o = await x.tab();
+		const t0 = Date.now(), o = await x.tab(), asked = "document.getElementById('d-without').open";
+		await until(() => o.p.evaluate("/^Some files of .* are missing in this browser. Getting them again: [\\d.]+ .?B of 5.2 MB/.test(document.getElementById('step-more').textContent)"), "what the page does first");
+		await until(() => o.p.evaluate(asked), "the question");
+		x.note(`the question comes after ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+		x.eq(await o.p.evaluate("[bunix.record.id, bunix.session.state, document.activeElement.id]"), [id, "starting", "without-again"], "Linux does not start, and the first button is to try again");
+		x.match(await o.p.evaluate("document.getElementById('without-title').textContent"), new RegExp(`^${name}: some files are missing`, "i"));
+		await o.p.keyboard.press("Escape");
+		x.ok(await o.p.evaluate(asked), "Escape is no answer");
+		await o.p.click("#without-again");
+		x.ok(!await o.p.evaluate(asked), "it tries again");
+		await until(() => o.p.evaluate(asked), "the same question");
+		await o.p.click("#without-start");
 		await o.waitRunning(120_000);
-		x.eq(await o.p.evaluate("bunix.record.id"), id, "the same machine");
-		x.note(`Linux runs without it after ${((Date.now() - t0) / 1000).toFixed(1)} s`);
 		x.eq(await o.p.evaluate("bunix.session.without"), [name], "what the start leaves out");
-		x.match(await o.p.evaluate("document.getElementById('notice-text').textContent"), /Linux started without .*Your home folder is here.*All other changes that you make now are gone/);
-		await until(() => o.must("mountpoint -q /home && echo yes || true").then((y) => y === "yes"), "the homes");
-		x.eq(await o.must(`cat /home/user/f; ls /usr/lib/kw-layer/id-* | wc -l; [ -e /usr/lib/kw-layer/padding ] && echo half || echo none; echo later >/home/user/g; chown user: /home/user/g; echo lost >/etc/lost; sync`), `mine\n${p.layers!.length - 1}\nnone`, "the files of the user, and nothing of the program");
-		await o.type("pwd; cat f; echo w$((40+2))");
+		const bar = () => o.p.evaluate("document.getElementById('without').checkVisibility() && document.getElementById('without-now').textContent");
+		x.match(String(await bar()), /^Started without .*Only your home folder is saved\.$/);
+		x.match(await o.must(`${state}; ls /usr/lib/kw-layer/id-* | wc -l; [ -e /usr/lib/kw-layer/padding ] && echo half || echo none`), new RegExp(`^mine\\n\\d+\\n${p.layers!.length - 1}\\nnone$`), "the home, and else a new Linux without the program");
+		await o.type("pwd; cat f; echo later >g; echo w$((40+2))");
 		x.match(await o.waitText(/\nw42\s/), /\/home\/user\nmine\n/, "the console is in the home of the user");
-		// The next visit, still without it: it goes on from the saved memory, with the same words.
-		await until(() => o.p.evaluate("bunix.session.machine.stats?.saved"), "a save");
-		await leave(x, o);
-		await x.browser();
-		o = await x.tab();
-		const again = await o.waitRunning(120_000);
-		x.eq([again.how, await o.p.evaluate("bunix.session.without"), await o.must("cat /home/user/g /etc/lost")], ["resumed", [name], "later\nlost"], "the next visit");
-		x.match(await o.p.evaluate("document.getElementById('notice-text').textContent"), /Linux started without/);
-		// The site has it again.
+		await o.must(`echo lost >/etc/lost; echo other >/etc/sys; mkdir -p /var/lib/mine; echo 'db 2' >/var/lib/mine/db; ${deb("tool-new")}`);
+		x.match(await o.must(state), /^mine\nlater\nother\nlost\ndb 2\ntool-new install ok installed\n\d+$/);
+		// Another notice does not take the line away, and a closing tab asks.
+		await o.p.evaluate("document.getElementById('notice').hidden = true");
+		x.ok(await bar(), "the line stays");
+		let asks = 0;
+		(o.p as unknown as { on(e: "dialog", f: (d: { type(): string; accept(): Promise<void> }) => void): void }).on("dialog", (d) => { if (d.type() === "beforeunload") asks++; void d.accept().catch(() => {}); });
+		await Promise.all([o.p.waitForEvent("close", { timeout: 30_000 }), o.p.close({ runBeforeUnload: true })]);
+		x.eq(asks, 1, "the browser asks before the tab closes");
+		await x.b.close();
+		// The site has it again, and all is as it was before.
 		x.s.refuse = () => false;
-		await o.p.click("#notice-buttons button");
-		await until(() => o.p.evaluate("bunix.session.state === 'running' && !bunix.session.without.length && bunix.session.machine?.stats"), "Linux with all");
-		await o.waitRunning(120_000);
-		x.eq(await o.must(IDS), ids, "all layers, and no safe mode");
-		x.eq(await o.must("cat /home/user/f /home/user/g /etc/sys; ls /etc/lost 2>/dev/null || echo none"), "mine\nlater\nsys\nnone", "all files of the user, and the system as it was");
+		await x.browser();
+		const back = await x.tab();
+		await back.waitRunning(120_000);
+		x.eq(await back.p.evaluate("[bunix.session.without, document.getElementById('without').hidden]"), [[], true], "Linux with all");
+		x.eq(await back.must(IDS), ids, "all layers, and no safe mode");
+		x.eq(await back.must(state), before.replace("mine\n", "mine\nlater\n"), "the settings, the programs and the database of before, and both files of the home");
 	} },
 
 	skip: { async run(x) {

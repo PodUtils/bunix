@@ -10,7 +10,9 @@
 //                  the guest has undone it, and the machine goes on
 //   resume()       after a start from a saved machine. The network of the guest
 //                  is always the one from before: each page gives it the same
-//                  addresses. A new lease would only write to the disk
+//                  addresses. A new lease would only write to the disk. The
+//                  far ends of its connections went with the page before, and
+//                  a program would wait minutes for them: they end at once
 //   identity()     once, in a copy of the golden machine. If it fails, nobody
 //                  may use the copy
 //   stop()         a power off, with a clean disk
@@ -42,6 +44,8 @@ export interface Answer {
 	kernel?: string;
 	cpus?: number;
 	memoryMiB?: number;
+	/** resume: so many connections to the outside ended. */
+	ended?: number;
 }
 
 /** The program has its own limit, and 30 s more to undo a step. A guest that hangs needs this one. */
@@ -90,8 +94,8 @@ export class GuestOps {
 	async suspend(): Promise<void> {
 		await this.#must("suspend");
 	}
-	async resume(): Promise<void> {
-		await this.#must("resume", ["--same-network"]);
+	resume(): Promise<Answer> {
+		return this.#must("resume", ["--same-network", ...(this.#agent.abilities?.includes("new-link") ? ["--new-link"] : [])]);
 	}
 	async identity(mac: string): Promise<void> {
 		if (!this.can("identity")) throw new CodedError("guest-refused", "the system cannot give a copy a new identity");

@@ -234,7 +234,7 @@ export class Session extends EventTarget {
 		let s: Answer;
 		try {
 			s = await proofOf(host, m, m.ready.then(async () => {
-				if (this.how === "resumed") await this.#serial(() => this.#ops.resume()).catch((e) => this.#emit("log", (e as Error).message));
+				if (this.how === "resumed") await this.#serial(() => this.#ops.resume()).then(({ ended }) => ended && this.#emit("log", `connections of the page before that ended: ${ended}`), (e) => this.#emit("log", (e as Error).message));
 				return this.#ops.ready();
 			}));
 		} catch (e) {

@@ -7,7 +7,7 @@
 import { rmSync } from "node:fs";
 import { otherKernel, readSite, Switch } from "./builds.ts";
 import { main } from "./case.ts";
-import { sleep, type Tab } from "./site.ts";
+import { PROMPT, sleep, Tab } from "./site.ts";
 
 async function wait(fn: () => Promise<unknown>, what: string, ms = 60_000): Promise<void> {
 	for (const end = Date.now() + ms; !(await fn());) {
@@ -34,6 +34,7 @@ await main({
 		await wait(() => worker(runs, "active"), "the first service worker");
 		await runs.p.evaluate("void bunix.first()");
 		await runs.waitRunning();
+		await runs.waitText(PROMPT);
 		await runs.must("echo mine >/home/user/m; sync");
 
 		await show.to(next);
@@ -48,6 +49,7 @@ await main({
 		// The old first page starts a machine with its own scripts, while the new version waits.
 		await start1.p.evaluate("void bunix.first()");
 		await start1.waitRunning();
+		await start1.waitText(PROMPT);
 		x.eq([await script(start1), await build(start1)], [old, old], "the old first page");
 		await start1.must("true");
 		await start1.p.close();
@@ -57,11 +59,16 @@ await main({
 		await wait(async () => !(await start2.p.evaluate("navigator.locks.query().then((q) => q.held.length)")), "the locks");
 		t = await x.tab();
 		await wait(async () => await build(t) === young, "the new build");
+		// This browser has two machines, so the user chooses one.
+		await t.waitView("home");
+		await t.p.click("#home .machines button");
 		await t.waitRunning();
+		await t.waitText(PROMPT);
 		x.eq(await t.must("uname -s"), "Linux", "a machine with the new page");
 		x.eq([await script(start2), await build(start2)], [old, old], "the old first page was not loaded again");
 		await start2.p.evaluate("void bunix.first()");
 		await start2.waitRunning();
+		await start2.waitText(PROMPT);
 		await start2.must("true");
 		x.eq(await t.p.evaluate("bunix.machines.list().then((l) => l.length)"), 3, "machines");
 		show.end();
@@ -142,11 +149,11 @@ await main({
 	policy: { async run(x) {
 		await x.b.close();
 		await x.browser({ csp: true });
-		const p = x.b.ctx.pages()[0]!, view = () => p.evaluate("document.body?.dataset.view") as Promise<string>;
+		const p = x.b.ctx.pages()[0]!, tab = new Tab(p, x.s);
 		await p.goto(x.s.url);
-		await wait(async () => await view() === "setup", "the first page");
+		await tab.waitFor('document.body?.dataset.view === "setup"', 60_000);
 		await p.evaluate("void bunix.first()");
-		await wait(async () => await view() === "machine", "a machine", 120_000);
+		await tab.waitFor('document.body?.dataset.view === "machine"', 120_000);
 		x.eq(await p.evaluate(`(async () => {
 			const s = document.createElement("script"), d = document.createElement("div"), m = document.createElement("script");
 			s.textContent = "globalThis.pwned = 1";

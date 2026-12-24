@@ -32,6 +32,28 @@ The hosted run used the joined page and set5, without storage or CPU
 throttling. The 200 interrupted saves, the slow profile, and 40 Edge
 closes remain open. Retained disk space and runtime costs are unmeasured.
 
+## Retained RAM and disk verification
+
+Clean main at `e35dfa86` ran `bash /kit/test.sh types mem app`. It reported
+204 memory tests passed and exited 0. The run included these checks.
+
+| Case | Result |
+| --- | --- |
+| Restored disks from different generations | The reader refused the mixed set. It loaded the retained RAM when both disks matched. |
+| First save after importing two real disk packs | The storage model interrupted each of 11 RAM operations with a kill, a power cut and a full drive. All 33 reopens recovered RAM. Each check read the imported disks and the original disks. |
+| Recreated alternate RAM file | Before directory sync, the old save survived a cut. After sync and proof, the new save survived. All restored pages matched. |
+
+The production Chromium reload still cold-started at the first disk seal
+on hosted Linux at `5daeba92`. The synced file survived. The tmpfs file
+was absent. The repaired name barrier and retained-head selection do
+not supply the missing production disk maps.
+
+At `c386bb12` on hosted Linux, `bash "$KIT/test.sh" types mem app` exited 0
+with 205 memory tests passed. The 500-second runs of `mem/test/saves.ts`
+passed 638 cases from seed 800000 and 644 cases from seed 970000 with
+`NAMES=1`. A queued close had previously failed with `DiskInUseError`.
+The worker now waits for the RAM files to close before it reports release.
+
 ## Recovery under traffic
 
 `mem/ANSWER-1.md` records the historical reproductions. Continuous TCP traffic could prevent a scheduled checkpoint on both b492b89 and 6657dea. It could also cancel release after a successful freeze. The integrated repair passed the TCP test, including five compactions, input during release, and suspend followed by resume in a second tab. The integrated stress test passed all nine rounds.

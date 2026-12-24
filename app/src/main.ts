@@ -65,8 +65,7 @@ export class App {
 	/** The release of the site now. Null: there is no internet, and it is not kept. */
 	newest: Release | null = null;
 	record: MachineRecord | null = null; session: Session | null = null;
-	/** Work on the files of the machine without a session. Another tab gets the machine after it. */
-	busy: Promise<unknown> = Promise.resolve();
+	busy: Promise<unknown> = Promise.resolve(); // Work on the files of the machine without a session. Another tab gets the machine after it.
 	/** What a start without internet still needs. */
 	readonly offline = new Offline({ shell: () => shellKept(this.site.build, this.page), log: (l) => this.note(l), settle: () => new Promise((go) => setTimeout(go, 3000)) });
 	/** A machine of the browser that this page cannot open. */
@@ -75,8 +74,9 @@ export class App {
 	readonly storage = new StoragePage(this.machines);
 	/** Running from a file waits for its test in Edge. */
 	readonly offered = { copy: true, place: false };
-	readonly steps = new Steps(); readonly typed = typedOf(this);
-	readonly status = new Status(); readonly look = new Look(this.base); readonly programs = new Programs(this);
+	/** `look` before `typed`: keys that came before this script go through `typed` at once, and `look` hears of them. */
+	readonly steps = new Steps(); readonly look = new Look(this.base); readonly typed = typedOf(this);
+	readonly status = new Status(); readonly programs = new Programs(this);
 	readonly menu = new Menu(this); readonly storageUi = new StorageUi(this);
 	readonly desktop = new DesktopSlot(this); readonly setup = new Setup(this);
 	/** The release of the machine that setup makes. */

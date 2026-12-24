@@ -65,3 +65,29 @@ test("a queued automatic park checks readiness again before it stops the guest",
 	await saver.keep("park");
 	assert.equal(parks, 1, "the explicit park remains available");
 });
+
+test("a parked guest uses the normal sample interval again after input", async () => {
+	let now = 10000, parks = 0;
+	const machine = {
+		state: "running", refresh: async () => ({
+			sessions: 0, frames: 0, networkSince: null, quietSince: 0,
+			jobs: [], fresh: false, peakUsed: 100, needed: 100,
+		}),
+		park: async () => { parks++; return { bytes: 10 }; },
+	};
+	const saver = new Saver({
+		state: "running", machine, host: { now: () => now, view: { hidden: false } },
+		serial: (fn: () => Promise<unknown>) => fn(), log() {},
+	} as unknown as Saved);
+	saver.started();
+	await saver.watch();
+	assert.equal(parks, 1);
+	now += 500;
+	saver.typed();
+	for (let i = 0; i < 8; i++) {
+		assert.equal(parks, 1);
+		now += 500;
+		await saver.watch();
+	}
+	assert.equal(parks, 2, "four seconds after the last key");
+});

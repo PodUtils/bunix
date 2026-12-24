@@ -23,6 +23,8 @@ export interface WorkerHooks extends VmHooks {
 	call?(vm: Vm, op: string, arg: unknown): Promise<unknown>;
 	/** Those of them that only look. */
 	looks?: readonly string[];
+	/** Those of them that change a disk beside the guest. A save before their end would not fit that disk. */
+	changes?: readonly string[];
 }
 
 export type ToVm =
@@ -101,8 +103,12 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 	let endWanted = {};
 	/** The check of the file and the end of the guest, when a release is on its way. */
 	let releasing: Promise<unknown> | null = null;
+	/** Orders that change a disk now (WorkerHooks.changes). */
+	const changing = new Set<Promise<unknown>>();
 	/** Somebody used the machine before it was there. */
 	let used = false;
+	/** The page was in use before this worker. */
+	let renewed = false;
 	/** Orders wait here while the page ends: what they did would be in no save. */
 	let going: PromiseWithResolvers<void> | null = null;
 	/** The save of the guest that stands still did not pass its check. */
@@ -117,6 +123,7 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 	};
 
 	async function boot({ cfg, port, renews = false, closing }: ToVm & { t: "boot" }): Promise<void> {
+		renewed = renews;
 		const started = Promise.withResolvers<void>();
 		saving = started.promise;
 		try {
@@ -185,7 +192,12 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 		}
 		if (hooks.call) {
 			if (!hooks.looks?.includes(op)) vm.use();
-			return hooks.call(vm, op, arg);
+			const work = hooks.call(vm, op, arg);
+			if (hooks.changes?.includes(op)) {
+				const all = work.catch(() => {}).finally(() => changing.delete(all));
+				changing.add(all);
+			}
+			return work;
 		}
 		throw new CodedError("protocol", `unknown call ${op}`);
 	}
@@ -218,6 +230,8 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 					if (!vm || mine !== endWanted) return end(FAILED);
 					// The guest ends, and its save is good. Or the save is damaged: then the page must not hear that it is there.
 					if (releasing) return await releasing.then(() => end(SAVED), () => end(FAILED));
+					await Promise.all(changing);
+					if (mine !== endWanted) return end(FAILED);
 					// The guest came back a moment ago, and nobody has used it. Its changes go on waiting, so the save that it came from stays good
 					// whatever happens to the new one: a page that ends in the middle of this loses only what programs did by themselves since then.
 					const old = !vm.frozen && vm.untouched;
@@ -232,7 +246,7 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 							await freeze({ page: m.page, quick: true, held: old });
 						} catch (e) {
 							// One of its changes waits, so it cannot stand still.
-							if (old) return end(mine === endWanted ? OLDER : FAILED);
+							if (old) return end(await vm.fromGood() && mine === endWanted ? OLDER : FAILED);
 							throw e;
 						}
 						forEnd = true;
@@ -257,6 +271,7 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 					if (vm) vm.ending = false;
 					if (forEnd && vm?.frozen) vm.thaw();
 					forEnd = false;
+					if (renewed) vm?.use();
 					going?.resolve();
 					going = null;
 				});

@@ -36,7 +36,7 @@ export async function savedDisk(name, dir = new ModelDir()) {
 }
 
 export async function bootWorker(t, main, {
-	more = [], drive = new Drive(rng(51)), prepare, power = true, kernel = {}, root = {}, duringLoad,
+	more = [], drive = new Drive(rng(51)), prepare, power = true, kernel = {}, root = {}, duringLoad, message = {}, hooks = {},
 } = {}) {
 	const disks = [main, ...more], states = disks.map(d => d.snapshotState());
 	const memory = new Uint8Array(1048576), codec = codecWasm();
@@ -90,9 +90,9 @@ export async function bootWorker(t, main, {
 		delete globalThis.postMessage;
 		delete globalThis.onmessage;
 	});
-	serveVm({ openData: async () => main, moreDisks: async () => more, started: running => { vm = running; } });
+	serveVm({ openData: async () => main, moreDisks: async () => more, started: running => { vm = running; }, ...hooks });
 	const send = data => globalThis.onmessage({ data });
-	send({ t: "boot", protocol: PROTOCOL, port: null, cfg: {
+	send({ t: "boot", protocol: PROTOCOL, port: null, ...message, cfg: {
 		dir: "test", kernelId: "test", abi: "test", codec, boot: { memoryMiB: 1 },
 		agent: { file: "guest", args: [] }, data: { name: "main" },
 	} });

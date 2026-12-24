@@ -74,6 +74,8 @@ export class Vm {
 	#needed: WakeReason | null = null;
 	/** The save of the guest that stands still now (SnapFile.current). */
 	#frozenAs: string | undefined;
+	/** The save that this guest came from. */
+	readonly #from: string | undefined;
 	/** Ends the save of a guest that is on its way to be parked. */
 	#parking: AbortController | null = null;
 	#heldAt = 0;
@@ -88,7 +90,7 @@ export class Vm {
 	private constructor(cfg: VmConfig, kernel: KernelInstance, report: BootReport, log: (m: string) => void, parts: { snap: SnapFile; image: CachedImage | null; data: HostDisk | null; more: HostDisk[]; link: GuestLink | null; disks: readonly GuardedDisk[]; saved: SnapMeta | null; others: boolean }) {
 		this.#cfg = cfg; this.#log = log;
 		this.kernel = kernel; this.report = report;
-		this.#snap = parts.snap; this.image = parts.image;
+		this.#snap = parts.snap; this.image = parts.image; this.#from = parts.snap.current;
 		this.#data = parts.data;
 		this.#more = parts.more; this.#disks = parts.disks;
 		this.#savedMeta = parts.saved; this.#others = parts.others;
@@ -320,8 +322,7 @@ export class Vm {
 		if (o.park && !o.noJobs) await this.#mayPark();
 		if (this.frozen || this.#freezing) throw new CodedError("state", "the machine is frozen");
 		this.#freezing = true;
-		this.#owner = o.park ? "park" : "call";
-		this.#needed = null;
+		this.#owner = o.park ? "park" : "call"; this.#needed = null;
 		if (o.park) {
 			this.#parking = new AbortController();
 			signal = signal ? AbortSignal.any([signal, this.#parking.signal]) : this.#parking.signal;
@@ -431,9 +432,7 @@ export class Vm {
 	thaw(): void {
 		if (!this.frozen) throw new CodedError("state", "the machine is not frozen");
 		this.frozen = false;
-		this.#quietSince = null;
-		this.#jobs = undefined;
-		this.#jobsAt = 0;
+		this.#quietSince = null; this.#jobs = undefined; this.#jobsAt = 0;
 		const still = performance.now() - this.#heldAt > STILL;
 		this.#hold!(still ? "continue-still" : "continue");
 		this.#hold = null;
@@ -450,6 +449,9 @@ export class Vm {
 		if (await Promise.race([this.agent?.clock(Date.now()).catch(() => false), late])) return;
 		await this.kernel.exec("/bin/date", ["-u", "-s", `@${(Date.now() / 1000).toFixed(3)}`], { user: "root", timeout: 5000 });
 	}
+
+	/** Whether the save that this guest came from is good, also after a power cut. */
+	readonly fromGood = (): Promise<boolean> => this.#snap.prove(this.#from).then(() => true, () => false);
 
 	/** Check the copy that will remain after the worker ends. */
 	async prove(): Promise<void> {
@@ -490,9 +492,7 @@ export class Vm {
 	close(): void {
 		clearInterval(this.#tick);
 		this.#background.abort();
-		this.#link?.close();
-		this.image?.close();
-		this.#snap.close();
+		this.#link?.close(); this.image?.close(); this.#snap.close();
 		// A stopped kernel's SDK instance does not close disks that it did not open.
 		this.#data?.close?.();
 		for (const d of this.#more) d.close?.();

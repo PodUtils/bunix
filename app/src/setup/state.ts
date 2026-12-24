@@ -1,6 +1,30 @@
 // SPDX-License-Identifier: 0BSD
-// Setup writes the next state only after the current work ends. The last
-// write makes the machine ready and removes the setup at the same time.
+// Where the setup of a machine is. It is in the record of the machine
+// (machines.ts), so a closed tab or a killed browser loses nothing: each
+// state can be entered again, and it does only what is missing.
+//
+//   chosen     the recipe and the plan are written. Nothing is loaded
+//   loading    the parts of the system come to the drive, chunk by chunk
+//   starting   the disk is made, Linux starts for the first time, and it gets
+//              its own identity
+//   settings   names, language, keyboard, time zone
+//   features   one feature after the other. `done` has those that are in
+//   packages   those that a setup file names, one after the other
+//   checking   Linux started once more, so that all settings hold, and what the
+//              user chose works: a file in the home, the packages, each feature.
+//              With nothing installed, and with English, there is no such state:
+//              the disk has only the image, which was compared, and the settings
+//   commands   the shell lines of a setup file, one after the other
+//   saving     Linux is saved so that the next visit goes on from it
+//   reopening  the machine was closed, and it opens again as at a next visit.
+//              This is the last state in a record: one write then makes the
+//              machine ready and takes the setup out of it
+//   ready      never written. The machine is there for the user
+//
+// The recipe is what the user wants. The plan is what it means: the release
+// with the SHA-256 of each part is in release.json of the machine from the
+// first state on, and `versions` has the packages that the guest chose. So a
+// new release of the site changes nothing in a setup that has begun.
 
 import type { Recipe } from "./recipe.ts";
 
@@ -27,5 +51,7 @@ export interface SetupRecord {
 }
 
 export const newSetup = (recipe: SetupRecord["recipe"], quick = false): SetupRecord => ({ format: 1, recipe, quick, state: "chosen", done: {}, left: [], loaded: { done: 0, all: 0 } });
+/** Whether Linux starts once more: it installs something, or all its programs get another language. */
+export const checks = ({ features, packages, settings }: SetupRecord["recipe"]): boolean => features.length > 0 || !!packages?.length || !(settings.language ?? "en").startsWith("en");
 /** Whether state `a` comes before `b`. */
 export const before = (a: State, b: State): boolean => STATES.indexOf(a) < STATES.indexOf(b);

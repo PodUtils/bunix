@@ -445,7 +445,7 @@ test("activation leaves shell caches of other registrations on this origin alone
 });
 
 test("the page is kept only when its files are in the cache of its service worker", async () => {
-	const w = await worker(), page = new URL(ORIGIN), shell = (globalThis as unknown as { SHELL: string[] }).SHELL, kept = () => shellKept({ format: 1, build: BUILD, shell, release: "" }, page);
+	const w = await worker(), page = new URL(ORIGIN), shell = (globalThis as unknown as { SHELL: string[] }).SHELL, kept = () => shellKept(BUILD, page);
 	Object.assign(w.caches, { has: async (n: string) => (await w.caches.keys()).includes(n) });
 	let active: object | null = {};
 	Object.defineProperty(globalThis, "navigator", { configurable: true, value: { serviceWorker: { getRegistration: async () => ({ active, scope: page.href }) } } });

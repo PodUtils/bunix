@@ -3,8 +3,8 @@
 // release: a feature is there only when the build has installed, started and
 // checked it with its system.
 
-import { part, type Digest, type Feature, type FeatureGroup, type Release, type System } from "../release.ts";
-import { BASE_SECONDS } from "./estimate.ts";
+import { part, type Digest, type Feature, type FeatureGroup, type Named, type Release, type System } from "../release.ts";
+import { BASE_SECONDS, SECONDS } from "./estimate.ts";
 import type { Recipe } from "./recipe.ts";
 
 export const GROUPS: FeatureGroup[] = ["daily", "code", "server"];
@@ -40,6 +40,9 @@ export function partsFor(p: System, features: string[]): Digest[] {
 	])];
 }
 
+/** The bytes of a part that must be here before Linux starts for the first time. The machine gets the rest of its image by itself. */
+export const early = (p: Named): number => (p.role === "image" && p.first ? Math.min(p.first, p.bytes) : p.bytes);
+
 /** The last part of the name of a machine: what it is good for. */
 export function edition(all: Record<string, Feature>, features: string[]): string {
 	return features.includes("desktop") ? "desktop" : features.some((id) => all[id]?.group === "code") ? "dev" : "terminal";
@@ -57,6 +60,8 @@ export interface Cost {
 	/** Bytes on the drive at the end, and those that are not there yet: about, because nobody knows how well the files of a user pack. */
 	space: number;
 	needs: number;
+	/** Those of the parts that must be here before the first start. */
+	first: number;
 	/** Seconds of work in Linux, on the PC that made the release. */
 	work: number;
 }
@@ -77,7 +82,8 @@ export function costOf(r: Release, x: Chosen, here: Here = new Map()): Cost {
 	const sum = (g: (y: Feature) => number) => f.reduce((n, y) => n + g(y), 0), bytes = (all: Digest[], f: (d: Digest) => number = () => 0) => all.reduce((n, d) => n + Math.max(0, part(r, d).bytes - f(d)), 0);
 	const all = partsFor(p, x.features), parts = bytes(all, (d) => here.get(d) ?? 0), packages = sum((y) => (y.layer ? 0 : y.bytes));
 	const memory = x.settings?.memoryMiB ?? Math.max(p.memoryMiB, x.features.includes("desktop") ? p.desktop?.memoryMiB ?? 0 : 0), own = sum((y) => (y.layer ? 0 : y.space)) + memory * SAVED + CHANGES;
-	return { parts, packages, space: bytes(all) + own, needs: parts + packages + own, work: BASE_SECONDS + sum((y) => y.seconds) };
+	const first = all.map((d) => part(r, d)).reduce((n, y) => n + Math.max(0, early(y) - (here.get(y.digest) ?? 0)), 0);
+	return { parts, packages, first, space: bytes(all) + own, needs: parts + packages + own, work: BASE_SECONDS - (f.length ? 0 : SECONDS.checking) + sum((y) => y.seconds) };
 }
 
 /** Bytes that the choice of one more feature adds. */
@@ -93,5 +99,5 @@ export function addedBytes(r: Release, x: Pick<Recipe, "system" | "features">, i
  * line, so nobody knows.
  */
 export function seconds(c: Cost, rate: number | null, slow: number): number | null {
-	return rate ? (c.parts + c.packages) / rate + c.work * slow : null;
+	return rate ? (c.first + c.packages) / rate + c.work * slow : null;
 }

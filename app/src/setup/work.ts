@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: 0BSD
-// What the runner asks for, done with a real machine. Setup owns the session
-// until the machine has been saved and opened again.
+// What the runner (run.ts) asks for, done with a real machine: the parts come
+// from the site, a session starts Linux, and the program of the guest does
+// the rest. The session belongs to this file while setup works.
 
-import { asError, CodedError, type Code, type Fault } from "../../../mem/src/codes.ts";
+import { asError, CodedError, faultOf, type Code, type Fault } from "../../../mem/src/codes.ts";
+import type { MachineStats } from "../../../mem/src/machine.ts";
 import type { Content } from "../content.ts";
 import { setupEnd, type MachineRecord, type Machines } from "../machines.ts";
 import { part, type Release, type System } from "../release.ts";
@@ -11,32 +13,61 @@ import { partsFor } from "./catalog.ts";
 import { SetupOps } from "./guest.ts";
 import { loadParts } from "./load.ts";
 import { linuxLocale } from "./locale.ts";
+import { untilStop } from "./patient.ts";
 import { hostName } from "./recipe.ts";
 import type { Work } from "./run.ts";
-import { before, type SetupRecord } from "./state.ts";
+import { before, checks, type SetupRecord } from "./state.ts";
 
 export interface WorkOptions {
 	machines: Machines;
 	content: Content;
+	/** The plan: the release that the record names. */
 	release: Release;
 	record: MachineRecord;
+	/** The page makes a session, and shows its terminal later. */
 	begin: (record: MachineRecord, release: Release, fresh: boolean, o: Partial<SessionOptions>) => Session;
 	makeLoader: () => Worker;
+	stop?: AbortSignal;
+	/** A line for the user who wants to see what Linux says, and one for a report. */
 	line: (s: string) => void;
+	/** How much of one part is here, 0 to 1, by its role. */
 	onPart?: (role: string, part: number, bytes: number) => void;
+	/** Bytes of the image that still come while Linux works. */
+	rest: (left: number) => void;
+	/** Linux waits for a part of its image, and nothing comes. Null: it goes on. */
+	waits: (why: Fault | null) => void;
+	/** A line for a report. */
 	log: (s: string) => void;
+	/** The record is on the drive. */
 	kept: (r: MachineRecord) => void;
+	/** The test of a feature has run and passed. */
 	tested: (id: string) => void;
 }
 
+/** Linux must answer in this time after a start. */
 const ANSWER_MS = 6 * 60_000;
+/** Linux waits for its image this long: then the user hears of it. A fault of Linux in this time after it is one of the line. */
+const STUCK_MS = 5000, AFTER_MS = 60_000;
+
+/** Only the shell gets the signal. The login above it runs as root, and closes the session as after an "exit". */
+const NEW_LOGIN = `t=/dev/$(cat /sys/class/tty/console/active) && printf '\\033c' >"$t" && for p in /proc/[0-9]*; do
+	[ "$(readlink "$p/fd/0")" != "$t" ] || [ "$(stat -c %u "$p")" = 0 ] || kill -HUP "\${p#/proc/}"
+done; :`;
 
 export class SetupWork implements Work {
 	readonly o: WorkOptions;
 	record: MachineRecord;
 	session: Session | null = null;
+	/** Bytes of each part that were seen on the drive: a second try starts from them, not from zero. */
 	#have = new Map<string, number>();
+	/** Linux has answered after its last start. */
 	#answered: Promise<void> = Promise.resolve();
+	/** Linux waits for its image now, and the last time that it did. */
+	#stuck = false;
+	#stuckAt = -Infinity;
+	/** The time for the answer begins again. */
+	#again = () => {};
+	#cancelAnswer: (() => void) | null = null;
 
 	constructor(o: WorkOptions) {
 		this.o = o;
@@ -50,6 +81,7 @@ export class SetupWork implements Work {
 		return this.record.setup!;
 	}
 
+	/** The last write makes the machine ready and takes the setup out of its record. A tab that has lost the machine writes nothing (machines.ts). */
 	async keep(setup: SetupRecord): Promise<void> {
 		const s = this.session, was = this.#setup;
 		const advanced = was.state === "settings" && setup.state !== was.state
@@ -74,15 +106,29 @@ export class SetupWork implements Work {
 		});
 	}
 
-	async #open(fresh: boolean, o: Partial<SessionOptions>): Promise<Session> {
+	async #open(fresh: boolean, o: Partial<SessionOptions>, stop: AbortSignal | undefined): Promise<Session> {
 		await this.end();
-		const s = this.session = this.o.begin(this.record, this.o.release, fresh, { newest: null, cold: true, auto: false, background: false, ...o });
+		stop?.throwIfAborted();
+		const s = this.session = this.o.begin(this.record, this.o.release, fresh, { newest: null, cold: true, auto: false, background: this.#idle, ...o });
+		s.addEventListener("stats", (e) => { if (this.session === s) this.#stats((e as CustomEvent<MachineStats>).detail); });
 		this.#answered = new Promise<void>((resolve, reject) => {
-			const late = setTimeout(() => no("guest-silent", `no answer in ${ANSWER_MS} ms`), ANSWER_MS);
-			const no = (code: Code, detail: string) => { clearTimeout(late); reject(new CodedError(code, detail)); };
-			s.addEventListener("proven", () => { clearTimeout(late); resolve(); }, { once: true });
-			s.addEventListener("fail", (e) => { clearTimeout(late); reject(asError((e as CustomEvent<Fault>).detail)); }, { once: true });
+			let late: ReturnType<typeof setTimeout> | undefined, over = false;
+			const end = () => {
+				over = true;
+				clearTimeout(late);
+			};
+			const no = (code: Code, detail: string) => { end(); reject(new CodedError(code, detail)); };
+			// Ending a session ourselves sends no guest power-off event.
+			this.#cancelAnswer = () => no("guest-ended", "setup closed this session");
+			this.#again = () => {
+				clearTimeout(late);
+				if (!over) late = setTimeout(() => no("guest-silent", `no answer in ${ANSWER_MS} ms`), ANSWER_MS);
+			};
+			this.#again();
+			s.addEventListener("proven", () => { end(); resolve(); }, { once: true });
+			s.addEventListener("fail", (e) => { end(); reject(asError((e as CustomEvent<Fault>).detail)); }, { once: true });
 			s.addEventListener("off", (e) => {
+				// A session starts Linux again after a fault. Here the runner decides that.
 				no((e as CustomEvent<Code>).detail, "Linux ended");
 				if (this.session === s) queueMicrotask(() => void this.end());
 			}, { once: true });
@@ -91,18 +137,54 @@ export class SetupWork implements Work {
 		return s;
 	}
 
-	async #start(fresh: boolean, o: Partial<SessionOptions> = {}): Promise<void> {
-		const s = await this.#open(fresh, o);
-		await s.start();
-		await this.#answered;
+	async #start(fresh: boolean, o: Partial<SessionOptions> = {}, stop = this.o.stop): Promise<void> {
+		const s = await this.#open(fresh, o, stop);
+		stop?.throwIfAborted();
+		try {
+			await this.#lined(Promise.all([s.start(), this.#answered]));
+		} catch (e) {
+			// A running guest may never have answered. Retry with a new session.
+			if (this.session === s) await this.end();
+			throw e;
+		}
+		stop?.throwIfAborted();
 		this.record = s.record;
 	}
 
 	async start(stop: AbortSignal): Promise<void> {
 		stop.throwIfAborted();
-		if (this.session?.state === "running") return this.#answered;
+		if (this.session?.state === "running") return this.#lined(this.#answered);
 		// A disk that is there is opened; only this state may make one.
-		await this.#start(before(this.#setup.state, "settings"));
+		await this.#start(before(this.#setup.state, "settings"), {}, stop);
+	}
+
+	/** The programs of the user come before the rest of the image: the user waits for them. */
+	get #idle(): boolean {
+		const { recipe, state } = this.#setup;
+		return !checks(recipe) || before("packages", state);
+	}
+
+	#stats(x: MachineStats): void {
+		const i = x.image, all = part(this.o.release, this.system.image).bytes, here = x.offline || !i?.total ? 1 : i.chunks / i.total;
+		if (!i) return;
+		this.o.onPart?.("image", here, all);
+		this.o.rest(Math.round((1 - here) * all));
+		const stuck = i.stuckMs > STUCK_MS;
+		if (stuck) {
+			this.#stuckAt = performance.now();
+			this.#again();
+		}
+		if (stuck === this.#stuck) return;
+		this.#stuck = stuck;
+		this.o.waits(stuck ? { code: "content-offline", detail: "Linux waits for its image" } : null);
+	}
+
+	/** Work in Linux. What fails because a part of the image did not come is a fault of the line: it passes by itself, and nobody is asked. */
+	async #lined<T>(work: Promise<T>): Promise<T> {
+		return work.catch((e: unknown) => {
+			if (performance.now() - this.#stuckAt > AFTER_MS) throw e;
+			throw new CodedError("content-offline", `Linux waited for its image: ${faultOf(e).detail}`, { cause: e });
+		});
 	}
 
 	#machine() {
@@ -120,20 +202,28 @@ export class SetupWork implements Work {
 	async settings(): Promise<void> {
 		const ops = this.#ops(), { settings: s, features } = this.#setup.recipe;
 		if (!ops.can("settings")) return this.o.line("This system has no settings that setup can change.");
-		await ops.run("settings", [
+		await this.#lined(ops.run("settings", [
 			"--host", hostName(s.title), "--zone", s.zone, ...(s.name.trim() ? ["--name", s.name.trim()] : []), ...(features.includes("desktop") ? ["--keyboard", s.keyboard] : []),
+			// The words of Linux are English without a language of its own, and that needs no more packages.
 			"--language", this.system.english || s.language.startsWith("en") ? "C.UTF-8" : linuxLocale(s.language),
-		]);
+		]));
+		if (!checks(this.#setup.recipe)) await this.#lined(this.#newLogin());
+	}
+
+	/** The shell at the console can be older than the settings, and then it shows the old name for ever. It ends here, and the system logs the user in again on an empty screen. */
+	async #newLogin(): Promise<void> {
+		const { exitCode } = await this.#machine().exec({ file: "/bin/sh", args: ["-c", NEW_LOGIN], timeout: 30_000 });
+		if (exitCode !== 0) this.o.log(`setup: the console did not get a new login: ${exitCode}`);
 	}
 
 	async install(id: string, on: (part: number) => void): Promise<string[]> {
 		const f = this.system.features![id]!;
 		if (f.layer || !f.packages.length) return [];
-		return (await this.#ops().run("install", f.packages, on)).packages ?? [];
+		return (await this.#lined(this.#ops().run("install", f.packages, on))).packages ?? [];
 	}
 
 	async installPackage(name: string): Promise<void> {
-		await this.#ops().run("install", [name]);
+		await this.#lined(this.#ops().run("install", [name]));
 	}
 
 	command(line: string): Promise<void> {
@@ -142,13 +232,20 @@ export class SetupWork implements Work {
 
 	async check(): Promise<void> {
 		const ops = this.#ops(), s = this.session!, t = [performance.now()], lap = () => t.push(performance.now());
+		// A clean end and a start from the disk: what does not come back after that would fail at some later visit.
 		await s.powerOff();
 		await this.#answered.catch(() => {});
-		await new Promise<void>((r) => (s.state === "off" || s.state === "gone" ? r() : s.addEventListener("off", () => r(), { once: true })));
+		const stop = this.o.stop;
+		stop?.throwIfAborted();
+		const off = new Promise<void>((resolve) => {
+			if (s.state === "off" || s.state === "gone") resolve();
+			else s.addEventListener("off", () => resolve(), { once: true, signal: stop });
+		});
+		await (stop ? untilStop(stop, off) : off);
 		lap();
 		await this.#start(false);
 		lap();
-		if (ops.can("check")) await ops.run("check", []);
+		if (ops.can("check")) await this.#lined(ops.run("check", []));
 		lap();
 		this.o.log(`setup: check: ${["the end", "the start", "the look at the packages"].map((what, i) => `${what} ${((t[i + 1]! - t[i]!) / 1000).toFixed(1)} s`).join(", ")}`);
 	}
@@ -156,7 +253,7 @@ export class SetupWork implements Work {
 	async try(id: string): Promise<void> {
 		const { check } = this.system.features![id]!, ops = this.#ops();
 		if (!check?.length || !ops.can("try")) return this.o.line(`${id}: not tested, because ${check?.length ? "this system has no way to do it" : "it has no test"}.`);
-		await ops.run("try", check);
+		await this.#lined(ops.run("try", check));
 		this.o.tested(id);
 	}
 
@@ -173,9 +270,14 @@ export class SetupWork implements Work {
 		return this.session!.how === "resumed";
 	}
 
+	/** It resolves when no write of the session is on its way. */
 	async end(): Promise<void> {
 		const s = this.session;
 		this.session = null;
+		if (this.#stuck) this.o.waits(null);
+		this.#stuck = false;
+		this.#cancelAnswer?.();
+		this.#cancelAnswer = null;
 		if (!s) return;
 		await s.end();
 		this.record = s.record;

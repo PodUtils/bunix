@@ -1,30 +1,36 @@
 // SPDX-License-Identifier: 0BSD
-// The time estimate uses the bytes left, the measured connection speed,
-// and the work measured when the release was built.
+// How long setup still takes. The bytes come from the release, the speed of
+// the line from what arrived in the last seconds, and the speed of this PC
+// from the work that it has done so far. While the line is not measured,
+// nobody knows, and then nobody says a number.
 
 import type { Feature, Release } from "../release.ts";
 import { costOf } from "./catalog.ts";
-import { before, type SetupRecord, type State } from "./state.ts";
+import { before, checks, type SetupRecord, type State } from "./state.ts";
 
 /** Seconds on the build PC. A setup file's packages and commands have no measured time. */
 export const SECONDS = { starting: 12, settings: 8, checking: 16, saving: 8, reopening: 6 };
 export const BASE_SECONDS = Object.values(SECONDS).reduce((a, b) => a + b, 0);
+/** The speed is that of the last seconds. */
 const WINDOW_MS = 15_000, ENOUGH_MS = 1500, GUESS = 2e6;
 
 export class Estimate {
+	/** Bytes a second. */
 	rate: number | null;
+	/** How much slower than the PC of the build this one is. */
 	slow: number;
 	readonly #features: Record<string, Feature>;
 	readonly #all: number;
 	#seen: { t: number; bytes: number }[] = [];
 	readonly #now: () => number;
+	/** Work that this PC did, in seconds of the build and in its own. */
 	#work = { build: 0, own: 0 };
 
 	constructor(r: Release, recipe: SetupRecord["recipe"], rate: number | null, slow: number, now: () => number = () => performance.now()) {
 		this.rate = rate;
 		this.slow = slow;
 		this.#features = r.systems[recipe.system]!.features ?? {};
-		this.#all = costOf(r, recipe).parts;
+		this.#all = costOf(r, recipe).first;
 		this.#now = now;
 	}
 
@@ -42,6 +48,7 @@ export class Estimate {
 		return f ? f.seconds : SECONDS[what as keyof typeof SECONDS] ?? 0;
 	}
 
+	/** Work of this kind begins. Call the result at its end. */
 	begin(what: State | string): () => void {
 		const t = this.#now(), build = this.#build(what);
 		return () => {
@@ -52,6 +59,7 @@ export class Estimate {
 		};
 	}
 
+	/** Seconds of all, and of what is done. `part`: how much of the present step is done, 0 to 1. */
 	#sum(r: SetupRecord, part: number, rate: number): { all: number; done: number; bytes: number } {
 		let all = 0, done = 0, bytes = 0, now = false;
 		const add = (s: number, is: "done" | "now" | "next") => {
@@ -59,7 +67,7 @@ export class Estimate {
 			done += is === "done" ? s : is === "now" ? s * Math.min(1, part) : 0;
 		};
 		add(this.#all / rate, before("loading", r.state) ? "done" : r.state === "loading" ? "now" : "next");
-		for (const s of Object.keys(SECONDS) as (keyof typeof SECONDS)[]) add(SECONDS[s] * this.slow, before(s, r.state) ? "done" : s === r.state ? "now" : "next");
+		for (const s of Object.keys(SECONDS) as (keyof typeof SECONDS)[]) if (s !== "checking" || checks(r.recipe)) add(SECONDS[s] * this.slow, before(s, r.state) ? "done" : s === r.state ? "now" : "next");
 		for (const id of r.recipe.features) {
 			const f = this.#features[id];
 			if (!f) continue;
@@ -71,11 +79,13 @@ export class Estimate {
 		return { all, done, bytes: bytes + (before("loading", r.state) ? 0 : this.#all) };
 	}
 
+	/** How much of all is done, 0 to 1. While the line is not measured, its share of the bar is a guess, and the time is not said. */
 	part(r: SetupRecord, part: number): number {
 		const s = this.#sum(r, part, this.rate ?? GUESS);
 		return s.done / s.all;
 	}
 
+	/** Seconds. Null: bytes are still to come, and nobody knows how fast. */
 	left(r: SetupRecord, part: number): number | null {
 		if ((r.nextPackage ?? 0) < (r.recipe.packages?.length ?? 0) || (r.nextCommand ?? 0) < (r.recipe.commands?.length ?? 0)) return null;
 		const s = this.#sum(r, part, this.rate ?? GUESS);

@@ -94,6 +94,17 @@ test("a kernel with wrong bytes is not used, and the right one of a second answe
 	await assert.rejects(c(get(9)).wasm(p), { code: "content-damaged" });
 });
 
+test("a cache read error still allows startup from a verified kernel", async () => {
+	const r = await release(), kernel = part(r.release, r.release.systems.test!.kernel);
+	const caches = new MemCaches(), cache = await caches.open("bunix-parts"), sent: string[] = [];
+	cache.match = async () => { throw new DOMException("cannot read the cache", "UnknownError"); };
+	const online = content(r.files, { caches, sent });
+	assert.ok(new WebAssembly.Instance(await online.wasm(kernel)) instanceof WebAssembly.Instance);
+	assert.deepEqual(sent, [new URL(`c/${kernel.digest}/${kernel.files[0]}`, PAGE).href]);
+	const wrong = content(r.files, { caches });
+	await assert.rejects(wrong.wasm({ ...kernel, digest: "a".repeat(64) }), { code: "content-missing" });
+});
+
 test("a kept kernel starts while the site stays silent", async () => {
 	const r = await release(), p = part(r.release, r.release.systems.test!.kernel), caches = new MemCaches();
 	await content(r.files, { caches }).keep(p);

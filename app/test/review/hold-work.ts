@@ -60,7 +60,53 @@ const counter = async (x: import("../case.ts").Bench, full: boolean) => {
 	x.ok(ram >= result.last, "the counter in guest RAM went backward");
 };
 
+async function syncFile(x: import("../case.ts").Bench, use: boolean) {
+	let t = await x.first(init);
+	await t.waitRunning();
+	await t.waitText(PROMPT);
+	await t.must(`python3 - <<'PY'
+import os
+with open("/home/user/hold-blocks", "wb") as f:
+    f.write(bytes([11]) * 8192)
+os.sync()
+PY
+cat >/run/hold-write.py <<'PY'
+import os, time
+with open("/dev/hvc0", "w", buffering=1) as out:
+    fd = os.open("/home/user/hold-blocks", os.O_RDWR)
+    print("hold-job armed 1", file=out)
+    time.sleep(2.5)
+    print("hold-job begin 1", file=out)
+    assert os.pwrite(fd, bytes([46]) * 4096, 0) == 4096
+    assert os.pwrite(fd, bytes([79]) * 512, 4608) == 512
+    os.fsync(fd)
+    print("hold-job done 1", file=out)
+PY
+systemd-run -q --unit=hold-fsync /usr/bin/python3 /run/hold-write.py`);
+	await t.waitFor('workLines.some(x => x.what === "armed")');
+	await t.p.evaluate("bunix.session.sleep()");
+	x.eq(await t.p.evaluate('workLines.some(x => x.what === "begin")'), false, "writes start after the save");
+	await t.p.reload();
+	x.eq((await t.waitRunning()).how, "resumed", "return to the open file");
+	if (use) await t.p.evaluate("bunix.session.machine.use()");
+	await t.waitFor('workLines.some(x => x.what === "done")');
+	const ms = await t.p.evaluate<number, undefined>('workLines.find(x => x.what === "done").ms - workLines.find(x => x.what === "begin").ms');
+	x.b.kill("browser");
+	await x.b.gone();
+	await x.b.close();
+	await x.browser();
+	t = await x.tab(init);
+	const boot = await t.waitRunning();
+	x.note(`pwrite and fsync ${Math.round(ms)} ms, after kill ${boot.how} ${boot.why?.code ?? ""}`);
+	await t.must(`python3 - <<'PY'
+with open("/home/user/hold-blocks", "rb") as f:
+    assert f.read() == bytes([46])*4096 + bytes([11])*512 + bytes([79])*512 + bytes([11])*3072
+PY`);
+}
+
 await main({
+	fsync: { run: x => syncFile(x, false) },
+	used: { run: x => syncFile(x, true) },
 	transactions: { async run(x) {
 		const t = await x.first(init);
 		await t.waitRunning();

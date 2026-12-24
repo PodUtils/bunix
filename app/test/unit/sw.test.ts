@@ -6,7 +6,9 @@ import { test } from "node:test";
 import "./sw-navigation.ts";
 import { withEarly } from "../../early.ts";
 import { shellKept } from "../../src/update.ts";
-import { MemCaches } from "./fakes.ts";
+import { partDigest } from "../../src/content.ts";
+import { digestOf } from "../../src/release.ts";
+import { MemCaches, release } from "./fakes.ts";
 
 import { BUILD, OLD, ORIGIN, RELEASE, WORKER, worker } from "./sw-world.ts";
 
@@ -378,6 +380,7 @@ test("a late desktop import uses the kept module even when its name has no .js s
 	const w = await worker({ offline: () => true }), c = await w.caches.open("bunix-parts");
 	await c.put(new URL(`c/${RELEASE}/desktop.json`, ORIGIN).href, new Response('{"module":"desktop","memoryMiB":384}'));
 	for (const file of ["desktop.mjs", "desktop"]) {
+		if (file === "desktop") assert.equal(await c.delete(new Request(new URL(`c/${RELEASE}/desktop.json`, ORIGIN))), true);
 		const path = `c/${RELEASE}/${file}`;
 		await c.put(new URL(path, ORIGIN).href, new Response("export const screen = 1;", { headers: {
 			"content-type": "application/octet-stream", "cross-origin-embedder-policy": "require-corp",
@@ -391,7 +394,8 @@ test("a late desktop import uses the kept module even when its name has no .js s
 });
 
 test("a runtime worker can load from its versioned site URL when its cache cannot be read", async () => {
-	const w = await worker(), path = `c/${RELEASE}/vm-worker.js`, original = globalThis.fetch;
+	const digest = await digestOf(new TextEncoder().encode("export {};"));
+	const w = await worker(), path = `c/${digest}/vm-worker.js`, original = globalThis.fetch;
 	const unavailable = async () => { throw new Error("cache read failed"); };
 	w.caches.open = unavailable;
 	w.caches.match = unavailable;
@@ -429,6 +433,7 @@ test("the shell never serves an unchecked script after a cache miss", async () =
 test("activation leaves shell caches of other registrations on this origin alone", async () => {
 	const w = await worker();
 	const other = ["111111111111", "222222222222", OLD].map((id) => `bunix-site:${encodeURIComponent(ORIGIN + "archive/")}:${id}`);
+	other.push("bunix-shell-preview-assets");
 	for (const name of other) {
 		const c = await w.caches.open(name);
 		await c.put(new URL("archive/installed-at", ORIGIN).href, new Response("123"));
@@ -441,9 +446,10 @@ test("activation leaves shell caches of other registrations on this origin alone
 });
 
 test("the page is kept only when its files are in the cache of its service worker", async () => {
-	const w = await worker(), page = new URL(ORIGIN), shell = (globalThis as unknown as { SHELL: string[] }).SHELL, kept = () => shellKept(BUILD, page);
+	const w = await worker(), page = new URL(ORIGIN), kept = () => shellKept(BUILD, page);
 	Object.assign(w.caches, { has: async (n: string) => (await w.caches.keys()).includes(n) });
-	let active: object | null = {};
+	const responder = { postMessage(data: string, ports: MessagePort[]) { w.on.get("message")!({ data, ports }); } };
+	let active: object | null = responder;
 	Object.defineProperty(globalThis, "navigator", { configurable: true, value: { serviceWorker: { getRegistration: async () => ({ active, scope: page.href }) } } });
 	assert.equal(await kept(), false);
 	assert.deepEqual(await w.caches.keys(), [], "the question makes no cache");
@@ -452,6 +458,8 @@ test("the page is kept only when its files are in the cache of its service worke
 	assert.equal(await kept(), true);
 	assert.equal(await shellKept(OLD, page), false);
 	const cache = await w.caches.open(await w.current());
+	assert.equal(await cache.delete(new Request(new URL("installed-at", page))), true);
+	assert.equal(await kept(), true, "the active worker can reopen its complete shell without the cleanup timestamp");
 	const script = new URL(WORKER, page).href;
 	const copy = await cache.match(script);
 	await cache.delete(new Request(script));
@@ -460,7 +468,31 @@ test("the page is kept only when its files are in the cache of its service worke
 	assert.equal(await kept(), true);
 	active = null;
 	assert.equal(await kept(), false);
-	active = {};
+	active = responder;
 	await (await w.caches.open(await w.current())).delete({ url: page.href } as Request);
 	assert.equal(await kept(), false, "the worker is active, but the page is gone");
+});
+
+test("a desktop cache miss verifies all files before serving the requested module", async (t) => {
+	const w = await worker(), encoder = new TextEncoder();
+	const files: [string, ArrayBuffer][] = [["desktop.json", "{}"], ["display", "export default 7;"]].map(
+		([name, body]) => [name!, encoder.encode(body).buffer]);
+	const digest = await partDigest(files), saved = await release();
+	saved.release.parts[digest] = { role: "desktop", need: "demand", files: files.map(([name]) => name),
+		bytes: files.reduce((sum, [, bytes]) => sum + bytes.byteLength, 0) };
+	const descriptor = JSON.stringify(saved.release), id = await digestOf(encoder.encode(descriptor));
+	const parts = await w.caches.open("bunix-parts");
+	await parts.put(new URL(`c/${id}/release.json`, ORIGIN).href, new Response(descriptor));
+	const path = `c/${digest}/display`;
+	let damaged = true;
+	t.mock.method(globalThis, "fetch", async (input: string | Request | URL) => {
+		const href = input instanceof Request ? input.url : String(input);
+		const file = files.find(([name]) => href === new URL(`c/${digest}/${name}`, ORIGIN).href);
+		return file ? new Response(damaged && file[0] === "desktop.json" ? "[]" : file[1], { headers: { "content-type": "application/octet-stream" } }) : new Response(null, { status: 404 });
+	});
+	assert.ok(!(await w.ask(path, "script").catch(() => undefined))?.ok, "a changed sibling invalidates the part");
+	damaged = false;
+	const r = await w.ask(path, "script");
+	assert.equal(await r.text(), "export default 7;");
+	assert.match(r.headers.get("content-type") ?? "", /javascript/);
 });

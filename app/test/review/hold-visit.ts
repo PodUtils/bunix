@@ -19,7 +19,7 @@ await main({
 		};
 		await sleepAndReturn();
 		const results = await t.p.evaluate(`(() => {
-			const s = bunix.session, m = s.machine, first = m.saveNow(2000);
+			const s = bunix.session, m = s.machine, first = m.saveNow(2000) || m.written;
 			s.write("after=kept; echo delivered-$((7*9))\\r");
 			const repeat = m.saveNow(2000), written = m.written;
 			m.goOn();

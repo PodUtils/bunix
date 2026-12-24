@@ -132,7 +132,7 @@ test("an ended offline check releases the previous machine's readiness", async (
 	offline.stats(stats(true, 1, 1));
 	assert.equal(offline.state.ready, true);
 	offline.end();
-	assert.deepEqual(offline.state, { ready: false, missing: false, have: 0, all: 0, waits: false });
+	assert.deepEqual(offline.state, { ready: false, missing: false, have: 0, all: 0, waits: false, noRoom: false });
 });
 
 test("a kernel recovered online can start offline after the page reports ready", async () => {

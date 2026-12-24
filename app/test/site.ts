@@ -215,3 +215,12 @@ export function profile(name: string, fresh = true): string {
 }
 
 export { Chrome, sleep };
+
+/** The page of the next visit. After a crash Edge brings the old tabs back by itself, and then the user has the machine there. */
+export async function visit(b: Chrome, s: Address): Promise<Tab> {
+	for (const end = Date.now() + (process.platform === "win32" ? 1500 : 0); Date.now() < end; await sleep(50)) {
+		const p = b.ctx.pages().find((x) => (x as unknown as { url(): string }).url().startsWith(s.url));
+		if (p) return new Tab(p, s);
+	}
+	return Tab.open(b, s);
+}

@@ -3,10 +3,14 @@
 // The first navigation through the worker also gets isolation headers.
 
 import { CodedError } from "../../mem/src/codes.ts";
+import type { EarlyKeys } from "./keys-early.ts";
 import type { Menu } from "./menu.ts";
 
 /** The bundled entry script lives in p/BUILD/. */
 const ENTRY = /\/p\/([0-9a-f]{12})\/[^/]+$/;
+
+/** Reloading would discard input collected by the first script on the page. */
+const hasInput = () => !!(globalThis as { bunixKeys?: EarlyKeys }).bunixKeys?.list.length;
 
 /** Include registration in the deadline. A late install can serve the next visit. */
 function installed(registration: Promise<ServiceWorkerRegistration>): Promise<boolean> {
@@ -44,7 +48,7 @@ export async function updatePage(build: string, script = import.meta.url): Promi
 	if (own && own !== build) {
 		// A host in the middle of a deployment can answer with several build IDs.
 		try {
-			if (sessionStorage.getItem(mismatch) === null) {
+			if (!hasInput() && sessionStorage.getItem(mismatch) === null) {
 				sessionStorage.setItem(mismatch, "1");
 				location.reload();
 				return true;
@@ -61,14 +65,13 @@ export async function updatePage(build: string, script = import.meta.url): Promi
 		});
 		const reg = sw.register(worker, { updateViaCache: "none" });
 		void reg.catch(() => {});
-		// This page has all that it needs, and the next visit comes through the worker: nobody waits for a second load. But the worker of
-		// a parent site can control the first visit to this directory, and then this page needs its own one.
+		// A host with isolation headers needs another load only to leave a parent worker.
 		if (crossOriginIsolated && (!sw.controller || sw.controller.scriptURL === worker)) {
 			sessionStorage.removeItem(isolate);
 			return false;
 		}
-		if (sessionStorage.getItem(isolate) === build) return false;
-		if (!(await installed(reg))) return false;
+		if (sessionStorage.getItem(isolate) === build || hasInput()) return false;
+		if (!(await installed(reg)) || hasInput()) return false;
 		// No machine has started. A fresh navigation can use the active worker.
 		sessionStorage.setItem(isolate, build);
 		location.reload();
@@ -101,16 +104,47 @@ export function watchInstall(menu: Pick<Menu, "setInstall">, done: () => unknown
 	}
 }
 
-/** Check each file in the installed shell before reporting offline readiness. */
-export async function shellKept(build: string, page: URL): Promise<boolean> {
-	const base = new URL("./", page), name = `bunix-site:${encodeURIComponent(base.href)}:${build}`;
-	const reg = await navigator.serviceWorker?.getRegistration(base.href);
-	if (!reg?.active || reg.scope !== base.href || !(await caches.has(name))) return false;
+/** An old page can have a newer worker at its next navigation. */
+async function activeBuild(worker: ServiceWorker): Promise<string | null> {
+	const { port1, port2 } = new MessageChannel();
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		return await new Promise((resolve) => {
+			port1.onmessage = ({ data }) => resolve(typeof data === "string" && /^[0-9a-f]{12}$/.test(data) ? data : null);
+			timer = setTimeout(resolve, 1500, null);
+			worker.postMessage("shell-build", [port2]);
+		});
+	} catch {
+		return null;
+	} finally {
+		clearTimeout(timer);
+		port1.close();
+		port2.close();
+	}
+}
+
+async function complete(build: string, base: URL): Promise<boolean> {
+	const name = `bunix-site:${encodeURIComponent(base.href)}:${build}`;
+	if (!(await caches.has(name))) return false;
 	const cache = await caches.open(name);
 	const descriptor = await cache.match(new URL("site.json", base).href);
 	const site = await descriptor?.json().catch(() => null);
 	if (site?.build !== build || !Array.isArray(site.shell) || !site.shell.includes("./")) return false;
 	const present = new Set((await cache.keys()).map((request) => request.url));
-	return present.has(new URL("installed-at", base).href) && site.shell.every((path: unknown) =>
+	return site.shell.every((path: unknown) =>
 		typeof path === "string" && present.has(new URL(path, base).href));
+}
+
+/** Check the files this document uses and the ones an offline reload will use. */
+export async function shellKept(build: string, page: URL): Promise<boolean> {
+	const base = new URL("./", page), reg = await navigator.serviceWorker?.getRegistration(base.href);
+	const active = reg?.active;
+	if (!active || reg.scope !== base.href) return false;
+	const waiting = reg.waiting;
+	const [current, next] = await Promise.all([activeBuild(active), waiting ? activeBuild(waiting) : null]);
+	if (!current || !(await complete(build, base))) return false;
+	if (current !== build && !(await complete(current, base))) return false;
+	// Closing the last tab can activate this worker without a takeover request.
+	if (waiting && (!next || !(await complete(next, base)))) return false;
+	return reg.active === active && reg.waiting === waiting;
 }

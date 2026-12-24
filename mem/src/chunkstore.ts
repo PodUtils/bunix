@@ -88,11 +88,8 @@ export class ChunkStore {
 	#sync?: Promise<void>;
 
 	private constructor(dir: FileDir, codec: Codec, data: SyncFile, index: SyncFile) {
-		this.#dir = dir;
-		this.#names = !dir.syncNames;
-		this.codec = codec;
-		this.#data = data;
-		this.#index = index;
+		this.#dir = dir; this.#names = !dir.syncNames; this.codec = codec;
+		this.#data = data; this.#index = index;
 	}
 
 	/** The first machine writes. Others can read the same image while the writer fills it. */
@@ -106,8 +103,7 @@ export class ChunkStore {
 			await s.#join(id, waitMs);
 			return s;
 		} catch (e) {
-			data?.close();
-			index.close();
+			data?.close(); index.close();
 			throw e;
 		}
 	}
@@ -153,8 +149,7 @@ export class ChunkStore {
 			} else this.#load(head);
 			this.#owner = owner;
 			if (owner) {
-				this.#reads?.close();
-				this.#reads = null;
+				this.#reads?.close(); this.#reads = null;
 			} else if (head) {
 				this.#reads = guard;
 				guard = null;
@@ -281,8 +276,7 @@ export class ChunkStore {
 		if (this.#closed) throw new CodedError("state", "the image is closed");
 		if (!this.#owner) {
 			this.#reset(id);
-			this.#reads?.close();
-			this.#reads = null;
+			this.#reads?.close(); this.#reads = null;
 			return;
 		}
 		const alone = await this.#dir.open("readers", true).catch((e: unknown) => {

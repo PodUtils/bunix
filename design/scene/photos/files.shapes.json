@@ -1,1 +1,154 @@
-[{"role": "window", "x": 0, "y": 0, "w": 500.0, "h": 290.0}, {"role": "title bar", "x": 0, "y": 0, "w": 500.0, "h": 36}, {"role": "title button", "x": 450.0, "y": 4, "w": 46, "h": 32, "text": "close"}, {"role": "title button", "x": 404.0, "y": 4, "w": 46, "h": 32, "text": "maximize"}, {"role": "title button", "x": 358.0, "y": 4, "w": 46, "h": 32, "text": "minimize"}, {"role": "title icon", "x": 14, "y": 12, "w": 16, "h": 16}, {"role": "frame", "x": 0.0, "y": 0.0, "w": 500, "h": 290, "text": "maria"}, {"role": "tool bar", "x": 4.0, "y": 36.0, "w": 492, "h": 45}, {"role": "toggle button", "x": 12.0, "y": 41.0, "w": 32, "h": 34, "text": "Menu"}, {"role": "button", "x": 44.0, "y": 41.0, "w": 32, "h": 34, "text": "Back"}, {"role": "button", "x": 76.0, "y": 41.0, "w": 32, "h": 34, "text": "Forward"}, {"role": "button", "x": 108.0, "y": 41.0, "w": 32, "h": 34, "text": "Open Parent"}, {"role": "button", "x": 140.0, "y": 41.0, "w": 32, "h": 34, "text": "Home"}, {"role": "toggle button", "x": 204.0, "y": 41.0, "w": 68, "h": 34, "text": "maria"}, {"role": "toggle button", "x": 456.0, "y": 41.0, "w": 32, "h": 34, "text": "Search for Files..."}, {"role": "split pane", "x": 4.0, "y": 81.0, "w": 492, "h": 205}, {"role": "split pane", "x": 4.0, "y": 81.0, "w": 492, "h": 205}, {"role": "split pane", "x": 4.0, "y": 81.0, "w": 492, "h": 205}, {"role": "page tab list", "x": 4.0, "y": 81.0, "w": 492, "h": 205}, {"role": "directory pane", "x": 4.0, "y": 81.0, "w": 492, "h": 205, "text": "Icon view"}]
+[
+ {
+  "role": "window",
+  "x": 0,
+  "y": 0,
+  "w": 500.0,
+  "h": 290.0
+ },
+ {
+  "role": "title bar",
+  "x": 0,
+  "y": 0,
+  "w": 500.0,
+  "h": 36
+ },
+ {
+  "role": "title button",
+  "x": 450.0,
+  "y": 4,
+  "w": 46,
+  "h": 32,
+  "text": "close"
+ },
+ {
+  "role": "title button",
+  "x": 404.0,
+  "y": 4,
+  "w": 46,
+  "h": 32,
+  "text": "maximize"
+ },
+ {
+  "role": "title button",
+  "x": 358.0,
+  "y": 4,
+  "w": 46,
+  "h": 32,
+  "text": "minimize"
+ },
+ {
+  "role": "title icon",
+  "x": 14,
+  "y": 12,
+  "w": 16,
+  "h": 16
+ },
+ {
+  "role": "frame",
+  "x": 0.0,
+  "y": 0.0,
+  "w": 500,
+  "h": 290,
+  "text": "maria"
+ },
+ {
+  "role": "tool bar",
+  "x": 4.0,
+  "y": 36.0,
+  "w": 492,
+  "h": 45
+ },
+ {
+  "role": "toggle button",
+  "x": 12.0,
+  "y": 41.0,
+  "w": 32,
+  "h": 34,
+  "text": "Menu"
+ },
+ {
+  "role": "button",
+  "x": 44.0,
+  "y": 41.0,
+  "w": 32,
+  "h": 34,
+  "text": "Back"
+ },
+ {
+  "role": "button",
+  "x": 76.0,
+  "y": 41.0,
+  "w": 32,
+  "h": 34,
+  "text": "Forward"
+ },
+ {
+  "role": "button",
+  "x": 108.0,
+  "y": 41.0,
+  "w": 32,
+  "h": 34,
+  "text": "Open Parent"
+ },
+ {
+  "role": "button",
+  "x": 140.0,
+  "y": 41.0,
+  "w": 32,
+  "h": 34,
+  "text": "Home"
+ },
+ {
+  "role": "toggle button",
+  "x": 204.0,
+  "y": 41.0,
+  "w": 68,
+  "h": 34,
+  "text": "maria"
+ },
+ {
+  "role": "toggle button",
+  "x": 456.0,
+  "y": 41.0,
+  "w": 32,
+  "h": 34,
+  "text": "Search for Files..."
+ },
+ {
+  "role": "split pane",
+  "x": 4.0,
+  "y": 81.0,
+  "w": 492,
+  "h": 205
+ },
+ {
+  "role": "split pane",
+  "x": 4.0,
+  "y": 81.0,
+  "w": 492,
+  "h": 205
+ },
+ {
+  "role": "split pane",
+  "x": 4.0,
+  "y": 81.0,
+  "w": 492,
+  "h": 205
+ },
+ {
+  "role": "page tab list",
+  "x": 4.0,
+  "y": 81.0,
+  "w": 492,
+  "h": 205
+ },
+ {
+  "role": "directory pane",
+  "x": 4.0,
+  "y": 81.0,
+  "w": 492,
+  "h": 205,
+  "text": "Icon view"
+ }
+]

@@ -1,1 +1,142 @@
-[{"role": "window", "x": 0, "y": 0, "w": 380.0, "h": 232.0}, {"role": "title bar", "x": 0, "y": 0, "w": 380.0, "h": 36}, {"role": "title button", "x": 330.0, "y": 4, "w": 46, "h": 32, "text": "close"}, {"role": "title button", "x": 284.0, "y": 4, "w": 46, "h": 32, "text": "maximize"}, {"role": "title button", "x": 238.0, "y": 4, "w": 46, "h": 32, "text": "minimize"}, {"role": "title icon", "x": 14, "y": 12, "w": 16, "h": 16}, {"role": "frame", "x": 0.0, "y": 0.0, "w": 380, "h": 232, "text": "Terminal"}, {"role": "page tab list", "x": 4.0, "y": 36.0, "w": 372, "h": 192}, {"role": "text line", "x": 4.0, "y": 36.0, "w": 256, "h": 20, "text": "maria:~$ head -1 /etc/os-release"}, {"role": "text line", "x": 4.0, "y": 56.0, "w": 336, "h": 20, "text": "PRETTY_NAME=\"Debian GNU/Linux 13 (trixie)\""}, {"role": "text line", "x": 4.0, "y": 76.0, "w": 104, "h": 20, "text": "maria:~$ date"}, {"role": "text line", "x": 4.0, "y": 96.0, "w": 224, "h": 20, "text": "Wed Dec 23 16:39:07 UTC 2026"}, {"role": "text line", "x": 4.0, "y": 116.0, "w": 88, "h": 20, "text": "maria:~$ ls"}, {"role": "text line", "x": 4.0, "y": 136.0, "w": 224, "h": 20, "text": "Documents   Music     Videos"}, {"role": "text line", "x": 4.0, "y": 156.0, "w": 248, "h": 20, "text": "Downloads   Pictures  notes.txt"}, {"role": "text line", "x": 4.0, "y": 176.0, "w": 160, "h": 20, "text": "Letter.odt  Projects"}, {"role": "text line", "x": 4.0, "y": 196.0, "w": 64, "h": 20, "text": "maria:~$"}, {"role": "terminal", "x": 4.0, "y": 36.0, "w": 372, "h": 192, "text": "Terminal"}]
+[
+ {
+  "role": "window",
+  "x": 0,
+  "y": 0,
+  "w": 380.0,
+  "h": 232.0
+ },
+ {
+  "role": "title bar",
+  "x": 0,
+  "y": 0,
+  "w": 380.0,
+  "h": 36
+ },
+ {
+  "role": "title button",
+  "x": 330.0,
+  "y": 4,
+  "w": 46,
+  "h": 32,
+  "text": "close"
+ },
+ {
+  "role": "title button",
+  "x": 284.0,
+  "y": 4,
+  "w": 46,
+  "h": 32,
+  "text": "maximize"
+ },
+ {
+  "role": "title button",
+  "x": 238.0,
+  "y": 4,
+  "w": 46,
+  "h": 32,
+  "text": "minimize"
+ },
+ {
+  "role": "title icon",
+  "x": 14,
+  "y": 12,
+  "w": 16,
+  "h": 16
+ },
+ {
+  "role": "frame",
+  "x": 0.0,
+  "y": 0.0,
+  "w": 380,
+  "h": 232,
+  "text": "Terminal"
+ },
+ {
+  "role": "page tab list",
+  "x": 4.0,
+  "y": 36.0,
+  "w": 372,
+  "h": 192
+ },
+ {
+  "role": "text line",
+  "x": 4.0,
+  "y": 36.0,
+  "w": 256,
+  "h": 20,
+  "text": "maria:~$ head -1 /etc/os-release"
+ },
+ {
+  "role": "text line",
+  "x": 4.0,
+  "y": 56.0,
+  "w": 336,
+  "h": 20,
+  "text": "PRETTY_NAME=\"Debian GNU/Linux 13 (trixie)\""
+ },
+ {
+  "role": "text line",
+  "x": 4.0,
+  "y": 76.0,
+  "w": 104,
+  "h": 20,
+  "text": "maria:~$ date"
+ },
+ {
+  "role": "text line",
+  "x": 4.0,
+  "y": 96.0,
+  "w": 224,
+  "h": 20,
+  "text": "Thu Dec 24 09:16:04 UTC 2026"
+ },
+ {
+  "role": "text line",
+  "x": 4.0,
+  "y": 116.0,
+  "w": 88,
+  "h": 20,
+  "text": "maria:~$ ls"
+ },
+ {
+  "role": "text line",
+  "x": 4.0,
+  "y": 136.0,
+  "w": 224,
+  "h": 20,
+  "text": "Documents   Music     Videos"
+ },
+ {
+  "role": "text line",
+  "x": 4.0,
+  "y": 156.0,
+  "w": 248,
+  "h": 20,
+  "text": "Downloads   Pictures  notes.txt"
+ },
+ {
+  "role": "text line",
+  "x": 4.0,
+  "y": 176.0,
+  "w": 160,
+  "h": 20,
+  "text": "Letter.odt  Projects"
+ },
+ {
+  "role": "text line",
+  "x": 4.0,
+  "y": 196.0,
+  "w": 64,
+  "h": 20,
+  "text": "maria:~$"
+ },
+ {
+  "role": "terminal",
+  "x": 4.0,
+  "y": 36.0,
+  "w": 372,
+  "h": 192,
+  "text": "Terminal"
+ }
+]

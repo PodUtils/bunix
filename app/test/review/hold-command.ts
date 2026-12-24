@@ -4,7 +4,7 @@
 import { main, type Bench } from "../case.ts";
 import { PROMPT } from "../site.ts";
 
-async function check(x: Bench, stream: boolean) {
+async function check(x: Bench, mode: "stream" | "exec" | "after") {
 	const init = "globalThis.bunixTest = { session: { times: { quietFirst: 60000, quietHidden: 60000 } } }";
 	let t = await x.first(init);
 	await t.waitRunning();
@@ -14,22 +14,25 @@ async function check(x: Bench, stream: boolean) {
 	await t.p.reload();
 	const first = await t.waitRunning();
 	x.eq(first.how, "resumed", "initial return");
-	const result = await t.p.evaluate(async stream => {
+	const result = await t.p.evaluate(async mode => {
 		const { machine: m } = (globalThis as unknown as { bunix: { session: { machine: {
 			ask(op: string, arg: object): Promise<{ code: number }>;
 			exec(arg: object): Promise<{ exitCode: number }>;
 			saveNow(ms: number): boolean;
+			readonly ending: boolean;
 		} } } }).bunix.session;
+		const first = mode === "after" ? m.saveNow(2000) : null;
 		const t0 = performance.now();
 		const args = ["-c", "printf accepted >/run/hold-command && test \"$(cat /run/hold-command)\" = accepted"];
 		const cmd = { file: "/bin/sh", args };
-		const exit = stream ? (await m.ask("run", { ...cmd, id: 73, silence: 10000 })).code
+		const exit = mode === "stream" ? (await m.ask("run", { ...cmd, id: 73, silence: 10000 })).code
 			: (await m.exec(cmd)).exitCode;
-		const ranAt = performance.now();
+		const ranAt = performance.now(), ending = m.ending;
 		const saved = m.saveNow(2000);
-		return { exit, saved, runMs: Math.round(ranAt - t0), closeMs: Math.round(performance.now() - ranAt) };
-	}, stream);
+		return { first, exit, ending, saved, runMs: Math.round(ranAt - t0), closeMs: Math.round(performance.now() - ranAt) };
+	}, mode);
 	x.note(JSON.stringify(result));
+	if (mode === "after") x.eq(result.first, true, "the first close was confirmed");
 	x.eq(result.exit, 0, "the command wrote and read its result");
 	x.ok(result.saved, "this trial needs a successful close");
 	x.b.kill("browser");
@@ -43,6 +46,7 @@ async function check(x: Bench, stream: boolean) {
 }
 
 await main({
-	stream: { run: x => check(x, true) },
-	exec: { run: x => check(x, false) },
+	stream: { run: x => check(x, "stream") },
+	exec: { run: x => check(x, "exec") },
+	after: { run: x => check(x, "after") },
 });

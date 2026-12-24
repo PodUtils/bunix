@@ -36,6 +36,8 @@ Chromium 161 on Linux passed `app/test/e2e.ts soon` in 97 seconds. All 18 report
 
 The existing test sleeps after recording each return. Each delay therefore applies to the following close. The first close starts from sleep, and the last delay has no following close. Its result does not establish all 18 labeled combinations of delay and close method.
 
+`app/test/review/hold-visit.ts` passed in 64 seconds. The second close rejected a key waiting on the page. After `goOn`, the shell received it. A key sent immediately before the next close survived a kill. Both shell variables survived a move to another tab on the following return. Handover took 7,605 ms, including save, release and load.
+
 ## Memory cost
 
 On Node 24.24.0, 512 held 4 KiB requests referred to 2 MiB of a preallocated wasm memory. After GC, their JS heap cost was 314,960 bytes. With the close lock held, 4,096 requests referred to 16 MiB and added 2,421,384 heap bytes. Both trials added zero ArrayBuffer bytes and delivered the original backing buffer to the disk. These are synthetic queue sizes. The measurement does not establish the maximum queue depth of Linux.

@@ -78,7 +78,7 @@ async function everything(x: Bench): Promise<void> {
 async function light(x: Bench): Promise<void> {
 	const t = await open(x), words = (id: string) => t.p.evaluate(`document.getElementById(${JSON.stringify(id)}).textContent`) as Promise<string>;
 	await until(t, "the time on this line, at both", "/ Setup takes /.test(document.getElementById('setup-offer').textContent) && / MB, (about|less)/.test(document.getElementById('setup-text').textContent)", 60_000);
-	const full = Number(/about (\d+) MB/.exec(await words("setup-offer"))?.[1]), less = Number(/instead: (\d+) MB/.exec(await words("setup-text"))?.[1]);
+	const full = Number(/about (\d+) MB/.exec(await words("setup-offer"))?.[1]), less = Number(/only: (\d+) MB/.exec(await words("setup-text"))?.[1]);
 	x.ok(less > 0 && less < full, `text only is smaller: ${less} of ${full} MB`);
 	await own(t, "use");
 	x.match(await t.p.evaluate("document.getElementById('setup').innerText") as string, new RegExp(`Downloads ${less} MB in all\\.`), "the same size on the page of the desktop");

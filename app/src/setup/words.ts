@@ -28,7 +28,7 @@ const EN = {
 		title: "Set up Linux in this browser",
 		lead: (os: string) => `${os || "Your operating system"} stays as it is. Linux runs in this browser. Your Linux files stay here when you close the tab. You can delete your Linux and its files at any time. You don't need an account.`,
 		main: "Install the recommended Linux",
-		text: (bytes: string, time: string | null) => `Install text only instead: ${bytes}${time ? `, ${time}` : ""}`,
+		text: (bytes: string, time: string | null) => `Install text only: ${bytes}${time ? `, ${time}` : ""}`,
 		own: "Choose my own setup",
 		open: "Open a saved copy (.bunix file)",
 		what: (what: string, bytes: string, space: string, time: string | null) => `We recommend ${what} for this PC. Setup downloads about ${bytes}. You'll need about ${space} on the drive.${time ? ` Setup takes ${time} on your connection.` : ""}`,

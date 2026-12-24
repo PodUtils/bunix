@@ -2,13 +2,16 @@
 /* A touch screen and a pen, as HID devices that this program makes with
  * /dev/uhid. The kernel's own devices of the page have none of them. X finds each one by itself; the page uses it when X has
  * opened it, and the pointer until then. */
+#define _GNU_SOURCE
 #include "agent.h"
 
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/uhid.h>
+#include <poll.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <unistd.h>
 
 enum { TOUCH, PEN, KINDS };
@@ -48,14 +51,6 @@ static int fd[KINDS] = { -1, -1 }, many;
 static uint8_t opened;
 static struct { uint8_t id, down; uint8_t at[4]; } fingers[FINGERS];
 
-int hid_can(void) { return !access("/dev/uhid", W_OK); }
-int hid_fd(int i) { return i < KINDS ? fd[i] : -1; }
-
-void hid_tell(void)
-{
-	if (opened) frame('i', 0, &opened, 1);
-}
-
 static void make(int kind)
 {
 	static const struct { const char *name; const uint8_t *d; size_t n; } what[] = {
@@ -89,11 +84,10 @@ static void report(int kind, const uint8_t *d, size_t n)
 }
 
 /* The kernel asks and tells. Without an answer its driver waits 5 seconds. */
-void hid_read(int kind)
+static void hid_read(int kind)
 {
 	struct uhid_event e, a = { 0 };
 	while (read(fd[kind], &e, sizeof e) > 0) {
-		uint8_t was = opened;
 		if (e.type == UHID_OPEN) opened |= 1 << kind;
 		else if (e.type == UHID_CLOSE) opened &= ~(1 << kind);
 		else if (e.type == UHID_GET_REPORT) {
@@ -111,7 +105,6 @@ void hid_read(int kind)
 			a.u.set_report_reply.err = 0;
 			if (write(fd[kind], &a, sizeof a) < 0) perror("web-desktop-agent: uhid");
 		}
-		if (opened != was) frame('i', 0, &opened, 1);
 	}
 }
 
@@ -152,7 +145,17 @@ static const uint8_t *last_pen(const uint8_t *d)
 	return p;
 }
 
-void hid_order(const uint8_t *d, size_t n)
+/* The pen leaves where it was last. */
+static void pen_out(void)
+{
+	uint8_t r[9];
+	if (!last_pen(NULL)[0]) return;
+	memcpy(r, last_pen(NULL), 9);
+	r[0] = r[5] = r[6] = 0;
+	report(PEN, last_pen(r), 9);
+}
+
+static void hid_order(const uint8_t *d, size_t n)
 {
 	if (!n) return;
 	switch (d[0]) {
@@ -160,18 +163,35 @@ void hid_order(const uint8_t *d, size_t n)
 		for (int i = 0; n == 2 && i < KINDS; i++) if (d[1] >> i & 1) make(i);
 		break;
 	case 't': touching(d + 1, n - 1); break;
-	case 'p': if (n == 10) report(PEN, last_pen(d + 1), 9); break;
+	case 'p':
+		if (n != 10) break;
+		if (d[1] & 1) report(PEN, last_pen(d + 1), 9);
+		else pen_out();
+		break;
 	}
 }
 
-/* The page is gone: no finger and no pen stays on the screen. */
-void hid_reset(void)
+/* web-desktop-hid.service, as root: only this program opens /dev/uhid. A
+ * program of the user can move a finger and a pen, as it can move the mouse
+ * with XTEST, and can make no other device. One client, the agent of the
+ * desktop. systemd gives the socket as file 3; the devices end with the client.
+ * Each order gets an answer, { 1, KINDS }, when the kernel has it. { 0, KINDS }
+ * comes by itself: X opened a device, or closed it. */
+int hid_serve(void)
 {
-	touching(NULL, 0);
-	if (last_pen(NULL)[0]) {
-		uint8_t r[9];
-		memcpy(r, last_pen(NULL), 9);
-		r[0] = r[5] = r[6] = 0;
-		report(PEN, last_pen(r), 9);
+	int c = accept4(3, NULL, NULL, SOCK_CLOEXEC);
+	if (c < 0) return perror("web-desktop-agent: hid"), 1;
+	for (;;) {
+		struct pollfd p[] = { { c, POLLIN, 0 }, { fd[TOUCH], POLLIN, 0 }, { fd[PEN], POLLIN, 0 } };
+		if (poll(p, 3, -1) < 0 && errno != EINTR) return perror("web-desktop-agent: hid"), 1;
+		uint8_t was = opened;
+		for (int i = 0; i < KINDS; i++) if (p[1 + i].revents) hid_read(i);
+		if (opened != was && send(c, (uint8_t[]){ 0, opened }, 2, MSG_NOSIGNAL) < 0) return 0;
+		if (!p[0].revents) continue;
+		uint8_t d[1 + 5 * FINGERS];
+		ssize_t n = recv(c, d, sizeof d, 0);
+		if (n <= 0) return 0;
+		hid_order(d, n);
+		if (send(c, (uint8_t[]){ 1, opened }, 2, MSG_NOSIGNAL) < 0) return 0;
 	}
 }

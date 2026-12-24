@@ -11,11 +11,12 @@
  *                                       it; the page makes it louder or not
  *   web-desktop-agent ready DISPLAY     wait until the X server answers, at
  *                                       most 60 seconds
+ *   web-desktop-agent hid               web-desktop-hid.service: the devices
+ *                                       for touch and pen
  *
  * It needs DISPLAY, HOME and XDG_RUNTIME_DIR, and no init system, no D-Bus
  * and no other program of a distribution. It does: the clipboard (text, both
- * ways), files into ~/Downloads and out, and touch and pen (it writes to
- * /dev/uhid for them). With a HELPER it runs that
+ * ways), files into ~/Downloads and out, and touch and pen. With a HELPER it runs that
  * program for a new size of the screen ("size W H DPI"), a keyboard layout
  * ("layout NAME VARIANT") and a change of the display ("hotplug").
  * src/agent.ts has the frames, and test/agent.ts tests both sides together.
@@ -85,10 +86,14 @@ void order(char type, uint32_t id, const uint8_t *d, size_t n)
 	case 'F': file_begin(id, d, n); break;
 	case 'D': file_data(id, d, n); break;
 	case 'E': file_end(id); break;
-	case 'I': hid_order(d, n); break;
+	case 'I': fingers_order(d, n); break;
 	case 'T': file_answer(id, 1); break;
 	case 'N': file_answer(id, 0); break;
 	case 'Y':
+		if (n && d[0] == 'E') {
+			paste_escape(d + 1, n - 1);
+			break;
+		}
 		if (n == 3 && d[0] == 'P' && pointer_wait(id, d[1], d[2])) break;
 		sync_input(id, !n || d[0] != 'P' ? NO_CLIENT : n == 3 ? AFTER_CLICK : AFTER_PASTE);
 		break;
@@ -131,18 +136,15 @@ static int serve(void)
 		struct pollfd p[] = {
 			{ X.fd, POLLIN, 0 }, { v, POLLIN, 0 }, { page, POLLIN | (page_waiting() ? POLLOUT : 0), 0 },
 			{ file_active() || file_waits() || seat ? -1 : u, POLLIN, 0 }, { file_active() || file_waits() ? -1 : local_client(), POLLIN, 0 },
-			{ hid_fd(0), POLLIN, 0 }, { hid_fd(1), POLLIN, 0 },
+			{ fingers_fd(), POLLIN, 0 },
 		};
 		x_events();
-		int wait = more ? 0 : seat ? seat : page_waiting() ? 5000 : -1, left = paste_left();
-		if (left >= 0 && (wait < 0 || left < wait)) wait = left;
-		if (poll(p, 7, wait) < 0) {
+		if (poll(p, 6, more ? 0 : seat ? seat : page_waiting() ? 5000 : -1) < 0) {
 			if (errno == EINTR) continue;
 			return perror("web-desktop-agent: poll"), 1;
 		}
 		if (p[0].revents && x11_read(&X)) return 0; /* The session ended. */
-		for (int i = 0; i < 2; i++) if (p[5 + i].revents) hid_read(i);
-		paste_late(clip_streams());
+		if (p[5].revents) fingers_read();
 		if (page_stuck()) page_drop();
 		if (page >= 0 && p[2].revents & POLLOUT) page_write();
 		if (page >= 0 && p[2].revents & (POLLIN | POLLHUP | POLLERR)) page_read();
@@ -154,10 +156,10 @@ static int serve(void)
 			else if (c >= 0) {
 				char hi[96];
 				/* "small": Firefox runs without a process for each web site (web-desktop start). */
-				snprintf(hi, sizeof hi, "%s clipboard files settings sync%s%s%s%s", VERSION, helper_path ? " size layout" : "", clip_holds() ? " holds" : "", getenv("MOZ_FORCE_DISABLE_FISSION") ? " small" : "", hid_can() ? " hid" : "");
+				snprintf(hi, sizeof hi, "%s clipboard files settings sync%s%s%s%s", VERSION, helper_path ? " size layout" : "", clip_holds() ? " holds" : "", getenv("MOZ_FORCE_DISABLE_FISSION") ? " small" : "", fingers_can() ? " hid" : "");
 				page_set(c);
 				frame('h', 0, hi, strlen(hi));
-				hid_tell();
+				fingers_tell();
 				volume_send();
 			}
 		}
@@ -190,7 +192,8 @@ int main(int argc, char **argv)
 	if (argc == 2 && !strcmp(verb, "settings")) return client(1, argv + 1);
 	if ((argc == 2 || argc == 3) && !strcmp(verb, "volume")) return client(argc - 1, argv + 1);
 	if (argc == 3 && !strcmp(verb, "ready")) return ready(argv[2]);
-	if (argc > 3 || strcmp(verb, "serve")) return fprintf(stderr, "usage: web-desktop-agent [serve [HELPER] | send FILE... | settings | volume [N] | ready DISPLAY]\n"), 64;
+	if (argc == 2 && !strcmp(verb, "hid")) return hid_serve();
+	if (argc > 3 || strcmp(verb, "serve")) return fprintf(stderr, "usage: web-desktop-agent [serve [HELPER] | send FILE... | settings | volume [N] | ready DISPLAY | hid]\n"), 64;
 	if (argc == 3) helper_path = argv[2];
 	return serve();
 }

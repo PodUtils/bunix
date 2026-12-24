@@ -9,7 +9,7 @@
 // another version, and does nothing for it. In the greeting, "holds" is a state
 // and not an ability: the guest's clipboard has a text of an earlier page.
 
-import { HID_KINDS, hidFrame, type Hid } from "./hid.ts";
+import { escapeFrame, HID_KINDS, hidFrame, type Hid } from "./hid.ts";
 import type { InputCheck } from "./line.ts";
 
 export const AGENT_VERSION = 3;
@@ -30,7 +30,7 @@ export type Order =
 	| "F" | "D" | "E"
 	/** Touch and pen (Hid), or "d" and the kinds of devices that the page needs. */
 	| "I"
-	/** Have X and the window manager taken all input? "P" also asks the active program after a click or paste. Answered with "y". */
+	/** Have X and the window manager taken all input? "P" also asks the program that got a click or a paste. Answered with "y". "E": the user goes on elsewhere (escape()). */
 	| "Y"
 	/** The answer to a file of the guest after its "e": taken, or not. "N" can come before the end too. */
 	| "T" | "N";
@@ -414,6 +414,15 @@ export class Agent {
 	/** Give this to the devices of the agent. */
 	hid(m: Hid): void {
 		if (this.up) this.#send("I", 0, hidFrame(m));
+	}
+
+	/**
+	 * The user goes on while sync() waits for a program: a button at this pixel
+	 * of the screen, or (null) a key for the window manager. If that is for
+	 * another window, the guest answers sync() now.
+	 */
+	escape(at: { x: number; y: number } | null): void {
+		if (this.up) this.#send("Y", 0, escapeFrame(at));
 	}
 
 	/** Resolves when the desktop has taken the input that was sent before this. null: this guest cannot say it. */

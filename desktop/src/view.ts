@@ -8,7 +8,7 @@ import { Agent } from "./agent.ts";
 import { InputLine, type Input } from "./line.ts";
 import { words } from "./words.ts";
 import { Keyboard } from "./keys.ts";
-import { makePainter, type Painter } from "./painter.ts";
+import { makePainter, merge, type Painter } from "./painter.ts";
 import { DamageRing, refuse, VERSION, type Rect, type Screen, type ToGuest, type ToPage } from "./protocol.ts";
 import { Speaker } from "./speaker.ts";
 import { Touch } from "./touch.ts";
@@ -65,7 +65,10 @@ export class DesktopView extends EventTarget {
 	/** The last picture of the pointer, for another scale. */
 	#pointer: (ToPage & { t: "cursor" })["cursor"] = null;
 	#touch: Touch;
-	#line = new InputLine((m) => (m.t === "touch" || m.t === "pen" ? this.agent.hid(m) : this.#post(m)), () => this.dispatchEvent(new CustomEvent("input-waiting")), (client) => this.agent.sync(client));
+	#line = new InputLine((m) => (m.t === "touch" || m.t === "pen" ? this.agent.hid(m) : this.#post(m)), () => this.dispatchEvent(new CustomEvent("input-waiting")), (client) => this.agent.sync(client), (at) => {
+		const s = this.screen;
+		this.agent.escape(at && s && { x: Math.min(s.width - 1, Math.max(0, Math.floor(at.x * s.width))), y: Math.min(s.height - 1, Math.max(0, Math.floor(at.y * s.height))) });
+	});
 	/** The screen comes from the worker that runs now. */
 	live = false;
 	#watch: ResizeObserver;
@@ -190,7 +193,11 @@ export class DesktopView extends EventTarget {
 			case "agent-data": {
 				const greeted = this.agent.up;
 				this.agent.receive(m.data);
-				if (!greeted && this.agent.up) this.#resumeInput();
+				if (!greeted && this.agent.up) {
+					// A finger that stayed on the screen in a change of the worker stays down in Linux. One of an earlier page does not.
+					for (const h of this.#touch.now()) if (!this.#line.has(h.t)) this.agent.hid(h);
+					this.#resumeInput();
+				}
 				return;
 			}
 			case "windows": return this.onWindows?.(m.readable, m.writable);
@@ -471,6 +478,8 @@ export class DesktopView extends EventTarget {
 		this.#stop.abort();
 		this.#watch.disconnect();
 		cancelAnimationFrame(this.#frame);
+		this.#touch.letGo();
+		for (const h of this.#touch.now()) this.agent.hid(h);
 		this.#post({ t: "agent", on: false });
 		this.#leave(false);
 		this.agent.reset();
@@ -480,21 +489,4 @@ export class DesktopView extends EventTarget {
 		void this.speaker.close();
 		this.box.replaceChildren();
 	}
-}
-
-/** Fewer drawing calls: parts that touch become one, when that adds little. */
-function merge(rects: Rect[]): Rect[] {
-	const out: Rect[] = [];
-	for (const r of rects) {
-		const l = out.at(-1);
-		if (l) {
-			const x = Math.min(l.x, r.x), y = Math.min(l.y, r.y), w = Math.max(l.x + l.width, r.x + r.width) - x, h = Math.max(l.y + l.height, r.y + r.height) - y;
-			if (w * h <= 1.3 * (l.width * l.height + r.width * r.height)) {
-				out[out.length - 1] = { x, y, width: w, height: h };
-				continue;
-			}
-		}
-		out.push(r);
-	}
-	return out;
 }

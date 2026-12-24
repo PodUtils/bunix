@@ -52,16 +52,16 @@ int client(int argc, char **argv);
 /* Tell a new page the volume. */
 void volume_send(void);
 
-/* hid.c: touch and pen. */
-int hid_can(void);
-/* The devices that are there, 0 and 1, or -1. */
-int hid_fd(int i);
-void hid_read(int i);
-void hid_order(const uint8_t *d, size_t n);
-void hid_tell(void);
-void hid_reset(void);
+/* hid.c: the devices for touch and pen, in a service of the system. */
+int hid_serve(void);
+/* fingers.c: the way to them. */
+int fingers_can(void);
+int fingers_fd(void);
+void fingers_read(void);
+void fingers_order(const uint8_t *d, size_t n);
+void fingers_tell(void);
 
-/* Whether the active program must have taken the input too. */
+/* Whether a program must have taken the input too: the one that got the click, or the active one. */
 enum client { NO_CLIENT, AFTER_CLICK, AFTER_PASTE };
 
 /* clip.c: the clipboard of X. */
@@ -69,8 +69,6 @@ void clip_start(struct x11 *x);
 void clip_own(uint32_t id, const uint8_t *d, size_t n);
 /* The clipboard of X has a text of the page, of now or of an earlier one. */
 int clip_holds(void);
-/* A program takes a long text part by part, and goes on with it. */
-int clip_streams(void);
 /* Ask the window manager for a sign; the answer goes to the page. 0: there is
  * none that can. */
 int wm_ask(uint32_t id, enum client client);
@@ -81,8 +79,7 @@ int pointer_event(const uint8_t e[32], uint32_t *id);
 void paste_start(struct x11 *x);
 void paste_reset(void);
 void paste_wait(uint32_t id, int click);
-int paste_left(void);
-void paste_late(int streaming);
+void paste_escape(const uint8_t *d, size_t n);
 void paste_replied(uint32_t window);
 int paste_event(const uint8_t e[32], uint32_t streaming);
 /* Returns whether the event was for this file. */

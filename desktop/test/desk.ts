@@ -116,7 +116,7 @@ export class Desk {
 		for (const dir of dirs?.split(":").filter(Boolean) ?? []) {
 			const tar = execFileSync("tar", ["czf", "-", "--owner=0", "--group=0", "-C", dir, "."], { maxBuffer: 1 << 28 }).toString("base64");
 			for (let at = 0; at < tar.length; at += 60_000) await this.sh(`echo ${tar.slice(at, at + 60_000)} | base64 -d >>/var/tmp/files.tgz`);
-			const said = await this.sh("tar xzf /var/tmp/files.tgz --keep-directory-symlink -C / && rm /var/tmp/files.tgz && systemctl daemon-reload && udevadm control --reload && udevadm trigger -c change -s input -s misc && udevadm settle");
+			const said = await this.sh("tar xzf /var/tmp/files.tgz --keep-directory-symlink -C / && rm /var/tmp/files.tgz && systemctl daemon-reload");
 			if (said.trim()) throw new Error(`FILES ${dir}: ${said}`);
 			// The manager of the user runs already, with the units of the image.
 			await this.sh("XDG_RUNTIME_DIR=/run/user/1000 systemctl --user daemon-reload", "user");

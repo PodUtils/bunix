@@ -27,6 +27,15 @@ const ANSWER_MS = 8000;
 const BACKLOG = 1000;
 /** So many keys and buttons go out before the line asks for a sign, and so many at most without one. */
 const ASK = 8, FULL = 16;
+/**
+ * A program that got a click and did not take it for so long hangs, perhaps.
+ * What the user types still waits for it. But a button pressed on another
+ * window, and a key for the window manager, need not wait. After that has
+ * happened once, it takes the shorter time until a program answers again.
+ */
+const HANG_MS = 3000, HANG_AGAIN_MS = 200;
+/** Alt and Super: with them a key can be for the window manager. */
+const FOR_WM = new Set([56, 125, 126]);
 /** Shift, Ctrl, Alt and AltGr, Super, on both sides. */
 const MODIFIERS = new Set([42, 54, 29, 97, 56, 100, 125, 126]);
 
@@ -63,6 +72,18 @@ export class InputLine {
 	#kind: ReturnType<typeof lane> = "key";
 	/** A finger or a pen can have moved the place where a letter goes. */
 	#touched = false;
+	/** The same, and the question for it is on its way. */
+	#asksTouched = false;
+	#escape: (at: { x: number; y: number } | null) => void;
+	#hang: ReturnType<typeof setTimeout> | undefined;
+	/** The question waits for longer than HANG_MS. */
+	#late = false;
+	/** The user went on without the program that we waited for. */
+	#left = false;
+	/** The last way out that was tried in this question. */
+	#tried: Input | Paste | Then | null = null;
+	/** The last place of the pointer that was posted. */
+	#at = { x: 0, y: 0 };
 	#asking = false;
 	/** A paste shortcut went out. Later input waits until the guest has handled it. */
 	#pasting = false;
@@ -71,11 +92,38 @@ export class InputLine {
 	/** Modifiers that the guest has down: those that were posted, not those that wait. */
 	#down = new Set<number>();
 
-	/** `waiting` reports a long queue. `sync` resolves when X has taken the posted input. */
-	constructor(post: (m: Input) => void, waiting: () => void = () => {}, sync: (check: InputCheck) => Promise<void> | null = () => null) {
+	/**
+	 * `waiting` reports a long queue. `sync` resolves when X has taken the posted
+	 * input. `escape`: the user presses a button at this place, or (null) a key
+	 * for the window manager. If that is not for the program that `sync` waits
+	 * for, `sync` resolves now.
+	 */
+	constructor(post: (m: Input) => void, waiting: () => void = () => {}, sync: (check: InputCheck) => Promise<void> | null = () => null, escape: (at: { x: number; y: number } | null) => void = () => {}) {
 		this.#post = post;
 		this.#waiting = waiting;
 		this.#sync = sync;
+		this.#escape = escape;
+	}
+
+	#answered(): void {
+		this.#asking = this.#asksTouched = this.#late = false;
+		clearTimeout(this.#hang);
+	}
+
+	/** What the user does now can be a way out of a program that hangs. */
+	#wayOut(): void {
+		if (!this.#late || !this.#asking || this.#paused) return;
+		let at = this.#at, forWm = [...FOR_WM].some((c) => this.#down.has(c)), out: { at: typeof at | null; m: Input } | null = null;
+		for (const m of this.#line) {
+			if (m.t === "move") at = { x: m.x, y: m.y };
+			else if (m.t === "key" && FOR_WM.has(m.code)) forWm = m.down;
+			else if (m.t === "button" && m.down) out = { at, m };
+			else if (m.t === "key" && m.down && forWm) out = { at: null, m };
+		}
+		if (!out || out.m === this.#tried) return;
+		this.#tried = out.m;
+		this.#left = true;
+		this.#escape(out.at);
 	}
 
 	#ask(before?: Paste): void {
@@ -83,6 +131,7 @@ export class InputLine {
 		const n = this.#open, link = this.#link, pasting = this.#pasting;
 		const touched = this.#touched, button = this.#button, p = this.#sync(button ?? (before || pasting || touched || this.#kind === "button" ? "client" : "input"));
 		this.#touched = false;
+		this.#asksTouched = touched;
 		if (!p) {
 			if (before) before.ready = true;
 			this.#open = 0;
@@ -91,9 +140,16 @@ export class InputLine {
 			return;
 		}
 		this.#asking = true;
+		this.#hang = setTimeout(() => {
+			this.#late = true;
+			this.#wayOut();
+		}, this.#left ? HANG_AGAIN_MS : HANG_MS);
+		this.#tried = null;
 		void p.then(() => {
 			if (link !== this.#link) return;
-			this.#asking = false;
+			this.#answered();
+			// It answered by itself.
+			if (!this.#tried) this.#left = false;
 			this.#open -= n;
 			if (before) before.ready = true;
 			if (button === this.#button) this.#button = null;
@@ -103,7 +159,7 @@ export class InputLine {
 			if (link !== this.#link) return;
 			if (touched) this.#touched = true;
 			// The agent disconnected. Its replacement must confirm the same outstanding input.
-			this.#asking = false;
+			this.#answered();
 			this.#go();
 		});
 	}
@@ -129,6 +185,7 @@ export class InputLine {
 	#out(m: Input): void {
 		if (m.t === "key" && MODIFIERS.has(m.code)) this.#down[m.down ? "add" : "delete"](m.code);
 		if (m.t === "release") this.#down.clear();
+		if (m.t === "move") this.#at = { x: m.x, y: m.y };
 		this.#post(m);
 		const kind = lane(m.t);
 		if (kind) {
@@ -153,6 +210,12 @@ export class InputLine {
 		if (this.#line.length === BACKLOG) this.#waiting();
 		this.#line.push(m);
 		this.#go();
+		this.#wayOut();
+	}
+
+	/** Something of this kind still waits. */
+	has(t: Input["t"]): boolean {
+		return this.#line.some((m) => m.t === t);
 	}
 
 	/** Call this when all input until now is on its way to the guest. */
@@ -247,7 +310,9 @@ export class InputLine {
 		if (!keep) this.#open = 0;
 		// Restoring the input device releases the old worker's held buttons.
 		if (!keep || this.#button?.down) this.#button = null;
-		this.#asking = false;
+		// The new agent must ask the program too.
+		if (keep && this.#asksTouched) this.#touched = true;
+		this.#answered();
 		this.#line = this.#line.filter((m) => {
 			if (m.t !== "paste") return keep;
 			if (keep && !m.event) return true;

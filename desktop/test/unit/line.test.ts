@@ -271,3 +271,63 @@ test("a call after a key waits as long as the key does", () => {
 	// Ctrl goes down again first.
 	assert.deepEqual(got, ["key", "first", "key", "key", "second"]);
 });
+
+/** A line whose questions the test answers. */
+function asked() {
+	const sent: string[] = [], checks: unknown[] = [], answers: (() => void)[] = [], out: unknown[] = [];
+	const l = new InputLine((m) => sent.push(m.t === "key" || m.t === "button" ? `${m.t}${m.code}${m.down ? "+" : "-"}` : m.t), () => {}, (check) => {
+		checks.push(check);
+		return new Promise<void>((ok) => answers.push(ok));
+	}, (at) => out.push(at));
+	const answer = async () => {
+		answers.pop()!();
+		await Promise.resolve();
+	};
+	return { l, sent, checks, out, answer };
+}
+const button = (down: boolean): Input => ({ t: "button", code: 272, down }), move = (x: number): Input => ({ t: "move", display: 0, x, y: 0.5 });
+
+for (const replace of [false, true]) test(`a program must take a touch before the next letter, new worker: ${replace}`, async () => {
+	const { l, sent, checks, answer } = asked();
+	l.send({ t: "touch", points: [{ id: 0, x: 0.4, y: 0.5 }] });
+	l.send({ t: "touch", points: [] });
+	if (replace) l.pause();
+	l.send(key(30, true));
+	if (replace) {
+		l.clear();
+		l.resume();
+	}
+	assert.deepEqual(checks, replace ? ["client", "client"] : ["client"]);
+	assert.deepEqual(sent, ["touch", "touch"]);
+	await answer();
+	assert.deepEqual(sent, ["touch", "touch", "key30+"]);
+});
+
+test("a letter waits for a program that hangs, until the user presses a button or a key for the window manager", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const { l, sent, out, answer } = asked();
+	l.send(move(0.2));
+	l.send(button(true));
+	l.send(button(false));
+	l.send(key(30, true));
+	t.mock.timers.tick(60_000);
+	assert.deepEqual([sent, out], [["move", "button272+"], []], "no time alone lets a letter go");
+	l.send(move(0.8));
+	l.send(button(true));
+	assert.deepEqual(out, [{ x: 0.8, y: 0.5 }], "the guest looks which window that is");
+	await answer();
+	assert.deepEqual(sent, ["move", "button272+", "button272-"]);
+	// It hangs still: the way out is the same press, and the wait is short.
+	t.mock.timers.tick(200);
+	assert.equal(out.length, 2);
+	await answer();
+	// The letter goes to the program for which it was, and then the press elsewhere.
+	assert.deepEqual(sent.slice(3), ["key30+"]);
+	await answer();
+	assert.deepEqual(sent.slice(4), ["move", "button272+"]);
+	l.send(key(56, true));
+	l.send(key(15, true));
+	t.mock.timers.tick(200);
+	assert.equal(out.at(-1), null, "Alt+Tab");
+	l.clear(false);
+});

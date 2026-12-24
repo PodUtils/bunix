@@ -84,6 +84,11 @@ export class Touch {
 		if (up || right) this.#send({ t: "scroll", up, right }, true);
 	}
 
+	/** What is on the screen now, for a guest that did not hear of the last page, or of its end. */
+	now(): Hid[] {
+		return [{ t: "touch", points: [...this.#fingers.values()] }, this.#pen ?? { t: "pen", near: false, tip: false, button: false, eraser: false, x: 0, y: 0, pressure: 0, tiltX: 0, tiltY: 0 }];
+	}
+
 	/** The page lost the focus or the machine: nothing stays on the screen. */
 	letGo(): void {
 		if (this.#fingers.size) {

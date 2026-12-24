@@ -7,17 +7,15 @@
 // Environment: see desk.ts. SHOT: a directory for a picture after each check.
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { check, copyAll, d, freshEditor, main, program, SCRIPT, user } from "./checks.ts";
+import { binary, check, copyAll, d, freshEditor, main, program, SCRIPT, user } from "./checks.ts";
 import { sleep } from "./desk.ts";
 
 await main(async () => {
 	await check("order-of-input", async () => {
 		// Clicks and letters without any pause: a window gets each one, in the order and at the place of the page.
-		const program = readFileSync(`${process.env.OUT}/evshow`).toString("base64");
-		for (let i = 0; i < program.length; i += 60_000) await d.sh(`echo ${program.slice(i, i + 60_000)} | base64 -d >>/tmp/evshow`);
+		await binary("evshow");
 		await d.sh("pkill l3afpad; true"); // The window must be at the top left.
-		await d.sh(`printf '#!/bin/sh\\nexec /tmp/evshow >/tmp/events\\n' >/tmp/show; chmod 755 /tmp/show /tmp/evshow; ${SCRIPT} run -- /tmp/show`);
+		await d.sh(`printf '#!/bin/sh\\nexec /tmp/evshow >/tmp/events\\n' >/tmp/show; chmod 755 /tmp/show; ${SCRIPT} run -- /tmp/show`);
 		// icesh waits for ever for this window, which says nothing about itself.
 		await d.until("the program", async () => (await d.sh("pgrep -c evshow")).startsWith("1"), 20_000);
 		await d.eval("lab.calm(1000, 0.3)");
@@ -113,6 +111,16 @@ print(x.XGetSelectionOwner(x.XOpenDisplay(None), 1))'`)).trim();
 		await d.sh("pkill l3afpad; true");
 		await d.until("the agent has it again", async () => await owner() === agent, 20_000);
 	});
+	await check("selection-race", async () => {
+		await binary("primary");
+		await d.sh("pkill -STOP -x web-desktop-age");
+		try {
+			const said = await user("/tmp/primary; echo rc=$?");
+			assert.match(said, /rc=0/, said);
+		} finally {
+			await d.sh("pkill -CONT -x web-desktop-age");
+		}
+	});
 	// A GTK program tells what it gets from a finger, a pen and the wheel.
 	await check("touch-pen-wheel", async () => {
 		await d.sh("pkill l3afpad; true"); // The window must be at the top left.
@@ -189,6 +197,62 @@ print(x.XGetSelectionOwner(x.XOpenDisplay(None), 1))'`)).trim();
 			return said.trim().split("\n")[0];
 		} finally {
 			await d.sh("pkill -f /tmp/gl.py; true");
+		}
+	});
+	// The devices are with a service: a program of the user must not make one of any other kind.
+	await check("uhid-is-closed", async () => {
+		assert.match(await user("python3 -c 'open(\"/dev/uhid\", \"r+b\", buffering=0)' 2>&1; true"), /PermissionError/);
+		assert.equal((await d.sh("systemctl is-active web-desktop-hid.socket")).trim(), "active");
+	});
+	await check("finger-over-a-save", async () => {
+		const cdp = await (d.page as unknown as { context(): { newCDPSession(p: unknown): Promise<{ send(m: string, a: object): Promise<void> }> } }).context().newCDPSession(d.page);
+		const touch = (type: string, y?: number) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: y ? [{ x: 700, y, id: 0 }] : [] });
+		await d.until("the touch device", () => d.eval("lab.view.agent.takes('touch')"), 20_000);
+		await d.sh(`${SCRIPT} run -- sh -c 'exec stdbuf -oL xinput test-xi2 --root >/tmp/xi'`);
+		await d.until("the listener", async () => (await d.sh("cat /tmp/xi 2>/dev/null || true")).length, 20_000);
+		await sleep(1000);
+		const counts = async () => {
+			const xi = await d.sh("cat /tmp/xi");
+			return ["RawTouchBegin", "RawTouchEnd"].map((k) => xi.split(`(${k})`).length - 1);
+		};
+		await touch("touchStart", 300);
+		await d.until("the finger", async () => (await counts())[0] === 1, 10_000);
+		await d.eval("(async () => { lab.view.pause(); await lab.machine.suspend(); await lab.machine.resume(); })()");
+		await d.until("the new worker", () => d.eval("lab.view.live && lab.view.agent.up && lab.view.agent.takes('touch')"), 30_000);
+		await touch("touchMove", 320);
+		await sleep(1000);
+		assert.deepEqual(await counts(), [1, 0], "the finger stays down");
+		await touch("touchEnd");
+		await d.until("the end of the touch", async () => (await counts())[1] === 1, 10_000);
+		// A page that lost the finger, as one that loaded again: nothing stays down.
+		await touch("touchStart", 300);
+		await d.until("the second finger", async () => (await counts())[0] === 2, 10_000);
+		await d.eval("(async () => { lab.view.pause(); await lab.machine.suspend(); lab.view.box.dispatchEvent(new PointerEvent('pointercancel', { pointerId: 0 })); window.dispatchEvent(new Event('blur')); await lab.machine.resume(); })()");
+		await d.until("the end of the second finger", async () => (await counts())[1] === 2, 30_000);
+		await touch("touchEnd");
+		await d.sh("pkill -x xinput; true");
+		return `${(await counts()).join(" and ")} begins and ends for two fingers`;
+	});
+	// A letter waits for the program that got the click, also when that hangs for longer than anybody waits.
+	await check("stalled-editor", async () => {
+		await d.sh("pkill l3afpad; true");
+		await user("printf 'first\\nsecond\\nthird\\n' >/tmp/lines.txt");
+		await d.sh(`${SCRIPT} run -- l3afpad /tmp/lines.txt`);
+		await d.until("the editor", async () => (await user("icesh -f getWindowTitle")).includes("lines.txt"), 60_000);
+		await d.eval("lab.calm(700, 0.3)");
+		let want = "first\nsecond\nthird\n";
+		for (const [letter, ms] of [["a", 0], ["b", 7000]] as const) {
+			await d.page.keyboard.press("Control+Home");
+			await d.eval("lab.calm(500, 0.3)");
+			if (ms) await d.sh("pkill -STOP -x l3afpad");
+			await d.page.mouse.click(400, 85);
+			await d.page.keyboard.press(letter);
+			await sleep(ms);
+			if (ms) await d.sh("pkill -CONT -x l3afpad");
+			await d.page.keyboard.press("Control+s");
+			want = want.replace("\nthird", `${letter}\nthird`);
+			const got = await d.until("the saved letter", async () => { const s = await user("cat /tmp/lines.txt"); return s.length >= want.length && s; }, 20_000);
+			assert.equal(got, want, `the letter ${letter} after a click on the second line`);
 		}
 	});
 	// A program that does not answer holds back its own input only.

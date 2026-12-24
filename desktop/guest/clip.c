@@ -79,29 +79,27 @@ void clip_own(uint32_t id, const uint8_t *d, size_t n)
 }
 
 int clip_holds(void) { return holds; }
-int clip_streams(void) { return out.on && now() - out.last <= PATIENCE; }
 
 /* The selection of the middle button is ours when no program has it, and it is
  * empty. The editor asks for it in the middle of each click, and waits for the
  * answer in a loop that takes keys and answers pings: a letter then goes to
  * the place before the click. Its question comes to us before its answer to
  * the ping, so we ask it again after our answer (paste_replied).
- * The time says who was first, when a program takes it now. */
-static void primary_own(uint32_t time)
+ * The question and the claim are one step for X (GrabServer): a program that
+ * takes the selection at the same moment keeps it. */
+static void primary_own(void)
 {
-	uint8_t r[16] = { 22 };
-	p32(r + 4, win), p32(r + 8, PRIMARY), p32(r + 12, time);
-	x11_send(X, r, 16);
-}
-
-static void primary_start(void)
-{
-	uint8_t r[8] = { 23 }, *a;
+	uint8_t grab[4] = { 36 }, release[4] = { 37 }, r[16] = { 23 }, *a;
+	x11_send(X, grab, 4);
 	p32(r + 4, PRIMARY);
 	x11_send(X, r, 8);
-	if (!x11_reply(X, &a)) return;
-	if (!g32(a + 8)) primary_own(0);
+	if (x11_reply(X, &a) && !g32(a + 8)) {
+		r[0] = 22;
+		p32(r + 4, win), p32(r + 8, PRIMARY);
+		x11_send(X, r, 16);
+	}
 	free(a);
+	x11_send(X, release, 4);
 }
 
 static void answer(const uint8_t *e)
@@ -268,7 +266,7 @@ int clip_event(const uint8_t e[32])
 	else if (t == 28 && out.on && g32(e + 4) == out.window && g32(e + 8) == out.prop && e[16] == 1) next_part();
 	else if (X->xfixes_event && t == X->xfixes_event && g32(e + 12) == PRIMARY) {
 		/* It was given back (no owner), or its window or program ended. */
-		if (e[1] || !g32(e + 8)) primary_own(g32(e + 16));
+		if (e[1] || !g32(e + 8)) primary_own();
 	} else if (X->xfixes_event && t == X->xfixes_event) new_owner(g32(e + 8), g32(e + 16));
 	else return 0;
 	return 1;
@@ -299,5 +297,5 @@ void clip_start(struct x11 *x)
 	uint8_t q[16] = { xfixes, 2 };
 	p32(q + 4, win), p32(q + 8, PRIMARY), p32(q + 12, 7);
 	x11_send(X, q, 16);
-	primary_start();
+	primary_own();
 }

@@ -1,31 +1,16 @@
 // SPDX-License-Identifier: 0BSD
-/* After a paste, ask the active X client to process its events. A clipboard
- * reply can start a second request, so ask again after sending that reply. */
+/* After a click or a paste, ask the X client that got it to process its
+ * events. A clipboard reply can start a second request, so ask again after
+ * sending that reply. There is no limit of time: a letter that goes out too
+ * early lands in the wrong place. When the user turns to another window,
+ * nobody waits for a program that hangs (paste_escape). */
 #include "agent.h"
 
 #include <stdlib.h>
-#include <time.h>
-
-/* X and the window manager have the input already. A program that hangs must
- * not hold back the click on another window. A paste needs its text first, so
- * it waits longer. */
-#define CLICK_MS 3000
-#define PASTE_MS 30000
 
 static struct x11 *x;
-static uint32_t active, protocols, ping;
+static uint32_t active, protocols, ping, state;
 static uint32_t target, request, stamp;
-/* The window whose program did not answer in its time. Nobody waits for it
- * again until it answers. */
-static uint32_t late;
-static int64_t until, limit;
-
-static int64_t now(void)
-{
-	struct timespec t;
-	clock_gettime(CLOCK_MONOTONIC, &t);
-	return t.tv_sec * 1000LL + t.tv_nsec / 1000000;
-}
 
 static size_t property(uint32_t window, uint32_t atom, uint32_t type, uint8_t **reply)
 {
@@ -55,6 +40,57 @@ static int answers_ping(uint32_t w)
 	return yes;
 }
 
+/* A window that the window manager manages, and that is still there. */
+static int managed(uint32_t w)
+{
+	uint8_t *a;
+	size_t n = property(w, state, 0, &a);
+	int yes = n && g32(a + 8);
+	free(a);
+	return yes;
+}
+
+/* XIDs from one client's allocation have the same bits outside the mask. */
+static int same(uint32_t a, uint32_t b)
+{
+	return a && b && !((a ^ b) & ~x->id_mask);
+}
+
+/* The window that got the click: the managed one under the pointer. A menu is
+ * not managed; it belongs to the active window if the same program has both.
+ * The panel and the desktop itself have nobody to wait for. */
+static uint32_t clicked(void)
+{
+	uint32_t w = x->root, focus;
+	for (int i = 0; i < 8; i++) {
+		uint8_t r[8] = { 38 /* QueryPointer */ }, *a;
+		p32(r + 4, w);
+		x11_send(x, r, sizeof r);
+		uint32_t child = x11_reply(x, &a) ? g32(a + 12) : 0;
+		free(a);
+		if (!child) break;
+		w = child;
+		if (managed(w)) return w;
+	}
+	focus = focused();
+	return w != x->root && same(w, focus) ? focus : 0;
+}
+
+/* The child of the root that has this window. */
+static uint32_t frame_of(uint32_t w)
+{
+	for (int i = 0; i < 8 && w; i++) {
+		uint8_t r[8] = { 15 /* QueryTree */ }, *a;
+		p32(r + 4, w);
+		x11_send(x, r, sizeof r);
+		uint32_t parent = x11_reply(x, &a) ? g32(a + 12) : 0;
+		free(a);
+		if (parent == x->root) return w;
+		w = parent;
+	}
+	return 0;
+}
+
 static void watch(uint32_t mask)
 {
 	uint8_t r[16] = { 2 };
@@ -71,7 +107,6 @@ static void ask(void)
 	p32(r + 16, target), p32(r + 20, protocols);
 	p32(r + 24, ping), p32(r + 28, stamp), p32(r + 32, target);
 	x11_send(x, r, sizeof r);
-	until = now() + limit;
 }
 
 void paste_start(struct x11 *server)
@@ -80,11 +115,12 @@ void paste_start(struct x11 *server)
 	active = x11_atom(x, "_NET_ACTIVE_WINDOW");
 	protocols = x11_atom(x, "WM_PROTOCOLS");
 	ping = x11_atom(x, "_NET_WM_PING");
+	state = x11_atom(x, "WM_STATE");
 }
 
 void paste_reset(void)
 {
-	if (target && !late) watch(0);
+	if (target) watch(0);
 	target = 0;
 }
 
@@ -94,36 +130,15 @@ static void done(void)
 	frame('y', request, NULL, 0);
 }
 
-/* ms until the program had its time, or -1. */
-int paste_left(void)
-{
-	int64_t left = until - now();
-	return !target ? -1 : left > 0 ? (int)left : 0;
-}
-
-void paste_late(int streaming)
-{
-	if (paste_left()) return;
-	/* A long text is on its way, part by part. */
-	if (streaming) {
-		until = now() + 1000;
-		return;
-	}
-	late = target;
-	done();
-}
-
 void paste_wait(uint32_t id, int click)
 {
 	request = id;
-	limit = click ? CLICK_MS : PASTE_MS;
 	/* The client returns the ping to the root. Watch before reading focus,
 	 * so a client that closes between the two operations cannot strand us. */
 	watch(0x80000 | 0x400000 /* SubstructureNotify and PropertyChange */);
-	target = focused();
-	if (target == late && target && click) limit = 0;
+	target = click ? clicked() : focused();
 	if (!target || !answers_ping(target)) {
-		if (!late) watch(0);
+		watch(0);
 		target = 0;
 		frame('y', id, NULL, 0);
 		return;
@@ -131,11 +146,27 @@ void paste_wait(uint32_t id, int click)
 	ask();
 }
 
-/* XIDs from one client's allocation have the same bits outside the mask.
- * Clipboard targets can use a hidden window from the active client. */
+/* The user presses a button at this pixel, or (without a place) a key for the
+ * window manager, while we wait. Elsewhere than on the window that we wait
+ * for: go on without it. What the user typed for it goes to it first. */
+void paste_escape(const uint8_t *d, size_t n)
+{
+	if (!target) return;
+	if (n == 4) {
+		uint8_t r[16] = { 40 /* TranslateCoordinates */ }, *a;
+		p32(r + 4, x->root), p32(r + 8, x->root), p16(r + 12, g16(d)), p16(r + 14, g16(d + 2));
+		x11_send(x, r, sizeof r);
+		uint32_t at = x11_reply(x, &a) ? g32(a + 8) : 0;
+		free(a);
+		if (at && (at == frame_of(target) || same(at, target))) return;
+	}
+	done();
+}
+
+/* Clipboard targets can use a hidden window from the client. */
 static int same_client(uint32_t window)
 {
-	return target && window && !((target ^ window) & ~x->id_mask);
+	return same(target, window);
 }
 
 void paste_replied(uint32_t window)
@@ -145,12 +176,8 @@ void paste_replied(uint32_t window)
 
 int paste_event(const uint8_t e[32], uint32_t streaming)
 {
-	int type = e[0] & 0x7f;
-	if (late && type == 33 && e[1] == 32 && g32(e + 8) == protocols && g32(e + 12) == ping && g32(e + 20) == late) {
-		late = 0;
-		if (!target) return watch(0), 1;
-	}
 	if (!target) return 0;
+	int type = e[0] & 0x7f;
 	if (type == 33 && e[1] == 32 && g32(e + 4) == x->root && g32(e + 8) == protocols &&
 	    g32(e + 12) == ping && g32(e + 16) == stamp && g32(e + 20) == target) {
 		/* INCR ends with an empty property. That write starts the final ping. */
@@ -158,5 +185,7 @@ int paste_event(const uint8_t e[32], uint32_t streaming)
 		return 1;
 	}
 	if (type == 28 && g32(e + 4) == x->root && g32(e + 8) == active && focused() != target) done();
+	/* A window went away. Ours? */
+	else if ((type == 17 || type == 18) && g32(e + 4) == x->root && !managed(target)) done();
 	return 0;
 }

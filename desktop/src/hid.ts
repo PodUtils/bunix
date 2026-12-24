@@ -31,3 +31,14 @@ export function hidFrame(m: Hid): Uint8Array<ArrayBuffer> {
 	}
 	return new Uint8Array(d.buffer);
 }
+
+/** The data of a "Y" frame for Agent.escape(). */
+export function escapeFrame(at: { x: number; y: number } | null): Uint8Array<ArrayBuffer> {
+	const d = new DataView(new ArrayBuffer(at ? 5 : 1));
+	d.setUint8(0, 69);
+	if (at) {
+		d.setUint16(1, at.x, true);
+		d.setUint16(3, at.y, true);
+	}
+	return new Uint8Array(d.buffer);
+}

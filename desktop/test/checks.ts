@@ -50,6 +50,14 @@ export async function clickStart(): Promise<void> {
 /** Put a program of this directory into /tmp of the guest. */
 export const program = (name: string) => d.sh(`echo ${readFileSync(new URL(name, import.meta.url)).toString("base64")} | base64 -d >/tmp/${name}; chmod 644 /tmp/${name}`);
 
+/** Put a program that build.sh lab made for the guest into its /tmp. */
+export async function binary(name: string): Promise<void> {
+	const b = readFileSync(`${process.env.OUT}/${name}`).toString("base64");
+	await d.sh(`rm -f /tmp/${name}`);
+	for (let i = 0; i < b.length; i += 60_000) await d.sh(`echo ${b.slice(i, i + 60_000)} | base64 -d >>/tmp/${name}`);
+	await d.sh(`chmod 755 /tmp/${name}`);
+}
+
 /** The text of the editor, through the clipboard of the page. */
 export async function copyAll(want: (s: string) => boolean, pause = 400): Promise<string> {
 	await d.eval("navigator.clipboard.writeText('nothing yet')");

@@ -1,4 +1,0 @@
-# SPDX-License-Identifier: 0BSD
-# The agent of the desktop makes the touch screen and the pen of the page
-# (guest/hid.c). It runs as the user, who is in the group input.
-KERNEL=="uhid", SUBSYSTEM=="misc", GROUP="input", MODE="0660"

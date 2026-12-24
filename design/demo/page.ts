@@ -16,7 +16,7 @@ const HOME = `	<section id="home" aria-label="Your computers"><h1>Your computers
 let page = readFileSync(join(import.meta.dirname, "../../app/page/index.html"), "utf8");
 for (const [from, to] of [
 	['<script type="module" src="%BASE%app.js"></script>', '<meta name="robots" content="noindex">\n<script type="module" src="demo.js"></script>'],
-	["%BASE%app.css", "bunix.css"], ['<link rel="manifest" href="manifest.webmanifest">\n', ""],
+	["%BASE%atkinson.woff2", "atkinson.woff2"], ["%BASE%familjen.woff2", "familjen.woff2"], ["%BASE%app.css", "bunix.css"], ['<link rel="manifest" href="manifest.webmanifest">\n', ""],
 	['	<section id="steps"', `${HOME}	<section id="steps"`], ['<footer id="bar">', `${NOTE}<footer id="bar">`],
 ] as const) {
 	if (!page.includes(from)) throw new Error(`the page has no ${from.slice(0, 40)}`);

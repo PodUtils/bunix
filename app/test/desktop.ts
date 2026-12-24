@@ -240,46 +240,54 @@ async function replaceDuringSave(x: Bench, paragraph: string): Promise<void> {
 
 const PHOTOS = join(import.meta.dirname, "../../design/scene/photos");
 interface Part { id: string; x: number; y: number; w: number; h: number }
-/**
- * What setup shows is what opens. Setup lays its photographs on a screen of 800 x 500 points (design/scene/photos/parts.json). The real desktop
- * gets that size, and each part is compared with its photograph, point by point. The clock shows another time, so it only has to be there.
- */
-async function asInSetup(t: Tab, x: Bench): Promise<void> {
-	const parts = (JSON.parse(readFileSync(join(PHOTOS, "parts.json"), "utf8")) as Record<string, Part[]>)["debian-desktop"]!;
+/** The desktop gets this many points. The bar of the page can still get another height (what it says about the memory and the line becomes shorter), so the size must hold for a while. */
+async function screenOf(t: Tab, width: number, height: number): Promise<void> {
 	const size = () => t.p.evaluate(`(({ width, height }) => [innerWidth, innerHeight, Math.round(width), Math.round(height)])(document.querySelector("#desktop [role=application]").getBoundingClientRect())`) as Promise<[number, number, number, number]>;
-	// The bar of the page can still get another height: what it says about the memory and the line becomes shorter. So the size must hold for a while.
-	const is = () => t.p.evaluate(`${SCREEN}.width === 800 && ${SCREEN}.height === 500`);
 	for (let held = 0, i = 0; held < 8; i++) {
-		if (i > 60) throw new Error(`the desktop does not get 800 x 500, but ${await size()}`);
-		const [w, h, bw, bh] = await size();
-		if (bw !== 800 || bh !== 500) await t.p.setViewportSize({ width: w + 800 - bw, height: h + 500 - bh });
-		held = bw === 800 && bh === 500 && await is() ? held + 1 : 0;
+		if (i > 60) throw new Error(`the desktop does not get ${width} x ${height}, but ${await size()}`);
+		const [w, h, bw, bh] = await size(), right = bw === width && bh === height;
+		if (!right) await t.p.setViewportSize({ width: w + width - bw, height: h + height - bh });
+		held = right && await t.p.evaluate(`${SCREEN}.width === ${width} && ${SCREEN}.height === ${height}`) ? held + 1 : 0;
 		await sleep(500);
 	}
-	await shot(t, "as-in-setup");
-	const bad: string[] = [];
-	for (const id of ["wall", "icons", "dock"]) {
+}
+/**
+ * What setup shows is what opens. Setup lays its photographs on a screen of 800 x 500 points (design/scene/photos/parts.json). The real desktop
+ * gets that size, and its icons and its dock are compared with their photographs, point by point. The photograph of the wallpaper has all of it,
+ * and a small screen shows only a part. One of 1920 x 1080 shows the whole width and all but a strip above and below: so the desktop gets that
+ * size for it. The clock shows another time.
+ */
+async function asInSetup(t: Tab, x: Bench): Promise<void> {
+	const parts = (JSON.parse(readFileSync(join(PHOTOS, "parts.json"), "utf8")) as Record<string, Part[]>)["debian-desktop"]!, bad: string[] = [];
+	/** The share of the points that clearly have another colour. Where the photograph is clear nothing counts, and `hidden` are places with other things. */
+	const compare = async (id: string, screen?: Omit<Part, "id">, strip = 0, hidden: Omit<Part, "id">[] = []) => {
 		const p = parts.find((q) => q.id === id)!, file = join(PHOTOS, `debian-light-1x-${id}.webp`);
 		x.ok(p && existsSync(file), `setup has no photograph of: ${id}`);
-		// The share of the points that are clearly another colour. Where the photograph is clear, and where the wallpaper lies under other parts, nothing counts.
-		const hidden = id === "wall" ? parts.filter((q) => ["icons", "dock", "clock"].includes(q.id)) : [];
 		const other = await t.p.evaluate(`(async () => {
-			const photo = await createImageBitmap(await (await fetch("data:image/webp;base64,${readFileSync(file).toString("base64")}")).blob()), p = ${JSON.stringify(p)}, hidden = ${JSON.stringify(hidden)};
-			const read = (draw) => { const c = new OffscreenCanvas(photo.width, photo.height).getContext("2d"); draw(c); return c.getImageData(0, 0, photo.width, photo.height).data; };
-			const want = read((c) => c.drawImage(photo, 0, 0)), got = read((c) => c.drawImage(${SCREEN}, Math.round(p.x), Math.round(p.y), photo.width, photo.height, 0, 0, photo.width, photo.height));
+			const photo = await createImageBitmap(await (await fetch("data:image/webp;base64,${readFileSync(file).toString("base64")}")).blob()), strip = ${strip}, w = photo.width, h = photo.height - 2 * strip, hidden = ${JSON.stringify(hidden)};
+			const at = ${JSON.stringify(screen ?? null)} ?? { x: ${Math.floor(p.x)}, y: ${Math.floor(p.y)}, w, h };
+			const read = (draw) => { const c = new OffscreenCanvas(w, h).getContext("2d"); c.imageSmoothingQuality = "high"; draw(c); return c.getImageData(0, 0, w, h).data; };
+			const want = read((c) => c.drawImage(photo, 0, strip, w, h, 0, 0, w, h)), got = read((c) => c.drawImage(${SCREEN}, at.x, at.y, at.w, at.h, 0, 0, w, h));
 			let all = 0, other = 0;
-			for (let y = 0; y < photo.height; y++) for (let x = 0; x < photo.width; x++) {
-				const i = (y * photo.width + x) * 4;
-				if (want[i + 3] < 250 || hidden.some((h) => x >= h.x - 30 && y >= h.y - 12 && x < h.x + h.w + 30 && y < h.y + h.h + 12)) continue;
+			for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+				const i = (y * w + x) * 4;
+				if (want[i + 3] < 250 || hidden.some((r) => x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h)) continue;
 				all++;
 				if (Math.max(...[0, 1, 2].map((k) => Math.abs(want[i + k] - got[i + k]))) > 40) other++;
 			}
-			return all ? other / all : 1;
+			return all > 1000 ? other / all : 1;
 		})()`) as number;
 		x.note(`${id}: ${(100 * other).toFixed(1)} % of the points differ from the photograph in setup`);
 		if (other > 0.03) bad.push(`${id} (${(100 * other).toFixed(0)} %)`);
-	}
-	x.eq(await is(), true, "the size changed during the comparison");
+	};
+	await screenOf(t, 800, 500);
+	await shot(t, "as-in-setup");
+	await compare("icons");
+	await compare("dock");
+	await screenOf(t, 1920, 1080);
+	await shot(t, "as-in-setup-wall");
+	// On that screen the icons are at the upper left, and the dock and the clock at the bottom.
+	await compare("wall", { x: 0, y: 0, w: 1920, h: 1080 }, 25, [{ x: 0, y: 0, w: 60, h: 180 }, { x: 0, y: 420, w: 800, h: 30 }]);
 	x.eq(bad, [], "what opens is not what setup shows");
 }
 

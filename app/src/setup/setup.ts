@@ -92,7 +92,7 @@ export class Setup {
 		pc.here = await partsHere(release, content, this.#loader);
 		pc.another = another;
 		// Without a way to the servers of the packages, only what is in the release can be offered.
-		const w = new Wizard(el("setup"), this.app.hasRelay || this.app.hasMirror ? release : withoutLine(release), pc, {
+		const w = new Wizard(el("setup"), this.#offered(release), pc, {
 			install: async (x, quick) => {
 				const no = await this.install(release, x, quick, () => w.close(), another);
 				if (no) w.refuse(no);
@@ -205,11 +205,16 @@ export class Setup {
 		});
 	}
 
+	/** What the pages can offer: without a way to the packages only what needs none. */
+	#offered(r: Release): Release {
+		return this.app.hasRelay || this.app.hasMirror ? r : withoutLine(r);
+	}
+
 	async #go(stop: AbortController, record: MachineRecord, release: Release): Promise<void> {
 		const { app } = this, setup = record.setup!, { recipe } = setup;
 		app.record = record;
 		app.release = release;
-		const page = new Progress(el("setup"), release, setup, () => void this.#drop(stop, record.id).catch((e) => app.fail(faultOf(e))));
+		const page = new Progress(el("setup"), this.#offered(release), setup, () => void this.#drop(stop, record.id).catch((e) => app.fail(faultOf(e))));
 		show("setup");
 		page.show(setup.loaded.done ? { done: setup.loaded.done, all: setup.loaded.all } : null);
 		scene.tell({ system: record.system, name: record.name ?? null, title: record.title ?? null, features: recipe.features, done: Object.keys(setup.done), life: "making" });

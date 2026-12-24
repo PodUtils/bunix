@@ -351,6 +351,11 @@ export class SegDisk {
 
 	/** Everything written before this call survives a power cut after it completes. */
 	flush(): MaybePromise<void> {
+		if (this.#busy.size) return Promise.all(Array.from(this.#busy, b => b.done)).then(() => this.#flushLog());
+		return this.#flushLog();
+	}
+
+	#flushLog(): MaybePromise<void> {
 		let later: Promise<unknown> | null = null;
 		const wait = this.#change((s) => {
 			later = s.flushLogLater();

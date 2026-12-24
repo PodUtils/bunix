@@ -4,7 +4,6 @@
 It keeps the places of parts.json and says what differs from them, so that a
 photograph with another geometry cannot come in unseen."""
 import json
-import shutil
 import sys
 from pathlib import Path
 
@@ -29,4 +28,5 @@ for theme in ("light", "dark"):
             alpha = im.getchannel("A").getextrema()[0] < 255
             (im if alpha else im.convert("RGB")).save(photos/f"debian-{theme}-{scale}x-{name}.webp", lossless=True, quality=100, method=6, exact=True)
 for part in ("files", "terminal", "writer", "editor", "firefox"):
-    shutil.copy(source/f"{part}.shapes.json", photos/f"{part}.shapes.json")
+    shapes = json.loads((source/f"{part}.shapes.json").read_text(encoding="utf-8"))
+    (photos/f"{part}.shapes.json").write_text(json.dumps(shapes, ensure_ascii=False, separators=(",", ":"))+"\n", encoding="utf-8", newline="\n")

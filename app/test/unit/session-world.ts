@@ -43,6 +43,11 @@ export class FakeMachine extends EventTarget {
 		if (state) this.state = state;
 		return { bytes: 1, freeze: { bytes: 1 } };
 	}
+	/** How often it heard that somebody uses it. */
+	used = 0;
+	use() {
+		this.used++;
+	}
 	/** A parked guest goes on. */
 	wake(why: string) {
 		if (this.state !== "parked") return;

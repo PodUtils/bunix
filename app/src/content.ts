@@ -342,6 +342,13 @@ export class Content {
 		return navigator.locks.request(LOCK, { mode: "shared" }, work) as Promise<T>;
 	}
 
+	/** Nothing is removed until the result is called. For a page that uses parts which no machine names yet: an open setup. */
+	async holdOpen(): Promise<() => void> {
+		const end = Promise.withResolvers<void>();
+		await new Promise<void>((have, no) => void this.hold(() => (have(), end.promise)).catch(no));
+		return end.resolve;
+	}
+
 	/**
 	 * Remove each copy that nobody names. `names` gives the names of all
 	 * releases and parts of all machines and of the page. It is asked when no

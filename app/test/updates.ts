@@ -75,6 +75,37 @@ await main({
 		rmSync(next, { recursive: true });
 	} },
 
+	/** Two open setups of two builds: the clean-up of the newer one leaves the parts of the older one, until that one is closed. */
+	wizards: { async run(x) {
+		const now = process.env.OUT!, next = otherKernel(`${x.dir}-next`), show = new Switch(x, now), kernel = readSite(now).system.kernel;
+		await show.to(now);
+		const a = await x.tab(), has = (t: Tab) => t.p.evaluate(`caches.open("bunix-parts").then((c) => c.keys()).then((k) => k.some((r) => r.url.includes("${kernel}")))`);
+		await a.waitView("setup");
+		await a.p.evaluate(`bunix.content.keep({ digest: "${kernel}", ...bunix.newest.parts["${kernel}"] })`);
+		x.eq(await has(a), true, "the kernel of the first setup is kept");
+		await show.to(next);
+		for (let i = 0; i < 3; i++) {
+			const b = await x.tab();
+			await b.waitView("setup");
+			await b.p.evaluate("bunix.clean()");
+			x.eq(await has(a), true, "a setup of the newer build leaves it");
+			const young = await build(b) === readSite(next).site.build;
+			if (!young) await wait(() => worker(b, "waiting"), "the new version waits");
+			await b.p.close();
+			if (young) break;
+			x.ok(i < 2, "the newer build comes");
+		}
+		await a.p.close();
+		// The browser needs a moment to end the page and what it holds.
+		await sleep(1000);
+		const c = await x.tab();
+		await c.waitView("setup");
+		x.eq(await build(c), readSite(next).site.build, "the newer build");
+		x.eq(await has(c), false, "without the first setup nobody needs it");
+		show.end();
+		rmSync(next, { recursive: true });
+	} },
+
 	/** The deployment comes between the page and site.json: the page loads again, one time, and says it when that does not help. */
 	between: { async run(x) {
 		const { site } = readSite(x.s.dir), other = JSON.stringify({ ...site, build: "0123456789ab" });

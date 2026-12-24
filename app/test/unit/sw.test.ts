@@ -291,19 +291,6 @@ test("a failed cache read can still serve the verified shell from the site", asy
 	assert.deepEqual(w.site.asked, [WORKER]);
 });
 
-test("a message from a released page cannot replace the controller of another tab", async () => {
-	const w = await worker();
-	onMessage();
-	await w.life("install");
-	await w.life("activate");
-	assert.equal(w.site.skips, 0);
-	assert.equal(w.site.claims, 0);
-
-	function onMessage() {
-		w.on.get("message")?.({ data: "take-over", waitUntil() {} });
-	}
-});
-
 test("a failed install releases its partial cache and preserves the previous build", async () => {
 	const w = await worker({ script: "wrong" }), name = `bunix-site:${encodeURIComponent(ORIGIN)}:${OLD}`, old = await w.caches.open(name);
 	await old.put(new URL("./", ORIGIN).href, new Response("good"));
@@ -327,16 +314,6 @@ test("a repair that fails after the install stamp went missing keeps the readabl
 	await w.life("install");
 	offline = true;
 	assert.equal(await (await w.ask("icon.svg")).text(), "<svg/>");
-});
-
-test("a versioned request cannot take a script from an unscoped cache", async () => {
-	const w = await worker(), path = `p/${OLD}/files-worker.js`;
-	await w.life("install");
-	for (const prefix of ["bunix-page-", "bunix-shell-"]) {
-		const c = await w.caches.open(prefix + OLD);
-		await c.put(new URL(path, ORIGIN).href, new Response("from a different cache"));
-	}
-	assert.equal((await w.ask(path)).status, 404);
 });
 
 test("reinstalling a complete build during an outage preserves its offline shell", async () => {

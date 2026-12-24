@@ -128,6 +128,21 @@ test("D. A refused host name cannot complete settings", async () => {
   await assert.rejects(work.settings());
 });
 
+test("D2. A refusal while Linux also waits for its image stays a refusal, and a silence is one of the line", async () => {
+  for (const [silent, code] of [[false, "guest-refused"], [true, "content-offline"]]) {
+    const session = new EventTarget(), machine = new EventTarget();
+    machine.ask = async (_method, order) => {
+      if (!silent) machine.dispatchEvent(new CustomEvent("note", { detail: { t: "line", id: order.id, fd: 1, line: JSON.stringify({ op: "settings", ok: false, ms: 1, faults: [{ step: "zone", code: "exit", exit: 2 }] }) } }));
+      return { code: silent ? null : 1, silent };
+    };
+    Object.assign(session, { machine, state: "running", record: { system: "linux", setup: newSetup(recipe) }, start: async () => session.dispatchEvent(new CustomEvent("proven")), end: async () => {} });
+    const work = new SetupWork({ release, record: session.record, begin: () => session, line() {}, rest() {}, waits() {} });
+    await work.start(new AbortController().signal);
+    session.dispatchEvent(new CustomEvent("stats", { detail: { image: { stuckMs: 9000, chunks: 1, total: 2 } } }));
+    await assert.rejects(work.settings(), (e) => e.code === code && (silent || e.steps[0] === "zone"));
+  }
+});
+
 test("E. Completion reaches 100 percent without a rate sample", async () => {
   const totals = [];
   await run(newSetup(recipe), {}, { total: part => totals.push(part) });

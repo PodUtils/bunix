@@ -218,7 +218,7 @@ const EN = {
 		lead: "Tick the programs you want. Your Linux keeps running while its package manager makes the changes.",
 		nothing: "Nothing changes yet.",
 		adds: (what: string, bytes: string) => `Adds ${what} (about ${bytes}).`,
-		removes: (what: string) => `Removes ${what}. Linux may also remove programs that need these packages and dependencies it no longer uses.`,
+		removes: (what: string) => `Removes ${what}. Linux may also remove programs that need these packages and dependencies it no longer uses. The files that belong to these programs go too, even if you changed them. Your files in the home folder stay.`,
 		apply: "Apply",
 		back: "Back to Linux",
 		working: "Changing your programs",

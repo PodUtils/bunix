@@ -69,8 +69,9 @@ async function systems(x: Bench): Promise<void> {
 		await x.browser();
 		t = await x.tab();
 		await t.p.goto(`${x.s.url}?m=${machine}`);
-		const t0 = Date.now(), seen = await t.waitRunning();
-		x.note(`${title}: the next visit ${seen.how}, ${Date.now() - t0} ms`);
+		const t0 = Date.now();
+		await t.waitRunning();
+		x.note(`${title}: the next visit ${Date.now() - t0} ms`);
 		x.eq(await t.must("cat /home/user/mine"), id, "the file of the user");
 		await leave(x, t);
 		await x.browser();
@@ -89,7 +90,7 @@ async function visits(x: Bench): Promise<void> {
 	await press(x, t, ["welcome"]);
 	await t.p.click("#setup button.main");
 	await t.waitRunning();
-	const all = Number(process.env.VISITS ?? 20), ms: number[] = [], bad: string[] = [];
+	const all = Number(process.env.VISITS ?? 20), ms: number[] = [], bad: string[] = [], questions: number[] = [];
 	for (let i = 0; i < all; i++) {
 		await t.waitText(/user@bunix:~\$ ?$/);
 		if (i % 2) await t.type(`echo ${i} >>visits`);
@@ -97,17 +98,21 @@ async function visits(x: Bench): Promise<void> {
 		// A user who typed sees the answer before the window closes.
 		else if (i % 2) await t.waitText(new RegExp(`echo ${i} >>visits\\n(?:.*\\n)*user@bunix:~\\$ ?$`));
 		const was = await t.p.evaluate("bunix.session.machine.state + ', saved ' + bunix.session.machine.stats?.saved + '; ' + bunix.log.slice(-3).join(' | ')");
+		const asked = x.b.asked;
 		await (process.env.VISITS_KILL ? x.b.close() : leave(x, t));
+		if (x.b.asked > asked) questions.push(i + 1);
 		await x.browser();
 		const t0 = Date.now();
 		t = await open(x);
-		const r = await t.waitRunning();
+		// This case counts them all and is red at its end.
+		const r = await t.mayStartAnew("all visits are counted first");
 		ms.push(Date.now() - t0);
 		if (r.how !== "resumed") bad.push(`visit ${i + 1}: ${r.why?.code} ${r.why?.detail}; before the end: ${was}`);
 	}
 	const by = [...ms].sort((a, b) => a - b);
 	x.note(`${all} later visits: ${all - bad.length} from the saved memory; ${by[0]} to ${by.at(-1)} ms, median ${by[by.length >> 1]} ms, ${ms.filter((n) => n > 2000).length} over 2 s`);
 	x.note(`visit times in order (ms): ${ms.join(", ")}`);
+	x.note(`the browser asked before ${questions.length ? `visit ${questions.join(", ")}` : "none"}`);
 	for (const b of bad) x.note(b);
 	x.eq(await t.must("cat /home/user/visits"), Array.from({ length: all >> 1 }, (_, i) => String(2 * i + 1)).join("\n"), "what the user wrote in the visits");
 	x.eq(bad, [], "visits that started from the disk");
@@ -243,7 +248,7 @@ async function programs(x: Bench): Promise<void> {
 	await x.b.gone();
 	await x.browser();
 	t = await open(x, "kill");
-	await t.waitRunning();
+	await t.mayStartAnew("the browser died while a program was installed");
 	await until(t, "the notice about the cut change", "!document.getElementById('notice').hidden", 30_000);
 	await t.p.click("#notice-buttons button");
 	await done();

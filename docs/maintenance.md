@@ -188,7 +188,10 @@ The gate runs on the packed site, with all that a publication adds to the page
 (the line about the test version, `config.json`). Its step `look`
 (`app/test/look.ts`) takes pictures of the first page and of each step of setup,
 for a laptop, a phone and a small phone, light and dark, and fails when text
-lies on other text. A test does not see all that a person sees: look at
+lies on other text. On a site that offers a desktop it also puts the picture that
+setup shows beside the desktop that a person gets (`desktop-light.png`,
+`desktop-dark.png`), and fails when they have few colours in common. A test does
+not see all that a person sees: look at
 `OUT/look/*.png`, and write into `OUT/look/SEEN` who did it and what is on them.
 Without that file nothing is published.
 

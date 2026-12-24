@@ -36,10 +36,13 @@ export async function startDesktop(): Promise<number> {
 	return Math.round(r.ms);
 }
 
+/** An image with the look must show it, unless the user has chosen the simple one ("web-desktop look simple"). */
+const LOOK = "test -x /usr/bin/web-desktop-shell && ! test -e /etc/systemd/user/web-desktop-shell.service && echo look; true";
 /** The middle of the start button. The taskbar says it; the plain panel has it at the left end. */
 export async function startButton(): Promise<{ x: number; y: number }> {
-	const [x, y, w, h] = (await user("web-desktop-shell where 2>/dev/null || true")).trim().split(/\s+/).map(Number);
-	return h ? { x: x! + w! / 2, y: y! + h / 2 } : { x: 35, y: await d.eval<number>("lab.view.screen.height") - 16 };
+	if ((await d.sh(LOOK)).trim() !== "look") return { x: 35, y: await d.eval<number>("lab.view.screen.height") - 16 };
+	const [x, y, w, h] = await d.until("the taskbar of the look", async () => { const at = (await user("web-desktop-shell where 2>/dev/null || true")).trim().split(/\s+/).map(Number); return at.length === 4 && at; }, 20_000);
+	return { x: x! + w! / 2, y: y! + h! / 2 };
 }
 /** Open the start menu with the mouse, and close it. Says how long it took to come, in ms. */
 export async function clickStart(): Promise<number> {

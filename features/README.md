@@ -18,6 +18,10 @@ without an entry here is not in a release: the build stops.
 | `at` | A setting: the id of its field on the page "Settings". "Show everything" has its value and the way there |
 | `usual` | A part of the recommended setup |
 
+`ways` has the other ways to a Linux, such as "Use my own Linux". With `false`
+the page does not show that way and loads nothing for it; its code and its tests
+stay. `node app/test/own.ts offer` tests it on and off.
+
 ## How a system does it
 
 `app/systems/SYSTEM/features.json` has the same ids. An id that is not there

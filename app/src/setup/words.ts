@@ -3,6 +3,7 @@
 // Linux word is explained where it stands. Another language is another table
 // with the same names. The numbers come from the caller, already in words.
 
+import { UNNAMED } from "../without.ts";
 import { CATALOG, entry } from "./choices.ts";
 import type { Page } from "./frame.ts";
 import type { State } from "./state.ts";
@@ -90,7 +91,9 @@ const EN = {
 		findHelp: "For example: editor, video or Python",
 		found: (n: number) => (n ? `${n} found.` : "Nothing found here. You can still add a program by its name below."),
 		name: "Another program, by its name",
-		nameHelp: (system: string) => `The name that ${system} uses for it, for example neovim. Setup installs it at the end, and asks you if it can't find it.`,
+		nameHelp: (system: string, remove?: string) => `The name that ${system} uses for it, for example neovim. Setup installs it at the end, and asks you if it can't find it.${remove ? ` To remove it later, type "${remove} neovim" in the terminal.` : ""}`,
+		remove: { debian: "sudo apt remove", ubuntu: "sudo apt remove", arch: "sudo pacman -R", alpine: "sudo apk del" } as Record<string, string>,
+		known: (name: string, title: string) => `${name} is ${title}. It's ticked in the list above now.`,
 		add: "Add",
 		badName: "That isn't the name of a program. Names have small letters, digits and dashes, for example neovim.",
 		take: (name: string) => `Remove ${name}`,
@@ -184,8 +187,8 @@ const EN = {
 	/** A program of an installed Linux whose files are not whole. */
 	incomplete: {
 		fetching: (ids: string[], done: string, all: string) => `Some files of ${titles(ids)} are missing in this browser. Getting them again: ${done} of ${all}.`,
-		title: (ids: string[]) => `${titles(ids)}: some files are missing, and the site doesn't send them`,
-		text: "Try again, or start without saving. Then you have your home folder, and changes in it are kept. Everything else is like in a new Linux: programs and settings that you added are back when nothing is missing any more, and those that you add now are gone then. Programs that were still open are closed.",
+		title: (ids: string[]) => `${upper(titles(ids))}: some files are missing, and the site doesn't send them`,
+		text: (all: string[]) => `Try again, or start without saving. Then you have your home folder, and changes in it are kept. Everything else is like in a new Linux with only the basic programs, so without ${titles(all)}. Programs and settings that you added are back when nothing is missing any more, and those that you add now are gone then. Programs that were still open are closed.`,
 		again: "Try again",
 		start: "Start without saving",
 		now: (ids: string[]) => `Started without ${titles(ids)}. Only your home folder is saved.`,
@@ -217,7 +220,7 @@ const EN = {
 		lead: "Tick the programs you want. Your Linux keeps running while its package manager makes the changes.",
 		nothing: "Nothing changes yet.",
 		adds: (what: string, bytes: string) => `Adds ${what} (about ${bytes}).`,
-		removes: (what: string) => `Removes ${what}. Linux may also remove programs that need these packages and dependencies it no longer uses.`,
+		removes: (what: string) => `Removes ${what}. Linux may also remove programs that need these packages and dependencies it no longer uses. The files that belong to these programs go too, even if you changed them. Your files in the home folder stay.`,
 		apply: "Apply",
 		back: "Back to Linux",
 		working: "Changing your programs",
@@ -326,7 +329,7 @@ export const upper = (s: string): string => s.charAt(0).toUpperCase() + s.slice(
 export const list = (all: string[]): string => (all.length < 2 ? all.join("") : `${all.slice(0, -1).join(", ")} and ${all.at(-1)}`);
 
 export const systemWords = (id: string, title: string): CardWords & { project: string } => Object.hasOwn(text.systems, id) ? text.systems[id]! : { title, line: "", project: title };
-const titles = (ids: string[]): string => list(ids.map((id) => featureWords(id).title));
+const titles = (ids: string[]): string => list(ids.map((id) => id === UNNAMED ? "the programs of this copy" : featureWords(id).title));
 /** `id` can be several ones: "desktop+browser". */
 export const featureWords = (id: string): CardWords & { short: string } => {
 	if (id.includes("+")) return { title: list(id.split("+").map((x) => featureWords(x).title)), short: id, line: "" };

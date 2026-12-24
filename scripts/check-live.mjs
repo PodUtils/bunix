@@ -12,11 +12,12 @@
 // read. --some N asks for N random files only. --from r/ asks the second
 // source of the content (deploy/worker.ts). Also the page itself: the shell,
 // sw.js, relay.json.
+// --page: a page that is not the one we built is always a fault.
 // Exit codes: 0 all good, 1 not, 2 the check could not run, 64 usage.
 import { createHash } from "node:crypto";
 import { parseArgs } from "node:util";
 
-const { values: v, positionals } = parseArgs({ args: process.argv.slice(2).filter((a) => a !== "-"), allowPositionals: true, options: { release: { type: "string", multiple: true }, all: { type: "boolean" }, from: { type: "string", default: "" }, full: { type: "string", default: "3" }, some: { type: "string" }, rounds: { type: "string", default: "1" } } });
+const { values: v, positionals } = parseArgs({ args: process.argv.slice(2).filter((a) => a !== "-"), allowPositionals: true, options: { release: { type: "string", multiple: true }, page: { type: "boolean" }, all: { type: "boolean" }, from: { type: "string", default: "" }, full: { type: "string", default: "3" }, some: { type: "string" }, rounds: { type: "string", default: "1" } } });
 if (positionals.length > 1) process.exit(64);
 const base = positionals[0] ?? "https://bunix.ajam.dev/", sha256 = (b) => createHash("sha256").update(b).digest("hex");
 const bad = [], places = new Set();
@@ -41,7 +42,7 @@ async function askOnce(path, method) {
 		places.add(r.headers.get("cf-ray")?.split("-")[1] ?? "?");
 		const body = method === "HEAD" ? null : Buffer.from(await r.arrayBuffer());
 		if (body) bytes += body.length;
-		return { status: r.status, length: body ? body.length : Number(r.headers.get("content-length") ?? -1), body, type: r.headers.get("content-type") ?? "" };
+		return { status: r.status, length: body ? body.length : Number(r.headers.get("content-length") ?? -1), body, type: r.headers.get("content-type") ?? "", cache: r.headers.get("cache-control") ?? "" };
 	} catch (e) {
 		return { status: 0, length: -1, body: null, type: "", why: e.cause?.code ?? e.name };
 	}
@@ -68,6 +69,11 @@ async function round() {
 		else if (/\.js$/.test(f) && !/javascript/.test(r.type)) note(f, r, `, but the type is ${r.type}`);
 	}
 	if (!v.release && !v.from) {
+		// A browser must get the page as we built it: a host can put something into it, for example a script of its analytics.
+		// The page asks for that with "no-transform". A build that did not ask yet gets a line, and with --page it is a fault.
+		const plain = await ask("./"), seen = await fetch(base, { cache: "no-store", signal: AbortSignal.timeout(60_000), headers: { accept: "text/html,application/xhtml+xml,*/*;q=0.8", "accept-encoding": "gzip, deflate, br", "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/160.0.0.0 Safari/537.36" } }).then(async (r) => Buffer.from(await r.arrayBuffer()), () => null);
+		const say = v.page || /no-transform/.test(plain.cache) ? (t) => bad.push(t) : (t) => console.log(`check-live: note: ${t}`);
+		if (seen && plain.body && !seen.equals(plain.body)) say(`./: a browser gets another page than the one that we built, ${seen.length} and ${plain.body.length} bytes: ${[...seen.toString().matchAll(/<script[^>]*src="?([^" >]+)/g)].map((m) => m[1]).find((u) => !plain.body.includes(u)) ?? "something is put into it"}`);
 		const r = await ask("relay.json");
 		const f = r.status === 200 ? JSON.parse(r.body) : null;
 		if (!f) note("relay.json", r);

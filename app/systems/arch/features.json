@@ -9,7 +9,6 @@
 	"rust": {"packages": ["rust"], "check": ["sh", "-c", "d=$(mktemp -d) && cd $d && echo 'fn main() { assert!(6 * 7 == 42) }' >a.rs && rustc a.rs && ./a && cargo --version && rm -r $d"]},
 	"php": {"packages": ["php"], "check": ["sh", "-c", "$(command -v php php84 | head -n 1) -r 'exit(6 * 7 - 42);'"]},
 	"ruby": {"packages": ["ruby", "rubygems"], "check": ["sh", "-c", "ruby -e 'exit 6 * 7 == 42' && gem --version"]},
-	"sqlite": {"packages": ["sqlite"], "check": ["sh", "-c", "[ $(sqlite3 :memory: 'select 6 * 7') = 42 ]"]},
 	"vim": {"packages": ["vim"], "check": ["vim", "--version"]},
 	"tmux": {"packages": ["tmux"], "check": ["sh", "-c", "tmux -L t new-session -d true && tmux -V"]},
 	"ripgrep": {"packages": ["ripgrep"], "check": ["sh", "-c", "echo a42 | rg -q 42"]},

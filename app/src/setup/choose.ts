@@ -5,7 +5,7 @@
 
 import type { Feature } from "../release.ts";
 import { size } from "../words.ts";
-import { closure, entry, finds, notHere, rowsOf, singles, type Row } from "./choices.ts";
+import { closure, entry, featureOf, finds, notHere, rowsOf, singles, type Row } from "./choices.ts";
 import { h, select } from "./dom.ts";
 import { plain } from "./frame.ts";
 import { packageName } from "./setup-file.ts";
@@ -28,7 +28,7 @@ export interface Choice {
 	/** Draw the page again. */
 	again: () => void;
 	/** Other programs of the system, by their names. Not there: this page cannot take them. */
-	named?: { all: () => string[]; set: (names: string[]) => void };
+	named?: { all: () => string[]; set: (names: string[]) => void; /** The command that removes one later. */ remove?: string };
 	/** The value of a setting in words, or null: it is not there. go() opens its field. Not there: this page has no settings. */
 	setting?: { value: (id: string) => string | null; go: (id: string) => void };
 	/** Why some of the catalogue is not here. */
@@ -85,6 +85,9 @@ export function chooser(c: Choice, update: () => void = () => {}): HTMLElement[]
 		rows.push({ id, words: [], li, draw() {} });
 		return li;
 	};
+	// A site can have only programs that the usual page does not know. Then there is one page.
+	const usual = rowsOf(all, false).some((g) => g.rows.some((r) => r.id !== "desktop"));
+	if (!usual) look.everything = true;
 	const groups = rowsOf(all, look.everything, (id) => !!c.setting && c.setting.value(id) !== null).map((g) => ({ ...g, rows: g.rows.filter((r) => r.id !== "desktop" || look.everything) })).filter((g) => g.rows.length)
 		.map(({ group, rows: mine }) => h("fieldset", { className: "features" }, h("legend", {}, groupWords(group)), mine.map((r) => (r.one ? one(r as Required<Row>) : entry(r.id)?.at ? setting(r) : tick(r)))));
 	if (!groups.length) return [];
@@ -93,7 +96,11 @@ export function chooser(c: Choice, update: () => void = () => {}): HTMLElement[]
 		look.everything = !look.everything;
 		c.again();
 	}, "features-all"), !look.everything && h("span", { className: "quiet" }, t.everythingHelp));
-	return look.everything ? [turn, search(look, rows, groups), ...groups, said, ...(c.named ? [byName(c.named, c.system, draw)] : []), ...missing(c)] : [...groups, said, turn];
+	return look.everything ? [...(usual ? [turn] : []), search(look, rows, groups), ...groups, said, ...(c.named ? [byName(c.named, c.system, draw, (name) => {
+		const id = featureOf(all, name);
+		if (id) pick(id, true, [id]);
+		return id;
+	})] : []), ...missing(c)] : [...groups, said, turn];
 }
 
 /** The search hides what does not fit, and the groups that have nothing left. */
@@ -113,8 +120,8 @@ function search(look: Look, rows: { id: string; words: string[]; li: HTMLElement
 }
 
 /** Programs that the catalogue does not have. The package manager knows their names. */
-function byName(named: NonNullable<Choice["named"]>, system: string, update: () => void): HTMLElement {
-	const help = h("p", { className: "quiet", id: "features-name-help", role: "status" }, t.nameHelp(system)), all = h("ul", { className: "named" });
+function byName(named: NonNullable<Choice["named"]>, system: string, update: () => void, tick: (name: string) => string | null): HTMLElement {
+	const usual = t.nameHelp(system, named.remove), help = h("p", { className: "quiet", id: "features-name-help", role: "status" }, usual), all = h("ul", { className: "named" });
 	const i = h("input", { type: "text", id: "features-name", autocomplete: "off", spellcheck: "false", autocapitalize: "off", "aria-describedby": "features-name-help" });
 	const draw = () => {
 		all.replaceChildren(...named.all().map((n) => h("li", {}, n, " ", h("button", { className: "plain", "aria-label": t.take(n), onclick: () => {
@@ -126,13 +133,16 @@ function byName(named: NonNullable<Choice["named"]>, system: string, update: () 
 	};
 	const add = () => {
 		const asked = i.value.trim().split(/[\s,]+/).filter(Boolean), good = asked.length > 0 && asked.every(packageName);
-		help.textContent = good || !asked.length ? t.nameHelp(system) : t.badName;
+		help.textContent = good || !asked.length ? usual : t.badName;
 		if (asked.length && !good) i.setAttribute("aria-invalid", "true");
 		else i.removeAttribute("aria-invalid");
 		if (good) {
-			named.set([...new Set([...named.all(), ...asked])]);
+			// What has a box in the list gets its tick there, and no second name.
+			const known = asked.flatMap((n) => { const id = tick(n); return id ? [[n, id] as const] : []; }), rest = asked.filter((n) => !known.some(([k]) => k === n));
+			named.set([...new Set([...named.all(), ...rest])]);
 			i.value = "";
 			draw();
+			if (known.length) help.textContent = known.map(([n, id]) => t.known(n, featureWords(id).title)).join(" ");
 		}
 		i.focus();
 	};

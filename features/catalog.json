@@ -8,6 +8,9 @@
 		"shell": "Terminal",
 		"linux": "Your Linux"
 	},
+	"ways": {
+		"own-linux": false
+	},
 	"entries": {
 		"desktop": {"group": "desktop", "title": "Desktop", "line": "Use a menu and a mouse pointer to work with programs in windows.", "short": "a desktop", "usual": true},
 		"simple-look": {"group": "desktop", "title": "Simple look", "line": "A plain bar at the bottom and a plain background, instead of the dock and the wallpaper.", "short": "the simple look", "needs": ["desktop"], "words": "plain panel taskbar light", "more": true},

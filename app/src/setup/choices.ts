@@ -35,6 +35,8 @@ export interface Catalog {
 	format: 1;
 	/** The groups with their titles, in the order of the page. */
 	groups: Record<string, string>;
+	/** Other ways to a Linux than the programs below. False: this release does not show it, and loads nothing for it. */
+	ways: Record<"own-linux", boolean>;
 	entries: Record<string, Entry>;
 }
 
@@ -100,6 +102,10 @@ export function choose(all: Offered, ids: string[], id: string, on: boolean): st
 	}
 	return bundled(all, now);
 }
+
+/** The feature that is this one package and no other. Its box says then what is there, also later. */
+export const featureOf = (all: Record<string, { packages: string[] }>, name: string): string | null =>
+	Object.keys(all).find((id) => all[id]!.packages.length === 1 && all[id]!.packages[0] === name) ?? null;
 
 /** Two things of a list that cannot stand beside each other. */
 export function conflict(ids: string[]): [string, string] | null {

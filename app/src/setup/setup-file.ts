@@ -3,7 +3,7 @@
 // of it into the wizard. Only absent fields get defaults.
 
 import type { Release } from "../release.ts";
-import { bundled, conflict } from "./choices.ts";
+import { bundled, conflict, featureOf } from "./choices.ts";
 import { KEYBOARDS, realZone } from "./locale.ts";
 import { goodName, hidden, recommended, type Recipe, type Settings } from "./recipe.ts";
 
@@ -98,11 +98,13 @@ export function parseSetupFile(source: string, release: Release, usual: Settings
 	if (typeof system !== "string" || !Object.hasOwn(release.systems, system)) return bad("$.system", "this system is unavailable");
 	const p = release.systems[system]!, all = p.features ?? {};
 	const defaults = recommended({ ...release, system }, usual, memoryGiB);
-	const features = Object.hasOwn(x, "features") ? together(all, list(x.features, "$.features", (id) => Object.hasOwn(all, id), "this feature is unavailable")) : defaults.features;
-	const packages = Object.hasOwn(x, "packages") ? list(x.packages, "$.packages", packageName, "expected a package name") : [];
+	const said = Object.hasOwn(x, "features") ? together(all, list(x.features, "$.features", (id) => Object.hasOwn(all, id), "this feature is unavailable")) : defaults.features;
+	const names = Object.hasOwn(x, "packages") ? list(x.packages, "$.packages", packageName, "expected a package name") : [];
+	// A package that has a box of its own is that feature, as on the page.
+	const known = names.flatMap((n) => featureOf(all, n) ?? []), packages = names.filter((n) => !featureOf(all, n)), features = known.length ? together(all, [...new Set([...said, ...known])]) : said;
 	const commands = Object.hasOwn(x, "commands") ? list(x.commands, "$.commands", (s) => !hidden.test(s), "expected one line without hidden or control characters") : [];
 	const chosen = Object.hasOwn(x, "settings") ? settings(x.settings, usual) : { ...usual };
-	if (packages.length && !Object.hasOwn(p.agent.limits, "install")) bad("$.packages", "this system cannot install packages during setup");
+	if (names.length && !Object.hasOwn(p.agent.limits, "install")) bad("$.packages", "this system cannot install packages during setup");
 	uniqueKeys(source);
 	return { format: 1, system, features, settings: chosen, packages, commands };
 }

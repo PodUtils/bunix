@@ -10,7 +10,7 @@
 //   setup    the wizard with the programs of a selection and one from the package manager
 //   file     both kinds of saved files, opened in another browser
 //   missing  a new machine without one of its layers waits, the page says why, and it goes on when the layer comes
-//   part     a part of a layer is gone from the drive and does not come: the page gets it again, asks, and starts Linux without its program and with the home of the
+//   part     a part of a layer is gone from the drive and does not come: the page gets it again, asks, and starts the plain Linux, without any layer, with the home of the
 //            user; a setting, a program and a database of that time are gone when the layer is back, and those of before are there
 //   skip     the site does not give a layer to setup: the user goes on without its program (5 minutes)
 //   clean    the layer of a deleted machine goes from the drive, and the one that another machine has stays
@@ -83,7 +83,13 @@ async function fixture(at: string): Promise<void> {
 		features[id] = { group: "daily", needs: id === "upper" ? ["lower"] : [], packages: [], check: ["cat", marker] };
 		if (id === "upper") {
 			const more = ["lower", "upper"].map((x) => `Package: kw-${x}\nStatus: install ok installed\nArchitecture: all\nVersion: 1\nMaintainer: test <test@example.org>\nDescription: ${x}\n`);
-			disk("lower+upper.select", "30", { "/usr/lib/kw-layer/id-30": "list\n", "/var/lib/dpkg/status": [(await packageList()).trimEnd() + "\n", ...more].join("\n") });
+			// It also has a package of the image in a newer version, and says what the list of the image is without all that.
+			const plain = await packageList(), newer = plain.replace(/(\nPackage: base-files\n(?:.+\n)*?Version: .+)/, "$1+upper");
+			if (newer === plain) throw new Error("the image has no package base-files");
+			disk("lower+upper.select", "30", {
+				"/usr/lib/kw-layer/id-30": "list\n", "/usr/lib/kw-layer/plain": createHash("sha256").update(plain).digest("hex") + "\n",
+				"/var/lib/dpkg/status": [newer.trimEnd() + "\n", ...more].join("\n"),
+			});
 		}
 		put(join(dir, id + ".json"), { schema: "podos-selection-1", system: p.id, base: p.root.sha256, features: Object.keys(features), layers });
 	}
@@ -189,7 +195,7 @@ await main({
 		await until(() => t.p.evaluate("['off', 'gone'].includes(bunix.session?.state)"), "Linux is off");
 		x.s.down = true;
 		await t.p.goto(`${x.s.url}?m=${id}`);
-		r = await t.waitRunning(240_000);
+		r = await t.mayStartAnew("it was turned off before", 240_000);
 		x.eq(r.how, "booted", "a start after a power off, with no site");
 		x.eq(await t.must(`cat /home/user/f /usr/share/mine/x; ${IDS}`), `mine\nx\n${ids}`, "the files and the layers after a cold start");
 	} },
@@ -238,7 +244,7 @@ await main({
 	} },
 
 	setup: { async run(x) {
-		const t = await open(x), p = x.s.main, [layered] = p.selections!.map((s) => s.features).sort((a, b) => a.length - b.length), more = Object.keys(p.features!).find((id) => p.features![id]!.packages.length && !p.selections!.some((s) => s.features.includes(id)));
+		const t = await open(x), p = x.s.main, [layered] = p.selections!.map((s) => s.features).sort((a, b) => a.length - b.length), more = p.features!.tools?.packages.length ? "tools" : undefined;
 		await t.p.click("#setup-own");
 		await until(() => page(t).then((n) => n !== "welcome"), "the first page");
 		for (let n = 0; await page(t) !== "progress" && n < 8; n++) {
@@ -283,7 +289,7 @@ await main({
 		await t.must(`echo mine >/home/user/f; echo sys >/etc/sys; mkdir -p /var/lib/mine; echo 'db 1' >/var/lib/mine/db; chown user: /home/user/f; ${deb("tool-old")}`);
 		const before = await t.must(state);
 		x.match(before, /^mine\nsys\ndb 1\nkw-lower install ok installed\nkw-upper install ok installed\ntool-old install ok installed\n\d+$/);
-		const count = "grep -c ^Package: /var/lib/dpkg/status", all = Number(await t.must(count));
+		const list = "sha256sum </var/lib/dpkg/status | cut -d' ' -f1", all = await t.must(list), plain = await t.must("cat /usr/lib/kw-layer/plain");
 		await until(() => t.p.evaluate("bunix.session.machine.stats?.saved"), "a save");
 		await leave(x, t);
 		await x.browser();
@@ -299,6 +305,8 @@ await main({
 		x.note(`the question comes after ${((Date.now() - t0) / 1000).toFixed(1)} s`);
 		x.eq(await o.p.evaluate("[bunix.record.id, bunix.session.state, document.activeElement.id]"), [id, "starting", "without-again"], "Linux does not start, and the first button is to try again");
 		x.match(await o.p.evaluate("document.getElementById('without-title').textContent"), new RegExp(`^${name}: some files are missing`, "i"));
+		const said = await o.p.evaluate("document.getElementById('without-text').textContent") as string;
+		x.ok(p.layered!.every((id) => said.toLowerCase().includes(id)), `the question names each program that is not there then: ${said}`);
 		await o.p.keyboard.press("Escape");
 		x.ok(await o.p.evaluate(asked), "Escape is no answer");
 		await o.p.click("#without-again");
@@ -306,7 +314,7 @@ await main({
 		await until(() => o.p.evaluate(asked), "the same question");
 		await o.p.click("#without-start");
 		await o.waitRunning(120_000);
-		x.eq(await o.p.evaluate("bunix.session.without"), [name], "what the start leaves out");
+		x.eq(await o.p.evaluate("bunix.session.without"), p.layered, "what the start leaves out: all layers, because they share files");
 		const bar = () => o.p.evaluate("document.getElementById('without').checkVisibility() && document.getElementById('without-now').textContent");
 		x.match(String(await bar()), /^Started without .*Only your home folder is saved\.$/);
 		// The disks that Linux has are whole, but the system is not: the page offers no copy of all of it, and promises no start without internet.
@@ -315,12 +323,12 @@ await main({
 		await until(() => o.p.evaluate("document.getElementById('d-save').open"), "the question what to save");
 		x.eq(await o.p.evaluate("[...['save-whole', 'save-small'].flatMap((id) => { const i = document.getElementById(id); return [i.disabled, i.checked]; }), document.getElementById('save-ok').disabled, document.body.dataset.offline]"), [true, false, false, true, false, "not-yet"], "the choices of a copy, and the promise");
 		await o.p.keyboard.press("Escape");
-		x.match(await o.must(`${state}; ls /usr/lib/kw-layer/id-* | wc -l; [ -e /usr/lib/kw-layer/padding ] && echo half || echo none`), new RegExp(`^mine\\nkw-lower install ok installed\\n\\d+\\n${p.layers!.length - 1}\\nnone$`), "the home, and else a new Linux without the program");
-		x.eq([Number(await o.must(count)), await o.must("apt-get check >/dev/null && echo good")], [all - 2, "good"], "the list has all packages but the lost one and the one of the user");
+		x.match(await o.must(`${state}; ls /usr/lib/kw-layer/id-* | wc -l; [ -e /usr/lib/kw-layer/padding ] && echo half || echo none`), new RegExp(`^mine\\n\\d+\\n0\\nnone$`), "the home, and else a new Linux");
+		x.eq([await o.must(list), await o.must("apt-get check >/dev/null && echo good")], [plain, "good"], "the packages, and their versions, are those of the image");
 		await o.type("pwd; cat f; echo later >g; echo w$((40+2))");
 		x.match(await o.waitText(/\nw42\s/), /\/home\/user\nmine\n/, "the console is in the home of the user");
 		await o.must(`echo lost >/etc/lost; echo other >/etc/sys; mkdir -p /var/lib/mine; echo 'db 2' >/var/lib/mine/db; ${deb("tool-new")}`);
-		x.match(await o.must(state), /^mine\nlater\nother\nlost\ndb 2\nkw-lower install ok installed\ntool-new install ok installed\n\d+$/);
+		x.match(await o.must(state), /^mine\nlater\nother\nlost\ndb 2\ntool-new install ok installed\n\d+$/);
 		// Another notice does not take the line away, and a closing tab asks.
 		await o.p.evaluate("document.getElementById('notice').hidden = true");
 		x.ok(await bar(), "the line stays");
@@ -336,7 +344,7 @@ await main({
 		await back.waitRunning(120_000);
 		x.eq(await back.p.evaluate("[bunix.session.without, document.getElementById('without').hidden]"), [[], true], "Linux with all");
 		x.eq(await back.must(IDS), ids, "all layers, and no safe mode");
-		x.eq(Number(await back.must(count)), all, "all packages are in the list again");
+		x.eq(await back.must(list), all, "the list of the packages is the one of before");
 		x.eq(await back.must(state), before.replace("mine\n", "mine\nlater\n"), "the settings, the programs and the database of before, and both files of the home");
 	} },
 

@@ -5,7 +5,7 @@
 
 import { layeredIn, requiredLayers } from "../../systems/layers.ts";
 import { part, type Digest, type Feature, type Named, type Release, type System } from "../release.ts";
-import { closure, without } from "./choices.ts";
+import { choose, closure } from "./choices.ts";
 import { BASE_SECONDS, SECONDS } from "./estimate.ts";
 import type { Recipe } from "./recipe.ts";
 
@@ -81,11 +81,11 @@ export function costOf(r: Release, x: Chosen, here: Here = new Map()): Cost {
 	return { parts, packages, first, space: bytes(all) + own, needs: parts + packages + own, work: BASE_SECONDS - (x.features.length ? 0 : SECONDS.checking) + sum((y) => y.seconds) };
 }
 
-/** Bytes that the choice of one more feature adds. */
+/** Bytes that a tick at one more feature adds: the difference of the two lists that the page makes of it, with a bundle in place of all its things. */
 export function addedBytes(r: Release, x: Pick<Recipe, "system" | "features">, id: string, here?: Here): number {
-	const all = r.systems[x.system]!.features ?? {}, base = x.features.filter((f) => f !== id), more = closure(all, [...base, id]);
+	const all = r.systems[x.system]!.features ?? {}, on = choose(all, x.features, id, true);
 	const n = (features: string[]) => { const c = costOf(r, { system: x.system, features }, here); return c.parts + c.packages; };
-	return n(more) - n(without(all, base, id));
+	return Math.max(0, n(on) - n(choose(all, x.features, id, false)));
 }
 
 /**

@@ -118,13 +118,13 @@ export async function works(x: Bench, t: Tab, features: string[]): Promise<void>
 		const ran = await t.p.evaluate(async ([file, args]) => (globalThis as never as { bunix: { session: { machine: { exec(o: object): Promise<{ exitCode: number }> } } } }).bunix.session.machine.exec({ file, args, user: "user", timeout: 120_000 }), [file === "sh" ? "/bin/sh" : `/usr/bin/${file}`, args] as const);
 		x.eq(ran.exitCode, 0, f);
 	}
-	// The user closes the browser after a while.
+	// The user closes the browser after a while, and Linux goes on at the next visit.
 	await until(t, "a save after the last work", "bunix.session.machine.stats?.saved", 60_000);
-	await x.b.close();
+	await leave(x, t);
 	await x.browser();
-	const t0 = Date.now(), again = await open(x), seen = await again.waitRunning();
-	// How often this goes on from the saved memory has a case of its own (visits): it depends on the image, and not on setup.
-	x.note(`the next visit: ${seen.how}${seen.how === "resumed" ? "" : ` (${seen.why?.code} ${seen.why?.detail})`}, ${Date.now() - t0} ms from the address to Linux`);
+	const t0 = Date.now(), again = await open(x);
+	await again.waitRunning();
+	x.note(`the next visit: ${Date.now() - t0} ms from the address to Linux`);
 	x.eq(await again.must("cat /home/user/made"), "42", "the file of the user");
 }
 
@@ -138,14 +138,16 @@ export const CUTS: [string, string][] = [
 export async function choose(x: Bench, feature: string, use: "as it is" | "terminal"): Promise<void> {
 	const t = await open(x);
 	await own(t, "features", use);
+	if (!await t.p.evaluate(`!!document.getElementById("feature-${feature}")`)) {
+		throw new Error(`the page does not offer ${feature}${await t.p.evaluate("bunix.hasRelay") ? "" : ": this site has no relay (config.json), and without one it leaves out what needs the internet"}\n${await text(t)}`);
+	}
 	await t.p.click(`#feature-${feature}`);
 	await press(x, t, ["features", "pc", "summary"]);
 	await works(x, t, [...use === "terminal" ? [] : await usual(x, t), feature]);
 }
 
-/** Close the tab as a user does. The page saves Linux then, and can ask the browser to wait: the user says yes. */
+/** Close the tab as a user does. The page saves Linux then, and can ask the browser to wait: the user says yes (chrome.ts). */
 export async function leave(x: Bench, t: Tab): Promise<void> {
-	(t.p as unknown as { on(e: "dialog", f: (d: { accept(): Promise<void> }) => void): void }).on("dialog", (d) => void d.accept().catch(() => {}));
 	await Promise.all([t.p.waitForEvent("close", { timeout: 30_000 }), t.p.close({ runBeforeUnload: true })]);
 	await x.b.close();
 }

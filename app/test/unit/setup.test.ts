@@ -38,6 +38,13 @@ test("the cost has each part once, and a layer is no package", () => {
 	assert.equal(Math.round(seconds(c, 151, 2)! - c.work * 2), 10);
 });
 
+test("the price beside a program is what a tick adds", () => {
+	// Two programs that share a package, and the bundle of both, which has it once.
+	const shared = { writer: feature({ packages: ["w"], bytes: 36 }), calc: feature({ packages: ["c"], bytes: 36 }), office: feature({ packages: ["w", "c"], bytes: 53 }) };
+	const r = { ...release, systems: { debian: { ...debian, features: shared } } }, price = (features: string[], id: string) => addedBytes(r, { system: "debian", features }, id);
+	assert.deepEqual([price([], "calc"), price(["writer"], "calc"), price(["office"], "calc"), price([], "office")], [36, 17, 17, 53]);
+});
+
 test("a page without a relay offers only what is in the release", () => {
 	const packages = { ...all, python: feature({ packages: ["python3"] }), browser: feature({ needs: ["desktop"], packages: ["firefox"] }), mail: feature({ needs: ["browser"], layer: d(5) }) };
 	const r = withoutLine({ ...release, systems: { debian: { ...debian, features: packages } } });

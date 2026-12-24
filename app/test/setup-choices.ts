@@ -22,6 +22,12 @@ async function everything(x: Bench): Promise<void> {
 	x.note(`${few.length} usual choices, ${all.length} with everything`);
 	x.ok(few.includes("tools") && !few.includes("jq") && all.includes("jq") && all.includes("shell"), `rows: ${few} / ${all}`);
 	await picture(t, "everything");
+	// A name that the list has too: its box is ticked, now and later, and nothing is installed by a second way.
+	await t.p.fill("#features-name", "mc");
+	await t.p.click("#features-add");
+	x.eq(await t.p.evaluate("[document.getElementById('feature-tools').checked, document.querySelectorAll('.named li').length, document.getElementById('features-name-help').textContent]"),
+		[true, 0, "mc is Midnight Commander. It's ticked in the list above now."], "a typed name that is a program of the list");
+	await t.p.click("#feature-tools");
 	await t.p.fill("#features-find", "file manager");
 	x.eq(await rows(t), ["tools"], "the search");
 	await picture(t, "everything-find");

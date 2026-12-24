@@ -49,9 +49,10 @@ const KIND: [RegExp, RegExp][] = [[/\/$/, /html/], [/\.\w+$/, /^(?!text\/html)/]
 
 async function install(): Promise<void> {
 	const c = await caches.open(NAME);
-	// Not from the HTTP cache: site.json and the page have the same name in each build.
+	// Not from the HTTP cache: site.json and the page have the same name in each build. For the page, a question whether the copy of the browser
+	// is still good is not enough: a host can put a script into the page that a tab opens, and then calls that copy unchanged.
 	await Promise.all([...files].map(async (u) => {
-		const r = await fetch(u, { cache: "no-cache" }), type = r.headers.get("content-type") ?? "";
+		const r = await fetch(u, { cache: u === url("./") ? "reload" : "no-cache" }), type = r.headers.get("content-type") ?? "";
 		if (!r.ok || r.redirected || KIND.some(([name, is]) => name.test(u) && !is.test(type))) throw new Error(`${u}: HTTP ${r.status} ${type}`);
 		// In the middle of a deployment, the site can already be another build than this worker.
 		if ([url("site.json"), url("./")].includes(u) && !(await r.clone().text()).includes(BUILD)) throw new Error("the site is another build now");

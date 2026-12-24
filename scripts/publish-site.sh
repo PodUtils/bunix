@@ -15,7 +15,8 @@
 #    first visit on a slow line.
 #    The scoreboard measures both sites in turns, on Linux and in Edge on
 #    Windows: a number that is more than 10% worse stops the publication.
-# 2. The artifact of the run: only a site that the run built and tested.
+# 2. The artifact of the run: only a site that the run built and tested, and
+#    each binary in it from a run on GitHub's own machines (scripts/origin.mjs).
 # 3. The workflow keep.yml: the content goes into the release `content`, where
 #    it stays for the machines that are made with it.
 # 4. deploy/deploy.mjs: each file against the hashes of the release, the scan
@@ -38,7 +39,7 @@ cd "$(dirname "$0")/.."
 repo=PodUtils/bunix
 back=0
 [ "${1:-}" != --back ] || { back=1; shift; }
-case "$back$#" in 00 | 01 | 11) ;; *) sed -n '3,33s/^# \{0,1\}//p' "$0" >&2; exit 64 ;; esac
+case "$back$#" in 00 | 01 | 11) ;; *) sed -n '3,34s/^# \{0,1\}//p' "$0" >&2; exit 64 ;; esac
 run=${1:-$(gh run list -R $repo -w site.yml -b main -s success -L 1 --json databaseId --jq '.[0].databaseId')}
 [ -n "$run" ] || { echo "publish-site: site.yml has no green run on main" >&2; exit 1; }
 own=${BUNIX_OWN:-}
@@ -114,6 +115,9 @@ if [ "$back" = 0 ]; then
 	[ "$(artifact)" = "$tested" ] || { echo "publish-site: the site of run $run is not the one that was compared. Nothing is published" >&2; exit 1; }
 	set -- "$dir/site.tar" --run "$run" --commit "$commit"
 	release=$(tar -xOf - ./site.json <"$dir/site.tar" | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).release')
+	# Each binary comes from a machine of GitHub, and the release says from which run.
+	tar -xOf - "./c/$release/release.json" <"$dir/site.tar" >"$dir/release.json"
+	node scripts/origin.mjs check "$dir/release.json" || { echo "publish-site: a binary has no proven origin. Nothing is published" >&2; exit 1; }
 else
 	set -- --run "$run" --commit "$commit"
 	release=$(curl -qfsSL "https://github.com/$repo/releases/download/content/site-$run.tar" | tar -xOf - ./site.json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).release')

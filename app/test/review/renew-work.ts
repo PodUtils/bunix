@@ -3,6 +3,7 @@
 // renewals. The client has a one-second deadline for its first reply.
 import { main } from "../case.ts";
 import { PROMPT } from "../site.ts";
+import { returnedTab } from "./returned-tab.ts";
 
 const init = `globalThis.bunixTest = { session: { times: { quietFirst: 60000, quietVisible: 60000, quietHidden: 60000 } } };
 globalThis.renewLines = [];
@@ -97,7 +98,7 @@ async function run(x: import("../case.ts").Bench, immediate: boolean) {
 	await x.b.gone();
 	await x.b.close();
 	await x.browser();
-	const again = await x.tab(init);
+	const again = await returnedTab(x, init);
 	await again.waitRunning();
 	await again.waitText(PROMPT);
 	// Use the console so this check does not depend on the host exec service.

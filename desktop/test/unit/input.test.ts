@@ -8,6 +8,7 @@ import { InputLine, type Input } from "../../src/line.ts";
 import { Touch } from "../../src/touch.ts";
 
 const { InputHost, INPUT_SMALL_STEPS, INPUT_TABLET } = await import(`${process.env.OUT ?? new URL("../../../app/.work", import.meta.url).pathname}/sdk/js/core/input.ts`) as typeof import("unkernel-sdk/core/input.ts");
+if (!InputHost.prototype.tabletScroll) throw new Error("This SDK is older than sdk/patches/0002-desktop-devices.patch. Build it again: app/build.sh sdk");
 
 /** What the guest reads: type, code, value. */
 function guest(mask: number) {
@@ -118,4 +119,5 @@ test("a letter after a touch waits until the program had the touch", async () =>
 	go.shift()!();
 	await new Promise((r) => setTimeout(r));
 	assert.equal(sent.at(-1)!.t, "key");
+	l.clear(false);
 });

@@ -23,6 +23,7 @@ import { VERSION } from "./slots.ts";
 const HEAD = 4096, CHUNK_HEAD = 16;
 /** Bytes of the stream in a chunk: a multiple of 16 and of 12. */
 const CHUNK = 65520;
+export const RETAINED_MAPS = 8;
 const MAGIC = 0x4b434c53;
 const SLOT_BYTES = 16, REF_BYTES = 12;
 /** The state of a free segment whose name is perhaps not durable. The state of a used one is odd. */
@@ -143,7 +144,7 @@ export function writeCkpt(s: Store, f: SyncFile, id: number): number {
 	const p = s.io;
 	c.u8.fill(0, p, p + HEAD);
 	const words = [
-		0, MAGIC, VERSION, 0, 0, id, parseInt(s.super.uid.slice(8, 16), 16), s.epoch, s.seq >>> 0, Math.floor(s.seq / 0x100000000),
+		0, MAGIC, VERSION, s.retained.size ? RETAINED_MAPS : 0, 0, id, parseInt(s.super.uid.slice(8, 16), 16), s.epoch, s.seq >>> 0, Math.floor(s.seq / 0x100000000),
 		s.log.seg, s.log.pos, s.cold.seg, s.cold.pos, slots, map.refs, w.chunks, w.chain, w.at, s.line, 1, s.retained.size,
 		...Array.from(s.retained, ([gen, map]) => [gen >>> 0, Math.floor(gen / 2 ** 32), map.words.length / 3]).flat(),
 	];
@@ -163,8 +164,8 @@ export function readCkptHead(c: Codec, io: number, f: SyncFile, seed: number, ui
 	if (readFully(f, c.u8.subarray(io, io + HEAD), 0) !== HEAD) return null;
 	if (w(1) !== MAGIC || w(6) !== parseInt(uid.slice(8, 16), 16)) return null;
 	if (w(0) !== c.hash(io + 4, HEAD - 4, seed)) return null;
-	if (w(21) > MAX_MAPS) return null;
-	const retained = Array.from({ length: w(21) }, (_, i) => ({
+	if (w(3) & RETAINED_MAPS && w(21) > MAX_MAPS) return null;
+	const retained = Array.from({ length: w(3) & RETAINED_MAPS ? w(21) : 0 }, (_, i) => ({
 		gen: w(22 + i * 3) + w(23 + i * 3) * 2 ** 32, refs: w(24 + i * 3),
 	}));
 	return {
@@ -190,7 +191,7 @@ export class CkptRefs {
 	*refs(): Generator<{ c: number; loc: number; len: number; mask: number }> {
 		const { c, out, inBuf } = this.s, bytes = this.#bytes, dv = new DataView(bytes.buffer);
 		let skip = this.#head.slots * SLOT_BYTES, left = this.#head.refs;
-		for (let at = HEAD; at < bytes.length;) {
+		for (let at = HEAD; left && at < bytes.length;) {
 			const n = dv.getUint32(at + 4, true), length = dv.getUint32(at + 8, true), body = at + CHUNK_HEAD;
 			let raw = bytes.subarray(body, body + length);
 			if (length !== n) {
@@ -245,7 +246,7 @@ export function loadCkpt(s: Store, f: SyncFile, h: CkptHead): boolean {
 		let q = inBuf;
 		const end = inBuf + n;
 		for (; q < end && slot < h.slots; q += SLOT_BYTES, slot++) {
-			if (slot >= MAX_SLOTS) return false;
+			if (q + SLOT_BYTES > end || slot >= MAX_SLOTS) return false;
 			segs.used[slot] = dv.getUint32(q, true);
 			segs.total[slot] = dv.getUint32(q + 4, true);
 			segs.deadAt[slot] = dv.getUint32(q + 8, true);

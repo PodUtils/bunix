@@ -251,7 +251,8 @@ print(x.XGetSelectionOwner(x.XOpenDisplay(None), 1))'`)).trim();
 			if (ms) await d.sh("pkill -CONT -x l3afpad");
 			await d.page.keyboard.press("Control+s");
 			want = want.replace("\nthird", `${letter}\nthird`);
-			const got = await d.until("the saved letter", async () => { const s = await user("cat /tmp/lines.txt"); return s.length >= want.length && s; }, 20_000);
+			let got = "";
+			await d.until("the saved letter", async () => (got = await user("cat /tmp/lines.txt")) === want, 20_000).catch(() => {});
 			assert.equal(got, want, `the letter ${letter} after a click on the second line`);
 		}
 	});

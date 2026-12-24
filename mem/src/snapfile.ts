@@ -1,29 +1,10 @@
 // SPDX-License-Identifier: 0BSD
 // The saved machine: the pages in use, compressed, and the host state that belongs to them. It is in two files, and a save never writes over
-// the one before it. A cut leaves the old save or the new one. Two head slots point to a full save and its later changes (snaphead.ts).
-// Each part contains page frames followed by its metadata (snapframes.ts). A new full save goes to the other file.
-// Save order:
-//   1. the frames and the meta block, after all that the current head names
-//      or in the other file, then flush
-//   2. read them back, and compare them with what the guest had
-//   3. a head that names them, in a slot that does not count, then flush
-//   4. at the next save: the file that does not count any more is emptied
-// If step 3 fails, nobody knows if the new head is there. It is then a right save or none, because the frames of another try have another id.
-// The next save goes to a place where no good save is.
-// Two things that a program sees can still be gone after a power cut, so the save before them must stay until they are safe:
-//   * a head that another worker wrote and did not flush. The file is flushed
-//     before anything goes over the other one.
-//   * the name of a new file. The first save counts at once, because it
-//     survives the end of the browser. When both names are safe
-//     (FileDir.syncNames), it gets a new head that says so. The memory of the
-//     guest does not go away before that.
-//
-// The head has the hash of all page hashes, made from the guest's memory at the save. A load makes it again from the pages that it wrote.
-// So a mix of two saves, or a page that another part of the program changed on its way, is never a machine.
-// Pages are compared by an XXH64, not byte for byte. The chance that a save takes a changed page for an old one is about 1e-15.
+// the one before it. Two slots name the full save and its deltas.
+// Flush and check the body before publishing the alternate head. A later save
+// may reclaim its predecessor after the selected head and file names are durable.
 
-import type { Codec } from "./codec.ts";
-import { PAGE } from "./codec.ts";
+import { type Codec, PAGE } from "./codec.ts";
 import { CodedError, codeOf } from "./codes.ts";
 import { openWait, readFull, writeFull, type FileDir, type SyncFile } from "./files.ts";
 import type { LoadStats, SaveOptions, SaveStats } from "./snaptypes.ts";
@@ -147,6 +128,27 @@ export class SnapFile {
 
 	get #cur(): Save | undefined {
 		return this.#saves[0];
+	}
+
+	/** Try the retained heads in publication order while this handle belongs only to startup. */
+	async findRecovery<T>(inspect: () => Promise<T | null>): Promise<T | null> {
+		const heads = this.#saves;
+		let selected: T | null = null;
+		try {
+			for (const head of heads) {
+				this.#saves = [head, ...heads.filter(other => other !== head)];
+				this.#known = null;
+				this.#proved = null;
+				selected = await inspect();
+				if (selected !== null) return selected;
+			}
+			return null;
+		} finally {
+			if (selected === null) {
+				this.#saves = heads;
+				this.#proved = null;
+			}
+		}
 	}
 
 	/** Whether there is a complete save of this form (load() checks its frames). */

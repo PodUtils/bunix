@@ -75,6 +75,7 @@ async function trial(cut: number, mode: "kill" | "power" | "full", plant = false
 	snap = await open();
 	try {
 		const [a, b] = [reader(dir, 0), reader(dir, 1)] as const;
+		const published = snap.meta<SnapMeta>()!.savedAt;
 		const m = await openRecoveryPoint(snap, { ...machine, disks: [a.device, b.device] });
 		if (!m.ok) return { operations, cold: true };
 		const gen = m.meta.savedAt;
@@ -84,7 +85,7 @@ async function trial(cut: number, mode: "kill" | "power" | "full", plant = false
 		assert.deepEqual(bytes, ram(gen));
 		assert.deepEqual(a.data(), block(0, gen));
 		assert.deepEqual(b.data(), block(1, gen));
-		return { operations, cold: false };
+		return { operations, cold: false, fellBack: published !== gen };
 	} finally { snap.close(); }
 }
 
@@ -103,8 +104,49 @@ test("publishing before the second disk point is durable is detected", async () 
 	const { operations } = await trial(-1, "kill", true);
 	let missing = 0;
 	for (let cut = 0; cut < operations; cut++) {
-		if ((await trial(cut, "power", true)).cold) missing++;
+		const result = await trial(cut, "power", true);
+		assert.equal(result.cold, false);
+		if (result.fellBack) missing++;
 	}
 	assert.ok(missing > 0);
 	console.log(`${missing} cuts found the missing second disk point`);
+});
+
+test("an older pair survives a refused return and can publish its successor", async () => {
+	const dir = new Drive(rng(732)), open = () => SnapFile.open(dir, new Codec(wasm));
+	let snap = await open();
+	await publish(snap, dir, 1, false);
+	await snap.prove(snap.current);
+	await publish(snap, dir, 2, false);
+	const newest = snap.current;
+	snap.close();
+	for (const deny of [true, false]) {
+		snap = await open();
+		try {
+			const disks = [reader(dir, 0).device, reader(dir, 1).device];
+			const prepare = disks[1]!.openSnapshotPoint!;
+			disks[1]!.openSnapshotPoint = state =>
+				deny || state.gen === 2 ? Promise.resolve(null) : prepare(state);
+			const selected = await openRecoveryPoint(snap, { ...machine, disks });
+			if (deny) {
+				assert.equal(selected.ok, false);
+				assert.equal(snap.current, newest);
+				assert.deepEqual(disks.map(d => d.snapshotState!().gen), [3, 3]);
+				continue;
+			}
+			assert.ok(selected.ok);
+			assert.equal(selected.meta.savedAt, 1);
+			const bytes = new Uint8Array(PAGE);
+			await snap.load(bytes, 0);
+			assert.deepEqual(bytes, ram(1));
+			await publish(snap, dir, 3, false);
+		} finally { snap.close(); }
+	}
+	snap = await open();
+	try {
+		assert.equal(snap.meta<SnapMeta>()!.savedAt, 3);
+		const bytes = new Uint8Array(PAGE);
+		await snap.load(bytes, 0);
+		assert.deepEqual(bytes, ram(3));
+	} finally { snap.close(); }
 });

@@ -8,19 +8,28 @@ import { checkSnapshot } from "./vm-snapshot.ts";
 export async function openRecoveryPoint(snap: SnapFile, now: MachineNow, fresh?: boolean): Promise<Match> {
 	const match = checkSnapshot(snap, now, fresh);
 	if (match.ok || match.code !== "snapshot-old") return match;
-	const meta = snap.meta<SnapMeta>();
-	if (!meta || meta.version !== 2 || !meta.disks.some(s => s.point) || !profileMatches(meta, now).ok) return match;
+	const first = snap.meta<SnapMeta>();
+	if (!first || first.version !== 2 || !first.disks.some(d => d.point) || !profileMatches(first, now).ok) return match;
+	const found = await snap.findRecovery(async () => {
+		const meta = snap.meta<SnapMeta>();
+		if (!meta || meta.version !== 2 || !profileMatches(meta, now).ok || meta.disks.length !== now.disks.length) return null;
+		return await prepare(snap, meta, now) ? meta : null;
+	});
+	return found ? { ok: true, meta: found } : match;
+}
 
+async function prepare(snap: SnapFile, meta: SnapMeta, now: MachineNow): Promise<boolean> {
 	const views: DiskPointView[] = [];
 	try {
 		for (const [index, saved] of meta.disks.entries()) {
 			const disk = now.disks[index]!;
-			const live = disk.snapshotState!();
-			if (live.identity !== saved.identity || (live.stamp ?? "") !== (saved.stamp ?? "")) return match;
+			if (!disk.snapshotState) return false;
+			const live = disk.snapshotState();
+			if (live.identity !== saved.identity || (live.stamp ?? "") !== (saved.stamp ?? "")) return false;
 			if (live.gen === saved.gen) continue;
-			if (live.gen < saved.gen || typeof saved.point !== "string" || !saved.point || !disk.openSnapshotPoint) return match;
+			if (live.gen < saved.gen || typeof saved.point !== "string" || !saved.point || !disk.openSnapshotPoint) return false;
 			const view = await disk.openSnapshotPoint(saved);
-			if (!view) return match;
+			if (!view) return false;
 			views.push(view);
 		}
 		// Release every prepared view on error. Until activation all drives still show their live data.
@@ -28,12 +37,12 @@ export async function openRecoveryPoint(snap: SnapFile, now: MachineNow, fresh?:
 			await snap.verify();
 		} catch (error) {
 			if (codeOf(error) !== "snapshot-damaged") throw error;
-			return { ...match, detail: match.detail + ". The retained RAM failed its check." };
+			return false;
 		}
 		for (const view of views) view.activate();
 		const wrong = disksDiffer(meta.disks, now.disks);
 		if (wrong) throw new CodedError("disk-failed", wrong.detail);
-		return { ok: true, meta };
+		return true;
 	} finally {
 		for (const view of views.reverse()) view.close();
 	}

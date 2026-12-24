@@ -180,6 +180,7 @@ const EN = {
 	} satisfies Record<Exclude<State, "chosen" | "reopening" | "ready">, string>,
 
 	trouble: {
+		without: (ids: string[]) => `Linux started without ${list(ids.map((id) => featureWords(id).title))}, because the files are incomplete and the rest didn't arrive. Your own files are all here. Until everything is back, programs that you install are gone after the next start.`,
 		again: "Try again",
 		offline: "You're offline. Setup has kept your files and progress. It will continue when you're back online.",
 		slow: "The site isn't responding. Setup has kept your files and progress. It will try again on its own.",
@@ -311,6 +312,8 @@ export const upper = (s: string): string => s.charAt(0).toUpperCase() + s.slice(
 export const list = (all: string[]): string => (all.length < 2 ? all.join("") : `${all.slice(0, -1).join(", ")} and ${all.at(-1)}`);
 
 export const systemWords = (id: string, title: string): CardWords & { project: string } => Object.hasOwn(text.systems, id) ? text.systems[id]! : { title, line: "", project: title };
-export const featureWords = (id: string): CardWords & { short: string } => Object.hasOwn(text.feature, id) ? text.feature[id]! : { title: id, short: id, line: "" };
+/** `id` can be several ones: "desktop+browser". */
+export const featureWords = (id: string): CardWords & { short: string } => id.includes("+") ? { title: list(id.split("+").map((x) => featureWords(x).title)), short: id, line: "" }
+	: Object.hasOwn(text.feature, id) ? text.feature[id]! : { title: id, short: id, line: "" };
 /** What a recipe has, in a few words: "Debian with a desktop and a web browser". */
 export const recipeWords = (system: string, features: string[]): string => (features.length ? text.with(system, list(features.map((f) => featureWords(f).short))) : system);

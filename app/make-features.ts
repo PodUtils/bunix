@@ -96,12 +96,16 @@ for (const p of packages()) {
 	const jobs: { ids: string[]; selection: Selection | null }[] = selections.filter((s) => chosen(s.features)).map((selection) => ({ ids: selection.features, selection }));
 	const packageIds = all.filter((id) => !requiredLayers(system, closure(system.features!, [id])).length);
 	const sets = picked.length ? picked : [...packageIds.map((id) => [id]), ...(all.length > 1 ? [all] : [])];
-	for (const ids of sets) {
+	for (const asked of sets) {
+		// What a program needs comes with it, also from another layer.
+		const ids = asked.every((id) => packageIds.includes(id)) ? asked : closure(system.features!, asked);
 		if (ids.every((id) => packageIds.includes(id))) jobs.push({ ids, selection: null });
-		else if (!selections.some((s) => key(s.features) === key(ids))) {
-			const selection = selectionFor(system, ids);
-			if (!selection || requiredLayers(system, ids).some((id) => !selection.features.includes(id))) throw new Error(`no complete installation for ${ids.join("+")}`);
-			jobs.push({ ids, selection });
+		else if (!jobs.some((j) => key(j.ids) === key(ids))) {
+			const selection = selections.find((s) => key(s.features) === key(ids)) ?? selectionFor(system, ids), no = requiredLayers(system, ids).filter((id) => !selection?.features.includes(id));
+			if (selection && !no.length) jobs.push({ ids, selection });
+			// Nobody can have all of them at the same time, so there is nothing to try. Who asks for such a set by name must hear it.
+			else if (!picked.length) console.log(`features: ${p.id}: no release has ${ids.join(" + ")} together`);
+			else throw new Error(`no complete installation for ${asked.join("+")}`);
 		}
 	}
 	for (const { ids, selection } of jobs) {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: 0BSD
 // The guest stands still while the machine saves or compares its disk points.
-import { CorruptDiskError } from "./backend.ts";
+import { CorruptDiskError, type SyncFile } from "./backend.ts";
 import { loadCkpt, readCkptHead } from "./ckpt.ts";
 import type { SegDisk } from "./disk.ts";
 import { CLUSTER } from "./format.ts";
@@ -11,12 +11,11 @@ import { Segments } from "./segments.ts";
 
 const token = (d: SegDisk, gen: number) => `seglog/1/${d.super.id}/${gen}`;
 
-function check(d: SegDisk): void {
-	const { store: s, files, ckpt } = d.keeper;
-	const file = files.ckpts[ckpt.slot]!;
+function check(d: SegDisk, file: SyncFile, id: number): void {
+	const s = d.store;
 	const head = readCkptHead(s.c, s.io, file, s.seed, s.super.uid);
 	const copy = new Store(new Segments(d.be, s.segs.opts), s.c, s.super, s.superFile);
-	if (head?.id !== ckpt.id || !loadCkpt(copy, file, head) || copy.retained.size !== s.retained.size) {
+	if (head?.id !== id || !loadCkpt(copy, file, head) || copy.retained.size !== s.retained.size) {
 		throw new CorruptDiskError("cannot read the saved disk maps");
 	}
 	for (const [gen, map] of s.retained) {
@@ -38,9 +37,7 @@ export async function retain(d: SegDisk): Promise<string> {
 		if (added && retained.size >= MAX_MAPS) throw new Error("no free disk point for the save");
 		if (added) retained.set(gen, RetainedMap.copy(map));
 		try {
-			k.checkpointNow();
-			k.secure();
-			check(d);
+			k.checkpointNow((file, id) => check(d, file, id));
 		} catch (error) {
 			if (added) retained.delete(gen);
 			throw error;

@@ -205,3 +205,31 @@ names and both files under the save lock. It reads both slots of each
 file and checks the metadata of each nonempty slot. Every point in those
 slots stays. A damaged or unknown slot, a failed flush or an uncertain
 name leaves the points in place. A disk must also keep active views.
+
+### Seglog points
+
+After the SDK seals the disks, the VM scans both RAM files for map
+references. This includes the case of a first save that did not finish.
+Each seglog device copies its map into the disk checkpoint. A layer
+uses the map of its top disk, including the base header and change bits.
+The point string names the local disk and its write generation.
+Checkpoint feature 8 adds a count at word 21 and three words per map
+(generation low, generation high, number of references). The references
+follow the live map in the checked stream. Four RAM slots can keep four
+maps. One more can be in preparation. A failed scan keeps all maps.
+If no slot remains, the save fails before it writes RAM.
+
+The disk flushes and reads the checkpoint back before it changes the
+fallback slot. A restart loads the maps before collection. The collector
+skips all their segments. Once no RAM slot names a map, the next scan
+can drop it. The usual two checkpoints must retire a dead segment before
+the disk can reuse it. Exports read the live map only.
+
+A different generation can contain the same blocks. Before starting the
+guest, compare the cluster numbers, masks and bytes. Only an exact match
+allows the open handle to report the saved generation. The disk on the
+drive stays unchanged. A different block on any drive requires the live
+disks and a cold boot. This protects confirmed writes. It also means
+that a guest that writes during the resume hook can still lose its open
+programs on a second interruption. The page has no explicit way to open
+the older maps as a separate machine yet.

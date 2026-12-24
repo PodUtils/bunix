@@ -6,7 +6,10 @@ import { CLUSTER, segName } from "../src/format.ts";
 import { fix } from "../src/moment.ts";
 import { RetainedMap } from "../src/retained.ts";
 import { BLOCK, dataOf } from "./history.ts";
-import { ModelDir } from "./model.ts";
+import { ModelDir, PowerCut } from "./model.ts";
+
+import { retain } from "../src/points.ts";
+import { random } from "./random.ts";
 
 const opts = { waitMs: 0, batch: 4 };
 
@@ -50,4 +53,58 @@ test("a retained map survives collection and restart and stays out of exports", 
 		await d.maintain(true);
 		assert.equal(dir.files.get(segName(first))!.size, 0);
 	} finally { d.close(); }
+});
+
+test("a failed map check leaves the previous checkpoint as the next fallback", async () => {
+	const dir = new ModelDir(), d = await SegDisk.open(dir.mount(), { ...opts, create: true });
+	try {
+		await d.format({ size: 32 * BLOCK, segment: 2 * CLUSTER });
+		await d.write(0, [dataOf(1, 0, 1)]);
+		d.seal();
+		await retain(d);
+		const k = d.keeper, previous = k.ckpt.slot;
+		const file = k.files.ckpts[1 - previous]!, write = file.write.bind(file);
+		file.write = (buf, o) => {
+			const bytes = buf.slice();
+			if (o.at === 4096) bytes[16]! ^= 1;
+			return write(bytes, o);
+		};
+		await d.write(0, [dataOf(2, 0, 1)]);
+		d.seal();
+		await assert.rejects(retain(d), /saved disk maps/);
+		assert.equal(k.ckpt.slot, previous);
+	} finally { d.close(); }
+});
+
+test("a cut at each disk map operation retains the last point and the confirmed write", async t => {
+	async function trial(cut: number, seed: number) {
+		const dir = new ModelDir();
+		let d = await SegDisk.open(dir.mount(), { ...opts, create: true });
+		try {
+			await d.format({ size: 32 * BLOCK, segment: 2 * CLUSTER });
+			await d.write(0, [dataOf(1, 0, 1)]);
+			const { gen } = d.seal();
+			await retain(d);
+			const old = d.store.retained.get(gen)!;
+			await d.write(0, [dataOf(2, 0, 1)]);
+			await d.flush();
+			d.seal();
+			const before = dir.calls;
+			if (cut) dir.cutAt = before + cut;
+			if (cut) await assert.rejects(retain(d), PowerCut);
+			else await retain(d);
+			const count = dir.calls - before;
+			dir.powerCut(random(seed));
+			d.close();
+			d = await SegDisk.open(dir.mount(), opts);
+			assert.deepEqual(d.store.retained.get(gen), old);
+			const bytes = new Uint8Array(BLOCK);
+			await d.read(0, [bytes]);
+			assert.deepEqual(bytes, dataOf(2, 0, 1));
+			return count;
+		} finally { d.close(); }
+	}
+	const n = await trial(0, 502);
+	for (let cut = 1; cut <= n; cut++) for (let seed = 1; seed <= 4; seed++) await trial(cut, seed);
+	t.diagnostic(`${n} operations, ${4 * n} power cuts`);
 });

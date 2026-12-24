@@ -6,7 +6,7 @@
 // only when a file must be opened first or when the host has no space.
 
 import { NO_FILE, CorruptDiskError, NoDiskError, WrongMachineError, isFull, lock, readFully, type Backend, type SyncFile } from "./backend.ts";
-import { loadCkpt } from "./ckpt.ts";
+import { loadCkpt, RETAINED_MAPS } from "./ckpt.ts";
 import type { Codec } from "./codec.ts";
 import { BLOCK, CKPT, CLUSTER, CLUSTER_BLOCKS, MAX_SEGMENT, RESERVE, SUPER, UNIT, segName } from "./format.ts";
 import { Job, letGo, readStep, writeStep } from "./io.ts";
@@ -151,7 +151,7 @@ export class SegDisk {
 			const heads = findCkpts(this.#newStore(sup), ckpts);
 			let fallback = false;
 			for (const h of heads) {
-				mustKnow(`checkpoint ${h.id} of ${this.name}`, h.version, h.refuse);
+				mustKnow(`checkpoint ${h.id} of ${this.name}`, h.version, h.refuse, RETAINED_MAPS);
 				s = this.#newStore(sup);
 				const { segs } = s;
 				segs.count = count;

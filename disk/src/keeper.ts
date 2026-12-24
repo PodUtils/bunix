@@ -109,7 +109,7 @@ export class Keeper {
 	}
 
 	/** Write a checkpoint. The log head must not be between two segments: call reserveLog() before, in the same step. */
-	checkpointNow(): void {
+	checkpointNow(verify?: (file: SyncFile, id: number) => void): void {
 		const s = this.store, { segs } = s, { ckpt, files } = this, id = ckpt.id + 1, slot = 1 - ckpt.slot;
 		// The checkpoint has the place behind the LINK, so a start would not find the next segment.
 		if (s.log.next >= 0) throw new Error("a checkpoint between two segments");
@@ -123,11 +123,18 @@ export class Keeper {
 		this.secure();
 		for (const i of this.collector.dead()) segs.deadAt[i] ||= id;
 		this.reader.forgetWindow();
-		ckpt.size = writeCkpt(s, files.ckpts[slot]!, id);
+		const file = files.ckpts[slot]!, size = writeCkpt(s, file, id);
+		// A failed readback must leave the previous slot as the fallback.
+		if (verify) {
+			file.flush();
+			s.stats.fileFlushes++;
+			verify(file, id);
+		}
+		ckpt.size = size;
 		segs.nextCkpt = id + 1;
 		ckpt.id = id;
 		ckpt.slot = slot;
-		ckpt.safe = false;
+		ckpt.safe = !!verify;
 		segs.confirmed = false;
 		this.#ready = false;
 		s.sinceCkpt = 0;

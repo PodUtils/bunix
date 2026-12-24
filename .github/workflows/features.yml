@@ -19,6 +19,10 @@ on:
         description: Another commit of podos (empty - that of inputs.lock.json)
         type: string
         default: ""
+      photos_of:
+        description: Only the photographs, of the layers that this run made (its number)
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -37,6 +41,7 @@ concurrency:
 jobs:
   # Zig of the lock file is for x86-64, and it makes the program for arm64.
   desktop:
+    if: ${{ !inputs.photos_of }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
@@ -118,9 +123,12 @@ jobs:
   # in design/scene/photos/made.json with those of inputs.lock.json.
   photos:
     needs: layers
-    if: ${{ !inputs.selections || contains(inputs.selections, 'desktop+firefox+office') }}
+    if: ${{ !cancelled() && (inputs.photos_of || needs.layers.result == 'success' && (!inputs.selections || contains(inputs.selections, 'desktop+firefox+office'))) }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -129,6 +137,8 @@ jobs:
         with:
           name: features-debian-arm64
           path: ${{ runner.temp }}/layers
+          run-id: ${{ inputs.photos_of || github.run_id }}
+          github-token: ${{ github.token }}
       - name: The look with twice the pixels, only for the pictures
         run: DOUBLE=1 bash desktop/feature/look/make.sh "$RUNNER_TEMP/double"
       - name: Photographs of the layers

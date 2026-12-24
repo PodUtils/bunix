@@ -10,7 +10,7 @@ import type { Extra } from "./disks.ts";
 import { diskRef, ramPath, type MachineRecord } from "./machines.ts";
 import { base64Bytes, contentPath, part, type Ability, type Digest, type Named, type Release, type System } from "./release.ts";
 import type { SessionOptions } from "./session.ts";
-import { openWithout } from "./without.ts";
+import { openWithout, type Opened } from "./without.ts";
 
 export interface MachineFacts {
 	o: SessionOptions;
@@ -46,13 +46,14 @@ function machineOptions({ o, record: r, release, memoryMiB, fresh, net, module, 
 		// The session saves the machine, because the guest must hear of each save.
 		policy: false,
 		// Not only no golden machine, but also no save: it can be one of a Linux that was just turning off.
-		...(o.cold ? { fresh: true } : {}), ...o.machine,
+		// What runs without a layer is never saved for a later visit.
+		...(o.cold || without.length ? { fresh: true } : {}), ...o.machine,
 	};
 }
 
-/** Open the machine of these facts, without the layers that are not whole. `lost`: the features that are not there then. */
-export const openMachine = (f: Omit<MachineFacts, "without">, onCreate: (m: Machine) => void, lost: (features: string[]) => void, log: (line: string) => void): Promise<Machine> =>
-	openWithout(f.release, f.release.systems[f.record.system]!, (without) => f.o.open({ ...machineOptions({ ...f, without }), onCreate }), lost, log);
+/** Open the machine of these facts. When a layer is not whole, the user decides (SessionOptions.without). */
+export const openMachine = (f: Omit<MachineFacts, "without">, onCreate: (m: Machine) => void, log: (line: string) => void): Promise<Opened> =>
+	openWithout(f.release, f.release.systems[f.record.system]!, (without) => f.o.open({ ...machineOptions({ ...f, without }), onCreate }), f.o.without, log);
 
 /** The translated code of a system that fits its kernel. What does not come is left out. */
 export async function loadPacks(content: Content, release: Release, p: System, log: (line: string) => void): Promise<WebAssembly.Module[]> {

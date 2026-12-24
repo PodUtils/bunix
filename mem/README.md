@@ -264,3 +264,9 @@ for the browser and its children. Use the median of five sums taken
 samples. Require the last median to be at most 1.1 times the first in
 each part. A short check uses the midpoint up to one hour. It gives
 no endurance result. Only main results count.
+
+While input waits for a save, the page checks the guest every half
+second. If an idle guest can park, save the input and park it before
+automatic renewal. A new worker could write to the disk and invalidate
+that save. A later wake with no new input can renew the worker. Repeated
+typing can delay memory release. The user can still request renewal.

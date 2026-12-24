@@ -20,7 +20,7 @@ import { found, type Found } from "./features-found.ts";
 import { Chrome, need, sleep } from "./test/chrome.ts";
 import { profile, Tab, TestSite } from "./test/site.ts";
 import { requiredLayers, sameList, selectionFor } from "./systems/layers.ts";
-import { bundled, closure } from "./src/setup/choices.ts";
+import { bundled, closure, rivals } from "./src/setup/choices.ts";
 import type { Feature, Selection, System } from "./src/release.ts";
 import { packages, selectionHash, sourceHash, type FeatureResults, type Package } from "./systems.ts";
 
@@ -97,6 +97,9 @@ async function set(s: TestSite, p: Package, features: string[], selection: Selec
 	}
 }
 
+/** As many as can stand beside each other. */
+const together = (all: Parameters<typeof bundled>[0], ids: string[]): string[] => bundled(all, ids.reduce<string[]>((l, id) => (closure(all, [id]).some((x) => rivals(x).some((r) => l.includes(r))) ? l : [...l, id]), []));
+
 const wanted = process.argv.slice(2), s = new TestSite();
 for (const p of packages()) {
 	const system: System = s.release.systems[p.id]!, all = Object.keys(system.features ?? {}), mine = wanted.filter((w) => w.split(":")[0] === p.id);
@@ -111,7 +114,7 @@ for (const p of packages()) {
 	const selections = system.selections ?? [];
 	const jobs: { ids: string[]; selection: Selection | null }[] = selections.filter((s) => chosen(s.features)).map((selection) => ({ ids: selection.features, selection }));
 	const packageIds = all.filter((id) => !requiredLayers(system, closure(system.features!, [id])).length);
-	const sets = picked.length ? picked : [...packageIds.map((id) => [id]), ...(packageIds.length > 1 ? [bundled(system.features!, packageIds)] : []),
+	const sets = picked.length ? picked : [...packageIds.map((id) => [id]), ...(packageIds.length > 1 ? [together(system.features!, packageIds)] : []),
 		// A program on a layer of another feature, for example one for the desktop.
 		...all.filter((id) => !packageIds.includes(id) && !selections.some((s) => s.features.includes(id))).map((id) => closure(system.features!, [id]))];
 	for (const ids of sets) {

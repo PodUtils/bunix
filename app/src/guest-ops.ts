@@ -29,7 +29,8 @@ export interface Ran {
 	exitCode: number | null;
 }
 /** Run a program as the administrator of the guest. */
-export type Run = (file: string, args: string[], timeout: number) => Promise<Ran>;
+/** `look`: the page itself asks how Linux is. That is no use of the machine, and its result is worth no save. */
+export type Run = (file: string, args: string[], timeout: number, look: boolean) => Promise<Ran>;
 
 export type Op = "ready" | "checkpoint" | "suspend" | "resume" | "identity" | "stop" | "template";
 
@@ -69,7 +70,7 @@ export class GuestOps {
 	async #ask(op: Op, options: string[] = []): Promise<Answer> {
 		const limit = this.#agent.limits[op];
 		if (limit === undefined) return { op, ok: true, ms: 0, faults: [] };
-		const r = await this.#run(this.#agent.path, ["--limit", String(limit), ...options, op], (limit + MORE_S) * 1000);
+		const r = await this.#run(this.#agent.path, ["--limit", String(limit), ...options, op], (limit + MORE_S) * 1000, op === "resume" || op === "ready");
 		try {
 			const a = JSON.parse(r.stdout.trimEnd().split("\n").at(-1)!) as Answer;
 			if (a.op === op && typeof a.ok === "boolean" && (!a.ok || r.exitCode === 0)) return a;

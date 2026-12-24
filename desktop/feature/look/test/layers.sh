@@ -41,11 +41,18 @@ changed=$(comm -23 "$w/before" "$w/after"); [ -z "$changed" ] || { printf 'layer
 # The list of programs for the bar and the menu, as the desktop makes it at its start.
 inside /usr/lib/podos/web-desktop menu || echo "layers: no list of programs made"
 scales=1; [ ! -d "$look/out-2x" ] || scales="2 1"; names=${NAMES:-desktop files terminal writer editor firefox}
-for m in ${THEMES:-light dark}; do for s in ${SCALES:-$scales}; do for _ in 1 2 3; do
-	inside bash /look/src/test/r1.sh "$m" "$s" $names | tail -14
-	bad=$(cd "$r/look/parts2" && for p in ${names/desktop/icons dock clock}; do [ -s "debian-$m-${s}x-$p.png" ] || echo "$p"; done)
-	[ -z "$bad" ] && break; echo "layers: again, without a picture:" $bad
-done; [ -z "$bad" ] || exit 1; done; done
+# A picture that is missing, or a window that did not take its size (Firefox now and then), is not good.
+bad() { # THEME SCALE
+	local p least
+	for p in ${names/desktop/icons dock clock}; do
+		case $p in firefox) least=508 ;; files | terminal | writer | editor) least=380 ;; *) least=1 ;; esac
+		[ "$(inside identify -format %w "/look/parts2/debian-$1-${2}x-$p.png" 2>/dev/null || echo 0)" -ge $((least * $2)) ] || echo "$p"
+	done
+}
+for m in ${THEMES:-light dark}; do for s in ${SCALES:-$scales}; do again=$names; for _ in 1 2 3 4; do
+	inside bash /look/src/test/r1.sh "$m" "$s" $again | tail -14
+	again=$(bad "$m" "$s" | sed 's/^\(icons\|dock\|clock\)$/desktop/' | sort -u); [ -z "$again" ] && break; echo "layers: $m ${s}x again:" $again
+done; [ -z "$again" ] || { echo "layers: no good picture of" $again >&2; exit 1; }; done; done
 cp "$r"/look/parts2/*.png "$r"/look/parts2/*.json "$r"/look/parts2/*.log "$out/"
 { printf '{\n\t"about": "What these photographs show: the image and the layers by their SHA-256. scripts/check.sh compares them with inputs.lock.json.",\n\t"files": {\n'
 	printf '\t\t"%s": "%s"' "$(basename "$image")" "$(sha256sum <"$image" | cut -c1-64)"

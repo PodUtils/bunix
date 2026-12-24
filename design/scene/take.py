@@ -28,6 +28,10 @@ for theme in ("light", "dark"):
             alpha = im.getchannel("A").getextrema()[0] < 255
             (im if alpha else im.convert("RGB")).save(photos/f"debian-{theme}-{scale}x-{name}.webp", lossless=True, quality=100, method=6, exact=True)
 for part in ("files", "terminal", "writer", "editor", "firefox"):
+    if not (source/f"{part}.shapes.json").exists():
+        # Firefox of the layer has its accessibility switched off. Its window has the same form as when the list was made.
+        print(f"{part}: no new list of shapes, the one that is here stays")
+        continue
     shapes = json.loads((source/f"{part}.shapes.json").read_text(encoding="utf-8"))
     (photos/f"{part}.shapes.json").write_text(json.dumps(shapes, ensure_ascii=False, separators=(",", ":"))+"\n", encoding="utf-8", newline="\n")
 if (source/"made.json").exists():

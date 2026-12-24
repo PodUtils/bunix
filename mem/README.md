@@ -190,3 +190,12 @@ before the worker reports running, in the next 200 ms, and after that
 until the first seal. It gives the offsets and sizes of the first 24.
 A held request may complete much later. The resume flag shows time
 overlap with the guest command. It cannot identify the issuing process.
+
+An interrupted save can follow a confirmed write. To check this case, run
+`node mem/test/return-close.ts kill sealed 1 --confirmed-write`.
+The first pair contains one value in a file and in tmpfs. After resume,
+the guest writes a different value to both and completes sync. The test
+kills the browser before the next RAM publication. The disk must contain
+the second value. If Linux resumes, tmpfs must contain it too. A cold
+boot must report the disk generation change. Repeat with `published`
+in place of `sealed`. Both second values must then resume.

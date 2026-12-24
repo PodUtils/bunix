@@ -35,9 +35,11 @@ def mark(s):
     print("renew", s, n, file=out)
 log = os.open("/home/user/renew-log", os.O_CREAT | os.O_WRONLY | os.O_APPEND, 0o600)
 rd, wr = os.pipe()
+start_rd, start_wr = os.pipe()
 pid = os.fork()
 if pid == 0:
     os.close(rd)
+    os.close(start_rd)
     db = sqlite3.connect("/home/user/renew.db")
     db.execute("PRAGMA synchronous=EXTRA")
     db.execute("CREATE TABLE IF NOT EXISTS commits(n INTEGER PRIMARY KEY)")
@@ -45,6 +47,8 @@ if pid == 0:
     mark("armed")
     time.sleep(2.5)
     mark("begin")
+    os.write(start_wr, b"s")
+    os.close(start_wr)
     db.execute("INSERT INTO commits VALUES (?)", (n,))
     db.commit()
     for i in range(4):
@@ -53,8 +57,10 @@ if pid == 0:
     os.write(wr, b"y")
     os._exit(0)
 os.close(wr)
-# Start the reply deadline with the transaction, after the initial sleep.
-time.sleep(2.5)
+os.close(start_wr)
+# The client starts its deadline only when the transaction actually begins.
+assert os.read(start_rd, 1) == b"s"
+os.close(start_rd)
 if not select.select([rd], [], [], 1)[0]:
     mark("late")
 assert os.read(rd, 1) == b"y"

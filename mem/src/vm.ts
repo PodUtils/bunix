@@ -464,7 +464,6 @@ export class Vm {
 			throw e;
 		}
 	}
-
 	/** End a frozen machine once its save is durable. */
 	async release(): Promise<void> {
 		if (!this.frozen) throw new CodedError("state", "the machine is not frozen");
@@ -485,16 +484,17 @@ export class Vm {
 		}
 		this.#hold!("stop");
 		await this.kernel.exited;
-		this.close();
+		await this.close();
 	}
-
 	/** Close the files, so that the next worker gets them at once. */
-	close(): void {
+	close(): Promise<void> {
 		clearInterval(this.#tick);
 		this.#background.abort();
-		this.#link?.close(); this.image?.close(); this.#snap.close();
+		this.#link?.close(); this.image?.close();
+		const closed = this.#snap.close();
 		// A stopped kernel's SDK instance does not close disks that it did not open.
 		this.#data?.close?.();
 		for (const d of this.#more) d.close?.();
+		return closed;
 	}
 }

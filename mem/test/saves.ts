@@ -242,7 +242,10 @@ async function runCase(seed: number, plant: number): Promise<Result> {
 			disk.before = disk.after = undefined;
 			disk.short = disk.outOfSpace = false;
 		}
-		if (didClose) image.close();
+		if (didClose) {
+			image.close();
+			await snap.close();
+		}
 		if (died || didClose) {
 			await open();
 			await check();

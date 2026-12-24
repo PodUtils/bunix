@@ -1,0 +1,23 @@
+# First writes after a return
+
+## Landing decision
+
+**No.** Two worker tests show that a successful close can lose the running machine.
+
+| Condition when the worker answers “saved” | Observation | Product change needed |
+| --- | --- | --- |
+| Two writable block devices match the save. Only the main device holds requests. | A write to the second device after the answer changes its generation. The next start rejects the memory with `snapshot-old`. The standard Debian page has one writable block device. The memory worker also supports `moreDisks`. | In `mem/src/vm.ts`, admit the fast close only when all writable devices can stay unchanged until `go-on`. Otherwise freeze the guest. |
+| A quick save survives a process kill. The drive has not made the snapshot file names durable. | The next worker loads every saved byte and answers “saved”. A modeled power cut removes the snapshot. | In `mem/src/serve-vm.ts`, lock before proving the loaded save. Require proof for that same save before setting the answer to 1. Recheck the close identity after the proof. |
+
+Run `WORK=app/.work node --test mem/test/review/hold-disks.mjs` after building the SDK. The test uses the real worker message handler, VM startup, generation checks and snapshot files. A kernel double loads the RAM. It refuses a new freeze. A refusal therefore cannot pass for a successful save.
+
+## Disk results
+
+- `disk/test/review/hold-history.test.ts` passed 456 cuts and kills at host calls across 12 histories. Each case recovered twice. The oracle checked every sector, the flush boundary and the disk generation.
+- `disk/test/review/hold-boundary.test.ts` passed two orders of kill and power cut across repeated returns. It also checked submission order and delayed a backend flush reply. Both the guest flush and its notification waited.
+- `node disk/test/review/plant-hold.mjs` detected three separate changes by assertion. One admitted a held write, one answered a held flush, and one reversed dispatch.
+- A read submitted while a write is pending can see the previous bytes. The SDK pins the request pages and reports the write as pending. An aligned or partial write followed by an acknowledged flush *issued after write completion* survived the modeled cut. An overlapping flush missed a pending partial write on both the direct and held paths.
+
+## Browser coverage
+
+The first Chromium run of `e2e.ts soon` timed out before setup. It exercised no resumed guest. Browser results and the remaining failure cases are still open.

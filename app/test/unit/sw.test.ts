@@ -6,7 +6,9 @@ import { test } from "node:test";
 import "./sw-navigation.ts";
 import { withEarly } from "../../early.ts";
 import { shellKept } from "../../src/update.ts";
-import { MemCaches } from "./fakes.ts";
+import { partDigest } from "../../src/content.ts";
+import { digestOf } from "../../src/release.ts";
+import { MemCaches, release } from "./fakes.ts";
 
 import { BUILD, OLD, ORIGIN, RELEASE, WORKER, worker } from "./sw-world.ts";
 
@@ -464,4 +466,28 @@ test("the page is kept only when its files are in the cache of its service worke
 	active = responder;
 	await (await w.caches.open(await w.current())).delete({ url: page.href } as Request);
 	assert.equal(await kept(), false, "the worker is active, but the page is gone");
+});
+
+test("a desktop cache miss verifies all files before serving the requested module", async (t) => {
+	const w = await worker(), encoder = new TextEncoder();
+	const files: [string, ArrayBuffer][] = [["desktop.json", "{}"], ["display", "export default 7;"]].map(
+		([name, body]) => [name!, encoder.encode(body).buffer]);
+	const digest = await partDigest(files), saved = await release();
+	saved.release.parts[digest] = { role: "desktop", need: "demand", files: files.map(([name]) => name),
+		bytes: files.reduce((sum, [, bytes]) => sum + bytes.byteLength, 0) };
+	const descriptor = JSON.stringify(saved.release), id = await digestOf(encoder.encode(descriptor));
+	const parts = await w.caches.open("bunix-parts");
+	await parts.put(new URL(`c/${id}/release.json`, ORIGIN).href, new Response(descriptor));
+	const path = `c/${digest}/display`;
+	let damaged = true;
+	t.mock.method(globalThis, "fetch", async (input: string | Request | URL) => {
+		const href = input instanceof Request ? input.url : String(input);
+		const file = files.find(([name]) => href === new URL(`c/${digest}/${name}`, ORIGIN).href);
+		return file ? new Response(damaged && file[0] === "desktop.json" ? "[]" : file[1], { headers: { "content-type": "application/octet-stream" } }) : new Response(null, { status: 404 });
+	});
+	assert.ok(!(await w.ask(path, "script").catch(() => undefined))?.ok, "a changed sibling invalidates the part");
+	damaged = false;
+	const r = await w.ask(path, "script");
+	assert.equal(await r.text(), "export default 7;");
+	assert.match(r.headers.get("content-type") ?? "", /javascript/);
 });

@@ -2,6 +2,9 @@
 // End-to-end tests of what a user does, in a real Chromium with its profile
 // on a disk.   node test/e2e.ts [CASE...]
 
+import { spawn } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { main, type Bench } from "./case.ts";
 import { PROMPT, sleep, type Tab } from "./site.ts";
 import { words } from "../src/words.ts";
@@ -29,6 +32,11 @@ async function whole(x: Bench, t: Tab): Promise<void> {
 	await wait(async () => (await t.p.evaluate("(({ chunks, total }) => chunks === total)(bunix.session.machine.stats?.image ?? { chunks: 0, total: 1 })")), "the whole image is on the disk", 90_000);
 	x.note(`the background fetch is complete: ${(x.s.bytes / 1e6).toFixed(0)} MB in all`);
 }
+
+/** It ends with its input, so also when the test dies. */
+const LOAD = `const fs = require("fs"), f = process.argv[1], b = require("crypto").randomBytes(8 << 20), fd = fs.openSync(f, "w");
+process.stdin.resume().on("end", () => { fs.closeSync(fd); fs.rmSync(f); process.exit(); });
+(function go() { fs.writeSync(fd, b, 0, b.length, 0); fs.fsyncSync(fd); for (const e = Date.now() + 40; Date.now() < e;); setImmediate(go); })();`;
 
 await main({
 	/** First visit to a login; a second one with no network; two users are two machines. */
@@ -326,12 +334,22 @@ await main({
 		// The next address answers slowly, and until then the page is still there: shorter and longer than the page waits for its own end.
 		x.s.options.first = (_, res, path) => path.startsWith("/gone") && !!setTimeout(() => res.writeHead(200, { "content-type": "text/html" }).end("gone"), Number(path.slice(5)));
 		const how: string[] = [], moments = ["freezing 0", "freezing 150", "frozen 0", "suspended 0", "suspended 1", "starting 0", "starting 150", "running 0"].flatMap((m) => [`${m} 0`, `${m} 1200`, `${m} 2500`]);
-		for (const [i, moment] of moments.entries()) {
+		// LEAVE=N: only the first N moments, for a search. LEAVE_AT="freezing 0 0,freezing 0 1200": these, again and again, N closes.
+		// SLOW=N: a PC with N other programs that calculate, write and flush all the time.
+		const load = Array.from({ length: Number(process.env.SLOW ?? 0) }, (_, i) => spawn(process.execPath, ["-e", LOAD, join(process.env.TEST_WORK ?? tmpdir(), `slow-${process.pid}-${i}`)], { stdio: ["pipe", "ignore", "ignore"] }));
+		const chosen = process.env.LEAVE_AT ? Array.from({ length: Number(process.env.LEAVE ?? 12) }, (_, i) => process.env.LEAVE_AT!.split(",")[i % process.env.LEAVE_AT!.split(",").length]!) : moments.slice(0, Number(process.env.LEAVE ?? moments.length));
+		// The save goes on behind the question of the browser, and no person answers in less than a second.
+		x.b.thinks = Number(process.env.THINKS ?? 1000);
+		for (const [i, moment] of chosen.entries()) {
 			const [state, ms, slow] = moment.split(" "), before = x.b.asked;
 			await t.type(`Z=${i + 1}; echo $Z >>~/leaves; echo is ${i + 1}`);
 			await t.waitText(new RegExp(`\\nis ${i + 1}\\n`));
 			await t.p.evaluate(`(() => {
-				const m = bunix.session.machine;
+				const m = bunix.session.machine, t0 = performance.now(), say = (...a) => console.log("leave " + Math.round(performance.now() - t0) + " " + a.join(" ")), now = m.saveNow.bind(m), on = m.goOn.bind(m);
+				m.addEventListener("state", () => say("state", m.state));
+				m.addEventListener("log", (e) => say("log", e.detail));
+				m.saveNow = (ms) => { const a = performance.now(), ok = now(ms); say("saveNow", ms, ok, "written", m.written, "after", Math.round(performance.now() - a)); return ok; };
+				m.goOn = () => { say("goOn", m.ending); on(); };
 				const at = (e) => { if (m.state === ${JSON.stringify(state)}) { m.removeEventListener("state", at); setTimeout(() => location.assign("http://127.0.0.1:${x.s.port}/gone${slow}"), ${ms}); } };
 				m.addEventListener("state", at);
 				m.addEventListener("state", () => bunix.note("leave: " + m.state));
@@ -341,15 +359,20 @@ await main({
 			await t.p.goto(x.s.url);
 			const r = await t.waitRunning();
 			how.push(`${moment}: ${r.how}${r.why?.code ? ` ${r.why.code}` : ""}${x.b.asked > before ? ", asked" : ""}`);
-			if (r.how !== "resumed") await t.waitText(PROMPT);
+			if (r.how !== "resumed") {
+				await t.waitText(PROMPT);
+				x.note(`${moment}: ${x.b.console.filter((l) => l.startsWith("log: leave ")).slice(-60).map((l) => l.slice(11)).join(" | ")}`);
+			}
+			x.b.console.length = 0;
 			// Not the bare prompt in the other case: the kernel can write a line after it.
 			await t.type(`echo now $Z $(tail -1 ~/leaves)`);
 			await t.waitText(new RegExp(`\\nnow ${r.how === "resumed" ? i + 1 : ""} ?${i + 1}\\n`), 15_000);
 		}
 		const lost = how.filter((h) => !h.includes("resumed"));
 		x.note(`${how.length} closes, with a question of the browser: ${how.filter((h) => h.endsWith("asked")).length}, started from the disk: ${lost.join("; ") || "none"}`);
-		// The save can need more time than a page has. Then the browser asks, and this user says "leave". Without that question nothing may be lost.
-		x.eq(lost.filter((h) => !h.endsWith("asked")), [], "a page that closes while the machine changes its worker");
+		// The save can need more time than a page has. Then the browser asks, and this user says "leave" after a moment.
+		x.eq(lost, [], "a page that closes while the machine changes its worker");
+		for (const l of load) l.stdin!.end();
 	} },
 
 	/** Turn off, start, restart, and a fault of the kernel. */

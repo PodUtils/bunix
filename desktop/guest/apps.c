@@ -22,6 +22,7 @@
 #include <unistd.h>
 
 #define FIELD 1024
+#define COMMAND_BYTES 4096
 #define MAX_PICTURE (1 << 20)
 
 struct entry { char label[256], exec[FIELD], icon[256], kind[128], try[256], types[FIELD]; int program, hidden, terminal; };
@@ -121,22 +122,36 @@ static int runs(const char *program)
 static int command(const struct entry *e, char *buf, char **v, int max)
 {
 	int n = 0, in = 0, quoted = 0;
-	char *out = buf;
+	char *out = buf, *limit = buf + COMMAND_BYTES;
 	for (const char *s = e->exec;; s++) {
 		int end = !*s || (!quoted && (*s == ' ' || *s == '\t'));
 		if (end) {
 			if (in) *out++ = 0;
 			in = 0;
-			if (!*s || n == max) break;
+			if (!*s) break;
 			continue;
 		}
+		int label = 0;
 		if (!quoted && *s == '%' && s[1]) {
 			s++;
-			if (*s != '%' && *s != 'c') continue;
+			label = *s == 'c';
+			if (*s != '%' && !label) continue;
 		}
-		if (!in) v[n++] = out, in = 1;
+		if (!in) {
+			if (n == max || out == limit) return 0;
+			v[n++] = out;
+			in = 1;
+		}
+		if (label) {
+			size_t bytes = strlen(e->label);
+			if ((size_t)(limit - out) <= bytes) return 0;
+			memcpy(out, e->label, bytes);
+			out += bytes;
+			continue;
+		}
 		if (*s == '"') { quoted = !quoted; continue; }
 		if (quoted && *s == '\\' && s[1]) s++;
+		if (limit - out < 2) return 0;
 		*out++ = *s;
 	}
 	v[n] = NULL;
@@ -146,7 +161,7 @@ static int command(const struct entry *e, char *buf, char **v, int max)
 static void tell_apps(const char *id)
 {
 	static struct entry e;
-	char had[256][65], path[512], s[3200], words[FIELD + 1], *v[33];
+	char had[256][65], path[512], s[3200], words[COMMAND_BYTES], *v[33];
 	const char *d;
 	int count = 0;
 	for (int i = 0; (d = data_dir(i)); i++) {
@@ -213,7 +228,7 @@ static void tell_icon(const char *name, const char *id)
 static void run_app(const char *name, const char *token)
 {
 	struct entry e;
-	char words[FIELD + 1], unit[100], s[96], *v[48] = { "systemd-run", "--user", "--quiet", "--collect", "--slice=app.slice", "--property=PartOf=graphical-session.target", unit, "--" };
+	char words[COMMAND_BYTES], unit[100], s[96], *v[48] = { "systemd-run", "--user", "--quiet", "--collect", "--slice=app.slice", "--property=PartOf=graphical-session.target", unit, "--" };
 	int n = 8;
 	if (!good(token) || !find_entry(name, &e)) {
 		frame('w', 0, s, snprintf(s, sizeof s, "none %.64s", name));

@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: 0BSD
+[Desktop Entry]
+Type=Application
+Name=Write
+Name[fr]=Écrire
+Name[fr_CA]=Écrire un %F
+Exec=editor --title %c --label=%c %% %F

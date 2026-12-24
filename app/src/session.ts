@@ -99,7 +99,7 @@ export class Session extends EventTarget {
 
 	/** The operations of the system of this release. */
 	#guest(): GuestOps {
-		return new GuestOps(this.system.agent, (file, args, timeout) => this.#live().exec({ file, args, timeout }));
+		return new GuestOps(this.system.agent, (file, args, timeout, look) => this.#live().exec({ file, args, timeout, look }));
 	}
 
 	#serial<T>(fn: () => Promise<T>): Promise<T> {

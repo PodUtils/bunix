@@ -65,6 +65,6 @@ export const FAULTS: Fault[] = [
 	{ what: "Ctrl+C does nothing after a double click on an empty place", file: "app/src/terminal.ts", from: "e.shiftKey || this.term.getSelection()", to: "e.shiftKey || this.term.hasSelection()", test: ["typing.ts", "clipboard"], says: /FAIL clipboard/ },
 	{ what: "the status line speaks before the page has looked", file: "app/src/offline.ts", from: "missing: this.#looked && !(this.#image.ready && parts)", to: "missing: !(this.#image.ready && parts)", test: ["typing.ts", "rest"], says: /FAIL rest/ },
 	{ what: "a drive that was full counts as full until the next write", file: "app/src/storage-disk.ts", from: "if (this.#hostFull && Date.now()", to: "if (!this.#hostFull && this.#hostFull && Date.now()", test: limits("full"), says: /FAIL full/ },
-	{ what: "what Linux writes at its return makes its save useless", file: "mem/src/vm.ts", from: "if (how === \"resumed\") data?.hold?.begin();", to: "", test: e2e("soon"), says: /a page that ends soon after its return/ },
+	{ what: "what Linux writes at its return makes its save useless", file: "mem/src/vm.ts", from: "if (how === \"resumed\" && hooks.holds?.()) data?.hold?.begin();", to: "", test: e2e("soon"), says: /a page that ends soon after its return/ },
 	{ what: "an open setup does not protect its parts", file: "app/src/setup/setup.ts", from: "await (this.#held ??= this.app.content.holdOpen()).catch(() => (this.#held = null));", to: "", test: ["updates.ts", "wizards"], says: /a setup of the newer build leaves it/ },
 ];

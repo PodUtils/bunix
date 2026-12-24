@@ -31,5 +31,7 @@ serveVm({
 		machine.started!(vm, restored);
 		devices?.started(vm, restored);
 	},
+	// The page connects its screen at each visit, before anybody has touched it.
+	looks: [...machine.looks ?? [], "desktop"],
 	call: (vm, op, arg) => (op === "desktop" && devices ? devices.call(vm, op, arg) : machine.call(vm, op, arg)),
 });

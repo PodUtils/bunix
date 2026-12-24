@@ -353,6 +353,7 @@ while [ "$#" -gt 0 ]; do
 		python3 "$tests/analysis.py"
 		python3 "$tests/verification.py"
 		python3 "$tests/release.py"
+		python3 "$tests/repeat.py"
 		node "$tests/node-packs.mjs"
 		python3 "$tests/bitmask.py"
 		python3 "$tests/smp.py"

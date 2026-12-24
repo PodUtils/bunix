@@ -232,3 +232,8 @@ in date and runner details. Publish only after both commands succeed.
 Run `python3 aot/test/release.py` for the input refusal tests. These
 tests use a small substitute builder. A full byte comparison requires
 the release image and two runs of the translator.
+
+Run `python3 aot/test/repeat.py` with LLVM to compare real translator
+output for two generated ELF files. It varies the directory order, build
+path, Python hash seed and compiler job count. It checks the pack and
+the file, coverage and omission reports.

@@ -82,21 +82,26 @@ test("the check before the memory goes away sees each part", async () => {
 	s.close();
 });
 
-test("a new save replaces a damaged first base from live memory", async () => {
+test("a new save replaces a damaged first base from live memory", async (t) => {
 	for (const quick of [false, true]) for (const damaged of [false, true]) {
-		const d = new MemDir(), ram = memory(128);
-		let s = await open(d);
-		await s.save(ram, undefined, "A");
-		await s.prove(s.current);
-		if (damaged) used(d)[DATA + FRAME_HEAD]! ^= 1;
-		ram[PAGE] = 9;
-		const saved = await s.save(ram, undefined, "B", { quick });
-		assert.equal(saved.pages, damaged ? 128 : 1);
-		s.close();
-		s = await open(d);
-		assert.equal(s.meta(), "B");
-		assert.deepEqual(await back(s, ram.length), ram);
-		s.close();
+		await t.test(`${quick ? "quick" : "checked"} save with ${damaged ? "damaged" : "intact"} base`, async () => {
+			const d = new MemDir(), ram = memory(128);
+			let s = await open(d);
+			try {
+				await s.save(ram, undefined, "A");
+				await s.prove(s.current);
+				if (damaged) used(d)[DATA + FRAME_HEAD]! ^= 1;
+				ram[PAGE] = 9;
+				const saved = await s.save(ram, undefined, "B", { quick });
+				s.close();
+				s = await open(d);
+				assert.equal(s.meta(), "B");
+				assert.deepEqual(await back(s, ram.length), ram);
+				assert.equal(saved.pages, damaged ? 128 : 1);
+			} finally {
+				s.close();
+			}
+		});
 	}
 });
 

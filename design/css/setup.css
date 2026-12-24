@@ -62,7 +62,10 @@ summary[data-is=look] { color: var(--warn); font-weight: 600; }
 .feature .card-title { font: 600 var(--text)/1.4 var(--sans); }
 .feature .card-line { color: var(--soft); font-size: var(--small); }
 .feature.one { grid-template-columns: 1fr auto; cursor: default; }
-.feature.one .row { margin: 0; }
+.feature.one .row { margin: 0; flex-wrap: nowrap; }
+.field + .features { margin-top: 1.75rem !important; }
+.setup-nav .quiet { margin: 0; }
+@media (max-width: 40rem) { .feature.one { grid-template-columns: 1fr; gap: .25rem; } .feature.one select { width: auto; } .setup-nav .quiet { flex-basis: 100%; } }
 .named { list-style: none; padding: 0; margin: .5rem 0 0; display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; }
 .feature-size { display: grid; justify-items: end; gap: .2rem; color: var(--soft); font-size: var(--small); font-variant-numeric: tabular-nums; white-space: nowrap; }
 

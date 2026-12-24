@@ -129,7 +129,7 @@ function features(w: Wizard): View {
 		const { features: now, packages = [] } = w.recipe;
 		total.textContent = t.chosen(singles(all, now).filter((id) => id !== "desktop").length + packages.length, size(sum(now) - sum(now.includes("desktop") ? ["desktop"] : [])));
 	});
-	return { title: t.title, lead: !boxes.length ? t.none : look.everything ? t.allLead : t.lead, body: [...boxes, total], main: next(w), side: back(w) };
+	return { title: t.title, lead: !boxes.length ? t.none : look.everything ? t.allLead : t.lead, body: boxes, main: next(w), side: [...back(w), total] };
 }
 
 // --- this PC -------------------------------------------------------------------------

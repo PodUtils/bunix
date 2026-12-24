@@ -9,8 +9,8 @@ import type { Tab } from "./site.ts";
 
 const on = (page: string) => `document.getElementById('setup').dataset.page === '${page}'`;
 /** The rows that the user sees. */
-const rows = (t: Tab) => t.p.evaluate("[...document.querySelectorAll('.feature')].filter((x) => x.offsetParent).map((x) => x.querySelector('input, select').id.replace('feature-', ''))") as Promise<string[]>;
-const installed = "for p in mc jq zsh sl; do command -v $p >/dev/null && echo $p; done; sed -n 's/^user:.*://p' /etc/passwd";
+const rows = (t: Tab) => t.p.evaluate("[...document.querySelectorAll('.feature')].filter((x) => x.offsetParent).map((x) => x.querySelector('input, select, button').id.replace('feature-', ''))") as Promise<string[]>;
+const installed = "PATH=$PATH:/usr/games; for p in mc jq zsh sl; do command -v $p >/dev/null && echo $p; done; sed -n 's/^user:.*://p' /etc/passwd";
 
 async function everything(x: Bench): Promise<void> {
 	const t = await open(x);

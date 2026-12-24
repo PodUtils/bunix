@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: 0BSD
 // Cache only pictures and code requested by a visitor. Setup can run without them.
+// The caches of the page, so that the pictures go when their build goes.
+import { NAME as cacheName, PREFIX as prefix } from "../../app/src/sw.ts";
+
 declare const BUILD: string;
 declare const SCENE_HASHES: Record<string, string>;
 
@@ -14,8 +17,6 @@ const scope = globalThis as unknown as {
 	addEventListener(type: "fetch", listener: (e: SceneFetch) => void): void;
 };
 const base = new URL(`p/${BUILD}/`, scope.registration.scope).href;
-// The caches of the page (app/src/sw.ts), so that the pictures go when their build goes.
-const prefix = `bunix-site:${encodeURIComponent(scope.registration.scope)}:`, cacheName = prefix + BUILD;
 
 async function read(request: Request, hash: string): Promise<Response> {
 	const cache = await caches.open(cacheName).catch(() => null);

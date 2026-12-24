@@ -39,7 +39,8 @@ const run = (cmd, args) => new Promise((done) => {
 });
 const version = () => existsSync(env.CHROME ?? "") ? spawnSync("powershell", ["-NoProfile", "-Command", "(Get-Item $env:CHROME).VersionInfo.ProductVersion"], { env, encoding: "utf8" }).stdout?.trim() : "";
 const commit = spawnSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).stdout?.trim();
-const result = { branch: process.env.BRANCH ?? "", commit, machine: Number(process.env.MACHINE ?? 1), edge: version(), cpus: cpus().length, gib: Math.round(totalmem() / 2 ** 30), steps: [] };
+const hashed = existsSync(join(env.OUT, "site.json")) ? spawnSync(process.execPath, [join(here, "site-hash.mjs"), env.OUT], { encoding: "utf8" }).stdout?.trim() : "";
+const result = { branch: process.env.BRANCH ?? "", commit, site: hashed, machine: Number(process.env.MACHINE ?? 1), edge: version(), cpus: cpus().length, gib: Math.round(totalmem() / 2 ** 30), steps: [] };
 say(`edge-job: ${result.branch} ${commit?.slice(0, 7)}, Edge ${result.edge}, ${result.cpus} CPUs, ${result.gib} GiB\n`);
 
 let steps;

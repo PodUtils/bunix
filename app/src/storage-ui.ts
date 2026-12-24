@@ -208,6 +208,8 @@ export class StorageUi {
 		} else if (n.what === "limit") {
 			if (n.state === "refused") return this.#app.note("limit: this Linux does not take the number");
 			if (n.state === "ok") dropNotice("limit");
+			// It takes the place of the notice that the drive is almost full, and goes with it.
+			else if (n.state === "full") notice("space", w.pcFull);
 			else notice("limit", w.limitReached, [{ text: w.change, run: () => this.limits() }]);
 		} else if (n.what === "not-saved") {
 			const f = storage.choice.folders?.find((x) => x.id === n.id);

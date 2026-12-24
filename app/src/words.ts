@@ -131,6 +131,7 @@ const EN = {
 		savedMemory: "Memory saved for a faster start",
 		sum: (used: string) => `Your Linux uses ${used} on this PC's drive.`,
 		sumOf: (used: string, all: string) => `Your Linux uses ${used} of its ${all} limit.`,
+		pcFull: "The drive on this PC is almost full, so programs in your Linux now report \"no space left\". The files that they saved before are safe. Free up space on the drive of this PC.",
 		limitReached: "Your Linux has reached the drive space limit you set. Programs in your Linux now report \"no space left\". Delete files in your Linux or raise the limit.",
 		change: "Change the limit",
 

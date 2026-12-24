@@ -68,7 +68,7 @@ export class MachineStorage {
 	#device: StoredDisk | null = null;
 	#vm: Vm | null = null;
 	#hostFull = false;
-	#space = new GuestSpace({ room: () => this.#room(), tell: (n) => this.#tellGuest(n), onState: (state) => this.#say({ what: "limit", state }) });
+	#space = new GuestSpace({ room: () => this.#room(), tell: (n) => this.#tellGuest(n), onState: (state) => this.#say({ what: "limit", state: state === "reached" && this.#hostFull ? "full" : state }) });
 	#copy: CopyKeeper | null = null;
 	#copyEnds = new AbortController();
 	#previousCopy: Promise<void> = Promise.resolve();

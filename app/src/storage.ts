@@ -60,7 +60,7 @@ export type StorageNote = { t: "storage" } & (
 	| { what: "copy"; to: string; state: "works" | "done" | "failed"; saved: number | null; bytes?: number; ms?: number; error?: { name: string; message: string }; disk?: string; approval?: CopyApproval }
 	| { what: "folder"; id: string; state: "on" | "off" | "lost" | "failed"; error?: { name: string; message: string } }
 	| { what: "not-saved"; id: string; path: string; name: string }
-	| { what: "limit"; state: "reached" | "ok" | "refused" });
+	| { what: "limit"; state: "reached" | "full" | "ok" | "refused" });
 
 export interface StorageUse {
 	used: number;

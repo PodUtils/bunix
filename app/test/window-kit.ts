@@ -406,7 +406,7 @@ export async function firefoxFile(t: Tab, f: Win, path: string, title: string): 
 export async function fileBetweenPrograms(x: Bench): Promise<void> {
 	const t = await begin(x), dir = "/home/user", name = "window-letter.txt";
 	const file = dir + "/Downloads/" + name, pdf = dir + "/window-proof.pdf";
-	const initial = "from firefox", addition = " and saved in writer", expected = initial + addition;
+	const initial = "from firefox", prefix = "edited in writer: ", expected = prefix + initial;
 	const page = '<title>Window download</title><a style="position:fixed;inset:0" download="' + name +
 		'" href="data:text/plain,from%20firefox">Download the letter</a>';
 	await t.must(`test ! -e ${file} && test ! -e ${pdf} && cat >${dir}/download.html <<'HTML'\n${page}\nHTML`, "user");
@@ -419,6 +419,7 @@ export async function fileBetweenPrograms(x: Bench): Promise<void> {
 		return result.exitCode === 0 && result.stdout === initial;
 	});
 
+	x.note("Firefox downloaded the expected text");
 	await t.must(`${RUN} libreoffice --writer --norestore ${file}`);
 	await until("Writer opens the download", async () => (await windows(t)).some(s => s.includes(name)), 300_000);
 	await chooser(t);
@@ -428,17 +429,38 @@ export async function fileBetweenPrograms(x: Bench): Promise<void> {
 	await calm(t);
 	await w.keyboard.press("Escape");
 	await w.mouse.click(500, 400);
-	await w.keyboard.press("Control+End");
-	await w.keyboard.type(addition);
+	await w.keyboard.press("Control+a");
+	await w.keyboard.press("Control+c");
+	await copiedText(w, /^from firefox\s*$/);
+	await w.keyboard.press("Control+Home");
+	await w.evaluate((text) => navigator.clipboard.writeText(text), prefix);
+	await w.keyboard.press("Control+v");
+	await w.keyboard.press("Control+a");
+	await w.keyboard.press("Control+c");
+	await copiedText(w, /^edited in writer: from firefox\s*$/);
+	const mark = new URLSearchParams(new URL(w.url()).hash.slice(1)).get("i");
+	const ownerId = await t.p.evaluate<number, void>(`bunix.desktop.running.programs.windows.find(w => w.mark === ${JSON.stringify(mark)}).id`);
+	const children = () => t.p.evaluate<number[], void>(
+		`bunix.desktop.running.programs.windows.filter(w => w.parent === ${ownerId}).map(w => w.id)`);
+	const previous = await children();
 	await w.keyboard.press("Control+s");
-	// Writer can ask to keep the text format on its first save.
-	const dialog = () => t.p.evaluate<string[], void>("bunix.desktop.running.programs.windows.filter(w => w.dialog).map(w => w.title)");
-	if (await until("Writer saved or asked about the format", async () => {
-		if ((await t.sh("cat " + file)).stdout.trimEnd() === expected) return "saved";
-		if ((await dialog()).some(title => /format/i.test(title))) return "format";
-		return false;
-	}) === "format") await w.keyboard.press("Enter");
-	await until("Writer saved the changed download", async () => (await t.sh("cat " + file)).stdout.trimEnd() === expected);
+	const saved = async () => (await t.sh("cat " + file)).stdout.trimEnd() === expected;
+	const warning = await until("Writer saved or asked to keep the text format", async () =>
+		await saved() ? "saved" : (await children()).find(id => !previous.includes(id)));
+	if (warning !== "saved") {
+		// The Text Format button is at the lower right of the dialog. X gives both positions on the same root screen.
+		const box = async (id: number) => {
+			const geometry = await t.must("DISPLAY=:0 icesh -w " + id + " getGeometry", "user");
+			const match = /(\d+)x(\d+)([+-]\d+)([+-]\d+)/.exec(geometry);
+			if (!match) throw new Error("Unknown window geometry: " + geometry);
+			return { width: Number(match[1]), height: Number(match[2]), x: Number(match[3]), y: Number(match[4]) };
+		};
+		const parent = await box(ownerId), child = await box(warning);
+		await shot(w, "two-file-format");
+		await w.mouse.click(child.x - parent.x + child.width - 85, child.y - parent.y + child.height - 30);
+	}
+	await until("Writer saved the changed download", saved);
+	x.note("Writer saved the expected edit in the downloaded file");
 
 	await f.setViewportSize({ width: 1200, height: 840 });
 	await ready(f);
@@ -446,7 +468,7 @@ export async function fileBetweenPrograms(x: Bench): Promise<void> {
 	await f.mouse.click(300, 300);
 	await f.keyboard.press("Control+a");
 	await f.keyboard.press("Control+c");
-	await copiedText(f, /^from firefox and saved in writer\s*$/);
+	await copiedText(f, /^edited in writer: from firefox\s*$/);
 	await f.keyboard.press("Control+p");
 	await calm(t);
 	await shot(f, "two-file-print");

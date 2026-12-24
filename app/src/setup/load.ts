@@ -5,7 +5,7 @@
 // start come: they are at its beginning, and in its last piece. The machine gets the rest while the
 // user goes on, so that a slow line does not hold up the first start.
 
-import { asError, CodedError } from "../../../mem/src/codes.ts";
+import { asError, CodedError, faultOf } from "../../../mem/src/codes.ts";
 import type { Content } from "../content.ts";
 import { part, type Digest, type Named, type Release } from "../release.ts";
 import { early } from "./catalog.ts";
@@ -53,6 +53,16 @@ function within<T>(stop: AbortSignal, ms: number, work: Promise<T>): Promise<T> 
 /** Images are large and have a store of their own. */
 const isImage = (p: Named) => p.role === "image" || p.role === "layer";
 
+/** A layer did not come. The user can go on without its programs. */
+export class LayerFault extends CodedError {
+	readonly layer: Digest;
+	constructor(layer: Digest, e: unknown) {
+		const { code, detail } = faultOf(e);
+		super(code, detail, { cause: e });
+		this.layer = layer;
+	}
+}
+
 export async function loadParts(o: LoadOptions): Promise<void> {
 	const all = [...new Set(o.parts)].map((d) => part(o.release, d)), sum = all.reduce((n, p) => n + early(p), 0), have = o.have ?? new Map<Digest, number>();
 	for (const d of have.keys()) if (!o.parts.includes(d)) have.delete(d);
@@ -73,7 +83,7 @@ export async function loadParts(o: LoadOptions): Promise<void> {
 		on(p, p.bytes);
 	}
 	const codec = known ?? await within(o.stop, SILENT_MS, o.codec());
-	for (const p of images) await image(o, p, codec, (done) => on(p, done));
+	for (const p of images) await image(o, p, codec, (done) => on(p, done)).catch((e: Error) => { throw p.role === "layer" ? new LayerFault(p.digest, e) : e; });
 }
 
 /** How much of an image is here, in bytes. */

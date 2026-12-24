@@ -44,6 +44,8 @@ export interface Part {
 	tree?: Digest;
 	/** This image came in a saved file, and no site had it: only this browser has its bytes. */
 	own?: true;
+	/** A layer of these features only. Not there: it belongs to all of its selection. */
+	of?: string[];
 	/** A word for people, for example web-13.8-0de49e9f. */
 	title?: string;
 }

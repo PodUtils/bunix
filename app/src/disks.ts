@@ -19,7 +19,7 @@ import type { Word } from "./claim.ts";
 import { saveTo, type SaveOrder } from "./envelope.ts";
 import { baseOf, baseText, diskRef, sameBase, lockName, type MachineId } from "./machines.ts";
 import { PartsFile } from "./parts.ts";
-import type { Named } from "./release.ts";
+import type { Digest, Named } from "./release.ts";
 import { runLines, type RunOrder } from "./run-lines.ts";
 import { formatFromTemplate } from "./template.ts";
 
@@ -32,6 +32,8 @@ export interface Extra {
 	diskBytes: number;
 	image: Named;
 	layers?: Named[];
+	/** Layers that this start leaves out, because they are not whole (without.ts). */
+	without?: Digest[];
 	golden: Named | null;
 	/** Addresses of directories with c/, in their order. */
 	places: string[];
@@ -54,6 +56,9 @@ export type Note =
 	| { t: "no-golden"; why: Fault };
 
 const baseFor = (x: Extra) => ({ image: x.image.digest, layers: (x.layers ?? []).map((p) => p.digest) });
+
+/** The layers of this start. */
+const attached = ({ layers = [], without = [] }: Extra): Named[] => layers.filter((l) => !without.includes(l.digest));
 
 const tell = (n: Note) => note(n);
 
@@ -116,7 +121,7 @@ export function machineHooks(onForce: () => void = () => {}): VmHooks & { call: 
 		const x = cfg.extra as Extra, base = baseFor(x);
 		const disks = (cfg as VmConfig & { layers?: { sha256: string }[] }).layers ?? [];
 		if (base.image !== cfg.image?.sha256) throw new CodedError("disk-other", "the runtime has a different base image");
-		if (!sameList(base.layers, disks.map((d) => d.sha256))) throw new CodedError("disk-other", "the runtime did not attach the selected layers");
+		if (!sameList(attached(x).map((d) => d.digest), disks.map((d) => d.sha256))) throw new CodedError("disk-other", "the runtime did not attach the selected layers");
 		const ref = diskRef(x.machine), control = new ControlServer(ref);
 		new BroadcastChannel(lockName(x.machine)).onmessage = ({ data }: MessageEvent<Word>) => { if (data.t === "force") onForce(); };
 		try {
@@ -160,7 +165,7 @@ export function machineHooks(onForce: () => void = () => {}): VmHooks & { call: 
 			await saveTo(arg as SaveOrder, data.disk, vm.images, (done, all) => tell({ t: "saving", done, all }));
 		},
 		imageSource(cfg, which = 0) {
-			const { image, layers = [], places } = cfg.extra as Extra, file = new PartsFile(which ? layers[which - 1]! : image, places);
+			const x = cfg.extra as Extra, file = new PartsFile(which ? attached(x)[which - 1]! : x.image, x.places);
 			file.onBytes = arrived;
 			return { piece: file.piece, ends: true, read: (from, to, o) => file.pieces(from, to, o) };
 		},

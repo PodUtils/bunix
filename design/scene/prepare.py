@@ -19,6 +19,7 @@ CORE = ("wall", "icons", "dock", "clock", "files", "terminal", *SMALLER)
 # The first paint is a desktop on which nothing is installed yet.
 POSTER = ("wall", "icons-plain", "dock-plain", "clock", "files", "terminal")
 PAD = 46
+LICENCE = "/* SPDX-License-Identifier: 0BSD */"
 FILTER = Image.Resampling.LANCZOS
 
 
@@ -176,7 +177,7 @@ def bake(job):
 
 
 def first_paint(out, styles, posters):
-    common = "\n".join(styles)+"\n"+shadow_css()
+    common = LICENCE+"\n"+"\n".join(styles)+"\n"+shadow_css()
     for width, tty, quality in ((800, 520, 83), (800, 400, 72), (720, 320, 65),
                                 (640, 256, 57), (480, 192, 50), (320, 128, 43)):
         css = [common]

@@ -153,7 +153,8 @@ export class DesktopView extends EventTarget {
 
 	/** This port gets nothing more. No key stays down behind it. */
 	#leave(reconnect = true): void {
-		this.#keys.cancel();
+		// A Ctrl that waits for an AltGr stays in the line, for the new worker.
+		this.#keys[reconnect ? "flush" : "cancel"]();
 		this.#line.clear(reconnect);
 		this.#post({ t: "release" });
 		this.#post({ t: "bye" });

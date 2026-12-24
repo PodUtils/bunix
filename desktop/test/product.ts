@@ -71,6 +71,38 @@ await main(async () => {
 		for (const port of ["one", "two"]) assert.deepEqual(await d.eval(`ports.${port}.slice(-2).map(m => m.t)`), ["release", "bye"]);
 		await d.eval("(ports.box.remove(), delete window.ports, lab.view.box.focus(), 0)");
 	});
+	await check("ctrl-in-a-change-of-the-worker", async () => {
+		// On Windows a Ctrl waits some ms for an AltGr. A new worker can connect in this time: without its Ctrl, Ctrl+S would type an s.
+		const got = await d.eval<string[]>(`(async () => {
+			const old = Object.getOwnPropertyDescriptor(Navigator.prototype, "platform"), box = document.createElement("div"), got = [];
+			Object.defineProperty(navigator, "platform", { value: "Win32", configurable: true });
+			document.body.append(box);
+			const v = new lab.view.constructor(box, { painter: "2d" });
+			delete navigator.platform;
+			const attach = (ready) => {
+				const c = new MessageChannel();
+				c.port2.onmessage = ({ data: m }) => {
+					if (m.t === "key") got.push(m.code + (m.down ? "+" : "-"));
+					if (m.t === "hello") { c.port2.postMessage({ t: "hello", version: m.version, can: ["input"] }); if (ready) c.port2.postMessage({ t: "input", keyboard: true, pointer: true }); }
+				};
+				v.connect(c.port1);
+			};
+			const key = (type, code, key) => v.box.dispatchEvent(new KeyboardEvent(type, { code, key, ctrlKey: true, bubbles: true, cancelable: true }));
+			attach(true);
+			await new Promise((r) => setTimeout(r, 200));
+			v.pause();
+			key("keydown", "ControlLeft", "Control");
+			attach(true);
+			key("keydown", "KeyS", "s");
+			key("keyup", "KeyS", "s");
+			key("keyup", "ControlLeft", "Control");
+			await new Promise((r) => setTimeout(r, 500));
+			v.close();
+			box.remove();
+			return got;
+		})()`);
+		assert.deepEqual(got, ["29+", "31+", "31-", "29-"]);
+	});
 	await check("units", async () => {
 		assert.equal((await d.sh(`${SCRIPT} status`)).trim(), "active");
 		assert.equal((await user("systemctl --user --failed --no-legend")).trim(), "");

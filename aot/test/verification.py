@@ -13,6 +13,20 @@ HERE = Path(__file__).resolve().parent
 
 
 class VerificationTest(unittest.TestCase):
+	def test_case_outcome(self):
+		from cases import matched
+
+		def run(code, fault=""):
+			log = f"{fault}[lockstep] 2 events, 4 instructions, identical\n[run] status={code} cpu=0.02"
+			return subprocess.CompletedProcess([], code, stdout=log)
+
+		segfault = run(139, "[harness] segfault at 0x10000000000040 (no table) pc=0x40001c\n")
+		self.assertFalse(matched("vector-mask", segfault))
+		self.assertFalse(matched("far-load", run(0)))
+		self.assertFalse(matched("far-copy", segfault))
+		self.assertTrue(matched("far-load", segfault))
+		self.assertTrue(matched("vector-mask", run(0)))
+
 	def test_decoder_reference(self):
 		with tempfile.TemporaryDirectory() as d:
 			mc = Path(d, "llvm-mc")

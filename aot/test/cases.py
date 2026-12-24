@@ -192,6 +192,29 @@ CASES = {
 }
 
 
+# The addresses come from the programs above. All other cases must exit normally.
+FAR = 1 << 52
+FAULT_ADDRESS = {
+    "far-load": FAR + 64, "far-store": FAR + 64,
+    "far-load-again": FAR + 64, "far-store-again": FAR + 64,
+    "far-copy": FAR,
+}
+
+
+def matched(name, result):
+    fault = FAULT_ADDRESS.get(name)
+    expected = 0 if fault is None else 139
+    if result.returncode != expected:
+        return False
+    if not re.search(rf"^\[run\] status={expected} cpu=", result.stdout, re.M):
+        return False
+    if fault is not None and not re.search(
+        rf"^\[harness\] segfault at {fault:#x} ", result.stdout, re.M
+    ):
+        return False
+    return bool(re.search(r"^\[lockstep\] [1-9]\d* events, [1-9]\d* instructions, identical$", result.stdout, re.M))
+
+
 def sh(*a):
     return subprocess.run(a, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
 
@@ -211,9 +234,7 @@ def main():
                 raise RuntimeError(r.stdout[-2000:])
             for seed in ("1", "2", "3"):
                 r = sh("timeout", "60", *node, "--pack", p, "--lockstep", seed, harness, g)
-                status = re.search(r"^\[run\] status=(-?\d+) cpu=", r.stdout, re.M)
-                same = (status and int(status[1]) % 256 == r.returncode
-                        and re.search(r"^\[lockstep\] \d+ events, [1-9]\d* instructions, identical$", r.stdout, re.M))
+                same = matched(name, r)
                 bad += not same
                 print(f"{name} {kind or 'normal'} {seed}: {'same' if same else 'DIFFERENT'}")
                 if not same or os.environ.get("SHOW"):

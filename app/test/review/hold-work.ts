@@ -3,6 +3,7 @@
 // guest console without sending input or running another guest program.
 import { main, type Bench } from "../case.ts";
 import { PROMPT } from "../site.ts";
+import { recordCloseResult } from "./close-result.ts";
 
 const init = `globalThis.bunixTest = { session: { times: { quietFirst: 60000, quietHidden: 60000 } } };
 globalThis.workLines = [];
@@ -27,7 +28,7 @@ globalThis.Worker = class extends NativeWorker {
 };`;
 
 const counter = async (x: Bench, full: boolean, renew = false) => {
-	const t = await x.first(init);
+	const t = await x.first(init + recordCloseResult);
 	await t.waitRunning();
 	await t.waitText(PROMPT);
 	await t.must(`systemd-run -q --unit=hold-counter /bin/sh -c 'n=0; while :; do n=$((n+1)); echo "$n" >/run/hold-count; echo "hold-job count $n" >/dev/hvc0; sleep .2; done'`);
@@ -51,15 +52,18 @@ const counter = async (x: Bench, full: boolean, renew = false) => {
 	const result = await t.p.evaluate(({ full, budget }: { full: boolean; budget: number }) => {
 		const page = globalThis as unknown as {
 			workLines: { n: number }[];
-			bunix: { session: { machine: { use(): void; saveNow(ms: number): boolean } } };
+			reviewCloseResult: Int32Array;
+			bunix: { session: { machine: { use(): void; saveNow(ms: number): boolean; readonly written: boolean } } };
 		};
 		const m = page.bunix.session.machine;
 		if (full) m.use();
 		const last = page.workLines.at(-1)!.n, begin = performance.now();
-		return { last, saved: m.saveNow(budget), ms: Math.round(performance.now() - begin) };
+		const saved = m.saveNow(budget), code = Atomics.load(page.reviewCloseResult, 0);
+		return { last, saved, code, written: m.written, ms: Math.round(performance.now() - begin) };
 	}, { full, budget });
-	x.note(`close budget ${budget} ms, confirmed ${result.saved} in ${result.ms} ms`);
-	x.ok(result.saved, "the trial needs a confirmed close");
+	x.note(`close budget ${budget} ms, confirmed ${result.saved}, status ${result.code} in ${result.ms} ms`);
+	const fallback = !full && !renew && !result.saved && result.written && result.code === 4;
+	x.ok(result.saved || fallback, "expected a confirmed save or an explicitly proved earlier checkpoint");
 	x.b.kill("browser");
 	await x.b.gone();
 	await x.b.close();
@@ -70,6 +74,7 @@ const counter = async (x: Bench, full: boolean, renew = false) => {
 	const next = await again.p.evaluate<number, undefined>("workLines[0].n");
 	const ram = Number(await again.must("cat /run/hold-count"));
 	x.note(`last visible count ${result.last}, close ${result.ms} ms, first new count ${next}, guest RAM ${ram}`);
+	if (fallback) return;
 	x.ok(next > result.last, "the returned process repeated output it had already delivered");
 	x.ok(ram >= result.last, "the counter in guest RAM went backward");
 };

@@ -8,19 +8,20 @@ import { machineHooks } from "../../src/disks.ts";
 const hooks = machineHooks(() => close());
 let disk: HostDisk | null = null;
 let closeGate: Int32Array | undefined;
-const load = { writes: 0, peakRequests: 0, peakBytes: 0, peakViews: 0, bytesAtRelease: 0, oneBuffer: true };
+const load = { writes: 0, heldWrites: 0, peakRequests: 0, peakBytes: 0, peakViews: 0, bytesAtRelease: 0, oneBuffer: true };
 let requests = 0, bytes = 0, views = 0, buffer: ArrayBufferLike | undefined;
 
 function count(d: HostDisk) {
 	const write = d.write.bind(d);
 	d.write = (off, data) => {
-		if (!d.hold?.on) return write(off, data);
+		load.writes++;
 		const n = data.reduce((sum, v) => sum + v.length, 0);
 		for (const v of data) {
 			buffer ??= v.buffer;
 			load.oneBuffer &&= buffer === v.buffer;
 		}
-		load.writes++;
+		if (!d.hold?.on) return write(off, data);
+		load.heldWrites++;
 		load.peakRequests = Math.max(load.peakRequests, ++requests);
 		load.peakBytes = Math.max(load.peakBytes, bytes += n);
 		load.peakViews = Math.max(load.peakViews, views += data.length);

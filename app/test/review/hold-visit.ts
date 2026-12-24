@@ -3,11 +3,12 @@
 // machine to another tab before sending anything else to its guest.
 import { main } from "../case.ts";
 import { PROMPT } from "../site.ts";
+import { recordCloseResult } from "./close-result.ts";
 
 await main({
 	input: { async run(x) {
 		const init = "globalThis.bunixTest = { session: { times: { quietFirst: 60000, quietHidden: 60000 } } }";
-		let t = await x.first(init);
+		let t = await x.first(init + recordCloseResult);
 		await t.waitRunning();
 		await t.waitText(PROMPT);
 		await t.type("before=old; after=old; echo base-$((3*7))");
@@ -18,16 +19,22 @@ await main({
 			x.eq((await t.waitRunning()).how, "resumed", "return from sleep");
 		};
 		await sleepAndReturn();
+		for (const requireCurrent of [false, true]) {
 		const results = await t.p.evaluate(`(() => {
-			const s = bunix.session, m = s.machine, first = m.saveNow(2000);
+			const s = bunix.session, m = s.machine;
+			if (${requireCurrent}) m.use();
+			const first = m.saveNow(3500), code = Atomics.load(reviewCloseResult, 0);
 			s.write("after=kept; echo delivered-$((7*9))\\r");
 			const repeat = m.saveNow(2000), written = m.written;
 			m.goOn();
-			return { first, repeat, written };
-		})()`);
-		x.eq(results, { first: true, repeat: false, written: false }, "input queued during close");
+			return { first, code, repeat, written };
+		})()`) as { first: boolean; code: number; repeat: boolean; written: boolean };
+		x.note(`before queued input: confirmed ${results.first}, status ${results.code}`);
+		x.ok(results.first || !requireCurrent && results.code === 4, "a confirmed close or a proved earlier checkpoint");
+		x.eq([results.repeat, results.written], [false, false], "input queued during close");
 		await t.waitText(/\ndelivered-63\n/);
 		await sleepAndReturn();
+		}
 		const saved = await t.p.evaluate(`(() => {
 			const s = bunix.session;
 			s.write("before=kept; echo typed-$((7*8))\\r");

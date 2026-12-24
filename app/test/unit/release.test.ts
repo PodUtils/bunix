@@ -82,6 +82,22 @@ test("a machine gets the layers of one selection, and nothing of the others", as
 	assert.deepEqual([plain.layers, plain.golden, abiOf(plain)], [undefined, p.golden, p.restoreAbi]);
 });
 
+test("a machine without the desktop loads nothing of it, also with the next release", async () => {
+	const site = withLayers((await release()).release), p = site.systems.test!, d = p.runtime;
+	const f = (packages: string[]) => ({ group: "daily" as const, needs: [], packages, layer: null, packs: [], bytes: 0, space: 0, seconds: 0 });
+	const screen = { part: L(9), module: "a", worker: "b", memoryMiB: 1 }, parts = { ...site.parts, [L(9)]: { ...site.parts[d]!, role: "desktop" as const, files: ["a"] } };
+	const next: Release = { ...site, parts, systems: { test: { ...p, desktop: screen, features: { desktop: f([]), office: f([]), code: f(["gcc"]) } } } }, all = next.systems.test!;
+	for (const [selection, has] of [[null, false], [all.selections![2]!, false], [all.selections![1]!, true]] as const) {
+		const one = withSelection(next, "test", selection);
+		parseRelease(JSON.stringify(one));
+		assert.deepEqual([!!one.systems.test!.desktop, Object.hasOwn(one.parts, L(9))], [has, has]);
+		const later = onImage({ ...next, systems: { test: { ...all, kernel: d } } }, one, "test");
+		assert.deepEqual([later.systems.test!.kernel, !!later.systems.test!.desktop], [d, has], "the next release");
+	}
+	// A package manager can bring the desktop later: then the screen is there from the start.
+	assert.ok(withSelection({ ...next, systems: { test: { ...all, features: { desktop: f(["icewm"]) } } } }, "test", null).systems.test!.desktop);
+});
+
 test("the layers under a machine never change: also when the same image has others now", async () => {
 	const site = withLayers((await release()).release), old = withSelection(site, "test", site.systems.test!.selections![0]!), o = old.systems.test!;
 	const desktop = (r: Release, d: Digest): Release => ({ ...r, systems: { test: { ...r.systems.test!, desktop: { part: d, module: "a", worker: "b", memoryMiB: 1 } } } });

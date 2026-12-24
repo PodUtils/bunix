@@ -81,9 +81,9 @@ export function releaseWith(image: Own, about: Pick<About, "system">, newest: Re
 	const { system } = about, own: Release["parts"] = {};
 	for (const [i, { digest, bytes, chunks, tree }] of [image, ...layers].entries()) {
 		const role = i ? "layer" : "image", known = newest.parts[digest];
-		// One of the layers can be known: another list of layers can have it too.
-		if (known && (!i || known.role !== role) || own[digest]) throw new CodedError("content-damaged", `${digest} is no ${role}`);
-		own[digest] = { role, need: "offline", bytes, files: Array.from({ length: Math.ceil(bytes / PIECE) }, (_, n) => pieceName(n, PIECE)), piece: PIECE, chunks, tree, own: true };
+		// The site can know some of them: the image of now with a layer that it has no more, or a layer of another list.
+		if (known && known.role !== role || own[digest]) throw new CodedError("content-damaged", `${digest} is no ${role}`);
+		own[digest] = known ?? { role, need: "offline", bytes, files: Array.from({ length: Math.ceil(bytes / PIECE) }, (_, n) => pieceName(n, PIECE)), piece: PIECE, chunks, tree, own: true };
 	}
 	if (!Object.hasOwn(newest.systems, system)) throw new CodedError("content-missing", `the site has no system ${system}`);
 	const { selections: _, ...base } = newest.systems[system]!, s: System = { ...base, image: image.digest, golden: null, packs: [], ...(layers.length ? { layers: layers.map((l) => l.digest), layered: [] } : {}) };

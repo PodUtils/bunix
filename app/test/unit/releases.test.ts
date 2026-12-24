@@ -77,4 +77,9 @@ test("a disk that lies on layers gets exactly these layers, or nothing", async (
 	parseRelease(JSON.stringify(f.release));
 	assert.deepEqual([f.release.systems.test!.layers, f.release.parts[L(8)]!.role, f.release.systems.test!.selections], [[L(8), L(9)], "layer", undefined]);
 	assert.throws(() => releaseWith(own(7), { system: "test" }, now.release, [own(8), own(8)]), { code: "content-damaged" });
+	// The image of now with a layer that the site has no more: what the site knows keeps its words, and no part has two roles.
+	const base = { ...own(7), digest: image }, known = releaseWith(base, { system: "test" }, now.release, [own(8)])!.release;
+	assert.deepEqual([known.parts[image], known.parts[L(8)]!.own, known.systems.test!.layers], [now.release.parts[image], true, [L(8)]]);
+	assert.throws(() => releaseWith(base, { system: "test" }, now.release, [base]), { code: "content-damaged" });
+	assert.throws(() => releaseWith(own(7), { system: "test" }, now.release, [base]), { code: "content-damaged" });
 });

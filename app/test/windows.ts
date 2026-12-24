@@ -11,7 +11,7 @@
 
 import { main } from "./case.ts";
 import { sleep, Tab } from "./site.ts";
-import { EDITOR, begin, calm, choose, chooser, edit, exitWithEdit, fullDisplays, handoffCase, names, noWindow, picture, ready, running, saves, says, seen, shared, shot, startMenu, until, windowChoice, windows, windowsShot, type Win } from "./window-kit.ts";
+import { EDITOR, begin, calm, copiedText, firefoxFile, fileBetweenPrograms, choose, chooser, edit, exitWithEdit, fullDisplays, handoffCase, names, noWindow, picture, ready, running, saves, says, seen, shared, shot, startMenu, until, windowChoice, windows, windowsShot, type Win } from "./window-kit.ts";
 
 const cases: Parameters<typeof main>[0] = {
 	/** A window of the desktop goes into a browser window: size, title, icon, typing, the clipboard, and its end from the side of Linux. */
@@ -283,6 +283,7 @@ const cases: Parameters<typeof main>[0] = {
 		await chooser(t);
 		const t0 = Date.now(), f = await choose(t, "Firefox ESR", 300_000);
 		x.note(`click to Firefox in its window: ${Date.now() - t0} ms`);
+		await firefoxFile(f, "/home/user/form.html", "empty");
 		await chooser(t);
 		const t1 = Date.now(), w = await choose(t, "LibreOffice Writer", 300_000);
 		x.note(`click to Writer in its window: ${Date.now() - t1} ms`);
@@ -293,18 +294,14 @@ const cases: Parameters<typeof main>[0] = {
 		await until("the greeting", async () => await dialogs() > 0, 40_000).catch(() => x.note("no greeting"));
 		await w.keyboard.press("Escape");
 		await until("no dialog", async () => await dialogs() === 0, 20_000);
-		await f.keyboard.press("Control+l");
-		await f.keyboard.type("file:///home/user/form.html");
-		await f.keyboard.press("Enter");
-		await until("the form in Firefox", async () => /^empty/.test(await title(f)), 60_000);
-		await calm(t);
 		await w.mouse.click(480, 420);
 		// Writer makes the first letter a large one.
 		await w.keyboard.type("words of writer");
 		await calm(t);
 		await w.keyboard.press("Control+a");
 		await w.keyboard.press("Control+c");
-		await until("the text on the PC", () => w.evaluate("navigator.clipboard.readText().then((s) => /^words of writer\\s*$/i.test(s))"), 20_000);
+		await copiedText(w, /^words of writer\s*$/i);
+		await f.bringToFront();
 		await f.mouse.click(300, 300);
 		await f.keyboard.press("Control+v");
 		await until("the text in Firefox", async () => /^words of writer/i.test(await title(f)), 30_000);
@@ -313,10 +310,8 @@ const cases: Parameters<typeof main>[0] = {
 		await f.keyboard.type(" and firefox");
 		await f.keyboard.press("Control+a");
 		await f.keyboard.press("Control+c");
-		// A slow Firefox copies seconds after the key. Then the window asks, because a program could copy by itself too.
-		const asked = async () => { for (let i = 0; i < 200; i++, await sleep(100)) if (await f.evaluate("(() => { const b = [...document.querySelectorAll('.toast button')].find((b) => /on this PC/.test(b.textContent)); b?.click(); return !!b; })()")) return x.note("the window asked for the copy"); };
-		void asked().catch(() => {});
-		await until("the text of Firefox on the PC", () => f.evaluate("navigator.clipboard.readText().then((s) => /^words of writer\\s+and firefox\\s*$/i.test(s))"), 20_000);
+		await copiedText(f, /^words of writer\s+and firefox\s*$/i);
+		await w.bringToFront();
 		await w.mouse.click(480, 420);
 		await w.keyboard.press("Control+End");
 		await w.keyboard.press("Control+v");
@@ -330,13 +325,15 @@ const cases: Parameters<typeof main>[0] = {
 		const read = "python3 -I -c \"import zipfile,re;print(re.sub('<[^>]+>','|',zipfile.ZipFile('/home/user/both.odt').read('content.xml').decode()))\"";
 		await until("both texts in the document", async () => /words of writer.*words of writer.*and firefox/i.test((await t.sh(read)).stdout), 60_000);
 		await shot(w, "two-writer");
+		x.ok(await running(t, "firefox-esr"), "Firefox runs before its window closes");
 		await f.close();
-		await until("Firefox has ended", async () => !(await t.sh("pgrep -f firefox-esr/firefox")).stdout.trim() , 60_000);
+		await until("Firefox has ended", async () => !(await running(t, "firefox-esr")), 60_000);
 		await w.keyboard.press("Control+End");
 		await w.keyboard.type(" still here");
 		await w.keyboard.press("Control+s");
 		await until("the last words in the document", async () => /still here/.test((await t.sh(read)).stdout), 60_000);
 	} },
+	"two-file": { run: fileBetweenPrograms },
 	/** The Start menu: the page with the shortcut, the installation by the browser, a start from the shortcut with no other page of the site, and the end. */
 	install: { async run(x) {
 		// The Start menu cannot start a program in a browser without windows.

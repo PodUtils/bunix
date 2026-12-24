@@ -355,3 +355,86 @@ export async function windowChoice(x: Bench, enabled: boolean): Promise<void> {
 	const viewerBytes = [...x.s.sent].filter(([p]) => /\/(viewer|pane)\.js$/.test(p)).reduce((n, [, bytes]) => n + bytes, 0);
 	x.note(`viewer responses ${viewerBytes} bytes; origin storage ${await t.p.evaluate("navigator.storage.estimate().then((s) => s.usage)")} bytes`);
 }
+
+/** A slow copy asks for the user's consent in the window that sent it. */
+export async function copiedText(w: Win, want: RegExp): Promise<void> {
+	await until("the copied text " + want, async () => {
+		if (await w.evaluate("[...document.querySelectorAll('.toast button')].some(b => b.textContent === 'Use it on this PC too')")) {
+			await w.click(".toast button:text-is('Use it on this PC too')");
+		}
+		return want.test(await w.evaluate<string, void>("navigator.clipboard.readText()"));
+	}, 60_000);
+}
+
+/** An absolute Linux path also works on keyboards with a different colon key. */
+export async function firefoxFile(f: Win, path: string, title: string): Promise<void> {
+	await f.bringToFront();
+	await f.keyboard.press("Control+l");
+	await f.keyboard.type(path);
+	await f.keyboard.press("Enter");
+	await until("Firefox shows " + title, async () => (await f.evaluate<string, void>("document.title")).includes(title));
+}
+
+/** Download in Firefox, edit the download in Writer, and print the saved file in Firefox. */
+export async function fileBetweenPrograms(x: Bench): Promise<void> {
+	const t = await begin(x), dir = "/home/user", name = "window-letter.txt";
+	const file = dir + "/Downloads/" + name, pdf = dir + "/window-proof.pdf";
+	const initial = "from firefox", addition = " and saved in writer", expected = initial + addition;
+	const page = '<title>Window download</title><a autofocus download="' + name +
+		'" href="data:text/plain,from%20firefox">Download the letter</a>';
+	await t.must(`test ! -e ${file} && test ! -e ${pdf} && cat >${dir}/download.html <<'HTML'\n${page}\nHTML`, "user");
+	await chooser(t);
+	const f = await choose(t, "Firefox ESR", 300_000);
+	await firefoxFile(f, dir + "/download.html", "Window download");
+	await f.keyboard.press("Enter");
+	await until("the Firefox download", async () => {
+		const result = await t.sh("cat " + file);
+		return result.exitCode === 0 && result.stdout === initial;
+	});
+
+	await t.must(`${RUN} libreoffice --writer --norestore ${file}`);
+	await until("Writer opens the download", async () => (await windows(t)).some(s => s.includes(name)), 300_000);
+	await chooser(t);
+	const w = await choose(t, (await names(t)).find(s => s.includes(name))!);
+	await w.setViewportSize({ width: 1200, height: 840 });
+	await ready(w);
+	await calm(t);
+	await w.keyboard.press("Escape");
+	await w.mouse.click(500, 400);
+	await w.keyboard.press("Control+End");
+	await w.keyboard.type(addition);
+	await w.keyboard.press("Control+s");
+	// Writer can ask to keep the text format on its first save.
+	const dialog = () => t.p.evaluate<string[], void>("bunix.desktop.running.programs.windows.filter(w => w.dialog).map(w => w.title)");
+	if (await until("Writer saved or asked about the format", async () => {
+		if ((await t.sh("cat " + file)).stdout.trimEnd() === expected) return "saved";
+		if ((await dialog()).some(title => /format/i.test(title))) return "format";
+		return false;
+	}) === "format") await w.keyboard.press("Enter");
+	await until("Writer saved the changed download", async () => (await t.sh("cat " + file)).stdout.trimEnd() === expected);
+
+	await f.setViewportSize({ width: 1200, height: 840 });
+	await ready(f);
+	await firefoxFile(f, file, name);
+	await f.mouse.click(300, 300);
+	await f.keyboard.press("Control+a");
+	await f.keyboard.press("Control+c");
+	await copiedText(f, /^from firefox and saved in writer\s*$/);
+	await f.keyboard.press("Control+p");
+	await calm(t);
+	await shot(f, "two-file-print");
+	await f.keyboard.press("Enter");
+	await until("the PDF file chooser", async () => (await dialog()).some(title => /save|file name/i.test(title)));
+	await f.keyboard.press("Control+a");
+	await f.keyboard.type(pdf);
+	await f.keyboard.press("Enter");
+	await until("the complete PDF", async () => (await t.sh(`test "$(head -c 5 ${pdf})" = '%PDF-' && tail -c 1024 ${pdf} | grep -aq '%%EOF'`)).exitCode === 0);
+	await firefoxFile(f, pdf, "window-proof");
+	await f.mouse.click(450, 350);
+	await f.evaluate("navigator.clipboard.writeText('waiting for the printed page')");
+	await f.keyboard.press("Control+a");
+	await f.keyboard.press("Control+c");
+	await copiedText(f, /from firefox and saved in writer/);
+	await shot(f, "two-file-pdf");
+	x.eq(await w.evaluate("program.view.ready"), true, "Writer still has its own window");
+}

@@ -109,8 +109,8 @@ export class Progress {
 	}
 
 	/** Bytes of the system files that still come while Linux works already. */
-	rest(left: number): void {
-		const words = left ? text.ready.rest(size(left)) : text.ready.all;
+	rest(left: number, noRoom: boolean): void {
+		const words = !left ? text.ready.all : noRoom ? text.ready.noRoom(size(left)) : text.ready.rest(size(left));
 		if (this.#rest.textContent !== words) this.#rest.textContent = words;
 	}
 

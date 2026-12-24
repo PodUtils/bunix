@@ -389,7 +389,8 @@ await main({
 		for (const end of ["reload", "tab", "kill"]) for (const ms of [0, 50, 200, 500, 1000, 1800]) {
 			if (end === "kill") {
 				x.b.kill("browser");
-				await x.browser();
+				await x.b.gone();
+				await x.browser({ restores: true });
 			} else if (end === "tab") {
 				await x.b.ctx.newPage();
 				await t.p.close({ runBeforeUnload: true });

@@ -111,6 +111,9 @@ export function selectionInputs(p: Package, root?: string): { selection: Selecti
 		if (!validLayers(layers, p.root.sha256)) throw new Error(`${file}: invalid layer list`);
 		const features = Object.keys(p.features).filter((id) => (p.features[id]!.parts ?? [id]).every((name) => s.features.includes(name))).sort();
 		const key = features.join("+");
+		// A part that no feature here names would lie on the disk of the user, and nobody would know of it.
+		const named = new Set(features.flatMap((id) => p.features[id]!.parts ?? [id])), unknown = s.features.filter((name: string) => !named.has(name));
+		if (unknown.length) throw new Error(`${file}: no feature of ${p.id} has ${unknown.join(", ")}`);
 		if (!key || seen.has(key) || features.some((id) => p.features[id]!.needs.some((n) => !features.includes(n)))) throw new Error(`${file}: incomplete or repeated selection ${key}`);
 		seen.add(key);
 		out.push({ selection: { features, layers, golden: null }, files });

@@ -56,9 +56,10 @@ for (const b of browsers.length ? browsers : ["chrome"]) {
 		await must("t=$(date +%s); until getent hosts example.com >/dev/null; do [ $(($(date +%s) - t)) -lt 30 ] || exit 1; sleep 0.5; done; echo names", "names");
 		await must("exec 3<>/dev/tcp/example.com/80; printf 'GET / HTTP/1.0\\r\\nHost: example.com\\r\\n\\r\\n' >&3; head -n 1 <&3 | tr -d '\\r'", /^HTTP\/1\.[01] 200/);
 		await must("apt-get update -q >/dev/null 2>&1; apt-get install -y -q hello >/dev/null 2>&1; hello -g installed", "installed");
-		await p.evaluate("bunix.session.machine.suspend()");
+		// As the button of the page does it: the machine alone can stand between the two halves of a save of the page.
+		await p.evaluate("bunix.session.sleep()");
 		say(await p.evaluate("bunix.session.machine.state") === "suspended", "it sleeps");
-		await p.evaluate("bunix.session.machine.resume()");
+		await p.evaluate("bunix.session.wake()");
 		await must("cat /home/user/live", "kept-42");
 	});
 	await visit(b, profile, "second visit", async ({ must }) => {

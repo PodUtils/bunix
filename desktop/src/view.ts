@@ -1,19 +1,18 @@
 // SPDX-License-Identifier: 0BSD
 // The guest's screen in an element of the page: it draws what changes, and
-// takes the keyboard, the pointer and the wheel. The browser draws the
+// takes the keyboard, the pointer, touch, a pen and the wheel. The browser draws the
 // pointer itself, with the guest's picture for it, so it moves at once.
 
 import { domButtonToLinux, domCodeToLinux } from "unkernel-sdk/core/input.ts";
 import { Agent } from "./agent.ts";
-import { InputLine } from "./line.ts";
+import { InputLine, type Input } from "./line.ts";
 import { words } from "./words.ts";
 import { Keyboard } from "./keys.ts";
-import { makePainter, type Painter } from "./painter.ts";
+import { makePainter, merge, type Painter } from "./painter.ts";
 import { DamageRing, refuse, VERSION, type Rect, type Screen, type ToGuest, type ToPage } from "./protocol.ts";
 import { Speaker } from "./speaker.ts";
+import { Touch } from "./touch.ts";
 
-/** One click of a wheel in pixels, as Chromium reports it on Windows. */
-const WHEEL_STEP = 100;
 /** The guest has no picture for this long: then the page shows none either. */
 const BLANK_MS = 500;
 /** Ctrl+Alt+End opens the settings of the page. */
@@ -59,13 +58,17 @@ export class DesktopView extends EventTarget {
 	#losses = 0;
 	#blank: ReturnType<typeof setTimeout> | undefined;
 	#closed = false;
-	#wheel = 0;
+
 	#keys = new Keyboard((code, down) => this.#key(code, down), domCodeToLinux);
 	/** Buttons that the user holds. */
 	#buttons = new Set<number>();
 	/** The last picture of the pointer, for another scale. */
 	#pointer: (ToPage & { t: "cursor" })["cursor"] = null;
-	#line = new InputLine((m) => this.#post(m), () => this.dispatchEvent(new CustomEvent("input-lost")), () => this.agent.sync());
+	#touch: Touch;
+	#line = new InputLine((m) => (m.t === "touch" || m.t === "pen" ? this.agent.hid(m) : this.#post(m)), () => this.dispatchEvent(new CustomEvent("input-waiting")), (client) => this.agent.sync(client), (at) => {
+		const s = this.screen;
+		this.agent.escape(at && s && { x: Math.min(s.width - 1, Math.max(0, Math.floor(at.x * s.width))), y: Math.min(s.height - 1, Math.max(0, Math.floor(at.y * s.height))) });
+	});
 	/** The screen comes from the worker that runs now. */
 	live = false;
 	#watch: ResizeObserver;
@@ -82,6 +85,7 @@ export class DesktopView extends EventTarget {
 		this.onDraw = o.onDraw;
 		this.agent = new Agent({
 			write: (data) => this.#post({ t: "agent-data", data }),
+			onInputWaiting: () => this.dispatchEvent(new CustomEvent("input-waiting")),
 			onSettings: () => this.dispatchEvent(new CustomEvent("settings")),
 			onVolume: (v) => (this.speaker.volume = v),
 			onFile: (f) => this.dispatchEvent(new CustomEvent("file", { detail: f })),
@@ -93,6 +97,7 @@ export class DesktopView extends EventTarget {
 				this.#post({ t: "agent", on: false });
 			},
 		});
+		this.#touch = new Touch(this.agent, (e) => this.#spot(e), (m, use) => (use ? this.#send(m) : this.#line.send(m)));
 		this.painter = this.#place(makePainter(o.painter ?? "auto", () => this.#lost()));
 		box.tabIndex = 0;
 		box.style.outline = "none";
@@ -125,6 +130,7 @@ export class DesktopView extends EventTarget {
 	connect(port: MessagePort): void {
 		this.#leave();
 		this.#port = port;
+		this.input = { keyboard: false, pointer: false };
 		this.live = false;
 		this.#asked = "";
 		this.agent.reset();
@@ -149,9 +155,10 @@ export class DesktopView extends EventTarget {
 	}
 
 	/** This port gets nothing more. No key stays down behind it. */
-	#leave(): void {
-		this.#keys.cancel();
-		this.#line.clear();
+	#leave(reconnect = true): void {
+		// A Ctrl that waits for an AltGr waits on, and comes to the new worker.
+		if (!reconnect) this.#keys.cancel();
+		this.#line.clear(reconnect);
 		this.#post({ t: "release" });
 		this.#post({ t: "bye" });
 		this.#port?.close();
@@ -160,8 +167,6 @@ export class DesktopView extends EventTarget {
 
 	/** The worker behind the port ends, and another one comes with connect(). What the user types now waits for it. */
 	pause(): void {
-		// Ctrl can wait for an AltGr.
-		this.#keys.flush();
 		this.#line.pause();
 		this.live = false;
 		// What the old worker still says counts no more, above all "the keyboard is open".
@@ -182,14 +187,29 @@ export class DesktopView extends EventTarget {
 			case "samples": return this.speaker.samples(m.data, m.pcm);
 			case "agent":
 				this.agent.reset();
+				if (!m.up) this.#touch.forget();
 				return void this.dispatchEvent(new CustomEvent("agent", { detail: m.up }));
-			case "agent-data": return this.agent.receive(m.data);
+			case "agent-data": {
+				const greeted = this.agent.up;
+				this.agent.receive(m.data);
+				if (!greeted && this.agent.up) {
+					// A finger that stayed on the screen in a change of the worker stays down in Linux. One of an earlier page does not.
+					for (const h of this.#touch.now()) if (!this.#line.has(h.t)) this.agent.hid(h);
+					this.#resumeInput();
+				}
+				return;
+			}
 			case "windows": return this.onWindows?.(m.readable, m.writable);
 			case "input":
 				this.input = { keyboard: m.keyboard, pointer: m.pointer };
-				if (m.keyboard) this.#line.resume();
+				this.#resumeInput();
 				return void this.dispatchEvent(new CustomEvent("input-ready", { detail: this.input }));
 		}
+	}
+
+	#resumeInput(): void {
+		// After a save, both devices must be ready. Without the agent's acknowledgements a burst of keys fills the guest queue.
+		if (this.input.keyboard && (!this.agent.known || this.agent.up)) this.#line.resume();
 	}
 
 	#setScreen(s: Screen | null): void {
@@ -284,7 +304,7 @@ export class DesktopView extends EventTarget {
 		this.#send({ t: "key", code, down });
 	}
 
-	#send(m: ToGuest): void {
+	#send(m: Input): void {
 		this.#line.send(m);
 		this.onUse?.();
 	}
@@ -308,9 +328,10 @@ export class DesktopView extends EventTarget {
 				this.onUse?.();
 			}
 			const copy = (e.ctrlKey || e.metaKey) && !e.altKey && (["c", "x"].includes(e.key.toLowerCase()) || e.code === "Insert");
-			if (!e.repeat && (copy || (e.shiftKey && e.code === "Delete"))) this.agent.userCopies();
 			// The browser sends its paste event only when the key keeps its default.
 			if (!waits && this.#keys.event(e, true) && !paste) e.preventDefault();
+			// A busy Linux can get the key much later.
+			if (!e.repeat && (copy || (e.shiftKey && e.code === "Delete"))) this.#line.then(() => this.agent.userCopies());
 			e.stopPropagation();
 		});
 		on("keyup", (e) => {
@@ -326,7 +347,9 @@ export class DesktopView extends EventTarget {
 			void this.#paste(e.clipboardData);
 		}, { signal });
 		on("blur", () => this.#letGo());
-		on("pointermove", (e) => this.#move(e));
+		on("pointermove", (e) => {
+			if (!this.#touch.event(e, true)) this.#move(e);
+		});
 		// A button that went down here can come up anywhere: without a capture, when another button was down first.
 		b.ownerDocument.defaultView?.addEventListener("mouseup", (e) => {
 			if (e.target !== b && !b.contains(e.target as Node)) this.#button(e, false);
@@ -334,26 +357,26 @@ export class DesktopView extends EventTarget {
 		on("pointerdown", (e) => {
 			b.focus({ preventScroll: true });
 			b.setPointerCapture(e.pointerId);
-			// No preventDefault(): the browser would then send no mousedown and no mouseup.
+			// For the mouse no preventDefault(): the browser would then send no mousedown and no mouseup.
+			if (this.#touch.event(e, true)) e.preventDefault();
 		});
+		on("pointerup", (e) => void this.#touch.event(e, e.pointerType === "pen"));
+		on("pointerleave", (e) => void this.#touch.event(e, false));
 		// Buttons that change while another one is down come as pointermove, but always as mousedown and mouseup.
 		on("mousedown", (e) => this.#button(e, true));
 		on("mouseup", (e) => {
 			this.#button(e, false);
 		});
 		// The browser took the pointer: no "mouseup" comes.
-		for (const t of ["pointercancel", "lostpointercapture"] as const) on(t, () => {
+		for (const t of ["pointercancel", "lostpointercapture"] as const) on(t, (e) => {
+			if (this.#touch.event(e, false)) return;
 			for (const code of this.#buttons) this.#line.send({ t: "button", code, down: false });
 			this.#buttons.clear();
 		});
 		on("contextmenu", (e) => e.preventDefault());
 		on("wheel", (e) => {
 			e.preventDefault();
-			this.#wheel -= e.deltaMode === 1 ? e.deltaY * 33 : e.deltaMode === 2 ? e.deltaY * 800 : e.deltaY;
-			const clicks = Math.trunc(this.#wheel / WHEEL_STEP);
-			if (!clicks) return;
-			this.#wheel -= clicks * WHEEL_STEP;
-			this.#send({ t: "wheel", clicks });
+			this.#touch.wheel(e);
 		});
 		on("dragover", (e) => {
 			e.preventDefault();
@@ -365,13 +388,18 @@ export class DesktopView extends EventTarget {
 		});
 	}
 
-	#move(e: MouseEvent): void {
+	/** Where on the picture this is, 0 to 1. */
+	#spot(e: MouseEvent): { x: number; y: number } | null {
 		const s = this.screen;
-		if (!s) return;
+		if (!s) return null;
 		// The canvas fills the box, and the picture keeps its form in it, at the top left.
 		const r = this.box.getBoundingClientRect(), k = Math.min(r.width / s.width, r.height / s.height);
-		if (!k) return;
-		this.#line.send({ t: "move", display: this.display, x: (e.clientX - r.left) / (s.width * k), y: (e.clientY - r.top) / (s.height * k) });
+		return k ? { x: (e.clientX - r.left) / (s.width * k), y: (e.clientY - r.top) / (s.height * k) } : null;
+	}
+
+	#move(e: MouseEvent): void {
+		const at = this.#spot(e);
+		if (at) this.#line.send({ t: "move", display: this.display, ...at });
 	}
 
 	#button(e: MouseEvent, down: boolean): void {
@@ -389,6 +417,7 @@ export class DesktopView extends EventTarget {
 	#letGo(): void {
 		this.#keys.flush();
 		this.#line.send({ t: "release" });
+		this.#touch.letGo();
 	}
 
 	/** The answer for a paste whose text did not come: the guest gets the key, or not. */
@@ -397,17 +426,30 @@ export class DesktopView extends EventTarget {
 		return go;
 	}
 
-	async #paste(d: DataTransfer | null): Promise<void> {
-		const waits = this.#line.pasteEvent(), text = d?.getData("text/plain");
-		// Without keys: "Paste" in a menu of the browser. The guest gets the keys for it.
-		const done = waits ?? ((go: boolean) => {
-			if (go && text) for (const [code, down] of [[KEY_CTRL, true], [KEY_V, true], [KEY_V, false], [KEY_CTRL, false]] as const) this.#send({ t: "key", code, down });
-		});
-		if (text) return done(this.#pasted(await this.agent.whenUp() && await this.agent.setClipboard(text)));
+	#paste(d: DataTransfer | null): void {
+		let done = this.#line.pasteEvent();
+		const text = d?.getData("text/plain");
+		if (text) {
+			const install = this.agent.prepareClipboard(text);
+			// Paste from a browser menu has no shortcut. Give it a place in the same input queue.
+			if (!done) {
+				this.#key(KEY_CTRL, true);
+				this.#line.paste(KEY_V, () => false);
+				done = this.#line.pasteEvent()!;
+				this.#key(KEY_V, false);
+				this.#key(KEY_CTRL, false);
+			}
+			return done(async (signal) => {
+				const up = await this.agent.whenUp();
+				if (signal.aborted) return false;
+				const taken = up && await install();
+				return !signal.aborted && this.#pasted(taken);
+			});
+		}
 		const files = [...d?.files ?? []];
 		for (const f of files) this.upload(f).catch(() => {});
 		// A file or a picture goes to Downloads. Nothing on the PC: what a program of the guest copied can be pasted, but not an old text of the PC.
-		done(files.length ? false : this.#pasted(!this.agent.holds));
+		done?.(files.length ? false : this.#pasted(!this.agent.holds));
 	}
 
 	/** Put a file of this PC into the guest. */
@@ -435,8 +477,10 @@ export class DesktopView extends EventTarget {
 		this.#stop.abort();
 		this.#watch.disconnect();
 		cancelAnimationFrame(this.#frame);
+		this.#touch.letGo();
+		for (const h of this.#touch.now()) this.agent.hid(h);
 		this.#post({ t: "agent", on: false });
-		this.#leave();
+		this.#leave(false);
 		this.agent.reset();
 		this.#closed = true;
 		clearTimeout(this.#blank);
@@ -444,21 +488,4 @@ export class DesktopView extends EventTarget {
 		void this.speaker.close();
 		this.box.replaceChildren();
 	}
-}
-
-/** Fewer drawing calls: parts that touch become one, when that adds little. */
-function merge(rects: Rect[]): Rect[] {
-	const out: Rect[] = [];
-	for (const r of rects) {
-		const l = out.at(-1);
-		if (l) {
-			const x = Math.min(l.x, r.x), y = Math.min(l.y, r.y), w = Math.max(l.x + l.width, r.x + r.width) - x, h = Math.max(l.y + l.height, r.y + r.height) - y;
-			if (w * h <= 1.3 * (l.width * l.height + r.width * r.height)) {
-				out[out.length - 1] = { x, y, width: w, height: h };
-				continue;
-			}
-		}
-		out.push(r);
-	}
-	return out;
 }

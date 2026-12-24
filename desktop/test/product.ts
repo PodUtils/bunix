@@ -6,94 +6,116 @@
 //
 //   node desktop/test/product.ts [NAME...]      only these checks
 //
+// The order of clicks and keys, touch, pen and wheel are in input.ts.
 // Environment: see desk.ts. SHOT: a directory for a picture after each check.
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { Desk, sleep } from "./desk.ts";
+import { agentUp, check, clickStart, copyAll, covered, d, freshEditor, main, MENU, SCRIPT, startDesktop, user } from "./checks.ts";
+import { sleep } from "./desk.ts";
 
-const SCRIPT = "/usr/lib/podos/web-desktop", AGENT = "/usr/lib/podos/web-desktop-agent";
-const only = new Set(process.argv.slice(2));
-const d = new Desk({ name: "product", memMiB: Number(process.env.MEM ?? 1024), query: process.env.QUERY, size: { width: 1280, height: 700 }, paint: "webgl2" });
+const AGENT = "/usr/lib/podos/web-desktop-agent";
 const sha = (s: string | Uint8Array) => createHash("sha256").update(s).digest("hex");
-const user = (cmd: string) => d.sh(`export XDG_RUNTIME_DIR=/run/user/1000 DISPLAY=:0; ${cmd}`, "user");
-const agentUp = () => d.until("the agent", () => d.eval("lab.view.agent.up"), 60_000);
-/** The part of the screen that has another colour than the desktop itself, 0 to 1. */
-const covered = (r: string) => d.eval<number>(`(() => { if (!lab.view.screen) return 0; const p = lab.pixels(${r}), s = lab.view.screen, w = lab.pixels({ x: s.width - 4, y: 4, width: 1, height: 1 })[0]; return p.filter((c) => c !== w).length / p.length; })()`);
-const MENU = "{ x: 10, y: lab.view.screen.height - 330, width: 100, height: 200 }";
 
-let failed = 0, passed = 0;
-async function check(name: string, fn: () => Promise<unknown>): Promise<void> {
-	if (only.size && !only.has(name)) return;
-	const t = Date.now();
-	try {
-		const note = await fn();
-		passed++;
-		console.log(`ok   ${name} (${((Date.now() - t) / 1000).toFixed(1)} s)${note ? `: ${note}` : ""}`);
-	} catch (e) {
-		failed++;
-		console.log(`FAIL ${name}: ${(e as Error).message.slice(0, 1500)}`);
-	}
-	if (process.env.SHOT) await d.shot(`${process.env.SHOT}/${name}.png`).catch(() => {});
-}
-
-async function startDesktop(): Promise<number> {
-	const r = await d.eval<{ out: string; ms: number }>(`(async () => { const t = performance.now(), out = await lab.sh("${SCRIPT} start; echo rc=$?"); return { out, ms: performance.now() - t }; })()`);
-	assert.match(r.out, /rc=0/, r.out);
-	await agentUp();
-	// As part.ts does when the desktop is ready.
-	await d.eval("(lab.view.box.focus(), 0)");
-	return Math.round(r.ms);
-}
-
-async function clickStart(): Promise<void> {
-	const h = await d.eval<number>("lab.view.screen.height");
-	await d.page.mouse.click(35, h - 16);
-	await d.until("the start menu", async () => await covered(MENU) > 0.5, 15_000);
-	await d.page.keyboard.press("Escape");
-	await d.until("the menu goes", async () => await covered(MENU) < 0.05, 15_000);
-}
-
-/** The text of the editor, through the clipboard of the page. */
-async function copyAll(want: (s: string) => boolean): Promise<string> {
-	await d.eval("navigator.clipboard.writeText('nothing yet')");
-	let got = "";
-	for (let i = 0; i < 24; i++) {
-		await d.page.keyboard.press("Control+a");
-		await d.page.keyboard.press("Control+c");
-		await sleep(400);
-		if (want(got = await d.eval<string>("navigator.clipboard.readText()"))) return got;
-	}
-	return got;
-}
-
-async function freshEditor(): Promise<void> {
-	await user("pkill l3afpad; true");
-	await d.sh(`${SCRIPT} run -- l3afpad`);
-	await d.until("the window of the editor", async () => await covered("{ x: 200, y: 100, width: 300, height: 200 }") > 0.9 || await covered("{ x: 20, y: 20, width: 300, height: 200 }") > 0.9, 90_000);
-	await d.eval("lab.calm(700, 0.3)");
-}
-
-try {
-	await d.start();
-	await d.allowClipboard();
-	await d.boot();
-	await d.sh("systemctl is-system-running --wait");
-	await d.overlay();
-	console.log(`desktop start: ${await startDesktop()} ms`);
-	await d.eval("lab.calm(1000, 0.3)");
-
+await main(async () => {
+	await check("clipboard-choice", async () => {
+		await d.eval(`navigator.clipboard.writeText("original PC text")`);
+		await d.page.mouse.click(350, 220);
+		const result = await d.eval<number>(`(() => {
+			const v = lab.view, data = new TextEncoder().encode("guest selection");
+			let offered = 0;
+			v.addEventListener("copied", e => { offered = e.detail; }, { once: true });
+			const f = new Uint8Array(9 + data.length);
+			new DataView(f.buffer).setUint32(0, 5 + data.length, true);
+			f[4] = "c".charCodeAt(0);
+			f.set(data, 9);
+			v.agent.receive(f);
+			return offered;
+		})()`);
+		assert.equal(result, "guest selection".length);
+		assert.equal(await d.eval("navigator.clipboard.readText()"), "original PC text");
+		await d.eval("(lab.view.agent.acceptCopy(), 0)");
+		await d.until("the accepted copy", () => d.eval(`navigator.clipboard.readText().then(s => s === "guest selection")`));
+	});
+	await check("release-port", async () => {
+		await d.eval(`(() => {
+			const box = document.createElement("div");
+			document.body.append(box);
+			const v = new lab.view.constructor(box, { painter: "2d" });
+			const attach = () => {
+				const c = new MessageChannel(), got = [];
+				c.port2.onmessage = ({data:m}) => {
+					got.push(m);
+					if (m.t === "hello") c.port2.postMessage({t:"hello",version:m.version,can:["input"]});
+					if (m.t === "bye") c.port2.close();
+				};
+				v.connect(c.port1);
+				return got;
+			};
+			window.ports = {box,v,attach,one:attach()};
+			box.focus();
+			return true;
+		})()`);
+		await d.until("first port joined", () => d.eval(`ports.one.some(m => m.t === "agent")`));
+		await d.page.keyboard.down("Shift");
+		await d.until("the held key reaches the first port", () => d.eval(`ports.one.some(m => m.t === "key" && m.code === 42 && m.down)`));
+		await d.eval("(ports.two = ports.attach(), 0)");
+		await d.until("first port closed", () => d.eval(`ports.one.at(-1)?.t === "bye"`));
+		await d.page.keyboard.up("Shift");
+		await d.until("second port joined", () => d.eval(`ports.two.some(m => m.t === "agent")`));
+		await d.page.keyboard.down("Control");
+		await d.eval("(ports.v.close(), 0)");
+		await d.until("second port closed", () => d.eval(`ports.two.at(-1)?.t === "bye"`));
+		await d.page.keyboard.up("Control");
+		for (const port of ["one", "two"]) assert.deepEqual(await d.eval(`ports.${port}.slice(-2).map(m => m.t)`), ["release", "bye"]);
+		await d.eval("(ports.box.remove(), delete window.ports, lab.view.box.focus(), 0)");
+	});
+	await check("ctrl-in-a-change-of-the-worker", async () => {
+		// On Windows a Ctrl waits some ms for an AltGr. A new worker can connect in this time: without its Ctrl, Ctrl+S would type an s.
+		const got = await d.eval<string[]>(`(async () => {
+			const old = Object.getOwnPropertyDescriptor(Navigator.prototype, "platform"), box = document.createElement("div"), got = [];
+			Object.defineProperty(navigator, "platform", { value: "Win32", configurable: true });
+			document.body.append(box);
+			const v = new lab.view.constructor(box, { painter: "2d" });
+			delete navigator.platform;
+			const attach = (ready) => {
+				const c = new MessageChannel();
+				c.port2.onmessage = ({ data: m }) => {
+					if (m.t === "key") got.push(m.code + (m.down ? "+" : "-"));
+					if (m.t === "hello") { c.port2.postMessage({ t: "hello", version: m.version, can: ["input"] }); if (ready) c.port2.postMessage({ t: "input", keyboard: true, pointer: true }); }
+				};
+				v.connect(c.port1);
+			};
+			const key = (type, code, key) => v.box.dispatchEvent(new KeyboardEvent(type, { code, key, ctrlKey: true, bubbles: true, cancelable: true }));
+			attach(true);
+			await new Promise((r) => setTimeout(r, 200));
+			for (const [first, name] of [["KeyS", "s"], ["AltRight", "AltGraph"]]) {
+				v.pause();
+				key("keydown", "ControlLeft", "Control");
+				attach(true);
+				key("keydown", first, name);
+				key("keyup", "ControlLeft", "Control");
+				key("keyup", first, name);
+				await new Promise((r) => setTimeout(r, 500));
+			}
+			v.close();
+			box.remove();
+			return got;
+		})()`);
+		assert.deepEqual(got, ["29+", "31+", "29-", "31-", "100+", "100-"], "Ctrl+S, and an AltGr without its Ctrl");
+	});
 	await check("units", async () => {
 		assert.equal((await d.sh(`${SCRIPT} status`)).trim(), "active");
 		assert.equal((await user("systemctl --user --failed --no-legend")).trim(), "");
 		assert.equal((await user("systemctl --user is-active web-desktop.target graphical-session.target web-desktop-x web-desktop-wm web-desktop-agent")).trim(), "active\n".repeat(5).trim());
 	});
 	await check("environment", async () => {
-		// Programs of the desktop get the settings of the unit of X. Without the last one, letters overtake clicks.
+		// Programs of the desktop get the settings of the unit of X.
 		await d.sh(`${SCRIPT} run -- sh -c 'env >/tmp/env'`);
 		const env = await d.until("the environment", async () => { const e = await d.sh("cat /tmp/env"); return e.includes("DISPLAY=") ? e : ""; }, 10_000);
-		for (const v of ["DISPLAY=:0", "XDG_SESSION_TYPE=x11", "GDK_CORE_DEVICE_EVENTS=1"]) assert.ok(env.includes(`${v}\n`), `${v} is not in ${env}`);
+		assert.ok(!env.includes("GDK_CORE_DEVICE_EVENTS"), "GTK programs use XInput 2");
+		for (const v of ["DISPLAY=:0", "XDG_SESSION_TYPE=x11"]) assert.ok(env.includes(`${v}\n`), `${v} is not in ${env}`);
 	});
 	await check("menu", clickStart);
 	await check("menu-after-restart", async () => {
@@ -101,8 +123,14 @@ try {
 		const h = await d.eval<number>("lab.view.screen.height");
 		await d.page.mouse.move(35, h - 16);
 		assert.match(await d.sh(`${SCRIPT} stop; echo rc=$?`), /rc=0/);
+		// A file with the number of another device, as after a change of the kernel: the start finds the pointer by its name.
+		const conf = "/etc/X11/web-desktop.conf.d/10-page.conf", number = async () => (await d.sh(`grep -o '/dev/input/event[0-9]*' ${conf}`)).trim().split(/\s+/);
+		const right = await number();
+		await d.sh(`sed -i 's#/dev/input/event[0-9]*#/dev/input/event0#' ${conf}`);
+		assert.notDeepEqual(await number(), right);
 		await startDesktop();
 		await d.eval("lab.calm(1000, 0.3)");
+		assert.deepEqual(await number(), right);
 		await clickStart();
 	});
 	await check("typing", async () => {
@@ -110,51 +138,6 @@ try {
 		// The driver types an H without Shift; a person cannot.
 		for (const c of "Hello, Linux 123") await d.page.keyboard.press(/[A-Z]/.test(c) ? `Shift+Key${c}` : c === " " ? "Space" : c);
 		assert.equal(await copyAll((s) => s === "Hello, Linux 123"), "Hello, Linux 123");
-	});
-	await check("order-of-input", async () => {
-		// Clicks and letters without any pause: a window gets each one, in the order and at the place of the page.
-		const program = readFileSync(`${process.env.OUT}/evshow`).toString("base64");
-		for (let i = 0; i < program.length; i += 60_000) await d.sh(`echo ${program.slice(i, i + 60_000)} | base64 -d >>/tmp/evshow`);
-		await d.sh("pkill l3afpad; true"); // The window must be at the top left.
-		await d.sh(`printf '#!/bin/sh\\nexec /tmp/evshow >/tmp/events\\n' >/tmp/show; chmod 755 /tmp/show /tmp/evshow; ${SCRIPT} run -- /tmp/show`);
-		// icesh waits for ever for this window, which says nothing about itself.
-		await d.until("the program", async () => (await d.sh("pgrep -c evshow")).startsWith("1"), 20_000);
-		await d.eval("lab.calm(1000, 0.3)");
-		const keys = { KeyA: 38, KeyB: 56, KeyC: 54, KeyD: 40 }, want: string[] = [];
-		await d.sh("chmod 666 /tmp/events; : >/tmp/events; systemd-run --quiet --unit=hog sh -c 'while :; do :; done'");
-		for (let i = 0; i < 40; i++) {
-			const y = 34 + ((i * 5) % 14) * 19, [name, code] = Object.entries(keys)[i % 4]!;
-			await d.page.mouse.click(300, y + 32);
-			for (let n = 0; n < 2; n++) await d.page.keyboard.press(name);
-			want.push(`button 1 ${y}`, `button up 1 ${y}`, `key ${code} ${y}`, `key up ${code} ${y}`, `key ${code} ${y}`, `key up ${code} ${y}`);
-		}
-		await d.until("the last event", async () => Number((await d.sh("grep -a -c . /tmp/events")).split("\n")[0]) >= want.length, 20_000).catch(() => {});
-		await d.sh("systemctl stop hog; pkill evshow; true");
-		const got = (await d.sh("cat /tmp/events")).replaceAll("\0", "").trim().split("\n").map((l) => l.replace(/^\d+ (.*) at \d+ (\d+)$/, "$1 $2"));
-		assert.deepEqual(got, want);
-		return `${want.length} events`;
-	});
-	await check("click-then-type", async () => {
-		// The speed of a fast person, while a program takes the CPU: each letter is where the click was.
-		const lines = 14, want: string[] = Array(lines).fill("");
-		await freshEditor();
-		for (let i = 0; i < lines; i++) await d.page.keyboard.press("Enter");
-		await d.eval("lab.calm(700, 0.3)");
-		await d.sh("systemd-run --quiet --unit=hog sh -c 'while :; do :; done'");
-		for (let i = 0; i < 30; i++) {
-			const at = (i * 5) % lines, c = "abcdefghij"[i % 10]!;
-			await d.page.mouse.click(400, 66 + at * 19);
-			await sleep(100);
-			for (let n = 0; n < 2; n++) {
-				await d.page.keyboard.press(c);
-				await sleep(60);
-			}
-			want[at] += c + c;
-		}
-		await d.sh("systemctl stop hog");
-		await d.eval("lab.calm(700, 0.3)");
-		const text = `${want.join("\n")}\n`, got = await copyAll((s) => s === text);
-		assert.equal(got.replaceAll("\n", "|"), text.replaceAll("\n", "|"));
 	});
 	await check("german-layout", async () => {
 		await freshEditor();
@@ -178,19 +161,19 @@ try {
 		assert.equal(await copyAll((s) => s === text), text);
 	});
 	await check("paste-long", async () => {
-		// More than one X property holds: it goes in parts, both ways.
+		// More than one X property holds: it goes in parts, both ways. A slow PC has the editor busy with it for half a minute.
 		await freshEditor();
 		const text = Array.from({ length: 14_000 }, (_, i) => `line ${i} of a long text äöü`).join("\n");
 		await d.eval(`navigator.clipboard.writeText(${JSON.stringify(text)})`);
 		const t0 = Date.now();
 		await d.page.keyboard.press("Control+v");
-		await sleep(1000);
-		await d.eval("lab.calm(1500, 0.3)");
+		// Until the editor has done nothing for two seconds. What the user copies while it is busy is a question of the page.
+		await d.until("the editor has the text", async () => /^idle/.test(await d.sh("t() { cut -d' ' -f14,15 /proc/$(pgrep -x l3afpad)/stat; }; sleep 1; a=$(t); sleep 2; [ \"$a\" = \"$(t)\" ] && echo idle || echo busy")), 180_000);
 		const pasted = Date.now() - t0;
-		const got = await copyAll((s) => s.length >= text.length);
+		const got = await copyAll((s) => s.length >= text.length, 6000);
 		assert.equal(got.length, text.length);
 		assert.equal(sha(got), sha(text));
-		return `${Buffer.byteLength(text)} bytes, the editor was busy for ${pasted - 2500} ms with the paste, copy after ${Date.now() - t0 - pasted} ms`;
+		return `${Buffer.byteLength(text)} bytes, the editor was busy for ${pasted - 3000} ms with the paste, copy after ${Date.now() - t0 - pasted} ms`;
 	});
 	await check("upload", async () => {
 		await user("rm -rf ~/Downloads; ln -sf /etc/hostname /tmp/other");
@@ -307,12 +290,4 @@ i=0; while [ ! -e /tmp/peer.quiet ] || [ ! -e /tmp/peer.junk ]; do i=$((i+1)); [
 		assert.equal((await d.sh("pgrep -a 'Xorg|icewm|l3afpad|web-desktop-age'")).replace(/\s*\[exit 1\]\s*/, ""), "", "programs stay after the stop");
 		assert.equal((await d.sh(`${SCRIPT} status`)).trim().split("\n")[0], "inactive");
 	});
-	console.log(`${passed} passed, ${failed} failed`);
-	process.exitCode = failed ? 1 : 0;
-} catch (e) {
-	console.log("FAIL:", e);
-	await d.shot(`${process.env.WORK}/product-fail.png`).catch(() => {});
-	process.exitCode = 1;
-} finally {
-	await d.close();
-}
+});

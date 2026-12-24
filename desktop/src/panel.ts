@@ -67,6 +67,7 @@ export class Panel {
 	#problem: HTMLElement | null = null;
 	#dialog = make("dialog", {});
 	#keyboard = make("select", {});
+	#small = make("p", { textContent: words.small, hidden: true });
 	#guess: Layout | null = null;
 	#kept = kept();
 
@@ -87,7 +88,10 @@ export class Panel {
 		view.speaker.onChange = (s) => {
 			if (s === "waiting") this.note(words.sound);
 		};
-		view.addEventListener("settings", () => this.#dialog.open || this.#dialog.showModal());
+		view.addEventListener("settings", () => {
+			this.#small.hidden = !view.agent.can.has("small");
+			if (!this.#dialog.open) this.#dialog.showModal();
+		});
 		this.#dialog.addEventListener("close", () => view.box.focus());
 		view.addEventListener("file", (e) => {
 			const f = (e as CustomEvent<Offered>).detail;
@@ -100,7 +104,7 @@ export class Panel {
 		});
 		view.addEventListener("file-refused", (e) => this.note(words.tooLarge((e as CustomEvent<string>).detail)));
 		view.addEventListener("not-copied", (e) => this.note((e as CustomEvent<string>).detail === "long" ? words.copyLong : words.copyOther));
-		view.addEventListener("input-lost", () => this.note(words.inputLost));
+		view.addEventListener("input-waiting", () => this.note(words.inputWaiting));
 		view.addEventListener("not-pasted", () => this.note(words.notPasted));
 		view.addEventListener("copied", (e) => {
 			this.#copied?.remove();
@@ -109,8 +113,9 @@ export class Panel {
 			this.#copiedTimer = setTimeout(() => card.remove(), 15_000);
 		});
 		view.addEventListener("upload", (e) => {
-			const { name, state } = (e as CustomEvent<{ name: string; state: "start" | "done" | "failed" }>).detail;
-			this.note(state === "start" ? words.upload(name) : state === "done" ? words.uploaded(name) : words.notUploaded(name));
+			const upload = (e as CustomEvent<{ name: string; state: "start" | "failed" } | { state: "done"; path: string }>).detail;
+			if (upload.state === "done") this.note(words.uploaded(upload.path.slice(upload.path.lastIndexOf("/") + 1)));
+			else this.note(upload.state === "start" ? words.upload(upload.name) : words.notUploaded(upload.name));
 		});
 	}
 
@@ -212,6 +217,7 @@ export class Panel {
 			make("label", {}, words.keyboard, this.#keyboard),
 			make("label", {}, words.size, size),
 			make("label", { className: "row" }, mute, words.mute),
+			this.#small,
 			make("p", { textContent: words.settingsKeys }),
 			make("button", { textContent: words.full, onclick: () => {
 				done();

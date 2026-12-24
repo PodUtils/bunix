@@ -16,6 +16,7 @@ import { DesktopSlot } from "./desktop.ts";
 import { pageHost } from "./host.ts";
 import { Home } from "./home.ts";
 import { dropImports } from "./import-files.ts";
+import { askWithout, dropQuestion, showWithout } from "./incomplete.ts";
 import { afterInstall, keepFiles } from "./keep.ts";
 import { saveAtTheEnd } from "./leaving.ts";
 import { Look } from "./look.ts";
@@ -37,7 +38,7 @@ import { Screen } from "./terminal.ts";
 import { cover, dropNotice, el, notice, onView, show, showProblems, Steps } from "./ui.ts";
 import { typedOf } from "./typed-page.ts";
 import { shellKept, updatePage, watchInstall } from "./update.ts";
-import { say, words } from "./words.ts";
+import { say, size, words } from "./words.ts";
 
 /** A test sets it before the page loads. */
 interface TestHooks {
@@ -190,6 +191,7 @@ export class App {
 
 	/** Another tab asked for the machine. If it cannot be saved, it stays here, and this rejects. */
 	readonly leave = async (lose: boolean) => {
+		dropQuestion();
 		cover(words.saving);
 		this.programs.end();
 		// What setup has done is on the disk, so its hand-over loses nothing.
@@ -207,6 +209,7 @@ export class App {
 
 	/** Another tab took the machine, because this one did not answer. */
 	readonly lost = () => {
+		dropQuestion();
 		this.programs.end();
 		if (this.setup.busy) this.setup.lost();
 		void this.session?.end();
@@ -301,7 +304,7 @@ export class App {
 		if (this.setup.busy) this.screen?.clear();
 		const s = this.session = new Session({
 			host: pageHost(), machines: this.machines, content: this.content, record, release, newest: this.newest, fresh, config: this.config,
-			page: this.page, base: this.base, relay: this.relay, open: (x) => Machine.open(x), pageState: () => this.screen?.save() ?? "", machine: this.hooks.machine, extra: this.hooks.extra, ...o,
+			page: this.page, base: this.base, relay: this.relay, open: (x) => Machine.open(x), pageState: () => this.screen?.save() ?? "", machine: this.hooks.machine, extra: this.hooks.extra, without: askWithout, ...o,
 		});
 		this.#listen(s);
 		this.look.machine(record);
@@ -368,6 +371,10 @@ export class App {
 		on<{ done: number; all: number }>("progress", (p) => {
 			this.steps.progress(p.done, p.all);
 			this.#heard = performance.now();
+		});
+		on<{ digest: string; done: number; all: number }>("layer", (l) => {
+			this.#heard = performance.now();
+			this.steps.more(text.incomplete.fetching(s.release.parts[l.digest]?.of ?? s.system.layered ?? [], size(l.done), size(l.all)));
 		});
 		on<Uint8Array>("output", (d) => (this.#terminal().write(d), this.typed.output(d)));
 		on<string>("log", (l) => this.note(l));
@@ -441,9 +448,9 @@ export class App {
 		this.menu.watch(s);
 		const { visits: v } = s.record;
 		this.note(`${v.resumed} of ${v.resumed + v.started} visits before went on from the saved memory`);
-		// The programs whose files are not whole. Or the saved machine did not match: say why its programs are gone.
-		if (s.without.length) notice("without", text.trouble.without(s.without), [{ text: words.tryAgain, run: () => void s.restart() }]);
-		else if (s.how === "booted" && s.why && !["snapshot-none", "snapshot-unwanted", "snapshot-other-disk"].includes(s.why.code)) notice("cold", ["snapshot-other-kernel", "snapshot-other-abi"].includes(s.why.code) ? words.newVersion : words.cold);
+		showWithout(s.without, () => void s.restart());
+		// The saved machine did not match: say why its programs are gone.
+		if (!s.without.length && s.how === "booted" && s.why && !["snapshot-none", "snapshot-unwanted", "snapshot-other-disk"].includes(s.why.code)) notice("cold", ["snapshot-other-kernel", "snapshot-other-abi"].includes(s.why.code) ? words.newVersion : words.cold);
 	}
 
 	#state(s: Session, x: string): void {

@@ -3,13 +3,15 @@
 # The tests of the parts that need no kernel and no image. CI runs them on
 # each push. scripts/setup.sh fetches their inputs.
 #
-#   scripts/test.sh [types|unit|sim|browser|all]...   (default: types unit sim)
+#   scripts/test.sh [types|unit|sim|browser|relief|all]...   (default: types unit sim)
 #
 #   types    the patched SDK, its codec, and the types of each part
 #   unit     the unit tests of each part, and the syntax of aot/
 #   sim      the simulator of the disk: SIM_CASES cases (default 300) from the
 #            fixed seed SIM_FIRST (default 1)
 #   browser  the disk, and the limits of the look, in a real Chromium (CHROME)
+#
+#   relief   a real installation with the built site in OUT and the browser test environment
 #
 # Exit codes: 0 all passed, 1 a test failed, 64 usage.
 set -u
@@ -48,6 +50,8 @@ PY
 
 run_sim() { node disk/test/sim.ts --cases "${SIM_CASES:-300}" --first "${SIM_FIRST:-1}" || bad "disk/test/sim.ts"; }
 
+run_relief() { node app/test/relief.ts || bad "app/test/relief.ts"; }
+
 run_browser() {
 	[ -x "${CHROME:-}" ] || { bad "no Chromium: run scripts/setup.sh chromium, or set CHROME"; return; }
 	node disk/test/browser/checks.ts || bad "disk/test/browser/checks.ts"
@@ -57,7 +61,7 @@ run_browser() {
 [ "$#" -gt 0 ] || set -- types unit sim
 for t in "$@"; do
 	case "$t" in
-	types | unit | sim | browser) ;;
+	types | unit | sim | browser | relief) ;;
 	all) run_types; run_unit; run_sim; run_browser; continue ;;
 	*) sed -n '3,16s/^# \{0,1\}//p' "$0" >&2; exit 64 ;;
 	esac

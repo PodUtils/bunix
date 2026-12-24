@@ -6,8 +6,11 @@
 #   scripts/publish-site.sh [RUN]       RUN: a green run of site.yml on main.
 #                                       Default: the newest one
 #   scripts/publish-site.sh --back RUN  go back to an earlier public version, at
-#                                       any time: from the store, with no
-#                                       comparison (steps 4 and 5)
+#                                       any time, with no comparison: the host
+#                                       gives its Worker and its files again in
+#                                       some seconds (deploy/back.mjs), and then
+#                                       steps 4 and 5 bring it from the store,
+#                                       with the content of the newer releases
 #
 # 1. The workflow compare.yml: later visits must go on from the saved memory
 #    and be as quick as on the site that is up, and 20 new machines must run
@@ -24,7 +27,9 @@
 #    the content of all earlier releases. The new content goes up alone, and
 #    each part of it must arrive at several places, from both sources. Only
 #    then the page of the new version goes up.
-# 5. The workflow live.yml: the public site in Chrome and Edge on Windows.
+# 5. The workflow live.yml: the public site in Chrome and Edge on Windows. Then
+#    site-RUN.json goes into the store: the commit, the Worker, and the version
+#    of the host. The way back reads it.
 #
 # On a day when GitHub has no free machine, steps 1 to 4 do without it:
 #   BUNIX_OWN=gate.json    the record of tools/own-gate, for the very same bytes
@@ -35,6 +40,8 @@
 # Without BUNIX_SITE, RUN is the run whose job "site" built it. The store, and the look from
 # GitHub's places, wait 5 minutes for a machine; then this PC fills the store,
 # and the hosts of BUNIX_CHECK_VIA are the other places.
+# BUNIX_TEST=https://bunix-test….workers.dev/ practises the way back at a test
+# address: --back only, and the records are in .work/test and not in the store.
 # Exit codes: 0 the public site passed, 1 a step failed, 64 usage.
 set -eu
 
@@ -42,10 +49,12 @@ cd "$(dirname "$0")/.."
 repo=PodUtils/bunix
 back=0
 [ "${1:-}" != --back ] || { back=1; shift; }
-case "$back$#" in 00 | 01 | 11) ;; *) sed -n '3,38s/^# \{0,1\}//p' "$0" >&2; exit 64 ;; esac
+case "$back$#" in 00 | 01 | 11) ;; *) sed -n '3,45s/^# \{0,1\}//p' "$0" >&2; exit 64 ;; esac
 run=${1:-$(gh run list -R $repo -w site.yml -b main -s success -L 1 --json databaseId --jq '.[0].databaseId')}
 [ -n "$run" ] || { echo "publish-site: site.yml has no green run on main" >&2; exit 1; }
-own=${BUNIX_OWN:-}
+own=${BUNIX_OWN:-} test=${BUNIX_TEST:-}
+[ -z "$test" ] || [ "$back" = 1 ] || { echo "publish-site: BUNIX_TEST is for --back only" >&2; exit 64; }
+site=${test:-https://bunix.ajam.dev/} worker=
 [ -z "$own" ] || [ -n "${BUNIX_EDGE:-}" ] || { echo "publish-site: BUNIX_OWN needs BUNIX_EDGE: the scoreboard in Edge" >&2; exit 64; }
 built=${BUNIX_SITE:-}
 if [ -n "$built" ]; then
@@ -53,7 +62,11 @@ if [ -n "$built" ]; then
 	git fetch -q origin main
 	commit=$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).commit' "$built/build.json")
 	git merge-base --is-ancestor "$commit" origin/main || { echo "publish-site: the commit of this site is not in main" >&2; exit 1; }
-else commit=$(sh scripts/check-run.sh ${own:+--built} "$run"); fi
+elif [ "$back" = 1 ] && record=$(if [ -s ".work/test/site-$run.json" ] && [ -n "$test" ]; then cat ".work/test/site-$run.json"; else curl -qfsSL "https://github.com/$repo/releases/download/content/site-$run.json"; fi); then
+	# It was public, so all checks were good then. A site of our own machine has no run at GitHub.
+	commit=$(printf %s "$record" | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).commit')
+	worker=$(printf %s "$record" | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).worker.commit')
+else record='' commit=$(sh scripts/check-run.sh ${own:+--built} "$run"); fi
 # The Worker and its settings come from this checkout: it must be main, with no change.
 git fetch -q origin main
 [ -z "$(git status --porcelain)" ] && [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || { echo "publish-site: this checkout is not a clean main" >&2; exit 1; }
@@ -128,7 +141,8 @@ if [ "$back" = 0 ]; then
 	tar -xOf - "./c/$release/release.json" <"$dir/site.tar" >"$dir/release.json"
 	node scripts/origin.mjs check "$dir/release.json" ${built:+--built "$built/build.json"} || { echo "publish-site: a binary has no proven origin. Nothing is published" >&2; exit 1; }
 else
-	set -- --run "$run" --commit "$commit"
+	# The Worker of that time, because the page of that time was tested with it.
+	set -- --run "$run" --commit "$commit" --worker "${worker:-$commit}"
 	release=$(curl -qfsSL "https://github.com/$repo/releases/download/content/site-$run.tar" | tar -xOf - ./site.json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).release')
 fi
 npm ci --prefix deploy --ignore-scripts --no-audit --no-fund >/dev/null
@@ -137,9 +151,9 @@ npm ci --prefix deploy --ignore-scripts --no-audit --no-fund >/dev/null
 # BUNIX_CHECK_VIA (one command on a line that runs node on its input, for
 # example: ssh HOST node -).
 places() {
-	node scripts/check-live.mjs "$@" || return 1
+	node scripts/check-live.mjs "$site" "$@" || return 1
 	[ -z "${BUNIX_CHECK_VIA:-}" ] || printf '%s\n' "$BUNIX_CHECK_VIA" | while IFS= read -r via; do
-		$via "$@" <scripts/check-live.mjs || exit 1
+		$via "$site" "$@" <scripts/check-live.mjs || exit 1
 	done
 }
 
@@ -151,6 +165,13 @@ if [ -n "${BUNIX_GO:-}" ]; then
 	case "$(cat "$BUNIX_GO")" in no*) echo "publish-site: the answer is no. Nothing is published" >&2; exit 1 ;; esac
 fi
 
+if [ "$back" = 1 ]; then
+	[ -z "$test" ] || set -- "$@" --test "$test"
+	printf '%s\n' "${record:-{\}}" >"$dir/record.json"
+	node deploy/back.mjs "$dir/record.json" --since "$dir/since.json" ${test:+--test "$test"} || echo "publish-site: the host cannot give that version again. It comes from the store, and that takes some minutes"
+	set -- "$@" --since "$dir/since.json"
+fi
+
 # First the content alone. Nothing names it, so a part that a place of the
 # host does not give harms no user.
 node deploy/deploy.mjs "$@" --stage
@@ -159,7 +180,8 @@ if ! places --release "$release" --full all || ! places --release "$release" --f
 	echo "publish-site: a part of the new version does not arrive. The page of the old version stays up" >&2
 	exit 1
 fi
-if id=$(machine watch.yml -f "release=$release"); then
+if [ -n "$test" ]; then id=
+elif id=$(machine watch.yml -f "release=$release"); then
 	echo "publish-site: the new content from GitHub's places https://github.com/$repo/actions/runs/$id"
 else
 	echo "publish-site: GitHub has no machine for the look from its places: only this PC and our hosts looked"
@@ -168,11 +190,12 @@ fi
 [ -z "$id" ] || run_wait "$id" || { echo "publish-site: a part does not arrive at GitHub's places. The page of the old version stays up" >&2; exit 1; }
 
 # Then the page.
-node deploy/deploy.mjs "$@"
+node deploy/deploy.mjs "$@" --record "$dir/site-$run.json"
 sleep 20
 places --rounds 2 || { echo "publish-site: THE PUBLIC SITE DOES NOT GIVE ALL FILES" >&2; exit 1; }
 
-live=$(start live.yml)
+live=$(start live.yml ${test:+-f "url=$test"})
 echo "publish-site: live test https://github.com/$repo/actions/runs/$live"
 run_wait "$live" || { echo "publish-site: THE PUBLIC SITE FAILED its test. Go back to the last good run: scripts/publish-site.sh --back RUN" >&2; exit 1; }
-echo "publish-site: https://bunix.ajam.dev passed in Chrome and Edge on Windows"
+if [ -n "$test" ]; then mkdir -p .work/test && cp "$dir/site-$run.json" .work/test/; else gh release upload content "$dir/site-$run.json" -R $repo --clobber; fi
+echo "publish-site: $site passed in Chrome and Edge on Windows"

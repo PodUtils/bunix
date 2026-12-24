@@ -9,12 +9,20 @@
 //   node score.mjs add score.json --file SCORE.md   add the line; exit 3 when a
 //                                                 number is more than 10% worse
 //                                                 than the version before
+//   node score.mjs best score.json --file SCORE.md  how far each number is behind
+//                                                 the best public version; exit
+//                                                 3 when it is more than 10%
 //   node score.mjs --url NEW --against OLD --memory 5
 //                                                 only the memory after a first
 //                                                 visit, for 5 minutes
 //   node score.mjs --url NEW --against OLD --jobs 10
 //                                                 only the small jobs, in 10
 //                                                 later visits of each, in turns
+//   node score.mjs --url NEW --against OLD --starts 12
+//                                                 only the starts: 12 later visits
+//                                                 and 12 after a close 1 s after a
+//                                                 write, from memory and from the
+//                                                 disk apart
 //
 // BENCH_MACHINE is a name for the machine. It stands in the line, and a line is
 // compared only with one of the same machine.
@@ -207,6 +215,28 @@ async function jobs(env, urls, visits) {
 	return slower.length ? 3 : 0;
 }
 
+/** Only the starts, in turns. A start from the saved memory and one from the disk are two numbers, not one with a lucky middle. */
+async function starts(env, urls, visits) {
+	const at = (name) => join(env.runDir, `starts-${name.replaceAll(" ", "-")}`), all = {};
+	const went = async (page) => (await command(page, "echo V${KEEP}V; KEEP=memory")).output.includes("VmemoryV");
+	for (const [url, , name] of urls) {
+		await remove(at(name));
+		await visit({ env, dataDir: at(name), url, line: {}, first: true, work: async ({ page }) => { await went(page); await allHere(page); await sleep(10_000); return {}; } });
+	}
+	const one = async (url, name, title, after) => {
+		await dropCache(at(name));
+		const v = await visit({ env, dataDir: at(name), url, line: {}, first: false, work: async ({ page }) => { const on = await went(page); await after(page); return { on }; } });
+		((all[`${title}, from ${v.on ? "memory" : "the disk"}`] ??= {})[name] ??= []).push(v.marks.answer / 1000);
+	};
+	for (let i = 0; i < visits; i++) for (const [url, , name] of i % 2 ? urls : urls.toReversed()) {
+		await one(url, name, "later", async (page) => { await sleep(5000); await command(page, `echo ${i} >~/note; sync`); await sleep(1000); });
+		await one(url, name, "again", () => sleep(10_000));
+	}
+	for (const [title, of] of Object.entries(all)) for (const [name, t] of Object.entries(of)) console.log(`starts: ${title}: ${name}: ${t.length} times, median ${median(t).toFixed(3)} s, 25% ${quantile(t, 0.25).toFixed(3)}, 75% ${quantile(t, 0.75).toFixed(3)}`);
+	for (const [, , name] of urls) await remove(at(name));
+	return 0;
+}
+
 /** One line, and what is worse than in the last line of the same system. */
 export function line(score, before) {
 	const worse = [];
@@ -223,7 +253,7 @@ export function line(score, before) {
 		if (change > 0.1 && v - old > least) worse.push(`${title}: ${show(old)} to ${show(v)}`);
 		return `${show(v)} (${change < 0 ? "" : "+"}${(change * 100).toFixed(0)}%)`;
 	});
-	return { worse, text: `| ${score.date} | ${score.build} | ${score.system} | ${score.rounds} | ${cells.join(" | ")} | ${worse.length ? `**WORSE:** ${worse.join("; ")}` : before ? "ok" : "first line"} | <!-- score ${JSON.stringify({ system: score.system, build: score.build, values: score.values })} -->` };
+	return { worse, text: `| ${score.date} | ${score.build} | ${score.system} | ${score.rounds} | ${cells.join(" | ")} | ${worse.length ? `**WORSE:** ${worse.join("; ")}` : before ? "ok" : "first line"} | <!-- score ${JSON.stringify({ system: score.system, build: score.build, values: score.values, ...(before && { against: { build: before.build, values: before.values } }) })} -->` };
 }
 
 export function add(score, file) {
@@ -236,15 +266,47 @@ export function add(score, file) {
 	return worse;
 }
 
+/** The same kind of browser and system. GitHub's machines and ours are one: only changes that one machine measured are compared. */
+const kind = (system) => system.split(", GitHub ")[0];
+
+/**
+ * Small losses add up: each version may lose 10% against the one before. So
+ * this multiplies the changes of all public versions, and says how far the
+ * new one is behind the best. A line of the file "* BUILD COLUMN: reason"
+ * gives a written reason: for that column the count begins at that build.
+ */
+export function best(score, text) {
+	const change = (s, id) => s.values[id] / s.against.values[id], index = new Map(), behind = [];
+	const lines = text.split("\n").map((l) => DATA.exec(l)?.[1]).filter(Boolean).map((j) => JSON.parse(j)).filter((s) => kind(s.system) === kind(score.system) && s.build !== score.build);
+	const from = Object.fromEntries([...text.matchAll(/^\* (\w{12}) (\w+): \S.*$/gm)].map(([, build, id]) => [id, build]));
+	for (const s of [...lines, score]) {
+		const old = s.against && index.get(s.against.build);
+		if (index.size && !old) throw new Error(`the scoreboard has no line for ${s.against?.build ?? "the version before"}, which ${s.build} was measured against (${s.system})`);
+		index.set(s.build, Object.fromEntries(COLUMNS.filter((c) => c.better === "less").map(({ id }) => [id, old ? old[id] * change(s, id) : 1])));
+	}
+	const builds = [...index.keys()];
+	for (const { id, title } of COLUMNS.filter((c) => c.better === "less")) {
+		const since = builds.slice(from[id] ? Math.max(0, builds.indexOf(from[id])) : 0), top = since.reduce((a, b) => (index.get(b)[id] < index.get(a)[id] ? b : a)), now = index.get(score.build)[id], by = now / index.get(top)[id] - 1;
+		if (by > 0.1) behind.push(`${title} (${id}): ${(by * 100).toFixed(0)}% behind ${top}`);
+	}
+	return behind;
+}
+
 async function main() {
 	const { values: o, positionals } = parseArgs({ allowPositionals: true, options: {
-		url: { type: "string", default: "https://bunix.ajam.dev/" }, against: { type: "string" }, rounds: { type: "string", default: "3" }, profile: { type: "string", default: "L4" }, chrome: { type: "string" }, lock: { type: "string" }, file: { type: "string" }, memory: { type: "string" }, jobs: { type: "string" },
+		url: { type: "string", default: "https://bunix.ajam.dev/" }, against: { type: "string" }, rounds: { type: "string", default: "3" }, profile: { type: "string", default: "L4" }, chrome: { type: "string" }, lock: { type: "string" }, file: { type: "string" }, memory: { type: "string" }, jobs: { type: "string" }, starts: { type: "string" },
 	} });
 	if (positionals[0] === "add") {
 		if (!positionals[1] || !o.file) throw new Error("usage: node score.mjs add score.json --file SCORE.md");
 		const worse = add(JSON.parse(readFileSync(positionals[1], "utf8")), o.file);
 		console.log(worse.length ? `WORSE:\n${worse.map((w) => `  ${w}`).join("\n")}` : "nothing is more than 10% worse");
 		return worse.length ? 3 : 0;
+	}
+	if (positionals[0] === "best") {
+		if (!positionals[1] || !o.file) throw new Error("usage: node score.mjs best score.json --file SCORE.md");
+		const behind = best(JSON.parse(readFileSync(positionals[1], "utf8")), readFileSync(o.file, "utf8"));
+		console.log(behind.length ? `BEHIND THE BEST:\n${behind.map((b) => `  ${b}`).join("\n")}\nMeasure against that version in turns, or write the reason into ${o.file}: * BUILD COLUMN: reason` : "nothing is more than 10% behind the best public version");
+		return behind.length ? 3 : 0;
 	}
 	const work = process.env.BENCH_WORK;
 	if (!work) throw new Error("set BENCH_WORK");
@@ -260,8 +322,8 @@ async function main() {
 	const buildOf = async (url) => (await (await fetch(new URL("site.json", url))).json()).build;
 	const build = await buildOf(o.url), other = o.against && await buildOf(o.against);
 	try {
-		if (o.jobs) {
-			return await jobs({ chrome, profile, out, runDir: join(work, "run") }, [[o.url, null, "this"], [o.against, null, "the other"]], Number(o.jobs));
+		if (o.jobs || o.starts) {
+			return await (o.jobs ? jobs : starts)({ chrome, profile, out, runDir: join(work, "run") }, [[o.url, null, "this"], [o.against, null, "the other"]], Number(o.jobs ?? o.starts));
 		}
 		for (let i = 0; i < Number(o.rounds); i++) {
 			// In turns, and the first one changes: a machine that gets slower harms both.

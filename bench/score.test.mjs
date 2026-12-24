@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { add, verdict } from "./score.mjs";
+import { add, best, verdict } from "./score.mjs";
 
 export async function scoreTests(test, out) {
 	await test("the scoreboard names what got worse, for each system apart, and a lost file always", () => {
@@ -22,6 +22,23 @@ export async function scoreTests(test, out) {
 		add(score("a", {}), file);
 		assert.deepEqual(add(score("b", { loop: 5 }), file).map((w) => w.split(":")[0]), ["shell loop, s"]);
 		assert.deepEqual(add(score("c", { loop: 5 }, { build: "a", system: "Edge, Windows", values: { ...values, loop: 4.9 } }), file), []);
+	});
+	await test("small losses add up: a version is compared with the best one too, whatever machine measured it", () => {
+		const file = join(out, "SCORE-best.md"), values = { first: 20, firstMb: 40, later: 1, again: 4, wentOn: "3/3", restMib: 300, keyMs: 30, loop: 3, python: 0.7, write: 0.07, kept: "6/6", failed: 0 }, [a, b, c, d] = ["a", "b", "c", "d"].map((x) => x.repeat(12));
+		// The second machine is half as fast: only the change on one machine counts.
+		const score = (build, later, against, before, system = "Edge, Windows") => ({ date: "2026-01-01 00:00", build, system, rounds: 3, values: { ...values, later }, ...(against && { against: { build: against, values: { ...values, later: before } } }) });
+		const read = () => readFileSync(file, "utf8");
+		add(score(a, 1), file);
+		add(score(b, 2.16, a, 2, "Edge, Windows, GitHub windows-2025"), file);
+		assert.deepEqual(best(score(c, 1.01, b, 1), read()), []);
+		assert.deepEqual(best(score(c, 1.08, b, 1), read()), [`later visit: page to answer, s (later): 17% behind ${a}`]);
+		// The line of the version itself can be there already.
+		add(score(c, 1.08, b, 1), file);
+		assert.equal(best(score(c, 1.08, b, 1), read()).length, 1);
+		const reason = `${read()}\n* ${b} later: the page waits for the login now\n`;
+		assert.deepEqual(best(score(c, 1.08, b, 1), reason), []);
+		assert.deepEqual(best(score(d, 1.05, c, 1), reason), [`later visit: page to answer, s (later): 13% behind ${b}`]);
+		assert.throws(() => best(score(d, 1, "e".repeat(12), 1), read()), /no line for eeeeeeeeeeee/);
 	});
 	await test("an accepted number has a limit and counts only against the build that it names", () => {
 		const slow = "first visit: click to answer, s: 18.8 to 82.3", lost = "files kept: 5/6", may = { against: "old", numbers: { first: { atMost: 90, why: "setup" }, kept: { atMost: 9, why: "no" } } };

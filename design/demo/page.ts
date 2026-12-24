@@ -5,6 +5,8 @@
 import { cpSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+// @ts-expect-error: a script without types
+import { labelled } from "../../scripts/label-testing.mjs";
 import { scenePage } from "../scene/build.ts";
 
 const HOME = `	<section id="home" aria-label="Your computers"><h1>Your computers</h1>
@@ -28,6 +30,6 @@ for (const [from, to] of [
 }
 if (page.includes("%BASE%")) throw new Error(`the page needs a file that the demo does not have: ${/%BASE%[^"]*/.exec(page)![0]}`);
 const out = process.argv[2]!;
-const scene = scenePage(page, ["debian-desktop", "debian-terminal", "alpine-terminal", "arch-terminal", "ubuntu-terminal"], "debian-desktop");
+const scene = scenePage(labelled(page), ["debian-desktop", "debian-terminal", "alpine-terminal", "arch-terminal", "ubuntu-terminal"], "debian-desktop");
 for (const f of scene.files) cpSync(f.path, join(out, f.name));
 writeFileSync(join(out, "index.html"), scene.page.replaceAll("%BASE%", ""));

@@ -148,7 +148,8 @@ export class Content {
 
 	/** The kept copy of a file. */
 	async kept(d: Digest, file: string): Promise<Response | undefined> {
-		return (await this.#caches.open(CACHE).catch(() => null))?.match(this.#key(d, file));
+		const key = this.#key(d, file);
+		return this.#caches.open(CACHE).then((c) => c.match(key)).catch(() => undefined);
 	}
 
 	/** A file at the top of the site. Mirrors do not have it: only the site says what it publishes. */

@@ -74,6 +74,18 @@ export class Screen {
 		return { cols: this.term.cols, rows: this.term.rows };
 	}
 
+	/** What the terminal sends for a pasted text: a shell that can tell it from keys does not run it at once. */
+	pasted(text: string): string {
+		const lines = text.replace(/\r?\n/g, "\r");
+		return this.term.modes.bracketedPasteMode ? `\x1b[200~${lines}\x1b[201~` : lines;
+	}
+
+	/** The line with the cursor. */
+	get line(): string {
+		const b = this.term.buffer.active;
+		return b.getLine(b.baseY + b.cursorY)?.translateToString(true) ?? "";
+	}
+
 	write(data: Uint8Array | string): void {
 		this.term.write(data);
 	}

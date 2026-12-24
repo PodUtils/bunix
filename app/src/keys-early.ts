@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: 0BSD
+// The first script of the page. A person types as soon as the page is there,
+// and long before Linux goes on or the terminal has the focus. So the keys
+// and the pasted text that would go to nobody are kept here, in their order,
+// until typed.ts gives them to the shell. It is a script of its own, because
+// the page itself is large and comes later.
+
+import { bytesOf } from "./key-bytes.ts";
+
+export type Taken = { keys: string } | { paste: string };
+export interface EarlyKeys {
+	list: Taken[];
+	/** Something came. */
+	onTake: (() => void) | null;
+}
+
+const early: EarlyKeys = { list: [], onTake: null };
+(globalThis as { bunixKeys?: EarlyKeys }).bunixKeys = early;
+
+/** Nothing on the page has the focus, and the page shows or starts a Linux. */
+function nobody(): boolean {
+	const a = document.activeElement, view = document.body?.dataset.view;
+	return (!a || a === document.body || a === document.documentElement) && !document.querySelector("dialog[open]") && (!view || ["wait", "steps", "machine"].includes(view));
+}
+
+function take(e: Event, t: Taken): void {
+	e.preventDefault();
+	e.stopImmediatePropagation();
+	early.list.push(t);
+	early.onTake?.();
+}
+
+addEventListener("keydown", (e) => {
+	const keys = e.isComposing || !nobody() ? null : bytesOf(e);
+	if (keys !== null) take(e, { keys });
+}, true);
+addEventListener("paste", (e) => {
+	const paste = nobody() ? e.clipboardData?.getData("text/plain") : "";
+	if (paste) take(e, { paste });
+}, true);

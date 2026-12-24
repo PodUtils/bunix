@@ -233,3 +233,34 @@ disks and a cold boot. This protects confirmed writes. It also means
 that a guest that writes during the resume hook can still lose its open
 programs on a second interruption. The page has no explicit way to open
 the older maps as a separate machine yet.
+
+## Eight hours of browser use
+
+Use a built site, Chromium on Linux and a fresh profile for each part.
+Set OUT, TEST_WORK, CHROME and NODE_PATH_DIR as for app/test/again.ts.
+Run these four commands in separate main test slots.
+
+    node mem/test/robot.ts steady
+    node mem/test/robot.ts tab
+    node mem/test/robot.ts kill
+    node mem/test/robot.ts mixed
+
+Each part runs for at least two hours after login. The steady part keeps
+the same tab. The tab part closes it after a reply. The kill part ends
+the browser eight seconds after a reply. The mixed part alternates the
+two interruptions. The profile stays on disk for the whole part.
+A second argument sets the duration in seconds for short checks.
+
+The user types an edit in the guest. Python compiles a page builder and
+runs the bytecode. A second Chromium tab follows a link to the result
+on a local preview server. The user appends another line before leaving.
+Check all lines against a copy outside the browser. Also check the source,
+the built page, a file in shared memory, terminal text and a live shell
+variable. Each return must resume. A cold boot fails the check.
+
+At the first parked check after one hour and at the end, sum RssAnon
+for the browser and its children. Use the median of five sums taken
+250 ms apart. In the mixed part use the return after a kill for both
+samples. Require the last median to be at most 1.1 times the first in
+each part. A short check uses the midpoint up to one hour. It gives
+no endurance result. Only main results count.

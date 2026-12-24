@@ -88,6 +88,8 @@ Known limits of the new desktop:
 * With a pen: after the desktop starts, a line can get lost when you begin it
   in the first half second after the pen comes near the screen. Draw it again.
   The repair is built and comes with the next version.
+* The very first start of Firefox takes about a minute, and longer on a weak
+  laptop. The desktop itself opens in about 3 s.
 * Only one program in the desktop can play sound at a time. A second one stays
   silent. The repair comes with the next version.
 * A screen reader cannot read the programs of the desktop yet. It can read

@@ -25,7 +25,8 @@ export async function proofOf<T>(host: Host, m: Machine, answer: Promise<T>): Pr
 	const silent = new Promise<never>((_, no) => {
 		stop = host.every(PROVE / TURNS, () => {
 			const image = m.stats?.image, miss = image?.lastMiss ?? 0;
-			if (image?.stuckMs || miss > last) left = TURNS;
+			// A replacement worker starts its clock again.
+			if (image?.stuckMs || (miss > 0 && miss !== last)) left = TURNS;
 			else if (!--left) no(new CodedError("guest-silent", `no answer in ${PROVE} ms`));
 			last = miss;
 		});

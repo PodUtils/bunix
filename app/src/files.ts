@@ -129,41 +129,40 @@ interface Import {
 	stop: AbortSignal;
 }
 
-/** The release for a file, from the site only. `own`: the site does not have its image, but the file does. */
-async function fit(app: App, { file, head, tell, stop }: Import): Promise<(Fit & { own: boolean }) | null> {
+/** The site supplies the runtime. The browser or a whole backup can supply an unpublished image. */
+async function fit(app: App, { file, head, tell, stop }: Import): Promise<Fit | null> {
 	const { content } = app, { about, sections } = head, newest = app.newest ??= await content.release(app.site.release);
-	const known = await releaseFor(about, newest, content).catch((e) => {
+	const known = await releaseFor(about, newest, content, sections.image ? undefined : app.machines).catch((e) => {
 		if (!sections.image) throw e;
 		return null;
 	});
-	if (known) return { ...known, own: false };
-	const own = sections.image && releaseWith(await onFiles(app.base, { t: "hash", file }, tell, stop), about, newest);
-	return own ? { ...own, own: true } : null;
+	if (known || !sections.image) return known;
+	return releaseWith(await onFiles(app.base, { t: "hash", file }, tell, stop), about, newest);
 }
 
 /** Make the machine `id` from the file. True: all of it is here and correct. False: the site lacks something for it. */
 async function take(app: App, i: Import): Promise<boolean> {
 	const f = await fit(app, i);
 	if (!f) return false;
-	const { release, system, own } = f, { file, id, head: { about, sections }, tell, stop } = i, s = release.systems[system]!, image: Named = part(release, s.image);
+	const { release, system } = f, { file, id, head: { about, sections }, tell, stop } = i, s = release.systems[system]!, image: Named = part(release, s.image);
 	const codec = await app.content.bytes(part(release, s.runtime), "codec.wasm");
 	const here = () => onFiles(app.base, { t: "has", image, codec }, tell, stop);
 	// Without the image in the file, it is on this disk or on the site.
-	const near = (i.place || !sections.image) && (await here() || await app.content.reachable(image));
+	const near = (i.place || !sections.image) && (await here() || !image.own && await app.content.reachable(image));
 	if (!sections.image && !near) return false;
 	if (!i.place) await askSpace(i.head, here);
 	const { machine, saved } = about;
 	try {
 		const record = await app.machines.create({ id, release, system, memoryMiB: memoryOf(machine.memoryMiB), parent: { machine: machine.id, saved } });
 		if (i.place) {
-			const { complete } = await onFiles(app.base, { t: "place", file, to: id, image, only: own || !near, codec }, tell, stop);
+			const { complete } = await onFiles(app.base, { t: "place", file, to: id, image, only: !!image.own || !near, codec }, tell, stop);
 			if (!complete && !near) throw new CodedError("disk-in-use", "another machine writes this image, and the site does not have it");
 			await keepHandle(id, "base", i.place);
 			await app.machines.made(record, { storage: { base: { name: file.name, whole: !!sections.image } } });
 			return true;
 		}
-		const { complete, imageFault } = await onFiles(app.base, { t: "write", file, to: id, image, only: own, codec }, tell, stop);
-		if (sections.image && !complete && (own || !(await app.content.reachable(image)))) throw asError(imageFault ?? { code: "disk-failed", detail: "the image could not be kept" });
+		const { complete, imageFault } = await onFiles(app.base, { t: "write", file, to: id, image, only: !!sections.image && !!image.own, codec }, tell, stop);
+		if (sections.image && !complete && (image.own || !(await app.content.reachable(image)))) throw asError(imageFault ?? { code: "disk-failed", detail: "the image could not be kept" });
 		await app.machines.made(record);
 		return true;
 	} catch (e) {

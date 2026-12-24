@@ -194,6 +194,24 @@ test("a drive that is full at the last step is asked again, and only then the im
 	im.close();
 });
 
+test("a guest read repairs a short disk slot after the RAM cache was released", async () => {
+	const d = directory(), s = site("");
+	const im = await open(d, s, { id: { sha256: "one piece", size: PIECE }, hashes: hashes.subarray(0, 4 * 16) });
+	s.bad = -1;
+	try {
+		await im.fetchRange(0, 4);
+		assert.equal(im.store.ready(3), true);
+		assert.equal(im.ram.shrink(), true);
+		const at = 4 * CHUNK - 32;
+		d.files.set("chunks", d.files.get("chunks").slice(0, at + 16));
+		const out = new Uint8Array(32);
+		await im.read(at, [out]);
+		assert.deepEqual(out, data.slice(at, at + out.length));
+		assert.deepEqual(s.asked, [0, 0]);
+		assert.equal(im.store.ready(3), true);
+	} finally { im.close(); }
+});
+
 test("a complete image is not read again at each visit", async () => {
 	const d = directory(), s = site(""), one = await open(d, s);
 	s.bad = -1;
@@ -350,6 +368,31 @@ test("closing the image releases a guest waiting for a stored chunk to be checke
 	}
 	assert.deepEqual([...out], Array(8).fill(91));
 	assert.equal(im.store.ready(0), false);
+});
+
+test("closing during a Save-Data check ends the background load normally", async t => {
+	const d = directory(), s = site("");
+	s.bad = -1;
+	const first = await open(d, s, { hashes: null });
+	await first.fetchRange(0, 1);
+	first.close();
+
+	const im = await open(d, s), entered = Promise.withResolvers(), resume = Promise.withResolvers();
+	const digest = crypto.subtle.digest.bind(crypto.subtle);
+	t.mock.method(crypto.subtle, "digest", async (...args) => {
+		entered.resolve();
+		await resume.promise;
+		return digest(...args);
+	});
+	const rest = fetchRest(im, () => true, live(), () => true, 0);
+	try {
+		await entered.promise;
+		im.close();
+		assert.equal(await rest, false);
+	} finally {
+		resume.resolve();
+		im.close();
+	}
 });
 
 test("a completed background load leaves no retry or request timers pending", async () => {

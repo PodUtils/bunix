@@ -43,6 +43,10 @@
 		{
 			"file": "/var/lib/podos/web-menu",
 			"make": "/usr/lib/podos/web-desktop menu"
+		},
+		{
+			"file": "/var/lib/podos/web-programs",
+			"make": "/usr/lib/podos/web-desktop menu"
 		}
 	]
 }

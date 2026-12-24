@@ -1,0 +1,17 @@
+firefox-esr firefox
+pcmanfm file-manager system-file-manager org.gnome.Nautilus org.xfce.thunar thunar
+thunar file-manager system-file-manager org.gnome.Nautilus org.xfce.thunar
+lxterminal utilities-terminal org.gnome.Terminal terminal
+l3afpad accessories-text-editor org.gnome.gedit text-editor
+libreoffice-writer
+libreoffice-calc
+libreoffice-impress
+libreoffice-draw
+gimp
+vlc
+galculator accessories-calculator gnome-calculator org.gnome.Calculator
+bunix-software system-software-install software-store gnome-software org.gnome.Software
+bunix-settings preferences-system systemsettings gnome-control-center
+evince org.gnome.Evince document-viewer
+file-roller org.gnome.FileRoller ark
+lxtask utilities-system-monitor org.gnome.SystemMonitor gnome-system-monitor

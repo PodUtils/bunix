@@ -10,6 +10,8 @@
 // page with DESKTOP=(desktop/build.sh part), such an IMAGE, and
 // MEMORY_MIB=1024. SHOT: a directory for pictures.
 
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { main, type Bench } from "./case.ts";
 import { open, page, ready as installed, until as setupUntil } from "./setup-steps.ts";
 import { PROMPT, sleep, type Tab } from "./site.ts";
@@ -73,7 +75,7 @@ async function park(t: Tab, x: Bench): Promise<void> {
 }
 
 /** A new Linux: the ready one of the site, or one that the user sets up with a desktop, on the layers that the page puts over the image. */
-async function linux(x: Bench): Promise<Tab> {
+async function linux(x: Bench, also: string[] = []): Promise<Tab> {
 	if (!x.s.main.selections?.some((s) => s.features.includes("desktop"))) return x.first();
 	const t = await open(x);
 	await t.p.click("#setup-own");
@@ -81,6 +83,7 @@ async function linux(x: Bench): Promise<Tab> {
 		await setupUntil(t, `a page after ${was}`, `document.getElementById("setup").dataset.page !== ${JSON.stringify(was)}`, 20_000);
 		if ((was = await page(t)) === "progress") break;
 		if (was === "use") await t.p.click("#use-desktop");
+		if (was === "features") for (const id of also) if (!await t.p.evaluate(`document.getElementById("feature-${id}").checked`)) await t.p.click(`#feature-${id}`);
 		await t.p.click("#setup button.main");
 	}
 	await installed(x, t);
@@ -93,12 +96,35 @@ async function linux(x: Bench): Promise<Tab> {
 }
 
 const title = async (t: Tab): Promise<string> => (await t.sh("DISPLAY=:0 timeout 3 icesh -f getWindowTitle", "user", 5000)).stdout.trim();
-/** With the mouse: the start button, then the first program of its menu. The user closes it again, and has the editor back. */
+interface Mouse { click(x: number, y: number): Promise<void> }
+/** The start button on the page. The taskbar says where it is; the simple look has it at the left end. */
+async function startButton(t: Tab): Promise<{ x: number; y: number; look: boolean }> {
+	const [x, y, w, h] = (await t.sh("DISPLAY=:0 web-desktop-shell where", "user", 5000)).stdout.trim().split(/\s+/).map(Number);
+	const at = await t.p.evaluate(`(({ left, bottom, top, width }, w) => ({ left, bottom, top, k: width / w }))(${SCREEN}.getBoundingClientRect(), ${SCREEN}.width)`) as { left: number; bottom: number; top: number; k: number };
+	return h ? { x: at.left + (x! + w! / 2) * at.k, y: at.top + (y! + h / 2) * at.k, look: true } : { x: at.left + 35, y: at.bottom - 16, look: false };
+}
+/** At the first start the desktop shows a note. The user reads it, and it never comes again. */
+async function readNote(t: Tab, x: Bench): Promise<void> {
+	const b = await startButton(t), told = "cat ~/.config/bunix/look.conf 2>/dev/null";
+	if (!b.look || /^welcome 0/m.test((await t.sh(told, "user")).stdout)) return;
+	await shot(t, "note");
+	const [nx, ny, nw, nh] = (await t.must("DISPLAY=:0 web-desktop-shell where note", "user")).trim().split(/\s+/).map(Number), at = await t.p.evaluate(`(({ left, top, width }, w) => ({ left, top, k: width / w }))(${SCREEN}.getBoundingClientRect(), ${SCREEN}.width)`) as { left: number; top: number; k: number };
+	await (t.p as unknown as { mouse: Mouse }).mouse.click(at.left + (nx! + nw! / 2) * at.k, at.top + (ny! + nh! / 2) * at.k);
+	await until("the note is gone", async () => /^welcome 0/m.test((await t.sh(told, "user")).stdout), 5000);
+	x.note("the note of the first start: read");
+}
+/** With the mouse: the start button, then a program of its menu. The user closes it again, and has the editor back. */
 async function fromTheMenu(t: Tab, x: Bench): Promise<void> {
-	const was = await title(t), at = await t.p.evaluate(`(({ left, bottom }) => ({ x: left + 35, y: bottom - 16 }))(${SCREEN}.getBoundingClientRect())`) as { x: number; y: number }, t0 = Date.now();
-	await (t.p as unknown as { mouse: { click(x: number, y: number): Promise<void> } }).mouse.click(at.x, at.y);
+	const was = await title(t), b = await startButton(t), t0 = Date.now();
+	await (t.p as unknown as { mouse: Mouse }).mouse.click(b.x, b.y);
 	await sleep(1500);
 	await shot(t, "menu");
+	// The menu of the look finds a program by its name. The simple one has its first program marked.
+	if (b.look) {
+		const there = (await t.must("cut -f1 /var/lib/podos/web-programs")).split("\n");
+		await t.p.keyboard.type(there.includes("firefox-esr") ? "firefox" : "files");
+		await sleep(500);
+	}
 	await t.p.keyboard.press("Enter");
 	let now = "";
 	await until("a program from the start menu", async () => (now = await title(t)) !== "" && now !== was, 120_000);
@@ -129,6 +155,8 @@ async function begin(x: Bench, parked = false): Promise<{ t: Tab; pid: string }>
 	x.note(`click on "Start desktop" to the desktop: ${Date.now() - t0} ms`);
 	await shot(t, "start");
 	await picture(t, x, "after the start");
+	await readNote(t, x);
+	await shot(t, "desktop");
 	await t.must(`touch ${FILE} && test -w ${FILE}`, "user");
 	await t.must(`${RUN} l3afpad ${FILE}`);
 	// Without a target icesh can wait for a click. The active editor has the name of our file.
@@ -207,7 +235,60 @@ async function replaceDuringSave(x: Bench, paragraph: string): Promise<void> {
 	x.eq(await t.must("pgrep l3afpad"), pid, "the editor is the same process");
 }
 
+const PHOTOS = join(import.meta.dirname, "../../design/scene/photos");
+interface Part { id: string; x: number; y: number; w: number; h: number }
+/**
+ * What setup shows is what opens. Setup lays its photographs on a screen of 800 x 500 points (design/scene/photos/parts.json). The real desktop
+ * gets that size, and each part is compared with its photograph, point by point. The clock shows another time, so it only has to be there.
+ */
+async function asInSetup(t: Tab, x: Bench): Promise<void> {
+	const parts = (JSON.parse(readFileSync(join(PHOTOS, "parts.json"), "utf8")) as Record<string, Part[]>)["debian-desktop"]!;
+	const size = () => t.p.evaluate(`(({ width, height }) => [innerWidth, innerHeight, Math.round(width), Math.round(height)])(document.querySelector("#desktop [role=application]").getBoundingClientRect())`) as Promise<[number, number, number, number]>;
+	for (let i = 0; i < 4; i++) {
+		const [w, h, bw, bh] = await size();
+		if (bw === 800 && bh === 500) break;
+		await t.p.setViewportSize({ width: w + 800 - bw, height: h + 500 - bh });
+		await sleep(300);
+	}
+	await until("a screen of 800 x 500", () => t.p.evaluate(`${SCREEN}.width === 800 && ${SCREEN}.height === 500`), 20_000);
+	await sleep(3000);
+	await shot(t, "as-in-setup");
+	const bad: string[] = [];
+	for (const id of ["wall", "icons", "dock"]) {
+		const p = parts.find((q) => q.id === id)!, file = join(PHOTOS, `debian-light-1x-${id}.webp`);
+		x.ok(p && existsSync(file), `setup has no photograph of: ${id}`);
+		// The share of the points that are clearly another colour. Where the photograph is clear, and where the wallpaper lies under other parts, nothing counts.
+		const hidden = id === "wall" ? parts.filter((q) => ["icons", "dock", "clock"].includes(q.id)) : [];
+		const other = await t.p.evaluate(`(async () => {
+			const photo = await createImageBitmap(await (await fetch("data:image/webp;base64,${readFileSync(file).toString("base64")}")).blob()), p = ${JSON.stringify(p)}, hidden = ${JSON.stringify(hidden)};
+			const read = (draw) => { const c = new OffscreenCanvas(photo.width, photo.height).getContext("2d"); draw(c); return c.getImageData(0, 0, photo.width, photo.height).data; };
+			const want = read((c) => c.drawImage(photo, 0, 0)), got = read((c) => c.drawImage(${SCREEN}, Math.round(p.x), Math.round(p.y), photo.width, photo.height, 0, 0, photo.width, photo.height));
+			let all = 0, other = 0;
+			for (let y = 0; y < photo.height; y++) for (let x = 0; x < photo.width; x++) {
+				const i = (y * photo.width + x) * 4;
+				if (want[i + 3] < 250 || hidden.some((h) => x >= h.x - 30 && y >= h.y - 12 && x < h.x + h.w + 30 && y < h.y + h.h + 12)) continue;
+				all++;
+				if (Math.max(...[0, 1, 2].map((k) => Math.abs(want[i + k] - got[i + k]))) > 40) other++;
+			}
+			return all ? other / all : 1;
+		})()`) as number;
+		x.note(`${id}: ${(100 * other).toFixed(1)} % of the points differ from the photograph in setup`);
+		if (other > 0.03) bad.push(`${id} (${(100 * other).toFixed(0)} %)`);
+	}
+	x.eq(bad, [], "what opens is not what setup shows");
+}
+
 await main({
+	/** The desktop looks as in the picture beside setup. */
+	picture: { async run(x) {
+		// Setup's photograph of the dock has Firefox and Writer.
+		const t = await linux(x, ["browser", "office"]);
+		await t.waitText(PROMPT);
+		await t.p.click("#m-desktop");
+		await ready(t);
+		await readNote(t, x);
+		await asInSetup(t, x);
+	} },
 	/** Start, a program from the menu, work, terminal and back, reload, a new browser, a killed browser. */
 	desktop: { async run(x) {
 		let { t, pid } = await begin(x);

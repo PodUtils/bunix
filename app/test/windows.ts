@@ -11,7 +11,7 @@
 
 import { main } from "./case.ts";
 import { sleep, Tab } from "./site.ts";
-import { EDITOR, begin, calm, choose, chooser, edit, exitWithEdit, fullDisplays, handoffCase, names, noWindow, picture, ready, running, saves, says, seen, shared, shot, startMenu, until, windows, windowsShot, type Win } from "./window-kit.ts";
+import { EDITOR, begin, calm, choose, chooser, edit, exitWithEdit, fullDisplays, handoffCase, names, noWindow, picture, ready, running, saves, says, seen, shared, shot, startMenu, until, windowChoice, windows, windowsShot, type Win } from "./window-kit.ts";
 
 const cases: Parameters<typeof main>[0] = {
 	/** A window of the desktop goes into a browser window: size, title, icon, typing, the clipboard, and its end from the side of Linux. */
@@ -445,6 +445,8 @@ const cases: Parameters<typeof main>[0] = {
 	} },
 	handoff: handoffCase("close"),
 	reverse: handoffCase("close", true),
+	"choice-on": { run: (x) => windowChoice(x, true) },
+	"choice-off": { run: (x) => windowChoice(x, false) },
 	full: { run: fullDisplays },
 	"exit-window": { run: (x) => exitWithEdit(x, true) },
 	"exit-desktop": { run: (x) => exitWithEdit(x, false) },

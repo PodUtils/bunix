@@ -5,6 +5,7 @@
 import { execFileSync } from "node:child_process";
 import type { Bench, Case } from "./case.ts";
 import type { Page } from "./chrome.ts";
+import { open as openSetup, page as setupPage, press as finishSetup } from "./setup-steps.ts";
 import { PROMPT, sleep, type Tab } from "./site.ts";
 
 export type Mouse = { click(x: number, y: number, o?: object): Promise<void>; move(x: number, y: number): Promise<void>; wheel(x: number, y: number): Promise<void> };
@@ -319,4 +320,38 @@ export function handoffCase(change: "close" | "reload" | "crash" | "freeze", rev
 			console.log("ordinary page owns the machine again, both viewers ready, document intact");
 		}
 	} };
+}
+
+/** Install the same desktop in a fresh profile with the independent window choice on or off. */
+export async function windowChoice(x: Bench, enabled: boolean): Promise<void> {
+	const t = await openSetup(x);
+	await t.p.click("#setup-own");
+	for (const page of ["system", "use"]) if (await setupPage(t) === page) await t.p.click("#setup button.main");
+	x.eq(await setupPage(t), "features", "setup offers feature choices");
+	for (const [id, want] of [["desktop", true], ["program-windows", enabled]] as const) {
+		const selector = "#feature-" + id;
+		const checked = await t.p.evaluate<boolean | null, string>((s) => document.querySelector<HTMLInputElement>(s)?.checked ?? null, selector);
+		x.ok(checked !== null, "setup offers " + id);
+		if (checked !== want) await t.p.click(selector);
+	}
+	await finishSetup(x, t, ["features", "pc", "summary"]);
+	await t.p.click("#setup button.main");
+	await t.waitRunning();
+	x.eq(await t.p.evaluate("bunix.record.features.includes('program-windows')"), enabled, "the saved choice");
+	await t.p.click("#m-more");
+	x.eq(await t.p.evaluate("document.getElementById('m-windows').checkVisibility()"), enabled, "the menu follows the choice");
+	await t.p.keyboard.press("Escape");
+	await t.p.click("#m-desktop");
+	await until("the ordinary desktop shows a picture", () => t.p.evaluate("document.querySelector('#desktop canvas')?.style.visibility === 'visible'"), 180_000);
+	x.eq(await t.p.evaluate("[!!bunix.windows, !!bunix.desktop.running]"), [enabled, enabled], "the owner and window watcher");
+	if (enabled) {
+		await chooser(t);
+		const w = await choose(t, "L3afpad");
+		await picture(t, w, "with the choice enabled");
+	} else {
+		x.eq(x.s.asked.filter((p) => /\/(viewer|pane)\.js$/.test(p)), [], "no viewer or pane request");
+		x.eq(x.b.ctx.pages().filter((p) => (p as Win).url().includes("/w/")).length, 0, "no program window");
+	}
+	const viewerBytes = [...x.s.sent].filter(([p]) => /\/(viewer|pane)\.js$/.test(p)).reduce((n, [, bytes]) => n + bytes, 0);
+	x.note(`viewer responses ${viewerBytes} bytes; origin storage ${await t.p.evaluate("navigator.storage.estimate().then((s) => s.usage)")} bytes`);
 }

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { bundled, CATALOG, choose, closure, conflict, entry, finds, notHere, rivals, rowsOf, singles, type Offered } from "../../src/setup/choices.ts";
+import { bundled, CATALOG, choose, closure, conflict, entry, featureOf, finds, notHere, rivals, rowsOf, singles, type Offered } from "../../src/setup/choices.ts";
 
 const systems = join(import.meta.dirname, "../../systems"), { entries, groups } = CATALOG;
 const how = Object.fromEntries(readdirSync(systems, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => [d.name, JSON.parse(readFileSync(join(systems, d.name, "features.json"), "utf8")) as Record<string, { packages: string[]; check?: string[]; on?: string[]; off?: string[] }>]));
@@ -57,6 +57,11 @@ test("one of several: a second one takes the place of the first", () => {
 	assert.deepEqual(choose(all, zsh, "zsh", false), []);
 	assert.equal(conflict(zsh), null);
 	assert.deepEqual(conflict([...zsh, "fish", "shell-fish"]), ["shell-zsh", "shell-fish"]);
+});
+
+test("a typed name is a feature only when both are the same package", () => {
+	const some = { tools: { packages: ["mc"] }, python: { packages: ["python3", "python3-pip"] }, desktop: { packages: [] } };
+	assert.deepEqual(["mc", "python3", "neovim"].map((n) => featureOf(some, n)), ["tools", null, null]);
 });
 
 test("the rows: the usual choices are few, and everything has each thing one time", () => {

@@ -123,7 +123,7 @@ function features(w: Wizard): View {
 	const sum = (ids: string[]) => { const c = w.cost({ system: recipe.system, features: ids }); return c.parts + c.packages; };
 	const boxes = chooser({
 		all, chosen: () => w.recipe.features, pick: (id, on) => w.feature(id, on), bytes: (id) => addedBytes(w.release, w.recipe, id, w.pc.here), look, again: () => w.draw(),
-		...("install" in system.agent.limits && !w.pc.net ? { named: { all: () => w.recipe.packages ?? [], set: (packages) => w.set({ packages }) } } : {}),
+		...("install" in system.agent.limits && !w.pc.net ? { named: { all: () => w.recipe.packages ?? [], set: (packages) => w.set({ packages }), remove: t.remove[recipe.system] } } : {}),
 		setting: { value: (id) => settingWords(w, id), go: (id) => w.field(id) },
 		why: w.pc.net ? t.noLine : t.notWith(systemWords(recipe.system, system.title).title), system: systemWords(recipe.system, system.title).title,
 	}, () => {

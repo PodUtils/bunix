@@ -108,7 +108,7 @@
  "alpine-terminal": [
   {
    "id": "wall",
-   "what": "the ground of the terminal",
+   "what": "the terminal background",
    "x": 0,
    "y": 0,
    "w": 800,
@@ -116,41 +116,41 @@
   },
   {
    "id": "text0",
-   "what": "lines of the terminal",
-   "x": 0,
-   "y": 32,
-   "w": 442,
-   "h": 51
+   "what": "lines of the real shell",
+   "x": 8,
+   "y": 12,
+   "w": 786,
+   "h": 56
   },
   {
    "id": "text1",
-   "what": "lines of the terminal",
-   "x": 0,
-   "y": 83,
-   "w": 474,
-   "h": 51
+   "what": "lines of the real shell",
+   "x": 8,
+   "y": 68,
+   "w": 786,
+   "h": 36
   },
   {
    "id": "text2",
-   "what": "lines of the terminal",
-   "x": 0,
-   "y": 134,
-   "w": 474,
-   "h": 51
+   "what": "lines of the real shell",
+   "x": 8,
+   "y": 104,
+   "w": 786,
+   "h": 72
   },
   {
    "id": "text3",
-   "what": "lines of the terminal",
-   "x": 0,
-   "y": 185,
-   "w": 296,
-   "h": 50
+   "what": "lines of the real shell",
+   "x": 8,
+   "y": 176,
+   "w": 786,
+   "h": 53
   }
  ],
  "arch-terminal": [
   {
    "id": "wall",
-   "what": "the ground of the terminal",
+   "what": "the terminal background",
    "x": 0,
    "y": 0,
    "w": 800,
@@ -158,41 +158,41 @@
   },
   {
    "id": "text0",
-   "what": "lines of the terminal",
-   "x": 0,
-   "y": 15,
-   "w": 790,
-   "h": 119
+   "what": "lines of the real shell",
+   "x": 8,
+   "y": 12,
+   "w": 786,
+   "h": 53
   },
   {
    "id": "text1",
-   "what": "lines of the terminal",
-   "x": 0,
-   "y": 134,
-   "w": 790,
-   "h": 119
+   "what": "lines of the real shell",
+   "x": 8,
+   "y": 65,
+   "w": 786,
+   "h": 39
   },
   {
    "id": "text2",
-   "what": "lines of the terminal",
-   "x": 0,
-   "y": 253,
-   "w": 790,
-   "h": 119
+   "what": "lines of the real shell",
+   "x": 8,
+   "y": 104,
+   "w": 786,
+   "h": 72
   },
   {
    "id": "text3",
-   "what": "lines of the terminal",
-   "x": 0,
-   "y": 372,
-   "w": 790,
-   "h": 115
+   "what": "lines of the real shell",
+   "x": 8,
+   "y": 176,
+   "w": 786,
+   "h": 53
   }
  ],
  "ubuntu-terminal": [
   {
    "id": "wall",
-   "what": "the ground of the terminal",
+   "what": "the terminal background",
    "x": 0,
    "y": 0,
    "w": 800,
@@ -200,35 +200,35 @@
   },
   {
    "id": "text0",
-   "what": "lines of the terminal",
-   "x": 0,
-   "y": 47,
-   "w": 442,
+   "what": "lines of the real shell",
+   "x": 8,
+   "y": 12,
+   "w": 786,
    "h": 35
   },
   {
    "id": "text1",
-   "what": "lines of the terminal",
-   "x": 0,
-   "y": 82,
-   "w": 264,
-   "h": 35
+   "what": "lines of the real shell",
+   "x": 8,
+   "y": 47,
+   "w": 786,
+   "h": 36
   },
   {
    "id": "text2",
-   "what": "lines of the terminal",
-   "x": 0,
-   "y": 117,
-   "w": 444,
-   "h": 35
+   "what": "lines of the real shell",
+   "x": 8,
+   "y": 83,
+   "w": 786,
+   "h": 38
   },
   {
    "id": "text3",
-   "what": "lines of the terminal",
-   "x": 0,
-   "y": 152,
-   "w": 442,
-   "h": 34
+   "what": "lines of the real shell",
+   "x": 8,
+   "y": 121,
+   "w": 786,
+   "h": 108
   }
  ],
  "debian-terminal": [
@@ -242,7 +242,7 @@
   },
   {
    "id": "text0",
-   "what": "lines of the Debian shell",
+   "what": "lines of the real shell",
    "x": 8,
    "y": 12,
    "w": 786,
@@ -250,27 +250,27 @@
   },
   {
    "id": "text1",
-   "what": "lines of the Debian shell",
+   "what": "lines of the real shell",
    "x": 8,
    "y": 50,
    "w": 786,
-   "h": 54
+   "h": 33
   },
   {
    "id": "text2",
-   "what": "lines of the Debian shell",
+   "what": "lines of the real shell",
    "x": 8,
-   "y": 104,
+   "y": 83,
    "w": 786,
-   "h": 71
+   "h": 38
   },
   {
    "id": "text3",
-   "what": "lines of the Debian shell",
+   "what": "lines of the real shell",
    "x": 8,
-   "y": 175,
+   "y": 121,
    "w": 786,
-   "h": 54
+   "h": 108
   }
  ]
 }

@@ -108,6 +108,17 @@ function bootBytes(path: string): number {
 	return b.toString("latin1", 0, 8) === "KWDISTRO" ? Number(b.readBigUInt64LE(24)) : 0;
 }
 
+/** Where the bytes of a part were made: the lock file says it for the inputs, and this build says it for its own (scripts/origin.mjs). */
+function origins(): void {
+	const files = Object.values((JSON.parse(readFileSync(join(import.meta.dirname, "../inputs.lock.json"), "utf8")) as { release: { files: Record<string, { sha256: string; origin?: { repo: string; run: number } }> } }).release.files);
+	const { GITHUB_REPOSITORY: repo, GITHUB_RUN_ID: run, OWN_BUILD: own } = process.env;
+	for (const [d, p] of Object.entries(parts)) {
+		const from = files.find((f) => f.sha256 === d)?.origin;
+		if (from) p.origin = `${from.repo} run ${from.run}`;
+		else if ((repo && run || own) && (p.role === "golden" || p.role === "runtime")) p.origin = own ?? `${repo} run ${run}`;
+	}
+}
+
 // --- the release -----------------------------------------------------------------
 
 const RUNTIME = ["vm-worker.js", "cpu-worker.js", "codec.wasm"];
@@ -187,6 +198,7 @@ for (const p of all) {
 	};
 }
 const release: Release = { format: 1, title: all.map((p) => p.root.id).join(", "), system: all[0]!.id, systems, parts };
+origins();
 const text = JSON.stringify(release), name = sha256(text);
 parseRelease(text);
 put(name, "release.json", Buffer.from(text));

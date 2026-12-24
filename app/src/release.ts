@@ -48,6 +48,8 @@ export interface Part {
 	of?: string[];
 	/** A word for people, for example web-13.8-0de49e9f. */
 	title?: string;
+	/** Where these bytes were made: "PodUtils/podos run 123". No page reads it: a site without it does not go public (scripts/origin.mjs). */
+	origin?: string;
 }
 
 /** What the disks of a machine are for, in the order in which the host attaches them. The guest finds them by their labels. */

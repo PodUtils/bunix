@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: 0BSD
-/* A touch screen and a pen, as HID devices that this program makes with
- * /dev/uhid. The kernel's own devices of the page have none of them. X finds each one by itself; the page uses it when X has
- * opened it, and the pointer until then. */
+/* A touch screen and a pen, as HID devices that the service web-desktop-hid
+ * makes with /dev/uhid. The kernel's own devices of the page have none of them.
+ * X finds each one by itself; the page uses it when X has opened it, and the
+ * pointer until then. */
 #define _GNU_SOURCE
 #include "agent.h"
 

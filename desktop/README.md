@@ -55,13 +55,15 @@ Build the guest agent and page from the same revision: both speak the same
 agent protocol, and refuse another one. An acknowledgement of a paste is
 another one than that of ordinary input. For the main three
 mouse buttons, the agent observes the press and release in XInput 2 when the X
-server offers raw events. After a click, a touch or a paste it also asks the
-active X client for `_NET_WM_PING` when the client advertises that protocol.
-It waits for the last property of an incremental
-paste to that client. Clients without the ping protocol have the X server
-and window-manager acknowledgement only. A program that hangs has 3 seconds
-after a click, and 30 after a paste; then input goes on, and nobody waits for
-it again until it answers.
+server offers raw events. It then asks the X client that got the click, or
+the active one after a touch or a paste, for `_NET_WM_PING`, if the client
+advertises that protocol, and waits for the last property of an incremental
+paste. Clients without it have the X server and window-manager acknowledgement
+only. There is no limit of time for the answer: a letter that goes out too
+early lands in the wrong place. A program that hangs holds back nothing else:
+a button pressed on another window, or a key with Alt or Super, goes on
+without it, after 3 seconds if a letter still waits for it (`#wayOut()` in
+`src/line.ts`, `paste_escape()` in `guest/paste.c`).
 
 The agent owns the selection of the middle button when no program has it. The
 editor asks for that text in the middle of each click, and takes keys while it
@@ -72,7 +74,8 @@ with absolute places for a touch screen if its name does not say what it is,
 and then a click waits, and a letter after it goes to the old place
 (`pointer-is-a-mouse` and `click-then-type` in `input.ts`).
 
-A finger and a pen are HID devices that the agent makes with `/dev/uhid`
+A finger and a pen are HID devices. The user cannot open `/dev/uhid`: the
+service `web-desktop-hid` makes these two for the agent, and no others
 (`guest/hid.c`), each one when the user first has it. Until X reads it, the
 browser makes clicks of the first touch. More than one finger needs a kernel
 with `CONFIG_HID_MULTITOUCH`. The wheel goes in steps of 1/120 click; a kernel

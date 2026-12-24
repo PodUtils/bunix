@@ -3,11 +3,10 @@
  * system (hid.c), because the user must not open /dev/uhid. */
 #include "agent.h"
 
-#include <errno.h>
-#include <poll.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <sys/un.h>
 #include <unistd.h>
 
@@ -48,7 +47,12 @@ void fingers_order(const uint8_t *d, size_t n)
 	if (s < 0) {
 		struct sockaddr_un a = { .sun_family = AF_UNIX, .sun_path = SERVICE };
 		if (!n || d[0] != 'd') return;
+		/* The service has one client. Behind another one we would wait for
+		 * ever, and the keyboard of the user with us. It starts now, and a
+		 * slow PC needs its time for that. */
+		struct timeval patience = { .tv_sec = 5 };
 		s = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+		setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &patience, sizeof patience);
 		if (s < 0 || connect(s, (void *)&a, sizeof a)) {
 			perror("web-desktop-agent: " SERVICE);
 			close(s), s = -1;

@@ -129,6 +129,7 @@ await main({
 		await reader.waitRunning();
 		x.ok(await reader.p.evaluate("bunix.record.id") !== first, "the tabs run distinct machines");
 		await reader.must("echo survivor >/home/user/shared-check; sync");
+		await wait(async () => await offline(reader) !== "", "the first numbers of the machine");
 		x.eq(await offline(reader), "not-yet", "the survivor still needs the missing piece");
 		await writer.p.close();
 		x.s.refuse = () => false;

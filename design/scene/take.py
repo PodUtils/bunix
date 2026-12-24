@@ -30,3 +30,5 @@ for theme in ("light", "dark"):
 for part in ("files", "terminal", "writer", "editor", "firefox"):
     shapes = json.loads((source/f"{part}.shapes.json").read_text(encoding="utf-8"))
     (photos/f"{part}.shapes.json").write_text(json.dumps(shapes, ensure_ascii=False, separators=(",", ":"))+"\n", encoding="utf-8", newline="\n")
+if (source/"made.json").exists():
+    (photos/"made.json").write_text((source/"made.json").read_text(encoding="utf-8"), encoding="utf-8", newline="\n")

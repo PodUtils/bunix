@@ -14,6 +14,7 @@ import { FAILED, OLDER, SAVED } from "../../src/protocol.ts";
 import { bootWorker, savedDisk } from "./hold-worker.mjs";
 
 const { BlockHost } = await import(pathToFileURL(resolve(process.env.WORK ?? "app/.work", "sdk/js/core/block.ts")).href);
+const direct = process.env.REVIEW_DIRECT === "1";
 for (const phase of ["fallback", "parking"]) for (const op of ["write", "flush"]) for (const after of [false, true]) {
 	test(`${phase}: fail ${after ? "after" : "before"} ${op} at go-on`, { timeout: 7000 }, async t => {
 		const dir = new ModelDir(), first = await savedDisk("main", dir);
@@ -37,6 +38,8 @@ for (const phase of ["fallback", "parking"]) for (const op of ["write", "flush"]
 		const host = new BlockHost({ dv: () => dv, u8: () => ram, log() {}, irqAddr: 0, setIrqBits() {}, wake() {} }, [main]);
 		const { wasm_driver_block_submit: submit, wasm_driver_block_reap: reap } = host.imports();
 		const queued = Promise.withResolvers(), settled = Promise.withResolvers();
+		const parkEntered = Promise.withResolvers(), allowIssue = Promise.withResolvers();
+		let submissions = 0, status;
 		const issue = () => {
 			dv.setUint32(68, 1, true);
 			dv.setBigUint64(80, 4096n, true);
@@ -45,13 +48,17 @@ for (const phase of ["fallback", "parking"]) for (const op of ["write", "flush"]
 			dv.setBigUint64(96, 4096n, true);
 			dv.setBigUint64(104, 4096n, true);
 			ram.fill(57, 4096, 8192);
-			assert.equal(submit(64n), 1);
+			submissions++;
+			status = submit(64n);
+			assert.equal(status, direct ? -5 : 1);
 			queued.resolve();
 		};
 		let slowPark = phase === "parking";
-		const w = await bootWorker(t, main, { kernel: { async snapshot(o) {
+		const w = await bootWorker(t, main, { message: { renews: direct, closing: new Int32Array(new SharedArrayBuffer(4)) }, kernel: { async snapshot(o) {
 			if (slowPark) {
 				slowPark = false;
+				parkEntered.resolve();
+				if (direct) await allowIssue.promise;
 				issue();
 				await settled.promise;
 				throw fault;
@@ -61,17 +68,35 @@ for (const phase of ["fallback", "parking"]) for (const op of ["write", "flush"]
 			await o.commit({ memory: ram, input: new Uint8Array(), disks: [seal.state] }, new AbortController().signal);
 			await o.hold();
 		} } });
-		if (phase === "fallback") issue();
-		const closing = w.closeAnswer();
-		await queued.promise;
-		if (phase === "fallback") assert.equal(await closing, OLDER);
-		assert.equal(reap(), 0n);
-		armed = true;
-		w.send({ t: "go-on" });
+		assert.equal(main.hold.on, !direct);
+		let closing;
+		if (direct) {
+			// With no held request the first close can save. Issue the same guest
+			// write at the point at which go-on dispatched it in the held case.
+			closing = w.closeAnswer();
+			if (phase === "fallback") assert.equal(await closing, SAVED);
+			else await parkEntered.promise;
+			w.send({ t: "go-on" });
+			await turn();
+			armed = true;
+			if (phase === "fallback") issue();
+			else allowIssue.resolve();
+			await queued.promise;
+		} else {
+			if (phase === "fallback") issue();
+			closing = w.closeAnswer();
+			await queued.promise;
+			if (phase === "fallback") assert.equal(await closing, OLDER);
+			assert.equal(reap(), 0n);
+			armed = true;
+			w.send({ t: "go-on" });
+		}
 		await turn();
 		try {
 			assert.ok(hit, "go-on must let the write proceed before waiting for the save");
-			assert.deepEqual([dv.getInt32(92, true), reap(), reap()], [-5, 64n, 0n]);
+			assert.equal(submissions, 1);
+			if (direct) assert.deepEqual([status, reap()], [-5, 0n]);
+			else assert.deepEqual([dv.getInt32(92, true), reap(), reap()], [-5, 64n, 0n]);
 			assert.equal(main.disk.failed, fault);
 		} finally { settled.resolve(); }
 		if (phase === "parking") assert.equal(await closing, FAILED);
@@ -85,7 +110,7 @@ for (const phase of ["fallback", "parking"]) for (const op of ["write", "flush"]
 		const snap = await w.reopen();
 		try {
 			const match = snapshotMatches(snap, { kernelId: "test", abi: "test", cpus: 1, memoryBytes: ram.length, disks: [again] });
-			t.diagnostic(`${hit}, guest -EIO once, next close ${next}, recovery ${match.ok ? "matched" : match.code}`);
+			t.diagnostic(`${direct ? "unheld" : "held"} ${hit}, guest -EIO once, next close ${next}, recovery ${match.ok ? "matched" : match.code}`);
 			if (next === SAVED) {
 				assert.ok(match.ok, "the confirmed save does not fit the drive after the release error");
 				const recovered = new Uint8Array(ram.length);

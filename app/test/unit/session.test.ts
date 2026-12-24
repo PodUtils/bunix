@@ -233,6 +233,20 @@ test("the session ends while the kernel is on its way: no machine starts", async
 	assert.deepEqual([w.made.length, w.s.state], [0, "gone"]);
 });
 
+test("after a return Linux gets one question, and the long one only when it tries a new release", async () => {
+	const w = await world({ how: ["booted", "resumed"] }), asked = () => w.made.at(-1)!.ran.filter((x) => / (ready|resume)$/.test(` ${x}`)).map((x) => x.split(" ").at(-1));
+	await w.s.start();
+	await settle();
+	assert.deepEqual(asked(), ["ready"], "a boot shows that the release is good");
+	const { started, visits: v } = await w.record();
+	await w.s.sleep();
+	await w.s.start();
+	await settle();
+	assert.deepEqual([w.s.how, asked()], ["resumed", ["resume"]]);
+	const r = await w.record();
+	assert.deepEqual([r.visits, { ...r.started, at: 0 }], [{ ...v, resumed: v.resumed + 1 }, { ...started, at: 0 }], "what started at the boot stays known");
+});
+
 test("after the end nothing starts again: in a clean stop, in the first start, and in the way back from a new kernel", async () => {
 	// The user turned Linux off or restarted it, and another tab took the machine at the same moment.
 	const { release: next } = await release({ kernel: "kernel 2" }), w = await world({ newest: next });

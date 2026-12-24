@@ -233,8 +233,10 @@ export class Session extends EventTarget {
 		let s: Answer;
 		try {
 			s = await proofOf(host, m, m.ready.then(async () => {
-				if (this.how === "resumed") await this.#serial(() => this.#ops.resume()).then(({ ended }) => ended && this.#emit("log", `connections of the page before that ended: ${ended}`), (e) => this.#emit("log", (e as Error).message));
-				return this.#ops.ready();
+				const back = this.how === "resumed" ? await this.#serial(() => this.#ops.resume()).catch((e) => void this.#emit("log", (e as Error).message)) : undefined;
+				if (back?.ended) this.#emit("log", `connections of the page before that ended: ${back.ended}`);
+				// This release ran here before, and Linux has answered. The longer question would keep it busy just before its first save.
+				return back && !trial ? back : this.#ops.ready();
 			}));
 		} catch (e) {
 			if (!here()) return;
@@ -254,16 +256,15 @@ export class Session extends EventTarget {
 
 	/** Linux runs, and the user works. So a drive that is full now is no reason to go back: the note waits. */
 	async #proven(m: Machine, s: Answer): Promise<void> {
-		const { host, machines } = this.o, at = host.now();
+		const { host, machines } = this.o, at = host.now(), was = this.how === "resumed" ? this.record.started : null;
 		try {
-			await this.#record.change((r) => machines.proven(r, this.how === "resumed", { at, kernel: s.kernel ?? null, cpus: s.cpus ?? null, memoryMiB: s.memoryMiB ?? null }));
+			await this.#record.change((r) => machines.proven(r, this.how === "resumed", { at, kernel: s.kernel ?? was?.kernel ?? null, cpus: s.cpus ?? was?.cpus ?? null, memoryMiB: s.memoryMiB ?? was?.memoryMiB ?? null }));
 			this.#emit("proven", this.record);
 		} catch (e) {
 			if (this.machine !== m) return;
 			this.#emit("log", `the record waits: ${faultOf(e).detail}`);
 			const again = host.every(60_000, () => {
-				again();
-				if (this.machine === m) void this.#proven(m, s);
+				again(); if (this.machine === m) void this.#proven(m, s);
 			});
 		}
 	}

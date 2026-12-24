@@ -46,8 +46,8 @@ export interface WorkOptions {
 
 /** Linux must answer in this time after a start. */
 const ANSWER_MS = 6 * 60_000;
-/** Linux waits for its image this long: then the user hears of it. A fault of Linux in this time after it is one of the line. */
-const STUCK_MS = 5000, AFTER_MS = 60_000;
+/** Linux waits for its image this long: then a fault of Linux is one of the line, also for some time after it, and then the user hears of it. */
+const LATE_MS = 1000, STUCK_MS = 5000, AFTER_MS = 60_000;
 
 /** Only the shell gets the signal. The login above it runs as root, and closes the session as after an "exit". */
 const NEW_LOGIN = `t=/dev/$(cat /sys/class/tty/console/active) && printf '\\033c' >"$t" && for p in /proc/[0-9]*; do
@@ -183,10 +183,8 @@ export class SetupWork implements Work {
 		this.o.onPart?.("image", here, all);
 		this.o.rest(Math.round((1 - here) * all));
 		const stuck = i.stuckMs > STUCK_MS;
-		if (stuck) {
-			this.#stuckAt = performance.now();
-			this.#again();
-		}
+		if (i.stuckMs > LATE_MS) this.#stuckAt = performance.now();
+		if (stuck) this.#again();
 		if (stuck === this.#stuck) return;
 		this.#stuck = stuck;
 		this.o.waits(stuck ? { code: "content-offline", detail: "Linux waits for its image" } : null);
@@ -272,8 +270,8 @@ export class SetupWork implements Work {
 
 	async save(): Promise<void> {
 		const s = this.session!;
-		if (this.system.abilities.includes("save")) await s.sleep();
-		else await s.powerOff();
+		// A program that waits for a part of the image cannot be saved.
+		await this.#lined(this.system.abilities.includes("save") ? s.sleep() : s.powerOff());
 		await this.end();
 	}
 

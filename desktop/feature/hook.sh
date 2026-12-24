@@ -49,6 +49,8 @@ in_root /usr/lib/podos/web-desktop menu
 must var/lib/podos/web-menu
 if [ -d "$root/usr/share/bunix/look" ]; then
 	must var/lib/podos/web-programs
+	must usr/lib/systemd/user/web-desktop-shell.service
+	grep -q '^Wants=.*web-desktop-shell.service' "$root/usr/lib/systemd/user/web-desktop.target" || { echo "hook: nothing starts the taskbar" >&2; exit 1; }
 	said=$(in_root /usr/bin/web-desktop-shell 2>&1) || true
 	case $said in usage:*) ;; *) echo "hook: the taskbar of the desktop does not run: $said" >&2; exit 1 ;; esac
 fi

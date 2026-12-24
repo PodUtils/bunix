@@ -46,8 +46,7 @@ grep -v '^#' /look/build/programs.txt >/out/$L/programs.txt
 # The terminal of the look has this font.
 cp /usr/share/fonts/truetype/jetbrains-mono/JetBrainsMono-{Regular,Bold}.ttf /out/usr/share/fonts/truetype/bunix/
 cp /usr/share/doc/fonts-jetbrains-mono/copyright /out/usr/share/fonts/truetype/bunix/JetBrainsMono.copyright
-mkdir -p /out/usr/bin /out/usr/lib/systemd/user/web-desktop.target.wants
-ln -sfn ../web-desktop-shell.service /out/usr/lib/systemd/user/web-desktop.target.wants/web-desktop-shell.service
+mkdir -p /out/usr/bin
 (cd /look/shell && aarch64-linux-gnu-gcc -O2 -Wall -Wextra -Werror -o /out/usr/bin/web-desktop-shell ./*.c -I/usr/include/freetype2 -lX11 -lfreetype -lm)
 aarch64-linux-gnu-strip /out/usr/bin/web-desktop-shell
 chmod -R u=rwX,go=rX /out && chown -R "$OWNER" /out

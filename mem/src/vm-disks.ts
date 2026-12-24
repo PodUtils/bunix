@@ -4,7 +4,10 @@
 
 import type { BlockDevice, DiskSnapshotState } from "unkernel-sdk/core/block.ts";
 import type { OpfsDisk } from "unkernel-sdk/core/opfs-disk.ts";
+import { bundledBoot } from "unkernel-sdk/core/kernel.ts";
+import { openDataDisk } from "unkernel-sdk/web/disk.ts";
 import type { CachedImage } from "./image.ts";
+import type { HostDisk, VmConfig } from "./vm-config.ts";
 
 /** The cached image as a disk of the SDK. */
 export function imageDisk(im: CachedImage): BlockDevice {
@@ -28,4 +31,9 @@ export function withStamp(d: OpfsDisk): OpfsDisk {
 	const state = d.snapshotState.bind(d);
 	d.snapshotState = () => ({ ...state(), stamp: `bytes=${d.storedBytes}` });
 	return d;
+}
+
+/** The writable disk of the SDK, for a worker whose hooks bring none. */
+export function sdkDisk(c: VmConfig, log: (m: string) => void): Promise<HostDisk> {
+	return openDataDisk({ backend: "opfs", template: bundledBoot(c.module).datadisk!, name: c.data!.name, size: (c.data!.sizeMiB ?? 0) * 1048576 || undefined, log }).then(withStamp);
 }

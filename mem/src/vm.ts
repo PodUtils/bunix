@@ -3,12 +3,10 @@
 // A worker runs at most one Vm in its life, because only the end of the worker gives the guest's memory back.
 
 import { createKernelOn } from "unkernel-sdk/core/create-kernel.ts";
-import { bundledBoot } from "unkernel-sdk/core/kernel.ts";
 import type { CreateKernelOptions, KernelInstance } from "unkernel-sdk/core/instance.ts";
 import type { KernelSnapshot } from "unkernel-sdk/core/snapshot.ts";
 import { DistroDisk } from "unkernel-sdk/core/distro.ts";
 import { spawnCpu, whyNoCpus } from "./cpus.ts";
-import { openDataDisk } from "unkernel-sdk/web/disk.ts";
 import { GuestAgent, type GuestMem } from "./agent.ts";
 import { CHUNK } from "./chunkstore.ts";
 import { Codec } from "./codec.ts";
@@ -18,7 +16,7 @@ import { disksDiffer, goodElsewhere, metaMatches, snapshotMatches, type Differs,
 import { CachedImage, httpSource, type ImageSource, type ImageStats } from "./image.ts";
 import { fetchRest } from "./prefetch.ts";
 import { GuestLink } from "./netlink.ts";
-import { imageDisk, withStamp } from "./vm-disks.ts";
+import { imageDisk, sdkDisk } from "./vm-disks.ts";
 import { ResumeError, unhex } from "./vm-error.ts";
 import { SnapFile, type LoadStats } from "./snapfile.ts";
 import type { BootReport, FreezeOptions, FreezeReport, HostDisk, VmConfig, VmHooks, VmStats, WakeReason } from "./vm-config.ts";
@@ -88,17 +86,12 @@ export class Vm {
 	onWake: ((why: WakeReason) => void) | null = null;
 
 	private constructor(cfg: VmConfig, kernel: KernelInstance, report: BootReport, log: (m: string) => void, parts: { snap: SnapFile; image: CachedImage | null; data: HostDisk | null; more: HostDisk[]; link: GuestLink | null; disks: readonly GuardedDisk[]; saved: SnapMeta | null; others: boolean }) {
-		this.#cfg = cfg;
-		this.#log = log;
-		this.kernel = kernel;
-		this.report = report;
-		this.#snap = parts.snap;
-		this.image = parts.image;
+		this.#cfg = cfg; this.#log = log;
+		this.kernel = kernel; this.report = report;
+		this.#snap = parts.snap; this.image = parts.image;
 		this.#data = parts.data;
-		this.#more = parts.more;
-		this.#disks = parts.disks;
-		this.#savedMeta = parts.saved;
-		this.#others = parts.others;
+		this.#more = parts.more; this.#disks = parts.disks;
+		this.#savedMeta = parts.saved; this.#others = parts.others;
 		this.#link = parts.link;
 		if (this.#link) this.#link.onWant = () => this.#need("network");
 		kernel.kernel.onHeldIrq = () => this.#need("event");
@@ -116,9 +109,7 @@ export class Vm {
 		const t0 = performance.now();
 		const codec = new Codec(cfg.codec);
 		const [snapDir, imageDir] = await Promise.all([opfsDir(cfg.dir, cfg.bucket), cfg.image ? opfsDir(cfg.image.dir, cfg.bucket) : null]);
-		const openData = hooks.openData ?? ((c: VmConfig) => openDataDisk({
-			backend: "opfs", template: bundledBoot(c.module).datadisk!, name: c.data!.name, size: (c.data!.sizeMiB ?? 0) * MiB || undefined, log,
-		}).then(withStamp));
+		const openData = hooks.openData ?? sdkDisk;
 		const [snap, image, data, more] = await Promise.all([
 			// Its own buffers: the image cache works while a save goes on.
 			SnapFile.open(snapDir, new Codec(cfg.codec)),
@@ -170,6 +161,8 @@ export class Vm {
 		// The image names the part that a boot reads. Fetch it at once, not read by read.
 		if (!restore && image && distro?.info.prefetch) void image.fetchRange(0, Math.min(image.store.chunks, Math.ceil(distro.info.prefetch / CHUNK)));
 
+		// Before the guest runs: its first write can come at once.
+		if (how === "resumed" && cfg.hold) data?.hold?.begin();
 		let first: ((b: Uint8Array) => void) | null = onOutput;
 		try {
 			const kernel = await createKernelOn({
@@ -197,6 +190,11 @@ export class Vm {
 			throw new ResumeError(f, { cause: e });
 		}
 	}
+
+	/** Somebody uses the machine: what the guest wrote since its return goes to the disk now. */
+	readonly use = (): void => this.#data?.hold?.end();
+	/** Nothing has reached the disk since the guest came from its save, so that save is still the newest state. */
+	get untouched(): boolean { return !!this.#data?.hold?.on && this.#isSaved(); }
 
 	#idleMs(): number {
 		const s = this.kernel.kernel.stats;
@@ -318,6 +316,7 @@ export class Vm {
 	/** Save the guest and hold it still. No disk changes until thaw(). */
 	async freeze(signal?: AbortSignal, o: FreezeOptions = {}): Promise<FreezeReport> {
 		if (this.frozen || this.#freezing) throw new CodedError("state", "the machine is frozen");
+		this.use();
 		if (o.park && !o.noJobs) await this.#mayPark();
 		if (this.frozen || this.#freezing) throw new CodedError("state", "the machine is frozen");
 		this.#freezing = true;
@@ -360,6 +359,7 @@ export class Vm {
 
 	/** The page ends, or it did not end after all. Until then nothing wakes a guest that stands still. */
 	set ending(on: boolean) {
+		if (this.#data?.hold) this.#data.hold.locked = on;
 		if (!this.frozen) return;
 		if (on && this.#owner === "park") this.#owner = "end";
 		else if (!on && this.#owner === "end") {

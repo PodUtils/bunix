@@ -434,6 +434,7 @@ export class Session extends EventTarget {
 	/** The user did something that does not go through write(), for example in a desktop. */
 	touched(): void {
 		this.#saver.typed();
+		this.machine?.use();
 	}
 
 	write(data: string): void {

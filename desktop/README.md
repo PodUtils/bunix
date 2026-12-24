@@ -50,9 +50,9 @@ in order. The long case uses an incremental X clipboard transfer. The drop
 case checks both the file on disk and the name shown to the user.
 The process-kill case covers work included in the completed save.
 
-Build the guest agent and page from the same revision: both speak agent
-protocol 3, and refuse another one. Protocol 2 and later distinguish a paste
-acknowledgement from an ordinary input acknowledgement. For the main three
+Build the guest agent and page from the same revision: both speak the same
+agent protocol, and refuse another one. An acknowledgement of a paste is
+another one than that of ordinary input. For the main three
 mouse buttons, the agent observes the press and release in XInput 2 when the X
 server offers raw events. After a click, a touch or a paste it also asks the
 active X client for `_NET_WM_PING` when the client advertises that protocol.

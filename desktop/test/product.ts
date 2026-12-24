@@ -266,7 +266,7 @@ print(*sorted({d.get_source().value_nick for d in Gdk.Display.get_default().get_
 			await sleep(30);
 		};
 		const takes = (kind: string) => d.until(`a device for ${kind}`, () => d.eval(`lab.view.agent.takes("${kind}")`), 10_000);
-		const lines = async (what: RegExp) => (await d.sh("cat /tmp/in")).split("\n").filter((l) => what.test(l)).map((l) => l.split(" "));
+		const lines = async (what: RegExp) => (await d.sh("cat /tmp/in")).replaceAll("\0", "").split("\n").filter((l) => what.test(l)).map((l) => l.split(" "));
 		try {
 			await d.until("the program", async () => /in.py/.test(await d.sh("pgrep -af in.py; ls /tmp/in")), 20_000);
 			await sleep(2000);
@@ -309,7 +309,7 @@ print(*sorted({d.get_source().value_nick for d in Gdk.Display.get_default().get_
 		await program("gl.py");
 		await d.sh(`${SCRIPT} run -- sh -c 'exec python3 /tmp/gl.py >/tmp/gl 2>&1'`);
 		try {
-			const said = await d.until("the OpenGL program", () => d.sh("cat /tmp/gl"), 60_000);
+			const said = await d.until("the OpenGL program", () => d.sh("cat /tmp/gl 2>/dev/null || true"), 60_000);
 			assert.match(said, /major=[34]/, said);
 			await d.until("its red picture", () => d.eval("lab.pixels({ x: 0, y: 0, width: lab.view.screen.width, height: 300 }).filter((c) => (c & 0xffffff) === 0x0000ff || (c & 0xffffff) === 0xff0000).length > 40000"), 20_000);
 			for (const e of ["GLX", "DRI2", "DRI3"]) assert.match(await d.sh("cat /home/user/.local/share/xorg/Xorg.0.log"), new RegExp(`Initializing extension ${e}\\b`));

@@ -16,9 +16,11 @@ export interface Notes {
 	setup: unknown;
 	/** Questions that the user answered. */
 	asked: Record<string, true>;
+	/** At the end of the last visit the terminal asked for a password: the page does not show what is typed before Linux goes on. */
+	secret: boolean | null;
 }
 
-const KEY = "bunix.", DEFAULTS: Notes = { relay: null, setup: null, asked: {} };
+const KEY = "bunix.", DEFAULTS: Notes = { relay: null, setup: null, asked: {}, secret: null };
 
 export function getNote<K extends keyof Notes>(k: K): Notes[K] {
 	try {

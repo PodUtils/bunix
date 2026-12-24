@@ -38,6 +38,7 @@ import { StorageUi } from "./storage-ui.ts";
 import { dropStages, getNote } from "./store.ts";
 import { Screen } from "./terminal.ts";
 import { cover, dropNotice, el, notice, onView, show, showProblems, Steps } from "./ui.ts";
+import { typedOf } from "./typed-page.ts";
 import { shellKept, updatePage, watchInstall } from "./update.ts";
 import { say, words } from "./words.ts";
 
@@ -63,25 +64,21 @@ export class App {
 	content!: Content;
 	/** The release of the site now. Null: there is no internet, and it is not kept. */
 	newest: Release | null = null;
-	record: MachineRecord | null = null;
-	session: Session | null = null;
+	record: MachineRecord | null = null; session: Session | null = null;
 	/** Work on the files of the machine without a session. Another tab gets the machine after it. */
 	busy: Promise<unknown> = Promise.resolve();
 	/** What a start without internet still needs. */
 	readonly offline = new Offline({ shell: () => shellKept(this.site.build, this.page), log: (l) => this.note(l), settle: () => new Promise((go) => setTimeout(go, 3000)) });
 	/** A machine of the browser that this page cannot open. */
 	broken: string | null = null;
-	claim: Claim | null = null;
-	screen: Screen | null = null;
+	claim: Claim | null = null; screen: Screen | null = null;
 	readonly storage = new StoragePage(this.machines);
 	/** Running from a file waits for its test in Edge. */
 	readonly offered = { copy: true, place: false };
-	readonly steps = new Steps();
+	readonly steps = new Steps(); readonly typed = typedOf(this);
 	readonly status = new Status(); readonly look = new Look(this.base); readonly programs = new Programs(this);
-	readonly menu = new Menu(this);
-	readonly storageUi = new StorageUi(this);
-	readonly desktop = new DesktopSlot(this);
-	readonly setup = new Setup(this);
+	readonly menu = new Menu(this); readonly storageUi = new StorageUi(this);
+	readonly desktop = new DesktopSlot(this); readonly setup = new Setup(this);
 	/** The release of the machine that setup makes. */
 	release: Release | null = null;
 	/** The last lines of the logs, for a report. */
@@ -112,7 +109,7 @@ export class App {
 	}
 
 	async load(): Promise<void> {
-		onView((v) => this.look.view(v));
+		onView((v) => (this.look.view(v), this.typed.view(v)));
 		({ site: this.site, config: this.config } = await loadSite(this.page));
 		if (await updatePage(this.site.build)) return;
 		watchInstall(this.menu, () => afterInstall(this));
@@ -274,13 +271,15 @@ export class App {
 
 	/** Start or go on. Only the tab that has the machine can do it. */
 	async start(fresh = false): Promise<void> {
+		// At once: what the user types from now on is for this Linux, and waits for it.
+		this.typed.hold();
+		if (!fresh && this.claim?.held) this.steps.begin(words.starts, "unknown");
 		await this.session?.end();
 		const { claim } = this, { id } = this.record!;
 		if (!claim?.held) {
 			this.claim = null;
 			return this.#other();
 		}
-		if (!fresh) this.steps.begin(words.starts, "unknown");
 		const has = await (async () => (fresh || await this.machines.enter(id)) && this.machines.startWith(id, (d) => this.content.release(d)))().catch((e) => {
 			if (this.claim === claim) throw e;
 		});
@@ -346,7 +345,7 @@ export class App {
 	#terminal(): Screen {
 		if (this.screen) return this.screen;
 		const s = this.screen = new Screen(el("term"));
-		s.onInput = (d) => this.session?.write(d);
+		s.onInput = (d) => this.typed.input(d);
 		s.onSize = (cols, rows) => this.session?.machine?.resize(cols, rows);
 		return s;
 	}
@@ -358,6 +357,7 @@ export class App {
 		on<Parameters<Steps["at"]>[0]>("step", (x) => {
 			this.#heard = performance.now();
 			this.#step = x;
+			if (x === "kernel") this.typed.hold();
 			if (x === "ready") return void this.#ready(s);
 			if (this.setup.busy) return;
 			this.steps.at(x);
@@ -368,7 +368,7 @@ export class App {
 			this.steps.progress(p.done, p.all);
 			this.#heard = performance.now();
 		});
-		on<Uint8Array>("output", (d) => this.#terminal().write(d));
+		on<Uint8Array>("output", (d) => (this.#terminal().write(d), this.typed.output(d)));
 		on<string>("log", (l) => this.note(l));
 		on<MachineStats>("stats", (x) => this.#stats(x, s));
 		on<NetReport>("net", (r) => {
@@ -434,6 +434,7 @@ export class App {
 		if (!filled) this.#fill(s);
 		s.machine?.resize(t.size.cols, t.size.rows);
 		t.focus();
+		this.typed.runs(s.how === "resumed");
 		this.menu.watch(s);
 		const { visits: v } = s.record;
 		this.note(`${v.resumed} of ${v.resumed + v.started} visits before went on from the saved memory`);

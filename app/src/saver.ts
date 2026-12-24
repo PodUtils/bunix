@@ -44,6 +44,7 @@ export class Saver {
 	#lookedAt = -Infinity;
 	#saved = false;
 	#looking = false;
+	#held = 0;
 
 	constructor(s: Saved, times?: Partial<SaveTimes>) {
 		this.#s = s;
@@ -69,6 +70,17 @@ export class Saver {
 		return this.#typedAt > 0;
 	}
 
+	/** `work` needs the worker of the machine until its end, as a file that is written. A save of the memory can end the worker: the one that runs ends first, and no other one begins. */
+	async during<T>(work: () => Promise<T>): Promise<T> {
+		this.#held++;
+		try {
+			await this.#s.serial(async () => {}).catch(() => {});
+			return await work();
+		} finally {
+			this.#held--;
+		}
+	}
+
 	look(hidden: boolean): void {
 		const { host, machine: m, state } = this.#s;
 		this.#hiddenSince = hidden ? host.now() : 0;
@@ -80,13 +92,13 @@ export class Saver {
 	async watch(): Promise<"sleep" | null> {
 		const { machine: m, state, host } = this.#s;
 		// One look at a time, with the save that comes of it.
-		if (!m || this.#looking || state !== "running" || !["running", "parked"].includes(m.state) || m.ending) return null;
+		if (!m || this.#looking || this.#held || state !== "running" || !["running", "parked"].includes(m.state) || m.ending) return null;
 		if (this.#saved && host.now() - this.#lookedAt < LOOK_MS) return null;
 		this.#lookedAt = host.now();
 		this.#looking = true;
 		try {
 			const input = this.#input, s = await m.refresh().catch(() => null) as MachineStats | null, now = host.now();
-			if (!s || input !== this.#input || this.#s.machine !== m || this.#s.state !== "running") return null;
+			if (!s || this.#held || input !== this.#input || this.#s.machine !== m || this.#s.state !== "running") return null;
 			const step = this.#plan.next({ now, hiddenSince: this.#hiddenSince, typedAt: this.#typedAt, stats: s });
 			if (step === "sleep") return step;
 			if (step) await this.keep(step).catch((e) => this.#s.log(`${step}: ${(e as Error).message}`));

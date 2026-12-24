@@ -35,6 +35,13 @@ const build = (t: Tab) => t.p.evaluate("globalThis.bunix?.site?.build ?? ''").th
 const kernel = (t: Tab) => t.p.evaluate("bunix.session.system.kernel");
 const FILES = "cd /home/user; cat mine; sha256sum <big; id -un; systemctl is-system-running --wait";
 
+/** The user closes the tab, and the page has its time for that. */
+async function leave(x: Bench, t: Tab): Promise<void> {
+	await x.b.ctx.newPage();
+	await t.p.close({ runBeforeUnload: true });
+	await wait(async () => !x.b.ctx.pages().includes(t.p), "the end of the tab");
+}
+
 /** `ready`: the user stays until all of the system is here. `end`: how the old visit ends. */
 async function go(x: Bench, ready: boolean, end: (t: Tab) => Promise<unknown>): Promise<void> {
 	const site = deployed(`${x.dir}-new`), show = new Switch(x, old), [was, is] = [readSite(old), readSite(site)];
@@ -66,8 +73,8 @@ async function go(x: Bench, ready: boolean, end: (t: Tab) => Promise<unknown>): 
 				break;
 			}
 			x.ok(i < 3, "the new page comes");
-			await wait(() => t.p.evaluate("navigator.serviceWorker.getRegistration().then((r) => !!r.waiting || r.active?.scriptURL && false)"), "the new version waits");
-			await t.p.close();
+			await wait(() => t.p.evaluate("navigator.serviceWorker.getRegistration().then((r) => !!r.waiting)"), "the new version waits");
+			await leave(x, t);
 		}
 		x.eq(await kernel(t), was.system.kernel, "the machine keeps its kernel while it runs");
 		x.eq(await t.must(FILES), files, "the files");
@@ -92,9 +99,9 @@ async function go(x: Bench, ready: boolean, end: (t: Tab) => Promise<unknown>): 
 
 await main({
 	/** The user has all of the old system, and closes the tab. */
-	whole: { run: (x) => go(x, true, (t) => t.p.close()) },
+	whole: { run: (x) => go(x, true, (t) => leave(x, t)) },
 	/** The user closes the tab before the rest of the image is here. */
-	early: { run: (x) => go(x, false, (t) => t.p.close()) },
+	early: { run: (x) => go(x, false, (t) => leave(x, t)) },
 	/** The browser dies in that moment. */
 	killed: { async run(x) {
 		await go(x, false, async () => {

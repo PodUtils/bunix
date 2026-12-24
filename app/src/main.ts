@@ -82,14 +82,12 @@ export class App {
 	/** The release of the machine that setup makes. */
 	release: Release | null = null;
 	/** The last lines of the logs, for a report. */
-	log: string[] = [];
-	#warnings: Problem[] = [];
+	log: string[] = []; #warnings: Problem[] = [];
 	readonly #notices = new NetNotices(() => void this.menu.do("relay"));
 	/** True when the kernel and the scripts of the machine are kept. */
 	#keeps: Promise<boolean> = Promise.resolve(false);
 	/** When the start got its last bytes of the ready machine, and the step that runs. */
-	#heard = 0;
-	#step = "";
+	#heard = 0; #step = "";
 
 	/** The page has a way out for all programs. */
 	get hasRelay(): boolean {
@@ -398,7 +396,9 @@ export class App {
 	/** The steps of a start say it when the site sends nothing. */
 	#look(): void {
 		if (document.body.dataset.view !== "steps") return;
-		const ms = Math.max(silentMs(), this.#step === "memory" ? performance.now() - this.#heard : 0, this.session?.machine?.stats?.image?.stuckMs ?? 0);
+		// A machine that opens its disks has no numbers yet, and it waits only for the first piece of each one.
+		const stats = this.session?.machine?.stats, opens = this.#step === "memory" || !stats && ["disk", "boot"].includes(this.#step);
+		const ms = Math.max(silentMs(), opens ? performance.now() - this.#heard : 0, stats?.image?.stuckMs ?? 0);
 		this.steps.silent(ms > SILENT_MS, () => this.retry());
 	}
 

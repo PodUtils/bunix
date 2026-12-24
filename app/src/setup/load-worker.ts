@@ -16,7 +16,7 @@ export interface LoadOrder {
 	places: string[];
 	/** The bytes of codec.wasm. */
 	codec: ArrayBuffer;
-	/** Get only so many bytes, from the start of the image. */
+	/** Get only so many bytes from the start of the image, and its last piece. */
 	first?: number;
 	/** Only say how much is here. */
 	look?: boolean;

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: 0BSD
 // "Use my own Linux" in a real browser. OWN is a directory with
-//   guest-import/, guest-plain   the maker of podos, for an image that does not have it
+//   guest-import/, guest-plain, guest-jobs   the maker of podos, for an image that does not have it
 //   alpine.tar.gz   the root of an Alpine for arm64, and alpine-x86.tar.gz one for x86-64
 //
 //   OWN=DIR node app/test/own.ts [CASE...]
@@ -15,7 +15,7 @@
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { main, type Bench } from "./case.ts";
-import { leave, open, page } from "./setup-steps.ts";
+import { leave, open, page, picture } from "./setup-steps.ts";
 import { sleep, type Tab } from "./site.ts";
 
 const own = process.env.OWN ?? "", PODOS = "/usr/lib/podos";
@@ -24,7 +24,7 @@ const own = process.env.OWN ?? "", PODOS = "/usr/lib/podos";
 async function bring(x: Bench, after: "kill" | "" = ""): Promise<Tab> {
 	const t = await open(x, after), dir = join(own, "guest-import");
 	if (!await t.p.evaluate("Object.values(bunix.newest.systems).some((s) => s.agent.limits.import)")) {
-		const files = [...readdirSync(dir).filter((f) => f.endsWith(".py")).map((f) => `guest-import/${f}`), "guest-plain"].map((f) => [f, readFileSync(join(own, f)).toString("base64")]);
+		const files = [...readdirSync(dir).filter((f) => f.endsWith(".py")).map((f) => `guest-import/${f}`), "guest-plain", "guest-jobs"].map((f) => [f, readFileSync(join(own, f)).toString("base64")]);
 		await t.p.evaluate(`(async () => {
 			for (const s of Object.values(bunix.newest.systems)) s.agent.limits.import = 600;
 			bunix.setup.prepare = async (w) => { for (const [f, b] of ${JSON.stringify(files)}) {
@@ -35,6 +35,7 @@ async function bring(x: Bench, after: "kill" | "" = ""): Promise<Tab> {
 		})()`);
 	}
 	await t.p.click("#setup-bring");
+	await picture(t, "own-choice");
 	return t;
 }
 
@@ -49,6 +50,7 @@ async function made(x: Bench, t: Tab): Promise<void> {
 	const t0 = Date.now(), steps: string[] = [];
 	for (let now = "", told = t0; await page(t) !== "ready"; await sleep(200)) {
 		const s = await t.p.evaluate("document.querySelector('#setup .setup-steps [data-s=now]')?.dataset.step ?? ''") as string, no = await said(t);
+		if (s === "read" && now !== s) await picture(t, "own-read");
 		if (s && s !== now) steps.push(`${now = s} at ${((Date.now() - t0) / 1000).toFixed(1)} s`);
 		if (no || Date.now() - t0 > 15 * 60_000) throw new Error(`${no || "15 minutes"}\n${await t.p.evaluate("(document.querySelector('#setup-say pre')?.textContent ?? '').slice(-2500) + '\\n' + bunix.log.slice(-25).join('\\n')")}`);
 		// An unknown Linux can stand still anywhere, so the log says at once how far it is.
@@ -57,12 +59,30 @@ async function made(x: Bench, t: Tab): Promise<void> {
 			console.log(`${((told - t0) / 1000).toFixed(0)} s: ${steps.at(-1)}; ${await t.p.evaluate("bunix.log.at(-1) + ' | ' + (document.querySelector('#setup-say pre')?.textContent ?? '').trim().split('\\n').at(-1) + ' | ' + (document.querySelector('.trouble:not([hidden])')?.innerText ?? '')")}\n   ${(await t.text().catch(String)).trim().split("\n").slice(-4).join(" / ")}`);
 		}
 	}
+	await picture(t, "own-ready");
 	x.note(`${steps.join(", ")}; ready at ${((Date.now() - t0) / 1000).toFixed(1)} s`);
 	const r = await t.p.evaluate("bunix.record") as { name: string; own: string; title: string };
 	x.note(`${r.name}: ${r.title}`);
 	x.eq(await t.p.evaluate("Promise.all([bunix.machines.list(), bunix.machines.unfinished()]).then((l) => l.flat().length)"), 1, "machines: the helper is gone");
 	await t.p.click("#setup button.main");
 	await t.waitRunning();
+}
+
+/** A hidden tab must not put a program to sleep that waits for the network. */
+async function jobs(x: Bench, t: Tab): Promise<void> {
+	const now = async (want: RegExp) => {
+		for (const end = Date.now() + 40_000; ; await sleep(500)) {
+			const l = await t.p.evaluate("bunix.session.machine.stats?.jobs ?? null") as string[] | null;
+			if (l && want.test(l.join())) return;
+			if (Date.now() > end) throw new Error(`the work of the user is ${JSON.stringify(l)}, and not ${want}`);
+		}
+	};
+	await now(/^$/);
+	await t.type("mkfifo ~/p; nc dl-cdn.alpinelinux.org 80 <>~/p &");
+	await now(/^nc\[\d+\] network$/);
+	await t.type("kill $!; rm ~/p");
+	await now(/^$/);
+	x.note("a program that waits for the network counts as work");
 }
 
 async function works(x: Bench, t: Tab, id: string): Promise<void> {
@@ -88,6 +108,7 @@ await main({
 		const t = await bring(x);
 		await choose(t, join(own, "alpine.tar.gz"));
 		await made(x, t);
+		await jobs(x, t);
 		await works(x, t, "alpine");
 	} },
 	image: { async run(x) {
@@ -120,6 +141,7 @@ await main({
 			await choose(t, file);
 			for (const end = Date.now() + 10 * 60_000; !(await said(t)); await sleep(300)) if (Date.now() > end) throw new Error(`no words about ${file}`);
 			x.match(await said(t), words);
+			await picture(t, `own-no-${file === junk ? "junk" : "x86"}`);
 		}
 		x.eq(await t.p.evaluate("Promise.all([bunix.machines.list(), bunix.machines.unfinished()]).then((l) => l.flat().length)"), 0, "machines after three refusals");
 	} },

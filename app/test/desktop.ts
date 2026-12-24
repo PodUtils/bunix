@@ -105,6 +105,26 @@ async function goesOn(t: Tab, x: Bench, pid: string, line: string): Promise<void
 	await shot(t, line.replaceAll(" ", "-"));
 }
 
+/**
+ * Reload or close the tab as a careful user does. A slow PC does not always
+ * finish its save in the moment that a browser gives a page (app/src/leaving.ts).
+ * Then the browser asks, the user stays, and goes a little later.
+ */
+async function leave(t: Tab, x: Bench, go: () => Promise<unknown>, left: () => Promise<boolean>): Promise<void> {
+	x.b.stays = true;
+	try {
+		for (let i = 0; i < 8; i++) {
+			const asked = x.b.asked;
+			await go();
+			for (const end = Date.now() + 15_000; x.b.asked === asked && Date.now() < end; await sleep(50)) if (await left()) return void (i && x.note(`the browser asked ${i} times before the tab could go`));
+			await sleep(3000);
+		}
+	} finally {
+		x.b.stays = false;
+	}
+	throw new Error("the page asked to stay each time");
+}
+
 /** The first save must include the paste and later typing, even if the editor was stopped. */
 async function replaceDuringSave(x: Bench, paragraph: string): Promise<void> {
 	const { t, pid } = await begin(x);
@@ -150,12 +170,12 @@ await main({
 		await t.p.click("#m-desktop");
 		await write(t, x, "after a look at the terminal");
 
-		await t.p.reload();
+		const born = () => t.p.evaluate<number, void>("performance.timeOrigin"), first = await born();
+		await leave(t, x, () => t.p.evaluate("(setTimeout(() => location.reload(), 0), 0)"), async () => await born().catch(() => first) !== first);
 		await goesOn(t, x, pid, "after a reload");
 
 		// Let Chromium close the tab as a user does. Closing the automation context skips the page's unload events.
-		await t.p.close({ runBeforeUnload: true });
-		await until("the tab closes", async () => !x.b.ctx.pages().includes(t.p));
+		await leave(t, x, () => t.p.close({ runBeforeUnload: true }), async () => !x.b.ctx.pages().includes(t.p));
 		await x.b.close();
 		await x.browser();
 		t = await x.tab();

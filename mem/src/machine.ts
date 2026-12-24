@@ -358,7 +358,7 @@ export class Machine extends EventTarget {
 				timer: setTimeout(() => this.goOn(), STILL_HERE),
 			};
 			if (between) Atomics.store(this.#end.done, 0, SAVED);
-			this.#worker?.postMessage({ t: "save-now", done: this.#end.done, page: this.#page() } satisfies ToVm);
+			this.#worker?.postMessage({ t: "save-now", done: this.#end.done, page: this.#page(), asks: navigator.userActivation?.hasBeenActive } satisfies ToVm);
 		}
 		const { done } = this.#end;
 		for (const end = performance.now() + ms; [0, WRITTEN].includes(Atomics.load(done, 0)) && performance.now() < end;);

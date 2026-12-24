@@ -146,6 +146,21 @@ for (const [types, name] of [[true, "input that comes after the page went on is 
 		assert.equal((await memoryOf(w)).first, types ? 94 : 0);
 	});
 
+test("where the browser can ask, a quick PC makes a whole save, and a slow one keeps the save of before", { timeout: 10_000 }, async (t) => {
+	for (const [ms, answer] of [[400, SAVED], [2500, OLDER]]) await t.test(`a start in ${ms} ms`, async (t) => {
+		const main = await savedDisk("main"), { state, kernel } = saving(main), w = await bootWorker(t, main, { kernel });
+		w.vm.report.ms = ms;
+		state.memory[0] = 93;
+		// A program has written, and that waits.
+		const waits = Promise.resolve(main.write(0, [block]));
+		assert.equal(await w.closeAnswer({ asks: true }), answer);
+		w.send({ t: "go-on" });
+		await waits;
+		w.vm.close();
+		if (answer === SAVED) assert.equal((await memoryOf(w)).first, 93, "all of the guest is in the new save");
+	});
+});
+
 test("an order that comes while the page ends waits until the page goes on", { timeout: 10_000 }, async (t) => {
 	const main = await savedDisk("main"), { state, kernel } = saving(main), w = await bootWorker(t, main, { kernel });
 	assert.equal(await w.closeAnswer(), SAVED);

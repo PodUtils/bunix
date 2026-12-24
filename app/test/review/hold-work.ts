@@ -96,15 +96,26 @@ echo "hold-job done ${n}" >/dev/hvc0`;
 	full: { run: x => counter(x, true) },
 
 	sqlite: { async run(x) {
-		let t = await x.first(init);
+		const control = process.env.HOLD_SQL_CASE ?? "default";
+		const cases = ["default", "direct", "extra", "extra-direct", "wal", "wal-direct", "dirsync", "dirsync-direct"];
+		x.ok(cases.includes(control), `unknown SQLite case ${control}`);
+		const direct = control.endsWith("direct"), journal = control.startsWith("wal") ? "WAL" : "DELETE";
+		const synchronous = control.startsWith("extra") ? "EXTRA" : "FULL";
+		const before = direct ? `const post = Worker.prototype.postMessage;
+			Worker.prototype.postMessage = function(m, ...rest) {
+				if (m?.t === "boot" && m.cfg) m = { ...m, cfg: { ...m.cfg, hold: false } };
+				return post.call(this, m, ...rest);
+			};` : "";
+		let t = await x.first(init + before);
 		await t.waitRunning();
 		await t.waitText(PROMPT);
 		const db = "/home/user/hold.sqlite";
 		await t.must(`cat >/run/hold-sql.py <<'PY'
-import sqlite3, sys, time
+import os, sqlite3, sys, time
 n = int(sys.argv[1])
 db = sqlite3.connect("${db}")
-db.execute("PRAGMA synchronous=FULL")
+assert db.execute("PRAGMA journal_mode=${journal}").fetchone()[0].upper() == "${journal}"
+db.execute("PRAGMA synchronous=${synchronous}")
 db.execute("CREATE TABLE IF NOT EXISTS result(n INTEGER PRIMARY KEY)")
 db.commit()
 with open("/dev/hvc0", "w", buffering=1) as out:
@@ -113,6 +124,13 @@ with open("/dev/hvc0", "w", buffering=1) as out:
     print("hold-job begin", n, file=out)
     db.execute("INSERT INTO result VALUES (?)", (n,))
     db.commit()
+    assert db.execute("SELECT count(*) FROM result WHERE n=?", (n,)).fetchone()[0] == 1
+    if ${control.startsWith("dirsync") ? "True" : "False"}:
+        fd = os.open("/home/user", os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
     print("hold-job done", n, file=out)
 PY`);
 		for (const [i, release] of [false, true, true, false].entries()) {
@@ -126,20 +144,21 @@ PY`);
 			if (release) await t.p.evaluate("bunix.session.machine.use()");
 			await t.waitFor(`workLines.some(x => x.what === "done" && x.n === ${n})`, 30000);
 			const ms = await t.p.evaluate(`workLines.find(x => x.what === "done" && x.n === ${n}).ms - workLines.find(x => x.what === "begin" && x.n === ${n}).ms`) as number;
-			x.note(`SQLite FULL commit, ${release ? "immediate use" : "natural release"}, trial ${n}: ${Math.round(ms)} ms`);
+			x.note(`SQLite ${journal}/${synchronous}, ${direct ? "hold disabled" : release ? "immediate use" : "natural release"}, trial ${n}: ${Math.round(ms)} ms`);
 		}
 		x.b.kill("browser");
 		await x.b.gone();
 		await x.b.close();
 		await x.browser();
-		t = await x.tab(init);
-		await t.waitRunning();
+		t = await x.tab(init + before);
+		const boot = await t.waitRunning();
+		x.note(`after kill: ${boot.how}, ${boot.why?.code ?? "matched"}`);
 		const check = await t.must(`python3 - <<'PY'
 import sqlite3
 db = sqlite3.connect("${db}")
 print(db.execute("PRAGMA integrity_check").fetchone()[0])
 print(*[row[0] for row in db.execute("SELECT n FROM result ORDER BY n")])
 PY`);
-		x.eq(check, "ok\\n1 2 3 4".replace("\\n", "\n"), "acknowledged SQLite rows after the kill");
+		x.eq(check, "ok\n1 2 3 4", "acknowledged SQLite rows after the kill");
 	} },
 });

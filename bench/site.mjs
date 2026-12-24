@@ -156,7 +156,7 @@ export async function visit({ env, dataDir, url, line: options, first, work }) {
 		r.noise = await stop();
 		if (!/^Linux .* aarch64$/m.test(r.answer)) throw new Error(`false answer: ${r.answer}`);
 		r.usage = await browser.group.usage();
-		Object.assign(r, await work({ page, line, host, t0 }));
+		Object.assign(r, await work({ page, line, host, t0, usage: () => browser.group.usage() }));
 		r.usageEnd = await browser.group.usage();
 		r.hosts = Object.fromEntries([...line.hosts].map(([h, c]) => [h, { ...c, lastAt: undefined }]));
 		r.faults = faults;

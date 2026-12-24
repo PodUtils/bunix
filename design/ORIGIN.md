@@ -205,5 +205,5 @@ e8583ff4f16c53c9a0df817f923c4695e1b6ec1131d0ee8ced4641fc95cc923d  shots/relief/u
 ff79d1deb5cf66b35fc085dbbb8cc746f0654936ac658fc96c91c0f240f49bae  shots/relief/ubuntu-terminal/light/core.2.webp
 2c24b403ce48be932f6b9bb867acd0586fe7e48eae1358199e252172bee38f10  shots/relief/ubuntu-terminal/light/core.r.webp
 12cd2e57f00b5e5d04a4ff6076fe2961af691c039fc25b6e0da88e30c9ff42b0  shots/relief/ubuntu-terminal/light/core.r2.webp
-1ebed7467de1e137d648b9ffdcf47dc306509a0dc5d953d072b12a3c54569aa0  shots/relief/inline.css
+456b4c06aad6e1ad110f046f1699e6e6451a6c1b401df389b2e0304944c9929b  shots/relief/inline.css
 ```

@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: 0BSD
+"""Check the shared pack import, ordered instructions and retirement limit."""
+
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+from asm import elf
+
+HERE = Path(__file__).resolve().parent
+START = 0x400000
+
+
+def main():
+    # The first function counts loop turns. Each turn takes two instructions.
+    words = [0x91000400, 0x17ffffff]
+    for size in range(4):
+        words.extend([size << 30 | 0x08dffc22, size << 30 | 0x089ffc22])
+    words.extend([0xd5033bbf, 0xd65f03c0])
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        guest = root / "guest"
+        guest.write_bytes(elf(START, [(START, struct.pack(f"<{len(words)}I", *words), 5, 0),
+            (0x500000, struct.pack("<Q", START + 8), 6, 0)]))
+        subprocess.run([sys.executable, HERE.parent / "aot.py", "--smp", "-o", root, guest], check=True)
+        objdump = Path(os.environ["LLVM"]) / "llvm-objdump"
+        assembly = subprocess.check_output([objdump, "-d", root / "pack.wasm"], text=True)
+        expected = ["atomic.fence", "i64.atomic.load", "i64.atomic.store",
+            "i32.atomic.load", "i32.atomic.store", "i32.atomic.load8_u",
+            "i32.atomic.store8", "i32.atomic.load16_u", "i32.atomic.store16"]
+        for op in expected:
+            if op not in assembly.split():
+                raise ValueError(f"No {op} in the pack")
+        subprocess.run(["node", HERE / "smp-budget.mjs", root / "pack.wasm"], check=True)
+
+
+if __name__ == "__main__":
+    main()

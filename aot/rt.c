@@ -173,7 +173,9 @@ COLD struct ret pk_cold(struct pk *k, u8 *x, u64 pc, i32 n, u32 e) {
 __attribute__((export_name("enter"), visibility("default"))) u64 pk_enter(u64 x_, u64 k_, u64 pc, u64 left) {
   struct pk *k = (struct pk *)(u32)k_;
   u8 *x = (u8 *)(u32)x_;
-  k->reserve = left;
+  // The SMP kernel checks the code epoch when a pack returns.
+  u64 outside = PK_SMP && left > BLOCK ? left - BLOCK : 0;
+  k->reserve = left - outside;
   i32 n = take(k, 0, 0);
   for (u32 cold = 0;;) {
     // After an exit the functions that were on the stack go on behind their
@@ -188,13 +190,13 @@ __attribute__((export_name("enter"), visibility("default"))) u64 pk_enter(u64 x_
     } else {
       // A loop of small functions that no pack has: the other tiers.
       *(u64 *)(x + 256) = pc;
-      return (k->reserve + (u64)(i64)n) << 8 | PC;
+      return (outside + k->reserve + (u64)(i64)n) << 8 | PC;
     }
     n = r.n;
     u32 code = k->code;
     if (code) {
       k->code = 0;
-      return (k->reserve + (u64)(i64)n) << 8 | code;
+      return (outside + k->reserve + (u64)(i64)n) << 8 | code;
     }
     pc = untag(r.pc);
   }

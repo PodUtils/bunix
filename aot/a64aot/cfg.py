@@ -44,7 +44,9 @@ class Func:
 class Image:
     """All functions of one ELF file."""
 
-    def __init__(self, elf):
+    def __init__(self, elf, smp=False):
+        self.smp = smp
+        self.max_block = 64 if smp else MAX_BLOCK
         self.elf = elf
         self.cache = {}
         self.funcs = {}
@@ -57,6 +59,9 @@ class Image:
         if i is None:
             w = self.elf.u32(pc)
             i = Insn(pc, 0, "bad") if w is None or not self.elf.is_exec(pc) else decode(pc, w)
+            # Let the kernel synchronize its code epoch at context changes.
+            if self.smp and i.op == "gen" and i.raw >> 24 == 0xd5:
+                i = Insn(pc, i.raw, "bad")
             self.cache[pc] = i
         return i
 
@@ -225,7 +230,7 @@ def find_blocks(img, f):
                     b.kind = i.op
                     pc = -1
                     break
-                if pc in lead or not inside(pc) or not pc & 4095 or len(b.ins) >= MAX_BLOCK:
+                if pc in lead or not inside(pc) or not pc & 4095 or len(b.ins) >= img.max_block:
                     break
 
 

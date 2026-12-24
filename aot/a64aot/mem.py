@@ -188,15 +188,17 @@ class Mem:
         return [self.load1(p, o, ty) for o, ty in parts]
 
     def load1(self, p, off, ty):
-        return self.t(f"load {ty}, ptr {self.gep(p, off) if off else p}, align 1, !tbaa !2")
+        op = "load volatile" if self.opt.smp else "load"
+        return self.t(f"{op} {ty}, ptr {self.gep(p, off) if off else p}, align 1, !tbaa !2")
 
     def store(self, i, parts):
         """Store [(offset, type, value)] as one access."""
         n = i.mem[2]
         low, h, off, va, slow = self.reach(i)
         p, join = self.host(low, h, off), self.lab("join")
+        op = "store volatile" if self.opt.smp else "store"
         for o, ty, v in parts:
-            self.i(f"store {ty} {v}, ptr {self.gep(p, o) if o else p}, align 1, !tbaa !2")
+            self.i(f"{op} {ty} {v}, ptr {self.gep(p, o) if o else p}, align 1, !tbaa !2")
         self.go(join)
         self.at(slow)
         w = self.words(parts, n)
@@ -242,7 +244,23 @@ class Mem:
         else:
             self.wx(r, self.t(f"{'sext' if sx else 'zext'} {ty} {v} to i64"))
 
+    def ordered_address(self, i):
+        # Let the emulator fill the TLB and execute the ordered access on a miss.
+        low, h, off, _, slow = self.reach(i)
+        ready = self.lab("ordered")
+        self.go(ready)
+        self.at(slow)
+        self.exit(i.pc, self.back, self.d)
+        self.at(ready)
+        return self.host(low, h, off)
+
     def op_ld(self, i):
+        if self.opt.smp and i.f.get("acq"):
+            p = self.ordered_address(i)
+            v = self.t(f"load atomic volatile i{8 * i.n}, ptr {p} seq_cst, align {i.n}")
+            if i.rt is not None:
+                self.extend(i.rt, i.n, i.sx, v)
+            return
         v, = self.load(i, [(0, f"i{8 * i.n}")])
         self.writeback(i)
         if i.rt is not None:
@@ -254,6 +272,11 @@ class Mem:
         return self.rx(r) if n == 8 else self.t(f"trunc i64 {self.rx(r)} to i{8 * n}")
 
     def op_st(self, i):
+        if self.opt.smp and i.f.get("acq"):
+            p = self.ordered_address(i)
+            v = self.narrow(i.rt, i.n)
+            self.i(f"store atomic volatile i{8 * i.n} {v}, ptr {p} seq_cst, align {i.n}")
+            return
         self.store(i, [(0, f"i{8 * i.n}", self.narrow(i.rt, i.n))])
         self.writeback(i)
 

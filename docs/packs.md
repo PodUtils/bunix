@@ -69,9 +69,24 @@ node aot/test/boot.mjs --src "$SDK" --bundle "$KERNEL" --image "$IMAGE" \
 
 The set5 JIT control completed with two CPUs and 512 MiB. It printed
 `50000 messages, 100000 increments` and exited zero. The binary contained
-LDAR, STLR, LDXR and STXR. Repeat the same workload with a matching SMP
-pack when its code invalidation interface is available. A pass with the
-JIT establishes the reference result only.
+LDAR, STLR, LDXR and STXR. Build a trial pack from the same executable. Set `LLVM` to the LLVM 22
+binary directory. This test uses interface 1, 32-bit shared memory and a
+kernel that checks the code epoch when a pack returns.
+
+```sh
+python3 aot/test/smp.py
+python3 aot/aot.py --abi 1 --smp -j2 --workload smp-litmus \
+  -o smp-pack smp-root/message
+node aot/test/boot.mjs --src "$SDK" --bundle "$KERNEL" --image "$IMAGE" \
+  --cpus 2 --packages smp.ext4 --jobs smp-jobs.tsv --packs smp-pack/pack.wasm \
+  --variants jit,smp-pack --pack-counts --show
+```
+
+The experimental SMP pack returns to the kernel after at most 64 guest
+instructions. It uses atomic operations for aligned acquire loads and
+release stores. The message test checks guest output and reports pack
+instructions. Kernel code invalidation, installation on secondary CPUs
+and single-job performance still require separate checks.
 
 ## Check the effect of grep on repeated searches
 

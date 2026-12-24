@@ -24,6 +24,7 @@ from a64aot.profile import Profile      # noqa: E402
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--abi", type=int, choices=sorted(abi.LAYOUTS), default=1, help="kernel pack interface (default: 1)")
+    p.add_argument("--smp", action="store_true", help="experimental pack for the 32-bit shared-memory interface 1 kernel")
     p.add_argument("--words", type=int, metavar="N", help="with a profile: only the N words that ran most often")
     p.add_argument("elf", nargs="*")
     p.add_argument("--root", help="find ELF files in this extracted image and explain omissions as JSON lines")
@@ -45,6 +46,8 @@ def main():
     a = p.parse_args()
     if a.words is not None and a.words < 1:
         p.error("--words must be positive")
+    if a.smp and a.abi != 1:
+        p.error("--smp requires --abi 1")
     if a.jobs < 1:
         p.error("-j must be positive")
     if a.root and (a.elf or not a.profile):
@@ -65,6 +68,7 @@ def main():
 def build(a, report):
     o = Options()
     o.layout = abi.LAYOUTS[a.abi]
+    o.smp = a.smp
     o.windows, o.inline = not a.no_windows, a.inline
     o.hints = not a.no_hints
     o.keep, o.jobs = a.keep, a.jobs
@@ -87,7 +91,7 @@ def build(a, report):
                 print(summary, file=coverage)
         print(summary)
         a.elf = [path for _, path in rows]
-    images = [Image(Elf(e)) for e in a.elf]
+    images = [Image(Elf(e), smp=o.smp) for e in a.elf]
     if prof:
         runs = [(-n, unit, pc) for unit, img in enumerate(images)
                 for pc, n in img.weigh(prof).items() if n > 0]

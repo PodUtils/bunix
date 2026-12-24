@@ -71,7 +71,14 @@ def decode(d, p, end):
             elif 21 <= k <= 34:
                 p += 1
         elif op == 0xfe:
-            raise ValueError("atomic instruction")
+            u.p = p
+            k = u.u()
+            if k == 3 and d[u.p] == 0:  # atomic.fence
+                p = u.p + 1
+            elif 0x10 <= k <= 0x1d:   # Atomic loads and stores have a memarg.
+                p = skip(d, skip(d, u.p))
+            else:
+                raise ValueError(f"unsupported atomic instruction {k}")
         out.append((op, at, v))
     return out
 

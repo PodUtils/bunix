@@ -69,7 +69,6 @@ class Options:
     chase = True        # also for pointers that a loop loads through themselves
     inline = False
     smp = False
-    shared = False
     max_pages = 65536
     workload = ""       # what the pack is for: a name, not a rule
     debug = False       # keep function names
@@ -78,6 +77,10 @@ class Options:
     jobs = 2
     test = False        # a runtime for tests: rt.c, PK_TEST
     hints = True        # branch hints for V8 (hint.py)
+
+    @property
+    def features(self):
+        return FEATURES + (",+atomics" if self.smp else "")
 
 
 class Unit:
@@ -107,6 +110,9 @@ class Unit:
         self.regions = [r for f in self.funcs for r in split(f, self.img.used)]
         self.starts = {r.start for r in self.regions}
         for r in self.regions:
+            if self.opt.smp:
+                for b in r.order:
+                    b.poll = True
             r.sym = self.prefix + r.sym
             for n, pc in enumerate(r.entries):
                 self.where[pc] = r.sym, n
@@ -158,7 +164,7 @@ class Module:
         here = {r.sym for _, r in funcs}
         other = sorted(set(re.findall(r"@(g\d*_[0-9a-f_]+)\(", body)) - here)
         decl = [intrinsic(n) for n in names] + [f"declare hidden {{ i64, i32 }} @{n}(ptr, ptr, i64, i32, i32) #0" for n in other]
-        return HEAD + "\n".join(decl) + "\n" + body + TAIL % FEATURES
+        return HEAD + "\n".join(decl) + "\n" + body + TAIL % self.opt.features
 
     def build(self, out, tools):
         """Make out/pack.wasm. The other files are in a directory of this
@@ -190,7 +196,7 @@ class Module:
         with open(t.path("linked.wasm"), "rb") as fh:
             d = fh.read()
         d = wasm.finish(d, [f.sym for f in self.regions],
-                        self.opt.shared, self.opt.max_pages, self.opt.debug,
+                        self.opt.smp, self.opt.max_pages, self.opt.debug,
                         hint.COLD if self.opt.hints else None)
         d += wasm.custom("kwemu.about", self.about()) + wasm.custom("kwemu.pack", self.index())
         with open(t.path("pack.wasm"), "wb") as fh:
@@ -205,7 +211,7 @@ class Module:
         `slots` is the first table slot, `pages` is 8 * the first page id. So
         packs of different builds never ask for the same place.
         """
-        t = abi.text(self.opt.layout, self.opt.shared)
+        t = abi.text(self.opt.layout, self.opt.smp)
         return json.dumps({
             "abi": t, "id": abi.ident(t), "workload": self.opt.workload,
             "pages": self.npages, "slots": len(self.regions), "words": self.words(),
@@ -261,8 +267,8 @@ class Tools:
 
     def runtime(self):
         flags = ("-Xclang", "-target-abi", "-Xclang", "experimental-mv",
-                 "--target=wasm32-unknown-unknown", "-O2", "-fvisibility=hidden", "-ffreestanding", "-fno-builtin", "-Wall", *abi.defines(self.opt.layout),
-                 *("-m" + x[1:] for x in FEATURES.split(",")))
+                 "--target=wasm32-unknown-unknown", "-O2", "-fvisibility=hidden", "-ffreestanding", "-fno-builtin", "-Wall", *abi.defines(self.opt.layout), f"-DPK_SMP={int(self.opt.smp)}",
+                 *("-m" + x[1:] for x in self.opt.features.split(",")))
         self.run("clang", *flags, *(["-DPK_TEST"] if self.opt.test else []), "-c", os.path.join(HERE, "../rt.c"), "-o", self.path("rt.o"))
         self.run("clang", *flags, "-emit-llvm", "-S", os.path.join(HERE, "../rt-inline.c"), "-o", self.path("inline.ll"))
         with open(self.path("inline.ll")) as fh:
@@ -274,7 +280,7 @@ class Tools:
             # llc takes no global from a file without a function.
             fh.write(HEAD.split("@")[0] + "@pk_pages = hidden addrspace(1) global i32 undef\ndefine hidden void @pk_none() { ret void }\n")
         for f in ("inline", "globals"):
-            self.run("llc", "-O2", *ABI, "-mattr=" + FEATURES, "-filetype=obj", self.path(f + ".ll"), "-o", self.path(f + ".o"))
+            self.run("llc", "-O2", *ABI, "-mattr=" + self.opt.features, "-filetype=obj", self.path(f + ".ll"), "-o", self.path(f + ".o"))
 
     def part(self, n):
         p = self.path
@@ -288,7 +294,7 @@ class Tools:
         if fixed != ir:
             with open(optimized, "w") as fh:
                 fh.write(fixed)
-        self.run("llc", "-O2", *ABI, "-mattr=" + FEATURES, "-filetype=obj", p(f"p{n}.opt.ll"), "-o", p(f"p{n}.o"))
+        self.run("llc", "-O2", *ABI, "-mattr=" + self.opt.features, "-filetype=obj", p(f"p{n}.opt.ll"), "-o", p(f"p{n}.o"))
         if self.opt.keep:
             self.run("opt", "-passes=verify", optimized, "-o", p(f"p{n}.opt.bc"))
         else:

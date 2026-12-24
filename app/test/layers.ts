@@ -7,8 +7,9 @@
 //   node app/test/layers.ts [CASE...]
 //
 //   start    a machine on the layers of a selection: first start, a later visit from the memory, a start from the disk
+//   setup    the wizard with the programs of a selection and one from the package manager
 //   file     both kinds of saved files, opened in another browser
-//   missing  a layer that the site does not have stops the start, and a later start works
+//   missing  without one of its layers Linux does not start, the page says why, and it goes on when the layer comes
 //   other    a disk never starts on other layers, or on none
 
 import { execFileSync } from "node:child_process";
@@ -21,6 +22,7 @@ import type { Release, System } from "../src/release.ts";
 import { selectionFor, withSelection } from "../systems/layers.ts";
 import { packages } from "../systems.ts";
 import { main, type Bench } from "./case.ts";
+import { leave, open, page, ready } from "./setup-steps.ts";
 import { sleep, type Tab } from "./site.ts";
 
 /** Make a private test package with two marker files and no guest packages. */
@@ -84,7 +86,7 @@ if (process.argv[2] === "--guest") {
 
 /** What the initramfs has mounted: the id of each layer, and its words about the safe mode, if there are any. */
 const IDS = "cat /usr/lib/kw-layer/id-* 2>/dev/null; grep -v '^kw-data: grew ' /run/kw-overlay.msg 2>/dev/null; true";
-const NO_PICKER = "delete globalThis.showSaveFilePicker;";
+const NO_PICKER = "delete globalThis.showSaveFilePicker; delete globalThis.showDirectoryPicker;";
 
 /** The release for a machine with the largest selection of the site. */
 function plan(x: Bench): { system: string; release: Release; p: System } {
@@ -142,6 +144,7 @@ await main({
 		await until(() => t.p.evaluate("bunix.session.machine.stats?.offline"), "the image and all layers are here");
 		// From the disk, and without the site.
 		await t.p.evaluate("bunix.session.powerOff()");
+		await until(() => t.p.evaluate("['off', 'gone'].includes(bunix.session?.state)"), "Linux is off");
 		x.s.down = true;
 		await t.p.goto(`${x.s.url}?m=${id}`);
 		r = await t.waitRunning(240_000);
@@ -152,7 +155,8 @@ await main({
 	park: { async run(x) {
 		const { t, ids } = await first(x);
 		await t.must("echo parked >/run/layer-check");
-		await t.p.evaluate("bunix.session.machine.park()");
+		// The answer of the last order can still be on its way, and then the guest is not quiet.
+		await until(() => t.p.evaluate("bunix.session.machine.park().then(() => true, () => false)"), "the guest stands still");
 		x.eq(await t.p.evaluate("bunix.session.machine.state"), "parked", "the guest parked");
 		await t.p.evaluate("bunix.session.wake()");
 		x.eq(await t.must(`cat /run/layer-check; ${IDS}`), `parked\n${ids}`, "the memory and layer disks after wake");
@@ -191,17 +195,39 @@ await main({
 		}
 	} },
 
+	setup: { async run(x) {
+		const t = await open(x), p = x.s.main, [layered] = p.selections!.map((s) => s.features).sort((a, b) => a.length - b.length), more = Object.keys(p.features!).find((id) => p.features![id]!.packages.length && !p.selections!.some((s) => s.features.includes(id)));
+		await t.p.click("#setup-own");
+		await until(() => page(t).then((n) => n !== "welcome"), "the first page");
+		for (let n = 0; await page(t) !== "progress" && n < 8; n++) {
+			if (await page(t) === "use" && layered!.includes("desktop")) await t.p.click("#use-desktop");
+			if (await page(t) === "features") for (const id of [...layered!, more]) if (id && id !== "desktop" && !await t.p.evaluate(`document.getElementById("feature-${id}").checked`)) await t.p.click(`#feature-${id}`);
+			await t.p.click("#setup button.main");
+			await sleep(300);
+		}
+		await ready(x, t);
+		const recipe = await t.p.evaluate("[bunix.record.features ?? [], bunix.record.name]") as [string[], string];
+		x.note(`${recipe[1]}: ${recipe[0].join(", ")}`);
+		await t.p.click("#setup button.main");
+		await t.waitRunning();
+		x.eq(await t.must("systemctl is-system-running || systemctl --failed --no-legend --plain"), "running", "systemd");
+		x.eq(await t.must("dpkg --audit; apt-get check >/dev/null && echo good"), "good", "the packages");
+		x.ok((await t.must(IDS)).length > 0, "the layers");
+		await leave(x, t);
+		await x.browser();
+		const again = await open(x), seen = await again.waitRunning();
+		x.eq(seen.how, "resumed", `the next visit: ${JSON.stringify(seen.why)}`);
+	} },
+
 	missing: { async run(x) {
 		const { release, system, p } = plan(x), t = await x.tab(), top = p.layers!.at(-1)!;
 		await t.waitView("setup");
 		x.s.refuse = (path) => path.startsWith(`/c/${top}/`);
 		await make(t, { release, system });
-		const said = await problem(t);
-		x.match(said, /^problem: [^]*content-(missing|offline)/, `a start without a layer: ${said}`);
+		// Linux never starts without it, and the user hears why nothing goes on.
+		await until(() => t.p.evaluate("/isn't sending/.test(document.body.innerText)"), "the words about the site");
+		x.eq(await t.p.evaluate("bunix.session.state"), "starting", "Linux waits");
 		x.s.refuse = () => false;
-		await t.p.goto(x.s.url);
-		await t.waitView("setup");
-		await make(t, { release, system });
 		await t.waitRunning(240_000);
 		x.eq((await t.must(IDS)).split("\n").length, p.layers!.length, "the layers when the site has them again");
 	} },
@@ -210,6 +236,7 @@ await main({
 		const { t, id, system } = await first(x);
 		await t.must("echo mine >/home/user/f; sync");
 		await t.p.evaluate("bunix.session.powerOff()");
+		await until(() => t.p.evaluate("['off', 'gone'].includes(bunix.session?.state)"), "Linux is off");
 		// The same image, but the plain one: as a fault of the page would give it.
 		await t.p.evaluate(async ([id, release]) => {
 			const { machines } = (globalThis as never as { bunix: { machines: { get(id: string): Promise<object>; tryRelease(r: object, n: object): Promise<object> } } }).bunix;

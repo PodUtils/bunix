@@ -47,12 +47,16 @@ try {
 			bunixTest.machine = { ...bunixTest.machine, vmWorker: "${worker}?phase=${phase}" };
 		}`;
 		tab = await Tab.open(browser, site, script);
-		const start = await tab.waitRunning();
-		assert.equal(start.how, "resumed", "precondition: the prepared pair must resume");
 		const stop = AbortSignal.timeout(45_000);
 		await Promise.race([gate.promise, new Promise<never>((_, reject) =>
 			stop.addEventListener("abort", () => reject(new Error("first save did not reach " + phase)), { once: true }))]);
-		assert.equal(await tab.p.evaluate("navigator.userActivation.hasBeenActive"), false);
+		// Playwright evaluate grants user activation. Inspect this document without it.
+		const observer = await browser.ctx.newCDPSession(tab.p);
+		const inspected: { result: { value: { active: boolean; how: string } } } = await observer.send("Runtime.evaluate", {
+			expression: "({ active: navigator.userActivation.hasBeenActive, how: bunix.session.how })",
+			userGesture: false, returnByValue: true,
+		});
+		assert.deepEqual(inspected.result.value, { active: false, how: "resumed" });
 		const asked = browser.asked;
 		if (way === "reload") await tab.p.reload();
 		else if (way === "kill") {

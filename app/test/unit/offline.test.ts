@@ -56,7 +56,7 @@ test("the page says that Linux starts without internet only when each part is he
 	await until(() => pauses.length === 1);
 	o.stats(stats(true, 4, 4));
 	const image = r.parts[s.image]!.bytes, kernel = r.parts[s.kernel]!.bytes, runtime = r.parts[s.runtime]!.bytes;
-	assert.deepEqual(o.state, { ready: false, missing: true, have: image + kernel, all: image + kernel + runtime, waits: true });
+	assert.deepEqual(o.state, { ready: false, missing: true, have: image + kernel, all: image + kernel + runtime, waits: true, noRoom: false });
 	assert.ok(log.some((l) => l.includes("content-missing")));
 
 	bad.clear();
@@ -66,7 +66,7 @@ test("the page says that Linux starts without internet only when each part is he
 	shell = true;
 	go();
 	assert.equal(await done, true);
-	assert.deepEqual(o.state, { ready: true, missing: false, have: image + kernel + runtime, all: image + kernel + runtime, waits: false });
+	assert.deepEqual(o.state, { ready: true, missing: false, have: image + kernel + runtime, all: image + kernel + runtime, waits: false, noRoom: false });
 	assert.deepEqual(pauses, [5000, 10_000]);
 
 	// The drive lost a chunk of the image, or it never came.

@@ -14,6 +14,7 @@ for (const cut of [false, true]) test(`full drive during release, ${cut ? "cut w
 	const dir = new ModelDir(), h = new History(blocks + 1);
 	const first = await SegDisk.open(dir.mount(), { ...opts, create: true });
 	await first.format({ size: (blocks + 1) * BLOCK, segment });
+	await first.write(blocks * BLOCK, [dataOf(h.change(blocks, 1, false), blocks, 1)]);
 	const base = h.change(blocks, 1, false);
 	await first.write(blocks * BLOCK, [dataOf(base, blocks, 1)]);
 	await first.stop();
@@ -25,8 +26,8 @@ for (const cut of [false, true]) test(`full drive during release, ${cut ? "cut w
 	const v = new SegDevice(d), point = d.point;
 	dir.quota = dir.bytes;
 	// This change has data that compresses poorly.
-	let op = h.change(0, blocks, false);
-	while (Math.imul(op, 0x9e3779b1) >= 0) op = h.change(0, blocks, false);
+	const op = h.change(0, blocks, false);
+	assert.ok(Math.imul(op, 0x9e3779b1) < 0);
 	const bytes = dataOf(op, 0, blocks);
 	try {
 		v.hold.begin();

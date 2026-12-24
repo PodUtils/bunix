@@ -261,7 +261,8 @@ export class App {
 
 	/** Start or go on. Only the tab that has the machine can do it. */
 	async start(fresh = false): Promise<void> {
-		// At once: what the user types from now on is for this Linux.
+		// At once: what the user types from now on is for this Linux, and waits for it.
+		this.typed.hold();
 		if (!fresh && this.claim?.held) this.steps.begin(words.starts, "unknown");
 		await this.session?.end();
 		const { claim } = this, { id } = this.record!;

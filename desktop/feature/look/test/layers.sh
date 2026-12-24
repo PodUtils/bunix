@@ -33,7 +33,7 @@ inside() { chroot "$r" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/
 inside dpkg-query -W -f '${Package} ${Version}\n' | sort >"$w/before"
 # Only the tools of the photographer come from outside, and no package of a layer may change for them.
 inside apt-get -qq update
-inside apt-get -qq install -y --no-install-recommends --no-upgrade xvfb x11-xserver-utils x11-utils xdotool wmctrl imagemagick faketime dbus-x11 dbus-daemon \
+inside apt-get -qq install -y --no-install-recommends --no-upgrade xvfb x11-xserver-utils x11-utils xdotool wmctrl imagemagick faketime \
 	python3-numpy python3-pil at-spi2-core python3-pyatspi openssl libnss3-tools procps fontconfig libgtk-3-bin >/dev/null
 inside dpkg-query -W -f '${Package} ${Version}\n' | sort >"$w/after"
 changed=$(comm -23 "$w/before" "$w/after"); [ -z "$changed" ] || { printf 'layers: the tools changed packages of the layers:\n%s\n' "$changed" >&2; exit 1; }

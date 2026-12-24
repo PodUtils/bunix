@@ -1,4 +1,7 @@
 #!/bin/bash
+# SPDX-License-Identifier: 0BSD
+# A tool for the hand of whoever works on the look, in its container: short, and not part of any build.
+# shellcheck disable=SC2046,SC2164,SC2155,SC2034,SC2115,SC2038,SC2140,SC1007,SC2086
 # files.sh : FILES for start.ts and count.sh: what a light desktop at 96 dpi reads (in look-cross, as root)
 set -e; F=/look/native/arm; O=/look/native/out; rm -rf $F; L=usr/share/bunix/look
 mkdir -p $F/usr/{bin,share/{bunix/look/{light,dark,programs,wall},icewm/themes,themes,icons,fonts/truetype/bunix},lib/systemd/user/web-desktop.target.wants} $F/var/lib/podos

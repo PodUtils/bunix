@@ -1,4 +1,7 @@
 #!/bin/bash
+# SPDX-License-Identifier: 0BSD
+# A tool for the hand of whoever works on the look, in its container: short, and not part of any build.
+# shellcheck disable=SC2046,SC2164,SC2155,SC2034,SC2115,SC2038,SC2140,SC1007,SC2086
 # count.sh OLD NEW : instructions of the guest for the desktop, old and new (in look-count, /arm is the root of arm64)
 #   OLD, NEW   directories with files that go over the root, as FILES of start.ts
 # Each program runs under qemu that counts. The screen is an arm64 Xvfb, counted too.

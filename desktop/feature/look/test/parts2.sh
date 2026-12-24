@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: 0BSD
 # parts2.sh SYSTEM MODE SCALE NAME... : prepares the user and the look, then parts2.py (as root in the container)
 set -e; N=/look/native; T=/look/src/test; sys=$1 mode=$2 scale=$3; shift 3; H=/home/user; export PYTHONDONTWRITEBYTECODE=1; dpi=$((96*scale)); O=${PARTS:-/look/parts2}
 id user >/dev/null 2>&1 || useradd -m -s /bin/bash user; pkill -u user 2>/dev/null || true; sleep .5; rm -rf $H /tmp/run-user /tmp/.X8*-lock; mkdir -p $H /tmp/run-user /var/lib/podos $O /etc/xdg
@@ -15,12 +16,13 @@ if which soffice >/dev/null; then
 [ $T/data/letter-short.html -nt letter-short.odt ] && { cp $T/data/letter-short.html .; soffice --headless --convert-to odt:writer8 --infilter='HTML (StarWriter)' letter-short.html >/dev/null; }
 [ $T/data/budget-short.csv -nt budget-short.ods ] && soffice --headless --convert-to ods --infilter='CSV:44,34,76,1,,0,false,true,false,false,false,-1' $T/data/budget-short.csv >/dev/null; fi
 cp $T/data/small.html $T/data/garden.svg valley.png www/; [ -s ca.pem ] || { openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=photo -keyout ca.key -out ca.pem 2>/dev/null; openssl req -newkey rsa:2048 -nodes -subj /CN=garden.example -keyout s.key -out s.csr 2>/dev/null; printf "subjectAltName=DNS:garden.example" > ext; openssl x509 -req -in s.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 30 -extfile ext -out s.pem 2>/dev/null; }
-mkdir -p /etc/firefox-esr/policies /etc/firefox/policies; printf "{"policies":{"Certificates":{"Install":["/look/native/data/ca.pem"]}}}" | tee /etc/firefox-esr/policies/policies.json > /etc/firefox/policies/policies.json; mkdir -p /usr/lib/mozilla/certificates /usr/lib/firefox-esr/distribution; cp ca.pem /usr/lib/mozilla/certificates/photo-ca.pem; chmod a+r /usr/lib/mozilla/certificates/photo-ca.pem; cp /etc/firefox/policies/policies.json /usr/lib/firefox-esr/distribution/
+# Firefox trusts the certificate of this one page (certutil below puts it into the profile).
+mkdir -p /usr/lib/mozilla/certificates; cp ca.pem /usr/lib/mozilla/certificates/photo-ca.pem; chmod a+r /usr/lib/mozilla/certificates/photo-ca.pem
 pgrep -f photo-https >/dev/null || (cd www && setsid python3 -c "import http.server,ssl;s=http.server.ThreadingHTTPServer((chr(0)[:0],443),http.server.SimpleHTTPRequestHandler);c=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);c.load_cert_chain(chr(46)+chr(46)+chr(47)+chr(115)+chr(46)+chr(112)+chr(101)+chr(109),chr(46)+chr(46)+chr(47)+chr(115)+chr(46)+chr(107)+chr(101)+chr(121));s.socket=c.wrap_socket(s.socket,server_side=True);s.serve_forever()" photo-https >/dev/null 2>&1 &)
 mkdir -p $H/{Documents,Downloads,Music,Pictures,Videos,Projects} $H/.config/{bunix,gtk-3.0,vlc,glib-2.0/settings,libreoffice/4/user} $H/.local/share
-cp letter-short.odt $H/Letter.odt 2>/dev/null || true; cp budget-short.ods $H/.budget.ods 2>/dev/null || true; cp valley.png $H/Pictures/; cp valley.mp4 $H/Videos/ 2>/dev/null || true; cp $T/data/hello-short.py $H/Projects/hello.py; cp $T/data/notes.txt $H/
+cp letter-short.odt $H/Letter.odt 2>/dev/null || true; cp budget-short.ods $H/.budget.ods 2>/dev/null || true; cp valley.png $H/Pictures/; cp valley.mp4 $H/Videos/ 2>/dev/null || true; cp $T/data/hello-short.txt $H/Projects/hello.py; cp $T/data/notes.txt $H/
 printf 'XDG_DOWNLOAD_DIR="$HOME/Downloads"\nXDG_DOCUMENTS_DIR="$HOME/Documents"\nXDG_MUSIC_DIR="$HOME/Music"\nXDG_PICTURES_DIR="$HOME/Pictures"\nXDG_VIDEOS_DIR="$HOME/Videos"\nXDG_DESKTOP_DIR="$HOME"\n' > $H/.config/user-dirs.dirs
-printf 'dark %d\nwelcome 0\n' $([ $mode = dark ] && echo 1 || echo 0) > $H/.config/bunix/look.conf
+printf 'dark %d\nwelcome 0\n' "$([ "$mode" = dark ] && echo 1 || echo 0)" > $H/.config/bunix/look.conf
 item() { echo "<item oor:path=\"$1\"><prop oor:name=\"$2\" oor:op=\"fuse\"><value>$3</value></prop></item>"; }
 { echo '<?xml version="1.0" encoding="UTF-8"?><oor:items xmlns:oor="http://openoffice.org/2001/registry" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">'
 item /org.openoffice.Office.UI.ToolbarMode ActiveWriter Single; item /org.openoffice.Office.UI.ToolbarMode ActiveCalc Single
@@ -43,4 +45,5 @@ P
 done
 printf 'P6 1 1 255\n\377\377\377' > /tmp/w.ppm; printf 'P6 1 1 255\n\0\0\0' > /tmp/b.ppm; for g in white:w black:b; do python3 /look/src/build/wall.py /tmp/${g#*:}.ppm /tmp/${g%:*}.bwa $mode; done
 python3 /look/src/build/wall.py /usr/share/bunix/look/wall-$mode-${scale}x.png /usr/share/bunix/look/wall/$sys-$mode.bwa $mode $((800*scale))x$((500*scale))
-chown -R user:user $H /tmp/run-user; chmod 700 /tmp/run-user; chmod 777 $O; chmod a+r /tmp/*.bwa; cd /; HOME=$H setpriv --reuid=user --regid=user --init-groups python3 $([ "$*" = simple ] && echo "$T/simple.py $O" || echo "$T/parts2.py $sys $mode $scale $O $*"); sync
+chown -R user:user $H /tmp/run-user; chmod 700 /tmp/run-user; chmod 777 $O; chmod a+r /tmp/*.bwa; cd /; as_user() { HOME=$H setpriv --reuid=user --regid=user --init-groups python3 "$@"; }
+if [ "$*" = simple ]; then as_user "$T/simple.py" "$O"; else as_user "$T/parts2.py" "$sys" "$mode" "$scale" "$O" "$@"; fi; sync

@@ -18,7 +18,7 @@ trap end EXIT
 image=$(find "$layers" -maxdepth 1 -name '*.kwroot.erofs' | head -1); [ -n "$image" ] || { echo "layers: no image in $layers" >&2; exit 1; }
 # The list of the selection has its layers from the lowest to the highest.
 mapfile -t parts < <(python3 -c 'import json,sys; print(*(l["name"] for l in json.load(open(sys.argv[1]))["layers"]), sep="\n")' "$layers/$want.json")
-lower= n=0
+lower='' n=0
 for f in "$image" "${parts[@]/%/.erofs}"; do
 	case $f in /*) ;; *) f=$layers/$f ;; esac
 	mkdir "$w/l$n"; { mount -t erofs -o ro,loop "$f" "$w/l$n" 2>/dev/null || fsck.erofs --extract="$w/l$n" --overwrite "$f" >/dev/null; }; lower=$w/l$n${lower:+:$lower}; n=$((n + 1))

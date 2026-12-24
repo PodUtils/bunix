@@ -1,4 +1,7 @@
 #!/bin/bash
+# SPDX-License-Identifier: 0BSD
+# A tool for the hand of whoever works on the look, in its container: short, and not part of any build.
+# shellcheck disable=SC2046,SC2164,SC2155,SC2034,SC2115,SC2038,SC2140,SC1007,SC2086
 # parts.sh SYSTEM MODE [NAME...] : prepares the user and the look, then parts.py (as root in the container of Dockerfile.apps)
 # The look of SYSTEM must be built in /look/native/out-SYSTEM. Pictures go to /look/parts.
 set -e; N=/look/native; T=/look/src/test; sys=$1 mode=$2; shift 2; H=/home/user; export PYTHONDONTWRITEBYTECODE=1
@@ -15,7 +18,7 @@ cd /
 if [ ! -s $N/data/letter.odt ]; then (cd $N/data; cp $T/data/letter.html .; HOME=/tmp soffice --headless --convert-to odt:writer8 --infilter='HTML (StarWriter)' letter.html; HOME=/tmp soffice --headless --convert-to ods --infilter='CSV:44,34,76,1,,0,false,true,false,false,false,-1' $T/data/budget.csv; ls -la) >/dev/null; fi
 mkdir -p $N/data/www; cp $T/data/garden.html $N/data/www/index.html; cp $N/data/valley.png $N/data/www/; pgrep -f "http.server 80" >/dev/null || (cd $N/data/www && setsid python3 -m http.server 80 >/dev/null 2>&1 &)
 mkdir -p $H/{Documents,Downloads,Music,Pictures,Videos,Desktop,Projects} $H/.config/{bunix,gtk-3.0,vlc,geany,xfce4/xfconf} $H/.local/share
-cp $N/data/letter.odt "$H/Documents/Letter to the school.odt"; cp $N/data/budget*.ods "$H/Documents/Budget 2027.ods"; cp $N/data/valley.png $H/Pictures/; cp $N/data/valley.mp4 $H/Videos/; cp $T/data/hello.py $H/Projects/; cp $T/data/notes.txt $H/; cp $N/data/letter.odt "$H/Letter.odt"; cp "$H/Documents/Budget 2027.ods" $H/
+cp $N/data/letter.odt "$H/Documents/Letter to the school.odt"; cp $N/data/budget*.ods "$H/Documents/Budget 2027.ods"; cp $N/data/valley.png $H/Pictures/; cp $N/data/valley.mp4 $H/Videos/; cp $T/data/hello.txt $H/Projects/; cp $T/data/notes.txt $H/; cp $N/data/letter.odt "$H/Letter.odt"; cp "$H/Documents/Budget 2027.ods" $H/
 printf 'XDG_DOWNLOAD_DIR="$HOME/Downloads"\nXDG_DOCUMENTS_DIR="$HOME/Documents"\nXDG_MUSIC_DIR="$HOME/Music"\nXDG_PICTURES_DIR="$HOME/Pictures"\nXDG_VIDEOS_DIR="$HOME/Videos"\nXDG_DESKTOP_DIR="$HOME/Desktop"\n' > $H/.config/user-dirs.dirs
 i=0; for f in "notes.txt" "Documents/Budget%202027.ods" "Documents/Letter%20to%20the%20school.odt"; do i=$((i+1)); echo "  <bookmark href=\"file://$H/$f\" added=\"2026-12-23T0$i:00:00Z\" modified=\"2026-12-23T0$i:00:00Z\" visited=\"2026-12-23T0$i:00:00Z\">"; done > $H/.local/share/recently-used.xbel
 printf 'dark %d\nuser user\nwelcome 0\n' $([ $mode = dark ] && echo 1 || echo 0) > $H/.config/bunix/look.conf

@@ -1,4 +1,7 @@
 #!/bin/bash
+# SPDX-License-Identifier: 0BSD
+# A tool for the hand of whoever works on the look, in its container: short, and not part of any build.
+# shellcheck disable=SC2046,SC2164,SC2155,SC2034,SC2115,SC2038,SC2140,SC1007,SC2086
 # shot.sh MODE DISPLAY [DPI] [WxH] [USER SETTINGS LINE] : pictures of the look in Xvfb, as the user user of the container
 if [ $(id -u) = 0 ]; then id user >/dev/null 2>&1 || useradd -m user; mkdir -p /look/pics /var/lib/podos; chmod 777 /look/pics; N=/look/native
   cp -r $N/out/usr/share/. /usr/share/; cp $N/web-programs /var/lib/podos/web-programs; [ -e /usr/share/icons/bunix-light ] || for m in light dark; do mkdir -p /usr/share/icons/bunix-$m; printf '[Icon Theme]\nName=bunix\nInherits=Papirus%s\nDirectories=\n' $([ $m = dark ] && echo -Dark) > /usr/share/icons/bunix-$m/index.theme; done

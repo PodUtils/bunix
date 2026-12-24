@@ -1,4 +1,7 @@
 #!/bin/bash
+# SPDX-License-Identifier: 0BSD
+# A tool for the hand of whoever works on the look, in its container: short, and not part of any build.
+# shellcheck disable=SC2046,SC2164,SC2155,SC2034,SC2115,SC2038,SC2140,SC1007,SC2086
 # set.sh : pictures of the settings window, in Xvfb
 if [ $(id -u) = 0 ]; then N=/look/native; rm -rf /usr/share/bunix; cp -r $N/out/usr/share/. /usr/share/; cp $N/web-programs /var/lib/podos/web-programs; exec setpriv --reuid=user --regid=user --init-groups env -i PATH=$PATH bash $0 "$@"; fi
 export DISPLAY=:66 HOME=/home/user/66/user LANG=C.UTF-8 TZ=Asia/Kathmandu USER=user; rm -rf $HOME; mkdir -p $HOME/.config/{bunix,icewm}; cd $HOME

@@ -1,4 +1,7 @@
 #!/bin/bash
+# SPDX-License-Identifier: 0BSD
+# A tool for the hand of whoever works on the look, in its container: short, and not part of any build.
+# shellcheck disable=SC2046,SC2164,SC2155,SC2034,SC2115,SC2038,SC2140,SC1007,SC2086
 # facts.sh OUT : what fastfetch says in each system, with its logo, for the screenshots (on the host, with docker)
 # The system, its version, the shell and the logo are real, from a container of that system. Lines that only our
 # machine knows are written here by hand: processor, desktop, windows.

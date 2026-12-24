@@ -1,4 +1,7 @@
 #!/bin/bash
+# SPDX-License-Identifier: 0BSD
+# A tool for the hand of whoever works on the look, in its container: short, and not part of any build.
+# shellcheck disable=SC2046,SC2164,SC2155,SC2034,SC2115,SC2038,SC2140,SC1007,SC2086
 # build.sh : everything of the look into /look/native/out, and the shell for amd64 (in look-dev)
 set -e; N=/look/native; A=/look/assets; cd $N; mkdir -p own hem walls fonts
 if [ ! -s own/firefox-esr.png ]; then t=$(mktemp -d); cd $t; apt-get download -qq firefox-esr libreoffice-common 2>/dev/null; for d in *.deb; do dpkg-deb --fsys-tarfile $d | tar x --wildcards './usr/share/icons/hicolor/*' 2>/dev/null || true; done

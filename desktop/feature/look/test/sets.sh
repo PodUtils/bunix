@@ -1,4 +1,7 @@
 #!/bin/bash
+# SPDX-License-Identifier: 0BSD
+# A tool for the hand of whoever works on the look, in its container: short, and not part of any build.
+# shellcheck disable=SC2046,SC2164,SC2155,SC2034,SC2115,SC2038,SC2140,SC1007,SC2086
 # sets.sh : the pictures for the lead: both modes, one filled window, both file managers, each set of icons (in look-dev)
 cd /look/native; rm -f /look/pics/2-* /look/native/sets.done
 FM=thunar TAG=dark bash shot.sh dark 73 > /tmp/t3.log 2>&1; FM=thunar TAG=light bash shot.sh light 72 > /tmp/t2.log 2>&1; FM=pcmanfm TAG=pcmanfm bash shot.sh light 74 > /tmp/t4.log 2>&1

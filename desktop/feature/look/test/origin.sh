@@ -18,7 +18,7 @@ if [ "$what" = all ] || [ "$what" = build ]; then
 	curl -fsSL -o variable.ttf "$G/AtkinsonHyperlegibleNext%5Bwght%5D.ttf"; curl -fsSL -O "$G/OFL.txt"
 	for w in 400 600; do fonttools varLib.instancer variable.ttf wght=$w -o an-$w.ttf 2>&1 | tail -1; done
 	cd $A/font-jetbrains-mono; curl -fsSL -o /tmp/jb.deb http://archive.ubuntu.com/ubuntu/pool/universe/f/fonts-jetbrains-mono/fonts-jetbrains-mono_2.304+ds-4_all.deb
-	rm -rf /tmp/jb; dpkg-deb -x /tmp/jb.deb /tmp/jb; find /tmp/jb -name "JetBrainsMono-Regular.ttf" -o -name "JetBrainsMono-Bold.ttf" | xargs -I{} cp {} .
+	rm -rf /tmp/jb; dpkg-deb -x /tmp/jb.deb /tmp/jb; find /tmp/jb \( -name "JetBrainsMono-Regular.ttf" -o -name "JetBrainsMono-Bold.ttf" \) -print0 | xargs -0 -I{} cp {} .
 	sha256sum -c - <<-S
 	587fe1c01c3c1a8c579edd0d213476b3db625269bd5f43a7ec4ead6826f64557  JetBrainsMono-Bold.ttf
 	bb03b32b13f66bb799975d478d3725fbed9101728d46ffda995e87d7847fda2d  JetBrainsMono-Regular.ttf

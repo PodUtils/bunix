@@ -17,9 +17,13 @@ export interface EarlyKeys {
 const early: EarlyKeys = { list: [], onTake: null };
 (globalThis as { bunixKeys?: EarlyKeys }).bunixKeys = early;
 
+/** "Open Linux" was pressed, and the picture grows into the window. The button has the focus still, but the user is in Linux. */
+const opens = (): boolean => document.body?.dataset.cover === "in";
+
 /** Nothing on the page has the focus, and the page shows or starts a Linux. */
 function nobody(): boolean {
 	const a = document.activeElement, view = document.body?.dataset.view;
+	if (opens()) return !document.querySelector("dialog[open]");
 	// A button that is gone from the page keeps the focus for a moment.
 	return (!a || a === document.body || a === document.documentElement || !a.checkVisibility()) && !document.querySelector("dialog[open]") && (!view || ["wait", "steps", "machine"].includes(view));
 }
@@ -36,10 +40,12 @@ function browsers(e: KeyboardEvent): boolean {
 	// The user marked text on the page, and copies it. For Linux it would be the end of the program that runs.
 	if (e.ctrlKey && e.key.toLowerCase() === "c") return !!getSelection()?.toString();
 	// Without a mouse, Tab is the way to the buttons. In a line that was begun it completes a name.
-	return e.key === "Tab" && !early.list.length && document.body?.dataset.view !== "machine";
+	return e.key === "Tab" && !early.list.length && document.body?.dataset.view !== "machine" && !opens();
 }
 
 addEventListener("keydown", (e) => {
+	// The key that pressed the button is down still. It is not a line for the shell.
+	if (opens() && e.repeat && (e.key === "Enter" || e.key === " ")) return e.preventDefault();
 	const keys = e.isComposing || !nobody() || browsers(e) ? null : bytesOf(e);
 	if (keys !== null) take(e, { keys });
 }, true);

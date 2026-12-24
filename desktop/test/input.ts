@@ -7,7 +7,7 @@
 // Environment: see desk.ts. SHOT: a directory for a picture after each check.
 
 import assert from "node:assert/strict";
-import { binary, check, clickStart, copyAll, d, freshEditor, main, program, SCRIPT, user } from "./checks.ts";
+import { binary, check, clickStart, copyAll, d, firstLine, freshEditor, main, program, SCRIPT, user } from "./checks.ts";
 import { sleep } from "./desk.ts";
 
 await main(async () => {
@@ -74,12 +74,13 @@ await main(async () => {
 	for (const [name, wait, between] of [["click-then-type", 100, 60], ["click-then-type-fast", 0, 0]] as const) await check(name, async () => {
 		const lines = 14, want: string[] = Array(lines).fill("");
 		await freshEditor();
+		const first = await firstLine();
 		for (let i = 0; i < lines; i++) await d.page.keyboard.press("Enter");
 		await d.eval("lab.calm(700, 0.3)");
 		await d.sh("systemd-run --quiet --unit=hog sh -c 'while :; do :; done'");
 		for (let i = 0; i < 30; i++) {
 			const at = (i * 5) % lines, c = "abcdefghij"[i % 10]!;
-			await d.page.mouse.click(400, 66 + at * 19);
+			await d.page.mouse.click(400, first + at * 19);
 			await sleep(wait);
 			for (let n = 0; n < 2; n++) {
 				await d.page.keyboard.press(c);
@@ -263,12 +264,14 @@ print([(v.get_depth(), v.get_red_pixel_details()[0], v.get_visual_type().value_n
 		await d.sh(`${SCRIPT} run -- l3afpad /tmp/lines.txt`);
 		await d.until("the editor", async () => (await user("icesh -f getWindowTitle")).includes("lines.txt"), 60_000);
 		await d.eval("lab.calm(700, 0.3)");
+		await d.page.keyboard.press("Control+Home");
+		const first = await firstLine();
 		let want = "first\nsecond\nthird\n";
 		for (const [letter, ms] of [["a", 0], ["b", 7000]] as const) {
 			await d.page.keyboard.press("Control+Home");
 			await d.eval("lab.calm(500, 0.3)");
 			if (ms) await d.sh("pkill -STOP -x l3afpad");
-			await d.page.mouse.click(400, 85);
+			await d.page.mouse.click(400, first + 19);
 			await d.page.keyboard.press(letter);
 			await sleep(ms);
 			if (ms) await d.sh("pkill -CONT -x l3afpad");

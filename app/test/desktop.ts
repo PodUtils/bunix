@@ -10,6 +10,8 @@
 // page with DESKTOP=(desktop/build.sh part), such an IMAGE, and
 // MEMORY_MIB=1024. SHOT: a directory for pictures.
 
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { main, type Bench } from "./case.ts";
 import { open, page, ready as installed, until as setupUntil } from "./setup-steps.ts";
 import { PROMPT, sleep, type Tab } from "./site.ts";
@@ -73,7 +75,7 @@ async function park(t: Tab, x: Bench): Promise<void> {
 }
 
 /** A new Linux: the ready one of the site, or one that the user sets up with a desktop, on the layers that the page puts over the image. */
-async function linux(x: Bench): Promise<Tab> {
+async function linux(x: Bench, also: string[] = []): Promise<Tab> {
 	if (!x.s.main.selections?.some((s) => s.features.includes("desktop"))) return x.first();
 	const t = await open(x);
 	await t.p.click("#setup-own");
@@ -81,6 +83,7 @@ async function linux(x: Bench): Promise<Tab> {
 		await setupUntil(t, `a page after ${was}`, `document.getElementById("setup").dataset.page !== ${JSON.stringify(was)}`, 20_000);
 		if ((was = await page(t)) === "progress") break;
 		if (was === "use") await t.p.click("#use-desktop");
+		if (was === "features") for (const id of also) if (!await t.p.evaluate(`document.getElementById("feature-${id}").checked`)) await t.p.click(`#feature-${id}`);
 		await t.p.click("#setup button.main");
 	}
 	await installed(x, t);
@@ -233,7 +236,60 @@ async function replaceDuringSave(x: Bench, paragraph: string): Promise<void> {
 	x.eq(await t.must("pgrep l3afpad"), pid, "the editor is the same process");
 }
 
+const PHOTOS = join(import.meta.dirname, "../../design/scene/photos");
+interface Part { id: string; x: number; y: number; w: number; h: number }
+/**
+ * What setup shows is what opens. Setup lays its photographs on a screen of 800 x 500 points (design/scene/photos/parts.json). The real desktop
+ * gets that size, and each part is compared with its photograph, point by point. The clock shows another time, so it only has to be there.
+ */
+async function asInSetup(t: Tab, x: Bench): Promise<void> {
+	const parts = (JSON.parse(readFileSync(join(PHOTOS, "parts.json"), "utf8")) as Record<string, Part[]>)["debian-desktop"]!;
+	const size = () => t.p.evaluate(`(({ width, height }) => [innerWidth, innerHeight, Math.round(width), Math.round(height)])(document.querySelector("#desktop [role=application]").getBoundingClientRect())`) as Promise<[number, number, number, number]>;
+	for (let i = 0; i < 4; i++) {
+		const [w, h, bw, bh] = await size();
+		if (bw === 800 && bh === 500) break;
+		await t.p.setViewportSize({ width: w + 800 - bw, height: h + 500 - bh });
+		await sleep(300);
+	}
+	await until("a screen of 800 x 500", () => t.p.evaluate(`${SCREEN}.width === 800 && ${SCREEN}.height === 500`), 20_000);
+	await sleep(3000);
+	await shot(t, "as-in-setup");
+	const bad: string[] = [];
+	for (const id of ["wall", "icons", "dock"]) {
+		const p = parts.find((q) => q.id === id)!, file = join(PHOTOS, `debian-light-1x-${id}.webp`);
+		x.ok(p && existsSync(file), `setup has no photograph of: ${id}`);
+		// The share of the points that are clearly another colour. Where the photograph is clear, and where the wallpaper lies under other parts, nothing counts.
+		const hidden = id === "wall" ? parts.filter((q) => ["icons", "dock", "clock"].includes(q.id)) : [];
+		const other = await t.p.evaluate(`(async () => {
+			const photo = await createImageBitmap(await (await fetch("data:image/webp;base64,${readFileSync(file).toString("base64")}")).blob()), p = ${JSON.stringify(p)}, hidden = ${JSON.stringify(hidden)};
+			const read = (draw) => { const c = new OffscreenCanvas(photo.width, photo.height).getContext("2d"); draw(c); return c.getImageData(0, 0, photo.width, photo.height).data; };
+			const want = read((c) => c.drawImage(photo, 0, 0)), got = read((c) => c.drawImage(${SCREEN}, Math.round(p.x), Math.round(p.y), photo.width, photo.height, 0, 0, photo.width, photo.height));
+			let all = 0, other = 0;
+			for (let y = 0; y < photo.height; y++) for (let x = 0; x < photo.width; x++) {
+				const i = (y * photo.width + x) * 4;
+				if (want[i + 3] < 250 || hidden.some((h) => x >= h.x - 30 && y >= h.y - 12 && x < h.x + h.w + 30 && y < h.y + h.h + 12)) continue;
+				all++;
+				if (Math.max(...[0, 1, 2].map((k) => Math.abs(want[i + k] - got[i + k]))) > 40) other++;
+			}
+			return all ? other / all : 1;
+		})()`) as number;
+		x.note(`${id}: ${(100 * other).toFixed(1)} % of the points differ from the photograph in setup`);
+		if (other > 0.03) bad.push(`${id} (${(100 * other).toFixed(0)} %)`);
+	}
+	x.eq(bad, [], "what opens is not what setup shows");
+}
+
 await main({
+	/** The desktop looks as in the picture beside setup. */
+	picture: { async run(x) {
+		// Setup's photograph of the dock has Firefox and Writer.
+		const t = await linux(x, ["browser", "office"]);
+		await t.waitText(PROMPT);
+		await t.p.click("#m-desktop");
+		await ready(t);
+		await readNote(t, x);
+		await asInSetup(t, x);
+	} },
 	/** Start, a program from the menu, work, terminal and back, reload, a new browser, a killed browser. */
 	desktop: { async run(x) {
 		let { t, pid } = await begin(x);

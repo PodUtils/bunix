@@ -20,6 +20,8 @@ import { saveTo, type SaveOrder } from "./envelope.ts";
 import { baseOf, baseText, diskRef, sameBase, lockName, type MachineId } from "./machines.ts";
 import { PartsFile } from "./parts.ts";
 import type { Named } from "./release.ts";
+import { volumeSink } from "./import-files.ts";
+import { runImport, type ImportOrder } from "./import-run.ts";
 import { runLines, type RunOrder } from "./run-lines.ts";
 import { formatFromTemplate } from "./template.ts";
 
@@ -49,6 +51,8 @@ export type Note =
 	/** The disk is open. */
 	| { t: "disk"; golden: boolean }
 	/** A line that a program of the guest wrote, for the call "run" with this id. `fd`: 1 or 2. */
+	/** An import (import-run.ts): a word of the maker, or the bytes of its volumes so far. */
+	| { t: "import"; line?: string; bytes?: number }
 	| { t: "line"; id: number; fd: 1 | 2; line: string }
 	/** The golden machine could not be used. */
 	| { t: "no-golden"; why: Fault };
@@ -156,6 +160,10 @@ export function machineHooks(onForce: () => void = () => {}): VmHooks & { call: 
 		openData: async (cfg) => (data = await openData(cfg)), source,
 		async call(vm, op, arg) {
 			if (op === "run") return runLines(vm, arg as RunOrder, (id, fd, line) => tell({ t: "line", id, fd, line }));
+			if (op === "import") {
+				const o = arg as ImportOrder;
+				return runImport(vm, o, (n) => volumeSink(o.place, n), (line) => tell({ t: "import", line }), meter((bytes) => tell({ t: "import", bytes })));
+			}
 			if (op !== "save-to" || !data) throw new CodedError("protocol", `unknown call ${op}`);
 			await saveTo(arg as SaveOrder, data.disk, vm.images, (done, all) => tell({ t: "saving", done, all }));
 		},

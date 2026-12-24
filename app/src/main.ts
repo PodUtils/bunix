@@ -15,6 +15,7 @@ import { BUCKET, Content, silentMs } from "./content.ts";
 import { DesktopSlot } from "./desktop.ts";
 import { pageHost } from "./host.ts";
 import { Home } from "./home.ts";
+import { dropImports } from "./import-files.ts";
 import { afterInstall, keepFiles } from "./keep.ts";
 import { saveAtTheEnd } from "./leaving.ts";
 import { Look } from "./look.ts";
@@ -161,6 +162,7 @@ export class App {
 			await navigator.locks.request(lockName(id), { ifAvailable: true }, async (l) => { if (l) await alone(lockName(id), work); });
 		}, (id, e) => this.note(`machine ${id} cannot be removed now: ${faultOf(e).detail}`)).catch((e) => this.note(`sweep: ${faultOf(e).detail}`));
 		await dropStages().catch(() => {});
+		await dropImports().catch((e) => this.note(`imports: ${faultOf(e).detail}`));
 	}
 
 	/** Take a machine for this tab, and start it. */

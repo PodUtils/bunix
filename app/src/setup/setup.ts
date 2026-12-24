@@ -15,12 +15,14 @@ import { part, type Digest, type Named, type Release } from "../release.ts";
 import { scene } from "../scene.ts";
 import { getNote, setNote } from "../store.ts";
 import { ask, el, show } from "../ui.ts";
-import { noRelayText, size } from "../words.ts";
+import { noRelayText, say, size } from "../words.ts";
 import { costOf, machineName, memoryFor, partsFor, withoutLine } from "./catalog.ts";
 import { Estimate } from "./estimate.ts";
 import { guessKeyboard, fullTag, zones, type Keys } from "./locale.ts";
 import { imageHere } from "./load.ts";
 import { lineSpeed } from "./measure.ts";
+import { helperOf, makeOwn, NoLinux } from "./own.ts";
+import { drawChoice, OwnProgress, type OwnChoice } from "./own-page.ts";
 import { Progress } from "./progress.ts";
 import { parseRecipe, PLAIN, sameRecipe, type Recipe, type Settings } from "./recipe.ts";
 import { asking, pause } from "./asking.ts";
@@ -62,6 +64,8 @@ export class Setup {
 	onBytes: (done: number) => void = () => {};
 	/** Each line that Linux writes in a setup. The page itself keeps only the last ones. */
 	onLine: (line: string) => void = () => {};
+	/** Tests put the maker of own.ts into an image that does not have it. */
+	prepare: ((w: SetupWork) => Promise<void>) | null = null;
 	/** Setup has the page and the machine: the page shows neither. */
 	busy = false;
 	/** The features whose test has run and passed in this visit. The build looks at it (make-features.ts). */
@@ -98,6 +102,11 @@ export class Setup {
 				if (no) w.refuse(no);
 			},
 			openSaved: () => void this.app.menu.do("open"),
+			// The helper gets its tools and the images over the line.
+			own: helperOf(release) && (this.app.hasRelay || this.app.hasMirror) ? () => {
+				w.close();
+				this.#bring(release, pc.settings, { name: "", no: "" });
+			} : null,
 			remember: (x) => setNote("setup", x),
 		}, draft);
 		show("setup");
@@ -186,6 +195,38 @@ export class Setup {
 			this.busy = false;
 			this.app.fail(faultOf(e));
 		});
+	}
+
+	/** The page for a Linux that the user brings. */
+	#bring(release: Release, settings: Settings, x: OwnChoice): void {
+		drawChoice(el("setup"), x, (source) => void this.own(release, settings, x, source), () => location.reload());
+	}
+
+	/** Make a machine from a file or an image of the user, and go on with its setup. */
+	async own(release: Release, settings: Settings, x: OwnChoice, source: File | string): Promise<void> {
+		if (this.busy) return;
+		const { app } = this, run = this.#begin(), page = new OwnProgress(el("setup"), () => run.abort(stopped()));
+		let record: MachineRecord;
+		try {
+			record = await makeOwn({
+				app, release, source, settings, view: page, stop: run.signal, prepare: this.prepare,
+				work: (r) => this.#work = new SetupWork({
+					machines: app.machines, content: app.content, release, record: r, stop: run.signal, begin: (...a) => app.begin(...a), makeLoader: this.#loader,
+					line: (l) => page.line(l), log: (l) => app.note(l), rest: () => {}, waits: () => {}, kept: () => {}, tested: () => {},
+				}),
+			});
+		} catch (e) {
+			const f = faultOf(e), t = text.own;
+			app.note(`own: ${e instanceof NoLinux ? `${e.code}: ${e.message}` : `${f.code}: ${f.detail}`}`);
+			x.no = run.signal.aborted ? "" : e instanceof NoLinux ? t.faults[e.code] ?? t.other(e.message) : f.code === "disk-full" ? t.faults.space! : f.code === "content-offline" ? t.faults.network! : t.other(say(f.code, navigator.onLine));
+			this.busy = false;
+			return this.#bring(release, settings, x);
+		} finally {
+			this.#work = null;
+		}
+		this.busy = false;
+		history.replaceState(null, "", `?m=${record.id}`);
+		await app.open(record).catch((e) => app.fail(faultOf(e)));
 	}
 
 	/** From now on the page and the machine belong to setup, and leave() can stop it: also while it still waits for its first file. */

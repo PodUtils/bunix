@@ -17,6 +17,7 @@ import { BUCKET, placeOf } from "./content.ts";
 import { readEnvelope, sectionOf, type Head, type Section } from "./envelope.ts";
 import { describe, type Described } from "./image-hash.ts";
 import { holdsAll, keepImage } from "./image-store.ts";
+import { volumeFile } from "./import-files.ts";
 import { baseOf, diskRef, sameBase, type MachineId } from "./machines.ts";
 import { base64Bytes, type Named } from "./release.ts";
 import { sameList } from "../systems/layers.ts";
@@ -26,6 +27,8 @@ export type FilesOrder =
 	| { t: "look"; file: Blob }
 	/** Read the image and the layers in the file, and compute their hashes and the hashes of their chunks. */
 	| { t: "hash"; file: Blob }
+	/** Keep the volumes of an import (import-files.ts). */
+	| { t: "volumes"; place: string; count: number; codec: ArrayBuffer }
 	/** Whether the whole image and the layers after it in the list are on the disk, and each chunk of them can be read. */
 	| { t: "has"; base: Named[]; codec: ArrayBuffer }
 	/**
@@ -40,6 +43,8 @@ export type FilesOrder =
 export interface FilesAnswer {
 	look: Head;
 	hash: Described[];
+	/** The base and the layers, in their order. All of them are in the image store. */
+	volumes: Described[];
 	has: boolean;
 	/** Whether the whole base is on the disk now. */
 	write: { complete: boolean; imageFault?: Fault };
@@ -119,8 +124,26 @@ async function hasAll(base: Named[], codec: ArrayBuffer): Promise<boolean> {
 	return true;
 }
 
+/** Put the volumes of an import into the image store. */
+async function keepVolumes({ place, count, codec }: FilesOrder & { t: "volumes" }): Promise<Described[]> {
+	const files = await Promise.all(Array.from({ length: count }, (_, n) => volumeFile(place, n))), say = progress(files.reduce((n, f) => n + f.size, 0) * 2), out: Described[] = [];
+	let done = 0;
+	for (const [n, f] of files.entries()) {
+		const v = await describe(f, (b) => say(done + b)), p: Named = { ...v, role: n ? "layer" : "image", need: "offline", files: [] }, store = await openStore(p, codec);
+		done += f.size;
+		try {
+			await keepImage(f, p, store, true, (b) => say(done + b));
+		} finally {
+			store.close();
+		}
+		done += f.size;
+		out.push(v);
+	}
+	return out;
+}
+
 const run = (o: FilesOrder): Promise<FilesAnswer[keyof FilesAnswer]> =>
-	o.t === "look" ? readEnvelope(o.file) : o.t === "hash" ? hash(o.file) : o.t === "has" ? hasAll(o.base, o.codec) : write(o);
+	o.t === "look" ? readEnvelope(o.file) : o.t === "hash" ? hash(o.file) : o.t === "has" ? hasAll(o.base, o.codec) : o.t === "volumes" ? keepVolumes(o) : write(o);
 
 scope.onmessage = ({ data }) => {
 	run(data).then((answer) => scope.postMessage({ t: "done", answer }), (e) => scope.postMessage({ t: "error", error: faultOf(e) }));

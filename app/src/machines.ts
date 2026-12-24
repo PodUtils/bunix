@@ -51,6 +51,10 @@ export interface MachineRecord {
 	/** What the machine is, for example bunix-debian-13.8-desktop, and a name of the user for it. */
 	name?: string;
 	title?: string;
+	/** A Linux that the user brought (setup/own.ts): the id of its /etc/os-release, for the look. */
+	own?: string;
+	/** It works for the page for some minutes, and nobody sees it. A cut one goes at the next visit. */
+	helper?: true;
 	/** The programs that setup put in, by their ids in the release. The look of the page uses them. */
 	features?: string[];
 	/** A change of its programs that has begun and not ended (setup/change.ts). */
@@ -125,7 +129,7 @@ export const names = (r: Release | null): Digest[] => Object.entries(r?.parts ??
 const missing = (e: unknown) => (e as Error)?.name === "NotFoundError";
 
 /** The user can open it: it is ready, or its setup can go on. The others are cut work. */
-export const opens = (r: MachineRecord): boolean => r.state === "ready" || r.state === "making" && !!r.setup;
+export const opens = (r: MachineRecord): boolean => r.state === "ready" || r.state === "making" && !!r.setup && !r.helper;
 
 export class Machines {
 	/** Called for each machine that goes away, before its files do. */
@@ -279,7 +283,7 @@ export class Machines {
 	}
 
 	/** A new machine, which is there for the user only after made(). */
-	async create(o: { id?: MachineId; release: Release; system: string; parent?: MachineRecord["parent"]; memoryMiB?: number | null } & Pick<MachineRecord, "diskGiB" | "name" | "title" | "setup">): Promise<MachineRecord> {
+	async create(o: { id?: MachineId; release: Release; system: string; parent?: MachineRecord["parent"]; memoryMiB?: number | null } & Pick<MachineRecord, "diskGiB" | "name" | "title" | "setup" | "own" | "helper">): Promise<MachineRecord> {
 		const system = o.release.systems[o.system]!, features = o.setup?.recipe.features ?? [];
 		const selected = selectionFor(system, features);
 		if (!selected && requiredLayers(system, features).length) throw new CodedError("content-missing", "these programs need layers that were not built together");
@@ -289,7 +293,7 @@ export class Machines {
 		const r: MachineRecord = {
 			format: FORMAT, id, state: "making", created: now, used: now, mac: newMac(), parent: o.parent ?? null, system: o.system,
 			release: digest, ...(plan !== o.release ? { plan: { digest, source: await digestOf(new TextEncoder().encode(JSON.stringify(o.release))), features: [...features] } } : {}), previous: null, refused: null, memoryMiB: o.memoryMiB ?? null, diskGiB: o.diskGiB ?? null,
-			...(o.name ? { name: o.name } : {}), ...(o.title ? { title: o.title } : {}), ...(o.setup ? { setup: o.setup } : {}), visits: { resumed: 0, started: 0 }, started: null,
+			...(o.name ? { name: o.name } : {}), ...(o.title ? { title: o.title } : {}), ...(o.setup ? { setup: o.setup } : {}), ...(o.own ? { own: o.own } : {}), ...(o.helper ? { helper: o.helper } : {}), visits: { resumed: 0, started: 0 }, started: null,
 		};
 		// After an error the caller removes what it made, and that must never be another machine.
 		if ((await this.#ids()).includes(id)) throw new CodedError("state", `machine ${id} is there`);
@@ -400,7 +404,7 @@ export class Machines {
 	async sweep(free: (id: MachineId, work: () => Promise<void>) => Promise<unknown>, bad: (id: MachineId, e: unknown) => void = () => {}): Promise<void> {
 		const cut = async (id: MachineId) => {
 			const r = await this.get(id).catch(() => null);
-			return r?.state === "gone" || r?.state === "making" && !r.setup;
+			return r?.state === "gone" || r?.state === "making" && (!r.setup || !!r.helper);
 		};
 		for (const id of await this.#ids()) if (await cut(id)) await free(id, async () => {
 			if (await cut(id)) await this.remove(id);

@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: 0BSD
+// "Use my own Linux" in a real browser. OWN is a directory with
+//   guest-import/   the maker of podos, for an image that does not have it
+//   alpine.tar.gz   the root of an Alpine for arm64, and alpine-x86.tar.gz one for x86-64
+//
+//   OWN=DIR node app/test/own.ts [CASE...]
+//
+//   file     a tar becomes a machine: its first start, a later visit, a start from the disk
+//   image    the same from a registry, by its name
+//   wrong    another processor, a file that is no Linux, and a name that is none: each has its words
+//   cut      the browser is killed while the helper works: nothing of it is left, and the page begins again
+
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { main, type Bench } from "./case.ts";
+import { leave, open, page, ready } from "./setup-steps.ts";
+import { sleep, type Tab } from "./site.ts";
+
+const own = process.env.OWN ?? "", MAKER = "/usr/lib/podos/guest-import";
+
+/** The page "Use my own Linux", with a release and an image that can do it. */
+async function bring(x: Bench, after: "kill" | "" = ""): Promise<Tab> {
+	const t = await open(x, after), dir = join(own, "guest-import");
+	if (!await t.p.evaluate("Object.values(bunix.newest.systems).some((s) => s.agent.limits.import)")) {
+		const files = readdirSync(dir).filter((f) => f.endsWith(".py")).map((f) => [f, readFileSync(join(dir, f)).toString("base64")]);
+		await t.p.evaluate(`(async () => {
+			for (const s of Object.values(bunix.newest.systems)) s.agent.limits.import = 600;
+			bunix.setup.prepare = async (w) => { for (const [f, b] of ${JSON.stringify(files)}) {
+				const r = await w.session.machine.exec({ file: "/bin/sh", args: ["-c", 'mkdir -p ${MAKER} && printf %s "$1" | base64 -d >${MAKER}/' + f, "sh", b] });
+				if (r.exitCode) throw new Error(r.stderr);
+			} };
+			await bunix.setup.open(bunix.newest, [], null);
+		})()`);
+	}
+	await t.p.click("#setup-bring");
+	return t;
+}
+
+const said = (t: Tab) => t.p.evaluate("document.getElementById('setup-no')?.hidden === false ? document.getElementById('setup-no').innerText : ''") as Promise<string>;
+
+async function choose(t: Tab, file: string): Promise<void> {
+	const [picker] = await Promise.all([t.p.waitForEvent("filechooser"), t.p.click("#own-choose")]);
+	await picker.setFiles(file);
+}
+
+async function made(x: Bench, t: Tab): Promise<void> {
+	const t0 = Date.now(), steps: string[] = [];
+	for (let now = ""; await page(t) !== "ready"; await sleep(200)) {
+		const s = await t.p.evaluate("document.querySelector('#setup [data-s=now]')?.dataset.step ?? ''") as string, no = await said(t);
+		if (s && s !== now) steps.push(`${now = s} at ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+		if (no || Date.now() - t0 > 15 * 60_000) throw new Error(`${no || "15 minutes"}\n${await t.p.evaluate("(document.querySelector('#setup-say pre')?.textContent ?? '').slice(-2500) + '\\n' + bunix.log.slice(-25).join('\\n')")}`);
+		if (now === "saving") break;
+	}
+	await ready(x, t);
+	x.note(`${steps.join(", ")}, ready at ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+	const r = await t.p.evaluate("bunix.record") as { name: string; own: string; title: string };
+	x.note(`${r.name}: ${r.title}`);
+	x.eq(await t.p.evaluate("Promise.all([bunix.machines.list(), bunix.machines.unfinished()]).then((l) => l.flat().length)"), 1, "machines: the helper is gone");
+	await t.p.click("#setup button.main");
+	await t.waitRunning();
+}
+
+async function alpine(x: Bench, t: Tab): Promise<void> {
+	x.match(await t.must("cat /etc/os-release"), /ID=alpine/);
+	x.eq(await t.must("id -u; echo mine >~/file; sync; cat ~/file"), "1000\nmine", "the user and a file");
+	await leave(x, t);
+	await x.browser();
+	const next = await open(x), seen = await next.waitRunning();
+	x.note(`the next visit: ${seen.how}${seen.why ? ` (${seen.why.code} ${seen.why.detail})` : ""}`);
+	x.eq(await next.must("cat ~/file"), "mine", "the file at the next visit");
+}
+
+await main({
+	file: { async run(x) {
+		const t = await bring(x);
+		await choose(t, join(own, "alpine.tar.gz"));
+		await made(x, t);
+		await alpine(x, t);
+	} },
+	image: { async run(x) {
+		const t = await bring(x);
+		await t.p.fill("#own-name", "alpine:3");
+		await t.p.click("#own-get");
+		await made(x, t);
+		await alpine(x, t);
+	} },
+	wrong: { async run(x) {
+		const t = await bring(x), junk = join(x.dir, "holiday.tar");
+		await t.p.fill("#own-name", "not a name");
+		await t.p.click("#own-get");
+		x.match(await said(t), /isn't the name of a container image/);
+		writeFileSync(junk, "a letter, and no Linux\n".repeat(5000));
+		for (const [file, words] of [[join(own, "alpine-x86.tar.gz"), /another kind of processor/], [junk, /doesn't look like a whole Linux/]] as const) {
+			await choose(t, file);
+			for (const end = Date.now() + 10 * 60_000; !(await said(t)); await sleep(300)) if (Date.now() > end) throw new Error(`no words about ${file}`);
+			x.match(await said(t), words);
+		}
+		x.eq(await t.p.evaluate("Promise.all([bunix.machines.list(), bunix.machines.unfinished()]).then((l) => l.flat().length)"), 0, "machines after three refusals");
+	} },
+	cut: { async run(x) {
+		let t = await bring(x);
+		await choose(t, join(own, "alpine.tar.gz"));
+		await t.waitFor("document.querySelector('#setup [data-s=now]')?.dataset.step === 'read'", 300_000);
+		x.b.kill("browser");
+		await x.b.gone();
+		await x.browser();
+		t = await open(x, "kill");
+		x.eq(await page(t), "welcome", "the page begins again");
+		const left = "(async () => { const d = await (await navigator.storageBuckets.open('web-disk')).getDirectory(), n = async (p) => { const l = []; try { for await (const k of (await d.getDirectoryHandle(p)).keys()) l.push(k); } catch {} return l.length; }; return [await n('imports'), await n('machines-2')]; })()";
+		await sleep(3000);
+		x.eq(await t.p.evaluate(left), [0, 0], "what the cut import left");
+	} },
+});

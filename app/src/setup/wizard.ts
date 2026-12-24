@@ -46,6 +46,8 @@ export interface WizardOwner {
 	/** The user has decided. If it cannot begin, the owner calls refuse(). */
 	install(x: Recipe, quick: boolean): Promise<void>;
 	openSaved(): void;
+	/** The user brings a Linux. Null: the release cannot do it. */
+	own: (() => void) | null;
 	/** The choices so far, for a page that is loaded again. */
 	remember(x: Recipe | null): void;
 }
@@ -234,6 +236,7 @@ export class Wizard {
 		if (this.page === "welcome") {
 			const input = h("input", { type: "file", accept: ".bunix.json,application/json", hidden: true });
 			input.onchange = () => { if (input.files?.length) void this.#read(input.files); };
+			if (this.owner.own) v.side = [...v.side ?? [], plain(text.own.use, this.owner.own, "setup-bring")];
 			v.side = [...v.side ?? [], plain(fileWords.use, () => input.click(), "setup-file"), input];
 			v.after = [h("p", { className: "quiet" }, fileWords.help), ...v.after ?? []];
 		}

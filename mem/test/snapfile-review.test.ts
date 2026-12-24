@@ -447,3 +447,18 @@ for (const durable of [false, true]) {
 		}
 	});
 }
+
+test("a second opener gets both files when close completes", async () => {
+	const dir = new NameDir(), snap = await open(dir);
+	await snap.save(memory(4), undefined, "A");
+	await snap.prove(snap.current);
+	const cancelled = assert.rejects(snap.verify(), /files of the saves are closed/);
+	await snap.close();
+	const reopened = await SnapFile.open(dir, new Codec(wasm), 0);
+	try {
+		assert.equal(reopened.meta(), "A");
+	} finally {
+		reopened.close();
+		await cancelled;
+	}
+});

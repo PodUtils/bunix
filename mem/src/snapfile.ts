@@ -58,7 +58,7 @@ export class SnapFile {
 	#busy = 0;
 	#closed = false;
 	/** One operation at a time: two would use the same buffers, and the hashes of the wrong save. */
-	#queue: Promise<unknown> = Promise.resolve();
+	#queue: Promise<void> = Promise.resolve();
 
 	private constructor(files: SyncFile[], codec: Codec, syncNames: () => Promise<void>) {
 		this.codec = codec;
@@ -488,13 +488,13 @@ export class SnapFile {
 		for (const slot of [0, 1]) wipeSlot(f, slot);
 		f.truncate(0);
 	}
-
-	/** An operation that runs ends first, and no other one starts. */
-	close(): void {
-		const end = () => { for (const f of this.#files) f.close(); };
-		if (this.#closed) return;
+	/** Close after queued operations settle. A new worker can open the files when this resolves. */
+	close(): Promise<void> {
+		if (this.#closed) return this.#queue;
 		this.#closed = true;
-		if (this.#busy) void this.#queue.then(end);
-		else end();
+		const end = () => { for (const f of this.#files) f.close(); };
+		if (this.#busy) return this.#queue = this.#queue.then(end);
+		end();
+		return this.#queue;
 	}
 }

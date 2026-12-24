@@ -124,7 +124,7 @@ export async function works(x: Bench, t: Tab, features: string[]): Promise<void>
 	await x.browser();
 	const t0 = Date.now(), again = await open(x), seen = await again.waitRunning();
 	// How often this goes on from the saved memory has a case of its own (visits): it depends on the image, and not on setup.
-	x.note(`the next visit: ${seen.how}, ${Date.now() - t0} ms from the address to Linux`);
+	x.note(`the next visit: ${seen.how}${seen.how === "resumed" ? "" : ` (${seen.why?.code} ${seen.why?.detail})`}, ${Date.now() - t0} ms from the address to Linux`);
 	x.eq(await again.must("cat /home/user/made"), "42", "the file of the user");
 }
 

@@ -88,6 +88,10 @@ The existing test sleeps after recording each return. Each delay therefore appli
 
 A hidden return still has an early-loss window. `hold-hidden.ts` hid a page with no input and no stats sample. At 693 ms its saved disk point was stale. A browser kill led to a cold boot with `snapshot-old`. The visible control still matched at 787 ms and resumed with its shell variable. `Saver.look()` treats a missing sample as a reason to sync. The worker's sync handler releases the hold. Keep explicit sync available. For a visibility-only sync with no input, have the worker check its untouched state before releasing.
 
+On e17e25f, the native-file case passed on Chromium. It exported a real host file and opened it in place. Two returns, including a browser kill after a successful close, preserved the shell, a base-file marker and an overlay-only marker. Reading the entire native file again gave the original hash.
+
+The ordinary-command control passed on Windows Edge. The command that started between two successful close calls finished in 73 ms and was missing after resume. Edge restored the streamed-command case in another tab. That trial observed the “other tab” page and did not read the marker from its owner. [Windows run](https://github.com/PodUtils/bunix/actions/runs/51527444553)
+
 ## Memory cost
 
 On Node 24.24.0, 512 held 4 KiB requests referred to 2 MiB of a preallocated wasm memory. After GC, their JS heap cost was 314,960 bytes. With the close lock held, 4,096 requests referred to 16 MiB and added 2,421,384 heap bytes. Both trials added zero ArrayBuffer bytes and delivered the original backing buffer to the disk. These are synthetic queue sizes. The measurement does not establish the maximum queue depth of Linux.

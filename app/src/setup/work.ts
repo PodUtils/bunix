@@ -32,8 +32,8 @@ export interface WorkOptions {
 	line: (s: string) => void;
 	/** How much of one part is here, 0 to 1, by its role. */
 	onPart?: (role: string, part: number, bytes: number) => void;
-	/** Bytes of the image that still come while Linux works. */
-	rest: (left: number) => void;
+	/** Bytes of the image that still come while Linux works. `noRoom`: the drive does not take them. */
+	rest: (left: number, noRoom: boolean) => void;
 	/** Linux waits for a part of its image, and nothing comes. Null: it goes on. */
 	waits: (why: Fault | null) => void;
 	/** A line for a report. */
@@ -181,7 +181,7 @@ export class SetupWork implements Work {
 		const i = x.image, all = part(this.o.release, this.system.image).bytes, here = x.offline || !i?.total ? 1 : i.chunks / i.total;
 		if (!i) return;
 		this.o.onPart?.("image", here, all);
-		this.o.rest(Math.round((1 - here) * all));
+		this.o.rest(Math.round((1 - here) * all), !!i.noRoom);
 		const stuck = i.stuckMs > STUCK_MS;
 		if (i.stuckMs > LATE_MS) this.#stuckAt = performance.now();
 		if (stuck) this.#again();

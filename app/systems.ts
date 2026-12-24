@@ -135,8 +135,8 @@ export function featuresOf(p: Pick<Package, "id" | "root" | "features" | "tried"
 		const tested = good[id]?.of === sourceHash(f) ? good[id] : null;
 		const has = tested ?? (trial ? none : null);
 		const covered = selections.some((s) => s.features.includes(id));
-		// Nothing brings it: a feature that comes only as a layer, and there is none.
-		if (!covered && (!has || !tested && !f.packages.length && !f.on)) continue;
+		// `parts` without packages: only a layer brings it.
+		if (!covered && (!has || f.parts && !f.packages.length)) continue;
 		const { parts: _, ...own } = f;
 		pending.set(id, { ...own, ...(covered && tested && !own.packages.length ? { onBase: true } : {}), packages: has ? own.packages : [], layer: null, packs: [], bytes: has?.bytes ?? 0, space: has?.space ?? 0, seconds: has?.seconds ?? 0 });
 	}

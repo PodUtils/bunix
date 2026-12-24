@@ -391,7 +391,8 @@ export class App {
 	/** The steps of a start say it when the site sends nothing. */
 	#look(): void {
 		if (document.body.dataset.view !== "steps") return;
-		const ms = Math.max(silentMs(), this.#step === "memory" ? performance.now() - this.#heard : 0, this.session?.machine?.stats?.image?.stuckMs ?? 0);
+		// While the disks are opened the machine says nothing by itself, and only the first piece of each one comes.
+		const ms = Math.max(silentMs(), ["memory", "disk"].includes(this.#step) ? performance.now() - this.#heard : 0, this.session?.machine?.stats?.image?.stuckMs ?? 0);
 		this.steps.silent(ms > SILENT_MS, () => this.retry());
 	}
 

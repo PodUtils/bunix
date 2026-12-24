@@ -84,8 +84,7 @@ export class SavePlan {
 		const idle = s.quietSince != null && now - s.quietSince >= t.quietFirst && s.jobs?.length === 0
 			&& now - typedAt >= quietFor && (this.#parkSoon || now - this.#savedAt >= quietFor || now - s.quietSince >= quietFor);
 		const network = s.networkSince != null && !idle;
-		const works = network || s.jobs === null || !!s.jobs?.length;
-		const long = !!hiddenSince && now - hiddenSince >= t.sleepAfter && !works &&
+		const works = network || s.jobs === null || !!s.jobs?.length, long = !!hiddenSince && now - hiddenSince >= t.sleepAfter && !works &&
 			now - this.#sleepTry >= Math.min(t.sleepAfter, 60_000) && allows("sleep");
 		if (s.fresh) {
 			// It costs nothing: the save is there.

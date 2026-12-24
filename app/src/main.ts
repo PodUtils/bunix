@@ -68,7 +68,7 @@ export class App {
 	/** Work on the files of the machine without a session. Another tab gets the machine after it. */
 	busy: Promise<unknown> = Promise.resolve();
 	/** What a start without internet still needs. */
-	readonly offline = new Offline({ shell: () => shellKept(this.site, this.page), log: (l) => this.note(l), settle: () => new Promise((go) => setTimeout(go, 3000)) });
+	readonly offline = new Offline({ shell: () => shellKept(this.site.build, this.page), log: (l) => this.note(l), settle: () => new Promise((go) => setTimeout(go, 3000)) });
 	/** A machine of the browser that this page cannot open. */
 	broken: string | null = null;
 	claim: Claim | null = null;

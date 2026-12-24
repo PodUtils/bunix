@@ -18,6 +18,8 @@ export const size = (n: number): string => {
 const offlineReady = "Your Linux also starts without internet.";
 
 const EN = {
+	siteFull: "This site has no space left to write files for Linux.",
+	spaceSteps: ["Free up space on the drive of this PC.", "If this is a private window, open the page in a normal one.", "Reload this page."],
 	steps: {
 		kernel: "Load the core of Linux",
 		disk: "Open the Linux disk",

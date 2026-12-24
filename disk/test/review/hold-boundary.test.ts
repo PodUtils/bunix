@@ -38,6 +38,8 @@ test("two returns with pending changes keep the sealed disk through a kill and a
 				v.hold.begin(BLOCK);
 				v.hold.locked = true;
 				const before = dir.changes;
+				let notified = false;
+				void v.whenFlushed(v.flushSeq).then(() => { notified = true; });
 				const pending = [
 					v.write(0, [dataOf(2, 0, 2)]),
 					v.discard(BLOCK, BLOCK),
@@ -49,7 +51,7 @@ test("two returns with pending changes keep the sealed disk through a kill and a
 				v.hold.end();
 				await turn();
 				assert.equal(completed, 0);
-				assert.equal(v.flushSeq, 0);
+				assert.equal(notified, false, "a held flush must not notify a waiter of completion");
 				assert.deepEqual(v.disk.point, point);
 				assert.deepEqual(await read(v.disk), old);
 				assert.equal(dir.changes, before);

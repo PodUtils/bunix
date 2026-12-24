@@ -11,6 +11,8 @@ import { target, type Target, type ToView } from "./protocol.ts";
 export const MAX_VIEWS = 16;
 /** Keep the display for a short reload before returning it to the desktop. */
 const BACK_MS = 3000;
+/** Allow a viewer to reconnect to its display after a slow reload. */
+const REJOIN_MS = 15_000;
 /** Give a program time to finish after a close request. */
 const ASKS_MS = 5000;
 
@@ -114,7 +116,10 @@ export class WindowHost {
 			}
 			kept.timer = setTimeout(() => {
 				// A lost port also occurs on navigation and reload. Only the opener can confirm a close.
-				if (!link.windowClosed?.()) return this.#forget(instance);
+				if (!link.windowClosed?.()) {
+					kept.timer = setTimeout(() => this.#forget(instance), REJOIN_MS - BACK_MS);
+					return;
+				}
 				kept.surface.requestClose();
 				kept.timer = setTimeout(() => {
 					this.#forget(instance);

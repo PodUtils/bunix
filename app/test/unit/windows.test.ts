@@ -156,12 +156,26 @@ test("a window that is loaded again keeps its program; closing its popup ends it
 	assert.equal(other.closed, false);
 });
 
+test("a ten-second reload keeps the same display", async (t) => {
+	const s = new Fake("one"), w = world(s), first = w.view(w.of(s));
+	await tick();
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	first.say({ t: "detach" });
+	t.mock.timers.tick(10_000);
+	const second = w.view(w.of(s));
+	for (let i = 0; i < 8; i++) await Promise.resolve();
+	assert.equal(second.last("surface")?.instance, s.instance);
+	assert.deepEqual(s.calls, ["show", "port", "port"]);
+	w.host.close();
+});
+
 test("a viewer that loses its port can return after the reload timer", async (t) => {
 	const s = new Fake("one"), w = world(s);
 	const p = w.view(w.of(s), true, () => false);
 	await tick();
 	t.mock.timers.enable({ apis: ["setTimeout"] });
 	p.dispatchEvent(new Event("close"));
+	t.mock.timers.tick(3000);
 	t.mock.timers.tick(60_000);
 	assert.deepEqual(s.calls, ["show", "port", "desktop"]);
 	assert.deepEqual(w.asks, []);

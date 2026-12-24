@@ -185,8 +185,12 @@ print(x.XGetSelectionOwner(x.XOpenDisplay(None), 1))'`)).trim();
 			await d.sh("pkill -f /tmp/in.py; true");
 		}
 	});
-	// A program with OpenGL finds GLX, and the page shows what it drew.
+	// A program with OpenGL finds GLX, and the page shows what it drew. Nobody else pays for it.
 	await check("opengl", async () => {
+		const maps = (name: string) => d.sh(`grep -cE 'LLVM|gallium' /proc/$(pgrep -x ${name})/maps; true`);
+		assert.equal((await maps("Xorg")).trim(), "0", "X announces GLX without the renderer");
+		await freshEditor();
+		assert.equal((await maps("l3afpad")).trim(), "0", "the editor does not load it to look for its visuals");
 		await program("gl.py");
 		await d.sh(`${SCRIPT} run -- sh -c 'exec python3 /tmp/gl.py >/tmp/gl 2>&1'`);
 		try {

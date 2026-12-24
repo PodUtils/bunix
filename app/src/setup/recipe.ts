@@ -58,7 +58,7 @@ const goodZone = (s: string): boolean => /^[A-Za-z][A-Za-z0-9_+-]*(\/[A-Za-z0-9_
 /** The usual recipe for a new user of this PC. */
 export function recommended(r: Release, settings: Settings, memoryGiB: number | null): Recipe {
 	const system = r.system, all = r.systems[system]!.features ?? {};
-	const small = memoryGiB !== null && memoryGiB < 4;
+	const small = memoryGiB !== null && memoryGiB <= 4;
 	const features = Object.keys(all).filter((id) => all[id]!.recommended && !(small && closure(all, [id]).includes("desktop")));
 	return { format: 1, system, features: bundled(all, features), settings };
 }

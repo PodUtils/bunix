@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: 0BSD
 // The service worker in Node, with stand-ins for the cache and the network.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import "./sw-navigation.ts";
 import { shellKept } from "../../src/update.ts";
@@ -360,6 +361,18 @@ test("a build number elsewhere on the page cannot vouch for the entry script", a
 	const w = await worker();
 	w.site.page = `<!doctype html><!-- ${BUILD} --><script src="p/${OLD}/app.js"></script>`;
 	await assert.rejects(w.life("install"), /another build/);
+});
+
+test("the real page is a page of its build, and a script of another build is found wherever it stands", async () => {
+	const real = readFileSync(new URL("../../page/index.html", import.meta.url), "utf8"), w = await worker();
+	w.site.page = real.replaceAll("%BASE%", `p/${BUILD}/`);
+	await w.life("install");
+	assert.ok((await w.caches.keys()).length, "it is kept");
+	const other = await worker();
+	other.site.page = real.replace("%BASE%app.js", `p/${OLD}/app.js`).replaceAll("%BASE%", `p/${BUILD}/`);
+	await assert.rejects(other.life("install"), /another build/);
+	other.site.page = real.replace("%BASE%keys-early.js", `p/${OLD}/keys-early.js`).replaceAll("%BASE%", `p/${BUILD}/`);
+	await assert.rejects(other.life("install"), /another build/);
 });
 
 test("a damaged release cannot become the only offline copy", async () => {

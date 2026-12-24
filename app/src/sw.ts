@@ -136,7 +136,8 @@ async function load(u: string, signal?: AbortSignal): Promise<Response> {
 		if (s?.format !== 1 || s.build !== BUILD || !/^[0-9a-f]{64}$/.test(s.release) || !files.has(url(`c/${s.release}/release.json`))) throw new Error("the site is another build now");
 	} else if (u === root) {
 		const html = (await r.clone().text()).replace(/<!--[\s\S]*?-->/g, "");
-		if (/<script\b[^>]*?\ssrc="([^"]+)"/i.exec(html)?.[1] !== `p/${BUILD}/app.js`) throw new Error("the page is another build now");
+		const scripts = [...html.matchAll(/<script\b[^>]*?\ssrc="([^"]+)"/gi)].map((m) => m[1]!), own = `p/${BUILD}/`;
+		if (!scripts.includes(`${own}app.js`) || !scripts.every((s) => s.startsWith(own))) throw new Error("the page is another build now");
 	} else if (FRESH.has(u)) {
 		const value: unknown = await r.clone().json();
 		if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error(`${u} has no settings`);

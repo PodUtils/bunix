@@ -321,9 +321,10 @@ export class DesktopView extends EventTarget {
 				this.onUse?.();
 			}
 			const copy = (e.ctrlKey || e.metaKey) && !e.altKey && (["c", "x"].includes(e.key.toLowerCase()) || e.code === "Insert");
-			if (!e.repeat && (copy || (e.shiftKey && e.code === "Delete"))) this.agent.userCopies();
 			// The browser sends its paste event only when the key keeps its default.
 			if (!waits && this.#keys.event(e, true) && !paste) e.preventDefault();
+			// A busy Linux can get the key much later.
+			if (!e.repeat && (copy || (e.shiftKey && e.code === "Delete"))) this.#line.then(() => this.agent.userCopies());
 			e.stopPropagation();
 		});
 		on("keyup", (e) => {

@@ -169,6 +169,8 @@ static void new_owner(uint32_t owner, uint32_t time)
 		in.asked = in.on = in.again = 0;
 		return;
 	}
+	/* The text can take long. The page learns now that this copy came in time. */
+	frame('n', 0, NULL, 0);
 	in.time = time;
 	if (busy && owner == in.owner) in.again = 1;
 	else in.owner = owner, ask();

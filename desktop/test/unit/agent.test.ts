@@ -324,3 +324,15 @@ test("a device is asked for once, used when X reads it, and made again by an age
 	assert.equal(g.agent.takes("touch"), false);
 	assert.deepEqual(wanted().at(-1), [100, 3]);
 });
+
+test("a copy that began in time is one of the user, however long its text takes", async () => {
+	const g = greeted("clipboard");
+	g.agent.userCopies();
+	g.agent.userCopies();
+	g.say(frame("n", 0));
+	await new Promise((r) => setTimeout(r, 80));
+	// The second one never began: its time is over. And who began without the user stays a question.
+	g.say(frame("c", 0, "long"), frame("n", 0), frame("c", 0, "a program"));
+	await turn();
+	assert.deepEqual([g.copied, g.asked], [["long"], [9]]);
+});

@@ -258,3 +258,16 @@ test("the sign of an old connection does not count for the new one", async () =>
 	await give();
 	assert.deepEqual(got.slice(4), ["down", "up"]);
 });
+
+test("a call after a key waits as long as the key does", () => {
+	const got: string[] = [], l = new InputLine((m) => got.push(m.t));
+	l.send(key(29, true));
+	l.then(() => got.push("first"));
+	l.pause();
+	l.send(key(46, true));
+	l.then(() => got.push("second"));
+	assert.deepEqual(got, ["key", "first"]);
+	l.resume();
+	// Ctrl goes down again first.
+	assert.deepEqual(got, ["key", "first", "key", "key", "second"]);
+});

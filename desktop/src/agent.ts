@@ -44,6 +44,8 @@ const CLIP_MS = 2000;
 const SYNC_MS = 3000;
 /** A copy of the guest that comes this soon after the user copied or clicked is a copy of the user. A slow guest needs its time. */
 const COPY_MS = 3000;
+/** So long can a large text of a slow guest be on its way after that. */
+const TEXT_MS = 120_000;
 /** Bytes of one file of the guest, and of all that wait for the user together. */
 const MAX_FILE = 1 << 30, MAX_OFFERED = 1 << 30;
 /** Files of the guest that wait for the user. */
@@ -118,7 +120,7 @@ export class Agent {
 	/** Text that a program copied without the user. */
 	#copy: string | null = null;
 	/** For each copy of the user: the time until which a copy of the guest is this one. */
-	#copies: { until: number; delivered?: string }[] = [];
+	#copies: { until: number; begun?: boolean; delivered?: string }[] = [];
 	/** The devices of the agent that X reads now. */
 	#devices = 0;
 	#wantedDevices = 0;
@@ -229,6 +231,11 @@ export class Agent {
 			case "k":
 				this.holds = true;
 				return this.#clips.get(id)?.(true);
+			case "n": {
+				const c = this.#live().find((x) => !x.begun);
+				if (c) Object.assign(c, { begun: true, until: performance.now() + TEXT_MS });
+				return;
+			}
 			case "c": {
 				const wanted = this.#wanted();
 				this.holds = false;
@@ -338,14 +345,15 @@ export class Agent {
 	 * pastes somewhere else later.
 	 */
 	userCopies(): void {
-		const now = performance.now();
-		this.#copies = this.#copies.filter((c) => now < c.until);
-		this.#copies.push({ until: now + (this.#o.copyMs ?? COPY_MS) });
+		this.#live().push({ until: performance.now() + (this.#o.copyMs ?? COPY_MS) });
 	}
 
-	#wanted(): { until: number; delivered?: string } | undefined {
-		this.#copies = this.#copies.filter((c) => performance.now() < c.until);
-		return this.#copies.shift();
+	#live() {
+		return (this.#copies = this.#copies.filter((c) => performance.now() < c.until));
+	}
+
+	#wanted() {
+		return this.#live().shift();
 	}
 
 	/** Put the text that a program copied into the clipboard of the PC. */

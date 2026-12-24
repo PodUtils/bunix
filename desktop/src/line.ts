@@ -14,7 +14,7 @@ import type { ToGuest } from "./protocol.ts";
 
 export type Input = ToGuest | Hid;
 /** The queues of Linux: X can read one before another. */
-const lane = (t: Input["t"] | "paste") => (t === "key" || t === "paste" ? "key" : t === "button" ? "button" : t === "touch" || t === "pen" ? "hid" : null);
+const lane = (t: Input["t"] | "paste" | "then") => (t === "key" || t === "paste" ? "key" : t === "button" ? "button" : t === "touch" || t === "pen" ? "hid" : null);
 
 type Button = Extract<ToGuest, { t: "button" }>;
 export type InputCheck = "input" | "client" | Button;
@@ -29,6 +29,12 @@ const BACKLOG = 1000;
 const ASK = 8, FULL = 16;
 /** Shift, Ctrl, Alt and AltGr, Super, on both sides. */
 const MODIFIERS = new Set([42, 54, 29, 97, 56, 100, 125, 126]);
+
+/** What the page does when the input before it is on its way. */
+interface Then {
+	t: "then";
+	fn: () => void;
+}
 
 /** The press of a key that waits for its text. */
 interface Paste {
@@ -48,7 +54,7 @@ interface Paste {
 export class InputLine {
 	#post: (m: Input) => void;
 	#waiting: () => void;
-	#line: (Input | Paste)[] = [];
+	#line: (Input | Paste | Then)[] = [];
 	#paused = false;
 	#sync: (check: InputCheck) => Promise<void> | null;
 	#button: Button | null = null;
@@ -103,7 +109,7 @@ export class InputLine {
 	}
 
 	/** This one must wait for X. */
-	#early(m: Input | Paste): boolean {
+	#early(m: Input | Paste | Then): boolean {
 		if (this.#button) {
 			this.#ask();
 			if (this.#button) return true;
@@ -146,6 +152,13 @@ export class InputLine {
 		} else if (m.t === "touch" && last?.t === "touch" && m.points.length === last.points.length && m.points.every((p, i) => p.id === last.points[i]!.id)) this.#line.pop();
 		if (this.#line.length === BACKLOG) this.#waiting();
 		this.#line.push(m);
+		this.#go();
+	}
+
+	/** Call this when all input until now is on its way to the guest. */
+	then(fn: () => void): void {
+		if (!this.#paused && !this.#line.length) return fn();
+		this.#line.push({ t: "then", fn });
 		this.#go();
 	}
 
@@ -195,8 +208,9 @@ export class InputLine {
 			}
 			if (this.#early(m)) return;
 			this.#line.shift();
+			if (m.t === "then") m.fn();
 			// Without its press, the release of the key says nothing to the guest.
-			if (m.t !== "paste") this.#out(m);
+			else if (m.t !== "paste") this.#out(m);
 			else if (m.go) {
 				this.#pasting = !!m.install;
 				this.#out({ t: "key", code: m.code, down: true });

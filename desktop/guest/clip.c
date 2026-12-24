@@ -79,6 +79,7 @@ void clip_own(uint32_t id, const uint8_t *d, size_t n)
 }
 
 int clip_holds(void) { return holds; }
+int clip_streams(void) { return out.on && now() - out.last <= PATIENCE; }
 
 /* The selection of the middle button is ours when no program has it, and it is
  * empty. The editor asks for it in the middle of each click, and waits for the
@@ -224,8 +225,9 @@ static int wm_answers(void)
  * one lets the keys run past meanwhile. It answers this question after all
  * that came before. Returns 0 when nobody will answer. */
 static uint32_t wm_id;
-static int wm_waits, wm_paste;
-int wm_ask(uint32_t id, int paste)
+static int wm_waits;
+static enum client wm_client;
+int wm_ask(uint32_t id, enum client client)
 {
 	uint8_t r[44] = { 25 };
 	if (!wm_answers()) return 0;
@@ -233,7 +235,7 @@ int wm_ask(uint32_t id, int paste)
 	r[12] = 33 /* ClientMessage */, r[13] = 32;
 	p32(r + 16, win), p32(r + 20, A_ASK);
 	x11_send(X, r, 44);
-	wm_id = id, wm_waits = 1, wm_paste = paste;
+	wm_id = id, wm_waits = 1, wm_client = client;
 	return 1;
 }
 
@@ -243,7 +245,7 @@ int clip_event(const uint8_t e[32])
 	if (t == 28 && g32(e + 4) == win && g32(e + 8) == A_EXTENTS) {
 		if (wm_waits && !e[16]) {
 			wm_waits = 0;
-			if (wm_paste) paste_wait(wm_id);
+			if (wm_client) paste_wait(wm_id, wm_client == AFTER_CLICK);
 			else frame('y', wm_id, NULL, 0);
 		}
 	} else if (paste_event(e, out.on ? out.window : 0)) return 1;

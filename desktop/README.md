@@ -29,7 +29,8 @@ with the desktop installed. `test/desk.ts` lists the lab settings.
 
 | Test | What it proves |
 | --- | --- |
-| `product.ts` | The menu, input order, clipboard, files, sound, display size and recovery on the real image |
+| `product.ts` | The menu, clipboard, files, sound, display size and recovery on the real image |
+| `input.ts` | Keys, clicks, a finger, a pen and the wheel come to the right program in their order, also when Linux is busy or a program hangs |
 | `restore.ts 20` | Open the same editor in a new browser 20 times. Check its text, picture, size, clipboard and sound after each return |
 | `restore.ts 20 kill` | Kill the browser process after each completed save and repeat the same checks |
 | `start.ts 5` | What each start costs: time, instructions of the guest, memory |
@@ -58,12 +59,18 @@ server offers raw events. After a click, a touch or a paste it also asks the
 active X client for `_NET_WM_PING` when the client advertises that protocol.
 It waits for the last property of an incremental
 paste to that client. Clients without the ping protocol have the X server
-and window-manager acknowledgement only.
+and window-manager acknowledgement only. A program that hangs has 3 seconds
+after a click, and 30 after a paste; then input goes on, and nobody waits for
+it again until it answers.
+
+The agent owns the selection of the middle button when no program has it. The
+editor asks for that text in the middle of each click, and takes keys while it
+waits (`empty-selection` in `input.ts`).
 
 Programs use XInput 2. X names the pointer `web pointer`: GTK takes a pointer
 with absolute places for a touch screen if its name does not say what it is,
 and then a click waits, and a letter after it goes to the old place
-(`pointer-is-a-mouse` and `click-then-type` in `product.ts`).
+(`pointer-is-a-mouse` and `click-then-type` in `input.ts`).
 
 A finger and a pen are HID devices that the agent makes with `/dev/uhid`
 (`guest/hid.c`), each one when the user first has it. Until X reads it, the

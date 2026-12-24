@@ -65,13 +65,13 @@ static void words(const char *verb, const uint8_t *d, size_t n)
 
 /* X has taken the input until now: it answers us, then its thread for the
  * input gets the CPU, and it answers again. Then the window manager. */
-static void sync_input(uint32_t id, int paste)
+static void sync_input(uint32_t id, enum client client)
 {
 	x11_atom(&X, "CLIPBOARD");
 	usleep(2000);
 	x11_atom(&X, "CLIPBOARD");
-	if (!wm_ask(id, paste)) {
-		if (paste) paste_wait(id);
+	if (!wm_ask(id, client)) {
+		if (client) paste_wait(id, client == AFTER_CLICK);
 		else frame('y', id, NULL, 0);
 	}
 }
@@ -90,7 +90,7 @@ void order(char type, uint32_t id, const uint8_t *d, size_t n)
 	case 'N': file_answer(id, 0); break;
 	case 'Y':
 		if (n == 3 && d[0] == 'P' && pointer_wait(id, d[1], d[2])) break;
-		sync_input(id, n && d[0] == 'P');
+		sync_input(id, !n || d[0] != 'P' ? NO_CLIENT : n == 3 ? AFTER_CLICK : AFTER_PASTE);
 		break;
 	}
 }
@@ -100,7 +100,7 @@ static void x_events(void)
 	uint8_t e[32];
 	uint32_t id;
 	while (x11_event(&X, e)) {
-		if (pointer_event(e, &id)) sync_input(id, 1);
+		if (pointer_event(e, &id)) sync_input(id, AFTER_CLICK);
 		else if (!clip_event(e) && X.randr_event && (e[0] & 0x7f) == X.randr_event + 1) helper((char *[]){ NULL, "hotplug", NULL });
 	}
 }
@@ -134,12 +134,15 @@ static int serve(void)
 			{ hid_fd(0), POLLIN, 0 }, { hid_fd(1), POLLIN, 0 },
 		};
 		x_events();
-		if (poll(p, 7, more ? 0 : seat ? seat : page_waiting() ? 5000 : -1) < 0) {
+		int wait = more ? 0 : seat ? seat : page_waiting() ? 5000 : -1, left = paste_left();
+		if (left >= 0 && (wait < 0 || left < wait)) wait = left;
+		if (poll(p, 7, wait) < 0) {
 			if (errno == EINTR) continue;
 			return perror("web-desktop-agent: poll"), 1;
 		}
 		if (p[0].revents && x11_read(&X)) return 0; /* The session ended. */
 		for (int i = 0; i < 2; i++) if (p[5 + i].revents) hid_read(i);
+		paste_late(clip_streams());
 		if (page_stuck()) page_drop();
 		if (page >= 0 && p[2].revents & POLLOUT) page_write();
 		if (page >= 0 && p[2].revents & (POLLIN | POLLHUP | POLLERR)) page_read();

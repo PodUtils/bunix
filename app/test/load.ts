@@ -73,6 +73,7 @@ async function complete(x: Bench): Promise<void> {
 	await wait(async () => await offline(t) === "ready", "the rest arrives", 90_000);
 	x.eq(await line(t), "", "the state line goes");
 	x.ok((await about(t)).includes(words.offlineReady), "the page says that it starts without internet");
+	await t.parked();
 	await x.b.close();
 	x.s.down = true;
 	await x.browser();
@@ -109,6 +110,7 @@ await main({
 		// Within the same visit it comes too, when the site is good again.
 		x.s.refuse = () => false;
 		await wait(async () => await offline(t) === "ready", "the load comes back to the piece", 90_000);
+		await t.parked();
 		await t.p.close();
 		await complete(x);
 	} },
@@ -118,6 +120,7 @@ await main({
 		const now = process.env.OUT!, next = otherKernel(`${x.dir}-next`), show = new Switch(x, now), old = readSite(now);
 		await show.to(now);
 		const t = await broken(x);
+		await t.parked();
 		await t.p.close();
 		await show.to(next);
 		const { readFileSync, existsSync } = await import("node:fs");

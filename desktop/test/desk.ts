@@ -110,7 +110,8 @@ export class Desk {
 	/**
 	 * Copy the directories of FILES (with ":" between them) over the files of
 	 * the image, to test a change without a new image. Call it before the
-	 * desktop starts.
+	 * desktop starts. PREP: a command after that, for the caches that a build
+	 * makes (feature/hook.sh).
 	 */
 	async overlay(dirs = process.env.FILES): Promise<void> {
 		for (const dir of dirs?.split(":").filter(Boolean) ?? []) {
@@ -120,6 +121,10 @@ export class Desk {
 			if (said.trim()) throw new Error(`FILES ${dir}: ${said}`);
 			// The manager of the user runs already, with the units of the image.
 			await this.sh("XDG_RUNTIME_DIR=/run/user/1000 systemctl --user daemon-reload", "user");
+		}
+		if (dirs && process.env.PREP) {
+			const out = await this.sh(`(${process.env.PREP}) >/dev/null; echo rc=$?`);
+			if (!/rc=0/.test(out)) throw new Error(`PREP: ${out}`);
 		}
 	}
 

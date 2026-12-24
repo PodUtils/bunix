@@ -1,0 +1,11 @@
+Budget 2027,January,February,March,April,Total
+Rent,640,640,640,640,=SUM(B2:E2)
+Food,310,295,320,305,=SUM(B3:E3)
+Electricity,58,61,52,45,=SUM(B4:E4)
+Internet,25,25,25,25,=SUM(B5:E5)
+Bus and train,49,49,49,49,=SUM(B6:E6)
+Books,18,35,12,40,=SUM(B7:E7)
+Garden,0,20,85,60,=SUM(B8:E8)
+Savings,120,120,100,110,=SUM(B9:E9)
+,,,,,
+Together,=SUM(B2:B9),=SUM(C2:C9),=SUM(D2:D9),=SUM(E2:E9),=SUM(F2:F9)

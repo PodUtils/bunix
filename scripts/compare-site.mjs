@@ -117,15 +117,16 @@ async function silent() {
 			return await browser(server, profile, async (p, t0) => {
 				await prompt(p);
 				await type(p, "cat ~/note; echo Y$((7*6))Y", "/Y42Y/");
-				return { s: Number(((performance.now() - t0) / 1000).toFixed(2)), how: await p.evaluate("bunix.session?.how ?? null"), kept: (await p.evaluate(TEXT)).includes(`kept-${i + 100}`) };
+				return { s: Number(((performance.now() - t0) / 1000).toFixed(2)), how: await p.evaluate("bunix.session?.how === 'resumed' ? 'resumed' : `${bunix.session?.how}: ${bunix.session?.why?.code} ${bunix.session?.why?.detail}`"), kept: (await p.evaluate(TEXT)).includes(`kept-${i + 100}`) };
 			}).catch((e) => ({ s: 999, how: e.message.split("\n")[0].slice(0, 160), kept: false }));
 		} finally {
 			drop(profile);
 		}
 	});
-	const s = (r) => median(r.map((x) => x.s)), kept = (r) => r.filter((x) => x.kept).length;
+	const s = (r) => median(r.map((x) => x.s)), kept = (r) => r.filter((x) => x.kept).length, anew = fresh.filter((x) => x.how !== "resumed");
+	for (const x of anew) console.log(`compare-site: next visit with a silent host: Linux did not go on from its saved memory: ${x.how}`);
 	console.log(`compare-site: next visit with a silent host, address to an answered command: live ${s(live)} s (file kept ${kept(live)} of ${live.length}), new ${s(fresh)} s (file kept ${kept(fresh)} of ${fresh.length})`);
-	return kept(fresh) >= kept(live) && !(s(fresh) > s(live) * 1.1 && s(fresh) > s(live) + 0.3);
+	return !anew.length && kept(fresh) >= kept(live) && !(s(fresh) > s(live) * 1.1 && s(fresh) > s(live) + 0.3);
 }
 
 async function copies() {

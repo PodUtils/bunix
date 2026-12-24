@@ -4,7 +4,8 @@
 // a later visit; the memory of the guest at the prompt.
 //
 //   node app/test/visits.ts [ROUNDS]      OUT: the site of one system
-import { rmSync } from "node:fs";
+import assert from "node:assert/strict";
+import { drop } from "../../mem/test/leftovers.ts";
 import { Chrome, profile, sleep, Tab, TestSite } from "./site.ts";
 
 /** The prompt of any shell. */
@@ -12,19 +13,80 @@ const PROMPT = /[$#%] ?$/;
 const rounds = Number(process.argv[2] ?? 3), median = (v: number[]) => v.sort((a, b) => a - b)[v.length >> 1]!;
 const LINES = { "no limit": {}, "20 Mbit/s, 40 ms": { rate: 20e6 / 8, rtt: 40 } };
 
-/** Type a command and wait for its answer: the machine is of use now. */
+let commandNumber = 0;
+/** Each answer has a new number. A saved terminal can still show the previous answer. */
 async function answer(t: Tab, from: number): Promise<number> {
 	await t.waitText(PROMPT, 240_000);
-	await t.type("echo r-$((40 + 2)) $(id -un)");
-	await t.waitText(/r-42 user/, 60_000);
+	const tag = `r-${++commandNumber}`;
+	await t.type(`echo ${tag}-$((40 + 2)) $(id -un)`);
+	await t.waitText(new RegExp(`${tag}-42 user`), 60_000);
 	return Date.now() - from;
+}
+
+/** Compare two builds with the same disk and a fresh browser profile for each visit. */
+async function plain(out: string) {
+	process.env.OUT = out;
+	const s = await new TestSite({ brotli: true }).start(), dir = profile("plain");
+	let browser: Chrome | null = null;
+	try {
+		browser = await Chrome.launch(dir);
+		let t = await Tab.open(browser, s, "globalThis.bunixTest = { session: { background: false } }");
+		await t.waitView("setup");
+		const start = Date.now();
+		await t.p.evaluate("void bunix.first()");
+		await t.waitRunning();
+		const first = await answer(t, start), imageBytes = s.sentOf(s.main.image), bytes = s.bytes;
+		const guest = await t.must("printf 'visit check' >/home/user/visit-check; sync; sha256sum /home/user/visit-check");
+		await t.p.evaluate("bunix.session.sleep()");
+		const files = await t.p.evaluate(`(async () => {
+			const root = await (await navigator.storageBuckets.open("web-disk")).getDirectory();
+			const paths = [];
+			const walk = async (dir, prefix) => {
+				for await (const entry of dir.values()) {
+					const path = prefix + entry.name.replace(/[0-9a-f]{32,64}/g, "ID");
+					if (entry.kind === "directory") await walk(entry, path + "/");
+					else paths.push(path);
+				}
+			};
+			await walk(root, "");
+			return paths.sort();
+		})()`) as string[];
+		await browser.close();
+		browser = await Chrome.launch(dir);
+		const next = Date.now();
+		t = await Tab.open(browser, s);
+		const { how } = await t.waitRunning(), later = await answer(t, next);
+		assert.equal(how, "resumed");
+		assert.equal(await t.must("sha256sum /home/user/visit-check"), guest);
+		return { first, later, bytes, imageBytes, files, guest };
+	} finally {
+		await browser?.close();
+		await s.stop();
+		drop(dir);
+	}
+}
+
+if (process.argv[2] === "--compare") {
+	const old = process.argv[3], now = process.env.OUT, rounds = Number(process.argv[4] ?? 3);
+	if (!old || !now || !Number.isSafeInteger(rounds) || rounds < 1) throw new Error("use OUT and --compare BASELINE ROUNDS");
+	for (let i = 0; i < rounds; i++) {
+		const pair = [];
+		for (const site of i % 2 ? [now, old] : [old, now]) pair.push(await plain(site));
+		if (i % 2) pair.reverse();
+		const [base, current] = pair as [Awaited<ReturnType<typeof plain>>, Awaited<ReturnType<typeof plain>>];
+		for (const [name, { files, guest, ...metrics }] of [["base", base], ["current", current]] as const)
+			console.log(name, JSON.stringify({ ...metrics, files: files.length }));
+		assert.deepEqual(current.files, base.files, "the file names in the storage bucket after a save");
+		assert.equal(current.guest, base.guest, "the saved guest file");
+	}
+	process.exit(0);
 }
 
 for (const [name, line] of Object.entries(LINES)) {
 	const first: number[] = [], bytes: number[] = [], later: number[] = [], how = new Set<string>();
 	let memory = "";
 	for (let i = 0; i < rounds; i++) {
-		const s = await new TestSite({ ...line, brotli: true }).start(), dir = profile(`visits-${process.pid}`);
+		const s = await new TestSite({ ...line, brotli: true }).start(), dir = profile("visits");
 		let b = await Chrome.launch(dir);
 		try {
 			let t = await Tab.open(b, s, `globalThis.bunixTest = { session: { background: false } }`);
@@ -48,7 +110,7 @@ for (const [name, line] of Object.entries(LINES)) {
 		} finally {
 			await b.close();
 			await s.stop();
-			rmSync(dir, { recursive: true, force: true });
+			drop(dir);
 		}
 	}
 	console.log(`${name}: click to the first answer ${(median(first) / 1000).toFixed(1)} s (${first.map((x) => (x / 1000).toFixed(1)).join(" ")}), ${(median(bytes) / 1e6).toFixed(1)} MB; later visit ${(median(later) / 1000).toFixed(1)} s (${later.map((x) => (x / 1000).toFixed(1)).join(" ")}); ${memory}; ${[...how].join(", ")}`);

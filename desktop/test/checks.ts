@@ -12,10 +12,6 @@ export const d = new Desk({ name: process.argv[1]!.split(/[\\/]/).at(-1)!.replac
 export const user = (cmd: string) => d.sh(`export XDG_RUNTIME_DIR=/run/user/1000 DISPLAY=:0; ${cmd}`, "user");
 export const agentUp = () => d.until("the agent", () => d.eval("lab.view.agent.up"), 60_000);
 /** The part of the screen that has another colour than the desktop itself, 0 to 1. */
-export const covered = (r: string) => d.eval<number>(`(() => { if (!lab.view.screen) return 0; const p = lab.pixels(${r}), s = lab.view.screen, w = lab.pixels({ x: s.width - 4, y: 4, width: 1, height: 1 })[0]; return p.filter((c) => c !== w).length / p.length; })()`);
-/** A part of the start menu that it covers with few programs too. */
-export const MENU = "{ x: 10, y: lab.view.screen.height - 200, width: 100, height: 150 }";
-
 let failed = 0, passed = 0;
 export async function check(name: string, fn: () => Promise<unknown>): Promise<void> {
 	if (only.size && !only.has(name)) return;
@@ -40,13 +36,28 @@ export async function startDesktop(): Promise<number> {
 	return Math.round(r.ms);
 }
 
-export async function clickStart(): Promise<void> {
-	const h = await d.eval<number>("lab.view.screen.height");
-	await d.page.mouse.click(35, h - 16);
-	await d.until("the start menu", async () => await covered(MENU) > 0.5, 15_000);
-	await d.page.keyboard.press("Escape");
-	await d.until("the menu goes", async () => await covered(MENU) < 0.05, 15_000);
+/** An image with the look must show it, unless the user has chosen the simple one ("web-desktop look simple"). */
+const LOOK = "test -x /usr/bin/web-desktop-shell && ! test -e /etc/systemd/user/web-desktop-shell.service && echo look; true";
+/** The middle of the start button. The taskbar says it; the plain panel has it at the left end. */
+export async function startButton(): Promise<{ x: number; y: number }> {
+	if ((await d.sh(LOOK)).trim() !== "look") return { x: 35, y: await d.eval<number>("lab.view.screen.height") - 16 };
+	const [x, y, w, h] = await d.until("the taskbar of the look", async () => { const at = (await user("web-desktop-shell where 2>/dev/null || true")).trim().split(/\s+/).map(Number); return at.length === 4 && at; }, 20_000);
+	return { x: x! + w! / 2, y: y! + h! / 2 };
 }
+/** Open the start menu with the mouse, and close it. Says how long it took to come, in ms. */
+export async function clickStart(): Promise<number> {
+	const b = await startButton(), above = () => d.eval<string>(`lab.pixels({ x: ${Math.max(10, Math.round(b.x) - 50)}, y: ${Math.round(b.y) - 180}, width: 100, height: 120 }).join()`);
+	const before = await above(), t = Date.now();
+	await d.page.mouse.click(b.x, b.y);
+	await d.until("the start menu", async () => await above() !== before, 15_000);
+	const ms = Date.now() - t;
+	await sleep(500);
+	await d.page.keyboard.press("Escape");
+	await d.until("the menu goes", async () => await above() === before, 15_000);
+	return ms;
+}
+/** The user has read the note of the first start. */
+export const noNote = () => user("mkdir -p ~/.config/bunix && echo 'welcome 0' >~/.config/bunix/look.conf");
 
 /** Put a program of this directory into /tmp of the guest. */
 export const program = (name: string) => d.sh(`echo ${readFileSync(new URL(name, import.meta.url)).toString("base64")} | base64 -d >/tmp/${name}; chmod 644 /tmp/${name}`);
@@ -75,8 +86,18 @@ export async function copyAll(want: (s: string) => boolean, pause = 400): Promis
 export async function freshEditor(): Promise<void> {
 	await user("pkill l3afpad; true");
 	await d.sh(`${SCRIPT} run -- l3afpad`);
-	await d.until("the window of the editor", async () => await covered("{ x: 200, y: 100, width: 300, height: 200 }") > 0.9 || await covered("{ x: 20, y: 20, width: 300, height: 200 }") > 0.9, 90_000);
+	await d.until("the window of the editor", async () => (await user("timeout 3 icesh -f getWindowTitle 2>/dev/null; true")).includes("(Untitled)"), 90_000);
 	await d.eval("lab.calm(700, 0.3)");
+}
+
+/** The middle of the first line of the editor, where the text cursor is, in pixels from the top: each look has other bars over it. The lines are 19 apart. */
+export async function firstLine(): Promise<number> {
+	const rows = () => d.eval<string[]>("Array.from({ length: 120 }, (_, y) => lab.pixels({ x: 14, y: 30 + y, width: 20, height: 1 }).join())"), before = await rows();
+	await d.page.keyboard.type("MMMM");
+	const changed = await d.until("letters in the editor", async () => { const now = await rows(), n = now.flatMap((r, y) => r === before[y] ? [] : [y]); return n.length > 4 && n; }, 10_000);
+	for (let i = 0; i < 4; i++) await d.page.keyboard.press("Backspace");
+	await d.eval("lab.calm(500, 0.3)");
+	return 30 + Math.round((changed[0]! + changed.at(-1)!) / 2);
 }
 
 /** Start the desktop, do the checks, and say how many passed. */
@@ -87,6 +108,7 @@ export async function main(checks: () => Promise<void>): Promise<void> {
 		await d.boot();
 		await d.sh("systemctl is-system-running --wait");
 		await d.overlay();
+		await noNote();
 		console.log(`desktop start: ${await startDesktop()} ms`);
 		await d.eval("lab.calm(1000, 0.3)");
 		await checks();

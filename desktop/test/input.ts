@@ -7,72 +7,80 @@
 // Environment: see desk.ts. SHOT: a directory for a picture after each check.
 
 import assert from "node:assert/strict";
-import { binary, check, copyAll, d, freshEditor, main, program, SCRIPT, user } from "./checks.ts";
+import { binary, check, clickStart, copyAll, d, firstLine, freshEditor, main, program, SCRIPT, user } from "./checks.ts";
 import { sleep } from "./desk.ts";
 
 await main(async () => {
 	await check("order-of-input", async () => {
-		// Clicks and letters without any pause: a window gets each one, in the order and at the place of the page.
-		await binary("evshow");
-		await d.sh("pkill l3afpad; true"); // The window must be at the top left.
-		await d.sh(`printf '#!/bin/sh\\nexec /tmp/evshow >/tmp/events\\n' >/tmp/show; chmod 755 /tmp/show; ${SCRIPT} run -- /tmp/show`);
-		// icesh waits for ever for this window, which says nothing about itself.
-		await d.until("the program", async () => (await d.sh("pgrep -c evshow")).startsWith("1"), 20_000);
-		await d.eval("lab.calm(1000, 0.3)");
-		const keys = { KeyA: 38, KeyB: 56, KeyC: 54, KeyD: 40 }, want: string[] = [];
-		await d.sh("chmod 666 /tmp/events; : >/tmp/events; systemd-run --quiet --unit=hog sh -c 'while :; do :; done'");
-		for (let i = 0; i < 40; i++) {
-			const y = 34 + ((i * 5) % 14) * 19, [name, code] = Object.entries(keys)[i % 4]!;
-			await d.page.mouse.click(300, y + 32);
-			for (let n = 0; n < 2; n++) await d.page.keyboard.press(name);
-			want.push(`button 1 ${y}`, `button up 1 ${y}`, `key ${code} ${y}`, `key up ${code} ${y}`, `key ${code} ${y}`, `key up ${code} ${y}`);
-		}
-		await d.until("the last event", async () => Number((await d.sh("grep -a -c . /tmp/events")).split("\n")[0]) >= want.length, 20_000).catch(() => {});
-		await d.sh("systemctl stop hog");
-		const got = (await d.sh("cat /tmp/events")).replaceAll("\0", "").trim().split("\n").map((l) => l.replace(/^\d+ (.*) at \d+ (\d+)$/, "$1 $2"));
-		assert.deepEqual(got, want);
-		// A stalled window manager can take longer than three seconds to acknowledge a click.
-		const later = () => d.sh(`tail -n +${want.length + 1} /tmp/events`);
-		await d.eval(`(() => {
-			const send = MessagePort.prototype.postMessage;
-			window.sentLetter = false;
-			MessagePort.prototype.postMessage = function (msg, ...rest) {
-				if (msg?.t === "key" && msg.code === 30 && msg.down) window.sentLetter = true;
-				return send.call(this, msg, ...rest);
-			};
-			window.stopWatchingKeys = () => { MessagePort.prototype.postMessage = send; };
-		})()`);
-		await d.sh("pkill -STOP -x icewm");
 		try {
-			await d.page.mouse.click(300, 120);
-			await d.page.keyboard.press("KeyA");
-			// A sign for the end of the preceding key batch can also be outstanding.
-			await sleep(6500);
-			assert.equal(await d.eval("window.sentLetter"), false, "the page must hold the letter until the window manager answers");
-			assert.doesNotMatch(await later(), / key (up )?38 at /);
+			// Clicks and letters without any pause: a window gets each one, in the order and at the place of the page.
+			await binary("evshow");
+			await d.sh("pkill l3afpad; true"); // The window must be at the top left.
+			await d.sh(`printf '#!/bin/sh\\nexec /tmp/evshow >/tmp/events\\n' >/tmp/show; chmod 755 /tmp/show; ${SCRIPT} run -- /tmp/show`);
+			// icesh waits for ever for this window, which says nothing about itself.
+			await d.until("the program", async () => (await d.sh("pgrep -c evshow")).startsWith("1"), 20_000);
+			await d.eval("lab.calm(1000, 0.3)");
+			const keys = { KeyA: 38, KeyB: 56, KeyC: 54, KeyD: 40 }, want: string[] = [];
+			// The title bar over the window has another height in each look.
+			await d.page.mouse.click(300, 200);
+			const top = 200 - await d.until("the first click", async () => Number(/^\d+ button 1 at \d+ (\d+)/m.exec((await d.sh("cat /tmp/events")).replaceAll("\0", ""))?.[1] ?? 0), 10_000);
+			await d.sh("chmod 666 /tmp/events; : >/tmp/events; systemd-run --quiet --unit=hog sh -c 'while :; do :; done'");
+			for (let i = 0; i < 40; i++) {
+				const y = 34 + ((i * 5) % 14) * 19, [name, code] = Object.entries(keys)[i % 4]!;
+				await d.page.mouse.click(300, y + top);
+				for (let n = 0; n < 2; n++) await d.page.keyboard.press(name);
+				want.push(`button 1 ${y}`, `button up 1 ${y}`, `key ${code} ${y}`, `key up ${code} ${y}`, `key ${code} ${y}`, `key up ${code} ${y}`);
+			}
+			await d.until("the last event", async () => Number((await d.sh("grep -a -c . /tmp/events")).split("\n")[0]) >= want.length, 20_000).catch(() => {});
+			await d.sh("systemctl stop hog");
+			const got = (await d.sh("cat /tmp/events")).replaceAll("\0", "").trim().split("\n").map((l) => l.replace(/^\d+ (.*) at \d+ (\d+)$/, "$1 $2"));
+			assert.deepEqual(got, want);
+			// A stalled window manager can take longer than three seconds to acknowledge a click.
+			const later = () => d.sh(`tail -n +${want.length + 1} /tmp/events`);
+			await d.eval(`(() => {
+				const send = MessagePort.prototype.postMessage;
+				window.sentLetter = false;
+				MessagePort.prototype.postMessage = function (msg, ...rest) {
+					if (msg?.t === "key" && msg.code === 30 && msg.down) window.sentLetter = true;
+					return send.call(this, msg, ...rest);
+				};
+				window.stopWatchingKeys = () => { MessagePort.prototype.postMessage = send; };
+			})()`);
+			await d.sh("pkill -STOP -x icewm");
+			try {
+				await d.page.mouse.click(300, 88 + top);
+				await d.page.keyboard.press("KeyA");
+				// A sign for the end of the preceding key batch can also be outstanding.
+				await sleep(6500);
+				assert.equal(await d.eval("window.sentLetter"), false, "the page must hold the letter until the window manager answers");
+				assert.doesNotMatch(await later(), / key (up )?38 at /);
+			} finally {
+				await d.eval("window.stopWatchingKeys()");
+				await d.sh("pkill -CONT -x icewm");
+			}
+			const events = await d.until("the delayed letter", async () => {
+				const s = await later();
+				return s.includes("key up 38") && s;
+			});
+			assert.deepEqual(events.trim().split("\n").map((l) => l.replace(/^\d+ (.*) at \d+ (\d+)$/, "$1 $2")),
+				["button 1 88", "button up 1 88", "key 38 88", "key up 38 88"]);
+			return `${want.length} events and a delayed acknowledgement`;
 		} finally {
-			await d.eval("window.stopWatchingKeys()");
-			await d.sh("pkill -CONT -x icewm");
+			// Its window must not lie where the next checks click.
+			await d.sh("pkill evshow; systemctl stop hog 2>/dev/null; true");
 		}
-		const events = await d.until("the delayed letter", async () => {
-			const s = await later();
-			return s.includes("key up 38") && s;
-		});
-		assert.deepEqual(events.trim().split("\n").map((l) => l.replace(/^\d+ (.*) at \d+ (\d+)$/, "$1 $2")),
-			["button 1 88", "button up 1 88", "key 38 88", "key up 38 88"]);
-		await d.sh("pkill evshow");
-		return `${want.length} events and a delayed acknowledgement`;
 	});
 	// The speed of a fast person, and as fast as the browser can send it, while a program takes the CPU: each letter is where the click was.
 	for (const [name, wait, between] of [["click-then-type", 100, 60], ["click-then-type-fast", 0, 0]] as const) await check(name, async () => {
 		const lines = 14, want: string[] = Array(lines).fill("");
 		await freshEditor();
+		const first = await firstLine();
 		for (let i = 0; i < lines; i++) await d.page.keyboard.press("Enter");
 		await d.eval("lab.calm(700, 0.3)");
 		await d.sh("systemd-run --quiet --unit=hog sh -c 'while :; do :; done'");
 		for (let i = 0; i < 30; i++) {
 			const at = (i * 5) % lines, c = "abcdefghij"[i % 10]!;
-			await d.page.mouse.click(400, 66 + at * 19);
+			await d.page.mouse.click(400, first + at * 19);
 			await sleep(wait);
 			for (let n = 0; n < 2; n++) {
 				await d.page.keyboard.press(c);
@@ -256,12 +264,14 @@ print([(v.get_depth(), v.get_red_pixel_details()[0], v.get_visual_type().value_n
 		await d.sh(`${SCRIPT} run -- l3afpad /tmp/lines.txt`);
 		await d.until("the editor", async () => (await user("icesh -f getWindowTitle")).includes("lines.txt"), 60_000);
 		await d.eval("lab.calm(700, 0.3)");
+		await d.page.keyboard.press("Control+Home");
+		const first = await firstLine();
 		let want = "first\nsecond\nthird\n";
 		for (const [letter, ms] of [["a", 0], ["b", 7000]] as const) {
 			await d.page.keyboard.press("Control+Home");
 			await d.eval("lab.calm(500, 0.3)");
 			if (ms) await d.sh("pkill -STOP -x l3afpad");
-			await d.page.mouse.click(400, 85);
+			await d.page.mouse.click(400, first + 19);
 			await d.page.keyboard.press(letter);
 			await sleep(ms);
 			if (ms) await d.sh("pkill -CONT -x l3afpad");
@@ -275,29 +285,17 @@ print([(v.get_depth(), v.get_red_pixel_details()[0], v.get_visual_type().value_n
 	// A program that does not answer holds back its own input only.
 	await check("hung-program", async () => {
 		await freshEditor();
-		// Below the editor, which does not draw again what the menu covered.
-		const look = () => d.eval<string>("lab.pixels({ x: 10, y: lab.view.screen.height - 160, width: 100, height: 100 }).join()");
-		const menu = async () => {
-			const before = await look(), t = Date.now(), h = await d.eval<number>("lab.view.screen.height");
-			await d.page.mouse.click(35, h - 16);
-			await d.until("the start menu", async () => await look() !== before, 15_000);
-			const ms = Date.now() - t;
-			await sleep(500);
-			await d.page.keyboard.press("Escape");
-			await d.until("the menu goes", async () => await look() === before, 15_000);
-			return ms;
-		};
-		await menu();
+		await clickStart();
 		await d.sh("pkill -STOP -x l3afpad");
 		try {
 			await d.page.mouse.click(400, 200);
-			const first = await menu();
+			const first = await clickStart();
 			await d.page.mouse.click(400, 200);
-			const second = await menu();
+			const second = await clickStart();
 			// A letter for it stays its letter: with one, the way out takes some seconds.
 			await d.page.mouse.click(400, 200);
 			await d.page.keyboard.press("x");
-			const third = await menu();
+			const third = await clickStart();
 			assert.ok(first < 2500 && second < 2500 && third < 8000, `the menu came after ${first}, ${second} and ${third} ms`);
 			return `the start menu came ${first} and ${second} ms after a click into it, and ${third} ms after a click and a letter`;
 		} finally {

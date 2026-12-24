@@ -32,7 +32,9 @@ async function visit(browser, profile, name, run) {
 		if (["front", "setup"].includes(await p.evaluate("document.body.dataset.view"))) await firstMachine(p);
 		await until(p, RUNS, 300_000);
 		if (await p.evaluate("document.body.dataset.view") === "problem") throw new Error(`the page shows a problem: ${await p.textContent("#problem")}`);
-		say(true, `${await p.evaluate("bunix.session.how")}, ${((performance.now() - t0) / 1000).toFixed(1)} s from the address to the machine`);
+		const { how, why } = await p.evaluate("({ how: bunix.session.how, why: bunix.session.why })");
+		// Only the first visit may start Linux: later it goes on from its saved memory.
+		say(name === "first visit" || how !== "booted", `${how}${how === "booted" ? ` (${why?.code}: ${why?.detail || "no detail"})` : ""}, ${((performance.now() - t0) / 1000).toFixed(1)} s from the address to the machine`);
 		const sh = (script) => p.evaluate(async (s) => { const m = bunix.session.machine; await m.ready; return m.exec({ file: "/bin/bash", args: ["-c", s], user: "root", timeout: 300_000 }); }, script);
 		await run({ p, say, sh, async must(script, want) {
 			const r = await sh(script), got = r.stdout.trim();

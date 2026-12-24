@@ -33,6 +33,12 @@ test("omitted choices use this PC and the recommendations for the selected syste
 	assert.deepEqual(read({ bunix: 1, settings: { title: "Office", diskGiB: 64 } }).settings, { ...local, title: "Office", diskGiB: 64 });
 });
 
+test("a package that has a box on the page is that feature", () => {
+	const mc = { ...system, features: { ...system.features, tools: { ...feature(), packages: ["mc"] } } } as System, r = { ...release, systems: { debian: mc } } as Release;
+	const { features, packages } = parseSetupFile(JSON.stringify({ bunix: 1, features: [], packages: ["mc", "git"] }), r, local, 8);
+	assert.deepEqual([features, packages], [["tools"], ["git"]]);
+});
+
 test("the file names each bad field or array position without substituting a default", () => {
 	const cases: [unknown, string][] = [
 		[[], "$"], [null, "$"], [{}, "$.bunix"], [{ bunix: 2 }, "$.bunix"],

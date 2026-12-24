@@ -20,6 +20,8 @@ export interface Page {
 	addInitScript(s: string): Promise<void>;
 	click(sel: string): Promise<void>;
 	fill(sel: string, text: string): Promise<void>;
+	selectOption(sel: string, value: string): Promise<unknown>;
+	press(sel: string, key: string): Promise<void>;
 	textContent(sel: string): Promise<string | null>;
 	setInputFiles(sel: string, file: string): Promise<void>;
 	waitForEvent(e: string, o?: object): Promise<{ saveAs(p: string): Promise<void>; setFiles(p: string): Promise<void> }>;
@@ -77,10 +79,10 @@ export class Chrome {
 		const c = new Chrome(ctx, profile, mark);
 		const watch = (p: Page) => {
 			p.on("console", (m: { type(): string; text(): string }) => c.console.push(`${m.type()}: ${m.text()}`));
-			// "Leave the site?"
+			// "Leave the site?" A person needs at least a second to read that. The page saves Linux in this time.
 			p.on("dialog", (d: { accept(): Promise<void>; dismiss(): Promise<void> }) => {
 				c.asked++;
-				void (c.stays ? d.dismiss() : d.accept()).catch(() => {});
+				void (c.stays ? d.dismiss() : sleep(1000).then(() => d.accept())).catch(() => {});
 			});
 			p.on("pageerror", (e: Error) => c.console.push(`error: ${e.stack ?? e}`));
 		};

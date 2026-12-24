@@ -4,7 +4,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Feature, Release, System } from "../../src/release.ts";
-import { early, addedBytes, closure, costOf, machineName, partsFor, seconds, without, withoutLine } from "../../src/setup/catalog.ts";
+import { early, addedBytes, costOf, machineName, partsFor, seconds, withoutLine } from "../../src/setup/catalog.ts";
+import { choose, closure, without } from "../../src/setup/choices.ts";
 import { fullTag, guessKeyboard, linuxLocale, zoneName } from "../../src/setup/locale.ts";
 import { fit, goodName, hostName, memorySizes, parseRecipe, PLAIN, recommended, type Settings } from "../../src/setup/recipe.ts";
 import { list, recipeWords, time } from "../../src/setup/words.ts";
@@ -37,6 +38,19 @@ test("the cost has each part once, and a layer is no package", () => {
 	assert.equal(Math.round(seconds(c, 151, 2)! - c.work * 2), 10);
 });
 
+test("a reload keeps the names that the user typed, and never a command", () => {
+	const draft = { format: 1, system: "debian", features: [], settings: usual, packages: ["firefox-esr", "mc:arm64", "firefox-esr", "bad name", "gone-", 7], commands: ["date"] };
+	assert.deepEqual(parseRecipe(draft, usual), { format: 1, system: "debian", features: [], settings: usual, packages: ["firefox-esr", "mc:arm64"] });
+	assert.ok(!Object.hasOwn(parseRecipe({ ...draft, packages: undefined }, usual)!, "packages"));
+});
+
+test("the price beside a program is what a tick adds", () => {
+	// Two programs that share a package, and the bundle of both, which has it once.
+	const shared = { writer: feature({ packages: ["w"], bytes: 36 }), calc: feature({ packages: ["c"], bytes: 36 }), office: feature({ packages: ["w", "c"], bytes: 53 }) };
+	const r = { ...release, systems: { debian: { ...debian, features: shared } } }, price = (features: string[], id: string) => addedBytes(r, { system: "debian", features }, id);
+	assert.deepEqual([price([], "calc"), price(["writer"], "calc"), price(["office"], "calc"), price([], "office")], [36, 17, 17, 53]);
+});
+
 test("a page without a relay offers only what is in the release", () => {
 	const packages = { ...all, python: feature({ packages: ["python3"] }), browser: feature({ needs: ["desktop"], packages: ["firefox"] }), mail: feature({ needs: ["browser"], layer: d(5) }) };
 	const r = withoutLine({ ...release, systems: { debian: { ...debian, features: packages } } });
@@ -51,7 +65,10 @@ test("the name of a machine says what it is", () => {
 test("the recommended recipe", () => {
 	assert.deepEqual(recommended(release, usual, 8).features, ["desktop", "browser"]);
 	assert.deepEqual(recommended(release, usual, null).features, ["desktop", "browser"]);
-	assert.deepEqual(recommended(release, usual, 2).features, [], "a small PC gets no desktop");
+	for (const gib of [2, 4]) {
+		assert.deepEqual(recommended(release, usual, gib).features, [], "a small PC gets the terminal");
+		assert.deepEqual(choose(all, [], "desktop", true), ["desktop"], "the desktop is still available");
+	}
 	assert.deepEqual(recommended({ ...release, system: "bare" }, usual, 8).features, []);
 });
 
@@ -73,10 +90,12 @@ test("names", () => {
 });
 
 test("memory: at most half of the PC, and the usual size always", () => {
-	assert.deepEqual(memorySizes(debian, true, 4), { usual: 1024, all: [512, 768, 1024, 1536, 2048] });
-	assert.equal(memorySizes(debian, false, 8).usual, 384);
-	assert.deepEqual(memorySizes(debian, true, 1).all, [512, 768, 1024]);
-	assert.equal(Math.max(...memorySizes(debian, true, 64).all), 3072);
+	assert.deepEqual(memorySizes(debian, ["desktop"], 4), { usual: 1024, all: [512, 768, 1024, 1536, 2048] });
+	assert.equal(memorySizes(debian, [], 8).usual, 384);
+	const heavy = { ...debian, features: { ...debian.features, big: { ...Object.values(debian.features!)[0]!, memoryMiB: 1536 } } };
+	assert.equal(memorySizes(heavy, ["desktop", "big"], 8).usual, 1536, "a program can need more");
+	assert.deepEqual(memorySizes(debian, ["desktop"], 1).all, [512, 768, 1024]);
+	assert.equal(Math.max(...memorySizes(debian, ["desktop"], 64).all), 3072);
 });
 
 test("language, keyboard, time zone", () => {

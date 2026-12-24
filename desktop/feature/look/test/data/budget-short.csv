@@ -1,0 +1,5 @@
+Budget,Jan,Feb,Total
+Rent,640,640,=SUM(B2:C2)
+Food,310,295,=SUM(B3:C3)
+Garden,20,85,=SUM(B4:C4)
+Together,=SUM(B2:B4),=SUM(C2:C4),=SUM(D2:D4)

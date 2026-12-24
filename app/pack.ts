@@ -18,11 +18,12 @@ import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { scenePage } from "../design/scene/build.ts";
 import { PROTOCOL } from "../mem/src/protocol.ts";
-import { contentPath, parseRelease, pieceName, type Digest, type Need, type Part, type Release, type Role, type System } from "./src/release.ts";
+import { contentPath, parseRelease, pieceName, type Digest, type Need, type Part, type Release, type Role, type Selection, type System } from "./src/release.ts";
 import { withEarly } from "./early.ts";
 import type { Published } from "./src/releases.ts";
 import type { Site } from "./src/site.ts";
-import { canBeGolden, packages, sourceHash, type Package } from "./systems.ts";
+import { abiOf, sameList } from "./systems/layers.ts";
+import { canBeGolden, featuresOf, packages, selectionHash, selectionInputs } from "./systems.ts";
 
 const env = (k: string) => process.env[k] ?? (() => { throw new Error(`set ${k}`); })();
 const here = import.meta.dirname, work = env("WORK"), out = env("OUT");
@@ -72,22 +73,30 @@ function several(role: Role, need: Need, dir: string, names: string[], more: Par
 /** A large file, cut in pieces. One read of it gives the hashes and the pieces: the file can change under a build. */
 function large(role: Role, need: Need, path: string, more: Partial<Part>): Digest {
 	const h = createHash("sha256"), files: string[] = [], chunks: Buffer[] = [], next = join(out, "c", `.new-${process.pid}`);
-	let size = 0;
+	let size = 0, label: string | undefined;
 	if (PIECE % CHUNK) throw new Error(`PIECE_KIB must be a multiple of ${CHUNK / 1024}`);
 	rmSync(next, { recursive: true, force: true });
 	mkdirSync(next, { recursive: true });
 	blocks(path, PIECE, (b, i) => {
+		if (role === "layer" && i === 0) {
+			if (b.length < 1152 || b.readUInt32LE(1024) !== 0xe0f5e1e2) throw new Error(`${basename(path)}: invalid EROFS layer`);
+			label = b.toString("latin1", 1088, 1104).replace(/\0+$/, "");
+			if (!/^kwlayer-[0-9]{2}$/.test(label)) throw new Error(`${basename(path)}: the guest needs a kwlayer-NN volume label`);
+		}
 		h.update(b);
 		size += b.length;
 		for (let at = 0; at < b.length; at += CHUNK) chunks.push(createHash("sha256").update(b.subarray(at, at + CHUNK)).digest().subarray(0, CHUNK_HASH));
 		files.push(pieceName(i, PIECE));
 		writeFileSync(join(next, pieceName(i, PIECE)), b);
 	});
-	const d = h.digest("hex"), to = join(out, "c", d);
+	if (role === "layer" && !size) throw new Error(`${basename(path)}: empty layer`);
+	const d = h.digest("hex");
+	if (parts[d] && parts[d]!.role !== role) throw new Error(`the same content has roles ${parts[d]!.role} and ${role}`);
+	const to = join(out, "c", d);
 	mkdirSync(to, { recursive: true });
 	for (const f of files) renameSync(join(next, f), join(to, f));
 	rmSync(next, { recursive: true });
-	parts[d] = { role, need, bytes: size, files, piece: PIECE, chunks: Buffer.concat(chunks).toString("base64"), tree: sha256(Buffer.concat(chunks)), ...more };
+	parts[d] = { role, need, bytes: size, files, piece: PIECE, chunks: Buffer.concat(chunks).toString("base64"), tree: sha256(Buffer.concat(chunks)), ...(label ? { title: label } : {}), ...more };
 	return d;
 }
 
@@ -143,22 +152,6 @@ if (process.env.DESKTOP) {
 	desktop = { ...d, part: several("desktop", "prompt", dir, readdirSync(dir).filter((f) => statSync(join(dir, f)).isFile()).sort()) };
 }
 
-/**
- * What setup offers with a system: the features that the build has installed,
- * started and checked with this very image (make-features.ts). FEATURES=all
- * is for that build itself, which needs them before their numbers are there.
- */
-function featuresOf(p: Package): System["features"] {
-	const { tried } = p, good = tried?.image === p.root.sha256 ? tried.features : {};
-	if (tried && tried.image !== p.root.sha256) console.log(`pack: the features of ${p.id} were tried with another image. They are left out: run make-features.ts.`);
-	const none = { bytes: 0, space: 0, seconds: 0 }, out: NonNullable<System["features"]> = {};
-	for (const [id, f] of Object.entries(p.features)) {
-		const has = good[id]?.of === sourceHash(f) ? good[id] : process.env.FEATURES === "all" ? none : null;
-		if (has && f.needs.every((n) => out[n])) out[id] = { ...f, layer: null, packs: [], bytes: has.bytes, space: has.space, seconds: has.seconds };
-	}
-	return out;
-}
-
 const systems: Release["systems"] = {}, all = packages();
 for (const p of all) {
 	const kernelBytes = readFileSync(p.kernel), kernel = one("kernel", "prompt", "unkernel.wasm", kernelBytes), about = kernelPackAbi(kernelBytes), packAbi = about ? packAbiId(about) : "none";
@@ -167,19 +160,41 @@ for (const p of all) {
 	const variant = { width: 32 as const, smp: false }, memoryMiB = Number(process.env.MEMORY_MIB ?? p.system.memoryMiB), diskGiB = Number(process.env.DISK_GIB ?? p.system.diskGiB);
 	// What a saved machine depends on beside its kernel: the SDK and its patches, the kernel variant, and the devices that src/session.ts gives it.
 	const restoreAbi = `r1-${sha256(JSON.stringify([sdkId, variant, ["net", "vsock", ...(desktop ? ["screen", "input", "sound"] : []), ...p.system.disks]])).slice(0, 16)}`;
-	let golden: Digest | null = null, needs = parts[image]!.first!;
-	// While make-golden.ts looks if a new one is good, it is not in the usual place.
-	const trial = process.env.GOLDEN_TRIAL && join(process.env.GOLDEN_TRIAL, p.id), gdir = trial && existsSync(trial) ? trial : join(work, "golden", p.id), gfile = join(gdir, "golden.bin");
-	if (existsSync(gfile) && canBeGolden(p)) {
-		const g = JSON.parse(readFileSync(join(gdir, "golden.json"), "utf8")) as { kernel: Digest; abi: string; image: Digest; memoryMiB: number; disk: number; needs?: number };
-		if (g.kernel === kernel && g.abi === restoreAbi && g.image === image && g.memoryMiB === memoryMiB) {
-			golden = large("golden", "prompt", gfile, { first: g.disk });
-			needs = g.needs ?? needs;
-		} else console.log(`pack: the golden machine of ${p.id} is from another kernel, SDK, image or size of memory. It is left out.`);
+	// A trial copy has its own directory until the build has checked it.
+	const trial = process.env.GOLDEN_TRIAL && join(process.env.GOLDEN_TRIAL, p.id);
+	const gdir = trial && existsSync(trial) ? trial : join(work, "golden", p.id);
+	function goldenFor(dir: string, layers: Digest[]) {
+		const file = join(dir, "golden.bin"), fallback = { golden: null, needs: parts[image]!.first! };
+		if (!existsSync(file) || !canBeGolden(p)) return fallback;
+		const g = JSON.parse(readFileSync(join(dir, "golden.json"), "utf8"));
+		if (g.kernel !== kernel || g.abi !== abiOf({ image, layers, restoreAbi }) || g.image !== image || g.memoryMiB !== memoryMiB || !Array.isArray(g.layers ?? []) || !sameList(g.layers ?? [], layers)) {
+			console.log(`pack: the golden machine of ${p.id} does not match its disks, kernel or memory.`);
+			return fallback;
+		}
+		return { golden: large("golden", "prompt", file, { first: g.disk }), needs: g.needs ?? fallback.needs };
 	}
+	const { golden, needs } = goldenFor(gdir, []);
 	const packs = about ? await packsOf(p.id, packAbi) : [];
+	const selections: Selection[] = [], written = new Map<string, Digest>();
+	for (const { selection, files } of selectionInputs(p, process.env.LAYERS)) {
+		if (process.env.FEATURES !== "all" && p.tried?.selections?.[selection.features.join("+")] !== selectionHash(p, selection)) continue;
+		let previous = "";
+		for (const [i, file] of files.entries()) {
+			const d = written.get(file) ?? large("layer", "offline", file, {});
+			if (d !== selection.layers[i] || !parts[d]!.bytes) throw new Error(`${file}: empty or incorrect layer`);
+			const label = parts[d]!.title!;
+			if (label <= previous) throw new Error(`${p.id}: layer labels must increase from the base to the top`);
+			previous = label;
+			const name = basename(file, ".erofs"), of = selection.features.filter((id) => (p.features[id]!.parts ?? [id]).includes(name));
+			if (of.length) parts[d]!.of = of;
+			written.set(file, d);
+		}
+		const golden = goldenFor(join(gdir, selection.features.join("+")), selection.layers).golden;
+		selections.push({ ...selection, golden });
+		if (!desktop && selection.features.includes("desktop")) throw new Error(`${p.id}: setup offers a desktop, and the page has no part to open it. Set DESKTOP`);
+	}
 	systems[p.id] = {
-		...p.system, kernel, variant, image, golden, packs, runtime, protocol: PROTOCOL, restoreAbi, packAbi, desktop, memoryMiB, diskGiB, features: featuresOf(p),
+		...p.system, kernel, variant, image, golden, packs, runtime, protocol: PROTOCOL, restoreAbi, packAbi, desktop, memoryMiB, diskGiB, features: featuresOf(p, selections, process.env.FEATURES === "all"), ...(selections.length ? { selections } : {}),
 		firstBytes: scriptBytes + parts[kernel]!.bytes + parts[runtime]!.bytes + (golden ? parts[golden]!.bytes : 0) + needs,
 	};
 }
@@ -193,7 +208,7 @@ put(name, "release.json", Buffer.from(text));
 
 const statics = ["manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png"], place = (f: string) => join(here, f.endsWith("t") ? "page" : "../design/mark", f);
 const first = systems[release.system]!.features?.desktop?.recommended ? "desktop" : "terminal";
-const { files: pictures, page } = scenePage(withEarly(readFileSync(join(here, "page/index.html"), "utf8"), readFileSync(join(work, "page", EARLY), "utf8").trim()), Object.entries(systems).flatMap(([id, s]) => [`${id}-terminal`, ...(s.features?.desktop ? [`${id}-desktop`] : [])]), `${release.system}-${first}`);
+const { files: pictures, page } = scenePage(withEarly(readFileSync(join(here, "page/index.html"), "utf8"), readFileSync(join(work, "page", EARLY), "utf8").trim()), Object.entries(systems).flatMap(([id, s]) => [`${id}-terminal`, ...(s.features?.desktop ? [`${id}-desktop`] : []), ...(s.features?.["simple-look"] ? [`${id}-simple`] : [])]), `${release.system}-${first}`);
 pictures.push({ name: "scene/stage.js", path: join(work, "page/stage.js") });
 const sceneHashes = Object.fromEntries(pictures.map(f => [f.name, sha256(readFileSync(f.path))]));
 const worker = readFileSync(join(here, "../design/src/offline.ts"), "utf8");
@@ -213,11 +228,12 @@ const shell = ["./", "site.json", "config.json", "releases.json", ...statics, ..
 const site: Site = { format: 1, build, shell, release: name };
 writeFileSync(join(out, "site.json"), `${JSON.stringify(site)}\n`);
 // Each publishing puts the earlier releases in here too (deploy/): the page takes the release of a saved file from this list only.
-const published: Published = { format: 1, releases: [name], builds: [build], images: Object.fromEntries(Object.values(systems).map((s) => [s.image, name])) };
+const published: Published = { format: 1, releases: [name], builds: [build], images: Object.fromEntries(Object.values(systems).flatMap((s) => [s.image, ...(s.selections ?? []).map((x) => [s.image, ...x.layers].join("/"))].map((key) => [key, name]))) };
 writeFileSync(join(out, "releases.json"), `${JSON.stringify(published)}\n`);
 if (!existsSync(join(out, "config.json"))) writeFileSync(join(out, "config.json"), `${process.env.CONFIG ?? "{}"}\n`);
 const { buildSync } = createRequire(import.meta.url)(join(env("NODE_PATH_DIR"), "esbuild")) as { buildSync(o: object): void };
-const hashes = Object.fromEntries(scripts.map((f) => [base + f, sha256(readFileSync(join(work, "page", f)))]));
+const fixed = ["./", "site.json", ...statics, ...scripts.map((f) => base + f)];
+const hashes = Object.fromEntries(fixed.map((path) => [path, sha256(readFileSync(join(out, path === "./" ? "index.html" : path)))]));
 buildSync({
 	stdin: { contents: 'import "./src/sw.ts"; import "../design/src/offline.ts";', resolveDir: here }, bundle: true, format: "iife", minify: true, target: "chrome137", logLevel: "warning",
 	define: { SCENE_HASHES: JSON.stringify(sceneHashes), SHELL: JSON.stringify(shell), BUILD: JSON.stringify(build), HASHES: JSON.stringify(hashes) }, outfile: join(out, "sw.js"),

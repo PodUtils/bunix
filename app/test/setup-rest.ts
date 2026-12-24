@@ -3,7 +3,7 @@
 // files that come while Linux works already. setup.ts runs them.
 
 import type { Case } from "./case.ts";
-import { leave, open, page, reach, ready, step, until, works } from "./setup-steps.ts";
+import { leave, open, own, page, reach, ready, step, until, usual, works } from "./setup-steps.ts";
 import { sleep, Tab } from "./site.ts";
 
 /** A line on which the first download takes some seconds, so that a test can come into the middle of it: 80 Mbit/s. */
@@ -13,8 +13,7 @@ const SLOW = { rate: 20e6 / 8, rtt: 40, brotli: true };
 export const rest: Record<string, Case> = {
 	late: { options: LINE, async run(x) {
 		const t = await open(x);
-		await t.p.click("#setup-own");
-		await until(t, "the page of the programs", "document.getElementById('setup').dataset.page === 'features'", 20_000);
+		await own(t, "features");
 		await t.p.click("#feature-tools");
 		for (const p of ["features", "pc", "summary"]) {
 			x.eq(await page(t), p, "the page");
@@ -30,7 +29,7 @@ export const rest: Record<string, Case> = {
 			await x.b.ctx.setOffline(false);
 		}
 		await ready(x, t);
-		await works(x, t, ["tools"]);
+		await works(x, t, [...await usual(x, t), "tools"]);
 	} },
 	early: { options: SLOW, async run(x) {
 		const t = await open(x), t0 = Date.now();

@@ -3,7 +3,7 @@
 # The gate of bunix: the checks that CI runs on each push (ci.yml), and that
 # a session runs before a push. Each check prints one line per fault.
 #
-#   scripts/check.sh [all|lines|shell|actions|licence|names|commits|record|inputs] [REV...]
+#   scripts/check.sh [all|lines|shell|actions|licence|names|commits|record|inputs|scene] [REV...]
 #
 #   lines    a source file has at most 500 lines (AGENTS.md, section 1), and
 #            each text file has LF line ends and a last line end
@@ -17,6 +17,8 @@
 #   record   cargo todo check (TODO/RULES.md)
 #   inputs   each file that names an outside input agrees with
 #            inputs.lock.json (scripts/inputs.mjs)
+#   scene    the photographs beside setup were made from the layers that
+#            inputs.lock.json names (design/scene/same.py)
 #
 # Exit codes: 0 every check passed, 1 a check failed, 64 usage.
 set -u
@@ -114,10 +116,15 @@ check_inputs() {
 	node scripts/inputs.mjs check || bad "an input has two versions"
 }
 
+check_scene() {
+	py=$(command -v python3 || command -v python) || { bad "python3 is not installed"; return; }
+	"$py" -I design/scene/same.py || bad "setup shows another desktop than the one that opens"
+}
+
 what="${1:-all}"
 [ "$#" -gt 0 ] && shift
 case "$what" in
-all) check_lines; check_shell; check_actions; check_licence; check_names "$@"; check_commits "$@"; check_record; check_inputs ;;
+all) check_lines; check_shell; check_actions; check_licence; check_names "$@"; check_commits "$@"; check_record; check_inputs; check_scene ;;
 lines) check_lines ;;
 shell) check_shell ;;
 actions) check_actions ;;
@@ -126,7 +133,8 @@ names) check_names "$@" ;;
 commits) check_commits "$@" ;;
 record) check_record ;;
 inputs) check_inputs ;;
-*) echo "usage: $0 [all|lines|shell|actions|licence|names|commits|record|inputs] [REV...]" >&2; exit 64 ;;
+scene) check_scene ;;
+*) echo "usage: $0 [all|lines|shell|actions|licence|names|commits|record|inputs|scene] [REV...]" >&2; exit 64 ;;
 esac
 [ "$fail" = 0 ] && echo "check: $what: pass"
 exit "$fail"

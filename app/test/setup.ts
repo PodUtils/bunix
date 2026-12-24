@@ -4,8 +4,8 @@
 //
 //   quick     the recommended setup, from the first page to a Linux that works, and the next visit
 //   systems   each system of the build through all pages (SYSTEMS_ONLY="ubuntu alpine": these only), and its next visit
-//   choose    each page with its main button, and one small feature
-//   python    the same with a larger one
+//   choose    each page with its main button, and one small feature beside what is recommended
+//   python    a Linux with text only, and a larger feature
 //   kill      the browser is killed in each state, and the next visit goes on; kill-STATE: in this one only
 //   line      the site and the internet go away in the middle of the download
 //   late      the line goes away while Linux starts, and while it installs a program
@@ -18,12 +18,14 @@
 //   tabs      a double click, two tabs that install, and a tab that comes late
 //   stop      the user deletes a setup, and one that has ended is not deleted
 //   programs  a Linux that is ready gets one more program and loses another one, also with a kill in the middle
+//   everything  each single thing, one of several and a program by its name, and the way back later
 //   second    a second Linux beside the first, the start page, and the deletion of one
 //   file      review, install and export a recipe with a package and shell commands
 //   file-kill the browser is killed in a shell command after its predecessor was recorded
 //   file-race two first-visit tabs approve different recipes
 //   check-time measure the package audit, dependency check and guest operation in Debian
 //   login     the console gets a new login at each moment of the one before
+//   login-slow  the same with an old shell that needs 8 s for its end
 //   pictures  a real setup, with a picture of each page and state in PICTURES (a directory), light and dark
 //   visits    check every file append and resume, and report time from the address to Linux
 //   visits-ack close immediately after each guest acknowledgement and read the whole file on reopening
@@ -31,25 +33,13 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { main, type Bench } from "./case.ts";
-import { NEW_LOGIN } from "../src/setup/work.ts";
+import { NEW_LOGIN } from "../src/new-login.ts";
+import { choices } from "./setup-choices.ts";
+import { fourSystems } from "./setup-four.ts";
 import { file, fileRace } from "./setup-files.ts";
 import { LINE, rest } from "./setup-rest.ts";
-import { choose, CUTS, leave, loaded, open, page, press, reach, ready, step, text, until, works } from "./setup-steps.ts";
+import { choose, CUTS, leave, loaded, open, own, page, picture, press, reach, ready, step, text, until, usual, works } from "./setup-steps.ts";
 import { sleep, type Tab } from "./site.ts";
-/** A picture of the page as it is, light and dark, for a laptop and for a phone, when PICTURES names a directory. */
-async function picture(t: Tab, name: string): Promise<void> {
-	const dir = process.env.PICTURES, p = t.p as typeof t.p & { emulateMedia(o: object): Promise<void> };
-	if (!dir) return;
-	mkdirSync(dir, { recursive: true });
-	for (const [size, width, height] of [["wide", 1366, 768], ["small", 390, 844]] as const) for (const colorScheme of ["light", "dark"]) {
-		await p.setViewportSize({ width, height });
-		await p.emulateMedia({ colorScheme });
-		await sleep(400);
-		await p.screenshot({ path: join(dir, `${name}-${size}-${colorScheme}.png`), fullPage: size === "small" });
-	}
-	await p.setViewportSize({ width: 1366, height: 768 });
-	await p.emulateMedia({ colorScheme: "light" });
-}
 
 /** Each system that the wizard offers, one after the other in one browser, so that the later ones stand beside the earlier. */
 async function systems(x: Bench): Promise<void> {
@@ -69,7 +59,8 @@ async function systems(x: Bench): Promise<void> {
 			await until(t, `a page after ${p}`, `document.getElementById('setup').dataset.page !== ${JSON.stringify(p)}`, 10_000);
 		}
 		await ready(x, t);
-		x.ok((await text(t)).includes(`bunix-${id}-${version}-terminal`), `the full name of ${id}`);
+		const kind = await t.p.evaluate("bunix.record.features?.includes('desktop')") ? "desktop" : "terminal";
+		x.ok((await text(t)).includes(`bunix-${id}-${version}-${kind}`), `the full name of ${id}`);
 		await t.p.click("#setup button.main");
 		await t.waitRunning();
 		const machine = await t.p.evaluate("bunix.record.id") as string;
@@ -79,8 +70,9 @@ async function systems(x: Bench): Promise<void> {
 		await x.browser();
 		t = await x.tab();
 		await t.p.goto(`${x.s.url}?m=${machine}`);
-		const t0 = Date.now(), seen = await t.waitRunning();
-		x.note(`${title}: the next visit ${seen.how}, ${Date.now() - t0} ms`);
+		const t0 = Date.now();
+		await t.waitRunning();
+		x.note(`${title}: the next visit ${Date.now() - t0} ms`);
 		x.eq(await t.must("cat /home/user/mine"), id, "the file of the user");
 		await leave(x, t);
 		await x.browser();
@@ -99,7 +91,7 @@ async function visits(x: Bench): Promise<void> {
 	await press(x, t, ["welcome"]);
 	await t.p.click("#setup button.main");
 	await t.waitRunning();
-	const all = Number(process.env.VISITS ?? 20), ms: number[] = [], bad: string[] = [];
+	const all = Number(process.env.VISITS ?? 20), ms: number[] = [], bad: string[] = [], questions: number[] = [];
 	for (let i = 0; i < all; i++) {
 		await t.waitText(/user@bunix:~\$ ?$/);
 		if (i % 2) await t.type(`echo ${i} >>visits`);
@@ -107,17 +99,21 @@ async function visits(x: Bench): Promise<void> {
 		// A user who typed sees the answer before the window closes.
 		else if (i % 2) await t.waitText(new RegExp(`echo ${i} >>visits\\n(?:.*\\n)*user@bunix:~\\$ ?$`));
 		const was = await t.p.evaluate("bunix.session.machine.state + ', saved ' + bunix.session.machine.stats?.saved + '; ' + bunix.log.slice(-3).join(' | ')");
+		const asked = x.b.asked;
 		await (process.env.VISITS_KILL ? x.b.close() : leave(x, t));
+		if (x.b.asked > asked) questions.push(i + 1);
 		await x.browser();
 		const t0 = Date.now();
 		t = await open(x);
-		const r = await t.waitRunning();
+		// This case counts them all and is red at its end.
+		const r = await t.mayStartAnew("all visits are counted first");
 		ms.push(Date.now() - t0);
 		if (r.how !== "resumed") bad.push(`visit ${i + 1}: ${r.why?.code} ${r.why?.detail}; before the end: ${was}`);
 	}
 	const by = [...ms].sort((a, b) => a - b);
 	x.note(`${all} later visits: ${all - bad.length} from the saved memory; ${by[0]} to ${by.at(-1)} ms, median ${by[by.length >> 1]} ms, ${ms.filter((n) => n > 2000).length} over 2 s`);
 	x.note(`visit times in order (ms): ${ms.join(", ")}`);
+	x.note(`the browser asked before ${questions.length ? `visit ${questions.join(", ")}` : "none"}`);
 	for (const b of bad) x.note(b);
 	x.eq(await t.must("cat /home/user/visits"), Array.from({ length: all >> 1 }, (_, i) => String(2 * i + 1)).join("\n"), "what the user wrote in the visits");
 	x.eq(bad, [], "visits that started from the disk");
@@ -204,7 +200,7 @@ async function kill(x: Bench, cuts: typeof CUTS): Promise<void> {
 	// An image without programs to choose, or without settings, has no such state, and with no program nothing is checked.
 	const { features, agent } = x.s.main, tools = !!features?.tools, there = cuts.filter(([state]) => ["features", "checking"].includes(state) ? tools : state !== "settings" || "settings" in agent.limits);
 	let t = await open(x);
-	await t.p.click("#setup-own");
+	await own(t, tools ? "features" : "pc");
 	if (tools) await t.p.click("#feature-tools");
 	for (const p of [...(tools ? ["features"] : []), "pc", "summary"]) {
 		x.eq(await page(t), p, "the page");
@@ -231,7 +227,7 @@ async function kill(x: Bench, cuts: typeof CUTS): Promise<void> {
 	}
 	await ready(x, t);
 	x.eq(await t.p.evaluate("bunix.machines.list().then((l) => l.length)"), 1, "setups");
-	await works(x, t, tools ? ["tools"] : []);
+	await works(x, t, [...await usual(x, t), ...tools ? ["tools"] : []]);
 }
 
 async function programs(x: Bench): Promise<void> {
@@ -240,6 +236,7 @@ async function programs(x: Bench): Promise<void> {
 	await t.p.click("#setup button.main");
 	await t.waitRunning();
 	await t.must("echo mine >/home/user/file; sync");
+	const first = await t.p.evaluate("bunix.record.features ?? []");
 	const choose_ = async (id: string) => {
 		await t.p.click("#m-more");
 		await t.p.click("[data-do=programs]");
@@ -252,7 +249,7 @@ async function programs(x: Bench): Promise<void> {
 	await x.b.gone();
 	await x.browser();
 	t = await open(x, "kill");
-	await t.waitRunning();
+	await t.mayStartAnew("the browser died while a program was installed");
 	await until(t, "the notice about the cut change", "!document.getElementById('notice').hidden", 30_000);
 	await t.p.click("#notice-buttons button");
 	await done();
@@ -272,7 +269,7 @@ async function programs(x: Bench): Promise<void> {
 	await done();
 	await t.p.click("#setup button.main");
 	x.eq(await t.must("command -v mc || echo gone; cat /home/user/file"), "gone\nmine", "after the removal");
-	x.eq((await has() as unknown[])[1], [], "features after the removal");
+	x.eq((await has() as unknown[])[1], first, "features after the removal");
 }
 
 async function second(x: Bench): Promise<void> {
@@ -324,6 +321,24 @@ async function login(x: Bench): Promise<void> {
 	x.eq(await t.must("systemctl is-system-running || systemctl --failed --no-legend --plain"), "running", "systemd");
 }
 
+/** An old shell that needs long for its end, as when a piece of its files is still on its way. What the user types after the new login stays. */
+async function slowLogin(x: Bench): Promise<void> {
+	const t = await x.first();
+	await t.waitRunning();
+	await t.waitText(/user@\S+:~\$ ?$/);
+	await t.type("trap 'sleep 8; exit' HUP");
+	await sleep(500);
+	const t0 = Date.now(), { exitCode } = await t.exec("/bin/sh", ["-c", NEW_LOGIN], "root", 90_000);
+	x.note(`the new login is there after ${Date.now() - t0} ms`);
+	x.eq(exitCode, 0, "the script");
+	await t.type("P=typed");
+	await sleep(12_000);
+	await t.type("echo it-$P-");
+	const seen = await t.waitText(/\nit-.*-\n/);
+	x.match(seen, /\nit-typed-\n/, "what was typed after the new login");
+	x.eq((seen.match(/Welcome to your Linux/g) ?? []).length, 1, "greetings");
+}
+
 async function checkTime(x: Bench): Promise<void> {
 	const t = await x.first(), p = x.s.main;
 	await t.waitRunning();
@@ -345,7 +360,10 @@ await main({
 	"file-race": { run: fileRace },
 	"check-time": { run: checkTime },
 	login: { run: login },
+	"login-slow": { run: slowLogin },
 	programs: { run: programs },
+	...choices,
+	four: { run: fourSystems },
 	second: { run: second },
 	systems: { run: systems },
 	pictures: { run: pictures },
@@ -354,10 +372,10 @@ await main({
 	quick: { async run(x) {
 		const t = await open(x);
 		await press(x, t, ["welcome"]);
-		await works(x, t, x.s.main.features ? Object.keys(x.s.main.features).filter((f) => x.s.main.features![f]!.recommended) : []);
+		await works(x, t, await usual(x, t));
 	} },
-	choose: { run: (x) => choose(x, "tools") },
-	python: { run: (x) => choose(x, "python") },
+	choose: { run: (x) => choose(x, "tools", "as it is") },
+	python: { run: (x) => choose(x, "python", "terminal") },
 	kill: { run: (x) => kill(x, CUTS) },
 	...Object.fromEntries(CUTS.map((cut) => [`kill-${cut[0]}`, { run: (x: Bench) => kill(x, [cut]) }])),
 	line: { options: LINE, async run(x) {
@@ -374,7 +392,7 @@ await main({
 		await x.b.ctx.setOffline(false);
 		await ready(x, t);
 		x.ok((await loaded(t)).least >= had.now, `the count went back from ${had.now}`);
-		await works(x, t, []);
+		await works(x, t, await usual(x, t));
 	} },
 	...rest,
 	full: { options: LINE, async run(x) {
@@ -394,7 +412,7 @@ await main({
 		await quota();
 		await t.p.click(".trouble button");
 		await ready(x, t);
-		await works(x, t, []);
+		await works(x, t, await usual(x, t));
 	} },
 	tabs: { async run(x) {
 		const a = await open(x), b = await open(x);

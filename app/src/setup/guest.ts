@@ -10,7 +10,7 @@ import type { Machine } from "../../../mem/src/machine.ts";
 import type { Note } from "../disks.ts";
 import type { GuestAgent } from "../release.ts";
 import type { RunEnd, RunOrder } from "../run-lines.ts";
-import { packageName } from "./setup-file.ts";
+import { packageName } from "./recipe.ts";
 
 export type SetupOp = "settings" | "install" | "remove" | "check" | "try";
 export interface SetupAnswer {
@@ -103,6 +103,12 @@ export class SetupOps {
 		const m = this.#machine();
 		const end = await stream(m, { file: "/bin/su", args: ["-l", "-c", line, "user"], silence: Infinity }, (_, s) => this.onLine(s));
 		if (end.code !== 0 || end.silent) throw new CodedError("guest-refused", `command ended with ${end.code ?? "a signal"}`);
+	}
+
+	/** Switch something on or off, as root. */
+	async order(program: string[]): Promise<void> {
+		const end = await stream(this.#machine(), { file: "/usr/bin/env", args: program, silence: 120_000 }, (_, s) => this.onLine(s));
+		if (end.code !== 0 || end.silent) throw new CodedError("guest-refused", `${program[0]} ended with ${end.code ?? "a signal"}`);
 	}
 
 	/** `limit` is the longest silence. A working package manager may take minutes. */

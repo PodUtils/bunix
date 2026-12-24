@@ -1,0 +1,51 @@
+# features: the catalogue
+
+`catalog.json` has everything that a person can choose for a Linux. The
+wizard, "Add or remove programs" and the setup file read it. A feature
+without an entry here is not in a release: the build stops.
+
+| Field | What it is |
+| --- | --- |
+| `group` | One of `groups`. The page shows the groups in the order of the file |
+| `title`, `line` | The name, and one sentence in plain words. The sentence says what the user can do with it |
+| `short` | For a sentence such as "Debian with a desktop". Without it: the title |
+| `words` | Other words that the search finds it by |
+| `needs` | It brings these with it. The page says so before the choice counts |
+| `not` | It cannot stand beside these. The later choice wins, and the page says what went |
+| `more` | Only "Show everything" has it. Use it for each thing that a new user does not know |
+| `of` | A bundle. The usual page shows the bundle, "Show everything" shows its single things |
+| `one` | One of several, as a list to pick from. The key `""` is what Linux has by itself |
+| `at` | A setting: the id of its field on the page "Settings". "Show everything" has its value and the way there |
+| `usual` | A part of the recommended setup |
+
+`ways` has the other ways to a Linux, such as "Use my own Linux". With `false`
+the page does not show that way and loads nothing for it; its code and its tests
+stay. `node app/test/own.ts offer` tests it on and off.
+
+## How a system does it
+
+`app/systems/SYSTEM/features.json` has the same ids. An id that is not there
+is not possible with this system, and the page says that.
+
+| Field | What it is |
+| --- | --- |
+| `packages` | Names for the package manager. A list without names is a feature that only switches something |
+| `on`, `off` | Programs with their arguments. They run as root, `on` after the installation, `off` before the removal. Each one can run twice |
+| `check` | A program that ends with 0 when the feature works, and with another number when it is not there. It runs as the user |
+| `memoryMiB` | The least memory with which it works well |
+| `parts` | The names of its layers, if they are not the id. With no `packages`: only a layer brings it |
+
+A switch that the image has on by itself is not possible yet: a choice is
+something that setup adds.
+
+## The proof
+
+`app/make-features.ts` installs each feature in a browser, starts Linux
+again and runs its check. Then it takes the feature away, and the check must
+fail. It writes `tried.json` with the size of the download, the space and the
+time. The page offers only what is in `tried.json` for this very image.
+
+    FEATURES=all sh app/build.sh all
+    node app/make-features.ts debian:python debian:zsh
+
+`node --test app/test/unit/choices.test.ts` checks the catalogue itself.

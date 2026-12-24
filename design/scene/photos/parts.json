@@ -69,15 +69,15 @@
    "what": "the file manager",
    "x": 96,
    "y": 28,
-   "w": 500,
-   "h": 290
+   "w": 587,
+   "h": 307
   },
   {
    "id": "terminal",
    "what": "the terminal with a true session",
    "x": 40,
    "y": 262,
-   "w": 380,
+   "w": 404,
    "h": 232
   },
   {
@@ -91,9 +91,9 @@
   {
    "id": "editor",
    "what": "the text editor with a Python program",
-   "x": 376,
+   "x": 350,
    "y": 140,
-   "w": 400,
+   "w": 438,
    "h": 280
   },
   {
@@ -271,6 +271,16 @@
    "y": 121,
    "w": 786,
    "h": 108
+  }
+ ],
+ "debian-simple": [
+  {
+   "id": "wall",
+   "what": "the simple look with the file manager, one picture",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 500
   }
  ]
 }

@@ -42,7 +42,7 @@ document.body.dataset.view = "setup";
 const seen: { recipe: Recipe | null; progress: Progress | null } = { recipe: null, progress: null };
 const start = (r: Release, x: Partial<Pc> = {}) => {
 	const w = new Wizard(root, r, { ...pc, ...x }, {
-		openSaved() {}, remember() {},
+		openSaved() {}, own: null, remember() {},
 		async install(recipe, quick) {
 			seen.recipe = recipe;
 			w.close();

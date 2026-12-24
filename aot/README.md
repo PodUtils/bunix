@@ -145,9 +145,14 @@ from that sample. A batch can run some words through emulator helpers.
 the licence of its program. Give the list of the files with each pack that you
 publish.
 
-The builder targets the single-CPU kernel in the current image set (pack
+The default target is the single-CPU kernel in the current image set (pack
 interface 1). Use `aot.py --abi 2` for a kernel with the cold execution
 helper. The kernel and the pack must report the same interface.
+
+Use `aot.py --smp` for the experimental 32-bit shared-memory build of
+interface 1. The quick job checks private and shared memory with the
+same guest. See [the two-CPU guest test](../docs/packs.md#test-release-and-acquire-on-two-cpus)
+for the execution check and its limits.
 
 To run the quick tests with installed inputs, set `LLVM` to the LLVM bin
 directory, `UNKERNEL` to its matching SDK and `AOT_HARNESS` to the absolute

@@ -49,6 +49,8 @@ export interface MachineRecord {
 	title?: string;
 	/** The programs that setup put in, by their ids in the release. The look of the page uses them. */
 	features?: string[];
+	/** A change of its programs that has begun and not ended (setup/change.ts). */
+	change?: { add: string[]; remove: string[] };
 	/** What the user chose in setup: the same machine can be made again from it. */
 	recipe?: Recipe;
 	/** Where setup is. Not there: the machine is complete. */

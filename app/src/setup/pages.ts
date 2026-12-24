@@ -34,12 +34,12 @@ function welcome(w: Wizard): View {
 	const space = warn("space") ?? warn("low"), others = pc.warnings.filter((p) => p !== space && p.id !== "memory");
 	const good = !warn("memory") && !space && !others.length;
 	return {
-		title: t.title, lead: t.lead(pc.os),
+		title: pc.another ? text.home.addTitle : t.title, lead: pc.another ? text.home.addLead : t.lead(pc.os),
 		body: [
 			h("p", { className: "offer", id: "setup-offer" }, t.what(inWords(w, usual), size(cost.parts + cost.packages), size(cost.needs), secs === null ? null : time(secs))),
 		],
 		main: { text: t.main, run: () => w.quick() },
-		side: [plain(t.own, () => w.next(), "setup-own"), plain(t.open, () => w.owner.openSaved(), "setup-open")],
+		side: [...(pc.another ? [plain(text.home.back, () => location.assign("?home"), "setup-home")] : []), plain(t.own, () => w.next(), "setup-own"), plain(t.open, () => w.owner.openSaved(), "setup-open")],
 		after: [
 			// One line when all is good. It is open when the user must do something.
 			h("details", { className: "pc-check", id: "setup-check", open: !good }, h("summary", { "data-is": good ? "ok" : "look" }, good ? t.allGood : t.check), h("ul", { className: "checks" },

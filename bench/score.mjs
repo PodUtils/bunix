@@ -9,14 +9,17 @@
 //   node score.mjs add score.json --file SCORE.md   add the line; exit 3 when a
 //                                                 number is more than 10% worse
 //                                                 than the version before
+//   node score.mjs --url NEW --against OLD --memory 5
+//                                                 only the memory after a first
+//                                                 visit, for 5 minutes
 //
 // BENCH_MACHINE is a name for the machine. It stands in the line, and a line is
 // compared only with one of the same machine.
 //
 // One round is a new profile and three visits: the first one over a line of
-// 20 Mbit/s and 40 ms, with 40 s of rest; a later one with some work; and one
-// after the browser was closed 1 s after a write. It says when a version got
-// clearly worse. It is not a comparison with a verdict: that is series.mjs.
+// 20 Mbit/s and 40 ms, until all of the system is here and 120 s of rest; a
+// later one with some work; and one after the browser was closed 1 s after a
+// write. It says when a version got clearly worse. It is not a comparison with a verdict: that is series.mjs.
 // "Worse" is more than 10% and more than `least`: what two runs of the same
 // version differ by on a busy machine.
 //
@@ -80,6 +83,18 @@ async function keyDelay(page) {
 	return times;
 }
 
+/**
+ * At rest. After a load the browser gives memory back for one to two minutes
+ * (Edge 159, seen with --memory: 350 MiB after 30 s, 200 MiB after 120 s, for
+ * the same page), so an earlier look measures the cleaning and not the page.
+ */
+const REST_MS = 120_000;
+
+/** The rest of the system can still come: at rest is after that. A page that never says it gets no wait. */
+async function allHere(page) {
+	for (const end = now() + 300_000; await page.evaluate("document.body.dataset.offline") === "not-yet"; await sleep(1000)) if (now() > end) throw new Error("the rest of the system did not come in 5 minutes");
+}
+
 async function round(env, url, number) {
 	const dataDir = join(env.runDir, "score");
 	await remove(dataDir);
@@ -88,7 +103,8 @@ async function round(env, url, number) {
 	const read = (page) => last(page, "cat ~/note");
 	const first = await one(true, { mbit: 20, rttMs: 40 }, async ({ page }) => {
 		await command(page, `KEEP=memory; echo a${number} >~/note; sync`);
-		await sleep(40_000);
+		await allHere(page);
+		await sleep(REST_MS);
 	});
 	await dropCache(dataDir);
 	const later = await one(false, {}, async ({ page }) => {
@@ -140,6 +156,27 @@ export function verdict(worse, other, accepted = JSON.parse(readFileSync(join(im
 	return { stop, known };
 }
 
+/** The memory of each kind of process after a first visit, each 30 s from the moment when all of the system is here. */
+async function memory(env, url, minutes, name) {
+	const dataDir = join(env.runDir, "score"), mib = (n) => Math.round(n / 2 ** 20);
+	await remove(dataDir);
+	await visit({ env, dataDir, url, line: { mbit: 20, rttMs: 40 }, first: true, work: async ({ page, usage }) => {
+		const say = async (when) => {
+			const u = await usage(), kinds = u.detail.byType ?? u.detail.types ?? {};
+			console.log(`memory: ${name}: ${when}: ${mib(u.footprint)} MiB ${JSON.stringify(Object.fromEntries(Object.entries(kinds).map(([k, v]) => [k, mib(v)])))}`);
+		};
+		await say("the first command");
+		await allHere(page);
+		await say("all is here");
+		for (let i = 1; i <= minutes * 2; i++) {
+			await sleep(30_000);
+			await say(`${i * 30} s`);
+		}
+		return {};
+	} });
+	await remove(dataDir);
+}
+
 /** One line, and what is worse than in the last line of the same system. */
 export function line(score, before) {
 	const worse = [];
@@ -162,7 +199,8 @@ export function line(score, before) {
 export function add(score, file) {
 	const cells = ["date (UTC)", "build", "system", "rounds", ...COLUMNS.map((c) => c.title), "against the version before"];
 	const text = existsSync(file) ? readFileSync(file, "utf8") : `# Scoreboard\n\nOne line for each version, by \`bench/score.mjs\`; medians. In brackets: the change to the version before on the same system. More than 10% worse stops a publication.\n\n| ${cells.join(" | ")} |\n|${" --- |".repeat(cells.length)}\n`;
-	const before = text.split("\n").map((l) => DATA.exec(l)?.[1]).filter(Boolean).map((j) => JSON.parse(j)).findLast((s) => s.system === score.system);
+	// The other version on the same machine in the same run says more than an older line: machines differ in speed.
+	const before = score.against ?? text.split("\n").map((l) => DATA.exec(l)?.[1]).filter(Boolean).map((j) => JSON.parse(j)).findLast((s) => s.system === score.system);
 	const { worse, text: row } = line(score, before);
 	writeFileSync(file, `${text.trimEnd()}\n${row}\n`);
 	return worse;
@@ -170,7 +208,7 @@ export function add(score, file) {
 
 async function main() {
 	const { values: o, positionals } = parseArgs({ allowPositionals: true, options: {
-		url: { type: "string", default: "https://bunix.ajam.dev/" }, against: { type: "string" }, rounds: { type: "string", default: "3" }, profile: { type: "string", default: "L4" }, chrome: { type: "string" }, lock: { type: "string" }, file: { type: "string" },
+		url: { type: "string", default: "https://bunix.ajam.dev/" }, against: { type: "string" }, rounds: { type: "string", default: "3" }, profile: { type: "string", default: "L4" }, chrome: { type: "string" }, lock: { type: "string" }, file: { type: "string" }, memory: { type: "string" },
 	} });
 	if (positionals[0] === "add") {
 		if (!positionals[1] || !o.file) throw new Error("usage: node score.mjs add score.json --file SCORE.md");
@@ -198,6 +236,10 @@ async function main() {
 			for (const [url, list, name] of i % 2 ? both : both.reverse()) {
 				const lock = await lockFile(o.lock ?? process.env.BENCH_LOCK ?? join(work, "bench.lock"), { pauseMs: 10_000 });
 				try {
+					if (o.memory) {
+						await memory({ chrome, profile, out, runDir: join(work, "run") }, url, Number(o.memory), name);
+						continue;
+					}
 					list.push(await round({ chrome, profile, out, runDir: join(work, "run") }, url, i));
 				} finally {
 					await lock.release();
@@ -208,6 +250,7 @@ async function main() {
 	} finally {
 		await cleanUp();
 	}
+	if (o.memory) return 0;
 	if (await buildOf(o.url) !== build || (other && await buildOf(o.against) !== other)) throw new Error("a new version was published during the test: start again");
 	const score = { date: started.slice(0, 16).replace("T", " "), build, system: `${(await programVersion(chrome)).replace(/^Microsoft |^Google /, "").replace(/(\d+)\.[\d.]+/, "$1")}, ${process.platform === "win32" ? "Windows" : "Linux"}, ${o.profile}${process.env.BENCH_MACHINE ? `, ${process.env.BENCH_MACHINE}` : ""}`, rounds: rounds.length, values: summary(rounds), raw: rounds };
 	const before = other ? { build: other, system: score.system, values: summary(others) } : undefined, { text, worse } = line(score, before);

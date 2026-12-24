@@ -9,8 +9,12 @@
 //              its own identity
 //   settings   names, language, keyboard, time zone
 //   features   one feature after the other. `done` has those that are in
+//   packages   those that a setup file names, one after the other
 //   checking   Linux started once more, so that all settings hold, and what the
-//              user chose works: a file in the home, the packages, each feature
+//              user chose works: a file in the home, the packages, each feature.
+//              With nothing installed, and with English, there is no such state:
+//              the disk has only the image, which was compared, and the settings
+//   commands   the shell lines of a setup file, one after the other
 //   saving     Linux is saved so that the next visit goes on from it
 //   reopening  the machine was closed, and it opens again as at a next visit.
 //              This is the last state in a record: one write then makes the
@@ -24,25 +28,30 @@
 
 import type { Recipe } from "./recipe.ts";
 
-export const STATES = ["chosen", "loading", "starting", "settings", "features", "checking", "saving", "reopening", "ready"] as const;
+export const STATES = ["chosen", "loading", "starting", "settings", "features", "packages", "checking", "commands", "saving", "reopening", "ready"] as const;
 export type State = (typeof STATES)[number];
 
 export interface SetupRecord {
 	format: 1;
-	recipe: Recipe;
+	recipe: Recipe & { packages?: string[]; commands?: string[] };
 	/** The user took the recommended setup: the pages between were never shown. */
 	quick?: boolean;
 	state: State;
 	/** The features that the guest has reported as installed, with the versions of their packages. */
 	done: Record<string, string[]>;
-	/** The features that could not be installed, and that the user goes on without. */
+	/** The user chose to continue without these features. */
 	left: string[];
 	/** The features that are installed, and whose test failed. */
 	failed?: string[];
+	/** Positions in the recipe. Two identical shell lines are separate orders. */
+	nextPackage?: number;
+	nextCommand?: number;
 	/** Bytes that are here, and all bytes, when the page wrote this last. */
 	loaded: { done: number; all: number };
 }
 
-export const newSetup = (recipe: Recipe, quick = false): SetupRecord => ({ format: 1, recipe, quick, state: "chosen", done: {}, left: [], loaded: { done: 0, all: 0 } });
+export const newSetup = (recipe: SetupRecord["recipe"], quick = false): SetupRecord => ({ format: 1, recipe, quick, state: "chosen", done: {}, left: [], loaded: { done: 0, all: 0 } });
+/** Whether Linux starts once more: it installs something, or all its programs get another language. */
+export const checks = ({ features, packages, settings }: SetupRecord["recipe"]): boolean => features.length > 0 || !!packages?.length || !(settings.language ?? "en").startsWith("en");
 /** Whether state `a` comes before `b`. */
 export const before = (a: State, b: State): boolean => STATES.indexOf(a) < STATES.indexOf(b);

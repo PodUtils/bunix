@@ -6,10 +6,10 @@
 
 import type { Feature, Release } from "../release.ts";
 import { costOf } from "./catalog.ts";
-import { before, type SetupRecord, type State } from "./state.ts";
+import { before, checks, type SetupRecord, type State } from "./state.ts";
 
-/** Seconds of each state on the PC of the build, without the features. */
-export const SECONDS: Record<Exclude<State, "chosen" | "loading" | "features" | "ready">, number> = { starting: 12, settings: 8, checking: 16, saving: 8, reopening: 6 };
+/** Seconds on the build PC. A setup file's packages and commands have no measured time. */
+export const SECONDS = { starting: 12, settings: 8, checking: 16, saving: 8, reopening: 6 };
 export const BASE_SECONDS = Object.values(SECONDS).reduce((a, b) => a + b, 0);
 /** The speed is that of the last seconds. */
 const WINDOW_MS = 15_000, ENOUGH_MS = 1500, GUESS = 2e6;
@@ -30,11 +30,11 @@ export class Estimate {
 		this.rate = rate;
 		this.slow = slow;
 		this.#features = r.systems[recipe.system]!.features ?? {};
-		this.#all = costOf(r, recipe).parts;
+		this.#all = costOf(r, recipe).first;
 		this.#now = now;
 	}
 
-	/** `done` of `all` bytes are here. What was here before this visit says nothing about the line. */
+	/** Bytes kept before this visit say nothing about the connection speed. */
 	loaded(done: number, _all: number): void {
 		const t = this.#now(), s = this.#seen;
 		s.push({ t, bytes: done });
@@ -67,7 +67,7 @@ export class Estimate {
 			done += is === "done" ? s : is === "now" ? s * Math.min(1, part) : 0;
 		};
 		add(this.#all / rate, before("loading", r.state) ? "done" : r.state === "loading" ? "now" : "next");
-		for (const s of Object.keys(SECONDS) as (keyof typeof SECONDS)[]) add(SECONDS[s] * this.slow, before(s, r.state) ? "done" : s === r.state ? "now" : "next");
+		for (const s of Object.keys(SECONDS) as (keyof typeof SECONDS)[]) if (s !== "checking" || checks(r.recipe)) add(SECONDS[s] * this.slow, before(s, r.state) ? "done" : s === r.state ? "now" : "next");
 		for (const id of r.recipe.features) {
 			const f = this.#features[id];
 			if (!f) continue;
@@ -84,8 +84,10 @@ export class Estimate {
 		const s = this.#sum(r, part, this.rate ?? GUESS);
 		return s.done / s.all;
 	}
+
 	/** Seconds. Null: bytes are still to come, and nobody knows how fast. */
 	left(r: SetupRecord, part: number): number | null {
+		if ((r.nextPackage ?? 0) < (r.recipe.packages?.length ?? 0) || (r.nextCommand ?? 0) < (r.recipe.commands?.length ?? 0)) return null;
 		const s = this.#sum(r, part, this.rate ?? GUESS);
 		return this.rate === null && s.bytes ? null : s.all - s.done;
 	}

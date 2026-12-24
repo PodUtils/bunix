@@ -16,20 +16,28 @@ export interface FillOptions {
 	piece: number;
 	/** Something was added or compared. */
 	on: () => void;
+	/**
+	 * Get only the first bytes of the image, and its last piece: at each start
+	 * udev looks at the end of a disk to learn what is on it. The machine gets
+	 * the others.
+	 */
+	first?: number;
 	/** Why the last piece did not come, or null. */
 	why: () => unknown;
 }
 
-/** It resolves when the image is complete. */
-export async function fill(im: CachedImage, { piece, on, why }: FillOptions): Promise<void> {
+/** It resolves when the image is complete, or when its first bytes are here. */
+export async function fill(im: CachedImage, { piece, first, on, why }: FillOptions): Promise<void> {
 	const { store } = im, unit = piece / store.length(0);
 	// Another machine with the same image runs in another tab and fills the store itself. What is missing comes at its first use.
 	if (!store.writes) return;
-	let next = 0, bad: unknown = null;
+	const end = first === undefined ? store.chunks : Math.min(store.chunks, Math.ceil(first / store.length(0))), last = Math.floor((store.chunks - 1) / unit) * unit;
+	const todo = Array.from({ length: Math.ceil(end / unit) }, (_, i) => i * unit);
+	if (last >= end) todo.push(last);
+	let bad: unknown = null;
 	const lane = async () => {
-		while (!bad && next < store.chunks) {
-			const from = next, to = Math.min(store.chunks, from + unit);
-			next = to;
+		while (!bad && todo.length) {
+			const from = todo.shift()!, to = Math.min(store.chunks, from + unit);
 			// A chunk with wrong bytes leaves the store here, and comes again.
 			for (let c = from; c < to; c++) await im.recheck(c);
 			const missing = () => Array.from({ length: to - from }, (_, i) => from + i).filter((c) => !store.ready(c));
@@ -44,6 +52,7 @@ export async function fill(im: CachedImage, { piece, on, why }: FillOptions): Pr
 	};
 	await Promise.all(Array.from({ length: AHEAD }, lane));
 	if (bad) throw bad;
+	if (first !== undefined && !store.complete) return void await store.finish();
 	// Also the names of its files must survive a power cut: only then it counts as complete.
 	await store.finish(true);
 }

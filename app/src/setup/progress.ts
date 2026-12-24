@@ -9,8 +9,7 @@ import { Messages, TroubleBox, type Trouble } from "./asking.ts";
 import { h } from "./dom.ts";
 import { drawFrame, pagesOf, plain, type Page } from "./frame.ts";
 import { desktopPicture, terminalPicture } from "./pictures.ts";
-import type { Recipe } from "./recipe.ts";
-import { STATES, type SetupRecord, type State } from "./state.ts";
+import { checks, STATES, type SetupRecord, type State } from "./state.ts";
 import { featureWords, list, text, time, upper } from "./words.ts";
 
 type Shown = keyof typeof text.states;
@@ -23,7 +22,7 @@ const SHOWN = STATES.filter((s): s is Shown => s in text.states);
 export class Progress {
 	readonly root: HTMLElement;
 	readonly pages: Page[];
-	readonly recipe: Recipe;
+	readonly recipe: SetupRecord["recipe"];
 	#onStop: () => void;
 	/** This Linux has settings that setup can change. */
 	#sets: boolean;
@@ -34,20 +33,27 @@ export class Progress {
 	#said = h("p", { className: "for-reader", role: "status" });
 	#trouble = new TroubleBox();
 	#says = new Messages();
+	/** On the last page: what of the system files is still on its way. */
+	#rest = h("p", { className: "quiet", id: "setup-rest" });
 
 	constructor(root: HTMLElement, release: Release, { recipe, quick }: Pick<SetupRecord, "recipe" | "quick">, onStop: () => void) {
 		this.root = root;
 		this.recipe = recipe;
-		this.pages = quick ? ["welcome", "progress"] : pagesOf(release, recipe.system);
+		this.pages = quick ? ["welcome", "progress"] : recipe.commands || recipe.packages ? ["welcome", "summary", "progress"] : pagesOf(release, recipe.system);
 		this.#onStop = onStop;
 		this.#sets = "settings" in release.systems[recipe.system]!.agent.limits;
 	}
 
 	/** `before`: bytes that an earlier visit has loaded, when this one goes on with its work. */
 	show(before: { done: number; all: number } | null = null): void {
-		const t = text.progress, list = SHOWN.filter((s) => (s !== "features" || this.recipe.features.length) && (s !== "settings" || this.#sets));
+		const t = text.progress, list = SHOWN.filter((s) => {
+			if (s === "settings") return this.#sets;
+			if (s === "checking") return checks(this.recipe);
+			if (s === "features" || s === "packages" || s === "commands") return !!this.recipe[s]?.length;
+			return true;
+		});
 		const rows = list.map((s) => {
-			const more = h("span", { className: "step-more" }), word = h("span", { className: "for-reader" }, t.later), li = h("li", { "data-step": s, "data-s": "next" }, h("span", {}, text.states[s]), word, more);
+			const more = h("span", { className: "step-more", style: "overflow-wrap:anywhere" }), word = h("span", { className: "for-reader" }, t.later), li = h("li", { "data-step": s, "data-s": "next" }, h("span", {}, text.states[s]), word, more);
 			this.#rows[s] = { li, more, word };
 			return li;
 		});
@@ -86,15 +92,26 @@ export class Progress {
 	feature(id: string, n: number, all: number): void {
 		this.#more("features", text.progress.at(featureWords(id).title, n, all));
 	}
+	item(state: "packages" | "commands", value: string, n: number, all: number): void {
+		this.#more(state, text.progress.at(value, n, all));
+		this.#said.textContent = `${text.states[state]}, ${n} of ${all}`;
+	}
 
 	/** `part` from 0 to 1; `left` in seconds, null while nobody knows it. */
 	total(part: number, left: number | null): void {
 		scene.tell({ part: Math.round(part * 200) / 200 });
 		this.#bar.value = Math.round(part * 1000);
+		const unknown = this.recipe.commands?.length || this.recipe.packages?.length ? text.progress.fileTime : text.progress.measuring;
 		// While setup waits, nobody knows when it ends.
-		const words = this.#trouble.words ? text.progress.waiting : left === null ? text.progress.measuring : text.progress.left(time(left));
+		const words = this.#trouble.words ? text.progress.waiting : left === null ? unknown : text.progress.left(time(left));
 		if (this.#left.textContent !== words) this.#left.textContent = words;
 		document.title = `${Math.floor(part * 100)}% - bunix`;
+	}
+
+	/** Bytes of the system files that still come while Linux works already. */
+	rest(left: number, noRoom: boolean): void {
+		const words = !left ? text.ready.all : noRoom ? text.ready.noRoom(size(left)) : text.ready.rest(size(left));
+		if (this.#rest.textContent !== words) this.#rest.textContent = words;
 	}
 
 	/** A line that Linux wrote. */
@@ -121,6 +138,7 @@ export class Progress {
 				...(failed.length ? [h("p", { className: "test" }, t.untested(upper(list(failed.map((id) => featureWords(id).title)))))] : []),
 				h("div", { className: "ready-picture" }, desktop ? desktopPicture() : terminalPicture()), h("p", {}, title.trim(), h("span", { className: "full-name" }, name)),
 				h("p", {}, desktop ? t.hintDesktop : t.hintText, !desktop && command ? ` ${t.installHint(command)}` : ""),
+				this.#rest,
 			],
 			main: { text: t.main, run: open },
 		});

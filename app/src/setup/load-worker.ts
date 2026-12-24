@@ -16,12 +16,14 @@ export interface LoadOrder {
 	places: string[];
 	/** The bytes of codec.wasm. */
 	codec: ArrayBuffer;
+	/** Get only so many bytes from the start of the image, and its last piece. */
+	first?: number;
 	/** Only say how much is here. */
 	look?: boolean;
 }
 export type LoadReport = { t: "bytes"; done: number } | { t: "done" } | { t: "error"; error: Fault };
 
-async function load({ image, places, codec, look }: LoadOrder, tell: (done: number) => void): Promise<void> {
+async function load({ image, places, codec, first, look }: LoadOrder, tell: (done: number) => void): Promise<void> {
 	const file = new PartsFile(image, places);
 	let last: unknown = null;
 	const im = await CachedImage.open({
@@ -35,7 +37,7 @@ async function load({ image, places, codec, look }: LoadOrder, tell: (done: numb
 		if (look) return;
 		// Between two pieces the store grows chunk by chunk.
 		ticks = setInterval(done, 1000);
-		await fill(im, { piece: file.piece, on: done, why: () => last });
+		await fill(im, { piece: file.piece, first, on: done, why: () => last });
 	} finally {
 		clearInterval(ticks);
 		im.close();

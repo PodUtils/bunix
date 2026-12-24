@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: 0BSD
 // The tests of the scoreboard. selftest.mjs runs them.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { add, best, verdict } from "./score.mjs";
 
@@ -38,6 +38,9 @@ export async function scoreTests(test, out) {
 		const reason = `${read()}\n* ${b} later: the page waits for the login now\n`;
 		assert.deepEqual(best(score(c, 1.08, b, 1), reason), []);
 		assert.deepEqual(best(score(d, 1.05, c, 1), reason), [`later visit: page to answer, s (later): 13% behind ${b}`]);
+		writeFileSync(file, reason);
+		add(score(d, 1, c, 1), file);
+		assert.ok(read().indexOf(`| ${d} |`) < read().indexOf(`* ${b} later`), "a new line stands in the table and not below the reasons");
 		assert.throws(() => best(score(d, 1, "e".repeat(12), 1), read()), /no line for eeeeeeeeeeee/);
 	});
 	await test("an accepted number has a limit and counts only against the build that it names", () => {

@@ -236,7 +236,7 @@ export class Session extends EventTarget {
 				const back = this.how === "resumed" ? await this.#serial(() => this.#ops.resume()).catch((e) => void this.#emit("log", (e as Error).message)) : undefined;
 				if (back?.ended) this.#emit("log", `connections of the page before that ended: ${back.ended}`);
 				// This release ran here before, and Linux has answered. The longer question would keep it busy just before its first save.
-				return back && !trial ? back : this.#ops.ready();
+				return this.#saver.ready(back && !trial ? Promise.resolve(back) : this.#ops.ready());
 			}));
 		} catch (e) {
 			if (!here()) return;

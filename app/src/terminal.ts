@@ -44,7 +44,8 @@ export class Screen {
 	#key(e: KeyboardEvent): boolean {
 		if (e.type !== "keydown" || !e.ctrlKey || e.altKey || e.metaKey) return true;
 		const k = e.key.toLowerCase();
-		if (k === "c" && (e.shiftKey || this.term.hasSelection())) {
+		// A double click on an empty place selects nothing that can be copied: then it is the key that stops a program.
+		if (k === "c" && (e.shiftKey || this.term.getSelection())) {
 			e.preventDefault();
 			void this.copy();
 			return false;
@@ -72,6 +73,18 @@ export class Screen {
 
 	get size(): { cols: number; rows: number } {
 		return { cols: this.term.cols, rows: this.term.rows };
+	}
+
+	/** What the terminal sends for a pasted text: a shell that can tell it from keys does not run it at once. */
+	pasted(text: string): string {
+		const lines = text.replace(/\r?\n/g, "\r");
+		return this.term.modes.bracketedPasteMode ? `\x1b[200~${lines}\x1b[201~` : lines;
+	}
+
+	/** The line with the cursor. */
+	get line(): string {
+		const b = this.term.buffer.active;
+		return b.getLine(b.baseY + b.cursorY)?.translateToString(true) ?? "";
 	}
 
 	write(data: Uint8Array | string): void {

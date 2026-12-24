@@ -24,8 +24,9 @@ export class Status {
 		if (x.guest) el("s-mem").textContent = memoryText(x.peakUsed + x.hostCacheBytes, back);
 		el("s-disk").textContent = `Drive: ${size(x.dataBytes + (x.image?.storeBytes ?? 0))}`;
 		document.body.dataset.offline = offline.ready ? "ready" : "not-yet";
-		el("s-rest").hidden = offline.ready || !offline.all;
-		if (!offline.ready) el("s-rest").textContent = words.rest(size(offline.have), size(offline.all), offline.waits);
+		const rest = offline.missing ? words.rest(size(offline.have), size(offline.all), offline.waits, offline.noRoom) : "";
+		el("s-rest").hidden = !rest;
+		el("s-rest").textContent = rest;
 	}
 
 	net(r: NetReport | null): void {

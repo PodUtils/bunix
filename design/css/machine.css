@@ -15,6 +15,8 @@ body[data-view=machine] #top, body:not([data-view=machine]) #bar { display: none
 #cover { position: absolute; inset: 0; display: grid; place-items: center; background: color-mix(in srgb, var(--ground) 82%, transparent); }
 #cover p { background: var(--raised); box-shadow: var(--shade); border-radius: var(--round); padding: 1rem 1.4rem; margin: 1rem; max-width: 30rem; }
 
+/* What the user typed before Linux goes on. */
+#typed { position: fixed; z-index: 3; left: 50%; bottom: 3.4rem; transform: translateX(-50%); max-width: min(46rem, calc(100vw - 2rem)); margin: 0; padding: .5rem 1rem; background: var(--raised); border-left: 4px solid var(--weft); overflow-wrap: anywhere; }
 #notice { position: relative; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: .25rem 1.4rem; padding: .55rem 1rem .55rem 1.2rem; background: var(--raised); border-left: 4px solid var(--weft); }
 #notice p { flex: 1 1 20rem; margin: 0; }
 #notice button { min-height: 2.2rem; padding: .25rem 0; margin-left: 1.2rem; color: var(--go); text-decoration: underline; text-underline-offset: .22em; }

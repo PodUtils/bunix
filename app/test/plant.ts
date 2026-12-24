@@ -65,6 +65,12 @@ const FAULTS: Fault[] = [
 	{ what: "a file without the newest changes is called complete", file: "app/src/session.ts", from: "await m.sync().catch(", to: "await m.sync().then(() => true).catch(", test: unit("session"), says: /✖ a file of a machine whose newest/ },
 	{ what: "a slow PC compiles the kernel again at each visit", file: "app/src/content.ts", from: "const CACHE_MS = 1000;", to: "const CACHE_MS = 150;", test: unit("content"), says: /✖ a slow PC gets the kernel/ },
 	{ what: "the start reads the kept files only to compare them", file: "app/src/content.ts", from: "compare ? this.sound(p) : this.has(p)", to: "this.sound(p)", test: unit("content"), says: /✖ the start reads no kept file/ },
+	{ what: "keys before Linux goes on are for nobody", file: "app/src/keys-early.ts", from: "isComposing || !nobody()", to: "isComposing || nobody()", test: ["typing.ts", "early"], says: /FAIL early/ },
+	{ what: "Ctrl+C goes to Linux while text is marked on the page", file: "app/src/keys-early.ts", from: "return !!getSelection()?.toString();", to: "return false;", test: ["typing.ts", "marked"], says: /FAIL marked/ },
+	{ what: "the keys do not wait at a start in a tab where a Linux ran before", file: "app/src/main.ts", from: "\t\tthis.typed.hold();\n", to: "", test: ["typing.ts", "boot"], says: /FAIL boot/ },
+	{ what: "a click into the terminal writes the clipboard", file: "app/src/terminal.ts", from: "\t\tt.open(box);\n", to: "\t\tt.open(box);\n\t\tbox.addEventListener(\"mouseup\", () => void navigator.clipboard.writeText(t.getSelection()));\n", test: ["typing.ts", "clipboard"], says: /the first click/ },
+	{ what: "Ctrl+C does nothing after a double click on an empty place", file: "app/src/terminal.ts", from: "e.shiftKey || this.term.getSelection()", to: "e.shiftKey || this.term.hasSelection()", test: ["typing.ts", "clipboard"], says: /FAIL clipboard/ },
+	{ what: "the status line speaks before the page has looked", file: "app/src/offline.ts", from: "missing: this.#looked && !(this.#image.ready && parts)", to: "missing: !(this.#image.ready && parts)", test: ["typing.ts", "rest"], says: /FAIL rest/ },
 ];
 
 const here = import.meta.dirname, repo = join(here, "../.."), work = need("WORK"), root = join(need("TEST_WORK"), "plant");

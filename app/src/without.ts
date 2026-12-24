@@ -31,6 +31,19 @@ export function leftOut(r: Release, p: System, missing: readonly Digest[]): { la
 }
 
 /**
+ * The last layer has the list of all packages, also of those that are gone.
+ * Each package has the names of its files in the layer of its own program: what
+ * has no such file is not here, and goes from the list before anybody works.
+ * Pacman needs nothing of this: it has a directory for each package.
+ */
+const PACKAGES = `d=/var/lib/dpkg
+[ ! -f $d/status ] || { ls $d/info | awk -v ORS='\\n\\n' '
+function v(k) { return match("\\n" $0, "\\n" k ": [^\\n]*") ? substr($0, RSTART + length(k) + 2, RLENGTH - length(k) - 3) : "" }
+NR == FNR { if (sub(/\\.list$/, "")) has[$0]; next }
+v("Status") !~ / installed$/ || v("Package") in has || (v("Package") ":" v("Architecture")) in has
+' - RS= $d/status >$d/status-new && [ -s $d/status-new ] && mv $d/status-new $d/status; }`;
+
+/**
  * The homes of the user come from the disk all the same, and what is written
  * there stays: no layer has files in them. The console gets a new login,
  * because its shell began in the other home.
@@ -54,7 +67,7 @@ export async function openWithout(r: Release, p: System, open: (without: Digest[
 		if (!left.layers.length) return { m, without: [] };
 		// Nobody works before the homes are there.
 		await m.ready;
-		const { exitCode, stderr } = await m.exec({ file: "/bin/sh", args: ["-c", HOMES], timeout: 60_000 });
+		const { exitCode, stderr } = await m.exec({ file: "/bin/sh", args: ["-c", `${PACKAGES}\n${HOMES}`], timeout: 60_000 });
 		if (exitCode === 0) return { m, without: left.features };
 		m.close();
 		throw new CodedError("guest-refused", `the homes: ${exitCode} ${stderr}`);

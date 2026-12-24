@@ -66,6 +66,8 @@ The durations start at the guest's live “begin” message in the replacement w
 
 In Chromium, a systemd job ran `apt-mark manual`, `apt-mark auto` and a filesystem sync over four returns. Each job checked the resulting package state. The two natural-release trials took 8,011 and 8,405 ms. The immediate-use controls took 7,620 and 7,901 ms. These four wall-clock samples include package-manager work and host load.
 
+`hold-save-failure.mjs` failed three real snapshot-file operations after the hold drained: a frame write, a payload flush and a slot flush. Each failed close refused success. The guest continued, wrote a second block, saved again, then lost power. All three recoveries loaded the new memory and both blocks with matching disk metadata.
+
 ## Disk results
 
 - `disk/test/review/hold-history.test.ts` passed 456 cuts and kills at host calls across 12 histories. Each case recovered twice. The oracle checked every sector, the flush boundary and the disk generation.

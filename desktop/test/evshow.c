@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: 0BSD */
-/* For product.ts: a window of 600x400 that prints each key and button that it
+/* For input.ts: a window of 600x400 that prints each key and button that it
  * gets, "TIME key|button [up ]CODE at X Y", with the time of the X server. */
 #include <poll.h>
 #include <stdio.h>

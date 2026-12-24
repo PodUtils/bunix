@@ -13,6 +13,7 @@
 #define PROPERTY_CHANGE 0x400000
 /* A program that asked for a long text and does not take it. */
 #define PATIENCE 10
+#define PRIMARY 1
 
 static struct x11 *X;
 static uint8_t xfixes;
@@ -79,12 +80,37 @@ void clip_own(uint32_t id, const uint8_t *d, size_t n)
 
 int clip_holds(void) { return holds; }
 
+/* The selection of the middle button is ours when no program has it, and it is
+ * empty. The editor asks for it in the middle of each click, and waits for the
+ * answer in a loop that takes keys and answers pings: a letter then goes to
+ * the place before the click. Its question comes to us before its answer to
+ * the ping, so we ask it again after our answer (paste_replied).
+ * The question and the claim are one step for X (GrabServer): a program that
+ * takes the selection at the same moment keeps it. */
+static void primary_own(void)
+{
+	uint8_t grab[4] = { 36 }, release[4] = { 37 }, r[16] = { 23 }, *a;
+	x11_send(X, grab, 4);
+	p32(r + 4, PRIMARY);
+	x11_send(X, r, 8);
+	if (x11_reply(X, &a) && !g32(a + 8)) {
+		r[0] = 22;
+		p32(r + 4, win), p32(r + 8, PRIMARY);
+		x11_send(X, r, 16);
+	}
+	free(a);
+	x11_send(X, release, 4);
+}
+
 static void answer(const uint8_t *e)
 {
 	uint32_t requestor = g32(e + 12), target = g32(e + 20), prop = g32(e + 24);
 	if (!prop) prop = target;
 	if (out.on && now() - out.last > PATIENCE) out_end();
-	if (target == A_TARGETS) {
+	if (g32(e + 16) == PRIMARY) {
+		if (target == A_UTF8) change_property(requestor, prop, target, 8, "", 0);
+		else prop = 0;
+	} else if (target == A_TARGETS) {
 		uint32_t t[] = { A_TARGETS, A_UTF8, A_PLAIN8, A_PLAIN };
 		change_property(requestor, prop, 4 /* ATOM */, 32, t, sizeof t);
 	} else if (!text || (target != A_UTF8 && target != A_PLAIN && target != A_PLAIN8)) prop = 0;
@@ -104,6 +130,7 @@ static void answer(const uint8_t *e)
 	memcpy(r + 16, e + 4, 4);
 	p32(r + 20, requestor), memcpy(r + 24, e + 16, 4), p32(r + 28, target), p32(r + 32, prop);
 	x11_send(X, r, 44);
+	paste_replied(requestor);
 }
 
 static void next_part(void)
@@ -113,7 +140,10 @@ static void next_part(void)
 	change_property(out.window, out.prop, out.target, 8, out.text + out.at, n);
 	out.at += n;
 	out.last = now();
-	if (!n) out_end();
+	if (!n) {
+		paste_replied(out.window);
+		out_end();
+	}
 }
 
 static void ask(void)
@@ -138,6 +168,8 @@ static void new_owner(uint32_t owner, uint32_t time)
 		in.asked = in.on = in.again = 0;
 		return;
 	}
+	/* The text can take long. The page learns now that this copy came in time. */
+	frame('n', 0, NULL, 0);
 	in.time = time;
 	if (busy && owner == in.owner) in.again = 1;
 	else in.owner = owner, ask();
@@ -192,7 +224,8 @@ static int wm_answers(void)
  * that came before. Returns 0 when nobody will answer. */
 static uint32_t wm_id;
 static int wm_waits;
-int wm_ask(uint32_t id)
+static enum client wm_client;
+int wm_ask(uint32_t id, enum client client)
 {
 	uint8_t r[44] = { 25 };
 	if (!wm_answers()) return 0;
@@ -200,7 +233,7 @@ int wm_ask(uint32_t id)
 	r[12] = 33 /* ClientMessage */, r[13] = 32;
 	p32(r + 16, win), p32(r + 20, A_ASK);
 	x11_send(X, r, 44);
-	wm_id = id, wm_waits = 1;
+	wm_id = id, wm_waits = 1, wm_client = client;
 	return 1;
 }
 
@@ -208,8 +241,16 @@ int clip_event(const uint8_t e[32])
 {
 	int t = e[0] & 0x7f;
 	if (t == 28 && g32(e + 4) == win && g32(e + 8) == A_EXTENTS) {
-		if (wm_waits && !e[16]) wm_waits = 0, frame('y', wm_id, NULL, 0);
-	} else if (t == 29) holds = 0; /* Another program has the clipboard now. */
+		if (wm_waits && !e[16]) {
+			wm_waits = 0;
+			if (wm_client) paste_wait(wm_id, wm_client == AFTER_CLICK);
+			else frame('y', wm_id, NULL, 0);
+		}
+	} else if (paste_event(e, out.on ? out.window : 0)) return 1;
+	else if (t == 29) {
+		/* Another program has the clipboard now. */
+		if (g32(e + 12) == A_CLIPBOARD) holds = 0;
+	}
 	else if (t == 30) answer(e);
 	else if (t == 31) {
 		uint32_t prop = g32(e + 20);
@@ -223,7 +264,10 @@ int clip_event(const uint8_t e[32])
 		}
 	} else if (t == 28 && g32(e + 4) == win && g32(e + 8) == A_PROP[in.prop] && !e[16] && in.on) take_property();
 	else if (t == 28 && out.on && g32(e + 4) == out.window && g32(e + 8) == out.prop && e[16] == 1) next_part();
-	else if (X->xfixes_event && t == X->xfixes_event) new_owner(g32(e + 8), g32(e + 16));
+	else if (X->xfixes_event && t == X->xfixes_event && g32(e + 12) == PRIMARY) {
+		/* It was given back (no owner), or its window or program ended. */
+		if (e[1] || !g32(e + 8)) primary_own();
+	} else if (X->xfixes_event && t == X->xfixes_event) new_owner(g32(e + 8), g32(e + 16));
 	else return 0;
 	return 1;
 }
@@ -249,4 +293,9 @@ void clip_start(struct x11 *x)
 	if (x11_reply(X, &a)) free(a);
 	p32(s + 4, win), p32(s + 8, A_CLIPBOARD), p32(s + 12, 1);
 	x11_send(X, s, 16);
+	/* Also the end of its window and of its program. */
+	uint8_t q[16] = { xfixes, 2 };
+	p32(q + 4, win), p32(q + 8, PRIMARY), p32(q + 12, 7);
+	x11_send(X, q, 16);
+	primary_own();
 }

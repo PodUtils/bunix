@@ -97,7 +97,11 @@ export class Surfaces implements WindowDesktop {
 	#came(s: OneSurface, w: ProgramWindow): void {
 		// A program that runs already can open the window in place of the new process: then its name says it.
 		const pending = [...this.#waiting].filter((x) => !x.since.has(w.id));
-		const match = pending.find((x) => x.unit === w.unit) ?? pending.find((x) => x.app === this.app(w));
+		let match = pending.find((x) => x.unit === w.unit);
+		if (!match && pending.length) {
+			const name = this.app(w), same = pending.filter((x) => x.app === name);
+			if (same.length === 1) match = same[0];
+		}
 		if (match) {
 			this.#waiting.delete(match);
 			return match.done(s);

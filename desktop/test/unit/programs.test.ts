@@ -174,6 +174,7 @@ test("two launches of one program get their own windows in reverse order", async
 	const first = all.openApp("editor"), second = all.openApp("editor");
 	const units = orders().map((order) => `bunix-app-${order.split(" ")[2]}.service`);
 	try {
+		window(10, { kind: "Editor", unit: "another.service" });
 		window(12, { kind: "Editor", unit: units[1]! });
 		window(11, { kind: "Editor", unit: units[0]! });
 		assert.deepEqual((await Promise.all([first, second])).map((s) => s?.info().id), ["xb", "xc"]);

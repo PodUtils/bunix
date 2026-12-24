@@ -20,6 +20,8 @@ export interface Page {
 	addInitScript(s: string): Promise<void>;
 	click(sel: string): Promise<void>;
 	fill(sel: string, text: string): Promise<void>;
+	selectOption(sel: string, value: string): Promise<unknown>;
+	press(sel: string, key: string): Promise<void>;
 	textContent(sel: string): Promise<string | null>;
 	setInputFiles(sel: string, file: string): Promise<void>;
 	waitForEvent(e: string, o?: object): Promise<{ saveAs(p: string): Promise<void>; setFiles(p: string): Promise<void> }>;

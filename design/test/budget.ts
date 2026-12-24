@@ -33,7 +33,10 @@ const fonts = readdirSync(dir).filter((f) => f.endsWith(".woff2")).reduce((n, f)
 say(fonts <= FONTS, `the fonts: ${fonts} bytes (at most ${FONTS})`);
 
 const TYPES: Record<string, string> = { ".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript", ".svg": "image/svg+xml", ".webp": "image/webp", ".woff2": "font/woff2" };
-const server = createServer((q, r) => {
+/** The letters come after the first picture, as on a slow line: only then a page can jump. */
+const LATE_MS = 300;
+const server = createServer(async (q, r) => {
+	if (q.url!.endsWith(".woff2")) await new Promise((go) => setTimeout(go, LATE_MS));
 	const p = new URL(q.url!, "http://x").pathname, f = p === "/" ? "index.html" : p.slice(1);
 	try {
 		const b = readFileSync(join(dir, f.replaceAll("..", "")));

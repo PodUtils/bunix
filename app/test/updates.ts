@@ -152,6 +152,7 @@ await main({
 		const p = x.b.ctx.pages()[0]!, tab = new Tab(p, x.s);
 		await p.goto(x.s.url);
 		await tab.waitFor('document.body?.dataset.view === "setup"', 60_000);
+		x.eq(await p.evaluate("Array.isArray(globalThis.bunixKeys?.list)"), true, "the script inside the page runs under the rule");
 		await p.evaluate("void bunix.first()");
 		await tab.waitFor('document.body?.dataset.view === "machine"', 120_000);
 		x.eq(await p.evaluate(`(async () => {

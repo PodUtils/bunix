@@ -34,6 +34,7 @@ import { join } from "node:path";
 import { main, type Bench } from "./case.ts";
 import { NEW_LOGIN } from "../src/new-login.ts";
 import { choices } from "./setup-choices.ts";
+import { fourSystems } from "./setup-four.ts";
 import { file, fileRace } from "./setup-files.ts";
 import { LINE, rest } from "./setup-rest.ts";
 import { choose, CUTS, leave, loaded, open, page, picture, press, reach, ready, step, text, until, works } from "./setup-steps.ts";
@@ -335,6 +336,7 @@ await main({
 	login: { run: login },
 	programs: { run: programs },
 	...choices,
+	four: { run: fourSystems },
 	second: { run: second },
 	systems: { run: systems },
 	pictures: { run: pictures },

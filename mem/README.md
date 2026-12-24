@@ -169,6 +169,10 @@ writable disks, two tabs and worker renewal. All costs are unmeasured.
 The memory reader accepts an optional opaque `point` on a sealed disk
 state. The SDK waits for every seal before the RAM writer runs. A save
 with a point checks its new RAM frames before publishing the head.
+At page close it can still append a delta when earlier changes reach
+half the size of the full save. It defers file cleanup. The limit of
+24 deltas or one full save of earlier changes still applies. A normal
+save uses the lower limit again.
 `openSnapshotPoint` prepares a private disk view under the open disk
 lock. A disk with a protected newer write refuses. The reader verifies
 the RAM before it selects any view and checks all disk states again before
@@ -257,6 +261,9 @@ on a local preview server. The user appends another line before leaving.
 Check all lines against a copy outside the browser. Also check the source,
 the built page, a file in shared memory, terminal text and a live shell
 variable. Each return must resume. A cold boot fails the check.
+For a tab close, the log gives the wait limit and elapsed milliseconds
+for each save call that the browser reports. An incomplete call can
+finish during the next wait. The file and shell checks decide recovery.
 
 At the first parked check after one hour and at the end, sum RssAnon
 for the browser and its children. Use the median of five sums taken

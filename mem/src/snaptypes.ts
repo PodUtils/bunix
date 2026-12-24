@@ -36,4 +36,6 @@ export interface SaveOptions {
 	signal?: AbortSignal;
 	/** There is little time: prefer a delta within the replay limit, skip its readback, and defer cleanup. A load checks all of it. */
 	quick?: boolean;
+	/** Prefer a delta and defer cleanup at page close, even when the disk point requires readback. */
+	closing?: boolean;
 }

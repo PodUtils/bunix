@@ -204,3 +204,39 @@ test("repeated quick saves bound the bytes required by a later visit", async () 
 		assert.deepEqual(back, mem);
 	} finally { s.close(); }
 });
+
+test("a checked close can append past the normal rotation point and still detects damage", async () => {
+	for (const damage of [false, true]) {
+		const rand = rng(37), d = new MemDir(), s = await open(d);
+		const mem = new Uint8Array(128 * PAGE);
+		for (let i = 0; i < mem.length; i++) mem[i] = rand() * 256;
+		try {
+			await s.save(mem, undefined, "first");
+			for (let p = 0; p < 80; p++) mem[p * PAGE]! ^= 1;
+			const previous = mem.slice();
+			await s.save(mem, undefined, "second");
+			await s.prove(s.current);
+			mem[0]! ^= 1;
+			const pos = bytes(d).length;
+			const hash = s.codec.hashPage.bind(s.codec);
+			let hit = false;
+			s.codec.hashPage = page => {
+				if (damage && !hit && bytes(d).length > pos) {
+					hit = true;
+					return hash(page) ^ 1n;
+				}
+				return hash(page);
+			};
+			const save = s.save(mem, undefined, "end", { closing: true });
+			if (damage) {
+				await assert.rejects(save, /damaged/);
+				assert.ok(hit);
+			} else assert.equal((await save).pages, 1);
+			await s.close();
+			const reopened = await open(d), back = new Uint8Array(mem.length);
+			await reopened.load(back, 0);
+			assert.deepEqual(back, damage ? previous : mem);
+			await reopened.close();
+		} finally { await s.close(); }
+	}
+});

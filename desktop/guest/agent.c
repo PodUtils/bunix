@@ -180,7 +180,9 @@ static int ready(const char *display)
 		if (no) continue;
 		setenv("DISPLAY", display, 1);
 		/* The first answer: the server has its screen now. */
-		return x11_open(&X) ? 1 : 0;
+		if (x11_open(&X)) return 1;
+		visuals_tell(&X);
+		return 0;
 	}
 	return fprintf(stderr, "web-desktop-agent: the X server does not answer\n"), 1;
 }

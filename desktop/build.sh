@@ -28,6 +28,8 @@ step_agent() {
 	mkdir -p "$out/guest"
 	for a in aarch64:arm64 x86_64:amd64; do
 		zig cc -target "${a%:*}-linux-musl" -Os -static -s -Wall -Wextra -Wno-sign-compare -Werror -o "$out/guest/web-desktop-agent.${a#*:}" "$here"/guest/*.c
+		# The driver of GLX for the X server. It needs no library, so it is right for each libc.
+		zig cc -target "${a%:*}-linux-musl" -Os -shared -fPIC -nostdlib -fvisibility=hidden -s -Wall -Wextra -Werror -Wl,-z,undefs -o "$out/guest/swrast_dri.${a#*:}.so" "$here/glx/driver.c"
 	done
 }
 
@@ -35,7 +37,7 @@ step_agent() {
 is_program() { [ "$(head -c 4 "$1" 2>/dev/null | od -An -tx1 | tr -d ' \n')" = 7f454c46 ]; }
 
 step_features() {
-	is_program "$out/guest/web-desktop-agent.${ARCH:=arm64}" || step_agent
+	is_program "$out/guest/web-desktop-agent.${ARCH:=arm64}" && is_program "$out/guest/swrast_dri.$ARCH.so" || step_agent
 	is_program "$out/guest/web-desktop-agent.$ARCH" || { echo "build: the agent is not a program" >&2; exit 1; }
 	rm -rf "$out/features"
 	mkdir -p "$out/features"
@@ -46,6 +48,8 @@ step_features() {
 	done
 	cp "$out/guest/web-desktop-agent.$ARCH" "$out/features/desktop/files/usr/lib/podos/web-desktop-agent"
 	chmod 755 "$out"/features/desktop/files/usr/lib/podos/web-desktop*
+	mkdir -p "$out/features/desktop/files/usr/lib/podos/glx"
+	cp "$out/guest/swrast_dri.$ARCH.so" "$out/features/desktop/files/usr/lib/podos/glx/swrast_dri.so"
 }
 
 bundle() {

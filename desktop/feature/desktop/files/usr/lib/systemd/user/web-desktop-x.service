@@ -7,6 +7,8 @@ PartOf=web-desktop.target
 After=graphical-session-pre.target
 
 [Service]
+# GLX without the renderer of Mesa: desktop/glx/driver.c. Programs do not see this variable.
+Environment=LIBGL_DRIVERS_PATH=/usr/lib/podos/glx
 ExecStart=/usr/lib/xorg/Xorg :0 -configdir web-desktop.conf.d -nolisten tcp -noreset -keeptty -novtswitch -background none
 ExecStartPost=/usr/lib/podos/web-desktop-agent ready :0
 ExecStartPost=/usr/bin/systemctl --user set-environment DISPLAY=:0 XDG_SESSION_TYPE=x11 XDG_CURRENT_DESKTOP=ICEWM GTK_A11Y=none NO_AT_BRIDGE=1 GTK_OVERLAY_SCROLLING=0

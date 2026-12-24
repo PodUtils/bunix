@@ -54,6 +54,8 @@ void volume_send(void);
 
 /* hid.c: the devices for touch and pen, in a service of the system. */
 int hid_serve(void);
+/* visuals.c: tell GTK its visuals, so that it does not load OpenGL. */
+void visuals_tell(struct x11 *x);
 /* fingers.c: the way to them. */
 int fingers_can(void);
 int fingers_fd(void);

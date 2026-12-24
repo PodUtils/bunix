@@ -7,6 +7,8 @@
 //
 //   file     a tar becomes a machine: its first start, a later visit, a start from the disk
 //   image    the same from a registry, by its name
+//   docker   the same from a file of `docker save` (docker-save.tar)
+//   fedora   a whole system with systemd (fedora.tar.xz, the root of linuxcontainers.org)
 //   wrong    another processor, a file that is no Linux, and a name that is none: each has its words
 //   cut      the browser is killed while the helper works: nothing of it is left, and the page begins again
 
@@ -46,7 +48,7 @@ async function choose(t: Tab, file: string): Promise<void> {
 async function made(x: Bench, t: Tab): Promise<void> {
 	const t0 = Date.now(), steps: string[] = [];
 	for (let now = "", told = t0; await page(t) !== "ready"; await sleep(200)) {
-		const s = await t.p.evaluate("document.querySelector('#setup [data-s=now]')?.dataset.step ?? ''") as string, no = await said(t);
+		const s = await t.p.evaluate("document.querySelector('#setup .setup-steps [data-s=now]')?.dataset.step ?? ''") as string, no = await said(t);
 		if (s && s !== now) steps.push(`${now = s} at ${((Date.now() - t0) / 1000).toFixed(1)} s`);
 		if (no || Date.now() - t0 > 15 * 60_000) throw new Error(`${no || "15 minutes"}\n${await t.p.evaluate("(document.querySelector('#setup-say pre')?.textContent ?? '').slice(-2500) + '\\n' + bunix.log.slice(-25).join('\\n')")}`);
 		// An unknown Linux can stand still anywhere, so the log says at once how far it is.
@@ -63,8 +65,8 @@ async function made(x: Bench, t: Tab): Promise<void> {
 	await t.waitRunning();
 }
 
-async function alpine(x: Bench, t: Tab): Promise<void> {
-	x.match(await t.must("cat /etc/os-release"), /ID=alpine/);
+async function works(x: Bench, t: Tab, id: string): Promise<void> {
+	x.match(await t.must("cat /etc/os-release"), new RegExp(`^ID="?${id}"?$`, "m"));
 	// The person at the console is the user of this Linux, and not root.
 	await t.type("id -u; echo mine >~/file; sync; echo w$((40+2))");
 	x.match(await t.waitText(/\nw42\s/), /\n1000\n/, "the account at the console");
@@ -86,14 +88,27 @@ await main({
 		const t = await bring(x);
 		await choose(t, join(own, "alpine.tar.gz"));
 		await made(x, t);
-		await alpine(x, t);
+		await works(x, t, "alpine");
 	} },
 	image: { async run(x) {
 		const t = await bring(x);
 		await t.p.fill("#own-name", "alpine:3");
 		await t.p.click("#own-get");
 		await made(x, t);
-		await alpine(x, t);
+		await works(x, t, "alpine");
+	} },
+	docker: { async run(x) {
+		const t = await bring(x);
+		await choose(t, join(own, "docker-save.tar"));
+		await made(x, t);
+		await works(x, t, "alpine");
+	} },
+	fedora: { async run(x) {
+		const t = await bring(x);
+		await choose(t, join(own, "fedora.tar.xz"));
+		await made(x, t);
+		x.note(`systemd: ${await t.must("systemctl is-system-running --wait; systemctl --failed --no-legend --plain")}`);
+		await works(x, t, "fedora");
 	} },
 	wrong: { async run(x) {
 		const t = await bring(x), junk = join(x.dir, "holiday.tar");
@@ -111,7 +126,7 @@ await main({
 	cut: { async run(x) {
 		let t = await bring(x);
 		await choose(t, join(own, "alpine.tar.gz"));
-		await t.waitFor("document.querySelector('#setup [data-s=now]')?.dataset.step === 'read'", 300_000);
+		await t.waitFor("document.querySelector('#setup .setup-steps [data-s=now]')?.dataset.step === 'read'", 300_000);
 		x.b.kill("browser");
 		await x.b.gone();
 		await x.browser();

@@ -145,8 +145,8 @@ const EN = {
 		title: "Installing your Linux",
 		lead: "You can use other tabs and programs during setup. Close this tab to pause and keep your progress. To continue, open this page again in this browser.",
 		again: "Picking up where setup left off",
-		againLeft: (done: string, left: string) => `Setup already downloaded ${done} of the system files. There's about ${left} of them left.`,
-		againLoaded: "Setup already downloaded the system files. It goes on with the next step.",
+		againLeft: (done: string, left: string) => `Setup already has ${done} of the files that Linux needs to start. There's about ${left} of them left. The other system files download while you use Linux.`,
+		againLoaded: "Setup already has the files that Linux needs to start, and goes on with the next step. The other system files download while you use Linux.",
 		left: (time: string) => `${upper(time)} left`,
 		measuring: "Estimating the time left",
 		fileTime: "The time left depends on the work in your setup file.",
@@ -169,7 +169,7 @@ const EN = {
 	},
 	/** The states of a setup, as the user sees them. */
 	states: {
-		loading: "Download Linux",
+		loading: "Download the files that Linux needs to start",
 		starting: "Prepare Linux and start it for the first time",
 		settings: "Apply your Linux settings",
 		features: "Install your programs",
@@ -248,6 +248,7 @@ const EN = {
 		hintDesktop: "Open the desktop menu to see your programs. Your files are in the \"Home\" folder.",
 		hintText: "You can type commands now. Try typing date and pressing Enter to see the date and time.",
 		rest: (left: string) => `You can start now. This page still downloads ${left} of system files. When it's done, your Linux also starts without internet.`,
+		noRoom: (left: string) => `You can start now. There's no room on the drive for the last ${left} of system files. Free up some space, and this page goes on by itself. Until then, Linux needs internet to start.`,
 		all: "All system files are in this browser now.",
 		/** How a program is installed, by system. */
 		install: { debian: "sudo apt install", ubuntu: "sudo apt install", arch: "sudo pacman -S", alpine: "sudo apk add" } as Record<string, string>,

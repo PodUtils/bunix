@@ -10,7 +10,7 @@ import { setupEnd, type MachineRecord, type Machines } from "../machines.ts";
 import { part, type Release, type System } from "../release.ts";
 import type { Session, SessionOptions } from "../session.ts";
 import { partsFor } from "./catalog.ts";
-import { SetupOps } from "./guest.ts";
+import { Refusal, SetupOps } from "./guest.ts";
 import { loadParts } from "./load.ts";
 import { linuxLocale } from "./locale.ts";
 import { untilStop } from "./patient.ts";
@@ -32,8 +32,8 @@ export interface WorkOptions {
 	line: (s: string) => void;
 	/** How much of one part is here, 0 to 1, by its role. */
 	onPart?: (role: string, part: number, bytes: number) => void;
-	/** Bytes of the image that still come while Linux works. */
-	rest: (left: number) => void;
+	/** Bytes of the image that still come while Linux works. `noRoom`: the drive does not take them. */
+	rest: (left: number, noRoom: boolean) => void;
 	/** Linux waits for a part of its image, and nothing comes. Null: it goes on. */
 	waits: (why: Fault | null) => void;
 	/** A line for a report. */
@@ -49,10 +49,20 @@ const ANSWER_MS = 6 * 60_000;
 /** Linux waits for its image this long: then a fault of Linux is one of the line, also for some time after it, and then the user hears of it. */
 const LATE_MS = 1000, STUCK_MS = 5000, AFTER_MS = 60_000;
 
-/** Only the shell gets the signal. The login above it runs as root, and closes the session as after an "exit". */
-const NEW_LOGIN = `t=/dev/$(cat /sys/class/tty/console/active) && printf '\\033c' >"$t" && for p in /proc/[0-9]*; do
-	[ "$(readlink "$p/fd/0")" != "$t" ] || [ "$(stat -c %u "$p")" = 0 ] || kill -HUP "\${p#/proc/}"
-done; :`;
+/**
+ * Only the shell gets the signal. The login above it runs as root, and closes
+ * the session as after an "exit". The screen is cleared when the old shell is
+ * gone: it can still be at its greeting. The next one needs some time until it
+ * writes. With no shell yet, the first login is on its way, and has the settings.
+ */
+export const NEW_LOGIN = `t=/dev/$(cat /sys/class/tty/console/active) old=
+for p in /proc/[0-9]*; do
+	[ "$(readlink "$p/fd/0")" != "$t" ] || [ "$(stat -c %u "$p")" = 0 ] || old="$old \${p#/proc/}"
+done
+[ -n "$old" ] || exit 0
+kill -HUP $old
+for i in $(seq 250); do kill -0 $old 2>/dev/null || break; sleep 0.02; done
+printf '\\033c' >"$t"`;
 
 export class SetupWork implements Work {
 	readonly o: WorkOptions;
@@ -168,7 +178,7 @@ export class SetupWork implements Work {
 		const i = x.image, all = part(this.o.release, this.system.image).bytes, here = x.offline || !i?.total ? 1 : i.chunks / i.total;
 		if (!i) return;
 		this.o.onPart?.("image", here, all);
-		this.o.rest(Math.round((1 - here) * all));
+		this.o.rest(Math.round((1 - here) * all), !!i.noRoom);
 		const stuck = i.stuckMs > STUCK_MS;
 		if (i.stuckMs > LATE_MS) this.#stuckAt = performance.now();
 		if (stuck) this.#again();
@@ -177,10 +187,10 @@ export class SetupWork implements Work {
 		this.o.waits(stuck ? { code: "content-offline", detail: "Linux waits for its image" } : null);
 	}
 
-	/** Work in Linux. What fails because a part of the image did not come is a fault of the line: it passes by itself, and nobody is asked. */
+	/** Work in Linux. What fails because a part of the image did not come is a fault of the line: it passes by itself, and nobody is asked. A clear answer of Linux is none of these. */
 	async #lined<T>(work: Promise<T>): Promise<T> {
 		return work.catch((e: unknown) => {
-			if (performance.now() - this.#stuckAt > AFTER_MS) throw e;
+			if (e instanceof Refusal || performance.now() - this.#stuckAt > AFTER_MS) throw e;
 			throw new CodedError("content-offline", `Linux waited for its image: ${faultOf(e).detail}`, { cause: e });
 		});
 	}

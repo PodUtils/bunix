@@ -34,6 +34,35 @@ const options: import("../../serve.ts").Options = { first: (_req, res, file) => 
 } };
 
 await main({
+	stay: { options, async run(x) {
+		const t = await x.first(init);
+		await t.waitRunning();
+		await t.waitText(PROMPT);
+		await t.p.evaluate("bunix.session.sleep()");
+		await t.p.reload();
+		x.eq((await t.waitRunning()).how, "resumed", "start from the sleeping guest");
+		const result = await t.p.evaluate(`(async () => {
+			const m = bunix.session.machine, go = m.goOn.bind(m), log = [], cells = [];
+			let went = 0, answer = null, error = null;
+			m.goOn = () => { went++; go(); };
+			const send = Worker.prototype.postMessage;
+			Worker.prototype.postMessage = function(msg, ...rest) {
+				if (msg.t === "save-now") cells.push(msg.done);
+				return send.call(this, msg, ...rest);
+			};
+			const first = m.saveNow(2000);
+			const start = performance.now();
+			m.exec("printf acknowledged").then(r => { answer = r.stdout; }, e => { error = String(e); });
+			for (let i = 0; i < 14 && answer === null && error === null; i++) {
+				await new Promise(r => setTimeout(r, 750));
+				const state = await Promise.race([m.ask("review-close-state"), new Promise(r => setTimeout(r, 600, "no reply"))]);
+				log.push({ ms: Math.round(performance.now()-start), went, ending:m.ending, code:cells[0]?.[0], state });
+			}
+			return {first, answer, error, log};
+		})()`) as { first: boolean; answer: string | null; error: string | null; log: unknown[] };
+		x.note(JSON.stringify(result));
+		x.eq(result.answer, "acknowledged", "the command returned after the automatic go-on");
+	} },
 	reclose: { options, async run(x) {
 		let t = await x.first(init + "\nglobalThis.closeGate = new Int32Array(new SharedArrayBuffer(4)); bunixTest.extra = {reviewCloseGate:closeGate};");
 		await t.waitRunning();

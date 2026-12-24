@@ -23,7 +23,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 export const REPO = "PodUtils/bunix", TAG = "content";
 export const sha256 = (b) => createHash("sha256").update(b).digest("hex");
@@ -41,7 +41,7 @@ export function run(cmd, args, o = {}) {
 
 /** tar with relative names, and to its output: it takes C: in a name for a host. The same files give the same bytes, on Windows too (--mode). */
 export function pack(dir, name, to, ...more) {
-	writeFileSync(to, run("tar", ["--sort=name", "--mtime=@0", "--owner=0", "--group=0", "--numeric-owner", "--mode=u=rwX,go=rX", ...more, "-cf", "-", name], { cwd: dir, encoding: "buffer" }));
+	writeFileSync(resolve(dir, to), run("tar", ["--sort=name", "--mtime=@0", "--owner=0", "--group=0", "--numeric-owner", "--mode=u=rwX,go=rX", ...more, "-cf", "-", name], { cwd: dir, encoding: "buffer" }));
 }
 export function unpack(bytes, dir) {
 	mkdirSync(dir, { recursive: true });

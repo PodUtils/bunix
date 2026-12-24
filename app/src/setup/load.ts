@@ -2,7 +2,7 @@
 // Gets all parts of a plan: the small ones into the cache of the page, the
 // images into their chunk stores. What is here already is not loaded again,
 // whoever brought it. Of the image of the system only the bytes of the first
-// start come: they are at its beginning. The machine gets the rest while the
+// start come: they are at its beginning, and in its last piece. The machine gets the rest while the
 // user goes on, so that a slow line does not hold up the first start.
 
 import { asError, CodedError } from "../../../mem/src/codes.ts";
@@ -116,6 +116,6 @@ function image(o: ImageOptions, p: Named, codec: ArrayBuffer, on: (done: number)
 			if (!look && early(p) === p.bytes) on(p.bytes);
 			resolve();
 		};
-		w.postMessage({ image: p, places: o.content.places, codec, look, ...(early(p) < p.bytes ? { first: early(p) } : {}) } satisfies LoadOrder);
+		w.postMessage({ image: p, places: o.content.places, codec, look, ...(early(p) < p.bytes ? { first: p.first } : {}) } satisfies LoadOrder);
 	});
 }

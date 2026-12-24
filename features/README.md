@@ -29,7 +29,7 @@ is not possible with this system, and the page says that.
 | `on`, `off` | Programs with their arguments. They run as root, `on` after the installation, `off` before the removal. Each one can run twice |
 | `check` | A program that ends with 0 when the feature works, and with another number when it is not there. It runs as the user |
 | `memoryMiB` | The least memory with which it works well |
-| `parts` | The names of its layers, if they are not the id |
+| `parts` | The names of its layers, if they are not the id. With no `packages`: only a layer brings it |
 
 A switch that the image has on by itself is not possible yet: a choice is
 something that setup adds.

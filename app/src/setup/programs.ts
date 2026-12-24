@@ -65,6 +65,10 @@ export class Programs {
 		if (!session || this.#stop || !change) return;
 		dropNotice("programs");
 		const stop = this.#stop = new AbortController(), says = new Messages(), trouble = new TroubleBox(), bar = h("progress", { id: "setup-bar", max: 1000, value: 0, "aria-labelledby": "setup-title" }), now = h("p", { className: "setup-left", role: "status" });
+		// Opening a saved copy ends this session without handing it to another tab.
+		session.addEventListener("state", () => {
+			if (session.state === "gone") stop.abort(new Error("this Linux was closed"));
+		}, { signal: stop.signal });
 		const waiting = () => {
 			if (document.body.dataset.view === "machine" && trouble.box.querySelector("button")) {
 				notice("programs-wait", trouble.words, [{ text: "Show progress", run: () => this.open() }]);
@@ -108,6 +112,7 @@ export class Programs {
 		} catch (e) {
 			if (!stop.signal.aborted) throw e;
 		} finally {
+			stop.abort();
 			dropNotice("programs-wait");
 			this.#stop = null;
 		}

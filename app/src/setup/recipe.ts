@@ -41,8 +41,14 @@ export const hostName = (title: string): string => {
 	const h = plainLetters(title).replace(/[^a-z0-9]+/g, "-").replace(/^-+/, "").slice(0, 40).replace(/-+$/, "");
 	return /[a-z]/.test(h) ? h : "bunix";
 };
-/** No control character, no ":" and no ",": they end a field of the account file. */
-export const goodName = (s: string): boolean => s.length <= 64 && !/[\p{Cc}:,]/u.test(s);
+/** Characters that nobody sees, in a name or a command that a person reads before saying yes. */
+export const hidden = /[\p{Cc}\p{Cs}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}]/u;
+/** No hidden character, no ":" and no ",": they end a field of the account file. */
+export const goodName = (s: string): boolean => {
+	if (s.length > 64 || /[:,]/.test(s)) return false;
+	// A visible emoji can contain a joiner or a presentation selector.
+	return !hidden.test(s) || !hidden.test(s.replace(/\p{RGI_Emoji}\uFE0F?/gv, ""));
+};
 const goodId = (s: unknown): s is string => typeof s === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(s);
 const goodLanguage = (s: string): boolean => /^[a-z]{2,3}(-[A-Z][a-z]{3})?(-([A-Z]{2}|\d{3}))?$/.test(s);
 const goodKeyboard = (s: string): boolean => /^[a-z]{2,8}(:[a-z0-9_-]{1,32})?$/.test(s);

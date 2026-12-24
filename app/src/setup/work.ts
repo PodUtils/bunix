@@ -13,6 +13,7 @@ import { partsFor } from "./catalog.ts";
 import { SetupOps } from "./guest.ts";
 import { loadParts } from "./load.ts";
 import { linuxLocale } from "./locale.ts";
+import { untilStop } from "./patient.ts";
 import { hostName } from "./recipe.ts";
 import type { Work } from "./run.ts";
 import { before, checks, type SetupRecord } from "./state.ts";
@@ -26,6 +27,7 @@ export interface WorkOptions {
 	/** The page makes a session, and shows its terminal later. */
 	begin: (record: MachineRecord, release: Release, fresh: boolean, o: Partial<SessionOptions>) => Session;
 	makeLoader: () => Worker;
+	stop?: AbortSignal;
 	/** A line for the user who wants to see what Linux says, and one for a report. */
 	line: (s: string) => void;
 	/** How much of one part is here, 0 to 1, by its role. */
@@ -65,6 +67,7 @@ export class SetupWork implements Work {
 	#stuckAt = -Infinity;
 	/** The time for the answer begins again. */
 	#again = () => {};
+	#cancelAnswer: (() => void) | null = null;
 
 	constructor(o: WorkOptions) {
 		this.o = o;
@@ -116,8 +119,9 @@ export class SetupWork implements Work {
 		});
 	}
 
-	async #open(fresh: boolean, o: Partial<SessionOptions>): Promise<Session> {
+	async #open(fresh: boolean, o: Partial<SessionOptions>, stop: AbortSignal | undefined): Promise<Session> {
 		await this.end();
+		stop?.throwIfAborted();
 		const s = this.session = this.o.begin(this.record, this.o.release, fresh, { newest: null, cold: true, auto: false, background: this.#idle, ...o });
 		s.addEventListener("stats", (e) => { if (this.session === s) this.#stats((e as CustomEvent<MachineStats>).detail); });
 		this.#answered = new Promise<void>((resolve, reject) => {
@@ -127,6 +131,8 @@ export class SetupWork implements Work {
 				clearTimeout(late);
 			};
 			const no = (code: Code, detail: string) => { end(); reject(new CodedError(code, detail)); };
+			// Ending a session ourselves sends no guest power-off event.
+			this.#cancelAnswer = () => no("guest-ended", "setup closed this session");
 			this.#again = () => {
 				clearTimeout(late);
 				if (!over) late = setTimeout(() => no("guest-silent", `no answer in ${ANSWER_MS} ms`), ANSWER_MS);
@@ -144,10 +150,17 @@ export class SetupWork implements Work {
 		return s;
 	}
 
-	async #start(fresh: boolean, o: Partial<SessionOptions> = {}): Promise<void> {
-		const s = await this.#open(fresh, o);
-		await s.start();
-		await this.#lined(this.#answered);
+	async #start(fresh: boolean, o: Partial<SessionOptions> = {}, stop = this.o.stop): Promise<void> {
+		const s = await this.#open(fresh, o, stop);
+		stop?.throwIfAborted();
+		try {
+			await this.#lined(Promise.all([s.start(), this.#answered]));
+		} catch (e) {
+			// A running guest may never have answered. Retry with a new session.
+			if (this.session === s) await this.end();
+			throw e;
+		}
+		stop?.throwIfAborted();
 		this.record = s.record;
 	}
 
@@ -155,7 +168,7 @@ export class SetupWork implements Work {
 		stop.throwIfAborted();
 		if (this.session?.state === "running") return this.#lined(this.#answered);
 		// A disk that is there is opened; only this state may make one.
-		await this.#start(before(this.#setup.state, "settings"));
+		await this.#start(before(this.#setup.state, "settings"), {}, stop);
 	}
 
 	/** The programs of the user come before the rest of the image: the user waits for them. */
@@ -235,7 +248,13 @@ export class SetupWork implements Work {
 		// A clean end and a start from the disk: what does not come back after that would fail at some later visit.
 		await s.powerOff();
 		await this.#answered.catch(() => {});
-		await new Promise<void>((r) => (s.state === "off" || s.state === "gone" ? r() : s.addEventListener("off", () => r(), { once: true })));
+		const stop = this.o.stop;
+		stop?.throwIfAborted();
+		const off = new Promise<void>((resolve) => {
+			if (s.state === "off" || s.state === "gone") resolve();
+			else s.addEventListener("off", () => resolve(), { once: true, signal: stop });
+		});
+		await (stop ? untilStop(stop, off) : off);
 		lap();
 		await this.#start(false);
 		lap();
@@ -270,6 +289,8 @@ export class SetupWork implements Work {
 		this.session = null;
 		if (this.#stuck) this.o.waits(null);
 		this.#stuck = false;
+		this.#cancelAnswer?.();
+		this.#cancelAnswer = null;
 		if (!s) return;
 		await s.end();
 		this.record = s.record;

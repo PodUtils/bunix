@@ -346,7 +346,10 @@ await main({
 			const file = how === "resumed" || how === "booted" ? await Promise.race([t.must("cat /home/user/m").catch(() => "no answer"), sleep(20_000).then(() => "no answer")]) : "no answer";
 			x.ok(["mine", "no answer"].includes(file), `the file without internet: ${file}`);
 			await sleep(4000);
-			x.ok(await offline(t) !== "ready", "no promise while pieces are missing");
+			// The last pieces can come while the browser dies. Then the promise is true.
+			const [kept, whole] = await chunks(t) as [number, number], says = await offline(t);
+			x.ok(says !== "ready" || kept === whole, `no promise while pieces are missing: ${kept} of ${whole}`);
+			if (part < 0.9) x.ok(kept < whole, "this round has missing pieces");
 			x.s.down = false;
 			x.s.options.first = undefined;
 			await x.b.ctx.setOffline(false);
@@ -357,7 +360,7 @@ await main({
 			const sum = await t.must(ALL_FILES, "root");
 			want ||= await pure(x, sum);
 			x.eq([sum, await t.must("cat /home/user/m")], [want, "mine"], `all files of the system after a kill at ${part}`);
-			x.note(`killed at ${there.join(" of ")}, without internet: ${how}, the file: ${file}`);
+			x.note(`killed at ${there.join(" of ")}, without internet: ${kept} pieces, ${says}, ${how}, the file: ${file}`);
 			await x.b.close();
 			rmSync(x.dir, { recursive: true, force: true });
 			await x.browser();

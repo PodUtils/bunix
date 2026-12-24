@@ -248,6 +248,37 @@ gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk
 print(*sorted({d.get_source().value_nick for d in Gdk.Display.get_default().get_default_seat().get_slaves(Gdk.SeatCapabilities.ALL_POINTING)}))'`)).trim(), "mouse");
 	});
+	// A program with OpenGL finds GLX, and the page shows what it drew.
+	await check("opengl", async () => {
+		await d.sh(`cat >/tmp/gl.py <<'X'
+import ctypes, gi
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gtk
+gl, w, a = ctypes.CDLL("libGL.so.1"), Gtk.Window(), Gtk.GLArea()
+gl.glClearColor.argtypes = [ctypes.c_float] * 4
+gl.glGetString.restype = ctypes.c_char_p
+def draw(area, context):
+    print(area.get_error() or context.get_version(), gl.glGetString(0x1F01).decode(), flush=True)
+    gl.glClearColor(1, 0, 0, 1)
+    gl.glClear(0x4000)
+    return True
+a.connect("render", draw)
+w.add(a)
+w.set_default_size(300, 300)
+w.show_all()
+Gtk.main()
+X
+chmod 644 /tmp/gl.py; ${SCRIPT} run -- sh -c 'exec python3 /tmp/gl.py >/tmp/gl 2>&1'`);
+		try {
+			const said = await d.until("the OpenGL program", () => d.sh("cat /tmp/gl"), 60_000);
+			assert.match(said, /major=[34]/, said);
+			await d.until("its red picture", () => d.eval("lab.pixels({ x: 0, y: 0, width: lab.view.screen.width, height: 300 }).filter((c) => (c & 0xffffff) === 0x0000ff || (c & 0xffffff) === 0xff0000).length > 40000"), 20_000);
+			for (const e of ["GLX", "DRI2", "DRI3"]) assert.match(await d.sh("cat /home/user/.local/share/xorg/Xorg.0.log"), new RegExp(`Initializing extension ${e}\\b`));
+			return said.trim().split("\n")[0];
+		} finally {
+			await d.sh("pkill -f /tmp/gl.py; true");
+		}
+	});
 	await check("german-layout", async () => {
 		await freshEditor();
 		await d.eval(`lab.view.agent.layout("de")`);

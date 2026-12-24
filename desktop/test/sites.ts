@@ -12,7 +12,7 @@
 //
 // Environment: see desk.ts. IMAGE has the features desktop and firefox; FILES
 // can have the files of both. The sites are in the guest: no internet. SHOT: a
-// directory for pictures. MEM: another size for on and off.
+// directory for pictures. BIG: another size for on and off.
 
 import assert from "node:assert/strict";
 import { Desk } from "./desk.ts";
@@ -24,7 +24,7 @@ const s1 = (ms: number) => Math.round(ms / 100) / 10;
 
 async function round(mode: string): Promise<void> {
 	const small = mode === "small";
-	const d = new Desk({ name: `sites-${mode}`, memMiB: small ? 768 : Number(process.env.MEM ?? 1536), query: `profile${process.env.QUERY ? `&${process.env.QUERY}` : ""}`, size: { width: 1366, height: 650 } });
+	const d = new Desk({ name: `sites-${mode}`, memMiB: small ? 768 : Number(process.env.BIG ?? 1536), query: `profile${process.env.QUERY ? `&${process.env.QUERY}` : ""}`, size: { width: 1366, height: 650 } });
 	const now = () => d.eval<number>("performance.now()"), profile = () => d.eval<never>("lab.machine.ask(\"profile\")");
 	const names = async () => (await d.sh("ps axo comm= | sort | uniq -c")).split("\n").map((l) => l.trim());
 	const count = async (name: string) => Number(new RegExp(`^(\\d+) ${name}`, "m").exec((await names()).join("\n"))?.[1] ?? 0);

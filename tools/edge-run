@@ -16,8 +16,9 @@
 # edge-N/result.json and the pictures. A time from such a machine counts only
 # against another time of the same run.
 # The machines are few. So a newer run with the same branch and the same steps
-# ends the older one, not more than two runs go at a time, and none starts while
-# a run on the branch `next` waits for a machine. EDGE_NOW=1 does not wait.
+# ends the older one. Not more than two runs go at a time while something waits
+# for a machine at GitHub, else six, first come, first served; and none starts
+# while a run on the branch `next` waits. EDGE_NOW=1 does not wait.
 # Needs gh with a login that can start workflows. BUNIX_REPO names another
 # repository. Exit codes: 0 all steps are good, 1 one is not, 2 no result,
 # 64 usage.
@@ -37,23 +38,27 @@ while [ "$#" -gt 0 ]; do
 done
 waiting() { gh run list -R "$repo" -b next -s queued -L 5 --json databaseId --jq length; }
 others() { gh run list -R "$repo" -w edge.yml -L 30 --json status,displayTitle --jq "[.[] | select(.status != \"completed\" and (.displayTitle | startswith(\"edge: $branch $key \") | not))] | length"; }
-# One edge-run at a time looks for a free place, so two do not take the same one.
-turn="${TMPDIR:-/tmp}/edge-run.turn"
-key=$(printf '%s %s' "$site" "$steps" | cksum | cut -d' ' -f1)
+# Something waits for a machine at GitHub. Then only two runs go at a time, else six.
+full() { [ "$(gh run list -R "$repo" -s queued -L 20 --json databaseId --jq length)" != 0 ]; }
+# First come, first served: each waiting edge-run of this computer has a ticket, and the oldest one that lives goes.
+queue="${TMPDIR:-/tmp}/edge-run.queue"
+first() {
+	for t in "$queue"/*; do
+		[ -e "$t" ] || continue
+		if kill -0 "${t##*-}" 2>/dev/null; then echo "$t"; return; else rm -f "$t"; fi
+	done
+}
+key=$(printf '%s %s' "$site" "$steps" | cksum | cut -d' ' -f1) ticket=''
 if [ -z "$run" ]; then
 	if [ -z "${EDGE_NOW:-}" ]; then
-		until mkdir "$turn" 2>/dev/null; do
-			sleep 10
-			# Its owner can be dead: then the place is free.
-			if [ -s "$turn/pid" ]; then kill -0 "$(cat "$turn/pid")" 2>/dev/null || rm -rf "$turn"
-			else find "$turn" -maxdepth 0 -mmin +2 -exec rm -rf {} + 2>/dev/null || :; fi
-		done
-		echo "$$" >"$turn/pid"
-		trap 'rm -rf "$turn"' EXIT
+		mkdir -p "$queue"
+		ticket="$queue/$(date +%s)-$$"
+		: >"$ticket"
+		trap 'rm -f "$ticket"' EXIT
 		trap 'exit 2' INT TERM
 		said=''
-		until [ "$(waiting)" = 0 ] && [ "$(others)" -lt 2 ]; do
-			[ -n "$said" ] || { said=1; echo "edge-run: waits for a free place"; }
+		until [ "$(first)" = "$ticket" ] && [ "$(waiting)" = 0 ] && { n=$(others); [ "$n" -lt 2 ] || { [ "$n" -lt 6 ] && ! full; }; }; do
+			[ -n "$said" ] || { said=1; echo "edge-run: waits for a free place, $(ls "$queue" | grep -c . || :) in the row"; }
 			sleep 45
 		done
 	fi
@@ -68,7 +73,7 @@ if [ -z "$run" ]; then
 	done
 	[ -n "$run" ] || { echo "edge-run: the run did not start" >&2; exit 2; }
 	echo "edge-run: https://github.com/$repo/actions/runs/$run"
-	[ -n "${EDGE_NOW:-}" ] || rm -rf "$turn"
+	[ -z "$ticket" ] || rm -f "$ticket"
 	trap - EXIT INT TERM
 fi
 # A lost connection is not the end of the run.

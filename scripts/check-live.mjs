@@ -22,7 +22,19 @@ const base = positionals[0] ?? "https://bunix.ajam.dev/", sha256 = (b) => create
 const bad = [], places = new Set();
 let asked = 0, bytes = 0;
 
+/** Requests with no answer that came at the second try. */
+const late = [];
+/** The page asks again when nobody answers, so one silent connection is no fault of the site. More than three are. */
 async function ask(path, method = "GET") {
+	const r = await askOnce(path, method);
+	if (r.status) return r;
+	await new Promise((done) => setTimeout(done, 3000));
+	const again = await askOnce(path, method);
+	if (again.status) late.push(`${path}: ${r.why}, and good at the second try`);
+	if (late.length === 4) bad.push("more than three requests had no answer at the first try");
+	return again;
+}
+async function askOnce(path, method) {
 	asked++;
 	try {
 		const r = await fetch(new URL(path, base), { method, cache: "no-store", headers: { "accept-encoding": "identity" }, signal: AbortSignal.timeout(60_000) });
@@ -92,6 +104,7 @@ try {
 	let n = 0;
 	for (let i = 0; i < Number(v.rounds); i++) n = await round();
 	console.log(`check-live: ${base}: ${n} files of releases, ${asked} requests, ${(bytes / 1e6).toFixed(0)} MB, ${v.from ? `source ${v.from}, ` : ""}places ${[...places].join(" ")}: ${bad.length ? `${bad.length} NOT GOOD` : "all good"}`);
+	for (const l of late.slice(0, 5)) console.log(`check-live: ${l}`);
 	for (const b of [...new Set(bad)].slice(0, 30)) console.log(`check-live: ${b}`);
 	process.exit(bad.length ? 1 : 0);
 } catch (e) {

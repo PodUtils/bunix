@@ -106,8 +106,9 @@ test("a close waits for an order that changes a disk beside the guest", { timeou
 	await order;
 	await close;
 	assert.equal(answer, SAVED);
+	const { gen } = main.snapshotState();
 	w.vm.close();
-	assert.equal((await memoryOf(w)).gen, main.snapshotState().gen);
+	assert.equal((await memoryOf(w)).gen, gen);
 });
 
 test("a worker that is only renewed lets the guest write at once, but not while the page ends", { timeout: 10_000 }, async (t) => {

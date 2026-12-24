@@ -162,12 +162,13 @@ try {
 	await t.p.waitForFunction("document.getElementById('d-save').open");
 	await t.p.click("#save-small");
 	await t.p.click("#save-ok");
-	await until(async () => (await text("notice-text")).startsWith(words.saved.slice(0, 20)), "the separate export was verified", 120_000);
+	await until(async () => (await text("notice-text")).includes(words.saved), "the separate export was verified", 120_000);
 	assert.equal(await fileHash(live), before);
 	say(`separate export: ${statSync(join(drive, "separate.bunix")).size} bytes in ${Date.now() - t0} ms; native base unchanged`);
 	await b.close();
 	utimesSync(live, new Date(), new Date());
 	await start();
+	await t.p.goto(`${s.url}?m=${mine}`);
 	await until(() => page("bunix.session?.state === 'running'"), "restart with the overlay", 90_000);
 	assert.equal(await sum(), last);
 	await b.close();

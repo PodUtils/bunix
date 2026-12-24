@@ -44,7 +44,7 @@ try {
 		const script = `if (!sessionStorage.pairTried) {
 			sessionStorage.pairTried = "1";
 			globalThis.bunixTest ??= {};
-			bunixTest.machine = { ...bunixTest.machine, vmWorker: "${worker}?phase=${phase}" };
+			bunixTest.machine = { ...bunixTest.machine, vmWorker: "${worker}?phase=${phase}${process.env.PAIR_TRACE === "1" ? "&writes" : ""}" };
 		}`;
 		tab = await Tab.open(browser, site, script);
 		const stop = AbortSignal.timeout(45_000);

@@ -31,6 +31,14 @@ test("keys and a paste from before the page wait for the shell, and come in thei
 	assert.deepEqual([got.slice(4), focus()], [["d", "e"], 2], "a key for nobody gives the terminal the focus");
 });
 
+test("the terminal answers a program at once, also while the keys wait", () => {
+	const { t, got } = typed(), replies = ["\x1b[24;80R", "\x1b[?1;2c", "\x1b[>0;276;0c", "\x1b[0n", "\x1b[8;24;80t", "\x1b[?2004;1$y", "\x1b]11;rgb:00/00/00\x07", "\x1bP1$r0m\x1b\\", "\x1b[I", "\x1b[<0;3;4M"];
+	for (const r of replies) t.input(r);
+	assert.deepEqual(got, replies);
+	for (const k of ["\x1b[A", "\x1b[3~", "\x1bP", "\x1b", "\x1bOP", "x"]) t.input(k);
+	assert.deepEqual(got, replies, "keys wait");
+});
+
 test("a Linux that starts from its disk gets the keys at its first prompt, or after some time", () => {
 	const enc = (x: string) => new TextEncoder().encode(x), a = typed();
 	a.t.hold();

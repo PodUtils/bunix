@@ -14,6 +14,13 @@ const PROMPT = /[$#%>] $/;
 /** A line that asks for a secret: what comes next is not shown. */
 const SECRET = /(password|passphrase|pin)\b[^\n]*: ?$/i;
 
+/**
+ * What the terminal says by itself: where its cursor is, its colours, the
+ * focus, the mouse. A program in Linux waits for it now, and later it would
+ * stand in the line of the shell as text.
+ */
+const REPLY = /^\x1b(?:\[[?>]?[\d;]*(?:[RcntIO]|\$y)|\[[<M].|[P\]].)/;
+
 /** The text of the keys as a person reads them. */
 export function readable(list: readonly Taken[]): string {
 	let out: string[] = [];
@@ -84,7 +91,7 @@ export class Typed {
 
 	/** Keys from the terminal itself. */
 	input(data: string): void {
-		if (this.#open && !this.#o.early.list.length) return this.#o.keys(data);
+		if (REPLY.test(data) || this.#open && !this.#o.early.list.length) return this.#o.keys(data);
 		this.#o.early.list.push({ keys: data });
 		this.#look();
 	}

@@ -1,0 +1,69 @@
+#!/bin/sh
+# SPDX-License-Identifier: 0BSD
+# Run commands or steps in the real Edge on Windows machines of GitHub, for a
+# branch (edge.yml). It starts the run, waits for it, and gets the result.
+#
+#   tools/edge-run BRANCH STEPS [--repeats N] [--site build|none|RUN] [--out DIR]
+#   tools/edge-run BRANCH @FILE [...]                the steps are in a file
+#   tools/edge-run --get RUN [--out DIR]             only the result of a run
+#
+#   tools/edge-run main 'node app/test/again.ts kill window --rounds 20'
+#   tools/edge-run main '[{"open": "."}, {"wait": "bunix"}, {"shot": "start"}]'
+#
+# STEPS: commands for bash, one in each line (all are done, also after one that
+# failed), or a JSON list (tools/edge-page.mjs). --repeats: the same on N
+# machines side by side. DIR (default .work/edge-runs/RUN) gets edge-N/log.txt,
+# edge-N/result.json and the pictures. A time from such a machine counts only
+# against another time of the same run.
+# Needs gh with a login that can start workflows. BUNIX_REPO names another
+# repository. Exit codes: 0 all steps are good, 1 one is not, 2 no result,
+# 64 usage.
+set -eu
+usage() { sed -n '3,21s/^# \{0,1\}//p' "$0" >&2; exit 64; }
+repo=${BUNIX_REPO:-PodUtils/bunix} branch='' steps='' repeats=1 site=build out='' run=''
+[ "$#" -ge 2 ] || usage
+if [ "$1" = --get ]; then run=$2; else
+	branch=$1 steps=$2
+	case "$steps" in @*) steps=$(cat "${steps#@}") ;; esac
+fi
+shift 2
+while [ "$#" -gt 0 ]; do
+	[ "$#" -ge 2 ] || usage
+	case "$1" in --repeats) repeats=$2 ;; --site) site=$2 ;; --out) out=$2 ;; *) usage ;; esac
+	shift 2
+done
+if [ -z "$run" ]; then
+	mark="$(date -u +%m%d-%H%M%S)-$$"
+	gh workflow run edge.yml -R "$repo" --ref "${EDGE_REF:-main}" -f branch="$branch" -f steps="$steps" -f repeats="$repeats" -f site="$site" -f mark="$mark" >/dev/null
+	for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
+		sleep 5
+		run=$(gh run list -R "$repo" -w edge.yml -L 40 --json databaseId,displayTitle --jq ".[] | select(.displayTitle | endswith(\"$mark\")) | .databaseId")
+		[ -z "$run" ] || break
+	done
+	[ -n "$run" ] || { echo "edge-run: the run did not start" >&2; exit 2; }
+	echo "edge-run: https://github.com/$repo/actions/runs/$run"
+fi
+# A lost connection is not the end of the run.
+until [ "$(gh run view "$run" -R "$repo" --json status --jq .status 2>/dev/null || :)" = completed ]; do sleep 20; done
+out=${out:-.work/edge-runs/$run}
+mkdir -p "$out"
+if ! gh run download "$run" -R "$repo" -D "$out" -p 'edge-*'; then
+	gh run view "$run" -R "$repo" --log-failed 2>/dev/null | cut -f3- | tail -n 20 >&2
+	echo "edge-run: no result, see https://github.com/$repo/actions/runs/$run" >&2
+	exit 2
+fi
+node - "$out" <<'JS'
+const { existsSync, readFileSync, readdirSync } = require("node:fs"), { join } = require("node:path"), out = process.argv[2];
+let bad = 0;
+for (const d of readdirSync(out).filter((n) => n.startsWith("edge-")).sort()) {
+	const f = join(out, d, "result.json");
+	if (!existsSync(f)) { bad++; console.log(`${d}: no result`); continue; }
+	const r = JSON.parse(readFileSync(f, "utf8"));
+	console.log(`${d}: ${r.branch} ${r.commit.slice(0, 7)}, Edge ${r.edge}`);
+	for (const s of r.steps) { if (s.code) bad++; console.log(`  ${s.code ? `EXIT ${s.code}` : "good"}  ${s.seconds} s  ${s.step.slice(0, 120)}`); }
+	const lines = readFileSync(join(out, d, "log.txt"), "utf8").split("\n").filter((l) => /^(PASS|FAIL|not ok)|"failed"/.test(l));
+	for (const l of lines.slice(-12)) console.log(`  ${l.slice(0, 300)}`);
+}
+console.log(`edge-run: the files are in ${out}`);
+process.exitCode = bad ? 1 : 0;
+JS

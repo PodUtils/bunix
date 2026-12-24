@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: 0BSD
-// Let the browser keep the active build until its last tab closes.
+// Register the worker and bound the first isolation reload.
 // The first navigation through the worker also gets isolation headers.
 
-import { shellCache } from "./releases.ts";
 import { CodedError } from "../../mem/src/codes.ts";
-import type { Site } from "./site.ts";
 import type { Menu } from "./menu.ts";
 
 /** The bundled entry script lives in p/BUILD/. */
@@ -58,10 +56,14 @@ export async function updatePage(build: string, script = import.meta.url): Promi
 	if (!("serviceWorker" in navigator) || !isSecureContext) return false;
 	try {
 		const sw = navigator.serviceWorker;
+		if (own) sw.addEventListener("message", ({ data, ports }) => {
+			if (data === "shell-build") ports[0]?.postMessage(own);
+		});
 		const reg = sw.register(worker, { updateViaCache: "none" });
 		void reg.catch(() => {});
-		// A parent site's worker can control the first visit to this directory.
-		if (crossOriginIsolated && sw.controller?.scriptURL === worker) {
+		// This page has all that it needs, and the next visit comes through the worker: nobody waits for a second load. But the worker of
+		// a parent site can control the first visit to this directory, and then this page needs its own one.
+		if (crossOriginIsolated && (!sw.controller || sw.controller.scriptURL === worker)) {
 			sessionStorage.removeItem(isolate);
 			return false;
 		}
@@ -99,15 +101,16 @@ export function watchInstall(menu: Pick<Menu, "setInstall">, done: () => unknown
 	}
 }
 
-/**
- * The page itself is in this browser, as its service worker keeps it (sw.ts,
- * NAME). A worker that is active proves nothing: its cache can be gone.
- */
-export async function shellKept({ build, shell }: Site, page: URL): Promise<boolean> {
-	const r = await navigator.serviceWorker?.getRegistration(), name = r && shellCache(r.scope) + build;
-	if (!r?.active || !name || !(await caches.has(name))) return false;
-	const c = await caches.open(name);
-	// The last one is written when the worker takes over, with all files. But a single file can be gone later.
-	const has = await Promise.all([...shell, "installed-at"].map((f) => c.match(new URL(f, page).href)));
-	return has.every((h) => h);
+/** Check each file in the installed shell before reporting offline readiness. */
+export async function shellKept(build: string, page: URL): Promise<boolean> {
+	const base = new URL("./", page), name = `bunix-site:${encodeURIComponent(base.href)}:${build}`;
+	const reg = await navigator.serviceWorker?.getRegistration(base.href);
+	if (!reg?.active || reg.scope !== base.href || !(await caches.has(name))) return false;
+	const cache = await caches.open(name);
+	const descriptor = await cache.match(new URL("site.json", base).href);
+	const site = await descriptor?.json().catch(() => null);
+	if (site?.build !== build || !Array.isArray(site.shell) || !site.shell.includes("./")) return false;
+	const present = new Set((await cache.keys()).map((request) => request.url));
+	return present.has(new URL("installed-at", base).href) && site.shell.every((path: unknown) =>
+		typeof path === "string" && present.has(new URL(path, base).href));
 }

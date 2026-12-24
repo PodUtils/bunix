@@ -200,7 +200,7 @@ const { buildSync } = createRequire(import.meta.url)(join(env("NODE_PATH_DIR"), 
 const hashes = Object.fromEntries(shell.filter((f) => !["config.json", "releases.json"].includes(f)).map((f) => [f, sha256(readFileSync(join(out, f === "./" ? "index.html" : f)))]));
 buildSync({
 	entryPoints: [join(here, "src/sw.ts")], bundle: true, format: "iife", minify: true, target: "chrome137", logLevel: "warning",
-	define: { SHELL: JSON.stringify(shell), BUILD: JSON.stringify(build), HASHES: JSON.stringify(hashes) }, outfile: join(out, "sw.js"),
+	define: { SHELL: JSON.stringify(hashes), BUILD: JSON.stringify(build) }, outfile: join(out, "sw.js"),
 });
 
 // Hosts that read this file (Cloudflare Pages, Netlify) send these headers. For the others, the service worker adds them.

@@ -130,15 +130,16 @@ test("an install still pending at eight seconds cannot reload a page that went o
 	assert.equal(sessionStorage.getItem("bunix.isolate:" + workerURL), null);
 });
 
-test("the first navigation through an active worker also works on a host with headers", async () => {
-	const { reg, page } = visit();
+test("a first visit to a host with headers does not load twice", async () => {
+	const { reg, page, serviceWorker } = visit();
 	Object.assign(globalThis, { crossOriginIsolated: true });
+	assert.equal(await updatePage("build"), false, "while the worker installs");
 	reg.active = { state: "activated", scriptURL: workerURL };
 	reg.installing = null;
-	assert.equal(await updatePage("build"), true);
-	assert.equal(page.reloads, 1);
-	assert.equal(await updatePage("build"), false);
-	assert.equal(page.reloads, 1);
+	assert.equal(await updatePage("build"), false, "when it is active");
+	serviceWorker.controller = reg.active;
+	assert.equal(await updatePage("build"), false, "at the next visit");
+	assert.equal(page.reloads, 0);
 });
 
 test("two different wrong builds get one retry even if the update check stalls", { timeout: 2000 }, async () => {

@@ -138,6 +138,9 @@ export const CUTS: [string, string][] = [
 export async function choose(x: Bench, feature: string, use: "as it is" | "terminal"): Promise<void> {
 	const t = await open(x);
 	await own(t, "features", use);
+	if (!await t.p.evaluate(`!!document.getElementById("feature-${feature}")`)) {
+		throw new Error(`the page does not offer ${feature}${await t.p.evaluate("bunix.hasRelay") ? "" : ": this site has no relay (config.json), and without one it leaves out what needs the internet"}\n${await text(t)}`);
+	}
 	await t.p.click(`#feature-${feature}`);
 	await press(x, t, ["features", "pc", "summary"]);
 	await works(x, t, [...use === "terminal" ? [] : await usual(x, t), feature]);

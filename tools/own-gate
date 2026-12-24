@@ -19,11 +19,12 @@
 # the steps of setup into OUT/look: somebody must look at them, and say so in
 # OUT/look/SEEN, before scripts/own-record.mjs takes the record. `desktop` does
 # as a person does: setup with the desktop, "Start desktop", a program, and each
-# way back; it is only for a site with layers. OWN_SLOT is a command in front of each step ("slot 1").
+# way back, and it puts the picture that setup shows of the desktop beside the
+# one that a person gets; it is only for a site with layers. OWN_SLOT is a command in front of each step ("slot 1").
 # CHROME names the browser. Exit codes: 0 all steps are good, 1 one is not, 64
 # usage.
 set -uo pipefail
-[ "$#" -ge 2 ] && [ -s "$1/site.json" ] || { sed -n '3,28s/^# \{0,1\}//p' "$0" >&2; exit 64; }
+[ "$#" -ge 2 ] && [ -s "$1/site.json" ] || { sed -n '3,29s/^# \{0,1\}//p' "$0" >&2; exit 64; }
 root=$(cd "$(dirname "$0")/.." && pwd) site=$(cd "$1" && pwd)
 mkdir -p "$2"; out=$(cd "$2" && pwd); shift 2
 [ "$#" -gt 0 ] || set -- parts setup typing look desktop later silent copies speed score
@@ -48,10 +49,10 @@ work() {
 		cp -r "$site" "$OUT" && node app/relay-file.ts "$OUT/relay.json" || return 1
 		# shellcheck disable=SC2086
 		node app/test/setup.ts $cases ;;
-	look) cp -r "$site" "$OUT" && node app/relay-file.ts "$OUT/relay.json" && PICTURES=$out/look node app/test/look.ts ;;
+	look) cp -r "$site" "$OUT" && node app/relay-file.ts "$OUT/relay.json" && PICTURES=$out/look node app/test/look.ts pages ;;
 	desktop)
 		[ "$layers" = yes ] || { echo "desktop: inputs.lock.json names no layers, so this site offers no desktop"; return 0; }
-		cp -r "$site" "$OUT" && node app/relay-file.ts "$OUT/relay.json" && SHOT=$out/look node app/test/desktop.ts desktop ;;
+		cp -r "$site" "$OUT" && node app/relay-file.ts "$OUT/relay.json" && SHOT=$out/look node app/test/desktop.ts desktop && PICTURES=$out/look node app/test/look.ts desktop ;;
 	typing) cp -r "$site" "$OUT" && node app/relay-file.ts "$OUT/relay.json" && node app/test/typing.ts ;;
 	score) node scripts/score-site.mjs "$site" ;;
 	*) node scripts/compare-site.mjs "$1" "$site" ;;

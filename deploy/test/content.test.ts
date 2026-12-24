@@ -25,8 +25,9 @@ function site(name: string): { dir: string; release: string; image: string; scri
 	const release = sha256(text);
 	put(`c/${release}/release.json`, text);
 	put(`p/${build}/app.js`, "app");
-	put("index.html", `<script src="p/${build}/app.js">`);
-	put("sw.js", `const BUILD="${build}"`);
+	const page = `<script src="p/${build}/app.js">`;
+	put("index.html", page);
+	put("sw.js", `const BUILD="${build}",LIST=${JSON.stringify({ "./": sha256(page), [`p/${build}/app.js`]: sha256("app") })}`);
 	put("site.json", JSON.stringify({ format: 1, build, release, shell: ["./", "site.json", `p/${build}/app.js`, `c/${release}/release.json`] }));
 	return { dir, release, image, scripts };
 }
@@ -47,6 +48,8 @@ const FAULTS: [string, (s: ReturnType<typeof site>) => void, RegExp][] = [
 	["a missing script of the page", (s) => rmSync(join(s.dir, "p/0123456789ab/app.js")), /the page needs p\//],
 	["an empty script of the page", (s) => writeFileSync(join(s.dir, "p/0123456789ab/app.js"), ""), /the page needs p\//],
 	["no service worker", (s) => rmSync(join(s.dir, "sw.js")), /the page needs sw\.js/],
+	["a page that changed after the list of the service worker", (s) => writeFileSync(join(s.dir, "index.html"), `${readFileSync(join(s.dir, "index.html"), "utf8")}<p>Test version`), /\.\/: it changed after sw\.js/],
+	["a service worker with no list", (s) => writeFileSync(join(s.dir, "sw.js"), 'const BUILD="0123456789ab"'), /has no list/],
 	["the service worker of another build", (s) => writeFileSync(join(s.dir, "sw.js"), 'const BUILD="ba9876543210"'), /different builds/],
 ];
 for (const [name, harm, says] of FAULTS) test(`refused: ${name}`, () => {

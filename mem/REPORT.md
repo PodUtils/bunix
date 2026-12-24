@@ -54,6 +54,12 @@ passed 638 cases from seed 800000 and 644 cases from seed 970000 with
 `NAMES=1`. A queued close had previously failed with `DiskInUseError`.
 The worker now waits for the RAM files to close before it reports release.
 
+On the same hosted checkout, the six-second controls from seed 800000
+detected all four planted faults. Plants 1, 3 and 4 failed the integrity
+check in 12, 14 and 15 cases respectively. Plant 2 reported damage on
+load in all seven cases. These controls are separate from the two
+500-second runs.
+
 ## Recovery under traffic
 
 `mem/ANSWER-1.md` records the historical reproductions. Continuous TCP traffic could prevent a scheduled checkpoint on both b492b89 and 6657dea. It could also cancel release after a successful freeze. The integrated repair passed the TCP test, including five compactions, input during release, and suspend followed by resume in a second tab. The integrated stress test passed all nine rounds.

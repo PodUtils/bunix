@@ -258,3 +258,30 @@ test("a part of an image is never taken for a raw image", async () => {
 		to.close();
 	}
 });
+
+test("a failed generation write prevents a seal and preserves the last flushed block", async () => {
+	for (const slot of [1, 2]) {
+		const { dir, d } = await make(), device = new SegDevice(d);
+		const before = dataOf(1, 0, 1), after = dataOf(2, 0, 1);
+		await device.write(0, [before]);
+		await device.flush();
+		await device.snapshotSeal().done;
+
+		const file = d.store.superFile, flush = file.flush.bind(file);
+		const error = new Error("generation flush failed");
+		let flushes = 0;
+		file.flush = () => {
+			if (++flushes === slot) throw error;
+			flush();
+		};
+		await assert.rejects(async () => device.write(0, [after]), e => e === error);
+		assert.equal(d.failed, error);
+		await assert.rejects(async () => device.snapshotSeal().done, e => e === error);
+		device.close();
+		dir.powerCut(random(1));
+		const next = await SegDisk.open(dir.mount(), OPTS), block = new Uint8Array(BLOCK);
+		await next.read(0, [block]);
+		assert.deepEqual(block, before);
+		next.close();
+	}
+});

@@ -187,6 +187,7 @@ export class DesktopView extends EventTarget {
 			case "samples": return this.speaker.samples(m.data, m.pcm);
 			case "agent":
 				this.agent.reset();
+				if (!m.up) this.#touch.forget();
 				return void this.dispatchEvent(new CustomEvent("agent", { detail: m.up }));
 			case "agent-data": {
 				const greeted = this.agent.up;

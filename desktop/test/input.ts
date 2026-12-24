@@ -199,6 +199,42 @@ print(x.XGetSelectionOwner(x.XOpenDisplay(None), 1))'`)).trim();
 			await d.sh("pkill -f /tmp/gl.py; true");
 		}
 	});
+	// The agent ends and starts again: each line of the pen comes to the program, as one of the mouse while there is no pen.
+	await check("pen-without-the-agent", async () => {
+		await program("in.py");
+		await d.sh(`rm -f /tmp/in; ${SCRIPT} run -- python3 /tmp/in.py`);
+		const cdp = await (d.page as unknown as { context(): { newCDPSession(p: unknown): Promise<{ send(m: string, a: object): Promise<void> }> } }).context().newCDPSession(d.page);
+		const pen = (type: string, x: number, force: number) => cdp.send("Input.dispatchMouseEvent", { type, x, y: 200, force, buttons: force ? 1 : 0, button: type === "mouseMoved" ? "none" : "left", pointerType: "pen", clickCount: 1 });
+		const line = async () => {
+			await pen("mouseMoved", 300, 0);
+			await pen("mousePressed", 300, 0.5);
+			await pen("mouseMoved", 340, 0.5);
+			await pen("mouseReleased", 340, 0);
+		};
+		const presses = async () => (await d.sh("cat /tmp/in 2>/dev/null || true")).split("\n").filter((l) => l.startsWith("button-press")).map((l) => l.split(" ")[1]);
+		try {
+			await d.until("the program", async () => (await d.sh("cat /tmp/in 2>/dev/null || true")).length || (await pen("mouseMoved", 300 + Math.random() * 50, 0), false), 30_000);
+			await sleep(1500);
+			const sees = async (n: number) => d.until(`line ${n}`, async () => (await presses()).length === n, 15_000);
+			await line();
+			await sees(1);
+			await d.sh("pkill -x web-desktop-age");
+			await d.until("the page knows", () => d.eval("!lab.view.agent.up"), 10_000, 20);
+			await line();
+			await sees(2);
+			await d.until("the agent", () => d.eval("lab.view.agent.up"), 30_000);
+			await line();
+			await sees(3);
+			await d.until("a pen again", async () => (await pen("mouseMoved", 320 + Math.random() * 50, 0), await user("xinput list --name-only")).includes("web pen Pen"), 20_000, 300);
+			await sleep(500);
+			await line();
+			await sees(4);
+			assert.equal((await presses()).at(-1), "pen");
+			return `four lines: ${(await presses()).join(", ")}`;
+		} finally {
+			await d.sh("pkill -f /tmp/in.py; true");
+		}
+	});
 	// The devices are with a service: a program of the user must not make one of any other kind.
 	await check("uhid-is-closed", async () => {
 		assert.match(await user("python3 -c 'open(\"/dev/uhid\", \"r+b\", buffering=0)' 2>&1; true"), /PermissionError/);

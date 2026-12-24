@@ -320,6 +320,7 @@ test("a device is asked for once, used when X reads it, and made again by an age
 	assert.equal(g.agent.takes("touch"), true);
 	// A new agent has none.
 	g.agent.reset();
+	assert.equal(g.agent.takes("touch"), false, "without an agent there is no device");
 	g.say(hello);
 	assert.equal(g.agent.takes("touch"), false);
 	assert.deepEqual(wanted().at(-1), [100, 3]);

@@ -76,6 +76,23 @@ test("a pen has each point of its line, and leaves when the page lets go", () =>
 	assert.deepEqual([...hidFrame({ t: "touch", points: [] })], [116]);
 });
 
+test("a line of the pen goes on in a change of the worker, and a new one is of the mouse while no agent is there", () => {
+	const sent: Input[] = [], pen = { pointerType: "pen", pressure: 0.5, tiltX: 0, tiltY: 0 };
+	let there = true;
+	const t = new Touch({ takes: () => there }, place, (m) => sent.push(m));
+	assert.equal(t.event(event("pointerdown", 1, 10, pen), true), true);
+	there = false;
+	assert.equal(t.event(event("pointermove", 1, 20, pen), true), true);
+	assert.equal(sent.length, 2);
+	t.forget();
+	assert.equal(t.event(event("pointermove", 1, 30, pen), true), false);
+	assert.equal(t.event(event("pointerup", 1, 30, { ...pen, buttons: 0 }), true), false);
+	assert.equal(t.event(event("pointerdown", 1, 40, pen), true), false);
+	assert.equal(sent.length, 2);
+	there = true;
+	assert.equal(t.event(event("pointermove", 1, 45, { ...pen, buttons: 0 }), true), true);
+});
+
 test("a letter after a touch waits until the program had the touch", async () => {
 	const sent: Input[] = [], asked: unknown[] = [], go: (() => void)[] = [];
 	const l = new InputLine((m) => sent.push(m), () => {}, (check) => {

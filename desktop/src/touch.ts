@@ -59,7 +59,8 @@ export class Touch {
 		// It comes after each line. The pen is still over the screen.
 		if (e.type === "lostpointercapture" && this.#pen && !this.#pen.tip) return true;
 		// It can become a pen where it is over the screen or comes down, and not in the middle of a line that the mouse draws.
-		if (!this.#agent.takes("pen") || (!this.#pen && (!there || (e.buttons && e.type !== "pointerdown")))) return false;
+		// A line that began as one of the pen goes on, also while a new worker comes.
+		if (!this.#pen && (!this.#agent.takes("pen") || !there || (e.buttons && e.type !== "pointerdown"))) return false;
 		// The browser puts the points of one picture together: a line needs each of them.
 		const all = e.type === "pointermove" ? e.getCoalescedEvents() : [];
 		for (const p of all.length ? all : [e]) {
@@ -87,6 +88,12 @@ export class Touch {
 	/** What is on the screen now, for a guest that did not hear of the last page, or of its end. */
 	now(): Hid[] {
 		return [{ t: "touch", points: [...this.#fingers.values()] }, this.#pen ?? { t: "pen", near: false, tip: false, button: false, eraser: false, x: 0, y: 0, pressure: 0, tiltX: 0, tiltY: 0 }];
+	}
+
+	/** The devices went away with the agent: X let go of all. What comes next belongs to the mouse, until there are new ones. */
+	forget(): void {
+		this.#fingers.clear();
+		this.#pen = null;
 	}
 
 	/** The page lost the focus or the machine: nothing stays on the screen. */

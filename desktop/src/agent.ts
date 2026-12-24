@@ -408,7 +408,7 @@ export class Agent {
 			this.#wantedDevices |= bit;
 			if (this.up && this.can.has("hid")) this.#send("I", 0, Uint8Array.of(100, bit));
 		}
-		return !!(this.#devices & bit);
+		return this.up && !!(this.#devices & bit);
 	}
 
 	/** Give this to the devices of the agent. */

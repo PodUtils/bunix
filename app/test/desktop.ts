@@ -275,17 +275,24 @@ async function asInSetup(x: Bench, theme: "light" | "dark"): Promise<void> {
 			const at = ${JSON.stringify(screen ?? null)} ?? { x: ${Math.floor(p.x)}, y: ${Math.floor(p.y)}, w, h };
 			const read = (draw) => { const c = new OffscreenCanvas(w, h).getContext("2d"); c.imageSmoothingQuality = "high"; draw(c); return c.getImageData(0, 0, w, h).data; };
 			const want = read((c) => c.drawImage(photo, 0, strip, w, h, 0, 0, w, h)), got = read((c) => c.drawImage(${SCREEN}, at.x, at.y, at.w, at.h, 0, 0, w, h));
+			// How much brighter each counted point is than the photograph, in three colours.
+			const counts = (x, y) => x >= 0 && y >= 0 && x < w && y < h && want[(y * w + x) * 4 + 3] >= 250 && !hidden.some((r) => x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h);
+			const more = new Float32Array(w * h * 3), counted = new Uint8Array(w * h);
 			let all = 0, other = 0;
-			for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-				const i = (y * w + x) * 4;
-				if (want[i + 3] < 250 || hidden.some((r) => x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h)) continue;
-				all++;
-				if (Math.max(...[0, 1, 2].map((k) => Math.abs(want[i + k] - got[i + k]))) > 40) other++;
+			for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) if (counts(x, y)) {
+				counted[i] = 1, all++;
+				for (let k = 0; k < 3; k++) more[i * 3 + k] = got[i * 4 + k] - want[i * 4 + k];
+			}
+			// The photographs of the icons are larger ones made smaller, so an edge is a little darker on one side and brighter on the other. Over nine points that is nothing.
+			for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) if (counted[i]) {
+				const sum = [0, 0, 0];
+				for (let b = Math.max(0, y - 1); b <= Math.min(h - 1, y + 1); b++) for (let a = Math.max(0, x - 1); a <= Math.min(w - 1, x + 1); a++) for (let k = 0; k < 3; k++) sum[k] += more[(b * w + a) * 3 + k];
+				if (Math.max(...sum.map(Math.abs)) > 40 * 9) other++;
 			}
 			return all > 1000 ? other / all : 1;
 		})()`) as number;
 		x.note(`${id}: ${(100 * other).toFixed(1)} % of the points differ from the photograph in setup`);
-		if (other > 0.03) bad.push(`${id} (${(100 * other).toFixed(0)} %)`);
+		if (other > 0.01) bad.push(`${id} (${(100 * other).toFixed(0)} %)`);
 	};
 	await screenOf(t, 800, 500);
 	await shot(t, `as-in-setup-${theme}`);

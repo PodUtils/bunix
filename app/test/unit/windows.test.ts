@@ -209,7 +209,7 @@ test("no room, no window, too many windows", async () => {
 	s.room = false;
 	const p = w.view(w.of(s)), gone = w.view({ t: "surface", id: "one", instance: "earlier" });
 	await tick();
-	assert.equal(p.last("error")?.why, "limit");
+	assert.deepEqual(p.last("on-desktop")?.target, w.of(s));
 	assert.equal(gone.last("error")?.why, "unavailable");
 	const many = Array.from({ length: MAX_VIEWS + 1 }, () => w.view(w.of(s), false));
 	assert.equal(many.at(-1)!.last("error")?.why, "limit");

@@ -4,7 +4,7 @@
 
 import type { App } from "../main.ts";
 import type { Session } from "../session.ts";
-import { notice } from "../ui.ts";
+import { el, notice } from "../ui.ts";
 import { surfaceInfo } from "./data.ts";
 import type { Surface } from "./desktop.ts";
 import { WindowOwner } from "./owner.ts";
@@ -48,6 +48,10 @@ export function programWindows(app: App, session: Session): WindowOwner {
 			return d;
 		},
 		current: () => app.desktop.running,
+		onDesktop: () => {
+			if (el("desktop").hidden) void app.desktop.toggle().catch((e: Error) => app.note(e.message));
+			notice("window", words.noDisplay);
+		},
 		address: (file) => app.desktop.address(file),
 		visibility: (any) => { if (view instanceof ProgramVisibility) view.programs(any); },
 		asks: (s) => notice("window", words.asks(surfaceInfo(s.info())?.title ?? ""), [{ text: words.show, run: () => void openSurface(owner, s) }]),

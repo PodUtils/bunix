@@ -41,7 +41,7 @@ export class ProgramPage {
 		this.#wanted = route.target;
 		const { signal } = this.#off, { install, load } = o;
 		this.view = new WindowView(root, {
-			retry: () => void this.start(),
+			retry: () => { this.#ended = false; void this.start(); },
 			confirmed: (wanted) => {
 				this.#wanted = wanted;
 				// A reload shows the same document, and not another one of this program.

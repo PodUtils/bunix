@@ -24,6 +24,7 @@ export type ToView =
 	| { t: "starting" }
 	/** With one port, for the module at this address. */
 	| { t: "surface"; version: number; info: SurfaceInfo; instance: string; module: string; lifetime: string }
+	| { t: "on-desktop"; target: Target & { t: "surface" } }
 	| { t: "metadata"; info: SurfaceInfo }
 	/** The program opened one more window. */
 	| { t: "another"; info: SurfaceInfo; target: Target }

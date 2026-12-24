@@ -20,6 +20,8 @@ export interface HostOptions {
 	desktop(): Promise<WindowDesktop | null>;
 	/** The desktop if it runs. */
 	current(): WindowDesktop | null;
+	/** Show the desktop when the guest has no display left for this program. */
+	onDesktop?(): void;
 	/** The address of a file of the desktop's module. */
 	address(file: string): string;
 	/** This page has the machine. */

@@ -57,7 +57,7 @@ windows go on with it.
 ## Limits
 
 * Seven displays: the desktop and six programs. The driver of X takes no more (`drmmode_display.c` of xserver 21.1: `possible_crtcs ... & 0x7f`).
-  A program without a display stays on the desktop, and the window says so.
+  If the displays are full, the page shows the Linux desktop and the window explains where the program opened. Retry attaches to that same program.
 * All displays together have at most 8192 x 8192 pixels (virtio-gpu).
 * A browser opens a window only in a click or a key press of the user, and one for each.
 * A menu cannot leave its browser window. The browser has no window without a frame that a page can put at a place.

@@ -72,12 +72,16 @@ export class Binding {
 		const info = surface && surfaceInfo(surface.info());
 		if (!surface || !info || !key(surface.instance)) return this.#fail(this.#host.o.current() ? "unavailable" : "desktop");
 		const port = this.#host.show(this, surface);
-		if (!port) return this.#fail("limit");
+		const onDesktop = () => {
+			this.#host.o.onDesktop?.();
+			this.end({ t: "on-desktop", target: { t: "surface", id: info.id, instance: surface.instance } });
+		};
+		if (!port) return onDesktop();
 		this.#surface = surface;
 		this.#unwatch = surface.watch((event, other) => {
 			if (!this.#live) return;
 			if (event === "ended") return this.end({ t: "ended" });
-			if (event === "full") return this.#fail("limit");
+			if (event === "full") return onDesktop();
 			const now = surfaceInfo((event === "another" && other ? other : surface).info());
 			if (!now) return;
 			if (event === "metadata") return this.#post({ t: "metadata", info: now });

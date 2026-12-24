@@ -4,7 +4,7 @@
 
 import { key, surfaceInfo, type SurfaceInfo } from "./data.ts";
 import { PageLifetime, waitForDeparture } from "./lifetime.ts";
-import { sameTarget, VERSION, type Reason, type Target, type ToHost, type ToView } from "./protocol.ts";
+import { sameTarget, target, VERSION, type Reason, type Target, type ToHost, type ToView } from "./protocol.ts";
 import { words } from "./words.ts";
 
 /** What the module of the desktop gives (desktop/src/mount.ts). */
@@ -192,6 +192,13 @@ export class WindowView {
 				this.#timer = setTimeout(() => (this.#more.textContent = words.slow), SLOW_MS);
 				return;
 			case "error": return this.problem(Object.hasOwn(words.errors, m.why) ? m.why : "transport");
+			case "on-desktop":
+				if (!target(m.target) || m.target.t !== "surface" || (this.#target?.t === "surface" && !sameTarget(this.#target, m.target))) return this.problem("target");
+				this.#drop();
+				this.#o.confirmed(m.target);
+				this.#say(words.noDisplay, ["retry"]);
+				this.#o.ended();
+				return;
 			case "ended":
 				this.#drop();
 				this.#say(words.ended, ["again"]);

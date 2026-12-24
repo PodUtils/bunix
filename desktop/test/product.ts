@@ -296,12 +296,17 @@ print(x.XGetSelectionOwner(x.XOpenDisplay(None), 1))'`)).trim();
 			assert.deepEqual([(await lines(/^touch-begin touchscreen/)).length, (await lines(/^touch-update touchscreen/)).length], [1, 3]);
 			await pen("mouseMoved", 200, 0);
 			await takes("pen");
-			await sleep(1500);
-			for (let i = 0; i < 5; i++) await pen("mouseMoved", 200 + i, 0);
-			await pen("mousePressed", 210, 0.25);
-			await pen("mouseMoved", 220, 0.5);
-			await pen("mouseMoved", 230, 0.75);
-			await pen("mouseReleased", 230, 0);
+			// X makes a device for the tip when it first comes near.
+			let x = 200;
+			await d.until("the tip", async () => {
+				await pen("mouseMoved", x++, 0);
+				return (await user("xinput list --name-only")).includes("web pen Pen");
+			}, 20_000, 200);
+			await sleep(500);
+			await pen("mousePressed", 310, 0.25);
+			await pen("mouseMoved", 320, 0.5);
+			await pen("mouseMoved", 330, 0.75);
+			await pen("mouseReleased", 330, 0);
 			await d.until("the end of the line", async () => (await lines(/^button-release pen/)).length === 1, 10_000);
 			const pressed = (await lines(/^motion-notify pen/)).map((l) => Number(l[4]));
 			for (const v of [0.5, 0.75]) assert.ok(pressed.some((p) => Math.abs(p - v) < 0.02), `the pressure ${v} is not in ${pressed}`);

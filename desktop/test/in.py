@@ -15,4 +15,6 @@ a.connect("event", got)
 w.add(a)
 w.set_default_size(700, 400)
 w.show_all()
+# Each point, and not one for each picture.
+a.get_window().set_event_compression(False)
 Gtk.main()

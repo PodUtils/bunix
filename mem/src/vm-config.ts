@@ -79,6 +79,8 @@ export interface VmHooks {
 	openData?(cfg: VmConfig, log: (m: string) => void): Promise<HostDisk>;
 	/** More devices and other options of createKernel. They must be the same at each start, because a snapshot fits only the same devices. */
 	options?(cfg: VmConfig, restored: boolean, saved?: unknown): Partial<CreateKernelOptions>;
+	/** Asked just before a guest goes on from a save: do its first changes of the disk wait (Vm.use)? */
+	holds?(): boolean;
 	/** The kernel runs: it was booted or restored. */
 	started?(vm: Vm, restored: boolean): void;
 	/** Disks after the writable one. */
@@ -116,6 +118,8 @@ export interface FreezeOptions {
 	page?: () => PageState;
 	/** There is little time (SnapFile, SaveOptions). */
 	quick?: boolean;
+	/** The changes that wait go on waiting (disk/src/hold.ts). So the save before this one stays good, also when this one does not come to its end. */
+	held?: boolean;
 }
 
 export interface FreezeReport extends SaveStats {

@@ -25,7 +25,7 @@ import { loadKernelModule } from "unkernel-sdk/core/load.ts";
 import { decide, DEFAULT_POLICY, type PolicyOptions } from "./policy.ts";
 import { asError, CodedError, type Fault } from "./codes.ts";
 import type { Compaction, MachineOptions, MachineStats, State } from "./machine-types.ts";
-import { PROTOCOL } from "./protocol.ts";
+import { FAILED, OLDER, PROTOCOL, SAVED, WRITTEN } from "./protocol.ts";
 import { documentView, type View } from "./view.ts";
 import type { FromVm, PageNote, Program, ToVm } from "./serve-vm.ts";
 import type { BootReport, FreezeReport, VmConfig, VmStats } from "./vm.ts";
@@ -52,7 +52,9 @@ export class Machine extends EventTarget {
 	#calls = new Map<number, { resolve: (v: never) => void; reject: (e: Error) => void }>();
 	/** Ends what waits for the first messages of the worker. */
 	#giveUp: ((why: Fault) => void) | null = null;
-	#closed = false; #used = false;
+	#closed = false; #used = false; #renews = false;
+	/** 1 while the page ends. The worker sees it at once, also when this thread stands still. */
+	#closing = globalThis.crossOriginIsolated ? new Int32Array(new SharedArrayBuffer(4)) : null;
 	#timer: ReturnType<typeof setInterval>;
 	/** The time of the last boot, resume or failed freeze. */
 	#lastAt = 0;
@@ -136,12 +138,12 @@ export class Machine extends EventTarget {
 	async #start(): Promise<BootReport> {
 		while (this.#end) await this.#end.over.promise;
 		if (this.#closed) throw new CodedError("state", "the machine is closed");
-		this.#asleep = false;
+		this.#asleep = this.#used = false;
 		this.#set("starting");
 		for (let tries = 1, damaged = 0; ;) {
 			const w = this.#make(this.#opts.vmWorker ?? "vm-worker.js", "kernel");
 			this.#worker = w;
-			this.#seen = 0; this.#used = false;
+			this.#seen = 0;
 			let port: MessagePort | null = null;
 			if (this.#net) {
 				const c = new MessageChannel();
@@ -164,7 +166,8 @@ export class Machine extends EventTarget {
 				e.preventDefault();
 				this.#ended(w, { code: "worker-failed", detail: e.message || "" });
 			};
-			w.postMessage({ t: "boot", protocol: PROTOCOL, cfg: this.#cfg, port } satisfies ToVm, port ? [port] : []);
+			w.postMessage({ t: "boot", protocol: PROTOCOL, cfg: this.#cfg, port, renews: this.#renews, closing: this.#closing } satisfies ToVm, port ? [port] : []);
+			if (this.#used) w.postMessage({ t: "use" } satisfies ToVm);
 			const b = await booted.promise;
 			this.#cfg.fresh = false;
 			if (this.#closed) throw new CodedError("state", "the machine is closed");
@@ -197,13 +200,11 @@ export class Machine extends EventTarget {
 	#onMessage(w: Worker, m: FromVm): void {
 		switch (m.t) {
 			case "out":
-				this.#seen += m.data.length;
-				return this.#emit("output", m.data);
+				this.#seen += m.data.length; return this.#emit("output", m.data);
 			case "log": return this.#emit("log", m.msg);
 			case "note": return this.#emit("note", m.note);
 			case "reply": {
-				const c = this.#calls.get(m.id);
-				this.#calls.delete(m.id);
+				const c = this.#calls.get(m.id); this.#calls.delete(m.id);
 				if (m.error === undefined) c?.resolve(m.value as never);
 				else c?.reject(asError(m.error));
 				return;
@@ -348,25 +349,25 @@ export class Machine extends EventTarget {
 	saveNow(ms: number): boolean {
 		// The worker cannot save input that still waits on the page. All else is saved, but the answer is no.
 		const all = !this.#input.length;
-		if (!this.#end || this.#end.worker !== this.#worker || Atomics.load(this.#end.done, 0) === 2) {
+		if (!this.#end || this.#end.worker !== this.#worker || [FAILED, OLDER].includes(Atomics.load(this.#end.done, 0))) {
 			const between = !this.#worker && this.state === "suspended";
 			if (!between && !this.#worker || !["starting", "running", "freezing", "frozen", "parked", "suspended"].includes(this.state) || !globalThis.crossOriginIsolated) return false;
-			clearTimeout(this.#end?.timer);
+			clearTimeout(this.#end?.timer); Atomics.store(this.#closing!, 0, 1);
 			this.#end = {
 				worker: this.#worker, done: new Int32Array(new SharedArrayBuffer(4)), over: this.#end?.over ?? Promise.withResolvers<void>(),
 				timer: setTimeout(() => this.goOn(), STILL_HERE),
 			};
-			if (between) Atomics.store(this.#end.done, 0, 1);
+			if (between) Atomics.store(this.#end.done, 0, SAVED);
 			this.#worker?.postMessage({ t: "save-now", done: this.#end.done, page: this.#page() } satisfies ToVm);
 		}
 		const { done } = this.#end;
-		for (const end = performance.now() + ms; [0, 3].includes(Atomics.load(done, 0)) && performance.now() < end;);
-		return all && Atomics.load(done, 0) === 1;
+		for (const end = performance.now() + ms; [0, WRITTEN].includes(Atomics.load(done, 0)) && performance.now() < end;);
+		return all && Atomics.load(done, 0) === SAVED;
 	}
 
 	/** The save of saveNow() is in its file with all input, but perhaps not proven yet: if the page ends now, the next visit checks it and goes on from it. */
 	get written(): boolean {
-		return !!this.#end && !this.#input.length && [1, 3].includes(Atomics.load(this.#end.done, 0));
+		return !!this.#end && !this.#input.length && [SAVED, WRITTEN, OLDER].includes(Atomics.load(this.#end.done, 0));
 	}
 
 	/** The page ends now: saveNow() was called, and goOn() was not. */
@@ -378,7 +379,7 @@ export class Machine extends EventTarget {
 	goOn(): void {
 		const end = this.#end;
 		if (!end) return;
-		this.#end = null;
+		this.#end = null; Atomics.store(this.#closing!, 0, 0);
 		clearTimeout(end.timer);
 		if (end.worker === this.#worker) end.worker?.postMessage({ t: "go-on" } satisfies ToVm);
 		end.over.resolve();
@@ -441,7 +442,7 @@ export class Machine extends EventTarget {
 			const s = await this.#call<VmStats>("stats"), t0 = performance.now();
 			const freeze = await this.#freeze();
 			await this.#release();
-			const boot = await this.#start();
+			const boot = await (this.#renews = true, this.#start()).finally(() => (this.#renews = false));
 			// The file was read back before the release, so this is a fault of the disk or of the kernel.
 			if (boot.how !== "resumed") throw new CodedError("snapshot-damaged", "the machine did not resume and was booted again");
 			// Without its program the guest runs too, and it can be saved again.

@@ -20,11 +20,14 @@ def main():
     for size in range(4):
         words.extend([size << 30 | 0x08dffc22, size << 30 | 0x089ffc22])
     words.extend([0xd5033bbf, 0xd65f03c0])
+    # BL to ADD/RET, then ADD and branch back to BL.
+    caller = START + 4 * len(words)
+    words.extend([0x94000003, 0x91000421, 0x17fffffe, 0x91000400, 0xd65f03c0])
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         guest = root / "guest"
         guest.write_bytes(elf(START, [(START, struct.pack(f"<{len(words)}I", *words), 5, 0),
-            (0x500000, struct.pack("<Q", START + 8), 6, 0)]))
+            (0x500000, struct.pack("<2Q", START + 8, caller), 6, 0)]))
         objdump = Path(os.environ["LLVM"]) / "llvm-objdump"
         expected = {"atomic.fence", "i64.atomic.load", "i64.atomic.store",
             "i32.atomic.load", "i32.atomic.store", "i32.atomic.load8_u",
@@ -38,7 +41,7 @@ def main():
             want = expected if mode == "smp" else set()
             if atomics != want:
                 raise ValueError(f"{mode} pack: unexpected atomic instructions: {sorted(atomics ^ want)}")
-            subprocess.run(["node", HERE / "smp-budget.mjs", pack, mode], check=True)
+            subprocess.run(["node", HERE / "smp-budget.mjs", pack, mode, str(caller)], check=True)
 
 
 if __name__ == "__main__":

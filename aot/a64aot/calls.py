@@ -126,9 +126,14 @@ class Calls:
         """after_call compares the registers that have windows."""
         self.fetch(bits(self.win.facts.get(ret, ())) & ~self.flow.out[self.b.pc][0])
 
+    @property
+    def call_debt(self):
+        # Each SMP return block checks its budget before it executes a word.
+        return 0 if self.opt.smp else DEBT
+
     def lend(self):
         """The budget for a callee: without what after_call can need."""
-        return self.t(f"add i32 {self.t('load i32, ptr %n')}, -{DEBT}")
+        return self.t(f"add i32 {self.t('load i32, ptr %n')}, -{self.call_debt}")
 
     def after_call(self, r, ret):
         """Go on after a call if the callee came back to its return address.
@@ -137,7 +142,7 @@ class Calls:
         ok, up = self.lab("ret"), self.lab("up")
         g = self.known(ret)
         to = self.t(f"extractvalue {RET} {r}, 0")
-        n = self.t(f"add i32 {self.t(f'extractvalue {RET} {r}, 1')}, {DEBT}")
+        n = self.t(f"add i32 {self.t(f'extractvalue {RET} {r}, 1')}, {self.call_debt}")
         self.br(self.t(f"icmp eq i64 {to}, {self.pcv(ret)}"), ok, up, LIKELY)
         self.at(up)
         self.ret(to, n)

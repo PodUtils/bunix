@@ -57,11 +57,14 @@ export const rest: Record<string, Case> = {
 		await until(t, "the download", "bunix.record?.setup?.loaded.all > 0", 60_000);
 		x.match(await text(t), /Close this tab to pause and keep your progress\. To continue, open this page again in this browser\./, "what the page says before");
 		const all = await t.p.evaluate("bunix.record.setup.loaded.all") as number;
+		// The count that the page shows. The one in the record, for a restart, moves in larger steps.
+		const shown = async () => (await loaded(t), await t.p.evaluate("globalThis.watchBytes.now")) as number;
+		await shown();
 		for (const [part, way] of [[0.3, "closed"], [0.7, "killed"]] as const) {
 			const seen: number[] = [];
 			do {
 				await sleep(5000);
-				seen.push((await loaded(t)).now);
+				seen.push(await shown());
 				x.ok(seen.length < 2 || seen.at(-1)! > seen.at(-2)!, `the progress goes on: ${seen.map((n) => (n / 1e6).toFixed(0)).join(", ")} MB`);
 			} while (seen.at(-1)! < all * part);
 			if (way === "closed") await leave(x, t);
@@ -73,7 +76,9 @@ export const rest: Record<string, Case> = {
 			t = await open(x, way === "killed" ? "kill" : "");
 			x.eq(await page(t), "progress", `after a ${way} tab setup goes on by itself`);
 			x.match(await text(t), /Setup already has [\d.]+ .B of the files that Linux needs to start/, "what is here already");
-			const had = seen.at(-1)!, again = (await loaded(t)).now;
+			await shown();
+			await until(t, "bytes after the restart", "globalThis.watchBytes.now > 0", 30_000);
+			const had = seen.at(-1)!, again = await shown();
 			x.ok(again >= had - 10e6, `${way}: ${(had / 1e6).toFixed(0)} MB before, ${(again / 1e6).toFixed(0)} MB after`);
 			x.note(`${way} at ${(had / 1e6).toFixed(0)} of ${(all / 1e6).toFixed(0)} MB: it goes on at ${(again / 1e6).toFixed(0)} MB`);
 		}

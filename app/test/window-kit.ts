@@ -179,3 +179,36 @@ export async function exitWithEdit(x: Bench, popup: boolean): Promise<void> {
 	}
 	await saves(t, editor, x, file, saved + added);
 }
+
+/** Fill all available displays. The next program must stay on display zero and keep its identity on retry. */
+export async function fullDisplays(x: Bench): Promise<void> {
+	const t = await begin(x);
+	await chooser(t);
+	const free = await t.p.evaluate<number, never>("bunix.desktop.running.programs.free");
+	x.ok(free >= 6 && free <= 15, "the expected range of extra displays");
+	const opened: Win[] = [];
+	for (let n = 0; n < free; n++) {
+		if (n) await chooser(t);
+		opened.push(await choose(t, "L3afpad"));
+	}
+	await chooser(t);
+	const [extra] = await Promise.all([
+		t.p.waitForEvent("popup") as unknown as Promise<Win>,
+		t.p.evaluate("[...document.querySelectorAll('#d-windows button')].find((b) => b.textContent === 'L3afpad').click()"),
+	]);
+	await until("the program stays on the desktop", async () => (await says(extra)).includes("on your Linux desktop"));
+	x.eq(await t.p.evaluate("document.getElementById('desktop').hidden"), false, "the desktop is visible");
+	const hash = new URL(extra.url()).hash, mark = new URLSearchParams(hash.slice(1)).get("i");
+	x.ok(mark, "the extra viewer names the existing guest window");
+	const display = () => t.p.evaluate(`bunix.desktop.running.programs.windows.find((w) => w.mark === ${JSON.stringify(mark)})?.display`);
+	x.eq(await display(), 0, "the extra editor is on display zero");
+	const count = await windows(t);
+	await opened[0]!.keyboard.press("Control+Alt+End");
+	await opened[0]!.click("button:text-is('Move it to the desktop')");
+	await until("one display is free", () => t.p.evaluate("bunix.desktop.running.programs.free === 1"));
+	await extra.click("button:text-is('Try again')");
+	await ready(extra);
+	x.eq(new URL(extra.url()).hash, hash, "retry kept the editor");
+	x.ok(Number(await display()) > 0, "the same editor has its own display");
+	x.eq((await windows(t)).length, count.length, "retry did not launch a second editor");
+}

@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: 0BSD
+# Touch and pen of the page. web-desktop start opens it; the service starts with
+# the first finger.
+[Unit]
+Description=Touch screen and pen of the page
+
+[Socket]
+ListenSequentialPacket=/run/web-desktop-hid
+SocketGroup=input
+SocketMode=0660

@@ -180,7 +180,7 @@ const EN = {
 	} satisfies Record<Exclude<State, "chosen" | "reopening" | "ready">, string>,
 
 	trouble: {
-		without: (ids: string[]) => `Linux started without ${list(ids.map((id) => featureWords(id).title))}, because the files are incomplete and the rest didn't arrive. Your own files are all here. Until everything is back, programs that you install are gone after the next start.`,
+		without: (ids: string[]) => `Linux started without ${list(ids.map((id) => featureWords(id).title))}, because the files are incomplete and the rest didn't arrive. Your home folder is here, and changes in it stay. All other changes that you make now are gone after the next start: programs that you install, and settings of the system.`,
 		again: "Try again",
 		offline: "You're offline. Setup has kept your files and progress. It will continue when you're back online.",
 		slow: "The site isn't responding. Setup has kept your files and progress. It will try again on its own.",

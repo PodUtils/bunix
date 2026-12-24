@@ -155,6 +155,7 @@ await main({
 		await x.browser();
 		x.s.options.first = () => false;
 		x.s.refuse = (path) => path === `/p/${site.build}/app.js`;
+		x.s.asked.length = 0;
 		t = await x.tab();
 		await sleep(9000);
 		const seen = () => t.p.evaluate("getComputedStyle(document.getElementById('wait')).visibility + ' ' + document.getElementById('wait').offsetHeight") as Promise<string>;

@@ -5,7 +5,19 @@
 
 import { CodedError } from "../../mem/src/codes.ts";
 import { text } from "./setup/words.ts";
+import type { Digest } from "./release.ts";
+import type { Session } from "./session.ts";
 import { ask, dialog, el } from "./ui.ts";
+import { size } from "./words.ts";
+
+export interface LayerNews {
+	digest: Digest;
+	done: number;
+	all: number;
+}
+/** What the page does before it asks. */
+export const fetching = ({ digest, done, all }: LayerNews, { release, system }: Pick<Session, "release" | "system">): string =>
+	text.incomplete.fetching(release.parts[digest]?.of ?? system.layered ?? [], size(done), size(all));
 
 let drop: ((why: Error) => void) | null = null;
 

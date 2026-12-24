@@ -41,8 +41,8 @@ export class NoLinux extends Error {
 	}
 }
 
-/** The system of the release that can make a Linux of somebody else. Null: none. */
-export const helperOf = (r: Release): string | null => Object.keys(r.systems).find((id) => Object.hasOwn(r.systems[id]!.agent.limits, "import")) ?? null;
+/** The system that makes a Linux of somebody else: the first one of the release, where it was tested. Null: it cannot. */
+export const helperOf = (r: Release): string | null => (Object.hasOwn(r.systems[r.system]!.agent.limits, "import") ? r.system : null);
 
 /** A name as `docker pull` takes it, with all that it leaves out. Null: it is none. */
 export function imageName(s: string): string | null {

@@ -3,7 +3,7 @@
 // a returned guest answers the close request, then let the replacement end.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { setImmediate as turn, setTimeout as pause } from "node:timers/promises";
+import { setTimeout as pause } from "node:timers/promises";
 import { ModelDir } from "../../../disk/test/model.ts";
 import { disksDiffer } from "../../../mem/src/guard.ts";
 import { bootWorker } from "../../../mem/test/review/hold-worker.mjs";
@@ -41,15 +41,28 @@ test("an in-progress save over an OPFS base cannot invalidate a confirmed close"
 	const first = (await open(true)).device(() => {});
 	await first.stop();
 	const storage = await open(false), main = storage.device(() => {});
-	const w = await bootWorker(t, main, { root: { resolve: async f => f === handle ? [file.name] : null } });
+	const w = await bootWorker(t, main, {
+		root: { resolve: async f => f === handle ? [file.name] : null },
+		kernel: { async snapshot(o) {
+			const seal = main.snapshotSeal();
+			await seal.done;
+			const ram = new Uint8Array(1048576);
+			ram[0] = 91;
+			await o.commit({ memory: ram, input: new Uint8Array(), disks: [seal.state] }, new AbortController().signal);
+			return o.hold();
+		} },
+	});
+	storage.started(w.vm, true);
 	const replace = storage.call("storage-save-over", { file: handle, about, whole: false });
 	await Promise.race([started.promise, replace.then(() => { throw new Error("no base write"); })]);
 	const closing = w.closeAnswer();
-	await turn();
+	// A correct implementation may wait for the replacement to finish.
+	const firstAnswer = await Promise.race([closing, pause(500).then(() => null)]);
+	t.diagnostic(`answer while staged ${firstAnswer}, frozen ${w.vm.frozen}`);
 	release.resolve();
 	let mismatch = null;
 	try {
-		if (await closing === 1) {
+		if ((firstAnswer ?? await closing) === 1) {
 			// A writer that respects the lock can stay pending until go-on.
 			await Promise.race([replace, pause(250)]);
 			mismatch = disksDiffer(w.states, w.disks);

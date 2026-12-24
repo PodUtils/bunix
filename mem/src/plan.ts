@@ -34,6 +34,7 @@ export type SaveTimes = typeof SAVES;
  * sleep  save it, and give all its memory back
  */
 export type Step = "park" | "renew" | "keep" | "sleep" | null;
+export type AllowsSave = (step: NonNullable<Step>) => boolean;
 
 export interface Facts {
 	now: number;
@@ -41,6 +42,10 @@ export interface Facts {
 	hiddenSince: number;
 	/** The last input of the user. */
 	typedAt: number;
+	/** The last save covered this input, but its disk has since changed. */
+	staleInput?: boolean;
+	/** The frame count stayed still throughout a quiet observation interval. */
+	linkQuiet?: boolean;
 	/** `fresh`: the machine stands still already. */
 	stats: Pick<VmStats, "sessions" | "networkSince" | "quietSince" | "fresh" | "peakUsed" | "needed" | "jobs">;
 }
@@ -52,7 +57,12 @@ export class SavePlan {
 	/** Bytes that can be written now. Below 0 after a large save: then the next one waits, but it is never refused for its size. */
 	#left: number;
 	#at = 0;
-	#saved = false;
+	#firstAt: number | undefined;
+	/** Pending input observed while a page program still held its pipes. */
+	#sessionInput = 0;
+	#probedInput = 0;
+	#checkStale = false;
+	#parkSoon = true;
 	#savedAt = -Infinity;
 	#retryAt = -Infinity;
 	#sleepTry = -Infinity;
@@ -63,13 +73,20 @@ export class SavePlan {
 		this.#left = this.t.burst;
 	}
 
-	next({ now, hiddenSince, typedAt, stats: s }: Facts): Step {
+	next({ now, hiddenSince, typedAt, staleInput = false, linkQuiet = false, stats: s }: Facts, allows: AllowsSave = () => true): Step {
 		const { t } = this;
 		if (this.#at) this.#left = Math.min(t.burst, this.#left + (now - this.#at) / 3600_000 * t.hour);
 		this.#at = now;
+		this.#firstAt ??= now;
 		// A guest that cannot name its jobs can have one.
-		const network = s.networkSince != null;
-		const works = network || s.jobs === null || !!s.jobs?.length, long = !!hiddenSince && now - hiddenSince >= t.sleepAfter && !works && now - this.#sleepTry >= Math.min(t.sleepAfter, 60_000);
+		const quietFor = hiddenSince ? t.quietHidden : this.#parkSoon ? t.quietFirst : t.quietVisible;
+		// A short CPU burst restarts the idle sample. The job check still protects a running program.
+		const idle = s.quietSince != null && now - s.quietSince >= t.quietFirst && s.jobs?.length === 0
+			&& now - typedAt >= quietFor && (this.#parkSoon || now - this.#savedAt >= quietFor || now - s.quietSince >= quietFor);
+		const network = s.networkSince != null && !idle;
+		const works = network || s.jobs === null || !!s.jobs?.length;
+		const long = !!hiddenSince && now - hiddenSince >= t.sleepAfter && !works &&
+			now - this.#sleepTry >= Math.min(t.sleepAfter, 60_000) && allows("sleep");
 		if (s.fresh) {
 			// It costs nothing: the save is there.
 			if (!long) return null;
@@ -77,36 +94,56 @@ export class SavePlan {
 			return "sleep";
 		}
 		// A guest that works is not stopped, and the answer about its jobs comes soon.
-		const since = s.networkSince ?? s.quietSince;
-		if (s.sessions) return null;
+		const since = network ? s.networkSince! : s.quietSince;
+		const pending = typedAt > 0 && typedAt > this.#savedAt;
+		if (s.sessions) {
+			if (pending) this.#sessionInput = typedAt;
+			return null;
+		}
 		// A command can finish while background work keeps the quiet timer at zero.
-		const inputDue = typedAt > 0 && typedAt > this.#savedAt && now - typedAt >= t.quietVisible;
+		const inputDue = pending && now - typedAt >= t.quietVisible;
+		// The first idle sample can precede the job list. Park checks the live guest.
+		const canAsk = typedAt === this.#sessionInput || this.#parkSoon && s.quietSince != null && s.jobs === undefined;
+		const early = pending && !inputDue && typedAt !== this.#probedInput && canAsk && (s.networkSince == null || linkQuiet);
+		const quietLink = s.networkSince == null || s.quietSince != null && now - s.quietSince >= t.quietFirst;
+		const stale = staleInput && this.#checkStale && quietLink && now - this.#savedAt >= t.quietFirst;
+		if ((early || stale) && now - typedAt >= t.quietFirst && s.jobs !== null && !s.jobs?.length &&
+			this.#left >= 0 && now >= this.#retryAt && allows("park")) {
+			this.#probedInput = typedAt;
+			this.#checkStale = false;
+			return "park";
+		}
 		if (since === null || (!network && s.jobs === undefined)) {
-			// A running job can keep both activity samples busy between checkpoints.
-			const periodic = since === null && this.#saved && now - this.#savedAt >= t.keepEvery && now - typedAt >= t.quietVisible;
-			return (inputDue || periodic) && this.#left >= 0 && now >= this.#retryAt ? "keep" : null;
+			// A continuously busy guest can reach its first checkpoint without a quiet sample.
+			const periodic = since === null && now - Math.max(this.#firstAt, this.#savedAt) >= t.keepEvery && now - typedAt >= t.quietVisible;
+			return (inputDue || periodic) && this.#left >= 0 && now >= this.#retryAt && allows("keep") ? "keep" : null;
 		}
 		const quiet = now - Math.max(since, typedAt);
 		if (long && quiet >= Math.min(t.sleepAfter, 5000)) {
 			this.#sleepTry = now;
 			return "sleep";
 		}
-		if (quiet < (hiddenSince ? t.quietHidden : this.#saved ? t.quietVisible : t.quietFirst) || this.#left < 0 || now < this.#retryAt) return null;
-		if (works) return inputDue || now - this.#savedAt >= t.keepEvery ? "keep" : null;
+		if ((!idle && quiet < quietFor) || this.#left < 0 || now < this.#retryAt) return null;
+		const keep = (inputDue || now - this.#savedAt >= t.keepEvery) && allows("keep") ? "keep" : null;
+		if (works) return keep;
+		const park = allows("park");
+		if (this.#parkSoon && park) return "park";
 		const gain = s.peakUsed - s.needed;
-		// The first save after a start is the most important one, so nothing comes before it.
-		if (!this.#saved || gain < 64 * MiB || gain < s.peakUsed * 0.25 || now - this.#renewAt < t.renewEvery) return "park";
-		this.#renewAt = now;
-		return "renew";
+		if (gain >= 64 * MiB && gain >= s.peakUsed * 0.25 && now - this.#renewAt >= t.renewEvery && allows("renew")) {
+			this.#renewAt = now;
+			return "renew";
+		}
+		return park ? "park" : keep;
 	}
 
 	/** A save has written `bytes`. Null: it did not work, so wait before the next try. */
-	wrote(bytes: number | null): void {
+	wrote(bytes: number | null, step: Exclude<Step, null> = "park"): void {
 		if (bytes === null) {
 			this.#retryAt = this.#at + this.t.retry;
 			return;
 		}
-		this.#saved = true;
+		this.#parkSoon = step === "keep" || step === "renew";
+		this.#checkStale = this.#parkSoon;
 		this.#savedAt = this.#at;
 		this.#left -= bytes;
 	}

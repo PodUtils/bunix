@@ -157,3 +157,21 @@ test("a busy guest gets later checkpoints without another key or a quiet sample"
 	plan.wrote(2e6);
 	assert.equal(at(due + SAVES.retry + 1, input, active), null);
 });
+
+test("a running checkpoint leaves the next quiet interval available for park", () => {
+	const p = new SavePlan(), at = asker(p);
+	assert.equal(at(20_000, {}, { quietSince: null, networkSince: 19_000 }), "keep");
+	p.wrote(1e6, "keep");
+	// The last frame still counts for periodic saves. No job needs the guest.
+	assert.equal(at(22_000, {}, { quietSince: 21_000, networkSince: 19_000, peakUsed: 300e6 }), "park");
+});
+
+test("after a wake, short CPU bursts do not hide an idle guest indefinitely", () => {
+	const p = new SavePlan(), at = asker(p);
+	assert.equal(at(12_000), "park");
+	p.wrote(1e6);
+	const sample = { quietSince: 19_000 };
+	assert.equal(at(20_000, { typedAt: 19_500 }, sample), null);
+	assert.equal(at(20_000, {}, { ...sample, jobs: ["build"] }), null);
+	assert.equal(at(20_000, {}, sample), "park");
+});

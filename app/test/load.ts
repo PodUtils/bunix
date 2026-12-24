@@ -51,10 +51,10 @@ async function unread(x: Bench): Promise<string> {
 }
 
 /** The first visit to a site that has a fault for one piece. */
-async function broken(x: Bench): Promise<Tab> {
+async function broken(x: Bench, init = ""): Promise<Tab> {
 	const bad = await unread(x);
 	x.s.refuse = (path) => path === bad;
-	const t = await x.first();
+	const t = await x.first(init);
 	await t.waitRunning();
 	await t.must("echo mine >/home/user/m; sync");
 	await wait(async () => (([have, all]) => have! < all! && have! >= all! - 4)(await chunks(t)), "all other pieces", 120_000);
@@ -94,6 +94,32 @@ await main({
 		await wait(async () => await offline(t) === "ready", "the load comes back to the piece", 90_000);
 		await t.p.close();
 		await complete(x);
+	} },
+
+	/** Two running machines share the stored pieces. The survivor finishes the image after the writer leaves. */
+	shared: { async run(x) {
+		const init = "globalThis.bunixTest = { session: { auto: false } }", writer = await broken(x, init);
+		const first = await writer.p.evaluate("bunix.record.id"), { system } = readSite(x.s.dir);
+		const prefix = `/c/${system.image}/`, missing = x.s.asked.find(path => path.startsWith(prefix) && x.s.refuse(path));
+		x.ok(missing, "the writer still needs one piece");
+		x.s.forget();
+		const reader = await x.tab(init);
+		await reader.waitView("other");
+		await reader.p.evaluate("void bunix.first()");
+		await reader.waitRunning();
+		x.ok(await reader.p.evaluate("bunix.record.id") !== first, "the tabs run distinct machines");
+		await reader.must("echo survivor >/home/user/shared-check; sync");
+		x.eq(await offline(reader), "not-yet", "the survivor still needs the missing piece");
+		await writer.p.close();
+		x.s.refuse = () => false;
+		await reader.p.evaluate("bunix.retry()");
+		await wait(async () => await offline(reader) === "ready", "the surviving machine finishes the shared image", 120_000);
+		x.eq([...new Set(x.s.asked.filter(path => path.startsWith(prefix)))], [missing], "the survivor fetched only the missing piece");
+		x.s.down = true;
+		await x.b.ctx.setOffline(true);
+		await reader.p.reload();
+		await reader.waitRunning();
+		x.eq(await reader.must("cat /home/user/shared-check"), "survivor", "the surviving machine's disk after an offline restart");
 	} },
 
 	/** The user leaves before the piece comes. Then the site has a newer release, and the machine still gets the rest of its own. */

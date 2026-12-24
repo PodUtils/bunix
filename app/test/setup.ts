@@ -254,6 +254,15 @@ async function programs(x: Bench): Promise<void> {
 	await t.p.click("#setup button.main");
 	x.match(await t.must("TERM=xterm mc --version | head -1; cat /home/user/file"), /Midnight Commander[^]*mine/, "the program and the file");
 	x.note(`after a kill in the installation: ${JSON.stringify(await has())}`);
+	// A program of the user that needs one of them: nothing goes, and the page says why.
+	await t.must("cd /tmp && mkdir -p own/DEBIAN && printf 'Package: my-tool\\nVersion: 1\\nArchitecture: all\\nMaintainer: x <x@x>\\nDepends: mc\\nDescription: x\\n' >own/DEBIAN/control && dpkg-deb -b own own.deb >/dev/null && sudo dpkg -i own.deb >/dev/null && echo there");
+	await choose_("tools");
+	await until(t, "the question", "document.querySelector('.trouble:not([hidden]) button')", 120_000).catch((e: Error) => { if (!/a problem before/.test(e.message)) throw e; });
+	x.match(await t.p.evaluate("document.querySelector('.trouble:not([hidden])').innerText"), /You installed my-tool yourself, and it needs/);
+	await t.p.evaluate("document.querySelectorAll('.trouble:not([hidden]) button')[1].click()");
+	await done();
+	await t.p.click("#setup button.main");
+	x.eq(await t.must("command -v mc; sudo dpkg -r my-tool >/dev/null && echo gone"), "/usr/bin/mc\ngone", "both are still there");
 	await choose_("tools");
 	await done();
 	await t.p.click("#setup button.main");

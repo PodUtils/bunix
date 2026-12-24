@@ -38,6 +38,21 @@ export class Refusal extends CodedError {
 	}
 }
 
+/**
+ * The programs that the user has installed by hand and that apt would take
+ * along when these packages go. Newer images look for them by themselves
+ * (guest-packages, "needed"), but a machine keeps its image for ever. The
+ * others need nothing: pacman refuses, and apk keeps the package.
+ */
+const TAKES = `command -v apt-get >/dev/null || exit 0
+d=$(mktemp -d) && trap 'rm -rf "$d"' EXIT
+bare() { sed 's/:.*//' | LC_ALL=C sort -u; }
+printf '%s\\n' "$@" | grep -vxFf /usr/lib/podos/image-packages | bare >"$d/asked"
+[ -s "$d/asked" ] || exit 0
+apt-get -s --auto-remove remove $(cat "$d/asked") | awk '$1 == "Remv" { print $2 }' | bare >"$d/plan"
+apt-mark showmanual | bare >"$d/manual"
+LC_ALL=C comm -12 "$d/plan" "$d/manual" | LC_ALL=C comm -23 - "$d/asked"`;
+
 let count = 0;
 
 async function stream(m: Machine, order: Omit<RunOrder, "id">, line: (fd: 1 | 2, value: string) => void): Promise<RunEnd> {
@@ -92,6 +107,10 @@ export class SetupOps {
 	async run(op: SetupOp, args: string[], on: (part: number) => void = () => {}): Promise<SetupAnswer> {
 		const limit = this.#agent.limits[op];
 		if (limit === undefined) throw new CodedError("guest-refused", `the system has no operation ${op}`);
+		if (op === "remove") {
+			const { stdout } = await this.#machine().exec({ file: "/bin/sh", args: ["-c", TAKES, "sh", ...args], timeout: 120_000 }), needed = stdout.split("\n").filter(Boolean);
+			if (needed.length) throw new Refusal({ op, ok: false, ms: 0, faults: [{ step: "remove", code: "needed" }], needed });
+		}
 		let answer: SetupAnswer | null = null;
 		const end = await stream(this.#machine(), { file: this.#agent.path, args: ["--limit", String(limit), op, ...args], silence: limit * 1000 }, (fd, line) => {
 			const x = fd === 1 ? json(line) : null;

@@ -197,7 +197,7 @@ async function ask(peer: Peer, message: string, ms: number): Promise<unknown> {
 async function hasFiles(name: string, current: boolean): Promise<boolean> {
 	const c = await caches.open(name), keys = new Set((await c.keys()).map((r) => r.url));
 	if (current) return [...files.keys()].every((u) => keys.has(u));
-	if (!keys.has(stamp)) return false;
+	// Activation order helps choose a shell. Only its files are needed to open it.
 	const info = await (await c.match(site))?.json();
 	return info?.format === 1 && PREFIX + info.build === name && Array.isArray(info.shell) &&
 		info.shell.includes("./") && info.shell.includes("site.json") && info.shell.every((f: unknown) => typeof f === "string" && keys.has(url(f)));
@@ -280,7 +280,8 @@ async function dropOld(): Promise<void> {
 	const old = await earlier();
 	// A restored build becomes the newest one each time it takes control.
 	await mark(old);
-	const extra = [...old.slice(2).map(([k]) => k), ...BEFORE ? (await caches.keys()).filter((k) => k.startsWith(BEFORE)) : []];
+	const extra = old.slice(2).map(([name]) => name);
+	if (BEFORE) extra.push(...(await caches.keys()).filter((name) => name.startsWith(BEFORE) && /^[0-9a-f]{12}$/.test(name.slice(BEFORE.length))));
 	if (!extra.length) return;
 	const windows = (await sw.clients.matchAll({ type: "window", includeUncontrolled: true })).filter((w) => w.url.startsWith(root));
 	const key = url("open-pages"), last = old[0] && await caches.match(key, { cacheName: old[0][0] });
@@ -469,8 +470,8 @@ async function runtime(r: Request, u: string): Promise<Response> {
 	const hit = await kept(u);
 	// Content reads raw files to verify a whole part before storing it.
 	if (!hit) return scriptRequest(r) ? recoverScript(r, u) : isolated(await fetch(r));
-	// A verified desktop part can name a module without a .js suffix.
-	if (scriptRequest(r) && hit.headers.get("content-type") === "application/octet-stream" && await kept(new URL("desktop.json", u).href)) {
+	// Content verified these bytes before storage. The loader knows when it needs a module.
+	if (scriptRequest(r) && hit.headers.get("content-type") === "application/octet-stream") {
 		return isolated(hit, "text/javascript");
 	}
 	return hit;

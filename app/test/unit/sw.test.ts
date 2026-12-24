@@ -380,6 +380,7 @@ test("a late desktop import uses the kept module even when its name has no .js s
 	const w = await worker({ offline: () => true }), c = await w.caches.open("bunix-parts");
 	await c.put(new URL(`c/${RELEASE}/desktop.json`, ORIGIN).href, new Response('{"module":"desktop","memoryMiB":384}'));
 	for (const file of ["desktop.mjs", "desktop"]) {
+		if (file === "desktop") assert.equal(await c.delete(new Request(new URL(`c/${RELEASE}/desktop.json`, ORIGIN))), true);
 		const path = `c/${RELEASE}/${file}`;
 		await c.put(new URL(path, ORIGIN).href, new Response("export const screen = 1;", { headers: {
 			"content-type": "application/octet-stream", "cross-origin-embedder-policy": "require-corp",
@@ -432,6 +433,7 @@ test("the shell never serves an unchecked script after a cache miss", async () =
 test("activation leaves shell caches of other registrations on this origin alone", async () => {
 	const w = await worker();
 	const other = ["111111111111", "222222222222", OLD].map((id) => `bunix-site:${encodeURIComponent(ORIGIN + "archive/")}:${id}`);
+	other.push("bunix-shell-preview-assets");
 	for (const name of other) {
 		const c = await w.caches.open(name);
 		await c.put(new URL("archive/installed-at", ORIGIN).href, new Response("123"));
@@ -456,6 +458,8 @@ test("the page is kept only when its files are in the cache of its service worke
 	assert.equal(await kept(), true);
 	assert.equal(await shellKept(OLD, page), false);
 	const cache = await w.caches.open(await w.current());
+	assert.equal(await cache.delete(new Request(new URL("installed-at", page))), true);
+	assert.equal(await kept(), true, "the active worker can reopen its complete shell without the cleanup timestamp");
 	const script = new URL(WORKER, page).href;
 	const copy = await cache.match(script);
 	await cache.delete(new Request(script));

@@ -34,6 +34,35 @@ const options: import("../../serve.ts").Options = { first: (_req, res, file) => 
 } };
 
 await main({
+	reclose: { options, async run(x) {
+		let t = await x.first(init + "\nglobalThis.closeGate = new Int32Array(new SharedArrayBuffer(4)); bunixTest.extra = {reviewCloseGate:closeGate};");
+		await t.waitRunning();
+		await t.waitText(PROMPT);
+		await t.type("KEEP=old; echo init-$((9*9))");
+		await t.waitText(/\ninit-81\n/);
+		await t.p.evaluate("Atomics.store(closeGate, 0, 1); bunix.session.machine.saveNow(0)");
+		await t.waitFor("Atomics.load(closeGate,0) === 2", 15000);
+		const r = await t.p.evaluate(`(async () => {
+			const s = bunix.session, m = s.machine;
+			s.write("KEEP=sent" + String.fromCharCode(13));
+			m.goOn();
+			m.saveNow(0);
+			const state = await m.ask("review-close-state");
+			Atomics.store(closeGate, 0, 0);
+			return { state, saved: m.saveNow(3500) };
+		})()`) as { state: { inputBytes: number }; saved: boolean };
+		x.note(JSON.stringify(r));
+		x.ok(r.saved, "this recovery check requires a confirmed second close");
+		x.b.kill("browser");
+		await x.b.gone();
+		await x.b.close();
+		await x.browser();
+		t = await x.tab(init);
+		x.eq((await t.waitRunning()).how, "resumed", "confirmed second close");
+		await t.type("echo value-$KEEP");
+		const text = await t.waitText(/\nvalue-(old|sent)\n/);
+		x.eq(/\nvalue-(old|sent)\n/.exec(text)![1], "sent", "the confirmed save retained the queued console command");
+	} },
 	pressure: { options, async run(x) {
 		const t = await x.first(init + "\nbunixTest.extra = {reviewRequests:true};");
 		await t.waitRunning();

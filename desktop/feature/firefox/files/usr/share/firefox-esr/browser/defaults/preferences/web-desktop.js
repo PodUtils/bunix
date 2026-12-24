@@ -10,14 +10,9 @@ pref("general.smoothScroll", false);
 pref("ui.caretBlinkTime", 0);
 pref("layout.frame_rate", 30);
 
-// Processes: one for pages, and none that starts before it is needed.
-pref("fission.autostart", false);
-pref("dom.ipc.processCount", 1);
+// Processes: as Firefox has them, with one for each web site. Only none starts
+// before it is needed. A machine with less than 1 GB: usr/lib/podos/web-desktop.
 pref("dom.ipc.processPrelaunch.enabled", false);
-pref("extensions.webextensions.remote", false);
-pref("media.rdd-process.enabled", false);
-pref("media.utility-process.enabled", false);
-pref("network.process.enabled", false);
 pref("accessibility.force_disabled", 1);
 
 // Work in the background that a new profile does.

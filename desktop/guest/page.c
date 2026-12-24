@@ -45,6 +45,8 @@ void page_drop(void)
 	page = -1;
 	greeted = 0;
 	in.len = out.len = out.at = 0;
+	paste_reset();
+	pointer_reset();
 	files_reset();
 }
 

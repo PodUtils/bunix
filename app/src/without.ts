@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: 0BSD
 // A layer of a machine is not whole, and its bytes do not come: they are not
 // on the drive any more, and the site or the line does not give them. Linux
-// starts without the programs in it, never with a part of them. The files of
-// the user are there, and the next start tries to get the layer again. A new
-// machine waits: its disk belongs to all of its layers from the first start on.
+// starts without the programs in it only when the user wants that, and never
+// with a part of them. A new machine waits: its disk belongs to all of its
+// layers from the first start on.
+//
+// The root cannot stay on the disk in that state. A file that the image and
+// the missing layer both have (the list of the packages, /etc/passwd, caches)
+// would come to the disk from the image with its first change, and hide the
+// one of the layer for ever. So the guest itself puts the root in memory.
 
-import { faultOf } from "../../mem/src/codes.ts";
+import { CodedError, faultOf } from "../../mem/src/codes.ts";
 import type { Machine } from "../../mem/src/machine.ts";
 import { NEW_LOGIN } from "./new-login.ts";
 import type { Digest, Release, System } from "./release.ts";
@@ -26,10 +31,9 @@ export function leftOut(r: Release, p: System, missing: readonly Digest[]): { la
 }
 
 /**
- * With other layers than those of its disk, the guest puts a root in memory in
- * the place of the changes on the disk: nothing can spoil them. The homes of
- * the user come from the disk all the same, and what is written there stays.
- * The console gets a new login, because its shell began in the other home.
+ * The homes of the user come from the disk all the same, and what is written
+ * there stays: no layer has files in them. The console gets a new login,
+ * because its shell began in the other home.
  */
 const HOMES = `for u in /data/distros/*/upper; do :; done
 [ -d $u/home ] && ! mountpoint -q /home || exit 0
@@ -37,18 +41,28 @@ w=\${u%/upper}/work-home
 rm -rf $w && mkdir -p $w && mount -t overlay -o lowerdir=/run/kw-lower/kw/distro/home,upperdir=$u/home,workdir=$w homes /home || exit 1
 ${NEW_LOGIN}`;
 
-/** Open the machine, without what is not whole. `lost`: these features are not there in this start. */
-export async function openWithout(r: Release, p: System, open: (without: Digest[]) => Promise<Machine>, lost: (features: string[]) => void, log: (line: string) => void): Promise<Machine> {
-	const all: Digest[] = [];
-	for (;;) try {
-		const m = await open(all);
-		if (all.length) void m.ready.then(() => m.exec({ file: "/bin/sh", args: ["-c", HOMES], timeout: 60_000 })).then((r) => { if (r.exitCode) throw new Error(`homes: ${r.exitCode} ${r.stderr}`); }).catch((e: Error) => log(e.message));
-		return m;
+/** The machine, and the features that it goes without. */
+export interface Opened {
+	m: Machine;
+	without: string[];
+}
+
+/** Open the machine. When a layer is not whole, `decide` says for these features: true, start without them; false, try again. Not there: that is an error. */
+export async function openWithout(r: Release, p: System, open: (without: Digest[]) => Promise<Machine>, decide: ((features: string[]) => Promise<boolean>) | undefined, log: (line: string) => void): Promise<Opened> {
+	for (let left = { layers: [] as Digest[], features: [] as string[] }; ;) try {
+		const m = await open(left.layers);
+		if (!left.layers.length) return { m, without: [] };
+		// Nobody works before the homes are there.
+		await m.ready;
+		const { exitCode, stderr } = await m.exec({ file: "/bin/sh", args: ["-c", HOMES], timeout: 60_000 });
+		if (exitCode === 0) return { m, without: left.features };
+		m.close();
+		throw new CodedError("guest-refused", `the homes: ${exitCode} ${stderr}`);
 	} catch (e) {
-		const { code, detail } = faultOf(e), more = code === "layer-missing" ? leftOut(r, p, [...all, ...detail.split(" ")]) : null;
-		// Each round leaves out more, so this ends.
-		if (!more || more.layers.length <= all.length) throw e;
-		all.splice(0, all.length, ...more.layers);
-		lost(more.features);
+		const { code, detail } = faultOf(e), more = code === "layer-missing" ? leftOut(r, p, [...left.layers, ...detail.split(" ")]) : null;
+		// What was left out already cannot be missing once more.
+		if (!more || !decide || more.layers.length <= left.layers.length) throw e;
+		log(`without ${more.features.join(", ")}?`);
+		left = await decide(more.features) ? more : { layers: [], features: [] };
 	}
 }

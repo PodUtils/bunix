@@ -8,6 +8,7 @@ import { CodedError } from "../../../mem/src/codes.ts";
 import type { Machine } from "../../../mem/src/machine.ts";
 import { names, usual } from "../../src/machines.ts";
 import type { Digest, Release, System } from "../../src/release.ts";
+import { text } from "../../src/setup/words.ts";
 import { goneWith, openWithout } from "../../src/without.ts";
 
 const L = (n: number): Digest => String(n).repeat(64), f = (...needs: string[]) => ({ needs });
@@ -42,6 +43,11 @@ test("a start without a layer has none of them, and only when the user says so",
 	assert.deepEqual(did.splice(0), ["open ", "ask office of 4", "open ", "ask office of 4", "open 12345", "homes"], "all layers, or none");
 	assert.deepEqual((await go([L(5)], [true])).without, system.layered);
 	assert.deepEqual(did.splice(0), ["open ", "ask desktop,browser,office,code of 4", "open 12345", "homes"], "the last layer belongs to all programs");
+	// A saved copy from another site: nobody knows what its layers are, and the page must not take the start for a whole one.
+	const nameless = { ...system, layered: [] } as unknown as System, asked: string[][] = [];
+	const plain = await openWithout({ parts: {} } as unknown as Release, nameless, open([L(3)]), async (...x) => (asked.push(...x), true), () => {});
+	assert.deepEqual([plain.without, asked, did.splice(0)], [["layers"], [["layers"], ["layers"]], ["open ", "open 12345", "homes"]]);
+	assert.match(text.incomplete.now(plain.without), /^Started without the programs of this copy\. Only your home folder is saved/);
 	await assert.rejects(go([L(3)]), { code: "layer-missing" }, "nobody is there to ask");
 	assert.deepEqual(did.splice(0), ["open "]);
 	homes = 1;

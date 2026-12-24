@@ -8,6 +8,7 @@ import { text } from "./setup/words.ts";
 import type { Digest } from "./release.ts";
 import type { Session } from "./session.ts";
 import { ask, dialog, el } from "./ui.ts";
+import { ownersOf } from "./without.ts";
 import { size } from "./words.ts";
 
 export interface LayerNews {
@@ -17,7 +18,7 @@ export interface LayerNews {
 }
 /** What the page does before it asks. */
 export const fetching = ({ digest, done, all }: LayerNews, { release, system }: Pick<Session, "release" | "system">): string =>
-	text.incomplete.fetching(release.parts[digest]?.of ?? system.layered ?? [], size(done), size(all));
+	text.incomplete.fetching(ownersOf(release, system, digest), size(done), size(all));
 
 let drop: ((why: Error) => void) | null = null;
 

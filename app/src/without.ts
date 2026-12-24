@@ -39,6 +39,14 @@ w=\${u%/upper}/work-home
 rm -rf $w && mkdir -p $w && mount -t overlay -o lowerdir=/run/kw-lower/kw/distro/home,upperdir=$u/home,workdir=$w homes /home || exit 1
 ${NEW_LOGIN}`;
 
+/** In place of the features, when nobody knows them: a saved copy of a site that this one does not know. The page must say all the same what it leaves out. */
+export const UNNAMED = "layers";
+/** Whose files a layer has. */
+export const ownersOf = (r: Release, p: System, d: Digest): string[] => {
+	const { layered = [] } = p, of = r.parts[d]?.of ?? [];
+	return of.length ? of : layered.length ? layered : [UNNAMED];
+};
+
 /** What the user says: true is a start without `all`, because the files of `missing` do not come. */
 export type Decide = (missing: string[], all: string[]) => Promise<boolean>;
 
@@ -58,21 +66,21 @@ export interface Opened {
  * newer one. Only the plain image, or all layers, fit together in each system.
  */
 export async function openWithout(r: Release, p: System, open: (without: Digest[]) => Promise<Machine>, decide: Decide | undefined, log: (line: string) => void): Promise<Opened> {
-	const { layers = [], layered = [] } = p;
+	const { layers = [], layered } = p, all = layered?.length ? layered : [UNNAMED];
 	for (let left: Digest[] = []; ;) try {
 		const m = await open(left);
 		if (!left.length) return { m, without: [] };
 		// Nobody works before the homes are there.
 		await m.ready;
 		const { exitCode, stderr } = await m.exec({ file: "/bin/sh", args: ["-c", HOMES], timeout: 60_000 });
-		if (exitCode === 0) return { m, without: layered };
+		if (exitCode === 0) return { m, without: all };
 		m.close();
 		throw new CodedError("guest-refused", `the homes: ${exitCode} ${stderr}`);
 	} catch (e) {
 		const { code, detail } = faultOf(e);
 		if (code !== "layer-missing" || !decide || left.length || !layers.length) throw e;
-		const owners = new Set(detail.split(" ").flatMap((d) => r.parts[d]?.of?.length ? r.parts[d].of : layered)), missing = layered.filter((id) => owners.has(id));
-		log(`${missing.join(", ")}: not whole. Start without ${layered.join(", ")}?`);
-		left = await decide(missing, layered) ? layers : [];
+		const owners = new Set(detail.split(" ").flatMap((d) => ownersOf(r, p, d))), missing = all.filter((id) => owners.has(id));
+		log(`${missing.join(", ")}: not whole. Start without ${all.join(", ")}?`);
+		left = await decide(missing, all) ? layers : [];
 	}
 }

@@ -3,6 +3,7 @@
 // Linux word is explained where it stands. Another language is another table
 // with the same names. The numbers come from the caller, already in words.
 
+import { UNNAMED } from "../without.ts";
 import { CATALOG, entry } from "./choices.ts";
 import type { Page } from "./frame.ts";
 import type { State } from "./state.ts";
@@ -184,7 +185,7 @@ const EN = {
 	/** A program of an installed Linux whose files are not whole. */
 	incomplete: {
 		fetching: (ids: string[], done: string, all: string) => `Some files of ${titles(ids)} are missing in this browser. Getting them again: ${done} of ${all}.`,
-		title: (ids: string[]) => `${titles(ids)}: some files are missing, and the site doesn't send them`,
+		title: (ids: string[]) => `${upper(titles(ids))}: some files are missing, and the site doesn't send them`,
 		text: (all: string[]) => `Try again, or start without saving. Then you have your home folder, and changes in it are kept. Everything else is like in a new Linux with only the basic programs, so without ${titles(all)}. Programs and settings that you added are back when nothing is missing any more, and those that you add now are gone then. Programs that were still open are closed.`,
 		again: "Try again",
 		start: "Start without saving",
@@ -326,7 +327,7 @@ export const upper = (s: string): string => s.charAt(0).toUpperCase() + s.slice(
 export const list = (all: string[]): string => (all.length < 2 ? all.join("") : `${all.slice(0, -1).join(", ")} and ${all.at(-1)}`);
 
 export const systemWords = (id: string, title: string): CardWords & { project: string } => Object.hasOwn(text.systems, id) ? text.systems[id]! : { title, line: "", project: title };
-const titles = (ids: string[]): string => list(ids.map((id) => featureWords(id).title));
+const titles = (ids: string[]): string => list(ids.map((id) => id === UNNAMED ? "the programs of this copy" : featureWords(id).title));
 /** `id` can be several ones: "desktop+browser". */
 export const featureWords = (id: string): CardWords & { short: string } => {
 	if (id.includes("+")) return { title: list(id.split("+").map((x) => featureWords(x).title)), short: id, line: "" };

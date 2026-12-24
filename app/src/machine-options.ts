@@ -51,9 +51,12 @@ function machineOptions({ o, record: r, release, memoryMiB, fresh, net, module, 
 	};
 }
 
-/** Open the machine of these facts. When a layer is not whole, the user decides (SessionOptions.without). */
+/**
+ * Open the machine of these facts. When a layer is not whole, the user decides (SessionOptions.without).
+ * Not with a Linux that the user brought: its layers are the system itself, and nothing starts without them.
+ */
 export const openMachine = (f: Omit<MachineFacts, "without">, onCreate: (m: Machine) => void, log: (line: string) => void): Promise<Opened> =>
-	openWithout(f.release, f.release.systems[f.record.system]!, (without) => f.o.open({ ...machineOptions({ ...f, without }), onCreate }), f.o.without, log);
+	openWithout(f.release, f.release.systems[f.record.system]!, (without) => f.o.open({ ...machineOptions({ ...f, without }), onCreate }), f.record.own ? undefined : f.o.without, log);
 
 /** The translated code of a system that fits its kernel. What does not come is left out. */
 export async function loadPacks(content: Content, release: Release, p: System, log: (line: string) => void): Promise<WebAssembly.Module[]> {

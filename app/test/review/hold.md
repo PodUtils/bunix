@@ -32,6 +32,22 @@ The close lock also permits new program calls. In `hold-command.ts after`, the f
 
 A disk hold can keep an older checkpoint usable during a silent kill. A successful close that promises the current running machine must also account for RAM, guest output and other devices. For an observed workload, hold the guest at a current save before confirming the close.
 
+## Worker renewals in e17e25f
+
+Chromium 161 passed the full `e2e.ts leave` case on the set5 build in 443 seconds. All 24 closes resumed, including closes during changes of worker. The browser asked 19 times. After choosing to stay, the shell answered in 1,672 ms.
+
+`mem/test/review/hold-start.mjs` sends `use` with a real pending write. The message after the boot reply released the disk. The message during `Vm.start` was lost and the disk was still holding the write after boot.
+
+`app/test/review/renew-input.ts` checked nine real renewals with a read-only view of the disk hold. All four console keys reached the shell and released the hold. Keys arrived during suspension, at the starting event, after posting boot and at the running event. A standalone use at the running event also released it. Three other schedules left it on:
+
+| User action | Messages sent to the new worker | Result |
+| --- | --- | --- |
+| Use during the starting event | `boot` | The page had no worker and then reset its use flag. |
+| Use just after posting boot | `boot`, `use` | The worker received use during restore and forgot it. |
+| The same early use, then another use at running | `boot`, `use` | The page suppressed the second signal. |
+
+Reset use for the new worker before announcing startup. Remember use until that worker can consume it, then forward it once. A buffered console write already releases the hold independently.
+
 ## Release and workload results
 
 `mem/test/review/hold-use.mjs` passed five worker cases. Sync and freeze released the write before entering the kernel, as did ordinary exec. A failed freeze reported `disk-full`. The worker remained live and a subsequent write and flush succeeded. The simulated guest helper issued a real held disk flush. Resume finished after 4,998 ms and stop after 5,002 ms. Both entered the kernel with the hold active and the worker timer released them. Exempting stop by executable path adds a full hold interval to this schedule.

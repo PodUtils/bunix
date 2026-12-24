@@ -7,7 +7,7 @@
 
 #include "x11.h"
 
-#define VERSION "1"
+#define VERSION "3"
 /* The longest frame, without its length field. */
 #define MAX_FRAME (16 << 20)
 /* A frame after its length: type, number of the request, data. */
@@ -52,6 +52,18 @@ int client(int argc, char **argv);
 /* Tell a new page the volume. */
 void volume_send(void);
 
+/* hid.c: the devices for touch and pen, in a service of the system. */
+int hid_serve(void);
+/* fingers.c: the way to them. */
+int fingers_can(void);
+int fingers_fd(void);
+void fingers_read(void);
+void fingers_order(const uint8_t *d, size_t n);
+void fingers_tell(void);
+
+/* Whether a program must have taken the input too: the one that got the click, or the active one. */
+enum client { NO_CLIENT, AFTER_CLICK, AFTER_PASTE };
+
 /* clip.c: the clipboard of X. */
 void clip_start(struct x11 *x);
 void clip_own(uint32_t id, const uint8_t *d, size_t n);
@@ -59,7 +71,17 @@ void clip_own(uint32_t id, const uint8_t *d, size_t n);
 int clip_holds(void);
 /* Ask the window manager for a sign; the answer goes to the page. 0: there is
  * none that can. */
-int wm_ask(uint32_t id);
+int wm_ask(uint32_t id, enum client client);
+void pointer_start(struct x11 *x);
+void pointer_reset(void);
+int pointer_wait(uint32_t id, uint8_t button, uint8_t down);
+int pointer_event(const uint8_t e[32], uint32_t *id);
+void paste_start(struct x11 *x);
+void paste_reset(void);
+void paste_wait(uint32_t id, int click);
+void paste_escape(const uint8_t *d, size_t n);
+void paste_replied(uint32_t window);
+int paste_event(const uint8_t e[32], uint32_t streaming);
 /* Returns whether the event was for this file. */
 int clip_event(const uint8_t e[32]);
 

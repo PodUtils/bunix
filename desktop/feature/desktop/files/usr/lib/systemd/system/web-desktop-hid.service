@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: 0BSD
+# It makes two fixed devices for the agent of the desktop. The user cannot open
+# /dev/uhid, which makes a device of any kind.
+[Unit]
+Description=Touch screen and pen of the page
+
+[Service]
+ExecStart=/usr/lib/podos/web-desktop-agent hid
+NoNewPrivileges=yes
+CapabilityBoundingSet=

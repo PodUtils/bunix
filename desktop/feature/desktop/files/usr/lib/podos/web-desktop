@@ -21,6 +21,21 @@ start)
 	# The manager of the user must stay when the last login ends.
 	loginctl enable-linger "$user"
 	systemctl start "user@$uid.service"
+	systemctl start web-desktop-hid.socket
+	# X names the pointer of the page by its device (10-page.conf).
+	for f in /sys/class/input/event*/device/name; do
+		read -r name <"$f"
+		[ "$name" = "kwinput tablet" ] || continue
+		e=${f#/sys/class/input/} conf=/etc/X11/web-desktop.conf.d/10-page.conf
+		grep -q "/dev/input/${e%%/*}\"" $conf || sed -i "s#/dev/input/event[0-9]*#/dev/input/${e%%/*}#" $conf
+	done
+	# Less than 1 GB for Linux: Firefox without a process for each web site. The
+	# agent tells the page, and its settings say so.
+	if [ "$(awk '/^MemTotal:/ { print $2 }' /proc/meminfo)" -lt 900000 ]; then
+		as_user systemctl --user set-environment MOZ_FORCE_DISABLE_FISSION=1
+	else
+		as_user systemctl --user unset-environment MOZ_FORCE_DISABLE_FISSION
+	fi
 	as_user systemctl --user reset-failed 'web-desktop*' 2>/dev/null || true
 	as_user systemctl --user start web-desktop.target
 	;;

@@ -7,8 +7,9 @@
 // (an erofs image with its .id beside it), FILES (see overlay()).
 
 import { execFileSync } from "node:child_process";
-import { readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { basename, dirname } from "node:path";
+import { Chrome } from "../../app/test/chrome.ts";
 import { Browser, type Page } from "../../mem/test/browser.ts";
 import { serve, type TestServer } from "../../mem/test/serve.ts";
 import { WinBrowser } from "./browser-win.ts";
@@ -53,7 +54,7 @@ export interface DeskOptions {
 export class Desk {
 	readonly o: DeskOptions;
 	server!: TestServer;
-	browser!: Browser | WinBrowser;
+	browser!: Browser | WinBrowser | Chrome;
 	page!: LabPage;
 
 	constructor(o: DeskOptions) {
@@ -77,11 +78,21 @@ export class Desk {
 
 	async start(): Promise<void> {
 		const { name, image = process.env.IMAGE!, keep, limitMiB, args = [] } = this.o;
-		if (!keep) rmSync(`${process.env.WORK}/${name}`, { recursive: true, force: true });
+		const profile = `${process.env.WORK}/${name}`;
+		if (!keep) rmSync(profile, { recursive: true, force: true });
+		if (!this.server) {
+			// Register the profile once so a later test can remove it after an interruption.
+			const registry = new URL("../../mem/test/leftovers.ts", import.meta.url);
+			if (existsSync(registry)) await (await import(registry.href)).own(profile);
+		}
 		this.server ??= await serve(0, { "/": `${process.env.OUT}/lab`, "/img/": dirname(image) });
 		// Clipboard reads and writes as on a page that the user looks at.
 		const all = ["--autoplay-policy=no-user-gesture-required", ...args];
-		this.browser = process.platform === "win32" ? await WinBrowser.launch(name, { args: all }) : await Browser.launch(name, { limitMiB, args: all });
+		if (process.platform === "win32") this.browser = await WinBrowser.launch(name, { args: all });
+		else if (process.env.DESK_NO_SCOPE === "1") {
+			if (limitMiB) throw new Error("a browser memory limit needs a systemd scope");
+			this.browser = await Chrome.launch(`${process.env.WORK}/${name}`, { args: all });
+		} else this.browser = await Browser.launch(name, { limitMiB, args: all });
 		this.page = this.browser.ctx.pages()[0]! as LabPage;
 		this.page.on("pageerror", (e: never) => console.log("page error:", (e as Error).message));
 		if (this.o.size) await this.page.setViewportSize(this.o.size);
@@ -115,6 +126,7 @@ export class Desk {
 	/** Memory of the browser in MiB: `tab` is the process of the page, `all` is every process of this browser. Private and shared memory, no files. */
 	memory(): { tab: number; all: number } {
 		if (this.browser instanceof WinBrowser) return this.browser.memory();
+		if (this.browser instanceof Chrome) throw new Error("desktop memory measurements on Linux need a systemd scope");
 		let tab = 0, all = 0;
 		for (const p of this.browser.pids()) {
 			try {
@@ -197,7 +209,10 @@ export class Desk {
 	}
 
 	async close(): Promise<void> {
-		await this.browser.close();
-		await this.server.close();
+		try {
+			await this.browser?.close();
+		} finally {
+			await this.server?.close();
+		}
 	}
 }

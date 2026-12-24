@@ -21,9 +21,20 @@
 
 static struct { int fd, dir; uint32_t id; char part[64], name[256]; } in = { .fd = -1, .dir = -1 };
 
+static void remove_part(void)
+{
+	struct stat opened, named;
+	if (in.part[0] && in.fd >= 0 && !fstat(in.fd, &opened) &&
+	    !fstatat(in.dir, in.part, &named, AT_SYMLINK_NOFOLLOW) &&
+	    opened.st_dev == named.st_dev && opened.st_ino == named.st_ino)
+		unlinkat(in.dir, in.part, 0);
+	in.part[0] = 0;
+}
+
 static void in_end(void)
 {
-	if (in.fd >= 0) close(in.fd), unlinkat(in.dir, in.part, 0);
+	remove_part();
+	if (in.fd >= 0) close(in.fd);
 	if (in.dir >= 0) close(in.dir);
 	in.fd = in.dir = -1;
 }
@@ -58,7 +69,10 @@ void file_begin(uint32_t id, const uint8_t *d, size_t n)
 	mkdir(downloads(), 0755);
 	in.dir = open(downloads(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
 	if (in.dir < 0) return fail(id, strerror(errno));
-	/* A name of our own, and never a file or a link that is there already. */
+	/* An unfinished file needs no directory entry. Some filesystems require one. */
+	in.fd = openat(in.dir, ".", O_WRONLY | O_TMPFILE | O_CLOEXEC, 0644);
+	if (in.fd >= 0) return;
+	if (errno != EOPNOTSUPP && errno != EINVAL && errno != EISDIR) return fail(id, strerror(errno));
 	for (int i = 0; i < 100 && in.fd < 0; i++) {
 		snprintf(in.part, sizeof in.part, ".web-%d-%u.part", getpid(), ++count);
 		in.fd = openat(in.dir, in.part, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
@@ -81,23 +95,27 @@ void file_data(uint32_t id, const uint8_t *d, size_t n)
 
 void file_end(uint32_t id)
 {
-	char name[300], path[900];
+	char name[300], path[900], source[64];
 	int made = 0;
 	if (in.fd < 0 || id != in.id) return;
 	/* A late error of the disk shows here. */
-	int fd = in.fd, bad = fsync(fd) ? errno : 0;
-	if (close(fd) && !bad) bad = errno;
-	in.fd = -1;
+	int bad = fsync(in.fd) ? errno : 0;
+	/* Publish the inode we wrote, also when the staging directory entry has changed. */
+	snprintf(source, sizeof source, "/proc/self/fd/%d", in.fd);
 	const char *dot = strrchr(in.name, '.');
 	int stem = dot && dot != in.name ? (int)(dot - in.name) : (int)strlen(in.name);
 	for (int i = 1; !bad && i < 1000 && !made; i++) {
 		if (i == 1) snprintf(name, sizeof name, "%s", in.name);
 		else snprintf(name, sizeof name, "%.*s (%d)%s", stem, in.name, i, in.name + stem);
-		made = !linkat(in.dir, in.part, in.dir, name, 0);
+		made = !linkat(AT_FDCWD, source, in.dir, name, AT_SYMLINK_FOLLOW);
 		if (!made && errno != EEXIST) bad = errno;
 	}
-	unlinkat(in.dir, in.part, 0);
 	if (!made) return fail(id, bad ? strerror(bad) : "too many files of this name");
+	remove_part();
+	if (close(in.fd)) bad = errno;
+	in.fd = -1;
+	if (fsync(in.dir) && !bad) bad = errno;
+	if (bad) return fail(id, strerror(bad));
 	in_end();
 	snprintf(path, sizeof path, "%s/%s", downloads(), name);
 	frame('p', id, path, strlen(path));

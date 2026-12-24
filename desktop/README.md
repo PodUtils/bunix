@@ -23,17 +23,71 @@ PODOS=... FEATURES=DIR/features desktop/feature/merged.sh BASE.erofs OUT.erofs d
 
 ## Tests
 
-`scripts/test.sh unit` runs `test/unit/`. The others need a browser and an image
-with the features (`test/desk.ts` names the environment):
+Run `node --test --test-force-exit desktop/test/*.test.ts` from the repository
+root after `app/build.sh sdk`. The browser tests need a kernel and an image
+with the desktop installed. `test/desk.ts` lists the lab settings.
 
 | Test | What it proves |
 | --- | --- |
-| `product.ts` | The real image, used as a person uses it: 17 checks |
-| `restore.ts 20` | The desktop comes back in a new browser, 20 times, at other sizes |
+| `product.ts` | The menu, clipboard, files, sound, display size and recovery on the real image |
+| `input.ts` | Keys, clicks, a finger, a pen and the wheel come to the right program in their order, also when Linux is busy or a program hangs |
+| `restore.ts 20` | Open the same editor in a new browser 20 times. Check its text, picture, size, clipboard and sound after each return |
+| `restore.ts 20 kill` | Kill the browser process after each completed save and repeat the same checks |
 | `start.ts 5` | What each start costs: time, instructions of the guest, memory |
+| `sites.ts` | Firefox has a process for each web site, and what that costs. Below 1 GB it has not, and the page knows |
 | `firefox.ts 5` | Firefox with pages of the internet |
 | `record.ts` | Counts the code that runs, for a pack (`aot/`) |
-| `../app/test/desktop.ts` | The desktop in the page of the product |
+| `../app/test/desktop.ts` | Start, reload, reopen, kill after a save, type during ten worker replacements, touch it with a finger and a pen, wake with a key and recover from an X crash |
+
+For the product test, build the site with `DESKTOP` set to the built `part`
+directory. Use a desktop image with its matching `.json` description. Set
+`MEMORY_MIB` to at least the value in `desktop/desktop.json`. Point `OUT`
+at the site, `CHROME` at Chromium or Edge, `NODE_PATH_DIR` at `node_modules`,
+and `TEST_WORK` at a directory on disk. Run `node app/test/desktop.ts`.
+Each case uses a fresh profile. The paste cases select a word, paste while
+the old worker is gone, then type and save while the editor is stopped.
+After the editor continues, the first saved file must contain the full text
+in order. The long case uses an incremental X clipboard transfer. The drop
+case checks both the file on disk and the name shown to the user.
+The process-kill case covers work included in the completed save.
+
+Build the guest agent and page from the same revision: both speak the same
+agent protocol, and refuse another one. An acknowledgement of a paste is
+another one than that of ordinary input. For the main three
+mouse buttons, the agent observes the press and release in XInput 2 when the X
+server offers raw events. It then asks the X client that got the click, or
+the active one after a touch or a paste, for `_NET_WM_PING`, if the client
+advertises that protocol, and waits for the last property of an incremental
+paste. Clients without it have the X server and window-manager acknowledgement
+only. There is no limit of time for the answer: a letter that goes out too
+early lands in the wrong place. A program that hangs holds back nothing else:
+a button pressed on another window, or a key with Alt or Super, goes on
+without it, after 3 seconds if a letter still waits for it (`#wayOut()` in
+`src/line.ts`, `paste_escape()` in `guest/paste.c`).
+
+The agent owns the selection of the middle button when no program has it. The
+editor asks for that text in the middle of each click, and takes keys while it
+waits (`empty-selection` in `input.ts`).
+
+Programs use XInput 2. X names the pointer `web pointer`: GTK takes a pointer
+with absolute places for a touch screen if its name does not say what it is,
+and then a click waits, and a letter after it goes to the old place
+(`pointer-is-a-mouse` and `click-then-type` in `input.ts`).
+
+A finger and a pen are HID devices. The user cannot open `/dev/uhid`: the
+service `web-desktop-hid` makes these two for the agent, and no others
+(`guest/hid.c`), each one when the user first has it. Until X reads it, the
+browser makes clicks of the first touch. More than one finger needs a kernel
+with `CONFIG_HID_MULTITOUCH`. The wheel goes in steps of 1/120 click; a kernel
+without the podos patch for `kwinput` gets whole clicks, and none to the side.
+
+GLX and DRI are on. Without a GPU of the page Mesa draws in software. The start
+of the desktop pays about 100 million instructions of the guest for them.
+
+For functional tests on Linux without a systemd user manager, set
+`DESK_NO_SCOPE=1` and set `NODE_PATH_DIR` to the directory that contains
+`playwright-core`. The browser still uses a profile on disk and supports
+a forced stop. Memory measurements and memory limits need a systemd scope.
 
 ## Rules
 

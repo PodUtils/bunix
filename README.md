@@ -82,6 +82,8 @@ of 7 runs, the kernel of upstream without our translator):
 * No graphics acceleration is tested.
 * On a slow PC, a tab that you close during the first save can lose the
   programs that were open. Your files are safe.
+* If the browser or the PC ends hard within a few seconds of Linux doing
+  something, open programs can be lost. Your files are safe.
 
 Known limits of the new desktop:
 

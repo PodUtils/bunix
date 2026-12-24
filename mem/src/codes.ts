@@ -52,6 +52,7 @@ const NAMES: Record<string, Code> = {
 const WORDS: [RegExp, Code][] = [
 	[/:[Tt] did not park/, "task-stopped"], [/did not park/, "task-busy"], [/in flight|errno -?\d+/, "device-busy"],
 	[/could not allocate|out of memory|allocation failed|cannot allocate|memory\.grow/i, "no-memory"],
+	[/the snapshot has \d+ CPUs?, this machine has \d+/i, "snapshot-other-cpus"],
 	// SnapFile (snapfile.ts).
 	[/^snapshot: (frame|a page|the meta|the file)/, "snapshot-damaged"],
 	[/written after the snapshot|was not in the snapshot/, "snapshot-old"],
@@ -65,6 +66,10 @@ export function faultOf(e: unknown): Fault {
 	const o = e as { code?: unknown; detail?: string; name?: string; message?: string } | null, detail = o?.message ?? String(e);
 	// An error that went through a message as plain data.
 	if (typeof o?.code === "string" && (CODES as readonly string[]).includes(o.code)) return { code: o.code as Code, detail: o.detail ?? detail };
+	// A failed SDK commit keeps the storage error as its cause.
+	if (e instanceof Error && e.name === "SnapshotCommitError" && e.cause instanceof Error && e.cause.name === "QuotaExceededError") {
+		return { code: "disk-full", detail };
+	}
 	const code = NAMES[o?.name ?? ""] ?? WORDS.find(([re]) => re.test(detail))?.[1] ?? "unknown";
 	return { code, detail };
 }

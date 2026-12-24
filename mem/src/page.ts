@@ -74,7 +74,10 @@ w.start = async (o = {}) => {
 	size ||= Number((await fetch(image, { method: "HEAD" })).headers.get("content-length"));
 	localStorage.setItem(image, String(size));
 	const m = w.machine = await Machine.open({ ...options(), ...o });
-	if (q.has("background")) void m.ready.then(() => m.fetchRest());
+	if (q.has("background")) {
+		// Filling the image cache does not require the guest helper.
+		void m.ready.catch(() => {}).then(() => m.fetchRest()).catch((e) => (w.failed = String(e)));
+	}
 	return m;
 };
 if (!q.has("manual")) w.start().then((m) => { if (q.has("plan")) void follow(m); }).catch((e) => (w.failed = String(e)));

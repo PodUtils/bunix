@@ -36,6 +36,8 @@ export const WORK = need("WORK");
 const WINDOWS = process.platform === "win32";
 
 export interface Mem {
+	/** Sum of RssAnon of all processes in the Linux browser scope, in MiB. */
+	rssAnon: number;
 	/** PSS of all processes of the browser, in MiB. */
 	pss: number;
 	/** The largest process (the renderer with the kernel's worker). */
@@ -105,9 +107,10 @@ export class Browser {
 	}
 
 	mem(): Mem {
-		let pss = 0, top = 0;
+		let pss = 0, top = 0, rssAnon = 0;
 		for (const p of this.pids()) {
 			try {
+				rssAnon += field(readFileSync(`/proc/${p}/status`, "utf8"), "RssAnon");
 				const v = field(readFileSync(`/proc/${p}/smaps_rollup`, "utf8"), "Pss");
 				pss += v;
 				top = Math.max(top, v);
@@ -115,7 +118,7 @@ export class Browser {
 		}
 		const st = readFileSync(`${this.cgroup}/memory.stat`, "utf8");
 		return {
-			pss: pss / 1024, top: top / 1024,
+			pss: pss / 1024, top: top / 1024, rssAnon: rssAnon / 1024,
 			peak: Number(readFileSync(`${this.cgroup}/memory.peak`, "utf8")) / 1048576,
 			anon: (field(st, "anon") + field(st, "shmem")) / 1048576,
 		};

@@ -128,7 +128,7 @@ test("worker death during release recovery leaves the page off", async (t) => {
   assert.equal(machine.state, "off");
 });
 
-function serveFake(t, vm) {
+function serveFake(t, vm, start = async () => vm) {
   const previousPost = globalThis.postMessage;
   const previousHandler = globalThis.onmessage;
   const boot = Promise.withResolvers();
@@ -141,7 +141,7 @@ function serveFake(t, vm) {
     if (previousHandler === undefined) delete globalThis.onmessage;
     else globalThis.onmessage = previousHandler;
   });
-  t.mock.method(Vm, "start", async () => vm);
+  t.mock.method(Vm, "start", start);
   serveVm();
   const send = (data) => globalThis.onmessage({ data });
   send({ t: "boot", protocol: PROTOCOL, cfg: {}, port: null });
@@ -219,3 +219,26 @@ test("an answer that comes too late does not count for the next pause", async ()
     port2.close();
   }
 });
+
+for (const outcome of ["saved", "cancelled", "failed"]) {
+  test(`close during worker start: ${outcome}`, async t => {
+    const start = Promise.withResolvers();
+    const vm = {
+      frozen: false, kernel: { exited: new Promise(() => {}) },
+      async startAgent() {}, async freeze() { this.frozen = true; },
+      async prove() { assert.equal(this.frozen, true); },
+    };
+    const { send, boot } = serveFake(t, vm, () => start.promise);
+    const done = new Int32Array(new SharedArrayBuffer(4));
+    send({ t: "save-now", done, page: { text: "", seen: 0 } });
+    if (outcome === "cancelled") send({ t: "go-on" });
+    await nextTurn();
+    assert.equal(Atomics.load(done, 0), 0);
+    if (outcome === "failed") start.reject(new Error("boot failed"));
+    else start.resolve(vm);
+    assert.equal((await boot).ok, outcome !== "failed");
+    await nextTurn();
+    assert.equal(Atomics.load(done, 0), outcome === "saved" ? 1 : 2);
+    assert.equal(vm.frozen, outcome === "saved");
+  });
+}

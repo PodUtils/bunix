@@ -311,6 +311,8 @@ export class Agent {
 		this.can = new Set(can.filter((c) => c !== "holds"));
 		this.known = true;
 		this.#send("H", 0, String(AGENT_VERSION));
+		// An agent that started again has no devices yet. One that went on tells which X reads.
+		this.#devices = 0;
 		if (this.#wantedDevices) this.#send("I", 0, Uint8Array.of(100, this.#wantedDevices));
 		this.#canSync = this.can.has("sync");
 		if (this.#canSync) for (const [id, s] of this.#syncs) this.#send("Y", id, s.payload);

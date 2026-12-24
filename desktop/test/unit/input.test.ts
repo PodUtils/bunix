@@ -68,8 +68,10 @@ test("a pen has each point of its line, and leaves when the page lets go", () =>
 	assert.equal(t.event(event("pointermove", 1, 5, pen), true), false);
 	t.event(event("pointerdown", 1, 10, pen), true);
 	t.event(event("pointermove", 1, 30, { ...pen, getCoalescedEvents: () => [event("pointermove", 1, 20, pen), event("pointermove", 1, 30, pen)] }), true);
+	t.event(event("pointerup", 1, 30, { ...pen, buttons: 0, pressure: 0 }), true);
+	t.event(event("lostpointercapture", 1, 30, { ...pen, buttons: 0, pressure: 0 }), false);
 	t.letGo();
-	assert.deepEqual(sent.map((m) => (m.t === "pen" ? [m.x, m.near, m.tip, m.pressure] : m.t)), [[0.1, true, true, 0.5], [0.2, true, true, 0.5], [0.3, true, true, 0.5], [0.3, false, false, 0]]);
+	assert.deepEqual(sent.map((m) => (m.t === "pen" ? [m.x, m.near, m.tip, m.pressure] : m.t)), [[0.1, true, true, 0.5], [0.2, true, true, 0.5], [0.3, true, true, 0.5], [0.3, true, false, 0], [0.3, false, false, 0]]);
 	assert.deepEqual([...hidFrame({ t: "pen", near: true, tip: true, button: false, eraser: true, x: 1, y: 0, pressure: 1, tiltX: -3, tiltY: 3 })], [112, 1 | 8 | 16, 0xff, 0x7f, 0, 0, 0xff, 0x0f, 0xfd, 3]);
 	assert.deepEqual([...hidFrame({ t: "touch", points: [] })], [116]);
 });

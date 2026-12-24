@@ -56,6 +56,8 @@ export class Touch {
 	}
 
 	#penAt(e: PointerEvent, there: boolean): boolean {
+		// It comes after each line. The pen is still over the screen.
+		if (e.type === "lostpointercapture" && this.#pen && !this.#pen.tip) return true;
 		// It can become a pen where it is over the screen or comes down, and not in the middle of a line that the mouse draws.
 		if (!this.#agent.takes("pen") || (!this.#pen && (!there || (e.buttons && e.type !== "pointerdown")))) return false;
 		// The browser puts the points of one picture together: a line needs each of them.

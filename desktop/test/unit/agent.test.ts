@@ -305,3 +305,22 @@ test("many small parts of a file do not become many objects", async () => {
 		globalThis.Blob = Real;
 	}
 });
+
+test("a device is asked for once, used when X reads it, and made again by an agent that started again", () => {
+	const g = greeted("sync hid"), hello = frame("h", 0, `${AGENT_VERSION} sync hid`), wanted = () => g.of("I").map((f) => [...f.text].map((c) => c.charCodeAt(0)));
+	assert.equal(g.agent.takes("touch"), false);
+	assert.equal(g.agent.takes("touch"), false);
+	assert.deepEqual(wanted(), [[100, 1]]);
+	g.say(frame("i", 0, Uint8Array.of(1)));
+	assert.equal(g.agent.takes("touch"), true);
+	assert.equal(g.agent.takes("pen"), false);
+	// A return of the machine: the agent went on, and tells it again.
+	g.agent.reset();
+	g.say(hello, frame("i", 0, Uint8Array.of(1)));
+	assert.equal(g.agent.takes("touch"), true);
+	// A new agent has none.
+	g.agent.reset();
+	g.say(hello);
+	assert.equal(g.agent.takes("touch"), false);
+	assert.deepEqual(wanted().at(-1), [100, 3]);
+});

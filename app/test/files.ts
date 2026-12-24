@@ -181,7 +181,7 @@ await main({
 			await t.p.click("#save-small");
 			await t.p.fill("#d-save input[type=text]", "work");
 			await t.p.click("#save-ok");
-			await wait(async () => (await said(t)).startsWith(expected + " — Saved."), `verified ${expected}`);
+			await wait(async () => (await said(t)).startsWith(`${expected} — ${words.saved}`), `verified ${expected}`);
 		};
 		await t.must("echo first >/home/user/m; sync");
 		await backup("work.bunix");

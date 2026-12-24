@@ -60,7 +60,7 @@ export class FakeMachine extends EventTarget {
 	resume = () => this.#do("resume", "running");
 	suspend = () => this.#do("suspend", "suspended");
 	refresh = async () => this.stats;
-	sync = async () => {};
+	sync = async () => true;
 	ask = async (op: string) => {
 		this.did.push(op);
 		if (this.fail[op]) throw new CodedError(this.fail[op]!, op);

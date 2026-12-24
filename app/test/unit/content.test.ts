@@ -61,9 +61,11 @@ test("a full cache still delivers the verified runtime file after its stored cop
 	const path = `c/${runtime.digest}/codec.wasm`, key = new URL(path, PAGE).href;
 	await cache.put(key, new Response(new Uint8Array(0)));
 	cache.put = async () => { throw new DOMException("full", "QuotaExceededError"); };
-	await assert.rejects(c.keep(runtime), { name: "QuotaExceededError" });
+	assert.equal(await c.has(runtime), true);
+	assert.equal(await c.sound(runtime), false);
+	await assert.rejects(c.keep(runtime, true), { name: "QuotaExceededError" });
 	assert.deepEqual(new Uint8Array(await c.bytes(runtime, "codec.wasm")), r.files.get(path));
-	assert.equal(await c.has(runtime), false);
+	assert.equal(await c.sound(runtime), false);
 });
 
 test("a mirror without the file, or with a page of text, is passed over", async () => {
@@ -126,6 +128,30 @@ test("a kept kernel starts while the site stays silent", async () => {
 		silent.reject(new TypeError("connection closed"));
 		await module.catch(() => {});
 	}
+});
+
+test("a slow PC gets the kernel from the HTTP cache, which has the compiled code, and does not compile it again", async (t) => {
+	const bytes = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]), p = { role: "kernel" as const, need: "prompt" as const, bytes: 8, files: ["k.wasm"], digest: await digestOf(bytes) }, caches = new MemCaches();
+	const type = { headers: { "content-type": "application/wasm" } }, slow = () => new Response(new ReadableStream({ async pull(x) {
+		await new Promise((go) => setTimeout(go, 400));
+		x.enqueue(bytes);
+		x.close();
+	} }), type);
+	await new Content({ page: PAGE, pauses: [], caches, root: asRoot(new MemDir()), fetch: async () => new Response(bytes, type) }).keep(p);
+	const compiles = t.mock.method(WebAssembly, "compileStreaming"), asked: unknown[] = [];
+	const c = new Content({ page: PAGE, pauses: [], caches, root: asRoot(new MemDir()), fetch: async (_, i) => { asked.push(i?.cache); return slow(); } });
+	assert.ok(await c.wasm(p) instanceof WebAssembly.Module);
+	assert.deepEqual([asked, compiles.mock.callCount()], [["only-if-cached"], 1], "only the copy of the HTTP cache");
+});
+
+test("the start reads no kept file only to compare it", async (t) => {
+	const r = await release(), p = part(r.release, r.release.systems.test!.runtime), caches = new MemCaches(), c = new Content({ page: PAGE, pauses: [], caches, root: asRoot(new MemDir()), fetch: site(r.files) });
+	await c.keep(p);
+	const read = t.mock.method(Response.prototype, "arrayBuffer"), body = t.mock.getter(Response.prototype, "body");
+	await c.keep(p);
+	assert.deepEqual([read.mock.callCount(), body.mock.callCount()], [0, 0]);
+	await c.keep(p, true);
+	assert.ok(read.mock.callCount() + body.mock.callCount() > 0, "with the comparison it reads them");
 });
 
 test("a stalled HTTP cache body gives way to the kept kernel", async () => {

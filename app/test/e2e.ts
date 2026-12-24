@@ -151,8 +151,10 @@ await main({
 		const t = await x.first(HIDE);
 		await t.waitRunning();
 		await t.waitText(PROMPT);
-		// From here on the site gives no more of the image, until the machine stands still.
-		x.s.refuse = (path) => path.startsWith(`/c/${x.s.main.image}/`);
+		// From here on the site is slow with the image, until the machine stands still. It does not refuse: a program that waits for its own file for
+		// ever has work, and Linux does not stand still then.
+		const { readFileSync } = await import("node:fs"), head = { "content-type": "application/octet-stream", "cross-origin-resource-policy": "same-origin", "cross-origin-embedder-policy": "require-corp" };
+		x.s.options.first = (_, res, path) => path.startsWith(`/c/${x.s.main.image}/`) && !!setTimeout(() => res.writeHead(200, head).end(readFileSync(`${x.s.dir}${path}`)), 1500);
 		const parked = async (ms = 60_000) => {
 			const t0 = Date.now();
 			await wait(async () => await t.p.evaluate("bunix.session.machine.state") === "parked", "the machine stands still", ms);
@@ -161,7 +163,7 @@ await main({
 		x.note(`parked ${await parked()} ms after the prompt`);
 		const here = () => t.p.evaluate("(({ chunks, total }) => [bunix.session.machine.state, chunks === total])(bunix.session.machine.stats.image)") as Promise<[string, boolean]>;
 		x.eq((await here())[1], false, "the image is not complete yet");
-		x.s.refuse = () => false;
+		x.s.options.first = undefined;
 		await wait(async () => (await here())[1], "all of the image arrives while the machine stands still", 40_000);
 		// A read of Linux itself can have waited for one of these pieces. Then Linux goes on with it, and stands still again.
 		await parked();
@@ -306,11 +308,17 @@ await main({
 			const saved = m.saveNow(900);
 			await new Promise((go) => setTimeout(go, 1500));
 			const state = m.state;
+			// The user stays, types a command, and closes again before the next worker has it.
+			m.goOn();
+			bunix.session.write("Q=late\\n");
+			const again = m.saveNow(900);
 			m.goOn();
 			await renew;
-			return [saved, state, m.state];
+			return [saved, state, again, m.state];
 		})()`);
-		x.eq(between, [true, "suspended", "running"], "the end of the page between two workers");
+		x.eq(between, [true, "suspended", false, "running"], "the end of the page between two workers");
+		await t.type("echo q$Q");
+		await t.waitText(/\nqlate\n/);
 		// It writes to the disk all the time. So a guest that runs for a moment after the last save makes that save useless.
 		await t.type("(while :; do date >>~/beat; sync; done) & sleep 1; echo beats");
 		await t.waitText(/\nbeats\n/);
@@ -332,7 +340,7 @@ await main({
 			await t.p.goto(x.s.url);
 			const r = await t.waitRunning();
 			how.push(`${moment}: ${r.how}${r.why?.code ? ` ${r.why.code}` : ""}`);
-			await t.waitText(PROMPT);
+			// Not the bare prompt: the kernel can write a line after it.
 			await t.type(`echo now $Z $(tail -1 ~/leaves)`);
 			await t.waitText(new RegExp(`\\nnow ${r.how === "resumed" ? i + 1 : ""} ?${i + 1}\\n`), 15_000);
 		}

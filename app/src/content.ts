@@ -38,8 +38,11 @@ export interface ContentOptions {
 
 /** The longest time without a byte. */
 const ANSWER_MS = 20_000;
-/** A returning machine has another local copy if the HTTP cache is slow. */
-const CACHE_MS = 150;
+/**
+ * After this time without the kernel from the HTTP cache, the kept copy starts beside it (ms). A slow PC needs some hundred ms for the 16 MB, and
+ * V8 keeps compiled code only for the copy of the HTTP cache: with the other one it compiles the kernel again at each visit.
+ */
+const CACHE_MS = 1000;
 
 /** The pauses before all places are asked again (ms). A site can have a fault for a part of a minute. */
 const PAUSES = [500, 1000, 2000, 4000, 8000];
@@ -246,32 +249,36 @@ export class Content {
 
 	/**
 	 * The HTTP cache can reuse compiled code. When the part is kept, ask that
-	 * cache without sending a network request. If it is empty or slow, use
-	 * the kept bytes. Compare the digest before returning a module.
+	 * cache without sending a network request. If it is empty, use the kept
+	 * bytes. If it is slow, the first good one of the two wins. The digest is
+	 * compared before a module is returned.
 	 */
 	async wasm(p: Named): Promise<WebAssembly.Module> {
 		const [file] = p.files as [string], r = await this.kept(p.digest, file);
 		if (r) {
+			const stop = new AbortController(), quick = this.#get(this.page.href, p.digest, file, { cache: "only-if-cached", mode: "same-origin", credentials: "omit", signal: stop.signal }).then((a) => this.#checked(p, a));
+			quick.catch(() => {});
+			let late: ReturnType<typeof setTimeout> | undefined;
 			try {
-				const hit = await this.#get(this.page.href, p.digest, file, { cache: "only-if-cached", mode: "same-origin", credentials: "omit" }, CACHE_MS);
-				return await this.#checked(p, hit, CACHE_MS);
+				const first = await Promise.race([quick, new Promise<null>((go) => { late = setTimeout(go, CACHE_MS, null); })]).catch(() => null);
+				if (first) return first;
+				return await Promise.any([quick, this.#checked(p, { r, stop })]);
 			} catch {
-				try {
-					return await this.#checked(p, { r, stop: new AbortController() });
-				} catch {
-					// Neither local copy is usable. Try the published places.
-				}
+				// Neither local copy is usable. Try the published places.
+			} finally {
+				clearTimeout(late);
+				stop.abort();
 			}
 		}
-		return this.#from(async (place, init) => this.#checked(p, await this.#get(place, p.digest, file, { mode: "cors", credentials: "omit", ...init }), undefined, r ? file : undefined));
+		return this.#from(async (place, init) => this.#checked(p, await this.#get(place, p.digest, file, { mode: "cors", credentials: "omit", ...init }), r ? file : undefined));
 	}
 
-	async #checked(p: Named, { r, stop }: Answer, ms?: number, replace?: string): Promise<WebAssembly.Module> {
+	async #checked(p: Named, { r, stop }: Answer, replace?: string): Promise<WebAssembly.Module> {
 		// V8 keeps compiled code only for a stream of the network.
 		const typed = /^application\/wasm\b/.test(r.headers.get("content-type") ?? ""), copy = bodyOf({ r: typed ? r.clone() : r, stop }, p.bytes);
 		const module = typed ? WebAssembly.compileStreaming(r) : copy.then((b) => WebAssembly.compile(b));
 		module.catch(() => {});
-		const bytes = await (ms === undefined ? copy : inTime(copy, stop, ms));
+		const bytes = await copy;
 		if (await digestOf(bytes) !== p.digest) throw new CodedError("content-damaged", `${p.role} ${p.digest}`);
 		const compiled = await module;
 		if (replace) await this.#keep(p.digest, replace, bytes, "application/wasm").catch(() => {});
@@ -294,20 +301,21 @@ export class Content {
 		return this.#from((place) => this.#get(place, p.digest, p.files[0]!, { method: "HEAD" }), true).then(() => true, () => false);
 	}
 
+	/** Whether the kept files of a part have the right bytes. It reads all of them, so not while a machine starts. */
+	async sound(p: Named): Promise<boolean> {
+		return this.#cachedPart(p).then(() => true, () => false);
+	}
+
 	/** Whether all files of a part (not the image) are kept. */
 	async has(p: Named): Promise<boolean> {
-		if (p.role === "kernel" || p.role === "runtime") {
-			// A running machine can still use a module whose offline copy has since lost bytes.
-			return this.#cachedPart(p).then(() => true, () => false);
-		}
 		for (const f of p.files) if (!(await this.kept(p.digest, f))) return false;
 		return true;
 	}
 
 	/** Keep a part. The hash is compared first: a file with wrong bytes is not kept, and the caller hears of it. */
-	async keep(p: Named, end?: AbortSignal): Promise<void> {
+	async keep(p: Named, compare = false, end?: AbortSignal): Promise<void> {
 		end?.throwIfAborted();
-		if (!(await this.has(p))) await this.#store(p, await this.#load(p, end), end);
+		if (!(await (compare ? this.sound(p) : this.has(p)))) await this.#store(p, await this.#load(p, end), end);
 	}
 
 	#cachedPart(p: Named): Promise<[string, ArrayBuffer][]> {

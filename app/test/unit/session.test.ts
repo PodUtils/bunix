@@ -138,6 +138,33 @@ test("a restart of the page starts again, a power off does not", async () => {
 	assert.deepEqual([w.made.length, w.s.state, dir.dirs.has("ram")], [2, "off", false]);
 });
 
+test("a page that ends while the machine opens or wakes saves it too, and asks for what is not saved", async () => {
+	const w = await world(), asked: number[] = [];
+	await w.s.start();
+	await settle();
+	const m = Object.assign(w.made[0]!, { saveNow: (ms: number) => asked.push(ms) > 0 });
+	const each = (fn: () => boolean) => (["starting", "running", "saving", "asleep"] as const).map((state) => {
+		w.s.state = state;
+		return fn();
+	});
+	assert.deepEqual([each(() => w.s.saveNow(7)), asked], [[true, true, true, true], [7, 7, 7, 7]]);
+	assert.deepEqual(each(() => w.s.unsaved), [false, false, false, false], "nobody typed");
+	w.s.touched();
+	m.state = "suspended";
+	assert.deepEqual(each(() => w.s.unsaved), [true, true, true, false], "a machine that is asleep is saved");
+});
+
+test("a file of a machine whose newest changes are not on its disk is written, and the page hears of it", async () => {
+	for (const [answer, want] of [[true, true], [false, false], [null, false]] as const) {
+		const w = await world();
+		await w.s.start();
+		await settle();
+		const m = w.made[0]!;
+		m.sync = async () => { if (answer === null) throw new Error("the drive has a fault"); return answer; };
+		assert.deepEqual([await w.s.saveTo({} as never), m.did.includes("save-to")], [want, true], `sync says ${answer}`);
+	}
+});
+
 test("a new release that waited while the machine was erased or moved is not written any more", async () => {
 	for (const erase of [true, false]) {
 		const { release: next } = await release({ kernel: "kernel 2" }), w = await world({ newest: next }), hold = w.s.o.content.hold.bind(w.s.o.content);

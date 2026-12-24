@@ -1,9 +1,5 @@
 // SPDX-License-Identifier: 0BSD
-// Faults of the image store and of the page's side that an outside review
-// found: orders that come at the same time, answers that never end, and a
-// page that ends.
-//
-//	node --test mem/test/lifecycle.test.mjs
+// Image storage, pending guest reads and the lifetime of a machine.
 import "./sdk.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -18,8 +14,7 @@ const id = (sha256, size = CHUNK) => ({ sha256, size });
 function codec() {
   const raw = new Uint8Array(CHUNK);
   function hash(bytes, seed = 0n) {
-    return createHash("sha256").update(String(seed)).update(bytes)
-      .digest().readBigUInt64LE();
+    return createHash("sha256").update(String(seed)).update(bytes).digest().readBigUInt64LE();
   }
   return { raw, hash, hashRaw: (n, seed) => hash(raw.subarray(0, n), seed) };
 }
@@ -70,19 +65,14 @@ class Directory {
   }
 }
 
-const store = (dir, identity) =>
-  ChunkStore.open(dir, codec(), { id: identity, waitMs: -1 });
+const store = (dir, identity) => ChunkStore.open(dir, codec(), { id: identity, waitMs: -1 });
 
 function body(bytes) {
-  return new ReadableStream({
-    start(c) { c.enqueue(bytes); c.close(); },
-  });
+  return new ReadableStream({ start(c) { c.enqueue(bytes); c.close(); } });
 }
 
 function image(dir, identity, source, options = {}) {
-  return CachedImage.open({
-    dir, id: identity, source, codec: codec(), waitMs: 30, ...options,
-  });
+  return CachedImage.open({ dir, id: identity, source, codec: codec(), waitMs: 30, ...options });
 }
 
 async function machine() {
@@ -140,6 +130,27 @@ test("A: a successful end hold survives ordinary resume", async t => {
   m.goOn();
 });
 
+test("a save that is written but not proven is never called saved", async t => {
+  const old = Object.getOwnPropertyDescriptor(globalThis, "crossOriginIsolated");
+  Object.defineProperty(globalThis, "crossOriginIsolated", { configurable: true, value: true });
+  t.after(() => {
+    if (old) Object.defineProperty(globalThis, "crossOriginIsolated", old);
+    else delete globalThis.crossOriginIsolated;
+  });
+  const { m, current } = await machine();
+  t.after(() => m.close());
+  const worker = current(), post = worker.postMessage.bind(worker);
+  let done;
+  worker.postMessage = msg => (msg.t === "save-now" ? void Atomics.store(done = msg.done, 0, 3) : post(msg));
+  assert.deepEqual([m.written, m.saveNow(5), m.written], [false, false, true]);
+  Atomics.store(done, 0, 1);
+  assert.deepEqual([m.saveNow(5), m.written], [true, true]);
+  Atomics.store(done, 0, 2);
+  assert.equal(m.written, false);
+  m.goOn();
+  assert.equal(m.written, false);
+});
+
 test("B: an incoming reader cannot use a slot from before reset", async t => {
   const d = new Directory();
   const a = id("A", 2 * CHUNK), b = id("B", 2 * CHUNK);
@@ -147,7 +158,6 @@ test("B: an incoming reader cannot use a slot from before reset", async t => {
   first.codec.raw.fill(17);
   first.store(0);
   first.flush();
-
   const entered = Promise.withResolvers(), proceed = Promise.withResolvers();
   let intercept = true;
   d.beforeOpen = async (name, shared) => {
@@ -165,7 +175,6 @@ test("B: an incoming reader cannot use a slot from before reset", async t => {
   proceed.resolve();
   const reader = await opening;
   t.after(() => reader.close());
-
   writer.codec.raw.fill(17);
   d.failWrite = "index";
   writer.store(0);
@@ -243,7 +252,6 @@ test("a follower checks new entries after a writer stops using the published has
 	const seed = await image(d, identity, source, { hashes });
 	await seed.fetchRange(0, 1);
 	seed.close();
-
 	const writer = await store(d, identity);
 	t.after(() => writer.close());
 	const reader = await image(d, identity, source, { hashes });
@@ -286,7 +294,6 @@ for (const name of ["index", "chunks"]) test(`repair of a cut ${name} must reach
 	assert.ok(first.store(1));
 	assert.ok(first.complete);
 	first.close();
-
 	const file = d.files.get(name);
 	file.disk = file.disk.subarray(0, -1);
 	d.cut();
@@ -297,7 +304,6 @@ for (const name of ["index", "chunks"]) test(`repair of a cut ${name} must reach
 	assert.equal(reader.complete, false);
 	assert.ok(writer.load(0));
 	assert.equal(writer.load(1), false);
-
 	d.failFlush = "chunks";
 	writer.codec.raw[0] = 29;
 	assert.ok(writer.store(1));
@@ -311,7 +317,6 @@ for (const name of ["index", "chunks"]) test(`repair of a cut ${name} must reach
 	try {
 		assert.equal(visitor.complete, false, "a new tab sees the repair in progress");
 	} finally { visitor.close(); }
-
 	delete d.failFlush;
 	assert.equal(await writer.finish(), true);
 	assert.equal(await reader.finish(), true);
@@ -483,7 +488,6 @@ test("I: close rejects calls and unexpected exit rejects readiness", async () =>
   const first = await machine();
   const call = first.m.ask("pending").then(() => "reply", () => "error");
   first.m.close();
-
   const second = await machine();
   try {
     const ready = second.m.ready.then(() => "ready", () => "error");

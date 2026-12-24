@@ -26,7 +26,8 @@ if a line does not say more.
 | Part | State |
 | --- | --- |
 | systemd | It boots with no failed unit. 13 groups of checks (sockets, timers, control groups, sandbox options, sessions, journal, containers, `apt`): 12 pass. `IOWeight=` does not work, because the kernel has no scheduler with weights. |
-| Start | A new user gets a started machine with a new identity: 2.4 to 3.2 s to the prompt, from a local server. The time of the download comes on top. A cold boot takes about 5 s (measured in Node). |
+| Setup | Like the installer of a Linux on a PC, but with one button: it loads Debian, starts it, makes the settings, checks it, saves it, and opens it again. Or choose the programs, the language, the time zone and the memory. Setup goes on after a closed tab or a lost line. |
+| Start | A later visit goes on where the user was: 1.1 s from the page to the first answer of the shell (Edge 159 on Windows and Chromium, median of 3 rounds). 20 of 20 visits after a killed browser and 20 of 20 after a closed window went on (Edge). |
 | Disk | A compressed log in the storage of the browser. A simulator, kills of the browser and replayed power cuts test it. |
 | Memory | After a job of 300 MB in the guest, the tab goes from 661 MiB back to 103 MiB within 60 s, with a pause of 0.4 s. |
 | Snapshots | 270 random kills of the tab or the browser gave no damaged file system and no wrong state. |
@@ -60,9 +61,15 @@ of 7 runs, the kernel of upstream without our translator):
 
 ## Limits
 
-* While Linux loads something from the internet, the machine cannot move to
-  another tab, and "sleep" is refused. The regular save works, so no work is
-  lost. The repair is in test.
+* When your Linux moves to another tab, or when you open it again later,
+  downloads and other connections that were running stop. Start them again.
+  "Sleep" in the same tab does not cut them.
+* If the browser dies in the moment when `apt` writes the files of a package,
+  `apt` can refuse all work after it. `sudo apt -f install` repairs it. The
+  repair is in the next image.
+* If the drive of the PC changes a stored byte by itself, Linux never gets the
+  wrong byte: it loads that part again. Without internet, the program that
+  reads it waits until the internet is back.
 * The browser must have JSPI. Chrome and Edge 137 or later have it. Only
   Chromium and Edge are tested. Brave, Firefox and Safari are not tested.
 * Edge with "enhanced security" blocks the kernel: in the strict mode on each
@@ -77,8 +84,9 @@ of 7 runs, the kernel of upstream without our translator):
 ## Try it
 
 The test site is <https://bunix.ajam.dev>. Do not keep anything in it that
-you need: an update can make a machine unusable. The first start gets about
-40 MB before the first answer, and 200 MB until all of it is in the browser.
+you need: an update can make a machine unusable. Setup loads about 175 MB and
+saves the whole system in the browser before Linux is ready: about 80 s on a
+line of 20 Mbit/s. Later visits start from what the browser has saved.
 
 A release will be an archive of static files with a small server script:
 unpack, run, open `http://localhost:8080/` (`T-005`).

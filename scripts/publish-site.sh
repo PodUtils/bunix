@@ -24,6 +24,13 @@
 #    each part of it must arrive at several places, from both sources. Only
 #    then the page of the new version goes up.
 # 5. The workflow live.yml: the public site in Chrome and Edge on Windows.
+#
+# On a day when GitHub has no free machine, steps 1 to 4 do without it:
+#   BUNIX_OWN=gate.json    the record of tools/own-gate, for the very same bytes
+#   BUNIX_EDGE=RUN         the run of edge.yml with the scoreboard in Edge
+# RUN is then the run whose job "site" built it. The store, and the look from
+# GitHub's places, wait 5 minutes for a machine; then this PC fills the store,
+# and the hosts of BUNIX_CHECK_VIA are the other places.
 # Exit codes: 0 the public site passed, 1 a step failed, 64 usage.
 set -eu
 
@@ -31,10 +38,12 @@ cd "$(dirname "$0")/.."
 repo=PodUtils/bunix
 back=0
 [ "${1:-}" != --back ] || { back=1; shift; }
-case "$back$#" in 00 | 01 | 11) ;; *) sed -n '3,24s/^# \{0,1\}//p' "$0" >&2; exit 64 ;; esac
+case "$back$#" in 00 | 01 | 11) ;; *) sed -n '3,33s/^# \{0,1\}//p' "$0" >&2; exit 64 ;; esac
 run=${1:-$(gh run list -R $repo -w site.yml -b main -s success -L 1 --json databaseId --jq '.[0].databaseId')}
 [ -n "$run" ] || { echo "publish-site: site.yml has no green run on main" >&2; exit 1; }
-commit=$(sh scripts/check-run.sh "$run")
+own=${BUNIX_OWN:-}
+[ -z "$own" ] || [ -n "${BUNIX_EDGE:-}" ] || { echo "publish-site: BUNIX_OWN needs BUNIX_EDGE: the scoreboard in Edge" >&2; exit 64; }
+commit=$(sh scripts/check-run.sh ${own:+--built} "$run")
 # The Worker and its settings come from this checkout: it must be main, with no change.
 git fetch -q origin main
 [ -z "$(git status --porcelain)" ] && [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || { echo "publish-site: this checkout is not a clean main" >&2; exit 1; }
@@ -59,6 +68,20 @@ start() {
 	return 1
 }
 
+# machine WORKFLOW [ARGS]: start it, and wait until a machine does it. With our
+# own record (BUNIX_OWN) that is 5 minutes at most: then the run is cancelled,
+# and the answer is no.
+machine() {
+	started=$(start "$@") || return 1
+	[ -n "$own" ] || { echo "$started"; return 0; }
+	for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+		[ "$(gh run view "$started" -R $repo --json jobs --jq '(.jobs | length) > 0 and all(.jobs[]; .status != "queued")')" != true ] || { echo "$started"; return 0; }
+		sleep 15
+	done
+	gh run cancel "$started" -R $repo >/dev/null 2>&1 || :
+	return 1
+}
+
 # The number and the hash of the artifact of the run: a new attempt of the run
 # makes another one, and that one did not pass the comparison.
 artifact() { gh api "repos/$repo/actions/runs/$run/artifacts?name=site" --jq '.artifacts[] | select(.expired | not) | [.id, .digest] | join(" ")'; }
@@ -66,22 +89,35 @@ artifact() { gh api "repos/$repo/actions/runs/$run/artifacts?name=site" --jq '.a
 if [ "$back" = 0 ]; then
 	tested=$(artifact)
 	[ -n "$tested" ] || { echo "publish-site: run $run has no site any more. If it was public: publish-site.sh --back $run" >&2; exit 1; }
-	# BUNIX_COMPARED: a comparison of this run that passed already, against the site that is still up.
-	id=${BUNIX_COMPARED:-}
-	if [ -n "$id" ]; then
-		got=$(gh api "repos/$repo/actions/runs/$id" --jq '[.path, .head_branch, .conclusion, (.display_title | startswith("compare: the site of run '"$run"' "))] | join(" ")')
-		[ "$got" = ".github/workflows/compare.yml main success true" ] || { echo "publish-site: run $id is no good comparison of run $run: $got" >&2; exit 1; }
-	else id=$(start compare.yml -f "run=$run"); fi
-	echo "publish-site: comparison https://github.com/$repo/actions/runs/$id"
-	gh run watch "$id" -R $repo --exit-status >/dev/null && good=1 || good=0
-	gh run view "$id" -R $repo --log | grep -o -E '([a-z]*-site|score): .*' | grep -E 'next visit|first visit at|new machines|NOT GOOD|^score:' || true
-	[ "$good" = 1 ] || { echo "publish-site: the new site is not as good as the one that is up. Nothing is published" >&2; exit 1; }
+	if [ -n "$own" ]; then
+		gh run download "$run" -R $repo -n site -D "$dir"
+		mkdir "$dir/site" "$dir/edge" && tar -xf - -C "$dir/site" <"$dir/site.tar"
+		gh run view "$BUNIX_EDGE" -R $repo --json status --jq .status | grep -q completed || echo "publish-site: waits for https://github.com/$repo/actions/runs/$BUNIX_EDGE"
+		gh run watch "$BUNIX_EDGE" -R $repo --exit-status >/dev/null || { echo "publish-site: the run in Edge is not good. Nothing is published" >&2; exit 1; }
+		gh run download "$BUNIX_EDGE" -R $repo -p 'edge-*' -D "$dir/edge"
+		node scripts/own-record.mjs "$own" "$dir/site" "$dir/edge" "$commit" || { echo "publish-site: the record is not good for this site. Nothing is published" >&2; exit 1; }
+	else
+		# BUNIX_COMPARED: a comparison of this run that passed already, against the site that is still up.
+		id=${BUNIX_COMPARED:-}
+		if [ -n "$id" ]; then
+			got=$(gh api "repos/$repo/actions/runs/$id" --jq '[.path, .head_branch, .conclusion, (.display_title | startswith("compare: the site of run '"$run"' "))] | join(" ")')
+			[ "$got" = ".github/workflows/compare.yml main success true" ] || { echo "publish-site: run $id is no good comparison of run $run: $got" >&2; exit 1; }
+		else id=$(start compare.yml -f "run=$run"); fi
+		echo "publish-site: comparison https://github.com/$repo/actions/runs/$id"
+		gh run watch "$id" -R $repo --exit-status >/dev/null && good=1 || good=0
+		gh run view "$id" -R $repo --log | grep -o -E '([a-z]*-site|score): .*' | grep -E 'next visit|first visit at|new machines|NOT GOOD|^score:' || true
+		[ "$good" = 1 ] || { echo "publish-site: the new site is not as good as the one that is up. Nothing is published" >&2; exit 1; }
+	fi
 
-	id=$(start keep.yml -f "run=$run")
-	echo "publish-site: the store https://github.com/$repo/actions/runs/$id"
-	gh run watch "$id" -R $repo --exit-status >/dev/null || { echo "publish-site: the content is not in the store. Nothing is published" >&2; exit 1; }
+	if id=$(machine keep.yml -f "run=$run" ${own:+-f own=true}); then
+		echo "publish-site: the store https://github.com/$repo/actions/runs/$id"
+		gh run watch "$id" -R $repo --exit-status >/dev/null || { echo "publish-site: the content is not in the store. Nothing is published" >&2; exit 1; }
+	else
+		echo "publish-site: GitHub has no machine for the store: this PC fills it"
+		sh scripts/keep-site.sh "$dir/site" "$run" "$commit" || { echo "publish-site: the content is not in the store. Nothing is published" >&2; exit 1; }
+	fi
 
-	gh run download "$run" -R $repo -n site -D "$dir"
+	[ -s "$dir/site.tar" ] || gh run download "$run" -R $repo -n site -D "$dir"
 	[ "$(artifact)" = "$tested" ] || { echo "publish-site: the site of run $run is not the one that was compared. Nothing is published" >&2; exit 1; }
 	set -- "$dir/site.tar" --run "$run" --commit "$commit"
 	release=$(tar -xOf - ./site.json <"$dir/site.tar" | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).release')
@@ -117,9 +153,13 @@ if ! places --release "$release" --full all || ! places --release "$release" --f
 	echo "publish-site: a part of the new version does not arrive. The page of the old version stays up" >&2
 	exit 1
 fi
-id=$(start watch.yml -f "release=$release")
-echo "publish-site: the new content from GitHub's places https://github.com/$repo/actions/runs/$id"
-gh run watch "$id" -R $repo --exit-status >/dev/null || { echo "publish-site: a part does not arrive at GitHub's places. The page of the old version stays up" >&2; exit 1; }
+if id=$(machine watch.yml -f "release=$release"); then
+	echo "publish-site: the new content from GitHub's places https://github.com/$repo/actions/runs/$id"
+else
+	echo "publish-site: GitHub has no machine for the look from its places: only this PC and our hosts looked"
+	id=
+fi
+[ -z "$id" ] || gh run watch "$id" -R $repo --exit-status >/dev/null || { echo "publish-site: a part does not arrive at GitHub's places. The page of the old version stays up" >&2; exit 1; }
 
 # Then the page.
 node deploy/deploy.mjs "$@"

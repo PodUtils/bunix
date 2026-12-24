@@ -69,7 +69,7 @@ test("the page says that Linux starts without internet only when each part is he
 	await until(() => pauses.length === 1);
 	o.stats(stats(true, 4, 4));
 	const image = r.parts[s.image]!.bytes, kernel = r.parts[s.kernel]!.bytes, runtime = r.parts[s.runtime]!.bytes;
-	assert.deepEqual(o.state, { ready: false, have: image + kernel, all: image + kernel + runtime, waits: true });
+	assert.deepEqual(o.state, { ready: false, missing: true, have: image + kernel, all: image + kernel + runtime, waits: true });
 	assert.ok(log.some((l) => l.includes("content-missing")));
 
 	bad.clear();
@@ -79,12 +79,12 @@ test("the page says that Linux starts without internet only when each part is he
 	shell = true;
 	go();
 	assert.equal(await done, true);
-	assert.deepEqual(o.state, { ready: true, have: image + kernel + runtime, all: image + kernel + runtime, waits: false });
+	assert.deepEqual(o.state, { ready: true, missing: false, have: image + kernel + runtime, all: image + kernel + runtime, waits: false });
 	assert.deepEqual(pauses, [5000, 10_000]);
 
 	// The drive lost a chunk of the image, or it never came.
 	o.stats(stats(false, 1, 4, 8));
-	assert.deepEqual([o.state.ready, o.state.waits, o.state.have], [false, true, Math.round(image / 4) + kernel + runtime]);
+	assert.deepEqual([o.state.ready, o.state.waits, o.state.have], [false, true, image + kernel + runtime], "a piece is asked again: the number does not go back");
 });
 
 test("another machine in the tab begins anew, and an end stops the tries", async () => {
@@ -132,7 +132,7 @@ test("an ended offline check releases the previous machine's readiness", async (
 	offline.stats(stats(true, 1, 1));
 	assert.equal(offline.state.ready, true);
 	offline.end();
-	assert.deepEqual(offline.state, { ready: false, have: 0, all: 0, waits: false });
+	assert.deepEqual(offline.state, { ready: false, missing: false, have: 0, all: 0, waits: false });
 });
 
 test("a kernel recovered online can start offline after the page reports ready", async () => {
@@ -276,4 +276,24 @@ test("a pack that does not come holds up nothing", async () => {
 	assert.equal(await o.keep(content, r, s), true);
 	o.stats(stats(true, 4, 4));
 	assert.deepEqual([o.state.ready, o.state.waits], [true, false]);
+});
+
+test("the page speaks of missing parts only when it has looked, and the number never goes back", async () => {
+	const { release: r, files } = await release(), s = r.systems.test!, content = new Content({ page: new URL("http://site/"), pauses: [], caches: new MemCaches(), root: asRoot(new MemDir()), fetch: site(files) });
+	let settled = () => {}, shell = false, go = () => {};
+	const o = new Offline({ shell: async () => shell, log: () => {}, settle: () => new Promise((n) => (settled = n)), pause: () => new Promise((n) => (go = n)) });
+	const done = o.keep(content, r, s), all = r.parts[s.image]!.bytes + r.parts[s.kernel]!.bytes + r.parts[s.runtime]!.bytes;
+	// A later visit: the image is here, and nobody has looked at the other parts yet.
+	o.stats(stats(true, 4, 4));
+	assert.deepEqual([o.state.missing, o.state.ready], [false, false], "it does not know, so it says nothing");
+	settled();
+	await until(() => o.state.have === all);
+	assert.deepEqual([o.state.missing, o.state.ready], [false, false], "only the page itself is not kept yet: no number helps the user");
+	o.stats(stats(false, 1, 4));
+	assert.deepEqual([o.state.missing, o.state.have], [true, all], "a piece is asked again: the number stays");
+	o.stats(stats(true, 4, 4));
+	shell = true;
+	go();
+	await done;
+	assert.deepEqual([o.state.missing, o.state.ready], [false, true]);
 });

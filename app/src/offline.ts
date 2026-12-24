@@ -16,6 +16,8 @@ export interface OfflineState {
 	/** Bytes of the system that are here, and all of them. */
 	have: number;
 	all: number;
+	/** Something is really missing, and the page has looked. Before that it knows nothing, and says nothing. */
+	missing: boolean;
 	/** The last try for a part failed. The next one comes by itself. */
 	waits: boolean;
 }
@@ -27,6 +29,8 @@ export interface OfflineOptions {
 	/** The page itself is in this browser: its service worker is active. */
 	shell: () => Promise<boolean>;
 	log: (line: string) => void;
+	/** Wait until the start is over. */
+	settle?: () => Promise<void>;
 	pause?: (ms: number, stop: AbortSignal) => Promise<void>;
 }
 
@@ -39,6 +43,9 @@ export class Offline {
 	#imageBytes = 0;
 	#image: { ready: boolean; have: number; waits: boolean } = { ready: false, have: 0, waits: false };
 	#waits = false;
+	/** All parts were looked at one time. And the most that was here: the number never goes back while a machine runs. */
+	#looked = false;
+	#most = 0;
 	#stop = new AbortController();
 	#early = new AbortController();
 
@@ -48,9 +55,11 @@ export class Offline {
 
 	get state(): OfflineState {
 		const kept = this.#needed.filter((p) => this.#kept.has(p.digest)), sum = (l: Named[]) => l.reduce((n, p) => n + p.bytes, 0);
+		const parts = this.#needed.length > 0 && kept.length === this.#needed.length;
+		if (this.#looked) this.#most = Math.max(this.#most, this.#image.have + sum(kept));
 		return {
-			ready: this.#image.ready && this.#shell && this.#needed.length > 0 && kept.length === this.#needed.length,
-			have: this.#image.have + sum(kept), all: this.#imageBytes + sum(this.#needed), waits: this.#waits || this.#image.waits,
+			ready: this.#image.ready && this.#shell && parts, missing: this.#looked && !(this.#image.ready && parts),
+			have: this.#most, all: this.#imageBytes + sum(this.#needed), waits: this.#waits || this.#image.waits,
 		};
 	}
 
@@ -71,12 +80,14 @@ export class Offline {
 		const stop = this.#stop = new AbortController(), mine = () => this.#stop === stop && !stop.signal.aborted, all = [system.kernel, system.runtime, ...system.packs].map((d) => part(release, d));
 		this.#needed = all.slice(0, 2);
 		this.#imageBytes = release.parts[system.image]?.bytes ?? 0;
+		// The start and the first command of the user come first: this reads the whole kernel.
+		await this.#o.settle?.();
 		const keep = async (parts: Named[]) => {
 			for (const p of parts) {
 				if (!mine()) return;
 				if (this.#kept.has(p.digest)) continue;
 				try {
-					await content.keep(p, stop.signal);
+					await content.keep(p, this.#needed.includes(p), stop.signal);
 					if (mine()) this.#kept.add(p.digest);
 				} catch (e) {
 					if (mine()) this.#o.log(`a part is not kept: ${faultOf(e).code}: ${faultOf(e).detail}`);
@@ -88,6 +99,7 @@ export class Offline {
 			await keep(this.#needed);
 			if (!mine()) return false;
 			this.#waits = this.#needed.some((p) => !this.#kept.has(p.digest));
+			this.#looked = true;
 			const shell = await this.#o.shell().catch(() => false);
 			if (!mine()) return false;
 			this.#shell = shell;
@@ -109,7 +121,8 @@ export class Offline {
 		this.#stop.abort();
 		this.#needed = [];
 		this.#kept.clear();
-		this.#shell = false;
+		this.#shell = this.#looked = false;
+		this.#most = 0;
 		this.#imageBytes = 0;
 		this.#image = { ready: false, have: 0, waits: false };
 		this.#waits = false;

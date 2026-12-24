@@ -24,3 +24,9 @@ All 14 planner tests passed on 7927fd8. `bash /kit/test.sh types mem app` exited
 ## Repeat on clean main
 
 On clean main at `d868f56d`, `mem/test/net.ts` received 1,008 ordered response lines on one TCP connection across five compactions. It passed the scheduled keep, key delivery during release, and suspend and resume in a second tab. `mem/test/stress.ts 9` passed all nine rounds. The last sample recorded 12 fork rounds and 155 files. Both tests used set5 and the product Chromium launcher. The job exited 0.
+
+On the joined checkout at 95953626, hosted Linux repeated both tests with
+set5 and the product Chromium launcher. The TCP test received 771 ordered
+lines across five compactions. The scheduled keep, key during release,
+and suspend to another tab passed. All nine stress rounds passed. The last
+sample recorded 14 fork rounds and 171 files. Both commands exited 0.

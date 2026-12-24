@@ -1,4 +1,5 @@
 site/
 kept/
+.then/
 .wrangler/
 node_modules/

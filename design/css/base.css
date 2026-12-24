@@ -59,6 +59,11 @@ body[data-cover] #scene { width: 100%; }
 body[data-cover] main > section:not(#machine), body[data-cover] #top { opacity: 0; transition: opacity var(--calm); }
 body[data-cover=away] #scene { opacity: 0; }
 
+/* A site for tests says so in a line of its own (scripts/label-testing.mjs). The scene beside the page goes down with the text. */
+#testing { position: relative; z-index: 1; margin: 0; padding: .4rem var(--edge); font-size: .85rem; line-height: 1.4; color: var(--soft); background: var(--field); }
+#testing b { color: var(--ink); }
+body[data-view=machine] #testing { display: none; }
+@media (min-width: 60rem) { body:has(#testing) #place { margin-top: 2rem; } }
 #top { position: relative; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 1.5rem; padding: clamp(1rem, 4.2vh, 2.4rem) var(--edge) 0; min-height: 3.5rem; }
 .brand { display: block; height: 1.95rem; width: auto; fill: var(--ink); }
 .brand .warp { fill: var(--warp); } .brand .weft { fill: var(--weft); }

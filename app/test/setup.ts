@@ -187,8 +187,8 @@ async function pictures(x: Bench): Promise<void> {
 
 /** The browser is killed in each of these states, and the next visit goes on with the same machine. */
 async function kill(x: Bench, cuts: typeof CUTS): Promise<void> {
-	// An image without programs to choose, or without settings, has no such state.
-	const { features, agent } = x.s.main, tools = !!features?.tools, there = cuts.filter(([state]) => state === "features" ? tools : state !== "settings" || "settings" in agent.limits);
+	// An image without programs to choose, or without settings, has no such state, and with no program nothing is checked.
+	const { features, agent } = x.s.main, tools = !!features?.tools, there = cuts.filter(([state]) => ["features", "checking"].includes(state) ? tools : state !== "settings" || "settings" in agent.limits);
 	let t = await open(x);
 	await t.p.click("#setup-own");
 	if (tools) await t.p.click("#feature-tools");
@@ -212,6 +212,7 @@ async function kill(x: Bench, cuts: typeof CUTS): Promise<void> {
 			return;
 		}
 		x.eq(await page(t), "progress", `after the kill in ${state}: setup goes on by itself`);
+		x.match(await text(t), /files that Linux needs to start[^]*other system files download while you use Linux/, "what is here, and what comes later");
 		x.note(`killed in ${state}: goes on at ${await step(t)}`);
 	}
 	await ready(x, t);

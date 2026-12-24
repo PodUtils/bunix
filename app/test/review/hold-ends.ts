@@ -40,8 +40,9 @@ await main({
 			const before = x.b.asked;
 			if (end === "reload") await t.p.reload();
 			if (end === "tab") {
+				const closed = t.p.waitForEvent("close", { timeout: 15000 });
 				await t.p.close({ runBeforeUnload: true });
-				await t.p.waitForEvent("close", { timeout: 3000 }).catch(() => {});
+				await closed;
 				x.ok(!x.b.ctx.pages().includes(t.p), "tab closed");
 				t = await x.tab(watch);
 			}

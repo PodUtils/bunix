@@ -1,4 +1,6 @@
-# First writes after a return
+# First writes after a return or worker renewal
+
+The candidate is `e17e25f`. It enables the same disk hold on every restored worker. The disk implementation and its crash-test results below carry forward from `c979f17`. On `e17e25f`, the five worker liveness tests passed again. All four worker reproductions still failed at their expected assertions. Browser observations collected on the earlier build are identified below. The renewal comparison uses a separate build of the immediate parent.
 
 ## Landing decision
 

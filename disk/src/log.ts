@@ -67,6 +67,13 @@ export interface LogStats {
 }
 
 export class Store {
+	readonly retained = new Map<number, import("./retained.ts").RetainedMap>();
+
+	retains(seg: number): boolean {
+		for (const map of this.retained.values()) if (map.segments.has(seg)) return true;
+		return false;
+	}
+
 	readonly segs: Segments;
 	readonly c: Codec;
 	readonly segBytes: number;

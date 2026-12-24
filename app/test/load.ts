@@ -5,6 +5,8 @@
 //   node app/test/load.ts [CASE...]     `newer` also needs the variables of build.sh
 
 import { rmSync } from "node:fs";
+import type { OfflineState } from "../src/offline.ts";
+import { size, words } from "../src/words.ts";
 import { otherKernel, readSite, Switch } from "./builds.ts";
 import { main, type Bench } from "./case.ts";
 import { sleep, type Tab } from "./site.ts";
@@ -18,6 +20,10 @@ async function wait(fn: () => Promise<unknown>, what: string, ms = 60_000): Prom
 const offline = (t: Tab): Promise<string> => t.p.evaluate("document.body.dataset.offline ?? ''");
 const line = (t: Tab): Promise<string> => t.p.evaluate("(({ hidden, textContent }) => hidden ? '' : textContent)(document.getElementById('s-rest'))");
 const chunks = (t: Tab): Promise<number[]> => t.p.evaluate("(({ chunks, total }) => [chunks, total])(bunix.session?.machine?.stats?.image ?? { chunks: 0, total: 1 })");
+const missingLine = async (t: Tab): Promise<boolean> => {
+	const { have, all, waits } = await t.p.evaluate("bunix.offline.state") as OfflineState;
+	return waits && await line(t) === words.rest(size(have), size(all), true);
+};
 const about = async (t: Tab): Promise<string> => {
 	await t.p.click("#m-more");
 	const text = await t.p.textContent("#more-about");
@@ -52,7 +58,7 @@ async function broken(x: Bench): Promise<Tab> {
 	await t.waitRunning();
 	await t.must("echo mine >/home/user/m; sync");
 	await wait(async () => (([have, all]) => have! < all! && have! >= all! - 4)(await chunks(t)), "all other pieces", 120_000);
-	await wait(async () => /The site does not send the rest now/.test(await line(t)), "the state line says what is missing");
+	await wait(() => missingLine(t), "the state line says what is missing");
 	x.eq(await offline(t), "not-yet", "the state");
 	x.match(await about(t), /\.$/);
 	x.ok(!/without internet/.test(await about(t)), "no promise of a start without internet");
@@ -68,7 +74,7 @@ async function complete(x: Bench): Promise<void> {
 	await t.waitRunning();
 	await wait(async () => await offline(t) === "ready", "the rest arrives", 90_000);
 	x.eq(await line(t), "", "the state line goes");
-	x.match(await about(t), /It also starts without internet/);
+	x.ok((await about(t)).includes(words.offlineReady), "More confirms the complete offline copy");
 	await x.b.close();
 	x.s.down = true;
 	await x.browser();
@@ -134,10 +140,10 @@ await main({
 		x.s.refuse = (path) => path === bad;
 		const t = await x.first();
 		await t.waitView("machine");
-		await wait(async () => /The site does not send the rest now/.test(await line(t)), "all others load");
+		await wait(() => missingLine(t), "all others load");
 		const [have, all] = await chunks(t);
 		x.ok(have! >= all! - 4, `${have} of ${all} chunks`);
-		await wait(async () => /The site sends nothing now/.test(await t.p.textContent("body") ?? ""), "the sentence", 40_000);
+		await wait(async () => (await t.p.textContent("#notice") ?? "").includes(words.silent), "the sentence", 40_000);
 		await sleep(15_000);
 		x.eq(await t.view(), "machine", "it still waits");
 		x.s.refuse = () => false;
@@ -224,12 +230,12 @@ await main({
 		const { system } = readSite(x.s.dir), kernel = `/c/${system.kernel}/unkernel.wasm`;
 		const part = `({...bunix.newest.parts["${system.kernel}"], digest:"${system.kernel}"})`;
 		let t = await x.tab();
-		await t.waitView("front");
+		await t.waitView("setup");
 		await t.p.evaluate(`bunix.content.keep(${part})`);
 		await x.b.close();
 		await x.browser();
 		t = await x.tab();
-		await t.waitView("front");
+		await t.waitView("setup");
 		const cdp = await t.p.context().newCDPSession(t.p);
 		await cdp.send("Network.enable");
 		await cdp.send("Network.clearBrowserCache");
@@ -256,7 +262,8 @@ await main({
 		await sleep(15_000);
 		x.eq(await hidden(), true, "no sentence before 20 s");
 		await wait(async () => !(await hidden()), "the sentence", 15_000);
-		x.match(await t.p.textContent("#step-silent"), /The site sends nothing now.*Try again/s);
+		x.eq(await t.p.textContent("#step-silent-text"), words.silent, "the silence notice");
+		x.eq(await t.p.textContent("#step-silent button"), words.tryAgain, "the retry button");
 		x.note(`the sentence after ${Date.now() - t0} ms`);
 		// The current request stays silent. Only a new request can finish.
 		const before = x.s.asked.filter((path) => path === kernel).length;

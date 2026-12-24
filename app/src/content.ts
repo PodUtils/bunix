@@ -185,15 +185,17 @@ export class Content {
 	 * all are asked again after pauses that grow, but not without internet.
 	 * `once`: the caller has another way.
 	 */
-	async #from<T>(take: (place: string, init: RequestInit) => Promise<T>, once = false): Promise<T> {
+	async #from<T>(take: (place: string, init: RequestInit) => Promise<T>, once = false, end?: AbortSignal): Promise<T> {
 		if (!line.waits) heard();
 		line.loads++;
 		try {
 			for (let i = 0; ;) {
-				const { signal } = this.#again;
+				end?.throwIfAborted();
+				const signal = end ? AbortSignal.any([end, this.#again.signal]) : this.#again.signal;
 				try {
-					return await this.#round(take);
+					return await this.#round(take, signal);
 				} catch (e) {
+					end?.throwIfAborted();
 					if (once) throw e;
 					if (signal.aborted) continue;
 					// A local site can answer even when the browser has no route to the internet.
@@ -206,20 +208,22 @@ export class Content {
 		}
 	}
 
-	async #round<T>(take: (place: string, init: RequestInit) => Promise<T>): Promise<T> {
+	async #round<T>(take: (place: string, init: RequestInit) => Promise<T>, signal: AbortSignal): Promise<T> {
 		let last: unknown, damaged: unknown = null;
 		for (const place of this.places) try {
-			return await take(place, { signal: this.#again.signal });
+			return await take(place, { signal });
 		} catch (e) {
+			signal.throwIfAborted();
 			last = e;
 			if (codeOf(e) === "content-damaged") damaged = e;
 		}
-		if (damaged) return take(this.page.href, { cache: "reload", signal: this.#again.signal });
+		if (damaged) return take(this.page.href, { cache: "reload", signal });
 		throw last;
 	}
 
-	async #keep(d: Digest, file: string, body: BodyInit, type: string): Promise<void> {
+	async #keep(d: Digest, file: string, body: BodyInit, type: string, end?: AbortSignal): Promise<void> {
 		const c = await this.#caches.open(CACHE);
+		end?.throwIfAborted();
 		// A worker's script needs these headers from any source.
 		await c.put(this.#key(d, file), new Response(body, { headers: {
 			"content-type": type, "cross-origin-embedder-policy": "require-corp", "cross-origin-opener-policy": "same-origin", "cross-origin-resource-policy": "same-origin",
@@ -300,8 +304,9 @@ export class Content {
 	}
 
 	/** Keep a part. The hash is compared first: a file with wrong bytes is not kept, and the caller hears of it. */
-	async keep(p: Named): Promise<void> {
-		if (!(await this.has(p))) await this.#store(p, await this.#load(p));
+	async keep(p: Named, end?: AbortSignal): Promise<void> {
+		end?.throwIfAborted();
+		if (!(await this.has(p))) await this.#store(p, await this.#load(p, end), end);
 	}
 
 	#cachedPart(p: Named): Promise<[string, ArrayBuffer][]> {
@@ -312,8 +317,8 @@ export class Content {
 	}
 
 	/** All files of a part, from one place. */
-	#load(p: Named): Promise<[string, ArrayBuffer][]> {
-		return this.#from((place, init) => this.#readPart(p, (f) => this.#get(place, p.digest, f, { cache: "force-cache", ...init })));
+	#load(p: Named, end?: AbortSignal): Promise<[string, ArrayBuffer][]> {
+		return this.#from((place, init) => this.#readPart(p, (f) => this.#get(place, p.digest, f, { cache: "force-cache", ...init })), false, end);
 	}
 
 	async #readPart(p: Named, get: (f: string) => Promise<Answer | undefined>): Promise<[string, ArrayBuffer][]> {
@@ -330,8 +335,8 @@ export class Content {
 		return files;
 	}
 	/** The type comes from the name: a mirror can send the right bytes with a type that no browser runs. */
-	async #store(p: Named, files: [string, ArrayBuffer][]): Promise<void> {
-		for (const [f, b] of files) await this.#keep(p.digest, f, b, f.endsWith(".wasm") ? "application/wasm" : f.endsWith(".js") ? "text/javascript" : "application/octet-stream");
+	async #store(p: Named, files: [string, ArrayBuffer][], end?: AbortSignal): Promise<void> {
+		for (const [f, b] of files) await this.#keep(p.digest, f, b, f.endsWith(".wasm") ? "application/wasm" : f.endsWith(".js") ? "text/javascript" : "application/octet-stream", end);
 	}
 
 	/** Nothing is removed while `work` runs. */

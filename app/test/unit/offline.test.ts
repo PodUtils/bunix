@@ -99,6 +99,42 @@ test("another machine in the tab begins anew, and an end stops the tries", async
 	assert.equal(o.state.ready, false);
 });
 
+test("handover ends a silent offline request without starting another download", async () => {
+	const { release: r, files } = await release(), s = r.systems.test!, good = site(files);
+	const entered = Promise.withResolvers<AbortSignal>(), answer = Promise.withResolvers<Response>();
+	let asked = 0;
+	const content = new Content({ page: new URL("http://site/"), caches: new MemCaches(), pauses: [], fetch: async (u, init) => {
+		if (++asked > 1) return good(u, init);
+		const signal = init!.signal!;
+		signal.addEventListener("abort", () => answer.reject(signal.reason), { once: true });
+		entered.resolve(signal);
+		return answer.promise;
+	} });
+	const offline = new Offline({ shell: async () => true, log: () => {} });
+	const keeping = offline.keep(content, r, s);
+	const signal = await entered.promise;
+	try {
+		offline.end();
+		assert.equal(signal.aborted, true);
+		assert.equal(await keeping, false);
+		assert.equal(asked, 1);
+	} finally {
+		answer.reject(new TypeError("closed"));
+		await keeping;
+	}
+});
+
+test("an ended offline check releases the previous machine's readiness", async () => {
+	const { release: r, files } = await release(), s = r.systems.test!;
+	const content = new Content({ page: new URL("http://site/"), caches: new MemCaches(), fetch: site(files) });
+	const offline = new Offline({ shell: async () => true, log: () => {} });
+	await offline.keep(content, r, s);
+	offline.stats(stats(true, 1, 1));
+	assert.equal(offline.state.ready, true);
+	offline.end();
+	assert.deepEqual(offline.state, { ready: false, have: 0, all: 0, waits: false });
+});
+
 test("a kernel recovered online can start offline after the page reports ready", async () => {
 	const { release: r, files } = await release(), s = r.systems.test!, kernel = part(r, s.kernel);
 	const page = new URL("http://site/"), caches = new MemCaches(), good = site(files);

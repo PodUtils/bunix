@@ -70,17 +70,13 @@ export class Offline {
 		this.end();
 		const stop = this.#stop = new AbortController(), mine = () => this.#stop === stop && !stop.signal.aborted, all = [system.kernel, system.runtime, ...system.packs].map((d) => part(release, d));
 		this.#needed = all.slice(0, 2);
-		this.#kept.clear();
-		// Nothing that another machine said counts for this one.
-		this.#shell = false;
-		this.#image = { ready: false, have: 0, waits: false };
 		this.#imageBytes = release.parts[system.image]?.bytes ?? 0;
 		const keep = async (parts: Named[]) => {
 			for (const p of parts) {
 				if (!mine()) return;
 				if (this.#kept.has(p.digest)) continue;
 				try {
-					await content.keep(p);
+					await content.keep(p, stop.signal);
 					if (mine()) this.#kept.add(p.digest);
 				} catch (e) {
 					if (mine()) this.#o.log(`a part is not kept: ${faultOf(e).code}: ${faultOf(e).detail}`);
@@ -111,6 +107,11 @@ export class Offline {
 
 	end(): void {
 		this.#stop.abort();
+		this.#needed = [];
+		this.#kept.clear();
+		this.#shell = false;
+		this.#imageBytes = 0;
+		this.#image = { ready: false, have: 0, waits: false };
 		this.#waits = false;
 	}
 }

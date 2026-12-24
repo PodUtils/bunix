@@ -90,18 +90,20 @@ await main(async () => {
 			const key = (type, code, key) => v.box.dispatchEvent(new KeyboardEvent(type, { code, key, ctrlKey: true, bubbles: true, cancelable: true }));
 			attach(true);
 			await new Promise((r) => setTimeout(r, 200));
-			v.pause();
-			key("keydown", "ControlLeft", "Control");
-			attach(true);
-			key("keydown", "KeyS", "s");
-			key("keyup", "KeyS", "s");
-			key("keyup", "ControlLeft", "Control");
-			await new Promise((r) => setTimeout(r, 500));
+			for (const [first, name] of [["KeyS", "s"], ["AltRight", "AltGraph"]]) {
+				v.pause();
+				key("keydown", "ControlLeft", "Control");
+				attach(true);
+				key("keydown", first, name);
+				key("keyup", "ControlLeft", "Control");
+				key("keyup", first, name);
+				await new Promise((r) => setTimeout(r, 500));
+			}
 			v.close();
 			box.remove();
 			return got;
 		})()`);
-		assert.deepEqual(got, ["29+", "31+", "31-", "29-"]);
+		assert.deepEqual(got, ["29+", "31+", "29-", "31-", "100+", "100-"], "Ctrl+S, and an AltGr without its Ctrl");
 	});
 	await check("units", async () => {
 		assert.equal((await d.sh(`${SCRIPT} status`)).trim(), "active");

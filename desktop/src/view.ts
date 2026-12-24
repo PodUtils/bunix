@@ -156,8 +156,8 @@ export class DesktopView extends EventTarget {
 
 	/** This port gets nothing more. No key stays down behind it. */
 	#leave(reconnect = true): void {
-		// A Ctrl that waits for an AltGr stays in the line, for the new worker.
-		this.#keys[reconnect ? "flush" : "cancel"]();
+		// A Ctrl that waits for an AltGr waits on, and comes to the new worker.
+		if (!reconnect) this.#keys.cancel();
 		this.#line.clear(reconnect);
 		this.#post({ t: "release" });
 		this.#post({ t: "bye" });
@@ -167,8 +167,6 @@ export class DesktopView extends EventTarget {
 
 	/** The worker behind the port ends, and another one comes with connect(). What the user types now waits for it. */
 	pause(): void {
-		// Ctrl can wait for an AltGr.
-		this.#keys.flush();
 		this.#line.pause();
 		this.live = false;
 		// What the old worker still says counts no more, above all "the keyboard is open".

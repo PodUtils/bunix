@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import "./sw-navigation.ts";
+import { withEarly } from "../../early.ts";
 import { shellKept } from "../../src/update.ts";
 import { MemCaches } from "./fakes.ts";
 
@@ -373,6 +374,11 @@ test("the real page is a page of its build, and a script of another build is fou
 	await assert.rejects(other.life("install"), /another build/);
 	other.site.page = real.replace("%BASE%keys-early.js", `p/${OLD}/keys-early.js`).replaceAll("%BASE%", `p/${BUILD}/`);
 	await assert.rejects(other.life("install"), /another build/);
+	// As pack.ts writes it: the first script is a part of the page.
+	const packed = await worker();
+	packed.site.page = withEarly(real, "self.a = 1").replaceAll("%BASE%", `p/${BUILD}/`);
+	await packed.life("install");
+	assert.ok((await packed.caches.keys()).length);
 });
 
 test("a damaged release cannot become the only offline copy", async () => {

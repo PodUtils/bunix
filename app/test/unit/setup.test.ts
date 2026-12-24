@@ -4,7 +4,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Feature, Release, System } from "../../src/release.ts";
-import { early, addedBytes, closure, costOf, machineName, partsFor, seconds, without, withoutLine } from "../../src/setup/catalog.ts";
+import { early, addedBytes, costOf, machineName, partsFor, seconds, withoutLine } from "../../src/setup/catalog.ts";
+import { closure, without } from "../../src/setup/choices.ts";
 import { fullTag, guessKeyboard, linuxLocale, zoneName } from "../../src/setup/locale.ts";
 import { fit, goodName, hostName, memorySizes, parseRecipe, PLAIN, recommended, type Settings } from "../../src/setup/recipe.ts";
 import { list, recipeWords, time } from "../../src/setup/words.ts";

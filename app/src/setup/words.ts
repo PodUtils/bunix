@@ -3,7 +3,7 @@
 // Linux word is explained where it stands. Another language is another table
 // with the same names. The numbers come from the caller, already in words.
 
-import type { FeatureGroup } from "../release.ts";
+import { CATALOG, entry } from "./choices.ts";
 import type { Page } from "./frame.ts";
 import type { State } from "./state.ts";
 
@@ -81,21 +81,22 @@ const EN = {
 		added: (what: string) => `Setup also added ${what} to your selection.`,
 		gone: (what: string) => `Setup also removed ${what} from your selection.`,
 		chosen: (n: number, bytes: string) => (n ? `${n} selected, ${bytes} to download` : "Just the basic programs, which are always included."),
+		everything: "Show everything",
+		everythingHelp: "Pick each program by itself, search, or add any program by its name.",
+		less: "Show only the usual choices",
+		allLead: "Tick exactly what you want. Nothing else is installed.",
+		find: "Search",
+		findHelp: "For example: editor, video or Python",
+		found: (n: number) => (n ? `${n} found.` : "Nothing found here. You can still add a program by its name below."),
+		name: "Another program, by its name",
+		nameHelp: (system: string) => `The name that ${system} uses for it, for example neovim. Setup installs it at the end, and asks you if it can't find it.`,
+		add: "Add",
+		badName: "That isn't the name of a program. Names have small letters, digits and dashes, for example neovim.",
+		take: (name: string) => `Remove ${name}`,
+		notHere: (n: number) => `Not possible here (${n})`,
+		notWith: (system: string) => `Nobody has tested these with ${system} yet, so setup doesn't offer them:`,
+		noLine: "These need the internet service of this site, and it has none:",
 	},
-	groups: { daily: "Everyday use", code: "Programming", server: "Servers" } satisfies Record<FeatureGroup, string>,
-	/** The features by their ids. `short` goes after "with". */
-	feature: {
-		desktop: { title: "Desktop", short: "a desktop", line: "Use a menu and a mouse pointer to work with programs in windows." },
-		browser: { title: "Web browser", short: "a web browser", line: "Browse the web with Firefox inside your Linux." },
-		office: { title: "Office programs", short: "office programs", line: "Create documents, spreadsheets and slides with LibreOffice. You can open Word and Excel files." },
-		media: { title: "Photos, music and video", short: "photo and media programs", line: "Edit pictures with GIMP. Use the media player for music and videos." },
-		python: { title: "Python", short: "Python", line: "Learn to write programs in Python. Use the included tool, pip, to install Python packages." },
-		node: { title: "Node.js", short: "Node.js", line: "Run JavaScript outside a browser. Use the included tool, npm, to install packages." },
-		code: { title: "Programming tools", short: "programming tools", line: "Build C and C++ programs with a compiler and make." },
-		containers: { title: "Containers", short: "containers", line: "Use Podman to run programs packaged in containers." },
-		tools: { title: "Handy tools", short: "handy tools", line: "Manage files side by side with mc, and see what your Linux is doing with htop. Both work without a desktop." },
-		ssh: { title: "Remote access", short: "remote access", line: "Use SSH to connect to other computers. You can copy files to and from them." },
-	} as Record<string, CardWords & { short: string }>,
 	with: (system: string, what: string) => `${system} with ${what}`,
 
 	pc: {
@@ -311,6 +312,10 @@ export const upper = (s: string): string => s.charAt(0).toUpperCase() + s.slice(
 export const list = (all: string[]): string => (all.length < 2 ? all.join("") : `${all.slice(0, -1).join(", ")} and ${all.at(-1)}`);
 
 export const systemWords = (id: string, title: string): CardWords & { project: string } => Object.hasOwn(text.systems, id) ? text.systems[id]! : { title, line: "", project: title };
-export const featureWords = (id: string): CardWords & { short: string } => Object.hasOwn(text.feature, id) ? text.feature[id]! : { title: id, short: id, line: "" };
+export const featureWords = (id: string): CardWords & { short: string } => {
+	const { title = id, line = "", short = title } = entry(id) ?? {};
+	return { title, line, short };
+};
+export const groupWords = (id: string): string => CATALOG.groups[id] ?? id;
 /** What a recipe has, in a few words: "Debian with a desktop and a web browser". */
 export const recipeWords = (system: string, features: string[]): string => (features.length ? text.with(system, list(features.map((f) => featureWords(f).short))) : system);

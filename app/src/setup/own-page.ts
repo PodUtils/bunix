@@ -19,7 +19,7 @@ export interface OwnChoice {
 
 export function drawChoice(root: HTMLElement, x: OwnChoice, start: (source: File | string) => void, back: () => void): void {
 	const t = text.own, why = h("p", { className: "trouble", id: "setup-no", role: "alert", tabindex: -1, hidden: !x.no }, x.no);
-	const file = h("input", { type: "file", hidden: true, id: "own-file" }), name = h("input", { type: "text", id: "own-name", value: x.name, placeholder: "fedora:latest", autocomplete: "off", spellcheck: false, "aria-describedby": "own-name-help" });
+	const file = h("input", { type: "file", hidden: true, id: "own-file" }), name = h("input", { type: "text", id: "own-name", value: x.name, placeholder: "fedora:latest", autocomplete: "off", spellcheck: "false", "aria-describedby": "own-name-help" });
 	file.onchange = () => { if (file.files?.[0]) start(file.files[0]); };
 	const get = () => {
 		x.name = name.value.trim();
@@ -40,7 +40,7 @@ export function drawChoice(root: HTMLElement, x: OwnChoice, start: (source: File
 		body: [
 			h("p", { className: "quiet" }, t.arm), h("p", { className: "quiet" }, t.time), why,
 			h("h2", {}, t.fileTitle), h("p", {}, t.file), h("p", { className: "row" }, h("button", { className: "main", id: "own-choose", onclick: () => file.click() }, t.choose), file),
-			h("h2", {}, t.imageTitle), h("div", { className: "field" }, h("label", { htmlFor: "own-name" }, t.image), name, h("p", { className: "quiet", id: "own-name-help" }, t.imageHelp)),
+			h("h2", {}, t.imageTitle), h("div", { className: "field" }, h("label", { for: "own-name" }, t.image), name, h("p", { className: "quiet", id: "own-name-help" }, t.imageHelp)),
 			h("p", { className: "row" }, h("button", { className: "plain", id: "own-get", onclick: get }, t.get)),
 		],
 		side: [plain(text.back, back, "setup-back")],

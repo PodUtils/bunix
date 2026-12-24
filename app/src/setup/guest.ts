@@ -105,6 +105,12 @@ export class SetupOps {
 		if (end.code !== 0 || end.silent) throw new CodedError("guest-refused", `command ended with ${end.code ?? "a signal"}`);
 	}
 
+	/** Switch something on or off, as root. */
+	async order(program: string[]): Promise<void> {
+		const end = await stream(this.#machine(), { file: "/usr/bin/env", args: program, silence: 120_000 }, (_, s) => this.onLine(s));
+		if (end.code !== 0 || end.silent) throw new CodedError("guest-refused", `${program[0]} ended with ${end.code ?? "a signal"}`);
+	}
+
 	/** `limit` is the longest silence. A working package manager may take minutes. */
 	async run(op: SetupOp, args: string[], on: (part: number) => void = () => {}): Promise<SetupAnswer> {
 		const limit = this.#agent.limits[op];

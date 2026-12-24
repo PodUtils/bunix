@@ -7,7 +7,9 @@
 import type { Problem } from "../checks.ts";
 import type { Release, System } from "../release.ts";
 import { scene } from "../scene.ts";
-import { closure, costOf, machineName, seconds, without, type Chosen, type Cost, type Here } from "./catalog.ts";
+import { costOf, machineName, seconds, type Chosen, type Cost, type Here } from "./catalog.ts";
+import { choose } from "./choices.ts";
+import type { Look } from "./choose.ts";
 import { h } from "./dom.ts";
 import { fileWords, reviewFile } from "./file-review.ts";
 import { drawFrame, drawView, pagesOf, plain, type Page } from "./frame.ts";
@@ -62,6 +64,8 @@ export class Wizard {
 	/** The line was measured, or that did not work. */
 	tried = false;
 	no: string | { home: string } = "";
+	/** How the page of the programs looks now. */
+	readonly look: Look = { everything: false, find: "" };
 	/** The user came from the summary to change one thing, and goes back there. */
 	#detour = false;
 	#file: FileRecipe | null = null;
@@ -145,8 +149,7 @@ export class Wizard {
 
 	/** Turn a feature on, with what it needs, or off, with what needs it. */
 	feature(id: string, on: boolean): void {
-		const all = this.system.features ?? {}, { features } = this.recipe;
-		this.set({ features: on ? closure(all, [...features, id]) : without(all, features, id) });
+		this.set({ features: choose(this.system.features ?? {}, this.recipe.features, id, on) });
 	}
 
 	async #install(x: Recipe, quick: boolean): Promise<void> {

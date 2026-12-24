@@ -1,30 +1,13 @@
 // SPDX-License-Identifier: 0BSD
-// What setup offers, and what a choice costs. All of it comes from the
-// release: a feature is there only when the build has installed, started and
-// checked it with its system.
+// What a choice costs, and which parts of the release it brings. All of it
+// comes from the release: a feature is there only when the build has
+// installed, started and checked it with its system.
 
 import { layeredIn, requiredLayers } from "../../systems/layers.ts";
-import { part, type Digest, type Feature, type FeatureGroup, type Named, type Release, type System } from "../release.ts";
+import { part, type Digest, type Feature, type Named, type Release, type System } from "../release.ts";
+import { closure, without } from "./choices.ts";
 import { BASE_SECONDS, SECONDS } from "./estimate.ts";
 import type { Recipe } from "./recipe.ts";
-
-export const GROUPS: FeatureGroup[] = ["daily", "code", "server"];
-
-/** The chosen features and all that they need, each after what it needs. */
-export function closure(all: Record<string, Feature>, ids: string[]): string[] {
-	const out: string[] = [], add = (id: string, way: string[]) => {
-		if (out.includes(id) || way.includes(id) || !Object.hasOwn(all, id)) return;
-		for (const n of all[id]!.needs) add(n, [...way, id]);
-		out.push(id);
-	};
-	for (const id of ids) add(id, []);
-	return out;
-}
-
-/** The features that stay when `id` goes: without those that need it. */
-export function without(all: Record<string, Feature>, ids: string[], id: string): string[] {
-	return ids.filter((x) => !closure(all, [x]).includes(id));
-}
 
 /** The same release without the features that need the package manager: the page has no way for it to its servers. */
 export function withoutLine(r: Release): Release {

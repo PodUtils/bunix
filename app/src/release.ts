@@ -72,16 +72,13 @@ export interface GuestAgent {
 	limits: Record<string, number>;
 }
 
-/** The headings of the list of features in setup. */
-export type FeatureGroup = "daily" | "code" | "server";
-
 /**
  * Programs that a user can pick in setup. It is here only when the build has
- * installed it, started it and checked it with this system. The page has the
- * words for its id (setup/words.ts).
+ * installed it, started it and checked it with this system. The words for its
+ * id, its group and what it needs come from features/catalog.json.
  */
 export interface Feature {
-	group: FeatureGroup;
+	group: string;
 	/** A part of the recommended setup. */
 	recommended?: boolean;
 	/** Ids of features that it needs. */
@@ -91,6 +88,9 @@ export interface Feature {
 	/** The same packages as a layer: files that lie between the image and the changes. Null: the guest installs the packages. */
 	layer: Digest | null;
 	packs: Digest[];
+	/** A program with its arguments that switches it on after its packages are there, and one that switches it off again. They run as root. */
+	on?: string[];
+	off?: string[];
 	/** A program with its arguments that ends with 0 when the feature works. Setup runs it as the user before it says "ready". */
 	check?: string[];
 	/** The least memory in MiB with which it works as it should, if that is more than the system has. */

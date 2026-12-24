@@ -3,7 +3,7 @@
 // of it into the wizard. Only absent fields get defaults.
 
 import type { Release } from "../release.ts";
-import { closure } from "./catalog.ts";
+import { bundled, conflict } from "./choices.ts";
 import { KEYBOARDS, realZone } from "./locale.ts";
 import { goodName, hidden, recommended, type Recipe, type Settings } from "./recipe.ts";
 
@@ -78,6 +78,12 @@ function settings(value: unknown, usual: Settings): Settings {
 	};
 }
 
+/** The features with what they need. Two that cannot stand beside each other are a mistake of the file. */
+function together(all: Parameters<typeof bundled>[0], ids: string[]): string[] {
+	const out = bundled(all, ids), two = conflict(out);
+	return two ? bad("$.features", `"${two[0]}" and "${two[1]}" exclude each other`) : out;
+}
+
 export function parseSetupFile(source: string, release: Release, usual: Settings, memoryGiB: number | null): FileRecipe {
 	if (source.length > FILE_BYTES || new TextEncoder().encode(source).length > FILE_BYTES) bad("$", "the file exceeds 1 MiB");
 	let parsed: unknown;
@@ -92,7 +98,7 @@ export function parseSetupFile(source: string, release: Release, usual: Settings
 	if (typeof system !== "string" || !Object.hasOwn(release.systems, system)) return bad("$.system", "this system is unavailable");
 	const p = release.systems[system]!, all = p.features ?? {};
 	const defaults = recommended({ ...release, system }, usual, memoryGiB);
-	const features = Object.hasOwn(x, "features") ? closure(all, list(x.features, "$.features", (id) => Object.hasOwn(all, id), "this feature is unavailable")) : defaults.features;
+	const features = Object.hasOwn(x, "features") ? together(all, list(x.features, "$.features", (id) => Object.hasOwn(all, id), "this feature is unavailable")) : defaults.features;
 	const packages = Object.hasOwn(x, "packages") ? list(x.packages, "$.packages", packageName, "expected a package name") : [];
 	const commands = Object.hasOwn(x, "commands") ? list(x.commands, "$.commands", (s) => !hidden.test(s), "expected one line without hidden or control characters") : [];
 	const chosen = Object.hasOwn(x, "settings") ? settings(x.settings, usual) : { ...usual };

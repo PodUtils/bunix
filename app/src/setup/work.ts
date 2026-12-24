@@ -238,9 +238,10 @@ export class SetupWork implements Work {
 	}
 
 	async install(id: string, on: (part: number) => void): Promise<string[]> {
-		const f = this.system.features![id]!;
-		if (this.system.layered?.includes(id) || f.layer || !f.packages.length) return [];
-		return (await this.#lined(this.#ops().run("install", f.packages, on))).packages ?? [];
+		const f = this.system.features![id]!, there = this.system.layered?.includes(id) || f.layer || !f.packages.length;
+		const got = there ? [] : (await this.#lined(this.#ops().run("install", f.packages, on))).packages ?? [];
+		if (f.on) await this.#lined(this.#ops().order(f.on));
+		return got;
 	}
 
 	async installPackage(...names: string[]): Promise<void> {

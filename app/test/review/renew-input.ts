@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: 0BSD
 import { createRequire } from "node:module";
+import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { main } from "../case.ts";
 import { PROMPT } from "../site.ts";
@@ -34,6 +35,56 @@ const options: import("../../serve.ts").Options = { first: (_req, res, file) => 
 } };
 
 await main({
+	cache: { options, async run(x) {
+		const mib = 1048576, size = Number(process.env.REVIEW_CACHE_MIB ?? 64);
+		x.ok(Number.isInteger(size) && size >= 4 && size <= 160, "guest cache sample size");
+		const t = await x.first(init + "\nbunixTest.extra = {measureSave:true};");
+		await t.waitRunning();
+		await t.waitText(PROMPT);
+		await t.must(`head -c ${size * mib} /dev/urandom >/home/user/review-cache && sync`, "root", 150000);
+		const cached = `awk '/^Cached:/{print $2}' /proc/meminfo`;
+		for (const keep of [false, true]) {
+			// Prepare the same kind of parent checkpoint with the file cache cold.
+			const cold = Number(await t.must(`sync; echo 3 >/proc/sys/vm/drop_caches; ${cached}`));
+			await t.p.evaluate("bunix.session.machine.freeze().then(() => bunix.session.machine.resume())");
+			const warm = Number(await t.must(`cat /home/user/review-cache >/dev/null && ${cached}`));
+			x.ok(warm - cold >= size * 1024 * 0.7, "the guest actually retained the sample file");
+			let peak = 0;
+			const sample = () => {
+				try { peak = Math.max(peak, Number(readFileSync("/sys/fs/cgroup/memory.current", "utf8"))); } catch {}
+			};
+			sample();
+			const meter = setInterval(sample, 100), start = performance.now();
+			let result;
+			try {
+				result = await t.p.evaluate(`(async () => {
+					const m = bunix.session.machine;
+					const r = await m.freeze({quick:true, keepCaches:${keep}});
+					return {b:r.bytes, live:r.live, park:r.parkMs, observed:await m.ask("review-save-cost")};
+				})()`) as { b: number; live: number; park: number; observed: { drop: boolean; stored: {bytes:number; size:number; ms:number} } };
+			} finally { clearInterval(meter); sample(); }
+			const wall = Math.round(performance.now() - start);
+			x.eq(result.observed.drop, !keep, "SDK cache policy");
+			x.eq(result.observed.stored.bytes, result.b, "snapshot-file byte counter");
+			x.note(JSON.stringify({ keep, fileMiB:size, coldKiB:cold, warmKiB:warm, bytes:result.b,
+				fileEnd:result.observed.stored.size, livePages:result.live, parkMs:Math.round(result.park), writeMs:Math.round(result.observed.stored.ms),
+				wallMs:wall, cgroupSamplePeakMiB:Math.round(peak/mib) }));
+			if (!keep) await t.p.evaluate("bunix.session.machine.resume()");
+		}
+		// This checkpoint already contains the warm pages. Measure a real close
+		// of its returned guest separately from the preceding newly warmed delta.
+		await t.p.evaluate("bunix.session.machine.release()");
+		await t.p.reload();
+		x.eq((await t.waitRunning()).how, "resumed", "returned from the warm checkpoint");
+		const actual = await t.p.evaluate(`(async () => {
+			const m = bunix.session.machine, start = performance.now(), confirmed = m.saveNow(4200);
+			const wall = Math.round(performance.now()-start), written = m.written;
+			const sample = await m.ask("review-save-cost");
+			m.goOn();
+			return {confirmed, written, wall, ...sample};
+		})()`);
+		x.note(`actual warm return ${JSON.stringify(actual)}`);
+	} },
 	flag: { options, async run(x) {
 		const t = await x.first(init);
 		await t.waitRunning();
@@ -133,7 +184,6 @@ await main({
 		x.eq(/\nvalue-(old|sent)\n/.exec(text)![1], "sent", "the confirmed save retained the queued console command");
 	} },
 	pressure: { options, async run(x) {
-		// A renewed worker holds nothing. So this looks at the changes of a guest under load, and none may stay behind.
 		const t = await x.first(init + "\nbunixTest.extra = {reviewRequests:true};");
 		await t.waitRunning();
 		await t.waitText(PROMPT);
@@ -180,10 +230,11 @@ PY`);
 			x.eq(await t.p.evaluate("bunix.session.machine.compact().then(c => c.boot.how)"), "resumed", "worker renewal");
 			await t.waitText(new RegExp("\\bpressure done " + n + "(?:\\s|$)"));
 			const sample = await t.p.evaluate("bunix.session.machine.ask('review-requests')") as {
-				writes: number; peakBytes: number; requests: number; bytes: number; oneBuffer: boolean;
+				writes: number; heldWrites: number; peakBytes: number; requests: number; bytes: number; oneBuffer: boolean;
 			};
 			x.note(`${n} guest writers: ${JSON.stringify(sample)}`);
-			x.ok(sample.writes > 0, "the new worker observed the writes");
+			x.ok(sample.writes > 0, "the replacement received guest writes");
+			x.eq([sample.heldWrites, sample.peakBytes], [0, 0], "a normal renewal did not hold any write");
 			x.eq([sample.requests, sample.bytes, sample.oneBuffer], [0, 0, true], "all guest buffers released");
 		}
 	} },

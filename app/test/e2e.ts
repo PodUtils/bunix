@@ -399,7 +399,8 @@ await main({
 			const before = x.b.asked;
 			if (end === "reload") await t.p.reload();
 			else t = end === "kill" ? await visit(x.b, x.s) : await x.tab();
-			await t.p.waitForFunction("globalThis.bunix?.session?.state === 'running'", null, { timeout: 60_000, polling: 10 });
+			// Not waitForFunction(): in a tab that Edge opened by itself, the rule for scripts of the page counts for it too.
+			for (const late = Date.now() + 60_000; !(await t.p.evaluate("globalThis.bunix?.session?.state === 'running'").catch(() => false)); await sleep(10)) x.ok(Date.now() < late, "Linux runs");
 			const r = await t.report();
 			how.push(`${end} ${ms}: ${r.how}${r.why?.code ? ` ${r.why.code}` : ""}${x.b.asked > before ? ", asked" : ""}`);
 			await sleep(ms);

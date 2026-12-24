@@ -92,10 +92,11 @@ for (const way of ways) {
 		// A program that only RAM knows.
 		if (values.job) await t.must(COUNTER);
 		for (let i = 1; i <= rounds; i++) {
-			// Only the shell knows X.
+			// Only the shell knows X. In the first round the machine was saved already, so the page waits for 4 s of quiet (mem/src/plan.ts), and Linux
+			// writes for itself 5 s after a command.
 			await t.type(`X=${i * 7}; echo $X >f${i}; echo ok${i}`);
 			await t.waitText(new RegExp(`\\nok${i}\\n`));
-			const n = values.job ? Number(await t.must("cat /run/count")) : 0, parked = await wait(t, quiet * 1000);
+			const n = values.job ? Number(await t.must("cat /run/count")) : 0, parked = await wait(t, (quiet && i === 1 ? Math.max(quiet, 15) : quiet) * 1000);
 			// The end comes in the middle of something, so this visit can lose its memory. The reason is of interest.
 			if (quiet && parked === null) console.log(`${way} ${i}: not still after ${quiet} s: ${await t.p.evaluate("JSON.stringify([bunix.session.machine.state, bunix.session.machine.stats, bunix.log.slice(-7)])")}`);
 			if (way === "reload") await t.p.reload();

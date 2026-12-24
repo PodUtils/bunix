@@ -15,7 +15,11 @@ async function open(x: Bench) {
 	return x.tab();
 }
 
-export async function install(x: Bench): Promise<void> {
+/** Through each page with these choices, as a person does it. */
+type Pick = Record<string, string>;
+const DESKTOP: Pick = { use: "input[name=use][value=desktop]", features: "#feature-browser" };
+
+export async function install(x: Bench, pick?: Pick): Promise<void> {
 	const t = await open(x);
 	const media = await x.b.ctx.newCDPSession(t.p);
 	await t.p.setViewportSize({ width: 1366, height: 768 });
@@ -53,7 +57,18 @@ export async function install(x: Bench): Promise<void> {
 	};
 	await t.waitFor("document.querySelector('.rr-loaded')");
 	await shot("welcome");
-	await t.p.click("#setup button.main");
+	if (pick) {
+		const page = () => t.p.evaluate("document.querySelector('#setup').dataset.page") as Promise<string>;
+		await t.p.click("#setup button:has-text('Choose my own setup')");
+		await t.waitFor("document.querySelector('#setup').dataset.page !== 'welcome'");
+		for (let at = await page(); at !== "progress"; at = await page()) {
+			const choice = pick[at];
+			if (choice && !await t.p.evaluate(`document.querySelector(${JSON.stringify(choice)}).checked`)) await t.p.click(choice, { force: true });
+			await shot(at);
+			await t.p.click("#setup button.main");
+			await t.waitFor(`document.querySelector('#setup').dataset.page !== '${at}'`);
+		}
+	} else await t.p.click("#setup button.main");
 	for (const end = Date.now() + 9 * 60_000; ;) {
 		const state = await t.p.evaluate(`({ page: document.querySelector('#setup').dataset.page,
 			step: document.body.dataset.sceneStep, view: document.body.dataset.view,
@@ -100,7 +115,11 @@ let releaseIcon: () => void;
 const icon = new Promise<void>(r => { releaseIcon = r; });
 
 if (import.meta.main) await main({
-	relief: { run: install },
+	relief: { run: (x) => install(x) },
+	desktop: { async run(x) {
+		if (!x.s.main.features?.desktop || !x.s.main.features.browser) return x.note("this site has no desktop");
+		await install(x, DESKTOP);
+	} },
 	"late-worker": {
 		options: { first(_q, r, path) {
 			if (path !== "/icon-512.png") return false;

@@ -80,7 +80,7 @@ export class PopupHost {
 			return;
 		}
 		port.postMessage({ t: ACCEPTED, version: VERSION });
-		this.#host.accept(port, expected.target);
+		this.#host.accept(port, expected.target, () => win.closed);
 	};
 
 	close(): void {

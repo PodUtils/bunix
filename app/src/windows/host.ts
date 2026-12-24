@@ -9,9 +9,9 @@ import { target, type Target, type ToView } from "./protocol.ts";
 
 /** Browser windows at one time, also those that wait for their program. */
 export const MAX_VIEWS = 16;
-/** A window that is loaded again is back in this time. Else the user has closed it, and its program ends. */
+/** Keep the display for a short reload before returning it to the desktop. */
 const BACK_MS = 3000;
-/** A program that has not closed by then asks the user something. It does that on the desktop. */
+/** Give a program time to finish after a close request. */
 const ASKS_MS = 5000;
 
 export interface HostOptions {
@@ -55,13 +55,13 @@ export class WindowHost {
 		return !this.#closed && this.o.held();
 	}
 
-	accept(port: MessagePort, expected: Target): void {
+	accept(port: MessagePort, expected: Target, windowClosed?: () => boolean): void {
 		const why = !this.held ? "ownership" : !target(expected) ? "target" : this.#links.size >= MAX_VIEWS ? "limit" : null;
 		if (why) {
 			port.postMessage({ t: "error", why } satisfies ToView);
 			return port.close();
 		}
-		this.#links.add(new Binding(this, port, expected));
+		this.#links.add(new Binding(this, port, expected, windowClosed));
 	}
 
 	/** The window that a viewer asks for. For a program: start it. */
@@ -111,6 +111,8 @@ export class WindowHost {
 				continue;
 			}
 			kept.timer = setTimeout(() => {
+				// A lost port also occurs on navigation and reload. Only the opener can confirm a close.
+				if (!link.windowClosed?.()) return this.#forget(instance);
 				kept.surface.requestClose();
 				kept.timer = setTimeout(() => {
 					this.#forget(instance);

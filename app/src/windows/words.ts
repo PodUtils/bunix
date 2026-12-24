@@ -33,7 +33,7 @@ export const words = {
 	blocked: "The browser did not open the window. Allow pop-ups for this site, and try again.",
 	limit: "So many programs have a window of their own already. Close one of them first.",
 	unavailable: "The program cannot open now.",
-	asks: (title: string) => `${title || "A program"} asks you something before it closes. It is on the desktop of your Linux.`,
+	asks: (title: string) => `${title || "A program"} is still open on the desktop of your Linux.`,
 	show: "Show it",
 	install: "Add to the Start menu",
 	preparing: "The shortcut gets ready",

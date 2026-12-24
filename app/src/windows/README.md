@@ -46,7 +46,8 @@ windows go on with it.
 
 | Action | What happens |
 | --- | --- |
-| Close the browser window | The program closes, and no other one. If it asks something (a text that is not saved), it stays on the desktop, and the page says so with a button |
+| Close a popup opened by the machine page | The page asks its program to close. If it stays open, the page shows a button to return to it |
+| Close a separate viewer, or lose its connection | The program stays on the Linux desktop. Use “Close the program” in the viewer controls to ask it to close |
 | Load the window again | The same document. The program does not notice it |
 | Ctrl+Alt+End in the window | Its controls: back, move the program to the desktop, close it, add it to the Start menu |
 | A question or a note of the desktop (a copy, a file) | It comes to the window that the user has before them |

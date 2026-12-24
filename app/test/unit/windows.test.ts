@@ -74,9 +74,9 @@ function world(...surfaces: Fake[]) {
 		surfaces, held: true, visible: [] as boolean[], asks: [] as Surface[], starts: [] as string[],
 		open: null as (() => Promise<Surface | null>) | null,
 		host: null as unknown as WindowHost,
-		view(target: Target, hello = true): Port {
+		view(target: Target, hello = true, windowClosed?: () => boolean): Port {
 			const p = new Port();
-			w.host.accept(p as unknown as MessagePort, target);
+			w.host.accept(p as unknown as MessagePort, target, windowClosed);
 			if (hello) p.say({ t: "hello", version: 1, machine: MACHINE, target, lifetime: LIFE });
 			return p;
 		},
@@ -131,13 +131,13 @@ test("a viewer that greets wrongly gets nothing", async () => {
 	assert.equal(w.view(of).last("error")?.why, "ownership");
 });
 
-test("a window that is loaded again keeps its program; one that stays away ends it, and only it", async (t) => {
+test("a window that is loaded again keeps its program; closing its popup ends it, and only it", async (t) => {
 	const a = new Fake("a"), b = new Fake("b"), w = world(a, b), first = w.view(w.of(a)), other = w.view(w.of(b));
 	await tick();
 	t.mock.timers.enable({ apis: ["setTimeout"] });
 	first.say({ t: "detach" });
 	t.mock.timers.tick(2900);
-	const again = w.view(w.of(a));
+	const again = w.view(w.of(a), true, () => true);
 	for (let i = 0; i < 8; i++) await Promise.resolve();
 	assert.ok(again.last("surface"));
 	t.mock.timers.tick(60_000);
@@ -151,6 +151,21 @@ test("a window that is loaded again keeps its program; one that stays away ends 
 	assert.deepEqual(w.asks, [a]);
 	assert.deepEqual(b.calls, ["show", "port"]);
 	assert.equal(other.closed, false);
+});
+
+test("a viewer that loses its port can return after the reload timer", async (t) => {
+	const s = new Fake("one"), w = world(s);
+	const p = w.view(w.of(s), true, () => false);
+	await tick();
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	p.dispatchEvent(new Event("close"));
+	t.mock.timers.tick(60_000);
+	assert.deepEqual(s.calls, ["show", "port", "desktop"]);
+	assert.deepEqual(w.asks, []);
+	const again = w.view(w.of(s));
+	for (let i = 0; i < 8; i++) await Promise.resolve();
+	assert.equal(again.last("surface")?.instance, s.instance);
+	w.host.close();
 });
 
 test("the user moves a program to the desktop: it does not end", async () => {

@@ -84,7 +84,7 @@ const cases: Parameters<typeof main>[0] = {
 		await w.mouse.click(200, 200);
 		await w.keyboard.type("not saved");
 		await w.close();
-		await until("the notice", () => t.p.evaluate("!document.getElementById('notice').hidden && /asks you something/.test(document.getElementById('notice-text').textContent)"), 20_000);
+		await until("the notice", () => t.p.evaluate("!document.getElementById('notice').hidden && /still open on the desktop/.test(document.getElementById('notice-text').textContent)"), 20_000);
 		x.ok(await running(t, EDITOR), "the editor waits for the answer");
 		const [again] = await Promise.all([t.p.waitForEvent("popup") as unknown as Promise<Win>, t.p.evaluate("[...document.querySelectorAll('#notice button')].find((b) => b.textContent === 'Show it').click()")]);
 		await ready(again);

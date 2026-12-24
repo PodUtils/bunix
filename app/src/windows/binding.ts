@@ -20,7 +20,10 @@ export class Binding {
 	#unwatch: (() => void) | null = null;
 	#shown = true;
 
-	constructor(host: WindowHost, port: MessagePort, expected: Target) {
+	readonly windowClosed?: () => boolean;
+
+	constructor(host: WindowHost, port: MessagePort, expected: Target, windowClosed?: () => boolean) {
+		this.windowClosed = windowClosed;
 		this.#host = host;
 		this.#port = port;
 		this.#expected = expected;

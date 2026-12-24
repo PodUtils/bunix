@@ -141,7 +141,7 @@ export class Machine extends EventTarget {
 		for (let tries = 1, damaged = 0; ;) {
 			const w = this.#make(this.#opts.vmWorker ?? "vm-worker.js", "kernel");
 			this.#worker = w;
-			this.#seen = 0;
+			this.#seen = 0; this.#used = false;
 			let port: MessagePort | null = null;
 			if (this.#net) {
 				const c = new MessageChannel();
@@ -164,8 +164,7 @@ export class Machine extends EventTarget {
 				e.preventDefault();
 				this.#ended(w, { code: "worker-failed", detail: e.message || "" });
 			};
-			// A later worker of this page goes on with a guest that somebody uses.
-			w.postMessage({ t: "boot", protocol: PROTOCOL, cfg: { ...this.#cfg, hold: !this.#used && !this.compactions }, port } satisfies ToVm, port ? [port] : []);
+			w.postMessage({ t: "boot", protocol: PROTOCOL, cfg: this.#cfg, port } satisfies ToVm, port ? [port] : []);
 			const b = await booted.promise;
 			this.#cfg.fresh = false;
 			if (this.#closed) throw new CodedError("state", "the machine is closed");

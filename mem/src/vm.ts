@@ -162,7 +162,7 @@ export class Vm {
 		if (!restore && image && distro?.info.prefetch) void image.fetchRange(0, Math.min(image.store.chunks, Math.ceil(distro.info.prefetch / CHUNK)));
 
 		// Before the guest runs: its first write can come at once.
-		if (how === "resumed" && cfg.hold) data?.hold?.begin();
+		if (how === "resumed") data?.hold?.begin();
 		let first: ((b: Uint8Array) => void) | null = onOutput;
 		try {
 			const kernel = await createKernelOn({

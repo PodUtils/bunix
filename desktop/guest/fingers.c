@@ -13,22 +13,39 @@
 #define SERVICE "/run/web-desktop-hid"
 
 static int s = -1;
-/* The kinds of devices that X reads. */
-static uint8_t opened;
+/* The kinds of devices that are open, that X has switched on, and that the page
+ * knows of. X opens a new device to look at it, closes it, and opens it again
+ * some tenths of a second later to read it: a line that is drawn in between
+ * reaches nobody. So "open" alone does not count. Without XInput 2 nobody tells
+ * what is on, and "open" must do. */
+static uint8_t opened, enabled = 0xff, told;
 
 int fingers_can(void) { return !access(SERVICE, W_OK); }
 int fingers_fd(void) { return s; }
 
 void fingers_tell(void)
 {
-	if (opened) frame('i', 0, &opened, 1);
+	if (told) frame('i', 0, &told, 1);
+}
+
+static void news(void)
+{
+	if (told == (opened & enabled)) return;
+	told = opened & enabled;
+	frame('i', 0, &told, 1);
+}
+
+void fingers_enabled(uint8_t kinds)
+{
+	enabled = kinds;
+	news();
 }
 
 static void end(void)
 {
 	close(s);
 	s = -1, opened = 0;
-	frame('i', 0, &opened, 1);
+	news();
 }
 
 /* One message of the service. 1: the answer to an order, 0: news, -1: none. */
@@ -36,7 +53,8 @@ static int take(void)
 {
 	uint8_t d[2];
 	if (recv(s, d, 2, 0) != 2) return end(), -1;
-	if (d[1] != opened) opened = d[1], frame('i', 0, &opened, 1);
+	opened = d[1];
+	news();
 	return d[0];
 }
 

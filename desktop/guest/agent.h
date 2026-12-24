@@ -53,6 +53,9 @@ int client(int argc, char **argv);
 void volume_send(void);
 
 /* hid.c: the devices for touch and pen, in a service of the system. */
+#define TOUCH_NAME "web touch screen"
+/* GTK looks for "pen" in the names. */
+#define PEN_NAME "web pen"
 int hid_serve(void);
 /* visuals.c: tell GTK its visuals, so that it does not load OpenGL. */
 void visuals_tell(struct x11 *x);
@@ -62,6 +65,8 @@ int fingers_fd(void);
 void fingers_read(void);
 void fingers_order(const uint8_t *d, size_t n);
 void fingers_tell(void);
+/* The kinds of devices that X has switched on, one bit for each. */
+void fingers_enabled(uint8_t kinds);
 
 /* Whether a program must have taken the input too: the one that got the click, or the active one. */
 enum client { NO_CLIENT, AFTER_CLICK, AFTER_PASTE };
@@ -77,7 +82,7 @@ int wm_ask(uint32_t id, enum client client);
 void pointer_start(struct x11 *x);
 void pointer_reset(void);
 int pointer_wait(uint32_t id, uint8_t button, uint8_t down);
-int pointer_event(const uint8_t e[32], uint32_t *id);
+int pointer_event(struct x11 *x, const uint8_t e[32], uint32_t *id);
 void paste_start(struct x11 *x);
 void paste_reset(void);
 void paste_wait(uint32_t id, int click);

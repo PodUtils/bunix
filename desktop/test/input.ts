@@ -335,8 +335,10 @@ print([(v.get_depth(), v.get_red_pixel_details()[0], v.get_visual_type().value_n
 			await d.until("the agent", () => d.eval("lab.view.agent.up"), 30_000);
 			await line();
 			await sees(3);
-			await d.until("a pen again", async () => (await pen("mouseMoved", 320 + Math.random() * 50, 0), await user("xinput list --name-only")).includes("web pen Pen"), 20_000, 300);
-			await sleep(500);
+			// X opens a new device twice before it reads it. The first line at the moment when the page has a pen again must come too.
+			await d.sh("pkill -x web-desktop-age");
+			await d.until("the page knows again", () => d.eval("!lab.view.agent.up"), 10_000, 20);
+			await d.until("a pen again", () => d.eval("lab.view.agent.takes('pen')"), 30_000, 5);
 			await line();
 			await sees(4);
 			assert.equal((await presses()).at(-1), "pen");

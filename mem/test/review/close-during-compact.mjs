@@ -8,9 +8,8 @@ try {
   const page = browser.ctx.pages()[0];
   await page.goto(`http://127.0.0.1:${server.port}/index.html?manual&mem=256`);
   await page.waitForFunction("typeof window.start === 'function'");
-  await page.evaluate(async worker => { await (await window.start({vmWorker:worker})).ready; }, process.argv[2] || "vm-worker.js");
-  await page.evaluate("machine.ready.then(() => true)");
-  await page.evaluate("machine.exec('echo before > /root/before; sync').then(r => r.exitCode)");
+  await page.evaluate(async worker => { await window.start({vmWorker:worker}); }, process.argv[2] || "vm-worker.js");
+  assert.equal(await page.evaluate("machine.exec('echo before > /root/before && sync').then(r => r.exitCode)"), 0);
   const result = await page.evaluate(async () => {
     const original = Worker.prototype.postMessage;
     const on = machine.goOn.bind(machine);
@@ -30,6 +29,12 @@ try {
       const compact = machine.compact();
       await Promise.race([released.promise, compact]);
       await new Promise(resolve => setTimeout(resolve, 100));
+      if (machine.state !== "suspended") {
+        await compact;
+        const write = await machine.exec("echo after > /root/after && sync && cat /root/after");
+        return { saved, continued, state: machine.state, answer: write.stdout.trim(),
+          savedForDisk: (await machine.refresh()).saved };
+      }
       const hold = { saved, continued, state: machine.state };
       machine.goOn();
       const { boot } = await compact;

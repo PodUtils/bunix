@@ -64,8 +64,10 @@ export interface SnapMeta {
 	kernelId: string;
 	/** Names the form of `host` and the set of devices. */
 	abi: string;
-	/** The number of CPUs that the machine was asked to have. */
+	/** The online CPUs in the saved kernel. */
 	cpus: number;
+	/** The CPU count in the profile used for this boot. */
+	requestedCpus?: number;
 	memoryBytes: number;
 	savedAt: number;
 	disks: DiskState[];
@@ -145,6 +147,12 @@ export function snapshotMatches(file: SnapFile, now: MachineNow): Match {
 	return metaMatches(file.meta<SnapMeta>(), now);
 }
 
+/** The same profile can resume the CPUs it received when it booted. */
+export function cpuMismatch(meta: SnapMeta, requested: number): Differs | null {
+	if (meta.cpus === requested || meta.requestedCpus === requested) return null;
+	return { code: "snapshot-other-cpus", detail: `the save has ${meta.cpus} CPUs, this start requests ${requested}` };
+}
+
 /** The same rule for a meta block from any place. */
 export function metaMatches(meta: SnapMeta | null, now: MachineNow): Match {
 	const no = (code: Code, detail: string): Match => ({ ok: false, code, detail });
@@ -161,7 +169,8 @@ export function profileMatches(meta: SnapMeta, now: MachineNow): Match {
 	const no = (code: Code, detail: string): Match => ({ ok: false, code, detail });
 	if (meta.kernelId !== now.kernelId) return no("snapshot-other-kernel", `${meta.kernelId}, not ${now.kernelId}`);
 	if (meta.abi !== now.abi) return no("snapshot-other-abi", `${meta.abi}, not ${now.abi}`);
-	if (meta.cpus !== now.cpus) return no("snapshot-other-cpus", `${meta.cpus}, not ${now.cpus}`);
+	const topology = cpuMismatch(meta, now.cpus);
+	if (topology) return { ok: false, ...topology };
 	if (meta.memoryBytes !== now.memoryBytes) return no("snapshot-other-memory", `${meta.memoryBytes / 1048576} MiB, not ${now.memoryBytes / 1048576}`);
 	return { ok: true, meta };
 }

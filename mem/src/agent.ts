@@ -3,6 +3,7 @@
 // podos). It answers each line with one line of JSON, and a question starts
 // no program and takes no memory in the guest.
 
+import type { KernelInstance } from "unkernel-sdk/core/instance.ts";
 import { CodedError } from "./codes.ts";
 
 /** The SDK's pipe process, as far as this file uses it. */
@@ -109,4 +110,56 @@ export class GuestAgent {
 		void this.#w.close().catch(() => {});
 		void this.#r.cancel().catch(() => {});
 	}
+}
+
+/** Stop waiting when the caller cancels. A late guest reply can still drain in order. */
+export async function waitGuest<T>(read: () => Promise<T>, signal?: AbortSignal, ms?: number): Promise<T | undefined> {
+	signal?.throwIfAborted();
+	let timer: ReturnType<typeof setTimeout> | number | undefined;
+	let cancel: (() => void) | undefined;
+	const limit = new Promise<undefined>((resolve, reject) => {
+		if (ms !== undefined) timer = setTimeout(resolve, ms);
+		if (signal) {
+			cancel = () => reject(signal.reason);
+			signal.addEventListener("abort", cancel, { once: true });
+		}
+	});
+	try {
+		const result = await Promise.race([limit, read()]);
+		signal?.throwIfAborted();
+		return result;
+	} finally {
+		clearTimeout(timer);
+		if (cancel) signal!.removeEventListener("abort", cancel);
+	}
+}
+
+/** Check the guest before asking a kernel without stopped-task support to save. */
+export async function stoppedTasks(agent: GuestAgent | null, kernel: Pick<KernelInstance, "exec">, signal?: AbortSignal): Promise<string[]> {
+	signal?.throwIfAborted();
+	const helper = agent?.stopped();
+	if (helper) {
+		const reply = await waitGuest(() => helper.catch(() => undefined), signal, 100);
+		if (reply !== undefined) return reply;
+	}
+	const cancel = new AbortController();
+	const limit = AbortSignal.any([cancel.signal, AbortSignal.timeout(5000), ...(signal ? [signal] : [])]);
+	try {
+		return (await waitGuest(() => {
+			const ps = readThreads(kernel, limit);
+			// A helper can finish while ps starts. Either successful scan is enough.
+			return helper ? Promise.any([ps, helper]) : ps;
+		}, limit))!;
+	} catch {
+		signal?.throwIfAborted();
+		throw new CodedError("guest-silent", "could not check for stopped guest threads");
+	} finally {
+		cancel.abort();
+	}
+}
+
+async function readThreads(kernel: Pick<KernelInstance, "exec">, signal: AbortSignal): Promise<string[]> {
+	const r = await kernel.exec("/usr/bin/ps", ["-eLo", "tid=,state=,comm="], { user: "root", signal });
+	if (r.exitCode !== 0 || !/^\s*\d+\s+\S\s+/m.test(r.stdout)) throw new Error("no thread list");
+	return [...r.stdout.matchAll(/^[ \t]*(\d+)[ \t]+[Tt][ \t]+(.+)$/gm)].map(m => `${m[2]}[${m[1]}]`);
 }

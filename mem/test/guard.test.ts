@@ -156,6 +156,32 @@ test("each part of the machine's identity counts", async () => {
 	assert.ok(!both.ok && both.code === "snapshot-old", "the disk decides before the kernel");
 });
 
+test("an unsupported CPU change leaves the saved machine available to its original profile", async () => {
+	const { checkSnapshot, withBootHandles } = await import("../src/vm-snapshot.ts");
+	const dir = new MemDir(), mem = new Uint8Array(PAGE).fill(41);
+	const now = { cpus: 2, kernelId: "k", abi: "a", memoryBytes: PAGE, disks: [disk()] };
+	const meta = { ...now, version: 2, cpus: 4, disks: [now.disks[0]!.snapshotState!()] };
+	let s = await SnapFile.open(dir, new Codec(wasm));
+	await s.save(mem, undefined, meta);
+	let closed = false;
+	await assert.rejects(withBootHandles(async keep => {
+		keep({ close() { closed = true; } });
+		return checkSnapshot(keep(s), now, false);
+	}), { code: "snapshot-other-cpus" });
+	assert.ok(closed);
+	s = await SnapFile.open(dir, new Codec(wasm));
+	try {
+		assert.equal(checkSnapshot(s, { ...now, cpus: 4 }, false).ok, true);
+		const out = new Uint8Array(PAGE);
+		await s.load(out, 0);
+		assert.deepEqual(out, mem);
+		const stale = checkSnapshot(s, { ...now, disks: [disk({ gen: 5 })] }, false);
+		assert.ok(!stale.ok && stale.code === "snapshot-old");
+		await s.save(mem, undefined, { ...meta, cpus: 2, requestedCpus: 4 });
+		assert.equal(checkSnapshot(s, { ...now, cpus: 4 }, false).ok, true);
+	} finally { s.close(); }
+});
+
 test("a failed disk open releases a late handle", async () => {
 	const { withBootHandles } = await import("../src/vm-snapshot.ts");
 	const late = Promise.withResolvers<{ close(): void }>();

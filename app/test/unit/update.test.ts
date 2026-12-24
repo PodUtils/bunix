@@ -465,3 +465,26 @@ test("a verified old script still loads when its cache cannot be opened for writ
 	assert.equal(await (await b.ask(path, "worker", writes)).text(), body);
 	await Promise.all(writes);
 });
+
+test("a cold worker recovers a document route that could not be saved", async () => {
+	const store = new MemCaches(), a = await worker({}, OLD, store);
+	await a.life("install");
+	await a.life("activate");
+	const b = await worker({}, BUILD, store);
+	await b.life("install");
+	const cache = await b.caches.open(await b.current());
+	await cache.delete(new Request(ORIGIN));
+	await b.life("activate");
+	const cold = await worker({ offline: () => true }, BUILD, store);
+	let reported: string | null = null;
+	Object.assign((globalThis as unknown as { clients: object }).clients, { get: async () => ({
+		postMessage(_: string, [port]: MessagePort[]) { port!.postMessage(reported); port!.close(); },
+	}) });
+	for (const expected of [OLD, BUILD]) {
+		reported = expected === OLD ? null : BUILD;
+		const reply = await new Promise<Response>((resolve) => cold.on.get("fetch")!({
+			request: new Request(new URL("site.json", ORIGIN)), clientId: expected, respondWith: resolve, waitUntil() {},
+		}));
+		assert.equal((await reply.json()).build, expected);
+	}
+});

@@ -223,15 +223,23 @@ async function mark(old: [string, number][]): Promise<void> {
 // A document can outlive several active workers of this registration.
 const ROUTES = "bunix-routes:1:" + encodeURIComponent(sw.registration.scope);
 const routes = new Map<string, string>();
+let newestDocument: string | undefined;
 const routeKey = (id: string) => url("shell-client/" + encodeURIComponent(id));
 
 /** Remember the build of a fallback document across worker restarts. */
 async function route(id: string): Promise<string | undefined> {
 	const known = routes.get(id);
 	if (known) return known;
-	const saved = id && await caches.match(routeKey(id), { cacheName: ROUTES }).catch(() => undefined);
-	const name = saved && await saved.text();
-	if (name && name.startsWith(PREFIX)) return name;
+	if (!id || id === newestDocument) return;
+	const saved = await caches.match(routeKey(id), { cacheName: ROUTES }).catch(() => undefined);
+	const name = await saved?.text();
+	if (name?.startsWith(PREFIX)) return name;
+	// Full storage can leave no route after the worker stops. Ask the document
+	// which entry it ran. A silent document can still use the complete shell.
+	const client = await sw.clients.get(id).catch(() => undefined);
+	const build = client && await ask(client, "shell-build", 500);
+	if (typeof build === "string" && /^[0-9a-f]{12}$/.test(build)) return PREFIX + build === NAME ? undefined : PREFIX + build;
+	if (!(await hasFiles(NAME, true).catch(() => false))) return previousShell().catch(() => undefined);
 }
 
 /** Check only on recovery. Idle pages do no cleanup work. */
@@ -400,6 +408,7 @@ async function navigate(e: Event2): Promise<Response> {
 		const page = name && await fallbackPage(e, name);
 		if (page) return page;
 	}
+	newestDocument = e.resultingClientId;
 	return answer(e, root);
 }
 

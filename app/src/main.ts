@@ -16,7 +16,7 @@ import { DesktopSlot } from "./desktop.ts";
 import { pageHost } from "./host.ts";
 import { Home } from "./home.ts";
 import { dropImports } from "./import-files.ts";
-import { askWithout, dropQuestion, showWithout } from "./incomplete.ts";
+import { askWithout, dropQuestion, fetching, showWithout, type LayerNews } from "./incomplete.ts";
 import { afterInstall, keepFiles } from "./keep.ts";
 import { saveAtTheEnd } from "./leaving.ts";
 import { Look } from "./look.ts";
@@ -38,7 +38,7 @@ import { Screen } from "./terminal.ts";
 import { cover, dropNotice, el, notice, onView, show, showProblems, Steps } from "./ui.ts";
 import { typedOf } from "./typed-page.ts";
 import { shellKept, updatePage, watchInstall } from "./update.ts";
-import { say, size, words } from "./words.ts";
+import { say, words } from "./words.ts";
 
 /** A test sets it before the page loads. */
 interface TestHooks {
@@ -75,8 +75,7 @@ export class App {
 	/** `look` before `typed`: keys that came before this script go through `typed` at once, and `look` hears of them. */
 	readonly steps = new Steps(); readonly look = new Look(this.base); readonly typed = typedOf(this);
 	readonly status = new Status(); readonly programs = new Programs(this);
-	readonly menu = new Menu(this);
-	readonly desktop = new DesktopSlot(this);
+	readonly menu = new Menu(this); readonly desktop = new DesktopSlot(this);
 	readonly setup = new Setup(this);
 	/** The release of the machine that setup makes. */
 	release: Release | null = null;
@@ -372,10 +371,7 @@ export class App {
 			this.steps.progress(p.done, p.all);
 			this.#heard = performance.now();
 		});
-		on<{ digest: string; done: number; all: number }>("layer", (l) => {
-			this.#heard = performance.now();
-			this.steps.more(text.incomplete.fetching(s.release.parts[l.digest]?.of ?? s.system.layered ?? [], size(l.done), size(l.all)));
-		});
+		on<LayerNews>("layer", (l) => (this.#heard = performance.now(), this.steps.more(fetching(l, s))));
 		on<Uint8Array>("output", (d) => (this.#terminal().write(d), this.typed.output(d)));
 		on<string>("log", (l) => this.note(l));
 		on<MachineStats>("stats", (x) => this.#stats(x, s));

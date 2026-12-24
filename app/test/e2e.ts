@@ -370,7 +370,7 @@ await main({
 		}
 		// Who says "Leave" in the same moment was warned, and the save may need longer than that. After a second nothing may be lost.
 		const lost = how.filter((h) => !h.includes("resumed") && !(x.b.thinks < 1000 && h.endsWith("asked")));
-		x.note(`${how.length} closes, with a question of the browser: ${how.filter((h) => h.endsWith("asked")).length}, started from the disk: ${lost.join("; ") || "none"}`);
+		x.note(`${how.length} closes, with a question of the browser: ${how.filter((h) => h.endsWith("asked")).length}, started from the disk: ${how.filter((h) => !h.includes("resumed")).join("; ") || "none"}`);
 		// The save can need more time than a page has. Then the browser asks, and this user says "leave" after a moment.
 		x.eq(lost, [], "a page that closes while the machine changes its worker");
 		for (const l of load) l.stdin!.end();

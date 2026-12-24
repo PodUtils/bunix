@@ -17,7 +17,7 @@ export interface SaveStats {
 	flushMs: number;
 	/** The time to read the new part back and compare it. */
 	verifyMs: number;
-	/** The save survives a power cut. False: the names of new files are not safe yet, and some time later they are. */
+	/** The name of the file that holds this save is durable. */
 	named: boolean;
 }
 

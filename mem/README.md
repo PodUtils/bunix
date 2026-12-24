@@ -182,3 +182,11 @@ against all live disks, including the rule for protected writes.
 It loads RAM from the head whose disk views passed. If every candidate
 is refused, the newest head stays selected and the live disks stay open.
 A storage read error stops startup.
+
+To inspect writes on an untouched return, run
+`PAIR_TRACE=1 node mem/test/return-close.ts reload sealed` on a built
+test site. The trace counts guest write, zero, discard and flush requests
+before the worker reports running, in the next 200 ms, and after that
+until the first seal. It gives the offsets and sizes of the first 24.
+A held request may complete much later. The resume flag shows time
+overlap with the guest command. It cannot identify the issuing process.

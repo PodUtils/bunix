@@ -393,7 +393,8 @@ test("a late desktop import uses the kept module even when its name has no .js s
 });
 
 test("a runtime worker can load from its versioned site URL when its cache cannot be read", async () => {
-	const w = await worker(), path = `c/${RELEASE}/vm-worker.js`, original = globalThis.fetch;
+	const digest = await digestOf(new TextEncoder().encode("export {};"));
+	const w = await worker(), path = `c/${digest}/vm-worker.js`, original = globalThis.fetch;
 	const unavailable = async () => { throw new Error("cache read failed"); };
 	w.caches.open = unavailable;
 	w.caches.match = unavailable;

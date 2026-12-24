@@ -2,7 +2,8 @@
 // Keep the small files of one build. Let the browser serve large downloads
 // and wasm so it can reuse compiled code. The kernel keeps its image in OPFS.
 
-import { isDigest } from "./release.ts";
+import { partDigest } from "./content.ts";
+import { isDigest, isFileName, type Part } from "./release.ts";
 import type { Published } from "./releases.ts";
 
 declare const BUILD: string;
@@ -45,12 +46,12 @@ class Refresh {
 
 	constructor(ms: number) { this.ms = ms; }
 
-	async read(e: Event2, u: string): Promise<Response> {
+	async read(e: Event2, u: string, local: () => Promise<Response | undefined>): Promise<Response> {
 		const request = ++this.#requests;
 		this.#readers++;
 		let lookup: Promise<Response | undefined> | undefined;
 		const fallback = async () => {
-			const hit = this.#latest ? undefined : await (lookup ??= cached(u));
+			const hit = this.#latest ? undefined : await (lookup ??= local());
 			return this.#latest?.clone() ?? hit;
 		};
 		const stop = new AbortController();
@@ -299,16 +300,21 @@ async function keptRelease(u: string): Promise<Response | undefined> {
 const cached = (u: string) => caches.match(u, { cacheName: NAME }).catch(() => undefined);
 
 async function answer(e: Event2, u: string): Promise<Response> {
-	if (files.has(u) && !u.startsWith(url("p/")) && !u.startsWith(url("c/"))) {
-		const name = await route(e.clientId ?? "");
+	const id = e.clientId ?? "", refresh = FRESH.get(u);
+	if (refresh) return refresh.read(e, u, async () => {
+		const current = await cached(u);
+		if (current) return current;
+		const name = await route(id);
+		return name ? caches.match(u, { cacheName: name }) : undefined;
+	});
+	if (e.request.mode !== "navigate" && files.has(u) && !u.startsWith(url("p/")) && !u.startsWith(url("c/"))) {
+		const name = await route(id);
 		if (name) {
 			const hit = await caches.match(u, { cacheName: name });
-			if (hit) return hit;
-			if (!FRESH.has(u)) throw new Error("a file of the open page is missing");
+			if (!hit) throw new Error("a file of the open page is missing");
+			return hit;
 		}
 	}
-	const refresh = FRESH.get(u);
-	if (refresh) return refresh.read(e, u);
 	const hit = await cached(u);
 	if (hit) return hit;
 	const release = /^c\/[0-9a-f]{64}\/release\.json$/.test(u.slice(root.length));
@@ -383,9 +389,58 @@ const PART = /^c\/[0-9a-f]{64}\/[^/]+$/;
 const scriptRequest = (r: Request) => ["script", "worker", "sharedworker"].includes(r.destination);
 const kept = (u: string) => caches.match(u, { cacheName: PARTS }).catch(() => undefined);
 
+/** A desktop or runtime directory can be named by the digest of several files. */
+async function scriptPart(digest: string, file: string): Promise<Part | undefined> {
+	const read = async (r: Response | undefined) => {
+		const part: Part | undefined = (await r?.json().catch(() => null))?.parts?.[digest];
+		if (part && ["desktop", "runtime"].includes(part.role) && Number.isSafeInteger(part.bytes) && part.bytes > 0 &&
+			Array.isArray(part.files) && part.files.includes(file) && part.files.every(isFileName)) return part;
+	};
+	const descriptor = (u: string) => u.startsWith(root) && /^c\/[0-9a-f]{64}\/release\.json$/.test(u.slice(root.length));
+	for (const u of files.keys()) if (descriptor(u)) {
+		const part = await read(await cached(u) ?? await load(u, AbortSignal.timeout(2500)).catch(() => undefined));
+		if (part) return part;
+	}
+	for (const name of await caches.keys()) if (name === PARTS || name.startsWith(PREFIX) && name !== NAME) {
+		const c = await caches.open(name).catch(() => undefined);
+		for (const key of await c?.keys().catch(() => []) ?? []) if (descriptor(key.url)) {
+			const part = await read(await caches.match(key.url, { cacheName: name }).catch(() => undefined));
+			if (part) return part;
+		}
+	}
+}
+
+/** Verify a script before delivering it to the browser's script loader. */
+async function recoverScript(r: Request, u: string): Promise<Response> {
+	const reply = await fetch(r);
+	if (reply.status !== 200 || reply.redirected) throw new Error(`${u}: HTTP ${reply.status}`);
+	const [, digest, file] = u.slice(root.length).split("/"), bytes = await reply.clone().arrayBuffer();
+	if (await hashOf(bytes) !== digest) {
+		const part = await scriptPart(digest!, file!);
+		if (!part) throw new Error(`${u} has no matching release`);
+		const group: [string, ArrayBuffer][] = [];
+		let left = part.bytes;
+		for (const name of part.files) {
+			let body = bytes;
+			if (name !== file) {
+				const path = new URL(name, u).href;
+				const other = await kept(path) ?? await fetch(path, { cache: "no-cache", signal: r.signal });
+				if (other.status !== 200 || other.redirected) throw new Error(`${path}: HTTP ${other.status}`);
+				body = await other.arrayBuffer();
+			}
+			left -= body.byteLength;
+			if (left < 0) throw new Error(`${u} exceeds its release size`);
+			group.push([name, body]);
+		}
+		if (left || await partDigest(group) !== digest) throw new Error(`${u} has wrong bytes`);
+	}
+	return isolated(reply, "text/javascript");
+}
+
 async function runtime(r: Request, u: string): Promise<Response> {
 	const hit = await kept(u);
-	if (!hit) return isolated(await fetch(r));
+	// Content reads raw files to verify a whole part before storing it.
+	if (!hit) return scriptRequest(r) ? recoverScript(r, u) : isolated(await fetch(r));
 	// A verified desktop part can name a module without a .js suffix.
 	if (scriptRequest(r) && hit.headers.get("content-type") === "application/octet-stream" && await kept(new URL("desktop.json", u).href)) {
 		return isolated(hit, "text/javascript");

@@ -29,6 +29,8 @@ const url = (path: string) => new URL(path, sw.registration.scope).href;
 const PREFIX = `bunix-site:${encodeURIComponent(sw.registration.scope)}:`, NAME = PREFIX + BUILD;
 // Only the root registration served the previous public shell.
 const BEFORE = new URL(sw.registration.scope).pathname === "/" ? "bunix-shell-" : null;
+const isBuild = (id: unknown): id is string => typeof id === "string" && /^[0-9a-f]{12}$/.test(id);
+const shellName = (name: string) => name.startsWith(PREFIX) && isBuild(name.slice(PREFIX.length));
 const files = new Map(Object.entries(SHELL).map(([path, digest]) => [url(path), digest]));
 const digests = url("shell-digests"), stamp = url("installed-at"), root = url("./"), site = url("site.json");
 async function put(u: string, copy: Response): Promise<void> {
@@ -125,7 +127,7 @@ const KIND: [RegExp, RegExp][] = [
 function published(value: object): boolean {
 	const { format, releases, builds, images } = value as Partial<Published>;
 	if (format !== 1 || !Array.isArray(releases) || !releases.length || !releases.every(isDigest)) return false;
-	if (!Array.isArray(builds) || !builds.length || !builds.every((b) => typeof b === "string" && /^[0-9a-f]{12}$/.test(b))) return false;
+	if (!Array.isArray(builds) || !builds.length || !builds.every(isBuild)) return false;
 	if (!images || typeof images !== "object" || Array.isArray(images)) return false;
 	const entries = Object.entries(images), names = new Set(releases);
 	return entries.length > 0 && entries.every(([image, release]) => isDigest(image) && names.has(release));
@@ -205,7 +207,7 @@ async function hasFiles(name: string, current: boolean): Promise<boolean> {
 
 async function earlier(): Promise<[string, number][]> {
 	const old: [string, number][] = [];
-	for (const name of await caches.keys()) if (name.startsWith(PREFIX) && name !== NAME) {
+	for (const name of await caches.keys()) if (shellName(name) && name !== NAME) {
 		const at = await caches.match(stamp, { cacheName: name });
 		old.push([name, at ? Number(await at.text()) || 0 : 0]);
 	}
@@ -233,12 +235,12 @@ async function route(id: string): Promise<string | undefined> {
 	if (!id || id === newestDocument) return;
 	const saved = await caches.match(routeKey(id), { cacheName: ROUTES }).catch(() => undefined);
 	const name = await saved?.text();
-	if (name?.startsWith(PREFIX)) return name;
+	if (name && shellName(name)) return name;
 	// Full storage can leave no route after the worker stops. Ask the document
 	// which entry it ran. A silent document can still use the complete shell.
 	const client = await sw.clients.get(id).catch(() => undefined);
 	const build = client && await ask(client, "shell-build", 500);
-	if (typeof build === "string" && /^[0-9a-f]{12}$/.test(build)) return PREFIX + build === NAME ? undefined : PREFIX + build;
+	if (isBuild(build)) return PREFIX + build === NAME ? undefined : PREFIX + build;
 	if (!(await hasFiles(NAME, true).catch(() => false))) return previousShell().catch(() => undefined);
 }
 
@@ -281,7 +283,7 @@ async function dropOld(): Promise<void> {
 	// A restored build becomes the newest one each time it takes control.
 	await mark(old);
 	const extra = old.slice(2).map(([name]) => name);
-	if (BEFORE) extra.push(...(await caches.keys()).filter((name) => name.startsWith(BEFORE) && /^[0-9a-f]{12}$/.test(name.slice(BEFORE.length))));
+	if (BEFORE) extra.push(...(await caches.keys()).filter((name) => name.startsWith(BEFORE) && isBuild(name.slice(BEFORE.length))));
 	if (!extra.length) return;
 	const windows = (await sw.clients.matchAll({ type: "window", includeUncontrolled: true })).filter((w) => w.url.startsWith(root));
 	const key = url("open-pages"), last = old[0] && await caches.match(key, { cacheName: old[0][0] });
@@ -293,7 +295,7 @@ async function dropOld(): Promise<void> {
 		const build = await ask(w, "shell-build", 500);
 		// A document keeps its client ID until navigation. A frozen page can
 		// use any build it could have opened when we first saw that ID.
-		const possible = typeof build === "string" && /^[0-9a-f]{12}$/.test(build) ? [build] : previous.get(w.id) ?? all;
+		const possible = isBuild(build) ? [build] : previous.get(w.id) ?? all;
 		for (const name of possible) keep.add(name);
 		return [w.id, possible] as const;
 	}));
@@ -319,7 +321,7 @@ async function ofOldPage(e: Event2, u: string, build: string): Promise<Response>
 /** Several shells can contain the same release. Its URL includes its digest. */
 async function keptRelease(u: string): Promise<Response | undefined> {
 	for (const name of await caches.keys()) {
-		if (name === NAME || !name.startsWith(PREFIX)) continue;
+		if (name === NAME || !shellName(name)) continue;
 		const hit = await caches.match(u, { cacheName: name });
 		if (hit) return hit;
 	}
@@ -396,7 +398,7 @@ async function navigate(e: Event2): Promise<Response> {
 			ask(waiting, "shell-build", 3500), ask(waiting, "check-navigation", 3500),
 		]);
 		if (changing === true) {
-			if (typeof build === "string" && /^[0-9a-f]{12}$/.test(build)) {
+			if (isBuild(build)) {
 				const page = await caches.match(root, { cacheName: PREFIX + build }).catch(() => undefined);
 				if (page) return page;
 			}
@@ -413,7 +415,7 @@ async function navigate(e: Event2): Promise<Response> {
 	return answer(e, root);
 }
 
-const PAGE = /^p\/([0-9a-f]+)\/[^/]+$/;
+const PAGE = /^p\/([0-9a-f]{12})\/[^/]+$/;
 const PART = /^c\/[0-9a-f]{64}\/[^/]+$/;
 const scriptRequest = (r: Request) => ["script", "worker", "sharedworker"].includes(r.destination);
 const kept = (u: string) => caches.match(u, { cacheName: PARTS }).catch(() => undefined);
@@ -430,7 +432,7 @@ async function scriptPart(digest: string, file: string): Promise<Part | undefine
 		const part = await read(await cached(u) ?? await load(u, AbortSignal.timeout(2500)).catch(() => undefined));
 		if (part) return part;
 	}
-	for (const name of await caches.keys()) if (name === PARTS || name.startsWith(PREFIX) && name !== NAME) {
+	for (const name of await caches.keys()) if (name === PARTS || shellName(name) && name !== NAME) {
 		const c = await caches.open(name).catch(() => undefined);
 		for (const key of await c?.keys().catch(() => []) ?? []) if (descriptor(key.url)) {
 			const part = await read(await caches.match(key.url, { cacheName: name }).catch(() => undefined));

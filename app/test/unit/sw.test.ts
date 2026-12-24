@@ -433,7 +433,8 @@ test("the shell never serves an unchecked script after a cache miss", async () =
 test("activation leaves shell caches of other registrations on this origin alone", async () => {
 	const w = await worker();
 	const other = ["111111111111", "222222222222", OLD].map((id) => `bunix-site:${encodeURIComponent(ORIGIN + "archive/")}:${id}`);
-	other.push("bunix-shell-preview-assets");
+	const prefix = `bunix-site:${encodeURIComponent(ORIGIN)}:`;
+	other.push("bunix-shell-preview-assets", ...["preview", "notes", "settings"].map((name) => prefix + name));
 	for (const name of other) {
 		const c = await w.caches.open(name);
 		await c.put(new URL("archive/installed-at", ORIGIN).href, new Response("123"));

@@ -71,7 +71,8 @@ step_page() {
 
 # For the tests: the scripts that the site itself does not have.
 step_tests() {
-	bundle "$work/tools" "tools-worker=$here/test/tools-worker.ts" "system-worker=$here/test/system-worker.ts" "pcfs-worker=$here/test/storage/pcfs-worker.ts"
+	bundle "$work/tools" "tools-worker=$here/test/tools-worker.ts" "system-worker=$here/test/system-worker.ts" "pcfs-worker=$here/test/storage/pcfs-worker.ts" \
+		"pair-worker=$here/../mem/test/review/pair-worker.ts"
 }
 
 step_golden() {

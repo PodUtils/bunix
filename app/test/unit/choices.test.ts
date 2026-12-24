@@ -21,7 +21,7 @@ test("each entry has its words, and names only what is there", () => {
 		assert.ok(e.title && (e.line || ids.some((x) => entries[x]!.one && Object.hasOwn(entries[x]!.one!, id))), `${id}: words`);
 		assert.doesNotMatch(e.title + e.line, /[<>&]|\p{Extended_Pictographic}/u, id);
 		for (const x of [...e.needs ?? [], ...e.not ?? [], ...e.of ?? [], ...Object.keys(e.one ?? {}).filter(Boolean)]) assert.ok(ids.includes(x), `${id} names ${x}`);
-		assert.ok(Object.values(how).some((f) => Object.hasOwn(f, id)) || e.one, `${id}: no system can do it`);
+		assert.ok(Object.values(how).some((f) => Object.hasOwn(f, id)) || e.one || e.at, `${id}: no system can do it`);
 		for (const x of e.of ?? []) assert.ok(!entries[x]!.of, `${id}: a bundle in a bundle`);
 	}
 });
@@ -66,6 +66,9 @@ test("the rows: the usual choices are few, and everything has each thing one tim
 	assert.equal(new Set(full).size, full.length);
 	assert.ok(["writer", "tools", "shell", "vim"].every((x) => full.includes(x)) && !["office", "media", "shell-zsh"].some((x) => full.includes(x)), full.join());
 	const reached = new Set([...full, ...full.flatMap((x) => Object.keys(entry(x)?.one ?? {})), ...Object.keys(entries).filter((x) => entries[x]!.of)]);
+	const fields = readFileSync(join(import.meta.dirname, "../../src/setup/pages.ts"), "utf8");
+	for (const e of Object.values(entries)) if (e.at) assert.ok(fields.includes(`field("${e.at}"`), `no field ${e.at}`);
+	assert.ok(rowsOf(all, true, () => true).at(-1)!.rows.some((r) => r.id === "pc-memory") && !full.includes("pc-memory"));
 	for (const id of Object.keys(all)) assert.ok(reached.has(id), `nobody can choose ${id}`);
 	assert.ok(!ids(true, { zsh: { needs: [] } }).includes("shell"), "no choice with only one way");
 	assert.ok(ids(true, { strange: { needs: [] } }).includes("strange"), "a feature without words is shown too");

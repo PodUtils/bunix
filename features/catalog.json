@@ -5,7 +5,8 @@
 		"daily": "Everyday use",
 		"code": "Programming",
 		"server": "Containers and servers",
-		"shell": "Terminal"
+		"shell": "Terminal",
+		"linux": "Your Linux"
 	},
 	"entries": {
 		"desktop": {"group": "desktop", "title": "Desktop", "line": "Use a menu and a mouse pointer to work with programs in windows.", "short": "a desktop"},
@@ -37,6 +38,13 @@
 		"fish": {"group": "shell", "title": "Fish", "line": "Another shell: it colors what you type and suggests the rest.", "more": true},
 		"shell": {"group": "shell", "title": "Shell", "line": "The program that reads the commands you type.", "one": {"": "Bash", "shell-zsh": "Zsh", "shell-fish": "Fish"}, "words": "bash zsh fish terminal", "more": true},
 		"shell-zsh": {"group": "shell", "title": "Zsh as your shell", "line": "", "short": "Zsh as the shell", "needs": ["zsh"]},
-		"shell-fish": {"group": "shell", "title": "Fish as your shell", "line": "", "short": "Fish as the shell", "needs": ["fish"]}
+		"shell-fish": {"group": "shell", "title": "Fish as your shell", "line": "", "short": "Fish as the shell", "needs": ["fish"]},
+		"pc-name": {"group": "linux", "title": "Your name", "line": "Programs can show it, for example in documents that you write.", "words": "user", "more": true, "at": "pc-name"},
+		"pc-title": {"group": "linux", "title": "The name of your Linux", "line": "You see it on the start page and in the terminal.", "words": "hostname computer", "more": true, "at": "pc-title"},
+		"pc-language": {"group": "linux", "title": "Language", "line": "The language of the programs. Many have English only.", "words": "locale german french spanish", "more": true, "at": "pc-language"},
+		"pc-zone": {"group": "linux", "title": "Time zone", "line": "For the clock of your Linux.", "words": "clock time", "more": true, "at": "pc-zone"},
+		"pc-keyboard": {"group": "linux", "title": "Keyboard", "line": "The letters on your keys, for programs with windows.", "words": "layout qwertz azerty", "more": true, "at": "pc-keyboard"},
+		"pc-memory": {"group": "linux", "title": "Memory limit", "line": "The most memory of this PC that Linux may take.", "words": "ram", "more": true, "at": "pc-memory"},
+		"pc-disk": {"group": "linux", "title": "Drive limit", "line": "The most room on the drive that your Linux may take.", "words": "storage space", "more": true, "at": "pc-disk"}
 	}
 }

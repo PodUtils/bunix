@@ -26,6 +26,8 @@ export interface Entry {
 	of?: string[];
 	/** One of several. "" is what Linux has by itself; the others are ids. */
 	one?: Record<string, string>;
+	/** A setting: the id of its field on the page "Settings". */
+	at?: string;
 	/** A part of the recommended setup. */
 	usual?: true;
 }
@@ -114,8 +116,8 @@ export interface Row {
 	one?: Record<string, string>;
 }
 
-/** The rows of the page, group by group. `everything`: each single thing; otherwise the bundles and the usual things. */
-export function rowsOf(all: Offered, everything: boolean): { group: string; rows: Row[] }[] {
+/** The rows of the page, group by group. `everything`: each single thing; otherwise the bundles and the usual things. `settings`: can the user change this one here? */
+export function rowsOf(all: Offered, everything: boolean, settings: (id: string) => boolean = () => false): { group: string; rows: Row[] }[] {
 	const has = (id: string) => Object.hasOwn(all, id), hidden = new Set<string>();
 	for (const [id, e] of Object.entries(entries)) {
 		for (const x of Object.keys(e.one ?? {})) hidden.add(x);
@@ -128,13 +130,14 @@ export function rowsOf(all: Offered, everything: boolean): { group: string; rows
 	const ids = [...Object.keys(entries), ...Object.keys(all).filter((id) => !entry(id))].filter((id) => !hidden.has(id) && (everything || !entry(id)?.more));
 	const row = (id: string): Row[] => {
 		const one = Object.entries(entry(id)?.one ?? {}).filter(([x]) => !x || has(x));
+		if (entry(id)?.at) return settings(id) ? [{ id }] : [];
 		return one.length > 1 ? [{ id, one: Object.fromEntries(one) }] : has(id) ? [{ id }] : [];
 	};
 	return Object.keys(CATALOG.groups).map((group, i) => ({ group, rows: ids.filter((id) => (entry(id)?.group ?? null) === group || (!i && !entry(id))).flatMap(row) })).filter((g) => g.rows.length);
 }
 
 /** What the catalogue has and this system does not. */
-export const notHere = (all: Offered): string[] => Object.entries(entries).filter(([id, e]) => !e.of && !Object.hasOwn(all, id) && !(e.one && Object.keys(e.one).some((x) => x && Object.hasOwn(all, x)))
+export const notHere = (all: Offered): string[] => Object.entries(entries).filter(([id, e]) => !e.of && !e.at && !Object.hasOwn(all, id) && !(e.one && Object.keys(e.one).some((x) => x && Object.hasOwn(all, x)))
 	&& !Object.entries(entries).some(([b, o]) => o.of?.includes(id) && Object.hasOwn(all, b)) && !Object.values(entries).some((o) => o.one && Object.hasOwn(o.one, id))).map(([id]) => id);
 
 const plain = (s: string): string => s.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "");

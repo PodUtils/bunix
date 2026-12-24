@@ -29,6 +29,8 @@ export interface Choice {
 	again: () => void;
 	/** Other programs of the system, by their names. Not there: this page cannot take them. */
 	named?: { all: () => string[]; set: (names: string[]) => void };
+	/** The value of a setting in words, or null: it is not there. go() opens its field. Not there: this page has no settings. */
+	setting?: { value: (id: string) => string | null; go: (id: string) => void };
 	/** Why some of the catalogue is not here. */
 	why: string;
 	system: string;
@@ -76,8 +78,15 @@ export function chooser(c: Choice, update: () => void = () => {}): HTMLElement[]
 		rows.push({ id, words: [], li, draw: () => (box.value = now()) });
 		return li;
 	};
-	const groups = rowsOf(all, look.everything).map((g) => ({ ...g, rows: g.rows.filter((r) => r.id !== "desktop" || look.everything) })).filter((g) => g.rows.length)
-		.map(({ group, rows: mine }) => h("fieldset", { className: "features" }, h("legend", {}, groupWords(group)), mine.map((r) => (r.one ? one(r as Required<Row>) : tick(r)))));
+	const setting = ({ id }: Row): HTMLElement => {
+		const f = featureWords(id), at = `feature-${id}`, li = h("div", { className: "feature one" },
+			h("span", { className: "card-text" }, h("span", { className: "card-title", id: `${at}-name` }, f.title), h("span", { className: "card-line" }, f.line)),
+			h("span", { className: "row" }, h("span", {}, c.setting!.value(id)), h("button", { className: "plain", id: at, "aria-describedby": `${at}-name`, onclick: () => c.setting!.go(id) }, text.change)));
+		rows.push({ id, words: [], li, draw() {} });
+		return li;
+	};
+	const groups = rowsOf(all, look.everything, (id) => !!c.setting && c.setting.value(id) !== null).map((g) => ({ ...g, rows: g.rows.filter((r) => r.id !== "desktop" || look.everything) })).filter((g) => g.rows.length)
+		.map(({ group, rows: mine }) => h("fieldset", { className: "features" }, h("legend", {}, groupWords(group)), mine.map((r) => (r.one ? one(r as Required<Row>) : entry(r.id)?.at ? setting(r) : tick(r)))));
 	if (!groups.length) return [];
 	draw();
 	const turn = h("p", { className: "row" }, plain(look.everything ? t.less : t.everything, () => {

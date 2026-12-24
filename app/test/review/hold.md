@@ -18,7 +18,23 @@
 
 With the previous close handler, the same three schedules attempted a freeze. The test kernel refused it and the worker reported failure in all three.
 
+`app/test/review/hold-base.mjs` found a second writer on a *single* writable disk. It paused `MachineStorage.call("storage-save-over")` at the first write to the replacement file. The worker answered “saved”. Finishing the operation wrote the layer header directly to the top disk. Its snapshot identity changed and the guard returned `snapshot-other-disk`. Coordinate an in-flight base replacement with close before certifying the disk point. This operation is allowed for an OPFS base. The app refuses save-over on an external PC file.
+
 Run `WORK=app/.work node --test mem/test/review/hold-disks.mjs` after building the SDK. The test uses the real worker message handler, VM startup, generation checks and snapshot files. A kernel double loads the RAM. It refuses a new freeze. A refusal therefore cannot pass for a successful save.
+
+### Work observed after a return
+
+A systemd service printed a counter to the guest console. No key, program request or sync came from the page after the return. The page received count 16 and reported “saved” in 99 ms. After a browser kill, a fresh kernel worker delivered count 11. This experiment listens to live worker messages, independently of the saved terminal text. See `app/test/review/hold-work.ts progress`.
+
+The close lock also permits new program calls. In `hold-command.ts after`, the first close reported success. Ordinary `exec` then wrote and read its result in 105 ms. The page was still closing. A second close returned the cached success in 0 ms and the result was absent after resume. Queue mutating calls until `goOn`, or invalidate the close and capture the work before acknowledging it again.
+
+A disk hold can keep an older checkpoint usable during a silent kill. A successful close that promises the current running machine must also account for RAM, guest output and other devices. For an observed workload, hold the guest at a current save before confirming the close.
+
+## Release and workload results
+
+`mem/test/review/hold-use.mjs` passed five worker cases. Sync and freeze released the write before entering the kernel, as did ordinary exec. A failed freeze reported `disk-full`. The worker remained live and a subsequent write and flush succeeded. The simulated guest helper issued a real held disk flush. Resume finished after 4,998 ms and stop after 5,002 ms. Both entered the kernel with the hold active and the worker timer released them. Exempting stop by executable path adds a full hold interval to this schedule.
+
+In Chromium, a systemd job ran `apt-mark manual`, `apt-mark auto` and a filesystem sync over four returns. Each job checked the resulting package state. The two natural-release trials took 8,011 and 8,405 ms. The immediate-use controls took 7,620 and 7,901 ms. These four wall-clock samples include package-manager work and host load.
 
 ## Disk results
 

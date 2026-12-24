@@ -4,6 +4,7 @@
 //
 //   quick     the recommended setup, from the first page to a Linux that works, and the next visit
 //   systems   each system of the build through all pages (SYSTEMS_ONLY="ubuntu alpine": these only), and its next visit
+//   dark      the first look of the desktop is that of the page: dark, then light
 //   choose    each page with its main button, and one small feature beside what is recommended
 //   python    a Linux with text only, and a larger feature
 //   kill      the browser is killed in each state, and the next visit goes on; kill-STATE: in this one only
@@ -339,6 +340,31 @@ async function slowLogin(x: Bench): Promise<void> {
 	x.eq((seen.match(/Welcome to your Linux/g) ?? []).length, 1, "greetings");
 }
 
+const LOOK = "/home/user/.config/bunix/look.conf";
+/** The desktop opens as the page has shown it: dark on a dark page, and with no word about it on a light one. */
+async function dark(x: Bench): Promise<void> {
+	const dir = x.dir;
+	for (const colorScheme of ["dark", "light"]) {
+		(x as { dir: string }).dir = `${dir}-${colorScheme}`;
+		await x.b.close();
+		await x.browser();
+		const t = await open(x);
+		await (t.p as unknown as { emulateMedia(o: object): Promise<void> }).emulateMedia({ colorScheme });
+		await press(x, t, ["welcome"]);
+		await t.p.click("#setup button.main");
+		await t.waitRunning();
+		x.eq(await t.must(`grep ^dark ${LOOK}; stat -c %U ${LOOK} 2>/dev/null; true`), colorScheme === "dark" ? "dark 1\nuser" : "", colorScheme);
+		// The bar reads that at its start, and sets the windows and the programs to it.
+		await t.p.click("#m-desktop");
+		const theme = () => t.must("sed -n 's/^gtk-theme-name=//p' /home/user/.config/gtk-3.0/settings.ini 2>/dev/null; true");
+		for (const end = Date.now() + 90_000; !await theme(); await sleep(500)) x.ok(Date.now() < end, "the desktop started");
+		x.eq(await theme(), `bunix-${colorScheme}`, "the look of the desktop");
+		await sleep(5000);
+		if (process.env.PICTURES) await t.p.screenshot({ path: join(process.env.PICTURES, `desktop-${colorScheme}.png`) });
+	}
+	(x as { dir: string }).dir = dir;
+}
+
 async function checkTime(x: Bench): Promise<void> {
 	const t = await x.first(), p = x.s.main;
 	await t.waitRunning();
@@ -374,6 +400,7 @@ await main({
 		await press(x, t, ["welcome"]);
 		await works(x, t, await usual(x, t));
 	} },
+	dark: { run: dark },
 	choose: { run: (x) => choose(x, "tools", "as it is") },
 	python: { run: (x) => choose(x, "python", "terminal") },
 	kill: { run: (x) => kill(x, CUTS) },

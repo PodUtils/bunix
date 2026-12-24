@@ -56,7 +56,7 @@ await main({
 		await runs.p.close();
 
 		// Nobody has a machine now: the new version takes over, and the other old first page still works.
-		await wait(async () => !(await start2.p.evaluate("navigator.locks.query().then((q) => q.held.length)")), "the locks");
+		await wait(async () => !(await start2.p.evaluate("navigator.locks.query().then((q) => [...q.held, ...q.pending].filter((l) => l.name.startsWith('bunix-machine-')).length)")), "the locks of the machines");
 		t = await x.tab();
 		await wait(async () => await build(t) === young, "the new build");
 		// This browser has two machines, so the user chooses one.

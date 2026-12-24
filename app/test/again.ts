@@ -21,7 +21,7 @@
 import { execFileSync } from "node:child_process";
 import { parseArgs } from "node:util";
 import { rmSync } from "node:fs";
-import { Chrome, profile, PROMPT, sleep, Tab, TestSite, type Address } from "./site.ts";
+import { Chrome, profile, PROMPT, sleep, Tab, TestSite, visit, type Address } from "./site.ts";
 
 const { values, positionals } = parseArgs({ allowPositionals: true, options: { rounds: { type: "string", default: "20" }, quiet: { type: "string" }, limit: { type: "string" }, site: { type: "string" }, job: { type: "boolean", default: false } } });
 const ways = positionals.length ? positionals : ["reload", "tab", "kill"], rounds = Number(values.rounds), COUNTER = "systemd-run -q --unit=counter sh -c 'i=0; while :; do i=$((i+1)); echo $i >/run/count; sleep 1; done'";
@@ -58,15 +58,6 @@ public static class W {
 		}, IntPtr.Zero);
 	}
 }`;
-
-/** The page of the next visit. After a crash Edge brings the old tabs back by itself, and then the user has the machine there. */
-async function visit(b: Chrome, s: Address): Promise<Tab> {
-	for (const end = Date.now() + (process.platform === "win32" ? 1500 : 0); Date.now() < end; await sleep(50)) {
-		const p = b.ctx.pages().find((x) => (x as unknown as { url(): string }).url().startsWith(s.url));
-		if (p) return new Tab(p, s);
-	}
-	return Tab.open(b, s);
-}
 
 function closeWindow(b: Chrome): void {
 	const pid = b.processes().find((p) => p.type === "")!.pid;

@@ -6,7 +6,7 @@ import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { main, type Bench } from "./case.ts";
-import { PROMPT, sleep, type Tab } from "./site.ts";
+import { PROMPT, sleep, visit, type Tab } from "./site.ts";
 import { words } from "../src/words.ts";
 
 const RUNNING = "systemctl is-system-running --wait";
@@ -397,7 +397,7 @@ await main({
 			}
 			const before = x.b.asked;
 			if (end === "reload") await t.p.reload();
-			else t = await x.tab();
+			else t = end === "kill" ? await visit(x.b, x.s) : await x.tab();
 			await t.p.waitForFunction("globalThis.bunix?.session?.state === 'running'", null, { timeout: 60_000, polling: 10 });
 			const r = await t.report();
 			how.push(`${end} ${ms}: ${r.how}${r.why?.code ? ` ${r.why.code}` : ""}${x.b.asked > before ? ", asked" : ""}`);

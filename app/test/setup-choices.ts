@@ -25,9 +25,11 @@ async function everything(x: Bench): Promise<void> {
 	// A name that the list has too: its box is ticked, now and later, and nothing is installed by a second way.
 	await t.p.fill("#features-name", "mc");
 	await t.p.click("#features-add");
-	x.eq(await t.p.evaluate("[document.getElementById('feature-tools').checked, document.querySelectorAll('.named li').length, document.getElementById('features-name-help').textContent]"),
+	x.eq(await t.p.evaluate("[document.getElementById('feature-tools').checked, document.querySelectorAll('.named li').length, document.getElementById('features-name-help').lastChild.textContent.trim()]"),
 		[true, 0, "mc is Midnight Commander. It's ticked in the list above now."], "a typed name that is a program of the list");
 	await t.p.click("#feature-tools");
+	x.ok(!/ticked in the list/.test(await text(t)), "the word about the tick goes with the tick");
+	x.match(await text(t), /sudo apt remove/);
 	await t.p.fill("#features-find", "file manager");
 	x.eq(await rows(t), ["tools"], "the search");
 	await picture(t, "everything-find");

@@ -12,6 +12,7 @@
 //   missing  a new machine without one of its layers waits, the page says why, and it goes on when the layer comes
 //   part     a part of a layer is gone from the drive and does not come: the page gets it again, asks, and starts the plain Linux, without any layer, with the home of the
 //            user; a setting, a program and a database of that time are gone when the layer is back, and those of before are there
+//   real     the same with the real layer of the web browser: this case needs the layers of a release, and all others work with small ones too
 //   skip     the site does not give a layer to setup: the user goes on without its program (5 minutes)
 //   clean    the layer of a deleted machine goes from the drive, and the one that another machine has stays
 //   other    a disk never starts on other layers, or on none
@@ -49,7 +50,8 @@ async function packageList(): Promise<string> {
 /**
  * Make a private test package as a real selection is: a disk for each of two
  * programs, with a marker file and the names of the files of its package, and
- * a last disk that has the list of all packages.
+ * a last disk that has the list of all packages. The names are two programs of
+ * the catalogue, because the build takes no others.
  */
 async function fixture(at: string): Promise<void> {
 	const p = packages()[0]!, dir = join(at, "layers", p.id), system = join(at, "system");
@@ -72,21 +74,21 @@ async function fixture(at: string): Promise<void> {
 		}
 		layers.push({ name: id, sha256: createHash("sha256").update(readFileSync(file)).digest("hex") });
 	};
-	for (const [id, number] of [["lower", "10"], ["upper", "20"]] as const) {
+	for (const [id, number] of [["jq", "10"], ["vim", "20"]] as const) {
 		const marker = "/usr/lib/kw-layer/id-" + number;
 		disk(id, number, {
 			[marker]: id + "\n", [`/var/lib/dpkg/info/kw-${id}.list`]: marker + "\n",
 			[`/var/lib/dpkg/info/kw-${id}.md5sums`]: `${createHash("md5").update(id + "\n").digest("hex")}  ${marker.slice(1)}\n`,
 			// More than one piece, so that a part of it can be missing.
-			...(id === "upper" ? { "/usr/lib/kw-layer/padding": Buffer.alloc(5 * 2 ** 20, 19) } : {}),
+			...(id === "vim" ? { "/usr/lib/kw-layer/padding": Buffer.alloc(5 * 2 ** 20, 19) } : {}),
 		});
-		features[id] = { group: "daily", needs: id === "upper" ? ["lower"] : [], packages: [], check: ["cat", marker] };
-		if (id === "upper") {
-			const more = ["lower", "upper"].map((x) => `Package: kw-${x}\nStatus: install ok installed\nArchitecture: all\nVersion: 1\nMaintainer: test <test@example.org>\nDescription: ${x}\n`);
+		features[id] = { group: "daily", needs: id === "vim" ? ["jq"] : [], packages: [], check: ["cat", marker] };
+		if (id === "vim") {
+			const more = ["jq", "vim"].map((x) => `Package: kw-${x}\nStatus: install ok installed\nArchitecture: all\nVersion: 1\nMaintainer: test <test@example.org>\nDescription: ${x}\n`);
 			// It also has a package of the image in a newer version, and says what the list of the image is without all that.
-			const plain = await packageList(), newer = plain.replace(/(\nPackage: base-files\n(?:.+\n)*?Version: .+)/, "$1+upper");
+			const plain = await packageList(), newer = plain.replace(/(\nPackage: base-files\n(?:.+\n)*?Version: .+)/, "$1+vim");
 			if (newer === plain) throw new Error("the image has no package base-files");
-			disk("lower+upper.select", "30", {
+			disk("jq+vim.select", "30", {
 				"/usr/lib/kw-layer/id-30": "list\n", "/usr/lib/kw-layer/plain": createHash("sha256").update(plain).digest("hex") + "\n",
 				"/var/lib/dpkg/status": [newer.trimEnd() + "\n", ...more].join("\n"),
 			});
@@ -110,7 +112,7 @@ if (process.argv[2] === "--guest") {
 	const options = {
 		worker: true, kernel: readFileSync(p.kernel), memoryMiB: p.system.memoryMiB, cpus: 1, cmdline: p.system.cmdline,
 		distro: { kind: "file", path: p.image, sha256: p.root.sha256, readOnly: true },
-		disks: ["lower", "upper"].map((id) => ({ kind: "file", path: join(at, "layers", p.id, id + ".erofs"), readOnly: true })),
+		disks: ["jq", "vim"].map((id) => ({ kind: "file", path: join(at, "layers", p.id, id + ".erofs"), readOnly: true })),
 	};
 	let vm = await sdk.createKernel(options);
 	try {
@@ -120,7 +122,7 @@ if (process.argv[2] === "--guest") {
 		await vm.exited;
 		vm = await sdk.createKernel({ ...options, restore });
 		const result = await vm.exec("/bin/cat", ["/tmp/layer-check", "/usr/lib/kw-layer/id-10", "/usr/lib/kw-layer/id-20"], { timeout: 60_000 });
-		if (result.exitCode !== 0 || result.stdout.trim() !== "saved\nlower\nupper") throw new Error("the guest did not restore all three marker files");
+		if (result.exitCode !== 0 || result.stdout.trim() !== "saved\njq\nvim") throw new Error("the guest did not restore all three marker files");
 		console.log("The restored guest read its saved file and both layers.");
 	} finally {
 		vm.stop({ reason: "fixture complete" });
@@ -171,6 +173,14 @@ async function first(x: Bench): Promise<{ t: Tab; id: string; ids: string; p: Sy
 
 async function until(fn: () => Promise<unknown>, what: string, ms = 180_000): Promise<void> {
 	for (const end = Date.now() + ms; !(await fn()); await sleep(100)) if (Date.now() > end) throw new Error(`waited ${ms} ms for: ${what}`);
+}
+
+/** Take the kept bytes of an image or a layer from the browser. */
+async function forget(x: Bench, tree: string): Promise<void> {
+	const raw = await x.b.ctx.newPage();
+	await raw.goto(`${x.s.url}icon.svg`);
+	await raw.evaluate(`(async () => { const b = await navigator.storageBuckets.open("web-disk"); await (await (await b.getDirectory()).getDirectoryHandle("images")).removeEntry(${JSON.stringify(tree)}, { recursive: true }); })()`);
+	await raw.close();
 }
 
 /** The code of the problem that the page shows. */
@@ -285,19 +295,16 @@ await main({
 		x.ok(part.files.length > 3 && part.of?.length, "a layer of one program with more than three pieces");
 		// What a person changes in a system: a file in the home, a setting, a program, and a database.
 		const deb = (n: string) => `rm -rf /tmp/${n} && mkdir -p /tmp/${n}/DEBIAN /tmp/${n}/usr/bin && printf 'Package: ${n}\\nVersion: 1\\nArchitecture: all\\nMaintainer: x <x@x>\\nDescription: x\\n' >/tmp/${n}/DEBIAN/control && echo ${n} >/tmp/${n}/usr/bin/${n} && dpkg-deb -b /tmp/${n} /tmp/${n}.deb >/dev/null && dpkg -i /tmp/${n}.deb >/dev/null && sync`;
-		const state = "cat /home/user/f /home/user/g /etc/sys /etc/lost /var/lib/mine/db 2>/dev/null; for p in kw-lower kw-upper tool-old tool-new; do dpkg-query -W -f '${Package} ${Status}\\n' $p 2>/dev/null; done; dpkg --audit; stat -c %Y /var/lib/dpkg/status";
+		const state = "cat /home/user/f /home/user/g /etc/sys /etc/lost /var/lib/mine/db 2>/dev/null; for p in kw-jq kw-vim tool-old tool-new; do dpkg-query -W -f '${Package} ${Status}\\n' $p 2>/dev/null; done; dpkg --audit; stat -c %Y /var/lib/dpkg/status";
 		await t.must(`echo mine >/home/user/f; echo sys >/etc/sys; mkdir -p /var/lib/mine; echo 'db 1' >/var/lib/mine/db; chown user: /home/user/f; ${deb("tool-old")}`);
 		const before = await t.must(state);
-		x.match(before, /^mine\nsys\ndb 1\nkw-lower install ok installed\nkw-upper install ok installed\ntool-old install ok installed\n\d+$/);
+		x.match(before, /^mine\nsys\ndb 1\nkw-jq install ok installed\nkw-vim install ok installed\ntool-old install ok installed\n\d+$/);
 		const list = "sha256sum </var/lib/dpkg/status | cut -d' ' -f1", all = await t.must(list), plain = await t.must("cat /usr/lib/kw-layer/plain");
 		await until(() => t.p.evaluate("bunix.session.machine.stats?.saved"), "a save");
 		await leave(x, t);
 		await x.browser();
 		// The browser has lost it, and the site gives only its first pieces.
-		const raw = await x.b.ctx.newPage();
-		await raw.goto(`${x.s.url}icon.svg`);
-		await raw.evaluate(`(async () => { const b = await navigator.storageBuckets.open("web-disk"); await (await (await b.getDirectory()).getDirectoryHandle("images")).removeEntry(${JSON.stringify(part.tree)}, { recursive: true }); })()`);
-		await raw.close();
+		await forget(x, part.tree!);
 		x.s.refuse = (path) => part.files.slice(2).some((f) => path === `/c/${top}/${f}`);
 		const t0 = Date.now(), o = await x.tab(), asked = "document.getElementById('d-without').open";
 		await until(() => o.p.evaluate("/^Some files of .* are missing in this browser. Getting them again: [\\d.]+ .?B of 5.2 MB/.test(document.getElementById('step-more').textContent)"), "what the page does first");
@@ -313,7 +320,7 @@ await main({
 		x.ok(!await o.p.evaluate(asked), "it tries again");
 		await until(() => o.p.evaluate(asked), "the same question");
 		await o.p.click("#without-start");
-		await o.waitRunning(120_000);
+		await o.mayStartAnew("the user chose the plain system");
 		x.eq(await o.p.evaluate("bunix.session.without"), p.layered, "what the start leaves out: all layers, because they share files");
 		const bar = () => o.p.evaluate("document.getElementById('without').checkVisibility() && document.getElementById('without-now').textContent");
 		x.match(String(await bar()), /^Started without .*Only your home folder is saved\.$/);
@@ -341,11 +348,46 @@ await main({
 		x.s.refuse = () => false;
 		await x.browser();
 		const back = await x.tab();
-		await back.waitRunning(120_000);
+		await back.mayStartAnew("the start before it was the plain system");
 		x.eq(await back.p.evaluate("[bunix.session.without, document.getElementById('without').hidden]"), [[], true], "Linux with all");
 		x.eq(await back.must(IDS), ids, "all layers, and no safe mode");
 		x.eq(await back.must(list), all, "the list of the packages is the one of before");
 		x.eq(await back.must(state), before.replace("mine\n", "mine\nlater\n"), "the settings, the programs and the database of before, and both files of the home");
+	} },
+
+	real: { async run(x) {
+		const site = x.s.release, system = site.system, chosen = site.systems[system]!.selections!.filter((s) => s.features.includes("browser")).sort((a, b) => a.features.length - b.features.length)[0]!;
+		const release = withSelection(site, system, chosen), p = release.systems[system]!, lost = p.layers!.find((d) => release.parts[d]!.of?.includes("browser"))!, part = release.parts[lost]!;
+		const t = await x.tab(NO_PICKER), about = "dpkg-query -W -f '${Package} ${Status}\\n' firefox-esr icewm 2>/dev/null | grep ' installed$'; ls /usr/bin/firefox-esr 2>/dev/null; dpkg --audit; apt-get check >/dev/null && echo good";
+		await t.waitView("setup");
+		await make(t, { release, system });
+		await t.waitRunning(240_000);
+		const all = await t.must(about);
+		x.match(all, /^firefox-esr install ok installed\nicewm install ok installed\n\/usr\/bin\/firefox-esr\ngood$/);
+		await t.must("echo mine >/home/user/f; chown user: /home/user/f; sync");
+		await until(() => t.p.evaluate("bunix.session.machine.stats?.offline"), "the image and all layers are here");
+		await leave(x, t);
+		await x.browser();
+		await forget(x, part.tree!);
+		x.s.refuse = (path) => part.files.slice(2).some((f) => path === `/c/${lost}/${f}`);
+		const o = await x.tab();
+		await until(() => o.p.evaluate("document.getElementById('d-without').open"), "the question");
+		const [title, text] = await o.p.evaluate("['without-title', 'without-text'].map((id) => document.getElementById(id).textContent)") as string[];
+		x.match(title!, /^Web browser: some files are missing/);
+		x.match(text!, /without Web browser and Desktop\./);
+		await o.p.click("#without-start");
+		await o.mayStartAnew("the user chose the plain system");
+		x.eq(await o.must(`cat /home/user/f; ${about}; ls /usr/lib/kw-layer 2>/dev/null | wc -l`), "mine\ngood\n0", "the home, and a plain Linux whose packages are whole");
+		x.eq(await o.p.evaluate("[bunix.session.without, document.getElementById('m-desktop').hidden]"), [chosen.features, true], "the page offers no desktop");
+		x.match(await o.p.evaluate("document.getElementById('without-now').textContent"), /^Started without Web browser and Desktop\. Only your home folder is saved\.$/);
+		await o.must("echo later >/home/user/g; chown user: /home/user/g; sync");
+		await Promise.all([o.p.waitForEvent("close", { timeout: 30_000 }), o.p.close({ runBeforeUnload: true })]);
+		await x.b.close();
+		x.s.refuse = () => false;
+		await x.browser();
+		const back = await x.tab();
+		await back.mayStartAnew("the start before it was the plain system");
+		x.eq(await back.must(`cat /home/user/f /home/user/g; ${about}`), `mine\nlater\n${all}`, "all programs are back, and both files");
 	} },
 
 	skip: { async run(x) {
@@ -381,7 +423,7 @@ await main({
 		await until(() => o.p.evaluate("bunix.clean().then((x) => !!x)"), "the clean-up");
 		const left = await stores();
 		x.eq([left.includes(keep!), left.includes(drop!)], [true, false], "the layers after the clean-up");
-		x.eq(await o.must("cat /usr/lib/kw-layer/id-10"), "lower", "the machine that is left");
+		x.eq(await o.must("cat /usr/lib/kw-layer/id-10"), "jq", "the machine that is left");
 	} },
 
 	other: { async run(x) {

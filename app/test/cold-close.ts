@@ -34,7 +34,7 @@ async function end(x: Bench, t: Tab, [rest, way]: (typeof ENDS)[number], name: s
 	if (way === "kill") await x.b.gone();
 	await x.b.close();
 	await x.browser();
-	const next = await x.tab(), r = await next.mayStartAnew("each lost program is counted, and a loss without a question is the fault");
+	const next = await open(x, way === "kill" ? "kill" : ""), r = await next.mayStartAnew("each lost program is counted, and a loss without a question is the fault");
 	await next.waitText(PROMPT);
 	await next.type("echo it-$P-");
 	const there = new RegExp(`\\nit-${name}-\\n`).test(await next.waitText(/\nit-.*-\n/)), what = `${name}: ${way} ${rest} s after the prompt`;
@@ -71,7 +71,8 @@ await main({
 		for (let i = 1; i <= Number(process.env.ROUNDS ?? 1); i++) for (const [n, e] of ENDS.entries()) {
 			if (i > 1 || n) {
 				await x.b.close();
-				rmSync(x.dir, { recursive: true, force: true });
+				// Windows lets go of the files of an ended browser a moment later.
+				rmSync(x.dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
 				(x as { dir: string }).dir = `${dir}-${i}-${n}`;
 				await x.browser();
 			}

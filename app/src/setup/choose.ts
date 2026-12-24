@@ -8,7 +8,7 @@ import { size } from "../words.ts";
 import { closure, entry, featureOf, finds, notHere, rowsOf, singles, type Row } from "./choices.ts";
 import { h, select } from "./dom.ts";
 import { plain } from "./frame.ts";
-import { packageName } from "./setup-file.ts";
+import { packageName } from "./recipe.ts";
 import { featureWords, groupWords, list, text } from "./words.ts";
 
 /** What the user sees of the list. It stays when the page is drawn again. */
@@ -43,8 +43,9 @@ export function chooser(c: Choice, update: () => void = () => {}): HTMLElement[]
 	const { all, chosen, bytes, look } = c, rows: { id: string; words: string[]; li: HTMLElement; draw: () => void }[] = [];
 	const said = h("p", { className: "changed", role: "status" }), has = (id: string) => singles(all, chosen()).includes(id) || chosen().includes(id);
 	/** Only what is different changes, so a screen reader keeps its place and hears one sentence. */
-	const draw = () => {
+	const more: (() => void)[] = [], draw = () => {
 		for (const r of rows) r.draw();
+		for (const f of more) f();
 		update();
 	};
 	const pick = (id: string, on: boolean, own: string[]) => {
@@ -96,10 +97,12 @@ export function chooser(c: Choice, update: () => void = () => {}): HTMLElement[]
 		look.everything = !look.everything;
 		c.again();
 	}, "features-all"), !look.everything && h("span", { className: "quiet" }, t.everythingHelp));
-	return look.everything ? [...(usual ? [turn] : []), search(look, rows, groups), ...groups, said, ...(c.named ? [byName(c.named, c.system, draw, (name) => {
-		const id = featureOf(all, name);
-		if (id) pick(id, true, [id]);
-		return id;
+	return look.everything ? [...(usual ? [turn] : []), search(look, rows, groups), ...groups, said, ...(c.named ? [byName(c.named, c.system, draw, {
+		tick: (name) => {
+			const id = featureOf(all, name);
+			if (id) pick(id, true, [id]);
+			return id;
+		}, has, changed: (f) => more.push(f),
 	})] : []), ...missing(c)] : [...groups, said, turn];
 }
 
@@ -120,9 +123,15 @@ function search(look: Look, rows: { id: string; words: string[]; li: HTMLElement
 }
 
 /** Programs that the catalogue does not have. The package manager knows their names. */
-function byName(named: NonNullable<Choice["named"]>, system: string, update: () => void, tick: (name: string) => string | null): HTMLElement {
-	const usual = t.nameHelp(system, named.remove), help = h("p", { className: "quiet", id: "features-name-help", role: "status" }, usual), all = h("ul", { className: "named" });
+function byName(named: NonNullable<Choice["named"]>, system: string, update: () => void, list: { tick: (name: string) => string | null; has: (id: string) => boolean; changed: (f: () => void) => void }): HTMLElement {
+	const usual = t.nameHelp(system, named.remove), said = h("span", {}, usual), ticked = h("span", {}), help = h("p", { className: "quiet", id: "features-name-help", role: "status" }, said, ticked), all = h("ul", { className: "named" });
 	const i = h("input", { type: "text", id: "features-name", autocomplete: "off", spellcheck: "false", autocapitalize: "off", "aria-describedby": "features-name-help" });
+	/** The names that ticked a box. What is said about them goes with the tick. */
+	let known: (readonly [string, string])[] = [];
+	list.changed(() => {
+		known = known.filter(([, id]) => list.has(id));
+		ticked.textContent = known.map(([n, id]) => ` ${t.known(n, featureWords(id).title)}`).join("");
+	});
 	const draw = () => {
 		all.replaceChildren(...named.all().map((n) => h("li", {}, n, " ", h("button", { className: "plain", "aria-label": t.take(n), onclick: () => {
 			named.set(named.all().filter((x) => x !== n));
@@ -133,16 +142,15 @@ function byName(named: NonNullable<Choice["named"]>, system: string, update: () 
 	};
 	const add = () => {
 		const asked = i.value.trim().split(/[\s,]+/).filter(Boolean), good = asked.length > 0 && asked.every(packageName);
-		help.textContent = good || !asked.length ? usual : t.badName;
+		said.textContent = good || !asked.length ? usual : t.badName;
 		if (asked.length && !good) i.setAttribute("aria-invalid", "true");
 		else i.removeAttribute("aria-invalid");
 		if (good) {
 			// What has a box in the list gets its tick there, and no second name.
-			const known = asked.flatMap((n) => { const id = tick(n); return id ? [[n, id] as const] : []; }), rest = asked.filter((n) => !known.some(([k]) => k === n));
-			named.set([...new Set([...named.all(), ...rest])]);
+			known = asked.flatMap((n) => { const id = list.tick(n); return id ? [[n, id] as const] : []; });
+			named.set([...new Set([...named.all(), ...asked.filter((n) => !known.some(([k]) => k === n))])]);
 			i.value = "";
 			draw();
-			if (known.length) help.textContent = known.map(([n, id]) => t.known(n, featureWords(id).title)).join(" ");
 		}
 		i.focus();
 	};

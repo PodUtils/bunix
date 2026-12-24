@@ -6,7 +6,7 @@
 // the scripts, the command line, the guest program, the hashes of the image.
 // So nobody but the site can choose them.
 
-import { sameList, withSelection } from "../systems/layers.ts";
+import { sameList, screenFor, withSelection } from "../systems/layers.ts";
 import { PROTOCOL } from "../../mem/src/protocol.ts";
 import { CodedError } from "../../mem/src/codes.ts";
 import type { Content } from "./content.ts";
@@ -39,7 +39,8 @@ export interface Fit {
 function systemOf(release: Release, { image, layers = [], system: name }: Wanted): Fit | null {
 	const all = Object.keys(release.systems).filter((id) => release.systems[id]!.image === image).sort((a, b) => Number(b === name) - Number(a === name));
 	for (const system of all) {
-		if (!layers.length) return { release, system };
+		// A Linux with no layers is the plain one: what the site offers beside it, such as a desktop, is not in it.
+		if (!layers.length) return { release: withSelection(release, system, null), system };
 		const s = release.systems[system]!.selections?.find((x) => sameList(x.layers, layers));
 		if (s) return { release: withSelection(release, system, s), system };
 	}
@@ -86,6 +87,8 @@ export function releaseWith(image: Own, about: Pick<About, "system">, newest: Re
 		own[digest] = known ?? { role, need: "offline", bytes, files: Array.from({ length: Math.ceil(bytes / PIECE) }, (_, n) => pieceName(n, PIECE)), piece: PIECE, chunks, tree, own: true };
 	}
 	if (!Object.hasOwn(newest.systems, system)) throw new CodedError("content-missing", `the site has no system ${system}`);
-	const { selections: _, ...base } = newest.systems[system]!, s: System = { ...base, image: image.digest, golden: null, packs: [], ...(layers.length ? { layers: layers.map((l) => l.digest), layered: [] } : {}) };
+	const { selections: _, ...base } = newest.systems[system]!;
+	// With layers that the site does not know, one of them can have a desktop. With none there is none.
+	const s: System = { ...base, desktop: screenFor(newest.systems[system]!, layers.length ? ["desktop"] : []), image: image.digest, golden: null, packs: [], ...(layers.length ? { layers: layers.map((l) => l.digest), layered: [] } : {}) };
 	return usable({ release: { ...newest, system, systems: { [system]: s }, parts: Object.fromEntries(partsOf(s).map((d) => [d, own[d] ?? newest.parts[d]!])) }, system });
 }

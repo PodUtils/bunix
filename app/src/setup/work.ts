@@ -231,8 +231,8 @@ export class SetupWork implements Work {
 
 	/** The shell at the console can be older than the settings, and then it shows the old name for ever. It ends here, and the system logs the user in again on an empty screen. */
 	async #newLogin(): Promise<void> {
-		const { exitCode } = await this.#machine().exec({ file: "/bin/sh", args: ["-c", NEW_LOGIN], timeout: 30_000 });
-		if (exitCode !== 0) this.o.log(`setup: the console did not get a new login: ${exitCode}`);
+		const { exitCode, stderr } = await this.#machine().exec({ file: "/bin/sh", args: ["-c", NEW_LOGIN], timeout: 90_000 });
+		if (exitCode !== 0) throw new CodedError("guest-refused", `the console did not get a new login: ${exitCode} ${stderr}`);
 	}
 
 	async install(id: string, on: (part: number) => void): Promise<string[]> {

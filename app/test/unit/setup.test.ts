@@ -38,6 +38,12 @@ test("the cost has each part once, and a layer is no package", () => {
 	assert.equal(Math.round(seconds(c, 151, 2)! - c.work * 2), 10);
 });
 
+test("a reload keeps the names that the user typed, and never a command", () => {
+	const draft = { format: 1, system: "debian", features: [], settings: usual, packages: ["firefox-esr", "mc:arm64", "firefox-esr", "bad name", "gone-", 7], commands: ["date"] };
+	assert.deepEqual(parseRecipe(draft, usual), { format: 1, system: "debian", features: [], settings: usual, packages: ["firefox-esr", "mc:arm64"] });
+	assert.ok(!Object.hasOwn(parseRecipe({ ...draft, packages: undefined }, usual)!, "packages"));
+});
+
 test("the price beside a program is what a tick adds", () => {
 	// Two programs that share a package, and the bundle of both, which has it once.
 	const shared = { writer: feature({ packages: ["w"], bytes: 36 }), calc: feature({ packages: ["c"], bytes: 36 }), office: feature({ packages: ["w", "c"], bytes: 53 }) };

@@ -10,7 +10,7 @@ import type { Machine } from "../../../mem/src/machine.ts";
 import type { Note } from "../disks.ts";
 import type { GuestAgent } from "../release.ts";
 import type { RunEnd, RunOrder } from "../run-lines.ts";
-import { packageName } from "./setup-file.ts";
+import { packageName } from "./recipe.ts";
 
 export type SetupOp = "settings" | "install" | "remove" | "check" | "try";
 export interface SetupAnswer {

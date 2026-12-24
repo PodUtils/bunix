@@ -2,8 +2,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Content } from "../../src/content.ts";
-import { digestOf, parseRelease, type Digest } from "../../src/release.ts";
+import { digestOf, parseRelease, type Digest, type Release } from "../../src/release.ts";
 import { releaseFor, releaseWith } from "../../src/releases.ts";
+import { withSelection } from "../../systems/layers.ts";
 import { asRoot, MemCaches, MemDir, release, site } from "./fakes.ts";
 
 type Made = Awaited<ReturnType<typeof release>>;
@@ -56,6 +57,26 @@ test("of two systems with one image, the name decides; and a page without this p
 	assert.equal(releaseWith({ digest: "d".repeat(64), bytes: 1, chunks: "AAAA", tree: "e".repeat(64) }, { system: "test" }, old.release), null);
 });
 
+test("a saved Linux with text only gets no desktop from a site that offers one", async () => {
+	const L = (n: number): Digest => String(n).repeat(64), r = (await release()).release, desktop = { part: L(5), module: "main.js", worker: "worker.js", memoryMiB: 1024 };
+	const feature = { group: "desktop", needs: [], packages: [], bytes: 0, space: 0, seconds: 0, packs: [], layer: null }, t = { ...r.systems.test!, desktop, features: { desktop: feature }, selections: [{ features: ["desktop"], layers: [L(1)], golden: null }] };
+	const part = { bytes: 10, files: ["x"] }, now = { ...r, systems: { test: t }, parts: { ...r.parts, [L(1)]: { ...part, role: "layer", need: "offline", files: ["1024k-0000"] }, [L(5)]: { ...part, role: "desktop", need: "prompt", files: ["main.js", "worker.js"] } } } as unknown as Release;
+	// The machine is made from it, as when the user opens the file: what counts is what that one has.
+	const text = new TextEncoder().encode(JSON.stringify(now)), old = { release: now, name: await digestOf(text), files: new Map([[`c/${await digestOf(text)}/release.json`, text]]) } as unknown as Made, image = imageOf(old);
+	const list = { format: 1, releases: [old.name], builds: [], images: { [image]: old.name, [`${image}/${L(1)}`]: old.name } };
+	const screen = async (newest: Release, layers?: Digest[]) => {
+		const f = (await releaseFor({ image, system: "test", ...(layers ? { layers } : {}) }, newest, content([old], list)))!;
+		return withSelection(f.release, f.system, null).systems.test!.desktop;
+	};
+	assert.deepEqual([await screen(now), await screen(now, [L(1)])], [null, desktop], "a file of the release of now");
+	// The site has a newer kernel and image: the old release gets that kernel, and still knows what was no part of this Linux.
+	const next = (await release({ kernel: "kernel 2", image: "image 2" })).release, { kernel, image: other } = next.systems.test!;
+	const newer = { ...now, systems: { test: { ...t, kernel, image: other } }, parts: { ...now.parts, ...next.parts } } as unknown as Release;
+	assert.deepEqual([await screen(newer), await screen(newer, [L(1)])], [null, desktop], "a file of an older release");
+	const own = (n: number) => ({ digest: L(n), bytes: 3_000_000, chunks: "AAAA", tree: L(n) }), foreign = (...x: number[]) => releaseWith(own(7), { system: "test" }, now, x.map(own))!.release.systems.test!.desktop;
+	assert.deepEqual([foreign(), foreign(8)], [null, desktop], "a whole copy of another site");
+});
+
 test("a disk that lies on layers gets exactly these layers, or nothing", async () => {
 	const L = (n: number): Digest => String(n).repeat(64), layer = { role: "layer" as const, need: "offline" as const, bytes: 10, files: ["1024k-0000"] };
 	const add = async (words: Parameters<typeof release>[0], ...sets: number[][]): Promise<Made> => {
@@ -67,7 +88,7 @@ test("a disk that lies on layers gets exactly these layers, or nothing", async (
 	assert.equal(imageOf(old), image, "both have the same image");
 	const list = { ...listed(now, old), images: { [image]: now.name, [[image, L(1), L(4)].join("/")]: now.name, [[image, L(1), L(2)].join("/")]: old.name, [[image, L(1), L(3)].join("/")]: old.name } }, c = content([old, now], list);
 	const get = (layers?: Digest[]) => releaseFor({ image, system: "test", ...(layers ? { layers } : {}) }, now.release, c);
-	assert.equal((await get())!.release, now.release);
+	assert.deepEqual((await get())!.release.systems.test!.layers, undefined);
 	assert.deepEqual((await get([L(1), L(4)]))!.release.systems.test!.layers, [L(1), L(4)]);
 	const was = (await get([L(1), L(3)]))!.release.systems.test!;
 	assert.deepEqual([was.layers, was.layered, was.kernel], [[L(1), L(3)], ["f1"], now.release.systems.test!.kernel], "from the older release, with the kernel of now");

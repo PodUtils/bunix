@@ -128,7 +128,7 @@ function features(w: Wizard): View {
 		why: w.pc.net ? t.noLine : t.notWith(systemWords(recipe.system, system.title).title), system: systemWords(recipe.system, system.title).title,
 	}, () => {
 		const { features: now, packages = [] } = w.recipe;
-		total.textContent = t.chosen(singles(all, now).filter((id) => id !== "desktop").length + packages.length, size(sum(now) - sum(now.includes("desktop") ? ["desktop"] : [])));
+		total.textContent = t.chosen(singles(all, now).filter((id) => id !== "desktop").length + packages.length, size(sum(now) - sum(now.includes("desktop") ? ["desktop"] : []))) + (packages.length ? ` ${t.namedSize}` : "");
 	});
 	return { title: t.title, lead: !boxes.length ? t.none : look.everything ? t.allLead : t.lead, body: boxes, main: next(w), side: [...back(w), total] };
 }
@@ -194,6 +194,7 @@ function summary(w: Wizard): View {
 				w.sets && row(t.place, w.system.english ? zoneWords(s.zone) : `${languageName(s.language)}, ${zoneWords(s.zone)}`, "pc"),
 			),
 			h("dl", { className: "summary numbers" }, row(t.load, t.about(size(cost.parts + cost.packages))), row(t.space, t.about(size(cost.needs))), row(t.time, secs !== null ? t.timeText(time(secs)) : w.tried ? t.timeUnknown : `${text.progress.measuring}.`, undefined, "setup-time")),
+			...(x.packages?.length ? [h("p", { className: "quiet" }, t.namedCosts)] : []),
 			...(w.pc.saver ? [h("p", { className: "test" }, t.saver)] : []),
 		],
 		main: next(w, t.main), side: back(w),

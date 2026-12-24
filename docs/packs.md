@@ -237,3 +237,8 @@ Run `python3 aot/test/repeat.py` with LLVM to compare real translator
 output for two generated ELF files. It varies the directory order, build
 path, Python hash seed and compiler job count. It checks the pack and
 the file, coverage and omission reports.
+
+Each profile supplied to the translator must contain executed instructions
+or observed entries. A good boot profile cannot cover an empty jobs
+profile. A count row needs a page offset and an instruction count for
+each block. The translator rejects a trailing offset.

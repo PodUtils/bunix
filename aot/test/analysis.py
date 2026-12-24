@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: 0BSD
 """Regression tests for dataflow and profile selection."""
 
+import json
 import sys
 import tempfile
 import unittest
@@ -51,6 +52,21 @@ class AnalysisTest(unittest.TestCase):
 		for keys in (["file", "segment"], ["segment", "file"]):
 			elf = SimpleNamespace(hashes={10: keys})
 			self.assertEqual(profile.ran(elf), {40964: 18, 40968: 3})
+
+	def test_each_recording_contributes(self):
+		with tempfile.TemporaryDirectory() as directory:
+			good = Path(directory, "boot.json")
+			other = Path(directory, "jobs.json")
+			good.write_text(json.dumps({"counts": {"page": [4, 12]}}))
+			for rows in ([], [4, 0], [4, 1, 12], [4096, 12], [1, 12], [4, -1]):
+				with self.subTest(rows=rows):
+					other.write_text(json.dumps({"counts": {"page": rows}}))
+					with self.assertRaisesRegex(ValueError, "jobs.json"):
+						Profile([str(good), str(other)])
+			other.write_text(json.dumps({"entries": {"page": [4]}}))
+			combined = Profile([str(good) + ":10", str(other)])
+			self.assertEqual(combined.counts, {"page": {4: 120}})
+			self.assertEqual(combined.entries, {"page": {4}})
 
 
 if __name__ == "__main__":

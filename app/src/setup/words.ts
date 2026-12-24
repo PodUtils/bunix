@@ -93,7 +93,7 @@ const EN = {
 		name: "Another program, by its name",
 		nameHelp: (system: string, remove?: string) => `The name that ${system} uses for it, for example neovim. Setup installs it at the end, and asks you if it can't find it.${remove ? ` To remove it later, type "${remove} neovim" in the terminal.` : ""}`,
 		remove: { debian: "sudo apt remove", ubuntu: "sudo apt remove", arch: "sudo pacman -R", alpine: "sudo apk del" } as Record<string, string>,
-		namedSize: "Nobody knows yet how large the programs added by name are, so that number is without them.",
+		namedSize: "The size of programs added by name is unknown, so this number is without them.",
 		known: (name: string, title: string) => `${name} is ${title}. It's ticked in the list above now.`,
 		add: "Add",
 		badName: "That isn't the name of a program. Names have small letters, digits and dashes, for example neovim.",
@@ -129,7 +129,7 @@ const EN = {
 	summary: {
 		title: "Ready to install",
 		lead: "Choose \"Install\" to start setup.",
-		namedCosts: "Nobody knows yet how large the programs added by name are. The numbers above are without them, so setup can need more download data, drive space and time.",
+		namedCosts: "The size of the programs you added by name is unknown. The numbers above are without them, so setup may need more download data, drive space and time.",
 		main: "Install",
 		name: "Name",
 		system: "Linux",

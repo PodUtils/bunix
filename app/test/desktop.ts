@@ -108,9 +108,8 @@ async function readNote(t: Tab, x: Bench): Promise<void> {
 	const b = await startButton(t), told = "cat ~/.config/bunix/look.conf 2>/dev/null";
 	if (!b.look || /^welcome 0/m.test((await t.sh(told, "user")).stdout)) return;
 	await shot(t, "note");
-	// "Got it" is at the lower right of the note, and that is in the middle over the bar (feature/look/shell/note.c).
-	const [, y] = (await t.sh("DISPLAY=:0 web-desktop-shell where", "user", 5000)).stdout.trim().split(/\s+/).map(Number), at = await t.p.evaluate(`(({ left, top, width }, w) => ({ left, top, k: width / w, w }))(${SCREEN}.getBoundingClientRect(), ${SCREEN}.width)`) as { left: number; top: number; k: number; w: number };
-	await (t.p as unknown as { mouse: Mouse }).mouse.click(at.left + (at.w / 2 + 184) * at.k, at.top + ((y! - 386) / 2 + 317) * at.k);
+	const [nx, ny, nw, nh] = (await t.must("DISPLAY=:0 web-desktop-shell where note", "user")).trim().split(/\s+/).map(Number), at = await t.p.evaluate(`(({ left, top, width }, w) => ({ left, top, k: width / w }))(${SCREEN}.getBoundingClientRect(), ${SCREEN}.width)`) as { left: number; top: number; k: number };
+	await (t.p as unknown as { mouse: Mouse }).mouse.click(at.left + (nx! + nw! / 2) * at.k, at.top + (ny! + nh! / 2) * at.k);
 	await until("the note is gone", async () => /^welcome 0/m.test((await t.sh(told, "user")).stdout), 5000);
 	x.note("the note of the first start: read");
 }

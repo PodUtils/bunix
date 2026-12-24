@@ -1,14 +1,16 @@
 /* SPDX-License-Identifier: 0BSD */
-/* The note at the very first start: three things, and never again after it. */
+/* The note at the very first start: two or three things, and never again after it. */
 #include "own.h"
 #include "look.h"
+#include <X11/Xatom.h>
 
 static Win *win;
-static int hot;
+static int hot, nlines;
 static const struct { const char *icon, *title, *text; } lines[] = {
 	{ "start-round", "Everything starts here", "Click the first button in the dock for all programs and settings." },
-	{ "folder-pc", "Your Windows files", "Open \"PC folders\" to see the folders you share with Linux." },
 	{ "s-moon", "Done for today?", "Just close the tab. It all comes back the way you left it." },
+	/* Only when there is one. */
+	{ "folder-pc", "Your Windows files", "Open \"PC folders\" to see the folders you share with Linux." },
 };
 enum { MARGIN = 28 };
 
@@ -18,7 +20,7 @@ static void draw(void) {
 	Rect b = box(), k = button();
 	draw_round(&win->c, b, S(look.menu_radius), look.menu), draw_ring(&win->c, b, S(look.menu_radius), look.menu_line);
 	text_draw(&win->c, BOLD, S(22), b.x + S(26), b.y + S(38), 0, look.text, "Welcome to your Linux");
-	for (int i = 0; i < 3; i++) {
+	for (int i = 0; i < nlines; i++) {
 		int y = b.y + S(92) + i * S(64), sign = lines[i].icon[0] == 's' && lines[i].icon[1] == '-';
 		draw_icon(&win->c, lines[i].icon, S(sign ? 20 : 36), b.x + S(sign ? 34 : 26), y, sign ? look.text : 0);
 		text_draw(&win->c, BOLD, S(15), b.x + S(78), y - S(10), 0, look.text, lines[i].title);
@@ -34,10 +36,11 @@ static void event(Win *w, XEvent *e) {
 	if (e->type != MotionNotify && e->type != ButtonPress) return;
 	int over = in_rect(button(), e->xbutton.x, e->xbutton.y);
 	if (over != hot) hot = over, draw();
-	if (e->type == ButtonPress && over) own_set("welcome", "0"), win_hide(w);
+	if (e->type == ButtonPress && over) own_set("welcome", "0"), win_hide(w), XDeleteProperty(dpy, root, XInternAtom(dpy, "_BUNIX_NOTE", False));
 }
 void note_open(void) {
-	int w = S(520) + 2 * S(MARGIN), h = S(330) + 2 * S(MARGIN);
+	nlines = 2 + pc_shared();
+	int w = S(520) + 2 * S(MARGIN), h = S(138 + nlines * 64) + 2 * S(MARGIN);
 	own_load();
 	if (*own_get("welcome", "1") == '0' || sh < h + S(60)) return;
 	win = win_new((sw - w) / 2, (bar_start().y - h) / 2, w, h, 1, event);
@@ -47,4 +50,7 @@ void note_open(void) {
 	draw_shadow(&win->c, box(), S(look.menu_radius), S(24), S(8), look.dark ? 110 : 56);
 	win_show(win);
 	draw();
+	/* For "where note". */
+	long at[4] = { win->x + button().x, win->y + button().y, button().w, button().h };
+	XChangeProperty(dpy, root, XInternAtom(dpy, "_BUNIX_NOTE", False), XA_CARDINAL, 32, PropModeReplace, (unsigned char *)at, 4);
 }

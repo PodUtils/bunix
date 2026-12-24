@@ -5,6 +5,7 @@
  * so the kernel can drop it at any time. No size needs another picture: the
  * build makes three, and the screen shows a part of the one that covers it. */
 #include "look.h"
+#include <dirent.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -120,14 +121,23 @@ void desk_size(void) {
 	XMoveResizeWindow(dpy, win, 0, 0, sw, sh);
 	paint((Rect){ 0, 0, sw, sh });
 }
+/* The page puts each folder of the PC that the user shares into this one. */
+const char *pc_place(void) {
+	static char path[400];
+	const char *home = getenv("HOME");
+	return snprintf(path, sizeof path, "%s/PC", home ? home : ""), path;
+}
+int pc_shared(void) {
+	int n = 0;
+	DIR *d = opendir(pc_place());
+	for (struct dirent *e; d && !n && (e = readdir(d));) n = e->d_name[0] != '.';
+	if (d) closedir(d);
+	return n;
+}
 /* An icon for something that is not there would do nothing. */
 static int is_there(const char *id) {
 	if (!strcmp(id, "firefox")) return app_find("firefox-esr") >= 0;
-	if (strcmp(id, "pc")) return 1;
-	/* The page puts the folders of the PC there (net/). */
-	char path[400];
-	const char *home = getenv("HOME");
-	return snprintf(path, sizeof path, "%s/PC", home ? home : ""), !access(path, F_OK);
+	return strcmp(id, "pc") || pc_shared();
 }
 void desk_open(void) {
 	struct stat st;

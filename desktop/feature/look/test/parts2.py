@@ -23,11 +23,11 @@ if scale == 2:  # for programs that do not ask the shell for the settings of the
 TERM = ["lxterminal", "--title=Terminal", "--geometry=42x9", "-e", "bash --rcfile %s/.rc-short" % home]
 WINDOWS = {
     # name: (window class, command, x, y, w, h, seconds, keys after the start, what)
-    "files": ("thunar", ["thunar", home], 96, 28, 500, 290, 3, [], "the file manager"),
+    "files": ("pcmanfm", ["pcmanfm", home], 96, 28, 587, 307, 3, [], "the file manager"),
     "terminal": ("lxterminal", TERM, 40, 262, 380, 232, 3, [], "the terminal with a true session"),
     "writer": ("libreoffice-writer", ["soffice", "--norestore", "--nologo", "--writer", home + "/Letter.odt"], 180, 182, 612, 252, 12, ["ctrl+F5"], "LibreOffice Writer with a letter"),
     "firefox": ("firefox", ["firefox-esr", "--no-remote", "--profile", home + "/.mozilla/firefox/look.default", "https://garden.example/small.html"], 284, 104, 508, 326, 15, [], "Firefox with a page of our own"),
-    "editor": ("mousepad", ["mousepad", home + "/Projects/hello.py"], 376, 140, 400, 280, 3, [], "the text editor with a Python program"),
+    "editor": ("l3afpad", ["l3afpad", home + "/Projects/hello.py"], 350, 140, 438, 280, 3, [], "the editor with a small Python program"),
     "viewer": ("ristretto", ["ristretto", home + "/Pictures/valley.png"], 430, 60, 340, 240, 4, [], "the picture viewer"),
     "player": ("vlc", ["vlc", "--no-qt-privacy-ask", "--no-audio", "--no-qt-icon-change", "--no-video-title-show", "--qt-minimal-view", home + "/Videos/valley.mp4"], 420, 180, 340, 230, 4, ["space"], "VLC with a film"),
     "calc": ("libreoffice-calc", ["soffice", "--norestore", "--nologo", "--calc", home + "/.budget.ods"], 350, 120, 420, 300, 12, [], "LibreOffice Calc with a table"),
@@ -35,7 +35,7 @@ WINDOWS = {
 
 
 def look(**values):
-    conf = {"dark": int(mode == "dark"), "user": "user", "welcome": 0, "desktop": "files firefox bin", **values}
+    conf = {"dark": int(mode == "dark"), "welcome": 0, **values}
     with open(home + "/.config/bunix/look.conf", "w") as f:
         f.writelines("%s %s\n" % v for v in conf.items())
     parts.run("pkill", "-HUP", "-x", "web-desktop-she")
@@ -44,7 +44,7 @@ def look(**values):
 
 parts.look = look
 # The names under which the programs are known to the accessibility bus.
-APPS = {"files": "thunar", "terminal": "lxterminal", "writer": "soffice", "firefox": "firefox", "editor": "mousepad", "viewer": "ristretto", "player": "vlc", "calc": "soffice"}
+APPS = {"files": "pcmanfm", "terminal": "lxterminal", "writer": "soffice", "firefox": "firefox", "editor": "l3afpad", "viewer": "ristretto", "player": "vlc", "calc": "soffice"}
 if os.environ.get("SHAPES"):
     parts.env.pop("NO_AT_BRIDGE"), parts.env.pop("GTK_A11Y")
     parts.env.update({"GNOME_ACCESSIBILITY": "1", "SAL_ACCESSIBILITY_ENABLED": "1", "QT_LINUX_ACCESSIBILITY_ALWAYS_ON": "1"})

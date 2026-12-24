@@ -1,9 +1,13 @@
 #!/bin/bash
 # parts2.sh SYSTEM MODE SCALE NAME... : prepares the user and the look, then parts2.py (as root in the container)
 set -e; N=/look/native; T=/look/src/test; sys=$1 mode=$2 scale=$3; shift 3; H=/home/user; export PYTHONDONTWRITEBYTECODE=1; dpi=$((96*scale)); O=${PARTS:-/look/parts2}
-id user >/dev/null 2>&1 || useradd -m -s /bin/bash user; pkill -u user 2>/dev/null || true; sleep .5; rm -rf $H /tmp/run-user /tmp/.X8*-lock /usr/share/bunix /usr/share/icons/bunix-* /usr/share/themes/bunix-*; mkdir -p $H /tmp/run-user /var/lib/podos $O /etc/xdg
-cp -r $N/out-2x/usr/share/. /usr/share/; mkdir -p /usr/share/bunix/look/wall; cp -r /look/src/files/etc/xdg/. /etc/xdg/; cp /look/src/files/etc/X11/icewm/preferences /etc/X11/icewm/preferences; printf 'Theme="bunix-%s-%s/default.theme"\n' $mode $dpi > /etc/X11/icewm/theme
-cp $N/web-programs /var/lib/podos/; install -m 755 $N/web-desktop-shell /usr/bin/; cp /look/assets/font-jetbrains-mono/*.ttf /usr/share/fonts/truetype/ 2>/dev/null || true; fc-cache -f; for t in light dark; do gtk-update-icon-cache -q -f /usr/share/icons/bunix-$t; done
+id user >/dev/null 2>&1 || useradd -m -s /bin/bash user; pkill -u user 2>/dev/null || true; sleep .5; rm -rf $H /tmp/run-user /tmp/.X8*-lock; mkdir -p $H /tmp/run-user /var/lib/podos $O /etc/xdg
+# LAYERS: the look, the shell, the fonts and the settings are there already, as a user gets them (layers.sh). Else they come from native/.
+if [ -z "${LAYERS:-}" ]; then
+	rm -rf /usr/share/bunix /usr/share/icons/bunix-* /usr/share/themes/bunix-*; cp -r $N/out-2x/usr/share/. /usr/share/; cp -r /look/src/files/etc/xdg/. /etc/xdg/; cp /look/src/files/etc/X11/icewm/preferences /etc/X11/icewm/preferences
+	cp $N/web-programs /var/lib/podos/; install -m 755 $N/web-desktop-shell /usr/bin/; cp /look/assets/font-jetbrains-mono/*.ttf /usr/share/fonts/truetype/ 2>/dev/null || true; fc-cache -f; for t in light dark; do gtk-update-icon-cache -q -f /usr/share/icons/bunix-$t; done
+fi
+mkdir -p /usr/share/bunix/look/wall; printf 'Theme="bunix-%s-%s/default.theme"\n' $mode $dpi > /etc/X11/icewm/theme
 grep -q garden.example /etc/hosts || echo "127.0.0.1 garden.example" >> /etc/hosts
 mkdir -p $N/data/www; cd $N/data; export HOME=/tmp
 [ -s valley.png ] || python3 /look/src/build/layers.py debian light valley.png 1920 1200
@@ -16,12 +20,7 @@ pgrep -f photo-https >/dev/null || (cd www && setsid python3 -c "import http.ser
 mkdir -p $H/{Documents,Downloads,Music,Pictures,Videos,Projects} $H/.config/{bunix,gtk-3.0,vlc,glib-2.0/settings,libreoffice/4/user} $H/.local/share
 cp letter-short.odt $H/Letter.odt 2>/dev/null || true; cp budget-short.ods $H/.budget.ods 2>/dev/null || true; cp valley.png $H/Pictures/; cp valley.mp4 $H/Videos/ 2>/dev/null || true; cp $T/data/hello-short.py $H/Projects/hello.py; cp $T/data/notes.txt $H/
 printf 'XDG_DOWNLOAD_DIR="$HOME/Downloads"\nXDG_DOCUMENTS_DIR="$HOME/Documents"\nXDG_MUSIC_DIR="$HOME/Music"\nXDG_PICTURES_DIR="$HOME/Pictures"\nXDG_VIDEOS_DIR="$HOME/Videos"\nXDG_DESKTOP_DIR="$HOME"\n' > $H/.config/user-dirs.dirs
-printf 'dark %d\nuser user\nwelcome 0\n' $([ $mode = dark ] && echo 1 || echo 0) > $H/.config/bunix/look.conf
-# The file manager without its side panel and its lowest line.
-sed -i 's|</channel>|  <property name="last-side-pane" type="string" value="THUNAR_SIDEPANE_TYPE_HIDDEN_SHORTCUTS"/>\n  <property name="last-statusbar-visible" type="bool" value="false"/>\n</channel>|' /etc/xdg/xfce4/xfconf/xfce-perchannel-xml/thunar.xml
-# 48 px, so that all eight names are whole in this width.
-sed -i "s/THUNAR_ZOOM_LEVEL_100_PERCENT/THUNAR_ZOOM_LEVEL_75_PERCENT/" /etc/xdg/xfce4/xfconf/xfce-perchannel-xml/thunar.xml
-printf '[org/xfce/mousepad/preferences/window]\nmenubar-visible=false\ntoolbar-visible=false\nstatusbar-visible=false\n\n[org/xfce/mousepad/preferences/view]\nshow-line-numbers=true\nuse-default-monospace-font=false\nfont-name='"'JetBrains Mono 10.5'"'\ncolor-scheme='"'%s'"'\n' $([ $mode = dark ] && echo cobalt || echo tango) > $H/.config/glib-2.0/settings/keyfile
+printf 'dark %d\nwelcome 0\n' $([ $mode = dark ] && echo 1 || echo 0) > $H/.config/bunix/look.conf
 item() { echo "<item oor:path=\"$1\"><prop oor:name=\"$2\" oor:op=\"fuse\"><value>$3</value></prop></item>"; }
 { echo '<?xml version="1.0" encoding="UTF-8"?><oor:items xmlns:oor="http://openoffice.org/2001/registry" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">'
 item /org.openoffice.Office.UI.ToolbarMode ActiveWriter Single; item /org.openoffice.Office.UI.ToolbarMode ActiveCalc Single
@@ -35,7 +34,7 @@ cat > $H/.rc-short <<'R'
 PS1='\[\e[1;32m\]user\[\e[0m\]:\[\e[1;34m\]\w\[\e[0m\]\$ '; alias ls='ls --color'; cd; clear
 for c in "head -1 /etc/os-release" "date" "ls"; do echo -n "${PS1@P}"; echo "$c"; eval "$c"; done
 R
-sed -i 's|JetBrains Mono 11|JetBrains Mono 10.5|' /usr/share/bunix/look/*/lxterminal.conf
+[ -n "${LAYERS:-}" ] || sed -i 's|JetBrains Mono 11|JetBrains Mono 10.5|' /usr/share/bunix/look/*/lxterminal.conf
 for t in light dark; do python3 - $t $sys $scale <<P
 import sys; sys.path.insert(0, "/look/src/build"); import layers
 m, s, k = sys.argv[1], sys.argv[2], int(sys.argv[3])

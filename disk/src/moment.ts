@@ -88,7 +88,7 @@ export function fix(d: SegDisk, also: () => void = () => {}): Promise<Fixed> {
 	});
 }
 
-async function gather(d: SegDisk, c: number, parts: Part[], out: Uint8Array): Promise<number> {
+export async function gather(d: SegDisk, c: number, parts: Part[], out: Uint8Array): Promise<number> {
 	const { store: s, reader } = d.keeper;
 	let mask = 0;
 	for (const p of parts) mask |= p.mask;
@@ -97,6 +97,7 @@ async function gather(d: SegDisk, c: number, parts: Part[], out: Uint8Array): Pr
 		try {
 			await file;
 			const l = reader.load(c, p.loc, p.len);
+			if (p.mask & ~l.mask) throw new Error("the record lacks a saved block");
 			for (let b = 0; b < CLUSTER_BLOCKS; b++) if (p.mask >> b & 1) {
 				const from = l.at + popcount(l.mask & (1 << b) - 1) * BLOCK;
 				out.set(s.c.u8.subarray(from, from + BLOCK), popcount(mask & (1 << b) - 1) * BLOCK);

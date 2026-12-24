@@ -91,9 +91,9 @@ export class Programs extends EventTarget {
 	#shown = new Map<DisplayId, Shown & { o: ShowOptions }>();
 	/** How many displays the guest can have, with the first one. */
 	#displays = 0;
-	#entries: AppEntry[] = [];
-	#listed: ((all: readonly AppEntry[]) => void)[] = [];
-	#pictured = new Map<string, ((b: Blob | null) => void)[]>();
+	#nextQuery = 0;
+	#list: { id: string; entries: AppEntry[]; promise: Promise<readonly AppEntry[]>; finish(all: readonly AppEntry[]): void } | null = null;
+	#picturesPending = new Map<string, { id: string; promise: Promise<Blob | null>; finish(b: Blob | null): void }>();
 	#stop = new AbortController();
 
 	constructor(view: DesktopView) {
@@ -101,6 +101,10 @@ export class Programs extends EventTarget {
 		this.view = view;
 		const { signal } = this.#stop;
 		view.addEventListener("windows", (e) => this.#told((e as CustomEvent<Uint8Array<ArrayBuffer>>).detail), { signal });
+		view.addEventListener("agent", () => {
+			this.ready = false;
+			this.#cancelQueries();
+		}, { signal });
 		view.addEventListener("agent-up", () => this.#watch(), { signal });
 		view.addEventListener("connected", () => {
 			for (const s of this.#shown.values()) this.#pictures(s);
@@ -168,16 +172,21 @@ export class Programs extends EventTarget {
 			case "wish": return void this.dispatchEvent(new CustomEvent("wish", { detail: id }));
 			case "app": {
 				const [label = "", kind = "", command = "", types = ""] = text.decode(rest).split("\n");
-				if (this.#entries.length < 500) this.#entries.push({ name: line[1] ?? "", label: cleanTitle(label), kind, command, types: types.split(";").filter(Boolean) });
+				const list = this.#list;
+				if (list && line[2] === list.id && list.entries.length < 500) list.entries.push({ name: line[1] ?? "", label: cleanTitle(label), kind, command, types: types.split(";").filter(Boolean) });
 				return;
 			}
 			case "apps": {
-				const all = this.#entries.sort((a, b) => a.label.localeCompare(b.label));
-				this.#entries = [];
-				return this.#listed.splice(0).forEach((done) => done(all));
+				const list = this.#list;
+				if (list && line[1] === list.id) list.finish(list.entries.sort((a, b) => a.label.localeCompare(b.label)));
+				return;
 			}
-			case "picture": return this.#picture(line[1] ?? "", new Blob([rest], { type: line[2] === "svg" ? "image/svg+xml" : "image/png" }));
-			case "none": return this.#picture(line[1] ?? "", null);
+			case "picture":
+			case "none": {
+				const query = this.#picturesPending.get(line[1] ?? "");
+				if (query && line[2] === query.id) query.finish(line[0] === "none" ? null : new Blob([rest], { type: line[3] === "svg" ? "image/svg+xml" : "image/png" }));
+				return;
+			}
 			case "display": {
 				// A program has a display and no browser window: the page that showed it is gone.
 				const [display = 0, width = 0, , window = 0] = n;
@@ -186,38 +195,42 @@ export class Programs extends EventTarget {
 		}
 	}
 
-	#picture(name: string, b: Blob | null): void {
-		const all = this.#pictured.get(name) ?? [];
-		this.#pictured.delete(name);
-		for (const done of all) done(b);
+	#cancelQueries(): void {
+		this.#list?.finish([]);
+		for (const q of this.#picturesPending.values()) q.finish(null);
 	}
 
-	/** The programs that the user can start now. */
+	/** The programs that the user can start now. Ignore late replies from an earlier request. */
 	apps(): Promise<readonly AppEntry[]> {
-		return new Promise((done) => {
-			const timer = setTimeout(() => finish([]), ANSWER_MS), finish = (all: readonly AppEntry[]) => {
-				clearTimeout(timer);
-				done(all);
-			};
-			this.#listed.push(finish);
-			if (this.#listed.length > 1) return;
-			this.#entries = [];
-			if (!this.view.agent.windows("apps")) this.#listed.splice(0).forEach((f) => f([]));
-		});
+		if (this.#list) return this.#list.promise;
+		const { promise, resolve } = Promise.withResolvers<readonly AppEntry[]>();
+		const id = String(++this.#nextQuery);
+		const finish = (all: readonly AppEntry[]) => {
+			clearTimeout(timer);
+			this.#list = null;
+			resolve(all);
+		};
+		const timer = setTimeout(() => finish([]), ANSWER_MS);
+		this.#list = { id, entries: [], promise, finish };
+		if (!this.view.agent.windows(`apps ${id}`)) finish([]);
+		return promise;
 	}
 
 	/** The picture file of a program, or null. */
 	picture(name: string): Promise<Blob | null> {
-		return new Promise((done) => {
-			const timer = setTimeout(() => finish(null), ANSWER_MS), finish = (b: Blob | null) => {
-				clearTimeout(timer);
-				done(b);
-			};
-			const all = this.#pictured.get(name);
-			if (all) return void all.push(finish);
-			this.#pictured.set(name, [finish]);
-			if (!this.view.agent.windows(`icon ${name}`)) this.#picture(name, null);
-		});
+		const pending = this.#picturesPending.get(name);
+		if (pending) return pending.promise;
+		const { promise, resolve } = Promise.withResolvers<Blob | null>();
+		const id = String(++this.#nextQuery);
+		const finish = (b: Blob | null) => {
+			clearTimeout(timer);
+			this.#picturesPending.delete(name);
+			resolve(b);
+		};
+		const timer = setTimeout(() => finish(null), ANSWER_MS);
+		this.#picturesPending.set(name, { id, promise, finish });
+		if (!this.view.agent.windows(`icon ${name} ${id}`)) finish(null);
+		return promise;
 	}
 
 	/** Start a program in the unit bunix-app-TOKEN. False: the agent does not answer now. */
@@ -312,6 +325,7 @@ export class Programs extends EventTarget {
 
 	/** The X server has ended, and all windows with it. */
 	ended(): void {
+		this.#cancelQueries();
 		this.ready = false;
 		for (const id of [...this.#windows.keys()]) this.#gone(id);
 	}
@@ -327,6 +341,7 @@ export class Programs extends EventTarget {
 	}
 
 	end(): void {
+		this.#cancelQueries();
 		this.#stop.abort();
 		for (const s of [...this.#shown.values()]) s.close();
 	}

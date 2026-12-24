@@ -105,10 +105,10 @@ test("the page finds the window of the program that it started", async () => {
 	told();
 	const list = all.apps();
 	await tick();
-	say("app l3afpad", "Editor\n\nl3afpad\ntext/plain;");
-	say("app firefox-esr", "Firefox\nfirefox-esr\nfirefox-esr\n");
-	say("app ../bad", "Bad\n\nbad\n");
-	say("apps");
+	say("app l3afpad 1", "Editor\n\nl3afpad\ntext/plain;");
+	say("app firefox-esr 1", "Firefox\nfirefox-esr\nfirefox-esr\n");
+	say("app ../bad 1", "Bad\n\nbad\n");
+	say("apps 1");
 	assert.deepEqual((await list).map((a) => [a.id, a.name, a.types]), [["l3afpad", "Editor", ["text/plain"]], ["firefox-esr", "Firefox", []]]);
 	window(5, { kind: "Firefox-esr" });
 	assert.equal(all.list()[0]!.info().app, "firefox-esr");
@@ -131,11 +131,44 @@ test("the page finds the window of the program that it started", async () => {
 	all.close();
 });
 
+test("a timed out or disconnected query can start again and ignores late replies", async (t) => {
+	const { programs, view, orders, say } = world();
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	orders();
+	const first = programs.apps(), icon = programs.picture("editor");
+	assert.equal(programs.apps(), first);
+	assert.equal(programs.picture("editor"), icon);
+	assert.deepEqual(orders(), ["apps 1", "icon editor 2"]);
+	t.mock.timers.tick(15_000);
+	assert.deepEqual(await Promise.all([first, icon]), [[], null]);
+
+	const retry = programs.apps(), nextIcon = programs.picture("editor");
+	assert.deepEqual(orders(), ["apps 3", "icon editor 4"]);
+	say("app stale 1", "Stale");
+	say("apps 1");
+	say("none editor 2");
+	say("app editor 3", "Editor");
+	say("apps 3");
+	say("picture editor 4 png", Uint8Array.of(1, 2));
+	assert.deepEqual((await retry).map((app) => app.name), ["editor"]);
+	assert.equal((await nextIcon)?.size, 2);
+
+	const interrupted = programs.apps(), lostIcon = programs.picture("editor");
+	view.dispatchEvent(new CustomEvent("agent", { detail: false }));
+	assert.deepEqual(await Promise.all([interrupted, lostIcon]), [[], null]);
+	const reconnected = programs.apps();
+	say("apps 5");
+	say("app next 7", "Next");
+	say("apps 7");
+	assert.deepEqual((await reconnected).map((app) => app.name), ["next"]);
+	programs.end();
+});
+
 test("two launches of one program get their own windows in reverse order", async () => {
 	const { programs, say, window, orders } = world(), all = new Surfaces(programs);
 	const list = all.apps();
-	say("app editor", "Editor\nEditor\neditor\n");
-	say("apps");
+	say("app editor 1", "Editor\nEditor\neditor\n");
+	say("apps 1");
 	await list;
 	orders();
 	const first = all.openApp("editor"), second = all.openApp("editor");

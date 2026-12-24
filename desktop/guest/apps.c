@@ -2,15 +2,15 @@
 /* The programs that the user can start: the desktop entries of the system
  * (Desktop Entry Specification). Orders of the page, through windows.c:
  *
- *   apps             tell all programs
- *   icon NAME        tell the picture of the program with this entry
+ *   apps ID          tell all programs
+ *   icon NAME ID     tell the picture of the program with this entry
  *   run NAME TOKEN   start it, in the unit bunix-app-TOKEN of systemd: so the
  *                    page knows its window
  * To the page:
- *   app NAME / LABEL / WMCLASS / COMMAND / TYPES of files that it opens
- *   apps             these were all
- *   picture NAME png|svg, and the bytes of the file
- *   none NAME        there is no such program or picture */
+ *   app NAME ID / LABEL / WMCLASS / COMMAND / TYPES of files that it opens
+ *   apps ID          these were all
+ *   picture NAME ID png|svg, and the bytes of the file
+ *   none NAME ID     there is no such program or picture */
 #include "agent.h"
 
 #include <dirent.h>
@@ -143,7 +143,7 @@ static int command(const struct entry *e, char *buf, char **v, int max)
 	return n;
 }
 
-static void tell_apps(void)
+static void tell_apps(const char *id)
 {
 	static struct entry e;
 	char had[256][65], path[512], s[3200], words[FIELD + 1], *v[33];
@@ -166,22 +166,22 @@ static void tell_apps(void)
 			snprintf(path, sizeof path, "%s/applications/%s", d, f->d_name);
 			if (!read_entry(path, &e) || e.hidden || !runs(e.try) || !command(&e, words, v, 32) || !runs(v[0])) continue;
 			char *base = strrchr(v[0], '/');
-			int k = snprintf(s, sizeof s, "app %s\n%s\n%s\n%s\n%s", name, e.label, e.kind, base ? base + 1 : v[0], e.types);
+			int k = snprintf(s, sizeof s, "app %s %s\n%s\n%s\n%s\n%s", name, id, e.label, e.kind, base ? base + 1 : v[0], e.types);
 			frame('w', 0, s, k < (int)sizeof s ? k : (int)sizeof s - 1);
 		}
 		closedir(all);
 	}
-	frame('w', 0, "apps", 4);
+	frame('w', 0, s, snprintf(s, sizeof s, "apps %s", id));
 }
 
-static int send_picture(const char *name, const char *path)
+static int send_picture(const char *name, const char *id, const char *path)
 {
 	struct stat st;
 	const char *kind = strrchr(path, '.');
 	FILE *f;
 	if (!kind || (strcmp(kind, ".png") && strcmp(kind, ".svg")) || stat(path, &st) || !S_ISREG(st.st_mode) || st.st_size <= 0 || st.st_size > MAX_PICTURE || !(f = fopen(path, "r"))) return 0;
 	char *m = must(malloc(128 + st.st_size));
-	int k = snprintf(m, 128, "picture %s %s\n", name, kind + 1);
+	int k = snprintf(m, 128, "picture %s %s %s\n", name, id, kind + 1);
 	size_t n = fread(m + k, 1, st.st_size, f);
 	fclose(f);
 	if (n == (size_t)st.st_size) frame('w', 0, m, k + n);
@@ -190,7 +190,7 @@ static int send_picture(const char *name, const char *path)
 }
 
 /* The largest picture that the usual themes have. */
-static void tell_icon(const char *name)
+static void tell_icon(const char *name, const char *id)
 {
 	static const char *const places[] = { "icons/hicolor/512x512/apps", "icons/hicolor/256x256/apps", "icons/hicolor/scalable/apps", "icons/hicolor/128x128/apps", "icons/Adwaita/scalable/apps",
 		"icons/hicolor/96x96/apps", "icons/hicolor/64x64/apps", "pixmaps", "icons/hicolor/48x48/apps", "icons/Adwaita/48x48/apps", "icons/hicolor/32x32/apps" };
@@ -198,16 +198,16 @@ static void tell_icon(const char *name)
 	char path[640], s[96];
 	const char *d;
 	if (find_entry(name, &e) && *e.icon) {
-		if (*e.icon == '/' && send_picture(name, e.icon)) return;
+		if (*e.icon == '/' && send_picture(name, id, e.icon)) return;
 		for (size_t p = 0; *e.icon != '/' && p < sizeof places / sizeof *places; p++)
 			for (int i = 0; (d = data_dir(i)); i++)
 				for (int k = 0; k < 3; k++) {
 					/* Some entries name the file with its ending. */
 					snprintf(path, sizeof path, "%s/%s/%s%s", d, places[p], e.icon, k == 0 ? ".png" : k == 1 ? ".svg" : "");
-					if (send_picture(name, path)) return;
+					if (send_picture(name, id, path)) return;
 				}
 	}
-	frame('w', 0, s, snprintf(s, sizeof s, "none %.64s", name));
+	frame('w', 0, s, snprintf(s, sizeof s, "none %.64s %.16s", name, id));
 }
 
 static void run_app(const char *name, const char *token)
@@ -233,8 +233,8 @@ int apps_order(char *s)
 {
 	char verb[16] = "", name[80] = "", token[80] = "";
 	int k = sscanf(s, "%15s %79s %79s", verb, name, token);
-	if (k == 1 && !strcmp(verb, "apps")) tell_apps();
-	else if (k == 2 && !strcmp(verb, "icon")) tell_icon(name);
+	if (k == 2 && !strcmp(verb, "apps") && strlen(name) <= 16 && strspn(name, "0123456789") == strlen(name)) tell_apps(name);
+	else if (k == 3 && !strcmp(verb, "icon") && good(name) && strlen(token) <= 16 && strspn(token, "0123456789") == strlen(token)) tell_icon(name, token);
 	else if (k == 3 && !strcmp(verb, "run")) run_app(name, token);
 	else return 0;
 	return 1;

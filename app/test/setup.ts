@@ -25,6 +25,7 @@
 //   file-race two first-visit tabs approve different recipes
 //   check-time measure the package audit, dependency check and guest operation in Debian
 //   login     the console gets a new login at each moment of the one before
+//   login-slow  the same with an old shell that needs 8 s for its end
 //   pictures  a real setup, with a picture of each page and state in PICTURES (a directory), light and dark
 //   visits    check every file append and resume, and report time from the address to Linux
 //   visits-ack close immediately after each guest acknowledgement and read the whole file on reopening
@@ -320,6 +321,24 @@ async function login(x: Bench): Promise<void> {
 	x.eq(await t.must("systemctl is-system-running || systemctl --failed --no-legend --plain"), "running", "systemd");
 }
 
+/** An old shell that needs long for its end, as when a piece of its files is still on its way. What the user types after the new login stays. */
+async function slowLogin(x: Bench): Promise<void> {
+	const t = await x.first();
+	await t.waitRunning();
+	await t.waitText(/user@\S+:~\$ ?$/);
+	await t.type("trap 'sleep 8; exit' HUP");
+	await sleep(500);
+	const t0 = Date.now(), { exitCode } = await t.exec("/bin/sh", ["-c", NEW_LOGIN], "root", 90_000);
+	x.note(`the new login is there after ${Date.now() - t0} ms`);
+	x.eq(exitCode, 0, "the script");
+	await t.type("P=typed");
+	await sleep(12_000);
+	await t.type("echo it-$P-");
+	const seen = await t.waitText(/\nit-.*-\n/);
+	x.match(seen, /\nit-typed-\n/, "what was typed after the new login");
+	x.eq((seen.match(/Welcome to your Linux/g) ?? []).length, 1, "greetings");
+}
+
 async function checkTime(x: Bench): Promise<void> {
 	const t = await x.first(), p = x.s.main;
 	await t.waitRunning();
@@ -341,6 +360,7 @@ await main({
 	"file-race": { run: fileRace },
 	"check-time": { run: checkTime },
 	login: { run: login },
+	"login-slow": { run: slowLogin },
 	programs: { run: programs },
 	...choices,
 	four: { run: fourSystems },

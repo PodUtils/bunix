@@ -394,17 +394,21 @@ test("a silent FAQ keeps the shells it could have opened and releases later buil
 });
 
 test("automatic activation keeps the next offline document, descriptor and worker together", async () => {
-	for (const missing of [null, "./", `p/${BUILD}/probe-worker.js`]) {
+	for (const missing of [null, "./", `p/${BUILD}/probe-worker.js`, "both"]) {
 		let offline = false;
 		const store = new MemCaches(), options = { offline: () => offline };
 		const a = await worker(options, OLD, store);
 		await a.life("install");
 		await a.life("activate");
+		if (missing === "both") {
+			const previous = await a.caches.open(await a.current());
+			assert.equal(await previous.delete(new Request(new URL("installed-at", ORIGIN))), true);
+		}
 		const b = await worker(options, BUILD, store);
 		await b.life("install");
 		if (missing) {
 			const cache = await b.caches.open(await b.current());
-			assert.equal(await cache.delete(new Request(new URL(missing, ORIGIN))), true);
+			assert.equal(await cache.delete(new Request(new URL(missing === "both" ? "./" : missing, ORIGIN))), true);
 		}
 		offline = true;
 		await b.life("activate");

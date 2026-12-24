@@ -123,7 +123,7 @@ async function activeBuild(worker: ServiceWorker): Promise<string | null> {
 	}
 }
 
-async function complete(build: string, base: URL, activated = true): Promise<boolean> {
+async function complete(build: string, base: URL): Promise<boolean> {
 	const name = `bunix-site:${encodeURIComponent(base.href)}:${build}`;
 	if (!(await caches.has(name))) return false;
 	const cache = await caches.open(name);
@@ -131,7 +131,7 @@ async function complete(build: string, base: URL, activated = true): Promise<boo
 	const site = await descriptor?.json().catch(() => null);
 	if (site?.build !== build || !Array.isArray(site.shell) || !site.shell.includes("./")) return false;
 	const present = new Set((await cache.keys()).map((request) => request.url));
-	return (!activated || present.has(new URL("installed-at", base).href)) && site.shell.every((path: unknown) =>
+	return site.shell.every((path: unknown) =>
 		typeof path === "string" && present.has(new URL(path, base).href));
 }
 
@@ -145,6 +145,6 @@ export async function shellKept(build: string, page: URL): Promise<boolean> {
 	if (!current || !(await complete(build, base))) return false;
 	if (current !== build && !(await complete(current, base))) return false;
 	// Closing the last tab can activate this worker without a takeover request.
-	if (waiting && (!next || !(await complete(next, base, false)))) return false;
+	if (waiting && (!next || !(await complete(next, base)))) return false;
 	return reg.active === active && reg.waiting === waiting;
 }

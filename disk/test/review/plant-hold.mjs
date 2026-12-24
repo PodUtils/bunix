@@ -15,7 +15,7 @@ const plants = [
 	{
 		file: "device.ts",
 		from: "return this.hold.pass(0, () => this.#flush(seq));",
-		to: "void this.hold.pass(0, () => this.#flush());",
+		to: "void this.hold.pass(0, () => this.#flush(seq));",
 		message: "a flush answered during the hold",
 	},
 	{

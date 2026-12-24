@@ -25,6 +25,8 @@ for (const mode of ["main only", "extra before close", "extra after close"]) {
 			const answer = await w.closeAnswer();
 			// This kernel cannot make a new save, so the one that the guest came from is all there is.
 			if (mode === "main only") assert.equal(answer, OLDER);
+			else assert.equal(answer, FAILED, "a second writable disk rules out the older checkpoint");
+			t.diagnostic(`close result ${answer}`);
 			if (answer === FAILED) return;
 			assert.equal(answer, OLDER);
 			const device = extra ?? main;
@@ -80,6 +82,7 @@ for (const mode of ["unflushed names", "unflushed head"]) {
 			},
 		});
 		const answer = await w.closeAnswer();
+		t.diagnostic(`close result ${answer} before power cut`);
 		if (answer === FAILED) return;
 		assert.equal(answer, OLDER);
 		drive.restart(true, true);

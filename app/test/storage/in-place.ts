@@ -99,7 +99,7 @@ try {
 	done = false;
 	const again = sum().then((x) => { done = true; return x; });
 	void again.catch(() => {});
-	await until(async () => /was changed/.test(await text("cover")), "the changed-file notice");
+	await until(async () => (await text("cover")).includes(words.storage.baseChanged), "the changed-file notice");
 	await sleep(2500);
 	assert.equal(done, false);
 	renameSync(`${file}-good`, file);
@@ -113,7 +113,7 @@ try {
 	done = false;
 	const third = sum().then((x) => { done = true; return x; });
 	void third.catch(() => {});
-	await until(async () => /is damaged/.test(await text("cover")), "the damaged part is identified");
+	await until(async () => (await text("cover")).includes(words.storage.baseDamaged), "the damaged part is identified");
 	await sleep(2500);
 	assert.equal(done, false);
 	renameSync(`${file}-good`, file);
@@ -121,16 +121,19 @@ try {
 	assert.equal(await third, now);
 
 	await t.must("sync");
+	const mine = await page<string>("bunix.session.record.id");
 	await b.close();
 	const moved = join(drive, "moved.bunix");
 	renameSync(file, moved);
 	await start();
+	// This browser has more than one machine: the user opens this one from the list.
+	await t.p.goto(`${s.url}?m=${mine}`);
 	await t.waitView("problem");
 	assert.ok((await text("problem-list")).includes(words.codes["disk-away"]!), "the page says what to do about the file");
 	copyFileSync(moved, file);
 	truncateSync(file, statSync(file).size - 5000);
 	await t.p.click("#again");
-	await until(async () => /another file in its place/.test(await text("problem-list")), "a different file is refused at startup");
+	await until(async () => (await text("problem-list")).includes(words.codes["disk-changed"]!), "a different file is refused at startup");
 	rmSync(file);
 	await pick("moved.bunix");
 	await t.p.click("#problem-file");
@@ -146,7 +149,7 @@ try {
 	void waiting.catch(() => {});
 	await until(async () => (await page<string>("document.body.innerText")).includes(words.storage.baseLost), "live relocation");
 	await pick("original-at-new-place.bunix");
-	await t.p.click('#notice-buttons button:text-is("Pick the file")');
+	await t.p.click('#notice-buttons button:text-is("Choose the file")');
 	assert.equal(await waiting, last);
 	await until(() => page("bunix.session.record.storage.base.name === 'original-at-new-place.bunix'"), "the accepted live handle is stored");
 
@@ -159,7 +162,7 @@ try {
 	await t.p.waitForFunction("document.getElementById('d-save').open");
 	await t.p.click("#save-small");
 	await t.p.click("#save-ok");
-	await until(async () => /^Saved\./.test(await text("notice-text")), "the separate export was verified", 120_000);
+	await until(async () => (await text("notice-text")).startsWith(words.saved.slice(0, 20)), "the separate export was verified", 120_000);
 	assert.equal(await fileHash(live), before);
 	say(`separate export: ${statSync(join(drive, "separate.bunix")).size} bytes in ${Date.now() - t0} ms; native base unchanged`);
 	await b.close();

@@ -238,7 +238,7 @@ await main({
 	} },
 
 	setup: { async run(x) {
-		const t = await open(x), p = x.s.main, [layered] = p.selections!.map((s) => s.features).sort((a, b) => a.length - b.length), more = Object.keys(p.features!).find((id) => p.features![id]!.packages.length && !p.selections!.some((s) => s.features.includes(id)));
+		const t = await open(x), p = x.s.main, [layered] = p.selections!.map((s) => s.features).sort((a, b) => a.length - b.length), more = p.features!.tools?.packages.length ? "tools" : undefined;
 		await t.p.click("#setup-own");
 		await until(() => page(t).then((n) => n !== "welcome"), "the first page");
 		for (let n = 0; await page(t) !== "progress" && n < 8; n++) {

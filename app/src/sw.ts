@@ -10,6 +10,8 @@ declare const BUILD: string;
 declare const SHELL: Record<string, string | null>;
 
 interface Event2 extends Event {
+	clientId?: string;
+	resultingClientId?: string;
 	waitUntil(p: Promise<unknown>): void;
 	respondWith(r: Promise<Response>): void;
 	request: Request;
@@ -190,8 +192,57 @@ async function ask(peer: Peer, message: string, ms: number): Promise<unknown> {
 	}
 }
 
+/** A navigation can arrive after storage lost an entry in an installed shell. */
+async function hasFiles(name: string, current: boolean): Promise<boolean> {
+	const c = await caches.open(name), keys = new Set((await c.keys()).map((r) => r.url));
+	if (current) return [...files.keys()].every((u) => keys.has(u));
+	if (!keys.has(stamp)) return false;
+	const info = await (await c.match(site))?.json();
+	return info?.format === 1 && PREFIX + info.build === name && Array.isArray(info.shell) &&
+		info.shell.includes("./") && info.shell.includes("site.json") && info.shell.every((f: unknown) => typeof f === "string" && keys.has(url(f)));
+}
+
+async function previousShell(): Promise<string | undefined> {
+	const old: [string, number][] = [];
+	for (const name of await caches.keys()) if (name.startsWith(PREFIX) && name !== NAME) {
+		const at = await caches.match(stamp, { cacheName: name });
+		if (at) old.push([name, Number(await at.text()) || 0]);
+	}
+	for (const [name] of old.sort((a, b) => b[1] - a[1])) {
+		if (await hasFiles(name, false).catch(() => false)) return name;
+	}
+}
+
+const routes = new Map<string, string>();
+const routeKey = (id: string) => url("shell-client/" + encodeURIComponent(id));
+
+/** Remember the build of a fallback document across worker restarts. */
+async function route(id: string): Promise<string | undefined> {
+	const known = routes.get(id);
+	if (known) return known;
+	const saved = id && await cached(routeKey(id));
+	const name = saved && await saved.text();
+	if (name && name.startsWith(PREFIX)) return name;
+}
+
+async function fallbackPage(e: Event2, name: string): Promise<Response | undefined> {
+	const page = await caches.match(root, { cacheName: name });
+	if (!page) return;
+	const id = e.resultingClientId ?? "";
+	routes.set(id, name);
+	try {
+		const c = await caches.open(NAME);
+		if (id) await c.put(routeKey(id), new Response(name));
+		// The open document keeps its route while the next visit can use the repair.
+		e.waitUntil(install(AbortSignal.timeout(2500)).catch(() => {}));
+	} catch {}
+	return page;
+}
+
 /** Keep two earlier builds for rollback. Only this registration owns these names. */
 async function dropOld(): Promise<void> {
+	// Closing the last tab can activate this worker without a takeover check.
+	if (!(await hasFiles(NAME, true))) return;
 	const old: [string, number][] = [];
 	for (const k of await caches.keys()) if (k.startsWith(PREFIX) && k !== NAME) {
 		const at = await (await caches.open(k)).match(stamp);
@@ -248,6 +299,14 @@ async function keptRelease(u: string): Promise<Response | undefined> {
 const cached = (u: string) => caches.match(u, { cacheName: NAME }).catch(() => undefined);
 
 async function answer(e: Event2, u: string): Promise<Response> {
+	if (files.has(u) && !u.startsWith(url("p/")) && !u.startsWith(url("c/"))) {
+		const name = await route(e.clientId ?? "");
+		if (name) {
+			const hit = await caches.match(u, { cacheName: name });
+			if (hit) return hit;
+			if (!FRESH.has(u)) throw new Error("a file of the open page is missing");
+		}
+	}
 	const refresh = FRESH.get(u);
 	if (refresh) return refresh.read(e, u);
 	const hit = await cached(u);
@@ -310,6 +369,11 @@ async function navigate(e: Event2): Promise<Response> {
 			// Storage can disappear after the waiting worker checks it.
 			return Response.redirect(e.request.url, 307);
 		}
+	}
+	if (!(await hasFiles(NAME, true).catch(() => false))) {
+		const name = await previousShell().catch(() => undefined);
+		const page = name && await fallbackPage(e, name);
+		if (page) return page;
 	}
 	return answer(e, root);
 }

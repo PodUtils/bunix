@@ -62,9 +62,11 @@ export class Menu {
 		const { session, newest, record } = this.app, s = session?.machine?.stats, r = session?.release ?? newest, p = session?.system ?? r?.systems[r.system];
 		if (!r || !p) return;
 		el("more-about").textContent = words.about(
-			part(r, p.image).title, session?.memoryMiB ?? p.memoryMiB, s ? size(s.dataBytes) : null,
+			p.title, session?.memoryMiB ?? p.memoryMiB, s ? size(s.dataBytes) : null,
 			record?.started?.kernel, !!session && this.app.offline.state.ready,
 		);
+		// For a report. It is a number of a build, and says nothing to a user.
+		el("more-about").title = part(r, p.image).title ?? "";
 		const programs = document.querySelector<HTMLElement>("[data-do=programs]")!.closest("li")!;
 		programs.hidden = !this.app.programs.can;
 		el("recipe-choice").hidden = session?.state !== "running";

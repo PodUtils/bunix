@@ -64,4 +64,5 @@ export const FAULTS: Fault[] = [
 	{ what: "a click into the terminal writes the clipboard", file: "app/src/terminal.ts", from: "\t\tt.open(box);\n", to: "\t\tt.open(box);\n\t\tbox.addEventListener(\"mouseup\", () => void navigator.clipboard.writeText(t.getSelection()));\n", test: ["typing.ts", "clipboard"], says: /the first click/ },
 	{ what: "Ctrl+C does nothing after a double click on an empty place", file: "app/src/terminal.ts", from: "e.shiftKey || this.term.getSelection()", to: "e.shiftKey || this.term.hasSelection()", test: ["typing.ts", "clipboard"], says: /FAIL clipboard/ },
 	{ what: "the status line speaks before the page has looked", file: "app/src/offline.ts", from: "missing: this.#looked && !(this.#image.ready && parts)", to: "missing: !(this.#image.ready && parts)", test: ["typing.ts", "rest"], says: /FAIL rest/ },
+	{ what: "a drive that was full counts as full until the next write", file: "app/src/storage-disk.ts", from: "if (this.#hostFull && Date.now()", to: "if (!this.#hostFull && this.#hostFull && Date.now()", test: limits("full"), says: /FAIL full/ },
 ];

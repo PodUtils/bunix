@@ -34,6 +34,19 @@
 	opacity: .3;
 }
 
+[data-part=ahead]::before,
+.bar [data-part=ahead] {
+	opacity: .12;
+}
+
+/* The text of a choice stays beside its box, also in two lines. */
+:is(#d-storage, #d-folders) label:has(:is([type=checkbox], [type=radio])) {
+	display: inline-grid;
+	grid-template-columns: auto 1fr;
+	gap: .5rem;
+	align-items: start;
+}
+
 .parts,
 .folders {
 	list-style: none;
@@ -83,9 +96,10 @@
 
 :is(#d-storage, #d-folders, #d-open, #d-copy) > .row:last-child {
 	position: sticky;
-	bottom: 0;
+	/* To the edge of the dialog: in its padding the text below the row would show. */
+	bottom: -1.6rem;
 	z-index: 1;
-	margin-bottom: 0;
-	padding-block: .75rem;
+	margin-bottom: -1.6rem;
+	padding-block: .75rem 1.6rem;
 	background-color: inherit;
 }

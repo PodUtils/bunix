@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { Chrome, sleep, Tab } from "../site.ts";
 import { launchFolderBrowser, allow, drop } from "./user-dir.ts";
 import { page, runCases, type Ctx } from "./storage-run.ts";
+import { words } from "../../src/words.ts";
 
 const MiB = 1048576;
 const use = (t: Tab) => page<{ drive: Record<string, number>; live: number; diskGiB: number }>(t, "bunix.storage.use()");
@@ -133,8 +134,11 @@ P`, "user", 280_000);
 		await open();
 		await shot("storage");
 		say(`${await text("st-pc")} | ${await text("st-advice")} | ${(await text("st-parts")).split("\n").join(" ")} | ${await text("st-sum")} | ${await text("st-least")}`);
-		assert.equal(await text("st-ok"), "Use it");
-		for (const [id, bad, good, want] of [["st-drive", "0.5", "20", /from [\d.]+ to 256/], ["st-disk", "3", "64", /can only grow/]] as const) {
+		// A Linux that is a minute old has almost no files, and the page says so.
+		const files = await page<{ drive: { changes: number }; live: number }>(t, "bunix.storage.use()");
+		assert.ok(files.live < 20 * MiB && files.live < files.drive.changes, `the files of a new Linux: ${JSON.stringify(files)}`);
+		assert.equal(await text("st-ok"), words.storage.useIt);
+		for (const [id, bad, good, want] of [["st-drive", "0.5", "20", /from [\d.]+ to 256/], ["st-disk", "3", "64", /only make your Linux disk bigger/]] as const) {
 			await t.p.fill(`#${id}`, bad);
 			await t.p.click("#st-ok");
 			assert.match(await text("st-bad"), want);
@@ -145,7 +149,7 @@ P`, "user", 280_000);
 		await t.p.fill("#st-memory-own", "100");
 		assert.match(await text("st-advice"), /from 256 to 3584/);
 		await t.p.fill("#st-memory-own", "300");
-		assert.equal(await text("st-ok"), "Use it and restart Linux");
+		assert.equal(await text("st-ok"), words.storage.useAndRestart);
 		await t.must("echo kept > /home/user/kept; sync");
 		await page(t, "globalThis.old = bunix.session.machine");
 		await t.p.click("#st-ok");
@@ -170,7 +174,7 @@ P`, "user", 280_000);
 		await t.p.click("#m-more");
 		await t.p.click("[data-do=folders]");
 		assert.equal(await page(t, "document.getElementById('fo-add').hidden"), true);
-		assert.match(await text("fo-none"), /need a newer Linux kernel.*comes with the next version/);
+		assert.equal(await text("fo-none"), words.storage.oldKernel(false));
 	},
 	/** The limit stays after a restart of the page, and is there before the first program. */
 	async stays(c) {
@@ -449,7 +453,7 @@ const FOLDER: Record<string, (c: Ctx) => Promise<void>> = {
 			const said = await c.t.p.textContent("#notice-text"), small = await c.t.must("cat /home/user/small");
 			c.say(`the newest state is damaged: small has "${small}"; ${said}`);
 			assert.equal(small, "three");
-			assert.match(said ?? "", /newest state of this copy was not complete/);
+			assert.ok((said ?? "").startsWith(words.storage.copyOlder("|").split("|")[0]!), said ?? "no notice");
 		} finally {
 			await c.b.close();
 			rmSync(c.dir, { recursive: true, force: true });

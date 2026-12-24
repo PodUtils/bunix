@@ -75,7 +75,7 @@ export class StorageUi {
 		disk.value = String(choice.diskGiB ?? u.diskGiB);
 		disk.min = String(u.diskGiB);
 		el("st-least").textContent = w.leastDrive(least);
-		this.#bar(u.drive, choice.driveMiB ?? null);
+		this.#bar(u.drive, choice.driveMiB ?? null, u.live);
 
 		const memory = () => (pick.value === OTHER ? memoryOf(own.value) : Number(pick.value));
 		const look = () => {
@@ -102,8 +102,10 @@ export class StorageUi {
 		d.showModal();
 	}
 
-	#bar(u: DriveUse, driveMiB: number | null): void {
-		const all = driveMiB ? driveMiB * 1048576 : usedOf(u) || 1, parts: [string, string, number][] = [["changes", w.changes, u.changes], ["image", w.image, u.image], ["memory", w.savedMemory, u.memory]];
+	#bar(u: DriveUse, driveMiB: number | null, live: number): void {
+		// The disk takes its room in large pieces, before Linux writes into it. A new Linux has 100 MB of it and almost no files.
+		const files = Math.min(live, u.changes);
+		const all = driveMiB ? driveMiB * 1048576 : usedOf(u) || 1, parts: [string, string, number][] = [["changes", w.changes, files], ["image", w.image, u.image], ["memory", w.savedMemory, u.memory], ["ahead", w.ahead, u.changes - files]];
 		el("st-bar").replaceChildren(...parts.map(([id, , n]) => {
 			const s = document.createElement("span");
 			s.dataset.part = id;

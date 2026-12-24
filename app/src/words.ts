@@ -130,6 +130,7 @@ const EN = {
 		changes: "Your Linux files and programs",
 		image: "The original system",
 		savedMemory: "Memory saved for a faster start",
+		ahead: "Space kept ready for new files",
 		sum: (used: string) => `Your Linux uses ${used} on this PC's drive.`,
 		sumOf: (used: string, all: string) => `Your Linux uses ${used} of its ${all} limit.`,
 		pcFull: "The drive on this PC is almost full, so programs in your Linux now report \"no space left\". The files that they saved before are safe. Free up space on the drive of this PC.",

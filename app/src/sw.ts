@@ -231,8 +231,8 @@ async function ofOldPage(e: Event2, u: string, build: string): Promise<Response>
 		const previous = BEFORE && await caches.match(u, { cacheName: BEFORE + build }).catch(() => undefined);
 		return previous || new Response(null, { status: 404 });
 	}
-	const cache = await caches.open(name), r = await load(u, undefined, want);
-	e.waitUntil(cache.put(u, r.clone()).catch(() => {}));
+	const r = await load(u, undefined, want), copy = r.clone();
+	e.waitUntil(caches.open(name).then((cache) => cache.put(u, copy)).catch(() => {}));
 	return r;
 }
 

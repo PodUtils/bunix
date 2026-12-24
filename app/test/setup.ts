@@ -23,6 +23,7 @@
 //   file-kill the browser is killed in a shell command after its predecessor was recorded
 //   file-race two first-visit tabs approve different recipes
 //   check-time measure the package audit, dependency check and guest operation in Debian
+//   login     the console gets a new login at each moment of the one before
 //   pictures  a real setup, with a picture of each page and state in PICTURES (a directory), light and dark
 //   visits    check every file append and resume, and report time from the address to Linux
 //   visits-ack close immediately after each guest acknowledgement and read the whole file on reopening
@@ -30,6 +31,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { main, type Bench } from "./case.ts";
+import { NEW_LOGIN } from "../src/setup/work.ts";
 import { file, fileRace } from "./setup-files.ts";
 import { LINE, rest } from "./setup-rest.ts";
 import { choose, CUTS, leave, loaded, open, page, picture, press, reach, ready, step, text, until, works } from "./setup-steps.ts";
@@ -291,6 +293,22 @@ async function second(x: Bench): Promise<void> {
 	x.eq(await t.must("cat /home/user/file"), "first", "one machine opens with no question");
 }
 
+/** The console gets a new login at each moment of the one before. There is always one greeting, and one prompt with the name of now. */
+async function login(x: Bench): Promise<void> {
+	const t = await x.first(), root = (sh: string) => t.exec("/bin/sh", ["-c", sh], "root", 60_000);
+	await t.waitRunning();
+	await t.waitText(/user@\S+:~\$ ?$/);
+	for (const [n, ms] of [0, 20, 50, 100, 200, 300, 450, 600, 800, 1100, 1500].entries()) {
+		// systemd counts the starts of a unit that come one after the other.
+		await root(`systemctl reset-failed; ${NEW_LOGIN}`);
+		await sleep(ms);
+		await root(`printf 'pc${n}' >/proc/sys/kernel/hostname; ${NEW_LOGIN}`);
+		const seen = await t.waitText(new RegExp(`user@pc${n}:~\\$ ?$`));
+		x.eq([(seen.match(/Welcome to your Linux/g) ?? []).length, (seen.match(/user@/g) ?? []).length], [1, 1], `a second login after ${ms} ms: ${seen}`);
+	}
+	x.eq(await t.must("systemctl is-system-running || systemctl --failed --no-legend --plain"), "running", "systemd");
+}
+
 async function checkTime(x: Bench): Promise<void> {
 	const t = await x.first(), p = x.s.main;
 	await t.waitRunning();
@@ -311,6 +329,7 @@ await main({
 	"file-kill": { run: (x) => file(x, true) },
 	"file-race": { run: fileRace },
 	"check-time": { run: checkTime },
+	login: { run: login },
 	programs: { run: programs },
 	second: { run: second },
 	systems: { run: systems },

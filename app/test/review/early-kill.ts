@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { main } from "../case.ts";
 import { PROMPT, type Chrome } from "../site.ts";
+import { returnedTab } from "./returned-tab.ts";
 
 const init = `globalThis.holdEvents = [];
 globalThis.holdBoot = 0;
@@ -83,7 +84,7 @@ await main({
 			await x.b.gone();
 			await x.b.close();
 			await x.browser();
-			t = await x.tab(init);
+			t = await returnedTab(x, init);
 			const r = await t.waitRunning();
 			x.note(`${fast ? "CDP" : "system"} lookup ${lookup} ms, target ${ms} ms, ${JSON.stringify(sample)} -> ${r.how} ${r.why?.code ?? ""}`);
 			if (r.how !== "resumed") failed.push(i);

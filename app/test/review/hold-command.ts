@@ -3,6 +3,7 @@
 // must keep its result, including when the command ran just after a return.
 import { main, type Bench } from "../case.ts";
 import { PROMPT } from "../site.ts";
+import { returnedTab } from "./returned-tab.ts";
 
 async function check(x: Bench, mode: "stream" | "exec" | "after") {
 	const init = "globalThis.bunixTest = { session: { times: { quietFirst: 60000, quietHidden: 60000 } } }";
@@ -39,7 +40,7 @@ async function check(x: Bench, mode: "stream" | "exec" | "after") {
 	await x.b.gone();
 	await x.b.close();
 	await x.browser();
-	t = await x.tab(init);
+	t = await returnedTab(x, init);
 	const again = await t.waitRunning();
 	x.eq(again.how, "resumed", "return after the successful close");
 	x.eq(await t.must("cat /run/hold-command 2>/dev/null || echo missing"), "accepted", "the completed command");

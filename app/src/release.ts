@@ -93,6 +93,8 @@ export interface Feature {
 	packs: Digest[];
 	/** A program with its arguments that ends with 0 when the feature works. Setup runs it as the user before it says "ready". */
 	check?: string[];
+	/** The least memory in MiB with which it works as it should, if that is more than the system has. */
+	memoryMiB?: number;
 	/** Bytes that the package manager gets, bytes on the drive after it, and seconds that it took on the PC of the build. */
 	bytes: number;
 	space: number;

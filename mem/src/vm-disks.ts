@@ -4,9 +4,11 @@
 
 import type { BlockDevice, DiskSnapshotState } from "unkernel-sdk/core/block.ts";
 import type { OpfsDisk } from "unkernel-sdk/core/opfs-disk.ts";
+import { CodedError } from "./codes.ts";
 import type { Codec } from "./codec.ts";
 import { opfsDir } from "./files.ts";
 import { CachedImage, httpSource, type ImageStats } from "./image.ts";
+import { fetchRest } from "./prefetch.ts";
 import type { VmConfig, VmHooks } from "./vm-config.ts";
 
 /** A cached image as a disk of the SDK. */
@@ -22,9 +24,34 @@ export function imageDisk(im: CachedImage, name = "image"): BlockDevice {
 	};
 }
 
-/** Open the image and its layers. Each one has its own place on the drive, and other machines can share it. */
+/** The limit of VmConfig.layerMs, and without a line. */
+const LAYER_MS = 20_000, OFFLINE_MS = 3000;
+
+/**
+ * Get what a layer lacks. True: the drive has all of it, and each chunk was
+ * compared with its hash. The programs of a layer would fail one by one if a
+ * part of it did not come, so a start waits here, and not in the guest.
+ */
+async function whole(im: CachedImage, ms: number): Promise<boolean> {
+	if (im.store.complete) return true;
+	const stop = new AbortController();
+	let had = -1, at = performance.now();
+	const limit = () => (ms !== Infinity && navigator.onLine === false ? Math.min(ms, OFFLINE_MS) : ms);
+	const look = setInterval(() => {
+		const n = im.store.count, now = performance.now();
+		if (n !== had) [had, at] = [n, now];
+		else if (now - at > limit()) stop.abort();
+	}, Math.min(250, ms / 4));
+	try {
+		return await fetchRest(im, () => true, stop.signal, () => false, 0);
+	} finally {
+		clearInterval(look);
+	}
+}
+
+/** Open the image and its layers. Each one has its own place on the drive, and other machines can share it. The parts of the image come while Linux runs; a layer is whole, or nothing starts. */
 export async function openImages(cfg: VmConfig, hooks: VmHooks, codec: Codec, log: (m: string) => void): Promise<CachedImage[]> {
-	const images = await Promise.all((cfg.image ? [cfg.image, ...cfg.layers ?? []] : []).map(async (x, i) => {
+	const opened = await Promise.allSettled((cfg.image ? [cfg.image, ...cfg.layers ?? []] : []).map(async (x, i) => {
 		const im = await CachedImage.open({
 			id: { sha256: x.sha256, size: x.size }, hashes: x.hashes, source: hooks.imageSource?.(cfg, i) ?? httpSource(x.url!), dir: await opfsDir(x.dir, cfg.bucket), codec,
 			ramBytes: (x.ramMiB ?? 16) * 2 ** 20, idleMs: x.idleMs, log,
@@ -32,9 +59,16 @@ export async function openImages(cfg: VmConfig, hooks: VmHooks, codec: Codec, lo
 		if (x.trace) im.trace = [];
 		return im;
 	}));
-	// A layer that is not there would be a disk that fails later: the guest would start without it, and without the programs of the user.
-	await Promise.all(images.slice(1).map((im) => im.read(0, [new Uint8Array(4096)])));
-	return images;
+	const images = opened.flatMap((x) => (x.status === "fulfilled" ? [x.value] : []));
+	try {
+		for (const x of opened) if (x.status === "rejected") throw x.reason;
+		const layers = images.slice(1), good = await Promise.all(layers.map((im) => whole(im, cfg.layerMs ?? LAYER_MS))), lost = layers.filter((_, i) => !good[i]);
+		if (lost.length) throw new CodedError("layer-missing", lost.map((im) => im.store.id!.sha256).join(" "));
+		return images;
+	} catch (e) {
+		for (const im of images) im.close();
+		throw e;
+	}
 }
 
 /** The numbers of all images as one. A guest that waits for one of them waits. */

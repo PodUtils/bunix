@@ -20,7 +20,7 @@ interface Event2 extends Event {
 const sw = globalThis as unknown as {
 	addEventListener(t: string, f: (e: Event2) => void): void;
 	registration: ServiceWorkerRegistration;
-	clients: { matchAll(options: { type: "window"; includeUncontrolled: boolean }): Promise<(Peer & { id: string; url: string })[]> };
+	clients: { get(id: string): Promise<Peer | undefined>; matchAll(options: { type: "window"; includeUncontrolled: boolean }): Promise<(Peer & { id: string; url: string })[]> };
 	skipWaiting(): Promise<void>;
 };
 
@@ -216,10 +216,12 @@ async function previousShell(): Promise<string | undefined> {
 	for (const [name] of await earlier()) if (await hasFiles(name, false).catch(() => false)) return name;
 }
 
-function mark(old: [string, number][]): Promise<void> {
-	return put(stamp, new Response(String((old[0]?.[1] ?? 0) + 1)));
+async function mark(old: [string, number][]): Promise<void> {
+	await (await caches.open(NAME)).put(stamp, new Response(String((old[0]?.[1] ?? 0) + 1)));
 }
 
+// A document can outlive several active workers of this registration.
+const ROUTES = "bunix-routes:1:" + encodeURIComponent(sw.registration.scope);
 const routes = new Map<string, string>();
 const routeKey = (id: string) => url("shell-client/" + encodeURIComponent(id));
 
@@ -227,9 +229,21 @@ const routeKey = (id: string) => url("shell-client/" + encodeURIComponent(id));
 async function route(id: string): Promise<string | undefined> {
 	const known = routes.get(id);
 	if (known) return known;
-	const saved = id && await cached(routeKey(id));
+	const saved = id && await caches.match(routeKey(id), { cacheName: ROUTES }).catch(() => undefined);
 	const name = saved && await saved.text();
 	if (name && name.startsWith(PREFIX)) return name;
+}
+
+/** Check only on recovery. Idle pages do no cleanup work. */
+async function trimRoutes(cache: Cache, keep: string): Promise<void> {
+	const prefix = routeKey("");
+	for (const key of await cache.keys()) if (key.url.startsWith(prefix)) {
+		const id = decodeURIComponent(key.url.slice(prefix.length));
+		if (id !== keep && !await sw.clients.get(id)) {
+			await cache.delete(key);
+			routes.delete(id);
+		}
+	}
 }
 
 async function fallbackPage(e: Event2, name: string): Promise<Response | undefined> {
@@ -238,8 +252,11 @@ async function fallbackPage(e: Event2, name: string): Promise<Response | undefin
 	const id = e.resultingClientId ?? "";
 	routes.set(id, name);
 	try {
-		const c = await caches.open(NAME);
-		if (id) await c.put(routeKey(id), new Response(name));
+		if (id) {
+			const c = await caches.open(ROUTES);
+			await c.put(routeKey(id), new Response(name));
+			e.waitUntil(trimRoutes(c, id).catch(() => {}));
+		}
 		// The open document keeps its route while the next visit can use the repair.
 		e.waitUntil(install(AbortSignal.timeout(2500)).then(async () => {
 			if (!await cached(stamp)) await mark(await earlier());

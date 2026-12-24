@@ -141,6 +141,24 @@ owner, 2026-12-23). To replace some of them:
 3. Commit and push `inputs.lock.json` at once. An older commit cannot build
    from replaced files.
 
+## Where a binary comes from
+
+A machine with a faulty kernel or memory writes files with wrong bytes, and
+says nothing. So each binary of the site is made at GitHub, on GitHub's own
+machines, and the release names the run (`origin` of each part):
+
+* the kernel and the images: the runs of `PodUtils/podos`. After
+  `scripts/inputs.mjs put`, `scripts/origin.mjs set NAME --repo podos --run RUN
+  --artifact ARTIFACT` gets the file of that run again, compares it with
+  `inputs.lock.json`, and writes the origin there.
+* the pack (translated code): `packs.yml`. One machine records and translates,
+  a second one makes the same bytes from the same recordings. Keep the
+  recordings: without them nobody can make that pack again.
+* the page, its workers and the started machine: the run of `site.yml`.
+
+`scripts/publish-site.sh` stops when a part has no such origin. A file that was
+made on a computer of ours can be used for tests, and never goes public.
+
 ## The tests
 
 * `scripts/test.sh` runs what needs no kernel: types across the parts, unit

@@ -1,0 +1,70 @@
+# The pack of the system image: parts of its programs, translated to wasm
+# (aot/). It is a binary that goes public, so it is made here and nowhere else:
+# on one machine with new recordings, and then on a second machine from the
+# same recordings. Both must give the same bytes. The artifact `pack` has the
+# pack, its recordings, its sources and origin.json.
+name: packs
+
+on:
+  push:
+    branches: [packs]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pack:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - name: The packages for erofs-utils
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends autoconf automake libtool pkg-config libzstd-dev uuid-dev
+      - name: Record, translate, check
+        run: bash scripts/make-pack.sh "$RUNNER_TEMP/pack"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pack-first
+          path: ${{ runner.temp }}/pack
+          if-no-files-found: error
+          retention-days: 90
+
+  again:
+    needs: pack
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - name: The packages for erofs-utils
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends autoconf automake libtool pkg-config libzstd-dev uuid-dev
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pack-first
+          path: ${{ runner.temp }}/first
+      - name: The same pack from the same recordings
+        run: |
+          bash scripts/make-pack.sh "$RUNNER_TEMP/pack" "$RUNNER_TEMP/first"
+          a=$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).sha256' "$RUNNER_TEMP/first/origin.json")
+          b=$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).sha256' "$RUNNER_TEMP/pack/origin.json")
+          echo "first machine $a, second machine $b"
+          [ "$a" = "$b" ] || { echo "packs: the two machines do not agree"; exit 1; }
+          mv "$RUNNER_TEMP/pack/origin.json" "$RUNNER_TEMP/first/origin-again.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pack
+          path: ${{ runner.temp }}/first
+          if-no-files-found: error
+          retention-days: 90

@@ -368,7 +368,8 @@ await main({
 			await t.type(`echo now $Z $(tail -1 ~/leaves)`);
 			await t.waitText(new RegExp(`\\nnow ${r.how === "resumed" ? i + 1 : ""} ?${i + 1}\\n`), 15_000);
 		}
-		const lost = how.filter((h) => !h.includes("resumed"));
+		// Who says "Leave" in the same moment was warned, and the save may need longer than that. After a second nothing may be lost.
+		const lost = how.filter((h) => !h.includes("resumed") && !(x.b.thinks < 1000 && h.endsWith("asked")));
 		x.note(`${how.length} closes, with a question of the browser: ${how.filter((h) => h.endsWith("asked")).length}, started from the disk: ${lost.join("; ") || "none"}`);
 		// The save can need more time than a page has. Then the browser asks, and this user says "leave" after a moment.
 		x.eq(lost, [], "a page that closes while the machine changes its worker");

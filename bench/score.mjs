@@ -162,7 +162,8 @@ export function line(score, before) {
 export function add(score, file) {
 	const cells = ["date (UTC)", "build", "system", "rounds", ...COLUMNS.map((c) => c.title), "against the version before"];
 	const text = existsSync(file) ? readFileSync(file, "utf8") : `# Scoreboard\n\nOne line for each version, by \`bench/score.mjs\`; medians. In brackets: the change to the version before on the same system. More than 10% worse stops a publication.\n\n| ${cells.join(" | ")} |\n|${" --- |".repeat(cells.length)}\n`;
-	const before = text.split("\n").map((l) => DATA.exec(l)?.[1]).filter(Boolean).map((j) => JSON.parse(j)).findLast((s) => s.system === score.system);
+	// The other version on the same machine in the same run says more than an older line: machines differ in speed.
+	const before = score.against ?? text.split("\n").map((l) => DATA.exec(l)?.[1]).filter(Boolean).map((j) => JSON.parse(j)).findLast((s) => s.system === score.system);
 	const { worse, text: row } = line(score, before);
 	writeFileSync(file, `${text.trimEnd()}\n${row}\n`);
 	return worse;

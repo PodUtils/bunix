@@ -304,7 +304,7 @@ for (const replace of [false, true]) test(`a program must take a touch before th
 });
 
 test("a letter waits for a program that hangs, until the user presses a button or a key for the window manager", async (t) => {
-	t.mock.timers.enable({ apis: ["setTimeout"] });
+	t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
 	const { l, sent, out, answer } = asked();
 	l.send(move(0.2));
 	l.send(button(true));
@@ -329,5 +329,19 @@ test("a letter waits for a program that hangs, until the user presses a button o
 	l.send(key(15, true));
 	t.mock.timers.tick(200);
 	assert.equal(out.at(-1), null, "Alt+Tab");
+	l.clear(false);
+});
+
+test("a click elsewhere waits for nobody when no letter stands before it", async () => {
+	const { l, sent, out, answer } = asked();
+	l.send(button(true));
+	await answer();
+	l.send(button(false));
+	l.send(move(0.8));
+	assert.deepEqual(out, []);
+	l.send(button(true));
+	assert.deepEqual(out, [{ x: 0.8, y: 0.5 }]);
+	await answer();
+	assert.deepEqual(sent, ["button272+", "button272-", "move", "button272+"]);
 	l.clear(false);
 });

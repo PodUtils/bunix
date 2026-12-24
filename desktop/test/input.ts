@@ -277,8 +277,12 @@ print(x.XGetSelectionOwner(x.XOpenDisplay(None), 1))'`)).trim();
 			const first = await menu();
 			await d.page.mouse.click(400, 200);
 			const second = await menu();
-			assert.ok(first < 8000 && second < 2500, `the menu came after ${first} and ${second} ms`);
-			return `the start menu came ${first} ms after a click into it, and ${second} ms after the next one`;
+			// A letter for it stays its letter: with one, the way out takes some seconds.
+			await d.page.mouse.click(400, 200);
+			await d.page.keyboard.press("x");
+			const third = await menu();
+			assert.ok(first < 2500 && second < 2500 && third < 8000, `the menu came after ${first}, ${second} and ${third} ms`);
+			return `the start menu came ${first} and ${second} ms after a click into it, and ${third} ms after a click and a letter`;
 		} finally {
 			await d.sh("pkill -CONT -x l3afpad");
 		}
@@ -286,6 +290,6 @@ print(x.XGetSelectionOwner(x.XOpenDisplay(None), 1))'`)).trim();
 	await check("typing-after-that", async () => {
 		await d.page.mouse.click(400, 200);
 		await d.page.keyboard.type("it answers again", { delay: 60 });
-		assert.equal(await copyAll((s) => s === "it answers again"), "it answers again");
+		assert.equal(await copyAll((s) => s === "xit answers again"), "xit answers again");
 	});
 });

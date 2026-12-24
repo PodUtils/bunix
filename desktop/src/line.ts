@@ -28,10 +28,11 @@ const BACKLOG = 1000;
 /** So many keys and buttons go out before the line asks for a sign, and so many at most without one. */
 const ASK = 8, FULL = 16;
 /**
- * A program that got a click and did not take it for so long hangs, perhaps.
- * What the user types still waits for it. But a button pressed on another
- * window, and a key for the window manager, need not wait. After that has
- * happened once, it takes the shorter time until a program answers again.
+ * What the user types waits for the program that got the last click. A button
+ * pressed on another window, or a key for the window manager, does not wait
+ * for it. But with letters before it, only after this time: they could still
+ * come to the wrong place there. After that has happened once, it takes the
+ * shorter time until a program answers again.
  */
 const HANG_MS = 3000, HANG_AGAIN_MS = 200;
 /** Alt and Super: with them a key can be for the window manager. */
@@ -75,7 +76,7 @@ export class InputLine {
 	/** The same, and the question for it is on its way. */
 	#asksTouched = false;
 	#escape: (at: { x: number; y: number } | null) => void;
-	#hang: ReturnType<typeof setTimeout> | undefined;
+	#hang: ReturnType<typeof setInterval> | undefined;
 	/** The question waits for longer than HANG_MS. */
 	#late = false;
 	/** The user went on without a program, and none has answered since. */
@@ -107,20 +108,21 @@ export class InputLine {
 
 	#answered(): void {
 		this.#asking = this.#asksTouched = this.#late = false;
-		clearTimeout(this.#hang);
+		clearInterval(this.#hang);
 	}
 
 	/** What the user does now can be a way out of a program that hangs. */
 	#wayOut(): void {
-		if (!this.#late || !this.#asking || this.#paused) return;
-		let at = this.#at, forWm = [...FOR_WM].some((c) => this.#down.has(c)), out: { at: typeof at | null; m: Input } | null = null;
+		if (!this.#asking || this.#paused) return;
+		let letters = false, at = this.#at, forWm = [...FOR_WM].some((c) => this.#down.has(c)), out: { at: typeof at | null; m: Input; letters: boolean } | null = null;
 		for (const m of this.#line) {
 			if (m.t === "move") at = { x: m.x, y: m.y };
 			else if (m.t === "key" && FOR_WM.has(m.code)) forWm = m.down;
-			else if (m.t === "button" && m.down) out = { at, m };
-			else if (m.t === "key" && m.down && forWm) out = { at: null, m };
+			else if (m.t === "button" && m.down) out = { at, m, letters };
+			else if (m.t === "key" && m.down && forWm) out = { at: null, m, letters };
+			else letters ||= m.t === "key" || m.t === "paste";
 		}
-		if (!out || out.m === this.#tried) return;
+		if (!out || out.m === this.#tried || (out.letters && !this.#late)) return;
 		this.#tried = out.m;
 		this.#left = true;
 		this.#escape(out.at);
@@ -140,8 +142,10 @@ export class InputLine {
 			return;
 		}
 		this.#asking = true;
-		this.#hang = setTimeout(() => {
+		// Again and again: the guest can still be busy with X itself, and then has nothing to say yes to.
+		this.#hang = setInterval(() => {
 			this.#late = true;
+			this.#tried = null;
 			this.#wayOut();
 		}, this.#left ? HANG_AGAIN_MS : HANG_MS);
 		this.#tried = null;

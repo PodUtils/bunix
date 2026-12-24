@@ -162,7 +162,7 @@ export class Vm {
 		if (!restore && image && distro?.info.prefetch) void image.fetchRange(0, Math.min(image.store.chunks, Math.ceil(distro.info.prefetch / CHUNK)));
 
 		// Before the guest runs: its first write can come at once.
-		if (how === "resumed") data?.hold?.begin();
+		if (how === "resumed" && hooks.holds?.()) data?.hold?.begin();
 		let first: ((b: Uint8Array) => void) | null = onOutput;
 		try {
 			const kernel = await createKernelOn({
@@ -193,8 +193,8 @@ export class Vm {
 
 	/** Somebody uses the machine: what the guest wrote since its return goes to the disk now. */
 	readonly use = (): void => this.#data?.hold?.end();
-	/** Nothing has reached the disk since the guest came from its save, so that save is still the newest state. */
-	get untouched(): boolean { return !!this.#data?.hold?.on && this.#isSaved(); }
+	/** No change of a disk can pass since the guest came from its save, so that save is still good. */
+	get untouched(): boolean { return !!this.#data?.hold?.on && !this.#more.length && this.#isSaved(); }
 
 	#idleMs(): number {
 		const s = this.kernel.kernel.stats;
@@ -316,7 +316,7 @@ export class Vm {
 	/** Save the guest and hold it still. No disk changes until thaw(). */
 	async freeze(signal?: AbortSignal, o: FreezeOptions = {}): Promise<FreezeReport> {
 		if (this.frozen || this.#freezing) throw new CodedError("state", "the machine is frozen");
-		this.use();
+		if (!o.held) this.use();
 		if (o.park && !o.noJobs) await this.#mayPark();
 		if (this.frozen || this.#freezing) throw new CodedError("state", "the machine is frozen");
 		this.#freezing = true;

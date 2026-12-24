@@ -78,12 +78,13 @@ one() {
 	(cd "$dir" && export -f work && export site cases out layers && "${slot[@]}" bash -c "work $s") >"$out/$s.log" 2>&1 </dev/null
 	code=$?
 	[ "$s" != score ] || cp "$dir/.work/score.json" "$out/" 2>/dev/null
-	echo "$code $(($(date +%s) - t0))" >"$out/$s.code"
+	echo "$code $(($(date +%s) - t0)) $commit" >"$out/$s.code"
 	echo "own-gate: $s: $([ $code = 0 ] && echo good || echo "NOT GOOD ($code)"), $(($(date +%s) - t0)) s"
 	git worktree remove --force "$dir" 2>/dev/null
 }
-# A step can be done again alone: the others stay, if they were for this commit and this site.
-if [ -s "$out/gate.json" ] && node -e 'const g = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); process.exit(g.commit === process.argv[2] && g.site === process.argv[3] ? 0 : 1);' "$out/gate.json" "$commit" "$hash"; then
+# A step can be done again alone, also at a later commit: the others stay, if they were for this very site. Each has its commit in the record,
+# and own-record.mjs takes it only when no file of the site differs between the two.
+if [ -s "$out/gate.json" ] && node -e 'const g = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); process.exit(g.site === process.argv[2] ? 0 : 1);' "$out/gate.json" "$hash"; then
 	for s in "$@"; do rm -f "$out/$s.code"; [ ! -s "$out/$s.log" ] || mv "$out/$s.log" "$out/$s-before-$(date +%H%M).log"; done
 else rm -f "$out"/*.code; fi
 for s in "$@"; do case "$s" in speed | score) ;; *) one "$s" & ;; esac; done
@@ -92,6 +93,6 @@ for s in "$@"; do case "$s" in speed | score) one "$s" ;; esac; done
 # shellcheck disable=SC2046
 node -e '
 const { readFileSync, writeFileSync } = require("fs"), [out, commit, site, began, ...steps] = process.argv.slice(1), os = require("os");
-const list = steps.map((step) => { const [code, seconds] = readFileSync(`${out}/${step}.code`, "utf8").trim().split(" ").map(Number); return { step, code, seconds: seconds ?? 0 }; });
+const list = steps.map((step) => { const [code, seconds, at] = readFileSync(`${out}/${step}.code`, "utf8").trim().split(" "); return { step, code: Number(code), seconds: Number(seconds ?? 0), commit: at ?? commit }; });
 writeFileSync(`${out}/gate.json`, JSON.stringify({ commit, site, began, ended: new Date().toISOString().slice(0, 16) + "Z", machine: `Linux ${os.release()}, ${os.cpus()[0].model}, ${os.cpus().length} CPUs`, steps: list }, null, "\t") + "\n");
 process.exit(list.every((s) => s.code === 0) ? 0 : 1);' "$out" "$commit" "$hash" "$began" $(for s in parts setup typing close look desktop programs later silent copies speed score; do [ ! -s "$out/$s.code" ] || echo "$s"; done)

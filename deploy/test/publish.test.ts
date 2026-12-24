@@ -104,7 +104,7 @@ function keep(name: string, files: Asset[]): { code: number | null; says: string
 	put(join(dir, "in/c", release, "release.json"), text);
 	put(join(dir, "in/p", build, "app.js"), "app");
 	put(join(dir, "in/index.html"), `<script src="p/${build}/app.js">`);
-	put(join(dir, "in/sw.js"), build);
+	put(join(dir, "in/sw.js"), `${build} ${JSON.stringify({ [`p/${build}/app.js`]: sha256(readFileSync(join(dir, `in/p/${build}/app.js`))) })}`);
 	put(join(dir, "in/site.json"), JSON.stringify({ build, release, shell: ["./"] }));
 	for (const f of ["SOURCES.md", "source-a.tar.gz", "config-a", "other"]) put(join(dir, "sources", f), f);
 	put(join(dir, "gh.cjs"), GH);

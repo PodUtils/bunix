@@ -33,7 +33,7 @@ const same = (c, who) => {
 	else if (git("diff", "--quiet", built, c, "--", ...SITE).status !== 0) bad.push(`${who}: commit ${c.slice(0, 7)} has other files of the site than ${built.slice(0, 7)}`);
 };
 if (gate.site !== hash) bad.push(`the record is for the site ${gate.site}, and this one is ${hash}`);
-same(gate.commit, "our own machine");
+for (const c of new Set([gate.commit, ...gate.steps.map((s) => s.commit ?? gate.commit)])) same(c, "our own machine");
 for (const s of STEPS) {
 	const r = gate.steps.find((x) => x.step === s);
 	if (r?.code !== 0) bad.push(`our own machine: ${s}: ${r ? `exit ${r.code}` : "was not done"}`);

@@ -2,6 +2,8 @@
 // Startup and updates with a service worker registration.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { buildSync } from "esbuild";
 import { digestOf } from "../../src/release.ts";
 import { MemCaches } from "./fakes.ts";
 import { BUILD, OLD, ORIGIN, worker } from "./sw-world.ts";
@@ -50,10 +52,9 @@ test("an install that already failed goes straight to the browser checks", async
 		let result: boolean | undefined;
 		const done = updatePage("build").then((r) => { result = r; });
 		await new Promise((r) => setImmediate(r));
-		const beforeTimeout = result;
+		assert.equal(result, false, missing ? "empty registration" : "redundant worker");
 		t.mock.timers.tick(15_000);
 		await done;
-		assert.equal(beforeTimeout, false, missing ? "empty registration" : "redundant worker");
 		assert.equal(page.reloads, 0);
 	}
 });
@@ -181,11 +182,20 @@ test("a registration that stalls cannot hold startup or reload a machine later",
 	await new Promise((r) => setImmediate(r));
 	t.mock.timers.tick(15_000);
 	await new Promise((r) => setImmediate(r));
-	const beforeRegistration = result;
+	assert.equal(result, false);
 	registered();
 	await start;
-	assert.equal(beforeRegistration, false);
 	assert.equal(page.reloads, 0);
+});
+
+test("the entry answers its build while startup is still waiting for site.json", async () => {
+	const { serviceWorker } = visit(), url = `${ORIGIN}p/${OLD}/app.js`;
+	const bundle = buildSync({ entryPoints: [fileURLToPath(new URL("../../src/update.ts", import.meta.url))], bundle: true,
+		write: false, format: "esm", define: { "import.meta.url": JSON.stringify(url) } });
+	await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0]!.contents).toString("base64"));
+	let reply: unknown;
+	serviceWorker.dispatchEvent(Object.assign(new Event("message"), { data: "shell-build", ports: [{ postMessage: (v: unknown) => { reply = v; } }] }));
+	assert.equal(reply, OLD);
 });
 
 test("the menu receives install events sent while the first screen loads", async () => {
@@ -394,22 +404,18 @@ test("a silent FAQ keeps the shells it could have opened and releases later buil
 });
 
 test("automatic activation keeps the next offline document, descriptor and worker together", async () => {
-	for (const missing of [null, "./", `p/${BUILD}/probe-worker.js`, "both"]) {
+	for (const [missing, stamped] of [[null, true], ["./", true], [`p/${BUILD}/probe-worker.js`, true], ["./", false]] as const) {
 		let offline = false;
 		const store = new MemCaches(), options = { offline: () => offline };
 		const a = await worker(options, OLD, store);
 		await a.life("install");
 		await a.life("activate");
-		if (missing === "both") {
-			const previous = await a.caches.open(await a.current());
-			assert.equal(await previous.delete(new Request(new URL("installed-at", ORIGIN))), true);
-		}
+		const previous = await a.caches.open(await a.current());
+		if (!stamped) assert.equal(await previous.delete(new Request(new URL("installed-at", ORIGIN))), true);
 		const b = await worker(options, BUILD, store);
 		await b.life("install");
-		if (missing) {
-			const cache = await b.caches.open(await b.current());
-			assert.equal(await cache.delete(new Request(new URL(missing === "both" ? "./" : missing, ORIGIN))), true);
-		}
+		const cache = await b.caches.open(await b.current());
+		if (missing) assert.equal(await cache.delete(new Request(new URL(missing, ORIGIN))), true);
 		offline = true;
 		await b.life("activate");
 		const expected = missing ? OLD : BUILD;

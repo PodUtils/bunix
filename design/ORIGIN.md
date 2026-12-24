@@ -1,18 +1,18 @@
 <!-- SPDX-License-Identifier: 0BSD -->
 # Where the binary files of the look come from
 
-All of them were made on 24 December 2026 on one machine, the build server of the project (x86-64). Nothing comes from one of the short-lived test machines.
+The photographs of the desktop come from GitHub, from the layers of the release. All other files were made on 24 December 2026 on one machine, the build server of the project (x86-64). Nothing comes from one of the short-lived test machines.
 
 | Files | How, on the build server | From |
 | --- | --- | --- |
 | `fonts/*.woff2` | `npm pack @fontsource-variable/familjen-grotesk@5.3.1` and `@fontsource-variable/atkinson-hyperlegible-next@5.3.1`; `files/*-latin-wght-normal.woff2` with other names, the same bytes | the npm registry; its checksum of each package fits |
 | `mark/icon-*.png` | `python3 design/mark/icons.py design/mark` | `mark/icon-maskable.svg` |
-| `scene/photos/debian-*.webp`, not `debian-terminal-*` | `desktop/feature/look/test/origin.sh all` on the branch `look`, in the image of `Dockerfile.fx`; then `python3 design/scene/take.py PARTS2` | `look` ef4b9b6e; papirus-icon-theme e37bfc31, lucide 92e9f319, Tela-circle-icon-theme ee3cf47b; programs of Debian 13 by apt; Atkinson from google/fonts, JetBrains Mono from the package of Ubuntu |
+| `scene/photos/debian-*.webp`, not `debian-terminal-*`; `scene/photos/made.json`, `*.shapes.json` | the job `photos` of `features.yml` at GitHub, on an ARM machine: `desktop/feature/look/test/layers.sh` starts the shell, the window manager and the programs out of the finished layers and photographs them; then `design/scene/take.py`. Run RUN | the image and the layers by their SHA-256 in `made.json`; `scripts/check.sh scene` compares them with `inputs.lock.json`. For 192 dpi only: `desktop/feature/look/make.sh` with `DOUBLE=1`, whose sources have a commit or a sum |
 | `scene/photos/SYSTEM-terminal-*.webp` | a site with this one system, `node design/scene/record.ts SYSTEM DIR`, `node design/scene/crop-terminal.mjs DIR design/scene/photos SYSTEM` | images by SHA-256: Debian 4cae5f08, Ubuntu 18496985, Arch 0179c714, Alpine b27edc4c; kernel 15a62ead |
-| `shots/relief/` | `python3 design/scene/prepare.py design/scene/photos design/shots/relief` | the photographs above |
+| `shots/relief/` | the same job, `python3 design/scene/prepare.py design/scene/photos design/shots/relief` | the photographs above |
 | `shots/shot-debian-*.webp` | the upper left 420 x 200 points of Debian's terminal, light and dark | `scene/photos/debian-terminal-*` |
 
-The photographs replace earlier ones that showed a look built on a test machine. They were compared: each part of the desktop has the same pixels as before. Different are the line with the date in the terminal, and in dark at 2x a few points (0.01%) of Writer.
+What setup shows is what opens: the pictures beside setup are photographs of the layers that a user gets, with their own programs. Staged are the size of the windows, the time in the bar, and the content: a letter, a small program, a page about a garden, and the folders of a person who has used the desktop.
 
 ## Sums
 

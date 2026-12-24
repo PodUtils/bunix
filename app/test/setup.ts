@@ -32,7 +32,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { main, type Bench } from "./case.ts";
-import { NEW_LOGIN } from "../src/setup/work.ts";
+import { NEW_LOGIN } from "../src/new-login.ts";
 import { choices } from "./setup-choices.ts";
 import { file, fileRace } from "./setup-files.ts";
 import { LINE, rest } from "./setup-rest.ts";

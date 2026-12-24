@@ -174,6 +174,8 @@ for (const p of all) {
 			const label = parts[d]!.title!;
 			if (label <= previous) throw new Error(`${p.id}: layer labels must increase from the base to the top`);
 			previous = label;
+			const name = basename(file, ".erofs"), of = selection.features.filter((id) => (p.features[id]!.parts ?? [id]).includes(name));
+			if (of.length) parts[d]!.of = of;
 			written.set(file, d);
 		}
 		const golden = goldenFor(join(gdir, selection.features.join("+")), selection.layers).golden;

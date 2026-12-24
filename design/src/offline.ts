@@ -14,7 +14,8 @@ const scope = globalThis as unknown as {
 	addEventListener(type: "fetch", listener: (e: SceneFetch) => void): void;
 };
 const base = new URL(`p/${BUILD}/`, scope.registration.scope).href;
-const cacheName = `bunix-shell-${BUILD}`;
+// The caches of the page (app/src/sw.ts), so that the pictures go when their build goes.
+const prefix = `bunix-site:${encodeURIComponent(scope.registration.scope)}:`, cacheName = prefix + BUILD;
 
 async function read(request: Request, hash: string): Promise<Response> {
 	const cache = await caches.open(cacheName).catch(() => null);
@@ -51,7 +52,7 @@ scope.addEventListener("fetch", e => {
 	if (hash) return e.respondWith(read(r, hash));
 	// An old page is open still: its own pictures, from the cache of its build.
 	const old = r.url.startsWith(scope.registration.scope) && /^p\/([0-9a-f]+)\/scene\//.exec(r.url.slice(scope.registration.scope.length))?.[1];
-	if (old && old !== BUILD) e.respondWith(caches.match(r, { cacheName: `bunix-shell-${old}` }).catch(() => undefined).then(hit => hit ?? fetch(r)));
+	if (old && old !== BUILD) e.respondWith(caches.match(r, { cacheName: prefix + old }).catch(() => undefined).then(hit => hit ?? fetch(r)));
 });
 
 export {};

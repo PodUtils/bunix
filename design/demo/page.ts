@@ -20,7 +20,7 @@ for (const [from, to] of [
 	// The keys that wait for Linux: there is none here.
 	['<script src="%BASE%keys-early.js"></script>\n', ""],
 	['<script type="module" src="%BASE%app.js"></script>', '<meta name="robots" content="noindex">\n<script type="module" src="demo.js"></script>'],
-	["%BASE%app.css", "bunix.css"], ['<link rel="manifest" href="manifest.webmanifest">\n', ""],
+	["%BASE%atkinson.woff2", "atkinson.woff2"], ["%BASE%familjen.woff2", "familjen.woff2"], ["%BASE%app.css", "bunix.css"], ['<link rel="manifest" href="manifest.webmanifest">\n', ""],
 	['	<section id="steps"', `${HOME}	<section id="steps"`], ['<footer id="bar">', `${NOTE}<footer id="bar">`],
 ] as const) {
 	if (!page.includes(from)) throw new Error(`the page has no ${from.slice(0, 40)}`);

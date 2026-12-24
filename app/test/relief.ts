@@ -3,7 +3,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { main, type Bench } from "./case.ts";
-import { PROMPT, sleep } from "./site.ts";
+import { PROMPT, sleep, type Tab } from "./site.ts";
 
 async function open(x: Bench) {
 	const quota = process.env.RELIEF_QUOTA;
@@ -20,6 +20,20 @@ interface Facts { page: string; done: string[]; faces: string[] }
 /** Through each page with these choices, as a person does it. */
 type Pick = Record<string, string>;
 const DESKTOP: Pick = { use: "input[name=use][value=desktop]", features: "#feature-browser" };
+
+/** The scene files of this page. Each one must be in the cache of the service worker, also when it does not control the page yet. */
+async function kept(t: Tab): Promise<string[]> {
+	for (const end = Date.now() + 10_000; ; await sleep(50)) {
+		const [asked, missing] = await t.p.evaluate(async () => {
+			await navigator.serviceWorker.ready;
+			const all = [...new Set(performance.getEntriesByType("resource").map(e => e.name).filter(n => n.includes("/scene/")))];
+			const hits = await Promise.all(all.map(u => caches.match(u)));
+			return [all, all.filter((_, i) => !hits[i])];
+		}) as [string[], string[]];
+		if (!missing.length) return asked;
+		if (Date.now() > end) throw new Error(`Not in the cache: ${missing.join(" ")}`);
+	}
+}
 
 export async function install(x: Bench, pick?: Pick): Promise<void> {
 	const t = await open(x);
@@ -89,22 +103,9 @@ export async function install(x: Bench, pick?: Pick): Promise<void> {
 		await sleep(80);
 	}
 	await shot("ready");
-	await t.waitFor("navigator.serviceWorker.controller");
-	await x.b.ctx.setOffline(true);
-	try {
-		const kept = await t.p.evaluate(async () => {
-			const asked = [...new Set(performance.getEntriesByType("resource").map(e => e.name).filter(n => n.includes("/scene/")))];
-			const missing: string[] = [];
-			for (const url of asked) {
-				const r = await fetch(url, { cache: "reload" }).catch(() => null);
-				if (!r?.ok) missing.push(url);
-			}
-			return { asked: asked.length, missing };
-		});
-		x.ok(kept.asked >= 3, "both themes and the stage were requested");
-		x.eq(kept.missing, [], "selected scene files available offline");
-		x.note(`${kept.asked} selected scene files served offline`);
-	} finally { await x.b.ctx.setOffline(false); }
+	const asked = await kept(t);
+	x.ok(asked.length >= 3, "both themes and the stage were requested");
+	x.note(`${asked.length} selected scene files are kept for a visit without a line`);
 	await t.p.click("#setup button.main");
 	await t.waitRunning();
 	await t.waitText(PROMPT);
@@ -142,12 +143,10 @@ if (import.meta.main) await main({
 				const asked = await t.p.evaluate(() => performance.getEntriesByType("resource").map(e => e.name).filter(url => url.includes("/scene/")));
 				x.ok(asked.length >= 2, "early scene code and colour");
 				releaseIcon();
+				await kept(t);
+				// The worker takes the page over at a navigation.
+				await t.p.reload();
 				await t.waitFor("navigator.serviceWorker.controller");
-				for (const end = Date.now() + 5000; ; ) {
-					if (await t.p.evaluate(async urls => (await Promise.all(urls.map(u => caches.match(u)))).every(Boolean), asked)) break;
-					if (Date.now() > end) throw new Error("Early scene files did not reach the cache");
-					await sleep(50);
-				}
 				await x.b.ctx.setOffline(true);
 				x.ok(await t.p.evaluate(async urls => (await Promise.all(urls.map(u => fetch(u, { cache: "reload" })))).every(r => r.ok), asked), "early files work offline");
 			} finally { releaseIcon(); }

@@ -20,6 +20,8 @@ export interface OfflineState {
 	missing: boolean;
 	/** The last try for a part failed. The next one comes by itself. */
 	waits: boolean;
+	/** The site has sent it, and the drive had no room for it. */
+	noRoom: boolean;
 }
 
 /** The first pause after a part that did not arrive, and the longest one (ms). */
@@ -41,7 +43,7 @@ export class Offline {
 	#kept = new Set<Digest>();
 	#shell = false;
 	#imageBytes = 0;
-	#image: { ready: boolean; have: number; waits: boolean } = { ready: false, have: 0, waits: false };
+	#image = { ready: false, have: 0, waits: false, noRoom: false };
 	#waits = false;
 	/** All parts were looked at one time. And the most that was here: the number never goes back while a machine runs. */
 	#looked = false;
@@ -59,14 +61,14 @@ export class Offline {
 		if (this.#looked) this.#most = Math.max(this.#most, this.#image.have + sum(kept));
 		return {
 			ready: this.#image.ready && this.#shell && parts, missing: this.#looked && !(this.#image.ready && parts),
-			have: this.#most, all: this.#imageBytes + sum(this.#needed), waits: this.#waits || this.#image.waits,
+			have: this.#most, all: this.#imageBytes + sum(this.#needed), waits: this.#waits || this.#image.waits, noRoom: this.#image.noRoom,
 		};
 	}
 
 	/** What the machine says about its image. */
 	stats(x: MachineStats): void {
 		const i = x.image;
-		this.#image = { ready: x.offline, have: x.offline ? this.#imageBytes : i ? Math.round(i.chunks / Math.max(1, i.total) * this.#imageBytes) : 0, waits: !x.offline && (i?.failed ?? 0) > 0 };
+		this.#image = { ready: x.offline, have: x.offline ? this.#imageBytes : i ? Math.round(i.chunks / Math.max(1, i.total) * this.#imageBytes) : 0, waits: !x.offline && (i?.failed ?? 0) > 0, noRoom: !x.offline && !!i?.noRoom };
 	}
 
 	/**
@@ -83,7 +85,7 @@ export class Offline {
 		// Nothing that another machine said counts for this one.
 		this.#shell = this.#looked = false;
 		this.#most = 0;
-		this.#image = { ready: false, have: 0, waits: false };
+		this.#image = { ready: false, have: 0, waits: false, noRoom: false };
 		this.#imageBytes = release.parts[system.image]?.bytes ?? 0;
 		// The start and the first command of the user come first: this reads the whole kernel.
 		await this.#o.settle?.();

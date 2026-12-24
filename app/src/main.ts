@@ -4,8 +4,7 @@
 // Without one, setup makes the first (setup/). `?m=ID` picks one of several.
 
 import { newId } from "../../disk/src/machine.ts";
-import { persistDisks } from "../../disk/src/place.ts";
-import { faultOf, type Code, type Fault } from "../../mem/src/codes.ts";
+import { CodedError, faultOf, type Code, type Fault } from "../../mem/src/codes.ts";
 import { storageRoot } from "../../mem/src/files.ts";
 import { Machine, type MachineOptions, type MachineStats } from "../../mem/src/machine.ts";
 import { PROTOCOL } from "../../mem/src/protocol.ts";
@@ -15,6 +14,8 @@ import { alone, Claim, holds, KeptError } from "./claim.ts";
 import { BUCKET, Content, silentMs } from "./content.ts";
 import { DesktopSlot } from "./desktop.ts";
 import { pageHost } from "./host.ts";
+import { Home } from "./home.ts";
+import { afterInstall, keepFiles } from "./keep.ts";
 import { saveAtTheEnd } from "./leaving.ts";
 import { Look } from "./look.ts";
 import { isId, lockName, Machines, names, opens, type MachineRecord } from "./machines.ts";
@@ -25,10 +26,12 @@ import { Offline } from "./offline.ts";
 import { base64Bytes, type Release } from "./release.ts";
 import type { SessionOptions } from "./session-options.ts";
 import { Session } from "./session.ts";
+import { Programs } from "./setup/programs.ts";
 import { Setup } from "./setup/setup.ts";
+import { text } from "./setup/words.ts";
 import { loadSite, type Config, type Site } from "./site.ts";
 import { Status } from "./status.ts";
-import { dropStages, getNote, setNote } from "./store.ts";
+import { dropStages, getNote } from "./store.ts";
 import { Screen } from "./terminal.ts";
 import { cover, dropNotice, el, notice, onView, show, showProblems, Steps } from "./ui.ts";
 import { typedOf } from "./typed-page.ts";
@@ -42,8 +45,6 @@ interface TestHooks {
 	extra?: object;
 }
 
-/** The page speaks of the storage at this visit, after this time. */
-const KEEP_VISITS = 3, KEEP_MS = 60_000;
 const root = async () => await storageRoot(BUCKET) as unknown as FileSystemDirectoryHandle;
 /** After this time without a byte the page says it. */
 const SILENT_MS = 20_000;
@@ -69,9 +70,8 @@ export class App {
 	broken: string | null = null;
 	claim: Claim | null = null;
 	screen: Screen | null = null;
-	readonly steps = new Steps();
-	readonly typed = typedOf(this);
-	readonly status = new Status(); readonly look = new Look(this.base);
+	readonly steps = new Steps(); readonly typed = typedOf(this);
+	readonly status = new Status(); readonly look = new Look(this.base); readonly programs = new Programs(this);
 	readonly menu = new Menu(this);
 	readonly desktop = new DesktopSlot(this);
 	readonly setup = new Setup(this);
@@ -135,7 +135,9 @@ export class App {
 		if (problems.some((p) => p.id === "space") && await release) problems = look(await this.clean().then(() => freeSpace(), () => space));
 		this.note(`${this.browser.name} ${this.browser.version}, ${Math.round(facts.speed / 1e6)} M turns, files ${facts.files ?? "ok"}, isolated ${crossOriginIsolated}, build ${this.site.build}, ${list.length} machines`);
 		if (problems.some((p) => p.stops)) return showProblems(words.cannotStart, problems.filter((p) => p.stops), this.log.join("\n"));
-		const wanted = new URLSearchParams(location.search).get("m");
+		const wanted = new URLSearchParams(location.search).get("m"), asks = new URLSearchParams(location.search), count = list.length + cut.length, another = asks.has("new") && count > 0;
+		// More than one, and the address names none: the user says which.
+		if (!wanted && !another && (count > 1 || count && asks.has("home"))) return new Home(this).open();
 		// The address can name one machine. Then the page says what is with that one, and with no other.
 		const named = wanted && isId(wanted) ? await this.machines.get(wanted).then((r) => (r && opens(r) ? r : null), faultOf) : null;
 		if (named && "code" in named) return this.fail(named, wanted);
@@ -144,11 +146,11 @@ export class App {
 		setInterval(() => this.#look(), 2000);
 		const record = wanted ? named : list[0] ?? cut[0];
 		if (wanted && !record) return this.fail({ code: "machine-gone", detail: `no machine ${wanted.slice(0, 40)}` });
-		if (record) return this.open(record);
+		if (record && !another) return this.open(record);
 		const r = await release;
 		const free = await this.clean().then(() => freeSpace(), () => space);
 		if (!r) return this.fail({ code: navigator.onLine ? "content-missing" : "content-offline", detail: "no release" });
-		await this.setup.open(r, problems, free);
+		await this.setup.open(r, problems, free, another);
 	}
 
 	/** Remove what cut work of earlier visits left. Machines of other tabs hold their lock. */
@@ -186,6 +188,7 @@ export class App {
 	/** Another tab asked for the machine. If it cannot be saved, it stays here, and this rejects. */
 	readonly leave = async (lose: boolean) => {
 		cover(words.saving);
+		this.programs.end();
 		// What setup has done is on the disk, so its hand-over loses nothing.
 		try {
 			await (this.setup.busy ? this.setup.leave(lose) : this.session?.leave(lose));
@@ -201,6 +204,7 @@ export class App {
 
 	/** Another tab took the machine, because this one did not answer. */
 	readonly lost = () => {
+		this.programs.end();
 		if (this.setup.busy) this.setup.lost();
 		void this.session?.end();
 		this.#gone();
@@ -283,7 +287,9 @@ export class App {
 		this.record = record;
 		const s = this.begin(record, release, fresh, this.hooks.session);
 		await s.start();
-		if (s.state === "running") void this.#keep();
+		if (s.state !== "running") return;
+		void keepFiles(this);
+		if (s.record.change) notice("programs", text.programs.cut, [{ text: text.programs.goOn, run: () => void this.programs.run(s.record.change!) }]);
 	}
 
 	/** Make a session. Its terminal and its events belong to the page from now on. */
@@ -307,29 +313,13 @@ export class App {
 		if (!s) return;
 		this.look.machine(s.record);
 		this.#show(s, true);
-		void this.#keep();
+		void keepFiles(this);
 		void this.#settle(s.record);
 	}
 
-	/**
-	 * Ask the browser to keep the files. Chrome and Edge decide without a
-	 * question, and can say yes at a later visit. The user hears of a "no" once,
-	 * and not on the first day.
-	 */
-	async #keep(): Promise<void> {
-		const { session: s } = this, kept = await persistDisks().catch(() => false), asked = getNote("asked");
-		this.note(`the browser ${kept ? "keeps" : "does not promise to keep"} the files`);
-		if (kept || asked.keep || !s || s.record.visits.resumed + s.record.visits.started < KEEP_VISITS) return;
-		await new Promise((r) => setTimeout(r, KEEP_MS));
-		if (this.session !== s || s.state !== "running") return;
-		setNote("asked", { ...asked, keep: true });
-		notice("keep", words.notKept, [this.menu.install ? { text: words.install, run: () => this.menu.do("install") } : { text: words.saveFile, run: () => this.menu.do("save") }]);
-	}
-
-	/** The user installed the page. Only the browser can say if it now keeps the files. */
+	/** The user installed the page. */
 	async installed(): Promise<void> {
-		const kept = await persistDisks().catch(() => false);
-		notice("keep", kept ? words.kept : words.notPromised, kept ? [] : [{ text: words.saveFile, run: () => this.menu.do("save") }]);
+		await afterInstall(this);
 	}
 
 	/** The machine has reached its prompt: keep what a start without internet needs, and drop what nobody needs. */
@@ -405,7 +395,9 @@ export class App {
 	/** The steps of a start say it when the site sends nothing. */
 	#look(): void {
 		if (document.body.dataset.view !== "steps") return;
-		const ms = Math.max(silentMs(), this.#step === "memory" ? performance.now() - this.#heard : 0, this.session?.machine?.stats?.image?.stuckMs ?? 0);
+		// A machine that opens its disks has no numbers yet, and it waits only for the first piece of each one.
+		const stats = this.session?.machine?.stats, opens = this.#step === "memory" || !stats && ["disk", "boot"].includes(this.#step);
+		const ms = Math.max(silentMs(), opens ? performance.now() - this.#heard : 0, stats?.image?.stuckMs ?? 0);
 		this.steps.silent(ms > SILENT_MS, () => this.retry());
 	}
 
@@ -468,6 +460,13 @@ export class App {
 				await new Promise((next) => setTimeout(next, 100));
 			}
 		}
+	}
+
+	/** Delete a machine that is not the one of this tab. If another tab has it, this rejects. */
+	async removeOther({ id }: MachineRecord): Promise<void> {
+		const claim = await Claim.take(lockName(id), async () => { throw new CodedError("disk-in-use", "the files are being deleted"); }, () => {});
+		if (!claim || !await claim.alone(() => this.removeMachine(id))) throw new CodedError("disk-in-use", "another tab has it");
+		claim.release();
 	}
 
 	/** `broken`: the machine that cannot be opened, if it is not the one of this tab. */

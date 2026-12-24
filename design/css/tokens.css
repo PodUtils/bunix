@@ -2,11 +2,22 @@
 /* The values of the look of bunix. tokens.json has the same colours for the desktop inside Linux; the test compares the two. */
 @font-face { font-family: Familjen; src: url(familjen.woff2) format("woff2"); font-weight: 400 700; font-display: swap; }
 @font-face { font-family: Atkinson; src: url(atkinson.woff2) format("woff2"); font-weight: 200 800; font-display: swap; }
-/* Fonts of the PC, made as wide as ours (measured with the texts of setup), so that no line breaks in another place when the files arrive. */
-@font-face { font-family: "Familjen now"; src: local("Segoe UI Semibold"); size-adjust: 95.2%; ascent-override: 96%; descent-override: 28%; line-gap-override: 0%; }
-@font-face { font-family: "Familjen now too"; src: local("Arial Bold"), local("Liberation Sans Bold"); size-adjust: 90.2%; ascent-override: 96%; descent-override: 28%; line-gap-override: 0%; }
-@font-face { font-family: "Atkinson now"; src: local("Segoe UI"); size-adjust: 99.8%; ascent-override: 92%; descent-override: 28%; line-gap-override: 0%; }
-@font-face { font-family: "Atkinson now too"; src: local("Arial"), local("Liberation Sans"); size-adjust: 99%; ascent-override: 92%; descent-override: 28%; line-gap-override: 0%; }
+/*
+ * Fonts of the PC until ours are here. Each one has the width of our letters (measured with a text of the first page), so that no line gets longer
+ * and the page does not jump. A font that is not in this list gives the page of a slow line one jump.
+ */
+@font-face { font-family: "Familjen now"; src: local("Segoe UI Semibold"); size-adjust: 95.3%; ascent-override: 98%; descent-override: 29%; line-gap-override: 0%; }
+@font-face { font-family: "Familjen near"; src: local("Arial Bold"), local("Liberation Sans Bold"); size-adjust: 90.5%; ascent-override: 103%; descent-override: 30%; line-gap-override: 0%; }
+@font-face { font-family: "Familjen wide"; src: local("DejaVu Sans Bold"), local("Verdana Bold"); size-adjust: 76.0%; ascent-override: 122%; descent-override: 36%; line-gap-override: 0%; }
+@font-face { font-family: "Atkinson now"; font-weight: 200 400; src: local("Segoe UI"); size-adjust: 99.4%; ascent-override: 95%; descent-override: 29%; line-gap-override: 0%; }
+@font-face { font-family: "Atkinson now"; font-weight: 500; src: local("Segoe UI"); size-adjust: 102.0%; ascent-override: 95%; descent-override: 29%; line-gap-override: 0%; }
+@font-face { font-family: "Atkinson now"; font-weight: 600 800; src: local("Segoe UI Semibold"); size-adjust: 101.8%; ascent-override: 93%; descent-override: 28%; line-gap-override: 0%; }
+@font-face { font-family: "Atkinson near"; font-weight: 200 400; src: local("Arial"), local("Liberation Sans"); size-adjust: 98.4%; ascent-override: 96%; descent-override: 29%; line-gap-override: 0%; }
+@font-face { font-family: "Atkinson near"; font-weight: 500; src: local("Arial"), local("Liberation Sans"); size-adjust: 100.9%; ascent-override: 96%; descent-override: 29%; line-gap-override: 0%; }
+@font-face { font-family: "Atkinson near"; font-weight: 600 800; src: local("Arial Bold"), local("Liberation Sans Bold"); size-adjust: 96.7%; ascent-override: 98%; descent-override: 30%; line-gap-override: 0%; }
+@font-face { font-family: "Atkinson wide"; font-weight: 200 400; src: local("DejaVu Sans"), local("Verdana"); size-adjust: 87.1%; ascent-override: 109%; descent-override: 33%; line-gap-override: 0%; }
+@font-face { font-family: "Atkinson wide"; font-weight: 500; src: local("DejaVu Sans"), local("Verdana"); size-adjust: 89.3%; ascent-override: 109%; descent-override: 33%; line-gap-override: 0%; }
+@font-face { font-family: "Atkinson wide"; font-weight: 600 800; src: local("DejaVu Sans Bold"), local("Verdana Bold"); size-adjust: 81.2%; ascent-override: 117%; descent-override: 35%; line-gap-override: 0%; }
 
 :root {
 	color-scheme: light;
@@ -16,8 +27,8 @@
 	--warp: #1f4650; --weft: #8a4a55;
 	--shade: 0 1px 2px rgb(33 41 43 / 18%), 0 8px 24px rgb(33 41 43 / 14%);
 
-	--title: Familjen, "Familjen now", "Familjen now too", sans-serif;
-	--sans: Atkinson, "Atkinson now", "Atkinson now too", sans-serif;
+	--title: Familjen, "Familjen now", "Familjen near", "Familjen wide", sans-serif;
+	--sans: Atkinson, "Atkinson now", "Atkinson near", "Atkinson wide", sans-serif;
 	--mono: "Cascadia Mono", Consolas, "DejaVu Sans Mono", Menlo, monospace;
 	--big: clamp(2rem, 1.35rem + 2vw, 3.1rem); --mid: clamp(1.7rem, 1.4rem + .9vw, 2.15rem); --text: 1.0625rem; --small: .97rem;
 	--round: 3px; --edge: clamp(1.15rem, 4.6vw, 7rem);

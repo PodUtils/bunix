@@ -299,7 +299,8 @@ export class CachedImage implements BlockBase {
 	 * it now. False: chunk `c` is not here. True: it is right.
 	 */
 	async recheck(c: number): Promise<boolean> {
-		if (!this.store.has(c) && !this.store.refresh(c)) return false;
+		if (this.store.detached) await this.#inTime(this.store.claim(), 0);
+		if (this.#closed || !this.store.has(c) && !this.store.refresh(c)) return false;
 		if (this.store.ready(c)) return true;
 		if (!this.store.load(c)) return false;
 		if (this.store.ready(c)) return true;

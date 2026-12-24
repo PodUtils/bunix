@@ -333,6 +333,27 @@ test("two surviving readers finish the image with one writer after the first wri
 	}
 });
 
+for (const filled of [false, true]) test(`a guest opened before the first store head takes over, writer supplied a chunk=${filled}`, async t => {
+	const d = new MemDir(), net = new Net(), writer = await ChunkStore.open(d, new Codec(wasm));
+	t.after(() => writer.close());
+	const guest = await open(d, net);
+	t.after(() => guest.close());
+	assert.deepEqual([guest.store.writes, guest.store.count], [false, 0]);
+	if (filled) {
+		await writer.reset(published(net.data).id);
+		writer.codec.raw.set(net.data.subarray(0, CHUNK));
+		assert.ok(writer.store(0));
+		net.down = true;
+		await check(guest, net, 5, 19);
+		assert.equal(guest.store.writes, false);
+	}
+	writer.close();
+	assert.ok(await guest.store.claim());
+	guest.ram.shrink();
+	await check(guest, net, 5, 19);
+	assert.deepEqual([net.requests, guest.store.has(0)], [filled ? 0 : 1, true]);
+});
+
 test("a rejected list of chunk hashes leaves the previous image available offline", async () => {
 	const d = new MemDir(), net = new Net(), first = await open(d, net);
 	await check(first, net, 0, 512);

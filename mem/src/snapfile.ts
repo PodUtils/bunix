@@ -6,19 +6,19 @@
 
 import { type Codec, PAGE } from "./codec.ts";
 import { CodedError, codeOf } from "./codes.ts";
-import { openWait, readFull, writeFull, type FileDir, type SyncFile } from "./files.ts";
+import { openWait, writeFull, type FileDir, type SyncFile } from "./files.ts";
 import type { LoadStats, SaveOptions, SaveStats } from "./snaptypes.ts";
 import { FrameWriter, readFrames, type FrameTimes, type Run } from "./snapframes.ts";
 import { breathe } from "./breathe.ts";
 import { canAppend, DATA, readSlot, wipeSlot, writeSlot, type Head, type Part } from "./snaphead.ts";
-
+import { metaHash, metaOf, retainedPoints } from "./snaproots.ts";
 export type * from "./snaptypes.ts";
 
 /** The names of the two files. */
 export const FILES = ["snapshot", "snapshot-2"] as const;
 /** The event loop gets a turn after this time (ms), or after this many pages without a look at the clock. */
 const TURN = 8, LOOK = 256;
-const enc = new TextEncoder(), dec = new TextDecoder();
+const enc = new TextEncoder();
 
 const randomId = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
 
@@ -86,7 +86,7 @@ export class SnapFile {
 				if (head === "foreign") this.#foreign.add(f);
 				if (!head || head === "foreign") continue;
 				this.#seq = Math.max(this.#seq, head.seq);
-				if (this.#metaOf(f, head) !== null) this.#saves.push({ f, slot, head });
+				if (metaOf(this.codec, f, head) !== null) this.#saves.push({ f, slot, head });
 			}
 		}
 		this.#saves.sort((a, b) => b.head.seq - a.head.seq);
@@ -161,18 +161,18 @@ export class SnapFile {
 		return this.#foreign.size > 0;
 	}
 
-	#metaHash(h: Pick<Head, "parts">, m: Uint8Array): string {
-		return this.codec.hash(m, this.codec.hash(enc.encode(h.parts.at(-1)!.id))).toString(16);
-	}
-
-	#metaOf(f: SyncFile, h: Head): string | null {
-		const b = new Uint8Array(h.metaBytes);
-		return readFull(f, b, h.meta) && this.#metaHash(h, b) === h.metaHash ? dec.decode(b) : null;
+	/** Hold publication still until the disks finish retiring unreferenced points. */
+	collectPoints(collect: (roots: ReadonlySet<string>) => Promise<void>): Promise<void> {
+		return this.#serial(async () => {
+			if (!await this.#safeNames()) return;
+			const roots = retainedPoints(this.#files, this.codec);
+			if (roots) await collect(roots);
+		});
 	}
 
 	/** The meta block, or null if there is no save. */
 	meta<T>(): T | null {
-		const c = this.#cur, m = c && this.#metaOf(c.f, c.head);
+		const c = this.#cur, m = c && metaOf(this.codec, c.f, c.head);
 		return m ? JSON.parse(m) as T : null;
 	}
 
@@ -262,11 +262,11 @@ export class SnapFile {
 		f.flush();
 		st.flushMs = performance.now() - t1;
 		signal?.throwIfAborted();
-		const head: Head = { seq, parts, meta: at, metaBytes: m.length, metaHash: this.#metaHash({ parts }, m), total, live: st.live, sum: this.#sum(now), named: this.#named || this.#saves.some(s => s.f === f && s.head.named) };
+		const head: Head = { seq, parts, meta: at, metaBytes: m.length, metaHash: metaHash(this.codec, { parts }, m), total, live: st.live, sum: this.#sum(now), named: this.#named || this.#saves.some(s => s.f === f && s.head.named) };
 		if (!quick) {
 			const t2 = performance.now();
 			await this.#check(f, part, now, signal);
-			if (this.#metaOf(f, head) === null) throw new Error("snapshot: the meta block is damaged");
+			if (metaOf(this.codec, f, head) === null) throw new Error("snapshot: the meta block is damaged");
 			st.verifyMs = performance.now() - t2;
 			signal?.throwIfAborted();
 		}
@@ -336,7 +336,7 @@ export class SnapFile {
 		if (!cur) throw new Error("snapshot: the file has none");
 		// All that the next worker will read, also the head and the meta block.
 		const disk = readSlot(cur.f, this.codec, cur.slot);
-		if (!disk || disk === "foreign" || disk.seq !== cur.head.seq || disk.sum !== cur.head.sum || this.#metaOf(cur.f, disk) === null) throw new Error("snapshot: the meta block or the head is damaged");
+		if (!disk || disk === "foreign" || disk.seq !== cur.head.seq || disk.sum !== cur.head.sum || metaOf(this.codec, cur.f, disk) === null) throw new Error("snapshot: the meta block or the head is damaged");
 		const { f, head: h } = cur, known = new BigUint64Array(h.total);
 		let turn = performance.now();
 		for (const part of h.parts) {

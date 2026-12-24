@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: 0BSD
+import type { Codec } from "./codec.ts";
+import { readFull, type SyncFile } from "./files.ts";
+import type { SnapMeta } from "./guard.ts";
+import { emptySlot, readSlot, type Head } from "./snaphead.ts";
+
+const enc = new TextEncoder(), dec = new TextDecoder();
+
+export function metaHash(codec: Codec, h: Pick<Head, "parts">, bytes: Uint8Array): string {
+	return codec.hash(bytes, codec.hash(enc.encode(h.parts.at(-1)!.id))).toString(16);
+}
+
+export function metaOf(codec: Codec, f: SyncFile, h: Head): string | null {
+	const bytes = new Uint8Array(h.metaBytes);
+	return readFull(f, bytes, h.meta) && metaHash(codec, h, bytes) === h.metaHash ? dec.decode(bytes) : null;
+}
+
+/** Every disk point named by a RAM head. An unknown slot prevents collection. */
+export function retainedPoints(files: readonly SyncFile[], codec: Codec): ReadonlySet<string> | null {
+	const roots = new Set<string>();
+	for (const f of files) {
+		// A cached replacement can disappear on a power cut. Settle it before releasing its predecessor.
+		f.flush();
+		for (const slot of [0, 1]) {
+			const head = readSlot(f, codec, slot);
+			if (!head && emptySlot(f, slot)) continue;
+			if (!head || head === "foreign") return null;
+			const text = metaOf(codec, f, head);
+			if (!text) return null;
+			const meta = JSON.parse(text) as SnapMeta;
+			if (meta?.version !== 2 || !Array.isArray(meta.disks)) return null;
+			for (const disk of meta.disks) {
+				if (!disk || typeof disk.identity !== "string" || !Number.isSafeInteger(disk.gen)) return null;
+				if (disk.point === undefined) continue;
+				if (typeof disk.point !== "string" || !disk.point) return null;
+				roots.add(disk.point);
+			}
+		}
+	}
+	return roots;
+}

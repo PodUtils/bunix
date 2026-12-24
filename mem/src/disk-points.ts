@@ -45,3 +45,15 @@ async function prepare(snap: SnapFile, meta: SnapMeta, now: MachineNow): Promise
 		for (const view of views.reverse()) view.close();
 	}
 }
+
+/** A failed collection costs space. It cannot invalidate the new RAM head. */
+export async function collectDiskPoints(snap: SnapFile, disks: readonly GuardedDisk[], log: (m: string) => void): Promise<void> {
+	if (!disks.some(disk => disk.collectSnapshotPoints)) return;
+	try {
+		await snap.collectPoints(async roots => {
+			for (const disk of disks) await disk.collectSnapshotPoints?.(roots);
+		});
+	} catch (error) {
+		log(`disk point cleanup: ${(error as Error).message}`);
+	}
+}

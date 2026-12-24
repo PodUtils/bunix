@@ -103,3 +103,11 @@ export function wipeSlot(f: SyncFile, n: number): void {
 	writeFull(f, new Uint8Array(SLOT), n * SLOT);
 	f.flush();
 }
+
+/** A disk collector must distinguish a wiped slot from an unreadable one. */
+export function emptySlot(f: SyncFile, slot: number): boolean {
+	const at = slot * SLOT, size = f.getSize();
+	if (size <= at) return true;
+	const buf = new Uint8Array(Math.min(SLOT, size - at));
+	return readFull(f, buf, at) && buf.every(b => b === 0);
+}

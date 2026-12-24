@@ -19,7 +19,7 @@ import { SaveActivity } from "./vm-activity.ts";
 import { GuestLink } from "./netlink.ts";
 import { imageDisk, sdkDisk } from "./vm-disks.ts";
 import { ResumeError, unhex } from "./vm-error.ts";
-import { openRecoveryPoint } from "./disk-points.ts";
+import { collectDiskPoints, openRecoveryPoint } from "./disk-points.ts";
 import { prepareColdBoot, restoreMemory, withBootHandles } from "./vm-snapshot.ts";
 import { SnapFile, type LoadStats } from "./snapfile.ts";
 import type { BootReport, FreezeOptions, FreezeReport, HostDisk, VmConfig, VmHooks, VmStats, WakeReason } from "./vm-config.ts";
@@ -238,7 +238,6 @@ export class Vm {
 	#agentAt = 0;
 	#askedAt: number | null = null;
 
-
 	/** This release runs: a snapshot that only another release could use has no more use. */
 	settle(): void {
 		if (!this.#others) return;
@@ -413,6 +412,7 @@ export class Vm {
 					const stop = signal ? AbortSignal.any([given, signal]) : given;
 					const checked = meta.disks.some(d => d.point !== undefined);
 					const saved = await this.#snap.save(memory, freeMap, meta, { signal: stop, quick: !checked && quick });
+					await collectDiskPoints(this.#snap, this.#disks, this.#log);
 					this.#savedMeta = meta;
 					this.#savedId = this.#snap.current;
 					report = { ...saved, parkMs, tries };

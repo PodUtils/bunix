@@ -3,12 +3,12 @@
 // the site.   node test/limits.ts [CASE...]
 //   `update` also needs UNKERNEL_WASM and the variables of build.sh
 
-import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Release } from "../src/release.ts";
 import type { Site } from "../src/site.ts";
 import { words } from "../src/words.ts";
+import { pack } from "./builds.ts";
 import { main, type Bench } from "./case.ts";
 import { need } from "./chrome.ts";
 import { fsck } from "./fsck.ts";
@@ -169,10 +169,8 @@ await main({
 		/** A build of the site with another kernel, and with nothing of the old release. */
 		const build = (name: string, kernel: Buffer) => {
 			const out = `${x.dir}-${name}`, wasm = `${out}.wasm`;
-			rmSync(out, { recursive: true, force: true });
-			mkdirSync(out);
 			writeFileSync(wasm, kernel);
-			execFileSync(process.execPath, [join(import.meta.dirname, "../pack.ts")], { env: { ...process.env, OUT: out, UNKERNEL_WASM: wasm, PACKS: "" }, stdio: "pipe" });
+			pack(out, { UNKERNEL_WASM: wasm, PACKS: "" });
 			rmSync(wasm);
 			return out;
 		};

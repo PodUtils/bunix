@@ -275,6 +275,7 @@ await main({
 		r = await t.waitRunning();
 		x.eq(await t.must("sha256sum </home/user/big"), a.sum, "a small file on a site that lists its release");
 		x.eq(await t.p.evaluate("bunix.session.system.runtime"), readSite(other).system.runtime, "the scripts are those of the site");
+		x.eq(await t.p.evaluate("[bunix.session.system.desktop, document.getElementById('m-desktop').hidden]"), [null, true], "a Linux with text only has no desktop, whatever the site offers");
 		rmSync(other, { recursive: true });
 		show.end();
 		drop(a.small, a.whole);

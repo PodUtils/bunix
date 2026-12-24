@@ -12,6 +12,7 @@
 //   missing  a new machine without one of its layers waits, the page says why, and it goes on when the layer comes
 //   part     a part of a layer is gone from the drive and does not come: the page gets it again, asks, and starts the plain Linux, without any layer, with the home of the
 //            user; a setting, a program and a database of that time are gone when the layer is back, and those of before are there
+//   real     the same with the real layer of the web browser: this case needs the layers of a release, and all others work with small ones too
 //   skip     the site does not give a layer to setup: the user goes on without its program (5 minutes)
 //   clean    the layer of a deleted machine goes from the drive, and the one that another machine has stays
 //   other    a disk never starts on other layers, or on none
@@ -173,6 +174,14 @@ async function until(fn: () => Promise<unknown>, what: string, ms = 180_000): Pr
 	for (const end = Date.now() + ms; !(await fn()); await sleep(100)) if (Date.now() > end) throw new Error(`waited ${ms} ms for: ${what}`);
 }
 
+/** Take the kept bytes of an image or a layer from the browser. */
+async function forget(x: Bench, tree: string): Promise<void> {
+	const raw = await x.b.ctx.newPage();
+	await raw.goto(`${x.s.url}icon.svg`);
+	await raw.evaluate(`(async () => { const b = await navigator.storageBuckets.open("web-disk"); await (await (await b.getDirectory()).getDirectoryHandle("images")).removeEntry(${JSON.stringify(tree)}, { recursive: true }); })()`);
+	await raw.close();
+}
+
 /** The code of the problem that the page shows. */
 async function problem(t: Tab): Promise<string> {
 	await t.p.waitForFunction("document.body.dataset.view === 'problem' || bunix.session?.state === 'running'", null, { timeout: 120_000 });
@@ -294,10 +303,7 @@ await main({
 		await leave(x, t);
 		await x.browser();
 		// The browser has lost it, and the site gives only its first pieces.
-		const raw = await x.b.ctx.newPage();
-		await raw.goto(`${x.s.url}icon.svg`);
-		await raw.evaluate(`(async () => { const b = await navigator.storageBuckets.open("web-disk"); await (await (await b.getDirectory()).getDirectoryHandle("images")).removeEntry(${JSON.stringify(part.tree)}, { recursive: true }); })()`);
-		await raw.close();
+		await forget(x, part.tree!);
 		x.s.refuse = (path) => part.files.slice(2).some((f) => path === `/c/${top}/${f}`);
 		const t0 = Date.now(), o = await x.tab(), asked = "document.getElementById('d-without').open";
 		await until(() => o.p.evaluate("/^Some files of .* are missing in this browser. Getting them again: [\\d.]+ .?B of 5.2 MB/.test(document.getElementById('step-more').textContent)"), "what the page does first");
@@ -346,6 +352,41 @@ await main({
 		x.eq(await back.must(IDS), ids, "all layers, and no safe mode");
 		x.eq(await back.must(list), all, "the list of the packages is the one of before");
 		x.eq(await back.must(state), before.replace("mine\n", "mine\nlater\n"), "the settings, the programs and the database of before, and both files of the home");
+	} },
+
+	real: { async run(x) {
+		const site = x.s.release, system = site.system, chosen = site.systems[system]!.selections!.filter((s) => s.features.includes("browser")).sort((a, b) => a.features.length - b.features.length)[0]!;
+		const release = withSelection(site, system, chosen), p = release.systems[system]!, lost = p.layers!.find((d) => release.parts[d]!.of?.includes("browser"))!, part = release.parts[lost]!;
+		const t = await x.tab(NO_PICKER), about = "dpkg-query -W -f '${Package} ${Status}\\n' firefox-esr icewm 2>/dev/null; ls /usr/bin/firefox-esr 2>/dev/null; dpkg --audit; apt-get check >/dev/null && echo good";
+		await t.waitView("setup");
+		await make(t, { release, system });
+		await t.waitRunning(240_000);
+		const all = await t.must(about);
+		x.match(all, /^firefox-esr install ok installed\nicewm install ok installed\n\/usr\/bin\/firefox-esr\ngood$/);
+		await t.must("echo mine >/home/user/f; chown user: /home/user/f; sync");
+		await until(() => t.p.evaluate("bunix.session.machine.stats?.offline"), "the image and all layers are here");
+		await leave(x, t);
+		await x.browser();
+		await forget(x, part.tree!);
+		x.s.refuse = (path) => part.files.slice(2).some((f) => path === `/c/${lost}/${f}`);
+		const o = await x.tab();
+		await until(() => o.p.evaluate("document.getElementById('d-without').open"), "the question");
+		const [title, text] = await o.p.evaluate("['without-title', 'without-text'].map((id) => document.getElementById(id).textContent)") as string[];
+		x.match(title!, /^Web browser: some files are missing/);
+		x.match(text!, /without Desktop and Web browser\./);
+		await o.p.click("#without-start");
+		await o.waitRunning(120_000);
+		x.eq(await o.must(`cat /home/user/f; ${about}; ls /usr/lib/kw-layer 2>/dev/null | wc -l`), "mine\ngood\n0", "the home, and a plain Linux whose packages are whole");
+		x.eq(await o.p.evaluate("[bunix.session.without, document.getElementById('m-desktop').hidden]"), [chosen.features, true], "the page offers no desktop");
+		x.match(await o.p.evaluate("document.getElementById('without-now').textContent"), /^Started without Desktop and Web browser\. Only your home folder is saved\.$/);
+		await o.must("echo later >/home/user/g; chown user: /home/user/g; sync");
+		await Promise.all([o.p.waitForEvent("close", { timeout: 30_000 }), o.p.close({ runBeforeUnload: true })]);
+		await x.b.close();
+		x.s.refuse = () => false;
+		await x.browser();
+		const back = await x.tab();
+		await back.mayStartAnew("the start before it was the plain system");
+		x.eq(await back.must(`cat /home/user/f /home/user/g; ${about}`), `mine\nlater\n${all}`, "all programs are back, and both files");
 	} },
 
 	skip: { async run(x) {

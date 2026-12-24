@@ -62,7 +62,7 @@ const counter = async (x: Bench, full: boolean, renew = false) => {
 		return { last, saved, code, written: m.written, ms: Math.round(performance.now() - begin) };
 	}, { full, budget });
 	x.note(`close budget ${budget} ms, confirmed ${result.saved}, status ${result.code} in ${result.ms} ms`);
-	const fallback = !full && !renew && !result.saved && result.written && result.code === 4;
+	const fallback = !full && !renew && !result.saved && !result.written && result.code === 4;
 	x.ok(result.saved || fallback, "expected a confirmed save or an explicitly proved earlier checkpoint");
 	x.b.kill("browser");
 	await x.b.gone();

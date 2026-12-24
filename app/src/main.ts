@@ -493,7 +493,7 @@ el("cover").onclick = () => {
 };
 el("again").onclick = () => run(again(app));
 el("problem-file").onclick = () => run(newPlace(app));
-saveAtTheEnd(() => app.session);
+saveAtTheEnd(app);
 app.load().catch((e: Error) => {
 	app.note(e.stack ?? String(e));
 	app.fail(faultOf(e));

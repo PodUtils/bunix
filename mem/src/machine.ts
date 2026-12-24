@@ -365,9 +365,9 @@ export class Machine extends EventTarget {
 		return all && Atomics.load(done, 0) === SAVED;
 	}
 
-	/** The save of saveNow() is in its file with all input, but perhaps not proven yet: if the page ends now, the next visit checks it and goes on from it. */
+	/** The save of saveNow() is in its file with all input, but perhaps not proven yet: if the page ends now, the next visit checks it and goes on from it. OLDER is another save, and what programs did since then is not in it. */
 	get written(): boolean {
-		return !!this.#end && !this.#input.length && [SAVED, WRITTEN, OLDER].includes(Atomics.load(this.#end.done, 0));
+		return !!this.#end && !this.#input.length && [SAVED, WRITTEN].includes(Atomics.load(this.#end.done, 0));
 	}
 
 	/** The page ends now: saveNow() was called, and goOn() was not. */

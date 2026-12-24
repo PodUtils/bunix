@@ -36,10 +36,10 @@ export async function savedDisk(name, dir = new ModelDir()) {
 }
 
 export async function bootWorker(t, main, {
-	more = [], drive = new Drive(rng(51)), prepare, power = true, kernel = {}, root = {}, duringLoad, message = {}, hooks = {},
+	more = [], drive = new Drive(rng(51)), prepare, power = true, kernel = {}, root = {}, duringLoad, message = {}, hooks = {}, memoryMiB = 1,
 } = {}) {
 	const disks = [main, ...more], states = disks.map(d => d.snapshotState());
-	const memory = new Uint8Array(1048576), codec = codecWasm();
+	const memory = new Uint8Array(memoryMiB * 1048576), codec = codecWasm();
 	memory[0] = 91;
 	const open = SnapFile.open.bind(SnapFile);
 	const reopen = () => open(drive, new Codec(codec), 0);
@@ -96,7 +96,7 @@ export async function bootWorker(t, main, {
 	} });
 	const send = data => globalThis.onmessage({ data });
 	send({ t: "boot", protocol: PROTOCOL, port: null, ...message, cfg: {
-		dir: "test", kernelId: "test", abi: "test", codec, boot: { memoryMiB: 1 },
+		dir: "test", kernelId: "test", abi: "test", codec, boot: { memoryMiB },
 		agent: { file: "guest", args: [] }, data: { name: "main" },
 	} });
 	const reply = await boot.promise;

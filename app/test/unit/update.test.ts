@@ -392,3 +392,76 @@ test("a silent FAQ keeps the shells it could have opened and releases later buil
 		}
 	}
 });
+
+test("automatic activation keeps the next offline document, descriptor and worker together", async () => {
+	for (const missing of [null, "./", `p/${BUILD}/probe-worker.js`]) {
+		let offline = false;
+		const store = new MemCaches(), options = { offline: () => offline };
+		const a = await worker(options, OLD, store);
+		await a.life("install");
+		await a.life("activate");
+		const b = await worker(options, BUILD, store);
+		await b.life("install");
+		if (missing) {
+			const cache = await b.caches.open(await b.current());
+			assert.equal(await cache.delete(new Request(new URL(missing, ORIGIN))), true);
+		}
+		offline = true;
+		await b.life("activate");
+		const expected = missing ? OLD : BUILD;
+		const doc = await b.ask("?m=saved", "document");
+		assert.equal(doc.status, 200);
+		assert.ok((await doc.text()).includes(`src="p/${expected}/app.js"`), String(missing));
+		assert.equal((await (await b.ask("site.json")).json()).build, expected);
+		assert.equal(await (await b.ask(`p/${expected}/probe-worker.js`)).text(), "export {};");
+	}
+});
+
+test("offline readiness checks the build waiting to take the next visit", async () => {
+	const store = new MemCaches(), a = await worker({}, OLD, store);
+	await a.life("install");
+	await a.life("activate");
+	const b = await worker({}, BUILD, store);
+	await b.life("install");
+	const peer = (build: string) => ({ postMessage(_: string, [port]: MessagePort[]) {
+		port!.postMessage(build);
+		port!.close();
+	} });
+	const reg = { active: peer(OLD), waiting: peer(BUILD), scope: ORIGIN };
+	Object.defineProperty(globalThis, "navigator", { configurable: true, value: { serviceWorker: { getRegistration: async () => reg } } });
+	Object.assign(b.caches, { has: async (name: string) => store.all.has(name) });
+	assert.equal(await shellKept(OLD, new URL(ORIGIN)), true);
+	const next = await b.caches.open(await b.current());
+	assert.equal(await next.delete(new Request(ORIGIN)), true);
+	assert.equal(await shellKept(OLD, new URL(ORIGIN)), false);
+});
+
+test("a runtime cache miss verifies the worker supplied by the host", async (t) => {
+	const w = await worker(), expected = "/* original worker */";
+	const digest = await digestOf(new TextEncoder().encode(expected)), path = `c/${digest}/vm-worker.js`;
+	let body = expected;
+	t.mock.method(globalThis, "fetch", async () => new Response(body, { headers: { "content-type": "text/javascript" } }));
+	assert.equal(await (await w.ask(path, "worker")).text(), expected);
+	body = "/* different build */";
+	const reply = await w.ask(path, "worker").catch(() => undefined);
+	assert.ok(!reply?.ok || await reply.text() === expected);
+});
+
+test("a verified old script still loads when its cache cannot be opened for writing", async (t) => {
+	const store = new MemCaches(), a = await worker({}, OLD, store);
+	await a.life("install");
+	await a.life("activate");
+	const path = `p/${OLD}/probe-worker.js`, old = await a.caches.open(await a.current());
+	assert.equal(await old.delete(new Request(new URL(path, ORIGIN))), true);
+	const b = await worker({}, BUILD, store);
+	await b.life("install");
+	await b.life("activate");
+	t.mock.method(b.caches, "open", async () => { throw new Error("cannot open cache"); });
+	let body = "/* different build */";
+	t.mock.method(globalThis, "fetch", async () => new Response(body, { headers: { "content-type": "text/javascript" } }));
+	assert.ok(!(await b.ask(path, "worker").catch(() => undefined))?.ok);
+	body = "export {};";
+	const writes: Promise<unknown>[] = [];
+	assert.equal(await (await b.ask(path, "worker", writes)).text(), body);
+	await Promise.all(writes);
+});

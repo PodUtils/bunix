@@ -58,7 +58,7 @@ if [ -z "$run" ]; then
 		trap 'exit 2' INT TERM
 		said=''
 		until [ "$(first)" = "$ticket" ] && [ "$(waiting)" = 0 ] && { n=$(others); [ "$n" -lt 2 ] || { [ "$n" -lt 6 ] && ! full; }; }; do
-			[ -n "$said" ] || { said=1; echo "edge-run: waits for a free place, $(ls "$queue" | grep -c . || :) in the row"; }
+			[ -n "$said" ] || { said=1; echo "edge-run: waits for a free place, $(find "$queue" -type f | wc -l | tr -d " ") in the row"; }
 			sleep 45
 		done
 	fi

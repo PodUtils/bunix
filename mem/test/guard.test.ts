@@ -132,9 +132,10 @@ test("the model finds the fault of a disk that does not flush its generation", a
 	assert.ok(wrong > 0);
 });
 
+const disk = (o: Partial<DiskState> = {}): GuardedDisk => ({ snapshotState: () => ({ name: "d", identity: "a", gen: 4, stamp: "s", ...o }) });
+
 test("each part of the machine's identity counts", async () => {
 	const d = new MemDir(rng(1)), codec = new Codec(wasm), snap = await SnapFile.open(d, codec);
-	const disk = (o: Partial<DiskState> = {}): GuardedDisk => ({ snapshotState: () => ({ name: "d", identity: "a", gen: 4, stamp: "s", ...o }) });
 	assert.equal(snapshotMatches(snap, now(disk())).ok, false);
 	const meta: SnapMeta = { version: 2, kernelId: "k", abi: "a", cpus: 1, memoryBytes: 4 * PAGE, savedAt: 0, disks: [disk().snapshotState!()], host: {} };
 	await snap.save(new Uint8Array(4 * PAGE), undefined, meta);

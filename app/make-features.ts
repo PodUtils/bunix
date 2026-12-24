@@ -61,7 +61,7 @@ async function set(s: TestSite, p: Package, features: string[], selection: Selec
 			now = x.step ?? now;
 			// The features are installed one after the other.
 			for (const id of x.done) if (!out[id]) {
-				out[id] = found(x.lines.slice(from), Date.now() - at, p.features[id]!.packages.length > 0);
+				out[id] = found(x.lines.slice(from), Date.now() - at, p.features[id]!.packages.length > 0 && !selection?.features.includes(id));
 				[at, from] = [Date.now(), x.lines.length];
 			}
 			// A feature that fails, or fails its test, is a question on the page, and that has ended the trial above.

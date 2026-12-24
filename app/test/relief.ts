@@ -15,6 +15,8 @@ async function open(x: Bench) {
 	return x.tab();
 }
 
+interface Facts { page: string; done: string[]; faces: string[] }
+
 /** Through each page with these choices, as a person does it. */
 type Pick = Record<string, string>;
 const DESKTOP: Pick = { use: "input[name=use][value=desktop]", features: "#feature-browser" };
@@ -33,7 +35,7 @@ export async function install(x: Bench, pick?: Pick): Promise<void> {
 	const dir = process.env.PICTURES ?? join(x.dir, "..", "relief-pictures");
 	mkdirSync(dir, { recursive: true });
 	const seen = new Set<string>();
-	const records: object[] = [];
+	const records: { name: string; theme: string; facts: Facts }[] = [];
 	const shot = async (name: string) => {
 		if (seen.has(name)) return;
 		seen.add(name);
@@ -46,10 +48,15 @@ export async function install(x: Bench, pick?: Pick): Promise<void> {
 				await document.fonts.ready;
 				await new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r())));
 			});
-			const facts = await t.p.evaluate(`({ page: document.querySelector('#setup').dataset.page,
+			const read = () => t.p.evaluate(`({ page: document.querySelector('#setup').dataset.page,
 				step: document.body.dataset.sceneStep, life: document.body.dataset.sceneLife,
 				done: Object.keys(bunix.record?.setup?.done ?? {}), bytes: bunix.record?.setup?.loaded,
-				faces: [...document.querySelectorAll('.rr-face')].map(n => n.dataset.path) })`);
+				faces: [...document.querySelectorAll('.rr-face')].map(n => n.dataset.path) })`) as Promise<Facts>;
+			// Firefox is a relief until it is installed, and has its colour from then on. The change may take a moment.
+			const right = (f: Facts) => !pick || f.page !== "progress" || f.faces.some((n) => n.includes("/firefox.") && /\.r2?\.webp$/.test(n) !== f.done.includes("browser"));
+			let facts = await read();
+			for (const end = Date.now() + 5000; !right(facts) && Date.now() < end; facts = await read()) await sleep(50);
+			x.ok(right(facts), `${name}: installed ${facts.done}, shown ${facts.faces}`);
 			records.push({ name, theme, facts });
 			await t.p.screenshot({ path: join(dir, `${name}-${theme}.png`) });
 		}
@@ -63,7 +70,7 @@ export async function install(x: Bench, pick?: Pick): Promise<void> {
 		await t.waitFor("document.querySelector('#setup').dataset.page !== 'welcome'");
 		for (let at = await page(); at !== "progress"; at = await page()) {
 			const choice = pick[at];
-			if (choice && !await t.p.evaluate(`document.querySelector(${JSON.stringify(choice)}).checked`)) await t.p.click(choice, { force: true });
+			if (choice && !await t.p.evaluate(`document.querySelector(${JSON.stringify(choice)}).checked`)) await t.p.click(`label:has(${choice})`);
 			await shot(at);
 			await t.p.click("#setup button.main");
 			await t.waitFor(`document.querySelector('#setup').dataset.page !== '${at}'`);
@@ -107,6 +114,7 @@ export async function install(x: Bench, pick?: Pick): Promise<void> {
 		const { recordTerminal } = await import("../../design/scene/terminal.ts");
 		await recordTerminal(t, process.env.TERMINAL_PHOTOS);
 	}
+	if (pick) x.ok([true, false].every((has) => records.some(({ facts }) => facts.page === "progress" && facts.done.includes("browser") === has)), "pictures before and after Firefox is installed");
 	x.ok(seen.size >= 4, "photographs include installation progress");
 	x.note(`${records.length} pictures in ${dir}`);
 }

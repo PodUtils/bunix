@@ -66,10 +66,16 @@ async function interrupt(way: string) {
 		}
 		t = await Tab.open(b, site);
 	} else {
-		let state = "unknown";
-		await killAfter(8000, () => t.p.evaluate<string, void>("bunix.session.machine.state"),
-			value => state = value, () => b.kill("browser"));
-		console.log(JSON.stringify({ beforeKill: state }));
+		const start = performance.now();
+		const changes: [number, string][] = [];
+		const sample = `(() => {
+			const m = bunix.session.machine, s = m.stats;
+			return [m.state, s?.jobs?.length ?? "?", s?.sessions, s?.quietSince != null, s?.saved].join("/");
+		})()`;
+		await killAfter(8000, () => t.p.evaluate<string, void>(sample), state => {
+			if (changes.at(-1)?.[1] !== state) changes.push([Math.round(performance.now() - start), state]);
+		}, () => b.kill("browser"));
+		console.log(JSON.stringify({ beforeKill: changes.at(-1)?.[1], changes }));
 		await b.gone();
 		await b.close();
 		assert.equal(b.processes().length, 0);

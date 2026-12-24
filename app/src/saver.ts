@@ -97,7 +97,7 @@ export class Saver {
 		const { machine: m, state, host } = this.#s;
 		// One look at a time, with the save that comes of it.
 		if (!m || this.#looking || this.#held || state !== "running" || !["running", "parked"].includes(m.state) || m.ending) return null;
-		if (this.#saved && host.now() - this.#lookedAt < LOOK_MS) return null;
+		if (this.#saved && !this.unsavedInput && host.now() - this.#lookedAt < LOOK_MS) return null;
 		this.#lookedAt = host.now();
 		this.#looking = true;
 		try {

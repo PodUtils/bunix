@@ -2,12 +2,12 @@
 // Memory of the whole browser at fixed points of one session, minus the same
 // browser on about:blank. Each step checks what the guest printed.
 //   node bench/memory.ts <name> <page?query> [steps]
-// Steps: boot, usr, tmpfs, jit, idle, compact, suspend, second (a second visit).
+// Steps: boot, search, usr, tmpfs, jit, idle, compact, suspend, second (a second visit).
 // USR_SUM and TMP_SUM are the expected cksums, from the files that the image was
 // made of: all files of /usr, and the first 300 MB of three copies of them.
 
 import assert from "node:assert/strict";
-import { appendFileSync, rmSync } from "node:fs";
+import { appendFileSync, readFileSync, rmSync } from "node:fs";
 import { Browser, PeakSampler, WORK, type Page } from "../test/browser.ts";
 import { serve } from "../test/serve.ts";
 
@@ -22,34 +22,32 @@ const limitMiB = Number(process.env.LIMIT_MIB ?? 0);
 
 let b = await Browser.launch(profile, { limitMiB });
 let page: Page = b.ctx.pages()[0]!;
-let floor = 0, floorAnon = 0;
-const out: Record<string, unknown>[] = [];
+let floor = 0, floorAnon = 0, floorRssAnon = 0;
+const searchCounts: string[] = [];
 
 const exec = async (script: string) => {
-	const r = await page.evaluate((c) => (window as never as { machine: { exec(s: string): Promise<{ stdout: string; stderr: string; error?: string }> } }).machine.exec(c), script);
+	const r = await page.evaluate((c) => (window as never as { machine: { exec(s: string): Promise<{ stdout: string; stderr: string; exitCode: number | null; error?: string }> } }).machine.exec(c), script);
 	if (r.error) throw new Error(r.error);
+	assert.equal(r.exitCode, 0, r.stderr);
 	return r;
 };
 
-async function settled(): Promise<{ pss: number; anon: number }> {
+async function settled(): Promise<{ pss: number; anon: number; rssAnon: number }> {
 	await sleep(3000);
-	const a: { pss: number; anon: number }[] = [];
+	const a: { pss: number; anon: number; rssAnon: number }[] = [];
 	for (let i = 0; i < 5; i++) {
 		a.push(b.mem());
 		await sleep(300);
 	}
-	const mid = (k: "pss" | "anon") => a.map((x) => x[k]).sort((x, y) => x - y)[2]!;
-	return { pss: mid("pss"), anon: mid("anon") };
+	const mid = (k: "pss" | "anon" | "rssAnon") => a.map((x) => x[k]).sort((x, y) => x - y)[2]!;
+	return { pss: mid("pss"), anon: mid("anon"), rssAnon: mid("rssAnon") };
 }
 
 async function record(step: string, ms: number, peakAnon: number, extra: object = {}): Promise<void> {
 	const m = await settled();
 	const guest = (await exec("free -m | tail -2")).stdout.trim().split("\n").map((l) => l.split(/\s+/).slice(1, 4).join("/")).join(" swap ");
-	// pss counts the browser's own files, whose share changes when another
-	// browser runs on the host. anon does not: it is the memory that this
-	// browser alone has and that only swap could take away.
-	const row = { name, step, anon: round(m.anon - floorAnon), pss: round(m.pss - floor), peak: round(peakAnon - floorAnon), ms: Math.round(ms), guest, ...extra };
-	out.push(row);
+	// Report scope charges and summed process values. Each has a separate blank baseline.
+	const row = { name, step, rssAnon: round(m.rssAnon - floorRssAnon), anon: round(m.anon - floorAnon), pss: round(m.pss - floor), peak: round(peakAnon - floorAnon), ms: Math.round(ms), guest, ...extra };
 	console.log(JSON.stringify(row));
 	if (process.env.RESULTS) appendFileSync(process.env.RESULTS, `${JSON.stringify(row)}\n`);
 }
@@ -67,6 +65,19 @@ async function load(): Promise<number> {
 const FILES = "cd / && find /usr -xdev -type f | grep -v -e kw -e /usr/local/ -e licenses/unkernel | LC_ALL=C sort | tr '\\n' '\\0' | xargs -0 cat";
 
 const work: Record<string, () => Promise<object | void>> = {
+	async search() {
+		const search = 'grep -rlF "Copyright" /usr/share /usr/lib | wc -l; find /usr -type f -size +100k | wc -l; find /usr -name "*.py" | wc -l';
+		const times = [], counts = [];
+		for (let run = 0; run < 2; run++) {
+			const start = performance.now();
+			counts.push((await exec(search)).stdout.trim());
+			times.push(Math.round(performance.now() - start));
+		}
+		assert.match(counts[0]!, /^\d+\s+\d+\s+\d+$/);
+		assert.equal(counts[0], counts[1]);
+		searchCounts.push(counts[0]!);
+		return { firstMs: times[0], secondMs: times[1], counts: counts[0] };
+	},
 	async usr() {
 		const r = await exec(`${FILES} | cksum`);
 		if (process.env.USR_SUM) assert.equal(r.stdout.trim(), process.env.USR_SUM);
@@ -96,8 +107,8 @@ const work: Record<string, () => Promise<object | void>> = {
 try {
 	await page.goto("about:blank");
 	await sleep(3000);
-	({ pss: floor, anon: floorAnon } = await settled());
-	console.log(`# floor ${round(floor)} MiB PSS, ${round(floorAnon)} MiB anonymous`);
+	({ pss: floor, anon: floorAnon, rssAnon: floorRssAnon } = await settled());
+	console.log(`# floor ${round(floor)} MiB PSS, ${round(floorAnon)} MiB cgroup anonymous, ${round(floorRssAnon)} MiB summed RssAnon`);
 	for (const step of steps) {
 		if (step === "second") {
 			await b.close();
@@ -114,17 +125,23 @@ try {
 		if (step === "suspend") {
 			await page.evaluate("machine.suspend().then(() => 0)");
 			const ms = performance.now() - t0, m = await settled();
-			const row = { name, step, anon: round(m.anon - floorAnon), pss: round(m.pss - floor), peak: round(pk.stop() - floorAnon), ms: Math.round(ms) };
+			const row = { name, step, rssAnon: round(m.rssAnon - floorRssAnon), anon: round(m.anon - floorAnon), pss: round(m.pss - floor), peak: round(pk.stop() - floorAnon), ms: Math.round(ms) };
 			console.log(JSON.stringify(row));
 			if (process.env.RESULTS) appendFileSync(process.env.RESULTS, `${JSON.stringify(row)}\n`);
-			const t1 = performance.now();
+			const resumePeak = new PeakSampler(b), t1 = performance.now();
 			await page.evaluate("machine.resume().then(() => 0)");
 			assert.equal((await exec("echo ok-$((6*7))")).stdout.trim(), "ok-42");
-			await record("resume", performance.now() - t1, 0);
+			await record("resume", performance.now() - t1, resumePeak.stop());
 			continue;
 		}
 		const extra = (await work[step]!()) ?? {};
 		await record(step, performance.now() - t0, pk.stop(), extra);
+	}
+	// The independent scan reads the same files. Run it after the last memory sample.
+	if (searchCounts.length) {
+		const verify = readFileSync(new URL("../../bench/tools/work/count.py", import.meta.url), "utf8");
+		const expected = (await exec(`python3 - <<'PYTHON'\n${verify}\nPYTHON`)).stdout.trim();
+		for (const counts of searchCounts) assert.equal(counts, expected);
 	}
 } catch (e) {
 	console.log(e);

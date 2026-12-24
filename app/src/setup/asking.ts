@@ -31,7 +31,7 @@ export class TroubleBox {
 		this.words = x?.text ?? "";
 		this.box.hidden = !x;
 		this.box.replaceChildren(...(x ? [h("p", {}, x.text), x.buttons?.length ? h("p", { className: "row" }, x.buttons.map((b, i) => h("button", { className: i ? "plain" : "main", onclick: b.run }, b.text))) : ""] : []));
-		if (had && !x) this.box.closest("main, section, div[id]")?.querySelector<HTMLElement>("h1")?.focus({ preventScroll: true });
+		if (had && !x) this.box.closest("section")?.querySelector<HTMLElement>("h1")?.focus({ preventScroll: true });
 		return true;
 	}
 }
@@ -57,19 +57,34 @@ const say = (f: Fault): string => ({
 
 /** The questions of patiently(), on a page. */
 export function asking(show: (x: Trouble | null) => void, line: (s: string) => void, stop: AbortSignal): Pick<Asks, "waits" | "ask"> {
+	// A question stays until the user answers it, also when the line comes and goes in the meantime.
+	let open = false;
 	return {
-		waits: (f) => show(f && { code: f.code, text: say(f) }),
-		ask: (f, id) => new Promise<Answer>((resolve, reject) => {
+		waits: (f) => { if (!open) show(f && { code: f.code, text: say(f) }); },
+		ask: (f, id, operation) => new Promise<Answer>((resolve, reject) => {
+			stop.throwIfAborted();
+			open = true;
+			const abort = () => reject(stop.reason as Error);
 			const end = (a: Answer) => () => {
+				stop.removeEventListener("abort", abort);
+				open = false;
 				show(null);
 				resolve(a);
-			}, t = text.trouble, full = f.code === "disk-full";
-			stop.addEventListener("abort", () => reject(stop.reason as Error), { once: true });
+			};
+			const t = text.trouble, full = f.code === "disk-full", title = id ? featureWords(id).title : "";
+			let reason = say(f);
+			if (operation === "command") reason = "The command stopped before setup could mark it as done. It may already have changed files. Try again to run the command again.";
+			else if (PASSES.includes(f.code)) reason = t.gaveUp;
+			else if (!full && id) {
+				if (operation === "remove") reason = f.needed?.length ? t.needed(title, f.needed) : t.notRemoved(title);
+				else if (id === "settings") reason = t.settings(f.steps ?? []);
+				else reason = (f.tested ? t.tested : t.feature)(title);
+			}
+			const buttons = [{ text: t.again, run: end("again") }];
+			if (id && !full) buttons.push({ text: operation === "remove" || f.tested ? t.keep : id === "settings" ? t.skipSettings : t.skip(title), run: end("skip") });
+			stop.addEventListener("abort", abort, { once: true });
 			line(`${f.code}: ${f.detail}`);
-			show({
-				code: f.code, text: PASSES.includes(f.code) ? t.gaveUp : full || !id ? say(f) : id === "settings" ? t.settings(f.steps ?? []) : (f.tested ? t.tested : t.feature)(featureWords(id).title),
-				buttons: [{ text: t.again, run: end("again") }, ...(id && !full ? [{ text: id === "settings" ? t.skipSettings : f.tested ? t.keep : t.skip(featureWords(id).title), run: end("skip") }] : [])],
-			});
+			show({ code: f.code, text: reason, buttons });
 		}),
 	};
 }
@@ -77,6 +92,7 @@ export function asking(show: (x: Trouble | null) => void, line: (s: string) => v
 /** Resolves after `ms`, or when the browser says that the line is back. */
 export function pause(ms: number, stop: AbortSignal): Promise<void> {
 	return new Promise((resolve, reject) => {
+		stop.throwIfAborted();
 		const end = () => {
 			clearTimeout(t);
 			removeEventListener("online", end);

@@ -13,7 +13,7 @@ const sha = (b: Uint8Array) => createHash("sha256").update(b).digest(), hashes =
 for (let c = 0; c * CHUNK < data.length; c++) hashes.set(sha(data.subarray(c * CHUNK, (c + 1) * CHUNK)).subarray(0, CHUNK_HASH), c * CHUNK_HASH);
 
 /** A visit: it opens the store, and fills it until `cut` pieces came. The result is the pieces that it asked for. */
-async function visit(dir: MemDir, cut = Infinity, wrong = false): Promise<{ asked: number[]; error: unknown; complete: boolean }> {
+async function visit(dir: MemDir, cut = Infinity, wrong = false, first?: number): Promise<{ asked: number[]; error: unknown; complete: boolean }> {
 	const asked: number[] = [];
 	const im = await CachedImage.open({
 		id: { sha256: sha(data).toString("hex"), size: data.length }, hashes, dir, codec: new Codec(wasm), idleMs: 30, waitMs: 3000,
@@ -25,7 +25,7 @@ async function visit(dir: MemDir, cut = Infinity, wrong = false): Promise<{ aske
 			return new Response(b).body!;
 		} },
 	} as Parameters<typeof CachedImage.open>[0]);
-	const error = await fill(im, { piece: PIECE, on: () => {}, why: () => null }).then(() => null, (e: unknown) => e), { complete } = im.store;
+	const error = await fill(im, { piece: PIECE, first, on: () => {}, why: () => null }).then(() => null, (e: unknown) => e), { complete } = im.store;
 	im.close();
 	return { asked, error, complete };
 }
@@ -48,4 +48,10 @@ test("an image that is here, and that nobody has compared to its end, is complet
 test("wrong bytes of the site are said as such", async () => {
 	const x = await visit(new MemDir(), Infinity, true);
 	assert.deepEqual([(x.error as { code?: string }).code, x.complete], ["content-damaged", false]);
+});
+
+test("the first bytes come alone, and a later load gets only the others", async () => {
+	const dir = new MemDir(), one = await visit(dir, Infinity, false, 3 * PIECE - 5), two = await visit(dir);
+	assert.deepEqual([one.error, one.complete, one.asked], [null, false, [0, 1, 2]]);
+	assert.deepEqual([two.error, two.complete, two.asked.length], [null, true, 7]);
 });

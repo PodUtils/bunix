@@ -202,6 +202,22 @@ test("a quiet machine is saved and stands still until the user needs it, also wh
 	assert.deepEqual([saves(m).length, asked()], [3, 1], "but when the page gets hidden");
 });
 
+test("no save of the memory begins while a file of the machine is written", async () => {
+	const w = await world();
+	await w.s.start();
+	await settle();
+	const m = w.made[0]!, ask = m.ask.bind(m);
+	let written = () => {};
+	m.ask = ((what: string, o?: unknown) => (what === "save-to" ? new Promise<void>((r) => (written = r)) : ask(what as never))) as typeof m.ask;
+	const done = w.s.saveTo({} as never);
+	await calm(w, 60_000);
+	assert.deepEqual(saves(m), [], "a new worker, or the end of this one, would cut the file");
+	written();
+	assert.equal(await done, true);
+	await calm(w, 30_000);
+	assert.deepEqual(saves(m), ["park"], "and after it the machine is saved as always");
+});
+
 test("a machine with a job of the user goes on after each save", async () => {
 	const w = await world();
 	await w.s.start();

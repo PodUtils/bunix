@@ -2,6 +2,7 @@
 // A recipe: what a person chose in setup. A machine can be made from it again
 // at any time, also from another release. It has no secret. It can come from a
 // link or a file, so this is the one place that checks it.
+// Setup files from outside the browser go through setup-file.ts first.
 
 import type { Release, System } from "../release.ts";
 import { closure } from "./catalog.ts";
@@ -17,7 +18,7 @@ export interface Settings {
 	keyboard: string;
 	/** For example Europe/Berlin. */
 	zone: string;
-	/** Null: the usual size. */
+	/** Null selects the usual size. */
 	memoryMiB: number | null;
 	diskGiB: number | null;
 }
@@ -28,6 +29,9 @@ export interface Recipe {
 	/** Ids of features. "desktop" is one of them. */
 	features: string[];
 	settings: Settings;
+	/** Additional work that the user reviewed in a setup file. */
+	packages?: string[];
+	commands?: string[];
 }
 
 const plainLetters = (s: string): string => s.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replaceAll("ß", "ss").replaceAll("ø", "o").replaceAll("ł", "l").replaceAll("æ", "ae").replaceAll("đ", "d");
@@ -37,8 +41,14 @@ export const hostName = (title: string): string => {
 	const h = plainLetters(title).replace(/[^a-z0-9]+/g, "-").replace(/^-+/, "").slice(0, 40).replace(/-+$/, "");
 	return /[a-z]/.test(h) ? h : "bunix";
 };
-/** No control character, no ":" and no ",": they end a field of the account file. */
-export const goodName = (s: string): boolean => s.length <= 64 && !/[\p{Cc}:,]/u.test(s);
+/** Characters that nobody sees, in a name or a command that a person reads before saying yes. */
+export const hidden = /[\p{Cc}\p{Cs}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}]/u;
+/** No hidden character, no ":" and no ",": they end a field of the account file. */
+export const goodName = (s: string): boolean => {
+	if (s.length > 64 || /[:,]/.test(s)) return false;
+	// A visible emoji can contain a joiner or a presentation selector.
+	return !hidden.test(s) || !hidden.test(s.replace(/\p{RGI_Emoji}\uFE0F?/gv, ""));
+};
 const goodId = (s: unknown): s is string => typeof s === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(s);
 const goodLanguage = (s: string): boolean => /^[a-z]{2,3}(-[A-Z][a-z]{3})?(-([A-Z]{2}|\d{3}))?$/.test(s);
 const goodKeyboard = (s: string): boolean => /^[a-z]{2,8}(:[a-z0-9_-]{1,32})?$/.test(s);
@@ -63,12 +73,17 @@ const within = (n: number | null, low: number, high: number): number | null => (
 /** Settings that name no person and no place. */
 export const PLAIN: Settings = { name: "", title: "", language: "en-US", keyboard: "us", zone: "Etc/UTC", memoryMiB: null, diskGiB: null };
 
-/**
- * Check a recipe from outside: from a link, a saved file, or the notes of the
- * page. Null: it is not one. It can only name things: whoever uses it calls
- * fit(), so that a name that the release does not have goes away. `usual`
- * has the settings for those that are missing or wrong.
- */
+/** Setting order in a JSON object has no meaning. Order in the work lists does. */
+export function sameRecipe(a: Recipe, b: Recipe | undefined): boolean {
+	const same = (x: string[], y: string[]) => x.length === y.length && x.every((v, i) => v === y[i]);
+	return !!b && a.format === b.format && a.system === b.system
+		&& (Object.keys(PLAIN) as (keyof Settings)[]).every((key) => a.settings[key] === b.settings?.[key])
+		&& Array.isArray(b.features) && same(a.features, b.features)
+		&& same(a.packages ?? [], b.packages ?? []) && same(a.commands ?? [], b.commands ?? []);
+}
+
+/** Recover ordinary wizard choices from a local draft. Extra packages and
+ * shell lines enter the wizard only through the setup-file review. */
 export function parseRecipe(from: unknown, usual: Settings = PLAIN): Recipe | null {
 	const x = from as Partial<Recipe> | null;
 	if (typeof x !== "object" || !x || x.format !== 1 || !goodId(x.system) || !Array.isArray(x.features) || x.features.length > 64 || !x.features.every(goodId)) return null;

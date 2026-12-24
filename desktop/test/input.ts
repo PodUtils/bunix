@@ -296,6 +296,7 @@ print(x.XGetSelectionOwner(x.XOpenDisplay(None), 1))'`)).trim();
 	// The last one: touch and pen do not come back by themselves after their service has ended.
 	// The agent ends and starts again, or the service with the devices ends: each line of the pen comes to the program, as one of the mouse while there is no pen.
 	await check("pen-without-the-agent", async () => {
+		await d.sh("pkill l3afpad; true"); // The window must be at the top left.
 		await program("in.py");
 		await d.sh(`rm -f /tmp/in; ${SCRIPT} run -- python3 /tmp/in.py`);
 		const cdp = await (d.page as unknown as { context(): { newCDPSession(p: unknown): Promise<{ send(m: string, a: object): Promise<void> }> } }).context().newCDPSession(d.page);

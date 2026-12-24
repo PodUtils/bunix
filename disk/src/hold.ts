@@ -22,6 +22,11 @@ export class Hold {
 		return this.#queue !== null;
 	}
 
+	/** A change waits, so the guest has a request in flight and cannot stand still. */
+	get waits(): boolean {
+		return !!this.#queue?.length;
+	}
+
 	/** From now on changes wait, until end(), or until they have more than `bytes`. */
 	begin(bytes = LITTLE): void {
 		this.#queue ??= [];

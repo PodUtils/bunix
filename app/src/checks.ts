@@ -114,7 +114,8 @@ export const MUCH = 4e9;
  * knows. Chromium answers estimate() with the same number on each PC (10 GB,
  * seen with 161), so that no site can know a PC by its drive. But a file cannot get a size for which
  * there is no room: that is the truth, it takes some milliseconds, and nothing
- * is written.
+ * is written. It must be one file: several small ones are all empty, so each
+ * of them fits a full drive, and only the quota of the site adds them up.
  */
 export async function freeSpace(most = MUCH): Promise<number | null> {
 	const e = await navigator.storage?.estimate?.().catch(() => null), said = e?.quota === undefined ? null : Math.max(0, e.quota - (e.usage ?? 0));

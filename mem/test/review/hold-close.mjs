@@ -4,22 +4,38 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setImmediate as turn } from "node:timers/promises";
 import { CodedError } from "../../src/codes.ts";
-import { OLDER, SAVED } from "../../src/protocol.ts";
+import { FAILED, OLDER, SAVED } from "../../src/protocol.ts";
 import { bootWorker, savedDisk } from "./hold-worker.mjs";
 
 const block = new Uint8Array(4096).fill(37);
 
-/** A kernel that saves its memory as the SDK does. It cannot while a request of the disk is in flight. */
+/**
+ * A kernel that saves its memory as the SDK does. It cannot while a request of the disk is in flight: a program that waits for the disk does not
+ * park, and the kernel says that after `PARK_MS`. To drop its caches, it writes to the disk first, as sync(2) does, and waits for that without an end.
+ */
+const PARK_MS = 100;
 function saving(main) {
-	const memory = new Uint8Array(1048576), state = { memory, busy: 0, released: 0, ran: [] };
-	const write = main.write.bind(main);
+	const memory = new Uint8Array(1048576), state = { memory, busy: 0, released: 0, ran: [], dirty: false, saves: 0, refused: 0 };
+	const write = main.write.bind(main), open = new Set();
 	main.write = (off, views) => {
 		state.busy++;
-		return Promise.resolve(write(off, views)).finally(() => state.busy--);
+		const p = Promise.resolve(write(off, views)).finally(() => (state.busy--, open.delete(p)));
+		open.add(p);
+		return p;
 	};
 	return { state, kernel: {
-		async snapshot({ commit, hold }) {
-			if (state.busy) throw new CodedError("device-busy", "a request of the disk is in flight");
+		async snapshot({ commit, hold, dropCaches }) {
+			if (dropCaches) {
+				if (state.dirty) await main.write(4096, [block]);
+				state.dirty = false;
+				await Promise.all(open);
+			}
+			if (state.busy) {
+				await new Promise((r) => setTimeout(r, PARK_MS));
+				state.refused++;
+				throw new CodedError("device-busy", "a request of the disk is in flight");
+			}
+			state.saves++;
 			const sealed = main.snapshotSeal();
 			await sealed.done;
 			await commit({ memory, freeMap: undefined, disks: [sealed.state], input: new Uint8Array(0) }, new AbortController().signal);
@@ -69,6 +85,66 @@ test("a guest whose write waits cannot stand still: the save of before stays, an
 	w.vm.close();
 	assert.equal((await memoryOf(w)).first, 93);
 });
+
+test("a guest with changes that no disk has yet gets a real save too", { timeout: 10_000 }, async (t) => {
+	const main = await savedDisk("main"), { state, kernel } = saving(main), w = await bootWorker(t, main, { kernel });
+	state.memory[0] = 93;
+	state.dirty = true;
+	assert.equal(await w.closeAnswer(), SAVED);
+	assert.equal(main.snapshotState().gen, w.states[0].gen, "nothing has reached the disk");
+	w.vm.close();
+	assert.deepEqual(await memoryOf(w), { first: 93, gen: w.states[0].gen });
+});
+
+test("the user stays while the save of the close still runs: Linux goes on at once", { timeout: 10_000 }, async (t) => {
+	const main = await savedDisk("main"), { state, kernel } = saving(main), snapshot = kernel.snapshot, began = Promise.withResolvers();
+	let waits;
+	kernel.snapshot = (o) => {
+		// A program writes in the moment in which the save begins.
+		waits ??= Promise.resolve(main.write(0, [block]));
+		began.resolve();
+		return snapshot(o);
+	};
+	const w = await bootWorker(t, main, { kernel });
+	void w.closeAnswer();
+	await began.promise;
+	const answer = w.ask("exec", { file: "/bin/true" });
+	w.send({ t: "go-on" });
+	await waits;
+	assert.equal(state.refused, 0, "the program goes on now, and not when the kernel gives up");
+	assert.equal((await answer).error, undefined);
+	assert.deepEqual(state.ran, ["/bin/true"]);
+	assert.equal(w.vm.frozen, false);
+	assert.equal(await w.closeAnswer(), SAVED);
+});
+
+for (const [types, name] of [[true, "input that comes after the page went on is in the save of the next close"], [false, "without input the next close takes the same save"]])
+	test(name, { timeout: 10_000 }, async (t) => {
+		const main = await savedDisk("main"), { state, kernel } = saving(main), snapshot = kernel.snapshot, began = Promise.withResolvers(), go = Promise.withResolvers();
+		let typed = 0;
+		// The guest takes its input when it runs, and it does not run while it is saved.
+		kernel.write = () => (typed = 94);
+		kernel.snapshot = (o) => {
+			state.memory[0] = typed;
+			return snapshot({ ...o, commit: async (...a) => {
+				began.resolve();
+				await go.promise;
+				return o.commit(...a);
+			} });
+		};
+		const w = await bootWorker(t, main, { kernel });
+		const first = w.closeAnswer();
+		await began.promise;
+		w.send({ t: "go-on" });
+		if (types) w.send({ t: "write", data: new Uint8Array(1) });
+		const next = w.closeAnswer();
+		go.resolve();
+		assert.equal(await first, FAILED, "the page did not end");
+		assert.equal(await next, SAVED);
+		assert.equal(state.saves, types ? 2 : 1);
+		w.vm.close();
+		assert.equal((await memoryOf(w)).first, types ? 94 : 0);
+	});
 
 test("an order that comes while the page ends waits until the page goes on", { timeout: 10_000 }, async (t) => {
 	const main = await savedDisk("main"), { state, kernel } = saving(main), w = await bootWorker(t, main, { kernel });

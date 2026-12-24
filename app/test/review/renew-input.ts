@@ -35,6 +35,7 @@ const options: import("../../serve.ts").Options = { first: (_req, res, file) => 
 
 await main({
 	pressure: { options, async run(x) {
+		// A renewed worker holds nothing. So this looks at the changes of a guest under load, and none may stay behind.
 		const t = await x.first(init + "\nbunixTest.extra = {reviewRequests:true};");
 		await t.waitRunning();
 		await t.waitText(PROMPT);
@@ -135,7 +136,8 @@ PY`);
 				x.eq(result.how, "resumed", mode);
 				x.eq(result.sent, mode === "none" ? 0 : mode.endsWith("-again") ? 2 : 1, "test input count");
 				if (mode.endsWith("-key")) await t.waitText(new RegExp(`\\nreceived-${100 + i}\\n`));
-				if (result.held !== (mode === "none")) mismatches.push(mode);
+				// A renewed worker lets the guest write at once, unless the page is closing (mem/test/review/hold-close.mjs).
+				if (result.held) mismatches.push(mode);
 			}
 			x.eq(mismatches, [], "each user action must release the replacement worker's hold");
 		},

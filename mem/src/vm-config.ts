@@ -69,7 +69,7 @@ export interface HostDisk extends BlockDevice {
 	/** File lengths, including reserved space. */
 	driveFileBytes?(): number;
 	/** Changes can wait, so that the save that the guest came from stays good (disk/src/hold.ts). */
-	readonly hold?: { readonly on: boolean; begin(): void; end(): void; locked: boolean };
+	readonly hold?: { readonly on: boolean; readonly waits: boolean; begin(): void; end(): void; locked: boolean };
 	close?(): void;
 }
 

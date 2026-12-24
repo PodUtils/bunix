@@ -7,8 +7,10 @@
  * for a user without any program with OpenGL.
  *
  * X finds this file by LIBGL_DRIVERS_PATH (web-desktop-x.service). The programs
- * do not see that variable. The list is the one of llvmpipe in Mesa 25.0; a
- * program takes what its own Mesa has too. test: input.ts, opengl.
+ * do not see that variable. The list is the one of llvmpipe in Mesa 25.0 on the
+ * arm64 image, where X makes the same visuals of it as with Mesa's driver
+ * (Mesa has fewer for some other screens). A program takes what its own Mesa
+ * has too, so a longer or a shorter list does no harm. test: input.ts, opengl.
  *
  * The interface is dri_interface.h of Mesa: the extensions DRI_Core 1 and
  * DRI_SWRast 5, as glx/glxdriswrast.c of the X server uses them. */

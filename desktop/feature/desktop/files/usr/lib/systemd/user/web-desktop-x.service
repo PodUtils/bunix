@@ -8,6 +8,7 @@ After=graphical-session-pre.target
 
 [Service]
 # GLX without the renderer of Mesa: desktop/glx/driver.c. Programs do not see this variable.
+# X finds no other driver then, for example one for a GPU of the page (virtio_gpu_dri.so).
 Environment=LIBGL_DRIVERS_PATH=/usr/lib/podos/glx
 ExecStart=/usr/lib/xorg/Xorg :0 -configdir web-desktop.conf.d -nolisten tcp -noreset -keeptty -novtswitch -background none
 ExecStartPost=/usr/lib/podos/web-desktop-agent ready :0

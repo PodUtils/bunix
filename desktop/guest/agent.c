@@ -169,6 +169,12 @@ static int serve(void)
 	}
 }
 
+static void enough(int sig)
+{
+	(void)sig;
+	_exit(0);
+}
+
 static int ready(const char *display)
 {
 	struct sockaddr_un a = { .sun_family = AF_UNIX };
@@ -181,6 +187,9 @@ static int ready(const char *display)
 		setenv("DISPLAY", display, 1);
 		/* The first answer: the server has its screen now. */
 		if (x11_open(&X)) return 1;
+		/* X answers, and that was the question. The rest only saves time. */
+		signal(SIGALRM, enough);
+		alarm(5);
 		visuals_tell(&X);
 		return 0;
 	}

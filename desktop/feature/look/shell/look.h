@@ -131,6 +131,9 @@ void menu_close(void);
 int menu_is_open(void);
 Rect bar_start(void);
 void desk_open(void);
+/* The folders of the PC in Linux: their place, and if the user shares one. */
+const char *pc_place(void);
+int pc_shared(void);
 void desk_wall(Canvas *c, Rect r, int x, int y);
 void desk_size(void);
 void desk_lower(void);

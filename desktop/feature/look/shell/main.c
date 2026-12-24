@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/inotify.h>
 #include <sys/prctl.h>
 #include <unistd.h>
 
@@ -31,10 +32,10 @@ static void tell_place(void) {
 	long at[5] = { r.x, r.y, r.w, r.h, getpid() };
 	XChangeProperty(dpy, root, XInternAtom(dpy, "_BUNIX_START", False), XA_CARDINAL, 32, PropModeReplace, (unsigned char *)at, 5);
 }
-static int where(void) {
+static int where(int note) {
 	unsigned long n = 0;
-	long *at = x_open() ? NULL : x_prop(root, XInternAtom(dpy, "_BUNIX_START", False), XA_CARDINAL, &n);
-	if (!at || n != 5) return fputs("web-desktop-shell: no taskbar on this screen\n", stderr), 1;
+	long *at = x_open() ? NULL : x_prop(root, XInternAtom(dpy, note ? "_BUNIX_NOTE" : "_BUNIX_START", False), XA_CARDINAL, &n);
+	if (!at || n < 4) return fprintf(stderr, "web-desktop-shell: no %s on this screen\n", note ? "note" : "taskbar"), 1;
 	return printf("%ld %ld %ld %ld\n", at[0], at[1], at[2], at[3]) < 0;
 }
 static void new_size(const XConfigureEvent *e) {
@@ -48,9 +49,9 @@ int main(int argc, char **argv) {
 	/* After a new start in its place the kernel would call it "exe". */
 	prctl(PR_SET_NAME, "web-desktop-shell");
 	const char *dir = argc > 2 ? argv[2] : "/usr/share/bunix/look";
-	if (argc == 2 && !strcmp(argv[1], "where")) return where();
+	if (argc > 1 && !strcmp(argv[1], "where")) return where(argc > 2 && !strcmp(argv[2], "note"));
 	int settings = argc > 1 && !strcmp(argv[1], "settings");
-	if (argc < 2 || (strcmp(argv[1], "run") && !settings)) return fputs("usage: web-desktop-shell run [DIRECTORY] | settings [SUBJECT] | where\n", stderr), 64;
+	if (argc < 2 || (strcmp(argv[1], "run") && !settings)) return fputs("usage: web-desktop-shell run [DIRECTORY] | settings [SUBJECT] | where [note]\n", stderr), 64;
 	if (settings) dir = getenv("BUNIX_LOOK") ? getenv("BUNIX_LOOK") : "/usr/share/bunix/look";
 	/* Signals come only while we wait, so none is lost between the look at it and the wait. */
 	sigset_t held, open;
@@ -69,6 +70,9 @@ int main(int argc, char **argv) {
 	desk_open(), bar_open(), keys_open();
 	tell_place();
 	note_open();
+	/* A folder of the PC comes or goes: its icon does too. */
+	int pc = inotify_init1(IN_CLOEXEC | IN_NONBLOCK);
+	if (pc >= 0) inotify_add_watch(pc, pc_place(), IN_CREATE | IN_DELETE | IN_MOVE | IN_ONLYDIR);
 	for (;;) {
 		/* New settings or another size of text: the program starts again in its place. */
 		if (asked == SIGHUP) execv("/proc/self/exe", argv);
@@ -89,11 +93,13 @@ int main(int argc, char **argv) {
 		if (asked) continue;
 		/* The dock grows with each program, and its start button moves. */
 		tell_place();
-		struct pollfd p = { ConnectionNumber(dpy), POLLIN, 0 };
+		struct pollfd p[2] = { { ConnectionNumber(dpy), POLLIN, 0 }, { pc, POLLIN, 0 } };
 		struct timespec t = { bar_minute(), 0 };
 		keys_look();
 		if (keys_moving()) t = (struct timespec){ 0, 100000000 };
 		XFlush(dpy);
-		if (ppoll(&p, 1, &t, &open) > 0 && p.revents & (POLLHUP | POLLERR)) return 0;
+		if (ppoll(p, 2, &t, &open) <= 0) continue;
+		if (p[0].revents & (POLLHUP | POLLERR)) return 0;
+		if (p[1].revents) asked = SIGHUP;
 	}
 }

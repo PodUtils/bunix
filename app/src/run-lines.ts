@@ -21,7 +21,7 @@ export interface RunEnd {
 /** A program that writes without a line end must not fill the memory. */
 const LONG = 8192;
 
-async function lines(s: ReadableStream<Uint8Array>, each: (line: string) => void): Promise<void> {
+export async function lines(s: ReadableStream<Uint8Array>, each: (line: string) => void): Promise<void> {
 	const r = s.pipeThrough(new TextDecoderStream() as unknown as ReadableWritablePair<string, Uint8Array>).getReader();
 	let have = "";
 	for (;;) {

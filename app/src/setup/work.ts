@@ -243,8 +243,8 @@ export class SetupWork implements Work {
 		return (await this.#lined(this.#ops().run("install", f.packages, on))).packages ?? [];
 	}
 
-	async installPackage(name: string): Promise<void> {
-		await this.#lined(this.#ops().run("install", [name]));
+	async installPackage(...names: string[]): Promise<void> {
+		await this.#lined(this.#ops().run("install", names));
 	}
 
 	command(line: string): Promise<void> {

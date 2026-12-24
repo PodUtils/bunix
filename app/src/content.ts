@@ -228,8 +228,8 @@ export class Content {
 
 	/** A release by its name: the kept copy, or from the site. */
 	async release(d: Digest): Promise<Release> {
-		const have = await this.kept(d, "release.json");
-		if (have) return parseRelease(await have.text());
+		const have = await this.kept(d, "release.json").then((r) => r?.arrayBuffer()).catch(() => undefined);
+		if (have && await digestOf(have) === d) return parseRelease(new TextDecoder().decode(have));
 		const b = await this.#from(async (place, init) => {
 			const b = await bodyOf(await this.#get(place, d, "release.json", init));
 			if (await digestOf(b) !== d) throw new CodedError("content-damaged", `release ${d}`);
@@ -275,12 +275,13 @@ export class Content {
 
 	/** The bytes of one small file of a part whose hash is right. The part is kept, if there is space. */
 	async bytes(p: Named, file: string): Promise<ArrayBuffer> {
-		const have = await this.kept(p.digest, file);
-		if (have) return have.arrayBuffer();
-		const files = await this.#load(p), b = files.find(([f]) => f === file)?.[1];
-		if (!b) throw new CodedError("content-missing", `${p.role} ${p.digest} has no ${file}`);
+		const at = p.files.indexOf(file);
+		if (at < 0) throw new CodedError("content-missing", `${p.role} ${p.digest} has no ${file}`);
+		const kept = await this.#cachedPart(p).catch(() => null);
+		if (kept) return kept[at]![1];
+		const files = await this.#load(p);
 		await this.#store(p, files).catch(() => {});
-		return b;
+		return files[at]![1];
 	}
 
 	/** Whether a place has the first file of a part now. */
@@ -292,10 +293,7 @@ export class Content {
 	async has(p: Named): Promise<boolean> {
 		if (p.role === "kernel" || p.role === "runtime") {
 			// A running machine can still use a module whose offline copy has since lost bytes.
-			return this.#readPart(p, async (file) => {
-				const r = await this.kept(p.digest, file);
-				return r ? { r, stop: new AbortController() } : undefined;
-			}).then(() => true, () => false);
+			return this.#cachedPart(p).then(() => true, () => false);
 		}
 		for (const f of p.files) if (!(await this.kept(p.digest, f))) return false;
 		return true;
@@ -304,6 +302,13 @@ export class Content {
 	/** Keep a part. The hash is compared first: a file with wrong bytes is not kept, and the caller hears of it. */
 	async keep(p: Named): Promise<void> {
 		if (!(await this.has(p))) await this.#store(p, await this.#load(p));
+	}
+
+	#cachedPart(p: Named): Promise<[string, ArrayBuffer][]> {
+		return this.#readPart(p, async (file) => {
+			const r = await this.kept(p.digest, file);
+			return r ? { r, stop: new AbortController() } : undefined;
+		});
 	}
 
 	/** All files of a part, from one place. */

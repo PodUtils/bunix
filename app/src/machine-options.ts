@@ -47,7 +47,7 @@ function machineOptions({ o, record: r, release, memoryMiB, fresh, net, module, 
 		policy: false,
 		// Not only no golden machine, but also no save: it can be one of a Linux that was just turning off.
 		// What runs without a layer is never saved for a later visit.
-		...(o.cold || without.length ? { fresh: true } : {}), ...o.machine,
+		...(o.cold || without.length ? { fresh: true } : {}), partial: without.length > 0, ...o.machine,
 	};
 }
 

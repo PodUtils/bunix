@@ -272,6 +272,12 @@ await main({
 		x.eq(await o.p.evaluate("bunix.session.without"), [name], "what the start leaves out");
 		const bar = () => o.p.evaluate("document.getElementById('without').checkVisibility() && document.getElementById('without-now').textContent");
 		x.match(String(await bar()), /^Started without .*Only your home folder is saved\.$/);
+		// The disks that Linux has are whole, but the system is not: the page offers no copy of all of it, and promises no start without internet.
+		await until(() => o.p.evaluate("((i) => i && i.chunks === i.total)(bunix.session.machine.stats?.image)"), "the image and the other layers");
+		await o.p.evaluate("void bunix.menu.do('save')");
+		await until(() => o.p.evaluate("document.getElementById('d-save').open"), "the question what to save");
+		x.eq(await o.p.evaluate("[...['save-whole', 'save-small'].flatMap((id) => { const i = document.getElementById(id); return [i.disabled, i.checked]; }), document.getElementById('save-ok').disabled, document.body.dataset.offline]"), [true, false, false, true, false, "not-yet"], "the choices of a copy, and the promise");
+		await o.p.keyboard.press("Escape");
 		x.match(await o.must(`${state}; ls /usr/lib/kw-layer/id-* | wc -l; [ -e /usr/lib/kw-layer/padding ] && echo half || echo none`), new RegExp(`^mine\\n\\d+\\n${p.layers!.length - 1}\\nnone$`), "the home, and else a new Linux without the program");
 		await o.type("pwd; cat f; echo later >g; echo w$((40+2))");
 		x.match(await o.waitText(/\nw42\s/), /\/home\/user\nmine\n/, "the console is in the home of the user");

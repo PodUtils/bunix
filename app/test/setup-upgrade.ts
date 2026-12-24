@@ -4,7 +4,7 @@
 // has one system, so it is an upgrade to the same one. setup.ts runs it.
 
 import type { Bench, Case } from "./case.ts";
-import { leave, open, page, picture, press, reach, ready, text, until } from "./setup-steps.ts";
+import { leave, open, picture, press, reach, ready, text, until } from "./setup-steps.ts";
 import type { Tab } from "./site.ts";
 
 const FILES = "cat ~user/notes; stat -c '%U %a' ~user/secret; readlink ~user/link; ls -A ~user/deep/er; [ -e ~user/.bashrc ] && echo still || echo removed; md5sum <~user/big; ls /usr/games/sl; ls /etc/mine 2>/dev/null || echo 'no /etc'";
@@ -23,7 +23,7 @@ async function upgrade(x: Bench): Promise<void> {
 	await t.p.evaluate("bunix.upgrade.same = true");
 	await t.p.click("#m-more");
 	await t.p.click("[data-do=upgrade]");
-	x.match(await text(t), /Upgrade to Debian 13/);
+	x.match(await text(t), /Upgrade to the newest Debian/);
 	await picture(t, "upgrade");
 	await Promise.all([t.p.waitForEvent("load"), t.p.click("#setup button.main")]);
 	await t.waitFor("!!globalThis.bunix");
@@ -31,8 +31,10 @@ async function upgrade(x: Bench): Promise<void> {
 	x.b.kill("browser");
 	await x.b.gone();
 	await x.browser();
-	t = await open(x, "kill");
-	if (await page(t) === "") await t.p.click("#home button.main");
+	// Two of them now: the start page has the one with the cut setup first.
+	t = await x.tab();
+	await t.waitFor("document.body.dataset.view === 'home'");
+	await t.p.click("#home button.main");
 	await until(t, "the setup goes on", "document.body.dataset.sceneStep || document.getElementById('setup').dataset.page === 'ready'", 60_000);
 	await picture(t, "upgrade-files");
 	await ready(x, t);

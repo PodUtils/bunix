@@ -185,12 +185,14 @@ const EN = {
 	/** The same state in an upgrade. */
 	statesOfUpgrade: { packages: "Install the programs that you added yourself" } as Partial<Record<State, string>>,
 	upgrade: {
-		offer: (what: string) => `A newer Linux is here: ${what}. You can have it, and your files come along.`,
+		offer: (what: string, version: string) => `A newer ${what} is here (${version}). You can have it, and your files come along.`,
 		look: "Tell me more",
 		no: "No, thanks",
-		title: (what: string) => `Upgrade to ${what}`,
+		title: (what: string) => `Upgrade to the newest ${what}`,
 		lead: "Setup makes a new Linux beside this one and copies your files into it.",
 		now: "You have now",
+		next: "You get",
+		build: ", a newer build",
 		comes: "Comes along",
 		files: "Everything in your home folder, and your settings.",
 		programs: (what: string) => `Your programs: ${what}.`,

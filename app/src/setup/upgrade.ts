@@ -6,7 +6,7 @@
 import { faultOf } from "../../../mem/src/codes.ts";
 import type { App } from "../main.ts";
 import type { MachineRecord } from "../machines.ts";
-import { part, type Release } from "../release.ts";
+import type { Release } from "../release.ts";
 import { getNote, setNote } from "../store.ts";
 import { dropNotice, el, notice, show } from "../ui.ts";
 import { size } from "../words.ts";
@@ -59,7 +59,7 @@ export class Upgrade {
 			dropNotice(NOTE);
 			void session.set({ noUpgrade: image }).catch((e) => app.note(`upgrade: ${faultOf(e).detail}`));
 		};
-		notice(NOTE, t.offer(`${systemWords(record.system, title).title} ${version}`), [{ text: t.look, run: () => (never(), this.open()) }, { text: t.no, run: never }], "");
+		notice(NOTE, t.offer(systemWords(record.system, title).title, version), [{ text: t.look, run: () => (never(), this.open()) }, { text: t.no, run: never }], "");
 	}
 
 	open(): void {
@@ -72,10 +72,10 @@ export class Upgrade {
 			app.screen?.focus();
 		};
 		const row = (name: string, words: string) => h("div", {}, h("dt", {}, name), h("dd", {}, words));
-		drawFrame(root, ["features", "progress"], "features", {
-			title: t.title(`${systemWords(record.system, next.title).title} ${next.version}`), lead: t.lead,
+		drawFrame(root, ["summary", "progress"], "summary", {
+			title: t.title(systemWords(record.system, next.title).title), lead: t.lead,
 			body: [
-				h("dl", { className: "summary" }, row(t.now, part(session.release, session.system.image).title ?? session.system.title), row(t.comes, `${t.files}${has.length ? ` ${t.programs(list(has))}` : ""} ${t.byHand}`), row(t.not, t.system), gone.length > 0 && row(t.gone, list(gone.map((id) => featureWords(id).title))), row(t.old, t.stays)),
+				h("dl", { className: "summary" }, row(t.now, `${session.system.title} ${session.system.version}`), row(t.next, `${next.title} ${next.version}${next.version === session.system.version ? t.build : ""}`), row(t.comes, `${t.files}${has.length ? ` ${t.programs(list(has))}` : ""} ${t.byHand}`), row(t.not, t.system), gone.length > 0 && row(t.gone, list(gone.map((id) => featureWords(id).title))), row(t.old, t.stays)),
 				h("dl", { className: "summary numbers" }, row(text.summary.load, text.summary.about(size(c.parts + c.packages))), row(text.summary.space, text.summary.about(size(c.needs + files)))),
 			],
 			main: { text: t.main, run: () => void this.#go(record) }, side: [plain(text.programs.back, back, "setup-back")],

@@ -4,15 +4,16 @@
 //
 //   node scripts/own-record.mjs gate.json SITE_DIR EDGE_DIR COMMIT
 //
+// look/SEEN beside gate.json says who looked at the pictures of the gate.
 // COMMIT is the one that built the site. The record can be for a later commit,
 // if no file of the site differs between the two and both are in origin/main.
 // Exit codes: 0 good, 1 not, 64 usage.
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 
 /** What must have passed on our own machine, and in Edge. */
-const STEPS = ["parts", "setup", "typing", "later", "silent", "copies", "speed", "score"], EDGE = { "the scoreboard": "scripts/score-site.mjs app/dist", "the keys from the first moment": "app/test/typing.ts", "setup": "app/test/setup.ts" };
+const STEPS = ["parts", "setup", "typing", "look", "later", "silent", "copies", "speed", "score"], EDGE = { "the scoreboard": "scripts/score-site.mjs app/dist", "the keys from the first moment": "app/test/typing.ts", "setup": "app/test/setup.ts" };
 /** The files that make the site. */
 const SITE = ["app", "design", ":(exclude)design/demo", ":(exclude)design/test", "desktop", "disk", "mem", "net", "sdk", "scripts/label-testing.mjs", "inputs.lock.json", "package-lock.json"];
 const [record, site, edge, built] = process.argv.slice(2);
@@ -33,6 +34,9 @@ for (const s of STEPS) {
 	const r = gate.steps.find((x) => x.step === s);
 	if (r?.code !== 0) bad.push(`our own machine: ${s}: ${r ? `exit ${r.code}` : "was not done"}`);
 }
+// A test does not see all that a person sees.
+const seen = join(dirname(record), "look/SEEN");
+if (!existsSync(seen) || !readFileSync(seen, "utf8").trim()) bad.push(`nobody looked at the pictures in ${dirname(seen)}. Look at the first page and the steps of setup, and write into SEEN who did it, and what is on them`);
 const runs = readdirSync(edge, { recursive: true }).map((f) => join(edge, String(f))).filter((f) => basename(f) === "result.json").map((f) => JSON.parse(readFileSync(f, "utf8")));
 if (!runs.length) bad.push("Edge: there is no result");
 for (const r of runs) {

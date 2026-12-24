@@ -92,14 +92,15 @@ async function works(x: Bench, t: Tab, id: string): Promise<void> {
 	x.match(await t.waitText(/\nw42\s/), /\n1000\n/, "the account at the console");
 	await leave(x, t);
 	await x.browser();
-	const next = await open(x), seen = await next.waitRunning();
-	x.note(`the next visit: ${seen.how}${seen.why ? ` (${seen.why.code} ${seen.why.detail})` : ""}`);
+	const next = await open(x), t0 = Date.now();
+	await next.waitRunning();
+	x.note(`the next visit: ${Date.now() - t0} ms from the address to Linux`);
 	x.eq(await next.must("cat /home/user/file"), "mine", "the file at the next visit");
 	// And from the disk, after a power off.
 	await next.p.evaluate("bunix.session.powerOff()");
 	for (const end = Date.now() + 60_000; !await next.p.evaluate("['off', 'gone'].includes(bunix.session?.state)"); await sleep(200)) if (Date.now() > end) throw new Error("Linux did not turn off in 60 s");
 	await next.p.reload();
-	const cold = await next.waitRunning(120_000);
+	const cold = await next.waitRunning(120_000, "it was turned off before");
 	x.eq([cold.how, await next.must("cat /home/user/file")], ["booted", "mine"], "a start from the disk");
 }
 

@@ -69,8 +69,9 @@ async function systems(x: Bench): Promise<void> {
 		await x.browser();
 		t = await x.tab();
 		await t.p.goto(`${x.s.url}?m=${machine}`);
-		const t0 = Date.now(), seen = await t.waitRunning();
-		x.note(`${title}: the next visit ${seen.how}, ${Date.now() - t0} ms`);
+		const t0 = Date.now();
+		await t.waitRunning();
+		x.note(`${title}: the next visit ${Date.now() - t0} ms`);
 		x.eq(await t.must("cat /home/user/mine"), id, "the file of the user");
 		await leave(x, t);
 		await x.browser();
@@ -101,7 +102,8 @@ async function visits(x: Bench): Promise<void> {
 		await x.browser();
 		const t0 = Date.now();
 		t = await open(x);
-		const r = await t.waitRunning();
+		// This case counts them all and is red at its end.
+		const r = await t.waitRunning(120_000, "all visits are counted first");
 		ms.push(Date.now() - t0);
 		if (r.how !== "resumed") bad.push(`visit ${i + 1}: ${r.why?.code} ${r.why?.detail}; before the end: ${was}`);
 	}

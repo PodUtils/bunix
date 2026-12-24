@@ -199,3 +199,9 @@ kills the browser before the next RAM publication. The disk must contain
 the second value. If Linux resumes, tmpfs must contain it too. A cold
 boot must report the disk generation change. Repeat with `published`
 in place of `sealed`. Both second values must then resume.
+
+Before an adapter retires disk points, the RAM writer settles the file
+names and both files under the save lock. It reads both slots of each
+file and checks the metadata of each nonempty slot. Every point in those
+slots stays. A damaged or unknown slot, a failed flush or an uncertain
+name leaves the points in place. A disk must also keep active views.

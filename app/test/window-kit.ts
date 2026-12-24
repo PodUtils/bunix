@@ -96,16 +96,23 @@ export async function saves(t: Tab, w: Win, x: Bench, file: string, want: string
 	x.eq(got, want, file);
 }
 
-/** How many entries the Start menu of Windows has under this name. `start`: start the first one, as a click there does. */
-export async function startMenu(name: string, start = false): Promise<string | null> {
-	if (process.platform !== "win32") return null;
-	const script = `$a = @(Get-StartApps | Where-Object { $_.Name -like '${name}*' }); "$($a.Count) entries"${start ? "; Start-Process \"shell:AppsFolder\\$($a[0].AppID)\"" : ""}`;
-	for (let i = 0; ; i++) {
-		const said = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8" }).trim();
-		// Windows reads new shortcuts a little later.
-		if (!said.startsWith("0 entries") || i > 10) return said;
+/** Use the installed entry from the Windows Start menu. */
+export async function startMenu(name: string, start = false): Promise<void> {
+	if (process.platform !== "win32") return;
+	const script = `$ErrorActionPreference = 'Stop'
+$a = @(Get-StartApps | Where-Object { $_.Name -eq $env:BUNIX_TEST_APP_NAME })
+if ($a.Count -eq 0) { 'pending'; exit 0 }
+if ($a.Count -ne 1) { throw 'More than one Start menu entry has this name.' }
+${start ? 'Start-Process ("shell:AppsFolder\\" + $a[0].AppID)' : ''}
+'found'`;
+	for (let i = 0; i < 11; i++) {
+		const said = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
+			encoding: "utf8", timeout: 15_000, env: { ...process.env, BUNIX_TEST_APP_NAME: name },
+		}).trim();
+		if (said === "found") return;
 		await sleep(2000);
 	}
+	throw new Error("Windows did not list the installed program in the Start menu.");
 }
 
 export const noWindow = (w: Win) => until("the window closes itself", async () => w.isClosed(), 15_000);

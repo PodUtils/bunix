@@ -353,8 +353,7 @@ const cases: Parameters<typeof main>[0] = {
 		const icon = await page.evaluate(`fetch("${url}manifest.webmanifest").then((r) => r.json()).then((m) => [m.name, m.id, m.icons.length].join(" "))`);
 		x.eq(icon, `L3afpad (bunix) /w/${id}/l3afpad/ 2`, "the manifest");
 		await cdp.send("PWA.install", { manifestId: url, installUrlOrBundleUrl: `${url}#install` });
-		const start = await startMenu("L3afpad (bunix)");
-		if (start) x.note(`the Start menu of Windows: ${start}`);
+		await startMenu("L3afpad (bunix)");
 		await page.close();
 		await until("a save", () => t.p.evaluate("bunix.session.keep('keep').then(() => true)"), 60_000);
 		// The way of the Start menu: it starts the program, and no page of the site has the machine.
@@ -363,22 +362,23 @@ const cases: Parameters<typeof main>[0] = {
 		await t.p.close();
 		const lock = `navigator.locks.query().then((q) => q.held.some((l) => l.name === "bunix-machine-${id}"))`;
 		await until("nobody has the machine", async () => !(await other.evaluate(lock)), 20_000);
-		const launched = process.platform === "win32" ? startMenu("L3afpad (bunix)", true) : by.send("PWA.launch", { manifestId: url }).then(() => "", (e: Error) => e.message);
-		await until("the window from the shortcut has the machine", () => other.evaluate(lock) as Promise<boolean>, 60_000).catch(async (e: Error) => { throw new Error(`${e.message}. The start said: ${await Promise.race([launched, sleep(1000)])}`); });
-		await sleep(15_000);
+		await other.goto("about:blank");
+		const viewers = () => x.b.ctx.pages() as unknown as Win[];
+		x.eq(viewers().filter((p) => p.url().startsWith(x.s.url)).length, 0, "all bunix pages closed before launch");
+		if (process.platform === "win32") await startMenu("L3afpad (bunix)", true);
+		else await by.send("PWA.launch", { manifestId: url });
+		const w = await until("the installed program window", async () => viewers().find((p) => p.url().split("#")[0] === url), 90_000);
+		await ready(w, 120_000, false);
+		x.eq(await w.evaluate("matchMedia('(display-mode: standalone)').matches"), true, "standalone app window");
+		x.eq(await w.evaluate(lock), true, "the installed window has the machine");
+		await shot(w, "install-started");
 		await windowsShot("install-windows");
-		// The usual page takes the machine from there, and shows what the shortcut started.
 		await other.goto(x.s.url);
 		const now = new Tab(other, x.s);
 		await now.waitRunning();
-		await until("the program of the shortcut", async () => (await windows(now)).length === 1, 60_000);
-		x.note(`the shortcut started: ${(await windows(now))[0]!.split('"')[1]}`);
-		const w = x.b.ctx.pages().find((p) => (p as unknown as Win).url().includes("/w/")) as unknown as Win | undefined;
-		if (w) {
-			await ready(w, 60_000, false);
-			x.note(`its window: ${await w.evaluate("matchMedia('(display-mode: standalone)').matches ? 'of an app' : 'of the browser'")}`);
-			await shot(w, "install-started");
-		}
+		await until("the editor started from the shortcut", () => running(now, EDITOR), 60_000);
+		await until("one guest program window", async () => (await windows(now)).length === 1, 60_000);
+		await ready(w, 60_000, false);
 		await by.send("PWA.uninstall", { manifestId: url });
 	} },
 	/** From a key to the picture: on the desktop, in a window with shared memory, and in one that the browser keeps in another process. */

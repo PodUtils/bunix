@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: 0BSD
 // Gets all parts of a plan: the small ones into the cache of the page, the
 // images into their chunk stores. What is here already is not loaded again,
-// whoever brought it.
+// whoever brought it. Of the image of the system only the bytes of the first
+// start come: they are at its beginning, and in its last piece. The machine gets the rest while the
+// user goes on, so that a slow line does not hold up the first start.
 
 import { asError, CodedError } from "../../../mem/src/codes.ts";
 import type { Content } from "../content.ts";
 import { part, type Digest, type Named, type Release } from "../release.ts";
+import { early } from "./catalog.ts";
 import type { LoadOrder, LoadReport } from "./load-worker.ts";
 
 export interface LoadOptions {
@@ -51,24 +54,24 @@ function within<T>(stop: AbortSignal, ms: number, work: Promise<T>): Promise<T> 
 const isImage = (p: Named) => p.role === "image" || p.role === "layer";
 
 export async function loadParts(o: LoadOptions): Promise<void> {
-	const all = o.parts.map((d) => part(o.release, d)), sum = all.reduce((n, p) => n + p.bytes, 0), have = o.have ?? new Map<Digest, number>();
+	const all = o.parts.map((d) => part(o.release, d)), sum = all.reduce((n, p) => n + early(p), 0), have = o.have ?? new Map<Digest, number>();
 	const on = (p: Named, done: number, tell = true) => {
-		have.set(p.digest, done);
+		have.set(p.digest, Math.min(done, early(p)));
 		o.onPart?.(p, done);
 		if (tell) o.on([...have.values()].reduce((a, b) => a + b, 0), sum);
 	};
 	// First what is here, so that the count starts there and not at zero. An image needs the codec for that.
 	const small = all.filter((x) => !isImage(x)), images = all.filter(isImage);
 	for (const p of small) on(p, await o.content.has(p) ? p.bytes : 0, false);
-	const early = await within(o.stop, SILENT_MS, o.codec()).catch(() => null);
+	const known = await within(o.stop, SILENT_MS, o.codec()).catch(() => null);
 	o.stop.throwIfAborted();
-	if (early) for (const p of images) await image(o, p, early, (done) => on(p, done, false), true);
+	if (known) for (const p of images) await image(o, p, known, (done) => on(p, done, false), true);
 	if (have.size) o.on([...have.values()].reduce((a, b) => a + b, 0), sum);
 	for (const p of small) {
 		await within(o.stop, limit(p.bytes), o.content.keep(p));
 		on(p, p.bytes);
 	}
-	const codec = early ?? await within(o.stop, SILENT_MS, o.codec());
+	const codec = known ?? await within(o.stop, SILENT_MS, o.codec());
 	for (const p of images) await image(o, p, codec, (done) => on(p, done));
 }
 
@@ -110,9 +113,9 @@ function image(o: ImageOptions, p: Named, codec: ArrayBuffer, on: (done: number)
 			if (m.t === "bytes") return alive(), on(m.done);
 			end();
 			if (m.t === "error") return reject(asError(m.error));
-			if (!look) on(p.bytes);
+			if (!look && early(p) === p.bytes) on(p.bytes);
 			resolve();
 		};
-		w.postMessage({ image: p, places: o.content.places, codec, look } satisfies LoadOrder);
+		w.postMessage({ image: p, places: o.content.places, codec, look, ...(early(p) < p.bytes ? { first: p.first } : {}) } satisfies LoadOrder);
 	});
 }

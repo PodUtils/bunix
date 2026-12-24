@@ -24,7 +24,8 @@ const sw = globalThis as unknown as {
 	skipWaiting(): Promise<void>;
 };
 
-const PREFIX = "bunix-shell-", NAME = PREFIX + BUILD, OLDEST = "bunix-page-";
+export const PREFIX = "bunix-shell-", NAME = PREFIX + BUILD;
+const OLDEST = "bunix-page-";
 const url = (path: string) => new URL(path, sw.registration.scope).href;
 const files = new Set(SHELL.map(url)), hashes = new Map(Object.entries(HASHES).map(([p, h]) => [url(p), h]));
 /** What the site changes without a new build of the page, and how long the kept copy waits for the network (ms). */

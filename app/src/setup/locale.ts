@@ -79,6 +79,15 @@ const OLD_ZONES: Record<string, string> = {
 };
 export const zoneName = (z: string): string => OLD_ZONES[z] ?? z;
 
+/** The zone as the files of Linux have it, for a name in any case and for an old name: "europe/london", "US/Pacific". Null: there is no such zone. */
+export function realZone(z: string): string | null {
+	try {
+		return zoneName(new Intl.DateTimeFormat("en", { timeZone: z }).resolvedOptions().timeZone);
+	} catch {
+		return null;
+	}
+}
+
 /** For people: "America/New York". */
 export const zoneWords = (z: string): string => (z === "Etc/UTC" ? "UTC" : z.replaceAll("_", " "));
 

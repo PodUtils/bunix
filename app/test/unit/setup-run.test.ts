@@ -93,6 +93,15 @@ test("from the first state to the last, in order, each thing once", async () => 
 	assert.equal(s.parts.at(-1), 1);
 });
 
+test("with nothing installed there is no check, and no time for one", async () => {
+	const pc = new Pc(), s = seen(), plain = { ...recipe, features: [] };
+	pc.drive.record = newSetup(plain);
+	const r = new Runner({ ...runner(pc, view(s)).o, record: pc.drive.record, estimate: new Estimate(release, plain, 1e6, 1) });
+	await r.run();
+	assert.deepEqual(pc.log.filter((l) => !l.startsWith("load")), ["start", "settings", "save", "reopen"]);
+	assert.equal(new Estimate(release, plain, 1e6, 1).left({ ...pc.drive.record, state: "settings" }, 1), SECONDS.saving + SECONDS.reopening);
+});
+
 test("the power goes at each step, before and after the record", async () => {
 	const steps: string[] = [], first = new Pc();
 	first.at = (w) => void steps.push(w);

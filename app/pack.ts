@@ -16,8 +16,10 @@ import { createRequire } from "node:module";
 import { closeSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { scenePage } from "../design/scene/build.ts";
 import { PROTOCOL } from "../mem/src/protocol.ts";
 import { contentPath, parseRelease, pieceName, type Digest, type Need, type Part, type Release, type Role, type System } from "./src/release.ts";
+import { withEarly } from "./early.ts";
 import type { Published } from "./src/releases.ts";
 import type { Site } from "./src/site.ts";
 import { canBeGolden, packages, sourceHash, type Package } from "./systems.ts";
@@ -97,11 +99,24 @@ function bootBytes(path: string): number {
 	return b.toString("latin1", 0, 8) === "KWDISTRO" ? Number(b.readBigUInt64LE(24)) : 0;
 }
 
+/** Where the bytes of a part were made: the lock file says it for the inputs, and this build says it for its own (scripts/origin.mjs). */
+function origins(): void {
+	const files = Object.values((JSON.parse(readFileSync(join(import.meta.dirname, "../inputs.lock.json"), "utf8")) as { release: { files: Record<string, { sha256: string; origin?: { repo: string; run: number } }> } }).release.files);
+	const { GITHUB_REPOSITORY: repo, GITHUB_RUN_ID: run } = process.env;
+	for (const [d, p] of Object.entries(parts)) {
+		const from = files.find((f) => f.sha256 === d)?.origin;
+		if (from) p.origin = `${from.repo} run ${from.run}`;
+		else if (repo && run && (p.role === "golden" || p.role === "runtime")) p.origin = `${repo} run ${run}`;
+	}
+}
+
 // --- the release -----------------------------------------------------------------
 
 const RUNTIME = ["vm-worker.js", "cpu-worker.js", "codec.wasm"];
 const sdkId = readFileSync(join(work, "sdk/id"), "utf8").trim(), runtime = several("runtime", "prompt", join(work, "page"), RUNTIME);
-const scripts = readdirSync(join(work, "page")).filter((f) => !RUNTIME.includes(f)).sort(), scriptBytes = scripts.reduce((n, f) => n + statSync(join(work, "page", f)).size, 0);
+/** This one is a part of the page itself: it takes the keys of the user from the first moment, and a request would cost time. */
+const EARLY = "keys-early.js";
+const scripts = readdirSync(join(work, "page")).filter((f) => !RUNTIME.includes(f) && f !== EARLY && f !== "stage.js").sort(), scriptBytes = scripts.reduce((n, f) => n + statSync(join(work, "page", f)).size, 0);
 
 /** The SDK says what a kernel and a pack expect of each other (js/core/pack.ts). */
 const { kernelPackAbi, packAbiId, packAbout } = await import(pathToFileURL(join(work, "sdk/js/core/pack.ts")).href) as {
@@ -169,6 +184,7 @@ for (const p of all) {
 	};
 }
 const release: Release = { format: 1, title: all.map((p) => p.root.id).join(", "), system: all[0]!.id, systems, parts };
+origins();
 const text = JSON.stringify(release), name = sha256(text);
 parseRelease(text);
 put(name, "release.json", Buffer.from(text));
@@ -176,13 +192,18 @@ put(name, "release.json", Buffer.from(text));
 // --- the page ----------------------------------------------------------------------
 
 const statics = ["manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png"], place = (f: string) => join(here, f.endsWith("t") ? "page" : "../design/mark", f);
-const page = readFileSync(join(here, "page/index.html"), "utf8");
+const first = systems[release.system]!.features?.desktop?.recommended ? "desktop" : "terminal";
+const { files: pictures, page } = scenePage(withEarly(readFileSync(join(here, "page/index.html"), "utf8"), readFileSync(join(work, "page", EARLY), "utf8").trim()), Object.entries(systems).flatMap(([id, s]) => [`${id}-terminal`, ...(s.features?.desktop ? [`${id}-desktop`] : [])]), `${release.system}-${first}`);
+pictures.push({ name: "scene/stage.js", path: join(work, "page/stage.js") });
+const sceneHashes = Object.fromEntries(pictures.map(f => [f.name, sha256(readFileSync(f.path))]));
+const worker = readFileSync(join(here, "../design/src/offline.ts"), "utf8");
 
-const build = sha256([...scripts.map((f) => `${f} ${sha256(readFileSync(join(work, "page", f)))}`), page, name, ...statics.map((f) => sha256(readFileSync(place(f)))), readFileSync(join(here, "src/sw.ts"), "utf8")].join("\n")).slice(0, 12);
+const build = sha256([...scripts.map((f) => `${f} ${sha256(readFileSync(join(work, "page", f)))}`), page, name, worker, JSON.stringify(sceneHashes), ...statics.map((f) => sha256(readFileSync(place(f)))), readFileSync(join(here, "src/sw.ts"), "utf8")].join("\n")).slice(0, 12);
 const base = `p/${build}/`;
 rmSync(join(out, "p"), { recursive: true, force: true });
 mkdirSync(join(out, base), { recursive: true });
 for (const f of scripts) cpSync(join(work, "page", f), join(out, base, f));
+for (const f of pictures) cpSync(f.path, join(out, base, f.name));
 writeFileSync(join(out, "index.html"), page.replaceAll("%BASE%", base));
 for (const f of statics) copyFileSync(place(f), join(out, f));
 // The login from another PC (net/README.md). The page itself does not use them.
@@ -198,8 +219,8 @@ if (!existsSync(join(out, "config.json"))) writeFileSync(join(out, "config.json"
 const { buildSync } = createRequire(import.meta.url)(join(env("NODE_PATH_DIR"), "esbuild")) as { buildSync(o: object): void };
 const hashes = Object.fromEntries(scripts.map((f) => [base + f, sha256(readFileSync(join(work, "page", f)))]));
 buildSync({
-	entryPoints: [join(here, "src/sw.ts")], bundle: true, format: "iife", minify: true, target: "chrome137", logLevel: "warning",
-	define: { SHELL: JSON.stringify(shell), BUILD: JSON.stringify(build), HASHES: JSON.stringify(hashes) }, outfile: join(out, "sw.js"),
+	stdin: { contents: 'import "./src/sw.ts"; import "../design/src/offline.ts";', resolveDir: here }, bundle: true, format: "iife", minify: true, target: "chrome137", logLevel: "warning",
+	define: { SCENE_HASHES: JSON.stringify(sceneHashes), SHELL: JSON.stringify(shell), BUILD: JSON.stringify(build), HASHES: JSON.stringify(hashes) }, outfile: join(out, "sw.js"),
 });
 
 // Hosts that read this file (Cloudflare Pages, Netlify) send these headers. For the others, the service worker adds them.

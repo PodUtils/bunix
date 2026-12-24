@@ -1,16 +1,15 @@
 // SPDX-License-Identifier: 0BSD
 // Runs a setup from the state that its record names to the end. It knows no
-// page and no browser: Work does the steps, View shows them. Each state can
-// be entered again, because its work does only what is missing. The record is
+// page and no browser: Work does the steps, View shows them. The record is
 // written before the next state begins, never before a state has ended.
 
-import { CodedError } from "../../../mem/src/codes.ts";
+import { CodedError, faultOf } from "../../../mem/src/codes.ts";
 import type { Estimate } from "./estimate.ts";
 import { patiently, type Asks } from "./patient.ts";
-import { before, type SetupRecord, type State } from "./state.ts";
+import { before, checks, type SetupRecord, type State } from "./state.ts";
 
 export interface Work {
-	/** Get all parts that are not here. `on`: bytes that are here, and all bytes. */
+	/** Get what the first start needs and is not here. `on`: bytes that are here, and all of these bytes. */
 	load(on: (done: number, all: number) => void, stop: AbortSignal): Promise<void>;
 	/** Start Linux if it does not run, and wait until it has answered. */
 	start(stop: AbortSignal): Promise<void>;
@@ -18,6 +17,8 @@ export interface Work {
 	settings(): Promise<void>;
 	/** Install one feature, or finish what a cut left. The result is the versions of its packages. */
 	install(id: string, on: (part: number) => void): Promise<string[]>;
+	installPackage?(name: string): Promise<void>;
+	command?(line: string): Promise<void>;
 	/** Linux starts once more from its disk, its home can be written, and its packages are whole. */
 	check(): Promise<void>;
 	/** This feature works. */
@@ -37,6 +38,7 @@ export interface View extends Asks {
 	state(s: State): void;
 	bytes(done: number, all: number, rate: number | null): void;
 	feature(id: string, n: number, all: number): void;
+	item?(state: "packages" | "commands", value: string, n: number, all: number): void;
 	total(part: number, left: number | null): void;
 }
 
@@ -63,7 +65,7 @@ export class Runner {
 	/** How much of the present state is done, and the most that the bar has shown. */
 	#part = 0;
 	#shown = 0;
-	/** The count of bytes is on its way to the drive. Any other write waits for it, so that it never comes after a newer one. */
+	/** Later writes wait for the last byte count, so that it cannot overwrite a newer state. */
 	#counting: Promise<void> | null = null;
 
 	constructor(o: RunnerOptions) {
@@ -106,11 +108,11 @@ export class Runner {
 				const { done, all } = this.record.loaded;
 				// What an earlier visit has loaded is there from the first picture on.
 				this.#show(state === "loading" && all ? done / all : 0);
-				const next = await this.#patient(() => this.#step(state), state === "settings" ? "settings" : null);
+				const next = state === "packages" || state === "commands" ? await this.#items(state)
+					: await this.#patient(() => this.#step(state), state === "settings" ? "settings" : null);
 				await this.#patient(() => this.#keep({ state: next ?? "features" }), null);
 			}
 		} finally {
-			// Whoever has the machine next must not get an old write of this one.
 			await this.#counting;
 		}
 		view.state("ready");
@@ -123,7 +125,7 @@ export class Runner {
 	}
 
 	/** The work of one state. The result is the next one. */
-	async #step(state: State): Promise<State> {
+	async #step(state: Exclude<State, "packages" | "commands">): Promise<State> {
 		const { work, view, estimate, stop } = this.o, { recipe } = this.record;
 		// After a closed tab, a later state first needs Linux itself.
 		if (!before(state, "settings") && state !== "reopening") await work.start(stop);
@@ -155,7 +157,7 @@ export class Runner {
 				return "features";
 			case "features":
 				await this.#features();
-				return "checking";
+				return recipe.packages?.length ? "packages" : checks(recipe) ? "checking" : recipe.commands?.length ? "commands" : "saving";
 			case "checking":
 				await work.check();
 				for (const id of recipe.features) {
@@ -166,7 +168,7 @@ export class Runner {
 					if (!good) await this.#keep({ failed: [...failed, id] });
 					else if (failed.length !== (this.record.failed ?? []).length) await this.#keep({ failed });
 				}
-				return "saving";
+				return recipe.commands?.length ? "commands" : "saving";
 			case "saving":
 				await work.save();
 				return "reopening";
@@ -178,6 +180,44 @@ export class Runner {
 				return "ready";
 			case "ready":
 				return "ready";
+		}
+	}
+
+	async #items(state: "packages" | "commands"): Promise<State> {
+		const { work, view, stop } = this.o, items = this.record.recipe[state] ?? [];
+		const key = state === "packages" ? "nextPackage" : "nextCommand";
+		for (let i = this.record[key] ?? 0; i < items.length; i++) {
+			const value = items[i]!;
+			view.item?.(state, value, i + 1, items.length);
+			if (state === "packages") {
+				if (!work.installPackage) throw new Error("setup cannot install a package");
+				await this.#patient(async () => {
+					await work.start(stop);
+					stop.throwIfAborted();
+					await work.installPackage!(value);
+				}, null);
+			} else await this.#command(value, i + 1);
+			await this.#patient(() => this.#keep({ [key]: i + 1 }), null);
+			this.#show((i + 1) / items.length);
+		}
+		return state === "packages" ? "checking" : "saving";
+	}
+
+	async #command(line: string, n: number): Promise<void> {
+		const { work, view, stop } = this.o;
+		if (!work.command) throw new Error("setup cannot run a command");
+		for (;;) {
+			await this.#patient(() => work.start(stop), null);
+			stop.throwIfAborted();
+			try {
+				await work.command(line);
+				return;
+			} catch (e) {
+				stop.throwIfAborted();
+				const fault = faultOf(e);
+				view.log(`setup: command ${n}: ${fault.code}: ${fault.detail}`);
+				await view.ask(fault, null, "command");
+			}
 		}
 	}
 
@@ -198,8 +238,9 @@ export class Runner {
 				return work.install(id, (p) => this.#show(p));
 			}, id);
 			end();
-			// Written at once: a cut after this does not install it again.
-			await this.#keep(versions ? { done: { ...this.record.done, [id]: versions } } : { left: [...this.record.left, id] });
+			// Once the guest has answered, retry only the checkpoint.
+			const change = versions ? { done: { ...this.record.done, [id]: versions } } : { left: [...this.record.left, id] };
+			await this.#patient(() => this.#keep(change), null);
 		}
 	}
 }

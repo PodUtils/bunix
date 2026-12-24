@@ -52,12 +52,12 @@ async function set(s: TestSite, p: Package, features: string[]): Promise<Record<
 			now = x.step ?? now;
 			// The features are installed one after the other.
 			for (const id of x.done) if (!out[id]) {
-				out[id] = found(x.lines.slice(from), Date.now() - at);
+				out[id] = found(x.lines.slice(from), Date.now() - at, p.features[id]!.packages.length > 0);
 				[at, from] = [Date.now(), x.lines.length];
 			}
 			// A feature that fails, or fails its test, is a question on the page, and that has ended the trial above.
 			if (x.page === "ready") {
-				const no = features.filter((id) => !x.tested.includes(id) || !out[id] || p.features[id]!.packages.length && !out[id].bytes);
+				const no = features.filter((id) => !x.tested.includes(id) || !out[id]);
 				if (no.length) throw new Error(`${p.id}: no test or no numbers of ${no.join(", ")}`);
 				return out;
 			}

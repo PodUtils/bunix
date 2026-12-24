@@ -29,8 +29,8 @@ const EN = {
 	wayState: { ready: "not used yet.", works: "working.", slow: "working slowly.", fails: "no response." } satisfies Record<Way["state"], string>,
 
 	typed: (text: string): string => `Your Linux gets this in a moment: ${text}`,
-	/** Bytes of the system that are here, and all of them. `waits`: the site did not give a part. "": the rest is too small to speak of. */
-	rest: (have: string, all: string, waits: boolean): string => have === all && !waits ? "" : `${have === all ? `Almost all of ${all}` : `${have} of ${all}`} of the system is here${waits ? ". The site isn't sending the rest right now. This page keeps trying" : ""}`,
+	/** Bytes of the system that are here, and all of them. `waits`: the site did not give a part; `noRoom`: it did, and the drive is full. "": the rest is too small to speak of. */
+	rest: (have: string, all: string, waits: boolean, noRoom = false): string => have === all && !waits && !noRoom ? "" : `${have === all ? `Almost all of ${all}` : `${have} of ${all}`} of the system is here${noRoom ? ". There's no room on the drive for the rest. Free up some space, and this page goes on by itself. Until then, Linux needs internet to start" : waits ? ". The site isn't sending the rest right now. This page keeps trying" : ""}`,
 	offlineReady: "Your Linux also starts without internet.",
 	silent: "The site isn't sending anything right now. Your Linux is waiting, and it goes on by itself when the next part arrives.",
 	first: "Starting your Linux for the first time",

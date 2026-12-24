@@ -2,12 +2,15 @@
 
 ## Landing decision
 
-**No.** Two worker tests show that a successful close can lose the running machine.
+**No.** Three worker schedules show that a successful close can lose or roll back the running machine.
 
 | Condition when the worker answers “saved” | Observation | Product change needed |
 | --- | --- | --- |
 | Two writable block devices match the save. Only the main device holds requests. | A write to the second device after the answer changes its generation. The next start rejects the memory with `snapshot-old`. The standard Debian page has one writable block device. The memory worker also supports `moreDisks`. | In `mem/src/vm.ts`, admit the fast close only when all writable devices can stay unchanged until `go-on`. Otherwise freeze the guest. |
 | A quick save survives a process kill. The drive has not made the snapshot file names durable. | The next worker loads every saved byte and answers “saved”. A modeled power cut removes the snapshot. | In `mem/src/serve-vm.ts`, lock before proving the loaded save. Require proof for that same save before setting the answer to 1. Recheck the close identity after the proof. |
+| Both names are durable. A new snapshot head reaches the host cache, then its flush fails. | A worker loads RAM byte 92 after a process kill and answers “saved”. A power cut restores byte 91. | The proof must also flush the loaded head. Checking names alone leaves this case open. |
+
+With the previous close handler, the same three schedules attempted a freeze. The test kernel refused it and the worker reported failure in all three.
 
 Run `WORK=app/.work node --test mem/test/review/hold-disks.mjs` after building the SDK. The test uses the real worker message handler, VM startup, generation checks and snapshot files. A kernel double loads the RAM. It refuses a new freeze. A refusal therefore cannot pass for a successful save.
 

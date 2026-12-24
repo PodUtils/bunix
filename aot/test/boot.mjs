@@ -12,6 +12,7 @@
 // after 300 ms, in Chromium the download starts after createKernel returns).
 // --pack-counts records changes in the worker samples around each job.
 // The worker sends a sample every 500 ms. A short job can have no sample.
+// Chromium rows include pack HTTP requests and completed response body bytes.
 // --pss records Linux browser process memory in MiB after the jobs.
 // --offer-manifest FILE loads its "use" packs when a marked guest page runs.
 // --expect CODE: the kernel must leave each pack out for this reason.
@@ -82,6 +83,7 @@ for (let i = 0; i < Number(opt.runs); i++) for (const v of i % 2 ? [...variants]
 	await host.makeDisk("trial", opt.first ? undefined : "bench");
 	const user = () => process.cpuUsage().user / 1000, u0 = user();
 	const selected = options(v);
+	const packRequests = host.stats?.packRequests, packBytes = host.stats?.packBytes;
 	const offers = selected.packs.filter((i) => cfg.offers[i]).map((i) => cfg.offers[i]);
 	const packs = selected.packs.filter((i) => !cfg.offers[i]);
 	const m = await Machine.start(host, { disk: "trial", packages: Boolean(opt.packages), record: Boolean(opt.record), ...selected, packs, offers });
@@ -115,7 +117,12 @@ for (let i = 0; i < Number(opt.runs); i++) for (const v of i % 2 ? [...variants]
 	row.jit = s.jit;
 	row.packpages = `${s.packs.hits}/${s.packs.pages}`;
 	row.pack = { ...s.packs, profile: undefined, errors: undefined, minsns: Math.round(s.packs.insns / 1e6) };
-	if (s.packMs) row.packMs = Math.round(s.packMs);
+	if (Number.isFinite(s.packMs)) row.packMs = Math.round(s.packMs);
+	if (packRequests !== undefined) {
+		row.packRequests = host.stats.packRequests - packRequests;
+		row.packBytes = host.stats.packBytes - packBytes;
+		if (!selected.packs.length && row.packRequests) { bad++; console.log(`${v}: the control requested a pack`); }
+	}
 	const codes = [...new Set(s.packs.errors.map((e) => e.code))].join(), want = selected.packs.length ? opt.expect ?? "" : "";
 	for (const offer of offers) {
 		if (!want && !s.packs.loads.some((load) => new URL(load.url).pathname === offer.url && Number.isFinite(load.ms))) {

@@ -52,6 +52,7 @@ export class Machine extends Guest {
 			url: new URL(offer.url, 'http://localhost').href, ms: 3
 		}));
 		const packed = (opt.packs?.length ?? 0) + loads.length;
+		if (process.env.EXTRA_FETCH) host.stats.packRequests++;
 		return new Machine(host, opt, {
 			exec: async () => ({
 				code: process.env.FAIL ? 7 : 0,
@@ -69,7 +70,7 @@ export class Machine extends Guest {
 }
 """.replace("MACHINE_URL", (HERE / "host/machine.mjs").as_uri()), encoding="utf-8")
 			(lib / "node.mjs").write_text(
-				"export const nodeHost = async () => ({name:'test',makeDisk:async()=>{},close:async()=>{}});",
+				"export const nodeHost = async () => ({name:'test',stats:{packRequests:0,packBytes:0},makeDisk:async()=>{},close:async()=>{}});",
 				encoding="utf-8")
 			image = root / "image.erofs"
 			image.touch()
@@ -86,6 +87,7 @@ export class Machine extends Guest {
 				("failed on both", "job\texit 7", "1", {"FAIL": "1"}, False),
 				("stdout space", "job\techo same", "1", {"OUT_SPACE": "1"}, False),
 				("stderr space", "job\techo same", "1", {"ERR_SPACE": "1"}, False),
+				("fetched in control", "job\techo same", "1", {"EXTRA_FETCH": "1"}, False),
 				("active in control", "job\techo same", "1", {"EXTRA_ACTIVE": "1"}, False),
 				("ran in control", "job\techo same", "1", {"EXTRA_RAN": "1"}, False),
 				("idle pack", "job\techo same", "1", {"IDLE": "1"}, False),

@@ -16,10 +16,12 @@ const TYPES = { ".ts": "text/javascript", ".mjs": "text/javascript", ".js": "tex
 export async function serve(src, files, port = 0) {
 	const js = path.resolve(src, "js");
 	const stripped = new Map();
-	const stats = { bytes: 0, requests: 0 };
+	const stats = { bytes: 0, requests: 0, packBytes: 0, packRequests: 0 };
 	const server = createServer((req, res) => {
 		const url = new URL(req.url, "http://localhost");
 		const name = decodeURIComponent(url.pathname);
+		const pack = /^\/pack\d+\.wasm$/.test(name);
+		if (pack) stats.packRequests++;
 		const head = {
 			"Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp",
 			"Cross-Origin-Resource-Policy": "same-origin", "Accept-Ranges": "bytes", "Cache-Control": "no-cache",
@@ -41,7 +43,7 @@ export async function serve(src, files, port = 0) {
 			if (name === "/") head["Content-Type"] = "text/html";
 			// As a page serves a file whose name has its hash: only such a
 			// file keeps its machine code in the browser's cache.
-			if (/^\/pack\d+\.wasm$/.test(name)) head["Cache-Control"] = "public, max-age=31536000, immutable";
+			if (pack) head["Cache-Control"] = "public, max-age=31536000, immutable";
 			const { size, mtimeMs } = statSync(file);
 			head.ETag = `"${size}-${Math.round(mtimeMs)}"`;
 			const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? "");
@@ -53,6 +55,7 @@ export async function serve(src, files, port = 0) {
 			if (req.method === "HEAD") { res.end(); return; }
 			stats.requests++;
 			stats.bytes += end - start + 1;
+			if (pack) res.once("finish", () => { stats.packBytes += end - start + 1; });
 			createReadStream(file, { start, end }).pipe(res);
 		} catch (e) {
 			res.writeHead(404, head).end(String(e.message));

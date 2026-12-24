@@ -104,7 +104,7 @@ await main({
 		await t.p.evaluate(`navigator.clipboard.writeText(${JSON.stringify(mine)}).then(() => (clipboardWrites.length = 0))`);
 		const same = async (what: string) => x.eq([await t.p.evaluate("clipboardWrites.splice(0)"), await t.p.evaluate("navigator.clipboard.readText()")], [[], mine], what);
 		await t.p.click("#setup button.main");
-		await wait(() => t.p.evaluate("[...document.querySelectorAll('#setup button.main')].some((b) => !b.hidden && !b.disabled && b.offsetParent && document.getElementById('setup').dataset.page === 'done')"), "the end of setup", 240_000);
+		await wait(() => t.p.evaluate("document.getElementById('setup').dataset.page === 'ready'"), "the end of setup", 240_000);
 		await same("setup");
 		await t.p.click("#setup button.main");
 		await t.waitRunning();

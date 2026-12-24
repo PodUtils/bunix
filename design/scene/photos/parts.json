@@ -33,6 +33,38 @@
    "h": 52
   },
   {
+   "id": "dock-browser",
+   "what": "the dock without Writer",
+   "x": 295,
+   "y": 442,
+   "w": 210,
+   "h": 52
+  },
+  {
+   "id": "dock-office",
+   "what": "the dock without Firefox",
+   "x": 295,
+   "y": 442,
+   "w": 210,
+   "h": 52
+  },
+  {
+   "id": "dock-plain",
+   "what": "the dock without both",
+   "x": 320,
+   "y": 442,
+   "w": 160,
+   "h": 52
+  },
+  {
+   "id": "icons-plain",
+   "what": "the icons of the desktop without Firefox",
+   "x": 25.5,
+   "y": 28,
+   "w": 69.5,
+   "h": 161
+  },
+  {
    "id": "files",
    "what": "the file manager",
    "x": 96,

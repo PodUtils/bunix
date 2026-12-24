@@ -14,6 +14,8 @@ export interface State {
 	layers: Layer[];
 }
 
+/** This part of Linux comes before any colour. */
+const FIRST = .2;
 const sets: Record<string, Photo[]> = photos;
 function pose(s: SceneState): State["pose"] {
 	if (s.life === "failed") return "problem";
@@ -35,9 +37,16 @@ function downloaded(s: SceneState): number {
 	return bytes ? have / bytes : 0;
 }
 
+/** The dock and the icons with the programs that are there. The other pictures of them have no such name. */
+function launchers(id: string, features: string[], has: (id: string) => boolean): string {
+	const browser = features.includes("browser"), office = features.includes("office");
+	const name = id === "icons" ? browser ? id : "icons-plain" : id !== "dock" || browser && office ? id : browser ? "dock-browser" : office ? "dock-office" : "dock-plain";
+	return has(name) ? name : id;
+}
+
 export function composition(s: SceneState, theme: State["theme"]): State {
 	const show = pose(s), system = s.system ?? "debian";
-	const features = show === "ready" ? s.done : s.system ? s.features : ["desktop"];
+	const features = show === "ready" ? s.done : s.system ? s.features : [];
 	const desktop = features.includes("desktop") && !!sets[`${system}-desktop`];
 	let key = `${system}-${desktop ? "desktop" : "terminal"}`;
 	const parts = sets[key] ?? [];
@@ -45,7 +54,9 @@ export function composition(s: SceneState, theme: State["theme"]): State {
 	const selected = programWindows(features, id => by.has(id));
 	let base = parts;
 	if (desktop) {
-		base = parts.filter(p => ["wall", "icons", "dock", "clock"].includes(p.id));
+		// While setup works, only what is installed has a place in the dock.
+		const there = show === "making" || show === "problem" ? s.done : features;
+		base = ["wall", "icons", "dock", "clock"].flatMap(id => by.get(launchers(id, there, n => by.has(n))) ?? []);
 		const front = selected.length ? selected.map(([id]) => id) : ["terminal"];
 		const windows = ["files", ...front];
 		for (const [i, id] of windows.entries()) {
@@ -63,9 +74,9 @@ export function composition(s: SceneState, theme: State["theme"]): State {
 	const bytes = downloaded(s), count = base.length - selected.length;
 	const layers = base.map((photo, i) => {
 		const program = selected.find(([id]) => photo.id === id);
-		const installed = program ? program[1].some(f => s.done.includes(f)) : bytes >= (i + 1) / count;
+		const installed = program ? program[1].some(f => s.done.includes(f)) : bytes >= Math.max(FIRST, (i + 1) / count);
 		const colour = show === "making" || show === "problem" ? installed : show !== "asleep";
 		return { ...photo, colour };
 	});
-	return { system: key, pose: show, theme, first: bytes >= .2, layers };
+	return { system: key, pose: show, theme, first: bytes >= FIRST, layers };
 }

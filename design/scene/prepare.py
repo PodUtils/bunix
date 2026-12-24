@@ -11,10 +11,13 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageCms, ImageFilter
 
+from launchers import SMALLER, smaller
 from porcelain import render, terminal
 
 
-CORE = ("wall", "icons", "dock", "clock", "files", "terminal")
+CORE = ("wall", "icons", "dock", "clock", "files", "terminal", *SMALLER)
+# The first paint is a desktop on which nothing is installed yet.
+POSTER = ("wall", "icons-plain", "dock-plain", "clock", "files", "terminal")
 PAD = 46
 FILTER = Image.Resampling.LANCZOS
 
@@ -111,7 +114,7 @@ def bake(job):
     core = [p for p in parts if mode == "terminal" or p["id"] in CORE]
     positions, size = pack(core)
     clay = Image.new("RGBA", tuple(2*n for n in size))
-    dry = {}
+    dry, large = {}, {}
     inventory = []
     photographs = {}
     for scale in (1, 2):
@@ -119,7 +122,8 @@ def bake(job):
         for part in parts:
             name = part["id"]
             wh = (part["w"]*scale, part["h"]*scale)
-            im = source(root, key, theme, scale, name)
+            im = (smaller(name, {n: i for (k, n), i in photographs.items() if k == scale}) if name in SMALLER
+                  else source(root, key, theme, scale, name))
             if im.size != wh:
                 im = im.resize(wh, FILTER)
             if name in positions:
@@ -135,8 +139,11 @@ def bake(job):
                          for ext in (".shapes.json", "-shapes.json") if (p := root/(pre+ext)).is_file()), None)
             if mode == "terminal":
                 relief = terminal(im, name, theme, 2)
+            elif name in SMALLER:
+                relief = smaller(name, large)
             else:
                 relief = render(photographs[1, name], im, part, system, theme, read(file) if file else None)
+            large[name] = relief
             small = relief.resize((part["w"], part["h"]), Image.Resampling.BOX)
             if name in positions:
                 clay.paste(relief, tuple(2*n for n in positions[name]))
@@ -156,11 +163,11 @@ def bake(job):
     poster = None
     if key == "debian-desktop" or mode == "terminal":
         poster = Image.new("RGBA", (800, 500))
-        order = sorted(core, key=lambda p: CORE.index(p["id"])) if mode == "desktop" else core
+        order = sorted((p for p in core if p["id"] in POSTER), key=lambda p: POSTER.index(p["id"])) if mode == "desktop" else core
         for p in order:
             x, y, name = p["x"], p["y"], p["id"]
-            if name in ("files", "terminal", "dock", "clock"):
-                capsule = name in ("dock", "clock")
+            if name in ("files", "terminal", "dock-plain", "clock"):
+                capsule = name in ("dock-plain", "clock")
                 shadow = penumbra(p["w"], p["h"], 5 if capsule else 12,
                                   min(p["w"], p["h"])/2 if capsule else 3)
                 poster.alpha_composite(shadow, (x-PAD, y-PAD))

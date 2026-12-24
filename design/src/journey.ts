@@ -11,10 +11,10 @@ function destination(l: Layer, w: number, h: number): Box {
 	if (l.id === "wall") {
 		x = (w - width) / 2;
 		y = (h - height) / 2;
-	} else if (l.id === "dock" || l.id === "clock") {
-		x = l.id === "dock" ? (w - width) / 2 : w - (800 - l.x) * scale;
+	} else if (l.id.startsWith("dock") || l.id === "clock") {
+		x = l.id.startsWith("dock") ? (w - width) / 2 : w - (800 - l.x) * scale;
 		y = h - (500 - l.y) * scale;
-	} else if (l.id !== "icons" && !l.id.startsWith("text")) {
+	} else if (!l.id.startsWith("icons") && !l.id.startsWith("text")) {
 		x += (w - 800 * scale) * l.x / Math.max(1, 800 - l.w);
 		y += (h - 500 * scale) * l.y / Math.max(1, 500 - l.h);
 	}
@@ -31,7 +31,7 @@ export function travel(desk: HTMLElement, tiles: Tile[], enter: boolean, still: 
 		const effect = animations[i]?.effect;
 		if (effect instanceof KeyframeEffect) effect.setKeyframes(frames);
 		else animations[i] = node.animate(frames, {
-			duration: enter ? 1440 : 1240, easing: "cubic-bezier(.34,0,.16,1)"
+			duration: enter ? 1100 : 1000, easing: "cubic-bezier(.34,0,.16,1)"
 		});
 	}
 	return {

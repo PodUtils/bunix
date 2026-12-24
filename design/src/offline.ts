@@ -48,7 +48,10 @@ scope.addEventListener("fetch", e => {
 	const r = e.request;
 	if (r.method !== "GET") return;
 	const hash = hashOf(r.url);
-	if (hash) e.respondWith(read(r, hash));
+	if (hash) return e.respondWith(read(r, hash));
+	// An old page is open still: its own pictures, from the cache of its build.
+	const old = r.url.startsWith(scope.registration.scope) && /^p\/([0-9a-f]+)\/scene\//.exec(r.url.slice(scope.registration.scope.length))?.[1];
+	if (old && old !== BUILD) e.respondWith(caches.match(r, { cacheName: `bunix-shell-${old}` }).catch(() => undefined).then(hit => hit ?? fetch(r)));
 });
 
 export {};

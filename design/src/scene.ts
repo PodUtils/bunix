@@ -24,7 +24,10 @@ interface Asset {
 	status: "loading" | "ready" | "failed"
 }
 
-const standard = new Set(["wall", "icons", "dock", "clock", "files", "terminal"]);
+/** Everything else is a program that can be missing. */
+const standard = (id: string) => /^(wall|icons|dock|clock|files|terminal|text)/.test(id);
+/** ms: a picture that is not true any more goes after this time, also when the next one is not here. */
+const STALE = 150, WAIT = 600;
 
 function element(name: string) {
 	const node = document.createElement("div");
@@ -44,7 +47,8 @@ export function mount(sheet: HTMLElement, options: { base: string; reduced: bool
 	const assets = new Map<string, Asset>();
 	let state: State | null = null;
 	let key = "";
-	let layout = "";
+	let layout = "", shown = "";
+	let stale: ReturnType<typeof setTimeout> | undefined;
 	let current: Stack | null = null;
 	let previous: Stack | null = null;
 	let movingStack: Exchange | undefined;
@@ -55,7 +59,7 @@ export function mount(sheet: HTMLElement, options: { base: string; reduced: bool
 	let dirtyFrame = 0;
 
 	function address(l: Layer, colour: boolean) {
-		const shared = key.endsWith("-terminal") || standard.has(l.id);
+		const shared = key.endsWith("-terminal") || standard(l.id);
 		const name = shared ? "core" : encodeURIComponent(l.id);
 		const density = sharp.matches ? 2 : 1;
 		return `${options.base}${encodeURIComponent(key)}/${state!.theme}/${name}.${colour ? density : density === 2 ? "r2" : "r"}.webp`;
@@ -104,22 +108,22 @@ export function mount(sheet: HTMLElement, options: { base: string; reduced: bool
 		}
 	}
 
-	function build(paths: string[]): Stack {
+	function build(layers: Layer[], paths: string[]): Stack {
 		const node = element("rr-stack");
 		node.dataset.set = key;
-		const tiles = state!.layers.map((layer, i) => {
+		const tiles = layers.map((layer, i) => {
 			const bed = element("rr-bed");
 			const body = element("rr-body");
 			const near = element("rr-shadow rr-near"), far = element("rr-shadow rr-far");
 			bed.dataset.id = layer.id;
 			bed.dataset.shape = layer.id === "wall" || layer.id.startsWith("text") ? "flat"
-				: layer.id === "icons" ? "sparse" : ["dock", "clock"].includes(layer.id) ? "round" : "plate";
+				: layer.id.startsWith("icons") ? "sparse" : /^(dock|clock)/.test(layer.id) ? "round" : "plate";
 			body.append(face(paths[i]!));
 			bed.append(near, far, body);
 			node.append(bed);
 			return { layer, bed, body, far, path: paths[i]! };
 		});
-		const stack = { key: layout, tiles, node };
+		const stack = { key: shown, tiles, node };
 		position(stack);
 		return stack;
 	}
@@ -128,13 +132,14 @@ export function mount(sheet: HTMLElement, options: { base: string; reduced: bool
 		for (const tile of stack?.tiles ?? []) tile.motion?.cancel();
 	}
 
-	function paint(paths: string[]) {
+	function paint(layers: Layer[], paths: string[]) {
+		shown = JSON.stringify([key, state!.theme, layers.map(place)]);
 		const animate = !options.reduced && !document.hidden && !flight;
-		if (current?.key !== layout) {
+		if (current?.key !== shown) {
 			movingStack?.cancel();
 			const old = current;
 			stopTiles(old);
-			const next = build(paths);
+			const next = build(layers, paths);
 			current = next;
 			if (animate && old?.tiles.length && next.tiles.length) {
 				previous = old;
@@ -168,8 +173,23 @@ export function mount(sheet: HTMLElement, options: { base: string; reduced: bool
 		}
 	}
 
-	function update() {
+	const place = (l: Layer) => [l.id, l.x, l.y, l.w, l.h];
+
+	/** Back to the relief in the page itself. It needs no file. */
+	function clear() {
+		movingStack?.cancel();
+		stopTiles(current);
+		current = previous = null;
+		stage.replaceChildren();
+		desk.classList.remove("rr-loaded");
+	}
+
+	/** `late`: do not wait any longer for the pictures that are not here. */
+	function update(late = false) {
 		if (!state || disposed) return;
+		clearTimeout(stale);
+		const layers: Layer[] = [];
+		let waits = false;
 		const keep = new Set<string>();
 		const paths: string[] = [];
 		for (const l of state.layers) {
@@ -184,15 +204,24 @@ export function mount(sheet: HTMLElement, options: { base: string; reduced: bool
 				load(dry);
 				if (state.first) load(wet);
 			}
-			if (asset.status === "ready") {
-				paths.push(target);
-			} else if (colour && (asset.status === "failed" || assets.has(dry))) {
+			const add = (path: string) => { layers.push(l); paths.push(path); };
+			if (asset.status === "ready") add(target);
+			// A relief says that the program is not installed.
+			else if (asset.status === "failed" && colour && !standard(l.id) && state.pose !== "choose") continue;
+			else if (colour && (asset.status === "failed" || assets.has(dry))) {
 				keep.add(dry);
-				if (load(dry).status === "ready") paths.push(dry);
-			}
+				const status = load(dry).status;
+				if (status === "ready") add(dry);
+				else waits ||= status === "loading";
+			} else waits ||= asset.status === "loading";
 		}
-		// Keep the last complete picture until every part has a usable face.
-		if (!flight && paths.length === state.layers.length) paint(paths);
+		const wall = !state.layers.length || layers[0]?.id === "wall";
+		if (!flight && (!waits || late)) {
+			if (wall) paint(layers, paths);
+			else clear();
+		}
+		// The last picture stays for a moment, so that nothing flickers when the next one is quick.
+		if (!flight && waits && !late) stale = setTimeout(update, current ? STALE : WAIT, true);
 		for (const [path, item] of assets) {
 			if (keep.has(path)) continue;
 			assets.delete(path);
@@ -213,6 +242,7 @@ export function mount(sheet: HTMLElement, options: { base: string; reduced: bool
 		update();
 	}
 
+	const again = () => update();
 	function online() {
 		for (const [path, item] of assets) if (item.status === "failed") assets.delete(path);
 		update();
@@ -285,16 +315,19 @@ export function mount(sheet: HTMLElement, options: { base: string; reduced: bool
 	const setup = document.querySelector("#setup");
 	if (setup) changes.observe(setup, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-page", "hidden"] });
 	window.addEventListener("online", online);
-	sharp.addEventListener("change", update);
+	sharp.addEventListener("change", again);
 	align();
 	return {
 		set, resize: align,
 		enter: () => journey(true), leave: () => journey(false),
+		/** The end of the way into Linux, now. */
+		hurry: () => flight?.cancel(),
 		dispose() {
 			if (disposed) return;
 			disposed = true;
 			window.removeEventListener("online", online);
-			sharp.removeEventListener("change", update);
+			sharp.removeEventListener("change", again);
+			clearTimeout(stale);
 			observer.disconnect();
 			changes.disconnect();
 			cancelAnimationFrame(dirtyFrame);

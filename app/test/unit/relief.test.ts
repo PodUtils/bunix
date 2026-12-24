@@ -35,8 +35,20 @@ test("no colour is asked for before the first parts of Linux are here", () => {
 	const share = { kernel: 10, image: 90 };
 	assert.equal(picture({ share, parts: {} }).first, false);
 	assert.equal(picture({ share, parts: { kernel: 1 } }).first, false);
+	assert.ok(picture({ features: ["desktop"], share, parts: { kernel: 1, image: .08 } }).layers.every(l => !l.colour));
 	assert.equal(picture({ share, parts: { kernel: 1, image: .2 } }).first, true);
 	assert.equal(picture({ share, parts: {}, step: "starting" }).first, true);
+});
+
+test("the dock and the icons show only programs that are chosen, and during setup only what is installed", () => {
+	const ids = (change: Partial<SceneState>) => picture(change).layers.map(l => l.id).filter(id => /^(dock|icons)/.test(id)).sort().join(" ");
+	const choose = { life: "none", page: "features", step: null } as const;
+	assert.equal(ids({ ...choose, features: ["desktop"] }), "dock-plain icons-plain");
+	assert.equal(ids({ ...choose, features: ["desktop", "browser"] }), "dock-browser icons");
+	assert.equal(ids({ ...choose, features: ["desktop", "office"] }), "dock-office icons-plain");
+	assert.equal(ids({ ...choose, features: ["desktop", "browser", "office"] }), "dock icons");
+	assert.equal(ids({ step: "features", done: ["desktop"] }), "dock-plain icons-plain");
+	assert.equal(ids({ step: "features", done: ["desktop", "browser"] }), "dock-browser icons");
 });
 
 test("each program follows its own installation result", () => {
@@ -58,11 +70,10 @@ test("the same editor can come from either installed feature", () => {
 
 test("three windows fit beside the shortcuts and above the dock", () => {
 	const s = picture({ features: ["desktop", "browser", "python", "office"] });
-	const fixed = new Set(["wall", "dock", "clock", "icons"]);
-	const windows = s.layers.filter(l => !fixed.has(l.id));
+	const windows = s.layers.filter(l => !/^(wall|dock|clock|icons)/.test(l.id));
 	assert.equal(windows.length, 3);
-	const icons = s.layers.find(l => l.id === "icons")!;
-	const dock = s.layers.find(l => l.id === "dock")!;
+	const icons = s.layers.find(l => l.id.startsWith("icons"))!;
+	const dock = s.layers.find(l => l.id.startsWith("dock"))!;
 	for (const w of windows) {
 		assert.ok(w.x >= icons.x + icons.w && w.x + w.w <= 800, w.id);
 		assert.ok(w.y >= 0 && w.y + w.h <= dock.y, w.id);

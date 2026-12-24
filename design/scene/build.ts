@@ -4,10 +4,9 @@ import { join } from "node:path";
 
 const relief = join(import.meta.dirname, "../shots/relief");
 
-/** Both builds use the same pictures, poster and preload URLs. */
-export function scenePage(html: string, systems: string[], first: string) {
-	const sets = readdirSync(relief, { withFileTypes: true }).filter(f => f.isDirectory()
-		&& systems.includes(f.name.replace(/-(desktop|terminal)$/, ""))).map(f => f.name).sort();
+/** Both builds use the same pictures, poster and preload URLs. `wanted`: the sets that a user of this site can reach, "debian-desktop"; `first`: the one of the first paint. */
+export function scenePage(html: string, wanted: string[], first: string) {
+	const sets = readdirSync(relief, { withFileTypes: true }).filter(f => f.isDirectory() && wanted.includes(f.name)).map(f => f.name).sort();
 	const files: { name: string; path: string }[] = [];
 	const links: string[] = [];
 	for (const set of sets) for (const theme of ["light", "dark"]) {

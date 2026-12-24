@@ -28,6 +28,6 @@ for (const [from, to] of [
 }
 if (page.includes("%BASE%")) throw new Error(`the page needs a file that the demo does not have: ${/%BASE%[^"]*/.exec(page)![0]}`);
 const out = process.argv[2]!;
-const scene = scenePage(page, ["debian", "alpine", "arch", "ubuntu"], "debian-desktop");
+const scene = scenePage(page, ["debian-desktop", "debian-terminal", "alpine-terminal", "arch-terminal", "ubuntu-terminal"], "debian-desktop");
 for (const f of scene.files) cpSync(f.path, join(out, f.name));
 writeFileSync(join(out, "index.html"), scene.page.replaceAll("%BASE%", ""));

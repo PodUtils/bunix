@@ -34,8 +34,12 @@ export class Stage {
 
 	async cover(): Promise<void> {
 		if (!this.#mounted) return;
-		document.body.dataset.cover = "down";
+		document.body.dataset.cover = "in";
 		await this.#mounted.enter();
+	}
+
+	hurry(): void {
+		this.#mounted?.hurry();
 	}
 
 	away(): void {

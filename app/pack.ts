@@ -178,7 +178,7 @@ put(name, "release.json", Buffer.from(text));
 
 const statics = ["manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png"], place = (f: string) => join(here, f.endsWith("t") ? "page" : "../design/mark", f);
 const first = systems[release.system]!.features?.desktop?.recommended ? "desktop" : "terminal";
-const { files: pictures, page } = scenePage(readFileSync(join(here, "page/index.html"), "utf8"), Object.keys(systems), `${release.system}-${first}`);
+const { files: pictures, page } = scenePage(readFileSync(join(here, "page/index.html"), "utf8"), Object.entries(systems).flatMap(([id, s]) => [`${id}-terminal`, ...(s.features?.desktop ? [`${id}-desktop`] : [])]), `${release.system}-${first}`);
 pictures.push({ name: "scene/stage.js", path: join(work, "page/stage.js") });
 const sceneHashes = Object.fromEntries(pictures.map(f => [f.name, sha256(readFileSync(f.path))]));
 const worker = readFileSync(join(here, "../design/src/offline.ts"), "utf8");

@@ -11,7 +11,7 @@ const SCENE = true;
 // A saved Linux is back after about 1.5 s. The scene is only for a start that takes longer, so it never works beside a quick one.
 const LATE = 2500;
 type Kind = "still" | "scene";
-type Mounted = Pick<Stage, "cover" | "away" | "back" | "end">;
+type Mounted = Pick<Stage, "cover" | "hurry" | "away" | "back" | "end">;
 
 export class Look {
 	readonly #base: string;
@@ -24,6 +24,26 @@ export class Look {
 
 	constructor(base: string) {
 		this.#base = base;
+		scene.addEventListener("change", () => this.#poster());
+	}
+
+	/** The names of the pictures of this site, "debian-desktop": from the page itself. */
+	readonly #sets = new Set<string>();
+
+	/** The relief in the page follows the choice of the user, also when no other file of the scene comes. */
+	#poster(): string {
+		if (typeof document === "undefined") return "";
+		const choices = document.querySelector<HTMLTemplateElement>("#scene-preloads"), sheet = document.getElementById("sheet");
+		for (const l of choices?.content.querySelectorAll("link") ?? []) this.#sets.add(l.dataset.set!);
+		const { system, features } = scene.now, id = system ?? "debian", desk = `${id}-desktop`;
+		const set = features.includes("desktop") && this.#sets.has(desk) ? desk : `${id}-terminal`;
+		if (sheet && system && sheet.dataset.preview !== set) sheet.dataset.preview = set;
+		return set;
+	}
+
+	/** The user types already: the way into Linux ends now. */
+	hurry(): void {
+		this.#stage?.hurry();
 	}
 
 	view(v: View): void {
@@ -54,13 +74,12 @@ export class Look {
 	}
 
 	#preload(): void {
-		if (typeof document === "undefined") return;
+		// An installation that goes on: the line belongs to Linux, and the scene asks for its colour later.
+		if (typeof document === "undefined" || scene.now.life === "making") return;
 		const choices = document.querySelector<HTMLTemplateElement>("#scene-preloads");
 		if (!choices) return;
-		const { system, features } = scene.now;
-		const id = system ?? "debian", desktop = !system || features.includes("desktop");
+		const { features } = scene.now, set = this.#poster();
 		const links = Array.from(choices.content.querySelectorAll("link"));
-		const set = desktop && links.some(l => l.dataset.set === `${id}-desktop`) ? `${id}-desktop` : `${id}-terminal`;
 		const theme = document.documentElement.dataset.theme ??
 			(matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
 		const scale = matchMedia(SHARP).matches ? "2" : "1";
@@ -71,8 +90,6 @@ export class Look {
 			document.head.append(link.cloneNode(true));
 			keepEarly(new URL(link.getAttribute("href")!, document.baseURI).href);
 		}
-		const sheet = document.getElementById("sheet");
-		if (sheet) sheet.dataset.preview = set;
 		choices.remove();
 	}
 

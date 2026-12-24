@@ -9,8 +9,9 @@
 	height: min(74svh, 42vw);
 	background: var(--rr-first, none) center top / contain no-repeat;
 }
-#sheet.rr-mounted #place,
-body[data-view="machine"]:not([data-cover]) #place { background-image: none; }
+#sheet.rr-mounted #place { background-image: none; }
+/* Linux has the window. Nothing of the scene may stay above it. */
+body[data-view="machine"]:not([data-cover]) #sheet { display: none; }
 
 .rr-desk {
 	position: absolute;

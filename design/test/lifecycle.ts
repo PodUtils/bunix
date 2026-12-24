@@ -35,6 +35,17 @@ export async function exercise(browser: Browser, at: string): Promise<void> {
 		await other.goto(`${at}?view=system&motion=0&system=arch`);
 		await other.waitForSelector('[data-set="arch-terminal"] .rr-face');
 		assert.equal(await p.locator(".rr-stack").getAttribute("data-set"), "debian-desktop");
+		await other.route("**/ubuntu-terminal/**", r => r.fulfill({ status: 404, body: "" }));
+		await tell(other, { system: "ubuntu" });
+		await other.waitForSelector(".rr-desk:not(.rr-loaded)");
+		assert.equal(await other.locator("#sheet").getAttribute("data-preview"), "ubuntu-terminal");
+		assert.equal(await other.locator(".rr-face").count(), 0);
+		console.log("A system whose pictures do not come shows its own relief, and not the last system");
+		await other.route(bad, r => r.fulfill({ status: 404, body: "" }));
+		await other.goto(`${at}?view=ready&motion=0&features=desktop,browser`);
+		await other.waitForSelector("[data-id=files] .rr-face");
+		await other.waitForSelector("[data-id=firefox]", { state: "detached" });
+		console.log("An installed program without its photograph is left out, and is no relief");
 		await other.close();
 		await p.bringToFront();
 

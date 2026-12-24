@@ -58,7 +58,7 @@ work() {
 	look) cp -r "$site" "$OUT" && node app/relay-file.ts "$OUT/relay.json" && PICTURES=$out/look node app/test/look.ts pages ;;
 	desktop)
 		[ "$layers" = yes ] || { echo "desktop: inputs.lock.json names no layers, so this site offers no desktop"; return 0; }
-		cp -r "$site" "$OUT" && node app/relay-file.ts "$OUT/relay.json" && SHOT=$out/look node app/test/desktop.ts desktop && PICTURES=$out/look node app/test/look.ts desktop ;;
+		cp -r "$site" "$OUT" && node app/relay-file.ts "$OUT/relay.json" && SHOT=$out/look node app/test/desktop.ts desktop && PICTURES=$out/look node app/test/look.ts desktop dark ;;
 	programs)
 		[ "$layers" = yes ] || { echo "programs: inputs.lock.json names no layers"; return 0; }
 		cp -r "$site" "$OUT" && node app/relay-file.ts "$OUT/relay.json" && node app/test/own.ts offer && node app/test/setup.ts everything login-slow && node app/test/files.ts foreign && node app/test/layers.ts real &&
@@ -73,7 +73,8 @@ work() {
 one() {
 	local s=$1 dir=$root/.work/own/$1 t0 code
 	git worktree remove --force "$dir" 2>/dev/null; rm -rf "$dir"
-	git worktree add -q --detach "$dir" "$commit" && ln -s "$root/node_modules" "$dir/node_modules" || { echo 99 >"$out/$s.code"; return; }
+	# Two of these at the same moment can disturb each other.
+	flock "$root/.git" git worktree add -q --detach "$dir" "$commit" && ln -s "$root/node_modules" "$dir/node_modules" || { echo 99 >"$out/$s.code"; return; }
 	t0=$(date +%s)
 	(cd "$dir" && export -f work && export site cases out layers && "${slot[@]}" bash -c "work $s") >"$out/$s.log" 2>&1 </dev/null
 	code=$?

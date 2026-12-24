@@ -5,9 +5,10 @@
 // wider than the screen, and the mark keeps its form.
 //
 //   node test/look.ts pages      the first page and the steps
-//   node test/look.ts desktop    a site with a desktop: the picture that setup
+//   node test/look.ts desktop dark   a site with a desktop: the picture that setup
 //                                shows, and the desktop that a person then gets,
-//                                side by side in desktop-light.png and -dark.png
+//                                side by side in desktop-light.png and, on a PC
+//                                with a dark theme, desktop-dark.png
 //
 // PICTURES names a directory for the pictures. Somebody looks at them before a
 // publication, and says so in the file SEEN there (scripts/own-record.mjs).
@@ -106,7 +107,7 @@ const PAIR = `(async (a, b) => {
 })`;
 
 /** Setup shows a picture of the desktop. The desktop that a person gets has to be that one. */
-async function desktop(x: Bench): Promise<void> {
+async function desktop(x: Bench, colorScheme: "light" | "dark"): Promise<void> {
 	const dir = process.env.PICTURES ?? join(x.dir, "..", "look"), t = await open(x), p = t.p as typeof t.p & { emulateMedia(o: object): Promise<void> };
 	mkdirSync(dir, { recursive: true });
 	await p.setViewportSize({ width: 1366, height: 768 });
@@ -119,20 +120,16 @@ async function desktop(x: Bench): Promise<void> {
 			last = now;
 		}
 	};
-	const themes = ["light", "dark"], shown: string[] = [], got: string[] = [], bad: string[] = [];
-	const theme = (colorScheme: string) => p.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+	// The PC has this theme from the beginning, as the PC of a person has.
+	await p.emulateMedia({ colorScheme, reducedMotion: "reduce" });
 	await p.click("#setup-own");
 	for (let at = await page(t); at !== "summary"; at = await page(t)) {
 		if (at === "use") await p.click("label:has(input[name=use][value=desktop])");
 		await p.click("#setup button.main");
 		await until(t, `a page after ${at}`, `document.getElementById('setup').dataset.page !== ${JSON.stringify(at)}`, 10_000);
 	}
-	for (const c of themes) {
-		await theme(c);
-		await until(t, `the ${c} scene`, `!!document.querySelector(".rr-loaded") && [...document.querySelectorAll(".rr-face")].every((f) => f.dataset.path.includes("/${c}/"))`, 30_000);
-		shown.push(await part(t, ".rr-desk"));
-	}
-	await theme("light");
+	await until(t, `the ${colorScheme} scene`, `!!document.querySelector(".rr-loaded") && [...document.querySelectorAll(".rr-face")].every((f) => f.dataset.path.includes("/${colorScheme}/"))`, 30_000);
+	const shown = await part(t, ".rr-desk");
 	await p.click("#setup button.main");
 	await ready(x, t);
 	await p.click("#setup button.main");
@@ -141,18 +138,10 @@ async function desktop(x: Bench): Promise<void> {
 	await until(t, "the desktop", `!document.getElementById("desktop").hidden && document.querySelector("#desktop canvas")?.style.visibility === "visible"`, 90_000);
 	// The bar and the icons come some seconds after the screen.
 	await sleep(8000);
-	for (const c of themes) {
-		await theme(c);
-		await sleep(3000);
-		got.push(await part(t, "#desktop canvas"));
-	}
-	for (const [i, c] of themes.entries()) {
-		const r = await p.evaluate(`${PAIR}(${JSON.stringify(shown[i])}, ${JSON.stringify(got[i])})`) as { same: number; picture: string };
-		writeFileSync(join(dir, `desktop-${c}.png`), Buffer.from(r.picture, "base64"));
-		x.note(`${c}: the picture in setup and the desktop share ${Math.round(r.same * 100)}% of their colours`);
-		if (r.same < 0.35) bad.push(`${c}: ${Math.round(r.same * 100)}%`);
-	}
-	if (bad.length) throw new Error(`the desktop is not the one that setup shows (at least 35% of the colours): ${bad.join(", ")}. Look at desktop-*.png in ${dir}`);
+	const got = await part(t, "#desktop canvas"), r = await p.evaluate(`${PAIR}(${JSON.stringify(shown)}, ${JSON.stringify(got)})`) as { same: number; picture: string }, same = `${Math.round(r.same * 100)}% of their colours`;
+	writeFileSync(join(dir, `desktop-${colorScheme}.png`), Buffer.from(r.picture, "base64"));
+	x.note(`${colorScheme}: the picture in setup and the desktop share ${same}`);
+	if (r.same < 0.35) throw new Error(`the desktop is not the one that setup shows, they share ${same}, and at least 35% are right. Look at desktop-${colorScheme}.png in ${dir}`);
 }
 
-await main({ pages: { run: look }, desktop: { run: desktop } });
+await main({ pages: { run: look }, desktop: { run: (x) => desktop(x, "light") }, dark: { run: (x) => desktop(x, "dark") } });

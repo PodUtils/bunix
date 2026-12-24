@@ -24,7 +24,7 @@ TERM = ["lxterminal", "--title=Terminal", "--geometry=42x9", "-e", "bash --rcfil
 WINDOWS = {
     # name: (window class, command, x, y, w, h, seconds, keys after the start, what)
     "files": ("pcmanfm", ["pcmanfm", home], 96, 28, 587, 307, 3, [], "the file manager"),
-    "terminal": ("lxterminal", TERM, 40, 262, 380, 232, 3, [], "the terminal with a true session"),
+    "terminal": ("lxterminal", TERM, 40, 262, 404, 232, 3, [], "the terminal with a true session"),
     "writer": ("libreoffice-writer", ["soffice", "--norestore", "--nologo", "--writer", home + "/Letter.odt"], 180, 182, 612, 252, 12, ["ctrl+F5"], "LibreOffice Writer with a letter"),
     "firefox": ("firefox", ["firefox-esr", "--no-remote", "--profile", home + "/.mozilla/firefox/look.default", "https://garden.example/small.html"], 284, 104, 508, 326, 15, [], "Firefox with a page of our own"),
     "editor": ("l3afpad", ["l3afpad", home + "/Projects/hello.py"], 350, 140, 438, 280, 3, [], "the editor with a small Python program"),
@@ -98,7 +98,7 @@ def main():
                 bx, by, bw, bh = box
                 away = min(by, 440 - (bh or 230)) * scale
                 before = set(parts.windows())
-                p = parts.start("dbus-run-session", "--", *cmd)
+                p = parts.start("dbus-run-session", "--", *cmd, clock=name == "terminal")  # its date is that of the bar
                 win = parts.until(name, lambda: next((w for w, (k, _) in parts.windows().items() if w not in before and cls in k), None), 90)
                 time.sleep(wait)
                 win = [w for w, (k, _) in parts.windows().items() if w not in before and cls in k][-1]

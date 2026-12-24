@@ -54,6 +54,8 @@ The existing test sleeps after recording each return. Each delay therefore appli
 
 `app/test/review/hold-visit.ts` passed in 64 seconds. The second close rejected a key waiting on the page. After `goOn`, the shell received it. A key sent immediately before the next close survived a kill. Both shell variables survived a move to another tab on the following return. Handover took 7,605 ms, including save, release and load.
 
+A hidden return still has an early-loss window. `hold-hidden.ts` hid a page with no input and no stats sample. At 693 ms its saved disk point was stale. A browser kill led to a cold boot with `snapshot-old`. The visible control still matched at 787 ms and resumed with its shell variable. `Saver.look()` treats a missing sample as a reason to sync. The worker's sync handler releases the hold. Keep explicit sync available. For a visibility-only sync with no input, have the worker check its untouched state before releasing.
+
 ## Memory cost
 
 On Node 24.24.0, 512 held 4 KiB requests referred to 2 MiB of a preallocated wasm memory. After GC, their JS heap cost was 314,960 bytes. With the close lock held, 4,096 requests referred to 16 MiB and added 2,421,384 heap bytes. Both trials added zero ArrayBuffer bytes and delivered the original backing buffer to the disk. These are synthetic queue sizes. The measurement does not establish the maximum queue depth of Linux.

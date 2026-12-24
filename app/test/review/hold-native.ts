@@ -16,8 +16,8 @@ const sum = async () => {
 	return hash.digest("hex");
 };
 let browser = await launchFolderBrowser(dir);
+let t = await Tab.open(browser, site);
 try {
-	let t = await Tab.open(browser, site);
 	await t.make();
 	await t.waitRunning();
 	await t.waitText(PROMPT);
@@ -55,6 +55,11 @@ try {
 	assert.equal(await t.must("cat /home/user/base-marker /home/user/layer-marker"), "base\nchanged");
 	assert.equal(await sum(), hash);
 	console.log("Two native-file returns kept the shell, base and overlay. The base file hash stayed the same.");
+} catch (e) {
+	console.log(await t.report().catch(String));
+	console.log(await t.p.evaluate("document.body.innerText.slice(-1800)").catch(String));
+	console.log(browser.console.slice(-12));
+	throw e;
 } finally {
 	await browser.close();
 	await site.stop();

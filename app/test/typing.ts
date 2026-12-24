@@ -125,7 +125,7 @@ await main({
 		await t.p.keyboard.press("Control+c");
 		await same("Ctrl+C with nothing selected");
 		// Not every shell prints ^C. The prompt says that the program ended.
-		await t.waitText(/sleep 1000\n(\^C\n)?user@\S+ ?$/);
+		await t.waitText(/sleep 1000\n(\^C)?\s*user@\S+ ?$/);
 		await t.type("echo wordtocopy");
 		await t.waitText(/\nwordtocopy\n/);
 		await t.p.evaluate("bunix.screen.term.selectAll()");

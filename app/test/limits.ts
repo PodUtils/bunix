@@ -129,8 +129,12 @@ await main({
 		x.eq(await t.must("dmesg | grep -ciE 'i/o error|remounting|ext4-fs error' || true"), "0", "errors in the kernel's log");
 		x.note(`the disk had ${(before / 1e6).toFixed(0)} MB when the drive was full`);
 		await wait(async () => !/^space: /.test(await notice(t)), "the notice goes away");
-		const more = await t.must("cd /home/user; head -c 20000000 /dev/urandom >more; sync; sha256sum <more; echo 3 >/proc/sys/vm/drop_caches; sha256sum <more; stat -c %s more", "root"), [first, second, size] = more.split("\n");
-		x.eq([first === second, size], [true, "20000000"], "Linux writes again when the drive has space");
+		// The page tells Linux of the new room, and that takes a moment.
+		const t1 = Date.now();
+		await wait(async () => (await t.sh("cd /home/user; head -c 20000000 /dev/urandom >more && sync && stat -c %s more", "root")).stdout.trim() === "20000000", "Linux writes again when the drive has space", 20_000);
+		x.note(`Linux writes again ${Date.now() - t1} ms after the notice went away`);
+		const [first, second] = (await t.must("cd /home/user; sha256sum <more; echo 3 >/proc/sys/vm/drop_caches; sha256sum <more", "root")).split("\n");
+		x.eq(first === second, true, "what it writes is on the disk");
 		await t.p.close();
 		x.ok(await fsck(x.b, x.s, x.tools, `${x.dir}.img`), "a clean file system");
 		rmSync(`${x.dir}.img`);

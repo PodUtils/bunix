@@ -370,6 +370,31 @@ test("closing the image releases a guest waiting for a stored chunk to be checke
 	assert.equal(im.store.ready(0), false);
 });
 
+test("closing during a Save-Data check ends the background load normally", async t => {
+	const d = directory(), s = site("");
+	s.bad = -1;
+	const first = await open(d, s, { hashes: null });
+	await first.fetchRange(0, 1);
+	first.close();
+
+	const im = await open(d, s), entered = Promise.withResolvers(), resume = Promise.withResolvers();
+	const digest = crypto.subtle.digest.bind(crypto.subtle);
+	t.mock.method(crypto.subtle, "digest", async (...args) => {
+		entered.resolve();
+		await resume.promise;
+		return digest(...args);
+	});
+	const rest = fetchRest(im, () => true, live(), () => true, 0);
+	try {
+		await entered.promise;
+		im.close();
+		assert.equal(await rest, false);
+	} finally {
+		resume.resolve();
+		im.close();
+	}
+});
+
 test("a completed background load leaves no retry or request timers pending", async () => {
 	const s = site(""), im = await open(directory(), s);
 	s.bad = -1;

@@ -120,8 +120,8 @@ export async function fetchRest(im: CachedImage, quiet: () => boolean, signal: A
 				await im.pause(Math.max(50, at - now()), progress.signal);
 				continue;
 			}
-			if (blocked() && !(await here(s))) {
-				await im.pause(5000);
+			if (blocked() && !(await here(s).catch(() => false))) {
+				await im.pause(5000, signal);
 				continue;
 			}
 			open.add(s);

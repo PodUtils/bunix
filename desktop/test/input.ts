@@ -24,6 +24,8 @@ await main(async () => {
 			// The title bar over the window has another height in each look.
 			await d.page.mouse.click(300, 200);
 			const top = 200 - await d.until("the first click", async () => Number(/^\d+ button 1 at \d+ (\d+)/m.exec((await d.sh("cat /tmp/events")).replaceAll("\0", ""))?.[1] ?? 0), 10_000);
+			// Its end too, or that comes into the empty list.
+			await d.until("the end of the first click", async () => /^\d+ button up 1 at /m.test((await d.sh("cat /tmp/events")).replaceAll("\0", "")), 10_000);
 			await d.sh("chmod 666 /tmp/events; : >/tmp/events; systemd-run --quiet --unit=hog sh -c 'while :; do :; done'");
 			for (let i = 0; i < 40; i++) {
 				const y = 34 + ((i * 5) % 14) * 19, [name, code] = Object.entries(keys)[i % 4]!;

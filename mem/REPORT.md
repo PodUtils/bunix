@@ -193,3 +193,48 @@ An additional boot trial changed only the root-image adapter on the comparison S
 Deferring the guest helper in a disposable worker gave first-shell times of 22,524 and 21,207 ms. The ordinary worker took 20,928 and 20,979 ms. The production worker still starts the helper promptly.
 
 Increasing the contiguous read limit from 4 MiB to 8 MiB reduced cold-boot image requests from 14 to 11. The larger limit took 17,202 and 18,015 ms to the shell. The default took 18,024 and 16,219 ms. The larger limit gave no repeatable speed gain. The production read limit and guest page cache are unchanged.
+
+## Park on the joined branch
+
+The joined planner at be6dfa3f distinguishes a running checkpoint from
+a park. A short CPU burst can reset the idle sample. It does not restart
+the full delay after every wake. The job check still protects a running
+program. The two tests in plan.test.ts failed with the planner from
+6de1560 and passed with the joined planner on hosted Linux.
+
+On Windows with Edge 159.0.4402.55 the 805b86f tree passed these checks.
+
+    node app/test/e2e.ts tabs refuse park
+    node app/test/again.ts kill --rounds 20 --quiet 8 --limit 2000 --timings
+
+The park case took 77 s. All 20 visits parked before the kill. The
+slowest park took 4452 ms. All 20 recovered the file, shell variable and
+saved terminal text. The shell answered in 615 to 695 ms, median 657 ms.
+The run exited 0. [Windows run](https://github.com/PodUtils/bunix/actions/runs/51627678814)
+
+afa8f152 adds the --require-park option. A control on hosted Chromium
+reported a running guest in its last sample. The return recovered all
+three items. The test printed "PASS kill: 1/1" and "FAIL park: 0/1".
+It exited 1. The ordinary cold park case passed. The hosted types,
+memory and app check exited 0 with 205 memory tests.
+
+## Interrupted first save on return
+
+On clean main at afa8f152, the following command interrupted a returned
+guest after the disk seal and before the first RAM write.
+
+    PAIR_TRACE=1 node mem/test/return-close.ts reload sealed
+
+The synced file survived. The tmpfs marker was absent. The guest booted
+with snapshot-old and the browser showed zero dialogs. The trace counted
+63 disk requests after the first 200 ms. The first 24 recorded requests
+overlapped the resume hook. The issuing processes are unknown.
+The test exited 1. The production disk still lacks a durable block map
+for the previous RAM. A new protected write must stay on the live disk.
+
+### For the page engineer
+
+f9b76176 builds tools/pair-worker.js with the test archive. c0e0bfe2
+serves it when the runner has no SDK source. On hosted Linux the close
+test reached the seal using the archive alone. It kept the synced file,
+lost the tmpfs marker and exited 1.

@@ -192,7 +192,9 @@ fi
 # Then the page.
 node deploy/deploy.mjs "$@" --record "$dir/site-$run.json"
 sleep 20
-places --rounds 2 || { echo "publish-site: THE PUBLIC SITE DOES NOT GIVE ALL FILES" >&2; exit 1; }
+# An older version did not ask the host to leave its page alone.
+if [ "$back" = 1 ]; then set -- --rounds 2; else set -- --page --rounds 2; fi
+places "$@" || { echo "publish-site: THE PUBLIC SITE DOES NOT GIVE ALL FILES" >&2; exit 1; }
 
 live=$(start live.yml ${test:+-f "url=$test"})
 echo "publish-site: live test https://github.com/$repo/actions/runs/$live"

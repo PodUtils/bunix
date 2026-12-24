@@ -40,9 +40,10 @@ export class Saver {
 	#savedInput = 0;
 	#checkedAt = -Infinity;
 	#parkedAt = 0;
-	/** The last look, and whether there is a save since the start. Until then a short quiet moment counts. */
+	#readyAt = 0;
+	/** The last look, and whether the guest stood still since the start. Until then a short quiet moment counts. */
 	#lookedAt = -Infinity;
-	#saved = false;
+	#stood = false;
 	#looking = false;
 	#held = 0;
 
@@ -55,7 +56,15 @@ export class Saver {
 	/** Another worker, or another start of the guest. The first save comes at the first quiet moment, and it writes what the guest has by itself. */
 	started(): void {
 		this.#checkedAt = this.#s.host.now();
-		this.#saved = false;
+		this.#stood = false;
+		this.#readyAt = 0;
+		this.#plan.started();
+	}
+	/** The boot ends with this answer of the guest. */
+	async ready<T>(answer: Promise<T>): Promise<T> {
+		const r = await answer;
+		this.#readyAt = this.#s.host.now();
+		return r;
 	}
 	typed(): void {
 		this.#input++;
@@ -93,13 +102,13 @@ export class Saver {
 		const { machine: m, state, host } = this.#s;
 		// One look at a time, with the save that comes of it.
 		if (!m || this.#looking || this.#held || state !== "running" || !["running", "parked"].includes(m.state) || m.ending) return null;
-		if (this.#saved && host.now() - this.#lookedAt < LOOK_MS) return null;
+		if (this.#stood && host.now() - this.#lookedAt < LOOK_MS) return null;
 		this.#lookedAt = host.now();
 		this.#looking = true;
 		try {
 			const input = this.#input, s = await m.refresh().catch(() => null) as MachineStats | null, now = host.now();
 			if (!s || this.#held || input !== this.#input || this.#s.machine !== m || this.#s.state !== "running") return null;
-			const step = this.#plan.next({ now, hiddenSince: this.#hiddenSince, typedAt: this.#typedAt, stats: s });
+			const step = this.#plan.next({ now, hiddenSince: this.#hiddenSince, typedAt: this.#typedAt, readyAt: this.#readyAt, stats: s });
 			if (step === "sleep") return step;
 			if (step) await this.keep(step).catch((e) => this.#s.log(`${step}: ${(e as Error).message}`));
 			return null;
@@ -127,8 +136,8 @@ export class Saver {
 				if (step === "park") this.#parkedAt = host.now();
 				if (step === "keep") await m.resume();
 				if (this.#s.machine === m) this.#savedInput = input;
-				this.#plan.wrote(bytes);
-				this.#saved = true;
+				this.#plan.wrote(bytes, step);
+				this.#stood ||= step === "park";
 				this.#s.log(`saved (${step}): ${(bytes / 1e6).toFixed(0)} MB in ${host.now() - t0} ms`);
 				return bytes;
 			} catch (e) {

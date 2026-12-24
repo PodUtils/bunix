@@ -90,7 +90,9 @@ host can serve it on https:
 4. A quiet machine is saved some seconds after the last work, and then it
    stands still until something needs it: a key, an order of the page, a frame
    from the network. So its save stays good. A machine with a program of the
-   user that must not stop goes on after each save.
+   user that must not stop goes on after each save. After a start the first
+   half second of quiet counts, until Linux has stood still once: a save after
+   which it went on is old with its next write.
 5. While the page is hidden for 10 minutes and Linux is quiet, the machine
    sleeps: all its memory goes back to the PC.
 
@@ -152,6 +154,7 @@ node app/test/limits.ts [CASE...]         # edge headers pieces full memory upda
 node app/test/net.ts [CASE...]            # alone relay
 node app/test/debs.ts                     # packages for the next line
 node app/test/survive.ts close|tab|browser 20
+node app/test/cold-close.ts [CASE...]     # start setup: the end of the page some seconds after a start from the disk
 node app/test/copies.ts                   # 20 copies of one golden machine
 node app/test/updates.ts [CASE...]        # tabs between missing config policy: new versions of the site
 node app/test/sizes.ts [MBIT...]          # what a first visit downloads, and slow lines

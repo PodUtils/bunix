@@ -46,6 +46,7 @@ jobs:
           . ./scripts/cloud-env.sh
           node app/test/e2e.ts first tabs resume
           node app/test/typing.ts
+          node app/test/cold-close.ts start setup
       - name: Copies are different machines, saved files, updates
         run: |
           . ./scripts/cloud-env.sh

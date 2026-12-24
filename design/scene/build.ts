@@ -16,7 +16,7 @@ export function scenePage(html: string, systems: string[], first: string) {
 			const name = `scene/${set}/${theme}/${f}`;
 			files.push({ name, path: join(dir, f) });
 			const plate = /^(\w+)\.([12])\.webp$/.exec(f);
-			if (plate) links.push(`<link rel="preload" as="image" type="image/webp" fetchpriority="high" href="%BASE%${name}" data-set="${set}" data-theme="${theme}" data-scale="${plate[2]}" data-id="${plate[1]}">`);
+			if (plate) links.push(`<link rel="preload" as="image" type="image/webp" fetchpriority="low" href="%BASE%${name}" data-set="${set}" data-theme="${theme}" data-scale="${plate[2]}" data-id="${plate[1]}">`);
 		}
 	}
 	const css = readFileSync(join(relief, "inline.css"), "utf8").split("\n").filter(line => {

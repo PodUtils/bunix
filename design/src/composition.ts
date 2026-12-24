@@ -9,6 +9,8 @@ export interface State {
 	pose: "choose" | "making" | "ready" | "asleep" | "awake" | "problem";
 	theme: "light" | "dark";
 	system: string;
+	/** The first parts of Linux are here, so the colour of what comes next may be loaded. */
+	first: boolean;
 	layers: Layer[];
 }
 
@@ -65,5 +67,5 @@ export function composition(s: SceneState, theme: State["theme"]): State {
 		const colour = show === "making" || show === "problem" ? installed : show !== "asleep";
 		return { ...photo, colour };
 	});
-	return { system: key, pose: show, theme, layers };
+	return { system: key, pose: show, theme, first: bytes >= .2, layers };
 }

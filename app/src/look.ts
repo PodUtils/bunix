@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: 0BSD
-import { keepEarly } from "../../design/src/keep.ts";
+import { keepEarly, SHARP } from "../../design/src/keep.ts";
 import { windows } from "../../design/src/programs.ts";
 import type { Stage, StageOptions } from "../../design/src/stage.ts";
 import type { MachineRecord } from "./machines.ts";
@@ -62,7 +62,7 @@ export class Look {
 		const set = desktop && links.some(l => l.dataset.set === `${id}-desktop`) ? `${id}-desktop` : `${id}-terminal`;
 		const theme = document.documentElement.dataset.theme ??
 			(matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
-		const scale = matchMedia("(min-resolution: 1.1dppx)").matches ? "2" : "1";
+		const scale = matchMedia(SHARP).matches ? "2" : "1";
 		const available = links.filter(l => l.dataset.set === set && l.dataset.theme === theme && l.dataset.scale === scale);
 		if (!available.length) return;
 		const ids = new Set(["core", ...windows(features, id => available.some(l => l.dataset.id === id)).map(([id]) => id)]);

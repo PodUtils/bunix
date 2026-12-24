@@ -31,6 +31,14 @@ test("system layers follow the bytes, including roles that have not reported", (
 	assert.ok(last.every(l => l.colour));
 });
 
+test("no colour is asked for before the first parts of Linux are here", () => {
+	const share = { kernel: 10, image: 90 };
+	assert.equal(picture({ share, parts: {} }).first, false);
+	assert.equal(picture({ share, parts: { kernel: 1 } }).first, false);
+	assert.equal(picture({ share, parts: { kernel: 1, image: .2 } }).first, true);
+	assert.equal(picture({ share, parts: {}, step: "starting" }).first, true);
+});
+
 test("each program follows its own installation result", () => {
 	const layers = picture({ step: "features", done: ["desktop", "office"], part: .99 }).layers;
 	assert.equal(layers.find(l => l.id === "writer")?.colour, true);

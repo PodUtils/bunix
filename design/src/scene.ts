@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: 0BSD
 import { travel } from "./journey.ts";
-import { keepEarly } from "./keep.ts";
+import { keepEarly, SHARP } from "./keep.ts";
 import type { Layer, State } from "./composition.ts";
 import { exchange, type Exchange } from "./motion.ts";
 
@@ -40,7 +40,7 @@ export function mount(sheet: HTMLElement, options: { base: string; reduced: bool
 	desk.append(stage);
 	sheet.append(desk);
 	sheet.classList.add("rr-mounted");
-	const density = matchMedia("(min-resolution: 1.1dppx)").matches ? 2 : 1;
+	const sharp = matchMedia(SHARP);
 	const assets = new Map<string, Asset>();
 	let state: State | null = null;
 	let key = "";
@@ -57,6 +57,7 @@ export function mount(sheet: HTMLElement, options: { base: string; reduced: bool
 	function address(l: Layer, colour: boolean) {
 		const shared = key.endsWith("-terminal") || standard.has(l.id);
 		const name = shared ? "core" : encodeURIComponent(l.id);
+		const density = sharp.matches ? 2 : 1;
 		return `${options.base}${encodeURIComponent(key)}/${state!.theme}/${name}.${colour ? density : density === 2 ? "r2" : "r"}.webp`;
 	}
 
@@ -67,6 +68,8 @@ export function mount(sheet: HTMLElement, options: { base: string; reduced: bool
 		const item: Asset = { image, status: "loading" };
 		assets.set(path, item);
 		image.decoding = "async";
+		// Nothing here may take the line from the parts of Linux.
+		image.fetchPriority = "low";
 		image.src = path;
 		keepEarly(path);
 		void image.decode().then(() => settle("ready"), () => settle("failed"));
@@ -178,8 +181,8 @@ export function mount(sheet: HTMLElement, options: { base: string; reduced: bool
 			if (state.pose === "making") {
 				keep.add(wet);
 				keep.add(dry);
-				load(wet);
 				load(dry);
+				if (state.first) load(wet);
 			}
 			if (asset.status === "ready") {
 				paths.push(target);
@@ -282,6 +285,7 @@ export function mount(sheet: HTMLElement, options: { base: string; reduced: bool
 	const setup = document.querySelector("#setup");
 	if (setup) changes.observe(setup, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-page", "hidden"] });
 	window.addEventListener("online", online);
+	sharp.addEventListener("change", update);
 	align();
 	return {
 		set, resize: align,
@@ -290,6 +294,7 @@ export function mount(sheet: HTMLElement, options: { base: string; reduced: bool
 			if (disposed) return;
 			disposed = true;
 			window.removeEventListener("online", online);
+			sharp.removeEventListener("change", update);
 			observer.disconnect();
 			changes.disconnect();
 			cancelAnimationFrame(dirtyFrame);

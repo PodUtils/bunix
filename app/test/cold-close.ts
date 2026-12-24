@@ -24,7 +24,7 @@ async function end(x: Bench, t: Tab, [rest, way]: (typeof ENDS)[number], name: s
 		if (await t.p.evaluate("bunix.session.machine?.state === 'parked'")) still ||= Date.now() - t0;
 		await sleep(50);
 	}
-	const log = (await t.report()).log.filter((l) => /saved \(/.test(l)).join(" | "), before = x.b.asked;
+	const log = (await t.report()).log.filter((l) => /saved \(/.test(l)).join(" | "), before = x.b.asked, seen = (await t.text()).slice(-400);
 	if (way === "tab") {
 		await x.b.ctx.newPage();
 		await t.p.close({ runBeforeUnload: true });
@@ -37,8 +37,9 @@ async function end(x: Bench, t: Tab, [rest, way]: (typeof ENDS)[number], name: s
 	const next = await open(x, way === "kill" ? "kill" : ""), r = await next.mayStartAnew("each lost program is counted, and a loss without a question is the fault");
 	await next.waitText(PROMPT);
 	await next.type("echo it-$P-");
-	const there = new RegExp(`\\nit-${name}-\\n`).test(await next.waitText(/\nit-.*-\n/)), what = `${name}: ${way} ${rest} s after the prompt`;
+	const after = await next.waitText(/\nit-.*-\n/), there = new RegExp(`\\nit-${name}-\\n`).test(after), what = `${name}: ${way} ${rest} s after the prompt`;
 	x.note(`${what}: ${there ? "there again" : `LOST (${r.how} ${r.why?.code ?? ""})`}${asked ? ", asked" : ""}; first still after ${still || "-"} ms; ${log}`);
+	if (!there) x.note(`the terminal before the end: ${JSON.stringify(seen)}; and in the next visit: ${JSON.stringify(after.slice(-400))}`);
 	if (!there && !asked) lost.push(what);
 	return next;
 }

@@ -46,7 +46,9 @@ const counter = async (x: Bench, full: boolean, renew = false) => {
 		x.eq((await t.waitRunning()).how, "resumed", "the counter resumed");
 	}
 	await t.waitFor("workLines.length >= 8");
-	const result = await t.p.evaluate((full: boolean) => {
+	const budget = Number(process.env.HOLD_CLOSE_MS ?? 2000);
+	x.ok(Number.isFinite(budget) && budget > 0 && budget < 5000, "finish the close check before automatic go-on");
+	const result = await t.p.evaluate(({ full, budget }: { full: boolean; budget: number }) => {
 		const page = globalThis as unknown as {
 			workLines: { n: number }[];
 			bunix: { session: { machine: { use(): void; saveNow(ms: number): boolean } } };
@@ -54,8 +56,9 @@ const counter = async (x: Bench, full: boolean, renew = false) => {
 		const m = page.bunix.session.machine;
 		if (full) m.use();
 		const last = page.workLines.at(-1)!.n, begin = performance.now();
-		return { last, saved: m.saveNow(2000), ms: Math.round(performance.now() - begin) };
-	}, full);
+		return { last, saved: m.saveNow(budget), ms: Math.round(performance.now() - begin) };
+	}, { full, budget });
+	x.note(`close budget ${budget} ms, confirmed ${result.saved} in ${result.ms} ms`);
 	x.ok(result.saved, "the trial needs a confirmed close");
 	x.b.kill("browser");
 	await x.b.gone();

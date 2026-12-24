@@ -460,7 +460,7 @@ export class Machine extends EventTarget {
 
 	async refresh(): Promise<MachineStats> {
 		const s = await this.#call<VmStats>("stats");
-		this.stats = { ...s, state: this.state, hostCacheBytes: s.image?.ramBytes ?? 0, lastCompaction: this.lastCompaction, compactions: this.compactions };
+		this.stats = { ...s, offline: s.offline && !this.#opts.partial, state: this.state, hostCacheBytes: s.image?.ramBytes ?? 0, lastCompaction: this.lastCompaction, compactions: this.compactions };
 		this.#emit("stats", this.stats);
 		return this.stats;
 	}

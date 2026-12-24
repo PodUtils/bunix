@@ -18,40 +18,73 @@
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { mkdirSync, mkdtempSync, openAsBlob, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { readEnvelope } from "../src/envelope.ts";
 import { words } from "../src/words.ts";
-import type { Release, System } from "../src/release.ts";
+import type { Digest, Release, System } from "../src/release.ts";
 import { selectionFor, withSelection } from "../systems/layers.ts";
 import { packages } from "../systems.ts";
 import { main, type Bench } from "./case.ts";
 import { leave, open, page, ready } from "./setup-steps.ts";
 import { sleep, type Tab } from "./site.ts";
 
-/** Make a private test package with two marker files and no guest packages. */
-function fixture(at: string): void {
+/** The list of the packages in the image: its own system reads it. */
+async function packageList(): Promise<string> {
+	const sdk = await import(new URL("../.work/sdk/js/node.ts", import.meta.url).href), p = packages()[0]!;
+	const vm = await sdk.createKernel({
+		worker: true, kernel: readFileSync(p.kernel), memoryMiB: p.system.memoryMiB, cpus: 1, cmdline: p.system.cmdline,
+		distro: { kind: "file", path: p.image, sha256: p.root.sha256, readOnly: true },
+	});
+	try {
+		const { exitCode, stdout } = await vm.exec("/bin/cat", ["/var/lib/dpkg/status"], { timeout: 60_000 });
+		if (exitCode !== 0 || !stdout.includes("\nPackage: dpkg\n")) throw new Error("the image did not give its list of packages");
+		return stdout;
+	} finally {
+		vm.stop({ reason: "the list is here" });
+		await vm.exited;
+	}
+}
+
+/**
+ * Make a private test package as a real selection is: a disk for each of two
+ * programs, with a marker file and the names of the files of its package, and
+ * a last disk that has the list of all packages.
+ */
+async function fixture(at: string): Promise<void> {
 	const p = packages()[0]!, dir = join(at, "layers", p.id), system = join(at, "system");
 	mkdirSync(dir, { recursive: true });
 	mkdirSync(system);
 	const { guest: _guest, disks: _disks, cmdline: _cmdline, agent: _agent, ...own } = p.system;
 	const put = (file: string, value: unknown) => writeFileSync(file, JSON.stringify(value));
 	put(join(system, "system.json"), { format: 1, id: p.id, image: p.image, kernel: p.kernel, ...own });
-	const features: Record<string, object> = {}, layers = [];
-	for (const [id, number] of [["lower", "10"], ["upper", "20"]] as const) {
-		const name = "kwlayer-" + number, file = join(dir, id + ".erofs"), tree = mkdtempSync(join(at, "tree-"));
-		const marker = "/usr/lib/kw-layer/id-" + number;
+	const features: Record<string, object> = {}, layers: { name: string; sha256: string }[] = [];
+	const disk = (id: string, number: string, files: Record<string, string | Buffer>) => {
+		const file = join(dir, id + ".erofs"), tree = mkdtempSync(join(at, "tree-"));
 		try {
-			mkdirSync(join(tree, "usr/lib/kw-layer"), { recursive: true });
-			writeFileSync(join(tree, marker), id + "\n");
-			// More than one piece, so that a part of it can be missing.
-			if (id === "upper") writeFileSync(join(tree, "usr/lib/kw-layer/padding"), Buffer.alloc(5 * 2 ** 20, 19));
-			execFileSync("mkfs.erofs", ["-T", "0", "-L", name, file, tree], { stdio: "ignore" });
+			for (const [path, data] of Object.entries(files)) {
+				mkdirSync(dirname(join(tree, path)), { recursive: true });
+				writeFileSync(join(tree, path), data);
+			}
+			execFileSync("mkfs.erofs", ["-T", "0", "-L", "kwlayer-" + number, file, tree], { stdio: "ignore" });
 		} finally {
 			rmSync(tree, { recursive: true, force: true });
 		}
-		features[id] = { group: "daily", needs: id === "upper" ? ["lower"] : [], packages: [], check: ["cat", marker] };
 		layers.push({ name: id, sha256: createHash("sha256").update(readFileSync(file)).digest("hex") });
+	};
+	for (const [id, number] of [["lower", "10"], ["upper", "20"]] as const) {
+		const marker = "/usr/lib/kw-layer/id-" + number;
+		disk(id, number, {
+			[marker]: id + "\n", [`/var/lib/dpkg/info/kw-${id}.list`]: marker + "\n",
+			[`/var/lib/dpkg/info/kw-${id}.md5sums`]: `${createHash("md5").update(id + "\n").digest("hex")}  ${marker.slice(1)}\n`,
+			// More than one piece, so that a part of it can be missing.
+			...(id === "upper" ? { "/usr/lib/kw-layer/padding": Buffer.alloc(5 * 2 ** 20, 19) } : {}),
+		});
+		features[id] = { group: "daily", needs: id === "upper" ? ["lower"] : [], packages: [], check: ["cat", marker] };
+		if (id === "upper") {
+			const more = ["lower", "upper"].map((x) => `Package: kw-${x}\nStatus: install ok installed\nArchitecture: all\nVersion: 1\nMaintainer: test <test@example.org>\nDescription: ${x}\n`);
+			disk("lower+upper.select", "30", { "/usr/lib/kw-layer/id-30": "list\n", "/var/lib/dpkg/status": [(await packageList()).trimEnd() + "\n", ...more].join("\n") });
+		}
 		put(join(dir, id + ".json"), { schema: "podos-selection-1", system: p.id, base: p.root.sha256, features: Object.keys(features), layers });
 	}
 	put(join(system, "features.json"), features);
@@ -59,7 +92,7 @@ function fixture(at: string): void {
 
 if (process.argv[2] === "--make") {
 	if (!process.argv[3]) throw new Error("give an empty fixture directory");
-	fixture(process.argv[3]);
+	await fixture(process.argv[3]);
 	process.exit(0);
 }
 
@@ -106,6 +139,9 @@ function plan(x: Bench): { system: string; release: Release; p: System } {
 	}
 	throw new Error("the site has no selection: build it with LAYERS");
 }
+
+/** The layer of the last program of a selection. The last layer of all has the list of the packages. */
+const lastOf = (r: Release, p: System): Digest => p.layers!.findLast((d) => r.parts[d]!.of?.length) ?? p.layers!.at(-1)!;
 
 /** Make a machine with this release and start it, as the page does with that of the site. */
 const make = (t: Tab, o: { release: Release; system: string }): Promise<void> => t.p.evaluate(({ release, system }) => {
@@ -239,14 +275,15 @@ await main({
 	} },
 
 	part: { async run(x) {
-		const { t, ids, id, p } = await first(x), top = p.layers!.at(-1)!, part = x.s.release.parts[top]!, name = p.layered!.at(-1)!;
+		const { t, ids, id, p } = await first(x), top = lastOf(x.s.release, p), part = x.s.release.parts[top]!, name = p.layered!.at(-1)!;
 		x.ok(part.files.length > 3 && part.of?.length, "a layer of one program with more than three pieces");
 		// What a person changes in a system: a file in the home, a setting, a program, and a database.
 		const deb = (n: string) => `rm -rf /tmp/${n} && mkdir -p /tmp/${n}/DEBIAN /tmp/${n}/usr/bin && printf 'Package: ${n}\\nVersion: 1\\nArchitecture: all\\nMaintainer: x <x@x>\\nDescription: x\\n' >/tmp/${n}/DEBIAN/control && echo ${n} >/tmp/${n}/usr/bin/${n} && dpkg-deb -b /tmp/${n} /tmp/${n}.deb >/dev/null && dpkg -i /tmp/${n}.deb >/dev/null && sync`;
-		const state = "cat /home/user/f /home/user/g /etc/sys /etc/lost /var/lib/mine/db 2>/dev/null; for p in tool-old tool-new; do dpkg-query -W -f '${Package} ${Status}\\n' $p 2>/dev/null; done; dpkg --audit; stat -c %Y /var/lib/dpkg/status";
+		const state = "cat /home/user/f /home/user/g /etc/sys /etc/lost /var/lib/mine/db 2>/dev/null; for p in kw-lower kw-upper tool-old tool-new; do dpkg-query -W -f '${Package} ${Status}\\n' $p 2>/dev/null; done; dpkg --audit; stat -c %Y /var/lib/dpkg/status";
 		await t.must(`echo mine >/home/user/f; echo sys >/etc/sys; mkdir -p /var/lib/mine; echo 'db 1' >/var/lib/mine/db; chown user: /home/user/f; ${deb("tool-old")}`);
 		const before = await t.must(state);
-		x.match(before, /^mine\nsys\ndb 1\ntool-old install ok installed\n\d+$/);
+		x.match(before, /^mine\nsys\ndb 1\nkw-lower install ok installed\nkw-upper install ok installed\ntool-old install ok installed\n\d+$/);
+		const count = "grep -c ^Package: /var/lib/dpkg/status", all = Number(await t.must(count));
 		await until(() => t.p.evaluate("bunix.session.machine.stats?.saved"), "a save");
 		await leave(x, t);
 		await x.browser();
@@ -272,11 +309,18 @@ await main({
 		x.eq(await o.p.evaluate("bunix.session.without"), [name], "what the start leaves out");
 		const bar = () => o.p.evaluate("document.getElementById('without').checkVisibility() && document.getElementById('without-now').textContent");
 		x.match(String(await bar()), /^Started without .*Only your home folder is saved\.$/);
-		x.match(await o.must(`${state}; ls /usr/lib/kw-layer/id-* | wc -l; [ -e /usr/lib/kw-layer/padding ] && echo half || echo none`), new RegExp(`^mine\\n\\d+\\n${p.layers!.length - 1}\\nnone$`), "the home, and else a new Linux without the program");
+		// The disks that Linux has are whole, but the system is not: the page offers no copy of all of it, and promises no start without internet.
+		await until(() => o.p.evaluate("((i) => i && i.chunks === i.total)(bunix.session.machine.stats?.image)"), "the image and the other layers");
+		await o.p.evaluate("void bunix.menu.do('save')");
+		await until(() => o.p.evaluate("document.getElementById('d-save').open"), "the question what to save");
+		x.eq(await o.p.evaluate("[...['save-whole', 'save-small'].flatMap((id) => { const i = document.getElementById(id); return [i.disabled, i.checked]; }), document.getElementById('save-ok').disabled, document.body.dataset.offline]"), [true, false, false, true, false, "not-yet"], "the choices of a copy, and the promise");
+		await o.p.keyboard.press("Escape");
+		x.match(await o.must(`${state}; ls /usr/lib/kw-layer/id-* | wc -l; [ -e /usr/lib/kw-layer/padding ] && echo half || echo none`), new RegExp(`^mine\\nkw-lower install ok installed\\n\\d+\\n${p.layers!.length - 1}\\nnone$`), "the home, and else a new Linux without the program");
+		x.eq([Number(await o.must(count)), await o.must("apt-get check >/dev/null && echo good")], [all - 2, "good"], "the list has all packages but the lost one and the one of the user");
 		await o.type("pwd; cat f; echo later >g; echo w$((40+2))");
 		x.match(await o.waitText(/\nw42\s/), /\/home\/user\nmine\n/, "the console is in the home of the user");
 		await o.must(`echo lost >/etc/lost; echo other >/etc/sys; mkdir -p /var/lib/mine; echo 'db 2' >/var/lib/mine/db; ${deb("tool-new")}`);
-		x.match(await o.must(state), /^mine\nlater\nother\nlost\ndb 2\ntool-new install ok installed\n\d+$/);
+		x.match(await o.must(state), /^mine\nlater\nother\nlost\ndb 2\nkw-lower install ok installed\ntool-new install ok installed\n\d+$/);
 		// Another notice does not take the line away, and a closing tab asks.
 		await o.p.evaluate("document.getElementById('notice').hidden = true");
 		x.ok(await bar(), "the line stays");
@@ -292,11 +336,12 @@ await main({
 		await back.waitRunning(120_000);
 		x.eq(await back.p.evaluate("[bunix.session.without, document.getElementById('without').hidden]"), [[], true], "Linux with all");
 		x.eq(await back.must(IDS), ids, "all layers, and no safe mode");
+		x.eq(Number(await back.must(count)), all, "all packages are in the list again");
 		x.eq(await back.must(state), before.replace("mine\n", "mine\nlater\n"), "the settings, the programs and the database of before, and both files of the home");
 	} },
 
 	skip: { async run(x) {
-		const { p } = plan(x), top = p.layers!.at(-1)!, name = p.layered!.at(-1)!, all = [...p.layered!], t = await x.tab();
+		const { p, release } = plan(x), top = lastOf(release, p), name = p.layered!.at(-1)!, all = [...p.layered!], t = await x.tab();
 		await t.waitView("setup");
 		x.s.refuse = (path) => path.startsWith(`/c/${top}/`);
 		await t.p.evaluate(`void bunix.setup.install(bunix.newest, { format: 1, system: ${JSON.stringify(plan(x).system)}, features: ${JSON.stringify(all)}, settings: { name: "", title: "", language: "en-US", keyboard: "us", zone: "Etc/UTC", memoryMiB: null, diskGiB: null } })`);
@@ -323,7 +368,7 @@ await main({
 		x.eq(await o.p.evaluate(`navigator.locks.request("bunix-machine-" + ${JSON.stringify(id)}, () => bunix.removeMachine(${JSON.stringify(id)})).then(() => bunix.machines.list()).then((l) => l.length)`), 1, "one machine is left");
 		await o.p.evaluate(`bunix.newest = ${JSON.stringify(x.s.release)}; void 0`);
 		const stores = () => o.p.evaluate("(async () => { const b = await navigator.storageBuckets.open('web-disk'); return Array.fromAsync((await (await b.getDirectory()).getDirectoryHandle('images')).keys()); })()") as Promise<string[]>;
-		const [keep, drop] = [small.layers[0]!, p.layers!.at(-1)!].map((d) => x.s.release.parts[d]!.tree!);
+		const [keep, drop] = [small.layers[0]!, lastOf(x.s.release, p)].map((d) => x.s.release.parts[d]!.tree!);
 		x.ok((await stores()).includes(drop!), "it was on the drive");
 		await until(() => o.p.evaluate("bunix.clean().then((x) => !!x)"), "the clean-up");
 		const left = await stores();

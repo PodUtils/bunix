@@ -10,6 +10,7 @@ import { PROTOCOL } from "../../mem/src/protocol.ts";
 import { CodedError } from "../../mem/src/codes.ts";
 import type { Content } from "./content.ts";
 import type { About } from "./envelope.ts";
+import type { Machines } from "./machines.ts";
 import { isDigest, onImage, partsOf, pieceName, type Digest, type Named, type Part, type Release, type System } from "./release.ts";
 
 /** releases.json. The build writes the first one, and each publishing adds to it (deploy/). */
@@ -52,14 +53,31 @@ function usable(release: Release, system: string): Fit | null {
 	return release.systems[system]!.protocol === PROTOCOL ? { release, system } : null;
 }
 
-/** The newest release whose image this disk lies on, with the kernel of the site now. Null: the site does not know the image. */
-export async function releaseFor(about: Wanted, newest: Release, content: Content): Promise<Fit | null> {
+/** Resolve a published image first. A small import can also use an image named by a ready local machine. */
+export async function releaseFor(about: Wanted, newest: Release, content: Content, machines?: Pick<Machines, "list" | "release">): Promise<Fit | null> {
 	const now = systemOf(newest, about);
 	if (now) return usable(newest, now);
 	const name = await listed(about.image, content);
-	if (!name) return null;
-	const old = await content.release(name), system = systemOf(old, about);
-	return system ? usable(onImage(newest, old, system), system) : null;
+	let failure: unknown;
+	if (name) {
+		try {
+			const old = await content.release(name), system = systemOf(old, about);
+			if (system) return usable(onImage(newest, old, system), system);
+		} catch (e) {
+			if (!machines) throw e;
+			failure = e;
+		}
+	}
+	if (machines) for (const record of await machines.list()) {
+		const local = await machines.release(record.id).catch(() => null);
+		if (local?.systems[record.system]?.image !== about.image) continue;
+		const p = local.parts[about.image];
+		if (p?.role !== "image" || !p.chunks || !isDigest(p.tree)) continue;
+		// Only the image description comes from this machine. The current site supplies the programs.
+		return releaseWith({ digest: about.image, bytes: p.bytes, chunks: p.chunks, tree: p.tree }, about, newest);
+	}
+	if (failure) throw failure;
+	return null;
 }
 
 /** Bytes of a piece in the names of the files. The site does not have these files. */

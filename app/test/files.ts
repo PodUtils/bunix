@@ -112,7 +112,7 @@ async function fullDuringImport(x: Bench, t: Tab, file: string, tree: string): P
 	try {
 		await open(t, file);
 		await wait(async () => x.s.asked.includes(seen) && /space|room|tab/i.test(await said(t)), "the final storage error reaches the page");
-		x.eq(await said(t), words.noRoomFile, "the drive has no room for it");
+		x.eq(await said(t), words.noRoomFile, "the import reports the directory sync quota failure");
 		x.eq(await count(t), 0, "the failed import published no machine");
 		x.eq(await places(t), 0, "the failed import removed its unfinished machine");
 	} finally {
@@ -231,6 +231,8 @@ await main({
 	/** The site changes: it still opens the files of the releases that it lists, and others only with their image, with the kernel of the site. */
 	foreign: { async run(x) {
 		const a = await saved(x), now = process.env.OUT!, other = otherImage(`${x.dir}-other`), show = new Switch(x, now);
+		await a.t.must("echo newer >/home/user/small-only; sync");
+		await save(x, a.t, "small");
 		await show.to(other);
 		let t = await elsewhere(x);
 		await open(t, a.small);
@@ -247,6 +249,15 @@ await main({
 		await t.waitRunning();
 		x.eq(await t.must("sha256sum </home/user/big"), a.sum, "the file at the next visit");
 
+		// The local image can now serve the newer small backup. The site's list is still unchanged.
+		await imageHere(t);
+		const before = await count(t), first = await t.p.evaluate("bunix.record.id");
+		await open(t, a.small);
+		await wait(async () => await count(t) === before + 1 && await t.p.evaluate("bunix.record.id") !== first, "the small backup opens beside the whole one");
+		await t.waitRunning();
+		x.eq(await t.must("cat /home/user/small-only"), "newer", "work present only on the small backup's disk");
+		x.eq(await t.must("sha256sum </home/user/big"), a.sum, "the restored disk uses the local image");
+
 		// Back up the imported machine while this site still lacks its image.
 		await imageHere(t);
 		const backup = await save(x, t, "whole"), damaged = `${x.dir}-foreign-damaged.bunix`;
@@ -256,7 +267,7 @@ await main({
 			bytes[head.sections.image!.at + 4096]! ^= 1;
 			writeFileSync(damaged, bytes);
 			await open(t, damaged);
-			await wait(async () => (await said(t)) === BAD, "the damaged foreign image is refused");
+			await wait(async () => await said(t) === BAD, "the damaged foreign image is refused");
 			x.eq(await places(t), 0, "the damaged copy created no machine");
 			await open(t, backup);
 			await t.waitRunning();

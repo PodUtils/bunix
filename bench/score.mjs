@@ -262,7 +262,10 @@ export function add(score, file) {
 	// The other version on the same machine in the same run says more than an older line: machines differ in speed.
 	const before = score.against ?? text.split("\n").map((l) => DATA.exec(l)?.[1]).filter(Boolean).map((j) => JSON.parse(j)).findLast((s) => s.system === score.system);
 	const { worse, text: row } = line(score, before);
-	writeFileSync(file, `${text.trimEnd()}\n${row}\n`);
+	// After the last line of the table: the reasons for `best` can stand below it.
+	const all = text.trimEnd().split("\n"), last = all.findLastIndex((l) => DATA.test(l));
+	all.splice(last < 0 ? all.length : last + 1, 0, row);
+	writeFileSync(file, `${all.join("\n")}\n`);
 	return worse;
 }
 

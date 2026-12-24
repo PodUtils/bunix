@@ -75,9 +75,10 @@ async function park(t: Tab, x: Bench): Promise<void> {
 }
 
 /** A new Linux: the ready one of the site, or one that the user sets up with a desktop, on the layers that the page puts over the image. */
-async function linux(x: Bench, also: string[] = []): Promise<Tab> {
+async function linux(x: Bench, also: string[] = [], colorScheme: "light" | "dark" = "light"): Promise<Tab> {
 	if (!x.s.main.selections?.some((s) => s.features.includes("desktop"))) return x.first();
 	const t = await open(x);
+	await (t.p as unknown as { emulateMedia(o: object): Promise<void> }).emulateMedia({ colorScheme });
 	await t.p.click("#setup-own");
 	for (let was = "welcome"; ;) {
 		await setupUntil(t, `a page after ${was}`, `document.getElementById("setup").dataset.page !== ${JSON.stringify(was)}`, 20_000);
@@ -255,14 +256,20 @@ async function screenOf(t: Tab, width: number, height: number): Promise<void> {
  * What setup shows is what opens. Setup lays its photographs on a screen of 800 x 500 points (design/scene/photos/parts.json). The real desktop
  * gets that size, and its icons and its dock are compared with their photographs, point by point. The photograph of the wallpaper has all of it,
  * and a small screen shows only a part. One of 1920 x 1080 shows the whole width and all but a strip above and below: so the desktop gets that
- * size for it. The clock shows another time.
+ * size for it. The clock shows another time. On a dark page setup shows the dark desktop, and that one must open.
  */
-async function asInSetup(t: Tab, x: Bench): Promise<void> {
+async function asInSetup(x: Bench, theme: "light" | "dark"): Promise<void> {
+	// Setup's photograph of the dock has Firefox and Writer.
+	const t = await linux(x, ["browser", "office"], theme);
+	await t.waitText(PROMPT);
+	await t.p.click("#m-desktop");
+	await ready(t);
+	await readNote(t, x);
 	const parts = (JSON.parse(readFileSync(join(PHOTOS, "parts.json"), "utf8")) as Record<string, Part[]>)["debian-desktop"]!, bad: string[] = [];
 	/** The share of the points that clearly have another colour. Where the photograph is clear nothing counts, and `hidden` are places with other things. */
 	const compare = async (id: string, screen?: Omit<Part, "id">, strip = 0, hidden: Omit<Part, "id">[] = []) => {
-		const p = parts.find((q) => q.id === id)!, file = join(PHOTOS, `debian-light-1x-${id}.webp`);
-		x.ok(p && existsSync(file), `setup has no photograph of: ${id}`);
+		const p = parts.find((q) => q.id === id)!, file = join(PHOTOS, `debian-${theme}-1x-${id}.webp`);
+		x.ok(p && existsSync(file), `setup has no ${theme} photograph of: ${id}`);
 		const other = await t.p.evaluate(`(async () => {
 			const photo = await createImageBitmap(await (await fetch("data:image/webp;base64,${readFileSync(file).toString("base64")}")).blob()), strip = ${strip}, w = photo.width, h = photo.height - 2 * strip, hidden = ${JSON.stringify(hidden)};
 			const at = ${JSON.stringify(screen ?? null)} ?? { x: ${Math.floor(p.x)}, y: ${Math.floor(p.y)}, w, h };
@@ -281,27 +288,20 @@ async function asInSetup(t: Tab, x: Bench): Promise<void> {
 		if (other > 0.03) bad.push(`${id} (${(100 * other).toFixed(0)} %)`);
 	};
 	await screenOf(t, 800, 500);
-	await shot(t, "as-in-setup");
+	await shot(t, `as-in-setup-${theme}`);
 	await compare("icons");
 	await compare("dock");
 	await screenOf(t, 1920, 1080);
-	await shot(t, "as-in-setup-wall");
+	await shot(t, `as-in-setup-wall-${theme}`);
 	// On that screen the icons are at the upper left, and the dock and the clock at the bottom.
 	await compare("wall", { x: 0, y: 0, w: 1920, h: 1080 }, 25, [{ x: 0, y: 0, w: 60, h: 180 }, { x: 0, y: 420, w: 800, h: 30 }]);
 	x.eq(bad, [], "what opens is not what setup shows");
 }
 
 await main({
-	/** The desktop looks as in the picture beside setup. */
-	picture: { async run(x) {
-		// Setup's photograph of the dock has Firefox and Writer.
-		const t = await linux(x, ["browser", "office"]);
-		await t.waitText(PROMPT);
-		await t.p.click("#m-desktop");
-		await ready(t);
-		await readNote(t, x);
-		await asInSetup(t, x);
-	} },
+	/** The desktop looks as in the picture beside setup, after a setup on a light page and on a dark one. */
+	picture: { run: (x) => asInSetup(x, "light") },
+	"picture-dark": { run: (x) => asInSetup(x, "dark") },
 	/** Start, a program from the menu, work, terminal and back, reload, a new browser, a killed browser. */
 	desktop: { async run(x) {
 		let { t, pid } = await begin(x);

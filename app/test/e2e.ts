@@ -334,10 +334,10 @@ await main({
 		// The next address answers slowly, and until then the page is still there: shorter and longer than the page waits for its own end.
 		x.s.options.first = (_, res, path) => path.startsWith("/gone") && !!setTimeout(() => res.writeHead(200, { "content-type": "text/html" }).end("gone"), Number(path.slice(5)));
 		const how: string[] = [], moments = ["freezing 0", "freezing 150", "frozen 0", "suspended 0", "suspended 1", "starting 0", "starting 150", "running 0"].flatMap((m) => [`${m} 0`, `${m} 1200`, `${m} 2500`]);
-		// LEAVE=N: only the first N moments, for a search. LEAVE_AT="freezing 0 1200": this one, N times.
+		// LEAVE=N: only the first N moments, for a search. LEAVE_AT="freezing 0 0,freezing 0 1200": these, again and again, N closes.
 		// SLOW=N: a PC with N other programs that calculate, write and flush all the time.
 		const load = Array.from({ length: Number(process.env.SLOW ?? 0) }, (_, i) => spawn(process.execPath, ["-e", LOAD, join(process.env.TEST_WORK ?? tmpdir(), `slow-${process.pid}-${i}`)], { stdio: ["pipe", "ignore", "ignore"] }));
-		const chosen = process.env.LEAVE_AT ? Array<string>(Number(process.env.LEAVE ?? 12)).fill(process.env.LEAVE_AT) : moments.slice(0, Number(process.env.LEAVE ?? moments.length));
+		const chosen = process.env.LEAVE_AT ? Array.from({ length: Number(process.env.LEAVE ?? 12) }, (_, i) => process.env.LEAVE_AT!.split(",")[i % process.env.LEAVE_AT!.split(",").length]!) : moments.slice(0, Number(process.env.LEAVE ?? moments.length));
 		for (const [i, moment] of chosen.entries()) {
 			const [state, ms, slow] = moment.split(" "), before = x.b.asked;
 			await t.type(`Z=${i + 1}; echo $Z >>~/leaves; echo is ${i + 1}`);

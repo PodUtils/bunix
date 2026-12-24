@@ -59,6 +59,8 @@ export class Touch {
 		// It comes after each line. The pen is still over the screen.
 		if (e.type === "lostpointercapture" && this.#pen && !this.#pen.tip) return true;
 		// It can become a pen where it is over the screen or comes down, and not in the middle of a line that the mouse draws.
+		// The device went away while the pen was over the screen: the next line is one of the mouse, and not lost.
+		if (this.#pen && !this.#pen.tip && !this.#agent.takes("pen")) this.#pen = null;
 		// A line that began as one of the pen goes on, also while a new worker comes.
 		if (!this.#pen && (!this.#agent.takes("pen") || !there || (e.buttons && e.type !== "pointerdown"))) return false;
 		// The browser puts the points of one picture together: a line needs each of them.

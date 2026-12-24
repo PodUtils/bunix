@@ -93,6 +93,18 @@ test("a line of the pen goes on in a change of the worker, and a new one is of t
 	assert.equal(t.event(event("pointermove", 1, 45, { ...pen, buttons: 0 }), true), true);
 });
 
+test("a pen over the screen whose device goes away draws its next line as the mouse", () => {
+	const sent: Input[] = [], pen = { pointerType: "pen", pressure: 0, tiltX: 0, tiltY: 0 };
+	let there = true;
+	const t = new Touch({ takes: () => there }, place, (m) => sent.push(m));
+	assert.equal(t.event(event("pointermove", 1, 10, { ...pen, buttons: 0 }), true), true);
+	there = false;
+	assert.equal(t.event(event("pointerdown", 1, 10, { ...pen, pressure: 0.5 }), true), false);
+	assert.equal(t.event(event("pointermove", 1, 20, { ...pen, pressure: 0.5 }), true), false);
+	assert.equal(t.event(event("pointerup", 1, 20, { ...pen, buttons: 0 }), true), false);
+	assert.equal(sent.length, 1);
+});
+
 test("a letter after a touch waits until the program had the touch", async () => {
 	const sent: Input[] = [], asked: unknown[] = [], go: (() => void)[] = [];
 	const l = new InputLine((m) => sent.push(m), () => {}, (check) => {

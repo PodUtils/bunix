@@ -199,7 +199,7 @@ print(x.XGetSelectionOwner(x.XOpenDisplay(None), 1))'`)).trim();
 			await d.sh("pkill -f /tmp/gl.py; true");
 		}
 	});
-	// The agent ends and starts again: each line of the pen comes to the program, as one of the mouse while there is no pen.
+	// The agent ends and starts again, or the service with the devices ends: each line of the pen comes to the program, as one of the mouse while there is no pen.
 	await check("pen-without-the-agent", async () => {
 		await program("in.py");
 		await d.sh(`rm -f /tmp/in; ${SCRIPT} run -- python3 /tmp/in.py`);
@@ -230,7 +230,14 @@ print(x.XGetSelectionOwner(x.XOpenDisplay(None), 1))'`)).trim();
 			await line();
 			await sees(4);
 			assert.equal((await presses()).at(-1), "pen");
-			return `four lines: ${(await presses()).join(", ")}`;
+			// Only the service with the devices ends, while the pen is over the screen.
+			await pen("mouseMoved", 300, 0);
+			await d.sh("systemctl kill -s KILL web-desktop-hid.service");
+			await d.until("the page knows of the service", () => d.eval("!lab.view.agent.takes('pen')"), 10_000, 20);
+			await line();
+			await sees(5);
+			assert.equal((await presses()).at(-1), "mouse");
+			return `five lines: ${(await presses()).join(", ")}`;
 		} finally {
 			await d.sh("pkill -f /tmp/in.py; true");
 		}

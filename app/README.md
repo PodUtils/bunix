@@ -60,6 +60,8 @@ host can serve it on https:
 | `src/machine-options.ts` | What a machine gets from its release |
 | `src/disks.ts`, `src/vm-worker.ts` | The worker of the kernel: the disk and the golden machine, as hooks of `mem/` |
 | `src/golden.ts`, `src/golden-worker.ts`, `make-golden.ts` | The golden machine: how it is read, and how the build makes it |
+| `src/setup/` | Setup: the pages (`wizard.ts`, `pages.ts`, `progress.ts`), the order of the steps (`run.ts`, `state.ts`), their work (`work.ts`, `guest.ts`, `load.ts`), later changes of programs (`change.ts`), and the setup file (`setup-file.ts`) |
+| `src/home.ts`, `src/keep.ts` | The start page with all machines; the question to the browser to keep the files |
 | `src/net-worker.ts` | The network's host side in its own worker |
 | `src/checks.ts`, `src/probe.ts`, `src/browser.ts` | The checks, and the setting that repairs each problem |
 | `src/files.ts`, `src/files-worker.ts`, `src/envelope.ts`, `src/image-store.ts`, `src/image-hash.ts`, `src/sha256.ts` | Save to a file, and open one as another machine; the form of the file, with the rules for later forms |
@@ -74,11 +76,14 @@ host can serve it on https:
 
 1. The checks. A problem that stops Linux gives one sentence and the steps to
    repair it. A machine that is in the browser starts without a question.
-2. **First visit**: the page gets the golden machine. Its disk goes to the
-   storage of the browser, and its memory goes from the network straight into
-   the memory of the new kernel. Then the guest gets its own name, machine id
-   and keys, and only then the user sees it. If the golden machine does not
-   arrive or does not fit, the machine boots cold.
+2. **First visit**: setup makes the machine (`src/setup/`). It gets the first
+   bytes of the image, which have all files of a boot, and starts Linux from
+   them. Then it sets the names and the language, installs the programs that the
+   user chose, and tests them. It saves the machine, closes it and opens it
+   again. The rest of the image comes at the same time, after the programs. Each
+   step is in the record of the machine, so a closed tab or a power cut costs
+   one step at most. Tests can start a golden machine without setup
+   (`App.first`): then its disk and its memory come from the network.
 3. **Later visits**: the machine goes on from its saved memory if no disk was
    written after the save. `mem/` decides that (`mem/src/guard.ts`). Else it boots
    cold from the disk, and the log says why.

@@ -20,7 +20,9 @@ export async function exportSetup(app: App): Promise<void> {
 		settings: { title: r.title, memoryMiB: r.memoryMiB, diskGiB: r.diskGiB },
 		packages: manual ?? [], commands: [],
 	};
-	const blob = new Blob([JSON.stringify(file, null, "\t"), "\n"], { type: "application/json;charset=utf-8" });
+	const encode = (indent?: string) => new Blob([JSON.stringify(file, null, indent), "\n"], { type: "application/json;charset=utf-8" });
+	let blob = encode("\t");
+	if (blob.size > FILE_BYTES) blob = encode();
 	if (blob.size > FILE_BYTES) throw new Error("The setup file exceeds 1 MiB.");
 	const url = URL.createObjectURL(blob), a = document.createElement("a");
 	try {

@@ -16,7 +16,7 @@ import { BUCKET, Content, silentMs } from "./content.ts";
 import { DesktopSlot } from "./desktop.ts";
 import { pageHost } from "./host.ts";
 import { Home } from "./home.ts";
-import { askToKeep, installed } from "./keeping.ts";
+import { afterInstall, keepFiles } from "./keep.ts";
 import { saveAtTheEnd } from "./leaving.ts";
 import { Look } from "./look.ts";
 import { isId, lockName, Machines, names, opens, type MachineRecord } from "./machines.ts";
@@ -77,8 +77,7 @@ export class App {
 	/** Running from a file waits for its test in Edge. */
 	readonly offered = { copy: true, place: false };
 	readonly steps = new Steps();
-	readonly status = new Status(); readonly look = new Look(this.base);
-	readonly programs = new Programs(this);
+	readonly status = new Status(); readonly look = new Look(this.base); readonly programs = new Programs(this);
 	readonly menu = new Menu(this);
 	readonly storageUi = new StorageUi(this);
 	readonly desktop = new DesktopSlot(this);
@@ -116,7 +115,7 @@ export class App {
 		onView((v) => this.look.view(v));
 		({ site: this.site, config: this.config } = await loadSite(this.page));
 		if (await updatePage(this.site.build)) return;
-		watchInstall(this.menu, () => installed(this));
+		watchInstall(this.menu, () => afterInstall(this));
 		this.machines.onRemove = forgetHandles;
 		this.storage.addEventListener("log", (e) => this.note((e as CustomEvent<string>).detail));
 		this.content = new Content({ page: this.page, mirrors: this.config.mirrors, spare: this.config.spare });
@@ -296,7 +295,7 @@ export class App {
 		const s = this.begin(record, release, fresh, this.hooks.session);
 		await s.start();
 		if (s.state !== "running") return;
-		void askToKeep(this);
+		void keepFiles(this);
 		if (s.record.change) notice("programs", text.programs.cut, [{ text: text.programs.goOn, run: () => void this.programs.run(s.record.change!) }]);
 	}
 
@@ -323,7 +322,7 @@ export class App {
 		if (!s) return;
 		this.look.machine(s.record);
 		this.#show(s, true);
-		void askToKeep(this);
+		void keepFiles(this);
 		void this.#settle(s.record);
 	}
 

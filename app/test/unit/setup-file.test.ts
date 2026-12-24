@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { CodedError } from "../../../mem/src/codes.ts";
 import type { Feature, Release, System } from "../../src/release.ts";
 import type { Estimate } from "../../src/setup/estimate.ts";
-import { PLAIN } from "../../src/setup/recipe.ts";
+import { PLAIN, sameRecipe, type Recipe, type Settings } from "../../src/setup/recipe.ts";
 import { Runner, type Work } from "../../src/setup/run.ts";
 import { parseSetupFile, setupFile } from "../../src/setup/setup-file.ts";
 import { newSetup } from "../../src/setup/state.ts";
@@ -57,11 +57,40 @@ test("the file names each bad field or array position without substituting a def
 	}
 });
 
+test("a visible emoji in a machine or user name survives exporting and reading the recipe", () => {
+	for (const value of ["Café", "Study ☕️", "Work 👩‍💻"]) {
+		const recipe = { ...read({ bunix: 1 }), settings: { ...local, title: value, name: value } };
+		assert.deepEqual(read(setupFile(recipe, [])).settings, recipe.settings);
+	}
+	for (const key of ["name", "title"]) {
+		assert.throws(() => read({ bunix: 1, settings: { [key]: "a\u200bb" } }), new RegExp(`settings\\.${key}`));
+	}
+});
+
 test("repeated field names are errors, including escaped spellings of the same key", () => {
 	for (const [input, path] of [
 		['{"bunix":1,"commands":[],"comm\\u0061nds":["date"]}', "$.commands"],
 		['{"bunix":1,"settings":{"name":"one","name":"two"}}', "$.settings.name"],
 	] as const) assert.throws(() => parseSetupFile(input, release, local, 8), (e) => e instanceof Error && e.message.includes(path));
+});
+
+test("two first visits share only the same resolved recipe", () => {
+	const a = read({ bunix: 1, packages: ["git", "make"], commands: ["date", "pwd"] });
+	assert.equal(sameRecipe(a, undefined), false);
+	assert.equal(sameRecipe(a, structuredClone(a)), true);
+	const reordered = Object.fromEntries(Object.entries(a.settings).reverse()) as Settings;
+	assert.equal(sameRecipe(a, { ...a, settings: reordered }), true);
+	const empty = read({ bunix: 1 });
+	assert.equal(sameRecipe(empty, { ...empty, packages: undefined, commands: undefined }), true);
+	const changes: Partial<Recipe>[] = [
+		{ system: "alpine" }, { features: ["desktop"] }, { packages: ["make", "git"] },
+		{ commands: ["pwd", "date"] }, { commands: ["date", "pwd", "pwd"] },
+	];
+	for (const change of changes) assert.equal(sameRecipe(a, { ...a, ...change }), false, JSON.stringify(change));
+	const other: Settings = { title: "Work", name: "User", language: "en-US", keyboard: "us", zone: "Etc/UTC", memoryMiB: 768, diskGiB: 64 };
+	for (const [key, value] of Object.entries(other)) {
+		assert.equal(sameRecipe(a, { ...a, settings: { ...a.settings, [key]: value } }), false, key);
+	}
 });
 
 test("export uses the current programs and keeps the exact order and text of shell lines", () => {
@@ -74,7 +103,6 @@ test("export uses the current programs and keeps the exact order and text of she
 	assert.deepEqual(recipe.features, ["desktop", "editor"]);
 });
 
-/** Each visit gets a new runner. Only completed record writes survive. */
 function visits() {
 	const recipe = read({ bunix: 1, features: ["desktop"], packages: ["git", "make"], commands: ["date", "date", "pwd"] });
 	const order: string[] = [], items: string[] = [], questions: string[] = [];

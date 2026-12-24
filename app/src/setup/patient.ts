@@ -1,28 +1,41 @@
 // SPDX-License-Identifier: 0BSD
-// Retry a piece of work when the line or a server goes away. Other faults
-// need the user's decision after a few tries.
+// Does a piece of work until it is done. A line that is away and a server
+// that does not answer pass by themselves, so nobody is asked. Other faults
+// are tried again, and then the user decides.
 
 import { faultOf, type Code, type Fault } from "../../../mem/src/codes.ts";
 
 export type Answer = "again" | "skip";
+/** What the guest says about its refusal (Refusal in guest.ts). */
+export interface Refused {
+	steps?: string[];
+	needed?: string[];
+}
 export interface Asks {
+	/** The work goes on by itself later. Null: it goes on now. */
 	waits(why: Fault | null): void;
 	/** `without` names an optional feature or the settings. */
-	ask(why: Fault & { steps?: string[]; tested?: boolean }, without: string | null, operation?: string): Promise<Answer>;
+	ask(why: Fault & Refused & { tested?: boolean }, without: string | null, operation?: string): Promise<Answer>;
 	log(line: string): void;
 }
 
 export interface Patience {
 	view: Asks;
 	stop: AbortSignal;
+	/** Resolves when the line may be back: after the event "online", or after `ms`. */
 	pause: (ms: number, stop: AbortSignal) => Promise<void>;
+	/** For the log. */
 	what: string;
+	/** The work is a test of something that is installed. */
 	tested?: boolean;
 }
 
+/** Faults that pass without the user: the line, or a server. */
 export const PASSES: Code[] = ["content-offline", "content-missing", "content-damaged"];
+/** A server that answers, and says each time that it does not have the file or sends wrong bytes: after this many times the user must know. */
 const WAITS = 8, TRIES = 3;
 
+/** Null: the user goes on without it (`without`). It rejects only when `stop` is aborted. */
 export async function patiently<T>({ view, stop, pause, what, tested }: Patience, fn: () => Promise<T>, without: string | null): Promise<T | null> {
 	for (let tries = 1, waits = 0; ; ) {
 		stop.throwIfAborted();
@@ -40,12 +53,14 @@ export async function patiently<T>({ view, stop, pause, what, tested }: Patience
 				await pause(Math.min(60_000, 2000 * 2 ** waits++), stop);
 				continue;
 			}
-			if (f.code !== "disk-full" && !PASSES.includes(f.code) && tries++ < TRIES) {
+			const { steps, needed } = e as Refused;
+			// A full drive does not get better by itself, and a program that others need stays needed.
+			if (f.code !== "disk-full" && !needed?.length && !PASSES.includes(f.code) && tries++ < TRIES) {
 				await pause(1000, stop);
 				continue;
 			}
 			view.waits(null);
-			if (await view.ask({ ...f, steps: (e as { steps?: string[] }).steps, tested }, without, what) === "skip" && without) return null;
+			if (await view.ask({ ...f, steps, needed, tested }, without, what) === "skip" && without) return null;
 			tries = 1;
 			waits = 0;
 		}

@@ -22,10 +22,10 @@ const fixture = `
 	const second = { ...first, id: "b".repeat(32), title: "Work", created: 2, used: 1 };
 	const feature = { group: "code", packages: ["gcc"], needs: [], bytes: 1, space: 1, seconds: 1, packs: [] };
 	const opened = [], saved = Promise.withResolvers();
-	const session = {
+	const session = Object.assign(new EventTarget(), {
 		record: first, state: "running", set: () => saved.promise,
 		system: { features: { code: feature }, agent: { limits: { install: 1, remove: 1 } } }
-	};
+	});
 	const machines = { list: async () => [first, second], unfinished: async () => [] };
 	const app = {
 		machines, session, page: location.href, base: location.href, note() {}, look: { machine() {} },
@@ -114,6 +114,21 @@ describe("machine choices in the browser", { skip: !process.env.CHROME }, () => 
 		} finally { await p.close(); }
 	});
 
+	it("opening a deletion question by keyboard puts focus on Cancel", async () => {
+		const p = await page();
+		try {
+			await p.evaluate("home.open()");
+			const remove = p.getByRole("button", { name: "Delete: Work", exact: true });
+			await remove.focus();
+			await p.keyboard.press("Enter");
+			const question = p.getByRole("dialog", { name: 'Delete "Work"?' });
+			await question.waitFor();
+			assert.equal(await question.getByRole("button", { name: "Cancel" }).evaluate(b => b === document.activeElement), true);
+			await p.keyboard.press("Escape");
+			assert.equal(await remove.evaluate(b => b === document.activeElement), true);
+		} finally { await p.close(); }
+	});
+
 	it("returning from Linux shows the same program change and its progress", async () => {
 		const p = await page();
 		try {
@@ -141,6 +156,29 @@ describe("machine choices in the browser", { skip: !process.env.CHROME }, () => 
 			await p.locator("#notice:not([hidden])").getByRole("button", { name: "Show progress" }).click();
 			assert.equal(await p.getByRole("button", { name: "Try again" }).isVisible(), true);
 			assert.match(await p.locator("#setup .trouble").innerText(), /couldn't save any more/);
+		} finally { await p.close(); }
+	});
+
+	it("opening a saved copy while a background change needs an answer shows the new Linux's programs", async () => {
+		const p = await page();
+		try {
+			await p.evaluate("programs.open()");
+			await p.getByRole("checkbox", { name: "Programming tools" }).check();
+			await p.getByRole("button", { name: "Apply", exact: true }).click();
+			await p.getByRole("button", { name: "Back to Linux, keep going" }).click();
+			await p.evaluate("saved.reject(new DOMException('full', 'QuotaExceededError'))");
+			await p.getByRole("button", { name: "Show progress" }).waitFor();
+			await p.evaluate(`(() => {
+				session.state = "gone";
+				session.dispatchEvent(new CustomEvent("state", { detail: "gone" }));
+				app.session = Object.assign(new EventTarget(), {
+					state: "running", record: second,
+					system: { features: { python: { ...session.system.features.code, packages: ["python3"] } }, agent: session.system.agent },
+				});
+			})()`);
+			await p.evaluate("programs.open()");
+			assert.equal(await p.getByRole("checkbox", { name: "Python", exact: true }).count(), 1);
+			assert.equal(await p.getByRole("button", { name: "Try again" }).count(), 0);
 		} finally { await p.close(); }
 	});
 
@@ -233,6 +271,35 @@ describe("machine choices in the browser", { skip: !process.env.CHROME }, () => 
 			await p.getByRole("alert").filter({ hasText: "$.commands[0]" }).waitFor();
 			assert.deepEqual(await p.evaluate("[installs, drafts]"), [[], []]);
 			assert.equal(await p.getByRole("button", { name: "Use a setup file" }).isVisible(), true);
+		} finally { await p.close(); }
+	});
+
+	it("a setup file that fits the limit can be saved again after installation", async () => {
+		const p = await page();
+		try {
+			await p.evaluate(`(() => {
+				const commands = Array(20000).fill("printf '%s' 'this line is intentionally repeated'");
+				const file = { bunix: 1, features: [], commands };
+				window.originalBytes = new Blob([JSON.stringify(file)]).size;
+				session.release = release;
+				session.system = release.systems.debian;
+				session.record = { ...first, recipe: { ...recipe, commands } };
+				session.machine = {};
+				app.programs = programs;
+				app.offline = { state: { ready: false } };
+				app.claim = { held: true };
+				new Menu(app);
+				document.body.dataset.view = "machine";
+			})()`);
+			assert.ok(await p.evaluate("originalBytes <= 1048576"));
+			const download = p.waitForEvent("download", { timeout: 5000 }).then(d => d, () => null);
+			await p.getByRole("button", { name: "More", exact: true }).click();
+			await p.getByRole("button", { name: "Save the setup file" }).click();
+			const saved = await download;
+			assert.ok(saved, await p.locator("#notice-text").textContent() ?? "no download");
+			const bytes = await readFile((await saved.path())!);
+			assert.ok(bytes.length <= 1048576);
+			assert.equal(JSON.parse(bytes.toString("utf8")).commands.length, 20000);
 		} finally { await p.close(); }
 	});
 

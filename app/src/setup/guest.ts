@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: 0BSD
-// Setup operations run through the image's agent. Shell lines from a setup
-// file run in a separate process as the Linux user.
+// The operations of the guest that setup needs: settings, packages, checks.
+// It is the same one program as for a save (guest-ops.ts), but these write
+// lines while they work: progress as JSON, and what the package manager says.
+// Shell lines from a setup file run in a process of their own, as the user of
+// Linux.
 
 import { CodedError, type Code } from "../../../mem/src/codes.ts";
 import type { Machine } from "../../../mem/src/machine.ts";
@@ -15,16 +18,23 @@ export interface SetupAnswer {
 	ok: boolean;
 	ms: number;
 	faults: { step: string; code: string; exit?: number }[];
+	/** install: NAME=VERSION of each package that was asked for. */
 	packages?: string[];
+	/** remove: programs that the user installed by hand and that need one of these. Then nothing was removed. */
+	needed?: string[];
 }
 
+/** What a fault of the guest is for the page: "network" passes by itself, "full" needs the user. Any other one is "guest-refused". */
 const CODES: Record<string, Code> = { network: "content-offline", full: "disk-full" };
 
+/** A refusal of the guest that names the steps which did not work. */
 export class Refusal extends CodedError {
 	readonly steps: string[];
+	readonly needed: string[];
 	constructor(a: SetupAnswer) {
 		super(CODES[a.faults[0]?.code ?? ""] ?? "guest-refused", `${a.op}: ${a.faults.map((x) => `${x.step} ${x.code} ${x.exit ?? ""}`.trim()).join(", ")}`);
 		this.steps = a.faults.map((f) => f.step);
+		this.needed = a.needed ?? [];
 	}
 }
 
@@ -47,6 +57,7 @@ async function stream(m: Machine, order: Omit<RunOrder, "id">, line: (fd: 1 | 2,
 export class SetupOps {
 	readonly #agent: GuestAgent;
 	readonly #machine: () => Machine;
+	/** Each line that is no progress and no result. */
 	onLine: (line: string) => void = () => {};
 
 	constructor(agent: GuestAgent, machine: () => Machine) {
@@ -90,6 +101,7 @@ export class SetupOps {
 		});
 		const a = answer as SetupAnswer | null;
 		if (!a) throw new CodedError("guest-silent", end.silent ? `${op}: no word for ${limit} s` : `${op}: exit ${end.code} without a result`);
+		// A program that broke or hung after its result has not done its work.
 		if (a.ok && (end.silent || end.code !== 0)) throw new CodedError("guest-silent", `${op}: ${end.silent ? `no end for ${limit} s` : `exit ${end.code}`} after a good result`);
 		if (a.ok) return a;
 		throw new Refusal(a);

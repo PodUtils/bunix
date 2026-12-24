@@ -223,6 +223,113 @@ for (const stage of ["settings", "features"]) {
 	});
 }
 
+test("handover during the first boot releases setup without waiting for the guest timeout", async () => {
+	const stop = new AbortController(), entered = Promise.withResolvers();
+	const session = new EventTarget();
+	session.record = { system: "debian", setup: record("starting") };
+	session.start = async () => { entered.resolve(); };
+	session.end = async () => {
+		session.state = "gone";
+		session.dispatchEvent(new CustomEvent("state", { detail: "gone" }));
+	};
+	const work = new SetupWork({ record: session.record, begin: () => session });
+	const result = work.start(stop.signal).then(() => "started", () => "ended");
+	await entered.promise;
+	stop.abort(stopped());
+	await work.end();
+	try {
+		assert.equal(await Promise.race([result, nextTurn("still waiting")]), "ended");
+	} finally {
+		session.dispatchEvent(new CustomEvent("fail", { detail: { code: "guest-ended", detail: "test ended" } }));
+		await result;
+	}
+});
+
+test("a tab that leaves before the session is created starts no guest", async () => {
+	const stop = new AbortController(), session = new EventTarget();
+	session.record = { system: "debian", setup: record("starting") };
+	let starts = 0;
+	session.start = async () => {
+		starts++;
+		session.dispatchEvent(new CustomEvent("proven"));
+	};
+	session.end = async () => {};
+	const work = new SetupWork({ record: session.record, begin: () => session });
+	const result = work.start(stop.signal).then(() => "started", () => "ended");
+	stop.abort(stopped());
+	await work.end();
+	assert.deepEqual([await result, starts], ["ended", 0]);
+});
+
+test("handover ends setup while the browser is still fetching the kernel", async () => {
+	const stop = new AbortController(), entered = Promise.withResolvers(), fetch = Promise.withResolvers();
+	const session = new EventTarget();
+	session.record = { system: "debian", setup: record("starting") };
+	session.start = async () => { entered.resolve(); await fetch.promise; };
+	session.end = async () => {};
+	const work = new SetupWork({ record: session.record, begin: () => session, stop: stop.signal });
+	const result = work.start(stop.signal).then(() => "started", () => "ended");
+	await entered.promise;
+	stop.abort(stopped());
+	await work.end();
+	try {
+		assert.equal(await Promise.race([result, nextTurn("still waiting")]), "ended");
+	} finally {
+		fetch.resolve();
+		await result;
+	}
+});
+
+test("handover while checking does not require a power-off event from a closed guest", async () => {
+	const stop = new AbortController(), session = new EventTarget();
+	session.record = { system: "debian", setup: record("checking") };
+	session.state = "running";
+	session.powerOff = async () => {};
+	session.end = async () => { session.state = "gone"; };
+	const work = new SetupWork({
+		record: session.record, release: { systems: { debian: { agent: { limits: {} } } } }, stop: stop.signal,
+		begin: () => assert.fail("a departing tab started another session"),
+	});
+	work.session = session;
+	const result = work.check().then(() => "completed", e => e);
+	await nextTurn();
+	stop.abort(stopped());
+	await work.end();
+	try {
+		assert.equal(await Promise.race([result, nextTurn("still waiting")]), stop.signal.reason);
+	} finally {
+		session.dispatchEvent(new Event("off"));
+		await result;
+	}
+});
+
+test("retry after the proof timeout starts a new guest and can complete", async t => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const stop = new AbortController(), booted = Promise.withResolvers(), sessions = [];
+	const initial = { system: "debian", setup: record("starting") };
+	const work = new SetupWork({ record: initial, stop: stop.signal, begin() {
+		const session = new EventTarget();
+		const first = sessions.length === 0;
+		sessions.push(session);
+		session.record = initial;
+		session.start = async () => {
+			session.state = "running";
+			if (first) booted.resolve();
+			else session.dispatchEvent(new Event("proven"));
+		};
+		session.end = async () => { session.state = "gone"; };
+		return session;
+	} });
+	const first = assert.rejects(work.start(stop.signal), /no answer in 360000 ms/);
+	await booted.promise;
+	t.mock.timers.tick(360000);
+	await first;
+	try {
+		await work.start(stop.signal);
+		assert.deepEqual(sessions.map(s => s.state), ["gone", "running"]);
+	} finally { await work.end(); }
+});
+
 test("a guest failure before start settles is delivered to the setup caller", async () => {
 	const session = new EventTarget();
 	session.record = { system: "debian", setup: record("starting") };
@@ -230,6 +337,7 @@ test("a guest failure before start settles is delivered to the setup caller", as
 		session.dispatchEvent(new CustomEvent("fail", { detail: { code: "guest-ended", detail: "early failure" } }));
 		await nextTurn();
 	};
+	session.end = async () => {};
 	const work = new SetupWork({ record: session.record, begin: () => session });
 	await assert.rejects(work.start(new AbortController().signal), /early failure/);
 });

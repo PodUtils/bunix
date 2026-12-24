@@ -85,6 +85,9 @@ export function chooser(c: Choice, update: () => void = () => {}): HTMLElement[]
 		rows.push({ id, words: [], li, draw() {} });
 		return li;
 	};
+	// A site can have only programs that the usual page does not know. Then there is one page.
+	const usual = rowsOf(all, false).some((g) => g.rows.some((r) => r.id !== "desktop"));
+	if (!usual) look.everything = true;
 	const groups = rowsOf(all, look.everything, (id) => !!c.setting && c.setting.value(id) !== null).map((g) => ({ ...g, rows: g.rows.filter((r) => r.id !== "desktop" || look.everything) })).filter((g) => g.rows.length)
 		.map(({ group, rows: mine }) => h("fieldset", { className: "features" }, h("legend", {}, groupWords(group)), mine.map((r) => (r.one ? one(r as Required<Row>) : entry(r.id)?.at ? setting(r) : tick(r)))));
 	if (!groups.length) return [];
@@ -93,7 +96,7 @@ export function chooser(c: Choice, update: () => void = () => {}): HTMLElement[]
 		look.everything = !look.everything;
 		c.again();
 	}, "features-all"), !look.everything && h("span", { className: "quiet" }, t.everythingHelp));
-	return look.everything ? [turn, search(look, rows, groups), ...groups, said, ...(c.named ? [byName(c.named, c.system, draw)] : []), ...missing(c)] : [...groups, said, turn];
+	return look.everything ? [...(usual ? [turn] : []), search(look, rows, groups), ...groups, said, ...(c.named ? [byName(c.named, c.system, draw)] : []), ...missing(c)] : [...groups, said, turn];
 }
 
 /** The search hides what does not fit, and the groups that have nothing left. */

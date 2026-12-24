@@ -36,10 +36,14 @@ while [ "$#" -gt 0 ]; do
 	case "$1" in --repeats) repeats=$2 ;; --site) site=$2 ;; --out) out=$2 ;; *) usage ;; esac
 	shift 2
 done
-waiting() { gh run list -R "$repo" -b next -s queued -L 5 --json databaseId --jq length; }
-others() { gh run list -R "$repo" -w edge.yml -L 30 --json status,displayTitle --jq "[.[] | select(.status != \"completed\" and (.displayTitle | startswith(\"edge: $branch $key \") | not))] | length"; }
-# Something waits for a machine at GitHub. Then only two runs go at a time, else six.
-full() { [ "$(gh run list -R "$repo" -s queued -L 20 --json databaseId --jq length)" != 0 ]; }
+. "$(dirname "$0")/../scripts/gh-runs.sh"
+# Is there a place? None while a run on `next` waits. Two runs at a time while something waits at GitHub, else six.
+place() {
+	runs_json 2>/dev/null | node -e '
+const runs = JSON.parse(require("fs").readFileSync(0, "utf8")).runs.filter((r) => r.repo === "bunix"), queued = runs.filter((r) => r.status === "queued");
+const others = runs.filter((r) => r.path === ".github/workflows/edge.yml" && r.status !== "completed" && !r.title.startsWith(process.argv[1])).length;
+process.exit(!queued.some((r) => r.branch === "next") && others < (queued.length ? 2 : 6) ? 0 : 1);' "edge: $branch $key " 2>/dev/null
+}
 # First come, first served: each waiting edge-run of this computer has a ticket, and the oldest one that lives goes.
 queue="${TMPDIR:-/tmp}/edge-run.queue"
 first() {
@@ -57,27 +61,20 @@ if [ -z "$run" ]; then
 		trap 'rm -f "$ticket"' EXIT
 		trap 'exit 2' INT TERM
 		said=''
-		until [ "$(first)" = "$ticket" ] && [ "$(waiting)" = 0 ] && { n=$(others); [ "$n" -lt 2 ] || { [ "$n" -lt 6 ] && ! full; }; }; do
+		until [ "$(first)" = "$ticket" ] && place; do
 			[ -n "$said" ] || { said=1; echo "edge-run: waits for a free place, $(find "$queue" -type f | wc -l | tr -d " ") in the row"; }
-			sleep 45
+			sleep 60
 		done
 	fi
 	mark="$(date -u +%m%d-%H%M%S)-$$"
-	start() { gh workflow run edge.yml -R "$repo" --ref "${EDGE_REF:-main}" -f branch="$branch" -f steps="$steps" -f repeats="$repeats" -f site="$site" "$@" >/dev/null; }
+	start() { run_start edge.yml --ref "${EDGE_REF:-main}" -f branch="$branch" -f steps="$steps" -f repeats="$repeats" -f site="$site" "$@"; }
 	# An older edge.yml has no input "key".
-	start -f key="$key" -f mark="$mark" 2>/dev/null || start -f mark="$key $mark"
-	for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
-		sleep 5
-		run=$(gh run list -R "$repo" -w edge.yml -L 40 --json databaseId,displayTitle --jq ".[] | select(.displayTitle | endswith(\"$mark\")) | .databaseId")
-		[ -z "$run" ] || break
-	done
-	[ -n "$run" ] || { echo "edge-run: the run did not start" >&2; exit 2; }
+	run=$(start -f key="$key" -f mark="$mark" 2>/dev/null || start -f mark="$key $mark") || { echo "edge-run: the run did not start" >&2; exit 2; }
 	echo "edge-run: https://github.com/$repo/actions/runs/$run"
 	[ -z "$ticket" ] || rm -f "$ticket"
 	trap - EXIT INT TERM
 fi
-# A lost connection is not the end of the run.
-until [ "$(gh run view "$run" -R "$repo" --json status --jq .status 2>/dev/null || :)" = completed ]; do sleep 20; done
+run_wait "$run" || :
 out=${out:-.work/edge-runs/$run}
 mkdir -p "$out"
 if ! gh run download "$run" -R "$repo" -D "$out" -p 'edge-*'; then

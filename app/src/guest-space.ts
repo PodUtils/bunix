@@ -34,9 +34,14 @@ export class GuestSpace {
 		if (this.#told !== null && this.#told < NO_LIMIT && this.#moved >= Math.max(16 * MiB, this.#told / 8)) void this.look();
 	}
 
-	/** A new guest or a change of limit needs a fresh message. */
-	again(): void {
-		this.#told = null;
+	/** What the guest was told last: its saved memory has it. Null: nobody knows. */
+	get told(): number | null {
+		return this.#told;
+	}
+
+	/** A new guest that has this number, or null, or a change of the limit: that needs a fresh message. */
+	again(told: number | null = null): void {
+		this.#told = told;
 		this.#again = true;
 	}
 
@@ -59,12 +64,13 @@ export class GuestSpace {
 	async #look(): Promise<void> {
 		const room = Math.min(NO_LIMIT, this.o.room()), told = this.#told;
 		// A change from or to zero always matters.
-		if (told !== null && (room === told || !this.#moved && room && told && Math.abs(room - told) < MiB || room > 4096 * MiB && told > 4096 * MiB && Math.abs(room - told) < room / 20)) return;
-		const moved = this.#moved;
-		if (!await this.o.tell(room) || this.#again) return;
-		this.#told = room;
-		this.#moved -= moved;
-		const reached = room < LITTLE;
+		if (told === null || !(room === told || !this.#moved && room && told && Math.abs(room - told) < MiB || room > 4096 * MiB && told > 4096 * MiB && Math.abs(room - told) < room / 20)) {
+			const moved = this.#moved;
+			if (!await this.o.tell(room) || this.#again) return;
+			this.#told = room;
+			this.#moved -= moved;
+		}
+		const reached = this.#told! < LITTLE;
 		if (this.#reached === reached) return;
 		this.#reached = reached;
 		this.o.onState?.(reached ? "reached" : "ok");

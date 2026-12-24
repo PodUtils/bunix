@@ -334,7 +334,8 @@ await main({
 				const m = bunix.session.machine;
 				const at = (e) => { if (m.state === ${JSON.stringify(state)}) { m.removeEventListener("state", at); setTimeout(() => location.assign("http://127.0.0.1:${x.s.port}/gone${slow}"), ${ms}); } };
 				m.addEventListener("state", at);
-				bunix.session.keep("renew").catch(() => {});
+				m.addEventListener("state", () => bunix.note("leave: " + m.state));
+				bunix.session.keep("renew").then((v) => bunix.note("leave: renewed " + v), (e) => bunix.note("leave: " + e.code + " " + e.message));
 			})()`);
 			await wait(async () => await t.p.evaluate("document.readyState === 'complete' && location.pathname.startsWith('/gone')").catch(() => false), `the other address, ${moment}`);
 			await t.p.goto(x.s.url);

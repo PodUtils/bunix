@@ -53,6 +53,8 @@ export class Chrome {
 	asked = 0;
 	/** The answer of the user to that: stay. */
 	stays = false;
+	/** The user needs this long (ms) to read the question and to answer. */
+	thinks = 0;
 	#mark: string;
 
 	private constructor(ctx: Context, profile: string, mark: string) {
@@ -80,7 +82,7 @@ export class Chrome {
 			// "Leave the site?"
 			p.on("dialog", (d: { accept(): Promise<void>; dismiss(): Promise<void> }) => {
 				c.asked++;
-				void (c.stays ? d.dismiss() : d.accept()).catch(() => {});
+				setTimeout(() => void (c.stays ? d.dismiss() : d.accept()).catch(() => {}), c.thinks);
 			});
 			p.on("pageerror", (e: Error) => c.console.push(`error: ${e.stack ?? e}`));
 		};

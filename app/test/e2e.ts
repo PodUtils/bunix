@@ -338,6 +338,8 @@ await main({
 		// SLOW=N: a PC with N other programs that calculate, write and flush all the time.
 		const load = Array.from({ length: Number(process.env.SLOW ?? 0) }, (_, i) => spawn(process.execPath, ["-e", LOAD, join(process.env.TEST_WORK ?? tmpdir(), `slow-${process.pid}-${i}`)], { stdio: ["pipe", "ignore", "ignore"] }));
 		const chosen = process.env.LEAVE_AT ? Array.from({ length: Number(process.env.LEAVE ?? 12) }, (_, i) => process.env.LEAVE_AT!.split(",")[i % process.env.LEAVE_AT!.split(",").length]!) : moments.slice(0, Number(process.env.LEAVE ?? moments.length));
+		// The save goes on behind the question of the browser, and no person answers in less than a second.
+		x.b.thinks = Number(process.env.THINKS ?? 1000);
 		for (const [i, moment] of chosen.entries()) {
 			const [state, ms, slow] = moment.split(" "), before = x.b.asked;
 			await t.type(`Z=${i + 1}; echo $Z >>~/leaves; echo is ${i + 1}`);
@@ -367,8 +369,8 @@ await main({
 		}
 		const lost = how.filter((h) => !h.includes("resumed"));
 		x.note(`${how.length} closes, with a question of the browser: ${how.filter((h) => h.endsWith("asked")).length}, started from the disk: ${lost.join("; ") || "none"}`);
-		// The save can need more time than a page has. Then the browser asks, and this user says "leave". Without that question nothing may be lost.
-		x.eq(lost.filter((h) => !h.endsWith("asked")), [], "a page that closes while the machine changes its worker");
+		// The save can need more time than a page has. Then the browser asks, and this user says "leave" after a moment.
+		x.eq(lost, [], "a page that closes while the machine changes its worker");
 		for (const l of load) l.stdin!.end();
 	} },
 

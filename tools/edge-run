@@ -3,7 +3,7 @@
 # Run commands or steps in the real Edge on Windows machines of GitHub, for a
 # branch (edge.yml). It starts the run, waits for it, and gets the result.
 #
-#   tools/edge-run BRANCH STEPS [--repeats N] [--site build|none|RUN] [--out DIR]
+#   tools/edge-run BRANCH STEPS [--repeats N] [--site build|none|RUN|testing/NAME.tar] [--out DIR]
 #   tools/edge-run BRANCH @FILE [...]                the steps are in a file
 #   tools/edge-run --get RUN [--out DIR]             only the result of a run
 #
@@ -68,8 +68,9 @@ if [ -z "$run" ]; then
 	fi
 	mark="$(date -u +%m%d-%H%M%S)-$$"
 	start() { run_start edge.yml --ref "${EDGE_REF:-main}" -f branch="$branch" -f steps="$steps" -f repeats="$repeats" -f site="$site" "$@"; }
+	machines="[$(seq -s, "$repeats")]"
 	# An older edge.yml has no input "key".
-	run=$(start -f key="$key" -f mark="$mark" 2>/dev/null || start -f mark="$key $mark") || { echo "edge-run: the run did not start" >&2; exit 2; }
+	run=$(start -f key="$key" -f mark="$mark" -f machines="$machines" 2>/dev/null || start -f key="$key" -f mark="$mark" 2>/dev/null || start -f mark="$key $mark") || { echo "edge-run: the run did not start" >&2; exit 2; }
 	echo "edge-run: https://github.com/$repo/actions/runs/$run"
 	[ -z "$ticket" ] || rm -f "$ticket"
 	trap - EXIT INT TERM

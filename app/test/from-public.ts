@@ -35,6 +35,8 @@ const build = (t: Tab) => t.p.evaluate("globalThis.bunix?.site?.build ?? ''").th
 const kernel = (t: Tab) => t.p.evaluate("bunix.session.system.kernel");
 const FILES = "cd /home/user; cat mine; sha256sum <big; id -un; systemctl is-system-running --wait";
 
+/** After a kill only a machine that stood still goes on: what Linux writes after its last save makes that save useless. */
+const still = (t: Tab, what: string) => wait(() => t.p.evaluate("bunix.session.machine.state === 'parked'"), what, 120_000);
 /** The user closes the tab, and the page has its time for that. */
 async function leave(x: Bench, t: Tab): Promise<void> {
 	await x.b.ctx.newPage();
@@ -55,7 +57,7 @@ async function go(x: Bench, ready: boolean, end: (t: Tab) => Promise<unknown>): 
 		await t.type("cd /tmp; W=public; echo set");
 		await t.waitText(/\nset\n/);
 		x.eq(await build(t), was.site.build, "the public version");
-		await wait(() => t.p.evaluate("bunix.session.machine.stats?.saved"), "a save");
+		await still(t, "the machine stands still");
 		if (ready) await wait(() => t.p.evaluate("document.body.dataset.offline === 'ready'"), "all of the system", 180_000);
 		const here = await t.p.evaluate("(({ chunks, total }) => `${chunks} of ${total}`)(bunix.session.machine.stats.image)");
 		await end(t);
@@ -85,7 +87,7 @@ async function go(x: Bench, ready: boolean, end: (t: Tab) => Promise<unknown>): 
 		await wait(() => t.p.evaluate("!bunix.record.previous"), "the new kernel is proven");
 		x.eq(await t.must(FILES), files, "the files with the new kernel");
 		x.eq(await t.must("dmesg | grep -ciE 'i/o error|ext4-fs error|erofs.*(error|corrupt)' || true"), "0", "errors in the kernel's log");
-		await wait(() => t.p.evaluate("bunix.session.machine.stats?.saved"), "a save with the new kernel");
+		await still(t, "the machine stands still with the new kernel");
 		await x.b.kill("browser");
 		await x.browser();
 		t = await x.tab();

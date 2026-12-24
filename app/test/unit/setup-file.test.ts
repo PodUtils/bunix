@@ -57,6 +57,10 @@ test("the file names each bad field or array position without substituting a def
 	}
 });
 
+test("a time zone in any case, or with an old name, is the one that Linux has a file for", () => {
+	for (const [from, to] of [["europe/london", "Europe/London"], ["US/Pacific", "America/Los_Angeles"], ["Asia/Kolkata", "Asia/Kolkata"], ["utc", "Etc/UTC"]]) assert.equal(read({ bunix: 1, settings: { zone: from } }).settings.zone, to);
+});
+
 test("a visible emoji in a machine or user name survives exporting and reading the recipe", () => {
 	for (const value of ["Café", "Study ☕️", "Work 👩‍💻"]) {
 		const recipe = { ...read({ bunix: 1 }), settings: { ...local, title: value, name: value } };

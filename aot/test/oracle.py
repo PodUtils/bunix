@@ -138,13 +138,13 @@ def fault_reference(directory, name, prefix, insn, signal, address, seed):
 		assert struct.unpack_from("<I", raw, at)[0] == 0xd53b421f
 		struct.pack_into("<I", raw, at, word)
 		path.write_bytes(raw)
-	# The failed access must produce the expected Linux signal at this address.
+	# Check the Linux signal and the address reported by QEMU.
 	def no_core():
 		resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 	r = subprocess.run(["qemu-aarch64", "-cpu", "max", "-strace", "./reference.elf"],
 		cwd=d, capture_output=True, timeout=10, preexec_fn=no_core)
 	trace = r.stderr.decode("utf-8", errors="replace")
-	match = re.search(r"--- (SIGBUS|SIGSEGV) .*?si_addr=(0x[0-9a-fA-F]+)", trace)
+	match = re.search(r"--- (SIGBUS|SIGSEGV|SIGILL) .*?si_addr=(0x[0-9a-fA-F]+)", trace)
 	if not match or match[1] != signal.name or int(match[2], 16) != address or r.returncode != -signal:
 		raise ValueError(f"{name}: QEMU exit {r.returncode}, expected {signal.name} at {address:#x}\n{trace}")
 	# The prefix-only run returned to the driver. A replay starts at the fault.

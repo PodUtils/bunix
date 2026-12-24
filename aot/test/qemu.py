@@ -120,6 +120,8 @@ def table():
                 1 << 16 | ((32 << sf) - 1) << 10, bits((2, 24), 16))
     row("fp-format", 0x1ee24000, "dn", 1 << 15)
     row("fp-move", 0x9eae0000, "dn", 1 << 16)
+    # AND, BIC, ORR, ORN, EOR, BSL, BIT and BIF in both vector widths.
+    row("vector-logic-reg", 0x0e201c00, "dnm", 3 << 29 | 3 << 22)
     # Integer SIMD immediates have a split 8-bit field and two vector widths.
     for name, modes in (("vector-move-imm", (0, 2, 4, 6, 8, 10, 12, 13, 14)),
                         ("vector-logic-imm", (1, 3, 5, 7, 9, 11))):

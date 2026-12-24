@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 from gen import Pools
-from oracle import DATA, fault_reference, reference
+from oracle import CODE, DATA, fault_reference, reference
 
 HERE = Path(__file__).resolve().parent
 
@@ -42,6 +42,7 @@ def faults(directory, seed):
 	unaligned = ["add x0, x29, #1"]
 	unmapped = ["add x0, x29, #8", "add x0, x0, #1, lsl #12"]
 	tests = (
+		("undefined_word", ["add x1, x1, #1"], "udf #0", signal.SIGILL, CODE + 4),
 		("load_unmapped", unmapped, "ldr x1, [x0], #8", signal.SIGSEGV, DATA + 8192),
 		("store_unmapped", unmapped, "str x1, [x0], #8", signal.SIGSEGV, DATA + 8192),
 		("load_acquire_unaligned", unaligned, "ldar x1, [x0]", signal.SIGBUS, DATA + 4089),

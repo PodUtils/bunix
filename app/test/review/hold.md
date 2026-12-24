@@ -82,7 +82,7 @@ Windows Edge 159.0.4402.55 on four CPUs and 16 GiB failed the stock `e2e.ts soon
 
 Chromium 161 on Linux passed `app/test/e2e.ts soon` in 97 seconds. All 18 reported visits resumed. The shell variable survived and the background writer continued after input. The site used the set5 kernel and Debian image. The host limits individual files to 2 GiB. The page's initial 4 GB free-space probe killed the first browser with `SIGXFSZ`. The successful run returned a quota error for page truncate requests above 2 GiB. Guest writes, worker flushes and OPFS recovery ran normally.
 
-The existing test sleeps after recording each return. Each delay therefore applies to the following close. The first close starts from sleep, and the last delay has no following close. Its result does not establish all 18 labeled combinations of delay and close method.
+The existing test sleeps after recording each return. Each delay therefore applies to the following close. The first close starts from sleep, and the last delay has no following close. `hold-ends.ts` placed the delays before each close on e17e25f. Chromium resumed 18/18 across six reloads, six tab closes and six browser kills. `early-kill.ts` started each trial from its own checkpoint and sampled the worker after PID lookup. Chromium resumed 7/7 kills at observed worker ages of 200–1,898 ms.
 
 `app/test/review/hold-visit.ts` passed in 64 seconds. The second close rejected a key waiting on the page. After `goOn`, the shell received it. A key sent immediately before the next close survived a kill. Both shell variables survived a move to another tab on the following return. Handover took 7,605 ms, including save, release and load.
 

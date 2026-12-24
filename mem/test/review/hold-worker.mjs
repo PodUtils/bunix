@@ -27,8 +27,8 @@ registerHooks({
 });
 const { serveVm } = await import("../../src/serve-vm.ts");
 
-export async function savedDisk(name) {
-	const dir = new ModelDir(), opts = { batch: 4, waitMs: 0, name };
+export async function savedDisk(name, dir = new ModelDir()) {
+	const opts = { batch: 4, waitMs: 0, name };
 	const disk = await SegDisk.open(dir.mount(), { ...opts, create: true });
 	await disk.format({ size: 65536, segment: 262144 });
 	await disk.stop();

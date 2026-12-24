@@ -195,6 +195,44 @@ test("C: adding publisher hashes rechecks an existing disk hit", async t => {
   assert.deepEqual(out, good);
 });
 
+for (const claim of [false, true]) test(`a guest read verifies the replacement chunk across writer exit, claim=${claim}`, async t => {
+	const d = new Directory(), identity = id("release", 2 * CHUNK);
+	const bytes = new Uint8Array(identity.size).fill(17, 0, CHUNK).fill(29, CHUNK);
+	const hashes = Buffer.concat([0, 1].map(c => createHash("sha256")
+		.update(bytes.subarray(c * CHUNK, (c + 1) * CHUNK)).digest().subarray(0, 16)));
+	const writer = await store(d, identity);
+	t.after(() => writer.close());
+	for (const c of [0, 1]) {
+		writer.codec.raw.set(bytes.subarray(c * CHUNK, (c + 1) * CHUNK));
+		assert.ok(writer.store(c));
+	}
+	const reader = await image(d, identity, { read: async (from, to) => body(bytes.slice(from, to)) }, { hashes });
+	t.after(() => reader.close());
+	assert.equal(reader.store.writes, false);
+	const entered = Promise.withResolvers(), resume = Promise.withResolvers();
+	const digest = crypto.subtle.digest.bind(crypto.subtle);
+	t.mock.method(crypto.subtle, "digest", async (...args) => {
+		entered.resolve();
+		await resume.promise;
+		return digest(...args);
+	});
+	const out = new Uint8Array(2), read = Promise.resolve(reader.read(CHUNK - 1, [out]));
+	try {
+		await entered.promise;
+		// The writer finds damage. Its source sends the second chunk in place of the first.
+		d.files.get("chunks").live[0] ^= 1;
+		assert.equal(writer.load(0), false);
+		writer.codec.raw.set(bytes.subarray(CHUNK));
+		assert.ok(writer.store(0));
+		writer.close();
+		if (claim) assert.ok(await reader.store.claim());
+	} finally {
+		resume.resolve();
+	}
+	await read;
+	assert.deepEqual([...out], [17, 29]);
+});
+
 test("D: promotion after reopening flushes inherited data", async () => {
   const d = new Directory(), identity = id("release", 1);
   const first = await store(d, identity);

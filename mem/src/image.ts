@@ -237,18 +237,15 @@ export class CachedImage implements BlockBase {
 
 	/** Copy the part of a read that is in chunk `c`. False: the chunk is not here, or nobody has compared it yet. */
 	#copy(c: number, off: number, views: Uint8Array[]): boolean {
-		if (this.#pending.has(c)) {
-			// A writer in another tab can finish first. The RAM slot still belongs to our request.
-			if (!this.store.ready(c)) return false;
-			this.#give(c, off, views);
-			return true;
+		const pending = this.#pending.has(c);
+		let slot = pending ? undefined : this.ram.get(c);
+		if (!slot && !(this.store.writes && this.store.ready(c))) {
+			// Another writer can replace a slot. Copy from the same buffer that passed the check.
+			if (!(this.store.ready(c) || this.store.trusted) || !this.store.load(c) || !this.store.ready(c)) return false;
+			slot = this.codec.raw;
+			if (!pending) this.ram.put(c)?.set(slot);
 		}
-		let slot: Uint8Array | undefined;
-		if (!this.store.ready(c) && !(slot = this.ram.get(c))) {
-			if (!this.store.trusted || !this.store.load(c)) return false;
-			this.ram.put(c)?.set(this.codec.raw);
-		}
-		this.#give(c, off, views, slot ?? this.ram.get(c));
+		this.#give(c, off, views, slot);
 		return true;
 	}
 
@@ -306,8 +303,10 @@ export class CachedImage implements BlockBase {
 		if (this.store.ready(c)) return true;
 		if (!this.store.load(c)) return false;
 		if (this.store.ready(c)) return true;
+		const head = this.store.id;
 		const right = await this.#inTime(chunkIsRight(this.#hashes!, c, this.codec.raw.slice(0, this.store.length(c))), 0);
-		if (this.#closed) return false;
+		// Taking over the store reloads its index while the digest can still be running.
+		if (this.#closed || this.store.id !== head) return false;
 		if (right) this.store.confirm(c);
 		else this.store.forget(c);
 		return right;

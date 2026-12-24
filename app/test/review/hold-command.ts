@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: 0BSD
+// A setup command can finish entirely in RAM. A close that reports success
+// must keep its result, including when the command ran just after a return.
+import { main, type Bench } from "../case.ts";
+import { PROMPT } from "../site.ts";
+
+async function check(x: Bench, stream: boolean) {
+	const init = "globalThis.bunixTest = { session: { times: { quietFirst: 60000, quietHidden: 60000 } } }";
+	let t = await x.first(init);
+	await t.waitRunning();
+	await t.waitText(PROMPT);
+	await t.must("test ! -e /run/hold-command");
+	await t.p.evaluate("bunix.session.sleep()");
+	await t.p.reload();
+	const first = await t.waitRunning();
+	x.eq(first.how, "resumed", "initial return");
+	const result = await t.p.evaluate(async stream => {
+		const { machine: m } = (globalThis as unknown as { bunix: { session: { machine: {
+			ask(op: string, arg: object): Promise<{ code: number }>;
+			exec(arg: object): Promise<{ exitCode: number }>;
+			saveNow(ms: number): boolean;
+		} } } }).bunix.session;
+		const t0 = performance.now();
+		const args = ["-c", "printf accepted >/run/hold-command && test \"$(cat /run/hold-command)\" = accepted"];
+		const cmd = { file: "/bin/sh", args };
+		const exit = stream ? (await m.ask("run", { ...cmd, id: 73, silence: 10000 })).code
+			: (await m.exec(cmd)).exitCode;
+		const ranAt = performance.now();
+		const saved = m.saveNow(2000);
+		return { exit, saved, runMs: Math.round(ranAt - t0), closeMs: Math.round(performance.now() - ranAt) };
+	}, stream);
+	x.note(JSON.stringify(result));
+	x.eq(result.exit, 0, "the command wrote and read its result");
+	x.ok(result.saved, "this trial needs a successful close");
+	x.b.kill("browser");
+	await x.b.gone();
+	await x.b.close();
+	await x.browser();
+	t = await x.tab(init);
+	const again = await t.waitRunning();
+	x.eq(again.how, "resumed", "return after the successful close");
+	x.eq(await t.must("cat /run/hold-command 2>/dev/null || echo missing"), "accepted", "the completed command");
+}
+
+await main({
+	stream: { run: x => check(x, true) },
+	exec: { run: x => check(x, false) },
+});

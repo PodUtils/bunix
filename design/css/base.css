@@ -12,6 +12,7 @@ h1, h2, h3, legend { font-family: var(--title); font-weight: 600; text-wrap: bal
 h1 { font-size: var(--mid); line-height: 1.12; margin: 0 0 .75rem; }
 h1:focus { outline: none; }
 h2 { font-size: 1.35rem; line-height: 1.2; margin: 0 0 .5rem; }
+.row + h2 { margin-top: 2.5rem; }
 h3 { font-size: 1.1rem; margin: 1.25rem 0 .35rem; }
 p { text-wrap: pretty; }
 .lead { margin: 0 0 1.25rem; max-width: 33rem; }

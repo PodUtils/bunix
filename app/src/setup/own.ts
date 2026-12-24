@@ -8,7 +8,7 @@
 import { newId } from "../../../disk/src/machine.ts";
 import { CodedError } from "../../../mem/src/codes.ts";
 import { dropImport, holdImport } from "../import-files.ts";
-import type { ImportEnd, ImportInfo, ImportOrder } from "../import-run.ts";
+import { farOf, type ImportEnd, type ImportInfo, type ImportOrder } from "../import-run.ts";
 import { lockName, type MachineRecord } from "../machines.ts";
 import type { App } from "../main.ts";
 import { part, type Release } from "../release.ts";
@@ -27,6 +27,8 @@ export interface OwnView {
 	step(s: OwnStep): void;
 	/** Bytes of the volumes so far. */
 	bytes(n: number): void;
+	/** What the maker does now, and how much of it is done. */
+	far(what: string, percent: number | null): void;
 	line(s: string): void;
 }
 
@@ -113,7 +115,11 @@ export async function makeOwn({ app, release, source, settings, view, stop, work
 				view.step("read");
 				const listen = (e: Event) => {
 					const n = (e as CustomEvent<{ t: string; bytes?: number; line?: string }>).detail;
-					if (n.t === "import") n.line === undefined ? view.bytes(n.bytes!) : view.line(n.line);
+					if (n.t !== "import") return;
+					const far = farOf(n.line ?? "");
+					if (far) view.far(far.what, far.percent);
+					else if (n.line === undefined) view.bytes(n.bytes!);
+					else view.line(n.line);
 				};
 				m.addEventListener("note", listen);
 				return await m.ask<ImportEnd>("import", { id: 0, source, place, silence: SILENCE } satisfies ImportOrder);

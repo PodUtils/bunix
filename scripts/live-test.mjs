@@ -61,6 +61,8 @@ for (const b of browsers.length ? browsers : ["chrome"]) {
 		say(await p.evaluate("bunix.session.machine.state") === "suspended", "it sleeps");
 		await p.evaluate("bunix.session.wake()");
 		await must("cat /home/user/live", "kept-42");
+		// The browser ends hard here, and not as a person closes a tab. Linux still writes after the installation, and then its save would be older than its disk.
+		await until(p, "bunix.session.machine.state === 'parked'", 90_000);
 	});
 	await visit(b, profile, "second visit", async ({ must }) => {
 		await must("cat /home/user/live", "kept-42");

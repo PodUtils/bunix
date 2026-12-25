@@ -225,8 +225,25 @@ async function before(x: Bench): Promise<void> {
 				await change(x, t, bad, { on: ["office"], off: ["browser"] });
 				x.eq(bad, [], "faults");
 				x.eq((await t.p.evaluate("bunix.record.features") as string[]).toSorted(), ["desktop", "office"], "the record");
-				x.eq(await well(t), "good", "the packages");
 			}
+			// Now this Linux as any other one: each kind of program in and out, with a new start in the middle, which also brings the kernel of the new version.
+			const mine = kind === "text" ? ["desktop", "browser", "office"] : [], can = (ids: string[]) => ids.filter((id) => !mine.includes(id));
+			await change(x, t, bad, { on: can(["browser", "tools"]), off: can(["office"]) });
+			const boot = () => t.sh("cat /proc/sys/kernel/random/boot_id").then((r) => r.stdout.trim(), () => ""), was = await boot();
+			await t.p.click("#m-more");
+			await t.p.click("[data-do=restart]");
+			await t.p.click("#ask-yes");
+			for (const end = Date.now() + 120_000; ; await sleep(200)) {
+				const id = await t.p.evaluate("bunix.session.state") === "running" ? await boot() : "";
+				if (id && id !== was) break;
+				if (Date.now() > end) throw new Error(`Linux did not start again: ${await t.p.evaluate("document.body.dataset.view")}, ${await t.p.evaluate("bunix.session.state")}`);
+			}
+			await t.mayStartAnew("the user restarted Linux");
+			x.note(`${kind}: after the restart the kernel is ${await t.p.evaluate("bunix.session.system.kernel.slice(0, 12)")}, before ${readSite(from).system.kernel.slice(0, 12)}`);
+			await change(x, t, bad, { off: can(["browser", "tools"]) });
+			x.eq(bad, [], "faults");
+			x.eq(await t.p.evaluate("bunix.record.features"), kind === "text" ? [] : ["desktop"], "the record at the end");
+			x.eq(await well(t), "good", "the packages");
 			x.eq(await t.must("cat /home/user/file"), "mine", "the file of the user");
 			show.end();
 		}

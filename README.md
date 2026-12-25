@@ -102,6 +102,9 @@ Known limits of the new desktop:
   and "Screen reader" is not offered. Set up a new Linux to get the repairs.
 * A Linux with text only cannot get a desktop later. The page says so before
   you install it. Set up another Linux with a desktop for that.
+* Look at what you typed in the first seconds after the desktop came back. While
+  Linux is saved, a letter can come two times (1 of 144 lines in a test), and
+  one time in our tests some letters were lost.
 * The very first start of Firefox takes about a minute, and longer on a weak
   laptop. The desktop itself opens in about 3 s.
 * To hear the programs of the desktop, choose "Screen reader" in setup. Our

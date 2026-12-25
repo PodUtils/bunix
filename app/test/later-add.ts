@@ -15,7 +15,7 @@
 import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { CATALOG } from "../src/setup/choices.ts";
-import { Switch } from "./builds.ts";
+import { readSite, Switch } from "./builds.ts";
 import { main, type Bench } from "./case.ts";
 import { leave, open, own, page, picture, ready, text, until } from "./setup-steps.ts";
 import { sleep, type Tab } from "./site.ts";
@@ -176,11 +176,17 @@ async function before(x: Bench): Promise<void> {
 		}
 		await t.p.click("#setup button.main");
 	};
+	/** The first visit after a deployment can still show the old page, and gets the new one behind it. */
 	const visit = async (): Promise<Tab> => {
-		await x.browser();
-		const t = await open(x);
-		await t.waitRunning();
-		return t;
+		for (let i = 0; i < 4; i++) {
+			await x.browser();
+			const t = await open(x);
+			await t.waitRunning();
+			if (await t.p.evaluate("bunix.site.build") === readSite(to).site.build) return t;
+			await t.waitFor("navigator.serviceWorker.getRegistration().then((r) => !!r?.waiting)");
+			await leave(x, t);
+		}
+		throw new Error("the new page did not come");
 	};
 	try {
 		for (const kind of ["text", "desktop"]) {

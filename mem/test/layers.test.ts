@@ -3,6 +3,7 @@
 // each step: then openImages() ends with "layer-missing" or with the fault of
 // the drive, and the next start with a good line has every byte.
 
+import "./sdk.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test, type TestContext } from "node:test";
@@ -11,8 +12,10 @@ import { Codec } from "../src/codec.ts";
 import { codeOf } from "../src/codes.ts";
 import { CachedImage, CHUNK_HASH } from "../src/image.ts";
 import type { VmConfig } from "../src/vm-config.ts";
-import { openImages } from "../src/vm-disks.ts";
 import { codecWasm, MemDir, rng } from "./util.ts";
+
+// It uses the SDK, and only now Node knows where that is.
+const { openImages } = await import("../src/vm-disks.ts");
 
 const wasm = codecWasm(), sha = (b: Uint8Array) => createHash("sha256").update(b).digest();
 const CHUNKS = 5, sizes = [3 * CHUNK, CHUNK, (CHUNKS - 1) * CHUNK + 4096];

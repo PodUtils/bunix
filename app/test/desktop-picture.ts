@@ -27,11 +27,16 @@ async function screenOf(t: Tab, width: number, height: number): Promise<void> {
  * and a small screen shows only a part. One of 1920 x 1080 shows the whole width and all but a strip above and below: so the desktop gets that
  * size for it. The clock shows another time. On a dark page setup shows the dark desktop, and that one must open.
  */
-export async function asInSetup(x: Bench, theme: "light" | "dark"): Promise<void> {
-	// Setup's photograph of the dock has Firefox and Writer.
+/** Setup's photograph of the dock has Firefox and Writer. */
+async function fromSetup(x: Bench, theme: "light" | "dark"): Promise<Tab> {
 	const t = await linux(x, ["browser", "office"], theme);
 	await t.waitText(PROMPT);
 	await t.p.click("#m-desktop");
+	return t;
+}
+/** `from`: another way to a Linux with this desktop, on the page or on its way there. */
+export async function asInSetup(x: Bench, theme: "light" | "dark", from = fromSetup): Promise<void> {
+	const t = await from(x, theme);
 	await ready(t);
 	await readNote(t, x);
 	const parts = (JSON.parse(readFileSync(join(PHOTOS, "parts.json"), "utf8")) as Record<string, Part[]>)["debian-desktop"]!, bad: string[] = [];

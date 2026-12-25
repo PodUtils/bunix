@@ -13,11 +13,11 @@
 //
 // It needs the internet for the packages (config.json of the site).
 
-import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
-import { join } from "node:path";
+import { readFileSync, rmSync } from "node:fs";
 import { CATALOG } from "../src/setup/choices.ts";
-import { readSite, Switch } from "./builds.ts";
+import { Switch } from "./builds.ts";
 import { main, type Bench } from "./case.ts";
+import { deployed, newPage, programs } from "./later-steps.ts";
 import { leave, open, own, page, picture, ready, text, until } from "./setup-steps.ts";
 import { sleep, type Tab } from "./site.ts";
 
@@ -72,12 +72,6 @@ async function change(x: Bench, t: Tab, bad: string[], { on = [], off = [], ever
 		const own = l.own.split(" ").filter((p) => p && !on.some((x) => source[x]!.packages.includes(p)));
 		if (own.length || l.works) bad.push(`${id}: removed, and Linux still has ${own.join(" ") || "it"}`);
 	}
-}
-
-async function programs(t: Tab): Promise<void> {
-	await t.p.click("#m-more");
-	await t.p.click("[data-do=programs]");
-	await until(t, "the list of the programs", "document.body.dataset.view === 'setup' && document.getElementById('setup').dataset.page === 'features'", 30_000);
 }
 
 const well = (t: Tab) => t.must("dpkg --audit; apt-get check >/dev/null && echo good");
@@ -151,17 +145,6 @@ async function textOnly(x: Bench): Promise<void> {
 	x.eq(await t.must("cat /home/user/file"), "mine", "the old Linux and its file");
 }
 
-/** The files of a site as links, with the relay of the one under test, and the content of both, as a host keeps it. */
-function site(out: string, files: string, ...content: string[]): string {
-	const now = process.env.OUT!;
-	rmSync(out, { recursive: true, force: true });
-	mkdirSync(join(out, "c"), { recursive: true });
-	for (const f of readdirSync(files)) if (f !== "c") cpSync(join(files, f), join(out, f), { recursive: true });
-	for (const f of ["config.json", "relay.json"]) if (existsSync(join(now, f))) copyFileSync(join(now, f), join(out, f));
-	for (const from of content) for (const d of readdirSync(join(from, "c"))) if (!existsSync(join(out, "c", d))) symlinkSync(join(from, "c", d), join(out, "c", d), "junction");
-	return out;
-}
-
 /**
  * The version before wrote programs into the record that were never installed,
  * and took out some that never went. The new one opens such a Linux, says what
@@ -170,7 +153,7 @@ function site(out: string, files: string, ...content: string[]): string {
 async function before(x: Bench): Promise<void> {
 	const now = process.env.OUT!, old = process.env.OLD_SITE;
 	if (!old) throw new Error("OLD_SITE: the files of the version before");
-	const from = site(`${x.dir}-old`, old, old), to = site(`${x.dir}-new`, now, now, old), dir = x.dir;
+	const from = deployed(`${x.dir}-old`, old, old), to = deployed(`${x.dir}-new`, now, now, old), dir = x.dir;
 	const ask = async (t: Tab, id: string) => {
 		await programs(t);
 		await t.p.click(`#feature-${id}`);
@@ -180,18 +163,6 @@ async function before(x: Bench): Promise<void> {
 			await t.p.evaluate("[...document.querySelectorAll('.trouble:not([hidden]) button')].at(-1)?.click()");
 		}
 		await t.p.click("#setup button.main");
-	};
-	/** The first visit after a deployment can still show the old page, and gets the new one behind it. */
-	const visit = async (): Promise<Tab> => {
-		for (let i = 0; i < 4; i++) {
-			await x.browser();
-			const t = await open(x);
-			await t.waitRunning();
-			if (await t.p.evaluate("bunix.site.build") === readSite(to).site.build) return t;
-			for (const end = Date.now() + 60_000; Date.now() < end && !await t.p.evaluate("navigator.serviceWorker.getRegistration().then((r) => !!r?.waiting)"); await sleep(100));
-			await leave(x, t);
-		}
-		throw new Error("the new page did not come");
 	};
 	try {
 		for (const kind of ["text", "desktop"]) {
@@ -216,7 +187,7 @@ async function before(x: Bench): Promise<void> {
 			await until(t, "a save", "bunix.session.machine.stats?.saved", 60_000);
 			await leave(x, t);
 			await show.to(to);
-			t = await visit();
+			t = await newPage(x, to);
 			if (kind === "text") await noDesktop(x, t, "before-text");
 			else {
 				await programs(t);

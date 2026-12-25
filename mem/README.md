@@ -198,6 +198,14 @@ Run each release check on the built site with a fresh browser profile.
 | `node mem/test/return-close.ts reload published` | Reload after RAM publication. Both markers must return with zero dialogs. |
 | `node mem/test/return-close.ts reload sealed 1 --confirmed-write` | Keep the newer synced file. If the guest resumes, its tmpfs marker must have the newer value too. |
 
+Add `--trace-wake` to the local-site kill test with `--timings` to name
+the worker message, interrupt mask, automatic wake reason and first
+later disk operation. Compare their epoch times with `quietAt`, the
+start of the host kill timer. A write from the test before that timer
+is the positive control. No guest command runs during the interval.
+Repeat at 18 quiet seconds to include a possible wake at 15 seconds.
+Run the uninstrumented release check separately.
+
 Record a separate result for each command. The sealed check currently
 reproduces a loss of tmpfs on the set5 guest.
 

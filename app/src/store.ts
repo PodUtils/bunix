@@ -18,9 +18,11 @@ export interface Notes {
 	asked: Record<string, true>;
 	/** At the end of the last visit the terminal asked for a password: the page does not show what is typed before Linux goes on. */
 	secret: boolean | null;
+	/** The machines whose desktop the user saw last (desktop.ts). `misses`: so many visits in a row began to open it, and did not get there. `off`: Linux was turned off or restarted by the user. */
+	desktop: Record<string, { misses: number; off?: true }>;
 }
 
-const KEY = "bunix.", DEFAULTS: Notes = { relay: null, setup: null, asked: {}, secret: null };
+const KEY = "bunix.", DEFAULTS: Notes = { relay: null, setup: null, asked: {}, secret: null, desktop: {} };
 
 export function getNote<K extends keyof Notes>(k: K): Notes[K] {
 	try {

@@ -2,11 +2,12 @@
 // The place for a desktop beside the terminal. The desktop is a part of its
 // own: a release that has it names its module, and only then the
 // page shows the button "Start desktop". The page loads the module at the
-// first click.
+// first click. A visit that ended in the desktop comes back to it.
 
 import type { App } from "./main.ts";
 import { contentPath, part } from "./release.ts";
 import type { Session } from "./session.ts";
+import { getNote, type Notes, setNote } from "./store.ts";
 import { ask, el, notice } from "./ui.ts";
 import { words } from "./words.ts";
 
@@ -27,6 +28,12 @@ export interface DesktopHost {
 	session: Session;
 }
 
+type Seen = Notes["desktop"][string];
+/** After so many visits in a row in which the desktop did not get there, the page leaves it to the user. */
+const TRIES = 2;
+/** The page remembers so many machines. One that is deleted leaves its line until then. */
+const MACHINES = 20;
+
 export class DesktopSlot {
 	readonly #app: App;
 	#part: DesktopPart | null = null;
@@ -36,22 +43,82 @@ export class DesktopSlot {
 	#visible = false;
 	/** A start that runs: a second click does not make another one. */
 	#starting: Promise<void> | null = null;
+	/** The session that this listens to. */
+	#heard: Session | null = null;
+	/** Counts the starts of Linux: what an earlier one leaves behind says nothing about this one. */
+	#turn = 0;
 
 	constructor(app: App) {
 		this.#app = app;
-		el("m-desktop").onclick = () => void this.toggle().catch((e: Error) => {
-			app.note(`desktop: ${e.message}`);
-			notice("desktop", words.desktopFailed);
-			this.#show(false);
-		});
+		el("m-desktop").onclick = () => void this.#click();
 	}
 
-	/** A new machine: the desktop of the old one is gone. */
+	/** A new machine, or a new start of it: the desktop of the old one is gone. The page shows the terminal after this call. */
 	reset(): void {
+		const s = this.#app.session;
+		this.#turn++;
 		if (this.#running) this.#part?.stop();
 		this.#running = false;
 		this.#show(false);
-		el("m-desktop").hidden = !this.#app.session?.system.desktop || this.#app.session.without.length > 0;
+		el("m-desktop").hidden = !s?.system.desktop || s.without.length > 0;
+		if (!s) return;
+		if (this.#heard !== s) (this.#heard = s).addEventListener("off", (e) => this.#off(s, (e as CustomEvent<string>).detail));
+		if (el("m-desktop").hidden) return;
+		// Who types already is in the terminal, and stays there. The page gives these keys to the shell after this call.
+		if (el("typed").textContent) return this.#remember(s, null);
+		queueMicrotask(() => void this.#back(s));
+	}
+
+	/** The user goes to the other one, and the next visit begins there. */
+	async #click(): Promise<void> {
+		const s = this.#app.session, turn = this.#turn;
+		// Also in the middle of a start: nobody has to wait in front of a desktop that does not come.
+		if (this.#starting && this.#running) this.#show(!this.#visible);
+		else await this.toggle().catch((e: Error) => this.#failed(turn, e));
+		if (s && turn === this.#turn) this.#remember(s, this.#visible ? { misses: 0 } : null);
+	}
+
+	/** The last visit ended in the desktop: open it. Until it is there, and when it does not come, the user has the terminal. */
+	async #back(s: Session): Promise<void> {
+		const turn = this.#turn;
+		// A start for the Linux before this one ends first.
+		await this.#starting?.catch(() => {});
+		const was = getNote("desktop")[s.record.id], d = s.system.desktop;
+		if (!was || !d || turn !== this.#turn || this.#visible || s.memoryMiB < d.memoryMiB) return;
+		if (was.misses >= TRIES) {
+			this.#app.note("desktop: it did not open in the last visits, so this one begins in the terminal");
+			return this.#remember(s, null);
+		}
+		// The visit ended before anything was saved, and nobody had turned Linux off.
+		if (s.how === "booted" && s.why?.code === "snapshot-none" && !was.off) notice("cold", words.cold);
+		this.#remember(s, { misses: was.misses + 1 });
+		try {
+			await this.toggle();
+		} catch (e) {
+			return this.#failed(turn, e as Error);
+		}
+		// The user can have gone to the terminal in that time.
+		if (turn === this.#turn && this.#visible) this.#remember(s, { misses: 0 });
+	}
+
+	#failed(turn: number, e: Error): void {
+		this.#app.note(`desktop: ${e.message}`);
+		// Linux started again in the meantime: the page shows that one now.
+		if (turn !== this.#turn) return;
+		notice("desktop", words.desktopFailed);
+		this.#show(false);
+		if (this.#app.session) this.#remember(this.#app.session, null);
+	}
+
+	/** Linux ended. After a fault the next start shows the terminal: the desktop can be what makes the fault. */
+	#off(s: Session, why: string): void {
+		if (getNote("desktop")[s.record.id]) this.#remember(s, why === "guest-fault" ? null : { misses: 0, off: true });
+	}
+
+	#remember(s: Session, seen: Seen | null): void {
+		const { [s.record.id]: _, ...all } = getNote("desktop");
+		if (seen) all[s.record.id] = seen;
+		setNote("desktop", Object.fromEntries(Object.entries(all).slice(-MACHINES)));
 	}
 
 	#show(v: boolean): void {

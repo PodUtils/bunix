@@ -5,6 +5,8 @@
 // there: the record can be older than the last "apt remove" of the user, and
 // release three wrote programs into it that were never installed.
 
+import type { Content } from "../content.ts";
+import { releaseFor } from "../releases.ts";
 import type { Feature, Release, System } from "../release.ts";
 import { bundled, closure } from "./choices.ts";
 
@@ -22,10 +24,29 @@ export interface Here {
 /** Can a Linux that runs get it, and lose it again? */
 export const changes = (f: Pick<Feature, "packages" | "on">): boolean => f.packages.length > 0 || !!f.on;
 
+interface PublishedPrograms {
+	system: string;
+	content: Content;
+}
+
+/** Find the trials for this base image. Package installation does not change the layers. */
+async function triedFor(image: string, newest: Release | null, published?: PublishedPrograms): Promise<Record<string, Feature>> {
+	if (!newest) return {};
+	if (!published) {
+		const matches = Object.values(newest.systems).filter((s) => s.image === image);
+		return matches.length === 1 ? matches[0]!.features ?? {} : {};
+	}
+	const { system, content } = published;
+	const current = newest.systems[system];
+	if (current?.image === image) return current.features ?? {};
+	const fit = await releaseFor({ image, system }, newest, content).catch(() => null);
+	return fit?.system === system ? fit.release.systems[system]?.features ?? {} : {};
+}
+
 /** `present`: which of these packages are in Linux. Null: Linux does not say it, and the record counts. */
-export async function look(system: System, record: string[], newest: Release | null, present: (names: string[]) => Promise<string[] | null>): Promise<Here> {
+export async function look(system: System, record: string[], newest: Release | null, present: (names: string[]) => Promise<string[] | null>, published?: PublishedPrograms): Promise<Here> {
 	// A machine of release three does not know the packages of its layers. A release with the same image has tried them.
-	const tried = Object.values(newest?.systems ?? {}).find((s) => s.image === system.image)?.features ?? {};
+	const tried = await triedFor(system.image, newest, published);
 	const known = Object.fromEntries(Object.entries(system.features ?? {}).map(([id, f]) => [id, !changes(f) && tried[id] && changes(tried[id]) ? tried[id] : f]));
 	const ids = Object.keys(known), layered = (id: string) => !!system.layered?.includes(id) || !!known[id]!.onBase;
 	const maybe = ids.filter((id) => record.includes(id) || layered(id)), names = [...new Set(maybe.flatMap((id) => known[id]!.packages))];

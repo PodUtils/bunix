@@ -53,6 +53,11 @@ A feature with a layer and no `packages`, such as the desktop, cannot be added
 later. The page says that before the last click of setup, and in a Linux
 without it.
 
+For an installed Linux, setup uses package trials for the same system and
+base image. If the site has a newer image, setup looks up the installed
+image in `releases.json`. If the lookup fails, the machine keeps its
+saved list of programs.
+
 After setup, the page asks Linux which packages are there
 (`app/src/setup/here.ts`). It says "added" or "removed" only when Linux shows
 it. `app/test/later-add.ts` adds and removes each program in this way.

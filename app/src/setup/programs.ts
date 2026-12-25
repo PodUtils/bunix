@@ -36,7 +36,9 @@ export class Programs {
 	async #look(session: Session): Promise<Here> {
 		const { app } = this, m = session.machine, ops = m && new SetupOps(session.system.agent, () => m), was = session.record.features ?? [];
 		app.newest ??= await app.content.release(app.site.release).catch(() => null);
-		const here = await look(session.system, was, app.newest, async (names) => ops ? ops.present(names, 10_000).catch((e: Error) => (app.note(`programs: ${e.message}`), null)) : null);
+		const here = await look(session.system, was, app.newest,
+			async (names) => ops ? ops.present(names, 10_000).catch((e: Error) => (app.note(`programs: ${e.message}`), null)) : null,
+			{ system: session.record.system, content: app.content });
 		// What the release of this Linux does not know stays in its record as it is.
 		const all = session.system.features ?? {}, has = [...was.filter((id) => !Object.hasOwn(all, id)), ...here.has];
 		const same = (a: string[], b: string[]) => a.length === b.length && a.every((id) => b.includes(id));

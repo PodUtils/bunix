@@ -80,7 +80,7 @@ a637d5fa3ffc9684c544bd87fe8e0a6697c4efe3c4347d7b1d1bdb8bd1db8aee  scene/photos/d
 f57e7fcde6dc2474afccdf8fe478c0feb636b6ac411bc98ccc1a3eb931c23f88  scene/photos/debian-dark-2x-icons.webp
 43eff967adc173c50c31bddd3ee1677f2b4ec9b89db40d4d8e6ee8bed319e3e1  scene/photos/debian-dark-2x-terminal.webp
 6ae1fe9e2949d6a14b1b4be9d5ba5d3b1ee6e89b4f0539cee8121c7ea7f2577a  scene/photos/debian-dark-2x-wall.webp
-70eb3ddd9a7b3793e731195c30c04c1cbb930d726cb7a32398e5e413323d1a4d  scene/photos/debian-dark-2x-writer.webp
+686df6f2b82441b731c9d1938ad574e89a0cfc638d9cb84862406ab0575a5f49  scene/photos/debian-dark-2x-writer.webp
 4631cc2d74d60f42cdf984889efa6ada85226772cfb55e9308b5e8fa2c40bf54  scene/photos/debian-light-1x-clock.webp
 a976584eaf21989d4adccee601a9b3c97337bff92aca33d668205bd6b613c2ed  scene/photos/debian-light-1x-dock.webp
 8ca154808b5bdac4fc9bc611116bcc9fcd22b4a45698d475a3be210171a5b936  scene/photos/debian-light-1x-editor.webp
@@ -178,9 +178,9 @@ a1024d9e6d7f01bcd7301bbf8ddbf17175fd4cb81cd373a8c04b344a6e092be6  shots/relief/d
 8b71bdfd87b29aad3f20e1c91eb4a155fcd7ef7b2b631fb93f7106dd8eedae70  shots/relief/debian-desktop/dark/wall.r.webp
 a041a084d4179fc59990be67ef9067113b89b1185fd79ed111a7f9e19ea32888  shots/relief/debian-desktop/dark/wall.r2.webp
 8d4c7e7c31df655561a914886dd759eccfa2abc53d829ab8f1abe290a7d4f355  shots/relief/debian-desktop/dark/writer.1.webp
-5356d2bc2448de5e753905b5a25779040f9f934047cc939411220b42f88e16cc  shots/relief/debian-desktop/dark/writer.2.webp
-1c8f63bd1e19ffdd6255df4c140743f1600ef64101b26cf4739dccdf831ccf30  shots/relief/debian-desktop/dark/writer.r.webp
-345f2e32b0b326e8635e4f5431a1fd33cc3ce54c7169bab0be7024f44250d825  shots/relief/debian-desktop/dark/writer.r2.webp
+f059e0565a71b771c84f738749271fa81060fefee60ebe598dd9a0d2d663674c  shots/relief/debian-desktop/dark/writer.2.webp
+bbcd2ff99627f934e0bdbb2fc007f0c62a715854a031916960df77f6399b8ebd  shots/relief/debian-desktop/dark/writer.r.webp
+2424a7eebc56ec8a8baba7abdd2961b70c107b8f0f47a348e4bf362d86c445e8  shots/relief/debian-desktop/dark/writer.r2.webp
 b325557932a2408215e2badc1ab33148c66fe3f8a10df38fae0ecf8a5a8edb1e  shots/relief/debian-desktop/light/core.1.webp
 aa26d203350b837e80255551ec2f189c6b8cda6e328dcd65d635725f664ba3a7  shots/relief/debian-desktop/light/core.2.webp
 23b44cf3e59ab7e787bb5d23bfd65d837897a85f81279c3cd7c6c1fcdfdef956  shots/relief/debian-desktop/light/core.r.webp

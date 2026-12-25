@@ -163,3 +163,10 @@ async function readThreads(kernel: Pick<KernelInstance, "exec">, signal: AbortSi
 	if (r.exitCode !== 0 || !/^\s*\d+\s+\S\s+/m.test(r.stdout)) throw new Error("no thread list");
 	return [...r.stdout.matchAll(/^[ \t]*(\d+)[ \t]+[Tt][ \t]+(.+)$/gm)].map(m => `${m[2]}[${m[1]}]`);
 }
+
+/** The wall clock of the guest is behind by the time that it stood still. */
+export async function setGuestClock(agent: GuestAgent | null, kernel: Pick<KernelInstance, "exec">): Promise<void> {
+	const late = new Promise<false>((r) => setTimeout(r, 1000, false));
+	if (await Promise.race([agent?.clock(Date.now()).catch(() => false), late])) return;
+	await kernel.exec("/bin/date", ["-u", "-s", `@${(Date.now() / 1000).toFixed(3)}`], { user: "root", timeout: 5000 });
+}

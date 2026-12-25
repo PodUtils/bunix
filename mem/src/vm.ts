@@ -7,7 +7,7 @@ import type { CreateKernelOptions, KernelInstance } from "unkernel-sdk/core/inst
 import type { KernelSnapshot } from "unkernel-sdk/core/snapshot.ts";
 import { DistroDisk } from "unkernel-sdk/core/distro.ts";
 import { spawnCpu, whyNoCpus } from "./cpus.ts";
-import { GuestAgent, stoppedTasks, waitGuest, type GuestMem } from "./agent.ts";
+import { GuestAgent, setGuestClock, stoppedTasks, waitGuest, type GuestMem } from "./agent.ts";
 import { CHUNK } from "./chunkstore.ts";
 import { Codec } from "./codec.ts";
 import { opfsDir } from "./files.ts";
@@ -323,7 +323,14 @@ export class Vm {
 			signal = signal ? AbortSignal.any([signal, this.#parking.signal]) : this.#parking.signal;
 		}
 		try {
-			return await this.#freeze(signal, o);
+			const report = await this.#freeze(signal, o);
+			// The guest could still transmit after the host paused delivery.
+			const moved = o.idleFrames !== undefined && (this.#link?.frames ?? 0) !== o.idleFrames;
+			if (o.park && (moved || signal?.aborted)) {
+				this.thaw();
+				throw signal?.reason ?? new CodedError("save-cancelled", "network");
+			}
+			return report;
 		} finally {
 			this.#freezing = false;
 			this.#parking = null;
@@ -438,17 +445,10 @@ export class Vm {
 		this.#hold = null;
 		if (!still) return this.#link?.resume();
 		// What the network brings then meets the right time.
-		this.#clock = this.#setClock().catch((e) => this.#log(`the clock of the guest: ${(e as Error).message}`)).then(() => this.#link?.resume());
+		this.#clock = setGuestClock(this.agent, this.kernel).catch((e) => this.#log(`the clock of the guest: ${(e as Error).message}`)).then(() => this.#link?.resume());
 	}
 
 	#clock: Promise<unknown> = Promise.resolve();
-
-	/** The wall clock of the guest is behind by the time that it stood still. */
-	async #setClock(): Promise<void> {
-		const late = new Promise<false>((r) => setTimeout(r, 1000, false));
-		if (await Promise.race([this.agent?.clock(Date.now()).catch(() => false), late])) return;
-		await this.kernel.exec("/bin/date", ["-u", "-s", `@${(Date.now() / 1000).toFixed(3)}`], { user: "root", timeout: 5000 });
-	}
 
 	/** Whether the save that this guest came from is good, also after a power cut. */
 	readonly fromGood = (): Promise<boolean> => this.#snap.prove(this.#from).then(() => true, () => false);

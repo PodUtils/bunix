@@ -296,8 +296,8 @@ test("a disk write after a running checkpoint gives the saved input one new park
 	}
 });
 
-test("a checkpoint after typing checks for a job when the first quiet sample has no answer yet", async () => {
-	for (const job of [false, true]) {
+test("a due input checkpoint checks missing and empty job samples", async () => {
+	for (const busy of [false, true]) for (const job of [false, true]) {
 		const w = await world();
 		await w.s.start();
 		await settle();
@@ -307,7 +307,7 @@ test("a checkpoint after typing checks for a job when the first quiet sample has
 		Object.assign(m.stats, { quietSince: null, jobs: undefined, networkSince: null });
 		await w.host.pass(3500);
 		assert.deepEqual(saves(m), []);
-		m.stats.quietSince = w.host.now();
+		if (busy) m.stats.jobs = []; else m.stats.quietSince = w.host.now();
 		await w.host.pass(500);
 		await settle();
 		assert.deepEqual(saves(m), job ? ["park", "freeze", "resume"] : ["park"]);

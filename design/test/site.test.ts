@@ -17,3 +17,31 @@ test("the packer rejects an invalid piece size before reading an image", () => {
 		}
 	}
 });
+
+test("the first-visit gate checks both builds, each pair and the full download", async () => {
+	// @ts-expect-error: the benchmark module has no type declarations.
+	const { checkPairs } = await import("../site/test/check-pairs.mjs");
+	const builds = ["old", "new"];
+	function run(goal: string, candidateMs: number, candidateBytes: number, features: string[]) {
+		const choice = goal === "firefox" ? "recommended" : "text";
+		const head = { builds, choice, mode: "pairs", pairs: 10, mbit: 20, rttMs: 40 };
+		const median = [100000000, candidateBytes].map((bytesSinceAddress, i) => ({
+			ms: i ? candidateMs : 100000, bytesSinceAddress, bytesSinceClick: bytesSinceAddress - 1000000,
+		}));
+		const rows = Array.from({ length: 10 }, (_, i) => (i % 2 ? [1, 0] : [0, 1]).map(arm => ({
+			pair: i + 1, site: arm ? "B" : "A", build: builds[arm], hardware: { logicalProcessors: 4 },
+			browser: "sample", recipe: features, marks: { answer: median[arm] },
+		}))).flat();
+		return [head, ...rows, { builds, pairs: 10, median }];
+	}
+	const firefox = (ms: number, bytes: number, features = ["desktop", "browser"]) => checkPairs("firefox", builds, run("firefox", ms, bytes, features));
+	assert.doesNotThrow(() => firefox(109999, 249999999));
+	assert.throws(() => firefox(110000, 249999999), /110 seconds/);
+	assert.throws(() => firefox(109999, 250000000), /250 MB/);
+	assert.throws(() => firefox(90000, 80000000, []), /missing desktop/);
+	assert.doesNotThrow(() => checkPairs("text", builds, run("text", 110000, 110000000, [])));
+	assert.throws(() => checkPairs("scene", builds, run("scene", 100000, 100000001, [])), /bytes exceed/);
+	const reordered = run("text", 100000, 100000000, []);
+	[reordered[3], reordered[4]] = [reordered[4]!, reordered[3]!];
+	assert.throws(() => checkPairs("text", builds, reordered));
+});

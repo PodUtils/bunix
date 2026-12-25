@@ -3,7 +3,11 @@
 // browser gives the site no more room or the limit of the user is reached.
 // The help differs, so the session keeps what the disk has said.
 
-import type { StorageNote } from "./storage.ts";
+/** A word of the disk about its room. A page without drive limits sends none: then the drive of Linux itself was full. */
+export interface LimitNote {
+	what: string;
+	state: "reached" | "full" | "ok" | "refused";
+}
 
 /** "full": the browser gives no more room. "reached": the limit that the user has set. */
 export type Short = "full" | "reached";
@@ -11,7 +15,7 @@ export type Short = "full" | "reached";
 export class Room {
 	#now: Short | null = null;
 	#seen: Short | null = null;
-	note(n: StorageNote): void {
+	note(n: LimitNote): void {
 		if (n.what !== "limit" || n.state === "refused") return;
 		this.#now = n.state === "ok" ? null : n.state;
 		if (this.#now) this.#seen = this.#now;
@@ -31,7 +35,7 @@ export function roomOf(session: EventTarget): Room {
 	let room = rooms.get(session);
 	if (!room) {
 		rooms.set(session, room = new Room());
-		session.addEventListener("storage", (e) => void room!.note((e as CustomEvent<StorageNote>).detail));
+		session.addEventListener("storage", (e) => void room!.note((e as CustomEvent<LimitNote>).detail));
 	}
 	return room;
 }

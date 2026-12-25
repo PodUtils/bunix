@@ -14,6 +14,8 @@ export interface EarlyKeys {
 	list: Taken[];
 	/** Something came. */
 	onTake: (() => void) | null;
+	/** A focused terminal also queues paste until login. */
+	holding?: () => boolean;
 }
 
 const early: EarlyKeys = { list: [], onTake: null };
@@ -60,6 +62,7 @@ addEventListener("keydown", (e) => {
 	if (keys !== null) take(e, { keys });
 }, true);
 addEventListener("paste", (e) => {
-	const paste = nobody() ? e.clipboardData?.getData("text/plain") : "";
+	const terminal = early.holding?.() && e.target instanceof Node && document.getElementById("term")?.contains(e.target);
+	const paste = nobody() || terminal ? e.clipboardData?.getData("text/plain") : "";
 	if (paste) take(e, { paste });
 }, true);

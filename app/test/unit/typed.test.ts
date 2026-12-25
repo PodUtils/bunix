@@ -7,12 +7,12 @@ import type { EarlyKeys } from "../../src/keys-early.ts";
 import { asksForSecret, readable, Typed } from "../../src/typed.ts";
 import { words } from "../../src/words.ts";
 
-function typed(secret = false) {
+function typed(secret = false, afterOutput = (done: () => void) => done(), pasted = (text: string) => `[${text}]`) {
 	const early: EarlyKeys = { list: [], onTake: null }, got: string[] = [], shown: string[] = [], later: (() => void)[] = [];
 	let focus = 0;
 	const key = (keys: string) => (early.list.push({ keys }), early.onTake?.());
 	early.list.push({ keys: "a" });
-	const t = new Typed({ early, keys: (d) => got.push(d), pasted: (x) => `[${x}]`, focus: () => focus++, show: (x) => shown.push(x), secret: () => secret, later: (fn) => later.push(fn) });
+	const t = new Typed({ early, afterOutput, keys: (d) => got.push(d), pasted, focus: () => focus++, show: (x) => shown.push(x), secret: () => secret, later: (fn) => later.push(fn) });
 	return { t, early, got, shown, later, key, focus: () => focus };
 }
 
@@ -29,6 +29,23 @@ test("keys and a paste from before the page wait for the shell, and come in thei
 	t.input("d");
 	key("e");
 	assert.deepEqual([got.slice(4), focus()], [["d", "e"], 2], "a key for nobody gives the terminal the focus");
+});
+
+test("a queued paste uses the mode at login and a previous start cannot release it", () => {
+	const writes: (() => void)[] = [];
+	let brackets = false;
+	const { t, early, got } = typed(false, done => { writes.push(done); }, text => brackets ? `[${text}]` : text);
+	early.list.push({ paste: "one\ntwo" });
+	t.open();
+	t.hold();
+	writes.shift()!();
+	assert.deepEqual(got, []);
+	t.open();
+	t.input("\r");
+	assert.deepEqual(got, []);
+	brackets = true;
+	writes.shift()!();
+	assert.deepEqual(got, ["a", "[one\ntwo]", "\r"]);
 });
 
 test("the terminal answers a program at once, also while the keys wait", () => {

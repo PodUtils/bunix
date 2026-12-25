@@ -39,6 +39,8 @@ export interface TypedOptions {
 	keys: (data: string) => void;
 	/** What the terminal sends for a pasted text. */
 	pasted: (text: string) => string;
+	/** Wait until the terminal has applied the paste mode set by the guest. */
+	afterOutput: (done: () => void) => void;
 	/** The terminal gets the focus, because the user types into it. */
 	focus: () => void;
 	/** The line on the page. "": there is none. */
@@ -57,6 +59,7 @@ export class Typed {
 
 	constructor(o: TypedOptions) {
 		this.#o = o;
+		o.early.holding = () => !this.#open;
 		o.early.onTake = () => this.#look();
 		this.#look();
 	}
@@ -90,8 +93,14 @@ export class Typed {
 
 	/** The shell takes keys now. */
 	open(): void {
-		this.#open = true;
-		this.#look();
+		const mine = this.#start;
+		const send = () => {
+			if (mine !== this.#start || this.#open) return;
+			this.#open = true;
+			this.#look();
+		};
+		if (this.#o.early.list.some(t => "paste" in t)) this.#o.afterOutput(send);
+		else send();
 	}
 
 	/** Keys from the terminal itself. */

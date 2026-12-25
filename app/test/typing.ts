@@ -2,7 +2,7 @@
 // What a person does in the first seconds of a page, and what a test easily
 // forgets: typing at once, a click, a look at the status line.
 //
-//   node test/typing.ts [early] [before] [cold] [boot] [clipboard] [marked] [rest]
+//   node test/typing.ts [early] [before] [cold] [coldpaste] [boot] [clipboard] [marked] [rest]
 
 import { readFileSync } from "node:fs";
 import { words } from "../src/words.ts";
@@ -111,6 +111,23 @@ await main({
 		const screen = await t.waitText(prompt, 240_000);
 		x.ok(!screen.slice(0, screen.search(prompt)).includes("EARLY-"), "the guest echoes the command after login");
 		await t.waitText(/\nEARLY-xterm-256color\n/, 240_000);
+	} },
+
+	/** A paste into the focused terminal before login still uses the shell's paste mode. */
+	coldpaste: { async run(x) {
+		const t = await x.tab();
+		await clipboard(x);
+		await t.waitView("setup");
+		await t.p.evaluate("navigator.clipboard.writeText('echo ONE-$TERM\\necho TWO-$TERM')");
+		await t.p.evaluate("bunix.hooks.session = { cold: true }; void bunix.first()");
+		x.eq((await t.waitRunning()).how, "booted", "the machine starts from disk");
+		x.eq(await t.p.evaluate("document.activeElement === bunix.screen.term.textarea"), true, "the terminal has focus");
+		await t.p.keyboard.press("Control+v");
+		await t.waitFor("bunix.typed.waits");
+		const line = await t.waitText(/echo TWO-\$TERM/, 240_000);
+		x.ok(!/^ONE-xterm-256color$/m.test(line), "the pasted commands wait for Enter");
+		await t.p.keyboard.press("Enter");
+		x.match(await t.waitText(/\nTWO-xterm-256color\n/), /^ONE-xterm-256color$/m);
 	} },
 
 	/** The same with a Linux that starts from its disk: the login throws nothing away. */

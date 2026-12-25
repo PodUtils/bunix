@@ -10,8 +10,8 @@ const [way, phase, count = "1"] = process.argv.slice(2), rounds = Number(count);
 const confirmed = process.argv[5] === "--confirmed-write";
 if (process.argv.length > (confirmed ? 6 : 5)) throw new Error("unknown return-close option");
 if (!["close", "reload", "kill"].includes(way!) ||
-	confirmed && phase === "pending" ||
-	!["pending", "sealed", "body-write", "body-flush", "head-write", "head-flush", "published"].includes(phase!) ||
+	confirmed && (phase === "pending" || phase === "flushed") ||
+	!["pending", "flushed", "sealed", "body-write", "body-flush", "head-write", "head-flush", "published"].includes(phase!) ||
 	!Number.isSafeInteger(rounds) || rounds < 1) throw new Error("use close, reload or kill, a save phase and a positive round count");
 
 // Read the layout before sleep. No test command may wake the restored guest.
@@ -81,7 +81,12 @@ try {
 		if (tables) for (const row of generations.writes.firstRequests) {
 			if (row.op === "zero") row.inodeTableGroup = tables.get(row.off) ?? null;
 		}
-		if (phase === "pending") {
+		if (phase === "flushed") {
+			assert.ok(generations.after > generations.before);
+			assert.ok(generations.writes.flushes.completed > 0);
+			assert.equal(generations.writes.calls.freeze, 0);
+			assert.equal(generations.writes.calls.snapshot, 0);
+		} else if (phase === "pending") {
 			assert.equal(generations.how, "resumed");
 			assert.equal(generations.pending, true);
 			assert.equal(generations.writes.flushes.completed, 0);

@@ -239,6 +239,13 @@ the inode table locations with dumpe2fs. For each recorded zero request,
 A null value means that no table starts there. An offset alone cannot
 show that a write is safe to discard.
 
+Run `node mem/test/return-close.ts reload flushed` to stop after the
+first flush of a changed disk on an untouched return. The disk has
+completed the flush. The block driver still waits for the reply. Require
+a higher generation, no freeze request and no snapshot request. Check
+both files on return. A failure here precedes the disk seal of the
+replacement save.
+
 Run `node mem/test/return-close.ts kill pending 2` to interrupt the
 return while a disk request waits. The worker must still report that
 the old save matches. The trace must show no completed flush. The next
@@ -373,6 +380,15 @@ does not yet offer this operation.
 The two-drive cut test above also opens copies after each refusal due
 to a confirmed change. It checks the old bytes and loads the matching
 RAM, then checks the confirmed bytes on the live disk again.
+
+### Kill during maintenance after a wake
+
+Run `node mem/test/maintenance-gap.ts kills`. Start the guest maintenance
+service after a park. Start the delay when the page observes the wake.
+Kill the browser after 1, 2, 3 and 5 seconds in turn. Repeat ten times.
+Each visit must read its own shell answer and all previous synced files.
+Use `EACH=1` for one pass over the four delays. This test does not wait
+for the service to finish before it starts the delay.
 
 ### Kill after a wake and a confirmed file change
 

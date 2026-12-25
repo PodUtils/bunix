@@ -117,12 +117,13 @@ async function cuts(x: Bench): Promise<void> {
 		await t.waitRunning();
 		// The terminal is there, and the files, whatever state the packages are in.
 		x.eq(await t.must("cat /home/user/file; sha256sum </home/user/big"), good.split("\n").slice(0, 2).join("\n"), `the files after a kill in: ${name}`);
-		await until(t, "the notice about the cut change", "!document.getElementById('notice').hidden", 30_000);
+		// The page puts the packages in order first, and other notices can come before.
+		await until(t, "the notice about the cut change", "!document.getElementById('notice').hidden && /still changing your programs/.test(document.getElementById('notice').innerText)", 180_000);
 		x.note(`killed in ${name}: ${(await t.must("dpkg --audit | grep -c '^ ' || true")).trim()} packages not finished then`);
 		// What the user can do without going on: the package manager works.
 		const apt = await t.sh("apt-get install -y -q --no-install-recommends sl >/dev/null 2>/tmp/said && apt-get remove -y -q sl >/dev/null 2>&1; e=$?; cat /tmp/said; exit $e", "root", 300_000);
 		x.note(`apt by hand after that: ${apt.exitCode === 0 ? "works" : `exit ${apt.exitCode}: ${apt.stdout.replace(/\s+/g, " ").slice(0, 200)}`}`);
-		await t.p.click("#notice-buttons button");
+		await t.p.click("#notice-buttons button:text-is('Continue')");
 	}
 	await finish(x, t);
 	x.eq(await t.must(WELL), good, "Linux is well");

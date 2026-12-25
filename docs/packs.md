@@ -434,19 +434,17 @@ Build a test site with `aot/test/firefox-net-worker.mjs` in the worker
 bundle command above. Keep the same site for both cases.
 
 ```sh
-node aot/test/firefox-start.mjs 1 stock
+node aot/test/firefox-start.mjs 1 network-control
 node aot/test/firefox-start.mjs 1 no-network
 ```
 
-Alternate the cases on fresh installations. The test checks a reply
-from the virtual gateway. It then drops Ethernet frames in both
-directions at the virtual card and requires the same probe to time out.
-It keeps the disk connection and the guest agent available. It restores
-the card after the first launch and checks the gateway again. The
-second launch and the launch after return use the connected card.
-The dropped frame count includes the probe. A gateway reply proves
-local connectivity. An internet page needs a separate test with an
-available relay. Only the test worker has this switch.
+Both cases check that the virtual gateway replies, stops replying when the
+card drops frames, and replies again. At the first click the test starts
+a fresh count. The control forwards frames in both directions. The trial
+drops them. It restores the card when it observes the toolbar and checks
+the gateway again after paint. The image server and guest agent stay
+available. The log gives probe and launch frames separately, with the
+toolbar and restore clocks. The counts cover all guest processes.
 
 ### Compare a registered Firefox profile
 

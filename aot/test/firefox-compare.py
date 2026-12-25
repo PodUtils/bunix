@@ -102,6 +102,18 @@ def measurements(rows, trial, digest=None, selected=False):
              "Renderer before first click (MiB)": positive(site, "rendererMiB")}
     if "readyToClickMs" in site:
         costs["Setup start to first click readiness (ms)"] = positive(site, "readyToClickMs", True)
+    if trial in ("network-control", "no-network"):
+        network = [r for r in rows if "frames" in r]
+        if len(network) != 1:
+            raise ValueError("expected launch frame counts after the probe")
+        response = network[0]
+        if positive(response, "restoredAt") < positive(response, "paintAt"):
+            raise ValueError("network trial ended before toolbar paint")
+        positive(response["probe"], "sent", True)
+        for key in ("sent", "received"):
+            count = response["frames"][key]
+            if type(count) is not int or count < 0:
+                raise ValueError("invalid launch frame count")
     if trial == "prepared-profile":
         registrations = [r for r in rows if "profileBytes" in r]
         if len(registrations) != 1:
@@ -204,7 +216,8 @@ def main():
     if args.control and args.trial != "saved-window":
         p.error("--control applies only to the saved-window trial")
     digest = check_sites(args.base, args.extra) if args.extra else None
-    control = args.control or ("saved-desktop" if args.trial == "saved-window" else "stock")
+    controls = {"saved-window": "saved-desktop", "no-network": "network-control"}
+    control = args.control or controls.get(args.trial, "stock")
     candidate = "stock" if digest else args.trial
     rows = []
     identities = {}

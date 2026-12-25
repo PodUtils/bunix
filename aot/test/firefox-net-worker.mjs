@@ -8,25 +8,32 @@ Vm.start = function (cfg, port, log, output, hooks) {
   const call = hooks.call;
   let restore;
   hooks.call = (vm, op, arg) => {
-    if (op === 'firefoxDisconnect') {
-      if (restore) throw Error('the test already disconnected the card');
+    if (op === 'firefoxDisconnect' || op === 'firefoxCountFrames') {
+      if (restore) throw Error('a network trial is active');
       const {net, kernel} = vm.kernel;
       if (!net || typeof net.send !== 'function' || typeof kernel.receiveFrame !== 'function') {
         throw Error('the guest has no network card');
       }
       const send = net.send, receive = kernel.receiveFrame;
-      const dropped = {sent: 0, received: 0};
-      net.send = () => { dropped.sent++; };
-      kernel.receiveFrame = () => { dropped.received++; };
+      const counts = {sent: 0, received: 0};
+      const connected = op === 'firefoxCountFrames';
+      net.send = function (...args) {
+        counts.sent++;
+        if (connected) return send.apply(this, args);
+      };
+      kernel.receiveFrame = function (...args) {
+        counts.received++;
+        if (connected) return receive.apply(this, args);
+      };
       restore = () => {
         net.send = send;
         kernel.receiveFrame = receive;
-        return dropped;
+        return counts;
       };
       return true;
     }
     if (op === 'firefoxReconnect') {
-      if (!restore) throw Error('the test did not disconnect the card');
+      if (!restore) throw Error('no active network trial');
       const counts = restore();
       restore = undefined;
       return counts;

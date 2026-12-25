@@ -13,7 +13,7 @@ import { drop } from '../../mem/test/leftovers.ts';
 const rounds = Number(process.argv[2] ?? 9);
 assert.ok(Number.isSafeInteger(rounds) && rounds > 0, 'give a positive round count');
 const trial = process.argv[3] ?? 'stock';
-assert.ok(['stock', 'saved-desktop', 'saved-window', 'no-network', 'prepared-profile'].includes(trial), 'choose stock, saved-desktop, saved-window, no-network or prepared-profile');
+assert.ok(['stock', 'saved-desktop', 'saved-window', 'network-control', 'no-network', 'prepared-profile'].includes(trial), 'choose stock, saved-desktop, saved-window, network-control, no-network or prepared-profile');
 assert.ok(process.argv.length <= 4, 'too many arguments');
 const sampleDir = process.env.FIREFOX_SAMPLES;
 const sampleUntil = process.env.FIREFOX_SAMPLE_UNTIL ?? 'page';
@@ -163,7 +163,7 @@ async function focusedFirefox(t) {
   return {window, pid, startTicks};
 }
 
-async function showFirefox(x, t, phase, round, saved) {
+async function showFirefox(x, t, phase, round, {saved, beforeClick, atToolbar} = {}) {
   if (!saved) assert.deepEqual(await liveFirefox(t), [], 'Firefox already runs');
   assert.equal(await t.p.evaluate(painted), false, 'start page already visible');
   assert.equal(await t.p.evaluate(toolbar), false, 'Firefox toolbar already visible');
@@ -174,6 +174,7 @@ async function showFirefox(x, t, phase, round, saved) {
   await t.p.evaluate(`globalThis.firefoxClick = undefined; ${screen}.parentElement.addEventListener('pointerdown', e => globalThis.firefoxClick = e.timeStamp, {capture:true, once:true})`);
   const before = {...guestBefore, ...await vmStats(t)};
   if (sampleDir) await t.p.evaluate("bunix.session.machine.ask('firefoxSampleStart')");
+  if (beforeClick) await beforeClick();
   await t.p.mouse.click(...at, {delay: 75});
   const start = await t.p.evaluate('globalThis.firefoxClick');
   assert.ok(Number.isFinite(start));
@@ -188,6 +189,7 @@ async function showFirefox(x, t, phase, round, saved) {
     })()`);
     windowAt ??= sample.chrome;
     contentAt = sample.content;
+    if (sample.chrome !== null && atToolbar) await atToolbar(sample.chrome);
     if (sample.chrome !== null && sampleDir && sampleUntil === 'toolbar') {
       profile = await t.p.evaluate("bunix.session.machine.ask('firefoxSampleEnd')");
     }
@@ -233,25 +235,44 @@ async function showFirefox(x, t, phase, round, saved) {
   return {ms, windowMs};
 }
 
-async function offlineFirst(x, t, round) {
-  // The virtual gateway answers ICMP without access to the internet.
+async function networkFirst(x, t, round) {
+  // Both cases check the card before measuring guest traffic.
   const gateway = await t.must("ip -4 route show default | awk 'NR == 1 {print $3}'");
   assert.match(gateway, /^\d{1,3}(?:\.\d{1,3}){3}$/);
   const ping = `ping -nq -c 1 -W 3 ${gateway} >/dev/null`;
+  const reconnect = () => t.p.evaluate("bunix.session.machine.ask('firefoxReconnect')");
   await t.must(ping);
   assert.equal(await t.p.evaluate("bunix.session.machine.ask('firefoxDisconnect')"), true);
-  let result;
+  let probe;
   try {
-    const blocked = await t.sh(ping);
-    assert.equal(blocked.exitCode, 1, 'the disconnected gateway answered or ping failed to run');
-    result = await showFirefox(x, t, 'first', round);
+    assert.equal((await t.sh(ping)).exitCode, 1, 'the disconnected probe must time out');
   } finally {
-    const dropped = await t.p.evaluate("bunix.session.machine.ask('firefoxReconnect')");
-    assert.ok(Number.isSafeInteger(dropped.sent) && dropped.sent > 0, 'no test frame reached the card');
-    console.log(JSON.stringify({trial, round, dropped}));
+    probe = await reconnect();
   }
+  assert.ok(Number.isSafeInteger(probe.sent) && probe.sent > 0, 'no probe frame reached the card');
   await t.must(ping);
-  return result;
+
+  const op = trial === 'no-network' ? 'firefoxDisconnect' : 'firefoxCountFrames';
+  let active = false, frames;
+  try {
+    const result = await showFirefox(x, t, 'first', round, {
+      async beforeClick() {
+        assert.equal(await t.p.evaluate(op => bunix.session.machine.ask(op), op), true);
+        active = true;
+      },
+      async atToolbar(paintAt) {
+        frames = await reconnect();
+        active = false;
+        const restoredAt = await now(t);
+        console.log(JSON.stringify({trial, round, probe, frames, paintAt, restoredAt}));
+      },
+    });
+    assert.ok(frames, 'no toolbar observation during the network trial');
+    await t.must(ping);
+    return result;
+  } finally {
+    if (active) await reconnect();
+  }
 }
 
 async function liveFirefox(t) {
@@ -339,8 +360,8 @@ for (let round = 1; round <= rounds; round++) {
     const readyToClickMs = Math.round(performance.now() - setupStart);
     console.log(JSON.stringify({trial, round, setupMs, desktopMs, readyToClickMs, build: x.s.site.build, release: x.s.site.release, guestMiB: await t.p.evaluate('bunix.session.memoryMiB'), browser: x.b.ctx.browser()?.version(), rendererMiB: rendererMemory(x)}));
     for (const phase of ['first', 'second']) {
-      const result = trial === 'no-network' && phase === 'first' ? await offlineFirst(x, t, round) :
-        await showFirefox(x, t, phase, round, phase === 'first' ? saved : undefined);
+      const result = ['no-network', 'network-control'].includes(trial) && phase === 'first' ? await networkFirst(x, t, round) :
+        await showFirefox(x, t, phase, round, {saved: phase === 'first' ? saved : undefined});
       samples[phase].push(result);
       await closeFirefox(t);
     }

@@ -217,8 +217,10 @@ async function before(x: Bench): Promise<void> {
 			await leave(x, t);
 			await show.to(to);
 			t = await visit();
-			if (kind === "text") await noDesktop(x, t, "before-text");
-			else {
+			if (kind === "text") {
+				await noDesktop(x, t, "before-text");
+				await t.p.click("#setup-back");
+			} else {
 				await programs(t);
 				x.eq(await t.p.evaluate("['browser', 'office'].map((id) => document.getElementById('feature-' + id).checked)"), [true, false], "Firefox never went, and Office never came");
 				await t.p.click("#setup-back");

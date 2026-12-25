@@ -175,15 +175,16 @@ async function broken(x: Bench, how: How): Promise<void> {
 			continue;
 		}
 		// The line or the room goes while Linux runs, and comes back when the page has said so.
-		if (how === "line") await t.must("ip link set eth0 down");
-		await until(t, "the page says that it stopped", "[...document.querySelectorAll('#setup .trouble:not([hidden]) button')].some((b) => b.textContent === 'Try again')", 20 * 60_000);
+		if (how === "line") await t.must("ip route show default >/tmp/route; ip link set eth0 down");
+		// A lost line is waited for without a question; a full drive needs the user.
+		await until(t, "the page says that it stopped", how === "line" ? "!!document.querySelector('#setup .trouble:not([hidden])')" : "[...document.querySelectorAll('#setup .trouble:not([hidden]) button')].some((b) => b.textContent === 'Try again')", 20 * 60_000);
 		const said = await text(t);
 		x.note(`${how}: the page says: ${said.replace(/\s+/g, " ").slice(0, 300)}`);
 		await (t.p as unknown as { screenshot(o: object): Promise<unknown> }).screenshot({ path: `${process.env.PICTURES ?? x.dir}/cut-${how}.png` });
 		x.eq(await files(), whole, `the files while it is stopped`);
 		if (how === "full") x.match(said, /Linux ran out of space/);
-		await t.must(how === "line" ? "ip link set eth0 up" : `rm ${FILL}`);
-		await t.p.click("#setup .trouble:not([hidden]) button:text-is('Try again')");
+		await t.must(how === "line" ? "ip link set eth0 up; ip route replace $(head -n 1 /tmp/route)" : `rm ${FILL}`);
+		if (how === "full") await t.p.click("#setup .trouble:not([hidden]) button:text-is('Try again')");
 	}
 	await finish(x, t);
 	x.eq(await t.must(WELL), good, "Linux is well");

@@ -5,7 +5,8 @@ import { Vm } from "../../src/vm.ts";
 import "../../../app/src/vm-worker.ts";
 
 const channel = new BroadcastChannel("flush-point");
-let vm: Vm | undefined, armed = false;
+const onReturn = new URL(location.href).searchParams.has("return");
+let vm: Vm | undefined, armed = onReturn;
 const start = Vm.start;
 Vm.start = async (...args) => vm = await start.apply(Vm, args);
 channel.onmessage = e => {
@@ -18,7 +19,7 @@ channel.onmessage = e => {
 const flush = SegDevice.prototype.flush;
 SegDevice.prototype.flush = function () {
 	const result = flush.call(this);
-	if (!armed || !vm) return result;
+	if (!armed || !vm || onReturn && (vm.report.how !== "resumed" || vm.stats().saved)) return result;
 	armed = false;
 	const instance = vm.kernel, kernel = instance.kernel;
 	return Promise.resolve(result).then(async () => {

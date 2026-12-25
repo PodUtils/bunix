@@ -8,7 +8,7 @@
 import type { MachineStats } from "../../mem/src/machine.ts";
 import { faultOf } from "../../mem/src/codes.ts";
 import { waitForRetry, type Content } from "./content.ts";
-import { part, type Digest, type Named, type Release, type System } from "./release.ts";
+import { baseBytes, part, type Digest, type Named, type Release, type System } from "./release.ts";
 
 export interface OfflineState {
 	/** All of it is here, and it was compared. Only then may the page say that Linux starts without internet. */
@@ -81,12 +81,7 @@ export class Offline {
 		this.end();
 		const stop = this.#stop = new AbortController(), mine = () => this.#stop === stop && !stop.signal.aborted, all = [system.kernel, system.runtime, ...system.packs].map((d) => part(release, d));
 		this.#needed = all.slice(0, 2);
-		this.#kept.clear();
-		// Nothing that another machine said counts for this one.
-		this.#shell = this.#looked = false;
-		this.#most = 0;
-		this.#image = { ready: false, have: 0, waits: false, noRoom: false };
-		this.#imageBytes = [system.image, ...system.layers ?? []].reduce((n, d) => n + (release.parts[d]?.bytes ?? 0), 0);
+		this.#imageBytes = baseBytes(release, system);
 		// The start and the first command of the user come first: this reads the whole kernel.
 		await this.#o.settle?.();
 		const keep = async (parts: Named[]) => {
@@ -94,8 +89,7 @@ export class Offline {
 				if (!mine()) return;
 				if (this.#kept.has(p.digest)) continue;
 				try {
-					// The page promises a start without internet because of the needed ones. A usable entry of the HTTP cache can hide a damaged copy.
-					await content.keep(p, this.#needed.includes(p));
+					await content.keep(p, this.#needed.includes(p), stop.signal);
 					if (mine()) this.#kept.add(p.digest);
 				} catch (e) {
 					if (mine()) this.#o.log(`a part is not kept: ${faultOf(e).code}: ${faultOf(e).detail}`);
@@ -127,6 +121,12 @@ export class Offline {
 
 	end(): void {
 		this.#stop.abort();
+		this.#needed = [];
+		this.#kept.clear();
+		this.#shell = this.#looked = false;
+		this.#most = 0;
+		this.#imageBytes = 0;
+		this.#image = { ready: false, have: 0, waits: false, noRoom: false };
 		this.#waits = false;
 	}
 }

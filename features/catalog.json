@@ -14,6 +14,7 @@
 	"entries": {
 		"desktop": {"group": "desktop", "title": "Desktop", "line": "Use a menu and a mouse pointer to work with programs in windows.", "short": "a desktop", "usual": true},
 		"simple-look": {"group": "desktop", "title": "Simple look", "line": "A plain bar at the bottom and a plain background, instead of the dock and the wallpaper.", "short": "the simple look", "needs": ["desktop"], "words": "plain panel taskbar light", "more": true},
+		"screen-reader": {"group": "desktop", "title": "Screen reader", "line": "Orca reads aloud what is in the windows of your desktop, and what you type.", "short": "a screen reader", "needs": ["desktop"], "words": "orca speech voice blind accessibility a11y", "more": true},
 		"browser": {"group": "daily", "title": "Web browser", "line": "Browse the web with Firefox inside your Linux.", "short": "a web browser", "usual": true, "needs": ["desktop"], "words": "firefox internet"},
 		"office": {"group": "daily", "title": "Office programs", "line": "Write documents and work with spreadsheets in LibreOffice. You can open Word and Excel files.", "short": "office programs", "needs": ["desktop"], "of": ["writer", "calc"], "words": "libreoffice word excel"},
 		"writer": {"group": "daily", "title": "Writer", "line": "Write letters and documents. It opens Word files.", "short": "Writer", "needs": ["desktop"], "words": "libreoffice word docx text"},

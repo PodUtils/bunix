@@ -8,15 +8,13 @@
 //   node scripts/origin.mjs set NAME --repo podos --run RUN --artifact ARTIFACT
 //        writes the origin of NAME into inputs.lock.json. It gets the artifact
 //        and compares: NAME must be in it with the SHA-256 of the lock file.
-//   node scripts/origin.mjs check RELEASE.json [--built build.json] [--site-run RUN | --names]
+//   node scripts/origin.mjs check RELEASE.json [--built build.json] [--names]
 //        each part of this release has an origin, and GitHub says that the run
 //        was there. publish-site.sh stops without it. --built: the site is from
 //        tools/own-build; its started machine and its workers may come from
 //        there, if the kernel of that machine is one that we know as good.
-//        --site-run: the run of site.yml that made this site. The first
-//        sites with a desktop do not name it at their part for the desktop,
-//        which the same step makes from desktop/src. --names: only whether
-//        each part names its origin, with no question to GitHub (site.yml).
+//        --names: only whether each part names its origin, with no question
+//        to GitHub (site.yml).
 //
 // app/pack.ts writes the origins into the release: those of the lock file for
 // the kernel, the images and the packs, and the run of site.yml for what it
@@ -29,7 +27,7 @@ import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
 
 const LOCK = join(import.meta.dirname, "../inputs.lock.json"), ORIGIN = /^PodUtils\/(podos|bunix) run (\d+)$/;
-const { values: v, positionals: [what, name] } = parseArgs({ allowPositionals: true, options: { repo: { type: "string" }, run: { type: "string" }, artifact: { type: "string" }, built: { type: "string" }, "site-run": { type: "string" }, names: { type: "boolean" } } });
+const { values: v, positionals: [what, name] } = parseArgs({ allowPositionals: true, options: { repo: { type: "string" }, run: { type: "string" }, artifact: { type: "string" }, built: { type: "string" }, names: { type: "boolean" } } });
 /** Kernels of our own machines without the fault in the shared memory (24 December 2026). Others can be added when that is shown for them. */
 const GOOD = /^6\.8\.0-\d+-aws$/;
 const fail = (text) => { console.error(`origin: ${text}`); process.exit(1); };
@@ -67,12 +65,9 @@ if (what === "set" && name && /^(podos|bunix)$/.test(v.repo ?? "") && /^\d+$/.te
 	const { parts } = JSON.parse(readFileSync(name, "utf8")), runs = new Map(), bad = [];
 	const built = v.built ? JSON.parse(readFileSync(v.built, "utf8")) : null;
 	if (built && !GOOD.test(built.kernel)) fail(`the site was built with the kernel ${built.kernel}, and nobody has shown that it is a good one`);
-	const siteRun = v["site-run"];
-	if (siteRun !== undefined && (!/^\d+$/.test(siteRun) || gh("api", `repos/PodUtils/bunix/actions/runs/${siteRun}`, "--jq", ".path").trim() !== ".github/workflows/site.yml")) fail(`run ${siteRun} is no run of site.yml`);
 	let ours = 0;
 	for (const [digest, p] of Object.entries(parts)) {
 		if (built && ["golden", "runtime", "desktop"].includes(p.role) && p.origin === `our own machine, commit ${built.commit}`) { ours++; continue; }
-		if (p.role === "desktop" && !p.origin && !built && siteRun) p.origin = `PodUtils/bunix run ${siteRun}`;
 		const [, repo, run] = ORIGIN.exec(p.origin ?? "") ?? [];
 		if (!run) bad.push(`the ${p.role} ${digest.slice(0, 12)} has no proven origin${p.origin ? `: ${p.origin}` : ""}`);
 		else runs.set(run, repo);

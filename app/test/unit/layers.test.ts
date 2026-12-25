@@ -252,3 +252,15 @@ test("a machine without a disk gets another plan, and one with a disk keeps its 
 	await assert.rejects(m.replan({ ...next, state: "ready" }, source, [], {}), { code: "state" });
 	await assert.rejects(m.replan(next, source, ["two"], {}), { code: "state" }, "no layers for this choice");
 });
+
+test("a layer whose packages nobody has tried stops the build", async () => {
+	const { featuresOf, sourceHash } = await import("../../systems.ts");
+	const desktop = { group: "daily" as const, needs: [], packages: [], parts: ["desktop"], check: ["/bin/true"] }, browser = { ...desktop, needs: ["desktop"], packages: ["firefox"] };
+	const image = digest(1), root = { sha256: image, size: 1024, id: "test" }, pkg = { id: "test", root, tried: null, features: { desktop, browser } };
+	const selection = { features: ["browser", "desktop"], layers: [digest(2)], golden: null };
+	assert.throws(() => featuresOf(pkg, [selection], false), /browser of test: its layer is there, but nobody has tried its packages/);
+	const tried = { image, features: { browser: { of: sourceHash(browser), bytes: 7, space: 1, seconds: 1 } } };
+	const good = featuresOf({ ...pkg, tried }, [selection], false);
+	assert.deepEqual([good.browser!.packages, good.browser!.bytes, good.desktop!.packages], [["firefox"], 7, []]);
+	assert.throws(() => featuresOf({ ...pkg, features: { desktop: { group: "daily" as const, needs: [], packages: [] } } }, [], true), /nobody would get anything/);
+});

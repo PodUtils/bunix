@@ -82,8 +82,11 @@ of 7 runs, the kernel of upstream without our translator):
 * No graphics acceleration is tested.
 * On a slow PC, a tab that you close during the first save can lose the
   programs that were open. Your files are safe.
-* If the browser or the PC ends hard within a few seconds of Linux doing
-  something, open programs can be lost. Your files are safe.
+* If the browser or the PC ends hard within a few seconds of your return, or of
+  Linux doing something, open programs can be lost. Your files are safe.
+* After setup, load the page again before you restart Linux or change its
+  memory. Else the restart can stop at "Open the Linux disk": then load the
+  page again. Your files are safe.
 * On a slow PC, the very first line of the terminal can show characters that
   you did not type, such as `R;80R`. Press Ctrl+C, then type your command.
 

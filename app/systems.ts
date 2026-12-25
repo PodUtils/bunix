@@ -4,10 +4,10 @@
 
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { delimiter, isAbsolute, join } from "node:path";
+import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { isDigest, isFileName } from "./src/release.ts";
 import { validLayers } from "./systems/layers.ts";
-import type { DiskRole, Feature, GuestAgent, Selection, System } from "./src/release.ts";
+import type { Ability, DiskRole, Feature, GuestAgent, Selection, System } from "./src/release.ts";
 import { entry } from "./src/setup/choices.ts";
 
 /** The description that the image build writes (podos-machine-1). */
@@ -18,6 +18,7 @@ interface Description {
 	root: { size: number; sha256: string; id: string };
 	disks: Record<string, { label: string }>;
 	cmdline: string;
+	folders?: System["folders"];
 	agent: GuestAgent;
 }
 
@@ -45,7 +46,7 @@ export interface Package {
 	tried: FeatureResults | null;
 	/** Scripts that only the build of the golden machine uses. */
 	build: { after?: string; copy?: string; cached?: string; warm?: string };
-	system: Pick<System, "title" | "version" | "english" | "family" | "guest" | "disks" | "abilities" | "cpus" | "memoryMiB" | "diskGiB" | "cmdline" | "agent">;
+	system: Pick<System, "title" | "version" | "english" | "family" | "guest" | "disks" | "abilities" | "cpus" | "memoryMiB" | "diskGiB" | "cmdline" | "agent" | "folders">;
 }
 
 /** Each feature needs its words. */
@@ -60,10 +61,17 @@ function withCatalog(dir: string, how: Record<string, Omit<FeatureSource, "group
 /** The page attaches these disks, in this order. */
 const DISKS: DiskRole[] = ["base", "changes"], GUESTS: Record<string, System["guest"]> = { arm64: { cpu: "aarch64", page: 4096 }, amd64: { cpu: "x86_64", page: 4096 } };
 
+function kernelCan(kernel: string): Ability[] {
+	const about = join(dirname(kernel), "unkernel-artifact.json");
+	if (!existsSync(about)) return [];
+	const { abilities = [] } = JSON.parse(readFileSync(about, "utf8")) as { abilities?: string[] };
+	return abilities.includes("close-errors") ? ["close-errors"] : [];
+}
+
 export function packages(): Package[] {
 	const dirs = (process.env.SYSTEMS ?? join(import.meta.dirname, "systems/debian")).split(delimiter).filter(Boolean);
 	return dirs.map((dir) => {
-		const { format, id, image, kernel, ...own } = JSON.parse(readFileSync(join(dir, "system.json"), "utf8")) as Omit<Package["system"], "guest" | "disks" | "cmdline" | "agent"> & { format: number; id: string; image?: string; kernel?: string };
+		const { format, id, image, kernel, ...own } = JSON.parse(readFileSync(join(dir, "system.json"), "utf8")) as Omit<Package["system"], "guest" | "disks" | "cmdline" | "agent" | "folders"> & { format: number; id: string; image?: string; kernel?: string };
 		if (format !== 1 || !/^[a-z][a-z0-9-]*$/.test(id)) throw new Error(`${dir}: bad system.json`);
 		const script = (name: string) => (existsSync(join(dir, name)) ? readFileSync(join(dir, name), "utf8") : undefined);
 		const big = id.toUpperCase().replaceAll("-", "_"), at = (p: string | undefined) => p && (isAbsolute(p) ? p : join(dir, p));
@@ -75,7 +83,7 @@ export function packages(): Package[] {
 		for (const r of DISKS) if (!d.disks[r]) throw new Error(`${about}: the image has no disk ${r}`);
 		return {
 			id, image: imageFile, kernel: kernelFile, root: d.root, features: withCatalog(dir, JSON.parse(script("features.json") ?? "{}") as Record<string, Omit<FeatureSource, "group" | "needs">>), triedFile: join(dir, "tried.json"), tried: JSON.parse(script("tried.json") ?? "null") as FeatureResults | null,
-			system: { ...own, guest, disks: DISKS, cmdline: d.cmdline, agent: d.agent },
+			system: { ...own, abilities: [...own.abilities.filter((a) => a !== "close-errors"), ...kernelCan(kernelFile)], guest, disks: DISKS, cmdline: d.cmdline, agent: d.agent, folders: d.folders },
 			build: { after: script("build/after.sh"), copy: script("build/copy.sh"), cached: script("build/cached.sh"), warm: script("build/warm.sh") },
 		};
 	});
@@ -125,6 +133,9 @@ export function selectionInputs(p: Package, root?: string): { selection: Selecti
  * What setup offers with a system: the features that the build has installed,
  * started and checked with this very image (make-features.ts). FEATURES=all
  * is for that build itself, which needs them before their numbers are there.
+ * A layer brings a feature only to a new Linux. One that also has packages
+ * can be added and removed later, so they must have been tried too: with an
+ * empty list the page would install nothing, and the build stops.
  */
 export function featuresOf(p: Pick<Package, "id" | "root" | "features" | "tried">, selections: Selection[], trial: boolean): NonNullable<System["features"]> {
 	const { tried } = p, good = tried?.image === p.root.sha256 ? tried.features : {};
@@ -135,10 +146,12 @@ export function featuresOf(p: Pick<Package, "id" | "root" | "features" | "tried"
 		const tested = good[id]?.of === sourceHash(f) ? good[id] : null;
 		const has = tested ?? (trial ? none : null);
 		const covered = selections.some((s) => s.features.includes(id));
+		if (!has && covered && f.packages.length) throw new Error(`${id} of ${p.id}: its layer is there, but nobody has tried its packages with this image. Run make-features.ts ${p.id}:${id}`);
+		if (!f.packages.length && !f.on && !f.parts && !f.check?.length) throw new Error(`${id} of ${p.id}: no packages, no layer, no switch and no test, so nobody would get anything`);
 		// `parts` without packages: only a layer brings it.
 		if (!covered && (!has || f.parts && !f.packages.length)) continue;
 		const { parts: _, ...own } = f;
-		pending.set(id, { ...own, ...(covered && tested && !own.packages.length ? { onBase: true } : {}), packages: has ? own.packages : [], layer: null, packs: [], bytes: has?.bytes ?? 0, space: has?.space ?? 0, seconds: has?.seconds ?? 0 });
+		pending.set(id, { ...own, ...(covered && tested && !own.packages.length ? { onBase: true } : {}), packages: own.packages, layer: null, packs: [], bytes: has?.bytes ?? 0, space: has?.space ?? 0, seconds: has?.seconds ?? 0 });
 	}
 	// A dependency can follow its feature in the source file.
 	while (pending.size) {

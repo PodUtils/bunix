@@ -25,7 +25,13 @@ serveVm({
 		}) as { desktopHooks: Devices }).desktopHooks;
 		return machine.openData!(cfg, log);
 	},
-	options: (cfg) => devices?.options(cfg) ?? {},
-	started: (vm) => devices?.started(vm),
+	// The folders of the PC and the desktop have devices of their own.
+	options: (cfg, restored, saved) => ({ ...machine.options!(cfg, restored, saved), ...devices?.options(cfg, restored, saved) }),
+	started: (vm, restored) => {
+		machine.started!(vm, restored);
+		devices?.started(vm, restored);
+	},
+	// The page connects its screen at each visit, before anybody has touched it.
+	looks: [...machine.looks ?? [], "desktop"],
 	call: (vm, op, arg) => (op === "desktop" && devices ? devices.call(vm, op, arg) : machine.call(vm, op, arg)),
 });

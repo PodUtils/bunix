@@ -139,8 +139,7 @@ if [ "$back" = 0 ]; then
 	release=$(tar -xOf - ./site.json <"$dir/site.tar" | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).release')
 	# Each binary comes from a machine of GitHub, and the release says from which run.
 	tar -xOf - "./c/$release/release.json" <"$dir/site.tar" >"$dir/release.json"
-	if [ -n "$built" ]; then node scripts/origin.mjs check "$dir/release.json" --built "$built/build.json"
-	else node scripts/origin.mjs check "$dir/release.json" --site-run "$run"; fi || { echo "publish-site: a binary has no proven origin. Nothing is published" >&2; exit 1; }
+	node scripts/origin.mjs check "$dir/release.json" ${built:+--built "$built/build.json"} || { echo "publish-site: a binary has no proven origin. Nothing is published" >&2; exit 1; }
 else
 	# The Worker of that time, because the page of that time was tested with it.
 	set -- --run "$run" --commit "$commit" --worker "${worker:-$commit}"

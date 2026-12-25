@@ -89,6 +89,9 @@ of 7 runs, the kernel of upstream without our translator):
 
 Known limits of the new desktop:
 
+* You cannot add or remove the desktop, the web browser, the office programs or
+  the programs for pictures, music and video after setup, even if the page
+  says that it did. Choose them when you set up a Linux.
 * With a pen: after the desktop starts, a line can get lost when you begin it
   in the first half second after the pen comes near the screen. Draw it again.
   The repair is built and comes with the next version.

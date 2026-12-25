@@ -43,6 +43,17 @@ async function compareTransfers(base: string, expected: ReadonlyMap<string, numb
 	}
 }
 
+/** A fresh plain machine must never request a selection disk or its golden. */
+function checkPlainRequests(site: TestSite): void {
+	const release = site.release, p = release.systems[release.system]!;
+	assert.ok(!p.layers?.length, "the plain system has no attached layers");
+	for (const [digest, part] of Object.entries(release.parts)) {
+		if (part.role === "layer" || part.role === "golden" && digest !== p.golden) {
+			assert.ok(!site.asked.some(path => path.startsWith(`/c/${digest}/`)), `plain machine requested ${part.role} ${digest}`);
+		}
+	}
+}
+
 /** Compare two builds with the same disk and a fresh browser profile for each visit. */
 async function plain(out: string) {
 	process.env.OUT = out;
@@ -57,6 +68,7 @@ async function plain(out: string) {
 		await t.waitRunning();
 		const first = await answer(t, start), imageBytes = s.sentOf(s.main.image), bytes = s.bytes;
 		const sent = new Map(s.sent);
+		checkPlainRequests(s);
 		const guest = await t.must("printf 'visit check' >/home/user/visit-check; sync; sha256sum /home/user/visit-check");
 		await t.p.evaluate("bunix.session.sleep()");
 		const files = await t.p.evaluate(`(async () => {
@@ -127,9 +139,7 @@ async function firstGolden(desktop: boolean): Promise<number> {
 			}
 		}
 		if (desktop) await tab.must("test -s /var/lib/podos/web-menu && icewm --version");
-		else for (const [d, part] of Object.entries(source.parts)) {
-			if (part.role === "layer") assert.equal(site.sentOf(d), 0);
-		}
+		else checkPlainRequests(site);
 		return ms;
 	} finally {
 		await browser?.close();

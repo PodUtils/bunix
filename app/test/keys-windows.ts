@@ -203,12 +203,14 @@ public class LayoutInput {
         var added = new HashSet<IntPtr>();
         try {
             for (int i=0; i<ids.Length; i++) {
-                bool pinyin = ids[i] == "00000804" && Environment.GetEnvironmentVariable("IMMERSIVE_PINYIN") == "1";
-                IntPtr layout = pinyin ? GetKeyboardLayout(thread) : LoadKeyboardLayout(ids[i], 0);
-                if (pinyin && (layout.ToInt64() & 0xffff) != 0x0804)
-                    throw new Exception("The marked Edge window did not inherit the Chinese input language");
+                IntPtr current = GetKeyboardLayout(thread);
+                bool chinese = ids[i] == "00000804";
+                bool keep = chinese && (current.ToInt64() & 0xffff) == 0x0804;
+                if (chinese && !keep && Environment.GetEnvironmentVariable("IMMERSIVE_PINYIN") == "1")
+                    throw new Exception("The focused Edge window did not select the Chinese input language");
+                IntPtr layout = keep ? current : LoadKeyboardLayout(ids[i], 0);
                 if (layout == IntPtr.Zero) throw new Exception("Windows has no layout " + ids[i]);
-                if (!pinyin && Array.IndexOf(loaded, layout)<0) added.Add(layout);
+                if (!keep && Array.IndexOf(loaded, layout)<0) added.Add(layout);
                 Select(w, thread, layout);
                 foreach (string stroke in sequences[i].Split(' ')) {
                     int[] codes = Array.ConvertAll(stroke.Split('+'), s => Convert.ToInt32(s, 16));

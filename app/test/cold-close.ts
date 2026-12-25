@@ -6,6 +6,7 @@
 //   setup   after the first setup, each time in a new browser
 //
 //   ROUNDS  rounds of each end (start: 4, setup: 1)
+//   BUSY=1  a program works without a pause all the time
 //   ENDS    seconds after the prompt, and how: "5:tab 10:kill 20:kill". tab: closed as a person does it; kill: the browser is gone
 import { rmSync } from "node:fs";
 import { main, type Bench } from "./case.ts";
@@ -17,7 +18,7 @@ const ENDS = (process.env.ENDS ?? "5:tab 10:kill 20:kill").split(" ").map((e) =>
 /** Open a program, wait, end the page, and look for the program in the next visit. */
 async function end(x: Bench, t: Tab, [rest, way]: (typeof ENDS)[number], name: string, lost: string[]): Promise<Tab> {
 	await t.waitText(PROMPT);
-	await t.type(`P=${name}`);
+	await t.type(`P=${name}${process.env.BUSY ? "; (while :; do :; done) &" : ""}`);
 	const t0 = Date.now();
 	let still = 0;
 	while (Date.now() - t0 < Number(rest) * 1000) {

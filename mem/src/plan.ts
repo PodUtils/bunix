@@ -14,12 +14,12 @@ export const SAVES = {
 	sleepAfter: 10 * 60_000,
 	/** Quiet for this long before the guest stands still. The user can type on after a short pause, so `quietVisible` comes after input. With no input since the last save, and before the first one, a short quiet moment is enough. */
 	quietFirst: 500, quietHidden: 1000, quietVisible: 4000,
-	/** A guest that works all the time after its boot gets its first save after this time. That stops it for up to 0.4 s, so a command of the user gets `firstJob` before it, but no more than `firstLate` after the boot in all. */
-	firstBusy: 5000, firstJob: 20_000, firstLate: 60_000,
+	/** A guest that works all the time after its boot gets its first save after this time. That stops it once for 0.05 to 0.35 s. Later would be quicker for that one command, but a sudden end would lose the programs. */
+	firstBusy: 5000,
 	/** A guest with work of the user goes on after each save, and is saved this often. */
 	keepEvery: 2 * 60_000,
-	/** A new worker costs a whole load, so it comes this often at most. */
-	renewEvery: 10 * 60_000,
+	/** A new worker costs a whole load, so it comes this often at most. A guest that has stood still for `renewStill` gets one if that gives much memory back. */
+	renewEvery: 10 * 60_000, renewStill: 10_000,
 	/** After a save that did not work. */
 	retry: 15_000,
 	/** Bytes that saves can write at once, and in each hour after that. */
@@ -30,7 +30,9 @@ export type SaveTimes = typeof SAVES;
 /**
  * park   save it, and let it stand still until something needs it
  * renew  save it, and go on in a new worker, because that gives much memory
- *        back. The next step is then to park it
+ *        back. The next step is then to park it. A guest that stands still is
+ *        saved already. The first writes in the new worker wait (disk/src/hold.ts),
+ *        so that save stays good until the next one
  * keep   save it, and let it go on: it has work of the user, or it is an old
  *        guest that cannot say it
  * sleep  save it, and give all its memory back
@@ -41,7 +43,7 @@ export interface Facts {
 	now: number;
 	/** 0: the user sees the machine. */
 	hiddenSince: number;
-	/** The last input of the user. 0: none yet. */
+	/** The last input of the user. */
 	typedAt: number;
 	/** The boot has ended, and the guest has answered. Without it: not yet. */
 	readyAt?: number;
@@ -81,16 +83,21 @@ export class SavePlan {
 		// A guest that cannot name its jobs can have one.
 		const network = s.networkSince != null;
 		const works = network || s.jobs === null || !!s.jobs?.length, long = !!hiddenSince && now - hiddenSince >= t.sleepAfter && !works && now - this.#sleepTry >= Math.min(t.sleepAfter, 60_000);
+		const gain = s.peakUsed - s.needed, worth = gain >= 64 * MiB && gain >= s.peakUsed * 0.25 && now - this.#renewAt >= t.renewEvery;
 		if (s.fresh) {
 			// It costs nothing: the save is there.
-			if (!long) return null;
-			this.#sleepTry = now;
-			return "sleep";
+			if (long) {
+				this.#sleepTry = now;
+				return "sleep";
+			}
+			if (!worth || now - this.#savedAt < t.renewStill || now < this.#retryAt) return null;
+			this.#renewAt = now;
+			return "renew";
 		}
 		// A guest that works is not stopped, and the answer about its jobs comes soon.
 		const since = s.networkSince ?? s.quietSince;
 		// Work keeps it awake, but puts off no first save.
-		if (since === null && !s.sessions && !this.#saved && readyAt && now - readyAt >= t.firstBusy && (!typedAt || now - typedAt >= (now - readyAt < t.firstLate ? t.firstJob : t.quietFirst)) && this.#left >= 0 && now >= this.#retryAt) return "keep";
+		if (since === null && !s.sessions && !this.#saved && readyAt && now - readyAt >= t.firstBusy && now - typedAt >= t.quietFirst && this.#left >= 0 && now >= this.#retryAt) return "keep";
 		if (s.sessions || since === null || (!network && s.jobs === undefined)) return null;
 		const quiet = now - Math.max(since, typedAt);
 		if (long && quiet >= Math.min(t.sleepAfter, 5000)) {
@@ -99,9 +106,8 @@ export class SavePlan {
 		}
 		if (quiet < (this.#stood && typedAt > this.#savedAt ? hiddenSince ? t.quietHidden : t.quietVisible : t.quietFirst) || this.#left < 0 || now < this.#retryAt) return null;
 		if (works) return now - this.#savedAt >= t.keepEvery ? "keep" : null;
-		const gain = s.peakUsed - s.needed;
 		// The first save after a start is the most important one, so nothing comes before it.
-		if (!this.#stood || gain < 64 * MiB || gain < s.peakUsed * 0.25 || now - this.#renewAt < t.renewEvery) return "park";
+		if (!this.#stood || !worth) return "park";
 		this.#renewAt = now;
 		return "renew";
 	}

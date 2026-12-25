@@ -123,17 +123,18 @@ export class Saver {
 		return this.#s.serial(async () => {
 			const { machine: m, state, host, ops } = this.#s, t0 = host.now();
 			if (!m || state !== "running") throw new CodedError("state", state);
-			if (m.state === "parked") return 0;
+			const still = m.state === "parked";
+			if (still && step !== "renew") return 0;
 			try {
 				// It costs time and wakes programs, so not before each save.
-				if (t0 - this.#checkedAt > CHECK_MS || this.#hiddenSince > this.#checkedAt) {
+				if (!still && (t0 - this.#checkedAt > CHECK_MS || this.#hiddenSince > this.#checkedAt)) {
 					await ops.checkpoint();
 					this.#checkedAt = host.now();
 				}
 				// The page ends: that save is the last one. A new worker now would write to the disk after it.
 				if (m.ending) throw new CodedError("save-cancelled", "the page ends");
 				const input = this.#input;
-				const { bytes } = step === "renew" ? (await m.compact()).freeze : step === "park" ? await m.park() : await m.freeze();
+				const { bytes } = still ? await this.#anew(m) : step === "renew" ? (await m.compact()).freeze : step === "park" ? await m.park() : await m.freeze();
 				if (step === "park") this.#parkedAt = host.now();
 				if (step === "keep") await m.resume();
 				if (this.#s.machine === m) this.#savedInput = input;
@@ -147,6 +148,15 @@ export class Saver {
 				throw e;
 			}
 		});
+	}
+
+	/** A machine that stands still is saved, so only its worker is a new one. */
+	async #anew(m: Machine): Promise<{ bytes: number }> {
+		await m.suspend();
+		await m.resume();
+		if (m.report?.how !== "resumed") throw new CodedError("snapshot-damaged", "the machine did not resume and was booted again");
+		await m.ready;
+		return { bytes: 0 };
 	}
 
 	/** A parked guest goes on. */

@@ -376,7 +376,7 @@ export class Vm {
 		for (let tries = 1; ; tries++) {
 			signal?.throwIfAborted();
 			try {
-				await this.#link?.pause(signal);
+				await this.#link?.pause(signal, o.park ? o.idleFrames : undefined);
 				return await this.#freezeOnce(t0, tries, signal, o);
 			} catch (e) {
 				// The save before this one is as it was.

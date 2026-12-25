@@ -37,6 +37,11 @@ until something needs it (input, an order of the page, a frame from the
 network). It is the usual state of a machine that nobody uses, and its save
 stays good for its disk. `src/plan.ts` says when to do this.
 
+The page gives an automatic park the frame count from its idle sample.
+After the host pauses delivery, the worker compares the count again.
+A change cancels the park and resumes the link. A running checkpoint,
+an explicit suspend and a worker replacement do not need a quiet link.
+
 `running` -> `freeze()` -> `frozen` -> `thaw` (by `resume()`) or `release()` ->
 `suspended` -> `resume()`. In `frozen` and `suspended` no guest code runs, so
 the snapshot on disk stays equal to the disks. After the first disk write of a

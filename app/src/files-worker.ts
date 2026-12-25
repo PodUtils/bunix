@@ -13,8 +13,10 @@ import { diskHome } from "../../disk/src/place.ts";
 import { ChunkStore } from "../../mem/src/chunkstore.ts";
 import { Codec } from "../../mem/src/codec.ts";
 import { CodedError, faultOf, type Fault } from "../../mem/src/codes.ts";
-import { opfsDir } from "../../mem/src/files.ts";
+import { chunkIsRight } from "../../mem/src/image-source.ts";
+import { opfsDir, storageRoot } from "../../mem/src/files.ts";
 import { listName } from "../../mem/src/image.ts";
+import { freeSpace } from "./checks.ts";
 import { BUCKET, placeOf } from "./content.ts";
 import { readAbout, readEnvelope, sectionOf, type About, type Head, type Section } from "./envelope.ts";
 import { openBase } from "./in-place.ts";
@@ -39,6 +41,10 @@ export type FilesOrder =
 	| { t: "hash"; file: Blob }
 	/** Keep the volumes of an import (import-files.ts). */
 	| { t: "volumes"; place: string; count: number; codec: ArrayBuffer }
+	/** Check private system volumes before opening the guest. The list starts with its base. */
+	| { t: "check-own"; base: Named[]; codec: ArrayBuffer }
+	/** Restore only the private volumes from a matching whole backup. Never open the user disk. */
+	| { t: "repair-own"; base: Named[]; codec: ArrayBuffer; file: Blob }
 	/** Whether the whole image and the layers after it in the list are on the disk, and each chunk of them can be read. */
 	| { t: "has"; base: Named[]; codec: ArrayBuffer }
 	/**
@@ -70,6 +76,8 @@ export interface FilesAnswer {
 	hash: Described[];
 	/** The base and the layers, in their order. All of them are in the image store. */
 	volumes: Described[];
+	"check-own": { index: number; digest: string; reason: "missing" | "damaged" } | null;
+	"repair-own": boolean;
 	has: boolean;
 	/** Whether the whole base is on the disk now. */
 	write: { complete: boolean; imageFault?: Fault };
@@ -221,18 +229,79 @@ async function hasAll(base: Named[], codec: ArrayBuffer): Promise<boolean> {
 	return true;
 }
 
+/** Look before opening the store. Opening a missing store would create it. */
+async function checkOwn(base: Named[], codec: ArrayBuffer): Promise<FilesAnswer["check-own"]> {
+	for (const [index, p] of base.entries()) {
+		if (!p.own) continue;
+		let dir = await storageRoot(BUCKET);
+		try {
+			for (const name of placeOf(p).split("/")) dir = await dir.getDirectoryHandle(name);
+		} catch (e) {
+			if ((e as Error).name === "NotFoundError") return { index, digest: p.digest, reason: "missing" };
+			throw e;
+		}
+		const damaged = { index, digest: p.digest, reason: "damaged" as const };
+		try {
+			await dir.getFileHandle("index");
+			await dir.getFileHandle("chunks");
+		} catch (e) {
+			if ((e as Error).name === "NotFoundError") return damaged;
+			throw e;
+		}
+		const store = await openStore(p, codec);
+		try {
+			if (!p.chunks || store.id?.sha256 !== p.digest || store.id.size !== p.bytes) return damaged;
+			const hashes = base64Bytes(p.chunks);
+			for (let i = 0; i < store.chunks; i++) {
+				if (!store.load(i) || !await chunkIsRight(hashes, i, store.codec.raw.subarray(0, store.length(i)))) return damaged;
+				store.confirm(i);
+			}
+			if (!store.complete) return damaged;
+		} finally {
+			store.close();
+		}
+	}
+	return null;
+}
+
+async function repairOwn({ base, file, codec }: FilesOrder & { t: "repair-own" }): Promise<boolean> {
+	const { about, sections } = await readEnvelope(file), images = imagesIn(sections);
+	if (!images.length || !isBase({ image: about.image, layers: about.layers ?? [] }, base)) {
+		throw new CodedError("disk-other", "choose a whole copy with the same system volumes");
+	}
+	// Validate all source volumes before writing the first one.
+	await hash(file);
+	const say = progress(images.reduce((n, s) => n + s.bytes, 0));
+	let done = 0;
+	for (const [i, section] of images.entries()) {
+		const p = base[i]!;
+		if (p.own) await navigator.locks.request(`import volume ${placeOf(p)}`, async () => {
+			await takeImage(sectionOf(file, section), p, true, codec, (n) => say(done + n));
+		});
+		done += section.bytes;
+	}
+	return (await checkOwn(base, codec)) === null;
+}
+
 /** Put the volumes of an import into the image store. */
 async function keepVolumes({ place, count, codec }: FilesOrder & { t: "volumes" }): Promise<Described[]> {
 	const files = await Promise.all(Array.from({ length: count }, (_, n) => volumeFile(place, n))), say = progress(files.reduce((n, f) => n + f.size, 0) * 2), out: Described[] = [];
 	let done = 0;
 	for (const [n, f] of files.entries()) {
-		const v = await describe(f, (b) => say(done + b)), p: Named = { ...v, role: n ? "layer" : "image", need: "offline", files: [] }, store = await openStore(p, codec);
+		const v = await describe(f, (b) => say(done + b)), p: Named = { ...v, role: n ? "layer" : "image", need: "offline", files: [] };
 		done += f.size;
-		try {
-			await keepImage(f, p, store, true, (b) => say(done + b));
-		} finally {
-			store.close();
-		}
+		await navigator.locks.request(`import volume ${placeOf(p)}`, async () => {
+			const store = await openStore(p, codec);
+			try {
+				if (!store.id) {
+					const room = await freeSpace(f.size);
+					if (room !== null && room < f.size) throw new CodedError("disk-full", "there is not enough room to keep the system volume");
+				}
+				await keepImage(f, p, store, true, (b) => say(done + b));
+			} finally {
+				store.close();
+			}
+		});
 		done += f.size;
 		out.push(v);
 	}
@@ -240,6 +309,7 @@ async function keepVolumes({ place, count, codec }: FilesOrder & { t: "volumes" 
 }
 
 const run = (o: FilesOrder): Promise<FilesAnswer[keyof FilesAnswer]> =>
+	o.t === "check-own" ? checkOwn(o.base, o.codec) : o.t === "repair-own" ? repairOwn(o) :
 	o.t === "look" ? readEnvelope(o.file) : o.t === "hash" ? hash(o.file) : o.t === "has" ? hasAll(o.base, o.codec) : o.t === "volumes" ? keepVolumes(o) : o.t === "place" ? place(o) : o.t === "find" ? find(o.dir) : o.t === "unfold" ? unfold(o) : write(o);
 
 scope.onmessage = ({ data }) => {

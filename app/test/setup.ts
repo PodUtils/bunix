@@ -434,6 +434,8 @@ await main({
 		await works1.p.click("#setup button.main");
 		await works1.waitRunning();
 		await works1.must("echo mine >/home/user/file; sync");
+		// This is about the two tabs. A hard end right after a write is another question (soon.ts), and its answer depends on the speed of the machine.
+		await works1.parked();
 		await works1.p.close();
 		// This tab saw the setup, and it comes to the machine only after its end: its record is an old one.
 		x.ok(await waits.p.evaluate("!!bunix.record.setup"), "the record of the late tab is the one of the setup");

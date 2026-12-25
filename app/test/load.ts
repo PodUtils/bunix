@@ -4,8 +4,9 @@
 // start without internet, and a spare place helps at once.
 //   node app/test/load.ts [CASE...]     `newer` also needs the variables of build.sh
 
-import { words } from "../src/words.ts";
 import { rmSync } from "node:fs";
+import type { OfflineState } from "../src/offline.ts";
+import { size, words } from "../src/words.ts";
 import { otherKernel, readSite, Switch } from "./builds.ts";
 import { main, type Bench } from "./case.ts";
 import { Chrome, profile, sleep, Tab, TestSite } from "./site.ts";
@@ -18,10 +19,12 @@ async function wait(fn: () => Promise<unknown>, what: string, ms = 60_000): Prom
 }
 const state = (t: Tab): Promise<string> => t.p.evaluate("bunix.session?.state ?? 'no session'");
 const offline = (t: Tab): Promise<string> => t.p.evaluate("document.body.dataset.offline ?? ''");
-/** What the state line adds when the site did not give a part. */
-const WAITS = words.rest("1", "2", true).slice(words.rest("1", "2", false).length);
 const line = (t: Tab): Promise<string> => t.p.evaluate("(({ hidden, textContent }) => hidden ? '' : textContent)(document.getElementById('s-rest'))");
 const chunks = (t: Tab): Promise<number[]> => t.p.evaluate("(({ chunks, total }) => [chunks, total])(bunix.session?.machine?.stats?.image ?? { chunks: 0, total: 1 })");
+const missingLine = async (t: Tab): Promise<boolean> => {
+	const { have, all, waits } = await t.p.evaluate("bunix.offline.state") as OfflineState;
+	return waits && await line(t) === words.rest(size(have), size(all), true);
+};
 const about = async (t: Tab): Promise<string> => {
 	await t.p.click("#m-more");
 	const text = await t.p.textContent("#more-about");
@@ -49,14 +52,14 @@ async function unread(x: Bench): Promise<string> {
 }
 
 /** The first visit to a site that has a fault for one piece. */
-async function broken(x: Bench): Promise<Tab> {
+async function broken(x: Bench, init = ""): Promise<Tab> {
 	const bad = await unread(x);
 	x.s.refuse = (path) => path === bad;
-	const t = await x.first();
+	const t = await x.first(init);
 	await t.waitRunning();
 	await t.must("echo mine >/home/user/m; sync");
 	await wait(async () => (([have, all]) => have! < all! && have! >= all! - 4)(await chunks(t)), "all other pieces", 120_000);
-	await wait(async () => (await line(t)).endsWith(WAITS), "the state line says what is missing");
+	await wait(() => missingLine(t), "the state line says what is missing");
 	x.eq(await offline(t), "not-yet", "the state");
 	x.match(await about(t), /\.$/);
 	x.ok(!/without internet/.test(await about(t)), "no promise of a start without internet");
@@ -72,7 +75,7 @@ async function complete(x: Bench): Promise<void> {
 	await t.waitRunning();
 	await wait(async () => await offline(t) === "ready", "the rest arrives", 90_000);
 	x.eq(await line(t), "", "the state line goes");
-	x.ok((await about(t)).includes(words.offlineReady), "the page says that it starts without internet");
+	x.ok((await about(t)).includes(words.offlineReady), "More confirms the complete offline copy");
 	await x.b.close();
 	x.s.down = true;
 	await x.browser();
@@ -111,6 +114,33 @@ await main({
 		await wait(async () => await offline(t) === "ready", "the load comes back to the piece", 90_000);
 		await t.p.close();
 		await complete(x);
+	} },
+
+	/** Two running machines share the stored pieces. The survivor finishes the image after the writer leaves. */
+	shared: { async run(x) {
+		const init = "globalThis.bunixTest = { session: { auto: false } }", writer = await broken(x, init);
+		const first = await writer.p.evaluate("bunix.record.id"), { system } = readSite(x.s.dir);
+		const prefix = `/c/${system.image}/`, missing = x.s.asked.find(path => path.startsWith(prefix) && x.s.refuse(path));
+		x.ok(missing, "the writer still needs one piece");
+		x.s.forget();
+		const reader = await x.tab(init);
+		await reader.waitView("other");
+		await reader.p.evaluate("void bunix.first()");
+		await reader.waitRunning();
+		x.ok(await reader.p.evaluate("bunix.record.id") !== first, "the tabs run distinct machines");
+		await reader.must("echo survivor >/home/user/shared-check; sync");
+		await wait(async () => await offline(reader) !== "", "the first numbers of the machine");
+		x.eq(await offline(reader), "not-yet", "the survivor still needs the missing piece");
+		await writer.p.close();
+		x.s.refuse = () => false;
+		await reader.p.evaluate("bunix.retry()");
+		await wait(async () => await offline(reader) === "ready", "the surviving machine finishes the shared image", 120_000);
+		x.eq([...new Set(x.s.asked.filter(path => path.startsWith(prefix)))], [missing], "the survivor fetched only the missing piece");
+		x.s.down = true;
+		await x.b.ctx.setOffline(true);
+		await reader.p.reload();
+		await reader.waitRunning();
+		x.eq(await reader.must("cat /home/user/shared-check"), "survivor", "the surviving machine's disk after an offline restart");
 	} },
 
 	/** The user leaves before the piece comes. Then the site has a newer release, and the machine still gets the rest of its own. */
@@ -157,14 +187,18 @@ await main({
 		x.s.refuse = (path) => path === bad;
 		const t = await x.first();
 		await t.waitView("machine");
-		await wait(async () => (await line(t)).endsWith(WAITS), "all others load");
+		await wait(() => missingLine(t), "all others load");
 		const [have, all] = await chunks(t);
 		x.ok(have! >= all! - 4, `${have} of ${all} chunks`);
-		await wait(async () => (await t.p.textContent("body") ?? "").includes(words.silent), "the sentence", 40_000);
+		await wait(async () => (await t.p.textContent("#notice") ?? "").includes(words.silent), "the sentence", 40_000);
 		await sleep(15_000);
 		x.eq(await t.view(), "machine", "it still waits");
-		x.s.refuse = () => false;
+		const silence = () => t.p.evaluate<number, never>("bunix.session.machine.ask('stats').then(s => s.image.stuckMs)");
+		x.ok(await silence() >= 20_000, "the guest is still waiting for the refused piece");
+		// Keep the piece unavailable through the click. Automatic recovery would remove the button.
 		await t.p.click("#notice-buttons button");
+		await wait(async () => await silence() < 5000, "the retry reaches the waiting image", 5000);
+		x.s.refuse = () => false;
 		await t.must("true");
 		await wait(async () => await offline(t) === "ready", "all is here", 90_000);
 		x.eq(await t.p.evaluate("document.getElementById('notice').hidden"), true, "the sentence goes");
@@ -196,6 +230,50 @@ await main({
 		await reopen(false);
 		await reopen(true);
 		x.eq(await t.must("cat /home/user/recovered"), "kept", "the machine runs with the repaired kernel");
+	} },
+
+	/** An already-running guest can hide a missing codec until the next cold start. */
+	runtime: { async run(x) {
+		let t = await x.first();
+		await t.waitRunning();
+		await t.must("echo restored >/home/user/runtime-check; sync");
+		await wait(async () => await offline(t) === "ready", "the first offline copy", 180_000);
+		const { system } = readSite(x.s.dir), key = new URL(`c/${system.runtime}/codec.wasm`, x.s.url).href;
+		const original = await t.p.evaluate(async (key) => {
+			const cache = await caches.open("bunix-parts"), r = await cache.match(key);
+			if (!r) throw new Error("the codec was not kept");
+			const bytes = Array.from(new Uint8Array(await r.arrayBuffer()));
+			await cache.put(key, new Response(new Uint8Array(0), { headers: { "content-type": "application/wasm" } }));
+			return bytes;
+		}, key);
+		const cdp = await t.p.context().newCDPSession(t.p);
+		await cdp.send("Network.enable");
+		await cdp.send("Network.clearBrowserCache");
+		await x.b.ctx.setOffline(true);
+		x.s.down = true;
+		const check = `(() => {
+			const s = bunix.session, kept = bunix.offline.keep(bunix.content, s.release, s.system);
+			bunix.offline.stats(s.machine.stats);
+			return kept;
+		})()`;
+		await t.p.evaluate(`void ${check}`);
+		await wait(() => t.p.evaluate("bunix.offline.state.waits || bunix.offline.state.ready"), "the fresh runtime check");
+		x.eq(await t.p.evaluate("bunix.offline.state.ready"), false, "an empty codec prevents an offline promise");
+		await t.p.evaluate(async ({ key, bytes }) => {
+			const cache = await caches.open("bunix-parts");
+			await cache.put(key, new Response(Uint8Array.from(bytes), { headers: { "content-type": "application/wasm" } }));
+		}, { key, bytes: original });
+		x.eq(await t.p.evaluate(check), true, "the original bytes pass the offline check");
+		x.eq(await t.p.evaluate("bunix.offline.state.ready"), true, "the complete copy is ready");
+		await t.p.evaluate("bunix.session.powerOff()");
+		await wait(() => t.p.evaluate("bunix.session.state === 'off'"), "a clean shutdown");
+		await x.b.close();
+		await x.browser();
+		await x.b.ctx.addInitScript("globalThis.bunixTest = { session: { cold: true, machine: { fresh: true, noSource: true } } }");
+		await x.b.ctx.setOffline(true);
+		t = await x.tab();
+		x.eq((await t.waitRunning()).how, "booted", "cold start without HTTP or a memory save");
+		x.eq(await t.must("cat /home/user/runtime-check"), "restored", "the guest file after a cold offline start");
 	} },
 
 	/** A later visit has the kernel in site storage even after the HTTP cache is cleared. */
@@ -235,7 +313,8 @@ await main({
 		await sleep(15_000);
 		x.eq(await hidden(), true, "no sentence before 20 s");
 		await wait(async () => !(await hidden()), "the sentence", 15_000);
-		x.eq(await t.p.evaluate("['step-silent-text', 'step-again'].map((i) => document.getElementById(i).textContent)"), [words.silent, words.tryAgain], "the sentence and the button");
+		x.eq(await t.p.textContent("#step-silent-text"), words.silent, "the silence notice");
+		x.eq(await t.p.textContent("#step-silent button"), words.tryAgain, "the retry button");
 		x.note(`the sentence after ${Date.now() - t0} ms`);
 		// The current request stays silent. Only a new request can finish.
 		const before = x.s.asked.filter((path) => path === kernel).length;
@@ -268,7 +347,10 @@ await main({
 			const file = how === "resumed" || how === "booted" ? await Promise.race([t.must("cat /home/user/m").catch(() => "no answer"), sleep(20_000).then(() => "no answer")]) : "no answer";
 			x.ok(["mine", "no answer"].includes(file), `the file without internet: ${file}`);
 			await sleep(4000);
-			x.ok(await offline(t) !== "ready", "no promise while pieces are missing");
+			// The last pieces can come while the browser dies. Then the promise is true.
+			const [kept, whole] = await chunks(t) as [number, number], says = await offline(t);
+			x.ok(says !== "ready" || kept === whole, `no promise while pieces are missing: ${kept} of ${whole}`);
+			if (part < 0.9) x.ok(kept < whole, "this round has missing pieces");
 			x.s.down = false;
 			x.s.options.first = undefined;
 			await x.b.ctx.setOffline(false);
@@ -279,7 +361,7 @@ await main({
 			const sum = await t.must(ALL_FILES, "root");
 			want ||= await pure(x, sum);
 			x.eq([sum, await t.must("cat /home/user/m")], [want, "mine"], `all files of the system after a kill at ${part}`);
-			x.note(`killed at ${there.join(" of ")}, without internet: ${how}, the file: ${file}`);
+			x.note(`killed at ${there.join(" of ")}, without internet: ${kept} pieces, ${says}, ${how}, the file: ${file}`);
 			await x.b.close();
 			rmSync(x.dir, { recursive: true, force: true });
 			await x.browser();

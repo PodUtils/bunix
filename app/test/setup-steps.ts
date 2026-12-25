@@ -2,6 +2,8 @@
 // What the browser cases of setup have in common: the pages as a person goes
 // through them, the wait for a state, and what must be true at the end.
 
+import { join } from "node:path";
+import { mkdirSync } from "node:fs";
 import type { Bench } from "./case.ts";
 import { sleep, Tab } from "./site.ts";
 export const page = (t: Tab) => t.p.evaluate("document.getElementById('setup').dataset.page ?? ''") as Promise<string>;
@@ -138,4 +140,19 @@ export async function reach(x: Bench, t: Tab, state: string, when: string): Prom
 		if (called()) break;
 		if (is === "ready" || bad || Date.now() > end) throw new Error(`${is === "ready" ? "setup has ended" : bad ? "a problem" : "10 minutes"} before the state ${state}\n${await text(t)}\n${await log(t)}`);
 	}
+}
+
+/** A picture of the page as it is, light and dark, for a laptop and for a phone, when PICTURES names a directory. */
+export async function picture(t: Tab, name: string): Promise<void> {
+	const dir = process.env.PICTURES, p = t.p as typeof t.p & { emulateMedia(o: object): Promise<void> };
+	if (!dir) return;
+	mkdirSync(dir, { recursive: true });
+	for (const [size, width, height] of [["wide", 1366, 768], ["small", 390, 844]] as const) for (const colorScheme of ["light", "dark"]) {
+		await p.setViewportSize({ width, height });
+		await p.emulateMedia({ colorScheme });
+		await sleep(400);
+		await p.screenshot({ path: join(dir, `${name}-${size}-${colorScheme}.png`), fullPage: size === "small" });
+	}
+	await p.setViewportSize({ width: 1366, height: 768 });
+	await p.emulateMedia({ colorScheme: "light" });
 }

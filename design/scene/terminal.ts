@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: 0BSD
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { PROMPT, type Tab } from "../../app/test/site.ts";
+import type { Tab } from "../../app/test/site.ts";
+
+/** The prompt of any shell. */
+export const ANY_PROMPT = /[$#%] ?$/;
 
 /** Use the guest's own shell and the product terminal at each density. */
-export async function recordTerminal(t: Tab, out: string): Promise<void> {
+export async function recordTerminal(t: Tab, out: string, system = "debian"): Promise<void> {
 	mkdirSync(out, { recursive: true });
 	await t.p.setViewportSize({ width: 820, height: 580 });
 	await t.p.evaluate(() => {
@@ -16,14 +19,14 @@ export async function recordTerminal(t: Tab, out: string): Promise<void> {
 	await t.p.click("#term");
 	await t.p.keyboard.press("Control+l");
 	for (const [cmd, reply] of [
-		["head -3 /etc/os-release", /VERSION_ID="13"|VERSION_ID=13/],
+		["head -3 /etc/os-release", /\n[A-Z_]+=.*\n[A-Z_]+=.*\n[A-Z_]+=/],
 		["uname -m", /\naarch64\n/],
 		["ls -CF /", /usr\//],
 		["pwd", /\n\/home\/user\n/]
 	] as const) {
 		await t.type(cmd);
 		await t.waitText(reply);
-		await t.waitText(PROMPT);
+		await t.waitText(ANY_PROMPT);
 	}
 	writeFileSync(join(out, "session.txt"), await t.text() + "\n", "utf8");
 	const cdp = await t.p.context().newCDPSession(t.p);
@@ -41,7 +44,7 @@ export async function recordTerminal(t: Tab, out: string): Promise<void> {
 			const bytes = Buffer.from(capture.data, "base64");
 			if (bytes.readUInt32BE(16) !== rect.width * scale || bytes.readUInt32BE(20) !== rect.height * scale)
 				throw new Error(`Unexpected terminal dimensions at ${scale}x`);
-			writeFileSync(join(out, `debian-${theme}-${scale}x.png`), bytes);
+			writeFileSync(join(out, `${system}-${theme}-${scale}x.png`), bytes);
 		}
 	}
 }

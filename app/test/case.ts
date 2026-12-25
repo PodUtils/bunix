@@ -3,6 +3,8 @@
 // its own profile, and the runner says what failed with the logs of the page.
 
 import assert from "node:assert/strict";
+import { rmSync } from "node:fs";
+import { join } from "node:path";
 import { drop } from "../../mem/test/leftovers.ts";
 import type { Options } from "../serve.ts";
 import { Tools } from "./fsck.ts";
@@ -22,8 +24,13 @@ export class Bench {
 		this.s = new TestSite({ ...o, first: (req, res, path) => this.tools.first(req, res, path) || (o.first?.(req, res, path) ?? false) });
 	}
 
-	/** Start (or start again) the browser with the profile of this case. */
-	async browser(o: Parameters<typeof Chrome.launch>[1] = {}): Promise<Chrome> {
+	/**
+	 * Start (or start again) the browser with the profile of this case. After a
+	 * kill Edge opens the old tabs by itself, and then the machine is in one of
+	 * them. A case that wants that says it, and takes visit() of site.ts.
+	 */
+	async browser({ restores = false, ...o }: Parameters<typeof Chrome.launch>[1] & { restores?: boolean } = {}): Promise<Chrome> {
+		if (!restores) rmSync(join(this.dir, "Default/Sessions"), { recursive: true, force: true });
 		return this.b = await Chrome.launch(this.dir, o);
 	}
 
@@ -34,8 +41,7 @@ export class Bench {
 	/** Open the page and start the golden machine, with no setup. */
 	async first(init = ""): Promise<Tab> {
 		const t = await this.tab(init);
-		await t.waitView("setup");
-		await t.p.evaluate("void bunix.first()");
+		await t.make();
 		return t;
 	}
 

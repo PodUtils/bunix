@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: 0BSD
+# The job "site" of site.yml on a machine of our own, when GitHub has no free
+# one: the same steps, from the same commit. In a clean checkout:
+#
+#   tools/own-build OUT
+#
+# OUT gets site.tar, and build.json: the commit, the hash of the site, the
+# machine and its kernel. scripts/origin.mjs takes such a site only from a
+# kernel that it knows as a good one: a kernel with a fault in its memory gave
+# programs wrong bytes on some of our machines, and said nothing.
+# CHROME names the browser. Then tools/own-gate does the other checks.
+# Exit codes: 0 built and tested, 1 a step failed, 64 usage.
+set -euo pipefail
+[ "$#" = 1 ] || { sed -n '3,14s/^# \{0,1\}//p' "$0" >&2; exit 64; }
+cd "$(dirname "$0")/.."
+[ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "own-build: this checkout has changes" >&2; exit 64; }
+mkdir -p "$1"
+out=$(cd "$1" && pwd) commit=$(git rev-parse HEAD)
+sh scripts/setup.sh npm unkernel zig site
+. ./scripts/cloud-env.sh
+export WORK=$PWD/app/.work OUT=$PWD/app/dist TEST_WORK=$PWD/.work/test OWN_BUILD="our own machine, commit $commit"
+rm -rf app/dist "$TEST_WORK"
+mkdir -p "$TEST_WORK"
+sh app/build.sh all
+sh app/build.sh tests
+# The tests of site.yml, in its own words: each line that starts a test of the page, up to the packed site.
+sed '/The packed site/q' .github/workflows/site.yml | grep -E '^ +node app/test/' | while read -r line; do
+	echo "own-build: $line"
+	bash -c "$line" </dev/null
+done
+node scripts/label-testing.mjs app/dist/index.html
+echo '{ "relayFile": "relay.json", "spare": ["r/"] }' >app/dist/config.json
+python3 -I scripts/private-names.py --files app/dist
+rm -f app/dist/relay.json
+tar -cf "$out/site.tar" -C app/dist .
+node -e '
+const os = require("os"), [out, commit, site] = process.argv.slice(1);
+require("fs").writeFileSync(`${out}/build.json`, JSON.stringify({ commit, site, machine: `${os.cpus()[0].model}, ${os.cpus().length} CPUs`, kernel: os.release(), date: new Date().toISOString() }, null, "\t") + "\n");' "$out" "$commit" "$(node tools/site-hash.mjs app/dist)"
+cat "$out/build.json"

@@ -9,6 +9,7 @@ import type { Extra } from "./disks.ts";
 import { diskRef, ramPath, type MachineRecord } from "./machines.ts";
 import { base64Bytes, contentPath, part, type Ability, type Release, type System } from "./release.ts";
 import type { SessionOptions } from "./session.ts";
+import type { StorageOrder } from "./storage.ts";
 
 export interface MachineFacts {
 	o: SessionOptions;
@@ -20,12 +21,13 @@ export interface MachineFacts {
 	net: Worker;
 	module: WebAssembly.Module;
 	codec: ArrayBuffer;
+	storage?: StorageOrder;
 }
 
-export function machineOptions({ o, record: r, release, memoryMiB, fresh, net, module, codec }: MachineFacts): MachineOptions {
+export function machineOptions({ o, record: r, release, memoryMiB, fresh, net, module, codec, storage }: MachineFacts): MachineOptions {
 	const p = release.systems[r.system]!, image = part(release, p.image), usual = memoryMiB === p.memoryMiB && !o.cold, can = (a: Ability) => p.abilities.includes(a);
 	const extra: Extra = {
-		machine: r.id, fresh, diskBytes: (r.diskGiB ?? p.diskGiB) * 2 ** 30, image,
+		machine: r.id, fresh, diskBytes: (r.storage?.diskGiB ?? r.diskGiB ?? p.diskGiB) * 2 ** 30, image, storage,
 		golden: usual && p.golden ? part(release, p.golden) : null, places: o.content.places,
 		desktop: p.desktop ? new URL(contentPath(p.desktop.part, p.desktop.worker), o.page).href : null, ...o.extra,
 	};

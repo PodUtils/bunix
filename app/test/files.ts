@@ -16,7 +16,7 @@ import { words } from "../src/words.ts";
 
 const ID = "cat /etc/hostname /etc/machine-id 2>/dev/null; true";
 /** This browser has no file picker, as Brave: the page then gives a download. */
-const NO_PICKER = "delete globalThis.showSaveFilePicker; delete globalThis.showDirectoryPicker;";
+const NO_PICKER = "delete globalThis.showSaveFilePicker; delete globalThis.showOpenFilePicker; delete globalThis.showDirectoryPicker;";
 /** A program that only the memory knows. */
 const COUNTER = "nohup sh -c 'i=0; while :; do i=$((i+1)); echo $i >/run/count; sleep 0.1; done' >/dev/null 2>&1 &";
 const counter = async (t: Tab) => Number(await t.must("cat /run/count 2>/dev/null || echo -1"));
@@ -43,8 +43,8 @@ async function open(t: Tab, file: string, yes = true): Promise<void> {
 	}
 	await (await pick).setFiles(file);
 	if (!yes) return;
-	await wait(() => t.p.evaluate("document.getElementById('d-ask').open"), "the question before a file is opened");
-	await t.p.click("#ask-yes");
+	await wait(() => t.p.evaluate("document.getElementById('d-open').open"), "the question before a file is opened");
+	await t.p.click("#open-ok");
 }
 
 async function save(x: Bench, t: Tab, kind: "whole" | "small"): Promise<string> {
@@ -112,7 +112,7 @@ async function fullDuringImport(x: Bench, t: Tab, file: string, tree: string): P
 	try {
 		await open(t, file);
 		await wait(async () => x.s.asked.includes(seen) && /space|room|tab/i.test(await said(t)), "the final storage error reaches the page");
-		x.eq(await said(t), words.noRoomFile, "the drive has no room for it");
+		x.eq(await said(t), words.noRoomFile, "the import reports the directory sync quota failure");
 		x.eq(await count(t), 0, "the failed import published no machine");
 		x.eq(await places(t), 0, "the failed import removed its unfinished machine");
 	} finally {
@@ -125,7 +125,7 @@ await main({
 	/** Open a file in another browser, and beside a machine that runs. Erase is an act of its own, for one machine. */
 	open: { async run(x) {
 		const a = await saved(x);
-		let t = await elsewhere(x);
+		const t = await elsewhere(x);
 		await open(t, a.whole);
 		let r = await t.waitRunning();
 		x.eq(r.how, "booted", "the machine of the file");
@@ -136,13 +136,14 @@ await main({
 		await t.must(COUNTER);
 		const first = await t.p.evaluate("bunix.record.id") as string;
 		await open(t, a.small, false);
-		await wait(() => t.p.evaluate("document.getElementById('d-ask').open"), "the question");
-		x.match(await t.p.textContent("#d-ask"), /can't reach this PC or your other copies of Linux/);
-		await t.p.click("#d-ask button[value=close]");
+		await wait(() => t.p.evaluate("document.getElementById('d-open').open"), "the question");
+		x.ok((await t.p.textContent("#d-open"))?.includes(words.openWarning), "the warning before opening a copy");
+		await t.p.click("#d-open button[value=close]");
 		x.eq(await places(t), 1, "machines after a No");
 		await open(t, a.small);
 		await wait(async () => await t.p.evaluate("bunix.record.id") !== first, "the other machine");
 		r = await t.waitRunning();
+		const second = await t.p.evaluate("bunix.record.id") as string;
 		// PC is the place of the image for folders of the PC.
 		x.eq(await t.must("ls /home/user | grep -v '^PC$'"), "big", "the machine of the file");
 		x.eq(await count(t), 2, "machines");
@@ -158,7 +159,8 @@ await main({
 		await t.p.waitForFunction("document.getElementById('d-ask').open", null, { timeout: 60_000 });
 		x.match(await t.p.textContent("#d-ask"), /nobody can bring them back/);
 		await t.p.click("#ask-yes");
-		await wait(async () => await t.view() !== "machine", "the machine goes away");
+		// The page loads again then, and cannot answer in that moment.
+		await wait(async () => await t.view().catch(() => "machine") !== "machine", "the machine goes away");
 		// The address named the machine that is gone. The other one is there.
 		await t.waitRunning();
 		x.eq(await t.must("ls /home/user | grep -v '^PC$'"), "big", "the machine of the file, after the erase");
@@ -230,6 +232,8 @@ await main({
 	/** The site changes: it still opens the files of the releases that it lists, and others only with their image, with the kernel of the site. */
 	foreign: { async run(x) {
 		const a = await saved(x), now = process.env.OUT!, other = otherImage(`${x.dir}-other`), show = new Switch(x, now);
+		await a.t.must("echo newer >/home/user/small-only; sync");
+		await save(x, a.t, "small");
 		await show.to(other);
 		let t = await elsewhere(x);
 		await open(t, a.small);
@@ -246,6 +250,15 @@ await main({
 		await t.waitRunning();
 		x.eq(await t.must("sha256sum </home/user/big"), a.sum, "the file at the next visit");
 
+		// The local image can now serve the newer small backup. The site's list is still unchanged.
+		await imageHere(t);
+		const before = await count(t), first = await t.p.evaluate("bunix.record.id");
+		await open(t, a.small);
+		await wait(async () => await count(t) === before + 1 && await t.p.evaluate("bunix.record.id") !== first, "the small backup opens beside the whole one");
+		await t.waitRunning();
+		x.eq(await t.must("cat /home/user/small-only"), "newer", "work present only on the small backup's disk");
+		x.eq(await t.must("sha256sum </home/user/big"), a.sum, "the restored disk uses the local image");
+
 		// Back up the imported machine while this site still lacks its image.
 		await imageHere(t);
 		const backup = await save(x, t, "whole"), damaged = `${x.dir}-foreign-damaged.bunix`;
@@ -255,7 +268,7 @@ await main({
 			bytes[head.sections.image!.at + 4096]! ^= 1;
 			writeFileSync(damaged, bytes);
 			await open(t, damaged);
-			await wait(async () => (await said(t)) === BAD, "the damaged foreign image is refused");
+			await wait(async () => await said(t) === BAD, "the damaged foreign image is refused");
 			x.eq(await places(t), 0, "the damaged copy created no machine");
 			await open(t, backup);
 			await t.waitRunning();
@@ -264,7 +277,7 @@ await main({
 
 		// The site lists the old release now, as each publishing does.
 		const old = readSite(now), list = `${other}/releases.json`, was = JSON.parse(readFileSync(list, "utf8")) as Published;
-		writeFileSync(list, JSON.stringify({ ...was, releases: [...was.releases, old.site.release], images: { ...was.images, [old.system.image]: old.site.release } }));
+		writeFileSync(list, JSON.stringify({ ...was, releases: [...was.releases, old.site.release], images: { ...was.images, [old.system.image]: old.site.release } }), "utf8");
 		x.s.options.first = (_, res, path) => {
 			const f = /^\/(c\/[0-9a-f]{64}\/[^/]+)$/.exec(path)?.[1];
 			if (!f || show.has(f) || !path.includes(old.system.image) && !path.includes(old.site.release)) return false;
@@ -284,7 +297,7 @@ await main({
 	both: { async run(x) {
 		const a = await saved(x), t = await elsewhere(x);
 		await open(t, a.whole);
-		await wait(async () => /^Opening the file/.test(await said(t)), "the import");
+		await wait(async () => (await said(t)).startsWith(words.opening), "the import");
 		await t.p.evaluate("void bunix.first()");
 		await wait(async () => await count(t) === 2, "both machines", 120_000);
 		await t.waitRunning();
@@ -306,7 +319,7 @@ await main({
 		const a = await saved(x);
 		let { t } = a;
 		await open(t, a.whole);
-		await wait(async () => /^Opening the file/.test(await said(t)) && await places(t) === 2, "the import");
+		await wait(async () => (await said(t)).startsWith(words.opening) && await places(t) === 2, "the import");
 		x.b.kill("browser");
 		await x.b.gone();
 		await x.browser();

@@ -46,6 +46,8 @@ export interface WizardOwner {
 	/** The user has decided. If it cannot begin, the owner calls refuse(). */
 	install(x: Recipe, quick: boolean): Promise<void>;
 	openSaved(): void;
+	/** A copy that a Linux writes into a folder, for example on a USB stick. Not there: this browser cannot open one. */
+	openFolder?: () => void;
 	/** The choices so far, for a page that is loaded again. */
 	remember(x: Recipe | null): void;
 }

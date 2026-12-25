@@ -44,6 +44,8 @@ export interface Part {
 	own?: true;
 	/** A word for people, for example web-13.8-0de49e9f. */
 	title?: string;
+	/** Where these bytes were made: "PodUtils/podos run 123". No page reads it: a site without it does not go public (scripts/origin.mjs). */
+	origin?: string;
 }
 
 /** What the disks of a machine are for, in the order in which the host attaches them. The guest finds them by their labels. */
@@ -56,7 +58,11 @@ export type Ability =
 	/** Also while a program is stopped (Ctrl-Z). */
 	| "save-stopped"
 	/** The guest tells how it uses its memory, so the page can give the rest back. */
-	| "memory";
+	| "memory"
+	/** Of the kernel: a program hears at close() that the PC could not keep its file (podos patch linux/0009). Without it `mv` onto a full drive deletes the only copy, so there are no folders of the PC. */
+	| "close-errors";
+/** These come with the kernel, and the others with the image. */
+const OF_KERNEL: Ability[] = ["close-errors"];
 
 /**
  * The one program of the guest that the page calls (guest-ops.ts). The page
@@ -68,6 +74,8 @@ export interface GuestAgent {
 	version: number;
 	/** The time limit of each operation in seconds. An operation that is not here is not there. */
 	limits: Record<string, number>;
+	/** What it can do more. `new-link`: end the connections that went through the page before. */
+	abilities?: string[];
 }
 
 /** The headings of the list of features in setup. */
@@ -127,6 +135,8 @@ export interface System {
 	/** What setup offers with this system, by id. */
 	features?: Record<string, Feature>;
 	agent: GuestAgent;
+	/** Where folders of the PC appear in the guest, and who owns them. Not there: the system cannot have them. */
+	folders?: { path: string; uid: number; gid: number };
 	cmdline: string;
 	cpus: number;
 	memoryMiB: number;
@@ -166,7 +176,7 @@ export function parseRelease(text: string): Release {
 	const r = JSON.parse(text) as Release;
 	const bad = (why: string) => Object.assign(new Error(`the release is not usable: ${why}`), { code: "content-damaged", detail: why });
 	if (r.format !== FORMAT) throw Object.assign(bad(`format ${r.format}`), { code: "protocol" });
-	for (const [d, p] of Object.entries(r.parts)) if (!isDigest(d) || !p.files.length || !p.files.every(isFileName) || !(p.bytes > 0)) throw bad(`part ${d}`);
+	for (const [d, p] of Object.entries(r.parts)) if (!isDigest(d) || !p.files.length || !p.files.every(isFileName) || !Number.isSafeInteger(p.bytes) || p.bytes <= 0) throw bad(`part ${d}`);
 	for (const [name, p] of Object.entries(r.systems)) {
 		if (!isSystemId(name)) throw bad(`the name ${name}`);
 		if (!p.agent?.path) throw bad(`${name} has no guest program`);
@@ -205,7 +215,7 @@ export function onImage(next: Release, old: Release, system: string): Release {
 	const merged: System = {
 		...o, kernel: n.kernel, variant: n.variant, runtime: n.runtime, protocol: n.protocol, restoreAbi: n.restoreAbi, packAbi: n.packAbi, golden: null,
 		// These are made for one image. The page leaves out the packs that the new kernel cannot use.
-		packs: same ? n.packs : o.packs, desktop: same ? n.desktop : o.desktop, abilities: o.abilities.filter((a) => n.abilities.includes(a)), memoryMiB: n.memoryMiB,
+		packs: same ? n.packs : o.packs, desktop: same ? n.desktop : o.desktop, abilities: [...o.abilities.filter((a) => n.abilities.includes(a) && !OF_KERNEL.includes(a)), ...n.abilities.filter((a) => OF_KERNEL.includes(a))], memoryMiB: n.memoryMiB,
 	};
 	// The machine has all of it already.
 	if (JSON.stringify(merged) === JSON.stringify({ ...o, golden: null })) return old;

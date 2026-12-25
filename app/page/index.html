@@ -39,7 +39,7 @@
 	<section id="problem" class="card" role="alert">
 		<h1 id="problem-title">Your Linux can't start here yet</h1>
 		<div id="problem-list"></div>
-		<p class="row"><button id="again" class="main">Try again</button> <button id="problem-save" class="plain" hidden>Save to a file</button> <button id="problem-erase" class="plain" hidden>Delete and start over</button> <button id="problem-open" class="plain" hidden>Open a saved copy</button></p>
+		<p class="row"><button id="again" class="main">Try again</button> <button id="problem-file" class="plain" hidden>Choose the file</button> <button id="problem-save" class="plain" hidden>Save to a file</button> <button id="problem-erase" class="plain" hidden>Delete and start over</button> <button id="problem-open" class="plain" hidden>Open a saved copy</button></p>
 		<details id="problem-more"><summary>Show details for a problem report</summary><pre id="problem-log"></pre></details>
 	</section>
 
@@ -52,8 +52,10 @@
 
 	<section id="off" class="card">
 		<h1 id="off-title">Your Linux is off</h1>
+		<p id="off-which"><strong id="off-name"></strong><span class="full-name" id="off-full"></span></p>
 		<p id="off-text"></p>
 		<p class="row"><button id="on" class="main">Start your Linux</button></p>
+		<div id="off-others" hidden><h2>Your other Linux computers in this browser</h2><ul id="off-others-list" class="machines"></ul></div>
 	</section>
 
 	<section id="machine" aria-label="Linux">
@@ -73,6 +75,7 @@
 	<span id="s-disk" title="How much space your Linux uses on the drive"></span>
 	<span id="s-rest" title="When all of the system is here, your Linux also starts without internet" hidden></span>
 	<button id="s-net" class="link" title="Set up a relay"></button>
+	<button id="s-copy" class="link" hidden></button>
 	<span class="space"></span>
 	<button id="m-desktop" class="link" hidden>Start the desktop</button>
 	<button id="m-save" class="link">Save to a file</button>
@@ -88,8 +91,10 @@
 		<li><button data-do="save">Save to a file</button><span>Keep a copy of all your Linux files and programs in one file.</span></li>
 		<li id="recipe-choice"><button data-do="recipe" aria-describedby="recipe-help">Save the setup file</button><span id="recipe-help">Save the choices for setting up another Linux. For a backup of your files, choose "Save to a file". <span id="recipe-manual">This system can't list packages you installed by hand.</span></span></li>
 		<li><button data-do="open">Open a saved copy</button><span>You can use both copies in this browser. Your current Linux and its files stay here.</span></li>
+		<li id="do-copy" hidden><button id="open-folder" data-do="copy">Open a copy in a folder</button><span>Use the copy as another Linux in this browser.</span></li>
 		<li><button data-do="relay">Change internet settings</button><span>Choose how your Linux connects to the internet.</span></li>
-		<li><button data-do="memory">Change memory limit</button><span>Give large programs more memory.</span></li>
+		<li><button data-do="memory">Change memory and storage limits</button><span>Choose how much memory and drive space your Linux can use.</span></li>
+		<li><button data-do="folders">Folders and copies</button><span>Use folders from this PC in your Linux and keep a copy of your Linux on another drive.</span></li>
 		<li><button data-do="restart">Restart your Linux</button><span>Your open programs close. Your files stay on the Linux disk.</span></li>
 		<li><button data-do="install" hidden>Install as an app</button><span hidden>Open your Linux in its own window.</span></li>
 		<li><button data-do="erase" class="danger">Delete and start over</button><span>This deletes your Linux and all its files.</span></li>
@@ -110,13 +115,49 @@
 	<p class="row"><button id="relay-ok" class="main">Apply settings</button> <button value="close" class="plain">Cancel</button></p>
 </dialog>
 
-<dialog id="d-memory">
-	<h2>Memory for your Linux</h2>
-	<p id="memory-text"></p>
-	<label for="memory">Memory limit</label>
-	<select id="memory"></select>
-	<p class="quiet">Applying this change restarts your Linux now. Your open programs close. Your files stay on the Linux disk.</p>
-	<p class="row"><button id="memory-ok" class="main">Restart your Linux</button> <button value="close" class="plain">Cancel</button></p>
+<dialog id="d-storage" aria-labelledby="st-title">
+	<h2 id="st-title">Memory and storage for your Linux</h2>
+	<h3>Memory</h3>
+	<p>Your Linux uses only the memory its programs need, up to the limit you choose. <span id="st-pc"></span></p>
+	<p><label for="st-memory">Memory limit</label> <select id="st-memory"></select> <input id="st-memory-own" type="number" min="256" max="3584" step="16" aria-label="Memory limit in MB" hidden></p>
+	<p id="st-advice" class="quiet"></p>
+	<h3>Space on this PC's drive</h3>
+	<div id="st-bar" class="bar" aria-hidden="true"></div>
+	<ul id="st-parts" class="parts"></ul>
+	<p id="st-sum"></p>
+	<p><label><input id="st-any" type="radio" name="st-limit"> Use as much space as needed until the drive is almost full</label></p>
+	<p><label><input id="st-most" type="radio" name="st-limit"> Use at most</label> <input id="st-drive" type="number" step="0.5" aria-label="Drive space limit in GB"> GB. <span id="st-least" class="quiet"></span></p>
+	<h3>Size of your Linux disk</h3>
+	<p><input id="st-disk" type="number" step="1" aria-label="Linux disk size in GB"> GB. <span class="quiet">This is the size your Linux sees. It only uses space on this PC as your Linux writes to the disk. You can make the disk bigger at any time.</span></p>
+	<p id="st-bad" class="bad" role="alert"></p>
+	<p class="quiet">Changing the memory limit or the size of your Linux disk restarts your Linux. Your open programs close. Your files stay on the Linux disk.</p>
+	<p class="row"><button id="st-ok" class="main">Apply settings</button> <button value="close" class="plain">Cancel</button></p>
+</dialog>
+
+<dialog id="d-folders" aria-labelledby="fo-title">
+	<h2 id="fo-title">Folders and copies</h2>
+	<h3>Folders from this PC in your Linux</h3>
+	<ul id="fo-list" class="folders"></ul>
+	<p id="fo-none" class="quiet"></p>
+	<p id="fo-read-row"><label><input id="fo-read" type="checkbox"> Let your Linux read the next folder you add without changing its files</label></p>
+	<p class="row"><button id="fo-add" class="plain">Add a folder</button> <button id="fo-allow" class="plain" hidden>Connect</button></p>
+	<details><summary>How these folders work in your Linux</summary>
+		<ul>
+			<li>All files belong to you and have the same permissions. Using chmod or chown, or setting a time with touch, has no effect.</li>
+			<li>These folders don't support links. The browser also won't let your Linux create a .git folder here. Keep Git repositories in your Linux home folder.</li>
+			<li>Working with lots of small files is slow here. Use your Linux home folder to build programs and store databases.</li>
+			<li>When another program changes a file on this PC, you'll see the change in your Linux after a second.</li>
+		</ul>
+	</details>
+	<div id="fo-copies" hidden>
+		<h3>A copy of your Linux in a folder</h3>
+		<p>Choose a folder on another drive or a USB stick. When you take a short break, this page copies your changes there. The copy includes your files, passwords and security keys. To open it on another PC, choose "More", then "Open a copy in a folder".</p>
+		<p class="quiet">Before you unplug a USB stick, wait a minute after the last copy or use "Safely remove" in Windows. For now, keep the copy outside OneDrive and similar services. They can send files in a different order and leave an incomplete copy on the other PC.</p>
+		<p id="fo-copy-state" class="quiet"></p>
+		<p class="row"><button id="fo-copy" class="plain">Choose a folder</button> <button id="fo-copy-now" class="plain" hidden>Copy now</button> <button id="fo-copy-stop" class="plain" hidden>Stop copying</button></p>
+	</div>
+	<p id="fo-say" class="bad" role="alert"></p>
+	<p class="row"><button value="close" class="plain">Close</button></p>
 </dialog>
 
 <dialog id="d-save">
@@ -128,10 +169,28 @@
 	<p class="row"><button id="save-ok" class="main">Save to a file</button> <button value="close" class="plain">Cancel</button></p>
 </dialog>
 
+<dialog id="d-open" aria-labelledby="open-title">
+	<h2 id="open-title">Open this saved copy?</h2>
+	<p id="open-text"></p>
+	<ul id="open-how" class="choices">
+		<li><label><input type="radio" name="open" id="open-copy" checked> Copy it into this browser, <span id="open-size"></span></label><p class="quiet">Once the copy is here, your Linux won't need the file.</p></li>
+		<li><label><input type="radio" name="open" id="open-place"> Run it from the file</label><p class="quiet">Your Linux starts without copying the file. Only your changes take up space in this browser. Keep the file where it is and leave its drive connected while your Linux runs.</p></li>
+	</ul>
+	<p class="row"><button id="open-ok" class="main">Open saved copy</button> <button value="close" class="plain">Cancel</button></p>
+</dialog>
+
+<dialog id="d-copy" aria-labelledby="copy-title">
+	<h2 id="copy-title">Open a copy from this folder?</h2>
+	<p><label for="copy-which">Copy to open</label> <select id="copy-which"></select></p>
+	<p>This page copies the whole Linux into this browser. You can use it here as another Linux. The files in the folder stay as they are.</p>
+	<p class="quiet">Programs in this copy run inside its own Linux. They can use its internet connection. They can't reach this PC or your other copies of Linux. If someone else gave you the copy, don't enter any passwords in it.</p>
+	<p class="row"><button id="copy-ok" class="main">Open saved copy</button> <button value="close" class="plain">Cancel</button></p>
+</dialog>
+
 <dialog id="d-ask" aria-labelledby="ask-title" aria-describedby="ask-text">
 	<h2 id="ask-title" style="overflow-wrap:anywhere"></h2>
 	<p id="ask-text"></p>
-	<p class="row"><button id="ask-yes" class="main"></button> <button value="close" class="plain" autofocus>Cancel</button></p>
+	<p class="row"><button id="ask-yes" class="main"></button> <button id="ask-no" value="close" class="plain" autofocus>Cancel</button></p>
 </dialog>
 <input id="file" type="file" accept=".bunix" hidden>
 <noscript><p class="card">This page needs JavaScript to run Linux. Turn on JavaScript for this site, then reload the page.</p></noscript>

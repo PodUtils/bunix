@@ -1,16 +1,12 @@
 // SPDX-License-Identifier: 0BSD
-// One kernel in one worker: opens the disks, decides between a resume and a
-// cold boot, and freezes the machine into its snapshot file. A worker runs at
-// most one Vm in its life, because only the end of the worker gives the
-// guest's memory back.
+// One kernel in one worker: opens the disks, decides between a resume and a cold boot, and freezes the machine into its snapshot file.
+// A worker runs at most one Vm in its life, because only the end of the worker gives the guest's memory back.
 
 import { createKernelOn } from "unkernel-sdk/core/create-kernel.ts";
-import { bundledBoot } from "unkernel-sdk/core/kernel.ts";
 import type { CreateKernelOptions, KernelInstance } from "unkernel-sdk/core/instance.ts";
 import type { KernelSnapshot } from "unkernel-sdk/core/snapshot.ts";
 import { DistroDisk } from "unkernel-sdk/core/distro.ts";
 import { spawnCpu, whyNoCpus } from "./cpus.ts";
-import { openDataDisk } from "unkernel-sdk/web/disk.ts";
 import { GuestAgent, type GuestMem } from "./agent.ts";
 import { CHUNK } from "./chunkstore.ts";
 import { Codec } from "./codec.ts";
@@ -20,14 +16,13 @@ import { disksDiffer, goodElsewhere, metaMatches, snapshotMatches, type Differs,
 import { CachedImage, httpSource, type ImageSource, type ImageStats } from "./image.ts";
 import { fetchRest } from "./prefetch.ts";
 import { GuestLink } from "./netlink.ts";
-import { imageDisk, withStamp } from "./vm-disks.ts";
+import { imageDisk, sdkDisk } from "./vm-disks.ts";
 import { ResumeError, unhex } from "./vm-error.ts";
 import { SnapFile, type LoadStats } from "./snapfile.ts";
 import type { BootReport, FreezeOptions, FreezeReport, HostDisk, VmConfig, VmHooks, VmStats, WakeReason } from "./vm-config.ts";
 
 export type * from "./vm-config.ts";
 export { ResumeError };
-
 const MiB = 1048576;
 /** After a longer stop (ms) the monotonic clock of the guest goes on as if no time had passed: its watchdogs have limits of minutes. */
 const STILL = 30_000;
@@ -55,7 +50,7 @@ export class Vm {
 	/** The snapshot that this worker loaded or saved last. */
 	#savedMeta: SnapMeta | null;
 	#link: GuestLink | null;
-	#agent: GuestAgent | null = null;
+	agent: GuestAgent | null = null;
 	#mem: GuestMem | null = null;
 	#peak = 0;
 	#busy = 1;
@@ -67,6 +62,8 @@ export class Vm {
 	#hold: ((d: "stop" | "continue" | "continue-still") => void) | null = null;
 	#background = new AbortController();
 	#sessions = 0;
+	/** The guest stands still for a save, and another worker can go on with it: what is only in the memory of this one must go to its place now. An error stops the save. The result (plain data) is in the saved machine, and VmHooks.options gets it. */
+	onParked: (() => Promise<unknown>) | null = null;
 	#fetching = false;
 	/** A snapshot of another release is still in the file: see settle(). */
 	#others: boolean;
@@ -77,6 +74,8 @@ export class Vm {
 	#needed: WakeReason | null = null;
 	/** The save of the guest that stands still now (SnapFile.current). */
 	#frozenAs: string | undefined;
+	/** The save that this guest came from. */
+	readonly #from: string | undefined;
 	/** Ends the save of a guest that is on its way to be parked. */
 	#parking: AbortController | null = null;
 	#heldAt = 0;
@@ -89,17 +88,12 @@ export class Vm {
 	onWake: ((why: WakeReason) => void) | null = null;
 
 	private constructor(cfg: VmConfig, kernel: KernelInstance, report: BootReport, log: (m: string) => void, parts: { snap: SnapFile; image: CachedImage | null; data: HostDisk | null; more: HostDisk[]; link: GuestLink | null; disks: readonly GuardedDisk[]; saved: SnapMeta | null; others: boolean }) {
-		this.#cfg = cfg;
-		this.#log = log;
-		this.kernel = kernel;
-		this.report = report;
-		this.#snap = parts.snap;
-		this.image = parts.image;
+		this.#cfg = cfg; this.#log = log;
+		this.kernel = kernel; this.report = report;
+		this.#snap = parts.snap; this.image = parts.image; this.#from = parts.snap.current;
 		this.#data = parts.data;
-		this.#more = parts.more;
-		this.#disks = parts.disks;
-		this.#savedMeta = parts.saved;
-		this.#others = parts.others;
+		this.#more = parts.more; this.#disks = parts.disks;
+		this.#savedMeta = parts.saved; this.#others = parts.others;
 		this.#link = parts.link;
 		if (this.#link) this.#link.onWant = () => this.#need("network");
 		kernel.kernel.onHeldIrq = () => this.#need("event");
@@ -117,9 +111,7 @@ export class Vm {
 		const t0 = performance.now();
 		const codec = new Codec(cfg.codec);
 		const [snapDir, imageDir] = await Promise.all([opfsDir(cfg.dir, cfg.bucket), cfg.image ? opfsDir(cfg.image.dir, cfg.bucket) : null]);
-		const openData = hooks.openData ?? ((c: VmConfig) => openDataDisk({
-			backend: "opfs", template: bundledBoot(c.module).datadisk!, name: c.data!.name, size: (c.data!.sizeMiB ?? 0) * MiB || undefined, log,
-		}).then(withStamp));
+		const openData = hooks.openData ?? sdkDisk;
 		const [snap, image, data, more] = await Promise.all([
 			// Its own buffers: the image cache works while a save goes on.
 			SnapFile.open(snapDir, new Codec(cfg.codec)),
@@ -171,13 +163,15 @@ export class Vm {
 		// The image names the part that a boot reads. Fetch it at once, not read by read.
 		if (!restore && image && distro?.info.prefetch) void image.fetchRange(0, Math.min(image.store.chunks, Math.ceil(distro.info.prefetch / CHUNK)));
 
+		// Before the guest runs: its first write can come at once.
+		if (how === "resumed" && hooks.holds?.()) data?.hold?.begin();
 		let first: ((b: Uint8Array) => void) | null = onOutput;
 		try {
 			const kernel = await createKernelOn({
 				defaultKernel: () => cfg.module, spawnCpu, whyNoCpus,
 			}, {
 				// A guest that got fewer CPUs than it was asked for keeps that number.
-				...cfg.boot, ...hooks.options?.(cfg), cpus: restore?.cpus ?? cpus, kernel: cfg.module, distro, disks: [...(data ? [data] : []), ...more],
+				...cfg.boot, ...hooks.options?.(cfg, restore !== undefined, how === "resumed" && m.ok ? m.meta.hooks : undefined), cpus: restore?.cpus ?? cpus, kernel: cfg.module, distro, disks: [...(data ? [data] : []), ...more],
 				net: link as never, vsock: true, restore, log,
 				...(cfg.packs?.length ? { packs: { packs: cfg.packs } } : {}),
 			});
@@ -186,7 +180,7 @@ export class Vm {
 			const vm = new Vm(cfg, kernel, report, log, { snap, image, data, more, link, disks, saved: how === "resumed" && m.ok ? m.meta : null, others });
 			void kernel.exited.then(() => (first = null));
 			if (cfg.rest) vm.fetchRest();
-			hooks.started?.(vm);
+			hooks.started?.(vm, restore !== undefined);
 			return vm;
 		} catch (e) {
 			const f = faultOf(e);
@@ -198,6 +192,11 @@ export class Vm {
 			throw new ResumeError(f, { cause: e });
 		}
 	}
+
+	/** Somebody uses the machine: what the guest wrote since its return goes to the disk now. */
+	readonly use = (): void => this.#data?.hold?.end();
+	/** No change of a disk can pass since the guest came from its save, so that save is still good. */
+	get untouched(): boolean { return !!this.#data?.hold?.on && !this.#more.length && this.#isSaved(); }
 
 	#idleMs(): number {
 		const s = this.kernel.kernel.stats;
@@ -226,7 +225,7 @@ export class Vm {
 			const agent = new GuestAgent(await this.kernel.spawn(file, args, { pty: false, user: "root" }) as never);
 			// Only an answer shows that this release runs, and only then can an older save go.
 			await agent.mem();
-			this.#agent = agent;
+			this.agent = agent;
 		} catch (e) {
 			// Nobody can say what the user runs.
 			this.#jobs = null;
@@ -239,6 +238,7 @@ export class Vm {
 	/** The time of the last start of the agent, and of a question that has no answer yet. */
 	#agentAt = 0;
 	#askedAt: number | null = null;
+
 
 	/** This release runs: a snapshot that only another release could use has no more use. */
 	settle(): void {
@@ -263,7 +263,7 @@ export class Vm {
 			if (this.#busy > 0.1 || moved || this.#sessions) this.#quietSince = null;
 			else this.#quietSince ??= wall();
 		}
-		const agent = this.#agent;
+		const agent = this.agent;
 		if (this.frozen || this.#freezing) return;
 		if (!agent) {
 			// It ended, perhaps for want of memory.
@@ -286,7 +286,7 @@ export class Vm {
 			this.#jobs = await agent.jobs();
 		} catch {
 			// It ended, or the guest did.
-			this.#agent = null;
+			this.agent = null;
 			this.#jobs = null;
 		} finally {
 			this.#askedAt = null;
@@ -305,11 +305,11 @@ export class Vm {
 	}
 
 	stats(): VmStats {
-		const g = this.#mem;
+		const g = this.#mem, image = this.image?.stats() ?? null, dataBytes = this.#data?.storedBytes ?? 0;
 		return {
 			guest: g, peakUsed: this.#peak, needed: g ? this.#outside(g) + g.total - g.free - g.cached : this.#peak,
 			wasmBytes: this.kernel.kernel.memory.buffer.byteLength,
-			image: this.image?.stats() ?? null, dataBytes: this.#data?.storedBytes ?? 0,
+			image, dataBytes, driveBytes: (this.#data?.driveFileBytes?.() ?? dataBytes) + (image?.storeBytes ?? 0) + this.#snap.storedBytes,
 			busy: this.#busy, networkSince: this.#networkSince, quietSince: this.#quietSince, sessions: this.#sessions,
 			saved: this.#isSaved(), fresh: this.frozen, jobs: this.#jobs, offline: this.image?.store.complete ?? true, frames: this.#link?.frames ?? 0, jitBytes: (this.kernel.stats().jit as { bytes?: number }).bytes ?? 0,
 		};
@@ -318,11 +318,11 @@ export class Vm {
 	/** Save the guest and hold it still. No disk changes until thaw(). */
 	async freeze(signal?: AbortSignal, o: FreezeOptions = {}): Promise<FreezeReport> {
 		if (this.frozen || this.#freezing) throw new CodedError("state", "the machine is frozen");
+		if (!o.held) this.use(); else if (this.#data?.hold?.waits) throw new CodedError("device-busy", "a change of the disk waits");
 		if (o.park && !o.noJobs) await this.#mayPark();
 		if (this.frozen || this.#freezing) throw new CodedError("state", "the machine is frozen");
 		this.#freezing = true;
-		this.#owner = o.park ? "park" : "call";
-		this.#needed = null;
+		this.#owner = o.park ? "park" : "call"; this.#needed = null;
 		if (o.park) {
 			this.#parking = new AbortController();
 			signal = signal ? AbortSignal.any([signal, this.#parking.signal]) : this.#parking.signal;
@@ -337,7 +337,7 @@ export class Vm {
 
 	/** Ask the guest now: the last answer can be some seconds old. */
 	async #mayPark(): Promise<void> {
-		const late = new Promise<undefined>((r) => setTimeout(r, 1000)), jobs = await Promise.race([this.#agent?.jobs().catch(() => undefined), late]);
+		const late = new Promise<undefined>((r) => setTimeout(r, 1000)), jobs = await Promise.race([this.agent?.jobs().catch(() => undefined), late]);
 		if (this.#sessions) throw new CodedError("guest-works", "a program of the page runs");
 		if (!jobs) throw new CodedError("guest-works", "the guest does not say if the user has a job");
 		if (jobs.length) throw new CodedError("guest-works", jobs.join(", "));
@@ -360,6 +360,7 @@ export class Vm {
 
 	/** The page ends, or it did not end after all. Until then nothing wakes a guest that stands still. */
 	set ending(on: boolean) {
+		if (this.#data?.hold) this.#data.hold.locked = on;
 		if (!this.frozen) return;
 		if (on && this.#owner === "park") this.#owner = "end";
 		else if (!on && this.#owner === "end") {
@@ -371,10 +372,10 @@ export class Vm {
 	async #freeze(signal: AbortSignal | undefined, o: FreezeOptions): Promise<FreezeReport> {
 		const t0 = performance.now();
 		// Ask first because the kernel waits two seconds for a stopped program.
-		const stopped = this.#cfg.savesStopped ? [] : await Promise.race([this.#agent?.stopped().catch(() => []), new Promise<string[]>((r) => setTimeout(r, 1000, []))]);
+		const stopped = this.#cfg.savesStopped ? [] : await Promise.race([this.agent?.stopped().catch(() => []), new Promise<string[]>((r) => setTimeout(r, 1000, []))]);
 		if (stopped?.length) throw new CodedError("task-stopped", stopped.join(", "));
 		// Its program stays, because a question to it would be a request in flight. A guest that does not answer is stopped too.
-		await Promise.race([this.#agent?.idle(), new Promise((r) => setTimeout(r, 200))]);
+		await Promise.race([this.agent?.idle(), new Promise((r) => setTimeout(r, 200))]);
 		await this.#clock;
 		for (let tries = 1; ; tries++) {
 			signal?.throwIfAborted();
@@ -388,7 +389,7 @@ export class Vm {
 				// A program that did not park held the guest for 2 s, so that is tried only once more. A worker of the kernel is
 				// ready some moments later.
 				const { code, detail } = faultOf(e), worker = code === "task-busy" && /\bkworker\//.test(detail);
-				const most = worker ? 4 : { "task-busy": 2, "device-busy": 5 }[code as string] ?? 1;
+				const most = o.held && this.#data?.hold?.waits ? 1 : worker ? 4 : { "task-busy": 2, "device-busy": 5 }[code as string] ?? 1;
 				if (tries < most && !signal?.aborted) {
 					await new Promise((r) => setTimeout(r, o.quick ? 20 : worker ? 200 : 50 * tries));
 					continue;
@@ -398,7 +399,7 @@ export class Vm {
 		}
 	}
 
-	#freezeOnce(t0: number, tries: number, signal: AbortSignal | undefined, { keepCaches = false, page, quick }: FreezeOptions): Promise<FreezeReport> {
+	#freezeOnce(t0: number, tries: number, signal: AbortSignal | undefined, { held = false, keepCaches = held, page, quick }: FreezeOptions): Promise<FreezeReport> {
 		return new Promise((resolve, reject) => {
 			let report: FreezeReport;
 			this.kernel.snapshot({
@@ -410,7 +411,7 @@ export class Vm {
 					const { memory, freeMap, freeBytes: _, load: _l, input, ...host } = s;
 					const meta: SnapMeta = {
 						version: 2, kernelId: this.#cfg.kernelId, abi: this.#cfg.abi, cpus: this.#cfg.boot.cpus ?? 1, memoryBytes: memory.byteLength,
-						savedAt: Date.now(), disks: s.disks, host: { ...host, input: b64(input) }, page: page?.(),
+						savedAt: Date.now(), disks: s.disks, hooks: await this.onParked?.(), host: { ...host, input: b64(input) }, page: page?.(),
 					};
 					const stop = signal ? AbortSignal.any([given, signal]) : given;
 					const saved = await this.#snap.save(memory, freeMap, meta, { signal: stop, quick });
@@ -431,9 +432,7 @@ export class Vm {
 	thaw(): void {
 		if (!this.frozen) throw new CodedError("state", "the machine is not frozen");
 		this.frozen = false;
-		this.#quietSince = null;
-		this.#jobs = undefined;
-		this.#jobsAt = 0;
+		this.#quietSince = null; this.#jobs = undefined; this.#jobsAt = 0;
 		const still = performance.now() - this.#heldAt > STILL;
 		this.#hold!(still ? "continue-still" : "continue");
 		this.#hold = null;
@@ -447,9 +446,12 @@ export class Vm {
 	/** The wall clock of the guest is behind by the time that it stood still. */
 	async #setClock(): Promise<void> {
 		const late = new Promise<false>((r) => setTimeout(r, 1000, false));
-		if (await Promise.race([this.#agent?.clock(Date.now()).catch(() => false), late])) return;
+		if (await Promise.race([this.agent?.clock(Date.now()).catch(() => false), late])) return;
 		await this.kernel.exec("/bin/date", ["-u", "-s", `@${(Date.now() / 1000).toFixed(3)}`], { user: "root", timeout: 5000 });
 	}
+
+	/** Whether the save that this guest came from is good, also after a power cut. */
+	readonly fromGood = (): Promise<boolean> => this.#snap.prove(this.#from).then(() => true, () => false);
 
 	/** Check the copy that will remain after the worker ends. */
 	async prove(): Promise<void> {
@@ -490,9 +492,7 @@ export class Vm {
 	close(): void {
 		clearInterval(this.#tick);
 		this.#background.abort();
-		this.#link?.close();
-		this.image?.close();
-		this.#snap.close();
+		this.#link?.close(); this.image?.close(); this.#snap.close();
 		// A stopped kernel's SDK instance does not close disks that it did not open.
 		this.#data?.close?.();
 		for (const d of this.#more) d.close?.();

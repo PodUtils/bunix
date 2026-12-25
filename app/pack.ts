@@ -99,6 +99,17 @@ function bootBytes(path: string): number {
 	return b.toString("latin1", 0, 8) === "KWDISTRO" ? Number(b.readBigUInt64LE(24)) : 0;
 }
 
+/** Where the bytes of a part were made: the lock file says it for the inputs, and this build says it for its own (scripts/origin.mjs). */
+function origins(): void {
+	const files = Object.values((JSON.parse(readFileSync(join(import.meta.dirname, "../inputs.lock.json"), "utf8")) as { release: { files: Record<string, { sha256: string; origin?: { repo: string; run: number } }> } }).release.files);
+	const { GITHUB_REPOSITORY: repo, GITHUB_RUN_ID: run, OWN_BUILD: own } = process.env;
+	for (const [d, p] of Object.entries(parts)) {
+		const from = files.find((f) => f.sha256 === d)?.origin;
+		if (from) p.origin = `${from.repo} run ${from.run}`;
+		else if ((repo && run || own) && (p.role === "golden" || p.role === "runtime")) p.origin = own ?? `${repo} run ${run}`;
+	}
+}
+
 // --- the release -----------------------------------------------------------------
 
 const RUNTIME = ["vm-worker.js", "cpu-worker.js", "codec.wasm"];
@@ -173,6 +184,7 @@ for (const p of all) {
 	};
 }
 const release: Release = { format: 1, title: all.map((p) => p.root.id).join(", "), system: all[0]!.id, systems, parts };
+origins();
 const text = JSON.stringify(release), name = sha256(text);
 parseRelease(text);
 put(name, "release.json", Buffer.from(text));
@@ -195,7 +207,7 @@ for (const f of pictures) cpSync(f.path, join(out, base, f.name));
 writeFileSync(join(out, "index.html"), page.replaceAll("%BASE%", base));
 for (const f of statics) copyFileSync(place(f), join(out, f));
 // The login from another PC (net/README.md). The page itself does not use them.
-const share = ["share/ssh.sh", "share/ssh.ps1", "guest/bunix-share"];
+const share = ["share/ssh.sh", "share/ssh.ps1", "share/copy.py", "guest/bunix-share"];
 for (const f of share) copyFileSync(join(here, "../net", f), join(out, basename(f)));
 const shell = ["./", "site.json", "config.json", "releases.json", ...statics, ...scripts.map((f) => base + f), contentPath(name, "release.json")];
 const site: Site = { format: 1, build, shell, release: name };
@@ -205,10 +217,14 @@ const published: Published = { format: 1, releases: [name], builds: [build], ima
 writeFileSync(join(out, "releases.json"), `${JSON.stringify(published)}\n`);
 if (!existsSync(join(out, "config.json"))) writeFileSync(join(out, "config.json"), `${process.env.CONFIG ?? "{}"}\n`);
 const { buildSync } = createRequire(import.meta.url)(join(env("NODE_PATH_DIR"), "esbuild")) as { buildSync(o: object): void };
-const hashes = Object.fromEntries(scripts.map((f) => [base + f, sha256(readFileSync(join(work, "page", f)))]));
+// Read the final bytes. The host can change the settings and the release list: the service worker keeps them too, but without a hash.
+const hashes = Object.fromEntries(shell.map((path) => {
+	const mutable = path === "config.json" || path === "releases.json";
+	return [path, mutable ? null : sha256(readFileSync(join(out, path === "./" ? "index.html" : path)))];
+}));
 buildSync({
 	stdin: { contents: 'import "./src/sw.ts"; import "../design/src/offline.ts";', resolveDir: here }, bundle: true, format: "iife", minify: true, target: "chrome137", logLevel: "warning",
-	define: { SCENE_HASHES: JSON.stringify(sceneHashes), SHELL: JSON.stringify(shell), BUILD: JSON.stringify(build), HASHES: JSON.stringify(hashes) }, outfile: join(out, "sw.js"),
+	define: { SCENE_HASHES: JSON.stringify(sceneHashes), SHELL: JSON.stringify(hashes), BUILD: JSON.stringify(build) }, outfile: join(out, "sw.js"),
 });
 
 // Hosts that read this file (Cloudflare Pages, Netlify) send these headers. For the others, the service worker adds them.

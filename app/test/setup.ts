@@ -34,22 +34,8 @@ import { main, type Bench } from "./case.ts";
 import { NEW_LOGIN } from "../src/setup/work.ts";
 import { file, fileRace } from "./setup-files.ts";
 import { LINE, rest } from "./setup-rest.ts";
-import { choose, CUTS, leave, loaded, open, page, press, reach, ready, step, text, until, works } from "./setup-steps.ts";
+import { choose, CUTS, leave, loaded, open, page, picture, press, reach, ready, step, text, until, works } from "./setup-steps.ts";
 import { sleep, type Tab } from "./site.ts";
-/** A picture of the page as it is, light and dark, for a laptop and for a phone, when PICTURES names a directory. */
-async function picture(t: Tab, name: string): Promise<void> {
-	const dir = process.env.PICTURES, p = t.p as typeof t.p & { emulateMedia(o: object): Promise<void> };
-	if (!dir) return;
-	mkdirSync(dir, { recursive: true });
-	for (const [size, width, height] of [["wide", 1366, 768], ["small", 390, 844]] as const) for (const colorScheme of ["light", "dark"]) {
-		await p.setViewportSize({ width, height });
-		await p.emulateMedia({ colorScheme });
-		await sleep(400);
-		await p.screenshot({ path: join(dir, `${name}-${size}-${colorScheme}.png`), fullPage: size === "small" });
-	}
-	await p.setViewportSize({ width: 1366, height: 768 });
-	await p.emulateMedia({ colorScheme: "light" });
-}
 
 /** Each system that the wizard offers, one after the other in one browser, so that the later ones stand beside the earlier. */
 async function systems(x: Bench): Promise<void> {

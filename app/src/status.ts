@@ -22,7 +22,8 @@ export class Status {
 
 	machine(x: MachineStats, back: number, offline: OfflineState): void {
 		if (x.guest) el("s-mem").textContent = memoryText(x.peakUsed + x.hostCacheBytes, back);
-		el("s-disk").textContent = `Drive: ${size(x.dataBytes + (x.image?.storeBytes ?? 0))}`;
+		// A machine has the program of its own release until its next restart, and an older one does not know this number.
+		el("s-disk").textContent = x.driveBytes >= 0 ? `Drive: ${size(x.driveBytes)}` : "";
 		document.body.dataset.offline = offline.ready ? "ready" : "not-yet";
 		const rest = offline.missing ? words.rest(size(offline.have), size(offline.all), offline.waits, offline.noRoom) : "";
 		el("s-rest").hidden = !rest;

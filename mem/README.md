@@ -194,6 +194,9 @@ before the worker reports running, in the next 200 ms, and after that
 until the first seal. It gives the offsets and sizes of the first 24.
 A held request may complete much later. The resume flag shows time
 overlap with the guest command. It cannot identify the issuing process.
+The trace counts resume and checkpoint commands. It splits completed
+flushes at the first VM freeze call and the first kernel snapshot request.
+The last group includes retries.
 
 For the set5 guest with an ext4 data disk, use
 `PAIR_EXT4=1 node mem/test/return-close.ts kill pending 2`.

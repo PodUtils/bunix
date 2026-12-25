@@ -8,6 +8,8 @@ export function traceReturnWrites() {
 	const device = SegDevice.prototype;
 	const counts = { beforeRunning: 0, first200ms: 0, later: 0 };
 	const flushes = { submitted: 0, completed: 0, submittedDuringResume: 0, completedDuringResume: 0 };
+	const calls = { resume: 0, checkpoint: 0, freeze: 0, snapshot: 0 };
+	const completed = { beforeFreeze: 0, preparing: 0, afterSnapshotRequest: 0 };
 	const rows: { at: number; op: string; off: number; bytes: number; held: boolean; resumeHook: boolean; doneAt?: number }[] = [];
 	let runningAt: number | undefined, duringResume = 0;
 	const record = (d: SegDevice, op: string, off: number, bytes: number, submit: () => void | Promise<void>) => {
@@ -30,6 +32,9 @@ export function traceReturnWrites() {
 			row.doneAt = performance.now();
 			if (flush) {
 				flushes.completed++;
+				if (calls.snapshot) completed.afterSnapshotRequest++;
+				else if (calls.freeze) completed.preparing++;
+				else completed.beforeFreeze++;
 				if (duringResume) flushes.completedDuringResume++;
 			}
 		};
@@ -54,9 +59,24 @@ export function traceReturnWrites() {
 	Vm.start = async (...args) => {
 		const vm = await start.apply(Vm, args);
 		runningAt = performance.now();
+		vm.freeze = new Proxy(vm.freeze, {
+			apply(fn, self, args) {
+				calls.freeze++;
+				return Reflect.apply(fn, self, args);
+			},
+		});
+		vm.kernel.snapshot = new Proxy(vm.kernel.snapshot, {
+			apply(fn, self, args) {
+				calls.snapshot++;
+				return Reflect.apply(fn, self, args);
+			},
+		});
 		vm.kernel.exec = new Proxy(vm.kernel.exec, {
 			apply(fn, self, params) {
-				if (params[1]?.at(-1) !== "resume") return Reflect.apply(fn, self, params);
+				const op = params[1]?.at(-1);
+				if (op === "checkpoint") calls.checkpoint++;
+				if (op !== "resume") return Reflect.apply(fn, self, params);
+				calls.resume++;
 				duringResume++;
 				try {
 					return Promise.resolve(Reflect.apply(fn, self, params)).finally(() => duringResume--);
@@ -70,7 +90,7 @@ export function traceReturnWrites() {
 	};
 	return () => ({
 		windowMs: runningAt === undefined ? null : Math.round(performance.now() - runningAt),
-		counts, flushes, firstRequests: rows.map(({ at, doneAt, ...r }) => ({
+		counts, calls, flushes, completed, firstRequests: rows.map(({ at, doneAt, ...r }) => ({
 			msFromRunning: runningAt === undefined ? null : Math.round(at - runningAt),
 			completedAfterMs: doneAt === undefined ? null : Math.round(doneAt - at), ...r,
 		})),

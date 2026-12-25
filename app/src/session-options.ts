@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: 0BSD
 // What a session (session.ts) gets from the page, and what it says about itself.
 
+import type { StorageOrder } from "./storage.ts";
 import type { Machine, MachineOptions } from "../../mem/src/machine.ts";
 import type { SaveTimes } from "../../mem/src/plan.ts";
 import type { Content } from "./content.ts";
@@ -30,6 +31,8 @@ export interface SessionOptions {
 	base: string;
 	relay: string[];
 	open: (o: MachineOptions) => Promise<Machine>;
+	/** What the user chose for the storage (storage-page.ts), asked at each start. */
+	storage?: (r: MachineRecord, release: Release) => Promise<StorageOrder>;
 	/** The text on the terminal, for each save. */
 	pageState?: () => string;
 	times?: Partial<SaveTimes>;

@@ -2,6 +2,7 @@
 // Program changes continue when the user switches back to Linux.
 
 import type { App } from "../main.ts";
+import { roomOf } from "../room.ts";
 import type { Session } from "../session.ts";
 import { size } from "../words.ts";
 import { scene } from "../scene.ts";
@@ -57,10 +58,11 @@ export class Programs {
 
 	/** After the start of Linux: go on with a change that was cut, and put a record of release three right. */
 	async start(session: Session): Promise<void> {
+		roomOf(session);
 		const { change, features = [] } = session.record, { features: all = {}, layered = [] } = session.system;
 		// Linux is in order again before the user does anything, also when they never go on with the change.
 		if (change && session.machine) await heal(session.machine).catch((e: Error) => this.app.note(`programs: ${e.message}`));
-		if (change) return notice("programs", text.programs.cut, [{ text: text.programs.goOn, run: () => void this.run(change) }]);
+		if (change) return notice("programs", change.moved ? text.programs.moved : text.programs.cut, [{ text: text.programs.goOn, run: () => void this.run(change) }]);
 		if (!this.can) return;
 		const desktop = features.includes("desktop") || layered.includes("desktop");
 		if (!desktop && !features.some((id) => all[id] && !changes(all[id]) && !all[id].onBase && !layered.includes(id))) return;
@@ -164,7 +166,9 @@ export class Programs {
 		try {
 			const { all, packageRelease, desktop: pack } = await this.#look(session);
 			stop.signal.throwIfAborted();
-			const { left, failed, kept } = await runChange({
+			// Only what the disk says from now on explains a fault of this change.
+			roomOf(session).take();
+			const { left, failed, kept, stayed } = await runChange({
 				system: { ...session.system, features: { ...session.system.features, ...all } }, record: () => session.record, machine: () => session.machine, set: (x) => session.set(x), stop: stop.signal, pause,
 				desktop: pack?.feature,
 				file: (d) => packageFile(app.content, packageRelease?.parts[d] ? packageRelease : session.release, d),
@@ -173,7 +177,7 @@ export class Programs {
 						trouble.show(x);
 						if (x?.buttons?.length) waiting();
 						else dropNotice("programs-wait");
-					}, (l) => says.line(l), stop.signal),
+					}, (l) => says.line(l), stop.signal, () => roomOf(session)),
 					log: (l) => app.note(l), line: (l) => says.line(l), part: (p) => (bar.value = Math.round(p * 1000)),
 					step: (id, what, n, of) => (now.textContent = t.step[what](featureWords(id).title, n, of)),
 				},
@@ -185,6 +189,7 @@ export class Programs {
 			const names = (ids: string[]) => list(ids.map((id) => featureWords(id).title));
 			const notes = [
 				...(kept?.length ? [`Still installed: ${names(kept)}.`] : []),
+				...(stayed?.includes("?") ? [t.noRecord] : stayed?.length ? [t.stayed(list(stayed))] : []),
 				...(change.update && left.includes("desktop") ? [t.notUpdated] : left.length ? [text.ready.missing(names(left))] : []),
 				...(failed.length ? [text.ready.untested(names(failed))] : []),
 			];
@@ -220,8 +225,11 @@ export class Programs {
 		this.app.screen?.focus();
 	}
 
-	end(): void {
+	/** `moving`: this Linux goes to another tab, which tells why a change is not finished. */
+	async end(moving = false): Promise<void> {
+		const session = this.app.session, change = this.#stop && moving ? session?.record.change : undefined;
 		this.#stop?.abort(new Error("the machine is not in this tab any more"));
+		if (change) await session!.set({ change: { ...change, moved: true } }).catch((e: Error) => this.app.note(`programs: ${e.message}`));
 		dropNotice("programs-wait");
 	}
 }

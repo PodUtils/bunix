@@ -3,6 +3,7 @@
 // recipe, runs the installation, goes on with one that was cut, and hands
 // the finished machine to the page.
 
+import { roomOf } from "../room.ts";
 import { isDark } from "../../../design/src/theme.ts";
 import { newId } from "../../../disk/src/machine.ts";
 import { persistDisks } from "../../../disk/src/place.ts";
@@ -311,7 +312,7 @@ export class Setup {
 		return {
 			state: (s) => page.state(s), bytes: (done, all, rate) => (this.onBytes(done), page.bytes(done, all, rate)),
 			feature: (id, n, all) => page.feature(id, n, all), item: (state, value, n, all) => page.item(state, value, n, all),
-			total: (p, left) => page.total(p, left), log: (l) => this.app.note(l), ...asking((x) => page.trouble(x), (l) => page.line(l), stop),
+			total: (p, left) => page.total(p, left), log: (l) => this.app.note(l), ...asking((x) => page.trouble(x), (l) => page.line(l), stop, () => this.#work?.session ? roomOf(this.#work.session) : undefined),
 		};
 	}
 

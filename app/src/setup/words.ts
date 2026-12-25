@@ -214,6 +214,8 @@ const EN = {
 		full: "This browser couldn't save any more Linux files. Free up space on the drive, then choose \"Try again\". Setup will pick up where it left off.",
 		update: "Setup couldn't finish updating the desktop.",
 		leave: "Leave it for now",
+		noRoomHere: "This browser can't give this site any more room, so Linux couldn't save. Free up space on the drive of this PC, or delete a copy of Linux on this site that you don't need, then choose \"Try again\".",
+		atLimit: "Linux reached the drive space limit that you set for it. Raise the limit, or delete files in Linux, then choose \"Try again\".",
 		guestFull: "Linux ran out of space. Free up space inside Linux, then choose \"Try again\".",
 		feature: (what: string) => `Setup couldn't install "${what}". Your Linux works without it.`,
 		skip: (what: string) => `Continue without "${what}"`,
@@ -263,6 +265,9 @@ const EN = {
 		notUpdated: "The desktop isn't updated yet. You can try again in \"Add or remove programs\".",
 		later: "Later",
 		cut: "Setup was still changing your programs when this page closed.",
+		moved: "Setup was still changing your programs when your Linux moved to another tab.",
+		stayed: (what: string) => `Still in Linux, because you installed them yourself: ${what}.`,
+		noRecord: "The programs that came with the desktop are still in Linux, because it has no record of which ones they were.",
 		goOn: "Continue",
 	},
 

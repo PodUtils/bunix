@@ -19,6 +19,10 @@ export interface Change {
 	left?: string[];
 	failed?: string[];
 	kept?: string[];
+	/** What came with a removed desktop and stays in Linux (SetupAnswer). */
+	stayed?: string[];
+	/** The work was cut because this Linux moved to another tab. */
+	moved?: boolean;
 }
 
 export function planChange(all: Record<string, Feature>, has: string[], wants: string[]): Change {
@@ -56,7 +60,7 @@ export interface ChangeOptions {
 
 export const canChange = (p: System): boolean => ["install", "remove"].every((op) => Object.hasOwn(p.agent.limits, op)) && Object.keys(p.features ?? {}).length > 0;
 
-export async function runChange(o: ChangeOptions, change: Change): Promise<{ left: string[]; failed: string[]; kept?: string[] }> {
+export async function runChange(o: ChangeOptions, change: Change): Promise<{ left: string[]; failed: string[]; kept?: string[]; stayed?: string[] }> {
 	const { system, view, stop, pause } = o, all = system.features ?? {};
 	const machine = () => {
 		const m = o.machine();
@@ -66,10 +70,11 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<{ lef
 	const agent = new SetupOps(system.agent, machine);
 	agent.onLine = view.line;
 	const ops = o.ops ?? agent, has = () => o.record().features ?? [];
-	const left = [...change.left ?? []], failed = [...change.failed ?? []], kept = [...change.kept ?? []];
+	const left = [...change.left ?? []], failed = [...change.failed ?? []], kept = [...change.kept ?? []], stayed = [...change.stayed ?? []];
 	const patient = <T>(what: string, fn: () => Promise<T>, id: string | null, tested = false) => patiently({ view, stop, pause, what, tested }, fn, id);
 	const keep = (x: Partial<MachineRecord>) => patient("save program choices", () => o.set(x), null);
-	let pending = { ...change };
+	const { moved: _, ...plan } = change;
+	let pending: Change = plan;
 	await keep({ change: pending });
 	const of = change.add.length + change.remove.length + (change.update ? 1 : 0);
 	let n = 0;
@@ -99,7 +104,7 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<{ lef
 		let went = true;
 		return (!names.length || await changeGuest("remove", id, async () => {
 			const before = await ops.present(names);
-			await ops.run("remove", names, part);
+			stayed.push(...(await ops.run("remove", names, part))?.stayed ?? []);
 			went = !before.length || (await ops.present(names)).length < before.length;
 		})) && went;
 	};
@@ -126,7 +131,7 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<{ lef
 			if (await off(id)) features = installed.filter((x) => x !== id);
 		}
 		if (features.includes(id)) kept.push(id);
-		pending = { ...pending, remove: pending.remove.slice(1), kept: [...kept] };
+		pending = { ...pending, remove: pending.remove.slice(1), kept: [...kept], ...(stayed.length ? { stayed: [...stayed] } : {}) };
 		await keep({ features, change: pending });
 	}
 	if (change.update) {
@@ -161,5 +166,5 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<{ lef
 	}
 	await keep({ change: undefined });
 	view.part(1);
-	return { left, failed, ...(kept.length ? { kept } : {}) };
+	return { left, failed, ...(kept.length ? { kept } : {}), ...(stayed.length ? { stayed } : {}) };
 }

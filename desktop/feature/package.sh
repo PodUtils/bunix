@@ -39,20 +39,40 @@ C
 # ours goes. A new one shows itself: the installation fails in its trial.
 aside='/etc/xdg/pcmanfm/default/pcmanfm.conf'
 for f in $aside; do [ -f "$tree$f" ] || { echo "package: $f is not ours any more" >&2; exit 1; }; done
-# Not those that go aside: those are kept in that way.
-etc=$(cd "$tree" && find etc -type f | LC_ALL=C sort | sed 's,^,/,' | grep -vxF "$(printf '%s\n' $aside)" | paste -sd' ' -)
-# Without a list of conffiles: what is ours goes with the package.
-cat >"$tree/DEBIAN/preinst" <<C
-#!/bin/sh
-set -e
-# A file in /etc that is there already, from a layer or from an older package,
-# can have a change of the user: it is kept when ours is another one.
+# The files in /etc as they are shipped, with their sums. The next version and
+# the removal see by them what the user has changed.
+mkdir -p "$tree/usr/share/bunix"
+(cd "$tree" && find etc -type f | LC_ALL=C sort | while IFS= read -r f; do echo "$(sha256sum <"$f" | cut -c1-64)  /$f"; done) >"$tree/usr/share/bunix/desktop-etc.sums"
+# keep_changed: a file of the desktop in /etc that the user can have changed is
+# copied to $kept, at every version, and no earlier copy is written over. Unchanged
+# is: as the version that is there shipped it, as the new one has it, or as
+# another package of Debian shipped it. A layer from before has no sums: then
+# each file that differs is copied.
+keep_changed() {
+	cat <<'K'
 kept=/var/lib/bunix/replaced
-for f in $etc; do
-	[ ! -f "\$f" ] || [ -e "\$kept\$f" ] || { mkdir -p "\$kept\${f%/*}" && cp -p "\$f" "\$kept\$f"; }
+old=/usr/share/bunix/desktop-etc.sums
+{ printf '%s\n' "$new"; cat "$old" 2>/dev/null || :; } | awk 'NF == 2 { print $2 }' | LC_ALL=C sort -u | while IFS= read -r f; do
+	[ -f "$f" ] || continue
+	s="$(sha256sum <"$f" | cut -c1-64)  $f"
+	! printf '%s\n' "$new" | grep -qxF "$s" || continue
+	! grep -qsxF "$s" "$old" || continue
+	! dpkg-query -W -f '${Conffiles}\n' 2>/dev/null | grep -qF " $f $(md5sum <"$f" | cut -c1-32)" || continue
+	d=$kept$f n=1
+	while [ -e "$d" ] && ! cmp -s "$f" "$d"; do n=$((n + 1)) d=$kept$f.$n; done
+	# On the disk before dpkg takes the file away, or a cut can leave an empty copy.
+	[ -e "$d" ] || { mkdir -p "${d%/*}" && cp -p "$f" "$d.new" && sync "$d.new" && mv "$d.new" "$d" && sync -f "$d"; }
 done
+K
+}
+# Without a list of conffiles: what is ours goes with the package.
+{
+	printf '#!/bin/sh\nset -e\nnew=%s\n' "'$(cat "$tree/usr/share/bunix/desktop-etc.sums")'"
+	keep_changed
+	cat <<C
 for f in $aside; do dpkg-divert --package bunix-desktop --divert "\$f.debian" --rename --add "\$f" >/dev/null; done
 C
+} >"$tree/DEBIAN/preinst"
 cat >"$tree/DEBIAN/postrm" <<C
 #!/bin/sh
 set -e
@@ -65,12 +85,6 @@ cat >"$tree/DEBIAN/postinst" <<'C'
 #!/bin/sh
 set -e
 [ "$1" = configure ] || exit 0
-# What preinst has kept and ours did not change.
-kept=/var/lib/bunix/replaced
-if [ -d $kept ]; then
-	find $kept -type f | while IFS= read -r f; do if cmp -s "$f" "${f#"$kept"}"; then rm "$f"; fi; done
-	find $kept -depth -type d -empty -delete
-fi
 # At once: what is installed after it must come into the menu and the dock.
 systemctl enable --now web-desktop-menu.path >/dev/null 2>&1
 fc-cache -s
@@ -79,16 +93,17 @@ dpkg-query -L bunix-desktop | while IFS= read -r f; do
 done
 /usr/lib/podos/web-desktop menu
 C
-cat >"$tree/DEBIAN/prerm" <<'C'
-#!/bin/sh
-set -e
-[ "$1" = remove ] || exit 0
+{
+	printf '#!/bin/sh\nset -e\n[ "$1" = remove ] || exit 0\nnew=\n'
+	keep_changed
+	cat <<'C'
 systemctl disable --now web-desktop-menu.path >/dev/null 2>&1 || :
 rm -f /var/lib/podos/web-menu /var/lib/podos/web-programs
 dpkg-query -L bunix-desktop | while IFS= read -r f; do
 	case "$f" in /usr/share/icons/bunix-*/index.theme) rm -f "${f%/*}/icon-theme.cache" ;; esac
 done
 C
+} >"$tree/DEBIAN/prerm"
 chmod 755 "$tree/DEBIAN/preinst" "$tree/DEBIAN/postinst" "$tree/DEBIAN/prerm" "$tree/DEBIAN/postrm"
 export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-0}"
 find "$tree" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +

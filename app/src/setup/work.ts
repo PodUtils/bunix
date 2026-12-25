@@ -9,6 +9,7 @@ import type { Content } from "../content.ts";
 import { setupEnd, type MachineRecord, type Machines } from "../machines.ts";
 import { NEW_LOGIN } from "../new-login.ts";
 import { part, type Digest, type Release, type System } from "../release.ts";
+import { roomOf } from "../room.ts";
 import type { Session, SessionOptions } from "../session.ts";
 import { goneWith } from "../without.ts";
 import { partsFor } from "./catalog.ts";
@@ -140,6 +141,7 @@ export class SetupWork implements Work {
 		await this.end();
 		stop?.throwIfAborted();
 		const s = this.session = this.o.begin(this.record, this.o.release, fresh, { newest: null, cold: true, auto: false, background: this.#idle, ...o });
+		roomOf(s);
 		s.addEventListener("stats", (e) => { if (this.session === s) this.#stats((e as CustomEvent<MachineStats>).detail); });
 		this.#answered = new Promise<void>((resolve, reject) => {
 			let late: ReturnType<typeof setTimeout> | undefined, over = false;

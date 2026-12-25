@@ -21,8 +21,9 @@ export class LinuxSpaceError extends CodedError {
 	}
 }
 
-/** The names of `brings` that the user has chosen already: they stay when ours goes. Written once, before the first of them comes. */
-const BEFORE = `mkdir -p ${DIR} && [ -e ${DIR}/chosen ] || { apt-mark showmanual "$@" >${DIR}/chosen.new && mv ${DIR}/chosen.new ${DIR}/chosen; }`;
+const HAD = "dpkg-query -W -f '${db:Status-Abbrev} ${Package}\\n' | awk '$1 ~ /^.i/ { print $2 }' | LC_ALL=C sort -u";
+/** What was there before our package and what it needs came. Written once, before the first of them. */
+const BEFORE = `mkdir -p ${DIR} && [ -e ${DIR}/had ] || { ${HAD} >${DIR}/had.new && mv ${DIR}/had.new ${DIR}/had; }`;
 const PUT = `[ "$2" != 0 ] || : >${DIR}/package.new
 printf %s "$1" | base64 -d >>${DIR}/package.new`;
 /** dpkg stops in the middle on a full disk, so there is a look at the room first. */
@@ -44,18 +45,75 @@ if [ -s ${DIR}/package.deb ]; then
 	esac
 fi
 [ -z "$(ls /var/lib/dpkg/updates)$(dpkg --audit)" ] || dpkg --force-confold --force-confdef --configure -a`;
-/** What came only for our package is not a choice of the user, so it goes with it. */
+/**
+ * apt installs our file and what it needs in one step, so that only our
+ * package is a choice of the user in apt, and what comes for it is not. What
+ * the user asks apt for stays theirs, also after a cut. What our package needs
+ * and was not there before is written down: only that goes with it again.
+ */
 export const INSTALL = `set -e
-export LC_ALL=C
+export LC_ALL=C DEBIAN_FRONTEND=noninteractive APT_LISTCHANGES_FRONTEND=none
 cd ${DIR}
-dpkg --force-confold --force-confdef -i package.deb
-for p; do grep -qxF "$p" chosen || echo "$p"; done | xargs -r apt-mark auto
-rm -f package.deb chosen
-rmdir --ignore-fail-on-non-empty ${DIR}`;
+# The progress has a number of its own: with 1, apt does not show what dpkg says.
+# dpkg stops in the middle on a full disk, so there is a look at the room before it starts. Images differ in theirs.
+cat >room <<'R'
+need=0
+while read -r f; do [ ! -f "$f" ] || need=$((need + $(dpkg-deb -f "$f" Installed-Size || echo 0))); done
+n=$(stat -f -c '%a %S' /)
+free=$((\${n% *} * (\${n#* } / 1024)))
+[ $((need + need / 20 + 1024)) -le "$free" ] || { echo "No space left: the packages need $need KiB on the disk, and $free KiB are free." >&2; exit 1; }
+R
+a() { apt-get -y -q --no-install-recommends -o APT::Status-Fd=3 -o Dpkg::Progress-Fancy=0 -o Dpkg::Use-Pty=0 -o DPkg::Lock::Timeout=300 \\
+	-o Dpkg::Options::=--force-confold -o Dpkg::Options::=--force-confdef \\
+	-o DPkg::Pre-Install-Pkgs::="sh ${DIR}/room" install ./package.deb 3>&1; }
+# The lists of the image can be older than the archive. What apt says is kept in memory: the disk can be full.
+said=/run/bunix-apt-said
+if a 2>$said; then cat $said >&2
+else cat $said >&2; ! grep -qi 'no space left\\|enough free space' $said && apt-get -q update && a || exit 100
+fi
+apt-cache depends --recurse --installed --no-recommends --no-suggests --no-conflicts --no-breaks --no-replaces --no-enhances bunix-desktop | grep '^[a-z0-9]' | sed 's/:.*//' | sort -u >needs
+${HAD} >now
+comm -23 now had | comm -12 - needs | sort -u - /dev/null >new
+touch ../desktop-brought
+sort -u new ../desktop-brought >brought && mv brought ../desktop-brought
+# Not apt-get clean: the parsed lists stay.
+find /var/cache/apt/archives -type f ! -name lock -delete
+rm -f package.deb had needs now new room $said
+rmdir --ignore-fail-on-non-empty ${DIR}
+sync`;
 
-const sh = async (m: Machine, script: string, args: string[], timeout: number): Promise<void> => {
+/** Before our package goes: apt takes along only what it brought. The rest that would go with it is held, and freed again afterwards. */
+export const KEEP = `set -e
+export LC_ALL=C
+mkdir -p /var/lib/bunix && cd /var/lib/bunix
+# An earlier try.
+[ ! -s desktop-keep ] || xargs apt-mark auto <desktop-keep >/dev/null
+apt-get -s --auto-remove remove bunix-desktop >desktop-plan
+awk '$1 == "Remv" { print $2 }' desktop-plan | sed 's/:.*//' | grep -vx bunix-desktop | sort -u >desktop-plan.names || :
+touch desktop-brought.sorted; [ ! -e desktop-brought ] || sort -u desktop-brought >desktop-brought.sorted
+[ -e desktop-brought ] || : >desktop-brought.sorted
+comm -23 desktop-plan.names desktop-brought.sorted >desktop-keep
+[ ! -s desktop-keep ] || xargs apt-mark manual <desktop-keep >/dev/null
+rm -f desktop-plan desktop-plan.names desktop-brought.sorted`;
+/**
+ * After the removal, also a failed one. What the user asked apt for and the
+ * desktop had brought is named. "?": there is no record of what it brought,
+ * so all of it stayed.
+ */
+export const FREE = `set -e
+export LC_ALL=C
+cd /var/lib/bunix
+[ ! -s desktop-keep ] || xargs apt-mark auto <desktop-keep >/dev/null
+rm -f desktop-keep
+case $(dpkg-query -W -f '\${db:Status-Abbrev}' bunix-desktop 2>/dev/null) in [ih]?*) exit 0 ;; esac
+[ -e desktop-brought ] || { echo "?"; exit 0; }
+apt-mark showmanual | sed 's/:.*//' | sort -u >desktop-manual
+sort -u desktop-brought | comm -12 - desktop-manual
+rm -f desktop-manual desktop-brought`;
+
+const sh = async (m: Machine, script: string, args: string[], timeout: number): Promise<string> => {
 	const r = await m.exec({ file: "/bin/sh", args: ["-c", "export LC_ALL=C\n" + script, "sh", ...args], timeout });
-	if (r.exitCode === 0) return;
+	if (r.exitCode === 0) return r.stdout;
 	const detail = `the package of ours: ${r.exitCode}: ${r.stderr.slice(-300)}`;
 	if (/no space left/i.test(r.stderr)) throw new LinuxSpaceError(detail);
 	throw new CodedError("guest-refused", detail);
@@ -69,12 +127,19 @@ export async function desktopVersion(m: Machine, timeout = 10_000): Promise<stri
 	if (r.exitCode !== 0) throw new CodedError("guest-refused", `the version of the desktop: ${r.exitCode}: ${r.stderr.slice(-300)}`);
 	return r.stdout.trim();
 }
-/** A version is "TIME+HASH" of its source. */
-export const newer = (offered: string, has: string): boolean => !!has && (Number(offered.split("+")[0]) || 0) > (Number(has.split("+")[0]) || 0);
+/** A version is "TIME+SUM": the time of its source, and a sum over its files. */
+export const newer = (offered: string, has: string): boolean => {
+	const [time, sum] = offered.split("+"), [was, old] = has.split("+");
+	// The sum is over the files. The time only says which of two is the later one.
+	return !!has && sum !== old && (Number(time) || 0) > (Number(was) || 0);
+};
 
-export const before = (m: Machine, brings: string[]): Promise<void> => sh(m, BEFORE, brings, 60_000);
+export const before = async (m: Machine): Promise<void> => void await sh(m, BEFORE, [], 60_000);
+/** Around the removal of our package. `free` names what the user had asked for. */
+export const keep = async (m: Machine): Promise<void> => void await sh(m, KEEP, [], 180_000);
+export const free = async (m: Machine): Promise<string[]> => (await sh(m, FREE, [], 180_000)).split("\n").filter(Boolean);
 /** Nothing is torn: nothing happens. */
-export const heal = (m: Machine): Promise<void> => sh(m, HEAL, [], 300_000);
+export const heal = async (m: Machine): Promise<void> => void await sh(m, HEAL, [], 300_000);
 
 /** The file goes to Linux in pieces, and Linux compares its hash. */
 export async function bring(m: Machine, own: NonNullable<Feature["own"]>, bytes: Uint8Array): Promise<void> {

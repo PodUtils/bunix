@@ -192,7 +192,7 @@ export class App {
 	readonly leave = async (lose: boolean) => {
 		dropQuestion();
 		cover(words.saving);
-		this.programs.end();
+		await this.programs.end(true);
 		// What setup has done is on the disk, so its hand-over loses nothing.
 		try {
 			await (this.setup.busy ? this.setup.leave(lose) : this.session?.leave(lose));
@@ -209,7 +209,7 @@ export class App {
 	/** Another tab took the machine, because this one did not answer. */
 	readonly lost = () => {
 		dropQuestion();
-		this.programs.end();
+		void this.programs.end();
 		if (this.setup.busy) this.setup.lost();
 		void this.session?.end();
 		this.#gone();

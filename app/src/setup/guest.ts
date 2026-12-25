@@ -10,7 +10,7 @@ import type { Machine } from "../../../mem/src/machine.ts";
 import type { Note } from "../disks.ts";
 import type { Feature, GuestAgent } from "../release.ts";
 import type { RunEnd, RunOrder } from "../run-lines.ts";
-import { before, bring, desktopVersion, heal, INSTALL, LinuxSpaceError, newer } from "./bring.ts";
+import { before, bring, desktopVersion, free, heal, INSTALL, keep, LinuxSpaceError, newer } from "./bring.ts";
 import { packageName } from "./recipe.ts";
 
 export type SetupOp = "settings" | "install" | "remove" | "check" | "try";
@@ -23,6 +23,8 @@ export interface SetupAnswer {
 	packages?: string[];
 	/** remove: programs that the user installed by hand and that need one of these. Then nothing was removed. */
 	needed?: string[];
+	/** remove, of the desktop: what came with it and stays, because the user asked apt for it. "?": Linux has no record. */
+	stayed?: string[];
 }
 
 /** What a fault of the guest is for the page: "network" passes by itself, "full" needs the user. Any other one is "guest-refused". */
@@ -115,19 +117,36 @@ export class SetupOps {
 		if (!own) return (await this.run("install", f.packages, on)).packages ?? [];
 		const bytes = await file(own.part);
 		await heal(m);
-		await before(m, own.brings);
-		const got = own.brings.length ? (await this.run("install", own.brings, (part) => on(part * 0.95))).packages ?? [] : [];
+		await before(m);
 		await bring(m, own, bytes);
-		await this.order(["/bin/sh", "-c", INSTALL, "sh", ...own.brings]);
+		await this.#apt(on);
 		on(1);
-		return [...got, ...f.packages];
+		const r = await this.#machine().exec({ file: "/usr/bin/dpkg-query", args: ["-W", "-f", "${Package}=${Version}\\n", ...own.brings, ...f.packages], timeout: 60_000 });
+		return r.stdout.split("\n").filter((x) => /^[^=]+=./.test(x));
+	}
+
+	/** Our package with apt, which says how far it is. */
+	async #apt(on: (part: number) => void): Promise<void> {
+		let full = "", line = "";
+		const end = await stream(this.#machine(), { file: "/usr/bin/env", args: ["/bin/sh", "-c", INSTALL], silence: (this.#agent.limits.install ?? 600) * 1000 }, (_, s) => {
+			const at = /^(dlstatus|pmstatus):[^:]*:([\d.]+):/.exec(s);
+			// The download is the first 40 of 100.
+			if (at) return on((at[1] === "dlstatus" ? Number(at[2]) * 0.4 : 40 + Number(at[2]) * 0.6) / 100);
+			if (/no space left|enough free space/i.test(s)) full = s;
+			else if (/^E: |could not resolve|temporary failure|connection (failed|timed out)/i.test(s)) line += s;
+			this.onLine(s);
+		});
+		if (end.code === 0 && !end.silent) return;
+		if (full) throw new LinuxSpaceError(full.slice(-300));
+		const gone = /could not resolve|temporary failure|could not connect|cannot initiate|connection (timed out|failed|reset)|unable to (connect|fetch)|failed to fetch|error reading from server/i.test(line);
+		throw new CodedError(gone ? "content-offline" : "guest-refused", `the package of ours: ${end.code ?? "a signal"}: ${line.slice(-300)}`);
 	}
 
 	/** A newer package of ours over what this Linux has. Only what it needs and does not have comes from the servers. */
 	async update(f: Pick<Feature, "packages" | "own">, file: (part: string) => Promise<Uint8Array>, on: (part: number) => void = () => {}): Promise<void> {
-		const own = f.own!, there = await this.present(own.brings);
+		const own = f.own!;
 		try {
-			await this.install({ packages: f.packages, own: { ...own, brings: own.brings.filter((p) => !there.includes(p)) } }, file, on);
+			await this.install(f, file, on);
 		} catch (e) {
 			// Whatever the user answers, the old desktop or the new one is whole.
 			await heal(this.#machine()).catch(() => {});
@@ -164,13 +183,29 @@ export class SetupOps {
 
 	/** `limit` is the longest silence. A working package manager may take minutes. */
 	async run(op: SetupOp, args: string[], on: (part: number) => void = () => {}): Promise<SetupAnswer> {
+		if (op !== "remove" || !args.includes("bunix-desktop")) return this.#run(op, args, on);
+		await this.#asked(args);
+		await keep(this.#machine());
+		let answer: SetupAnswer, stayed: string[] = [];
+		try {
+			answer = await this.#run(op, args, on);
+		} finally {
+			stayed = await free(this.#machine()).catch(() => []);
+		}
+		return { ...answer, stayed };
+	}
+
+	/** Before a removal: does a program that the user installed by hand need one of these? */
+	async #asked(args: string[]): Promise<void> {
+		const r = await this.#machine().exec({ file: "/bin/sh", args: ["-c", TAKES, "sh", ...args], timeout: 120_000 }), needed = r.stdout.split("\n").filter(Boolean);
+		if (r.exitCode !== 0) throw new CodedError("guest-silent", `the look before the removal ended with ${r.exitCode}: ${r.stderr.slice(-300)}`);
+		if (needed.length) throw new Refusal({ op: "remove", ok: false, ms: 0, faults: [{ step: "remove", code: "needed" }], needed });
+	}
+
+	async #run(op: SetupOp, args: string[], on: (part: number) => void): Promise<SetupAnswer> {
 		const limit = this.#agent.limits[op];
 		if (limit === undefined) throw new CodedError("guest-refused", `the system has no operation ${op}`);
-		if (op === "remove") {
-			const r = await this.#machine().exec({ file: "/bin/sh", args: ["-c", TAKES, "sh", ...args], timeout: 120_000 }), needed = r.stdout.split("\n").filter(Boolean);
-			if (r.exitCode !== 0) throw new CodedError("guest-silent", `the look before the removal ended with ${r.exitCode}: ${r.stderr.slice(-300)}`);
-			if (needed.length) throw new Refusal({ op, ok: false, ms: 0, faults: [{ step: "remove", code: "needed" }], needed });
-		}
+		if (op === "remove" && !args.includes("bunix-desktop")) await this.#asked(args);
 		let answer: SetupAnswer | null = null;
 		const end = await stream(this.#machine(), { file: this.#agent.path, args: ["--limit", String(limit), op, ...args], silence: limit * 1000 }, (fd, line) => {
 			const x = fd === 1 ? json(line) : null;

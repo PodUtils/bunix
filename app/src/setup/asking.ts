@@ -2,6 +2,7 @@
 // What a page says while work waits, and what it asks when the work cannot go
 // on by itself. Setup and "Add or remove programs" both use it.
 
+import type { Room } from "../room.ts";
 import type { Fault } from "../../../mem/src/codes.ts";
 import { h } from "./dom.ts";
 import { PASSES, type Answer, type Asks } from "./patient.ts";
@@ -56,7 +57,7 @@ const say = (f: Fault): string => ({
 } as Partial<Record<Fault["code"], string>>)[f.code] ?? text.trouble.other;
 
 /** The questions of patiently(), on a page. */
-export function asking(show: (x: Trouble | null) => void, line: (s: string) => void, stop: AbortSignal): Pick<Asks, "waits" | "ask"> {
+export function asking(show: (x: Trouble | null) => void, line: (s: string) => void, stop: AbortSignal, room?: () => Room | undefined): Pick<Asks, "waits" | "ask"> {
 	// A question stays until the user answers it, also when the line comes and goes in the meantime.
 	let open = false;
 	return {
@@ -74,7 +75,10 @@ export function asking(show: (x: Trouble | null) => void, line: (s: string) => v
 			const t = text.trouble, full = f.code === "disk-full", title = id ? featureWords(id).title : "";
 			let reason = say(f);
 			if (operation === "command") reason = "The command stopped before setup could mark it as done. It may already have changed files. Try again to run the command again.";
-			else if (full && f.inLinux) reason = t.guestFull;
+			else if (full && f.inLinux) {
+				const short = room?.()?.take();
+				reason = short === "full" ? t.noRoomHere : short === "reached" ? t.atLimit : t.guestFull;
+			}
 			else if (PASSES.includes(f.code)) reason = t.gaveUp;
 			else if (!full && operation === "update the desktop") reason = t.update;
 			else if (!full && id) {

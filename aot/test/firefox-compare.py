@@ -87,7 +87,7 @@ def only(rows, key, value):
     return found[0]
 
 
-def measurements(rows, trial, digest=None, selected=False):
+def measurements(rows, trial, digest=None, selected=False, require_tab_memory=False):
     if any(r.get("trial") != trial or r.get("round", 1) != 1 for r in rows):
         raise ValueError("unexpected trial or round")
     setup = [r for r in rows if "setupMs" in r]
@@ -167,6 +167,21 @@ def measurements(rows, trial, digest=None, selected=False):
         times[phase] = {"page": page, "toolbar": window}
         costs[f"Renderer after {phase} paint (MiB)"] = positive(r, "rendererMiB")
     costs["Return tab to desktop (ms)"] = positive(only(rows, "resume", "return"), "tabToDesktopMs", True)
+    if require_tab_memory or any("browserMiB" in r or "emptyBrowserMiB" in r for r in rows):
+        empty = positive(site, "emptyBrowserMiB")
+        for row in [site, *phases, *(r for r in rows if "resume" in r)]:
+            if positive(row, "emptyBrowserMiB") != empty:
+                raise ValueError("empty browser reference changed during the visit")
+            total = positive(row, "browserMiB")
+            if total < positive(row, "rendererMiB") or total <= empty:
+                raise ValueError("inconsistent browser memory")
+            if "resume" in row:
+                when = f"after {row['resume']} resume"
+            elif "phase" in row:
+                when = f"after {row['phase']} paint"
+            else:
+                when = "before first click"
+            costs[f"Tab {when} (MiB above empty)"] = total - empty
     if digest:
         delivery = only(rows, "pack", digest)
         if delivery["selected"] is not selected:
@@ -181,7 +196,7 @@ def measurements(rows, trial, digest=None, selected=False):
 
 def triplet(site, trial, digest, selected, pair):
     print(f"Pair {pair}, {trial} on {site.name}.", flush=True)
-    env = dict(os.environ, OUT=str(site))
+    env = dict(os.environ, OUT=str(site), FIREFOX_TAB_MEMORY="1")
     env.pop("FIREFOX_COMPARE_PACK", None)
     if digest:
         env["FIREFOX_COMPARE_PACK"] = digest
@@ -194,7 +209,7 @@ def triplet(site, trial, digest, selected, pair):
                 records.append(line)
         if run.wait():
             raise ValueError("Firefox launch series failed")
-    return measurements([json.loads(line) for line in records], trial, digest, selected)
+    return measurements([json.loads(line) for line in records], trial, digest, selected, require_tab_memory=True)
 
 
 def summary(pairs):

@@ -234,7 +234,7 @@ async function showFirefox(x, t, phase, round, {saved, beforeClick, atToolbar} =
   }
   const after = {...await vmStats(t), ...await guestStats(t)};
   assert.match(await t.must('DISPLAY=:0 icesh -f getWindowTitle', 'user'), /Mozilla Firefox/i);
-  const rendererMiB = rendererMemory(x);
+  const memory = memorySample(x);
   const focused = await focusedFirefox(t);
   if (saved) assert.deepEqual(focused, saved, 'the click must show the saved Firefox window');
   if (registered) await checkPreparedProfile(t, focused.pid);
@@ -250,7 +250,7 @@ async function showFirefox(x, t, phase, round, {saved, beforeClick, atToolbar} =
     const retired = packRetirement(trial === 'solo-pack' ? 1 : 0, before, atWindow, after);
     console.log(JSON.stringify({trial, round, packPhase: phase, packDigest: digest, ...retired}));
   }
-  console.log(JSON.stringify({trial, round, phase, ms, windowMs, clickAt: start, before, atWindow, after, rendererMiB}));
+  console.log(JSON.stringify({trial, round, phase, ms, windowMs, clickAt: start, before, atWindow, after, ...memory}));
   return {ms, windowMs};
 }
 
@@ -319,11 +319,23 @@ async function closeFirefox(t) {
   }
 }
 
-function rendererMemory(x) {
-  const values = x.b.processes().filter(p => p.type === 'renderer').map(p => p.own);
-  const mib = Math.max(...values);
-  assert.ok(Number.isFinite(mib) && mib > 0, 'renderer memory unavailable');
-  return mib;
+// Each trial has a fresh browser with one tab. Use its empty page as the reference.
+let emptyBrowserMiB;
+function memorySample(x, empty = false) {
+  const processes = x.b.processes();
+  const rendererMiB = Math.max(...processes.filter(p => p.type === 'renderer').map(p => p.own));
+  assert.ok(Number.isFinite(rendererMiB) && rendererMiB > 0, 'renderer memory unavailable');
+  if (process.env.FIREFOX_TAB_MEMORY !== '1') return {rendererMiB};
+  const pages = x.b.ctx.pages();
+  assert.equal(pages.length, 1, 'measure a browser with one tab');
+  assert.ok(processes.some(p => p.type === ''), 'browser process unavailable');
+  assert.ok(processes.every(p => Number.isFinite(p.own) && p.own > 0), 'incomplete browser memory');
+  const browserMiB = processes.reduce((sum, p) => sum + p.own, 0);
+  if (empty) {
+    assert.equal(pages[0].url(), 'about:blank', 'measure the empty browser before setup');
+    emptyBrowserMiB = browserMiB;
+  }
+  return {rendererMiB, browserMiB, emptyBrowserMiB};
 }
 
 async function resumeDesktop(x, round, reason) {
@@ -336,7 +348,7 @@ async function resumeDesktop(x, round, reason) {
   const desktopMs = await desktop(t);
   const tabToDesktopMs = Math.round(performance.now() - start);
   console.log(JSON.stringify({trial, round, resume: reason, resumeMs, desktopMs, tabToDesktopMs,
-    rendererMiB: rendererMemory(x)}));
+    ...memorySample(x)}));
   return {t, desktopMs};
 }
 
@@ -346,6 +358,10 @@ for (let round = firstRound; round < firstRound + rounds; round++) {
   await x.s.start();
   try {
     await x.browser();
+    if (process.env.FIREFOX_TAB_MEMORY === '1') {
+      await sleep(3000);
+      memorySample(x, true);
+    }
     const setupStart = performance.now();
     let t = await setup(x);
     const setupMs = Math.round(performance.now() - setupStart);
@@ -396,7 +412,7 @@ for (let round = firstRound; round < firstRound + rounds; round++) {
       console.log(JSON.stringify({trial, round, prepareMs, prepareDesktopMs, snapshotBytes: snapshot.size, saved}));
     }
     const readyToClickMs = Math.round(performance.now() - setupStart);
-    console.log(JSON.stringify({trial, round, setupMs, desktopMs, initialDesktopMs, readyToClickMs, siteBytesBeforeClick: x.s.bytes, build: x.s.site.build, release: x.s.site.release, guestMiB: await t.p.evaluate('bunix.session.memoryMiB'), browser: x.b.ctx.browser()?.version(), rendererMiB: rendererMemory(x)}));
+    console.log(JSON.stringify({trial, round, setupMs, desktopMs, initialDesktopMs, readyToClickMs, siteBytesBeforeClick: x.s.bytes, build: x.s.site.build, release: x.s.site.release, guestMiB: await t.p.evaluate('bunix.session.memoryMiB'), browser: x.b.ctx.browser()?.version(), ...memorySample(x)}));
     for (const phase of ['first', 'second']) {
       const result = ['no-network', 'network-control'].includes(trial) && phase === 'first' ? await networkFirst(x, t, round) :
         await showFirefox(x, t, phase, round, {saved: phase === 'first' ? saved : undefined});

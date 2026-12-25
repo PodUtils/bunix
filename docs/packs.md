@@ -511,8 +511,12 @@ its own requests and bytes. A zero-byte control has no percentage change.
 Read the launch medians and paired differences for all three launches. The cost
 table includes setup, the first desktop, memory of the largest renderer, and
 tab open through to the restored taskbar. The setup-to-click readiness clock also
-includes preparation and restore for a saved window. Compare desktop and renderer
-costs against the 10% limit. The table gives the median and maximum percentage change
+includes preparation and restore for a saved window. For the tab memory limit,
+the paired runs sum all processes of the browser with one tab. They subtract
+the same browser's total on its empty page three seconds after launch.
+Each installation supplies its own empty reference for all three launches.
+Compare the desktop time and this memory difference against the 10% limit
+on the same OS. The largest renderer is a separate diagnostic. The table gives the median and maximum percentage change
 across complete pairs. A cost on only one side has no percentage change.
 
 For Windows timing, set `FIREFOX_REQUIRE_EDGE=1`. The test checks Windows and the

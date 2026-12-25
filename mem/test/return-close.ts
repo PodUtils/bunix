@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: 0BSD
-// node mem/test/return-close.ts close|reload|kill PHASE [ROUNDS] [--confirmed-write|--auto-off|--changed-disk|--flushed-byte]
+// node mem/test/return-close.ts close|reload|kill PHASE [ROUNDS] [--confirmed-write|--auto-off|--changed-disk|--flushed-byte|--retained-copy]
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { randomUUID } from "node:crypto";
@@ -7,7 +7,9 @@ import { Chrome, profile, Tab, TestSite } from "../../app/test/site.ts";
 import { workerSite } from "./review/checkpoint-site.ts";
 
 const [way, phase, count = "1"] = process.argv.slice(2), rounds = Number(count);
-const confirmed = process.argv[5] === "--confirmed-write";
+const retainedCopy = process.argv[5] === "--retained-copy";
+if (retainedCopy && (phase !== "sealed" || way !== "reload")) throw new Error("use reload sealed for the retained copy");
+const confirmed = retainedCopy || process.argv[5] === "--confirmed-write";
 const autoOff = phase === "flushed" && process.argv[5] === "--auto-off";
 const atSeal = phase === "sealed" || phase === "published";
 const flushedByte = atSeal && process.argv[5] === "--flushed-byte";
@@ -67,7 +69,8 @@ try {
 	await tab.waitRunning();
 	for (let i = 0; i < rounds; i++) {
 		const tables = process.env.PAIR_EXT4 === "1" ? await inodeTables(tab) : null;
-		let marker = randomUUID();
+		const oldMarker = randomUUID();
+		let marker = oldMarker;
 		await tab.must(`echo ${marker} > /home/user/pair-file && echo ${marker} > /dev/shm/pair-ram && sync`);
 		await tab.p.evaluate("bunix.session.sleep()");
 		await tab.p.close();
@@ -77,7 +80,7 @@ try {
 		if (tables || process.env.PAIR_TRACE === "1") query.set("writes", "");
 		if (changedDisk || process.env.PAIR_BLOCKS === "1") query.set("blocks", "");
 		if (flushedByte) query.set("durable", "");
-		const verify = flushedByte ? `globalThis.bunixTest ??= {}; bunixTest.machine = { ...bunixTest.machine, vmWorker: "${worker}?reopen" };` : "";
+		const verify = retainedCopy ? `globalThis.bunixTest ??= {}; bunixTest.machine = { ...bunixTest.machine, vmWorker: "${worker}?retained-copy" };` : flushedByte ? `globalThis.bunixTest ??= {}; bunixTest.machine = { ...bunixTest.machine, vmWorker: "${worker}?reopen" };` : "";
 		const script = `if (!sessionStorage.pairTried) {
 			sessionStorage.pairTried = "1";
 			globalThis.bunixTest ??= {};
@@ -150,6 +153,15 @@ try {
 			await (await browser.ctx.newPage()).goto("data:text/plain,Test%20in%20progress");
 		}
 		if (way !== "reload") tab = await Tab.open(browser, site, verify);
+		if (retainedCopy) {
+			assert.equal((await tab.waitRunning()).how, "source");
+			assert.equal(await tab.must("cat /home/user/pair-file"), oldMarker);
+			assert.equal(await tab.must("cat /dev/shm/pair-ram"), oldMarker);
+			await tab.must("echo private > /home/user/pair-file && sync");
+			console.log("The separate guest recovered the earlier disk and tmpfs.");
+			await tab.p.close();
+			tab = await Tab.open(browser, site);
+		}
 		const result = await tab.waitRunning();
 		const readMarker = async (path: string) => {
 			const r = await tab.sh(`cat ${path}`);

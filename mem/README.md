@@ -203,6 +203,15 @@ Run each release check on the built site with a fresh browser profile.
 | `node mem/test/return-close.ts reload published` | Reload after RAM publication. Both markers must return with zero dialogs. |
 | `node mem/test/return-close.ts reload sealed 1 --confirmed-write` | Keep the newer synced file. If the guest resumes, its tmpfs marker must have the newer value too. |
 
+An untouched return can have a disk request that Linux still waits for.
+On page close, keep that request held while the worker tries to save.
+If it cannot freeze, verify the previous pair and report the older save.
+The new programs or changes in RAM are outside that save. If the user
+stays, release the request. A fast startup gives no guarantee that the
+next RAM save will finish. A write already acknowledged to Linux still
+requires the live disk. Check the held request in a real browser with
+`node mem/test/return-close.ts kill pending 1 --activated-close`.
+
 For the changed-disk release check, run the sealed and published cases
 with `1 --changed-disk`. Each case reads the retained and live blocks
 while the guest stands still. It requires a different byte on a writable

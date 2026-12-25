@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: 0BSD
-// node mem/test/return-close.ts close|reload|kill PHASE [ROUNDS] [--confirmed-write|--auto-off|--changed-disk|--flushed-byte|--retained-copy]
+// node mem/test/return-close.ts close|reload|kill PHASE [ROUNDS] [--confirmed-write|--auto-off|--changed-disk|--flushed-byte|--retained-copy|--activated-close]
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { Chrome, profile, Tab, TestSite } from "../../app/test/site.ts";
+import { OLDER } from "../src/protocol.ts";
 import { workerSite } from "./review/checkpoint-site.ts";
 
 const [way, phase, count = "1"] = process.argv.slice(2), rounds = Number(count);
+const activatedClose = process.argv[5] === "--activated-close";
+if (activatedClose && (phase !== "pending" || way !== "kill")) throw new Error("use kill pending for an activated close");
 const retainedCopy = process.argv[5] === "--retained-copy";
 if (retainedCopy && (phase !== "sealed" || way !== "reload")) throw new Error("use reload sealed for the retained copy");
 const confirmed = retainedCopy || process.argv[5] === "--confirmed-write";
@@ -14,7 +17,7 @@ const autoOff = phase === "flushed" && process.argv[5] === "--auto-off";
 const atSeal = phase === "sealed" || phase === "published";
 const flushedByte = atSeal && process.argv[5] === "--flushed-byte";
 const changedDisk = flushedByte || atSeal && process.argv[5] === "--changed-disk";
-if (process.argv.length > (confirmed || autoOff || changedDisk ? 6 : 5)) throw new Error("unknown return-close option");
+if (process.argv.length > (confirmed || autoOff || changedDisk || activatedClose ? 6 : 5)) throw new Error("unknown return-close option");
 if (!["close", "reload", "kill"].includes(way!) ||
 	confirmed && (phase === "pending" || phase === "flushed") ||
 	!["pending", "flushed", "sealed", "body-write", "body-flush", "head-write", "head-flush", "published"].includes(phase!) ||
@@ -79,12 +82,13 @@ try {
 		const query = new URLSearchParams({ phase: phase! });
 		if (tables || process.env.PAIR_TRACE === "1") query.set("writes", "");
 		if (changedDisk || process.env.PAIR_BLOCKS === "1") query.set("blocks", "");
+		if (activatedClose) query.set("activated-close", "");
 		if (flushedByte) query.set("durable", "");
 		const verify = retainedCopy ? `globalThis.bunixTest ??= {}; bunixTest.machine = { ...bunixTest.machine, vmWorker: "${worker}?retained-copy" };` : flushedByte ? `globalThis.bunixTest ??= {}; bunixTest.machine = { ...bunixTest.machine, vmWorker: "${worker}?reopen" };` : "";
 		const script = `if (!sessionStorage.pairTried) {
 			sessionStorage.pairTried = "1";
 			globalThis.bunixTest ??= {};
-			${confirmed || autoOff ? "bunixTest.session = { ...bunixTest.session, auto: false };" : ""}
+			${confirmed || autoOff || activatedClose ? "bunixTest.session = { ...bunixTest.session, auto: false };" : ""}
 			bunixTest.machine = { ...bunixTest.machine, vmWorker: "${worker}?${query}" };
 		} else { ${verify} }`;
 		tab = await Tab.open(browser, site, script);
@@ -133,6 +137,23 @@ try {
 			const { disk, differentByteAt: at, oldGen, newGen } = generations.blocks;
 			check = { disk, at, oldGen, newGen };
 		}
+		let closeWord: number | undefined;
+		if (activatedClose) {
+			// Queue the real page-end request while the worker holds the guest write.
+			await tab.p.evaluate(`(() => {
+				if (!navigator.userActivation.hasBeenActive) throw Error("missing page activation");
+				const send = Worker.prototype.postMessage;
+				Worker.prototype.postMessage = function (msg, ...args) {
+					if (msg.t === "save-now") globalThis.closeWord = msg.done;
+					return send.call(this, msg, ...args);
+				};
+				try { bunix.session.machine.saveNow(0); } finally { Worker.prototype.postMessage = send; }
+			})()`);
+			release?.();
+			release = undefined;
+			await tab.waitFor("globalThis.closeWord && [1, 2, 4].includes(Atomics.load(closeWord, 0))", 4500);
+			closeWord = await tab.p.evaluate<number, void>("Atomics.load(closeWord, 0)");
+		}
 		const asked = browser.asked;
 		if (way === "reload") await tab.p.reload();
 		else if (way === "kill") {
@@ -172,7 +193,8 @@ try {
 		};
 		const file = await readMarker("/home/user/pair-file");
 		const ram = await readMarker("/dev/shm/pair-ram");
-		console.log(JSON.stringify({ way, phase, confirmed, round: i + 1, generations, reopened, how: result.how, why: result.why?.code, notice, file, ram, dialogs }));
+		console.log(JSON.stringify({ way, phase, confirmed, round: i + 1, closeWord, generations, reopened, how: result.how, why: result.why?.code, notice, file, ram, dialogs }));
+		if (activatedClose) assert.equal(closeWord, OLDER, "the previous pair must still be usable");
 		if (notice !== undefined) {
 			assert.match(notice, /files on its disk/i);
 			assert.match(notice, /programs you had open have stopped/i);

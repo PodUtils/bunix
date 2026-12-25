@@ -18,6 +18,9 @@
 #   NODE_PATH_DIR  a node_modules directory with esbuild, @xterm/xterm,
 #                  @xterm/addon-fit and @xterm/addon-serialize; for `golden`
 #                  also playwright-core
+#   LAYERS         optional directory of built selections, grouped by system id
+#   DESKTOP        the part of the page that opens a desktop (desktop/build.sh
+#                  part). Default: built here if LAYERS has a desktop
 #   CHROME         for `golden`: the browser
 #   WORK           default: app/.work
 #   OUT            the site. Default: app/dist
@@ -66,6 +69,12 @@ step_page() {
 		"$esb" --loader=css --minify --legal-comments=inline >"$work/page/app.css"
 	cp "$look"/fonts/*.woff2 "$look/fonts/OFL.txt" "$look"/shots/*.webp "$work/page/"
 	cp "$work/codec.wasm" "$work/page/"
+	# Who can choose a desktop in setup must be able to open it: the page has a part of its own for that (desktop/).
+	if [ -z "${DESKTOP:-}" ] && [ -n "${LAYERS:-}" ] && [ -n "$(find -L "$LAYERS" -name desktop.erofs | head -n 1)" ]; then
+		OUT="$work/desktop" SDK="$work" sh "$here/../desktop/build.sh" part
+		DESKTOP=$work/desktop/part
+		export DESKTOP
+	fi
 	node "$here/pack.ts"
 }
 

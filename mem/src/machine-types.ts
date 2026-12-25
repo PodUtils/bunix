@@ -35,6 +35,8 @@ export interface MachineOptions extends Omit<VmConfig, "module" | "codec"> {
 	makeWorker?: (url: URL, name: string) => Worker;
 	/** When to compact without being asked; false: never. */
 	policy?: Partial<PolicyOptions> | false;
+	/** A disk of this machine is left out, because it isn't whole. Then MachineStats.offline is never true. */
+	partial?: boolean;
 	/** How often stats() is refreshed and the policy runs. Default 2 s. */
 	everyMs?: number;
 }

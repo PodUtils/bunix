@@ -290,3 +290,28 @@ test("the user asks for a safe state while a job runs: the machine is saved, and
 	await w.s.secure(1);
 	assert.deepEqual([saves(w.made[0]!), w.made[0]!.state], [["park", "freeze", "resume"], "running"]);
 });
+
+test("the network of a start moves for a moment: Linux stands still at the first quiet moment after it", async () => {
+	const w = await world();
+	await w.s.start();
+	await settle();
+	const m = w.made[0]!, stats = m.stats as { networkSince?: number | null; quietSince: number | null };
+	Object.assign(stats, { networkSince: w.host.now(), quietSince: null });
+	await w.host.pass(1000);
+	assert.deepEqual(saves(m), ["freeze", "resume"], "a save, and Linux goes on");
+	stats.networkSince = null;
+	await calm(w, 1500);
+	assert.deepEqual([saves(m), m.state], [["freeze", "resume", "park"], "parked"]);
+});
+
+test("Linux works without a pause after its boot: the first save comes all the same", async () => {
+	const w = await world();
+	await w.s.start();
+	await settle();
+	const m = w.made[0]!, stats = m.stats as { quietSince: number | null };
+	stats.quietSince = null;
+	await w.host.pass(4000);
+	assert.deepEqual(saves(m), []);
+	await w.host.pass(2500);
+	assert.deepEqual([saves(m), m.state], [["freeze", "resume"], "running"]);
+});

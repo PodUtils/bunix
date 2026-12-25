@@ -45,6 +45,7 @@ function world(o: { change?: Change; has?: string[]; bad?: string; packages?: st
 			},
 			ops: {
 				can: () => true,
+				order: async (program) => void did.push(program.join(" ")),
 				run: async (op, args) => {
 					did.push(`${op} ${args.join(" ")}`);
 					w.beforeGuest(op);
@@ -60,7 +61,7 @@ function world(o: { change?: Change; has?: string[]; bad?: string; packages?: st
 test("a change installs, tests and removes, and the record says each step", async () => {
 	const w = world({ has: ["python"] });
 	assert.deepEqual(await w.go({ add: ["code"], remove: ["python"] }), { left: [], failed: [] });
-	assert.deepEqual(w.did, ["remove python3 git", "install gcc git", "try true"]);
+	assert.deepEqual(w.did, ["remove python3", "install gcc git", "try true"], "git stays, because what comes next needs it");
 	assert.deepEqual([w.record.features, w.record.change], [["code"], undefined]);
 });
 

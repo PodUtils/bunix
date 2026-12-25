@@ -40,7 +40,7 @@ def dock(im, without):
 
 
 def icons(im, _without):
-    k = im.height // 257
+    k = im.width // 69
     a = np.asarray(im)
     return Image.fromarray(np.concatenate((a[:ROWS[0]*k], a[ROWS[1]*k:]), 0))
 

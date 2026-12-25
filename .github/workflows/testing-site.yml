@@ -1,0 +1,55 @@
+# The site that a run of site.yml built, as a file of the release `testing`:
+# testing/site-COMMIT.tar. Our own machine (tools/own-gate) and the real Edge
+# (edge.yml) take the very same bytes from there, and need no login. With the
+# layers of programs a site has 1 GB, too much for the line of a PC.
+name: testing-site
+run-name: "testing-site: the site of run ${{ inputs.run }} ${{ inputs.mark }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      mark:
+        description: A text for the title of the run, so that its caller finds it
+        type: string
+        default: ""
+      run:
+        description: The run of site.yml on main
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testing-site
+
+jobs:
+  copy:
+    # This job can write to releases, so only the code of main runs here.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN: ${{ inputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: site
+          path: ${{ runner.temp }}
+          run-id: ${{ inputs.run }}
+          github-token: ${{ github.token }}
+      - name: Into the release testing
+        run: |
+          commit=$(sh scripts/check-run.sh --built "$RUN")
+          file="$RUNNER_TEMP/site-$(printf %.12s "$commit").tar"
+          mv "$RUNNER_TEMP/site.tar" "$file"
+          sha256sum "$file"
+          gh release upload testing "$file" -R "$GITHUB_REPOSITORY" --clobber

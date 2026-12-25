@@ -48,12 +48,14 @@ export function composition(s: SceneState, theme: State["theme"]): State {
 	const show = pose(s), system = s.system ?? "debian";
 	const features = show === "ready" ? s.done : s.system ? s.features : [];
 	const desktop = features.includes("desktop") && !!sets[`${system}-desktop`];
-	let key = `${system}-${desktop ? "desktop" : "terminal"}`;
+	// "Simple look" of setup: a plain bar and a plain background, and one photograph of it.
+	const simple = desktop && features.includes("simple-look") && !!sets[`${system}-simple`];
+	let key = `${system}-${simple ? "simple" : desktop ? "desktop" : "terminal"}`;
 	const parts = sets[key] ?? [];
 	const by = new Map(parts.map(p => [p.id, p]));
 	const selected = programWindows(features, id => by.has(id));
 	let base = parts;
-	if (desktop) {
+	if (desktop && !simple) {
 		// While setup works, only what is installed has a place in the dock.
 		const there = show === "making" || show === "problem" ? s.done : features;
 		base = ["wall", "icons", "dock", "clock"].flatMap(id => by.get(launchers(id, there, n => by.has(n))) ?? []);

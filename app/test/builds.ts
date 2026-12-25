@@ -16,10 +16,17 @@ export function readSite(dir: string): { site: Site; release: Release; system: S
 	return { site, release, system: release.systems[release.system]! };
 }
 
-function pack(out: string, env: Record<string, string>): string {
+/** The part of the page that opens a desktop, as build.sh made it: a site with a layer of a desktop needs it. */
+const desktop = (): Record<string, string> => {
+	const part = join(process.env.WORK ?? "", "desktop/part");
+	return process.env.LAYERS && !process.env.DESKTOP && existsSync(part) ? { DESKTOP: part } : {};
+};
+
+/** Pack a site into `out`, with the same inputs as the one of the test but for `env`. */
+export function pack(out: string, env: Record<string, string>): string {
 	rmSync(out, { recursive: true, force: true });
 	mkdirSync(out);
-	execFileSync(process.execPath, [join(import.meta.dirname, "../pack.ts")], { env: { ...process.env, OUT: out, ...env }, stdio: "pipe" });
+	execFileSync(process.execPath, [join(import.meta.dirname, "../pack.ts")], { env: { ...process.env, ...desktop(), OUT: out, ...env }, stdio: "pipe" });
 	return out;
 }
 

@@ -13,6 +13,8 @@ SmartPlacement=1
 CenterTransientsOnOwner=1
 EdgeSwitch=0
 WorkspaceNames=" 1 "
+# There is one workspace: no label that names it at the start.
+ShowWorkspaceStatus=0
 QuickSwitch=1
 ShowThemesMenu=0
 ShowHelp=0

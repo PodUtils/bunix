@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: 0BSD
+# The taskbar, the start menu, the wallpaper and the icons on the desktop.
+[Unit]
+Description=Taskbar and start menu of the desktop
+PartOf=web-desktop.target graphical-session.target
+Requires=web-desktop-x.service
+After=web-desktop-x.service
+
+[Service]
+Environment=DISPLAY=:0
+ExecStart=/usr/bin/web-desktop-shell run
+Restart=always
+RestartSec=1
+Slice=session.slice
+# Programs that it starts live on when it starts again.
+KillMode=process

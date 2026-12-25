@@ -143,6 +143,19 @@ export async function visit({ env, dataDir, url, line: options, first, work }) {
 			await sleep(500);
 			r.bytesBeforeClick = { site: site(), all: all() };
 			const setup = await page.evaluate("document.body.dataset.view") === "setup";
+			// The recommended setup is another thing in each version: text only, or a desktop with a browser. So a comparison
+			// installs the same in both, a Linux for text with its usual programs. BENCH_SETUP=recommended takes the main button.
+			if (setup && process.env.BENCH_SETUP !== "recommended" && await page.evaluate(shown("#setup-own"))) {
+				const at = () => page.evaluate("document.getElementById('setup').dataset.page"), next = async (selector, from) => {
+					await click(page, selector);
+					await until(page, `document.getElementById("setup").dataset.page !== ${JSON.stringify(from)} && ${shown(MAIN)}`, `the page after ${from}`, 30_000);
+				};
+				await next("#setup-own", await at());
+				for (let p; (p = await at()) !== "summary";) {
+					if (p === "use") await page.evaluate("document.getElementById('use-terminal').click()");
+					await next(MAIN, p);
+				}
+			}
 			t0 = await click(page, setup ? MAIN : "#start");
 			if (setup) {
 				mark("setup", await until(page, `document.getElementById("setup").dataset.page === "ready" && ${shown(MAIN)}`, "the end of setup", 1_200_000));

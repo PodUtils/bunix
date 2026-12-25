@@ -1,0 +1,66 @@
+# A test that cannot fail is no test. Each night app/test/plant.ts puts one
+# known fault at a time into a copy of the sources, and the test that must find
+# it runs. A fault that nobody finds makes the night red; so does a fault that
+# no longer fits the sources, because then nothing was tried.
+name: night
+
+on:
+  schedule:
+    - cron: "17 20 * * *"
+  workflow_dispatch:
+    inputs:
+      faults:
+        description: Numbers of faults, space-separated (empty - all of them)
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: night-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  planted:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    env:
+      WORK: ${{ github.workspace }}/app/.work
+      OUT: ${{ github.workspace }}/app/dist
+      TEST_WORK: ${{ github.workspace }}/.work/test
+      DEBS: ${{ github.workspace }}/.work/debs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - name: The site with no fault
+        run: |
+          sh scripts/setup.sh npm unkernel zig site chromium
+          . ./scripts/cloud-env.sh
+          mkdir -p "$TEST_WORK"
+          sh app/build.sh all
+          sh app/build.sh tests
+          # The packages that survive.ts installs.
+          mkdir -p "$DEBS"
+          node app/test/debs.ts
+      - name: One fault at a time
+        env:
+          FAULTS: ${{ inputs.faults }}
+          PART: ${{ matrix.part }}
+        run: |
+          . ./scripts/cloud-env.sh
+          list=$(node app/test/plant.ts --list | cut -d. -f1)
+          [ -z "$FAULTS" ] || list=$(printf '%s\n' $FAULTS)
+          mine=$(printf '%s\n' "$list" | awk -v p="$PART" 'NR % 3 == p % 3')
+          [ -n "$mine" ] || { echo "nothing for this machine"; exit 0; }
+          # shellcheck disable=SC2086
+          node app/test/plant.ts $mine

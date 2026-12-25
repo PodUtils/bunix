@@ -33,6 +33,26 @@ The build keeps the licence comments of these files in the scripts.
 | `unkernel.wasm` | Linux 7.3 with the patches of unkernel and podos; the emulator `kwemu` and the tools of unkernel; BusyBox | GPL-2.0-only (Linux, BusyBox), GPL-2.0-or-later (unkernel) |
 | The image, and the started machine that is made from it | Debian 13 packages, each with its own licence in `/usr/share/doc/PACKAGE/copyright` in the image | the licences of the packages |
 | Packs | Machine code of programs of the image, translated to wasm | the licence of each program |
+| The layers of programs (`debian-*.erofs`) | Debian 13 packages, each with its own licence in `/usr/share/doc/PACKAGE/copyright` in the layer; our own files of `desktop/`; and the look of the desktop, see below | the licences of the packages, 0BSD for ours |
+
+### The look of the desktop
+
+It lies in the layer `debian-desktop.erofs`, in `/usr/share/bunix/look`,
+`/usr/share/icons/bunix-*` and `/usr/share/fonts/truetype/bunix`. The build
+makes it from these sources (`desktop/feature/look/build/inside.sh` has the
+commits), cuts the pictures to size, and gives folders and file types our
+colours.
+
+| Part | Licence | Source |
+| --- | --- | --- |
+| Papirus: folders, file types, one set of program icons | GPL-3.0 | <https://github.com/PapirusDevelopmentTeam/papirus-icon-theme>, commit e37bfc31 |
+| Lucide: the signs of the bar, the menu and Settings | ISC, Copyright (c) 2026 Lucide Icons and Contributors | <https://github.com/lucide-icons/lucide>, commit 92e9f319 |
+| Tela circle: the round program icons that are chosen first | The project had GPL-3.0 (`COPYING`), and took the file away later. The commit that we use has no licence text. It names Tela and Numix Circle as its sources | <https://github.com/vinceliuice/Tela-circle-icon-theme>, commit ee3cf47b |
+| Numix Circle: a set of program icons | GPL-3.0 | <https://github.com/numixproject/numix-icon-theme-circle>, commit 6d4a4aad |
+| Fluent: a set of program icons | GPL-3.0 | <https://github.com/vinceliuice/Fluent-icon-theme>, commit c8a244f5 |
+| Icons of Firefox and LibreOffice | as their Debian packages. The names and logos are trademarks of Mozilla and The Document Foundation | packages `firefox-esr` and `libreoffice-common` |
+| Atkinson Hyperlegible Next, in two weights | OFL-1.1, `OFL.txt` beside the fonts | <https://github.com/google/fonts>, commit afbb27a8 |
+| JetBrains Mono | OFL-1.1, `JetBrainsMono.copyright` beside the fonts | Debian package `fonts-jetbrains-mono` |
 
 ## Source of the binary files
 

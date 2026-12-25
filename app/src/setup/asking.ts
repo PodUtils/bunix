@@ -52,7 +52,7 @@ export class Messages {
 }
 
 const say = (f: Fault): string => ({
-	"content-offline": navigator.onLine ? text.trouble.slow : text.trouble.offline, "content-missing": text.trouble.slow, "content-damaged": text.trouble.slow, "disk-full": text.trouble.full,
+	"content-offline": navigator.onLine ? text.trouble.slow : text.trouble.offline, "content-missing": text.trouble.slow, "content-damaged": text.trouble.slow, "disk-in-use": text.trouble.shared, "disk-full": text.trouble.full,
 } as Partial<Record<Fault["code"], string>>)[f.code] ?? text.trouble.other;
 
 /** The questions of patiently(), on a page. */

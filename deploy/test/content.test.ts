@@ -25,8 +25,9 @@ function site(name: string): { dir: string; release: string; image: string; scri
 	const release = sha256(text);
 	put(`c/${release}/release.json`, text);
 	put(`p/${build}/app.js`, "app");
-	put("index.html", `<script src="p/${build}/app.js">`);
-	put("sw.js", `const BUILD="${build}"`);
+	const page = `<script src="p/${build}/app.js">`;
+	put("index.html", page);
+	put("sw.js", `const BUILD="${build}",LIST=${JSON.stringify({ "./": sha256(page), [`p/${build}/app.js`]: sha256("app") })}`);
 	put("site.json", JSON.stringify({ format: 1, build, release, shell: ["./", "site.json", `p/${build}/app.js`, `c/${release}/release.json`] }));
 	return { dir, release, image, scripts };
 }
@@ -47,6 +48,8 @@ const FAULTS: [string, (s: ReturnType<typeof site>) => void, RegExp][] = [
 	["a missing script of the page", (s) => rmSync(join(s.dir, "p/0123456789ab/app.js")), /the page needs p\//],
 	["an empty script of the page", (s) => writeFileSync(join(s.dir, "p/0123456789ab/app.js"), ""), /the page needs p\//],
 	["no service worker", (s) => rmSync(join(s.dir, "sw.js")), /the page needs sw\.js/],
+	["a page that changed after the list of the service worker", (s) => writeFileSync(join(s.dir, "index.html"), `${readFileSync(join(s.dir, "index.html"), "utf8")}<p>Test version`), /\.\/: it changed after sw\.js/],
+	["a service worker with no list", (s) => writeFileSync(join(s.dir, "sw.js"), 'const BUILD="0123456789ab"'), /has no list/],
 	["the service worker of another build", (s) => writeFileSync(join(s.dir, "sw.js"), 'const BUILD="ba9876543210"'), /different builds/],
 ];
 for (const [name, harm, says] of FAULTS) test(`refused: ${name}`, () => {
@@ -64,4 +67,10 @@ test("a part cannot name a file outside its directory", () => {
 test("the list names the newest release of each image", () => {
 	const r = (...images: string[]) => ({ systems: Object.fromEntries(images.map((image, i) => [`s${i}`, { image }])) });
 	assert.deepEqual(list([["r3", r("b")], ["r2", r("a", "b")], ["r1", r("a", "c")]], ["x"]), { format: 1, releases: ["r3", "r2", "r1"], builds: ["x"], images: { b: "r3", a: "r2", c: "r1" } });
+});
+
+test("layer lookup includes the base, shared layers and their order", () => {
+	const r = (image: string, layers: string[]) => ({ systems: { test: { image, selections: [{ layers }] } } });
+	const all = [["r4", r("b", ["x", "z"])], ["r3", r("a", ["y", "z"])], ["r2", r("a", ["x", "z"])], ["r1", r("a", ["z", "x"])]];
+	assert.deepEqual(list(all, []).images, { a: "r3", b: "r4", "b/x/z": "r4", "a/y/z": "r3", "a/x/z": "r2", "a/z/x": "r1" });
 });

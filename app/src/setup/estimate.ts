@@ -5,6 +5,7 @@
 // nobody knows, and then nobody says a number.
 
 import type { Feature, Release } from "../release.ts";
+import { layeredIn } from "../../systems/layers.ts";
 import { costOf } from "./catalog.ts";
 import { before, checks, type SetupRecord, type State } from "./state.ts";
 
@@ -29,7 +30,8 @@ export class Estimate {
 	constructor(r: Release, recipe: SetupRecord["recipe"], rate: number | null, slow: number, now: () => number = () => performance.now()) {
 		this.rate = rate;
 		this.slow = slow;
-		this.#features = r.systems[recipe.system]!.features ?? {};
+		const system = r.systems[recipe.system]!, covered = layeredIn(system, recipe.features).features;
+		this.#features = Object.fromEntries(Object.entries(system.features ?? {}).filter(([id]) => !covered.includes(id)));
 		this.#all = costOf(r, recipe).first;
 		this.#now = now;
 	}

@@ -64,15 +64,16 @@ async function broken(x: Bench): Promise<Tab> {
 	return t;
 }
 
-/** The site is good again: a visit completes the rest, and the next one needs no site. */
-async function complete(x: Bench): Promise<void> {
+/** The site is good again: a visit completes the rest, and the next one needs no site. `anew`: why the first of them may be a new start. */
+async function complete(x: Bench, anew = ""): Promise<void> {
 	x.s.refuse = () => false;
 	x.s.forget();
 	let t = await x.tab();
-	await t.waitRunning();
+	await t.waitRunning(undefined, anew);
 	await wait(async () => await offline(t) === "ready", "the rest arrives", 90_000);
 	x.eq(await line(t), "", "the state line goes");
 	x.ok((await about(t)).includes(words.offlineReady), "the page says that it starts without internet");
+	await t.parked();
 	await x.b.close();
 	x.s.down = true;
 	await x.browser();
@@ -109,6 +110,7 @@ await main({
 		// Within the same visit it comes too, when the site is good again.
 		x.s.refuse = () => false;
 		await wait(async () => await offline(t) === "ready", "the load comes back to the piece", 90_000);
+		await t.parked();
 		await t.p.close();
 		await complete(x);
 	} },
@@ -126,7 +128,7 @@ await main({
 			if (!path.startsWith("/c/") || show.has(path.slice(1)) || !existsSync(`${now}${path}`)) return false;
 			return !!res.writeHead(200, { "content-type": path.endsWith(".js") ? "text/javascript" : path.endsWith(".wasm") ? "application/wasm" : "application/octet-stream", "cross-origin-resource-policy": "same-origin", "cross-origin-embedder-policy": "require-corp" }).end(readFileSync(`${now}${path}`));
 		};
-		await complete(x);
+		await complete(x, "a program of Linux waited for the missing piece, and such a Linux cannot be saved");
 		x.ok(old.site.release !== readSite(next).site.release, "the site has another release");
 		show.end();
 		rmSync(next, { recursive: true });
@@ -182,6 +184,7 @@ await main({
 			await cache.put(new URL(key, location.href), new Response(new Uint8Array(0), { headers: { "content-type": "application/wasm" } }));
 		}, key);
 		const reopen = async (disconnected: boolean) => {
+			await t.parked();
 			await x.b.close();
 			await x.browser();
 			const p = await x.b.ctx.newPage(), cdp = await x.b.ctx.newCDPSession(p);
@@ -263,18 +266,20 @@ await main({
 			await x.browser();
 			await x.b.ctx.setOffline(true);
 			t = await x.tab();
-			const how = await Promise.race([t.waitRunning(30_000).then((r) => r.how, () => "waits"), wait(async () => await t.view().catch(() => "") === "problem", "", 30_000).then(() => "a problem", () => "waits")]);
+			const how = await Promise.race([t.mayStartAnew("the browser died before the first save", 30_000).then((r) => r.how, () => "waits"), wait(async () => await t.view().catch(() => "") === "problem", "", 30_000).then(() => "a problem", () => "waits")]);
 			// A program can be missing: then its answer comes later, but never a wrong one.
 			const file = how === "resumed" || how === "booted" ? await Promise.race([t.must("cat /home/user/m").catch(() => "no answer"), sleep(20_000).then(() => "no answer")]) : "no answer";
 			x.ok(["mine", "no answer"].includes(file), `the file without internet: ${file}`);
 			await sleep(4000);
-			x.ok(await offline(t) !== "ready", "no promise while pieces are missing");
+			// The number before the kill can be 2 s old, so all can be here now.
+			const [have, all] = await chunks(t);
+			x.ok(await offline(t) !== "ready" || have === all, `no promise while pieces are missing: ${have} of ${all}`);
 			x.s.down = false;
 			x.s.options.first = undefined;
 			await x.b.ctx.setOffline(false);
 			await t.p.close();
 			t = await x.tab();
-			await t.waitRunning();
+			await t.mayStartAnew("the start before it lacked pieces and could not save");
 			await wait(async () => await offline(t) === "ready", "the rest arrives", 90_000);
 			const sum = await t.must(ALL_FILES, "root");
 			want ||= await pure(x, sum);
@@ -350,7 +355,7 @@ await main({
 		const sum = await b.must(ALL_FILES, "root"), id = await b.p.evaluate("bunix.record.id");
 		const other = await b.p.evaluate("bunix.machines.list().then((l) => l.map((r) => r.id))") as string[], c = await x.tab();
 		await c.p.goto(`${x.s.url}?m=${other.find((i) => i !== id)}`);
-		await c.waitRunning();
+		await c.mayStartAnew("the drive was full until its tab went, so nothing could be saved");
 		x.eq([await c.must("cat /home/user/m"), await c.must(ALL_FILES, "root")], ["a", sum], "the first machine again, and all its files");
 		x.eq(sum, await pure(x, sum), "the files of a machine without a fault");
 	} },

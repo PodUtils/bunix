@@ -51,6 +51,12 @@ test("the dock and the icons show only programs that are chosen, and during setu
 	assert.equal(ids({ step: "features", done: ["desktop", "browser"] }), "dock-browser icons");
 });
 
+test("the simple look of setup has its own picture, and nothing of the other look", () => {
+	const s = picture({ life: "none", page: "features", step: null, features: ["desktop", "browser", "simple-look"] });
+	assert.equal(s.system, "debian-simple");
+	assert.deepEqual(s.layers.map(l => l.id), ["wall"]);
+});
+
 test("each program follows its own installation result", () => {
 	const layers = picture({ step: "features", done: ["desktop", "office"], part: .99 }).layers;
 	assert.equal(layers.find(l => l.id === "writer")?.colour, true);

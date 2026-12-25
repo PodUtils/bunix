@@ -1,0 +1,23 @@
+# The programs that the start menu knows by name: the id of the .desktop file, name, what it is for, words for the search, command, icon,
+# group, classes of its windows. Then other names of the .desktop file. Only those that are installed come into the menu (web-desktop menu);
+# a program that is not here comes with what its own .desktop file says. The name "-": never in the menu.
+pcmanfm-desktop-pref|-
+libreoffice-startcenter|-
+libreoffice-calc|Calc|Spreadsheets|excel xlsx tables sums office|libreoffice --calc|libreoffice-calc|Office|libreoffice-calc
+galculator|Calculator|Do the maths|calc numbers sums|galculator|galculator|Tools|Galculator
+libreoffice-draw|Draw|Diagrams and drawings|visio plans office|libreoffice --draw|libreoffice-draw|Office|libreoffice-draw
+file-roller|Archives|Open and make ZIP files|zip 7z rar unpack|file-roller|file-roller|Tools|File-roller|org.gnome.FileRoller
+evince|Documents|Read PDF files|pdf acrobat reader|evince|evince|Office|Evince|org.gnome.Evince
+pcmanfm|Files|Your folders and files|explorer folder documents downloads|pcmanfm|pcmanfm|System|Pcmanfm
+firefox-esr|Firefox|Browse the web|internet www browser chrome edge|firefox-esr|firefox-esr|Internet|firefox-esr
+gimp|GIMP|Edit photos|photoshop paint image pictures|gimp|gimp|Pictures|Gimp
+libreoffice-impress|Impress|Presentations|powerpoint pptx slides talk office|libreoffice --impress|libreoffice-impress|Office|libreoffice-impress
+bunix-settings|Settings|Change how things look|control panel options wallpaper dark mode size|web-desktop-shell settings|bunix-settings|System|bunix-settings
+lxtask|Task manager|See what is running|process cpu memory|lxtask|lxtask|System|Lxtask
+lxterminal|Terminal|Type commands|cmd command prompt powershell shell bash console|lxterminal|lxterminal|System|Lxterminal
+l3afpad|Text editor|Notes and plain text|notepad txt|l3afpad|l3afpad|Tools|L3afpad
+mpv|Player|Videos and music|movie media player mp4 mp3|mpv --player-operation-mode=pseudo-gui --|mpv|Media|mpv
+mtpaint|Paint|Draw and change pictures|mspaint image drawing|mtpaint|mtpaint|Pictures|Mtpaint
+viewnior|Pictures|Look at photos and pictures|photos image viewer jpg png|viewnior|viewnior|Pictures|Viewnior
+vlc|VLC|Videos and music|movie media player mp4|vlc|vlc|Media|vlc
+libreoffice-writer|Writer|Documents|word docx letter office|libreoffice --writer|libreoffice-writer|Office|libreoffice-writer

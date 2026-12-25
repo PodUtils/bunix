@@ -85,7 +85,7 @@ async function go(x: Bench, ready: boolean, end: (t: Tab) => Promise<unknown>): 
 		await t.type("sudo reboot");
 		await wait(async () => ![before, ""].includes(await started()), "Linux has started again");
 		x.eq(await kernel(t), is.system.kernel, "the new kernel at a clean restart");
-		await t.waitRunning();
+		await t.mayStartAnew("the user restarted Linux");
 		await wait(() => t.p.evaluate("!bunix.record.previous"), "the new kernel is proven");
 		x.eq(await t.must(FILES), files, "the files with the new kernel");
 		x.eq(await t.must("dmesg | grep -ciE 'i/o error|ext4-fs error|erofs.*(error|corrupt)' || true"), "0", "errors in the kernel's log");

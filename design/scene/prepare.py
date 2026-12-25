@@ -19,6 +19,8 @@ CORE = ("wall", "icons", "dock", "clock", "files", "terminal", *SMALLER)
 # The first paint is a desktop on which nothing is installed yet.
 POSTER = ("wall", "icons-plain", "dock-plain", "clock", "files", "terminal")
 PAD = 46
+# One plate for the whole screen: a terminal, or the simple look.
+FLAT = "terminal", "simple"
 LICENCE = "/* SPDX-License-Identifier: 0BSD */"
 FILTER = Image.Resampling.LANCZOS
 
@@ -27,9 +29,9 @@ def read(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def encode(im, lossless=False, quality=85):
+def encode(im, lossless=False, quality=85, **more):
     buf = io.BytesIO()
-    im.save(buf, "WEBP", lossless=lossless, quality=quality, method=4, exact=True)
+    im.save(buf, "WEBP", lossless=lossless, quality=quality, method=4, exact=True, **more)
     return buf.getvalue()
 
 
@@ -112,7 +114,8 @@ def bake(job):
     system, mode = key.rsplit("-", 1)
     folder = out / key / theme
     folder.mkdir(parents=True, exist_ok=True)
-    core = [p for p in parts if mode == "terminal" or p["id"] in CORE]
+    # The wallpaper is a file of its own: soft dunes need no lossless picture, which would be three quarters of all bytes.
+    core = [p for p in parts if mode in FLAT or p["id"] in CORE and p["id"] != "wall"]
     positions, size = pack(core)
     clay = Image.new("RGBA", tuple(2*n for n in size))
     dry, large = {}, {}
@@ -130,7 +133,7 @@ def bake(job):
             if name in positions:
                 atlas.paste(im, tuple(n*scale for n in positions[name]))
             else:
-                data = encode(im, True)
+                data = encode(im.convert("RGB"), quality=95, use_sharp_yuv=True) if name == "wall" else encode(im, True)
                 (folder / f"{name}.{scale}.webp").write_bytes(data)
                 inventory.append((scale, len(data)))
             photographs[scale, name] = im
@@ -138,17 +141,20 @@ def bake(job):
                 continue
             file = next((p for pre in (f"{key}-{theme}-{name}", f"{key}-{name}", f"{system}-{name}", name)
                          for ext in (".shapes.json", "-shapes.json") if (p := root/(pre+ext)).is_file()), None)
-            if mode == "terminal":
+            if mode in FLAT:
                 relief = terminal(im, name, theme, 2)
             elif name in SMALLER:
                 relief = smaller(name, large)
             else:
-                relief = render(photographs[1, name], im, part, system, theme, read(file) if file else None)
+                # Both themes have the same geometry, and the forms are clearer in the light one.
+                plan = photographs[1, name]
+                if theme == "dark" and name != "wall":
+                    plan = source(root, key, "light", 1, name).resize(plan.size, FILTER)
+                relief = render(plan, im, part, system, theme, read(file) if file else None)
             large[name] = relief
-            small = relief.resize((part["w"], part["h"]), Image.Resampling.BOX)
+            small = dry[name] = relief.resize((part["w"], part["h"]), Image.Resampling.BOX)
             if name in positions:
                 clay.paste(relief, tuple(2*n for n in positions[name]))
-                dry[name] = small
             else:
                 for suffix, picture, density in (("r", small, 1), ("r2", relief, 2)):
                     data = encode(picture, quality=88)
@@ -162,9 +168,9 @@ def bake(job):
         (folder / f"core.{suffix}.webp").write_bytes(data)
         inventory.append((density, len(data)))
     poster = None
-    if key == "debian-desktop" or mode == "terminal":
+    if key == "debian-desktop" or mode in FLAT:
         poster = Image.new("RGBA", (800, 500))
-        order = sorted((p for p in core if p["id"] in POSTER), key=lambda p: POSTER.index(p["id"])) if mode == "desktop" else core
+        order = sorted((p for p in parts if p["id"] in POSTER), key=lambda p: POSTER.index(p["id"])) if mode == "desktop" else core
         for p in order:
             x, y, name = p["x"], p["y"], p["id"]
             if name in ("files", "terminal", "dock-plain", "clock"):
@@ -182,7 +188,7 @@ def first_paint(out, styles, posters):
                                 (640, 256, 57), (480, 192, 50), (320, 128, 43)):
         css = [common]
         for (key, theme), cover in posters.items():
-            w = tty if key.endswith("-terminal") else width
+            w = tty if key.rsplit("-", 1)[1] in FLAT else width
             data = encode(cover.convert("RGB").resize((w, w*5//8), FILTER), quality=quality)
             selector = "#sheet" if key == "debian-desktop" else f'#sheet[data-preview="{key}"]'
             css.append(f"{selector}{{--rr-{theme}:{uri(data)}}}")

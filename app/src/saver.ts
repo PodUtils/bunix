@@ -48,6 +48,7 @@ export class Saver {
 	/** The last look, and whether there is a save since the start. Until then a short quiet moment counts. */
 	#lookedAt = -Infinity;
 	#saved = false;
+	#restored = false;
 	#looking = false;
 	#frames: number | undefined;
 	#framesAt = -Infinity;
@@ -65,6 +66,7 @@ export class Saver {
 		this.#framesAt = -Infinity;
 		this.#checkedAt = this.#s.host.now();
 		this.#saved = false;
+		this.#restored = this.#s.machine?.report?.how === "resumed";
 	}
 	typed(): void {
 		this.#input++;
@@ -116,14 +118,16 @@ export class Saver {
 			const quietFor = this.#plan.t.quietFirst;
 			const linkQuiet = now - this.#framesAt >= quietFor && (s.networkSince == null ||
 				Number.isFinite(s.frames) && s.quietSince != null && now - s.quietSince >= quietFor);
+			// A restored guest can write before the first key or quiet sample.
+			const staleReturn = this.#restored && !!s.guest && input === this.#savedInput && s.saved === false;
 			const stalePark = this.#saved && s.saved === false && !s.fresh;
 			const staleInput = (input > 0 || stalePark) && input === this.#savedInput && s.saved === false;
-			const step = this.#plan.next({ now, hiddenSince: this.#hiddenSince, typedAt: this.#typedAt, staleInput, linkQuiet, stats: s }, allows);
+			const step = this.#plan.next({ now, hiddenSince: this.#hiddenSince, typedAt: this.#typedAt, staleInput, staleReturn, linkQuiet, stats: s }, allows);
 			if (step === "sleep") return step;
 			if (!step) return null;
 			try {
 				// After a page program ends, input can be due for a save before the next job sample.
-				if (step === "keep" && (allows?.("park") ?? true) && (this.unsavedInput || stalePark) && linkQuiet &&
+				if (step === "keep" && (allows?.("park") ?? true) && (this.unsavedInput || stalePark || staleReturn) && linkQuiet &&
 					(s.jobs === undefined || s.jobs?.length === 0)) {
 					try {
 						await this.keep("park", allows);
@@ -162,7 +166,10 @@ export class Saver {
 				const { bytes } = step === "renew" ? (await m.compact()).freeze : step === "park" ? await m.park() : await m.freeze();
 				if (step === "park") this.#parkedAt = host.now();
 				if (step === "keep") await m.resume();
-				if (this.#s.machine === m) this.#savedInput = input;
+				if (this.#s.machine === m) {
+					this.#savedInput = input;
+					this.#restored = false;
+				}
 				this.#plan.wrote(bytes, step);
 				this.#saved = step === "park";
 				this.#s.log(`saved (${step}): ${(bytes / 1e6).toFixed(0)} MB in ${host.now() - t0} ms`);

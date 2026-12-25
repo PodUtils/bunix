@@ -189,3 +189,37 @@ for (const work of ["idle", "known job", "new job", "moving link", "keep only"])
 	const expected = work === "idle" ? ["park"] : work === "new job" ? ["park", "keep", "resume"] : ["keep", "resume"];
 	assert.deepEqual(calls, ["park", ...expected], "the first changed-disk sample needs a new save");
 });
+
+for (const how of ["resumed", "booted", "source"]) test("a disk change before the first input after " + how, async () => {
+	let now = 10_000;
+	const calls: string[] = [];
+	const stats = { sessions: 0, frames: 0, networkSince: null, quietSince: null,
+		guest: null as object | null, jobs: undefined, fresh: false, saved: false, peakUsed: 100, needed: 100 };
+	const machine = {
+		state: "running", report: { how }, refresh: async () => stats,
+		park: async () => { calls.push("park"); throw new CodedError("guest-works", "build"); },
+		freeze: async () => { calls.push("keep"); return { bytes: 10 }; },
+		resume: async () => { calls.push("resume"); },
+	};
+	const saver = new Saver({
+		machine, state: "running", host: { now: () => now, view: { hidden: false } },
+		serial: (fn: () => Promise<unknown>) => fn(), log() {},
+	} as unknown as Saved);
+	saver.started();
+	const poll = async (allows?: AllowsSave) => { now += 500; await saver.watch(allows); };
+	await poll();
+	stats.guest = {};
+	stats.saved = true;
+	await poll();
+	stats.saved = false;
+	stats.sessions = 1;
+	await poll();
+	stats.sessions = 0;
+	await poll(() => false);
+	assert.deepEqual(calls, []);
+	await poll();
+	const expected = how === "resumed" ? ["park", "keep", "resume"] : [];
+	assert.deepEqual(calls, expected);
+	await poll();
+	assert.deepEqual(calls, expected, "one early checkpoint per return");
+});

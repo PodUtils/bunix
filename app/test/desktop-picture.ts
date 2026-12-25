@@ -77,6 +77,5 @@ export async function asInSetup(x: Bench, theme: "light" | "dark", from = fromSe
 	// On that screen the icons are at the upper left, and the dock and the clock at the bottom.
 	await compare("wall", { x: 0, y: 0, w: 1920, h: 1080 }, 25, [{ x: 0, y: 0, w: 60, h: 180 }, { x: 0, y: 420, w: 800, h: 30 }]);
 	if (bad.length && process.env.PICTURES) await (t.p as unknown as { screenshot(o: object): Promise<unknown> }).screenshot({ path: `${process.env.PICTURES}/not-as-in-setup-${theme}.png` });
-	if (bad.length) x.note((await t.must("cut -f1 /var/lib/podos/web-programs | tr '\\n' ' '; echo; dpkg-query -W -f '${db:Status-Abbrev}${Package} ' firefox-esr libreoffice-writer bunix-desktop 2>&1; echo; systemctl is-enabled web-desktop-menu.path; systemctl is-active web-desktop-menu.path; ls /usr/share/applications | tr '\\n' ' '; journalctl -b -u web-desktop-menu -u web-desktop-menu.path --no-pager | tail -5; true")).replace(/\n/g, " | "));
 	x.eq(bad, [], "what opens is not what setup shows");
 }

@@ -42,13 +42,13 @@ async function textOnly(x: Bench, colorScheme: Theme = "light"): Promise<Tab> {
 
 /** The user ticks these, reads what it costs, and applies it. */
 async function begin(x: Bench, t: Tab, ids: string[]): Promise<void> {
+	// A PC with 4 GB or less hears one more sentence, and can go on.
+	await t.p.evaluate("Object.defineProperty(navigator, 'deviceMemory', { value: 4, configurable: true })");
 	await programs(t);
 	await t.p.click("#features-all");
 	for (const id of ids) if (!await t.p.evaluate(`document.getElementById("feature-${id}").checked`)) await t.p.click(`#feature-${id}`);
 	x.match(await text(t), /Adds Desktop.* That downloads about \d+ MB and needs about [\d.]+ [MG]B on the drive\. The desktop needs 768 MB of memory, and Linux restarts once to open it\./);
-	// A PC with 4 GB or less hears one more sentence, and can go on.
-	const small = () => t.p.evaluate("Object.defineProperty(navigator, 'deviceMemory', { value: 4, configurable: true }); document.getElementById('feature-desktop').click(); document.getElementById('feature-desktop').click(); document.querySelector('#setup [role=status]').scrollIntoView({ block: 'center' })");
-	await small();
+	await t.p.evaluate("document.querySelector('#setup [role=status]').scrollIntoView({ block: 'center' })");
 	x.match(await text(t), /This PC has little memory\. Close other tabs and programs while you use the desktop\./);
 	await (t.p as unknown as { screenshot(o: object): Promise<unknown> }).screenshot({ path: `${process.env.PICTURES ?? x.dir}/add-desktop-small-pc.png` });
 	await t.p.click("#setup button.main");
@@ -68,6 +68,7 @@ async function add(x: Bench, t: Tab, ids: string[]): Promise<void> {
 	await finish(x, t);
 	x.note(`${ids.join(", ")}: ${((Date.now() - t0) / 1000).toFixed(0)} s from the click to the desktop on the page`);
 	x.eq((await t.must("cat /home/user/file")), "mine", "the file of the user");
+	for (const [id, program] of [["browser", "firefox-esr"], ["writer", "libreoffice-writer"], ["calc", "libreoffice-calc"]] as const) if (ids.includes(id)) x.eq(await t.must(`dpkg-query -W -f '\${db:Status-Abbrev}' ${program}`), "ii", `${id} is there`);
 }
 
 const looks = (theme: Theme) => (x: Bench) => asInSetup(x, theme, async () => {

@@ -69,7 +69,7 @@ const looks = (theme: Theme) => (x: Bench) => asInSetup(x, theme, async () => {
 });
 
 async function remove(x: Bench): Promise<void> {
-	const t = await textOnly(x), room = async () => Number(await t.must("sync; df -Pm / | awk 'NR == 2 { print $3 }'"));
+	const t = await textOnly(x), room = async () => Number(await t.must("apt-get clean; sync; df -Pm / | awk 'NR == 2 { print $3 }'"));
 	// A program that the desktop needs too, but the user wanted it before. And one that they install by hand.
 	await t.must("apt-get update -q >/dev/null 2>&1; DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends fonts-dejavu-core sl >/dev/null 2>&1; apt-get clean");
 	const had = await t.must(INSTALLED), used = await room();
@@ -87,7 +87,8 @@ async function remove(x: Bench): Promise<void> {
 	const left = await room();
 	x.note(`on the drive: ${used} MB before, ${full} MB with the desktop, ${left} MB after it`);
 	x.note(`the largest new files: ${(await t.must("find / -xdev -newer /home/user/file -type f -size +500k -printf '%k KB %p\\n' 2>/dev/null | sort -rn | head -12")).split("\n").join("; ")}`);
-	x.ok(left - used < 30, `the room is free again: ${used} MB before, ${left} MB now`);
+	// The log of Linux grows meanwhile, and udev keeps a table (13 MB) that the first new device description has made it write.
+	x.ok(left - used < 60, `the room is free again: ${used} MB before, ${left} MB now`);
 	x.eq(await t.must("ls /usr/share/bunix /usr/lib/podos/web-desktop-agent /var/lib/bunix 2>/dev/null | wc -l"), "0", "files of ours");
 	x.eq(await t.p.evaluate("[bunix.record.features, document.getElementById('m-desktop').checkVisibility()]"), [[], false], "the record, and the button of the desktop");
 	x.match(await t.must(WELL), /^mine\n[^]*\npackages\nrunning$/);

@@ -54,7 +54,12 @@ if (phase === "flushed") {
 if (phase === "pending") {
 	let restored: Vm | undefined;
 	const start = Vm.start, pass = Hold.prototype.pass;
-	Vm.start = async (...args) => restored = await start(...args);
+	Vm.start = async (...args) => {
+		restored = await start(...args);
+		// Exercise the former fast-start branch on every test PC.
+		if (query.has("activated-close")) restored.report.ms = 400;
+		return restored;
+	};
 	Hold.prototype.pass = function (bytes, change) {
 		const result = pass.call(this, bytes, change);
 		if (!reached && this.waits && restored?.untouched) {
@@ -92,6 +97,7 @@ SnapFile.open = (dir, codec, wait) => open.call(SnapFile, {
 
 const save = SnapFile.prototype.save;
 SnapFile.prototype.save = async function (...args) {
+	if (query.has("activated-close") && reached) throw new DOMException("test disk is full", "QuotaExceededError");
 	saving = first;
 	first = false;
 	try {

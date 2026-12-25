@@ -441,7 +441,7 @@ test("a save that something stopped is tried again soon, and one that failed aft
 	}
 });
 
-test("a guest that stood still for long looks at its network again, and one time only", async () => {
+test("a guest that stays awake after a long park checks its network once", async () => {
 	const w = await world(), resumed = () => w.made[0]!.ran.filter((x) => x.endsWith("resume")).length;
 	await w.s.start();
 	await settle();
@@ -451,6 +451,7 @@ test("a guest that stood still for long looks at its network again, and one time
 	assert.equal(resumed(), 0, "a short time is no reason");
 	await calm(w, 20 * 60_000);
 	assert.equal(w.made[0]!.state, "parked");
+	w.made[0]!.stats.jobs = ["download"];
 	w.made[0]!.wake("network");
 	await w.host.pass(3500);
 	assert.equal(resumed(), 1);
@@ -483,7 +484,6 @@ test("a hidden page writes the disk only when the last save is not good", async 
 	w.host.show(false);
 	assert.equal(synced.length, 1);
 });
-
 for (const why of ["job", "network", "event"] as const) {
 	test(`request a safe state when park stops for ${why}`, async () => {
 		const w = await world();

@@ -241,6 +241,23 @@ async function volumeDirectory(p: Named) {
 	}
 }
 
+/** Compare stored bytes with the release. Before repair, discard every wrong entry in this open store. */
+async function checkedVolume(store: ChunkStore, part: Named, repair = false): Promise<boolean> {
+	if (!part.chunks || store.id?.sha256 !== part.digest || store.id.size !== part.bytes) return false;
+	const hashes = base64Bytes(part.chunks);
+	let whole = true;
+	for (let i = 0; i < store.chunks; i++) {
+		if (store.load(i) && await chunkIsRight(hashes, i, store.codec.raw.subarray(0, store.length(i)))) {
+			store.confirm(i);
+		} else {
+			if (!repair) return false;
+			store.forget(i);
+			whole = false;
+		}
+	}
+	return whole && store.complete;
+}
+
 async function checkOwn(base: Named[], codec: ArrayBuffer): Promise<FilesAnswer["check-own"]> {
 	for (const [index, p] of base.entries()) {
 		if (!p.own) continue;
@@ -256,13 +273,7 @@ async function checkOwn(base: Named[], codec: ArrayBuffer): Promise<FilesAnswer[
 		}
 		const store = await openStore(p, codec);
 		try {
-			if (!p.chunks || store.id?.sha256 !== p.digest || store.id.size !== p.bytes) return damaged;
-			const hashes = base64Bytes(p.chunks);
-			for (let i = 0; i < store.chunks; i++) {
-				if (!store.load(i) || !await chunkIsRight(hashes, i, store.codec.raw.subarray(0, store.length(i)))) return damaged;
-				store.confirm(i);
-			}
-			if (!store.complete) return damaged;
+			if (!await checkedVolume(store, p)) return damaged;
 		} finally {
 			store.close();
 		}
@@ -282,7 +293,14 @@ async function repairOwn({ base, file, codec }: FilesOrder & { t: "repair-own" }
 	for (const [i, section] of images.entries()) {
 		const p = base[i]!;
 		if (p.own) await navigator.locks.request(`import volume ${placeOf(p)}`, async () => {
-			await takeImage(sectionOf(file, section), p, true, codec, (n) => say(done + n));
+			const store = await openStore(p, codec);
+			try {
+				if (await checkedVolume(store, p, true)) return;
+				if (store.id?.sha256 === p.digest && store.id.size !== p.bytes) await store.reset({ sha256: p.digest, size: p.bytes });
+				await keepImage(sectionOf(file, section), p, store, true, n => say(done + n));
+			} finally {
+				store.close();
+			}
 		});
 		done += section.bytes;
 	}

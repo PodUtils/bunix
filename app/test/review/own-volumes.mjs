@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: 0BSD
 import { createHash } from "node:crypto";
+import { buildSync } from "esbuild";
 import { forge, places } from "../forge.ts";
 import { main } from "../case.ts";
 import { describe } from "../../src/image-hash.ts";
@@ -20,8 +21,39 @@ function copy(volumes) {
 	return Array.from(forge({ head: { about, sections }, body, refuse: 1 }));
 }
 
+// A stale local write can pass the store checksum but differ from the private release.
+const staleWorker = buildSync({
+	stdin: { contents: `
+		import { ChunkStore } from "./mem/src/chunkstore.ts";
+		import { Codec } from "./mem/src/codec.ts";
+		import { opfsDir } from "./mem/src/files.ts";
+		import { listName } from "./mem/src/image.ts";
+		import { BUCKET, placeOf } from "./app/src/content.ts";
+		import { base64Bytes } from "./app/src/release.ts";
+		onmessage = async ({ data: { part, codec } }) => {
+			const c = new Codec(codec);
+			const s = await ChunkStore.open(await opfsDir(placeOf(part), BUCKET), c, { by: listName(c, base64Bytes(part.chunks)) });
+			try {
+				s.forget(0);
+				c.raw.fill(36, 0, s.length(0));
+				if (!s.store(0)) throw new Error("fixture could not write the chunk");
+				await s.finish(true);
+			} finally {
+				s.close();
+			}
+			postMessage("done");
+		};`, resolveDir: process.cwd() },
+	bundle: true, platform: "browser", format: "esm", write: false,
+}).outputFiles[0].contents;
+
+const options = { first(_req, res, path) {
+	if (path !== "/stale-store.js") return false;
+	res.writeHead(200, { "Content-Type": "text/javascript", "Cross-Origin-Embedder-Policy": "require-corp", "Cross-Origin-Resource-Policy": "same-origin" }).end(staleWorker);
+	return true;
+} };
+
 await main({
-	volumes: { async run(x) {
+	volumes: { options, async run(x) {
 		const tab = await x.tab();
 		await tab.waitView("setup");
 		const seen = await tab.p.evaluate(async ({ id, base, whole, other }) => {
@@ -60,13 +92,20 @@ await main({
 			const stillDamaged = await check(), repaired = await repair(whole), healthy = await check();
 			await images.removeEntry(base[1].tree, { recursive: true });
 			const lost = await check(), restored = await repair(whole);
-			return { missing, initial, damaged, wrong, stillDamaged, repaired, healthy, lost, restored,
+			await new Promise((resolve, reject) => {
+				const w = new Worker("/stale-store.js", { type: "module" });
+				w.onerror = e => { w.terminate(); reject(new Error(e.message)); };
+				w.onmessage = () => { w.terminate(); resolve(); };
+				w.postMessage({ part: base[1], codec });
+			});
+			const stale = await check(), fixed = await repair(whole), after = await check();
+			return { stale, fixed, after, missing, initial, damaged, wrong, stillDamaged, repaired, healthy, lost, restored,
 				current: await (await marker.getFile()).text() };
 		}, { id, base, whole: copy(data), other: copy([data[0], Buffer.alloc(12288, 77)]) });
 		const fault = (index, reason) => ({ index, digest: base[index].digest, reason });
-		x.eq(seen, { missing: fault(0, "missing"), initial: true, damaged: fault(1, "damaged"), wrong: "disk-other",
+		x.eq(seen, { stale: fault(1, "damaged"), fixed: true, after: null, missing: fault(0, "missing"), initial: true, damaged: fault(1, "damaged"), wrong: "disk-other",
 			stillDamaged: fault(1, "damaged"), repaired: true, healthy: null, lost: fault(1, "missing"), restored: true,
 			current: "written after the backup" }, "only matching private volumes are repaired");
-		x.note("Detected missing base, damaged layer and missing layer. Rejected another image. Kept the current disk marker.");
+		x.note("Detected missing and damaged private volumes. Repaired stale bytes that passed the store checksum. Rejected another image. Kept the current disk marker.");
 	} },
 });

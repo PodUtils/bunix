@@ -23,7 +23,7 @@ const fixture = `
 	const feature = { group: "code", packages: ["gcc"], needs: [], bytes: 1, space: 1, seconds: 1, packs: [] };
 	const opened = [], saved = Promise.withResolvers();
 	const session = Object.assign(new EventTarget(), {
-		record: first, state: "running", without: [], set: () => saved.promise,
+		machine: null, record: first, state: "running", without: [], set: () => saved.promise,
 		system: { features: { code: feature }, agent: { limits: { install: 1, remove: 1 } } }
 	});
 	const machines = { list: async () => [first, second], unfinished: async () => [] };
@@ -41,6 +41,7 @@ const fixture = `
 	const release = { system: "debian", parts: { [d]: { role: "kernel", bytes: 1 } }, systems: { debian: system } };
 	app.content = { has: async () => false, bytes: () => saved.promise, hold: fn => fn() };
 	const installs = [], drafts = [];
+	app.newest = release;
 	const welcome = () => {
 		const w = new Wizard(document.getElementById("setup"), release, {
 			browser: "Chromium", os: "Windows", memoryGiB: 4, free: 4e9, net: "", here: new Map(), rate: 1e6, slow: 1,

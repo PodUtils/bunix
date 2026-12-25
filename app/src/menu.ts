@@ -6,6 +6,7 @@ import { DiskControl } from "../../disk/src/control.ts";
 import { CodedError, faultOf } from "../../mem/src/codes.ts";
 import { Claim } from "./claim.ts";
 import { openCopy, openSaved, saveMachine } from "./files.ts";
+import { attachPageHelp, faultGuide, noticeGuide } from "./help.ts";
 import { diskRef, lockName } from "./machines.ts";
 import type { App } from "./main.ts";
 import { fillOff, fillOthers } from "./others.ts";
@@ -23,6 +24,10 @@ interface InstallPrompt extends Event {
 	prompt(): Promise<{ outcome: string }>;
 }
 
+interface FileLaunch {
+	setConsumer(receive: (launch: { files?: FileSystemFileHandle[] }) => void): void;
+}
+
 const LONG_JOB_MS = 60_000;
 
 export function relayAddresses(text: string): string[] | null {
@@ -35,9 +40,12 @@ export class Menu {
 	readonly app: App;
 	install: InstallPrompt | null = null;
 	#disk: DiskControl | null = null;
+	#fileWork: Promise<void> | null = null;
 
 	constructor(app: App) {
 		this.app = app;
+		attachPageHelp(() => app.newest);
+		if (new URLSearchParams(location.search).has("open-file")) this.#fileLaunch();
 		el("m-save").onclick = () => void this.do("save");
 		el("m-off").onclick = () => void this.do("off");
 		el("m-more").onclick = () => this.#more();
@@ -88,7 +96,8 @@ export class Menu {
 		await work.catch((e) => {
 			const f = faultOf(e);
 			this.app.note(`${what}: ${f.code}: ${f.detail}`);
-			notice(what, `${words.didNotWork} ${what === "recipe" ? f.detail : f.code === "unknown" ? "" : say(f.code, navigator.onLine)}`);
+			notice(what, `${words.didNotWork} ${what === "recipe" ? f.detail : f.code === "unknown" ? "" : say(f.code, navigator.onLine)}`, [], undefined,
+				Object.hasOwn(words.codes, f.code) ? faultGuide(f.code) : noticeGuide(what));
 		});
 	}
 
@@ -126,12 +135,53 @@ export class Menu {
 		location.assign("?home");
 	}
 
+	#file(work: () => Promise<void>): Promise<void> {
+		if (this.#fileWork) return this.#fileWork;
+		return this.#fileWork = work().finally(() => { this.#fileWork = null; });
+	}
+
 	_save(): Promise<void> {
-		return saveMachine(this.app);
+		return this.#file(() => saveMachine(this.app));
 	}
 
 	_open(): Promise<void> {
-		return openSaved(this.app);
+		return this.#file(() => openSaved(this.app));
+	}
+
+	#fileLaunch(): void {
+		const launch = (window as Window & { launchQueue?: FileLaunch }).launchQueue;
+		const pick = [{ text: words.pickCopy, run: () => this.do("open") }];
+		let queue = Promise.resolve();
+		const receive = async (handle: FileSystemFileHandle) => {
+			if (document.body.dataset.view === "problem") return notice("open", words.launchBlocked);
+			if (!handle.name.toLowerCase().endsWith(".bunix")) return notice("open", words.pickAgain, pick);
+			while (this.#fileWork) await this.#fileWork.catch(() => {});
+			let question: HTMLDialogElement | null;
+			while ((question = document.querySelector<HTMLDialogElement>("dialog[open]"))) {
+				await new Promise<void>(done => question!.addEventListener("close", () => done(), { once: true }));
+			}
+			await this.#file(async () => {
+				const source = el("open-source");
+				source.textContent = handle.name;
+				source.hidden = false;
+				try { await openSaved(this.app, handle); }
+				finally { source.hidden = true; source.textContent = ""; }
+			});
+		};
+		// The welcome page or the computer list is ready after the startup checks.
+		const ready = () => {
+			if (document.body.dataset.view === "wait") return;
+			observer.disconnect();
+			if (!launch) return notice("open", words.pickAgain, pick);
+			launch.setConsumer(({ files }) => {
+				for (const handle of files ?? []) {
+					queue = queue.then(() => receive(handle)).catch(() => notice("open", words.launchFailed, pick));
+				}
+			});
+		};
+		const observer = new MutationObserver(ready);
+		observer.observe(document.body, { attributes: true, attributeFilter: ["data-view"] });
+		ready();
 	}
 
 	async _erase(): Promise<void> {
@@ -201,7 +251,7 @@ export class Menu {
 			if (r.type === "error") notice("disk", words.diskError, [{ text: words.saveFile, run: () => this.do("save") }]);
 			else if (r.type === "space") {
 				if (r.state === "ok") dropNotice("space");
-				else notice("space", r.state === "low" ? words.low : words.stalled, r.state === "low" ? [] : [{ text: words.tryAgain, run: () => disk.retry() }], r.state === "low" ? words.close : "");
+				else notice("space", r.state === "low" ? words.low : words.stalled, r.state === "low" ? [] : [{ text: words.tryAgain, run: () => disk.retry() }], r.state === "low" ? words.close : "", r.state === "low" ? "faults/low" : "faults/disk-full");
 			}
 		};
 		let busySince = 0, wanted = false;

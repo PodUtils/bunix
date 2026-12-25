@@ -1,6 +1,6 @@
 # Set up Linux from a file
 
-A setup file saves the choices for creating another Linux computer. To back up your files and running machine, open **More → Save to a file**.
+A setup file saves the choices for creating another Linux computer. To back up your work, save your open documents in their programs, then choose **Save to a file** in the bar below Linux. That file contains the Linux disk. When you open the copy, Linux starts from that disk.
 
 Save a UTF-8 JSON file named `NAME.bunix.json`. Only `"bunix": 1` is required. Choices you leave out use the defaults for the selected system and the PC opening the file. An empty `features` array selects the basic system.
 

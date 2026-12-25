@@ -11,10 +11,11 @@
 // for a machine is also in the browser and in a file that was saved with the
 // whole system.
 
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { closeSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { scenePage } from "../design/scene/build.ts";
 import { PROTOCOL } from "../mem/src/protocol.ts";
@@ -139,7 +140,6 @@ const RUNTIME = ["vm-worker.js", "cpu-worker.js", "codec.wasm"];
 const sdkId = readFileSync(join(work, "sdk/id"), "utf8").trim(), runtime = several("runtime", "prompt", join(work, "page"), RUNTIME);
 /** This one is a part of the page itself: it takes the keys of the user from the first moment, and a request would cost time. */
 const EARLY = "keys-early.js";
-const scripts = readdirSync(join(work, "page")).filter((f) => !RUNTIME.includes(f) && f !== EARLY && f !== "stage.js").sort(), scriptBytes = scripts.reduce((n, f) => n + statSync(join(work, "page", f)).size, 0);
 
 /** The SDK says what a kernel and a pack expect of each other (js/core/pack.ts). */
 const { kernelPackAbi, packAbiId, packAbout } = await import(pathToFileURL(join(work, "sdk/js/core/pack.ts")).href) as {
@@ -209,36 +209,59 @@ for (const p of all) {
 	}
 	systems[p.id] = {
 		...p.system, kernel, variant, image, golden, packs, runtime, protocol: PROTOCOL, restoreAbi, packAbi, desktop, memoryMiB, diskGiB, features: featuresOf(p, selections, process.env.FEATURES === "all"), ...(selections.length ? { selections } : {}),
-		firstBytes: scriptBytes + parts[kernel]!.bytes + parts[runtime]!.bytes + (golden ? parts[golden]!.bytes : 0) + needs,
+		firstBytes: parts[kernel]!.bytes + parts[runtime]!.bytes + (golden ? parts[golden]!.bytes : 0) + needs,
 	};
 }
 const release: Release = { format: 1, title: all.map((p) => p.root.id).join(", "), system: all[0]!.id, systems, parts };
 origins();
+// The guide describes the systems this build can actually open.
+execFileSync(process.execPath, [join(here, "../design/site/site.ts"), join(work, "page"), "--publish", "--release"], {
+	input: JSON.stringify(release), stdio: ["pipe", "inherit", "inherit"],
+});
+const scripts = readdirSync(join(work, "page")).filter((f) => !RUNTIME.includes(f) && f !== "manifest.webmanifest" && f !== EARLY && f !== "stage.js").sort();
+const guides = JSON.parse(readFileSync(join(work, "page/help-pages.json"), "utf8")) as { pages: Record<string, string> };
+// Keep pictures available at their published URLs. Only pictures used by this
+// release belong in the first download and the verified offline shell.
+const guidePictures = new Set(readdirSync(join(here, "../design/site/pictures")));
+const references = [...Object.values(guides.pages), ...["app.js", "app.css", "manifest.webmanifest"].map(f => readFileSync(join(work, "page", f), "utf8"))].join("\n");
+const required = scripts.filter(f => !guidePictures.has(f) || references.includes(f));
+const scriptBytes = required.reduce((n, f) => n + statSync(join(work, "page", f)).size, 0);
+for (const system of Object.values(systems)) system.firstBytes += scriptBytes;
 const text = JSON.stringify(release), name = sha256(text);
 parseRelease(text);
 put(name, "release.json", Buffer.from(text));
 
 // --- the page ----------------------------------------------------------------------
 
-const statics = ["manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png"], place = (f: string) => join(here, f.endsWith("t") ? "page" : "../design/mark", f);
+const statics = ["manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png"], place = (f: string) => f === "manifest.webmanifest" ? join(work, "page", f) : join(here, "../design/mark", f);
 const first = systems[release.system]!.features?.desktop?.recommended ? "desktop" : "terminal";
 const { files: pictures, page } = scenePage(withEarly(readFileSync(join(here, "page/index.html"), "utf8"), readFileSync(join(work, "page", EARLY), "utf8").trim()), Object.entries(systems).flatMap(([id, s]) => [`${id}-terminal`, ...(s.features?.desktop ? [`${id}-desktop`] : []), ...(s.features?.["simple-look"] ? [`${id}-simple`] : [])]), `${release.system}-${first}`);
 pictures.push({ name: "scene/stage.js", path: join(work, "page/stage.js") });
 const sceneHashes = Object.fromEntries(pictures.map(f => [f.name, sha256(readFileSync(f.path))]));
 const worker = readFileSync(join(here, "../design/src/offline.ts"), "utf8");
 
-const build = sha256([...scripts.map((f) => `${f} ${sha256(readFileSync(join(work, "page", f)))}`), page, name, worker, JSON.stringify(sceneHashes), ...statics.map((f) => sha256(readFileSync(place(f)))), readFileSync(join(here, "src/sw.ts"), "utf8")].join("\n")).slice(0, 12);
+const build = sha256([...scripts.map((f) => `${f} ${sha256(readFileSync(join(work, "page", f)))}`), page, name, worker, readFileSync(join(here, "../design/site/worker.ts"), "utf8"), JSON.stringify(sceneHashes), ...statics.map((f) => sha256(readFileSync(place(f)))), readFileSync(join(here, "src/sw.ts"), "utf8")].join("\n")).slice(0, 12);
 const base = `p/${build}/`;
 rmSync(join(out, "p"), { recursive: true, force: true });
 mkdirSync(join(out, base), { recursive: true });
 for (const f of scripts) cpSync(join(work, "page", f), join(out, base, f));
 for (const f of pictures) cpSync(f.path, join(out, base, f.name));
 writeFileSync(join(out, "index.html"), page.replaceAll("%BASE%", base));
-for (const f of statics) copyFileSync(place(f), join(out, f));
+for (const f of statics) {
+	if (f === "manifest.webmanifest") writeFileSync(join(out, f), readFileSync(place(f), "utf8").replaceAll("%BASE%", base));
+	else copyFileSync(place(f), join(out, f));
+}
+rmSync(join(out, "help"), { recursive: true, force: true });
+for (const [route, template] of Object.entries(guides.pages)) {
+	if (!/^help\/(?:[a-z0-9-]+\/)*$/.test(route)) throw Error(`Invalid help route: ${route}`);
+	const file = join(out, route, "index.html");
+	mkdirSync(dirname(file), { recursive: true });
+	writeFileSync(file, template.replaceAll("%BASE%", base));
+}
 // The login from another PC (net/README.md). The page itself does not use them.
 const share = ["share/ssh.sh", "share/ssh.ps1", "share/copy.py", "guest/bunix-share"];
 for (const f of share) copyFileSync(join(here, "../net", f), join(out, basename(f)));
-const shell = ["./", "site.json", "config.json", "releases.json", ...statics, ...scripts.map((f) => base + f), contentPath(name, "release.json")];
+const shell = ["./", "site.json", "config.json", "releases.json", ...statics, ...required.map((f) => base + f), contentPath(name, "release.json")];
 const site: Site = { format: 1, build, shell, release: name };
 writeFileSync(join(out, "site.json"), `${JSON.stringify(site)}\n`);
 // Each publishing puts the earlier releases in here too (deploy/): the page takes the release of a saved file from this list only.
@@ -252,7 +275,7 @@ const hashes = Object.fromEntries(shell.map((path) => {
 	return [path, mutable ? null : sha256(readFileSync(join(out, path === "./" ? "index.html" : path)))];
 }));
 buildSync({
-	stdin: { contents: 'import "./src/sw.ts"; import "../design/src/offline.ts";', resolveDir: here }, bundle: true, format: "iife", minify: true, target: "chrome137", logLevel: "warning",
+	stdin: { contents: 'import "../design/site/worker.ts"; import "../design/src/offline.ts";', resolveDir: here }, bundle: true, format: "iife", minify: true, target: "chrome137", logLevel: "warning",
 	define: { SCENE_HASHES: JSON.stringify(sceneHashes), SHELL: JSON.stringify(hashes), BUILD: JSON.stringify(build) }, outfile: join(out, "sw.js"),
 });
 
@@ -264,5 +287,7 @@ writeFileSync(join(out, "_headers"), `/*
   Cross-Origin-Resource-Policy: same-origin
 /
   Cache-Control: public, max-age=0, must-revalidate, no-transform
+/help/*
+  Cache-Control: no-cache, no-transform
 ${share.map((f) => `/${basename(f)}\n  Content-Type: text/plain; charset=utf-8\n`).join("")}${["p", "c"].map((d) => `/${d}/*\n  Cache-Control: public, max-age=31536000, immutable\n`).join("")}`);
 console.log(`pack: build ${build}, release ${name.slice(0, 12)} (${release.title}), ${Object.entries(systems).map(([id, s]) => `${id}: golden ${s.golden ? `${(parts[s.golden]!.bytes / 1e6).toFixed(1)} MB` : "none"}, base start estimate ${(s.firstBytes / 1e6).toFixed(1)} MB`).join("; ")}`);

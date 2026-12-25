@@ -2,6 +2,7 @@
 // Small helpers for the page: views, the list of steps, one notice at a
 // time, questions, and the problem page. No state of the machine is here.
 
+import { faultGuide, guideUrl, noticeGuide } from "./help.ts";
 import type { Problem } from "./checks.ts";
 import type { Step } from "./session.ts";
 import { size, words } from "./words.ts";
@@ -37,6 +38,7 @@ function problemNode(p: Problem): HTMLElement {
 		for (const s of p.steps) ol.append(make("li", s));
 		box.append(ol);
 	}
+	box.append(make("a", words.faultHelp(p.id), { href: guideUrl(faultGuide(p.id)), target: "_blank", rel: "noopener" }));
 	return box;
 }
 
@@ -132,13 +134,17 @@ export interface Action {
 let current = "";
 
 /** Show one notice. A new one takes the place of the old one. */
-export function notice(id: string, text: string, actions: Action[] = [], closeText = "Close"): void {
+export function notice(id: string, text: string, actions: Action[] = [], closeText = "Close", topic = noticeGuide(id)): void {
 	// The same notice again keeps its buttons: one of them can have the focus of the keyboard.
 	const box = el("notice-buttons"), all = closeText ? [...actions, { text: closeText, run: () => {} }] : actions, same = current === id && all.length === box.children.length && all.every((a, i) => box.children[i]!.textContent === a.text);
 	current = id;
 	el("notice").hidden = false;
 	el("notice").dataset.id = id;
 	el("notice-text").textContent = text;
+	const guide = el<HTMLAnchorElement>("notice-guide");
+	guide.href = guideUrl(topic);
+	guide.textContent = words.noticeHelp;
+	el("notice").dataset.topic = topic;
 	if (!same) box.replaceChildren(...all.map((a) => make("button", a.text)));
 	for (const [i, a] of all.entries()) (box.children[i] as HTMLButtonElement).onclick = () => {
 		dropNotice(id);

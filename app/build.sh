@@ -62,7 +62,7 @@ step_page() {
 	export UNKERNEL_WASM IMAGE
 	rm -rf "$work/page"
 	mkdir -p "$work/page"
-	bundle "$work/page" "app=$here/src/main.ts" "keys-early=$here/src/keys-early.ts" "vm-worker=$here/src/vm-worker.ts" "net-worker=$here/src/net-worker.ts" \
+	bundle "$work/page" "help-search=$here/../design/site/search.ts" "app=$here/src/main.ts" "keys-early=$here/src/keys-early.ts" "vm-worker=$here/src/vm-worker.ts" "net-worker=$here/src/net-worker.ts" \
 		"files-worker=$here/src/files-worker.ts" "load-worker=$here/src/setup/load-worker.ts" "probe-worker=$here/src/probe.ts" "cpu-worker=$work/sdk/js/web/web-cpu-entry.ts"
 	# The look (design/): its style sheets, its fonts, and real pictures of the systems. The CSS and the code name them beside themselves.
 	look=$here/../design

@@ -51,3 +51,57 @@ body[data-view=machine] #top, body:not([data-view=machine]) #bar { display: none
 	.machine-first { width: 100%; min-height: 0; margin-bottom: 1.5rem; }
 	#home .machines li { grid-template-columns: 6rem 1fr; } .machines li > p { grid-column: 2; } .machines img { width: 6rem; height: 3.2rem; grid-row: span 2; }
 }
+
+/* Let the other computers use the space below the last computer's picture. */
+body[data-view=home] { --edge: clamp(1.15rem, 4.6vw, 7rem); }
+body[data-view=home] #home .machines {
+	background: transparent;
+	border-block: 1px solid var(--line);
+	border-radius: 0;
+	padding: 0;
+}
+body[data-view=home] #home .machines li + li { border-top: 1px solid var(--line); }
+body[data-view=home] #home .machines .row { margin: 0; }
+@media (min-width: 60rem) {
+	body[data-view=home][data-stage] { --home-picture-height: min(79svh, 46vw); }
+	body[data-view=home][data-stage] #sheet { position: absolute; inset: 0 0 auto; height: calc(var(--home-picture-height) + 3rem); }
+	body[data-view=home][data-stage] #home {
+		display: grid;
+		width: 100%;
+		padding-inline: var(--edge);
+		grid-template-columns: minmax(0, 36%) minmax(0, 1fr);
+	}
+	body[data-view=home][data-stage] #home::before {
+		content: "";
+		grid-area: 1 / 2 / span 2;
+		min-height: var(--home-picture-height);
+	}
+	body[data-view=home][data-stage] #home-title { grid-area: 1 / 1; align-self: end; }
+	body[data-view=home][data-stage] .machine-first { grid-area: 2 / 1; align-self: start; }
+	body[data-view=home] #home .machines { grid-column: 1 / -1; }
+	body[data-view=home] #home .machines li { grid-template-columns: minmax(0, 1fr) auto; align-items: center; padding-block: .9rem; }
+}
+@media (max-width: 32rem) {
+	body[data-view=home] #home .machines li { grid-template-columns: minmax(0, 1fr); }
+	body[data-view=home] #home .machines li > .row { grid-column: 1; grid-row: auto; justify-self: start; }
+}
+
+/* A library row with a preview still leaves both actions reachable. */
+body[data-view=home] #home .machines li:has(> .home-picture) { grid-template-columns: 6rem minmax(0, 1fr) auto; gap: .35rem 1rem; }
+body[data-view=home] #home .machines li > .home-picture { grid-column: 1; grid-row: 1; align-self: center; }
+body[data-view=home] #home .machines .home-picture img { display: block; width: 100%; height: auto; border: 1px solid var(--line); }
+body[data-view=home] #home .machines li > .home-picture + div { grid-column: 2; grid-row: 1; }
+body[data-view=home] #home .machines li > .home-picture ~ .row { grid-column: 3; grid-row: 1; }
+@media (max-width: 35rem) {
+	body[data-view=home] #home .machines li:has(> .home-picture) { grid-template-columns: 4rem minmax(0, 1fr); }
+	body[data-view=home] #home .machines li > .home-picture ~ .row { grid-column: 2; grid-row: 2; justify-self: start; }
+}
+
+/* The setup steps use the right side of the header. Keep Help beside the name. */
+#top:has(#help-top) { justify-content: flex-start; }
+#help-top { padding-block: .3rem; }
+#page-help { position: relative; z-index: 2; flex: none; padding: .85rem var(--edge); background: var(--field); border-block: 1px solid var(--line); }
+#page-help p { max-width: 65ch; margin: .3rem 0; }
+#page-help nav { display: flex; align-items: baseline; flex-wrap: wrap; gap: .2rem 1.25rem; }
+#page-help button { min-height: 2rem; padding: .2rem 0; }
+body[data-view=machine] #page-help { height: min(12rem, 32dvh); overflow: auto; padding-inline: 1rem; }

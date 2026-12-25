@@ -1,0 +1,28 @@
+{
+	"id": "/",
+	"scope": "/",
+	"start_url": "/",
+	"name": "bunix — Linux in this browser",
+	"short_name": "bunix",
+	"description": "Open your Linux computers, continue setup and find help.",
+	"lang": "en",
+	"display": "standalone",
+	"background_color": "#eeefea",
+	"theme_color": "#eeefea",
+	"icons": [
+		{"src":"/icon-192.png","sizes":"192x192","type":"image/png","purpose":"any maskable"},
+		{"src":"/icon-512.png","sizes":"512x512","type":"image/png","purpose":"any maskable"},
+		{"src":"/icon.svg","sizes":"any","type":"image/svg+xml","purpose":"any"}
+	],
+	"shortcuts": [
+		{"name":"Open Linux","url":"/"},
+		{"name":"Set up another Linux","url":"/setup/welcome/"},
+		{"name":"Help","url":"/help/"}
+	],
+	"file_handlers": [
+		{"action":"/open/?import=1","accept":{"application/octet-stream":[".bunix"]}}
+	],
+	"screenshots": [
+		{"src":"/desktop-light.webp","sizes":"800x500","type":"image/webp","form_factor":"wide","label":"Firefox open above the dock on the Linux desktop"}
+	]
+}

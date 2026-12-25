@@ -56,6 +56,7 @@ run_browser() {
 	[ -x "${CHROME:-}" ] || { bad "no Chromium: run scripts/setup.sh chromium, or set CHROME"; return; }
 	node disk/test/browser/checks.ts || bad "disk/test/browser/checks.ts"
 	node design/test/budget.ts || bad "design/test/budget.ts"
+	if sdk; then node design/test/site.ts || bad "design/test/site.ts"; fi
 }
 
 [ "$#" -gt 0 ] || set -- types unit sim

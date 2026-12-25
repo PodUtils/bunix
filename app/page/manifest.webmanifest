@@ -1,17 +1,31 @@
 {
+	"id": "./",
 	"name": "bunix",
 	"short_name": "bunix",
-	"description": "A complete Linux that runs in the browser.",
-	"id": "./",
+	"lang": "en",
+	"description": "Open your Linux computers, set up another one or read the guides.",
 	"start_url": "./",
 	"scope": "./",
 	"display": "standalone",
-	"background_color": "#24211e",
-	"theme_color": "#24211e",
+	"background_color": "#eeefea",
+	"theme_color": "#eeefea",
 	"icons": [
 		{ "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
 		{ "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
 		{ "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
 		{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }
+	],
+	"shortcuts": [
+		{ "name": "Open Linux", "url": "./" },
+		{ "name": "Set up another Linux", "url": "./?new" },
+		{ "name": "Help", "url": "./help/" }
+	],
+	"launch_handler": { "client_mode": "navigate-new" },
+	"file_handlers": [
+		{ "action": "./?home&open-file", "accept": { "application/octet-stream": [".bunix"] } }
+	],
+	"screenshots": [
+		{ "src": "%BASE%firefox-light.webp", "sizes": "800x500", "type": "image/webp", "form_factor": "wide", "label": "Firefox open on the Linux desktop" },
+		{ "src": "%BASE%debian-terminal-light.webp", "sizes": "800x500", "type": "image/webp", "form_factor": "wide", "label": "Commands and their output in a Debian terminal" }
 	]
 }

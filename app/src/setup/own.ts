@@ -12,7 +12,7 @@ import { dropImport, holdImport } from "../import-files.ts";
 import { farOf, readImportInfo, type ImportEnd, type ImportInfo, type ImportOrder } from "../import-run.ts";
 import { lockName, type MachineRecord } from "../machines.ts";
 import type { App } from "../main.ts";
-import { part, type Release } from "../release.ts";
+import { part, partsOf, type Release } from "../release.ts";
 import { releaseWith } from "../releases.ts";
 import { onFiles } from "../store.ts";
 import type { Settings } from "./recipe.ts";
@@ -64,7 +64,12 @@ export function ownRelease(volumes: Parameters<typeof releaseWith>[0][], metadat
 	if (!fit) throw new CodedError("protocol", "this page cannot run it");
 	const { release } = fit, { features: _, desktop: _d, ...s } = release.systems[system]!, { limits } = s.agent;
 	const kept = Object.fromEntries(Object.entries(limits).filter(([op]) => !["settings", "install", "remove", "manual", "check", "try", "import"].includes(op)));
-	return { ...release, title: info.title, systems: { [system]: { ...s, title: info.title, version: info.version, family: info.id, english: true, agent: { ...s.agent, limits: kept } } } };
+	const machine = {
+		...s, title: info.title, version: info.version, family: info.id, english: true, agent: { ...s.agent, limits: kept },
+		layers: layers.map(p => p.digest), layered: [],
+	};
+	const parts = Object.fromEntries(partsOf(machine).map(d => [d, release.parts[d]!]));
+	return { ...release, title: info.title, systems: { [system]: machine }, parts };
 }
 
 export interface OwnOptions {

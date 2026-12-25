@@ -70,3 +70,20 @@ test("an extra output volume is refused before its staging file opens", async ()
 	}), { code: "content-damaged" });
 	assert.equal(opened, MAX_LAYERS + 1);
 });
+
+test("a private machine keeps only the volumes that the person brought", async () => {
+	const { ownRelease } = await import("../../src/setup/own.ts");
+	const { release } = await import("../unit/fakes.ts");
+	const { release: site } = await release();
+	const host = site.systems[site.system], extra = "3".repeat(64);
+	site.parts[extra] = { role: "layer", need: "offline", bytes: 1, files: [] };
+	host.layers = [extra];
+	host.layered = ["desktop"];
+	const base = { digest: "1".repeat(64), tree: "2".repeat(64), bytes: 1, chunks: "AAAA" };
+	const plan = ownRelease([base], { id: "debian", version: "13", title: "Debian" }, site.system, site);
+	const machine = plan.systems[site.system];
+	assert.deepEqual(machine.layers ?? [], []);
+	assert.deepEqual(machine.layered ?? [], []);
+	assert.deepEqual(Object.keys(plan.parts).sort(), [base.digest, host.kernel, host.runtime].sort());
+	assert.deepEqual(host.layers, [extra]);
+});

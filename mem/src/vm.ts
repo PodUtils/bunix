@@ -217,11 +217,11 @@ export class Vm {
 	}
 
 	/** Start the guest agent. Its first answer means that user space runs. */
-	async startAgent(): Promise<void> {
+	async startAgent(timeout?: number): Promise<void> {
 		const { file, args } = this.#cfg.agent;
-		this.#agentAt = performance.now();
+		this.#agentAt = Infinity;
 		try {
-			const agent = new GuestAgent(await this.kernel.spawn(file, args, { pty: false, user: "root" }) as never);
+			const agent = new GuestAgent(await this.kernel.spawn(file, args, { pty: false, user: "root", timeout, signal: this.#background.signal }) as never);
 			// Only an answer shows that this release runs, and only then can an older save go.
 			await agent.mem();
 			this.agent = agent;
@@ -229,7 +229,7 @@ export class Vm {
 			// Nobody can say what the user runs.
 			this.#jobs = null;
 			throw e;
-		}
+		} finally { this.#agentAt = performance.now(); }
 		await this.#sample();
 		this.settle();
 	}

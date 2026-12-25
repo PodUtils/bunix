@@ -108,6 +108,9 @@ function bootBytes(path: string): number {
 	return b.toString("latin1", 0, 8) === "KWDISTRO" ? Number(b.readBigUInt64LE(24)) : 0;
 }
 
+/** What app/build.sh makes itself. */
+const MADE_HERE: readonly Role[] = ["golden", "runtime", "desktop"];
+
 /** Where the bytes of a part were made: the lock file says it for the inputs, and this build says it for its own (scripts/origin.mjs). */
 function origins(): void {
 	const files = Object.values((JSON.parse(readFileSync(join(import.meta.dirname, "../inputs.lock.json"), "utf8")) as { release: { files: Record<string, { sha256: string; origin?: { repo: string; run: number } }> } }).release.files);
@@ -115,7 +118,7 @@ function origins(): void {
 	for (const [d, p] of Object.entries(parts)) {
 		const from = files.find((f) => f.sha256 === d)?.origin;
 		if (from) p.origin = `${from.repo} run ${from.run}`;
-		else if ((repo && run || own) && (p.role === "golden" || p.role === "runtime")) p.origin = own ?? `${repo} run ${run}`;
+		else if ((repo && run || own) && MADE_HERE.includes(p.role)) p.origin = own ?? `${repo} run ${run}`;
 	}
 }
 

@@ -62,6 +62,7 @@ jobs:
           echo '{ "relayFile": "relay.json", "spare": ["r/"] }' >app/dist/config.json
           python3 -I scripts/private-names.py --files app/dist
           node scripts/check-list.mjs app/dist
+          node scripts/origin.mjs check "app/dist/c/$(node -p 'JSON.parse(require("fs").readFileSync("app/dist/site.json", "utf8")).release')/release.json" --names
           tar -cf "$RUNNER_TEMP/site.tar" -C app/dist .
           mkdir "$RUNNER_TEMP/unpacked" && tar -xf "$RUNNER_TEMP/site.tar" -C "$RUNNER_TEMP/unpacked"
           node app/relay-file.ts "$RUNNER_TEMP/unpacked/relay.json"

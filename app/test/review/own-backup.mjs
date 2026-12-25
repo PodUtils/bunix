@@ -486,7 +486,7 @@ await main({
 			const choose = b.p.waitForEvent("filechooser");
 			await b.p.evaluate("void bunix.menu.do('open')");
 			await (await choose).setFiles(file);
-			await b.p.click("#ask-yes");
+			await b.p.click("#d-open[open] #open-ok");
 			await b.waitRunning(240_000);
 			const after = await details(b);
 			x.eq(await b.must("sha256sum /home/user/review-file", "user"), sum, "user file on the destination");

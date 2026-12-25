@@ -6,27 +6,30 @@ import { join, resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { FIRST, TEXT, prompt, serve, sleep, type, until } from "../../../scripts/site-user.mjs";
 import { delayMaintenance, maskMaintenance, maintenanceLog, units, verifyLater } from "./maintenance.mjs";
+import { bootResult, watchSetupBoot } from "./boot-route.mjs";
 import { deferBackground, prefixResult, takeLastSample, traceGuestReads, watchPrefix } from "./prefix.mjs";
 
 const [choice, oldDir, newDir, mode = "pairs", service] = process.argv.slice(2);
-if (!["text", "recommended"].includes(choice) || !oldDir || !newDir || !["pairs", "later-pairs", "trace", "scene-trace", "prefix-trace", "fill-trace", "fill-pairs", "maintenance-trace", "sample"].includes(mode)) {
-	throw Error("Usage: node design/site/test/first-visit.mjs text|recommended OLD_DIR NEW_DIR [pairs|later-pairs|trace|scene-trace|prefix-trace|fill-trace|fill-pairs|maintenance-trace|sample] [dpkg-db-backup.service|systemd-tmpfiles-clean.service|later]");
+if (!["text", "recommended"].includes(choice) || !oldDir || !newDir || !["pairs", "later-pairs", "trace", "scene-trace", "boot-trace", "boot-pairs", "prefix-trace", "fill-trace", "fill-pairs", "maintenance-trace", "sample"].includes(mode)) {
+	throw Error("Usage: node design/site/test/first-visit.mjs text|recommended OLD_DIR NEW_DIR [pairs|later-pairs|trace|scene-trace|boot-trace|boot-pairs|prefix-trace|fill-trace|fill-pairs|maintenance-trace|sample] [dpkg-db-backup.service|systemd-tmpfiles-clean.service|later]");
 }
 const dirs = [oldDir, newDir].map(dir => resolve(dir));
 const sceneTrace = mode === "scene-trace", sameMaintenance = mode === "maintenance-trace";
 const laterPairs = mode === "later-pairs", maintenance = sameMaintenance || laterPairs;
 const later = laterPairs || service === "later";
 if (service && (!sameMaintenance || ![...units, "later"].includes(service))) throw Error("Unknown maintenance trial.");
+const bootTrace = mode === "boot-trace" || mode === "boot-pairs";
+if (bootTrace) assert.equal(choice, "text", "the boot comparison needs text only");
 const fillTrace = mode === "fill-trace";
 const fillPairs = mode === "fill-pairs";
 const prefixTrace = mode === "prefix-trace" || fillTrace;
 const trialUnits = later ? [] : service ? [service] : units;
 if (fillTrace || fillPairs) assert.equal(choice, "text", "the background comparison needs text setup");
 if (maintenance) assert.equal(choice, "text", "the maintenance comparison needs text setup");
-if (sceneTrace || sameMaintenance || prefixTrace || fillPairs) assert.equal(realpathSync(dirs[0]), realpathSync(dirs[1]), mode + " needs the same published directory twice");
+if (bootTrace || sceneTrace || sameMaintenance || prefixTrace || fillPairs) assert.equal(realpathSync(dirs[0]), realpathSync(dirs[1]), mode + " needs the same published directory twice");
 const builds = dirs.map(dir => JSON.parse(readFileSync(join(dir, "site.json"), "utf8")).build);
 const results = [[], []];
-const sample = mode === "sample", tenPairs = mode === "pairs" || laterPairs || fillPairs;
+const sample = mode === "sample", tenPairs = mode === "pairs" || mode === "boot-pairs" || laterPairs || fillPairs;
 const timed = tenPairs || sample;
 const pairs = sample ? 1 : tenPairs ? 10 : 2;
 console.log(JSON.stringify({ builds, choice, mode, ...(maintenance ? { trialUnits, later } : {}), pairs, order: sample ? "AB" : "AB then BA, repeated", mbit: 20, rttMs: 40 }));
@@ -78,11 +81,16 @@ async function visit(dir, index) {
 				requests.push([phase, pathname]);
 			}
 		};
-		if (!tenPairs) page.context().on("request", trace);
+		if (!tenPairs || bootTrace) page.context().on("request", trace);
 		await page.goto(server.url);
 		await until(page, FIRST, 120000);
 		await sleep(500);
 		const button = await startChoice(page);
+		const front = button === "#start";
+		if (bootTrace) {
+			if (front && index === 1) await page.evaluate(() => { window.bunix.hooks.session = { ...window.bunix.hooks.session, cold: true }; });
+			if (!front) await page.evaluate(watchSetupBoot, index === 1);
+		}
 		if (prefixTrace) await page.evaluate(traceGuestReads);
 		if ((fillTrace || fillPairs) && index === 1) await page.evaluate(deferBackground);
 		if (maintenance || prefixTrace || fillPairs) assert.notEqual(button, "#start", "this comparison needs the setup wizard");
@@ -144,6 +152,14 @@ async function visit(dir, index) {
 			await type(page, "tar --version >/dev/null && echo Cached$((13*7))OK", "/Cached91OK/");
 			offline = true;
 		}
+		let boot;
+		if (bootTrace) {
+			const boots = await page.evaluate(front => front ? [{ fresh: true, how: window.bunix.session.how }] : window.setupBoots, front);
+			const site = JSON.parse(readFileSync(join(dir, "site.json"), "utf8"));
+			const release = JSON.parse(readFileSync(join(dir, "c", site.release, "release.json"), "utf8"));
+			const prepared = front ? index === 0 : index === 1;
+			boot = bootResult(boots, prepared ? "source" : "booted", requests, release);
+		}
 		let activity;
 		if (maintenance) {
 			assert.deepEqual(recipe, [], "the two visits must install text only");
@@ -154,7 +170,7 @@ async function visit(dir, index) {
 			activity = await maintenanceLog(page, trial ? trialUnits : [], Number(stamp[1]), wallSeconds);
 			if (trial && later) activity.finished = await verifyLater(page, activity, wallSeconds);
 		}
-		return { browser: browser.version(), recipe, ...(hardware ? { hardware } : {}), ...(prefix ? { prefix } : {}), ...(offline ? { offline } : {}), ...(activity ? { activity } : {}), ...(sceneTrace ? { dynamicScene: !skip } : {}), ...(timed ? { marks } : {}), ...(!tenPairs ? { requests } : {}) };
+		return { browser: browser.version(), recipe, ...(boot ? { boot } : {}), ...(hardware ? { hardware } : {}), ...(prefix ? { prefix } : {}), ...(offline ? { offline } : {}), ...(activity ? { activity } : {}), ...(sceneTrace ? { dynamicScene: !skip } : {}), ...(timed ? { marks } : {}), ...(!tenPairs ? { requests } : {}) };
 	} finally {
 		try { await browser?.close(); } finally { server.stop(); }
 	}

@@ -6,6 +6,9 @@
 //   remove       the desktop goes again: its programs, its files and the room; what the user has chosen stays
 //   cuts         the browser is killed at many moments of the installation: Linux is well, and the installation goes on
 //   old          the same in a Linux that the version OLD_SITE has made
+//   tab, line, full   as cuts, with a closed tab, a lost line and a full drive in Linux
+//   update       a Linux with the desktop of OLD_SITE (a layer) gets the newer one
+//   update-cut   the same, and the browser is killed while the new files are unpacked
 //
 // It needs the internet for the packages, and a build whose layers have the package beside them.
 
@@ -13,9 +16,9 @@ import { rmSync } from "node:fs";
 import { Switch } from "./builds.ts";
 import { main, type Bench } from "./case.ts";
 import { asInSetup } from "./desktop-picture.ts";
-import { ready as opened } from "./desktop-steps.ts";
+import { ready as opened, SCREEN } from "./desktop-steps.ts";
 import { deployed, newPage, programs } from "./later-steps.ts";
-import { leave, open, own, page, ready, text, until } from "./setup-steps.ts";
+import { leave, open, own, page, press, ready, text, until } from "./setup-steps.ts";
 import { PROMPT, sleep, type Tab } from "./site.ts";
 
 type Theme = "light" | "dark";
@@ -133,6 +136,157 @@ async function cuts(x: Bench): Promise<void> {
 	x.eq(await t.must(WELL), good, "Linux is well");
 }
 
+/** The other ways in which an installation is cut. After each one the terminal is there, the files are whole, and "Continue" or "Try again" goes on. */
+type How = "tab" | "line" | "full";
+const FILL = "/home/user/filler";
+const fill = (leave: number) => `fallocate -l $(($(df -Pk / | awk 'NR == 2 { print $4 }') - ${leave}))KiB ${FILL}`;
+
+async function broken(x: Bench, how: How): Promise<void> {
+	let t = await textOnly(x);
+	const good = await t.must(WELL), whole = good.split("\n").slice(0, 2).join("\n"), files = () => t.must("cat /home/user/file; sha256sum </home/user/big");
+	if (how === "full") await t.must(fill(150 * 1024));
+	await begin(x, t, ["desktop"]);
+	const moments = how === "full" ? [MOMENTS[0]!] : how === "line" ? [MOMENTS[0]!] : MOMENTS;
+	for (const [name, re] of moments) {
+		if (how !== "full") for (const end = Date.now() + 15 * 60_000; ; await sleep(20)) {
+			const [is, there] = await t.p.evaluate(`[document.getElementById("setup").dataset.page, ${re}.test(document.querySelector("#setup-say pre")?.textContent ?? "")]`) as [string, boolean];
+			if (there) break;
+			if (is === "ready" || Date.now() > end) throw new Error(`${name} did not come: ${is}`);
+		}
+		if (how === "tab") {
+			const gone = t.p as unknown as { close(): Promise<void> };
+			const other = await x.tab();
+			await gone.close();
+			await (other.p as unknown as { close(): Promise<void> }).close().catch(() => {});
+			t = await open(x);
+			await t.mayStartAnew("the tab was closed in an installation");
+			await t.waitRunning();
+			x.eq(await files(), whole, `the files after a closed tab in: ${name}`);
+			await until(t, "the notice about the cut change", "!document.getElementById('notice').hidden && /still changing your programs/.test(document.getElementById('notice').innerText)", 180_000);
+			const apt = await t.sh("apt-get install -y -q --no-install-recommends sl >/dev/null 2>/tmp/said && apt-get remove -y -q sl >/dev/null 2>&1; e=$?; cat /tmp/said; exit $e", "root", 300_000);
+			x.eq(apt.exitCode, 0, `apt works before Continue after a closed tab during ${name}: ${apt.stdout.slice(-200)}`);
+			await t.p.click("#notice-buttons button:text-is('Continue')");
+			x.note(`closed the tab in ${name}: files whole, apt works, goes on`);
+			continue;
+		}
+		// The line or the room goes while Linux runs, and comes back when the page has said so.
+		if (how === "line") await t.must("ip link set eth0 down");
+		await until(t, "the page says that it stopped", "[...document.querySelectorAll('#setup .trouble:not([hidden]) button')].some((b) => b.textContent === 'Try again')", 20 * 60_000);
+		const said = await text(t);
+		x.note(`${how}: the page says: ${said.replace(/\s+/g, " ").slice(0, 300)}`);
+		await (t.p as unknown as { screenshot(o: object): Promise<unknown> }).screenshot({ path: `${process.env.PICTURES ?? x.dir}/cut-${how}.png` });
+		x.eq(await files(), whole, `the files while it is stopped`);
+		if (how === "full") x.match(said, /Linux ran out of space/);
+		await t.must(how === "line" ? "ip link set eth0 up" : `rm ${FILL}`);
+		await t.p.click("#setup .trouble:not([hidden]) button:text-is('Try again')");
+	}
+	await finish(x, t);
+	x.eq(await t.must(WELL), good, "Linux is well");
+}
+
+/** Lines of a pen that was not there before. Each press that X gets is one of them. */
+async function strokes(x: Bench, t: Tab): Promise<number> {
+	await t.must("export DISPLAY=:0; : >/tmp/pen; setsid xinput test-xi2 --root >/tmp/pen 2>&1 </dev/null & sleep 1; test -s /tmp/pen || sleep 2", "user");
+	const at = await t.p.evaluate(`(({ x, y, width, height }) => [x + width * 0.55, y + height * 0.35])(${SCREEN}.getBoundingClientRect())`) as [number, number];
+	const p = t.p as unknown as { context(): { newCDPSession(p: object): Promise<{ send(m: string, o: object): Promise<void> }> } };
+	const cdp = await p.context().newCDPSession(t.p as unknown as object);
+	for (let i = 0; i < 32; i++) {
+		const send = (type: string, dx: number, force: number) => cdp.send("Input.dispatchMouseEvent", { type, x: at[0] + dx, y: at[1] + i * 2, force, buttons: force ? 1 : 0, button: "left", pointerType: "pen", clickCount: 1 });
+		await send("mousePressed", 0, 0.4);
+		await send("mouseMoved", 12, 0.6);
+		await send("mouseReleased", 24, 0);
+		await sleep(250);
+	}
+	await sleep(2000);
+	const got = await t.must("pkill -x xinput; awk '/RawButtonPress/ { getline; if ($2 == 2) n++ } END { print n + 0 }' /tmp/pen", "user");
+	return Number(got);
+}
+
+/** A Linux with the desktop in a layer, set up on the old site with choices of its own, and then the page under test. */
+async function updated(x: Bench, cut: boolean): Promise<void> {
+	const was = process.env.OLD_SITE, now = process.env.OUT!;
+	if (!was) throw new Error("OLD_SITE: the files of the version before");
+	const from = deployed(`${x.dir}-old`, was, was), to = deployed(`${x.dir}-new`, now, now, was), show = new Switch(x, from);
+	const picture = async (t: Tab, name: string) => void await (t.p as unknown as { screenshot(o: object): Promise<unknown> }).screenshot({ path: `${process.env.PICTURES ?? x.dir}/${name}.png` });
+	const desktop = async (t: Tab) => {
+		await t.p.click("#m-desktop");
+		await opened(t);
+		await sleep(5000);
+		await t.p.keyboard.press("Escape");
+	};
+	try {
+		await show.to(from);
+		let t = await open(x);
+		await own(t, "use");
+		await t.p.click("#use-desktop");
+		await t.p.click("#setup button.main");
+		await t.waitFor("document.getElementById('feature-browser')");
+		if (await t.p.evaluate("document.getElementById('feature-browser').checked")) await t.p.click("#feature-browser");
+		await press(x, t, ["features", "pc", "summary"]);
+		await t.p.click("#setup button.main");
+		await t.waitRunning();
+		await t.must("mkdir -p /home/user/.config/bunix; printf 'dark 1\\n' >/home/user/.config/bunix/look.conf; echo mine >/home/user/file; chown -R user: /home/user; echo '# mine' >>/etc/X11/icewm/preferences; sync");
+		const look = await t.must("cat /home/user/.config/bunix/look.conf");
+		await until(t, "a save", "bunix.session.machine.stats?.saved", 60_000);
+		await t.parked();
+		await leave(x, t);
+		await show.to(to);
+		t = await newPage(x, to);
+		await until(t, "the offer of a newer desktop", "!document.getElementById('notice').hidden && /A newer desktop is ready/.test(document.getElementById('notice').innerText)", 180_000);
+		await picture(t, "update-notice");
+		x.note(`offered: ${await t.p.evaluate("document.getElementById('notice-text').textContent")}`);
+		if (!cut) {
+			await desktop(t);
+			x.note(`pen before the update: ${await strokes(x, t)} of 32 lines`);
+			await t.p.click("#m-terminal").catch(() => {});
+		}
+		const begun = async () => {
+			await programs(t);
+			await t.p.click("#desktop-update");
+			x.match(await text(t), /Updates the desktop\. That downloads about [\d.]+ [MK]B and needs about \d+ MB on the drive\. Linux restarts once to use it\./);
+			await picture(t, "update-before-the-click");
+			await t.p.click("#setup button.main");
+		};
+		const t0 = Date.now();
+		await begun();
+		if (cut) {
+			for (const end = Date.now() + 10 * 60_000; !await t.p.evaluate(`/Unpacking bunix-desktop|Preparing to unpack package.deb/.test(document.querySelector("#setup-say pre")?.textContent ?? "")`); await sleep(20)) if (Date.now() > end) throw new Error("the unpacking did not come");
+			x.b.kill("browser");
+			await x.b.gone();
+			await x.browser();
+			t = await open(x, "kill");
+			await t.mayStartAnew("the browser died in an update");
+			await t.waitRunning();
+			await until(t, "the notice about the cut change", "!document.getElementById('notice').hidden && /still changing your programs/.test(document.getElementById('notice').innerText)", 180_000);
+			x.eq(await t.must("dpkg --audit; test -x /usr/lib/podos/web-desktop && cat /home/user/file"), "mine", "whole again before Continue");
+			await t.p.click("#notice-buttons button:text-is('Continue')");
+		}
+		await until(t, "the end of the update", "document.getElementById('setup').dataset.page === 'ready'", 20 * 60_000);
+		x.match(await text(t), /The desktop is updated\./);
+		await picture(t, "update-done");
+		await t.p.click("#setup button.main");
+		await opened(t);
+		await t.mayStartAnew("the desktop was updated");
+		x.note(`update: ${((Date.now() - t0) / 1000).toFixed(0)} s from the click to the new desktop`);
+		await picture(t, "update-desktop");
+		x.match(await t.must("dpkg-query -W -f '${db:Status-Abbrev} ${Version}' bunix-desktop"), /^ii +\d+\+[0-9a-f]{12}$/);
+		x.eq(await t.must("dpkg --audit; cat /home/user/file"), "mine", "the file of the user");
+		x.eq(await t.must("cat /home/user/.config/bunix/look.conf"), look, "the look of the user");
+		x.match(await t.must("cat /var/lib/bunix/replaced/etc/X11/icewm/preferences"), /# mine$/, "what the user had changed in /etc");
+		x.eq(await t.must("cd /tmp; (aplay -q /usr/share/sounds/alsa/Front_Center.wav; echo $? >one) & sleep 0.3; aplay -q /usr/share/sounds/alsa/Front_Center.wav; echo $? >two; wait; cat one two", "user", 120_000), "0\n0", "two programs with sound");
+		const lines = await strokes(x, t);
+		x.note(`pen after the update: ${lines} of 32 lines`);
+		x.eq(lines, 32, "no line of the pen is lost");
+		await programs(t);
+		if (!await t.p.evaluate("!!document.getElementById('feature-screen-reader')")) await t.p.click("#features-all");
+		x.eq(await t.p.evaluate("!!document.getElementById('feature-screen-reader') && !document.getElementById('desktop-update')"), true, "the screen reader is offered, and no update any more");
+		await picture(t, "update-programs-after");
+	} finally {
+		show.end();
+		for (const d of [from, to]) rmSync(d, { recursive: true, force: true });
+	}
+}
+
 async function old(x: Bench): Promise<void> {
 	const was = process.env.OLD_SITE, now = process.env.OUT!;
 	if (!was) throw new Error("OLD_SITE: the files of the version before");
@@ -152,4 +306,4 @@ async function old(x: Bench): Promise<void> {
 	}
 }
 
-await main({ light: { run: looks("light") }, dark: { run: looks("dark") }, remove: { run: remove }, cuts: { run: cuts }, old: { run: old } });
+await main({ light: { run: looks("light") }, dark: { run: looks("dark") }, remove: { run: remove }, cuts: { run: cuts }, old: { run: old }, tab: { run: (x) => broken(x, "tab") }, line: { run: (x) => broken(x, "line") }, full: { run: (x) => broken(x, "full") }, update: { run: (x) => updated(x, false) }, "update-cut": { run: (x) => updated(x, true) } });

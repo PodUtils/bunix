@@ -5,6 +5,9 @@
 //
 //   node app/test/visits.ts [ROUNDS]      OUT: the site of one system
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { join } from "node:path";
 import { forGolden, setupGolden } from "../systems/golden-choice.ts";
 import { withSelection } from "../systems/layers.ts";
 import type { Release } from "../src/release.ts";
@@ -26,6 +29,20 @@ async function answer(t: Tab, from: number): Promise<number> {
 	return Date.now() - from;
 }
 
+/** Compare each static file that contributed bytes before the shell answered. */
+async function compareTransfers(base: string, expected: ReadonlyMap<string, number>, site: string, sent: ReadonlyMap<string, number>) {
+	const digest = async (file: string) => {
+		const hash = createHash("sha256");
+		for await (const bytes of createReadStream(file)) hash.update(bytes);
+		return hash.digest("hex");
+	};
+	for (const path of new Set([...expected.keys(), ...sent.keys()])) {
+		assert.equal(sent.get(path), expected.get(path), `bytes sent for ${path}`);
+		const file = path === "/" ? "index.html" : path;
+		assert.equal(await digest(join(site, file)), await digest(join(base, file)), `contents of ${path}`);
+	}
+}
+
 /** Compare two builds with the same disk and a fresh browser profile for each visit. */
 async function plain(out: string) {
 	process.env.OUT = out;
@@ -39,6 +56,7 @@ async function plain(out: string) {
 		await t.p.evaluate("void bunix.first()");
 		await t.waitRunning();
 		const first = await answer(t, start), imageBytes = s.sentOf(s.main.image), bytes = s.bytes;
+		const sent = new Map(s.sent);
 		const guest = await t.must("printf 'visit check' >/home/user/visit-check; sync; sha256sum /home/user/visit-check");
 		await t.p.evaluate("bunix.session.sleep()");
 		const files = await t.p.evaluate(`(async () => {
@@ -61,7 +79,7 @@ async function plain(out: string) {
 		const { how } = await t.waitRunning(), later = await answer(t, next);
 		assert.equal(how, "resumed");
 		assert.equal(await t.must("sha256sum /home/user/visit-check"), guest);
-		return { first, later, bytes, imageBytes, files, guest };
+		return { first, later, bytes, imageBytes, files, guest, sent };
 	} finally {
 		await browser?.close();
 		await s.stop();
@@ -100,7 +118,14 @@ async function firstGolden(desktop: boolean): Promise<number> {
 		console.log(JSON.stringify({ machine: desktop ? "desktop" : "plain", answerMs: ms, readyMs: report.readyMs, phases }));
 		assert.equal(report.how, "source", "the fresh machine must use its golden");
 		assert.ok(site.sentOf(plan.golden) > 0, "the selected golden was transferred");
-		for (const d of selection?.layers ?? []) assert.ok(site.sentOf(d) > 0, "the desktop layer was transferred");
+		for (const d of selection?.layers ?? []) {
+			const layer = source.parts[d]!;
+			for (const [i, file] of layer.files.entries()) {
+				const piece = layer.piece ?? layer.bytes;
+				const expected = Math.min(piece, layer.bytes - i * piece);
+				assert.ok((site.sent.get(`/c/${d}/${file}`) ?? 0) >= expected, `missing desktop bytes in ${file}`);
+			}
+		}
 		if (desktop) await tab.must("test -s /var/lib/podos/web-menu && icewm --version");
 		else for (const [d, part] of Object.entries(source.parts)) {
 			if (part.role === "layer") assert.equal(site.sentOf(d), 0);
@@ -137,10 +162,11 @@ if (process.argv[2] === "--compare" || process.argv[2] === "--plain-bytes") {
 		for (const site of i % 2 ? [now, old] : [old, now]) pair.push(await plain(site));
 		if (i % 2) pair.reverse();
 		const [base, current] = pair as [Awaited<ReturnType<typeof plain>>, Awaited<ReturnType<typeof plain>>];
-		for (const [name, { files, guest, ...metrics }] of [["base", base], ["current", current]] as const)
+		for (const [name, { files, guest, sent, ...metrics }] of [["base", base], ["current", current]] as const)
 			console.log(name, JSON.stringify({ ...metrics, files: files.length }));
 		if (process.argv[2] === "--plain-bytes") {
 			assert.equal(current.imageBytes, base.imageBytes, "base image transfer to the first shell answer");
+			await compareTransfers(old, base.sent, now, current.sent);
 			assert.equal(current.bytes, base.bytes, "total transfer to the first shell answer");
 		}
 		assert.deepEqual(current.files, base.files, "the file names in the storage bucket after a save");

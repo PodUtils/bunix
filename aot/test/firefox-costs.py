@@ -5,6 +5,7 @@
 import argparse
 import json
 import math
+import re
 from pathlib import Path
 
 
@@ -80,21 +81,91 @@ def costs(row):
                str(change(first, last, "imageNetBytes")), *disk_change(a, b)]
 
 
+def count(value):
+    if type(value) is not int or value < 0:
+        raise ValueError("invalid byte or request count")
+    return value
+
+
+def image_sample(sample):
+    images = {}
+    for image in sample["images"]:
+        digest = image["digest"]
+        if not re.fullmatch(r"[a-f0-9]{64}", digest) or digest in images:
+            raise ValueError("invalid or repeated image digest")
+        for field in ("calls", "ramBytesRead", "diskBytes", "netBytes"):
+            count(image[field])
+        number(image["syncMs"])
+        images[digest] = image
+    for field, total in (("netBytes", "imageNetBytes"), ("diskBytes", "imageDiskBytes")):
+        if sum(image[field] for image in images.values()) != count(sample[total]):
+            raise ValueError("image counters differ from the VM total")
+    return images
+
+
+def image_costs(row):
+    for interval, _, _, first, last in intervals(row):
+        if last is None:
+            continue
+        if first.get("images") is None or last.get("images") is None:
+            raise ValueError("per-image counters require the diagnostic worker")
+        before, after = image_sample(first), image_sample(last)
+        if not before or before.keys() != after.keys():
+            raise ValueError("mounted images changed or are missing")
+        for digest, a in before.items():
+            b = after[digest]
+            yield [row["trial"], str(row["round"]), row["phase"], interval, digest,
+                   str(change(a, b, "calls")), f'{change(a, b, "syncMs"):.1f}',
+                   *(str(change(a, b, k)) for k in ("ramBytesRead", "diskBytes", "netBytes"))]
+
+
+def guest_costs(row):
+    first, last = row["before"], row["after"]
+    for sample in (first, last):
+        if sample["profileRegistry"] not in ("present", "unobserved"):
+            raise ValueError("invalid profile registry observation")
+        counters = sample["guestNetBytes"]
+        if not isinstance(counters, list) or len(counters) != 2:
+            raise ValueError("expected guest receive and transmit bytes")
+        for counter in counters:
+            count(counter)
+    rx, tx = [count(b - a) for a, b in zip(first["guestNetBytes"], last["guestNetBytes"])]
+    yield [row["trial"], str(row["round"]), row["phase"], str(rx), str(tx),
+           first["profileRegistry"], last["profileRegistry"]]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("log", type=Path)
+    parser.add_argument("--view", choices=("costs", "images", "guest"), default="costs")
     args = parser.parse_args()
+    reader = {"costs": costs, "images": image_costs, "guest": guest_costs}[args.view]
     rows = []
     with args.log.open() as lines:
         for line in lines:
             if line.startswith('{"trial":'):
-                sample = json.loads(line)
-                if "phase" in sample:
-                    rows.extend(costs(sample))
+                try:
+                    sample = json.loads(line)
+                    if "phase" in sample:
+                        rows.extend(reader(sample))
+                except (ValueError, KeyError, TypeError) as error:
+                    parser.exit(1, f"Invalid Firefox sample. {error}\n")
     if not rows:
         parser.error("no completed launch in the log")
-    print("| Trial | Round | Launch | Interval | Elapsed ms | Start sample offset ms | End sample offset ms | JIT compile ms | JIT modules | Pending image reads ms | CPU 0 idle ms | Image disk bytes | Image fetch bytes | Data read bytes | Data write bytes | Data flushes | Data busy ms |")
-    print("| --- | ---: | --- | --- | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
+    headings = {
+        "costs": ["Interval", "Elapsed ms", "Start sample offset ms", "End sample offset ms",
+                  "JIT compile ms", "JIT modules", "Pending image reads ms", "CPU 0 idle ms",
+                  "Image disk bytes", "Image fetch bytes", "Data read bytes", "Data write bytes",
+                  "Data flushes", "Data busy ms"],
+        "images": ["Interval", "Image SHA-256", "Guest read calls", "Synchronous read ms",
+                   "Read from RAM (bytes)", "Read from disk (bytes)", "Fetched (bytes)"],
+        "guest": ["Received bytes", "Sent bytes", "Profile before click", "Profile after page"],
+    }
+    columns = ["Trial", "Round", "Launch", *headings[args.view]]
+    print("| " + " | ".join(columns) + " |")
+    labels = {"Trial", "Launch", "Interval", "Image SHA-256", "Profile before click", "Profile after page",
+              "Start sample offset ms", "End sample offset ms"}
+    print("| " + " | ".join("---" if c in labels else "---:" for c in columns) + " |")
     for row in rows:
         print("| " + " | ".join(row) + " |")
 

@@ -324,11 +324,25 @@ status and its round counts for a full series. Elapsed time uses the page
 clock. The other columns use changes between worker samples. With a toolbar
 sample the table splits the interval at that observation. A stock worker
 reports the toolbar time when seen. Its image byte counts cover the full
-interval from click to page. Keep the raw
-rows for guest traffic and profile registration. The offset columns show
-when the page sent each stats request and received its reply, relative
-to the corresponding paint or click. A positive offset is late. Paint
-times are rounded to the nearest millisecond.
+interval from click to page. The offset columns show when the page sent
+each stats request and received its reply, relative to the corresponding
+paint or click. A positive offset is late. Paint times are rounded to
+the nearest millisecond.
+
+Use the following two views for the I/O details.
+
+```sh
+python3 aot/test/firefox-costs.py firefox-start.log --view images
+python3 aot/test/firefox-costs.py firefox-start.log --view guest
+```
+
+The image table matches mounted images by SHA-256 across samples. Look up
+each digest in the release manifest. A background fetch can bring bytes
+while the guest makes zero read calls to that image. The read time covers
+only the synchronous part of each guest call. The guest table uses the
+guest counters before the click and after page detection. It includes
+traffic from all guest processes and shows the state of the profile
+registry at both checks. These checks cannot time creation of the profile.
 
 ### Compare a saved Firefox window
 

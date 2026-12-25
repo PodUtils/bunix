@@ -4,6 +4,7 @@
 
 import type { Problem } from "./checks.ts";
 import type { Step } from "./session.ts";
+import { busyUntil } from "./site-limit.ts";
 import { size, words } from "./words.ts";
 
 export type View = "wait" | "setup" | "steps" | "problem" | "other" | "off" | "machine" | "home";
@@ -24,6 +25,16 @@ function make<K extends keyof HTMLElementTagNameMap>(tag: K, text = "", props: P
 	const e = Object.assign(document.createElement(tag), props);
 	if (text) e.textContent = text;
 	return e;
+}
+
+/** Show the site pause with the download progress. The setup frame owns the other lines. */
+export function showSitePause(places: readonly string[]): void {
+	const total = document.querySelector("#setup .setup-total");
+	if (!total) return;
+	const line = total.querySelector(".site-busy");
+	if (places.length && places.every((place) => busyUntil(new URL(place).origin) > Date.now())) {
+		if (!line) total.append(make("p", words.siteBusy, { className: "site-busy", role: "status" }));
+	} else line?.remove();
 }
 
 // --- problems ------------------------------------------------------------------

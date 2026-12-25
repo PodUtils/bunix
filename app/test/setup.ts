@@ -38,6 +38,7 @@ import { join } from "node:path";
 import { main, type Bench } from "./case.ts";
 import { NEW_LOGIN } from "../src/new-login.ts";
 import { choices } from "./setup-choices.ts";
+import { busy } from "./setup-busy.ts";
 import { fourSystems } from "./setup-four.ts";
 import { file, fileRace } from "./setup-files.ts";
 import { LINE, rest } from "./setup-rest.ts";
@@ -358,6 +359,8 @@ async function checkTime(x: Bench): Promise<void> {
 }
 
 await main({
+	"busy-10": busy(10),
+	"busy-60": busy(60),
 	file: { run: (x) => file(x) },
 	"file-kill": { run: (x) => file(x, true) },
 	"file-race": { run: fileRace },

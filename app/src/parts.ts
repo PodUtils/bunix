@@ -8,6 +8,7 @@ import { CHUNK } from "../../mem/src/chunkstore.ts";
 import { CodedError } from "../../mem/src/codes.ts";
 import { chunkIsRight } from "../../mem/src/image-source.ts";
 import { base64Bytes, contentPath, pieceName, type Digest } from "./release.ts";
+import { atSite, SiteBusy, waitUntil } from "./site-limit.ts";
 
 type Fetch = typeof fetch;
 type Bytes = Uint8Array<ArrayBuffer>;
@@ -76,7 +77,8 @@ export class PartsFile {
 		const path = contentPath(this.file.digest, pieceName(i, this.piece));
 		// No copy in the HTTP cache: what is of use later is in the store of the image.
 		const stop = new AbortController(), signal = init.signal ? AbortSignal.any([init.signal, stop.signal]) : stop.signal;
-		const r = await inTime(this.#fetch(new URL(path, place).href, { cache: "no-store", ...init, signal }), this.#silentMs, stop);
+		const url = new URL(path, place);
+		const r = await atSite(url, signal, () => inTime(this.#fetch(url.href, { cache: "no-store", ...init, signal }), this.#silentMs, stop));
 		// Some hosts give a page of text for a file that is not there.
 		if (r.status === 200 && r.body && !/^text\/html/.test(r.headers.get("content-type") ?? "")) return { stop, r };
 		stop.abort();
@@ -90,8 +92,20 @@ export class PartsFile {
 	 * no place has the rest, this throws.
 	 */
 	async *#chunks(i: number, state: { got: number }, init: RequestInit, early?: Early): AsyncGenerator<Bytes, void> {
+		for (;;) {
+			try {
+				return yield* this.#fromPlaces(i, state, init, early);
+			} catch (e) {
+				if (!(e instanceof SiteBusy)) throw e;
+				await waitUntil(Math.max(Date.now() + 250, e.until), init.signal);
+				early = undefined;
+			}
+		}
+	}
+
+	async *#fromPlaces(i: number, state: { got: number }, init: RequestInit, early?: Early): AsyncGenerator<Bytes, void> {
 		const at = i * this.piece / CHUNK, size = Math.min(this.piece, this.file.bytes - i * this.piece), first = early?.place;
-		let last: unknown;
+		let last: unknown, busy: SiteBusy | undefined;
 		for (const place of first === undefined ? [...this.#places] : [first, ...this.#places.filter((p) => p !== first)]) {
 			let a: Answer | null = null;
 			try {
@@ -107,8 +121,12 @@ export class PartsFile {
 				if (this.#places[0] !== place) this.#places = [place, ...this.#places.filter((p) => p !== place)];
 				return;
 			} catch (e) {
-				if (init.signal?.aborted) throw e;
+				init.signal?.throwIfAborted();
 				last = e;
+				if (e instanceof SiteBusy) {
+					if (!busy || e.until < busy.until) busy = e;
+					continue;
+				}
 				if (e instanceof TooSlow) this.#chunkMs = Math.min(LONGEST_MS, this.#chunkMs * 2);
 				// This place is the last one from now on.
 				this.#places = [...this.#places.filter((p) => p !== place), place];
@@ -116,7 +134,7 @@ export class PartsFile {
 				a?.stop.abort();
 			}
 		}
-		throw last;
+		throw busy ?? last;
 	}
 
 	/** The bytes [from, to), which are whole pieces, for the image cache. The stream uses one buffer again and again. */

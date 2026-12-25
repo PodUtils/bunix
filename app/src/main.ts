@@ -35,7 +35,7 @@ import { loadSite, type Config, type Site } from "./site.ts";
 import { Status } from "./status.ts";
 import { dropStages, getNote } from "./store.ts";
 import { Screen } from "./terminal.ts";
-import { cover, dropNotice, el, notice, onView, show, showProblems, Steps } from "./ui.ts";
+import { cover, dropNotice, el, notice, onView, show, showProblems, showSitePause, Steps } from "./ui.ts";
 import { typedOf } from "./typed-page.ts";
 import { shellKept, updatePage, watchInstall } from "./update.ts";
 import { say, words } from "./words.ts";
@@ -401,6 +401,7 @@ export class App {
 
 	/** The steps of a start say it when the site sends nothing. */
 	#look(): void {
+		if (document.body.dataset.view === "setup") return showSitePause(this.content.places);
 		if (document.body.dataset.view !== "steps") return;
 		// A machine that opens its disks has no numbers yet, and it waits only for the first piece of each one.
 		const stats = this.session?.machine?.stats, opens = this.#step === "memory" || !stats && ["disk", "boot"].includes(this.#step);

@@ -7,6 +7,7 @@
 // chunk store of mem/, in a directory with its hash as the name.
 
 import { CodedError, codeOf } from "../../mem/src/codes.ts";
+import { atSite, SiteBusy } from "./site-limit.ts";
 import { storageRoot } from "../../mem/src/files.ts";
 import { contentPath, digestOf, isDigest, isFileName, isPiece, parseRelease, type Digest, type Named, type Release } from "./release.ts";
 
@@ -164,7 +165,8 @@ export class Content {
 	/** Ask for a file. A place that sends nothing for some time, before or in its answer, is as one that is not there. */
 	async #ask(url: URL, init?: RequestInit, ms = ANSWER_MS): Promise<Answer> {
 		const stop = new AbortController(), signal = init?.signal ? AbortSignal.any([init.signal, stop.signal]) : stop.signal;
-		return { stop, r: await inTime(this.#fetch(url, { ...init, signal }), stop, ms) };
+		const send = () => inTime(this.#fetch(url, { ...init, signal }), stop, ms);
+		return { stop, r: init?.cache === "only-if-cached" ? await send() : await atSite(url, signal, send) };
 	}
 
 	/** Whether the site has this address now. */
@@ -198,6 +200,10 @@ export class Content {
 					return await this.#round(take);
 				} catch (e) {
 					if (once) throw e;
+					if (e instanceof SiteBusy) {
+						await waiting(waitForRetry(Math.max(250, Math.min(2 ** 31 - 1, e.until - Date.now())), signal));
+						continue;
+					}
 					if (signal.aborted) continue;
 					// A local site can answer even when the browser has no route to the internet.
 					if (i >= this.#pauses.length || e instanceof TypeError && typeof navigator === "object" && navigator.onLine === false) throw e;
@@ -210,15 +216,16 @@ export class Content {
 	}
 
 	async #round<T>(take: (place: string, init: RequestInit) => Promise<T>): Promise<T> {
-		let last: unknown, damaged: unknown = null;
+		let busy: SiteBusy | undefined, last: unknown, damaged: unknown = null;
 		for (const place of this.places) try {
 			return await take(place, { signal: this.#again.signal });
 		} catch (e) {
 			last = e;
+			if (e instanceof SiteBusy && (!busy || e.until < busy.until)) busy = e;
 			if (codeOf(e) === "content-damaged") damaged = e;
 		}
 		if (damaged) return take(this.page.href, { cache: "reload", signal: this.#again.signal });
-		throw last;
+		throw busy ?? last;
 	}
 
 	async #keep(d: Digest, file: string, body: BodyInit, type: string): Promise<void> {

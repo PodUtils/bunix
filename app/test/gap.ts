@@ -47,4 +47,20 @@ async function wakes(x: Bench): Promise<void> {
 		if (when === "after setup") { await t.p.click("#m-off"); await t.p.click("#ask-yes"); await t.waitView("off", 60_000); await t.p.click("#on"); await t.mayStartAnew("the user turned it off"); await t.waitText(PROMPT); }
 	}
 }
-await main({ kills: { run: kills }, wakes: { run: wakes } });
+
+/** A new Linux after setup, and a user who works a little and rests, again and again: when does the daily work come in Linux's own time, and does Linux wake while nobody touches it? */
+async function works(x: Bench): Promise<void> {
+	const t = await x.tab(); await t.waitView("setup");
+	await own(t, "summary", "terminal"); await t.p.click("#setup button.main"); await ready(x, t); await t.p.click("#setup button.main");
+	await t.waitRunning(); await t.waitText(PROMPT);
+	let alone = 0; const at: string[] = [];
+	for (let i = 0; i < Number(process.env.ROUNDS ?? 14); i++) {
+		await t.type(`echo up${i}-$(cut -d' ' -f1 /proc/uptime)-; sleep 1`); const up = /\nup\d+-([\d.]+)-\n/.exec((await t.waitText(new RegExp(`\\nup${i}-[\\d.]+-\\n`))).split(`up${i - 1}-`).pop()!)?.[1] ?? "?";
+		if (!await until(() => parked(t), 30_000)) { at.push(`${up}: no rest in 30 s`); continue; }
+		let woke = 0; const t0 = Date.now(); let was = true; while (Date.now() - t0 < 20_000) { const still = await parked(t); if (was && !still) { woke++; at.push(`${up}: WOKE after ${Date.now() - t0} ms of rest`); } was = still; await sleep(50); }
+		alone += woke;
+	}
+	console.log(`WORKS ${V}: Linux woke ${alone} times while nobody touched it; ${at.join("; ") || "nothing special"}`);
+	console.log(`WORKS ${V} units: ${(await root(t, "cut -d' ' -f1 /proc/uptime; journalctl -b -o short-monotonic --no-pager | grep -E 'guest-maintenance.service|dpkg-db-backup.service|guest-resume.target' | sed 's/^\\[ *//; s/\\] [^ ]* systemd\\[1\\]//' | cut -c1-70")).replaceAll("\n", " / ")}`.slice(0, 1500));
+}
+await main({ kills: { run: kills }, wakes: { run: wakes }, works: { run: works } });

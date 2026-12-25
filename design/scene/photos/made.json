@@ -2,7 +2,7 @@
 	"about": "What these photographs show: the image and the layers by their SHA-256. scripts/check.sh compares them with inputs.lock.json.",
 	"files": {
 		"web-arm64.kwroot.erofs": "8802abaf6290bfead2d5d497293b08c939e00a35741b7eec36be1dfb7186a419",
-		"debian-desktop.erofs": "dfe5d23465bd0173e7082c3283cce8441172c9ddcb8d9ae6be428949aa58eb9e",
+		"debian-desktop.erofs": "35be01147ab38dc5ca61403f29ed208d76528694ec9636f81fc53c225c476b0b",
 		"debian-firefox.erofs": "9875cb178568f8caae07c13d23222998df5e4c5dfa66322a32c2e00b7333d3bc",
 		"debian-office.erofs": "edac1dfafd6a8f9eb3142dba39882d0fa2e62c45ff7c0576c1d7939257ab9285",
 		"debian-desktop_firefox_office.select.erofs": "c9f4fcc7182e4ac9f58ff1e20f6e5dc7d1c9dbbc71a69b98948751b52d948c26"

@@ -6,13 +6,14 @@ import { CodedError } from "../../mem/src/codes.ts";
 const CACHE = "bunix-retry-after";
 // The browser can also check for a service worker update.
 const MAX_HEADERS = 4;
+const REPEATED_MS = 60_000;
 const deadlines = new Map<string, number>();
 const loaded = new Map<string, Promise<void>>();
 const pending = new Map<string, Set<Promise<void>>>();
 
 export const busyUntil = (origin: string): number => deadlines.get(origin) ?? 0;
 function remember(origin: string, until: number): void {
-	if (Number.isSafeInteger(until) && until > Math.max(Date.now(), busyUntil(origin))) deadlines.set(origin, until);
+	if (Number.isSafeInteger(until) && until > Math.max(Date.now() - REPEATED_MS, busyUntil(origin))) deadlines.set(origin, until);
 }
 
 const channel = typeof location !== "undefined" && typeof BroadcastChannel !== "undefined" ? new BroadcastChannel(CACHE) : null;
@@ -20,10 +21,10 @@ if (channel) channel.onmessage = ({ data }) => {
 	if (typeof data?.origin === "string") remember(data.origin, data.until);
 };
 
-export function retryAt(value: string | null, now = Date.now()): number {
+export function retryAt(value: string | null, now = Date.now(), fallback = 10_000): number {
 	if (value && /^\d+$/.test(value)) return Math.min(Number.MAX_SAFE_INTEGER, now + Number(value) * 1000);
 	const date = value && /^[a-z]+[ ,]/i.test(value) ? Date.parse(value) : NaN;
-	return Number.isFinite(date) ? date : now + 10_000;
+	return Number.isFinite(date) ? date : now + fallback;
 }
 
 export class SiteBusy extends CodedError {
@@ -76,16 +77,26 @@ export async function atSite(url: URL, signal: AbortSignal, send: () => Promise<
 	}
 	let open = pending.get(origin);
 	if (!open) pending.set(origin, open = new Set());
-	while (open.size >= MAX_HEADERS) await Promise.race(open);
-	signal.throwIfAborted();
-	if (busyUntil(origin) > Date.now()) throw new SiteBusy(busyUntil(origin));
+	let previous: number;
+	for (;;) {
+		signal.throwIfAborted();
+		const now = Date.now(), until = busyUntil(origin);
+		if (until > now) throw new SiteBusy(until);
+		// After a pause, let one request check whether the site answers again.
+		previous = until > now - REPEATED_MS ? until : 0;
+		if (open.size < (previous ? 1 : MAX_HEADERS)) break;
+		await Promise.race(open);
+	}
 	const { promise, resolve } = Promise.withResolvers<void>();
 	open.add(promise);
 	try {
 		const r = await send();
-		if (r.status !== 429) return r;
+		if (r.status !== 429) {
+			if (previous && busyUntil(origin) === previous) deadlines.delete(origin);
+			return r;
+		}
 		void r.body?.cancel().catch(() => {});
-		const until = retryAt(r.headers.get("retry-after"));
+		const until = retryAt(r.headers.get("retry-after"), Date.now(), previous ? REPEATED_MS : 10_000);
 		remember(origin, until);
 		channel?.postMessage({ origin, until });
 		if (until > Date.now() && typeof caches !== "undefined") await store(origin).catch(() => {});

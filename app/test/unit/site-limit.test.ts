@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Content } from "../../src/content.ts";
 import { PartsFile } from "../../src/parts.ts";
-import { retryAt } from "../../src/site-limit.ts";
+import { atSite, retryAt, SiteBusy } from "../../src/site-limit.ts";
 import { MemCaches, release } from "./fakes.ts";
 
 test("Retry-After accepts seconds or an HTTP date and gives a missing header ten seconds", () => {
@@ -37,7 +37,6 @@ test("a refusal pauses the spare path for pieces and small files, while a separa
 
 test("the same origin can answer again when its deadline expires", async (t) => {
 	t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 0, 1) });
-	const { atSite, SiteBusy } = await import("../../src/site-limit.ts");
 	const url = new URL("https://pause.test/c/"), spare = new URL("/r/", url), signal = new AbortController().signal;
 	let attempts = 0;
 	const send = async () => ++attempts === 1 ? new Response(null, { status: 429, headers: { "Retry-After": "60" } }) : new Response("ok");
@@ -48,4 +47,18 @@ test("the same origin can answer again when its deadline expires", async (t) => 
 	t.mock.timers.tick(1);
 	assert.equal(await (await atSite(url, signal, send)).text(), "ok");
 	assert.equal(attempts, 2);
+});
+
+test("one request checks a site after a pause and a second refusal without a date gets more time", async (t) => {
+	const now = Date.UTC(2026, 0, 1), url = new URL("https://no-header.test/"), signal = new AbortController().signal;
+	t.mock.timers.enable({ apis: ["Date"], now });
+	const refuse = () => new Response(null, { status: 429 });
+	await assert.rejects(atSite(url, signal, async () => refuse()), { until: now + 10_000 });
+	t.mock.timers.tick(10_000);
+	let sent = 0;
+	const reply = Promise.withResolvers<Response>();
+	const requests = Array.from({ length: 6 }, () => atSite(url, signal, () => { sent++; return reply.promise; }));
+	reply.resolve(refuse());
+	for (const request of requests) await assert.rejects(request, { until: now + 70_000 });
+	assert.equal(sent, 1);
 });

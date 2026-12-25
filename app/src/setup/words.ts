@@ -31,6 +31,7 @@ const EN = {
 		text: (bytes: string, time: string | null) => `Install text only: ${bytes}${time ? `, ${time}` : ""}`,
 		own: "Choose my own setup",
 		open: "Open a saved copy (.bunix file)",
+		folder: "Open a copy in a folder",
 		what: (what: string, bytes: string, space: string, time: string | null) => `We recommend ${what} for this PC. Setup downloads about ${bytes}. You'll need about ${space} on the drive.${time ? ` Setup takes ${time} on your connection.` : ""}`,
 		check: "Can this PC run Linux?",
 		allGood: "This PC can run Linux.",

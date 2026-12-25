@@ -13,7 +13,7 @@ export interface WindowLimits {
 	total: number;
 }
 
-/** A connection gets this window also when the budget is used up. */
+/** A small initial window for another connection while credit remains. */
 export const LEAST = 16 * 1024;
 
 /** The limits for this machine: a machine with 4 GB or less gets half. */
@@ -51,9 +51,10 @@ export class RecvWindow {
 	constructor(limits: WindowLimits, budget: Budget, now: number) {
 		this.#limits = limits;
 		this.#budget = budget;
-		// Many connections share the budget: each takes a part of the rest.
-		this.#reserved = budget.take(Math.min(limits.first, Math.max(LEAST, budget.free >> 3)));
-		this.size = Math.max(LEAST, this.#reserved);
+		// Leave half for small windows when many connections open before any of them read.
+		const share = Math.floor((budget.free - limits.total / 2) / 8);
+		this.#reserved = budget.take(Math.min(limits.first, Math.max(LEAST, share)));
+		this.size = this.#reserved;
 		this.#granted = this.size;
 		this.#at = now;
 	}

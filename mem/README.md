@@ -203,6 +203,11 @@ Run each release check on the built site with a fresh browser profile.
 | `node mem/test/return-close.ts reload published` | Reload after RAM publication. Both markers must return with zero dialogs. |
 | `node mem/test/return-close.ts reload sealed 1 --confirmed-write` | Keep the newer synced file. If the guest resumes, its tmpfs marker must have the newer value too. |
 
+For the changed-disk release check, run the sealed and published cases
+with `1 --changed-disk`. Each case reads the retained and live blocks
+while the guest stands still. It requires a different byte on a writable
+disk. An unchanged disk still exercises the ordinary interruption test.
+
 Add `--trace-wake` to the local-site kill test with `--timings` to name
 the worker message, interrupt mask, automatic wake reason and first
 later disk operation. Compare their epoch times with `quietAt`, the

@@ -86,8 +86,8 @@ of 7 runs, the kernel of upstream without our translator):
   programs that were open. Your files are safe.
 * A tab that you close about 2 seconds after your Linux came back loses the
   programs that were open: in 40 of 40 closes of a test in which nobody had
-  touched the page. Your files are safe. Click into the page and wait some
-  seconds before you close it.
+  touched the page. Your files are safe. When your Linux comes back, wait until
+  it has been quiet for some seconds before you close the tab.
 * If the browser or the PC ends hard within a few seconds of your return, or of
   Linux doing something, open programs can be lost. Your files are safe.
 * On a slow PC, the very first line of the terminal can show characters that

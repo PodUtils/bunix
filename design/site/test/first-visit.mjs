@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: 0BSD
+// Use two complete static sites. Each visit starts a new browser and a new line.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { chromium } from "playwright-core";
+import { FIRST, prompt, serve, sleep, type, until } from "../../../scripts/site-user.mjs";
+
+const [choice, oldDir, newDir, mode = "pairs"] = process.argv.slice(2);
+if (!["text", "recommended"].includes(choice) || !oldDir || !newDir || !["pairs", "trace"].includes(mode)) {
+	throw Error("Usage: node design/site/test/first-visit.mjs text|recommended OLD_DIR NEW_DIR [pairs|trace]");
+}
+const dirs = [oldDir, newDir].map(dir => resolve(dir));
+const builds = dirs.map(dir => JSON.parse(readFileSync(join(dir, "site.json"), "utf8")).build);
+const results = [[], []];
+const pairs = mode === "pairs" ? 10 : 2;
+console.log(JSON.stringify({ builds, choice, pairs, order: "AB then BA, repeated", mbit: 20, rttMs: 40 }));
+
+async function startChoice(page) {
+	if (await page.locator("#start").isVisible()) return "#start";
+	const next = "#setup button.main";
+	if (choice === "recommended") return next;
+	if (await page.locator("#setup-text").isVisible()) return "#setup-text";
+	await page.click("#setup-own");
+	const step = page.locator("#setup");
+	for (let i = 0; i < 8; i++) {
+		const name = await step.getAttribute("data-page");
+		if (name === "summary") return next;
+		if (name === "use") await page.locator("#use-terminal").check();
+		await page.click(next);
+		await page.waitForFunction(old => document.querySelector("#setup").dataset.page !== old, name);
+	}
+	throw Error("The text setup did not reach its summary.");
+}
+
+async function visit(dir) {
+	const server = await serve(dir, 2500, 40);
+	let browser;
+	try {
+		browser = await chromium.launch({ executablePath: process.env.CHROME, args: ["--no-sandbox"] });
+		const page = await browser.newPage({ viewport: { width: 1366, height: 768 }, colorScheme: "light" });
+		const requests = [];
+		let phase = "address";
+		if (mode === "trace") page.context().on("request", request => {
+			const { pathname } = new URL(request.url());
+			if (pathname.includes("/scene/") || /\d+k-\d+$/.test(pathname)) requests.push([phase, pathname]);
+		});
+		await page.goto(server.url);
+		await until(page, FIRST, 120000);
+		await sleep(500);
+		const button = await startChoice(page);
+		const marks = {};
+		const start = performance.now(), before = server.count.bytes;
+		function mark(name) {
+			phase = name;
+			if (mode === "pairs") marks[name] = {
+				ms: Math.round(performance.now() - start), bytesSinceClick: server.count.bytes - before,
+				bytesSinceAddress: server.count.bytes
+			};
+		}
+		mark("install");
+		await page.click(button);
+		if (button !== "#start") {
+			await until(page, 'document.querySelector("#setup").dataset.page === "ready" || document.body.dataset.view === "problem" || document.querySelector(".trouble:not([hidden]) button")', 1200000);
+			assert.equal(await page.locator("#setup").getAttribute("data-page"), "ready");
+			mark("ready");
+			await page.click("#setup button.main");
+		}
+		await prompt(page);
+		mark("prompt");
+		await type(page, "uname -m; echo Z$((7*6))Z", "/aarch64\\s+Z42Z/");
+		mark("answer");
+		const recipe = await page.evaluate(() => {
+			const r = window.bunix?.record;
+			return r?.recipe?.features ?? r?.features ?? null;
+		});
+		if (choice === "text" && button !== "#start") {
+			assert.ok(Array.isArray(recipe), "setup must report which features it installed");
+			assert.ok(!recipe.includes("desktop"), "expected a text machine");
+		}
+		return { browser: browser.version(), recipe, ...(mode === "pairs" ? { marks } : { requests }) };
+	} finally {
+		try { await browser?.close(); } finally { server.stop(); }
+	}
+}
+
+for (let pair = 1; pair <= pairs; pair++) {
+	for (const index of pair % 2 ? [0, 1] : [1, 0]) {
+		const result = await visit(dirs[index]);
+		if (mode === "pairs") results[index].push(result.marks.answer);
+		console.log(JSON.stringify({ pair, site: index ? "B" : "A", build: builds[index], ...result }));
+	}
+}
+
+if (mode === "pairs") {
+	const medians = results.map(rows => Object.fromEntries(Object.keys(rows[0]).map(field => {
+		const sorted = rows.map(row => row[field]).sort((a, b) => a - b);
+		const middle = sorted.length / 2;
+		return [field, (sorted[middle - 1] + sorted[middle]) / 2];
+	})));
+	console.log(JSON.stringify({ builds, pairs, median: medians }));
+}

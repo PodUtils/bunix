@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: 0BSD
 // The two pages of "Use your own Linux": what it takes, and what it does.
 
-import { size } from "../words.ts";
+import { codeOf } from "../../../mem/src/codes.ts";
+import type { MachineRecord } from "../machines.ts";
+import type { App } from "../main.ts";
+import { part, type Release } from "../release.ts";
+import { onFiles } from "../store.ts";
+import { say, size } from "../words.ts";
 import { Messages } from "./asking.ts";
 import { h } from "./dom.ts";
 import { drawFrame, plain } from "./frame.ts";
@@ -87,5 +92,62 @@ export class OwnProgress implements OwnView {
 	}
 	line(s: string): void {
 		this.#says.line(s);
+	}
+}
+
+/** Call with the machine claim held. End the signal when this tab gives up the claim. */
+export async function checkOwnStart(app: Pick<App, "base" | "content">, record: MachineRecord, release: Release, stop: AbortSignal): Promise<void> {
+	stop.throwIfAborted();
+	if (!record.own) return;
+	const system = release.systems[record.system]!;
+	const base = [system.image, ...system.layers ?? []].map(digest => part(release, digest));
+	if (!base.some(p => p.own)) return;
+	const codec = await app.content.bytes(part(release, system.runtime), "codec.wasm");
+	const fault = await app.content.hold(() => onFiles(app.base, { t: "check-own", base, codec }, undefined, stop));
+	stop.throwIfAborted();
+	if (!fault) return;
+
+	const name = record.title || record.name || system.title;
+	const volume = fault.index ? `System layer ${fault.index}` : "The base system image";
+	const title = h("h2", { id: "own-repair-title" }, `Repair ${name}`);
+	const detail = h("p", {}, `${volume} is ${fault.reason}. Choose a whole copy of this Linux to repair its system files. Your current data disk stays in place.`);
+	const status = h("p", { role: "status" });
+	const input = h("input", { type: "file", accept: ".bunix", hidden: true });
+	const choose = h("button", { className: "main", onclick: () => input.click() }, "Choose a whole copy");
+	const home = h("a", { href: "?home" }, "Back to my machines");
+	const dialog = h("dialog", { "aria-labelledby": title.id }, title, detail, status, h("div", { className: "row" }, choose, home), input);
+	const done = Promise.withResolvers<void>();
+	const leave = () => done.reject(stop.reason);
+	input.onchange = async () => {
+		const file = input.files?.[0];
+		input.value = "";
+		if (!file || stop.aborted || choose.disabled) return;
+		choose.disabled = true;
+		status.textContent = "Checking the copy and repairing the system files…";
+		try {
+			if (await app.content.hold(() => onFiles(app.base, { t: "repair-own", base, codec, file }, undefined, stop))) {
+				done.resolve();
+			} else {
+				status.textContent = "Some system files still need repair. Choose a whole copy of this Linux and try again.";
+			}
+		} catch (e) {
+			const code = codeOf(e);
+			status.textContent = code === "disk-other" ? "This copy has different system files. Choose a whole copy of this Linux."
+				: code === "content-damaged" || code === "disk-damaged" ? "This copy is damaged. Choose another whole copy." : say(code);
+		} finally {
+			choose.disabled = false;
+		}
+	};
+	dialog.oncancel = e => { e.preventDefault(); home.click(); };
+	stop.addEventListener("abort", leave, { once: true });
+	document.body.append(dialog);
+	try {
+		dialog.showModal();
+		await done.promise;
+		stop.throwIfAborted();
+	} finally {
+		stop.removeEventListener("abort", leave);
+		dialog.close();
+		dialog.remove();
 	}
 }

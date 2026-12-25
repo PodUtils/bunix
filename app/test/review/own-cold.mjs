@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: 0BSD
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { buildSync } from "esbuild";
+import { picture } from "../setup-steps.ts";
 import { ownRelease } from "../../src/setup/own.ts";
 import { PLAIN } from "../../src/setup/recipe.ts";
 import { newSetup } from "../../src/setup/state.ts";
@@ -194,7 +196,7 @@ async function cold(x, mode, choose = false) {
 }
 
 /** Repair a private volume from a backup that predates the user's file. */
-async function repairFromBackup(x, pageFault) {
+async function repairFromBackup(x, pageFault, openDialog = false) {
 	const tab = await x.tab("delete globalThis.showDirectoryPicker");
 	await tab.waitView("setup");
 	const { id, volumes } = await imported(x, tab);
@@ -225,7 +227,17 @@ async function repairFromBackup(x, pageFault) {
 	if (pageFault) {
 		await raw.close();
 		x.s.forget();
-		back = await Tab.open(x.b, address);
+		if (openDialog) {
+			// The page owner supplies the startup call. Test the dialog separately from that entry point.
+			back = await Tab.open(x.b, { url: x.s.url + "?new" });
+			await back.waitView("setup");
+			await back.p.evaluate(async id => {
+				const { checkOwnStart, lockName } = await import("/review-dialog.js");
+				const record = await bunix.machines.get(id), release = await bunix.machines.release(id);
+				globalThis.reviewDone = navigator.locks.request(lockName(id), () =>
+					checkOwnStart(bunix, record, release, new AbortController().signal));
+			}, id);
+		} else back = await Tab.open(x.b, address);
 		await back.waitFor("document.querySelector('dialog[open]') || document.body.dataset.view === 'problem' || globalThis.bunix?.session?.state === 'running'");
 		const state = await pageState(back);
 		x.ok(state.state !== "running", "repair must be available before the guest starts");
@@ -233,9 +245,23 @@ async function repairFromBackup(x, pageFault) {
 		x.match(state.words, reason, "explain the failed read");
 		x.match(state.words, damaged ? /layer|volume/i : /base|volume|system image/i, "identify the damaged system volume");
 		x.eq(x.s.asked.filter(path => path.startsWith(`/c/${volumes[damaged].digest}/`)), [], "no site request for private content");
-		const action = back.p.getByRole("button", { name: /repair|choose.*copy|open.*copy|restore.*copy/i });
-		const [picker] = await Promise.all([back.p.waitForEvent("filechooser"), action.click()]);
-		await picker.setFiles(backup);
+		const panel = state.dialog || openDialog ? back.p.locator("dialog[open]") : back.p;
+		const action = panel.getByRole("button", { name: /repair|choose.*copy|open.*copy|restore.*copy/i });
+		const choose = async file => {
+			const [picker] = await Promise.all([back.p.waitForEvent("filechooser"), action.click()]);
+			await picker.setFiles(file);
+		};
+		if (openDialog) {
+			await picture(back, "own-" + pageFault);
+			await choose({ name: "incomplete.bunix", mimeType: "application/octet-stream", buffer: Buffer.from("incomplete") });
+			await back.p.getByRole("status").filter({ hasText: /copy is damaged/i }).waitFor();
+		}
+		await choose(backup);
+		if (openDialog) {
+			await back.p.evaluate("reviewDone");
+			await back.p.close();
+			back = await Tab.open(x.b, address);
+		}
 	} else {
 		await raw.evaluate(() => {
 			const input = document.createElement("input");
@@ -269,7 +295,19 @@ async function repairFromBackup(x, pageFault) {
 	x.note("The original guest read all 8192 bytes that were written after the whole backup.");
 }
 
+const dialogSite = { first(_req, res, path) {
+	if (path !== "/review-dialog.js") return false;
+	const module = buildSync({
+		stdin: { contents: 'export { checkOwnStart } from "./app/src/setup/own-page.ts"; export { lockName } from "./app/src/machines.ts";', resolveDir: process.cwd() },
+		bundle: true, platform: "browser", format: "esm", write: false,
+	}).outputFiles[0].contents;
+	res.writeHead(200, { "Content-Type": "text/javascript" }).end(module);
+	return true;
+} };
+
 await main({
+	"repair-dialog": { options: dialogSite, run: x => repairFromBackup(x, "damaged", true) },
+	"missing-dialog": { options: dialogSite, run: x => repairFromBackup(x, "missing", true) },
 	repair: { run: x => repairFromBackup(x) },
 	"repair-page": { run: x => repairFromBackup(x, "damaged") },
 	"missing-page": { run: x => repairFromBackup(x, "missing") },

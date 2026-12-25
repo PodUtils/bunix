@@ -351,3 +351,12 @@ or 5 seconds after the command returns. No guest request runs during
 that wait. The test checks the changed file, the earlier tmpfs marker
 and the startup result. Each delay must recover all three. An argument
 such as `2` runs one delay. The times are test deadlines.
+
+Use `node mem/test/flush-point.ts` on a built site with the patched SDK
+in the build directory to probe the guest flush boundary. The test worker
+holds the answer to one durable flush. It requests a snapshot while that
+answer is pending. It reports the kernel result, outstanding request
+count and whether the RAM commit callback ran. It releases the answer
+after the result or eight seconds. It then reads the confirmed file and
+saves again. An exit of zero means the probe completed. The printed result
+says whether the pending flush could be captured.

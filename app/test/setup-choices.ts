@@ -125,7 +125,7 @@ async function again(x: Bench): Promise<void> {
 	await t.must("echo mine >/home/user/file; sync");
 	const ways: [string, () => Promise<unknown>][] = [
 		["Restart in the menu", async () => { await t.p.click("#m-more"); await t.p.click("[data-do=restart]"); await t.p.click("#ask-yes"); }],
-		["another size of memory", async () => { await t.p.click("#m-more"); await t.p.click("[data-do=memory]"); await t.p.selectOption("#memory", "768"); await t.p.click("#memory-ok"); }],
+		["another size of memory", async () => { await t.p.click("#m-more"); await t.p.click("[data-do=memory]"); await t.p.selectOption("#st-memory", "768"); await t.p.click("#st-ok"); }],
 		["sudo reboot", () => t.type("sudo reboot")],
 	];
 	for (const [name, go] of ways) {

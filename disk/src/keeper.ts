@@ -118,8 +118,7 @@ export class Keeper {
 		if (id >= 2 ** 31 - 1 || s.seq >= 2 ** 48 - 2 ** 32) throw new Error("the disk has no more numbers for checkpoints or records: export it, and import it as a new one");
 		s.flushLog();
 		s.flushCold();
-		// This destroys the older checkpoint, so the newer one must be durable. Its flush is only
-		// now, when the host has written it long ago: until then a cut costs a longer replay, no data.
+		// Keep one durable checkpoint while the other slot changes.
 		this.secure();
 		for (const i of this.collector.dead()) segs.deadAt[i] ||= id;
 		this.reader.forgetWindow();
@@ -127,7 +126,7 @@ export class Keeper {
 		segs.nextCkpt = id + 1;
 		ckpt.id = id;
 		ckpt.slot = slot;
-		ckpt.safe = false;
+		ckpt.safe = true;
 		segs.confirmed = false;
 		this.#ready = false;
 		s.sinceCkpt = 0;

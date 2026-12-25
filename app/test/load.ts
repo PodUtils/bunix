@@ -35,25 +35,25 @@ const piece = (x: Bench, i: number): string => {
 	const { system, release } = readSite(x.s.dir);
 	return `/c/${system.image}/${release.parts[system.image]!.files.at(i)}`;
 };
-/** The path of the last piece of the image that the guest reads in these cases, or does not read: a whole visit without a fault tells it. Each golden machine reads others. */
-async function lastPiece(x: Bench, read: boolean): Promise<string> {
+/** The path of a piece of the image that the guest does not read in these cases: a whole visit without a fault tells it. */
+async function unread(x: Bench): Promise<string> {
 	const { system, release } = readSite(x.s.dir), { files, bytes } = release.parts[system.image]!, size = Math.ceil(bytes / files.length / 1048576) * 1048576;
 	const t = await x.first("globalThis.bunixTest = { session: { trace: true } }");
 	await t.waitRunning();
 	await t.must("echo mine >/home/user/m; sync; cat /home/user/m");
 	const reads = await t.p.evaluate("bunix.session.machine.ask('trace')") as [number, number][], used = new Set(reads.flatMap(([at, n]) => [Math.floor(at / size), Math.floor((at + n - 1) / size)]));
-	const fit = files.map((_, i) => i).filter((i) => used.has(i) === read);
-	x.ok(fit.length, `a piece that ${read ? "somebody" : "nobody"} reads: ${files.length} pieces, ${reads.length} reads`);
+	const free = files.map((_, i) => i).filter((i) => !used.has(i));
+	x.ok(free.length, `a piece that nobody reads: ${files.length} pieces, ${reads.length} reads`);
 	await x.b.close();
 	rmSync(x.dir, { recursive: true });
 	await x.browser();
 	x.s.forget();
-	return piece(x, fit.at(-1)!);
+	return piece(x, free.at(-1)!);
 }
 
 /** The first visit to a site that has a fault for one piece. */
 async function broken(x: Bench, init = ""): Promise<Tab> {
-	const bad = await lastPiece(x, false);
+	const bad = await unread(x);
 	x.s.refuse = (path) => path === bad;
 	const t = await x.first(init);
 	await t.waitRunning();
@@ -185,13 +185,14 @@ await main({
 
 	/** The guest itself needs the bad piece: it waits, all others load, the page says it, and "Try again" goes on. */
 	needed: { async run(x) {
-		const bad = await lastPiece(x, true);
+		const bad = piece(x, -1), last = readSite(x.s.dir).release.parts[readSite(x.s.dir).system.image]!.files.length - 1;
 		x.s.refuse = (path) => path === bad;
 		const t = await x.first();
 		await t.waitView("machine");
-		await wait(() => missingLine(t), "all others load");
-		const [have, all] = await chunks(t);
-		x.ok(have! >= all! - 4, `${have} of ${all} chunks`);
+		await wait(async () => (([have, all]) => have! < all! && have! >= all! - 4)(await chunks(t)), "all others load", 120_000);
+		await wait(() => missingLine(t), "the state line says what is missing");
+		// Each golden machine has read others at its start, so a program reads this one now, from the disk of the image itself.
+		const read = t.sh(`dd if=/dev/wda bs=1M skip=${last} count=1 iflag=direct of=/dev/null`);
 		await wait(async () => (await t.p.textContent("#notice") ?? "").includes(words.silent), "the sentence", 40_000);
 		await sleep(15_000);
 		x.eq(await t.view(), "machine", "it still waits");
@@ -201,7 +202,7 @@ await main({
 		await t.p.click("#notice-buttons button");
 		await wait(async () => await silence() < 5000, "the retry reaches the waiting image", 5000);
 		x.s.refuse = () => false;
-		await t.must("true");
+		x.eq((await read).exitCode, 0, "the program that waited goes on");
 		await wait(async () => await offline(t) === "ready", "all is here", 90_000);
 		x.eq(await t.p.evaluate("document.getElementById('notice').hidden"), true, "the sentence goes");
 	} },

@@ -12,11 +12,10 @@
 # and each step with its result. scripts/publish-site.sh takes that record
 # (BUNIX_OWN) in the place of the runs at GitHub.
 #
-# Steps: parts setup typing close look desktop programs later silent copies speed score.
+# Steps: parts setup typing close look desktop programs added single olduser later silent copies speed score.
 # With names of steps, only these are done again and the others stay in the
-# record. The
-# first ten run side by side, each in a checkout of its own; speed and score
-# measure, so they run after them. `look` puts pictures of the first page and
+# record. All but the last two run side by side, each in a checkout of its
+# own; speed and score measure, so they run after them. `look` puts pictures of the first page and
 # the steps of setup into OUT/look: somebody must look at them, and say so in
 # OUT/look/SEEN, before scripts/own-record.mjs takes the record. `desktop` does
 # as a person does: setup with the desktop, "Start desktop", a program, and each
@@ -26,16 +25,18 @@
 # `programs`, also only with layers: each program of setup, a start without the
 # layer of the web browser, a slow login, a dark and a light PC, the look of the desktop point by point, and that a
 # way which is switched off is offered to nobody.
+# `added`, `single` and `olduser`: each program is added after setup and removed again, and Linux itself is asked each time, also on a Linux with
+# text only and on two that the public version made. For those OLD_SITE is the directory of the public version's site.
 # OWN_SLOT is a command in front of each step ("slot 1").
 # CHROME names the browser. The gate begins with OWN_GATE_FREE GB of free disk
 # (12) and ends itself below OWN_GATE_FLOOR GB (6), with OUT/STOPPED.
 # Exit codes: 0 all steps are good, 1 one is not or it ended itself, 2 too
 # little disk to begin, 64 usage.
 set -uo pipefail
-[ "$#" -ge 2 ] && [ -s "$1/site.json" ] || { sed -n '3,37s/^# \{0,1\}//p' "$0" >&2; exit 64; }
+[ "$#" -ge 2 ] && [ -s "$1/site.json" ] || { sed -n '3,38s/^# \{0,1\}//p' "$0" >&2; exit 64; }
 root=$(cd "$(dirname "$0")/.." && pwd) site=$(cd "$1" && pwd)
 mkdir -p "$2"; out=$(cd "$2" && pwd); shift 2
-[ "$#" -gt 0 ] || set -- parts setup typing close look desktop programs later silent copies speed score
+[ "$#" -gt 0 ] || set -- parts setup typing close look desktop programs added single olduser later silent copies speed score
 cd "$root" || exit 1
 free_gb() { df -Pk "$root" | awk 'NR == 2 { print int($4 / 1048576) }'; }
 [ "$(free_gb)" -ge "${OWN_GATE_FREE:=12}" ] || { echo "own-gate: only $(free_gb) GB of disk are free, and the gate begins with $OWN_GATE_FREE" >&2; exit 2; }
@@ -43,6 +44,7 @@ rm -f "$out/STOPPED"
 [ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "own-gate: this checkout has changes" >&2; exit 64; }
 commit=$(git rev-parse HEAD) hash=$(node tools/site-hash.mjs "$site") began=$(date -u +%Y-%m-%dT%H:%MZ)
 read -ra slot <<<"${OWN_SLOT:-}"
+[ -z "${OLD_SITE:-}" ] || { OLD_SITE=$(cd "$OLD_SITE" && pwd); export OLD_SITE; }
 
 layers=$(node -p 'Object.keys(JSON.parse(require("fs").readFileSync("inputs.lock.json", "utf8")).release.site.layers ?? {}).length ? "yes" : "no"')
 mkdir -p "$out/look"
@@ -73,6 +75,11 @@ work() {
 		[ "$layers" = yes ] || { echo "programs: inputs.lock.json names no layers"; return 0; }
 		take && node app/relay-file.ts "$OUT/relay.json" && node app/test/own.ts offer && node app/test/setup.ts everything login-slow dark && node app/test/layers.ts real &&
 			SHOT=$out/look node app/test/desktop.ts picture picture-dark ;;
+	added) take && node app/relay-file.ts "$OUT/relay.json" && node app/test/later-add.ts usual text ;;
+	single) take && node app/relay-file.ts "$OUT/relay.json" && node app/test/later-add.ts singles ;;
+	olduser)
+		[ -s "${OLD_SITE:-}/site.json" ] || { echo "olduser: OLD_SITE must be the directory of the public version's site"; return 1; }
+		take && node app/relay-file.ts "$OUT/relay.json" && node app/test/later-add.ts before ;;
 	typing) take && node app/relay-file.ts "$OUT/relay.json" && node app/test/typing.ts ;;
 	close) take && node app/relay-file.ts "$OUT/relay.json" && node app/test/cold-close.ts start setup ;;
 	score) node scripts/score-site.mjs "$site" ;;
@@ -130,4 +137,4 @@ node -e '
 const { readFileSync, writeFileSync } = require("fs"), [out, commit, site, began, ...steps] = process.argv.slice(1), os = require("os");
 const list = steps.map((step) => { const [code, seconds, at] = readFileSync(`${out}/${step}.code`, "utf8").trim().split(" "); return { step, code: Number(code), seconds: Number(seconds ?? 0), commit: at ?? commit }; });
 writeFileSync(`${out}/gate.json`, JSON.stringify({ commit, site, began, ended: new Date().toISOString().slice(0, 16) + "Z", machine: `Linux ${os.release()}, ${os.cpus()[0].model}, ${os.cpus().length} CPUs`, steps: list }, null, "\t") + "\n");
-process.exit(list.every((s) => s.code === 0) ? 0 : 1);' "$out" "$commit" "$hash" "$began" $(for s in parts setup typing close look desktop programs later silent copies speed score; do [ ! -s "$out/$s.code" ] || echo "$s"; done)
+process.exit(list.every((s) => s.code === 0) ? 0 : 1);' "$out" "$commit" "$hash" "$began" $(for s in parts setup typing close look desktop programs added single olduser later silent copies speed score; do [ ! -s "$out/$s.code" ] || echo "$s"; done)

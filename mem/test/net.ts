@@ -24,8 +24,18 @@ try {
 	const page = b.ctx.pages()[0]!;
 	await page.goto(`http://127.0.0.1:${s.port}/index.html?mem=256&net=fake-net-worker.js`);
 	await page.waitForFunction("window.failed || (window.machine && window.machine.state === 'running')", null, { timeout: 60_000 });
+	await page.evaluate("machine.ready");
 	const run = (command: string) => guestCommand(page, command);
 	for (let i = 0; i < 40 && !(await run("ip -4 addr show eth0 2>/dev/null || cat /proc/net/fib_trie")).stdout.includes("10.0.2.15"); i++) await sleep(250);
+	// A frame can arrive after the page decides to park and before the worker stops the link.
+	const frames = await page.evaluate<number, void>("machine.refresh().then(s => s.frames)");
+	assert.equal((await run("bash -c 'echo test >/dev/udp/10.9.9.9/9'")).exitCode, 0);
+	await sleep(250);
+	assert.ok(await page.evaluate<number, void>("machine.refresh().then(s => s.frames)") > frames);
+	const late = await page.evaluate(`machine.park({ noJobs: true, idleFrames: ${frames} }).then(() => "parked", e => e.code + "/" + e.detail)`);
+	console.log("Park with an old frame count", late);
+	assert.equal(late, "save-cancelled/network");
+	assert.equal(await page.evaluate("machine.state"), "running");
 	await run(`cat >/run/n.sh <<'E'
 echo $$ >/run/pid
 exec 3<>/dev/tcp/10.9.9.9/77 || exit 1

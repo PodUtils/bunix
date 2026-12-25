@@ -39,7 +39,8 @@ C
 # ours goes. A new one shows itself: the installation fails in its trial.
 aside='/etc/xdg/pcmanfm/default/pcmanfm.conf'
 for f in $aside; do [ -f "$tree$f" ] || { echo "package: $f is not ours any more" >&2; exit 1; }; done
-etc=$(cd "$tree" && find etc -type f | LC_ALL=C sort | sed 's,^,/,' | paste -sd' ' -)
+# Not those that go aside: those are kept in that way.
+etc=$(cd "$tree" && find etc -type f | LC_ALL=C sort | sed 's,^,/,' | grep -vxF "$(printf '%s\n' $aside)" | paste -sd' ' -)
 # Without a list of conffiles: what is ours goes with the package.
 cat >"$tree/DEBIAN/preinst" <<C
 #!/bin/sh

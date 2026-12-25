@@ -53,8 +53,14 @@ export async function look(system: System, record: string[], newest: Release | n
 	const saved = system.features ?? {};
 	const layered = (id: string) => !!system.layered?.includes(id) || !!saved[id]?.onBase;
 	const known = Object.fromEntries(Object.entries(saved).map(([id, f]): [string, Feature] => {
-		// Older desktops have no package record for the files in their layer.
-		if (id === "desktop" && layered(id) && !changes(f)) return [id, f];
+		// Selecting the layer supplies the files without installing the desktop package.
+		if (id === "desktop" && layered(id)) {
+			if (!changes(f)) return [id, f];
+			if (f.own) {
+				const { own: _, ...layer } = f;
+				return [id, { ...layer, packages: [] }];
+			}
+		}
 		const trial = tried[id];
 		return [id, !changes(f) && trial && changes(trial) ? trial : f];
 	}));

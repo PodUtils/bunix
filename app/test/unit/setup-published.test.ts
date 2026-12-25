@@ -53,6 +53,9 @@ test("a desktop supplied by a layer or the base image stays when a package becom
 	const plain = old.release.systems.test!;
 	for (const saved of [
 		{ ...plain, layered: ["desktop"] },
+		{ ...plain, layered: ["desktop"], features: { desktop: {
+			...desktop(["bunix-desktop"]), own: { part: "a".repeat(64), brings: [] },
+		} } },
 		{ ...plain, features: { desktop: { ...plain.features!.desktop!, onBase: true as const } } },
 	]) {
 		for (const recorded of [[], ["desktop"]]) {

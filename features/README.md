@@ -30,6 +30,7 @@ is not possible with this system, and the page says that.
 | Field | What it is |
 | --- | --- |
 | `packages` | Names for the package manager. A list without names is a feature that only switches something |
+| `own.file`, `own.brings` | A package beside the system layers and the dependencies to get from the system. The build records the file digest in the release. |
 | `on`, `off` | Programs with their arguments. They run as root, `on` after the installation, `off` before the removal. Each one can run twice |
 | `check` | A program that ends with 0 when the feature works, and with another number when it is not there. It runs as the user |
 | `memoryMiB` | The least memory with which it works well |
@@ -49,14 +50,24 @@ A layer brings a feature only to a new Linux, because the layers of a Linux
 never change. So a feature with a layer and with `packages` is tried two times:
 in its layer, and as packages in a Linux that has only what it needs. Without
 the second one the build stops: "Add or remove programs" would install nothing.
-A feature with a layer and no `packages`, such as the desktop, cannot be added
-later. The page says that before the last click of setup, and in a Linux
+A feature with a layer and no tested package cannot be added later. The page says that before the last click of setup, and in a Linux
 without it.
 
 For an installed Linux, setup uses package trials for the same system and
 base image. If the site has a newer image, setup looks up the installed
 image in `releases.json`. If the lookup fails, the machine keeps its
 saved list of programs.
+
+For Debian, `desktop/build.sh package` makes `bunix-desktop.deb` from the same
+staged files as the desktop layer. The package build reads its dependencies
+from `desktop/feature/desktop/packages.debian`. Place the package under
+`LAYERS/debian` to run the package trial. A change to its bytes requires a new
+trial. With no package file, the build keeps the layer-only choice.
+
+A desktop supplied by a layer stays selected when a release offers the same
+desktop as a package. Its files can exist without a `bunix-desktop` entry in
+dpkg. The release owner must publish a tested package for the old image before
+users can install it. The table below describes the public r9 and r10 releases.
 
 After setup, the page asks Linux which packages are there
 (`app/src/setup/here.ts`). It says "added" or "removed" only when Linux shows

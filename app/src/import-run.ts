@@ -40,10 +40,10 @@ export interface Volume {
 	sha256: Digest;
 }
 
-/** Split the output of the maker. A cut anywhere is an error. */
+/** Split the output of the maker. Report the bytes written by each call. A cut anywhere is an error. */
 export async function volumes(from: ReadableStream<Uint8Array>, open: (n: number, bytes: number) => Promise<Sink>, on: (bytes: number) => void = () => {}): Promise<Volume[]> {
 	const bad = (why: string) => new CodedError("content-damaged", `the maker: ${why}`), out: Volume[] = [], r = from.getReader();
-	let head = "", left = 0, size = 0, sink: Sink | null = null, hash = new Sha256(), all = 0;
+	let head = "", left = 0, size = 0, sink: Sink | null = null, hash = new Sha256();
 	for (;;) {
 		const { value, done } = await r.read();
 		if (done) break;
@@ -67,7 +67,7 @@ export async function volumes(from: ReadableStream<Uint8Array>, open: (n: number
 			hash.update(b);
 			at += b.length;
 			left -= b.length;
-			on(all += b.length);
+			on(b.length);
 			if (left) continue;
 			sink.end();
 			sink = null;
@@ -100,8 +100,10 @@ export function resultOf(line: string): ({ ok: true; layers: Volume[] } & Import
 export function runImport(vm: Vm, o: ImportOrder, open: (n: number, bytes: number) => Promise<Sink>, tell: (line: string) => void, on: (bytes: number) => void): Promise<ImportEnd> {
 	return vm.session(async () => {
 		const p = await vm.kernel.spawn("/usr/bin/python3", ["-I", "/usr/lib/podos/guest-import", typeof o.source === "string" ? o.source : "-"], { pty: false, user: "root" });
-		let silent = false, last = performance.now(), end = "", fault: unknown = null;
+		let silent = false, last = performance.now(), end = "", results = 0, fault: unknown = null;
+		const reading = new AbortController();
 		const heard = () => { last = performance.now(); }, stop = () => {
+			reading.abort();
 			p.kill("SIGKILL");
 			void p.close().catch(() => {});
 		};
@@ -112,7 +114,7 @@ export function runImport(vm: Vm, o: ImportOrder, open: (n: number, bytes: numbe
 		}, 1000);
 		// The archive can end before the maker has read all of it: then the maker says why, and not the pipe.
 		const count = new TransformStream<Uint8Array, Uint8Array>({ transform: (b, c) => { heard(); c.enqueue(b); } });
-		const input = (typeof o.source === "string" ? p.stdin.close() : o.source.stream().pipeThrough(count).pipeTo(p.stdin as unknown as WritableStream<Uint8Array>)).catch(() => {});
+		const input = (typeof o.source === "string" ? p.stdin.close() : o.source.stream().pipeThrough(count).pipeTo(p.stdin as unknown as WritableStream<Uint8Array>, { signal: reading.signal })).then(() => true, () => false);
 		try {
 			const [got] = await Promise.all([
 				volumes(p.stdout, open, (n) => { heard(); on(n); }).catch((e: unknown) => {
@@ -123,18 +125,21 @@ export function runImport(vm: Vm, o: ImportOrder, open: (n: number, bytes: numbe
 				lines(p.stderr, (l) => {
 					heard();
 					end = l;
+					if (resultOf(l)) results++;
 					if (!l.startsWith("{")) tell(l);
 				}),
 			]);
 			await p.ended;
-			void input;
 			if (fault) throw fault;
+			if (results > 1) throw new CodedError("content-damaged", "the maker gave more than one result");
 			const r = resultOf(end);
 			if (r?.ok === false) return r;
 			if (!r || silent || p.exitCode !== 0) throw new CodedError("guest-silent", silent ? `the maker said nothing for ${o.silence / 1000} s` : `the maker ended with ${p.exitCode}: ${end.slice(0, 200)}`);
+			if (!await input || silent) throw new CodedError("content-damaged", "setup could not read the complete source");
 			if (r.layers.length !== got.length || got.some((v, i) => v.bytes !== r.layers[i]!.bytes || v.sha256 !== r.layers[i]!.sha256)) throw new CodedError("content-damaged", "the volumes are not those of the maker");
 			return { ok: true, id: r.id, version: r.version, title: r.title, volumes: got.length };
 		} finally {
+			reading.abort();
 			clearInterval(watch);
 		}
 	});

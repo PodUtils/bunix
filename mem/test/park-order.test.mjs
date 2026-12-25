@@ -286,3 +286,30 @@ for (const why of ["event", "network"]) {
     assert.equal(machine.state, "running");
   });
 }
+
+for (const reason of ["job", "cancelled"]) {
+  test("a refused park keeps pending writes on an untouched return: " + reason, async t => {
+    const { Hold } = await import("../../disk/src/hold.ts");
+    const hold = new Hold();
+    hold.begin();
+    let writes = 0;
+    const pending = hold.pass(512, () => { writes++; });
+    const vm = new Vm({ savesStopped: true }, { kernel: {} }, {}, () => {}, {
+      snap: { close() {} }, data: { hold }, more: [],
+    });
+    t.after(() => vm.close());
+    const inspected = Promise.withResolvers(), answer = Promise.withResolvers();
+    vm.agent = { jobs() { inspected.resolve(); return answer.promise; } };
+    const cancel = new AbortController();
+    const park = vm.freeze(cancel.signal, { park: true });
+    await inspected.promise;
+    if (reason === "cancelled") cancel.abort(new Error("the page cancelled park"));
+    answer.resolve(reason === "job" ? ["build"] : []);
+    await assert.rejects(park, reason === "job" ? { code: "guest-works" } : /the page cancelled park/);
+    assert.equal(writes, 0, "the refused operation released the guest write");
+    assert.equal(hold.waits, true);
+    vm.use();
+    await pending;
+    assert.equal(writes, 1);
+  });
+}

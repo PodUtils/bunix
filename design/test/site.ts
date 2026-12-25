@@ -418,6 +418,10 @@ try {
 	assert.ok(await panel.isVisible());
 	assert.equal(await panel.locator("[data-guide]").getAttribute("href"), "help/text-only/");
 	assert.ok(await panel.locator("#page-help-keys").innerText());
+	await launched.evaluate(() => { document.getElementById("m-desktop")!.hidden = false; });
+	await launched.waitForFunction(() => document.getElementById("page-help-text")!.textContent!.includes("“Start desktop”"));
+	await launched.evaluate(() => { document.getElementById("m-desktop")!.hidden = true; });
+	await launched.waitForFunction(() => document.querySelector("#page-help [data-guide]")?.getAttribute("href") === "help/text-only/");
 	const bounds = await launched.locator("#machine, #bar, #page-help").evaluateAll(elements =>
 		Object.fromEntries(elements.map(e => [e.id, { top: e.getBoundingClientRect().top, bottom: e.getBoundingClientRect().bottom }])));
 	assert.ok(bounds.machine!.bottom <= bounds.bar!.top + 1);

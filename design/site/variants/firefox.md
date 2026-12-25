@@ -8,6 +8,6 @@
 
 ## Recognise a setup that offers Firefox
 
-Look for “Desktop” and “Web browser” in the same setup. “Web browser” installs Firefox inside Linux. When that Linux is ready, choose “Open Linux”, then the first round button on the dock at the bottom center of the desktop. Choose Firefox from the program menu.
+Look for “Desktop” and “Web browser” in the same setup. “Web browser” installs Firefox inside Linux. When that Linux is ready, choose “Open Linux”. If a terminal opens, choose “Start desktop” below it. Open Firefox from the desktop menu.
 
 You can keep your existing computer. Setting up [another Linux](/help/computers/) on this version of the site gives you the same list of systems and programs.

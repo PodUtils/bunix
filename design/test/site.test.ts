@@ -303,7 +303,7 @@ test("the space check explains what happens to an existing Linux disk", () => {
 
 test("the memory and desktop guides use the button names on the Linux page", () => {
 	const app = readFileSync(join(root, "app/page/index.html"), "utf8");
-	for (const [slug, label] of [["speed", "Change memory and storage limits"], ["first-steps", "Start the desktop"]]) {
+	for (const [slug, label] of [["speed", "Change memory and storage limits"], ["first-steps", "Start desktop"]]) {
 		assert.ok(app.includes(`>${label}</button>`), label);
 		assert.ok(read(`help/${slug}/index.html`).includes(`“${label}”`), `${slug}: ${label}`);
 	}

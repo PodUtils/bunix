@@ -1,6 +1,16 @@
 # Open Firefox in your Linux
 
-[Open bunix](/) in Chrome or Edge on the PC where you want to keep Linux. Read the recommendation on the first screen. If it lists a desktop and a web browser, choose “Install the recommended Linux”. When setup finishes, follow the steps below to open Firefox.
+[Open bunix](/) in Chrome or Edge on the PC where you want to keep Linux. Read the recommendation on the first screen. If it lists a desktop and a web browser, choose “Install the recommended Linux”. If it recommends text only, [choose a desktop and Firefox during setup](/help/first-steps/#s2).
+
+## Open Firefox after installation
+
+1. When setup says “Your Linux is ready”, choose “Open Linux”.
+1. If you see a terminal, choose “Start desktop” in the bar below it. If the desktop is already running behind the terminal, the button says “Desktop”.
+1. If the desktop shows “Welcome to your Linux”, choose “Got it”.
+1. Open the program menu. On the desktop shown here, it is the first round button on the dock at the bottom center. Type `firefox` in that menu and press Enter. If you chose the simple desktop, use its program menu to select Firefox.
+1. Click the address bar inside Firefox. Enter a web address and press Enter. If the page does not open, check the internet status in the bar below Linux.
+
+If bunix asks for more memory, save your open documents before changing the limit. [Read about memory on a small PC](/help/speed/).
 
 ## Choose Firefox during setup
 
@@ -8,19 +18,11 @@ If the recommendation leaves out the web browser, choose “Choose my own setup�
 
 1. If setup lists several systems, choose {desktopSystem}. Choose “Desktop” when asked how you will use Linux.
 1. On the programs page, tick “Web browser” for Firefox. Choose “Next”. If this setup offers no desktop or web browser, it cannot install Firefox through these steps.
-1. Check the keyboard layout and language. On the summary, check the programs, download size and space on the drive. Choose “Install”.
+1. Check the keyboard layout and language if setup offers them. On the summary, check the programs, download size and space on the drive. Choose “Install”.
 1. Leave setup to finish. You can use other tabs. Closing this tab pauses setup. Return in the same browser to continue.
 
-## Open the browser inside the desktop
+## If the bar has no desktop button
 
-1. When setup says “Your Linux is ready”, choose “Open Linux”.
-1. Look at the dock, the row of buttons at the bottom center of the Linux desktop. Choose its first round button to open the program menu, then choose Firefox.
-1. Type a web address in Firefox. If a page will not load, check the internet status in the bar underneath Linux.
-
-The Home folder on the Linux desktop holds your Linux files. To keep a separate copy of your computer on Windows, use “Save to a file” in the bunix bar.
-
-## If you see a prompt instead
-
-A prompt is where Linux waits for a command. If the bar offers “Start the desktop”, choose it. If you have a text-only Linux, type `date` and press Enter to try a command, or [follow the terminal guide](/help/text-only/).
+A text-only Linux opens at a prompt, where you can type commands. Type `date` and press Enter to try it, or [follow the terminal guide](/help/text-only/).
 
 If your Linux was set up without Firefox, check [Add or remove programs](/help/programs/) in that computer. If Web browser is unavailable, you can [set up another Linux](/help/computers/) and choose the web browser during setup. If Firefox opens but cannot reach a website, read [Internet and relays](/help/internet/).

@@ -76,8 +76,13 @@ function currentTopic(release: Release | null): Topic {
 	if (view === "machine") {
 		const net = document.getElementById("s-net")!.dataset.state;
 		if (net === "off") return w.offline;
-		if (net === "down" || net === "none") return w.relay;
-		return document.getElementById("desktop")!.hidden ? w.terminal : w.desktop;
+		if (net === "down") return w.relay;
+		if (!document.getElementById("desktop")!.hidden) return w.desktop;
+		const button = document.getElementById("m-desktop")!;
+		if (!button.hidden && button.textContent) {
+			return [w.ready[0], w.fromTerminal(button.textContent), scene.now.done.includes("browser") ? "first-steps" : "programs"];
+		}
+		return w.terminal;
 	}
 	if (view === "setup") {
 		const page = setup.dataset.page;
@@ -141,7 +146,7 @@ export function attachPageHelp(release: () => Release | null): void {
 		observer.observe(document.body, { attributes: true, attributeFilter: ["data-view", "data-scene-trouble"] });
 		observer.observe(document.getElementById("setup")!, { attributes: true, attributeFilter: ["data-page"] });
 		observer.observe(document.getElementById("s-net")!, { attributes: true, attributeFilter: ["data-state"] });
-		for (const id of ["desktop", "notice"]) observer.observe(document.getElementById(id)!, { attributes: true, attributeFilter: ["hidden", "data-topic"] });
+		for (const id of ["desktop", "m-desktop", "notice"]) observer.observe(document.getElementById(id)!, { attributes: true, attributeFilter: ["hidden", "data-topic"] });
 		window.addEventListener("online", update);
 		window.addEventListener("offline", update);
 	}

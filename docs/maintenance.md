@@ -218,6 +218,17 @@ base image download until the command answers. It then requests the full
 image, checks the offline status and runs a guest command offline.
 All selected program layers still download during setup.
 
+For the published Firefox guide, run both visits on a site that offers
+the desktop and browser. The first visit follows the recommendation on
+a PC where setup recommends Firefox. The second reports 4 GiB to setup
+and follows the custom choices. Both check the help at Ready and at
+the terminal. Both open a local document from the desktop menu.
+
+```sh
+node design/site/test/firefox-guide.mjs "$CANDIDATE"
+node design/site/test/firefox-guide.mjs "$CANDIDATE" --report-4-gib
+```
+
 To see which disks Linux reads, keep the build inputs and work directory
 from a full desktop page build. Use a new directory for the test copy.
 

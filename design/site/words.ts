@@ -45,7 +45,7 @@ export const en = {
 		starting: "Your Linux is starting", startingBody: "The page opens the Linux disk and loads Linux into memory. If the site pauses, leave the tab open. It continues when the next part arrives.",
 		network: "Linux cannot reach a website", networkBody: "Read the internet status in the bar below Linux. If the relay is not responding, bunix tries it again on its own.",
 		paused: "You can pause setup", pausedBody: "Close this tab to pause. Open this page in the same browser to continue.",
-		ready: "Your Linux is ready", readyBody: "Choose “Open Linux”. On the desktop, choose the first round button on the dock, then choose Firefox.",
+		ready: "Your Linux is ready", readyBody: "Choose “Open Linux”. If a terminal opens, choose “Start desktop” below it. Open Firefox from the desktop menu.",
 		work: "Using the desktop", workBody: "The first round button on the dock opens the program menu. Your Linux files are in Home. The bar underneath belongs to bunix.",
 		offlineTitle: "Waiting for a connection", offlineBody: "If setup still needs files, reconnect this PC. Setup keeps what it has downloaded.",
 		keys: "Using the keyboard", full: "Read the guide", stageNext: "Next example step", stageBack: "Previous step",
@@ -66,7 +66,7 @@ export const en = {
 			["pc","Check your settings","Check the keyboard layout and language. Give this Linux a name you will recognise."],
 			["summary","Check the summary","Look for Desktop and Web browser. Choose “Install” when you are ready."],
 			["progress","Installing your Linux","Setup downloads the system, applies your settings and installs your programs. You can use another tab while it works."],
-			["ready","Your Linux is ready","Choose “Open Linux”. Choose the first round button on the dock at the bottom of the desktop, then choose Firefox."]
+			["ready","Your Linux is ready","Choose “Open Linux”. If a terminal opens, choose “Start desktop” below it. Open Firefox from the desktop menu."]
 		],
 		groups: ["First steps","Everyday tasks","Your computer and its files","For developers"],
 		manifestName: "bunix — Linux in this browser", manifestDescription: "Open your Linux computers, continue setup and find help.",

@@ -163,13 +163,20 @@ try {
 			tab = await Tab.open(browser, site);
 		}
 		const result = await tab.waitRunning();
+		const notice = result.how === "booted" && result.why?.code === "snapshot-old"
+			? await tab.p.evaluate<string, void>(`document.querySelector('#notice[data-id="cold"]:not([hidden]) #notice-text')?.innerText ?? ""`)
+			: undefined;
 		const readMarker = async (path: string) => {
 			const r = await tab.sh(`cat ${path}`);
 			return r.exitCode === 0 && r.stdout.trim() === marker;
 		};
 		const file = await readMarker("/home/user/pair-file");
 		const ram = await readMarker("/dev/shm/pair-ram");
-		console.log(JSON.stringify({ way, phase, confirmed, round: i + 1, generations, reopened, how: result.how, why: result.why?.code, file, ram, dialogs }));
+		console.log(JSON.stringify({ way, phase, confirmed, round: i + 1, generations, reopened, how: result.how, why: result.why?.code, notice, file, ram, dialogs }));
+		if (notice !== undefined) {
+			assert.match(notice, /files on its disk/i);
+			assert.match(notice, /programs you had open have stopped/i);
+		}
 		if (phase === "flushed") {
 			assert.equal(generations.writes.calls.freeze, 0, "the freeze started before the cut");
 			assert.equal(generations.writes.calls.snapshot, 0, "the snapshot started before the cut");

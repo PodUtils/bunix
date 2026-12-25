@@ -77,6 +77,9 @@ async function everything(x: Bench): Promise<void> {
 /** "Text only" on the first page: its size and time, and a Linux without a desktop. */
 async function light(x: Bench): Promise<void> {
 	const t = await open(x), words = (id: string) => t.p.evaluate(`document.getElementById(${JSON.stringify(id)}).textContent`) as Promise<string>;
+	await t.waitFor("performance.getEntriesByType('resource').filter((e) => /\\/c\\//.test(e.name) && e.decodedBodySize > 9e5).length >= 2", 20_000).catch(() => {});
+	await sleep(1000);
+	x.note(`rate ${process.env.P_RATE}: ${await t.p.evaluate("JSON.stringify(performance.getEntriesByType('resource').filter((e) => e.decodedBodySize > 9e5).map((e) => [e.name.slice(-12), e.decodedBodySize, +(e.responseStart - e.startTime).toFixed(1), +(e.responseEnd - e.responseStart).toFixed(1)]))")}; offer: ${await t.p.evaluate("/ Setup takes [^.]*/.exec(document.getElementById('setup-offer').textContent)?.[0] ?? 'no time'")}`);
 	await until(t, "the time on this line, at both", "/ Setup takes /.test(document.getElementById('setup-offer').textContent) && / MB, (about|less)/.test(document.getElementById('setup-text').textContent)", 60_000);
 	const full = Number(/about (\d+) MB/.exec(await words("setup-offer"))?.[1]), less = Number(/only: (\d+) MB/.exec(await words("setup-text"))?.[1]);
 	x.ok(less > 0 && less < full, `text only is smaller: ${less} of ${full} MB`);
@@ -114,4 +117,4 @@ async function dark(x: Bench): Promise<void> {
 	(x as { dir: string }).dir = dir;
 }
 
-export const choices: Record<string, Case> = { everything: { run: everything }, light: { run: light }, dark: { run: dark } };
+export const choices: Record<string, Case> = { everything: { run: everything }, light: { options: { rate: Number(process.env.P_RATE) || undefined }, run: light }, dark: { run: dark } };

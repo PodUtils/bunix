@@ -25,7 +25,8 @@ async function kills(x: Bench): Promise<void> {
 		x.b.kill("browser"); await x.b.gone(); await x.b.close().catch(() => {}); await x.browser();
 		t = await x.tab();
 		const r = await t.mayStartAnew("each lost program is counted"); await t.waitText(PROMPT);
-		await t.type("echo it-$P-"); const there = new RegExp(`\\nit-${v}-\\n`).test(await t.waitText(/\nit-.*-\n/));
+		// Its own mark each round: after a return the answer of an earlier round is still on the screen.
+		await t.type(`echo it${i}-$P-`); const there = new RegExp(`\\nit${i}-${v}-\\n`).test(await t.waitText(new RegExp(`\\nit${i}-.*-\\n`)));
 		const kept = await root(t, `cd /home/user && cat ${Array.from({ length: i + 1 }, (_, k) => `k${k}`).join(" ")} 2>/dev/null | tr '\\n' ' '`) === Array.from({ length: i + 1 }, (_, k) => 1000 + k).join(" ").concat(" ").trim();
 		done[m] = (done[m] ?? 0) + 1; lost[m] = (lost[m] ?? 0) + Number(!there); files += Number(kept); all++;
 		console.log(`GAP ${V} kill ${m} s after it woke: ${there ? "there" : `LOST (${r.how} ${r.why?.code ?? ""})`}, files ${kept ? "safe" : "NOT SAFE"}`);

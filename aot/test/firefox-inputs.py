@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import json
 import re
+import shutil
 from contextlib import nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -65,7 +66,23 @@ def site_assets(site, lock):
         yield name, path, [directory / member for member in members], pin
 
 
-def recover(site, sidecars, dest, lock):
+def system_for_trial(root, baseline, image):
+    # The page checks both the package test and the exact layer selection.
+    current = Path(__file__).resolve().parents[2] / "app/systems/debian"
+    tested = json.loads((current / "tried.json").read_bytes())
+    old = json.loads(baseline.read_bytes())
+    if tested["image"] != image or old["image"] != image:
+        raise ValueError("package and selection trials must use the locked image")
+    selections = {k: old["selections"][k] for k in ("desktop", "browser+desktop")}
+    if not all(re.fullmatch("[0-9a-f]{64}", v) for v in selections.values()):
+        raise ValueError("invalid selection trial digest")
+    root.mkdir()
+    for name in ("system.json", "features.json"):
+        shutil.copyfile(current / name, root / name)
+    (root / "tried.json").write_text(json.dumps({**tested, "selections": selections}))
+
+
+def recover(site, sidecars, dest, lock, tried=None):
     if dest.exists():
         raise FileExistsError(dest)
     files, spec = lock["files"], lock["site"]
@@ -84,6 +101,8 @@ def recover(site, sidecars, dest, lock):
         for name, dst in metadata:
             check_parts([sidecars / name], name, files[name], dst)
         (root / "packs" / "abi.txt").write_text(spec["packAbi"] + "\n")
+        if tried is not None:
+            system_for_trial(root / "system", tried, files[spec["image"]]["sha256"])
         root.rename(dest)
     print(f"Verified {len(assets)} release assets and {len(metadata)} sidecars.")
 
@@ -91,6 +110,7 @@ def recover(site, sidecars, dest, lock):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lock", type=Path, default=Path(__file__).resolve().parents[2] / "inputs.lock.json")
+    parser.add_argument("--tried", type=Path, help="baseline Debian tried.json for a diagnostic site rebuild")
     parser.add_argument("--check-site", action="store_true", help="verify the served assets without copying them")
     parser.add_argument("site", type=Path)
     parser.add_argument("sidecars", type=Path, nargs="?")
@@ -98,7 +118,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     lock = json.loads(args.lock.read_bytes())["release"]
     if args.check_site:
-        if args.sidecars or args.dest:
+        if args.sidecars or args.dest or args.tried:
             parser.error("--check-site takes only the site directory")
         assets = list(site_assets(args.site, lock))
         for name, _, members, pin in assets:
@@ -107,4 +127,4 @@ if __name__ == "__main__":
     else:
         if not args.sidecars or not args.dest:
             parser.error("supply the sidecar and destination directories")
-        recover(args.site, args.sidecars, args.dest, lock)
+        recover(args.site, args.sidecars, args.dest, lock, args.tried)

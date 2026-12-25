@@ -358,37 +358,29 @@ setup wizard needs a separate end-to-end check.
 
 ### Use the staged release for a test build
 
-When only a static site is available, recover its kernel, image, base
-pack and the layers for both the desktop and the desktop with Firefox.
-Supply the three sidecars from the release lock, `web-arm64.kwroot.json`,
-`debian-desktop.json` and
-`debian-desktop_firefox.json`. The command checks each file against its
-locked size and digest. Use a separate output directory for the new site.
+A static site contains the kernel, image, base pack and layers. Supply
+the three sidecars from its release lock in `SIDECARS`. They are
+`web-arm64.kwroot.json`, `debian-desktop.json` and `debian-desktop_firefox.json`.
+Use a new `INPUTS` directory and a separate output directory for the trial.
+
+For release three, use public build `bec78e4bff28`. Take its lock and
+Debian selection test results from the same revision. The current page
+also requires the package test results for the same Debian image.
 
 ```sh
-python3 aot/test/firefox-inputs.py "$PUBLIC_SITE" "$SIDECARS" "$INPUTS"
-export UNKERNEL_WASM="$INPUTS/unkernel.wasm" IMAGE="$INPUTS/web-arm64.kwroot.erofs"
-export PACKS="$INPUTS/packs" LAYERS="$INPUTS/layers"
+rev=77f35db6f7fbea980eaf9901f908323aa81adc51
+git show "$rev:inputs.lock.json" > "$TMPDIR/r3.lock.json"
+git show "$rev:app/systems/debian/tried.json" > "$TMPDIR/r3.tried.json"
+python3 aot/test/firefox-inputs.py --lock "$TMPDIR/r3.lock.json" --tried "$TMPDIR/r3.tried.json" "$PUBLIC_SITE" "$SIDECARS" "$INPUTS"
+export SYSTEMS="$INPUTS/system" UNKERNEL_WASM="$INPUTS/unkernel.wasm"
+export IMAGE="$INPUTS/web-arm64.kwroot.erofs" PACKS="$INPUTS/packs" LAYERS="$INPUTS/layers"
 sh app/build.sh sdk
 sh app/build.sh page
+python3 aot/test/firefox-inputs.py --check-site --lock "$TMPDIR/r3.lock.json" "$OUT"
 ```
 
-For a release-three comparison, take the lock from the same revision as
-the baseline. The desktop layer on main can change between runs.
-Check that `site.json` names public build `bec78e4bff28`. Check the bytes
-of the served kernel, image, base pack and four layers before timing them.
-
-```sh
-git show 77f35db6f7fbea980eaf9901f908323aa81adc51:inputs.lock.json > "$TMPDIR/r3.lock.json"
-python3 aot/test/firefox-inputs.py --lock "$TMPDIR/r3.lock.json" --check-site "$PUBLIC_SITE"
-```
-
-Use the same `--lock` option when recovering these files for a trial.
-The site check reads the pieces in manifest order and writes no image.
-
-Offline setup needs the desktop-only selection to offer the desktop.
-The next setup page offers Firefox. Use the original public site for
-the stock startup times.
+The rebuilt site must serve both desktop selections and all seven assets.
+Use the original public site for stock startup times.
 
 ### Find the code that runs between click and paint
 

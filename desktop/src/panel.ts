@@ -33,6 +33,8 @@ interface Kept {
 	layout?: string;
 	size?: Size;
 	muted?: boolean;
+	/** In full screen the pointer stays on the desktop. */
+	inside?: boolean;
 }
 const kept = (): Kept => {
 	try {
@@ -52,6 +54,7 @@ const sizeOf = (n: number) => (n < 1000 ? `${n} B` : n < 1e6 ? `${Math.round(n /
 
 export class Panel {
 	#view: DesktopView;
+	#full: () => Promise<void>;
 	#root = make("div", { className: "dw" });
 	#cover = make("div", { className: "dw-cover" });
 	#fetched = make("p", { textContent: "" });
@@ -71,8 +74,9 @@ export class Panel {
 	#guess: Layout | null = null;
 	#kept = kept();
 
-	constructor(box: HTMLElement, view: DesktopView) {
+	constructor(box: HTMLElement, view: DesktopView, full: () => Promise<void>) {
 		this.#view = view;
+		this.#full = full;
 		this.#root.append(make("style", { textContent: CSS }), this.#offers, this.#cover, this.#note, this.#dialog);
 		box.append(this.#root);
 		const list = make("ol");
@@ -91,8 +95,12 @@ export class Panel {
 		view.addEventListener("settings", () => {
 			this.#small.hidden = !view.agent.can.has("small");
 			if (!this.#dialog.open) this.#dialog.showModal();
+			this.inside();
 		});
-		this.#dialog.addEventListener("close", () => view.box.focus());
+		this.#dialog.addEventListener("close", () => {
+			view.box.focus();
+			this.inside();
+		});
 		view.addEventListener("file", (e) => {
 			const f = (e as CustomEvent<Offered>).detail;
 			this.#waiting.add(f);
@@ -143,6 +151,14 @@ export class Panel {
 			again();
 		} }));
 		this.#root.append(this.#problem = make("div", { className: "dw-cover" }, card));
+	}
+
+	/** The pointer stays on the desktop in full screen, if the user wants it and nothing on the page waits for a click. */
+	inside(): void {
+		const i = this.#view.inside;
+		i.wanted = !!this.#kept.inside && !!document.fullscreenElement && !this.asks;
+		if (i.wanted) void i.take();
+		else i.free();
 	}
 
 	/** A question or the settings are open: the keyboard belongs to them. */
@@ -203,6 +219,8 @@ export class Panel {
 			this.#keep({ size: size.value as Size });
 			this.#view.setSize(size.value as Size);
 		};
+		const inside = make("input", { type: "checkbox", checked: this.#kept.inside ?? false });
+		inside.onchange = () => this.#keep({ inside: inside.checked });
 		const mute = make("input", { type: "checkbox", checked: this.#kept.muted ?? false });
 		mute.onchange = () => {
 			this.#keep({ muted: mute.checked });
@@ -217,11 +235,13 @@ export class Panel {
 			make("label", {}, words.keyboard, this.#keyboard),
 			make("label", {}, words.size, size),
 			make("label", { className: "row" }, mute, words.mute),
+			make("label", { className: "row" }, inside, words.inside),
+			make("p", { textContent: words.insideHelp }),
 			this.#small,
 			make("p", { textContent: words.settingsKeys }),
 			make("button", { textContent: words.full, onclick: () => {
 				done();
-				this.#view.fullScreen().catch(() => this.note(words.noFull));
+				void this.#full();
 			} }), " ",
 			make("button", { className: "main", textContent: words.close, onclick: done })));
 	}

@@ -5,6 +5,7 @@
 
 import { domButtonToLinux, domCodeToLinux } from "unkernel-sdk/core/input.ts";
 import { Agent } from "./agent.ts";
+import { Inside } from "./inside.ts";
 import { InputLine, type Input } from "./line.ts";
 import { words } from "./words.ts";
 import { Keyboard } from "./keys.ts";
@@ -27,8 +28,8 @@ export type Size = "auto" | "small" | "big";
 const SIZES: Record<Size, number> = { auto: 1, small: 0.8, big: 1.25 };
 
 export interface ViewOptions {
-	/** What goes to full screen: an element around the box with all that lies over the picture. */
-	frame?: HTMLElement;
+	/** The keys of the PC come to the page, also those that a browser keeps for itself in a window. */
+	allKeys?: () => boolean;
 	painter?: "auto" | "webgl2" | "2d";
 	/** Called after each drawing, with the parts that changed. For the tests. */
 	onDraw?: (rects: readonly Rect[], at: number) => void;
@@ -65,6 +66,8 @@ export class DesktopView extends EventTarget {
 	/** The last picture of the pointer, for another scale. */
 	#pointer: (ToPage & { t: "cursor" })["cursor"] = null;
 	#touch: Touch;
+	/** The pointer that stays on the desktop. */
+	readonly inside: Inside;
 	#line = new InputLine((m) => (m.t === "touch" || m.t === "pen" ? this.agent.hid(m) : this.#post(m)), () => this.dispatchEvent(new CustomEvent("input-waiting")), (client) => this.agent.sync(client), (at) => {
 		const s = this.screen;
 		this.agent.escape(at && s && { x: Math.min(s.width - 1, Math.max(0, Math.floor(at.x * s.width))), y: Math.min(s.height - 1, Math.max(0, Math.floor(at.y * s.height))) });
@@ -98,6 +101,7 @@ export class DesktopView extends EventTarget {
 			},
 		});
 		this.#touch = new Touch(this.agent, (e) => this.#spot(e), (m, use) => (use ? this.#send(m) : this.#line.send(m)));
+		this.inside = new Inside(box, this.#stop.signal);
 		this.painter = this.#place(makePainter(o.painter ?? "auto", () => this.#lost()));
 		box.tabIndex = 0;
 		box.style.outline = "none";
@@ -246,7 +250,10 @@ export class DesktopView extends EventTarget {
 
 	#cursor(c: (ToPage & { t: "cursor" })["cursor"]): void {
 		this.#pointer = c;
-		if (!c) return void (this.box.style.cursor = "default");
+		if (!c) {
+			this.inside.draw(null);
+			return void (this.box.style.cursor = "default");
+		}
 		const px = document.createElement("canvas");
 		px.width = c.width;
 		px.height = c.height;
@@ -260,9 +267,13 @@ export class DesktopView extends EventTarget {
 			for (let k = 0; k < 3; k++) d[i + k] = Math.min(255, (c.pixels[i + 2 - k]! * 255) / a);
 			d[i + 3] = a;
 		}
-		if (!any) return void (this.box.style.cursor = "none");
+		if (!any) {
+			this.inside.draw("none");
+			return void (this.box.style.cursor = "none");
+		}
 		px.getContext("2d")!.putImageData(image, 0, 0);
 		const dpr = this.#scale(), url = px.toDataURL();
+		this.inside.draw({ url, width: c.width / dpr, height: c.height / dpr, hotX: c.hotX / dpr, hotY: c.hotY / dpr });
 		this.box.style.cursor = `image-set(url(${url}) ${dpr}x) ${Math.round(c.hotX / dpr)} ${Math.round(c.hotY / dpr)}, default`;
 	}
 
@@ -313,7 +324,7 @@ export class DesktopView extends EventTarget {
 		const b = this.box, signal = this.#stop.signal;
 		const on = <K extends keyof HTMLElementEventMap>(type: K, fn: (e: HTMLElementEventMap[K]) => void, passive = false) => b.addEventListener(type, fn, { signal, passive });
 		on("keydown", (e) => {
-			if (e.code === "F11") return; // Full screen, of the browser.
+			if (e.code === "F11" && !this.#o.allKeys?.()) return; // Full screen, of the browser.
 			if (SETTINGS(e)) {
 				// The way out for a person without a mouse: Linux gets the Tab key.
 				e.preventDefault();
@@ -335,7 +346,7 @@ export class DesktopView extends EventTarget {
 			e.stopPropagation();
 		});
 		on("keyup", (e) => {
-			if (e.code === "F11") return;
+			if (e.code === "F11" && !this.#o.allKeys?.()) return;
 			if (this.#keys.event(e, false)) e.preventDefault();
 			e.stopPropagation();
 		});
@@ -348,7 +359,9 @@ export class DesktopView extends EventTarget {
 		}, { signal });
 		on("blur", () => this.#letGo());
 		on("pointermove", (e) => {
-			if (!this.#touch.event(e, true)) this.#move(e);
+			if (this.#touch.event(e, true)) return;
+			this.inside.moved(e);
+			this.#move(e);
 		});
 		// A button that went down here can come up anywhere: without a capture, when another button was down first.
 		b.ownerDocument.defaultView?.addEventListener("mouseup", (e) => {
@@ -356,7 +369,10 @@ export class DesktopView extends EventTarget {
 		}, { signal });
 		on("pointerdown", (e) => {
 			b.focus({ preventScroll: true });
+			// With the pointer inside, the browser refuses a capture, and none is needed.
+			if (this.inside.on) return;
 			b.setPointerCapture(e.pointerId);
+			if (e.pointerType === "mouse") void this.inside.take(e);
 			// For the mouse no preventDefault(): the browser would then send no mousedown and no mouseup.
 			if (this.#touch.event(e, true)) e.preventDefault();
 		});
@@ -393,8 +409,8 @@ export class DesktopView extends EventTarget {
 		const s = this.screen;
 		if (!s) return null;
 		// The canvas fills the box, and the picture keeps its form in it, at the top left.
-		const r = this.box.getBoundingClientRect(), k = Math.min(r.width / s.width, r.height / s.height);
-		return k ? { x: (e.clientX - r.left) / (s.width * k), y: (e.clientY - r.top) / (s.height * k) } : null;
+		const r = this.box.getBoundingClientRect(), k = Math.min(r.width / s.width, r.height / s.height), at = this.inside.at(e, r);
+		return k ? { x: at.x / (s.width * k), y: at.y / (s.height * k) } : null;
 	}
 
 	#move(e: MouseEvent): void {
@@ -463,14 +479,6 @@ export class DesktopView extends EventTarget {
 			this.dispatchEvent(new CustomEvent("upload", { detail: { name: f.name, state: "failed", why: (e as Error).message } }));
 			throw e;
 		}
-	}
-
-	/** Full screen, with the keys that a browser keeps for itself in a window. */
-	async fullScreen(): Promise<void> {
-		// With the questions and the settings of the page, which lie over the picture.
-		await (this.#o.frame ?? this.box).requestFullscreen();
-		await (navigator as { keyboard?: { lock?(): Promise<void> } }).keyboard?.lock?.().catch(() => {});
-		this.box.focus();
 	}
 
 	close(): void {

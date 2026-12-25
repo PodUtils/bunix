@@ -3,6 +3,7 @@
 // erase, the relay, and the reports of the disk.
 
 import { DiskControl } from "../../disk/src/control.ts";
+import { Immersive } from "./immersive.ts";
 import { Claim } from "./claim.ts";
 import type { App } from "./main.ts";
 import type { Session } from "./session.ts";
@@ -15,7 +16,7 @@ import { getNote, setNote } from "./store.ts";
 import { ask, dialog, dropNotice, el, notice, show } from "./ui.ts";
 import { noRelayText, say, size, words } from "./words.ts";
 
-export type Do = "save" | "open" | "relay" | "memory" | "restart" | "install" | "erase" | "off" | "home" | "programs" | "recipe";
+export type Do = "save" | "open" | "relay" | "memory" | "restart" | "install" | "erase" | "off" | "home" | "programs" | "recipe" | "full";
 
 interface InstallPrompt extends Event {
 	prompt(): Promise<{ outcome: string }>;
@@ -31,11 +32,13 @@ export function relayAddresses(text: string): string[] | null {
 
 export class Menu {
 	readonly app: App;
+	readonly immersive: Immersive;
 	install: InstallPrompt | null = null;
 	#disk: DiskControl | null = null;
 
 	constructor(app: App) {
 		this.app = app;
+		this.immersive = new Immersive(app);
 		el("m-save").onclick = () => void this.do("save");
 		el("m-off").onclick = () => void this.do("off");
 		el("m-more").onclick = () => this.#more();
@@ -99,6 +102,10 @@ export class Menu {
 		const e = this.install;
 		this.setInstall(null);
 		await e?.prompt();
+	}
+
+	async _full(): Promise<void> {
+		this.immersive.settings();
 	}
 
 	async _programs(): Promise<void> {

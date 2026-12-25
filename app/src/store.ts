@@ -18,9 +18,13 @@ export interface Notes {
 	asked: Record<string, true>;
 	/** At the end of the last visit the terminal asked for a password: the page does not show what is typed before Linux goes on. */
 	secret: boolean | null;
+	/** The shortcut of the full screen (immersive.ts); null: the default. */
+	full: string | null;
+	/** The screen for it, by name and place; null: the one with the window. */
+	screen: string | null;
 }
 
-const KEY = "bunix.", DEFAULTS: Notes = { relay: null, setup: null, asked: {}, secret: null };
+const KEY = "bunix.", DEFAULTS: Notes = { relay: null, setup: null, asked: {}, secret: null, full: null, screen: null };
 
 export function getNote<K extends keyof Notes>(k: K): Notes[K] {
 	try {

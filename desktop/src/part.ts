@@ -41,8 +41,8 @@ class Shown {
 		Object.assign(screen.style, { position: "absolute", inset: "0" });
 		box.append(screen);
 		host.box.replaceChildren(box);
-		this.view = new DesktopView(screen, { frame: box });
-		this.panel = new Panel(box, this.view);
+		this.view = new DesktopView(screen, { allKeys: host.allKeys });
+		this.panel = new Panel(box, this.view, host.full);
 		let inputWaiting = false;
 		const wake = () => {
 			if (host.session.state === "asleep" || host.session.state === "saving") void host.session.wake();
@@ -70,6 +70,7 @@ class Shown {
 			// The first key can arrive while the worker is still making its park snapshot.
 			if (inputWaiting && m.state === "parked") wake();
 		}, { signal });
+		document.addEventListener("fullscreenchange", () => this.panel.inside(), { signal });
 		void guessLayout().then((l) => !signal.aborted && this.panel.layout(l));
 	}
 

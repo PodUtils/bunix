@@ -14,7 +14,7 @@ import { words } from "./words.ts";
 export interface DesktopPart {
 	/** Show the desktop in `box`, and start in the guest what is not running yet. */
 	start(host: DesktopHost): Promise<void>;
-	/** The user sees the terminal, or the desktop again. */
+	/** The user sees the terminal, or the desktop again: then it gets the keys. */
 	show(visible: boolean): void;
 	/** The machine ended. The part drops all that belongs to it. */
 	stop(): void;
@@ -25,6 +25,10 @@ export interface DesktopHost {
 	box: HTMLElement;
 	/** The session, with the machine and its events. */
 	session: Session;
+	/** Full screen, or back: one mode for the terminal and the desktop (immersive.ts). */
+	full(): Promise<void>;
+	/** The keys of the PC come to the page, also those that a browser keeps for itself. */
+	allKeys(): boolean;
 }
 
 export class DesktopSlot {
@@ -63,6 +67,12 @@ export class DesktopSlot {
 		if (!v) this.#app.screen?.focus();
 	}
 
+	/** The keys go to what the user sees. */
+	focus(): void {
+		if (this.#visible) this.#part?.show(true);
+		else this.#app.screen?.focus();
+	}
+
 	toggle(): Promise<void> {
 		return this.#starting ??= this.#toggle().finally(() => { this.#starting = null; });
 	}
@@ -86,7 +96,8 @@ export class DesktopSlot {
 		this.#running = true;
 		this.#show(true);
 		try {
-			await this.#part!.start({ box: el("desktop"), session });
+			const full = this.#app.menu.immersive;
+			await this.#part!.start({ box: el("desktop"), session, full: () => full.toggle(), allKeys: () => full.allKeys });
 		} catch (e) {
 			this.#running = false;
 			throw e;

@@ -107,7 +107,7 @@ export class App {
 	}
 
 	async load(): Promise<void> {
-		onView((v) => (this.look.view(v), this.typed.view(v)));
+		onView((v) => (this.look.view(v), this.typed.view(v), this.menu.immersive.view(v)));
 		({ site: this.site, config: this.config } = await loadSite(this.page));
 		if (await updatePage(this.site.build)) return;
 		watchInstall(this.menu, () => this.installed());

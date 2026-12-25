@@ -16,6 +16,16 @@ export const size = (n: number): string => {
 };
 
 const EN = {
+	full: {
+		title: (keys: string) => `Fill the screen and send every key to Linux. ${keys} enters and leaves.`,
+		enter: (keys: string) => `Every key now goes to Linux. To leave, press ${keys}, or hold Esc.`,
+		asks: "The browser asks if this page may use all keys. Allow it, and Esc, Alt+Tab and the Windows key go to Linux too.",
+		fewer: (keys: string) => `Full screen works, but some keys stay with this PC: Esc, Alt+Tab, the Windows key, and browser shortcuts like Ctrl+W. To send them to Linux, allow this page to use the keyboard in the browser's settings for this site. ${keys} leaves full screen.`,
+		here: "The screen with this window",
+		oneScreen: "The browser did not say which other screens there are. To allow it, open the browser's settings for this site and allow window management.",
+		screen: (name: string, width: number, height: number, main: boolean) => `${name || "Screen"} (${width} × ${height}${main ? ", main" : ""})`,
+		no: "The browser did not allow full screen. Try the button once more, or press F11.",
+	},
 	steps: {
 		kernel: "Load the core of Linux",
 		disk: "Open the Linux disk",

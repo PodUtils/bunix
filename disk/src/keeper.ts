@@ -357,7 +357,7 @@ export class Keeper {
 		return this.#work ??= this.#maintain(idle, pause).finally(() => { this.#work = null; });
 	}
 
-	async #maintain(idle: boolean, pause?: () => Promise<void>): Promise<boolean> {
+	async #maintain(idle: boolean, pause?: () => Promise<void>, retry = true): Promise<boolean> {
 		if (this.closed || this.#making) return false;
 		const s = this.store, seg = s.segBytes, dead = this.holds ? 0 : this.collector.dead().length;
 		// The rest of the reserve is enough to empty one segment, not some of them at the same time.
@@ -378,7 +378,12 @@ export class Keeper {
 			if (isFull(e) || this.closed) return false;
 			if (errorName(e) !== "CorruptDiskError") throw e;
 			this.emit({ type: "error", error: e as Error });
-			return true;
+			if (!idle || !retry) return false;
+			const seq = s.seq;
+			await (this.#o.delay ?? sleep)(300);
+			// New writes or space recovery take priority over the idle retry.
+			if (s.seq !== seq) return false;
+			return this.#maintain(idle, pause, false);
 		}
 	}
 

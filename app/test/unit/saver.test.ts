@@ -181,6 +181,9 @@ test("the guest does one operation at a time: a power off waits for the end of t
 
 /** What the page did with the machine, without the input. */
 const saves = (m: FakeMachine) => m.did.filter((x) => ["park", "compact", "freeze", "resume", "suspend"].includes(x));
+function refusePark(m: FakeMachine, fault: CodedError): void {
+	m.park = async () => { m.did.push("park"); throw fault; };
+}
 const calm = async (w: World, ms: number) => {
 	w.made.at(-1)!.stats.quietSince = w.host.now();
 	await w.host.pass(ms);
@@ -377,10 +380,7 @@ test("when a page program ends after the checkpoint is due, check jobs before re
 		await w.host.pass(6500);
 		assert.deepEqual(saves(m), []);
 		m.stats.sessions = 0;
-		if (frame) m.park = async () => {
-			m.did.push("park");
-			throw new CodedError("save-cancelled", "network");
-		};
+		if (frame) refusePark(m, new CodedError("save-cancelled", "network"));
 		await w.host.pass(500);
 		await settle();
 		assert.deepEqual(saves(m), frame ? ["park", "freeze", "resume"] : ["park"]);
@@ -484,10 +484,17 @@ test("a hidden page writes the disk only when the last save is not good", async 
 	assert.equal(synced.length, 1);
 });
 
-test("the user asks for a safe state while a job runs: the machine is saved, and the job goes on", async () => {
-	const w = await world({ setup: (m) => { m.fail.park = "guest-works"; Object.assign(m.stats, { saved: true }); } });
-	await w.s.start();
-	await settle();
-	await w.s.secure(1);
-	assert.deepEqual([saves(w.made[0]!), w.made[0]!.state], [["park", "freeze", "resume"], "running"]);
-});
+for (const why of ["job", "network", "event"] as const) {
+	test(`request a safe state when park stops for ${why}`, async () => {
+		const w = await world();
+		await w.s.start();
+		await settle();
+		const m = w.made[0]!;
+		refusePark(m, new CodedError(why === "job" ? "guest-works" : "save-cancelled", why));
+		m.refresh = async () => ({ ...m.stats, saved: m.did.includes("freeze") });
+		if (why === "event") await assert.rejects(w.s.secure(0, 1), { code: "snapshot-old" });
+		else await w.s.secure(0, 1);
+		assert.deepEqual(saves(m), why === "event" ? ["park"] : ["park", "freeze", "resume"]);
+		assert.equal(m.state, "running");
+	});
+}

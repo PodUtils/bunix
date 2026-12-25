@@ -5,11 +5,13 @@ import { Vm } from "../../src/vm.ts";
 import type { SnapMeta } from "../../src/guard.ts";
 import { SnapFile } from "../../src/snapfile.ts";
 import { DATA } from "../../src/snaphead.ts";
+import { traceReturnBlocks } from "./return-blocks.ts";
 import { traceReturnWrites } from "./return-writes.ts";
 import "../../../app/src/vm-worker.ts";
 
 const query = new URL(location.href).searchParams;
 const phase = query.get("phase");
+const compare = query.has("blocks") ? traceReturnBlocks() : undefined;
 const writes = query.has("writes") || phase === "pending" ? traceReturnWrites() : undefined;
 let first = true, saving = false, reached = false;
 let generations: string;
@@ -70,7 +72,7 @@ SnapFile.prototype.save = async function (...args) {
 		if (saving) {
 			const previous = this.meta<SnapMeta>();
 			const next = args[2] as SnapMeta;
-			generations = JSON.stringify({ previous: previous?.disks.map(d => d.gen), sealed: next.disks.map(d => d.gen), writes: writes?.() });
+			generations = JSON.stringify({ previous: previous?.disks.map(d => d.gen), sealed: next.disks.map(d => d.gen), writes: writes?.(), blocks: compare ? await compare(previous, next) : undefined });
 		}
 		stop("sealed");
 		return await save.apply(this, args);

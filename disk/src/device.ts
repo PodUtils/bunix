@@ -110,6 +110,8 @@ export class SegDevice<D extends GuestDisk = SegDisk> {
 
 	/** The SDK starts a snapshot only on a disk with the same identity and generation (see SegDisk.point). A guest knows the size of its disk, so the size is a part of the identity. */
 	snapshotState(): DeviceState {
+		// A failed generation flush can leave a newer number on disk.
+		if (this.#top.failed) throw this.#top.failed;
 		const { id, gen } = this.disk.point;
 		const equal = this.#equal;
 		return { name: this.disk.name, identity: `seglog ${id} ${this.disk.size}`, gen: equal?.live === gen ? equal.saved : gen };

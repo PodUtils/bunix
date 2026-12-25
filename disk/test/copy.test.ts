@@ -276,6 +276,7 @@ test("a failed generation write prevents a seal and preserves the last flushed b
 		};
 		await assert.rejects(async () => device.write(0, [after]), e => e === error);
 		assert.equal(d.failed, error);
+		assert.throws(() => device.snapshotState(), e => e === error);
 		await assert.rejects(async () => device.snapshotSeal().done, e => e === error);
 		device.close();
 		dir.powerCut(random(1));

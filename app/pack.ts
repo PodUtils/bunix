@@ -23,7 +23,7 @@ import { withEarly } from "./early.ts";
 import type { Published } from "./src/releases.ts";
 import type { Site } from "./src/site.ts";
 import { memoryFor } from "./src/setup/catalog.ts";
-import { snapshotLayers } from "./systems/snapshot-layers.ts";
+import { snapshotDisk } from "./systems/snapshot-layers.ts";
 import { abiOf, sameList, withSelection } from "./systems/layers.ts";
 import { canBeGolden, featuresOf, packages, publishedSelections } from "./systems.ts";
 
@@ -172,8 +172,11 @@ for (const p of all) {
 		const file = join(dir, "golden.bin"), fallback = { golden: null, needs: parts[image]!.first! };
 		if (!existsSync(file) || !canBeGolden(p)) return fallback;
 		const g = JSON.parse(readFileSync(join(dir, "golden.json"), "utf8"));
-		if (trialSelection) g.layers = await snapshotLayers(file, layers);
-		if (g.kernel !== kernel || g.abi !== abiOf({ image, layers, restoreAbi }) || g.image !== image || g.memoryMiB !== memory || !Array.isArray(g.layers ?? []) || !sameList(g.layers ?? [], layers)) {
+		const saved = await snapshotDisk(file), inside = saved.head;
+		if (trialSelection) g.layers = inside.layers;
+		if (saved.bytes !== diskGiB * 2 ** 30 || inside.image !== image || !sameList(inside.layers ?? [], layers)
+			|| inside.meta.kernelId !== kernel || inside.meta.abi !== g.abi || inside.meta.memoryBytes !== memory * 2 ** 20
+			|| g.kernel !== kernel || g.abi !== abiOf({ image, layers, restoreAbi }) || g.image !== image || g.memoryMiB !== memory || !Array.isArray(g.layers ?? []) || !sameList(g.layers ?? [], layers)) {
 			console.log(`pack: the golden machine of ${p.id} does not match its disks, kernel or memory.`);
 			return fallback;
 		}
@@ -266,4 +269,4 @@ writeFileSync(join(out, "_headers"), `/*
 /
   Cache-Control: public, max-age=0, must-revalidate, no-transform
 ${share.map((f) => `/${basename(f)}\n  Content-Type: text/plain; charset=utf-8\n`).join("")}${["p", "c"].map((d) => `/${d}/*\n  Cache-Control: public, max-age=31536000, immutable\n`).join("")}`);
-console.log(`pack: build ${build}, release ${name.slice(0, 12)} (${release.title}), ${Object.entries(systems).map(([id, s]) => `${id}: golden ${s.golden ? `${(parts[s.golden]!.bytes / 1e6).toFixed(1)} MB` : "none"}, first start ${(s.firstBytes / 1e6).toFixed(1)} MB`).join("; ")}`);
+console.log(`pack: build ${build}, release ${name.slice(0, 12)} (${release.title}), ${Object.entries(release.systems).map(([id, s]) => `${id}: golden ${s.golden ? `${(parts[s.golden]!.bytes / 1e6).toFixed(1)} MB` : "none"}, first start ${(s.firstBytes / 1e6).toFixed(1)} MB`).join("; ")}`);

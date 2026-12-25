@@ -34,7 +34,7 @@ for (const [i, pkg] of packages().entries()) {
 			run("pack.ts", env);
 			run("make-golden.ts", env);
 			const approved = join(scratch, "golden", pkg.id), meta = join(approved, "golden.json");
-			const layers = await snapshotLayers(join(approved, "golden.bin"), selection.layers);
+			const layers = await snapshotLayers(join(approved, "golden.bin"), selection.layers, release.systems[pkg.id]!.diskGiB);
 			writeFileSync(meta, JSON.stringify({ ...JSON.parse(readFileSync(meta, "utf8")), layers }));
 			renameSync(approved, join(work, "golden", pkg.id, key));
 		} finally {

@@ -144,7 +144,7 @@ if (process.argv[2] === "--goldens") {
 			const key = s.features.join("+"), part = s.golden && r.parts[s.golden];
 			if (!s.golden || !part || part.role !== "golden") throw new Error(`${pkg.id}: missing golden for ${key}`);
 			const file = join(work, "golden", pkg.id, key, "golden.bin"), saved = createHash("sha256");
-			await snapshotLayers(file, s.layers);
+			await snapshotLayers(file, s.layers, p.diskGiB);
 			for await (const bytes of createReadStream(file)) saved.update(bytes);
 			const hash = createHash("sha256");
 			for (const file of part.files) hash.update(readFileSync(join(out, "c", s.golden, file)));

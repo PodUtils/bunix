@@ -190,3 +190,44 @@ for (const newer of [{ kernelId: "other" }, { abi: "other" }, { memoryBytes: 2 *
 		assert.deepEqual(disk.events, []);
 	});
 }
+
+for (const changed of [false, true]) {
+	test("damage to the newest metadata after open preserves the earlier pair, changed disk=" + changed, async t => {
+		const dir = new MemDir(), disk = drive("data");
+		const now = { ...profile, disks: [disk.disk] };
+		for (const value of [21, 42]) {
+			const writer = await SnapFile.open(dir, new Codec(wasm));
+			try {
+				const meta: SnapMeta = { ...profile, version: 2, savedAt: value, host: {}, disks: [{ ...disk.live }] };
+				await writer.save(new Uint8Array(PAGE).fill(value), undefined, meta);
+				await writer.prove(writer.current);
+			} finally { await writer.close(); }
+		}
+		let snap = await SnapFile.open(dir, new Codec(wasm));
+		t.after(() => snap.close());
+		assert.equal(snap.meta<SnapMeta>()?.savedAt, 42);
+		const needle = Buffer.from('"savedAt":42');
+		let damaged = 0;
+		for (const name of FILES) {
+			const bytes = dir.bytes(name), at = Buffer.from(bytes).indexOf(needle);
+			if (at < 0) continue;
+			bytes[at + needle.length - 1]! ^= 1;
+			damaged++;
+		}
+		assert.ok(damaged);
+		if (changed) disk.live.gen++;
+		const match = await openRecoveryPoint(snap, now);
+		if (changed) {
+			assert.ok(!match.ok);
+			const { prepareColdBoot } = await import("../src/vm-snapshot.ts");
+			await prepareColdBoot(snap, match);
+			await snap.close();
+			snap = await SnapFile.open(dir, new Codec(wasm));
+			const original = drive("data");
+			assert.ok((await openRecoveryPoint(snap, { ...now, disks: [original.disk] })).ok, "keep the earlier pair for recovery");
+		} else assert.ok(match.ok, "resume the earlier pair");
+		const data = new Uint8Array(PAGE);
+		await snap.load(data, 0);
+		assert.deepEqual(data, new Uint8Array(PAGE).fill(21));
+	});
+}

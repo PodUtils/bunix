@@ -9,8 +9,8 @@ export async function openRecoveryPoint(snap: SnapFile, now: MachineNow, fresh?:
 	const match = snapshotMatches(snap, now);
 	if (match.ok) return match;
 	if (match.code === "disk-failed") throw new CodedError(match.code, match.detail);
-	// A different profile can share the live disks. An earlier head can still fit.
-	if (!snap.present || !["snapshot-other-kernel", "snapshot-other-abi", "snapshot-other-memory",
+	// The newest head can fail a later read or belong to another machine.
+	if (!snap.present || !["snapshot-damaged", "snapshot-other-kernel", "snapshot-other-abi", "snapshot-other-memory",
 		"snapshot-other-cpus", "snapshot-old", "snapshot-other-disk"].includes(match.code)) return match;
 	let refusal: CodedError | undefined;
 	let damaged = false;

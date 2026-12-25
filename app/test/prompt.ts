@@ -33,7 +33,8 @@ async function visit(site: TestSite): Promise<void> {
 		const r = await t.waitRunning();
 		if (late) assert.equal(r.how, "booted");
 		const prompt = /user@[\w-]+:~\$/;
-		await t.waitText(prompt, 120_000);
+		// A cold boot can take several minutes under a whole-browser CPU quota.
+		await t.waitText(prompt, 240_000);
 		if (late) await p.evaluate("releaseReports()");
 		await sleep(2500);
 		const text = await t.text();
@@ -67,6 +68,7 @@ try {
 		try {
 			await visit(site);
 			passed++;
+			console.log(`PROMPT ${version} ${level} visit ${n}/${count} passed`);
 		} catch (e) {
 			console.error(`PROMPT ${version} ${level} visit ${n} failed: ${(e as Error).message}`);
 		}

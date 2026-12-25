@@ -1,6 +1,7 @@
 {
 	"desktop": {"parts": ["desktop"], "packages": [], "check": ["sh", "-c", "test -s /var/lib/podos/web-menu && icewm --version && fc-match sans | grep -q DejaVu"]},
 	"simple-look": {"packages": [], "on": ["/usr/lib/podos/web-desktop", "look", "simple"], "off": ["/usr/lib/podos/web-desktop", "look", "full"], "check": ["test", "-s", "/etc/systemd/user/web-desktop-wm.service.d/simple.conf"]},
+	"screen-reader": {"memoryMiB": 1024, "packages": ["orca", "speech-dispatcher-espeak-ng"], "on": ["/usr/lib/podos/web-desktop", "reader", "on"], "off": ["/usr/lib/podos/web-desktop", "reader", "off"], "check": ["sh", "-c", "orca --version && spd-say --version && test -s /etc/systemd/user/web-desktop.target.d/reader.conf"]},
 	"browser": {"memoryMiB": 1024, "parts": ["firefox"], "packages": ["firefox-esr"], "check": ["firefox-esr", "--version"]},
 	"office": {"memoryMiB": 1024, "packages": ["libreoffice-writer", "libreoffice-calc", "libreoffice-gtk3"], "check": ["sh", "-c", "d=$(mktemp -d) && cd $d && echo 42 >a.txt && soffice --headless --convert-to pdf a.txt && test -s a.pdf && rm -r $d"]},
 	"writer": {"memoryMiB": 1024, "packages": ["libreoffice-writer", "libreoffice-gtk3"], "check": ["sh", "-c", "d=$(mktemp -d) && cd $d && echo 42 >a.txt && soffice --headless --convert-to pdf a.txt && [ -s a.pdf ] && rm -r $d"]},

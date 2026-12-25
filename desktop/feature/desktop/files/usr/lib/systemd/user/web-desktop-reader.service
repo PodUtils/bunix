@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: 0BSD
+# Only with "web-desktop reader on".
+[Unit]
+Description=Screen reader of the desktop
+PartOf=web-desktop.target graphical-session.target
+After=web-desktop-x.service web-desktop-wm.service web-desktop-agent.service
+
+[Service]
+Environment=DISPLAY=:0
+ExecStart=/usr/bin/orca
+Restart=on-failure
+RestartSec=2
+Slice=session.slice

@@ -10,7 +10,7 @@ import type { Machine } from "../../../mem/src/machine.ts";
 import type { Note } from "../disks.ts";
 import type { Feature, GuestAgent } from "../release.ts";
 import type { RunEnd, RunOrder } from "../run-lines.ts";
-import { before, bring, heal, INSTALL } from "./bring.ts";
+import { before, bring, heal, INSTALL, LinuxSpaceError } from "./bring.ts";
 import { packageName } from "./recipe.ts";
 
 export type SetupOp = "settings" | "install" | "remove" | "check" | "try";
@@ -30,6 +30,7 @@ const CODES: Record<string, Code> = { network: "content-offline", full: "disk-fu
 
 /** A refusal of the guest that names the steps which did not work. */
 export class Refusal extends CodedError {
+	readonly inLinux = true;
 	readonly steps: string[];
 	readonly needed: string[];
 	constructor(a: SetupAnswer) {
@@ -138,7 +139,12 @@ export class SetupOps {
 
 	/** Switch something on or off, as root. */
 	async order(program: string[]): Promise<void> {
-		const end = await stream(this.#machine(), { file: "/usr/bin/env", args: program, silence: 120_000 }, (_, s) => this.onLine(s));
+		let spaceError = "";
+		const end = await stream(this.#machine(), { file: "/usr/bin/env", args: program, silence: 120_000 }, (fd, line) => {
+			if (fd === 2 && line.includes("No space left on device")) spaceError = line.slice(-300);
+			this.onLine(line);
+		});
+		if (spaceError && end.code !== 0) throw new LinuxSpaceError(spaceError);
 		if (end.code !== 0 || end.silent) throw new CodedError("guest-refused", `${program[0]} ended with ${end.code ?? "a signal"}`);
 	}
 

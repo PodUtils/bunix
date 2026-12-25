@@ -13,6 +13,14 @@ import type { Feature } from "../release.ts";
 const PIECE = 45_000;
 const DIR = "/var/lib/bunix/desktop-install";
 
+/** Free space inside Linux when the package manager fills a guest filesystem. */
+export class LinuxSpaceError extends CodedError {
+	readonly inLinux = true;
+	constructor(detail: string) {
+		super("disk-full", detail);
+	}
+}
+
 /** The names of `brings` that the user has chosen already: they stay when ours goes. Written once, before the first of them comes. */
 const BEFORE = `mkdir -p ${DIR} && [ -e ${DIR}/chosen ] || { apt-mark showmanual "$@" >${DIR}/chosen.new && mv ${DIR}/chosen.new ${DIR}/chosen; }`;
 const PUT = `[ "$2" != 0 ] || : >${DIR}/package.new
@@ -38,6 +46,7 @@ fi
 [ -z "$(ls /var/lib/dpkg/updates)$(dpkg --audit)" ] || dpkg --force-confold --force-confdef --configure -a`;
 /** What came only for our package is not a choice of the user, so it goes with it. */
 export const INSTALL = `set -e
+export LC_ALL=C
 cd ${DIR}
 dpkg --force-confold --force-confdef -i package.deb
 for p; do grep -qxF "$p" chosen || echo "$p"; done | xargs -r apt-mark auto
@@ -45,8 +54,11 @@ rm -f package.deb chosen
 rmdir --ignore-fail-on-non-empty ${DIR}`;
 
 const sh = async (m: Machine, script: string, args: string[], timeout: number): Promise<void> => {
-	const r = await m.exec({ file: "/bin/sh", args: ["-c", script, "sh", ...args], timeout });
-	if (r.exitCode !== 0) throw new CodedError(/no space left/i.test(r.stderr) ? "disk-full" : "guest-refused", `the package of ours: ${r.exitCode}: ${r.stderr.slice(-300)}`);
+	const r = await m.exec({ file: "/bin/sh", args: ["-c", "export LC_ALL=C\n" + script, "sh", ...args], timeout });
+	if (r.exitCode === 0) return;
+	const detail = `the package of ours: ${r.exitCode}: ${r.stderr.slice(-300)}`;
+	if (/no space left/i.test(r.stderr)) throw new LinuxSpaceError(detail);
+	throw new CodedError("guest-refused", detail);
 };
 
 export const before = (m: Machine, brings: string[]): Promise<void> => sh(m, BEFORE, brings, 60_000);

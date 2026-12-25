@@ -213,6 +213,7 @@ const EN = {
 		shared: "Another tab is downloading the same files. Setup continues here when they're ready.",
 		gaveUp: "The site isn't responding. Setup has kept your files and progress. Choose \"Try again\" when you're ready, or close this tab and come back later.",
 		full: "This browser couldn't save any more Linux files. Free up space on the drive, then choose \"Try again\". Setup will pick up where it left off.",
+		guestFull: "Linux ran out of space. Free up space inside Linux, then choose \"Try again\".",
 		feature: (what: string) => `Setup couldn't install "${what}". Your Linux works without it.`,
 		skip: (what: string) => `Continue without "${what}"`,
 		tested: (what: string) => `"${what}" is installed, but it didn't pass a quick test, so it might not work.`,

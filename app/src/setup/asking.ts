@@ -74,6 +74,7 @@ export function asking(show: (x: Trouble | null) => void, line: (s: string) => v
 			const t = text.trouble, full = f.code === "disk-full", title = id ? featureWords(id).title : "";
 			let reason = say(f);
 			if (operation === "command") reason = "The command stopped before setup could mark it as done. It may already have changed files. Try again to run the command again.";
+			else if (full && f.inLinux) reason = t.guestFull;
 			else if (PASSES.includes(f.code)) reason = t.gaveUp;
 			else if (!full && id) {
 				if (operation === "remove") reason = f.needed?.length ? t.needed(title, f.needed) : t.notRemoved(title);

@@ -249,7 +249,11 @@ first flush of a changed disk on an untouched return. The disk has
 completed the flush. The block driver still waits for the reply. Require
 a higher generation, no freeze request and no snapshot request. Check
 both files on return. A failure here precedes the disk seal of the
-replacement save.
+replacement save. If the automatic save started first, the test reports
+the recovery result and fails the order check. Repeat with
+`node mem/test/return-close.ts reload flushed 1 --auto-off` to isolate
+the first changed flush without an automatic save on the returned tab.
+Keep the automatic case as a separate check.
 
 Run `node mem/test/return-close.ts kill pending 2` to interrupt the
 return while a disk request waits. The worker must still report that

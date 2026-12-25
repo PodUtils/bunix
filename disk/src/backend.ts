@@ -128,7 +128,7 @@ export async function lock(be: Backend, file: string, disk: string, create: bool
 }
 
 /** Read until buf is full or the file ends; the result is the byte count. */
-export function readFully(f: SyncFile, buf: Uint8Array, at: number): number {
+export function readFully(f: Pick<SyncFile, "read">, buf: Uint8Array, at: number): number {
 	let n = 0;
 	while (n < buf.length) {
 		const k = f.read(n ? buf.subarray(n) : buf, { at: at + n });

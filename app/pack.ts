@@ -27,11 +27,22 @@ import { canBeGolden, featuresOf, packages, selectionHash, selectionInputs } fro
 
 const env = (k: string) => process.env[k] ?? (() => { throw new Error(`set ${k}`); })();
 const here = import.meta.dirname, work = env("WORK"), out = env("OUT");
-/** Free hosts take files of 25 MB (Cloudflare Pages) to 100 MB (GitHub Pages). */
-/** The page loads whole pieces (src/parts.ts). README.md has the numbers for other sizes. */
-const PIECE = Number(process.env.PIECE_KIB ?? 1024) * 1024;
 /** Chunks of the image cache (mem/, chunkstore.ts), and the bytes of each hash in the list (image.ts). */
 const CHUNK = 256 * 1024, CHUNK_HASH = 16;
+
+function pieceSize(key: string, fallback: number): number {
+	const value = process.env[key];
+	if (value === undefined) return fallback;
+	const bytes = Number(value) * 1024;
+	if (!Number.isSafeInteger(bytes) || bytes <= 0 || bytes % CHUNK !== 0) {
+		throw new Error(`${key} must be a positive multiple of ${CHUNK / 1024} KiB`);
+	}
+	return bytes;
+}
+
+// A guest reads parts of the base image on demand. Setup reads each selected layer in full.
+const piece = pieceSize("PIECE_KIB", 1024 * 1024);
+const imagePiece = pieceSize("IMAGE_PIECE_KIB", piece);
 
 const sha256 = (b: Uint8Array | string): Digest => createHash("sha256").update(b).digest("hex");
 
@@ -74,10 +85,10 @@ function several(role: Role, need: Need, dir: string, names: string[], more: Par
 function large(role: Role, need: Need, path: string, more: Partial<Part>): Digest {
 	const h = createHash("sha256"), files: string[] = [], chunks: Buffer[] = [], next = join(out, "c", `.new-${process.pid}`);
 	let size = 0, label: string | undefined;
-	if (PIECE % CHUNK) throw new Error(`PIECE_KIB must be a multiple of ${CHUNK / 1024}`);
+	const unit = role === "image" ? imagePiece : piece;
 	rmSync(next, { recursive: true, force: true });
 	mkdirSync(next, { recursive: true });
-	blocks(path, PIECE, (b, i) => {
+	blocks(path, unit, (b, i) => {
 		if (role === "layer" && i === 0) {
 			if (b.length < 1152 || b.readUInt32LE(1024) !== 0xe0f5e1e2) throw new Error(`${basename(path)}: invalid EROFS layer`);
 			label = b.toString("latin1", 1088, 1104).replace(/\0+$/, "");
@@ -86,8 +97,8 @@ function large(role: Role, need: Need, path: string, more: Partial<Part>): Diges
 		h.update(b);
 		size += b.length;
 		for (let at = 0; at < b.length; at += CHUNK) chunks.push(createHash("sha256").update(b.subarray(at, at + CHUNK)).digest().subarray(0, CHUNK_HASH));
-		files.push(pieceName(i, PIECE));
-		writeFileSync(join(next, pieceName(i, PIECE)), b);
+		files.push(pieceName(i, unit));
+		writeFileSync(join(next, pieceName(i, unit)), b);
 	});
 	if (role === "layer" && !size) throw new Error(`${basename(path)}: empty layer`);
 	const d = h.digest("hex");
@@ -96,7 +107,7 @@ function large(role: Role, need: Need, path: string, more: Partial<Part>): Diges
 	mkdirSync(to, { recursive: true });
 	for (const f of files) renameSync(join(next, f), join(to, f));
 	rmSync(next, { recursive: true });
-	parts[d] = { role, need, bytes: size, files, piece: PIECE, chunks: Buffer.concat(chunks).toString("base64"), tree: sha256(Buffer.concat(chunks)), ...(label ? { title: label } : {}), ...more };
+	parts[d] = { role, need, bytes: size, files, piece: unit, chunks: Buffer.concat(chunks).toString("base64"), tree: sha256(Buffer.concat(chunks)), ...(label ? { title: label } : {}), ...more };
 	return d;
 }
 

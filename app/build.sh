@@ -18,6 +18,8 @@
 #   NODE_PATH_DIR  a node_modules directory with esbuild, @xterm/xterm,
 #                  @xterm/addon-fit and @xterm/addon-serialize; for `golden`
 #                  also playwright-core
+#   PIECE_KIB      size of each download piece in KiB (default 1024)
+#   IMAGE_PIECE_KIB size for the base image alone (default PIECE_KIB)
 #   LAYERS         optional directory of built selections, grouped by system id
 #   DESKTOP        the part of the page that opens a desktop (desktop/build.sh
 #                  part). Default: built here if LAYERS has a desktop

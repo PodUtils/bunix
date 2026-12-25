@@ -297,7 +297,9 @@ sample has `askedAt` and `receivedAt` on the page clock. Subtract
 The ordinary release takes no extra sample at the toolbar. `jitCompileMs` comes
 from the SDK's compile call. It includes module creation and installation.
 `imageReadPendingMs` counts time with one or more asynchronous reads of
-an image outstanding. This can overlap CPU work. `packInsns` counts guest
+an image outstanding. `kernelIdleMs` counts time that guest CPU 0 spends in
+its idle wait, including a wait still in progress. This can overlap a pending
+image read. It cannot identify the process that waited. `packInsns` counts guest
 instructions in all active packs. These counters do not partition the
 elapsed time. Profile creation and other guest work still need controlled
 trials. Do not publish this worker or use its times for the speed gate.

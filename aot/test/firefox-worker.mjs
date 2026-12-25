@@ -28,7 +28,9 @@ CachedImage.prototype.read = function (off, views) {
 const stats = Vm.prototype.stats;
 Vm.prototype.stats = function () {
   const base = stats.call(this);
-  const {jit, packs} = this.kernel.stats();
+  const {jit, packs, idleMs, idleFrom} = this.kernel.stats();
+  // The SDK adds an ongoing CPU 0 wait to its total when that wait ends.
+  const kernelIdleMs = idleMs + (idleFrom ? performance.now() - idleFrom : 0);
   const firefoxImages = this.images.map(im => {
     const {diskBytes, netBytes, ramHits} = im.stats();
     const sample = byImage.get(im);
@@ -37,6 +39,6 @@ Vm.prototype.stats = function () {
   });
   return {...base, firefoxImages, firefox: {
     jitCompileMs: jit.compileMs, jitCompiled: jit.compiled, packInsns: packs.insns,
-    packActive: packs.active, imageReadPendingMs: waitedMs + (waiting ? performance.now() - since : 0),
+    packActive: packs.active, kernelIdleMs, imageReadPendingMs: waitedMs + (waiting ? performance.now() - since : 0),
   }};
 };

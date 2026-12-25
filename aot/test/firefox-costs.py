@@ -48,7 +48,7 @@ def costs(row):
         label = [row["trial"], str(row["round"]), row["phase"], interval, str(end - start),
                  offset(first, click + start)]
         if last is None:
-            yield [*label, *["unmeasured"] * 6]
+            yield [*label, *["unmeasured"] * 7]
             continue
         if number(first["receivedAt"]) > number(last["askedAt"]):
             raise ValueError("worker samples are out of order")
@@ -60,8 +60,13 @@ def costs(row):
             str(change(a, b, "jitCompiled")),
             f'{change(a, b, "imageReadPendingMs"):.1f}',
         ]
+        idle = "unmeasured"
+        if a is not None and ("kernelIdleMs" in a or "kernelIdleMs" in b):
+            if "kernelIdleMs" not in a or "kernelIdleMs" not in b:
+                raise ValueError("missing CPU idle counter at one end")
+            idle = f'{change(a, b, "kernelIdleMs"):.1f}'
         yield [*label, offset(last, click + end),
-               *counters, str(change(first, last, "imageDiskBytes")),
+               *counters, idle, str(change(first, last, "imageDiskBytes")),
                str(change(first, last, "imageNetBytes"))]
 
 
@@ -78,8 +83,8 @@ def main():
                     rows.extend(costs(sample))
     if not rows:
         parser.error("no completed launch in the log")
-    print("| Trial | Round | Launch | Interval | Elapsed ms | Start sample offset ms | End sample offset ms | JIT compile ms | JIT modules | Pending image reads ms | Image disk bytes | Image fetch bytes |")
-    print("| --- | ---: | --- | --- | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: |")
+    print("| Trial | Round | Launch | Interval | Elapsed ms | Start sample offset ms | End sample offset ms | JIT compile ms | JIT modules | Pending image reads ms | CPU 0 idle ms | Image disk bytes | Image fetch bytes |")
+    print("| --- | ---: | --- | --- | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |")
     for row in rows:
         print("| " + " | ".join(row) + " |")
 

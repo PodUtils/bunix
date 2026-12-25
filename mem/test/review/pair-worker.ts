@@ -7,12 +7,14 @@ import type { SnapMeta } from "../../src/guard.ts";
 import { SnapFile } from "../../src/snapfile.ts";
 import { DATA } from "../../src/snaphead.ts";
 import { traceReturnBlocks } from "./return-blocks.ts";
+import { startRetainedCopy } from "./retained-start.ts";
 import { checkReopenedByte } from "./reopen-byte.ts";
 import { traceFlushedRanges } from "./flush-witness.ts";
 import { traceReturnWrites } from "./return-writes.ts";
 import "../../../app/src/vm-worker.ts";
 
 const query = new URL(location.href).searchParams;
+if (query.has("retained-copy")) startRetainedCopy();
 if (query.has("reopen")) checkReopenedByte();
 const phase = query.get("phase");
 const compare = query.has("blocks") ? traceReturnBlocks(query.has("durable") ? traceFlushedRanges() : undefined) : undefined;

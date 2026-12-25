@@ -275,6 +275,14 @@ the second value. If Linux resumes, tmpfs must contain it too. A cold
 boot must report the disk generation change. Repeat with `published`
 in place of `sealed`. Both second values must then resume.
 
+Run `node mem/test/return-close.ts reload sealed 1 --retained-copy`
+to check the older pair independently. This test uses one flat data disk
+and a read-only image. It confirms a newer file before interrupting the
+save. A separate guest loads the earlier RAM and a copy of its retained
+disk map. It checks the earlier file and tmpfs, then changes its private
+disk. Opening the live disk again must return the newer confirmed file.
+The ordinary sealed reload test still requires automatic resume.
+
 Before an adapter retires disk points, the RAM writer settles the file
 names and both files under the save lock. It reads both slots of each
 file and checks the metadata of each nonempty slot. Every point in those
@@ -310,7 +318,9 @@ a bad checksum, reject that save. A bad live record or a read error
 stops the check. Use two cluster buffers and one list of references
 instead of a second copy of the live map. Only an exact match
 allows the open handle to report the saved generation. The disk on the
-drive stays unchanged. A different block on any drive requires the live
+drive stays unchanged. For a pack, compare the bytes that each map takes from the base or the
+writable layer. A copied base block can still match. The comparison
+requires the same base header. A different block on any drive requires the live
 disks and a cold boot. This protects confirmed writes. It also means
 that a guest that writes during the resume hook can still lose its open
 programs on a second interruption. The page has no explicit way to open

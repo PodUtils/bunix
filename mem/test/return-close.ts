@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: 0BSD
-// node mem/test/return-close.ts close|reload|kill PHASE [ROUNDS] [--confirmed-write|--auto-off]
+// node mem/test/return-close.ts close|reload|kill PHASE [ROUNDS] [--confirmed-write|--auto-off|--changed-disk]
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { randomUUID } from "node:crypto";
@@ -9,7 +9,8 @@ import { workerSite } from "./review/checkpoint-site.ts";
 const [way, phase, count = "1"] = process.argv.slice(2), rounds = Number(count);
 const confirmed = process.argv[5] === "--confirmed-write";
 const autoOff = phase === "flushed" && process.argv[5] === "--auto-off";
-if (process.argv.length > (confirmed || autoOff ? 6 : 5)) throw new Error("unknown return-close option");
+const changedDisk = (phase === "sealed" || phase === "published") && process.argv[5] === "--changed-disk";
+if (process.argv.length > (confirmed || autoOff || changedDisk ? 6 : 5)) throw new Error("unknown return-close option");
 if (!["close", "reload", "kill"].includes(way!) ||
 	confirmed && (phase === "pending" || phase === "flushed") ||
 	!["pending", "flushed", "sealed", "body-write", "body-flush", "head-write", "head-flush", "published"].includes(phase!) ||
@@ -64,7 +65,7 @@ try {
 			sessionStorage.pairTried = "1";
 			globalThis.bunixTest ??= {};
 			${confirmed || autoOff ? "bunixTest.session = { ...bunixTest.session, auto: false };" : ""}
-			bunixTest.machine = { ...bunixTest.machine, vmWorker: "${worker}?phase=${phase}${tables || process.env.PAIR_TRACE === "1" ? "&writes" : ""}${process.env.PAIR_BLOCKS === "1" ? "&blocks" : ""}" };
+			bunixTest.machine = { ...bunixTest.machine, vmWorker: "${worker}?phase=${phase}${tables || process.env.PAIR_TRACE === "1" ? "&writes" : ""}${changedDisk || process.env.PAIR_BLOCKS === "1" ? "&blocks" : ""}" };
 		}`;
 		tab = await Tab.open(browser, site, script);
 		if (confirmed) {
@@ -137,6 +138,10 @@ try {
 		if (phase === "flushed") {
 			assert.equal(generations.writes.calls.freeze, 0, "the freeze started before the cut");
 			assert.equal(generations.writes.calls.snapshot, 0, "the snapshot started before the cut");
+		}
+		if (changedDisk) {
+			assert.ok(Number.isSafeInteger(generations.blocks?.differentByteAt),
+				"the cut did not establish a changed disk byte");
 		}
 		if (confirmed && result.how === "booted" && phase !== "published") {
 			assert.ok(file, "the disk lost a confirmed write");

@@ -58,7 +58,8 @@ cat >"$tree/DEBIAN/postinst" <<'C'
 #!/bin/sh
 set -e
 [ "$1" = configure ] || exit 0
-systemctl enable web-desktop-menu.path >/dev/null 2>&1
+# At once: what is installed after it must come into the menu and the dock.
+systemctl enable --now web-desktop-menu.path >/dev/null 2>&1
 fc-cache -s
 for d in /usr/share/icons/bunix-*/; do gtk-update-icon-cache -q -f "$d"; done
 /usr/lib/podos/web-desktop menu

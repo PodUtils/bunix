@@ -9,13 +9,15 @@ import { Tab } from "../../../app/test/site.ts";
 import { ready, readNote, startButton, title, until as desktopUntil } from "../../../app/test/desktop-steps.ts";
 import { showsTestPage, testPage } from "./firefox-screen.mjs";
 import { deferBackground } from "./prefix.mjs";
+import { observeReads, verifyDisks } from "./disk-reads.mjs";
 import { observeBodies } from "./body-trace.mjs";
 
 const [dir, ...options] = process.argv.slice(2);
 const memoryOverride = options.includes("--report-8-gib");
 const holdBase = options.includes("--hold-base-until-answer");
-if (!dir || options.some(o => !["--report-8-gib", "--hold-base-until-answer"].includes(o))) {
-	throw Error("Pass SITE_DIR and optionally --report-8-gib and --hold-base-until-answer.");
+const traceReads = options.includes("--disk-reads");
+if (!dir || options.some(o => !["--report-8-gib", "--hold-base-until-answer", "--disk-reads"].includes(o))) {
+	throw Error("Pass SITE_DIR and optionally --report-8-gib, --hold-base-until-answer or --disk-reads with the test VM worker.");
 }
 const site = JSON.parse(readFileSync(join(dir, "site.json"), "utf8"));
 const release = JSON.parse(readFileSync(join(dir, "c", site.release, "release.json"), "utf8"));
@@ -29,6 +31,7 @@ try {
 	browser = await chromium.launch({ executablePath: process.env.CHROME, args: ["--no-sandbox"] });
 	p = await browser.newPage({ viewport: { width: 1366, height: 768 } });
 	if (memoryOverride) await p.addInitScript(() => Object.defineProperty(navigator, "deviceMemory", { value: 8 }));
+	const diskReads = traceReads ? observeReads(p, release) : null;
 	await p.goto(server.url);
 	await until(p, FIRST, 120000);
 	assert.equal(await p.locator("#setup").getAttribute("data-page"), "welcome");
@@ -49,11 +52,19 @@ try {
 		const scene = Object.entries(files).filter(([path]) => path.includes("/scene/")).map(([path, bytes]) => ({
 			file: path.split("/scene/")[1], byClick: click.files[path] ?? 0, bytes,
 		}));
-		console.log(JSON.stringify({ event, msSinceClick, bytesSinceAddress: total, bytesSinceClick: total - before, roles, scene }));
+		return { event, msSinceClick, bytesSinceAddress: total, bytesSinceClick: total - before, roles, scene, ...(diskReads && { reads: diskReads() }) };
 	}
-	mark("answer");
+	const answer = mark("answer");
 	const fill = holdBase ? p.evaluate(() => window.bunix.session.machine.fetchRest()).then(() => null, error => error) : null;
 	const features = await p.evaluate(() => window.bunix.record.features);
+	if (diskReads) {
+		const disks = await p.evaluate(() => {
+			const { image, layers = [] } = window.bunix.session.system;
+			return [image, ...layers];
+		});
+		verifyDisks(disks, answer.reads);
+	}
+	console.log(JSON.stringify(answer));
 	for (const id of ["desktop", "browser"]) assert.ok(features?.includes(id), "installed machine needs " + id);
 	const tab = new Tab(p, server);
 	const file = "/tmp/bunix-firefox-check.html";
@@ -83,7 +94,7 @@ try {
 		shot = await p.screenshot();
 		return p.evaluate(showsTestPage, shot.toString("base64"));
 	}, 120000);
-	mark("firefox");
+	console.log(JSON.stringify(mark("firefox")));
 	console.log(JSON.stringify({ features, windowTitle }));
 	if (process.env.PICTURES) writeFileSync(join(process.env.PICTURES, capture), shot);
 	if (holdBase) {

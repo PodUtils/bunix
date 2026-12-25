@@ -218,6 +218,24 @@ base image download until the command answers. It then requests the full
 image, checks the offline status and runs a guest command offline.
 All selected program layers still download during setup.
 
+To see which disks Linux reads, keep the build inputs and work directory
+from a full desktop page build. Use a new directory for the test copy.
+
+```sh
+sh design/site/test/read-pack.sh read-trial
+node design/site/test/firefox-visit.mjs read-trial/site --disk-reads
+```
+
+The two records show the first shell answer and the first drawn Firefox
+test page. Under `reads.disks`, find each disk by its release digest.
+`chunkBytes` counts the bytes in distinct cache chunks touched by Linux.
+`pieceBytes` counts the bytes in the published pieces that contain those
+chunks. Both counts use the actual length of the last piece or chunk.
+`roles.layer` gives the layer body bytes the server sent. The test worker
+also samples the disks when Debian starts and finishes its Firefox version
+check. Other guest services can read disks during that interval.
+Use an ordinary build for the ten timed pairs.
+
 For a change to the size of base image pieces, run
 `node design/site/test/piece-layout.mjs "$REFERENCE" "$CANDIDATE"`
 on the two builds with the same inputs. It checks both copies of the image

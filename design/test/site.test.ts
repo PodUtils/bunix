@@ -45,3 +45,21 @@ test("the first-visit gate checks both builds, each pair and the full download",
 	[reordered[3], reordered[4]] = [reordered[4]!, reordered[3]!];
 	assert.throws(() => checkPairs("text", builds, reordered));
 });
+
+test("guest reads count a shared download piece once and clip the last chunk", async () => {
+	// @ts-expect-error: the benchmark module has no type declarations.
+	const { coverage } = await import("../site/test/disk-reads.mjs");
+	const part = { bytes: 973, piece: 400 };
+	assert.deepEqual(coverage(part, 100, new Set([0, 1, 9])), {
+		chunks: 3, chunkBytes: 273, pieces: 2, pieceBytes: 573, wholeBytes: 973,
+	});
+	for (const i of [-1, 0.5, 10]) assert.throws(() => coverage(part, 100, new Set([i])), /outside/);
+});
+
+test("the read trace uses the layers of the installed selection", async () => {
+	// @ts-expect-error: the benchmark module has no type declarations.
+	const { verifyDisks } = await import("../site/test/disk-reads.mjs");
+	const disks = ["base", "desktop", "browser", "list"];
+	assert.doesNotThrow(() => verifyDisks(disks, { disks: { desktop: {}, base: {}, browser: {}, list: {} } }));
+	assert.throws(() => verifyDisks(disks, { disks: { base: {}, desktop: {} } }), /every selected disk/);
+});

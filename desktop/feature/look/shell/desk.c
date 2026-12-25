@@ -34,6 +34,12 @@ static const struct { const char *id, *icon, *text, *exec; } all[] = {
 enum { MOST = sizeof all / sizeof *all };
 static int spots[MOST], nspots;
 
+/* Debian has the version with long support, and the other systems the normal one. */
+static int browser(void) {
+	int i = app_find("firefox-esr");
+	return i >= 0 ? i : app_find("firefox");
+}
+
 static Rect spot(int i) { return (Rect){ S(12), S(12) + i * S(96), S(96), S(92) }; }
 
 /* The part r of the screen into the canvas at (x, y). The right side of the
@@ -107,7 +113,10 @@ static void event(Win *w, XEvent *e) {
 	old = marked, marked = at, last = e->xbutton.time;
 	if (old >= 0) paint(spot(old));
 	if (at >= 0) paint(spot(at));
-	if (twice) app_run(all[spots[at]].exec), last = 0;
+	if (twice) {
+		int app = strcmp(all[spots[at]].id, "firefox") ? -1 : browser();
+		app_run(app >= 0 ? apps[app].exec : all[spots[at]].exec), last = 0;
+	}
 }
 /* The smallest picture that covers the screen, or the largest one. */
 static void choose(void) {
@@ -136,7 +145,7 @@ int pc_shared(void) {
 }
 /* An icon for something that is not there would do nothing. */
 static int is_there(const char *id) {
-	if (!strcmp(id, "firefox")) return app_find("firefox-esr") >= 0;
+	if (!strcmp(id, "firefox")) return browser() >= 0;
 	return strcmp(id, "pc") || pc_shared();
 }
 void desk_open(void) {

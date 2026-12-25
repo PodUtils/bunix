@@ -24,12 +24,23 @@ import { Tab, TestSite, type Report } from "./test/site.ts";
 const work = need("WORK"), TRIAL = join(work, "golden-trial");
 process.env.TEST_WORK ??= work;
 
+/** The files that a start reads, at most. More of them: something ran that a start does not need, and each new user would load its files too. */
+const MOST_FILES: Record<string, number> = { debian: 175 };
+/**
+ * The daily work of Linux comes some seconds after its boot, and a golden machine brings the time since its boot with it. So on a slow PC that work
+ * came just after the start of each new user, and its files got into the golden machine. This waits for its end, before the machine is saved.
+ */
+const DAILY = "guest-maintenance", DAILY_ENDS = `systemctl cat ${DAILY}.timer >/dev/null 2>&1 || exit 0
+i=0; while [ "$(systemctl show ${DAILY}.service -p ExecMainExitTimestampMonotonic --value)" = 0 ]; do i=$((i+1)); [ $i -lt 240 ] || { echo "it did not end in two minutes"; exit 1; }; sleep 0.5; done`;
+
 /** This run gave no golden machine that is good enough. */
 class Refused extends Error {}
 
 class Maker {
 	readonly p: Package;
 	readonly dir: string;
+	/** Seconds since the boot of Linux, when it was saved. A copy goes on from there. */
+	#savedAt = 0;
 	constructor(p: Package) {
 		this.p = p;
 		this.dir = join(TRIAL, p.id);
@@ -101,6 +112,8 @@ class Maker {
 			// The network and the services that a login starts.
 			await sleep(4000);
 			const bytes = [...this.s.sent].filter(([p]) => p.startsWith(`/c/${this.s.release.systems[this.p.id]!.image}/`)).reduce((n, [, b]) => n + b, 0);
+			const began = Number((await t.sh(`systemctl show ${DAILY}.service -p ExecMainStartTimestampMonotonic --value 2>/dev/null || echo 0`)).stdout) / 1e6;
+			if (began > this.#savedAt) throw new Refused(`the daily work of Linux ran in the trial, ${(began - this.#savedAt).toFixed(1)} s after its start`);
 			const list = this.p.build.cached ? (await t.must(this.p.build.cached, "root", 600_000)).split("\n").filter(Boolean) : [];
 			return { list, bytes };
 		});
@@ -116,11 +129,14 @@ class Maker {
 				if (!r.ok) throw new Refused(`${when}: ${faults(r)}`);
 			};
 			await whole("after the start");
+			await this.#check(t, "the daily work", DAILY_ENDS);
 			await g.template();
 			// Each new user gets the state of this moment: a unit that failed now is failed for all of them.
 			await whole("after the operation template");
 			await this.#check(t, "the template", this.p.build.after);
 			if (this.p.build.warm) await t.must(`sh /dev/fd/3 3<<'SCRIPT_' <<'LIST_'\n${this.p.build.warm}\nSCRIPT_\n${warm.join("\n")}\nLIST_`, "root", 600_000);
+			this.#savedAt = Number(await t.must("cut -d' ' -f1 /proc/uptime"));
+			console.log(`make-golden: saved ${this.#savedAt} s after the boot of Linux`);
 			await t.p.evaluate("bunix.session.machine.freeze({ keepCaches: true }).then(() => bunix.session.machine.release()).then(() => bunix.session.end())");
 			const ok = await t.p.evaluate(async ([runtime, machine]) => {
 				const codec = await (await fetch(`c/${runtime}/codec.wasm`)).arrayBuffer(), w = new Worker("/tools/golden-worker.js", { type: "module" });
@@ -175,8 +191,9 @@ async function golden(m: Maker): Promise<void> {
 	await m.make([]);
 	site();
 	if (m.p.build.cached && m.p.build.warm) {
-		const { list, bytes } = await m.trial();
-		console.log(`make-golden: a start reads ${mb(bytes)} of the image, for ${mb(list.reduce((n, l) => n + Number(l.split(" ")[2]), 0) * 4096)} in ${new Set(list.map((l) => l.split(" ")[0])).size} files`);
+		const { list, bytes } = await m.trial(), files = new Set(list.map((l) => l.split(" ")[0])).size, most = MOST_FILES[m.p.id] ?? Infinity;
+		console.log(`make-golden: a start reads ${mb(bytes)} of the image, for ${mb(list.reduce((n, l) => n + Number(l.split(" ")[2]), 0) * 4096)} in ${files} files`);
+		if (files > most) throw new Refused(`a start reads ${files} files, more than ${most}`);
 		await m.make(list);
 		site();
 	}

@@ -243,7 +243,7 @@ for (const f of pictures) cpSync(f.path, join(out, base, f.name));
 writeFileSync(join(out, "index.html"), page.replaceAll("%BASE%", base));
 for (const f of statics) copyFileSync(place(f), join(out, f));
 // The login from another PC (net/README.md). The page itself does not use them.
-const share = ["share/ssh.sh", "share/ssh.ps1", "guest/bunix-share"];
+const share = ["share/ssh.sh", "share/ssh.ps1", "share/copy.py", "guest/bunix-share"];
 for (const f of share) copyFileSync(join(here, "../net", f), join(out, basename(f)));
 const shell = ["./", "site.json", "config.json", "releases.json", ...statics, ...scripts.map((f) => base + f), contentPath(name, "release.json")];
 const site: Site = { format: 1, build, shell, release: name };
@@ -253,11 +253,14 @@ const published: Published = { format: 1, releases: [name], builds: [build], ima
 writeFileSync(join(out, "releases.json"), `${JSON.stringify(published)}\n`);
 if (!existsSync(join(out, "config.json"))) writeFileSync(join(out, "config.json"), `${process.env.CONFIG ?? "{}"}\n`);
 const { buildSync } = createRequire(import.meta.url)(join(env("NODE_PATH_DIR"), "esbuild")) as { buildSync(o: object): void };
-const fixed = ["./", "site.json", ...statics, ...scripts.map((f) => base + f)];
-const hashes = Object.fromEntries(fixed.map((path) => [path, sha256(readFileSync(join(out, path === "./" ? "index.html" : path)))]));
+// Read the final bytes. The host can change the settings and the release list: the service worker keeps them too, but without a hash.
+const hashes = Object.fromEntries(shell.map((path) => {
+	const mutable = path === "config.json" || path === "releases.json";
+	return [path, mutable ? null : sha256(readFileSync(join(out, path === "./" ? "index.html" : path)))];
+}));
 buildSync({
 	stdin: { contents: 'import "./src/sw.ts"; import "../design/src/offline.ts";', resolveDir: here }, bundle: true, format: "iife", minify: true, target: "chrome137", logLevel: "warning",
-	define: { SCENE_HASHES: JSON.stringify(sceneHashes), SHELL: JSON.stringify(shell), BUILD: JSON.stringify(build), HASHES: JSON.stringify(hashes) }, outfile: join(out, "sw.js"),
+	define: { SCENE_HASHES: JSON.stringify(sceneHashes), SHELL: JSON.stringify(hashes), BUILD: JSON.stringify(build) }, outfile: join(out, "sw.js"),
 });
 
 // Hosts that read this file (Cloudflare Pages, Netlify) send these headers. For the others, the service worker adds them.

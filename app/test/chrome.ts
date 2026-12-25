@@ -24,6 +24,7 @@ export interface Page {
 	press(sel: string, key: string): Promise<void>;
 	textContent(sel: string): Promise<string | null>;
 	setInputFiles(sel: string, file: string): Promise<void>;
+	selectOption(sel: string, value: string): Promise<unknown>;
 	waitForEvent(e: string, o?: object): Promise<{ saveAs(p: string): Promise<void>; setFiles(p: string): Promise<void> }>;
 	screenshot(o: object): Promise<unknown>;
 	close(o?: object): Promise<void>;
@@ -55,6 +56,8 @@ export class Chrome {
 	asked = 0;
 	/** The answer of the user to that: stay. */
 	stays = false;
+	/** The user needs this long (ms) to read the question and to answer. */
+	thinks = 1000;
 	#mark: string;
 
 	private constructor(ctx: Context, profile: string, mark: string) {
@@ -82,7 +85,8 @@ export class Chrome {
 			// "Leave the site?" A person needs at least a second to read that. The page saves Linux in this time.
 			p.on("dialog", (d: { accept(): Promise<void>; dismiss(): Promise<void> }) => {
 				c.asked++;
-				void (c.stays ? d.dismiss() : sleep(1000).then(() => d.accept())).catch(() => {});
+				if (c.stays) return void d.dismiss().catch(() => {});
+				setTimeout(() => void d.accept().catch(() => {}), c.thinks);
 			});
 			p.on("pageerror", (e: Error) => c.console.push(`error: ${e.stack ?? e}`));
 		};

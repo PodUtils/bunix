@@ -233,6 +233,8 @@ i=0; while [ ! -e /tmp/peer.quiet ] || [ ! -e /tmp/peer.junk ]; do i=$((i+1)); [
 		const frames = () => d.eval<number>("lab.view.speaker.frames"), before = await frames();
 		assert.match(await user("aplay -q /usr/share/sounds/alsa/Front_Center.wav; echo rc=$?"), /rc=0/);
 		await d.until("the sound on the page", async () => await frames() > before + 20_000, 10_000);
+		// The card takes one program. ALSA mixes them, or the second one would get an error.
+		assert.equal((await user("(aplay -q /usr/share/sounds/alsa/Front_Center.wav; echo $? >/tmp/one) & sleep 0.3; aplay -q /usr/share/sounds/alsa/Front_Center.wav; echo $? >/tmp/two; wait; cat /tmp/one /tmp/two")).trim(), "0\n0", "two programs with sound at the same time");
 	});
 	await check("size", async () => {
 		for (const [w, h] of [[1000, 640], [1600, 900], [1280, 700]] as const) {

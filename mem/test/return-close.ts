@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: 0BSD
-// node mem/test/return-close.ts close|reload|kill PHASE [ROUNDS] [--confirmed-write|--auto-off|--changed-disk]
+// node mem/test/return-close.ts close|reload|kill PHASE [ROUNDS] [--confirmed-write|--auto-off|--changed-disk|--flushed-byte]
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { randomUUID } from "node:crypto";
@@ -9,7 +9,9 @@ import { workerSite } from "./review/checkpoint-site.ts";
 const [way, phase, count = "1"] = process.argv.slice(2), rounds = Number(count);
 const confirmed = process.argv[5] === "--confirmed-write";
 const autoOff = phase === "flushed" && process.argv[5] === "--auto-off";
-const changedDisk = (phase === "sealed" || phase === "published") && process.argv[5] === "--changed-disk";
+const atSeal = phase === "sealed" || phase === "published";
+const flushedByte = atSeal && process.argv[5] === "--flushed-byte";
+const changedDisk = flushedByte || atSeal && process.argv[5] === "--changed-disk";
 if (process.argv.length > (confirmed || autoOff || changedDisk ? 6 : 5)) throw new Error("unknown return-close option");
 if (!["close", "reload", "kill"].includes(way!) ||
 	confirmed && (phase === "pending" || phase === "flushed") ||
@@ -34,7 +36,17 @@ const worker = "/tools/pair-worker.js";
 const options = workerSite("pair-worker.ts", worker);
 let gate: ReturnType<typeof Promise.withResolvers<string>> | undefined;
 let release: (() => void) | undefined;
+let check: { disk: number; at: number; oldGen: number; newGen: number } | undefined;
+let reopened: { mapsDiffer: boolean; liveMatchesSealed: boolean } | undefined;
 const site = await new TestSite({ first(req, res, path) {
+	if (path === "/tools/flushed-byte") {
+		if (req.method === "GET") res.writeHead(200, { "cache-control": "no-store" }).end(JSON.stringify(check ?? null));
+		else if (req.method === "POST" && check) {
+			reopened = { mapsDiffer: req.headers["x-maps-differ"] === "true", liveMatchesSealed: req.headers["x-live-matches"] === "true" };
+			res.writeHead(204).end();
+		} else res.writeHead(409).end();
+		return true;
+	}
 	if (path !== "/tools/pair-stop/" + phase) return options.first!(req, res, path);
 	if (!gate) { res.writeHead(409).end(); return true; }
 	release = () => res.writeHead(200, { "cache-control": "no-store" }).end();
@@ -61,12 +73,17 @@ try {
 		await tab.p.close();
 		gate = Promise.withResolvers<string>();
 		// Only the first document in this tab uses the worker with the stop.
+		const query = new URLSearchParams({ phase: phase! });
+		if (tables || process.env.PAIR_TRACE === "1") query.set("writes", "");
+		if (changedDisk || process.env.PAIR_BLOCKS === "1") query.set("blocks", "");
+		if (flushedByte) query.set("durable", "");
+		const verify = flushedByte ? `globalThis.bunixTest ??= {}; bunixTest.machine = { ...bunixTest.machine, vmWorker: "${worker}?reopen" };` : "";
 		const script = `if (!sessionStorage.pairTried) {
 			sessionStorage.pairTried = "1";
 			globalThis.bunixTest ??= {};
 			${confirmed || autoOff ? "bunixTest.session = { ...bunixTest.session, auto: false };" : ""}
-			bunixTest.machine = { ...bunixTest.machine, vmWorker: "${worker}?phase=${phase}${tables || process.env.PAIR_TRACE === "1" ? "&writes" : ""}${changedDisk || process.env.PAIR_BLOCKS === "1" ? "&blocks" : ""}" };
-		}`;
+			bunixTest.machine = { ...bunixTest.machine, vmWorker: "${worker}?${query}" };
+		} else { ${verify} }`;
 		tab = await Tab.open(browser, site, script);
 		if (confirmed) {
 			const resumed = await tab.waitRunning();
@@ -107,6 +124,12 @@ try {
 		assert.equal(inspected.result.value.how, "resumed");
 		if (!confirmed) assert.equal(inspected.result.value.active, false);
 		if (confirmed) assert.notDeepEqual(generations.previous, generations.sealed);
+		reopened = undefined;
+		check = undefined;
+		if (generations.blocks?.guestFlush) {
+			const { disk, differentByteAt: at, oldGen, newGen } = generations.blocks;
+			check = { disk, at, oldGen, newGen };
+		}
 		const asked = browser.asked;
 		if (way === "reload") await tab.p.reload();
 		else if (way === "kill") {
@@ -126,7 +149,7 @@ try {
 			browser = await Chrome.launch(dir);
 			await (await browser.ctx.newPage()).goto("data:text/plain,Test%20in%20progress");
 		}
-		if (way !== "reload") tab = await Tab.open(browser, site);
+		if (way !== "reload") tab = await Tab.open(browser, site, verify);
 		const result = await tab.waitRunning();
 		const readMarker = async (path: string) => {
 			const r = await tab.sh(`cat ${path}`);
@@ -134,10 +157,14 @@ try {
 		};
 		const file = await readMarker("/home/user/pair-file");
 		const ram = await readMarker("/dev/shm/pair-ram");
-		console.log(JSON.stringify({ way, phase, confirmed, round: i + 1, generations, how: result.how, why: result.why?.code, file, ram, dialogs }));
+		console.log(JSON.stringify({ way, phase, confirmed, round: i + 1, generations, reopened, how: result.how, why: result.why?.code, file, ram, dialogs }));
 		if (phase === "flushed") {
 			assert.equal(generations.writes.calls.freeze, 0, "the freeze started before the cut");
 			assert.equal(generations.writes.calls.snapshot, 0, "the snapshot started before the cut");
+		}
+		if (flushedByte) {
+			assert.equal(generations.blocks?.guestFlush, true, "no changed byte traced to a flush acknowledged to Linux");
+			assert.deepEqual(reopened, { mapsDiffer: true, liveMatchesSealed: true });
 		}
 		if (changedDisk) {
 			assert.ok(Number.isSafeInteger(generations.blocks?.differentByteAt),

@@ -430,3 +430,20 @@ disables automatic saves. It sends no guest command after the return
 until the probe reports its result. It checks that the new document
 had no user activation. A task named in the refusal waited at the
 snapshot boundary. The name alone does not identify the writer.
+
+For a byte-level check of a cold start, run
+`node mem/test/return-close.ts reload sealed 1 --flushed-byte`.
+On an untouched return this probe records a flush when the guest block driver
+receives a successful reply, either at submission or when it reaps
+the request. It excludes a flush that
+started with a change in flight. At the seal, it compares flat disks
+with their retained maps. It requires a differing byte that no write,
+discard or zero request touched between flush submission and the seal.
+The log gives the disk and offset. The probe then reloads and checks
+the file and tmpfs markers with the usual resume assertion. A witnessed
+byte establishes which version the disk promised to Linux. The separate
+confirmed-write case waits for a shell command to finish sync before
+the cut. Repeat with published to interrupt after RAM publication.
+On reopening, the test reads that offset before Linux runs. It compares
+the live byte with both retained maps. Only the location and equality
+results leave the test worker.

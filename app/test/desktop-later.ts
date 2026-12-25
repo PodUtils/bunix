@@ -63,7 +63,7 @@ async function add(x: Bench, t: Tab, ids: string[]): Promise<void> {
 
 const looks = (theme: Theme) => (x: Bench) => asInSetup(x, theme, async () => {
 	const t = await textOnly(x, theme);
-	await add(x, t, ["desktop", "browser", "office"]);
+	await add(x, t, ["desktop", "browser", "writer", "calc"]);
 	return t;
 });
 

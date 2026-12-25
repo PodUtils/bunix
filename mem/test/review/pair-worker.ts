@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: 0BSD
 // Stop one storage operation of the first save in this worker.
+import { SegDevice } from "../../../disk/src/device.ts";
 import { Hold } from "../../../disk/src/hold.ts";
 import { Vm } from "../../src/vm.ts";
 import type { SnapMeta } from "../../src/guard.ts";
@@ -12,16 +13,36 @@ import "../../../app/src/vm-worker.ts";
 const query = new URL(location.href).searchParams;
 const phase = query.get("phase");
 const compare = query.has("blocks") ? traceReturnBlocks() : undefined;
-const writes = query.has("writes") || phase === "pending" ? traceReturnWrites() : undefined;
+const writes = query.has("writes") || phase === "pending" || phase === "flushed" ? traceReturnWrites() : undefined;
 let first = true, saving = false, reached = false;
 let generations: string;
 function stop(step: string) {
-	if ((!saving && step !== "pending") || reached || step !== phase) return;
+	if ((!saving && step !== "pending" && step !== "flushed") || reached || step !== phase) return;
 	reached = true;
 	const request = new XMLHttpRequest();
 	request.open("GET", "/tools/pair-stop/" + step, false);
 	request.setRequestHeader("X-Pair-Generations", generations);
 	request.send();
+}
+
+// Stop at the first completed flush of a changed disk, before the next save.
+if (phase === "flushed") {
+	const flush = SegDevice.prototype.flush;
+	const open = SnapFile.open;
+	let snap: SnapFile | undefined;
+	SnapFile.open = async (...args) => snap = await open(...args);
+	SegDevice.prototype.flush = function () {
+		const done = () => {
+			const current = this.snapshotState();
+			const previous = snap?.meta<SnapMeta>()?.disks.find(d => d.identity === current.identity);
+			if (!previous || previous.gen === current.gen || reached) return;
+			generations = JSON.stringify({ before: previous.gen, after: current.gen, writes: writes!() });
+			stop("flushed");
+		};
+		const result = flush.call(this);
+		if (result) return result.then(done);
+		done();
+	};
 }
 
 // A pending write has no seal. Check the VM and the guest flush count at the cut.

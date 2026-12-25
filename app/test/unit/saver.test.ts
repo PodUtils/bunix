@@ -316,3 +316,23 @@ test("Linux works without a pause after its boot: the first save comes all the s
 	await w.host.pass(2500);
 	assert.deepEqual([saves(m), m.state], [["freeze", "resume"], "running"]);
 });
+
+test("a machine that stands still gives much memory back in a new worker, and then stands still again; a key goes to the new worker", async () => {
+	const w = await world();
+	await w.s.start();
+	await settle();
+	const m = w.made[0]!, steps = () => m.did.filter((x) => ["park", "compact", "freeze", "resume", "suspend"].includes(x));
+	m.report = { how: "resumed" };
+	m.stats.peakUsed = 300e6;
+	await calm(w, 5000);
+	assert.deepEqual([steps(), m.state], [["park"], "parked"]);
+	m.stats.quietSince = w.host.now() + 11_000;
+	await w.host.pass(9000);
+	assert.deepEqual([steps(), m.state], [["park", "suspend", "resume"], "running"], "no save in between: the one that is there is good");
+	assert.equal(m.ran.filter((x) => x === "checkpoint").length, 0, "nothing wakes programs for it");
+	m.stats.fresh = false;
+	await calm(w, 1500);
+	assert.deepEqual([steps(), m.state], [["park", "suspend", "resume", "park"], "parked"]);
+	await w.host.pass(60_000);
+	assert.equal(steps().length, 4);
+});

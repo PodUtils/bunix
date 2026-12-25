@@ -29,8 +29,8 @@ test("a quiet machine stands still soon, and first after a start", () => {
 	assert.equal(at(10_000 + SAVES.quietFirst - 1), null);
 	assert.equal(at(10_000 + SAVES.quietFirst, {}, { peakUsed: 300e6 }), "park", "the first save comes early, and before a new worker");
 	p.wrote(20e6);
-	assert.equal(at(12_000), null);
-	assert.equal(at(10_000 + SAVES.quietVisible), "park");
+	assert.equal(at(12_000, { typedAt: 11_000 }), null, "the user can type on");
+	assert.equal(at(11_000 + SAVES.quietVisible, { typedAt: 11_000 }), "park");
 	assert.equal(at(10_000 + SAVES.quietVisible, { typedAt: 12_000 }), null, "the user has typed");
 	assert.equal(at(20_000, {}, { quietSince: null }), null, "the guest works");
 	assert.equal(at(20_000, {}, { sessions: 1 }), null, "a program of the page runs");
@@ -120,7 +120,7 @@ test("a save after which the guest goes on ends no hurry: it stands still at the
 	plan.wrote(26e6, "keep");
 	assert.equal(at(12_000 + SAVES.quietFirst, {}, { ...fat, quietSince: 12_000 }), "park", "not after a longer wait, and before a new worker");
 	plan.wrote(5e6, "park");
-	assert.equal(at(20_000 + SAVES.quietFirst, {}, { quietSince: 20_000 }), null, "from now on it waits longer");
+	assert.equal(at(20_000 + SAVES.quietFirst, { typedAt: 19_000 }, { quietSince: 20_000 }), null, "from now on it waits longer when somebody has typed");
 	plan.started();
 	assert.equal(at(30_000 + SAVES.quietFirst, {}, { quietSince: 30_000 }), "park", "after a new start the first save is due again");
 });
@@ -137,4 +137,32 @@ test("a guest that works all the time after its boot gets its first save all the
 	assert.equal(at(15_000 + SAVES.retry, { readyAt: 10_000 }, busy), "keep");
 	plan.wrote(26e6, "keep");
 	assert.equal(at(60_000, { readyAt: 10_000 }, busy), null, "only the first");
+});
+
+test("something wakes a saved guest, and nobody types: it stands still again at the first quiet moment", () => {
+	const p = new SavePlan(), at = asker(p);
+	assert.equal(at(12_000, { typedAt: 11_000 }), "park");
+	p.wrote(20e6);
+	assert.equal(at(30_000 + SAVES.quietFirst - 1, { typedAt: 11_000 }, { quietSince: 30_000 }), null);
+	assert.equal(at(30_000 + SAVES.quietFirst, { typedAt: 11_000 }, { quietSince: 30_000 }), "park");
+	p.wrote(3e6);
+	assert.equal(at(40_000 + SAVES.quietFirst, { typedAt: 39_000 }, { quietSince: 40_000 }), null, "with input it waits as before");
+	assert.equal(at(40_000 + SAVES.quietVisible, { typedAt: 39_000 }, { quietSince: 40_000 }), "park");
+	// A new worker takes the memory over and runs on: its save is old with the next write, so the next one comes soon.
+	assert.equal(at(50_000, {}, { quietSince: 40_000, peakUsed: 300e6 }), "renew");
+	p.wrote(3e6, "renew");
+	assert.equal(at(52_000 + SAVES.quietFirst, {}, { quietSince: 52_000, peakUsed: 300e6 }), "park");
+});
+
+test("a guest that stands still gives much memory back after some seconds, and only then", () => {
+	const p = new SavePlan(), at = asker(p), fat = { peakUsed: 300e6 }, still = { fresh: true, ...fat };
+	assert.equal(at(11_000, {}, fat), "park");
+	p.wrote(26e6);
+	assert.equal(at(11_000 + SAVES.renewStill - 1, {}, still), null);
+	assert.equal(at(11_000 + SAVES.renewStill, {}, { fresh: true, peakUsed: 150e6 }), null, "for so little it is not worth a load");
+	assert.equal(at(11_000 + SAVES.renewStill, {}, still), "renew");
+	p.wrote(0, "renew");
+	assert.equal(at(23_000 + SAVES.quietFirst, {}, { ...fat, quietSince: 23_000 }), "park", "it stands still again at once");
+	p.wrote(2e6);
+	assert.equal(at(60_000, {}, still), null, "not all the time");
 });

@@ -49,7 +49,7 @@ let reopened: { mapsDiffer: boolean; liveMatchesSealed: boolean } | undefined;
 const reopenProbe = `globalThis.bunixTest ??= {}; bunixTest.machine = { ...bunixTest.machine, vmWorker: "${worker}?reopen" };`;
 const probeOnRestart = way === "kill" && flushedByte;
 const site: TestSite = await new TestSite({ first(req, res, path) {
-	if (probeOnRestart && (path === "/" || path === "/index.html")) {
+	if (probeOnRestart && path === "/pair-return.html") {
 		const html = readFileSync(site.dir + "/index.html", "utf8");
 		res.writeHead(200, {
 			"content-type": "text/html; charset=utf-8", "cache-control": "no-store",
@@ -84,6 +84,8 @@ const site: TestSite = await new TestSite({ first(req, res, path) {
 	gate.resolve(String(req.headers["x-pair-generations"]));
 	return true;
 } }).start();
+// The service worker verifies the original index. Keep the diagnostic document separate.
+const address = { url: probeOnRestart ? new URL("pair-return.html", site.url).href : site.url };
 const dir = profile("pair-" + randomUUID());
 let browser: Chrome | undefined;
 try {
@@ -118,7 +120,7 @@ try {
 			${confirmed || autoOff || (activatedClose && way === "kill") ? "bunixTest.session = { ...bunixTest.session, auto: false };" : ""}
 			bunixTest.machine = { ...bunixTest.machine, vmWorker: "${worker}?${query}" };
 		} else { ${verify} }`;
-		tab = await Tab.open(browser, site, script);
+		tab = await Tab.open(browser, address, script);
 		if (confirmed) {
 			const resumed = await tab.waitRunning();
 			assert.equal(resumed.how, "resumed");
@@ -206,7 +208,7 @@ try {
 			browser = await Chrome.launch(dir);
 			await (await browser.ctx.newPage()).goto("data:text/plain,Test%20in%20progress");
 		}
-		if (way === "kill") tab = await visit(browser, site);
+		if (way === "kill") tab = await visit(browser, address);
 		else if (way === "close") tab = await Tab.open(browser, site, verify);
 		if (retainedCopy) {
 			assert.equal((await tab.waitRunning()).how, "source");

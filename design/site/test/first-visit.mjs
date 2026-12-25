@@ -14,13 +14,14 @@ import { deferBackground, prefixResult, takeLastSample, traceGuestReads, watchPr
 
 const [choice, oldDir, newDir, mode = "pairs", service] = process.argv.slice(2);
 if (!["text", "recommended"].includes(choice) || !oldDir || !newDir || !["pairs", "later-pairs", "trace", "scene-trace", "boot-trace", "boot-pairs", "probe-trace", "prefix-trace", "fill-trace", "fill-pairs", "maintenance-trace", "backup-pages", "body-trace", "sample"].includes(mode)) {
-	throw Error("Usage: node design/site/test/first-visit.mjs text|recommended OLD_DIR NEW_DIR [pairs|later-pairs|trace|scene-trace|boot-trace|boot-pairs|probe-trace|prefix-trace|fill-trace|fill-pairs|maintenance-trace|backup-pages|body-trace|sample] [dpkg-db-backup.service|systemd-tmpfiles-clean.service|later]");
+	throw Error("Usage: node design/site/test/first-visit.mjs text|recommended OLD_DIR NEW_DIR [pairs|later-pairs|trace|scene-trace|boot-trace|boot-pairs|probe-trace|prefix-trace|fill-trace|fill-pairs|maintenance-trace|backup-pages|body-trace|sample] [dpkg-db-backup.service|systemd-tmpfiles-clean.service|later|wait-at-prompt]");
 }
 const dirs = [oldDir, newDir].map(dir => resolve(dir));
 const sceneTrace = mode === "scene-trace", sameMaintenance = mode === "maintenance-trace" || mode === "backup-pages";
 const laterPairs = mode === "later-pairs", maintenance = sameMaintenance || laterPairs;
 const later = laterPairs || service === "later";
-if (service && (!sameMaintenance || ![...units, "later"].includes(service))) throw Error("Unknown maintenance trial.");
+const waitAtPrompt = service === "wait-at-prompt";
+if (service && (!sameMaintenance || ![...units, "later", "wait-at-prompt"].includes(service))) throw Error("Unknown maintenance trial.");
 const bodyTrace = mode === "body-trace";
 const probeTrace = mode === "probe-trace";
 const bootTrace = mode === "boot-trace" || mode === "boot-pairs";
@@ -29,7 +30,7 @@ const fillTrace = mode === "fill-trace";
 const fillPairs = mode === "fill-pairs";
 const prefixTrace = mode === "prefix-trace" || fillTrace;
 if (mode === "backup-pages" && service) throw Error("The page sample changes only the daily backup");
-const trialUnits = mode === "backup-pages" ? ["dpkg-db-backup.service"] : later ? [] : service ? [service] : units;
+const trialUnits = mode === "backup-pages" ? ["dpkg-db-backup.service"] : later || waitAtPrompt ? [] : service ? [service] : units;
 if (fillTrace || fillPairs) assert.equal(choice, "text", "the background comparison needs text setup");
 if (maintenance) assert.equal(choice, "text", "the maintenance comparison needs text setup");
 if (bootTrace || sceneTrace || sameMaintenance || prefixTrace || fillPairs) assert.equal(realpathSync(dirs[0]), realpathSync(dirs[1]), mode + " needs the same published directory twice");
@@ -47,7 +48,7 @@ const results = [[], []];
 const sample = mode === "sample", tenPairs = mode === "pairs" || mode === "boot-pairs" || laterPairs || fillPairs;
 const timed = tenPairs || sample;
 const pairs = sample ? 1 : tenPairs ? 10 : 2;
-console.log(JSON.stringify({ builds, choice, mode, ...(maintenance ? { trialUnits, later } : {}), pairs, order: sample ? "AB" : "AB then BA, repeated", mbit: 20, rttMs: 40 }));
+console.log(JSON.stringify({ builds, choice, mode, ...(maintenance ? { trialUnits, later, ...(waitAtPrompt ? { trialPromptWaitMs: 3000 } : {}) } : {}), pairs, order: sample ? "AB" : "AB then BA, repeated", mbit: 20, rttMs: 40 }));
 
 async function startChoice(page) {
 	if (await page.locator("#start").isVisible()) return "#start";
@@ -112,7 +113,7 @@ async function visit(dir, index) {
 		if ((fillTrace || fillPairs) && index === 1) await page.evaluate(deferBackground);
 		if (maintenance || prefixTrace || fillPairs) assert.notEqual(button, "#start", "this comparison needs the setup wizard");
 		if (trial && later) await page.evaluate(delayMaintenance);
-		else if (trial) await page.evaluate(maskMaintenance, trialUnits);
+		else if (trial && trialUnits.length) await page.evaluate(maskMaintenance, trialUnits);
 		const marks = {}, transfer = {};
 		const start = performance.now(), before = server.count.bytes;
 		function mark(name) {
@@ -134,6 +135,10 @@ async function visit(dir, index) {
 		}
 		await prompt(page);
 		mark("prompt");
+		if (waitAtPrompt) {
+			if (trial) await sleep(3000);
+			mark("input");
+		}
 		if (maintenance) {
 			await type(page, 'uname -m; read t rest </proc/uptime; echo "U:$t R:$EPOCHREALTIME Z$((7*6))Z"', "/aarch64\\s+U:[0-9.]+ R:[0-9.]+ Z42Z/");
 		} else await type(page, "uname -m; echo Z$((7*6))Z", "/aarch64\\s+Z42Z/");

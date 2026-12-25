@@ -87,5 +87,5 @@ if __name__ == "__main__":
     except (OSError, ValueError) as error:
         parser.exit(1, f"CPU allocation unavailable. {error}\n")
     print("Firefox CPU " + json.dumps({"when": args.when, **sample}))
-    if args.expect and (sample["affinity"] != 1 or sample["percent"] != args.expect):
-        parser.exit(1, f"Expected one allowed CPU at {args.expect}%. Found {sample['affinity']} allowed at {sample['percent']}% total.\n")
+    if args.expect and sample["percent"] != args.expect:
+        parser.exit(1, f"Expected {args.expect}% of one CPU. Found {sample['percent']}% across {sample['affinity']} allowed CPUs.\n")

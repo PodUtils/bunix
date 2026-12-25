@@ -546,8 +546,9 @@ This reads site files into the host file cache. Each visit starts with a new
 browser profile and a new guest installation. On Linux, use
 `sh aot/test/firefox-stock.sh linux nine` on the allocated machine.
 For the one-CPU and half-CPU series, set `FIREFOX_CPU_PERCENT=100` and
-`FIREFOX_CPU_PERCENT=50`, respectively. These runs need one allowed
-logical CPU. The launcher reads the benchmark process's affinity and
+`FIREFOX_CPU_PERCENT=50`, respectively. The percentage is the total capacity in units of one CPU.
+Keep the affinity with the result, including when several logical CPUs
+share one quota. The launcher reads the benchmark process's affinity and
 the quotas of its visible cgroup and parents before and after the visits.
 It does not change the allocation. The host owner must confirm any
 limits outside the box. Pass the same value to the baseline reader with

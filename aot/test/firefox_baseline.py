@@ -146,8 +146,8 @@ def check_cpu(log, expected):
             raise ValueError("CPU allocation changed during the series")
     if before["percent"] != cpu_percent(before["affinity"], before["quotas"]):
         raise ValueError("reported CPU allocation differs from the affinity and quotas")
-    if expected and (before["affinity"] != 1 or before["percent"] != expected):
-        raise ValueError(f"the series needs one allowed CPU at {expected}%")
+    if expected and before["percent"] != expected:
+        raise ValueError(f"the series needs an effective allocation of {expected}% of one CPU")
 
 
 def main():

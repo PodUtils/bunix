@@ -41,9 +41,10 @@ class CpuAllocation(unittest.TestCase):
 
         for pct in (50, 100):
             check_cpu(log(pct, pct), str(pct))
+            check_cpu(log(pct, pct).replace('"affinity": 1', '"affinity": 8'), str(pct))
         for sample in (log(57, 57), log(100, 50), log(50, 50).splitlines()[1],
                        log(50, 50).replace("[[50, 100]]", "[[57, 100]]"),
-                       log(50, 50).replace('"affinity": 1', '"affinity": 4')):
+                       log(50, 50).replace('"affinity": 1', '"affinity": 4', 1)):
             with self.assertRaises(ValueError):
                 check_cpu(sample, "50")
 

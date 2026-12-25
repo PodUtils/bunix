@@ -103,7 +103,7 @@ export class Saver {
 		const { machine: m, state, host } = this.#s;
 		// One look at a time, with the save that comes of it.
 		if (!m || this.#looking || this.#held || state !== "running" || !["running", "parked"].includes(m.state) || m.ending) return null;
-		if (this.#saved && !this.unsavedInput && host.now() - this.#lookedAt < LOOK_MS) return null;
+		if (this.#saved && m.state === "parked" && !this.unsavedInput && host.now() - this.#lookedAt < LOOK_MS) return null;
 		this.#lookedAt = host.now();
 		this.#looking = true;
 		try {
@@ -116,13 +116,15 @@ export class Saver {
 			const quietFor = this.#plan.t.quietFirst;
 			const linkQuiet = now - this.#framesAt >= quietFor && (s.networkSince == null ||
 				Number.isFinite(s.frames) && s.quietSince != null && now - s.quietSince >= quietFor);
-			const staleInput = input > 0 && input === this.#savedInput && s.saved === false;
+			const stalePark = this.#saved && s.saved === false && !s.fresh;
+			const staleInput = (input > 0 || stalePark) && input === this.#savedInput && s.saved === false;
 			const step = this.#plan.next({ now, hiddenSince: this.#hiddenSince, typedAt: this.#typedAt, staleInput, linkQuiet, stats: s }, allows);
 			if (step === "sleep") return step;
 			if (!step) return null;
 			try {
 				// After a page program ends, input can be due for a save before the next job sample.
-				if (step === "keep" && (allows?.("park") ?? true) && this.unsavedInput && linkQuiet && s.jobs === undefined) {
+				if (step === "keep" && (allows?.("park") ?? true) && (this.unsavedInput || stalePark) && linkQuiet &&
+					(s.jobs === undefined || stalePark && s.jobs?.length === 0)) {
 					try {
 						await this.keep("park", allows);
 						return null;

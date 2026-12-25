@@ -106,9 +106,12 @@ export class SavePlan {
 		const wokeBusy = !this.#parkSoon && s.quietSince == null;
 		const canAsk = typedAt === this.#sessionInput || s.jobs === undefined && (wokeBusy || this.#parkSoon && s.quietSince != null);
 		const early = pending && !inputDue && typedAt !== this.#probedInput && canAsk && quietLink;
-		const stale = staleInput && this.#checkStale && quietLink && now - this.#savedAt >= t.quietFirst;
-		if ((early || stale) && now - typedAt >= t.quietFirst && s.jobs !== null && !s.jobs?.length &&
-			this.#left >= 0 && now >= this.#retryAt && allows("park")) {
+		const room = this.#left >= 0 && now >= this.#retryAt;
+		const stale = staleInput && this.#checkStale && now - this.#savedAt >= t.quietFirst;
+		// A wake invalidated the parked copy. Save even when the guest now has work.
+		if (stale && !this.#parkSoon && now - typedAt >= t.quietFirst && room && allows("keep")) return "keep";
+		if ((early || stale && quietLink) && now - typedAt >= t.quietFirst && s.jobs !== null && !s.jobs?.length &&
+			room && allows("park")) {
 			this.#probedInput = typedAt;
 			this.#checkStale = false;
 			return "park";
@@ -144,7 +147,7 @@ export class SavePlan {
 			return;
 		}
 		this.#parkSoon = step === "keep" || step === "renew";
-		this.#checkStale = this.#parkSoon;
+		this.#checkStale = true;
 		this.#savedAt = this.#at;
 		this.#left -= bytes;
 	}

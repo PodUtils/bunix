@@ -30,10 +30,11 @@
 # OWN_SLOT is a command in front of each step ("slot 1").
 # CHROME names the browser. The gate begins with OWN_GATE_FREE GB of free disk
 # (12) and ends itself below OWN_GATE_FLOOR GB (6), with OUT/STOPPED.
+# speed and score begin when the load of the machine is below OWN_GATE_LOAD (3).
 # Exit codes: 0 all steps are good, 1 one is not or it ended itself, 2 too
 # little disk to begin, 64 usage.
 set -uo pipefail
-[ "$#" -ge 2 ] && [ -s "$1/site.json" ] || { sed -n '3,38s/^# \{0,1\}//p' "$0" >&2; exit 64; }
+[ "$#" -ge 2 ] && [ -s "$1/site.json" ] || { sed -n '3,39s/^# \{0,1\}//p' "$0" >&2; exit 64; }
 root=$(cd "$(dirname "$0")/.." && pwd) site=$(cd "$1" && pwd)
 mkdir -p "$2"; out=$(cd "$2" && pwd); shift 2
 [ "$#" -gt 0 ] || set -- parts setup typing close look desktop programs added single olduser later silent copies speed score
@@ -86,6 +87,14 @@ work() {
 	*) node scripts/compare-site.mjs "$1" "$site" ;;
 	esac
 }
+# A measurement next to the work of others says nothing: it waits until the machine is quiet, and the log says for how long.
+calm() {
+	local t0 now
+	t0=$(date +%s)
+	until awk -v m="${OWN_GATE_LOAD:-3}" '{ exit !($1 < m) }' /proc/loadavg; do sleep 20; done
+	now=$(cut -d' ' -f1 /proc/loadavg)
+	echo "own-gate: $1 waited $((($(date +%s) - t0) / 60)) min for a quiet machine, the load is $now"
+}
 # one STEP: its own checkout, its log, its exit code.
 one() {
 	local s=$1 dir=$root/.work/own/$1 t0 code
@@ -120,7 +129,7 @@ watch &
 guard=$!
 for s in "$@"; do case "$s" in speed | score) ;; *) one "$s" & echo $! >>"$groups" ;; esac; done
 while read -r g; do wait "$g"; done <"$groups"
-for s in "$@"; do case "$s" in speed | score) [ -e "$out/STOPPED" ] || { one "$s" & echo $! >>"$groups"; wait $!; } ;; esac; done
+for s in "$@"; do case "$s" in speed | score) [ -e "$out/STOPPED" ] || { (calm "$s" && one "$s") & echo $! >>"$groups"; wait $!; } ;; esac; done
 if [ -e "$out/STOPPED" ]; then
 	wait "$guard"
 	rm -rf "$root/.work/own" "$groups"

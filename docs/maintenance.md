@@ -182,6 +182,48 @@ made on a computer of ours can be used for tests, and never goes public.
   `tools/edge-run BRANCH 'node app/test/again.ts kill window'`. The command
   waits, and gets the result, the log and the pictures.
 
+### Compare the first visit
+
+Choose the reference and candidate build IDs before the run. Use complete
+static sites, including the scene files. Set `CHROME` to the browser under
+test. Run the comparison on each requested PC. Keep the browser version,
+the PC description and one log per comparison.
+
+```sh
+node design/site/test/first-visit.mjs text "$REFERENCE" "$CANDIDATE" pairs > text.jsonl
+node design/site/test/check-pairs.mjs scene "$OLD_BUILD" "$NEW_BUILD" text.jsonl
+```
+
+Each visit uses a fresh browser on a shared 20 Mbit/s line with 40 ms
+delay. Ten pairs alternate between AB and BA. The clock starts at the
+install click. The byte count starts at the address. Both stop when Linux
+answers a typed command. The check uses the median for each build.
+
+Choose the check that matches the change.
+
+| Check | Choice for first-visit.mjs | Reference and limit |
+| --- | --- | --- |
+| scene | text | Use pre-scene build 26a866ed03db. Time and bytes must each stay at or below the reference. |
+| text | text | Use the public release. Time and bytes can each grow by up to 10 percent. |
+| firefox | recommended | Both setups must select the desktop and browser with the same features. The candidate must take less than 110 seconds and send less than 250 MB. |
+
+For Firefox, also run `node design/site/test/firefox-visit.mjs "$CANDIDATE"`.
+It starts Firefox from the dock and opens a local page. The screenshot must
+show the three colors in that page. Set `PICTURES` to an existing directory
+to keep the verified screenshot. For a functional test on a PC that
+recommends text, `--report-8-gib` changes the memory size that setup sees.
+Use the real memory setting for a performance result.
+For a separate diagnostic, `--hold-base-until-answer` holds the automatic
+base image download until the command answers. It then requests the full
+image, checks the offline status and runs a guest command offline.
+All selected program layers still download during setup.
+
+For a change to the size of base image pieces, run
+`node design/site/test/piece-layout.mjs "$REFERENCE" "$CANDIDATE"`
+on the two builds with the same inputs. It checks both copies of the image
+and compares the page files, including the scene. Run the separate
+comparison against the public reference for the release decision.
+
 ## When GitHub has no free machine
 
 `tools/own-gate SITE_DIR OUT` does on a Linux machine of our own what `ci.yml`,

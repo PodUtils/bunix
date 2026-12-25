@@ -4,21 +4,25 @@ import assert from "node:assert/strict";
 import { readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { chromium } from "playwright-core";
-import { FIRST, prompt, serve, sleep, type, until } from "../../../scripts/site-user.mjs";
+import { FIRST, TEXT, prompt, serve, sleep, type, until } from "../../../scripts/site-user.mjs";
+import { maskMaintenance, maintenanceLog, units } from "./maintenance.mjs";
 
-const [choice, oldDir, newDir, mode = "pairs"] = process.argv.slice(2);
-if (!["text", "recommended"].includes(choice) || !oldDir || !newDir || !["pairs", "trace", "scene-trace", "sample"].includes(mode)) {
-	throw Error("Usage: node design/site/test/first-visit.mjs text|recommended OLD_DIR NEW_DIR [pairs|trace|scene-trace|sample]");
+const [choice, oldDir, newDir, mode = "pairs", service] = process.argv.slice(2);
+if (!["text", "recommended"].includes(choice) || !oldDir || !newDir || !["pairs", "trace", "scene-trace", "maintenance-trace", "sample"].includes(mode)) {
+	throw Error("Usage: node design/site/test/first-visit.mjs text|recommended OLD_DIR NEW_DIR [pairs|trace|scene-trace|maintenance-trace|sample] [dpkg-db-backup.service|systemd-tmpfiles-clean.service]");
 }
 const dirs = [oldDir, newDir].map(dir => resolve(dir));
-const sameSite = mode === "scene-trace";
-if (sameSite) assert.equal(realpathSync(dirs[0]), realpathSync(dirs[1]), "scene-trace needs the same published directory twice");
+const sceneTrace = mode === "scene-trace", maintenance = mode === "maintenance-trace";
+if (service && (!maintenance || !units.includes(service))) throw Error("Choose one of the two services for maintenance-trace.");
+const trialUnits = service ? [service] : units;
+if (maintenance) assert.equal(choice, "text", "the maintenance comparison needs text setup");
+if (sceneTrace || maintenance) assert.equal(realpathSync(dirs[0]), realpathSync(dirs[1]), mode + " needs the same published directory twice");
 const builds = dirs.map(dir => JSON.parse(readFileSync(join(dir, "site.json"), "utf8")).build);
 const results = [[], []];
 const sample = mode === "sample";
 const timed = mode === "pairs" || sample;
 const pairs = sample ? 1 : mode === "pairs" ? 10 : 2;
-console.log(JSON.stringify({ builds, choice, mode, pairs, order: sample ? "AB" : "AB then BA, repeated", mbit: 20, rttMs: 40 }));
+console.log(JSON.stringify({ builds, choice, mode, ...(maintenance ? { trialUnits } : {}), pairs, order: sample ? "AB" : "AB then BA, repeated", mbit: 20, rttMs: 40 }));
 
 async function startChoice(page) {
 	if (await page.locator("#start").isVisible()) return "#start";
@@ -50,7 +54,8 @@ function skipScene() {
 	});
 }
 
-async function visit(dir, skip) {
+async function visit(dir, index) {
+	const skip = sceneTrace && index === 1, masked = maintenance && index === 1;
 	const server = await serve(dir, 2500, 40);
 	let browser;
 	try {
@@ -60,8 +65,8 @@ async function visit(dir, skip) {
 		const requests = [], siteOrigin = new URL(server.url).origin;
 		let phase = "address";
 		const trace = request => {
-			const { origin, pathname } = new URL(request.url());
-			if (origin === siteOrigin && (sample || pathname.includes("/scene/") || /\d+k-\d+$/.test(pathname))) {
+			const { protocol, origin, pathname } = new URL(request.url());
+			if (protocol === "http:" && origin === siteOrigin && (maintenance || sample || pathname.includes("/scene/") || /\d+k-\d+$/.test(pathname))) {
 				requests.push([phase, pathname]);
 			}
 		};
@@ -70,6 +75,8 @@ async function visit(dir, skip) {
 		await until(page, FIRST, 120000);
 		await sleep(500);
 		const button = await startChoice(page);
+		if (maintenance) assert.notEqual(button, "#start", "this comparison needs the setup wizard");
+		if (masked) await page.evaluate(maskMaintenance, trialUnits);
 		const marks = {};
 		const start = performance.now(), before = server.count.bytes;
 		function mark(name) {
@@ -89,7 +96,9 @@ async function visit(dir, skip) {
 		}
 		await prompt(page);
 		mark("prompt");
-		await type(page, "uname -m; echo Z$((7*6))Z", "/aarch64\\s+Z42Z/");
+		if (maintenance) {
+			await type(page, 'uname -m; read t rest </proc/uptime; echo "U:$t Z$((7*6))Z"', "/aarch64\\s+U:[0-9.]+ Z42Z/");
+		} else await type(page, "uname -m; echo Z$((7*6))Z", "/aarch64\\s+Z42Z/");
 		mark("answer");
 		page.context().off("request", trace);
 		const recipe = await page.evaluate(() => {
@@ -100,7 +109,7 @@ async function visit(dir, skip) {
 			assert.ok(Array.isArray(recipe), "setup must report which features it installed");
 			assert.ok(!recipe.includes("desktop"), "expected a text machine");
 		}
-		if (sameSite) {
+		if (sceneTrace) {
 			const scene = requests.filter(([, path]) => path.includes("/scene/"));
 			if (skip) {
 				assert.ok(await page.evaluate(() => window.skippedSceneViews > 0), "the control must skip a scene view");
@@ -109,7 +118,15 @@ async function visit(dir, skip) {
 				assert.ok(scene.some(([, path]) => path.endsWith("/stage.js")), "the comparison must load the scene");
 			}
 		}
-		return { browser: browser.version(), recipe, ...(sameSite ? { dynamicScene: !skip } : {}), ...(timed ? { marks } : {}), ...(mode !== "pairs" ? { requests } : {}) };
+		let activity;
+		if (maintenance) {
+			assert.deepEqual(recipe, [], "the two visits must install text only");
+			const terminal = await page.evaluate(TEXT);
+			const stamp = /aarch64\s+U:(\d+(?:\.\d+)?) Z42Z/.exec(terminal);
+			assert.ok(stamp, "missing guest uptime at the answer");
+			activity = await maintenanceLog(page, masked ? trialUnits : [], Number(stamp[1]));
+		}
+		return { browser: browser.version(), recipe, ...(activity ? { activity } : {}), ...(sceneTrace ? { dynamicScene: !skip } : {}), ...(timed ? { marks } : {}), ...(mode !== "pairs" ? { requests } : {}) };
 	} finally {
 		try { await browser?.close(); } finally { server.stop(); }
 	}
@@ -117,7 +134,7 @@ async function visit(dir, skip) {
 
 for (let pair = 1; pair <= pairs; pair++) {
 	for (const index of pair % 2 ? [0, 1] : [1, 0]) {
-		const result = await visit(dirs[index], sameSite && index === 1);
+		const result = await visit(dirs[index], index);
 		if (mode === "pairs") results[index].push(result.marks.answer);
 		console.log(JSON.stringify({ pair, site: index ? "B" : "A", build: builds[index], ...result }));
 	}

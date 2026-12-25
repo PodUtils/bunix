@@ -2,6 +2,7 @@
 // Program changes continue when the user switches back to Linux.
 
 import type { App } from "../main.ts";
+import { roomOf } from "../room.ts";
 import type { Session } from "../session.ts";
 import { size } from "../words.ts";
 import { scene } from "../scene.ts";
@@ -57,6 +58,7 @@ export class Programs {
 
 	/** After the start of Linux: go on with a change that was cut, and put a record of release three right. */
 	async start(session: Session): Promise<void> {
+		roomOf(session);
 		const { change, features = [] } = session.record, { features: all = {}, layered = [] } = session.system;
 		// Linux is in order again before the user does anything, also when they never go on with the change.
 		if (change && session.machine) await heal(session.machine).catch((e: Error) => this.app.note(`programs: ${e.message}`));
@@ -164,7 +166,9 @@ export class Programs {
 		try {
 			const { all, packageRelease, desktop: pack } = await this.#look(session);
 			stop.signal.throwIfAborted();
-			const { left, failed, kept } = await runChange({
+			// Only what the disk says from now on explains a fault of this change.
+			roomOf(session).take();
+			const { left, failed, kept, stayed } = await runChange({
 				system: { ...session.system, features: { ...session.system.features, ...all } }, record: () => session.record, machine: () => session.machine, set: (x) => session.set(x), stop: stop.signal, pause,
 				desktop: pack?.feature,
 				file: (d) => packageFile(app.content, packageRelease?.parts[d] ? packageRelease : session.release, d),
@@ -173,7 +177,7 @@ export class Programs {
 						trouble.show(x);
 						if (x?.buttons?.length) waiting();
 						else dropNotice("programs-wait");
-					}, (l) => says.line(l), stop.signal),
+					}, (l) => says.line(l), stop.signal, () => roomOf(session)),
 					log: (l) => app.note(l), line: (l) => says.line(l), part: (p) => (bar.value = Math.round(p * 1000)),
 					step: (id, what, n, of) => (now.textContent = t.step[what](featureWords(id).title, n, of)),
 				},

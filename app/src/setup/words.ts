@@ -215,6 +215,8 @@ const EN = {
 		full: "This browser couldn't save any more Linux files. Free up space on the drive, then choose \"Try again\". Setup will pick up where it left off.",
 		update: "Setup couldn't finish updating the desktop.",
 		leave: "Leave it for now",
+		noRoomHere: "This browser can't give this site any more room, so Linux couldn't save. Free up space on the drive of this PC, or delete a copy of Linux on this site that you don't need, then choose \"Try again\".",
+		atLimit: "Linux reached the drive space limit that you set for it. Raise the limit, or delete files in Linux, then choose \"Try again\".",
 		guestFull: "Linux ran out of space. Free up space inside Linux, then choose \"Try again\".",
 		feature: (what: string) => `Setup couldn't install "${what}". Your Linux works without it.`,
 		skip: (what: string) => `Continue without "${what}"`,

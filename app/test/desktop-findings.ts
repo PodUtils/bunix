@@ -7,6 +7,7 @@
 //                  the browser gives no more room: the page says that, and not that Linux is full
 //   quota-update   the same in an update of the desktop of OLD_SITE
 //   restart        "Your Linux is restarting" goes when Linux runs again
+//   small          add the desktop with 4 GB or less said; limit the browser from outside
 //   tabs           the Linux moves to another tab in an installation
 //   site           the site gets a newer build in an installation
 //
@@ -188,6 +189,19 @@ async function restart(x: Bench): Promise<void> {
 	x.ok(!/is restarting/.test(await notice()), await notice());
 }
 
+async function small(x: Bench): Promise<void> {
+	const t = await textOnly(x), mem = () => t.must("free -m | awk '/Mem/ { print $2, $7 }'"), t0 = Date.now();
+	x.note(`MemTotal and available before: ${await mem()} MiB`);
+	await begin(x, t, ["desktop"]);
+	await done(t);
+	x.note(`installed after ${((Date.now() - t0) / 1000).toFixed(0)} s`);
+	await t.p.click("#setup button.main");
+	await opened(t);
+	await t.mayStartAnew("a desktop came to this Linux");
+	x.note(`desktop on the page after ${((Date.now() - t0) / 1000).toFixed(0)} s; MemTotal and available: ${await mem()} MiB`);
+	x.eq(await t.must("dpkg --audit; apt-get check >/dev/null && echo good; dmesg | grep -ci 'out of memory' || true"), "good\n0", "the packages, and no out of memory");
+}
+
 async function tabs(x: Bench): Promise<void> {
 	const a = await textOnly(x), good = await a.must(WELL);
 	await begin(x, a, ["desktop"]);
@@ -225,4 +239,4 @@ async function site(x: Bench): Promise<void> {
 	}
 }
 
-await main({ byhand: { run: byhand }, "quota-desktop": { run: quota("desktop", 120) }, "quota-program": { run: quota("code", 40) }, "quota-setup": { run: quotaSetup }, "quota-update": { run: quotaUpdate }, restart: { run: restart }, tabs: { run: tabs }, site: { run: site } });
+await main({ byhand: { run: byhand }, "quota-desktop": { run: quota("desktop", 120) }, "quota-program": { run: quota("code", 40) }, "quota-setup": { run: quotaSetup }, "quota-update": { run: quotaUpdate }, restart: { run: restart }, small: { run: small }, tabs: { run: tabs }, site: { run: site } });

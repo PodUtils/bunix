@@ -55,6 +55,25 @@ async function sound(): Promise<void> {
 	assert.equal(await d.eval("lab.view.speaker.stats().state"), "running", "the output of the page");
 }
 
+/** One click of the wheel in parts: the pointer still has the steps that the host was told of before the save. */
+async function wheel(): Promise<void> {
+	const small = (Number.parseInt((await d.sh("grep -A9 'kwinput tablet' /proc/bus/input/devices | sed -n 's/^B: REL=//p'")).trim(), 16) & 0x800) !== 0;
+	await d.sh(`rm -f /tmp/wheel; echo ${Buffer.from(`import os, select, struct, time
+f, sums, end = os.open("/dev/input/event2", os.O_RDONLY), {}, time.time() + 3
+open("/tmp/wheel.on", "w")
+while time.time() < end:
+    if select.select([f], [], [], 0.1)[0]:
+        d = os.read(f, 24 * 64)
+        for i in range(0, len(d), 24):
+            kind, code, value = struct.unpack_from("HHi", d, i + 16)
+            if kind == 2: sums[code] = sums.get(code, 0) + value
+open("/tmp/wheel", "w").write("%d %d" % (sums.get(8, 0), sums.get(11, 0)))
+`).toString("base64")} | base64 -d >/tmp/wheel.py; rm -f /tmp/wheel.on; systemd-run --quiet --collect python3 /tmp/wheel.py`);
+	await d.until("the reader of the wheel", async () => (await d.sh("ls /tmp/wheel.on 2>/dev/null || true")).trim(), 20_000);
+	for (let i = 0; i < 4; i++) await d.page.mouse.wheel(0, 25);
+	assert.equal((await d.until("the turn of the wheel", () => d.sh("cat /tmp/wheel 2>/dev/null || true"), 20_000)).trim(), small ? "-1 -120" : "-1 0", "clicks and small steps");
+}
+
 async function open(size: readonly [number, number]): Promise<Record<string, number>> {
 	d.o.size = { width: size[0], height: size[1] };
 	d.o.keep = true;
@@ -78,6 +97,7 @@ try {
 	await d.allowClipboard();
 	await d.boot();
 	await d.overlay();
+	await d.sh("mkdir -p ~/.config/bunix && echo 'welcome 0' >~/.config/bunix/look.conf", "user");
 	const t0 = await now(), s = await d.sh(`${SCRIPT} start; echo rc=$?`);
 	assert.match(s, /rc=0/, s);
 	await d.until("the agent", () => d.eval("lab.view.agent.up"), 60_000);
@@ -98,6 +118,7 @@ try {
 		assert.ok(await colours() > 30, "the picture is not empty");
 		assert.equal((await d.sh("pgrep l3afpad")).trim(), pid, "the editor is the same process");
 		await d.page.mouse.click(300, 250);
+		await wheel();
 		const key = await d.keyDelay("End");
 		await typeAndRead(`round ${i} at ${size.join("x")}`);
 		// From the page into the guest.
@@ -114,7 +135,7 @@ try {
 		if (process.env.SHOT) await d.shot(`${process.env.SHOT}-${i}.png`);
 	}
 	const sum = Object.fromEntries(Object.keys(all[0]!).map((k) => [k, { median: Math.round(median(all.map((r) => r[k]!))), worst: Math.round(Math.max(...all.map((r) => r[k]!))) }]));
-	console.log(`PASS ${rounds} of ${rounds}`, JSON.stringify(sum));
+	console.log(JSON.stringify(sum));
 	if (process.env.JSON_OUT) writeFileSync(process.env.JSON_OUT, JSON.stringify({ rounds, kill, all, sum }));
 } catch (e) {
 	console.log(`FAIL in round ${all.length + 1}:`, e);
@@ -131,3 +152,4 @@ try {
 } finally {
 	await d.close();
 }
+if (!process.exitCode) console.log(`PASS ${rounds} of ${rounds}`);

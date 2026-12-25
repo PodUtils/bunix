@@ -19,6 +19,8 @@ export function scenePage(html: string, wanted: string[], first: string) {
 		}
 	}
 	const css = readFileSync(join(relief, "inline.css"), "utf8").split("\n").filter(line => {
+		// The line about the licence stays in the file, and out of each page.
+		if (line.startsWith("/*")) return false;
 		const set = /data-(?:preview|set)="([^"]+)"/.exec(line)?.[1];
 		if (set) return sets.includes(set);
 		if (/^#sheet\{--rr-(light|dark):/.test(line)) return sets.includes("debian-desktop");

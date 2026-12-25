@@ -8,9 +8,9 @@ import { canChange, planChange, runChange, type Change } from "./change.ts";
 import { h } from "./dom.ts";
 import { drawFrame, plain, type Page } from "./frame.ts";
 import { asking, Messages, pause, TroubleBox } from "./asking.ts";
-import { closure, without } from "./catalog.ts";
-import { featureList } from "./pages.ts";
-import { featureWords, list, text } from "./words.ts";
+import { choose } from "./choices.ts";
+import { chooser } from "./choose.ts";
+import { featureWords, list, systemWords, text } from "./words.ts";
 import { dropNotice, el, notice, show } from "../ui.ts";
 
 const PAGES: Page[] = ["features", "progress"];
@@ -25,7 +25,7 @@ export class Programs {
 
 	get can(): boolean {
 		const { session } = this.app;
-		return !!session && session.state === "running" && canChange(session.system);
+		return !!session && session.state === "running" && !session.without.length && canChange(session.system);
 	}
 
 	open(): void {
@@ -53,9 +53,14 @@ export class Programs {
 			];
 			note.textContent = words.join(" ") || t.nothing;
 		};
-		const body = featureList({ all, chosen: () => wants, pick: (id, on) => (wants = on ? closure(all, [...wants, id]) : without(all, wants, id)), bytes: (id) => all[id]!.bytes }, tell);
+		const look = { everything: false, find: "" }, name = systemWords(session.record.system, session.system.title).title;
+		const draw = () => drawFrame(root, PAGES, "features", {
+			title: t.title, lead: t.lead,
+			body: [...chooser({ all, chosen: () => wants, pick: (id, on) => (wants = choose(all, wants, id, on)), bytes: (id) => all[id]!.bytes, look, again: draw, why: text.features.notWith(name), system: name }, tell), note],
+			main: { text: t.apply, run: apply }, side: [plain(t.back, () => this.#back(), "setup-back")],
+		});
 		scene.tell({ life: "awake", features: has });
-		drawFrame(root, PAGES, "features", { title: t.title, lead: t.lead, body: [...body, note], main: { text: t.apply, run: apply }, side: [plain(t.back, () => this.#back(), "setup-back")] });
+		draw();
 		show("setup");
 		root.querySelector<HTMLElement>("h1")?.focus({ preventScroll: true });
 	}

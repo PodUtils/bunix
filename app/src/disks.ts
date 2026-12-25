@@ -3,6 +3,7 @@
 // the writable disk is the log-structured disk of disk/. The disk of a new
 // machine is a copy of the golden machine's disk, or an empty file system.
 
+import { sameList } from "../systems/layers.ts";
 import { ControlServer } from "../../disk/src/control.ts";
 import { SegDevice } from "../../disk/src/device.ts";
 import type { SegDisk } from "../../disk/src/disk.ts";
@@ -16,9 +17,11 @@ import type { HostDisk, VmConfig, VmHooks } from "../../mem/src/vm.ts";
 import { GoldenReader } from "./golden.ts";
 import type { Word } from "./claim.ts";
 import { saveTo, type SaveOrder } from "./envelope.ts";
-import { diskRef, imageOf, imageText, lockName, type MachineId } from "./machines.ts";
+import { baseOf, baseText, diskRef, sameBase, lockName, type MachineId } from "./machines.ts";
 import { PartsFile } from "./parts.ts";
-import type { Named } from "./release.ts";
+import { volumeSink } from "./import-files.ts";
+import { runImport, type ImportOrder } from "./import-run.ts";
+import type { Digest, Named } from "./release.ts";
 import { runLines, type RunOrder } from "./run-lines.ts";
 import { formatFromTemplate } from "./template.ts";
 
@@ -30,6 +33,9 @@ export interface Extra {
 	/** Bytes of a new disk, as the guest sees it. */
 	diskBytes: number;
 	image: Named;
+	layers?: Named[];
+	/** Layers that this start leaves out, because they are not whole (without.ts). */
+	without?: Digest[];
 	golden: Named | null;
 	/** Addresses of directories with c/, in their order. */
 	places: string[];
@@ -42,14 +48,23 @@ export type Note =
 	/** Bytes of the golden machine, or of the image, that arrived. */
 	| { t: "golden"; done: number; all: number }
 	| { t: "image"; bytes: number }
+	/** Bytes of a layer that was not whole. */
+	| { t: "layer"; digest: Digest; done: number; all: number }
 	/** Bytes of a file that a save has written, and all bytes. */
 	| { t: "saving"; done: number; all: number }
 	/** The disk is open. */
 	| { t: "disk"; golden: boolean }
 	/** A line that a program of the guest wrote, for the call "run" with this id. `fd`: 1 or 2. */
+	/** An import (import-run.ts): a word of the maker, or the bytes of its volumes so far. */
+	| { t: "import"; line?: string; bytes?: number }
 	| { t: "line"; id: number; fd: 1 | 2; line: string }
 	/** The golden machine could not be used. */
 	| { t: "no-golden"; why: Fault };
+
+const baseFor = (x: Extra) => ({ image: x.image.digest, layers: (x.layers ?? []).map((p) => p.digest) });
+
+/** The layers of this start. */
+const attached = ({ layers = [], without = [] }: Extra): Named[] => layers.filter((l) => !without.includes(l.digest));
 
 const tell = (n: Note) => note(n);
 
@@ -86,11 +101,11 @@ export function machineHooks(onForce: () => void = () => {}): VmHooks & { call: 
 		try {
 			const file = new PartsFile(g, x.places);
 			file.onBytes = meter((done) => tell({ t: "golden", done, all: g.bytes }));
-			const r = await GoldenReader.open(file.all()), { meta, image } = r.head;
+			const r = await GoldenReader.open(file.all()), { meta, image, layers = [] } = r.head;
 			// All that the rule of mem/ will compare later, before anything is written.
 			const fits: [string, unknown, unknown][] = [
 				["kernel", meta.kernelId, cfg.kernelId], ["abi", meta.abi, cfg.abi], ["cpus", meta.cpus, cfg.boot.cpus ?? 1],
-				["memory", meta.memoryBytes, (cfg.boot.memoryMiB ?? 512) * 1048576], ["image", image, x.image.digest],
+				["memory", meta.memoryBytes, (cfg.boot.memoryMiB ?? 512) * 1048576], ["disk identity", baseText({ image, layers }), baseText(baseFor(x))],
 			];
 			const wrong = fits.find(([, a, b]) => a !== b);
 			if (wrong) {
@@ -109,18 +124,22 @@ export function machineHooks(onForce: () => void = () => {}): VmHooks & { call: 
 	}
 
 	async function openData(cfg: VmConfig): Promise<DataDisk> {
-		const x = cfg.extra as Extra, ref = diskRef(x.machine), control = new ControlServer(ref);
+		const x = cfg.extra as Extra, base = baseFor(x);
+		const disks = (cfg as VmConfig & { layers?: { sha256: string }[] }).layers ?? [];
+		if (base.image !== cfg.image?.sha256) throw new CodedError("disk-other", "the runtime has a different base image");
+		if (!sameList(attached(x).map((d) => d.digest), disks.map((d) => d.sha256))) throw new CodedError("disk-other", "the runtime did not attach the selected layers");
+		const ref = diskRef(x.machine), control = new ControlServer(ref);
 		new BroadcastChannel(lockName(x.machine)).onmessage = ({ data }: MessageEvent<Word>) => { if (data.t === "force") onForce(); };
 		try {
 			// Without `fresh`, a disk that is not there is an error: a new one would hide that from the user.
 			// The disk keeps its size: with another size, the saved memory does not fit.
 			const { disk } = await openDisk(await diskHome(ref, { create: x.fresh }), { ...ref, create: x.fresh, size: 0 }, { onEvent: control.onEvent, make: async (d) => {
 				if (await fromGolden(d, cfg, x)) return;
-				await formatFromTemplate(d, cfg.module, { size: x.diskBytes, machine: x.machine, identity: imageText(x.image.digest) });
+				await formatFromTemplate(d, cfg.module, { size: x.diskBytes, machine: x.machine, identity: baseText(baseFor(x)) });
 			} });
 			try {
-				const image = imageOf(disk.super.identity);
-				if (image !== x.image.digest) throw new CodedError("disk-other", image ? `the disk lies on the image ${image}` : "nobody knows what this disk lies on");
+				const base = baseOf(disk.super.identity);
+				if (!base || !sameBase(base, baseFor(x))) throw new CodedError("disk-other", "the image or the order of the layers differs from the disk record");
 				tell({ t: "disk", golden: golden !== null });
 				const d = new DataDisk(disk, () => control.close());
 				control.attach(d);
@@ -142,17 +161,23 @@ export function machineHooks(onForce: () => void = () => {}): VmHooks & { call: 
 
 	/** The open disk, for a save to a file. */
 	let data: DataDisk | null = null;
+	const arrived = meter((bytes) => tell({ t: "image", bytes }));
 
 	return {
 		openData: async (cfg) => (data = await openData(cfg)), source,
 		async call(vm, op, arg) {
 			if (op === "run") return runLines(vm, arg as RunOrder, (id, fd, line) => tell({ t: "line", id, fd, line }));
+			if (op === "import") {
+				const o = arg as ImportOrder;
+				return runImport(vm, o, (n) => volumeSink(o.place, n), (line) => tell({ t: "import", line }), meter((bytes) => tell({ t: "import", bytes })));
+			}
 			if (op !== "save-to" || !data) throw new CodedError("protocol", `unknown call ${op}`);
-			await saveTo(arg as SaveOrder, data.disk, vm.image, (done, all) => tell({ t: "saving", done, all }));
+			await saveTo(arg as SaveOrder, data.disk, vm.images, (done, all) => tell({ t: "saving", done, all }));
 		},
-		imageSource(cfg) {
-			const { image, places } = cfg.extra as Extra, file = new PartsFile(image, places);
-			file.onBytes = meter((bytes) => tell({ t: "image", bytes }));
+		layer: (digest, done, all) => tell({ t: "layer", digest, done, all }),
+		imageSource(cfg, which = 0) {
+			const x = cfg.extra as Extra, file = new PartsFile(which ? attached(x)[which - 1]! : x.image, x.places);
+			file.onBytes = arrived;
 			return { piece: file.piece, ends: true, read: (from, to, o) => file.pieces(from, to, o) };
 		},
 	};

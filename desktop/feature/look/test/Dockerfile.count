@@ -1,0 +1,12 @@
+# The programs of the guest (arm64, the same snapshot) and qemu that counts
+# their instructions. The qemu of Debian is built without plugins.
+FROM look-cross AS qemu
+RUN apt-get install -y --no-install-recommends libglib2.0-dev python3-venv python3-setuptools ninja-build meson flex bison ca-certificates curl xz-utils bzip2 zlib1g-dev
+RUN curl -fsSL https://download.qemu.org/qemu-10.0.2.tar.xz | tar xJ && cd qemu-10.0.2 && ./configure --target-list=aarch64-linux-user --disable-system --disable-tools --disable-docs --enable-plugins --disable-werror && ninja -C build -j 4 qemu-aarch64
+COPY count.c /count.c
+RUN cp /qemu-10.0.2/build/qemu-aarch64 /usr/local/bin/ && gcc -O2 -shared -fPIC -I/qemu-10.0.2/include/qemu -o /count.so /count.c $(pkg-config --cflags --libs glib-2.0)
+FROM look-cross
+RUN apt-get install -y --no-install-recommends mmdebstrap debian-archive-keyring libglib2.0-0t64
+RUN sed 's/^deb \[/deb [arch=arm64 /' /etc/apt/sources.list > /arm.list && mmdebstrap --architectures=arm64 --variant=extract --include=icewm,icewm-common,xvfb,pcmanfm,thunar,lxterminal,l3afpad,x11-xserver-utils,fonts-dejavu-core,fonts-liberation,librsvg2-common,adwaita-icon-theme,fontconfig,shared-mime-info,libglib2.0-bin,libgdk-pixbuf2.0-bin,libgtk-3-bin,libgtk-3-common,dbus,jgmenu,rofi,xfce4-appfinder trixie /arm - < /arm.list
+COPY --from=qemu /usr/local/bin/qemu-aarch64 /usr/local/bin/
+COPY --from=qemu /count.so /

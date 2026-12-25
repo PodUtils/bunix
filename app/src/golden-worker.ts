@@ -11,7 +11,7 @@ import type { SnapMeta } from "../../mem/src/guard.ts";
 import { SnapFile } from "../../mem/src/snapfile.ts";
 import { PAGE, type GoldenHead } from "./golden.ts";
 import { BUCKET } from "./content.ts";
-import { diskRef, imageOf, ramPath, type MachineId } from "./machines.ts";
+import { baseOf, diskRef, ramPath, type MachineId } from "./machines.ts";
 
 const PIECE = 8 << 20;
 const scope = globalThis as unknown as { postMessage(m: unknown): void; onmessage: (e: MessageEvent<{ codec: ArrayBuffer; to: string; machine: MachineId }>) => void };
@@ -40,7 +40,12 @@ async function run(codec: ArrayBuffer, to: string, machine: MachineId): Promise<
 		else runs.push(p, 1);
 	}
 	const ref = diskRef(machine), { disk } = await openDisk(await diskHome(ref), { ...ref, size: 0, waitMs: 15000 });
-	const head: GoldenHead = { meta, image: imageOf(disk.super.identity)!, disk: { bytes: 0 }, memory: { runs: runs.length / 2, pages } };
+	const base = baseOf(disk.super.identity);
+	if (!base) {
+		disk.close();
+		throw new Error("the disk has an unknown image or layers");
+	}
+	const head: GoldenHead = { meta, image: base.image, ...(base.layers.length ? { layers: base.layers } : {}), disk: { bytes: 0 }, memory: { runs: runs.length / 2, pages } };
 	const reader = exportDisk(disk, { format: "pack" }).getReader();
 	for (;;) {
 		const { value, done } = await reader.read();

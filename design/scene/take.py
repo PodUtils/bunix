@@ -27,6 +27,18 @@ for theme in ("light", "dark"):
                 print(f"debian {theme} {scale}x {name}: {im.size}, the scene has a place of {size}")
             alpha = im.getchannel("A").getextrema()[0] < 255
             (im if alpha else im.convert("RGB")).save(photos/f"debian-{theme}-{scale}x-{name}.webp", lossless=True, quality=100, method=6, exact=True)
+if (source/"debian-simple-1x.png").exists():
+    one = Image.open(source/"debian-simple-1x.png").convert("RGB")
+    for scale in (1, 2):
+        im = one.resize((one.width*scale, one.height*scale), Image.Resampling.LANCZOS)
+        for theme in ("light", "dark"):
+            im.save(photos/f"debian-simple-{theme}-{scale}x-wall.webp", lossless=True, quality=100, method=6, exact=True)
 for part in ("files", "terminal", "writer", "editor", "firefox"):
+    if not (source/f"{part}.shapes.json").exists():
+        # Firefox of the layer has its accessibility switched off. Its window has the same form as when the list was made.
+        print(f"{part}: no new list of shapes, the one that is here stays")
+        continue
     shapes = json.loads((source/f"{part}.shapes.json").read_text(encoding="utf-8"))
     (photos/f"{part}.shapes.json").write_text(json.dumps(shapes, ensure_ascii=False, separators=(",", ":"))+"\n", encoding="utf-8", newline="\n")
+if (source/"made.json").exists():
+    (photos/"made.json").write_text((source/"made.json").read_text(encoding="utf-8"), encoding="utf-8", newline="\n")

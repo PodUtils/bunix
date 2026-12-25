@@ -32,7 +32,7 @@ if a line does not say more.
 | Memory | After a job of 300 MB in the guest, the tab goes from 661 MiB back to 103 MiB within 60 s, with a pause of 0.4 s. |
 | Snapshots | 270 random kills of the tab or the browser gave no damaged file system and no wrong state. |
 | Network | The guest has a network card, DNS and TCP. The way out goes through the public relay of `PodUtils`. It is in work (`T-011`). |
-| Desktop | A first version shows the screen of the guest. It is not joined with the page (`T-013`). |
+| Desktop | Choose it in setup: a desktop with a dock, a file manager, a text editor and Firefox, and on request programs for documents, pictures, music and video. New in this version, with the known limits below. |
 
 ## How fast it is
 
@@ -80,6 +80,27 @@ of 7 runs, the kernel of upstream without our translator):
   and the page has no permission to keep it. Save the machine to a file if
   it matters.
 * No graphics acceleration is tested.
+* On a slow PC, a tab that you close during the first save can lose the
+  programs that were open. Your files are safe.
+* If the browser or the PC ends hard within a few seconds of Linux doing
+  something, open programs can be lost. Your files are safe.
+* On a slow PC, the very first line of the terminal can show characters that
+  you did not type, such as `R;80R`. Press Ctrl+C, then type your command.
+
+Known limits of the new desktop:
+
+* You cannot add or remove the desktop, the web browser, the office programs or
+  the programs for pictures, music and video after setup, even if the page
+  says that it did. Choose them when you set up a Linux.
+* With a pen: after the desktop starts, a line can get lost when you begin it
+  in the first half second after the pen comes near the screen. Draw it again.
+  The repair is built and comes with the next version.
+* The very first start of Firefox takes about a minute, and longer on a weak
+  laptop. The desktop itself opens in about 3 s.
+* Only one program in the desktop can play sound at a time. A second one stays
+  silent. The repair comes with the next version.
+* A screen reader cannot read the programs of the desktop. It can read setup
+  and the page.
 
 ## Try it
 

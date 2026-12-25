@@ -41,6 +41,13 @@ The script runs on a PC that `gh` and `wrangler` know, and does this in order:
   releases that were ever public and the last 30 builds of the page. A release
   that is only in the store did not pass its last check, and stays there.
 * Go back: the store has the tested page of each public version
-  (`site-RUN.tar`), so the way back does not end with the 7 days of an
-  artifact. The Worker itself is always the one of `main`.
+  (`site-RUN.tar`), and its commit, its Worker and its version at Cloudflare
+  (`site-RUN.json`). `--back RUN` has two steps. First Cloudflare gives that
+  version again, the Worker and the files together, in some seconds
+  (`deploy/back.mjs`). Then the same page and the same Worker go up again from
+  the store, with the content of all newer releases beside them: a machine that
+  was made with a newer release needs it, and the old version does not have it.
+  Cloudflare keeps the last 100 versions; when it cannot give one, the second
+  step is enough. To practise it at a test address, with a Worker of its own:
+  `BUNIX_TEST=https://bunix-test….workers.dev/ sh scripts/publish-site.sh --back RUN`
 * The credentials of Cloudflare are on the PC of the owner only.

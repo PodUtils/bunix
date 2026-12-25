@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: 0BSD
-// Whether this Linux starts without internet. For that the image, the kernel,
+// Whether this Linux starts without internet. For that the image with its layers, the kernel,
 // the scripts of its release and the page itself must be in the browser, each
 // part compared with its hash. This class also gets what is missing, for as
 // long as the page is open: a fault of the site for some minutes must not
@@ -86,7 +86,7 @@ export class Offline {
 		this.#shell = this.#looked = false;
 		this.#most = 0;
 		this.#image = { ready: false, have: 0, waits: false, noRoom: false };
-		this.#imageBytes = release.parts[system.image]?.bytes ?? 0;
+		this.#imageBytes = [system.image, ...system.layers ?? []].reduce((n, d) => n + (release.parts[d]?.bytes ?? 0), 0);
 		// The start and the first command of the user come first: this reads the whole kernel.
 		await this.#o.settle?.();
 		const keep = async (parts: Named[]) => {

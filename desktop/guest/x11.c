@@ -137,6 +137,19 @@ uint8_t x11_extension(struct x11 *x, const char *name, uint8_t *major)
 	return first;
 }
 
+int x11_depth(struct x11 *x, uint32_t visual)
+{
+	const uint8_t *s = x->screen;
+	size_t at = 40;
+	for (int i = 0; i < s[39] && at + 8 <= x->screen_len; i++) {
+		int depth = s[at], n = g16(s + at + 2);
+		at += 8;
+		for (int v = 0; v < n && at + 24 <= x->screen_len; v++, at += 24)
+			if (g32(s + at) == visual) return depth;
+	}
+	return 0;
+}
+
 int x11_open(struct x11 *x)
 {
 	const char *d = getenv("DISPLAY");
@@ -154,8 +167,15 @@ int x11_open(struct x11 *x)
 	uint8_t *s = x->buf;
 	if (s[0] != 1) return fprintf(stderr, "web-desktop-agent: X refused the connection\n"), -1;
 	x->id_base = g32(s + 12);
+	x->id_mask = g32(s + 16);
 	/* The first screen comes after the vendor's name and the pixmap formats. */
-	x->root = g32(s + 40 + ((g16(s + 24) + 3) & ~3) + 8 * s[29]);
+	size_t first = 40 + ((g16(s + 24) + 3) & ~3) + 8 * s[29], end = 8 + 4 * (size_t)g16(s + 6);
+	if (first + 40 > end) return fprintf(stderr, "web-desktop-agent: X has no screen\n"), -1;
+	x->root = g32(s + first);
+	x->screen_len = end - first;
+	x->screen = malloc(x->screen_len);
+	if (!x->screen) die("no memory");
+	memcpy(x->screen, s + first, x->screen_len);
 	cut(x, 0, 8 + 4 * (size_t)g16(s + 6));
 	return 0;
 }

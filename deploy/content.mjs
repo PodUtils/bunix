@@ -23,7 +23,8 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { misfits } from "../scripts/check-list.mjs";
 
 export const REPO = "PodUtils/bunix", TAG = "content";
 export const sha256 = (b) => createHash("sha256").update(b).digest("hex");
@@ -39,9 +40,9 @@ export function run(cmd, args, o = {}) {
 	return r.stdout;
 }
 
-/** tar with relative names: it takes C: in a name for a host. The same files give the same bytes. */
+/** tar with relative names, and to its output: it takes C: in a name for a host. The same files give the same bytes, on Windows too (--mode). */
 export function pack(dir, name, to, ...more) {
-	run("tar", ["--sort=name", "--mtime=@0", "--owner=0", "--group=0", "--numeric-owner", ...more, "-cf", to, name], { cwd: dir });
+	writeFileSync(resolve(dir, to), run("tar", ["--sort=name", "--mtime=@0", "--owner=0", "--group=0", "--numeric-owner", "--mode=u=rwX,go=rX", ...more, "-cf", "-", name], { cwd: dir, encoding: "buffer" }));
 }
 export function unpack(bytes, dir) {
 	mkdirSync(dir, { recursive: true });
@@ -83,6 +84,8 @@ export function checkSite(dir) {
 		if (!existsSync(join(dir, f)) || !readFileSync(join(dir, f)).length) throw new Fault(`the page needs ${f}, and the site does not have it`);
 	}
 	if (!readFileSync(join(dir, "sw.js"), "utf8").includes(site.build) || !readFileSync(join(dir, "index.html"), "utf8").includes(`p/${site.build}/`)) throw new Fault("the page, its service worker and site.json are of different builds");
+	const misfit = misfits(dir);
+	if (misfit.length) throw new Fault(misfit.join("\n"));
 	for (const d of readdirSync(join(dir, "c"))) if (d !== site.release && !release.parts[d]) rmSync(join(dir, "c", d), { recursive: true });
 	return { site, release };
 }
@@ -170,7 +173,10 @@ export async function restore(digest, to, cache) {
 /** What releases.json says. `all` has [digest, manifest] of each release, the newest first. */
 export function list(all, builds) {
 	const images = {};
-	for (const [digest, release] of all) for (const s of Object.values(release.systems ?? {})) images[s.image] ??= digest;
+	for (const [digest, release] of all) for (const s of Object.values(release.systems ?? {})) {
+		images[s.image] ??= digest;
+		for (const { layers } of s.selections ?? []) images[[s.image, ...layers].join("/")] ??= digest;
+	}
 	return { format: 1, releases: all.map(([d]) => d), builds, images };
 }
 

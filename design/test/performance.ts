@@ -21,11 +21,11 @@ export function sizes(dir: string): void {
 			const weight = (name: string) => statSync(join(path, name)).size;
 			for (const scale of [1, 2]) {
 				const both = (id: string) => weight(`${id}.${scale === 1 ? "r" : "r2"}.webp`) + weight(`${id}.${scale}.webp`);
-				const parts = files.filter(f => f.endsWith(".r.webp") && f !== "core.r.webp")
+				const parts = files.filter(f => f.endsWith(".r.webp") && !/^(core|wall)\./.test(f))
 					.map(f => both(f.slice(0, -".r.webp".length))).sort((a, b) => b - a);
-				const total = both("core") + parts.slice(0, 2).reduce((a, b) => a + b, 0);
+				const total = both("core") + (files.includes("wall.r.webp") ? both("wall") : 0) + parts.slice(0, 2).reduce((a, b) => a + b, 0);
 				console.log(`${set.name} ${theme} ${scale}x, largest choice ${total} bytes`);
-				assert.ok(total <= (scale === 1 ? 400_000 : 1_200_000));
+				assert.ok(total <= (scale === 1 ? 220_000 : 420_000));
 			}
 		}
 	}
@@ -61,7 +61,7 @@ export async function firstPaint(browser: Browser, at: string): Promise<void> {
 			const delay = Math.round(times.colour - times.first);
 			console.log(`${theme} ${scale}x: first paint after ${Math.round(times.first)} ms, colour ${delay} ms later, 150 ms latency at 20 Mbit/s`);
 			assert.ok(times.pictures.length >= 2);
-			assert.ok(times.pictures.every(url => url.endsWith(`/${theme}/core.${scale}.webp`) || url.endsWith(`/${theme}/firefox.${scale}.webp`)));
+			assert.ok(times.pictures.every(url => ["core", "wall"].some(n => url.endsWith(`/${theme}/${n}.${scale}.webp`)) || url.endsWith(`/${theme}/firefox.${scale}.webp`)));
 			assert.ok(delay <= 900);
 		} finally { await page.close(); }
 	}

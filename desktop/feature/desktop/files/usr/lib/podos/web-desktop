@@ -7,6 +7,7 @@
 #   web-desktop status [USER]   prints active, inactive or failed
 #   web-desktop run [USER] -- COMMAND...   a program in the desktop
 #   web-desktop menu            write the start menu from the programs that are there
+#   web-desktop look simple|full   the plain panel, or the taskbar with its look; from the next start
 #
 # Exit codes: 0 done (status: active), 1 a step failed, 3 not active, 64 usage.
 set -eu
@@ -14,13 +15,54 @@ verb=${1:-}
 [ $# -eq 0 ] || shift
 user=user
 case "${1:-}" in '' | --) ;; *) user=$1; shift ;; esac
-[ "$verb" = menu ] || uid=$(id -u "$user") || exit 1
+case $verb in menu | look) ;; *) uid=$(id -u "$user") || exit 1 ;; esac
+LOOK=/usr/share/bunix/look
+# One line for each program that is installed: id, name, about, words, command, icon, group and class of its windows, with tabs between.
+# LOOK/programs.txt has good words for known ones. Another one says it itself.
+programs() {
+	awk -F'|' -v OFS='\t' '
+	function base(f) { sub(/.*\//, "", f); sub(/\.desktop$/, "", f); return f }
+	function end() {
+		if (id == "" || id in seen) return
+		seen[id] = 1
+		if (id in known) { if (known[id] != "") print known[id] }
+		else if (v["Type"] == "Application" && v["Name"] != "" && v["Exec"] != "" && v["NoDisplay"] != "true" && v["Hidden"] != "true" && v["OnlyShowIn"] == "") {
+			run = v["Exec"]; gsub(/ *%[a-zA-Z]/, "", run); gsub(/%%/, "%", run)
+			if (v["Terminal"] == "true") run = "lxterminal -e " run
+			words = v["Keywords"]; gsub(/;/, " ", words)
+			kind = "Tools"
+			for (k in group) if (index(";" v["Categories"], ";" k ";")) kind = group[k]
+			print id, v["Name"], v["Comment"] != "" ? v["Comment"] : v["GenericName"], words, run, v["Icon"] != "" ? v["Icon"] : "program", kind, v["StartupWMClass"] != "" ? v["StartupWMClass"] : id
+		}
+	}
+	BEGIN { split("Network Internet Graphics Pictures AudioVideo Media Office Office System System Settings System Game Games Development Programming", g, " "); for (i = 1; i in g; i += 2) group[g[i]] = g[i + 1] }
+	FILENAME == ARGV[1] { line = $1; for (i = 2; i <= 8; i++) line = line OFS $i; if ($2 == "-") line = ""; known[$1] = line; for (i = 9; i <= NF; i++) known[$i] = line; if ($1 == "bunix-settings") print line; next }
+	FNR == 1 { end(); id = base(FILENAME); split("", v); part = "" }
+	/^\[/ { part = $0; next }
+	part == "[Desktop Entry]" { i = index($0, "="); if (i) { k = substr($0, 1, i - 1); gsub(/[ \t]/, "", k); if (!(k in v)) { x = substr($0, i + 1); gsub(/\t/, " ", x); sub(/^ */, "", x); v[k] = x } } }
+	END { end() }' $LOOK/programs.txt /usr/share/applications/*.desktop | sort -f -t"$(printf '\t')" -k2,2
+}
 as_user() { setpriv --reuid="$uid" --regid="$(id -g "$user")" --init-groups env -i HOME="$(getent passwd "$user" | cut -d: -f6)" USER="$user" LOGNAME="$user" PATH=/usr/local/bin:/usr/bin:/bin LANG="${LANG:-C.UTF-8}" XDG_RUNTIME_DIR="/run/user/$uid" "$@"; }
 case $verb in
 start)
 	# The manager of the user must stay when the last login ends.
 	loginctl enable-linger "$user"
 	systemctl start "user@$uid.service"
+	systemctl start web-desktop-hid.socket
+	# X names the pointer of the page by its device (10-page.conf).
+	for f in /sys/class/input/event*/device/name; do
+		read -r name <"$f"
+		[ "$name" = "kwinput tablet" ] || continue
+		e=${f#/sys/class/input/} conf=/etc/X11/web-desktop.conf.d/10-page.conf
+		grep -q "/dev/input/${e%%/*}\"" $conf || sed -i "s#/dev/input/event[0-9]*#/dev/input/${e%%/*}#" $conf
+	done
+	# Less than 1 GB for Linux: Firefox without a process for each web site. The
+	# agent tells the page, and its settings say so.
+	if [ "$(awk '/^MemTotal:/ { print $2 }' /proc/meminfo)" -lt 900000 ]; then
+		as_user systemctl --user set-environment MOZ_FORCE_DISABLE_FISSION=1
+	else
+		as_user systemctl --user unset-environment MOZ_FORCE_DISABLE_FISSION
+	fi
 	as_user systemctl --user reset-failed 'web-desktop*' 2>/dev/null || true
 	as_user systemctl --user start web-desktop.target
 	;;
@@ -39,9 +81,26 @@ menu)
 	mkdir -p /var/lib/podos
 	icewm-menu-fdo --no-sep-others >/var/lib/podos/web-menu.new
 	mv /var/lib/podos/web-menu.new /var/lib/podos/web-menu
+	[ -s $LOOK/programs.txt ] || exit 0
+	programs >/var/lib/podos/web-programs.new
+	if cmp -s /var/lib/podos/web-programs.new /var/lib/podos/web-programs; then rm /var/lib/podos/web-programs.new; exit 0; fi
+	mv /var/lib/podos/web-programs.new /var/lib/podos/web-programs
+	pkill -HUP -f '^/usr/bin/web-desktop-shell run' 2>/dev/null || true
+	;;
+look)
+	d=/etc/systemd/user
+	case ${user:-} in
+	simple)
+		mkdir -p $d/web-desktop-wm.service.d
+		printf '[Service]\nExecStart=\nExecStart=/usr/bin/icewm --replace --config=/usr/share/bunix/simple/preferences --theme=web/default.theme\n' >$d/web-desktop-wm.service.d/simple.conf
+		ln -sfn /dev/null $d/web-desktop-shell.service
+		;;
+	full) rm -f $d/web-desktop-wm.service.d/simple.conf $d/web-desktop-shell.service ;;
+	*) exit 64 ;;
+	esac
 	;;
 *)
-	sed -n '3,13s/^# \{0,1\}//p' "$0" >&2
+	sed -n '3,14s/^# \{0,1\}//p' "$0" >&2
 	exit 64
 	;;
 esac

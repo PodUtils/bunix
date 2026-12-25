@@ -8,6 +8,7 @@ import type { Host } from "./host.ts";
 import type { MachineRecord, Machines } from "./machines.ts";
 import type { Release } from "./release.ts";
 import type { Config } from "./site.ts";
+import type { Decide } from "./without.ts";
 
 /** The steps of a start, in their order. */
 export type Step = "kernel" | "disk" | "memory" | "boot" | "name" | "ready";
@@ -37,6 +38,8 @@ export interface SessionOptions {
 	/** Take these in place of the usual ones. For the tests. */
 	machine?: Partial<MachineOptions>;
 	extra?: object;
+	/** Files of these features are missing, and do not come. True: start without them. False: try again. Not there: the start fails. */
+	without?: Decide;
 	/** Start from the disk: use no golden machine and no saved memory. */
 	cold?: boolean;
 	/** Fetch the rest of the image after the prompt. Default true. */

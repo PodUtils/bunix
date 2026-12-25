@@ -84,6 +84,22 @@ exits with 3 when a number is more than 10% worse than in the version before on
 the same system, when a file was lost, or when a unit failed. Then do not
 publish. It is a warning and not a verdict: 3 rounds cannot prove a small change.
 
+Small losses add up, so there is a second comparison, with the best version that
+was ever public:
+
+```sh
+node score.mjs best score.json --file SCORE.md
+```
+
+It multiplies the changes of all lines, because machines differ in speed and
+only two versions on one machine can be compared. It exits with 3 when a number
+is more than 10% behind the best. Such a product also collects the noise of each
+line. So measure the two versions in turns (`--against`, for the starts also
+`--starts 12`), and then repair it, or write the reason into the file:
+`* BUILD COLUMN: reason`. For that column the count begins again at that build.
+`* BUILD COLUMN up to 15%: reason` allows it for this one build only, and the next
+version is compared with the best one again.
+
 `accepted.json` names the numbers that may get worse, each with a limit and the
 reason, for a decision that is worth it (a longer first visit, because setup
 now loads the whole system). It counts only against the build in `against`, so

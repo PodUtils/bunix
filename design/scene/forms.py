@@ -305,7 +305,33 @@ def extract(d, kind):
             for b in d.lines(toolbar.inner(3), True):
                 if 5 <= b.w <= 20:
                     forms.append(("glyph", b))
-        area = Box(0, toolbar.bottom, area.w, d.bounds.h-toolbar.bottom)
+        if menu := d.first("menu bar"):
+            forms.extend(("menu", b) for b in d.lines(menu.inner(2), True))
+        # The path stands beside the buttons as text; the open folder is its last word, on a plate.
+        right = max((b.right for b, _ in controls), default=toolbar.x)
+        if controls and not any(role == "pill" for role, _ in forms):
+            words = [b for b in d.lines(Box(right+4, toolbar.y+2, toolbar.right-right-8, toolbar.h-4), True) if b.w > 9]
+            for b in words[:-1]:
+                forms.append(("line", b))
+            if words:
+                here = words[-1]
+                forms.append(("pill", Box(here.x-6, toolbar.y+6, here.w+12, toolbar.h-12)))
+                forms.append(("pill label", here))
+        # The names of the places at the side.
+        for b, name in d.nodes_of("table cell"):
+            if name:
+                forms.extend(("line", l) for l in d.lines(b.inner(2)))
+        for b, name in d.nodes_of("button", "push button"):
+            if name and b.w >= 85 and not toolbar.overlaps(b):
+                forms.extend(("line", l) for l in d.lines(Box(b.x+4, b.y+4, b.w-40, b.h-8)))
+        foot = d.first("status bar")
+        if foot:
+            forms.extend(("line", l) for l in d.lines(Box(foot.x, foot.y, d.bounds.w-2*foot.x, foot.h), True) if l.w > 20)
+        panes = [b for b, _ in d.nodes_of("scroll pane")]
+        area = Box(0, toolbar.bottom, area.w, (foot.y if foot else d.bounds.h)-toolbar.bottom)
+        if panes:
+            pane = max(panes, key=lambda b: b.w*b.h)
+            area = Box(pane.x, pane.y, pane.w-16, pane.h)
         return forms+shortcuts(d, kind, area)
     if kind == "picture":
         picture = next((b for b, _ in d.nodes_of("image", "picture") if b.w > area.w*.4), None)

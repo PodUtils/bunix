@@ -4,6 +4,7 @@
 // that knows nothing of the inner parts of the page.
 // CHROME names the browser. It needs playwright-core.
 
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
@@ -49,6 +50,12 @@ export async function mirror(from, to) {
 			writeFileSync(join(to, f), await get(f));
 		}
 	}));
+	// The list does not name what the page loads later, for example the scene beside setup, and a copy without it is a quicker
+	// page than the public one. The store has all scripts of each public build.
+	const r = await fetch(`https://github.com/PodUtils/bunix/releases/download/content/page-${site.build}.tar`).catch(() => null);
+	if (!r?.ok) return console.log(`the store has no page ${site.build}: what this page loads later is not in the copy`);
+	const t = spawnSync("tar", ["-xf", "-"], { cwd: join(to, "p"), input: Buffer.from(await r.arrayBuffer()) });
+	if (t.status !== 0) throw new Error(`page-${site.build}.tar: ${t.stderr}`);
 }
 
 /** One line for all answers: `perMs` bytes in a millisecond, 0 without a limit. */

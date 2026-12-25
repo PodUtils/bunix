@@ -3,7 +3,7 @@
 // files that come while Linux works already. setup.ts runs them.
 
 import type { Case } from "./case.ts";
-import { leave, open, page, reach, ready, step, until, works } from "./setup-steps.ts";
+import { leave, loaded, open, own, page, reach, ready, step, text, until, usual, works } from "./setup-steps.ts";
 import { sleep, Tab } from "./site.ts";
 
 /** A line on which the first download takes some seconds, so that a test can come into the middle of it: 80 Mbit/s. */
@@ -13,8 +13,7 @@ const SLOW = { rate: 20e6 / 8, rtt: 40, brotli: true };
 export const rest: Record<string, Case> = {
 	late: { options: LINE, async run(x) {
 		const t = await open(x);
-		await t.p.click("#setup-own");
-		await until(t, "the page of the programs", "document.getElementById('setup').dataset.page === 'features'", 20_000);
+		await own(t, "features");
 		await t.p.click("#feature-tools");
 		for (const p of ["features", "pc", "summary"]) {
 			x.eq(await page(t), p, "the page");
@@ -30,7 +29,7 @@ export const rest: Record<string, Case> = {
 			await x.b.ctx.setOffline(false);
 		}
 		await ready(x, t);
-		await works(x, t, ["tools"]);
+		await works(x, t, [...await usual(x, t), "tools"]);
 	} },
 	early: { options: SLOW, async run(x) {
 		const t = await open(x), t0 = Date.now();
@@ -50,6 +49,41 @@ export const rest: Record<string, Case> = {
 		const again = await open(x);
 		await again.waitRunning();
 		x.eq(await again.must("cat /home/user/file"), "early", "the file of the user, without internet");
+	} },
+	/** The long download of the recommended setup on 20 Mbit/s: the progress goes on, and whoever closes the tab or loses the browser loses no more than the page says. */
+	away: { options: SLOW, async run(x) {
+		let t = await open(x);
+		await t.p.click("#setup button.main");
+		await until(t, "the download", "bunix.record?.setup?.loaded.all > 0", 60_000);
+		x.match(await text(t), /Close this tab to pause and keep your progress\. To continue, open this page again in this browser\./, "what the page says before");
+		const all = await t.p.evaluate("bunix.record.setup.loaded.all") as number;
+		// The count that the page shows. The one in the record, for a restart, moves in larger steps.
+		const shown = async () => (await loaded(t), await t.p.evaluate("globalThis.watchBytes.now")) as number;
+		await shown();
+		for (const [part, way] of [[0.3, "closed"], [0.7, "killed"]] as const) {
+			const seen: number[] = [];
+			do {
+				await sleep(5000);
+				seen.push(await shown());
+				x.ok(seen.length < 2 || seen.at(-1)! > seen.at(-2)!, `the progress goes on: ${seen.map((n) => (n / 1e6).toFixed(0)).join(", ")} MB`);
+			} while (seen.at(-1)! < all * part);
+			if (way === "closed") await leave(x, t);
+			else {
+				x.b.kill("browser");
+				await x.b.gone();
+			}
+			await x.browser();
+			t = await open(x, way === "killed" ? "kill" : "");
+			x.eq(await page(t), "progress", `after a ${way} tab setup goes on by itself`);
+			x.match(await text(t), /Setup already has [\d.]+ .B of the files that Linux needs to start/, "what is here already");
+			await shown();
+			await until(t, "bytes after the restart", "globalThis.watchBytes.now > 0", 30_000);
+			const had = seen.at(-1)!, again = await shown();
+			x.ok(again >= had - 10e6, `${way}: ${(had / 1e6).toFixed(0)} MB before, ${(again / 1e6).toFixed(0)} MB after`);
+			x.note(`${way} at ${(had / 1e6).toFixed(0)} of ${(all / 1e6).toFixed(0)} MB: it goes on at ${(again / 1e6).toFixed(0)} MB`);
+		}
+		await ready(x, t);
+		x.ok(x.s.bytes < all * 1.3, `the site sent ${(x.s.bytes / 1e6).toFixed(0)} MB for ${(all / 1e6).toFixed(0)} MB`);
 	} },
 	hole: { options: SLOW, async run(x) {
 		// The site has lost two pieces of the image. The settings need the first one, and nothing before the end needs the other one.

@@ -9,7 +9,10 @@
 // another version, and does nothing for it. In the greeting, "holds" is a state
 // and not an ability: the guest's clipboard has a text of an earlier page.
 
-export const AGENT_VERSION = 1;
+import { escapeFrame, HID_KINDS, hidFrame, type Hid } from "./hid.ts";
+import type { InputCheck } from "./line.ts";
+
+export const AGENT_VERSION = 3;
 /** The longest frame that a side takes, without its length field. */
 export const MAX_FRAME = 16 << 20;
 const HEAD = 9;
@@ -25,7 +28,9 @@ export type Order =
 	| "K"
 	/** The name of a file that comes, then "D" frames (each answered with "a"), then "E". Answered with "p" PATH or "x" WHY. */
 	| "F" | "D" | "E"
-	/** Have X and the window manager taken all input until now? Answered with "y". */
+	/** Touch and pen (Hid), or "d" and the kinds of devices that the page needs. */
+	| "I"
+	/** Have X and the window manager taken all input? "P" also asks the program that got a click or a paste. Answered with "y", and "p" in it if a program answered. "E": the user goes on elsewhere (escape()). */
 	| "Y"
 	/** The answer to a file of the guest after its "e": taken, or not. "N" can come before the end too. */
 	| "T" | "N";
@@ -35,10 +40,12 @@ const text = new TextDecoder(), bytes = new TextEncoder();
 const WINDOW = 8;
 const PART = 64 * 1024;
 const CLIP_MS = 2000;
-/** A desktop that takes no input for so long has another trouble than the order of the keys. */
+/** Tell the user when input has waited this long for X. Keep waiting for the acknowledgement. */
 const SYNC_MS = 3000;
 /** A copy of the guest that comes this soon after the user copied or clicked is a copy of the user. A slow guest needs its time. */
 const COPY_MS = 3000;
+/** So long can a large text of a slow guest be on its way after that. */
+const TEXT_MS = 120_000;
 /** Bytes of one file of the guest, and of all that wait for the user together. */
 const MAX_FILE = 1 << 30, MAX_OFFERED = 1 << 30;
 /** Files of the guest that wait for the user. */
@@ -76,6 +83,8 @@ export interface AgentOptions {
 	onNoCopy?: (why: "long" | "other") => void;
 	/** Save a file. Default: the download list of the browser. */
 	save?: (name: string, data: Blob) => void;
+	/** The guest has not yet acknowledged earlier input. */
+	onInputWaiting?: () => void;
 	/** A program of the guest asks for the settings of the page. */
 	onSettings?: () => void;
 	/** A program of the guest sets the volume, 0 to 100. */
@@ -105,11 +114,16 @@ export class Agent {
 	/** The guest speaks another version, or sent a frame that cannot be: read nothing more of this connection. */
 	#refused = false;
 	#uploads = new Map<number, Upload>();
-	#syncs = new Map<number, () => void>();
+	#syncs = new Map<number, { payload: string | Uint8Array; done: (received: boolean, program?: boolean) => void }>();
+	/** A reconnecting agent must greet before the next input barrier can be sent. */
+	#canSync = false;
 	/** Text that a program copied without the user. */
 	#copy: string | null = null;
 	/** For each copy of the user: the time until which a copy of the guest is this one. */
-	#copies: number[] = [];
+	#copies: { until: number; begun?: boolean; delivered?: string }[] = [];
+	/** The devices of the agent that X reads now. */
+	#devices = 0;
+	#wantedDevices = 0;
 	/** An agent has greeted on some connection of this page, so there is one, and it comes again. */
 	known = false;
 	#waiting = new Set<() => void>();
@@ -151,7 +165,7 @@ export class Agent {
 		this.#copy = null;
 		this.#copies = [];
 		for (const done of [...this.#clips.values()]) done(false);
-		for (const go of [...this.#syncs.values()]) go();
+		for (const s of [...this.#syncs.values()]) s.done(false);
 		for (const [id, u] of [...this.#uploads]) this.#fail(id, u, "the desktop ended");
 	}
 
@@ -210,15 +224,29 @@ export class Agent {
 				const v = text.decode(d);
 				return /^(100|[1-9]?\d)$/.test(v) ? this.#o.onVolume?.(Number(v)) : undefined;
 			}
-			case "y": return this.#syncs.get(id)?.();
+			case "i":
+				this.#devices = d[0] ?? 0;
+				return;
+			case "y": return this.#syncs.get(id)?.done(true, d.length > 0);
 			case "k":
 				this.holds = true;
 				return this.#clips.get(id)?.(true);
+			case "n": {
+				const c = this.#live().find((x) => !x.begun);
+				if (c) Object.assign(c, { begun: true, until: performance.now() + TEXT_MS });
+				return;
+			}
 			case "c": {
 				const wanted = this.#wanted();
 				this.holds = false;
 				this.#copy = text.decode(d);
-				if (wanted) return this.acceptCopy();
+				if (wanted) {
+					if (wanted.delivered === this.#copy) {
+						this.#copy = null;
+						return;
+					}
+					return this.acceptCopy();
+				}
 				return this.#copy ? this.#o.onCopy?.(this.#copy.length) : undefined;
 			}
 			case "o":
@@ -290,6 +318,11 @@ export class Agent {
 		this.can = new Set(can.filter((c) => c !== "holds"));
 		this.known = true;
 		this.#send("H", 0, String(AGENT_VERSION));
+		// An agent that started again has no devices yet. One that went on tells which X reads.
+		this.#devices = 0;
+		if (this.#wantedDevices) this.#send("I", 0, Uint8Array.of(100, this.#wantedDevices));
+		this.#canSync = this.can.has("sync");
+		if (this.#canSync) for (const [id, s] of this.#syncs) this.#send("Y", id, s.payload);
 		for (const go of [...this.#waiting]) go();
 		if (this.#size) this.#set("size", "S", this.#size);
 		if (this.#layout) this.#set("layout", "K", this.#layout);
@@ -312,19 +345,24 @@ export class Agent {
 	 * pastes somewhere else later.
 	 */
 	userCopies(): void {
-		this.#copies.push(performance.now() + (this.#o.copyMs ?? COPY_MS));
+		this.#live().push({ until: performance.now() + (this.#o.copyMs ?? COPY_MS) });
 	}
 
-	#wanted(): boolean {
-		this.#copies = this.#copies.filter((until) => performance.now() < until);
-		return this.#copies.shift() !== undefined;
+	#live() {
+		return (this.#copies = this.#copies.filter((c) => performance.now() < c.until));
+	}
+
+	#wanted() {
+		return this.#live().shift();
 	}
 
 	/** Put the text that a program copied into the clipboard of the PC. */
 	acceptCopy(): void {
-		const t = this.#copy;
+		const t = this.#copy, link = this.#link;
 		if (t === null) return;
 		(this.#o.copy ?? ((s) => navigator.clipboard.writeText(s)))(t).then(() => {
+			// A second copy already in flight can return the same text after the user changed the PC clipboard.
+			if (this.#link === link) for (const c of this.#copies) c.delivered = t;
 			if (this.#copy === t) this.#copy = null;
 		}, () => {
 			// The browser does not allow it now: the user can say so with a button.
@@ -332,9 +370,19 @@ export class Agent {
 		});
 	}
 
-	/** Give the guest this text as its clipboard. Resolves with true when programs can paste it, and with false when the guest did not take it. */
-	setClipboard(t: string): Promise<boolean> {
+	/** The PC has new text. Earlier guest copies can no longer replace it. The input queue calls the writer at the turn of this paste. */
+	prepareClipboard(t: string): () => Promise<boolean> {
+		this.#copies = [];
 		this.#copy = null;
+		return () => this.#setClipboard(t);
+	}
+
+	setClipboard(t: string): Promise<boolean> {
+		return this.prepareClipboard(t)();
+	}
+
+	/** Resolves when programs can paste this text, or with false when the guest did not take it. */
+	#setClipboard(t: string): Promise<boolean> {
 		const data = bytes.encode(t), id = ++this.#id;
 		if (!this.can.has("clipboard") || data.length > MAX_FRAME - 5) return Promise.resolve(false);
 		return new Promise((resolve) => {
@@ -350,18 +398,49 @@ export class Agent {
 		});
 	}
 
-	/** Resolves when the desktop has taken the input that was sent before this. null: this guest cannot say it. */
-	sync(): Promise<void> | null {
-		if (!this.can.has("sync")) return null;
+	/**
+	 * Whether programs get touch, or the pen, now. The first
+	 * question makes the device, which X finds in some tenths of a second.
+	 */
+	takes(kind: Hid["t"]): boolean {
+		const bit = 1 << HID_KINDS.indexOf(kind);
+		if (!(this.#wantedDevices & bit)) {
+			this.#wantedDevices |= bit;
+			if (this.up && this.can.has("hid")) this.#send("I", 0, Uint8Array.of(100, bit));
+		}
+		return this.up && !!(this.#devices & bit);
+	}
+
+	/** Give this to the devices of the agent. */
+	hid(m: Hid): void {
+		if (this.up) this.#send("I", 0, hidFrame(m));
+	}
+
+	/**
+	 * The user goes on while sync() waits for a program: a button at this pixel
+	 * of the screen, or (null) a key for the window manager. If that is for
+	 * another window, the guest answers sync() now.
+	 */
+	escape(at: { x: number; y: number } | null): void {
+		if (this.up) this.#send("Y", 0, escapeFrame(at));
+	}
+
+	/** Resolves when the desktop has taken the input that was sent before this: true if a program said so too. null: this guest cannot say it. */
+	sync(check: InputCheck = "input"): Promise<boolean> | null {
+		if (!this.#canSync) return null;
 		const id = ++this.#id;
-		return new Promise((resolve) => {
-			const done = () => {
+		return new Promise((resolve, reject) => {
+			const timer = setTimeout(() => this.#o.onInputWaiting?.(), SYNC_MS);
+			// Linux BTN_LEFT, BTN_RIGHT and BTN_MIDDLE are X buttons 1, 3 and 2.
+			const b = typeof check === "object" ? [1, 3, 2][check.code - 272] : 0;
+			const payload = b && typeof check === "object" ? Uint8Array.of(80, b, Number(check.down)) : check === "input" ? "" : "P";
+			this.#syncs.set(id, { payload, done: (received, program = false) => {
 				clearTimeout(timer);
 				this.#syncs.delete(id);
-				resolve();
-			}, timer = setTimeout(done, SYNC_MS);
-			this.#syncs.set(id, done);
-			this.#send("Y", id);
+				if (received) resolve(program);
+				else reject(new Error("the desktop connection ended before the input acknowledgement"));
+			} });
+			if (this.up) this.#send("Y", id, payload);
 		});
 	}
 

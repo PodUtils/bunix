@@ -2,7 +2,9 @@
 // A test that cannot fail is no test. This program puts one known fault at a
 // time into a copy of the sources, builds the site from it, and runs the case
 // that must find the fault. It fails if a case passes.
-//   node test/plant.ts [NUMBER...]      (the variables of build.sh, and TEST_WORK, DEBS)
+//   node test/plant.ts [NUMBER...]      (the variables of build.sh, TEST_WORK, and DEBS of debs.ts)
+//   node test/plant.ts --list           the numbers, and what each fault is
+// night.yml runs all of them each night.
 
 import { spawnSync } from "node:child_process";
 import { cpSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -50,12 +52,13 @@ const FAULTS: Fault[] = [
 	{ what: "a guest that ended blocks all later operations", file: "app/src/session.ts", from: "Promise.race([fn(), this.#closed.promise])", to: "fn()", test: unit("saver"), says: /✖ a guest that ends in the middle/ },
 	{ what: "the way back to a release that is gone", file: "app/src/session.ts", from: "\t\t\tif (old) {", to: "\t\t\tif (old || !old) {", test: unit("session"), says: /✖ a new release that fails|✖ .*session\.test/ },
 	{ what: "wrong bytes of a piece go on to the machine", file: "mem/src/image-source.ts", from: "if (h[i] !== hashes[c * CHUNK_HASH + i]) return false;", to: "", test: unit("parts"), says: /not ok|✖/ },
-	{ what: "a kernel with wrong bytes is used", file: "app/src/content.ts", from: "await digestOf(await copy) !== p.digest", to: "await digestOf(await copy) === \"\"", test: unit("content"), says: /✖ a kernel with wrong bytes/ },
+	{ what: "a kernel with wrong bytes is used", file: "app/src/content.ts", from: "await digestOf(bytes) !== p.digest", to: "await digestOf(bytes) === \"\"", test: unit("content"), says: /✖ a kernel with wrong bytes/ },
 	{ what: "the rest of the image waits for a guest that stands still", file: "mem/src/vm.ts", from: "() => this.frozen || this.#busy < 0.5", to: "() => this.#busy < 0.5", test: e2e("park"), says: /FAIL park.*all of the image/ },
-	{ what: "a page with an unsaved machine goes without a question", file: "app/src/leaving.ts", from: "if (!s.saveNow(BEFORE_MS) && s.unsaved) e.preventDefault();", to: "s.saveNow(BEFORE_MS);", test: e2e("resume"), says: /FAIL resume/ },
+	{ what: "a page with an unsaved machine goes without a question", file: "app/src/leaving.ts", from: "if (!s.saveNow(BEFORE_MS) && s.unsaved && !s.machine?.written) e.preventDefault();", to: "s.saveNow(BEFORE_MS);", test: e2e("resume"), says: /FAIL resume/ },
 	{ what: "after a deletion the page loads the address of the machine that is gone", file: "app/src/menu.ts", from: "location.assign(app.page);", to: "location.reload();", test: ["files.ts", "open"], says: /FAIL open/ },
 	{ what: "the text for a page that does not open comes at once", file: "design/css/machine.css", from: "late 0s 10s", to: "late 0s 1s", test: ["updates.ts", "missing"], says: /FAIL missing/ },
 	{ what: "a new worker begins while the page ends", file: "app/src/saver.ts", from: "if (m.ending) throw new CodedError(\"save-cancelled\", \"the page ends\");", to: "", test: unit("saver-input"), says: /✖ while the page ends/ },
+	{ what: "a save after which Linux goes on ends the hurry of the first one", file: "mem/src/plan.ts", from: "this.#stood ||= step === \"park\";", to: "this.#stood = true;", test: unit("saver"), says: /✖ the network of a start moves/ },
 	{ what: "the session thinks that a machine with new input is saved", file: "app/src/saver.ts", from: "return this.#input !== this.#savedInput;", to: "return false;", test: unit("saver-input"), says: /✖ a save only covers/ },
 	{ what: "a new worker does not wait for the end of the page", file: "mem/src/machine.ts", from: "while (this.#end) await this.#end.over.promise;", to: "", test: e2e("leave"), says: /FAIL leave.*between two workers/ },
 	{ what: "the saved memory of a Linux that turned off stays", file: "app/src/session.ts", from: "if (clean) await this.o.machines.dropMemory(this.record.id)", to: "if (clean) await Promise.resolve()", test: unit("session"), says: /✖ a restart of the page starts again/ },
@@ -74,6 +77,10 @@ const FAULTS: Fault[] = [
 ];
 
 const here = import.meta.dirname, repo = join(here, "../.."), work = need("WORK"), root = join(need("TEST_WORK"), "plant");
+if (process.argv[2] === "--list") {
+	for (const [i, f] of FAULTS.entries()) console.log(`${i + 1}. ${f.what}: ${f.test.join(" ")}${readFileSync(join(repo, f.file), "utf8").split(f.from).length === 2 ? "" : ` (NO LONGER FITS ${f.file})`}`);
+	process.exit(0);
+}
 const want = process.argv.slice(2).map(Number);
 let bad = 0;
 for (const [i, f] of FAULTS.entries()) {
@@ -81,10 +88,16 @@ for (const [i, f] of FAULTS.entries()) {
 	rmSync(root, { recursive: true, force: true });
 	mkdirSync(join(root, "work"), { recursive: true });
 	for (const part of ["app", "design", "desktop", "disk", "mem", "net", "sdk"]) cpSync(join(repo, part), join(root, part), { recursive: true, filter: (p) => !/\/(node_modules|\.work|dist)$/.test(p) });
+	// The build looks up there where its inputs were made.
+	cpSync(join(repo, "inputs.lock.json"), join(root, "inputs.lock.json"));
 	symlinkSync(need("NODE_PATH_DIR"), join(root, "node_modules"));
 	for (const n of ["sdk", "codec.wasm", "golden"]) symlinkSync(join(work, n), join(root, "work", n));
 	const file = join(root, f.file), text = readFileSync(file, "utf8");
-	if (text.split(f.from).length !== 2) throw new Error(`fault ${i + 1}: the text is not once in ${f.file}`);
+	if (text.split(f.from).length !== 2) {
+		bad++;
+		console.log(`NOT TRIED ${i + 1}. ${f.what}: its text is not once in ${f.file}, so this fault needs a new one`);
+		continue;
+	}
 	writeFileSync(file, text.replace(f.from, () => f.to));
 	const env = { ...process.env, WORK: join(root, "work"), OUT: join(root, "site"), TEST_WORK: join(root, "test") };
 	// A unit test needs no build.

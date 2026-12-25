@@ -275,6 +275,7 @@ await main({
 		r = await t.waitRunning();
 		x.eq(await t.must("sha256sum </home/user/big"), a.sum, "a small file on a site that lists its release");
 		x.eq(await t.p.evaluate("bunix.session.system.runtime"), readSite(other).system.runtime, "the scripts are those of the site");
+		x.eq(await t.p.evaluate("[bunix.session.system.desktop, document.getElementById('m-desktop').hidden]"), [null, true], "a Linux with text only has no desktop, whatever the site offers");
 		rmSync(other, { recursive: true });
 		show.end();
 		drop(a.small, a.whole);
@@ -311,7 +312,7 @@ await main({
 		await x.b.gone();
 		await x.browser();
 		t = await x.tab(NO_PICKER);
-		await t.waitRunning();
+		await t.mayStartAnew("the browser died while Linux worked and a file was opened");
 		x.eq(await count(t), 1, "machines after a kill");
 		x.eq(await t.must("sha256sum </home/user/big"), a.sum, "the machine that was there");
 		await wait(async () => await places(t) === 1, "the rest of the import goes away");

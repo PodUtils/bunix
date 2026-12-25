@@ -7,7 +7,7 @@
 #   desktop/feature/package.sh FEATURE-DIR OUT.deb [ARCH]      ARCH: arm64 (default)
 #
 # The packages of Debian that it needs stand in packages.debian. The same files
-# give the same bytes. It needs dpkg-deb. Exit codes: 0 done, 64 usage.
+# give the same bytes. It needs dpkg-deb. Exit codes: 0 done, 1 not the files that it knows, 64 usage.
 set -eu
 [ -s "${1:-}/packages.debian" ] && [ -d "$1/files/usr" ] && [ -n "${2:-}" ] || { sed -n '7p' "$0" | sed 's/^#   /usage: /' >&2; exit 64; }
 from=$1 out=$2 arch=${3:-arm64}
@@ -34,7 +34,24 @@ Description: the desktop of bunix
  The taskbar, the look and the programs that show a desktop of this Linux on
  the page. The windows, the menu and the file manager are packages of Debian.
 C
-(cd "$tree" && find etc -type f 2>/dev/null | LC_ALL=C sort | sed 's|^|/|') >"$tree/DEBIAN/conffiles"
+# The files that a package of Debian has too, and that are ours in the layer.
+# dpkg refuses such a file, so that of Debian goes aside and comes back when
+# ours goes. A new one shows itself: the installation fails in its trial.
+aside='/etc/xdg/pcmanfm/default/pcmanfm.conf'
+for f in $aside; do [ -f "$tree$f" ] || { echo "package: $f is not ours any more" >&2; exit 1; }; done
+# Without a list of conffiles: what is ours goes with the package.
+cat >"$tree/DEBIAN/preinst" <<C
+#!/bin/sh
+set -e
+for f in $aside; do dpkg-divert --package bunix-desktop --divert "\$f.debian" --rename --add "\$f" >/dev/null; done
+C
+cat >"$tree/DEBIAN/postrm" <<C
+#!/bin/sh
+set -e
+case \$1 in remove | abort-install | disappear) ;; *) exit 0 ;; esac
+for f in $aside; do dpkg-divert --package bunix-desktop --rename --remove "\$f" >/dev/null; done
+rm -rf /usr/share/icons/bunix-*
+C
 # What the layer build does once (hook.sh), a Linux that runs does here. The
 # packages of Debian make their own caches.
 cat >"$tree/DEBIAN/postinst" <<'C'
@@ -53,7 +70,7 @@ set -e
 systemctl disable --now web-desktop-menu.path >/dev/null 2>&1 || :
 rm -f /var/lib/podos/web-menu /var/lib/podos/web-programs /usr/share/icons/bunix-*/icon-theme.cache
 C
-chmod 755 "$tree/DEBIAN/postinst" "$tree/DEBIAN/prerm"
+chmod 755 "$tree/DEBIAN/preinst" "$tree/DEBIAN/postinst" "$tree/DEBIAN/prerm" "$tree/DEBIAN/postrm"
 export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-0}"
 find "$tree" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
 dpkg-deb --root-owner-group -Zxz -z9 -b "$tree" "$out" >/dev/null

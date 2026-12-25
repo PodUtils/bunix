@@ -115,9 +115,17 @@ for (const p of packages()) {
 	const jobs: { ids: string[]; selection: Selection | null; all?: boolean }[] = selections.filter((s) => chosen(s.features)).map((selection) => ({ ids: selection.features, selection }));
 	const packageIds = all.filter((id) => !requiredLayers(system, closure(system.features!, [id])).length);
 	const sets = picked.length ? picked : [...packageIds.map((id) => [id]), ...(packageIds.length > 1 ? [together(system.features!, packageIds)] : []),
-		// A program on a layer of another feature, for example one for the desktop.
-		...all.filter((id) => !packageIds.includes(id) && !selections.some((s) => s.features.includes(id))).map((id) => [id])];
+		// A program on a layer of another feature, for example one for the desktop. When it has a layer too, somebody can still add it later.
+		...all.filter((id) => !packageIds.includes(id) && (system.features![id]!.packages.length || !selections.some((s) => s.features.includes(id)))).map((id) => [id])];
 	for (const asked of sets) {
+		const [one] = asked, later = asked.length === 1 && !packageIds.includes(one!) && system.features![one!]!.packages.length > 0;
+		if (later) {
+			// All that it needs is there, from layers. Only its packages come.
+			const ids = closure(system.features!, asked), selection = selectionFor(system, ids.filter((id) => id !== one));
+			if (!selection || requiredLayers(system, ids).some((id) => !selection.features.includes(id))) throw new Error(`no layers for what ${one} needs`);
+			jobs.push({ ids, selection });
+			continue;
+		}
 		// What a program needs comes with it, also from another layer.
 		const ids = asked.every((id) => packageIds.includes(id)) ? asked : closure(system.features!, asked);
 		if (ids.every((id) => packageIds.includes(id))) jobs.push({ ids, selection: null, all: !picked.length && ids.length > 1 });

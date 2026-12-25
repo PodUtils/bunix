@@ -227,6 +227,10 @@ class Part implements DesktopPart {
 		const m = host.session.machine;
 		if (!m) throw new Error("the machine does not run");
 		const mine = this.#shown = new Shown(host, m);
+		// What the user types from now on waits for the desktop.
+		mine.view.pause();
+		if (!host.box.hidden) mine.view.box.focus();
+		for (const e of host.early) mine.view.box.dispatchEvent(new KeyboardEvent(e.type, e));
 		try {
 			await mine.run();
 		} catch (e) {

@@ -8,7 +8,7 @@ static Win *win;
 static int hot, nlines;
 static const struct { const char *icon, *title, *text; } lines[] = {
 	{ "start-round", "Everything starts here", "Click the first button in the dock for all programs and settings." },
-	{ "s-moon", "Done for today?", "Just close the tab. It all comes back the way you left it." },
+	{ "s-moon", "Done for today?", "Just close the tab. Your files and open programs are kept." },
 	/* Only when there is one. */
 	{ "folder-pc", "Your Windows files", "Open \"PC folders\" to see the folders you share with Linux." },
 };

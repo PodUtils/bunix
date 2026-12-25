@@ -31,6 +31,10 @@ export interface Choice {
 	named?: { all: () => string[]; set: (names: string[]) => void; /** The command that removes one later. */ remove?: string };
 	/** The value of a setting in words, or null: it is not there. go() opens its field. Not there: this page has no settings. */
 	setting?: { value: (id: string) => string | null; go: (id: string) => void };
+	/** What is chosen and cannot be taken away. */
+	stays?: string[];
+	/** All that this system has, also what this Linux cannot get. Not there: `all`. */
+	known?: Record<string, Feature>;
 	/** Why some of the catalogue is not here. */
 	why: string;
 	system: string;
@@ -60,13 +64,14 @@ export function chooser(c: Choice, update: () => void = () => {}): HTMLElement[]
 		const box = h("input", { type: "checkbox", id: at, "aria-labelledby": `${at}-name`, "aria-describedby": `${at}-line ${at}-needs ${at}-size`, onchange: () => pick(id, box.checked, [id, ...entry(id)?.of ?? []]) });
 		const li = h("label", { className: "feature" }, box,
 			h("span", { className: "card-text" }, h("span", { className: "card-title", id: `${at}-name` }, f.title), h("span", { className: "card-line", id: `${at}-line` }, f.line), needs), h("span", { className: "feature-size" }, bits));
+		box.disabled = !!c.stays?.includes(id);
 		rows.push({ id, words: all[id]!.packages, li, draw: () => {
 			const more = closure(all, [id]).filter((n) => n !== id && !has(n));
 			box.checked = has(id);
 			// A bundle with some of its things.
 			box.indeterminate = !box.checked && !!entry(id)?.of?.some(has);
-			bits.textContent = size(bytes(id));
-			needs.textContent = more.length ? t.needs(names(more)) : "";
+			bits.textContent = box.disabled ? "" : size(bytes(id));
+			needs.textContent = box.disabled ? t.stays : more.length ? t.needs(names(more)) : "";
 		} });
 		return li;
 	};
@@ -164,7 +169,7 @@ function byName(named: NonNullable<Choice["named"]>, system: string, update: () 
 }
 
 /** What this system cannot do is said, and not hidden. */
-function missing({ all, why }: Choice): HTMLElement[] {
-	const ids = notHere(all);
+function missing({ all, known, why }: Choice): HTMLElement[] {
+	const ids = notHere(known ?? all);
 	return ids.length ? [h("details", { id: "features-missing" }, h("summary", {}, t.notHere(ids.length)), h("p", { className: "quiet" }, `${why} ${names(ids)}.`))] : [];
 }

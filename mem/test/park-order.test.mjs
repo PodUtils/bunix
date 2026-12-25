@@ -154,6 +154,7 @@ test("go-on undoes the replacement save after the original freeze fails", async 
   let attempts = 0;
   const vm = {
     frozen: false,
+    use() {},
     kernel: { exited: new Promise(() => {}) },
     async startAgent() {},
     async freeze() {

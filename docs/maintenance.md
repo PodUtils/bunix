@@ -167,6 +167,9 @@ made on a computer of ours can be used for tests, and never goes public.
 * `site.yml` builds the site from the pinned inputs, runs some end-to-end
   tests, and starts the packed site with `scripts/live-test.mjs`: start, a
   file, the network, sleep, wake, a new visit.
+  `scripts/first-bytes.mjs` compares what a new user loads before the first
+  prompt with the public version, and more than 5 % is red. A growth that is
+  wanted gets an entry with its reason in `scripts/first-bytes.json`.
 * `pages.yml` publishes the tested site each day, and runs the same test on
   the public address in Chrome and in Edge on Windows.
 * `edge.yml` runs commands, or a list of steps on the page, in the real Edge

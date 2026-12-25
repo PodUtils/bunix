@@ -133,7 +133,7 @@ const CASES: Record<string, (c: { pc: PcFolder; root: FileSystemDirectoryHandle;
 			return w;
 		};
 		try {
-			await t.close!();
+			eq("close", await code(() => t.close!()), "ENOSPC");
 			eq("rename", await code(() => pc.rename("/temp", "/good")), "ENOSPC");
 			eq("open", await code(() => pc.open("/temp", flags.read)), "ENOSPC");
 			eq("append", await code(() => pc.open("/temp", flags.write)), "ENOSPC");
@@ -142,7 +142,7 @@ const CASES: Record<string, (c: { pc: PcFolder; root: FileSystemDirectoryHandle;
 			eq("fsync", await code(() => u.fsync!()), "ENOSPC");
 			eq("fsync again", await code(() => u.fsync!()), "ENOSPC");
 			eq("read", await code(() => u.read(0, 4)), "ENOSPC");
-			await u.close!();
+			eq("close after fsync failed", await code(() => u.close!()), "ENOSPC");
 		} finally {
 			proto.createWritable = real;
 		}
@@ -200,7 +200,7 @@ const CASES: Record<string, (c: { pc: PcFolder; root: FileSystemDirectoryHandle;
 		await w.write!(5, bytes("LINUX"));
 		await put("f", "c".repeat(1000));
 		eq("both wrote", await code(() => w.fsync!()), "ESTALE");
-		await w.close!();
+		eq("close after conflict", await code(() => w.close!()), "ESTALE");
 		eq("the PC wins", await get("f"), "c".repeat(1000));
 	},
 	async "a file that the PC does not give away stays as it is"({ pc, put, get, code }) {

@@ -93,8 +93,9 @@ export class Saver {
 	look(hidden: boolean): void {
 		const { host, machine: m, state } = this.#s;
 		this.#hiddenSince = hidden ? host.now() : 0;
-		// The tab can end now without another word. A good save stays good only while nothing writes to the disk.
-		if (hidden && m && state === "running" && m.state !== "parked" && (this.unsavedInput || !m.stats?.saved)) void m.sync().catch(() => {});
+		// The tab can end now without another word. A good save stays good only while nothing writes to the disk. Just after a return there are
+		// no numbers yet: the save that Linux came from is good then, and a sync would end that.
+		if (hidden && m && state === "running" && m.state !== "parked" && (this.unsavedInput || m.stats && !m.stats.saved)) void m.sync().catch(() => {});
 	}
 
 	/** What to do now. It saves the machine; the session puts it to sleep, if that is the result. */

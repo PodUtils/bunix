@@ -99,7 +99,7 @@ async function run(x: import("../case.ts").Bench, immediate: boolean) {
 	await x.b.close();
 	await x.browser();
 	const again = await returnedTab(x, init);
-	await again.waitRunning();
+	await again.mayStartAnew("the browser was killed just after a write, and the files are what counts");
 	await again.waitText(PROMPT);
 	// Use the console so this check does not depend on the host exec service.
 	const query = `import sqlite3; d=sqlite3.connect("/home/user/renew.db"); print(d.execute("PRAGMA integrity_check").fetchone()[0], *[r[0] for r in d.execute("SELECT n FROM commits ORDER BY n")])`;

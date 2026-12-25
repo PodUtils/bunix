@@ -35,25 +35,25 @@ const piece = (x: Bench, i: number): string => {
 	const { system, release } = readSite(x.s.dir);
 	return `/c/${system.image}/${release.parts[system.image]!.files.at(i)}`;
 };
-/** The path of a piece of the image that the guest does not read in these cases: a whole visit without a fault tells it. */
-async function unread(x: Bench): Promise<string> {
+/** The path of the last piece of the image that the guest reads in these cases, or does not read: a whole visit without a fault tells it. Each golden machine reads others. */
+async function lastPiece(x: Bench, read: boolean): Promise<string> {
 	const { system, release } = readSite(x.s.dir), { files, bytes } = release.parts[system.image]!, size = Math.ceil(bytes / files.length / 1048576) * 1048576;
 	const t = await x.first("globalThis.bunixTest = { session: { trace: true } }");
 	await t.waitRunning();
 	await t.must("echo mine >/home/user/m; sync; cat /home/user/m");
 	const reads = await t.p.evaluate("bunix.session.machine.ask('trace')") as [number, number][], used = new Set(reads.flatMap(([at, n]) => [Math.floor(at / size), Math.floor((at + n - 1) / size)]));
-	const free = files.map((_, i) => i).filter((i) => !used.has(i));
-	x.ok(free.length, `a piece that nobody reads: ${files.length} pieces, ${reads.length} reads`);
+	const fit = files.map((_, i) => i).filter((i) => used.has(i) === read);
+	x.ok(fit.length, `a piece that ${read ? "somebody" : "nobody"} reads: ${files.length} pieces, ${reads.length} reads`);
 	await x.b.close();
 	rmSync(x.dir, { recursive: true });
 	await x.browser();
 	x.s.forget();
-	return piece(x, free.at(-1)!);
+	return piece(x, fit.at(-1)!);
 }
 
 /** The first visit to a site that has a fault for one piece. */
 async function broken(x: Bench, init = ""): Promise<Tab> {
-	const bad = await unread(x);
+	const bad = await lastPiece(x, false);
 	x.s.refuse = (path) => path === bad;
 	const t = await x.first(init);
 	await t.waitRunning();
@@ -141,7 +141,7 @@ await main({
 		x.s.down = true;
 		await x.b.ctx.setOffline(true);
 		await reader.p.reload();
-		await reader.waitRunning();
+		await reader.mayStartAnew("this session makes no save by itself");
 		x.eq(await reader.must("cat /home/user/shared-check"), "survivor", "the surviving machine's disk after an offline restart");
 	} },
 
@@ -185,7 +185,7 @@ await main({
 
 	/** The guest itself needs the bad piece: it waits, all others load, the page says it, and "Try again" goes on. */
 	needed: { async run(x) {
-		const bad = piece(x, -1);
+		const bad = await lastPiece(x, true);
 		x.s.refuse = (path) => path === bad;
 		const t = await x.first();
 		await t.waitView("machine");
@@ -275,7 +275,7 @@ await main({
 		await x.b.ctx.addInitScript("globalThis.bunixTest = { session: { cold: true, machine: { fresh: true, noSource: true } } }");
 		await x.b.ctx.setOffline(true);
 		t = await x.tab();
-		x.eq((await t.waitRunning()).how, "booted", "cold start without HTTP or a memory save");
+		x.eq((await t.mayStartAnew("this start wants no saved memory")).how, "booted", "cold start without HTTP or a memory save");
 		x.eq(await t.must("cat /home/user/runtime-check"), "restored", "the guest file after a cold offline start");
 	} },
 

@@ -14,8 +14,8 @@ export interface Ctx {
 	/** A folder of the "PC". The page may read and write it. */
 	pc: string;
 	disk: string;
-	/** Start the browser again with the same profile. */
-	again(init?: string): Promise<void>;
+	/** Start the browser again with the same profile. `anew`: why Linux may start from its disk then (Tab.mayStartAnew). */
+	again(init?: string, anew?: string): Promise<void>;
 	say(line: string): void;
 }
 
@@ -33,19 +33,19 @@ export async function runCases(cases: Record<string, (c: Ctx) => Promise<void>>)
 		mkdirSync(join(disk, "Second"));
 		allow(dir, s.url.replace(/\/$/, ""), [join(pc, "Work"), join(disk, "Work"), join(disk, "Second"), ...(process.env.SMALL_DRIVE ? [process.env.SMALL_DRIVE] : [])].map((path) => ({ path, directory: true })));
 		const c = { s, dir, pc: join(pc, "Work"), disk: join(disk, "Work"), say: (l: string) => console.log(`  ${name}, ${((Date.now() - t0) / 1000).toFixed(0)} s: ${l}`) } as Ctx;
-		const open = async (first: boolean, init?: string) => {
+		const open = async (first: boolean, init?: string, anew = "") => {
 			c.b = await launchFolderBrowser(dir);
 			if (init) await c.b.ctx.addInitScript(init);
 			c.t = await Tab.open(c.b, s);
 			if (first) {
 				await c.t.make();
 			}
-			await c.t.waitRunning();
+			await c.t.waitRunning(undefined, anew);
 			await c.t.waitText(PROMPT);
 		};
-		c.again = async (init) => {
+		c.again = async (init, anew) => {
 			await c.b.close().catch(() => {});
-			await open(false, init);
+			await open(false, init, anew);
 		};
 		try {
 			await open(true);

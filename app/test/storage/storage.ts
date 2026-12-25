@@ -181,7 +181,7 @@ P`, "user", 280_000);
 		const u = await use(c.t), most = Math.ceil((u.drive.imageAll! + u.drive.memoryAll!) / MiB) + 800;
 		await limit(c.t, most);
 		await c.t.must("sync");
-		await c.again();
+		await c.again(undefined, "the browser ends before the first save, and the limit is what counts");
 		assert.equal(await page(c.t, "bunix.session.record.storage.driveMiB"), most);
 		const line = await c.t.must("cat /proc/cmdline; df -B1 --output=avail / | tail -1");
 		c.say(line.split("\n").join(" | "));
@@ -344,7 +344,7 @@ const FOLDER: Record<string, (c: Ctx) => Promise<void>> = {
 		await add(c.t, c.b, c.pc);
 		const seen: string[] = [];
 		for (let round = 0; round < 6; round++) {
-			if (round) await c.again();
+			if (round) await c.again(undefined, "the browser was killed while Linux wrote");
 			const w = "/home/user/PC/Work";
 			// Done for Linux: closed, or moved over another file, or synced.
 			await c.t.must(`cd ${w}; echo r${round} > small; echo r${round} > small.new && mv small.new over; echo line${round} >> log; printf r${round} | dd of=synced conv=fsync status=none`, "user");

@@ -230,7 +230,12 @@ can drop it. The usual two checkpoints must retire a dead segment before
 the disk can reuse it. Exports read the live map only.
 
 A different generation can contain the same blocks. Before starting the
-guest, compare the cluster numbers, masks and bytes. Only an exact match
+guest, compare the cluster numbers, masks and bytes. Check clusters
+with changed references first. Read each shared cluster once before
+accepting a match. If the live cluster passes and the older copy has
+a bad checksum, reject that save. A bad live record or a read error
+stops the check. Use two cluster buffers and one list of references
+instead of a second copy of the live map. Only an exact match
 allows the open handle to report the saved generation. The disk on the
 drive stays unchanged. A different block on any drive requires the live
 disks and a cold boot. This protects confirmed writes. It also means

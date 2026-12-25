@@ -195,6 +195,14 @@ until the first seal. It gives the offsets and sizes of the first 24.
 A held request may complete much later. The resume flag shows time
 overlap with the guest command. It cannot identify the issuing process.
 
+For the set5 guest with an ext4 data disk, use
+`PAIR_EXT4=1 node mem/test/return-close.ts kill pending 2`.
+This also enables the trace. Before sleep, read the block size and
+the inode table locations with dumpe2fs. For each recorded zero request,
+`inodeTableGroup` gives the group whose table starts at this offset.
+A null value means that no table starts there. An offset alone cannot
+show that a write is safe to discard.
+
 Run `node mem/test/return-close.ts kill pending 2` to interrupt the
 return while a disk request waits. The worker must still report that
 the old save matches. The trace must show no completed flush. The next

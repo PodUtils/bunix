@@ -340,3 +340,14 @@ does not yet offer this operation.
 The two-drive cut test above also opens copies after each refusal due
 to a confirmed change. It checks the old bytes and loads the matching
 RAM, then checks the confirmed bytes on the live disk again.
+
+### Kill after a wake and a confirmed file change
+
+On a built site, run `node mem/test/wake-gap.ts`. Each case uses a new
+browser profile. It writes a marker in tmpfs, writes a file, and waits
+for the guest to park. A guest command wakes it, waits half a second,
+changes the file and completes sync. The host kills the browser 1, 2, 3
+or 5 seconds after the command returns. No guest request runs during
+that wait. The test checks the changed file, the earlier tmpfs marker
+and the startup result. Each delay must recover all three. An argument
+such as `2` runs one delay. The times are test deadlines.

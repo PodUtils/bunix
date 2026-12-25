@@ -1,16 +1,7 @@
 // SPDX-License-Identifier: 0BSD
-// Which keys a page gets in the real browser on Windows: in a window, in full
-// screen, and in full screen with the keyboard lock. The keys go through
-// Windows (keys.ps1), because the test interface of the browser gives them to
-// the page directly. The browser starts without that interface's own
-// switches, so that its questions to the user come as they come to a user.
-//
-//   CHROME=msedge.exe NODE_PATH_DIR=... node app/test/keys-windows.ts
-//
-// One line for each key: what the page got, if it is still in full screen,
-// and which window is in front after it. Use it on a test machine only.
-// Of Ctrl+Alt+Del nothing can be tested: Windows takes it from nobody but
-// the keyboard itself, and gives it to no program.
+// Measure native input in a window, in full screen and under Keyboard Lock.
+// Run with CHROME=msedge.exe and NODE_PATH_DIR on a Windows test machine.
+// Windows accepts Ctrl+Alt+Del only from the physical keyboard.
 
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
@@ -44,7 +35,6 @@ async function probe(): Promise<void> {
 	if (pictures) mkdirSync(pictures, { recursive: true });
 
 	const windows = new RealKeys();
-
 	for (const mode of ["window", "full", "lock"] as const) {
 		console.log(`\n== ${mode}`);
 		const dir = mkdtempSync(join(process.env.TEST_WORK ?? tmpdir(), "keys-"));
@@ -145,7 +135,9 @@ using System.Threading;
 public class LayoutInput {
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr w, StringBuilder s, int size);
-    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr w, IntPtr unused);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr w, out uint owner);
+    delegate bool Visit(IntPtr w, IntPtr data);
+    [DllImport("user32.dll")] static extern bool EnumWindows(Visit visit, IntPtr data);
     [DllImport("user32.dll")] static extern IntPtr GetKeyboardLayout(uint thread);
     [DllImport("user32.dll")] static extern int GetKeyboardLayoutList(int max, [Out] IntPtr[] list);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr LoadKeyboardLayout(string id, uint flags);
@@ -154,7 +146,6 @@ public class LayoutInput {
     [StructLayout(LayoutKind.Sequential)] struct KeyboardInput { public ushort vk, scan; public uint flags, time; public IntPtr extra; }
     [StructLayout(LayoutKind.Explicit, Size=40)] struct Input { [FieldOffset(0)] public uint type; [FieldOffset(8)] public KeyboardInput key; }
     [DllImport("user32.dll", SetLastError=true)] static extern uint SendInput(uint count, Input[] input, int size);
-
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr w);
     static bool Marked(IntPtr w, string title) {
         var name = new StringBuilder(256);
@@ -163,17 +154,26 @@ public class LayoutInput {
     }
 
     static IntPtr Focus(string title) {
-        for (int retry=0; retry<20; retry++) {
-            foreach (var edge in Process.GetProcessesByName("msedge")) using (edge) {
-                var window = edge.MainWindowHandle;
-                if (window == IntPtr.Zero || !Marked(window, title)) continue;
-                if (GetForegroundWindow() == window) return window;
-                SetForegroundWindow(window);
-                if (GetForegroundWindow() == window) return window;
+        var owners = new HashSet<uint>();
+        foreach (var edge in Process.GetProcessesByName("msedge")) using (edge) owners.Add((uint)edge.Id);
+        bool found = false;
+        for (int retry=0; retry<30; retry++) {
+            IntPtr target = IntPtr.Zero;
+            EnumWindows((w, data) => {
+                uint owner;
+                GetWindowThreadProcessId(w, out owner);
+                if (!owners.Contains(owner) || !Marked(w, title)) return true;
+                target = w;
+                return false;
+            }, IntPtr.Zero);
+            if (target != IntPtr.Zero) {
+                found = true;
+                if (GetForegroundWindow() != target) SetForegroundWindow(target);
+                if (GetForegroundWindow() == target) return target;
             }
             Thread.Sleep(100);
         }
-        throw new Exception("Windows did not focus the marked Edge window");
+        throw new Exception(found ? "Windows refused focus for the marked Edge window" : "The marked Edge window was not found");
     }
 
     static void Select(IntPtr w, uint thread, IntPtr layout) {
@@ -193,10 +193,10 @@ public class LayoutInput {
         if (SendInput(1, input, Marshal.SizeOf(typeof(Input))) != 1) throw new Exception("Windows refused the key");
         Thread.Sleep(45);
     }
-
     public static bool Run(string title, string[] ids, string[] sequences, int hold) {
         IntPtr w = Focus(title);
-        uint thread = GetWindowThreadProcessId(w, IntPtr.Zero);
+        uint owner;
+        uint thread = GetWindowThreadProcessId(w, out owner);
         IntPtr old = GetKeyboardLayout(thread);
         var loaded = new IntPtr[GetKeyboardLayoutList(0, null)];
         GetKeyboardLayoutList(loaded.Length, loaded);
@@ -231,7 +231,7 @@ public class LayoutInput {
             Thread.Sleep(400);
             return GetForegroundWindow() == w;
         } finally {
-            try { if (GetWindowThreadProcessId(w, IntPtr.Zero) == thread) Select(w, thread, old); }
+            try { if (GetWindowThreadProcessId(w, out owner) == thread) Select(w, thread, old); }
             finally { foreach (IntPtr layout in added) UnloadKeyboardLayout(layout); }
         }
     }

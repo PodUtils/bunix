@@ -22,7 +22,7 @@ test("compare Windows dead keys and Pinyin in a native Edge field before and aft
 	console.log("Microsoft Pinyin has a registered Simplified Chinese profile:", registered.stdout.trim());
 	const ctx = await chromium.launchPersistentContext("", { executablePath: process.env.CHROME, headless: false });
 	try {
-		const p = await ctx.newPage(), title = `bunix-layout-${process.pid}`, origin = "http://localhost";
+		const p = ctx.pages()[0] ?? await ctx.newPage(), title = `bunix-layout-${process.pid}`, origin = "http://localhost";
 		await p.route(origin + "/text", r => r.fulfill({contentType: "text/html", body: `<title>${title}</title><button>Full screen</button><textarea></textarea>`}));
 		await p.goto(origin + "/text");
 		assert.ok(await p.evaluate(() => navigator.userAgent.includes("Edg/")));

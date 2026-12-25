@@ -35,7 +35,7 @@ async function controls(o: Options, run: (p: Page, ctx: BrowserContext) => Promi
 		args: o.screens ? ["--screen-info={1000x700}{1200x800}"] : [],
 	});
 	try {
-		const p = await ctx.newPage(), origin = "http://localhost";
+		const p = ctx.pages()[0] ?? await ctx.newPage(), origin = "http://localhost";
 		if (o.windowsKeys) await p.addInitScript("Object.defineProperty(navigator, 'platform', {value: 'Win32'})");
 		if (o.pending) await p.addInitScript(`
 			Object.defineProperty(navigator, "keyboard", { value: {

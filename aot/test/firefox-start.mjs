@@ -209,7 +209,8 @@ async function showFirefox(x, t, phase, round, {saved, beforeClick, atToolbar} =
     if (Date.now() >= deadline) {
       console.log(await t.must("journalctl -b --no-pager -n 200 | grep -iE 'firefox|oom-kill|segfault' | tail -10"));
       console.log('Dock target', at, 'live Firefox', await liveFirefox(t));
-      console.log(await t.sh('DISPLAY=:0 timeout 5 icesh list', 'user'));
+      console.log(await t.sh('DISPLAY=:0 timeout 5 xprop -root _BUNIX_START _BUNIX_NOTE', 'user'));
+      console.log(await t.sh('DISPLAY=:0 timeout 5 icesh clients', 'user'));
       const title = await t.sh('DISPLAY=:0 timeout 3 icesh -f getWindowTitle', 'user');
       throw Error(`Firefox did not paint its start page. Active title: ${title.stdout.trim()}`);
     }
@@ -308,7 +309,7 @@ async function closeFirefox(t) {
     const live = await liveFirefox(t);
     if (!live.length) return;
     if (Date.now() >= end) {
-      const windows = await t.sh('DISPLAY=:0 timeout 5 icesh list', 'user');
+      const windows = await t.sh('DISPLAY=:0 timeout 5 icesh clients', 'user');
       throw Error(`Firefox did not exit. Processes: ${live.join(', ')}. Windows: ${windows.stdout.trim()}`);
     }
     await sleep(1500);

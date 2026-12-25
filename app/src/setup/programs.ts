@@ -43,6 +43,7 @@ export class Programs {
 		if (session.state !== "gone" && !same(singles(here.all, was), singles(here.all, has))) {
 			app.note(`programs: the record had ${was.join(", ") || "nothing"}, and Linux has ${has.join(", ") || "nothing"}`);
 			await session.set({ features: has });
+			if (app.session === session) app.record = session.record;
 			app.look.machine(session.record);
 		}
 		return here;

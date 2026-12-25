@@ -6,28 +6,29 @@ import argparse
 import hashlib
 import json
 import re
+from contextlib import nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 
-def copy_checked(parts, dst, pin):
+def check_parts(parts, name, pin, dst=None):
     digest = hashlib.sha256()
     size = 0
-    with dst.open("xb") as output:
+    with (dst.open("xb") if dst else nullcontext()) as output:
         for part in parts:
             with part.open("rb") as stream:
                 while data := stream.read(1 << 20):
                     size += len(data)
                     if size > pin["size"]:
-                        raise ValueError(f"{dst.name}: too many bytes")
+                        raise ValueError(f"{name}: too many bytes")
                     digest.update(data)
-                    output.write(data)
+                    if output is not None:
+                        output.write(data)
     if size != pin["size"] or digest.hexdigest() != pin["sha256"]:
-        raise ValueError(f"{dst.name}: size or SHA-256 differs from the release lock")
+        raise ValueError(f"{name}: size or SHA-256 differs from the release lock")
 
 
-def recover(site, sidecars, dest):
-    lock = json.loads((Path(__file__).resolve().parents[2] / "inputs.lock.json").read_bytes())["release"]
+def site_assets(site, lock):
     files, spec = lock["files"], lock["site"]
     key = json.loads((site / "site.json").read_bytes())["release"]
     if not re.fullmatch("[0-9a-f]{64}", key):
@@ -52,28 +53,36 @@ def recover(site, sidecars, dest):
     if (system["image"] != files[spec["image"]]["sha256"] or system["kernel"] != files[spec["kernel"]]["sha256"]
             or system["packs"] != [files[name]["sha256"] for name in spec["packs"]]):
         raise ValueError("unexpected kernel, image or base packs")
+    assets = [(spec[k], Path(spec[k])) for k in ("image", "kernel")]
+    assets += [(name, Path("packs") / name) for name in spec["packs"]]
+    assets += [(layers[name], Path("layers/debian") / name) for name in names]
+    for name, path in assets:
+        pin = files[name]
+        directory = site / "c" / pin["sha256"]
+        members = release["parts"][pin["sha256"]]["files"]
+        if not members or any(not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*", member) for member in members):
+            raise ValueError(f"{name}: invalid file list")
+        yield name, path, [directory / member for member in members], pin
+
+
+def recover(site, sidecars, dest, lock):
     if dest.exists():
         raise FileExistsError(dest)
+    files, spec = lock["files"], lock["site"]
+    layers = spec["layers"]["debian"]
     with TemporaryDirectory(dir=dest.parent) as tmp:
         root = Path(tmp) / "inputs"
         disks = root / "layers" / "debian"
         disks.mkdir(parents=True)
         (root / "packs").mkdir()
-        assets = [(spec[k], root / spec[k]) for k in ("image", "kernel")]
-        assets += [(name, root / "packs" / name) for name in spec["packs"]]
-        assets += [(layers[name], disks / name) for name in names]
-        for name, dst in assets:
-            pin = files[name]
-            directory = site / "c" / pin["sha256"]
-            members = release["parts"][pin["sha256"]]["files"]
-            if not members or any(not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*", member) for member in members):
-                raise ValueError(f"{name}: invalid file list")
-            copy_checked((directory / member for member in members), dst, pin)
+        assets = list(site_assets(site, lock))
+        for name, path, members, pin in assets:
+            check_parts(members, name, pin, root / path)
         image_meta = str(Path(spec["image"]).with_suffix(".json"))
         metadata = [(image_meta, root / image_meta)]
         metadata += [(layers[name], disks / name) for name in ("desktop.json", "desktop+firefox.json")]
         for name, dst in metadata:
-            copy_checked([sidecars / name], dst, files[name])
+            check_parts([sidecars / name], name, files[name], dst)
         (root / "packs" / "abi.txt").write_text(spec["packAbi"] + "\n")
         root.rename(dest)
     print(f"Verified {len(assets)} release assets and {len(metadata)} sidecars.")
@@ -81,7 +90,21 @@ def recover(site, sidecars, dest):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    for arg in ("site", "sidecars", "dest"):
-        parser.add_argument(arg, type=Path)
+    parser.add_argument("--lock", type=Path, default=Path(__file__).resolve().parents[2] / "inputs.lock.json")
+    parser.add_argument("--check-site", action="store_true", help="verify the served assets without copying them")
+    parser.add_argument("site", type=Path)
+    parser.add_argument("sidecars", type=Path, nargs="?")
+    parser.add_argument("dest", type=Path, nargs="?")
     args = parser.parse_args()
-    recover(args.site, args.sidecars, args.dest)
+    lock = json.loads(args.lock.read_bytes())["release"]
+    if args.check_site:
+        if args.sidecars or args.dest:
+            parser.error("--check-site takes only the site directory")
+        assets = list(site_assets(args.site, lock))
+        for name, _, members, pin in assets:
+            check_parts(members, name, pin)
+        print(f"Verified {len(assets)} release assets.")
+    else:
+        if not args.sidecars or not args.dest:
+            parser.error("supply the sidecar and destination directories")
+        recover(args.site, args.sidecars, args.dest, lock)

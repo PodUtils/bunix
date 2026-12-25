@@ -78,3 +78,35 @@ test("a layer on a pack resumes only with the saved top contents", async () => {
 		assert.equal(await next.openSnapshotPoint(saved), null);
 	} finally { next.close(); }
 });
+
+for (const change of ["copy", "one byte", "discard"] as const) {
+	test("reopen a layer after a base block changes owner: " + change, async () => {
+		const { file, flat } = await makeBase(random(70)), dir = new ModelDir();
+		const first = new SegDevice(await openLayer(dir, file, { create: true }));
+		await first.write(0, [dataOf(7, 0, 1)]);
+		const seal = first.snapshotSeal();
+		await seal.done;
+		const saved = { ...seal.state, point: await first.retainSnapshotPoint(seal.state) };
+		const before = await all(first.disk);
+		const byte = flat.findIndex((v, i) => i >= CLUSTER && v !== 0);
+		assert.ok(byte >= CLUSTER);
+		const at = byte - byte % BLOCK;
+		const data = before.slice(at, at + BLOCK);
+		if (change === "one byte") data[byte - at]! ^= 1;
+		if (change === "discard") await first.discard(at, BLOCK);
+		else await first.write(at, [data]);
+		await first.flush();
+		first.close();
+		dir.kill();
+		const reopened = new SegDevice(await openLayer(dir, file));
+		try {
+			const after = await all(reopened.disk);
+			assert.equal(Buffer.compare(before, after) === 0, change === "copy");
+			const view = await reopened.openSnapshotPoint(saved);
+			assert.equal(!!view, change === "copy");
+			view?.activate();
+			view?.close();
+			assert.deepEqual(await all(reopened.disk), after);
+		} finally { reopened.close(); }
+	});
+}

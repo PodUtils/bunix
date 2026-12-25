@@ -5,6 +5,7 @@
 
 import type { MaybePromise, SegDisk } from "./disk.ts";
 import { retain, retire, sameContents } from "./points.ts";
+import { LayerDisk } from "./layer.ts";
 import { Hold } from "./hold.ts";
 import { sizeOf } from "./views.ts";
 import { BLOCK } from "./format.ts";
@@ -141,7 +142,7 @@ export class SegDevice<D extends GuestDisk = SegDisk> {
 	async openSnapshotPoint(saved: Readonly<DeviceState>) {
 		const live = this.snapshotState();
 		if (!saved.point || saved.identity !== live.identity || saved.gen >= live.gen) return null;
-		if (!await sameContents(this.#top, saved.gen, saved.point)) return null;
+		if (!await sameContents(this.#top, saved.gen, saved.point, this.disk instanceof LayerDisk ? this.disk : undefined)) return null;
 		// Only this handle reports the equivalent generation. A write changes it at once.
 		return {
 			activate: () => {

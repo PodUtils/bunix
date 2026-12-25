@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: 0BSD
 // One kernel in one worker: opens the disks, decides between a resume and a cold boot, and freezes the machine into its snapshot file.
 // A worker runs at most one Vm in its life, because only the end of the worker gives the guest's memory back.
-
 import { createKernelOn } from "unkernel-sdk/core/create-kernel.ts";
 import type { CreateKernelOptions, KernelInstance } from "unkernel-sdk/core/instance.ts";
 import type { KernelSnapshot } from "unkernel-sdk/core/snapshot.ts";
@@ -23,7 +22,6 @@ import { retainDiskPoints, openRecoveryPoint } from "./disk-points.ts";
 import { prepareColdBoot, restoreMemory, withBootHandles } from "./vm-snapshot.ts";
 import { SnapFile, type LoadStats } from "./snapfile.ts";
 import type { BootReport, FreezeOptions, FreezeReport, HostDisk, VmConfig, VmHooks, VmStats, WakeReason } from "./vm-config.ts";
-
 export type * from "./vm-config.ts";
 export { ResumeError };
 const MiB = 1048576;
@@ -312,9 +310,11 @@ export class Vm {
 	/** Save the guest and hold it still. No disk changes until thaw(). */
 	async freeze(signal?: AbortSignal, o: FreezeOptions = {}): Promise<FreezeReport> {
 		if (this.frozen || this.#freezing) throw new CodedError("state", "the machine is frozen");
-		if (!o.held) this.use(); else if (this.#data?.hold?.waits) throw new CodedError("device-busy", "a change of the disk waits");
+		if (o.held && this.#data?.hold?.waits) throw new CodedError("device-busy", "a change of the disk waits");
 		if (o.park && !o.noJobs) await this.#mayPark(signal);
 		if (this.frozen || this.#freezing) throw new CodedError("state", "the machine is frozen");
+		signal?.throwIfAborted();
+		if (!o.held) this.use();
 		this.#freezing = true;
 		this.#owner = o.park ? "park" : "call"; this.#needed = null;
 		if (o.park) {

@@ -25,10 +25,10 @@ import { execFileSync } from "node:child_process";
 import { parseArgs } from "node:util";
 import { rmSync } from "node:fs";
 import { killAfter } from "../../mem/test/kill-deadline.ts";
-import { checkpointSite, checkpointWorker } from "../../mem/test/review/checkpoint-site.ts";
+import { checkpointSite, checkpointWorker, workerSite } from "../../mem/test/review/checkpoint-site.ts";
 import { Chrome, profile, PROMPT, sleep, Tab, TestSite, visit, type Address } from "./site.ts";
 
-const { values, positionals } = parseArgs({ allowPositionals: true, options: { "require-park": { type: "boolean" }, "cold-files": { type: "boolean" }, "save-delay": { type: "string" }, thinks: { type: "string", default: "0" }, timings: { type: "boolean" }, rounds: { type: "string", default: "20" }, quiet: { type: "string" }, limit: { type: "string" }, site: { type: "string" }, job: { type: "boolean", default: false } } });
+const { values, positionals } = parseArgs({ allowPositionals: true, options: { "trace-wake": { type: "boolean" }, "require-park": { type: "boolean" }, "cold-files": { type: "boolean" }, "save-delay": { type: "string" }, thinks: { type: "string", default: "0" }, timings: { type: "boolean" }, rounds: { type: "string", default: "20" }, quiet: { type: "string" }, limit: { type: "string" }, site: { type: "string" }, job: { type: "boolean", default: false } } });
 const ways = positionals.length ? positionals : ["reload", "tab", "kill"], rounds = Number(values.rounds), COUNTER = "systemd-run -q --unit=counter sh -c 'i=0; while :; do i=$((i+1)); echo $i >/run/count; sleep 1; done'";
 const saveDelay = Number(values["save-delay"] ?? 0);
 if (!Number.isSafeInteger(saveDelay) || saveDelay < 0) throw new Error("--save-delay requires nonnegative milliseconds");
@@ -38,7 +38,11 @@ if (requirePark && (ways.some(way => way !== "kill") || values.job || !(Number(v
 	|| !Number.isFinite(Number(values.quiet ?? 8)) || !Number.isSafeInteger(rounds) || rounds < 1)) {
 	throw new Error("--require-park needs kill, a positive quiet interval and rounds, and no running job");
 }
-const siteOptions = saveDelay ? checkpointSite(saveDelay) : {};
+const traceWake = values["trace-wake"], wakeWorker = "/tools/wake-source.js";
+if (traceWake && (values.site || saveDelay || !values.timings || ways.some(w => w !== "kill"))) {
+	throw new Error("--trace-wake needs a local kill test with --timings and ordinary storage");
+}
+const siteOptions = traceWake ? workerSite("wake-source.ts", wakeWorker) : saveDelay ? checkpointSite(saveDelay) : {};
 let bad = 0;
 
 const CLOSE = `import ctypes, sys
@@ -83,7 +87,7 @@ function closeWindow(b: Chrome): void {
 
 // The callback marks when the machine lock is granted. Its promise covers the whole visit.
 async function observe(b: Chrome): Promise<void> {
-	if (saveDelay) await b.ctx.addInitScript(`globalThis.bunixTest ??= {}; globalThis.bunixTest.machine = { ...globalThis.bunixTest.machine, vmWorker: ${JSON.stringify(checkpointWorker)} };`);
+	if (saveDelay || traceWake) await b.ctx.addInitScript(`globalThis.bunixTest ??= {}; globalThis.bunixTest.machine = { ...globalThis.bunixTest.machine, vmWorker: ${JSON.stringify(traceWake ? wakeWorker : checkpointWorker)} };`);
 	if (!values.timings) return;
 	await b.ctx.addInitScript(`(() => {
 		const locks = navigator.locks, request = locks.request;
@@ -187,7 +191,7 @@ async function wait(t: Tab, ms: number): Promise<number | null> {
 
 /** Use the last available sample. Asking the worker at the deadline could delay the kill. */
 async function killVisit(t: Tab, b: Chrome, ms: number): Promise<number | null> {
-	const start = performance.now();
+	const start = performance.now(), quietAt = traceWake ? Date.now() : undefined;
 	let parked: number | null = null, sampledAt: number | null = null, killAt = 0;
 	let last: { beforeKill: string } | undefined;
 	const sample = values.timings ? `(() => {
@@ -195,6 +199,7 @@ async function killVisit(t: Tab, b: Chrome, ms: number): Promise<number | null> 
 		return { beforeKill: m.state, saved: s?.saved, fresh: s?.fresh,
 			quietSince: s?.quietSince, networkSince: s?.networkSince, busy: s?.busy,
 			jobs: s?.jobs?.length ?? s?.jobs, sessions: s?.sessions,
+			${traceWake ? 'wake: bunix.log.filter(line => line.includes("wake-source") || line.includes("woke")).slice(-16),' : ''}
 			saves: bunix.log.filter(line => line.includes("saved (") || line.includes("save-cancelled")).slice(-4) };
 	})()` : "({ beforeKill: bunix.session.machine.state })";
 	await killAfter(ms, () => t.p.evaluate<{ beforeKill: string }, void>(sample), value => {
@@ -205,7 +210,7 @@ async function killVisit(t: Tab, b: Chrome, ms: number): Promise<number | null> 
 		killAt = Math.round(performance.now() - start);
 		b.kill("browser");
 	});
-	if (values.timings) console.log(JSON.stringify({ ...last, sampledAtMs: sampledAt, killAtMs: killAt }));
+	if (values.timings) console.log(JSON.stringify({ ...last, quietAt, sampledAtMs: sampledAt, killAtMs: killAt }));
 	return parked;
 }
 
@@ -220,6 +225,7 @@ for (const way of ways) {
 		await t.make();
 		await t.waitRunning();
 		await t.waitText(PROMPT);
+		if (traceWake && !own!.asked.includes(wakeWorker)) throw new Error("the page did not request the wake trace worker");
 		if (saveDelay && !own!.asked.includes(checkpointWorker)) throw new Error("the page did not request the delayed checkpoint worker");
 		await t.waitFor("bunix.record.state === 'ready' && bunix.record.visits.started > 0");
 		if (quiet && !values.job) await t.waitFor("bunix.session.machine?.state === 'parked'");

@@ -17,6 +17,10 @@ const screen = 'document.querySelector("#desktop canvas")';
 const now = t => t.p.evaluate('performance.now()');
 
 async function setup(x) {
+  const system = x.s.main;
+  assert.ok(system.features?.browser && system.features?.desktop &&
+    system.selections?.some(s => [...s.features].sort().join(',') === 'browser,desktop'),
+    `Build ${x.s.site.build} has no Firefox desktop selection. Offered: ${Object.keys(system.features ?? {})}`);
   const t = await open(x);
   await own(t, 'use');
   await t.p.click('#use-desktop');
@@ -54,8 +58,25 @@ async function button(t, name) {
   const box = (await t.must(`DISPLAY=:0 web-desktop-shell where ${name}`, 'user')).split(/\s+/).map(Number);
   assert.equal(box.length, 4);
   const [x, y, w, h] = box;
+  assert.ok(box.every(Number.isFinite) && w > 0 && h > 0, 'invalid dock geometry');
   // The default dock has the start button, file manager, then Firefox.
-  return t.p.evaluate(`(() => { const c = ${screen}, r = c.getBoundingClientRect(); return [r.left + ${x + w * (name ? 0.5 : 2.5)} * r.width / c.width, r.top + ${y + h / 2} * Math.min(r.width / c.width, r.height / c.height)]; })()`);
+  return t.p.evaluate(`(() => { const c = ${screen}, r = c.getBoundingClientRect();
+    const k = Math.min(r.width / c.width, r.height / c.height);
+    const px = r.left + ${x + w * (name ? 0.5 : 2.5)} * k, py = r.top + ${y + h / 2} * k;
+    if (!c.parentElement.contains(document.elementFromPoint(px, py))) throw Error('desktop click is covered');
+    return [px, py]; })()`);
+}
+
+async function dismissWelcome(t) {
+  // Small guest screens have no welcome note.
+  if ((await t.sh('DISPLAY=:0 web-desktop-shell where note', 'user')).exitCode !== 0) return;
+  await t.p.mouse.click(...await button(t, 'note'));
+  const config = 'grep -qx "welcome 0" ~/.config/bunix/look.conf';
+  const end = Date.now() + 15000;
+  while ((await t.sh(config, 'user')).exitCode !== 0) {
+    assert.ok(Date.now() < end, 'desktop welcome note did not close');
+    await sleep(250);
+  }
 }
 
 // The release can open New Tab or its packaged Start page. Look for the
@@ -126,13 +147,12 @@ async function focusedFirefox(t) {
 async function showFirefox(x, t, phase, round, saved) {
   if (!saved) assert.deepEqual(await liveFirefox(t), [], 'Firefox already runs');
   assert.equal(await t.p.evaluate(painted), false, 'start page already visible');
-  const at = await button(t, '');
-  await t.p.evaluate("globalThis.firefoxClick = undefined; addEventListener('pointerdown', e => globalThis.firefoxClick = e.timeStamp, {capture:true, once:true})");
-  await t.p.mouse.move(...at);
-  await sleep(150);
-  if (process.env.FIREFOX_DIAG === '1') console.log('Dock target', at, await t.must('DISPLAY=:0 web-desktop-shell where', 'user'));
   const before = {...await guestStats(t), ...await vmStats(t)};
   const sampleDir = process.env.FIREFOX_SAMPLES;
+  const at = await button(t, '');
+  await t.p.mouse.move(...at);
+  await sleep(150);
+  await t.p.evaluate(`globalThis.firefoxClick = undefined; ${screen}.parentElement.addEventListener('pointerdown', e => globalThis.firefoxClick = e.timeStamp, {capture:true, once:true})`);
   if (sampleDir) await t.p.evaluate("bunix.session.machine.ask('firefoxSampleStart')");
   await t.p.mouse.click(...at, {delay: 75});
   const start = await t.p.evaluate('globalThis.firefoxClick');
@@ -142,7 +162,8 @@ async function showFirefox(x, t, phase, round, saved) {
   while (!await t.p.evaluate(painted)) {
     if (Date.now() >= deadline) {
       console.log(await t.must("journalctl -b --no-pager -n 200 | grep -iE 'firefox|oom-kill|segfault' | tail -10"));
-      console.log(await t.sh('firefox-esr --version', 'user', 10000));
+      console.log('Dock target', at, 'live Firefox', await liveFirefox(t));
+      console.log(await t.sh('DISPLAY=:0 timeout 5 icesh list', 'user'));
       const title = await t.sh('DISPLAY=:0 timeout 3 icesh -f getWindowTitle', 'user');
       throw Error(`Firefox did not paint its start page. Active title: ${title.stdout.trim()}`);
     }
@@ -217,8 +238,7 @@ for (let round = 1; round <= rounds; round++) {
     const setupMs = Math.round(performance.now() - setupStart);
     let desktopMs = await desktop(t);
     if (process.env.FIREFOX_DIAG === '1') console.log(await t.must('cat /proc/meminfo | head -3; command -v firefox-esr; dpkg-query -W firefox-esr'));
-    const note = await t.sh('DISPLAY=:0 web-desktop-shell where note', 'user');
-    if (note.exitCode === 0) await t.p.mouse.click(...await button(t, 'note'));
+    await dismissWelcome(t);
     let saved;
     if (trial === 'saved-window') {
       const start = performance.now();

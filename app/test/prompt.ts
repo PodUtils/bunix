@@ -10,6 +10,18 @@ const version = process.env.VERSION ?? "local", level = process.env.LEVEL ?? "al
 const count = Number(process.env.COUNT ?? 24), late = process.argv.includes("--late");
 assert.ok(Number.isSafeInteger(count) && count > 0, "COUNT must be a positive integer");
 
+/** Resize reaches the guest asynchronously. A second fit can occur during stty. */
+async function checkTtySize(t: Tab): Promise<void> {
+	let guest = "", screen = "";
+	for (let attempt = 0; attempt < 3; attempt++) {
+		guest = await t.must("stty size </dev/hvc0");
+		const { rows, cols } = await t.p.evaluate("bunix.screen.size") as { rows: number; cols: number };
+		screen = `${rows} ${cols}`;
+		if (guest === screen) return;
+	}
+	assert.equal(guest, screen, "the guest TTY follows the terminal size");
+}
+
 async function visit(site: TestSite): Promise<void> {
 	const dir = profile("prompt"), b = await Chrome.launch(dir);
 	try {
@@ -50,8 +62,7 @@ async function visit(site: TestSite): Promise<void> {
 		const size = await p.evaluate("bunix.screen.size") as { rows: number; cols: number };
 		await p.setViewportSize({ width: 790, height: 550 });
 		await t.waitFor(`bunix.screen.size.cols < ${size.cols}`);
-		const fitted = await p.evaluate("bunix.screen.size") as typeof size;
-		assert.equal(await t.must("stty size </dev/hvc0"), `${fitted.rows} ${fitted.cols}`);
+		await checkTtySize(t);
 		// The layout can change again while the user types. Take the size when xterm sends the report.
 		await p.evaluate(`globalThis.reportSize = null;
 			bunix.screen.term.onData(d => {

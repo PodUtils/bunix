@@ -96,8 +96,8 @@ Known limits of the new desktop:
   laptop. The desktop itself opens in about 3 s.
 * Only one program in the desktop can play sound at a time. A second one stays
   silent. The repair comes with the next version.
-* A screen reader cannot read the programs of the desktop yet. It can read
-  setup and the page.
+* A screen reader cannot read the programs of the desktop. It can read setup
+  and the page.
 
 ## Try it
 

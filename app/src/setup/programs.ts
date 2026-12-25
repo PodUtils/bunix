@@ -84,9 +84,10 @@ export class Programs {
 			else this.#back();
 		};
 		const tell = () => {
-			const c = planChange(all, has, wants), words = [
+			const c = planChange(all, has, wants), desktop = c.add.includes("desktop") ? all.desktop : null;
+			const words = [
 				...(c.add.length ? [t.adds(list(c.add.map((id) => featureWords(id).title)), size(c.add.reduce((n, id) => n + all[id]!.bytes, 0)), size(c.add.reduce((n, id) => n + all[id]!.space, 0)))] : []),
-				...(c.add.includes("desktop") ? [t.memory(this.#screen(session)?.memoryMiB ?? 0, (navigator as { deviceMemory?: number }).deviceMemory ?? 8)] : []),
+				...(desktop ? [t.memory(this.#screen(session)?.memoryMiB, (navigator as { deviceMemory?: number }).deviceMemory ?? 8), t.desktopTime(desktop.seconds)] : []),
 				...(c.remove.length ? [t.removes(list(c.remove.map((id) => featureWords(id).title)))] : []),
 			];
 			note.textContent = words.join(" ") || t.nothing;

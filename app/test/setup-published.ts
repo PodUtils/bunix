@@ -10,7 +10,7 @@ await main({
 		const tab = await x.first();
 		await tab.waitRunning();
 		const archive = x.s.release, system = archive.systems[archive.system]!;
-		const desktop: Feature = { group: "desktop", needs: [], packages: ["bunix-desktop"], layer: null, packs: [], bytes: 5000000, space: 6000000, seconds: 1 };
+		const desktop: Feature = { group: "desktop", needs: [], packages: ["bunix-desktop"], layer: null, packs: [], bytes: 5000000, space: 6000000, seconds: 180 };
 		system.features = { desktop };
 		const bytes = JSON.stringify(archive), digest = createHash("sha256").update(bytes).digest("hex");
 		const path = `/c/${digest}/release.json`;
@@ -39,6 +39,7 @@ await main({
 		x.eq(await tab.p.evaluate("document.getElementById('feature-desktop')?.matches(':enabled:not(:checked)')"), true, "the desktop package is offered");
 		x.ok(x.s.asked.includes(path), "the page read the release for the installed image");
 		await tab.p.click("#feature-desktop");
+		x.match(await tab.p.textContent("#setup"), /Adding the desktop took about 3 minutes on the test PC\./);
 		await tab.p.click("#setup-back");
 		await tab.waitView("machine");
 		// The same offer reaches a Linux whose desktop belongs to its original layer.

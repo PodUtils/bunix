@@ -126,8 +126,9 @@ export class Saver {
 			if (step === "sleep") return step;
 			if (!step) return null;
 			try {
-				// A live job or a late frame can invalidate an idle sample at the input deadline.
-				const duePark = step === "park" && this.unsavedInput && now - this.#typedAt >= this.#plan.t.quietVisible;
+				// A live job or a late frame can invalidate an idle sample at a checkpoint deadline.
+				const duePark = step === "park" && (this.#plan.periodicDue(this.#typedAt) ||
+					this.unsavedInput && now - this.#typedAt >= this.#plan.t.quietVisible);
 				const checkJobs = step === "keep" && (allows?.("park") ?? true) && (this.unsavedInput || stalePark || staleReturn) &&
 					linkQuiet && (s.jobs === undefined || s.jobs?.length === 0);
 				if (duePark || checkJobs) {

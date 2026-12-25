@@ -123,6 +123,7 @@ async function cuts(x: Bench): Promise<void> {
 		// What the user can do without going on: the package manager works.
 		const apt = await t.sh("apt-get install -y -q --no-install-recommends sl >/dev/null 2>/tmp/said && apt-get remove -y -q sl >/dev/null 2>&1; e=$?; cat /tmp/said; exit $e", "root", 300_000);
 		x.note(`apt by hand after that: ${apt.exitCode === 0 ? "works" : `exit ${apt.exitCode}: ${apt.stdout.replace(/\s+/g, " ").slice(0, 200)}`}`);
+		x.eq(apt.exitCode, 0, `apt works before Continue after a cut during ${name}: ${apt.stdout.slice(-200)}`);
 		await t.p.click("#notice-buttons button:text-is('Continue')");
 	}
 	await finish(x, t);

@@ -6,7 +6,8 @@ import type { Machine } from "../../../mem/src/machine.ts";
 import type { MachineRecord } from "../machines.ts";
 import type { Feature, System } from "../release.ts";
 import { closure } from "./choices.ts";
-import { SetupOps } from "./guest.ts";
+import { Refusal, SetupOps } from "./guest.ts";
+import { changes } from "./here.ts";
 import { patiently, type Asks } from "./patient.ts";
 
 export interface Change {
@@ -44,7 +45,7 @@ export interface ChangeOptions {
 	};
 	stop: AbortSignal;
 	pause: (ms: number, stop: AbortSignal) => Promise<void>;
-	ops?: Pick<SetupOps, "can" | "run" | "order">;
+	ops?: Pick<SetupOps, "can" | "run" | "order" | "present">;
 }
 
 export const canChange = (p: System): boolean => ["install", "remove"].every((op) => Object.hasOwn(p.agent.limits, op)) && Object.keys(p.features ?? {}).length > 0;
@@ -81,8 +82,33 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<{ lef
 		}, null);
 		return true;
 	};
-	const packages = async (op: "install" | "remove", names: string[], id: string): Promise<boolean> =>
-		!names.length || changeGuest(op, id, () => ops.run(op, names, part));
+	/** "Done" is what Linux shows afterwards, and never only that nothing went wrong. */
+	const install = (names: string[], id: string): Promise<boolean> | true => !names.length || changeGuest("install", id, async () => {
+		await ops.run("install", names, part);
+		const there = await ops.present(names), no = names.filter((p) => !there.includes(p));
+		if (no.length) throw new CodedError("guest-refused", `not in Linux after the installation: ${no.join(", ")}`);
+	});
+	/** A package of the image stays, also when others of the same program go. When none goes, the program is still there. */
+	const take = async (names: string[], id: string): Promise<boolean> => {
+		let went = true;
+		return (!names.length || await changeGuest("remove", id, async () => {
+			const before = await ops.present(names);
+			await ops.run("remove", names, part);
+			went = !before.length || (await ops.present(names)).length < before.length;
+		})) && went;
+	};
+	/** Its test still passes, so it is still switched on. */
+	const still = (f: Feature): Promise<boolean> => ops.run("try", f.check!).then(() => true, (e) => {
+		if (e instanceof Refusal) return false;
+		throw e;
+	});
+	const off = async (id: string): Promise<boolean> => {
+		const f = all[id]!;
+		if (!changes(f) || !await order(f.off, id)) return false;
+		if (!f.packages.length && f.check?.length && ops.can("try")) return await patient("look at a program", () => still(f), id) === false;
+		// What comes next can need the same packages: a single program of a bundle that goes.
+		return take(packagesOnlyOf(all, id, [...has(), ...pending.add], o.record().recipe?.packages), id);
+	};
 	const order = async (program: string[] | undefined, id: string): Promise<boolean> =>
 		!program || changeGuest("switch a program", id, () => ops.order(program));
 	for (const id of change.remove) {
@@ -91,9 +117,7 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<{ lef
 		let features = installed;
 		if (installed.includes(id) && all[id] && !installed.some((other) => other !== id && closure(all, [other]).includes(id))) {
 			show(id, "remove");
-			// What comes next can need the same packages: a single program of a bundle that goes.
-			const names = packagesOnlyOf(all, id, [...installed, ...pending.add], o.record().recipe?.packages);
-			if (await order(all[id]!.off, id) && await packages("remove", names, id)) features = installed.filter((x) => x !== id);
+			if (await off(id)) features = installed.filter((x) => x !== id);
 		}
 		if (features.includes(id)) kept.push(id);
 		pending = { ...pending, remove: pending.remove.slice(1), kept: [...kept] };
@@ -103,10 +127,11 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<{ lef
 		n++;
 		const f = all[id];
 		if (!has().includes(id)) {
-			if (!f || f.needs.some((x) => !has().includes(x))) left.push(id);
+			// With no packages and no switch there is nothing to install, and nothing is not "added".
+			if (!f || !changes(f) || f.needs.some((x) => !has().includes(x))) left.push(id);
 			else {
 				show(id, "add");
-				if (await packages("install", f.packages, id) && await order(f.on, id)) {
+				if (await install(f.packages, id) && await order(f.on, id)) {
 					pending = { ...pending, testing: id };
 					await keep({ features: [...has(), id], change: pending });
 				} else left.push(id);

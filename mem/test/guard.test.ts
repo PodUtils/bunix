@@ -157,7 +157,8 @@ test("each part of the machine's identity counts", async () => {
 });
 
 test("an unsupported CPU change leaves the saved machine available to its original profile", async () => {
-	const { checkSnapshot, withBootHandles } = await import("../src/vm-snapshot.ts");
+	const { openRecoveryPoint } = await import("../src/disk-points.ts");
+	const { withBootHandles } = await import("../src/vm-snapshot.ts");
 	const dir = new MemDir(), mem = new Uint8Array(PAGE).fill(41);
 	const now = { cpus: 2, kernelId: "k", abi: "a", memoryBytes: PAGE, disks: [disk()] };
 	const meta = { ...now, version: 2, cpus: 4, disks: [now.disks[0]!.snapshotState!()] };
@@ -166,19 +167,19 @@ test("an unsupported CPU change leaves the saved machine available to its origin
 	let closed = false;
 	await assert.rejects(withBootHandles(async keep => {
 		keep({ close() { closed = true; } });
-		return checkSnapshot(keep(s), now, false);
+		return openRecoveryPoint(keep(s), now, false);
 	}), { code: "snapshot-other-cpus" });
 	assert.ok(closed);
 	s = await SnapFile.open(dir, new Codec(wasm));
 	try {
-		assert.equal(checkSnapshot(s, { ...now, cpus: 4 }, false).ok, true);
+		assert.equal((await openRecoveryPoint(s, { ...now, cpus: 4 }, false)).ok, true);
 		const out = new Uint8Array(PAGE);
 		await s.load(out, 0);
 		assert.deepEqual(out, mem);
-		const stale = checkSnapshot(s, { ...now, disks: [disk({ gen: 5 })] }, false);
+		const stale = await openRecoveryPoint(s, { ...now, disks: [disk({ gen: 5 })] }, false);
 		assert.ok(!stale.ok && stale.code === "snapshot-old");
 		await s.save(mem, undefined, { ...meta, cpus: 2, requestedCpus: 4 });
-		assert.equal(checkSnapshot(s, { ...now, cpus: 4 }, false).ok, true);
+		assert.equal((await openRecoveryPoint(s, { ...now, cpus: 4 }, false)).ok, true);
 	} finally { s.close(); }
 });
 
@@ -195,7 +196,8 @@ test("a failed disk open releases a late handle", async () => {
 });
 
 test("a failed first save on newer disks leaves RAM available for its original disk points", async () => {
-	const { checkSnapshot, prepareColdBoot } = await import("../src/vm-snapshot.ts");
+	const { openRecoveryPoint } = await import("../src/disk-points.ts");
+	const { prepareColdBoot } = await import("../src/vm-snapshot.ts");
 	const dir = new MemDir(), original = [disk(), disk({ name: "extra", identity: "b" })];
 	const now = { cpus: 1, kernelId: "k", abi: "a", memoryBytes: PAGE, disks: original };
 	const meta = { ...now, version: 2, disks: original.map(d => d.snapshotState!()) };
@@ -208,7 +210,7 @@ test("a failed first save on newer disks leaves RAM available for its original d
 	for (const change of [{ gen: 5 }, { identity: "replacement" }]) {
 		snap = await SnapFile.open(dir, new Codec(wasm));
 		const live = [original[0]!, disk({ name: "extra", identity: "b", ...change })];
-		const match = checkSnapshot(snap, { ...now, disks: live }, false);
+		const match = await openRecoveryPoint(snap, { ...now, disks: live }, false);
 		assert.ok(!match.ok);
 		assert.equal(match.code, "gen" in change ? "snapshot-old" : "snapshot-other-disk");
 		assert.equal(await prepareColdBoot(snap, match), false);
@@ -224,7 +226,7 @@ test("a failed first save on newer disks leaves RAM available for its original d
 	}
 	snap = await SnapFile.open(dir, new Codec(wasm));
 	try {
-		assert.ok(checkSnapshot(snap, now, false).ok);
+		assert.ok((await openRecoveryPoint(snap, now, false)).ok);
 		const restored = new Uint8Array(PAGE);
 		await snap.load(restored, 0);
 		assert.deepEqual(restored, ram);

@@ -12,7 +12,7 @@ import { FILES, SnapFile } from "../src/snapfile.ts";
 import { Drive, interrupted, noSpace } from "./saves-disk.ts";
 import { codecWasm, rng } from "./util.ts";
 
-const profile = { kernelId: "kernel", abi: "devices", cpus: 1, memoryBytes: PAGE };
+const profile = { kernelId: "kernel", abi: "devices", cpus: 4, memoryBytes: PAGE };
 const wasm = codecWasm();
 const data = (value: number) => new Uint8Array(PAGE).fill(value);
 const open = (dir: Drive) => SnapFile.open(dir, new Codec(wasm));
@@ -69,6 +69,9 @@ test("each cut during the first RAM save on two imported disks preserves the pai
 	}
 	const source = await open(ram);
 	try {
+		for (const pair of [disks, copies]) {
+			await assert.rejects(openRecoveryPoint(source, { ...profile, cpus: 2, disks: pair }), { code: "snapshot-other-cpus" });
+		}
 		assert.equal(await readPair(source, disks), 2);
 		assert.equal((await openRecoveryPoint(source, { ...profile, disks: [copies[0]!, disks[1]!] })).ok, false);
 		assert.equal(await readPair(source, copies), 1);

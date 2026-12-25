@@ -1,18 +1,7 @@
 // SPDX-License-Identifier: 0BSD
 import type { KernelSnapshot } from "unkernel-sdk/core/snapshot.ts";
-import { CodedError } from "./codes.ts";
-import { goodElsewhere, snapshotMatches, type Differs, type SnapMeta, type MachineNow, type Match } from "./guard.ts";
+import { goodElsewhere, type Differs, type SnapMeta } from "./guard.ts";
 import type { SnapFile } from "./snapfile.ts";
-
-/** Check the open disks before deciding whether a change of CPU profile can start. */
-export function checkSnapshot(snap: SnapFile, now: MachineNow, fresh: boolean | undefined): Match {
-	if (fresh) return { ok: false, code: "snapshot-unwanted", detail: "" };
-	const match = snapshotMatches(snap, now);
-	if (!match.ok && (match.code === "snapshot-other-cpus" || match.code === "disk-failed")) {
-		throw new CodedError(match.code, match.detail);
-	}
-	return match;
-}
 
 /** Prepare the files for a cold boot. True schedules the existing release cleanup. */
 export async function prepareColdBoot(snap: SnapFile, reason: Differs): Promise<boolean> {

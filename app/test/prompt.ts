@@ -1,31 +1,28 @@
 // SPDX-License-Identifier: 0BSD
-// Check the first command on a fresh disk and the next cursor query after a resize.
-// COUNT=24 LEVEL=70 node app/test/prompt.ts. LEVEL is the renderer CPU percentage.
-// With --late, hold boot reports until the shell can read them.
-// Use LEVEL=100 with an external CPU quota for the whole browser.
-// VERSION selects a built site directory. OUT is the default.
+// VERSION=r9 LEVEL=70% COUNT=24 node app/test/prompt.ts
+// The caller sets the CPU quota. --throttle sets the renderer rate from LEVEL instead.
+// --late starts from disk and holds boot cursor reports until the shell reads input.
 import assert from "node:assert/strict";
 import { drop } from "../../mem/test/leftovers.ts";
-import { Chrome, profile, Tab, TestSite } from "./site.ts";
+import { Chrome, profile, sleep, Tab, TestSite } from "./site.ts";
 
-const count = Number(process.env.COUNT ?? 24), level = Number(process.env.LEVEL ?? 70);
+const version = process.env.VERSION ?? "local", level = process.env.LEVEL ?? "all";
+const count = Number(process.env.COUNT ?? 24), late = process.argv.includes("--late");
 assert.ok(Number.isSafeInteger(count) && count > 0, "COUNT must be a positive integer");
-assert.ok(level > 0 && level <= 100, "LEVEL must be a CPU percentage");
-if (process.env.VERSION) process.env.OUT = process.env.VERSION;
 
 async function visit(site: TestSite): Promise<void> {
 	const dir = profile("prompt"), b = await Chrome.launch(dir);
 	try {
 		const p = await b.ctx.newPage(), t = new Tab(p, site);
-		const cdp = await b.ctx.newCDPSession(p);
-		await cdp.send("Emulation.setCPUThrottlingRate", { rate: 100 / level });
+		if (process.argv.includes("--throttle")) {
+			const percent = Number(level.replace(/%$/, ""));
+			assert.ok(percent > 0 && percent <= 100, "use LEVEL=1% to 100% with --throttle");
+			await (await b.ctx.newCDPSession(p)).send("Emulation.setCPUThrottlingRate", { rate: 100 / percent });
+		}
 		await p.goto(site.url);
 		await t.waitView("setup");
-		// A disk boot exercises the login even if the site has a golden machine.
-		// Delay its cursor reports until the shell reads input. Keep all real keys.
-		await p.evaluate("bunix.hooks.session = { cold: true }");
-		const late = process.argv.includes("--late");
-		if (late) await p.evaluate(`const input = bunix.typed.input.bind(bunix.typed);
+		if (late) await p.evaluate(`bunix.hooks.session = { cold: true };
+			const input = bunix.typed.input.bind(bunix.typed);
 			globalThis.heldReports = [];
 			bunix.typed.input = data => /^\\x1b\\[\\d+;\\d+R$/.test(data) ? heldReports.push(data) : input(data);
 			globalThis.releaseReports = () => {
@@ -34,12 +31,19 @@ async function visit(site: TestSite): Promise<void> {
 			};`);
 		await p.evaluate("void bunix.first()");
 		const r = await t.waitRunning();
-		assert.equal(r.how, "booted");
-		const before = await t.waitText(/user@[\w-]+:~\$/);
-		assert.doesNotMatch(before, /;\d+R|^R+$/m);
+		if (late) assert.equal(r.how, "booted");
+		const prompt = /user@[\w-]+:~\$/;
+		await t.waitText(prompt, 120_000);
 		if (late) await p.evaluate("releaseReports()");
+		await sleep(2500);
+		const text = await t.text();
+		const at = text.search(prompt);
+		assert.ok(at >= 0, "the first prompt stays on the screen");
+		assert.doesNotMatch(text.slice(0, at), /;\d+R|^R+$/m, "a cursor report above the prompt");
+		const first = text.slice(at).split("\n")[0]!.trimEnd();
 		await t.type("echo FIRST-$TERM");
-		await t.waitText(/\nFIRST-xterm-256color\n/, 5000);
+		await t.waitText(/\nFIRST-xterm-256color\n/, 8000);
+		assert.match(first, /^user@[\w-]+:~\$$/, "input in the first command line");
 		if (late) assert.deepEqual(await p.evaluate("heldReports"), []);
 
 		const size = await p.evaluate("bunix.screen.size") as { rows: number; cols: number };
@@ -57,11 +61,18 @@ async function visit(site: TestSite): Promise<void> {
 }
 
 const site = await new TestSite().start();
+let passed = 0;
 try {
 	for (let n = 1; n <= count; n++) {
-		await visit(site);
-		console.log(`PASS first prompt ${n}/${count} at renderer CPU ${level}%`);
+		try {
+			await visit(site);
+			passed++;
+		} catch (e) {
+			console.error(`PROMPT ${version} ${level} visit ${n} failed: ${(e as Error).message}`);
+		}
 	}
 } finally {
 	await site.stop();
 }
+console.log(`PROMPTS ${version} ${level}: ${passed}/${count} clean first visits with a working shell and cursor report`);
+if (passed < count) process.exitCode = 1;

@@ -8,7 +8,7 @@
 import { newId } from "../../../disk/src/machine.ts";
 import { CodedError, codeOf } from "../../../mem/src/codes.ts";
 import { dropImport, holdImport } from "../import-files.ts";
-import { farOf, type ImportEnd, type ImportInfo, type ImportOrder } from "../import-run.ts";
+import { farOf, readImportInfo, type ImportEnd, type ImportInfo, type ImportOrder } from "../import-run.ts";
 import { lockName, type MachineRecord } from "../machines.ts";
 import type { App } from "../main.ts";
 import { part, type Release } from "../release.ts";
@@ -55,7 +55,9 @@ export function imageName(s: string): string | null {
 }
 
 /** The plan of the new machine: its own base with the kernel of the site. It has no programs to choose, and none of the operations that need the package manager of the site's system. */
-export function ownRelease(volumes: Parameters<typeof releaseWith>[0][], info: ImportInfo, system: string, newest: Release): Release {
+export function ownRelease(volumes: Parameters<typeof releaseWith>[0][], metadata: ImportInfo, system: string, newest: Release): Release {
+	const info = readImportInfo(metadata);
+	if (!info) throw new CodedError("content-damaged", "the distribution details are invalid");
 	const [base, ...layers] = volumes, fit = releaseWith(base!, { system }, newest, layers);
 	if (!fit) throw new CodedError("protocol", "this page cannot run it");
 	const { release } = fit, { features: _, desktop: _d, ...s } = release.systems[system]!, { limits } = s.agent;

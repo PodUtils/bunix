@@ -24,3 +24,17 @@ test("the maker must identify a supported architecture to report success", () =>
 		assert.equal(answer.code, "architecture");
 	}
 });
+
+test("a private release takes only validated distribution fields from a backup", async () => {
+	const { ownRelease } = await import("../../src/setup/own.ts");
+	const { release } = await import("../unit/fakes.ts");
+	const newest = (await release()).release, volume = { digest: "1".repeat(64), tree: "2".repeat(64), bytes: 1, chunks: "AAAA" };
+	const info = { id: "alpine", version: "3.24", title: "Alpine <Studio> & tools" };
+	const make = metadata => ownRelease([volume], metadata, newest.system, newest);
+	const system = make({ ...info, agent: { limits: { install: 60 } } }).systems[newest.system];
+	assert.deepEqual([system.family, system.version, system.title], [info.id, info.version, info.title]);
+	assert.equal(system.agent.limits.install, undefined);
+	for (const change of [{ id: "../linux" }, { version: "3 24" }, { title: "a\nb" }, { title: "a".repeat(161) }]) {
+		assert.throws(() => make({ ...info, ...change }), { code: "content-damaged" });
+	}
+});

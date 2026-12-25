@@ -27,6 +27,16 @@ export interface ImportInfo {
 	version: string;
 	title: string;
 }
+/** The distribution fields shared by a maker result and a whole backup. */
+export function readImportInfo(value: unknown): ImportInfo | null {
+	if (!value || typeof value !== "object") return null;
+	const { id, version, title } = value as Partial<ImportInfo>;
+	if (typeof id !== "string" || !/^[a-z0-9]{1,40}$/.test(id)) return null;
+	if (typeof version !== "string" || !/^[A-Za-z0-9._-]{1,64}$/.test(version)) return null;
+	if (typeof title !== "string" || !title.trim() || title.length > 160 || /[\x00-\x1f\x7f-\x9f]/.test(title)) return null;
+	return { id, version, title };
+}
+
 export type ImportEnd = ({ ok: true; volumes: number } & ImportInfo) | { ok: false; code: string; detail: string };
 
 /** One volume on its way to the drive. */
@@ -89,12 +99,12 @@ export function resultOf(line: string): ({ ok: true; layers: Volume[] } & Import
 	try {
 		const x = JSON.parse(line) as Record<string, unknown>, word = (k: string) => typeof x[k] === "string";
 		if (x.ok === false && word("code") && word("detail")) return { ok: false, code: x.code as string, detail: (x.detail as string).slice(0, 300) };
-		if (x.ok !== true || !Array.isArray(x.layers) || !x.layers.length || !word("title")) return null;
-		if (typeof x.id !== "string" || !/^[a-z0-9]{1,40}$/.test(x.id) || typeof x.version !== "string" || !/^[A-Za-z0-9._-]{1,64}$/.test(x.version)) return null;
+		const info = readImportInfo(x);
+		if (x.ok !== true || !info || !Array.isArray(x.layers) || !x.layers.length) return null;
 		if (x.arch !== "arm64" && x.arch !== "aarch64") {
 			return { ok: false, code: "architecture", detail: "the maker did not identify a 64-bit ARM system" };
 		}
-		return { ok: true, id: x.id, version: x.version, title: (x.title as string).slice(0, 160), layers: x.layers as Volume[] };
+		return { ok: true, ...info, layers: x.layers as Volume[] };
 	} catch {
 		return null;
 	}
@@ -128,7 +138,7 @@ export function runImport(vm: Vm, o: ImportOrder, open: (n: number, bytes: numbe
 				lines(p.stderr, (l) => {
 					heard();
 					end = l;
-					if (resultOf(l)) results++;
+					if (l.startsWith("{") && resultOf(l)) results++;
 					if (!l.startsWith("{")) tell(l);
 				}),
 			]);

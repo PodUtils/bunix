@@ -8,7 +8,10 @@
 //                  the browser gives no more room: the page says that, and not that Linux is full
 //   quota-update   the same in an update of the desktop of OLD_SITE
 //   restart        "Your Linux is restarting" goes when Linux runs again
-//   small          add the desktop with 4 GB or less said; limit the browser from outside
+//   small          add the desktop with 4 GB or less said; limit the browser from outside, as a weak PC:
+//                  2 cores, 4 GB, no swap, nothing else beside it (systemd-run --user --scope -p MemoryMax=4G
+//                  -p MemorySwapMax=0 taskset -c 4,5 ...). A busy loop beside the test must have its nice value:
+//                  at nice 0 beside a test at nice 10 the test got a tenth of a core, and nothing ended in time.
 //   tabs           the Linux moves to another tab in an installation
 //   site           the site gets a newer build in an installation
 //

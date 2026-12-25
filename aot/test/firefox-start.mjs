@@ -89,9 +89,14 @@ async function vmStats(t) {
 
 async function guestStats(t) {
   const net = await t.must("awk -F '[: ]+' '/:/ && $2 != \"lo\" {rx+=$(NF-15); tx+=$(NF-7)} END{print rx+0, tx+0}' /proc/net/dev", 'user');
-  const profileExists = (await t.sh('test -s ~/.mozilla/firefox/profiles.ini', 'user')).exitCode === 0;
+  const registry = await t.must(`home=$(getent passwd "$(id -u)" | cut -d: -f6)
+    test -n "$home" || exit 1
+    for dir in "\${XDG_CONFIG_HOME:-$home/.config}/mozilla/firefox" "$home/.mozilla/firefox"; do
+      if test -s "$dir/profiles.ini"; then echo present; exit; fi
+    done
+    echo unobserved`, 'user');
   const ticks = (await t.must("head -1 /proc/stat")).split(/\s+/).slice(1, 6).map(Number);
-  return {guestNetBytes: net.split(' ').map(Number), profileExists, cpuTicks: ticks};
+  return {guestNetBytes: net.split(' ').map(Number), profileRegistry: registry, cpuTicks: ticks};
 }
 
 async function launch(x, t, phase, round) {
@@ -117,8 +122,8 @@ async function launch(x, t, phase, round) {
     }
     if (process.env.FIREFOX_DIAG === '1' && Date.now() >= inspectAt) {
       inspectAt += 30000;
-      const titles = await t.sh('DISPLAY=:0 timeout 3 icesh list', 'user');
-      console.log(`Guest windows during ${phase}: ${titles.stdout.trim()}`);
+      const title = await t.sh('DISPLAY=:0 timeout 3 icesh -f getWindowTitle', 'user');
+      console.log(`Active window during ${phase}: ${title.stdout.trim()}`);
       console.log(await t.must("pgrep -cx firefox-esr; free -m; dmesg | grep -E 'Out of memory|Killed process|segfault' | tail -3"));
       if (process.env.PICTURES) await t.p.screenshot({path: join(process.env.PICTURES, `firefox-${phase}.png`)});
     }

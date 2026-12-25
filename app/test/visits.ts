@@ -7,12 +7,13 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createReadStream, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { createReadStream, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { forGolden, setupGolden } from "../systems/golden-choice.ts";
 import { withSelection } from "../systems/layers.ts";
 import type { Release } from "../src/release.ts";
 import { drop } from "../../mem/test/leftovers.ts";
+import { until } from "./setup-steps.ts";
 import { Chrome, profile, sleep, Tab, TestSite } from "./site.ts";
 
 /** The prompt of any shell. */
@@ -41,6 +42,15 @@ async function compareTransfers(base: string, expected: ReadonlyMap<string, numb
 		assert.equal(sent.get(path), expected.get(path), `bytes sent for ${path}`);
 		const file = path === "/" ? "index.html" : path;
 		assert.equal(await digest(join(site, file)), await digest(join(base, file)), `contents of ${path}`);
+	}
+}
+
+/** A retry of one piece cannot stand in for a missing piece. */
+function checkWholeTransfer(site: TestSite, release: Release, digest: string): void {
+	const part = release.parts[digest]!, piece = part.piece ?? part.bytes;
+	for (const [i, file] of part.files.entries()) {
+		const expected = Math.min(piece, part.bytes - i * piece);
+		assert.ok((site.sent.get(`/c/${digest}/${file}`) ?? 0) >= expected, `incomplete ${part.role} piece ${file}`);
 	}
 }
 
@@ -131,16 +141,57 @@ async function firstGolden(desktop: boolean): Promise<number> {
 		console.log(JSON.stringify({ machine: desktop ? "desktop" : "plain", answerMs: ms, readyMs: report.readyMs, phases }));
 		assert.equal(report.how, "source", "the fresh machine must use its golden");
 		assert.ok(site.sentOf(plan.golden) > 0, "the selected golden was transferred");
-		for (const d of selection?.layers ?? []) {
-			const layer = source.parts[d]!;
-			for (const [i, file] of layer.files.entries()) {
-				const piece = layer.piece ?? layer.bytes;
-				const expected = Math.min(piece, layer.bytes - i * piece);
-				assert.ok((site.sent.get(`/c/${d}/${file}`) ?? 0) >= expected, `missing desktop bytes in ${file}`);
-			}
-		}
+		for (const d of selection?.layers ?? []) checkWholeTransfer(site, source, d);
 		if (desktop) await tab.must("test -s /var/lib/podos/web-menu && icewm --version");
 		else checkPlainRequests(site);
+		return ms;
+	} finally {
+		await browser?.close();
+		await site.stop();
+		drop(dir);
+	}
+}
+
+/** Time the installer from approval of a setup file through the first interactive answer. */
+async function firstSetup(desktop: boolean): Promise<number> {
+	const site = await new TestSite({ brotli: true }).start(), dir = profile("first-setup");
+	const features = desktop ? ["desktop"] : [];
+	let browser: Chrome | undefined;
+	try {
+		browser = await Chrome.launch(dir);
+		const tab = await Tab.open(browser, site);
+		await tab.waitView("setup");
+		const file = join(dir, "visit.bunix.json");
+		writeFileSync(file, JSON.stringify({ bunix: 1, system: site.release.system, features }));
+		const [picker] = await Promise.all([tab.p.waitForEvent("filechooser"), tab.p.click("#setup-file")]);
+		await picker.setFiles(file);
+		const atPage = (name: string) => `document.getElementById("setup").dataset.page === ${JSON.stringify(name)}`;
+		await until(tab, "the setup file review", atPage("summary"), 10_000);
+		await tab.p.evaluate(`{
+			const begin = bunix.begin.bind(bunix);
+			bunix.begin = (...args) => {
+				const session = begin(...args);
+				session.addEventListener("proven", () => { globalThis.firstSetupBoot ??= session.how; }, { once: true });
+				return session;
+			};
+		}`);
+		const start = Date.now();
+		await tab.p.click("#setup-next");
+		await until(tab, "the installed machine", atPage("ready"), 600_000);
+		const installedMs = Date.now() - start;
+		await tab.p.click("#setup button.main");
+		await tab.waitRunning();
+		const ms = await answer(tab, start), bytes = site.bytes;
+		assert.deepEqual(await tab.p.evaluate("bunix.record.features ?? []"), features);
+		if (desktop) {
+			const release = site.release;
+			const choice = release.systems[release.system]!.selections?.find(s => s.features.length === 1 && s.features[0] === "desktop");
+			assert.ok(choice?.golden, "publish a desktop-only golden");
+			assert.equal(await tab.p.evaluate("globalThis.firstSetupBoot"), "source", "setup used the desktop golden");
+			for (const d of [choice.golden, ...choice.layers]) checkWholeTransfer(site, release, d);
+			await tab.must("test -s /var/lib/podos/web-menu && icewm --version");
+		} else checkPlainRequests(site);
+		console.log(JSON.stringify({ setup: desktop ? "desktop" : "plain", installedMs, answerMs: ms, bytes }));
 		return ms;
 	} finally {
 		await browser?.close();
@@ -180,12 +231,13 @@ if (process.argv[2] === "--rejected-golden") {
 	process.exit(0);
 }
 
-if (process.argv[2] === "--desktop-first") {
+if (process.argv[2] === "--desktop-first" || process.argv[2] === "--setup-first") {
+	const visit = process.argv[2] === "--setup-first" ? firstSetup : firstGolden;
 	const count = Number(process.argv[3] ?? 5), differences: number[] = [];
 	assert.ok(Number.isSafeInteger(count) && count >= 1 && count % 2 === 1, "use an odd number of pairs");
 	for (let i = 0; i < count; i++) {
 		const firstIsDesktop = i % 2 === 1;
-		const a = await firstGolden(firstIsDesktop), b = await firstGolden(!firstIsDesktop);
+		const a = await visit(firstIsDesktop), b = await visit(!firstIsDesktop);
 		const [plain, desktop] = firstIsDesktop ? [b, a] : [a, b];
 		differences.push(desktop - plain);
 		console.log(JSON.stringify({ plain, desktop, differenceMs: desktop - plain }));

@@ -60,6 +60,10 @@ For a site with the desktop-only selection, run
 Run `node app/test/visits.ts --desktop-first 5` to measure five pairs of
 first starts. Each start has a new profile. The clock runs until a shell
 command answers. The limit is 1,000 ms for the median paired difference.
+Run `node app/test/visits.ts --setup-first 5` to time the installer. Each
+pair approves a setup file with either the desktop alone or no programs.
+The clock includes installation, the return from saved memory and the first
+shell answer. The test also reports the bytes served from the first visit.
 Run `node app/test/visits.ts --rejected-golden` to put the plain copy in a
 selection directory. The page build must match the build with no copy there.
 

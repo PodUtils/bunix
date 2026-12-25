@@ -126,18 +126,20 @@ export class Saver {
 			if (step === "sleep") return step;
 			if (!step) return null;
 			try {
-				// After a page program ends, input can be due for a save before the next job sample.
-				if (step === "keep" && (allows?.("park") ?? true) && (this.unsavedInput || stalePark || staleReturn) && linkQuiet &&
-					(s.jobs === undefined || s.jobs?.length === 0)) {
+				// A live job or a late frame can invalidate an idle sample at the input deadline.
+				const duePark = step === "park" && this.unsavedInput && now - this.#typedAt >= this.#plan.t.quietVisible;
+				const checkJobs = step === "keep" && (allows?.("park") ?? true) && (this.unsavedInput || stalePark || staleReturn) &&
+					linkQuiet && (s.jobs === undefined || s.jobs?.length === 0);
+				if (duePark || checkJobs) {
 					try {
 						await this.keep("park", allows, s.frames);
 						return null;
 					} catch (e) {
-						if (!canSaveRunning(e)) throw e;
+						if (!canSaveRunning(e) || allows && !allows("keep")) throw e;
 					}
 					if ((await m.refresh()).sessions || this.#held || input !== this.#input || this.#s.machine !== m) return null;
 				}
-				await this.keep(step, allows, s.frames);
+				await this.keep(duePark ? "keep" : step, allows, s.frames);
 			} catch (e) {
 				this.#s.log(`${step}: ${(e as Error).message}`);
 			}

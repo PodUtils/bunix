@@ -16,7 +16,7 @@ import { PROMPT, sleep, Tab } from "../site.ts";
 import { check, readFile } from "../fsck.ts";
 
 const [mode, speed, times, repeats = "1"] = process.argv.slice(2);
-assert.ok(["kill", "close-kill", "job-close", "close", "untouched", "freezing", "full", "measure", "park"].includes(mode));
+assert.ok(["kill", "close-kill", "job-close", "close", "untouched", "freezing", "full", "measure", "park", "freezing-save"].includes(mode));
 const rate = Number(speed);
 assert.ok(Number.isFinite(rate) && rate > 0, "write rate in decimal MB/s");
 assert.ok(Number.isSafeInteger(Number(repeats)) && Number(repeats) > 0, "positive trial count");
@@ -25,7 +25,7 @@ const label = process.env.LABEL ?? `drive-${mode}-${rate}-${process.pid}`;
 const dir = process.env.RESULTS ?? process.env.TEST_WORK;
 assert.match(label, /^[A-Za-z0-9_-]+$/);
 assert.ok(label && dir);
-const x = new Bench(label, { first: serveDriveObserver(rate, ["measure", "park", "close-kill", "kill", "freezing", "full"].includes(mode), mode === "full") });
+const x = new Bench(label, { first: serveDriveObserver(rate, ["measure", "park", "close-kill", "kill", "freezing", "freezing-save", "full"].includes(mode), mode === "full") });
 const bytes = Buffer.alloc(65536);
 for (let i = 0; i < bytes.length; i++) bytes[i] = i & 255;
 const expected = createHash("sha256").update(bytes).digest("hex");
@@ -51,17 +51,19 @@ try {
 		// Playwright evaluate() grants a user gesture. The measured document
 		// reports to the console on its own and receives no evaluation.
 		const page = await x.b.ctx.newPage();
-		const opened = Promise.withResolvers(), sampled = Promise.withResolvers(), parked = Promise.withResolvers();
+		const opened = Promise.withResolvers(), sampled = Promise.withResolvers(), parked = Promise.withResolvers(), closed = Promise.withResolvers();
 		page.on("console", message => {
 			const text = message.text();
 			if (text.startsWith("review-freeze ")) {
 				const f = JSON.parse(text.slice(14));
 				if (f.park && !f.error) parked.resolve(f);
 			}
+			if (text.startsWith("review-close ")) closed.resolve(JSON.parse(text.slice(13)));
 			if (text.startsWith("review-boot ")) opened.resolve(JSON.parse(text.slice(12)));
 			if (text.startsWith("review-sample ")) sampled.resolve(JSON.parse(text.slice(14)));
 		});
-		await page.addInitScript(observeDrive(true, mode === "close-kill" ? 200 : target, mode === "full" ? "failed" : mode === "freezing"));
+		await page.addInitScript(observeDrive(true, mode === "close-kill" ? 200 : target, mode === "full" ? "failed" : ["freezing", "freezing-save"].includes(mode)));
+		if (mode === "freezing-save") await page.addInitScript("globalThis.reviewCloses = true");
 		await page.goto(x.s.url, {waitUntil:"commit"});
 		t = new Tab(page, x.s);
 		if (["close", "close-kill", "measure"].includes(mode)) {
@@ -91,6 +93,11 @@ try {
 		x.b.console.length = 0;
 		let cutAge = Math.round(Date.now() - boot.at), closeAge = null, closedBeforeCut = false;
 		const ended = x.b;
+		if (mode === "freezing-save") {
+			console.log("CLOSE", JSON.stringify({...base, ...await closed.promise}));
+			await t.p.evaluate("drive[0]=0; bunix.session.machine.goOn()");
+			continue;
+		}
 		if (mode === "measure") {
 			const result = await t.p.evaluate(`(() => {
 				const m=bunix.session.machine, started=performance.now(), confirmed=m.saveNow(4500);

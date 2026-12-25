@@ -117,6 +117,17 @@ export const observeDrive = (enabled, target = 0, afterFreeze = false, setGuest 
 			c[0] = ${Number(enabled)};
 			const send = this.postMessage.bind(this);
 			globalThis.freezes = [];
+			// Set by an init script: the page asks for its last save in this moment, as at a close, and waits for it without an end of its own.
+			if (globalThis.reviewCloses) globalThis.reviewClose = () => {
+				const m = bunix.session.machine, a = performance.now(), r = {closeAt:Math.round(Date.now()-visitBoot.at), freezeAt:freezes[0].at, written:null, saved:null};
+				Atomics.store(c,6,0); Atomics.store(c,7,0); m.saveNow(0);
+				while (performance.now()-a < 12000 && r.saved === null) {
+					if (r.written === null && Atomics.load(c,6)) r.written = Math.round(performance.now()-a);
+					if (Atomics.load(c,7)) r.saved = Math.round(performance.now()-a);
+				}
+				r.state = m.state;
+				setTimeout(() => console.log("review-close " + JSON.stringify({...r, freezes})), 300);
+			};
 			globalThis.reviewCounts = [];
 			const decoder = new TextDecoder();
 			let partial = "";
@@ -124,7 +135,7 @@ export const observeDrive = (enabled, target = 0, afterFreeze = false, setGuest 
 			const sample = () => setTimeout(() => console.log("review-sample " + JSON.stringify({
 						active:navigator.userActivation.hasBeenActive, state:globalThis.bunix?.session?.machine?.state,
 						age:Math.round(Date.now()-visitBoot.at), io:Array.from(drive), freezes, count:reviewCounts.at(-1) ?? null
-					})), ${target});
+					})) ?? globalThis.reviewClose?.(), ${target});
 			this.postMessage = (m, ...args) => {
 				if (m.t === "call" && m.op === "freeze" && globalThis.visitBoot) {
 					const f = {at:Math.round(Date.now()-visitBoot.at), park:!!m.arg?.park,
@@ -146,7 +157,7 @@ export const observeDrive = (enabled, target = 0, afterFreeze = false, setGuest 
 				if (m.t === "reply" && pendingFreezes.has(m.id)) {
 					const f = pendingFreezes.get(m.id);
 					f.end = Math.round(Date.now()-visitBoot.at);
-					f.error = m.error?.code ?? null;
+					f.error = m.error?.code ?? null; if (m.value) for (const k of ["parkMs","ms","verifyMs","bytes","tries"]) f[k] = typeof m.value[k] === "number" ? Math.round(m.value[k]) : null; f.generationWrite = Atomics.load(c,8); f.head = Atomics.load(c,9); f.wrote = Atomics.load(c,1); f.waitedMs = Math.round(Atomics.load(c,4)/1000);
 					pendingFreezes.delete(m.id);
 					console.log("review-freeze " + JSON.stringify(f));
 					if (${enabled && afterFreeze === "failed"} && freezes.length === 1 && f.error) sample();

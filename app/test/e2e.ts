@@ -3,6 +3,7 @@
 // on a disk.   node test/e2e.ts [CASE...]
 
 import { spawn } from "node:child_process";
+import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { soon, SOON } from "./soon.ts";
@@ -296,6 +297,15 @@ await main({
 	/** The user closes the page and then stays, and closes it in each moment of a change to a new worker. */
 	leave: { async run(x) {
 		const t = await x.first();
+		// A run that hangs says what the page shows, before anybody ends it.
+		setTimeout(() => void (async () => {
+			const ask = (what: string) => Promise.race([t.p.evaluate(what).catch(String), sleep(10_000).then(() => "no answer in 10 s")]), at = join(process.env.TEST_WORK ?? tmpdir(), `hang-${process.pid}`), seen: Record<string, unknown> = { site: process.env.OUT, asked: x.b.asked };
+			seen.page = await ask("({ url: location.href, ready: document.readyState, state: bunix.session.machine?.state, ending: bunix.session.machine?.ending, stats: bunix.session.machine?.stats, between: globalThis.between })");
+			seen.locks = await ask("navigator.locks.query()"); seen.report = await Promise.race([t.report().catch(String), sleep(10_000).then(() => "no answer in 10 s")]); seen.text = await ask("document.body.innerText.slice(0, 4000)");
+			seen.console = x.b.console.slice(-80); writeFileSync(`${at}.json`, JSON.stringify(seen, null, 1));
+			seen.exec = await ask("Promise.race([bunix.session.machine.exec({ file: '/bin/cat', args: ['/proc/uptime'], user: 'root', timeout: 5000 }).then((r) => JSON.stringify(r), String), new Promise((f) => setTimeout(f, 8000, 'Linux gave no answer in 8 s'))])"); seen.after = await ask("({ state: bunix.session.machine?.state, between: globalThis.between })");
+			writeFileSync(`${at}.json`, JSON.stringify(seen, null, 1));
+		})(), Number(process.env.HANG ?? 120_000)).unref();
 		await t.waitRunning();
 		await t.waitText(PROMPT);
 		await t.type("Z=0; echo stay");
@@ -313,7 +323,10 @@ await main({
 		// Between two workers the machine is saved already, and the next worker waits until the page goes on.
 		const between = await t.p.evaluate(`(async () => {
 			const m = bunix.session.machine, at = (s) => new Promise((go) => { const look = () => m.state === s && (m.removeEventListener("state", look), go()); m.addEventListener("state", look); look(); });
+			const t0 = performance.now(), say = (w) => (globalThis.between ??= []).push(Math.round(performance.now() - t0) + " " + w); m.addEventListener("state", () => say("state " + m.state)); m.addEventListener("log", (e) => say("log " + e.detail));
+			say("begins, " + m.state);
 			const renew = bunix.session.keep("renew");
+			renew.then((v) => say("renewed " + v), (e) => say("renew failed: " + (e.code ?? "") + " " + e.message));
 			await at("suspended");
 			const saved = m.saveNow(900);
 			await new Promise((go) => setTimeout(go, 1500));

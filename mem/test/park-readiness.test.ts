@@ -118,3 +118,30 @@ test("a slow stream after a traffic burst keeps running until its frame count st
 		assert.deepEqual(calls, moving ? ["keep"] : ["keep", "park"]);
 	}
 });
+
+test("the first key after park can get a job check before the CPU is quiet again", async () => {
+	let now = 10_000;
+	const stats = { sessions: 0, frames: 0, networkSince: null, quietSince: 0 as number | null,
+		jobs: [] as string[] | undefined, fresh: false, peakUsed: 100, needed: 100 };
+	const calls: string[] = [];
+	const machine = {
+		state: "running", refresh: async () => stats,
+		park: async () => { calls.push("park"); return { bytes: 10 }; },
+	};
+	const saver = new Saver({ machine, state: "running", host: { now: () => now, view: { hidden: false } },
+		serial: (fn: () => Promise<unknown>) => fn(), log() {},
+	} as unknown as Saved);
+	saver.started();
+	await saver.watch();
+	assert.deepEqual(calls, ["park"]);
+	now += 100;
+	saver.typed();
+	stats.quietSince = null;
+	stats.jobs = undefined;
+	now += 499;
+	await saver.watch();
+	assert.deepEqual(calls, ["park"]);
+	now++;
+	await saver.watch();
+	assert.deepEqual(calls, ["park", "park"]);
+});

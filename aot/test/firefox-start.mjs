@@ -89,9 +89,9 @@ async function vmStats(t) {
 
 async function guestStats(t) {
   const net = await t.must("awk -F '[: ]+' '/:/ && $2 != \"lo\" {rx+=$(NF-15); tx+=$(NF-7)} END{print rx+0, tx+0}' /proc/net/dev", 'user');
-  const registry = await t.must(`home=$(getent passwd "$(id -u)" | cut -d: -f6)
-    test -n "$home" || exit 1
-    for dir in "\${XDG_CONFIG_HOME:-$home/.config}/mozilla/firefox" "$home/.mozilla/firefox"; do
+  const registry = await t.must(`guest_home=$(getent passwd "$(id -u)" | cut -d: -f6)
+    test -n "$guest_home" || exit 1
+    for dir in "\${XDG_CONFIG_HOME:-$guest_home/.config}/mozilla/firefox" "$guest_home/.mozilla/firefox"; do
       if test -s "$dir/profiles.ini"; then echo present; exit; fi
     done
     echo unobserved`, 'user');

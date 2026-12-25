@@ -44,6 +44,8 @@ export interface Facts {
 	typedAt: number;
 	/** The last save covered this input, but its disk has since changed. */
 	staleInput?: boolean;
+	/** The disk changed after a restore and before the first replacement save. */
+	staleReturn?: boolean;
 	/** The frame count stayed still throughout a quiet observation interval. */
 	linkQuiet?: boolean;
 	/** `fresh`: the machine stands still already. */
@@ -73,7 +75,7 @@ export class SavePlan {
 		this.#left = this.t.burst;
 	}
 
-	next({ now, hiddenSince, typedAt, staleInput = false, linkQuiet, stats: s }: Facts, allows: AllowsSave = () => true): Step {
+	next({ now, hiddenSince, typedAt, staleInput = false, staleReturn = false, linkQuiet, stats: s }: Facts, allows: AllowsSave = () => true): Step {
 		const { t } = this;
 		if (this.#at) this.#left = Math.min(t.burst, this.#left + (now - this.#at) / 3600_000 * t.hour);
 		this.#at = now;
@@ -109,7 +111,7 @@ export class SavePlan {
 		const room = this.#left >= 0 && now >= this.#retryAt;
 		const stale = staleInput && this.#checkStale && now - this.#savedAt >= t.quietFirst;
 		// A wake invalidated the parked copy. Save even when the guest now has work.
-		if (stale && !this.#parkSoon && now - typedAt >= t.quietFirst && room && allows("keep")) return "keep";
+		if ((staleReturn || stale && !this.#parkSoon) && now - typedAt >= t.quietFirst && room && allows("keep")) return "keep";
 		if ((early || stale && quietLink) && now - typedAt >= t.quietFirst && s.jobs !== null && !s.jobs?.length &&
 			room && allows("park")) {
 			this.#probedInput = typedAt;

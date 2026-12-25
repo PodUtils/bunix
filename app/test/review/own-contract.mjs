@@ -38,3 +38,10 @@ test("a private release takes only validated distribution fields from a backup",
 		assert.throws(() => make({ ...info, ...change }), { code: "content-damaged" });
 	}
 });
+
+test("a long Linux title still has a bounded display name", () => {
+	const title = "Alpine ".repeat(30);
+	const result = resultOf(JSON.stringify({ ok: true, arch: "arm64", id: "alpine", version: "3", title, layers: [{}] }));
+	assert.equal(result?.ok, true);
+	assert.equal(result.title, title.slice(0, 160));
+});

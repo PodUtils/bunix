@@ -99,7 +99,7 @@ export function resultOf(line: string): ({ ok: true; layers: Volume[] } & Import
 	try {
 		const x = JSON.parse(line) as Record<string, unknown>, word = (k: string) => typeof x[k] === "string";
 		if (x.ok === false && word("code") && word("detail")) return { ok: false, code: x.code as string, detail: (x.detail as string).slice(0, 300) };
-		const info = readImportInfo(x);
+		const info = readImportInfo({ id: x.id, version: x.version, title: typeof x.title === "string" ? x.title.slice(0, 160) : null });
 		if (x.ok !== true || !info || !Array.isArray(x.layers) || !x.layers.length) return null;
 		if (x.arch !== "arm64" && x.arch !== "aarch64") {
 			return { ok: false, code: "architecture", detail: "the maker did not identify a 64-bit ARM system" };

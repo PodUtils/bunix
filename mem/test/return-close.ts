@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: 0BSD
 // node mem/test/return-close.ts close|reload|kill PHASE [ROUNDS] [--confirmed-write|--auto-off|--changed-disk|--flushed-byte|--retained-copy|--activated-close]
 import assert from "node:assert/strict";
-import { rmSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { Chrome, profile, Tab, TestSite } from "../../app/test/site.ts";
+import { Chrome, profile, Tab, TestSite, visit } from "../../app/test/site.ts";
 import { OLDER } from "../src/protocol.ts";
 import { workerSite } from "./review/checkpoint-site.ts";
 
@@ -44,7 +44,23 @@ let release: (() => void) | undefined;
 let sentAtClose = false;
 let check: { disk: number; at: number; oldGen: number; newGen: number } | undefined;
 let reopened: { mapsDiffer: boolean; liveMatchesSealed: boolean } | undefined;
-const site = await new TestSite({ first(req, res, path) {
+// Edge can restore the tab before Playwright can install a document script.
+// Serve the byte probe with the test page so it runs before the first disk open.
+const reopenProbe = `globalThis.bunixTest ??= {}; bunixTest.machine = { ...bunixTest.machine, vmWorker: "${worker}?reopen" };`;
+const probeOnRestart = way === "kill" && flushedByte;
+const site: TestSite = await new TestSite({ first(req, res, path) {
+	if (probeOnRestart && (path === "/" || path === "/index.html")) {
+		const html = readFileSync(site.dir + "/index.html", "utf8");
+		res.writeHead(200, {
+			"content-type": "text/html; charset=utf-8", "cache-control": "no-store",
+			"cross-origin-opener-policy": "same-origin", "cross-origin-embedder-policy": "require-corp",
+		}).end(html.replace("<head>", '<head><script src="/tools/pair-probe.js"></script>'));
+		return true;
+	}
+	if (probeOnRestart && path === "/tools/pair-probe.js") {
+		res.writeHead(200, { "content-type": "text/javascript", "cache-control": "no-store" }).end(check ? reopenProbe : "");
+		return true;
+	}
 	if (path === "/tools/close-sent" && activatedClose && way === "close") {
 		if (release && req.method === "POST") {
 			sentAtClose = true;
@@ -81,6 +97,7 @@ try {
 	await tab.p.evaluate("void bunix.first()");
 	await tab.waitRunning();
 	for (let i = 0; i < rounds; i++) {
+		check = undefined;
 		const tables = process.env.PAIR_EXT4 === "1" ? await inodeTables(tab) : null;
 		const oldMarker = randomUUID();
 		let marker = oldMarker;
@@ -94,7 +111,7 @@ try {
 		if (changedDisk || process.env.PAIR_BLOCKS === "1") query.set("blocks", "");
 		if (activatedClose) query.set("activated-close", "");
 		if (flushedByte) query.set("durable", "");
-		const verify = retainedCopy ? `globalThis.bunixTest ??= {}; bunixTest.machine = { ...bunixTest.machine, vmWorker: "${worker}?retained-copy" };` : flushedByte ? `globalThis.bunixTest ??= {}; bunixTest.machine = { ...bunixTest.machine, vmWorker: "${worker}?reopen" };` : "";
+		const verify = retainedCopy ? `globalThis.bunixTest ??= {}; bunixTest.machine = { ...bunixTest.machine, vmWorker: "${worker}?retained-copy" };` : flushedByte ? reopenProbe : "";
 		const script = `if (!sessionStorage.pairTried) {
 			sessionStorage.pairTried = "1";
 			globalThis.bunixTest ??= {};
@@ -142,7 +159,6 @@ try {
 		if (!confirmed) assert.equal(inspected.result.value.active, false);
 		if (confirmed) assert.notDeepEqual(generations.previous, generations.sealed);
 		reopened = undefined;
-		check = undefined;
 		if (generations.blocks?.guestFlush) {
 			const { disk, differentByteAt: at, oldGen, newGen } = generations.blocks;
 			check = { disk, at, oldGen, newGen };
@@ -190,7 +206,8 @@ try {
 			browser = await Chrome.launch(dir);
 			await (await browser.ctx.newPage()).goto("data:text/plain,Test%20in%20progress");
 		}
-		if (way !== "reload") tab = await Tab.open(browser, site, verify);
+		if (way === "kill") tab = await visit(browser, site);
+		else if (way === "close") tab = await Tab.open(browser, site, verify);
 		if (retainedCopy) {
 			assert.equal((await tab.waitRunning()).how, "source");
 			assert.equal(await tab.must("cat /home/user/pair-file"), oldMarker);

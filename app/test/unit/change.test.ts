@@ -199,11 +199,11 @@ test("a switch counts as off only when its test fails", async () => {
 test("an update of the desktop is kept in the record until it is done, and a refusal leaves the old one", async () => {
 	const pack = { group: "desktop", needs: [], packages: ["bunix-desktop"], bytes: 1, space: 1, seconds: 1, layer: null, packs: [], own: { part: "", brings: [], version: "2+b", size: 1, space: 1 } };
 	for (const [refuse, left] of [["", []], ["install", ["desktop"]]] as const) {
-		const w = world({ has: ["desktop"] });
+		const w = world({ has: ["python"] });
 		w.refuse = refuse;
 		assert.deepEqual((await w.go({ add: [], remove: [], update: true }, pack)).left, left);
 		assert.equal(w.writes[0]!.change?.update, true);
 		assert.equal(w.record.change, undefined);
-		assert.deepEqual(w.record.features, ["desktop"]);
+		assert.deepEqual(w.record.features, ["python"]);
 	}
 });

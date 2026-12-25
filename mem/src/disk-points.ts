@@ -10,13 +10,18 @@ export async function openRecoveryPoint(snap: SnapFile, now: MachineNow, fresh?:
 	if (match.ok) return match;
 	if (match.code === "disk-failed") throw new CodedError(match.code, match.detail);
 	if (!["snapshot-other-cpus", "snapshot-old", "snapshot-other-disk"].includes(match.code)) return match;
-	let refusal = match.code === "snapshot-other-cpus" ? new CodedError(match.code, match.detail) : undefined;
+	let refusal: CodedError | undefined;
+	let damaged = false;
 	const found = await snap.findRecovery(async () => {
 		const meta = snap.meta<SnapMeta>();
 		if (!meta || meta.version !== 2 || meta.disks.length !== now.disks.length) return null;
 		const profile = profileMatches(meta, now);
 		if (!profile.ok && profile.code !== "snapshot-other-cpus") return null;
-		if (!await prepare(snap, meta, now, profile.ok)) return null;
+		const result = await prepare(snap, meta, now, profile.ok);
+		if (result !== "ready") {
+			damaged ||= result === "damaged";
+			return null;
+		}
 		if (profile.ok) return meta;
 		// Keep searching. Another complete pair can fit the requested profile.
 		refusal ??= new CodedError(profile.code, profile.detail);
@@ -24,21 +29,26 @@ export async function openRecoveryPoint(snap: SnapFile, now: MachineNow, fresh?:
 	});
 	if (found) return { ok: true, meta: found };
 	if (refusal) throw refusal;
+	if (match.code === "snapshot-other-cpus") {
+		// The initial disks matched. Keep them intact if the RAM check failed.
+		if (damaged) throw new CodedError("snapshot-damaged", "no complete RAM image matches the disks");
+		throw new CodedError("disk-failed", "the disks changed during recovery");
+	}
 	return match;
 }
 
-async function prepare(snap: SnapFile, meta: SnapMeta, now: MachineNow, activate: boolean): Promise<boolean> {
+async function prepare(snap: SnapFile, meta: SnapMeta, now: MachineNow, activate: boolean): Promise<"ready" | "wrong-disk" | "damaged"> {
 	const views: DiskPointView[] = [];
 	try {
 		for (const [index, saved] of meta.disks.entries()) {
 			const disk = now.disks[index]!;
-			if (!disk.snapshotState) return false;
+			if (!disk.snapshotState) return "wrong-disk";
 			const live = disk.snapshotState();
-			if (live.identity !== saved.identity || (live.stamp ?? "") !== (saved.stamp ?? "")) return false;
+			if (live.identity !== saved.identity || (live.stamp ?? "") !== (saved.stamp ?? "")) return "wrong-disk";
 			if (live.gen === saved.gen) continue;
-			if (live.gen < saved.gen || typeof saved.point !== "string" || !saved.point || !disk.openSnapshotPoint) return false;
+			if (live.gen < saved.gen || typeof saved.point !== "string" || !saved.point || !disk.openSnapshotPoint) return "wrong-disk";
 			const view = await disk.openSnapshotPoint(saved);
-			if (!view) return false;
+			if (!view) return "wrong-disk";
 			views.push(view);
 		}
 		// Release every prepared view on error. Until activation all drives still show their live data.
@@ -46,13 +56,13 @@ async function prepare(snap: SnapFile, meta: SnapMeta, now: MachineNow, activate
 			await snap.verify();
 		} catch (error) {
 			if (codeOf(error) !== "snapshot-damaged") throw error;
-			return false;
+			return "damaged";
 		}
-		if (!activate) return true;
+		if (!activate) return "ready";
 		for (const view of views) view.activate();
 		const wrong = disksDiffer(meta.disks, now.disks);
 		if (wrong) throw new CodedError("disk-failed", wrong.detail);
-		return true;
+		return "ready";
 	} finally {
 		for (const view of views.reverse()) view.close();
 	}

@@ -58,3 +58,17 @@ network case in the saver unit test returned `snapshot-old` with the
 original code. The repair takes a running checkpoint after that refusal.
 It then checks the disk and pending input after the requested interval.
 The job, network and page-event cases all pass on hosted Linux.
+
+## TCP after handover
+
+On hosted Linux `#1-e426d0d6 SMP Mon Nov 30 11:56:00 UTC 2026`,
+Chrome for Testing 161.0.8219.4 and set5 repeated the first compaction
+failure on b492b89 and 6657dea. In 600 simulated seconds, each planner
+requested zero checkpoints. The joined planner requested five.
+
+With the joined runtime at 1b266e11, the browser received 669 ordered
+lines through five compactions. A key cancelled release and reached
+the guest once. A second tab resumed the guest while the source tab
+was open. After the source tab closed, the guest sent 73 on a new TCP
+connection and received a reply with sum 73. All nine stress rounds
+and the types, memory and app gate passed on the same runtime.

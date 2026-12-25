@@ -179,13 +179,27 @@ the RAM before it selects any view and checks all disk states again before
 starting Linux. The disk backend must persist the map and its blocks
 across restart for this interface to provide recovery.
 
-If the newest save has a different disk or generation, the reader tries
+If the newest save has a different disk, generation or CPU count, the reader tries
 the retained heads in sequence order. A head that matches all live disks
 needs no stored disk map. It checks each candidate
 against all live disks, including the rule for protected writes.
 It loads RAM from the head whose disk views passed. If every candidate
 is refused, the newest head stays selected and the live disks stay open.
-A storage read error stops startup.
+A storage read error stops startup. If a valid pair requires a different
+CPU count and no compatible pair can start, startup refuses the change.
+The refusal leaves the live disk and its retained views intact.
+
+Run each release check on the built site with a fresh browser profile.
+
+| Command | Required result |
+| --- | --- |
+| `node app/test/again.ts kill --rounds 20 --quiet 8 --require-park --timings` | Keep the first visit in the series. All 20 guests must park and restore the shell variable, file and terminal marker. |
+| `node mem/test/return-close.ts reload sealed` | Interrupt the first replacement save after the disk seal. The untouched guest must resume with both markers and zero dialogs. |
+| `node mem/test/return-close.ts reload published` | Reload after RAM publication. Both markers must return with zero dialogs. |
+| `node mem/test/return-close.ts reload sealed 1 --confirmed-write` | Keep the newer synced file. If the guest resumes, its tmpfs marker must have the newer value too. |
+
+Record a separate result for each command. The sealed check currently
+reproduces a loss of tmpfs on the set5 guest.
 
 To inspect writes on an untouched return, run
 `PAIR_TRACE=1 node mem/test/return-close.ts reload sealed` on a built

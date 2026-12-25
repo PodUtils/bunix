@@ -10,7 +10,8 @@ const [way, phase, count = "1"] = process.argv.slice(2), rounds = Number(count);
 const confirmed = process.argv[5] === "--confirmed-write";
 if (process.argv.length > (confirmed ? 6 : 5)) throw new Error("unknown return-close option");
 if (!["close", "reload", "kill"].includes(way!) ||
-	!["sealed", "body-write", "body-flush", "head-write", "head-flush", "published"].includes(phase!) ||
+	confirmed && phase === "pending" ||
+	!["pending", "sealed", "body-write", "body-flush", "head-write", "head-flush", "published"].includes(phase!) ||
 	!Number.isSafeInteger(rounds) || rounds < 1) throw new Error("use close, reload or kill, a save phase and a positive round count");
 
 const worker = "/tools/pair-worker.js";
@@ -60,11 +61,18 @@ try {
 		}
 		const stop = AbortSignal.timeout(45_000);
 		const evidence = await Promise.race([gate.promise, new Promise<never>((_, reject) =>
-			stop.addEventListener("abort", () => reject(new Error("first save did not reach " + phase)), { once: true }))]);
+			stop.addEventListener("abort", () => reject(new Error("the guest did not reach " + phase)), { once: true }))]);
 		const generations = JSON.parse(evidence);
-		assert.ok(Array.isArray(generations.previous) && generations.previous.length > 0);
-		assert.equal(generations.previous.length, generations.sealed.length);
-		assert.ok([...generations.previous, ...generations.sealed].every(Number.isSafeInteger));
+		if (phase === "pending") {
+			assert.equal(generations.how, "resumed");
+			assert.equal(generations.pending, true);
+			assert.equal(generations.writes.flushes.completed, 0);
+			assert.ok(generations.writes.firstRequests.some((r: { held: boolean }) => r.held));
+		} else {
+			assert.ok(Array.isArray(generations.previous) && generations.previous.length > 0);
+			assert.equal(generations.previous.length, generations.sealed.length);
+			assert.ok([...generations.previous, ...generations.sealed].every(Number.isSafeInteger));
+		}
 		// Playwright evaluate grants user activation. Inspect this document without it.
 		const observer = await browser.ctx.newCDPSession(tab.p);
 		const inspected: { result: { value: { active: boolean; how: string } } } = await observer.send("Runtime.evaluate", {

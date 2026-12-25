@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: 0BSD
 // Stop one storage operation of the first save in this worker.
+import { Hold } from "../../../disk/src/hold.ts";
+import { Vm } from "../../src/vm.ts";
 import type { SnapMeta } from "../../src/guard.ts";
 import { SnapFile } from "../../src/snapfile.ts";
 import { DATA } from "../../src/snaphead.ts";
@@ -8,16 +10,31 @@ import "../../../app/src/vm-worker.ts";
 
 const query = new URL(location.href).searchParams;
 const phase = query.get("phase");
-const writes = query.has("writes") ? traceReturnWrites() : undefined;
+const writes = query.has("writes") || phase === "pending" ? traceReturnWrites() : undefined;
 let first = true, saving = false, reached = false;
 let generations: string;
 function stop(step: string) {
-	if (!saving || reached || step !== phase) return;
+	if ((!saving && step !== "pending") || reached || step !== phase) return;
 	reached = true;
 	const request = new XMLHttpRequest();
 	request.open("GET", "/tools/pair-stop/" + step, false);
 	request.setRequestHeader("X-Pair-Generations", generations);
 	request.send();
+}
+
+// A pending write has no seal. Check the VM and the guest flush count at the cut.
+if (phase === "pending") {
+	let restored: Vm | undefined;
+	const start = Vm.start, pass = Hold.prototype.pass;
+	Vm.start = async (...args) => restored = await start(...args);
+	Hold.prototype.pass = function (bytes, change) {
+		const result = pass.call(this, bytes, change);
+		if (!reached && this.waits && restored?.untouched) {
+			generations = JSON.stringify({ how: restored.report.how, pending: true, writes: writes!() });
+			stop("pending");
+		}
+		return result;
+	};
 }
 
 const open = SnapFile.open;

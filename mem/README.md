@@ -195,6 +195,12 @@ until the first seal. It gives the offsets and sizes of the first 24.
 A held request may complete much later. The resume flag shows time
 overlap with the guest command. It cannot identify the issuing process.
 
+Run `node mem/test/return-close.ts kill pending 2` to interrupt the
+return while a disk request waits. The worker must still report that
+the old save matches. The trace must show no completed flush. The next
+visit must resume both the file and the value in tmpfs. This check
+covers the wait before a seal. Run the sealed case separately.
+
 An interrupted save can follow a confirmed write. To check this case, run
 `node mem/test/return-close.ts kill sealed 1 --confirmed-write`.
 The first pair contains one value in a file and in tmpfs. After resume,

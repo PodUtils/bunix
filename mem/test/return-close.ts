@@ -14,6 +14,20 @@ if (!["close", "reload", "kill"].includes(way!) ||
 	!["pending", "sealed", "body-write", "body-flush", "head-write", "head-flush", "published"].includes(phase!) ||
 	!Number.isSafeInteger(rounds) || rounds < 1) throw new Error("use close, reload or kill, a save phase and a positive round count");
 
+// Read the layout before sleep. No test command may wake the restored guest.
+async function inodeTables(tab: Tab) {
+	const block = Number(await tab.must("LC_ALL=C dumpe2fs -h /dev/wdb 2>/dev/null | awk '/^Block size:/ {print $3}'", "root"));
+	const list = await tab.must("LC_ALL=C dumpe2fs -g /dev/wdb 2>/dev/null | awk -F: 'NF==7 && $7+0>0 {print $1,$7}'", "root");
+	assert.ok(Number.isSafeInteger(block) && block > 0 && list, "the ext4 layout is missing");
+	const groups = new Map<number, number>();
+	for (const line of list.split("\n")) {
+		const [group, start] = line.split(" ").map(Number);
+		assert.ok(Number.isSafeInteger(group) && Number.isSafeInteger(start));
+		groups.set(start! * block, group!);
+	}
+	return groups;
+}
+
 const worker = "/tools/pair-worker.js";
 const options = workerSite("pair-worker.ts", worker);
 let gate: ReturnType<typeof Promise.withResolvers<string>> | undefined;
@@ -38,6 +52,7 @@ try {
 	await tab.p.evaluate("void bunix.first()");
 	await tab.waitRunning();
 	for (let i = 0; i < rounds; i++) {
+		const tables = process.env.PAIR_EXT4 === "1" ? await inodeTables(tab) : null;
 		let marker = randomUUID();
 		await tab.must(`echo ${marker} > /home/user/pair-file && echo ${marker} > /dev/shm/pair-ram && sync`);
 		await tab.p.evaluate("bunix.session.sleep()");
@@ -48,7 +63,7 @@ try {
 			sessionStorage.pairTried = "1";
 			globalThis.bunixTest ??= {};
 			${confirmed ? "bunixTest.session = { ...bunixTest.session, auto: false };" : ""}
-			bunixTest.machine = { ...bunixTest.machine, vmWorker: "${worker}?phase=${phase}${process.env.PAIR_TRACE === "1" ? "&writes" : ""}" };
+			bunixTest.machine = { ...bunixTest.machine, vmWorker: "${worker}?phase=${phase}${tables || process.env.PAIR_TRACE === "1" ? "&writes" : ""}" };
 		}`;
 		tab = await Tab.open(browser, site, script);
 		if (confirmed) {
@@ -63,6 +78,9 @@ try {
 		const evidence = await Promise.race([gate.promise, new Promise<never>((_, reject) =>
 			stop.addEventListener("abort", () => reject(new Error("the guest did not reach " + phase)), { once: true }))]);
 		const generations = JSON.parse(evidence);
+		if (tables) for (const row of generations.writes.firstRequests) {
+			if (row.op === "zero") row.inodeTableGroup = tables.get(row.off) ?? null;
+		}
 		if (phase === "pending") {
 			assert.equal(generations.how, "resumed");
 			assert.equal(generations.pending, true);

@@ -265,4 +265,4 @@ writeFileSync(join(out, "_headers"), `/*
 /
   Cache-Control: public, max-age=0, must-revalidate, no-transform
 ${share.map((f) => `/${basename(f)}\n  Content-Type: text/plain; charset=utf-8\n`).join("")}${["p", "c"].map((d) => `/${d}/*\n  Cache-Control: public, max-age=31536000, immutable\n`).join("")}`);
-console.log(`pack: build ${build}, release ${name.slice(0, 12)} (${release.title}), ${Object.entries(systems).map(([id, s]) => `${id}: golden ${s.golden ? `${(parts[s.golden]!.bytes / 1e6).toFixed(1)} MB` : "none"}, first start ${(s.firstBytes / 1e6).toFixed(1)} MB`).join("; ")}`);
+console.log(`pack: build ${build}, release ${name.slice(0, 12)} (${release.title}), ${Object.entries(systems).map(([id, s]) => `${id}: golden ${s.golden ? `${(parts[s.golden]!.bytes / 1e6).toFixed(1)} MB` : "none"}, base start estimate ${(s.firstBytes / 1e6).toFixed(1)} MB`).join("; ")}`);

@@ -168,7 +168,7 @@ export interface System {
 	cpus: number;
 	memoryMiB: number;
 	diskGiB: number;
-	/** Bytes that a first start gets before the prompt. */
+	/** Build estimate for a base start. Setup choices and HTTP compression change the actual transfer. */
 	firstBytes: number;
 }
 

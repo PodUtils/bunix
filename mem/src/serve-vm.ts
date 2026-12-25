@@ -155,7 +155,8 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 			post({ t: "exit", code: x.code, reason: x.reason, kind: x.kind, saved });
 		});
 		for (;;) try {
-			await vm.startAgent();
+			// On a cold boot the terminal service can start well after the login prompt.
+			await vm.startAgent(vm.report?.how === "booted" ? 90_000 : undefined);
 			return post({ t: "user" });
 		} catch (e) {
 			// A guest that still loads its programs from the network is late, and not broken.

@@ -6,11 +6,13 @@
 // release three wrote programs into it that were never installed.
 
 import type { Content } from "../content.ts";
-import { releaseFor } from "../releases.ts";
+import { releaseFor, type Fit } from "../releases.ts";
 import type { Feature, Release, System } from "../release.ts";
 import { bundled, closure } from "./choices.ts";
 
 export interface Here {
+	/** The release that supplied the package trials and their files. */
+	packageRelease: Release | null;
 	/** What the page shows, each with its packages. */
 	all: Record<string, Feature>;
 	/** Those that are in this Linux. */
@@ -30,23 +32,24 @@ interface PublishedPrograms {
 }
 
 /** Find the trials for this base image. Package installation does not change the layers. */
-async function triedFor(image: string, newest: Release | null, published?: PublishedPrograms): Promise<Record<string, Feature>> {
-	if (!newest) return {};
+async function triedFor(image: string, newest: Release | null, published?: PublishedPrograms): Promise<Fit | null> {
+	if (!newest) return null;
 	if (!published) {
-		const matches = Object.values(newest.systems).filter((s) => s.image === image);
-		return matches.length === 1 ? matches[0]!.features ?? {} : {};
+		const matches = Object.keys(newest.systems).filter((id) => newest.systems[id]!.image === image);
+		return matches.length === 1 ? { system: matches[0]!, release: newest } : null;
 	}
 	const { system, content } = published;
 	const current = newest.systems[system];
-	if (current?.image === image) return current.features ?? {};
+	if (current?.image === image) return { system, release: newest };
 	const fit = await releaseFor({ image, system }, newest, content).catch(() => null);
-	return fit?.system === system ? fit.release.systems[system]?.features ?? {} : {};
+	return fit?.system === system ? fit : null;
 }
 
 /** `present`: which of these packages are in Linux. Null: Linux does not say it, and the record counts. */
 export async function look(system: System, record: string[], newest: Release | null, present: (names: string[]) => Promise<string[] | null>, published?: PublishedPrograms): Promise<Here> {
 	// A machine of release three does not know the packages of its layers. A release with the same image has tried them.
-	const tried = await triedFor(system.image, newest, published);
+	const fit = await triedFor(system.image, newest, published);
+	const tried = fit?.release.systems[fit.system]?.features ?? {};
 	const saved = system.features ?? {};
 	const layered = (id: string) => !!system.layered?.includes(id) || !!saved[id]?.onBase;
 	const known = Object.fromEntries(Object.entries(saved).map(([id, f]): [string, Feature] => {
@@ -69,5 +72,5 @@ export async function look(system: System, record: string[], newest: Release | n
 	// What is there without what it needs can only go. Else its tick would ask for the rest.
 	const all = Object.fromEntries(ids.filter(can).map((id) => [id, { ...known[id]!, needs: known[id]!.needs.filter((n) => mine.includes(n) || can(n)) }]));
 	const has = bundled(all, mine);
-	return { all, has, stays: has.filter((id) => !changes(all[id]!)), never: ids.filter((id) => !can(id)) };
+	return { packageRelease: fit?.release ?? null, all, has, stays: has.filter((id) => !changes(all[id]!)), never: ids.filter((id) => !can(id)) };
 }

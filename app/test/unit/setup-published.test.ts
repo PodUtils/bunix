@@ -2,7 +2,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Content } from "../../src/content.ts";
-import type { Feature, System } from "../../src/release.ts";
+import { contentPath, digestOf, type Feature, type System } from "../../src/release.ts";
+import { packageFile } from "../../src/setup/work.ts";
 import { look } from "../../src/setup/here.ts";
 import { asRoot, MemCaches, MemDir, release, site } from "./fakes.ts";
 
@@ -66,4 +67,26 @@ test("a desktop supplied by a layer or the base image stays when a package becom
 	const installed = await look(plain, ["desktop"], tried.release, async (names) => names);
 	assert.deepEqual(installed.has, ["desktop"]);
 	assert.deepEqual(installed.stays, []);
+});
+
+test("the archived trial supplies the package file after the site changes its image", async () => {
+	const old = await release({}, hasDesktop([]));
+	const tried = await release({}, hasDesktop(["bunix-desktop"]));
+	const current = await release({ image: "another image" }, hasDesktop([]));
+	const bytes = new TextEncoder().encode("package file from the older release");
+	const digest = await digestOf(bytes), file = "bunix-desktop.deb";
+	tried.release.systems.test!.features!.desktop!.own = { part: digest, brings: [] };
+	tried.release.parts[digest] = { role: "package", need: "demand", bytes: bytes.length, files: [file] };
+	const manifest = new TextEncoder().encode(JSON.stringify(tried.release)), name = await digestOf(manifest);
+	const saved = old.release.systems.test!, sent: string[] = [];
+	const files = new Map([
+		["releases.json", new TextEncoder().encode(JSON.stringify({ format: 1, releases: [name], images: { [saved.image]: name } }))],
+		[contentPath(name, "release.json"), manifest], [contentPath(digest, file), bytes],
+	]);
+	const content = new Content({ page: new URL("http://site/"), fetch: site(files, sent), caches: new MemCaches(), root: asRoot(new MemDir()) });
+	const here = await look(saved, [], current.release, async () => [], { system: "test", content });
+	assert.equal(here.all.desktop?.own?.part, digest);
+	assert.equal(sent.some((url) => url.endsWith(file)), false);
+	assert.ok(here.packageRelease);
+	assert.deepEqual(await packageFile(content, here.packageRelease, digest), bytes);
 });

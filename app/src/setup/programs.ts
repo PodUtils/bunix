@@ -148,11 +148,11 @@ export class Programs {
 		show("setup");
 		root.querySelector<HTMLElement>("h1")?.focus({ preventScroll: true });
 		try {
-			const { all } = await this.#look(session);
+			const { all, packageRelease } = await this.#look(session);
 			stop.signal.throwIfAborted();
 			const { left, failed, kept } = await runChange({
 				system: { ...session.system, features: { ...session.system.features, ...all } }, record: () => session.record, machine: () => session.machine, set: (x) => session.set(x), stop: stop.signal, pause,
-				file: (d) => packageFile(app.content, app.newest?.parts[d] ? app.newest : session.release, d),
+				file: (d) => packageFile(app.content, packageRelease?.parts[d] ? packageRelease : session.release, d),
 				view: {
 					...asking((x) => {
 						trouble.show(x);

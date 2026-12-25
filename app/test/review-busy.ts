@@ -42,7 +42,7 @@ function setupPause(withMirror: boolean): Case {
 			x.ok(end, "the primary returned 429");
 			let visible = false;
 			while (Date.now() < end) {
-				visible ||= await t.p.evaluate<boolean>("document.querySelector('.site-busy')?.checkVisibility() ?? false");
+				visible ||= await t.p.evaluate<boolean, void>("document.querySelector('.site-busy')?.checkVisibility() ?? false");
 				await sleep(100);
 			}
 			for (const limit = Date.now() + 30_000; !recovered && Date.now() < limit;) await sleep(100);

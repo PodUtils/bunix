@@ -7,15 +7,16 @@ import { chromium } from "playwright-core";
 import { FIRST, TEXT, prompt, serve, sleep, type, until } from "../../../scripts/site-user.mjs";
 import { delayMaintenance, maskMaintenance, maintenanceLog, units, verifyLater } from "./maintenance.mjs";
 import { observeProbe } from "./probe-requests.mjs";
+import { backupPages } from "./backup-pages.mjs";
 import { bootResult, watchSetupBoot } from "./boot-route.mjs";
 import { deferBackground, prefixResult, takeLastSample, traceGuestReads, watchPrefix } from "./prefix.mjs";
 
 const [choice, oldDir, newDir, mode = "pairs", service] = process.argv.slice(2);
-if (!["text", "recommended"].includes(choice) || !oldDir || !newDir || !["pairs", "later-pairs", "trace", "scene-trace", "boot-trace", "boot-pairs", "probe-trace", "prefix-trace", "fill-trace", "fill-pairs", "maintenance-trace", "sample"].includes(mode)) {
-	throw Error("Usage: node design/site/test/first-visit.mjs text|recommended OLD_DIR NEW_DIR [pairs|later-pairs|trace|scene-trace|boot-trace|boot-pairs|probe-trace|prefix-trace|fill-trace|fill-pairs|maintenance-trace|sample] [dpkg-db-backup.service|systemd-tmpfiles-clean.service|later]");
+if (!["text", "recommended"].includes(choice) || !oldDir || !newDir || !["pairs", "later-pairs", "trace", "scene-trace", "boot-trace", "boot-pairs", "probe-trace", "prefix-trace", "fill-trace", "fill-pairs", "maintenance-trace", "backup-pages", "sample"].includes(mode)) {
+	throw Error("Usage: node design/site/test/first-visit.mjs text|recommended OLD_DIR NEW_DIR [pairs|later-pairs|trace|scene-trace|boot-trace|boot-pairs|probe-trace|prefix-trace|fill-trace|fill-pairs|maintenance-trace|backup-pages|sample] [dpkg-db-backup.service|systemd-tmpfiles-clean.service|later]");
 }
 const dirs = [oldDir, newDir].map(dir => resolve(dir));
-const sceneTrace = mode === "scene-trace", sameMaintenance = mode === "maintenance-trace";
+const sceneTrace = mode === "scene-trace", sameMaintenance = mode === "maintenance-trace" || mode === "backup-pages";
 const laterPairs = mode === "later-pairs", maintenance = sameMaintenance || laterPairs;
 const later = laterPairs || service === "later";
 if (service && (!sameMaintenance || ![...units, "later"].includes(service))) throw Error("Unknown maintenance trial.");
@@ -25,7 +26,8 @@ if (bootTrace) assert.equal(choice, "text", "the boot comparison needs text only
 const fillTrace = mode === "fill-trace";
 const fillPairs = mode === "fill-pairs";
 const prefixTrace = mode === "prefix-trace" || fillTrace;
-const trialUnits = later ? [] : service ? [service] : units;
+if (mode === "backup-pages" && service) throw Error("The page sample changes only the daily backup");
+const trialUnits = mode === "backup-pages" ? ["dpkg-db-backup.service"] : later ? [] : service ? [service] : units;
 if (fillTrace || fillPairs) assert.equal(choice, "text", "the background comparison needs text setup");
 if (maintenance) assert.equal(choice, "text", "the maintenance comparison needs text setup");
 if (bootTrace || sceneTrace || sameMaintenance || prefixTrace || fillPairs) assert.equal(realpathSync(dirs[0]), realpathSync(dirs[1]), mode + " needs the same published directory twice");
@@ -136,6 +138,7 @@ async function visit(dir, index) {
 		probe?.close();
 		probe = null;
 		page.context().off("request", trace);
+		const pages = mode === "backup-pages" ? await backupPages(page) : null;
 		const hardware = tenPairs ? await page.evaluate(() => ({
 			logicalProcessors: navigator.hardwareConcurrency, browserMemoryGiB: navigator.deviceMemory ?? null
 		})) : null;
@@ -184,7 +187,7 @@ async function visit(dir, index) {
 			activity = await maintenanceLog(page, trial ? trialUnits : [], Number(stamp[1]), wallSeconds);
 			if (trial && later) activity.finished = await verifyLater(page, activity, wallSeconds);
 		}
-		return { browser: browser.version(), recipe, ...(measuredProbe ? { probe: measuredProbe } : {}), ...(boot ? { boot } : {}), ...(hardware ? { hardware } : {}), ...(prefix ? { prefix } : {}), ...(offline ? { offline } : {}), ...(activity ? { activity } : {}), ...(sceneTrace ? { dynamicScene: !skip } : {}), ...(timed ? { marks } : {}), ...(!tenPairs ? { requests } : {}) };
+		return { browser: browser.version(), recipe, ...(pages ? { pages } : {}), ...(measuredProbe ? { probe: measuredProbe } : {}), ...(boot ? { boot } : {}), ...(hardware ? { hardware } : {}), ...(prefix ? { prefix } : {}), ...(offline ? { offline } : {}), ...(activity ? { activity } : {}), ...(sceneTrace ? { dynamicScene: !skip } : {}), ...(timed ? { marks } : {}), ...(!tenPairs ? { requests } : {}) };
 	} finally {
 		probe?.close();
 		try { await browser?.close(); } finally { server.stop(); }

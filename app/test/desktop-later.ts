@@ -48,9 +48,9 @@ async function begin(x: Bench, t: Tab, ids: string[]): Promise<void> {
 async function finish(x: Bench, t: Tab): Promise<void> {
 	await until(t, "the end of the installation", "document.getElementById('setup').dataset.page === 'ready'", 20 * 60_000);
 	x.match(await text(t), /The desktop is installed\. To open it, Linux has to restart once\./);
-	await t.mayStartAnew("a desktop came to this Linux");
 	await t.p.click("#setup button.main");
 	await opened(t);
+	await t.mayStartAnew("a desktop came to this Linux");
 }
 
 async function add(x: Bench, t: Tab, ids: string[]): Promise<void> {

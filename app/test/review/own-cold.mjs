@@ -267,8 +267,12 @@ async function repairFromBackup(x, pageFault, openDialog = false, saveData = fal
 				globalThis.reviewDone = navigator.locks.request(lockName(id), () =>
 					checkOwnStart(bunix, record, release, new AbortController().signal));
 			}, id);
-		} else back = await Tab.open(x.b, address);
-		await back.waitFor("document.querySelector('dialog[open]') || document.body.dataset.view === 'problem' || globalThis.bunix?.session?.state === 'running'");
+		} else back = await Tab.open(x.b, address, saveData ? "delete globalThis.showDirectoryPicker" : "");
+		try {
+			await back.waitFor("document.querySelector('dialog[open]') || document.body.dataset.view === 'problem' || globalThis.bunix?.session?.state === 'running'");
+		} finally {
+			if (!openDialog) await picture(back, "own-" + pageFault + "-startup");
+		}
 		const state = await pageState(back);
 		x.ok(state.state !== "running", "repair must be available before the guest starts");
 		const reason = pageFault === "missing" ? /missing|can.t find|couldn.t find|not found/i : /damaged|corrupt|unreadable|couldn.t read/i;
@@ -281,24 +285,24 @@ async function repairFromBackup(x, pageFault, openDialog = false, saveData = fal
 			const [picker] = await Promise.all([back.p.waitForEvent("filechooser"), action.click()]);
 			await picker.setFiles(file);
 		};
-		if (openDialog) {
-			await picture(back, "own-" + pageFault);
-			if (saveData) {
-				const beforeExport = await diskSnapshot(back, id);
-				const file = back.p.waitForEvent("download", { timeout: 120_000 });
-				await panel.getByRole("button", { name: "Save my data disk" }).click();
-				const dir = join(x.dir, "export");
-				mkdirSync(dir);
-				const archive = join(dir, "export.tar");
-				await (await file).saveAs(archive);
-				x.eq(execFileSync("tar", ["-tf", archive], { encoding: "utf8" }).trim(), "data.img", "one data disk in the archive");
-				execFileSync("tar", ["-xf", archive, "-C", dir, "data.img"], { timeout: 60_000 });
-				const bytes = readGuestFile(join(dir, "data.img"), "/home/user/after-backup");
-				x.eq(bytes.length, 8192, "exported file size");
-				x.eq(createHash("sha256").update(bytes).digest("hex"), sum.split(" ")[0], "exported user bytes");
-				x.eq(await diskSnapshot(back, id), beforeExport, "export preserved the source bytes and removed its temporary directory");
-				x.note("GNU tar extracted data.img. An ext4 reader read the current 8192-byte user file before any repair.");
-			}
+		if (openDialog) await picture(back, "own-" + pageFault);
+		if (saveData) {
+			const beforeExport = await diskSnapshot(back, id);
+			const file = back.p.waitForEvent("download", { timeout: 120_000 });
+			await panel.getByRole("button", { name: "Save my data disk" }).click();
+			const dir = join(x.dir, "export");
+			mkdirSync(dir);
+			const archive = join(dir, "export.tar");
+			await (await file).saveAs(archive);
+			x.eq(execFileSync("tar", ["-tf", archive], { encoding: "utf8" }).trim(), "data.img", "one data disk in the archive");
+			execFileSync("tar", ["-xf", archive, "-C", dir, "data.img"], { timeout: 60_000 });
+			const bytes = readGuestFile(join(dir, "data.img"), "/home/user/after-backup");
+			x.eq(bytes.length, 8192, "exported file size");
+			x.eq(createHash("sha256").update(bytes).digest("hex"), sum.split(" ")[0], "exported user bytes");
+			x.eq(await diskSnapshot(back, id), beforeExport, "export preserved the source bytes and removed its temporary directory");
+			x.note("GNU tar extracted data.img. An ext4 reader read the current 8192-byte user file before any repair.");
+		}
+		if (openDialog || saveData) {
 			await choose({ name: "incomplete.bunix", mimeType: "application/octet-stream", buffer: Buffer.from("incomplete") });
 			await back.p.getByRole("status").filter({ hasText: /copy is damaged/i }).waitFor();
 		}
@@ -352,6 +356,7 @@ const dialogSite = { first(_req, res, path) {
 } };
 
 await main({
+	"save-data-page": { run: x => repairFromBackup(x, "missing", false, true) },
 	"save-data": { options: dialogSite, run: x => repairFromBackup(x, "missing", true, true) },
 	"repair-dialog": { options: dialogSite, run: x => repairFromBackup(x, "damaged", true) },
 	"missing-dialog": { options: dialogSite, run: x => repairFromBackup(x, "missing", true) },

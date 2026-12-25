@@ -1,0 +1,122 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: 0BSD
+"""Select whole functions for a Firefox pack from one click-to-paint profile."""
+
+import argparse
+from collections import Counter, defaultdict
+import hashlib
+import json
+import os
+from pathlib import Path, PurePosixPath
+import sys
+from tempfile import TemporaryDirectory
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from a64aot.cfg import Image
+from a64aot.elf import Elf
+from a64aot.module import Module, Options
+
+
+def weight(report):
+    weights = defaultdict(Counter)
+    total = 0
+    for s in report["sites"]:
+        n = s["count"]
+        if type(n) is not int or n <= 0:
+            raise ValueError("invalid instruction sample count")
+        total += n
+        if s.get("pid") is None and s["path"].startswith("/"):
+            off = int(s["off"], 16)
+            if off < 0 or off % 4:
+                raise ValueError("invalid A64 file offset")
+            weights[s["path"]][off] += n
+    if not total or total != report["samples"] or report["dropped"] != 0:
+        raise ValueError("empty, inconsistent or dropped samples")
+    return weights
+
+
+def functions(root, paths, weights):
+    images, digests, ranked = {}, {}, []
+    for name in sorted(paths):
+        guest = PurePosixPath(name)
+        if guest.root != "/" or ".." in guest.parts or name not in weights:
+            raise ValueError(f"expected an absolute sampled guest file: {name}")
+        path = (root / guest.relative_to("/")).resolve(strict=True)
+        path.relative_to(root)
+        elf = Elf(path)
+        image = images[name] = Image(elf)
+        digests[name] = hashlib.sha256(elf.d).hexdigest()
+        counts = Counter()
+        for off, count in weights[name].items():
+            for va, start, length, _, flags in elf.load:
+                if flags & 1 and start <= off and off + 4 <= start + length:
+                    pc = va + off - start
+                    fn = image.owner(pc)
+                    if fn and elf.is_exec(pc):
+                        counts[fn.start] += count
+                    break
+        for pc, count in counts.items():
+            fn = image.funcs[pc]
+            words = (fn.end - fn.start) // 4
+            ranked.append((name, pc, words, count))
+    return images, digests, ranked
+
+
+def select(ranked, budget):
+    chosen = []
+    # Give scarce space to functions with more observed samples per source word.
+    for name, pc, words, count in sorted(ranked, key=lambda r: (-r[3] / r[2], r[0], r[1])):
+        if words <= budget:
+            chosen.append(dict(file=name, pc=pc, words=words, samples=count))
+            budget -= words
+    if not chosen:
+        raise ValueError("no sampled function fits the word budget")
+    return chosen
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("profile", type=Path)
+    p.add_argument("root", type=Path, help="tree of the exact guest ELFs")
+    p.add_argument("out", type=Path, help="new output directory")
+    p.add_argument("files", nargs="+", help="absolute guest file names")
+    p.add_argument("--words", type=int, default=50000)
+    p.add_argument("--select-only", action="store_true")
+    a = p.parse_args()
+    if a.words < 1 or len(set(a.files)) != len(a.files) or a.out.exists():
+        p.error("use a positive word budget, distinct files and a new output directory")
+    raw = a.profile.read_bytes()
+    report = json.loads(raw)
+    if report["phase"] != "first" or report["trial"] != "stock":
+        p.error("use a stock first-launch sample")
+    images, digests, ranked = functions(a.root.resolve(), a.files, weight(report))
+    chosen = select(ranked, a.words)
+    words = sum(r["words"] for r in chosen)
+    observed = sum(r["samples"] for r in chosen)
+    result = dict(release=report["release"], sampleSha256=hashlib.sha256(raw).hexdigest(),
+                  elfs=digests, totalSamples=report["samples"], selectedSamples=observed,
+                  sourceWords=words, functions=chosen)
+    print(f"{len(chosen)} functions, {words} source words, {observed} of {report['samples']} samples", flush=True)
+    with TemporaryDirectory(dir=a.out.parent) as d:
+        out = Path(d) / "result"
+        out.mkdir()
+        if not a.select_only:
+            opts = Options()
+            opts.jobs, opts.workload = 1, "firefox-start"
+            units = [(im, [im.funcs[r["pc"]] for r in chosen if r["file"] == name])
+                     for name, im in images.items()]
+            mod = Module([(im, fs) for im, fs in units if fs], opts)
+            mod.build(d, os.environ["LLVM"])
+            pack = Path(d) / "pack.wasm"
+            size = pack.stat().st_size
+            if not mod.words() or not 0 < size <= 40000000:
+                raise ValueError(f"empty translation or pack exceeds the size limit: {size} bytes")
+            pack.rename(out / "pack.wasm")
+            result["packBytes"] = size
+            print(f"{mod.words()} translated words, {size} pack bytes")
+        (out / "selection.json").write_text(json.dumps(result, indent=2) + "\n")
+        out.rename(a.out)
+
+
+if __name__ == "__main__":
+    main()

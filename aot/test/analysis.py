@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from asm import elf
+from firefox_pack import functions, select, weight
 from a64aot.cfg import Block, Image
 from a64aot.elf import Elf
 from a64aot.dec import decode
@@ -52,6 +53,24 @@ class AnalysisTest(unittest.TestCase):
 		for keys in (["file", "segment"], ["segment", "file"]):
 			elf = SimpleNamespace(hashes={10: keys})
 			self.assertEqual(profile.ran(elf), {40964: 18, 40968: 3})
+
+	def test_sample_at_file_offset(self):
+		start = 0x400000
+		with tempfile.TemporaryDirectory() as tmp:
+			root = Path(tmp)
+			path = root / "guest"
+			path.write_bytes(elf(start, [(start, bytes.fromhex("1f2003d5 c0035fd6"), 5, 0)]))
+			offset = Elf(path).off(start + 4)
+			sites = [{"path": "/guest", "off": hex(offset), "count": 5},
+			         {"path": "[anon]", "pid": 10, "off": "0x4000", "count": 2}]
+			report = {"sites": sites, "samples": 7, "dropped": 0}
+			_, _, ranked = functions(root, ["/guest"], weight(report))
+			self.assertEqual(select(ranked, 2), [dict(file="/guest", pc=start, words=2, samples=5)])
+			with self.assertRaisesRegex(ValueError, "budget"):
+				select(ranked, 1)
+			for field, value in (("samples", 8), ("dropped", 1)):
+				with self.assertRaisesRegex(ValueError, "samples"):
+					weight({**report, field: value})
 
 	def test_each_recording_contributes(self):
 		with tempfile.TemporaryDirectory() as directory:

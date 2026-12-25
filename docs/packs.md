@@ -349,3 +349,24 @@ code has a process ID and a virtual address. The report includes unknown
 samples and the number the kernel dropped. Sampling gives instruction
 shares. It does not measure seconds or the cost of a guest instruction.
 Use the ordinary site for the time and memory gates.
+
+### Build a pack from sampled Firefox functions
+
+Use the `stock-1-first.json` sample from the diagnostic site. Put copies
+of the named AArch64 files from those release disks under `ROOT`, at
+their guest paths. For example, use `dump.erofs --cat --path=NAME IMAGE`
+with the Firefox layer for libxul, Firefox and mozsqlite. Use a fresh
+output directory.
+
+```sh
+python3 aot/test/firefox_pack.py --words 50000 "$SAMPLES/stock-1-first.json" "$ROOT" "$TRIAL" \
+  /usr/lib/firefox-esr/libxul.so /usr/lib/firefox-esr/firefox-esr /usr/lib/firefox-esr/libmozsqlite3.so
+```
+
+The test maps each sampled file offset through its executable segment.
+It ranks whole functions by samples per source word. The selection lists
+each address, input digest and weight. Add `--select-only` to inspect the
+selection without LLVM. The build uses one compiler job. It refuses a
+pack above 40,000,000 bytes. Measure the actual download and total layer
+growth on the site. The selection count alone cannot establish coverage
+at run time or a gain in speed.

@@ -8,11 +8,11 @@ const wait = async (fn: () => Promise<unknown>, what: string, ms = 30_000): Prom
 };
 
 /**
- * A fault that is known (R7): the browser is killed in the middle of the first save after a return. The save before does not fit the disk any
- * more, the new one is not whole, and the next visit starts from the disk. The cure is a save that both can use. Edge finds its processes too
- * late to be killed in that moment.
+ * A fault that is known (R7): the browser is killed before the first save after a return is whole. The save before does not fit the disk any
+ * more, and the next visit starts from the disk. It has no save at all yet, so a kill in its first seconds is the same loss again. The cure is a
+ * save before the first one that stays good. The files are safe, and a tab that is closed or loaded again keeps its programs.
  */
-export const SOON = process.platform === "linux" ? "R7, the browser killed in the middle of the first save after a return" : undefined;
+export const SOON = "R7, the browser killed before the first save after a return is whole";
 
 /** Nobody has typed: no question can come, and the programs of the visits before stay. */
 export async function soon(x: Bench): Promise<void> {
@@ -47,12 +47,11 @@ export async function soon(x: Bench): Promise<void> {
 	};
 	for (const end of ["reload", "tab", "kill"]) for (const ms of [0, 50, 200, 500, 1000, 1800]) await again(end, ms);
 	x.note(`${how.length} ends in the first 2 s of a visit, with a question: ${how.filter((h) => h.endsWith("asked")).length}`);
-	// "kill 0" ends the visit that lived for 1.8 s, and that is the moment of the known fault.
-	const isKnown = (h: string) => !!SOON && h === "kill 0: booted snapshot-old";
+	const isKnown = (h: string) => /^kill \d+: booted snapshot-(old|none)$/.test(h);
 	// The program works all the time, so the browser can ask. But the programs are there again after each end.
 	x.eq(how.filter((h) => !isKnown(h) && !/: resumed(, asked)?$/.test(h)), [], "a page that ends soon after its return");
 	// The first save does not begin at the same moment each time: look for the fault some times more.
-	for (const ms of SOON ? [1500, 1650, 1800, 1950, 2100, 2250, 2400, 2550] : []) {
+	for (const ms of [1500, 1650, 1800, 1950, 2100, 2250, 2400, 2550]) {
 		if (how.some(isKnown)) break;
 		await sleep(ms);
 		await again("kill", 0);

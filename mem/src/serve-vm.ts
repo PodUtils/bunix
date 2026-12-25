@@ -73,7 +73,13 @@ const scope = globalThis as unknown as {
 const TAIL = 65536;
 /** A guest that read from the network in this time still loads (ms). */
 const LOADS_MS = 30_000;
-/** The first writes of a guest that came back wait at most so long (ms). The first save after a return comes before that, if nobody types. */
+/**
+ * Whether the first writes of a guest that came back wait (disk/src/hold.ts). Off: a program that somebody left running, and that flushes what it
+ * writes, stood still for 2.5 s after each return. On, a page that ends in that time loses nothing. A new worker of a page that ends now always waits:
+ * nobody is there to feel it.
+ */
+export const RETURN_WAITS = false;
+/** They wait at most so long (ms). The first save after a return comes before that, if nobody types. */
 const HOLD_MS = 3000;
 /** A PC that needed longer than this for the start (ms) also needs too long for a whole save while the page ends. */
 const QUICK_MS = 1000;
@@ -137,7 +143,7 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 				keepTail(data);
 				post({ t: "out", data }, [data.buffer]);
 			// After a return, what the guest writes by itself waits for its first use.
-			}, { ...hooks, holds: () => true });
+			}, { holds: () => RETURN_WAITS || renews, ...hooks });
 			// A page that only renews its worker has users who wait for their programs. So there it goes on waiting only when the page ends in this
 			// moment. The order for that can still be on its way, because the thread that sends it stands still.
 			if (used || renews && !(closing && Atomics.load(closing, 0) === 1)) vm.use();

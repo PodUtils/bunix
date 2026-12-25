@@ -36,7 +36,7 @@ export async function savedDisk(name, dir = new ModelDir()) {
 }
 
 export async function bootWorker(t, main, {
-	more = [], drive = new Drive(rng(51)), prepare, power = true, kernel = {}, root = {}, duringLoad, message = {}, hooks = {}, memoryMiB = 1,
+	more = [], drive = new Drive(rng(51)), prepare, power = true, kernel = {}, root = {}, duringLoad, message = {}, hooks = {}, memoryMiB = 1, waits = true,
 } = {}) {
 	const disks = [main, ...more], states = disks.map(d => d.snapshotState());
 	const memory = new Uint8Array(memoryMiB * 1048576), codec = codecWasm();
@@ -90,7 +90,8 @@ export async function bootWorker(t, main, {
 		delete globalThis.postMessage;
 		delete globalThis.onmessage;
 	});
-	serveVm({ openData: async () => main, moreDisks: async () => more, ...hooks, started: (running, restored) => {
+	// `waits`: the first writes wait after a return, whatever the switch in serve-vm.ts says. False: as the switch says.
+	serveVm({ ...(waits ? { holds: () => true } : {}), openData: async () => main, moreDisks: async () => more, ...hooks, started: (running, restored) => {
 		vm = running;
 		hooks.started?.(running, restored);
 	} });

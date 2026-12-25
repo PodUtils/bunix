@@ -113,6 +113,8 @@ export interface FreezeOptions {
 	park?: boolean;
 	/** The caller knows that no job of the user runs. */
 	noJobs?: boolean;
+	/** Automatic park needs the same frame count at the idle sample and at the link pause. */
+	idleFrames?: number;
 	/** Save the page cache of the guest too. */
 	keepCaches?: boolean;
 	page?: () => PageState;

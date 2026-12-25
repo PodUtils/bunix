@@ -314,11 +314,11 @@ export class Machine extends EventTarget {
 	 * "guest-works" when the user has a job, or when the guest cannot say that.
 	 * `noJobs`: the caller knows that there is none.
 	 */
-	park(o: { noJobs?: boolean } = {}): Promise<FreezeReport> {
+	park(o: { noJobs?: boolean; idleFrames?: number } = {}): Promise<FreezeReport> {
 		return this.#serial(() => this.#freeze({ ...o, park: true }));
 	}
 
-	async #freeze(o?: { keepCaches?: boolean; park?: boolean; noJobs?: boolean }): Promise<FreezeReport> {
+	async #freeze(o?: { keepCaches?: boolean; park?: boolean; noJobs?: boolean; idleFrames?: number }): Promise<FreezeReport> {
 		if (this.state !== "running") throw new CodedError("state", this.state);
 		this.#set("freezing");
 		try {

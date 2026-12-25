@@ -130,14 +130,14 @@ export class Saver {
 				if (step === "keep" && (allows?.("park") ?? true) && (this.unsavedInput || stalePark || staleReturn) && linkQuiet &&
 					(s.jobs === undefined || s.jobs?.length === 0)) {
 					try {
-						await this.keep("park", allows);
+						await this.keep("park", allows, s.frames);
 						return null;
 					} catch (e) {
 						if (!canSaveRunning(e)) throw e;
 					}
 					if ((await m.refresh()).sessions || this.#held || input !== this.#input || this.#s.machine !== m) return null;
 				}
-				await this.keep(step, allows);
+				await this.keep(step, allows, s.frames);
 			} catch (e) {
 				this.#s.log(`${step}: ${(e as Error).message}`);
 			}
@@ -148,7 +148,7 @@ export class Saver {
 	}
 
 	/** Save the machine. With "park" it then stands still until something needs it. The result is the bytes that it wrote. */
-	keep(step: Exclude<Step, "sleep" | null> = "park", allows?: AllowsSave): Promise<number> {
+	keep(step: Exclude<Step, "sleep" | null> = "park", allows?: AllowsSave, idleFrames?: number): Promise<number> {
 		return this.#s.serial(async () => {
 			const { machine: m, state, host, ops } = this.#s, t0 = host.now();
 			if (!m || state !== "running") throw new CodedError("state", state);
@@ -163,7 +163,7 @@ export class Saver {
 				if (m.ending) throw new CodedError("save-cancelled", "the page ends");
 				if (allows && !allows(step)) throw new CodedError("save-cancelled", "the operation is disabled");
 				const input = this.#input;
-				const { bytes } = step === "renew" ? (await m.compact()).freeze : step === "park" ? await m.park() : await m.freeze();
+				const { bytes } = step === "renew" ? (await m.compact()).freeze : step === "park" ? await m.park({ idleFrames }) : await m.freeze();
 				if (step === "park") this.#parkedAt = host.now();
 				if (step === "keep") await m.resume();
 				if (this.#s.machine === m) {

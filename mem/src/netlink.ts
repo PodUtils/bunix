@@ -104,7 +104,7 @@ export class GuestLink implements NetCard {
 	}
 
 	/** Resolves when the host side holds its frames back and the earlier ones are here. It rejects if that takes too long, or with the reason of `signal`. */
-	async pause(signal?: AbortSignal): Promise<void> {
+	async pause(signal?: AbortSignal, idleFrames?: number): Promise<void> {
 		this.#out.flush();
 		signal?.throwIfAborted();
 		const { promise, resolve, reject } = Promise.withResolvers<void>(), stop = () => reject(signal!.reason as Error);
@@ -114,6 +114,8 @@ export class GuestLink implements NetCard {
 		this.#port.postMessage({ t: "pause", id: ++this.#pauses } satisfies LinkMessage);
 		try {
 			await promise;
+			// The pause reply follows all frames sent before the host stopped delivery.
+			if (idleFrames !== undefined && this.frames !== idleFrames) throw new CodedError("save-cancelled", "network");
 		} finally {
 			clearTimeout(t);
 			signal?.removeEventListener("abort", stop);

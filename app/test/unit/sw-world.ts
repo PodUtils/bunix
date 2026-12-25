@@ -25,7 +25,7 @@ export async function worker(o: { script?: string; scriptType?: string; build?: 
 	const reply = (text: string, type: string) => new Response(text, { headers: { "content-type": type } });
 	const releasePath = `c/${await digestOf(new TextEncoder().encode(site.release))}/release.json`;
 	const digest = releasePath.split("/")[1]!;
-	site.releases = JSON.stringify({ format: 1, releases: [digest], builds: [id], images: { [RELEASE]: digest } });
+	site.releases = JSON.stringify({ format: 1, releases: [digest], builds: [id], images: { [RELEASE]: digest, [`${RELEASE}/${"c".repeat(64)}`]: digest } });
 	const shell = ["./", "site.json", "config.json", "releases.json", "icon.svg", workerPath, releasePath];
 	Object.assign(globalThis, {
 		SHELL: { ...Object.fromEntries(shell.map((path) => [path, null])), [workerPath]: await digestOf(new TextEncoder().encode("export {};")), ...(o.injected ? { "./": await digestOf(new TextEncoder().encode(pageOf(id))) } : {}) },

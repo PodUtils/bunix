@@ -129,7 +129,7 @@ function published(value: object): boolean {
 	if (!Array.isArray(builds) || !builds.length || !builds.every(isBuild)) return false;
 	if (!images || typeof images !== "object" || Array.isArray(images)) return false;
 	const entries = Object.entries(images), names = new Set(releases);
-	return entries.length > 0 && entries.every(([image, release]) => isDigest(image) && names.has(release));
+	return entries.length > 0 && entries.every(([base, release]) => base.split("/").every(isDigest) && names.has(release));
 }
 
 /** Check a shell file both at install and when recovering a missing entry. The page itself comes anew: a host can put a script into the copy that the browser has, and call that copy unchanged. */

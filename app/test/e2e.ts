@@ -5,6 +5,7 @@
 import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { soon, SOON } from "./soon.ts";
 import { main, type Bench } from "./case.ts";
 import { PROMPT, sleep, visit, type Tab } from "./site.ts";
 import { words } from "../src/words.ts";
@@ -378,45 +379,7 @@ await main({
 	} },
 
 	/** The page ends in the first moments after a return, and nobody has typed: no question can come, and the programs of the visits before stay. */
-	soon: { async run(x) {
-		let t = await x.first();
-		await t.waitRunning();
-		await t.waitText(PROMPT);
-		// It writes to the disk by itself, as the log of a system does.
-		await t.must("systemd-run -q --unit=beat sh -c 'while :; do date >>/home/user/beat; sync; sleep 0.3; done'");
-		await t.type("P=stays; echo $P >~/p; echo set");
-		await t.waitText(/\nset\n/);
-		await wait(() => t.p.evaluate("bunix.session.sleep().then(() => bunix.session.state === 'asleep')"), "a save, and Linux sleeps");
-		const how: string[] = [];
-		for (const end of ["reload", "tab", "kill"]) for (const ms of [0, 50, 200, 500, 1000, 1800]) {
-			if (end === "kill") {
-				x.b.kill("browser");
-				await x.b.gone();
-				await x.browser({ restores: true });
-			} else if (end === "tab") {
-				await x.b.ctx.newPage();
-				await t.p.close({ runBeforeUnload: true });
-				await wait(async () => !x.b.ctx.pages().includes(t.p), "the end of the tab");
-			}
-			const before = x.b.asked;
-			if (end === "reload") await t.p.reload();
-			else t = end === "kill" ? await visit(x.b, x.s) : await x.tab();
-			// Not waitForFunction(): in a tab that Edge opened by itself, the rule for scripts of the page counts for it too.
-			for (const late = Date.now() + 60_000; !(await t.p.evaluate("globalThis.bunix?.session?.state === 'running'").catch(() => false)); await sleep(10)) x.ok(Date.now() < late, "Linux runs");
-			const r = await t.report();
-			how.push(`${end} ${ms}: ${r.how}${r.why?.code ? ` ${r.why.code}` : ""}${x.b.asked > before ? ", asked" : ""}`);
-			await sleep(ms);
-		}
-		x.note(`${how.length} ends in the first 2 s of a visit, with a question: ${how.filter((h) => h.endsWith("asked")).length}`);
-		// The program works all the time, so the browser can ask. But the programs are there again after each end.
-		x.eq(how.filter((h) => !/: resumed(, asked)?$/.test(h)), [], "a page that ends soon after its return");
-		await t.type("echo it $P");
-		await t.waitText(/\nit stays\n/);
-		// With a user the writes go on at once.
-		const lines = async () => Number(await t.must("wc -l </home/user/beat")), n = await lines();
-		await sleep(2000);
-		x.ok(await lines() > n + 2, "the program writes again");
-	} },
+	soon: { known: SOON, run: soon },
 
 	/** Turn off, start, restart, and a fault of the kernel. */
 	power: { async run(x) {

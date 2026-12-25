@@ -62,7 +62,11 @@ export class Bench {
 	}
 }
 
-export type Case = { options?: Options; run: (x: Bench) => Promise<void> };
+/** What a case throws when it met its known fault and nothing else. */
+export class KnownFault extends Error {}
+
+/** `known`: a fault that is not repaired yet, in words. The case must meet it: when it does not, the case is red, and the mark has to go. */
+export type Case = { options?: Options; known?: string; run: (x: Bench) => Promise<void> };
 
 /** Run the cases that the command line names, or all. */
 export async function main(cases: Record<string, Case>): Promise<void> {
@@ -79,7 +83,9 @@ export async function main(cases: Record<string, Case>): Promise<void> {
 		await x.s.start();
 		try {
 			await x.browser();
-			await c.run(x);
+			const met = await c.run(x).then(() => null, (e) => { if (c.known && e instanceof KnownFault) return e; throw e; });
+			if (c.known && !met) throw new Error(`the known fault did not show, so this case needs its mark no more: ${c.known}`);
+			if (met) console.log(`KNOWN ${n}: ${c.known}: ${met.message}`);
 			console.log(`PASS ${n} (${((Date.now() - t0) / 1000).toFixed(0)} s)${x.notes.map((l) => `\n     ${l}`).join("")}`);
 			await x.b.close();
 			drop(x.dir);

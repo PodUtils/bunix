@@ -104,7 +104,7 @@ test("a slow stream after a traffic burst keeps running until its frame count st
 			state: "running", refresh: async () => stats,
 			freeze: async () => { calls.push("keep"); return { bytes: 10 }; },
 			resume: async () => {},
-			park: async () => { calls.push("park"); return { bytes: 10 }; },
+			park: async (o?: { idleFrames?: number }) => { calls.push("park at " + o?.idleFrames); return { bytes: 10 }; },
 		};
 		const saver = new Saver({ machine, state: "running", host: { now: () => now, view: { hidden: false } },
 			serial: (fn: () => Promise<unknown>) => fn(), log() {},
@@ -118,7 +118,7 @@ test("a slow stream after a traffic burst keeps running until its frame count st
 			if (moving) stats.frames++;
 			await saver.watch();
 		}
-		assert.deepEqual(calls, moving ? ["keep"] : ["keep", "park"]);
+		assert.deepEqual(calls, moving ? ["keep"] : ["keep", "park at 16"]);
 	}
 });
 

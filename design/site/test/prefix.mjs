@@ -81,3 +81,10 @@ export function prefixResult({ orders, sessions }, requests, short) {
 	const networkOnly = [...requested].filter(i => !guest.has(i)).sort((a, b) => a - b);
 	return { first, sent, absent, unread, networkOnly, sessions };
 }
+
+// Keep the base-image preload. Start the background download after the first answer.
+export function deferBackground() {
+	const app = window.bunix, begin = app.begin.bind(app);
+	app.begin = (record, release, fresh, options) =>
+		begin(record, release, fresh, { ...options, background: false });
+}

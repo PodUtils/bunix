@@ -53,8 +53,12 @@ async function visit(site: TestSite): Promise<void> {
 		const fitted = await p.evaluate("bunix.screen.size") as typeof size;
 		assert.equal(await t.must("stty size </dev/hvc0"), `${fitted.rows} ${fitted.cols}`);
 		// Read the cursor report from the controlling terminal, as resize does.
-		await t.type(String.raw`s=$(stty -g); stty -echo -icanon; printf '\033[999;999H\033[6n'; IFS= read -r -t 1 -d R a; stty "$s"; [[ $a == $'\e['${fitted.rows}';'${fitted.cols} ]] && printf '\r\nCURSOR-%s\n' OK`);
-		await t.waitText(/(?:^|\n)\s*CURSOR-OK(?:\n|$)/, 5000);
+		const query = String.raw`s=$(stty -g); stty -echo -icanon; printf '\033[999;999H\033[6n'; IFS= read -r -t 1 -d R a; rc=$?; stty "$s"`;
+		const check = String.raw`if [[ $rc == 0 && $a == $'\e[${fitted.rows};${fitted.cols}' ]]; then echo OK; else printf 'FAIL %s %q\n' "$rc" "$a"; fi`;
+		await t.type(`${query}; printf '\\r\\nDSR '; ${check}`);
+		// The guest limits the read. Give its shell time to print the result under load.
+		const textAfterRead = await t.waitText(/^DSR (?:OK|FAIL\b.*)$/m, 60_000);
+		assert.match(textAfterRead, /^DSR OK$/m, textAfterRead.slice(-500));
 	} finally {
 		await b.close();
 		drop(dir);

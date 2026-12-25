@@ -224,7 +224,7 @@ for (const outcome of ["saved", "cancelled", "failed"]) {
   test(`close during worker start: ${outcome}`, async t => {
     const start = Promise.withResolvers();
     const vm = {
-      frozen: false, kernel: { exited: new Promise(() => {}) },
+      frozen: false, use() {}, kernel: { exited: new Promise(() => {}) },
       async startAgent() {}, async freeze() { this.frozen = true; },
       async prove() { assert.equal(this.frozen, true); },
     };

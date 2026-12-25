@@ -7,19 +7,13 @@
 //                         ^          |
 //                         +--parked--+
 //
-// running    the guest runs.
-// freezing   the guest is parked, and its memory goes to the snapshot file.
-// frozen     the snapshot is on disk and matches the disks. The guest is still
-//            in RAM, but no guest code runs. thaw() lets it go on (the
-//            snapshot is stale at its first disk write). release() ends it.
-// parked     as frozen, but the guest goes on by itself when something needs
-//            it: input, an order of the page, a frame from the network. This
-//            is the usual state of a machine that nobody uses.
-// suspended  only the files are there. resume() makes a new worker from them.
-// off        the guest ended (power off, panic), or it was never started.
+// freezing   The worker is saving the guest.
+// frozen     A save is on disk. The guest waits in RAM for thaw or release.
+// parked     The guest also wakes for input, a page operation, or a frame.
+// suspended  Only the files remain. Resume checks the disks before startup.
+// off        The kernel stopped or has never started.
 //
-// compact() is freeze, release and resume. It gives back all memory that the
-// guest does not use, because it ends the worker that holds it.
+// compact() saves the machine and resumes it in a new worker.
 
 import { loadKernelModule } from "unkernel-sdk/core/load.ts";
 import { decide, DEFAULT_POLICY, type PolicyOptions } from "./policy.ts";
@@ -28,7 +22,7 @@ import type { Compaction, MachineOptions, MachineStats, State } from "./machine-
 import { FAILED, OLDER, PROTOCOL, SAVED, WRITTEN } from "./protocol.ts";
 import { documentView, type View } from "./view.ts";
 import type { FromVm, PageNote, Program, ToVm } from "./serve-vm.ts";
-import type { BootReport, FreezeReport, VmConfig, VmStats } from "./vm.ts";
+import type { BootReport, FreezeReport, VmConfig, VmStats, WakeReason } from "./vm.ts";
 
 export { documentView, type View };
 export type * from "./machine-types.ts";
@@ -65,6 +59,8 @@ export class Machine extends EventTarget {
 	#hiddenSince = Date.now();
 	/** The policy suspended the machine, so it wakes up when the page is visible again. */
 	#asleep = false;
+	/** The guest woke before the worker replied to park. */
+	#earlyWake?: WakeReason;
 	readonly #view: View; #unwatch: () => void;
 	#onVisibility = () => {
 		if (this.#view.hidden) this.#hiddenSince = Date.now();
@@ -210,7 +206,9 @@ export class Machine extends EventTarget {
 				return;
 			}
 			case "woke":
-				if (w !== this.#worker || this.state !== "parked") return;
+				if (w !== this.#worker) return;
+				if (this.state === "freezing") { this.#earlyWake = m.why; return; }
+				if (this.state !== "parked") return;
 				this.#lastAt = Date.now();
 				this.#set("running");
 				return this.#emit("wake", m.why);
@@ -320,9 +318,11 @@ export class Machine extends EventTarget {
 
 	async #freeze(o?: { keepCaches?: boolean; park?: boolean; noJobs?: boolean; idleFrames?: number }): Promise<FreezeReport> {
 		if (this.state !== "running") throw new CodedError("state", this.state);
+		this.#earlyWake = undefined;
 		this.#set("freezing");
 		try {
 			const r = await this.#call<FreezeReport>("freeze", { ...o, page: this.#page() });
+			if (o?.park && this.#earlyWake) throw new CodedError("save-cancelled", this.#earlyWake);
 			this.#set(o?.park ? "parked" : "frozen");
 			return r;
 		} catch (e) {

@@ -60,7 +60,8 @@ old=/usr/share/bunix/desktop-etc.sums
 	! dpkg-query -W -f '${Conffiles}\n' 2>/dev/null | grep -qF " $f $(md5sum <"$f" | cut -c1-32)" || continue
 	d=$kept$f n=1
 	while [ -e "$d" ] && ! cmp -s "$f" "$d"; do n=$((n + 1)) d=$kept$f.$n; done
-	[ -e "$d" ] || { mkdir -p "${d%/*}" && cp -p "$f" "$d"; }
+	# On the disk before dpkg takes the file away, or a cut can leave an empty copy.
+	[ -e "$d" ] || { mkdir -p "${d%/*}" && cp -p "$f" "$d.new" && sync "$d.new" && mv "$d.new" "$d" && sync -f "$d"; }
 done
 K
 }

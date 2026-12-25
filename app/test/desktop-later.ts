@@ -300,7 +300,8 @@ async function updated(x: Bench, cut: boolean): Promise<void> {
 		x.match(await t.must("dpkg-query -W -f '${db:Status-Abbrev} ${Version}' bunix-desktop"), /^ii +\d+\+[0-9a-f]{12}$/);
 		x.eq(await t.must("dpkg --audit; cat /home/user/file"), "mine", "the file of the user");
 		x.eq(await t.must("cat /home/user/.config/bunix/look.conf"), look, "the look of the user");
-		x.match(await t.must("cat /var/lib/bunix/replaced/etc/X11/icewm/preferences"), /# mine$/, "what the user had changed in /etc");
+		x.note(`kept: ${(await t.must("cd /var/lib/bunix/replaced && find . -type f -printf '%s %p; ' && tail -n 1 etc/X11/icewm/preferences*")).replace(/\n/g, " | ")}`);
+		x.match(await t.must("cat /var/lib/bunix/replaced/etc/X11/icewm/preferences*"), /# mine$/m, "what the user had changed in /etc");
 		x.eq(await t.must("cd /tmp; (aplay -q /usr/share/sounds/alsa/Front_Center.wav; echo $? >one) & sleep 0.3; aplay -q /usr/share/sounds/alsa/Front_Center.wav; echo $? >two; wait; cat one two", "user", 120_000), "0\n0", "two programs with sound");
 		const lines = await strokes(x, t);
 		x.note(`pen after the update: ${lines} of 32 lines`);

@@ -1,20 +1,22 @@
 // SPDX-License-Identifier: 0BSD
 // Use two complete static sites. Each visit starts a new browser and a new line.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { FIRST, prompt, serve, sleep, type, until } from "../../../scripts/site-user.mjs";
 
 const [choice, oldDir, newDir, mode = "pairs"] = process.argv.slice(2);
-if (!["text", "recommended"].includes(choice) || !oldDir || !newDir || !["pairs", "trace"].includes(mode)) {
-	throw Error("Usage: node design/site/test/first-visit.mjs text|recommended OLD_DIR NEW_DIR [pairs|trace]");
+if (!["text", "recommended"].includes(choice) || !oldDir || !newDir || !["pairs", "trace", "scene-trace"].includes(mode)) {
+	throw Error("Usage: node design/site/test/first-visit.mjs text|recommended OLD_DIR NEW_DIR [pairs|trace|scene-trace]");
 }
 const dirs = [oldDir, newDir].map(dir => resolve(dir));
+const sameSite = mode === "scene-trace";
+if (sameSite) assert.equal(realpathSync(dirs[0]), realpathSync(dirs[1]), "scene-trace needs the same published directory twice");
 const builds = dirs.map(dir => JSON.parse(readFileSync(join(dir, "site.json"), "utf8")).build);
 const results = [[], []];
 const pairs = mode === "pairs" ? 10 : 2;
-console.log(JSON.stringify({ builds, choice, pairs, order: "AB then BA, repeated", mbit: 20, rttMs: 40 }));
+console.log(JSON.stringify({ builds, choice, mode, pairs, order: "AB then BA, repeated", mbit: 20, rttMs: 40 }));
 
 async function startChoice(page) {
 	if (await page.locator("#start").isVisible()) return "#start";
@@ -33,19 +35,33 @@ async function startChoice(page) {
 	throw Error("The text setup did not reach its summary.");
 }
 
-async function visit(dir) {
+// Stop the dynamic scene before the app opens its first view. Keep the published files and the inline poster.
+function skipScene() {
+	Object.defineProperty(window, "bunix", {
+		configurable: true,
+		set(app) {
+			if (typeof app.look?.view !== "function") throw Error("The site has no scene view");
+			app.look.view = () => { window.skippedSceneViews++; };
+			window.skippedSceneViews = 0;
+			Object.defineProperty(window, "bunix", { value: app, configurable: true, writable: true });
+		}
+	});
+}
+
+async function visit(dir, skip) {
 	const server = await serve(dir, 2500, 40);
 	let browser;
 	try {
 		browser = await chromium.launch({ executablePath: process.env.CHROME, args: ["--no-sandbox"] });
 		const page = await browser.newPage({ viewport: { width: 1366, height: 768 }, colorScheme: "light" });
+		if (skip) await page.addInitScript(skipScene);
 		const requests = [];
 		let phase = "address";
 		const trace = request => {
 			const { pathname } = new URL(request.url());
 			if (pathname.includes("/scene/") || /\d+k-\d+$/.test(pathname)) requests.push([phase, pathname]);
 		};
-		if (mode === "trace") page.context().on("request", trace);
+		if (mode !== "pairs") page.context().on("request", trace);
 		await page.goto(server.url);
 		await until(page, FIRST, 120000);
 		await sleep(500);
@@ -80,7 +96,16 @@ async function visit(dir) {
 			assert.ok(Array.isArray(recipe), "setup must report which features it installed");
 			assert.ok(!recipe.includes("desktop"), "expected a text machine");
 		}
-		return { browser: browser.version(), recipe, ...(mode === "pairs" ? { marks } : { requests }) };
+		if (sameSite) {
+			const scene = requests.filter(([, path]) => path.includes("/scene/"));
+			if (skip) {
+				assert.ok(await page.evaluate(() => window.skippedSceneViews > 0), "the control must skip a scene view");
+				assert.equal(scene.length, 0, "the control requested scene files");
+			} else {
+				assert.ok(scene.some(([, path]) => path.endsWith("/stage.js")), "the comparison must load the scene");
+			}
+		}
+		return { browser: browser.version(), recipe, ...(sameSite ? { dynamicScene: !skip } : {}), ...(mode === "pairs" ? { marks } : { requests }) };
 	} finally {
 		try { await browser?.close(); } finally { server.stop(); }
 	}
@@ -88,7 +113,7 @@ async function visit(dir) {
 
 for (let pair = 1; pair <= pairs; pair++) {
 	for (const index of pair % 2 ? [0, 1] : [1, 0]) {
-		const result = await visit(dirs[index]);
+		const result = await visit(dirs[index], sameSite && index === 1);
 		if (mode === "pairs") results[index].push(result.marks.answer);
 		console.log(JSON.stringify({ pair, site: index ? "B" : "A", build: builds[index], ...result }));
 	}

@@ -57,8 +57,9 @@ async function json<T>(url: URL, ms: number): Promise<T | null> {
 	}
 }
 
-export async function loadSite(base: URL): Promise<{ site: Site; config: Config }> {
-	const [site, config] = await Promise.all([json<Site>(new URL("site.json", base), 30_000), json<unknown>(new URL("config.json", base), 10_000)]);
+/** `build`: that of the page. The service worker then answers with the facts of the same build (sw.ts), and a host ignores it. */
+export async function loadSite(base: URL, build?: string): Promise<{ site: Site; config: Config }> {
+	const [site, config] = await Promise.all([json<Site>(new URL(build ? `site.json?of=${build}` : "site.json", base), 30_000), json<unknown>(new URL("config.json", base), 10_000)]);
 	if (!site || site.format !== 1 || !isDigest(site.release)) throw Object.assign(new Error("site.json"), { code: "content-missing", detail: "site.json is missing or damaged" });
 	return { site, config: readConfig(config) };
 }

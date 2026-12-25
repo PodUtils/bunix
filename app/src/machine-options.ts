@@ -10,6 +10,7 @@ import type { Extra } from "./disks.ts";
 import { diskRef, ramPath, type MachineRecord } from "./machines.ts";
 import { base64Bytes, contentPath, part, type Ability, type Digest, type Named, type Release, type System } from "./release.ts";
 import type { SessionOptions } from "./session.ts";
+import type { StorageOrder } from "./storage.ts";
 import { openWithout, type Opened } from "./without.ts";
 
 export interface MachineFacts {
@@ -22,16 +23,17 @@ export interface MachineFacts {
 	net: Worker;
 	module: WebAssembly.Module;
 	codec: ArrayBuffer;
+	storage?: StorageOrder;
 	/** Layers that are not whole: this start goes without them. */
 	without: Digest[];
 }
 
-function machineOptions({ o, record: r, release, memoryMiB, fresh, net, module, codec, without }: MachineFacts): MachineOptions {
+function machineOptions({ o, record: r, release, memoryMiB, fresh, net, module, codec, storage, without }: MachineFacts): MachineOptions {
 	const p = release.systems[r.system]!, image = part(release, p.image), usual = memoryMiB === p.memoryMiB && !o.cold, can = (a: Ability) => p.abilities.includes(a);
 	const layers = (p.layers ?? []).map((d) => part(release, d)), whole = layers.filter((l) => !without.includes(l.digest));
 	const imageConfig = (x: Named) => ({ sha256: x.digest, size: x.bytes, dir: imageDir(x.tree ?? x.digest), hashes: x.chunks ? base64Bytes(x.chunks) : null });
 	const extra: Extra = {
-		machine: r.id, fresh, diskBytes: (r.diskGiB ?? p.diskGiB) * 2 ** 30, image, ...(layers.length ? { layers } : {}), ...(without.length ? { without } : {}),
+		machine: r.id, fresh, diskBytes: (r.storage?.diskGiB ?? r.diskGiB ?? p.diskGiB) * 2 ** 30, image, storage, ...(layers.length ? { layers } : {}), ...(without.length ? { without } : {}),
 		golden: usual && p.golden && !without.length ? part(release, p.golden) : null, places: o.content.places,
 		desktop: p.desktop ? new URL(contentPath(p.desktop.part, p.desktop.worker), o.page).href : null, ...o.extra,
 	};

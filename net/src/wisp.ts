@@ -42,7 +42,7 @@ const LINGER_MS = 120_000;
 const PROBE_MS = 8000;
 /** A socket that is not open after this time closes, and its connections try the next one. */
 const SOCKET_MS = 10_000;
-const SWEEP_MS = 15_000, IDLE_MS = 60_000;
+const IDLE_MS = 60_000;
 /** The client connects to it to see whether the server is there. The name never exists (RFC 6761). */
 const PROBE = { host: "probe.invalid", port: 9 };
 
@@ -323,8 +323,7 @@ export function wisp(options: WispOptions): Transport {
 	const most = options.lanes ?? 16;
 	const lanes = new Set<Lane>(), all = new Set<Stream>();
 	let state: LinkState = "idle", retry = RETRY_FIRST_MS, udpWorks = true;
-	const sweep = setInterval(trim, SWEEP_MS);
-	(sweep as { unref?: () => void }).unref?.();
+	let tidy: ReturnType<typeof setTimeout> | undefined;
 
 	function say(next: LinkState): void {
 		if (state === next || state === "closed") return;
@@ -335,6 +334,7 @@ export function wisp(options: WispOptions): Transport {
 	function lane(): Lane {
 		const l = new Lane(options, changed);
 		lanes.add(l);
+		scheduleTrim();
 		if (state === "idle") say("connecting");
 		return l;
 	}
@@ -346,6 +346,7 @@ export function wisp(options: WispOptions): Transport {
 			return;
 		}
 		lanes.delete(l);
+		scheduleTrim();
 		const waiting = [...l.streams].filter((s) => s.waits);
 		for (const s of waiting) l.streams.delete(s);
 		if (state === "closed") return;
@@ -378,9 +379,27 @@ export function wisp(options: WispOptions): Transport {
 		return lanes.size < LANES_ALL && count((l) => !l.stopped) < most && count((l) => !l.up) < OPENING;
 	}
 
-	function trim(): void {
-		const empty = [...lanes].filter((l) => !l.streams.size && !l.datagrams && Date.now() - l.idleSince > IDLE_MS);
-		for (const l of all.size ? empty.slice(1) : empty) l.close();
+	/** Keep one spare while TCP streams are in use. Only unused lanes need a clock. */
+	function unused(): Lane[] {
+		const empty = [...lanes].filter((l) => !l.streams.size && !l.datagrams);
+		return all.size ? empty.slice(1) : empty;
+	}
+
+	function scheduleTrim(): void {
+		clearTimeout(tidy);
+		if (state === "closed") return;
+		const empty = unused();
+		if (!empty.length) return;
+		const next = Math.min(...empty.map((l) => l.idleSince + IDLE_MS));
+		tidy = setTimeout(() => {
+			for (const l of unused()) {
+				if (l.idleSince + IDLE_MS > Date.now()) continue;
+				lanes.delete(l);
+				l.close();
+			}
+			scheduleTrim();
+		}, Math.max(0, next - Date.now()));
+		(tidy as { unref?: () => void }).unref?.();
 	}
 
 	const transport: Transport = {
@@ -400,16 +419,22 @@ export function wisp(options: WispOptions): Transport {
 					gone() {
 						l.datagrams--;
 						l.idleSince = Date.now();
+						scheduleTrim();
 					},
 				});
 				l.datagrams++;
+				scheduleTrim();
 				l.watch();
 				return channel;
 			}
-			const stream = new Stream(target, credit, events, (s) => all.delete(s));
+			const stream = new Stream(target, credit, events, (s) => {
+				all.delete(s);
+				scheduleTrim();
+			});
 			all.add(stream);
 			stream.attach(pick());
 			spare();
+			scheduleTrim();
 			return stream;
 		},
 		resolve: options.resolve,
@@ -420,7 +445,7 @@ export function wisp(options: WispOptions): Transport {
 			}
 		},
 		close() {
-			clearInterval(sweep);
+			clearTimeout(tidy);
 			say("closed");
 			for (const s of [...all]) if (s.waits) s.fail(new NetError("ECONNRESET", "the network is closed", "closed"));
 			for (const l of [...lanes]) l.close();

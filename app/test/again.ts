@@ -10,6 +10,7 @@
 //   window   the user closes the window of the browser (needs a display: DISPLAY on Linux)
 //   term     the session of the user ends: SIGTERM (Linux)
 //   kill     the browser dies without a word, some seconds after the last command
+//   wake-kill   the browser dies 1.5 s after work from the host wakes a parked guest
 //
 // `kill` is the only way in which the page can do nothing. Then the last save
 // counts, and the guest must not have written to its disk after it. So a quiet
@@ -18,6 +19,7 @@
 // the disk if the program, or the system, has written. `--site`: the page at
 // this address, and not the one that was built here.
 
+import { killAfterWake } from "./wake-kill.ts";
 import { execFileSync } from "node:child_process";
 import { parseArgs } from "node:util";
 import { rmSync } from "node:fs";
@@ -104,6 +106,7 @@ for (const way of ways) {
 			await t.type(`X=${i * 7}; echo $X >f${i}; echo ok${i}`);
 			await t.waitText(new RegExp(`\\nok${i}\\n`));
 			const n = values.job ? Number(await t.must("cat /run/count")) : 0, parked = await wait(t, quiet * 1000);
+			let withinLimit = true;
 			if (way === "reload") await t.p.reload();
 			else if (way === "tab") {
 				// The browser itself stays.
@@ -113,6 +116,7 @@ for (const way of ways) {
 			} else {
 				if (way === "window") closeWindow(b);
 				else if (way === "term") process.kill(b.processes().find((p) => p.type === "")!.pid, "SIGTERM");
+				else if (way === "wake-kill") withinLimit = await killAfterWake(b, t, i);
 				else b.kill("browser");
 				await b.gone();
 				await b.close().catch(() => {});
@@ -130,10 +134,11 @@ for (const way of ways) {
 			const shell = await t.waitText(new RegExp(`\\nx${i * 7}\\n`), 5000).then(() => true, () => false);
 			answers.push(Math.round(Date.now() - from));
 			const file = (await t.sh(`cat /home/user/f${i}`)).stdout.trim() === String(i * 7), went = shell && (!values.job || Number((await t.sh("cat /run/count || echo -1")).stdout) >= n);
-			const ok = r.how === "resumed" && file && went && text && ms <= Number(values.limit ?? 1e9);
+			const wake = way !== "wake-kill" || (await t.sh("cat /run/wake /home/user/wake")).stdout.trim() === [i, i].join("\n");
+			const ok = withinLimit && wake && r.how === "resumed" && file && went && text && ms <= Number(values.limit ?? 1e9);
 			if (ok) good++;
 			else {
-				console.log(`${way} ${i}: ${r.how} (${r.why?.code} ${r.why?.detail}) in ${ms} ms, file ${file}, program ${went}, text ${text}\n   ${r.log.slice(-8).join("\n   ")}`);
+				console.log(`${way} ${i}: ${r.how} (${r.why?.code} ${r.why?.detail}) in ${ms} ms, file ${file}, program ${went}, text ${text}${way === "wake-kill" ? `, wake files ${wake}, within limit ${withinLimit}` : ""}\n   ${r.log.slice(-8).join("\n   ")}`);
 				if (!went && values.job) await t.must(COUNTER);
 			}
 			if (parked !== null) stood.push(parked);

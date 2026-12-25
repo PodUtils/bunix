@@ -5,8 +5,9 @@
 // names of the packages are comes from features.json and not from the site: a
 // release with an empty list is the fault that this looks for.
 //
-//   node test/later-add.ts [each] [text] [before]
-//   each    every program once in and once out, in a Linux with a desktop
+//   node test/later-add.ts [usual] [singles] [text] [before]
+//   usual   the programs of the usual page once in and once out, in a Linux with a desktop
+//   singles the same for each thing of "Show everything" that the usual page does not have
 //   text    a Linux with text only: no desktop, the reason, and the way to another Linux
 //   before  a Linux that the version OLD_SITE has made, with what it wrote into its record
 //
@@ -81,7 +82,8 @@ async function programs(t: Tab): Promise<void> {
 
 const well = (t: Tab) => t.must("dpkg --audit; apt-get check >/dev/null && echo good");
 
-async function each(x: Bench): Promise<void> {
+/** Everything that a Linux can get later, in the two cases that share it. */
+async function each(x: Bench, which: "usual" | "singles"): Promise<void> {
 	const t = await open(x), bad: string[] = [];
 	await own(t, "use");
 	await t.p.click("#use-desktop");
@@ -96,15 +98,18 @@ async function each(x: Bench): Promise<void> {
 	await t.p.click("#setup button.main");
 	await t.waitRunning();
 	await t.must("echo mine >/home/user/file; sync");
-	// First as most people see it, with the bundles. Then each single thing; two of one bundle that share a package are not there at the same time.
+	// As most people see it, with the bundles; or each single thing: two of one bundle that share a package are not there at the same time.
 	const usual = Object.keys(source).filter((id) => !fixed.includes(id) && !entries[id]?.more && !Object.values(entries).some((e) => e.of?.includes(id) || e.one && Object.hasOwn(e.one, id)));
 	const late = ["calc", "paint", "player", "shell-fish", "screen-reader"], more = Object.keys(source).filter((id) => !fixed.includes(id) && !usual.includes(id) && !late.includes(id) && id !== "fish");
-	await change(x, t, bad, { on: usual });
-	await change(x, t, bad, { off: usual });
-	await change(x, t, bad, { on: more, everything: true });
-	await change(x, t, bad, { off: more, on: [...late, "fish"], everything: true });
-	await change(x, t, bad, { off: [...late, "fish"], everything: true });
-	x.note(`${usual.length + more.length + late.length + 1} programs, each once in and once out; not to be changed: ${fixed.join(", ")}`);
+	if (which === "usual") {
+		await change(x, t, bad, { on: usual });
+		await change(x, t, bad, { off: usual });
+	} else {
+		await change(x, t, bad, { on: more, everything: true });
+		await change(x, t, bad, { off: more, on: [...late, "fish"], everything: true });
+		await change(x, t, bad, { off: [...late, "fish"], everything: true });
+	}
+	x.note(`${which === "usual" ? usual.length : more.length + late.length + 1} of ${Object.keys(source).length} programs, each once in and once out; not to be changed: ${fixed.join(", ")}`);
 	const { works } = await linux(t, "desktop");
 	if (!works) bad.push("the desktop does not work any more");
 	const rec = await t.p.evaluate("bunix.record.features");
@@ -183,7 +188,7 @@ async function before(x: Bench): Promise<void> {
 			const t = await open(x);
 			await t.waitRunning();
 			if (await t.p.evaluate("bunix.site.build") === readSite(to).site.build) return t;
-			await t.waitFor("navigator.serviceWorker.getRegistration().then((r) => !!r?.waiting)");
+			for (const end = Date.now() + 60_000; Date.now() < end && !await t.p.evaluate("navigator.serviceWorker.getRegistration().then((r) => !!r?.waiting)"); await sleep(100));
 			await leave(x, t);
 		}
 		throw new Error("the new page did not come");
@@ -231,4 +236,4 @@ async function before(x: Bench): Promise<void> {
 	}
 }
 
-await main({ each: { run: each }, text: { run: textOnly }, before: { run: before } });
+await main({ usual: { run: (x) => each(x, "usual") }, singles: { run: (x) => each(x, "singles") }, text: { run: textOnly }, before: { run: before } });

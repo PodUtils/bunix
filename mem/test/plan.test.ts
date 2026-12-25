@@ -163,7 +163,7 @@ test("a running checkpoint leaves the next quiet interval available for park", (
 	assert.equal(at(20_000, {}, { quietSince: null, networkSince: 19_000 }), "keep");
 	p.wrote(1e6, "keep");
 	// The last frame still counts for periodic saves. No job needs the guest.
-	assert.equal(at(22_000, {}, { quietSince: 21_000, networkSince: 19_000, peakUsed: 300e6 }), "park");
+	assert.equal(at(22_000, { linkQuiet: true }, { quietSince: 21_000, networkSince: 19_000, peakUsed: 300e6 }), "park");
 });
 
 test("after a wake, short CPU bursts do not hide an idle guest indefinitely", () => {

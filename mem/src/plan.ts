@@ -81,7 +81,8 @@ export class SavePlan {
 		// A guest that cannot name its jobs can have one.
 		const quietFor = hiddenSince ? t.quietHidden : this.#parkSoon ? t.quietFirst : t.quietVisible;
 		// A short CPU burst restarts the idle sample. The job check still protects a running program.
-		const idle = s.quietSince != null && now - s.quietSince >= t.quietFirst && s.jobs?.length === 0
+		const quietLink = s.networkSince == null || linkQuiet;
+		const idle = quietLink && s.quietSince != null && now - s.quietSince >= t.quietFirst && s.jobs?.length === 0
 			&& now - typedAt >= quietFor && (this.#parkSoon || now - this.#savedAt >= quietFor || now - s.quietSince >= quietFor);
 		const network = s.networkSince != null && !idle;
 		const works = network || s.jobs === null || !!s.jobs?.length, long = !!hiddenSince && now - hiddenSince >= t.sleepAfter && !works &&
@@ -103,8 +104,7 @@ export class SavePlan {
 		const inputDue = pending && now - typedAt >= t.quietVisible;
 		// The first idle sample can precede the job list. Park checks the live guest.
 		const canAsk = typedAt === this.#sessionInput || this.#parkSoon && s.quietSince != null && s.jobs === undefined;
-		const early = pending && !inputDue && typedAt !== this.#probedInput && canAsk && (s.networkSince == null || linkQuiet);
-		const quietLink = s.networkSince == null || s.quietSince != null && now - s.quietSince >= t.quietFirst;
+		const early = pending && !inputDue && typedAt !== this.#probedInput && canAsk && quietLink;
 		const stale = staleInput && this.#checkStale && quietLink && now - this.#savedAt >= t.quietFirst;
 		if ((early || stale) && now - typedAt >= t.quietFirst && s.jobs !== null && !s.jobs?.length &&
 			this.#left >= 0 && now >= this.#retryAt && allows("park")) {

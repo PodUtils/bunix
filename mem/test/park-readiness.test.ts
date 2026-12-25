@@ -91,3 +91,30 @@ test("a parked guest uses the normal sample interval again after input", async (
 	}
 	assert.equal(parks, 2, "four seconds after the last key");
 });
+
+test("a slow stream after a traffic burst keeps running until its frame count stops", async () => {
+	for (const moving of [true, false]) {
+		let now = 10_000;
+		const calls: string[] = [];
+		const stats = { sessions: 0, frames: 16, networkSince: 9000, quietSince: null as number | null,
+			jobs: [] as string[], fresh: false, peakUsed: 100, needed: 100 };
+		const machine = {
+			state: "running", refresh: async () => stats,
+			freeze: async () => { calls.push("keep"); return { bytes: 10 }; },
+			resume: async () => {},
+			park: async () => { calls.push("park"); return { bytes: 10 }; },
+		};
+		const saver = new Saver({ machine, state: "running", host: { now: () => now, view: { hidden: false } },
+			serial: (fn: () => Promise<unknown>) => fn(), log() {},
+		} as unknown as Saved);
+		saver.started();
+		await saver.watch();
+		stats.quietSince = now;
+		for (let i = 0; i < 3; i++) {
+			now += 510;
+			if (moving) stats.frames++;
+			await saver.watch();
+		}
+		assert.deepEqual(calls, moving ? ["keep"] : ["keep", "park"]);
+	}
+});

@@ -175,6 +175,8 @@ export class Programs {
 			const again = got && (!session.system.desktop || session.memoryMiB < d.memoryMiB) ? () => {
 				app.desktop.next(session);
 				this.#back();
+				// The part that shows a desktop comes with the release of the site. The session of a setup does not have it yet.
+				session.o.newest ??= app.newest;
 				void session.restart(Math.max(session.memoryMiB, d.memoryMiB)).catch((e: Error) => app.note(`programs: ${e.message}`));
 			} : null;
 			drawFrame(root, PAGES, "ready", {

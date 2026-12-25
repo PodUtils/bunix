@@ -318,3 +318,22 @@ memory before the click. Preparation includes the save and the identity
 checks. Compare the desktop time and memory after resume with the stock
 desktop. This trial prepares one local save after setup. A change to the
 setup wizard needs a separate end-to-end check.
+
+### Use the staged release for a test build
+
+When only a static site is available, recover its kernel, image, base
+pack and three Firefox selection layers into a new directory. Supply the
+two sidecars from the release lock, `web-arm64.kwroot.json` and
+`debian-desktop_firefox.json`. The command checks each file against its
+locked size and digest. Use a separate output directory for the new site.
+
+```sh
+python3 aot/test/firefox-inputs.py "$PUBLIC_SITE" "$SIDECARS" "$INPUTS"
+export UNKERNEL_WASM="$INPUTS/unkernel.wasm" IMAGE="$INPUTS/web-arm64.kwroot.erofs"
+export PACKS="$INPUTS/packs" LAYERS="$INPUTS/layers"
+sh app/build.sh sdk
+sh app/build.sh page
+```
+
+This builds a test site with one selection. Use the original public site
+for the stock startup times.

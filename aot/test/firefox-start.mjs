@@ -9,6 +9,9 @@ import { drop } from '../../mem/test/leftovers.ts';
 
 const rounds = Number(process.argv[2] ?? 9);
 assert.ok(Number.isSafeInteger(rounds) && rounds > 0, 'give a positive round count');
+const trial = process.argv[3] ?? 'stock';
+assert.ok(['stock', 'saved-window'].includes(trial), 'choose stock or saved-window');
+assert.ok(process.argv.length <= 4, 'too many arguments');
 const screen = 'document.querySelector("#desktop canvas")';
 const now = t => t.p.evaluate('performance.now()');
 
@@ -104,11 +107,26 @@ async function guestStats(t) {
   return {guestNetBytes: net.split(' ').map(Number), profileRegistry: registry, cpuTicks: ticks};
 }
 
-async function launch(x, t, phase, round) {
-  assert.equal((await t.sh('pgrep -x firefox-esr')).exitCode, 1, 'Firefox already runs');
+async function focusedFirefox(t) {
+  const root = await t.must('DISPLAY=:0 xprop -root _NET_ACTIVE_WINDOW', 'user');
+  const window = root.match(/0x[0-9a-f]+$/i)?.[0];
+  assert.ok(window && window !== '0x0', 'no active window');
+  const property = await t.must(`DISPLAY=:0 xprop -id ${window} _NET_WM_PID`, 'user');
+  const pid = property.match(/= ([1-9][0-9]*)$/)?.[1];
+  assert.ok(pid, 'the window has no process ID');
+  assert.match(await t.must(`readlink /proc/${pid}/exe`), /\/firefox(?:-esr)?$/);
+  const stat = await t.must(`cat /proc/${pid}/stat`);
+  // The process name in parentheses can contain spaces.
+  const startTicks = stat.slice(stat.lastIndexOf(') ') + 2).split(' ')[19];
+  assert.match(startTicks, /^\d+$/);
+  return {window, pid, startTicks};
+}
+
+async function showFirefox(x, t, phase, round, saved) {
+  if (!saved) assert.equal((await t.sh('pgrep -x firefox-esr')).exitCode, 1, 'Firefox already runs');
   assert.equal(await t.p.evaluate(painted), false, 'start page already visible');
   const at = await button(t, '');
-  await t.p.evaluate("addEventListener('pointerdown', e => globalThis.firefoxClick = e.timeStamp, {capture:true, once:true})");
+  await t.p.evaluate("globalThis.firefoxClick = undefined; addEventListener('pointerdown', e => globalThis.firefoxClick = e.timeStamp, {capture:true, once:true})");
   await t.p.mouse.move(...at);
   await sleep(150);
   if (process.env.FIREFOX_DIAG === '1') console.log('Dock target', at, await t.must('DISPLAY=:0 web-desktop-shell where', 'user'));
@@ -139,7 +157,12 @@ async function launch(x, t, phase, round) {
   assert.match(await t.must('DISPLAY=:0 icesh -f getWindowTitle', 'user'), /Mozilla Firefox/i);
   const rendererMiB = Math.max(...x.b.processes().filter(p => p.type === 'renderer').map(p => p.own));
   assert.ok(rendererMiB > 0);
-  console.log(JSON.stringify({round, phase, ms, before, after, rendererMiB}));
+  if (saved) assert.deepEqual(await focusedFirefox(t), saved, 'the click must show the saved Firefox window');
+  console.log(JSON.stringify({trial, round, phase, ms, before, after, rendererMiB}));
+  return ms;
+}
+
+async function closeFirefox(t) {
   await t.p.keyboard.press('Alt+F4');
   for (let stop = Date.now() + 60000; ; await sleep(300)) {
     const p = await t.sh('pgrep -x firefox-esr');
@@ -147,7 +170,14 @@ async function launch(x, t, phase, round) {
     assert.equal(p.exitCode, 0);
     assert.ok(Date.now() < stop, 'Firefox did not exit');
   }
-  return ms;
+}
+
+async function resume(x) {
+  await x.b.close();
+  await x.browser();
+  const t = await x.tab();
+  assert.equal((await t.waitRunning()).how, 'resumed');
+  return t;
 }
 
 const samples = {first: [], second: [], return: []};
@@ -156,20 +186,39 @@ for (let round = 1; round <= rounds; round++) {
   await x.s.start();
   try {
     await x.browser();
+    const setupStart = performance.now();
     let t = await setup(x);
-    const desktopMs = await desktop(t);
+    const setupMs = Math.round(performance.now() - setupStart);
+    let desktopMs = await desktop(t);
     if (process.env.FIREFOX_DIAG === '1') console.log(await t.must('cat /proc/meminfo | head -3; command -v firefox-esr; dpkg-query -W firefox-esr'));
     const note = await t.sh('DISPLAY=:0 web-desktop-shell where note', 'user');
     if (note.exitCode === 0) await t.p.mouse.click(...await button(t, 'note'));
-    console.log(JSON.stringify({round, desktopMs, build: x.s.site.build, release: x.s.site.release, guestMiB: await t.p.evaluate('bunix.session.memoryMiB'), browser: x.b.ctx.browser()?.version(), rendererMiB: Math.max(...x.b.processes().filter(p => p.type === 'renderer').map(p => p.own))}));
-    for (const phase of ['first', 'second']) samples[phase].push(await launch(x, t, phase, round));
+    let saved;
+    if (trial === 'saved-window') {
+      const start = performance.now();
+      await showFirefox(x, t, 'prepare', round);
+      saved = await focusedFirefox(t);
+      // The taskbar hides a focused window when its button is pressed.
+      await t.p.mouse.click(...await button(t, ''));
+      await t.waitFor(`!(${painted})`);
+      const snapshot = await t.p.evaluate('bunix.session.machine.suspend()');
+      assert.ok(snapshot?.size > 0, 'missing Firefox snapshot');
+      const prepareMs = Math.round(performance.now() - start);
+      t = await resume(x);
+      const prepareDesktopMs = desktopMs;
+      desktopMs = await desktop(t);
+      console.log(JSON.stringify({trial, round, prepareMs, prepareDesktopMs, snapshotBytes: snapshot.size, saved}));
+    }
+    console.log(JSON.stringify({trial, round, setupMs, desktopMs, build: x.s.site.build, release: x.s.site.release, guestMiB: await t.p.evaluate('bunix.session.memoryMiB'), browser: x.b.ctx.browser()?.version(), rendererMiB: Math.max(...x.b.processes().filter(p => p.type === 'renderer').map(p => p.own))}));
+    for (const phase of ['first', 'second']) {
+      samples[phase].push(await showFirefox(x, t, phase, round, phase === 'first' ? saved : undefined));
+      await closeFirefox(t);
+    }
     await t.p.evaluate('bunix.session.machine.suspend()');
-    await x.b.close();
-    await x.browser();
-    t = await x.tab();
-    assert.equal((await t.waitRunning()).how, 'resumed');
+    t = await resume(x);
     await desktop(t);
-    samples.return.push(await launch(x, t, 'return', round));
+    samples.return.push(await showFirefox(x, t, 'return', round));
+    await closeFirefox(t);
   } catch (error) {
     const p = x.b?.ctx.pages().at(-1);
     if (p && process.env.PICTURES) await p.screenshot({path: join(process.env.PICTURES, 'firefox-start-failure.png')}).catch(() => {});

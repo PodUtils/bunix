@@ -298,3 +298,23 @@ bytes fetched, and time inside the synchronous part of the read call
 (`syncMs`). This time includes copying and cache work before the read
 returns. A pending read can overlap another read. Do not add these times
 to the pending-read interval or to JIT time to estimate total CPU time.
+
+### Compare a saved Firefox window
+
+```sh
+node aot/test/firefox-start.mjs 9 saved-window
+```
+
+This test uses a new installation for each round. After setup it opens
+Firefox once, hides its window with the taskbar button, saves Linux, then
+restarts the host browser. The first measured click must show the same X
+window with the same guest process ID and process start time. The second
+and return cases start Firefox after the process exits, as in the stock
+test. The extra `prepare` row measures the initial launch. Exclude it
+from the three launch medians.
+
+Record the setup time, preparation time, total saved bytes and desktop
+memory before the click. Preparation includes the save and the identity
+checks. Compare the desktop time and memory after resume with the stock
+desktop. This trial prepares one local save after setup. A change to the
+setup wizard needs a separate end-to-end check.

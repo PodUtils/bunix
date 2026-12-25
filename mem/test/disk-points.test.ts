@@ -4,7 +4,8 @@ import { test } from "node:test";
 import { Codec, PAGE } from "../src/codec.ts";
 import { openRecoveryPoint } from "../src/disk-points.ts";
 import { type DiskState, type GuardedDisk, type SnapMeta } from "../src/guard.ts";
-import { SnapFile } from "../src/snapfile.ts";
+import { DATA } from "../src/snaphead.ts";
+import { FILES, SnapFile } from "../src/snapfile.ts";
 import { codecWasm, MemDir } from "./util.ts";
 
 const wasm = codecWasm();
@@ -142,4 +143,27 @@ test("a compatible retained image starts when the newest image uses other CPUs",
 	const bytes = new Uint8Array(PAGE);
 	await snap.load(bytes, 0);
 	assert.deepEqual(bytes, new Uint8Array(PAGE).fill(2));
+});
+
+test("a damaged RAM image cannot supply the CPU count for a refusal", async t => {
+	const ram = new MemDir();
+	const disk = drive("data");
+	disk.live.gen = disk.saved.gen;
+	const now = { ...profile, disks: [disk.disk] };
+	for (const cpus of [8, 4]) {
+		const snap = await SnapFile.open(ram, new Codec(wasm));
+		try {
+			const meta: SnapMeta = { ...profile, cpus, version: 2, savedAt: cpus, host: {}, disks: [disk.saved] };
+			await snap.save(new Uint8Array(PAGE).fill(cpus), undefined, meta);
+			await snap.prove(snap.current);
+		} finally { snap.close(); }
+	}
+	const snap = await SnapFile.open(ram, new Codec(wasm));
+	t.after(() => snap.close());
+	assert.equal(snap.meta<SnapMeta>()?.cpus, 4);
+	ram.bytes(FILES[1])[DATA]! ^= 1;
+	await assert.rejects(openRecoveryPoint(snap, now), { code: "snapshot-other-cpus", detail: "the save has 8 CPUs, this start requests 1" });
+	ram.bytes(FILES[0])[DATA]! ^= 1;
+	await assert.rejects(openRecoveryPoint(snap, now), { code: "snapshot-damaged" });
+	assert.deepEqual(disk.events, []);
 });

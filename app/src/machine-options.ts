@@ -41,7 +41,8 @@ function machineOptions({ o, record: r, release, memoryMiB, fresh, net, module, 
 		image: { ...imageConfig(image), trace: o.trace },
 		...(whole.length ? { layers: whole.map((l) => ({ ...imageConfig(l), ramMiB: 4 })) } : {}),
 		data: { name: labelOf(diskRef(r.id)) }, ...(fresh ? { layerMs: Infinity } : {}),
-		boot: { memoryMiB, cpus: p.cpus, codeCacheMiB: 9, cmdline: p.cmdline },
+		// systemd can print boot messages without probing the cursor. Login sets the interactive terminal type.
+		boot: { memoryMiB, cpus: p.cpus, codeCacheMiB: 9, cmdline: `systemd.tty.term.console=dumb ${p.cmdline}` },
 		view: o.host.view, makeWorker: o.host.makeWorker, pageState: o.pageState,
 		// The session saves the machine, because the guest must hear of each save.
 		policy: false,

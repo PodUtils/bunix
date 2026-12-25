@@ -114,6 +114,34 @@ async function busy(x: Bench): Promise<void> {
 	x.ok(rest >= 4 && Math.abs(full - rest) <= 1, `minutes at 1.2 MB a second: ${rest} at rest, ${full} when the page is busy`);
 }
 
+/** Right after setup, in the same visit: Linux starts again when the user wants it, with other memory too, and when they say it in Linux. */
+async function again(x: Bench): Promise<void> {
+	const t = await open(x), boot = () => t.sh("cat /proc/sys/kernel/random/boot_id").then((r) => r.stdout.trim(), () => "");
+	await own(t, "summary", "terminal");
+	await t.p.click("#setup button.main");
+	await ready(x, t);
+	await t.p.click("#setup button.main");
+	await t.waitRunning();
+	await t.must("echo mine >/home/user/file; sync");
+	const ways: [string, () => Promise<unknown>][] = [
+		["Restart in the menu", async () => { await t.p.click("#m-more"); await t.p.click("[data-do=restart]"); await t.p.click("dialog[open] button:not([value=cancel]):last-of-type"); }],
+		["another size of memory", async () => { await t.p.click("#m-more"); await t.p.click("[data-do=memory]"); await t.p.selectOption("#memory", "768"); await t.p.click("#memory-ok"); }],
+		["sudo reboot", () => t.type("sudo reboot")],
+	];
+	for (const [name, go] of ways) {
+		const was = await boot();
+		await go();
+		for (const end = Date.now() + 60_000; ; await sleep(200)) {
+			const now = await t.p.evaluate("bunix.session.state") === "running" ? await boot() : "";
+			if (now && now !== was) break;
+			x.ok(Date.now() < end, `${name}: Linux did not start again, and the page shows "${await t.p.evaluate("document.body.dataset.view")}" with a session that is ${await t.p.evaluate("bunix.session.state")}`);
+		}
+		await t.mayStartAnew(name);
+		x.eq(await t.must("cat /home/user/file"), "mine", `the file after: ${name}`);
+	}
+	x.eq(await t.p.evaluate("bunix.session.memoryMiB"), 768, "the memory");
+}
+
 const LOOK = "/home/user/.config/bunix/look.conf";
 /** The desktop opens as the page has shown it: dark on a dark page, and with no word about it on a light one. */
 async function dark(x: Bench): Promise<void> {
@@ -139,4 +167,4 @@ async function dark(x: Bench): Promise<void> {
 	(x as { dir: string }).dir = dir;
 }
 
-export const choices: Record<string, Case> = { everything: { run: everything }, light: { options: { rate: LINE }, run: light }, busy: { options: { rate: 1.2e6 }, run: busy }, dark: { run: dark } };
+export const choices: Record<string, Case> = { everything: { run: everything }, light: { options: { rate: LINE }, run: light }, busy: { options: { rate: 1.2e6 }, run: busy }, again: { run: again }, dark: { run: dark } };

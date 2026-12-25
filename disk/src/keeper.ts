@@ -109,7 +109,7 @@ export class Keeper {
 	}
 
 	/** Write a checkpoint. The log head must not be between two segments: call reserveLog() before, in the same step. */
-	checkpointNow(checked = false): void {
+	checkpointNow(): void {
 		const s = this.store, { segs } = s, { ckpt, files } = this, id = ckpt.id + 1, slot = 1 - ckpt.slot;
 		// The checkpoint has the place behind the LINK, so a start would not find the next segment.
 		if (s.log.next >= 0) throw new Error("a checkpoint between two segments");
@@ -118,17 +118,16 @@ export class Keeper {
 		if (id >= 2 ** 31 - 1 || s.seq >= 2 ** 48 - 2 ** 32) throw new Error("the disk has no more numbers for checkpoints or records: export it, and import it as a new one");
 		s.flushLog();
 		s.flushCold();
-		// This destroys the older checkpoint, so the newer one must be durable. Its flush is only
-		// now, when the host has written it long ago: until then a cut costs a longer replay, no data.
+		// Keep one durable checkpoint while the other slot changes.
 		this.secure();
 		for (const i of this.collector.dead()) segs.deadAt[i] ||= id;
 		this.reader.forgetWindow();
-		const file = files.ckpts[slot]!, size = writeCkpt(s, file, id, checked);
+		const file = files.ckpts[slot]!, size = writeCkpt(s, file, id);
 		ckpt.size = size;
 		segs.nextCkpt = id + 1;
 		ckpt.id = id;
 		ckpt.slot = slot;
-		ckpt.safe = checked;
+		ckpt.safe = true;
 		segs.confirmed = false;
 		this.#ready = false;
 		s.sinceCkpt = 0;

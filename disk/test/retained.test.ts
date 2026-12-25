@@ -122,7 +122,7 @@ test("readback checks the writer without changing its maps", async t => {
 	const s = d.store;
 	await d.keeper.urgent(() => {
 		const k = d.keeper;
-		k.checkpointNow(true);
+		k.checkpointNow();
 		const { id, slot } = k.ckpt, file = k.files.ckpts[slot]!;
 		const h = readCkptHead(s.c, s.io, file, s.seed, s.super.uid)!;
 		const verify = () => verifyCkpt(s, file, h, id);

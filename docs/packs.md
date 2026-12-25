@@ -392,3 +392,21 @@ second launch and the launch after return use the connected card.
 The dropped frame count includes the probe. A gateway reply proves
 local connectivity. An internet page needs a separate test with an
 available relay. Only the test worker has this switch.
+
+### Compare a registered Firefox profile
+
+```sh
+node aot/test/firefox-start.mjs 1 prepared-profile
+```
+
+This test writes the standard registration files for the locked Linux
+installation before the click. It gives the user an empty profile
+directory. It refuses an existing registration and keeps every Firefox
+preference at its release value. It reports the file bytes and the time
+to prepare them. After each paint, the foreground window's process must
+hold the Places database open in that directory. The stock control uses
+Firefox's normal first-start registration. Run both on fresh machines.
+
+The trial measures registration alone. It creates the files in writable
+storage. A profile in a shipped layer requires a separate installation
+test and a measurement of the compressed layer size.

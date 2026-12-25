@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { prepareProfile, checkPreparedProfile } from './firefox-profile.mjs';
 import { Bench } from '../../app/test/case.ts';
 import { open, own, page, ready } from '../../app/test/setup-steps.ts';
 import { sleep } from '../../app/test/site.ts';
@@ -11,7 +12,7 @@ import { drop } from '../../mem/test/leftovers.ts';
 const rounds = Number(process.argv[2] ?? 9);
 assert.ok(Number.isSafeInteger(rounds) && rounds > 0, 'give a positive round count');
 const trial = process.argv[3] ?? 'stock';
-assert.ok(['stock', 'saved-window', 'no-network'].includes(trial), 'choose stock, saved-window or no-network');
+assert.ok(['stock', 'saved-window', 'no-network', 'prepared-profile'].includes(trial), 'choose stock, saved-window, no-network or prepared-profile');
 assert.ok(process.argv.length <= 4, 'too many arguments');
 const screen = 'document.querySelector("#desktop canvas")';
 const now = t => t.p.evaluate('performance.now()');
@@ -183,6 +184,7 @@ async function showFirefox(x, t, phase, round, saved) {
   const rendererMiB = Math.max(...x.b.processes().filter(p => p.type === 'renderer').map(p => p.own));
   assert.ok(rendererMiB > 0);
   if (saved) assert.deepEqual(await focusedFirefox(t), saved, 'the click must show the saved Firefox window');
+  if (trial === 'prepared-profile') await checkPreparedProfile(t, (await focusedFirefox(t)).pid);
   if (profile) {
     const site = x.s.site;
     mkdirSync(sampleDir, {recursive: true});
@@ -260,6 +262,11 @@ for (let round = 1; round <= rounds; round++) {
     let desktopMs = await desktop(t);
     if (process.env.FIREFOX_DIAG === '1') console.log(await t.must('cat /proc/meminfo | head -3; command -v firefox-esr; dpkg-query -W firefox-esr'));
     await dismissWelcome(t);
+    if (trial === 'prepared-profile') {
+      const start = performance.now();
+      const profileBytes = await prepareProfile(t);
+      console.log(JSON.stringify({trial, round, profileBytes, prepareMs: Math.round(performance.now() - start)}));
+    }
     let saved;
     if (trial === 'saved-window') {
       const start = performance.now();

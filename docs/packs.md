@@ -257,8 +257,12 @@ node aot/test/firefox-start.mjs 9
 
 Each round starts with a new host browser profile. Setup installs the two
 layers. The clock starts at the pointer event on the Firefox button. The
-test waits for painted content on the guest screen. It accepts the Firefox
-mark on New Tab and the blue Search button on the local Start page. It checks the Firefox title. It closes Firefox and waits for its
+test records two times on the page clock. `windowMs` ends at the first
+sample with the back arrow, forward arrow and menu of the release toolbar.
+This bounds the time to a drawn window. The frame can appear earlier.
+`ms` ends when the Firefox mark on New Tab or the blue Search button on
+the local Start page appears. Both checks use guest pixels. The test checks
+the active title and the Firefox executable after paint. It closes Firefox and waits for its
 process to end before the next launch. For the third launch it saves the
 machine, closes the browser, and verifies that the new browser resumes it.
 
@@ -267,7 +271,9 @@ of the click-to-paint interval. Guest network bytes and image fetch bytes
 measure different interfaces. The JIT byte count measures generated code.
 The largest renderer uses anonymous memory on Linux and private working
 set on Windows. Compare memory within the same OS. The last table requires
-three completed launches in every round. `FIREFOX_DIAG=1` also lists guest
+three completed launches in every round. A missing toolbar sample gives
+`windowMs: null`. The toolbar table gives a median only when every round
+has a toolbar sample. `FIREFOX_DIAG=1` also lists guest
 windows during a long launch. Use that mode for diagnosis only.
 
 For a separate diagnostic run, use a disposable site build. In its build
@@ -430,7 +436,7 @@ launches. The test counts requests and bytes for the candidate. The
 base case must request zero bytes and the extra case must receive the
 whole pack. The last column gives the median of the per-pair time
 differences in milliseconds. Keep an incomplete run's raw rows. Only
-complete pairs can supply a comparison.
+complete pairs with both toolbar and page times can supply a comparison.
 
 For the Windows series, set `FIREFOX_REQUIRE_EDGE=1`. The test checks
 Windows and the Edge browser identifier before it starts setup. Each

@@ -77,9 +77,12 @@ def triplet(site, digest, selected, pair):
             row = json.loads(line)
             if "phase" in row:
                 phase = row["phase"]
-                if phase in times or not isinstance(row["ms"], int) or row["ms"] <= 0:
+                if phase in times or type(row["ms"]) is not int or row["ms"] <= 0:
                     raise ValueError("invalid or repeated launch time")
-                times[phase] = row["ms"]
+                window = row["windowMs"]
+                if type(window) is not int or not 0 < window <= row["ms"]:
+                    raise ValueError("missing or invalid Firefox toolbar time")
+                times[phase] = {"page": row["ms"], "toolbar": window}
             if "selected" in row:
                 delivery = row
         if run.wait():
@@ -102,13 +105,14 @@ def main():
     for pair in range(1, args.pairs + 1):
         order = [False, True] if pair % 2 else [True, False]
         rows.append({on: triplet(args.extra if on else args.base, digest, on, pair) for on in order})
-    print("| Launch | Pairs | Base median ms | Extra median ms | Paired difference median ms |")
-    print("| --- | ---: | ---: | ---: | ---: |")
-    for phase in ("first", "second", "return"):
-        base = [row[False][phase] for row in rows]
-        extra = [row[True][phase] for row in rows]
-        print(f"| {phase} | {len(rows)} | {median(base)} | {median(extra)} | "
-              f"{median(b - a for a, b in zip(base, extra))} |")
+    for metric in ("toolbar", "page"):
+        print(f"| Firefox {metric} | Pairs | Base median ms | Extra median ms | Paired difference median ms |")
+        print("| --- | ---: | ---: | ---: | ---: |")
+        for phase in ("first", "second", "return"):
+            base = [row[False][phase][metric] for row in rows]
+            extra = [row[True][phase][metric] for row in rows]
+            print(f"| {phase} | {len(rows)} | {median(base)} | {median(extra)} | "
+                  f"{median(b - a for a, b in zip(base, extra))} |")
 
 
 if __name__ == "__main__":

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { prepareProfile, checkPreparedProfile } from './firefox-profile.mjs';
+import { toolbarVisible } from './firefox-toolbar.mjs';
 import { Bench } from '../../app/test/case.ts';
 import { open, own, page, ready } from '../../app/test/setup-steps.ts';
 import { sleep } from '../../app/test/site.ts';
@@ -112,6 +113,8 @@ const painted = `(() => {
   return false;
 })()`;
 
+const toolbar = `(${toolbarVisible})(${screen})`;
+
 async function vmStats(t) {
   const s = await t.p.evaluate(`bunix.session.machine.ask('stats')`);
   if (s.firefox) {
@@ -156,6 +159,7 @@ async function focusedFirefox(t) {
 async function showFirefox(x, t, phase, round, saved) {
   if (!saved) assert.deepEqual(await liveFirefox(t), [], 'Firefox already runs');
   assert.equal(await t.p.evaluate(painted), false, 'start page already visible');
+  assert.equal(await t.p.evaluate(toolbar), false, 'Firefox toolbar already visible');
   const before = {...await guestStats(t), ...await vmStats(t)};
   const sampleDir = process.env.FIREFOX_SAMPLES;
   const at = await button(t, '');
@@ -168,7 +172,16 @@ async function showFirefox(x, t, phase, round, saved) {
   assert.ok(Number.isFinite(start));
   const deadline = Date.now() + 360000;
   let inspectAt = Date.now() + 15000;
-  while (!await t.p.evaluate(painted)) {
+  let windowAt = null, contentAt;
+  for (;;) {
+    const sample = await t.p.evaluate(`(() => {
+      const chrome = ${windowAt === null ? toolbar : 'false'} ? performance.now() : null;
+      const content = ${painted} ? performance.now() : null;
+      return {chrome, content};
+    })()`);
+    windowAt ??= sample.chrome;
+    contentAt = sample.content;
+    if (contentAt !== null) break;
     if (Date.now() >= deadline) {
       console.log(await t.must("journalctl -b --no-pager -n 200 | grep -iE 'firefox|oom-kill|segfault' | tail -10"));
       console.log('Dock target', at, 'live Firefox', await liveFirefox(t));
@@ -185,14 +198,16 @@ async function showFirefox(x, t, phase, round, saved) {
     }
     await sleep(250);
   }
-  const ms = Math.round(await now(t) - start);
+  const ms = Math.round(contentAt - start);
+  const windowMs = windowAt === null ? null : Math.round(windowAt - start);
   const profile = sampleDir && await t.p.evaluate("bunix.session.machine.ask('firefoxSampleEnd')");
   const after = {...await vmStats(t), ...await guestStats(t)};
   assert.match(await t.must('DISPLAY=:0 icesh -f getWindowTitle', 'user'), /Mozilla Firefox/i);
   const rendererMiB = Math.max(...x.b.processes().filter(p => p.type === 'renderer').map(p => p.own));
   assert.ok(rendererMiB > 0);
-  if (saved) assert.deepEqual(await focusedFirefox(t), saved, 'the click must show the saved Firefox window');
-  if (trial === 'prepared-profile') await checkPreparedProfile(t, (await focusedFirefox(t)).pid);
+  const focused = await focusedFirefox(t);
+  if (saved) assert.deepEqual(focused, saved, 'the click must show the saved Firefox window');
+  if (trial === 'prepared-profile') await checkPreparedProfile(t, focused.pid);
   if (profile) {
     const site = x.s.site;
     mkdirSync(sampleDir, {recursive: true});
@@ -200,8 +215,8 @@ async function showFirefox(x, t, phase, round, saved) {
       JSON.stringify({trial, round, phase, release: site.release, build: site.build, ...profile}), {flag: 'wx'});
     console.log(`${phase}: ${profile.samples} guest instruction samples, ${profile.dropped} dropped`);
   }
-  console.log(JSON.stringify({trial, round, phase, ms, before, after, rendererMiB}));
-  return ms;
+  console.log(JSON.stringify({trial, round, phase, ms, windowMs, before, after, rendererMiB}));
+  return {ms, windowMs};
 }
 
 async function offlineFirst(x, t, round) {
@@ -211,18 +226,18 @@ async function offlineFirst(x, t, round) {
   const ping = `ping -nq -c 1 -W 3 ${gateway} >/dev/null`;
   await t.must(ping);
   assert.equal(await t.p.evaluate("bunix.session.machine.ask('firefoxDisconnect')"), true);
-  let ms;
+  let result;
   try {
     const blocked = await t.sh(ping);
     assert.equal(blocked.exitCode, 1, 'the disconnected gateway answered or ping failed to run');
-    ms = await showFirefox(x, t, 'first', round);
+    result = await showFirefox(x, t, 'first', round);
   } finally {
     const dropped = await t.p.evaluate("bunix.session.machine.ask('firefoxReconnect')");
     assert.ok(Number.isSafeInteger(dropped.sent) && dropped.sent > 0, 'no test frame reached the card');
     console.log(JSON.stringify({trial, round, dropped}));
   }
   await t.must(ping);
-  return ms;
+  return result;
 }
 
 async function liveFirefox(t) {
@@ -293,9 +308,9 @@ for (let round = 1; round <= rounds; round++) {
     }
     console.log(JSON.stringify({trial, round, setupMs, desktopMs, build: x.s.site.build, release: x.s.site.release, guestMiB: await t.p.evaluate('bunix.session.memoryMiB'), browser: x.b.ctx.browser()?.version(), rendererMiB: Math.max(...x.b.processes().filter(p => p.type === 'renderer').map(p => p.own))}));
     for (const phase of ['first', 'second']) {
-      const ms = trial === 'no-network' && phase === 'first' ? await offlineFirst(x, t, round) :
+      const result = trial === 'no-network' && phase === 'first' ? await offlineFirst(x, t, round) :
         await showFirefox(x, t, phase, round, phase === 'first' ? saved : undefined);
-      samples[phase].push(ms);
+      samples[phase].push(result);
       await closeFirefox(t);
     }
     await t.p.evaluate('bunix.session.machine.suspend()');
@@ -328,12 +343,18 @@ for (let round = 1; round <= rounds; round++) {
   }
 }
 
-console.log('| Launch | Runs | Minimum ms | Median ms | Maximum ms |');
-console.log('| --- | ---: | ---: | ---: | ---: |');
-for (const [phase, times] of Object.entries(samples)) {
-  assert.equal(times.length, rounds);
-  times.sort((a, b) => a - b);
-  const middle = Math.floor(rounds / 2);
-  const median = rounds % 2 ? times[middle] : (times[middle - 1] + times[middle]) / 2;
-  console.log(`| ${phase} | ${rounds} | ${times[0]} | ${median} | ${times.at(-1)} |`);
+for (const [field, label] of [['ms', 'Page content'], ['windowMs', 'Window toolbar']]) {
+  console.log(`| ${label} | Runs observed / requested | Minimum ms | Median ms | Maximum ms |`);
+  console.log('| --- | ---: | ---: | ---: | ---: |');
+  for (const [phase, results] of Object.entries(samples)) {
+    assert.equal(results.length, rounds);
+    const times = results.map(r => r[field]).filter(Number.isFinite).sort((a, b) => a - b);
+    if (times.length !== rounds) {
+      console.log(`| ${phase} | ${times.length} / ${rounds} | unavailable | unavailable | unavailable |`);
+      continue;
+    }
+    const middle = Math.floor(rounds / 2);
+    const median = rounds % 2 ? times[middle] : (times[middle - 1] + times[middle]) / 2;
+    console.log(`| ${phase} | ${rounds} / ${rounds} | ${times[0]} | ${median} | ${times.at(-1)} |`);
+  }
 }

@@ -125,6 +125,15 @@ test("a save after which the guest goes on ends no hurry: it stands still at the
 	assert.equal(at(30_000 + SAVES.quietFirst, {}, { quietSince: 30_000 }), "park", "after a new start the first save is due again");
 });
 
+test("a save that was refused because another one still ran is tried again after a second", () => {
+	const plan = new SavePlan(), at = asker(plan);
+	assert.equal(at(10_000 + SAVES.quietFirst, {}, { quietSince: 10_000 }), "park");
+	plan.refused();
+	assert.equal(at(10_000 + SAVES.quietFirst + SAVES.early - 1, {}, { quietSince: 10_000 }), null);
+	assert.equal(at(10_000 + SAVES.quietFirst + SAVES.early, {}, { quietSince: 10_000 }), "park");
+	assert.ok(SAVES.early <= 1000);
+});
+
 test("a guest that works all the time after its boot gets its first save all the same", () => {
 	const busy = { quietSince: null, jobs: undefined };
 	for (const [step, readyAt, o, s] of [

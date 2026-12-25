@@ -292,6 +292,36 @@ test("the user asks for a safe state while a job runs: the machine is saved, and
 	assert.deepEqual([saves(w.made[0]!), w.made[0]!.state], [["park", "freeze", "resume"], "running"]);
 });
 
+test("the page refuses a save while another one runs: the next try comes after a second, not after a pause for a fault", async () => {
+	const w = await world({ setup: (m) => (m.fail.park = "state") });
+	await w.s.start();
+	await settle();
+	const m = w.made[0]!;
+	await calm(w, 1500);
+	assert.ok(saves(m).length >= 1);
+	delete m.fail.park;
+	await calm(w, 2000);
+	assert.equal(m.state, "parked");
+});
+
+test("the user stays after the question of the browser and works on: the next save comes at the first short pause", async () => {
+	const w = await world();
+	await w.s.start();
+	await settle();
+	const m = w.made[0]!;
+	(m as unknown as { saveNow: unknown }).saveNow = () => true;
+	await calm(w, 30_000);
+	w.s.write("a line");
+	await calm(w, 2500);
+	assert.deepEqual(saves(m), ["park"], "without an end of the page it waits longer");
+	await calm(w, 10_000);
+	assert.deepEqual([saves(m), m.state], [["park", "park"], "parked"]);
+	w.s.saveNow(0);
+	w.s.write("a line");
+	await calm(w, 1500);
+	assert.deepEqual([saves(m), m.state], [["park", "park", "park"], "parked"]);
+});
+
 test("the network of a start moves for a moment: Linux stands still at the first quiet moment after it", async () => {
 	const w = await world();
 	await w.s.start();

@@ -128,8 +128,8 @@ export const setupEnd = (r: MachineRecord, now: number): Partial<MachineRecord> 
 
 /** The names of all parts of a release, and of the places of their chunks. */
 export const names = (r: Release | null): Digest[] => Object.entries(r?.parts ?? {}).flatMap(([d, p]) => (p.tree ? [d, p.tree] : [d]));
-/** What the page needs of a release for the next machine. A layer stays only while a machine has it: nobody knows which one the user picks next. */
-export const usual = (r: Release): Digest[] => names({ ...r, parts: Object.fromEntries(Object.entries(r.parts).filter(([, p]) => p.role !== "layer")) });
+/** What the page needs of a release for the next machine. A layer stays only while a machine has it, and a package only until it is installed: nobody knows which one the user picks next. */
+export const usual = (r: Release): Digest[] => names({ ...r, parts: Object.fromEntries(Object.entries(r.parts).filter(([, p]) => !["layer", "package"].includes(p.role))) });
 
 const missing = (e: unknown) => (e as Error)?.name === "NotFoundError";
 

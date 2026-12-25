@@ -20,6 +20,8 @@ export type Role =
 	| "pack"
 	/** The files of a feature: a read-only disk between the image and the changes. */
 	| "layer"
+	/** A package of ours, which the page gives to the package manager of a Linux that is there (setup/bring.ts). */
+	| "package"
 	| "desktop";
 
 /** `prompt`: Linux does not start without it. `offline`: a later start without internet needs it. `demand`: only when it is used. */
@@ -95,6 +97,8 @@ export interface Feature {
 	needs: string[];
 	/** Names for the package manager of the system. */
 	packages: string[];
+	/** One of `packages` is a file of the site, and `brings` are the packages of the system that it needs. Linux gets no other source of packages for it. */
+	own?: { part: Digest; brings: string[] };
 	/** The same packages as a layer: files that lie between the image and the changes. Null: the guest installs the packages. */
 	layer: Digest | null;
 	packs: Digest[];
@@ -221,7 +225,7 @@ export const partsOf = (p: System): Digest[] => [
 	p.kernel, p.image, ...p.layers ?? [], p.runtime, ...p.packs, ...golden(p), ...(p.desktop ? [p.desktop.part] : []), ...featureParts(p),
 	...(p.selections ?? []).flatMap((s) => [...s.layers, ...golden(s)]),
 ];
-const featureParts = (p: System): Digest[] => Object.values(p.features ?? {}).flatMap((f) => [...(f.layer ? [f.layer] : []), ...f.packs]);
+const featureParts = (p: System): Digest[] => Object.values(p.features ?? {}).flatMap((f) => [...(f.layer ? [f.layer] : []), ...(f.own ? [f.own.part] : []), ...f.packs]);
 
 /** The name of the place where the chunks of an image are kept. */
 export const treeOf = (chunks: string): Promise<Digest> => digestOf(base64Bytes(chunks));

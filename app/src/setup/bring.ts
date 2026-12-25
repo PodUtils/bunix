@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: 0BSD
+// A package of ours for a Linux that is there: the desktop, which a new Linux
+// has in a layer. The package manager of the system gets what it needs from
+// its own servers; then our file goes in. Linux gets no other source of
+// packages and no key. Each step can run again after a cut: the file stays in
+// Linux until all is done, and a new unpacking heals a torn one.
+
+import { CodedError } from "../../../mem/src/codes.ts";
+import type { Machine } from "../../../mem/src/machine.ts";
+import type { Feature } from "../release.ts";
+
+/** One call to Linux takes 64 KB with its arguments; base64 makes 4 of 3. */
+const PIECE = 45_000;
+const DIR = "/var/lib/bunix";
+
+/** The names of `brings` that the user has chosen already: they stay when ours goes. Written once, before the first of them comes. */
+const BEFORE = `mkdir -p ${DIR} && [ -e ${DIR}/chosen ] || { apt-mark showmanual "$@" >${DIR}/chosen.new && mv ${DIR}/chosen.new ${DIR}/chosen; }`;
+const PUT = `[ "$2" != 0 ] || : >${DIR}/package.new
+printf %s "$1" | base64 -d >>${DIR}/package.new`;
+const WHOLE = `cd ${DIR} && echo "$1  package.new" | sha256sum -c --quiet && sync package.new && mv package.new package.deb`;
+/** What came only for our package is not a choice of the user, so it goes with it. */
+export const INSTALL = `set -e
+cd ${DIR}
+echo ${DIR}/package.deb | /usr/lib/podos/guest-packages room
+dpkg --force-confold --force-confdef -i package.deb
+for p; do grep -qxF "$p" chosen || echo "$p"; done | xargs -r apt-mark auto
+rm -rf ${DIR}`;
+
+const sh = async (m: Machine, script: string, args: string[], timeout: number): Promise<void> => {
+	const r = await m.exec({ file: "/bin/sh", args: ["-c", script, "sh", ...args], timeout });
+	if (r.exitCode !== 0) throw new CodedError(/no space left/i.test(r.stderr) ? "disk-full" : "guest-refused", `the package of ours: ${r.exitCode}: ${r.stderr.slice(-300)}`);
+};
+
+export const before = (m: Machine, brings: string[]): Promise<void> => sh(m, BEFORE, brings, 60_000);
+
+/** The file goes to Linux in pieces, and Linux compares its hash. */
+export async function bring(m: Machine, own: NonNullable<Feature["own"]>, bytes: Uint8Array): Promise<void> {
+	for (let at = 0; at < bytes.length; at += PIECE) await sh(m, PUT, [btoa(String.fromCharCode(...bytes.subarray(at, at + PIECE))), String(at)], 60_000);
+	await sh(m, WHOLE, [own.part], 60_000);
+}

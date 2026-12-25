@@ -45,7 +45,9 @@ export interface ChangeOptions {
 	};
 	stop: AbortSignal;
 	pause: (ms: number, stop: AbortSignal) => Promise<void>;
-	ops?: Pick<SetupOps, "can" | "run" | "order" | "present">;
+	/** The bytes of a package of ours. */
+	file: (part: string) => Promise<Uint8Array>;
+	ops?: Pick<SetupOps, "can" | "run" | "order" | "present" | "install">;
 }
 
 export const canChange = (p: System): boolean => ["install", "remove"].every((op) => Object.hasOwn(p.agent.limits, op)) && Object.keys(p.features ?? {}).length > 0;
@@ -83,9 +85,9 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<{ lef
 		return true;
 	};
 	/** "Done" is what Linux shows afterwards, and never only that nothing went wrong. */
-	const install = (names: string[], id: string): Promise<boolean> | true => !names.length || changeGuest("install", id, async () => {
-		await ops.run("install", names, part);
-		const there = await ops.present(names), no = names.filter((p) => !there.includes(p));
+	const install = (f: Feature, id: string): Promise<boolean> | true => !f.packages.length || changeGuest("install", id, async () => {
+		await ops.install(f, o.file, part);
+		const there = await ops.present(f.packages), no = f.packages.filter((p) => !there.includes(p));
 		if (no.length) throw new CodedError("guest-refused", `not in Linux after the installation: ${no.join(", ")}`);
 	});
 	/** A package of the image stays, also when others of the same program go. When none goes, the program is still there. */
@@ -131,7 +133,7 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<{ lef
 			if (!f || !changes(f) || f.needs.some((x) => !has().includes(x))) left.push(id);
 			else {
 				show(id, "add");
-				if (await install(f.packages, id) && await order(f.on, id)) {
+				if (await install(f, id) && await order(f.on, id)) {
 					pending = { ...pending, testing: id };
 					await keep({ features: [...has(), id], change: pending });
 				} else left.push(id);

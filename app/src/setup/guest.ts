@@ -8,8 +8,9 @@
 import { CodedError, type Code } from "../../../mem/src/codes.ts";
 import type { Machine } from "../../../mem/src/machine.ts";
 import type { Note } from "../disks.ts";
-import type { GuestAgent } from "../release.ts";
+import type { Feature, GuestAgent } from "../release.ts";
 import type { RunEnd, RunOrder } from "../run-lines.ts";
+import { before, bring, INSTALL } from "./bring.ts";
 import { packageName } from "./recipe.ts";
 
 export type SetupOp = "settings" | "install" | "remove" | "check" | "try";
@@ -105,6 +106,19 @@ export class SetupOps {
 			throw new CodedError("guest-refused", "Linux could not list its manually installed packages");
 		}
 		return a.packages as string[];
+	}
+
+	/** Install a feature. `file`: the bytes of a package of ours. The answer names the packages with their versions. */
+	async install(f: Pick<Feature, "packages" | "own">, file: (part: string) => Promise<Uint8Array>, on: (part: number) => void = () => {}): Promise<string[]> {
+		const { own } = f, m = this.#machine();
+		if (!own) return (await this.run("install", f.packages, on)).packages ?? [];
+		const bytes = await file(own.part);
+		await before(m, own.brings);
+		const got = (await this.run("install", own.brings, (part) => on(part * 0.95))).packages ?? [];
+		await bring(m, own, bytes);
+		await this.order(["/bin/sh", "-c", INSTALL, "sh", ...own.brings]);
+		on(1);
+		return [...got, ...f.packages];
 	}
 
 	/** Linux itself says which of these packages it has. */

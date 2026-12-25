@@ -61,3 +61,16 @@ it. `app/test/later-add.ts` adds and removes each program in this way.
     node app/make-features.ts debian:python debian:zsh
 
 `node --test app/test/unit/choices.test.ts` checks the catalogue itself.
+
+## What an r9 or r10 Linux gets when the site changes
+
+| Part | When it changes | What the user gets |
+| --- | --- | --- |
+| Page, menus and setup | The browser loads the new page on a later visit. An open Linux can finish its work with the old page. | The controls of the new page. Opening it does not install packages in Linux. |
+| Kernel and runtime | Linux tries the compatible kernel and runtime at a clean restart. A return from saved memory uses the previous pair. | The new kernel can run the existing disk. If the new kernel fails to start, Linux can return to the previous one. |
+| Desktop code in the page | At a clean restart, a Linux with a desktop can take the new display code if the release has the same image and layer selection. | Changes to the display code can reach the browser. The files of the desktop inside Linux stay on their original layers. |
+| Debian image, desktop layer and settings in Linux | A site update leaves the image and layers in place. | A text-only Linux stays text-only. A Linux with an older desktop keeps its guest programs and settings. The site update alone does not deliver the pen and sound repairs or add the Screen reader choice to that Linux. |
+| Programs available as packages | The user selects a change in **Add or remove programs** and applies it. | Linux installs or removes the selected programs and their dependencies. The page checks the result in Linux. |
+
+The release tests for these paths are in `app/test/updates.ts`,
+`app/test/limits.ts` (the `update` case) and `app/test/later-add.ts`.
